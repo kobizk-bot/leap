@@ -1254,6 +1254,9 @@ pub struct Exts {
     /// Entry-key-collapsed base dependency-image folds for `source_map` extensions (`classExtension`, `Match.Extension`).
     source_map_states: FxHashMap<(usize, usize), State>,
     lane_source_map_states: FxHashMap<(usize, usize), State>,
+    /// Persistent-image prefix snapshots for `_private.Lean.Namespace.0.Lean.namespacesExt` (`SMap Name Visibility`).
+    namespaces_cache: Vec<NamespacesPrefix>,
+    lane_namespaces_cache: Vec<NamespacesPrefix>,
     /// Per-lane overlays for import caches after `fork()` so lanes never CoW zygote tables.
     lane_mode: bool,
     /// Single-module in-process build: no sibling modules will reuse intermediate import checkpoints.
@@ -9769,6 +9772,307 @@ fn summary_scoped_state<C: Core>(
     Ok(Some((state, purity)))
 }
 
+/// Cached persistent-image prefix for `_private.Lean.Namespace.0.Lean.namespacesExt`.
+/// Every entry in `seq` is the address of an immortal persistent image entry array (`is_persistent()`)
+/// paired with its importing module's `isExported` visibility bit (`0 = .private`, `1 = .public`).
+#[derive(Clone)]
+struct NamespacesPrefix {
+    seq: Vec<(usize, u8)>,
+    num_buckets: usize,
+    size: usize,
+    smap: State,
+    pure: bool,
+}
+
+const NAMESPACES_EXT: &str = "_private.Lean.Namespace.0.Lean.namespacesExt";
+const MAX_NAMESPACES_CACHE: usize = 8;
+
+/// An empty `Lean.PHashMap Name Any` (`PersistentHashMap.empty`).
+fn empty_name_phm() -> Obj<lean::PersistentHashMap<lean::Name, Any>> {
+    let entries = Obj::array_of(
+        (0..32).map(|_| Obj::<lean::PhmEntry<lean::Name, Any, lean::PhmNode<lean::Name, Any>>>::null()),
+    );
+    Obj::<lean::PhmNode<lean::Name, Any>>::entries(entries)
+}
+
+/// Upgrade an existing `.private` (`0`) entry for `key` to `.public` (`1`) in place in an `AssocList`,
+/// preserving bucket order (matching `Std.DHashMap.Internal.AssocList.Const.alter`).
+fn assoc_upgrade_public(
+    list: Obj<lean::AssocList<lean::Name, Any>>,
+    key: Obj<lean::Name>,
+) -> Obj<lean::AssocList<lean::Name, Any>> {
+    let mut prefix: smallvec::SmallVec<[(Obj<lean::Name>, Obj); 4]> = smallvec::SmallVec::new();
+    let mut cur = list;
+    let mut tail_out = Obj::<lean::AssocList<lean::Name, Any>>::nil();
+    loop {
+        match cur.borrow().view() {
+            lean::AssocListView::Nil => break,
+            lean::AssocListView::Cons(c) => {
+                if lean_rt::name::eq(c.key(), key.borrow()) {
+                    tail_out = Obj::<lean::AssocList<lean::Name, Any>>::cons(
+                        key,
+                        Obj::scalar(1),
+                        c.tail().to_owned(),
+                    );
+                    break;
+                }
+                let k = c.key().to_owned();
+                let v = c.value().to_owned();
+                let next = c.tail().to_owned();
+                prefix.push((k, v));
+                cur = next;
+            }
+        }
+    }
+    let mut acc = tail_out;
+    for (k, v) in prefix.into_iter().rev() {
+        acc = Obj::<lean::AssocList<lean::Name, Any>>::cons(k, v, acc);
+    }
+    acc
+}
+
+/// Apply one `(key, vis)` update matching `Lean.namespacesExt`'s `addImportedFn`
+/// (`map.alter e fun | some .public => some .public | _ => some vis`, where `.private = 0`, `.public = 1`).
+#[inline]
+fn alter_namespace_bucket(
+    buckets: &mut Obj<lean_rt::view::Array<lean::AssocList<lean::Name, Any>>>,
+    size: &mut usize,
+    mask: usize,
+    key: Ref<'_, lean::Name>,
+    vis: u8,
+) {
+    let h = lean_rt::name::hash(key);
+    let fold = h ^ (h >> 32);
+    let idx = ((fold ^ (fold >> 16)) as usize) & mask;
+    let mut cur = buckets.borrow().get(idx).expect("namespace bucket index");
+    let mut found_vis: Option<u8> = None;
+    while let lean::AssocListView::Cons(c) = cur.view() {
+        if lean_rt::name::eq(c.key(), key) {
+            found_vis = Some(c.value().unbox() as u8);
+            break;
+        }
+        cur = c.tail();
+    }
+    match found_vis {
+        None => {
+            let key_obj = key.to_owned();
+            buckets.update(idx, |old| {
+                Obj::<lean::AssocList<lean::Name, Any>>::cons(key_obj, Obj::scalar(vis as usize), old)
+            });
+            *size += 1;
+        }
+        Some(1) => {}
+        Some(_) if vis == 0 => {}
+        Some(_) => {
+            let key_obj = key.to_owned();
+            buckets.update(idx, |old| assoc_upgrade_public(old, key_obj));
+        }
+    }
+}
+
+/// Fold a slice of `(entries_array, vis)` pairs into `buckets`/`size`. Returns `false` if any element
+/// is not a `Lean.Name` so the caller can fall back to Lean IR.
+fn fold_namespace_entries(
+    buckets: &mut Obj<lean_rt::view::Array<lean::AssocList<lean::Name, Any>>>,
+    size: &mut usize,
+    mask: usize,
+    slice: &[(Ref<'_>, u8)],
+) -> bool {
+    for &(es, vis) in slice {
+        let len = es.array_size();
+        for j in 0..len {
+            let Ok(name) = es.array_get(j).downcast::<lean::Name>() else {
+                return false;
+            };
+            alter_namespace_bucket(buckets, size, mask, name, vis);
+        }
+    }
+    true
+}
+
+/// Build an `SMap Name Environment.Visibility` (`stage1 = false`, `map1 = DHashMap`, `map2 = empty PHM`).
+fn finish_namespaces_smap(
+    size: usize,
+    buckets: Obj<lean_rt::view::Array<lean::AssocList<lean::Name, Any>>>,
+) -> Obj<lean::SMap<lean::Name, Any>> {
+    let raw = Obj::<lean::HashMapRaw<lean::Name, Any>>::new(Obj::small(size), buckets);
+    Obj::<lean::SMap<lean::Name, Any>>::new(false, raw, empty_name_phm())
+}
+
+/// Fast, bit-for-bit exact Rust import fold for `_private.Lean.Namespace.0.Lean.namespacesExt`
+/// (`Lean/Namespace.lean`), with persistent-image prefix caching across modules and `ImportPurity::Pure`.
+/// Returns `Ok(None)` if any entry is malformed so `build_state` falls back to Lean IR.
+fn namespaces_ext_state<C: Core>(
+    rt: &mut Rt<H<C>>,
+    module: Name,
+    image_table: &ImageEntryTable,
+    build: impl FnOnce(&mut Rt<H<C>>) -> Vec<(ModuleId, Ref<'static>)>,
+) -> R<Option<(Obj, ImportPurity)>> {
+    let build_entries = build(rt);
+    let build_map: FxHashMap<ModuleId, Ref<'static>> = build_entries.into_iter().collect();
+    let has_ir_ext = rt.host.im.ir_entry_directory().is_ok_and(|d| d.contains_key(NAMESPACES_EXT));
+    let (n_srcs, srcs, modules_arr) = {
+        let view = imported(rt, module)?;
+        let header = view.header.ref_handle().downcast::<lean::EnvironmentHeader>().map_err(Trap)?;
+        let mods = header.modules();
+        let n = view.srcs.len().min(mods.len());
+        (n, view.srcs.clone(), mods.to_owned())
+    };
+    let modules_ref = modules_arr.borrow();
+    let empty = Persistent::empty_array().get();
+    let mut non_empty: Vec<(Ref<'static>, u8)> = Vec::new();
+    let mut total_capacity: usize = 0;
+    for (k, &(src, level)) in srcs.iter().take(n_srcs).enumerate() {
+        let es: Option<Ref<'static>> = match src {
+            Src::Image(img) => {
+                let img = img as usize;
+                if level.is_some() {
+                    visible_image_entries(rt, img, image_table)?.map(Persistent::get)
+                } else if has_ir_ext {
+                    ir_entries(rt, img, NAMESPACES_EXT).map(Persistent::get)
+                } else {
+                    None
+                }
+            }
+            Src::Build(_, id) => {
+                if level.is_some() {
+                    build_map.get(&id).copied()
+                } else {
+                    module_ir_entries_by_id(rt, id, NAMESPACES_EXT)
+                }
+            }
+        };
+        if let Some(es) = es && !es.same(empty) {
+            let len = es.array_size();
+            if len > 0 {
+                let vis = u8::from(modules_ref.get(k).expect("header module").to_import().is_exported());
+                non_empty.push((es, vis));
+                total_capacity += len;
+            }
+        }
+    }
+    let target_buckets = ((total_capacity * 4) / 3).next_power_of_two();
+    let mask = target_buckets - 1;
+    let img_prefix_len = non_empty.iter().take_while(|&&(es, _)| es.is_persistent()).count();
+
+    let mut img_pure = !lean_rt::obj::global_has_impure();
+    let mut all_pure = img_pure;
+    for (idx, &(es, _)) in non_empty.iter().enumerate() {
+        if !all_pure { break; }
+        if !entries_certified(rt, es) {
+            all_pure = false;
+            if idx < img_prefix_len {
+                img_pure = false;
+            }
+        }
+    }
+
+    let in_lane = rt.host.exts.lane_mode || crate::build::recovery::in_lane();
+    let single_use = in_lane || rt.host.exts.single_module_mode;
+
+    // Look for the longest cached persistent-image prefix matching `target_buckets` and `non_empty`.
+    let best: Option<NamespacesPrefix> = {
+        let candidates = rt.host.exts.namespaces_cache.iter()
+            .chain(in_lane.then(|| rt.host.exts.lane_namespaces_cache.iter()).into_iter().flatten());
+        candidates
+            .filter(|p| {
+                p.num_buckets == target_buckets
+                    && p.seq.len() <= non_empty.len()
+                    && (p.seq.is_empty()
+                        || (p.seq[p.seq.len() - 1]
+                            == (non_empty[p.seq.len() - 1].0.addr(), non_empty[p.seq.len() - 1].1)))
+                    && p.seq.iter().zip(non_empty.iter()).all(|(&(a, v), &(es, ev))| a == es.addr() && v == ev)
+            })
+            .max_by_key(|p| p.seq.len())
+            .cloned()
+    };
+
+    if let Some(hit) = &best && hit.seq.len() == non_empty.len() {
+        let purity = if hit.pure && all_pure && !lean_rt::obj::global_has_impure() {
+            ImportPurity::Pure
+        } else {
+            ImportPurity::Unknown
+        };
+        return Ok(Some((hit.smap.clone().into_obj(), purity)));
+    }
+
+    let (mut buckets, mut size, start_idx) = match best {
+        Some(hit) => {
+            let smap_ref = hit.smap.ref_handle().downcast::<lean::SMap<lean::Name, Any>>().map_err(Trap)?;
+            let cloned = Obj::array_of(smap_ref.field1().buckets().iter().map(|b| b.to_owned()));
+            (cloned, hit.size, hit.seq.len())
+        }
+        None => {
+            let b = Obj::array_of((0..target_buckets).map(|_| Obj::<lean::AssocList<lean::Name, Any>>::nil()));
+            (b, 0usize, 0usize)
+        }
+    };
+
+    // Advance through the persistent-image prefix first and snapshot it for sibling modules.
+    if img_prefix_len > start_idx {
+        if !fold_namespace_entries(&mut buckets, &mut size, mask, &non_empty[start_idx..img_prefix_len]) {
+            return Ok(None);
+        }
+        let seq: Vec<(usize, u8)> = non_empty[..img_prefix_len].iter().map(|&(es, v)| (es.addr(), v)).collect();
+        let prefix_size = size;
+        let prefix_smap = if img_prefix_len == non_empty.len() {
+            finish_namespaces_smap(prefix_size, buckets)
+        } else {
+            let mut tail_buckets = Obj::array_of(buckets.borrow().iter().map(|b| b.to_owned()));
+            let snap = finish_namespaces_smap(prefix_size, buckets);
+            if !fold_namespace_entries(&mut tail_buckets, &mut size, mask, &non_empty[img_prefix_len..]) {
+                return Ok(None);
+            }
+            let final_smap = finish_namespaces_smap(size, tail_buckets);
+            let snap_state = State::from(snap.erase());
+            if !in_lane && !single_use && img_pure && !lean_rt::obj::global_has_impure() {
+                snap_state.ref_handle().lasting();
+            }
+            let entry = NamespacesPrefix {
+                seq,
+                num_buckets: target_buckets,
+                size: prefix_size,
+                smap: snap_state,
+                pure: img_pure,
+            };
+            let cache = if in_lane { &mut rt.host.exts.lane_namespaces_cache } else { &mut rt.host.exts.namespaces_cache };
+            if cache.len() >= MAX_NAMESPACES_CACHE {
+                cache.remove(0);
+            }
+            cache.push(entry);
+            let purity = if all_pure && !lean_rt::obj::global_has_impure() { ImportPurity::Pure } else { ImportPurity::Unknown };
+            return Ok(Some((final_smap.erase(), purity)));
+        };
+        let snap_state = State::from(prefix_smap.clone().erase());
+        if !in_lane && !single_use && img_pure && !lean_rt::obj::global_has_impure() {
+            snap_state.ref_handle().lasting();
+        }
+        let entry = NamespacesPrefix {
+            seq,
+            num_buckets: target_buckets,
+            size: prefix_size,
+            smap: snap_state,
+            pure: img_pure,
+        };
+        let cache = if in_lane { &mut rt.host.exts.lane_namespaces_cache } else { &mut rt.host.exts.namespaces_cache };
+        if cache.len() >= MAX_NAMESPACES_CACHE {
+            cache.remove(0);
+        }
+        cache.push(entry);
+        let purity = if all_pure && !lean_rt::obj::global_has_impure() { ImportPurity::Pure } else { ImportPurity::Unknown };
+        return Ok(Some((prefix_smap.erase(), purity)));
+    }
+
+    if start_idx < non_empty.len()
+        && !fold_namespace_entries(&mut buckets, &mut size, mask, &non_empty[start_idx..])
+    {
+        return Ok(None);
+    }
+    let smap = finish_namespaces_smap(size, buckets);
+    let purity = if all_pure && !lean_rt::obj::global_has_impure() { ImportPurity::Pure } else { ImportPurity::Unknown };
+    Ok(Some((smap.erase(), purity)))
+}
+
 fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
     let i = ext_idx(ext);
     let p = persistent_ext(rt, i)?;
@@ -9873,6 +10177,10 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
             )?
         {
             (st.into_obj(), purity)
+        } else if name == NAMESPACES_EXT
+            && let Some((st, purity)) = namespaces_ext_state(rt, module, &image_table, &build)?
+        {
+            (st, purity)
         } else {
             // An arbitrary extension can depend on order and on empty modules' indices. Its imported state
             // uses the same module sequence as its importedEntries and the environment header.
@@ -16781,6 +17089,167 @@ mod import_tests {
                 rt.fns[decode_f as usize].host = prev_host;
                 assert!(rejected, "Kind::Expand with host == false must not be certified as identity");
                 assert!(is_identity_import_m_decode(rt, csimp_decode.borrow()));
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn namespaces_fold_matches_alter_visibility_and_prefix_extension() {
+        fn collect_bucket(mut b: Ref<'_, lean::AssocList<lean::Name, Any>>) -> Vec<(String, usize)> {
+            let mut out = Vec::new();
+            while let lean::AssocListView::Cons(c) = b.view() {
+                out.push((name_text(c.key().erase()), c.value().unbox()));
+                b = c.tail();
+            }
+            out
+        }
+        fn bucket_of(name: Ref<'_, lean::Name>, mask: usize) -> usize {
+            let h = lean_rt::name::hash(name);
+            let fold = h ^ (h >> 32);
+            ((fold ^ (fold >> 16)) as usize) & mask
+        }
+
+        // Empty case: capacity 0 -> 1 empty bucket, size 0, stage1 = false.
+        let empty_buckets = Obj::array_of(std::iter::once(Obj::<lean::AssocList<lean::Name, Any>>::nil()));
+        let empty_smap = finish_namespaces_smap(0, empty_buckets);
+        assert!(!empty_smap.borrow().field0());
+        assert_eq!(empty_smap.borrow().field1().size().small_nat(), Some(0));
+        assert_eq!(empty_smap.borrow().field1().buckets().len(), 1);
+
+        // Two names that collide in a 2-bucket table, plus a third name.
+        let a = Obj::<lean::Name>::of_str("NsA");
+        let b = Obj::<lean::Name>::of_str("NsB");
+        let c = Obj::<lean::Name>::of_str("NsC");
+        let d = Obj::<lean::Name>::of_str("NsD");
+        let m1 = Obj::array([a.clone().erase(), b.clone().erase()].into_iter());
+        let m2 = Obj::array([b.clone().erase(), c.clone().erase()].into_iter());
+        let m3 = Obj::array([a.clone().erase(), c.clone().erase(), d.clone().erase()].into_iter());
+
+        // Fresh fold over [(m1, private), (m2, public), (m3, private)]:
+        // - NsA: private then private -> private (0)
+        // - NsB: private then public  -> upgraded to public (1) at its original bucket position
+        // - NsC: public  then private -> stays public (1)
+        // - NsD: private              -> private (0)
+        let cap = 2 + 2 + 3;
+        let num_buckets = ((cap * 4) / 3).next_power_of_two();
+        let mask = num_buckets - 1;
+        let mut fresh_b = Obj::array_of((0..num_buckets).map(|_| Obj::<lean::AssocList<lean::Name, Any>>::nil()));
+        let mut fresh_sz = 0usize;
+        assert!(fold_namespace_entries(
+            &mut fresh_b,
+            &mut fresh_sz,
+            mask,
+            &[(m1.borrow(), 0), (m2.borrow(), 1), (m3.borrow(), 0)],
+        ));
+        assert_eq!(fresh_sz, 4);
+        let fresh_smap = finish_namespaces_smap(fresh_sz, fresh_b);
+
+        // Prefix fold [(m1, 0), (m2, 1)] cloned and extended with [(m3, 0)] must be structurally identical.
+        let mut pref_b = Obj::array_of((0..num_buckets).map(|_| Obj::<lean::AssocList<lean::Name, Any>>::nil()));
+        let mut pref_sz = 0usize;
+        assert!(fold_namespace_entries(&mut pref_b, &mut pref_sz, mask, &[(m1.borrow(), 0), (m2.borrow(), 1)]));
+        let pref_smap = finish_namespaces_smap(pref_sz, pref_b);
+        let mut ext_b = Obj::array_of(pref_smap.borrow().field1().buckets().iter().map(|x| x.to_owned()));
+        let mut ext_sz = pref_sz;
+        assert!(fold_namespace_entries(&mut ext_b, &mut ext_sz, mask, &[(m3.borrow(), 0)]));
+        let ext_smap = finish_namespaces_smap(ext_sz, ext_b);
+
+        assert_eq!(ext_sz, fresh_sz);
+        for idx in 0..num_buckets {
+            assert_eq!(
+                collect_bucket(fresh_smap.borrow().field1().buckets().get(idx).unwrap()),
+                collect_bucket(ext_smap.borrow().field1().buckets().get(idx).unwrap()),
+            );
+        }
+        // Check exact final visibilities.
+        let lookup = |n: Ref<'_, lean::Name>| -> Option<usize> {
+            let bkt = fresh_smap.borrow().field1().buckets().get(bucket_of(n, mask)).unwrap();
+            collect_bucket(bkt).into_iter().find(|(k, _)| k == &name_text(n.erase())).map(|(_, v)| v)
+        };
+        assert_eq!(lookup(a.borrow()), Some(0));
+        assert_eq!(lookup(b.borrow()), Some(1));
+        assert_eq!(lookup(c.borrow()), Some(1));
+        assert_eq!(lookup(d.borrow()), Some(0));
+        // Prefix snapshot itself was not mutated by extending `ext_b`.
+        let pref_lookup = |n: Ref<'_, lean::Name>| -> Option<usize> {
+            let bkt = pref_smap.borrow().field1().buckets().get(bucket_of(n, mask)).unwrap();
+            collect_bucket(bkt).into_iter().find(|(k, _)| k == &name_text(n.erase())).map(|(_, v)| v)
+        };
+        assert_eq!(pref_lookup(d.borrow()), None);
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn namespaces_ext_state_matches_lean_add_imported_fn() {
+        std::thread::Builder::new()
+            .stack_size(crate::stack::STACK_BYTES)
+            .spawn(|| {
+                super::super::set_imports(&["Lean".into()]);
+                let mut meta = super::super::Meta::<crate::meta::Meta>::load().expect("meta image");
+                let rt = &mut meta.rt;
+                let exts_ref = rt.find_str("Lean.persistentEnvExtensionsRef").expect("persistentEnvExtensionsRef");
+                let cell = rt.call_objs(exts_ref, vec![]).unwrap();
+                let exts = cell.borrow().read_ref_cell(false);
+                let p = (0..exts.borrow().array_size())
+                    .map(|k| exts.borrow().array_get(k))
+                    .find(|p| name_text(p.field(1)) == NAMESPACES_EXT)
+                    .expect("namespacesExt")
+                    .to_owned();
+                let i = ext_idx(p.borrow().field(0));
+                let module = rt.elab().module;
+                let image_table = image_entry_table(rt, NAMESPACES_EXT).unwrap();
+                let env_root = environment(rt, module).unwrap();
+                let opts = super::super::options::header(rt).unwrap().erase();
+                let ctx = Obj::ctor(0, [env_root.into_obj(), opts], 0);
+
+                // Reference: Lean 4.37's `namespacesExt.addImportedFn`.
+                let ordered = lean_entries(
+                    rt,
+                    module,
+                    i,
+                    EntrySource::Declarations,
+                    NAMESPACES_EXT,
+                    image_table.present(),
+                    |rt, m| Ok(visible_image_entries(rt, m, &image_table)),
+                    |_| Vec::new(),
+                ).unwrap();
+                let add = p.borrow().field(2).to_owned();
+                let out = rt.apply_obj(add, [ordered, ctx, Obj::scalar(0)]).unwrap();
+                let lean_st = est_value_obj(rt, out, "namespacesExt lean state").unwrap();
+
+                // Fast Rust builder (cold miss -> populates cache, then warm hit).
+                rt.host.exts.namespaces_cache.clear();
+                let (fast1, purity1) = namespaces_ext_state(rt, module, &image_table, |_| Vec::new()).unwrap().expect("fast build");
+                assert_eq!(purity1, ImportPurity::Pure);
+                assert!(!rt.host.exts.namespaces_cache.is_empty());
+                let (fast2, purity2) = namespaces_ext_state(rt, module, &image_table, |_| Vec::new()).unwrap().expect("cached build");
+                assert_eq!(purity2, ImportPurity::Pure);
+                assert!(fast2.borrow().same(fast1.borrow()), "exact cache hit must reuse SMap");
+
+                // Structural equality across stage1, size, every bucket's AssocList, and map2.
+                let l_smap = lean_st.borrow().downcast::<lean::SMap<lean::Name, Any>>().unwrap();
+                let f_smap = fast1.borrow().downcast::<lean::SMap<lean::Name, Any>>().unwrap();
+                assert_eq!(f_smap.field0(), l_smap.field0());
+                assert_eq!(f_smap.field1().size().small_nat(), l_smap.field1().size().small_nat());
+                assert_eq!(f_smap.field1().buckets().len(), l_smap.field1().buckets().len());
+                for b in 0..l_smap.field1().buckets().len() {
+                    let mut lb = l_smap.field1().buckets().get(b).unwrap();
+                    let mut fb = f_smap.field1().buckets().get(b).unwrap();
+                    loop {
+                        match (lb.view(), fb.view()) {
+                            (lean::AssocListView::Nil, lean::AssocListView::Nil) => break,
+                            (lean::AssocListView::Cons(lc), lean::AssocListView::Cons(fc)) => {
+                                assert!(lean_rt::name::eq(lc.key(), fc.key()), "bucket {b} key mismatch");
+                                assert_eq!(lc.value().unbox(), fc.value().unbox(), "bucket {b} vis mismatch");
+                                lb = lc.tail();
+                                fb = fc.tail();
+                            }
+                            _ => panic!("bucket {b} length mismatch"),
+                        }
+                    }
+                }
             })
             .unwrap()
             .join()
