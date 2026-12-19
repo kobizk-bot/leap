@@ -1213,6 +1213,8 @@ pub struct Exts {
     /// Cached filtered `order` (current module removed) for `freeze_context(imported = true)`, keyed by
     /// `(current_id, source_order)` so repeated realizations share the `Shared` allocation and hit `ImportView::same`.
     imported_order: Option<(ModuleId, crate::shared::Shared<Vec<(ModuleId, bool)>>, crate::shared::Shared<Vec<(ModuleId, bool)>>)>,
+    /// Cached image-index -> effective import position map for the current `order`, validated by `Shared::ptr_eq`.
+    visible_rank_cache: Option<(crate::shared::Shared<Vec<(ModuleId, bool)>>, FxHashMap<usize, usize>)>,
     /// The layers of the scoped extensions, which fold every module's entries in that order (the build's modules
     /// among the dependencies): of the dependencies' entries alone, and with the build's modules' exported entries.
     scoped_dependency_layer: usize,
@@ -2161,10 +2163,12 @@ pub(super) fn import_obj(module: Obj, all: bool, exported: bool, meta: bool) -> 
     o
 }
 
-/// The image index of each dependency module, by name (excluding modules being built from source).
+/// The image index of each dependency module, by name (excluding modules being built from source
+/// and images outside the target's active scope).
 fn module_indices<C: Core>(rt: &mut Rt<H<C>>) -> &FxHashMap<String, usize> {
     if rt.host.exts.module_indices.is_empty() {
         rt.host.exts.module_indices = rt.host.im.modules().iter().enumerate()
+            .filter(|&(i, _)| rt.host.active_image_scope.as_ref().is_none_or(|s| s.get(i).copied().unwrap_or(false)))
             .map(|(i, m)| (lean_rt::name::to_string(m.name), i))
             .filter(|(n, _)| !super::is_build_module(n))
             .collect();
@@ -8902,6 +8906,7 @@ pub fn on_zygote_restore<C: Core>(rt: &mut Rt<H<C>>, module: &str, warmed_parser
     rt.host.exts.main_module = None;
     rt.host.exts.order = Default::default();
     rt.host.exts.imported_order = None;
+    rt.host.exts.visible_rank_cache = None;
     rt.host.exts.visible = None;
     rt.host.exts.project = Default::default();
     rt.host.exts.project_ext_index = None;
@@ -9023,6 +9028,30 @@ fn view_modules<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)]) -> (FxHashM
         visible.insert(i, *private);
     }
     (visible, project, missing)
+}
+
+/// Map each visible dependency image index to its position in the current module's effective import order
+/// (`exts.order`), cached by `Shared::ptr_eq` on `exts.order`. Returns `None` when no module order is active.
+pub(super) fn visible_image_ranks<C: Core>(rt: &mut Rt<H<C>>) -> Option<&FxHashMap<usize, usize>> {
+    if rt.host.exts.order.is_empty() {
+        return None;
+    }
+    let cache_hit = rt
+        .host
+        .exts
+        .visible_rank_cache
+        .as_ref()
+        .is_some_and(|(cached_order, _)| crate::shared::Shared::ptr_eq(cached_order, &rt.host.exts.order));
+    if !cache_hit {
+        let mut ranks = FxHashMap::with_capacity_and_hasher(rt.host.exts.order.len(), Default::default());
+        for (pos, &(module, _)) in rt.host.exts.order.iter().enumerate() {
+            if let Some(img) = rt.host.exts.module_names.images[module.0 as usize] {
+                ranks.insert(img, pos);
+            }
+        }
+        rt.host.exts.visible_rank_cache = Some((rt.host.exts.order.clone(), ranks));
+    }
+    rt.host.exts.visible_rank_cache.as_ref().map(|(_, ranks)| ranks)
 }
 
 /// Forget the extension states and constant forms computed for the current module.

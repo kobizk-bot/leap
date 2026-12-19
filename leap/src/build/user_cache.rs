@@ -186,6 +186,8 @@ pub(crate) struct UserCache {
     modules: PathBuf,
     stamps_dir: Option<PathBuf>,
     file_stamps: RwLock<Option<FileStampStore>>,
+    /// The index of an archive being admitted, read where the cache's own has no entry ([`UserCache::with_staged`]).
+    staged: Option<PathBuf>,
 }
 
 impl Drop for UserCache {
@@ -276,7 +278,18 @@ impl UserCache {
             modules,
             stamps_dir,
             file_stamps: RwLock::new(None),
+            staged: None,
         }
+    }
+
+    /// The user's cache with `staged`, the index entries of a downloaded archive not yet admitted, read where its own
+    /// index has none: what a lookup of the archive's package's modules finds once it is admitted, from which `leap cache
+    /// get` computes the keys it admits. It keeps no file stamps.
+    pub(crate) fn with_staged(staged: PathBuf) -> UserCache {
+        let mut cache = UserCache::open();
+        cache.stamps_dir = None;
+        cache.staged = Some(staged);
+        cache
     }
 
     /// Preload the workspace's settled file-stamp cache before a parallel lookup batch.
@@ -555,7 +568,7 @@ impl UserCache {
         let artifact = crate::artifact::of_hex(entry["artifact"].as_str().expect("an index entry's artifact"))
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let stored = crate::artifact::path(&self.read_store, &artifact);
-        if !stored.is_file() {
+        if !stored.is_file() || crate::build::partial::evicted(&artifact, &stored) {
             return None;
         }
         let reads_json = entry["reads"].as_array().expect("an index entry's reads").clone();
@@ -615,12 +628,20 @@ impl UserCache {
     }
 
     fn read_index(&self, key: &Hash) -> Option<(PathBuf, serde_json::Value)> {
-        let path = self.read_index.join(crate::artifact::hex(key));
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        let read = |path: PathBuf| match std::fs::read_to_string(&path) {
+            Ok(text) => Some((path, text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => panic!("{}: {e}", path.display()),
         };
+        let name = crate::artifact::hex(key);
+        let local = self.read_index.join(&name);
+        // An archive's staged entry is read where the cache has none, and over a path-dependent marker, which admitting
+        // the archive replaces with it ([`yields_to`]).
+        let path = match self.staged.as_ref().map(|dir| dir.join(&name)).filter(|staged| staged.exists()) {
+            Some(staged) if !local.exists() || yields_to(&local, &staged) => staged,
+            _ => local,
+        };
+        let (path, text) = read(path)?;
         let entry: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         Some((path, entry))
     }
@@ -653,7 +674,7 @@ impl UserCache {
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         // An artifact the store no longer has (pruned) leaves the module to build.
         let stored = crate::artifact::path(&self.read_store, &artifact);
-        if !stored.is_file() { return None; }
+        if !stored.is_file() || crate::build::partial::evicted(&artifact, &stored) { return None; }
         let (reads, missing_reads, has_external_abs) = self.validate_reads(
             entry["reads"].as_array().expect("an index entry's reads"),
             source,
@@ -1351,7 +1372,12 @@ fn relative(dir: &Path, path: &Path) -> PathBuf {
 /// `to` as a hard link to `from`, or a copy across filesystems or where the link is refused (`fs.protected_hardlinks`,
 /// when another user owns `from`), unless it exists; a copy is written beside its place and renamed into it.
 fn link(from: &Path, to: &Path) {
-    if to.exists() { return; }
+    if let Ok(had) = std::fs::metadata(to) {
+        // A partial artifact's prefix there (`build::partial`) yields to the whole artifact, renamed over it, so that what
+        // a reader mapped of the prefix stays as it was; else the file there stays.
+        if std::fs::metadata(from).is_ok_and(|m| m.len() > had.len()) { replace(from, to); }
+        return;
+    }
     let dir = to.parent().expect("a store's directory");
     std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     match std::fs::hard_link(from, to) {
@@ -1364,6 +1390,19 @@ fn link(from: &Path, to: &Path) {
         }
         Err(e) => panic!("{}: {e}", to.display()),
     }
+}
+
+/// `to`, an artifact's file, replaced by `from`, the same artifact's: a link of it (a copy across filesystems), renamed
+/// over `to`.
+fn replace(from: &Path, to: &Path) {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let staging = to.with_extension(format!("{}-{n}.whole", std::process::id()));
+    let made = std::fs::hard_link(from, &staging).or_else(|e| match e.kind() {
+        std::io::ErrorKind::CrossesDevices | std::io::ErrorKind::PermissionDenied => std::fs::copy(from, &staging).map(|_| ()),
+        _ => Err(e),
+    });
+    made.and_then(|()| std::fs::rename(&staging, to)).unwrap_or_else(|e| panic!("{}: {e}", to.display()));
 }
 
 #[cfg(test)]
@@ -2112,6 +2151,7 @@ mod tests {
                 read_modules: root.join("modules"),
                 stamps_dir: Some(stamps_dir.clone()),
                 file_stamps: std::sync::RwLock::new(None),
+                staged: None,
             };
             uc.preload_stamps(&ws);
             assert!(uc.file_stamps.read().unwrap().is_some());
@@ -2174,6 +2214,7 @@ mod tests {
             read_modules: root.join("modules"),
             stamps_dir: None,
             file_stamps: std::sync::RwLock::new(None),
+            staged: None,
         };
         let build = root.join("build");
         let ws = root.join("ws");
@@ -2245,6 +2286,7 @@ mod tests {
             read_modules: root.join("modules"),
             stamps_dir: None,
             file_stamps: std::sync::RwLock::new(None),
+            staged: None,
         };
         for d in [&ws.join("Pkg"), &build, &cache.store, &cache.index, &cache.modules] {
             std::fs::create_dir_all(d).unwrap();

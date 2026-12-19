@@ -1092,7 +1092,7 @@ def appVal : Nat := SymDep.depPure + SymDep.usesLen
 LEAN
 HOME_NAME=psym-pack build psym-pack-build "$w/psym-pack/app" --no-olean; c_sym_pb=$?
 HOME="$w/home-psym-pack" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
-  bash -c 'cd "$1" && exec -a leap "$2" cache pack "$3"' _ "$w/psym-pack/app" "$BIN" "$w/psym-pack/out" \
+  bash -c 'cd "$1" && exec -a leap "$2" cache pack "$3" SymDep' _ "$w/psym-pack/app" "$BIN" "$w/psym-pack/out" \
   > "$out/psym-pack.log" 2>&1; c_sym_pk=$?
 
 # 6. Symlinked package dir (`ws/Pkg -> external/Pkg`) reading workspace-relative `data.txt` (`IO.FS.readFile "data.txt"`)
@@ -5693,3 +5693,338 @@ PY
 slp_rc=$?
 row stock-dep-subset-lean-parser $(( slp_rc == 0 )) "$slp_detail"
 rm -rf "$slp_dir" "$slp_home"
+
+# Canonical external dependency startup roots:
+# 1. Single-target builds over a shared dependency set reuse the warmed `startup/` cache without creating new entries.
+# 2. Competing macro/elaborator handlers preserve the target's effective import order even when leaf traversal reverses image order.
+# 3. Cross-module IR name collisions between unrelated dependencies fall back cleanly to target-scoped roots for a B-only target.
+# 4. Unrelated precompiled dependencies in the shared set do not install or run their native constructors for targets that do not import them.
+cdsr_dir=$(mktemp -d "${TMPDIR:-/tmp}/leap-cdsr-XXXXXX")
+cdsr_home=$w/home-cdsr
+mkdir -p "$cdsr_home/.cache/leap/toolchains"
+ln -sfn "$set" "$cdsr_home/.cache/leap/toolchains/$LEAN_ELAN"
+cdsr_detail=$(
+  set -euo pipefail
+  export HOME="$cdsr_home"
+  mkdir -p "$cdsr_dir/dep/Dep" "$cdsr_dir/dep/c" "$cdsr_dir/app/App"
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$cdsr_dir/dep/lean-toolchain"
+  cat > "$cdsr_dir/dep/c/ctor.c" <<'C'
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+__attribute__((constructor)) static void cdsr_predep_ctor(void) {
+    const char *p = getenv("CDSR_PREDEP_MARKER");
+    if (p && *p) {
+        FILE *f = fopen(p, "a");
+        if (f) {
+            fputs("loaded\n", f);
+            fclose(f);
+        }
+    }
+}
+uint32_t cdsr_predep_val(void) { return 99; }
+C
+  cat > "$cdsr_dir/dep/lakefile.lean" <<'LEAN'
+import Lake
+open Lake DSL
+
+package dep
+
+target ctor.o pkg : System.FilePath := do
+  let oFile := pkg.buildDir / "c" / "ctor.o"
+  let srcJob ← inputTextFile <| pkg.dir / "c" / "ctor.c"
+  buildO oFile srcJob #[] #["-fPIC", "-O2"] "cc"
+
+lean_lib Dep where
+  globs := #[.submodules `Dep]
+
+lean_lib PreDep where
+  precompileModules := true
+  moreLinkObjs := #[ctor.o]
+LEAN
+  cat > "$cdsr_dir/dep/Dep/Plain.lean" <<'LEAN'
+namespace DepPlain
+def plainVal : Nat := 7
+end DepPlain
+LEAN
+  cat > "$cdsr_dir/dep/Dep/Common.lean" <<'LEAN'
+syntax "cdsr_comp_val" : term
+LEAN
+  cat > "$cdsr_dir/dep/Dep/CompA.lean" <<'LEAN'
+import Dep.Common
+macro_rules
+  | `(cdsr_comp_val) => `(1)
+LEAN
+  cat > "$cdsr_dir/dep/Dep/CompB.lean" <<'LEAN'
+import Dep.Common
+macro_rules
+  | `(cdsr_comp_val) => `(2)
+LEAN
+  cat > "$cdsr_dir/dep/Dep/CompZ.lean" <<'LEAN'
+import Dep.CompA
+def fromCompZ : Nat := 10
+LEAN
+  cat > "$cdsr_dir/dep/Dep/CollideA.lean" <<'LEAN'
+import Lean
+namespace SharedMeta
+def answer : Nat := 1
+end SharedMeta
+LEAN
+  cat > "$cdsr_dir/dep/Dep/CollideB.lean" <<'LEAN'
+import Lean
+open Lean Elab Term
+namespace SharedMeta
+def answer : Nat := 2
+elab "cdsr_collide_answer" : term => return mkNatLit answer
+end SharedMeta
+LEAN
+  cat > "$cdsr_dir/dep/Dep/CollideInitA.lean" <<'LEAN'
+import Lean
+open Lean Elab Term
+namespace SharedInit
+def val : Nat := 41
+elab "cdsr_init_a_val" : term => return mkNatLit val
+end SharedInit
+LEAN
+  cat > "$cdsr_dir/dep/Dep/CollideInitB.lean" <<'LEAN'
+namespace SharedInit
+def mkVal : IO Nat := pure 99
+initialize val : Nat ← mkVal
+end SharedInit
+LEAN
+  cat > "$cdsr_dir/dep/Dep/LoneExport.lean" <<'LEAN'
+namespace DepLone
+@[export cdsr_lone_export_sym]
+def loneImpl (_ : Unit) : Nat := 123
+end DepLone
+LEAN
+  cat > "$cdsr_dir/dep/Dep/Hidden.lean" <<'LEAN'
+namespace DepHidden
+initialize hiddenRan : Unit ← do
+  if let some p ← IO.getEnv "CDSR_HIDDEN_MARKER" then
+    IO.FS.writeFile p "ran\n"
+def hiddenVal : Nat := 55
+end DepHidden
+LEAN
+  cat > "$cdsr_dir/dep/PreDep.lean" <<'LEAN'
+namespace PreDep
+@[extern "cdsr_predep_val"]
+opaque preVal : Unit → UInt32
+end PreDep
+LEAN
+  # Pad >= 32 dependency modules so `warm_dependency_set` warms the canonical external prefix.
+  {
+    echo "import Dep.Plain"
+    for i in $(seq -w 1 32); do
+      printf 'namespace DepPad%s\ndef padVal : Nat := %d\nend DepPad%s\n' "$i" "$((10#$i))" "$i" > "$cdsr_dir/dep/Dep/Pad${i}.lean"
+      echo "import Dep.Pad${i}"
+    done
+  } > "$cdsr_dir/dep/Dep/PadAll.lean"
+
+  printf '%s\n' "$LEAN_TOOLCHAIN" > "$cdsr_dir/app/lean-toolchain"
+  cat > "$cdsr_dir/app/lakefile.lean" <<'LEAN'
+import Lake
+open Lake DSL
+
+package app
+
+require dep from "../dep"
+
+@[default_target]
+lean_lib App where
+  globs := #[.submodules `App]
+LEAN
+  cat > "$cdsr_dir/app/App/Plain.lean" <<'LEAN'
+import Dep.PadAll
+def appPlain : Nat := DepPlain.plainVal + 1
+LEAN
+  cat > "$cdsr_dir/app/App/Competing.lean" <<'LEAN'
+import Dep.CompA
+import Dep.CompB
+theorem competing_wins : cdsr_comp_val = 2 := rfl
+LEAN
+  cat > "$cdsr_dir/app/App/UseZ.lean" <<'LEAN'
+import Dep.CompZ
+def appUseZ : Nat := fromCompZ
+LEAN
+  cat > "$cdsr_dir/app/App/UseA.lean" <<'LEAN'
+import Dep.CollideA
+def appUseA : Nat := SharedMeta.answer
+LEAN
+  cat > "$cdsr_dir/app/App/OnlyB.lean" <<'LEAN'
+import Dep.CollideB
+theorem collide_b_wins : cdsr_collide_answer = 2 := rfl
+LEAN
+  cat > "$cdsr_dir/app/App/OnlyInitA.lean" <<'LEAN'
+import Dep.CollideInitA
+theorem collide_init_a_ok : cdsr_init_a_val = 41 := rfl
+LEAN
+  cat > "$cdsr_dir/app/App/UseInitB.lean" <<'LEAN'
+import Dep.CollideInitB
+def useInitB : Nat := SharedInit.val
+LEAN
+  cat > "$cdsr_dir/app/App/UseLoneExport.lean" <<'LEAN'
+import Dep.LoneExport
+def useLoneExport : Nat := DepLone.loneImpl ()
+LEAN
+  cat > "$cdsr_dir/app/App/UseHidden.lean" <<'LEAN'
+import Dep.Hidden
+def useHidden : Nat := DepHidden.hiddenVal
+LEAN
+  cat > "$cdsr_dir/app/App/WsShadow.lean" <<'LEAN'
+import Dep.Plain
+import Lean
+open Lean Elab Term
+namespace SharedMeta
+def answer : Nat := 77
+elab "cdsr_ws_shadow_answer" : term => return mkNatLit answer
+end SharedMeta
+LEAN
+  cat > "$cdsr_dir/app/App/WsShadowUse.lean" <<'LEAN'
+import App.WsShadow
+theorem ws_shadow_wins : cdsr_ws_shadow_answer = 77 := rfl
+LEAN
+  cat > "$cdsr_dir/app/App/WsLoneExtern.lean" <<'LEAN'
+import Dep.Plain
+namespace WsLone
+@[extern "cdsr_lone_export_sym"]
+opaque missingSym : Unit → Nat
+def runMissing : Nat := missingSym ()
+end WsLone
+LEAN
+  cat > "$cdsr_dir/app/App/UsesPre.lean" <<'LEAN'
+import PreDep
+def appUsesPre : UInt32 := PreDep.preVal ()
+LEAN
+
+  marker="$cdsr_dir/predep.marker"
+  # Full build: packs and warms the shared external dependency set (all Dep.* + PreDep).
+  (cd "$cdsr_dir/app" && LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build --no-olean) > "$cdsr_dir/leap-full.log" 2>&1
+  startup_before=$(ls -1 "$HOME/.cache/leap/startup" | sort)
+  [ -n "$startup_before" ] || { echo "expected warmed startup/ entry after full build"; exit 1; }
+
+  # 1 & 4. Edit App.Plain (does not import PreDep or CollideB): must reuse canonical startup/ cache
+  # and must NOT load PreDep's native library constructor.
+  rm -f "$marker"
+  printf '\n-- edit plain\n' >> "$cdsr_dir/app/App/Plain.lean"
+  (cd "$cdsr_dir/app" && CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build --no-olean App.Plain) > "$cdsr_dir/leap-plain.log" 2>&1
+  startup_after_plain=$(ls -1 "$HOME/.cache/leap/startup" | sort)
+  if [ "$startup_before" != "$startup_after_plain" ]; then
+    echo "App.Plain created a new startup/ cache entry instead of reusing the canonical dependency set cache"
+    diff -u <(printf '%s\n' "$startup_before") <(printf '%s\n' "$startup_after_plain") || true
+    exit 1
+  fi
+  if [ -e "$marker" ]; then
+    echo "App.Plain unexpectedly loaded unrelated precompiled dependency PreDep"
+    exit 1
+  fi
+
+  # 2. Edit App.Competing (imports CompA then CompB while CompZ imports CompA): CompB's macro must win
+  # AND reuse the canonical startup/ cache without fallback.
+  printf '\n-- edit competing\n' >> "$cdsr_dir/app/App/Competing.lean"
+  (cd "$cdsr_dir/app" && CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build --no-olean App.Competing) > "$cdsr_dir/leap-competing.log" 2>&1
+  startup_after_comp=$(ls -1 "$HOME/.cache/leap/startup" | sort)
+  if [ "$startup_before" != "$startup_after_comp" ]; then
+    echo "App.Competing created a new startup/ cache entry instead of reusing the canonical dependency set cache"
+    exit 1
+  fi
+  if [ -e "$marker" ]; then
+    echo "App.Competing unexpectedly loaded unrelated precompiled dependency PreDep"
+    exit 1
+  fi
+
+  # 3. Edit App.OnlyB (imports CollideB, not CollideA): must fall back from canonical roots on the
+  # cross-module IR collision and execute CollideB's body (answer = 2).
+  printf '\n-- edit onlyb\n' >> "$cdsr_dir/app/App/OnlyB.lean"
+  (cd "$cdsr_dir/app" && CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build --no-olean App.OnlyB) > "$cdsr_dir/leap-onlyb.log" 2>&1
+  if [ -e "$marker" ]; then
+    echo "App.OnlyB unexpectedly loaded unrelated precompiled dependency PreDep"
+    exit 1
+  fi
+
+  # 3b. Edit App.OnlyInitA (imports CollideInitA where CollideInitB later attaches [init] to the same name):
+  # must fall back and evaluate CollideInitA's normal nullary declaration (41) instead of treating it uninitialized.
+  printf '\n-- edit onlyinita\n' >> "$cdsr_dir/app/App/OnlyInitA.lean"
+  (cd "$cdsr_dir/app" && CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build --no-olean App.OnlyInitA) > "$cdsr_dir/leap-onlyinita.log" 2>&1
+  if [ -e "$marker" ]; then
+    echo "App.OnlyInitA unexpectedly loaded unrelated precompiled dependency PreDep"
+    exit 1
+  fi
+
+  # 3c. Edit App.WsShadowUse (imports workspace App.WsShadow defining SharedMeta.answer = 77 over Dep.Plain):
+  # must NOT inherit unimported Dep.CollideA's head (1) AND must still reuse the canonical startup/ cache.
+  startup_before_ws=$(ls -1 "$HOME/.cache/leap/startup" | sort)
+  printf '\n-- edit wsshadow\n' >> "$cdsr_dir/app/App/WsShadowUse.lean"
+  (cd "$cdsr_dir/app" && CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build --no-olean App.WsShadowUse) > "$cdsr_dir/leap-wsshadow.log" 2>&1
+  if [ -e "$marker" ]; then
+    echo "App.WsShadowUse unexpectedly loaded unrelated precompiled dependency PreDep"
+    exit 1
+  fi
+  if [ "$startup_before_ws" != "$(ls -1 "$HOME/.cache/leap/startup" | sort)" ]; then
+    echo "App.WsShadowUse created a new startup/ cache entry instead of reusing the canonical dependency set cache"
+    exit 1
+  fi
+
+  # 3d. Workspace extern whose only @[export] lives in unrelated Dep.LoneExport must NOT resolve to Dep.LoneExport.
+  cat > "$cdsr_dir/app/App/WsLoneUse.lean" <<'LEAN'
+import App.WsLoneExtern
+#eval WsLone.runMissing
+LEAN
+  if (cd "$cdsr_dir/app" && LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build --no-olean App.WsLoneUse) > "$cdsr_dir/leap-lone.log" 2>&1; then
+    echo "App.WsLoneUse unexpectedly resolved extern from unrelated Dep.LoneExport:"
+    cat "$cdsr_dir/leap-lone.log"
+    exit 1
+  fi
+  if ! grep -q 'missing primitive WsLone\.missingSym' "$cdsr_dir/leap-lone.log"; then
+    echo "App.WsLoneUse failed for unexpected reason:"
+    cat "$cdsr_dir/leap-lone.log"
+    exit 1
+  fi
+  rm -f "$cdsr_dir/app/App/WsLoneUse.lean"
+
+  # 3e. Dynamic Lean.importModules on an unrelated dependency (Dep.Hidden) with an observable initialize action
+  # must fail with "not loaded in this process" and must NOT run or silently skip Dep.Hidden's initializer.
+  hidden_marker="$cdsr_dir/hidden.marker"
+  rm -f "$hidden_marker"
+  cat > "$cdsr_dir/app/App/DynImportHidden.lean" <<'LEAN'
+import Dep.Plain
+import Lean
+open Lean
+#eval show IO Unit from do
+  enableInitializersExecution
+  let _ ← importModules (loadExts := true) #[{ module := `Dep.Hidden }] {}
+LEAN
+  if (cd "$cdsr_dir/app" && CDSR_HIDDEN_MARKER="$hidden_marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build --no-olean App.DynImportHidden) > "$cdsr_dir/leap-dynhidden.log" 2>&1; then
+    echo "App.DynImportHidden unexpectedly succeeded importing masked Dep.Hidden:"
+    cat "$cdsr_dir/leap-dynhidden.log"
+    exit 1
+  fi
+  if ! grep -q 'Dep\.Hidden is not loaded in this process' "$cdsr_dir/leap-dynhidden.log"; then
+    echo "App.DynImportHidden failed for unexpected reason:"
+    cat "$cdsr_dir/leap-dynhidden.log"
+    exit 1
+  fi
+  if [ -e "$hidden_marker" ]; then
+    echo "App.DynImportHidden unexpectedly ran Dep.Hidden initializer"
+    exit 1
+  fi
+  rm -f "$cdsr_dir/app/App/DynImportHidden.lean"
+
+  # 4b. Positive check: editing App.UsesPre (which DOES import PreDep) loads PreDep's native library.
+  printf '\n-- edit usespre\n' >> "$cdsr_dir/app/App/UsesPre.lean"
+  (cd "$cdsr_dir/app" && CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build --no-olean App.UsesPre) > "$cdsr_dir/leap-usespre.log" 2>&1
+  [ -s "$marker" ] || { echo "App.UsesPre failed to load PreDep native library"; exit 1; }
+  echo "ok"
+) 2>&1
+cdsr_rc=$?
+row canonical-dep-startup-roots $(( cdsr_rc == 0 )) "$cdsr_detail"
+rm -rf "$cdsr_dir" "$cdsr_home"
