@@ -305,6 +305,8 @@ impl Scope {
 }
 
 pub type Pending = im::Vector<u32>;
+pub type PersistentMap<K, V> = im::HashMap<K, V, rustc_hash::FxBuildHasher>;
+pub type PersistentSet<K> = im::HashSet<K, rustc_hash::FxBuildHasher>;
 pub type Synth = im::HashMap<u32, SynthKind, std::hash::BuildHasherDefault<rustc_hash::FxHasher>>;
 /// The reference each synthetic metavariable was registered at (`SyntheticMVarDecl.stx`).
 pub type SynthRefs = im::HashMap<u32, Syntax, std::hash::BuildHasherDefault<rustc_hash::FxHasher>>;
@@ -397,14 +399,14 @@ pub(super) struct AuxRegistration {
 /// roll back and replay marks in sync with `effects.entries`.
 #[derive(Default, Clone)]
 pub struct MarkedMeta {
-    set: rustc_hash::FxHashSet<Name>,
-    log: Vec<Name>,
+    set: PersistentSet<Name>,
+    log: im::Vector<Name>,
 }
 
 impl MarkedMeta {
     pub fn insert(&mut self, n: Name) -> bool {
-        if self.set.insert(n) {
-            self.log.push(n);
+        if self.set.insert(n).is_none() {
+            self.log.push_back(n);
             true
         } else {
             false
@@ -425,13 +427,18 @@ impl MarkedMeta {
     }
 
     pub fn truncate(&mut self, len: usize) {
-        for n in self.log.drain(len.min(self.log.len())..) {
+        let keep = len.min(self.log.len());
+        let tail = self.log.split_off(keep);
+        for n in tail {
             self.set.remove(&n);
         }
     }
 
     pub fn since(&self, len: usize) -> Vec<Name> {
-        self.log[len.min(self.log.len())..].to_vec()
+        if len >= self.log.len() {
+            return Vec::new();
+        }
+        self.log.clone().split_off(len).into_iter().collect()
     }
 
     pub fn extend(&mut self, names: &[Name]) {
@@ -441,14 +448,55 @@ impl MarkedMeta {
     }
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct TaskLog {
+    /// Top-level `messages.snapshot_tasks.len()` when this native snapshot task started.
+    pub(crate) lean_before: usize,
+    pub(crate) log: log::MessageLog,
+}
+
+#[derive(Clone)]
+pub(super) struct DeclKernelPos {
+    pub(super) async_check: bool,
+    pub(super) task_logs_at: usize,
+    /// Unique marker ID placed in the live `snapshotTasks` array at `addDecl` time when `async_check` is true.
+    pub(super) marker_id: Option<u64>,
+    pub(super) msg_pos: usize,
+    pub(super) seq: u64,
+    /// Raw `MessageLog` at `addDecl` time for an async check that did not already emit a `warnIfUsesSorry`
+    /// snapshot task (`AddDecl.lean:183`, `CoreM.lean:789`), marked reported only if the kernel refuses.
+    pub(super) inherited_log: Option<lean_meta::LeanMessageLog>,
+}
+
+pub(in crate::elab) struct LiveAddDecl {
+    pub(in crate::elab) async_check: bool,
+    pub(in crate::elab) marker_id: Option<u64>,
+    pub(in crate::elab) inherited_log: Option<lean_meta::LeanMessageLog>,
+}
+
 pub struct Elab<C: Core> {
     /// The lifetime of native term and local-context indices, advanced by `reset`.
     reset_generation: u64,
     pub m: C,
     reference: Syntax,
     messages: log::MessageLog,
-    /// The message logs of the command's snapshot tasks (`Core.logSnapshotTask`), in the order it started them.
-    task_logs: Vec<log::MessageLog>,
+    /// The message logs of the command's snapshot tasks (`Core.logSnapshotTask`), used only when the
+    /// Lean meta runtime is unloaded (otherwise native tasks append directly to `messages.snapshot_tasks`).
+    task_logs: Vec<TaskLog>,
+    /// Whether any native snapshot task in the current command logged an unreported error or `sorry`.
+    task_had_err_or_sorry: bool,
+    /// Nesting depth of active `in_task_log_of` scopes.
+    task_log_depth: u32,
+    /// Offset of the current `with_core_messages` scope inside the enclosing command's messages
+    /// (`Command.liftCoreM` / `liftTermElabM` isolates `Core.State.messages` per declaration).
+    core_msg_base: usize,
+    /// Declarations for which `warn_if_declaration_uses_sorry` already emitted a marked snapshot task
+    /// carrying the Core-local marked message log and `sorry` warning, keyed to its marker ID so
+    /// `note_decl_kernel` reuses that exact task (`AddDecl.lean:181-198`).
+    sorry_marker_decls: rustc_hash::FxHashMap<Name, u64>,
+    /// Core's resolved `Elab.async` flag, marker ID pushed to `Core.State.snapshotTasks`, and inherited message log
+    /// while inside `Lean.addDeclCore`, where `message_scope` is unset.
+    pub(in crate::elab) live_add_decl: Option<LiveAddDecl>,
     /// The `elab_command`s running, which report the task logs started inside them.
     commands_running: usize,
     /// Whether the file command leaves its task logs for the frontend to report after its linters, which may run
@@ -463,9 +511,8 @@ pub struct Elab<C: Core> {
     /// Where each declaration the module added was added (`addDecl`'s reference), for the kernel's later refusal.
     decl_refs: rustc_hash::FxHashMap<Name, Syntax>,
     /// Where `addDecl` added each declaration in the current command, for its kernel check (Lean's `addDecl` task
-    /// under `Elab.async`): whether `Elab.async` was set, the command's task-log count then, and a monotonic sequence
-    /// number ordering kernel tasks at the same task-log boundary.
-    decl_kernel: rustc_hash::FxHashMap<Name, (bool, usize, u64)>,
+    /// under `Elab.async`).
+    decl_kernel: rustc_hash::FxHashMap<Name, DeclKernelPos>,
     decl_kernel_seq: u64,
     /// The declarations added while elaboration errors were suppressed (after a parse error), whose kernel refusal
     /// Lean's `addDecl` logs into the suppressed log.
@@ -482,7 +529,7 @@ pub struct Elab<C: Core> {
     /// Whether the top-level command is the end of input.
     pub end_of_input: bool,
     /// The namespaces this file's `namespace` and `section` commands registered.
-    pub file_namespaces: rustc_hash::FxHashSet<Name>,
+    pub file_namespaces: PersistentSet<Name>,
     /// The namespaces the current command registered that importers do not know yet.
     pub new_namespaces: Vec<Name>,
     /// The elaboration data records the current command made, for importers (`TermElab.lean meta`'s kinds).
@@ -515,7 +562,7 @@ pub struct Elab<C: Core> {
     /// The realizations a restore of the environment took back and no request realized again since: the restored
     /// environment lacks them, so the next request realizes them again (Lean's realization context hands back their
     /// constants and the environment takes them anew).
-    pub(in crate::elab) dropped_realized: rustc_hash::FxHashSet<Name>,
+    pub(in crate::elab) dropped_realized: PersistentSet<Name>,
     /// The current macro scope supplied to quotations, set by command, term, do element and tactic entry.
     pub command_scope: u64,
     /// The macro scope a deriving handler's quotations take: a `withFreshMacroScope`'s, the command's outside one.
@@ -647,12 +694,12 @@ pub struct Elab<C: Core> {
     class_def_checks: Vec<(Name, Syntax)>,
     /// The options each of the module's declarations was made under, native and Lean's: its realizations run under
     /// them, as Lean's realization context keeps the options `enableRealizationsForConst` saw.
-    declaration_options: rustc_hash::FxHashMap<Name, (crate::meta::Opts, lean_meta::ScopeOptions)>,
+    declaration_options: PersistentMap<Name, (crate::meta::Opts, lean_meta::ScopeOptions)>,
     /// The declarations given an inline attribute (the kind as `InlineAttributeKind` numbers them), set before the
     /// command's definitions are compiled: by an attribute application (`true`) or Lean's `setInlineAttribute`.
     pub inline_marks: Vec<(Name, u8, bool)>,
     /// The declarations the command gave `@[extern]` (Lean's `isExtern`).
-    pub extern_decls: rustc_hash::FxHashSet<Name>,
+    pub extern_decls: PersistentSet<Name>,
     /// The declarations Lean's elaboration gives an implementation (`setImplementedBy`), set before the command's
     /// definitions are compiled.
     pub implemented_by: Vec<(Name, Name)>,
@@ -714,7 +761,7 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) branch_decls: rustc_hash::FxHashSet<Name>,
     /// The module's realizations made on an asynchronous proof's branch only: a later declaration's branch lacks them,
     /// and its `realizeConst` realizes them again.
-    pub(in crate::elab) async_realized: rustc_hash::FxHashSet<Name>,
+    pub(in crate::elab) async_realized: PersistentSet<Name>,
     /// Each realization an asynchronous proof made, in order, and how many of them the frontend linters of the commands
     /// before took (`lint_realized`).
     async_log: Vec<Name>,
@@ -724,10 +771,10 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) linter_realized: rustc_hash::FxHashSet<Name>,
     /// Realizations an asynchronous proof made that stay on its branch (not reserved names): the module's
     /// environment does not contain them, so map-declaration extensions export no entry of theirs.
-    pub(in crate::elab) branch_only_realized: rustc_hash::FxHashSet<Name>,
+    pub(in crate::elab) branch_only_realized: PersistentSet<Name>,
     /// The module's private realizations the public view finds through `allRealizations` only: `addDecl` leaves
     /// them out of the public `asyncConstsMap` collection.
-    pub(in crate::elab) private_realizations: rustc_hash::FxHashSet<Name>,
+    pub(in crate::elab) private_realizations: PersistentSet<Name>,
     /// The constants `addAndCompileUnsafe` added (`_unsafe_rec` cliques and `unsafe` definitions), which have no
     /// realization context.
     pub(in crate::elab) unsafe_cliques: rustc_hash::FxHashSet<Name>,
@@ -753,7 +800,7 @@ pub struct Elab<C: Core> {
     /// Realization marks changed since the declaration began, for restoring failed branches.
     pub(in crate::elab) realized_undo: Vec<RealizationUndo>,
     /// What each realization key made: `realizeConst`'s memoized result.
-    pub(in crate::elab) realized_by: rustc_hash::FxHashMap<Name, Realization>,
+    pub(in crate::elab) realized_by: PersistentMap<Name, Realization>,
     /// The owners of the realizations running (`realizeConst`'s action), native and Lean code's, innermost last. A
     /// realization runs in the environment its owner's context holds ([`Elab::can_realize_for`]); its `extraModUses`
     /// and `indirectModUseExt` entries stay there, as `realizeConst` replays it into its caller without them
@@ -767,15 +814,15 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) proof_branch_starts: rustc_hash::FxHashMap<Name, usize>,
     /// The constants each theorem elaborated on a branch of its own added there, in the order the module has them,
     /// itself among them: the theorem's nested constants in Lean's `Environment.asyncConstsMap`.
-    pub proof_branches: rustc_hash::FxHashMap<Name, std::rc::Rc<[Name]>>,
+    pub proof_branches: PersistentMap<Name, std::rc::Rc<[Name]>>,
     /// The constants of `realized_by`: the module's, whichever Lean environment branch realized them, as Lean
     /// memoizes a realization for every branch.
-    pub(in crate::elab) realized_consts: rustc_hash::FxHashSet<Name>,
+    pub(in crate::elab) realized_consts: PersistentSet<Name>,
     /// The module's constants with a realization context (`enableRealizationsForConst`), from where Lean's elaborators
     /// and Lean code give them one, each with its place in the order they got one: only these, and imported constants,
     /// have constants realized for them.
-    pub(in crate::elab) realizations_enabled: rustc_hash::FxHashMap<Name, usize>,
-    pub(in crate::elab) realization_env_len: rustc_hash::FxHashMap<Name, usize>,
+    pub(in crate::elab) realizations_enabled: PersistentMap<Name, usize>,
+    pub(in crate::elab) realization_env_len: PersistentMap<Name, usize>,
     pub(in crate::elab) realizing_env_len: Vec<usize>,
     /// The module's entries of the realizations its environment does not hold: made on a branch Lean code left, they
     /// stay memoized and return to the module when a request replays them into its environment.
@@ -839,14 +886,37 @@ pub struct Elab<C: Core> {
 
 
 impl<C: Core> Elab<C> {
-    /// Whether the declaration `n` was added under `Elab.async`, its kernel check then a task of its own.
-    pub(crate) fn declared_async(&self, n: Name) -> bool {
-        self.decl_kernel.get(&n).map_or(self.m.opts().elab_async, |&(asynchronous, _, _)| asynchronous)
+    /// Allocate a globally unique monotonic kernel-check sequence/marker ID (unique across commands
+    /// and escaped/replayed `IO.Ref` snapshot tasks).
+    pub(in crate::elab) fn alloc_decl_kernel_seq(&mut self) -> u64 {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_MARKER_ID: AtomicU64 = AtomicU64::new(1);
+        NEXT_MARKER_ID.fetch_add(1, Ordering::Relaxed)
     }
 
-    /// The command's task-log count and sequence number when `n`'s kernel check task was placed.
-    pub(crate) fn declared_after_tasks(&self, n: Name) -> Option<(usize, u64)> {
-        self.decl_kernel.get(&n).map(|&(_, tasks, seq)| (tasks, seq))
+    /// Whether the declaration `n` was added under `Elab.async`, its kernel check then a task of its own.
+    pub(crate) fn declared_async(&self, n: Name) -> bool {
+        self.decl_kernel.get(&n).map_or(self.m.opts().elab_async, |p| p.async_check)
+    }
+
+    /// The marker ID pushed into `snapshotTasks` when `n` was added asynchronously, if any.
+    pub(super) fn declared_marker_id(&self, n: Name) -> Option<u64> {
+        self.decl_kernel.get(&n).and_then(|p| p.marker_id)
+    }
+
+    /// The command's native task-log count and sequence number when `n` was added (non-LeanMeta fallback).
+    pub(super) fn declared_task_logs_at(&self, n: Name) -> Option<(usize, u64)> {
+        self.decl_kernel.get(&n).map(|p| (p.task_logs_at, p.seq))
+    }
+
+    /// The command's own message-log position and sequence number when `n` was added synchronously.
+    pub(crate) fn declared_sync_pos(&self, n: Name) -> (usize, u64) {
+        self.decl_kernel.get(&n).map_or((self.messages.len(), u64::MAX), |p| (p.msg_pos, p.seq))
+    }
+
+    /// The raw `MessageLog` captured at `addDecl` time for an async declaration's checking task, if any.
+    pub(super) fn declared_inherited_log(&self, n: Name) -> Option<lean_meta::LeanMessageLog> {
+        self.decl_kernel.get(&n).and_then(|p| p.inherited_log.clone())
     }
 
     /// Roll the auxiliary declarations, auxiliary lemmas and module matchers back to these lengths.
@@ -975,6 +1045,11 @@ impl<C: Core> Elab<C> {
             messages: Default::default(),
             defer_task_logs: false,
             task_logs: Vec::new(),
+            task_had_err_or_sorry: false,
+            task_log_depth: 0,
+            core_msg_base: 0,
+            sorry_marker_decls: Default::default(),
+            live_add_decl: None,
             commands_running: 0,
             pending_diagnostics: Default::default(),
             traces: Default::default(),
@@ -994,7 +1069,7 @@ impl<C: Core> Elab<C> {
             next_scope_id: 1,
             scope_generation: 0,
             parser_scopes: 0,
-            file_namespaces: rustc_hash::FxHashSet::default(),
+            file_namespaces: PersistentSet::default(),
             new_namespaces: Vec::new(),
             new_entries: Default::default(),
             in_file: false,

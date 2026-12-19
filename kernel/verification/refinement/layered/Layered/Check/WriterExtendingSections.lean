@@ -4663,23 +4663,127 @@ private theorem slice_index_rangeFrom_u32_h {s rec : Slice U32} {lo : Usize}
     exact ⟨hc, by simp [Slice.drop]⟩
   · exact (fail_not_ok h).elim
 
-private theorem vec_index_range_triple {v : alloc.vec.Vec (U32 × U64 × U32)}
-    {rec : Slice (U32 × U64 × U32)} {lo hi : Usize}
-    (h : alloc.vec.Vec.index (core.slice.index.SliceIndexRangeUsizeSlice (U32 × U64 × U32)) v
-      { start := lo, «end» := hi } = Result.ok rec) :
-    lo.val ≤ hi.val ∧ hi.val ≤ v.val.length ∧
-      rec.val = (v.val.drop lo.val).take (hi.val - lo.val) := by
-  unfold alloc.vec.Vec.index core.slice.index.SliceIndexRangeUsizeSlice
-    core.slice.index.SliceIndexRangeUsizeSlice.index at h
-  dsimp only at h
+private theorem hint_range {s sl : Slice (U32 × U32)}
+    {back : Slice (U32 × U32) → Slice (U32 × U32)} {lo hi : Usize}
+    (h : core.slice.index.Slice.index_mut
+      (core.slice.index.SliceIndexRangeUsizeSlice (U32 × U32)) s
+      { start := lo, «end» := hi } = Result.ok (sl, back)) :
+    lo.val ≤ hi.val ∧ hi.val ≤ s.val.length ∧
+    sl.val = (s.val.drop lo.val).take (hi.val - lo.val) ∧
+    ∀ t : Slice (U32 × U32), t.val.length = sl.val.length →
+      (back t).val = s.val.take lo.val ++ t.val ++ s.val.drop hi.val := by
+  unfold core.slice.index.Slice.index_mut at h
+  dsimp only [core.slice.index.SliceIndexRangeUsizeSlice] at h
+  unfold core.slice.index.SliceIndexRangeUsizeSlice.index_mut at h
   split at h
-  · rename_i hc
-    cases Result.ok_injective h
-    exact ⟨hc.1, hc.2, by simp [Slice.from_val, List.slice, alloc.vec.Vec.val]⟩
+  · rename_i hcond
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    have hle : lo.val ≤ hi.val := hcond.1
+    have hhi : hi.val ≤ s.val.length := hcond.2
+    refine ⟨hle, hhi, by simp [Slice.from_val, List.slice], ?_⟩
+    intro t ht
+    simp only [Slice.from_val, List.slice, List.length_take, List.length_drop] at ht
+    have hlen : t.val.length = hi.val - lo.val := by omega
+    simp only [Slice.from_val, List.setSlice!, hlen,
+      Nat.min_eq_left (by omega : hi.val - lo.val ≤ s.val.length - lo.val),
+      List.take_of_length_le (by omega : t.val.length ≤ hi.val - lo.val),
+      show lo.val + (hi.val - lo.val) = hi.val by omega, List.append_assoc]
   · exact (fail_not_ok h).elim
 
-private theorem slice_index_triple {s : Slice (U32 × U64 × U32)} {i : Usize}
-    {v : U32 × U64 × U32} (h : Slice.index_usize s i = Result.ok v) :
+private theorem hint_set_word {s : Slice (U32 × U32)} {i : Usize} {x : U32 × U32}
+    {back : U32 × U32 → Slice (U32 × U32)}
+    (h : Slice.index_mut_usize s i = Result.ok (x, back)) (word : U32)
+    (hp : ∀ j (hj : j < s.val.length), j < i.val → (s.val[j]'hj).1 = word) :
+    ∀ j (hj : j < (back (word, x.2)).val.length),
+      j < i.val + 1 → ((back (word, x.2)).val[j]'hj).1 = word := by
+  unfold Slice.index_mut_usize at h
+  obtain ⟨y, _, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  simp only [Slice.set_val_eq, List.length_set]
+  intro j hj hj'
+  rw [List.getElem_set]
+  split
+  · rfl
+  · exact hp j hj (by omega)
+
+private theorem hint_uniform {s : List (U32 × U32)} {word : U32}
+    (h : ∀ j (hj : j < s.length), (s[j]'hj).1 = word) :
+    (s.map Prod.snd).map (fun id => (word, id)) = s := by
+  apply List.ext_getElem
+  · simp
+  intro i h1 h2
+  rw [List.getElem_map, List.getElem_map]
+  exact Prod.ext (h i h2).symm rfl
+
+private theorem hint_scan_uniform {s a : List (U32 × U32)} {word : U32} {lo hi : Nat}
+    (ha : a = (s.drop lo).take (hi - lo))
+    (h : ∀ j (hj : j < s.length), lo ≤ j → j < hi → (s[j]'hj).1 = word) :
+    (a.map Prod.snd).map (fun id => (word, id)) = a := by
+  apply hint_uniform
+  subst a
+  intro j hj
+  rw [List.getElem_take, List.getElem_drop]
+  simp only [List.length_take, List.length_drop] at hj
+  exact h _ _ (by omega) (by omega)
+
+private theorem hint_range_perm {s a b : List (U32 × U32)} {lo hi : Nat} {word : U32}
+    (hle : lo ≤ hi) (ha : a = (s.drop lo).take (hi - lo))
+    (h : ∀ j (hj : j < s.length), lo ≤ j → j < hi → (s[j]'hj).1 = word)
+    (hids : (b.map Prod.snd).Perm (a.map Prod.snd)) :
+    (s.take lo ++ (b.map Prod.snd).map (fun id => (word, id)) ++ s.drop hi).Perm s := by
+  have heq : s.take lo ++ a ++ s.drop hi = s := by
+    rw [ha, List.append_assoc, ← show (s.drop lo).drop (hi - lo) = s.drop hi by
+      rw [List.drop_drop, show lo + (hi - lo) = hi by omega]]
+    rw [List.take_append_drop, List.take_append_drop]
+  have hp := hids.map (fun id => (word, id))
+  rw [hint_scan_uniform ha h] at hp
+  exact ((hp.append_left _).append_right _).trans (by rw [heq])
+
+private theorem hint_succ {s : Slice (U32 × U32)} {i : Usize} (hlt : i < Slice.len s) :
+    (Usize.wrapping_add i 1#usize).val = i.val + 1 := by
+  rw [Usize.wrapping_add_val_eq, UScalar.size_def]
+  have h1u : (1#usize : Usize).val = 1 := Usize.ofNatCore_val_eq _
+  have hbd : i.val + 1 < 2 ^ UScalarTy.Usize.numBits := by
+    have := s.property
+    have := usize_max_lt_pow_h
+    change i.val < s.val.length at hlt
+    omega
+  rw [h1u, Nat.mod_eq_of_lt hbd]
+
+private theorem hint_set_id {s : Slice (U32 × U32)} {i : Usize} {x : U32 × U32}
+    {back : U32 × U32 → Slice (U32 × U32)}
+    (h : Slice.index_mut_usize s i = Result.ok (x, back)) (word : U32) :
+    (back (word, x.2)).val.map Prod.snd = s.val.map Prod.snd := by
+  unfold Slice.index_mut_usize at h
+  obtain ⟨y, hy, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  unfold Slice.index_usize at hy
+  split at hy
+  · exact (fail_not_ok hy).elim
+  · rename_i hget
+    obtain ⟨hlt, hx⟩ := List.getElem?_eq_some_iff.mp hget
+    cases Result.ok_injective hy
+    rw [Slice.set_val_eq, List.map_set]
+    have hi : i.val < (s.val.map Prod.snd).length := by simpa using hlt
+    rw [show (word, y.2).2 = (s.val.map Prod.snd)[i.val]'hi by rw [List.getElem_map, hx]]
+    exact List.set_getElem_self hi
+
+private theorem hint_vec_range {v : alloc.vec.Vec (U32 × U32)} {sl : Slice (U32 × U32)}
+    {back : Slice (U32 × U32) → alloc.vec.Vec (U32 × U32)} {lo hi : Usize}
+    (h : alloc.vec.Vec.index_mut
+      (core.slice.index.SliceIndexRangeUsizeSlice (U32 × U32)) v
+      { start := lo, «end» := hi } = Result.ok (sl, back)) :
+    lo.val ≤ hi.val ∧ hi.val ≤ v.val.length ∧
+    sl.val = (v.val.drop lo.val).take (hi.val - lo.val) ∧
+    ∀ t : Slice (U32 × U32), t.val.length = sl.val.length →
+      (back t).val = v.val.take lo.val ++ t.val ++ v.val.drop hi.val := by
+  unfold alloc.vec.Vec.index_mut at h
+  obtain ⟨⟨a, k⟩, hak, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  exact hint_range (s := v.slice) (lo := lo) (hi := hi) (back := k) hak
+
+private theorem slice_index_pair_h {s : Slice (U32 × U32)} {i : Usize}
+    {v : U32 × U32} (h : Slice.index_usize s i = Result.ok v) :
     ∃ (hi : i.val < s.val.length), v = s.val[i.val]'hi := by
   unfold Slice.index_usize at h
   split at h
@@ -4770,88 +4874,44 @@ private theorem hintKey_mono {n1 m1 n2 m2 : Nat} {nv : NodeView Nat}
       rw [ite_eq_left h2]; rfl
     · simp at h
 
-private theorem unpack_uncached_hintKey_eq {sc : scope_backend.Storage} {e : U32}
-    {node nd : expr_ast.Node} {nodes names : Nat}
+private theorem packed_hintKey_eq {sc : scope_backend.Storage} {e : U32}
+    {p : scope_backend.PackedNode} {nd : expr_ast.Node} {nodes names : U32}
     (hunc : ArenaUncachedMatches sc.packed)
     (hlt : e.val < arenaLen sc.packed)
-    (hu : scope_backend.Storage.unpack_uncached sc e = Result.ok node)
+    (hp : scope_backend.Storage.packed_uncached sc (UScalar.cast .Usize e) = Result.ok p)
     (hc : termCell sc e.val = some nd) :
-    ∀ nv1 nv2, nodeView node = some nv1 → nodeView nd = some nv2 →
-      hintKey nodes names nv1 = hintKey nodes names nv2 := by
-  unfold scope_backend.Storage.unpack_uncached at hu
-  obtain ⟨iu, hiu, hu⟩ := bind_eq_ok hu
-  simp only [lift] at hiu; cases Result.ok_injective hiu
-  obtain ⟨er, her, hu⟩ := bind_eq_ok hu
-  obtain ⟨p, hp, hu⟩ := bind_eq_ok hu
-  have hiuVal : (UScalar.cast UScalarTy.Usize e).val = e.val := usize_cast_u32_val_h e
+    snapshot.encode.packed_hint_key p nodes names = hint_index.key nd nodes names := by
+  unfold scope_backend.Storage.packed_uncached at hp
+  obtain ⟨er, her, hp⟩ := bind_eq_ok hp
   have hpCell : arenaCell sc.packed e.val = some p := by
-    rw [← hiuVal]; exact arena_uncached_eq hunc (by rw [hiuVal]; exact hlt) her hp
-  obtain ⟨nv, hdv, hu⟩ := bind_eq_ok hu
+    rw [← usize_cast_u32_val_h e]
+    exact arena_uncached_eq hunc (by rw [usize_cast_u32_val_h]; exact hlt) her hp
   unfold termCell at hc
   rw [hpCell, opt_some_bind_h] at hc
-  unfold scope_backend.PackedNode.decode_view at hdv
-  intro nv1 nv2 hnv1 hnv2
-  cases hk : p.kind <;> rw [hk] at hdv hc
-  · cases Result.ok_injective hdv; cases Result.ok_injective hu; cases Option.some.inj hc
-    cases Option.some.inj hnv1; cases Option.some.inj hnv2; rfl
-  · cases Result.ok_injective hdv; cases Result.ok_injective hu; cases Option.some.inj hc
-    cases Option.some.inj hnv1; cases Option.some.inj hnv2; rfl
-  · cases Result.ok_injective hdv; cases Result.ok_injective hu; cases Option.some.inj hc
-    cases Option.some.inj hnv1; cases Option.some.inj hnv2; rfl
-  · cases Result.ok_injective hdv
-    obtain ⟨clt, -, hu⟩ := bind_eq_ok hu
-    have hconst : ∃ ua, node = .Const p.a ua := by
-      cases clt with
-      | Empty =>
-        obtain ⟨ua, -, hu⟩ := bind_eq_ok hu; exact ⟨ua, (Result.ok_injective hu).symm⟩
-      | Single l =>
-        obtain ⟨_, -, hu⟩ := bind_eq_ok hu; obtain ⟨ua, -, hu⟩ := bind_eq_ok hu
-        exact ⟨ua, (Result.ok_injective hu).symm⟩
-      | Pooled off =>
-        obtain ⟨_, -, hu⟩ := bind_eq_ok hu; obtain ⟨_, -, hu⟩ := bind_eq_ok hu
-        obtain ⟨_, -, hu⟩ := bind_eq_ok hu; obtain ⟨_, -, hu⟩ := bind_eq_ok hu
-        obtain ⟨ua, -, hu⟩ := bind_eq_ok hu; exact ⟨ua, (Result.ok_injective hu).symm⟩
-    obtain ⟨ua1, rfl⟩ := hconst
-    obtain ⟨ls, -, hc⟩ := Option.bind_eq_some_iff.mp hc
-    obtain ⟨ua2, -, hc⟩ := Option.bind_eq_some_iff.mp hc
-    cases Option.some.inj hc
-    cases Option.some.inj hnv1; cases Option.some.inj hnv2; rfl
-  · cases Result.ok_injective hdv; cases Result.ok_injective hu; cases Option.some.inj hc
-    cases Option.some.inj hnv1; cases Option.some.inj hnv2; rfl
-  · cases Result.ok_injective hdv; cases Result.ok_injective hu; cases Option.some.inj hc
-    cases Option.some.inj hnv1; cases Option.some.inj hnv2; rfl
-  · cases Result.ok_injective hdv; cases Result.ok_injective hu; cases Option.some.inj hc
-    cases Option.some.inj hnv1; cases Option.some.inj hnv2; rfl
-  · obtain ⟨_, -, hdv⟩ := bind_eq_ok hdv; obtain ⟨v1, -, hdv⟩ := bind_eq_ok hdv
-    obtain ⟨b1, -, hdv⟩ := bind_eq_ok hdv
-    cases Result.ok_injective hdv; cases Result.ok_injective hu
+  unfold snapshot.encode.packed_hint_key
+  simp only [scope_backend.PackedNode.impl.kind, scope_backend.PackedNode.unary, Std.bind_ok]
+  cases hk : p.kind <;> rw [hk] at hc
+  · cases Option.some.inj hc; rfl
+  · cases Option.some.inj hc; rfl
+  · cases Option.some.inj hc; rfl
+  · obtain ⟨_, -, hc⟩ := Option.bind_eq_some_iff.mp hc
     obtain ⟨_, -, hc⟩ := Option.bind_eq_some_iff.mp hc
-    obtain ⟨v2, -, hc⟩ := Option.bind_eq_some_iff.mp hc
-    obtain ⟨b2, -, hc⟩ := Option.bind_eq_some_iff.mp hc
-    cases Option.some.inj hc
-    cases Option.some.inj hnv1; cases Option.some.inj hnv2; rfl
-  · obtain ⟨_, -, hdv⟩ := bind_eq_ok hdv; obtain ⟨n1, -, hdv⟩ := bind_eq_ok hdv
-    obtain ⟨i1, -, hdv⟩ := bind_eq_ok hdv
-    cases Result.ok_injective hdv; cases Result.ok_injective hu
+    cases Option.some.inj hc; rfl
+  · cases Option.some.inj hc; rfl
+  · cases Option.some.inj hc; rfl
+  · cases Option.some.inj hc; rfl
+  · obtain ⟨_, -, hc⟩ := Option.bind_eq_some_iff.mp hc
     obtain ⟨_, -, hc⟩ := Option.bind_eq_some_iff.mp hc
-    obtain ⟨n2, -, hc⟩ := Option.bind_eq_some_iff.mp hc
-    obtain ⟨i2, -, hc⟩ := Option.bind_eq_some_iff.mp hc
-    cases Option.some.inj hc
-    cases Option.some.inj hnv1; cases Option.some.inj hnv2; rfl
-  · cases Result.ok_injective hdv
-    obtain ⟨_, -, hu⟩ := bind_eq_ok hu; obtain ⟨_, -, hu⟩ := bind_eq_ok hu
-    obtain ⟨_, -, hu⟩ := bind_eq_ok hu; obtain ⟨a1, -, hu⟩ := bind_eq_ok hu
-    cases Result.ok_injective hu
-    obtain ⟨n2, -, hc⟩ := Option.bind_eq_some_iff.mp hc
-    cases Option.some.inj hc
-    cases Option.some.inj hnv1; cases Option.some.inj hnv2; rfl
-  · cases Result.ok_injective hdv
-    obtain ⟨_, -, hu⟩ := bind_eq_ok hu; obtain ⟨_, -, hu⟩ := bind_eq_ok hu
-    obtain ⟨_, -, hu⟩ := bind_eq_ok hu; obtain ⟨a1, -, hu⟩ := bind_eq_ok hu
-    cases Result.ok_injective hu
-    obtain ⟨s2, -, hc⟩ := Option.bind_eq_some_iff.mp hc
-    cases Option.some.inj hc
-    cases Option.some.inj hnv1; cases Option.some.inj hnv2; rfl
+    obtain ⟨_, -, hc⟩ := Option.bind_eq_some_iff.mp hc
+    cases Option.some.inj hc; rfl
+  · obtain ⟨_, -, hc⟩ := Option.bind_eq_some_iff.mp hc
+    obtain ⟨_, -, hc⟩ := Option.bind_eq_some_iff.mp hc
+    obtain ⟨_, -, hc⟩ := Option.bind_eq_some_iff.mp hc
+    cases Option.some.inj hc; rfl
+  · obtain ⟨_, -, hc⟩ := Option.bind_eq_some_iff.mp hc
+    cases Option.some.inj hc; rfl
+  · obtain ⟨_, -, hc⟩ := Option.bind_eq_some_iff.mp hc
+    cases Option.some.inj hc; rfl
 
 /-- Reachability along `s.hints.previous` from a head `h` to `x`. -/
 private inductive InChain (s : scope_backend.Storage) : U32 → U32 → Prop
@@ -4878,26 +4938,26 @@ private theorem inChain_unique_head {s : scope_backend.Storage} (hc : HintChains
 
 private def NewHintIdOK (input : parse.Input) (nodeCount nameCount : U32) (id : U32) : Prop :=
   id.val < arenaLen input.t.scope.packed ∧
-  ∃ node k, scope_backend.Storage.unpack_uncached input.t.scope id = Result.ok node ∧
-    hint_index.key node nodeCount nameCount = Result.ok (some k)
+  ∃ p k, scope_backend.Storage.packed_uncached input.t.scope (UScalar.cast .Usize id) = Result.ok p ∧
+    snapshot.encode.packed_hint_key p nodeCount nameCount = Result.ok (some k)
 
 private theorem new_hint_entries_loop0_loop0_spec (input : parse.Input) (hok : WriterStoreOK input)
     (nodeCount nameCount : U32) (k0 head0 : U32)
     (hhead0 : hintGet input.t.scope.hints.heads k0 = Result.ok (some head0)) :
-    ∀ (n : Nat) (next : Option U32) (acc out : alloc.vec.Vec (U32 × U64 × U32)),
+    ∀ (n : Nat) (next : Option U32) (acc out : alloc.vec.Vec (U32 × U32)),
       (∀ id, next = some id → id.val < n) →
       (∀ id, next = some id → id.val < termLen input.t.scope ∧ InChain input.t.scope head0 id) →
-      (∀ e ∈ acc.val, NewHintIdOK input nodeCount nameCount e.2.2) →
-      (∀ e ∈ acc.val, ∀ id, next = some id → e.2.2 = id → False) →
-      (∀ e ∈ acc.val, InChain input.t.scope head0 e.2.2 → ∀ id, next = some id → id.val < e.2.2.val) →
-      (∀ e ∈ acc.val, ¬ InChain input.t.scope head0 e.2.2 →
-        ∃ k h, hintGet input.t.scope.hints.heads k = Result.ok (some h) ∧ h ≠ head0 ∧ InChain input.t.scope h e.2.2) →
-      (acc.val.map (·.2.2.val)).Nodup →
+      (∀ e ∈ acc.val, NewHintIdOK input nodeCount nameCount e.2) →
+      (∀ e ∈ acc.val, ∀ id, next = some id → e.2 = id → False) →
+      (∀ e ∈ acc.val, InChain input.t.scope head0 e.2 → ∀ id, next = some id → id.val < e.2.val) →
+      (∀ e ∈ acc.val, ¬ InChain input.t.scope head0 e.2 →
+        ∃ k h, hintGet input.t.scope.hints.heads k = Result.ok (some h) ∧ h ≠ head0 ∧ InChain input.t.scope h e.2) →
+      (acc.val.map (·.2.val)).Nodup →
       snapshot.encode.new_hint_entries_loop0_loop0 next input nodeCount nameCount acc = Result.ok out →
-      (∀ e ∈ out.val, NewHintIdOK input nodeCount nameCount e.2.2) ∧
+      (∀ e ∈ out.val, NewHintIdOK input nodeCount nameCount e.2) ∧
       (∀ e ∈ out.val, ∃ k h, hintGet input.t.scope.hints.heads k = Result.ok (some h) ∧
-        (h = head0 ∨ (∃ e0 ∈ acc.val, e0.2.2 = e.2.2)) ∧ InChain input.t.scope h e.2.2) ∧
-      (out.val.map (·.2.2.val)).Nodup := by
+        (h = head0 ∨ (∃ e0 ∈ acc.val, e0.2 = e.2)) ∧ InChain input.t.scope h e.2) ∧
+      (out.val.map (·.2.val)).Nodup := by
   intro n
   induction n with
   | zero =>
@@ -4907,7 +4967,7 @@ private theorem new_hint_entries_loop0_loop0_spec (input : parse.Input) (hok : W
       rw [snapshot.encode.new_hint_entries_loop0_loop0.eq_1] at h
       cases Result.ok_injective h
       refine ⟨hacc, fun e he => ?_, hnodup⟩
-      by_cases hin : InChain input.t.scope head0 e.2.2
+      by_cases hin : InChain input.t.scope head0 e.2
       · exact ⟨k0, head0, hhead0, .inl rfl, hin⟩
       · obtain ⟨k, hd, hhd, _, hch⟩ := hother e he hin
         exact ⟨k, hd, hhd, .inr ⟨e, he, rfl⟩, hch⟩
@@ -4919,7 +4979,7 @@ private theorem new_hint_entries_loop0_loop0_spec (input : parse.Input) (hok : W
       rw [snapshot.encode.new_hint_entries_loop0_loop0.eq_1] at h
       cases Result.ok_injective h
       refine ⟨hacc, fun e he => ?_, hnodup⟩
-      by_cases hinC : InChain input.t.scope head0 e.2.2
+      by_cases hinC : InChain input.t.scope head0 e.2
       · exact ⟨k0, head0, hhead0, .inl rfl, hinC⟩
       · obtain ⟨k, hd, hhd, _, hch⟩ := hother e he hinC
         exact ⟨k, hd, hhd, .inr ⟨e, he, rfl⟩, hch⟩
@@ -4927,14 +4987,15 @@ private theorem new_hint_entries_loop0_loop0_spec (input : parse.Input) (hok : W
       rw [snapshot.encode.new_hint_entries_loop0_loop0.eq_2] at h
       obtain ⟨s, hs, h1⟩ := bind_eq_ok h
       unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs; cases Result.ok_injective hs
+      obtain ⟨iu, hiu, h1⟩ := bind_eq_ok h1
+      simp only [lift] at hiu; cases Result.ok_injective hiu
       obtain ⟨node, hnode, h2⟩ := bind_eq_ok h1
       obtain ⟨okKey, hkey, h3⟩ := bind_eq_ok h2
       obtain ⟨key, hexp, h4⟩ := bind_eq_ok h3
       have hokSome : okKey = some key := option_expect_some hexp
       rw [hokSome] at hkey
-      obtain ⟨fp, _, h5⟩ := bind_eq_ok h4
-      obtain ⟨acc1, hpush, h6⟩ := bind_eq_ok h5
-      have hpushVal : acc1.val = acc.val ++ [(key, fp, id)] := vec_push_val hpush
+      obtain ⟨acc1, hpush, h6⟩ := bind_eq_ok h4
+      have hpushVal : acc1.val = acc.val ++ [(key, id)] := vec_push_val hpush
       obtain ⟨s1, hs1, h7⟩ := bind_eq_ok h6
       unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs1; cases Result.ok_injective hs1
       obtain ⟨prevO, hprev, h8⟩ := bind_eq_ok h7
@@ -4944,11 +5005,11 @@ private theorem new_hint_entries_loop0_loop0_spec (input : parse.Input) (hok : W
         cases prevO <;> cases Result.ok_injective hcop <;> rfl
       rw [hnext1Eq] at h9
       obtain ⟨hidIn, hidChain⟩ := hin id rfl
-      have hnotMemVal : id.val ∉ acc.val.map (·.2.2.val) := by
+      have hnotMemVal : id.val ∉ acc.val.map (·.2.val) := by
         intro hm
         obtain ⟨e, he, heq⟩ := List.mem_map.mp hm
         exact hnotIn e he id rfl (UScalar.eq_of_val_eq heq)
-      have hnodup1 : (acc1.val.map (·.2.2.val)).Nodup := by
+      have hnodup1 : (acc1.val.map (·.2.val)).Nodup := by
         rw [hpushVal, List.map_append, List.map_singleton]
         exact List.nodup_append.mpr ⟨hnodup, List.nodup_singleton _, fun a ha b hb hEq => by
           simp only [List.mem_singleton] at hb; subst hb; subst hEq; exact hnotMemVal ha⟩
@@ -4968,7 +5029,7 @@ private theorem new_hint_entries_loop0_loop0_spec (input : parse.Input) (hok : W
           have hdown := hok.hintChains.prevDown id p hprev
           rw [hpushVal, List.mem_append] at he
           rcases he with he | he
-          · by_cases hch : InChain input.t.scope head0 e.2.2
+          · by_cases hch : InChain input.t.scope head0 e.2
             · have hltE := hltPrev e he hch id rfl
               have hEqV := congrArg UScalar.val hEq
               omega
@@ -5005,17 +5066,17 @@ private theorem new_hint_entries_loop0_loop0_spec (input : parse.Input) (hok : W
 private theorem new_hint_entries_loop0_spec (input : parse.Input) (hok : WriterStoreOK input)
     (nodeCount nameCount : U32) :
     ∀ (m : Nat) (iter : verified_interner.LocalEntries U32 U32)
-      (acc out : alloc.vec.Vec (U32 × U64 × U32)),
+      (acc out : alloc.vec.Vec (U32 × U32)),
       (Layered.Terms.hintEntries iter).length = m →
       ((Layered.Terms.hintEntries iter).map Prod.fst).Nodup →
       (∀ p ∈ (Layered.Terms.hintEntries iter), hintGet input.t.scope.hints.heads p.1 = Result.ok (some p.2)) →
-      (∀ e ∈ acc.val, NewHintIdOK input nodeCount nameCount e.2.2) →
+      (∀ e ∈ acc.val, NewHintIdOK input nodeCount nameCount e.2) →
       (∀ e ∈ acc.val, ∃ k h, hintGet input.t.scope.hints.heads k = Result.ok (some h) ∧
-        k ∉ (Layered.Terms.hintEntries iter).map Prod.fst ∧ InChain input.t.scope h e.2.2) →
-      (acc.val.map (·.2.2.val)).Nodup →
+        k ∉ (Layered.Terms.hintEntries iter).map Prod.fst ∧ InChain input.t.scope h e.2) →
+      (acc.val.map (·.2.val)).Nodup →
       snapshot.encode.new_hint_entries_loop0 iter input nodeCount nameCount acc = Result.ok out →
-      (∀ e ∈ out.val, NewHintIdOK input nodeCount nameCount e.2.2) ∧
-      (out.val.map (·.2.2.val)).Nodup := by
+      (∀ e ∈ out.val, NewHintIdOK input nodeCount nameCount e.2) ∧
+      (out.val.map (·.2.val)).Nodup := by
   intro m
   induction m with
   | zero =>
@@ -5041,7 +5102,7 @@ private theorem new_hint_entries_loop0_spec (input : parse.Input) (hok : WriterS
       obtain ⟨acc1, hinner, h⟩ := bind_eq_ok h
       have hpHead := hheads p (by rw [hval]; simp)
       have hheadIn := hok.hintChains.headsIn p.1 p.2 hpHead
-      have haccNotIn : ∀ e ∈ acc.val, ¬ InChain input.t.scope p.2 e.2.2 := by
+      have haccNotIn : ∀ e ∈ acc.val, ¬ InChain input.t.scope p.2 e.2 := by
         intro e he hch
         obtain ⟨k, hd, hhd, hkNot, hch'⟩ := haccCh e he
         have hhdEq := inChain_unique_head hok.hintChains hhd hpHead hch' hch
@@ -5100,11 +5161,11 @@ private theorem nodup_nat_length_le {l : List Nat} {N : Nat}
 private theorem write_hint_bucket_loop0_spec {W : Type}
     (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
     (hs : SinkFollows wi si abs) (P : U32 → Prop)
-    (new : Slice (U32 × U64 × U32)) (input : parse.Input)
+    (new : Slice (U32 × U32)) (input : parse.Input)
     (hnewLen : new.val.length ≤ U32.max)
-    (hnewP : ∀ e ∈ new.val, P e.2.2) :
+    (hnewP : ∀ e ∈ new.val, P e.2) :
     ∀ (m : Nat) (out out' : flat.writer.Writer W) (written written' : U32)
-      (iter : core.slice.iter.Iter (U32 × U64 × U32)),
+      (iter : core.slice.iter.Iter (U32 × U32)),
       iter.slice = new → iter.i ≤ new.val.length → new.val.length - iter.i = m →
       snapshot.encode.write_hint_bucket_loop0 wi si new out input written iter =
         Result.ok (.Ok written', out') →
@@ -5151,8 +5212,6 @@ private theorem write_hint_bucket_loop0_spec {W : Type}
     cases Result.ok_injective hnext
     obtain ⟨s, hs0, h⟩ := bind_eq_ok h
     set e := iter.slice[iter.i]'hlt
-    obtain ⟨lo, hlo, hs0⟩ := bind_eq_ok hs0
-    simp only [lift] at hlo; cases Result.ok_injective hlo
     obtain ⟨s1, hs1, hs0⟩ := bind_eq_ok hs0
     simp only [lift] at hs1; cases Result.ok_injective hs1
     obtain ⟨⟨rW, out1⟩, hWrite, hs0⟩ := bind_eq_ok hs0
@@ -5167,7 +5226,7 @@ private theorem write_hint_bucket_loop0_spec {W : Type}
       refine ⟨hwLe, hwDiff, fun d0 c0 hx0 => ?_⟩
       obtain ⟨dmid, cmid, hxmid, hd0m, -, hvMid⟩ := u32s_view hs hx0 hWrite
       obtain ⟨d1, c1, wsR, hx1, hdm1, hother1, hsec1, hlenR, hPR⟩ := hrest dmid cmid hxmid
-      refine ⟨d1, c1, [UScalar.cast .U32 e.2.1, e.2.2] ++ wsR, hx1, Nat.le_trans hd0m hdm1,
+      refine ⟨d1, c1, [e.1, e.2] ++ wsR, hx1, Nat.le_trans hd0m hdm1,
         fun j hj => ?_, ?_, by simp [hlenR]; omega, fun j hj => ?_⟩
       · rw [hother1 j hj, hvMid j, show flat.HINTS.val = HINTS from sec_HINTS_val, ite_eq_right hj]
       · rw [hsec1, hvMid (HINTS - 1), show flat.HINTS.val = HINTS from sec_HINTS_val, ite_eq_left rfl,
@@ -5223,8 +5282,8 @@ private theorem prependHintPair {W : Type} {wi : core.io.write.Write W} {si : co
 private theorem write_hint_bucket_loop1_loop0_spec {W : Type}
     (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
     (hs : SinkFollows wi si abs) (P : U32 → Prop)
-    (new : Slice (U32 × U64 × U32)) (input : parse.Input) (old_pairs oi : Usize)
-    (hnewP : ∀ e ∈ new.val, P e.2.2) :
+    (new : Slice (U32 × U32)) (input : parse.Input) (old_pairs oi : Usize)
+    (hnewP : ∀ e ∈ new.val, P e.2) :
     ∀ (m : Nat) (out out' : flat.writer.Writer W) (written written' : U32) (nj : Usize),
       nj.val ≤ new.val.length → new.val.length - nj.val = m →
       snapshot.encode.write_hint_bucket_loop1_loop0 wi si new out input written old_pairs oi nj =
@@ -5254,9 +5313,7 @@ private theorem write_hint_bucket_loop1_loop0_spec {W : Type}
     simp only [hlt, ↓reduceIte] at h
     obtain ⟨t1, ht1, h⟩ := bind_eq_ok h
     obtain ⟨t2, ht2, h⟩ := bind_eq_ok h
-    obtain ⟨hidx, ht2Eq⟩ := slice_index_triple ht2
-    obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
-    simp only [lift] at hi1; cases Result.ok_injective hi1
+    obtain ⟨hidx, ht2Eq⟩ := slice_index_pair_h ht2
     obtain ⟨s, hs0, h⟩ := bind_eq_ok h
     simp only [lift] at hs0; cases Result.ok_injective hs0
     obtain ⟨⟨rW, out1⟩, hWrite, h⟩ := bind_eq_ok h
@@ -5281,7 +5338,7 @@ private theorem write_hint_bucket_loop1_loop0_spec {W : Type}
       refine ⟨by omega, by omega, fun d0 c0 hx0 => ?_⟩
       obtain ⟨dmid, cmid, hxmid, hd0m, -, hvMid⟩ := u32s_view hs hx0 hWrite
       obtain ⟨d1, c1, wsR, hx1, hdm1, hother1, hsec1, hlenR, hPR⟩ := hrest dmid cmid hxmid
-      refine ⟨d1, c1, [UScalar.cast .U32 t1.2.1, t2.2.2] ++ wsR, hx1, Nat.le_trans hd0m hdm1,
+      refine ⟨d1, c1, [t1.1, t2.2] ++ wsR, hx1, Nat.le_trans hd0m hdm1,
         fun j hj => ?_, ?_, by simp [hlenR]; omega, fun j hj => ?_⟩
       · rw [hother1 j hj, hvMid j, show flat.HINTS.val = HINTS from sec_HINTS_val, ite_eq_right hj]
       · rw [hsec1, hvMid (HINTS - 1), show flat.HINTS.val = HINTS from sec_HINTS_val, ite_eq_left rfl,
@@ -5296,11 +5353,11 @@ private theorem write_hint_bucket_loop1_loop0_spec {W : Type}
 private theorem write_hint_bucket_loop1_spec {W : Type}
     (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
     (hs : SinkFollows wi si abs) (P : U32 → Prop)
-    (old_bucket : Slice U32) (new : Slice (U32 × U64 × U32)) (input : parse.Input) (old_pairs : Usize)
+    (old_bucket : Slice U32) (new : Slice (U32 × U32)) (input : parse.Input) (old_pairs : Usize)
     (holdLen : old_bucket.val.length = 2 * old_pairs.val)
     (holdPairsU32 : old_pairs.val ≤ U32.max)
     (holdP : ∀ j (hj : 2 * j + 1 < old_bucket.val.length), P (old_bucket.val[2 * j + 1]'hj))
-    (hnewP : ∀ e ∈ new.val, P e.2.2) :
+    (hnewP : ∀ e ∈ new.val, P e.2) :
     ∀ (m : Nat) (out out' : flat.writer.Writer W) (written written' : U32) (oi nj : Usize),
       oi.val ≤ old_pairs.val → nj.val ≤ new.val.length →
       (old_pairs.val - oi.val) + (new.val.length - nj.val) = m →
@@ -5435,8 +5492,6 @@ private theorem write_hint_bucket_loop1_spec {W : Type}
       obtain ⟨old_id, holdId, hs0⟩ := bind_eq_ok hs0
       obtain ⟨t1, ht1, hs0⟩ := bind_eq_ok hs0
       obtain ⟨t2, ht2, hs0⟩ := bind_eq_ok hs0
-      obtain ⟨new_low, hnewLow, hs0⟩ := bind_eq_ok hs0
-      simp only [lift] at hnewLow; cases Result.ok_injective hnewLow
       obtain ⟨ord, _, hs0⟩ := bind_eq_ok hs0
       obtain ⟨take_old, _, hs0⟩ := bind_eq_ok hs0
       obtain ⟨s1b, hs1b, hs0⟩ := bind_eq_ok hs0
@@ -5520,8 +5575,8 @@ private theorem write_hint_bucket_loop1_spec {W : Type}
                 have hbd : nj.val + 1 < 2 ^ UScalarTy.Usize.numBits := by
                   have := new.property; have := usize_max_lt_pow_h; omega
                 rw [h1u, Nat.mod_eq_of_lt hbd]
-              have hnewIdP : P t2.2.2 := by
-                obtain ⟨hidx, hEq⟩ := slice_index_triple ht2
+              have hnewIdP : P t2.2 := by
+                obtain ⟨hidx, hEq⟩ := slice_index_pair_h ht2
                 exact hEq ▸ hnewP _ (List.getElem_mem hidx)
               obtain ⟨hwLe, hwDiff, hrest⟩ := ih ((old_pairs.val - oi.val) +
                 (new.val.length - (Usize.wrapping_add nj 1#usize).val)) (by omega) outW out' wrM written'
@@ -5534,7 +5589,7 @@ private theorem write_hint_bucket_loop1_spec {W : Type}
 
 private theorem write_hint_bucket_loop1_loop0_inl_ne_ok {W : Type}
     (wi : core.io.write.Write W) (si : core.io.seek.Seek W)
-    (new : Slice (U32 × U64 × U32)) (input : parse.Input) (old_pairs oi : Usize) :
+    (new : Slice (U32 × U32)) (input : parse.Input) (old_pairs oi : Usize) :
     ∀ (m : Nat) (out outE : flat.writer.Writer W) (written : U32) (nj : Usize) (v : U32),
       nj.val ≤ new.val.length → new.val.length - nj.val = m →
       snapshot.encode.write_hint_bucket_loop1_loop0 wi si new out input written old_pairs oi nj ≠
@@ -5552,7 +5607,6 @@ private theorem write_hint_bucket_loop1_loop0_inl_ne_ok {W : Type}
     rw [snapshot.encode.write_hint_bucket_loop1_loop0.eq_1] at h
     have hlt : nj < Slice.len new := by change nj.val < new.val.length; omega
     simp only [hlt, ↓reduceIte] at h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -5576,7 +5630,7 @@ private theorem write_hint_bucket_loop1_loop0_inl_ne_ok {W : Type}
 
 private theorem write_hint_bucket_loop1_inl_ne_ok {W : Type}
     (wi : core.io.write.Write W) (si : core.io.seek.Seek W)
-    (old_bucket : Slice U32) (new : Slice (U32 × U64 × U32)) (input : parse.Input) (old_pairs : Usize) :
+    (old_bucket : Slice U32) (new : Slice (U32 × U32)) (input : parse.Input) (old_pairs : Usize) :
     ∀ (m : Nat) (out outE : flat.writer.Writer W) (written : U32) (oi nj : Usize) (v : U32),
       oi.val ≤ old_pairs.val → nj.val ≤ new.val.length →
       (old_pairs.val - oi.val) + (new.val.length - nj.val) = m →
@@ -5647,7 +5701,6 @@ private theorem write_hint_bucket_loop1_inl_ne_ok {W : Type}
       obtain ⟨_, _, hs0⟩ := bind_eq_ok hs0
       obtain ⟨_, _, hs0⟩ := bind_eq_ok hs0
       obtain ⟨_, _, hs0⟩ := bind_eq_ok hs0
-      obtain ⟨_, _, hs0⟩ := bind_eq_ok hs0
       obtain ⟨take_old, _, hs0⟩ := bind_eq_ok hs0
       obtain ⟨s1b, hs1b, hs0⟩ := bind_eq_ok hs0
       obtain ⟨s2b, hs2b, hs0⟩ := bind_eq_ok hs0
@@ -5694,7 +5747,6 @@ private theorem write_hint_bucket_loop1_inl_ne_ok {W : Type}
       simp only [hnjLt, ↓reduceIte] at hs0
       have hoiLt' : oi.val < old_pairs.val := hoiLt
       have hnjLt' : nj.val < new.val.length := hnjLt
-      obtain ⟨_, _, hs0⟩ := bind_eq_ok hs0
       obtain ⟨_, _, hs0⟩ := bind_eq_ok hs0
       obtain ⟨_, _, hs0⟩ := bind_eq_ok hs0
       obtain ⟨_, _, hs0⟩ := bind_eq_ok hs0
@@ -5764,12 +5816,12 @@ private theorem write_hint_bucket_spec {W : Type}
     (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
     (hs : SinkFollows wi si abs) (P : U32 → Prop)
     (out out' : flat.writer.Writer W) (input : parse.Input)
-    (old_bucket : Slice U32) (new : Slice (U32 × U64 × U32)) (written written' : U32)
+    (old_bucket : Slice U32) (new : Slice (U32 × U32)) (written written' : U32)
     (holdEven : old_bucket.val.length % 2 = 0)
     (holdPairsU32 : old_bucket.val.length / 2 ≤ U32.max)
     (hnewLen : new.val.length ≤ U32.max)
     (holdP : ∀ j (hj : 2 * j + 1 < old_bucket.val.length), P (old_bucket.val[2 * j + 1]'hj))
-    (hnewP : ∀ e ∈ new.val, P e.2.2)
+    (hnewP : ∀ e ∈ new.val, P e.2)
     (h : snapshot.encode.write_hint_bucket wi si out input old_bucket new written =
       Result.ok (.Ok written', out')) :
     written.val ≤ written'.val ∧
@@ -5986,10 +6038,317 @@ private theorem stream_hint_table_ext_loop_spec {W : Type}
         have hk' : k' + 1 < wsR.length := by simp at hk; omega
         simpa using hmonoR k' hk'
 
+private theorem lawfulRustOrd_u32_h :
+    Leap.Statement.LawfulRustOrd core.cmp.OrdU32 (fun a b : U32 => compare a.val b.val) := by
+  refine ⟨⟨fun a => by simp [Ord.compare, compareOfLessAndEq],
+    fun a b => by
+      simp only [Ord.compare, compareOfLessAndEq]
+      split <;> split <;> (try split) <;> simp <;> omega,
+    fun a b c hab hbc => by
+      simp only [Ord.compare, compareOfLessAndEq] at hab hbc ⊢
+      split at hab <;> (try split at hab) <;> split at hbc <;> (try split at hbc) <;>
+        split <;> (try split) <;> simp_all; omega⟩, fun a b => ?_⟩
+  refine ⟨rfl, rfl, ?_, ?_, ?_, ?_⟩
+  · change Result.ok (core.cmp.impls.PartialOrdU32.lt a b) = Result.ok (compare a.val b.val == .lt)
+    congr 1; unfold core.cmp.impls.PartialOrdU32.lt
+    by_cases hlt : a.val < b.val <;> by_cases heq : a.val = b.val <;>
+      simp [Ord.compare, compareOfLessAndEq, hlt, heq]
+  · change Result.ok (core.cmp.impls.PartialOrdU32.le a b) = Result.ok (compare a.val b.val != .gt)
+    congr 1; unfold core.cmp.impls.PartialOrdU32.le
+    by_cases hlt : a.val < b.val
+    · simp [Ord.compare, compareOfLessAndEq, hlt, Nat.le_of_lt hlt]
+    · by_cases heq : a.val = b.val
+      · simp [Ord.compare, compareOfLessAndEq, heq]
+      · have hgt : ¬ a.val ≤ b.val := by omega
+        simp [Ord.compare, compareOfLessAndEq, hlt, heq, hgt]
+  · change Result.ok (core.cmp.impls.PartialOrdU32.gt a b) = Result.ok (compare a.val b.val == .gt)
+    congr 1; unfold core.cmp.impls.PartialOrdU32.gt
+    by_cases hlt : a.val < b.val
+    · have hngt : ¬ b.val < a.val := by omega
+      simp [Ord.compare, compareOfLessAndEq, hlt, hngt]
+    · by_cases heq : a.val = b.val
+      · simp [Ord.compare, compareOfLessAndEq, heq]
+      · have hgt : b.val < a.val := by omega
+        simp [Ord.compare, compareOfLessAndEq, hlt, heq, hgt]
+  · change Result.ok (core.cmp.impls.PartialOrdU32.ge a b) = Result.ok (compare a.val b.val != .lt)
+    congr 1; unfold core.cmp.impls.PartialOrdU32.ge
+    by_cases hlt : a.val < b.val
+    · have hnge : ¬ b.val ≤ a.val := by omega
+      simp [Ord.compare, compareOfLessAndEq, hlt, hnge]
+    · have hge : b.val ≤ a.val := by omega
+      by_cases heq : a.val = b.val <;> simp [Ord.compare, compareOfLessAndEq, hlt, heq, hge]
+
+private theorem lawfulRustOrd_u64_h :
+    Leap.Statement.LawfulRustOrd core.cmp.OrdU64 (fun a b : U64 => compare a.val b.val) := by
+  refine ⟨⟨fun a => by simp [Ord.compare, compareOfLessAndEq],
+    fun a b => by
+      simp only [Ord.compare, compareOfLessAndEq]
+      split <;> split <;> (try split) <;> simp <;> omega,
+    fun a b c hab hbc => by
+      simp only [Ord.compare, compareOfLessAndEq] at hab hbc ⊢
+      split at hab <;> (try split at hab) <;> split at hbc <;> (try split at hbc) <;>
+        split <;> (try split) <;> simp_all; omega⟩, fun a b => ?_⟩
+  refine ⟨rfl, rfl, ?_, ?_, ?_, ?_⟩
+  · change Result.ok (core.cmp.impls.PartialOrdU64.lt a b) = Result.ok (compare a.val b.val == .lt)
+    congr 1; unfold core.cmp.impls.PartialOrdU64.lt
+    by_cases hlt : a.val < b.val <;> by_cases heq : a.val = b.val <;>
+      simp [Ord.compare, compareOfLessAndEq, hlt, heq]
+  · change Result.ok (core.cmp.impls.PartialOrdU64.le a b) = Result.ok (compare a.val b.val != .gt)
+    congr 1; unfold core.cmp.impls.PartialOrdU64.le
+    by_cases hlt : a.val < b.val
+    · simp [Ord.compare, compareOfLessAndEq, hlt, Nat.le_of_lt hlt]
+    · by_cases heq : a.val = b.val
+      · simp [Ord.compare, compareOfLessAndEq, heq]
+      · have hgt : ¬ a.val ≤ b.val := by omega
+        simp [Ord.compare, compareOfLessAndEq, hlt, heq, hgt]
+  · change Result.ok (core.cmp.impls.PartialOrdU64.gt a b) = Result.ok (compare a.val b.val == .gt)
+    congr 1; unfold core.cmp.impls.PartialOrdU64.gt
+    by_cases hlt : a.val < b.val
+    · have hngt : ¬ b.val < a.val := by omega
+      simp [Ord.compare, compareOfLessAndEq, hlt, hngt]
+    · by_cases heq : a.val = b.val
+      · simp [Ord.compare, compareOfLessAndEq, heq]
+      · have hgt : b.val < a.val := by omega
+        simp [Ord.compare, compareOfLessAndEq, hlt, heq, hgt]
+  · change Result.ok (core.cmp.impls.PartialOrdU64.ge a b) = Result.ok (compare a.val b.val != .lt)
+    congr 1; unfold core.cmp.impls.PartialOrdU64.ge
+    by_cases hlt : a.val < b.val
+    · have hnge : ¬ b.val ≤ a.val := by omega
+      simp [Ord.compare, compareOfLessAndEq, hlt, hnge]
+    · have hge : b.val ≤ a.val := by omega
+      by_cases heq : a.val = b.val <;> simp [Ord.compare, compareOfLessAndEq, hlt, heq, hge]
+
+private theorem fill_hint_word_loop_spec (word : U32) :
+    ∀ (m : Nat) (s out : Slice (U32 × U32)) (i : Usize),
+      s.val.length - i.val = m →
+      (∀ j (hj : j < s.val.length), j < i.val → (s.val[j]'hj).1 = word) →
+      snapshot.encode.fill_hint_word_loop s word i = Result.ok out →
+      out.val = (s.val.map Prod.snd).map (fun id => (word, id)) := by
+  intro m
+  induction m with
+  | zero =>
+    intro s out i hm hp h
+    rw [snapshot.encode.fill_hint_word_loop.eq_1] at h
+    have hge : ¬ i < Slice.len s := by change ¬ i.val < s.val.length; omega
+    simp only [hge, ↓reduceIte] at h
+    cases Result.ok_injective h
+    exact (hint_uniform fun j hj => hp j hj (by omega)).symm
+  | succ m ih =>
+    intro s out i hm hp h
+    rw [snapshot.encode.fill_hint_word_loop.eq_1] at h
+    have hlt : i < Slice.len s := by change i.val < s.val.length; omega
+    simp only [hlt, ↓reduceIte] at h
+    obtain ⟨⟨p, back⟩, hget, h⟩ := bind_eq_ok h
+    obtain ⟨next, hnext, h⟩ := bind_eq_ok h
+    simp only [lift] at hnext
+    cases Result.ok_injective hnext
+    have hn := hint_succ hlt
+    have hids := hint_set_id hget word
+    have hl := congrArg List.length hids
+    simp only [List.length_map] at hl
+    rw [← hids]
+    exact ih _ _ _ (by rw [hl, hn]; omega) (by rw [hn]; exact hint_set_word hget word hp) h
+
+private theorem fill_hint_word_spec {s out : Slice (U32 × U32)} {word : U32}
+    (h : snapshot.encode.fill_hint_word s word = Result.ok out) :
+    out.val = (s.val.map Prod.snd).map (fun id => (word, id)) :=
+  fill_hint_word_loop_spec word _ s out 0#usize rfl (fun _ _ hlt => (Nat.not_lt_zero _ hlt).elim) h
+
+private theorem hint_group_perm {s group sorted filled : Slice (U32 × U32)}
+    {back : Slice (U32 × U32) → Slice (U32 × U32)} {lo hi : Usize} {low id : U32}
+    (hfirst : Slice.index_usize s lo = Result.ok (low, id))
+    (hscan : ∀ j (hj : j < s.val.length), lo.val + 1 ≤ j → j < hi.val → (s.val[j]'hj).1 = low)
+    (hborrow : core.slice.index.Slice.index_mut
+      (core.slice.index.SliceIndexRangeUsizeSlice (U32 × U32)) s
+      { start := lo, «end» := hi } = Result.ok (group, back))
+    (hids : (sorted.val.map Prod.snd).Perm (group.val.map Prod.snd))
+    (hfill : filled.val = (sorted.val.map Prod.snd).map (fun id => (low, id))) :
+    (back filled).val.Perm s.val := by
+  obtain ⟨hle, _, hval, hback⟩ := hint_range hborrow
+  have hlen : filled.val.length = group.val.length := by simpa [hfill] using hids.length_eq
+  rw [hback filled hlen, hfill]
+  apply hint_range_perm hle hval _ hids
+  intro j hj hj1 hj2
+  by_cases heq : j = lo.val
+  · subst j
+    obtain ⟨_, hx⟩ := slice_index_pair_h hfirst
+    exact congrArg Prod.fst hx.symm
+  · exact hscan j hj (by omega) hj2
+
+private theorem hint_bucket_valid {v : alloc.vec.Vec (U32 × U32)}
+    {s sorted : Slice (U32 × U32)} {lo hi : Nat} {P : U32 → Prop}
+    (hnewLen : v.val.length ≤ U32.max) (hnewP : ∀ e ∈ v.val, P e.2)
+    (hval : s.val = (v.val.drop lo).take (hi - lo))
+    (hids : (sorted.val.map Prod.snd).Perm (s.val.map Prod.snd)) :
+    sorted.val.length ≤ U32.max ∧ ∀ e ∈ sorted.val, P e.2 := by
+  have hlen : sorted.val.length = s.val.length := by simpa using hids.length_eq
+  constructor
+  · rw [hlen, hval, List.length_take, List.length_drop]; omega
+  · intro e he
+    obtain ⟨f, hf, heq⟩ := List.mem_map.mp (hids.subset (List.mem_map_of_mem he))
+    rw [hval] at hf
+    rw [← heq]
+    exact hnewP f (List.mem_of_mem_drop (List.mem_of_mem_take hf))
+
+private theorem hint_scan_spec {input : parse.Input} {s : Slice (U32 × U32)}
+    {prev start : Usize} {low low1 id : U32} :
+    ∀ (m : Nat) (i stop : Usize),
+      s.val.length - i.val = m →
+      snapshot.encode.order_hint_bucket_loop1_loop0 input s prev start low i low1 id = Result.ok stop →
+      i.val ≤ stop.val ∧ ∀ j (hj : j < s.val.length), i.val ≤ j → j < stop.val → (s.val[j]'hj).1 = low := by
+  intro m
+  induction m with
+  | zero =>
+    intro i stop hm h
+    rw [snapshot.encode.order_hint_bucket_loop1_loop0.eq_1] at h
+    have hge : ¬ i < Slice.len s := by change ¬ i.val < s.val.length; omega
+    simp only [hge, ↓reduceIte, Std.bind_ok] at h
+    cases Result.ok_injective h
+    exact ⟨le_rfl, fun _ _ _ _ => by omega⟩
+  | succ m ih =>
+    intro i stop hm h
+    rw [snapshot.encode.order_hint_bucket_loop1_loop0.eq_1] at h
+    have hlt : i < Slice.len s := by change i.val < s.val.length; omega
+    simp only [hlt, ↓reduceIte] at h
+    obtain ⟨_, hstep, h⟩ := bind_eq_ok h
+    obtain ⟨⟨a, y⟩, hget, hstep⟩ := bind_eq_ok hstep
+    change (if a = low then _ else _) = _ at hstep
+    by_cases heq : a = low
+    · rw [ite_eq_left heq] at hstep
+      obtain ⟨_, hnext, hstep⟩ := bind_eq_ok hstep
+      simp only [lift] at hnext
+      cases Result.ok_injective hnext
+      cases Result.ok_injective hstep
+      have hn := hint_succ hlt
+      obtain ⟨hlo, hc⟩ := ih (Usize.wrapping_add i 1#usize) stop (by omega) h
+      refine ⟨by omega, ?_⟩
+      intro j hj hj1 hj2
+      by_cases hjEq : j = i.val
+      · subst j
+        obtain ⟨_, hx⟩ := slice_index_pair_h hget
+        exact (congrArg Prod.fst hx.symm).trans heq
+      · exact hc j hj (by omega) hj2
+    · rw [ite_eq_right heq] at hstep
+      cases Result.ok_injective hstep
+      cases Result.ok_injective h
+      exact ⟨le_rfl, fun _ _ _ _ => by omega⟩
+
+private theorem hint_low_ids {input : parse.Input} {s out : Slice (U32 × U32)} {i stop : Usize}
+    (h : snapshot.encode.order_hint_bucket_loop0 input s i = Result.ok (out, stop)) :
+    out.val.map Prod.snd = s.val.map Prod.snd := by
+  generalize hm : s.val.length - i.val = m
+  induction m generalizing s i with
+  | zero =>
+    rw [snapshot.encode.order_hint_bucket_loop0.eq_1] at h
+    have hge : ¬ i < Slice.len s := by change ¬ i.val < s.val.length; omega
+    simp only [hge, ↓reduceIte] at h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    rfl
+  | succ m ih =>
+    rw [snapshot.encode.order_hint_bucket_loop0.eq_1] at h
+    have hlt : i < Slice.len s := by change i.val < s.val.length; omega
+    simp only [hlt, ↓reduceIte] at h
+    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨p, back⟩, hget, h⟩ := bind_eq_ok h
+    obtain ⟨word, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, hnext, h⟩ := bind_eq_ok h
+    simp only [lift] at hnext
+    cases Result.ok_injective hnext
+    have hids := hint_set_id hget word
+    have hl := congrArg List.length hids
+    simp only [List.length_map] at hl
+    exact (ih h (by rw [hl, hint_succ hlt]; omega)).trans hids
+
+private theorem hint_high_ids {input : parse.Input} {s out : Slice (U32 × U32)} {i : Usize}
+    (h : snapshot.encode.order_hint_bucket_loop1_loop1 input s i = Result.ok out) :
+    out.val.map Prod.snd = s.val.map Prod.snd := by
+  generalize hm : s.val.length - i.val = m
+  induction m generalizing s i with
+  | zero =>
+    rw [snapshot.encode.order_hint_bucket_loop1_loop1.eq_1] at h
+    have hge : ¬ i < Slice.len s := by change ¬ i.val < s.val.length; omega
+    simp only [hge, ↓reduceIte] at h
+    cases Result.ok_injective h
+    rfl
+  | succ m ih =>
+    rw [snapshot.encode.order_hint_bucket_loop1_loop1.eq_1] at h
+    have hlt : i < Slice.len s := by change i.val < s.val.length; omega
+    simp only [hlt, ↓reduceIte] at h
+    obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨p, back⟩, hget, h⟩ := bind_eq_ok h
+    obtain ⟨word, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, hnext, h⟩ := bind_eq_ok h
+    simp only [lift] at hnext
+    cases Result.ok_injective hnext
+    have hids := hint_set_id hget word
+    have hl := congrArg List.length hids
+    simp only [List.length_map] at hl
+    exact (ih h (by rw [hl, hint_succ hlt]; omega)).trans hids
+
+private theorem hint_groups_perm (hsort : Leap.Statement.SortUnstableByKeyLaw)
+    {input : parse.Input} {s out : Slice (U32 × U32)} {i : Usize}
+    {prev : Usize} (h : snapshot.encode.order_hint_bucket_loop1 input s prev i = Result.ok out) : out.val.Perm s.val := by
+  generalize hm : s.val.length - i.val = m
+  induction m using Nat.strong_induction_on generalizing s i with
+  | ind m ih =>
+    rw [snapshot.encode.order_hint_bucket_loop1.eq_1] at h
+    split at h
+    · rename_i hlt
+      obtain ⟨⟨low, id⟩, hfirst, h⟩ := bind_eq_ok h
+      obtain ⟨_, hn, h⟩ := bind_eq_ok h
+      simp only [lift] at hn
+      cases Result.ok_injective hn
+      obtain ⟨stop, hscan, h⟩ := bind_eq_ok h
+      obtain ⟨hlo, hc⟩ := hint_scan_spec _ _ _ rfl hscan
+      rw [hint_succ hlt] at hlo hc
+      obtain ⟨next, _, h⟩ := bind_eq_ok h
+      have hlt' : s.val.length - stop.val < m := by
+        change i.val < s.val.length at hlt
+        omega
+      split at h
+      · obtain ⟨⟨group, back⟩, hborrow, h⟩ := bind_eq_ok h
+        obtain ⟨high, hhigh, h⟩ := bind_eq_ok h
+        obtain ⟨sorted, hsorted, h⟩ := bind_eq_ok h
+        obtain ⟨filled, hfill, h⟩ := bind_eq_ok h
+        have hkey : ∀ x : U32 × U32,
+            (snapshot.encode.order_hint_bucket.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32U64).call_mut () x =
+              Result.ok (UScalar.wrapping_shl_IScalar (core.convert.num.FromU64U32.from x.1) 32#i32 |||
+                core.convert.num.FromU64U32.from (~~~ x.2), ()) := fun ⟨_, _⟩ => by
+            simp [snapshot.encode.order_hint_bucket.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32U64.call_mut, lift]
+        have hp := (hsort _ _ _ _ () high sorted lawfulRustOrd_u64_h hkey hsorted).1
+        have hids := hp.map Prod.snd
+        rw [hint_high_ids hhigh] at hids
+        have hperm := hint_group_perm hfirst hc hborrow hids (fill_hint_word_spec hfill)
+        exact (ih _ hlt' h (by rw [hperm.length_eq])).trans hperm
+      · exact ih _ hlt' h rfl
+    · cases Result.ok_injective h
+      exact List.Perm.refl _
+
+private theorem order_hint_bucket_ids (hsort : Leap.Statement.SortUnstableByKeyLaw)
+    {input : parse.Input} {s out : Slice (U32 × U32)}
+    (h : snapshot.encode.order_hint_bucket input s = Result.ok out) :
+    (out.val.map Prod.snd).Perm (s.val.map Prod.snd) := by
+  unfold snapshot.encode.order_hint_bucket at h
+  obtain ⟨⟨low, _⟩, hlow, h⟩ := bind_eq_ok h
+  obtain ⟨sorted, hsorted, h⟩ := bind_eq_ok h
+  have hkey : ∀ x : U32 × U32,
+      (snapshot.encode.order_hint_bucket.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32U32).call_mut () x =
+        Result.ok (x.1, ()) := fun ⟨_, _⟩ => rfl
+  have hp := (hsort _ _ _ _ () low sorted lawfulRustOrd_u32_h hkey hsorted).1
+  rw [← hint_low_ids hlow]
+  exact ((hint_groups_perm hsort h).trans hp).map Prod.snd
+
 private theorem write_hints_ext_loop0_loop0_spec {W : Type}
     (out : flat.writer.Writer W) (input : parse.Input) (img : flat.Image)
     (nodeCount nameCount totalKeys oldNodes oldNames : U32)
-    (oldDir oldHints : Slice U32) (newEntries : alloc.vec.Vec (U32 × U64 × U32))
+    (oldDir oldHints : Slice U32) (newEntries : alloc.vec.Vec (U32 × U32))
     (writtenHints : U32) (ni : Usize) (nk : U32) (iter : core.ops.range.Range U32)
     (nk1 : U32) (oldBucket : Slice U32) (i1 i2 i3 i4 : Usize) :
     ∀ (m : Nat) (ni1 niEnd : Usize),
@@ -5997,7 +6356,9 @@ private theorem write_hints_ext_loop0_loop0_spec {W : Type}
       snapshot.encode.write_hints_extending_loop0_loop0 out input img nodeCount nameCount totalKeys
         oldNodes oldNames oldDir oldHints newEntries writtenHints ni nk iter nk1 oldBucket ni1 i1 i2 i3 i4 =
         Result.ok niEnd →
-      ni1.val ≤ niEnd.val ∧ niEnd.val ≤ newEntries.val.length := by
+      ni1.val ≤ niEnd.val ∧ niEnd.val ≤ newEntries.val.length ∧
+        ∀ j (hj : j < newEntries.val.length), ni1.val ≤ j → j < niEnd.val →
+          (newEntries.val[j]'hj).1 = nk1 := by
   intro m
   induction m with
   | zero =>
@@ -6006,14 +6367,14 @@ private theorem write_hints_ext_loop0_loop0_spec {W : Type}
     have hge : ¬ ni1 < alloc.vec.Vec.len newEntries := by change ¬ ni1.val < newEntries.val.length; omega
     simp only [hge, ↓reduceIte, Std.bind_ok] at h
     cases Result.ok_injective h
-    exact ⟨Nat.le_refl _, hle⟩
+    exact ⟨Nat.le_refl _, hle, fun _ _ _ _ => by omega⟩
   | succ m ih =>
     intro ni1 niEnd hle hm h
     rw [snapshot.encode.write_hints_extending_loop0_loop0.eq_1] at h
     have hlt : ni1 < alloc.vec.Vec.len newEntries := by change ni1.val < newEntries.val.length; omega
     simp only [hlt, ↓reduceIte] at h
     obtain ⟨s, hs0, h⟩ := bind_eq_ok h
-    obtain ⟨⟨i6, _, _⟩, _, hs0⟩ := bind_eq_ok hs0
+    obtain ⟨⟨i6, y⟩, hget, hs0⟩ := bind_eq_ok hs0
     change (if i6 = nk1 then _ else _) = _ at hs0
     by_cases hEq : i6 = nk1
     · rw [ite_eq_left hEq] at hs0
@@ -6026,26 +6387,32 @@ private theorem write_hints_ext_loop0_loop0_spec {W : Type}
         have hbd : ni1.val + 1 < 2 ^ UScalarTy.Usize.numBits := by
           have := newEntries.property; have := usize_max_lt_pow_h; omega
         rw [h1u, Nat.mod_eq_of_lt hbd]
-      obtain ⟨h1, h2⟩ := ih (Usize.wrapping_add ni1 1#usize) niEnd (by omega) (by omega) h
-      exact ⟨by omega, h2⟩
+      obtain ⟨h1, h2, hc⟩ := ih (Usize.wrapping_add ni1 1#usize) niEnd (by omega) (by omega) h
+      refine ⟨by omega, h2, ?_⟩
+      intro j hj hlo hhi
+      by_cases hjEq : j = ni1.val
+      · subst j
+        obtain ⟨_, hx⟩ := slice_index_pair_h (s := newEntries.slice) hget
+        exact (congrArg Prod.fst hx.symm).trans hEq
+      · exact hc j hj (by omega) hhi
     · rw [ite_eq_right hEq] at hs0
       cases Result.ok_injective hs0
       cases Result.ok_injective h
-      exact ⟨Nat.le_refl _, hle⟩
+      exact ⟨Nat.le_refl _, hle, fun _ _ _ _ => by omega⟩
 
 private theorem write_hints_ext_loop0_spec {W : Type}
     (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
-    (hs : SinkFollows wi si abs) (P : U32 → Prop)
+    (hs : SinkFollows wi si abs) (P : U32 → Prop) (hsort : Leap.Statement.SortUnstableByKeyLaw)
     (input : parse.Input) (img : flat.Image)
     (nodeCount nameCount totalKeys oldNodes oldNames : U32)
-    (oldDir oldHints : Slice U32) (newEntries : alloc.vec.Vec (U32 × U64 × U32))
+    (oldDir oldHints : Slice U32) (newEntries : alloc.vec.Vec (U32 × U32))
     (i1 i2 i3 i4 : Usize)
     (holdDirMono : ∀ k (hk : k + 1 < oldDir.val.length),
       (oldDir.val[k]'(by omega)).val ≤ (oldDir.val[k + 1]'hk).val ∧
       2 * (oldDir.val[k + 1]'hk).val ≤ oldHints.val.length)
     (holdHintsP : ∀ j (hj : 2 * j + 1 < oldHints.val.length), P (oldHints.val[2 * j + 1]'hj))
     (hnewLen : newEntries.val.length ≤ U32.max)
-    (hnewP : ∀ e ∈ newEntries.val, P e.2.2) :
+    (hnewP : ∀ e ∈ newEntries.val, P e.2) :
     ∀ (m : Nat) (iter : core.ops.range.Range U32) (out out' : flat.writer.Writer W)
       (written : U32) (ni : Usize),
       iter.start.val ≤ iter.end.val → iter.end.val - iter.start.val = m →
@@ -6065,7 +6432,7 @@ private theorem write_hints_ext_loop0_spec {W : Type}
           (∀ k (hk : k + 1 < tableWs.length), (tableWs[k]'(by omega)).val ≤ (tableWs[k + 1]'hk).val) ∧
           ∀ j (hj : 2 * j + 1 < hintWs.length), P (hintWs[2 * j + 1]'hj) := by
   intro m
-  induction m with
+  induction m generalizing newEntries with
   | zero =>
     intro iter out out' written ni hle hm hni h
     rw [snapshot.encode.write_hints_extending_loop0.eq_1] at h
@@ -6184,25 +6551,32 @@ private theorem write_hints_ext_loop0_spec {W : Type}
         have := holdHintsP (i6.val + j) hidx
         simpa [Nat.mul_add, Nat.add_assoc] using this
     obtain ⟨niEnd, hloop0, h⟩ := bind_eq_ok h
-    obtain ⟨hniLeEnd, hniEndLe⟩ := write_hints_ext_loop0_loop0_spec out input img
+    obtain ⟨hniLeEnd, hniEndLe, hword⟩ := write_hints_ext_loop0_loop0_spec out input img
       nodeCount nameCount totalKeys oldNodes oldNames oldDir oldHints newEntries written ni
       iter.start iter1 iter.start oldBucket i1 i2 i3 i4 (newEntries.val.length - ni.val) ni niEnd
       hni rfl hloop0
-    obtain ⟨sNew, hsNew, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, hsNewVal⟩ := vec_index_range_triple hsNew
-    have hsNewLen : sNew.val.length ≤ U32.max := by
-      rw [hsNewVal, List.length_take, List.length_drop]; omega
-    have hsNewP : ∀ e ∈ sNew.val, P e.2.2 := by
-      intro e he
-      rw [hsNewVal] at he
-      exact hnewP e (List.mem_of_mem_drop (List.mem_of_mem_take he))
+    obtain ⟨⟨bucket, back⟩, hborrow, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, hval, hback⟩ := hint_vec_range hborrow
+    obtain ⟨sorted, hsortBucket, h⟩ := bind_eq_ok h
+    have hids := order_hint_bucket_ids hsort hsortBucket
+    have hlen : sorted.val.length = bucket.val.length := by simpa using hids.length_eq
+    obtain ⟨hsNewLen, hsNewP⟩ := hint_bucket_valid hnewLen hnewP hval hids
     obtain ⟨⟨rB, out1⟩, hbucket, h⟩ := bind_eq_ok h
     cases rB with
     | Err _ => obtain ⟨hOk, _⟩ := Prod.mk.inj (Result.ok_injective h); cases hOk
     | Ok val =>
-      obtain ⟨hwLe, hbuckSpec⟩ := write_hint_bucket_spec wi si abs hs P out out1 input oldBucket sNew
+      obtain ⟨hwLe, hbuckSpec⟩ := write_hint_bucket_spec wi si abs hs P out out1 input oldBucket sorted
         written val holdBProps.1 holdBProps.2.1 hsNewLen holdBProps.2.2 hsNewP hbucket
-      have hrest := ih iter1 out1 out' val niEnd (by rw [hend1]; omega) (by rw [hend1]; omega) hniEndLe h
+      obtain ⟨restored, hfill, h⟩ := bind_eq_ok h
+      have hrestore := fill_hint_word_spec hfill
+      have hperm : (back restored).val.Perm newEntries.val := by
+        rw [hback restored (by rw [hrestore, List.length_map, List.length_map, hlen]), hrestore]
+        exact hint_range_perm hniLeEnd hval hword hids
+      have htotal := hperm.length_eq
+      have hP : ∀ e ∈ (back restored).val, P e.2 :=
+        fun e he => hnewP e (hperm.subset he)
+      have hrest := ih (back restored) (by rw [htotal]; exact hnewLen) hP iter1 out1 out' val niEnd
+        (by rw [hend1]; omega) (by rw [hend1]; omega) (by omega) h
       intro d0 c0 hx0
       obtain ⟨dm, cm, wsStep, hxm, hd0m, hotherM, hsecM, hlenStep, hPStep⟩ := hbuckSpec d0 c0 hx0
       obtain ⟨d1, c1, hintR, tableWs, hx1, hdm1, hother1, hsecH1, hsecT1, hevenR, hlenT, h0T, hendT, hmonoT, hPR⟩ :=
@@ -6227,211 +6601,6 @@ private theorem decodeProjection_sizes {f : ImageFormat} {b : ByteArray} {V : Im
       V.nodes.size = d.countOf PACKED_NODES ∧ V.keys.size = d.countOf NAMES := by
   obtain ⟨d, pairs, hld, hkeys, -, -, hnodes, -, -⟩ := decodeProjection_fields h
   exact ⟨d, hld, (decodeAll_at hnodes).1, (decodeAll_at hkeys).1⟩
-
-private theorem lawfulRustOrd_u32_h :
-    Leap.Statement.LawfulRustOrd core.cmp.OrdU32 (fun a b : U32 => compare a.val b.val) := by
-  refine ⟨⟨fun a => by simp [Ord.compare, compareOfLessAndEq],
-    fun a b => by
-      simp only [Ord.compare, compareOfLessAndEq]
-      split <;> split <;> (try split) <;> simp <;> omega,
-    fun a b c hab hbc => by
-      simp only [Ord.compare, compareOfLessAndEq] at hab hbc ⊢
-      split at hab <;> (try split at hab) <;> split at hbc <;> (try split at hbc) <;>
-        split <;> (try split) <;> simp_all; omega⟩, fun a b => ?_⟩
-  refine ⟨rfl, rfl, ?_, ?_, ?_, ?_⟩
-  · change Result.ok (core.cmp.impls.PartialOrdU32.lt a b) = Result.ok (compare a.val b.val == .lt)
-    congr 1; unfold core.cmp.impls.PartialOrdU32.lt
-    by_cases hlt : a.val < b.val <;> by_cases heq : a.val = b.val <;>
-      simp [Ord.compare, compareOfLessAndEq, hlt, heq]
-  · change Result.ok (core.cmp.impls.PartialOrdU32.le a b) = Result.ok (compare a.val b.val != .gt)
-    congr 1; unfold core.cmp.impls.PartialOrdU32.le
-    by_cases hlt : a.val < b.val
-    · simp [Ord.compare, compareOfLessAndEq, hlt, Nat.le_of_lt hlt]
-    · by_cases heq : a.val = b.val
-      · simp [Ord.compare, compareOfLessAndEq, heq]
-      · have hgt : ¬ a.val ≤ b.val := by omega
-        simp [Ord.compare, compareOfLessAndEq, hlt, heq, hgt]
-  · change Result.ok (core.cmp.impls.PartialOrdU32.gt a b) = Result.ok (compare a.val b.val == .gt)
-    congr 1; unfold core.cmp.impls.PartialOrdU32.gt
-    by_cases hlt : a.val < b.val
-    · have hngt : ¬ b.val < a.val := by omega
-      simp [Ord.compare, compareOfLessAndEq, hlt, hngt]
-    · by_cases heq : a.val = b.val
-      · simp [Ord.compare, compareOfLessAndEq, heq]
-      · have hgt : b.val < a.val := by omega
-        simp [Ord.compare, compareOfLessAndEq, hlt, heq, hgt]
-  · change Result.ok (core.cmp.impls.PartialOrdU32.ge a b) = Result.ok (compare a.val b.val != .lt)
-    congr 1; unfold core.cmp.impls.PartialOrdU32.ge
-    by_cases hlt : a.val < b.val
-    · have hnge : ¬ b.val ≤ a.val := by omega
-      simp [Ord.compare, compareOfLessAndEq, hlt, hnge]
-    · have hge : b.val ≤ a.val := by omega
-      by_cases heq : a.val = b.val <;> simp [Ord.compare, compareOfLessAndEq, hlt, heq, hge]
-
-private theorem lawfulRustOrd_u64_h :
-    Leap.Statement.LawfulRustOrd core.cmp.OrdU64 (fun a b : U64 => compare a.val b.val) := by
-  refine ⟨⟨fun a => by simp [Ord.compare, compareOfLessAndEq],
-    fun a b => by
-      simp only [Ord.compare, compareOfLessAndEq]
-      split <;> split <;> (try split) <;> simp <;> omega,
-    fun a b c hab hbc => by
-      simp only [Ord.compare, compareOfLessAndEq] at hab hbc ⊢
-      split at hab <;> (try split at hab) <;> split at hbc <;> (try split at hbc) <;>
-        split <;> (try split) <;> simp_all; omega⟩, fun a b => ?_⟩
-  refine ⟨rfl, rfl, ?_, ?_, ?_, ?_⟩
-  · change Result.ok (core.cmp.impls.PartialOrdU64.lt a b) = Result.ok (compare a.val b.val == .lt)
-    congr 1; unfold core.cmp.impls.PartialOrdU64.lt
-    by_cases hlt : a.val < b.val <;> by_cases heq : a.val = b.val <;>
-      simp [Ord.compare, compareOfLessAndEq, hlt, heq]
-  · change Result.ok (core.cmp.impls.PartialOrdU64.le a b) = Result.ok (compare a.val b.val != .gt)
-    congr 1; unfold core.cmp.impls.PartialOrdU64.le
-    by_cases hlt : a.val < b.val
-    · simp [Ord.compare, compareOfLessAndEq, hlt, Nat.le_of_lt hlt]
-    · by_cases heq : a.val = b.val
-      · simp [Ord.compare, compareOfLessAndEq, heq]
-      · have hgt : ¬ a.val ≤ b.val := by omega
-        simp [Ord.compare, compareOfLessAndEq, hlt, heq, hgt]
-  · change Result.ok (core.cmp.impls.PartialOrdU64.gt a b) = Result.ok (compare a.val b.val == .gt)
-    congr 1; unfold core.cmp.impls.PartialOrdU64.gt
-    by_cases hlt : a.val < b.val
-    · have hngt : ¬ b.val < a.val := by omega
-      simp [Ord.compare, compareOfLessAndEq, hlt, hngt]
-    · by_cases heq : a.val = b.val
-      · simp [Ord.compare, compareOfLessAndEq, heq]
-      · have hgt : b.val < a.val := by omega
-        simp [Ord.compare, compareOfLessAndEq, hlt, heq, hgt]
-  · change Result.ok (core.cmp.impls.PartialOrdU64.ge a b) = Result.ok (compare a.val b.val != .lt)
-    congr 1; unfold core.cmp.impls.PartialOrdU64.ge
-    by_cases hlt : a.val < b.val
-    · have hnge : ¬ b.val ≤ a.val := by omega
-      simp [Ord.compare, compareOfLessAndEq, hlt, hnge]
-    · have hge : b.val ≤ a.val := by omega
-      by_cases heq : a.val = b.val <;> simp [Ord.compare, compareOfLessAndEq, hlt, heq, hge]
-
-private theorem lawfulRustOrd_reverse_h {T : Type} {ord : core.cmp.Ord T} {cmp : T → T → Ordering}
-    (h : Leap.Statement.LawfulRustOrd ord cmp) :
-    Leap.Statement.LawfulRustOrd (core.cmp.Reverse.Insts.CoreCmpOrd ord)
-      (fun a b : core.cmp.Reverse T => cmp b a) := by
-  refine ⟨⟨fun a => h.1.1 a, fun a b => h.1.2.1 b a,
-    fun a b c hab hbc => h.1.2.2 c b a hbc hab⟩, fun a b => ?_⟩
-  have hm := h.2 b a
-  exact ⟨hm.1, hm.2.1, hm.2.2.1, hm.2.2.2.1, hm.2.2.2.2.1, hm.2.2.2.2.2⟩
-
-private def cmpLex4 {W V U T : Type}
-    (cW : W → W → Ordering) (cV : V → V → Ordering) (cU : U → U → Ordering) (cT : T → T → Ordering)
-    (a b : W × V × U × T) : Ordering :=
-  match cW a.1 b.1 with
-  | .eq => match cV a.2.1 b.2.1 with
-    | .eq => match cU a.2.2.1 b.2.2.1 with
-      | .eq => cT a.2.2.2 b.2.2.2
-      | o => o
-    | o => o
-  | o => o
-
-private theorem totalPreorder_lex2 {A B : Type} {cA : A → A → Ordering} {cB : B → B → Ordering}
-    (hA : Leap.Statement.TotalPreorder cA) (hB : Leap.Statement.TotalPreorder cB) :
-    Leap.Statement.TotalPreorder (fun (a b : A × B) => match cA a.1 b.1 with | .eq => cB a.2 b.2 | o => o) := by
-  refine ⟨fun a => by simp [hA.1, hB.1], fun a b => ?_, fun a b c hab hbc => ?_⟩
-  · have h1 := hA.2.1 a.1 b.1; have h2 := hA.2.1 b.1 a.1; have h3 := hB.2.1 a.2 b.2
-    cases c1 : cA a.1 b.1 <;> cases c2 : cA b.1 a.1 <;> simp_all
-  · dsimp only at hab hbc ⊢
-    have h1 := hA.2.2 a.1 b.1 c.1
-    have h2 := hA.2.1 a.1 b.1
-    have h3 := hA.2.1 b.1 c.1
-    have h6 := hA.2.1 a.1 c.1
-    have h4 := hA.2.2 c.1 a.1 b.1
-    have h5 := hA.2.2 b.1 c.1 a.1
-    cases cab : cA a.1 b.1 with
-    | gt => rw [cab] at hab; exact absurd rfl hab
-    | lt =>
-      cases cbc : cA b.1 c.1 with
-      | gt => rw [cbc] at hbc; exact absurd rfl hbc
-      | lt =>
-        cases cac : cA a.1 c.1 with
-        | lt => simp
-        | eq =>
-          have hba : cA b.1 a.1 = .gt := h2.mp cab
-          have hca : cA c.1 a.1 ≠ .gt := fun hgt => by rw [h6.mpr hgt] at cac; cases cac
-          have := h5 (by rw [cbc]; decide) (by intro h; exact hca h)
-          exact absurd hba this
-        | gt => exact absurd (h1 (by rw [cab]; decide) (by rw [cbc]; decide)) (by rw [cac]; decide)
-      | eq =>
-        cases cac : cA a.1 c.1 with
-        | lt => simp
-        | eq =>
-          have hba : cA b.1 a.1 = .gt := h2.mp cab
-          have hca : cA c.1 a.1 ≠ .gt := fun hgt => by rw [h6.mpr hgt] at cac; cases cac
-          exact absurd hba (h5 (by rw [cbc]; decide) hca)
-        | gt => exact absurd (h1 (by rw [cab]; decide) (by rw [cbc]; decide)) (by rw [cac]; decide)
-    | eq =>
-      cases cbc : cA b.1 c.1 with
-      | gt => rw [cbc] at hbc; exact absurd rfl hbc
-      | lt =>
-        cases cac : cA a.1 c.1 with
-        | lt => simp
-        | eq =>
-          have hcb : cA c.1 b.1 = .gt := h3.mp cbc
-          have hca : cA c.1 a.1 ≠ .gt := fun hgt => by rw [h6.mpr hgt] at cac; cases cac
-          exact absurd hcb (h4 hca (by rw [cab]; decide))
-        | gt => exact absurd (h1 (by rw [cab]; decide) (by rw [cbc]; decide)) (by rw [cac]; decide)
-      | eq =>
-        cases cac : cA a.1 c.1 with
-        | lt => simp
-        | eq => rw [cab] at hab; rw [cbc] at hbc; exact hB.2.2 a.2 b.2 c.2 hab hbc
-        | gt => exact absurd (h1 (by rw [cab]; decide) (by rw [cbc]; decide)) (by rw [cac]; decide)
-
-private theorem lawfulRustOrd_tuple4_h {W V U T : Type}
-    {oW : core.cmp.Ord W} {oV : core.cmp.Ord V} {oU : core.cmp.Ord U} {oT : core.cmp.Ord T}
-    {cW : W → W → Ordering} {cV : V → V → Ordering} {cU : U → U → Ordering} {cT : T → T → Ordering}
-    (hW : Leap.Statement.LawfulRustOrd oW cW) (hV : Leap.Statement.LawfulRustOrd oV cV)
-    (hU : Leap.Statement.LawfulRustOrd oU cU) (hT : Leap.Statement.LawfulRustOrd oT cT) :
-    Leap.Statement.LawfulRustOrd (TupleWVUT.Insts.CoreCmpOrd oW oV oU oT) (cmpLex4 cW cV cU cT) := by
-  have htp : Leap.Statement.TotalPreorder (cmpLex4 cW cV cU cT) := by
-    have h2 := totalPreorder_lex2 hU.1 hT.1
-    have h3 := totalPreorder_lex2 hV.1 h2
-    have h4 := totalPreorder_lex2 hW.1 h3
-    exact h4
-  refine ⟨htp, fun a b => ?_⟩
-  have mW := hW.2 a.1 b.1
-  have mV := hV.2 a.2.1 b.2.1
-  have mU := hU.2 a.2.2.1 b.2.2.1
-  have mT := hT.2 a.2.2.2 b.2.2.2
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
-  · unfold TupleWVUT.Insts.CoreCmpOrd TupleWVUT.Insts.CoreCmpOrd.cmp cmpLex4
-    simp only [mW.1, Std.bind_ok]
-    cases cW a.1 b.1 <;> simp [mV.1]
-    cases cV a.2.1 b.2.1 <;> simp [mU.1]
-    cases cU a.2.2.1 b.2.2.1 <;> simp [mT.1]
-  · unfold TupleWVUT.Insts.CoreCmpOrd TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT
-      TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.partial_cmp cmpLex4
-    simp only [mW.2.1, Std.bind_ok]
-    cases cW a.1 b.1 <;> simp [mV.2.1]
-    cases cV a.2.1 b.2.1 <;> simp [mU.2.1]
-    cases cU a.2.2.1 b.2.2.1 <;> simp [mT.2.1]
-  · unfold TupleWVUT.Insts.CoreCmpOrd TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT
-      TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.lt cmpLex4
-    simp only [mW.2.1, Std.bind_ok]
-    cases cW a.1 b.1 <;> simp [mV.2.1]
-    cases cV a.2.1 b.2.1 <;> simp [mU.2.1]
-    cases cU a.2.2.1 b.2.2.1 <;> simp [mT.2.2.1]
-  · unfold TupleWVUT.Insts.CoreCmpOrd TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT
-      TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.le cmpLex4
-    simp only [mW.2.1, Std.bind_ok]
-    cases cW a.1 b.1 <;> simp [mV.2.1]
-    cases cV a.2.1 b.2.1 <;> simp [mU.2.1]
-    cases cU a.2.2.1 b.2.2.1 <;> simp [mT.2.2.2.1]
-  · unfold TupleWVUT.Insts.CoreCmpOrd TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT
-      TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.gt cmpLex4
-    simp only [mW.2.1, Std.bind_ok]
-    cases cW a.1 b.1 <;> simp [mV.2.1]
-    cases cV a.2.1 b.2.1 <;> simp [mU.2.1]
-    cases cU a.2.2.1 b.2.2.1 <;> simp [mT.2.2.2.2.1]
-  · unfold TupleWVUT.Insts.CoreCmpOrd TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT
-      TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.ge cmpLex4
-    simp only [mW.2.1, Std.bind_ok]
-    cases cW a.1 b.1 <;> simp [mV.2.1]
-    cases cV a.2.1 b.2.1 <;> simp [mU.2.1]
-    cases cU a.2.2.1 b.2.2.1 <;> simp [mT.2.2.2.2.2]
 
 private theorem extendedHintReadback {input : parse.Input} {baseImg : alloc.sync.Arc flat.Image}
     (hok : WriterStoreOK input) (hb : ExtendingBaseWitness input baseImg)
@@ -6493,7 +6662,7 @@ private theorem extendedHintReadback {input : parse.Input} {baseImg : alloc.sync
       have bound : totalKeys.val < 2 ^ 32 := totalKeys.hBounds
       unfold hintKeys at htotVal
       omega
-    rcases hPH j hj with ⟨n, hnB, hhkB⟩ | ⟨hidLt, node, k, hunp, hkey⟩
+    rcases hPH j hj with ⟨n, hnB, hhkB⟩ | ⟨hidLt, p, k, hp, hkey⟩
     · have hidLtB : (hintWs[2 * j + 1]'hj).val < hb.baseV.nodes.size := by
         by_contra hge; rw [Array.getElem?_eq_none (Nat.le_of_not_lt hge)] at hnB; cases hnB
       have hnEq : hb.baseV.nodes[(hintWs[2 * j + 1]'hj).val]'hidLtB = n := by
@@ -6520,11 +6689,11 @@ private theorem extendedHintReadback {input : parse.Input} {baseImg : alloc.sync
           Option.map_some, List.getElem?_eq_getElem (show (hintWs[2 * j + 1]'hj).val < V.nodes.toList.length by simpa using hidLtV)] at hget
         simpa using hget
       obtain ⟨nd, hnd, hnv2⟩ := Option.bind_eq_some_iff.mp htermAt
-      obtain ⟨nv1, hnv1, hhk1⟩ := hintKey_of_hint_index_key hkey
-      have hEqHK := unpack_uncached_hintKey_eq (nodes := nodeCount.val) (names := nameCount.val)
-        hok.packedUncached hidLt hunp hnd nv1 _ hnv1 hnv2
+      rw [packed_hintKey_eq hok.packedUncached hidLt hp hnd] at hkey
+      obtain ⟨nv, hnv, hhk⟩ := hintKey_of_hint_index_key hkey
+      cases Option.some.inj (hnv.symm.trans hnv2)
       refine ⟨V.nodes[(hintWs[2 * j + 1]'hj).val]'hidLtV, Array.getElem?_eq_getElem hidLtV, ?_⟩
-      rw [hVnodesSize, hkeysSize, ← hEqHK]; exact hhk1
+      rw [hVnodesSize, hkeysSize]; exact hhk
   have hendVal : (tableWs[totalKeys.val]'(by omega)).val = hintWs.length / 2 := by
     have := hendT (by omega); rw [h0val, Nat.zero_add] at this; exact this
   refine ⟨⟨by rw [hcntHT, hlenT, htotEq],
@@ -6572,17 +6741,13 @@ theorem writeHintsExtendingSpec : WriteHintsExtendingSpec := by
     (Layered.Terms.hintEntries v).length v (alloc.vec.Vec.new _) newEntries rfl hheadsNodup hheadsMem
     (fun _ h => by cases h) (fun _ h => by cases h) List.nodup_nil hloop0
   have hperm : s2.val.Perm newEntries.val := by
-    have hord := lawfulRustOrd_tuple4_h lawfulRustOrd_u32_h lawfulRustOrd_u32_h
-      lawfulRustOrd_u64_h (lawfulRustOrd_reverse_h lawfulRustOrd_u32_h)
-    have hkeyFn : ∀ x : U32 × U64 × U32,
-        (snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnMutTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32 wi si).call_mut () x =
-          Result.ok ((x.1, UScalar.cast .U32 x.2.1, x.2.1, x.2.2), ()) := fun ⟨_, _, _⟩ => by
-      simp [snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnMutTupleShared0TupleU32U64U32TupleU32U32U64ReverseU32.call_mut,
-        lift]
-    have hsp := (hsort _ _ _ _ () s1 s2 hord hkeyFn hsortCall).1
+    have hkeyFn : ∀ x : U32 × U32,
+        (snapshot.encode.write_hints_extending.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32U32 wi si).call_mut () x =
+          Result.ok (x.1, ()) := fun ⟨_, _⟩ => rfl
+    have hsp := (hsort _ _ _ _ () s1 s2 lawfulRustOrd_u32_h hkeyFn hsortCall).1
     rw [hs1Val.1] at hsp
     exact hsp
-  have hnew1OK : ∀ e ∈ (derefBack s2).val, NewHintIdOK input nodeCount nameCount e.2.2 := by
+  have hnew1OK : ∀ e ∈ (derefBack s2).val, NewHintIdOK input nodeCount nameCount e.2 := by
     rw [hs1Val.2]; intro e he; exact hnewOK e (hperm.subset he)
   have hnew1Len : (derefBack s2).val.length ≤ U32.max := by
     rw [hs1Val.2, hperm.length_eq]
@@ -6648,7 +6813,7 @@ theorem writeHintsExtendingSpec : WriteHintsExtendingSpec := by
     have hmem : (oldHints.val[2 * j + 1]'hj).val ∈ baseIds := by
       rw [Option.some.inj hstep]; exact List.getElem_mem _
     exact hBaseIdsOK _ hmem
-  have hmain := write_hints_ext_loop0_spec wi si abs hs P input (alloc.sync.Arc.deref baseImg)
+  have hmain := write_hints_ext_loop0_spec wi si abs hs P hsort input (alloc.sync.Arc.deref baseImg)
     nodeCount nameCount totalKeys oldNodes oldNames oldDir oldHints (derefBack s2)
     flat.PACKED_NODES flat.NAMES flat.HINT_TABLE flat.HINTS
     holdDirMono holdHintsP hnew1Len (fun e he => .inr (hnew1OK e he))

@@ -96,7 +96,7 @@ impl BranchRealizationMemo {
         e.unsafe_cliques.extend(self.unsafe_cliques.into_iter().map(at));
         e.replayed.extend(self.replayed.into_iter().map(at));
         e.proof_branches.extend(self.proof_branches.into_iter().map(|(key, made)|
-            (at(key), made.into_iter().map(at).collect())));
+            (at(key), made.into_iter().map(at).collect::<Rc<[Name]>>())));
         Ok(())
     }
 }

@@ -2339,7 +2339,8 @@ impl<C: Core> Elab<C> {
         };
         if self.has_errors().unwrap_or(false)
             || log_has_err_or_sorry(&self.messages)
-            || self.task_logs.iter().any(log_has_err_or_sorry)
+            || self.task_had_err_or_sorry
+            || self.task_logs.iter().any(|t| log_has_err_or_sorry(&t.log))
         {
             return;
         }

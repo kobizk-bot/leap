@@ -9,7 +9,7 @@ use lean_rt::interp::{R, Rt};
 use lean_rt::obj::{Any, Obj, Ref};
 use lean_rt::view::{Array, Nat, Str};
 use lean_rt::views::{
-    FVarId, LcnfArg, LcnfArgView, LcnfCodeDecl, LcnfLetValue, LcnfLetValueView, LcnfLitValue,
+    Expr, FVarId, LcnfArg, LcnfArgView, LcnfCodeDecl, LcnfLetValue, LcnfLetValueView, LcnfLitValue,
     LcnfLitValueView, Name, NameView,
 };
 use num_bigint::BigInt;
@@ -281,9 +281,34 @@ fn get_usize_pow2_exp(x: u64) -> Option<u64> {
     }
 }
 
-fn emit_shift_fold<C: Core>(
-    rt: &mut Rt<MetaHost<C>>,
-    env_obj: Ref<'_, Any>,
+trait FoldEnv {
+    fn has_shift_decl(&mut self, name: Ref<'_, Name>, phase: u8) -> R<Option<bool>>;
+    fn mk_type_const(&mut self, name: Obj<Name>) -> R<Obj<Expr>>;
+    fn fold_get_obj_tag_nat(&mut self, overlay: &PureOverlay, args: Ref<'_, Array<LcnfArg>>) -> R<ConstFoldOut>;
+}
+
+struct MetaFoldEnv<'r, 'e, C: Core> {
+    rt: &'r mut Rt<MetaHost<C>>,
+    env_obj: Ref<'e, Any>,
+}
+
+impl<C: Core> FoldEnv for MetaFoldEnv<'_, '_, C> {
+    fn has_shift_decl(&mut self, name: Ref<'_, Name>, phase: u8) -> R<Option<bool>> {
+        Ok(env::compiler::lookup_decl_meta_in_env(self.rt, self.env_obj, name, phase)?
+            .map(|opt| opt.is_some()))
+    }
+
+    fn mk_type_const(&mut self, name: Obj<Name>) -> R<Obj<Expr>> {
+        terms::mk_const(self.rt, name, Obj::list_of(std::iter::empty()))
+    }
+
+    fn fold_get_obj_tag_nat(&mut self, overlay: &PureOverlay, args: Ref<'_, Array<LcnfArg>>) -> R<ConstFoldOut> {
+        fold_get_obj_tag_nat(self.rt, self.env_obj, overlay, args)
+    }
+}
+
+fn emit_shift_fold<E: FoldEnv>(
+    fenv: &mut E,
     phase: u8,
     overlay: &mut PureOverlay,
     type_name: &str,
@@ -292,12 +317,12 @@ fn emit_shift_fold<C: Core>(
     exp_lit: Obj<LcnfLitValue>,
 ) -> R<ConstFoldOut> {
     let shift_name = mk_name_2(type_name, shift_op);
-    match env::compiler::lookup_decl_meta_in_env(rt, env_obj, shift_name.borrow(), phase)? {
-        Some(Some(_)) => {}
-        Some(None) => return Ok(ConstFoldOut::None),
+    match fenv.has_shift_decl(shift_name.borrow(), phase)? {
+        Some(true) => {}
+        Some(false) => return Ok(ConstFoldOut::None),
         None => return Ok(ConstFoldOut::FallbackToLean),
     }
-    let ty = terms::mk_const(rt, mk_name_1(type_name), Obj::list_of(std::iter::empty()))?;
+    let ty = fenv.mk_type_const(mk_name_1(type_name))?;
     let bn = overlay.mk_fresh_x_name();
     let aux_decl = overlay.mk_let_decl(bn, ty, Obj::<LcnfLetValue>::lit(exp_lit));
     let aux_fv = aux_decl.borrow().fvar_id().to_owned();
@@ -313,9 +338,8 @@ fn emit_shift_fold<C: Core>(
 
 macro_rules! fold_uint_family {
     ($fn_name:ident, $ty:ty, $bits:expr, $type_str:expr, $get_lit:ident, $mk_lit:ident, $mk_lv:ident) => {
-        fn $fn_name<C: Core>(
-            rt: &mut Rt<MetaHost<C>>,
-            env_obj: Ref<'_, Any>,
+        fn $fn_name<E: FoldEnv>(
+            fenv: &mut E,
             phase: u8,
             overlay: &mut PureOverlay,
             leaf: &[u8],
@@ -354,7 +378,7 @@ macro_rules! fold_uint_family {
                         if x != 0 && x.is_power_of_two() {
                             let exp = x.trailing_zeros() as $ty;
                             return emit_shift_fold(
-                                rt, env_obj, phase, overlay, $type_str, "shiftLeft",
+                                fenv, phase, overlay, $type_str, "shiftLeft",
                                 args.get(1).unwrap().to_owned(), Obj::<LcnfLitValue>::$mk_lit(exp),
                             );
                         }
@@ -363,7 +387,7 @@ macro_rules! fold_uint_family {
                         if y != 0 && y.is_power_of_two() {
                             let exp = y.trailing_zeros() as $ty;
                             return emit_shift_fold(
-                                rt, env_obj, phase, overlay, $type_str, "shiftLeft",
+                                fenv, phase, overlay, $type_str, "shiftLeft",
                                 args.get(0).unwrap().to_owned(), Obj::<LcnfLitValue>::$mk_lit(exp),
                             );
                         }
@@ -385,7 +409,7 @@ macro_rules! fold_uint_family {
                         if y != 0 && y.is_power_of_two() {
                             let exp = y.trailing_zeros() as $ty;
                             return emit_shift_fold(
-                                rt, env_obj, phase, overlay, $type_str, "shiftRight",
+                                fenv, phase, overlay, $type_str, "shiftRight",
                                 args.get(0).unwrap().to_owned(), Obj::<LcnfLitValue>::$mk_lit(exp),
                             );
                         }
@@ -570,9 +594,8 @@ fold_uint_family!(fold_uint16, u16, 16, "UInt16", get_u16_lit, uint16, mk_u16_lv
 fold_uint_family!(fold_uint32, u32, 32, "UInt32", get_u32_lit, uint32, mk_u32_lv);
 fold_uint_family!(fold_uint64, u64, 64, "UInt64", get_u64_lit, uint64, mk_u64_lv);
 
-fn fold_usize<C: Core>(
-    rt: &mut Rt<MetaHost<C>>,
-    env_obj: Ref<'_, Any>,
+fn fold_usize<E: FoldEnv>(
+    fenv: &mut E,
     phase: u8,
     overlay: &mut PureOverlay,
     leaf: &[u8],
@@ -622,7 +645,7 @@ fn fold_usize<C: Core>(
             if let Some(x) = a1 {
                 if let Some(exp) = get_usize_pow2_exp(x) {
                     return emit_shift_fold(
-                        rt, env_obj, phase, overlay, "USize", "shiftLeft",
+                        fenv, phase, overlay, "USize", "shiftLeft",
                         args.get(1).unwrap().to_owned(), Obj::<LcnfLitValue>::usize(exp),
                     );
                 }
@@ -630,7 +653,7 @@ fn fold_usize<C: Core>(
             if let Some(y) = a2 {
                 if let Some(exp) = get_usize_pow2_exp(y) {
                     return emit_shift_fold(
-                        rt, env_obj, phase, overlay, "USize", "shiftLeft",
+                        fenv, phase, overlay, "USize", "shiftLeft",
                         args.get(0).unwrap().to_owned(), Obj::<LcnfLitValue>::usize(exp),
                     );
                 }
@@ -653,7 +676,7 @@ fn fold_usize<C: Core>(
             if let Some(y) = a2 {
                 if let Some(exp) = get_usize_pow2_exp(y) {
                     return emit_shift_fold(
-                        rt, env_obj, phase, overlay, "USize", "shiftRight",
+                        fenv, phase, overlay, "USize", "shiftRight",
                         args.get(0).unwrap().to_owned(), Obj::<LcnfLitValue>::usize(exp),
                     );
                 }
@@ -842,9 +865,8 @@ fn fold_usize<C: Core>(
     Ok(ConstFoldOut::None)
 }
 
-fn fold_nat<C: Core>(
-    rt: &mut Rt<MetaHost<C>>,
-    env_obj: Ref<'_, Any>,
+fn fold_nat<E: FoldEnv>(
+    fenv: &mut E,
     phase: u8,
     overlay: &mut PureOverlay,
     leaf: &[u8],
@@ -950,7 +972,7 @@ fn fold_nat<C: Core>(
             if let Some(y) = a2 {
                 if let Some(exp) = nat_pow2_exp(y) {
                     return emit_shift_fold(
-                        rt, env_obj, phase, overlay, "Nat", "shiftRight",
+                        fenv, phase, overlay, "Nat", "shiftRight",
                         args.get(0).unwrap().to_owned(), Obj::<LcnfLitValue>::nat(Obj::<Nat>::of_u64(exp)),
                     );
                 }
@@ -1339,11 +1361,8 @@ fn fold_get_obj_tag_nat<C: Core>(
     Ok(folded(mk_nat_lv(ctor_val.borrow().cidx().to_owned())))
 }
 
-/// Apply `ConstantFold.builtinFolders` directly in Rust against `overlay`.
-/// Returns `ConstFoldOut::None` if `name` is not a built-in folder or does not fold.
-pub(super) fn try_builtin_constant_fold<C: Core>(
-    rt: &mut Rt<MetaHost<C>>,
-    env_obj: Ref<'_, Any>,
+fn try_builtin_constant_fold_with<E: FoldEnv>(
+    fenv: &mut E,
     phase: u8,
     overlay: &mut PureOverlay,
     name: Ref<'_, Name>,
@@ -1364,16 +1383,16 @@ pub(super) fn try_builtin_constant_fold<C: Core>(
                 }
                 Ok(ConstFoldOut::None)
             }
-            b"getObjTagNat" => fold_get_obj_tag_nat(rt, env_obj, overlay, args),
+            b"getObjTagNat" => fenv.fold_get_obj_tag_nat(overlay, args),
             _ => Ok(ConstFoldOut::None),
         },
         NameView::Str(pre_s) if matches!(pre_s.pre().view(), NameView::Anonymous) => match pre_s.str().bytes() {
-            b"Nat" => fold_nat(rt, env_obj, phase, overlay, leaf, args),
-            b"UInt8" => fold_uint8(rt, env_obj, phase, overlay, leaf, args),
-            b"UInt16" => fold_uint16(rt, env_obj, phase, overlay, leaf, args),
-            b"UInt32" => fold_uint32(rt, env_obj, phase, overlay, leaf, args),
-            b"UInt64" => fold_uint64(rt, env_obj, phase, overlay, leaf, args),
-            b"USize" => fold_usize(rt, env_obj, phase, overlay, leaf, args),
+            b"Nat" => fold_nat(fenv, phase, overlay, leaf, args),
+            b"UInt8" => fold_uint8(fenv, phase, overlay, leaf, args),
+            b"UInt16" => fold_uint16(fenv, phase, overlay, leaf, args),
+            b"UInt32" => fold_uint32(fenv, phase, overlay, leaf, args),
+            b"UInt64" => fold_uint64(fenv, phase, overlay, leaf, args),
+            b"USize" => fold_usize(fenv, phase, overlay, leaf, args),
             b"Bool" => Ok(fold_bool(phase, overlay, leaf, args)),
             b"String" => Ok(fold_string(phase, overlay, leaf, args)),
             b"Char" => Ok(fold_char(phase, overlay, leaf, args)),
@@ -1403,5 +1422,300 @@ pub(super) fn try_builtin_constant_fold<C: Core>(
             _ => Ok(ConstFoldOut::None),
         },
         _ => Ok(ConstFoldOut::None),
+    }
+}
+
+/// Apply `ConstantFold.builtinFolders` directly in Rust against `overlay`.
+/// Returns `ConstFoldOut::None` if `name` is not a built-in folder or does not fold.
+pub(super) fn try_builtin_constant_fold<C: Core>(
+    rt: &mut Rt<MetaHost<C>>,
+    env_obj: Ref<'_, Any>,
+    phase: u8,
+    overlay: &mut PureOverlay,
+    name: Ref<'_, Name>,
+    args: Ref<'_, Array<LcnfArg>>,
+) -> R<ConstFoldOut> {
+    let mut fenv = MetaFoldEnv { rt, env_obj };
+    try_builtin_constant_fold_with(&mut fenv, phase, overlay, name, args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lean_rt::views::{LcnfCodeDeclView, LcnfLetDecl};
+
+    struct TestFoldEnv {
+        has_shift: Option<bool>,
+    }
+
+    impl FoldEnv for TestFoldEnv {
+        fn has_shift_decl(&mut self, _name: Ref<'_, Name>, _phase: u8) -> R<Option<bool>> {
+            Ok(self.has_shift)
+        }
+
+        fn mk_type_const(&mut self, name: Obj<Name>) -> R<Obj<Expr>> {
+            Ok(Obj::<Expr>::const_impl(0, name, Obj::list_of(std::iter::empty())))
+        }
+
+        fn fold_get_obj_tag_nat(&mut self, _overlay: &PureOverlay, _args: Ref<'_, Array<LcnfArg>>) -> R<ConstFoldOut> {
+            Ok(ConstFoldOut::None)
+        }
+    }
+
+    fn bind_let(overlay: &mut PureOverlay, val: Obj<LcnfLetValue>) -> Obj<FVarId> {
+        let ty = Obj::<Expr>::const_impl(0, mk_name_1("lcAny"), Obj::list_of(std::iter::empty()));
+        let bn = overlay.mk_fresh_x_name();
+        let decl: Obj<LcnfLetDecl> = overlay.mk_let_decl(bn, ty, val);
+        decl.borrow().fvar_id().to_owned()
+    }
+
+    fn fvar_arg(fv: &Obj<FVarId>) -> Obj<LcnfArg> {
+        Obj::<LcnfArg>::fvar(fv.clone())
+    }
+
+    fn run_fold(
+        overlay: &mut PureOverlay,
+        phase: u8,
+        name: Obj<Name>,
+        args: Vec<Obj<LcnfArg>>,
+    ) -> ConstFoldOut {
+        let mut fenv = TestFoldEnv { has_shift: Some(true) };
+        let arr = Obj::array_of(args.into_iter());
+        try_builtin_constant_fold_with(&mut fenv, phase, overlay, name.borrow(), arr.borrow())
+            .expect("constant fold should not trap")
+    }
+
+    #[test]
+    fn nat_shift_left_fallback_and_fold() {
+        let mut overlay = PureOverlay::empty_for_test();
+        let x1 = bind_let(&mut overlay, mk_nat_lv(Obj::<Nat>::of_u64(3)));
+        let s4 = bind_let(&mut overlay, mk_nat_lv(Obj::<Nat>::of_u64(4)));
+        let s65537 = bind_let(&mut overlay, mk_nat_lv(Obj::<Nat>::of_u64(65537)));
+        let s_big = bind_let(&mut overlay, mk_nat_lv(Obj::<Nat>::of_big(BigInt::from(1u32) << 80)));
+        let zero = bind_let(&mut overlay, mk_nat_lv(Obj::<Nat>::small(0)));
+
+        // Small shift folds directly.
+        match run_fold(&mut overlay, 0, mk_name_2("Nat", "shiftLeft"), vec![fvar_arg(&x1), fvar_arg(&s4)]) {
+            ConstFoldOut::Folded { aux, value } => {
+                assert!(aux.is_empty());
+                let LcnfLetValueView::Lit(l) = value.borrow().view() else { panic!("expected lit") };
+                let LcnfLitValueView::Nat(n) = l.value().view() else { panic!("expected nat") };
+                assert_eq!(n.val().to_machine::<u64>(), Some(48));
+            }
+            _ => panic!("expected folded 3 << 4"),
+        }
+
+        // Shift > 65536 and BigInt shift fall back to Lean.
+        assert!(matches!(
+            run_fold(&mut overlay, 0, mk_name_2("Nat", "shiftLeft"), vec![fvar_arg(&x1), fvar_arg(&s65537)]),
+            ConstFoldOut::FallbackToLean
+        ));
+        assert!(matches!(
+            run_fold(&mut overlay, 0, mk_name_2("Nat", "shiftLeft"), vec![fvar_arg(&x1), fvar_arg(&s_big)]),
+            ConstFoldOut::FallbackToLean
+        ));
+
+        // 0 << huge folds to 0 without falling back.
+        match run_fold(&mut overlay, 0, mk_name_2("Nat", "shiftLeft"), vec![fvar_arg(&zero), fvar_arg(&s_big)]) {
+            ConstFoldOut::Folded { value, .. } => {
+                let LcnfLetValueView::Lit(l) = value.borrow().view() else { panic!("expected lit") };
+                let LcnfLitValueView::Nat(n) = l.value().view() else { panic!("expected nat") };
+                assert_eq!(n.val().small(), Some(0));
+            }
+            _ => panic!("expected folded 0 << big = 0"),
+        }
+    }
+
+    #[test]
+    fn list_to_array_fallback_on_literals_only() {
+        let mut overlay = PureOverlay::empty_for_test();
+        let nil_v = Obj::<LcnfLetValue>::const_(
+            mk_name_2("List", "nil"),
+            Obj::list_of(std::iter::empty()),
+            Obj::array_of([Obj::<LcnfArg>::erased()].into_iter()),
+        );
+        let nil_fv = bind_let(&mut overlay, nil_v);
+
+        let cons_v = Obj::<LcnfLetValue>::const_(
+            mk_name_2("List", "cons"),
+            Obj::list_of(std::iter::empty()),
+            Obj::array_of([Obj::<LcnfArg>::erased(), fvar_arg(&nil_fv)].into_iter()),
+        );
+        let cons_fv = bind_let(&mut overlay, cons_v);
+
+        let other_fv = overlay.mk_fresh_fvar_id();
+
+        assert!(matches!(
+            run_fold(&mut overlay, 0, mk_name_2("List", "toArray"), vec![Obj::<LcnfArg>::erased(), fvar_arg(&nil_fv)]),
+            ConstFoldOut::FallbackToLean
+        ));
+        assert!(matches!(
+            run_fold(&mut overlay, 0, mk_name_2("List", "toArray"), vec![Obj::<LcnfArg>::erased(), fvar_arg(&cons_fv)]),
+            ConstFoldOut::FallbackToLean
+        ));
+        assert!(matches!(
+            run_fold(&mut overlay, 0, mk_name_2("List", "toArray"), vec![Obj::<LcnfArg>::erased(), fvar_arg(&other_fv)]),
+            ConstFoldOut::None
+        ));
+    }
+
+    #[test]
+    fn usize_32_64_agreement_and_rejection() {
+        let mut overlay = PureOverlay::empty_for_test();
+        let u10 = bind_let(&mut overlay, mk_usize_lv(10));
+        let u20 = bind_let(&mut overlay, mk_usize_lv(20));
+        let u1 = bind_let(&mut overlay, mk_usize_lv(1));
+        let u32_shift = bind_let(&mut overlay, mk_usize_lv(32));
+        let u_hi = bind_let(&mut overlay, mk_usize_lv(1u64 << 32));
+        let u0 = bind_let(&mut overlay, mk_usize_lv(0));
+
+        // 10 + 20 = 30 agrees on 32-bit and 64-bit.
+        match run_fold(&mut overlay, 1, mk_name_2("USize", "add"), vec![fvar_arg(&u10), fvar_arg(&u20)]) {
+            ConstFoldOut::Folded { value, .. } => {
+                let LcnfLetValueView::Lit(l) = value.borrow().view() else { panic!("expected lit") };
+                let LcnfLitValueView::Usize(v) = l.value().view() else { panic!("expected usize") };
+                assert_eq!(v.val(), 30);
+            }
+            _ => panic!("expected USize.add 10 20 to fold"),
+        }
+
+        // 1 << 32 disagrees between 64-bit (1<<32, low32=0) and 32-bit (1<<(32&31) = 1) -> must NOT fold.
+        assert!(matches!(
+            run_fold(&mut overlay, 1, mk_name_2("USize", "shiftLeft"), vec![fvar_arg(&u1), fvar_arg(&u32_shift)]),
+            ConstFoldOut::None
+        ));
+        // decEq / decLt / toNat / div / ofNatClamp disagree for values >= 2^32 -> must NOT fold.
+        assert!(matches!(
+            run_fold(&mut overlay, 1, mk_name_2("USize", "decEq"), vec![fvar_arg(&u_hi), fvar_arg(&u0)]),
+            ConstFoldOut::None
+        ));
+        assert!(matches!(
+            run_fold(&mut overlay, 1, mk_name_2("USize", "toNat"), vec![fvar_arg(&u_hi)]),
+            ConstFoldOut::None
+        ));
+        assert!(matches!(
+            run_fold(&mut overlay, 1, mk_name_2("USize", "decLt"), vec![fvar_arg(&u0), fvar_arg(&u_hi)]),
+            ConstFoldOut::None
+        ));
+        let u2 = bind_let(&mut overlay, mk_usize_lv(2));
+        let u3 = bind_let(&mut overlay, mk_usize_lv(3));
+        // Non-pow2 divisor where 64-bit and 32-bit disagree -> must NOT fold.
+        assert!(matches!(
+            run_fold(&mut overlay, 1, mk_name_2("USize", "div"), vec![fvar_arg(&u_hi), fvar_arg(&u3)]),
+            ConstFoldOut::None
+        ));
+        // Pow2 divisor falls through to USize.shiftRight (valid on both 32-bit and 64-bit).
+        match run_fold(&mut overlay, 1, mk_name_2("USize", "div"), vec![fvar_arg(&u_hi), fvar_arg(&u2)]) {
+            ConstFoldOut::Folded { aux, value } => {
+                assert_eq!(aux.len(), 1);
+                let LcnfLetValueView::Const(c) = value.borrow().view() else { panic!("expected shiftRight const") };
+                assert!(is_name_2(c.decl_name(), b"USize", b"shiftRight"));
+            }
+            _ => panic!("expected USize.div (1<<32) 2 to fall through to shiftRight"),
+        }
+        // USize.toNat 10 agrees -> folds to Nat 10.
+        match run_fold(&mut overlay, 1, mk_name_2("USize", "toNat"), vec![fvar_arg(&u10)]) {
+            ConstFoldOut::Folded { value, .. } => {
+                let LcnfLetValueView::Lit(l) = value.borrow().view() else { panic!("expected lit") };
+                let LcnfLitValueView::Nat(n) = l.value().view() else { panic!("expected nat") };
+                assert_eq!(n.val().to_machine::<u64>(), Some(10));
+            }
+            _ => panic!("expected USize.toNat 10 to fold"),
+        }
+        // USize.ofNatClamp (1<<32) disagrees between u32::MAX and 1<<32 -> None.
+        let n_hi = bind_let(&mut overlay, mk_nat_lv(Obj::<Nat>::of_u64(1u64 << 32)));
+        assert!(matches!(
+            run_fold(&mut overlay, 1, mk_name_2("USize", "ofNatClamp"), vec![fvar_arg(&n_hi)]),
+            ConstFoldOut::None
+        ));
+    }
+
+    #[test]
+    fn nat_pow_threshold_and_phase_rules() {
+        let mut overlay = PureOverlay::empty_for_test();
+        let n2 = bind_let(&mut overlay, mk_nat_lv(Obj::<Nat>::small(2)));
+        let n10 = bind_let(&mut overlay, mk_nat_lv(Obj::<Nat>::small(10)));
+        let n255 = bind_let(&mut overlay, mk_nat_lv(Obj::<Nat>::small(255)));
+        let n256 = bind_let(&mut overlay, mk_nat_lv(Obj::<Nat>::small(256)));
+
+        assert!(matches!(
+            run_fold(&mut overlay, 0, mk_name_2("Nat", "pow"), vec![fvar_arg(&n2), fvar_arg(&n10)]),
+            ConstFoldOut::Folded { .. }
+        ));
+        assert!(matches!(
+            run_fold(&mut overlay, 0, mk_name_2("Nat", "pow"), vec![fvar_arg(&n2), fvar_arg(&n255)]),
+            ConstFoldOut::Folded { .. }
+        ));
+        assert!(matches!(
+            run_fold(&mut overlay, 0, mk_name_2("Nat", "pow"), vec![fvar_arg(&n2), fvar_arg(&n256)]),
+            ConstFoldOut::None
+        ));
+
+        // Phase 0 Nat.decEq produces Decidable.isTrue; phase 1 produces Bool.true.
+        match run_fold(&mut overlay, 0, mk_name_2("Nat", "decEq"), vec![fvar_arg(&n2), fvar_arg(&n2)]) {
+            ConstFoldOut::Folded { value, .. } => {
+                let LcnfLetValueView::Const(c) = value.borrow().view() else { panic!("expected const") };
+                assert!(is_name_2(c.decl_name(), b"Decidable", b"isTrue"));
+            }
+            _ => panic!("expected Decidable.isTrue at phase 0"),
+        }
+        match run_fold(&mut overlay, 1, mk_name_2("Nat", "decEq"), vec![fvar_arg(&n2), fvar_arg(&n2)]) {
+            ConstFoldOut::Folded { value, .. } => {
+                let LcnfLetValueView::Const(c) = value.borrow().view() else { panic!("expected const") };
+                assert!(is_name_2(c.decl_name(), b"Bool", b"true"));
+            }
+            _ => panic!("expected Bool.true at phase 1"),
+        }
+
+        // Char.ofNat only folds at phase >= 1.
+        let n65 = bind_let(&mut overlay, mk_nat_lv(Obj::<Nat>::small(65)));
+        assert!(matches!(
+            run_fold(&mut overlay, 0, mk_name_2("Char", "ofNat"), vec![fvar_arg(&n65)]),
+            ConstFoldOut::None
+        ));
+        match run_fold(&mut overlay, 1, mk_name_2("Char", "ofNat"), vec![fvar_arg(&n65)]) {
+            ConstFoldOut::Folded { value, .. } => {
+                let LcnfLetValueView::Lit(l) = value.borrow().view() else { panic!("expected lit") };
+                let LcnfLitValueView::Uint32(v) = l.value().view() else { panic!("expected u32") };
+                assert_eq!(v.val(), 65);
+            }
+            _ => panic!("expected Char.ofNat 65 to fold at phase 1"),
+        }
+    }
+
+    #[test]
+    fn task_get_and_pow2_shift_emit() {
+        let mut overlay = PureOverlay::empty_for_test();
+        let payload = overlay.mk_fresh_fvar_id();
+        let pure_v = Obj::<LcnfLetValue>::const_(
+            mk_name_2("Task", "pure"),
+            Obj::list_of(std::iter::empty()),
+            Obj::array_of([Obj::<LcnfArg>::erased(), fvar_arg(&payload)].into_iter()),
+        );
+        let pure_fv = bind_let(&mut overlay, pure_v);
+
+        match run_fold(&mut overlay, 1, mk_name_2("Task", "get"), vec![Obj::<LcnfArg>::erased(), fvar_arg(&pure_fv)]) {
+            ConstFoldOut::Folded { value, .. } => {
+                let LcnfLetValueView::Fvar(f) = value.borrow().view() else { panic!("expected fvar") };
+                assert!(fvar_eq(f.fvar_id(), payload.borrow()));
+            }
+            _ => panic!("expected Task.get (Task.pure x) -> x"),
+        }
+
+        // UInt64.mul x 8 -> UInt64.shiftLeft x _x where _x := 3.
+        let x = overlay.mk_fresh_fvar_id();
+        let eight = bind_let(&mut overlay, mk_u64_lv(8));
+        match run_fold(&mut overlay, 1, mk_name_2("UInt64", "mul"), vec![fvar_arg(&x), fvar_arg(&eight)]) {
+            ConstFoldOut::Folded { aux, value } => {
+                assert_eq!(aux.len(), 1);
+                let LcnfCodeDeclView::Let(ld) = aux[0].borrow().view() else { panic!("expected let aux") };
+                let LcnfLetValueView::Lit(l) = ld.decl().value().view() else { panic!("expected lit") };
+                let LcnfLitValueView::Uint64(v) = l.value().view() else { panic!("expected u64") };
+                assert_eq!(v.val(), 3);
+                let LcnfLetValueView::Const(c) = value.borrow().view() else { panic!("expected shiftLeft const") };
+                assert!(is_name_2(c.decl_name(), b"UInt64", b"shiftLeft"));
+            }
+            _ => panic!("expected UInt64.mul x 8 to emit shiftLeft"),
+        }
     }
 }

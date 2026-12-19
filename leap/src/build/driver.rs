@@ -902,11 +902,15 @@ fn build_with(
             None
         };
         if zygote.remaining_unpublished() > 1 {
-            if defer_dep_parsers {
-                zygote.compile_dependency_parsers();
+            if zygote.is_remaining_chain() {
+                zygote.finish_before_fork();
+            } else {
+                if defer_dep_parsers {
+                    zygote.compile_dependency_parsers();
+                }
+                zygote.warm_for_multi_lane(&settings);
+                zygote.build_image_caches();
             }
-            zygote.warm_for_multi_lane(&settings);
-            zygote.build_image_caches();
         }
         crate::elab::return_freed_memory();
         super::startup_files::record(inputs, &started_list);
@@ -947,7 +951,6 @@ fn build_with(
                 let unit = serde_json::json!({"unit": "startup", "module": null, "stage": "startup", "instructions": shared.0,
                     "cycles": shared.1, "after": [], "resource": null});
                 std::fs::write(lanes.root.join("startup.jsonl"), format!("{unit}\n")).expect("write the lanes' startup unit");
-                let _ = std::fs::write(lanes.root.join("zygote.jsonl"), "");
             }
             cx.ps.layer_for_lane();
             startup = crate::instr::count_with_workers();
@@ -1964,7 +1967,20 @@ fn deps_snapshot_with_hook(
     on_module_data: &mut dyn FnMut(&[(u32, crate::kernel::worker::WireName)], &[bool]),
 ) -> super::cache::Lease {
     let mut phase = crate::instr::raw();
-    let key = super::cache::dependency_set(&set.key());
+    let lossy_modules = set.lossy_modules();
+    let set_key = if lossy_modules.is_empty() {
+        set.key()
+    } else {
+        let mut h = blake3::Hasher::new();
+        h.update(&set.key());
+        h.update(b"\0lossy-modules\0");
+        for m in lossy_modules {
+            h.update(m.as_bytes());
+            h.update(b"\n");
+        }
+        *h.finalize().as_bytes()
+    };
+    let key = super::cache::dependency_set(&set_key);
     let mut lease = super::cache::Lease::try_acquire_bundled(&key)
         .unwrap_or_else(|| super::cache::Lease::acquire(source, &key));
     startup_phase("cache retention", &mut phase);
@@ -2234,6 +2250,10 @@ fn deps_snapshot_with_hook(
         }
         drop(base_lease_guard);
         std::fs::write(temp.join(SET_DATA), serde_json::to_vec(&set_data).expect("the set's module data")).expect("write the set's module data");
+        if !lossy_modules.is_empty() {
+            std::fs::write(temp.join(super::deps::LOSSY_MODULES), lossy_modules.join("\n") + "\n")
+                .expect("write the snapshot's lossy modules");
+        }
         startup_phase("cache snapshot write", &mut phase);
     }).expect("prepare dependency snapshot");
     let target = std::fs::canonicalize(&lease.path).expect("dependency cache path");
@@ -3246,8 +3266,18 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     // Lean's frontend logs a command's parse and elaboration errors and goes on with the next command; a module whose
     // messages have errors fails, at its first.
     let mut first_error: Option<Status> = None;
+    let mut pending_lint: Option<DriverPendingLint> = None;
     let mut line_pos: usize = 0;
     let mut line_num: usize = 1;
+    macro_rules! flush_pending_lint {
+        () => {
+            if let Some(pending) = pending_lint.take() {
+                if let Err(status) = flush_driver_pending_lint(e, pending, &mut consts, &mut first_error, stages) {
+                    return first_error.unwrap_or(status);
+                }
+            }
+        };
+    }
     for k in 0.. {
         let i0 = crate::instr::raw();
         let start = fe.file.pos as usize;
@@ -3266,15 +3296,20 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         };
         stages.parse += crate::instr::raw() - i0;
         if let Some((d, _)) = fe.file.unsupported.iter().next() {
+            flush_pending_lint!();
             let mut reason = format!("parser {} is not supported", e.m.st.names.display(*d));
             if let Some((_, cause)) = cx.ps.failures.iter().rev().find(|(decl, _)| decl == d) {
                 reason.push_str(&format!(": {cause}"));
             }
             return first_error.unwrap_or(Status::Failed { stage: "parse", command: Some(k), line: None, kind: None, reason });
         }
-        for (pos, end, msg) in std::mem::take(&mut fe.file.errors) {
-            if let Err(x) = e.log_parse_error(pos, end, msg) {
-                return first_error.unwrap_or(Status::Failed { stage: "parse", command: Some(k), line: None, kind: None, reason: message(e, x) });
+        let parse_errors = std::mem::take(&mut fe.file.errors);
+        if !parse_errors.is_empty() {
+            flush_pending_lint!();
+            for (pos, end, msg) in parse_errors {
+                if let Err(x) = e.log_parse_error(pos, end, msg) {
+                    return first_error.unwrap_or(Status::Failed { stage: "parse", command: Some(k), line: None, kind: None, reason: message(e, x) });
+                }
             }
         }
         let errors = e.command_logged_errors();
@@ -3282,6 +3317,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             first_error = Some(Status::Failed { stage: "parse", command: Some(k), line: Some(line_num), kind: None, reason: errors.join("\n") });
         }
         if Frontend::is_eoi(&cx.ps, &stx) {
+            flush_pending_lint!();
             e.enter_top_level_command(&stx, &fe.file.src);
             e.end_of_input = true;
             let eoi = stx.to_syntax();
@@ -3299,6 +3335,9 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             }
             break;
         }
+        if pending_lint.is_some() && (e.lints_in_place() || !e.is_overlap_safe_command(&stx)) {
+            flush_pending_lint!();
+        }
         let terminal = Frontend::is_terminal(&cx.ps, &stx);
         // The command's first line, after the whitespace and comments before it.
         let cmd_line = {
@@ -3308,6 +3347,8 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         };
         let kind = stx.node_kind().map(|n| e.m.st.names.display(n).to_string());
         let top_ref = stx.to_syntax();
+        let mut cmd_const_names: Vec<crate::name::Name> = Vec::new();
+        let mut captured_lint: Option<DriverPendingLint> = None;
         crate::tactic_dump::enter_command(e, &top_ref);
         e.enter_top_level_command(&stx, &fe.file.src);
         e.suppress_elab_errors = stx.has_missing() && e.scope_option("showPartialSyntaxErrors").as_deref() != Some("true");
@@ -3352,6 +3393,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                 x => Err(x.map_or_else(crate::meta::Runtime::raise, crate::meta::Caught::raise)),
             }) {
                 if crate::stack::take_exceeded() {
+                    flush_pending_lint!();
                     return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason: "declined: recursion depth".into() });
                 }
                 let x = lean_exception(e, x);
@@ -3359,6 +3401,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                 let fallback_text = is_error_ex.then(|| x.message().map(|m| e.error_text(m).to_owned())).flatten();
                 let had_own_error = e.own_error_count() > 0;
                 if let Err(x) = e.with_ref(&top_ref, |e| e.log_command_exception(x)) {
+                    flush_pending_lint!();
                     return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason: message(e, x) });
                 }
                 if is_error_ex && !had_own_error && e.own_error_count() == 0 && first_error.is_none() {
@@ -3369,35 +3412,97 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             let last_handler = todo.is_empty() && e.effects.commands.is_empty();
             // The command's linters and the snapshot tasks its messages wait for (a theorem's proof elaborated
             // asynchronously) are its elaboration's, as Lean's `elabCommandTopLevel` runs them (`runLintersAsync`):
-            // under `Elab.async` once the tasks are done, their messages first; otherwise in place, before them.
+            // under `Elab.async` once the tasks are done, their messages first (interleaved in snapshot preorder
+            // with kernel refusals); otherwise in place, before them.
             let mut errors = Vec::new();
-            let lint_in_place = last_handler && e.lints_in_place();
-            if !lint_in_place && let Err(x) = e.report_task_logs(0) {
+            if !last_handler && let Err(x) = e.report_task_logs(0) {
+                flush_pending_lint!();
                 return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason: message(e, x) });
             }
             if last_handler {
+                let lint_in_place = e.lints_in_place();
+                flush_pending_lint!();
                 let meta0 = meta_instructions();
                 let workers0 = (crate::instr::background(), crate::instr::tools());
                 let i0 = crate::instr::raw();
                 e.complete_command_info(0, &top_ref);
-                let (linted, later) = match lint_command(e, &cx.unloaded, stages, &top_ref, lint_in_place, true) {
-                    Ok(l) => (l.linted.map(|_| ()), l.later),
-                    Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason }),
-                };
-                let linted = linted.and_then(|()| {
-                    let mut consts = std::mem::take(&mut e.effects.consts);
-                    let r = if lint_in_place { e.report_task_logs_with(0, later, &mut consts) }
-                        else if later.is_empty() { Ok(()) }
-                        else { e.report_kernel_refusals_in_command(later, &mut consts) };
-                    e.effects.consts = consts;
-                    r
-                });
-                if linted.is_ok() { errors = e.command_logged_errors(); }
-                stages.elaborated(i0, meta0, workers0);
-                if profiling { profile_command(m, cmd_line, k, Boundary::Last(&errors), &mut e.m); }
-                if let Err(x) = linted {
-                    let reason = message(e, x);
-                    return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });
+                let all: Vec<crate::name::Name> = cmd_const_names.iter().copied().chain(e.effects.consts.iter().map(|c| c.name)).collect();
+                let can_defer = !lint_in_place
+                    && !all.is_empty()
+                    && !profiling
+                    && !terminal
+                    && stop_after.is_none()
+                    && !crate::tactic_dump::enabled()
+                    && e.m.kernel.is_some();
+                if can_defer {
+                    match e.capture_pending_lint(&top_ref, all.clone()) {
+                        Ok(Some((lint, _))) => {
+                            let module_msg_slot = e.module_messages_len();
+                            captured_lint = Some(DriverPendingLint {
+                                lint,
+                                module_msg_slot,
+                                cmd_idx: k,
+                                cmd_line,
+                                kind: kind.clone(),
+                                from_handler: !std::rc::Rc::ptr_eq(&text, &fe.file.src),
+                            });
+                            stages.elaborated(i0, meta0, workers0);
+                        }
+                        Ok(None) => {
+                            let (linted, later) = match lint_command_sync(e, &cx.unloaded, stages, &top_ref, &all, &mut consts, lint_in_place, true) {
+                                Ok(l) => (l.linted.map(|_| ()), l.later),
+                                Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason }),
+                            };
+                            let linted = linted.and_then(|()| {
+                                let mut cmd_consts = std::mem::take(&mut e.effects.consts);
+                                let r = if later.is_empty() { Ok(()) } else {
+                                    e.apply_refusal_fallbacks(&later, &mut consts);
+                                    e.report_kernel_refusals_in_command(later, &mut cmd_consts)
+                                };
+                                e.effects.consts = cmd_consts;
+                                r
+                            });
+                            if linted.is_ok() { errors = e.command_logged_errors(); }
+                            stages.elaborated(i0, meta0, workers0);
+                            if let Err(x) = linted {
+                                let reason = message(e, x);
+                                return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });
+                            }
+                        }
+                        Err(x) => {
+                            stages.elaborated(i0, meta0, workers0);
+                            let reason = message(e, x);
+                            return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });
+                        }
+                    }
+                } else {
+                    let (linted, later, later_packed) = match lint_command_sync(e, &cx.unloaded, stages, &top_ref, &all, &mut consts, lint_in_place, true) {
+                        Ok(l) => (l.linted.map(|_| ()), l.later, l.later_packed),
+                        Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason }),
+                    };
+                    let linted = linted.and_then(|()| {
+                        let mut cmd_consts = std::mem::take(&mut e.effects.consts);
+                        e.apply_refusal_fallbacks(&later, &mut consts);
+                        let r = if later_packed {
+                            e.apply_refusal_fallbacks(&later, &mut cmd_consts);
+                            Ok(())
+                        } else if lint_in_place {
+                            e.report_task_logs_with(0, later, &mut cmd_consts)
+                        } else if later.is_empty() {
+                            Ok(())
+                        } else {
+                            e.report_kernel_refusals_in_command(later, &mut cmd_consts)
+                        };
+                        e.effects.consts = cmd_consts;
+                        r
+                    });
+                    if linted.is_ok() { errors = e.command_logged_errors(); }
+                    stages.elaborated(i0, meta0, workers0);
+                    if profiling { profile_command(m, cmd_line, k, Boundary::Last(&errors), &mut e.m); }
+                    if let Err(x) = linted {
+                        let reason = message(e, x);
+                        return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });
+                    }
                 }
             }
             if first_error.is_none() && !errors.is_empty() {
@@ -3418,6 +3523,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     return first_error.unwrap_or(Status::Failed { stage: "parse", command: Some(k), line: None, kind, reason: x });
                 }
             }
+            cmd_const_names.extend(effects.consts.iter().map(|c| c.name));
             consts.extend(effects.consts);
             e.module_records.extend(effects.entries.into_records());
             let handler: std::rc::Rc<str> = "".into();
@@ -3437,38 +3543,47 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             if terminal { break; }
             continue;
         }
-        let submits = !e.m.kernel_pending.is_empty();
-        if stop_after.is_none() && let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
-            return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
-        }
-        // Profiling checks the command's declarations before the next command elaborates, so that the kernel worker's
-        // instructions for them are the command's.
-        if profiling && let Some(kernel) = &mut e.m.kernel {
-            let b0 = crate::instr::background();
-            if let Err(reason) = kernel.finish() {
+        if let Some(captured) = captured_lint {
+            if let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
                 return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
             }
-            eprintln!("command kernel: {m}:{cmd_line}:{k} instructions {}", crate::instr::background() - b0);
-        }
-        // A refused declaration is replaced (`addAsAxiom`) and the module goes on, failing at its end as Lean's
-        // logged kernel error fails it.
-        match kernel_refusals(e, &mut consts) {
-            Err(reason) => return Status::Failed { stage: "check", command: None, line: None, kind: None, reason },
-            Ok(refused) if first_error.is_none() && !refused.is_empty() => {
-                first_error = Some(Status::Failed { stage: "check", command: None, line: None, kind: None, reason: refused.join("\n") });
+            pending_lint = Some(captured);
+        } else {
+            let submits = !e.m.kernel_pending.is_empty();
+            if stop_after.is_none() && let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
+                return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
             }
-            Ok(_) => {}
-        }
-        // A batch's kernel messages follow its command's: a command that submits nothing keeps them there while the
-        // batch is still being checked, as Lean reports the command snapshots in order.
-        if submits || !e.m.kernel.as_ref().is_some_and(|kernel| kernel.has_pending_batch()) {
-            e.mark_kernel_batch();
+            // Profiling checks the command's declarations before the next command elaborates, so that the kernel worker's
+            // instructions for them are the command's.
+            if profiling && let Some(kernel) = &mut e.m.kernel {
+                let b0 = crate::instr::background();
+                if let Err(reason) = kernel.finish() {
+                    return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
+                }
+                eprintln!("command kernel: {m}:{cmd_line}:{k} instructions {}", crate::instr::background() - b0);
+            }
+            // A refused declaration is replaced (`addAsAxiom`) and the module goes on, failing at its end as Lean's
+            // logged kernel error fails it.
+            match kernel_refusals(e, &mut consts) {
+                Err(reason) => return Status::Failed { stage: "check", command: None, line: None, kind: None, reason },
+                Ok(refused) if first_error.is_none() && !refused.is_empty() => {
+                    first_error = Some(Status::Failed { stage: "check", command: None, line: None, kind: None, reason: refused.join("\n") });
+                }
+                Ok(_) => {}
+            }
+            // A batch's kernel messages follow its command's: a command that submits nothing keeps them there while the
+            // batch is still being checked, as Lean reports the command snapshots in order.
+            if submits || !e.m.kernel.as_ref().is_some_and(|kernel| kernel.has_pending_batch()) {
+                e.mark_kernel_batch();
+            }
         }
         if stop_after == Some(k) {
+            flush_pending_lint!();
             return first_error.unwrap_or(Status::Probed);
         }
         if terminal { break; }
     }
+    flush_pending_lint!();
     if stop_after.is_some() {
         return first_error.unwrap_or(Status::Failed { stage: "verify", command: None, line: None, kind: None, reason: "the module ends before the command to stop after".into() });
     }
@@ -3636,68 +3751,154 @@ fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crat
     entries
 }
 
-/// Send the completed command's declarations while the next command elaborates. The module transaction
-/// accepts them together, or discards its suffix before stock's stand-in replaces a failed build.
-/// Run the linters of the file command whose top-level syntax is `top_ref`, as `runLintersAsync` does: once the
-/// command's kernel checks are done, so that a refusal's error silences those that skip a command with errors, when
-/// the linters wait for the command's tasks or the kernel checked in place (no `Elab.async` when the declarations
-/// were added). The kernel's results matter to linters that logged something: only then the command waits for them,
-/// and on a refusal of one of its declarations the linters run again after its error; the language server, whose
-/// kernel may still be loading the imports, waits for it only once it has (`kernel_ready`). The command's info trees
-/// as Lean's (the language server's); the outer error is the kernel's.
-pub(super) fn lint_command(
-    e: &mut crate::elab::Elab<crate::meta::Meta>, unloaded: &Option<String>, stages: &mut Stages, top_ref: &crate::syntax::Syntax,
-    lint_in_place: bool, kernel_ready: bool,
-) -> Result<LintedCommand, String> {
-    // The command's declarations, and those the linters see the kernel's results of: all of them when the linters
-    // wait for the command's tasks, else those checked in place (added without `Elab.async`).
-    let all: Vec<crate::name::Name> = e.effects.consts.iter().map(|c| c.name).collect();
-    let own: Vec<crate::name::Name> = all.iter().copied().filter(|&n| !lint_in_place || !e.declared_async(n)).collect();
-    let mut attempt = e.begin_linter_attempt();
-    let mut linted = e.lean_meta_frontend_linters_with_trees(top_ref);
-    let fired = match e.end_linter_attempt(&mut attempt) {
-        Ok(fired) => fired,
-        Err(x) => { linted = Err(x); false }
+/// A single deferred command whose declarations are checking in the background kernel worker while
+/// the next command elaborates, awaiting its kernel result before running its linters.
+struct DriverPendingLint {
+    lint: crate::elab::lean_meta::PendingCommandLint,
+    module_msg_slot: usize,
+    cmd_idx: usize,
+    cmd_line: usize,
+    kind: Option<String>,
+    from_handler: bool,
+}
+
+fn flush_driver_pending_lint(
+    e: &mut crate::elab::Elab<crate::meta::Meta>,
+    pending: DriverPendingLint,
+    consts: &mut Vec<crate::env::Const>,
+    first_error: &mut Option<Status>,
+    stages: &mut Stages,
+) -> Result<(), Status> {
+    let i0 = crate::instr::count_with_workers();
+    let refusals = match &mut e.m.kernel {
+        Some(kernel) => {
+            if let Err(reason) = kernel.finish() {
+                stages.check += crate::instr::count_with_workers() - i0;
+                return Err(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
+            }
+            kernel.take_refusals_of(&e.m.st, &pending.lint.all)
+        }
+        None => Vec::new(),
     };
-    let waited = linted.is_ok() && fired && kernel_ready && !own.is_empty();
+    stages.check += crate::instr::count_with_workers() - i0;
+    if !refusals.is_empty() {
+        e.apply_refusal_fallbacks(&refusals, consts);
+    }
+    let meta0 = meta_instructions();
+    let workers0 = (crate::instr::background(), crate::instr::tools());
+    let i0 = crate::instr::raw();
+    let ran = e.run_deferred_lint(pending.lint, refusals, false);
+    stages.elaborated(i0, meta0, workers0);
+    let (msgs, extra_errors) = match ran {
+        Ok(res) => res,
+        Err(x) => {
+            let reason = message(e, x);
+            return Err(Status::Failed {
+                stage: "elaborate",
+                command: Some(pending.cmd_idx),
+                line: Some(pending.cmd_line),
+                kind: pending.kind,
+                reason,
+            });
+        }
+    };
+    let errors = e.record_deferred_command_messages(pending.module_msg_slot, msgs, extra_errors);
+    if first_error.is_none() && !errors.is_empty() {
+        let mut reason = errors.join("\n");
+        if pending.from_handler {
+            reason = format!("{reason} (in a deriving handler's command)");
+        }
+        *first_error = Some(Status::Failed {
+            stage: "elaborate",
+            command: Some(pending.cmd_idx),
+            line: Some(pending.cmd_line),
+            kind: pending.kind,
+            reason,
+        });
+    }
+    Ok(())
+}
+
+/// Run the linters of the file command whose top-level syntax is `top_ref` synchronously, waiting for
+/// the kernel checks its linters observe (`own`: all declarations of the command when `Elab.async` is
+/// on, or those added without `Elab.async` when `lint_in_place` is true) BEFORE running any linter so
+/// every linter sees the exact post-kernel message log on its single run. The language server waits
+/// only once its kernel has finished loading imports (`kernel_ready`).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn lint_command_sync(
+    e: &mut crate::elab::Elab<crate::meta::Meta>,
+    unloaded: &Option<String>,
+    stages: &mut Stages,
+    top_ref: &crate::syntax::Syntax,
+    all: &[crate::name::Name],
+    module_consts: &mut Vec<crate::env::Const>,
+    lint_in_place: bool,
+    kernel_ready: bool,
+) -> Result<LintedCommand, String> {
+    let own: Vec<crate::name::Name> = all.iter().copied().filter(|&n| !lint_in_place || !e.declared_async(n)).collect();
+    let waited = kernel_ready && !all.is_empty() && e.m.kernel.is_some();
     let mut later = Vec::new();
+    let mut own_refusals = Vec::new();
     if waited {
         submit_declarations(&mut e.m, unloaded, stages)?;
-        // The command's own refusals; the earlier commands' stay for their reports. Those of its declarations checked
-        // asynchronously come after its in-place linters and tasks.
         let refusals = match &mut e.m.kernel {
             Some(kernel) => {
                 kernel.finish()?;
-                kernel.take_refusals_of(&e.m.st, &all)
+                kernel.take_refusals_of(&e.m.st, all)
             }
             None => Vec::new(),
         };
-        let (refusals, rest): (Vec<_>, Vec<_>) = refusals.into_iter().partition(|r| own.contains(&r.name(&mut e.m.st)));
+        let (own_r, rest): (Vec<_>, Vec<_>) = refusals.into_iter().partition(|r| own.contains(&r.name(&mut e.m.st)));
+        own_refusals = own_r;
         later = rest;
-        if !refusals.is_empty() {
-            // The command's constants, which a refusal's fallback replaces, are still its effects.
-            let mut consts = std::mem::take(&mut e.effects.consts);
-            linted = match e.undo_linter_attempt(attempt) {
-                Ok(true) => e.report_kernel_refusals_in_command(refusals, &mut consts)
-                    .and_then(|()| e.lean_meta_frontend_linters_with_trees(top_ref)),
-                // Linters that did what cannot be undone keep their messages.
-                Ok(false) => e.report_kernel_refusals_in_command(refusals, &mut consts).and(linted),
-                Err(x) => Err(x),
-            };
-            e.effects.consts = consts;
+        if !own_refusals.is_empty() {
+            let mut cmd_consts = std::mem::take(&mut e.effects.consts);
+            e.apply_refusal_fallbacks(&own_refusals, &mut cmd_consts);
+            e.apply_refusal_fallbacks(&own_refusals, module_consts);
+            e.effects.consts = cmd_consts;
         }
     }
+    let mut later_packed = false;
+    let pre_lint = if !lint_in_place {
+        e.prepare_async_linter_tasks(own_refusals)
+    } else {
+        let sync_res = if !own_refusals.is_empty() {
+            let mut positioned: Vec<_> = own_refusals.into_iter().map(|r| {
+                let name = r.name(&mut e.m.st);
+                let (msg_pos, seq) = e.declared_sync_pos(name);
+                (msg_pos, seq, r)
+            }).collect();
+            positioned.sort_by_key(|&(pos, seq, _)| (pos, seq));
+            e.log_sync_kernel_refusals_at_positions(&positioned)
+        } else {
+            Ok(())
+        };
+        sync_res.and_then(|()| {
+            if e.meta_loaded() {
+                later_packed = true;
+                e.pack_async_refusals_into_snapshot_tasks(&later)
+            } else {
+                Ok(())
+            }
+        })
+    };
+    if let Err(x) = pre_lint {
+        e.clear_linted_trees();
+        return Ok(LintedCommand { linted: Err(x), waited, later, later_packed });
+    }
+    let linted = e.lean_meta_frontend_linters_with_trees(top_ref);
     e.clear_linted_trees();
-    Ok(LintedCommand { linted, waited, later })
+    Ok(LintedCommand { linted, waited, later, later_packed })
 }
 
-/// What [`lint_command`] leaves: the linters' result with the command's info trees as Lean's, whether the kernel
+/// What [`lint_command_sync`] leaves: the linters' result with the command's info trees as Lean's, whether the kernel
 /// checked the command's declarations, and the refusals of those it checked asynchronously, which the caller reports
-/// after the command's task logs (`report_kernel_refusals_in_command`).
+/// after the command's task logs (`report_kernel_refusals_in_command`) unless already packed into `snapshot_tasks`.
 pub(super) struct LintedCommand {
     pub(super) linted: crate::meta::R<Vec<crate::elab::info_tree::LeanTree>>,
     pub(super) waited: bool,
     pub(super) later: Vec<crate::kernel::worker::Refusal>,
+    pub(super) later_packed: bool,
 }
 
 pub(super) fn submit_declarations(m: &mut crate::meta::Meta, unloaded: &Option<String>, stages: &mut Stages) -> Result<(), String> {
@@ -3887,6 +4088,7 @@ fn enter_stand_in(cx: &mut Cx, m: &str, start: usize) -> u32 {
 /// (`parse`) and the persistent extension entries of stock's `.olean` of it ([`install_stand_in`]).
 fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, start: usize, parse: crate::parse::state::Module, stages: &mut Stages) -> Result<(), String> {
     let stand_in_mod = enter_stand_in(cx, m, start);
+    cx.e.m.modules.as_mut().expect("the build's modules").mark_lossy(stand_in_mod);
     let meta = &mut cx.e.m;
     let name = crate::meta::discr::parse_name(&mut meta.st.names, m);
     let modules = meta.modules.as_ref().expect("the build's modules");

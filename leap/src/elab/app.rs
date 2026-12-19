@@ -62,13 +62,13 @@ pub(crate) struct CommandElabSnapshot {
     parser_scopes: usize,
     command_aux_name_idx: usize,
     module_records_len: usize,
-    file_namespaces: rustc_hash::FxHashSet<Name>,
+    file_namespaces: super::PersistentSet<Name>,
     new_namespaces: Vec<Name>,
     decl_refs: rustc_hash::FxHashMap<Name, Syntax>,
     suppressed_decls: rustc_hash::FxHashSet<Name>,
     refused_consts: Vec<Name>,
-    declaration_options: rustc_hash::FxHashMap<Name, (crate::meta::Opts, super::lean_meta::ScopeOptions)>,
-    extern_decls: rustc_hash::FxHashSet<Name>,
+    declaration_options: super::PersistentMap<Name, (crate::meta::Opts, super::lean_meta::ScopeOptions)>,
+    extern_decls: super::PersistentSet<Name>,
     marked_meta: super::MarkedMeta,
     module_macros: super::local_entries::LocalEntries<(u64, Option<Name>, std::rc::Rc<super::syntax_cmds::native_macro::NativeMacro>)>,
     macro_seq: u64,
@@ -77,20 +77,20 @@ pub(crate) struct CommandElabSnapshot {
     fun_ind_infos: rustc_hash::FxHashMap<Name, super::predef::fun_ind::FunIndInfo>,
     height_overrides: rustc_hash::FxHashMap<Name, u32>,
     equation_views: super::predef::EquationViews,
-    realized_by: rustc_hash::FxHashMap<Name, super::Realization>,
-    realized_consts: rustc_hash::FxHashSet<Name>,
-    realizations_enabled: rustc_hash::FxHashMap<Name, usize>,
-    realization_env_len: rustc_hash::FxHashMap<Name, usize>,
+    realized_by: super::PersistentMap<Name, super::Realization>,
+    realized_consts: super::PersistentSet<Name>,
+    realizations_enabled: super::PersistentMap<Name, usize>,
+    realization_env_len: super::PersistentMap<Name, usize>,
     held_realizations: rustc_hash::FxHashMap<Name, super::HeldRealization>,
     realized_for: rustc_hash::FxHashMap<Name, Vec<(Option<usize>, super::RealizationOwner)>>,
     realization_owners_generation: u64,
     realizations_of: rustc_hash::FxHashMap<Name, Vec<Name>>,
-    async_realized: rustc_hash::FxHashSet<Name>,
-    branch_only_realized: rustc_hash::FxHashSet<Name>,
-    private_realizations: rustc_hash::FxHashSet<Name>,
+    async_realized: super::PersistentSet<Name>,
+    branch_only_realized: super::PersistentSet<Name>,
+    private_realizations: super::PersistentSet<Name>,
     unsafe_cliques: rustc_hash::FxHashSet<Name>,
-    proof_branches: rustc_hash::FxHashMap<Name, std::rc::Rc<[Name]>>,
-    dropped_realized: rustc_hash::FxHashSet<Name>,
+    proof_branches: super::PersistentMap<Name, std::rc::Rc<[Name]>>,
+    dropped_realized: super::PersistentSet<Name>,
     method_specs: rustc_hash::FxHashMap<Name, super::method_specs::MethodSpecsAttr>,
 }
 
@@ -549,6 +549,8 @@ impl<C: Core> Elab<C> {
         self.decl_refs = s.decl_refs.clone();
         self.decl_kernel.clear();
         self.decl_kernel_seq = 0;
+        self.sorry_marker_decls.clear();
+        self.task_had_err_or_sorry = false;
         self.suppressed_decls = s.suppressed_decls.clone();
         self.refused_consts = s.refused_consts.clone();
         self.declaration_options = s.declaration_options.clone();
@@ -601,6 +603,8 @@ impl<C: Core> Elab<C> {
         self.messages = Default::default();
         // The task logs and proof trees a rolled-back command left for its end are gone with it.
         self.task_logs.clear();
+        self.task_had_err_or_sorry = false;
+        self.sorry_marker_decls.clear();
         self.info.lazy.clear();
         self.suppress_elab_errors = false;
     }

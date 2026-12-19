@@ -44,6 +44,7 @@ struct ObservedReadBuf {
 /// Captures a child process's stdout digest and exit status while value-capturing observation is enabled.
 struct SpawnCapture {
     hasher: blake3::Hasher,
+    capture_stdout: bool,
     eof: bool,
     read_err: bool,
     exit_status: Option<Option<i32>>,
@@ -375,6 +376,10 @@ fn kind_tag_of_meta(m: Result<&std::fs::Metadata, std::io::ErrorKind>) -> u8 {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// A process Lean code started: its program, arguments, absolute working directory and the variables it set or unset
 /// over the environment, inherited or not.
 #[derive(Clone, serde::Serialize, serde::Deserialize, PartialEq, Debug)]
@@ -384,6 +389,10 @@ pub struct Spawn {
     pub cwd: std::path::PathBuf,
     pub env: Vec<(String, Option<String>)>,
     pub inherit_env: bool,
+    /// Whether stdout was observed (piped/inherited) rather than redirected to `/dev/null` (all-null `testProc`).
+    /// Always serialized so positional formats like `bincode` (`ObservedBin`) round-trip cleanly.
+    #[serde(default = "default_true")]
+    pub capture_stdout: bool,
 }
 
 /// Path `path`, absolute against the current directory.
@@ -511,7 +520,12 @@ impl Io {
                     && let Some(code) = guard.exit_status
                     && let Some(slot) = obs.captured.spawned.get_mut(idx)
                 {
-                    *slot = Some((code, guard.hasher.finalize().to_hex().to_string()));
+                    let out_hash = if guard.capture_stdout {
+                        guard.hasher.finalize().to_hex().to_string()
+                    } else {
+                        String::new()
+                    };
+                    *slot = Some((code, out_hash));
                 }
             } else {
                 i += 1;
@@ -679,6 +693,38 @@ impl Io {
     }
     fn is_redirect_root(&self, resolved: &std::path::Path) -> bool {
         self.path_redirect.as_ref().is_some_and(|(_, to)| resolved == to)
+    }
+    /// Whether `resolved` is strictly contained within the active `path_redirect` target directory without
+    /// `..` traversal, a symlinked redirect root, or any symlink component beneath it.
+    fn is_contained_in_redirect_target(&self, resolved: &std::path::Path) -> bool {
+        let Some((_, to)) = &self.path_redirect else {
+            return false;
+        };
+        if resolved.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+            return false;
+        }
+        let lex = lexical_abs(resolved);
+        let Ok(rel) = lex.strip_prefix(to) else {
+            return false;
+        };
+        // Require the redirect root itself to be a real directory (never a symlink).
+        let Ok(root_meta) = std::fs::symlink_metadata(to) else {
+            return false;
+        };
+        if !root_meta.is_dir() {
+            return false;
+        }
+        let mut cur = to.clone();
+        for comp in rel.components() {
+            let std::path::Component::Normal(part) = comp else {
+                return false;
+            };
+            cur.push(part);
+            if std::fs::symlink_metadata(&cur).is_ok_and(|m| m.file_type().is_symlink()) {
+                return false;
+            }
+        }
+        true
     }
     /// The current standard streams, which revert to the process's.
     pub fn take_streams(&mut self) -> [Option<Obj>; 3] {
@@ -969,12 +1015,22 @@ crate::prim! {
                         None
                     }
                     Ok(_) => {
-                        observe(rt, |o| o.captured.incomplete = true);
+                        if rt.io.is_contained_in_redirect_target(&resolved) {
+                            let lex = lexical_abs(&resolved);
+                            observe(rt, |o| { o.captured.changed_paths.insert(lex); });
+                        } else {
+                            observe(rt, |o| o.captured.incomplete = true);
+                        }
                         None
                     }
                 }
             } else {
-                observe(rt, |o| o.captured.incomplete = true);
+                if rt.io.is_contained_in_redirect_target(&resolved) {
+                    let lex = lexical_abs(&resolved);
+                    observe(rt, |o| { o.captured.changed_paths.insert(lex); });
+                } else {
+                    observe(rt, |o| o.captured.incomplete = true);
+                }
                 None
             }
         } else {
@@ -984,6 +1040,15 @@ crate::prim! {
         let stream = if regular { open() } else { crate::tasks::blocking(rt, open)? };
         match stream {
             Ok(stream) => {
+                if mode != 0 && rt.io.is_capturing_values() {
+                    let lex = lexical_abs(&resolved);
+                    let abs = absolute_path(&resolved);
+                    observe(rt, |o| {
+                        if !o.is_created_temp(&lex) {
+                            o.captured.changed_paths.insert(abs);
+                        }
+                    });
+                }
                 let h = if let Some(abs) = capture_regular {
                     Handle::ObservedRead {
                         stream: Arc::new(stream),
@@ -1081,7 +1146,12 @@ fn read_all_observed<H: Host>(
         let (eof, e) = fp.read(&mut chunk, 65536);
         if !chunk.is_empty() {
             if bytes.len().saturating_add(chunk.len()) > MAX_CAPTURE_BYTES {
-                observe(rt, |o| o.captured.incomplete = true);
+                if rt.io.is_contained_in_redirect_target(abs) {
+                    let lex = lexical_abs(abs);
+                    observe(rt, |o| { o.captured.changed_paths.insert(lex); });
+                } else {
+                    observe(rt, |o| o.captured.incomplete = true);
+                }
             }
             bytes.extend_from_slice(&chunk);
             chunk.clear();
@@ -1090,7 +1160,12 @@ fn read_all_observed<H: Host>(
         if eof {
             break;
         }
-        observe(rt, |o| o.captured.incomplete = true);
+        if rt.io.is_contained_in_redirect_target(abs) {
+            let lex = lexical_abs(abs);
+            observe(rt, |o| { o.captured.changed_paths.insert(lex); });
+        } else {
+            observe(rt, |o| o.captured.incomplete = true);
+        }
         return Err(e);
     }
     let hash = blake3::hash(&bytes).to_hex().to_string();
@@ -1283,12 +1358,22 @@ fn on_lock_acquired<H: Host>(rt: &mut Rt<H>, h: Ref<HandleObj>) {
                     }
                     Err(e) => {
                         st.failed = Some(if e != 0 { e } else { libc::EIO });
-                        observe(rt, |o| o.captured.incomplete = true);
+                        if rt.io.is_contained_in_redirect_target(&st.abs) {
+                            let lex = lexical_abs(&st.abs);
+                            observe(rt, |o| { o.captured.changed_paths.insert(lex); });
+                        } else {
+                            observe(rt, |o| o.captured.incomplete = true);
+                        }
                     }
                 }
             } else {
                 st.failed = Some(if rew_err != 0 { rew_err } else { libc::EIO });
-                observe(rt, |o| o.captured.incomplete = true);
+                if rt.io.is_contained_in_redirect_target(&st.abs) {
+                    let lex = lexical_abs(&st.abs);
+                    observe(rt, |o| { o.captured.changed_paths.insert(lex); });
+                } else {
+                    observe(rt, |o| o.captured.incomplete = true);
+                }
             }
         }
     }
@@ -1585,7 +1670,16 @@ crate::prim! {
         }
         let abs = lexical_abs(&p);
         observe(rt, |o| { if !o.is_created_temp(&abs) { o.wrote_non_temp = true; } });
-        io_status(std::fs::create_dir(&p), Some(path))
+        let res = std::fs::create_dir(&p);
+        if res.is_ok() && rt.io.is_capturing_values() {
+            let cap_abs = absolute_path(&p);
+            observe(rt, |o| {
+                if !o.is_created_temp(&abs) {
+                    o.captured.changed_paths.insert(cap_abs);
+                }
+            });
+        }
+        io_status(res, Some(path))
     }
 }
 crate::prim! {
@@ -1593,7 +1687,16 @@ crate::prim! {
         let (p, _) = fs_path!(rt, path);
         let abs = lexical_abs(&p);
         observe(rt, |o| { if !o.is_created_temp(&abs) { o.wrote_non_temp = true; } });
-        io_status(std::fs::remove_dir(&p), Some(path))
+        let res = std::fs::remove_dir(&p);
+        if res.is_ok() && rt.io.is_capturing_values() {
+            let cap_abs = absolute_path(&p);
+            observe(rt, |o| {
+                if !o.is_created_temp(&abs) {
+                    o.captured.changed_paths.insert(cap_abs);
+                }
+            });
+        }
+        io_status(res, Some(path))
     }
 }
 crate::prim! {
@@ -1608,6 +1711,18 @@ crate::prim! {
             }
         });
         let Err(e) = std::fs::rename(&from_p, &to_p) else {
+            if rt.io.is_capturing_values() {
+                let cap_from = absolute_path(&from_p);
+                let cap_to = absolute_path(&to_p);
+                observe(rt, |o| {
+                    if !o.is_created_temp(&from_abs) {
+                        o.captured.changed_paths.insert(cap_from);
+                    }
+                    if !o.is_created_temp(&to_abs) {
+                        o.captured.changed_paths.insert(cap_to);
+                    }
+                });
+            }
             rt.io.note_rename(&to_p);
             return unit();
         };
@@ -1622,7 +1737,16 @@ crate::prim! {
         let (link_p, _) = fs_path!(rt, link);
         let link_abs = lexical_abs(&link_p);
         observe(rt, |o| { if !o.is_created_temp(&link_abs) { o.wrote_non_temp = true; } });
-        uv_status(std::fs::hard_link(&orig_p, &link_p), Some(orig))
+        let res = std::fs::hard_link(&orig_p, &link_p);
+        if res.is_ok() && rt.io.is_capturing_values() {
+            let cap_link = absolute_path(&link_p);
+            observe(rt, |o| {
+                if !o.is_created_temp(&link_abs) {
+                    o.captured.changed_paths.insert(cap_link);
+                }
+            });
+        }
+        uv_status(res, Some(orig))
     }
 }
 crate::prim! {
@@ -1630,7 +1754,16 @@ crate::prim! {
         let (p, _) = fs_path!(rt, path);
         let abs = lexical_abs(&p);
         observe(rt, |o| { if !o.is_created_temp(&abs) { o.wrote_non_temp = true; } });
-        uv_status(std::fs::remove_file(&p), Some(path))
+        let res = std::fs::remove_file(&p);
+        if res.is_ok() && rt.io.is_capturing_values() {
+            let cap_abs = absolute_path(&p);
+            observe(rt, |o| {
+                if !o.is_created_temp(&abs) {
+                    o.captured.changed_paths.insert(cap_abs);
+                }
+            });
+        }
+        uv_status(res, Some(path))
     }
 }
 /// `uv_os_tmpdir` joined with libuv's pattern for temporary names: `$TMPDIR/tmp.XXXXXX`, or under `TMP`, `TEMP`,
@@ -1824,6 +1957,8 @@ crate::prim! {
         let cwd = if cwd.is_scalar() { None } else { Some(c_text(cwd.field(0))) };
         let inherit_env = sa.scalar_field::<u8>(5, 0) != 0;
         let setsid = sa.scalar_field::<u8>(5, 1) != 0;
+        let all_null = modes == [leap_sys::process::Stdio::Null; 3];
+        let capture_stdout = !all_null;
         if rt.io.is_observing() {
             let string = |o: Ref| String::from_utf8_lossy(c_text(o).as_bytes()).into_owned();
             let vars = sa.field(4);
@@ -1837,6 +1972,7 @@ crate::prim! {
                     (string(entry.field(0)), (!value.is_scalar()).then(|| string(value.field(0))))
                 }).collect(),
                 inherit_env,
+                capture_stdout,
             };
             observe(rt, |o| {
                 o.spawned.push(spawn);
@@ -1871,15 +2007,30 @@ crate::prim! {
             }
         };
         let pid = spawned.pid;
-        let stdout_cap = if let (Some((idx, bid)), Some(_)) = (capture_spawn, spawned.ours[1]) {
-            let cap = Arc::new(std::sync::Mutex::new(SpawnCapture {
-                hasher: blake3::Hasher::new(),
-                eof: false,
-                read_err: false,
-                exit_status: None,
-            }));
-            rt.io.spawn_captures.push((pid as u32, Arc::clone(&cap), idx, bid));
-            Some(cap)
+        let stdout_cap = if let Some((idx, bid)) = capture_spawn {
+            if modes[1] == leap_sys::process::Stdio::Piped && spawned.ours[1].is_some() {
+                let cap = Arc::new(std::sync::Mutex::new(SpawnCapture {
+                    hasher: blake3::Hasher::new(),
+                    capture_stdout: true,
+                    eof: false,
+                    read_err: false,
+                    exit_status: None,
+                }));
+                rt.io.spawn_captures.push((pid as u32, Arc::clone(&cap), idx, bid));
+                Some(cap)
+            } else if all_null {
+                let cap = Arc::new(std::sync::Mutex::new(SpawnCapture {
+                    hasher: blake3::Hasher::new(),
+                    capture_stdout: false,
+                    eof: true,
+                    read_err: false,
+                    exit_status: None,
+                }));
+                rt.io.spawn_captures.push((pid as u32, cap, idx, bid));
+                None
+            } else {
+                None
+            }
         } else {
             None
         };
@@ -2135,6 +2286,7 @@ mod tests {
                 cwd: std::path::PathBuf::from("/ws"),
                 env: vec![],
                 inherit_env: true,
+                capture_stdout: true,
             });
         });
         // Publishing natives opens per-library buckets separated by `sep`.
@@ -2163,5 +2315,42 @@ mod tests {
         assert!(segs[1].read.contains(std::path::Path::new("/ws/c/shared.h")));
         assert!(segs[1].read.contains(std::path::Path::new("/ws/c/b.c")));
         assert!(!segs[1].read.contains(std::path::Path::new("/ws/c/a.c")));
+    }
+
+    #[test]
+    fn redirect_target_containment_rejects_escapes_and_symlinks() {
+        let base = std::env::temp_dir().join(format!("leap-io-contain-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let from = base.join("ws/.lake/config");
+        let to = base.join("ws/.lake/leap/config");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(to.join("0")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(to.join("0/lakefile.olean.trace"), "ok").unwrap();
+        std::fs::write(outside.join("secret"), "x").unwrap();
+        std::os::unix::fs::symlink(outside.join("secret"), to.join("link-file")).unwrap();
+        std::os::unix::fs::symlink(&outside, to.join("link-dir")).unwrap();
+        std::os::unix::fs::symlink(base.join("nonexistent-outside"), to.join("dangling-dir")).unwrap();
+
+        let mut io = Io::default();
+        io.set_path_redirect(vec![from], to.clone());
+
+        assert!(io.is_contained_in_redirect_target(&to.join("0/lakefile.olean.trace")));
+        assert!(io.is_contained_in_redirect_target(&to.join("0/future.trace")));
+        assert!(!io.is_contained_in_redirect_target(&to.join("../../../outside/secret")));
+        assert!(!io.is_contained_in_redirect_target(&to.join("link-dir/../0/lakefile.olean.trace")));
+        assert!(!io.is_contained_in_redirect_target(&to.join("link-file")));
+        assert!(!io.is_contained_in_redirect_target(&to.join("link-dir/secret")));
+        assert!(!io.is_contained_in_redirect_target(&to.join("dangling-dir/sub/file")));
+        assert!(!io.is_contained_in_redirect_target(&outside.join("secret")));
+
+        // A symlinked redirect target root must never be treated as contained.
+        let sym_to = base.join("ws/.lake/leap/sym-config");
+        std::os::unix::fs::symlink(&outside, &sym_to).unwrap();
+        let mut io_sym = Io::default();
+        io_sym.set_path_redirect(vec![base.join("ws/.lake/config")], sym_to.clone());
+        assert!(!io_sym.is_contained_in_redirect_target(&sym_to.join("secret")));
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

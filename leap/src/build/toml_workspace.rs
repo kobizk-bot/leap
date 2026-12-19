@@ -1860,6 +1860,7 @@ fn run_git_query(obs: &mut super::plan_cache::ObservedRecorder, repo: &Path, arg
             cwd: repo.to_path_buf(),
             env: Vec::new(),
             inherit_env: true,
+            capture_stdout: true,
         },
         Some(code),
         &out.stdout,
