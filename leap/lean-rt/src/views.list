@@ -263,3 +263,4 @@ Lean.ConstTrie as ConstTrie
 Lean.Core.DeprecationCheck as DeprecationCheck
 Lean.Linter.DeprecationHint as DeprecationHint
 Lean.ModuleHeader
+Std.Format as Format

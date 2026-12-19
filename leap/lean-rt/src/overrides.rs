@@ -6065,3 +6065,19 @@ impl Signature for ParseImports {
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), ) }
 }
 
+/// `Std.Format.pretty : Std.Format → optParam Nat Std.Format.defWidth → optParam Nat 0 → optParam Nat 0 → String`
+pub enum FormatPretty {}
+
+impl ParamAt<0> for FormatPretty { type T = Format; }
+impl ParamAt<1> for FormatPretty { type T = Nat; }
+impl ParamAt<2> for FormatPretty { type T = Nat; }
+impl ParamAt<3> for FormatPretty { type T = Nat; }
+impl Signature for FormatPretty {
+    const NAME: &'static str = "Std.Format.pretty";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Format> as Param>::PASS, <Ref<'static, Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Nat> as Param>::PASS], result: <Obj<Str> as Give>::PASS };
+    type Params<'a> = (Obj<Format>, Ref<'a, Nat>, Obj<Nat>, Obj<Nat>, );
+    type Result = Obj<Str>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), ) }
+}
+
