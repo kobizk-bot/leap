@@ -339,8 +339,106 @@ mod tests {
         assert!(!k.is_def_eq_under(vec![], p1, prop, 0).unwrap());
         assert!(!k.is_def_eq_under(vec![], p1, zero, 0).unwrap());
 
-        // 6. Documented ill-typed projection deviations (pinned to Leap's current saturated-constructor rule):
-        // under-applied / over-applied constructor projections remain stuck instead of projecting out-of-arity spines.
+        // 5b. Unfolded stuck applications (`convStuck`) and congruent stuck applications (`congBodyStuck`)
+        let ap_nm = k.str_name(0, "ap");
+        let ap2_nm = k.str_name(0, "ap2");
+        let id_nat_nm = k.str_name(0, "idNat");
+        let ap_ty = k.node(Node::Pi(nat_to_nat, nat));
+        let b0_lit0 = k.node(Node::App(b0, lit0));
+        let ap_val = k.node(Node::Lam(nat_to_nat, b0_zero));
+        let ap2_val = k.node(Node::Lam(nat_to_nat, b0_lit0));
+        let id_nat_val = k.node(Node::Lam(nat, b0));
+        k.declare(Declaration::Definition {
+            signature: sig(ap_nm, ap_ty),
+            value: ap_val,
+            hints: Hints::Regular(1),
+            safety: Safety::Safe,
+        })
+        .unwrap();
+        k.declare(Declaration::Definition {
+            signature: sig(ap2_nm, ap_ty),
+            value: ap2_val,
+            hints: Hints::Regular(1),
+            safety: Safety::Safe,
+        })
+        .unwrap();
+        k.declare(Declaration::Definition {
+            signature: sig(id_nat_nm, nat_to_nat),
+            value: id_nat_val,
+            hints: Hints::Regular(1),
+            safety: Safety::Safe,
+        })
+        .unwrap();
+        let ap_c = k.node(c(ap_nm));
+        let ap2_c = k.node(c(ap2_nm));
+        let id_nat_c = k.node(c(id_nat_nm));
+        let ap_3 = k.node(Node::App(ap_c, lit3));
+        let ap2_3 = k.node(Node::App(ap2_c, lit3));
+        let lit3_lit0 = k.node(Node::App(lit3, lit0));
+        assert_eq!(k.whnf_under(vec![], ap_3, 0).unwrap(), lit3_0);
+        assert_eq!(k.whnf_under(vec![], ap2_3, 0).unwrap(), lit3_lit0);
+        assert!(k.is_def_eq_under(vec![], ap_3, ap2_3, 0).unwrap());
+        assert!(k.is_def_eq_under(vec![], ap2_3, ap_3, 0).unwrap());
+        // Distinct non-identical stuck heads (`Sort (max u 0)` vs `Sort u`) unfolded via `ap`/`ap2`.
+        let u_nm = k.str_name(0, "u");
+        let u_lvl = k.level(crate::level_ast::Univ::Param(u_nm));
+        let max_u_0 = k.level(crate::level_ast::Univ::Max(u_lvl, z));
+        let sort_u = k.node(Node::Sort(u_lvl));
+        let sort_max_u_0 = k.node(Node::Sort(max_u_0));
+        let ap_sort_max = k.node(Node::App(ap_c, sort_max_u_0));
+        let ap2_sort_u = k.node(Node::App(ap2_c, sort_u));
+        assert!(k.is_def_eq_under(vec![u_nm], ap_sort_max, ap2_sort_u, 0).unwrap());
+        // `idNat (3 Nat.zero)` vs `idNat (3 0)`: structural congruence fails, full probe infers `3 Nat.zero` -> FunExpected.
+        let id_lit3_0 = k.node(Node::App(id_nat_c, lit3_0));
+        let id_lit3_lit0 = k.node(Node::App(id_nat_c, lit3_lit0));
+        let e_id = k.is_def_eq_under(vec![], id_lit3_0, id_lit3_lit0, 0).unwrap_err();
+        assert!(
+            matches!(e_id.exception(), KernelException::FunExpected { expr, .. } if *expr == lit3_0),
+            "expected FunExpected({lit3_0}), got {e_id:?}"
+        );
+        // `Nat.succ (3 Nat.zero)` vs `Nat.succ (3 0)`: predecessor peeling keeps `unfolded = false` -> FunExpected.
+        let succ_lit3_0 = k.node(Node::App(succ, lit3_0));
+        let succ_lit3_lit0 = k.node(Node::App(succ, lit3_lit0));
+        let e_succ_stuck = k.is_def_eq_under(vec![], succ_lit3_0, succ_lit3_lit0, 0).unwrap_err();
+        assert!(
+            matches!(e_succ_stuck.exception(), KernelException::FunExpected { expr, .. } if *expr == lit3_0),
+            "expected FunExpected({lit3_0}), got {e_succ_stuck:?}"
+        );
+        // `idNat ((Sort (max u 0)) Nat.zero)` vs `idNat ((Sort u) Nat.zero)`: non-identical stuck heads
+        // fail structural congruence (`same_head` is false) and infer -> FunExpected, matching stock.
+        let sort_max_0 = k.node(Node::App(sort_max_u_0, zero));
+        let sort_u_0 = k.node(Node::App(sort_u, zero));
+        let id_sort_max_0 = k.node(Node::App(id_nat_c, sort_max_0));
+        let id_sort_u_0 = k.node(Node::App(id_nat_c, sort_u_0));
+        let e_id_sort = k.is_def_eq_under(vec![u_nm], id_sort_max_0, id_sort_u_0, 0).unwrap_err();
+        assert!(
+            matches!(e_id_sort.exception(), KernelException::FunExpected { expr, .. } if *expr == sort_max_0),
+            "expected FunExpected({sort_max_0}), got {e_id_sort:?}"
+        );
+        // `((fun a => idNat (3 (fun x => f a))) Nat.zero)` vs `idNat (3 (fun x => f Nat.zero))`:
+        // identical stuck head `3` (`same_head` is true) with distinct congruent closure values in spine -> `true`.
+        let lam_id = k.node(Node::Lam(nat, b0));
+        let b1 = k.node(Node::Bound(1));
+        let f_b1 = k.node(Node::App(opaque_f, b1));
+        let lam_x_f_a = k.node(Node::Lam(nat, f_b1));
+        let lit3_lam_a = k.node(Node::App(lit3, lam_x_f_a));
+        let id_lit3_lam_a = k.node(Node::App(id_nat_c, lit3_lam_a));
+        let lam_a_id_lit3_lam_a = k.node(Node::Lam(nat, id_lit3_lam_a));
+        let beta_id_lit3_lam_a = k.node(Node::App(lam_a_id_lit3_lam_a, zero));
+        let f_zero = k.node(Node::App(opaque_f, zero));
+        let lam_x_f_zero = k.node(Node::Lam(nat, f_zero));
+        let lit3_lam_zero = k.node(Node::App(lit3, lam_x_f_zero));
+        let id_lit3_lam_zero = k.node(Node::App(id_nat_c, lit3_lam_zero));
+        assert!(k.is_def_eq_under(vec![], beta_id_lit3_lam_a, id_lit3_lam_zero, 0).unwrap());
+        assert!(k.is_def_eq_under(vec![], id_lit3_lam_zero, beta_id_lit3_lam_a, 0).unwrap());
+
+        // 6. Documented ill-typed query deviations (pinned to Leap's current behavior):
+        // (a) under-applied / over-applied constructor projections remain stuck instead of projecting out-of-arity spines;
+        // (b) eager beta evaluation equates `3 ((fun x => x) Nat.zero)` with `3 Nat.zero` before left inference.
+        let beta_zero = k.node(Node::App(lam_id, zero));
+        let lit3_beta_zero = k.node(Node::App(lit3, beta_zero));
+        assert!(k.is_def_eq_under(vec![], lit3_beta_zero, lit3_0, 0).unwrap());
+        assert!(k.is_def_eq_under(vec![], lit3_0, lit3_beta_zero, 0).unwrap());
         let under_pair = k.node(Node::App(pair_mk, lit3));
         let proj_under_pair = k.node(Node::Proj(pair_nm, 0, under_pair));
         assert_eq!(k.whnf_under(vec![], proj_under_pair, 0).unwrap(), proj_under_pair);

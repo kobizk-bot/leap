@@ -1304,6 +1304,7 @@ fn numeral_bytes(n: &BigUint) -> u64 {
 enum Step {
     Done(bool),
     Next(V, V),
+    Unfolded(V, V),
 }
 
 pub(crate) struct Engine<'a> {
@@ -3665,7 +3666,12 @@ impl<'a> Engine<'a> {
             _ => s,
         };
         let Val::Neutral(head, sp) = self.view().val(s) else {
-            return Ok(None);
+            return match self.view().val(s) {
+                Val::Unused | Val::LamType(..) => {
+                    Err(self.fail_str("projection of an internal value"))
+                }
+                _ => Ok(None),
+            };
         };
         if check_opaque && let Head::Const(c, _, Class::Opaque) = head {
             self.decl(c)?;
@@ -5776,6 +5782,7 @@ impl<'a> Engine<'a> {
         let (mut x, mut y) = (x, y);
         let mut visited = SmallVec::<[u64; 4]>::new();
         let eager = usize::from(self.eager);
+        let mut unfolded = false;
         let verdict = loop {
             if x == y || self.same_closure(x, y)? {
                 break true;
@@ -5795,9 +5802,13 @@ impl<'a> Engine<'a> {
             if visited.len() < CONV_VISITED_LIMIT {
                 visited.push(key);
             }
-            match self.guarded(|en| en.conv_step(x, y))? {
+            match self.guarded(|en| en.conv_step(x, y, unfolded))? {
                 Step::Done(r) => break r,
                 Step::Next(a, b) => (x, y) = (a, b),
+                Step::Unfolded(a, b) => {
+                    unfolded = true;
+                    (x, y) = (a, b);
+                }
             }
         };
         for key in visited {
@@ -5853,9 +5864,74 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
-    fn conv_step(&mut self, x: V, y: V) -> Result<Step> {
+    /// Whether `x` and `y` are identical unapplied opaque constants (or identical
+    /// projections over them), which `constant()` does not intern when undeclared.
+    fn same_opaque_atom(&mut self, mut x: V, mut y: V) -> bool {
+        loop {
+            if x == y {
+                return true;
+            }
+            match (self.view().val(x), self.view().val(y)) {
+                (Val::Neutral(Head::Proj(nx, ix, sx), 0), Val::Neutral(Head::Proj(ny, iy, sy), 0))
+                    if nx == ny && ix == iy =>
+                {
+                    x = sx;
+                    y = sy;
+                }
+                (
+                    Val::Neutral(Head::Const(_, _, Class::Opaque), 0),
+                    Val::Neutral(Head::Const(_, _, Class::Opaque), 0),
+                ) => return self.same_head(x, y),
+                _ => return false,
+            }
+        }
+    }
+
+    /// Entry-level checks matching stock `is_def_eq_core_intern` (`quick_is_def_eq`,
+    /// opaque projection head lookup, and one left-side type inference before delta
+    /// reduction), while keeping recursive conversion fast on checked terms.
+    fn conv_entry(&mut self, mut x: V, mut y: V) -> Result<bool> {
+        loop {
+            if x == y || self.same_closure(x, y)? {
+                return Ok(true);
+            }
+            if matches!(self.view().val(x), Val::Neutral(Head::Local(_), _))
+                && self.view().reducible(x)
+                && let Some(r) = self.step(x, false)?
+            {
+                x = r;
+                continue;
+            }
+            if matches!(self.view().val(y), Val::Neutral(Head::Local(_), _))
+                && self.view().reducible(y)
+                && let Some(r) = self.step(y, false)?
+            {
+                y = r;
+                continue;
+            }
+            break;
+        }
+        if self.same_opaque_atom(x, y) {
+            return self.conv(x, y);
+        }
         self.check_proj_opaque(x)?;
         self.check_proj_opaque(y)?;
+        let cheap = matches!(
+            (self.view().val(x), self.view().val(y)),
+            (Val::Sort(_), Val::Sort(_))
+                | (Val::Nat(_), Val::Nat(_))
+                | (Val::Str(_), Val::Str(_))
+                | (Val::Lam(..), Val::Lam(..))
+        ) || (self.view().is_pi(x) && self.view().is_pi(y))
+            || (self.view().has_nat_predecessor(x) && self.view().has_nat_predecessor(y))
+            || (self.view().nat_zero(x) && self.view().nat_zero(y));
+        if !cheap && !self.view().is_type_or_literal(x) && self.static_proof(x)? != Some(false) {
+            let _ = self.value_type(x)?;
+        }
+        self.conv(x, y)
+    }
+
+    fn conv_step(&mut self, x: V, y: V, unfolded: bool) -> Result<Step> {
         match (self.view().val(x), self.view().val(y)) {
             (Val::Sort(a), Val::Sort(b)) => return Ok(Step::Done(self.level_eq(a, b))),
             (Val::Nat(a), Val::Nat(b)) => {
@@ -5887,16 +5963,29 @@ impl<'a> Engine<'a> {
             matches!(self.view().val(x), Val::Neutral(..)) && matches!(self.view().val(y), Val::Neutral(..));
         if neutrals
             && !self.view().reducible(x)
-            && !matches!(self.view().val(x), Val::Neutral(Head::Stuck(_) | Head::Proj(..), _))
-            && self.same_head(x, y)
-            && self.conv_spines(x, y)?
+            && !matches!(self.view().val(x), Val::Neutral(Head::Stuck(_), _))
         {
-            return Ok(Step::Done(true));
+            if self.same_head(x, y) && self.conv_spines(x, y)? {
+                return Ok(Step::Done(true));
+            }
+            if let (
+                Val::Neutral(Head::Proj(nx, ix, sx), spx),
+                Val::Neutral(Head::Proj(ny, iy, sy), spy),
+            ) = (self.view().val(x), self.view().val(y))
+                && nx == ny
+                && ix == iy
+                && sx != sy
+                && self.view().spine_len(spx) == self.view().spine_len(spy)
+                && self.conv(sx, sy)?
+                && self.conv_spines(x, y)?
+            {
+                return Ok(Step::Done(true));
+            }
         }
         if self.view().reducible(x) || self.view().reducible(y) {
-            return self.conv_delta(x, y);
+            return self.conv_delta(x, y, unfolded);
         }
-        self.conv_cold(x, y)
+        self.conv_cold(x, y, unfolded)
     }
 
     /// The predecessor of a value `has_nat_predecessor` holds of.
@@ -6006,11 +6095,6 @@ impl<'a> Engine<'a> {
                 match (hx, hy) {
                     (Head::Proj(nx, ix, rx), Head::Proj(ny, iy, ry)) => {
                         if nx != ny || ix != iy || !self.congruent(rx, ry, budget)? {
-                            return Ok(false);
-                        }
-                    }
-                    (Head::Stuck(fx), Head::Stuck(fy)) => {
-                        if !self.congruent(fx, fy, budget)? {
                             return Ok(false);
                         }
                     }
@@ -6151,21 +6235,18 @@ impl<'a> Engine<'a> {
         Ok(decided)
     }
 
-    fn conv_delta(&mut self, x: V, y: V) -> Result<Step> {
+    fn conv_delta(&mut self, x: V, y: V, unfolded: bool) -> Result<Step> {
         // Let-bound locals, and projections out of definitions, reduce
         // before any comparison of heads.
         if self.view().reduces_first(x)
             && let Some(r) = self.step(x, false)?
         {
-            return Ok(Step::Next(r, y));
+            return Ok(Step::Unfolded(r, y));
         }
         if self.view().reduces_first(y)
             && let Some(r) = self.step(y, false)?
         {
-            return Ok(Step::Next(x, r));
-        }
-        if let Some(r) = self.proof_irrelevant(x, y)? {
-            return Ok(Step::Done(r));
+            return Ok(Step::Unfolded(x, r));
         }
         // Equally headed definitions: compare the arguments first, as equal
         // arguments make equal applications. Arguments of the same structure
@@ -6181,15 +6262,18 @@ impl<'a> Engine<'a> {
         {
             return Ok(Step::Done(true));
         }
+        if let Some(r) = self.proof_irrelevant(x, y)? {
+            return Ok(Step::Done(r));
+        }
         if self.view().is_eliminator(x)
             && let Some(r) = self.step(x, false)?
         {
-            return Ok(Step::Next(r, y));
+            return Ok(Step::Unfolded(r, y));
         }
         if self.view().is_eliminator(y)
             && let Some(r) = self.step(y, false)?
         {
-            return Ok(Step::Next(x, r));
+            return Ok(Step::Unfolded(x, r));
         }
         match (self.view().is_definition(x), self.view().is_definition(y)) {
             (true, true) => {
@@ -6206,20 +6290,20 @@ impl<'a> Engine<'a> {
                         // The preferred side did not unfold; try the other.
                         let (sx, sy) = (self.step(x, false)?, self.step(y, false)?);
                         if sx.is_some() || sy.is_some() {
-                            return Ok(Step::Next(sx.unwrap_or(x), sy.unwrap_or(y)));
+                            return Ok(Step::Unfolded(sx.unwrap_or(x), sy.unwrap_or(y)));
                         }
                     }
-                    (sx, sy) => return Ok(Step::Next(sx.unwrap_or(x), sy.unwrap_or(y))),
+                    (sx, sy) => return Ok(Step::Unfolded(sx.unwrap_or(x), sy.unwrap_or(y))),
                 }
             }
             (true, false) => {
                 if let Some(r) = self.step(x, false)? {
-                    return Ok(Step::Next(r, y));
+                    return Ok(Step::Unfolded(r, y));
                 }
             }
             (false, true) => {
                 if let Some(r) = self.step(y, false)? {
-                    return Ok(Step::Next(x, r));
+                    return Ok(Step::Unfolded(x, r));
                 }
             }
             (false, false) => {}
@@ -6240,40 +6324,26 @@ impl<'a> Engine<'a> {
         {
             return Ok(Step::Done(true));
         }
-        self.conv_cold(x, y)
+        self.conv_cold(x, y, unfolded)
     }
 
-    fn conv_cold(&mut self, x: V, y: V) -> Result<Step> {
-        if let Some(r) = self.proof_irrelevant(x, y)? {
-            return Ok(Step::Done(r));
-        }
-        if matches!(self.view().val(x), Val::Neutral(Head::Proj(..), _))
-            && matches!(self.view().val(y), Val::Neutral(Head::Proj(..), _))
-        {
-            if self.same_head(x, y) && self.conv_spines(x, y)? {
-                return Ok(Step::Done(true));
-            }
-            if let (
-                Val::Neutral(Head::Proj(nx, ix, sx), spx),
-                Val::Neutral(Head::Proj(ny, iy, sy), spy),
-            ) = (self.view().val(x), self.view().val(y))
-                && nx == ny
-                && ix == iy
-                && sx != sy
-                && self.view().spine_len(spx) == self.view().spine_len(spy)
-                && self.conv(sx, sy)?
-                && self.conv_spines(x, y)?
-            {
-                return Ok(Step::Done(true));
-            }
-        }
-        if let (Val::Neutral(Head::Stuck(fx), spx), Val::Neutral(Head::Stuck(fy), spy)) =
-            (self.view().val(x), self.view().val(y))
+    fn conv_cold(&mut self, x: V, y: V, unfolded: bool) -> Result<Step> {
+        self.check_proj_opaque(x)?;
+        self.check_proj_opaque(y)?;
+        if unfolded
+            && let (Val::Neutral(Head::Stuck(fx), spx), Val::Neutral(Head::Stuck(fy), spy)) =
+                (self.view().val(x), self.view().val(y))
             && self.view().spine_len(spx) == self.view().spine_len(spy)
             && self.conv(fx, fy)?
             && self.conv_spines(x, y)?
         {
             return Ok(Step::Done(true));
+        }
+        if !unfolded && matches!(self.view().val(x), Val::Neutral(Head::Stuck(_), _)) {
+            let _ = self.value_type(x)?;
+        }
+        if let Some(r) = self.proof_irrelevant(x, y)? {
+            return Ok(Step::Done(r));
         }
         match (self.view().val(x), self.view().val(y)) {
             (Val::Lam(..), Val::Lam(..)) => return self.conv_lambdas(x, y).map(Step::Done),
@@ -6309,14 +6379,15 @@ impl<'a> Engine<'a> {
 
     /// `Some(verdict)` when `x` is a proof: proofs of the same proposition are equal.
     fn proof_irrelevant(&mut self, x: V, y: V) -> Result<Option<bool>> {
-        if self.view().is_type_or_literal(x) || self.static_proof(x)? == Some(false) {
+        if self.view().is_type_or_literal(x)
+            || self.view().is_type_or_literal(y)
+            || self.static_proof(x)? == Some(false)
+            || self.static_proof(y)? == Some(false)
+        {
             return Ok(None);
         }
         let tx = self.value_type(x)?;
         if !self.is_prop_type(tx)? {
-            return Ok(None);
-        }
-        if self.view().is_type_or_literal(y) || self.static_proof(y)? == Some(false) {
             return Ok(None);
         }
         let ty = self.value_type(y)?;
@@ -6906,9 +6977,9 @@ impl<'a> Engine<'a> {
         diagnostic::verdict(self, r)
     }
 
-    /// Whether two types are definitionally equal.
+    /// Whether two types (or arbitrary query values) are definitionally equal.
     pub(crate) fn types_agree(&mut self, x: V, y: V) -> crate::check::Result<bool> {
-        let r = self.conv_types(x, y);
+        let r = self.conv_entry(x, y);
         diagnostic::verdict(self, r)
     }
 
