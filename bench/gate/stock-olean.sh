@@ -277,7 +277,8 @@ lsp_open() {
   local name=$1 dir=$2 mode=$3 rel=${4:-Tiny/B.lean} home=$w/home-${HOME_NAME:-$1}
   mkdir -p "$home/.cache/leap/toolchains"
   ln -sfn "$set" "$home/.cache/leap/toolchains/$LEAN_ELAN"
-  HOME="$home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+  env -u LEAP_TOOLCHAIN -u LEAP_LEAN_PATH \
+    HOME="$home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
     python3 - "$BIN" "$dir" "$mode" "$rel" > "$out/$name.log" 2>&1 <<'PY'
 import json, os, pathlib, select, subprocess, sys, time
 
