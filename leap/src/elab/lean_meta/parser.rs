@@ -52,6 +52,9 @@ pub struct Parsing<C: Core + 'static> {
     /// Last `FileMap.ofString` result, keyed by the owned `Obj<Str>` heap address (which cannot be
     /// recycled while this cache holds an owned reference).
     pub(super) file_map_cache: Option<(Obj<Str>, Obj<lean::FileMap>)>,
+    /// Last successful header in this task's command. A hit consumes fewer heartbeats, so
+    /// switching tasks must preserve the caller's entry and start each child with an empty one.
+    pub(super) parsed_header: Option<(Obj<Str>, usize, Obj<lean::ModuleHeader>)>,
 }
 
 impl<C: Core + 'static> Default for Parsing<C> {
@@ -63,15 +66,17 @@ impl<C: Core + 'static> Default for Parsing<C> {
             aliases: None,
             input_cache: None,
             file_map_cache: None,
+            parsed_header: None,
         }
     }
 }
 
 impl<C: Core + 'static> Parsing<C> {
-    /// Drop cached source strings and `FileMap` when leaving a module.
+    /// Drop cached source strings, `FileMap`, and parsed header when leaving a module.
     pub(super) fn clear_input_cache(&mut self) {
         self.input_cache = None;
         self.file_map_cache = None;
+        self.parsed_header = None;
     }
 }
 
@@ -89,12 +94,12 @@ lean_rt::prim! {
         rt.observe_str(input.borrow().addr());
         // The file name participates only in diagnostics. Reuse an immutable header for equal
         // header prefixes, including text from a fresh read, and construct errors with the current file.
-        if let Some((text, examined, header)) = &rt.host.parsed_header
+        if let Some((text, examined, header)) = &rt.host.parsing.parsed_header
             && crate::build::plan::same_header_input(text.borrow().bytes(), input.borrow().bytes(), *examined)
         {
             return Ok(Obj::<IoResult<lean::ModuleHeader>>::ok(header.clone()));
         }
-        rt.host.parsed_header = None;
+        rt.host.parsing.parsed_header = None;
         // Adjacent imports often share a namespace. Keep just the last path and extend its
         // common prefix, so each new import only allocates names for the differing suffix.
         let mut path = smallvec::SmallVec::<[(&str, Obj<lean::Name>); 8]>::new();
@@ -112,8 +117,8 @@ lean_rt::prim! {
         match parsed {
             Ok((is_module, imports, examined)) => {
                 let header = Obj::<lean::ModuleHeader>::new(Obj::array_of(imports.into_iter()), is_module);
-                if rt.host.lean_commands != 0 {
-                    rt.host.parsed_header = Some((input, examined, header.clone()));
+                if rt.host.command {
+                    rt.host.parsing.parsed_header = Some((input, examined, header.clone()));
                 }
                 Ok(Obj::<IoResult<lean::ModuleHeader>>::ok(header))
             }
