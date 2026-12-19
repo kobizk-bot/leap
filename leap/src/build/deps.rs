@@ -21,9 +21,9 @@ pub const BUILTIN_PARSER: &str = "builtin-parser.jsonl";
 /// `let`'s `nonDep` and strips metadata). Absent when every module in the set is lossless.
 pub const LOSSY_MODULES: &str = "lossy-modules.txt";
 
-/// Optional sidecar file keyed by the BLAKE3 hash of `modules.txt` (line 1), followed by `<module> <hash>` lines
-/// for every module in the set with [`crate::artifact::Origin::StandIn`]. Lets mixed builds discover a workspace's
-/// prior stand-in choices in O(1) without deserializing `set-index.bin` or opening `.oleap` headers.
+/// Sidecar file keyed by the BLAKE3 hash of `modules.txt` (line 1), followed by `<module> <hash>` lines for
+/// every module in the set with [`crate::artifact::Origin::StandIn`]. Lets mixed builds discover a workspace's
+/// prior stand-in choices without deserializing `set-index.bin` or opening `.oleap` headers.
 const STAND_IN_MODULES: &str = "stand-in-modules.txt";
 
 pub struct DependencySet {
@@ -501,9 +501,9 @@ impl DependencySet {
     }
 
     /// The `(module -> artifact_hash)` map of modules in `dir` whose header origin is
-    /// [`crate::artifact::Origin::StandIn`]. Uses the O(1) `stand-in-modules.txt` sidecar when current,
-    /// falling back to `set-index.bin` or artifact header reads for legacy sets, and returning an empty map if
-    /// `dir` is absent, incomplete, or of another artifact format.
+    /// [`crate::artifact::Origin::StandIn`], read from `stand-in-modules.txt` without deserializing
+    /// `set-index.bin` or opening `.oleap` headers. Returns an empty map if `dir` is absent, incomplete, of
+    /// another artifact format, or lacks a sidecar matching `modules.txt`.
     pub(crate) fn stand_in_hashes(dir: &Path) -> rustc_hash::FxHashMap<String, Hash> {
         if !Self::is_complete(dir) {
             return Default::default();
@@ -531,56 +531,8 @@ impl DependencySet {
             return Default::default();
         }
         let manifest_hash = *blake3::hash(manifest.as_bytes()).as_bytes();
-        if let Some(map) = try_read_stand_in_sidecar(&dir.join(STAND_IN_MODULES), &manifest_hash, manifest) {
-            return map;
-        }
-        let mut parsed: Vec<(&str, Hash)> = Vec::new();
-        for line in manifest.lines() {
-            let Some((module, hex)) = line.split_once(' ') else {
-                return Default::default();
-            };
-            let Ok(hash) = crate::artifact::of_hex(hex) else {
-                return Default::default();
-            };
-            parsed.push((module, hash));
-        }
-        let local = dir.join(SET_INDEX);
-        if let Some(idx) = try_read_set_index(&local, &toolchain, &manifest_hash, parsed.len())
-            .or_else(|| try_read_set_index(&cache_index_path(&manifest_hash), &toolchain, &manifest_hash, parsed.len()))
-            && idx
-                .modules
-                .iter()
-                .zip(&parsed)
-                .all(|(e, &(module, hash))| e.header.module == module && e.hash == hash)
-        {
-            return idx
-                .modules
-                .into_iter()
-                .filter(|e| e.header.origin == crate::artifact::Origin::StandIn)
-                .map(|e| (e.header.module, e.hash))
-                .collect();
-        }
-        let store = dir.join("artifacts");
-        if parsed.len() >= 16 {
-            let origins = super::par::map(&parsed, |&(_, hash)| {
-                Artifact::read_origin(&crate::artifact::path(&store, &hash)).ok()
-            });
-            parsed
-                .into_iter()
-                .zip(origins)
-                .filter_map(|((module, hash), origin)| {
-                    (origin == Some(crate::artifact::Origin::StandIn)).then(|| (module.to_owned(), hash))
-                })
-                .collect()
-        } else {
-            parsed
-                .into_iter()
-                .filter_map(|(module, hash)| {
-                    let origin = Artifact::read_origin(&crate::artifact::path(&store, &hash)).ok()?;
-                    (origin == crate::artifact::Origin::StandIn).then(|| (module.to_owned(), hash))
-                })
-                .collect()
-        }
+        try_read_stand_in_sidecar(&dir.join(STAND_IN_MODULES), &manifest_hash, manifest)
+            .unwrap_or_default()
     }
 
     /// The number of its first modules that are the toolchain's set: all of a toolchain's set's.
@@ -1529,7 +1481,7 @@ mod tests {
     }
 
     #[test]
-    fn stand_in_hashes_reads_sidecar_and_legacy_sets() {
+    fn stand_in_hashes_tracks_sidecar_across_updates() {
         use super::*;
         use crate::artifact::{Header, Origin, Section};
         let dir = std::env::temp_dir().join(format!("leap-deps-standins-{}", std::process::id()));
@@ -1567,23 +1519,21 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found.get("Mod.StandIn"), Some(&h_si));
 
-        // Legacy set fallback (no sidecar): falls back to `set-index.bin`, and `update` regenerates the sidecar.
+        // Missing or mismatched sidecar returns an empty map cleanly, and `update` regenerates it.
         std::fs::remove_file(set_dir.join(STAND_IN_MODULES)).unwrap();
-        assert_eq!(DependencySet::stand_in_hashes(&set_dir).get("Mod.StandIn"), Some(&h_si));
+        assert!(DependencySet::stand_in_hashes(&set_dir).is_empty());
         DependencySet::update(&set_dir, &empty_loaded, &[&store], &mods, &head);
-        assert!(set_dir.join(STAND_IN_MODULES).is_file());
-
-        // Corrupt sidecar (wrong manifest hash or bogus row): falls back cleanly to exact origins.
-        std::fs::write(set_dir.join(STAND_IN_MODULES), "0000\nMod.Built0 1111\n").unwrap();
         assert_eq!(DependencySet::stand_in_hashes(&set_dir).get("Mod.StandIn"), Some(&h_si));
-        assert!(!DependencySet::stand_in_hashes(&set_dir).contains_key("Mod.Built0"));
+
+        std::fs::write(set_dir.join(STAND_IN_MODULES), "0000\nMod.Built0 1111\n").unwrap();
+        assert!(DependencySet::stand_in_hashes(&set_dir).is_empty());
 
         // Switching `Mod.StandIn` from `Origin::StandIn` to `Origin::Built` clears it from the sidecar.
         mods[0].1 = h_si_built;
         DependencySet::update(&set_dir, &empty_loaded, &[&store], &mods, &head);
         assert!(DependencySet::stand_in_hashes(&set_dir).is_empty());
 
-        // Small legacy set (< 16 modules, no sidecar, no `set-index.bin`): falls back to `Artifact::read_origin`.
+        // Small sets (< 16 modules) also write and read `stand-in-modules.txt`.
         let small_dir = dir.join("small");
         DependencySet::update(
             &small_dir,
@@ -1592,7 +1542,6 @@ mod tests {
             &[("Mod.StandIn".into(), h_si), ("Mod.Built0".into(), mods[1].1)],
             &head,
         );
-        std::fs::remove_file(small_dir.join(STAND_IN_MODULES)).unwrap();
         let small_found = DependencySet::stand_in_hashes(&small_dir);
         assert_eq!(small_found.len(), 1);
         assert_eq!(small_found.get("Mod.StandIn"), Some(&h_si));

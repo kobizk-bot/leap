@@ -6033,7 +6033,7 @@ rm -rf "$cdsr_dir" "$cdsr_home"
 # Mixed-build cache stability (#177): a source build of a module in another workspace sharing HOME must not
 # invalidate a warm mixed workspace's still-valid stock `.olean` stand-in and its downstream dependents, while
 # `--no-olean` explicitly switches to the source build (and stays there), LSP `never` sees no false staleness,
-# and mutating/deleting the stock `.olean` falls back cleanly to the cached portable source build.
+# and deleting the stock `.olean` falls back cleanly to the cached portable source build.
 mcs_dir="$w/mixed-cache-stability"
 mcs_home="$w/home-mixed-cache-stability"
 mcs_home_stale="$w/home-mixed-cache-stability-stale"

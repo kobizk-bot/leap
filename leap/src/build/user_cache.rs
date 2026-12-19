@@ -450,23 +450,11 @@ impl UserCache {
         let canon_ws = canonical_path(workspace);
         let norm_src = normalize_source(source);
         let real_src = canonical_path(&norm_src);
-        self.lookup_in_precomputed_prefer(key, &norm_src, &real_src, &canon_ws, leap_only, preferred_stand_in)
-    }
-
-    /// Like [`UserCache::lookup_in`], reusing already-normalized/canonicalized workspace and source paths.
-    pub(crate) fn lookup_in_precomputed(
-        &self,
-        key: &Hash,
-        norm_src: &Path,
-        real_src: &Path,
-        canon_ws: &Path,
-        leap_only: bool,
-    ) -> Option<Entry> {
-        self.lookup_in_precomputed_prefer(key, norm_src, real_src, canon_ws, leap_only, None)
+        self.lookup_in_precomputed(key, &norm_src, &real_src, &canon_ws, leap_only, preferred_stand_in)
     }
 
     /// Like [`UserCache::lookup_in_prefer`], reusing already-normalized/canonicalized workspace and source paths.
-    pub(crate) fn lookup_in_precomputed_prefer(
+    pub(crate) fn lookup_in_precomputed(
         &self,
         key: &Hash,
         norm_src: &Path,
@@ -551,22 +539,10 @@ impl UserCache {
 
     /// Phase 1 of batch lookup: read index metadata and check artifact presence/scoping without hashing
     /// `stock_files` or `reads`, so callers can resolve topological artifact keys before validating files in parallel.
+    /// When `!leap_only` and `preferred_stand_in` matches this workspace's stand-in slot, returns that candidate first;
+    /// if it later fails Phase 2 validation (e.g. modified `.olean`), callers fall back to
+    /// [`UserCache::lookup_in_precomputed`] which falls through to any valid source-built entry at `key`.
     pub(crate) fn read_candidate(
-        &self,
-        key: &Hash,
-        norm_src: &Path,
-        real_src: &Path,
-        canon_ws: &Path,
-        leap_only: bool,
-    ) -> Option<CandidateEntry> {
-        self.read_candidate_prefer(key, norm_src, real_src, canon_ws, leap_only, None)
-    }
-
-    /// Like [`UserCache::read_candidate`], checking the workspace's stand-in slot first when `!leap_only` and
-    /// `preferred_stand_in` matches its artifact hash. If the preferred stand-in fails Phase 2 validation (e.g.
-    /// modified `.olean`), callers fall back to [`UserCache::lookup_in_precomputed_prefer`] which falls through to
-    /// any valid source-built entry at `key`.
-    pub(crate) fn read_candidate_prefer(
         &self,
         key: &Hash,
         norm_src: &Path,
@@ -2711,17 +2687,17 @@ mod tests {
 
         let k_none = [91; 32];
         assert!(cache.record(&[90; 32], &k_none, &art, "", &[], &src, &root, &build, false));
-        let c_none = cache.read_candidate(&k_none, &norm, &real, &ws, false).expect("candidate without reads");
+        let c_none = cache.read_candidate(&k_none, &norm, &real, &ws, false, None).expect("candidate without reads");
         assert!(!c_none.needs_file_stamps());
 
         let k_miss = [92; 32];
         assert!(cache.record(&[90; 32], &k_miss, &art, "", &[src_read(missing_file)], &src, &root, &build, false));
-        let c_miss = cache.read_candidate(&k_miss, &norm, &real, &ws, false).expect("candidate with missing read only");
+        let c_miss = cache.read_candidate(&k_miss, &norm, &real, &ws, false, None).expect("candidate with missing read only");
         assert!(!c_miss.needs_file_stamps());
 
         let k_read = [93; 32];
         assert!(cache.record(&[90; 32], &k_read, &art, "", &[src_read(read_file)], &src, &root, &build, false));
-        let c_read = cache.read_candidate(&k_read, &norm, &real, &ws, false).expect("candidate with hashed read");
+        let c_read = cache.read_candidate(&k_read, &norm, &real, &ws, false, None).expect("candidate with hashed read");
         assert!(c_read.needs_file_stamps());
 
         let _ = std::fs::remove_dir_all(&root);
@@ -2816,36 +2792,36 @@ mod tests {
         // Workspace B publishes a portable source-built artifact under the same key.
         assert!(cache.record(&mod_key, &key, &built_b, "", &[], &src_b, &ws_b, &build, false));
 
-        let canon_a = canonical_path(&ws_a);
-        let norm_a = normalize_source(&src_a);
-        let real_a = canonical_path(&norm_a);
+        let canon_a = super::canonical_path(&ws_a);
+        let norm_a = super::normalize_source(&src_a);
+        let real_a = super::canonical_path(&norm_a);
 
         // Without prior preference (e.g. fresh workspace or after `--no-olean`), source-first returns B's portable build.
         assert_eq!(cache.lookup_in_prefer(&key, &src_a, &ws_a, false, None).unwrap().artifact, built_b);
-        assert_eq!(cache.read_candidate_prefer(&key, &norm_a, &real_a, &canon_a, false, None).unwrap().artifact, built_b);
+        assert_eq!(cache.read_candidate(&key, &norm_a, &real_a, &canon_a, false, None).unwrap().artifact, built_b);
 
         // With A's prior stand-in preference in mixed mode, A retains its still-valid stand-in.
         assert_eq!(cache.lookup_in_prefer(&key, &src_a, &ws_a, false, Some(&standin_a)).unwrap().artifact, standin_a);
-        let cand = cache.read_candidate_prefer(&key, &norm_a, &real_a, &canon_a, false, Some(&standin_a)).unwrap();
+        let cand = cache.read_candidate(&key, &norm_a, &real_a, &canon_a, false, Some(&standin_a)).unwrap();
         assert_eq!(cand.artifact, standin_a);
         assert!(cand.from_stand_in);
         assert_eq!(cache.validate_candidate_ref(&cand, &canon_a).unwrap().artifact, standin_a);
 
         // Explicit `--no-olean` (`leap_only = true`) ignores the preference and returns B's portable build.
         assert_eq!(cache.lookup_in_prefer(&key, &src_a, &ws_a, true, Some(&standin_a)).unwrap().artifact, built_b);
-        assert_eq!(cache.read_candidate_prefer(&key, &norm_a, &real_a, &canon_a, true, Some(&standin_a)).unwrap().artifact, built_b);
+        assert_eq!(cache.read_candidate(&key, &norm_a, &real_a, &canon_a, true, Some(&standin_a)).unwrap().artifact, built_b);
 
         // A stale/mismatched preferred hash prefers B's portable build when present, and still falls back to the
         // valid stand-in when no portable build exists.
         assert_eq!(cache.lookup_in_prefer(&key, &src_a, &ws_a, false, Some(&other_hash)).unwrap().artifact, built_b);
-        assert_eq!(cache.read_candidate_prefer(&key, &norm_a, &real_a, &canon_a, false, Some(&other_hash)).unwrap().artifact, built_b);
+        assert_eq!(cache.read_candidate(&key, &norm_a, &real_a, &canon_a, false, Some(&other_hash)).unwrap().artifact, built_b);
         assert_eq!(cache.lookup_in_prefer(&key_only_standin, &src_a, &ws_a, false, Some(&other_hash)).unwrap().artifact, standin_a);
-        assert_eq!(cache.read_candidate_prefer(&key_only_standin, &norm_a, &real_a, &canon_a, false, Some(&other_hash)).unwrap().artifact, standin_a);
+        assert_eq!(cache.read_candidate(&key_only_standin, &norm_a, &real_a, &canon_a, false, Some(&other_hash)).unwrap().artifact, standin_a);
 
         // If A's stock `.olean` changes on disk, Phase 2 validation rejects the stand-in candidate and Phase 4
         // exact lookup falls through cleanly to B's portable source build.
         std::fs::write(&olean_a, b"stock-olean-a-modified").unwrap();
-        let stale_cand = cache.read_candidate_prefer(&key, &norm_a, &real_a, &canon_a, false, Some(&standin_a)).unwrap();
+        let stale_cand = cache.read_candidate(&key, &norm_a, &real_a, &canon_a, false, Some(&standin_a)).unwrap();
         assert_eq!(stale_cand.artifact, standin_a);
         assert!(cache.validate_candidate_ref(&stale_cand, &canon_a).is_none());
         assert_eq!(cache.lookup_in_prefer(&key, &src_a, &ws_a, false, Some(&standin_a)).unwrap().artifact, built_b);

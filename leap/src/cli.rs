@@ -5719,19 +5719,18 @@ impl Workspace {
         crate::build::deps::DependencySet::stand_in_hashes(&self.set())
     }
 
-    /// Prior stand-in choices (`Origin::StandIn`) for this workspace: `.lake/leap/set`, optionally merged over
-    /// prior dependency-set stand-ins when `include_deps` is true.
+    /// Prior stand-in choices (`Origin::StandIn`) for this workspace: `.lake/leap/set`, optionally overlaid with
+    /// prior dependency-set stand-ins from `.lake/leap/dependency-set.json` when `include_deps` is true so a
+    /// newer repacked dependency set takes precedence over an older workspace set.
     fn prior_stand_ins(&self, include_deps: bool) -> rustc_hash::FxHashMap<String, crate::artifact::Hash> {
-        let mut out = if include_deps {
-            self.prior_dep_stand_ins()
-        } else {
-            Default::default()
-        };
-        let ws = crate::build::deps::DependencySet::stand_in_hashes(&self.set());
-        if out.is_empty() {
-            return ws;
+        let mut out = crate::build::deps::DependencySet::stand_in_hashes(&self.set());
+        if include_deps {
+            let deps = self.prior_dep_stand_ins();
+            if out.is_empty() {
+                return deps;
+            }
+            out.extend(deps);
         }
-        out.extend(ws);
         out
     }
 
@@ -7709,12 +7708,12 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
             .then(|| preferred_stand_ins.get(&m.name))
             .flatten();
         let (cache_key, cand, is_iface) = if !dep_iface
-            && let Some(c) = cache.read_candidate_prefer(&exact_key, norm_src, real_src, &canon_ws, leap_only, pref)
+            && let Some(c) = cache.read_candidate(&exact_key, norm_src, real_src, &canon_ws, leap_only, pref)
         {
             (exact_key, c, false)
         } else if let Some((trace, _)) = trans_info.as_ref() {
             let ik = crate::build::user_cache::UserCache::interface_key(mk, m.module, trace);
-            let Some(c) = cache.read_candidate_prefer(&ik, norm_src, real_src, &canon_ws, leap_only, pref) else {
+            let Some(c) = cache.read_candidate(&ik, norm_src, real_src, &canon_ws, leap_only, pref) else {
                 candidates.push(None);
                 continue;
             };
@@ -7832,12 +7831,12 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
             .then(|| preferred_stand_ins.get(&m.name))
             .flatten();
         let (ck, entry, is_iface) = if !dep_iface
-            && let Some(e) = cache.lookup_in_precomputed_prefer(&exact_ck, norm_src, real_src, &canon_ws, leap_only, pref)
+            && let Some(e) = cache.lookup_in_precomputed(&exact_ck, norm_src, real_src, &canon_ws, leap_only, pref)
         {
             (exact_ck, e, false)
         } else if let Some((trace, _)) = trans_info.as_ref() {
             let ik = crate::build::user_cache::UserCache::interface_key(mk, m.module, trace);
-            let Some(e) = cache.lookup_in_precomputed_prefer(&ik, norm_src, real_src, &canon_ws, leap_only, pref) else { continue };
+            let Some(e) = cache.lookup_in_precomputed(&ik, norm_src, real_src, &canon_ws, leap_only, pref) else { continue };
             (ik, e, true)
         } else {
             continue;

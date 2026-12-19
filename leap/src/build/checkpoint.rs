@@ -2611,7 +2611,7 @@ impl<'a> Zygote<'a> {
                         .then(|| c.preferred_stand_ins.get(&layout.names[k]))
                         .flatten();
                     let try_read = |key: &crate::artifact::Hash| -> Option<super::user_cache::CandidateEntry> {
-                        let cand = c.cache.read_candidate_prefer(key, norm_src, real_src, canon_ws, c.leap_only, pref)?;
+                        let cand = c.cache.read_candidate(key, norm_src, real_src, canon_ws, c.leap_only, pref)?;
                         if reject_stand_in && (cand.from_stand_in || super::user_cache::stand_in_artifact(c.cache, &cand.artifact)) {
                             return None;
                         }
@@ -2749,7 +2749,7 @@ impl<'a> Zygote<'a> {
                     .then(|| c.preferred_stand_ins.get(&layout.names[k]))
                     .flatten();
                 let try_lookup = |key: &crate::artifact::Hash| -> Option<super::user_cache::Entry> {
-                    c.cache.lookup_in_precomputed_prefer(key, norm_src, real_src, canon_ws, c.leap_only, pref)
+                    c.cache.lookup_in_precomputed(key, norm_src, real_src, canon_ws, c.leap_only, pref)
                         .filter(|entry| !(reject_stand_in && super::user_cache::stand_in(c.cache, entry)))
                 };
                 let trans_info = layout.imports[k].iter().map(|(j, flags)| {
@@ -5900,7 +5900,7 @@ pub(super) fn precompute_user_cache(
             .then(|| c.preferred_stand_ins.get(&layout.names[k]))
             .flatten();
         let try_read = |key: &crate::artifact::Hash| -> Option<super::user_cache::CandidateEntry> {
-            let cand = c.cache.read_candidate_prefer(key, norm_src, real_src, &canon_ws, c.leap_only, pref)?;
+            let cand = c.cache.read_candidate(key, norm_src, real_src, &canon_ws, c.leap_only, pref)?;
             if reject_stand_in && (cand.from_stand_in || super::user_cache::stand_in_artifact(c.cache, &cand.artifact)) {
                 return None;
             }
@@ -6038,7 +6038,7 @@ pub(super) fn precompute_user_cache(
                     .then(|| c.preferred_stand_ins.get(&layout.names[k]))
                     .flatten();
                 let try_lookup = |key: &crate::artifact::Hash| -> Option<super::user_cache::Entry> {
-                    c.cache.lookup_in_precomputed_prefer(key, norm_src, real_src, &canon_ws, c.leap_only, pref)
+                    c.cache.lookup_in_precomputed(key, norm_src, real_src, &canon_ws, c.leap_only, pref)
                         .filter(|entry| !(reject_stand_in && super::user_cache::stand_in(c.cache, entry)))
                 };
                 let trans_info = layout.imports[k].iter().map(|(j, flags)| {
@@ -8454,7 +8454,36 @@ mod stand_in_validation_tests {
         assert_eq!(pre.hits[0].as_ref().unwrap().as_ref().unwrap().entry.artifact, art_a_si);
         assert_eq!(pre.hits[1].as_ref().unwrap().as_ref().unwrap().entry.artifact, art_b_on_si);
 
-        // 2) Mutating A's stock `.olean` makes Phase 2 reject `art_a_si` and Phase 4 fall back to `art_a_src` + `art_b_on_src`.
+        // 2) Unverified native (`u:` native key with `oleans[0] = None`) suppresses the stand-in preference so
+        // the portable source build is still served instead of being masked and dropped; once Lake verifies the
+        // `.olean` (`oleans[0] = Some(...)`), the preference takes effect again.
+        let mut unverified_native_keys = std::collections::HashMap::new();
+        unverified_native_keys.insert("A".to_string(), "u:deadbeef".to_string());
+        let mk_a_nat = super::super::driver::module_cache_key(&layout, &base, 0, "", Some("u:deadbeef"));
+        let key_a_nat = super::super::user_cache::UserCache::key(&mk_a_nat, &[]);
+        assert!(cache.record_stand_in(&mk_a_nat, &key_a_nat, &art_a_si, "", &file_a, &ws, &[(olean_a.clone(), olean_hash)], &build));
+        assert!(cache.record(&mk_a_nat, &key_a_nat, &art_a_src, "", &[], &file_a, &ws, &build, false));
+        let ci_reject = CacheInputs {
+            cache: &cache,
+            base,
+            set_hashes: &[],
+            set_digests: &[],
+            settings: &settings,
+            native_keys: &unverified_native_keys,
+            leap_only: false,
+            preferred_stand_ins: &preferred,
+        };
+        let pre_reject = precompute_user_cache(&layout, &[true, true], &ci_reject);
+        assert_eq!(pre_reject.hits[0].as_ref().unwrap().as_ref().unwrap().entry.artifact, art_a_src);
+        assert_eq!(pre_reject.hits[1].as_ref().unwrap().as_ref().unwrap().entry.artifact, art_b_on_src);
+
+        let mut layout_verified_olean = layout.clone();
+        layout_verified_olean.oleans[0] = Some(olean_a.clone());
+        let pre_verified = precompute_user_cache(&layout_verified_olean, &[true, true], &ci_reject);
+        assert_eq!(pre_verified.hits[0].as_ref().unwrap().as_ref().unwrap().entry.artifact, art_a_si);
+        assert_eq!(pre_verified.hits[1].as_ref().unwrap().as_ref().unwrap().entry.artifact, art_b_on_si);
+
+        // 3) Mutating A's stock `.olean` makes Phase 2 reject `art_a_si` and Phase 4 fall back to `art_a_src` + `art_b_on_src`.
         std::fs::write(&olean_a, b"stock-olean-a-stale").unwrap();
         let pre_stale = precompute_user_cache(&layout, &[true, true], &ci);
         assert_eq!(pre_stale.hits[0].as_ref().unwrap().as_ref().unwrap().entry.artifact, art_a_src);
