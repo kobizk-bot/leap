@@ -41,6 +41,14 @@ pub enum SimpArgResult {
     None,
 }
 
+/// Ordered simproc-table operation emitted by `elabSimpArgs` (`Elab/Tactic/Simp.lean:444–471`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SimprocArg {
+    Add { name: Name, post: bool },
+    Erase(Name),
+    Ext(Name),
+}
+
 /// Lean's `MkSimpContextResult`: the call's context and its arguments with what each gives.
 pub struct MkSimpContextResult {
     pub ctx: SimpCtx,
@@ -58,10 +66,10 @@ enum ResolveSimpId {
 impl<C: Core> Elab<C> {
     /// Lean's `elabSimpArgs`: the arguments `items` (`simpStar`, `simpErase`, `simpLemma` syntax) elaborated in
     /// order, a `*` enabling the erasure of hypotheses after it (`eraseLocal` from the start), then applied to `ctx`;
-    /// unless `ignore_star`, a `*` adds the propositional hypotheses not erased (`applyStarArg`). The Lean simp and
-    /// simproc sets the arguments name are pushed on `lean_sets`, their simprocs on `lean_listed`.
+    /// unless `ignore_star`, a `*` adds the propositional hypotheses not erased (`applyStarArg`). The ordered simproc
+    /// additions, erasures, and extension pushes are recorded in `simproc_args`.
     pub(crate) fn elab_simp_args(&mut self, ctx: &mut SimpCtx, items: &[Syntax], erase_local: bool, kind: SimpKind, ignore_star: bool,
-        lean_sets: &mut Vec<Name>, lean_listed: &mut Vec<(Name, bool)>) -> R<Vec<(Syntax, SimpArgResult)>> {
+        simproc_args: &mut Vec<SimprocArg>) -> R<Vec<(Syntax, SimpArgResult)>> {
         // `toZetaDeltaSet`: without `zetaDelta`, the let-variables given as plain arguments, which the arguments'
         // theorems are indexed through (`withTrackingZetaDeltaSet`).
         if !ctx.cfg.zeta_delta {
@@ -87,7 +95,7 @@ impl<C: Core> Elab<C> {
             let delta = self.m.enter_zeta_delta(on, ctx.index_zeta_set.clone());
             Some((tracking, delta))
         };
-        let result = self.elab_simp_args_core(ctx, items, erase_local, kind, ignore_star, lean_sets, lean_listed);
+        let result = self.elab_simp_args_core(ctx, items, erase_local, kind, ignore_star, simproc_args);
         if let Some((tracking, delta)) = zeta {
             self.m.exit_zeta_delta(delta);
             self.m.exit_zeta_tracking(tracking);
@@ -96,7 +104,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn elab_simp_args_core(&mut self, ctx: &mut SimpCtx, items: &[Syntax], erase_local: bool, kind: SimpKind, ignore_star: bool,
-        lean_sets: &mut Vec<Name>, lean_listed: &mut Vec<(Name, bool)>) -> R<Vec<(Syntax, SimpArgResult)>> {
+        simproc_args: &mut Vec<SimprocArg>) -> R<Vec<(Syntax, SimpArgResult)>> {
         let mut star = false;
         let mut args = Vec::with_capacity(items.len());
         for it in items {
@@ -139,7 +147,7 @@ impl<C: Core> Elab<C> {
                     ctx.erased_simprocs.remove(&name);
                     ctx.listed_simprocs.insert(name);
                     ctx.native_phases.insert((name, post));
-                    lean_listed.push((name, post));
+                    simproc_args.push(SimprocArg::Add { name, post });
                 }
                 SimpArgResult::Erase(o) => {
                     // A hypothesis is erased without a check (its theorem is added later, by `*`), and so is
@@ -152,13 +160,14 @@ impl<C: Core> Elab<C> {
                 }
                 &SimpArgResult::EraseSimproc(n) => {
                     ctx.erased_simprocs.insert(n);
+                    simproc_args.push(SimprocArg::Erase(n));
                 }
                 &SimpArgResult::Ext(n) => {
                     if self.m.simp_set(n).is_some() {
                         ctx.sets.push(n);
                         self.add_set_state(ctx, n);
                     }
-                    lean_sets.push(n);
+                    simproc_args.push(SimprocArg::Ext(n));
                 }
                 SimpArgResult::Star | SimpArgResult::None => {}
             }
