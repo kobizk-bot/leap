@@ -854,7 +854,7 @@ mod tests {
             let fixture = Fixture::new();
             let mut input = Input::new(NonZeroUsize::MIN);
             input.read(crate::fixtures::text!("tests/nat-init").as_bytes(), None).unwrap();
-            let bytes = encode(&input, &[], (0, 0), io::Cursor::new(Vec::new())).unwrap().into_inner();
+            let bytes = encode(&input, &[], &[], (0, 0), io::Cursor::new(Vec::new())).unwrap().into_inner();
             fs::write(&fixture.0, bytes).unwrap();
             for limit in ["0", "7", "8", "16", "16 ", "+16", "-1"] {
                 let output = std::process::Command::new(std::env::current_exe().unwrap())
