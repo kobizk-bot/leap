@@ -37689,19 +37689,19 @@ private theorem freeze_base_share_pair {o : Option InputId} {b out : storage.Bas
 
 private theorem freeze_base_share_u32_L000_7 {o : Option InputId} {b out : storage.Base U32}
     {q rest : Cursor pureSignature} (legal : AllReplies (LegalReply pureClosures o) q)
-    (run : FreezeCall (Leap.Host.Twin.Body.Kernel.storage.Base.share.i102935731.LeapRefinement.Host.Twin.Bodies.L000_7 b) q out rest) :
-    ∃ bSrc, storage.Base.share b = .ok bSrc ∧ BaseSamePages bSrc out := by
-  freeze_replay_base_share using
-    Leap.Host.Twin.Body.Kernel.storage.Base.share.i102935731.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body and
-    Leap.Host.Twin.Body.Kernel.storage.page_cache.Pages.share.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPages.call_once.i3632212467.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
-
-private theorem freeze_base_share_u32_L000_8 {o : Option InputId} {b out : storage.Base U32}
-    {q rest : Cursor pureSignature} (legal : AllReplies (LegalReply pureClosures o) q)
     (run : FreezeCall (Leap.Host.Twin.Body.Kernel.storage.Base.share.i102935731.LeapRefinement.Host.Twin.Bodies.L000_8 b) q out rest) :
     ∃ bSrc, storage.Base.share b = .ok bSrc ∧ BaseSamePages bSrc out := by
   freeze_replay_base_share using
     Leap.Host.Twin.Body.Kernel.storage.Base.share.i102935731.LeapRefinement.Host.Twin.Bodies.L000_8.eq_body and
     Leap.Host.Twin.Body.Kernel.storage.page_cache.Pages.share.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPages.call_once.i3632212467.LeapRefinement.Host.Twin.Bodies.L000_8.eq_body
+
+private theorem freeze_base_share_u32_L000_8 {o : Option InputId} {b out : storage.Base U32}
+    {q rest : Cursor pureSignature} (legal : AllReplies (LegalReply pureClosures o) q)
+    (run : FreezeCall (Leap.Host.Twin.Body.Kernel.storage.Base.share.i102935731.LeapRefinement.Host.Twin.Bodies.L000_7 b) q out rest) :
+    ∃ bSrc, storage.Base.share b = .ok bSrc ∧ BaseSamePages bSrc out := by
+  freeze_replay_base_share using
+    Leap.Host.Twin.Body.Kernel.storage.Base.share.i102935731.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body and
+    Leap.Host.Twin.Body.Kernel.storage.page_cache.Pages.share.Insts.CoreOpsFunctionFnOnceTupleShared0PagesPages.call_once.i3632212467.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
 
 private theorem freeze_base_share_u64 {o : Option InputId} {b out : storage.Base U64}
     {q rest : Cursor pureSignature} (legal : AllReplies (LegalReply pureClosures o) q)

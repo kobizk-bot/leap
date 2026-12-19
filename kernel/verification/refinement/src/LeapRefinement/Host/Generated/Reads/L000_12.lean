@@ -8,6 +8,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_12 Kernel.term.Universes.freeze
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_12 Kernel.verified_cache.Cache.release
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_12 Kernel.verified_level_scope.allowed
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_12 Kernel.verified_level_store.intern

@@ -15,13 +15,13 @@ meta import LeapRefinement.Host.ReadsCores
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_5 Kernel.parse.pages.Budget.visit_input
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_5 Kernel.parse.views.Input.artifact_imports
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_5 Kernel.parse.views.Input.current_module_is
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_5 Kernel.parse.views.Input.resolve_unexposed_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_5 Kernel.parse.views.ModuleViews.add_module
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_5 Kernel.parse.views.ModuleViews.opaque_mask_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_5 Kernel.parse.views.ModuleViews.pop_ready_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_5 Kernel.parse.views.ModuleViews.push_ready_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_5 Kernel.parse.views.ModuleViews.restore_partial_definitions_loop
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_5 Kernel.parse.views.ModuleViews.select_partial_axioms_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_5 Kernel.parse.views.ModuleViews.select_partial_axioms_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_5 Kernel.parse.views.ModuleViews.visible
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_5 Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32ArrayU832Bool.call_once
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_5 Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnOnceTuplePairUsizeShared0PairU32ArrayU832Bool.call_once
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_5 Kernel.parse.views.has_copy_component_loop
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L001_5

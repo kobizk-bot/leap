@@ -13,6 +13,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L005_4 Kernel.parse.artifact.decls.validate_rules_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L005_4 Kernel.parse.artifact.decls.write_names
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L005_4 Kernel.parse.query.check_levels
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L005_4 Kernel.parse.reorder_jobs_loop1_loop0
@@ -24,5 +25,4 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L005_4 Kernel.pa
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L005_4 Kernel.parse.views.Input.register_artifact_declaration
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L005_4 Kernel.parse.views.Input.screen_copy_names
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L005_4 Kernel.parse.views.ModuleViews.canonical_ranks_loop1
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L005_4 Kernel.parse.views.bootstrap.Input.finish_bootstrap_declarations
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L005_4

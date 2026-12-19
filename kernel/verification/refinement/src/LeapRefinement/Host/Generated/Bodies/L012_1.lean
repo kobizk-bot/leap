@@ -7,7 +7,6 @@ public import LeapRefinement.Host.Generated.Bodies.L000_1
 public import LeapRefinement.Host.Generated.Bodies.L000_10
 public import LeapRefinement.Host.Generated.Bodies.L001_6
 public import LeapRefinement.Host.Generated.Bodies.L001_8
-public import LeapRefinement.Host.Generated.Bodies.L002_5
 public import LeapRefinement.Host.Generated.Bodies.L002_6
 public import LeapRefinement.Host.Generated.Bodies.L003_5
 public import LeapRefinement.Host.Generated.Bodies.L003_7
@@ -17,6 +16,7 @@ public import LeapRefinement.Host.Generated.Bodies.L004_6
 public import LeapRefinement.Host.Generated.Bodies.L004_7
 public import LeapRefinement.Host.Generated.Bodies.L005_4
 public import LeapRefinement.Host.Generated.Bodies.L005_5
+public import LeapRefinement.Host.Generated.Bodies.L005_6
 public import LeapRefinement.Host.Generated.Bodies.L010_0
 public import LeapRefinement.Host.Generated.Bodies.L011_0
 import all Aeneas.Std.Alloc.Vec.IntoIter

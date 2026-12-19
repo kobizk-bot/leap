@@ -3312,7 +3312,7 @@ theorem quietEval_valid_expr_sort {p : Nat} {tls : ThreadLocal p}
         inp.t.scope.packed (UScalar.cast UScalarTy.Usize e))
       (some (packedSort u)) := by
     unfold Body.Kernel.verified_arena.Arena.try_get.i339822582.LeapRefinement.Host.Generated.Bodies.L000_8
-      Body.Kernel.storage.Base.get_with_tail.i3762788263.LeapRefinement.Host.Generated.Bodies.L000_8
+      Body.Kernel.storage.Base.get_with_tail.i3762788263.LeapRefinement.Host.Generated.Bodies.L000_10
     apply QuietEval.bind (QuietEval.lift (v := emptyBase scope_backend.PackedNode) (by
       rw [hbase]; simp [alloc.sync.Arc.deref, lift]))
     apply QuietEval.bind (QuietEval.lift (v := none) (by
@@ -4096,7 +4096,7 @@ private theorem quietEval_packed_idx_sort_L000_8 {p : Nat} {tls : ThreadLocal p}
       (packedSort u) := by
   unfold Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i3351357094.LeapRefinement.Host.Generated.Bodies.L000_8
     Body.Kernel.verified_arena.Arena.get.i2199408247.LeapRefinement.Host.Generated.Bodies.L000_8
-    Body.Kernel.storage.Base.get_with_tail.i3762788263.LeapRefinement.Host.Generated.Bodies.L000_8
+    Body.Kernel.storage.Base.get_with_tail.i3762788263.LeapRefinement.Host.Generated.Bodies.L000_10
   apply QuietEval.bind (QuietEval.lift (v := emptyBase scope_backend.PackedNode) (by rw [hpbase]; simp [alloc.sync.Arc.deref, lift]))
   apply QuietEval.bind (a := some (packedSort u))
   · apply QuietEval.bind (QuietEval.lift (v := none) (by

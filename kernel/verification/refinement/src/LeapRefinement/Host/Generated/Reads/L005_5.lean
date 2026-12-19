@@ -7,9 +7,10 @@ public import LeapRefinement.Host.Generated.Reads.L001_6
 public import LeapRefinement.Host.Generated.Reads.L001_7
 public import LeapRefinement.Host.Generated.Reads.L002_0
 public import LeapRefinement.Host.Generated.Reads.L002_8
-public import LeapRefinement.Host.Generated.Reads.L003_7
+public import LeapRefinement.Host.Generated.Reads.L003_8
 public import LeapRefinement.Host.Generated.Reads.L004_4
 public import LeapRefinement.Host.Generated.Reads.L004_5
+public import LeapRefinement.Host.Generated.Reads.L004_6
 public import LeapRefinement.Host.Generated.Reads.L004_7
 public import LeapRefinement.Host.Generated.Reads.L004_8
 import all Aeneas.Std.Alloc.Vec.IntoIter
@@ -17,6 +18,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L005_5 Kernel.parse.views.bootstrap.Input.finish_bootstrap_declarations
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L005_5 Kernel.parse.views.subsumes
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L005_5 Kernel.scope_backend.Storage.find_hinted
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L005_5 Kernel.scope_backend.Storage.meta_at
@@ -28,5 +30,4 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L005_5 Kernel.te
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L005_5 Kernel.term.Terms.rewind
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L005_5 Kernel.term.Terms.same_nested_key
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L005_5 Kernel.term.Terms.spine
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L005_5 Kernel.term.Terms.subst_level
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L005_5

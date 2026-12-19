@@ -3,12 +3,15 @@ module
 
 public import LeapRefinement.Host.Generated.Bodies.L001_8
 public import LeapRefinement.Host.ReadsWithin
+public import LeapRefinement.Host.Generated.Reads.L000_1
 public import LeapRefinement.Host.Generated.Reads.L000_12
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_8 Kernel.synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_8 Kernel.term.Universes.level
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_8 Kernel.term.Universes.level_allowed
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_8 Kernel.term.Universes.positive
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_8 Kernel.verified_leaf_scope.parameters_loop

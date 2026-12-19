@@ -7861,7 +7861,7 @@ def alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord : storage.PageRecord
 }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::includes::{impl core::ops::function::FnOnce<(&'_0 u64,), bool> for leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::includes::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/parse/views.rs', lines 264:53-264:85 -/
+    Source: 'src/parse/views.rs', lines 341:53-341:85 -/
 def
   parse.views.ModuleViews.includes.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U64Bool.call_once
   (c : parse.views.ModuleViews.includes.closure) (tupled_args : Std.U64) :
@@ -7873,7 +7873,7 @@ def
   _root_.Aeneas.Std.Result.ok (i2 != 0#u64)
 
 /-- Trait implementation: [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::includes::{impl core::ops::function::FnOnce<(&'_0 u64,), bool> for leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::includes::{closure}<'_0, '_1>}]
-    Source: 'src/parse/views.rs', lines 264:53-264:85 -/
+    Source: 'src/parse/views.rs', lines 341:53-341:85 -/
 @[reducible]
 def
   parse.views.ModuleViews.includes.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U64Bool
@@ -7884,7 +7884,7 @@ def
 }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::includes]:
-    Source: 'src/parse/views.rs', lines 262:4-265:5 -/
+    Source: 'src/parse/views.rs', lines 339:4-342:5 -/
 def parse.views.ModuleViews.includes
   (self : parse.views.ModuleViews) (current : Std.U32) (owner : Std.U32) :
   Result Bool
@@ -7903,7 +7903,7 @@ def parse.views.ModuleViews.includes
     o owner
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::visible]:
-    Source: 'src/parse/views.rs', lines 215:4-219:5 -/
+    Source: 'src/parse/views.rs', lines 246:4-250:5 -/
 def parse.views.ModuleViews.visible
   (self : parse.views.ModuleViews) (n : Std.U32) : Result Bool := do
   match self.current with
@@ -8082,7 +8082,7 @@ def env.Environment.unknown_constant
       message
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::check_dependency_visibility]:
-    Source: 'src/parse/views.rs', lines 944:4-949:5 -/
+    Source: 'src/parse/views.rs', lines 1132:4-1137:5 -/
 def parse.views.Input.check_dependency_visibility
   (self : parse.Input) («name» : Std.U32) :
   Result (core.result.Result Unit (error_ast.Error error.Diagnostic))
@@ -8112,7 +8112,7 @@ def storage.Map.impl.len
   else _root_.Aeneas.Std.Result.ok self.len
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::visible_constant]:
-    Source: 'src/parse/views.rs', lines 631:4-636:5
+    Source: 'src/parse/views.rs', lines 811:4-816:5
     Visibility: public -/
 def parse.views.Input.visible_constant
   (self : parse.Input) (n : Std.U32) : Result Std.U32 := do
@@ -8879,7 +8879,7 @@ def env.format_num_display
     _root_.Aeneas.Std.Result.ok (a, buf3)
 
 /-- [leap_kernel::synthetic::SPELLINGS]
-    Source: 'src/synthetic.rs', lines 17:0-21:2 -/
+    Source: 'src/synthetic.rs', lines 18:0-22:2 -/
 @[global_simps, irreducible]
 def synthetic.SPELLINGS : Array Str 25#usize :=
   Array.make 25#usize [
@@ -8935,7 +8935,7 @@ impl_def Str.Insts.CoreCmpOrd : core.cmp.Ord Str := {
 }
 
 /-- [leap_kernel::synthetic::position]:
-    Source: 'src/synthetic.rs', lines 24:0-26:1 -/
+    Source: 'src/synthetic.rs', lines 25:0-27:1 -/
 def synthetic.position (text : Str) : Result (Option Std.Usize) := do
   let s ← lift (Array.to_slice synthetic.SPELLINGS)
   let r ←
@@ -9297,7 +9297,7 @@ def builtins.fixed_artifact_name («name» : Str) : Result Bool := do
       else nbe.named_reduction «name»
 
 /-- [leap_kernel::synthetic::is_tracked_display]:
-    Source: 'src/synthetic.rs', lines 42:0-45:1 -/
+    Source: 'src/synthetic.rs', lines 43:0-46:1 -/
 def synthetic.is_tracked_display (text : Str) : Result Bool := do
   let i ← core.str.Str.len text
   if i <= 18#usize
@@ -10197,7 +10197,7 @@ def env.Environment.name
   | some n => _root_.Aeneas.Std.Result.ok (n, self)
 
 /-- [leap_kernel::quotient::prerequisite]:
-    Source: 'src/quotient.rs', lines 240:0-243:1 -/
+    Source: 'src/quotient.rs', lines 243:0-246:1 -/
 def quotient.prerequisite
   (input : parse.Input) (text : Str) : Result (Std.U32 × parse.Input) := do
   let (n, e) ← env.Environment.name input.env text
@@ -11859,6 +11859,69 @@ def table.Table.probe
   let p ← table.Table.probe_loop self1 mask i1 key1
   _root_.Aeneas.Std.Result.ok (p, self1)
 
+/-- [leap_kernel::synthetic::{leap_kernel::synthetic::OpaqueMask}::is_hidden::{impl core::ops::function::FnOnce<(&'_0 u64,), bool> for leap_kernel::synthetic::{leap_kernel::synthetic::OpaqueMask}::is_hidden::{closure}<'_0, '_1>}::call_once]:
+    Source: 'src/synthetic.rs', lines 84:25-84:57 -/
+def
+  synthetic.OpaqueMask.is_hidden.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U64Bool.call_once
+  (c : synthetic.OpaqueMask.is_hidden.closure) (tupled_args : Std.U64) :
+  Result Bool
+  := do
+  let i ← c % 64#u32
+  let i1 ← lift (Std.U64.wrapping_shl 1#u64 i)
+  let i2 ← Shared0U64.Insts.CoreOpsBitBitAndU64U64.bitand tupled_args i1
+  _root_.Aeneas.Std.Result.ok (i2 != 0#u64)
+
+/-- Trait implementation: [leap_kernel::synthetic::{leap_kernel::synthetic::OpaqueMask}::is_hidden::{impl core::ops::function::FnOnce<(&'_0 u64,), bool> for leap_kernel::synthetic::{leap_kernel::synthetic::OpaqueMask}::is_hidden::{closure}<'_0, '_1>}]
+    Source: 'src/synthetic.rs', lines 84:25-84:57 -/
+@[reducible]
+def
+  synthetic.OpaqueMask.is_hidden.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U64Bool
+  : core.ops.function.FnOnce synthetic.OpaqueMask.is_hidden.closure Std.U64
+  Bool := {
+  call_once :=
+    synthetic.OpaqueMask.is_hidden.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U64Bool.call_once
+}
+
+/-- [leap_kernel::synthetic::{leap_kernel::synthetic::OpaqueMask}::is_hidden]:
+    Source: 'src/synthetic.rs', lines 72:4-85:5 -/
+def synthetic.OpaqueMask.is_hidden
+  (self : synthetic.OpaqueMask) (n : Std.U32) : Result Bool := do
+  let v ← lift (alloc.sync.Arc.deref self.unexposed_owner)
+  let s := alloc.vec.Vec.deref v
+  let i ← lift (UScalar.cast .Usize n)
+  let o ←
+    core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice Std.U32) s i
+  let o1 ← core.option.OptionShared0T.copied core.marker.CopyU32 o
+  let raw ← lift (core.option.Option.unwrap_or o1 0#u32)
+  if raw = 0#u32
+  then _root_.Aeneas.Std.Result.ok false
+  else
+    let owner ← lift (Std.U32.wrapping_sub raw 1#u32)
+    if owner = self.current
+    then _root_.Aeneas.Std.Result.ok false
+    else
+      let s1 := alloc.vec.Vec.deref self.private_visible
+      let i1 ← lift (UScalar.cast .Usize owner)
+      let i2 ← i1 / 64#usize
+      let o2 ←
+        core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice Std.U64) s1
+          i2
+      let b ←
+        core.option.Option.is_some_and
+          synthetic.OpaqueMask.is_hidden.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U64Bool
+          o2 owner
+      _root_.Aeneas.Std.Result.ok (! b)
+
+/-- [leap_kernel::synthetic::{leap_kernel::synthetic::Context}::is_opaque_def]:
+    Source: 'src/synthetic.rs', lines 147:4-152:5 -/
+def synthetic.Context.is_opaque_def
+  (self : synthetic.Context) (n : Std.U32) : Result Bool := do
+  match self.opaque with
+  | none => _root_.Aeneas.Std.Result.ok false
+  | some m =>
+    let om ← lift (alloc.sync.Arc.deref m)
+    synthetic.OpaqueMask.is_hidden om n
+
 /-- [leap_kernel::verified_arena::{leap_kernel::verified_arena::Arena<T>}::base_len]:
     Source: 'src/verified_arena.rs', lines 25:4-27:5
     Visibility: public -/
@@ -11958,7 +12021,7 @@ def scope_backend.PackedMeta.short_bound
   _root_.Aeneas.Std.Result.ok self.rng
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::view]:
-    Source: 'src/nbe.rs', lines 2022:4-2032:5 -/
+    Source: 'src/nbe.rs', lines 2025:4-2035:5 -/
 def nbe.Engine.view (self : nbe.Engine) : Result nbe.View := do
   _root_.Aeneas.Std.Result.ok
     {
@@ -12512,7 +12575,7 @@ def nbe.View.decl
   env.Environment.get_opt self.env n
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::absent_arguments]: loop 0:
-    Source: 'src/nbe.rs', lines 6783:8-6790:9 -/
+    Source: 'src/nbe.rs', lines 6792:8-6799:9 -/
 @[rust_loop]
 def nbe.Engine.absent_arguments_loop0
   (self : nbe.Engine) (t : term.Terms) (e : env.Environment)
@@ -12594,7 +12657,7 @@ def nbe.Engine.absent_arguments_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::absent_arguments]: loop 1:
-    Source: 'src/nbe.rs', lines 6796:17-6796:25 -/
+    Source: 'src/nbe.rs', lines 6805:17-6805:25 -/
 @[rust_loop]
 def nbe.Engine.absent_arguments_loop1
   (self : nbe.Engine) (t : term.Terms) (e : env.Environment)
@@ -12764,40 +12827,28 @@ def nbe.Engine.absent_arguments_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::absent_arguments]:
-    Source: 'src/nbe.rs', lines 6772:4-6808:5 -/
+    Source: 'src/nbe.rs', lines 6778:4-6817:5 -/
 def nbe.Engine.absent_arguments
   (self : nbe.Engine) (n : Std.U32) : Result (Std.U64 × nbe.Engine) := do
-  let v ← nbe.Engine.view self
-  let o ← nbe.View.decl v n
-  match o with
-  | none => _root_.Aeneas.Std.Result.ok (0#u64, self)
-  | some d =>
-    match d.kind with
-    | env.Kind.Definition value h =>
-      if d.unsafe_
-      then _root_.Aeneas.Std.Result.ok (0#u64, self)
-      else
-        if d.partial
+  let b ← synthetic.Context.is_opaque_def self.context n
+  if b
+  then _root_.Aeneas.Std.Result.ok (0#u64, self)
+  else
+    let v ← nbe.Engine.view self
+    let o ← nbe.View.decl v n
+    match o with
+    | none => _root_.Aeneas.Std.Result.ok (0#u64, self)
+    | some d =>
+      match d.kind with
+      | env.Kind.Definition value h =>
+        if d.unsafe_
         then _root_.Aeneas.Std.Result.ok (0#u64, self)
         else
-          let (body, arity) ←
-            nbe.Engine.absent_arguments_loop0 self self.t self.env self.context
-              self.s self.params self.locals self.local_binders
-              self.local_infer self.local_eval self.local_values self.scope
-              self.unsafe_ self.known self.config
-              self.string_expansion_supported self.eager self.native
-              self.wanted self.d self.depth self.depth_limit self.budget
-              self.admission self.in_whnf self.first_trial_env self.trial_evals
-              self.region_at self.region self.dropped_whnf_fps
-              self.region_subst_keys self.closures self.probe self.aborted
-              self.failure value 0#i32
-          let v1 ← nbe.Engine.view self
-          let used ← nbe.View.mask v1 body
-          if used = scope_backend.ALL_VARIABLES
+          if d.partial
           then _root_.Aeneas.Std.Result.ok (0#u64, self)
           else
-            let absent ←
-              nbe.Engine.absent_arguments_loop1 self self.t self.env
+            let (body, arity) ←
+              nbe.Engine.absent_arguments_loop0 self self.t self.env
                 self.context self.s self.params self.locals self.local_binders
                 self.local_infer self.local_eval self.local_values self.scope
                 self.unsafe_ self.known self.config
@@ -12806,13 +12857,29 @@ def nbe.Engine.absent_arguments
                 self.admission self.in_whnf self.first_trial_env
                 self.trial_evals self.region_at self.region
                 self.dropped_whnf_fps self.region_subst_keys self.closures
-                self.probe self.aborted self.failure n d.name d.params 
-                d.ty value h d.unsafe_ d.partial d.identity value body arity
-                used d.ty 0#u64 { start := 0#i32, «end» := arity }
-                scope_backend.ALL_VARIABLES v.packed v.extra v.decl_meta 
-                v.env
-            _root_.Aeneas.Std.Result.ok (absent, self)
-    | _ => _root_.Aeneas.Std.Result.ok (0#u64, self)
+                self.probe self.aborted self.failure value 0#i32
+            let v1 ← nbe.Engine.view self
+            let used ← nbe.View.mask v1 body
+            if used = scope_backend.ALL_VARIABLES
+            then _root_.Aeneas.Std.Result.ok (0#u64, self)
+            else
+              let absent ←
+                nbe.Engine.absent_arguments_loop1 self self.t self.env
+                  self.context self.s self.params self.locals
+                  self.local_binders self.local_infer self.local_eval
+                  self.local_values self.scope self.unsafe_ self.known
+                  self.config self.string_expansion_supported self.eager
+                  self.native self.wanted self.d self.depth self.depth_limit
+                  self.budget self.admission self.in_whnf self.first_trial_env
+                  self.trial_evals self.region_at self.region
+                  self.dropped_whnf_fps self.region_subst_keys self.closures
+                  self.probe self.aborted self.failure n d.name d.params 
+                  d.ty value h d.unsafe_ d.partial d.identity value body arity
+                  used d.ty 0#u64 { start := 0#i32, «end» := arity }
+                  scope_backend.ALL_VARIABLES v.packed v.extra v.decl_meta
+                  v.env
+              _root_.Aeneas.Std.Result.ok (absent, self)
+      | _ => _root_.Aeneas.Std.Result.ok (0#u64, self)
 
 /-- Trait implementation: [core::tuple::{impl core::cmp::PartialEq<(U, T)> for (U, T)}]
     Source: '/rustc/library/core/src/tuple.rs', lines 28:12-28:74; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
@@ -12836,7 +12903,7 @@ def Pair.Insts.CoreCmpEq {U : Type _} {T : Type _} (cmpEqInst : core.cmp.Eq U)
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::level_eq]:
-    Source: 'src/nbe.rs', lines 6334:4-6345:5 -/
+    Source: 'src/nbe.rs', lines 6340:4-6351:5 -/
 def nbe.Engine.level_eq
   (self : nbe.Engine) (a : Std.U32) (b : Std.U32) :
   Result (Bool × nbe.Engine)
@@ -12884,7 +12951,7 @@ def nbe.List.Insts.CoreCmpPartialEqList.eq
   _root_.Aeneas.Std.Result.ok (Decidable.decide (self = other))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::levels_eq]: loop 0:
-    Source: 'src/nbe.rs', lines 6355:8-6360:9 -/
+    Source: 'src/nbe.rs', lines 6361:8-6366:9 -/
 @[rust_loop]
 def nbe.Engine.levels_eq_loop
   (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (a : nbe.List)
@@ -12909,7 +12976,7 @@ def nbe.Engine.levels_eq_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::levels_eq]:
-    Source: 'src/nbe.rs', lines 6347:4-6362:5 -/
+    Source: 'src/nbe.rs', lines 6353:4-6368:5 -/
 def nbe.Engine.levels_eq
   (self : nbe.Engine) (a : nbe.List) (b : nbe.List) :
   Result (Bool × nbe.Engine)
@@ -13035,7 +13102,7 @@ def nbe.Head.Insts.CoreCmpPartialEqHead.eq
   else _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::same_head]:
-    Source: 'src/nbe.rs', lines 6364:4-6372:5 -/
+    Source: 'src/nbe.rs', lines 6370:4-6378:5 -/
 def nbe.Engine.same_head
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
   Result (Bool × nbe.Engine)
@@ -13091,7 +13158,7 @@ def nbe.id (len : Std.Usize) : Result Std.U32 := do
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::push]:
-    Source: 'src/nbe.rs', lines 2168:4-2172:5 -/
+    Source: 'src/nbe.rs', lines 2171:4-2175:5 -/
 def nbe.Engine.push
   (self : nbe.Engine) (val : nbe.Val) : Result (nbe.V × nbe.Engine) := do
   let i := alloc.vec.Vec.len self.s.vals
@@ -13196,7 +13263,7 @@ def nbe.region.Engine.in_region (self : nbe.Engine) : Result Bool := do
   _root_.Aeneas.Std.Result.ok (core.option.Option.is_some self.region)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::nat]:
-    Source: 'src/nbe.rs', lines 2227:4-2248:5 -/
+    Source: 'src/nbe.rs', lines 2230:4-2251:5 -/
 def nbe.Engine.nat
   (self : nbe.Engine) (n : num_bigint.biguint.BigUint) :
   Result (nbe.V × nbe.Engine)
@@ -13269,7 +13336,7 @@ def nbe.View.args (self : nbe.View) (sp : Std.U32) : Result (Slice nbe.V) := do
     self.s.spine_args { start := i1, «end» := i2 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::nat_predecessor]:
-    Source: 'src/nbe.rs', lines 6322:4-6331:5 -/
+    Source: 'src/nbe.rs', lines 6328:4-6337:5 -/
 def nbe.Engine.nat_predecessor
   (self : nbe.Engine) (v : nbe.V) : Result (nbe.V × nbe.Engine) := do
   let v1 ← nbe.Engine.view self
@@ -13322,7 +13389,7 @@ def nbe.LookupErr.into_failure
       (toStr "variable outside its pruned environment")
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fail_lookup]:
-    Source: 'src/nbe.rs', lines 2063:4-2066:5 -/
+    Source: 'src/nbe.rs', lines 2066:4-2069:5 -/
 def nbe.Engine.fail_lookup
   (self : nbe.Engine) (err : nbe.LookupErr) :
   Result (nbe.Fail × nbe.Engine)
@@ -13742,7 +13809,7 @@ def nbe.View.env_agree
     | Sum.inr r => _root_.Aeneas.Std.Result.ok r
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::same_closure]:
-    Source: 'src/nbe.rs', lines 6241:4-6265:5 -/
+    Source: 'src/nbe.rs', lines 6247:4-6271:5 -/
 def nbe.Engine.same_closure
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
@@ -13819,7 +13886,7 @@ def nbe.Engine.same_closure
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::binds_unused]:
-    Source: 'src/nbe.rs', lines 5684:4-5689:5 -/
+    Source: 'src/nbe.rs', lines 5690:4-5695:5 -/
 def nbe.Engine.binds_unused
   (self : nbe.Engine) (p : nbe.V) : Result (Bool × nbe.Engine) := do
   let v ← nbe.Engine.view self
@@ -13838,7 +13905,7 @@ def nbe.Engine.binds_unused
   | _ => _root_.Aeneas.Std.Result.ok (false, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fail]:
-    Source: 'src/nbe.rs', lines 2036:4-2039:5 -/
+    Source: 'src/nbe.rs', lines 2039:4-2042:5 -/
 def nbe.Engine.fail
   {T1 : Type _} (coreconvertIntoT1FailureInst : core.convert.Into T1
   nbe.Failure) (self : nbe.Engine) (failure : T1) :
@@ -13883,7 +13950,7 @@ def nbe.diagnostic.Engine.diagnostic'
     })
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::projection_error]:
-    Source: 'src/nbe.rs', lines 5590:4-5595:5 -/
+    Source: 'src/nbe.rs', lines 5596:4-5601:5 -/
 def nbe.Engine.projection_error
   (self : nbe.Engine) (s : nbe.V) (n : Std.U32) (i : Std.U32) (message : Str) :
   Result (nbe.Fail × nbe.Engine)
@@ -13896,7 +13963,7 @@ def nbe.Engine.projection_error
     (nbe.diagnostic.DiagnosticExpr.Projection s n i) e)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::value_type_expected]:
-    Source: 'src/nbe.rs', lines 5497:4-5501:5 -/
+    Source: 'src/nbe.rs', lines 5503:4-5507:5 -/
 def nbe.Engine.value_type_expected
   (self : nbe.Engine) (source : nbe.V) : Result (nbe.Fail × nbe.Engine) := do
   nbe.diagnostic.Engine.diagnostic' self
@@ -13904,7 +13971,7 @@ def nbe.Engine.value_type_expected
     (nbe.diagnostic.DiagnosticExpr.Value source))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{impl core::ops::function::FnMut<(&'_5 &'_2 u32,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_mut]:
-    Source: 'src/nbe.rs', lines 5427:22-5427:68 -/
+    Source: 'src/nbe.rs', lines 5433:22-5433:68 -/
 def
   nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnMutTupleShared4Shared1U32Bool.call_mut
   (c : nbe.Engine.check_constant.closure_1) (tupled_args : Std.U32) :
@@ -13916,7 +13983,7 @@ def
   _root_.Aeneas.Std.Result.ok (! b, c)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{impl core::ops::function::FnOnce<(&'_5 &'_2 u32,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 5427:22-5427:68 -/
+    Source: 'src/nbe.rs', lines 5433:22-5433:68 -/
 def
   nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared4Shared1U32Bool.call_once
   (c : nbe.Engine.check_constant.closure_1) (i : Std.U32) : Result Bool := do
@@ -13926,7 +13993,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{impl core::ops::function::FnOnce<(&'_5 &'_2 u32,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 5427:22-5427:68 -/
+    Source: 'src/nbe.rs', lines 5433:22-5433:68 -/
 @[reducible]
 def
   nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared4Shared1U32Bool
@@ -13937,7 +14004,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{impl core::ops::function::FnMut<(&'_5 &'_2 u32,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 5427:22-5427:68 -/
+    Source: 'src/nbe.rs', lines 5433:22-5433:68 -/
 @[reducible]
 def
   nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnMutTupleShared4Shared1U32Bool
@@ -13950,7 +14017,7 @@ def
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{impl core::ops::function::FnMut<(&'_2 u32,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{closure}<'a, '_1, '_2, '_3, '_4>}::call_mut]:
-    Source: 'src/nbe.rs', lines 5424:17-5424:62 -/
+    Source: 'src/nbe.rs', lines 5430:17-5430:62 -/
 def
   nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool.call_mut
   (c : nbe.Engine.check_constant.closure) (tupled_args : Std.U32) :
@@ -13962,7 +14029,7 @@ def
   _root_.Aeneas.Std.Result.ok (! b, c)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{impl core::ops::function::FnOnce<(&'_2 u32,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 5424:17-5424:62 -/
+    Source: 'src/nbe.rs', lines 5430:17-5430:62 -/
 def
   nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnOnceTupleShared1U32Bool.call_once
   (c : nbe.Engine.check_constant.closure) (i : Std.U32) : Result Bool := do
@@ -13972,7 +14039,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{impl core::ops::function::FnOnce<(&'_2 u32,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 5424:17-5424:62 -/
+    Source: 'src/nbe.rs', lines 5430:17-5430:62 -/
 @[reducible]
 def
   nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnOnceTupleShared1U32Bool
@@ -13983,7 +14050,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{impl core::ops::function::FnMut<(&'_2 u32,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 5424:17-5424:62 -/
+    Source: 'src/nbe.rs', lines 5430:17-5430:62 -/
 @[reducible]
 def
   nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool
@@ -14010,7 +14077,7 @@ def nbe.Failure.Insts.CoreConvertFromErrorDiagnostic : core.convert.From
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::unknown_decl]:
-    Source: 'src/nbe.rs', lines 2107:4-2110:5 -/
+    Source: 'src/nbe.rs', lines 2110:4-2113:5 -/
 def nbe.Engine.unknown_decl
   (self : nbe.Engine) (n : Std.U32) : Result (nbe.Fail × nbe.Engine) := do
   let error1 ← env.Environment.unknown_constant self.env n
@@ -14018,7 +14085,7 @@ def nbe.Engine.unknown_decl
     nbe.Failure.Insts.CoreConvertFromErrorDiagnostic) self error1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::decl]:
-    Source: 'src/nbe.rs', lines 2098:4-2103:5 -/
+    Source: 'src/nbe.rs', lines 2101:4-2106:5 -/
 def nbe.Engine.decl
   (self : nbe.Engine) (n : Std.U32) :
   Result ((core.result.Result env.Decl nbe.Fail) × nbe.Engine)
@@ -14236,7 +14303,7 @@ def error.universe_arity
     error_ast.ErrorDiagnostic.Insts.CoreConvertFromString s1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_constant]:
-    Source: 'src/nbe.rs', lines 5395:4-5433:5 -/
+    Source: 'src/nbe.rs', lines 5401:4-5439:5 -/
 def nbe.Engine.check_constant
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) :
   Result ((core.result.Result Unit nbe.Fail) × nbe.Engine)
@@ -14362,7 +14429,7 @@ def nbe.Engine.check_constant
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure#2}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 2411:39-2411:76 -/
+    Source: 'src/nbe.rs', lines 2414:39-2414:76 -/
 def
   nbe.Engine.neutral_apply_slice_inner.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1VBool.call_once
   (c : nbe.Engine.neutral_apply_slice_inner.closure_2) (tupled_args : nbe.V) :
@@ -14372,7 +14439,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (i < c))
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure#2}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 2411:39-2411:76 -/
+    Source: 'src/nbe.rs', lines 2414:39-2414:76 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_slice_inner.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1VBool
@@ -14474,7 +14541,7 @@ def nbe.neu_hash_of
   | _ => _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call]:
-    Source: 'src/nbe.rs', lines 2408:22-2408:71 -/
+    Source: 'src/nbe.rs', lines 2411:22-2411:71 -/
 def
   nbe.Engine.neutral_apply_slice_inner.closure_1.Insts.CoreOpsFunctionFnTupleVU32.call
   (c : nbe.Engine.neutral_apply_slice_inner.closure_1) (tupled_args : nbe.V) :
@@ -14487,7 +14554,7 @@ def
   nbe.neu_hash_of s s1 s2 tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_mut]:
-    Source: 'src/nbe.rs', lines 2408:22-2408:71 -/
+    Source: 'src/nbe.rs', lines 2411:22-2411:71 -/
 def
   nbe.Engine.neutral_apply_slice_inner.closure_1.Insts.CoreOpsFunctionFnMutTupleVU32.call_mut
   (state : nbe.Engine.neutral_apply_slice_inner.closure_1) (args : nbe.V) :
@@ -14499,7 +14566,7 @@ def
   _root_.Aeneas.Std.Result.ok (i, state)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 2408:22-2408:71 -/
+    Source: 'src/nbe.rs', lines 2411:22-2411:71 -/
 def
   nbe.Engine.neutral_apply_slice_inner.closure_1.Insts.CoreOpsFunctionFnOnceTupleVU32.call_once
   (c : nbe.Engine.neutral_apply_slice_inner.closure_1) (v : nbe.V) :
@@ -14511,7 +14578,7 @@ def
   _root_.Aeneas.Std.Result.ok i
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 2408:22-2408:71 -/
+    Source: 'src/nbe.rs', lines 2411:22-2411:71 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_slice_inner.closure_1.Insts.CoreOpsFunctionFnOnceTupleVU32
@@ -14522,7 +14589,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 2408:22-2408:71 -/
+    Source: 'src/nbe.rs', lines 2411:22-2411:71 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_slice_inner.closure_1.Insts.CoreOpsFunctionFnMutTupleVU32
@@ -14535,7 +14602,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 2408:22-2408:71 -/
+    Source: 'src/nbe.rs', lines 2411:22-2411:71 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_slice_inner.closure_1.Insts.CoreOpsFunctionFnTupleVU32
@@ -14557,7 +14624,7 @@ impl_def nbe.Head.Insts.CoreCmpPartialEqHead : core.cmp.PartialEq nbe.Head
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8, '_9>}::call]:
-    Source: 'src/nbe.rs', lines 2393:22-2407:9 -/
+    Source: 'src/nbe.rs', lines 2396:22-2410:9 -/
 def
   nbe.Engine.neutral_apply_slice_inner.closure.Insts.CoreOpsFunctionFnTupleVBool.call
   (c : nbe.Engine.neutral_apply_slice_inner.closure) (tupled_args : nbe.V) :
@@ -14610,7 +14677,7 @@ def
   | _ => _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8, '_9>}::call_mut]:
-    Source: 'src/nbe.rs', lines 2393:22-2407:9 -/
+    Source: 'src/nbe.rs', lines 2396:22-2410:9 -/
 def
   nbe.Engine.neutral_apply_slice_inner.closure.Insts.CoreOpsFunctionFnMutTupleVBool.call_mut
   (state : nbe.Engine.neutral_apply_slice_inner.closure) (args : nbe.V) :
@@ -14622,7 +14689,7 @@ def
   _root_.Aeneas.Std.Result.ok (b, state)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8, '_9>}::call_once]:
-    Source: 'src/nbe.rs', lines 2393:22-2407:9 -/
+    Source: 'src/nbe.rs', lines 2396:22-2410:9 -/
 def
   nbe.Engine.neutral_apply_slice_inner.closure.Insts.CoreOpsFunctionFnOnceTupleVBool.call_once
   (c : nbe.Engine.neutral_apply_slice_inner.closure) (v : nbe.V) :
@@ -14634,7 +14701,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8, '_9>}]
-    Source: 'src/nbe.rs', lines 2393:22-2407:9 -/
+    Source: 'src/nbe.rs', lines 2396:22-2410:9 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_slice_inner.closure.Insts.CoreOpsFunctionFnOnceTupleVBool
@@ -14645,7 +14712,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8, '_9>}]
-    Source: 'src/nbe.rs', lines 2393:22-2407:9 -/
+    Source: 'src/nbe.rs', lines 2396:22-2410:9 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_slice_inner.closure.Insts.CoreOpsFunctionFnMutTupleVBool
@@ -14658,7 +14725,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8, '_9>}]
-    Source: 'src/nbe.rs', lines 2393:22-2407:9 -/
+    Source: 'src/nbe.rs', lines 2396:22-2410:9 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_slice_inner.closure.Insts.CoreOpsFunctionFnTupleVBool
@@ -14671,7 +14738,7 @@ def
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure#2}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 2333:38-2333:75 -/
+    Source: 'src/nbe.rs', lines 2336:38-2336:75 -/
 def
   nbe.Engine.neutral_apply_head_inner.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1VBool.call_once
   (c : nbe.Engine.neutral_apply_head_inner.closure_2) (tupled_args : nbe.V) :
@@ -14681,7 +14748,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (i < c))
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure#2}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 2333:38-2333:75 -/
+    Source: 'src/nbe.rs', lines 2336:38-2336:75 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_head_inner.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1VBool
@@ -14692,7 +14759,7 @@ def
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call]:
-    Source: 'src/nbe.rs', lines 2330:22-2330:71 -/
+    Source: 'src/nbe.rs', lines 2333:22-2333:71 -/
 def
   nbe.Engine.neutral_apply_head_inner.closure_1.Insts.CoreOpsFunctionFnTupleVU32.call
   (c : nbe.Engine.neutral_apply_head_inner.closure_1) (tupled_args : nbe.V) :
@@ -14705,7 +14772,7 @@ def
   nbe.neu_hash_of s s1 s2 tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_mut]:
-    Source: 'src/nbe.rs', lines 2330:22-2330:71 -/
+    Source: 'src/nbe.rs', lines 2333:22-2333:71 -/
 def
   nbe.Engine.neutral_apply_head_inner.closure_1.Insts.CoreOpsFunctionFnMutTupleVU32.call_mut
   (state : nbe.Engine.neutral_apply_head_inner.closure_1) (args : nbe.V) :
@@ -14717,7 +14784,7 @@ def
   _root_.Aeneas.Std.Result.ok (i, state)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 2330:22-2330:71 -/
+    Source: 'src/nbe.rs', lines 2333:22-2333:71 -/
 def
   nbe.Engine.neutral_apply_head_inner.closure_1.Insts.CoreOpsFunctionFnOnceTupleVU32.call_once
   (c : nbe.Engine.neutral_apply_head_inner.closure_1) (v : nbe.V) :
@@ -14729,7 +14796,7 @@ def
   _root_.Aeneas.Std.Result.ok i
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 2330:22-2330:71 -/
+    Source: 'src/nbe.rs', lines 2333:22-2333:71 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_head_inner.closure_1.Insts.CoreOpsFunctionFnOnceTupleVU32
@@ -14740,7 +14807,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 2330:22-2330:71 -/
+    Source: 'src/nbe.rs', lines 2333:22-2333:71 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_head_inner.closure_1.Insts.CoreOpsFunctionFnMutTupleVU32
@@ -14753,7 +14820,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 2330:22-2330:71 -/
+    Source: 'src/nbe.rs', lines 2333:22-2333:71 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_head_inner.closure_1.Insts.CoreOpsFunctionFnTupleVU32
@@ -14778,7 +14845,7 @@ impl_def Slice.Insts.CoreCmpPartialEqSlice {T : Type _} {U : Type _}
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8>}::call]:
-    Source: 'src/nbe.rs', lines 2317:22-2329:9 -/
+    Source: 'src/nbe.rs', lines 2320:22-2332:9 -/
 def
   nbe.Engine.neutral_apply_head_inner.closure.Insts.CoreOpsFunctionFnTupleVBool.call
   (c : nbe.Engine.neutral_apply_head_inner.closure) (tupled_args : nbe.V) :
@@ -14816,7 +14883,7 @@ def
   | _ => _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8>}::call_mut]:
-    Source: 'src/nbe.rs', lines 2317:22-2329:9 -/
+    Source: 'src/nbe.rs', lines 2320:22-2332:9 -/
 def
   nbe.Engine.neutral_apply_head_inner.closure.Insts.CoreOpsFunctionFnMutTupleVBool.call_mut
   (state : nbe.Engine.neutral_apply_head_inner.closure) (args : nbe.V) :
@@ -14828,7 +14895,7 @@ def
   _root_.Aeneas.Std.Result.ok (b, state)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8>}::call_once]:
-    Source: 'src/nbe.rs', lines 2317:22-2329:9 -/
+    Source: 'src/nbe.rs', lines 2320:22-2332:9 -/
 def
   nbe.Engine.neutral_apply_head_inner.closure.Insts.CoreOpsFunctionFnOnceTupleVBool.call_once
   (c : nbe.Engine.neutral_apply_head_inner.closure) (v : nbe.V) :
@@ -14840,7 +14907,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8>}]
-    Source: 'src/nbe.rs', lines 2317:22-2329:9 -/
+    Source: 'src/nbe.rs', lines 2320:22-2332:9 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_head_inner.closure.Insts.CoreOpsFunctionFnOnceTupleVBool
@@ -14851,7 +14918,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8>}]
-    Source: 'src/nbe.rs', lines 2317:22-2329:9 -/
+    Source: 'src/nbe.rs', lines 2320:22-2332:9 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_head_inner.closure.Insts.CoreOpsFunctionFnMutTupleVBool
@@ -14864,7 +14931,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8>}]
-    Source: 'src/nbe.rs', lines 2317:22-2329:9 -/
+    Source: 'src/nbe.rs', lines 2320:22-2332:9 -/
 @[reducible]
 def
   nbe.Engine.neutral_apply_head_inner.closure.Insts.CoreOpsFunctionFnTupleVBool
@@ -15209,7 +15276,7 @@ def nbe.V.Insts.Leap_kernelNbeEnv_indexNonZeroId : nbe.env_index.NonZeroId
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_inner]:
-    Source: 'src/nbe.rs', lines 2311:4-2365:5 -/
+    Source: 'src/nbe.rs', lines 2314:4-2368:5 -/
 def nbe.Engine.neutral_apply_head_inner
   (self : nbe.Engine) (scratch : Bool) (head : nbe.Head) (args : Slice nbe.V) :
   Result (nbe.V × nbe.Engine)
@@ -15333,7 +15400,7 @@ def nbe.Engine.neutral_apply_head_inner
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head_scratch]:
-    Source: 'src/nbe.rs', lines 2306:4-2308:5 -/
+    Source: 'src/nbe.rs', lines 2309:4-2311:5 -/
 def nbe.Engine.neutral_apply_head_scratch
   (self : nbe.Engine) (head : nbe.Head) (args : Slice nbe.V) :
   Result (nbe.V × nbe.Engine)
@@ -15341,7 +15408,7 @@ def nbe.Engine.neutral_apply_head_scratch
   nbe.Engine.neutral_apply_head_inner self true head args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_head]:
-    Source: 'src/nbe.rs', lines 2297:4-2302:5 -/
+    Source: 'src/nbe.rs', lines 2300:4-2305:5 -/
 def nbe.Engine.neutral_apply_head
   (self : nbe.Engine) (head : nbe.Head) (args : Slice nbe.V) :
   Result (nbe.V × nbe.Engine)
@@ -15413,7 +15480,7 @@ def nbe.neu_hash_parts
   _root_.Aeneas.Std.Result.ok (UScalar.cast .U32 i6)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_inner]:
-    Source: 'src/nbe.rs', lines 2381:4-2446:5 -/
+    Source: 'src/nbe.rs', lines 2384:4-2449:5 -/
 def nbe.Engine.neutral_apply_slice_inner
   (self : nbe.Engine) (scratch : Bool) (head : nbe.Head) (prefix_sp : Std.U32)
   (extra : Slice nbe.V) :
@@ -15564,7 +15631,7 @@ def nbe.Engine.neutral_apply_slice_inner
     | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice_scratch]:
-    Source: 'src/nbe.rs', lines 2376:4-2378:5 -/
+    Source: 'src/nbe.rs', lines 2379:4-2381:5 -/
 def nbe.Engine.neutral_apply_slice_scratch
   (self : nbe.Engine) (head : nbe.Head) (prefix_sp : Std.U32)
   (extra : Slice nbe.V) :
@@ -15573,7 +15640,7 @@ def nbe.Engine.neutral_apply_slice_scratch
   nbe.Engine.neutral_apply_slice_inner self true head prefix_sp extra
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply_slice]:
-    Source: 'src/nbe.rs', lines 2367:4-2372:5 -/
+    Source: 'src/nbe.rs', lines 2370:4-2375:5 -/
 def nbe.Engine.neutral_apply_slice
   (self : nbe.Engine) (head : nbe.Head) (prefix_sp : Std.U32)
   (extra : Slice nbe.V) :
@@ -15818,7 +15885,7 @@ def env.Environment.contains_decl
       o2 ()
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::constant]:
-    Source: 'src/nbe.rs', lines 2273:4-2287:5 -/
+    Source: 'src/nbe.rs', lines 2276:4-2290:5 -/
 def nbe.Engine.constant
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) :
   Result (nbe.V × nbe.Engine)
@@ -15840,7 +15907,7 @@ def nbe.Engine.constant
   | some v => _root_.Aeneas.Std.Result.ok (v, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::major_function_expected]:
-    Source: 'src/nbe.rs', lines 5117:4-5128:5 -/
+    Source: 'src/nbe.rs', lines 5123:4-5134:5 -/
 def nbe.Engine.major_function_expected
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) (args : Slice nbe.V) :
   Result (nbe.Fail × nbe.Engine)
@@ -15871,7 +15938,7 @@ def nbe.Engine.major_function_expected
       (nbe.diagnostic.DiagnosticExpr.Value value) e)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::positive_under]: loop 0:
-    Source: 'src/nbe.rs', lines 4986:16-4995:5 -/
+    Source: 'src/nbe.rs', lines 4992:16-5001:5 -/
 @[rust_loop]
 def nbe.Engine.positive_under_loop
   (params : Slice Std.U32) (args : Slice Std.U32) (s : nbe.Store) (p : Std.U32)
@@ -15894,7 +15961,7 @@ def nbe.Engine.positive_under_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::positive_under]:
-    Source: 'src/nbe.rs', lines 4978:4-4995:5 -/
+    Source: 'src/nbe.rs', lines 4984:4-5001:5 -/
 def nbe.Engine.positive_under
   (self : nbe.Engine) (l : Std.U32) (params : Slice Std.U32)
   (args : Slice Std.U32) :
@@ -15922,7 +15989,7 @@ def nbe.Engine.positive_under
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::positive_instance]:
-    Source: 'src/nbe.rs', lines 4969:4-4975:5 -/
+    Source: 'src/nbe.rs', lines 4975:4-4981:5 -/
 def nbe.Engine.positive_instance
   (self : nbe.Engine) (l : Std.U32) (params : Slice Std.U32)
   (levels : nbe.List) :
@@ -15940,7 +16007,7 @@ def nbe.Engine.positive_instance
     nbe.Engine.positive_under self l params s1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::iota::{impl core::ops::function::FnMut<(&'_4 &'_2 leap_kernel::env::Rule,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::iota::{closure}<'a, '_1, '_2, '_3>}::call_mut]:
-    Source: 'src/nbe.rs', lines 4872:43-4872:58 -/
+    Source: 'src/nbe.rs', lines 4878:43-4878:58 -/
 def
   nbe.Engine.iota.closure.Insts.CoreOpsFunctionFnMutTupleShared3Shared1RuleBool.call_mut
   (c : nbe.Engine.iota.closure) (tupled_args : env.Rule) :
@@ -15949,7 +16016,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (tupled_args.ctor = c), c)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::iota::{impl core::ops::function::FnOnce<(&'_4 &'_2 leap_kernel::env::Rule,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::iota::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 4872:43-4872:58 -/
+    Source: 'src/nbe.rs', lines 4878:43-4878:58 -/
 def
   nbe.Engine.iota.closure.Insts.CoreOpsFunctionFnOnceTupleShared3Shared1RuleBool.call_once
   (c : nbe.Engine.iota.closure) (r : env.Rule) : Result Bool := do
@@ -15959,7 +16026,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::iota::{impl core::ops::function::FnOnce<(&'_4 &'_2 leap_kernel::env::Rule,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::iota::{closure}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 4872:43-4872:58 -/
+    Source: 'src/nbe.rs', lines 4878:43-4878:58 -/
 @[reducible]
 def
   nbe.Engine.iota.closure.Insts.CoreOpsFunctionFnOnceTupleShared3Shared1RuleBool
@@ -15969,7 +16036,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::iota::{impl core::ops::function::FnMut<(&'_4 &'_2 leap_kernel::env::Rule,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::iota::{closure}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 4872:43-4872:58 -/
+    Source: 'src/nbe.rs', lines 4878:43-4878:58 -/
 @[reducible]
 def
   nbe.Engine.iota.closure.Insts.CoreOpsFunctionFnMutTupleShared3Shared1RuleBool
@@ -16047,7 +16114,7 @@ def nbe.region.Engine.set_red
       _root_.Aeneas.Std.Result.ok { self with s := { self.s with vals := v1 } }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::finish_increment_pending]: loop 0:
-    Source: 'src/nbe.rs', lines 4799:8-4808:9 -/
+    Source: 'src/nbe.rs', lines 4805:8-4814:9 -/
 @[rust_loop]
 def nbe.Engine.finish_increment_pending_loop
   (pending : alloc.vec.Vec (nbe.V × nbe.V)) (e : nbe.Engine)
@@ -16079,7 +16146,7 @@ def nbe.Engine.finish_increment_pending_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::finish_increment_pending]:
-    Source: 'src/nbe.rs', lines 4797:4-4810:5 -/
+    Source: 'src/nbe.rs', lines 4803:4-4816:5 -/
 def nbe.Engine.finish_increment_pending
   (self : nbe.Engine) (number : num_bigint.biguint.BigUint)
   («by» : num_bigint.biguint.BigUint) (pending : alloc.vec.Vec (nbe.V × nbe.V))
@@ -16092,7 +16159,7 @@ def nbe.Engine.finish_increment_pending
   nbe.Engine.finish_increment_pending_loop pending self number «by» one
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::native_operands::{impl core::ops::function::FnOnce<(num_bigint::biguint::BigUint,), (num_bigint::biguint::BigUint, num_bigint::biguint::BigUint)> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::native_operands::{closure}<'a, '_1>}::call_once]:
-    Source: 'src/nbe.rs', lines 4605:34-4605:44 -/
+    Source: 'src/nbe.rs', lines 4611:34-4611:44 -/
 def
   nbe.Engine.native_operands.closure.Insts.CoreOpsFunctionFnOnceTupleBigUintPairBigUintBigUint.call_once
   (c : nbe.Engine.native_operands.closure)
@@ -16102,7 +16169,7 @@ def
   _root_.Aeneas.Std.Result.ok (c, tupled_args)
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::native_operands::{impl core::ops::function::FnOnce<(num_bigint::biguint::BigUint,), (num_bigint::biguint::BigUint, num_bigint::biguint::BigUint)> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::native_operands::{closure}<'a, '_1>}]
-    Source: 'src/nbe.rs', lines 4605:34-4605:44 -/
+    Source: 'src/nbe.rs', lines 4611:34-4611:44 -/
 @[reducible]
 def
   nbe.Engine.native_operands.closure.Insts.CoreOpsFunctionFnOnceTupleBigUintPairBigUintBigUint
@@ -16250,7 +16317,7 @@ def nbe.View.push_spine_args
   nbe.View.push_spine_args_loop iter todo
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::closed_loop]: loop 0:
-    Source: 'src/nbe.rs', lines 4557:8-4593:5 -/
+    Source: 'src/nbe.rs', lines 4563:8-4599:5 -/
 @[rust_loop]
 def nbe.Engine.closed_loop_loop
   (self : nbe.Engine) (todo : alloc.vec.Vec (nbe.V × Bool)) (t : term.Terms)
@@ -16562,7 +16629,7 @@ def nbe.Engine.closed_loop_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::closed_loop]:
-    Source: 'src/nbe.rs', lines 4555:4-4593:5 -/
+    Source: 'src/nbe.rs', lines 4561:4-4599:5 -/
 def nbe.Engine.closed_loop
   (self : nbe.Engine) (root : nbe.V) : Result (Bool × nbe.Engine) := do
   let y ←
@@ -16581,7 +16648,7 @@ def nbe.Engine.closed_loop
   _root_.Aeneas.Std.Result.ok (b, { self with s })
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::closed]:
-    Source: 'src/nbe.rs', lines 4546:4-4552:5 -/
+    Source: 'src/nbe.rs', lines 4552:4-4558:5 -/
 def nbe.Engine.closed
   (self : nbe.Engine) (root : nbe.V) : Result (Bool × nbe.Engine) := do
   let s := alloc.vec.Vec.deref self.s.closed
@@ -16661,7 +16728,7 @@ def limits.Budget.beat
         { self with left := i, cancel := ct })
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::heartbeat]:
-    Source: 'src/nbe.rs', lines 4506:4-4511:5 -/
+    Source: 'src/nbe.rs', lines 4509:4-4514:5 -/
 def nbe.Engine.heartbeat
   (self : nbe.Engine) :
   Result ((core.result.Result Unit nbe.Fail) × nbe.Engine)
@@ -16679,7 +16746,7 @@ def nbe.Engine.heartbeat
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err f, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::charge_probe]:
-    Source: 'src/nbe.rs', lines 4491:4-4501:5 -/
+    Source: 'src/nbe.rs', lines 4494:4-4504:5 -/
 def nbe.Engine.charge_probe
   (self : nbe.Engine) :
   Result ((core.result.Result Unit nbe.Fail) × nbe.Engine)
@@ -16708,13 +16775,13 @@ def nbe.Engine.charge_probe
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step::{impl core::ops::function::FnOnce<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step::{closure#1}<'a, '_1>}::call_once]:
-    Source: 'src/nbe.rs', lines 4484:40-4484:47 -/
+    Source: 'src/nbe.rs', lines 4487:40-4487:47 -/
 def nbe.Engine.step.closure_1.Insts.CoreOpsFunctionFnOnceTupleVU32.call_once
   (_ : nbe.Engine.step.closure_1) (tupled_args : nbe.V) : Result Std.U32 := do
   _root_.Aeneas.Std.Result.ok tupled_args
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step::{impl core::ops::function::FnOnce<(leap_kernel::nbe::V,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step::{closure#1}<'a, '_1>}]
-    Source: 'src/nbe.rs', lines 4484:40-4484:47 -/
+    Source: 'src/nbe.rs', lines 4487:40-4487:47 -/
 @[reducible]
 def nbe.Engine.step.closure_1.Insts.CoreOpsFunctionFnOnceTupleVU32 :
   core.ops.function.FnOnce nbe.Engine.step.closure_1 nbe.V Std.U32 := {
@@ -16723,7 +16790,7 @@ def nbe.Engine.step.closure_1.Insts.CoreOpsFunctionFnOnceTupleVU32 :
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::can_reclaim::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::can_reclaim::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 4319:34-4319:60 -/
+    Source: 'src/nbe.rs', lines 4322:34-4322:60 -/
 def
   nbe.Engine.can_reclaim.closure.Insts.CoreOpsFunctionFnOnceTupleShared1VBool.call_once
   (c : nbe.Engine.can_reclaim.closure) (tupled_args : nbe.V) :
@@ -16733,7 +16800,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (i < c))
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::can_reclaim::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::can_reclaim::{closure}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 4319:34-4319:60 -/
+    Source: 'src/nbe.rs', lines 4322:34-4322:60 -/
 @[reducible]
 def nbe.Engine.can_reclaim.closure.Insts.CoreOpsFunctionFnOnceTupleShared1VBool
   : core.ops.function.FnOnce nbe.Engine.can_reclaim.closure nbe.V Bool := {
@@ -16742,7 +16809,7 @@ def nbe.Engine.can_reclaim.closure.Insts.CoreOpsFunctionFnOnceTupleShared1VBool
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::can_reclaim]:
-    Source: 'src/nbe.rs', lines 4318:4-4321:5 -/
+    Source: 'src/nbe.rs', lines 4321:4-4324:5 -/
 def nbe.Engine.can_reclaim
   (self : nbe.Engine) (start : Std.Usize)
   (result : core.result.Result nbe.V nbe.Fail) :
@@ -16773,7 +16840,7 @@ def nbe.View.spine
   | _ => _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_apply]:
-    Source: 'src/nbe.rs', lines 2449:4-2452:5 -/
+    Source: 'src/nbe.rs', lines 2452:4-2455:5 -/
 def nbe.Engine.neutral_apply
   (self : nbe.Engine) (f : nbe.V) (a : nbe.V) :
   Result (nbe.V × nbe.Engine)
@@ -16864,7 +16931,7 @@ def Slice.Insts.CoreCmpEq {T : Type _} (cmpEqInst : core.cmp.Eq T) :
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::list]:
-    Source: 'src/nbe.rs', lines 2174:4-2213:5 -/
+    Source: 'src/nbe.rs', lines 2177:4-2216:5 -/
 def nbe.Engine.list
   (self : nbe.Engine) (levels : Slice Std.U32) :
   Result (nbe.List × nbe.Engine)
@@ -16985,7 +17052,7 @@ def nbe.Engine.list
       | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::named]:
-    Source: 'src/nbe.rs', lines 2289:4-2292:5 -/
+    Source: 'src/nbe.rs', lines 2292:4-2295:5 -/
 def nbe.Engine.named
   (self : nbe.Engine) (n : Std.U32) (levels : Slice Std.U32) :
   Result (nbe.V × nbe.Engine)
@@ -17002,7 +17069,7 @@ def env.Environment.impl.name_map
   _root_.Aeneas.Std.Result.ok (alloc.sync.Arc.deref self.name_map)
 
 /-- [leap_kernel::synthetic::require::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::synthetic::require::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/synthetic.rs', lines 115:43-118:5 -/
+    Source: 'src/synthetic.rs', lines 192:43-195:5 -/
 def
   synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once
   (c : synthetic.require.closure) (_ : Unit) :
@@ -17038,7 +17105,7 @@ def
   | some n => env.Environment.unknown_constant e n
 
 /-- Trait implementation: [leap_kernel::synthetic::require::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::synthetic::require::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/synthetic.rs', lines 115:43-118:5 -/
+    Source: 'src/synthetic.rs', lines 192:43-195:5 -/
 @[reducible]
 def synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic :
   core.ops.function.FnOnce synthetic.require.closure Unit (error_ast.Error
@@ -17048,7 +17115,7 @@ def synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic :
 }
 
 /-- [leap_kernel::synthetic::resolve::{impl core::ops::function::FnOnce<(usize,), core::option::Option<u32>> for leap_kernel::synthetic::resolve::{closure}<'_0>}::call_once]:
-    Source: 'src/synthetic.rs', lines 99:19-99:39 -/
+    Source: 'src/synthetic.rs', lines 176:19-176:39 -/
 def
   synthetic.resolve.closure.Insts.CoreOpsFunctionFnOnceTupleUsizeOptionU32.call_once
   (c : synthetic.resolve.closure) (tupled_args : Std.Usize) :
@@ -17057,7 +17124,7 @@ def
   Array.index_usize c.names tupled_args
 
 /-- Trait implementation: [leap_kernel::synthetic::resolve::{impl core::ops::function::FnOnce<(usize,), core::option::Option<u32>> for leap_kernel::synthetic::resolve::{closure}<'_0>}]
-    Source: 'src/synthetic.rs', lines 99:19-99:39 -/
+    Source: 'src/synthetic.rs', lines 176:19-176:39 -/
 @[reducible]
 def synthetic.resolve.closure.Insts.CoreOpsFunctionFnOnceTupleUsizeOptionU32 :
   core.ops.function.FnOnce synthetic.resolve.closure Std.Usize (Option Std.U32)
@@ -17067,7 +17134,7 @@ def synthetic.resolve.closure.Insts.CoreOpsFunctionFnOnceTupleUsizeOptionU32 :
 }
 
 /-- [leap_kernel::synthetic::resolve]:
-    Source: 'src/synthetic.rs', lines 93:0-101:1 -/
+    Source: 'src/synthetic.rs', lines 170:0-178:1 -/
 def synthetic.resolve
   (env1 : env.Environment) (context : synthetic.Context) (text : Str) :
   Result (Option Std.U32)
@@ -17091,7 +17158,7 @@ def synthetic.resolve
       i context
 
 /-- [leap_kernel::synthetic::require]:
-    Source: 'src/synthetic.rs', lines 114:0-119:1 -/
+    Source: 'src/synthetic.rs', lines 191:0-196:1 -/
 def synthetic.require
   (env1 : env.Environment) (context : synthetic.Context) (text : Str) :
   Result (core.result.Result Std.U32 (error_ast.Error error.Diagnostic))
@@ -17102,7 +17169,7 @@ def synthetic.require
     (env1, text)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::known]:
-    Source: 'src/nbe.rs', lines 2113:4-2123:5 -/
+    Source: 'src/nbe.rs', lines 2116:4-2126:5 -/
 def nbe.Engine.impl.known
   (self : nbe.Engine) (n : Option Std.U32) (what : Str) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
@@ -17148,7 +17215,7 @@ def nbe.View.nat_value
   | _ => _root_.Aeneas.Std.Result.ok none
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::nat_constructor]:
-    Source: 'src/nbe.rs', lines 4202:4-4213:5 -/
+    Source: 'src/nbe.rs', lines 4205:4-4216:5 -/
 def nbe.Engine.nat_constructor
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
@@ -18735,7 +18802,7 @@ def nbe.string_schema.supported
   else _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::string_expansion_supported]:
-    Source: 'src/nbe.rs', lines 4181:4-4190:5 -/
+    Source: 'src/nbe.rs', lines 4184:4-4193:5 -/
 def nbe.Engine.impl.string_expansion_supported
   (self : nbe.Engine) : Result (Bool × nbe.Engine) := do
   match self.string_expansion_supported with
@@ -18746,7 +18813,7 @@ def nbe.Engine.impl.string_expansion_supported
   | some supported => _root_.Aeneas.Std.Result.ok (supported, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fail_str]:
-    Source: 'src/nbe.rs', lines 2043:4-2046:5 -/
+    Source: 'src/nbe.rs', lines 2046:4-2049:5 -/
 def nbe.Engine.fail_str
   (self : nbe.Engine) (message : Str) : Result (nbe.Fail × nbe.Engine) := do
   let f ←
@@ -18755,7 +18822,7 @@ def nbe.Engine.fail_str
   _root_.Aeneas.Std.Result.ok ((), { self with failure := (some f) })
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::string_type]:
-    Source: 'src/nbe.rs', lines 4193:4-4199:5 -/
+    Source: 'src/nbe.rs', lines 4196:4-4202:5 -/
 def nbe.Engine.string_type
   (self : nbe.Engine) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
@@ -18779,7 +18846,7 @@ def nbe.Engine.string_type
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err f, self2)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::string_parts]:
-    Source: 'src/nbe.rs', lines 4133:4-4141:5 -/
+    Source: 'src/nbe.rs', lines 4136:4-4144:5 -/
 def nbe.Engine.string_parts
   (self : nbe.Engine) :
   Result ((core.result.Result (Std.U32 × Std.U32 × Std.U32 × Std.U32 × Std.U32)
@@ -18820,7 +18887,7 @@ def nbe.Engine.string_parts
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::pi_uses_binder]:
-    Source: 'src/nbe.rs', lines 4083:4-4088:5 -/
+    Source: 'src/nbe.rs', lines 4086:4-4091:5 -/
 def nbe.Engine.pi_uses_binder
   (self : nbe.Engine) (pi : nbe.Pi) : Result (Bool × nbe.Engine) := do
   match pi with
@@ -18839,7 +18906,7 @@ def nbe.Engine.pi_uses_binder
     _root_.Aeneas.Std.Result.ok (! b, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::never_zero]:
-    Source: 'src/nbe.rs', lines 4025:4-4030:5 -/
+    Source: 'src/nbe.rs', lines 4028:4-4033:5 -/
 def nbe.Engine.never_zero
   (self : nbe.Engine) (n : Std.U32) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
@@ -18856,7 +18923,7 @@ def nbe.Engine.never_zero
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app::{impl core::ops::function::FnOnce<(&'_2 num_bigint::biguint::BigUint,), num_bigint::biguint::BigUint> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app::{closure}<'a, '_1, '_2>}::call_once]:
-    Source: 'src/nbe.rs', lines 3771:60-3771:86 -/
+    Source: 'src/nbe.rs', lines 3774:60-3774:86 -/
 def
   nbe.Engine.eval_app.closure.Insts.CoreOpsFunctionFnOnceTupleShared1BigUintBigUint.call_once
   (_ : nbe.Engine.eval_app.closure) (tupled_args : num_bigint.biguint.BigUint)
@@ -18867,7 +18934,7 @@ def
   Shared0BigUint.Insts.CoreOpsArithAddBigUintBigUint.add tupled_args bu
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app::{impl core::ops::function::FnOnce<(&'_2 num_bigint::biguint::BigUint,), num_bigint::biguint::BigUint> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app::{closure}<'a, '_1, '_2>}]
-    Source: 'src/nbe.rs', lines 3771:60-3771:86 -/
+    Source: 'src/nbe.rs', lines 3774:60-3774:86 -/
 @[reducible]
 def
   nbe.Engine.eval_app.closure.Insts.CoreOpsFunctionFnOnceTupleShared1BigUintBigUint
@@ -18878,7 +18945,7 @@ def
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::import_level]:
-    Source: 'src/nbe.rs', lines 3281:4-3299:5 -/
+    Source: 'src/nbe.rs', lines 3284:4-3302:5 -/
 def nbe.Engine.import_level
   (self : nbe.Engine) (l : Std.U32) : Result (Std.U32 × nbe.Engine) := do
   let key ← lift (core.convert.num.FromU64U32.from l)
@@ -18937,7 +19004,7 @@ def nbe.View.universe_args
   scope_backend.Storage.const_universe_args_from_packed s pn
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::const_levels]: loop 0:
-    Source: 'src/nbe.rs', lines 3323:8-3325:9 -/
+    Source: 'src/nbe.rs', lines 3326:8-3328:9 -/
 @[rust_loop]
 def nbe.Engine.const_levels_loop
   (iter : core.slice.iter.Iter Std.U32) (self : nbe.Engine)
@@ -18955,7 +19022,7 @@ def nbe.Engine.const_levels_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::const_levels]:
-    Source: 'src/nbe.rs', lines 3313:4-3331:5 -/
+    Source: 'src/nbe.rs', lines 3316:4-3334:5 -/
 def nbe.Engine.const_levels
   (self : nbe.Engine) (e : Std.U32) : Result (nbe.List × nbe.Engine) := do
   let key ← lift (core.convert.num.FromU64U32.from e)
@@ -19110,7 +19177,7 @@ def term.Universes.subst_level
     _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::subst_level]:
-    Source: 'src/nbe.rs', lines 3236:4-3256:5 -/
+    Source: 'src/nbe.rs', lines 3239:4-3259:5 -/
 def nbe.Engine.subst_level
   (self : nbe.Engine) (env1 : nbe.EnvId) (l : Std.U32) :
   Result (Std.U32 × nbe.Engine)
@@ -19161,7 +19228,7 @@ def nbe.Engine.subst_level
     | some r => _root_.Aeneas.Std.Result.ok (r, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::subst_list]: loop 0:
-    Source: 'src/nbe.rs', lines 3269:8-3272:9 -/
+    Source: 'src/nbe.rs', lines 3272:8-3275:9 -/
 @[rust_loop]
 def nbe.Engine.subst_list_loop
   (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (i : Std.U32)
@@ -19187,7 +19254,7 @@ def nbe.Engine.subst_list_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::subst_list]:
-    Source: 'src/nbe.rs', lines 3258:4-3278:5 -/
+    Source: 'src/nbe.rs', lines 3261:4-3281:5 -/
 def nbe.Engine.subst_list
   (self : nbe.Engine) (env1 : nbe.EnvId) (list : nbe.List) :
   Result (nbe.List × nbe.Engine)
@@ -19235,7 +19302,7 @@ def nbe.Engine.subst_list
       | some r => _root_.Aeneas.Std.Result.ok (r, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_const_head]:
-    Source: 'src/nbe.rs', lines 3708:4-3733:5 -/
+    Source: 'src/nbe.rs', lines 3711:4-3736:5 -/
 def nbe.Engine.eval_const_head
   (self : nbe.Engine) (env1 : nbe.EnvId) (head : Std.U32)
   (hp : scope_backend.PackedNode) :
@@ -19351,7 +19418,7 @@ def nbe.region.Engine.lookup_literal
   | some _ => _root_.Aeneas.Std.Result.ok o
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::literal]:
-    Source: 'src/nbe.rs', lines 3604:4-3620:5 -/
+    Source: 'src/nbe.rs', lines 3607:4-3623:5 -/
 def nbe.Engine.literal
   (self : nbe.Engine) (e : Std.U32) : Result (nbe.V × nbe.Engine) := do
   let o ← nbe.region.Engine.lookup_literal self e
@@ -19399,7 +19466,7 @@ def scope_backend.Storage.loose_from_packed
   | _ => _root_.Aeneas.Std.Result.ok (core.convert.num.FromU64U16.from p.rng)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::complete_env]: loop 0:
-    Source: 'src/nbe.rs', lines 2861:8-2892:5 -/
+    Source: 'src/nbe.rs', lines 2864:8-2895:5 -/
 @[rust_loop]
 def nbe.Engine.complete_env_loop0
   (self : nbe.Engine) (t : term.Terms) (e : env.Environment)
@@ -19583,7 +19650,7 @@ def nbe.Engine.complete_env_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::complete_env]: loop 1:
-    Source: 'src/nbe.rs', lines 2887:12-2889:13 -/
+    Source: 'src/nbe.rs', lines 2890:12-2892:13 -/
 @[rust_loop]
 def nbe.Engine.complete_env_loop1
   (todo : alloc.vec.Vec nbe.EnvId) (s : nbe.Store) : Result nbe.Store := do
@@ -19599,7 +19666,7 @@ def nbe.Engine.complete_env_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::complete_env]:
-    Source: 'src/nbe.rs', lines 2859:4-2892:5 -/
+    Source: 'src/nbe.rs', lines 2862:4-2895:5 -/
 def nbe.Engine.complete_env
   (self : nbe.Engine) (env1 : nbe.EnvId) :
   Result ((core.result.Result Unit nbe.Fail) × nbe.Engine)
@@ -19646,7 +19713,7 @@ def nbe.env_id (len : Std.Usize) : Result nbe.EnvId := do
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::sparse_frame]:
-    Source: 'src/nbe.rs', lines 2836:4-2856:5 -/
+    Source: 'src/nbe.rs', lines 2839:4-2859:5 -/
 def nbe.Engine.sparse_frame
   (self : nbe.Engine) (parent : nbe.EnvId) (len : Std.U32) (subst : Std.U32)
   (mask : Std.U64) (start : Std.U32) (value : nbe.V) :
@@ -19699,7 +19766,7 @@ def nbe.frame_id (len : Std.Usize) : Result Std.U32 := do
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::prune_sparse]: loop 1:
-    Source: 'src/nbe.rs', lines 2810:12-2812:13 -/
+    Source: 'src/nbe.rs', lines 2813:12-2815:13 -/
 @[rust_loop]
 def nbe.Engine.prune_sparse_loop0_loop0
   (values : Slice (Std.U32 × nbe.V)) (e : nbe.Engine) (i : Std.U32)
@@ -19730,7 +19797,7 @@ def nbe.Engine.prune_sparse_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::prune_sparse]: loop 2:
-    Source: 'src/nbe.rs', lines 2819:16-2823:17 -/
+    Source: 'src/nbe.rs', lines 2822:16-2826:17 -/
 @[rust_loop]
 def nbe.Engine.prune_sparse_loop0_loop1
   (values : Slice (Std.U32 × nbe.V)) (e : nbe.Engine) (i : Std.U32)
@@ -19756,7 +19823,7 @@ def nbe.Engine.prune_sparse_loop0_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::prune_sparse]: loop 0:
-    Source: 'src/nbe.rs', lines 2807:8-2828:9 -/
+    Source: 'src/nbe.rs', lines 2810:8-2831:9 -/
 @[rust_loop]
 def nbe.Engine.prune_sparse_loop0
   (values : Slice (Std.U32 × nbe.V)) (self : nbe.Engine) (i : Std.U32)
@@ -19802,7 +19869,7 @@ def nbe.Engine.prune_sparse_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::prune_sparse]:
-    Source: 'src/nbe.rs', lines 2801:4-2833:5 -/
+    Source: 'src/nbe.rs', lines 2804:4-2836:5 -/
 def nbe.Engine.prune_sparse
   (self : nbe.Engine) (env1 : nbe.EnvId) (values : Slice (Std.U32 × nbe.V)) :
   Result (nbe.EnvId × nbe.Engine)
@@ -19989,7 +20056,7 @@ def nbe.union_vars
   nbe.union_vars_loop1 body vars bound merged 0#usize j
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::exact_vars]: loop 1:
-    Source: 'src/nbe.rs', lines 2606:16-2609:17 -/
+    Source: 'src/nbe.rs', lines 2609:16-2612:17 -/
 @[rust_loop]
 def nbe.Engine.exact_vars_loop0_loop0
   (t : term.Terms) (e : env.Environment) (c : synthetic.Context)
@@ -20027,7 +20094,7 @@ def nbe.Engine.exact_vars_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::exact_vars]: loop 0:
-    Source: 'src/nbe.rs', lines 2599:18-2662:9 -/
+    Source: 'src/nbe.rs', lines 2602:18-2665:9 -/
 @[rust_loop]
 def nbe.Engine.exact_vars_loop0
   (self : nbe.Engine) (ret : alloc.vec.Vec (Std.U32 × Bool)) (t : term.Terms)
@@ -20371,7 +20438,7 @@ def nbe.Engine.exact_vars_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::exact_vars]:
-    Source: 'src/nbe.rs', lines 2594:4-2663:5 -/
+    Source: 'src/nbe.rs', lines 2597:4-2666:5 -/
 def nbe.Engine.exact_vars
   (self : nbe.Engine) (e : Std.U32) : Result nbe.Engine := do
   let b ←
@@ -20399,7 +20466,7 @@ def nbe.Engine.exact_vars
     _root_.Aeneas.Std.Result.ok { self with s }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::collect_values_slice]: loop 1:
-    Source: 'src/nbe.rs', lines 3080:20-3090:17 -/
+    Source: 'src/nbe.rs', lines 3083:20-3093:17 -/
 @[rust_loop]
 def nbe.Engine.collect_values_slice_loop0_loop0
   (self : nbe.Engine) (out : Slice nbe.V) (m : Std.U64) (node : nbe.EnvNode)
@@ -20426,7 +20493,7 @@ def nbe.Engine.collect_values_slice_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::collect_values_slice]: loop 2:
-    Source: 'src/nbe.rs', lines 3105:20-3110:21 -/
+    Source: 'src/nbe.rs', lines 3108:20-3113:21 -/
 @[rust_loop]
 def nbe.Engine.collect_values_slice_loop0_loop1
   (self : nbe.Engine) (out : Slice nbe.V) (m : Std.U64) (count : Std.Usize)
@@ -20454,7 +20521,7 @@ def nbe.Engine.collect_values_slice_loop0_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::collect_values_slice]: loop 0:
-    Source: 'src/nbe.rs', lines 3076:8-3131:9 -/
+    Source: 'src/nbe.rs', lines 3079:8-3134:9 -/
 @[rust_loop]
 def nbe.Engine.collect_values_slice_loop0
   (self : nbe.Engine) (out : Slice nbe.V) (m : Std.U64) (node : nbe.EnvNode)
@@ -20565,7 +20632,7 @@ def nbe.Engine.collect_values_slice_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::collect_values_slice]:
-    Source: 'src/nbe.rs', lines 3065:4-3133:5 -/
+    Source: 'src/nbe.rs', lines 3068:4-3136:5 -/
 def nbe.Engine.collect_values_slice
   (self : nbe.Engine) (env1 : nbe.EnvId) (m : Std.U64) (out : Slice nbe.V) :
   Result ((core.result.Result Std.Usize nbe.LookupErr) × (Slice nbe.V))
@@ -20577,7 +20644,7 @@ def nbe.Engine.collect_values_slice
   nbe.Engine.collect_values_slice_loop0 self out m node 0#usize
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure#2}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 2987:42-2987:79 -/
+    Source: 'src/nbe.rs', lines 2990:42-2990:79 -/
 def
   nbe.Engine.intern_frame_inner.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1VBool.call_once
   (c : nbe.Engine.intern_frame_inner.closure_2) (tupled_args : nbe.V) :
@@ -20587,7 +20654,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (i < c))
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::nbe::V,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure#2}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 2987:42-2987:79 -/
+    Source: 'src/nbe.rs', lines 2990:42-2990:79 -/
 @[reducible]
 def
   nbe.Engine.intern_frame_inner.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1VBool
@@ -20678,7 +20745,7 @@ def nbe.env_frame_hash
     nbe.frame_hash f.subst f.presence s
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure#1}<'a, '_1, '_2, '_3>}::call]:
-    Source: 'src/nbe.rs', lines 2984:22-2984:66 -/
+    Source: 'src/nbe.rs', lines 2987:22-2987:66 -/
 def
   nbe.Engine.intern_frame_inner.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32.call
   (c : nbe.Engine.intern_frame_inner.closure_1) (tupled_args : nbe.EnvId) :
@@ -20690,7 +20757,7 @@ def
   nbe.env_frame_hash s s1 tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure#1}<'a, '_1, '_2, '_3>}::call_mut]:
-    Source: 'src/nbe.rs', lines 2984:22-2984:66 -/
+    Source: 'src/nbe.rs', lines 2987:22-2987:66 -/
 def
   nbe.Engine.intern_frame_inner.closure_1.Insts.CoreOpsFunctionFnMutTupleEnvIdU32.call_mut
   (state : nbe.Engine.intern_frame_inner.closure_1) (args : nbe.EnvId) :
@@ -20702,7 +20769,7 @@ def
   _root_.Aeneas.Std.Result.ok (i, state)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure#1}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 2984:22-2984:66 -/
+    Source: 'src/nbe.rs', lines 2987:22-2987:66 -/
 def
   nbe.Engine.intern_frame_inner.closure_1.Insts.CoreOpsFunctionFnOnceTupleEnvIdU32.call_once
   (c : nbe.Engine.intern_frame_inner.closure_1) (ei : nbe.EnvId) :
@@ -20714,7 +20781,7 @@ def
   _root_.Aeneas.Std.Result.ok i
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure#1}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 2984:22-2984:66 -/
+    Source: 'src/nbe.rs', lines 2987:22-2987:66 -/
 @[reducible]
 def
   nbe.Engine.intern_frame_inner.closure_1.Insts.CoreOpsFunctionFnOnceTupleEnvIdU32
@@ -20725,7 +20792,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure#1}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 2984:22-2984:66 -/
+    Source: 'src/nbe.rs', lines 2987:22-2987:66 -/
 @[reducible]
 def
   nbe.Engine.intern_frame_inner.closure_1.Insts.CoreOpsFunctionFnMutTupleEnvIdU32
@@ -20738,7 +20805,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure#1}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 2984:22-2984:66 -/
+    Source: 'src/nbe.rs', lines 2987:22-2987:66 -/
 @[reducible]
 def
   nbe.Engine.intern_frame_inner.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32
@@ -20751,7 +20818,7 @@ def
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call]:
-    Source: 'src/nbe.rs', lines 2977:22-2983:9 -/
+    Source: 'src/nbe.rs', lines 2980:22-2986:9 -/
 def
   nbe.Engine.intern_frame_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
   (c : nbe.Engine.intern_frame_inner.closure) (tupled_args : nbe.EnvId) :
@@ -20778,7 +20845,7 @@ def
   else _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_mut]:
-    Source: 'src/nbe.rs', lines 2977:22-2983:9 -/
+    Source: 'src/nbe.rs', lines 2980:22-2986:9 -/
 def
   nbe.Engine.intern_frame_inner.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool.call_mut
   (state : nbe.Engine.intern_frame_inner.closure) (args : nbe.EnvId) :
@@ -20790,7 +20857,7 @@ def
   _root_.Aeneas.Std.Result.ok (b, state)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_once]:
-    Source: 'src/nbe.rs', lines 2977:22-2983:9 -/
+    Source: 'src/nbe.rs', lines 2980:22-2986:9 -/
 def
   nbe.Engine.intern_frame_inner.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool.call_once
   (c : nbe.Engine.intern_frame_inner.closure) (ei : nbe.EnvId) :
@@ -20802,7 +20869,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}]
-    Source: 'src/nbe.rs', lines 2977:22-2983:9 -/
+    Source: 'src/nbe.rs', lines 2980:22-2986:9 -/
 @[reducible]
 def
   nbe.Engine.intern_frame_inner.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool
@@ -20813,7 +20880,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}]
-    Source: 'src/nbe.rs', lines 2977:22-2983:9 -/
+    Source: 'src/nbe.rs', lines 2980:22-2986:9 -/
 @[reducible]
 def
   nbe.Engine.intern_frame_inner.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool
@@ -20826,7 +20893,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}]
-    Source: 'src/nbe.rs', lines 2977:22-2983:9 -/
+    Source: 'src/nbe.rs', lines 2980:22-2986:9 -/
 @[reducible]
 def nbe.Engine.intern_frame_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool
   : core.ops.function.Fn nbe.Engine.intern_frame_inner.closure nbe.EnvId Bool
@@ -20838,7 +20905,7 @@ def nbe.Engine.intern_frame_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{closure#1}<'a, '_1, '_2, '_3>}::call]:
-    Source: 'src/nbe.rs', lines 2918:22-2918:66 -/
+    Source: 'src/nbe.rs', lines 2921:22-2921:66 -/
 def
   nbe.Engine.intern_frame_one_inner.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32.call
   (c : nbe.Engine.intern_frame_one_inner.closure_1) (tupled_args : nbe.EnvId) :
@@ -20850,7 +20917,7 @@ def
   nbe.env_frame_hash s s1 tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{closure#1}<'a, '_1, '_2, '_3>}::call_mut]:
-    Source: 'src/nbe.rs', lines 2918:22-2918:66 -/
+    Source: 'src/nbe.rs', lines 2921:22-2921:66 -/
 def
   nbe.Engine.intern_frame_one_inner.closure_1.Insts.CoreOpsFunctionFnMutTupleEnvIdU32.call_mut
   (state : nbe.Engine.intern_frame_one_inner.closure_1) (args : nbe.EnvId) :
@@ -20862,7 +20929,7 @@ def
   _root_.Aeneas.Std.Result.ok (i, state)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{closure#1}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 2918:22-2918:66 -/
+    Source: 'src/nbe.rs', lines 2921:22-2921:66 -/
 def
   nbe.Engine.intern_frame_one_inner.closure_1.Insts.CoreOpsFunctionFnOnceTupleEnvIdU32.call_once
   (c : nbe.Engine.intern_frame_one_inner.closure_1) (ei : nbe.EnvId) :
@@ -20874,7 +20941,7 @@ def
   _root_.Aeneas.Std.Result.ok i
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{closure#1}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 2918:22-2918:66 -/
+    Source: 'src/nbe.rs', lines 2921:22-2921:66 -/
 @[reducible]
 def
   nbe.Engine.intern_frame_one_inner.closure_1.Insts.CoreOpsFunctionFnOnceTupleEnvIdU32
@@ -20885,7 +20952,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{closure#1}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 2918:22-2918:66 -/
+    Source: 'src/nbe.rs', lines 2921:22-2921:66 -/
 @[reducible]
 def
   nbe.Engine.intern_frame_one_inner.closure_1.Insts.CoreOpsFunctionFnMutTupleEnvIdU32
@@ -20898,7 +20965,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{closure#1}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 2918:22-2918:66 -/
+    Source: 'src/nbe.rs', lines 2921:22-2921:66 -/
 @[reducible]
 def
   nbe.Engine.intern_frame_one_inner.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32
@@ -20911,7 +20978,7 @@ def
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}::call]:
-    Source: 'src/nbe.rs', lines 2914:22-2917:9 -/
+    Source: 'src/nbe.rs', lines 2917:22-2920:9 -/
 def
   nbe.Engine.intern_frame_one_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
   (c : nbe.Engine.intern_frame_one_inner.closure) (tupled_args : nbe.EnvId) :
@@ -20930,7 +20997,7 @@ def
   else _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}::call_mut]:
-    Source: 'src/nbe.rs', lines 2914:22-2917:9 -/
+    Source: 'src/nbe.rs', lines 2917:22-2920:9 -/
 def
   nbe.Engine.intern_frame_one_inner.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool.call_mut
   (state : nbe.Engine.intern_frame_one_inner.closure) (args : nbe.EnvId) :
@@ -20942,7 +21009,7 @@ def
   _root_.Aeneas.Std.Result.ok (b, state)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'src/nbe.rs', lines 2914:22-2917:9 -/
+    Source: 'src/nbe.rs', lines 2917:22-2920:9 -/
 def
   nbe.Engine.intern_frame_one_inner.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool.call_once
   (c : nbe.Engine.intern_frame_one_inner.closure) (ei : nbe.EnvId) :
@@ -20954,7 +21021,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/nbe.rs', lines 2914:22-2917:9 -/
+    Source: 'src/nbe.rs', lines 2917:22-2920:9 -/
 @[reducible]
 def
   nbe.Engine.intern_frame_one_inner.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool
@@ -20965,7 +21032,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/nbe.rs', lines 2914:22-2917:9 -/
+    Source: 'src/nbe.rs', lines 2917:22-2920:9 -/
 @[reducible]
 def
   nbe.Engine.intern_frame_one_inner.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool
@@ -20978,7 +21045,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/nbe.rs', lines 2914:22-2917:9 -/
+    Source: 'src/nbe.rs', lines 2917:22-2920:9 -/
 @[reducible]
 def
   nbe.Engine.intern_frame_one_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool
@@ -21034,7 +21101,7 @@ def nbe.EnvId.Insts.Leap_kernelNbeEnv_indexNonZeroId : nbe.env_index.NonZeroId
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_inner]:
-    Source: 'src/nbe.rs', lines 2909:4-2952:5 -/
+    Source: 'src/nbe.rs', lines 2912:4-2955:5 -/
 def nbe.Engine.intern_frame_one_inner
   (self : nbe.Engine) (scratch : Bool) (subst : Std.U32) (m : Std.U64)
   (v : nbe.V) :
@@ -21141,7 +21208,7 @@ def nbe.Engine.intern_frame_one_inner
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one_scratch]:
-    Source: 'src/nbe.rs', lines 2904:4-2906:5 -/
+    Source: 'src/nbe.rs', lines 2907:4-2909:5 -/
 def nbe.Engine.intern_frame_one_scratch
   (self : nbe.Engine) (subst : Std.U32) (m : Std.U64) (v : nbe.V) :
   Result (nbe.EnvId × nbe.Engine)
@@ -21149,7 +21216,7 @@ def nbe.Engine.intern_frame_one_scratch
   nbe.Engine.intern_frame_one_inner self true subst m v
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_one]:
-    Source: 'src/nbe.rs', lines 2895:4-2900:5 -/
+    Source: 'src/nbe.rs', lines 2898:4-2903:5 -/
 def nbe.Engine.intern_frame_one
   (self : nbe.Engine) (subst : Std.U32) (m : Std.U64) (v : nbe.V) :
   Result (nbe.EnvId × nbe.Engine)
@@ -21160,7 +21227,7 @@ def nbe.Engine.intern_frame_one
   else nbe.Engine.intern_frame_one_inner self false subst m v
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_inner]:
-    Source: 'src/nbe.rs', lines 2969:4-3020:5 -/
+    Source: 'src/nbe.rs', lines 2972:4-3023:5 -/
 def nbe.Engine.intern_frame_inner
   (self : nbe.Engine) (scratch : Bool) (subst : Std.U32) (m : Std.U64)
   (captured : Slice nbe.V) :
@@ -21297,7 +21364,7 @@ def nbe.Engine.intern_frame_inner
     | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame_scratch]:
-    Source: 'src/nbe.rs', lines 2964:4-2966:5 -/
+    Source: 'src/nbe.rs', lines 2967:4-2969:5 -/
 def nbe.Engine.intern_frame_scratch
   (self : nbe.Engine) (subst : Std.U32) (m : Std.U64) (captured : Slice nbe.V)
   :
@@ -21306,7 +21373,7 @@ def nbe.Engine.intern_frame_scratch
   nbe.Engine.intern_frame_inner self true subst m captured
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::intern_frame]:
-    Source: 'src/nbe.rs', lines 2955:4-2960:5 -/
+    Source: 'src/nbe.rs', lines 2958:4-2963:5 -/
 def nbe.Engine.intern_frame
   (self : nbe.Engine) (subst : Std.U32) (m : Std.U64) (captured : Slice nbe.V)
   :
@@ -21318,7 +21385,7 @@ def nbe.Engine.intern_frame
   else nbe.Engine.intern_frame_inner self false subst m captured
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::lookup]:
-    Source: 'src/nbe.rs', lines 2090:4-2095:5 -/
+    Source: 'src/nbe.rs', lines 2093:4-2098:5 -/
 def nbe.Engine.lookup
   (self : nbe.Engine) (env1 : nbe.EnvId) (i : Std.U32) :
   Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)
@@ -21460,7 +21527,7 @@ def nbe.region.Engine.active_envs_mark
     o core.num.U32.MAX ()
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::prune]:
-    Source: 'src/nbe.rs', lines 3025:4-3061:5 -/
+    Source: 'src/nbe.rs', lines 3028:4-3064:5 -/
 def nbe.Engine.prune
   (self : nbe.Engine) (env1 : nbe.EnvId) (m : Std.U64) :
   Result ((core.result.Result nbe.EnvId nbe.Fail) × nbe.Engine)
@@ -21621,7 +21688,7 @@ def nbe.PrunedCache.get
     else _root_.Aeneas.Std.Result.ok none
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::masked_key]:
-    Source: 'src/nbe.rs', lines 2577:4-2591:5 -/
+    Source: 'src/nbe.rs', lines 2580:4-2594:5 -/
 def nbe.Engine.masked_key
   (self : nbe.Engine) (env1 : nbe.EnvId) (m : Std.U64) :
   Result ((core.result.Result nbe.EnvId nbe.Fail) × nbe.Engine)
@@ -21726,7 +21793,7 @@ def alloc.vec.Vec.Insts.CoreHashHash {T : Type _} (A : Type _)
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::sparse_key]: loop 0:
-    Source: 'src/nbe.rs', lines 2677:12-2680:13 -/
+    Source: 'src/nbe.rs', lines 2680:12-2683:13 -/
 @[rust_loop]
 def nbe.Engine.sparse_key_loop0
   (vars : alloc.vec.Vec Std.U32) (mask : Std.U64) (i : Std.Usize) :
@@ -21746,7 +21813,7 @@ def nbe.Engine.sparse_key_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::sparse_key]: loop 2:
-    Source: 'src/nbe.rs', lines 2706:16-2719:17 -/
+    Source: 'src/nbe.rs', lines 2709:16-2722:17 -/
 @[rust_loop]
 def nbe.Engine.sparse_key_loop1_loop0
   (e : nbe.Engine) (i : Std.U32) (e1 : Std.U32) (cache_key : Std.U64)
@@ -21790,7 +21857,7 @@ def nbe.Engine.sparse_key_loop1_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::sparse_key]: loop 3:
-    Source: 'src/nbe.rs', lines 2725:20-2734:21 -/
+    Source: 'src/nbe.rs', lines 2728:20-2737:21 -/
 @[rust_loop]
 def nbe.Engine.sparse_key_loop1_loop1
   (e : nbe.Engine) (i : Std.U32) (e1 : Std.U32) (cache_key : Std.U64)
@@ -21822,7 +21889,7 @@ def nbe.Engine.sparse_key_loop1_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::sparse_key]: loop 1:
-    Source: 'src/nbe.rs', lines 2704:12-2756:13 -/
+    Source: 'src/nbe.rs', lines 2707:12-2759:13 -/
 @[rust_loop]
 def nbe.Engine.sparse_key_loop1
   (e : nbe.Engine) (i : Std.U32) (e1 : Std.U32) (cache_key : Std.U64)
@@ -21909,7 +21976,7 @@ def nbe.Engine.sparse_key_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::sparse_key]:
-    Source: 'src/nbe.rs', lines 2667:4-2797:5 -/
+    Source: 'src/nbe.rs', lines 2670:4-2800:5 -/
 def nbe.Engine.sparse_key
   (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32) :
   Result ((core.result.Result nbe.EnvId nbe.Fail) × nbe.Engine)
@@ -22175,7 +22242,7 @@ def nbe.Engine.sparse_key
   | some key => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok key, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fast_key_env_slow]:
-    Source: 'src/nbe.rs', lines 3421:4-3444:5 -/
+    Source: 'src/nbe.rs', lines 3424:4-3447:5 -/
 def nbe.Engine.fast_key_env_slow
   (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32) :
   Result ((core.result.Result nbe.EnvId nbe.Fail) × nbe.Engine)
@@ -22232,7 +22299,7 @@ def nbe.Engine.fast_key_env_slow
       else nbe.Engine.sparse_key self env1 e
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fast_key_env_inline]:
-    Source: 'src/nbe.rs', lines 3409:4-3417:5 -/
+    Source: 'src/nbe.rs', lines 3412:4-3420:5 -/
 def nbe.Engine.fast_key_env_inline
   (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32)
   («meta» : scope_backend.PackedMeta) :
@@ -22356,7 +22423,7 @@ def nbe.region.Engine.lookup_subst_id
   | some _ => _root_.Aeneas.Std.Result.ok o
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::subst_root]:
-    Source: 'src/nbe.rs', lines 3207:4-3234:5 -/
+    Source: 'src/nbe.rs', lines 3210:4-3237:5 -/
 def nbe.Engine.subst_root
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) :
   Result ((core.result.Result nbe.EnvId nbe.Fail) × nbe.Engine)
@@ -22410,7 +22477,7 @@ def nbe.Engine.subst_root
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::collect_values_pushed]: loop 0:
-    Source: 'src/nbe.rs', lines 3148:12-3153:13 -/
+    Source: 'src/nbe.rs', lines 3151:12-3156:13 -/
 @[rust_loop]
 def nbe.Engine.collect_values_pushed_loop0
   (pushed : Slice nbe.V) (out : Slice nbe.V) (k : Std.Usize)
@@ -22433,7 +22500,7 @@ def nbe.Engine.collect_values_pushed_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::collect_values_pushed]: loop 1:
-    Source: 'src/nbe.rs', lines 3158:8-3163:9 -/
+    Source: 'src/nbe.rs', lines 3161:8-3166:9 -/
 @[rust_loop]
 def nbe.Engine.collect_values_pushed_loop1
   (pushed : Slice nbe.V) (out : Slice nbe.V) (k : Std.Usize)
@@ -22456,7 +22523,7 @@ def nbe.Engine.collect_values_pushed_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::collect_values_pushed]:
-    Source: 'src/nbe.rs', lines 3137:4-3174:5 -/
+    Source: 'src/nbe.rs', lines 3140:4-3177:5 -/
 def nbe.Engine.collect_values_pushed
   (self : nbe.Engine) (base : nbe.EnvId) (pushed : Slice nbe.V) (m : Std.U64)
   (out : Slice nbe.V) :
@@ -22504,7 +22571,7 @@ def nbe.Engine.collect_values_pushed
     else _root_.Aeneas.Std.Result.ok (core.result.Result.Ok count, out1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::prune_pushed]:
-    Source: 'src/nbe.rs', lines 3178:4-3204:5 -/
+    Source: 'src/nbe.rs', lines 3181:4-3207:5 -/
 def nbe.Engine.prune_pushed
   (self : nbe.Engine) (base : nbe.EnvId) (pushed : Slice nbe.V) (m : Std.U64) :
   Result ((core.result.Result nbe.EnvId nbe.Fail) × nbe.Engine)
@@ -22584,7 +22651,7 @@ def nbe.binding_hash
   _root_.Aeneas.Std.Result.ok (UScalar.cast .U32 i2)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{closure#1}<'a, '_1, '_2>}::call]:
-    Source: 'src/nbe.rs', lines 2493:22-2496:9 -/
+    Source: 'src/nbe.rs', lines 2496:22-2499:9 -/
 def nbe.Engine.extend_inner.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32.call
   (c : nbe.Engine.extend_inner.closure_1) (tupled_args : nbe.EnvId) :
   Result Std.U32
@@ -22595,7 +22662,7 @@ def nbe.Engine.extend_inner.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32.call
   nbe.binding_hash n.parent n.value
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{closure#1}<'a, '_1, '_2>}::call_mut]:
-    Source: 'src/nbe.rs', lines 2493:22-2496:9 -/
+    Source: 'src/nbe.rs', lines 2496:22-2499:9 -/
 def
   nbe.Engine.extend_inner.closure_1.Insts.CoreOpsFunctionFnMutTupleEnvIdU32.call_mut
   (state : nbe.Engine.extend_inner.closure_1) (args : nbe.EnvId) :
@@ -22607,7 +22674,7 @@ def
   _root_.Aeneas.Std.Result.ok (i, state)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{closure#1}<'a, '_1, '_2>}::call_once]:
-    Source: 'src/nbe.rs', lines 2493:22-2496:9 -/
+    Source: 'src/nbe.rs', lines 2496:22-2499:9 -/
 def
   nbe.Engine.extend_inner.closure_1.Insts.CoreOpsFunctionFnOnceTupleEnvIdU32.call_once
   (c : nbe.Engine.extend_inner.closure_1) (ei : nbe.EnvId) :
@@ -22619,7 +22686,7 @@ def
   _root_.Aeneas.Std.Result.ok i
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{closure#1}<'a, '_1, '_2>}]
-    Source: 'src/nbe.rs', lines 2493:22-2496:9 -/
+    Source: 'src/nbe.rs', lines 2496:22-2499:9 -/
 @[reducible]
 def nbe.Engine.extend_inner.closure_1.Insts.CoreOpsFunctionFnOnceTupleEnvIdU32
   : core.ops.function.FnOnce nbe.Engine.extend_inner.closure_1 nbe.EnvId
@@ -22629,7 +22696,7 @@ def nbe.Engine.extend_inner.closure_1.Insts.CoreOpsFunctionFnOnceTupleEnvIdU32
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{closure#1}<'a, '_1, '_2>}]
-    Source: 'src/nbe.rs', lines 2493:22-2496:9 -/
+    Source: 'src/nbe.rs', lines 2496:22-2499:9 -/
 @[reducible]
 def nbe.Engine.extend_inner.closure_1.Insts.CoreOpsFunctionFnMutTupleEnvIdU32 :
   core.ops.function.FnMut nbe.Engine.extend_inner.closure_1 nbe.EnvId Std.U32
@@ -22641,7 +22708,7 @@ def nbe.Engine.extend_inner.closure_1.Insts.CoreOpsFunctionFnMutTupleEnvIdU32 :
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), u32> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{closure#1}<'a, '_1, '_2>}]
-    Source: 'src/nbe.rs', lines 2493:22-2496:9 -/
+    Source: 'src/nbe.rs', lines 2496:22-2499:9 -/
 @[reducible]
 def nbe.Engine.extend_inner.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32 :
   core.ops.function.Fn nbe.Engine.extend_inner.closure_1 nbe.EnvId Std.U32 := {
@@ -22652,7 +22719,7 @@ def nbe.Engine.extend_inner.closure_1.Insts.CoreOpsFunctionFnTupleEnvIdU32 :
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{closure}<'a, '_1, '_2, '_3, '_4>}::call]:
-    Source: 'src/nbe.rs', lines 2489:22-2492:9 -/
+    Source: 'src/nbe.rs', lines 2492:22-2495:9 -/
 def nbe.Engine.extend_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
   (c : nbe.Engine.extend_inner.closure) (tupled_args : nbe.EnvId) :
   Result Bool
@@ -22667,7 +22734,7 @@ def nbe.Engine.extend_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool.call
   else _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{closure}<'a, '_1, '_2, '_3, '_4>}::call_mut]:
-    Source: 'src/nbe.rs', lines 2489:22-2492:9 -/
+    Source: 'src/nbe.rs', lines 2492:22-2495:9 -/
 def
   nbe.Engine.extend_inner.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool.call_mut
   (state : nbe.Engine.extend_inner.closure) (args : nbe.EnvId) :
@@ -22679,7 +22746,7 @@ def
   _root_.Aeneas.Std.Result.ok (b, state)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 2489:22-2492:9 -/
+    Source: 'src/nbe.rs', lines 2492:22-2495:9 -/
 def
   nbe.Engine.extend_inner.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool.call_once
   (c : nbe.Engine.extend_inner.closure) (ei : nbe.EnvId) : Result Bool := do
@@ -22689,7 +22756,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{impl core::ops::function::FnOnce<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 2489:22-2492:9 -/
+    Source: 'src/nbe.rs', lines 2492:22-2495:9 -/
 @[reducible]
 def nbe.Engine.extend_inner.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool :
   core.ops.function.FnOnce nbe.Engine.extend_inner.closure nbe.EnvId Bool := {
@@ -22698,7 +22765,7 @@ def nbe.Engine.extend_inner.closure.Insts.CoreOpsFunctionFnOnceTupleEnvIdBool :
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{impl core::ops::function::FnMut<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 2489:22-2492:9 -/
+    Source: 'src/nbe.rs', lines 2492:22-2495:9 -/
 @[reducible]
 def nbe.Engine.extend_inner.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool :
   core.ops.function.FnMut nbe.Engine.extend_inner.closure nbe.EnvId Bool := {
@@ -22709,7 +22776,7 @@ def nbe.Engine.extend_inner.closure.Insts.CoreOpsFunctionFnMutTupleEnvIdBool :
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{impl core::ops::function::Fn<(leap_kernel::nbe::EnvId,), bool> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 2489:22-2492:9 -/
+    Source: 'src/nbe.rs', lines 2492:22-2495:9 -/
 @[reducible]
 def nbe.Engine.extend_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool :
   core.ops.function.Fn nbe.Engine.extend_inner.closure nbe.EnvId Bool := {
@@ -22720,7 +22787,7 @@ def nbe.Engine.extend_inner.closure.Insts.CoreOpsFunctionFnTupleEnvIdBool :
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner]: loop 0:
-    Source: 'src/nbe.rs', lines 2536:12-2540:13 -/
+    Source: 'src/nbe.rs', lines 2539:12-2543:13 -/
 @[rust_loop]
 def nbe.Engine.extend_inner_loop
   (iter : core.ops.range.Range Std.U32) (t : term.Terms) (e : env.Environment)
@@ -22763,7 +22830,7 @@ def nbe.Engine.extend_inner_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_inner]:
-    Source: 'src/nbe.rs', lines 2486:4-2573:5 -/
+    Source: 'src/nbe.rs', lines 2489:4-2576:5 -/
 def nbe.Engine.extend_inner
   (self : nbe.Engine) (scratch : Bool) (parent : nbe.EnvId) (value : nbe.V) :
   Result (nbe.EnvId × nbe.Engine)
@@ -22992,7 +23059,7 @@ def nbe.Engine.extend_inner
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend_scratch]:
-    Source: 'src/nbe.rs', lines 2481:4-2483:5 -/
+    Source: 'src/nbe.rs', lines 2484:4-2486:5 -/
 def nbe.Engine.extend_scratch
   (self : nbe.Engine) (parent : nbe.EnvId) (value : nbe.V) :
   Result (nbe.EnvId × nbe.Engine)
@@ -23000,7 +23067,7 @@ def nbe.Engine.extend_scratch
   nbe.Engine.extend_inner self true parent value
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::extend]:
-    Source: 'src/nbe.rs', lines 2472:4-2477:5 -/
+    Source: 'src/nbe.rs', lines 2475:4-2480:5 -/
 def nbe.Engine.extend
   (self : nbe.Engine) (parent : nbe.EnvId) (value : nbe.V) :
   Result (nbe.EnvId × nbe.Engine)
@@ -23011,7 +23078,7 @@ def nbe.Engine.extend
   else nbe.Engine.extend_inner self false parent value
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::neutral_proj]:
-    Source: 'src/nbe.rs', lines 2455:4-2457:5 -/
+    Source: 'src/nbe.rs', lines 2458:4-2460:5 -/
 def nbe.Engine.neutral_proj
   (self : nbe.Engine) (s : nbe.V) (n : Std.U32) (i : Std.U32) :
   Result (nbe.V × nbe.Engine)
@@ -23061,7 +23128,7 @@ def nbe.region.Engine.lookup_var
   | some _ => _root_.Aeneas.Std.Result.ok o
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fresh]:
-    Source: 'src/nbe.rs', lines 2250:4-2269:5 -/
+    Source: 'src/nbe.rs', lines 2253:4-2272:5 -/
 def nbe.Engine.fresh
   (self : nbe.Engine) (level : Std.U32) (ty : nbe.V) :
   Result (nbe.V × nbe.Engine)
@@ -23139,7 +23206,7 @@ def nbe.region.Engine.lookup_sort
   | some _ => _root_.Aeneas.Std.Result.ok o
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::sort]:
-    Source: 'src/nbe.rs', lines 2217:4-2225:5 -/
+    Source: 'src/nbe.rs', lines 2220:4-2228:5 -/
 def nbe.Engine.sort
   (self : nbe.Engine) (l : Std.U32) : Result (nbe.V × nbe.Engine) := do
   let key ← lift (core.convert.num.FromU64U32.from l)
@@ -23174,7 +23241,7 @@ def nbe.diagnostic.Engine.binder_failure
       _root_.Aeneas.Std.Result.ok ((), { self with failure := o1 })
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::under]:
-    Source: 'src/nbe.rs', lines 2157:4-2166:5 -/
+    Source: 'src/nbe.rs', lines 2160:4-2169:5 -/
 def nbe.Engine.under
   {T : Type _} {T2 : Type _}
   (coreopsfunctionFnOnceT2PairMutAEngineVResultTFailInst :
@@ -23199,7 +23266,7 @@ derive_closure_mono nbe.Engine.under
 
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fail_depth_limit]:
-    Source: 'src/nbe.rs', lines 2050:4-2059:5 -/
+    Source: 'src/nbe.rs', lines 2053:4-2062:5 -/
 def nbe.Engine.fail_depth_limit
   (self : nbe.Engine) : Result (nbe.Fail × nbe.Engine) := do
   let d ←
@@ -23211,7 +23278,7 @@ def nbe.Engine.fail_depth_limit
   _root_.Aeneas.Std.Result.ok ((), { self with failure := (some f) })
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::guarded]:
-    Source: 'src/nbe.rs', lines 2145:4-2154:5 -/
+    Source: 'src/nbe.rs', lines 2148:4-2157:5 -/
 def nbe.Engine.guarded
   {T : Type _} {T2 : Type _}
   (coreopsfunctionFnOnceT2TupleMutAEngineResultTFailInst :
@@ -23235,7 +23302,7 @@ derive_closure_mono nbe.Engine.guarded
 
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::native_count]:
-    Source: 'src/nbe.rs', lines 2136:4-2143:5 -/
+    Source: 'src/nbe.rs', lines 2139:4-2146:5 -/
 def nbe.Engine.native_count
   (self : nbe.Engine) (n : num_bigint.biguint.BigUint) (op : Str) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
@@ -23277,7 +23344,7 @@ def nbe.Engine.native_count
   | some v => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::oversized_nat]:
-    Source: 'src/nbe.rs', lines 2130:4-2134:5 -/
+    Source: 'src/nbe.rs', lines 2133:4-2137:5 -/
 def nbe.Engine.oversized_nat
   (self : nbe.Engine) : Result (nbe.Fail × nbe.Engine) := do
   let d ←
@@ -23318,7 +23385,7 @@ def alloc.string.String.Insts.CoreCmpPartialEqStr : core.cmp.PartialEq String
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::take_error_if_msg]:
-    Source: 'src/nbe.rs', lines 2078:4-2087:5 -/
+    Source: 'src/nbe.rs', lines 2081:4-2090:5 -/
 def nbe.Engine.take_error_if_msg
   (self : nbe.Engine) (expected : Str) :
   Result ((Option (error_ast.Error error.Diagnostic)) × nbe.Engine)
@@ -23357,7 +23424,7 @@ def nbe.Engine.take_error_if_msg
     | nbe.Failure.Diagnostic _ => _root_.Aeneas.Std.Result.ok (none, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::nat_zero]:
-    Source: 'src/nbe.rs', lines 1860:4-1868:5 -/
+    Source: 'src/nbe.rs', lines 1863:4-1871:5 -/
 def nbe.View.nat_zero (self : nbe.View) (v : nbe.V) : Result Bool := do
   let v1 ← nbe.View.val self v
   match v1 with
@@ -23392,7 +23459,7 @@ def nbe.View.spine_len (self : nbe.View) (sp : Std.U32) : Result Std.U32 := do
   _root_.Aeneas.Std.Result.ok s.len
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::has_nat_predecessor]:
-    Source: 'src/nbe.rs', lines 1850:4-1858:5 -/
+    Source: 'src/nbe.rs', lines 1853:4-1861:5 -/
 def nbe.View.has_nat_predecessor
   (self : nbe.View) (v : nbe.V) : Result Bool := do
   let v1 ← nbe.View.val self v
@@ -23424,7 +23491,7 @@ def nbe.View.has_nat_predecessor
   | _ => _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::is_eager_argument]:
-    Source: 'src/nbe.rs', lines 1836:4-1847:5 -/
+    Source: 'src/nbe.rs', lines 1839:4-1850:5 -/
 def nbe.View.is_eager_argument
   (self : nbe.View) (a : Std.U32) : Result Bool := do
   let p ← nbe.View.impl.packed self a
@@ -23460,7 +23527,7 @@ def nbe.View.is_eager_argument
       else _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::delta_rank::{impl core::ops::function::FnOnce<(&'_4 alloc::sync::Arc<leap_kernel::env::Decl>,), &'_5 leap_kernel::env::Kind> for leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::delta_rank::{closure}<'v, 'a, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'src/nbe.rs', lines 1824:43-1824:54 -/
+    Source: 'src/nbe.rs', lines 1827:43-1827:54 -/
 def
   nbe.View.delta_rank.closure.Insts.CoreOpsFunctionFnOnceTupleShared2ArcDeclShared3Kind.call_once
   (_ : nbe.View.delta_rank.closure) (tupled_args : alloc.sync.Arc env.Decl) :
@@ -23470,7 +23537,7 @@ def
   _root_.Aeneas.Std.Result.ok d.kind
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::delta_rank::{impl core::ops::function::FnOnce<(&'_4 alloc::sync::Arc<leap_kernel::env::Decl>,), &'_5 leap_kernel::env::Kind> for leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::delta_rank::{closure}<'v, 'a, '_2, '_3, '_4, '_5>}]
-    Source: 'src/nbe.rs', lines 1824:43-1824:54 -/
+    Source: 'src/nbe.rs', lines 1827:43-1827:54 -/
 @[reducible]
 def
   nbe.View.delta_rank.closure.Insts.CoreOpsFunctionFnOnceTupleShared2ArcDeclShared3Kind
@@ -23481,9 +23548,11 @@ def
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::delta_rank]:
-    Source: 'src/nbe.rs', lines 1816:4-1832:5 -/
+    Source: 'src/nbe.rs', lines 1816:4-1835:5 -/
 def nbe.View.delta_rank
-  (self : nbe.View) (v : nbe.V) : Result (Std.U8 × Std.U32) := do
+  (self : nbe.View) (context : synthetic.Context) (v : nbe.V) :
+  Result (Std.U8 × Std.U32)
+  := do
   let v1 ← nbe.View.val self v
   match v1 with
   | nbe.Val.Neutral h _ =>
@@ -23491,36 +23560,41 @@ def nbe.View.delta_rank
     | nbe.Head.Const n _ c =>
       match c with
       | nbe.Class.Definition =>
-        let b ← core.slice.Slice.is_empty self.decl_meta
+        let b ← synthetic.Context.is_opaque_def context n
         if b
-        then
-          let m ← env.Environment.impl.decls self.env
-          let o ←
-            storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
-              U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
-              core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-              (core.borrow.Borrow.Blanket Std.U32)
-              PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord m n
-          let o1 ←
-            core.option.Option.map
-              nbe.View.delta_rank.closure.Insts.CoreOpsFunctionFnOnceTupleShared2ArcDeclShared3Kind
-              o ()
-          match o1 with
-          | none => _root_.Aeneas.Std.Result.ok (0#u8, 0#u32)
-          | some k =>
-            match k with
-            | env.Kind.Definition _ hints =>
-              match hints with
-              | env.Hints.Opaque => _root_.Aeneas.Std.Result.ok (0#u8, 0#u32)
-              | env.Hints.Abbrev => _root_.Aeneas.Std.Result.ok (2#u8, 0#u32)
-              | env.Hints.Regular h1 => _root_.Aeneas.Std.Result.ok (1#u8, h1)
-            | _ => _root_.Aeneas.Std.Result.ok (0#u8, 0#u32)
+        then _root_.Aeneas.Std.Result.ok (0#u8, 0#u32)
         else
-          let i ← lift (UScalar.cast .Usize n)
-          let m ← Slice.index_usize self.decl_meta i
-          let i1 ← lift (Std.UScalar.wrapping_shr_IScalar m.flags 2#i32)
-          let i2 ← lift (i1 &&& 3#u8)
-          _root_.Aeneas.Std.Result.ok (i2, m.height)
+          let b1 ← core.slice.Slice.is_empty self.decl_meta
+          if b1
+          then
+            let m ← env.Environment.impl.decls self.env
+            let o ←
+              storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+                U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+                core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+                (core.borrow.Borrow.Blanket Std.U32)
+                PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord m n
+            let o1 ←
+              core.option.Option.map
+                nbe.View.delta_rank.closure.Insts.CoreOpsFunctionFnOnceTupleShared2ArcDeclShared3Kind
+                o ()
+            match o1 with
+            | none => _root_.Aeneas.Std.Result.ok (0#u8, 0#u32)
+            | some k =>
+              match k with
+              | env.Kind.Definition _ hints =>
+                match hints with
+                | env.Hints.Opaque => _root_.Aeneas.Std.Result.ok (0#u8, 0#u32)
+                | env.Hints.Abbrev => _root_.Aeneas.Std.Result.ok (2#u8, 0#u32)
+                | env.Hints.Regular h1 =>
+                  _root_.Aeneas.Std.Result.ok (1#u8, h1)
+              | _ => _root_.Aeneas.Std.Result.ok (0#u8, 0#u32)
+          else
+            let i ← lift (UScalar.cast .Usize n)
+            let m ← Slice.index_usize self.decl_meta i
+            let i1 ← lift (Std.UScalar.wrapping_shr_IScalar m.flags 2#i32)
+            let i2 ← lift (i1 &&& 3#u8)
+            _root_.Aeneas.Std.Result.ok (i2, m.height)
       | _ => _root_.Aeneas.Std.Result.ok (0#u8, 0#u32)
     | _ => _root_.Aeneas.Std.Result.ok (0#u8, 0#u32)
   | _ => _root_.Aeneas.Std.Result.ok (0#u8, 0#u32)
@@ -23632,17 +23706,49 @@ def nbe.View.is_type (self : nbe.View) (v : nbe.V) : Result Bool := do
   | nbe.Val.Sort _ => _root_.Aeneas.Std.Result.ok true
   | _ => _root_.Aeneas.Std.Result.ok false
 
+/-- [leap_kernel::synthetic::{leap_kernel::synthetic::Context}::is_hidden_native::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<leap_kernel::synthetic::OpaqueMask>,), bool> for leap_kernel::synthetic::{leap_kernel::synthetic::Context}::is_hidden_native::{closure}<'_0, '_1>}::call_once]:
+    Source: 'src/synthetic.rs', lines 143:41-143:82 -/
+def
+  synthetic.Context.is_hidden_native.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcOpaqueMaskBool.call_once
+  (c : synthetic.Context.is_hidden_native.closure)
+  (tupled_args : alloc.sync.Arc synthetic.OpaqueMask) :
+  Result Bool
+  := do
+  let om ← lift (alloc.sync.Arc.deref tupled_args)
+  let s := alloc.vec.Vec.deref om.unexposed_native
+  core.slice.Slice.contains core.cmp.PartialEqU32 s c
+
+/-- Trait implementation: [leap_kernel::synthetic::{leap_kernel::synthetic::Context}::is_hidden_native::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<leap_kernel::synthetic::OpaqueMask>,), bool> for leap_kernel::synthetic::{leap_kernel::synthetic::Context}::is_hidden_native::{closure}<'_0, '_1>}]
+    Source: 'src/synthetic.rs', lines 143:41-143:82 -/
+@[reducible]
+def
+  synthetic.Context.is_hidden_native.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcOpaqueMaskBool
+  : core.ops.function.FnOnce synthetic.Context.is_hidden_native.closure
+  (alloc.sync.Arc synthetic.OpaqueMask) Bool := {
+  call_once :=
+    synthetic.Context.is_hidden_native.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcOpaqueMaskBool.call_once
+}
+
+/-- [leap_kernel::synthetic::{leap_kernel::synthetic::Context}::is_hidden_native]:
+    Source: 'src/synthetic.rs', lines 142:4-144:5 -/
+def synthetic.Context.is_hidden_native
+  (self : synthetic.Context) (n : Std.U32) : Result Bool := do
+  let o ← core.option.Option.as_ref self.opaque
+  core.option.Option.is_some_and
+    synthetic.Context.is_hidden_native.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcOpaqueMaskBool
+    o n
+
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::reducible]: loop 0:
-    Source: 'src/nbe.rs', lines 1700:12-1714:5 -/
+    Source: 'src/nbe.rs', lines 1702:12-1716:5 -/
 @[rust_loop]
 def nbe.View.reducible_loop
   (self : nbe.View) (v : nbe.V) (t : term.Terms) (s : nbe.Store)
-  (e : env.Environment) (k : nbe.Known) :
+  (e : env.Environment) (k : nbe.Known) (context : synthetic.Context) :
   Result Bool
   := do
   let v1 ← nbe.View.val { self with t, s, env := e, known := k } v
   match v1 with
-  | nbe.Val.Neutral h _ =>
+  | nbe.Val.Neutral h sp =>
     match h with
     | nbe.Head.Var _ _ => _root_.Aeneas.Std.Result.ok false
     | nbe.Head.Local id =>
@@ -23651,32 +23757,47 @@ def nbe.View.reducible_loop
         alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
           nbe.LocalInfo) s.locals i
       _root_.Aeneas.Std.Result.ok (core.option.Option.is_some li.value)
-    | nbe.Head.Proj _ _ s1 => nbe.View.reducible_loop self s1 t s e k
-    | nbe.Head.Const _ _ c =>
+    | nbe.Head.Proj _ _ s1 => nbe.View.reducible_loop self s1 t s e k context
+    | nbe.Head.Const n _ c =>
       match c with
-      | nbe.Class.QuotMk => _root_.Aeneas.Std.Result.ok false
-      | nbe.Class.Constructor => _root_.Aeneas.Std.Result.ok false
-      | nbe.Class.Inductive => _root_.Aeneas.Std.Result.ok false
-      | nbe.Class.Opaque => _root_.Aeneas.Std.Result.ok false
-      | _ => _root_.Aeneas.Std.Result.ok true
+      | nbe.Class.Definition =>
+        let b ← synthetic.Context.is_opaque_def context n
+        if b
+        then
+          let i ←
+            nbe.View.spine_len { self with t, s, env := e, known := k } sp
+          if i = 2#u32
+          then synthetic.Context.is_hidden_native context n
+          else _root_.Aeneas.Std.Result.ok false
+        else _root_.Aeneas.Std.Result.ok true
+      | nbe.Class.Recursor => _root_.Aeneas.Std.Result.ok true
+      | nbe.Class.QuotLift => _root_.Aeneas.Std.Result.ok true
+      | nbe.Class.QuotInd => _root_.Aeneas.Std.Result.ok true
+      | _ => _root_.Aeneas.Std.Result.ok false
   | _ => _root_.Aeneas.Std.Result.ok false
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::reducible]:
-    Source: 'src/nbe.rs', lines 1698:4-1714:5 -/
+    Source: 'src/nbe.rs', lines 1700:4-1716:5 -/
 @[reducible]
-def nbe.View.reducible (self : nbe.View) (v : nbe.V) : Result Bool := do
-  nbe.View.reducible_loop self v self.t self.s self.env self.known
+def nbe.View.reducible
+  (self : nbe.View) (context : synthetic.Context) (v : nbe.V) :
+  Result Bool
+  := do
+  nbe.View.reducible_loop self v self.t self.s self.env self.known context
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::reduces_first]:
     Source: 'src/nbe.rs', lines 1743:4-1749:5 -/
-def nbe.View.reduces_first (self : nbe.View) (v : nbe.V) : Result Bool := do
+def nbe.View.reduces_first
+  (self : nbe.View) (context : synthetic.Context) (v : nbe.V) :
+  Result Bool
+  := do
   let v1 ← nbe.View.val self v
   match v1 with
   | nbe.Val.Neutral h _ =>
     match h with
-    | nbe.Head.Local _ => nbe.View.reducible self v
-    | nbe.Head.Proj _ _ s => nbe.View.reducible self s
+    | nbe.Head.Local _ => nbe.View.reducible self context v
+    | nbe.Head.Proj _ _ s => nbe.View.reducible self context s
     | _ => _root_.Aeneas.Std.Result.ok false
   | _ => _root_.Aeneas.Std.Result.ok false
 
@@ -23697,21 +23818,36 @@ def nbe.View.is_eliminator (self : nbe.View) (v : nbe.V) : Result Bool := do
   | _ => _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::is_definition]:
-    Source: 'src/nbe.rs', lines 1723:4-1728:5 -/
-def nbe.View.is_definition (self : nbe.View) (v : nbe.V) : Result Bool := do
+    Source: 'src/nbe.rs', lines 1725:4-1728:5 -/
+def nbe.View.is_definition
+  (self : nbe.View) (context : synthetic.Context) (v : nbe.V) :
+  Result Bool
+  := do
   let v1 ← nbe.View.val self v
   match v1 with
-  | nbe.Val.Neutral h _ =>
+  | nbe.Val.Neutral h sp =>
     match h with
-    | nbe.Head.Const _ _ c =>
+    | nbe.Head.Const n _ c =>
       match c with
-      | nbe.Class.Definition => _root_.Aeneas.Std.Result.ok true
+      | nbe.Class.Definition =>
+        let b ← synthetic.Context.is_opaque_def context n
+        if b
+        then
+          let i ← nbe.View.spine_len self sp
+          if i = 2#u32
+          then
+            let b1 ← synthetic.Context.is_hidden_native context n
+            if b1
+            then _root_.Aeneas.Std.Result.ok true
+            else _root_.Aeneas.Std.Result.ok false
+          else _root_.Aeneas.Std.Result.ok false
+        else _root_.Aeneas.Std.Result.ok true
       | _ => _root_.Aeneas.Std.Result.ok false
     | _ => _root_.Aeneas.Std.Result.ok false
   | _ => _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::View<'v, 'a>}::is_constructor]:
-    Source: 'src/nbe.rs', lines 1716:4-1721:5 -/
+    Source: 'src/nbe.rs', lines 1718:4-1723:5 -/
 def nbe.View.is_constructor (self : nbe.View) (v : nbe.V) : Result Bool := do
   let v1 ← nbe.View.val self v
   match v1 with
@@ -29525,7 +29661,7 @@ def nbe.reduction.Engine.scoped_whnf_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_under_args_mut]: loop 0:
-    Source: 'src/nbe.rs', lines 3591:8-3593:9 -/
+    Source: 'src/nbe.rs', lines 3594:8-3596:9 -/
 @[rust_loop]
 def nbe.Engine.eval_under_args_mut_loop
   (iter : core.slice.iter.Iter nbe.V) (self : nbe.Engine) (env1 : nbe.EnvId) :
@@ -29540,7 +29676,7 @@ def nbe.Engine.eval_under_args_mut_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_lam_args]: loop 1:
-    Source: 'src/nbe.rs', lines 3915:16-3917:17 -/
+    Source: 'src/nbe.rs', lines 3918:16-3920:17 -/
 @[rust_loop]
 def nbe.Engine.eval_lam_args_loop0_loop0
   (iter : core.slice.iter.Iter nbe.V) (self : nbe.Engine) (env1 : nbe.EnvId)
@@ -29562,7 +29698,7 @@ def nbe.Engine.eval_lam_args_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::apply_many]: loop 1:
-    Source: 'src/nbe.rs', lines 3950:20-3957:21 -/
+    Source: 'src/nbe.rs', lines 3953:20-3960:21 -/
 @[rust_loop]
 def nbe.Engine.apply_many_loop0_loop0
   (args : Slice nbe.V) (e : nbe.Engine) (f : nbe.V) (i : Std.Usize)
@@ -29599,7 +29735,7 @@ def nbe.Engine.apply_many_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::nat_from_whnf]: loop 1:
-    Source: 'src/nbe.rs', lines 4266:8-4270:9 -/
+    Source: 'src/nbe.rs', lines 4269:8-4273:9 -/
 @[rust_loop]
 def nbe.Engine.nat_from_whnf_loop1
   (pending : alloc.vec.Vec nbe.V) (e : nbe.Engine) : Result nbe.Engine := do
@@ -29620,7 +29756,7 @@ def nbe.Engine.nat_from_whnf_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::whnf_walk]: loop 0:
-    Source: 'src/nbe.rs', lines 4333:12-4335:13 -/
+    Source: 'src/nbe.rs', lines 4336:12-4338:13 -/
 @[rust_loop]
 def nbe.Engine.whnf_walk_loop0
   (iter : core.slice.iter.Iter nbe.V) (self : nbe.Engine) (cur : nbe.V) :
@@ -29635,7 +29771,7 @@ def nbe.Engine.whnf_walk_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::whnf_walk]: loop 1:
-    Source: 'src/nbe.rs', lines 4337:16-4339:17 -/
+    Source: 'src/nbe.rs', lines 4340:16-4342:17 -/
 @[rust_loop]
 def nbe.Engine.whnf_walk_loop1
   (iter : core.slice.iter.Iter nbe.V) (e : nbe.Engine) :
@@ -29650,7 +29786,7 @@ def nbe.Engine.whnf_walk_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::whnf_walk_inner]: loop 1:
-    Source: 'src/nbe.rs', lines 4377:16-4381:17 -/
+    Source: 'src/nbe.rs', lines 4380:16-4384:17 -/
 @[rust_loop]
 def nbe.Engine.whnf_walk_inner_loop0_loop0
   (iter : core.slice.iter.Iter nbe.V) (e : nbe.Engine) (v : nbe.V)
@@ -29679,7 +29815,7 @@ def nbe.Engine.whnf_walk_inner_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]: loop 2:
-    Source: 'src/nbe.rs', lines 5904:24-5909:25 -/
+    Source: 'src/nbe.rs', lines 5910:24-5915:25 -/
 @[rust_loop]
 def nbe.Engine.infer_compound_loop1_loop0
   (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (check1 : Bool)
@@ -29719,7 +29855,7 @@ def nbe.Engine.infer_compound_loop1_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]: loop 4:
-    Source: 'src/nbe.rs', lines 5992:44-5994:45 -/
+    Source: 'src/nbe.rs', lines 5998:44-6000:45 -/
 @[rust_loop]
 def nbe.Engine.infer_compound_loop1_loop1_loop0
   (iter : core.slice.iter.Iter nbe.V) (self : nbe.Engine) (check1 : Bool)
@@ -29760,7 +29896,7 @@ def nbe.Engine.infer_compound_loop1_loop1_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]: loop 5:
-    Source: 'src/nbe.rs', lines 6024:40-6026:41 -/
+    Source: 'src/nbe.rs', lines 6030:40-6032:41 -/
 @[rust_loop]
 def nbe.Engine.infer_compound_loop1_loop1_loop1
   (iter : core.slice.iter.Iter nbe.V) (self : nbe.Engine) (check1 : Bool)
@@ -29801,7 +29937,7 @@ def nbe.Engine.infer_compound_loop1_loop1_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]: loop 7:
-    Source: 'src/nbe.rs', lines 5992:44-5994:45 -/
+    Source: 'src/nbe.rs', lines 5998:44-6000:45 -/
 @[rust_loop]
 def nbe.Engine.infer_compound_loop1_loop2_loop0
   (iter : core.slice.iter.Iter nbe.V) (self : nbe.Engine) (check1 : Bool)
@@ -29840,7 +29976,7 @@ def nbe.Engine.infer_compound_loop1_loop2_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]: loop 8:
-    Source: 'src/nbe.rs', lines 6024:40-6026:41 -/
+    Source: 'src/nbe.rs', lines 6030:40-6032:41 -/
 @[rust_loop]
 def nbe.Engine.infer_compound_loop1_loop2_loop1
   (iter : core.slice.iter.Iter nbe.V) (self : nbe.Engine) (check1 : Bool)
@@ -29878,7 +30014,7 @@ def nbe.Engine.infer_compound_loop1_loop2_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv]: loop 0:
-    Source: 'src/nbe.rs', lines 6177:8-6179:9 -/
+    Source: 'src/nbe.rs', lines 6183:8-6185:9 -/
 @[rust_loop]
 def nbe.Engine.conv_loop
   (iter : smallvec.IntoIter (Array Std.U64 4#usize) Std.U64)
@@ -29896,7 +30032,7 @@ def nbe.Engine.conv_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner]: loop 1:
-    Source: 'src/nbe.rs', lines 6200:16-6204:17 -/
+    Source: 'src/nbe.rs', lines 6206:16-6210:17 -/
 @[rust_loop]
 def nbe.Engine.conv_inner_loop0_loop0
   (iter : core.slice.iter.Iter Std.U64) (e : nbe.Engine) (x : nbe.V)
@@ -30078,7 +30214,7 @@ def
   rec16 tupled_args ei pn
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::under::<_, _, bool, leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_step::{closure}<_, _, _, _, _, _, _>>]:
-    Source: 'src/nbe.rs', lines 2157:4-2166:5 -/
+    Source: 'src/nbe.rs', lines 2160:4-2169:5 -/
 def nbe.Engine.under01Boolcongruent_stepclosure_open
   (rec125 : nbe.Engine.congruent_step.closure → (nbe.Engine × nbe.V) → Result
     ((core.result.Result Bool nbe.Fail) × nbe.Engine ×
@@ -30104,7 +30240,7 @@ def nbe.Engine.under01Boolcongruent_stepclosure_open
     _root_.Aeneas.Std.Result.ok (r, { self2 with d := i1 }, (b, v, v1, i2))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval]:
-    Source: 'src/nbe.rs', lines 3336:4-3347:5 -/
+    Source: 'src/nbe.rs', lines 3339:4-3350:5 -/
 def nbe.Engine.eval_open
   (rec5 : nbe.Engine → nbe.EnvId → Std.U32 → scope_backend.PackedNode → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
@@ -30128,7 +30264,7 @@ def nbe.Engine.eval_open
   | _ => rec5 self env1 e p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_leaf]:
-    Source: 'src/nbe.rs', lines 3350:4-3406:5 -/
+    Source: 'src/nbe.rs', lines 3353:4-3409:5 -/
 def nbe.Engine.eval_leaf_open
   (rec14 : nbe.Engine → Std.U32 → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
@@ -30240,7 +30376,7 @@ def nbe.Engine.eval_leaf_open
   | _ => _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed]:
-    Source: 'src/nbe.rs', lines 3449:4-3514:5 -/
+    Source: 'src/nbe.rs', lines 3452:4-3517:5 -/
 def nbe.Engine.eval_memo_keyed_open
   (rec1 : nbe.Engine → nbe.EnvId → Std.U32 → scope_backend.PackedNode → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
@@ -30432,7 +30568,7 @@ def nbe.Engine.eval_memo_keyed_open
         | some v => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 3477:29-3477:58 -/
+    Source: 'src/nbe.rs', lines 3480:29-3480:58 -/
 def
   nbe.Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once_open
   (rec16 : nbe.Engine → nbe.EnvId → scope_backend.PackedNode → Result
@@ -30444,7 +30580,7 @@ def
   rec16 tupled_args ei pn
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 3511:29-3511:58 -/
+    Source: 'src/nbe.rs', lines 3514:29-3514:58 -/
 def
   nbe.Engine.eval_memo_keyed.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once_open
   (rec16 : nbe.Engine → nbe.EnvId → scope_backend.PackedNode → Result
@@ -30456,7 +30592,7 @@ def
   rec16 tupled_args ei pn
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo]:
-    Source: 'src/nbe.rs', lines 3519:4-3540:5 -/
+    Source: 'src/nbe.rs', lines 3522:4-3543:5 -/
 def nbe.Engine.eval_memo_open
   (rec6 : nbe.Engine → nbe.EnvId → Std.U32 → scope_backend.PackedNode → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
@@ -30529,7 +30665,7 @@ def nbe.Engine.eval_memo_open
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 3525:36-3525:65 -/
+    Source: 'src/nbe.rs', lines 3528:36-3528:65 -/
 def
   nbe.Engine.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once_open
   (rec16 : nbe.Engine → nbe.EnvId → scope_backend.PackedNode → Result
@@ -30541,7 +30677,7 @@ def
   rec16 tupled_args ei pn
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 3532:33-3532:63 -/
+    Source: 'src/nbe.rs', lines 3535:33-3535:63 -/
 def
   nbe.Engine.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once_open
   (rec16 : nbe.Engine → nbe.EnvId → scope_backend.PackedNode → Result
@@ -30553,7 +30689,7 @@ def
   rec16 tupled_args ei pn
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_under_args_mut]:
-    Source: 'src/nbe.rs', lines 3550:4-3596:5 -/
+    Source: 'src/nbe.rs', lines 3553:4-3599:5 -/
 def nbe.Engine.eval_under_args_mut_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -30686,7 +30822,7 @@ def nbe.Engine.eval_under_args_mut_open
       | Sum.inr t => _root_.Aeneas.Std.Result.ok t
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_under_args]:
-    Source: 'src/nbe.rs', lines 3599:4-3602:5 -/
+    Source: 'src/nbe.rs', lines 3602:4-3605:5 -/
 def nbe.Engine.eval_under_args_open
   (rec12 : nbe.Engine → nbe.EnvId → Slice nbe.V → Std.Usize → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine × nbe.EnvId × Std.Usize))
@@ -30699,7 +30835,7 @@ def nbe.Engine.eval_under_args_open
   _root_.Aeneas.Std.Result.ok (r, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::local]:
-    Source: 'src/nbe.rs', lines 3622:4-3635:5 -/
+    Source: 'src/nbe.rs', lines 3625:4-3638:5 -/
 def nbe.Engine.local_open
   (rec15 : nbe.Engine → Std.U32 → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
@@ -30750,7 +30886,7 @@ def nbe.Engine.local_open
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::make_local]:
-    Source: 'src/nbe.rs', lines 3637:4-3657:5 -/
+    Source: 'src/nbe.rs', lines 3640:4-3660:5 -/
 def nbe.Engine.make_local_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -30810,7 +30946,7 @@ def nbe.Engine.make_local_open
     | some v => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_compound]:
-    Source: 'src/nbe.rs', lines 3659:4-3685:5 -/
+    Source: 'src/nbe.rs', lines 3662:4-3688:5 -/
 def nbe.Engine.eval_compound_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -30857,7 +30993,7 @@ def nbe.Engine.eval_compound_open
   | _ => _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::apply]:
-    Source: 'src/nbe.rs', lines 3687:4-3705:5 -/
+    Source: 'src/nbe.rs', lines 3690:4-3708:5 -/
 def nbe.Engine.apply_open
   (rec13 : nbe.Engine → nbe.EnvId → Slice nbe.V → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
@@ -30934,7 +31070,7 @@ def nbe.Engine.apply_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err f1, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 0:
-    Source: 'src/nbe.rs', lines 3774:20-3779:32 -/
+    Source: 'src/nbe.rs', lines 3777:20-3782:32 -/
 def nbe.Engine.eval_app_loop0_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -30981,7 +31117,7 @@ def nbe.Engine.eval_app_loop0_open
   else _root_.Aeneas.Std.Result.ok (core.result.Result.Ok f, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 1:
-    Source: 'src/nbe.rs', lines 3783:16-3787:61 -/
+    Source: 'src/nbe.rs', lines 3786:16-3790:61 -/
 def nbe.Engine.eval_app_loop1_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -31031,7 +31167,7 @@ def nbe.Engine.eval_app_loop1_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 2:
-    Source: 'src/nbe.rs', lines 3792:16-3797:66 -/
+    Source: 'src/nbe.rs', lines 3795:16-3800:66 -/
 def nbe.Engine.eval_app_loop2_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -31064,7 +31200,7 @@ def nbe.Engine.eval_app_loop2_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 3:
-    Source: 'src/nbe.rs', lines 3802:16-3807:66 -/
+    Source: 'src/nbe.rs', lines 3805:16-3810:66 -/
 def nbe.Engine.eval_app_loop3_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -31097,7 +31233,7 @@ def nbe.Engine.eval_app_loop3_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 4:
-    Source: 'src/nbe.rs', lines 3810:12-3814:57 -/
+    Source: 'src/nbe.rs', lines 3813:12-3817:57 -/
 def nbe.Engine.eval_app_loop4_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -31126,7 +31262,7 @@ def nbe.Engine.eval_app_loop4_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 5:
-    Source: 'src/nbe.rs', lines 3819:8-3889:5 -/
+    Source: 'src/nbe.rs', lines 3822:8-3892:5 -/
 def nbe.Engine.eval_app_loop5_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -31440,7 +31576,7 @@ def nbe.Engine.eval_app_loop5_open
   else _root_.Aeneas.Std.Result.ok (Sum.inr (f, self))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 6:
-    Source: 'src/nbe.rs', lines 3848:24-3852:69 -/
+    Source: 'src/nbe.rs', lines 3851:24-3855:69 -/
 def nbe.Engine.eval_app_loop5_loop0_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -31491,7 +31627,7 @@ def nbe.Engine.eval_app_loop5_loop0_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 7:
-    Source: 'src/nbe.rs', lines 3857:24-3862:79 -/
+    Source: 'src/nbe.rs', lines 3860:24-3865:79 -/
 def nbe.Engine.eval_app_loop5_loop1_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -31537,7 +31673,7 @@ def nbe.Engine.eval_app_loop5_loop1_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v1, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 8:
-    Source: 'src/nbe.rs', lines 3867:24-3872:79 -/
+    Source: 'src/nbe.rs', lines 3870:24-3875:79 -/
 def nbe.Engine.eval_app_loop5_loop2_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -31583,7 +31719,7 @@ def nbe.Engine.eval_app_loop5_loop2_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v1, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 9:
-    Source: 'src/nbe.rs', lines 3875:20-3879:70 -/
+    Source: 'src/nbe.rs', lines 3878:20-3882:70 -/
 def nbe.Engine.eval_app_loop5_loop3_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -31624,7 +31760,7 @@ def nbe.Engine.eval_app_loop5_loop3_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]:
-    Source: 'src/nbe.rs', lines 3736:4-3889:5 -/
+    Source: 'src/nbe.rs', lines 3739:4-3892:5 -/
 def nbe.Engine.eval_app_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -31870,7 +32006,7 @@ def nbe.Engine.eval_app_open
       | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_lam_args]: loop 0:
-    Source: 'src/nbe.rs', lines 3906:8-3923:9 -/
+    Source: 'src/nbe.rs', lines 3909:8-3926:9 -/
 def nbe.Engine.eval_lam_args_loop0_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -31949,7 +32085,7 @@ def nbe.Engine.eval_lam_args_loop0_open
     | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_lam_args]:
-    Source: 'src/nbe.rs', lines 3894:4-3926:5 -/
+    Source: 'src/nbe.rs', lines 3897:4-3929:5 -/
 def nbe.Engine.eval_lam_args_open
   (rec29 : Slice Std.U32 → nbe.Engine → nbe.EnvId → Std.Usize → nbe.EnvId →
     nbe.V → Std.U32 → Array nbe.V 16#usize → Std.Usize → nbe.V →
@@ -31965,7 +32101,7 @@ def nbe.Engine.eval_lam_args_open
     self.context
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_let]: loop 0:
-    Source: 'src/nbe.rs', lines 3931:16-3941:5 -/
+    Source: 'src/nbe.rs', lines 3934:16-3944:5 -/
 def nbe.Engine.eval_let_loop_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -32000,7 +32136,7 @@ def nbe.Engine.eval_let_loop_open
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_let]:
-    Source: 'src/nbe.rs', lines 3929:4-3941:5 -/
+    Source: 'src/nbe.rs', lines 3932:4-3944:5 -/
 def nbe.Engine.eval_let_open
   (rec31 : Std.U32 → nbe.Engine → nbe.EnvId → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
@@ -32010,7 +32146,7 @@ def nbe.Engine.eval_let_open
   rec31 value self env1 body
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::apply_many]: loop 0:
-    Source: 'src/nbe.rs', lines 3944:8-3982:5 -/
+    Source: 'src/nbe.rs', lines 3947:8-3985:5 -/
 def nbe.Engine.apply_many_loop0_open
   (rec13 : nbe.Engine → nbe.EnvId → Slice nbe.V → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
@@ -32157,7 +32293,7 @@ def nbe.Engine.apply_many_loop0_open
   else _root_.Aeneas.Std.Result.ok (core.result.Result.Ok f, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::apply_many]:
-    Source: 'src/nbe.rs', lines 3942:4-3982:5 -/
+    Source: 'src/nbe.rs', lines 3945:4-3985:5 -/
 def nbe.Engine.apply_many_open
   (rec33 : Slice nbe.V → nbe.Engine → nbe.V → Std.Usize → env.Environment →
     synthetic.Context → Result ((core.result.Result nbe.V nbe.Fail) ×
@@ -32168,7 +32304,7 @@ def nbe.Engine.apply_many_open
   rec33 args self f 0#usize self.env self.context
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::apply_spine]:
-    Source: 'src/nbe.rs', lines 3984:4-3990:5 -/
+    Source: 'src/nbe.rs', lines 3987:4-3993:5 -/
 def nbe.Engine.apply_spine_open
   (rec34 : nbe.Engine → nbe.V → Slice nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -32189,7 +32325,7 @@ def nbe.Engine.apply_spine_open
     rec34 self f s1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::project]:
-    Source: 'src/nbe.rs', lines 3992:4-4021:5 -/
+    Source: 'src/nbe.rs', lines 3995:4-4024:5 -/
 def nbe.Engine.project_open
   (rec45 : nbe.Engine → nbe.V → Result ((core.result.Result (Option nbe.V)
     nbe.Fail) × nbe.Engine))
@@ -32315,7 +32451,7 @@ def nbe.Engine.project_open
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::lam_domain]:
-    Source: 'src/nbe.rs', lines 4032:4-4045:5 -/
+    Source: 'src/nbe.rs', lines 4035:4-4048:5 -/
 def nbe.Engine.lam_domain_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -32350,7 +32486,7 @@ def nbe.Engine.lam_domain_open
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::ty_value]:
-    Source: 'src/nbe.rs', lines 4048:4-4053:5 -/
+    Source: 'src/nbe.rs', lines 4051:4-4056:5 -/
 def nbe.Engine.ty_value_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -32363,7 +32499,7 @@ def nbe.Engine.ty_value_open
   | nbe.Ty.Term env1 e => rec4 self env1 e
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::ty_pi]:
-    Source: 'src/nbe.rs', lines 4058:4-4073:5 -/
+    Source: 'src/nbe.rs', lines 4061:4-4076:5 -/
 def nbe.Engine.ty_pi_open
   (rec38 : nbe.Engine → nbe.Ty → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
@@ -32414,7 +32550,7 @@ def nbe.Engine.ty_pi_open
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::pi_domain]:
-    Source: 'src/nbe.rs', lines 4075:4-4080:5 -/
+    Source: 'src/nbe.rs', lines 4078:4-4083:5 -/
 def nbe.Engine.pi_domain_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -32429,7 +32565,7 @@ def nbe.Engine.pi_domain_open
   | nbe.Pi.Value p => rec37 self p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::pi_apply]:
-    Source: 'src/nbe.rs', lines 4091:4-4107:5 -/
+    Source: 'src/nbe.rs', lines 4094:4-4110:5 -/
 def nbe.Engine.pi_apply_open
   (rec42 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -32489,7 +32625,7 @@ def nbe.Engine.pi_apply_open
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::instantiate]:
-    Source: 'src/nbe.rs', lines 4110:4-4129:5 -/
+    Source: 'src/nbe.rs', lines 4113:4-4132:5 -/
 def nbe.Engine.instantiate_open
   (rec13 : nbe.Engine → nbe.EnvId → Slice nbe.V → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
@@ -32525,7 +32661,7 @@ def nbe.Engine.instantiate_open
   | _ => _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::string_list]: loop 0:
-    Source: 'src/nbe.rs', lines 4157:8-4165:5 -/
+    Source: 'src/nbe.rs', lines 4160:8-4168:5 -/
 def nbe.Engine.string_list_loop_open
   (rec17 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -32563,7 +32699,7 @@ def nbe.Engine.string_list_loop_open
   else _root_.Aeneas.Std.Result.ok (Sum.inr (list, self))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::string_list]:
-    Source: 'src/nbe.rs', lines 4144:4-4165:5 -/
+    Source: 'src/nbe.rs', lines 4147:4-4168:5 -/
 def nbe.Engine.string_list_open
   (rec17 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -32618,7 +32754,7 @@ def nbe.Engine.string_list_open
   | _ => _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::string_constructor]:
-    Source: 'src/nbe.rs', lines 4169:4-4177:5 -/
+    Source: 'src/nbe.rs', lines 4172:4-4180:5 -/
 def nbe.Engine.string_constructor_open
   (rec17 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -32652,7 +32788,7 @@ def nbe.Engine.string_constructor_open
   else _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::as_nat]:
-    Source: 'src/nbe.rs', lines 4216:4-4219:5 -/
+    Source: 'src/nbe.rs', lines 4219:4-4222:5 -/
 def nbe.Engine.as_nat_open
   (rec48 : nbe.Engine → nbe.V → Result ((core.result.Result (Option
     num_bigint.biguint.BigUint) nbe.Fail) × nbe.Engine))
@@ -32669,7 +32805,7 @@ def nbe.Engine.as_nat_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::nat_from_whnf]: loop 0:
-    Source: 'src/nbe.rs', lines 4229:12-4272:5 -/
+    Source: 'src/nbe.rs', lines 4232:12-4275:5 -/
 def nbe.Engine.nat_from_whnf_loop0_open
   (rec47 : nbe.Engine → nbe.V → Std.U64 → alloc.vec.Vec nbe.V → env.Environment
     → synthetic.Context → Result (_root_.Sum (nbe.Engine × nbe.V × Std.U64 ×
@@ -32867,7 +33003,7 @@ def nbe.Engine.nat_from_whnf_loop0_open
     | Sum.inr p => _root_.Aeneas.Std.Result.ok (Sum.inr p)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::nat_from_whnf]:
-    Source: 'src/nbe.rs', lines 4225:4-4272:5 -/
+    Source: 'src/nbe.rs', lines 4228:4-4275:5 -/
 def nbe.Engine.nat_from_whnf_open
   (rec47 : nbe.Engine → nbe.V → Std.U64 → alloc.vec.Vec nbe.V → env.Environment
     → synthetic.Context → Result (_root_.Sum (nbe.Engine × nbe.V × Std.U64 ×
@@ -32890,7 +33026,7 @@ def nbe.Engine.nat_from_whnf_open
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::whnf]:
-    Source: 'src/nbe.rs', lines 4276:4-4299:5 -/
+    Source: 'src/nbe.rs', lines 4279:4-4302:5 -/
 def nbe.Engine.whnf_open
   (rec50 : nbe.Engine → nbe.V → Std.U32 → Std.Usize → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
@@ -32964,7 +33100,7 @@ def nbe.Engine.whnf_open
   else _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::observe_whnf]:
-    Source: 'src/nbe.rs', lines 4304:4-4316:5 -/
+    Source: 'src/nbe.rs', lines 4307:4-4319:5 -/
 def nbe.Engine.observe_whnf_open
   (rec0 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
@@ -33025,7 +33161,7 @@ def nbe.Engine.observe_whnf_open
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::whnf_walk]:
-    Source: 'src/nbe.rs', lines 4323:4-4343:5 -/
+    Source: 'src/nbe.rs', lines 4326:4-4346:5 -/
 def nbe.Engine.whnf_walk_open
   (rec53 : nbe.Engine → nbe.V → Bool → Bool → smallvec.SmallVec (Array nbe.V
     8#usize) nbe.V → Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine ×
@@ -33076,7 +33212,7 @@ def nbe.Engine.whnf_walk_open
     | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (res, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::whnf_walk_inner]: loop 0:
-    Source: 'src/nbe.rs', lines 4359:12-4438:5 -/
+    Source: 'src/nbe.rs', lines 4362:12-4441:5 -/
 def nbe.Engine.whnf_walk_inner_loop0_open
   (rec52 : nbe.V → nbe.Engine → nbe.V → Bool → Bool → smallvec.SmallVec (Array
     nbe.V 8#usize) nbe.V → Std.Usize → nbe.V → Std.Usize → Std.Usize →
@@ -33317,7 +33453,7 @@ def nbe.Engine.whnf_walk_inner_loop0_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Ok w, self, owned, trail)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::whnf_walk_inner]:
-    Source: 'src/nbe.rs', lines 4345:4-4438:5 -/
+    Source: 'src/nbe.rs', lines 4348:4-4441:5 -/
 def nbe.Engine.whnf_walk_inner_open
   (rec52 : nbe.V → nbe.Engine → nbe.V → Bool → Bool → smallvec.SmallVec (Array
     nbe.V 8#usize) nbe.V → Std.Usize → nbe.V → Std.Usize → Std.Usize →
@@ -33334,7 +33470,7 @@ def nbe.Engine.whnf_walk_inner_open
     self.env self.context
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step]:
-    Source: 'src/nbe.rs', lines 4441:4-4486:5 -/
+    Source: 'src/nbe.rs', lines 4444:4-4489:5 -/
 def nbe.Engine.step_open
   (rec55 : nbe.Engine.step.closure → nbe.Engine → Result ((core.result.Result
     (Option nbe.V) nbe.Fail) × nbe.Engine))
@@ -33387,7 +33523,7 @@ def nbe.Engine.step_open
   | _ => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step::{impl core::ops::function::FnOnce<(&'_7 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<core::option::Option<leap_kernel::nbe::V>, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_once]:
-    Source: 'src/nbe.rs', lines 4451:29-4483:9 -/
+    Source: 'src/nbe.rs', lines 4454:29-4486:9 -/
 def
   nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
@@ -33524,56 +33660,62 @@ def
       _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, tupled_args)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::definition]:
-    Source: 'src/nbe.rs', lines 4514:4-4529:5 -/
+    Source: 'src/nbe.rs', lines 4517:4-4535:5 -/
 def nbe.Engine.definition_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) :
   Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)
   := do
-  let o ← nbe.region.Engine.lookup_unfolded self (n, levels)
-  match o with
-  | none =>
-    let (r, self1) ← nbe.Engine.decl self n
-    match r with
-    | core.result.Result.Ok val =>
-      match val.kind with
-      | env.Kind.Definition value _ =>
-        if val.unsafe_
-        then _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, self1)
-        else
-          if val.partial
+  let b ← synthetic.Context.is_opaque_def self.context n
+  if b
+  then _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, self)
+  else
+    let o ← nbe.region.Engine.lookup_unfolded self (n, levels)
+    match o with
+    | none =>
+      let (r, self1) ← nbe.Engine.decl self n
+      match r with
+      | core.result.Result.Ok val =>
+        match val.kind with
+        | env.Kind.Definition value _ =>
+          if val.unsafe_
           then _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, self1)
           else
-            let i := alloc.vec.Vec.len val.params
-            let v ← nbe.Engine.view self1
-            let s ← nbe.View.levels v levels
-            let i1 := Slice.len s
-            if i != i1
+            if val.partial
             then
               _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, self1)
             else
-              let (r1, self2) ← nbe.Engine.subst_root self1 n levels
-              match r1 with
-              | core.result.Result.Ok val1 =>
-                let (r2, self3) ← rec4 self2 val1 value
-                match r2 with
-                | core.result.Result.Ok val2 =>
-                  let self4 ←
-                    nbe.region.Engine.insert_unfolded self3 (n, levels) val2
-                  _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (some
-                    val2), self4)
+              let i := alloc.vec.Vec.len val.params
+              let v ← nbe.Engine.view self1
+              let s ← nbe.View.levels v levels
+              let i1 := Slice.len s
+              if i != i1
+              then
+                _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, self1)
+              else
+                let (r1, self2) ← nbe.Engine.subst_root self1 n levels
+                match r1 with
+                | core.result.Result.Ok val1 =>
+                  let (r2, self3) ← rec4 self2 val1 value
+                  match r2 with
+                  | core.result.Result.Ok val2 =>
+                    let self4 ←
+                      nbe.region.Engine.insert_unfolded self3 (n, levels) val2
+                    _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (some
+                      val2), self4)
+                  | core.result.Result.Err e =>
+                    _root_.Aeneas.Std.Result.ok (core.result.Result.Err e,
+                      self3)
                 | core.result.Result.Err e =>
-                  _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self3)
-              | core.result.Result.Err e =>
-                _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self2)
-      | _ => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, self1)
-    | core.result.Result.Err e =>
-      _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
-  | some _ => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok o, self)
+                  _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self2)
+        | _ => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, self1)
+      | core.result.Result.Err e =>
+        _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
+    | some _ => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok o, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::unfold]:
-    Source: 'src/nbe.rs', lines 4531:4-4536:5 -/
+    Source: 'src/nbe.rs', lines 4537:4-4542:5 -/
 def nbe.Engine.unfold_open
   (rec58 : nbe.Engine → Std.U32 → nbe.List → Std.U32 → Result
     ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine))
@@ -33592,7 +33734,7 @@ def nbe.Engine.unfold_open
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::unfold_body]:
-    Source: 'src/nbe.rs', lines 4538:4-4543:5 -/
+    Source: 'src/nbe.rs', lines 4544:4-4549:5 -/
 def nbe.Engine.unfold_body_open
   (rec35 : nbe.Engine → nbe.V → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -33616,7 +33758,7 @@ def nbe.Engine.unfold_body_open
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::native_operands]:
-    Source: 'src/nbe.rs', lines 4596:4-4606:5 -/
+    Source: 'src/nbe.rs', lines 4602:4-4612:5 -/
 def nbe.Engine.native_operands_open
   (rec46 : nbe.Engine → nbe.V → Result ((core.result.Result (Option
     num_bigint.biguint.BigUint) nbe.Fail) × nbe.Engine))
@@ -33713,7 +33855,7 @@ def nbe.Engine.native_operands_open
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::native_arithmetic]:
-    Source: 'src/nbe.rs', lines 4613:4-4718:5 -/
+    Source: 'src/nbe.rs', lines 4619:4-4724:5 -/
 def nbe.Engine.native_arithmetic_open
   (rec59 : nbe.Engine → native.Op → Std.U32 → nbe.V → nbe.V → Bool → Result
     ((core.result.Result (Option (num_bigint.biguint.BigUint ×
@@ -34128,7 +34270,7 @@ def nbe.Engine.native_arithmetic_open
           else _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::increment_operand]: loop 0:
-    Source: 'src/nbe.rs', lines 4728:12-4754:13 -/
+    Source: 'src/nbe.rs', lines 4734:12-4760:13 -/
 def nbe.Engine.increment_operand_loop_open
   (rec46 : nbe.Engine → nbe.V → Result ((core.result.Result (Option
     num_bigint.biguint.BigUint) nbe.Fail) × nbe.Engine))
@@ -34426,7 +34568,7 @@ def nbe.Engine.increment_operand_loop_open
     rec61 e1 v2 i v3 v4 v5 b e2 c1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::increment_operand]:
-    Source: 'src/nbe.rs', lines 4723:4-4794:5 -/
+    Source: 'src/nbe.rs', lines 4729:4-4800:5 -/
 def nbe.Engine.increment_operand_open
   (rec61 : nbe.Engine → nbe.V → Std.U32 → nbe.V → nbe.V → alloc.vec.Vec (nbe.V
     × nbe.V) → Bool → env.Environment → synthetic.Context → Result
@@ -34442,7 +34584,7 @@ def nbe.Engine.increment_operand_open
     self.env self.context
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::iota]:
-    Source: 'src/nbe.rs', lines 4812:4-4936:5 -/
+    Source: 'src/nbe.rs', lines 4818:4-4942:5 -/
 def nbe.Engine.iota_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -35086,7 +35228,7 @@ def nbe.Engine.iota_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::k_constructor]:
-    Source: 'src/nbe.rs', lines 4939:4-4963:5 -/
+    Source: 'src/nbe.rs', lines 4945:4-4969:5 -/
 def nbe.Engine.k_constructor_open
   (rec34 : nbe.Engine → nbe.V → Slice nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -35184,7 +35326,7 @@ def nbe.Engine.k_constructor_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::structure_eta]: loop 0:
-    Source: 'src/nbe.rs', lines 5065:8-5070:5 -/
+    Source: 'src/nbe.rs', lines 5071:8-5076:5 -/
 def nbe.Engine.structure_eta_loop_open
   (rec36 : nbe.Engine → nbe.V → Std.U32 → Std.U32 → Result ((core.result.Result
     nbe.V nbe.Fail) × nbe.Engine))
@@ -35215,7 +35357,7 @@ def nbe.Engine.structure_eta_loop_open
       _root_.Aeneas.Std.Result.ok (Sum.inr (r, self1))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::structure_eta]:
-    Source: 'src/nbe.rs', lines 4999:4-5070:5 -/
+    Source: 'src/nbe.rs', lines 5005:4-5076:5 -/
 def nbe.Engine.structure_eta_open
   (rec34 : nbe.Engine → nbe.V → Slice nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -35503,7 +35645,7 @@ def nbe.Engine.structure_eta_open
   | _ => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok major, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::proof_only_structure]: loop 0:
-    Source: 'src/nbe.rs', lines 5083:8-5092:5 -/
+    Source: 'src/nbe.rs', lines 5089:8-5098:5 -/
 def nbe.Engine.proof_only_structure_loop_open
   (rec42 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -35555,7 +35697,7 @@ def nbe.Engine.proof_only_structure_loop_open
         iter1, fun r1 => r1))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::proof_only_structure]:
-    Source: 'src/nbe.rs', lines 5074:4-5092:5 -/
+    Source: 'src/nbe.rs', lines 5080:4-5098:5 -/
 def nbe.Engine.proof_only_structure_open
   (rec67 : core.ops.range.Range Std.Usize → nbe.Engine → nbe.V → Std.Usize →
     Result (_root_.Sum ((core.result.Result Bool nbe.Fail) × nbe.Engine)
@@ -35600,7 +35742,7 @@ def nbe.Engine.proof_only_structure_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fields_are_proofs]:
-    Source: 'src/nbe.rs', lines 5096:4-5112:5 -/
+    Source: 'src/nbe.rs', lines 5102:4-5118:5 -/
 def nbe.Engine.fields_are_proofs_open
   (rec37 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
@@ -35664,7 +35806,7 @@ def nbe.Engine.fields_are_proofs_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fields_are_proofs::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fields_are_proofs::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5108:24-5111:9 -/
+    Source: 'src/nbe.rs', lines 5114:24-5117:9 -/
 def
   nbe.Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once_open
   (rec42 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
@@ -35683,7 +35825,7 @@ def
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, en)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::major_premise]: loop 0:
-    Source: 'src/nbe.rs', lines 5132:8-5144:5 -/
+    Source: 'src/nbe.rs', lines 5138:8-5150:5 -/
 def nbe.Engine.major_premise_loop_open
   (rec37 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
@@ -35747,7 +35889,7 @@ def nbe.Engine.major_premise_loop_open
       _root_.Aeneas.Std.Result.ok (Sum.inr (r, self1))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::major_premise]:
-    Source: 'src/nbe.rs', lines 5130:4-5144:5 -/
+    Source: 'src/nbe.rs', lines 5136:4-5150:5 -/
 def nbe.Engine.major_premise_open
   (rec71 : Slice nbe.V → core.iter.adapters.enumerate.Enumerate
     (core.slice.iter.Iter nbe.V) → nbe.Engine → Std.U32 → nbe.List → nbe.V →
@@ -35775,7 +35917,7 @@ def nbe.Engine.major_premise_open
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::constructor_of_family]: loop 0:
-    Source: 'src/nbe.rs', lines 5172:8-5179:5 -/
+    Source: 'src/nbe.rs', lines 5178:8-5185:5 -/
 def nbe.Engine.constructor_of_family_loop_open
   (rec73 : core.ops.range.Range Std.Usize → nbe.Engine → Std.Usize → Std.Usize
     → Result (_root_.Sum nbe.Engine ((core.result.Result Bool nbe.Fail) ×
@@ -35813,7 +35955,7 @@ def nbe.Engine.constructor_of_family_loop_open
       _root_.Aeneas.Std.Result.ok (Sum.inr (r, self1, iter1, fun r1 => r1))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::constructor_of_family]:
-    Source: 'src/nbe.rs', lines 5150:4-5179:5 -/
+    Source: 'src/nbe.rs', lines 5156:4-5185:5 -/
 def nbe.Engine.constructor_of_family_open
   (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
@@ -35875,7 +36017,7 @@ def nbe.Engine.constructor_of_family_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::same_family_instance]: loop 0:
-    Source: 'src/nbe.rs', lines 5199:8-5206:5 -/
+    Source: 'src/nbe.rs', lines 5205:8-5212:5 -/
 def nbe.Engine.same_family_instance_loop_open
   (rec75 : core.ops.range.Range Std.Usize → nbe.Engine → Std.Usize → Std.Usize
     → Result (_root_.Sum nbe.Engine ((core.result.Result Bool nbe.Fail) ×
@@ -35913,7 +36055,7 @@ def nbe.Engine.same_family_instance_loop_open
       _root_.Aeneas.Std.Result.ok (Sum.inr (r, self1, iter1, fun r1 => r1))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::same_family_instance]:
-    Source: 'src/nbe.rs', lines 5180:4-5206:5 -/
+    Source: 'src/nbe.rs', lines 5186:4-5212:5 -/
 def nbe.Engine.same_family_instance_open
   (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
@@ -36004,7 +36146,7 @@ def nbe.Engine.same_family_instance_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quot]:
-    Source: 'src/nbe.rs', lines 5211:4-5267:5 -/
+    Source: 'src/nbe.rs', lines 5217:4-5273:5 -/
 def nbe.Engine.quot_open
   (rec34 : nbe.Engine → nbe.V → Slice nbe.V → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -36233,7 +36375,7 @@ def nbe.Engine.quot_open
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::const_type]:
-    Source: 'src/nbe.rs', lines 5271:4-5291:5 -/
+    Source: 'src/nbe.rs', lines 5277:4-5297:5 -/
 def nbe.Engine.const_type_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -36297,7 +36439,7 @@ def nbe.Engine.const_type_open
   | some v => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok v, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::head_type]:
-    Source: 'src/nbe.rs', lines 5293:4-5303:5 -/
+    Source: 'src/nbe.rs', lines 5299:4-5309:5 -/
 def nbe.Engine.head_type_open
   (rec78 : nbe.Engine → Std.U32 → nbe.List → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -36325,7 +36467,7 @@ def nbe.Engine.head_type_open
   | nbe.Head.Const n levels _ => rec78 self n levels
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::value_type]:
-    Source: 'src/nbe.rs', lines 5306:4-5339:5 -/
+    Source: 'src/nbe.rs', lines 5312:4-5345:5 -/
 def nbe.Engine.value_type_open
   (rec37 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
@@ -36427,7 +36569,7 @@ def nbe.Engine.value_type_open
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::value_type::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::value_type::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 5334:37-5334:69 -/
+    Source: 'src/nbe.rs', lines 5340:37-5340:69 -/
 def
   nbe.Engine.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once_open
   (rec83 : nbe.Engine → nbe.Head → Std.U32 → Bool → Result ((core.result.Result
@@ -36439,7 +36581,7 @@ def
   rec83 tupled_args h i false
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::spine_type]: loop 0:
-    Source: 'src/nbe.rs', lines 5353:8-5381:5 -/
+    Source: 'src/nbe.rs', lines 5359:8-5387:5 -/
 def nbe.Engine.spine_type_loop_open
   (rec38 : nbe.Engine → nbe.Ty → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
@@ -36601,7 +36743,7 @@ def nbe.Engine.spine_type_loop_open
       rec82 r1 e2 h1 i1 b v i2 i3 i4 i5 t2 s4 s5 s6 e3 c2 e4 c3
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::spine_type]:
-    Source: 'src/nbe.rs', lines 5343:4-5381:5 -/
+    Source: 'src/nbe.rs', lines 5349:4-5387:5 -/
 def nbe.Engine.spine_type_open
   (rec79 : nbe.Engine → nbe.Head → Result ((core.result.Result nbe.V nbe.Fail)
     × nbe.Engine))
@@ -36656,7 +36798,7 @@ def nbe.Engine.spine_type_open
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_head_type]:
-    Source: 'src/nbe.rs', lines 5383:4-5393:5 -/
+    Source: 'src/nbe.rs', lines 5389:4-5399:5 -/
 def nbe.Engine.checked_head_type_open
   (rec79 : nbe.Engine → nbe.Head → Result ((core.result.Result nbe.V nbe.Fail)
     × nbe.Engine))
@@ -36682,7 +36824,7 @@ def nbe.Engine.checked_head_type_open
   | _ => rec79 self h
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type]:
-    Source: 'src/nbe.rs', lines 5437:4-5494:5 -/
+    Source: 'src/nbe.rs', lines 5443:4-5500:5 -/
 def nbe.Engine.checked_type_open
   (rec86 : nbe.Engine.checked_type.closure → nbe.Engine → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
@@ -36715,7 +36857,7 @@ def nbe.Engine.checked_type_open
   | some t => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok t, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5441:29-5491:9 -/
+    Source: 'src/nbe.rs', lines 5447:29-5497:9 -/
 def
   nbe.Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once_open
   (rec37 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
@@ -36873,7 +37015,7 @@ def
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err f, tupled_args1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 5461:29-5464:17 -/
+    Source: 'src/nbe.rs', lines 5467:29-5470:17 -/
 def
   nbe.Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once_open
   (rec102 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
@@ -36888,7 +37030,7 @@ def
   rec102 en true inner i
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 5471:38-5475:17 -/
+    Source: 'src/nbe.rs', lines 5477:38-5481:17 -/
 def
   nbe.Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once_open
   (rec91 : nbe.Engine → nbe.V → nbe.EnvId → Std.U32 → Result
@@ -36909,7 +37051,7 @@ def
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, en1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{closure#2}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5482:39-5486:17 -/
+    Source: 'src/nbe.rs', lines 5488:39-5492:17 -/
 def
   nbe.Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once_open
   (rec42 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
@@ -36935,7 +37077,7 @@ def
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, en)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::value_sort_level]:
-    Source: 'src/nbe.rs', lines 5504:4-5514:5 -/
+    Source: 'src/nbe.rs', lines 5510:4-5520:5 -/
 def nbe.Engine.value_sort_level_open
   (rec92 : nbe.Engine → nbe.V → Result ((core.result.Result Std.U32 nbe.Fail) ×
     nbe.Engine))
@@ -36955,7 +37097,7 @@ def nbe.Engine.value_sort_level_open
     else _root_.Aeneas.Std.Result.ok (core.result.Result.Err (), self2)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::source_sort_level]:
-    Source: 'src/nbe.rs', lines 5517:4-5529:5 -/
+    Source: 'src/nbe.rs', lines 5523:4-5535:5 -/
 def nbe.Engine.source_sort_level_open
   (rec92 : nbe.Engine → nbe.V → Result ((core.result.Result Std.U32 nbe.Fail) ×
     nbe.Engine))
@@ -36978,7 +37120,7 @@ def nbe.Engine.source_sort_level_open
     else _root_.Aeneas.Std.Result.ok (core.result.Result.Err (), self2)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::sort_level]:
-    Source: 'src/nbe.rs', lines 5531:4-5537:5 -/
+    Source: 'src/nbe.rs', lines 5537:4-5543:5 -/
 def nbe.Engine.sort_level_open
   (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
@@ -37000,7 +37142,7 @@ def nbe.Engine.sort_level_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level]:
-    Source: 'src/nbe.rs', lines 5540:4-5561:5 -/
+    Source: 'src/nbe.rs', lines 5546:4-5567:5 -/
 def nbe.Engine.type_level_open
   (rec94 : nbe.Engine.type_level.closure → nbe.Engine → Result
     ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine))
@@ -37021,7 +37163,7 @@ def nbe.Engine.type_level_open
       nbe.Engine)) self ty
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5541:21-5560:9 -/
+    Source: 'src/nbe.rs', lines 5547:21-5566:9 -/
 def
   nbe.Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_open
   (rec37 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
@@ -37124,7 +37266,7 @@ def
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, en)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{closure}::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{closure}::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5548:43-5551:21 -/
+    Source: 'src/nbe.rs', lines 5554:43-5557:21 -/
 def
   nbe.Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once_open
   (rec42 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
@@ -37143,7 +37285,7 @@ def
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, en)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type]:
-    Source: 'src/nbe.rs', lines 5564:4-5587:5 -/
+    Source: 'src/nbe.rs', lines 5570:4-5593:5 -/
 def nbe.Engine.is_prop_type_open
   (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
@@ -37181,7 +37323,7 @@ def nbe.Engine.is_prop_type_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5569:29-5584:9 -/
+    Source: 'src/nbe.rs', lines 5575:29-5590:9 -/
 def
   nbe.Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once_open
   (rec37 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
@@ -37258,7 +37400,7 @@ def
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err f, tupled_args1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{closure}::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{closure}::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5573:30-5576:17 -/
+    Source: 'src/nbe.rs', lines 5579:30-5582:17 -/
 def
   nbe.Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once_open
   (rec42 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
@@ -37277,7 +37419,7 @@ def
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, en)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::projection_type]: loop 0:
-    Source: 'src/nbe.rs', lines 5643:8-5680:5 -/
+    Source: 'src/nbe.rs', lines 5649:8-5686:5 -/
 def nbe.Engine.projection_type_loop0_open
   (rec39 : nbe.Engine → nbe.Ty → Result ((core.result.Result (Option nbe.Pi)
     nbe.Fail) × nbe.Engine))
@@ -37379,7 +37521,7 @@ def nbe.Engine.projection_type_loop0_open
       _root_.Aeneas.Std.Result.ok (Sum.inl (core.result.Result.Err e4, self1))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::projection_type]: loop 1:
-    Source: 'src/nbe.rs', lines 5650:8-5680:5 -/
+    Source: 'src/nbe.rs', lines 5656:8-5686:5 -/
 def nbe.Engine.projection_type_loop0_loop0_open
   (rec36 : nbe.Engine → nbe.V → Std.U32 → Std.U32 → Result ((core.result.Result
     nbe.V nbe.Fail) × nbe.Engine))
@@ -37573,7 +37715,7 @@ def nbe.Engine.projection_type_loop0_loop0_open
       _root_.Aeneas.Std.Result.ok (Sum.inl (core.result.Result.Err e5, self1))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::projection_type]:
-    Source: 'src/nbe.rs', lines 5597:4-5680:5 -/
+    Source: 'src/nbe.rs', lines 5603:4-5686:5 -/
 def nbe.Engine.projection_type_open
   (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
@@ -37818,7 +37960,7 @@ def nbe.Engine.projection_type_open
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer]:
-    Source: 'src/nbe.rs', lines 5695:4-5812:5 -/
+    Source: 'src/nbe.rs', lines 5701:4-5818:5 -/
 def nbe.Engine.infer_open
   (rec14 : nbe.Engine → Std.U32 → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
@@ -38157,7 +38299,7 @@ def nbe.Engine.infer_open
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{impl core::ops::function::FnOnce<(&'_6 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'src/nbe.rs', lines 5783:41-5783:81 -/
+    Source: 'src/nbe.rs', lines 5789:41-5789:81 -/
 def
   nbe.Engine.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once_open
   (rec110 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → scope_backend.PackedNode
@@ -38169,7 +38311,7 @@ def
   rec110 tupled_args true ei i pn
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{impl core::ops::function::FnOnce<(&'_7 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{closure#1}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_once]:
-    Source: 'src/nbe.rs', lines 5799:40-5799:80 -/
+    Source: 'src/nbe.rs', lines 5805:40-5805:80 -/
 def
   nbe.Engine.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once_open
   (rec110 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → scope_backend.PackedNode
@@ -38181,7 +38323,7 @@ def
   rec110 tupled_args b ei i pn
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{impl core::ops::function::FnOnce<(&'_7 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{closure#2}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_once]:
-    Source: 'src/nbe.rs', lines 5807:37-5807:77 -/
+    Source: 'src/nbe.rs', lines 5813:37-5813:77 -/
 def
   nbe.Engine.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once_open
   (rec110 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → scope_backend.PackedNode
@@ -38193,7 +38335,7 @@ def
   rec110 tupled_args b ei i pn
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]: loop 0:
-    Source: 'src/nbe.rs', lines 5830:20-5846:21 -/
+    Source: 'src/nbe.rs', lines 5836:20-5852:21 -/
 def nbe.Engine.infer_compound_loop0_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -38287,7 +38429,7 @@ def nbe.Engine.infer_compound_loop0_open
     | Sum.inr p1 => _root_.Aeneas.Std.Result.ok (Sum.inl p1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]: loop 1:
-    Source: 'src/nbe.rs', lines 5901:16-6050:13 -/
+    Source: 'src/nbe.rs', lines 5907:16-6056:13 -/
 def nbe.Engine.infer_compound_loop1_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -38626,7 +38768,7 @@ def nbe.Engine.infer_compound_loop1_open
     _root_.Aeneas.Std.Result.ok (Sum.inr (r, self1))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]: loop 3:
-    Source: 'src/nbe.rs', lines 5964:32-6012:33 -/
+    Source: 'src/nbe.rs', lines 5970:32-6018:33 -/
 def nbe.Engine.infer_compound_loop1_loop1_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -38909,7 +39051,7 @@ def nbe.Engine.infer_compound_loop1_loop1_open
     | Sum.inr t1 => _root_.Aeneas.Std.Result.ok (Sum.inr t1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]: loop 6:
-    Source: 'src/nbe.rs', lines 5964:32-6012:33 -/
+    Source: 'src/nbe.rs', lines 5970:32-6018:33 -/
 def nbe.Engine.infer_compound_loop1_loop2_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -39199,7 +39341,7 @@ def nbe.Engine.infer_compound_loop1_loop2_open
     | Sum.inr t1 => _root_.Aeneas.Std.Result.ok (Sum.inr t1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]:
-    Source: 'src/nbe.rs', lines 5814:4-6120:5 -/
+    Source: 'src/nbe.rs', lines 5820:4-6126:5 -/
 def nbe.Engine.infer_compound_open
   (rec4 : nbe.Engine → nbe.EnvId → Std.U32 → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -39596,7 +39738,7 @@ def nbe.Engine.infer_compound_open
   | _ => _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 5860:50-5863:21 -/
+    Source: 'src/nbe.rs', lines 5866:50-5869:21 -/
 def
   nbe.Engine.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once_open
   (rec102 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
@@ -39611,7 +39753,7 @@ def
   rec102 en true inner i
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 6059:48-6062:21 -/
+    Source: 'src/nbe.rs', lines 6065:48-6068:21 -/
 def
   nbe.Engine.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once_open
   (rec102 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
@@ -39626,7 +39768,7 @@ def
   rec102 en true inner i
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{impl core::ops::function::FnOnce<(&'_6 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{closure#2}<'a, '_1, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'src/nbe.rs', lines 6074:46-6078:17 -/
+    Source: 'src/nbe.rs', lines 6080:46-6084:17 -/
 def
   nbe.Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once_open
   (rec91 : nbe.Engine → nbe.V → nbe.EnvId → Std.U32 → Result
@@ -39647,7 +39789,7 @@ def
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, en1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_argument]:
-    Source: 'src/nbe.rs', lines 6123:4-6152:5 -/
+    Source: 'src/nbe.rs', lines 6129:4-6158:5 -/
 def nbe.Engine.check_argument_open
   (rec102 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
@@ -39690,7 +39832,7 @@ def nbe.Engine.check_argument_open
       { self2 with eager := self.eager })
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_types]:
-    Source: 'src/nbe.rs', lines 6157:4-6162:5 -/
+    Source: 'src/nbe.rs', lines 6163:4-6168:5 -/
 def nbe.Engine.conv_types_open
   (rec116 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
@@ -39703,7 +39845,7 @@ def nbe.Engine.conv_types_open
   else rec116 self x y
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv]:
-    Source: 'src/nbe.rs', lines 6168:4-6181:5 -/
+    Source: 'src/nbe.rs', lines 6174:4-6187:5 -/
 def nbe.Engine.conv_open
   (rec118 : nbe.Engine → nbe.V → nbe.V → Std.Usize → Bool → smallvec.SmallVec
     (Array Std.U64 4#usize) Std.U64 → Result ((core.result.Result Bool
@@ -39732,7 +39874,7 @@ def nbe.Engine.conv_open
     | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (res, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner]: loop 0:
-    Source: 'src/nbe.rs', lines 6193:12-6237:5 -/
+    Source: 'src/nbe.rs', lines 6199:12-6243:5 -/
 def nbe.Engine.conv_inner_loop0_open
   (rec117 : nbe.Engine → nbe.V → nbe.V → Std.Usize → Bool → smallvec.SmallVec
     (Array Std.U64 4#usize) Std.U64 → Std.Usize → env.Environment →
@@ -39868,7 +40010,7 @@ def nbe.Engine.conv_inner_loop0_open
       _root_.Aeneas.Std.Result.ok (r, self1, owned, visited)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner]:
-    Source: 'src/nbe.rs', lines 6183:4-6237:5 -/
+    Source: 'src/nbe.rs', lines 6189:4-6243:5 -/
 def nbe.Engine.conv_inner_open
   (rec117 : nbe.Engine → nbe.V → nbe.V → Std.Usize → Bool → smallvec.SmallVec
     (Array Std.U64 4#usize) Std.U64 → Std.Usize → env.Environment →
@@ -39884,7 +40026,7 @@ def nbe.Engine.conv_inner_open
   rec117 self x y eager owned visited loop_entry_vals self.env self.context
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::Step, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 6224:31-6224:54 -/
+    Source: 'src/nbe.rs', lines 6230:31-6230:54 -/
 def
   nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once_open
   (rec120 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.Step
@@ -39896,7 +40038,7 @@ def
   rec120 tupled_args v v1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_step]:
-    Source: 'src/nbe.rs', lines 6267:4-6319:5 -/
+    Source: 'src/nbe.rs', lines 6273:4-6325:5 -/
 def nbe.Engine.conv_step_open
   (rec116 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
@@ -40047,7 +40189,7 @@ def nbe.Engine.conv_step_open
             then
               do
               let v9 ← nbe.Engine.view { self with env := e, context := c }
-              let b4 ← nbe.View.reducible v9 x
+              let b4 ← nbe.View.reducible v9 c x
               if b4
               then
                 _root_.Aeneas.Std.Result.ok (Sum.inl
@@ -40141,12 +40283,12 @@ def nbe.Engine.conv_step_open
           match s4 with
           | Sum.inl e1 =>
             let v9 ← nbe.Engine.view e1
-            let b4 ← nbe.View.reducible v9 x
+            let b4 ← nbe.View.reducible v9 e1.context x
             if b4
             then rec130 e1 x y
             else
               let v10 ← nbe.Engine.view e1
-              let b5 ← nbe.View.reducible v10 y
+              let b5 ← nbe.View.reducible v10 e1.context y
               if b5
               then rec130 e1 x y
               else rec131 e1 x y
@@ -40157,7 +40299,7 @@ def nbe.Engine.conv_step_open
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent]:
-    Source: 'src/nbe.rs', lines 6378:4-6401:5 -/
+    Source: 'src/nbe.rs', lines 6384:4-6407:5 -/
 def nbe.Engine.congruent_open
   (rec124 : nbe.Engine → nbe.V → nbe.V → Std.U32 → Result ((core.result.Result
     Bool nbe.Fail) × nbe.Engine × Std.U32))
@@ -40207,7 +40349,7 @@ def nbe.Engine.congruent_open
           _root_.Aeneas.Std.Result.ok (r, self1, budget1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_body]:
-    Source: 'src/nbe.rs', lines 6405:4-6417:5 -/
+    Source: 'src/nbe.rs', lines 6411:4-6423:5 -/
 def nbe.Engine.congruent_body_open
   (rec124 : nbe.Engine → nbe.V → nbe.V → Std.U32 → Result ((core.result.Result
     Bool nbe.Fail) × nbe.Engine × Std.U32))
@@ -40233,7 +40375,7 @@ def nbe.Engine.congruent_body_open
         _root_.Aeneas.Std.Result.ok (r, self1, budget1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_step]: loop 0:
-    Source: 'src/nbe.rs', lines 6437:16-6449:17 -/
+    Source: 'src/nbe.rs', lines 6443:16-6455:17 -/
 def nbe.Engine.congruent_step_loop_open
   (rec121 : nbe.Engine → nbe.V → nbe.V → Std.U32 → Result ((core.result.Result
     Bool nbe.Fail) × nbe.Engine × Std.U32))
@@ -40289,7 +40431,7 @@ def nbe.Engine.congruent_step_loop_open
         c3
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_step]:
-    Source: 'src/nbe.rs', lines 6419:4-6475:5 -/
+    Source: 'src/nbe.rs', lines 6425:4-6481:5 -/
 def nbe.Engine.congruent_step_open
   (rec3 : nbe.Engine → nbe.V → nbe.Engine.congruent_step.closure → Result
     ((core.result.Result Bool nbe.Fail) × nbe.Engine ×
@@ -40499,7 +40641,7 @@ def nbe.Engine.congruent_step_open
   | Sum.inr t => _root_.Aeneas.Std.Result.ok t
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_step::{impl core::ops::function::FnOnce<(&'_7 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_step::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_once]:
-    Source: 'src/nbe.rs', lines 6460:31-6471:17 -/
+    Source: 'src/nbe.rs', lines 6466:31-6477:17 -/
 def
   nbe.Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once_open
   (rec17 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
@@ -40562,7 +40704,7 @@ def
   | Sum.inr t => _root_.Aeneas.Std.Result.ok t
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_spines]: loop 0:
-    Source: 'src/nbe.rs', lines 6503:8-6513:5 -/
+    Source: 'src/nbe.rs', lines 6509:8-6519:5 -/
 def nbe.Engine.conv_spines_loop_open
   (rec116 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
@@ -40641,7 +40783,7 @@ def nbe.Engine.conv_spines_loop_open
       rec126 r e3 v v1 i1 i2 i3 i4 i5 i6 i7 e4 c2 s4 s5 s6 e5 c3
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_spines]:
-    Source: 'src/nbe.rs', lines 6478:4-6513:5 -/
+    Source: 'src/nbe.rs', lines 6484:4-6519:5 -/
 def nbe.Engine.conv_spines_open
   (rec126 : core.ops.range.Range Std.Usize → nbe.Engine → nbe.V → nbe.V →
     Std.U32 → Std.U32 → Std.Usize → Std.Usize → Std.Usize → Std.Usize → Std.U64
@@ -40715,7 +40857,7 @@ def nbe.Engine.conv_spines_open
       | Sum.inr p2 => _root_.Aeneas.Std.Result.ok p2
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::probe_spines]: loop 0:
-    Source: 'src/nbe.rs', lines 6545:8-6566:5 -/
+    Source: 'src/nbe.rs', lines 6551:8-6572:5 -/
 def nbe.Engine.probe_spines_loop_open
   (rec116 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
@@ -40856,7 +40998,7 @@ def nbe.Engine.probe_spines_loop_open
       | Sum.inr t => _root_.Aeneas.Std.Result.ok (Sum.inr t)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::probe_spines]:
-    Source: 'src/nbe.rs', lines 6519:4-6566:5 -/
+    Source: 'src/nbe.rs', lines 6525:4-6572:5 -/
 def nbe.Engine.probe_spines_open
   (rec127 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool
     nbe.Fail) × nbe.Engine))
@@ -41010,7 +41152,7 @@ def nbe.Engine.probe_spines_open
         | Sum.inr p2 => _root_.Aeneas.Std.Result.ok p2
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_delta]:
-    Source: 'src/nbe.rs', lines 6568:4-6658:5 -/
+    Source: 'src/nbe.rs', lines 6574:4-6664:5 -/
 def nbe.Engine.conv_delta_open
   (rec54 : nbe.Engine → nbe.V → Bool → Result ((core.result.Result (Option
     nbe.V) nbe.Fail) × nbe.Engine))
@@ -41030,7 +41172,7 @@ def nbe.Engine.conv_delta_open
   Result ((core.result.Result nbe.Step nbe.Fail) × nbe.Engine)
   := do
   let v ← nbe.Engine.view self
-  let b ← nbe.View.reduces_first v x
+  let b ← nbe.View.reduces_first v self.context x
   let s : _root_.Sum _ ((core.result.Result nbe.Step nbe.Fail) × _) ←
     if b
     then
@@ -41049,7 +41191,7 @@ def nbe.Engine.conv_delta_open
   match s with
   | Sum.inl self1 =>
     let v1 ← nbe.Engine.view self1
-    let b1 ← nbe.View.reduces_first v1 y
+    let b1 ← nbe.View.reduces_first v1 self1.context y
     let s1 : _root_.Sum nbe.Engine ((core.result.Result nbe.Step nbe.Fail) ×
       nbe.Engine) ←
       if b1
@@ -41071,7 +41213,7 @@ def nbe.Engine.conv_delta_open
     | Sum.inl self2 =>
       let (same, self3) ← nbe.Engine.same_head self2 x y
       let v2 ← nbe.Engine.view self3
-      let (rank, _) ← nbe.View.delta_rank v2 x
+      let (rank, _) ← nbe.View.delta_rank v2 self3.context x
       let s2 : _root_.Sum _ ((core.result.Result nbe.Step nbe.Fail) × _) ←
         if same
         then
@@ -41152,9 +41294,9 @@ def nbe.Engine.conv_delta_open
               match s4 with
               | Sum.inl self7 =>
                 let v5 ← nbe.Engine.view self7
-                let b4 ← nbe.View.is_definition v5 x
+                let b4 ← nbe.View.is_definition v5 self7.context x
                 let v6 ← nbe.Engine.view self7
-                let b5 ← nbe.View.is_definition v6 y
+                let b5 ← nbe.View.is_definition v6 self7.context y
                 let s5 : _root_.Sum nbe.Engine ((core.result.Result nbe.Step
                   nbe.Fail) × nbe.Engine) ←
                   if b4
@@ -41163,9 +41305,9 @@ def nbe.Engine.conv_delta_open
                     then
                       do
                       let v7 ← nbe.Engine.view self7
-                      let rx ← nbe.View.delta_rank v7 x
+                      let rx ← nbe.View.delta_rank v7 self7.context x
                       let v8 ← nbe.Engine.view self7
-                      let ry ← nbe.View.delta_rank v8 y
+                      let ry ← nbe.View.delta_rank v8 self7.context y
                       let (b6, self8) ← nbe.Engine.same_head self7 x y
                       let s6 : _root_.Sum _ (_root_.Sum ((core.result.Result
                         nbe.Step nbe.Fail) × _) (_ × (Option nbe.V) × (Option
@@ -41409,7 +41551,7 @@ def nbe.Engine.conv_delta_open
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_cold]:
-    Source: 'src/nbe.rs', lines 6660:4-6694:5 -/
+    Source: 'src/nbe.rs', lines 6666:4-6700:5 -/
 def nbe.Engine.conv_cold_open
   (rec45 : nbe.Engine → nbe.V → Result ((core.result.Result (Option nbe.V)
     nbe.Fail) × nbe.Engine))
@@ -41567,7 +41709,7 @@ def nbe.Engine.conv_cold_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::proof_irrelevant]:
-    Source: 'src/nbe.rs', lines 6697:4-6711:5 -/
+    Source: 'src/nbe.rs', lines 6703:4-6717:5 -/
 def nbe.Engine.proof_irrelevant_open
   (rec80 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
@@ -41640,7 +41782,7 @@ def nbe.Engine.proof_irrelevant_open
       | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::static_proof]:
-    Source: 'src/nbe.rs', lines 6714:4-6732:5 -/
+    Source: 'src/nbe.rs', lines 6720:4-6738:5 -/
 def nbe.Engine.static_proof_open
   (rec134 : nbe.Engine → Std.U32 → Result ((core.result.Result nbe.Signature
     nbe.Fail) × nbe.Engine))
@@ -41688,7 +41830,7 @@ def nbe.Engine.static_proof_open
   | _ => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::signature]:
-    Source: 'src/nbe.rs', lines 6739:4-6757:5 -/
+    Source: 'src/nbe.rs', lines 6745:4-6763:5 -/
 def nbe.Engine.signature_open
   (rec135 : nbe.Engine → Std.U32 → Result ((core.result.Result nbe.Signature
     nbe.Fail) × nbe.Engine))
@@ -41736,7 +41878,7 @@ def nbe.Engine.signature_open
   | some sig => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok sig, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::declared_signature]:
-    Source: 'src/nbe.rs', lines 6761:4-6767:5 -/
+    Source: 'src/nbe.rs', lines 6767:4-6773:5 -/
 def nbe.Engine.declared_signature_open
   (rec78 : nbe.Engine → Std.U32 → nbe.List → Result ((core.result.Result nbe.V
     nbe.Fail) × nbe.Engine))
@@ -41761,7 +41903,7 @@ def nbe.Engine.declared_signature_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::telescope_signature]:
-    Source: 'src/nbe.rs', lines 6810:4-6839:5 -/
+    Source: 'src/nbe.rs', lines 6819:4-6848:5 -/
 def nbe.Engine.telescope_signature_open
   (rec37 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
@@ -41863,7 +42005,7 @@ def nbe.Engine.telescope_signature_open
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::telescope_signature::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<leap_kernel::nbe::Signature, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::telescope_signature::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 6831:35-6834:9 -/
+    Source: 'src/nbe.rs', lines 6840:35-6843:9 -/
 def
   nbe.Engine.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFail.call_once_open
   (rec42 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
@@ -41885,7 +42027,7 @@ def
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, en)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_pis]:
-    Source: 'src/nbe.rs', lines 6841:4-6872:5 -/
+    Source: 'src/nbe.rs', lines 6850:4-6881:5 -/
 def nbe.Engine.conv_pis_open
   (rec140 : nbe.Engine.conv_pis.closure → Unit → Result ((core.result.Result
     Bool nbe.Fail) × nbe.Engine.conv_pis.closure × (nbe.Engine.conv_pis.closure
@@ -41900,7 +42042,7 @@ def nbe.Engine.conv_pis_open
   _root_.Aeneas.Std.Result.ok (res, { self1 with d := self.d })
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_pis::{impl core::ops::function::FnMut<(), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_pis::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_mut]: loop 0:
-    Source: 'src/nbe.rs', lines 6845:16-6869:10 -/
+    Source: 'src/nbe.rs', lines 6854:16-6878:10 -/
 def
   nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop_open
   (rec37 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
@@ -42011,7 +42153,7 @@ def
     | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, v, v1, e1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_pis::{impl core::ops::function::FnMut<(), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_pis::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_mut]:
-    Source: 'src/nbe.rs', lines 6843:19-6869:9 -/
+    Source: 'src/nbe.rs', lines 6852:19-6878:9 -/
 def
   nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_open
   (rec139 : nbe.V → nbe.V → nbe.Engine → Std.U32 → Result ((core.result.Result
@@ -42039,7 +42181,7 @@ def
   _root_.Aeneas.Std.Result.ok (r, (v2, v3, e1, i), back, back1, back2)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::body_type]:
-    Source: 'src/nbe.rs', lines 6875:4-6881:5 -/
+    Source: 'src/nbe.rs', lines 6884:4-6890:5 -/
 def nbe.Engine.body_type_open
   (rec102 : nbe.Engine → Bool → nbe.EnvId → Std.U32 → Result
     ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))
@@ -42055,7 +42197,7 @@ def nbe.Engine.body_type_open
   | _ => _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_lambdas]:
-    Source: 'src/nbe.rs', lines 6885:4-6916:5 -/
+    Source: 'src/nbe.rs', lines 6894:4-6925:5 -/
 def nbe.Engine.conv_lambdas_open
   (rec144 : nbe.Engine.conv_lambdas.closure → Unit → Result
     ((core.result.Result Bool nbe.Fail) × nbe.Engine.conv_lambdas.closure ×
@@ -42070,7 +42212,7 @@ def nbe.Engine.conv_lambdas_open
   _root_.Aeneas.Std.Result.ok (res, { self1 with d := self.d })
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_lambdas::{impl core::ops::function::FnMut<(), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_lambdas::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_mut]: loop 0:
-    Source: 'src/nbe.rs', lines 6889:16-6913:10 -/
+    Source: 'src/nbe.rs', lines 6898:16-6922:10 -/
 def
   nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop_open
   (rec17 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
@@ -42167,7 +42309,7 @@ def
     | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, v, v1, e1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_lambdas::{impl core::ops::function::FnMut<(), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_lambdas::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_mut]:
-    Source: 'src/nbe.rs', lines 6887:19-6913:9 -/
+    Source: 'src/nbe.rs', lines 6896:19-6922:9 -/
 def
   nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_open
   (rec143 : nbe.V → nbe.V → nbe.Engine → Std.U32 → Result ((core.result.Result
@@ -42195,7 +42337,7 @@ def
   _root_.Aeneas.Std.Result.ok (r, (v2, v3, e1, i), back, back1, back2)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_eta]:
-    Source: 'src/nbe.rs', lines 6921:4-6942:5 -/
+    Source: 'src/nbe.rs', lines 6930:4-6951:5 -/
 def nbe.Engine.conv_eta_open
   (rec37 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
@@ -42259,7 +42401,7 @@ def nbe.Engine.conv_eta_open
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_eta::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_eta::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 6932:23-6941:9 -/
+    Source: 'src/nbe.rs', lines 6941:23-6950:9 -/
 def
   nbe.Engine.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once_open
   (rec17 : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V
@@ -42306,7 +42448,7 @@ def
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, en)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_structure_eta]: loop 0:
-    Source: 'src/nbe.rs', lines 6970:8-6978:5 -/
+    Source: 'src/nbe.rs', lines 6979:8-6987:5 -/
 def nbe.Engine.conv_structure_eta_loop_open
   (rec36 : nbe.Engine → nbe.V → Std.U32 → Std.U32 → Result ((core.result.Result
     nbe.V nbe.Fail) × nbe.Engine))
@@ -42351,7 +42493,7 @@ def nbe.Engine.conv_structure_eta_loop_open
         iter1, fun r1 => r1))
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_structure_eta]:
-    Source: 'src/nbe.rs', lines 6946:4-6978:5 -/
+    Source: 'src/nbe.rs', lines 6955:4-6987:5 -/
 def nbe.Engine.conv_structure_eta_open
   (rec80 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
@@ -42444,7 +42586,7 @@ def nbe.Engine.conv_structure_eta_open
   | _ => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok false, self)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_unit]:
-    Source: 'src/nbe.rs', lines 6981:4-7008:5 -/
+    Source: 'src/nbe.rs', lines 6990:4-7017:5 -/
 def nbe.Engine.conv_unit_open
   (rec49 : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) ×
     nbe.Engine))
@@ -43029,7 +43171,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 2) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::under::<_, _, bool, leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_step::{closure}<_, _, _, _, _, _, _>>]:
-    Source: 'src/nbe.rs', lines 2157:4-2166:5 -/
+    Source: 'src/nbe.rs', lines 2160:4-2169:5 -/
 @[irreducible]
 def nbe.Engine.under01Boolcongruent_stepclosure
   (self : nbe.Engine) (dom : nbe.V) (f : nbe.Engine.congruent_step.closure) :
@@ -43039,7 +43181,7 @@ def nbe.Engine.under01Boolcongruent_stepclosure
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 3) self dom f
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval]:
-    Source: 'src/nbe.rs', lines 3336:4-3347:5 -/
+    Source: 'src/nbe.rs', lines 3339:4-3350:5 -/
 @[irreducible]
 def nbe.Engine.eval
   (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32) :
@@ -43048,7 +43190,7 @@ def nbe.Engine.eval
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 4) self env1 e
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_leaf]:
-    Source: 'src/nbe.rs', lines 3350:4-3406:5 -/
+    Source: 'src/nbe.rs', lines 3353:4-3409:5 -/
 @[irreducible]
 def nbe.Engine.eval_leaf
   (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32)
@@ -43058,7 +43200,7 @@ def nbe.Engine.eval_leaf
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 5) self env1 e p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed]:
-    Source: 'src/nbe.rs', lines 3449:4-3514:5 -/
+    Source: 'src/nbe.rs', lines 3452:4-3517:5 -/
 @[irreducible]
 def nbe.Engine.eval_memo_keyed
   (self : nbe.Engine) (key : nbe.EnvId) (e : Std.U32)
@@ -43068,7 +43210,7 @@ def nbe.Engine.eval_memo_keyed
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 6) self key e p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 3477:29-3477:58 -/
+    Source: 'src/nbe.rs', lines 3480:29-3480:58 -/
 @[irreducible]
 def
   nbe.Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
@@ -43078,7 +43220,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 7) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 3511:29-3511:58 -/
+    Source: 'src/nbe.rs', lines 3514:29-3514:58 -/
 @[irreducible]
 def
   nbe.Engine.eval_memo_keyed.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
@@ -43088,7 +43230,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 8) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo]:
-    Source: 'src/nbe.rs', lines 3519:4-3540:5 -/
+    Source: 'src/nbe.rs', lines 3522:4-3543:5 -/
 @[irreducible]
 def nbe.Engine.eval_memo
   (self : nbe.Engine) (env1 : nbe.EnvId) (e : Std.U32)
@@ -43098,7 +43240,7 @@ def nbe.Engine.eval_memo
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 9) self env1 e p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 3525:36-3525:65 -/
+    Source: 'src/nbe.rs', lines 3528:36-3528:65 -/
 @[irreducible]
 def
   nbe.Engine.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
@@ -43108,7 +43250,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 10) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 3532:33-3532:63 -/
+    Source: 'src/nbe.rs', lines 3535:33-3535:63 -/
 @[irreducible]
 def
   nbe.Engine.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
@@ -43118,7 +43260,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 11) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_under_args_mut]:
-    Source: 'src/nbe.rs', lines 3550:4-3596:5 -/
+    Source: 'src/nbe.rs', lines 3553:4-3599:5 -/
 @[irreducible]
 def nbe.Engine.eval_under_args_mut
   (self : nbe.Engine) (env1 : nbe.EnvId) (pushed : Slice nbe.V) (n : Std.Usize)
@@ -43130,7 +43272,7 @@ def nbe.Engine.eval_under_args_mut
     body
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_under_args]:
-    Source: 'src/nbe.rs', lines 3599:4-3602:5 -/
+    Source: 'src/nbe.rs', lines 3602:4-3605:5 -/
 @[irreducible]
 def nbe.Engine.eval_under_args
   (self : nbe.Engine) (env1 : nbe.EnvId) (pushed : Slice nbe.V)
@@ -43140,7 +43282,7 @@ def nbe.Engine.eval_under_args
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 13) self env1 pushed body
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::local]:
-    Source: 'src/nbe.rs', lines 3622:4-3635:5 -/
+    Source: 'src/nbe.rs', lines 3625:4-3638:5 -/
 @[irreducible]
 def nbe.Engine.local
   (self : nbe.Engine) (i : Std.U32) :
@@ -43149,7 +43291,7 @@ def nbe.Engine.local
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 14) self i
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::make_local]:
-    Source: 'src/nbe.rs', lines 3637:4-3657:5 -/
+    Source: 'src/nbe.rs', lines 3640:4-3660:5 -/
 @[irreducible]
 def nbe.Engine.make_local
   (self : nbe.Engine) (i : Std.U32) :
@@ -43158,7 +43300,7 @@ def nbe.Engine.make_local
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 15) self i
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_compound]:
-    Source: 'src/nbe.rs', lines 3659:4-3685:5 -/
+    Source: 'src/nbe.rs', lines 3662:4-3688:5 -/
 @[irreducible]
 def nbe.Engine.eval_compound
   (self : nbe.Engine) (env1 : nbe.EnvId) (p : scope_backend.PackedNode) :
@@ -43167,7 +43309,7 @@ def nbe.Engine.eval_compound
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 16) self env1 p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::apply]:
-    Source: 'src/nbe.rs', lines 3687:4-3705:5 -/
+    Source: 'src/nbe.rs', lines 3690:4-3708:5 -/
 @[irreducible]
 def nbe.Engine.apply
   (self : nbe.Engine) (f : nbe.V) (a : nbe.V) :
@@ -43176,7 +43318,7 @@ def nbe.Engine.apply
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 17) self f a
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 0:
-    Source: 'src/nbe.rs', lines 3774:20-3779:32 -/
+    Source: 'src/nbe.rs', lines 3777:20-3782:32 -/
 @[rust_loop, irreducible]
 def nbe.Engine.eval_app_loop0
   (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
@@ -43198,7 +43340,7 @@ def nbe.Engine.eval_app_loop0
     s s1 s2 e1 c2 s3 s4 s5 e2 c3
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 1:
-    Source: 'src/nbe.rs', lines 3783:16-3787:61 -/
+    Source: 'src/nbe.rs', lines 3786:16-3790:61 -/
 @[rust_loop, irreducible]
 def nbe.Engine.eval_app_loop1
   (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
@@ -43220,7 +43362,7 @@ def nbe.Engine.eval_app_loop1
     c1 s s1 s2 e1 c2 s3 s4 s5 e2 c3
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 2:
-    Source: 'src/nbe.rs', lines 3792:16-3797:66 -/
+    Source: 'src/nbe.rs', lines 3795:16-3800:66 -/
 @[rust_loop, irreducible]
 def nbe.Engine.eval_app_loop2
   (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (n : Std.U32)
@@ -43232,7 +43374,7 @@ def nbe.Engine.eval_app_loop2
     «class» i vals k
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 3:
-    Source: 'src/nbe.rs', lines 3802:16-3807:66 -/
+    Source: 'src/nbe.rs', lines 3805:16-3810:66 -/
 @[rust_loop, irreducible]
 def nbe.Engine.eval_app_loop3
   (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (n : Std.U32)
@@ -43244,7 +43386,7 @@ def nbe.Engine.eval_app_loop3
     «class» i vals k
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 4:
-    Source: 'src/nbe.rs', lines 3810:12-3814:57 -/
+    Source: 'src/nbe.rs', lines 3813:12-3817:57 -/
 @[rust_loop, irreducible]
 def nbe.Engine.eval_app_loop4
   (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (n : Std.U32)
@@ -43256,7 +43398,7 @@ def nbe.Engine.eval_app_loop4
     «class» i vals
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 5:
-    Source: 'src/nbe.rs', lines 3819:8-3889:5 -/
+    Source: 'src/nbe.rs', lines 3822:8-3892:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.eval_app_loop5
   (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
@@ -43272,7 +43414,7 @@ def nbe.Engine.eval_app_loop5
     first_a fp f2 a2 head hp args f i pk pk1 e c
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 6:
-    Source: 'src/nbe.rs', lines 3848:24-3852:69 -/
+    Source: 'src/nbe.rs', lines 3851:24-3855:69 -/
 @[rust_loop, irreducible]
 def nbe.Engine.eval_app_loop5_loop0
   (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
@@ -43294,7 +43436,7 @@ def nbe.Engine.eval_app_loop5_loop0
     s2 e1 c1 s3 s4 s5 e2 c2
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 7:
-    Source: 'src/nbe.rs', lines 3857:24-3862:79 -/
+    Source: 'src/nbe.rs', lines 3860:24-3865:79 -/
 @[rust_loop, irreducible]
 def nbe.Engine.eval_app_loop5_loop1
   (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
@@ -43314,7 +43456,7 @@ def nbe.Engine.eval_app_loop5_loop1
     e1 c1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 8:
-    Source: 'src/nbe.rs', lines 3867:24-3872:79 -/
+    Source: 'src/nbe.rs', lines 3870:24-3875:79 -/
 @[rust_loop, irreducible]
 def nbe.Engine.eval_app_loop5_loop2
   (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
@@ -43334,7 +43476,7 @@ def nbe.Engine.eval_app_loop5_loop2
     s2 e1 c1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]: loop 9:
-    Source: 'src/nbe.rs', lines 3875:20-3879:70 -/
+    Source: 'src/nbe.rs', lines 3878:20-3882:70 -/
 @[rust_loop, irreducible]
 def nbe.Engine.eval_app_loop5_loop3
   (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
@@ -43353,7 +43495,7 @@ def nbe.Engine.eval_app_loop5_loop3
     c1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_app]:
-    Source: 'src/nbe.rs', lines 3736:4-3889:5 -/
+    Source: 'src/nbe.rs', lines 3739:4-3892:5 -/
 @[irreducible]
 def nbe.Engine.eval_app
   (self : nbe.Engine) (env1 : nbe.EnvId) (first_f : Std.U32)
@@ -43364,7 +43506,7 @@ def nbe.Engine.eval_app
     first_a
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_lam_args]: loop 0:
-    Source: 'src/nbe.rs', lines 3906:8-3923:9 -/
+    Source: 'src/nbe.rs', lines 3909:8-3926:9 -/
 @[rust_loop, irreducible]
 def nbe.Engine.eval_lam_args_loop0
   (args : Slice Std.U32) (e : nbe.Engine) (env1 : nbe.EnvId) (i : Std.Usize)
@@ -43377,7 +43519,7 @@ def nbe.Engine.eval_lam_args_loop0
     first_a body pushed n v e1 c
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_lam_args]:
-    Source: 'src/nbe.rs', lines 3894:4-3926:5 -/
+    Source: 'src/nbe.rs', lines 3897:4-3929:5 -/
 @[irreducible]
 def nbe.Engine.eval_lam_args
   (self : nbe.Engine) (env1 : nbe.EnvId) (args : Slice Std.U32) (i : Std.Usize)
@@ -43388,7 +43530,7 @@ def nbe.Engine.eval_lam_args
     first_a body
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_let]: loop 0:
-    Source: 'src/nbe.rs', lines 3931:16-3941:5 -/
+    Source: 'src/nbe.rs', lines 3934:16-3944:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.eval_let_loop
   (value : Std.U32) (self : nbe.Engine) (env1 : nbe.EnvId) (body : Std.U32) :
@@ -43397,7 +43539,7 @@ def nbe.Engine.eval_let_loop
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 31) value self env1 body
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_let]:
-    Source: 'src/nbe.rs', lines 3929:4-3941:5 -/
+    Source: 'src/nbe.rs', lines 3932:4-3944:5 -/
 @[reducible]
 def nbe.Engine.eval_let
   (self : nbe.Engine) (env1 : nbe.EnvId) (value : Std.U32) (body : Std.U32) :
@@ -43406,7 +43548,7 @@ def nbe.Engine.eval_let
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 32) self env1 value body
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::apply_many]: loop 0:
-    Source: 'src/nbe.rs', lines 3944:8-3982:5 -/
+    Source: 'src/nbe.rs', lines 3947:8-3985:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.apply_many_loop0
   (args : Slice nbe.V) (self : nbe.Engine) (f : nbe.V) (i : Std.Usize)
@@ -43416,7 +43558,7 @@ def nbe.Engine.apply_many_loop0
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 33) args self f i e c
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::apply_many]:
-    Source: 'src/nbe.rs', lines 3942:4-3982:5 -/
+    Source: 'src/nbe.rs', lines 3945:4-3985:5 -/
 @[reducible]
 def nbe.Engine.apply_many
   (self : nbe.Engine) (f : nbe.V) (args : Slice nbe.V) :
@@ -43425,7 +43567,7 @@ def nbe.Engine.apply_many
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 34) self f args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::apply_spine]:
-    Source: 'src/nbe.rs', lines 3984:4-3990:5 -/
+    Source: 'src/nbe.rs', lines 3987:4-3993:5 -/
 @[irreducible]
 def nbe.Engine.apply_spine
   (self : nbe.Engine) (f : nbe.V) (sp : Std.U32) :
@@ -43434,7 +43576,7 @@ def nbe.Engine.apply_spine
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 35) self f sp
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::project]:
-    Source: 'src/nbe.rs', lines 3992:4-4021:5 -/
+    Source: 'src/nbe.rs', lines 3995:4-4024:5 -/
 @[irreducible]
 def nbe.Engine.project
   (self : nbe.Engine) (s : nbe.V) (n : Std.U32) (i : Std.U32) :
@@ -43443,7 +43585,7 @@ def nbe.Engine.project
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 36) self s n i
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::lam_domain]:
-    Source: 'src/nbe.rs', lines 4032:4-4045:5 -/
+    Source: 'src/nbe.rs', lines 4035:4-4048:5 -/
 @[irreducible]
 def nbe.Engine.lam_domain
   (self : nbe.Engine) (v : nbe.V) :
@@ -43452,7 +43594,7 @@ def nbe.Engine.lam_domain
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 37) self v
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::ty_value]:
-    Source: 'src/nbe.rs', lines 4048:4-4053:5 -/
+    Source: 'src/nbe.rs', lines 4051:4-4056:5 -/
 @[irreducible]
 def nbe.Engine.ty_value
   (self : nbe.Engine) (t : nbe.Ty) :
@@ -43461,7 +43603,7 @@ def nbe.Engine.ty_value
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 38) self t
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::ty_pi]:
-    Source: 'src/nbe.rs', lines 4058:4-4073:5 -/
+    Source: 'src/nbe.rs', lines 4061:4-4076:5 -/
 @[irreducible]
 def nbe.Engine.ty_pi
   (self : nbe.Engine) (t : nbe.Ty) :
@@ -43470,7 +43612,7 @@ def nbe.Engine.ty_pi
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 39) self t
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::pi_domain]:
-    Source: 'src/nbe.rs', lines 4075:4-4080:5 -/
+    Source: 'src/nbe.rs', lines 4078:4-4083:5 -/
 @[irreducible]
 def nbe.Engine.pi_domain
   (self : nbe.Engine) (pi : nbe.Pi) :
@@ -43479,7 +43621,7 @@ def nbe.Engine.pi_domain
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 40) self pi
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::pi_apply]:
-    Source: 'src/nbe.rs', lines 4091:4-4107:5 -/
+    Source: 'src/nbe.rs', lines 4094:4-4110:5 -/
 @[irreducible]
 def nbe.Engine.pi_apply
   (self : nbe.Engine) (pi : nbe.Pi) (a : nbe.V) :
@@ -43488,7 +43630,7 @@ def nbe.Engine.pi_apply
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 41) self pi a
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::instantiate]:
-    Source: 'src/nbe.rs', lines 4110:4-4129:5 -/
+    Source: 'src/nbe.rs', lines 4113:4-4132:5 -/
 @[irreducible]
 def nbe.Engine.instantiate
   (self : nbe.Engine) (p : nbe.V) (a : nbe.V) :
@@ -43497,7 +43639,7 @@ def nbe.Engine.instantiate
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 42) self p a
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::string_list]: loop 0:
-    Source: 'src/nbe.rs', lines 4157:8-4165:5 -/
+    Source: 'src/nbe.rs', lines 4160:8-4168:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.string_list_loop
   (self : nbe.Engine) (chars : alloc.vec.Vec Char) (of_nat : nbe.V)
@@ -43509,7 +43651,7 @@ def nbe.Engine.string_list_loop
     cons i
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::string_list]:
-    Source: 'src/nbe.rs', lines 4144:4-4165:5 -/
+    Source: 'src/nbe.rs', lines 4147:4-4168:5 -/
 @[irreducible]
 def nbe.Engine.string_list
   (self : nbe.Engine) (s : nbe.V) :
@@ -43518,7 +43660,7 @@ def nbe.Engine.string_list
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 44) self s
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::string_constructor]:
-    Source: 'src/nbe.rs', lines 4169:4-4177:5 -/
+    Source: 'src/nbe.rs', lines 4172:4-4180:5 -/
 @[irreducible]
 def nbe.Engine.string_constructor
   (self : nbe.Engine) (s : nbe.V) :
@@ -43527,7 +43669,7 @@ def nbe.Engine.string_constructor
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 45) self s
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::as_nat]:
-    Source: 'src/nbe.rs', lines 4216:4-4219:5 -/
+    Source: 'src/nbe.rs', lines 4219:4-4222:5 -/
 @[irreducible]
 def nbe.Engine.as_nat
   (self : nbe.Engine) (v : nbe.V) :
@@ -43537,7 +43679,7 @@ def nbe.Engine.as_nat
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 46) self v
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::nat_from_whnf]: loop 0:
-    Source: 'src/nbe.rs', lines 4229:12-4272:5 -/
+    Source: 'src/nbe.rs', lines 4232:12-4275:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.nat_from_whnf_loop0
   (self : nbe.Engine) (v : nbe.V) (succs : Std.U64)
@@ -43551,7 +43693,7 @@ def nbe.Engine.nat_from_whnf_loop0
     c
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::nat_from_whnf]:
-    Source: 'src/nbe.rs', lines 4225:4-4272:5 -/
+    Source: 'src/nbe.rs', lines 4228:4-4275:5 -/
 @[irreducible]
 def nbe.Engine.nat_from_whnf
   (self : nbe.Engine) (v : nbe.V) :
@@ -43561,7 +43703,7 @@ def nbe.Engine.nat_from_whnf
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 48) self v
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::whnf]:
-    Source: 'src/nbe.rs', lines 4276:4-4299:5 -/
+    Source: 'src/nbe.rs', lines 4279:4-4302:5 -/
 @[irreducible]
 def nbe.Engine.whnf
   (self : nbe.Engine) (v : nbe.V) :
@@ -43570,7 +43712,7 @@ def nbe.Engine.whnf
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 49) self v
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::observe_whnf]:
-    Source: 'src/nbe.rs', lines 4304:4-4316:5 -/
+    Source: 'src/nbe.rs', lines 4307:4-4319:5 -/
 @[irreducible]
 def nbe.Engine.observe_whnf
   (self : nbe.Engine) (v : nbe.V) («name» : Std.U32) (start : Std.Usize) :
@@ -43579,7 +43721,7 @@ def nbe.Engine.observe_whnf
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 50) self v «name» start
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::whnf_walk]:
-    Source: 'src/nbe.rs', lines 4323:4-4343:5 -/
+    Source: 'src/nbe.rs', lines 4326:4-4346:5 -/
 @[irreducible]
 def nbe.Engine.whnf_walk
   (self : nbe.Engine) (v : nbe.V) (scanning_nat : Bool) :
@@ -43588,7 +43730,7 @@ def nbe.Engine.whnf_walk
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 51) self v scanning_nat
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::whnf_walk_inner]: loop 0:
-    Source: 'src/nbe.rs', lines 4359:12-4438:5 -/
+    Source: 'src/nbe.rs', lines 4362:12-4441:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.whnf_walk_inner_loop0
   (cur : nbe.V) (self : nbe.Engine) (v : nbe.V) (scanning_nat : Bool)
@@ -43602,7 +43744,7 @@ def nbe.Engine.whnf_walk_inner_loop0
     scanning_nat owned trail loop_entry_vals tortoise power steps e c
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::whnf_walk_inner]:
-    Source: 'src/nbe.rs', lines 4345:4-4438:5 -/
+    Source: 'src/nbe.rs', lines 4348:4-4441:5 -/
 @[irreducible]
 def nbe.Engine.whnf_walk_inner
   (self : nbe.Engine) (v : nbe.V) (scanning_nat : Bool) (owned : Bool)
@@ -43614,7 +43756,7 @@ def nbe.Engine.whnf_walk_inner
     owned trail
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step]:
-    Source: 'src/nbe.rs', lines 4441:4-4486:5 -/
+    Source: 'src/nbe.rs', lines 4444:4-4489:5 -/
 @[irreducible]
 def nbe.Engine.step
   (self : nbe.Engine) (v : nbe.V) (whnf : Bool) :
@@ -43623,7 +43765,7 @@ def nbe.Engine.step
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 54) self v whnf
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step::{impl core::ops::function::FnOnce<(&'_7 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<core::option::Option<leap_kernel::nbe::V>, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_once]:
-    Source: 'src/nbe.rs', lines 4451:29-4483:9 -/
+    Source: 'src/nbe.rs', lines 4454:29-4486:9 -/
 @[irreducible]
 def
   nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once
@@ -43633,7 +43775,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 55) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::definition]:
-    Source: 'src/nbe.rs', lines 4514:4-4529:5 -/
+    Source: 'src/nbe.rs', lines 4517:4-4535:5 -/
 @[irreducible]
 def nbe.Engine.definition
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) :
@@ -43642,7 +43784,7 @@ def nbe.Engine.definition
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 56) self n levels
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::unfold]:
-    Source: 'src/nbe.rs', lines 4531:4-4536:5 -/
+    Source: 'src/nbe.rs', lines 4537:4-4542:5 -/
 @[irreducible]
 def nbe.Engine.unfold
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) (sp : Std.U32)
@@ -43652,7 +43794,7 @@ def nbe.Engine.unfold
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 57) self n levels sp whnf
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::unfold_body]:
-    Source: 'src/nbe.rs', lines 4538:4-4543:5 -/
+    Source: 'src/nbe.rs', lines 4544:4-4549:5 -/
 @[irreducible]
 def nbe.Engine.unfold_body
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) (sp : Std.U32) :
@@ -43661,7 +43803,7 @@ def nbe.Engine.unfold_body
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 58) self n levels sp
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::native_operands]:
-    Source: 'src/nbe.rs', lines 4596:4-4606:5 -/
+    Source: 'src/nbe.rs', lines 4602:4-4612:5 -/
 @[irreducible]
 def nbe.Engine.native_operands
   (self : nbe.Engine) (op : native.Op) (n : Std.U32) (arg0 : nbe.V)
@@ -43673,7 +43815,7 @@ def nbe.Engine.native_operands
     whnf
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::native_arithmetic]:
-    Source: 'src/nbe.rs', lines 4613:4-4718:5 -/
+    Source: 'src/nbe.rs', lines 4619:4-4724:5 -/
 @[irreducible]
 def nbe.Engine.native_arithmetic
   (self : nbe.Engine) (n : Std.U32) (sp : Std.U32) (whnf : Bool) :
@@ -43682,7 +43824,7 @@ def nbe.Engine.native_arithmetic
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 60) self n sp whnf
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::increment_operand]: loop 0:
-    Source: 'src/nbe.rs', lines 4728:12-4754:13 -/
+    Source: 'src/nbe.rs', lines 4734:12-4760:13 -/
 @[rust_loop, irreducible]
 def nbe.Engine.increment_operand_loop
   (self : nbe.Engine) (root : nbe.V) (add : Std.U32) (rhs : nbe.V)
@@ -43695,7 +43837,7 @@ def nbe.Engine.increment_operand_loop
     pending stamp_root e c
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::increment_operand]:
-    Source: 'src/nbe.rs', lines 4723:4-4794:5 -/
+    Source: 'src/nbe.rs', lines 4729:4-4800:5 -/
 @[irreducible]
 def nbe.Engine.increment_operand
   (self : nbe.Engine) (root : nbe.V) (add : Std.U32) (rhs : nbe.V) :
@@ -43705,7 +43847,7 @@ def nbe.Engine.increment_operand
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 62) self root add rhs
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::iota]:
-    Source: 'src/nbe.rs', lines 4812:4-4936:5 -/
+    Source: 'src/nbe.rs', lines 4818:4-4942:5 -/
 @[irreducible]
 def nbe.Engine.iota
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) (sp : Std.U32) :
@@ -43714,7 +43856,7 @@ def nbe.Engine.iota
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 63) self n levels sp
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::k_constructor]:
-    Source: 'src/nbe.rs', lines 4939:4-4963:5 -/
+    Source: 'src/nbe.rs', lines 4945:4-4969:5 -/
 @[irreducible]
 def nbe.Engine.k_constructor
   (self : nbe.Engine) (induct : Std.U32) (params : Std.Usize) (major : nbe.V) :
@@ -43724,7 +43866,7 @@ def nbe.Engine.k_constructor
     major
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::structure_eta]: loop 0:
-    Source: 'src/nbe.rs', lines 5065:8-5070:5 -/
+    Source: 'src/nbe.rs', lines 5071:8-5076:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.structure_eta_loop
   (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine)
@@ -43737,7 +43879,7 @@ def nbe.Engine.structure_eta_loop
     ctor_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::structure_eta]:
-    Source: 'src/nbe.rs', lines 4999:4-5070:5 -/
+    Source: 'src/nbe.rs', lines 5005:4-5076:5 -/
 @[irreducible]
 def nbe.Engine.structure_eta
   (self : nbe.Engine) (induct : Std.U32) (major : nbe.V) (single_rule : Bool) :
@@ -43747,7 +43889,7 @@ def nbe.Engine.structure_eta
     single_rule
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::proof_only_structure]: loop 0:
-    Source: 'src/nbe.rs', lines 5083:8-5092:5 -/
+    Source: 'src/nbe.rs', lines 5089:8-5098:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.proof_only_structure_loop
   (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (ty : nbe.V)
@@ -43760,7 +43902,7 @@ def nbe.Engine.proof_only_structure_loop
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 67) iter self ty start
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::proof_only_structure]:
-    Source: 'src/nbe.rs', lines 5074:4-5092:5 -/
+    Source: 'src/nbe.rs', lines 5080:4-5098:5 -/
 @[irreducible]
 def nbe.Engine.proof_only_structure
   (self : nbe.Engine) (induct : Std.U32) (ls : nbe.List) (sp : Std.U32) :
@@ -43769,7 +43911,7 @@ def nbe.Engine.proof_only_structure
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 68) self induct ls sp
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fields_are_proofs]:
-    Source: 'src/nbe.rs', lines 5096:4-5112:5 -/
+    Source: 'src/nbe.rs', lines 5102:4-5118:5 -/
 @[irreducible]
 def nbe.Engine.fields_are_proofs
   (self : nbe.Engine) (ty : nbe.V) :
@@ -43778,7 +43920,7 @@ def nbe.Engine.fields_are_proofs
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 69) self ty
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fields_are_proofs::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fields_are_proofs::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5108:24-5111:9 -/
+    Source: 'src/nbe.rs', lines 5114:24-5117:9 -/
 @[irreducible]
 def
   nbe.Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once
@@ -43789,7 +43931,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 70) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::major_premise]: loop 0:
-    Source: 'src/nbe.rs', lines 5132:8-5144:5 -/
+    Source: 'src/nbe.rs', lines 5138:8-5150:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.major_premise_loop
   («prefix» : Slice nbe.V)
@@ -43802,7 +43944,7 @@ def nbe.Engine.major_premise_loop
     levels ty
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::major_premise]:
-    Source: 'src/nbe.rs', lines 5130:4-5144:5 -/
+    Source: 'src/nbe.rs', lines 5136:4-5150:5 -/
 @[irreducible]
 def nbe.Engine.major_premise
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List)
@@ -43812,7 +43954,7 @@ def nbe.Engine.major_premise
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 72) self n levels «prefix»
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::constructor_of_family]: loop 0:
-    Source: 'src/nbe.rs', lines 5172:8-5179:5 -/
+    Source: 'src/nbe.rs', lines 5178:8-5185:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.constructor_of_family_loop
   (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (cs : Std.Usize)
@@ -43824,7 +43966,7 @@ def nbe.Engine.constructor_of_family_loop
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 73) iter self cs es
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::constructor_of_family]:
-    Source: 'src/nbe.rs', lines 5150:4-5179:5 -/
+    Source: 'src/nbe.rs', lines 5156:4-5185:5 -/
 @[irreducible]
 def nbe.Engine.constructor_of_family
   (self : nbe.Engine) (induct : Std.U32) (levels : nbe.List) (sp : Std.U32)
@@ -43835,7 +43977,7 @@ def nbe.Engine.constructor_of_family
     params expected
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::same_family_instance]: loop 0:
-    Source: 'src/nbe.rs', lines 5199:8-5206:5 -/
+    Source: 'src/nbe.rs', lines 5205:8-5212:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.same_family_instance_loop
   (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (as_ : Std.Usize)
@@ -43847,7 +43989,7 @@ def nbe.Engine.same_family_instance_loop
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 75) iter self as_ es
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::same_family_instance]:
-    Source: 'src/nbe.rs', lines 5180:4-5206:5 -/
+    Source: 'src/nbe.rs', lines 5186:4-5212:5 -/
 @[irreducible]
 def nbe.Engine.same_family_instance
   (self : nbe.Engine) (actual : nbe.V) (expected : nbe.V) :
@@ -43856,7 +43998,7 @@ def nbe.Engine.same_family_instance
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 76) self actual expected
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quot]:
-    Source: 'src/nbe.rs', lines 5211:4-5267:5 -/
+    Source: 'src/nbe.rs', lines 5217:4-5273:5 -/
 @[irreducible]
 def nbe.Engine.quot
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) (sp : Std.U32) :
@@ -43865,7 +44007,7 @@ def nbe.Engine.quot
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 77) self n levels sp
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::const_type]:
-    Source: 'src/nbe.rs', lines 5271:4-5291:5 -/
+    Source: 'src/nbe.rs', lines 5277:4-5297:5 -/
 @[irreducible]
 def nbe.Engine.const_type
   (self : nbe.Engine) (n : Std.U32) (levels : nbe.List) :
@@ -43874,7 +44016,7 @@ def nbe.Engine.const_type
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 78) self n levels
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::head_type]:
-    Source: 'src/nbe.rs', lines 5293:4-5303:5 -/
+    Source: 'src/nbe.rs', lines 5299:4-5309:5 -/
 @[irreducible]
 def nbe.Engine.head_type
   (self : nbe.Engine) (h : nbe.Head) :
@@ -43883,7 +44025,7 @@ def nbe.Engine.head_type
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 79) self h
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::value_type]:
-    Source: 'src/nbe.rs', lines 5306:4-5339:5 -/
+    Source: 'src/nbe.rs', lines 5312:4-5345:5 -/
 @[irreducible]
 def nbe.Engine.value_type
   (self : nbe.Engine) (v : nbe.V) :
@@ -43892,7 +44034,7 @@ def nbe.Engine.value_type
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 80) self v
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::value_type::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::value_type::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 5334:37-5334:69 -/
+    Source: 'src/nbe.rs', lines 5340:37-5340:69 -/
 @[irreducible]
 def
   nbe.Engine.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
@@ -43902,7 +44044,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 81) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::spine_type]: loop 0:
-    Source: 'src/nbe.rs', lines 5353:8-5381:5 -/
+    Source: 'src/nbe.rs', lines 5359:8-5387:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.spine_type_loop
   (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (h : nbe.Head)
@@ -43918,7 +44060,7 @@ def nbe.Engine.spine_type_loop
     t start len start1 len1 ty s s1 s2 e c e1 c1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::spine_type]:
-    Source: 'src/nbe.rs', lines 5343:4-5381:5 -/
+    Source: 'src/nbe.rs', lines 5349:4-5387:5 -/
 @[irreducible]
 def nbe.Engine.spine_type
   (self : nbe.Engine) (h : nbe.Head) (sp : Std.U32) (check1 : Bool) :
@@ -43927,7 +44069,7 @@ def nbe.Engine.spine_type
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 83) self h sp check1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_head_type]:
-    Source: 'src/nbe.rs', lines 5383:4-5393:5 -/
+    Source: 'src/nbe.rs', lines 5389:4-5399:5 -/
 @[irreducible]
 def nbe.Engine.checked_head_type
   (self : nbe.Engine) (h : nbe.Head) :
@@ -43936,7 +44078,7 @@ def nbe.Engine.checked_head_type
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 84) self h
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type]:
-    Source: 'src/nbe.rs', lines 5437:4-5494:5 -/
+    Source: 'src/nbe.rs', lines 5443:4-5500:5 -/
 @[irreducible]
 def nbe.Engine.checked_type
   (self : nbe.Engine) (v : nbe.V) :
@@ -43945,7 +44087,7 @@ def nbe.Engine.checked_type
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 85) self v
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5441:29-5491:9 -/
+    Source: 'src/nbe.rs', lines 5447:29-5497:9 -/
 @[irreducible]
 def
   nbe.Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once
@@ -43955,7 +44097,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 86) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 5461:29-5464:17 -/
+    Source: 'src/nbe.rs', lines 5467:29-5470:17 -/
 @[irreducible]
 def
   nbe.Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once
@@ -43966,7 +44108,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 87) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 5471:38-5475:17 -/
+    Source: 'src/nbe.rs', lines 5477:38-5481:17 -/
 @[irreducible]
 def
   nbe.Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once
@@ -43977,7 +44119,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 88) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{closure#2}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5482:39-5486:17 -/
+    Source: 'src/nbe.rs', lines 5488:39-5492:17 -/
 @[irreducible]
 def
   nbe.Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once
@@ -43988,7 +44130,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 89) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::value_sort_level]:
-    Source: 'src/nbe.rs', lines 5504:4-5514:5 -/
+    Source: 'src/nbe.rs', lines 5510:4-5520:5 -/
 @[irreducible]
 def nbe.Engine.value_sort_level
   (self : nbe.Engine) (ty : nbe.V) (source : nbe.V) :
@@ -43997,7 +44139,7 @@ def nbe.Engine.value_sort_level
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 90) self ty source
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::source_sort_level]:
-    Source: 'src/nbe.rs', lines 5517:4-5529:5 -/
+    Source: 'src/nbe.rs', lines 5523:4-5535:5 -/
 @[irreducible]
 def nbe.Engine.source_sort_level
   (self : nbe.Engine) (t : nbe.V) (env1 : nbe.EnvId) (source : Std.U32) :
@@ -44006,7 +44148,7 @@ def nbe.Engine.source_sort_level
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 91) self t env1 source
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::sort_level]:
-    Source: 'src/nbe.rs', lines 5531:4-5537:5 -/
+    Source: 'src/nbe.rs', lines 5537:4-5543:5 -/
 @[irreducible]
 def nbe.Engine.sort_level
   (self : nbe.Engine) (t : nbe.V) :
@@ -44015,7 +44157,7 @@ def nbe.Engine.sort_level
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 92) self t
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level]:
-    Source: 'src/nbe.rs', lines 5540:4-5561:5 -/
+    Source: 'src/nbe.rs', lines 5546:4-5567:5 -/
 @[irreducible]
 def nbe.Engine.type_level
   (self : nbe.Engine) (ty : nbe.V) :
@@ -44024,7 +44166,7 @@ def nbe.Engine.type_level
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 93) self ty
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5541:21-5560:9 -/
+    Source: 'src/nbe.rs', lines 5547:21-5566:9 -/
 @[irreducible]
 def
   nbe.Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once
@@ -44034,7 +44176,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 94) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{closure}::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{closure}::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5548:43-5551:21 -/
+    Source: 'src/nbe.rs', lines 5554:43-5557:21 -/
 @[irreducible]
 def
   nbe.Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once
@@ -44045,7 +44187,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 95) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type]:
-    Source: 'src/nbe.rs', lines 5564:4-5587:5 -/
+    Source: 'src/nbe.rs', lines 5570:4-5593:5 -/
 @[irreducible]
 def nbe.Engine.is_prop_type
   (self : nbe.Engine) (ty : nbe.V) :
@@ -44054,7 +44196,7 @@ def nbe.Engine.is_prop_type
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 96) self ty
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5569:29-5584:9 -/
+    Source: 'src/nbe.rs', lines 5575:29-5590:9 -/
 @[irreducible]
 def
   nbe.Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once
@@ -44064,7 +44206,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 97) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{closure}::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{closure}::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 5573:30-5576:17 -/
+    Source: 'src/nbe.rs', lines 5579:30-5582:17 -/
 @[irreducible]
 def
   nbe.Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once
@@ -44075,7 +44217,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 98) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::projection_type]: loop 0:
-    Source: 'src/nbe.rs', lines 5643:8-5680:5 -/
+    Source: 'src/nbe.rs', lines 5649:8-5686:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.projection_type_loop0
   (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (s : nbe.V)
@@ -44105,7 +44247,7 @@ def nbe.Engine.projection_type_loop0
     s9 e2 c2 s10 s11 s12 e3 c3
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::projection_type]: loop 1:
-    Source: 'src/nbe.rs', lines 5650:8-5680:5 -/
+    Source: 'src/nbe.rs', lines 5656:8-5686:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.projection_type_loop0_loop0
   (iter : core.ops.range.Range Std.U32) (self : nbe.Engine) (s : nbe.V)
@@ -44137,7 +44279,7 @@ def nbe.Engine.projection_type_loop0_loop0
     s9 e2 c2 s10 s11 s12 e3 c3 s13 s14 s15 e4 c4
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::projection_type]:
-    Source: 'src/nbe.rs', lines 5597:4-5680:5 -/
+    Source: 'src/nbe.rs', lines 5603:4-5686:5 -/
 @[irreducible]
 def nbe.Engine.projection_type
   (self : nbe.Engine) (s : nbe.V) (st : nbe.V) (n : Std.U32) (i : Std.U32)
@@ -44147,7 +44289,7 @@ def nbe.Engine.projection_type
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 101) self s st n i check1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer]:
-    Source: 'src/nbe.rs', lines 5695:4-5812:5 -/
+    Source: 'src/nbe.rs', lines 5701:4-5818:5 -/
 @[irreducible]
 def nbe.Engine.infer
   (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32) :
@@ -44156,7 +44298,7 @@ def nbe.Engine.infer
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 102) self check1 env1 e
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{impl core::ops::function::FnOnce<(&'_6 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'src/nbe.rs', lines 5783:41-5783:81 -/
+    Source: 'src/nbe.rs', lines 5789:41-5789:81 -/
 @[irreducible]
 def
   nbe.Engine.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once
@@ -44166,7 +44308,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 103) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{impl core::ops::function::FnOnce<(&'_7 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{closure#1}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_once]:
-    Source: 'src/nbe.rs', lines 5799:40-5799:80 -/
+    Source: 'src/nbe.rs', lines 5805:40-5805:80 -/
 @[irreducible]
 def
   nbe.Engine.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once
@@ -44176,7 +44318,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 104) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{impl core::ops::function::FnOnce<(&'_7 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{closure#2}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_once]:
-    Source: 'src/nbe.rs', lines 5807:37-5807:77 -/
+    Source: 'src/nbe.rs', lines 5813:37-5813:77 -/
 @[irreducible]
 def
   nbe.Engine.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once
@@ -44186,7 +44328,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 105) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]: loop 0:
-    Source: 'src/nbe.rs', lines 5830:20-5846:21 -/
+    Source: 'src/nbe.rs', lines 5836:20-5852:21 -/
 @[rust_loop, irreducible]
 def nbe.Engine.infer_compound_loop0
   (e : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e1 : Std.U32)
@@ -44202,7 +44344,7 @@ def nbe.Engine.infer_compound_loop0
     first_f first_a head hp args env2 args_len i e2 c
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]: loop 1:
-    Source: 'src/nbe.rs', lines 5901:16-6050:13 -/
+    Source: 'src/nbe.rs', lines 5907:16-6056:13 -/
 @[rust_loop, irreducible]
 def nbe.Engine.infer_compound_loop1
   (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32)
@@ -44221,7 +44363,7 @@ def nbe.Engine.infer_compound_loop1
     e2 c1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]: loop 3:
-    Source: 'src/nbe.rs', lines 5964:32-6012:33 -/
+    Source: 'src/nbe.rs', lines 5970:32-6018:33 -/
 @[rust_loop, irreducible]
 def nbe.Engine.infer_compound_loop1_loop1
   (e : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e1 : Std.U32)
@@ -44247,7 +44389,7 @@ def nbe.Engine.infer_compound_loop1_loop1
     s8 e5 c3
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]: loop 6:
-    Source: 'src/nbe.rs', lines 5964:32-6012:33 -/
+    Source: 'src/nbe.rs', lines 5970:32-6018:33 -/
 @[rust_loop, irreducible]
 def nbe.Engine.infer_compound_loop1_loop2
   (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32)
@@ -44270,7 +44412,7 @@ def nbe.Engine.infer_compound_loop1_loop2
     body cur_pi_expr pushed n i v e1 c args1 s s1 s2 e2 c1 s3 s4 s5 e3 c2
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound]:
-    Source: 'src/nbe.rs', lines 5814:4-6120:5 -/
+    Source: 'src/nbe.rs', lines 5820:4-6126:5 -/
 @[irreducible]
 def nbe.Engine.infer_compound
   (self : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : Std.U32)
@@ -44280,7 +44422,7 @@ def nbe.Engine.infer_compound
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 110) self check1 env1 e p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 5860:50-5863:21 -/
+    Source: 'src/nbe.rs', lines 5866:50-5869:21 -/
 @[irreducible]
 def
   nbe.Engine.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once
@@ -44291,7 +44433,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 111) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{closure#1}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 6059:48-6062:21 -/
+    Source: 'src/nbe.rs', lines 6065:48-6068:21 -/
 @[irreducible]
 def
   nbe.Engine.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once
@@ -44302,7 +44444,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 112) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{impl core::ops::function::FnOnce<(&'_6 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{closure#2}<'a, '_1, '_2, '_3, '_4, '_5>}::call_once]:
-    Source: 'src/nbe.rs', lines 6074:46-6078:17 -/
+    Source: 'src/nbe.rs', lines 6080:46-6084:17 -/
 @[irreducible]
 def
   nbe.Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once
@@ -44313,7 +44455,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 113) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_argument]:
-    Source: 'src/nbe.rs', lines 6123:4-6152:5 -/
+    Source: 'src/nbe.rs', lines 6129:4-6158:5 -/
 @[irreducible]
 def nbe.Engine.check_argument
   (self : nbe.Engine) (e : Std.U32) (env1 : nbe.EnvId) (a : Std.U32)
@@ -44324,7 +44466,7 @@ def nbe.Engine.check_argument
     fn_type remaining
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_types]:
-    Source: 'src/nbe.rs', lines 6157:4-6162:5 -/
+    Source: 'src/nbe.rs', lines 6163:4-6168:5 -/
 @[irreducible]
 def nbe.Engine.conv_types
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
@@ -44333,7 +44475,7 @@ def nbe.Engine.conv_types
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 115) self x y
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv]:
-    Source: 'src/nbe.rs', lines 6168:4-6181:5 -/
+    Source: 'src/nbe.rs', lines 6174:4-6187:5 -/
 @[irreducible]
 def nbe.Engine.conv
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
@@ -44342,7 +44484,7 @@ def nbe.Engine.conv
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 116) self x y
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner]: loop 0:
-    Source: 'src/nbe.rs', lines 6193:12-6237:5 -/
+    Source: 'src/nbe.rs', lines 6199:12-6243:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.conv_inner_loop0
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (eager : Std.Usize)
@@ -44355,7 +44497,7 @@ def nbe.Engine.conv_inner_loop0
     visited loop_entry_vals e c
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner]:
-    Source: 'src/nbe.rs', lines 6183:4-6237:5 -/
+    Source: 'src/nbe.rs', lines 6189:4-6243:5 -/
 @[irreducible]
 def nbe.Engine.conv_inner
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (eager : Std.Usize)
@@ -44368,7 +44510,7 @@ def nbe.Engine.conv_inner
     visited
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::Step, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 6224:31-6224:54 -/
+    Source: 'src/nbe.rs', lines 6230:31-6230:54 -/
 @[irreducible]
 def
   nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once
@@ -44378,7 +44520,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 119) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_step]:
-    Source: 'src/nbe.rs', lines 6267:4-6319:5 -/
+    Source: 'src/nbe.rs', lines 6273:4-6325:5 -/
 @[irreducible]
 def nbe.Engine.conv_step
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
@@ -44387,7 +44529,7 @@ def nbe.Engine.conv_step
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 120) self x y
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent]:
-    Source: 'src/nbe.rs', lines 6378:4-6401:5 -/
+    Source: 'src/nbe.rs', lines 6384:4-6407:5 -/
 @[irreducible]
 def nbe.Engine.congruent
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (budget : Std.U32) :
@@ -44396,7 +44538,7 @@ def nbe.Engine.congruent
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 121) self x y budget
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_body]:
-    Source: 'src/nbe.rs', lines 6405:4-6417:5 -/
+    Source: 'src/nbe.rs', lines 6411:4-6423:5 -/
 @[irreducible]
 def nbe.Engine.congruent_body
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (budget : Std.U32) :
@@ -44405,7 +44547,7 @@ def nbe.Engine.congruent_body
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 122) self x y budget
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_step]: loop 0:
-    Source: 'src/nbe.rs', lines 6437:16-6449:17 -/
+    Source: 'src/nbe.rs', lines 6443:16-6455:17 -/
 @[rust_loop, irreducible]
 def nbe.Engine.congruent_step_loop
   (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (x : nbe.V)
@@ -44422,7 +44564,7 @@ def nbe.Engine.congruent_step_loop
     hx sx hy sy hx1 sx1 hy1 sy1 ax ay len e c s s1 s2 e1 c1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_step]:
-    Source: 'src/nbe.rs', lines 6419:4-6475:5 -/
+    Source: 'src/nbe.rs', lines 6425:4-6481:5 -/
 @[irreducible]
 def nbe.Engine.congruent_step
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) (budget : Std.U32) :
@@ -44431,7 +44573,7 @@ def nbe.Engine.congruent_step
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 124) self x y budget
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_step::{impl core::ops::function::FnOnce<(&'_7 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_step::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_once]:
-    Source: 'src/nbe.rs', lines 6460:31-6471:17 -/
+    Source: 'src/nbe.rs', lines 6466:31-6477:17 -/
 @[irreducible]
 def
   nbe.Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once
@@ -44443,7 +44585,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 125) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_spines]: loop 0:
-    Source: 'src/nbe.rs', lines 6503:8-6513:5 -/
+    Source: 'src/nbe.rs', lines 6509:8-6519:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.conv_spines_loop
   (iter : core.ops.range.Range Std.Usize) (e : nbe.Engine) (x : nbe.V)
@@ -44460,7 +44602,7 @@ def nbe.Engine.conv_spines_loop
     lenx ay leny ignorable e1 c s s1 s2 e2 c1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_spines]:
-    Source: 'src/nbe.rs', lines 6478:4-6513:5 -/
+    Source: 'src/nbe.rs', lines 6484:4-6519:5 -/
 @[irreducible]
 def nbe.Engine.conv_spines
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
@@ -44469,7 +44611,7 @@ def nbe.Engine.conv_spines
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 127) self x y
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::probe_spines]: loop 0:
-    Source: 'src/nbe.rs', lines 6545:8-6566:5 -/
+    Source: 'src/nbe.rs', lines 6551:8-6572:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.probe_spines_loop
   (iter : core.ops.range.Range Std.Usize) (e : nbe.Engine) (x : nbe.V)
@@ -44500,7 +44642,7 @@ def nbe.Engine.probe_spines_loop
     lenx ay leny ignorable decided e1 c s s1 s2 e2 c1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::probe_spines]:
-    Source: 'src/nbe.rs', lines 6519:4-6566:5 -/
+    Source: 'src/nbe.rs', lines 6525:4-6572:5 -/
 @[irreducible]
 def nbe.Engine.probe_spines
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
@@ -44509,7 +44651,7 @@ def nbe.Engine.probe_spines
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 129) self x y
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_delta]:
-    Source: 'src/nbe.rs', lines 6568:4-6658:5 -/
+    Source: 'src/nbe.rs', lines 6574:4-6664:5 -/
 @[irreducible]
 def nbe.Engine.conv_delta
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
@@ -44518,7 +44660,7 @@ def nbe.Engine.conv_delta
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 130) self x y
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_cold]:
-    Source: 'src/nbe.rs', lines 6660:4-6694:5 -/
+    Source: 'src/nbe.rs', lines 6666:4-6700:5 -/
 @[irreducible]
 def nbe.Engine.conv_cold
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
@@ -44527,7 +44669,7 @@ def nbe.Engine.conv_cold
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 131) self x y
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::proof_irrelevant]:
-    Source: 'src/nbe.rs', lines 6697:4-6711:5 -/
+    Source: 'src/nbe.rs', lines 6703:4-6717:5 -/
 @[irreducible]
 def nbe.Engine.proof_irrelevant
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
@@ -44536,7 +44678,7 @@ def nbe.Engine.proof_irrelevant
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 132) self x y
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::static_proof]:
-    Source: 'src/nbe.rs', lines 6714:4-6732:5 -/
+    Source: 'src/nbe.rs', lines 6720:4-6738:5 -/
 @[irreducible]
 def nbe.Engine.static_proof
   (self : nbe.Engine) (v : nbe.V) :
@@ -44545,7 +44687,7 @@ def nbe.Engine.static_proof
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 133) self v
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::signature]:
-    Source: 'src/nbe.rs', lines 6739:4-6757:5 -/
+    Source: 'src/nbe.rs', lines 6745:4-6763:5 -/
 @[irreducible]
 def nbe.Engine.signature
   (self : nbe.Engine) (n : Std.U32) :
@@ -44554,7 +44696,7 @@ def nbe.Engine.signature
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 134) self n
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::declared_signature]:
-    Source: 'src/nbe.rs', lines 6761:4-6767:5 -/
+    Source: 'src/nbe.rs', lines 6767:4-6773:5 -/
 @[irreducible]
 def nbe.Engine.declared_signature
   (self : nbe.Engine) (n : Std.U32) :
@@ -44563,7 +44705,7 @@ def nbe.Engine.declared_signature
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 135) self n
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::telescope_signature]:
-    Source: 'src/nbe.rs', lines 6810:4-6839:5 -/
+    Source: 'src/nbe.rs', lines 6819:4-6848:5 -/
 @[irreducible]
 def nbe.Engine.telescope_signature
   (self : nbe.Engine) (t : nbe.V) (k : Std.U32) :
@@ -44572,7 +44714,7 @@ def nbe.Engine.telescope_signature
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 136) self t k
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::telescope_signature::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<leap_kernel::nbe::Signature, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::telescope_signature::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 6831:35-6834:9 -/
+    Source: 'src/nbe.rs', lines 6840:35-6843:9 -/
 @[irreducible]
 def
   nbe.Engine.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFail.call_once
@@ -44583,7 +44725,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 137) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_pis]:
-    Source: 'src/nbe.rs', lines 6841:4-6872:5 -/
+    Source: 'src/nbe.rs', lines 6850:4-6881:5 -/
 @[irreducible]
 def nbe.Engine.conv_pis
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
@@ -44592,7 +44734,7 @@ def nbe.Engine.conv_pis
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 138) self x y
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_pis::{impl core::ops::function::FnMut<(), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_pis::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_mut]: loop 0:
-    Source: 'src/nbe.rs', lines 6845:16-6869:10 -/
+    Source: 'src/nbe.rs', lines 6854:16-6878:10 -/
 @[rust_loop, irreducible]
 def
   nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop
@@ -44602,7 +44744,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 139) v v1 e i
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_pis::{impl core::ops::function::FnMut<(), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_pis::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_mut]:
-    Source: 'src/nbe.rs', lines 6843:19-6869:9 -/
+    Source: 'src/nbe.rs', lines 6852:19-6878:9 -/
 @[irreducible]
 def
   nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut
@@ -44615,7 +44757,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 140) c ()
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::body_type]:
-    Source: 'src/nbe.rs', lines 6875:4-6881:5 -/
+    Source: 'src/nbe.rs', lines 6884:4-6890:5 -/
 @[irreducible]
 def nbe.Engine.body_type
   (self : nbe.Engine) (lam : nbe.V) (v : nbe.V) :
@@ -44624,7 +44766,7 @@ def nbe.Engine.body_type
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 141) self lam v
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_lambdas]:
-    Source: 'src/nbe.rs', lines 6885:4-6916:5 -/
+    Source: 'src/nbe.rs', lines 6894:4-6925:5 -/
 @[irreducible]
 def nbe.Engine.conv_lambdas
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
@@ -44633,7 +44775,7 @@ def nbe.Engine.conv_lambdas
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 142) self x y
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_lambdas::{impl core::ops::function::FnMut<(), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_lambdas::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_mut]: loop 0:
-    Source: 'src/nbe.rs', lines 6889:16-6913:10 -/
+    Source: 'src/nbe.rs', lines 6898:16-6922:10 -/
 @[rust_loop, irreducible]
 def
   nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop
@@ -44643,7 +44785,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 143) v v1 e i
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_lambdas::{impl core::ops::function::FnMut<(), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_lambdas::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}::call_mut]:
-    Source: 'src/nbe.rs', lines 6887:19-6913:9 -/
+    Source: 'src/nbe.rs', lines 6896:19-6922:9 -/
 @[irreducible]
 def
   nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut
@@ -44656,7 +44798,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 144) c ()
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_eta]:
-    Source: 'src/nbe.rs', lines 6921:4-6942:5 -/
+    Source: 'src/nbe.rs', lines 6930:4-6951:5 -/
 @[irreducible]
 def nbe.Engine.conv_eta
   (self : nbe.Engine) (lam : nbe.V) (other : nbe.V) :
@@ -44665,7 +44807,7 @@ def nbe.Engine.conv_eta
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 145) self lam other
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_eta::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_eta::{closure}<'a, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/nbe.rs', lines 6932:23-6941:9 -/
+    Source: 'src/nbe.rs', lines 6941:23-6950:9 -/
 @[irreducible]
 def
   nbe.Engine.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once
@@ -44675,7 +44817,7 @@ def
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 146) c tupled_args
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_structure_eta]: loop 0:
-    Source: 'src/nbe.rs', lines 6970:8-6978:5 -/
+    Source: 'src/nbe.rs', lines 6979:8-6987:5 -/
 @[rust_loop, irreducible]
 def nbe.Engine.conv_structure_eta_loop
   (iter : core.ops.range.Range Std.Usize) (self : nbe.Engine) (x : nbe.V)
@@ -44688,7 +44830,7 @@ def nbe.Engine.conv_structure_eta_loop
     params start
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_structure_eta]:
-    Source: 'src/nbe.rs', lines 6946:4-6978:5 -/
+    Source: 'src/nbe.rs', lines 6955:4-6987:5 -/
 @[irreducible]
 def nbe.Engine.conv_structure_eta
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
@@ -44697,7 +44839,7 @@ def nbe.Engine.conv_structure_eta
   (aeneas_proj% nbe.reduction.Engine.scoped_whnf_fix 148) self x y
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_unit]:
-    Source: 'src/nbe.rs', lines 6981:4-7008:5 -/
+    Source: 'src/nbe.rs', lines 6990:4-7017:5 -/
 @[irreducible]
 def nbe.Engine.conv_unit
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
@@ -45017,7 +45159,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 3477:29-3477:58 -/
+    Source: 'src/nbe.rs', lines 3480:29-3480:58 -/
 @[reducible]
 def
   nbe.Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail
@@ -45028,7 +45170,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo_keyed::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 3511:29-3511:58 -/
+    Source: 'src/nbe.rs', lines 3514:29-3514:58 -/
 @[reducible]
 def
   nbe.Engine.eval_memo_keyed.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail
@@ -45039,7 +45181,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 3525:36-3525:65 -/
+    Source: 'src/nbe.rs', lines 3528:36-3528:65 -/
 @[reducible]
 def
   nbe.Engine.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail
@@ -45050,7 +45192,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_memo::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 3532:33-3532:63 -/
+    Source: 'src/nbe.rs', lines 3535:33-3535:63 -/
 @[reducible]
 def
   nbe.Engine.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail
@@ -45061,7 +45203,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step::{impl core::ops::function::FnOnce<(&'_7 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<core::option::Option<leap_kernel::nbe::V>, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::step::{closure}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}]
-    Source: 'src/nbe.rs', lines 4451:29-4483:9 -/
+    Source: 'src/nbe.rs', lines 4454:29-4486:9 -/
 @[reducible]
 def
   nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail
@@ -45072,7 +45214,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fields_are_proofs::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::fields_are_proofs::{closure}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 5108:24-5111:9 -/
+    Source: 'src/nbe.rs', lines 5114:24-5117:9 -/
 @[reducible]
 def
   nbe.Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail
@@ -45083,7 +45225,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::value_type::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::value_type::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 5334:37-5334:69 -/
+    Source: 'src/nbe.rs', lines 5340:37-5340:69 -/
 @[reducible]
 def
   nbe.Engine.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail
@@ -45094,7 +45236,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 5441:29-5491:9 -/
+    Source: 'src/nbe.rs', lines 5447:29-5497:9 -/
 @[reducible]
 def
   nbe.Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail
@@ -45105,7 +45247,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 5461:29-5464:17 -/
+    Source: 'src/nbe.rs', lines 5467:29-5470:17 -/
 @[reducible]
 def
   nbe.Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail
@@ -45116,7 +45258,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 5471:38-5475:17 -/
+    Source: 'src/nbe.rs', lines 5477:38-5481:17 -/
 @[reducible]
 def
   nbe.Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail
@@ -45128,7 +45270,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::checked_type::{closure}::{closure#2}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 5482:39-5486:17 -/
+    Source: 'src/nbe.rs', lines 5488:39-5492:17 -/
 @[reducible]
 def
   nbe.Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail
@@ -45140,7 +45282,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{closure}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 5541:21-5560:9 -/
+    Source: 'src/nbe.rs', lines 5547:21-5566:9 -/
 @[reducible]
 def
   nbe.Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail
@@ -45151,7 +45293,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{closure}::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_level::{closure}::{closure}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 5548:43-5551:21 -/
+    Source: 'src/nbe.rs', lines 5554:43-5557:21 -/
 @[reducible]
 def
   nbe.Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail
@@ -45162,7 +45304,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{closure}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 5569:29-5584:9 -/
+    Source: 'src/nbe.rs', lines 5575:29-5590:9 -/
 @[reducible]
 def
   nbe.Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail
@@ -45173,7 +45315,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{closure}::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_prop_type::{closure}::{closure}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 5573:30-5576:17 -/
+    Source: 'src/nbe.rs', lines 5579:30-5582:17 -/
 @[reducible]
 def
   nbe.Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail
@@ -45184,7 +45326,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{impl core::ops::function::FnOnce<(&'_6 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{closure}<'a, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/nbe.rs', lines 5783:41-5783:81 -/
+    Source: 'src/nbe.rs', lines 5789:41-5789:81 -/
 @[reducible]
 def
   nbe.Engine.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail
@@ -45195,7 +45337,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{impl core::ops::function::FnOnce<(&'_7 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{closure#1}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}]
-    Source: 'src/nbe.rs', lines 5799:40-5799:80 -/
+    Source: 'src/nbe.rs', lines 5805:40-5805:80 -/
 @[reducible]
 def
   nbe.Engine.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail
@@ -45206,7 +45348,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{impl core::ops::function::FnOnce<(&'_7 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer::{closure#2}<'a, '_1, '_2, '_3, '_4, '_5, '_6>}]
-    Source: 'src/nbe.rs', lines 5807:37-5807:77 -/
+    Source: 'src/nbe.rs', lines 5813:37-5813:77 -/
 @[reducible]
 def
   nbe.Engine.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail
@@ -45217,7 +45359,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 5860:50-5863:21 -/
+    Source: 'src/nbe.rs', lines 5866:50-5869:21 -/
 @[reducible]
 def
   nbe.Engine.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail
@@ -45228,7 +45370,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<leap_kernel::nbe::V, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{closure#1}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 6059:48-6062:21 -/
+    Source: 'src/nbe.rs', lines 6065:48-6068:21 -/
 @[reducible]
 def
   nbe.Engine.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail
@@ -45239,7 +45381,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{impl core::ops::function::FnOnce<(&'_6 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_compound::{closure#2}<'a, '_1, '_2, '_3, '_4, '_5>}]
-    Source: 'src/nbe.rs', lines 6074:46-6078:17 -/
+    Source: 'src/nbe.rs', lines 6080:46-6084:17 -/
 @[reducible]
 def
   nbe.Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail
@@ -45250,7 +45392,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<leap_kernel::nbe::Step, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_inner::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 6224:31-6224:54 -/
+    Source: 'src/nbe.rs', lines 6230:31-6230:54 -/
 @[reducible]
 def
   nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail
@@ -45261,7 +45403,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::telescope_signature::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<leap_kernel::nbe::Signature, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::telescope_signature::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 6831:35-6834:9 -/
+    Source: 'src/nbe.rs', lines 6840:35-6843:9 -/
 @[reducible]
 def
   nbe.Engine.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFail
@@ -45272,7 +45414,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_eta::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::nbe::Engine<'_2>, leap_kernel::nbe::V), core::result::Result<bool, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_eta::{closure}<'a, '_1, '_2, '_3, '_4>}]
-    Source: 'src/nbe.rs', lines 6932:23-6941:9 -/
+    Source: 'src/nbe.rs', lines 6941:23-6950:9 -/
 @[reducible]
 def
   nbe.Engine.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail
@@ -45283,7 +45425,7 @@ def
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::take_failure]:
-    Source: 'src/nbe.rs', lines 2070:4-2074:5 -/
+    Source: 'src/nbe.rs', lines 2073:4-2077:5 -/
 def nbe.Engine.take_failure
   (self : nbe.Engine) : Result (nbe.Failure × nbe.Engine) := do
   let (o, o1) := core.option.Option.take self.failure
@@ -45293,12 +45435,12 @@ def nbe.Engine.take_failure
   _root_.Aeneas.Std.Result.ok (f, { self with failure := o1 })
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::wanted]:
-    Source: 'src/nbe.rs', lines 1990:4-1992:5 -/
+    Source: 'src/nbe.rs', lines 1993:4-1995:5 -/
 def nbe.Engine.impl.wanted (self : nbe.Engine) : Result (Option Std.U32) := do
   _root_.Aeneas.Std.Result.ok self.wanted
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::export_level]:
-    Source: 'src/nbe.rs', lines 3302:4-3311:5 -/
+    Source: 'src/nbe.rs', lines 3305:4-3314:5 -/
 def nbe.Engine.export_level
   (self : nbe.Engine) (l : Std.U32) : Result (Std.U32 × nbe.Engine) := do
   let i ← lift (UScalar.cast .Usize l)
@@ -45329,7 +45471,7 @@ def nbe.Engine.export_level
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quote::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quote::{closure}<'a, '_1, '_2, '_3>}::call_once]: loop 0:
-    Source: 'src/nbe.rs', lines 7057:24-7059:25 -/
+    Source: 'src/nbe.rs', lines 7066:24-7068:25 -/
 @[rust_loop]
 def
   nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0
@@ -45360,7 +45502,7 @@ partial_fixpoint monotonicity by kernel_monotonicity
 mutual
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quote]:
-    Source: 'src/nbe.rs', lines 7013:4-7072:5 -/
+    Source: 'src/nbe.rs', lines 7022:4-7081:5 -/
 def nbe.Engine.quote
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
@@ -45381,7 +45523,7 @@ def nbe.Engine.quote
 partial_fixpoint
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quote::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quote::{closure}<'a, '_1, '_2, '_3>}::call_once]: loop 1:
-    Source: 'src/nbe.rs', lines 7064:16-7070:13 -/
+    Source: 'src/nbe.rs', lines 7073:16-7079:13 -/
 @[rust_loop]
 def
   nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop1
@@ -45410,7 +45552,7 @@ def
 partial_fixpoint
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quote::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quote::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 7014:21-7071:9 -/
+    Source: 'src/nbe.rs', lines 7023:21-7080:9 -/
 def
   nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once
   (c : nbe.Engine.quote.closure) (tupled_args : nbe.Engine) :
@@ -45545,7 +45687,7 @@ def
 partial_fixpoint
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quote_body]:
-    Source: 'src/nbe.rs', lines 7074:4-7081:5 -/
+    Source: 'src/nbe.rs', lines 7083:4-7090:5 -/
 def nbe.Engine.quote_body
   (self : nbe.Engine) (v : nbe.V) (x : nbe.V) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
@@ -45574,7 +45716,7 @@ partial_fixpoint
 end
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quote::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::nbe::Engine<'_2>,), core::result::Result<u32, leap_kernel::nbe::Fail>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quote::{closure}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 7014:21-7071:9 -/
+    Source: 'src/nbe.rs', lines 7023:21-7080:9 -/
 @[reducible]
 def
   nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail
@@ -48264,7 +48406,7 @@ def nbe.diagnostic.verdict
         _root_.Aeneas.Std.Result.ok (core.result.Result.Err error3, engine2)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::level_of_sort]:
-    Source: 'src/nbe.rs', lines 7265:4-7268:5 -/
+    Source: 'src/nbe.rs', lines 7274:4-7277:5 -/
 def nbe.Engine.level_of_sort
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result Std.U32 (error_ast.Error error.Diagnostic)) ×
@@ -48274,7 +48416,7 @@ def nbe.Engine.level_of_sort
   nbe.diagnostic.verdict self1 r
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::infer_term]:
-    Source: 'src/nbe.rs', lines 7245:4-7248:5 -/
+    Source: 'src/nbe.rs', lines 7254:4-7257:5 -/
 def nbe.Engine.infer_term
   (self : nbe.Engine) (check1 : Bool) (e : Std.U32) :
   Result ((core.result.Result nbe.V (error_ast.Error error.Diagnostic)) ×
@@ -48284,7 +48426,7 @@ def nbe.Engine.infer_term
   nbe.diagnostic.verdict self1 r
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::type_expected]:
-    Source: 'src/nbe.rs', lines 7251:4-7262:5 -/
+    Source: 'src/nbe.rs', lines 7260:4-7271:5 -/
 def nbe.Engine.type_expected
   {T1 : Type _} (coreconvertIntoT1StringInst : core.convert.Into T1 String)
   (self : nbe.Engine) (error1 : error_ast.Error error.Diagnostic)
@@ -48662,7 +48804,7 @@ def term.Terms.abstract_free
   else term.scope_adapter.close self e var depth
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::locals]:
-    Source: 'src/nbe.rs', lines 1998:4-2000:5 -/
+    Source: 'src/nbe.rs', lines 2001:4-2003:5 -/
 def nbe.Engine.impl.locals
   (self : nbe.Engine) : Result (Slice (Std.U32 × (Option Std.U32))) := do
   _root_.Aeneas.Std.Result.ok (alloc.vec.Vec.deref self.locals)
@@ -49091,7 +49233,7 @@ def check.Checker.bind
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::push_local]:
-    Source: 'src/nbe.rs', lines 2007:4-2012:5 -/
+    Source: 'src/nbe.rs', lines 2010:4-2015:5 -/
 def nbe.Engine.push_local
   (self : nbe.Engine) (ty : Std.U32) (value : Option Std.U32) :
   Result (Std.U32 × nbe.Engine)
@@ -49123,7 +49265,7 @@ def check.Checker.local
       { self with en := { e with t, local_binders := v } })
 
 /-- [leap_kernel::quotient::check_quotient_type]:
-    Source: 'src/quotient.rs', lines 282:0-342:1 -/
+    Source: 'src/quotient.rs', lines 285:0-345:1 -/
 def quotient.check_quotient_type
   (ck : check.Checker) (d : env.Decl) (kind : Str) (quot : Std.U32)
   (mk : Std.U32) (eq : Std.U32) (u : Std.U32) (v : Std.U32) :
@@ -49241,7 +49383,7 @@ def quotient.check_quotient_type
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, ck6)
 
 /-- [leap_kernel::quotient::check_eq]:
-    Source: 'src/quotient.rs', lines 251:0-278:1 -/
+    Source: 'src/quotient.rs', lines 254:0-281:1 -/
 def quotient.check_eq
   (ck : check.Checker) (eq : Std.U32) (eu : Std.U32) (eq_info : env.Decl)
   (eq_ctor : env.Decl) :
@@ -49310,12 +49452,30 @@ def nbe.Known.NONE : nbe.Known :=
     and := none
   }
 
-/-- [leap_kernel::synthetic::{leap_kernel::synthetic::Context}::LIVE]
-    Source: 'src/synthetic.rs', lines 71:4-71:139 -/
-@[global_simps, irreducible]
-def synthetic.Context.LIVE : synthetic.Context :=
+/-- [leap_kernel::synthetic::{leap_kernel::synthetic::Context}::live_with_opaque]:
+    Source: 'src/synthetic.rs', lines 120:4-128:5 -/
+def synthetic.Context.live_with_opaque
+  («opaque» : Option (alloc.sync.Arc synthetic.OpaqueMask)) :
+  Result synthetic.Context
+  := do
   let a := Array.repeat 25#usize none
-  { generation := 0#u64, names := a, known := nbe.Known.NONE, live := true }
+  _root_.Aeneas.Std.Result.ok
+    {
+      generation := 0#u64,
+      names := a,
+      known := nbe.Known.NONE,
+      live := true,
+      «opaque»
+    }
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::live_context]:
+    Source: 'src/parse/views.rs', lines 936:4-938:5 -/
+def parse.views.Input.live_context
+  (self : parse.Input) : Result synthetic.Context := do
+  let o ←
+    core.option.Option.Insts.CoreCloneClone.clone (core.clone.CloneArc
+      synthetic.OpaqueMask) self.views.current_opaque
+  synthetic.Context.live_with_opaque o
 
 /-- [leap_kernel::table::{impl core::default::Default for leap_kernel::table::Lossy<BITS>}::default]:
     Source: 'src/table.rs', lines 235:4-242:5
@@ -49624,7 +49784,7 @@ def env.Environment.get
     o (self, n)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::into_parts]:
-    Source: 'src/nbe.rs', lines 2015:4-2017:5 -/
+    Source: 'src/nbe.rs', lines 2018:4-2020:5 -/
 def nbe.Engine.into_parts
   (self : nbe.Engine) : Result (term.Terms × nbe.Store) := do
   _root_.Aeneas.Std.Result.ok (self.t, self.s)
@@ -49636,7 +49796,7 @@ def check.Checker.into_parts
   nbe.Engine.into_parts self.en
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::env::CheckingCache,), core::option::Option<&'_3 [leap_kernel::env::DeclMeta]>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{closure#2}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 1916:26-1916:52 -/
+    Source: 'src/nbe.rs', lines 1919:26-1919:52 -/
 def
   nbe.Engine.new.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1CheckingCacheOptionShared2SliceDeclMeta.call_once
   (_ : nbe.Engine.new.closure_2) (tupled_args : env.CheckingCache) :
@@ -49646,7 +49806,7 @@ def
     tupled_args.decl_meta
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::env::CheckingCache,), core::option::Option<&'_3 [leap_kernel::env::DeclMeta]>> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{closure#2}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 1916:26-1916:52 -/
+    Source: 'src/nbe.rs', lines 1919:26-1919:52 -/
 @[reducible]
 def
   nbe.Engine.new.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1CheckingCacheOptionShared2SliceDeclMeta
@@ -49669,7 +49829,7 @@ def storage.Base.contiguous
   _root_.Aeneas.Std.Result.ok (alloc.vec.Vec.deref self.values)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::term::Frozen,), &'_3 [[u32; 2usize]]> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{closure#1}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 1913:38-1913:64 -/
+    Source: 'src/nbe.rs', lines 1916:38-1916:64 -/
 def
   nbe.Engine.new.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1FrozenShared2SliceArrayU322.call_once
   (_ : nbe.Engine.new.closure_1) (tupled_args : term.Frozen) :
@@ -49679,7 +49839,7 @@ def
   storage.Base.contiguous b
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::term::Frozen,), &'_3 [[u32; 2usize]]> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{closure#1}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 1913:38-1913:64 -/
+    Source: 'src/nbe.rs', lines 1916:38-1916:64 -/
 @[reducible]
 def
   nbe.Engine.new.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1FrozenShared2SliceArrayU322
@@ -49696,7 +49856,7 @@ def term.Frozen.impl.packed
   _root_.Aeneas.Std.Result.ok (alloc.sync.Arc.deref self.packed)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::term::Frozen,), &'_3 [leap_kernel::scope_backend::PackedNode]> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{closure}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/nbe.rs', lines 1912:39-1912:66 -/
+    Source: 'src/nbe.rs', lines 1915:39-1915:66 -/
 def
   nbe.Engine.new.closure.Insts.CoreOpsFunctionFnOnceTupleShared1FrozenShared2SlicePackedNode.call_once
   (_ : nbe.Engine.new.closure) (tupled_args : term.Frozen) :
@@ -49706,7 +49866,7 @@ def
   storage.Base.contiguous b
 
 /-- Trait implementation: [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{impl core::ops::function::FnOnce<(&'_2 leap_kernel::term::Frozen,), &'_3 [leap_kernel::scope_backend::PackedNode]> for leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new::{closure}<'a, '_1, '_2, '_3>}]
-    Source: 'src/nbe.rs', lines 1912:39-1912:66 -/
+    Source: 'src/nbe.rs', lines 1915:39-1915:66 -/
 @[reducible]
 def
   nbe.Engine.new.closure.Insts.CoreOpsFunctionFnOnceTupleShared1FrozenShared2SlicePackedNode
@@ -49717,7 +49877,7 @@ def
 }
 
 /-- [leap_kernel::synthetic::known::{impl core::ops::function::Fn<(&'_1 str,), core::option::Option<u32>> for leap_kernel::synthetic::known::{closure}<'_0>}::call]:
-    Source: 'src/synthetic.rs', lines 106:36-106:76 -/
+    Source: 'src/synthetic.rs', lines 183:36-183:76 -/
 def
   synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call
   (c : synthetic.known.closure) (tupled_args : Str) :
@@ -49735,7 +49895,7 @@ def
   core.option.OptionShared0T.copied core.marker.CopyU32 o
 
 /-- [leap_kernel::synthetic::known::{impl core::ops::function::FnMut<(&'_1 str,), core::option::Option<u32>> for leap_kernel::synthetic::known::{closure}<'_0>}::call_mut]:
-    Source: 'src/synthetic.rs', lines 106:36-106:76 -/
+    Source: 'src/synthetic.rs', lines 183:36-183:76 -/
 def
   synthetic.known.closure.Insts.CoreOpsFunctionFnMutTupleShared1StrOptionU32.call_mut
   (state : synthetic.known.closure) (args : Str) :
@@ -49747,7 +49907,7 @@ def
   _root_.Aeneas.Std.Result.ok (o, state)
 
 /-- [leap_kernel::synthetic::known::{impl core::ops::function::FnOnce<(&'_1 str,), core::option::Option<u32>> for leap_kernel::synthetic::known::{closure}<'_0>}::call_once]:
-    Source: 'src/synthetic.rs', lines 106:36-106:76 -/
+    Source: 'src/synthetic.rs', lines 183:36-183:76 -/
 def
   synthetic.known.closure.Insts.CoreOpsFunctionFnOnceTupleShared1StrOptionU32.call_once
   (c : synthetic.known.closure) (s : Str) : Result (Option Std.U32) := do
@@ -49757,7 +49917,7 @@ def
   _root_.Aeneas.Std.Result.ok o
 
 /-- Trait implementation: [leap_kernel::synthetic::known::{impl core::ops::function::FnOnce<(&'_1 str,), core::option::Option<u32>> for leap_kernel::synthetic::known::{closure}<'_0>}]
-    Source: 'src/synthetic.rs', lines 106:36-106:76 -/
+    Source: 'src/synthetic.rs', lines 183:36-183:76 -/
 @[reducible]
 def synthetic.known.closure.Insts.CoreOpsFunctionFnOnceTupleShared1StrOptionU32
   : core.ops.function.FnOnce synthetic.known.closure Str (Option Std.U32) := {
@@ -49766,7 +49926,7 @@ def synthetic.known.closure.Insts.CoreOpsFunctionFnOnceTupleShared1StrOptionU32
 }
 
 /-- Trait implementation: [leap_kernel::synthetic::known::{impl core::ops::function::FnMut<(&'_1 str,), core::option::Option<u32>> for leap_kernel::synthetic::known::{closure}<'_0>}]
-    Source: 'src/synthetic.rs', lines 106:36-106:76 -/
+    Source: 'src/synthetic.rs', lines 183:36-183:76 -/
 @[reducible]
 def synthetic.known.closure.Insts.CoreOpsFunctionFnMutTupleShared1StrOptionU32
   : core.ops.function.FnMut synthetic.known.closure Str (Option Std.U32) := {
@@ -49777,7 +49937,7 @@ def synthetic.known.closure.Insts.CoreOpsFunctionFnMutTupleShared1StrOptionU32
 }
 
 /-- Trait implementation: [leap_kernel::synthetic::known::{impl core::ops::function::Fn<(&'_1 str,), core::option::Option<u32>> for leap_kernel::synthetic::known::{closure}<'_0>}]
-    Source: 'src/synthetic.rs', lines 106:36-106:76 -/
+    Source: 'src/synthetic.rs', lines 183:36-183:76 -/
 @[reducible]
 def synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32 :
   core.ops.function.Fn synthetic.known.closure Str (Option Std.U32) := {
@@ -49850,7 +50010,7 @@ def nbe.Known.resolved
     }
 
 /-- [leap_kernel::synthetic::known]:
-    Source: 'src/synthetic.rs', lines 104:0-110:1 -/
+    Source: 'src/synthetic.rs', lines 181:0-187:1 -/
 def synthetic.known
   (env1 : env.Environment) (context : synthetic.Context) :
   Result nbe.Known
@@ -50002,7 +50162,7 @@ def limits.Budget.unlimited : Result limits.Budget := do
     { left := core.num.U64.MAX, cancel := ct, reached := none }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::new]:
-    Source: 'src/nbe.rs', lines 1876:4-1953:5 -/
+    Source: 'src/nbe.rs', lines 1879:4-1956:5 -/
 def nbe.Engine.new
   (config : limits.Config) (t : term.Terms) (frozen : Option term.Frozen)
   (env1 : env.Environment) (context : synthetic.Context) (s : nbe.Store)
@@ -50179,7 +50339,7 @@ def check.Checker.new
   check.Checker.with_safety config t env1 context store params false
 
 /-- [leap_kernel::quotient::check_primitive]:
-    Source: 'src/quotient.rs', lines 158:0-237:1 -/
+    Source: 'src/quotient.rs', lines 159:0-240:1 -/
 def quotient.check_primitive
   (config : limits.Config) (input : parse.Input) (d : env.Decl) (kind : Str)
   (quot : Std.U32) (mk : Std.U32) (eq : Option Std.U32) :
@@ -50476,6 +50636,9 @@ def quotient.check_primitive
                                         let (eu, t2) ←
                                           term.Terms.level t1
                                             (level_ast.Univ.Param i7)
+                                        let live ←
+                                          parse.views.Input.live_context
+                                            { input with t := t2 }
                                         let (t3, _) ←
                                           core.mem.take
                                             term.Terms.Insts.CoreDefaultDefault
@@ -50487,8 +50650,7 @@ def quotient.check_primitive
                                             core.clone.CloneU32 val.params
                                         let eqcheck ←
                                           check.Checker.new config t3 
-                                            input.env synthetic.Context.LIVE s4
-                                            v1
+                                            input.env live s4 v1
                                         let (r2, eqcheck1) ←
                                           quotient.check_eq eqcheck eq1 eu val
                                             d1
@@ -50544,11 +50706,11 @@ def quotient.check_primitive
         match s2 with
         | Sum.inl p =>
           let (t2, eq1) := p
+          let live ← parse.views.Input.live_context { input with t := t2 }
           let (t3, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault t2
           let s3 ← nbe.Store.Insts.CoreDefaultDefault.default
           let v1 ← alloc.vec.CloneVec.clone core.clone.CloneU32 d.params
-          let ck ←
-            check.Checker.new config t3 input.env synthetic.Context.LIVE s3 v1
+          let ck ← check.Checker.new config t3 input.env live s3 v1
           let i2 ← lift (core.option.Option.unwrap_or eq1 0#u32)
           let (r, ck1) ← quotient.check_quotient_type ck d kind quot mk i2 u v
           let (t4, _) ← check.Checker.into_parts ck1
@@ -50558,7 +50720,7 @@ def quotient.check_primitive
     | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::quotient::first_constructor]:
-    Source: 'src/quotient.rs', lines 64:0-78:1 -/
+    Source: 'src/quotient.rs', lines 65:0-79:1 -/
 def quotient.first_constructor
   (input : parse.Input) (n : Std.U32) : Result (Option Std.U32) := do
   let r ← env.Environment.get input.env n
@@ -50614,7 +50776,7 @@ def quotient.primitive_name
           _root_.Aeneas.Std.Result.ok (core.result.Result.Err e)
 
 /-- [leap_kernel::synthetic::is_spelling::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<str>,), bool> for leap_kernel::synthetic::is_spelling::{closure}<'_0>}::call_once]:
-    Source: 'src/synthetic.rs', lines 51:48-51:79 -/
+    Source: 'src/synthetic.rs', lines 52:48-52:79 -/
 def
   synthetic.is_spelling.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcStrBool.call_once
   (_ : synthetic.is_spelling.closure) (tupled_args : alloc.sync.Arc Str) :
@@ -50625,7 +50787,7 @@ def
   _root_.Aeneas.Std.Result.ok (core.option.Option.is_some o)
 
 /-- Trait implementation: [leap_kernel::synthetic::is_spelling::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<str>,), bool> for leap_kernel::synthetic::is_spelling::{closure}<'_0>}]
-    Source: 'src/synthetic.rs', lines 51:48-51:79 -/
+    Source: 'src/synthetic.rs', lines 52:48-52:79 -/
 @[reducible]
 def
   synthetic.is_spelling.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcStrBool
@@ -50636,7 +50798,7 @@ def
 }
 
 /-- [leap_kernel::synthetic::is_spelling]:
-    Source: 'src/synthetic.rs', lines 50:0-52:1 -/
+    Source: 'src/synthetic.rs', lines 51:0-53:1 -/
 def synthetic.is_spelling
   (env1 : env.Environment) (n : Std.U32) : Result Bool := do
   let a ← env.Environment.impl.names env1
@@ -50649,7 +50811,7 @@ def synthetic.is_spelling
     o ()
 
 /-- [leap_kernel::synthetic::{leap_kernel::synthetic::Context}::resolves_as]:
-    Source: 'src/synthetic.rs', lines 86:4-88:5 -/
+    Source: 'src/synthetic.rs', lines 163:4-165:5 -/
 def synthetic.Context.resolves_as
   (self : synthetic.Context) (names : Array (Option Std.U32) 25#usize) :
   Result Bool
@@ -50658,8 +50820,23 @@ def synthetic.Context.resolves_as
     (core.option.Option.Insts.CoreCmpPartialEqOption core.cmp.PartialEqU32)
     self.names names
 
+/-- [leap_kernel::synthetic::{leap_kernel::synthetic::Context}::refreshed_mask]:
+    Source: 'src/synthetic.rs', lines 116:4-118:5 -/
+def synthetic.Context.refreshed_mask
+  (self : synthetic.Context) (force : Bool)
+  (active : Option (alloc.sync.Arc synthetic.OpaqueMask)) :
+  Result (Option (alloc.sync.Arc synthetic.OpaqueMask))
+  := do
+  if force
+  then
+    core.option.Option.Insts.CoreCloneClone.clone (core.clone.CloneArc
+      synthetic.OpaqueMask) active
+  else
+    core.option.Option.Insts.CoreCloneClone.clone (core.clone.CloneArc
+      synthetic.OpaqueMask) self.opaque
+
 /-- [leap_kernel::synthetic::{leap_kernel::synthetic::Context}::new::{closure}::{impl core::ops::function::FnOnce<(usize,), core::option::Option<u32>> for leap_kernel::synthetic::{leap_kernel::synthetic::Context}::new::{closure}::{closure}<'_0>}::call_once]:
-    Source: 'src/synthetic.rs', lines 73:79-73:91 -/
+    Source: 'src/synthetic.rs', lines 111:79-111:91 -/
 def
   synthetic.Context.new.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleUsizeOptionU32.call_once
   (c : synthetic.Context.new.closure.closure') (tupled_args : Std.Usize) :
@@ -50668,7 +50845,7 @@ def
   Array.index_usize c tupled_args
 
 /-- Trait implementation: [leap_kernel::synthetic::{leap_kernel::synthetic::Context}::new::{closure}::{impl core::ops::function::FnOnce<(usize,), core::option::Option<u32>> for leap_kernel::synthetic::{leap_kernel::synthetic::Context}::new::{closure}::{closure}<'_0>}]
-    Source: 'src/synthetic.rs', lines 73:79-73:91 -/
+    Source: 'src/synthetic.rs', lines 111:79-111:91 -/
 @[reducible]
 def
   synthetic.Context.new.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleUsizeOptionU32
@@ -50679,7 +50856,7 @@ def
 }
 
 /-- [leap_kernel::synthetic::{leap_kernel::synthetic::Context}::new::{impl core::ops::function::Fn<(&'_1 str,), core::option::Option<u32>> for leap_kernel::synthetic::{leap_kernel::synthetic::Context}::new::{closure}<'_0>}::call]:
-    Source: 'src/synthetic.rs', lines 73:48-73:92 -/
+    Source: 'src/synthetic.rs', lines 111:48-111:92 -/
 def
   synthetic.Context.new.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call
   (c : synthetic.Context.new.closure) (tupled_args : Str) :
@@ -50691,7 +50868,7 @@ def
     o c
 
 /-- [leap_kernel::synthetic::{leap_kernel::synthetic::Context}::new::{impl core::ops::function::FnMut<(&'_1 str,), core::option::Option<u32>> for leap_kernel::synthetic::{leap_kernel::synthetic::Context}::new::{closure}<'_0>}::call_mut]:
-    Source: 'src/synthetic.rs', lines 73:48-73:92 -/
+    Source: 'src/synthetic.rs', lines 111:48-111:92 -/
 def
   synthetic.Context.new.closure.Insts.CoreOpsFunctionFnMutTupleShared1StrOptionU32.call_mut
   (state : synthetic.Context.new.closure) (args : Str) :
@@ -50703,7 +50880,7 @@ def
   _root_.Aeneas.Std.Result.ok (o, state)
 
 /-- [leap_kernel::synthetic::{leap_kernel::synthetic::Context}::new::{impl core::ops::function::FnOnce<(&'_1 str,), core::option::Option<u32>> for leap_kernel::synthetic::{leap_kernel::synthetic::Context}::new::{closure}<'_0>}::call_once]:
-    Source: 'src/synthetic.rs', lines 73:48-73:92 -/
+    Source: 'src/synthetic.rs', lines 111:48-111:92 -/
 def
   synthetic.Context.new.closure.Insts.CoreOpsFunctionFnOnceTupleShared1StrOptionU32.call_once
   (c : synthetic.Context.new.closure) (s : Str) : Result (Option Std.U32) := do
@@ -50713,7 +50890,7 @@ def
   _root_.Aeneas.Std.Result.ok o
 
 /-- Trait implementation: [leap_kernel::synthetic::{leap_kernel::synthetic::Context}::new::{impl core::ops::function::FnOnce<(&'_1 str,), core::option::Option<u32>> for leap_kernel::synthetic::{leap_kernel::synthetic::Context}::new::{closure}<'_0>}]
-    Source: 'src/synthetic.rs', lines 73:48-73:92 -/
+    Source: 'src/synthetic.rs', lines 111:48-111:92 -/
 @[reducible]
 def
   synthetic.Context.new.closure.Insts.CoreOpsFunctionFnOnceTupleShared1StrOptionU32
@@ -50724,7 +50901,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::synthetic::{leap_kernel::synthetic::Context}::new::{impl core::ops::function::FnMut<(&'_1 str,), core::option::Option<u32>> for leap_kernel::synthetic::{leap_kernel::synthetic::Context}::new::{closure}<'_0>}]
-    Source: 'src/synthetic.rs', lines 73:48-73:92 -/
+    Source: 'src/synthetic.rs', lines 111:48-111:92 -/
 @[reducible]
 def
   synthetic.Context.new.closure.Insts.CoreOpsFunctionFnMutTupleShared1StrOptionU32
@@ -50737,7 +50914,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::synthetic::{leap_kernel::synthetic::Context}::new::{impl core::ops::function::Fn<(&'_1 str,), core::option::Option<u32>> for leap_kernel::synthetic::{leap_kernel::synthetic::Context}::new::{closure}<'_0>}]
-    Source: 'src/synthetic.rs', lines 73:48-73:92 -/
+    Source: 'src/synthetic.rs', lines 111:48-111:92 -/
 @[reducible]
 def
   synthetic.Context.new.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32
@@ -50750,19 +50927,21 @@ def
 }
 
 /-- [leap_kernel::synthetic::{leap_kernel::synthetic::Context}::new]:
-    Source: 'src/synthetic.rs', lines 72:4-75:5 -/
+    Source: 'src/synthetic.rs', lines 110:4-113:5 -/
 def synthetic.Context.new
-  (generation : Std.U64) (names : Array (Option Std.U32) 25#usize) :
+  (generation : Std.U64) (names : Array (Option Std.U32) 25#usize)
+  («opaque» : Option (alloc.sync.Arc synthetic.OpaqueMask)) :
   Result synthetic.Context
   := do
   let known ←
     nbe.Known.resolved
       synthetic.Context.new.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32
       names
-  _root_.Aeneas.Std.Result.ok { generation, names, known, live := false }
+  _root_.Aeneas.Std.Result.ok
+    { generation, names, known, live := false, «opaque» }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::spelling]:
-    Source: 'src/parse/views.rs', lines 747:4-750:5 -/
+    Source: 'src/parse/views.rs', lines 927:4-930:5 -/
 def parse.views.Input.spelling
   (self : parse.Input) (text : Str) : Result (Option Std.U32) := do
   let m ← env.Environment.impl.name_map self.env
@@ -50795,7 +50974,7 @@ def parse.views.Input.spelling
   | none => _root_.Aeneas.Std.Result.ok none
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::refresh_context]: loop 0:
-    Source: 'src/parse/views.rs', lines 759:8-761:9 -/
+    Source: 'src/parse/views.rs', lines 943:8-945:9 -/
 @[rust_loop]
 def parse.views.Input.refresh_context_loop
   (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter Str))
@@ -50815,7 +50994,7 @@ def parse.views.Input.refresh_context_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::refresh_context]:
-    Source: 'src/parse/views.rs', lines 757:4-766:5 -/
+    Source: 'src/parse/views.rs', lines 941:4-954:5 -/
 def parse.views.Input.refresh_context
   (self : parse.Input) (force : Bool) : Result parse.Input := do
   let names := Array.repeat 25#usize none
@@ -50831,8 +51010,10 @@ def parse.views.Input.refresh_context
     let i1 ←
       core.option.Option.expect o (toStr
         "spelling context generation overflow")
-    let c ← synthetic.Context.new i1 names1
-    let a ← lift (alloc.sync.Arc.new c)
+    let c ← lift (alloc.sync.Arc.deref self.context)
+    let o1 ← synthetic.Context.refreshed_mask c force self.views.current_opaque
+    let c1 ← synthetic.Context.new i1 names1 o1
+    let a ← lift (alloc.sync.Arc.new c1)
     _root_.Aeneas.Std.Result.ok { self with context := a, generations := i1 }
   else
     let c ← lift (alloc.sync.Arc.deref self.context)
@@ -50844,8 +51025,11 @@ def parse.views.Input.refresh_context
       let i1 ←
         core.option.Option.expect o (toStr
           "spelling context generation overflow")
-      let c1 ← synthetic.Context.new i1 names1
-      let a ← lift (alloc.sync.Arc.new c1)
+      let c1 ← lift (alloc.sync.Arc.deref self.context)
+      let o1 ←
+        synthetic.Context.refreshed_mask c1 force self.views.current_opaque
+      let c2 ← synthetic.Context.new i1 names1 o1
+      let a ← lift (alloc.sync.Arc.new c2)
       _root_.Aeneas.Std.Result.ok { self with context := a, generations := i1 }
 
 /-- [leap_kernel::env::{leap_kernel::env::Environment}::decls_mut]:
@@ -51161,7 +51345,7 @@ def PairU32VecU32.Insts.Leap_kernelStoragePageRecord : storage.PageRecord
 }
 
 /-- [leap_kernel::quotient::single_constant::{impl core::ops::function::FnOnce<(u32,), bool> for leap_kernel::quotient::single_constant::{closure#1}<'_0, T0>}::call_once]:
-    Source: 'src/quotient.rs', lines 135:41-135:51 -/
+    Source: 'src/quotient.rs', lines 136:41-136:51 -/
 def
   quotient.single_constant.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
   {T0 : Type _} (_ : core.ops.function.Fn T0 env.Kind Bool)
@@ -51171,7 +51355,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args != c)
 
 /-- Trait implementation: [leap_kernel::quotient::single_constant::{impl core::ops::function::FnOnce<(u32,), bool> for leap_kernel::quotient::single_constant::{closure#1}<'_0, T0>}]
-    Source: 'src/quotient.rs', lines 135:41-135:51 -/
+    Source: 'src/quotient.rs', lines 136:41-136:51 -/
 @[reducible]
 def quotient.single_constant.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool
   {T0 : Type _} (coreopsfunctionFnT0TupleShared0KindBoolInst :
@@ -51183,7 +51367,7 @@ def quotient.single_constant.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool
 }
 
 /-- [leap_kernel::quotient::single_constant::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<leap_kernel::env::Decl>,), bool> for leap_kernel::quotient::single_constant::{closure}<'_0, '_1, T0>}::call_once]:
-    Source: 'src/quotient.rs', lines 134:57-134:76 -/
+    Source: 'src/quotient.rs', lines 135:57-135:76 -/
 def
   quotient.single_constant.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcDeclBool.call_once
   {T0 : Type _} (coreopsfunctionFnT0TupleShared0KindBoolInst :
@@ -51196,7 +51380,7 @@ def
   coreopsfunctionFnT0TupleShared0KindBoolInst.call c d.kind
 
 /-- Trait implementation: [leap_kernel::quotient::single_constant::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<leap_kernel::env::Decl>,), bool> for leap_kernel::quotient::single_constant::{closure}<'_0, '_1, T0>}]
-    Source: 'src/quotient.rs', lines 134:57-134:76 -/
+    Source: 'src/quotient.rs', lines 135:57-135:76 -/
 @[reducible]
 def
   quotient.single_constant.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcDeclBool
@@ -51209,7 +51393,7 @@ def
 }
 
 /-- [leap_kernel::quotient::single_constant]: loop 0:
-    Source: 'src/quotient.rs', lines 128:14-155:1 -/
+    Source: 'src/quotient.rs', lines 129:14-156:1 -/
 @[rust_loop]
 def quotient.single_constant_loop
   {T0 : Type _} (coreopsfunctionFnT0TupleSharedKindBoolInst :
@@ -51303,7 +51487,7 @@ def quotient.single_constant_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::quotient::single_constant]:
-    Source: 'src/quotient.rs', lines 124:0-155:1 -/
+    Source: 'src/quotient.rs', lines 125:0-156:1 -/
 def quotient.single_constant
   {T0 : Type _} (coreopsfunctionFnT0TupleShared0KindBoolInst :
   core.ops.function.Fn T0 env.Kind Bool) (input : parse.Input) (ty : Std.U32)
@@ -51321,7 +51505,7 @@ def quotient.single_constant
     input wanted none seen
 
 /-- [leap_kernel::quotient::family::{impl core::ops::function::Fn<(&'_0 leap_kernel::env::Kind,), bool> for leap_kernel::quotient::family::{closure}}::call]:
-    Source: 'src/quotient.rs', lines 117:33-117:78 -/
+    Source: 'src/quotient.rs', lines 118:33-118:78 -/
 def quotient.family.closure.Insts.CoreOpsFunctionFnTupleShared0KindBool.call
   (_ : quotient.family.closure) (tupled_args : env.Kind) : Result Bool := do
   match tupled_args with
@@ -51333,7 +51517,7 @@ def quotient.family.closure.Insts.CoreOpsFunctionFnTupleShared0KindBool.call
   | _ => _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::quotient::family::{impl core::ops::function::FnMut<(&'_0 leap_kernel::env::Kind,), bool> for leap_kernel::quotient::family::{closure}}::call_mut]:
-    Source: 'src/quotient.rs', lines 117:33-117:78 -/
+    Source: 'src/quotient.rs', lines 118:33-118:78 -/
 def
   quotient.family.closure.Insts.CoreOpsFunctionFnMutTupleShared0KindBool.call_mut
   (state : quotient.family.closure) (args : env.Kind) :
@@ -51345,7 +51529,7 @@ def
   _root_.Aeneas.Std.Result.ok (b, state)
 
 /-- [leap_kernel::quotient::family::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::Kind,), bool> for leap_kernel::quotient::family::{closure}}::call_once]:
-    Source: 'src/quotient.rs', lines 117:33-117:78 -/
+    Source: 'src/quotient.rs', lines 118:33-118:78 -/
 def
   quotient.family.closure.Insts.CoreOpsFunctionFnOnceTupleShared0KindBool.call_once
   (c : quotient.family.closure) (k : env.Kind) : Result Bool := do
@@ -51355,7 +51539,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::quotient::family::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::Kind,), bool> for leap_kernel::quotient::family::{closure}}]
-    Source: 'src/quotient.rs', lines 117:33-117:78 -/
+    Source: 'src/quotient.rs', lines 118:33-118:78 -/
 @[reducible]
 def quotient.family.closure.Insts.CoreOpsFunctionFnOnceTupleShared0KindBool :
   core.ops.function.FnOnce quotient.family.closure env.Kind Bool := {
@@ -51364,7 +51548,7 @@ def quotient.family.closure.Insts.CoreOpsFunctionFnOnceTupleShared0KindBool :
 }
 
 /-- Trait implementation: [leap_kernel::quotient::family::{impl core::ops::function::FnMut<(&'_0 leap_kernel::env::Kind,), bool> for leap_kernel::quotient::family::{closure}}]
-    Source: 'src/quotient.rs', lines 117:33-117:78 -/
+    Source: 'src/quotient.rs', lines 118:33-118:78 -/
 @[reducible]
 def quotient.family.closure.Insts.CoreOpsFunctionFnMutTupleShared0KindBool :
   core.ops.function.FnMut quotient.family.closure env.Kind Bool := {
@@ -51375,7 +51559,7 @@ def quotient.family.closure.Insts.CoreOpsFunctionFnMutTupleShared0KindBool :
 }
 
 /-- Trait implementation: [leap_kernel::quotient::family::{impl core::ops::function::Fn<(&'_0 leap_kernel::env::Kind,), bool> for leap_kernel::quotient::family::{closure}}]
-    Source: 'src/quotient.rs', lines 117:33-117:78 -/
+    Source: 'src/quotient.rs', lines 118:33-118:78 -/
 @[reducible]
 def quotient.family.closure.Insts.CoreOpsFunctionFnTupleShared0KindBool :
   core.ops.function.Fn quotient.family.closure env.Kind Bool := {
@@ -51386,7 +51570,7 @@ def quotient.family.closure.Insts.CoreOpsFunctionFnTupleShared0KindBool :
 }
 
 /-- [leap_kernel::quotient::family]:
-    Source: 'src/quotient.rs', lines 110:0-118:1 -/
+    Source: 'src/quotient.rs', lines 111:0-119:1 -/
 def quotient.family
   (input : parse.Input) (d : env.Decl) : Result (Option Std.U32) := do
   match d.kind with
@@ -51402,7 +51586,7 @@ def quotient.family
   | _ => _root_.Aeneas.Std.Result.ok none
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::quotient_member_among]: loop 0:
-    Source: 'src/parse/views.rs', lines 876:14-886:5 -/
+    Source: 'src/parse/views.rs', lines 1064:14-1074:5 -/
 @[rust_loop]
 def parse.views.Input.quotient_member_among_loop
   (candidates : Slice Std.U32) (kind : Str) (self : parse.Input)
@@ -51462,7 +51646,7 @@ def parse.views.Input.quotient_member_among_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::quotient_member_among]:
-    Source: 'src/parse/views.rs', lines 874:4-886:5 -/
+    Source: 'src/parse/views.rs', lines 1062:4-1074:5 -/
 @[reducible]
 def parse.views.Input.quotient_member_among
   (self : parse.Input) (candidates : Slice Std.U32) (quot : Std.U32)
@@ -51473,7 +51657,7 @@ def parse.views.Input.quotient_member_among
     0#usize
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::quotient_member]:
-    Source: 'src/parse/views.rs', lines 867:4-872:5 -/
+    Source: 'src/parse/views.rs', lines 1055:4-1060:5 -/
 def parse.views.Input.quotient_member
   (self : parse.Input) (quot : Std.U32) (kind : Str) (display : Std.U32) :
   Result (Option Std.U32)
@@ -51494,7 +51678,7 @@ def parse.views.Input.quotient_member
     parse.views.Input.quotient_member_among self s quot kind
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::check_quotient_member]:
-    Source: 'src/parse/views.rs', lines 891:4-899:5 -/
+    Source: 'src/parse/views.rs', lines 1079:4-1087:5 -/
 def parse.views.Input.check_quotient_member
   (self : parse.Input) (quot : Std.U32) (kind : Str) (display : Std.U32) :
   Result (core.result.Result Unit (error_ast.Error error.Diagnostic))
@@ -51524,7 +51708,7 @@ def parse.views.Input.check_quotient_member
     else _root_.Aeneas.Std.Result.ok (core.result.Result.Ok ())
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::display::{impl core::ops::function::FnOnce<(), core::option::Option<&'_0 u32>> for leap_kernel::parse::views::{leap_kernel::parse::Input}::display::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/parse/views.rs', lines 780:61-780:89 -/
+    Source: 'src/parse/views.rs', lines 968:61-968:89 -/
 def
   parse.views.Input.display.closure.Insts.CoreOpsFunctionFnOnceTupleOptionShared0U32.call_once
   (c : parse.views.Input.display.closure) (_ : Unit) :
@@ -51538,7 +51722,7 @@ def
     PairU32U32.Insts.Leap_kernelStoragePageRecord m i
 
 /-- Trait implementation: [leap_kernel::parse::views::{leap_kernel::parse::Input}::display::{impl core::ops::function::FnOnce<(), core::option::Option<&'_0 u32>> for leap_kernel::parse::views::{leap_kernel::parse::Input}::display::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/parse/views.rs', lines 780:61-780:89 -/
+    Source: 'src/parse/views.rs', lines 968:61-968:89 -/
 @[reducible]
 def
   parse.views.Input.display.closure.Insts.CoreOpsFunctionFnOnceTupleOptionShared0U32
@@ -51745,7 +51929,7 @@ def env.Environment.num_name
   _root_.Aeneas.Std.Result.ok (i, self1)
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::display]:
-    Source: 'src/parse/views.rs', lines 779:4-794:5 -/
+    Source: 'src/parse/views.rs', lines 967:4-982:5 -/
 def parse.views.Input.display
   (self : parse.Input) (n : Std.U32) : Result (Std.U32 × parse.Input) := do
   let o ←
@@ -51783,7 +51967,7 @@ def parse.views.Input.display
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::display_name]:
-    Source: 'src/parse/views.rs', lines 773:4-778:5
+    Source: 'src/parse/views.rs', lines 961:4-966:5
     Visibility: public -/
 def parse.views.Input.display_name
   (self : parse.Input) (n : Std.U32) : Result (Std.U32 × parse.Input) := do
@@ -51911,7 +52095,7 @@ def term.Terms.succ
   _root_.Aeneas.Std.Result.ok (i, { self with u })
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::named_const]:
-    Source: 'src/check.rs', lines 437:4-441:5 -/
+    Source: 'src/check.rs', lines 444:4-448:5 -/
 def check.Checker.named_const
   (self : check.Checker) (n : Str) (us : Slice Std.U32) :
   Result ((core.result.Result Std.U32 (error_ast.Error error.Diagnostic)) ×
@@ -52939,7 +53123,7 @@ def builtins.validate
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::quotient::declare]:
-    Source: 'src/quotient.rs', lines 35:0-62:1 -/
+    Source: 'src/quotient.rs', lines 35:0-63:1 -/
 def quotient.declare
   (input : parse.Input) (d : env.Decl) (kind : Str) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
@@ -53070,9 +53254,8 @@ def quotient.declare
                     else _root_.Aeneas.Std.Result.ok (Sum.inl input6)
                   match s4 with
                   | Sum.inl input7 =>
-                    let (r4, t) ←
-                      builtins.validate input7.t input7.env
-                        synthetic.Context.LIVE d
+                    let live ← parse.views.Input.live_context input7
+                    let (r4, t) ← builtins.validate input7.t input7.env live d
                     match r4 with
                     | core.result.Result.Ok _ =>
                       parse.Input.insert_decl { input7 with t } d
@@ -54415,7 +54598,7 @@ def
 }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::get_dependency]:
-    Source: 'src/parse/views.rs', lines 940:4-943:5 -/
+    Source: 'src/parse/views.rs', lines 1128:4-1131:5 -/
 def parse.views.Input.get_dependency
   (self : parse.Input) («name» : Std.U32) :
   Result (core.result.Result env.Decl (error_ast.Error error.Diagnostic))
@@ -57437,7 +57620,7 @@ def
 @[global_simps, irreducible] def parse.views.COPY : Str := toStr "_leap_copy"
 
 /-- [leap_kernel::parse::views::has_copy_component]: loop 0:
-    Source: 'src/parse/views.rs', lines 516:4-527:5 -/
+    Source: 'src/parse/views.rs', lines 609:4-620:5 -/
 @[rust_loop]
 def parse.views.has_copy_component_loop
   (env1 : env.Environment) (n : Std.U32) : Result Bool := do
@@ -57459,7 +57642,7 @@ def parse.views.has_copy_component_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::has_copy_component]:
-    Source: 'src/parse/views.rs', lines 515:0-528:1 -/
+    Source: 'src/parse/views.rs', lines 608:0-621:1 -/
 @[reducible]
 def parse.views.has_copy_component
   (env1 : env.Environment) (n : Std.U32) : Result Bool := do
@@ -57472,7 +57655,7 @@ def env.Environment.impl.name_keys
   _root_.Aeneas.Std.Result.ok self.name_keys
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::screen_copy_name]:
-    Source: 'src/parse/views.rs', lines 822:4-830:5 -/
+    Source: 'src/parse/views.rs', lines 1010:4-1018:5 -/
 def parse.views.Input.screen_copy_name
   (self : parse.Input) (n : Std.U32) :
   Result (core.result.Result Unit (error_ast.Error error.Diagnostic))
@@ -57540,7 +57723,7 @@ def parse.views.Input.screen_copy_name
     else _root_.Aeneas.Std.Result.ok (core.result.Result.Ok ())
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::reject_copy_name]:
-    Source: 'src/parse/views.rs', lines 813:4-818:5 -/
+    Source: 'src/parse/views.rs', lines 1001:4-1006:5 -/
 def parse.views.Input.reject_copy_name
   (self : parse.Input) (n : Std.U32) :
   Result (core.result.Result Unit (error_ast.Error error.Diagnostic))
@@ -57550,7 +57733,7 @@ def parse.views.Input.reject_copy_name
   else _root_.Aeneas.Std.Result.ok (core.result.Result.Ok ())
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::context]:
-    Source: 'src/parse/views.rs', lines 752:4-754:5 -/
+    Source: 'src/parse/views.rs', lines 932:4-934:5 -/
 def parse.views.Input.context
   (self : parse.Input) : Result (alloc.sync.Arc synthetic.Context) := do
   _root_.Aeneas.Std.Result.ok (alloc.sync.Arc.clone self.context)
@@ -58229,7 +58412,7 @@ def storage.packed.OwnerMap.declaration_row
     o ()
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::declaration_identity]:
-    Source: 'src/parse/views.rs', lines 550:4-567:5 -/
+    Source: 'src/parse/views.rs', lines 643:4-660:5 -/
 def parse.views.Input.declaration_identity
   (self : parse.Input) («name» : Std.U32) :
   Result (Option parse.DeclarationIdentity)
@@ -59096,7 +59279,7 @@ def parse.Input.return_package_verdicts
   _root_.Aeneas.Std.Result.ok { self with package_verdicts := p }
 
 /-- [leap_kernel::synthetic::{leap_kernel::synthetic::Context}::known]:
-    Source: 'src/synthetic.rs', lines 78:4-81:5 -/
+    Source: 'src/synthetic.rs', lines 155:4-158:5 -/
 def synthetic.Context.impl.known
   (self : synthetic.Context) : Result nbe.Known := do
   massert (! self.live)
@@ -59286,13 +59469,19 @@ def nbe.Store.with_verdicts
   _root_.Aeneas.Std.Result.ok
     { s with native := verdicts, verdict_known := known }
 
+/-- [leap_kernel::synthetic::{leap_kernel::synthetic::Context}::without_opaque]:
+    Source: 'src/synthetic.rs', lines 131:4-139:5 -/
+def synthetic.Context.without_opaque
+  (self : synthetic.Context) : Result synthetic.Context := do
+  _root_.Aeneas.Std.Result.ok { self with «opaque» := none }
+
 /-- [leap_kernel::nbe::region::REGION_TRIGGER]
     Source: 'src/nbe/region.rs', lines 7:0-7:51 -/
 @[global_simps, irreducible]
 def nbe.region.REGION_TRIGGER : Std.Usize := 1000000#usize
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::start_attempt]:
-    Source: 'src/nbe.rs', lines 1974:4-1981:5 -/
+    Source: 'src/nbe.rs', lines 1977:4-1984:5 -/
 def nbe.Engine.start_attempt
   (self : nbe.Engine) (budget : limits.Budget) : Result nbe.Engine := do
   let b ← limits.Budget.is_limited budget
@@ -59313,7 +59502,7 @@ def limits.Budget.fixed (heartbeats : Std.U64) : Result limits.Budget := do
     { left := heartbeats, cancel := ct, reached := none }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::without_native]:
-    Source: 'src/nbe.rs', lines 1958:4-1970:5 -/
+    Source: 'src/nbe.rs', lines 1961:4-1973:5 -/
 def nbe.Engine.without_native
   (t : term.Terms) (env1 : env.Environment) (context : synthetic.Context)
   (heartbeats : Std.U64) (depth : Std.U32) :
@@ -59329,7 +59518,7 @@ def nbe.Engine.without_native
   _root_.Aeneas.Std.Result.ok { en1 with depth_limit := depth }
 
 /-- [leap_kernel::native::bitwise_function]:
-    Source: 'src/native.rs', lines 2023:0-2034:1 -/
+    Source: 'src/native.rs', lines 2024:0-2035:1 -/
 def native.bitwise_function
   (t : term.Terms) (env1 : env.Environment) (op : Std.U32) (bitwise : Std.U32)
   :
@@ -59534,7 +59723,7 @@ def small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref
   small_args.Arguments.as_slice self
 
 /-- [leap_kernel::native::fix_functional]:
-    Source: 'src/native.rs', lines 2002:0-2020:1 -/
+    Source: 'src/native.rs', lines 2003:0-2021:1 -/
 def native.fix_functional
   (t : term.Terms) (env1 : env.Environment) (unary : Std.U32)
   (over_function : Bool) :
@@ -59583,7 +59772,7 @@ def native.fix_functional
   | none => _root_.Aeneas.Std.Result.ok none
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::arrow]:
-    Source: 'src/native.rs', lines 488:4-490:5 -/
+    Source: 'src/native.rs', lines 489:4-491:5 -/
 def native.Verifier.arrow
   (self : native.Verifier) (dom : Std.U32) (body : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -59592,7 +59781,7 @@ def native.Verifier.arrow
   _root_.Aeneas.Std.Result.ok (i, { self with en := { self.en with t } })
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::bool_type]:
-    Source: 'src/native.rs', lines 477:4-482:5 -/
+    Source: 'src/native.rs', lines 478:4-483:5 -/
 def native.Verifier.bool_type
   (self : native.Verifier) : Result (Option Std.U32) := do
   match self.boolean with
@@ -59601,7 +59790,7 @@ def native.Verifier.bool_type
               _root_.Aeneas.Std.Result.ok (some b)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::c]:
-    Source: 'src/native.rs', lines 446:4-448:5 -/
+    Source: 'src/native.rs', lines 447:4-449:5 -/
 def native.Verifier.c
   (self : native.Verifier) (n : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -59611,7 +59800,7 @@ def native.Verifier.c
   _root_.Aeneas.Std.Result.ok (i, { self with en := { self.en with t } })
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::bool_arrow2]:
-    Source: 'src/native.rs', lines 1878:4-1883:5 -/
+    Source: 'src/native.rs', lines 1879:4-1884:5 -/
 def native.Verifier.bool_arrow2
   (self : native.Verifier) : Result ((Option Std.U32) × native.Verifier) := do
   let o ← native.Verifier.bool_type self
@@ -59624,7 +59813,7 @@ def native.Verifier.bool_arrow2
   | none => _root_.Aeneas.Std.Result.ok (none, self)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::app]:
-    Source: 'src/native.rs', lines 454:4-456:5 -/
+    Source: 'src/native.rs', lines 455:4-457:5 -/
 def native.Verifier.app
   (self : native.Verifier) (f : Std.U32) (args : Slice Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -59633,7 +59822,7 @@ def native.Verifier.app
   _root_.Aeneas.Std.Result.ok (i, { self with en := { self.en with t } })
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::c1]:
-    Source: 'src/native.rs', lines 450:4-453:5 -/
+    Source: 'src/native.rs', lines 451:4-454:5 -/
 def native.Verifier.c1
   (self : native.Verifier) (n : Std.U32) (k : Std.Usize) :
   Result (Std.U32 × native.Verifier)
@@ -59644,7 +59833,7 @@ def native.Verifier.c1
   _root_.Aeneas.Std.Result.ok (i, { self with en := { self.en with t } })
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::eq]:
-    Source: 'src/native.rs', lines 859:4-862:5 -/
+    Source: 'src/native.rs', lines 860:4-863:5 -/
 def native.Verifier.eq
   (self : native.Verifier) (eq : Std.U32) (alpha : Std.U32) (x : Std.U32)
   (y : Std.U32) :
@@ -59655,13 +59844,13 @@ def native.Verifier.eq
   native.Verifier.app self1 f s
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::nat]:
-    Source: 'src/native.rs', lines 461:4-463:5 -/
+    Source: 'src/native.rs', lines 462:4-464:5 -/
 def native.Verifier.impl.nat
   (self : native.Verifier) : Result (Std.U32 × native.Verifier) := do
   native.Verifier.c self self.nat
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::eq_nat]:
-    Source: 'src/native.rs', lines 1379:4-1382:5 -/
+    Source: 'src/native.rs', lines 1380:4-1383:5 -/
 def native.Verifier.eq_nat
   (self : native.Verifier) (x : native.Fix) (m : Std.U32) (n : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -59670,7 +59859,7 @@ def native.Verifier.eq_nat
   native.Verifier.eq self1 x.eq nat m n
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::types_agree]:
-    Source: 'src/nbe.rs', lines 7284:4-7287:5 -/
+    Source: 'src/nbe.rs', lines 7293:4-7296:5 -/
 def nbe.Engine.types_agree
   (self : nbe.Engine) (x : nbe.V) (y : nbe.V) :
   Result ((core.result.Result Bool (error_ast.Error error.Diagnostic)) ×
@@ -59680,7 +59869,7 @@ def nbe.Engine.types_agree
   nbe.diagnostic.verdict self1 r
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::eval_term]:
-    Source: 'src/nbe.rs', lines 7239:4-7242:5 -/
+    Source: 'src/nbe.rs', lines 7248:4-7251:5 -/
 def nbe.Engine.eval_term
   (self : nbe.Engine) (e : Std.U32) :
   Result ((core.result.Result nbe.V (error_ast.Error error.Diagnostic)) ×
@@ -59690,7 +59879,7 @@ def nbe.Engine.eval_term
   nbe.diagnostic.verdict self1 r
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_value_binders]: loop 1:
-    Source: 'src/nbe.rs', lines 7223:8-7231:5 -/
+    Source: 'src/nbe.rs', lines 7232:8-7240:5 -/
 @[rust_loop]
 def nbe.Engine.check_value_binders_loop0_loop0
   (iter : core.slice.iter.Iter (nbe.V × nbe.EnvId × Std.U32))
@@ -59726,7 +59915,7 @@ def nbe.Engine.check_value_binders_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_value_binders]: loop 0:
-    Source: 'src/nbe.rs', lines 7194:35-7231:5 -/
+    Source: 'src/nbe.rs', lines 7203:35-7240:5 -/
 @[rust_loop]
 def nbe.Engine.check_value_binders_loop0
   (self : nbe.Engine) (v : Std.U32) (t : Std.U32) (saved_d : Std.U32)
@@ -59843,7 +60032,7 @@ def nbe.Engine.check_value_binders_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_value_binders]:
-    Source: 'src/nbe.rs', lines 7189:4-7231:5 -/
+    Source: 'src/nbe.rs', lines 7198:4-7240:5 -/
 def nbe.Engine.check_value_binders
   (self : nbe.Engine) (v : Std.U32) (t : Std.U32) (saved_d : Std.U32) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
@@ -59855,7 +60044,7 @@ def nbe.Engine.check_value_binders
     nbe.ROOT self.env self.context
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_value]:
-    Source: 'src/nbe.rs', lines 7175:4-7187:5 -/
+    Source: 'src/nbe.rs', lines 7184:4-7196:5 -/
 def nbe.Engine.check_value
   (self : nbe.Engine) (value : Std.U32) (ty : Std.U32) :
   Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)
@@ -59899,7 +60088,7 @@ def nbe.Engine.check_value
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_decl_value]:
-    Source: 'src/nbe.rs', lines 7170:4-7173:5 -/
+    Source: 'src/nbe.rs', lines 7179:4-7182:5 -/
 def nbe.Engine.check_decl_value
   (self : nbe.Engine) (value : Std.U32) (ty : Std.U32) :
   Result ((core.result.Result Bool (error_ast.Error error.Diagnostic)) ×
@@ -59909,7 +60098,7 @@ def nbe.Engine.check_decl_value
   nbe.diagnostic.verdict self1 r
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_telescope_inner]: loop 1:
-    Source: 'src/nbe.rs', lines 7115:8-7117:9 -/
+    Source: 'src/nbe.rs', lines 7124:8-7126:9 -/
 @[rust_loop]
 def nbe.Engine.check_telescope_inner_loop0_loop0
   (iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter Std.U32))
@@ -59929,7 +60118,7 @@ def nbe.Engine.check_telescope_inner_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_telescope_inner]: loop 0:
-    Source: 'src/nbe.rs', lines 7096:16-7119:5 -/
+    Source: 'src/nbe.rs', lines 7105:16-7128:5 -/
 @[rust_loop]
 def nbe.Engine.check_telescope_inner_loop0
   (self : nbe.Engine) (e : Std.U32) (saved_d : Std.U32) (env1 : nbe.EnvId)
@@ -60000,7 +60189,7 @@ def nbe.Engine.check_telescope_inner_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_telescope_inner]:
-    Source: 'src/nbe.rs', lines 7092:4-7119:5 -/
+    Source: 'src/nbe.rs', lines 7101:4-7128:5 -/
 def nbe.Engine.check_telescope_inner
   (self : nbe.Engine) (e : Std.U32) (saved_d : Std.U32) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
@@ -60009,7 +60198,7 @@ def nbe.Engine.check_telescope_inner
   nbe.Engine.check_telescope_inner_loop0 self e saved_d nbe.ROOT sorts
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_telescope]:
-    Source: 'src/nbe.rs', lines 7121:4-7166:5 -/
+    Source: 'src/nbe.rs', lines 7130:4-7175:5 -/
 def nbe.Engine.check_telescope
   (self : nbe.Engine) (ty : Std.U32) :
   Result ((core.result.Result Std.U32 nbe.Fail) × nbe.Engine)
@@ -60111,7 +60300,7 @@ def nbe.Engine.check_telescope
   | Sum.inr p1 => _root_.Aeneas.Std.Result.ok p1
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::check_decl_type]:
-    Source: 'src/nbe.rs', lines 7086:4-7089:5 -/
+    Source: 'src/nbe.rs', lines 7095:4-7098:5 -/
 def nbe.Engine.check_decl_type
   (self : nbe.Engine) (ty : Std.U32) :
   Result ((core.result.Result Std.U32 (error_ast.Error error.Diagnostic)) ×
@@ -60121,7 +60310,7 @@ def nbe.Engine.check_decl_type
   nbe.diagnostic.verdict self1 r
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::pi]:
-    Source: 'src/native.rs', lines 501:4-504:5 -/
+    Source: 'src/native.rs', lines 502:4-505:5 -/
 def native.Verifier.pi
   (self : native.Verifier) (p : Std.U32) (dom : Std.U32) (body : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -60131,7 +60320,7 @@ def native.Verifier.pi
   _root_.Aeneas.Std.Result.ok (i, { self with en := { self.en with t := t1 } })
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::lam]:
-    Source: 'src/native.rs', lines 496:4-499:5 -/
+    Source: 'src/native.rs', lines 497:4-500:5 -/
 def native.Verifier.lam
   (self : native.Verifier) (p : Std.U32) (dom : Std.U32) (body : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -60141,14 +60330,14 @@ def native.Verifier.lam
   _root_.Aeneas.Std.Result.ok (i, { self with en := { self.en with t := t1 } })
 
 /-- [leap_kernel::native::yes]:
-    Source: 'src/native.rs', lines 332:0-334:1 -/
+    Source: 'src/native.rs', lines 333:0-335:1 -/
 def native.yes (b : Bool) : Result (Option Unit) := do
   if b
   then _root_.Aeneas.Std.Result.ok (some ())
   else _root_.Aeneas.Std.Result.ok none
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::holds]: loop 0:
-    Source: 'src/native.rs', lines 512:8-518:9 -/
+    Source: 'src/native.rs', lines 513:8-519:9 -/
 @[rust_loop]
 def native.Verifier.holds_loop
   (ctx : Slice (Std.U32 × Std.U32)) (self : native.Verifier) (pi : Std.U32)
@@ -60168,7 +60357,7 @@ def native.Verifier.holds_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::holds]:
-    Source: 'src/native.rs', lines 509:4-528:5 -/
+    Source: 'src/native.rs', lines 510:4-529:5 -/
 def native.Verifier.holds
   (self : native.Verifier) (ctx : Slice (Std.U32 × Std.U32)) (ty : Std.U32)
   (lhs : Std.U32) (rhs : Std.U32) :
@@ -60228,7 +60417,7 @@ def native.Verifier.holds
   | none => _root_.Aeneas.Std.Result.ok (none, { v with en := e })
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::typed]:
-    Source: 'src/native.rs', lines 530:4-532:5 -/
+    Source: 'src/native.rs', lines 531:4-533:5 -/
 def native.Verifier.typed
   (self : native.Verifier) (ctx : Slice (Std.U32 × Std.U32)) (ty : Std.U32)
   (e : Std.U32) :
@@ -60237,7 +60426,7 @@ def native.Verifier.typed
   native.Verifier.holds self ctx ty e e
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::app2]:
-    Source: 'src/native.rs', lines 457:4-460:5 -/
+    Source: 'src/native.rs', lines 458:4-461:5 -/
 def native.Verifier.app2
   (self : native.Verifier) (f : Std.U32) (a : Std.U32) (b : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -60247,7 +60436,7 @@ def native.Verifier.app2
   native.Verifier.app self1 f1 s
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::hole]:
-    Source: 'src/native.rs', lines 441:4-445:5 -/
+    Source: 'src/native.rs', lines 442:4-446:5 -/
 def native.Verifier.hole
   (self : native.Verifier) :
   Result ((Std.U32 × Std.U32) × native.Verifier)
@@ -60258,7 +60447,7 @@ def native.Verifier.hole
     { self with en := { self.en with t }, next := i })
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::congruence]:
-    Source: 'src/native.rs', lines 534:4-540:5 -/
+    Source: 'src/native.rs', lines 535:4-541:5 -/
 def native.Verifier.congruence
   (self : native.Verifier) (f : Std.U32) (ty : Std.U32) :
   Result ((Option Unit) × native.Verifier)
@@ -60271,7 +60460,7 @@ def native.Verifier.congruence
   native.Verifier.typed self4 s ty e
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::bool_lit]:
-    Source: 'src/native.rs', lines 483:4-486:5 -/
+    Source: 'src/native.rs', lines 484:4-487:5 -/
 def native.Verifier.bool_lit
   (self : native.Verifier) (v : Bool) :
   Result ((Option Std.U32) × native.Verifier)
@@ -60289,7 +60478,7 @@ def native.Verifier.bool_lit
   | none => _root_.Aeneas.Std.Result.ok (none, self)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::bits_function_schemas]: loop 0:
-    Source: 'src/native.rs', lines 1963:8-1971:5 -/
+    Source: 'src/native.rs', lines 1964:8-1972:5 -/
 @[rust_loop]
 def native.Verifier.bits_function_schemas_loop
   (self : native.Verifier) (b : native.Bits) (function : Std.U32)
@@ -60416,7 +60605,7 @@ def native.Verifier.bits_function_schemas_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::bits_function_schemas]:
-    Source: 'src/native.rs', lines 1932:4-1971:5 -/
+    Source: 'src/native.rs', lines 1933:4-1972:5 -/
 def native.Verifier.bits_function_schemas
   (self : native.Verifier) (b : native.Bits) (function : Std.U32)
   (values : Array Bool 4#usize) :
@@ -60525,7 +60714,7 @@ def native.Verifier.bits_function_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self1)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::konst]:
-    Source: 'src/native.rs', lines 492:4-494:5 -/
+    Source: 'src/native.rs', lines 493:4-495:5 -/
 def native.Verifier.konst
   (self : native.Verifier) (dom : Std.U32) (body : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -60534,14 +60723,14 @@ def native.Verifier.konst
   _root_.Aeneas.Std.Result.ok (i, { self with en := { self.en with t } })
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::family]:
-    Source: 'src/native.rs', lines 1281:4-1284:5 -/
+    Source: 'src/native.rs', lines 1282:4-1285:5 -/
 def native.Verifier.family
   (self : native.Verifier) : Result (Std.U32 × native.Verifier) := do
   let (nat, self1) ← native.Verifier.impl.nat self
   native.Verifier.konst self1 nat nat
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::sig]:
-    Source: 'src/native.rs', lines 1286:4-1291:5 -/
+    Source: 'src/native.rs', lines 1287:4-1292:5 -/
 def native.Verifier.sig
   (self : native.Verifier) (x : native.Fix) :
   Result (Std.U32 × native.Verifier)
@@ -60553,7 +60742,7 @@ def native.Verifier.sig
   native.Verifier.app self3 s s1
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::measure]:
-    Source: 'src/native.rs', lines 1299:4-1311:5 -/
+    Source: 'src/native.rs', lines 1300:4-1312:5 -/
 def native.Verifier.measure
   (self : native.Verifier) (x : native.Fix) :
   Result (Std.U32 × native.Verifier)
@@ -60573,7 +60762,7 @@ def native.Verifier.measure
   native.Verifier.lam self10 ps sig body
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::mu]:
-    Source: 'src/native.rs', lines 1312:4-1315:5 -/
+    Source: 'src/native.rs', lines 1313:4-1316:5 -/
 def native.Verifier.mu
   (self : native.Verifier) (x : native.Fix) (s : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -60583,7 +60772,7 @@ def native.Verifier.mu
   native.Verifier.app self1 m s1
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::le]:
-    Source: 'src/native.rs', lines 904:4-906:5 -/
+    Source: 'src/native.rs', lines 905:4-907:5 -/
 def native.Verifier.le
   (self : native.Verifier) (f : native.Fuel) (a : Std.U32) (b : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -60591,7 +60780,7 @@ def native.Verifier.le
   native.Verifier.app2 self f.le a b
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::succ]:
-    Source: 'src/native.rs', lines 467:4-470:5 -/
+    Source: 'src/native.rs', lines 468:4-471:5 -/
 def native.Verifier.impl.succ
   (self : native.Verifier) (e : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -60601,7 +60790,7 @@ def native.Verifier.impl.succ
   native.Verifier.app self1 s s1
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::lt]:
-    Source: 'src/native.rs', lines 908:4-911:5 -/
+    Source: 'src/native.rs', lines 909:4-912:5 -/
 def native.Verifier.lt
   (self : native.Verifier) (f : native.Fuel) (a : Std.U32) (b : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -60610,7 +60799,7 @@ def native.Verifier.lt
   native.Verifier.le self1 f sa b
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::rec_ty]:
-    Source: 'src/native.rs', lines 1317:4-1326:5 -/
+    Source: 'src/native.rs', lines 1318:4-1327:5 -/
 def native.Verifier.rec_ty
   (self : native.Verifier) (x : native.Fix) (f : native.Fuel) (s : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -60625,7 +60814,7 @@ def native.Verifier.rec_ty
   native.Verifier.pi self7 py sig body
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::pair]:
-    Source: 'src/native.rs', lines 1292:4-1297:5 -/
+    Source: 'src/native.rs', lines 1293:4-1298:5 -/
 def native.Verifier.pair
   (self : native.Verifier) (x : native.Fix) (m : Std.U32) (n : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -60637,7 +60826,7 @@ def native.Verifier.pair
   native.Verifier.app self3 mk1 s
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::step_context]:
-    Source: 'src/native.rs', lines 1704:4-1712:5 -/
+    Source: 'src/native.rs', lines 1705:4-1713:5 -/
 def native.Verifier.step_context
   (self : native.Verifier) (x : native.Fix) (f : native.Fuel) :
   Result (((Array (Std.U32 × Std.U32) 3#usize) × (Array Std.U32 3#usize)) ×
@@ -60654,7 +60843,7 @@ def native.Verifier.step_context
     Array.make 3#usize [ m, n, r ]), self6)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::bits_context]:
-    Source: 'src/native.rs', lines 1871:4-1876:5 -/
+    Source: 'src/native.rs', lines 1872:4-1877:5 -/
 def native.Verifier.bits_context
   (self : native.Verifier) (b : native.Bits) :
   Result ((Option ((Array (Std.U32 × Std.U32) 4#usize) × Std.U32 × (Array
@@ -60673,7 +60862,7 @@ def native.Verifier.bits_context
   | none => _root_.Aeneas.Std.Result.ok (none, self1)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::lit]:
-    Source: 'src/native.rs', lines 471:4-473:5 -/
+    Source: 'src/native.rs', lines 472:4-474:5 -/
 def native.Verifier.lit
   (self : native.Verifier) (k : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -60684,7 +60873,7 @@ def native.Verifier.lit
   _root_.Aeneas.Std.Result.ok (i, { self with en := { self.en with t } })
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::odd]:
-    Source: 'src/native.rs', lines 1810:4-1816:5 -/
+    Source: 'src/native.rs', lines 1811:4-1817:5 -/
 def native.Verifier.odd
   (self : native.Verifier) (b : native.Bits) (e : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -60697,7 +60886,7 @@ def native.Verifier.odd
   native.Verifier.app2 self5 b.decide p d
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::dite]:
-    Source: 'src/native.rs', lines 738:4-742:5 -/
+    Source: 'src/native.rs', lines 739:4-743:5 -/
 def native.Verifier.dite
   (self : native.Verifier) (l : native.Logic) (p : Std.U32) (d : Std.U32)
   (t : Std.U32) (e : Std.U32) :
@@ -60709,7 +60898,7 @@ def native.Verifier.dite
   native.Verifier.app self2 f s
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::not]:
-    Source: 'src/native.rs', lines 729:4-732:5 -/
+    Source: 'src/native.rs', lines 730:4-733:5 -/
 def native.Verifier.not
   (self : native.Verifier) (l : native.Logic) (p : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -60718,7 +60907,7 @@ def native.Verifier.not
   native.Verifier.arrow self1 p f
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::cdite]:
-    Source: 'src/native.rs', lines 744:4-749:5 -/
+    Source: 'src/native.rs', lines 745:4-750:5 -/
 def native.Verifier.cdite
   (self : native.Verifier) (l : native.Logic) (p : Std.U32) (d : Std.U32)
   (x : Std.U32) (y : Std.U32) :
@@ -60730,7 +60919,7 @@ def native.Verifier.cdite
   native.Verifier.dite self3 l p d t e
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::if_true]:
-    Source: 'src/native.rs', lines 1370:4-1377:5 -/
+    Source: 'src/native.rs', lines 1371:4-1378:5 -/
 def native.Verifier.if_true
   (self : native.Verifier) (l : native.Logic) (x : native.Fix) (t : Std.U32)
   (a : Std.U32) (b : Std.U32) :
@@ -60751,7 +60940,7 @@ def native.Verifier.if_true
   | none => _root_.Aeneas.Std.Result.ok (none, self)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::bits_step]:
-    Source: 'src/native.rs', lines 1818:4-1832:5 -/
+    Source: 'src/native.rs', lines 1819:4-1833:5 -/
 def native.Verifier.bits_step
   (self : native.Verifier) (b : native.Bits) (g : Std.U32)
   (a : Array Std.U32 4#usize) :
@@ -60780,7 +60969,7 @@ def native.Verifier.bits_step
   native.Verifier.if_true self13 b.l b.x t odd_case twice
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::bits_right]:
-    Source: 'src/native.rs', lines 1834:4-1843:5 -/
+    Source: 'src/native.rs', lines 1835:4-1844:5 -/
 def native.Verifier.bits_right
   (self : native.Verifier) (b : native.Bits) (g : Std.U32)
   (a : Array Std.U32 4#usize) :
@@ -60817,7 +61006,7 @@ def native.Verifier.bits_right
   | none => _root_.Aeneas.Std.Result.ok (none, self2)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::bits_on_false]:
-    Source: 'src/native.rs', lines 1845:4-1852:5 -/
+    Source: 'src/native.rs', lines 1846:4-1853:5 -/
 def native.Verifier.bits_on_false
   (self : native.Verifier) (b : native.Bits) (g : Std.U32)
   (a : Array Std.U32 3#usize) :
@@ -60839,7 +61028,7 @@ def native.Verifier.bits_on_false
   | none => _root_.Aeneas.Std.Result.ok (none, self5)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::bits_body]:
-    Source: 'src/native.rs', lines 1854:4-1864:5 -/
+    Source: 'src/native.rs', lines 1855:4-1865:5 -/
 def native.Verifier.bits_body
   (self : native.Verifier) (b : native.Bits) (g : Std.U32)
   (a : Array Std.U32 3#usize) :
@@ -60876,7 +61065,7 @@ def native.Verifier.bits_body
   | none => _root_.Aeneas.Std.Result.ok (none, self2)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::step_abstraction]:
-    Source: 'src/native.rs', lines 1714:4-1719:5 -/
+    Source: 'src/native.rs', lines 1715:4-1720:5 -/
 def native.Verifier.step_abstraction
   (self : native.Verifier) (vars : Array (Std.U32 × Std.U32) 3#usize)
   (body : Std.U32) :
@@ -60892,7 +61081,7 @@ def native.Verifier.step_abstraction
   native.Verifier.lam self2 pm nat e1
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::bits_lam]:
-    Source: 'src/native.rs', lines 1865:4-1869:5 -/
+    Source: 'src/native.rs', lines 1866:4-1870:5 -/
 def native.Verifier.bits_lam
   (self : native.Verifier) (b : native.Bits) (g : Std.U32) :
   Result ((Option Std.U32) × native.Verifier)
@@ -60906,7 +61095,7 @@ def native.Verifier.bits_lam
   | none => _root_.Aeneas.Std.Result.ok (none, self2)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::bits_schemas]:
-    Source: 'src/native.rs', lines 1886:4-1929:5 -/
+    Source: 'src/native.rs', lines 1887:4-1930:5 -/
 def native.Verifier.bits_schemas
   (self : native.Verifier) (b : native.Bits) :
   Result ((Option Unit) × native.Verifier)
@@ -61034,7 +61223,7 @@ def native.Verifier.bits_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self4)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::eager]:
-    Source: 'src/native.rs', lines 1365:4-1368:5 -/
+    Source: 'src/native.rs', lines 1366:4-1369:5 -/
 def native.Verifier.eager
   (self : native.Verifier) (x : native.Fix) (e : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -61044,7 +61233,7 @@ def native.Verifier.eager
   native.Verifier.app self1 c s
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::start]:
-    Source: 'src/native.rs', lines 1384:4-1388:5 -/
+    Source: 'src/native.rs', lines 1385:4-1389:5 -/
 def native.Verifier.start
   (self : native.Verifier) (x : native.Fix) (f : native.Fuel) (m : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -61054,7 +61243,7 @@ def native.Verifier.start
   native.Verifier.lt self2 f m e
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fix_go]:
-    Source: 'src/native.rs', lines 1336:4-1343:5 -/
+    Source: 'src/native.rs', lines 1337:4-1344:5 -/
 def native.Verifier.fix_go
   (self : native.Verifier) (x : native.Fix) (g : Std.U32) (fuel : Std.U32)
   (s : Std.U32) (h : Std.U32) :
@@ -61071,7 +61260,7 @@ def native.Verifier.fix_go
   native.Verifier.app self5 go s1
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::go_lam]:
-    Source: 'src/native.rs', lines 1435:4-1448:5 -/
+    Source: 'src/native.rs', lines 1436:4-1449:5 -/
 def native.Verifier.go_lam
   (self : native.Verifier) (x : native.Fix) (f : native.Fuel) (g : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -61090,7 +61279,7 @@ def native.Verifier.go_lam
   native.Verifier.lam self11 pm nat body2
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fuel_ty]:
-    Source: 'src/native.rs', lines 1414:4-1422:5 -/
+    Source: 'src/native.rs', lines 1415:4-1423:5 -/
 def native.Verifier.fuel_ty
   (self : native.Verifier) (x : native.Fix) (f : native.Fuel) :
   Result (Std.U32 × native.Verifier)
@@ -61104,7 +61293,7 @@ def native.Verifier.fuel_ty
   native.Verifier.pi self6 pm nat body1
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::step_ty]:
-    Source: 'src/native.rs', lines 1403:4-1412:5 -/
+    Source: 'src/native.rs', lines 1404:4-1413:5 -/
 def native.Verifier.step_ty
   (self : native.Verifier) (x : native.Fix) (f : native.Fuel) :
   Result (Std.U32 × native.Verifier)
@@ -61119,7 +61308,7 @@ def native.Verifier.step_ty
   native.Verifier.pi self7 pm nat body1
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::step_lam]:
-    Source: 'src/native.rs', lines 1390:4-1401:5 -/
+    Source: 'src/native.rs', lines 1391:4-1402:5 -/
 def native.Verifier.step_lam
   (self : native.Verifier) (x : native.Fix) (f : native.Fuel) (g : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -61137,7 +61326,7 @@ def native.Verifier.step_lam
   native.Verifier.lam self9 pm nat body2
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fun_ty]:
-    Source: 'src/native.rs', lines 1328:4-1335:5 -/
+    Source: 'src/native.rs', lines 1329:4-1336:5 -/
 def native.Verifier.fun_ty
   (self : native.Verifier) (x : native.Fix) (f : native.Fuel) :
   Result (Std.U32 × native.Verifier)
@@ -61150,7 +61339,7 @@ def native.Verifier.fun_ty
   native.Verifier.pi self5 ps sig body
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fix_step_schemas]:
-    Source: 'src/native.rs', lines 1609:4-1656:5 -/
+    Source: 'src/native.rs', lines 1610:4-1657:5 -/
 def native.Verifier.fix_step_schemas
   (self : native.Verifier) (f : native.Fuel) (x : native.Fix) :
   Result ((Option Unit) × native.Verifier)
@@ -61233,7 +61422,7 @@ def native.Verifier.fix_step_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self12)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::decidable]:
-    Source: 'src/native.rs', lines 733:4-736:5 -/
+    Source: 'src/native.rs', lines 734:4-737:5 -/
 def native.Verifier.decidable
   (self : native.Verifier) (l : native.Logic) (p : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -61243,14 +61432,14 @@ def native.Verifier.decidable
   native.Verifier.app self1 d s
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::prop]:
-    Source: 'src/native.rs', lines 474:4-476:5 -/
+    Source: 'src/native.rs', lines 475:4-477:5 -/
 def native.Verifier.prop
   (self : native.Verifier) : Result (Std.U32 × native.Verifier) := do
   let (i, t) ← term.Terms.node self.en.t (expr_ast.Node.Sort 0#u32)
   _root_.Aeneas.Std.Result.ok (i, { self with en := { self.en with t } })
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fix_logic_schemas]:
-    Source: 'src/native.rs', lines 1556:4-1606:5 -/
+    Source: 'src/native.rs', lines 1557:4-1607:5 -/
 def native.Verifier.fix_logic_schemas
   (self : native.Verifier) (l : native.Logic) (x : native.Fix) :
   Result ((Option Unit) × native.Verifier)
@@ -61351,7 +61540,7 @@ def native.Verifier.fix_logic_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self2)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fix_measure_schemas]:
-    Source: 'src/native.rs', lines 1518:4-1553:5 -/
+    Source: 'src/native.rs', lines 1519:4-1554:5 -/
 def native.Verifier.fix_measure_schemas
   (self : native.Verifier) (l : native.Logic) (f : native.Fuel)
   (x : native.Fix) :
@@ -61413,7 +61602,7 @@ def native.Verifier.fix_measure_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self7)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fix_context]:
-    Source: 'src/native.rs', lines 1451:4-1463:5 -/
+    Source: 'src/native.rs', lines 1452:4-1464:5 -/
 def native.Verifier.fix_context
   (self : native.Verifier) (x : native.Fix) (f : native.Fuel) :
   Result (((Array (Std.U32 × Std.U32) 4#usize) × (Array Std.U32 4#usize)) ×
@@ -61434,7 +61623,7 @@ def native.Verifier.fix_context
     Array.make 4#usize [ g, k, s, hs ]), self10)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::descent]:
-    Source: 'src/native.rs', lines 1345:4-1351:5 -/
+    Source: 'src/native.rs', lines 1346:4-1352:5 -/
 def native.Verifier.descent
   (self : native.Verifier) (x : native.Fix) (args : Array Std.U32 5#usize) :
   Result (Std.U32 × native.Verifier)
@@ -61453,7 +61642,7 @@ def native.Verifier.descent
   native.Verifier.app self3 d s1
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::recursion]:
-    Source: 'src/native.rs', lines 1353:4-1364:5 -/
+    Source: 'src/native.rs', lines 1354:4-1365:5 -/
 def native.Verifier.recursion
   (self : native.Verifier) (x : native.Fix) (f : native.Fuel) (g : Std.U32)
   (k : Std.U32) (s : Std.U32) (hs : Std.U32) :
@@ -61472,7 +61661,7 @@ def native.Verifier.recursion
   native.Verifier.lam self9 py sig inner
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fix_recursion_schemas]:
-    Source: 'src/native.rs', lines 1466:4-1515:5 -/
+    Source: 'src/native.rs', lines 1467:4-1516:5 -/
 def native.Verifier.fix_recursion_schemas
   (self : native.Verifier) (f : native.Fuel) (x : native.Fix) :
   Result ((Option Unit) × native.Verifier)
@@ -61576,7 +61765,7 @@ def native.Verifier.fix_recursion_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self9)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fix_schemas]:
-    Source: 'src/native.rs', lines 1659:4-1664:5 -/
+    Source: 'src/native.rs', lines 1660:4-1665:5 -/
 def native.Verifier.fix_schemas
   (self : native.Verifier) (l : native.Logic) (f : native.Fuel)
   (x : native.Fix) :
@@ -61623,7 +61812,7 @@ def alloc.string.String.Insts.CoreBorrowBorrowStr : core.borrow.Borrow String
 }
 
 /-- [leap_kernel::native::{leap_kernel::native::Closure}::get]:
-    Source: 'src/native.rs', lines 323:4-328:5 -/
+    Source: 'src/native.rs', lines 324:4-329:5 -/
 def native.Closure.get
   (self : native.Closure) (text : Str) : Result (Option Std.U32) := do
   let o ←
@@ -61640,7 +61829,7 @@ def native.Closure.get
     | some _ => _root_.Aeneas.Std.Result.ok o1
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fix]:
-    Source: 'src/native.rs', lines 1266:4-1279:5 -/
+    Source: 'src/native.rs', lines 1267:4-1280:5 -/
 def native.Verifier.fix
   (_ : native.Verifier) (c : native.Closure) : Result (Option native.Fix) := do
   let o ← native.Closure.get c (toStr "PSigma")
@@ -61699,7 +61888,7 @@ def native.Verifier.fix
   | none => _root_.Aeneas.Std.Result.ok none
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fuel_lemma]:
-    Source: 'src/native.rs', lines 916:4-919:5 -/
+    Source: 'src/native.rs', lines 917:4-920:5 -/
 def native.Verifier.fuel_lemma
   (self : native.Verifier) (f : native.Fuel) (args : Array Std.U32 6#usize) :
   Result (Std.U32 × native.Verifier)
@@ -61709,7 +61898,7 @@ def native.Verifier.fuel_lemma
   native.Verifier.app self1 c s
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::lt_succ_self]:
-    Source: 'src/native.rs', lines 912:4-915:5 -/
+    Source: 'src/native.rs', lines 913:4-916:5 -/
 def native.Verifier.lt_succ_self
   (self : native.Verifier) (f : native.Fuel) (x : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -61719,7 +61908,7 @@ def native.Verifier.lt_succ_self
   native.Verifier.app self1 c s
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fuel_schemas]:
-    Source: 'src/native.rs', lines 922:4-953:5 -/
+    Source: 'src/native.rs', lines 923:4-954:5 -/
 def native.Verifier.fuel_schemas
   (self : native.Verifier) (f : native.Fuel) :
   Result ((Option Unit) × native.Verifier)
@@ -61768,7 +61957,7 @@ def native.Verifier.fuel_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self6)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fuel]:
-    Source: 'src/native.rs', lines 895:4-903:5 -/
+    Source: 'src/native.rs', lines 896:4-904:5 -/
 def native.Verifier.fuel
   (_ : native.Verifier) (c : native.Closure) :
   Result (Option native.Fuel)
@@ -61803,7 +61992,7 @@ def native.Verifier.fuel
   | none => _root_.Aeneas.Std.Result.ok none
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::reflects_decide]:
-    Source: 'src/native.rs', lines 757:4-759:5 -/
+    Source: 'src/native.rs', lines 758:4-760:5 -/
 def native.Verifier.reflects_decide
   (self : native.Verifier) (l : native.Logic) (p : Std.U32) (d : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -61811,7 +62000,7 @@ def native.Verifier.reflects_decide
   native.Verifier.app2 self l.reflects_decide p d
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::reflects]:
-    Source: 'src/native.rs', lines 754:4-756:5 -/
+    Source: 'src/native.rs', lines 755:4-757:5 -/
 def native.Verifier.reflects
   (self : native.Verifier) (l : native.Logic) (b : Std.U32) (p : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -61819,7 +62008,7 @@ def native.Verifier.reflects
   native.Verifier.app2 self l.reflects b p
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::intro]:
-    Source: 'src/native.rs', lines 750:4-753:5 -/
+    Source: 'src/native.rs', lines 751:4-754:5 -/
 def native.Verifier.intro
   (self : native.Verifier) (l : native.Logic) (p : Std.U32) (b : Std.U32)
   (r : Std.U32) :
@@ -61830,7 +62019,7 @@ def native.Verifier.intro
   native.Verifier.app self1 f s
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::decides_bool]: loop 1:
-    Source: 'src/native.rs', lines 885:8-891:5 -/
+    Source: 'src/native.rs', lines 886:8-892:5 -/
 @[rust_loop]
 def native.Verifier.decides_bool_loop0_loop0
   (self : native.Verifier) (b : Std.U32) (i : Std.I32) :
@@ -61854,7 +62043,7 @@ def native.Verifier.decides_bool_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::decides_bool]: loop 0:
-    Source: 'src/native.rs', lines 870:8-891:5 -/
+    Source: 'src/native.rs', lines 871:8-892:5 -/
 @[rust_loop]
 def native.Verifier.decides_bool_loop0
   (self : native.Verifier) (l : native.Logic) (eq : Std.U32)
@@ -61927,7 +62116,7 @@ def native.Verifier.decides_bool_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::decides_bool]:
-    Source: 'src/native.rs', lines 865:4-891:5 -/
+    Source: 'src/native.rs', lines 866:4-892:5 -/
 def native.Verifier.decides_bool
   (self : native.Verifier) (l : native.Logic) (eq : Std.U32)
   (dec_eq_bool : Std.U32) :
@@ -61948,7 +62137,7 @@ def native.Verifier.decides_bool
   | none => _root_.Aeneas.Std.Result.ok (none, self1)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::relation]:
-    Source: 'src/native.rs', lines 851:4-856:5 -/
+    Source: 'src/native.rs', lines 852:4-857:5 -/
 def native.Verifier.relation
   (self : native.Verifier) (rel : native.Relation) (a : Std.U32) (b : Std.U32)
   :
@@ -61959,7 +62148,7 @@ def native.Verifier.relation
   | native.Relation.Eq x => native.Verifier.eq_nat self x a b
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::decides]:
-    Source: 'src/native.rs', lines 825:4-849:5 -/
+    Source: 'src/native.rs', lines 826:4-850:5 -/
 def native.Verifier.decides
   (self : native.Verifier) (l : native.Logic) (rel : native.Relation)
   (d : Std.U32) (op : Std.U32) :
@@ -62001,7 +62190,7 @@ def native.Verifier.decides
   | none => _root_.Aeneas.Std.Result.ok (none, self6)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::dite_schemas]: loop 0:
-    Source: 'src/native.rs', lines 797:8-821:5 -/
+    Source: 'src/native.rs', lines 798:8-822:5 -/
 @[rust_loop]
 def native.Verifier.dite_schemas_loop
   (self : native.Verifier) (l : native.Logic) (nat : Std.U32) (prop : Std.U32)
@@ -62058,7 +62247,7 @@ def native.Verifier.dite_schemas_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::dite_schemas]:
-    Source: 'src/native.rs', lines 762:4-821:5 -/
+    Source: 'src/native.rs', lines 763:4-822:5 -/
 def native.Verifier.dite_schemas
   (self : native.Verifier) (l : native.Logic) :
   Result ((Option Unit) × native.Verifier)
@@ -62123,7 +62312,7 @@ def native.Verifier.dite_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self2)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::logic]:
-    Source: 'src/native.rs', lines 719:4-728:5 -/
+    Source: 'src/native.rs', lines 720:4-729:5 -/
 def native.Verifier.logic
   (_ : native.Verifier) (c : native.Closure) :
   Result (Option native.Logic)
@@ -62163,7 +62352,7 @@ def native.Verifier.logic
   | none => _root_.Aeneas.Std.Result.ok none
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fix_common]:
-    Source: 'src/native.rs', lines 1689:4-1701:5 -/
+    Source: 'src/native.rs', lines 1690:4-1702:5 -/
 def native.Verifier.fix_common
   (self : native.Verifier) (c : native.Closure) :
   Result ((Option (native.Logic × native.Fuel × native.Fix)) × native.Verifier)
@@ -62207,7 +62396,7 @@ def native.Verifier.fix_common
   | none => _root_.Aeneas.Std.Result.ok (none, self)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::op_lam]:
-    Source: 'src/native.rs', lines 1424:4-1433:5 -/
+    Source: 'src/native.rs', lines 1425:4-1434:5 -/
 def native.Verifier.op_lam
   (self : native.Verifier) (x : native.Fix) (f : native.Fuel) (op : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -62222,7 +62411,7 @@ def native.Verifier.op_lam
   native.Verifier.lam self7 pm nat body2
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::unfolds_to_fix]:
-    Source: 'src/native.rs', lines 1667:4-1686:5 -/
+    Source: 'src/native.rs', lines 1668:4-1687:5 -/
 def native.Verifier.unfolds_to_fix
   (self : native.Verifier) (x : native.Fix) (f : native.Fuel) (op : Std.U32)
   (g : Std.U32) (body : Std.U32) :
@@ -62264,7 +62453,7 @@ def native.Verifier.unfolds_to_fix
   | none => _root_.Aeneas.Std.Result.ok (none, self3)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::bitwise]:
-    Source: 'src/native.rs', lines 1975:4-1997:5 -/
+    Source: 'src/native.rs', lines 1976:4-1998:5 -/
 def native.Verifier.bitwise
   (self : native.Verifier) (op : Std.U32) (env1 : env.Environment)
   (c : native.Closure) (values : Array Bool 4#usize) :
@@ -62375,7 +62564,7 @@ def native.Verifier.bitwise
   | none => _root_.Aeneas.Std.Result.ok (none, self1)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::euclid_call]:
-    Source: 'src/native.rs', lines 1722:4-1728:5 -/
+    Source: 'src/native.rs', lines 1723:4-1729:5 -/
 def native.Verifier.euclid_call
   (self : native.Verifier) (e : native.Euclid) (m : Std.U32) (n : Std.U32)
   (r : Std.U32) (h : Std.U32) :
@@ -62390,7 +62579,7 @@ def native.Verifier.euclid_call
   native.Verifier.app self4 r s1
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::euclid_on_false]:
-    Source: 'src/native.rs', lines 1730:4-1737:5 -/
+    Source: 'src/native.rs', lines 1731:4-1738:5 -/
 def native.Verifier.euclid_on_false
   (self : native.Verifier) (e : native.Euclid) (m : Std.U32) (n : Std.U32)
   (r : Std.U32) :
@@ -62404,7 +62593,7 @@ def native.Verifier.euclid_on_false
   native.Verifier.lam self5 ph dom body
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::euclid_body]:
-    Source: 'src/native.rs', lines 1739:4-1746:5 -/
+    Source: 'src/native.rs', lines 1740:4-1747:5 -/
 def native.Verifier.euclid_body
   (self : native.Verifier) (e : native.Euclid) (m : Std.U32) (n : Std.U32)
   (r : Std.U32) :
@@ -62418,7 +62607,7 @@ def native.Verifier.euclid_body
   native.Verifier.dite self5 e.l m0 d t f
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::euclid_lam]:
-    Source: 'src/native.rs', lines 1747:4-1751:5 -/
+    Source: 'src/native.rs', lines 1748:4-1752:5 -/
 def native.Verifier.euclid_lam
   (self : native.Verifier) (e : native.Euclid) :
   Result (Std.U32 × native.Verifier)
@@ -62431,7 +62620,7 @@ def native.Verifier.euclid_lam
   native.Verifier.step_abstraction self2 vars body
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::euclid_schemas]:
-    Source: 'src/native.rs', lines 1754:4-1796:5 -/
+    Source: 'src/native.rs', lines 1755:4-1797:5 -/
 def native.Verifier.euclid_schemas
   (self : native.Verifier) (e : native.Euclid) :
   Result ((Option Unit) × native.Verifier)
@@ -62508,7 +62697,7 @@ def native.Verifier.euclid_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self7)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::gcd]:
-    Source: 'src/native.rs', lines 1799:4-1807:5 -/
+    Source: 'src/native.rs', lines 1800:4-1808:5 -/
 def native.Verifier.gcd
   (self : native.Verifier) (op : Std.U32) (env1 : env.Environment)
   (c : native.Closure) :
@@ -62548,7 +62737,7 @@ def native.Verifier.gcd
   | none => _root_.Aeneas.Std.Result.ok (none, self1)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::mod_short]:
-    Source: 'src/native.rs', lines 1177:4-1181:5 -/
+    Source: 'src/native.rs', lines 1178:4-1182:5 -/
 def native.Verifier.mod_short
   (self : native.Verifier) (f : native.Fuel) (l : native.Logic) (x : Std.U32)
   (y : Std.U32) :
@@ -62559,7 +62748,7 @@ def native.Verifier.mod_short
   native.Verifier.konst self2 dom1 x
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::mod_fits]:
-    Source: 'src/native.rs', lines 1171:4-1175:5 -/
+    Source: 'src/native.rs', lines 1172:4-1176:5 -/
 def native.Verifier.mod_fits
   (self : native.Verifier) (f : native.Fuel) (core1 : Std.U32) (x : Std.U32)
   (y : Std.U32) :
@@ -62570,7 +62759,7 @@ def native.Verifier.mod_fits
   native.Verifier.konst self2 dom body
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::mod_branch_schemas]:
-    Source: 'src/native.rs', lines 1215:4-1249:5 -/
+    Source: 'src/native.rs', lines 1216:4-1250:5 -/
 def native.Verifier.mod_branch_schemas
   (self : native.Verifier) (f : native.Fuel) (l : native.Logic)
   (core1 : Std.U32) :
@@ -62631,7 +62820,7 @@ def native.Verifier.mod_branch_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self7)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::mod_branch]:
-    Source: 'src/native.rs', lines 1183:4-1189:5 -/
+    Source: 'src/native.rs', lines 1184:4-1190:5 -/
 def native.Verifier.mod_branch
   (self : native.Verifier) (f : native.Fuel) (l : native.Logic)
   (core1 : Std.U32) (x : Std.U32) (y : Std.U32) :
@@ -62644,13 +62833,13 @@ def native.Verifier.mod_branch
   native.Verifier.dite self4 l p d t e
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::zero]:
-    Source: 'src/native.rs', lines 464:4-466:5 -/
+    Source: 'src/native.rs', lines 465:4-467:5 -/
 def native.Verifier.impl.zero
   (self : native.Verifier) : Result (Std.U32 × native.Verifier) := do
   native.Verifier.c self self.zero
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::mod_unfold_schemas]:
-    Source: 'src/native.rs', lines 1192:4-1212:5 -/
+    Source: 'src/native.rs', lines 1193:4-1213:5 -/
 def native.Verifier.mod_unfold_schemas
   (self : native.Verifier) (f : native.Fuel) (l : native.Logic)
   (core1 : Std.U32) (op : Std.U32) :
@@ -62687,7 +62876,7 @@ def native.Verifier.mod_unfold_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self5)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fuel_context]:
-    Source: 'src/native.rs', lines 1011:4-1023:5 -/
+    Source: 'src/native.rs', lines 1012:4-1024:5 -/
 def native.Verifier.fuel_context
   (self : native.Verifier) (f : native.Fuel) :
   Result (((Array (Std.U32 × Std.U32) 5#usize) × (Array Std.U32 5#usize)) ×
@@ -62709,7 +62898,7 @@ def native.Verifier.fuel_context
         ], Array.make 5#usize [ y, hy, fuel, x, h ]), self10)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::base_case]:
-    Source: 'src/native.rs', lines 969:4-971:5 -/
+    Source: 'src/native.rs', lines 970:4-972:5 -/
 def native.Verifier.base_case
   (self : native.Verifier) (r : native.Recursion) (x : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -62719,7 +62908,7 @@ def native.Verifier.base_case
   else _root_.Aeneas.Std.Result.ok (x, self)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::on_short]:
-    Source: 'src/native.rs', lines 1003:4-1008:5 -/
+    Source: 'src/native.rs', lines 1004:4-1009:5 -/
 def native.Verifier.on_short
   (self : native.Verifier) (f : native.Fuel) (l : native.Logic)
   (r : native.Recursion) (y : Std.U32) (x : Std.U32) :
@@ -62731,7 +62920,7 @@ def native.Verifier.on_short
   native.Verifier.konst self3 dom1 body
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::step]:
-    Source: 'src/native.rs', lines 966:4-968:5 -/
+    Source: 'src/native.rs', lines 967:4-969:5 -/
 def native.Verifier.step
   (self : native.Verifier) (r : native.Recursion) (e : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -62741,7 +62930,7 @@ def native.Verifier.step
   else _root_.Aeneas.Std.Result.ok (e, self)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::go]:
-    Source: 'src/native.rs', lines 962:4-965:5 -/
+    Source: 'src/native.rs', lines 963:4-966:5 -/
 def native.Verifier.go
   (self : native.Verifier) (r : native.Recursion)
   (args : Array Std.U32 5#usize) :
@@ -62752,7 +62941,7 @@ def native.Verifier.go
   native.Verifier.app self1 c s
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::on_fits]:
-    Source: 'src/native.rs', lines 992:4-1001:5 -/
+    Source: 'src/native.rs', lines 993:4-1002:5 -/
 def native.Verifier.on_fits
   (self : native.Verifier) (f : native.Fuel) (r : native.Recursion)
   (args : Array Std.U32 5#usize) :
@@ -62776,7 +62965,7 @@ def native.Verifier.on_fits
   native.Verifier.lam self6 pp dom body
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fuel_step_branch_schemas]:
-    Source: 'src/native.rs', lines 1115:4-1155:5 -/
+    Source: 'src/native.rs', lines 1116:4-1156:5 -/
 def native.Verifier.fuel_step_branch_schemas
   (self : native.Verifier) (f : native.Fuel) (l : native.Logic)
   (r : native.Recursion) :
@@ -62861,7 +63050,7 @@ def native.Verifier.fuel_step_branch_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self12)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fuel_step_schemas]:
-    Source: 'src/native.rs', lines 1085:4-1112:5 -/
+    Source: 'src/native.rs', lines 1086:4-1113:5 -/
 def native.Verifier.fuel_step_schemas
   (self : native.Verifier) (f : native.Fuel) (l : native.Logic)
   (r : native.Recursion) :
@@ -62914,7 +63103,7 @@ def native.Verifier.fuel_step_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self10)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::on_zero]:
-    Source: 'src/native.rs', lines 984:4-990:5 -/
+    Source: 'src/native.rs', lines 985:4-991:5 -/
 def native.Verifier.on_zero
   (self : native.Verifier) (f : native.Fuel) (l : native.Logic)
   (r : native.Recursion) (x : Std.U32) (y : Std.U32) :
@@ -62927,7 +63116,7 @@ def native.Verifier.on_zero
   native.Verifier.konst self4 dom1 body
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::on_positive]:
-    Source: 'src/native.rs', lines 974:4-982:5 -/
+    Source: 'src/native.rs', lines 975:4-983:5 -/
 def native.Verifier.on_positive
   (self : native.Verifier) (f : native.Fuel) (r : native.Recursion)
   (x : Std.U32) (y : Std.U32) :
@@ -62943,7 +63132,7 @@ def native.Verifier.on_positive
   native.Verifier.lam self6 pp dom body
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fuel_entry_branch_schemas]:
-    Source: 'src/native.rs', lines 1057:4-1082:5 -/
+    Source: 'src/native.rs', lines 1058:4-1083:5 -/
 def native.Verifier.fuel_entry_branch_schemas
   (self : native.Verifier) (f : native.Fuel) (l : native.Logic)
   (r : native.Recursion) :
@@ -62987,7 +63176,7 @@ def native.Verifier.fuel_entry_branch_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self12)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fuel_entry_schemas]:
-    Source: 'src/native.rs', lines 1026:4-1054:5 -/
+    Source: 'src/native.rs', lines 1027:4-1055:5 -/
 def native.Verifier.fuel_entry_schemas
   (self : native.Verifier) (f : native.Fuel) (l : native.Logic)
   (r : native.Recursion) :
@@ -63033,7 +63222,7 @@ def native.Verifier.fuel_entry_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self11)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::decides_le]:
-    Source: 'src/native.rs', lines 956:4-960:5 -/
+    Source: 'src/native.rs', lines 957:4-961:5 -/
 def native.Verifier.decides_le
   (self : native.Verifier) (l : native.Logic) (f : native.Fuel)
   (c : native.Closure) :
@@ -63050,7 +63239,7 @@ def native.Verifier.decides_le
   | none => _root_.Aeneas.Std.Result.ok (none, self)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fuel_recursion]:
-    Source: 'src/native.rs', lines 1159:4-1168:5 -/
+    Source: 'src/native.rs', lines 1160:4-1169:5 -/
 def native.Verifier.fuel_recursion
   (self : native.Verifier) (c : native.Closure) (r : native.Recursion) :
   Result ((Option Unit) × native.Verifier)
@@ -63088,7 +63277,7 @@ def native.Verifier.fuel_recursion
   | none => _root_.Aeneas.Std.Result.ok (none, self)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::modulo]:
-    Source: 'src/native.rs', lines 1252:4-1262:5 -/
+    Source: 'src/native.rs', lines 1253:4-1263:5 -/
 def native.Verifier.modulo
   (self : native.Verifier) (op : Std.U32) (c : native.Closure) :
   Result ((Option Unit) × native.Verifier)
@@ -63128,7 +63317,7 @@ def native.Verifier.modulo
   | none => _root_.Aeneas.Std.Result.ok (none, self)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::succ_succ]:
-    Source: 'src/native.rs', lines 706:4-715:5 -/
+    Source: 'src/native.rs', lines 707:4-716:5 -/
 def native.Verifier.succ_succ
   (self : native.Verifier) (op : Std.U32) (ty : Std.U32) :
   Result ((Option Unit) × native.Verifier)
@@ -63144,7 +63333,7 @@ def native.Verifier.succ_succ
   native.Verifier.holds self7 s ty lhs rhs
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::ble]:
-    Source: 'src/native.rs', lines 688:4-703:5 -/
+    Source: 'src/native.rs', lines 689:4-704:5 -/
 def native.Verifier.ble
   (self : native.Verifier) (ble : Std.U32) :
   Result ((Option Unit) × native.Verifier)
@@ -63185,7 +63374,7 @@ def native.Verifier.ble
   | none => _root_.Aeneas.Std.Result.ok (none, self1)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::beq]:
-    Source: 'src/native.rs', lines 667:4-685:5 -/
+    Source: 'src/native.rs', lines 668:4-686:5 -/
 def native.Verifier.beq
   (self : native.Verifier) (beq : Std.U32) :
   Result ((Option Unit) × native.Verifier)
@@ -63233,7 +63422,7 @@ def native.Verifier.beq
   | none => _root_.Aeneas.Std.Result.ok (none, self1)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::base]:
-    Source: 'src/native.rs', lines 542:4-552:5 -/
+    Source: 'src/native.rs', lines 543:4-553:5 -/
 def native.Verifier.base
   (self : native.Verifier) (op : Std.U32) (rhs : Option Std.U32) :
   Result ((Option Unit) × native.Verifier)
@@ -63252,7 +63441,7 @@ def native.Verifier.base
     native.Verifier.holds self5 s nat lhs rhs1
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::shift_right]:
-    Source: 'src/native.rs', lines 651:4-664:5 -/
+    Source: 'src/native.rs', lines 652:4-665:5 -/
 def native.Verifier.shift_right
   (self : native.Verifier) (shr : Std.U32) (div : Std.U32) :
   Result ((Option Unit) × native.Verifier)
@@ -63280,7 +63469,7 @@ def native.Verifier.shift_right
   | none => _root_.Aeneas.Std.Result.ok (none, self2)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::shift_left]:
-    Source: 'src/native.rs', lines 636:4-648:5 -/
+    Source: 'src/native.rs', lines 637:4-649:5 -/
 def native.Verifier.shift_left
   (self : native.Verifier) (shl : Std.U32) (mul : Std.U32) :
   Result ((Option Unit) × native.Verifier)
@@ -63304,7 +63493,7 @@ def native.Verifier.shift_left
   | none => _root_.Aeneas.Std.Result.ok (none, self2)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::power]:
-    Source: 'src/native.rs', lines 621:4-633:5 -/
+    Source: 'src/native.rs', lines 622:4-634:5 -/
 def native.Verifier.power
   (self : native.Verifier) (op : Std.U32) (step : Std.U32) (unit : Std.U32) :
   Result ((Option Unit) × native.Verifier)
@@ -63331,7 +63520,7 @@ def native.Verifier.power
   | none => _root_.Aeneas.Std.Result.ok (none, self2)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::sub]:
-    Source: 'src/native.rs', lines 594:4-617:5 -/
+    Source: 'src/native.rs', lines 595:4-618:5 -/
 def native.Verifier.sub
   (self : native.Verifier) (sub : Std.U32) (c : native.Closure) :
   Result ((Option Unit) × native.Verifier)
@@ -63387,7 +63576,7 @@ def native.Verifier.sub
   | none => _root_.Aeneas.Std.Result.ok (none, self)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::add]:
-    Source: 'src/native.rs', lines 577:4-591:5 -/
+    Source: 'src/native.rs', lines 578:4-592:5 -/
 def native.Verifier.add
   (self : native.Verifier) (add : Std.U32) :
   Result ((Option Unit) × native.Verifier)
@@ -63418,7 +63607,7 @@ def native.Verifier.add
   | none => _root_.Aeneas.Std.Result.ok (none, self2)
 
 /-- [leap_kernel::native::table]:
-    Source: 'src/native.rs', lines 337:0-343:1 -/
+    Source: 'src/native.rs', lines 338:0-344:1 -/
 def native.table (op : native.Op) : Result (Array Bool 4#usize) := do
   match op with
   | native.Op.Land =>
@@ -63432,7 +63621,7 @@ def native.table (op : native.Op) : Result (Array Bool 4#usize) := do
       (Array.make 4#usize [ false, true, true, false ])
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::op]:
-    Source: 'src/native.rs', lines 556:4-574:5 -/
+    Source: 'src/native.rs', lines 557:4-575:5 -/
 def native.Verifier.op
   (self : native.Verifier) (op : native.Op) (n : Std.U32)
   (env1 : env.Environment) (c : native.Closure) :
@@ -63493,7 +63682,7 @@ def num_bigint.biguint.BigUint.Insts.CoreFmtDisplay : core.fmt.Display
 }
 
 /-- [leap_kernel::native::spelling]: loop 0:
-    Source: 'src/native.rs', lines 223:4-241:5 -/
+    Source: 'src/native.rs', lines 224:4-242:5 -/
 @[rust_loop]
 def native.spelling_loop0
   (n : Std.U32) (keys : verified_arena.Arena env.NameKey)
@@ -63547,7 +63736,7 @@ def native.spelling_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::native::spelling]: loop 1:
-    Source: 'src/native.rs', lines 245:8-247:9 -/
+    Source: 'src/native.rs', lines 246:8-248:9 -/
 @[rust_loop]
 def native.spelling_loop1
   (env1 : env.Environment) (n : Std.U32)
@@ -63570,7 +63759,7 @@ def native.spelling_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::native::spelling]: loop 2:
-    Source: 'src/native.rs', lines 251:4-259:1 -/
+    Source: 'src/native.rs', lines 252:4-260:1 -/
 @[rust_loop]
 def native.spelling_loop2
   (parts : alloc.vec.Vec (Bool × String)) («end» : Std.Usize) (text : String) :
@@ -63593,7 +63782,7 @@ def native.spelling_loop2
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::native::spelling]:
-    Source: 'src/native.rs', lines 220:0-259:1 -/
+    Source: 'src/native.rs', lines 221:0-260:1 -/
 def native.spelling
   (env1 : env.Environment) (n : Std.U32) : Result String := do
   let keys ← env.Environment.impl.name_keys env1
@@ -63635,7 +63824,7 @@ def native.spelling
 @[global_simps, irreducible] def native.CLOSURE : Std.Usize := 4096#usize
 
 /-- [leap_kernel::native::{leap_kernel::native::Closure}::of]: loop 1:
-    Source: 'src/native.rs', lines 295:12-318:13 -/
+    Source: 'src/native.rs', lines 296:12-319:13 -/
 @[rust_loop]
 def native.Closure.of_loop0_loop0
   (terms : alloc.vec.Vec Std.U32) (t : term.Terms) (env1 : env.Environment)
@@ -63704,7 +63893,7 @@ def native.Closure.of_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::native::{leap_kernel::native::Closure}::of]: loop 0:
-    Source: 'src/native.rs', lines 275:18-321:5 -/
+    Source: 'src/native.rs', lines 276:18-322:5 -/
 @[rust_loop]
 def native.Closure.of_loop0
   (todo : alloc.vec.Vec Std.U32) (t : term.Terms) (env1 : env.Environment)
@@ -63798,7 +63987,7 @@ def native.Closure.of_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::native::{leap_kernel::native::Closure}::of]:
-    Source: 'src/native.rs', lines 269:4-321:5 -/
+    Source: 'src/native.rs', lines 270:4-322:5 -/
 def native.Closure.of
   (t : term.Terms) (env1 : env.Environment) (root : Std.U32) :
   Result (Option native.Closure)
@@ -63820,7 +64009,7 @@ def native.Closure.of
     (alloc.vec.Vec.new Std.U32)
 
 /-- [leap_kernel::native::boolean]:
-    Source: 'src/native.rs', lines 204:0-216:1 -/
+    Source: 'src/native.rs', lines 205:0-217:1 -/
 def native.boolean
   (env1 : env.Environment) (known : nbe.Known) :
   Result (Option (Std.U32 × Std.U32 × Std.U32))
@@ -63944,7 +64133,7 @@ def native.authorized
 partial_fixpoint
 
 /-- [leap_kernel::native::verify]: loop 0:
-    Source: 'src/native.rs', lines 176:4-201:1 -/
+    Source: 'src/native.rs', lines 176:4-202:1 -/
 @[rust_loop]
 def native.verify_loop
   (t : term.Terms) (env1 : env.Environment) (context : synthetic.Context)
@@ -63984,10 +64173,11 @@ def native.verify_loop
         | none => _root_.Aeneas.Std.Result.ok (Sum.inl (t, verdicts))
         | some succ =>
           let checkpoint ← term.Terms.checkpoint t
+          let unmasked ← synthetic.Context.without_opaque context
           let (t1, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault t
           let i2 ← native.HEARTBEATS
           let engine ←
-            nbe.Engine.without_native t1 env1 context i2 native.DEPTH
+            nbe.Engine.without_native t1 env1 unmasked i2 native.DEPTH
           let (i3, t2) ← term.Terms.succ engine.t 0#u32
           let o ← native.boolean env1 known
           let (o1, verifier) ←
@@ -64008,7 +64198,7 @@ def native.verify_loop
 partial_fixpoint
 
 /-- [leap_kernel::native::verify]:
-    Source: 'src/native.rs', lines 159:0-201:1 -/
+    Source: 'src/native.rs', lines 159:0-202:1 -/
 def native.verify
   (t : term.Terms) (env1 : env.Environment) (context : synthetic.Context)
   (verdicts : std.collections.hash.map.HashMap Std.U32 Bool
@@ -64131,7 +64321,7 @@ def parse.Input.take_package_store
   _root_.Aeneas.Std.Result.ok (store2, { self with t, package_verdicts := p })
 
 /-- [leap_kernel::inductive::replace]:
-    Source: 'src/inductive.rs', lines 2184:0-2186:1 -/
+    Source: 'src/inductive.rs', lines 2190:0-2192:1 -/
 def inductive.replace
   (input : parse.Input) (d : env.Decl) : Result parse.Input := do
   let a ← lift (alloc.sync.Arc.new d)
@@ -64224,7 +64414,7 @@ def env.Decl.Insts.CoreCloneClone.clone
     }
 
 /-- [leap_kernel::inductive::install_inductive_metadata]: loop 0:
-    Source: 'src/inductive.rs', lines 3844:4-3868:5 -/
+    Source: 'src/inductive.rs', lines 3850:4-3874:5 -/
 @[rust_loop]
 def inductive.install_inductive_metadata_loop
   (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter inductive.Ind)
@@ -64271,7 +64461,7 @@ def inductive.install_inductive_metadata_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::install_inductive_metadata]:
-    Source: 'src/inductive.rs', lines 3835:0-3869:1 -/
+    Source: 'src/inductive.rs', lines 3841:0-3875:1 -/
 def inductive.install_inductive_metadata
   (input : parse.Input) (inds : Slice inductive.Ind) (recursive : Bool)
   (reflexive : Bool) (nested : Std.Usize) (result : Std.U32)
@@ -64288,7 +64478,7 @@ def inductive.install_inductive_metadata
     nested result
 
 /-- [leap_kernel::inductive::constructor_field_origins]: loop 0:
-    Source: 'src/inductive.rs', lines 1145:4-1151:5 -/
+    Source: 'src/inductive.rs', lines 1151:4-1157:5 -/
 @[rust_loop]
 def inductive.constructor_field_origins_loop0
   (t : term.Terms) (c : inductive.Ctor)
@@ -64320,7 +64510,7 @@ def inductive.constructor_field_origins_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::constructor_field_origins]: loop 1:
-    Source: 'src/inductive.rs', lines 1153:4-1160:5 -/
+    Source: 'src/inductive.rs', lines 1159:4-1166:5 -/
 @[rust_loop]
 def inductive.constructor_field_origins_loop1
   (context : error.LocalContext)
@@ -64367,7 +64557,7 @@ def inductive.constructor_field_origins_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::constructor_field_origins]: loop 2:
-    Source: 'src/inductive.rs', lines 1162:4-1169:5 -/
+    Source: 'src/inductive.rs', lines 1168:4-1175:5 -/
 @[rust_loop]
 def inductive.constructor_field_origins_loop2
   (lc : error.LocalContext)
@@ -64414,7 +64604,7 @@ def inductive.constructor_field_origins_loop2
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::constructor_field_origins]:
-    Source: 'src/inductive.rs', lines 1140:0-1170:1 -/
+    Source: 'src/inductive.rs', lines 1146:0-1176:1 -/
 def inductive.constructor_field_origins
   (t : term.Terms) (c : inductive.Ctor)
   (error1 : error_ast.Error error.Diagnostic) :
@@ -64450,7 +64640,7 @@ def error.ErrorDiagnostic.with_provisional_constants
   error.ErrorDiagnostic.attach self1 terms env1
 
 /-- [leap_kernel::inductive::generation_error]: loop 0:
-    Source: 'src/inductive.rs', lines 1175:4-1175:74 -/
+    Source: 'src/inductive.rs', lines 1181:4-1181:74 -/
 @[rust_loop]
 def inductive.generation_error_loop0
   (iter : core.slice.iter.Iter inductive.Ctor) (input : parse.Input)
@@ -64466,7 +64656,7 @@ def inductive.generation_error_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::generation_error]: loop 1:
-    Source: 'src/inductive.rs', lines 1177:4-1181:5 -/
+    Source: 'src/inductive.rs', lines 1183:4-1187:5 -/
 @[rust_loop]
 def inductive.generation_error_loop1
   (iter : core.slice.iter.Iter inductive.Ind) (input : parse.Input)
@@ -64500,7 +64690,7 @@ def inductive.generation_error_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::generation_error]: loop 2:
-    Source: 'src/inductive.rs', lines 1182:4-1186:5 -/
+    Source: 'src/inductive.rs', lines 1188:4-1192:5 -/
 @[rust_loop]
 def inductive.generation_error_loop2
   (iter : core.slice.iter.Iter inductive.Ctor) (input : parse.Input)
@@ -64534,7 +64724,7 @@ def inductive.generation_error_loop2
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::generation_error]: loop 3:
-    Source: 'src/inductive.rs', lines 1187:4-1191:5 -/
+    Source: 'src/inductive.rs', lines 1193:4-1197:5 -/
 @[rust_loop]
 def inductive.generation_error_loop3
   (iter : core.slice.iter.Iter Std.U32) (input : parse.Input)
@@ -64568,7 +64758,7 @@ def inductive.generation_error_loop3
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::generation_error]:
-    Source: 'src/inductive.rs', lines 1174:0-1193:1 -/
+    Source: 'src/inductive.rs', lines 1180:0-1199:1 -/
 def inductive.generation_error
   (input : parse.Input) (inds : Slice inductive.Ind)
   (ctors : Slice inductive.Ctor) (recnames : Slice Std.U32)
@@ -64597,7 +64787,7 @@ def inductive.generation_error
     input.t input.env
 
 /-- [leap_kernel::inductive::generate_auxiliary::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::generate_auxiliary::{closure#1}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/inductive.rs', lines 3635:17-3635:97 -/
+    Source: 'src/inductive.rs', lines 3641:17-3641:97 -/
 def
   inductive.generate_auxiliary.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
   (c : inductive.generate_auxiliary.closure_1)
@@ -64610,7 +64800,7 @@ def
   inductive.generation_error i s1 s2 s tupled_args
 
 /-- Trait implementation: [leap_kernel::inductive::generate_auxiliary::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::generate_auxiliary::{closure#1}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 3635:17-3635:97 -/
+    Source: 'src/inductive.rs', lines 3641:17-3641:97 -/
 @[reducible]
 def
   inductive.generate_auxiliary.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic
@@ -64621,7 +64811,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::constructor_origin]: loop 0:
-    Source: 'src/inductive.rs', lines 2962:8-2974:9 -/
+    Source: 'src/inductive.rs', lines 2968:8-2980:9 -/
 @[rust_loop]
 def inductive.Nested.constructor_origin_loop
   (self : inductive.Nested) (input : parse.Input) («name» : Std.U32)
@@ -64686,7 +64876,7 @@ def inductive.Nested.constructor_origin_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::constructor_origin]:
-    Source: 'src/inductive.rs', lines 2958:4-2976:5 -/
+    Source: 'src/inductive.rs', lines 2964:4-2982:5 -/
 def inductive.Nested.constructor_origin
   (self : inductive.Nested) (input : parse.Input)
   (origin : (Std.U32 × Std.U32)) :
@@ -64697,7 +64887,7 @@ def inductive.Nested.constructor_origin
     position 0#usize
 
 /-- [leap_kernel::inductive::signature_binder_origins::{impl core::ops::function::FnOnce<(u32,), leap_kernel::scope_backend::NodeView> for leap_kernel::inductive::signature_binder_origins::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 2310:34-2310:52 -/
+    Source: 'src/inductive.rs', lines 2316:34-2316:52 -/
 def
   inductive.signature_binder_origins.closure.Insts.CoreOpsFunctionFnOnceTupleU32NodeView.call_once
   (c : inductive.signature_binder_origins.closure) (tupled_args : Std.U32) :
@@ -64707,7 +64897,7 @@ def
   scope_backend.Storage.view_node s tupled_args
 
 /-- Trait implementation: [leap_kernel::inductive::signature_binder_origins::{impl core::ops::function::FnOnce<(u32,), leap_kernel::scope_backend::NodeView> for leap_kernel::inductive::signature_binder_origins::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 2310:34-2310:52 -/
+    Source: 'src/inductive.rs', lines 2316:34-2316:52 -/
 @[reducible]
 def
   inductive.signature_binder_origins.closure.Insts.CoreOpsFunctionFnOnceTupleU32NodeView
@@ -64718,7 +64908,7 @@ def
 }
 
 /-- [leap_kernel::inductive::signature_binder_origins]: loop 0:
-    Source: 'src/inductive.rs', lines 2307:4-2347:5 -/
+    Source: 'src/inductive.rs', lines 2313:4-2353:5 -/
 @[rust_loop]
 def inductive.signature_binder_origins_loop
   (todo : alloc.vec.Vec ((Option Std.U32) × Std.U32)) (t : term.Terms)
@@ -64950,7 +65140,7 @@ def inductive.signature_binder_origins_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::signature_binder_origins]:
-    Source: 'src/inductive.rs', lines 2303:0-2348:1 -/
+    Source: 'src/inductive.rs', lines 2309:0-2354:1 -/
 def inductive.signature_binder_origins
   (t : term.Terms) (original : Option Std.U32) (translated : Std.U32)
   (origins : std.collections.hash.map.HashMap Std.U32 (Option Std.U32)
@@ -64980,7 +65170,7 @@ def error.ErrorDiagnostic.refresh_storage
   error.ErrorDiagnostic.attach self1 terms env1
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::source_error]: loop 5:
-    Source: 'src/inductive.rs', lines 2919:21-2919:25 -/
+    Source: 'src/inductive.rs', lines 2925:21-2925:25 -/
 @[rust_loop]
 def inductive.Nested.source_error_loop0_loop0
   (n : inductive.Nested) (input : parse.Input)
@@ -65011,7 +65201,7 @@ def inductive.Nested.source_error_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::source_error]: loop 0:
-    Source: 'src/inductive.rs', lines 2917:8-2923:9 -/
+    Source: 'src/inductive.rs', lines 2923:8-2929:9 -/
 @[rust_loop]
 def inductive.Nested.source_error_loop0
   (inds : Slice inductive.Ind) (iter : core.slice.iter.Iter inductive.Ind)
@@ -65038,7 +65228,7 @@ def inductive.Nested.source_error_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::source_error]: loop 4:
-    Source: 'src/inductive.rs', lines 2926:21-2926:26 -/
+    Source: 'src/inductive.rs', lines 2932:21-2932:26 -/
 @[rust_loop]
 def inductive.Nested.source_error_loop1_loop0
   (n : inductive.Nested) (input : parse.Input)
@@ -65069,7 +65259,7 @@ def inductive.Nested.source_error_loop1_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::source_error]: loop 1:
-    Source: 'src/inductive.rs', lines 2924:8-2930:9 -/
+    Source: 'src/inductive.rs', lines 2930:8-2936:9 -/
 @[rust_loop]
 def inductive.Nested.source_error_loop1
   (ctors : Slice inductive.Ctor) (iter : core.slice.iter.Iter inductive.Ctor)
@@ -65096,7 +65286,7 @@ def inductive.Nested.source_error_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::source_error]: loop 2:
-    Source: 'src/inductive.rs', lines 2933:12-2941:13 -/
+    Source: 'src/inductive.rs', lines 2939:12-2947:13 -/
 @[rust_loop]
 def inductive.Nested.source_error_loop2
   (n : inductive.Nested) (input : parse.Input)
@@ -65151,7 +65341,7 @@ def inductive.Nested.source_error_loop2
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::source_error]: loop 3:
-    Source: 'src/inductive.rs', lines 2943:12-2951:13 -/
+    Source: 'src/inductive.rs', lines 2949:12-2957:13 -/
 @[rust_loop]
 def inductive.Nested.source_error_loop3
   (n : inductive.Nested) (input : parse.Input)
@@ -65206,7 +65396,7 @@ def inductive.Nested.source_error_loop3
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::source_error]:
-    Source: 'src/inductive.rs', lines 2915:4-2954:5 -/
+    Source: 'src/inductive.rs', lines 2921:4-2960:5 -/
 def inductive.Nested.source_error
   (self : inductive.Nested) (input : parse.Input) (inds : Slice inductive.Ind)
   (ctors : Slice inductive.Ctor) (error1 : error_ast.Error error.Diagnostic) :
@@ -65240,7 +65430,7 @@ def inductive.Nested.source_error
     error.ErrorDiagnostic.refresh_storage error2 input.t input.env
 
 /-- [leap_kernel::inductive::generate_auxiliary::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::generate_auxiliary::{closure}<'_0, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/inductive.rs', lines 3631:21-3631:75 -/
+    Source: 'src/inductive.rs', lines 3637:21-3637:75 -/
 def
   inductive.generate_auxiliary.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
   (c : inductive.generate_auxiliary.closure)
@@ -65251,7 +65441,7 @@ def
   inductive.Nested.source_error n i s s1 tupled_args
 
 /-- Trait implementation: [leap_kernel::inductive::generate_auxiliary::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::generate_auxiliary::{closure}<'_0, '_1, '_2, '_3>}]
-    Source: 'src/inductive.rs', lines 3631:21-3631:75 -/
+    Source: 'src/inductive.rs', lines 3637:21-3637:75 -/
 @[reducible]
 def
   inductive.generate_auxiliary.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic
@@ -65262,7 +65452,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_container_levels::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_container_levels::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 3131:53-3131:73 -/
+    Source: 'src/inductive.rs', lines 3137:53-3137:73 -/
 def
   inductive.Nested.check_container_levels.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool.call_mut
   (c : inductive.Nested.check_container_levels.closure)
@@ -65272,7 +65462,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (tupled_args.d.name = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_container_levels::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_container_levels::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 3131:53-3131:73 -/
+    Source: 'src/inductive.rs', lines 3137:53-3137:73 -/
 def
   inductive.Nested.check_container_levels.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool.call_once
   (c : inductive.Nested.check_container_levels.closure) (i : inductive.Ind) :
@@ -65284,7 +65474,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_container_levels::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_container_levels::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 3131:53-3131:73 -/
+    Source: 'src/inductive.rs', lines 3137:53-3137:73 -/
 @[reducible]
 def
   inductive.Nested.check_container_levels.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool
@@ -65295,7 +65485,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_container_levels::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_container_levels::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 3131:53-3131:73 -/
+    Source: 'src/inductive.rs', lines 3137:53-3137:73 -/
 @[reducible]
 def
   inductive.Nested.check_container_levels.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool
@@ -65308,7 +65498,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_container_levels]: loop 1:
-    Source: 'src/inductive.rs', lines 3109:12-3111:13 -/
+    Source: 'src/inductive.rs', lines 3115:12-3117:13 -/
 @[rust_loop]
 def inductive.Nested.check_container_levels_loop0_loop0
   (input : parse.Input) (occurrence : Std.U32) : Result Std.U32 := do
@@ -65321,7 +65511,7 @@ def inductive.Nested.check_container_levels_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_container_levels]: loop 0:
-    Source: 'src/inductive.rs', lines 3107:8-3138:5 -/
+    Source: 'src/inductive.rs', lines 3113:8-3144:5 -/
 @[rust_loop]
 def inductive.Nested.check_container_levels_loop0
   (index_levels : Slice Std.U32)
@@ -65421,7 +65611,7 @@ def inductive.Nested.check_container_levels_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_container_levels]:
-    Source: 'src/inductive.rs', lines 3106:4-3138:5 -/
+    Source: 'src/inductive.rs', lines 3112:4-3144:5 -/
 def inductive.Nested.check_container_levels
   (self : inductive.Nested) (input : parse.Input) (result : Std.U32)
   (index_levels : Slice Std.U32) :
@@ -65451,7 +65641,7 @@ def term.Terms.subst
   term.Terms.subst_at self e val 0#u32
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnMut<(&'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#4}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 3244:58-3244:80 -/
+    Source: 'src/inductive.rs', lines 3250:58-3250:80 -/
 def
   inductive.Nested.restore.closure_4.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32Bool.call_mut
   (c : inductive.Nested.restore.closure_4) (tupled_args : (Std.U32 × Std.U32))
@@ -65462,7 +65652,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide («name» = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnOnce<(&'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#4}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 3244:58-3244:80 -/
+    Source: 'src/inductive.rs', lines 3250:58-3250:80 -/
 def
   inductive.Nested.restore.closure_4.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32Bool.call_once
   (c : inductive.Nested.restore.closure_4) (p : (Std.U32 × Std.U32)) :
@@ -65474,7 +65664,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnOnce<(&'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#4}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 3244:58-3244:80 -/
+    Source: 'src/inductive.rs', lines 3250:58-3250:80 -/
 @[reducible]
 def
   inductive.Nested.restore.closure_4.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32Bool
@@ -65485,7 +65675,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnMut<(&'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#4}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 3244:58-3244:80 -/
+    Source: 'src/inductive.rs', lines 3250:58-3250:80 -/
 @[reducible]
 def
   inductive.Nested.restore.closure_4.Insts.CoreOpsFunctionFnMutTupleShared0PairU32U32Bool
@@ -65498,7 +65688,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#3}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 3225:26-3225:46 -/
+    Source: 'src/inductive.rs', lines 3231:26-3231:46 -/
 def
   inductive.Nested.restore.closure_3.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool.call_mut
   (c : inductive.Nested.restore.closure_3) (tupled_args : (Std.U32 × Std.U32))
@@ -65509,7 +65699,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (an = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#3}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 3225:26-3225:46 -/
+    Source: 'src/inductive.rs', lines 3231:26-3231:46 -/
 def
   inductive.Nested.restore.closure_3.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool.call_once
   (c : inductive.Nested.restore.closure_3) (p : (Std.U32 × Std.U32)) :
@@ -65521,7 +65711,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#3}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 3225:26-3225:46 -/
+    Source: 'src/inductive.rs', lines 3231:26-3231:46 -/
 @[reducible]
 def
   inductive.Nested.restore.closure_3.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool
@@ -65532,7 +65722,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#3}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 3225:26-3225:46 -/
+    Source: 'src/inductive.rs', lines 3231:26-3231:46 -/
 @[reducible]
 def
   inductive.Nested.restore.closure_3.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool
@@ -65545,7 +65735,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#2}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 3220:46-3220:67 -/
+    Source: 'src/inductive.rs', lines 3226:46-3226:67 -/
 def
   inductive.Nested.restore.closure_2.Insts.CoreOpsFunctionFnMutTupleShared2Shared0TupleU32U32U32Bool.call_mut
   (c : inductive.Nested.restore.closure_2)
@@ -65556,7 +65746,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (an = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#2}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 3220:46-3220:67 -/
+    Source: 'src/inductive.rs', lines 3226:46-3226:67 -/
 def
   inductive.Nested.restore.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0TupleU32U32U32Bool.call_once
   (c : inductive.Nested.restore.closure_2) (t : (Std.U32 × Std.U32 × Std.U32))
@@ -65569,7 +65759,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#2}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 3220:46-3220:67 -/
+    Source: 'src/inductive.rs', lines 3226:46-3226:67 -/
 @[reducible]
 def
   inductive.Nested.restore.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0TupleU32U32U32Bool
@@ -65580,7 +65770,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#2}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 3220:46-3220:67 -/
+    Source: 'src/inductive.rs', lines 3226:46-3226:67 -/
 @[reducible]
 def
   inductive.Nested.restore.closure_2.Insts.CoreOpsFunctionFnMutTupleShared2Shared0TupleU32U32U32Bool
@@ -65593,7 +65783,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#1}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 3216:79-3216:99 -/
+    Source: 'src/inductive.rs', lines 3222:79-3222:99 -/
 def
   inductive.Nested.restore.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool.call_mut
   (c : inductive.Nested.restore.closure_1) (tupled_args : (Std.U32 × Std.U32))
@@ -65604,7 +65794,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (aux = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#1}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 3216:79-3216:99 -/
+    Source: 'src/inductive.rs', lines 3222:79-3222:99 -/
 def
   inductive.Nested.restore.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool.call_once
   (c : inductive.Nested.restore.closure_1) (p : (Std.U32 × Std.U32)) :
@@ -65616,7 +65806,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#1}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 3216:79-3216:99 -/
+    Source: 'src/inductive.rs', lines 3222:79-3222:99 -/
 @[reducible]
 def
   inductive.Nested.restore.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool
@@ -65627,7 +65817,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure#1}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 3216:79-3216:99 -/
+    Source: 'src/inductive.rs', lines 3222:79-3222:99 -/
 @[reducible]
 def
   inductive.Nested.restore.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool
@@ -65640,7 +65830,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 3206:56-3206:76 -/
+    Source: 'src/inductive.rs', lines 3212:56-3212:76 -/
 def
   inductive.Nested.restore.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool.call_mut
   (c : inductive.Nested.restore.closure) (tupled_args : (Std.U32 × Std.U32)) :
@@ -65650,7 +65840,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (old = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 3206:56-3206:76 -/
+    Source: 'src/inductive.rs', lines 3212:56-3212:76 -/
 def
   inductive.Nested.restore.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool.call_once
   (c : inductive.Nested.restore.closure) (p : (Std.U32 × Std.U32)) :
@@ -65662,7 +65852,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 3206:56-3206:76 -/
+    Source: 'src/inductive.rs', lines 3212:56-3212:76 -/
 @[reducible]
 def
   inductive.Nested.restore.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool
@@ -65673,7 +65863,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 3206:56-3206:76 -/
+    Source: 'src/inductive.rs', lines 3212:56-3212:76 -/
 @[reducible]
 def
   inductive.Nested.restore.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool
@@ -65686,7 +65876,7 @@ def
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::initialize_locals]:
-    Source: 'src/nbe.rs', lines 2002:4-2005:5 -/
+    Source: 'src/nbe.rs', lines 2005:4-2008:5 -/
 def nbe.Engine.initialize_locals
   (self : nbe.Engine) (locals : alloc.vec.Vec (Std.U32 × (Option Std.U32))) :
   Result nbe.Engine
@@ -65696,7 +65886,7 @@ def nbe.Engine.initialize_locals
   _root_.Aeneas.Std.Result.ok { self with locals }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::bind]:
-    Source: 'src/inductive.rs', lines 2888:4-2903:5 -/
+    Source: 'src/inductive.rs', lines 2894:4-2909:5 -/
 def inductive.Nested.bind
   (self : inductive.Nested) (input : parse.Input) (e : Std.U32) (lambda : Bool)
   :
@@ -65725,7 +65915,7 @@ def inductive.Nested.bind
 mutual
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_all]: loop 0:
-    Source: 'src/inductive.rs', lines 3051:18-3055:5 -/
+    Source: 'src/inductive.rs', lines 3057:18-3061:5 -/
 @[rust_loop]
 def inductive.Nested.restore_all_loop
   (recmap : Slice (Std.U32 × Std.U32)) (iter : core.slice.iter.Iter Std.U32)
@@ -65748,7 +65938,7 @@ def inductive.Nested.restore_all_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_all]:
-    Source: 'src/inductive.rs', lines 3044:4-3055:5 -/
+    Source: 'src/inductive.rs', lines 3050:4-3061:5 -/
 def inductive.Nested.restore_all
   (self : inductive.Nested) (input : parse.Input) (es : Slice Std.U32)
   (recmap : Slice (Std.U32 × Std.U32)) :
@@ -65763,7 +65953,7 @@ def inductive.Nested.restore_all
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore]: loop 0:
-    Source: 'src/inductive.rs', lines 3250:16-3259:13 -/
+    Source: 'src/inductive.rs', lines 3256:16-3265:13 -/
 @[rust_loop]
 def inductive.Nested.restore_loop
   (recmap : Slice (Std.U32 × Std.U32)) (n : inductive.Nested)
@@ -65839,7 +66029,7 @@ def inductive.Nested.restore_loop
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore]:
-    Source: 'src/inductive.rs', lines 3203:4-3283:5 -/
+    Source: 'src/inductive.rs', lines 3209:4-3289:5 -/
 def inductive.Nested.restore
   (self : inductive.Nested) (input : parse.Input) (e : Std.U32)
   (recmap : Slice (Std.U32 × Std.U32)) :
@@ -66128,7 +66318,7 @@ partial_fixpoint
 end
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_binders]: loop 0:
-    Source: 'src/inductive.rs', lines 3360:8-3369:5 -/
+    Source: 'src/inductive.rs', lines 3366:8-3375:5 -/
 @[rust_loop]
 def inductive.Nested.restore_binders_loop
   (recmap : Slice (Std.U32 × Std.U32)) (iter : core.slice.iter.Iter Std.U32)
@@ -66172,7 +66362,7 @@ def inductive.Nested.restore_binders_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_binders]:
-    Source: 'src/inductive.rs', lines 3353:4-3369:5 -/
+    Source: 'src/inductive.rs', lines 3359:4-3375:5 -/
 def inductive.Nested.restore_binders
   (self : inductive.Nested) (input : parse.Input) (e : Std.U32)
   (recmap : Slice (Std.U32 × Std.U32)) :
@@ -66221,7 +66411,7 @@ def term.Terms.head_arity
   verified_structural.head_arity self.scope e
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_0 (u32, u32),), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#5}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 3327:32-3334:17 -/
+    Source: 'src/inductive.rs', lines 3333:32-3340:17 -/
 def
   inductive.Nested.restore_recursor.closure_5.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U32.call_once
   (c : inductive.Nested.restore_recursor.closure_5)
@@ -66237,7 +66427,7 @@ def
   | _ => _root_.Aeneas.Std.Result.fail panic
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_0 (u32, u32),), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#5}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 3327:32-3334:17 -/
+    Source: 'src/inductive.rs', lines 3333:32-3340:17 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure_5.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U32
@@ -66248,7 +66438,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#4}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 3326:22-3326:47 -/
+    Source: 'src/inductive.rs', lines 3332:22-3332:47 -/
 def
   inductive.Nested.restore_recursor.closure_4.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool.call_mut
   (c : inductive.Nested.restore_recursor.closure_4)
@@ -66259,7 +66449,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (aux = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#4}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 3326:22-3326:47 -/
+    Source: 'src/inductive.rs', lines 3332:22-3332:47 -/
 def
   inductive.Nested.restore_recursor.closure_4.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool.call_once
   (c : inductive.Nested.restore_recursor.closure_4) (p : (Std.U32 × Std.U32)) :
@@ -66271,7 +66461,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#4}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 3326:22-3326:47 -/
+    Source: 'src/inductive.rs', lines 3332:22-3332:47 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure_4.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool
@@ -66282,7 +66472,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#4}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 3326:22-3326:47 -/
+    Source: 'src/inductive.rs', lines 3332:22-3332:47 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure_4.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool
@@ -66295,7 +66485,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_0 (u32, u32, u32),), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#3}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 3315:35-3315:53 -/
+    Source: 'src/inductive.rs', lines 3321:35-3321:53 -/
 def
   inductive.Nested.restore_recursor.closure_3.Insts.CoreOpsFunctionFnOnceTupleShared0TupleU32U32U32U32.call_once
   (_ : inductive.Nested.restore_recursor.closure_3)
@@ -66306,7 +66496,7 @@ def
   _root_.Aeneas.Std.Result.ok old
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_0 (u32, u32, u32),), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#3}<'_0>}]
-    Source: 'src/inductive.rs', lines 3315:35-3315:53 -/
+    Source: 'src/inductive.rs', lines 3321:35-3321:53 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure_3.Insts.CoreOpsFunctionFnOnceTupleShared0TupleU32U32U32U32
@@ -66317,7 +66507,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#2}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 3314:22-3314:53 -/
+    Source: 'src/inductive.rs', lines 3320:22-3320:53 -/
 def
   inductive.Nested.restore_recursor.closure_2.Insts.CoreOpsFunctionFnMutTupleShared2Shared0TupleU32U32U32Bool.call_mut
   (c : inductive.Nested.restore_recursor.closure_2)
@@ -66328,7 +66518,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (aux = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#2}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 3314:22-3314:53 -/
+    Source: 'src/inductive.rs', lines 3320:22-3320:53 -/
 def
   inductive.Nested.restore_recursor.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0TupleU32U32U32Bool.call_once
   (c : inductive.Nested.restore_recursor.closure_2)
@@ -66341,7 +66531,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#2}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 3314:22-3314:53 -/
+    Source: 'src/inductive.rs', lines 3320:22-3320:53 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0TupleU32U32U32Bool
@@ -66352,7 +66542,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#2}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 3314:22-3314:53 -/
+    Source: 'src/inductive.rs', lines 3320:22-3320:53 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure_2.Insts.CoreOpsFunctionFnMutTupleShared2Shared0TupleU32U32U32Bool
@@ -66365,7 +66555,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_0 (u32, u32),), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#1}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 3295:28-3295:43 -/
+    Source: 'src/inductive.rs', lines 3301:28-3301:43 -/
 def
   inductive.Nested.restore_recursor.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U32.call_once
   (_ : inductive.Nested.restore_recursor.closure_1)
@@ -66376,7 +66566,7 @@ def
   _root_.Aeneas.Std.Result.ok new
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_0 (u32, u32),), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 3295:28-3295:43 -/
+    Source: 'src/inductive.rs', lines 3301:28-3301:43 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32U32U32
@@ -66387,7 +66577,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 3294:18-3294:43 -/
+    Source: 'src/inductive.rs', lines 3300:18-3300:43 -/
 def
   inductive.Nested.restore_recursor.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool.call_mut
   (c : inductive.Nested.restore_recursor.closure)
@@ -66398,7 +66588,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (old = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 3294:18-3294:43 -/
+    Source: 'src/inductive.rs', lines 3300:18-3300:43 -/
 def
   inductive.Nested.restore_recursor.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool.call_once
   (c : inductive.Nested.restore_recursor.closure) (p : (Std.U32 × Std.U32)) :
@@ -66410,7 +66600,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnOnce<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 3294:18-3294:43 -/
+    Source: 'src/inductive.rs', lines 3300:18-3300:43 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0PairU32U32Bool
@@ -66421,7 +66611,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{impl core::ops::function::FnMut<(&'_2 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 3294:18-3294:43 -/
+    Source: 'src/inductive.rs', lines 3300:18-3300:43 -/
 @[reducible]
 def
   inductive.Nested.restore_recursor.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0PairU32U32Bool
@@ -66434,7 +66624,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor]: loop 0:
-    Source: 'src/inductive.rs', lines 3310:8-3352:5 -/
+    Source: 'src/inductive.rs', lines 3316:8-3358:5 -/
 @[rust_loop]
 def inductive.Nested.restore_recursor_loop
   (recmap : Slice (Std.U32 × Std.U32))
@@ -66470,7 +66660,7 @@ def inductive.Nested.restore_recursor_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursor]:
-    Source: 'src/inductive.rs', lines 3286:4-3352:5 -/
+    Source: 'src/inductive.rs', lines 3292:4-3358:5 -/
 def inductive.Nested.restore_recursor
   (self : inductive.Nested) (input : parse.Input) (d : env.Decl)
   (recmap : Slice (Std.U32 × Std.U32)) :
@@ -66534,7 +66724,7 @@ def inductive.Nested.restore_recursor
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, input1)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursors]: loop 0:
-    Source: 'src/inductive.rs', lines 2827:17-2831:5 -/
+    Source: 'src/inductive.rs', lines 2833:17-2837:5 -/
 @[rust_loop]
 def inductive.Nested.restore_recursors_loop
   (recmap : Slice (Std.U32 × Std.U32))
@@ -66558,7 +66748,7 @@ def inductive.Nested.restore_recursors_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::restore_recursors]:
-    Source: 'src/inductive.rs', lines 2820:4-2831:5 -/
+    Source: 'src/inductive.rs', lines 2826:4-2837:5 -/
 def inductive.Nested.restore_recursors
   (self : inductive.Nested) (input : parse.Input)
   (generated : alloc.vec.Vec env.Decl) (recmap : Slice (Std.U32 × Std.U32)) :
@@ -66579,7 +66769,7 @@ def term.Terms.param_levels
   _root_.Aeneas.Std.Result.ok (v, { self with u })
 
 /-- [leap_kernel::inductive::declare]: loop 0:
-    Source: 'src/inductive.rs', lines 3913:13-3917:1 -/
+    Source: 'src/inductive.rs', lines 3919:13-3923:1 -/
 @[rust_loop]
 def inductive.declare_loop
   (iter : core.slice.iter.Iter env.Decl) (input : parse.Input) :
@@ -66598,7 +66788,7 @@ def inductive.declare_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::declare]:
-    Source: 'src/inductive.rs', lines 3912:0-3917:1 -/
+    Source: 'src/inductive.rs', lines 3918:0-3923:1 -/
 def inductive.declare
   (input : parse.Input) (decls : Slice env.Decl) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
@@ -66610,7 +66800,7 @@ def inductive.declare
   inductive.declare_loop iter input
 
 /-- [leap_kernel::inductive::declare_constructors]: loop 0:
-    Source: 'src/inductive.rs', lines 3901:13-3911:1 -/
+    Source: 'src/inductive.rs', lines 3907:13-3917:1 -/
 @[rust_loop]
 def inductive.declare_constructors_loop
   (iter : core.slice.iter.Iter inductive.Ctor) (input : parse.Input)
@@ -66633,7 +66823,7 @@ def inductive.declare_constructors_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::declare_constructors]:
-    Source: 'src/inductive.rs', lines 3900:0-3911:1 -/
+    Source: 'src/inductive.rs', lines 3906:0-3917:1 -/
 def inductive.declare_constructors
   (input : parse.Input) (ctors : Slice inductive.Ctor) (np : Std.Usize) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
@@ -66645,7 +66835,7 @@ def inductive.declare_constructors
   inductive.declare_constructors_loop iter input np
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Gadgets}::find::{impl core::ops::function::Fn<(&'_3 str, bool), core::option::Option<u32>> for leap_kernel::inductive::{leap_kernel::inductive::Gadgets}::find::{closure}<'_0, '_1, '_2>}::call]:
-    Source: 'src/inductive.rs', lines 567:24-593:9 -/
+    Source: 'src/inductive.rs', lines 570:24-599:9 -/
 def
   inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call
   (c : inductive.Gadgets.find.closure) (tupled_args : (Str × Bool)) :
@@ -66668,82 +66858,86 @@ def
       let d ← lift (alloc.sync.Arc.deref val1)
       match d.kind with
       | env.Kind.Definition value _ =>
-        let d1 ← lift (alloc.sync.Arc.deref val1)
-        if d1.unsafe_
+        let b ← synthetic.Context.is_opaque_def c1 val
+        if b
         then _root_.Aeneas.Std.Result.ok none
         else
-          let d2 ← lift (alloc.sync.Arc.deref val1)
-          if d2.partial
+          let d1 ← lift (alloc.sync.Arc.deref val1)
+          if d1.unsafe_
           then _root_.Aeneas.Std.Result.ok none
           else
-            let d3 ← lift (alloc.sync.Arc.deref val1)
-            let i := alloc.vec.Vec.len d3.params
-            if i != 1#usize
+            let d2 ← lift (alloc.sync.Arc.deref val1)
+            if d2.partial
             then _root_.Aeneas.Std.Result.ok none
             else
-              let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref t
-              let nv ← scope_backend.Storage.view_node s value
-              match nv with
-              | scope_backend.NodeView.Lam sort body =>
-                let s1 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref t
-                let nv1 ← scope_backend.Storage.view_node s1 sort
-                match nv1 with
-                | scope_backend.NodeView.Sort l =>
-                  let i1 ← lift (UScalar.cast .Usize l)
-                  let u ←
-                    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-                      level_ast.Univ.Insts.Leap_kernelStoragePageRecord
-                      t.u.levels i1
-                  let b ←
-                    match u with
-                    | level_ast.Univ.Param p =>
-                      do
-                      let d4 ← lift (alloc.sync.Arc.deref val1)
-                      let i2 ←
-                        alloc.vec.Vec.index
-                          (core.slice.index.SliceIndexUsizeSlice Std.U32)
-                          d4.params 0#usize
-                      if p = i2
-                      then _root_.Aeneas.Std.Result.ok true
-                      else _root_.Aeneas.Std.Result.ok false
-                    | _ => _root_.Aeneas.Std.Result.ok false
-                  if b
-                  then
-                    let s2 : _root_.Sum _ (Option Std.U32) ←
-                      if binary
-                      then
+              let d3 ← lift (alloc.sync.Arc.deref val1)
+              let i := alloc.vec.Vec.len d3.params
+              if i != 1#usize
+              then _root_.Aeneas.Std.Result.ok none
+              else
+                let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref t
+                let nv ← scope_backend.Storage.view_node s value
+                match nv with
+                | scope_backend.NodeView.Lam sort body =>
+                  let s1 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref t
+                  let nv1 ← scope_backend.Storage.view_node s1 sort
+                  match nv1 with
+                  | scope_backend.NodeView.Sort l =>
+                    let i1 ← lift (UScalar.cast .Usize l)
+                    let u ←
+                      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+                        level_ast.Univ.Insts.Leap_kernelStoragePageRecord
+                        t.u.levels i1
+                    let b1 ←
+                      match u with
+                      | level_ast.Univ.Param p =>
                         do
+                        let d4 ← lift (alloc.sync.Arc.deref val1)
+                        let i2 ←
+                          alloc.vec.Vec.index
+                            (core.slice.index.SliceIndexUsizeSlice Std.U32)
+                            d4.params 0#usize
+                        if p = i2
+                        then _root_.Aeneas.Std.Result.ok true
+                        else _root_.Aeneas.Std.Result.ok false
+                      | _ => _root_.Aeneas.Std.Result.ok false
+                    if b1
+                    then
+                      let s2 : _root_.Sum _ (Option Std.U32) ←
+                        if binary
+                        then
+                          do
+                          let s3 ←
+                            term.Terms.Insts.CoreOpsDerefDerefStorage.deref t
+                          let nv2 ← scope_backend.Storage.view_node s3 body
+                          match nv2 with
+                          | scope_backend.NodeView.Lam _ b2 =>
+                            _root_.Aeneas.Std.Result.ok (Sum.inl b2)
+                          | _ => _root_.Aeneas.Std.Result.ok (Sum.inr none)
+                        else _root_.Aeneas.Std.Result.ok (Sum.inl body)
+                      match s2 with
+                      | Sum.inl body1 =>
+                        let first ←
+                          lift (core.convert.num.FromU32Bool.from binary)
                         let s3 ←
                           term.Terms.Insts.CoreOpsDerefDerefStorage.deref t
-                        let nv2 ← scope_backend.Storage.view_node s3 body
+                        let nv2 ← scope_backend.Storage.view_node s3 body1
                         match nv2 with
-                        | scope_backend.NodeView.Lam _ b1 =>
-                          _root_.Aeneas.Std.Result.ok (Sum.inl b1)
-                        | _ => _root_.Aeneas.Std.Result.ok (Sum.inr none)
-                      else _root_.Aeneas.Std.Result.ok (Sum.inl body)
-                    match s2 with
-                    | Sum.inl body1 =>
-                      let first ←
-                        lift (core.convert.num.FromU32Bool.from binary)
-                      let s3 ←
-                        term.Terms.Insts.CoreOpsDerefDerefStorage.deref t
-                      let nv2 ← scope_backend.Storage.view_node s3 body1
-                      match nv2 with
-                      | scope_backend.NodeView.Bound i2 =>
-                        if i2 = first
-                        then core.bool.Bool.then_some true val
-                        else core.bool.Bool.then_some false val
-                      | _ => core.bool.Bool.then_some false val
-                    | Sum.inr o2 => _root_.Aeneas.Std.Result.ok o2
-                  else _root_.Aeneas.Std.Result.ok none
+                        | scope_backend.NodeView.Bound i2 =>
+                          if i2 = first
+                          then core.bool.Bool.then_some true val
+                          else core.bool.Bool.then_some false val
+                        | _ => core.bool.Bool.then_some false val
+                      | Sum.inr o2 => _root_.Aeneas.Std.Result.ok o2
+                    else _root_.Aeneas.Std.Result.ok none
+                  | _ => _root_.Aeneas.Std.Result.ok none
                 | _ => _root_.Aeneas.Std.Result.ok none
-              | _ => _root_.Aeneas.Std.Result.ok none
       | _ => _root_.Aeneas.Std.Result.ok none
     | none => _root_.Aeneas.Std.Result.ok none
   | none => _root_.Aeneas.Std.Result.ok none
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Gadgets}::find]:
-    Source: 'src/inductive.rs', lines 566:4-598:5 -/
+    Source: 'src/inductive.rs', lines 569:4-604:5 -/
 def inductive.Gadgets.find
   (t : term.Terms) (env1 : env.Environment) (context : synthetic.Context) :
   Result inductive.Gadgets
@@ -66767,7 +66961,7 @@ def inductive.Gadgets.find
     }
 
 /-- [leap_kernel::inductive::unannotated]: loop 0:
-    Source: 'src/inductive.rs', lines 617:4-626:5 -/
+    Source: 'src/inductive.rs', lines 623:4-632:5 -/
 @[rust_loop]
 def inductive.unannotated_loop
   (t : term.Terms) (e : env.Environment) (c : synthetic.Context)
@@ -66870,7 +67064,7 @@ def inductive.unannotated_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::unannotated]:
-    Source: 'src/inductive.rs', lines 606:0-628:1 -/
+    Source: 'src/inductive.rs', lines 612:0-634:1 -/
 def inductive.unannotated
   (ck : check.Checker) (ty : Std.U32) : Result (Std.U32 × check.Checker) := do
   let (g, gadgets) ←
@@ -66893,7 +67087,7 @@ def inductive.unannotated
   _root_.Aeneas.Std.Result.ok (e, { ck with gadgets := (some g) })
 
 /-- [leap_kernel::inductive::whnf_fields::{impl core::ops::function::FnMut<(&'_1 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::whnf_fields::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 2123:43-2126:9 -/
+    Source: 'src/inductive.rs', lines 2129:43-2132:9 -/
 def
   inductive.whnf_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
   (_ : inductive.whnf_fields.closure)
@@ -66908,7 +67102,7 @@ def
     ())
 
 /-- [leap_kernel::inductive::whnf_fields::{impl core::ops::function::FnOnce<(&'_1 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::whnf_fields::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 2123:43-2126:9 -/
+    Source: 'src/inductive.rs', lines 2129:43-2132:9 -/
 def
   inductive.whnf_fields.closure.Insts.CoreOpsFunctionFnOnceTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_once
   (_ : inductive.whnf_fields.closure)
@@ -66922,7 +67116,7 @@ def
   _root_.Aeneas.Std.Result.ok (r, c)
 
 /-- Trait implementation: [leap_kernel::inductive::whnf_fields::{impl core::ops::function::FnOnce<(&'_1 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::whnf_fields::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 2123:43-2126:9 -/
+    Source: 'src/inductive.rs', lines 2129:43-2132:9 -/
 @[reducible]
 def
   inductive.whnf_fields.closure.Insts.CoreOpsFunctionFnOnceTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
@@ -66934,7 +67128,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::whnf_fields::{impl core::ops::function::FnMut<(&'_1 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::whnf_fields::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 2123:43-2126:9 -/
+    Source: 'src/inductive.rs', lines 2129:43-2132:9 -/
 @[reducible]
 def
   inductive.whnf_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
@@ -66948,7 +67142,7 @@ def
 }
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::defeq]:
-    Source: 'src/check.rs', lines 431:4-436:5 -/
+    Source: 'src/check.rs', lines 438:4-443:5 -/
 def check.Checker.defeq
   (self : check.Checker) (a : Std.U32) (b : Std.U32) :
   Result ((core.result.Result Bool (error_ast.Error error.Diagnostic)) ×
@@ -67004,7 +67198,7 @@ def check.Checker.certify
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, self1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::read_back]:
-    Source: 'src/nbe.rs', lines 7290:4-7293:5 -/
+    Source: 'src/nbe.rs', lines 7299:4-7302:5 -/
 def nbe.Engine.read_back
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result Std.U32 (error_ast.Error error.Diagnostic)) ×
@@ -67014,7 +67208,7 @@ def nbe.Engine.read_back
   nbe.diagnostic.verdict self1 r
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::weak_head]:
-    Source: 'src/nbe.rs', lines 7278:4-7281:5 -/
+    Source: 'src/nbe.rs', lines 7287:4-7290:5 -/
 def nbe.Engine.weak_head
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result nbe.V (error_ast.Error error.Diagnostic)) ×
@@ -67024,14 +67218,14 @@ def nbe.Engine.weak_head
   nbe.diagnostic.verdict self1 r
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_nat_succ]:
-    Source: 'src/nbe.rs', lines 2125:4-2127:5 -/
+    Source: 'src/nbe.rs', lines 2128:4-2130:5 -/
 def nbe.Engine.is_nat_succ
   (self : nbe.Engine) (n : Std.U32) : Result Bool := do
   core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU32
     (some n) self.known.nat_succ
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::is_whnf::{impl core::ops::function::FnOnce<(&'_2 (u32, core::option::Option<u32>),), bool> for leap_kernel::check::{leap_kernel::check::Checker<'a>}::is_whnf::{closure}<'a, '_1, '_2>}::call_once]:
-    Source: 'src/check.rs', lines 424:37-424:57 -/
+    Source: 'src/check.rs', lines 431:37-431:57 -/
 def
   check.Checker.is_whnf.closure.Insts.CoreOpsFunctionFnOnceTupleShared1PairU32OptionU32Bool.call_once
   (_ : check.Checker.is_whnf.closure)
@@ -67042,7 +67236,7 @@ def
   _root_.Aeneas.Std.Result.ok (core.option.Option.is_none v)
 
 /-- Trait implementation: [leap_kernel::check::{leap_kernel::check::Checker<'a>}::is_whnf::{impl core::ops::function::FnOnce<(&'_2 (u32, core::option::Option<u32>),), bool> for leap_kernel::check::{leap_kernel::check::Checker<'a>}::is_whnf::{closure}<'a, '_1, '_2>}]
-    Source: 'src/check.rs', lines 424:37-424:57 -/
+    Source: 'src/check.rs', lines 431:37-431:57 -/
 @[reducible]
 def
   check.Checker.is_whnf.closure.Insts.CoreOpsFunctionFnOnceTupleShared1PairU32OptionU32Bool
@@ -67053,7 +67247,7 @@ def
 }
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::is_whnf::{impl core::ops::function::FnOnce<(&'_2 alloc::sync::Arc<leap_kernel::env::Decl>,), &'_3 leap_kernel::env::Kind> for leap_kernel::check::{leap_kernel::check::Checker<'a>}::is_whnf::{closure#1}<'a, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/check.rs', lines 412:56-412:67 -/
+    Source: 'src/check.rs', lines 418:60-418:71 -/
 def
   check.Checker.is_whnf.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1ArcDeclShared2Kind.call_once
   (_ : check.Checker.is_whnf.closure_1) (tupled_args : alloc.sync.Arc env.Decl)
@@ -67064,7 +67258,7 @@ def
   _root_.Aeneas.Std.Result.ok d.kind
 
 /-- Trait implementation: [leap_kernel::check::{leap_kernel::check::Checker<'a>}::is_whnf::{impl core::ops::function::FnOnce<(&'_2 alloc::sync::Arc<leap_kernel::env::Decl>,), &'_3 leap_kernel::env::Kind> for leap_kernel::check::{leap_kernel::check::Checker<'a>}::is_whnf::{closure#1}<'a, '_1, '_2, '_3>}]
-    Source: 'src/check.rs', lines 412:56-412:67 -/
+    Source: 'src/check.rs', lines 418:60-418:71 -/
 @[reducible]
 def
   check.Checker.is_whnf.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1ArcDeclShared2Kind
@@ -67075,42 +67269,29 @@ def
 }
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::is_whnf]:
-    Source: 'src/check.rs', lines 404:4-430:5 -/
+    Source: 'src/check.rs', lines 404:4-437:5 -/
 def check.Checker.is_whnf
   (self : check.Checker) (e : Std.U32) : Result Bool := do
   let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref self.en.t
   let nv ← scope_backend.Storage.view_node s e
-  let s1 ←
-    match nv with
-    | scope_backend.NodeView.Bound _ =>
-      _root_.Aeneas.Std.Result.ok (Sum.inr false)
-    | scope_backend.NodeView.Free _ => _root_.Aeneas.Std.Result.ok (Sum.inl ())
-    | scope_backend.NodeView.Const _ _ =>
-      _root_.Aeneas.Std.Result.ok (Sum.inl ())
-    | scope_backend.NodeView.App _ _ =>
-      _root_.Aeneas.Std.Result.ok (Sum.inl ())
-    | scope_backend.NodeView.Let _ _ _ =>
-      _root_.Aeneas.Std.Result.ok (Sum.inr false)
-    | scope_backend.NodeView.Proj _ _ _ =>
-      _root_.Aeneas.Std.Result.ok (Sum.inr false)
-    | _ => _root_.Aeneas.Std.Result.ok (Sum.inr true)
-  match s1 with
-  | Sum.inl _ =>
+  match nv with
+  | scope_backend.NodeView.Bound _ => _root_.Aeneas.Std.Result.ok false
+  | scope_backend.NodeView.Free _ =>
     let (head, arity) ← term.Terms.head_arity self.en.t e
-    let s2 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref self.en.t
-    let nv1 ← scope_backend.Storage.view_node s2 head
+    let s1 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref self.en.t
+    let nv1 ← scope_backend.Storage.view_node s1 head
     match nv1 with
     | scope_backend.NodeView.Free i =>
-      let s3 ← nbe.Engine.impl.locals self.en
+      let s2 ← nbe.Engine.impl.locals self.en
       let i1 ← lift (UScalar.cast .Usize i)
       let o ←
         core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
-          (Option Std.U32))) s3 i1
+          (Option Std.U32))) s2 i1
       core.option.Option.is_some_and
         check.Checker.is_whnf.closure.Insts.CoreOpsFunctionFnOnceTupleShared1PairU32OptionU32Bool
         o ()
     | scope_backend.NodeView.Const n _ =>
-      let s3 ←
+      let s2 ←
         if arity = 1#usize
         then
           do
@@ -67119,31 +67300,177 @@ def check.Checker.is_whnf
           then _root_.Aeneas.Std.Result.ok (Sum.inr false)
           else _root_.Aeneas.Std.Result.ok (Sum.inl ())
         else _root_.Aeneas.Std.Result.ok (Sum.inl ())
-      match s3 with
+      match s2 with
       | Sum.inl _ =>
-        let m ← env.Environment.impl.decls self.en.env
-        let o ←
-          storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
-            U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
-            core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-            (core.borrow.Borrow.Blanket Std.U32)
-            PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord m n
-        let o1 ←
-          core.option.Option.map
-            check.Checker.is_whnf.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1ArcDeclShared2Kind
-            o ()
-        match o1 with
-        | none => _root_.Aeneas.Std.Result.ok false
-        | some k =>
-          match k with
-          | env.Kind.Definition _ _ => _root_.Aeneas.Std.Result.ok false
-          | env.Kind.Recursor _ _ _ _ _ _ _ =>
-            _root_.Aeneas.Std.Result.ok false
-          | env.Kind.Quot _ => _root_.Aeneas.Std.Result.ok false
-          | _ => _root_.Aeneas.Std.Result.ok true
+        let b ← synthetic.Context.is_opaque_def self.en.context n
+        let s3 ←
+          if b
+          then
+            if arity = 2#usize
+            then
+              do
+              let b1 ← synthetic.Context.is_hidden_native self.en.context n
+              if b1
+              then _root_.Aeneas.Std.Result.ok (Sum.inl ())
+              else _root_.Aeneas.Std.Result.ok (Sum.inr true)
+            else _root_.Aeneas.Std.Result.ok (Sum.inr true)
+          else _root_.Aeneas.Std.Result.ok (Sum.inl ())
+        match s3 with
+        | Sum.inl _ =>
+          let m ← env.Environment.impl.decls self.en.env
+          let o ←
+            storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+              U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+              core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+              (core.borrow.Borrow.Blanket Std.U32)
+              PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord m n
+          let o1 ←
+            core.option.Option.map
+              check.Checker.is_whnf.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1ArcDeclShared2Kind
+              o ()
+          match o1 with
+          | none => _root_.Aeneas.Std.Result.ok false
+          | some k =>
+            match k with
+            | env.Kind.Definition _ _ => _root_.Aeneas.Std.Result.ok false
+            | env.Kind.Recursor _ _ _ _ _ _ _ =>
+              _root_.Aeneas.Std.Result.ok false
+            | env.Kind.Quot _ => _root_.Aeneas.Std.Result.ok false
+            | _ => _root_.Aeneas.Std.Result.ok true
+        | Sum.inr b1 => _root_.Aeneas.Std.Result.ok b1
       | Sum.inr b => _root_.Aeneas.Std.Result.ok b
     | _ => _root_.Aeneas.Std.Result.ok false
-  | Sum.inr b => _root_.Aeneas.Std.Result.ok b
+  | scope_backend.NodeView.Const _ _ =>
+    let (head, arity) ← term.Terms.head_arity self.en.t e
+    let s1 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref self.en.t
+    let nv1 ← scope_backend.Storage.view_node s1 head
+    match nv1 with
+    | scope_backend.NodeView.Free i =>
+      let s2 ← nbe.Engine.impl.locals self.en
+      let i1 ← lift (UScalar.cast .Usize i)
+      let o ←
+        core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+          (Option Std.U32))) s2 i1
+      core.option.Option.is_some_and
+        check.Checker.is_whnf.closure.Insts.CoreOpsFunctionFnOnceTupleShared1PairU32OptionU32Bool
+        o ()
+    | scope_backend.NodeView.Const n _ =>
+      let s2 ←
+        if arity = 1#usize
+        then
+          do
+          let b ← nbe.Engine.is_nat_succ self.en n
+          if b
+          then _root_.Aeneas.Std.Result.ok (Sum.inr false)
+          else _root_.Aeneas.Std.Result.ok (Sum.inl ())
+        else _root_.Aeneas.Std.Result.ok (Sum.inl ())
+      match s2 with
+      | Sum.inl _ =>
+        let b ← synthetic.Context.is_opaque_def self.en.context n
+        let s3 ←
+          if b
+          then
+            if arity = 2#usize
+            then
+              do
+              let b1 ← synthetic.Context.is_hidden_native self.en.context n
+              if b1
+              then _root_.Aeneas.Std.Result.ok (Sum.inl ())
+              else _root_.Aeneas.Std.Result.ok (Sum.inr true)
+            else _root_.Aeneas.Std.Result.ok (Sum.inr true)
+          else _root_.Aeneas.Std.Result.ok (Sum.inl ())
+        match s3 with
+        | Sum.inl _ =>
+          let m ← env.Environment.impl.decls self.en.env
+          let o ←
+            storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+              U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+              core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+              (core.borrow.Borrow.Blanket Std.U32)
+              PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord m n
+          let o1 ←
+            core.option.Option.map
+              check.Checker.is_whnf.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1ArcDeclShared2Kind
+              o ()
+          match o1 with
+          | none => _root_.Aeneas.Std.Result.ok false
+          | some k =>
+            match k with
+            | env.Kind.Definition _ _ => _root_.Aeneas.Std.Result.ok false
+            | env.Kind.Recursor _ _ _ _ _ _ _ =>
+              _root_.Aeneas.Std.Result.ok false
+            | env.Kind.Quot _ => _root_.Aeneas.Std.Result.ok false
+            | _ => _root_.Aeneas.Std.Result.ok true
+        | Sum.inr b1 => _root_.Aeneas.Std.Result.ok b1
+      | Sum.inr b => _root_.Aeneas.Std.Result.ok b
+    | _ => _root_.Aeneas.Std.Result.ok false
+  | scope_backend.NodeView.App _ _ =>
+    let (head, arity) ← term.Terms.head_arity self.en.t e
+    let s1 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref self.en.t
+    let nv1 ← scope_backend.Storage.view_node s1 head
+    match nv1 with
+    | scope_backend.NodeView.Free i =>
+      let s2 ← nbe.Engine.impl.locals self.en
+      let i1 ← lift (UScalar.cast .Usize i)
+      let o ←
+        core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice (Std.U32 ×
+          (Option Std.U32))) s2 i1
+      core.option.Option.is_some_and
+        check.Checker.is_whnf.closure.Insts.CoreOpsFunctionFnOnceTupleShared1PairU32OptionU32Bool
+        o ()
+    | scope_backend.NodeView.Const n _ =>
+      let s2 ←
+        if arity = 1#usize
+        then
+          do
+          let b ← nbe.Engine.is_nat_succ self.en n
+          if b
+          then _root_.Aeneas.Std.Result.ok (Sum.inr false)
+          else _root_.Aeneas.Std.Result.ok (Sum.inl ())
+        else _root_.Aeneas.Std.Result.ok (Sum.inl ())
+      match s2 with
+      | Sum.inl _ =>
+        let b ← synthetic.Context.is_opaque_def self.en.context n
+        let s3 ←
+          if b
+          then
+            if arity = 2#usize
+            then
+              do
+              let b1 ← synthetic.Context.is_hidden_native self.en.context n
+              if b1
+              then _root_.Aeneas.Std.Result.ok (Sum.inl ())
+              else _root_.Aeneas.Std.Result.ok (Sum.inr true)
+            else _root_.Aeneas.Std.Result.ok (Sum.inr true)
+          else _root_.Aeneas.Std.Result.ok (Sum.inl ())
+        match s3 with
+        | Sum.inl _ =>
+          let m ← env.Environment.impl.decls self.en.env
+          let o ←
+            storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+              U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+              core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+              (core.borrow.Borrow.Blanket Std.U32)
+              PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord m n
+          let o1 ←
+            core.option.Option.map
+              check.Checker.is_whnf.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1ArcDeclShared2Kind
+              o ()
+          match o1 with
+          | none => _root_.Aeneas.Std.Result.ok false
+          | some k =>
+            match k with
+            | env.Kind.Definition _ _ => _root_.Aeneas.Std.Result.ok false
+            | env.Kind.Recursor _ _ _ _ _ _ _ =>
+              _root_.Aeneas.Std.Result.ok false
+            | env.Kind.Quot _ => _root_.Aeneas.Std.Result.ok false
+            | _ => _root_.Aeneas.Std.Result.ok true
+        | Sum.inr b1 => _root_.Aeneas.Std.Result.ok b1
+      | Sum.inr b => _root_.Aeneas.Std.Result.ok b
+    | _ => _root_.Aeneas.Std.Result.ok false
+  | scope_backend.NodeView.Let _ _ _ => _root_.Aeneas.Std.Result.ok false
+  | scope_backend.NodeView.Proj _ _ _ => _root_.Aeneas.Std.Result.ok false
+  | _ => _root_.Aeneas.Std.Result.ok true
 
 /-- [leap_kernel::check::{leap_kernel::check::Checker<'a>}::reduce]:
     Source: 'src/check.rs', lines 375:4-385:5 -/
@@ -67249,7 +67576,7 @@ def check.Checker.telescope
     self next (alloc.vec.Vec.new Std.U32) e
 
 /-- [leap_kernel::inductive::whnf_fields]: loop 0:
-    Source: 'src/inductive.rs', lines 2123:25-2126:12 -/
+    Source: 'src/inductive.rs', lines 2129:25-2132:12 -/
 @[rust_loop]
 def inductive.whnf_fields_loop
   (c : check.Checker) (cty : Std.U32) (fields : alloc.vec.Vec Std.U32)
@@ -67305,7 +67632,7 @@ def inductive.whnf_fields_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::whnf_fields]:
-    Source: 'src/inductive.rs', lines 2120:0-2133:1 -/
+    Source: 'src/inductive.rs', lines 2126:0-2139:1 -/
 @[reducible]
 def inductive.whnf_fields
   (ck : check.Checker) (cty : Std.U32) :
@@ -67316,7 +67643,7 @@ def inductive.whnf_fields
     ck.en.context
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule::{impl core::ops::function::FnMut<(&'_5 mut leap_kernel::check::Checker<'_2>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule::{closure}<'_0, '_1, '_2, '_3, '_4>}::call_mut]:
-    Source: 'src/inductive.rs', lines 2090:42-2092:9 -/
+    Source: 'src/inductive.rs', lines 2096:42-2098:9 -/
 def
   inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunctionFnMutTupleMut5CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
   (c : inductive.RecursorApp.check_rule.closure)
@@ -67336,7 +67663,7 @@ def
   _root_.Aeneas.Std.Result.ok (core.result.Result.Ok o1, c, c1)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::check::Checker<'_2>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule::{closure}<'_0, '_1, '_2, '_3, '_4>}::call_once]:
-    Source: 'src/inductive.rs', lines 2090:42-2092:9 -/
+    Source: 'src/inductive.rs', lines 2096:42-2098:9 -/
 def
   inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunctionFnOnceTupleMut5CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_once
   (c : inductive.RecursorApp.check_rule.closure)
@@ -67350,7 +67677,7 @@ def
   _root_.Aeneas.Std.Result.ok (r, c1)
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule::{impl core::ops::function::FnOnce<(&'_5 mut leap_kernel::check::Checker<'_2>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule::{closure}<'_0, '_1, '_2, '_3, '_4>}]
-    Source: 'src/inductive.rs', lines 2090:42-2092:9 -/
+    Source: 'src/inductive.rs', lines 2096:42-2098:9 -/
 @[reducible]
 def
   inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunctionFnOnceTupleMut5CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
@@ -67362,7 +67689,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule::{impl core::ops::function::FnMut<(&'_5 mut leap_kernel::check::Checker<'_2>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule::{closure}<'_0, '_1, '_2, '_3, '_4>}]
-    Source: 'src/inductive.rs', lines 2090:42-2092:9 -/
+    Source: 'src/inductive.rs', lines 2096:42-2098:9 -/
 @[reducible]
 def
   inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunctionFnMutTupleMut5CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
@@ -67391,7 +67718,7 @@ def check.Checker.infer
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, { self with en })
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::RecursorApp<'_0>}::check_rule]:
-    Source: 'src/inductive.rs', lines 2073:4-2116:5 -/
+    Source: 'src/inductive.rs', lines 2079:4-2122:5 -/
 def inductive.RecursorApp.check_rule
   (self : inductive.RecursorApp) (ck : check.Checker) (rule : env.Rule) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
@@ -67554,7 +67881,7 @@ def inductive.RecursorApp.check_rule
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, ck)
 
 /-- [leap_kernel::inductive::recursor_rules_preserve_types::{impl core::ops::function::FnMut<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::recursor_rules_preserve_types::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 2025:48-2031:5 -/
+    Source: 'src/inductive.rs', lines 2031:48-2037:5 -/
 def
   inductive.recursor_rules_preserve_types.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
   (c : inductive.recursor_rules_preserve_types.closure)
@@ -67572,7 +67899,7 @@ def
   else _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none, c1, c)
 
 /-- [leap_kernel::inductive::recursor_rules_preserve_types::{impl core::ops::function::FnOnce<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::recursor_rules_preserve_types::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 2025:48-2031:5 -/
+    Source: 'src/inductive.rs', lines 2031:48-2037:5 -/
 def
   inductive.recursor_rules_preserve_types.closure.Insts.CoreOpsFunctionFnOnceTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_once
   (c : inductive.recursor_rules_preserve_types.closure)
@@ -67586,7 +67913,7 @@ def
   _root_.Aeneas.Std.Result.ok (r, c1)
 
 /-- Trait implementation: [leap_kernel::inductive::recursor_rules_preserve_types::{impl core::ops::function::FnOnce<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::recursor_rules_preserve_types::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 2025:48-2031:5 -/
+    Source: 'src/inductive.rs', lines 2031:48-2037:5 -/
 @[reducible]
 def
   inductive.recursor_rules_preserve_types.closure.Insts.CoreOpsFunctionFnOnceTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
@@ -67598,7 +67925,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::recursor_rules_preserve_types::{impl core::ops::function::FnMut<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::recursor_rules_preserve_types::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 2025:48-2031:5 -/
+    Source: 'src/inductive.rs', lines 2031:48-2037:5 -/
 @[reducible]
 def
   inductive.recursor_rules_preserve_types.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
@@ -67655,7 +67982,7 @@ def check.Checker.pi
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, self1)
 
 /-- [leap_kernel::inductive::recursor_rules_preserve_types]: loop 0:
-    Source: 'src/inductive.rs', lines 2054:4-2058:1 -/
+    Source: 'src/inductive.rs', lines 2060:4-2064:1 -/
 @[rust_loop]
 def inductive.recursor_rules_preserve_types_loop
   (iter : core.slice.iter.Iter env.Rule) (ck : check.Checker)
@@ -67676,7 +68003,7 @@ def inductive.recursor_rules_preserve_types_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::recursor_rules_preserve_types]:
-    Source: 'src/inductive.rs', lines 2010:0-2058:1 -/
+    Source: 'src/inductive.rs', lines 2016:0-2064:1 -/
 def inductive.recursor_rules_preserve_types
   (ck : check.Checker) (d : env.Decl) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
@@ -67774,7 +68101,7 @@ def inductive.recursor_rules_preserve_types
   | _ => _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::inductive::check_recursor_rules]:
-    Source: 'src/inductive.rs', lines 1994:0-2009:1 -/
+    Source: 'src/inductive.rs', lines 2000:0-2015:1 -/
 def inductive.check_recursor_rules
   (input : parse.Input) (config : limits.Config) (checks : nbe.Store)
   (d : env.Decl) :
@@ -67793,7 +68120,7 @@ def inductive.check_recursor_rules
   _root_.Aeneas.Std.Result.ok (r, { input with t := t1 }, checks1)
 
 /-- [leap_kernel::inductive::check_computation_rules]: loop 0:
-    Source: 'src/inductive.rs', lines 1989:13-1993:1 -/
+    Source: 'src/inductive.rs', lines 1995:13-1999:1 -/
 @[rust_loop]
 def inductive.check_computation_rules_loop
   (iter : core.slice.iter.Iter env.Decl) (input : parse.Input)
@@ -67816,7 +68143,7 @@ def inductive.check_computation_rules_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::check_computation_rules]:
-    Source: 'src/inductive.rs', lines 1988:0-1993:1 -/
+    Source: 'src/inductive.rs', lines 1994:0-1999:1 -/
 def inductive.check_computation_rules
   (input : parse.Input) (config : limits.Config) (checks : nbe.Store)
   (recs : Slice env.Decl) :
@@ -67842,7 +68169,7 @@ def nbe.Store.reset_keeping_verdicts
     { s with native := hm, verdict_known := self.verdict_known }
 
 /-- [leap_kernel::inductive::install_rules]: loop 0:
-    Source: 'src/inductive.rs', lines 1983:4-1985:5 -/
+    Source: 'src/inductive.rs', lines 1989:4-1991:5 -/
 @[rust_loop]
 def inductive.install_rules_loop
   (iter : core.slice.iter.Iter env.Decl) (input : parse.Input) :
@@ -67858,7 +68185,7 @@ def inductive.install_rules_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::install_rules]:
-    Source: 'src/inductive.rs', lines 1982:0-1987:1 -/
+    Source: 'src/inductive.rs', lines 1988:0-1993:1 -/
 def inductive.install_rules
   (input : parse.Input) (checks : nbe.Store) (recs : Slice env.Decl) :
   Result (parse.Input × nbe.Store)
@@ -67878,7 +68205,7 @@ def env.Decl.Insts.CoreCloneClone : core.clone.Clone env.Decl := {
 }
 
 /-- [leap_kernel::inductive::without_rules]: loop 0:
-    Source: 'src/inductive.rs', lines 1973:4-1977:5 -/
+    Source: 'src/inductive.rs', lines 1979:4-1983:5 -/
 @[rust_loop]
 def inductive.without_rules_loop
   (iter : core.slice.iter.IterMut env.Decl)
@@ -67908,7 +68235,7 @@ def inductive.without_rules_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::without_rules]:
-    Source: 'src/inductive.rs', lines 1971:0-1979:1 -/
+    Source: 'src/inductive.rs', lines 1977:0-1985:1 -/
 def inductive.without_rules
   (recs : Slice env.Decl) : Result (alloc.vec.Vec env.Decl) := do
   let out ← alloc.slice.Slice.to_vec env.Decl.Insts.CoreCloneClone recs
@@ -67919,7 +68246,7 @@ def inductive.without_rules
   _root_.Aeneas.Std.Result.ok (into_iter_back back)
 
 /-- [leap_kernel::inductive::fresh_universe::{impl core::ops::function::FnMut<(&'_0 u32,), bool> for leap_kernel::inductive::fresh_universe::{closure}<'_0, '_1, '_2>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1644:24-1644:66 -/
+    Source: 'src/inductive.rs', lines 1650:24-1650:66 -/
 def
   inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
   (c : inductive.fresh_universe.closure) (tupled_args : Std.U32) :
@@ -67936,7 +68263,7 @@ def
   _root_.Aeneas.Std.Result.ok (b, c)
 
 /-- [leap_kernel::inductive::fresh_universe::{impl core::ops::function::FnOnce<(&'_0 u32,), bool> for leap_kernel::inductive::fresh_universe::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/inductive.rs', lines 1644:24-1644:66 -/
+    Source: 'src/inductive.rs', lines 1650:24-1650:66 -/
 def
   inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once
   (c : inductive.fresh_universe.closure) (i : Std.U32) : Result Bool := do
@@ -67946,7 +68273,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::fresh_universe::{impl core::ops::function::FnOnce<(&'_0 u32,), bool> for leap_kernel::inductive::fresh_universe::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 1644:24-1644:66 -/
+    Source: 'src/inductive.rs', lines 1650:24-1650:66 -/
 @[reducible]
 def
   inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool
@@ -67956,7 +68283,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::fresh_universe::{impl core::ops::function::FnMut<(&'_0 u32,), bool> for leap_kernel::inductive::fresh_universe::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 1644:24-1644:66 -/
+    Source: 'src/inductive.rs', lines 1650:24-1650:66 -/
 @[reducible]
 def
   inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool
@@ -67968,7 +68295,7 @@ def
 }
 
 /-- [leap_kernel::inductive::fresh_universe]: loop 0:
-    Source: 'src/inductive.rs', lines 1644:4-1648:5 -/
+    Source: 'src/inductive.rs', lines 1650:4-1654:5 -/
 @[rust_loop]
 def inductive.fresh_universe_loop
   (ps : Slice Std.U32) (env1 : env.Environment) (s : String) (idx : Std.U64) :
@@ -67990,7 +68317,7 @@ def inductive.fresh_universe_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::fresh_universe]:
-    Source: 'src/inductive.rs', lines 1641:0-1650:1 -/
+    Source: 'src/inductive.rs', lines 1647:0-1656:1 -/
 def inductive.fresh_universe
   (env1 : env.Environment) (ps : Slice Std.U32) :
   Result (Std.U32 × env.Environment)
@@ -68001,7 +68328,7 @@ def inductive.fresh_universe
   env.Environment.name env1 s2
 
 /-- [leap_kernel::inductive::check_ctor::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), alloc::string::String> for leap_kernel::inductive::check_ctor::{closure#1}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1612:64-1614:9 -/
+    Source: 'src/inductive.rs', lines 1618:64-1620:9 -/
 def
   inductive.check_ctor.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticString.call_once
   (c : inductive.check_ctor.closure_1) (_ : error_ast.Error error.Diagnostic) :
@@ -68032,7 +68359,7 @@ def
   core.hint.must_use s
 
 /-- Trait implementation: [leap_kernel::inductive::check_ctor::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), alloc::string::String> for leap_kernel::inductive::check_ctor::{closure#1}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1612:64-1614:9 -/
+    Source: 'src/inductive.rs', lines 1618:64-1620:9 -/
 @[reducible]
 def
   inductive.check_ctor.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticString
@@ -68043,7 +68370,7 @@ def
 }
 
 /-- [leap_kernel::inductive::independent::{impl core::ops::function::FnMut<(&'_0 u32,), u32> for leap_kernel::inductive::independent::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 633:13-636:9 -/
+    Source: 'src/inductive.rs', lines 639:13-642:9 -/
 def
   inductive.independent.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32U32.call_mut
   (c : inductive.independent.closure) (tupled_args : Std.U32) :
@@ -68056,7 +68383,7 @@ def
   | _ => _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::inductive::independent::{impl core::ops::function::FnOnce<(&'_0 u32,), u32> for leap_kernel::inductive::independent::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 633:13-636:9 -/
+    Source: 'src/inductive.rs', lines 639:13-642:9 -/
 def
   inductive.independent.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32U32.call_once
   (c : inductive.independent.closure) (i : Std.U32) : Result Std.U32 := do
@@ -68066,7 +68393,7 @@ def
   _root_.Aeneas.Std.Result.ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::independent::{impl core::ops::function::FnOnce<(&'_0 u32,), u32> for leap_kernel::inductive::independent::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 633:13-636:9 -/
+    Source: 'src/inductive.rs', lines 639:13-642:9 -/
 @[reducible]
 def inductive.independent.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32U32
   : core.ops.function.FnOnce inductive.independent.closure Std.U32 Std.U32 := {
@@ -68075,7 +68402,7 @@ def inductive.independent.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32U32
 }
 
 /-- Trait implementation: [leap_kernel::inductive::independent::{impl core::ops::function::FnMut<(&'_0 u32,), u32> for leap_kernel::inductive::independent::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 633:13-636:9 -/
+    Source: 'src/inductive.rs', lines 639:13-642:9 -/
 @[reducible]
 def inductive.independent.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32U32
   : core.ops.function.FnMut inductive.independent.closure Std.U32 Std.U32 := {
@@ -68086,7 +68413,7 @@ def inductive.independent.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32U32
 }
 
 /-- [leap_kernel::inductive::independent]: loop 0:
-    Source: 'src/inductive.rs', lines 643:4-668:1 -/
+    Source: 'src/inductive.rs', lines 649:4-674:1 -/
 @[rust_loop]
 def inductive.independent_loop
   (todo : alloc.vec.Vec Std.U32) (t : term.Terms) (e : Std.U32)
@@ -68189,7 +68516,7 @@ def inductive.independent_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::independent]:
-    Source: 'src/inductive.rs', lines 630:0-668:1 -/
+    Source: 'src/inductive.rs', lines 636:0-674:1 -/
 def inductive.independent
   (t : term.Terms) (e : Std.U32) (fields : Slice Std.U32) :
   Result (core.result.Result Unit (error_ast.Error error.Diagnostic))
@@ -68649,7 +68976,7 @@ def universe.Terms.level_le
   term.Universes.level_le self.u a b
 
 /-- [leap_kernel::inductive::recursive_argument::{impl core::ops::function::FnOnce<((usize, alloc::vec::Vec<u32>),), (u32, alloc::vec::Vec<u32>)> for leap_kernel::inductive::recursive_argument::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 549:63-549:74 -/
+    Source: 'src/inductive.rs', lines 552:63-552:74 -/
 def
   inductive.recursive_argument.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeVecU32PairU32VecU32.call_once
   (c : inductive.recursive_argument.closure)
@@ -68660,7 +68987,7 @@ def
   _root_.Aeneas.Std.Result.ok (i, v)
 
 /-- Trait implementation: [leap_kernel::inductive::recursive_argument::{impl core::ops::function::FnOnce<((usize, alloc::vec::Vec<u32>),), (u32, alloc::vec::Vec<u32>)> for leap_kernel::inductive::recursive_argument::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 549:63-549:74 -/
+    Source: 'src/inductive.rs', lines 552:63-552:74 -/
 @[reducible]
 def
   inductive.recursive_argument.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeVecU32PairU32VecU32
@@ -68687,7 +69014,7 @@ def check.Checker.checked_local
       { self with en := e })
 
 /-- [leap_kernel::inductive::recursive_argument]: loop 0:
-    Source: 'src/inductive.rs', lines 547:12-547:24 -/
+    Source: 'src/inductive.rs', lines 550:12-550:24 -/
 @[rust_loop]
 def inductive.recursive_argument_loop
   (inds : Slice inductive.Ind) (params : Slice Std.U32)
@@ -68735,7 +69062,7 @@ def inductive.recursive_argument_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::recursive_argument]:
-    Source: 'src/inductive.rs', lines 538:0-556:1 -/
+    Source: 'src/inductive.rs', lines 541:0-559:1 -/
 @[reducible]
 def inductive.recursive_argument
   (ck : check.Checker) (e : Std.U32) (inds : Slice inductive.Ind)
@@ -68747,7 +69074,7 @@ def inductive.recursive_argument
     Std.U32) ck.en.env ck.en.context
 
 /-- [leap_kernel::inductive::computed_head::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<leap_kernel::env::Decl>,), bool> for leap_kernel::inductive::computed_head::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 529:84-533:9 -/
+    Source: 'src/inductive.rs', lines 532:84-536:9 -/
 def
   inductive.computed_head.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcDeclBool.call_once
   (_ : inductive.computed_head.closure) (tupled_args : alloc.sync.Arc env.Decl)
@@ -68770,7 +69097,7 @@ def
   | _ => _root_.Aeneas.Std.Result.ok false
 
 /-- Trait implementation: [leap_kernel::inductive::computed_head::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<leap_kernel::env::Decl>,), bool> for leap_kernel::inductive::computed_head::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 529:84-533:9 -/
+    Source: 'src/inductive.rs', lines 532:84-536:9 -/
 @[reducible]
 def
   inductive.computed_head.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcDeclBool
@@ -68781,7 +69108,7 @@ def
 }
 
 /-- [leap_kernel::inductive::computed_head]:
-    Source: 'src/inductive.rs', lines 524:0-536:1 -/
+    Source: 'src/inductive.rs', lines 527:0-539:1 -/
 def inductive.computed_head
   (ck : check.Checker) (e : Std.U32) : Result Bool := do
   let (f, _) ← term.Terms.spine ck.en.t e
@@ -68803,7 +69130,7 @@ def inductive.computed_head
   | _ => _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::inductive::expose_head]:
-    Source: 'src/inductive.rs', lines 494:0-521:1 -/
+    Source: 'src/inductive.rs', lines 494:0-524:1 -/
 def inductive.expose_head
   (ck : check.Checker) (e : Std.U32) :
   Result ((Option Std.U32) × check.Checker)
@@ -68813,56 +69140,62 @@ def inductive.expose_head
   let nv ← scope_backend.Storage.view_node s f
   match nv with
   | scope_backend.NodeView.Const n empty =>
-    let m ← env.Environment.impl.decls ck.en.env
-    let o ←
-      storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
-        U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
-        core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-        (core.borrow.Borrow.Blanket Std.U32)
-        PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord m n
-    match o with
-    | some val =>
-      let d ← lift (alloc.sync.Arc.deref val)
-      match d.kind with
-      | env.Kind.Definition value _ =>
-        let us ←
-          if empty
-          then smallvec.SmallVec.new (ArrayT4.Insts.SmallvecArray Std.U32)
-          else
-            do
-            let s1 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref ck.en.t
-            scope_backend.Storage.const_universe_args s1 f
-        let d1 ← lift (alloc.sync.Arc.deref val)
-        if d1.unsafe_
-        then _root_.Aeneas.Std.Result.ok (none, ck)
-        else
-          let d2 ← lift (alloc.sync.Arc.deref val)
-          if d2.partial
+    let b ← synthetic.Context.is_opaque_def ck.en.context n
+    if b
+    then _root_.Aeneas.Std.Result.ok (none, ck)
+    else
+      let m ← env.Environment.impl.decls ck.en.env
+      let o ←
+        storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+          U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+          core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+          (core.borrow.Borrow.Blanket Std.U32)
+          PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord m n
+      match o with
+      | some val =>
+        let d ← lift (alloc.sync.Arc.deref val)
+        match d.kind with
+        | env.Kind.Definition value _ =>
+          let us ←
+            if empty
+            then smallvec.SmallVec.new (ArrayT4.Insts.SmallvecArray Std.U32)
+            else
+              do
+              let s1 ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref ck.en.t
+              scope_backend.Storage.const_universe_args s1 f
+          let d1 ← lift (alloc.sync.Arc.deref val)
+          if d1.unsafe_
           then _root_.Aeneas.Std.Result.ok (none, ck)
           else
-            let d3 ← lift (alloc.sync.Arc.deref val)
-            let i := alloc.vec.Vec.len d3.params
-            let i1 ←
-              smallvec.SmallVec.len (ArrayT4.Insts.SmallvecArray Std.U32) us
-            if i != i1
+            let d2 ← lift (alloc.sync.Arc.deref val)
+            if d2.partial
             then _root_.Aeneas.Std.Result.ok (none, ck)
             else
-              let d4 ← lift (alloc.sync.Arc.deref val)
-              let s1 := alloc.vec.Vec.deref d4.params
-              let s2 ←
-                smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref
-                  (ArrayT4.Insts.SmallvecArray Std.U32) us
-              let (head, t) ← term.Terms.instantiate_levels ck.en.t value s1 s2
-              let s3 ←
-                small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref args
-              let rest ←
-                core.slice.index.Slice.index
-                  (core.slice.index.SliceIndexRangeFullSlice Std.U32) s3 ()
-              let (i2, t1) ← term.Terms.apps t head rest
-              _root_.Aeneas.Std.Result.ok (some i2,
-                { ck with en := { ck.en with t := t1 } })
-      | _ => _root_.Aeneas.Std.Result.ok (none, ck)
-    | none => _root_.Aeneas.Std.Result.ok (none, ck)
+              let d3 ← lift (alloc.sync.Arc.deref val)
+              let i := alloc.vec.Vec.len d3.params
+              let i1 ←
+                smallvec.SmallVec.len (ArrayT4.Insts.SmallvecArray Std.U32) us
+              if i != i1
+              then _root_.Aeneas.Std.Result.ok (none, ck)
+              else
+                let d4 ← lift (alloc.sync.Arc.deref val)
+                let s1 := alloc.vec.Vec.deref d4.params
+                let s2 ←
+                  smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref
+                    (ArrayT4.Insts.SmallvecArray Std.U32) us
+                let (head, t) ←
+                  term.Terms.instantiate_levels ck.en.t value s1 s2
+                let s3 ←
+                  small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref
+                    args
+                let rest ←
+                  core.slice.index.Slice.index
+                    (core.slice.index.SliceIndexRangeFullSlice Std.U32) s3 ()
+                let (i2, t1) ← term.Terms.apps t head rest
+                _root_.Aeneas.Std.Result.ok (some i2,
+                  { ck with en := { ck.en with t := t1 } })
+        | _ => _root_.Aeneas.Std.Result.ok (none, ck)
+      | none => _root_.Aeneas.Std.Result.ok (none, ck)
   | scope_backend.NodeView.Lam _ body =>
     let s1 ← small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref args
     let o ← core.slice.Slice.split_first s1
@@ -69209,7 +69542,7 @@ def check.Checker.annotation
   _root_.Aeneas.Std.Result.ok i2
 
 /-- [leap_kernel::inductive::check_ctor::{impl core::ops::function::FnMut<(&'_13 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::check_ctor::{closure}<'_0, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8, '_9, '_10, '_11, '_12>}::call_mut]: loop 0:
-    Source: 'src/inductive.rs', lines 1595:16-1597:17 -/
+    Source: 'src/inductive.rs', lines 1601:16-1603:17 -/
 @[rust_loop]
 def
   inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut_loop
@@ -69226,7 +69559,7 @@ def
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::check_ctor::{impl core::ops::function::FnMut<(&'_13 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::check_ctor::{closure}<'_0, '_1, '_2, '_3, '_4, '_5, '_6, '_7, '_8, '_9, '_10, '_11, '_12>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1557:44-1605:5 -/
+    Source: 'src/inductive.rs', lines 1563:44-1611:5 -/
 def
   inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
   (c : inductive.check_ctor.closure)
@@ -69734,7 +70067,7 @@ def check.Checker.telescope01check_ctorclosure
     s2, v1, s3, b1, v2), (i, s, c, v, i1, f, s1, s2, v1, s3, b, v5))
 
 /-- [leap_kernel::inductive::check_ctor]: loop 0:
-    Source: 'src/inductive.rs', lines 1611:4-1624:1 -/
+    Source: 'src/inductive.rs', lines 1617:4-1630:1 -/
 @[rust_loop]
 def inductive.check_ctor_loop
   (inds : Slice inductive.Ind) (ck : check.Checker) (c : inductive.Ctor)
@@ -69834,7 +70167,7 @@ def inductive.check_ctor_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::check_ctor]:
-    Source: 'src/inductive.rs', lines 1541:0-1624:1 -/
+    Source: 'src/inductive.rs', lines 1547:0-1630:1 -/
 def inductive.check_ctor
   (ck : check.Checker) (c : inductive.Ctor) (inds : Slice inductive.Ind)
   (params : Slice Std.U32) (levels : Slice Std.U32) (result : Std.U32)
@@ -69908,7 +70241,7 @@ def inductive.check_ctor
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, ck1)
 
 /-- [leap_kernel::inductive::check_ctors]: loop 0:
-    Source: 'src/inductive.rs', lines 1522:13-1536:1 -/
+    Source: 'src/inductive.rs', lines 1528:13-1542:1 -/
 @[rust_loop]
 def inductive.check_ctors_loop
   (inds : Slice inductive.Ind) (params : Slice Std.U32)
@@ -69943,7 +70276,7 @@ def inductive.check_ctors_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::check_ctors]:
-    Source: 'src/inductive.rs', lines 1510:0-1536:1 -/
+    Source: 'src/inductive.rs', lines 1516:0-1542:1 -/
 def inductive.check_ctors
   (ck : check.Checker) (ctors : Slice inductive.Ctor)
   (inds : Slice inductive.Ind) (params : Slice Std.U32)
@@ -69960,7 +70293,7 @@ def inductive.check_ctors
     false (alloc.vec.Vec.new (alloc.vec.Vec (Option (Std.U32 × Std.Usize))))
 
 /-- [leap_kernel::inductive::ctors_of]: loop 0:
-    Source: 'src/inductive.rs', lines 1485:4-1489:5 -/
+    Source: 'src/inductive.rs', lines 1491:4-1495:5 -/
 @[rust_loop]
 def inductive.ctors_of_loop
   (iter : core.slice.iter.Iter inductive.Ctor) (induct : Std.U32)
@@ -69979,7 +70312,7 @@ def inductive.ctors_of_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::ctors_of]:
-    Source: 'src/inductive.rs', lines 1483:0-1491:1 -/
+    Source: 'src/inductive.rs', lines 1489:0-1497:1 -/
 def inductive.ctors_of
   (ctors : Slice inductive.Ctor) (induct : Std.U32) :
   Result (alloc.vec.Vec Std.U32)
@@ -69990,7 +70323,7 @@ def inductive.ctors_of
   inductive.ctors_of_loop iter induct (alloc.vec.Vec.new Std.U32)
 
 /-- [leap_kernel::inductive::declare_checked_inductives]: loop 0:
-    Source: 'src/inductive.rs', lines 1458:4-1481:1 -/
+    Source: 'src/inductive.rs', lines 1464:4-1487:1 -/
 @[rust_loop]
 def inductive.declare_checked_inductives_loop
   (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
@@ -70065,7 +70398,7 @@ def inductive.declare_checked_inductives_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::declare_checked_inductives]:
-    Source: 'src/inductive.rs', lines 1446:0-1481:1 -/
+    Source: 'src/inductive.rs', lines 1452:0-1487:1 -/
 def inductive.declare_checked_inductives
   (input : parse.Input) (inds : Slice inductive.Ind)
   (ctors : Slice inductive.Ctor) (names : Slice Std.U32) (recursive : Bool)
@@ -70102,7 +70435,7 @@ def inductive.declare_checked_inductives
     | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::inductive::has_recursive_ctor]: loop 1:
-    Source: 'src/inductive.rs', lines 1433:8-1436:9 -/
+    Source: 'src/inductive.rs', lines 1439:8-1442:9 -/
 @[rust_loop]
 def inductive.has_recursive_ctor_loop0_loop0
   (t : term.Terms) (todo : alloc.vec.Vec Std.U32) (ty : Std.U32) :
@@ -70118,7 +70451,7 @@ def inductive.has_recursive_ctor_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::has_recursive_ctor]: loop 0:
-    Source: 'src/inductive.rs', lines 1431:4-1437:5 -/
+    Source: 'src/inductive.rs', lines 1437:4-1443:5 -/
 @[rust_loop]
 def inductive.has_recursive_ctor_loop0
   (iter : core.slice.iter.Iter inductive.Ctor) (t : term.Terms)
@@ -70134,7 +70467,7 @@ def inductive.has_recursive_ctor_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::has_recursive_ctor]:
-    Source: 'src/inductive.rs', lines 1429:0-1443:1 -/
+    Source: 'src/inductive.rs', lines 1435:0-1449:1 -/
 def inductive.has_recursive_ctor
   (t : term.Terms) (env1 : env.Environment) (ctors : Slice inductive.Ctor)
   (names : Slice Std.U32) :
@@ -70156,7 +70489,7 @@ def inductive.has_recursive_ctor
     _root_.Aeneas.Std.Result.ok b1
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Recursors<'_0>}::rule]: loop 0:
-    Source: 'src/inductive.rs', lines 1945:8-1954:9 -/
+    Source: 'src/inductive.rs', lines 1951:8-1960:9 -/
 @[rust_loop]
 def inductive.Recursors.rule_loop
   (self : inductive.Recursors)
@@ -70188,7 +70521,7 @@ def inductive.Recursors.rule_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Recursors<'_0>}::rule]:
-    Source: 'src/inductive.rs', lines 1936:4-1966:5 -/
+    Source: 'src/inductive.rs', lines 1942:4-1972:5 -/
 def inductive.Recursors.rule
   (self : inductive.Recursors) (ck : check.Checker) (ctor : Std.U32)
   (fields : Slice Std.U32)
@@ -70213,7 +70546,7 @@ def inductive.Recursors.rule
   _root_.Aeneas.Std.Result.ok ({ ctor, nfields := i, rhs := rhs5 }, ck4)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Recursors<'_0>}::rules]: loop 0:
-    Source: 'src/inductive.rs', lines 1927:8-1933:9 -/
+    Source: 'src/inductive.rs', lines 1933:8-1939:9 -/
 @[rust_loop]
 def inductive.Recursors.rules_loop
   (self : inductive.Recursors)
@@ -70249,7 +70582,7 @@ def inductive.Recursors.rules_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Recursors<'_0>}::rules]:
-    Source: 'src/inductive.rs', lines 1918:4-1935:5 -/
+    Source: 'src/inductive.rs', lines 1924:4-1941:5 -/
 def inductive.Recursors.rules
   (self : inductive.Recursors) (ck : check.Checker) (induct : Std.U32)
   (ctors : Slice inductive.Ctor)
@@ -70269,7 +70602,7 @@ def inductive.Recursors.rules
     (alloc.vec.Vec.new env.Rule)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Recursors<'_0>}::declarations]: loop 0:
-    Source: 'src/inductive.rs', lines 1885:8-1913:9 -/
+    Source: 'src/inductive.rs', lines 1891:8-1919:9 -/
 @[rust_loop]
 def inductive.Recursors.declarations_loop
   (self : inductive.Recursors) (inds : Slice inductive.Ind)
@@ -70328,7 +70661,7 @@ def inductive.Recursors.declarations_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Recursors<'_0>}::declarations]:
-    Source: 'src/inductive.rs', lines 1875:4-1915:5 -/
+    Source: 'src/inductive.rs', lines 1881:4-1921:5 -/
 def inductive.Recursors.declarations
   (self : inductive.Recursors) (ck : check.Checker)
   (inds : Slice inductive.Ind) (infos : Slice inductive.Info)
@@ -70345,7 +70678,7 @@ def inductive.Recursors.declarations
     self.k ck (alloc.vec.Vec.new env.Decl) 0#usize
 
 /-- [leap_kernel::inductive::minor_premise::{impl core::ops::function::FnMut<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::minor_premise::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1811:55-1818:13 -/
+    Source: 'src/inductive.rs', lines 1817:55-1824:13 -/
 def
   inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
   (c : inductive.minor_premise.closure)
@@ -70371,7 +70704,7 @@ def
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, tupled_args1, c)
 
 /-- [leap_kernel::inductive::minor_premise::{impl core::ops::function::FnOnce<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::minor_premise::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1811:55-1818:13 -/
+    Source: 'src/inductive.rs', lines 1817:55-1824:13 -/
 def
   inductive.minor_premise.closure.Insts.CoreOpsFunctionFnOnceTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_once
   (c : inductive.minor_premise.closure)
@@ -70385,7 +70718,7 @@ def
   _root_.Aeneas.Std.Result.ok (r, c1)
 
 /-- Trait implementation: [leap_kernel::inductive::minor_premise::{impl core::ops::function::FnOnce<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::minor_premise::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1811:55-1818:13 -/
+    Source: 'src/inductive.rs', lines 1817:55-1824:13 -/
 @[reducible]
 def
   inductive.minor_premise.closure.Insts.CoreOpsFunctionFnOnceTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
@@ -70397,7 +70730,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::minor_premise::{impl core::ops::function::FnMut<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::minor_premise::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1811:55-1818:13 -/
+    Source: 'src/inductive.rs', lines 1817:55-1824:13 -/
 @[reducible]
 def
   inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
@@ -70411,7 +70744,7 @@ def
 }
 
 /-- [leap_kernel::inductive::ctor_fields::{impl core::ops::function::FnMut<(&'_1 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::ctor_fields::{closure#1}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 674:21-677:5 -/
+    Source: 'src/inductive.rs', lines 680:21-683:5 -/
 def
   inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
   (_ : inductive.ctor_fields.closure_1)
@@ -70430,7 +70763,7 @@ def
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, tupled_args1, ())
 
 /-- [leap_kernel::inductive::ctor_fields::{impl core::ops::function::FnOnce<(&'_1 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::ctor_fields::{closure#1}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 674:21-677:5 -/
+    Source: 'src/inductive.rs', lines 680:21-683:5 -/
 def
   inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_once
   (_ : inductive.ctor_fields.closure_1)
@@ -70444,7 +70777,7 @@ def
   _root_.Aeneas.Std.Result.ok (r, c)
 
 /-- Trait implementation: [leap_kernel::inductive::ctor_fields::{impl core::ops::function::FnOnce<(&'_1 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::ctor_fields::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 674:21-677:5 -/
+    Source: 'src/inductive.rs', lines 680:21-683:5 -/
 @[reducible]
 def
   inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
@@ -70456,7 +70789,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::ctor_fields::{impl core::ops::function::FnMut<(&'_1 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::ctor_fields::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 674:21-677:5 -/
+    Source: 'src/inductive.rs', lines 680:21-683:5 -/
 @[reducible]
 def
   inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
@@ -70470,7 +70803,7 @@ def
 }
 
 /-- [leap_kernel::inductive::ctor_fields::{impl core::ops::function::FnMut<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::ctor_fields::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 670:40-670:79 -/
+    Source: 'src/inductive.rs', lines 676:40-676:79 -/
 def
   inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
   (c : inductive.ctor_fields.closure)
@@ -70485,7 +70818,7 @@ def
   _root_.Aeneas.Std.Result.ok (core.result.Result.Ok o1, c1, c)
 
 /-- [leap_kernel::inductive::ctor_fields::{impl core::ops::function::FnOnce<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::ctor_fields::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 670:40-670:79 -/
+    Source: 'src/inductive.rs', lines 676:40-676:79 -/
 def
   inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnOnceTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_once
   (c : inductive.ctor_fields.closure)
@@ -70499,7 +70832,7 @@ def
   _root_.Aeneas.Std.Result.ok (r, c1)
 
 /-- Trait implementation: [leap_kernel::inductive::ctor_fields::{impl core::ops::function::FnOnce<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::ctor_fields::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 670:40-670:79 -/
+    Source: 'src/inductive.rs', lines 676:40-676:79 -/
 @[reducible]
 def
   inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnOnceTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
@@ -70511,7 +70844,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::ctor_fields::{impl core::ops::function::FnMut<(&'_2 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::ctor_fields::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 670:40-670:79 -/
+    Source: 'src/inductive.rs', lines 676:40-676:79 -/
 @[reducible]
 def
   inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
@@ -70525,7 +70858,7 @@ def
 }
 
 /-- [leap_kernel::inductive::ctor_fields]:
-    Source: 'src/inductive.rs', lines 669:0-678:1 -/
+    Source: 'src/inductive.rs', lines 675:0-684:1 -/
 def inductive.ctor_fields
   (ck : check.Checker) (c : inductive.Ctor) (params : Slice Std.U32) :
   Result ((core.result.Result ((alloc.vec.Vec Std.U32) × Std.U32)
@@ -70554,7 +70887,7 @@ def inductive.ctor_fields
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, ck1)
 
 /-- [leap_kernel::inductive::minor_premise]: loop 0:
-    Source: 'src/inductive.rs', lines 1807:4-1837:1 -/
+    Source: 'src/inductive.rs', lines 1813:4-1843:1 -/
 @[rust_loop]
 def inductive.minor_premise_loop
   (inds : Slice inductive.Ind) (params : Slice Std.U32)
@@ -70733,7 +71066,7 @@ def inductive.minor_premise_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::minor_premise]:
-    Source: 'src/inductive.rs', lines 1785:0-1837:1 -/
+    Source: 'src/inductive.rs', lines 1791:0-1843:1 -/
 def inductive.minor_premise
   (ck : check.Checker) (c : inductive.Ctor)
   (shapes : Slice (Option (Std.U32 × Std.Usize))) (inds : Slice inductive.Ind)
@@ -70806,7 +71139,7 @@ def inductive.minor_premise
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, ck1)
 
 /-- [leap_kernel::inductive::minor_premises]: loop 0:
-    Source: 'src/inductive.rs', lines 1853:18-1859:1 -/
+    Source: 'src/inductive.rs', lines 1859:18-1865:1 -/
 @[rust_loop]
 def inductive.minor_premises_loop
   (inds : Slice inductive.Ind) (params : Slice Std.U32)
@@ -70845,7 +71178,7 @@ def inductive.minor_premises_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::minor_premises]:
-    Source: 'src/inductive.rs', lines 1842:0-1859:1 -/
+    Source: 'src/inductive.rs', lines 1848:0-1865:1 -/
 def inductive.minor_premises
   (ck : check.Checker) (ctors : Slice inductive.Ctor)
   (shapes : Slice (alloc.vec.Vec (Option (Std.U32 × Std.Usize))))
@@ -70868,7 +71201,7 @@ def inductive.minor_premises
     (alloc.vec.Vec Std.U32)))))
 
 /-- [leap_kernel::inductive::index_locals]: loop 0:
-    Source: 'src/inductive.rs', lines 1730:13-1730:26 -/
+    Source: 'src/inductive.rs', lines 1736:13-1736:26 -/
 @[rust_loop]
 def inductive.index_locals_loop
   (c : check.Checker) (ty : Std.U32) (indices : alloc.vec.Vec Std.U32)
@@ -70910,7 +71243,7 @@ def inductive.index_locals_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::index_locals]:
-    Source: 'src/inductive.rs', lines 1727:0-1739:1 -/
+    Source: 'src/inductive.rs', lines 1733:0-1745:1 -/
 @[reducible]
 def inductive.index_locals
   (ck : check.Checker) (ty : Std.U32) :
@@ -70921,7 +71254,7 @@ def inductive.index_locals
     ck.en.context
 
 /-- [leap_kernel::inductive::instantiate_pis]: loop 0:
-    Source: 'src/inductive.rs', lines 1720:14-1725:1 -/
+    Source: 'src/inductive.rs', lines 1726:14-1731:1 -/
 @[rust_loop]
 def inductive.instantiate_pis_loop
   (iter : core.slice.iter.Iter Std.U32) (c : check.Checker) (ty : Std.U32) :
@@ -70944,7 +71277,7 @@ def inductive.instantiate_pis_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::instantiate_pis]:
-    Source: 'src/inductive.rs', lines 1719:0-1725:1 -/
+    Source: 'src/inductive.rs', lines 1725:0-1731:1 -/
 def inductive.instantiate_pis
   (ck : check.Checker) (ty : Std.U32) (values : Slice Std.U32) :
   Result ((core.result.Result Std.U32 (error_ast.Error error.Diagnostic)) ×
@@ -70956,7 +71289,7 @@ def inductive.instantiate_pis
   inductive.instantiate_pis_loop iter ck ty
 
 /-- [leap_kernel::inductive::motive_info]:
-    Source: 'src/inductive.rs', lines 1740:0-1765:1 -/
+    Source: 'src/inductive.rs', lines 1746:0-1771:1 -/
 def inductive.motive_info
   (ck : check.Checker) (i : inductive.Ind) (params : Slice Std.U32)
   (levels : Slice Std.U32) (elim : Std.U32) :
@@ -71009,7 +71342,7 @@ def inductive.motive_info
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, ck1)
 
 /-- [leap_kernel::inductive::motive_infos]: loop 0:
-    Source: 'src/inductive.rs', lines 1774:13-1778:1 -/
+    Source: 'src/inductive.rs', lines 1780:13-1784:1 -/
 @[rust_loop]
 def inductive.motive_infos_loop
   (params : Slice Std.U32) (levels : Slice Std.U32)
@@ -71032,7 +71365,7 @@ def inductive.motive_infos_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::motive_infos]:
-    Source: 'src/inductive.rs', lines 1766:0-1778:1 -/
+    Source: 'src/inductive.rs', lines 1772:0-1784:1 -/
 def inductive.motive_infos
   (ck : check.Checker) (inds : Slice inductive.Ind) (params : Slice Std.U32)
   (levels : Slice Std.U32) (elim : Std.U32) :
@@ -71046,7 +71379,7 @@ def inductive.motive_infos
     inductive.Info)
 
 /-- [leap_kernel::inductive::binder_locals]: loop 0:
-    Source: 'src/inductive.rs', lines 1709:4-1717:1 -/
+    Source: 'src/inductive.rs', lines 1715:4-1723:1 -/
 @[rust_loop]
 def inductive.binder_locals_loop
   (iter : core.ops.range.Range Std.Usize) (c : check.Checker) (ty : Std.U32)
@@ -71078,7 +71411,7 @@ def inductive.binder_locals_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::binder_locals]:
-    Source: 'src/inductive.rs', lines 1707:0-1717:1 -/
+    Source: 'src/inductive.rs', lines 1713:0-1723:1 -/
 @[reducible]
 def inductive.binder_locals
   (ck : check.Checker) (ty : Std.U32) (n : Std.Usize) :
@@ -71089,7 +71422,7 @@ def inductive.binder_locals
     (alloc.vec.Vec.new Std.U32)
 
 /-- [leap_kernel::inductive::recursor_declarations::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Info,), u32> for leap_kernel::inductive::recursor_declarations::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1363:35-1363:53 -/
+    Source: 'src/inductive.rs', lines 1369:35-1369:53 -/
 def
   inductive.recursor_declarations.closure.Insts.CoreOpsFunctionFnMutTupleShared0InfoU32.call_mut
   (_ : inductive.recursor_declarations.closure) (tupled_args : inductive.Info)
@@ -71099,7 +71432,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args.motive, ())
 
 /-- [leap_kernel::inductive::recursor_declarations::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Info,), u32> for leap_kernel::inductive::recursor_declarations::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 1363:35-1363:53 -/
+    Source: 'src/inductive.rs', lines 1369:35-1369:53 -/
 def
   inductive.recursor_declarations.closure.Insts.CoreOpsFunctionFnOnceTupleShared0InfoU32.call_once
   (_ : inductive.recursor_declarations.closure) (i : inductive.Info) :
@@ -71111,7 +71444,7 @@ def
   _root_.Aeneas.Std.Result.ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::recursor_declarations::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Info,), u32> for leap_kernel::inductive::recursor_declarations::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 1363:35-1363:53 -/
+    Source: 'src/inductive.rs', lines 1369:35-1369:53 -/
 @[reducible]
 def
   inductive.recursor_declarations.closure.Insts.CoreOpsFunctionFnOnceTupleShared0InfoU32
@@ -71122,7 +71455,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::recursor_declarations::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Info,), u32> for leap_kernel::inductive::recursor_declarations::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 1363:35-1363:53 -/
+    Source: 'src/inductive.rs', lines 1369:35-1369:53 -/
 @[reducible]
 def
   inductive.recursor_declarations.closure.Insts.CoreOpsFunctionFnMutTupleShared0InfoU32
@@ -71135,7 +71468,7 @@ def
 }
 
 /-- [leap_kernel::inductive::recursor_declarations]:
-    Source: 'src/inductive.rs', lines 1348:0-1375:1 -/
+    Source: 'src/inductive.rs', lines 1354:0-1381:1 -/
 def inductive.recursor_declarations
   (ck : check.Checker) (inds : Slice inductive.Ind)
   (ctors : Slice inductive.Ctor)
@@ -71202,7 +71535,7 @@ def inductive.recursor_declarations
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, ck1)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_sort_zero]:
-    Source: 'src/nbe.rs', lines 7271:4-7275:5 -/
+    Source: 'src/nbe.rs', lines 7280:4-7284:5 -/
 def nbe.Engine.is_sort_zero
   (self : nbe.Engine) (v : nbe.V) :
   Result ((core.result.Result Bool (error_ast.Error error.Diagnostic)) ×
@@ -71240,7 +71573,7 @@ def check.Checker.is_prop
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, { self with en })
 
 /-- [leap_kernel::inductive::has_unfixed_data_field]: loop 0:
-    Source: 'src/inductive.rs', lines 1631:4-1638:1 -/
+    Source: 'src/inductive.rs', lines 1637:4-1644:1 -/
 @[rust_loop]
 def inductive.has_unfixed_data_field_loop
   (iter : alloc.vec.into_iter.IntoIter Std.U32) (ck : check.Checker)
@@ -71269,7 +71602,7 @@ def inductive.has_unfixed_data_field_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::has_unfixed_data_field]:
-    Source: 'src/inductive.rs', lines 1627:0-1638:1 -/
+    Source: 'src/inductive.rs', lines 1633:0-1644:1 -/
 def inductive.has_unfixed_data_field
   (ck : check.Checker) (c : inductive.Ctor) (params : Slice Std.U32) :
   Result ((core.result.Result Bool (error_ast.Error error.Diagnostic)) ×
@@ -71293,7 +71626,7 @@ def inductive.has_unfixed_data_field
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, ck1)
 
 /-- [leap_kernel::inductive::eliminates_only_into_prop]:
-    Source: 'src/inductive.rs', lines 1328:0-1343:1 -/
+    Source: 'src/inductive.rs', lines 1334:0-1349:1 -/
 def inductive.eliminates_only_into_prop
   (ck : check.Checker) (inds : Slice inductive.Ind)
   (ctors : Slice inductive.Ctor) (params : Slice Std.U32) (result : Std.U32) :
@@ -71319,7 +71652,7 @@ def inductive.eliminates_only_into_prop
   else _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (! b), ck)
 
 /-- [leap_kernel::inductive::generate_inner::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::generate_inner::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1234:32-1234:44 -/
+    Source: 'src/inductive.rs', lines 1240:32-1240:44 -/
 def
   inductive.generate_inner.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32.call_mut
   (_ : inductive.generate_inner.closure) (tupled_args : inductive.Ind) :
@@ -71328,7 +71661,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args.d.name, ())
 
 /-- [leap_kernel::inductive::generate_inner::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::generate_inner::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 1234:32-1234:44 -/
+    Source: 'src/inductive.rs', lines 1240:32-1240:44 -/
 def
   inductive.generate_inner.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32.call_once
   (_ : inductive.generate_inner.closure) (i : inductive.Ind) :
@@ -71340,7 +71673,7 @@ def
   _root_.Aeneas.Std.Result.ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::generate_inner::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::generate_inner::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 1234:32-1234:44 -/
+    Source: 'src/inductive.rs', lines 1240:32-1240:44 -/
 @[reducible]
 def
   inductive.generate_inner.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32
@@ -71351,7 +71684,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::generate_inner::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::generate_inner::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 1234:32-1234:44 -/
+    Source: 'src/inductive.rs', lines 1240:32-1240:44 -/
 @[reducible]
 def
   inductive.generate_inner.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32
@@ -71385,7 +71718,7 @@ def term.Terms.max
   _root_.Aeneas.Std.Result.ok (i, { self with u })
 
 /-- [leap_kernel::inductive::type_former_telescope]: loop 0:
-    Source: 'src/inductive.rs', lines 1665:4-1699:1 -/
+    Source: 'src/inductive.rs', lines 1671:4-1705:1 -/
 @[rust_loop]
 def inductive.type_former_telescope_loop
   (ck : check.Checker) (ty : Std.U32) (np : Std.Usize) (first : Bool)
@@ -71537,7 +71870,7 @@ def inductive.type_former_telescope_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::type_former_telescope]:
-    Source: 'src/inductive.rs', lines 1655:0-1699:1 -/
+    Source: 'src/inductive.rs', lines 1661:0-1705:1 -/
 def inductive.type_former_telescope
   (ck : check.Checker) (ty : Std.U32) (np : Std.Usize) (first : Bool)
   (params : alloc.vec.Vec Std.U32) :
@@ -71598,7 +71931,7 @@ def check.Checker.ensure_sort
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self1)
 
 /-- [leap_kernel::inductive::check_type_formers]: loop 0:
-    Source: 'src/inductive.rs', lines 1409:4-1427:1 -/
+    Source: 'src/inductive.rs', lines 1415:4-1433:1 -/
 @[rust_loop]
 def inductive.check_type_formers_loop
   (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter
@@ -71677,7 +72010,7 @@ def inductive.check_type_formers_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::check_type_formers]:
-    Source: 'src/inductive.rs', lines 1401:0-1427:1 -/
+    Source: 'src/inductive.rs', lines 1407:0-1433:1 -/
 def inductive.check_type_formers
   (ck : check.Checker) (inds : Slice inductive.Ind) (np : Std.Usize)
   (params : alloc.vec.Vec Std.U32) :
@@ -71694,7 +72027,7 @@ def inductive.check_type_formers
   inductive.check_type_formers_loop iter ck np params 0#u32 index_levels
 
 /-- [leap_kernel::inductive::check_ctor_param_domains::{impl core::ops::function::FnMut<(&'_4 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::check_ctor_param_domains::{closure}<'_0, '_1, '_2, '_3>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1383:29-1397:9 -/
+    Source: 'src/inductive.rs', lines 1389:29-1403:9 -/
 def
   inductive.check_ctor_param_domains.closure.Insts.CoreOpsFunctionFnMutTupleMut4CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
   (c : inductive.check_ctor_param_domains.closure)
@@ -71769,7 +72102,7 @@ def
     | Sum.inr t => _root_.Aeneas.Std.Result.ok t
 
 /-- [leap_kernel::inductive::check_ctor_param_domains::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::check_ctor_param_domains::{closure}<'_0, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/inductive.rs', lines 1383:29-1397:9 -/
+    Source: 'src/inductive.rs', lines 1389:29-1403:9 -/
 def
   inductive.check_ctor_param_domains.closure.Insts.CoreOpsFunctionFnOnceTupleMut4CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_once
   (c : inductive.check_ctor_param_domains.closure)
@@ -71783,7 +72116,7 @@ def
   _root_.Aeneas.Std.Result.ok (r, c1)
 
 /-- Trait implementation: [leap_kernel::inductive::check_ctor_param_domains::{impl core::ops::function::FnOnce<(&'_4 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::check_ctor_param_domains::{closure}<'_0, '_1, '_2, '_3>}]
-    Source: 'src/inductive.rs', lines 1383:29-1397:9 -/
+    Source: 'src/inductive.rs', lines 1389:29-1403:9 -/
 @[reducible]
 def
   inductive.check_ctor_param_domains.closure.Insts.CoreOpsFunctionFnOnceTupleMut4CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
@@ -71795,7 +72128,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::check_ctor_param_domains::{impl core::ops::function::FnMut<(&'_4 mut leap_kernel::check::Checker<'_0>, usize, u32, u32), core::result::Result<core::option::Option<u32>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::check_ctor_param_domains::{closure}<'_0, '_1, '_2, '_3>}]
-    Source: 'src/inductive.rs', lines 1383:29-1397:9 -/
+    Source: 'src/inductive.rs', lines 1389:29-1403:9 -/
 @[reducible]
 def
   inductive.check_ctor_param_domains.closure.Insts.CoreOpsFunctionFnMutTupleMut4CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
@@ -71809,7 +72142,7 @@ def
 }
 
 /-- [leap_kernel::inductive::check_ctor_param_domains]: loop 0:
-    Source: 'src/inductive.rs', lines 1382:13-1400:1 -/
+    Source: 'src/inductive.rs', lines 1388:13-1406:1 -/
 @[rust_loop]
 def inductive.check_ctor_param_domains_loop
   (params : Slice Std.U32) (iter : core.slice.iter.Iter inductive.Ctor)
@@ -71833,7 +72166,7 @@ def inductive.check_ctor_param_domains_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::check_ctor_param_domains]:
-    Source: 'src/inductive.rs', lines 1381:0-1400:1 -/
+    Source: 'src/inductive.rs', lines 1387:0-1406:1 -/
 def inductive.check_ctor_param_domains
   (ck : check.Checker) (ctors : Slice inductive.Ctor) (params : Slice Std.U32)
   (np : Std.Usize) :
@@ -71846,7 +72179,7 @@ def inductive.check_ctor_param_domains
   inductive.check_ctor_param_domains_loop params iter ck np
 
 /-- [leap_kernel::inductive::check_formers_and_domains]:
-    Source: 'src/inductive.rs', lines 1214:0-1224:1 -/
+    Source: 'src/inductive.rs', lines 1220:0-1230:1 -/
 def inductive.check_formers_and_domains
   (ck : check.Checker) (inds : Slice inductive.Ind)
   (ctors : Slice inductive.Ctor) (np : Std.Usize)
@@ -71882,7 +72215,7 @@ def nbe.recursor_dependency_names
     Array.make 2#usize [ known.list_cons, known.char_of_nat ])
 
 /-- [leap_kernel::quotient::prerequisite_of]:
-    Source: 'src/quotient.rs', lines 245:0-248:1 -/
+    Source: 'src/quotient.rs', lines 248:0-251:1 -/
 def quotient.prerequisite_of
   (input : parse.Input) (text : Str) : Result (Option Std.U32) := do
   let m ← env.Environment.impl.name_map input.env
@@ -72992,7 +73325,7 @@ def check.Checker.continuing
     { en := { e1 with local_binders }, gadgets := none }
 
 /-- [leap_kernel::inductive::generate_inner]:
-    Source: 'src/inductive.rs', lines 1226:0-1325:1 -/
+    Source: 'src/inductive.rs', lines 1232:0-1331:1 -/
 def inductive.generate_inner
   (input : parse.Input) (config : limits.Config) (checks : nbe.Store)
   (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
@@ -73199,7 +73532,7 @@ def inductive.generate_inner
       { input with t := t2 }, checks1)
 
 /-- [leap_kernel::inductive::generate::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::generate::{closure}<'_0, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/inductive.rs', lines 1210:17-1210:78 -/
+    Source: 'src/inductive.rs', lines 1216:17-1216:78 -/
 def
   inductive.generate.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
   (c : inductive.generate.closure)
@@ -73210,7 +73543,7 @@ def
   inductive.generation_error i s s1 s2 tupled_args
 
 /-- Trait implementation: [leap_kernel::inductive::generate::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::generate::{closure}<'_0, '_1, '_2, '_3>}]
-    Source: 'src/inductive.rs', lines 1210:17-1210:78 -/
+    Source: 'src/inductive.rs', lines 1216:17-1216:78 -/
 @[reducible]
 def
   inductive.generate.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic
@@ -73221,7 +73554,7 @@ def
 }
 
 /-- [leap_kernel::inductive::generate]:
-    Source: 'src/inductive.rs', lines 1201:0-1211:1 -/
+    Source: 'src/inductive.rs', lines 1207:0-1217:1 -/
 def inductive.generate
   (input : parse.Input) (config : limits.Config) (checks : nbe.Store)
   (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
@@ -73239,7 +73572,7 @@ def inductive.generate
   _root_.Aeneas.Std.Result.ok (r1, input1, checks1)
 
 /-- [leap_kernel::inductive::generate_auxiliary]:
-    Source: 'src/inductive.rs', lines 3619:0-3637:1 -/
+    Source: 'src/inductive.rs', lines 3625:0-3643:1 -/
 def inductive.generate_auxiliary
   (input : parse.Input) (config : limits.Config) (checks : nbe.Store)
   (nested : inductive.Nested) (inds : Slice inductive.Ind)
@@ -73288,7 +73621,7 @@ def inductive.generate_auxiliary
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, input1, checks1)
 
 /-- [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnOnce<(&'_7 mut leap_kernel::parse::Input,), core::result::Result<(bool, bool, u32, alloc::vec::Vec<u32>, alloc::vec::Vec<leap_kernel::env::Decl>), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::inductive::generate_nested::{closure#1}<'_0, '_1, '_2, '_3, '_4, '_5, '_6>}::call_once]:
-    Source: 'src/inductive.rs', lines 3808:31-3808:125 -/
+    Source: 'src/inductive.rs', lines 3814:31-3814:125 -/
 def
   inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut7InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once
   (c : inductive.generate_nested.closure_1) (tupled_args : parse.Input) :
@@ -73633,7 +73966,7 @@ def
       v, v1))
 
 /-- [leap_kernel::inductive::restored_types]: loop 0:
-    Source: 'src/inductive.rs', lines 3611:8-3614:5 -/
+    Source: 'src/inductive.rs', lines 3617:8-3620:5 -/
 @[rust_loop]
 def inductive.restored_types_loop
   (iter : core.slice.iter.Iter env.Rule) (ck : check.Checker) :
@@ -73652,7 +73985,7 @@ def inductive.restored_types_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::restored_types]:
-    Source: 'src/inductive.rs', lines 3608:0-3616:1 -/
+    Source: 'src/inductive.rs', lines 3614:0-3622:1 -/
 def inductive.restored_types
   (ck : check.Checker) (d : env.Decl) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
@@ -73677,7 +74010,7 @@ def inductive.restored_types
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, ck1)
 
 /-- [leap_kernel::inductive::check_restored]:
-    Source: 'src/inductive.rs', lines 3592:0-3607:1 -/
+    Source: 'src/inductive.rs', lines 3598:0-3613:1 -/
 def inductive.check_restored
   (input : parse.Input) (config : limits.Config) (checks : nbe.Store)
   (d : env.Decl) :
@@ -73696,7 +74029,7 @@ def inductive.check_restored
   _root_.Aeneas.Std.Result.ok (r, { input with t := t1 }, checks1)
 
 /-- [leap_kernel::inductive::check_all_restored]: loop 0:
-    Source: 'src/inductive.rs', lines 3919:13-3923:1 -/
+    Source: 'src/inductive.rs', lines 3925:13-3929:1 -/
 @[rust_loop]
 def inductive.check_all_restored_loop
   (iter : core.slice.iter.Iter env.Decl) (input : parse.Input)
@@ -73718,7 +74051,7 @@ def inductive.check_all_restored_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::check_all_restored]:
-    Source: 'src/inductive.rs', lines 3918:0-3923:1 -/
+    Source: 'src/inductive.rs', lines 3924:0-3929:1 -/
 def inductive.check_all_restored
   (input : parse.Input) (config : limits.Config) (checks : nbe.Store)
   (restored : Slice env.Decl) :
@@ -73731,7 +74064,7 @@ def inductive.check_all_restored
   inductive.check_all_restored_loop iter input config checks
 
 /-- [leap_kernel::inductive::declare_inductives::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::declare_inductives::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 3878:32-3878:44 -/
+    Source: 'src/inductive.rs', lines 3884:32-3884:44 -/
 def
   inductive.declare_inductives.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32.call_mut
   (_ : inductive.declare_inductives.closure) (tupled_args : inductive.Ind) :
@@ -73740,7 +74073,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args.d.name, ())
 
 /-- [leap_kernel::inductive::declare_inductives::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::declare_inductives::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 3878:32-3878:44 -/
+    Source: 'src/inductive.rs', lines 3884:32-3884:44 -/
 def
   inductive.declare_inductives.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32.call_once
   (_ : inductive.declare_inductives.closure) (i : inductive.Ind) :
@@ -73752,7 +74085,7 @@ def
   _root_.Aeneas.Std.Result.ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::declare_inductives::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::declare_inductives::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 3878:32-3878:44 -/
+    Source: 'src/inductive.rs', lines 3884:32-3884:44 -/
 @[reducible]
 def
   inductive.declare_inductives.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32
@@ -73763,7 +74096,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::declare_inductives::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::declare_inductives::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 3878:32-3878:44 -/
+    Source: 'src/inductive.rs', lines 3884:32-3884:44 -/
 @[reducible]
 def
   inductive.declare_inductives.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32
@@ -73776,7 +74109,7 @@ def
 }
 
 /-- [leap_kernel::inductive::declare_inductives]: loop 0:
-    Source: 'src/inductive.rs', lines 3879:23-3899:1 -/
+    Source: 'src/inductive.rs', lines 3885:23-3905:1 -/
 @[rust_loop]
 def inductive.declare_inductives_loop
   (inds : Slice inductive.Ind)
@@ -73829,7 +74162,7 @@ def inductive.declare_inductives_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::declare_inductives]:
-    Source: 'src/inductive.rs', lines 3871:0-3899:1 -/
+    Source: 'src/inductive.rs', lines 3877:0-3905:1 -/
 def inductive.declare_inductives
   (input : parse.Input) (inds : Slice inductive.Ind) (recursive : Bool)
   (result : Std.U32) (index_levels : Slice Std.U32) :
@@ -73857,7 +74190,7 @@ def inductive.declare_inductives
   inductive.declare_inductives_loop inds iter input recursive result names
 
 /-- [leap_kernel::inductive::package_error::{impl core::ops::function::FnMut<(&'_0 leap_kernel::env::Decl,), u32> for leap_kernel::inductive::package_error::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1197:40-1197:50 -/
+    Source: 'src/inductive.rs', lines 1203:40-1203:50 -/
 def
   inductive.package_error.closure.Insts.CoreOpsFunctionFnMutTupleShared0DeclU32.call_mut
   (_ : inductive.package_error.closure) (tupled_args : env.Decl) :
@@ -73866,7 +74199,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args.name, ())
 
 /-- [leap_kernel::inductive::package_error::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::Decl,), u32> for leap_kernel::inductive::package_error::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 1197:40-1197:50 -/
+    Source: 'src/inductive.rs', lines 1203:40-1203:50 -/
 def
   inductive.package_error.closure.Insts.CoreOpsFunctionFnOnceTupleShared0DeclU32.call_once
   (_ : inductive.package_error.closure) (d : env.Decl) : Result Std.U32 := do
@@ -73876,7 +74209,7 @@ def
   _root_.Aeneas.Std.Result.ok i
 
 /-- Trait implementation: [leap_kernel::inductive::package_error::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::Decl,), u32> for leap_kernel::inductive::package_error::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 1197:40-1197:50 -/
+    Source: 'src/inductive.rs', lines 1203:40-1203:50 -/
 @[reducible]
 def
   inductive.package_error.closure.Insts.CoreOpsFunctionFnOnceTupleShared0DeclU32
@@ -73887,7 +74220,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::package_error::{impl core::ops::function::FnMut<(&'_0 leap_kernel::env::Decl,), u32> for leap_kernel::inductive::package_error::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 1197:40-1197:50 -/
+    Source: 'src/inductive.rs', lines 1203:40-1203:50 -/
 @[reducible]
 def
   inductive.package_error.closure.Insts.CoreOpsFunctionFnMutTupleShared0DeclU32
@@ -73900,7 +74233,7 @@ def
 }
 
 /-- [leap_kernel::inductive::package_error]:
-    Source: 'src/inductive.rs', lines 1196:0-1199:1 -/
+    Source: 'src/inductive.rs', lines 1202:0-1205:1 -/
 def inductive.package_error
   (input : parse.Input) (inds : Slice inductive.Ind)
   (ctors : Slice inductive.Ctor) (generated : Slice env.Decl)
@@ -73923,7 +74256,7 @@ def inductive.package_error
   inductive.generation_error input inds ctors s error1
 
 /-- [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::generate_nested::{closure#9}<'_0, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/inductive.rs', lines 3830:17-3830:76 -/
+    Source: 'src/inductive.rs', lines 3836:17-3836:76 -/
 def
   inductive.generate_nested.closure_9.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
   (c : inductive.generate_nested.closure_9)
@@ -73935,7 +74268,7 @@ def
   inductive.package_error i s s1 s2 tupled_args
 
 /-- Trait implementation: [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::generate_nested::{closure#9}<'_0, '_1, '_2, '_3>}]
-    Source: 'src/inductive.rs', lines 3830:17-3830:76 -/
+    Source: 'src/inductive.rs', lines 3836:17-3836:76 -/
 @[reducible]
 def
   inductive.generate_nested.closure_9.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic
@@ -73946,7 +74279,7 @@ def
 }
 
 /-- [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::generate_nested::{closure#8}<'_0, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/inductive.rs', lines 3828:17-3828:76 -/
+    Source: 'src/inductive.rs', lines 3834:17-3834:76 -/
 def
   inductive.generate_nested.closure_8.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
   (c : inductive.generate_nested.closure_8)
@@ -73958,7 +74291,7 @@ def
   inductive.package_error i s s1 s2 tupled_args
 
 /-- Trait implementation: [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::generate_nested::{closure#8}<'_0, '_1, '_2, '_3>}]
-    Source: 'src/inductive.rs', lines 3828:17-3828:76 -/
+    Source: 'src/inductive.rs', lines 3834:17-3834:76 -/
 @[reducible]
 def
   inductive.generate_nested.closure_8.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic
@@ -73969,7 +74302,7 @@ def
 }
 
 /-- [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::generate_nested::{closure#7}<'_0, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/inductive.rs', lines 3826:17-3826:76 -/
+    Source: 'src/inductive.rs', lines 3832:17-3832:76 -/
 def
   inductive.generate_nested.closure_7.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
   (c : inductive.generate_nested.closure_7)
@@ -73981,7 +74314,7 @@ def
   inductive.package_error i s s1 s2 tupled_args
 
 /-- Trait implementation: [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::generate_nested::{closure#7}<'_0, '_1, '_2, '_3>}]
-    Source: 'src/inductive.rs', lines 3826:17-3826:76 -/
+    Source: 'src/inductive.rs', lines 3832:17-3832:76 -/
 @[reducible]
 def
   inductive.generate_nested.closure_7.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic
@@ -73992,7 +74325,7 @@ def
 }
 
 /-- [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::generate_nested::{closure#6}<'_0, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/inductive.rs', lines 3824:17-3824:76 -/
+    Source: 'src/inductive.rs', lines 3830:17-3830:76 -/
 def
   inductive.generate_nested.closure_6.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
   (c : inductive.generate_nested.closure_6)
@@ -74004,7 +74337,7 @@ def
   inductive.package_error i s s1 s2 tupled_args
 
 /-- Trait implementation: [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::generate_nested::{closure#6}<'_0, '_1, '_2, '_3>}]
-    Source: 'src/inductive.rs', lines 3824:17-3824:76 -/
+    Source: 'src/inductive.rs', lines 3830:17-3830:76 -/
 @[reducible]
 def
   inductive.generate_nested.closure_6.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic
@@ -74015,7 +74348,7 @@ def
 }
 
 /-- [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::generate_nested::{closure#5}<'_0, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/inductive.rs', lines 3821:17-3821:76 -/
+    Source: 'src/inductive.rs', lines 3827:17-3827:76 -/
 def
   inductive.generate_nested.closure_5.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
   (c : inductive.generate_nested.closure_5)
@@ -74027,7 +74360,7 @@ def
   inductive.package_error i s s1 s2 tupled_args
 
 /-- Trait implementation: [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::generate_nested::{closure#5}<'_0, '_1, '_2, '_3>}]
-    Source: 'src/inductive.rs', lines 3821:17-3821:76 -/
+    Source: 'src/inductive.rs', lines 3827:17-3827:76 -/
 @[reducible]
 def
   inductive.generate_nested.closure_5.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic
@@ -74038,7 +74371,7 @@ def
 }
 
 /-- [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::generate_nested::{closure#4}<'_0, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/inductive.rs', lines 3819:17-3819:76 -/
+    Source: 'src/inductive.rs', lines 3825:17-3825:76 -/
 def
   inductive.generate_nested.closure_4.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
   (c : inductive.generate_nested.closure_4)
@@ -74050,7 +74383,7 @@ def
   inductive.package_error i s s1 s2 tupled_args
 
 /-- Trait implementation: [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::generate_nested::{closure#4}<'_0, '_1, '_2, '_3>}]
-    Source: 'src/inductive.rs', lines 3819:17-3819:76 -/
+    Source: 'src/inductive.rs', lines 3825:17-3825:76 -/
 @[reducible]
 def
   inductive.generate_nested.closure_4.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic
@@ -74061,7 +74394,7 @@ def
 }
 
 /-- [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::generate_nested::{closure#3}<'_0, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/inductive.rs', lines 3817:17-3817:76 -/
+    Source: 'src/inductive.rs', lines 3823:17-3823:76 -/
 def
   inductive.generate_nested.closure_3.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
   (c : inductive.generate_nested.closure_3)
@@ -74073,7 +74406,7 @@ def
   inductive.package_error i s s1 s2 tupled_args
 
 /-- Trait implementation: [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::generate_nested::{closure#3}<'_0, '_1, '_2, '_3>}]
-    Source: 'src/inductive.rs', lines 3817:17-3817:76 -/
+    Source: 'src/inductive.rs', lines 3823:17-3823:76 -/
 @[reducible]
 def
   inductive.generate_nested.closure_3.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic
@@ -74084,7 +74417,7 @@ def
 }
 
 /-- [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::generate_nested::{closure#2}<'_0, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/inductive.rs', lines 3815:17-3815:76 -/
+    Source: 'src/inductive.rs', lines 3821:17-3821:76 -/
 def
   inductive.generate_nested.closure_2.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
   (c : inductive.generate_nested.closure_2)
@@ -74096,7 +74429,7 @@ def
   inductive.package_error i s s1 s2 tupled_args
 
 /-- Trait implementation: [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::generate_nested::{closure#2}<'_0, '_1, '_2, '_3>}]
-    Source: 'src/inductive.rs', lines 3815:17-3815:76 -/
+    Source: 'src/inductive.rs', lines 3821:17-3821:76 -/
 @[reducible]
 def
   inductive.generate_nested.closure_2.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic
@@ -74107,7 +74440,7 @@ def
 }
 
 /-- [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::generate_nested::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 3796:27-3796:50 -/
+    Source: 'src/inductive.rs', lines 3802:27-3802:50 -/
 def
   inductive.generate_nested.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool.call_mut
   (c : inductive.generate_nested.closure) (tupled_args : inductive.Ind) :
@@ -74116,7 +74449,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args.nested != c, c)
 
 /-- [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::generate_nested::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 3796:27-3796:50 -/
+    Source: 'src/inductive.rs', lines 3802:27-3802:50 -/
 def
   inductive.generate_nested.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool.call_once
   (c : inductive.generate_nested.closure) (i : inductive.Ind) :
@@ -74128,7 +74461,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::generate_nested::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 3796:27-3796:50 -/
+    Source: 'src/inductive.rs', lines 3802:27-3802:50 -/
 @[reducible]
 def
   inductive.generate_nested.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool
@@ -74139,7 +74472,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::generate_nested::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::generate_nested::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 3796:27-3796:50 -/
+    Source: 'src/inductive.rs', lines 3802:27-3802:50 -/
 @[reducible]
 def
   inductive.generate_nested.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool
@@ -74152,7 +74485,7 @@ def
 }
 
 /-- [leap_kernel::inductive::may_have_nested::{closure#2}::{impl core::ops::function::FnMut<(&'_0 u32,), bool> for leap_kernel::inductive::may_have_nested::{closure#2}::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 3754:67-3754:86 -/
+    Source: 'src/inductive.rs', lines 3760:67-3760:86 -/
 def
   inductive.may_have_nested.closure_2.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
   (c : inductive.may_have_nested.closure_2.closure) (tupled_args : Std.U32) :
@@ -74166,7 +74499,7 @@ def
   _root_.Aeneas.Std.Result.ok (b, c)
 
 /-- [leap_kernel::inductive::may_have_nested::{closure#2}::{impl core::ops::function::FnOnce<(&'_0 u32,), bool> for leap_kernel::inductive::may_have_nested::{closure#2}::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 3754:67-3754:86 -/
+    Source: 'src/inductive.rs', lines 3760:67-3760:86 -/
 def
   inductive.may_have_nested.closure_2.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once
   (c : inductive.may_have_nested.closure_2.closure) (i : Std.U32) :
@@ -74178,7 +74511,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::may_have_nested::{closure#2}::{impl core::ops::function::FnOnce<(&'_0 u32,), bool> for leap_kernel::inductive::may_have_nested::{closure#2}::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 3754:67-3754:86 -/
+    Source: 'src/inductive.rs', lines 3760:67-3760:86 -/
 @[reducible]
 def
   inductive.may_have_nested.closure_2.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool
@@ -74189,7 +74522,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::may_have_nested::{closure#2}::{impl core::ops::function::FnMut<(&'_0 u32,), bool> for leap_kernel::inductive::may_have_nested::{closure#2}::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 3754:67-3754:86 -/
+    Source: 'src/inductive.rs', lines 3760:67-3760:86 -/
 @[reducible]
 def
   inductive.may_have_nested.closure_2.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool
@@ -74202,7 +74535,7 @@ def
 }
 
 /-- [leap_kernel::inductive::may_have_nested::{impl core::ops::function::FnOnce<(&'_1 [u32],), bool> for leap_kernel::inductive::may_have_nested::{closure#2}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 3754:32-3754:87 -/
+    Source: 'src/inductive.rs', lines 3760:32-3760:87 -/
 def
   inductive.may_have_nested.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1SliceU32Bool.call_once
   (c : inductive.may_have_nested.closure_2) (tupled_args : Slice Std.U32) :
@@ -74216,7 +74549,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::may_have_nested::{impl core::ops::function::FnOnce<(&'_1 [u32],), bool> for leap_kernel::inductive::may_have_nested::{closure#2}<'_0>}]
-    Source: 'src/inductive.rs', lines 3754:32-3754:87 -/
+    Source: 'src/inductive.rs', lines 3760:32-3760:87 -/
 @[reducible]
 def
   inductive.may_have_nested.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1SliceU32Bool
@@ -74227,7 +74560,7 @@ def
 }
 
 /-- [leap_kernel::inductive::may_have_nested::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::may_have_nested::{closure#1}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 3698:43-3698:55 -/
+    Source: 'src/inductive.rs', lines 3704:43-3704:55 -/
 def
   inductive.may_have_nested.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0IndU32.call_mut
   (_ : inductive.may_have_nested.closure_1) (tupled_args : inductive.Ind) :
@@ -74236,7 +74569,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args.d.name, ())
 
 /-- [leap_kernel::inductive::may_have_nested::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::may_have_nested::{closure#1}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 3698:43-3698:55 -/
+    Source: 'src/inductive.rs', lines 3704:43-3704:55 -/
 def
   inductive.may_have_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32.call_once
   (_ : inductive.may_have_nested.closure_1) (i : inductive.Ind) :
@@ -74248,7 +74581,7 @@ def
   _root_.Aeneas.Std.Result.ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::may_have_nested::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::may_have_nested::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 3698:43-3698:55 -/
+    Source: 'src/inductive.rs', lines 3704:43-3704:55 -/
 @[reducible]
 def
   inductive.may_have_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32
@@ -74259,7 +74592,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::may_have_nested::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::may_have_nested::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 3698:43-3698:55 -/
+    Source: 'src/inductive.rs', lines 3704:43-3704:55 -/
 @[reducible]
 def
   inductive.may_have_nested.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0IndU32
@@ -74272,7 +74605,7 @@ def
 }
 
 /-- [leap_kernel::inductive::may_have_nested::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::may_have_nested::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 3679:27-3679:44 -/
+    Source: 'src/inductive.rs', lines 3685:27-3685:44 -/
 def
   inductive.may_have_nested.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool.call_mut
   (_ : inductive.may_have_nested.closure) (tupled_args : inductive.Ind) :
@@ -74281,7 +74614,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args.nested != 0#usize, ())
 
 /-- [leap_kernel::inductive::may_have_nested::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::may_have_nested::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 3679:27-3679:44 -/
+    Source: 'src/inductive.rs', lines 3685:27-3685:44 -/
 def
   inductive.may_have_nested.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool.call_once
   (_ : inductive.may_have_nested.closure) (i : inductive.Ind) :
@@ -74293,7 +74626,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::may_have_nested::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::may_have_nested::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 3679:27-3679:44 -/
+    Source: 'src/inductive.rs', lines 3685:27-3685:44 -/
 @[reducible]
 def
   inductive.may_have_nested.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool
@@ -74304,7 +74637,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::may_have_nested::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::may_have_nested::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 3679:27-3679:44 -/
+    Source: 'src/inductive.rs', lines 3685:27-3685:44 -/
 @[reducible]
 def
   inductive.may_have_nested.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool
@@ -74317,7 +74650,7 @@ def
 }
 
 /-- [leap_kernel::inductive::nested_container_hit]:
-    Source: 'src/inductive.rs', lines 3641:0-3665:1 -/
+    Source: 'src/inductive.rs', lines 3647:0-3671:1 -/
 def inductive.nested_container_hit
   {T0 : Type _} (coreopsfunctionFnOnceT0TupleSharedASliceU32BoolInst :
   core.ops.function.FnOnce T0 (Slice Std.U32) Bool) (t : term.Terms)
@@ -74375,7 +74708,7 @@ def inductive.nested_container_hit
   | _ => _root_.Aeneas.Std.Result.ok none
 
 /-- [leap_kernel::inductive::pi_arity]: loop 0:
-    Source: 'src/inductive.rs', lines 2278:4-2284:5 -/
+    Source: 'src/inductive.rs', lines 2284:4-2290:5 -/
 @[rust_loop]
 def inductive.pi_arity_loop
   (t : term.Terms) (e : Std.U32) (arity : Std.Usize) : Result Std.Usize := do
@@ -74389,13 +74722,13 @@ def inductive.pi_arity_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::pi_arity]:
-    Source: 'src/inductive.rs', lines 2276:0-2285:1 -/
+    Source: 'src/inductive.rs', lines 2282:0-2291:1 -/
 @[reducible]
 def inductive.pi_arity (t : term.Terms) (e : Std.U32) : Result Std.Usize := do
   inductive.pi_arity_loop t e 0#usize
 
 /-- [leap_kernel::inductive::may_have_nested]: loop 2:
-    Source: 'src/inductive.rs', lines 3705:8-3773:9 -/
+    Source: 'src/inductive.rs', lines 3711:8-3779:9 -/
 @[rust_loop]
 def inductive.may_have_nested_loop0_loop0_loop0
   (todo : alloc.vec.Vec (Std.U32 × Bool)) (i : parse.Input)
@@ -74655,7 +74988,7 @@ def inductive.may_have_nested_loop0_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::may_have_nested]: loop 1:
-    Source: 'src/inductive.rs', lines 3703:4-3774:5 -/
+    Source: 'src/inductive.rs', lines 3709:4-3780:5 -/
 @[rust_loop]
 def inductive.may_have_nested_loop0_loop0
   (iter : alloc.vec.into_iter.IntoIter Std.U32) (i : parse.Input)
@@ -74686,7 +75019,7 @@ def inductive.may_have_nested_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::may_have_nested]: loop 3:
-    Source: 'src/inductive.rs', lines 3690:8-3697:5 -/
+    Source: 'src/inductive.rs', lines 3696:8-3703:5 -/
 @[rust_loop]
 def inductive.may_have_nested_loop0_loop1
   (iter : core.ops.range.Range Std.Usize) (i : parse.Input)
@@ -74712,7 +75045,7 @@ def inductive.may_have_nested_loop0_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::may_have_nested]: loop 0:
-    Source: 'src/inductive.rs', lines 3688:4-3776:1 -/
+    Source: 'src/inductive.rs', lines 3694:4-3782:1 -/
 @[rust_loop]
 def inductive.may_have_nested_loop0
   (inds : Slice inductive.Ind) (i : parse.Input)
@@ -74779,7 +75112,7 @@ def inductive.may_have_nested_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::may_have_nested]:
-    Source: 'src/inductive.rs', lines 3672:0-3776:1 -/
+    Source: 'src/inductive.rs', lines 3678:0-3782:1 -/
 def inductive.may_have_nested
   (input : parse.Input) (inds : Slice inductive.Ind)
   (ctors : Slice inductive.Ctor) (records : inductive.BlockRecords) :
@@ -74821,7 +75154,7 @@ def inductive.may_have_nested
   | Sum.inr b => _root_.Aeneas.Std.Result.ok b
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_original_ctors::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_original_ctors::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 2862:36-2862:48 -/
+    Source: 'src/inductive.rs', lines 2868:36-2868:48 -/
 def
   inductive.Nested.check_original_ctors.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32.call_mut
   (_ : inductive.Nested.check_original_ctors.closure)
@@ -74831,7 +75164,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args.d.name, ())
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_original_ctors::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_original_ctors::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 2862:36-2862:48 -/
+    Source: 'src/inductive.rs', lines 2868:36-2868:48 -/
 def
   inductive.Nested.check_original_ctors.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32.call_once
   (_ : inductive.Nested.check_original_ctors.closure) (i : inductive.Ind) :
@@ -74843,7 +75176,7 @@ def
   _root_.Aeneas.Std.Result.ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_original_ctors::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_original_ctors::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 2862:36-2862:48 -/
+    Source: 'src/inductive.rs', lines 2868:36-2868:48 -/
 @[reducible]
 def
   inductive.Nested.check_original_ctors.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32
@@ -74854,7 +75187,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_original_ctors::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_original_ctors::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 2862:36-2862:48 -/
+    Source: 'src/inductive.rs', lines 2868:36-2868:48 -/
 @[reducible]
 def
   inductive.Nested.check_original_ctors.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32
@@ -74867,7 +75200,7 @@ def
 }
 
 /-- [leap_kernel::inductive::param_locals]: loop 0:
-    Source: 'src/inductive.rs', lines 2289:4-2299:1 -/
+    Source: 'src/inductive.rs', lines 2295:4-2305:1 -/
 @[rust_loop]
 def inductive.param_locals_loop
   (iter : core.ops.range.Range Std.Usize) (c : check.Checker) (ty : Std.U32)
@@ -74903,7 +75236,7 @@ def inductive.param_locals_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::param_locals]:
-    Source: 'src/inductive.rs', lines 2287:0-2299:1 -/
+    Source: 'src/inductive.rs', lines 2293:0-2305:1 -/
 @[reducible]
 def inductive.param_locals
   (ck : check.Checker) (ty : Std.U32) (np : Std.Usize) :
@@ -74914,7 +75247,7 @@ def inductive.param_locals
     (alloc.vec.Vec.new Std.U32)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_original_ctors]:
-    Source: 'src/inductive.rs', lines 2861:4-2887:5 -/
+    Source: 'src/inductive.rs', lines 2867:4-2893:5 -/
 def inductive.Nested.check_original_ctors
   (self : inductive.Nested) (input : parse.Input) (checks : nbe.Store)
   (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
@@ -74966,7 +75299,7 @@ def inductive.Nested.check_original_ctors
       { input with t := t1 }, checks1)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_occurrences]: loop 0:
-    Source: 'src/inductive.rs', lines 2850:32-2850:45 -/
+    Source: 'src/inductive.rs', lines 2856:32-2856:45 -/
 @[rust_loop]
 def inductive.Nested.check_occurrences_loop
   (n : inductive.Nested) (i : parse.Input) (checks : nbe.Store)
@@ -75009,7 +75342,7 @@ def inductive.Nested.check_occurrences_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_occurrences]:
-    Source: 'src/inductive.rs', lines 2835:4-2858:5 -/
+    Source: 'src/inductive.rs', lines 2841:4-2864:5 -/
 def inductive.Nested.check_occurrences
   (self : inductive.Nested) (input : parse.Input) (checks : nbe.Store) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
@@ -75042,7 +75375,7 @@ def inductive.Nested.check_occurrences
   _root_.Aeneas.Std.Result.ok (result, { i with t := t2 }, checks2)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::recursor_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ctor,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::recursor_names::{closure#1}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 2811:41-2811:60 -/
+    Source: 'src/inductive.rs', lines 2817:41-2817:60 -/
 def
   inductive.Nested.recursor_names.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0CtorBool.call_mut
   (c : inductive.Nested.recursor_names.closure_1)
@@ -75052,7 +75385,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (tupled_args.d.name = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::recursor_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ctor,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::recursor_names::{closure#1}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 2811:41-2811:60 -/
+    Source: 'src/inductive.rs', lines 2817:41-2817:60 -/
 def
   inductive.Nested.recursor_names.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0CtorBool.call_once
   (c : inductive.Nested.recursor_names.closure_1) (c1 : inductive.Ctor) :
@@ -75064,7 +75397,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::recursor_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ctor,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::recursor_names::{closure#1}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 2811:41-2811:60 -/
+    Source: 'src/inductive.rs', lines 2817:41-2817:60 -/
 @[reducible]
 def
   inductive.Nested.recursor_names.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0CtorBool
@@ -75075,7 +75408,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::recursor_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ctor,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::recursor_names::{closure#1}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 2811:41-2811:60 -/
+    Source: 'src/inductive.rs', lines 2817:41-2817:60 -/
 @[reducible]
 def
   inductive.Nested.recursor_names.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0CtorBool
@@ -75088,7 +75421,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::recursor_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::recursor_names::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 2810:35-2810:54 -/
+    Source: 'src/inductive.rs', lines 2816:35-2816:54 -/
 def
   inductive.Nested.recursor_names.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool.call_mut
   (c : inductive.Nested.recursor_names.closure) (tupled_args : inductive.Ind) :
@@ -75097,7 +75430,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (tupled_args.d.name = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::recursor_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::recursor_names::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 2810:35-2810:54 -/
+    Source: 'src/inductive.rs', lines 2816:35-2816:54 -/
 def
   inductive.Nested.recursor_names.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool.call_once
   (c : inductive.Nested.recursor_names.closure) (i : inductive.Ind) :
@@ -75109,7 +75442,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::recursor_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::recursor_names::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 2810:35-2810:54 -/
+    Source: 'src/inductive.rs', lines 2816:35-2816:54 -/
 @[reducible]
 def
   inductive.Nested.recursor_names.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool
@@ -75120,7 +75453,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::recursor_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::recursor_names::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 2810:35-2810:54 -/
+    Source: 'src/inductive.rs', lines 2816:35-2816:54 -/
 @[reducible]
 def
   inductive.Nested.recursor_names.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool
@@ -75133,7 +75466,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::recursor_names]: loop 0:
-    Source: 'src/inductive.rs', lines 2802:8-2819:5 -/
+    Source: 'src/inductive.rs', lines 2808:8-2825:5 -/
 @[rust_loop]
 def inductive.Nested.recursor_names_loop
   (inds : Slice inductive.Ind)
@@ -75211,7 +75544,7 @@ def inductive.Nested.recursor_names_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::recursor_names]:
-    Source: 'src/inductive.rs', lines 2794:4-2819:5 -/
+    Source: 'src/inductive.rs', lines 2800:4-2825:5 -/
 def inductive.Nested.recursor_names
   (self : inductive.Nested) (input : parse.Input) (inds : Slice inductive.Ind)
   (recnames : Slice Std.U32) :
@@ -75231,7 +75564,7 @@ def inductive.Nested.recursor_names
     (alloc.vec.Vec.new (Std.U32 × Std.U32))
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::set_nested_count]: loop 0:
-    Source: 'src/inductive.rs', lines 2787:8-2789:9 -/
+    Source: 'src/inductive.rs', lines 2793:8-2795:9 -/
 @[rust_loop]
 def inductive.Nested.set_nested_count_loop
   (iter : core.slice.iter.IterMut inductive.Ind)
@@ -75252,7 +75585,7 @@ def inductive.Nested.set_nested_count_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::set_nested_count]:
-    Source: 'src/inductive.rs', lines 2786:4-2790:5 -/
+    Source: 'src/inductive.rs', lines 2792:4-2796:5 -/
 def inductive.Nested.set_nested_count
   (self : inductive.Nested) (nnested : Std.Usize) :
   Result inductive.Nested
@@ -75265,7 +75598,7 @@ def inductive.Nested.set_nested_count
   _root_.Aeneas.Std.Result.ok { self with inds := v }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::group_order::{impl core::ops::function::FnMut<(&'_1 &'_0 bool,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::group_order::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 2774:48-2774:55 -/
+    Source: 'src/inductive.rs', lines 2780:48-2780:55 -/
 def
   inductive.Nested.group_order.closure.Insts.CoreOpsFunctionFnMutTupleShared1Shared0BoolBool.call_mut
   (_ : inductive.Nested.group_order.closure) (tupled_args : Bool) :
@@ -75274,7 +75607,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args, ())
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::group_order::{impl core::ops::function::FnOnce<(&'_1 &'_0 bool,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::group_order::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 2774:48-2774:55 -/
+    Source: 'src/inductive.rs', lines 2780:48-2780:55 -/
 def
   inductive.Nested.group_order.closure.Insts.CoreOpsFunctionFnOnceTupleShared1Shared0BoolBool.call_once
   (_ : inductive.Nested.group_order.closure) (b : Bool) : Result Bool := do
@@ -75284,7 +75617,7 @@ def
   _root_.Aeneas.Std.Result.ok b1
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::group_order::{impl core::ops::function::FnOnce<(&'_1 &'_0 bool,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::group_order::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 2774:48-2774:55 -/
+    Source: 'src/inductive.rs', lines 2780:48-2780:55 -/
 @[reducible]
 def
   inductive.Nested.group_order.closure.Insts.CoreOpsFunctionFnOnceTupleShared1Shared0BoolBool
@@ -75295,7 +75628,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::group_order::{impl core::ops::function::FnMut<(&'_1 &'_0 bool,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::group_order::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 2774:48-2774:55 -/
+    Source: 'src/inductive.rs', lines 2780:48-2780:55 -/
 @[reducible]
 def
   inductive.Nested.group_order.closure.Insts.CoreOpsFunctionFnMutTupleShared1Shared0BoolBool
@@ -75533,7 +75866,7 @@ def term.Terms.same_nested_key
   nested_key.same_key self.scope self.u.levels a b
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::has_own_prefix]: loop 1:
-    Source: 'src/inductive.rs', lines 2489:16-2491:17 -/
+    Source: 'src/inductive.rs', lines 2495:16-2497:17 -/
 @[rust_loop]
 def inductive.Nested.has_own_prefix_loop0_loop0
   (params : Slice Std.U32) (t : term.Terms) (param : Std.U32)
@@ -75561,7 +75894,7 @@ def inductive.Nested.has_own_prefix_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::has_own_prefix]: loop 0:
-    Source: 'src/inductive.rs', lines 2482:22-2498:5 -/
+    Source: 'src/inductive.rs', lines 2488:22-2504:5 -/
 @[rust_loop]
 def inductive.Nested.has_own_prefix_loop0
   (members : Slice Std.U32) (params : Slice Std.U32)
@@ -75608,7 +75941,7 @@ def inductive.Nested.has_own_prefix_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::has_own_prefix]:
-    Source: 'src/inductive.rs', lines 2481:4-2498:5 -/
+    Source: 'src/inductive.rs', lines 2487:4-2504:5 -/
 def inductive.Nested.has_own_prefix
   (t : term.Terms) (members : Slice Std.U32) (params : Slice Std.U32) :
   Result Bool
@@ -75619,7 +75952,7 @@ def inductive.Nested.has_own_prefix
   inductive.Nested.has_own_prefix_loop0 members params iter t
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::group_order]: loop 1:
-    Source: 'src/inductive.rs', lines 2694:12-2697:13 -/
+    Source: 'src/inductive.rs', lines 2700:12-2703:13 -/
 @[rust_loop]
 def inductive.Nested.group_order_loop0_loop0
   (n : inductive.Nested)
@@ -75644,7 +75977,7 @@ def inductive.Nested.group_order_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::group_order]: loop 3:
-    Source: 'src/inductive.rs', lines 2757:8-2762:9 -/
+    Source: 'src/inductive.rs', lines 2763:8-2768:9 -/
 @[rust_loop]
 def inductive.Nested.group_order_loop0_loop1_loop0
   (n : inductive.Nested) (input : parse.Input) (ngroups : Std.Usize)
@@ -75678,7 +76011,7 @@ def inductive.Nested.group_order_loop0_loop1_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::group_order]: loop 5:
-    Source: 'src/inductive.rs', lines 2766:12-2771:13 -/
+    Source: 'src/inductive.rs', lines 2772:12-2777:13 -/
 @[rust_loop]
 def inductive.Nested.group_order_loop0_loop1_loop1_loop0
   (iter : core.slice.iter.Iter Std.Usize) (n : inductive.Nested)
@@ -75716,7 +76049,7 @@ def inductive.Nested.group_order_loop0_loop1_loop1_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::group_order]: loop 4:
-    Source: 'src/inductive.rs', lines 2764:8-2773:9 -/
+    Source: 'src/inductive.rs', lines 2770:8-2779:9 -/
 @[rust_loop]
 def inductive.Nested.group_order_loop0_loop1_loop1
   (n : inductive.Nested) (input : parse.Input) (ngroups : Std.Usize)
@@ -75749,7 +76082,7 @@ def inductive.Nested.group_order_loop0_loop1_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::group_order]: loop 6:
-    Source: 'src/inductive.rs', lines 2722:12-2754:9 -/
+    Source: 'src/inductive.rs', lines 2728:12-2760:9 -/
 @[rust_loop]
 def inductive.Nested.group_order_loop0_loop1_loop2
   (ret : alloc.vec.Vec Std.U32) (n : inductive.Nested) (input : parse.Input)
@@ -75884,7 +76217,7 @@ def inductive.Nested.group_order_loop0_loop1_loop2
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::group_order]: loop 2:
-    Source: 'src/inductive.rs', lines 2715:8-2785:5 -/
+    Source: 'src/inductive.rs', lines 2721:8-2791:5 -/
 @[rust_loop]
 def inductive.Nested.group_order_loop0_loop1
   (n : inductive.Nested) (input : parse.Input) (ngroups : Std.Usize)
@@ -76018,7 +76351,7 @@ def inductive.Nested.group_order_loop0_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::group_order]: loop 0:
-    Source: 'src/inductive.rs', lines 2691:8-2785:5 -/
+    Source: 'src/inductive.rs', lines 2697:8-2791:5 -/
 @[rust_loop]
 def inductive.Nested.group_order_loop0
   (n : inductive.Nested) (input : parse.Input) (ngroups : Std.Usize)
@@ -76108,7 +76441,7 @@ def inductive.Nested.group_order_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::group_order]:
-    Source: 'src/inductive.rs', lines 2685:4-2785:5 -/
+    Source: 'src/inductive.rs', lines 2691:4-2791:5 -/
 def inductive.Nested.group_order
   (self : inductive.Nested) (input : parse.Input) :
   Result (core.result.Result (alloc.vec.Vec Std.Usize) (error_ast.Error
@@ -76123,7 +76456,7 @@ def inductive.Nested.group_order
     0#usize
 
 /-- [leap_kernel::inductive::zero_rank_check_acyclic]: loop 0:
-    Source: 'src/inductive.rs', lines 3564:4-3567:5 -/
+    Source: 'src/inductive.rs', lines 3570:4-3573:5 -/
 @[rust_loop]
 def inductive.zero_rank_check_acyclic_loop0
   (iter : std.collections.hash.set.Iter (Std.Usize × Std.Usize))
@@ -76153,7 +76486,7 @@ def inductive.zero_rank_check_acyclic_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::zero_rank_check_acyclic]: loop 1:
-    Source: 'src/inductive.rs', lines 3569:4-3573:5 -/
+    Source: 'src/inductive.rs', lines 3575:4-3579:5 -/
 @[rust_loop]
 def inductive.zero_rank_check_acyclic_loop1
   (iter : core.ops.range.Range Std.Usize) (waiting : alloc.vec.Vec Std.Usize)
@@ -76176,7 +76509,7 @@ def inductive.zero_rank_check_acyclic_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::zero_rank_check_acyclic]: loop 3:
-    Source: 'src/inductive.rs', lines 3578:8-3583:9 -/
+    Source: 'src/inductive.rs', lines 3584:8-3589:9 -/
 @[rust_loop]
 def inductive.zero_rank_check_acyclic_loop2_loop0
   (iter : core.slice.iter.Iter Std.Usize) (waiting : alloc.vec.Vec Std.Usize)
@@ -76203,7 +76536,7 @@ def inductive.zero_rank_check_acyclic_loop2_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::zero_rank_check_acyclic]: loop 2:
-    Source: 'src/inductive.rs', lines 3575:4-3584:5 -/
+    Source: 'src/inductive.rs', lines 3581:4-3590:5 -/
 @[rust_loop]
 def inductive.zero_rank_check_acyclic_loop2
   (waiting : alloc.vec.Vec Std.Usize)
@@ -76231,7 +76564,7 @@ def inductive.zero_rank_check_acyclic_loop2
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::zero_rank_check_acyclic]:
-    Source: 'src/inductive.rs', lines 3561:0-3589:1 -/
+    Source: 'src/inductive.rs', lines 3567:0-3595:1 -/
 def inductive.zero_rank_check_acyclic
   (ngroups : Std.Usize)
   (edges : std.collections.hash.set.HashSet (Std.Usize × Std.Usize)
@@ -76264,7 +76597,7 @@ def inductive.zero_rank_check_acyclic
   else _root_.Aeneas.Std.Result.ok (core.result.Result.Ok ())
 
 /-- [leap_kernel::inductive::zero_rank_scan_field]: loop 0:
-    Source: 'src/inductive.rs', lines 3503:4-3505:5 -/
+    Source: 'src/inductive.rs', lines 3509:4-3511:5 -/
 @[rust_loop]
 def inductive.zero_rank_scan_field_loop0
   (t : term.Terms) (t_tail : Std.U32) : Result Std.U32 := do
@@ -76276,7 +76609,7 @@ def inductive.zero_rank_scan_field_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::zero_rank_scan_field]: loop 1:
-    Source: 'src/inductive.rs', lines 3513:4-3516:5 -/
+    Source: 'src/inductive.rs', lines 3519:4-3522:5 -/
 @[rust_loop]
 def inductive.zero_rank_scan_field_loop1
   (t : term.Terms) (pi_doms : alloc.vec.Vec Std.U32) (b_tail : Std.U32) :
@@ -76292,7 +76625,7 @@ def inductive.zero_rank_scan_field_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::zero_rank_scan_field]: loop 2:
-    Source: 'src/inductive.rs', lines 3530:14-3559:1 -/
+    Source: 'src/inductive.rs', lines 3536:14-3565:1 -/
 @[rust_loop]
 def inductive.zero_rank_scan_field_loop2
   (group_of : std.collections.hash.map.HashMap Std.U32 Std.Usize
@@ -76393,7 +76726,7 @@ def inductive.zero_rank_scan_field_loop2
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::zero_rank_scan_field]:
-    Source: 'src/inductive.rs', lines 3493:0-3559:1 -/
+    Source: 'src/inductive.rs', lines 3499:0-3565:1 -/
 def inductive.zero_rank_scan_field
   (t : term.Terms) (g : Std.Usize) (ti : Std.U32) (bi : Std.U32)
   (target_map : std.collections.hash.map.HashMap Std.U32 Std.U32
@@ -76455,7 +76788,7 @@ def inductive.zero_rank_scan_field
   inductive.zero_rank_scan_field_loop2 group_of todo t g edges seen
 
 /-- [leap_kernel::inductive::zero_rank_peel_domains]: loop 0:
-    Source: 'src/inductive.rs', lines 3442:13-3457:1 -/
+    Source: 'src/inductive.rs', lines 3448:13-3463:1 -/
 @[rust_loop]
 def inductive.zero_rank_peel_domains_loop0
   (arity_msg : Str) (iter : core.ops.range.Range Std.Usize) (t : term.Terms)
@@ -76480,7 +76813,7 @@ def inductive.zero_rank_peel_domains_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::zero_rank_peel_domains]: loop 1:
-    Source: 'src/inductive.rs', lines 3449:4-3457:1 -/
+    Source: 'src/inductive.rs', lines 3455:4-3463:1 -/
 @[rust_loop]
 def inductive.zero_rank_peel_domains_loop1
   (field_msg : Str) (iter : core.ops.range.Range Std.Usize) (t : term.Terms)
@@ -76507,7 +76840,7 @@ def inductive.zero_rank_peel_domains_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::zero_rank_peel_domains]:
-    Source: 'src/inductive.rs', lines 3434:0-3457:1 -/
+    Source: 'src/inductive.rs', lines 3440:0-3463:1 -/
 def inductive.zero_rank_peel_domains
   (t : term.Terms) (cur : Std.U32) (skip : Std.Usize) (fields : Std.Usize)
   (arity_msg : Str) (field_msg : Str) :
@@ -76525,7 +76858,7 @@ def inductive.zero_rank_peel_domains
   | Sum.inr e => _root_.Aeneas.Std.Result.ok (core.result.Result.Err e)
 
 /-- [leap_kernel::inductive::zero_rank_scan_ctor]: loop 0:
-    Source: 'src/inductive.rs', lines 3487:4-3491:1 -/
+    Source: 'src/inductive.rs', lines 3493:4-3497:1 -/
 @[rust_loop]
 def inductive.zero_rank_scan_ctor_loop
   (target_map : std.collections.hash.map.HashMap Std.U32 Std.U32
@@ -76563,7 +76896,7 @@ def inductive.zero_rank_scan_ctor_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::zero_rank_scan_ctor]:
-    Source: 'src/inductive.rs', lines 3460:0-3491:1 -/
+    Source: 'src/inductive.rs', lines 3466:0-3497:1 -/
 def inductive.zero_rank_scan_ctor
   (t : term.Terms) (np_tmpl : Std.Usize) (block_np : Std.Usize) (g : Std.Usize)
   (tmpl_ty : Std.U32) (b_ctor : inductive.Ctor)
@@ -76608,7 +76941,7 @@ def inductive.zero_rank_scan_ctor
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, edges)
 
 /-- [leap_kernel::inductive::zero_rank_scan_family]: loop 1:
-    Source: 'src/inductive.rs', lines 3405:8-3417:9 -/
+    Source: 'src/inductive.rs', lines 3411:8-3423:9 -/
 @[rust_loop]
 def inductive.zero_rank_scan_family_loop0_loop0
   (target_map : std.collections.hash.map.HashMap Std.U32 Std.U32
@@ -76649,7 +76982,7 @@ def inductive.zero_rank_scan_family_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::zero_rank_scan_family]: loop 0:
-    Source: 'src/inductive.rs', lines 3401:4-3420:1 -/
+    Source: 'src/inductive.rs', lines 3407:4-3426:1 -/
 @[rust_loop]
 def inductive.zero_rank_scan_family_loop0
   (target_map : std.collections.hash.map.HashMap Std.U32 Std.U32
@@ -76697,7 +77030,7 @@ def inductive.zero_rank_scan_family_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::zero_rank_scan_family]:
-    Source: 'src/inductive.rs', lines 3392:0-3420:1 -/
+    Source: 'src/inductive.rs', lines 3398:0-3426:1 -/
 def inductive.zero_rank_scan_family
   (t : term.Terms) (block_np : Std.Usize) (g : Std.Usize)
   (family : Slice (Std.Usize × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
@@ -76719,7 +77052,7 @@ def inductive.zero_rank_scan_family
     edges
 
 /-- [leap_kernel::inductive::find_nested_key]: loop 0:
-    Source: 'src/inductive.rs', lines 3424:10-3432:1 -/
+    Source: 'src/inductive.rs', lines 3430:10-3438:1 -/
 @[rust_loop]
 def inductive.find_nested_key_loop
   (mapping : Slice (Std.U32 × Std.U32)) (t : term.Terms) (inst_occ : Std.U32)
@@ -76741,7 +77074,7 @@ def inductive.find_nested_key_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::find_nested_key]:
-    Source: 'src/inductive.rs', lines 3422:0-3432:1 -/
+    Source: 'src/inductive.rs', lines 3428:0-3438:1 -/
 @[reducible]
 def inductive.find_nested_key
   (mapping : Slice (Std.U32 × Std.U32)) (t : term.Terms) (inst_occ : Std.U32) :
@@ -76763,7 +77096,7 @@ def inductive.Ctor.Insts.CoreCloneClone.clone
     { d, induct := i, index := i1, params := i2, fields := i3 }
 
 /-- [leap_kernel::inductive::collect_block_ctors]: loop 0:
-    Source: 'src/inductive.rs', lines 3384:4-3388:5 -/
+    Source: 'src/inductive.rs', lines 3390:4-3394:5 -/
 @[rust_loop]
 def inductive.collect_block_ctors_loop
   (iter : core.slice.iter.Iter inductive.Ctor) (induct : Std.U32)
@@ -76783,7 +77116,7 @@ def inductive.collect_block_ctors_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::collect_block_ctors]:
-    Source: 'src/inductive.rs', lines 3382:0-3390:1 -/
+    Source: 'src/inductive.rs', lines 3388:0-3396:1 -/
 def inductive.collect_block_ctors
   (ctors : Slice inductive.Ctor) (induct : Std.U32) :
   Result (alloc.vec.Vec inductive.Ctor)
@@ -76795,7 +77128,7 @@ def inductive.collect_block_ctors
     inductive.Ctor)
 
 /-- [leap_kernel::inductive::collect_tmpl_ctor_tys]: loop 0:
-    Source: 'src/inductive.rs', lines 3374:4-3378:5 -/
+    Source: 'src/inductive.rs', lines 3380:4-3384:5 -/
 @[rust_loop]
 def inductive.collect_tmpl_ctor_tys_loop
   (iter : core.slice.iter.Iter inductive.Ctor) (induct : Std.U32)
@@ -76814,7 +77147,7 @@ def inductive.collect_tmpl_ctor_tys_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::collect_tmpl_ctor_tys]:
-    Source: 'src/inductive.rs', lines 3372:0-3380:1 -/
+    Source: 'src/inductive.rs', lines 3378:0-3386:1 -/
 def inductive.collect_tmpl_ctor_tys
   (ctors : Slice inductive.Ctor) (induct : Std.U32) :
   Result (alloc.vec.Vec Std.U32)
@@ -76825,7 +77158,7 @@ def inductive.collect_tmpl_ctor_tys
   inductive.collect_tmpl_ctor_tys_loop iter induct (alloc.vec.Vec.new Std.U32)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::instantiate_params]: loop 0:
-    Source: 'src/inductive.rs', lines 2905:18-2912:5 -/
+    Source: 'src/inductive.rs', lines 2911:18-2918:5 -/
 @[rust_loop]
 def inductive.Nested.instantiate_params_loop
   (iter : core.slice.iter.Iter Std.U32) (input : parse.Input) (e : Std.U32) :
@@ -76851,7 +77184,7 @@ def inductive.Nested.instantiate_params_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::instantiate_params]:
-    Source: 'src/inductive.rs', lines 2904:4-2912:5 -/
+    Source: 'src/inductive.rs', lines 2910:4-2918:5 -/
 def inductive.Nested.instantiate_params
   (_ : inductive.Nested) (input : parse.Input) (e : Std.U32)
   (params : Slice Std.U32) :
@@ -76864,7 +77197,7 @@ def inductive.Nested.instantiate_params
   inductive.Nested.instantiate_params_loop iter input e
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::fresh_local_name]:
-    Source: 'src/inductive.rs', lines 2448:4-2458:5 -/
+    Source: 'src/inductive.rs', lines 2454:4-2464:5 -/
 def inductive.Nested.fresh_local_name
   (self : inductive.Nested) (env_names_len : Std.Usize) :
   Result ((core.result.Result (Option Std.U32) (error_ast.Error
@@ -77507,7 +77840,7 @@ def env.Environment.replace_prefix
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::add_auxiliary_ctor]:
-    Source: 'src/inductive.rs', lines 3159:4-3202:5 -/
+    Source: 'src/inductive.rs', lines 3165:4-3208:5 -/
 def inductive.Nested.add_auxiliary_ctor
   (self : inductive.Nested) (input : parse.Input) (j : Std.U32) (aux : Std.U32)
   (idx : Std.Usize) (cn : Std.U32) (us : Slice Std.U32)
@@ -77602,7 +77935,7 @@ def inductive.Nested.add_auxiliary_ctor
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self, input)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 3151:78-3151:97 -/
+    Source: 'src/inductive.rs', lines 3157:78-3157:97 -/
 def
   inductive.Nested.auxiliary_name.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool.call_mut
   (c : inductive.Nested.auxiliary_name.closure) (tupled_args : inductive.Ind) :
@@ -77611,7 +77944,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (tupled_args.d.name = c), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 3151:78-3151:97 -/
+    Source: 'src/inductive.rs', lines 3157:78-3157:97 -/
 def
   inductive.Nested.auxiliary_name.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool.call_once
   (c : inductive.Nested.auxiliary_name.closure) (i : inductive.Ind) :
@@ -77623,7 +77956,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 3151:78-3151:97 -/
+    Source: 'src/inductive.rs', lines 3157:78-3157:97 -/
 @[reducible]
 def
   inductive.Nested.auxiliary_name.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool
@@ -77634,7 +77967,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 3151:78-3151:97 -/
+    Source: 'src/inductive.rs', lines 3157:78-3157:97 -/
 @[reducible]
 def
   inductive.Nested.auxiliary_name.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool
@@ -77735,7 +78068,7 @@ def env.Environment.append_after
       _root_.Aeneas.Std.Result.ok (out1, self2)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name]: loop 0:
-    Source: 'src/inductive.rs', lines 3144:8-3154:9 -/
+    Source: 'src/inductive.rs', lines 3150:8-3160:9 -/
 @[rust_loop]
 def inductive.Nested.auxiliary_name_loop
   (self : inductive.Nested) (i : parse.Input) (j : Std.U32) :
@@ -77779,7 +78112,7 @@ def inductive.Nested.auxiliary_name_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::auxiliary_name]:
-    Source: 'src/inductive.rs', lines 3140:4-3155:5 -/
+    Source: 'src/inductive.rs', lines 3146:4-3161:5 -/
 def inductive.Nested.auxiliary_name
   (self : inductive.Nested) (input : parse.Input) (j : Std.U32) :
   Result ((core.result.Result Std.U32 (error_ast.Error error.Diagnostic)) ×
@@ -77800,7 +78133,7 @@ def inductive.Nested.auxiliary_name
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1, input)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::add_auxiliary]: loop 0:
-    Source: 'src/inductive.rs', lines 3080:8-3103:5 -/
+    Source: 'src/inductive.rs', lines 3086:8-3109:5 -/
 @[rust_loop]
 def inductive.Nested.add_auxiliary_loop
   (us : Slice Std.U32) (params : Slice Std.U32)
@@ -77830,7 +78163,7 @@ def inductive.Nested.add_auxiliary_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::add_auxiliary]:
-    Source: 'src/inductive.rs', lines 3058:4-3103:5 -/
+    Source: 'src/inductive.rs', lines 3064:4-3109:5 -/
 def inductive.Nested.add_auxiliary
   (self : inductive.Nested) (input : parse.Input) (j : Std.U32)
   (us : Slice Std.U32) (params : Slice Std.U32) :
@@ -77920,7 +78253,7 @@ def inductive.Nested.add_auxiliary
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self, input)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#3}}::call_once]:
-    Source: 'src/inductive.rs', lines 3028:37-3028:87 -/
+    Source: 'src/inductive.rs', lines 3034:37-3034:87 -/
 def
   inductive.Nested.replace_uncached.closure_3.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once
   (_ : inductive.Nested.replace_uncached.closure_3) (_ : Unit) :
@@ -77931,7 +78264,7 @@ def
     "nested mutual group missing its member")
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnOnce<(), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#3}}]
-    Source: 'src/inductive.rs', lines 3028:37-3028:87 -/
+    Source: 'src/inductive.rs', lines 3034:37-3034:87 -/
 @[reducible]
 def
   inductive.Nested.replace_uncached.closure_3.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic
@@ -77942,7 +78275,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnMut<(&'_3 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#2}<'_0, '_1, '_2>}::call_mut]:
-    Source: 'src/inductive.rs', lines 3009:22-3009:66 -/
+    Source: 'src/inductive.rs', lines 3015:22-3015:66 -/
 def
   inductive.Nested.replace_uncached.closure_2.Insts.CoreOpsFunctionFnMutTupleShared3Shared0PairU32U32Bool.call_mut
   (c : inductive.Nested.replace_uncached.closure_2)
@@ -77955,7 +78288,7 @@ def
   _root_.Aeneas.Std.Result.ok (b, c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnOnce<(&'_3 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#2}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/inductive.rs', lines 3009:22-3009:66 -/
+    Source: 'src/inductive.rs', lines 3015:22-3015:66 -/
 def
   inductive.Nested.replace_uncached.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared3Shared0PairU32U32Bool.call_once
   (c : inductive.Nested.replace_uncached.closure_2) (p : (Std.U32 × Std.U32)) :
@@ -77967,7 +78300,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnOnce<(&'_3 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#2}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 3009:22-3009:66 -/
+    Source: 'src/inductive.rs', lines 3015:22-3015:66 -/
 @[reducible]
 def
   inductive.Nested.replace_uncached.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared3Shared0PairU32U32Bool
@@ -77978,7 +78311,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnMut<(&'_3 &'_0 (u32, u32),), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#2}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 3009:22-3009:66 -/
+    Source: 'src/inductive.rs', lines 3015:22-3015:66 -/
 @[reducible]
 def
   inductive.Nested.replace_uncached.closure_2.Insts.CoreOpsFunctionFnMutTupleShared3Shared0PairU32U32Bool
@@ -77991,7 +78324,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnMut<(&'_0 u32,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#1}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 2997:37-2997:71 -/
+    Source: 'src/inductive.rs', lines 3003:37-3003:71 -/
 def
   inductive.Nested.replace_uncached.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
   (c : inductive.Nested.replace_uncached.closure_1) (tupled_args : Std.U32) :
@@ -78002,7 +78335,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (i > 0#u16), c)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnOnce<(&'_0 u32,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#1}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 2997:37-2997:71 -/
+    Source: 'src/inductive.rs', lines 3003:37-3003:71 -/
 def
   inductive.Nested.replace_uncached.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once
   (c : inductive.Nested.replace_uncached.closure_1) (i : Std.U32) :
@@ -78014,7 +78347,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnOnce<(&'_0 u32,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#1}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 2997:37-2997:71 -/
+    Source: 'src/inductive.rs', lines 3003:37-3003:71 -/
 @[reducible]
 def
   inductive.Nested.replace_uncached.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool
@@ -78025,7 +78358,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnMut<(&'_0 u32,), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure#1}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 2997:37-2997:71 -/
+    Source: 'src/inductive.rs', lines 3003:37-3003:71 -/
 @[reducible]
 def
   inductive.Nested.replace_uncached.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool
@@ -78056,7 +78389,7 @@ def inductive.has_occ_any
     _root_.Aeneas.Std.Result.ok b1
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnOnce<(&'_3 [u32],), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/inductive.rs', lines 2991:12-2991:87 -/
+    Source: 'src/inductive.rs', lines 2997:12-2997:87 -/
 def
   inductive.Nested.replace_uncached.closure.Insts.CoreOpsFunctionFnOnceTupleShared3SliceU32Bool.call_once
   (c : inductive.Nested.replace_uncached.closure) (tupled_args : Slice Std.U32)
@@ -78068,7 +78401,7 @@ def
   inductive.has_occ_any t e tupled_args s
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{impl core::ops::function::FnOnce<(&'_3 [u32],), bool> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 2991:12-2991:87 -/
+    Source: 'src/inductive.rs', lines 2997:12-2997:87 -/
 @[reducible]
 def
   inductive.Nested.replace_uncached.closure.Insts.CoreOpsFunctionFnOnceTupleShared3SliceU32Bool
@@ -78079,7 +78412,7 @@ def
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached]: loop 0:
-    Source: 'src/inductive.rs', lines 3018:12-3028:88 -/
+    Source: 'src/inductive.rs', lines 3024:12-3034:88 -/
 @[rust_loop]
 def inductive.Nested.replace_uncached_loop
   (self : inductive.Nested) (input : parse.Input) (e : Std.U32) (f : Std.U32)
@@ -78161,7 +78494,7 @@ partial_fixpoint monotonicity by kernel_monotonicity
 mutual
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace]:
-    Source: 'src/inductive.rs', lines 2977:4-2984:5 -/
+    Source: 'src/inductive.rs', lines 2983:4-2990:5 -/
 def inductive.Nested.replace
   (self : inductive.Nested) (input : parse.Input) (e : Std.U32) :
   Result ((core.result.Result Std.U32 (error_ast.Error error.Diagnostic)) ×
@@ -78190,7 +78523,7 @@ def inductive.Nested.replace
 partial_fixpoint
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_uncached]:
-    Source: 'src/inductive.rs', lines 2985:4-3043:5 -/
+    Source: 'src/inductive.rs', lines 2991:4-3049:5 -/
 def inductive.Nested.replace_uncached
   (self : inductive.Nested) (input : parse.Input) (e : Std.U32) :
   Result ((core.result.Result Std.U32 (error_ast.Error error.Diagnostic)) ×
@@ -78383,7 +78716,7 @@ partial_fixpoint
 end
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_ctors]: loop 0:
-    Source: 'src/inductive.rs', lines 2463:8-2477:5 -/
+    Source: 'src/inductive.rs', lines 2469:8-2483:5 -/
 @[rust_loop]
 def inductive.Nested.replace_ctors_loop
   (self : inductive.Nested) (input : parse.Input) (idx : Std.Usize) :
@@ -78431,7 +78764,7 @@ def inductive.Nested.replace_ctors_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::replace_ctors]:
-    Source: 'src/inductive.rs', lines 2461:4-2477:5 -/
+    Source: 'src/inductive.rs', lines 2467:4-2483:5 -/
 @[reducible]
 def inductive.Nested.replace_ctors
   (self : inductive.Nested) (input : parse.Input) :
@@ -78441,7 +78774,7 @@ def inductive.Nested.replace_ctors
   inductive.Nested.replace_ctors_loop self input 0#usize
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::new_inner::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::new_inner::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 2437:39-2437:51 -/
+    Source: 'src/inductive.rs', lines 2443:39-2443:51 -/
 def
   inductive.Nested.new_inner.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32.call_mut
   (_ : inductive.Nested.new_inner.closure) (tupled_args : inductive.Ind) :
@@ -78450,7 +78783,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args.d.name, ())
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::new_inner::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::new_inner::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 2437:39-2437:51 -/
+    Source: 'src/inductive.rs', lines 2443:39-2443:51 -/
 def
   inductive.Nested.new_inner.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32.call_once
   (_ : inductive.Nested.new_inner.closure) (i : inductive.Ind) :
@@ -78462,7 +78795,7 @@ def
   _root_.Aeneas.Std.Result.ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::new_inner::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::new_inner::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 2437:39-2437:51 -/
+    Source: 'src/inductive.rs', lines 2443:39-2443:51 -/
 @[reducible]
 def
   inductive.Nested.new_inner.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32
@@ -78473,7 +78806,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{leap_kernel::inductive::Nested}::new_inner::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::{leap_kernel::inductive::Nested}::new_inner::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 2437:39-2437:51 -/
+    Source: 'src/inductive.rs', lines 2443:39-2443:51 -/
 @[reducible]
 def
   inductive.Nested.new_inner.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32
@@ -78525,7 +78858,7 @@ def inductive.Ind.Insts.CoreCloneClone : core.clone.Clone inductive.Ind := {
 }
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::new_inner]:
-    Source: 'src/inductive.rs', lines 2398:4-2447:5 -/
+    Source: 'src/inductive.rs', lines 2404:4-2453:5 -/
 def inductive.Nested.new_inner
   (input : parse.Input) (config : limits.Config) (checks : nbe.Store)
   (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
@@ -78601,7 +78934,7 @@ def inductive.Nested.new_inner
       { input with t := t2 }, checks1)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::new_template]:
-    Source: 'src/inductive.rs', lines 2388:4-2397:5 -/
+    Source: 'src/inductive.rs', lines 2394:4-2403:5 -/
 def inductive.Nested.new_template
   (input : parse.Input) (config : limits.Config) (checks : nbe.Store)
   (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
@@ -78613,7 +78946,7 @@ def inductive.Nested.new_template
     (some core.num.U32.MAX)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::zero_rank_nested_family]: loop 2:
-    Source: 'src/inductive.rs', lines 2668:8-2672:9 -/
+    Source: 'src/inductive.rs', lines 2674:8-2678:9 -/
 @[rust_loop]
 def inductive.Nested.zero_rank_nested_family_loop0_loop0_loop0
   (k_all : Slice Std.U32) (g_auxs : Slice Std.U32)
@@ -78641,7 +78974,7 @@ def inductive.Nested.zero_rank_nested_family_loop0_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::zero_rank_nested_family]: loop 3:
-    Source: 'src/inductive.rs', lines 2673:8-2677:9 -/
+    Source: 'src/inductive.rs', lines 2679:8-2683:9 -/
 @[rust_loop]
 def inductive.Nested.zero_rank_nested_family_loop0_loop0_loop1
   (iter : core.slice.iter.Iter (Std.U32 × Std.U32)) (n : inductive.Nested)
@@ -78666,7 +78999,7 @@ def inductive.Nested.zero_rank_nested_family_loop0_loop0_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::zero_rank_nested_family]: loop 1:
-    Source: 'src/inductive.rs', lines 2657:8-2679:5 -/
+    Source: 'src/inductive.rs', lines 2663:8-2685:5 -/
 @[rust_loop]
 def inductive.Nested.zero_rank_nested_family_loop0_loop0
   (k_all : Slice Std.U32) (g_auxs : Slice Std.U32) (us : Slice Std.U32)
@@ -78775,7 +79108,7 @@ def inductive.Nested.zero_rank_nested_family_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::zero_rank_nested_family]: loop 4:
-    Source: 'src/inductive.rs', lines 2621:8-2651:9 -/
+    Source: 'src/inductive.rs', lines 2627:8-2657:9 -/
 @[rust_loop]
 def inductive.Nested.zero_rank_nested_family_loop0_loop1
   (k_all : Slice Std.U32) (iter : core.ops.range.Range Std.Usize)
@@ -78869,7 +79202,7 @@ def inductive.Nested.zero_rank_nested_family_loop0_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::zero_rank_nested_family]: loop 0:
-    Source: 'src/inductive.rs', lines 2621:8-2679:5 -/
+    Source: 'src/inductive.rs', lines 2627:8-2685:5 -/
 @[rust_loop]
 def inductive.Nested.zero_rank_nested_family_loop0
   (k_all : Slice Std.U32) (g_auxs : Slice Std.U32) (us : Slice Std.U32)
@@ -78964,7 +79297,7 @@ def inductive.Nested.zero_rank_nested_family_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::zero_rank_nested_family]:
-    Source: 'src/inductive.rs', lines 2608:4-2679:5 -/
+    Source: 'src/inductive.rs', lines 2614:4-2685:5 -/
 def inductive.Nested.zero_rank_nested_family
   (self : inductive.Nested) (input : parse.Input) (k_np : Std.Usize)
   (k_all : Slice Std.U32) (g_auxs : Slice Std.U32) (us : Slice Std.U32)
@@ -78985,7 +79318,7 @@ def inductive.Nested.zero_rank_nested_family
     self input k_np target_map k_inds (alloc.vec.Vec.new inductive.Ctor)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::zero_rank_ordinary_family]: loop 1:
-    Source: 'src/inductive.rs', lines 2599:16-2604:9 -/
+    Source: 'src/inductive.rs', lines 2605:16-2610:9 -/
 @[rust_loop]
 def inductive.Nested.zero_rank_ordinary_family_loop0_loop0
   (iter : alloc.vec.into_iter.IntoIter Std.U32) (i : parse.Input)
@@ -79008,7 +79341,7 @@ def inductive.Nested.zero_rank_ordinary_family_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::zero_rank_ordinary_family]: loop 0:
-    Source: 'src/inductive.rs', lines 2591:8-2606:5 -/
+    Source: 'src/inductive.rs', lines 2597:8-2612:5 -/
 @[rust_loop]
 def inductive.Nested.zero_rank_ordinary_family_loop0
   (k_all : Slice Std.U32) (g_auxs : Slice Std.U32)
@@ -79063,7 +79396,7 @@ def inductive.Nested.zero_rank_ordinary_family_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::zero_rank_ordinary_family]:
-    Source: 'src/inductive.rs', lines 2583:4-2606:5 -/
+    Source: 'src/inductive.rs', lines 2589:4-2612:5 -/
 def inductive.Nested.zero_rank_ordinary_family
   (self : inductive.Nested) (input : parse.Input) (k_np : Std.Usize)
   (k_all : Slice Std.U32) (g_auxs : Slice Std.U32) :
@@ -79080,7 +79413,7 @@ def inductive.Nested.zero_rank_ordinary_family
     { start := 0#usize, «end» := i1 } self input k_np family
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_zero_rank_inner]: loop 3:
-    Source: 'src/inductive.rs', lines 2540:12-2542:13 -/
+    Source: 'src/inductive.rs', lines 2546:12-2548:13 -/
 @[rust_loop]
 def inductive.Nested.check_zero_rank_inner_loop0_loop0
   (iter : core.ops.range.Range Std.Usize) (n : inductive.Nested)
@@ -79105,7 +79438,7 @@ def inductive.Nested.check_zero_rank_inner_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_zero_rank_inner]: loop 0:
-    Source: 'src/inductive.rs', lines 2538:8-2543:9 -/
+    Source: 'src/inductive.rs', lines 2544:8-2549:9 -/
 @[rust_loop]
 def inductive.Nested.check_zero_rank_inner_loop0
   (iter : core.ops.range.Range Std.Usize) (n : inductive.Nested)
@@ -79139,7 +79472,7 @@ def inductive.Nested.check_zero_rank_inner_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_zero_rank_inner]: loop 2:
-    Source: 'src/inductive.rs', lines 2566:12-2570:13 -/
+    Source: 'src/inductive.rs', lines 2572:12-2576:13 -/
 @[rust_loop]
 def inductive.Nested.check_zero_rank_inner_loop1_loop0
   (iter : core.ops.range.Range Std.Usize) (n : inductive.Nested)
@@ -79176,7 +79509,7 @@ def inductive.Nested.check_zero_rank_inner_loop1_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_zero_rank_inner]: loop 1:
-    Source: 'src/inductive.rs', lines 2545:8-2581:5 -/
+    Source: 'src/inductive.rs', lines 2551:8-2587:5 -/
 @[rust_loop]
 def inductive.Nested.check_zero_rank_inner_loop1
   (iter : core.ops.range.Range Std.Usize) (n : inductive.Nested)
@@ -79308,7 +79641,7 @@ def inductive.Nested.check_zero_rank_inner_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_zero_rank_inner]:
-    Source: 'src/inductive.rs', lines 2535:4-2581:5 -/
+    Source: 'src/inductive.rs', lines 2541:4-2587:5 -/
 def inductive.Nested.check_zero_rank_inner
   (self : inductive.Nested) (input : parse.Input) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
@@ -79328,7 +79661,7 @@ def inductive.Nested.check_zero_rank_inner
     { start := 0#usize, «end» := ngroups } self input ngroups group_of1 edges
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_zero_rank]: loop 0:
-    Source: 'src/inductive.rs', lines 2510:8-2521:9 -/
+    Source: 'src/inductive.rs', lines 2516:8-2527:9 -/
 @[rust_loop]
 def inductive.Nested.check_zero_rank_loop
   (self : inductive.Nested) (i : parse.Input) (result : Std.U32)
@@ -79395,7 +79728,7 @@ def inductive.Nested.check_zero_rank_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::check_zero_rank]:
-    Source: 'src/inductive.rs', lines 2504:4-2532:5 -/
+    Source: 'src/inductive.rs', lines 2510:4-2538:5 -/
 def inductive.Nested.check_zero_rank
   (self : inductive.Nested) (input : parse.Input) (result : Std.U32) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
@@ -79418,7 +79751,7 @@ def inductive.Nested.check_zero_rank
     else _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (), i)
 
 /-- [leap_kernel::inductive::{leap_kernel::inductive::Nested}::new]:
-    Source: 'src/inductive.rs', lines 2380:4-2382:5 -/
+    Source: 'src/inductive.rs', lines 2386:4-2388:5 -/
 def inductive.Nested.new
   (input : parse.Input) (config : limits.Config) (checks : nbe.Store)
   (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor) :
@@ -79429,7 +79762,7 @@ def inductive.Nested.new
     Std.U32) none
 
 /-- [leap_kernel::inductive::generate_nested]:
-    Source: 'src/inductive.rs', lines 3777:0-3833:1 -/
+    Source: 'src/inductive.rs', lines 3783:0-3839:1 -/
 def inductive.generate_nested
   (input : parse.Input) (config : limits.Config) (checks : nbe.Store)
   (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
@@ -79651,7 +79984,7 @@ def inductive.generate_nested
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, input1, checks1)
 
 /-- [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnMut<(&'_0 leap_kernel::env::Rule,), bool> for leap_kernel::inductive::verify_rec::{closure#1}<'_0, '_1, '_2>}::call_mut]:
-    Source: 'src/inductive.rs', lines 2213:21-2213:74 -/
+    Source: 'src/inductive.rs', lines 2219:21-2219:74 -/
 def
   inductive.verify_rec.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0RuleBool.call_mut
   (c : inductive.verify_rec.closure_1) (tupled_args : env.Rule) :
@@ -79663,7 +79996,7 @@ def
   _root_.Aeneas.Std.Result.ok (! b, c)
 
 /-- [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::Rule,), bool> for leap_kernel::inductive::verify_rec::{closure#1}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/inductive.rs', lines 2213:21-2213:74 -/
+    Source: 'src/inductive.rs', lines 2219:21-2219:74 -/
 def
   inductive.verify_rec.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0RuleBool.call_once
   (c : inductive.verify_rec.closure_1) (r : env.Rule) : Result Bool := do
@@ -79673,7 +80006,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::Rule,), bool> for leap_kernel::inductive::verify_rec::{closure#1}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 2213:21-2213:74 -/
+    Source: 'src/inductive.rs', lines 2219:21-2219:74 -/
 @[reducible]
 def
   inductive.verify_rec.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0RuleBool
@@ -79683,7 +80016,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnMut<(&'_0 leap_kernel::env::Rule,), bool> for leap_kernel::inductive::verify_rec::{closure#1}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 2213:21-2213:74 -/
+    Source: 'src/inductive.rs', lines 2219:21-2219:74 -/
 @[reducible]
 def
   inductive.verify_rec.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0RuleBool
@@ -79695,7 +80028,7 @@ def
 }
 
 /-- [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnMut<(&'_2 &'_0 leap_kernel::env::Decl,), bool> for leap_kernel::inductive::verify_rec::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 2195:14-2195:41 -/
+    Source: 'src/inductive.rs', lines 2201:14-2201:41 -/
 def
   inductive.verify_rec.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0DeclBool.call_mut
   (c : inductive.verify_rec.closure) (tupled_args : env.Decl) :
@@ -79705,7 +80038,7 @@ def
     c)
 
 /-- [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnOnce<(&'_2 &'_0 leap_kernel::env::Decl,), bool> for leap_kernel::inductive::verify_rec::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 2195:14-2195:41 -/
+    Source: 'src/inductive.rs', lines 2201:14-2201:41 -/
 def
   inductive.verify_rec.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0DeclBool.call_once
   (c : inductive.verify_rec.closure) (d : env.Decl) : Result Bool := do
@@ -79715,7 +80048,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnOnce<(&'_2 &'_0 leap_kernel::env::Decl,), bool> for leap_kernel::inductive::verify_rec::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 2195:14-2195:41 -/
+    Source: 'src/inductive.rs', lines 2201:14-2201:41 -/
 @[reducible]
 def
   inductive.verify_rec.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0DeclBool
@@ -79725,7 +80058,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::verify_rec::{impl core::ops::function::FnMut<(&'_2 &'_0 leap_kernel::env::Decl,), bool> for leap_kernel::inductive::verify_rec::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 2195:14-2195:41 -/
+    Source: 'src/inductive.rs', lines 2201:14-2201:41 -/
 @[reducible]
 def
   inductive.verify_rec.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0DeclBool
@@ -79865,7 +80198,7 @@ def SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter (T : Type _)
 }
 
 /-- [leap_kernel::inductive::verify_rec]: loop 1:
-    Source: 'src/inductive.rs', lines 2253:4-2255:5 -/
+    Source: 'src/inductive.rs', lines 2259:4-2261:5 -/
 @[rust_loop]
 def inductive.verify_rec_loop0_loop0
   (iter : core.slice.iter.Iter env.Rule) (i : parse.Input)
@@ -79885,7 +80218,7 @@ def inductive.verify_rec_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::verify_rec]: loop 2:
-    Source: 'src/inductive.rs', lines 2264:4-2272:5 -/
+    Source: 'src/inductive.rs', lines 2270:4-2278:5 -/
 @[rust_loop]
 def inductive.verify_rec_loop0_loop1
   (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter Std.U32)
@@ -79946,7 +80279,7 @@ def inductive.verify_rec_loop0_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::verify_rec]: loop 0:
-    Source: 'src/inductive.rs', lines 2243:4-2274:1 -/
+    Source: 'src/inductive.rs', lines 2249:4-2280:1 -/
 @[rust_loop]
 def inductive.verify_rec_loop0
   (iter : core.iter.adapters.zip.Zip (core.slice.iter.Iter env.Rule)
@@ -80058,7 +80391,7 @@ def inductive.verify_rec_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::verify_rec]:
-    Source: 'src/inductive.rs', lines 2189:0-2274:1 -/
+    Source: 'src/inductive.rs', lines 2195:0-2280:1 -/
 def inductive.verify_rec
   (input : parse.Input) (actual : inductive.Rec) (generated : Slice env.Decl)
   (names : Slice Std.U32) :
@@ -80205,7 +80538,7 @@ def inductive.verify_rec
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1, input)
 
 /-- [leap_kernel::inductive::declare_supplied::{impl core::ops::function::FnMut<(&'_2 &'_0 leap_kernel::env::Decl,), bool> for leap_kernel::inductive::declare_supplied::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 2174:46-2174:66 -/
+    Source: 'src/inductive.rs', lines 2180:46-2180:66 -/
 def
   inductive.declare_supplied.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0DeclBool.call_mut
   (c : inductive.declare_supplied.closure) (tupled_args : env.Decl) :
@@ -80214,7 +80547,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (tupled_args.name = c), c)
 
 /-- [leap_kernel::inductive::declare_supplied::{impl core::ops::function::FnOnce<(&'_2 &'_0 leap_kernel::env::Decl,), bool> for leap_kernel::inductive::declare_supplied::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 2174:46-2174:66 -/
+    Source: 'src/inductive.rs', lines 2180:46-2180:66 -/
 def
   inductive.declare_supplied.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0DeclBool.call_once
   (c : inductive.declare_supplied.closure) (d : env.Decl) : Result Bool := do
@@ -80224,7 +80557,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::declare_supplied::{impl core::ops::function::FnOnce<(&'_2 &'_0 leap_kernel::env::Decl,), bool> for leap_kernel::inductive::declare_supplied::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 2174:46-2174:66 -/
+    Source: 'src/inductive.rs', lines 2180:46-2180:66 -/
 @[reducible]
 def
   inductive.declare_supplied.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0DeclBool
@@ -80235,7 +80568,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::declare_supplied::{impl core::ops::function::FnMut<(&'_2 &'_0 leap_kernel::env::Decl,), bool> for leap_kernel::inductive::declare_supplied::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 2174:46-2174:66 -/
+    Source: 'src/inductive.rs', lines 2180:46-2180:66 -/
 @[reducible]
 def
   inductive.declare_supplied.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0DeclBool
@@ -80248,7 +80581,7 @@ def
 }
 
 /-- [leap_kernel::inductive::declare_supplied]: loop 0:
-    Source: 'src/inductive.rs', lines 2172:4-2181:5 -/
+    Source: 'src/inductive.rs', lines 2178:4-2187:5 -/
 @[rust_loop]
 def inductive.declare_supplied_loop
   (generated : Slice env.Decl) (iter : core.slice.iter.Iter inductive.Rec)
@@ -80281,7 +80614,7 @@ def inductive.declare_supplied_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::declare_supplied]:
-    Source: 'src/inductive.rs', lines 2171:0-2182:1 -/
+    Source: 'src/inductive.rs', lines 2177:0-2188:1 -/
 def inductive.declare_supplied
   (input : parse.Input) (recs : Slice inductive.Rec)
   (generated : Slice env.Decl) :
@@ -80293,7 +80626,7 @@ def inductive.declare_supplied
   inductive.declare_supplied_loop generated iter input
 
 /-- [leap_kernel::inductive::reject_omitted_reductions::{impl core::ops::function::FnMut<(&'_0 leap_kernel::env::Rule,), u32> for leap_kernel::inductive::reject_omitted_reductions::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 2162:46-2162:55 -/
+    Source: 'src/inductive.rs', lines 2168:46-2168:55 -/
 def
   inductive.reject_omitted_reductions.closure.Insts.CoreOpsFunctionFnMutTupleShared0RuleU32.call_mut
   (_ : inductive.reject_omitted_reductions.closure) (tupled_args : env.Rule) :
@@ -80302,7 +80635,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args.rhs, ())
 
 /-- [leap_kernel::inductive::reject_omitted_reductions::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::Rule,), u32> for leap_kernel::inductive::reject_omitted_reductions::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 2162:46-2162:55 -/
+    Source: 'src/inductive.rs', lines 2168:46-2168:55 -/
 def
   inductive.reject_omitted_reductions.closure.Insts.CoreOpsFunctionFnOnceTupleShared0RuleU32.call_once
   (_ : inductive.reject_omitted_reductions.closure) (r : env.Rule) :
@@ -80314,7 +80647,7 @@ def
   _root_.Aeneas.Std.Result.ok i
 
 /-- Trait implementation: [leap_kernel::inductive::reject_omitted_reductions::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::Rule,), u32> for leap_kernel::inductive::reject_omitted_reductions::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 2162:46-2162:55 -/
+    Source: 'src/inductive.rs', lines 2168:46-2168:55 -/
 @[reducible]
 def
   inductive.reject_omitted_reductions.closure.Insts.CoreOpsFunctionFnOnceTupleShared0RuleU32
@@ -80325,7 +80658,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::reject_omitted_reductions::{impl core::ops::function::FnMut<(&'_0 leap_kernel::env::Rule,), u32> for leap_kernel::inductive::reject_omitted_reductions::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 2162:46-2162:55 -/
+    Source: 'src/inductive.rs', lines 2168:46-2168:55 -/
 @[reducible]
 def
   inductive.reject_omitted_reductions.closure.Insts.CoreOpsFunctionFnMutTupleShared0RuleU32
@@ -80338,7 +80671,7 @@ def
 }
 
 /-- [leap_kernel::inductive::reject_omitted_reductions]: loop 0:
-    Source: 'src/inductive.rs', lines 2158:18-2168:1 -/
+    Source: 'src/inductive.rs', lines 2164:18-2174:1 -/
 @[rust_loop]
 def inductive.reject_omitted_reductions_loop
   (omitted : Slice Std.U32) (iter : core.slice.iter.Iter inductive.Rec)
@@ -80378,7 +80711,7 @@ def inductive.reject_omitted_reductions_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::reject_omitted_reductions]:
-    Source: 'src/inductive.rs', lines 2157:0-2168:1 -/
+    Source: 'src/inductive.rs', lines 2163:0-2174:1 -/
 def inductive.reject_omitted_reductions
   (input : parse.Input) (recs : Slice inductive.Rec) (omitted : Slice Std.U32)
   :
@@ -80390,7 +80723,7 @@ def inductive.reject_omitted_reductions
   inductive.reject_omitted_reductions_loop omitted iter input
 
 /-- [leap_kernel::inductive::verify_recs::{closure#1}::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Rec,), bool> for leap_kernel::inductive::verify_recs::{closure#1}::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 2140:37-2140:54 -/
+    Source: 'src/inductive.rs', lines 2146:37-2146:54 -/
 def
   inductive.verify_recs.closure_1.closure.Insts.CoreOpsFunctionFnMutTupleShared0RecBool.call_mut
   (c : inductive.verify_recs.closure_1.closure) (tupled_args : inductive.Rec) :
@@ -80399,7 +80732,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args.d.name != c, c)
 
 /-- [leap_kernel::inductive::verify_recs::{closure#1}::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Rec,), bool> for leap_kernel::inductive::verify_recs::{closure#1}::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 2140:37-2140:54 -/
+    Source: 'src/inductive.rs', lines 2146:37-2146:54 -/
 def
   inductive.verify_recs.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleShared0RecBool.call_once
   (c : inductive.verify_recs.closure_1.closure) (r : inductive.Rec) :
@@ -80411,7 +80744,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::verify_recs::{closure#1}::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Rec,), bool> for leap_kernel::inductive::verify_recs::{closure#1}::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 2140:37-2140:54 -/
+    Source: 'src/inductive.rs', lines 2146:37-2146:54 -/
 @[reducible]
 def
   inductive.verify_recs.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleShared0RecBool
@@ -80422,7 +80755,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::verify_recs::{closure#1}::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Rec,), bool> for leap_kernel::inductive::verify_recs::{closure#1}::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 2140:37-2140:54 -/
+    Source: 'src/inductive.rs', lines 2146:37-2146:54 -/
 @[reducible]
 def
   inductive.verify_recs.closure_1.closure.Insts.CoreOpsFunctionFnMutTupleShared0RecBool
@@ -80435,7 +80768,7 @@ def
 }
 
 /-- [leap_kernel::inductive::verify_recs::{impl core::ops::function::FnMut<(&'_1 u32,), bool> for leap_kernel::inductive::verify_recs::{closure#1}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 2140:16-2140:55 -/
+    Source: 'src/inductive.rs', lines 2146:16-2146:55 -/
 def
   inductive.verify_recs.closure_1.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool.call_mut
   (c : inductive.verify_recs.closure_1) (tupled_args : Std.U32) :
@@ -80449,7 +80782,7 @@ def
   _root_.Aeneas.Std.Result.ok (b, c)
 
 /-- [leap_kernel::inductive::verify_recs::{impl core::ops::function::FnOnce<(&'_1 u32,), bool> for leap_kernel::inductive::verify_recs::{closure#1}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 2140:16-2140:55 -/
+    Source: 'src/inductive.rs', lines 2146:16-2146:55 -/
 def
   inductive.verify_recs.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1U32Bool.call_once
   (c : inductive.verify_recs.closure_1) (i : Std.U32) : Result Bool := do
@@ -80459,7 +80792,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::verify_recs::{impl core::ops::function::FnOnce<(&'_1 u32,), bool> for leap_kernel::inductive::verify_recs::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 2140:16-2140:55 -/
+    Source: 'src/inductive.rs', lines 2146:16-2146:55 -/
 @[reducible]
 def
   inductive.verify_recs.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared1U32Bool
@@ -80469,7 +80802,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::verify_recs::{impl core::ops::function::FnMut<(&'_1 u32,), bool> for leap_kernel::inductive::verify_recs::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 2140:16-2140:55 -/
+    Source: 'src/inductive.rs', lines 2146:16-2146:55 -/
 @[reducible]
 def
   inductive.verify_recs.closure_1.Insts.CoreOpsFunctionFnMutTupleShared1U32Bool
@@ -80481,7 +80814,7 @@ def
 }
 
 /-- [leap_kernel::inductive::verify_recs::{impl core::ops::function::FnMut<(&'_0 leap_kernel::env::Decl,), u32> for leap_kernel::inductive::verify_recs::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 2139:13-2139:23 -/
+    Source: 'src/inductive.rs', lines 2145:13-2145:23 -/
 def
   inductive.verify_recs.closure.Insts.CoreOpsFunctionFnMutTupleShared0DeclU32.call_mut
   (_ : inductive.verify_recs.closure) (tupled_args : env.Decl) :
@@ -80490,7 +80823,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args.name, ())
 
 /-- [leap_kernel::inductive::verify_recs::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::Decl,), u32> for leap_kernel::inductive::verify_recs::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 2139:13-2139:23 -/
+    Source: 'src/inductive.rs', lines 2145:13-2145:23 -/
 def
   inductive.verify_recs.closure.Insts.CoreOpsFunctionFnOnceTupleShared0DeclU32.call_once
   (_ : inductive.verify_recs.closure) (d : env.Decl) : Result Std.U32 := do
@@ -80500,7 +80833,7 @@ def
   _root_.Aeneas.Std.Result.ok i
 
 /-- Trait implementation: [leap_kernel::inductive::verify_recs::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::Decl,), u32> for leap_kernel::inductive::verify_recs::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 2139:13-2139:23 -/
+    Source: 'src/inductive.rs', lines 2145:13-2145:23 -/
 @[reducible]
 def
   inductive.verify_recs.closure.Insts.CoreOpsFunctionFnOnceTupleShared0DeclU32
@@ -80511,7 +80844,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::verify_recs::{impl core::ops::function::FnMut<(&'_0 leap_kernel::env::Decl,), u32> for leap_kernel::inductive::verify_recs::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 2139:13-2139:23 -/
+    Source: 'src/inductive.rs', lines 2145:13-2145:23 -/
 @[reducible]
 def inductive.verify_recs.closure.Insts.CoreOpsFunctionFnMutTupleShared0DeclU32
   : core.ops.function.FnMut inductive.verify_recs.closure env.Decl Std.U32 := {
@@ -80522,7 +80855,7 @@ def inductive.verify_recs.closure.Insts.CoreOpsFunctionFnMutTupleShared0DeclU32
 }
 
 /-- [leap_kernel::inductive::verify_recs]: loop 0:
-    Source: 'src/inductive.rs', lines 2143:4-2145:5 -/
+    Source: 'src/inductive.rs', lines 2149:4-2151:5 -/
 @[rust_loop]
 def inductive.verify_recs_loop0
   (generated : Slice env.Decl) (names : Slice Std.U32)
@@ -80543,7 +80876,7 @@ def inductive.verify_recs_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::verify_recs]: loop 1:
-    Source: 'src/inductive.rs', lines 2152:4-2154:5 -/
+    Source: 'src/inductive.rs', lines 2158:4-2160:5 -/
 @[rust_loop]
 def inductive.verify_recs_loop1
   (iter : core.slice.iter.Iter Std.U32)
@@ -80562,7 +80895,7 @@ def inductive.verify_recs_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::verify_recs]:
-    Source: 'src/inductive.rs', lines 2134:0-2156:1 -/
+    Source: 'src/inductive.rs', lines 2140:0-2162:1 -/
 def inductive.verify_recs
   (input : parse.Input) (recs : Slice inductive.Rec)
   (generated : Slice env.Decl) (names : Slice Std.U32) :
@@ -80614,7 +80947,7 @@ def inductive.verify_recs
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, input)
 
 /-- [leap_kernel::inductive::validate_all::{impl core::ops::function::FnOnce<(), alloc::string::String> for leap_kernel::inductive::validate_all::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1045:24-1045:91 -/
+    Source: 'src/inductive.rs', lines 1051:24-1051:91 -/
 def
   inductive.validate_all.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once
   (c : inductive.validate_all.closure) (_ : Unit) : Result String := do
@@ -80638,7 +80971,7 @@ def
   core.hint.must_use s
 
 /-- Trait implementation: [leap_kernel::inductive::validate_all::{impl core::ops::function::FnOnce<(), alloc::string::String> for leap_kernel::inductive::validate_all::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1045:24-1045:91 -/
+    Source: 'src/inductive.rs', lines 1051:24-1051:91 -/
 @[reducible]
 def inductive.validate_all.closure.Insts.CoreOpsFunctionFnOnceTupleString :
   core.ops.function.FnOnce inductive.validate_all.closure Unit String := {
@@ -80647,7 +80980,7 @@ def inductive.validate_all.closure.Insts.CoreOpsFunctionFnOnceTupleString :
 }
 
 /-- [leap_kernel::inductive::validate_all]: loop 1:
-    Source: 'src/inductive.rs', lines 1050:8-1054:9 -/
+    Source: 'src/inductive.rs', lines 1056:8-1060:9 -/
 @[rust_loop]
 def inductive.validate_all_loop0_loop0
   (iter : core.slice.iter.Iter env.Rule) (input : parse.Input)
@@ -80675,7 +81008,7 @@ def inductive.validate_all_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::validate_all]: loop 0:
-    Source: 'src/inductive.rs', lines 1043:4-1059:1 -/
+    Source: 'src/inductive.rs', lines 1049:4-1065:1 -/
 @[rust_loop]
 def inductive.validate_all_loop0
   (iter : std.collections.hash.set.IntoIter Std.U32 alloc.alloc.Global)
@@ -80744,7 +81077,7 @@ def inductive.validate_all_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::validate_all]:
-    Source: 'src/inductive.rs', lines 1042:0-1059:1 -/
+    Source: 'src/inductive.rs', lines 1048:0-1065:1 -/
 def inductive.validate_all
   (input : parse.Input)
   (used : std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
@@ -80758,7 +81091,7 @@ def inductive.validate_all
   inductive.validate_all_loop0 iter input
 
 /-- [leap_kernel::inductive::check_recursor_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ctor,), bool> for leap_kernel::inductive::check_recursor_names::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1034:32-1034:50 -/
+    Source: 'src/inductive.rs', lines 1040:32-1040:50 -/
 def
   inductive.check_recursor_names.closure.Insts.CoreOpsFunctionFnMutTupleShared0CtorBool.call_mut
   (c : inductive.check_recursor_names.closure) (tupled_args : inductive.Ctor) :
@@ -80767,7 +81100,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (tupled_args.d.name = c), c)
 
 /-- [leap_kernel::inductive::check_recursor_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ctor,), bool> for leap_kernel::inductive::check_recursor_names::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1034:32-1034:50 -/
+    Source: 'src/inductive.rs', lines 1040:32-1040:50 -/
 def
   inductive.check_recursor_names.closure.Insts.CoreOpsFunctionFnOnceTupleShared0CtorBool.call_once
   (c : inductive.check_recursor_names.closure) (c1 : inductive.Ctor) :
@@ -80779,7 +81112,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::check_recursor_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ctor,), bool> for leap_kernel::inductive::check_recursor_names::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1034:32-1034:50 -/
+    Source: 'src/inductive.rs', lines 1040:32-1040:50 -/
 @[reducible]
 def
   inductive.check_recursor_names.closure.Insts.CoreOpsFunctionFnOnceTupleShared0CtorBool
@@ -80790,7 +81123,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::check_recursor_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ctor,), bool> for leap_kernel::inductive::check_recursor_names::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1034:32-1034:50 -/
+    Source: 'src/inductive.rs', lines 1040:32-1040:50 -/
 @[reducible]
 def
   inductive.check_recursor_names.closure.Insts.CoreOpsFunctionFnMutTupleShared0CtorBool
@@ -80803,7 +81136,7 @@ def
 }
 
 /-- [leap_kernel::inductive::check_recursor_names]: loop 0:
-    Source: 'src/inductive.rs', lines 1031:4-1040:1 -/
+    Source: 'src/inductive.rs', lines 1037:4-1046:1 -/
 @[rust_loop]
 def inductive.check_recursor_names_loop
   (names : Slice Std.U32) (ctors : Slice inductive.Ctor)
@@ -80851,7 +81184,7 @@ def inductive.check_recursor_names_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::check_recursor_names]:
-    Source: 'src/inductive.rs', lines 1025:0-1040:1 -/
+    Source: 'src/inductive.rs', lines 1031:0-1046:1 -/
 def inductive.check_recursor_names
   (input : parse.Input) (recnames : Slice Std.U32) (names : Slice Std.U32)
   (ctors : Slice inductive.Ctor) :
@@ -80863,7 +81196,7 @@ def inductive.check_recursor_names
   inductive.check_recursor_names_loop names ctors iter input
 
 /-- [leap_kernel::inductive::reserved_recursor_names]: loop 0:
-    Source: 'src/inductive.rs', lines 1020:4-1022:5 -/
+    Source: 'src/inductive.rs', lines 1026:4-1028:5 -/
 @[rust_loop]
 def inductive.reserved_recursor_names_loop
   (iter : core.slice.iter.Iter Std.U32) (input : parse.Input)
@@ -80881,7 +81214,7 @@ def inductive.reserved_recursor_names_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::reserved_recursor_names]:
-    Source: 'src/inductive.rs', lines 1018:0-1024:1 -/
+    Source: 'src/inductive.rs', lines 1024:0-1030:1 -/
 def inductive.reserved_recursor_names
   (input : parse.Input) (names : Slice Std.U32) :
   Result ((alloc.vec.Vec Std.U32) × parse.Input)
@@ -80894,7 +81227,7 @@ def inductive.reserved_recursor_names
   inductive.reserved_recursor_names_loop iter input recnames
 
 /-- [leap_kernel::inductive::reject_nested_names]: loop 0:
-    Source: 'src/inductive.rs', lines 1110:4-1136:1 -/
+    Source: 'src/inductive.rs', lines 1116:4-1142:1 -/
 @[rust_loop]
 def inductive.reject_nested_names_loop
   (todo : alloc.vec.Vec Std.U32) (input : parse.Input) («name» : Std.U32)
@@ -81038,7 +81371,7 @@ def inductive.reject_nested_names_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::reject_nested_names]:
-    Source: 'src/inductive.rs', lines 1101:0-1136:1 -/
+    Source: 'src/inductive.rs', lines 1107:0-1142:1 -/
 def inductive.reject_nested_names
   (input : parse.Input) («name» : Std.U32) (e : Std.U32)
   (seen : std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
@@ -81052,7 +81385,7 @@ def inductive.reject_nested_names
   inductive.reject_nested_names_loop todo2 input «name» seen
 
 /-- [leap_kernel::inductive::reject_block_nested_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ctor,), &'_1 leap_kernel::env::Decl> for leap_kernel::inductive::reject_block_nested_names::{closure#1}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1007:32-1007:40 -/
+    Source: 'src/inductive.rs', lines 1013:32-1013:40 -/
 def
   inductive.reject_block_nested_names.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0CtorShared1Decl.call_mut
   (_ : inductive.reject_block_nested_names.closure_1)
@@ -81062,7 +81395,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args.d, ())
 
 /-- [leap_kernel::inductive::reject_block_nested_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ctor,), &'_1 leap_kernel::env::Decl> for leap_kernel::inductive::reject_block_nested_names::{closure#1}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1007:32-1007:40 -/
+    Source: 'src/inductive.rs', lines 1013:32-1013:40 -/
 def
   inductive.reject_block_nested_names.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0CtorShared1Decl.call_once
   (_ : inductive.reject_block_nested_names.closure_1) (c : inductive.Ctor) :
@@ -81074,7 +81407,7 @@ def
   _root_.Aeneas.Std.Result.ok d
 
 /-- Trait implementation: [leap_kernel::inductive::reject_block_nested_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ctor,), &'_1 leap_kernel::env::Decl> for leap_kernel::inductive::reject_block_nested_names::{closure#1}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1007:32-1007:40 -/
+    Source: 'src/inductive.rs', lines 1013:32-1013:40 -/
 @[reducible]
 def
   inductive.reject_block_nested_names.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0CtorShared1Decl
@@ -81085,7 +81418,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::reject_block_nested_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ctor,), &'_1 leap_kernel::env::Decl> for leap_kernel::inductive::reject_block_nested_names::{closure#1}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1007:32-1007:40 -/
+    Source: 'src/inductive.rs', lines 1013:32-1013:40 -/
 @[reducible]
 def
   inductive.reject_block_nested_names.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0CtorShared1Decl
@@ -81098,7 +81431,7 @@ def
 }
 
 /-- [leap_kernel::inductive::reject_block_nested_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), &'_1 leap_kernel::env::Decl> for leap_kernel::inductive::reject_block_nested_names::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 1006:13-1006:21 -/
+    Source: 'src/inductive.rs', lines 1012:13-1012:21 -/
 def
   inductive.reject_block_nested_names.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndShared1Decl.call_mut
   (_ : inductive.reject_block_nested_names.closure)
@@ -81108,7 +81441,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args.d, ())
 
 /-- [leap_kernel::inductive::reject_block_nested_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), &'_1 leap_kernel::env::Decl> for leap_kernel::inductive::reject_block_nested_names::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 1006:13-1006:21 -/
+    Source: 'src/inductive.rs', lines 1012:13-1012:21 -/
 def
   inductive.reject_block_nested_names.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndShared1Decl.call_once
   (_ : inductive.reject_block_nested_names.closure) (i : inductive.Ind) :
@@ -81120,7 +81453,7 @@ def
   _root_.Aeneas.Std.Result.ok d
 
 /-- Trait implementation: [leap_kernel::inductive::reject_block_nested_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), &'_1 leap_kernel::env::Decl> for leap_kernel::inductive::reject_block_nested_names::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1006:13-1006:21 -/
+    Source: 'src/inductive.rs', lines 1012:13-1012:21 -/
 @[reducible]
 def
   inductive.reject_block_nested_names.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndShared1Decl
@@ -81131,7 +81464,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::reject_block_nested_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), &'_1 leap_kernel::env::Decl> for leap_kernel::inductive::reject_block_nested_names::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 1006:13-1006:21 -/
+    Source: 'src/inductive.rs', lines 1012:13-1012:21 -/
 @[reducible]
 def
   inductive.reject_block_nested_names.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndShared1Decl
@@ -81144,7 +81477,7 @@ def
 }
 
 /-- [leap_kernel::inductive::reject_block_nested_names]: loop 0:
-    Source: 'src/inductive.rs', lines 1004:4-1016:1 -/
+    Source: 'src/inductive.rs', lines 1010:4-1022:1 -/
 @[rust_loop]
 def inductive.reject_block_nested_names_loop
   (iter : core.iter.adapters.chain.Chain (core.iter.adapters.map.Map
@@ -81211,7 +81544,7 @@ def inductive.reject_block_nested_names_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::reject_block_nested_names]:
-    Source: 'src/inductive.rs', lines 1001:0-1016:1 -/
+    Source: 'src/inductive.rs', lines 1007:0-1022:1 -/
 def inductive.reject_block_nested_names
   (input : parse.Input) (inds : Slice inductive.Ind)
   (ctors : Slice inductive.Ctor) :
@@ -81745,7 +82078,7 @@ def inductive.uniform
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::check_ctor_params]: loop 0:
-    Source: 'src/inductive.rs', lines 990:4-1000:1 -/
+    Source: 'src/inductive.rs', lines 996:4-1006:1 -/
 @[rust_loop]
 def inductive.check_ctor_params_loop
   (ps : Slice Std.U32) (names : Slice Std.U32) (levels : Slice Std.U32)
@@ -81797,7 +82130,7 @@ def inductive.check_ctor_params_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::check_ctor_params]:
-    Source: 'src/inductive.rs', lines 980:0-1000:1 -/
+    Source: 'src/inductive.rs', lines 986:0-1006:1 -/
 def inductive.check_ctor_params
   (input : parse.Input) (ctors : Slice inductive.Ctor) (ps : Slice Std.U32)
   (np : Std.Usize) (names : Slice Std.U32) (levels : Slice Std.U32)
@@ -81813,7 +82146,7 @@ def inductive.check_ctor_params
   inductive.check_ctor_params_loop ps names levels iter input np unsafe_ seen
 
 /-- [leap_kernel::inductive::check_ind_metadata]: loop 0:
-    Source: 'src/inductive.rs', lines 970:4-979:1 -/
+    Source: 'src/inductive.rs', lines 976:4-985:1 -/
 @[rust_loop]
 def inductive.check_ind_metadata_loop
   (ps : Slice Std.U32) (names : Slice Std.U32)
@@ -81866,7 +82199,7 @@ def inductive.check_ind_metadata_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::check_ind_metadata]:
-    Source: 'src/inductive.rs', lines 969:0-979:1 -/
+    Source: 'src/inductive.rs', lines 975:0-985:1 -/
 def inductive.check_ind_metadata
   (inds : Slice inductive.Ind) (np : Std.Usize) (ps : Slice Std.U32)
   (names : Slice Std.U32) (unsafe_ : Bool) :
@@ -81878,7 +82211,7 @@ def inductive.check_ind_metadata
   inductive.check_ind_metadata_loop ps names iter np unsafe_
 
 /-- [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnMut<(&'_2 &'_0 leap_kernel::inductive::Ctor,), bool> for leap_kernel::inductive::reserve_names::{closure#4}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 961:39-961:56 -/
+    Source: 'src/inductive.rs', lines 967:39-967:56 -/
 def
   inductive.reserve_names.closure_4.Insts.CoreOpsFunctionFnMutTupleShared2Shared0CtorBool.call_mut
   (c : inductive.reserve_names.closure_4) (tupled_args : inductive.Ctor) :
@@ -81887,7 +82220,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (tupled_args.d.name = c), c)
 
 /-- [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnOnce<(&'_2 &'_0 leap_kernel::inductive::Ctor,), bool> for leap_kernel::inductive::reserve_names::{closure#4}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 961:39-961:56 -/
+    Source: 'src/inductive.rs', lines 967:39-967:56 -/
 def
   inductive.reserve_names.closure_4.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0CtorBool.call_once
   (c : inductive.reserve_names.closure_4) (c1 : inductive.Ctor) :
@@ -81899,7 +82232,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnOnce<(&'_2 &'_0 leap_kernel::inductive::Ctor,), bool> for leap_kernel::inductive::reserve_names::{closure#4}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 961:39-961:56 -/
+    Source: 'src/inductive.rs', lines 967:39-967:56 -/
 @[reducible]
 def
   inductive.reserve_names.closure_4.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0CtorBool
@@ -81910,7 +82243,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnMut<(&'_2 &'_0 leap_kernel::inductive::Ctor,), bool> for leap_kernel::inductive::reserve_names::{closure#4}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 961:39-961:56 -/
+    Source: 'src/inductive.rs', lines 967:39-967:56 -/
 @[reducible]
 def
   inductive.reserve_names.closure_4.Insts.CoreOpsFunctionFnMutTupleShared2Shared0CtorBool
@@ -81923,7 +82256,7 @@ def
 }
 
 /-- [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::reserve_names::{closure#3}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 960:55-960:72 -/
+    Source: 'src/inductive.rs', lines 966:55-966:72 -/
 def
   inductive.reserve_names.closure_3.Insts.CoreOpsFunctionFnMutTupleShared0IndBool.call_mut
   (c : inductive.reserve_names.closure_3) (tupled_args : inductive.Ind) :
@@ -81932,7 +82265,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (tupled_args.d.name = c), c)
 
 /-- [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::reserve_names::{closure#3}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 960:55-960:72 -/
+    Source: 'src/inductive.rs', lines 966:55-966:72 -/
 def
   inductive.reserve_names.closure_3.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool.call_once
   (c : inductive.reserve_names.closure_3) (i : inductive.Ind) :
@@ -81944,7 +82277,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::reserve_names::{closure#3}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 960:55-960:72 -/
+    Source: 'src/inductive.rs', lines 966:55-966:72 -/
 @[reducible]
 def
   inductive.reserve_names.closure_3.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool
@@ -81955,7 +82288,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::reserve_names::{closure#3}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 960:55-960:72 -/
+    Source: 'src/inductive.rs', lines 966:55-966:72 -/
 @[reducible]
 def
   inductive.reserve_names.closure_3.Insts.CoreOpsFunctionFnMutTupleShared0IndBool
@@ -81968,7 +82301,7 @@ def
 }
 
 /-- [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Rec,), u32> for leap_kernel::inductive::reserve_names::{closure#2}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 957:31-957:43 -/
+    Source: 'src/inductive.rs', lines 963:31-963:43 -/
 def
   inductive.reserve_names.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0RecU32.call_mut
   (_ : inductive.reserve_names.closure_2) (tupled_args : inductive.Rec) :
@@ -81977,7 +82310,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args.d.name, ())
 
 /-- [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Rec,), u32> for leap_kernel::inductive::reserve_names::{closure#2}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 957:31-957:43 -/
+    Source: 'src/inductive.rs', lines 963:31-963:43 -/
 def
   inductive.reserve_names.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared0RecU32.call_once
   (_ : inductive.reserve_names.closure_2) (r : inductive.Rec) :
@@ -81989,7 +82322,7 @@ def
   _root_.Aeneas.Std.Result.ok i
 
 /-- Trait implementation: [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Rec,), u32> for leap_kernel::inductive::reserve_names::{closure#2}<'_0>}]
-    Source: 'src/inductive.rs', lines 957:31-957:43 -/
+    Source: 'src/inductive.rs', lines 963:31-963:43 -/
 @[reducible]
 def
   inductive.reserve_names.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared0RecU32
@@ -82000,7 +82333,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Rec,), u32> for leap_kernel::inductive::reserve_names::{closure#2}<'_0>}]
-    Source: 'src/inductive.rs', lines 957:31-957:43 -/
+    Source: 'src/inductive.rs', lines 963:31-963:43 -/
 @[reducible]
 def
   inductive.reserve_names.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0RecU32
@@ -82013,7 +82346,7 @@ def
 }
 
 /-- [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ctor,), u32> for leap_kernel::inductive::reserve_names::{closure#1}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 956:32-956:44 -/
+    Source: 'src/inductive.rs', lines 962:32-962:44 -/
 def
   inductive.reserve_names.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0CtorU32.call_mut
   (_ : inductive.reserve_names.closure_1) (tupled_args : inductive.Ctor) :
@@ -82022,7 +82355,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args.d.name, ())
 
 /-- [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ctor,), u32> for leap_kernel::inductive::reserve_names::{closure#1}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 956:32-956:44 -/
+    Source: 'src/inductive.rs', lines 962:32-962:44 -/
 def
   inductive.reserve_names.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0CtorU32.call_once
   (_ : inductive.reserve_names.closure_1) (c : inductive.Ctor) :
@@ -82034,7 +82367,7 @@ def
   _root_.Aeneas.Std.Result.ok i
 
 /-- Trait implementation: [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ctor,), u32> for leap_kernel::inductive::reserve_names::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 956:32-956:44 -/
+    Source: 'src/inductive.rs', lines 962:32-962:44 -/
 @[reducible]
 def
   inductive.reserve_names.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0CtorU32
@@ -82045,7 +82378,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ctor,), u32> for leap_kernel::inductive::reserve_names::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 956:32-956:44 -/
+    Source: 'src/inductive.rs', lines 962:32-962:44 -/
 @[reducible]
 def
   inductive.reserve_names.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0CtorU32
@@ -82058,7 +82391,7 @@ def
 }
 
 /-- [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::reserve_names::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 955:13-955:25 -/
+    Source: 'src/inductive.rs', lines 961:13-961:25 -/
 def
   inductive.reserve_names.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32.call_mut
   (_ : inductive.reserve_names.closure) (tupled_args : inductive.Ind) :
@@ -82067,7 +82400,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args.d.name, ())
 
 /-- [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::reserve_names::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 955:13-955:25 -/
+    Source: 'src/inductive.rs', lines 961:13-961:25 -/
 def
   inductive.reserve_names.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32.call_once
   (_ : inductive.reserve_names.closure) (i : inductive.Ind) :
@@ -82079,7 +82412,7 @@ def
   _root_.Aeneas.Std.Result.ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::reserve_names::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 955:13-955:25 -/
+    Source: 'src/inductive.rs', lines 961:13-961:25 -/
 @[reducible]
 def
   inductive.reserve_names.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32
@@ -82090,7 +82423,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::reserve_names::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::reserve_names::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 955:13-955:25 -/
+    Source: 'src/inductive.rs', lines 961:13-961:25 -/
 @[reducible]
 def
   inductive.reserve_names.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32
@@ -82103,7 +82436,7 @@ def
 }
 
 /-- [leap_kernel::inductive::reserve_names]: loop 0:
-    Source: 'src/inductive.rs', lines 953:4-968:1 -/
+    Source: 'src/inductive.rs', lines 959:4-974:1 -/
 @[rust_loop]
 def inductive.reserve_names_loop
   (iter : core.iter.adapters.chain.Chain (core.iter.adapters.chain.Chain
@@ -82153,7 +82486,7 @@ def inductive.reserve_names_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::reserve_names]:
-    Source: 'src/inductive.rs', lines 946:0-968:1 -/
+    Source: 'src/inductive.rs', lines 952:0-974:1 -/
 def inductive.reserve_names
   (input : parse.Input) (inds : Slice inductive.Ind)
   (ctors : Slice inductive.Ctor) (recs : Slice inductive.Rec) :
@@ -82369,7 +82702,7 @@ def parse.Input.check_string_literals
     | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::inductive::check_block_literals::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ctor,), &'_1 leap_kernel::env::Decl> for leap_kernel::inductive::check_block_literals::{closure#1}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 843:62-843:70 -/
+    Source: 'src/inductive.rs', lines 849:62-849:70 -/
 def
   inductive.check_block_literals.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0CtorShared1Decl.call_mut
   (_ : inductive.check_block_literals.closure_1) (tupled_args : inductive.Ctor)
@@ -82379,7 +82712,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args.d, ())
 
 /-- [leap_kernel::inductive::check_block_literals::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ctor,), &'_1 leap_kernel::env::Decl> for leap_kernel::inductive::check_block_literals::{closure#1}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 843:62-843:70 -/
+    Source: 'src/inductive.rs', lines 849:62-849:70 -/
 def
   inductive.check_block_literals.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0CtorShared1Decl.call_once
   (_ : inductive.check_block_literals.closure_1) (c : inductive.Ctor) :
@@ -82391,7 +82724,7 @@ def
   _root_.Aeneas.Std.Result.ok d
 
 /-- Trait implementation: [leap_kernel::inductive::check_block_literals::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ctor,), &'_1 leap_kernel::env::Decl> for leap_kernel::inductive::check_block_literals::{closure#1}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 843:62-843:70 -/
+    Source: 'src/inductive.rs', lines 849:62-849:70 -/
 @[reducible]
 def
   inductive.check_block_literals.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0CtorShared1Decl
@@ -82402,7 +82735,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::check_block_literals::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ctor,), &'_1 leap_kernel::env::Decl> for leap_kernel::inductive::check_block_literals::{closure#1}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 843:62-843:70 -/
+    Source: 'src/inductive.rs', lines 849:62-849:70 -/
 @[reducible]
 def
   inductive.check_block_literals.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0CtorShared1Decl
@@ -82415,7 +82748,7 @@ def
 }
 
 /-- [leap_kernel::inductive::check_block_literals::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), &'_1 leap_kernel::env::Decl> for leap_kernel::inductive::check_block_literals::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 843:29-843:37 -/
+    Source: 'src/inductive.rs', lines 849:29-849:37 -/
 def
   inductive.check_block_literals.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndShared1Decl.call_mut
   (_ : inductive.check_block_literals.closure) (tupled_args : inductive.Ind) :
@@ -82424,7 +82757,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args.d, ())
 
 /-- [leap_kernel::inductive::check_block_literals::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), &'_1 leap_kernel::env::Decl> for leap_kernel::inductive::check_block_literals::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 843:29-843:37 -/
+    Source: 'src/inductive.rs', lines 849:29-849:37 -/
 def
   inductive.check_block_literals.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndShared1Decl.call_once
   (_ : inductive.check_block_literals.closure) (i : inductive.Ind) :
@@ -82436,7 +82769,7 @@ def
   _root_.Aeneas.Std.Result.ok d
 
 /-- Trait implementation: [leap_kernel::inductive::check_block_literals::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), &'_1 leap_kernel::env::Decl> for leap_kernel::inductive::check_block_literals::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 843:29-843:37 -/
+    Source: 'src/inductive.rs', lines 849:29-849:37 -/
 @[reducible]
 def
   inductive.check_block_literals.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndShared1Decl
@@ -82447,7 +82780,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::check_block_literals::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), &'_1 leap_kernel::env::Decl> for leap_kernel::inductive::check_block_literals::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 843:29-843:37 -/
+    Source: 'src/inductive.rs', lines 849:29-849:37 -/
 @[reducible]
 def
   inductive.check_block_literals.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndShared1Decl
@@ -82460,7 +82793,7 @@ def
 }
 
 /-- [leap_kernel::inductive::check_block_literals]: loop 0:
-    Source: 'src/inductive.rs', lines 843:13-857:1 -/
+    Source: 'src/inductive.rs', lines 849:13-863:1 -/
 @[rust_loop]
 def inductive.check_block_literals_loop0
   (iter : core.iter.adapters.chain.Chain (core.iter.adapters.map.Map
@@ -82491,7 +82824,7 @@ def inductive.check_block_literals_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::check_block_literals]: loop 2:
-    Source: 'src/inductive.rs', lines 850:16-853:13 -/
+    Source: 'src/inductive.rs', lines 856:16-859:13 -/
 @[rust_loop]
 def inductive.check_block_literals_loop1_loop0
   (iter : core.slice.iter.Iter env.Rule) (input : parse.Input)
@@ -82518,7 +82851,7 @@ def inductive.check_block_literals_loop1_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::check_block_literals]: loop 1:
-    Source: 'src/inductive.rs', lines 846:4-855:5 -/
+    Source: 'src/inductive.rs', lines 852:4-861:5 -/
 @[rust_loop]
 def inductive.check_block_literals_loop1
   (iter : core.slice.iter.Iter inductive.Rec) (input : parse.Input)
@@ -82560,7 +82893,7 @@ def inductive.check_block_literals_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::check_block_literals]:
-    Source: 'src/inductive.rs', lines 842:0-857:1 -/
+    Source: 'src/inductive.rs', lines 848:0-863:1 -/
 def inductive.check_block_literals
   (input : parse.Input) (inds : Slice inductive.Ind)
   (ctors : Slice inductive.Ctor) (recursors : inductive.BlockRecords) :
@@ -82610,7 +82943,7 @@ def inductive.check_block_literals
   | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::inductive::check_block_closed::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ctor,), &'_1 leap_kernel::env::Decl> for leap_kernel::inductive::check_block_closed::{closure#1}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 826:62-826:70 -/
+    Source: 'src/inductive.rs', lines 832:62-832:70 -/
 def
   inductive.check_block_closed.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0CtorShared1Decl.call_mut
   (_ : inductive.check_block_closed.closure_1) (tupled_args : inductive.Ctor) :
@@ -82619,7 +82952,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args.d, ())
 
 /-- [leap_kernel::inductive::check_block_closed::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ctor,), &'_1 leap_kernel::env::Decl> for leap_kernel::inductive::check_block_closed::{closure#1}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 826:62-826:70 -/
+    Source: 'src/inductive.rs', lines 832:62-832:70 -/
 def
   inductive.check_block_closed.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0CtorShared1Decl.call_once
   (_ : inductive.check_block_closed.closure_1) (c : inductive.Ctor) :
@@ -82631,7 +82964,7 @@ def
   _root_.Aeneas.Std.Result.ok d
 
 /-- Trait implementation: [leap_kernel::inductive::check_block_closed::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ctor,), &'_1 leap_kernel::env::Decl> for leap_kernel::inductive::check_block_closed::{closure#1}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 826:62-826:70 -/
+    Source: 'src/inductive.rs', lines 832:62-832:70 -/
 @[reducible]
 def
   inductive.check_block_closed.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0CtorShared1Decl
@@ -82642,7 +82975,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::check_block_closed::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ctor,), &'_1 leap_kernel::env::Decl> for leap_kernel::inductive::check_block_closed::{closure#1}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 826:62-826:70 -/
+    Source: 'src/inductive.rs', lines 832:62-832:70 -/
 @[reducible]
 def
   inductive.check_block_closed.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0CtorShared1Decl
@@ -82655,7 +82988,7 @@ def
 }
 
 /-- [leap_kernel::inductive::check_block_closed::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), &'_1 leap_kernel::env::Decl> for leap_kernel::inductive::check_block_closed::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 826:29-826:37 -/
+    Source: 'src/inductive.rs', lines 832:29-832:37 -/
 def
   inductive.check_block_closed.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndShared1Decl.call_mut
   (_ : inductive.check_block_closed.closure) (tupled_args : inductive.Ind) :
@@ -82664,7 +82997,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args.d, ())
 
 /-- [leap_kernel::inductive::check_block_closed::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), &'_1 leap_kernel::env::Decl> for leap_kernel::inductive::check_block_closed::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 826:29-826:37 -/
+    Source: 'src/inductive.rs', lines 832:29-832:37 -/
 def
   inductive.check_block_closed.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndShared1Decl.call_once
   (_ : inductive.check_block_closed.closure) (i : inductive.Ind) :
@@ -82676,7 +83009,7 @@ def
   _root_.Aeneas.Std.Result.ok d
 
 /-- Trait implementation: [leap_kernel::inductive::check_block_closed::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), &'_1 leap_kernel::env::Decl> for leap_kernel::inductive::check_block_closed::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 826:29-826:37 -/
+    Source: 'src/inductive.rs', lines 832:29-832:37 -/
 @[reducible]
 def
   inductive.check_block_closed.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndShared1Decl
@@ -82687,7 +83020,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::check_block_closed::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), &'_1 leap_kernel::env::Decl> for leap_kernel::inductive::check_block_closed::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 826:29-826:37 -/
+    Source: 'src/inductive.rs', lines 832:29-832:37 -/
 @[reducible]
 def
   inductive.check_block_closed.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndShared1Decl
@@ -82700,7 +83033,7 @@ def
 }
 
 /-- [leap_kernel::inductive::check_block_closed]: loop 0:
-    Source: 'src/inductive.rs', lines 826:13-840:1 -/
+    Source: 'src/inductive.rs', lines 832:13-846:1 -/
 @[rust_loop]
 def inductive.check_block_closed_loop0
   (iter : core.iter.adapters.chain.Chain (core.iter.adapters.map.Map
@@ -82729,7 +83062,7 @@ def inductive.check_block_closed_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::check_block_closed]: loop 2:
-    Source: 'src/inductive.rs', lines 833:16-836:13 -/
+    Source: 'src/inductive.rs', lines 839:16-842:13 -/
 @[rust_loop]
 def inductive.check_block_closed_loop1_loop0
   (iter : core.slice.iter.Iter env.Rule) (input : parse.Input)
@@ -82755,7 +83088,7 @@ def inductive.check_block_closed_loop1_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::check_block_closed]: loop 1:
-    Source: 'src/inductive.rs', lines 829:4-838:5 -/
+    Source: 'src/inductive.rs', lines 835:4-844:5 -/
 @[rust_loop]
 def inductive.check_block_closed_loop1
   (iter : core.slice.iter.Iter inductive.Rec) (input : parse.Input)
@@ -82796,7 +83129,7 @@ def inductive.check_block_closed_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::check_block_closed]:
-    Source: 'src/inductive.rs', lines 825:0-840:1 -/
+    Source: 'src/inductive.rs', lines 831:0-846:1 -/
 def inductive.check_block_closed
   (input : parse.Input) (inds : Slice inductive.Ind)
   (ctors : Slice inductive.Ctor) (recursors : inductive.BlockRecords) :
@@ -82844,7 +83177,7 @@ def inductive.check_block_closed
   | Sum.inr r => _root_.Aeneas.Std.Result.ok r
 
 /-- [leap_kernel::inductive::check_block_with_store::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::check_block_with_store::{closure#2}<'_0, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/inductive.rs', lines 822:17-822:79 -/
+    Source: 'src/inductive.rs', lines 828:17-828:79 -/
 def
   inductive.check_block_with_store.closure_2.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
   (c : inductive.check_block_with_store.closure_2)
@@ -82858,7 +83191,7 @@ def
   inductive.package_error i s s1 s2 tupled_args
 
 /-- Trait implementation: [leap_kernel::inductive::check_block_with_store::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::check_block_with_store::{closure#2}<'_0, '_1, '_2, '_3>}]
-    Source: 'src/inductive.rs', lines 822:17-822:79 -/
+    Source: 'src/inductive.rs', lines 828:17-828:79 -/
 @[reducible]
 def
   inductive.check_block_with_store.closure_2.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic
@@ -82869,7 +83202,7 @@ def
 }
 
 /-- [leap_kernel::inductive::check_block_with_store::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::check_block_with_store::{closure#1}<'_0, '_1, '_2, '_3>}::call_once]:
-    Source: 'src/inductive.rs', lines 812:25-812:87 -/
+    Source: 'src/inductive.rs', lines 818:25-818:87 -/
 def
   inductive.check_block_with_store.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
   (c : inductive.check_block_with_store.closure_1)
@@ -82883,7 +83216,7 @@ def
   inductive.package_error i s s1 s2 tupled_args
 
 /-- Trait implementation: [leap_kernel::inductive::check_block_with_store::{impl core::ops::function::FnOnce<(leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>,), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>> for leap_kernel::inductive::check_block_with_store::{closure#1}<'_0, '_1, '_2, '_3>}]
-    Source: 'src/inductive.rs', lines 812:25-812:87 -/
+    Source: 'src/inductive.rs', lines 818:25-818:87 -/
 @[reducible]
 def
   inductive.check_block_with_store.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic
@@ -82894,7 +83227,7 @@ def
 }
 
 /-- [leap_kernel::inductive::check_block_with_store::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::check_block_with_store::{closure}<'_0, '_1, '_2>}::call_mut]:
-    Source: 'src/inductive.rs', lines 808:31-808:87 -/
+    Source: 'src/inductive.rs', lines 814:31-814:87 -/
 def
   inductive.check_block_with_store.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool.call_mut
   (c : inductive.check_block_with_store.closure) (tupled_args : inductive.Ind)
@@ -82907,7 +83240,7 @@ def
   else _root_.Aeneas.Std.Result.ok (tupled_args.reflexive != b1, c)
 
 /-- [leap_kernel::inductive::check_block_with_store::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::check_block_with_store::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/inductive.rs', lines 808:31-808:87 -/
+    Source: 'src/inductive.rs', lines 814:31-814:87 -/
 def
   inductive.check_block_with_store.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool.call_once
   (c : inductive.check_block_with_store.closure) (i : inductive.Ind) :
@@ -82919,7 +83252,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::check_block_with_store::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::check_block_with_store::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 808:31-808:87 -/
+    Source: 'src/inductive.rs', lines 814:31-814:87 -/
 @[reducible]
 def
   inductive.check_block_with_store.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool
@@ -82930,7 +83263,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::check_block_with_store::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), bool> for leap_kernel::inductive::check_block_with_store::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/inductive.rs', lines 808:31-808:87 -/
+    Source: 'src/inductive.rs', lines 814:31-814:87 -/
 @[reducible]
 def
   inductive.check_block_with_store.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool
@@ -82943,7 +83276,7 @@ def
 }
 
 /-- [leap_kernel::inductive::check_block_with_store]: loop 0:
-    Source: 'src/inductive.rs', lines 815:12-817:13 -/
+    Source: 'src/inductive.rs', lines 821:12-823:13 -/
 @[rust_loop]
 def inductive.check_block_with_store_loop
   (iter : core.slice.iter.Iter env.Decl)
@@ -82965,7 +83298,7 @@ def inductive.check_block_with_store_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::check_block_with_store]:
-    Source: 'src/inductive.rs', lines 777:0-823:1 -/
+    Source: 'src/inductive.rs', lines 783:0-829:1 -/
 def inductive.check_block_with_store
   (input : parse.Input) (config : limits.Config) (checks : nbe.Store)
   (inds : alloc.vec.Vec inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor)
@@ -83135,7 +83468,7 @@ def inductive.check_block_with_store
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, input, checks)
 
 /-- [leap_kernel::inductive::check_block]:
-    Source: 'src/inductive.rs', lines 764:0-776:1 -/
+    Source: 'src/inductive.rs', lines 770:0-782:1 -/
 def inductive.check_block
   (input : parse.Input) (inds : alloc.vec.Vec inductive.Ind)
   (ctors : alloc.vec.Vec inductive.Ctor) (header : inductive.BlockHeader)
@@ -83152,7 +83485,7 @@ def inductive.check_block
   _root_.Aeneas.Std.Result.ok (result, input3)
 
 /-- [leap_kernel::inductive::add_typed::{impl core::ops::function::FnOnce<(core::num::error::TryFromIntError,), &'_0 str> for leap_kernel::inductive::add_typed::{closure#2}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 749:53-749:80 -/
+    Source: 'src/inductive.rs', lines 755:53-755:80 -/
 def
   inductive.add_typed.closure_2.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorShared0Str.call_once
   (_ : inductive.add_typed.closure_2) (_ : core.num.error.TryFromIntError) :
@@ -83161,7 +83494,7 @@ def
   _root_.Aeneas.Std.Result.ok (toStr "too many constructors")
 
 /-- Trait implementation: [leap_kernel::inductive::add_typed::{impl core::ops::function::FnOnce<(core::num::error::TryFromIntError,), &'_0 str> for leap_kernel::inductive::add_typed::{closure#2}<'_0>}]
-    Source: 'src/inductive.rs', lines 749:53-749:80 -/
+    Source: 'src/inductive.rs', lines 755:53-755:80 -/
 @[reducible]
 def
   inductive.add_typed.closure_2.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorShared0Str
@@ -83172,7 +83505,7 @@ def
 }
 
 /-- [leap_kernel::inductive::add_typed::{impl core::ops::function::FnMut<(&'_0 leap_kernel::declaration::Constructor,), u32> for leap_kernel::inductive::add_typed::{closure#1}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 736:51-736:71 -/
+    Source: 'src/inductive.rs', lines 742:51-742:71 -/
 def
   inductive.add_typed.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0ConstructorU32.call_mut
   (_ : inductive.add_typed.closure_1) (tupled_args : declaration.Constructor) :
@@ -83181,7 +83514,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args.signature.name, ())
 
 /-- [leap_kernel::inductive::add_typed::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::declaration::Constructor,), u32> for leap_kernel::inductive::add_typed::{closure#1}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 736:51-736:71 -/
+    Source: 'src/inductive.rs', lines 742:51-742:71 -/
 def
   inductive.add_typed.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0ConstructorU32.call_once
   (_ : inductive.add_typed.closure_1) (c : declaration.Constructor) :
@@ -83193,7 +83526,7 @@ def
   _root_.Aeneas.Std.Result.ok i
 
 /-- Trait implementation: [leap_kernel::inductive::add_typed::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::declaration::Constructor,), u32> for leap_kernel::inductive::add_typed::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 736:51-736:71 -/
+    Source: 'src/inductive.rs', lines 742:51-742:71 -/
 @[reducible]
 def
   inductive.add_typed.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0ConstructorU32
@@ -83204,7 +83537,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::add_typed::{impl core::ops::function::FnMut<(&'_0 leap_kernel::declaration::Constructor,), u32> for leap_kernel::inductive::add_typed::{closure#1}<'_0>}]
-    Source: 'src/inductive.rs', lines 736:51-736:71 -/
+    Source: 'src/inductive.rs', lines 742:51-742:71 -/
 @[reducible]
 def
   inductive.add_typed.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0ConstructorU32
@@ -83217,7 +83550,7 @@ def
 }
 
 /-- [leap_kernel::inductive::add_typed::{impl core::ops::function::FnMut<(&'_0 leap_kernel::declaration::Inductive,), u32> for leap_kernel::inductive::add_typed::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 730:13-730:33 -/
+    Source: 'src/inductive.rs', lines 736:13-736:33 -/
 def
   inductive.add_typed.closure.Insts.CoreOpsFunctionFnMutTupleShared0InductiveU32.call_mut
   (_ : inductive.add_typed.closure) (tupled_args : declaration.Inductive) :
@@ -83226,7 +83559,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args.signature.name, ())
 
 /-- [leap_kernel::inductive::add_typed::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::declaration::Inductive,), u32> for leap_kernel::inductive::add_typed::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 730:13-730:33 -/
+    Source: 'src/inductive.rs', lines 736:13-736:33 -/
 def
   inductive.add_typed.closure.Insts.CoreOpsFunctionFnOnceTupleShared0InductiveU32.call_once
   (_ : inductive.add_typed.closure) (i : declaration.Inductive) :
@@ -83238,7 +83571,7 @@ def
   _root_.Aeneas.Std.Result.ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::add_typed::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::declaration::Inductive,), u32> for leap_kernel::inductive::add_typed::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 730:13-730:33 -/
+    Source: 'src/inductive.rs', lines 736:13-736:33 -/
 @[reducible]
 def
   inductive.add_typed.closure.Insts.CoreOpsFunctionFnOnceTupleShared0InductiveU32
@@ -83249,7 +83582,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::add_typed::{impl core::ops::function::FnMut<(&'_0 leap_kernel::declaration::Inductive,), u32> for leap_kernel::inductive::add_typed::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 730:13-730:33 -/
+    Source: 'src/inductive.rs', lines 736:13-736:33 -/
 @[reducible]
 def
   inductive.add_typed.closure.Insts.CoreOpsFunctionFnMutTupleShared0InductiveU32
@@ -83262,7 +83595,7 @@ def
 }
 
 /-- [leap_kernel::inductive::ctor_position::{impl core::ops::function::FnMut<(&'_0 u32,), bool> for leap_kernel::inductive::ctor_position::{closure}<'_0, '_1>}::call_mut]:
-    Source: 'src/inductive.rs', lines 934:26-934:44 -/
+    Source: 'src/inductive.rs', lines 940:26-940:44 -/
 def
   inductive.ctor_position.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
   (c : inductive.ctor_position.closure) (tupled_args : Std.U32) :
@@ -83271,7 +83604,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (tupled_args = c.d.name), c)
 
 /-- [leap_kernel::inductive::ctor_position::{impl core::ops::function::FnOnce<(&'_0 u32,), bool> for leap_kernel::inductive::ctor_position::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/inductive.rs', lines 934:26-934:44 -/
+    Source: 'src/inductive.rs', lines 940:26-940:44 -/
 def
   inductive.ctor_position.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once
   (c : inductive.ctor_position.closure) (i : Std.U32) : Result Bool := do
@@ -83281,7 +83614,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::inductive::ctor_position::{impl core::ops::function::FnOnce<(&'_0 u32,), bool> for leap_kernel::inductive::ctor_position::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 934:26-934:44 -/
+    Source: 'src/inductive.rs', lines 940:26-940:44 -/
 @[reducible]
 def
   inductive.ctor_position.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool
@@ -83291,7 +83624,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::ctor_position::{impl core::ops::function::FnMut<(&'_0 u32,), bool> for leap_kernel::inductive::ctor_position::{closure}<'_0, '_1>}]
-    Source: 'src/inductive.rs', lines 934:26-934:44 -/
+    Source: 'src/inductive.rs', lines 940:26-940:44 -/
 @[reducible]
 def
   inductive.ctor_position.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool
@@ -83303,7 +83636,7 @@ def
 }
 
 /-- [leap_kernel::inductive::ctor_position]:
-    Source: 'src/inductive.rs', lines 933:0-935:1 -/
+    Source: 'src/inductive.rs', lines 939:0-941:1 -/
 def inductive.ctor_position
   (order : Slice Std.U32) (c : inductive.Ctor) :
   Result (Option Std.Usize)
@@ -83316,7 +83649,7 @@ def inductive.ctor_position
   _root_.Aeneas.Std.Result.ok o
 
 /-- [leap_kernel::inductive::all_ordered]: loop 0:
-    Source: 'src/inductive.rs', lines 938:13-944:1 -/
+    Source: 'src/inductive.rs', lines 944:13-950:1 -/
 @[rust_loop]
 def inductive.all_ordered_loop
   (order : Slice Std.U32) (iter : core.slice.iter.Iter inductive.Ctor) :
@@ -83334,7 +83667,7 @@ def inductive.all_ordered_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::all_ordered]:
-    Source: 'src/inductive.rs', lines 937:0-944:1 -/
+    Source: 'src/inductive.rs', lines 943:0-950:1 -/
 def inductive.all_ordered
   (order : Slice Std.U32) (ctors : Slice inductive.Ctor) : Result Bool := do
   let iter ←
@@ -83343,7 +83676,7 @@ def inductive.all_ordered
   inductive.all_ordered_loop order iter
 
 /-- [leap_kernel::inductive::ctor_order]: loop 0:
-    Source: 'src/inductive.rs', lines 928:4-930:5 -/
+    Source: 'src/inductive.rs', lines 934:4-936:5 -/
 @[rust_loop]
 def inductive.ctor_order_loop
   (iter : core.slice.iter.Iter inductive.Ind) (order : alloc.vec.Vec Std.U32) :
@@ -83359,7 +83692,7 @@ def inductive.ctor_order_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::ctor_order]:
-    Source: 'src/inductive.rs', lines 926:0-932:1 -/
+    Source: 'src/inductive.rs', lines 932:0-938:1 -/
 def inductive.ctor_order
   (inds : Slice inductive.Ind) : Result (alloc.vec.Vec Std.U32) := do
   let iter ←
@@ -83368,7 +83701,7 @@ def inductive.ctor_order
   inductive.ctor_order_loop iter (alloc.vec.Vec.new Std.U32)
 
 /-- [leap_kernel::inductive::ordered_ctors::{impl core::ops::function::FnMut<(&'_1 leap_kernel::inductive::Ctor,), core::option::Option<usize>> for leap_kernel::inductive::ordered_ctors::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 720:22-720:50 -/
+    Source: 'src/inductive.rs', lines 726:22-726:50 -/
 def
   inductive.ordered_ctors.closure.Insts.CoreOpsFunctionFnMutTupleShared1CtorOptionUsize.call_mut
   (c : inductive.ordered_ctors.closure) (tupled_args : inductive.Ctor) :
@@ -83379,7 +83712,7 @@ def
   _root_.Aeneas.Std.Result.ok (o, c)
 
 /-- [leap_kernel::inductive::ordered_ctors::{impl core::ops::function::FnOnce<(&'_1 leap_kernel::inductive::Ctor,), core::option::Option<usize>> for leap_kernel::inductive::ordered_ctors::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 720:22-720:50 -/
+    Source: 'src/inductive.rs', lines 726:22-726:50 -/
 def
   inductive.ordered_ctors.closure.Insts.CoreOpsFunctionFnOnceTupleShared1CtorOptionUsize.call_once
   (c : inductive.ordered_ctors.closure) (c1 : inductive.Ctor) :
@@ -83391,7 +83724,7 @@ def
   _root_.Aeneas.Std.Result.ok o
 
 /-- Trait implementation: [leap_kernel::inductive::ordered_ctors::{impl core::ops::function::FnOnce<(&'_1 leap_kernel::inductive::Ctor,), core::option::Option<usize>> for leap_kernel::inductive::ordered_ctors::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 720:22-720:50 -/
+    Source: 'src/inductive.rs', lines 726:22-726:50 -/
 @[reducible]
 def
   inductive.ordered_ctors.closure.Insts.CoreOpsFunctionFnOnceTupleShared1CtorOptionUsize
@@ -83402,7 +83735,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::ordered_ctors::{impl core::ops::function::FnMut<(&'_1 leap_kernel::inductive::Ctor,), core::option::Option<usize>> for leap_kernel::inductive::ordered_ctors::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 720:22-720:50 -/
+    Source: 'src/inductive.rs', lines 726:22-726:50 -/
 @[reducible]
 def
   inductive.ordered_ctors.closure.Insts.CoreOpsFunctionFnMutTupleShared1CtorOptionUsize
@@ -83415,7 +83748,7 @@ def
 }
 
 /-- [leap_kernel::inductive::ordered_ctors]:
-    Source: 'src/inductive.rs', lines 714:0-722:1 -/
+    Source: 'src/inductive.rs', lines 720:0-728:1 -/
 def inductive.ordered_ctors
   (inds : Slice inductive.Ind) (ctors : alloc.vec.Vec inductive.Ctor) :
   Result (core.result.Result (alloc.vec.Vec inductive.Ctor) (error_ast.Error
@@ -83452,7 +83785,7 @@ def inductive.ordered_ctors
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e)
 
 /-- [leap_kernel::inductive::block_header::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::block_header::{closure}<'_0>}::call_mut]:
-    Source: 'src/inductive.rs', lines 703:32-703:44 -/
+    Source: 'src/inductive.rs', lines 709:32-709:44 -/
 def
   inductive.block_header.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32.call_mut
   (_ : inductive.block_header.closure) (tupled_args : inductive.Ind) :
@@ -83461,7 +83794,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args.d.name, ())
 
 /-- [leap_kernel::inductive::block_header::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::block_header::{closure}<'_0>}::call_once]:
-    Source: 'src/inductive.rs', lines 703:32-703:44 -/
+    Source: 'src/inductive.rs', lines 709:32-709:44 -/
 def
   inductive.block_header.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32.call_once
   (_ : inductive.block_header.closure) (i : inductive.Ind) :
@@ -83473,7 +83806,7 @@ def
   _root_.Aeneas.Std.Result.ok i1
 
 /-- Trait implementation: [leap_kernel::inductive::block_header::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::block_header::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 703:32-703:44 -/
+    Source: 'src/inductive.rs', lines 709:32-709:44 -/
 @[reducible]
 def
   inductive.block_header.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32
@@ -83484,7 +83817,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::inductive::block_header::{impl core::ops::function::FnMut<(&'_0 leap_kernel::inductive::Ind,), u32> for leap_kernel::inductive::block_header::{closure}<'_0>}]
-    Source: 'src/inductive.rs', lines 703:32-703:44 -/
+    Source: 'src/inductive.rs', lines 709:32-709:44 -/
 @[reducible]
 def inductive.block_header.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32
   : core.ops.function.FnMut inductive.block_header.closure inductive.Ind
@@ -83496,7 +83829,7 @@ def inductive.block_header.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32
 }
 
 /-- [leap_kernel::inductive::block_header]:
-    Source: 'src/inductive.rs', lines 699:0-713:1 -/
+    Source: 'src/inductive.rs', lines 705:0-719:1 -/
 def inductive.block_header
   (input : parse.Input) (inds : Slice inductive.Ind) :
   Result ((core.result.Result inductive.BlockHeader (error_ast.Error
@@ -83869,7 +84202,7 @@ def declaration.Signature.into_decl
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e)
 
 /-- [leap_kernel::inductive::add_typed]: loop 1:
-    Source: 'src/inductive.rs', lines 734:4-759:5 -/
+    Source: 'src/inductive.rs', lines 740:4-765:5 -/
 @[rust_loop]
 def inductive.add_typed_loop0_loop0
   (iter : core.iter.adapters.enumerate.Enumerate (alloc.vec.into_iter.IntoIter
@@ -83933,7 +84266,7 @@ def inductive.add_typed_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::add_typed]: loop 0:
-    Source: 'src/inductive.rs', lines 734:4-763:1 -/
+    Source: 'src/inductive.rs', lines 740:4-769:1 -/
 @[rust_loop]
 def inductive.add_typed_loop0
   (iter : alloc.vec.into_iter.IntoIter declaration.Inductive)
@@ -84010,7 +84343,7 @@ def inductive.add_typed_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::add_typed]:
-    Source: 'src/inductive.rs', lines 723:0-763:1 -/
+    Source: 'src/inductive.rs', lines 729:0-769:1 -/
 def inductive.add_typed
   (input : parse.Input) (block : declaration.InductiveBlock) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
@@ -84535,6 +84868,43 @@ def declaration.QuotientKind.as_str
   | declaration.QuotientKind.Lift => _root_.Aeneas.Std.Result.ok (toStr "lift")
   | declaration.QuotientKind.Induction =>
     _root_.Aeneas.Std.Result.ok (toStr "ind")
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::is_opaque_def::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<leap_kernel::synthetic::OpaqueMask>,), bool> for leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::is_opaque_def::{closure}<'_0, '_1>}::call_once]:
+    Source: 'src/parse/views.rs', lines 252:49-252:67 -/
+def
+  parse.views.ModuleViews.is_opaque_def.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcOpaqueMaskBool.call_once
+  (c : parse.views.ModuleViews.is_opaque_def.closure)
+  (tupled_args : alloc.sync.Arc synthetic.OpaqueMask) :
+  Result Bool
+  := do
+  let om ← lift (alloc.sync.Arc.deref tupled_args)
+  synthetic.OpaqueMask.is_hidden om c
+
+/-- Trait implementation: [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::is_opaque_def::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<leap_kernel::synthetic::OpaqueMask>,), bool> for leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::is_opaque_def::{closure}<'_0, '_1>}]
+    Source: 'src/parse/views.rs', lines 252:49-252:67 -/
+@[reducible]
+def
+  parse.views.ModuleViews.is_opaque_def.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcOpaqueMaskBool
+  : core.ops.function.FnOnce parse.views.ModuleViews.is_opaque_def.closure
+  (alloc.sync.Arc synthetic.OpaqueMask) Bool := {
+  call_once :=
+    parse.views.ModuleViews.is_opaque_def.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcOpaqueMaskBool.call_once
+}
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::is_opaque_def]:
+    Source: 'src/parse/views.rs', lines 251:4-253:5 -/
+def parse.views.ModuleViews.is_opaque_def
+  (self : parse.views.ModuleViews) (n : Std.U32) : Result Bool := do
+  let o ← core.option.Option.as_ref self.current_opaque
+  core.option.Option.is_some_and
+    parse.views.ModuleViews.is_opaque_def.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcOpaqueMaskBool
+    o n
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::is_opaque_def]:
+    Source: 'src/parse/views.rs', lines 801:4-803:5 -/
+def parse.views.Input.is_opaque_def
+  (self : parse.Input) («name» : Std.U32) : Result Bool := do
+  parse.views.ModuleViews.is_opaque_def self.views «name»
 
 /-- [leap_kernel::storage::{impl core::ops::index::Index<&'_0 Q, V> for leap_kernel::storage::Map<K, V>}::index]:
     Source: 'src/storage.rs', lines 726:4-728:5
@@ -85088,7 +85458,7 @@ def declaration.identical.Equal.signature
   else _root_.Aeneas.Std.Result.ok (false, self)
 
 /-- [leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_constructor]:
-    Source: 'src/declaration/identical.rs', lines 556:4-591:5 -/
+    Source: 'src/declaration/identical.rs', lines 562:4-597:5 -/
 def declaration.identical.Input.identical_constructor
   (self : parse.Input) (eq : declaration.identical.Equal)
   (c : declaration.Constructor) (parent : Std.U32) (block_params : Std.U32) :
@@ -85194,7 +85564,7 @@ def declaration.identical.Input.identical_constructor
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, eq1)
 
 /-- [leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_type]: loop 0:
-    Source: 'src/declaration/identical.rs', lines 545:8-554:5 -/
+    Source: 'src/declaration/identical.rs', lines 551:8-560:5 -/
 @[rust_loop]
 def declaration.identical.Input.identical_type_loop
   (i : parse.Input) (eq : declaration.identical.Equal)
@@ -85254,7 +85624,7 @@ def declaration.identical.Input.identical_type_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_type]:
-    Source: 'src/declaration/identical.rs', lines 513:4-554:5 -/
+    Source: 'src/declaration/identical.rs', lines 519:4-560:5 -/
 def declaration.identical.Input.identical_type
   (self : parse.Input) (eq : declaration.identical.Equal)
   (i : declaration.Inductive) (block_params : Std.U32)
@@ -85384,7 +85754,7 @@ def declaration.identical.Equal.Insts.CoreDefaultDefault.default
   _root_.Aeneas.Std.Result.ok { exprs := hs, levels := hs1 }
 
 /-- [leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_block]: loop 1:
-    Source: 'src/declaration/identical.rs', lines 507:8-511:5 -/
+    Source: 'src/declaration/identical.rs', lines 513:8-517:5 -/
 @[rust_loop]
 def declaration.identical.Input.identical_block_loop0_loop0
   (iter : core.slice.iter.Iter declaration.Inductive) (self : parse.Input)
@@ -85408,7 +85778,7 @@ def declaration.identical.Input.identical_block_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_block]: loop 2:
-    Source: 'src/declaration/identical.rs', lines 489:12-498:13 -/
+    Source: 'src/declaration/identical.rs', lines 495:12-504:13 -/
 @[rust_loop]
 def declaration.identical.Input.identical_block_loop0_loop1
   (iter : core.slice.iter.Iter declaration.Constructor) (i : parse.Input)
@@ -85454,7 +85824,7 @@ def declaration.identical.Input.identical_block_loop0_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_block]: loop 0:
-    Source: 'src/declaration/identical.rs', lines 479:8-511:5 -/
+    Source: 'src/declaration/identical.rs', lines 485:8-517:5 -/
 @[rust_loop]
 def declaration.identical.Input.identical_block_loop0
   (iter : core.slice.iter.Iter declaration.Inductive) (self : parse.Input)
@@ -85531,7 +85901,7 @@ def declaration.identical.Input.identical_block_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_block]:
-    Source: 'src/declaration/identical.rs', lines 474:4-511:5 -/
+    Source: 'src/declaration/identical.rs', lines 480:4-517:5 -/
 def declaration.identical.Input.identical_block
   (self : parse.Input) (block : declaration.InductiveBlock) :
   Result (core.result.Result Bool (error_ast.Error error.Diagnostic))
@@ -85546,7 +85916,7 @@ def declaration.identical.Input.identical_block
     (alloc.vec.Vec.new Std.U32) used false false
 
 /-- [leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_mutual_definitions::{impl core::ops::function::FnMut<(&'_2 &'_0 leap_kernel::declaration::MutualDefinition,), bool> for leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_mutual_definitions::{closure#1}<'_0, '_1>}::call_mut]:
-    Source: 'src/declaration/identical.rs', lines 456:20-456:72 -/
+    Source: 'src/declaration/identical.rs', lines 462:20-462:72 -/
 def
   declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut
   (c : declaration.identical.Input.identical_mutual_definitions.closure_1)
@@ -85565,7 +85935,7 @@ def
   _root_.Aeneas.Std.Result.ok (b, c)
 
 /-- [leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_mutual_definitions::{impl core::ops::function::FnOnce<(&'_2 &'_0 leap_kernel::declaration::MutualDefinition,), bool> for leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_mutual_definitions::{closure#1}<'_0, '_1>}::call_once]:
-    Source: 'src/declaration/identical.rs', lines 456:20-456:72 -/
+    Source: 'src/declaration/identical.rs', lines 462:20-462:72 -/
 def
   declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0MutualDefinitionBool.call_once
   (c : declaration.identical.Input.identical_mutual_definitions.closure_1)
@@ -85578,7 +85948,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_mutual_definitions::{impl core::ops::function::FnOnce<(&'_2 &'_0 leap_kernel::declaration::MutualDefinition,), bool> for leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_mutual_definitions::{closure#1}<'_0, '_1>}]
-    Source: 'src/declaration/identical.rs', lines 456:20-456:72 -/
+    Source: 'src/declaration/identical.rs', lines 462:20-462:72 -/
 @[reducible]
 def
   declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0MutualDefinitionBool
@@ -85590,7 +85960,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_mutual_definitions::{impl core::ops::function::FnMut<(&'_2 &'_0 leap_kernel::declaration::MutualDefinition,), bool> for leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_mutual_definitions::{closure#1}<'_0, '_1>}]
-    Source: 'src/declaration/identical.rs', lines 456:20-456:72 -/
+    Source: 'src/declaration/identical.rs', lines 462:20-462:72 -/
 @[reducible]
 def
   declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool
@@ -85604,7 +85974,7 @@ def
 }
 
 /-- [leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_mutual_definitions::{impl core::ops::function::FnMut<(&'_0 leap_kernel::declaration::MutualDefinition,), u32> for leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_mutual_definitions::{closure}<'_0>}::call_mut]:
-    Source: 'src/declaration/identical.rs', lines 450:47-450:67 -/
+    Source: 'src/declaration/identical.rs', lines 456:47-456:67 -/
 def
   declaration.identical.Input.identical_mutual_definitions.closure.Insts.CoreOpsFunctionFnMutTupleShared0MutualDefinitionU32.call_mut
   (_ : declaration.identical.Input.identical_mutual_definitions.closure)
@@ -85615,7 +85985,7 @@ def
   _root_.Aeneas.Std.Result.ok (tupled_args.signature.name, ())
 
 /-- [leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_mutual_definitions::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::declaration::MutualDefinition,), u32> for leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_mutual_definitions::{closure}<'_0>}::call_once]:
-    Source: 'src/declaration/identical.rs', lines 450:47-450:67 -/
+    Source: 'src/declaration/identical.rs', lines 456:47-456:67 -/
 def
   declaration.identical.Input.identical_mutual_definitions.closure.Insts.CoreOpsFunctionFnOnceTupleShared0MutualDefinitionU32.call_once
   (_ : declaration.identical.Input.identical_mutual_definitions.closure)
@@ -85628,7 +85998,7 @@ def
   _root_.Aeneas.Std.Result.ok i
 
 /-- Trait implementation: [leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_mutual_definitions::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::declaration::MutualDefinition,), u32> for leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_mutual_definitions::{closure}<'_0>}]
-    Source: 'src/declaration/identical.rs', lines 450:47-450:67 -/
+    Source: 'src/declaration/identical.rs', lines 456:47-456:67 -/
 @[reducible]
 def
   declaration.identical.Input.identical_mutual_definitions.closure.Insts.CoreOpsFunctionFnOnceTupleShared0MutualDefinitionU32
@@ -85640,7 +86010,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_mutual_definitions::{impl core::ops::function::FnMut<(&'_0 leap_kernel::declaration::MutualDefinition,), u32> for leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_mutual_definitions::{closure}<'_0>}]
-    Source: 'src/declaration/identical.rs', lines 450:47-450:67 -/
+    Source: 'src/declaration/identical.rs', lines 456:47-456:67 -/
 @[reducible]
 def
   declaration.identical.Input.identical_mutual_definitions.closure.Insts.CoreOpsFunctionFnMutTupleShared0MutualDefinitionU32
@@ -85654,7 +86024,7 @@ def
 }
 
 /-- [leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_redeclaration::{impl core::ops::function::FnOnce<(u128,), bool> for leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_redeclaration::{closure}<'_0>}::call_once]:
-    Source: 'src/declaration/identical.rs', lines 413:85-413:106 -/
+    Source: 'src/declaration/identical.rs', lines 419:85-419:106 -/
 def
   declaration.identical.Input.identical_redeclaration.closure.Insts.CoreOpsFunctionFnOnceTupleU128Bool.call_once
   (c : declaration.identical.Input.identical_redeclaration.closure)
@@ -85664,7 +86034,7 @@ def
   _root_.Aeneas.Std.Result.ok (Decidable.decide (tupled_args = c))
 
 /-- Trait implementation: [leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_redeclaration::{impl core::ops::function::FnOnce<(u128,), bool> for leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_redeclaration::{closure}<'_0>}]
-    Source: 'src/declaration/identical.rs', lines 413:85-413:106 -/
+    Source: 'src/declaration/identical.rs', lines 419:85-419:106 -/
 @[reducible]
 def
   declaration.identical.Input.identical_redeclaration.closure.Insts.CoreOpsFunctionFnOnceTupleU128Bool
@@ -85697,7 +86067,7 @@ def declaration.identical.hints_equal
 mutual
 
 /-- [leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_redeclaration]:
-    Source: 'src/declaration/identical.rs', lines 357:4-445:5 -/
+    Source: 'src/declaration/identical.rs', lines 357:4-451:5 -/
 def declaration.identical.Input.identical_redeclaration
   (self : parse.Input) (new : declaration.Declaration) :
   Result (core.result.Result Bool (error_ast.Error error.Diagnostic))
@@ -85714,42 +86084,52 @@ def declaration.identical.Input.identical_redeclaration
     match o with
     | none => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok false)
     | some old =>
-      let eq ← declaration.identical.Equal.Insts.CoreDefaultDefault.default
-      let d ← lift (alloc.sync.Arc.deref old)
-      let (b, _) ← declaration.identical.Equal.signature eq self signature d
-      let same ←
-        if b
-        then
-          do
-          let d1 ← lift (alloc.sync.Arc.deref old)
-          let b1 ←
-            match d1.kind with
-            | env.Kind.Axiom => _root_.Aeneas.Std.Result.ok true
-            | _ => _root_.Aeneas.Std.Result.ok false
-          if b1
-          then
-            let d2 ← lift (alloc.sync.Arc.deref old)
-            let b2 := core.option.Option.is_none d2.identity
-            if b2
-            then
-              let d3 ← lift (alloc.sync.Arc.deref old)
-              if d3.unsafe_ = unsafe_
-              then
-                let d4 ← lift (alloc.sync.Arc.deref old)
-                _root_.Aeneas.Std.Result.ok (! d4.partial)
-              else _root_.Aeneas.Std.Result.ok false
-            else _root_.Aeneas.Std.Result.ok false
-          else _root_.Aeneas.Std.Result.ok false
-        else _root_.Aeneas.Std.Result.ok false
-      if same
-      then _root_.Aeneas.Std.Result.ok (core.result.Result.Ok true)
-      else
+      let b ← parse.views.Input.is_opaque_def self signature.name
+      if b
+      then
         let e ←
           error.ErrorDiagnostic.structured (core.convert.IntoFrom
             alloc.string.String.Insts.CoreConvertFromShared0Str)
             (error.KernelException.AlreadyDeclared signature.name) (toStr
             "conflicting duplicate declaration")
         _root_.Aeneas.Std.Result.ok (core.result.Result.Err e)
+      else
+        let eq ← declaration.identical.Equal.Insts.CoreDefaultDefault.default
+        let d ← lift (alloc.sync.Arc.deref old)
+        let (b1, _) ← declaration.identical.Equal.signature eq self signature d
+        let same ←
+          if b1
+          then
+            do
+            let d1 ← lift (alloc.sync.Arc.deref old)
+            let b2 ←
+              match d1.kind with
+              | env.Kind.Axiom => _root_.Aeneas.Std.Result.ok true
+              | _ => _root_.Aeneas.Std.Result.ok false
+            if b2
+            then
+              let d2 ← lift (alloc.sync.Arc.deref old)
+              let b3 := core.option.Option.is_none d2.identity
+              if b3
+              then
+                let d3 ← lift (alloc.sync.Arc.deref old)
+                if d3.unsafe_ = unsafe_
+                then
+                  let d4 ← lift (alloc.sync.Arc.deref old)
+                  _root_.Aeneas.Std.Result.ok (! d4.partial)
+                else _root_.Aeneas.Std.Result.ok false
+              else _root_.Aeneas.Std.Result.ok false
+            else _root_.Aeneas.Std.Result.ok false
+          else _root_.Aeneas.Std.Result.ok false
+        if same
+        then _root_.Aeneas.Std.Result.ok (core.result.Result.Ok true)
+        else
+          let e ←
+            error.ErrorDiagnostic.structured (core.convert.IntoFrom
+              alloc.string.String.Insts.CoreConvertFromShared0Str)
+              (error.KernelException.AlreadyDeclared signature.name) (toStr
+              "conflicting duplicate declaration")
+          _root_.Aeneas.Std.Result.ok (core.result.Result.Err e)
   | declaration.Declaration.Definition signature value hints safety =>
     let m ← env.Environment.impl.decls self.env
     let o ←
@@ -85761,55 +86141,66 @@ def declaration.identical.Input.identical_redeclaration
     match o with
     | none => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok false)
     | some old =>
-      let eq ← declaration.identical.Equal.Insts.CoreDefaultDefault.default
-      let d ← lift (alloc.sync.Arc.deref old)
-      let (b, eq1) ← declaration.identical.Equal.signature eq self signature d
-      let (s, same) ←
-        if b
-        then
-          do
-          let d1 ← lift (alloc.sync.Arc.deref old)
-          match d1.kind with
-          | env.Kind.Definition old_value old_hints =>
-            let d2 ← lift (alloc.sync.Arc.deref old)
-            let b1 ←
-              match safety with
-              | declaration.Safety.Unsafe => _root_.Aeneas.Std.Result.ok true
-              | _ => _root_.Aeneas.Std.Result.ok false
-            let same1 ←
-              if d2.unsafe_ = b1
-              then
-                do
-                let d3 ← lift (alloc.sync.Arc.deref old)
-                let b2 ←
-                  match safety with
-                  | declaration.Safety.Partial =>
-                    _root_.Aeneas.Std.Result.ok true
-                  | _ => _root_.Aeneas.Std.Result.ok false
-                if d3.partial = b2
-                then
-                  let b3 ← declaration.identical.hints_equal hints old_hints
-                  if b3
-                  then
-                    let (same2, _) ←
-                      declaration.identical.Equal.expr eq1 self.t value
-                        old_value
-                    _root_.Aeneas.Std.Result.ok same2
-                  else _root_.Aeneas.Std.Result.ok false
-                else _root_.Aeneas.Std.Result.ok false
-              else _root_.Aeneas.Std.Result.ok false
-            _root_.Aeneas.Std.Result.ok (signature, same1)
-          | _ => _root_.Aeneas.Std.Result.ok (signature, false)
-        else _root_.Aeneas.Std.Result.ok (signature, false)
-      if same
-      then _root_.Aeneas.Std.Result.ok (core.result.Result.Ok true)
-      else
+      let b ← parse.views.Input.is_opaque_def self signature.name
+      if b
+      then
         let e ←
           error.ErrorDiagnostic.structured (core.convert.IntoFrom
             alloc.string.String.Insts.CoreConvertFromShared0Str)
-            (error.KernelException.AlreadyDeclared s.name) (toStr
+            (error.KernelException.AlreadyDeclared signature.name) (toStr
             "conflicting duplicate declaration")
         _root_.Aeneas.Std.Result.ok (core.result.Result.Err e)
+      else
+        let eq ← declaration.identical.Equal.Insts.CoreDefaultDefault.default
+        let d ← lift (alloc.sync.Arc.deref old)
+        let (b1, eq1) ←
+          declaration.identical.Equal.signature eq self signature d
+        let (s, same) ←
+          if b1
+          then
+            do
+            let d1 ← lift (alloc.sync.Arc.deref old)
+            match d1.kind with
+            | env.Kind.Definition old_value old_hints =>
+              let d2 ← lift (alloc.sync.Arc.deref old)
+              let b2 ←
+                match safety with
+                | declaration.Safety.Unsafe => _root_.Aeneas.Std.Result.ok true
+                | _ => _root_.Aeneas.Std.Result.ok false
+              let same1 ←
+                if d2.unsafe_ = b2
+                then
+                  do
+                  let d3 ← lift (alloc.sync.Arc.deref old)
+                  let b3 ←
+                    match safety with
+                    | declaration.Safety.Partial =>
+                      _root_.Aeneas.Std.Result.ok true
+                    | _ => _root_.Aeneas.Std.Result.ok false
+                  if d3.partial = b3
+                  then
+                    let b4 ← declaration.identical.hints_equal hints old_hints
+                    if b4
+                    then
+                      let (same2, _) ←
+                        declaration.identical.Equal.expr eq1 self.t value
+                          old_value
+                      _root_.Aeneas.Std.Result.ok same2
+                    else _root_.Aeneas.Std.Result.ok false
+                  else _root_.Aeneas.Std.Result.ok false
+                else _root_.Aeneas.Std.Result.ok false
+              _root_.Aeneas.Std.Result.ok (signature, same1)
+            | _ => _root_.Aeneas.Std.Result.ok (signature, false)
+          else _root_.Aeneas.Std.Result.ok (signature, false)
+        if same
+        then _root_.Aeneas.Std.Result.ok (core.result.Result.Ok true)
+        else
+          let e ←
+            error.ErrorDiagnostic.structured (core.convert.IntoFrom
+              alloc.string.String.Insts.CoreConvertFromShared0Str)
+              (error.KernelException.AlreadyDeclared s.name) (toStr
+              "conflicting duplicate declaration")
+          _root_.Aeneas.Std.Result.ok (core.result.Result.Err e)
   | declaration.Declaration.Theorem signature value =>
     let m ← env.Environment.impl.decls self.env
     let o ←
@@ -85821,64 +86212,75 @@ def declaration.identical.Input.identical_redeclaration
     match o with
     | none => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok false)
     | some old =>
-      let eq ← declaration.identical.Equal.Insts.CoreDefaultDefault.default
-      let d ← lift (alloc.sync.Arc.deref old)
-      let (b, eq1) ← declaration.identical.Equal.signature eq self signature d
-      let same ←
-        if b
-        then
-          do
-          let d1 ← lift (alloc.sync.Arc.deref old)
-          let b1 ←
-            match d1.kind with
-            | env.Kind.Opaque => _root_.Aeneas.Std.Result.ok true
-            | _ => _root_.Aeneas.Std.Result.ok false
-          if b1
-          then
-            let d2 ← lift (alloc.sync.Arc.deref old)
-            if d2.unsafe_
-            then _root_.Aeneas.Std.Result.ok false
-            else
-              let d3 ← lift (alloc.sync.Arc.deref old)
-              if d3.partial
-              then _root_.Aeneas.Std.Result.ok false
-              else
-                let d4 ← lift (alloc.sync.Arc.deref old)
-                let o1 ←
-                  core.option.Option.as_deref (core.ops.deref.DerefArc
-                    env.Identity) d4.identity
-                match o1 with
-                | none => _root_.Aeneas.Std.Result.ok false
-                | some i =>
-                  match i with
-                  | env.Identity.Body old_value b2 =>
-                    if b2
-                    then
-                      let (same1, _) ←
-                        declaration.identical.Equal.expr eq1 self.t value
-                          old_value
-                      _root_.Aeneas.Std.Result.ok same1
-                    else _root_.Aeneas.Std.Result.ok false
-                  | env.Identity.Theorem fingerprint =>
-                    let f ←
-                      declaration.identical.Fingerprints.Insts.CoreDefaultDefault.default
-                    let (r, _) ←
-                      declaration.identical.Fingerprints.expr f self value
-                    core.result.Result.is_ok_and
-                      declaration.identical.Input.identical_redeclaration.closure.Insts.CoreOpsFunctionFnOnceTupleU128Bool
-                      r fingerprint
-                  | _ => _root_.Aeneas.Std.Result.ok false
-          else _root_.Aeneas.Std.Result.ok false
-        else _root_.Aeneas.Std.Result.ok false
-      if same
-      then _root_.Aeneas.Std.Result.ok (core.result.Result.Ok true)
-      else
+      let b ← parse.views.Input.is_opaque_def self signature.name
+      if b
+      then
         let e ←
           error.ErrorDiagnostic.structured (core.convert.IntoFrom
             alloc.string.String.Insts.CoreConvertFromShared0Str)
             (error.KernelException.AlreadyDeclared signature.name) (toStr
             "conflicting duplicate declaration")
         _root_.Aeneas.Std.Result.ok (core.result.Result.Err e)
+      else
+        let eq ← declaration.identical.Equal.Insts.CoreDefaultDefault.default
+        let d ← lift (alloc.sync.Arc.deref old)
+        let (b1, eq1) ←
+          declaration.identical.Equal.signature eq self signature d
+        let same ←
+          if b1
+          then
+            do
+            let d1 ← lift (alloc.sync.Arc.deref old)
+            let b2 ←
+              match d1.kind with
+              | env.Kind.Opaque => _root_.Aeneas.Std.Result.ok true
+              | _ => _root_.Aeneas.Std.Result.ok false
+            if b2
+            then
+              let d2 ← lift (alloc.sync.Arc.deref old)
+              if d2.unsafe_
+              then _root_.Aeneas.Std.Result.ok false
+              else
+                let d3 ← lift (alloc.sync.Arc.deref old)
+                if d3.partial
+                then _root_.Aeneas.Std.Result.ok false
+                else
+                  let d4 ← lift (alloc.sync.Arc.deref old)
+                  let o1 ←
+                    core.option.Option.as_deref (core.ops.deref.DerefArc
+                      env.Identity) d4.identity
+                  match o1 with
+                  | none => _root_.Aeneas.Std.Result.ok false
+                  | some i =>
+                    match i with
+                    | env.Identity.Body old_value b3 =>
+                      if b3
+                      then
+                        let (same1, _) ←
+                          declaration.identical.Equal.expr eq1 self.t value
+                            old_value
+                        _root_.Aeneas.Std.Result.ok same1
+                      else _root_.Aeneas.Std.Result.ok false
+                    | env.Identity.Theorem fingerprint =>
+                      let f ←
+                        declaration.identical.Fingerprints.Insts.CoreDefaultDefault.default
+                      let (r, _) ←
+                        declaration.identical.Fingerprints.expr f self value
+                      core.result.Result.is_ok_and
+                        declaration.identical.Input.identical_redeclaration.closure.Insts.CoreOpsFunctionFnOnceTupleU128Bool
+                        r fingerprint
+                    | _ => _root_.Aeneas.Std.Result.ok false
+            else _root_.Aeneas.Std.Result.ok false
+          else _root_.Aeneas.Std.Result.ok false
+        if same
+        then _root_.Aeneas.Std.Result.ok (core.result.Result.Ok true)
+        else
+          let e ←
+            error.ErrorDiagnostic.structured (core.convert.IntoFrom
+              alloc.string.String.Insts.CoreConvertFromShared0Str)
+              (error.KernelException.AlreadyDeclared signature.name) (toStr
+              "conflicting duplicate declaration")
+          _root_.Aeneas.Std.Result.ok (core.result.Result.Err e)
   | declaration.Declaration.Opaque signature value unsafe_ =>
     let m ← env.Environment.impl.decls self.env
     let o ←
@@ -85890,56 +86292,67 @@ def declaration.identical.Input.identical_redeclaration
     match o with
     | none => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok false)
     | some old =>
-      let eq ← declaration.identical.Equal.Insts.CoreDefaultDefault.default
-      let d ← lift (alloc.sync.Arc.deref old)
-      let (b, eq1) ← declaration.identical.Equal.signature eq self signature d
-      let same ←
-        if b
-        then
-          do
-          let d1 ← lift (alloc.sync.Arc.deref old)
-          let b1 ←
-            match d1.kind with
-            | env.Kind.Opaque => _root_.Aeneas.Std.Result.ok true
-            | _ => _root_.Aeneas.Std.Result.ok false
-          if b1
-          then
-            let d2 ← lift (alloc.sync.Arc.deref old)
-            if d2.unsafe_ = unsafe_
-            then
-              let d3 ← lift (alloc.sync.Arc.deref old)
-              if d3.partial
-              then _root_.Aeneas.Std.Result.ok false
-              else
-                let d4 ← lift (alloc.sync.Arc.deref old)
-                let o1 ←
-                  core.option.Option.as_deref (core.ops.deref.DerefArc
-                    env.Identity) d4.identity
-                match o1 with
-                | none => _root_.Aeneas.Std.Result.ok false
-                | some i =>
-                  match i with
-                  | env.Identity.Body old_value b2 =>
-                    if b2
-                    then _root_.Aeneas.Std.Result.ok false
-                    else
-                      let (same1, _) ←
-                        declaration.identical.Equal.expr eq1 self.t value
-                          old_value
-                      _root_.Aeneas.Std.Result.ok same1
-                  | _ => _root_.Aeneas.Std.Result.ok false
-            else _root_.Aeneas.Std.Result.ok false
-          else _root_.Aeneas.Std.Result.ok false
-        else _root_.Aeneas.Std.Result.ok false
-      if same
-      then _root_.Aeneas.Std.Result.ok (core.result.Result.Ok true)
-      else
+      let b ← parse.views.Input.is_opaque_def self signature.name
+      if b
+      then
         let e ←
           error.ErrorDiagnostic.structured (core.convert.IntoFrom
             alloc.string.String.Insts.CoreConvertFromShared0Str)
             (error.KernelException.AlreadyDeclared signature.name) (toStr
             "conflicting duplicate declaration")
         _root_.Aeneas.Std.Result.ok (core.result.Result.Err e)
+      else
+        let eq ← declaration.identical.Equal.Insts.CoreDefaultDefault.default
+        let d ← lift (alloc.sync.Arc.deref old)
+        let (b1, eq1) ←
+          declaration.identical.Equal.signature eq self signature d
+        let same ←
+          if b1
+          then
+            do
+            let d1 ← lift (alloc.sync.Arc.deref old)
+            let b2 ←
+              match d1.kind with
+              | env.Kind.Opaque => _root_.Aeneas.Std.Result.ok true
+              | _ => _root_.Aeneas.Std.Result.ok false
+            if b2
+            then
+              let d2 ← lift (alloc.sync.Arc.deref old)
+              if d2.unsafe_ = unsafe_
+              then
+                let d3 ← lift (alloc.sync.Arc.deref old)
+                if d3.partial
+                then _root_.Aeneas.Std.Result.ok false
+                else
+                  let d4 ← lift (alloc.sync.Arc.deref old)
+                  let o1 ←
+                    core.option.Option.as_deref (core.ops.deref.DerefArc
+                      env.Identity) d4.identity
+                  match o1 with
+                  | none => _root_.Aeneas.Std.Result.ok false
+                  | some i =>
+                    match i with
+                    | env.Identity.Body old_value b3 =>
+                      if b3
+                      then _root_.Aeneas.Std.Result.ok false
+                      else
+                        let (same1, _) ←
+                          declaration.identical.Equal.expr eq1 self.t value
+                            old_value
+                        _root_.Aeneas.Std.Result.ok same1
+                    | _ => _root_.Aeneas.Std.Result.ok false
+              else _root_.Aeneas.Std.Result.ok false
+            else _root_.Aeneas.Std.Result.ok false
+          else _root_.Aeneas.Std.Result.ok false
+        if same
+        then _root_.Aeneas.Std.Result.ok (core.result.Result.Ok true)
+        else
+          let e ←
+            error.ErrorDiagnostic.structured (core.convert.IntoFrom
+              alloc.string.String.Insts.CoreConvertFromShared0Str)
+              (error.KernelException.AlreadyDeclared signature.name) (toStr
+              "conflicting duplicate declaration")
+          _root_.Aeneas.Std.Result.ok (core.result.Result.Err e)
   | declaration.Declaration.Inductive block =>
     declaration.identical.Input.identical_block self block
   | declaration.Declaration.Quotient signature kind =>
@@ -85953,44 +86366,54 @@ def declaration.identical.Input.identical_redeclaration
     match o with
     | none => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok false)
     | some old =>
-      let eq ← declaration.identical.Equal.Insts.CoreDefaultDefault.default
-      let d ← lift (alloc.sync.Arc.deref old)
-      let (b, _) ← declaration.identical.Equal.signature eq self signature d
-      let same ←
-        if b
-        then
-          do
-          let d1 ← lift (alloc.sync.Arc.deref old)
-          if d1.unsafe_
-          then _root_.Aeneas.Std.Result.ok false
-          else
-            let d2 ← lift (alloc.sync.Arc.deref old)
-            if d2.partial
-            then _root_.Aeneas.Std.Result.ok false
-            else
-              let d3 ← lift (alloc.sync.Arc.deref old)
-              match d3.kind with
-              | env.Kind.Quot old_kind =>
-                let s ← declaration.QuotientKind.as_str kind
-                alloc.string.String.Insts.CoreCmpPartialEqStr.eq old_kind s
-              | _ => _root_.Aeneas.Std.Result.ok false
-        else _root_.Aeneas.Std.Result.ok false
-      if same
-      then _root_.Aeneas.Std.Result.ok (core.result.Result.Ok true)
-      else
+      let b ← parse.views.Input.is_opaque_def self signature.name
+      if b
+      then
         let e ←
           error.ErrorDiagnostic.structured (core.convert.IntoFrom
             alloc.string.String.Insts.CoreConvertFromShared0Str)
             (error.KernelException.AlreadyDeclared signature.name) (toStr
             "conflicting duplicate declaration")
         _root_.Aeneas.Std.Result.ok (core.result.Result.Err e)
+      else
+        let eq ← declaration.identical.Equal.Insts.CoreDefaultDefault.default
+        let d ← lift (alloc.sync.Arc.deref old)
+        let (b1, _) ← declaration.identical.Equal.signature eq self signature d
+        let same ←
+          if b1
+          then
+            do
+            let d1 ← lift (alloc.sync.Arc.deref old)
+            if d1.unsafe_
+            then _root_.Aeneas.Std.Result.ok false
+            else
+              let d2 ← lift (alloc.sync.Arc.deref old)
+              if d2.partial
+              then _root_.Aeneas.Std.Result.ok false
+              else
+                let d3 ← lift (alloc.sync.Arc.deref old)
+                match d3.kind with
+                | env.Kind.Quot old_kind =>
+                  let s ← declaration.QuotientKind.as_str kind
+                  alloc.string.String.Insts.CoreCmpPartialEqStr.eq old_kind s
+                | _ => _root_.Aeneas.Std.Result.ok false
+          else _root_.Aeneas.Std.Result.ok false
+        if same
+        then _root_.Aeneas.Std.Result.ok (core.result.Result.Ok true)
+        else
+          let e ←
+            error.ErrorDiagnostic.structured (core.convert.IntoFrom
+              alloc.string.String.Insts.CoreConvertFromShared0Str)
+              (error.KernelException.AlreadyDeclared signature.name) (toStr
+              "conflicting duplicate declaration")
+          _root_.Aeneas.Std.Result.ok (core.result.Result.Err e)
   | declaration.Declaration.MutualDefinitions defs safety =>
     let s := alloc.vec.Vec.deref defs
     declaration.identical.Input.identical_mutual_definitions self s safety
 partial_fixpoint
 
 /-- [leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_mutual_definitions]: loop 0:
-    Source: 'src/declaration/identical.rs', lines 464:8-471:9 -/
+    Source: 'src/declaration/identical.rs', lines 470:8-477:9 -/
 @[rust_loop]
 def declaration.identical.Input.identical_mutual_definitions_loop
   (iter : core.slice.iter.Iter declaration.MutualDefinition)
@@ -86014,7 +86437,7 @@ def declaration.identical.Input.identical_mutual_definitions_loop
 partial_fixpoint
 
 /-- [leap_kernel::declaration::identical::{leap_kernel::parse::Input}::identical_mutual_definitions]:
-    Source: 'src/declaration/identical.rs', lines 449:4-473:5 -/
+    Source: 'src/declaration/identical.rs', lines 455:4-479:5 -/
 def declaration.identical.Input.identical_mutual_definitions
   (self : parse.Input) (defs : Slice declaration.MutualDefinition)
   (safety : declaration.Safety) :
@@ -86247,8 +86670,205 @@ def core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1
   then _root_.Aeneas.Std.Result.ok (r, (b, v, back, d))
   else _root_.Aeneas.Std.Result.ok (r, (b, v, back, d))
 
+/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::opaque_mask]: loop 0:
+    Source: 'src/parse/views.rs', lines 288:8-311:5 -/
+@[rust_loop]
+def parse.views.ModuleViews.opaque_mask_loop
+  (expose_private_of : Slice Std.U32) (mv : parse.views.ModuleViews)
+  (expose_all : Bool) (current : Std.U32)
+  (private_visible : alloc.vec.Vec Std.U64) (i : Std.Usize) (s : Str) :
+  Result (_root_.Sum (core.result.Result (Option (alloc.sync.Arc
+    synthetic.OpaqueMask)) (error_ast.Error error.Diagnostic)) (alloc.sync.Arc
+    synthetic.OpaqueMask))
+  := do
+  let i1 := Slice.len expose_private_of
+  if i < i1
+  then
+    let module ← Slice.index_usize expose_private_of i
+    let o ←
+      storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+        U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+        core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+        (core.borrow.Borrow.Blanket Std.U32)
+        PairU32U32.Insts.Leap_kernelStoragePageRecord mv.modules module
+    let r ←
+      core.option.Option.ok_or o (toStr "unknown expose_private_of module")
+    match r with
+    | core.result.Result.Ok val =>
+      let s1 ←
+        if val = current
+        then _root_.Aeneas.Std.Result.ok (Sum.inl ())
+        else
+          do
+          let b ← parse.views.ModuleViews.includes mv current val
+          if b
+          then
+            let i2 ← lift (UScalar.cast .Usize val)
+            let word ← i2 / 64#usize
+            let i3 ← val % 64#u32
+            let bit ← lift (Std.U64.wrapping_shl 1#u64 i3)
+            let i4 ←
+              alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice
+                Std.U64) private_visible word
+            let i5 ← lift (i4 &&& bit)
+            if i5 != 0#u64
+            then
+              let e ←
+                core.convert.IntoFrom.into
+                  error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                  (toStr "duplicate expose_private_of module")
+              _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr e))
+            else
+              let (i6, index_mut_back) ←
+                alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
+                  Std.U64) private_visible word
+              let i7 ← lift (i6 ||| bit)
+              let i8 ← lift (Std.Usize.wrapping_add i 1#usize)
+              let private_visible1 := index_mut_back i7
+              _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inl (mv, expose_all,
+                current, private_visible1, i8, s)))
+          else _root_.Aeneas.Std.Result.ok (Sum.inl ())
+      let s2 ←
+        match s1 with
+        | Sum.inl _ =>
+          do
+          let e ←
+            core.convert.IntoFrom.into
+              error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+              "expose_private_of module is outside the module's imports")
+          _root_.Aeneas.Std.Result.ok (Sum.inl e)
+        | Sum.inr s3 =>
+          match s3 with
+          | Sum.inl t => _root_.Aeneas.Std.Result.ok (Sum.inr t)
+          | Sum.inr e => _root_.Aeneas.Std.Result.ok (Sum.inl e)
+      match s2 with
+      | Sum.inl e =>
+        _root_.Aeneas.Std.Result.ok (Sum.inl (core.result.Result.Err e))
+      | Sum.inr t =>
+        let (mv1, b, i2, v, i3, s3) := t
+        parse.views.ModuleViews.opaque_mask_loop expose_private_of mv1 b i2 v
+          i3 s3
+    | core.result.Result.Err e =>
+      let e1 ←
+        error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from» e
+      _root_.Aeneas.Std.Result.ok (Sum.inl (core.result.Result.Err e1))
+  else
+    let v ← lift (alloc.sync.Arc.deref mv.unexposed_owner)
+    let b ← alloc.vec.Vec.is_empty alloc.alloc.Global v
+    if b
+    then _root_.Aeneas.Std.Result.ok (Sum.inl (core.result.Result.Ok none))
+    else
+      let a ← lift (alloc.sync.Arc.clone mv.unexposed_owner)
+      let v1 ← alloc.vec.CloneVec.clone core.clone.CloneU32 mv.unexposed_native
+      let a1 ←
+        lift (alloc.sync.Arc.new
+          ({
+             unexposed_owner := a,
+             unexposed_native := v1,
+             current,
+             private_visible
+           } : synthetic.OpaqueMask))
+      _root_.Aeneas.Std.Result.ok (Sum.inr a1)
+partial_fixpoint monotonicity by kernel_monotonicity
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::opaque_mask]:
+    Source: 'src/parse/views.rs', lines 274:4-311:5 -/
+def parse.views.ModuleViews.opaque_mask
+  (self : parse.views.ModuleViews) (expose_all : Bool)
+  (expose_private_of : Slice Std.U32) :
+  Result (core.result.Result (Option (alloc.sync.Arc synthetic.OpaqueMask))
+    (error_ast.Error error.Diagnostic))
+  := do
+  let current ←
+    core.option.Option.expect self.current (toStr "an entered module")
+  if expose_all
+  then
+    let b ← core.slice.Slice.is_empty expose_private_of
+    if b
+    then _root_.Aeneas.Std.Result.ok (core.result.Result.Ok none)
+    else
+      let e ←
+        core.convert.IntoFrom.into
+          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+          "expose_private_of must be empty when expose_all is set")
+      _root_.Aeneas.Std.Result.ok (core.result.Result.Err e)
+  else
+    let b ← core.slice.Slice.is_empty expose_private_of
+    let private_visible ←
+      if b
+      then _root_.Aeneas.Std.Result.ok (alloc.vec.Vec.new Std.U64)
+      else
+        do
+        let i ← lift (UScalar.cast .Usize current)
+        let i1 ← i / 64#usize
+        let i2 ← lift (Std.Usize.wrapping_add i1 1#usize)
+        alloc.vec.from_elem core.clone.CloneU64 0#u64 i2
+    let s : _root_.Sum (core.result.Result (Option (alloc.sync.Arc
+      synthetic.OpaqueMask)) (error_ast.Error error.Diagnostic))
+      (alloc.sync.Arc synthetic.OpaqueMask) ←
+      parse.views.ModuleViews.opaque_mask_loop expose_private_of self
+        expose_all current private_visible 0#usize (toStr "an entered module")
+    match s with
+    | Sum.inl r => _root_.Aeneas.Std.Result.ok r
+    | Sum.inr a => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (some a))
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::select_opaque_mask]:
+    Source: 'src/parse/views.rs', lines 270:4-273:5 -/
+def parse.views.ModuleViews.select_opaque_mask
+  (self : parse.views.ModuleViews) (expose_all : Bool)
+  (expose_private_of : Slice Std.U32) :
+  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+    parse.views.ModuleViews)
+  := do
+  let r ← parse.views.ModuleViews.opaque_mask self expose_all expose_private_of
+  match r with
+  | core.result.Result.Ok val =>
+    _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (),
+      { self with current_opaque := val })
+  | core.result.Result.Err e =>
+    _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self)
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{impl core::ops::function::FnOnce<((),), core::result::Result<(), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{closure#1}<'_0, '_1, '_2>}::call_once]:
+    Source: 'src/parse/views.rs', lines 778:22-778:87 -/
+def
+  parse.views.Input.enter_module_view.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
+  (c : parse.views.Input.enter_module_view.closure_1) (_ : Unit) :
+  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+    parse.views.Input.enter_module_view.closure_1)
+  := do
+  let (mv, b, s) := c
+  let (r, mv1) ← parse.views.ModuleViews.select_opaque_mask mv b s
+  _root_.Aeneas.Std.Result.ok (r, (mv1, b, s))
+
+/-- [core::result::{core::result::Result<T, E>}::and_then::<(), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>, (), leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{closure#1}<_, _, _>>]:
+    Source: '/rustc/library/core/src/result.rs', lines 1485:4-1487:64
+    Name pattern: [core::result::{core::result::Result<@T, @E>}::and_then]
+    Visibility: public -/
+@[rust_fun "core::result::{core::result::Result<@T, @E>}::and_then"]
+def
+  core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_1
+  (self : core.result.Result Unit (error_ast.Error error.Diagnostic))
+  (op : parse.views.Input.enter_module_view.closure_1) :
+  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+    parse.views.Input.enter_module_view.closure_1)
+  := do
+  let (mv, b, s) := op
+  let (r, b1, back) ←
+    match self with
+    | core.result.Result.Ok _ =>
+      do
+      let (r1, c) ←
+        parse.views.Input.enter_module_view.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
+          op ()
+      _root_.Aeneas.Std.Result.ok (r1, false, let (mv1, _, _) := c
+                                              mv1)
+    | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (self, true, mv)
+  if b1
+  then _root_.Aeneas.Std.Result.ok (r, (back, b, s))
+  else _root_.Aeneas.Std.Result.ok (r, (back, b, s))
+
 /-- [leap_kernel::parse::views::prop_cheap]: loop 0:
-    Source: 'src/parse/views.rs', lines 495:4-497:5 -/
+    Source: 'src/parse/views.rs', lines 588:4-590:5 -/
 @[rust_loop]
 def parse.views.prop_cheap_loop0
   (t : term.Terms) (e : Std.U32) : Result Std.U32 := do
@@ -86260,7 +86880,7 @@ def parse.views.prop_cheap_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::prop_cheap]: loop 1:
-    Source: 'src/parse/views.rs', lines 499:4-502:5 -/
+    Source: 'src/parse/views.rs', lines 592:4-595:5 -/
 @[rust_loop]
 def parse.views.prop_cheap_loop1
   (t : term.Terms) (e : Std.U32) (args : Std.Usize) :
@@ -86276,7 +86896,7 @@ def parse.views.prop_cheap_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::prop_cheap]: loop 2:
-    Source: 'src/parse/views.rs', lines 506:4-512:1 -/
+    Source: 'src/parse/views.rs', lines 599:4-605:1 -/
 @[rust_loop]
 def parse.views.prop_cheap_loop2
   (t : term.Terms) (args : Std.Usize) (p : Std.U32) :
@@ -86295,7 +86915,7 @@ def parse.views.prop_cheap_loop2
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::prop_cheap]:
-    Source: 'src/parse/views.rs', lines 493:0-512:1 -/
+    Source: 'src/parse/views.rs', lines 586:0-605:1 -/
 def parse.views.prop_cheap
   (t : term.Terms) (env1 : env.Environment) (ty : Std.U32) : Result Bool := do
   let e ← parse.views.prop_cheap_loop0 t ty
@@ -86324,7 +86944,7 @@ def parse.views.prop_cheap
   | _ => _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::parse::views::subsumes::{impl core::ops::function::Fn<(&'_0 leap_kernel::env::Decl,), bool> for leap_kernel::parse::views::subsumes::{closure}}::call]:
-    Source: 'src/parse/views.rs', lines 482:18-485:5 -/
+    Source: 'src/parse/views.rs', lines 572:18-575:5 -/
 def
   parse.views.subsumes.closure.Insts.CoreOpsFunctionFnTupleShared0DeclBool.call
   (_ : parse.views.subsumes.closure) (tupled_args : env.Decl) :
@@ -86351,57 +86971,106 @@ def
       | _ => _root_.Aeneas.Std.Result.ok false
   else _root_.Aeneas.Std.Result.ok false
 
-/-- [leap_kernel::parse::views::subsumes]:
-    Source: 'src/parse/views.rs', lines 477:0-490:1 -/
-def parse.views.subsumes
-  (t : term.Terms) (env1 : env.Environment) (a : Std.U32) (b : Std.U32) :
+/-- [leap_kernel::parse::views::axiom_form::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<leap_kernel::synthetic::OpaqueMask>,), bool> for leap_kernel::parse::views::axiom_form::{closure}<'_0, '_1>}::call_once]:
+    Source: 'src/parse/views.rs', lines 555:97-555:118 -/
+def
+  parse.views.axiom_form.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcOpaqueMaskBool.call_once
+  (c : parse.views.axiom_form.closure)
+  (tupled_args : alloc.sync.Arc synthetic.OpaqueMask) :
   Result Bool
   := do
-  let r ← env.Environment.get env1 a
-  let r1 ← env.Environment.get env1 b
-  match r with
-  | core.result.Result.Ok a1 =>
-    match r1 with
-    | core.result.Result.Ok b1 =>
-      let b2 ←
-        alloc.vec.partial_eq.PartialEqVec.ne core.cmp.PartialEqU32 a1.params
-          b1.params
-      if b2
+  let om ← lift (alloc.sync.Arc.deref tupled_args)
+  synthetic.OpaqueMask.is_hidden om c
+
+/-- Trait implementation: [leap_kernel::parse::views::axiom_form::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<leap_kernel::synthetic::OpaqueMask>,), bool> for leap_kernel::parse::views::axiom_form::{closure}<'_0, '_1>}]
+    Source: 'src/parse/views.rs', lines 555:97-555:118 -/
+@[reducible]
+def
+  parse.views.axiom_form.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcOpaqueMaskBool
+  : core.ops.function.FnOnce parse.views.axiom_form.closure (alloc.sync.Arc
+  synthetic.OpaqueMask) Bool := {
+  call_once :=
+    parse.views.axiom_form.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcOpaqueMaskBool.call_once
+}
+
+/-- [leap_kernel::parse::views::axiom_form]:
+    Source: 'src/parse/views.rs', lines 553:0-556:1 -/
+def parse.views.axiom_form
+  (mask : Option (alloc.sync.Arc synthetic.OpaqueMask)) («name» : Std.U32)
+  (d : env.Decl) :
+  Result Bool
+  := do
+  let (k, b) ←
+    match d.kind with
+    | env.Kind.Axiom => _root_.Aeneas.Std.Result.ok (env.Kind.Axiom, true)
+    | env.Kind.Opaque => _root_.Aeneas.Std.Result.ok (env.Kind.Opaque, false)
+    | _ => _root_.Aeneas.Std.Result.ok (d.kind, false)
+  if b
+  then _root_.Aeneas.Std.Result.ok true
+  else
+    let b1 ←
+      match k with
+      | env.Kind.Definition _ _ => _root_.Aeneas.Std.Result.ok true
+      | _ => _root_.Aeneas.Std.Result.ok false
+    if b1
+    then
+      if d.partial
       then _root_.Aeneas.Std.Result.ok false
       else
-        let b3 ← term.Terms.same_structure t a1.ty b1.ty
-        if b3
+        let o ← core.option.Option.as_ref mask
+        core.option.Option.is_some_and
+          parse.views.axiom_form.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcOpaqueMaskBool
+          o «name»
+    else _root_.Aeneas.Std.Result.ok false
+
+/-- [leap_kernel::parse::views::subsumes]:
+    Source: 'src/parse/views.rs', lines 561:0-583:1 -/
+def parse.views.subsumes
+  (t : term.Terms) (env1 : env.Environment)
+  («opaque» : Option (alloc.sync.Arc synthetic.OpaqueMask)) (a_name : Std.U32)
+  (b_name : Std.U32) :
+  Result Bool
+  := do
+  let r ← env.Environment.get env1 a_name
+  let r1 ← env.Environment.get env1 b_name
+  match r with
+  | core.result.Result.Ok a =>
+    match r1 with
+    | core.result.Result.Ok b =>
+      let b1 ←
+        alloc.vec.partial_eq.PartialEqVec.ne core.cmp.PartialEqU32 a.params
+          b.params
+      if b1
+      then _root_.Aeneas.Std.Result.ok false
+      else
+        let b2 ← term.Terms.same_structure t a.ty b.ty
+        if b2
         then
-          let b4 ←
+          let b3 ←
             parse.views.subsumes.closure.Insts.CoreOpsFunctionFnTupleShared0DeclBool.call
-              () a1
-          if b4
+              () a
+          if b3
           then
-            let b5 ←
+            let b4 ←
               parse.views.subsumes.closure.Insts.CoreOpsFunctionFnTupleShared0DeclBool.call
-                () b1
-            if b5
+                () b
+            if b4
             then _root_.Aeneas.Std.Result.ok true
             else
-              let b6 ←
-                match b1.kind with
-                | env.Kind.Axiom => _root_.Aeneas.Std.Result.ok true
-                | _ => _root_.Aeneas.Std.Result.ok false
-              if b6
-              then _root_.Aeneas.Std.Result.ok (! b1.unsafe_)
+              let b5 ← parse.views.axiom_form «opaque» b_name b
+              if b5
+              then _root_.Aeneas.Std.Result.ok (! b.unsafe_)
               else _root_.Aeneas.Std.Result.ok false
           else
-            let b5 ←
-              match a1.kind with
-              | env.Kind.Axiom =>
-                match b1.kind with
-                | env.Kind.Axiom => _root_.Aeneas.Std.Result.ok true
-                | _ => _root_.Aeneas.Std.Result.ok false
-              | _ => _root_.Aeneas.Std.Result.ok false
-            if b5
+            let b4 ← parse.views.axiom_form «opaque» a_name a
+            if b4
             then
-              if a1.unsafe_ = b1.unsafe_
-              then parse.views.prop_cheap t env1 a1.ty
+              let b5 ← parse.views.axiom_form «opaque» b_name b
+              if b5
+              then
+                if a.unsafe_ = b.unsafe_
+                then parse.views.prop_cheap t env1 a.ty
+                else _root_.Aeneas.Std.Result.ok false
               else _root_.Aeneas.Std.Result.ok false
             else _root_.Aeneas.Std.Result.ok false
         else _root_.Aeneas.Std.Result.ok false
@@ -86431,7 +87100,7 @@ def alloc.vec.VecU32.Insts.Leap_kernelStoragePageRecord : storage.PageRecord
 }
 
 /-- [leap_kernel::parse::views::add_dependents]: loop 0:
-    Source: 'src/parse/views.rs', lines 469:4-472:5 -/
+    Source: 'src/parse/views.rs', lines 546:4-549:5 -/
 @[rust_loop]
 def parse.views.add_dependents_loop
   (parents : Slice Std.U32) (dependents : Slice (alloc.vec.Vec Std.Usize))
@@ -86452,7 +87121,7 @@ def parse.views.add_dependents_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::add_dependents]:
-    Source: 'src/parse/views.rs', lines 467:0-473:1 -/
+    Source: 'src/parse/views.rs', lines 544:0-550:1 -/
 @[reducible]
 def parse.views.add_dependents
   (dependents : Slice (alloc.vec.Vec Std.Usize)) (parents : Slice Std.U32)
@@ -86462,7 +87131,7 @@ def parse.views.add_dependents
   parse.views.add_dependents_loop parents dependents module 0#usize
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::name_precedes]: loop 0:
-    Source: 'src/parse/views.rs', lines 370:14-377:5 -/
+    Source: 'src/parse/views.rs', lines 447:14-454:5 -/
 @[rust_loop]
 def parse.views.ModuleViews.name_precedes_loop
   (left : Slice Std.U8) (right : Slice Std.U8) (i : Std.Usize) :
@@ -86495,7 +87164,7 @@ def parse.views.ModuleViews.name_precedes_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::name_precedes]:
-    Source: 'src/parse/views.rs', lines 366:4-377:5 -/
+    Source: 'src/parse/views.rs', lines 443:4-454:5 -/
 def parse.views.ModuleViews.name_precedes
   (self : parse.views.ModuleViews) (left : Std.Usize) (right : Std.Usize) :
   Result Bool
@@ -86513,7 +87182,7 @@ def parse.views.ModuleViews.name_precedes
   parse.views.ModuleViews.name_precedes_loop left1 right1 0#usize
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::pop_ready]: loop 0:
-    Source: 'src/parse/views.rs', lines 403:8-414:9 -/
+    Source: 'src/parse/views.rs', lines 480:8-491:9 -/
 @[rust_loop]
 def parse.views.ModuleViews.pop_ready_loop
   (self : parse.views.ModuleViews) (ready : alloc.vec.Vec Std.Usize)
@@ -86570,7 +87239,7 @@ def parse.views.ModuleViews.pop_ready_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::pop_ready]:
-    Source: 'src/parse/views.rs', lines 393:4-417:5 -/
+    Source: 'src/parse/views.rs', lines 470:4-494:5 -/
 def parse.views.ModuleViews.pop_ready
   (self : parse.views.ModuleViews) (ready : alloc.vec.Vec Std.Usize) :
   Result ((Option Std.Usize) × (alloc.vec.Vec Std.Usize))
@@ -86598,7 +87267,7 @@ def parse.views.ModuleViews.pop_ready
       _root_.Aeneas.Std.Result.ok (some first, ready3)
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::push_ready]: loop 0:
-    Source: 'src/parse/views.rs', lines 382:8-390:9 -/
+    Source: 'src/parse/views.rs', lines 459:8-467:9 -/
 @[rust_loop]
 def parse.views.ModuleViews.push_ready_loop
   (self : parse.views.ModuleViews) (ready : alloc.vec.Vec Std.Usize)
@@ -86632,7 +87301,7 @@ def parse.views.ModuleViews.push_ready_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::push_ready]:
-    Source: 'src/parse/views.rs', lines 379:4-392:5 -/
+    Source: 'src/parse/views.rs', lines 456:4-469:5 -/
 def parse.views.ModuleViews.push_ready
   (self : parse.views.ModuleViews) (ready : alloc.vec.Vec Std.Usize)
   (module : Std.Usize) :
@@ -86648,7 +87317,7 @@ def parse.views.ModuleViews.push_ready
   _root_.Aeneas.Std.Result.ok (index_mut_back module)
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::release_dependents]: loop 0:
-    Source: 'src/parse/views.rs', lines 357:8-364:9 -/
+    Source: 'src/parse/views.rs', lines 434:8-441:9 -/
 @[rust_loop]
 def parse.views.ModuleViews.release_dependents_loop
   (dependents : Slice Std.Usize) (self : parse.views.ModuleViews)
@@ -86675,7 +87344,7 @@ def parse.views.ModuleViews.release_dependents_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::release_dependents]:
-    Source: 'src/parse/views.rs', lines 350:4-365:5 -/
+    Source: 'src/parse/views.rs', lines 427:4-442:5 -/
 @[reducible]
 def parse.views.ModuleViews.release_dependents
   (self : parse.views.ModuleViews) (dependents : Slice Std.Usize)
@@ -86686,7 +87355,7 @@ def parse.views.ModuleViews.release_dependents
     ready 0#usize
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::canonical_ranks]: loop 0:
-    Source: 'src/parse/views.rs', lines 330:8-340:9 -/
+    Source: 'src/parse/views.rs', lines 407:8-417:9 -/
 @[rust_loop]
 def parse.views.ModuleViews.canonical_ranks_loop0
   (mv : parse.views.ModuleViews) (current : Std.Usize)
@@ -86743,7 +87412,7 @@ def parse.views.ModuleViews.canonical_ranks_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::canonical_ranks]: loop 1:
-    Source: 'src/parse/views.rs', lines 343:8-347:9 -/
+    Source: 'src/parse/views.rs', lines 420:8-424:9 -/
 @[rust_loop]
 def parse.views.ModuleViews.canonical_ranks_loop1
   (ready : alloc.vec.Vec Std.Usize) (mv : parse.views.ModuleViews)
@@ -86774,7 +87443,7 @@ def parse.views.ModuleViews.canonical_ranks_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::canonical_ranks]:
-    Source: 'src/parse/views.rs', lines 323:4-349:5 -/
+    Source: 'src/parse/views.rs', lines 400:4-426:5 -/
 def parse.views.ModuleViews.canonical_ranks
   (self : parse.views.ModuleViews) : Result (alloc.vec.Vec Std.Usize) := do
   let i ←
@@ -86798,7 +87467,7 @@ def parse.views.ModuleViews.canonical_ranks
     dependents1 ranks 1#usize
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::select::{closure}::{impl core::ops::function::FnOnce<(u32,), usize> for leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::select::{closure}::{closure}<'_0>}::call_once]:
-    Source: 'src/parse/views.rs', lines 305:76-305:105 -/
+    Source: 'src/parse/views.rs', lines 382:76-382:105 -/
 def
   parse.views.ModuleViews.select.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleU32Usize.call_once
   (c : parse.views.ModuleViews.select.closure.closure') (tupled_args : Std.U32)
@@ -86809,7 +87478,7 @@ def
   alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice Std.Usize) c i
 
 /-- Trait implementation: [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::select::{closure}::{impl core::ops::function::FnOnce<(u32,), usize> for leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::select::{closure}::{closure}<'_0>}]
-    Source: 'src/parse/views.rs', lines 305:76-305:105 -/
+    Source: 'src/parse/views.rs', lines 382:76-382:105 -/
 @[reducible]
 def
   parse.views.ModuleViews.select.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleU32Usize
@@ -86820,7 +87489,7 @@ def
 }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::select::{impl core::ops::function::Fn<(u32,), usize> for leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::select::{closure}<'_0, '_1>}::call]:
-    Source: 'src/parse/views.rs', lines 305:35-305:106 -/
+    Source: 'src/parse/views.rs', lines 382:35-382:106 -/
 def
   parse.views.ModuleViews.select.closure.Insts.CoreOpsFunctionFnTupleU32Usize.call
   (c : parse.views.ModuleViews.select.closure) (tupled_args : Std.U32) :
@@ -86833,7 +87502,7 @@ def
     o 0#usize v
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::select]: loop 0:
-    Source: 'src/parse/views.rs', lines 291:14-321:5 -/
+    Source: 'src/parse/views.rs', lines 368:14-398:5 -/
 @[rust_loop]
 def parse.views.ModuleViews.select_loop
   (mv : parse.views.ModuleViews) (t : term.Terms) (env1 : env.Environment)
@@ -86857,10 +87526,10 @@ def parse.views.ModuleViews.select_loop
         parse.views.ModuleViews.select_loop mv t env1 display ranks copies
           (some c) i2
       | some prev =>
-        let b1 ← parse.views.subsumes t env1 c prev
+        let b1 ← parse.views.subsumes t env1 mv.current_opaque c prev
         if b1
         then
-          let b2 ← parse.views.subsumes t env1 prev c
+          let b2 ← parse.views.subsumes t env1 mv.current_opaque prev c
           if b2
           then
             let b3 := core.option.Option.is_none ranks
@@ -86892,7 +87561,7 @@ def parse.views.ModuleViews.select_loop
             parse.views.ModuleViews.select_loop mv t env1 display ranks copies
               (some c) i2
         else
-          let b2 ← parse.views.subsumes t env1 prev c
+          let b2 ← parse.views.subsumes t env1 mv.current_opaque prev c
           if b2
           then
             parse.views.ModuleViews.select_loop mv t env1 display ranks copies
@@ -86934,7 +87603,7 @@ def parse.views.ModuleViews.select_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::select]:
-    Source: 'src/parse/views.rs', lines 287:4-321:5 -/
+    Source: 'src/parse/views.rs', lines 364:4-398:5 -/
 def parse.views.ModuleViews.select
   (self : parse.views.ModuleViews) (t : term.Terms) (env1 : env.Environment)
   (display : Std.U32) (ranks : Option (alloc.vec.Vec Std.Usize)) :
@@ -86952,7 +87621,7 @@ def parse.views.ModuleViews.select
     0#usize
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::select_all]: loop 0:
-    Source: 'src/parse/views.rs', lines 271:14-285:5 -/
+    Source: 'src/parse/views.rs', lines 348:14-362:5 -/
 @[rust_loop]
 def parse.views.ModuleViews.select_all_loop
   (self : parse.views.ModuleViews) (t : term.Terms) (env1 : env.Environment)
@@ -86990,7 +87659,7 @@ def parse.views.ModuleViews.select_all_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::select_all]:
-    Source: 'src/parse/views.rs', lines 267:4-285:5 -/
+    Source: 'src/parse/views.rs', lines 344:4-362:5 -/
 def parse.views.ModuleViews.select_all
   (self : parse.views.ModuleViews) (t : term.Terms) (env1 : env.Environment) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
@@ -87018,29 +87687,29 @@ def parse.views.ModuleViews.select_all
       _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (),
         { mv with «local» := local1 })
 
-/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{impl core::ops::function::FnOnce<((),), core::result::Result<(), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{closure#1}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/parse/views.rs', lines 603:22-603:68 -/
+/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{impl core::ops::function::FnOnce<((),), core::result::Result<(), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>>> for leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{closure#2}<'_0, '_1, '_2>}::call_once]:
+    Source: 'src/parse/views.rs', lines 779:22-779:68 -/
 def
-  parse.views.Input.enter_module_view.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
-  (c : parse.views.Input.enter_module_view.closure_1) (_ : Unit) :
+  parse.views.Input.enter_module_view.closure_2.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
+  (c : parse.views.Input.enter_module_view.closure_2) (_ : Unit) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
-    parse.views.Input.enter_module_view.closure_1)
+    parse.views.Input.enter_module_view.closure_2)
   := do
   let (t, e, mv) := c
   let (r, mv1) ← parse.views.ModuleViews.select_all mv t e
   _root_.Aeneas.Std.Result.ok (r, (t, e, mv1))
 
-/-- [core::result::{core::result::Result<T, E>}::and_then::<(), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>, (), leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{closure#1}<_, _, _>>]:
+/-- [core::result::{core::result::Result<T, E>}::and_then::<(), leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>, (), leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{closure#2}<_, _, _>>]:
     Source: '/rustc/library/core/src/result.rs', lines 1485:4-1487:64
     Name pattern: [core::result::{core::result::Result<@T, @E>}::and_then]
     Visibility: public -/
 @[rust_fun "core::result::{core::result::Result<@T, @E>}::and_then"]
 def
-  core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_1
+  core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_2
   (self : core.result.Result Unit (error_ast.Error error.Diagnostic))
-  (op : parse.views.Input.enter_module_view.closure_1) :
+  (op : parse.views.Input.enter_module_view.closure_2) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
-    parse.views.Input.enter_module_view.closure_1)
+    parse.views.Input.enter_module_view.closure_2)
   := do
   let (t, e, mv) := op
   let (r, b, back) ←
@@ -87048,7 +87717,7 @@ def
     | core.result.Result.Ok _ =>
       do
       let (r1, c) ←
-        parse.views.Input.enter_module_view.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
+        parse.views.Input.enter_module_view.closure_2.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
           op ()
       _root_.Aeneas.Std.Result.ok (r1, false, let (_, _, mv1) := c
                                               mv1)
@@ -87656,7 +88325,7 @@ def parse.artifact.wire.index32
     r ()
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::artifact_imports]:
-    Source: 'src/parse/views.rs', lines 848:4-852:5 -/
+    Source: 'src/parse/views.rs', lines 1036:4-1040:5 -/
 def parse.views.Input.artifact_imports
   (self : parse.Input) (module : Std.U32) (dependency : Std.U32) :
   Result Bool
@@ -87685,7 +88354,7 @@ def parse.views.Input.artifact_imports
       else _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::native_module_index]:
-    Source: 'src/parse/views.rs', lines 845:4-847:5 -/
+    Source: 'src/parse/views.rs', lines 1033:4-1035:5 -/
 def parse.views.Input.native_module_index
   (self : parse.Input) («name» : Str) : Result (Option Std.U32) := do
   let o ←
@@ -87798,7 +88467,7 @@ def storage.packed.MappedArtifactRows.name
   | none => _root_.Aeneas.Std.Result.ok none
 
 /-- [leap_kernel::parse::artifact::{leap_kernel::parse::artifact::InstalledRows}::get::{impl core::ops::function::FnOnce<((u32, bool),), u32> for leap_kernel::parse::artifact::{leap_kernel::parse::artifact::InstalledRows}::get::{closure}}::call_once]:
-    Source: 'src/artifact/mod.rs', lines 100:53-100:71 -/
+    Source: 'src/artifact/mod.rs', lines 104:53-104:71 -/
 def
   parse.artifact.InstalledRows.get.closure.Insts.CoreOpsFunctionFnOnceTuplePairU32BoolU32.call_once
   (_ : parse.artifact.InstalledRows.get.closure)
@@ -87809,7 +88478,7 @@ def
   _root_.Aeneas.Std.Result.ok level
 
 /-- Trait implementation: [leap_kernel::parse::artifact::{leap_kernel::parse::artifact::InstalledRows}::get::{impl core::ops::function::FnOnce<((u32, bool),), u32> for leap_kernel::parse::artifact::{leap_kernel::parse::artifact::InstalledRows}::get::{closure}}]
-    Source: 'src/artifact/mod.rs', lines 100:53-100:71 -/
+    Source: 'src/artifact/mod.rs', lines 104:53-104:71 -/
 @[reducible]
 def
   parse.artifact.InstalledRows.get.closure.Insts.CoreOpsFunctionFnOnceTuplePairU32BoolU32
@@ -87820,7 +88489,7 @@ def
 }
 
 /-- [leap_kernel::parse::artifact::{leap_kernel::parse::artifact::InstalledRows}::get]:
-    Source: 'src/artifact/mod.rs', lines 97:4-104:5 -/
+    Source: 'src/artifact/mod.rs', lines 101:4-108:5 -/
 def parse.artifact.InstalledRows.get
   (self : parse.artifact.InstalledRows) (table1 : parse.artifact.arena.Table)
   (index : Std.Usize) :
@@ -87840,7 +88509,7 @@ def parse.artifact.InstalledRows.get
     storage.packed.MappedArtifactRows.declaration self index
 
 /-- [leap_kernel::parse::artifact::{impl leap_kernel::storage::PageRecord for (u32, alloc::sync::Arc<leap_kernel::parse::artifact::Installed>)}::decoded_bytes]:
-    Source: 'src/artifact/mod.rs', lines 68:4-70:5 -/
+    Source: 'src/artifact/mod.rs', lines 72:4-74:5 -/
 def PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord.decoded_bytes
   (_ : Slice (Std.U32 × (alloc.sync.Arc parse.artifact.Installed))) :
   Result Std.Usize
@@ -87848,7 +88517,7 @@ def PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord.decoded_bytes
   _root_.Aeneas.Std.Result.fail panic
 
 /-- [leap_kernel::parse::artifact::{impl leap_kernel::storage::PageRecord for (u32, alloc::sync::Arc<leap_kernel::parse::artifact::Installed>)}::decode]:
-    Source: 'src/artifact/mod.rs', lines 65:4-67:5 -/
+    Source: 'src/artifact/mod.rs', lines 69:4-71:5 -/
 def PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord.decode
   (_ : flat.Image) (_ : Std.Usize) :
   Result (Std.U32 × (alloc.sync.Arc parse.artifact.Installed))
@@ -87856,7 +88525,7 @@ def PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord.decode
   _root_.Aeneas.Std.Result.fail panic
 
 /-- Trait implementation: [leap_kernel::parse::artifact::{impl leap_kernel::storage::PageRecord for (u32, alloc::sync::Arc<leap_kernel::parse::artifact::Installed>)}]
-    Source: 'src/artifact/mod.rs', lines 64:0-71:1 -/
+    Source: 'src/artifact/mod.rs', lines 68:0-75:1 -/
 @[reducible]
 def PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord : storage.PageRecord
   (Std.U32 × (alloc.sync.Arc parse.artifact.Installed)) := {
@@ -87866,7 +88535,7 @@ def PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord : storage.PageRecord
 }
 
 /-- [leap_kernel::parse::artifact::imported_declaration]:
-    Source: 'src/artifact/mod.rs', lines 144:0-163:1 -/
+    Source: 'src/artifact/mod.rs', lines 148:0-167:1 -/
 def parse.artifact.imported_declaration
   (input : parse.Input) (importing : Std.U32) («name» : Std.U32) :
   Result (Option (Std.U32 × Std.U32 × (alloc.sync.Arc
@@ -87936,7 +88605,7 @@ def storage.packed.MappedArtifactRows.address
   | none => _root_.Aeneas.Std.Result.ok none
 
 /-- [leap_kernel::parse::artifact::{leap_kernel::parse::artifact::InstalledRows}::address]:
-    Source: 'src/artifact/mod.rs', lines 110:4-112:5 -/
+    Source: 'src/artifact/mod.rs', lines 114:4-116:5 -/
 def parse.artifact.InstalledRows.address
   (self : parse.artifact.InstalledRows) (index : Std.Usize) :
   Result (Option ((Array Std.U8 32#usize) × Std.U32))
@@ -88821,6 +89490,19 @@ def expr_ast.Node.Insts.CoreHashHash : core.hash.Hash expr_ast.Node := {
     expr_ast.Node.Insts.CoreHashHash.hash corehashHasherInst
 }
 
+/-- [leap_kernel::synthetic::{leap_kernel::synthetic::Context}::LIVE]
+    Source: 'src/synthetic.rs', lines 103:4-109:6 -/
+@[global_simps, irreducible]
+def synthetic.Context.LIVE : synthetic.Context :=
+  let a := Array.repeat 25#usize none
+  {
+    generation := 0#u64,
+    names := a,
+    known := nbe.Known.NONE,
+    live := true,
+    «opaque» := none
+  }
+
 /-- [leap_kernel::nbe::literal_dependency_names]:
     Source: 'src/nbe.rs', lines 1268:0-1275:1 -/
 def nbe.literal_dependency_names
@@ -89607,7 +90289,7 @@ def parse.artifact.wire.Reader.row
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::parse::artifact::{leap_kernel::parse::artifact::InstalledRows}::level]:
-    Source: 'src/artifact/mod.rs', lines 106:4-108:5 -/
+    Source: 'src/artifact/mod.rs', lines 110:4-112:5 -/
 def parse.artifact.InstalledRows.level
   (self : parse.artifact.InstalledRows) (index : Std.Usize) :
   Result (Option (Std.U32 × Bool))
@@ -90940,7 +91622,7 @@ def parse.artifact.decls.Group.read
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, reader1)
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::committed_display_name]:
-    Source: 'src/parse/views.rs', lines 859:4-861:5 -/
+    Source: 'src/parse/views.rs', lines 1047:4-1049:5 -/
 def parse.views.Input.committed_display_name
   (self : parse.Input) («name» : Std.U32) : Result Std.U32 := do
   let o ←
@@ -91721,13 +92403,13 @@ def parse.artifact.decls.write_block
       payload)
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::artifact_has_copy_component]:
-    Source: 'src/parse/views.rs', lines 862:4-864:5 -/
+    Source: 'src/parse/views.rs', lines 1050:4-1052:5 -/
 def parse.views.Input.artifact_has_copy_component
   (self : parse.Input) («name» : Std.U32) : Result Bool := do
   parse.views.has_copy_component self.env «name»
 
 /-- [leap_kernel::synthetic::is_protected::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<str>,), bool> for leap_kernel::synthetic::is_protected::{closure}<'_0>}::call_once]:
-    Source: 'src/synthetic.rs', lines 32:48-34:5 -/
+    Source: 'src/synthetic.rs', lines 33:48-35:5 -/
 def
   synthetic.is_protected.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcStrBool.call_once
   (_ : synthetic.is_protected.closure) (tupled_args : alloc.sync.Arc Str) :
@@ -91743,7 +92425,7 @@ def
     _root_.Aeneas.Std.Result.ok (core.option.Option.is_some o)
 
 /-- Trait implementation: [leap_kernel::synthetic::is_protected::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<str>,), bool> for leap_kernel::synthetic::is_protected::{closure}<'_0>}]
-    Source: 'src/synthetic.rs', lines 32:48-34:5 -/
+    Source: 'src/synthetic.rs', lines 33:48-35:5 -/
 @[reducible]
 def
   synthetic.is_protected.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcStrBool
@@ -91754,7 +92436,7 @@ def
 }
 
 /-- [leap_kernel::synthetic::is_protected]:
-    Source: 'src/synthetic.rs', lines 31:0-35:1 -/
+    Source: 'src/synthetic.rs', lines 32:0-36:1 -/
 def synthetic.is_protected
   (env1 : env.Environment) (n : Std.U32) : Result Bool := do
   let a ← env.Environment.impl.names env1
@@ -91767,7 +92449,7 @@ def synthetic.is_protected
     o ()
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::is_current_view_copy]:
-    Source: 'src/parse/views.rs', lines 705:4-709:5 -/
+    Source: 'src/parse/views.rs', lines 885:4-889:5 -/
 def parse.views.Input.is_current_view_copy
   (self : parse.Input) (copy : Std.U32) : Result Bool := do
   let b ←
@@ -91793,7 +92475,7 @@ def parse.views.Input.is_current_view_copy
     else _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::relocate_minted_prefix]:
-    Source: 'src/parse/views.rs', lines 719:4-743:5 -/
+    Source: 'src/parse/views.rs', lines 899:4-923:5 -/
 def parse.views.Input.relocate_minted_prefix
   (self : parse.Input) (n : Std.U32) :
   Result ((Option Std.U32) × parse.Input)
@@ -91863,7 +92545,7 @@ def parse.views.Input.relocate_minted_prefix
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::minted_prefix]:
-    Source: 'src/parse/views.rs', lines 713:4-718:5 -/
+    Source: 'src/parse/views.rs', lines 893:4-898:5 -/
 def parse.views.Input.minted_prefix
   (self : parse.Input) (n : Std.U32) :
   Result ((Option Std.U32) × parse.Input)
@@ -91876,7 +92558,7 @@ def parse.views.Input.minted_prefix
   else parse.views.Input.relocate_minted_prefix self n
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::view_declaration_name]: loop 0:
-    Source: 'src/parse/views.rs', lines 689:16-695:17 -/
+    Source: 'src/parse/views.rs', lines 869:16-875:17 -/
 @[rust_loop]
 def parse.views.Input.view_declaration_name_loop
   (i : parse.Input) (marker : Std.U32) (k : Std.U32) :
@@ -91910,7 +92592,7 @@ def parse.views.Input.view_declaration_name_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::view_declaration_name]:
-    Source: 'src/parse/views.rs', lines 655:4-703:5 -/
+    Source: 'src/parse/views.rs', lines 835:4-883:5 -/
 def parse.views.Input.view_declaration_name
   (self : parse.Input) (n : Std.U32) (protect : Bool) :
   Result (Std.U32 × parse.Input)
@@ -92062,7 +92744,7 @@ def parse.views.Input.view_declaration_name
     | some c => _root_.Aeneas.Std.Result.ok (c, self)
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::replay_declaration_name]:
-    Source: 'src/parse/views.rs', lines 652:4-654:5 -/
+    Source: 'src/parse/views.rs', lines 832:4-834:5 -/
 def parse.views.Input.replay_declaration_name
   (self : parse.Input) (n : Std.U32) : Result (Std.U32 × parse.Input) := do
   parse.views.Input.view_declaration_name self n false
@@ -94239,7 +94921,7 @@ def parse.artifact.decls.BlockReader.declaration
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, reader1)
 
 /-- [leap_kernel::quotient::single_inductive::{impl core::ops::function::Fn<(&'_0 leap_kernel::env::Kind,), bool> for leap_kernel::quotient::single_inductive::{closure}}::call]:
-    Source: 'src/quotient.rs', lines 121:31-121:70 -/
+    Source: 'src/quotient.rs', lines 122:31-122:70 -/
 def
   quotient.single_inductive.closure.Insts.CoreOpsFunctionFnTupleShared0KindBool.call
   (_ : quotient.single_inductive.closure) (tupled_args : env.Kind) :
@@ -94250,7 +94932,7 @@ def
   | _ => _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::quotient::single_inductive::{impl core::ops::function::FnMut<(&'_0 leap_kernel::env::Kind,), bool> for leap_kernel::quotient::single_inductive::{closure}}::call_mut]:
-    Source: 'src/quotient.rs', lines 121:31-121:70 -/
+    Source: 'src/quotient.rs', lines 122:31-122:70 -/
 def
   quotient.single_inductive.closure.Insts.CoreOpsFunctionFnMutTupleShared0KindBool.call_mut
   (state : quotient.single_inductive.closure) (args : env.Kind) :
@@ -94262,7 +94944,7 @@ def
   _root_.Aeneas.Std.Result.ok (b, state)
 
 /-- [leap_kernel::quotient::single_inductive::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::Kind,), bool> for leap_kernel::quotient::single_inductive::{closure}}::call_once]:
-    Source: 'src/quotient.rs', lines 121:31-121:70 -/
+    Source: 'src/quotient.rs', lines 122:31-122:70 -/
 def
   quotient.single_inductive.closure.Insts.CoreOpsFunctionFnOnceTupleShared0KindBool.call_once
   (c : quotient.single_inductive.closure) (k : env.Kind) : Result Bool := do
@@ -94272,7 +94954,7 @@ def
   _root_.Aeneas.Std.Result.ok b
 
 /-- Trait implementation: [leap_kernel::quotient::single_inductive::{impl core::ops::function::FnOnce<(&'_0 leap_kernel::env::Kind,), bool> for leap_kernel::quotient::single_inductive::{closure}}]
-    Source: 'src/quotient.rs', lines 121:31-121:70 -/
+    Source: 'src/quotient.rs', lines 122:31-122:70 -/
 @[reducible]
 def
   quotient.single_inductive.closure.Insts.CoreOpsFunctionFnOnceTupleShared0KindBool
@@ -94283,7 +94965,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::quotient::single_inductive::{impl core::ops::function::FnMut<(&'_0 leap_kernel::env::Kind,), bool> for leap_kernel::quotient::single_inductive::{closure}}]
-    Source: 'src/quotient.rs', lines 121:31-121:70 -/
+    Source: 'src/quotient.rs', lines 122:31-122:70 -/
 @[reducible]
 def
   quotient.single_inductive.closure.Insts.CoreOpsFunctionFnMutTupleShared0KindBool
@@ -94296,7 +94978,7 @@ def
 }
 
 /-- Trait implementation: [leap_kernel::quotient::single_inductive::{impl core::ops::function::Fn<(&'_0 leap_kernel::env::Kind,), bool> for leap_kernel::quotient::single_inductive::{closure}}]
-    Source: 'src/quotient.rs', lines 121:31-121:70 -/
+    Source: 'src/quotient.rs', lines 122:31-122:70 -/
 @[reducible]
 def
   quotient.single_inductive.closure.Insts.CoreOpsFunctionFnTupleShared0KindBool
@@ -94308,7 +94990,7 @@ def
 }
 
 /-- [leap_kernel::quotient::single_inductive]:
-    Source: 'src/quotient.rs', lines 120:0-122:1 -/
+    Source: 'src/quotient.rs', lines 121:0-123:1 -/
 def quotient.single_inductive
   (input : parse.Input) (ty : Std.U32) : Result (Option Std.U32) := do
   quotient.single_constant
@@ -94316,7 +94998,7 @@ def quotient.single_inductive
     input ty ()
 
 /-- [leap_kernel::quotient::check_replayed]:
-    Source: 'src/quotient.rs', lines 82:0-108:1 -/
+    Source: 'src/quotient.rs', lines 83:0-109:1 -/
 def quotient.check_replayed
   (input : parse.Input) (d : env.Decl) (display : Std.U32) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
@@ -94542,7 +95224,7 @@ def storage.packed.OwnerMap.insert
   | Sum.inr om => _root_.Aeneas.Std.Result.ok om
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::register]:
-    Source: 'src/parse/views.rs', lines 419:4-456:5 -/
+    Source: 'src/parse/views.rs', lines 496:4-533:5 -/
 def parse.views.ModuleViews.register
   (self : parse.views.ModuleViews) (n : Std.U32) (display : Std.U32)
   (env1 : env.Environment) :
@@ -94684,7 +95366,7 @@ def parse.views.ModuleViews.register
           })
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::register_artifact_declaration]:
-    Source: 'src/parse/views.rs', lines 934:4-938:5 -/
+    Source: 'src/parse/views.rs', lines 1122:4-1126:5 -/
 def parse.views.Input.register_artifact_declaration
   (self : parse.Input) («name» : Std.U32) (display : Std.U32) :
   Result parse.Input
@@ -94696,7 +95378,7 @@ def parse.views.Input.register_artifact_declaration
   else _root_.Aeneas.Std.Result.ok { self with views := mv }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::has_partial_axioms]:
-    Source: 'src/parse/views.rs', lines 621:4-623:5 -/
+    Source: 'src/parse/views.rs', lines 798:4-800:5 -/
 def parse.views.Input.has_partial_axioms
   (self : parse.Input) : Result Bool := do
   let b ←
@@ -95693,7 +96375,7 @@ def storage.packed.OwnerMap.impl.len
   else _root_.Aeneas.Std.Result.ok self.len
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::has_unowned_declarations]:
-    Source: 'src/parse/views.rs', lines 853:4-855:5 -/
+    Source: 'src/parse/views.rs', lines 1041:4-1043:5 -/
 def parse.views.Input.has_unowned_declarations
   (self : parse.Input) : Result Bool := do
   let m ← env.Environment.impl.decls self.env
@@ -96728,7 +97410,7 @@ def parse.transaction.Input.transaction_ready
   else _root_.Aeneas.Std.Result.ok (core.result.Result.Ok ())
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::name_native_module]:
-    Source: 'src/parse/views.rs', lines 532:4-547:5
+    Source: 'src/parse/views.rs', lines 625:4-640:5
     Visibility: public -/
 def parse.views.Input.name_native_module
   (self : parse.Input) (module : Std.U32) («name» : Str) :
@@ -96835,7 +97517,7 @@ def parse.views.Input.name_native_module
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self)
 
 /-- [leap_kernel::parse::views::union_closure]: loop 0:
-    Source: 'src/parse/views.rs', lines 461:4-464:5 -/
+    Source: 'src/parse/views.rs', lines 538:4-541:5 -/
 @[rust_loop]
 def parse.views.union_closure_loop
   (imported : Slice Std.U64) (closure : Slice Std.U64) (i : Std.Usize) :
@@ -96854,7 +97536,7 @@ def parse.views.union_closure_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::union_closure]:
-    Source: 'src/parse/views.rs', lines 459:0-465:1 -/
+    Source: 'src/parse/views.rs', lines 536:0-542:1 -/
 @[reducible]
 def parse.views.union_closure
   (closure : Slice Std.U64) (imported : Slice Std.U64) :
@@ -96863,7 +97545,7 @@ def parse.views.union_closure
   parse.views.union_closure_loop imported closure 0#usize
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::add_module::{impl core::ops::function::FnOnce<(core::num::error::TryFromIntError,), &'_0 str> for leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::add_module::{closure}<'_0>}::call_once]:
-    Source: 'src/parse/views.rs', lines 184:65-184:87 -/
+    Source: 'src/parse/views.rs', lines 215:65-215:87 -/
 def
   parse.views.ModuleViews.add_module.closure.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorShared0Str.call_once
   (_ : parse.views.ModuleViews.add_module.closure)
@@ -96873,7 +97555,7 @@ def
   _root_.Aeneas.Std.Result.ok (toStr "too many modules")
 
 /-- Trait implementation: [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::add_module::{impl core::ops::function::FnOnce<(core::num::error::TryFromIntError,), &'_0 str> for leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::add_module::{closure}<'_0>}]
-    Source: 'src/parse/views.rs', lines 184:65-184:87 -/
+    Source: 'src/parse/views.rs', lines 215:65-215:87 -/
 @[reducible]
 def
   parse.views.ModuleViews.add_module.closure.Insts.CoreOpsFunctionFnOnceTupleTryFromIntErrorShared0Str
@@ -96884,7 +97566,7 @@ def
 }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::add_module]: loop 0:
-    Source: 'src/parse/views.rs', lines 189:8-206:5 -/
+    Source: 'src/parse/views.rs', lines 220:8-237:5 -/
 @[rust_loop]
 def parse.views.ModuleViews.add_module_loop
   (imports : Slice Std.U32) (mv : parse.views.ModuleViews) (module : Std.U32)
@@ -96943,7 +97625,7 @@ def parse.views.ModuleViews.add_module_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::add_module]:
-    Source: 'src/parse/views.rs', lines 180:4-206:5 -/
+    Source: 'src/parse/views.rs', lines 211:4-237:5 -/
 def parse.views.ModuleViews.add_module
   (self : parse.views.ModuleViews) (module : Std.U32) («name» : Str)
   (imports : Slice Std.U32) :
@@ -98784,7 +99466,7 @@ def storage.packed.OwnerMap.rollback
         { self with «local» := hm, len := old_len, undo := (some ou) }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::clear_view]:
-    Source: 'src/parse/views.rs', lines 173:4-179:5 -/
+    Source: 'src/parse/views.rs', lines 204:4-210:5 -/
 def parse.views.ModuleViews.clear_view
   (self : parse.views.ModuleViews) : Result parse.views.ModuleViews := do
   let i ←
@@ -99249,8 +99931,50 @@ def error.Diagnostic.Insts.CoreFmtDebug : core.fmt.Debug error.Diagnostic := {
   fmt := error.Diagnostic.Insts.CoreFmtDebug.fmt
 }
 
+/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::rollback]: loop 0:
+    Source: 'src/parse/views.rs', lines 187:12-190:13 -/
+@[rust_loop]
+def parse.views.ModuleViews.rollback_loop
+  (m : storage.Map Std.U32 Std.U32)
+  (m1 : storage.Map (alloc.sync.Arc Str) Std.U32)
+  (b : storage.Base (alloc.sync.Arc Str))
+  (b1 : storage.Base (alloc.vec.Vec Std.U32))
+  (b2 : storage.Base (alloc.vec.Vec Std.U64)) (i : Std.Usize)
+  (om : storage.packed.OwnerMap)
+  (m2 : storage.Map Std.U32 (alloc.sync.Arc Str))
+  (m3 : storage.Map (alloc.sync.Arc Str) Std.U32)
+  (m4 : storage.Map Std.U32 (alloc.sync.Arc parse.artifact.Installed))
+  (b3 : storage.Base (Option (alloc.sync.Arc Str))) (i1 : Std.U32)
+  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec (alloc.vec.Vec Std.U32))
+  (m5 : storage.Map Std.U32 (alloc.vec.Vec Std.U32))
+  (m6 : storage.Map Std.U32 Std.U32) (b4 : storage.Base Std.U32)
+  (o : Option Std.U32) (m7 : storage.Map Std.U32 Std.U32)
+  (m8 : storage.Map Std.U32 Std.U32)
+  (v2 : alloc.vec.Vec (alloc.sync.Arc env.Decl)) (v3 : alloc.vec.Vec Std.U32)
+  (v4 : alloc.vec.Vec Std.U32)
+  (o1 : Option (alloc.sync.Arc synthetic.OpaqueMask)) (i2 : Std.U64)
+  (b5 : Bool) (t : term.Terms) (env1 : env.Environment)
+  (vm : parse.views.ViewsMark) (table1 : alloc.vec.Vec Std.U32) :
+  Result ((alloc.vec.Vec Std.U32) × parse.views.ViewsMark × (alloc.vec.Vec
+    Std.U32))
+  := do
+  let i3 := alloc.vec.Vec.len v4
+  if i3 > vm.unexposed_undo
+  then
+    let (o2, v5) ← alloc.vec.Vec.pop alloc.alloc.Global v4
+    let «name» ← core.option.Option.expect o2 (toStr "registered name")
+    let i4 ← lift (UScalar.cast .Usize «name»)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        table1 i4
+    let table2 := index_mut_back 0#u32
+    parse.views.ModuleViews.rollback_loop m m1 b b1 b2 i om m2 m3 m4 b3 i1 v v1
+      m5 m6 b4 o m7 m8 v2 v3 v5 o1 i2 b5 t env1 vm table2
+  else _root_.Aeneas.Std.Result.ok (v4, vm, table1)
+partial_fixpoint monotonicity by kernel_monotonicity
+
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::rollback]:
-    Source: 'src/parse/views.rs', lines 148:4-172:5 -/
+    Source: 'src/parse/views.rs', lines 168:4-203:5 -/
 def parse.views.ModuleViews.rollback
   (self : parse.views.ModuleViews) (t : term.Terms) (env1 : env.Environment)
   (mark : parse.views.ViewsMark) :
@@ -99282,17 +100006,44 @@ def parse.views.ModuleViews.rollback
   let b4 ← storage.Base.truncate self.repeated mark.repeated
   let v ←
     alloc.vec.Vec.truncate alloc.alloc.Global self.installed_blocks mark.blocks
+  let i := alloc.vec.Vec.len self.unexposed_undo
+  let (a, v1, v2) ←
+    if i > mark.unexposed_undo
+    then
+      do
+      let (table1, make_mut_back) ←
+        alloc.sync.Arc.make_mut (core.clone.CloneToUninit.Blanket
+          (core.clone.CloneallocvecVec core.clone.CloneU32))
+          alloc.alloc'.Global.Insts.CoreAllocAllocatorClone
+          self.unexposed_owner
+      let (v3, vm, table2) ←
+        parse.views.ModuleViews.rollback_loop m m1 b2 b3 b mark.base om
+          self.native_modules self.native_indices m2 b1 mark.next_row
+          self.direct_imports v m3 m4 b4 mark.current self.local self.minted
+          self.partial_definitions self.unexposed_native self.unexposed_undo
+          self.current_opaque self.generation self.read_copy_component t env1
+          mark table1
+      let table3 ←
+        alloc.vec.Vec.truncate alloc.alloc.Global table2 vm.unexposed_len
+      let v4 ←
+        alloc.vec.Vec.truncate alloc.alloc.Global self.unexposed_native
+          vm.unexposed_native
+      let a1 := make_mut_back table3
+      _root_.Aeneas.Std.Result.ok (a1, v4, v3)
+    else
+      _root_.Aeneas.Std.Result.ok (self.unexposed_owner, self.unexposed_native,
+        self.unexposed_undo)
   let b5 := core.option.Option.is_none mark.current
-  let (v1, v2) ←
+  let (v3, v4, o) ←
     if b5
     then
       do
-      let v3 ← alloc.vec.Vec.clear alloc.alloc.Global self.direct_imports
-      let v4 ← alloc.vec.Vec.clear alloc.alloc.Global self.partial_definitions
-      _root_.Aeneas.Std.Result.ok (v3, v4)
+      let v5 ← alloc.vec.Vec.clear alloc.alloc.Global self.direct_imports
+      let v6 ← alloc.vec.Vec.clear alloc.alloc.Global self.partial_definitions
+      _root_.Aeneas.Std.Result.ok (v5, v6, none)
     else
       _root_.Aeneas.Std.Result.ok (self.direct_imports,
-        self.partial_definitions)
+        self.partial_definitions, self.current_opaque)
   let self1 ←
     parse.views.ModuleViews.clear_view
       {
@@ -99308,13 +100059,17 @@ def parse.views.ModuleViews.rollback
           artifacts := m2,
           identities := b1,
           next_row := mark.next_row,
-          direct_imports := v1,
+          direct_imports := v3,
           installed_blocks := v,
           copies := m3,
           copy_of := m4,
           repeated := b4,
           current := mark.current,
-          partial_definitions := v2
+          partial_definitions := v4,
+          unexposed_owner := a,
+          unexposed_native := v1,
+          unexposed_undo := v2,
+          current_opaque := o
       }
   let b6 := core.option.Option.is_some self1.current
   if b6
@@ -99327,7 +100082,7 @@ def parse.views.ModuleViews.rollback
   else _root_.Aeneas.Std.Result.ok self1
 
 /-- [leap_kernel::parse::transaction::{leap_kernel::parse::Input}::clear_checking_stores]:
-    Source: 'src/parse/transaction.rs', lines 155:4-158:5 -/
+    Source: 'src/parse/transaction.rs', lines 157:4-160:5 -/
 def parse.transaction.Input.clear_checking_stores
   (self : parse.Input) : Result parse.Input := do
   let v ← alloc.vec.Vec.clear alloc.alloc.Global self.stores
@@ -99481,7 +100236,7 @@ def env.Environment.rollback_transaction
     }
 
 /-- [leap_kernel::parse::transaction::{leap_kernel::parse::Input}::rollback]: loop 0:
-    Source: 'src/parse/transaction.rs', lines 130:8-135:9
+    Source: 'src/parse/transaction.rs', lines 132:8-137:9
     Visibility: public -/
 @[rust_loop]
 def parse.transaction.Input.rollback_loop
@@ -99516,7 +100271,7 @@ def parse.transaction.Input.rollback_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::transaction::{leap_kernel::parse::Input}::rollback]:
-    Source: 'src/parse/transaction.rs', lines 117:4-151:5
+    Source: 'src/parse/transaction.rs', lines 119:4-153:5
     Visibility: public -/
 def parse.transaction.Input.rollback
   (self : parse.Input) (checkpoint : parse.transaction.Checkpoint) :
@@ -99602,11 +100357,11 @@ def parse.artifact.wire.Row.local
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e)
 
 /-- [leap_kernel::parse::artifact::block_address]: loop 2:
-    Source: 'src/artifact/mod.rs', lines 469:4-474:5 -/
+    Source: 'src/artifact/mod.rs', lines 480:4-485:5 -/
 @[rust_loop]
 def parse.artifact.block_address_loop0_loop0_loop0
   {H : Type _} (input : parse.Input) (i : Std.U32) (a : Array Std.U8 32#usize)
-  (hasher : H) (row : Std.Usize) (e : parse.artifact.arena.Encoder)
+  (b : Bool) (hasher : H) (row : Std.Usize) (e : parse.artifact.arena.Encoder)
   (declarations : parse.artifact.wire.Writer)
   (content : parse.artifact.wire.Writer) (a1 : Array Std.U8 32#usize)
   (i1 : parse.Input) :
@@ -99622,18 +100377,18 @@ def parse.artifact.block_address_loop0_loop0_loop0
     let v ← alloc.vec.Vec.extend_from_slice core.clone.CloneU8 content.bytes s
     let content1 ← parse.artifact.wire.Writer.u32 { bytes := v } member
     let row1 ← lift (Std.Usize.wrapping_add row 1#usize)
-    parse.artifact.block_address_loop0_loop0_loop0 input i a hasher row1 e
+    parse.artifact.block_address_loop0_loop0_loop0 input i a b hasher row1 e
       declarations content1 a1 i1
   else _root_.Aeneas.Std.Result.ok (e, content)
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::artifact::block_address]: loop 1:
-    Source: 'src/artifact/mod.rs', lines 456:4-479:1 -/
+    Source: 'src/artifact/mod.rs', lines 467:4-490:1 -/
 @[rust_loop]
 def parse.artifact.block_address_loop0_loop0
   {H : Type _} (SectionHasherInst : parse.artifact.SectionHasher H)
   (block : Slice Std.U32) (input : parse.Input) (i : Std.U32)
-  (a : Array Std.U8 32#usize) (hasher : H) (row : Std.Usize)
+  (a : Array Std.U8 32#usize) (b : Bool) (hasher : H) (row : Std.Usize)
   (encoder : parse.artifact.arena.Encoder)
   (declarations : parse.artifact.wire.Writer) (i1 : parse.Input) :
   Result (_root_.Sum (core.result.Result (Array Std.U8 32#usize)
@@ -99647,7 +100402,7 @@ def parse.artifact.block_address_loop0_loop0
     let (r, encoder1) ← parse.artifact.arena.Encoder.name encoder i3
     let s : _root_.Sum ((core.result.Result (Array Std.U8 32#usize)
       (error_ast.Error error.Diagnostic)) × parse.artifact.arena.Encoder)
-      (parse.Input × Std.U32 × (Array Std.U8 32#usize) × H × Std.Usize ×
+      (parse.Input × Std.U32 × (Array Std.U8 32#usize) × Bool × H × Std.Usize ×
       parse.artifact.arena.Encoder × parse.artifact.wire.Writer × parse.Input)
       ←
       match r with
@@ -99665,8 +100420,8 @@ def parse.artifact.block_address_loop0_loop0
             match r2 with
             | core.result.Result.Ok _ =>
               let row1 ← lift (Std.Usize.wrapping_add row 1#usize)
-              _root_.Aeneas.Std.Result.ok (Sum.inr (input, i, a, hasher, row1,
-                encoder2, declarations2, i1))
+              _root_.Aeneas.Std.Result.ok (Sum.inr (input, i, a, b, hasher,
+                row1, encoder2, declarations2, i1))
             | core.result.Result.Err e =>
               _root_.Aeneas.Std.Result.ok (Sum.inl (core.result.Result.Err e,
                 encoder2))
@@ -99683,9 +100438,9 @@ def parse.artifact.block_address_loop0_loop0
     | Sum.inl p => let (r1, _) := p
                    _root_.Aeneas.Std.Result.ok (Sum.inl r1)
     | Sum.inr t =>
-      let (i4, i5, a1, t1, i6, e, w, i7) := t
+      let (i4, i5, a1, b1, t1, i6, e, w, i7) := t
       parse.artifact.block_address_loop0_loop0 SectionHasherInst block i4 i5 a1
-        t1 i6 e w i7
+        b1 t1 i6 e w i7
   else
     let content ← parse.artifact.wire.Writer.Insts.CoreDefaultDefault.default
     let s ←
@@ -99704,8 +100459,8 @@ def parse.artifact.block_address_loop0_loop0
     match r with
     | core.result.Result.Ok _ =>
       let (e, content2) ←
-        parse.artifact.block_address_loop0_loop0_loop0 input i a hasher 0#usize
-          encoder declarations content1
+        parse.artifact.block_address_loop0_loop0_loop0 input i a b hasher
+          0#usize encoder declarations content1
           (Array.make 32#usize [
             108#u8, 101#u8, 97#u8, 112#u8, 32#u8, 107#u8, 101#u8, 114#u8,
             110#u8, 101#u8, 108#u8, 32#u8, 100#u8, 101#u8, 99#u8, 108#u8,
@@ -99735,14 +100490,14 @@ def parse.artifact.block_address_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::artifact::block_address]: loop 0:
-    Source: 'src/artifact/mod.rs', lines 448:4-479:1 -/
+    Source: 'src/artifact/mod.rs', lines 459:4-490:1 -/
 @[rust_loop]
 def parse.artifact.block_address_loop0
   {H : Type _} (SectionHasherInst : parse.artifact.SectionHasher H)
   (block : Slice Std.U32)
   (known : std.collections.hash.map.HashMap Std.U32 ((Array Std.U8 32#usize) ×
   Std.U32) rustc_hash.FxBuildHasher alloc.alloc.Global) (input : parse.Input)
-  (i : Std.U32) (a : Array Std.U8 32#usize) (hasher : H)
+  (i : Std.U32) (a : Array Std.U8 32#usize) (b : Bool) (hasher : H)
   (members : std.collections.hash.map.HashMap Std.U32 parse.artifact.wire.Row
   rustc_hash.FxBuildHasher alloc.alloc.Global) (row : Std.Usize) :
   Result (core.result.Result (Array Std.U8 32#usize) (error_ast.Error
@@ -99762,7 +100517,7 @@ def parse.artifact.block_address_loop0
           val
       let row1 ← lift (Std.Usize.wrapping_add row 1#usize)
       parse.artifact.block_address_loop0 SectionHasherInst block known input i
-        a hasher members1 row1
+        a b hasher members1 row1
     | core.result.Result.Err e =>
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e)
   else
@@ -99777,7 +100532,7 @@ def parse.artifact.block_address_loop0
       let s : _root_.Sum (core.result.Result (Array Std.U8 32#usize)
         (error_ast.Error error.Diagnostic)) (Array Std.U8 32#usize) ←
         parse.artifact.block_address_loop0_loop0 SectionHasherInst block input
-          i a hasher 0#usize encoder declarations1 encoder.input
+          i a b hasher 0#usize encoder declarations1 encoder.input
       match s with
       | Sum.inl r1 => _root_.Aeneas.Std.Result.ok r1
       | Sum.inr a1 => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok a1)
@@ -99786,7 +100541,7 @@ def parse.artifact.block_address_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::artifact::block_address]:
-    Source: 'src/artifact/mod.rs', lines 439:0-479:1 -/
+    Source: 'src/artifact/mod.rs', lines 450:0-490:1 -/
 def parse.artifact.block_address
   {H : Type _} (SectionHasherInst : parse.artifact.SectionHasher H)
   (input : parse.Input) (module : parse.artifact.Module)
@@ -99801,10 +100556,10 @@ def parse.artifact.block_address
       Std.U32 parse.artifact.wire.Row
       rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
   parse.artifact.block_address_loop0 SectionHasherInst block known input
-    module.index module.toolchain hasher members 0#usize
+    module.index module.toolchain module.expose_all hasher members 0#usize
 
 /-- [leap_kernel::parse::artifact::append_addresses]: loop 0:
-    Source: 'src/artifact/mod.rs', lines 363:10-370:1 -/
+    Source: 'src/artifact/mod.rs', lines 374:10-381:1 -/
 @[rust_loop]
 def parse.artifact.append_addresses_loop
   (block : Slice Std.U32) (address : Array Std.U8 32#usize)
@@ -99838,7 +100593,7 @@ def parse.artifact.append_addresses_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::artifact::append_addresses]:
-    Source: 'src/artifact/mod.rs', lines 356:0-370:1 -/
+    Source: 'src/artifact/mod.rs', lines 367:0-381:1 -/
 @[reducible]
 def parse.artifact.append_addresses
   (block : Slice Std.U32) (address : Array Std.U8 32#usize)
@@ -99853,7 +100608,7 @@ def parse.artifact.append_addresses
   parse.artifact.append_addresses_loop block address known addresses 0#usize
 
 /-- [leap_kernel::parse::artifact::append_references]: loop 0:
-    Source: 'src/artifact/mod.rs', lines 347:10-354:1 -/
+    Source: 'src/artifact/mod.rs', lines 358:10-365:1 -/
 @[rust_loop]
 def parse.artifact.append_references_loop
   (block : Slice Std.U32)
@@ -99887,7 +100642,7 @@ def parse.artifact.append_references_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::artifact::append_references]:
-    Source: 'src/artifact/mod.rs', lines 341:0-354:1 -/
+    Source: 'src/artifact/mod.rs', lines 352:0-365:1 -/
 @[reducible]
 def parse.artifact.append_references
   (block : Slice Std.U32)
@@ -100006,12 +100761,12 @@ def parse.artifact.manifest.write
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, writer3)
 
 /-- [leap_kernel::parse::artifact::encode]: loop 1:
-    Source: 'src/artifact/mod.rs', lines 394:4-437:1 -/
+    Source: 'src/artifact/mod.rs', lines 405:4-448:1 -/
 @[rust_loop]
 def parse.artifact.encode_loop0_loop0
   {H : Type _} (SectionHasherInst : parse.artifact.SectionHasher H)
   (module : parse.artifact.Module) (blocks : Slice (alloc.vec.Vec Std.U32))
-  (input : parse.Input) (i : Std.U32) (a : Array Std.U8 32#usize)
+  (input : parse.Input) (i : Std.U32) (a : Array Std.U8 32#usize) (b : Bool)
   (provenance : parse.artifact.manifest.Provenance)
   (imports : parse.artifact.ResolvedImports) (hasher : H)
   (known_addresses : std.collections.hash.map.HashMap Std.U32 ((Array Std.U8
@@ -100035,7 +100790,8 @@ def parse.artifact.encode_loop0_loop0
     let s := alloc.vec.Vec.deref block
     let r ←
       parse.artifact.block_address SectionHasherInst input
-        { module with index := i, toolchain := a } s known_addresses hasher
+        { module with index := i, toolchain := a, expose_all := b } s
+        known_addresses hasher
     let s1 : _root_.Sum ((core.result.Result (parse.artifact.Section ×
       parse.artifact.arena.Rows × (alloc.vec.Vec ((Array Std.U8 32#usize) ×
       Std.U32))) (error_ast.Error error.Diagnostic)) × _) _ ←
@@ -100054,7 +100810,7 @@ def parse.artifact.encode_loop0_loop0
           match r2 with
           | core.result.Result.Ok _ =>
             let i4 ← lift (Std.Usize.wrapping_add i1 1#usize)
-            _root_.Aeneas.Std.Result.ok (Sum.inr (input, i, a, provenance,
+            _root_.Aeneas.Std.Result.ok (Sum.inr (input, i, a, b, provenance,
               imports, hasher, known_addresses1, names, i4, encoder1,
               directory1, payload1, addresses1, i2))
           | core.result.Result.Err e =>
@@ -100070,9 +100826,9 @@ def parse.artifact.encode_loop0_loop0
     | Sum.inl p => let (r1, _) := p
                    _root_.Aeneas.Std.Result.ok (Sum.inl r1)
     | Sum.inr t =>
-      let (i4, i5, a1, p, ri, t1, hm, v, i6, e, w, w1, v1, i7) := t
+      let (i4, i5, a1, b1, p, ri, t1, hm, v, i6, e, w, w1, v1, i7) := t
       parse.artifact.encode_loop0_loop0 SectionHasherInst module blocks i4 i5
-        a1 p ri t1 hm v i6 e w w1 v1 i7
+        a1 b1 p ri t1 hm v i6 e w w1 v1 i7
   else
     let writer ← parse.artifact.wire.Writer.Insts.CoreDefaultDefault.default
     let s := alloc.vec.Vec.deref imports.modules
@@ -100108,12 +100864,12 @@ def parse.artifact.encode_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::artifact::encode]: loop 0:
-    Source: 'src/artifact/mod.rs', lines 384:4-437:1 -/
+    Source: 'src/artifact/mod.rs', lines 395:4-448:1 -/
 @[rust_loop]
 def parse.artifact.encode_loop0
   {H : Type _} (SectionHasherInst : parse.artifact.SectionHasher H)
   (module : parse.artifact.Module) (blocks : Slice (alloc.vec.Vec Std.U32))
-  (input : parse.Input) (i : Std.U32) (a : Array Std.U8 32#usize)
+  (input : parse.Input) (i : Std.U32) (a : Array Std.U8 32#usize) (b : Bool)
   (provenance : parse.artifact.manifest.Provenance)
   (imports : parse.artifact.ResolvedImports) (hasher : H)
   (references : std.collections.hash.map.HashMap Std.U32
@@ -100135,7 +100891,7 @@ def parse.artifact.encode_loop0
     match r with
     | core.result.Result.Ok _ =>
       let i3 ← lift (Std.Usize.wrapping_add i1 1#usize)
-      parse.artifact.encode_loop0 SectionHasherInst module blocks input i a
+      parse.artifact.encode_loop0 SectionHasherInst module blocks input i a b
         provenance imports hasher references1 known_addresses names1 i3
     | core.result.Result.Err e =>
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e)
@@ -100153,7 +100909,7 @@ def parse.artifact.encode_loop0
         × parse.artifact.arena.Rows × (alloc.vec.Vec ((Array Std.U8 32#usize) ×
         Std.U32))) ←
         parse.artifact.encode_loop0_loop0 SectionHasherInst module blocks input
-          i a provenance imports hasher known_addresses names 0#usize encoder
+          i a b provenance imports hasher known_addresses names 0#usize encoder
           directory1 payload (alloc.vec.Vec.new ((Array Std.U8 32#usize) ×
           Std.U32)) encoder.input
       match s with
@@ -100164,7 +100920,7 @@ def parse.artifact.encode_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::artifact::encode]:
-    Source: 'src/artifact/mod.rs', lines 372:0-437:1 -/
+    Source: 'src/artifact/mod.rs', lines 383:0-448:1 -/
 def parse.artifact.encode
   {H : Type _} (SectionHasherInst : parse.artifact.SectionHasher H)
   (input : parse.Input) (module : parse.artifact.Module)
@@ -100184,11 +100940,11 @@ def parse.artifact.encode
       Std.U32 ((Array Std.U8 32#usize) × Std.U32)
       rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
   parse.artifact.encode_loop0 SectionHasherInst module blocks input
-    module.index module.toolchain provenance imports hasher references
-    known_addresses (alloc.vec.Vec.new Std.U32) 0#usize
+    module.index module.toolchain module.expose_all provenance imports hasher
+    references known_addresses (alloc.vec.Vec.new Std.U32) 0#usize
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::current_module_is::{impl core::ops::function::FnOnce<(u32,), bool> for leap_kernel::parse::views::{leap_kernel::parse::Input}::current_module_is::{closure}<'_0, '_1>}::call_once]:
-    Source: 'src/parse/views.rs', lines 857:39-857:98 -/
+    Source: 'src/parse/views.rs', lines 1045:39-1045:98 -/
 def
   parse.views.Input.current_module_is.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
   (c : parse.views.Input.current_module_is.closure) (tupled_args : Std.U32) :
@@ -100205,7 +100961,7 @@ def
     core.cmp.PartialEqU32) o (some tupled_args)
 
 /-- Trait implementation: [leap_kernel::parse::views::{leap_kernel::parse::Input}::current_module_is::{impl core::ops::function::FnOnce<(u32,), bool> for leap_kernel::parse::views::{leap_kernel::parse::Input}::current_module_is::{closure}<'_0, '_1>}]
-    Source: 'src/parse/views.rs', lines 857:39-857:98 -/
+    Source: 'src/parse/views.rs', lines 1045:39-1045:98 -/
 @[reducible]
 def
   parse.views.Input.current_module_is.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool
@@ -100216,7 +100972,7 @@ def
 }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::current_module_is]:
-    Source: 'src/parse/views.rs', lines 856:4-858:5 -/
+    Source: 'src/parse/views.rs', lines 1044:4-1046:5 -/
 def parse.views.Input.current_module_is
   (self : parse.Input) (module : Std.U32) : Result Bool := do
   core.option.Option.is_some_and
@@ -100224,7 +100980,7 @@ def parse.views.Input.current_module_is
     self.views.current (self, module)
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::native_module_name]:
-    Source: 'src/parse/views.rs', lines 842:4-844:5 -/
+    Source: 'src/parse/views.rs', lines 1030:4-1032:5 -/
 def parse.views.Input.native_module_name
   (self : parse.Input) (module : Std.U32) : Result (Option Str) := do
   let o ←
@@ -100239,7 +100995,7 @@ def parse.views.Input.native_module_name
     Str alloc.alloc.Global) o ()
 
 /-- [leap_kernel::parse::artifact::installed_import]:
-    Source: 'src/artifact/mod.rs', lines 165:0-175:1 -/
+    Source: 'src/artifact/mod.rs', lines 169:0-179:1 -/
 def parse.artifact.installed_import
   (input : parse.Input) (entry : parse.artifact.manifest.Import)
   (toolchain : Array Std.U8 32#usize) :
@@ -100289,7 +101045,7 @@ def parse.artifact.installed_import
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1)
 
 /-- [leap_kernel::parse::artifact::{leap_kernel::parse::artifact::ResolvedImports}::new]: loop 0:
-    Source: 'src/artifact/mod.rs', lines 131:8-141:5 -/
+    Source: 'src/artifact/mod.rs', lines 135:8-145:5 -/
 @[rust_loop]
 def parse.artifact.ResolvedImports.new_loop
   (entries : Slice parse.artifact.manifest.Import) (input : parse.Input)
@@ -100325,7 +101081,7 @@ def parse.artifact.ResolvedImports.new_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::artifact::{leap_kernel::parse::artifact::ResolvedImports}::new]:
-    Source: 'src/artifact/mod.rs', lines 122:4-141:5 -/
+    Source: 'src/artifact/mod.rs', lines 126:4-145:5 -/
 def parse.artifact.ResolvedImports.new
   (input : parse.Input) (module : Std.U32) (toolchain : Array Std.U8 32#usize)
   (entries : Slice parse.artifact.manifest.Import) :
@@ -100341,7 +101097,7 @@ def parse.artifact.ResolvedImports.new
     modules direct 0#usize
 
 /-- [leap_kernel::parse::artifact::{leap_kernel::parse::artifact::Module<'_0>}::resolve_imports]:
-    Source: 'src/artifact/mod.rs', lines 37:4-39:5 -/
+    Source: 'src/artifact/mod.rs', lines 41:4-43:5 -/
 def parse.artifact.Module.resolve_imports
   (self : parse.artifact.Module) (input : parse.Input) :
   Result (core.result.Result parse.artifact.ResolvedImports (error_ast.Error
@@ -100351,7 +101107,7 @@ def parse.artifact.Module.resolve_imports
     self.imports
 
 /-- [leap_kernel::parse::artifact::{leap_kernel::parse::Input}::artifact_commit_imports]:
-    Source: 'src/artifact/mod.rs', lines 283:4-294:5 -/
+    Source: 'src/artifact/mod.rs', lines 294:4-305:5 -/
 def parse.artifact.Input.artifact_commit_imports
   (self : parse.Input) (module : parse.artifact.Module) :
   Result (core.result.Result parse.artifact.ResolvedImports (error_ast.Error
@@ -101911,7 +102667,7 @@ def term.Terms.frozen (self : term.Terms) : Result term.Frozen := do
   _root_.Aeneas.Std.Result.ok { packed, extra }
 
 /-- [leap_kernel::synthetic::{leap_kernel::synthetic::Context}::live]:
-    Source: 'src/synthetic.rs', lines 83:4-85:5 -/
+    Source: 'src/synthetic.rs', lines 160:4-162:5 -/
 def synthetic.Context.impl.live (self : synthetic.Context) : Result Bool := do
   _root_.Aeneas.Std.Result.ok self.live
 
@@ -101926,14 +102682,14 @@ def limits.recursion_limit
     _root_.Aeneas.Std.Result.ok (core.cmp.impls.OrdU32.min physical i)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::limit_recursion]:
-    Source: 'src/nbe.rs', lines 1994:4-1996:5 -/
+    Source: 'src/nbe.rs', lines 1997:4-1999:5 -/
 def nbe.Engine.limit_recursion
   (self : nbe.Engine) (max_rec_depth : Std.U32) : Result nbe.Engine := do
   let i ← limits.recursion_limit max_rec_depth nbe.DEPTH_LIMIT
   _root_.Aeneas.Std.Result.ok { self with depth_limit := i }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::native_on_demand]:
-    Source: 'src/nbe.rs', lines 1984:4-1986:5 -/
+    Source: 'src/nbe.rs', lines 1987:4-1989:5 -/
 def nbe.Engine.native_on_demand (self : nbe.Engine) : Result nbe.Engine := do
   _root_.Aeneas.Std.Result.ok { self with native := nbe.Native.OnDemand }
 
@@ -101963,7 +102719,7 @@ def limits.Limits.impl.max_rec_depth
   _root_.Aeneas.Std.Result.ok self.max_rec_depth
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::is_level_zero]:
-    Source: 'src/nbe.rs', lines 7234:4-7236:5 -/
+    Source: 'src/nbe.rs', lines 7243:4-7245:5 -/
 def nbe.Engine.is_level_zero
   (self : nbe.Engine) (l : Std.U32) : Result (Bool × nbe.Engine) := do
   nbe.Engine.level_eq self l 0#u32
@@ -104935,7 +105691,7 @@ def parse.IndexMap.commit (self : parse.IndexMap) : Result parse.IndexMap := do
     _root_.Aeneas.Std.Result.ok { self with undo := o3 }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::in_module]:
-    Source: 'src/parse/views.rs', lines 839:4-841:5 -/
+    Source: 'src/parse/views.rs', lines 1027:4-1029:5 -/
 def parse.views.Input.in_module (self : parse.Input) : Result Bool := do
   _root_.Aeneas.Std.Result.ok (core.option.Option.is_some self.views.current)
 
@@ -104967,7 +105723,7 @@ def env.Environment.replace_view_declaration
     }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::restore_partial_definitions]: loop 0:
-    Source: 'src/parse/views.rs', lines 258:8-260:9 -/
+    Source: 'src/parse/views.rs', lines 335:8-337:9 -/
 @[rust_loop]
 def parse.views.ModuleViews.restore_partial_definitions_loop
   (iter : alloc.vec.drain.Drain (alloc.sync.Arc env.Decl) alloc.alloc.Global)
@@ -104984,7 +105740,7 @@ def parse.views.ModuleViews.restore_partial_definitions_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::restore_partial_definitions]:
-    Source: 'src/parse/views.rs', lines 257:4-261:5 -/
+    Source: 'src/parse/views.rs', lines 334:4-338:5 -/
 def parse.views.ModuleViews.restore_partial_definitions
   (self : parse.views.ModuleViews) (env1 : env.Environment) :
   Result (parse.views.ModuleViews × env.Environment)
@@ -104997,13 +105753,13 @@ def parse.views.ModuleViews.restore_partial_definitions
   _root_.Aeneas.Std.Result.ok ({ self with partial_definitions := v }, env2)
 
 /-- [leap_kernel::parse::transaction::{leap_kernel::parse::Input}::clear_checking_stores_for_mask]:
-    Source: 'src/parse/transaction.rs', lines 163:4-165:5 -/
+    Source: 'src/parse/transaction.rs', lines 165:4-167:5 -/
 def parse.transaction.Input.clear_checking_stores_for_mask
   (self : parse.Input) : Result parse.Input := do
   parse.views.Input.refresh_context self true
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::restore_partial_definitions]:
-    Source: 'src/parse/views.rs', lines 624:4-629:5 -/
+    Source: 'src/parse/views.rs', lines 804:4-809:5 -/
 def parse.views.Input.restore_partial_definitions
   (self : parse.Input) : Result parse.Input := do
   let b ← parse.views.Input.has_partial_axioms self
@@ -105014,6 +105770,13 @@ def parse.views.Input.restore_partial_definitions
     parse.transaction.Input.clear_checking_stores_for_mask
       { self with env := e, views := mv }
   else _root_.Aeneas.Std.Result.ok self
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::clear_unexposed_undo]:
+    Source: 'src/parse/views.rs', lines 165:4-167:5 -/
+def parse.views.ModuleViews.clear_unexposed_undo
+  (self : parse.views.ModuleViews) : Result parse.views.ModuleViews := do
+  let v ← alloc.vec.Vec.clear alloc.alloc.Global self.unexposed_undo
+  _root_.Aeneas.Std.Result.ok { self with unexposed_undo := v }
 
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::OwnerMap}::commit]:
     Source: 'src/storage/packed.rs', lines 151:4-159:5 -/
@@ -105032,7 +105795,7 @@ def storage.packed.OwnerMap.commit
         { self with undo := (some { undo with checkpoints := v }) }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::commit]:
-    Source: 'src/parse/views.rs', lines 133:4-147:5 -/
+    Source: 'src/parse/views.rs', lines 149:4-164:5 -/
 def parse.views.ModuleViews.commit
   (self : parse.views.ModuleViews) (mark : parse.views.ViewsMark) :
   Result parse.views.ModuleViews
@@ -105077,7 +105840,8 @@ def parse.views.ModuleViews.commit
             installed_blocks := v1,
             copies := m3,
             copy_of := m4,
-            current := none
+            current := none,
+            current_opaque := none
         }
     else
       _root_.Aeneas.Std.Result.ok
@@ -105134,7 +105898,7 @@ def env.Environment.commit_transaction
     { self with decls := a, name_map := a1, name_intern := m4 }
 
 /-- [leap_kernel::parse::transaction::{leap_kernel::parse::Input}::commit_checkpoint]:
-    Source: 'src/parse/transaction.rs', lines 84:4-109:5
+    Source: 'src/parse/transaction.rs', lines 84:4-111:5
     Visibility: public -/
 def parse.transaction.Input.commit_checkpoint
   (self : parse.Input) (checkpoint : parse.transaction.Checkpoint) :
@@ -105149,12 +105913,18 @@ def parse.transaction.Input.commit_checkpoint
       if b
       then parse.views.Input.in_module self
       else _root_.Aeneas.Std.Result.ok false
+    let (self1, had_opaque) ←
+      if closes_module
+      then
+        let had_opaque1 := core.option.Option.is_some self.views.current_opaque
+        _root_.Aeneas.Std.Result.ok (self, had_opaque1)
+      else _root_.Aeneas.Std.Result.ok (self, false)
     let s : _root_.Sum _ ((core.result.Result Unit (error_ast.Error
       error.Diagnostic)) × _) ←
       if closes_module
       then
         do
-        let b1 ← parse.Input.in_root_view self
+        let b1 ← parse.Input.in_root_view self1
         if b1
         then
           let e ←
@@ -105162,31 +105932,31 @@ def parse.transaction.Input.commit_checkpoint
               error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
               "an import root's view lasts as long as its input: its checkpoint is never committed")
           _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Err e,
-            self))
+            self1))
         else _root_.Aeneas.Std.Result.ok (Sum.inl ())
       else _root_.Aeneas.Std.Result.ok (Sum.inl ())
     match s with
     | Sum.inl _ =>
-      let (r1, self1) ← parse.Input.flush self
+      let (r1, self2) ← parse.Input.flush self1
       match r1 with
       | core.result.Result.Ok _ =>
-        let self2 ←
-          if closes_module
-          then parse.views.Input.restore_partial_definitions self1
-          else _root_.Aeneas.Std.Result.ok self1
-        let e ← env.Environment.commit_transaction self2.env
-        let im ← parse.IndexMap.commit self2.names
-        let im1 ← parse.IndexMap.commit self2.levels
-        let im2 ← parse.IndexMap.commit self2.exprs
-        let mv ← parse.views.ModuleViews.commit self2.views checkpoint.views
         let self3 ←
+          if closes_module
+          then parse.views.Input.restore_partial_definitions self2
+          else _root_.Aeneas.Std.Result.ok self2
+        let e ← env.Environment.commit_transaction self3.env
+        let im ← parse.IndexMap.commit self3.names
+        let im1 ← parse.IndexMap.commit self3.levels
+        let im2 ← parse.IndexMap.commit self3.exprs
+        let mv ← parse.views.ModuleViews.commit self3.views checkpoint.views
+        let self4 ←
           if closes_module
           then
             do
-            let self4 ←
+            let self5 ←
               parse.Input.clear_dependencies
                 {
-                  self2
+                  self3
                     with
                     env := e,
                     names := im,
@@ -105194,11 +105964,11 @@ def parse.transaction.Input.commit_checkpoint
                     exprs := im2,
                     views := mv
                 }
-            parse.views.Input.refresh_context self4 false
+            parse.views.Input.refresh_context self5 had_opaque
           else
             _root_.Aeneas.Std.Result.ok
               {
-                self2
+                self3
                   with
                   env := e,
                   names := im,
@@ -105209,28 +105979,30 @@ def parse.transaction.Input.commit_checkpoint
         let b1 := core.option.Option.is_none checkpoint.parent
         if b1
         then
-          let v ← alloc.vec.Vec.clear alloc.alloc.Global self3.dependency_undo
+          let v ← alloc.vec.Vec.clear alloc.alloc.Global self4.dependency_undo
+          let mv1 ← parse.views.ModuleViews.clear_unexposed_undo self4.views
           _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (),
             {
-              self3
+              self4
                 with
                 transaction := checkpoint.parent,
                 dependency_undo := v,
-                transaction_failed := false
+                transaction_failed := false,
+                views := mv1
             })
         else
           _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (),
             {
-              self3
+              self4
                 with
                 transaction := checkpoint.parent, transaction_failed := false
             })
-      | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r1, self1)
+      | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r1, self2)
     | Sum.inr p => _root_.Aeneas.Std.Result.ok p
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self)
 
 /-- [leap_kernel::parse::artifact::{leap_kernel::parse::Input}::commit_artifact_checkpoint]:
-    Source: 'src/artifact/mod.rs', lines 226:4-232:5 -/
+    Source: 'src/artifact/mod.rs', lines 237:4-243:5 -/
 def parse.artifact.Input.commit_artifact_checkpoint
   (self : parse.Input) (checkpoint : parse.transaction.Checkpoint) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
@@ -105247,7 +106019,7 @@ def parse.artifact.Input.commit_artifact_checkpoint
     | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r1, self2)
 
 /-- [leap_kernel::parse::artifact::{leap_kernel::parse::Input}::rollback_module_artifact]:
-    Source: 'src/artifact/mod.rs', lines 221:4-224:5
+    Source: 'src/artifact/mod.rs', lines 232:4-235:5
     Visibility: public -/
 def parse.artifact.Input.rollback_module_artifact
   (self : parse.Input) (checkpoint : parse.artifact.ModuleCheckpoint) :
@@ -105553,7 +106325,7 @@ def storage.packed.MappedArtifactRows.from_owned
     }
 
 /-- [leap_kernel::parse::artifact::{leap_kernel::parse::artifact::InstalledRows}::from_owned]: loop 0:
-    Source: 'src/artifact/mod.rs', lines 79:8-82:9 -/
+    Source: 'src/artifact/mod.rs', lines 83:8-86:9 -/
 @[rust_loop]
 def parse.artifact.InstalledRows.from_owned_loop
   (input : parse.Input) (r : parse.artifact.arena.Rows)
@@ -105574,7 +106346,7 @@ def parse.artifact.InstalledRows.from_owned_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::artifact::{leap_kernel::parse::artifact::InstalledRows}::from_owned]:
-    Source: 'src/artifact/mod.rs', lines 76:4-95:5 -/
+    Source: 'src/artifact/mod.rs', lines 80:4-99:5 -/
 def parse.artifact.InstalledRows.from_owned
   (input : parse.Input) (rows : parse.artifact.arena.Rows)
   (addresses : Slice ((Array Std.U8 32#usize) × Std.U32)) :
@@ -105602,7 +106374,7 @@ def parse.artifact.InstalledRows.from_owned
   _root_.Aeneas.Std.Result.ok mar
 
 /-- [leap_kernel::parse::artifact::{leap_kernel::parse::Input}::commit_hashed_artifact]:
-    Source: 'src/artifact/mod.rs', lines 234:4-281:5 -/
+    Source: 'src/artifact/mod.rs', lines 245:4-292:5 -/
 def parse.artifact.Input.commit_hashed_artifact
   {H : Type _} (SectionHasherInst : parse.artifact.SectionHasher H)
   (self : parse.Input) (checkpoint : parse.artifact.ModuleCheckpoint)
@@ -105733,7 +106505,7 @@ def parse.artifact.io.Input.commit_module_artifact
 @[rust_loop]
 def parse.artifact.manifest.read_references_loop
   (reader : parse.artifact.wire.Reader) (input : parse.Input) (i : Std.U32)
-  (a : Array Std.U8 32#usize) (count : Std.Usize)
+  (a : Array Std.U8 32#usize) (b : Bool) (count : Std.Usize)
   (references : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed))
   (seen : std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
   alloc.alloc.Global) (i1 : Std.Usize) :
@@ -105748,7 +106520,7 @@ def parse.artifact.manifest.read_references_loop
     let s : _root_.Sum ((core.result.Result (alloc.vec.Vec (alloc.sync.Arc
       parse.artifact.Installed)) (error_ast.Error error.Diagnostic)) ×
       parse.artifact.wire.Reader) (parse.artifact.wire.Reader × parse.Input ×
-      Std.U32 × (Array Std.U8 32#usize) × Std.Usize × (alloc.vec.Vec
+      Std.U32 × (Array Std.U8 32#usize) × Bool × Std.Usize × (alloc.vec.Vec
       (alloc.sync.Arc parse.artifact.Installed)) ×
       (std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
       alloc.alloc.Global) × Std.Usize) ←
@@ -105768,15 +106540,15 @@ def parse.artifact.manifest.read_references_loop
                 "kernel artifact reference module is not registered")
             match r2 with
             | core.result.Result.Ok val2 =>
-              let b ← parse.views.Input.artifact_imports input i val2
-              if b
+              let b1 ← parse.views.Input.artifact_imports input i val2
+              if b1
               then
-                let (b1, seen1) ←
+                let (b2, seen1) ←
                   std.collections.hash.set.HashSet.insert core.cmp.EqU32
                     U32.Insts.CoreHashHash
                     rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
                     seen val2
-                if b1
+                if b2
                 then
                   let o1 ←
                     storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
@@ -105792,28 +106564,28 @@ def parse.artifact.manifest.read_references_loop
                   match r3 with
                   | core.result.Result.Ok val3 =>
                     let i2 ← lift (alloc.sync.Arc.deref val3)
-                    let b2 ←
+                    let b3 ←
                       core.array.equality.PartialEqArray.ne
                         core.cmp.PartialEqU8 i2.toolchain a
                     let s2 ←
-                      if b2
+                      if b3
                       then _root_.Aeneas.Std.Result.ok (Sum.inl reader2)
                       else
                         do
                         let i3 ← lift (alloc.sync.Arc.deref val3)
                         let s3 ← lift (Array.to_slice i3.hash)
-                        let b3 ←
+                        let b4 ←
                           core.cmp.impls.PartialEqShared.ne
                             (Slice.Insts.CoreCmpPartialEqSlice
                             core.cmp.PartialEqU8) val1 s3
-                        if b3
+                        if b4
                         then _root_.Aeneas.Std.Result.ok (Sum.inl reader2)
                         else
                           let a1 ← lift (alloc.sync.Arc.clone val3)
                           let references1 ← alloc.vec.Vec.push references a1
                           let i4 ← lift (Std.Usize.wrapping_add i1 1#usize)
                           _root_.Aeneas.Std.Result.ok (Sum.inr (reader2, input,
-                            i, a, count, references1, seen1, i4))
+                            i, a, b, count, references1, seen1, i4))
                     match s2 with
                     | Sum.inl reader3 =>
                       let e ←
@@ -105863,8 +106635,8 @@ def parse.artifact.manifest.read_references_loop
     match s with
     | Sum.inl p => _root_.Aeneas.Std.Result.ok (Sum.inl p)
     | Sum.inr t =>
-      let (r1, i2, i3, a1, i4, v, hs, i5) := t
-      parse.artifact.manifest.read_references_loop r1 i2 i3 a1 i4 v hs i5
+      let (r1, i2, i3, a1, b1, i4, v, hs, i5) := t
+      parse.artifact.manifest.read_references_loop r1 i2 i3 a1 b1 i4 v hs i5
   else _root_.Aeneas.Std.Result.ok (Sum.inr (references, reader))
 partial_fixpoint monotonicity by kernel_monotonicity
 
@@ -105890,7 +106662,7 @@ def parse.artifact.manifest.read_references
       parse.artifact.wire.Reader) ((alloc.vec.Vec (alloc.sync.Arc
       parse.artifact.Installed)) × parse.artifact.wire.Reader) ←
       parse.artifact.manifest.read_references_loop reader1 input module.index
-        module.toolchain val references seen 0#usize
+        module.toolchain module.expose_all val references seen 0#usize
     match s with
     | Sum.inl p => _root_.Aeneas.Std.Result.ok p
     | Sum.inr p =>
@@ -105900,7 +106672,7 @@ def parse.artifact.manifest.read_references
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, reader1)
 
 /-- [leap_kernel::parse::artifact::replay]: loop 0:
-    Source: 'src/artifact/mod.rs', lines 490:4-493:5 -/
+    Source: 'src/artifact/mod.rs', lines 501:4-504:5 -/
 @[rust_loop]
 def parse.artifact.replay_loop
   (imports : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed))
@@ -105921,7 +106693,7 @@ def parse.artifact.replay_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::artifact::replay]:
-    Source: 'src/artifact/mod.rs', lines 481:0-515:1 -/
+    Source: 'src/artifact/mod.rs', lines 492:0-526:1 -/
 def parse.artifact.replay
   (input : parse.Input) (reader : parse.artifact.wire.Reader)
   (module : parse.artifact.Module)
@@ -106005,7 +106777,7 @@ def parse.artifact.replay
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, input)
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{impl core::ops::function::FnOnce<(&'_0 str,), bool> for leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{closure}<'_0, '_1, '_2>}::call_once]:
-    Source: 'src/parse/views.rs', lines 597:55-597:82 -/
+    Source: 'src/parse/views.rs', lines 770:55-770:82 -/
 def
   parse.views.Input.enter_module_view.closure.Insts.CoreOpsFunctionFnOnceTupleShared0StrBool.call_once
   (c : parse.views.Input.enter_module_view.closure) (tupled_args : Str) :
@@ -106014,7 +106786,7 @@ def
   core.cmp.impls.PartialEqShared.ne Str.Insts.CoreCmpPartialEqStr tupled_args c
 
 /-- Trait implementation: [leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{impl core::ops::function::FnOnce<(&'_0 str,), bool> for leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view::{closure}<'_0, '_1, '_2>}]
-    Source: 'src/parse/views.rs', lines 597:55-597:82 -/
+    Source: 'src/parse/views.rs', lines 770:55-770:82 -/
 @[reducible]
 def
   parse.views.Input.enter_module_view.closure.Insts.CoreOpsFunctionFnOnceTupleShared0StrBool
@@ -106024,16 +106796,13 @@ def
     parse.views.Input.enter_module_view.closure.Insts.CoreOpsFunctionFnOnceTupleShared0StrBool.call_once
 }
 
-/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::select_partial_axioms]: loop 1:
-    Source: 'src/parse/views.rs', lines 231:16-238:17 -/
+/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::resolve_owner_decl]: loop 0:
+    Source: 'src/parse/views.rs', lines 257:12-268:5 -/
 @[rust_loop]
-def parse.views.ModuleViews.select_partial_axioms_loop0_loop0
-  (mv : parse.views.ModuleViews) (env1 : env.Environment) (current : Std.U32)
-  (module : Std.U32) (display : Std.U32)
-  (iter : core.slice.iter.Iter (Std.U32 × Std.U32)) (module1 : Std.U32)
-  (display1 : Std.U32) (val : Std.U32) (copies : alloc.vec.Vec Std.U32)
-  (ci : Std.Usize) (s : Str) (s1 : Str) :
-  Result (Option Std.U32)
+def parse.views.ModuleViews.resolve_owner_decl_loop
+  (mv : parse.views.ModuleViews) (owner : Std.U32)
+  (copies : alloc.vec.Vec Std.U32) (ci : Std.Usize) :
+  Result (_root_.Sum Std.U32 Unit)
   := do
   let i := alloc.vec.Vec.len copies
   if ci < i
@@ -106044,23 +106813,47 @@ def parse.views.ModuleViews.select_partial_axioms_loop0_loop0
     let o ← storage.packed.OwnerMap.owner mv.owners cand
     let b ←
       core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU32
-        o (some val)
+        o (some owner)
     if b
-    then _root_.Aeneas.Std.Result.ok (some cand)
+    then _root_.Aeneas.Std.Result.ok (Sum.inl cand)
     else
       let ci1 ← lift (Std.Usize.wrapping_add ci 1#usize)
-      parse.views.ModuleViews.select_partial_axioms_loop0_loop0 mv env1 current
-        module display iter module1 display1 val copies ci1 s s1
-  else _root_.Aeneas.Std.Result.ok none
+      parse.views.ModuleViews.resolve_owner_decl_loop mv owner copies ci1
+  else _root_.Aeneas.Std.Result.ok (Sum.inr ())
 partial_fixpoint monotonicity by kernel_monotonicity
 
+/-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::resolve_owner_decl]:
+    Source: 'src/parse/views.rs', lines 254:4-268:5 -/
+def parse.views.ModuleViews.resolve_owner_decl
+  (self : parse.views.ModuleViews) (owner : Std.U32) (display : Std.U32) :
+  Result (Option Std.U32)
+  := do
+  let o ←
+    storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+      core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      (core.borrow.Borrow.Blanket Std.U32)
+      PairU32VecU32.Insts.Leap_kernelStoragePageRecord self.copies display
+  match o with
+  | none =>
+    let o1 ← storage.packed.OwnerMap.owner self.owners display
+    let b ←
+      core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU32
+        o1 (some owner)
+    core.bool.Bool.then_some b display
+  | some copies =>
+    let s : _root_.Sum Std.U32 Unit ←
+      parse.views.ModuleViews.resolve_owner_decl_loop self owner copies 0#usize
+    match s with
+    | Sum.inl i => _root_.Aeneas.Std.Result.ok (some i)
+    | Sum.inr _ => _root_.Aeneas.Std.Result.ok none
+
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::select_partial_axioms]: loop 0:
-    Source: 'src/parse/views.rs', lines 223:8-256:5 -/
+    Source: 'src/parse/views.rs', lines 315:8-333:5 -/
 @[rust_loop]
-def parse.views.ModuleViews.select_partial_axioms_loop0
+def parse.views.ModuleViews.select_partial_axioms_loop
   (iter : core.slice.iter.Iter (Std.U32 × Std.U32))
-  (mv : parse.views.ModuleViews) (env1 : env.Environment) (current : Std.U32)
-  (s : Str) :
+  (mv : parse.views.ModuleViews) (env1 : env.Environment) (current : Std.U32) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
     parse.views.ModuleViews × env.Environment)
   := do
@@ -106089,28 +106882,9 @@ def parse.views.ModuleViews.select_partial_axioms_loop0
         let b ← parse.views.ModuleViews.includes mv current val
         if b
         then
-          let o2 ←
-            storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
-              U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
-              core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-              (core.borrow.Borrow.Blanket Std.U32)
-              PairU32VecU32.Insts.Leap_kernelStoragePageRecord mv.copies
-              display
-          let n ←
-            match o2 with
-            | none =>
-              do
-              let o3 ← storage.packed.OwnerMap.owner mv.owners display
-              let b1 ←
-                core.option.Option.Insts.CoreCmpPartialEqOption.eq
-                  core.cmp.PartialEqU32 o3 (some val)
-              core.bool.Bool.then_some b1 display
-            | some copies =>
-              parse.views.ModuleViews.select_partial_axioms_loop0_loop0 mv env1
-                current module display iter1 module display val copies 0#usize
-                s (toStr "unknown partial axiom owner")
+          let o2 ← parse.views.ModuleViews.resolve_owner_decl mv val display
           let r1 ←
-            core.option.Option.ok_or n (toStr
+            core.option.Option.ok_or o2 (toStr
               "partial axiom has no installed declaration")
           match r1 with
           | core.result.Result.Ok val1 =>
@@ -106147,8 +106921,8 @@ def parse.views.ModuleViews.select_partial_axioms_loop0
                         identity := none
                     })
                 let env2 ← env.Environment.replace_view_declaration env1 a1
-                parse.views.ModuleViews.select_partial_axioms_loop0 iter1
-                  { mv with partial_definitions := v1 } env2 current s
+                parse.views.ModuleViews.select_partial_axioms_loop iter1
+                  { mv with partial_definitions := v1 } env2 current
               else
                 let e ←
                   core.convert.IntoFrom.into
@@ -106179,7 +106953,7 @@ def parse.views.ModuleViews.select_partial_axioms_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::select_partial_axioms]:
-    Source: 'src/parse/views.rs', lines 221:4-256:5 -/
+    Source: 'src/parse/views.rs', lines 313:4-333:5 -/
 def parse.views.ModuleViews.select_partial_axioms
   (self : parse.views.ModuleViews) (env1 : env.Environment)
   (axioms : Slice (Std.U32 × Std.U32)) :
@@ -106191,8 +106965,7 @@ def parse.views.ModuleViews.select_partial_axioms
   let iter ←
     SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
       axioms
-  parse.views.ModuleViews.select_partial_axioms_loop0 iter self env1 current
-    (toStr "an entered module")
+  parse.views.ModuleViews.select_partial_axioms_loop iter self env1 current
 
 /-- [leap_kernel::storage::{leap_kernel::storage::Base<T>}::pop]:
     Source: 'src/storage.rs', lines 237:4-247:5 -/
@@ -106227,7 +107000,7 @@ def storage.Base.pop
     _root_.Aeneas.Std.Result.ok (value, { self with values := v, flat := o })
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::remove_last_module]:
-    Source: 'src/parse/views.rs', lines 207:4-214:5 -/
+    Source: 'src/parse/views.rs', lines 238:4-245:5 -/
 def parse.views.ModuleViews.remove_last_module
   (self : parse.views.ModuleViews) (module : Std.U32) :
   Result parse.views.ModuleViews
@@ -106261,10 +107034,11 @@ def parse.views.ModuleViews.remove_last_module
     }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_module_view]:
-    Source: 'src/parse/views.rs', lines 584:4-620:5 -/
+    Source: 'src/parse/views.rs', lines 748:4-797:5 -/
 def parse.views.Input.enter_module_view
   (self : parse.Input) (module : Std.U32) («name» : Str)
-  (imports : Slice Std.U32) (partial_axioms : Slice (Std.U32 × Std.U32)) :
+  (imports : Slice Std.U32) (partial_axioms : Slice (Std.U32 × Std.U32))
+  (expose_all : Bool) (expose_private_of : Slice Std.U32) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
     parse.Input)
   := do
@@ -106306,84 +107080,136 @@ def parse.views.Input.enter_module_view
               self))
       match s with
       | Sum.inl _ =>
-        let o ← parse.views.Input.native_module_name self module
-        let b3 ←
-          core.option.Option.is_some_and
-            parse.views.Input.enter_module_view.closure.Insts.CoreOpsFunctionFnOnceTupleShared0StrBool
-            o «name»
-        if b3
-        then
-          let e ←
-            core.convert.IntoFrom.into
-              error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
-              "module name differs from its registered artifact identity")
-          _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self)
-        else
-          let (r, mv) ←
-            parse.views.ModuleViews.add_module self.views module «name» imports
-          match r with
-          | core.result.Result.Ok val =>
-            let (r1, mv1, e) ←
-              parse.views.ModuleViews.select_partial_axioms
-                { mv with current := (some val) } self.env partial_axioms
-            let (selected, c) ←
-              core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_1
-                r1 (self.t, e, mv1)
-            match selected with
-            | core.result.Result.Ok _ =>
-              let (_, _, mv2) := c
-              let i ← lift (UScalar.cast .Usize val)
-              let o1 ←
-                storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
-                  core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord
-                  mv2.identities i
-              let b4 := core.option.Option.is_some o1
-              let v ←
-                if b4
-                then
-                  alloc.vec.Vec.extend_from_slice core.clone.CloneU32
-                    mv2.direct_imports imports
-                else _root_.Aeneas.Std.Result.ok mv2.direct_imports
-              let b5 ←
-                parse.views.Input.has_partial_axioms
-                  {
-                    self
-                      with
-                      env := e, views := { mv2 with direct_imports := v }
-                  }
-              if b5
-              then
-                let self1 ←
-                  parse.transaction.Input.clear_checking_stores_for_mask
-                    {
-                      self
-                        with
-                        env := e, views := { mv2 with direct_imports := v }
-                    }
-                let self2 ← parse.Input.clear_dependencies self1
-                _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (), self2)
+        let s1 : _root_.Sum Unit ((core.result.Result Unit (error_ast.Error
+          error.Diagnostic)) × parse.Input) ←
+          if expose_all
+          then _root_.Aeneas.Std.Result.ok (Sum.inl ())
+          else
+            do
+            let v ← lift (alloc.sync.Arc.deref self.views.unexposed_owner)
+            let b3 ← alloc.vec.Vec.is_empty alloc.alloc.Global v
+            let s2 : _root_.Sum _ ((core.result.Result Unit (error_ast.Error
+              error.Diagnostic)) × _) ←
+              if b3
+              then _root_.Aeneas.Std.Result.ok (Sum.inl ())
               else
-                let self1 ←
-                  parse.views.Input.refresh_context
+                do
+                let b4 ← alloc.vec.Vec.is_empty alloc.alloc.Global self.jobs
+                if b4
+                then _root_.Aeneas.Std.Result.ok (Sum.inl ())
+                else
+                  let e ←
+                    core.convert.IntoFrom.into
+                      error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                      (toStr
+                      "masking unexposed definitions requires the earlier checks to be finished")
+                  _root_.Aeneas.Std.Result.ok (Sum.inr (core.result.Result.Err
+                    e, self))
+            match s2 with
+            | Sum.inl _ => _root_.Aeneas.Std.Result.ok (Sum.inl ())
+            | Sum.inr _ => _root_.Aeneas.Std.Result.ok s2
+        match s1 with
+        | Sum.inl _ =>
+          let o ← parse.views.Input.native_module_name self module
+          let b3 ←
+            core.option.Option.is_some_and
+              parse.views.Input.enter_module_view.closure.Insts.CoreOpsFunctionFnOnceTupleShared0StrBool
+              o «name»
+          if b3
+          then
+            let e ←
+              core.convert.IntoFrom.into
+                error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                (toStr
+                "module name differs from its registered artifact identity")
+            _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self)
+          else
+            let (r, mv) ←
+              parse.views.ModuleViews.add_module self.views module «name»
+                imports
+            match r with
+            | core.result.Result.Ok val =>
+              let (r1, mv1, e) ←
+                parse.views.ModuleViews.select_partial_axioms
+                  { mv with current := (some val) } self.env partial_axioms
+              let (r2, c) ←
+                core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_1
+                  r1 (mv1, expose_all, expose_private_of)
+              let (mv2, _, _) := c
+              let (selected, c1) ←
+                core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_2
+                  r2 (self.t, e, mv2)
+              match selected with
+              | core.result.Result.Ok _ =>
+                let (_, _, mv3) := c1
+                let i ← lift (UScalar.cast .Usize val)
+                let o1 ←
+                  storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
+                    core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord
+                    mv3.identities i
+                let b4 := core.option.Option.is_some o1
+                let v ←
+                  if b4
+                  then
+                    alloc.vec.Vec.extend_from_slice core.clone.CloneU32
+                      mv3.direct_imports imports
+                  else _root_.Aeneas.Std.Result.ok mv3.direct_imports
+                let b5 ←
+                  parse.views.Input.has_partial_axioms
                     {
                       self
                         with
-                        env := e, views := { mv2 with direct_imports := v }
-                    } false
-                let self2 ← parse.Input.clear_dependencies self1
-                _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (), self2)
-            | core.result.Result.Err _ =>
-              let (_, _, mv2) := c
-              let (mv3, e1) ←
-                parse.views.ModuleViews.restore_partial_definitions mv2 e
-              let mv4 ←
-                parse.views.ModuleViews.remove_last_module
-                  { mv3 with current := none } module
-              _root_.Aeneas.Std.Result.ok (selected,
-                { self with env := e1, views := mv4 })
-          | core.result.Result.Err e =>
-            _root_.Aeneas.Std.Result.ok (core.result.Result.Err e,
-              { self with views := mv })
+                        env := e, views := { mv3 with direct_imports := v }
+                    }
+                if b5
+                then
+                  let self1 ←
+                    parse.transaction.Input.clear_checking_stores_for_mask
+                      {
+                        self
+                          with
+                          env := e, views := { mv3 with direct_imports := v }
+                      }
+                  let self2 ← parse.Input.clear_dependencies self1
+                  _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (), self2)
+                else
+                  let b6 := core.option.Option.is_some mv3.current_opaque
+                  if b6
+                  then
+                    let self1 ←
+                      parse.transaction.Input.clear_checking_stores_for_mask
+                        {
+                          self
+                            with
+                            env := e, views := { mv3 with direct_imports := v }
+                        }
+                    let self2 ← parse.Input.clear_dependencies self1
+                    _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (),
+                      self2)
+                  else
+                    let self1 ←
+                      parse.views.Input.refresh_context
+                        {
+                          self
+                            with
+                            env := e, views := { mv3 with direct_imports := v }
+                        } false
+                    let self2 ← parse.Input.clear_dependencies self1
+                    _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (),
+                      self2)
+              | core.result.Result.Err _ =>
+                let (_, _, mv3) := c1
+                let (mv4, e1) ←
+                  parse.views.ModuleViews.restore_partial_definitions mv3 e
+                let mv5 ←
+                  parse.views.ModuleViews.remove_last_module
+                    { mv4 with current := none, current_opaque := none } module
+                _root_.Aeneas.Std.Result.ok (selected,
+                  { self with env := e1, views := mv5 })
+            | core.result.Result.Err e =>
+              _root_.Aeneas.Std.Result.ok (core.result.Result.Err e,
+                { self with views := mv })
+        | Sum.inr p => _root_.Aeneas.Std.Result.ok p
       | Sum.inr p => _root_.Aeneas.Std.Result.ok p
 
 /-- [leap_kernel::parse::{leap_kernel::parse::IndexMap}::len]:
@@ -106466,7 +107292,7 @@ def storage.packed.OwnerMap.begin
   _root_.Aeneas.Std.Result.ok { self with undo := o }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::begin]:
-    Source: 'src/parse/views.rs', lines 116:4-131:5 -/
+    Source: 'src/parse/views.rs', lines 129:4-147:5 -/
 def parse.views.ModuleViews.begin
   (self : parse.views.ModuleViews) :
   Result (parse.views.ViewsMark × parse.views.ModuleViews)
@@ -106493,6 +107319,10 @@ def parse.views.ModuleViews.begin
   let i ← storage.Base.impl.len self.closures
   let i1 ← storage.Base.impl.len self.repeated
   let i2 := alloc.vec.Vec.len self.installed_blocks
+  let i3 := alloc.vec.Vec.len self.unexposed_undo
+  let v ← lift (alloc.sync.Arc.deref self.unexposed_owner)
+  let i4 := alloc.vec.Vec.len v
+  let i5 := alloc.vec.Vec.len self.unexposed_native
   _root_.Aeneas.Std.Result.ok
     ({
        closures := i,
@@ -106500,7 +107330,10 @@ def parse.views.ModuleViews.begin
        repeated := i1,
        current := self.current,
        next_row := self.next_row,
-       blocks := i2
+       blocks := i2,
+       unexposed_undo := i3,
+       unexposed_len := i4,
+       unexposed_native := i5
      },
     {
       self
@@ -106743,7 +107576,7 @@ def parse.transaction.Input.checkpoint
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self1)
 
 /-- [leap_kernel::parse::artifact::{leap_kernel::parse::Input}::open_module_artifact]:
-    Source: 'src/artifact/mod.rs', lines 185:4-218:5 -/
+    Source: 'src/artifact/mod.rs', lines 189:4-229:5 -/
 def parse.artifact.Input.open_module_artifact
   (self : parse.Input) (module : parse.artifact.Module)
   (imports : parse.artifact.ResolvedImports) :
@@ -106794,7 +107627,8 @@ def parse.artifact.Input.open_module_artifact
               let s := alloc.vec.Vec.deref imports.direct
               let (r3, self3) ←
                 parse.views.Input.enter_module_view self2 module.index
-                  module.name s module.partial_axioms
+                  module.name s module.partial_axioms module.expose_all
+                  module.expose_private_of
               match r3 with
               | core.result.Result.Ok _ =>
                 _root_.Aeneas.Std.Result.ok (core.result.Result.Ok
@@ -106836,10 +107670,11 @@ def parse.artifact.Input.open_module_artifact
 def parse.artifact.manifest.read_loop
   (direct : Slice (alloc.sync.Arc parse.artifact.Installed))
   (reader : parse.artifact.wire.Reader) (i : Std.U32)
-  (a : Array Std.U8 32#usize) (provenance : parse.artifact.manifest.Provenance)
-  (i1 : Std.Usize) (s : Slice Std.U8) (s1 : Slice Std.U8) (i2 : Std.U32)
-  (s2 : Slice Std.U8) (s3 : Slice Std.U8) (s4 : Slice Std.U8)
-  (s5 : Slice Std.U8) (s6 : Slice Std.U8) :
+  (a : Array Std.U8 32#usize) (b : Bool)
+  (provenance : parse.artifact.manifest.Provenance) (i1 : Std.Usize)
+  (s : Slice Std.U8) (s1 : Slice Std.U8) (i2 : Std.U32) (s2 : Slice Std.U8)
+  (s3 : Slice Std.U8) (s4 : Slice Std.U8) (s5 : Slice Std.U8)
+  (s6 : Slice Std.U8) :
   Result (_root_.Sum ((core.result.Result parse.artifact.manifest.Provenance
     (error_ast.Error error.Diagnostic)) × parse.artifact.wire.Reader)
     (parse.artifact.manifest.Provenance × parse.artifact.wire.Reader))
@@ -106853,12 +107688,12 @@ def parse.artifact.manifest.read_loop
     match r with
     | core.result.Result.Ok val =>
       let s7 ← lift (alloc.sync.Arc.as_ref «import».name)
-      let b ←
+      let b1 ←
         core.cmp.impls.PartialEqShared.ne Str.Insts.CoreCmpPartialEqStr val s7
       let s8 : _root_.Sum _ (_root_.Sum _ ((core.result.Result
         parse.artifact.manifest.Provenance (error_ast.Error error.Diagnostic))
         × _)) ←
-        if b
+        if b1
         then _root_.Aeneas.Std.Result.ok (Sum.inl reader1)
         else
           do
@@ -106866,15 +107701,15 @@ def parse.artifact.manifest.read_loop
           match r1 with
           | core.result.Result.Ok val1 =>
             let s9 ← lift (Array.to_slice «import».hash)
-            let b1 ←
+            let b2 ←
               core.cmp.impls.PartialEqShared.ne
                 (Slice.Insts.CoreCmpPartialEqSlice core.cmp.PartialEqU8) val1
                 s9
-            if b1
+            if b2
             then _root_.Aeneas.Std.Result.ok (Sum.inl reader2)
             else
               let i4 ← lift (Std.Usize.wrapping_add i1 1#usize)
-              _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inl (reader2, i, a,
+              _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inl (reader2, i, a, b,
                 provenance, i4, s, s1, i2, s2, s3, s4, s5, s6)))
           | core.result.Result.Err e =>
             _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr
@@ -106898,9 +107733,9 @@ def parse.artifact.manifest.read_loop
       match s9 with
       | Sum.inl p => _root_.Aeneas.Std.Result.ok (Sum.inl p)
       | Sum.inr t =>
-        let (r1, i4, a2, p, i5, s10, s11, i6, s12, s13, s14, s15, s16) := t
-        parse.artifact.manifest.read_loop direct r1 i4 a2 p i5 s10 s11 i6 s12
-          s13 s14 s15 s16
+        let (r1, i4, a2, b2, p, i5, s10, s11, i6, s12, s13, s14, s15, s16) := t
+        parse.artifact.manifest.read_loop direct r1 i4 a2 b2 p i5 s10 s11 i6
+          s12 s13 s14 s15 s16
     | core.result.Result.Err e =>
       _root_.Aeneas.Std.Result.ok (Sum.inl (core.result.Result.Err e, reader1))
   else _root_.Aeneas.Std.Result.ok (Sum.inr (provenance, reader))
@@ -107018,8 +107853,8 @@ def parse.artifact.manifest.read
                             (parse.artifact.manifest.Provenance ×
                             parse.artifact.wire.Reader) ←
                             parse.artifact.manifest.read_loop direct reader7
-                              module.index module.toolchain provenance 0#usize
-                              parse.artifact.wire.MAGIC
+                              module.index module.toolchain module.expose_all
+                              provenance 0#usize parse.artifact.wire.MAGIC
                               parse.artifact.wire.MAGIC
                               parse.artifact.wire.VERSION reader1.remaining
                               reader2.remaining reader3.remaining
@@ -107047,7 +107882,7 @@ def parse.artifact.manifest.read
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, reader1)
 
 /-- [leap_kernel::parse::artifact::{leap_kernel::parse::Input}::import_hashed_artifact]:
-    Source: 'src/artifact/mod.rs', lines 296:4-336:5 -/
+    Source: 'src/artifact/mod.rs', lines 307:4-347:5 -/
 def parse.artifact.Input.import_hashed_artifact
   {H : Type _} (SectionHasherInst : parse.artifact.SectionHasher H)
   (self : parse.Input) (module : parse.artifact.Module) (bytes : Slice Std.U8)
@@ -107231,7 +108066,7 @@ def parse.artifact.manifest.Provenance.Insts.CoreMarkerStructuralPartialEq :
 }
 
 /-- [leap_kernel::parse::artifact::{leap_kernel::parse::Input}::begin_module_artifact]:
-    Source: 'src/artifact/mod.rs', lines 179:4-183:5
+    Source: 'src/artifact/mod.rs', lines 183:4-187:5
     Visibility: public -/
 def parse.artifact.Input.begin_module_artifact
   (self : parse.Input) (module : parse.artifact.Module) :
@@ -107448,7 +108283,7 @@ def declaration.Declaration.names
     _root_.Aeneas.Std.Result.ok (names, alloc.vec.Vec.new Std.U32)
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed::{impl core::ops::function::FnOnce<(u32,), bool> for leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed::{closure}<'_0>}::call_once]:
-    Source: 'src/parse/views.rs', lines 983:42-983:99 -/
+    Source: 'src/parse/views.rs', lines 1171:42-1171:99 -/
 def
   parse.views.Input.register_installed.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
   (c : parse.views.Input.register_installed.closure) (tupled_args : Std.U32) :
@@ -107461,7 +108296,7 @@ def
   _root_.Aeneas.Std.Result.ok (core.option.Option.is_some o)
 
 /-- Trait implementation: [leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed::{impl core::ops::function::FnOnce<(u32,), bool> for leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed::{closure}<'_0>}]
-    Source: 'src/parse/views.rs', lines 983:42-983:99 -/
+    Source: 'src/parse/views.rs', lines 1171:42-1171:99 -/
 @[reducible]
 def
   parse.views.Input.register_installed.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool
@@ -107472,7 +108307,7 @@ def
 }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed]: loop 0:
-    Source: 'src/parse/views.rs', lines 955:8-958:9 -/
+    Source: 'src/parse/views.rs', lines 1143:8-1146:9 -/
 @[rust_loop]
 def parse.views.Input.register_installed_loop0
   (types : Slice Std.U32) (self : parse.Input)
@@ -107492,7 +108327,7 @@ def parse.views.Input.register_installed_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed]: loop 1:
-    Source: 'src/parse/views.rs', lines 965:12-986:5 -/
+    Source: 'src/parse/views.rs', lines 1153:12-1174:5 -/
 @[rust_loop]
 def parse.views.Input.register_installed_loop1
   (i : parse.Input) (installed : alloc.vec.Vec Std.U32) (i1 : Std.Usize)
@@ -107515,7 +108350,7 @@ def parse.views.Input.register_installed_loop1
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed]: loop 2:
-    Source: 'src/parse/views.rs', lines 974:8-979:9 -/
+    Source: 'src/parse/views.rs', lines 1162:8-1167:9 -/
 @[rust_loop]
 def parse.views.Input.register_installed_loop2
   (self : parse.Input) (installed : alloc.vec.Vec Std.U32) (changed : Bool)
@@ -107538,7 +108373,7 @@ def parse.views.Input.register_installed_loop2
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::register_installed]:
-    Source: 'src/parse/views.rs', lines 952:4-986:5 -/
+    Source: 'src/parse/views.rs', lines 1140:4-1174:5 -/
 def parse.views.Input.register_installed
   (self : parse.Input) (names : Slice Std.U32) (types : Slice Std.U32) :
   Result parse.Input
@@ -107579,7 +108414,7 @@ def parse.views.Input.register_installed
   else _root_.Aeneas.Std.Result.ok self4
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::screen_copy_names]: loop 0:
-    Source: 'src/parse/views.rs', lines 833:14-838:5 -/
+    Source: 'src/parse/views.rs', lines 1021:14-1026:5 -/
 @[rust_loop]
 def parse.views.Input.screen_copy_names_loop
   (names : Slice Std.U32) (self : parse.Input) (i : Std.Usize) :
@@ -107599,7 +108434,7 @@ def parse.views.Input.screen_copy_names_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::screen_copy_names]:
-    Source: 'src/parse/views.rs', lines 831:4-838:5 -/
+    Source: 'src/parse/views.rs', lines 1019:4-1026:5 -/
 @[reducible]
 def parse.views.Input.screen_copy_names
   (self : parse.Input) (names : Slice Std.U32) :
@@ -111469,14 +112304,14 @@ def hint_index.HintIndex.impl.image
   _root_.Aeneas.Std.Result.ok self.image
 
 /-- [leap_kernel::inductive::{impl core::clone::Clone for leap_kernel::inductive::Gadgets}::clone]:
-    Source: 'src/inductive.rs', lines 560:9-560:14
+    Source: 'src/inductive.rs', lines 563:9-563:14
     Visibility: public -/
 def inductive.Gadgets.Insts.CoreCloneClone.clone
   (self : inductive.Gadgets) : Result inductive.Gadgets := do
   _root_.Aeneas.Std.Result.ok self
 
 /-- Trait implementation: [leap_kernel::inductive::{impl core::clone::Clone for leap_kernel::inductive::Gadgets}]
-    Source: 'src/inductive.rs', lines 560:9-560:14 -/
+    Source: 'src/inductive.rs', lines 563:9-563:14 -/
 @[reducible]
 def inductive.Gadgets.Insts.CoreCloneClone : core.clone.Clone inductive.Gadgets
   := {
@@ -111484,7 +112319,7 @@ def inductive.Gadgets.Insts.CoreCloneClone : core.clone.Clone inductive.Gadgets
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{impl core::marker::Copy for leap_kernel::inductive::Gadgets}]
-    Source: 'src/inductive.rs', lines 560:16-560:20 -/
+    Source: 'src/inductive.rs', lines 563:16-563:20 -/
 @[reducible]
 def inductive.Gadgets.Insts.CoreMarkerCopy : core.marker.Copy inductive.Gadgets
   := {
@@ -112863,7 +113698,7 @@ def parse.uint
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e)
 
 /-- [leap_kernel::inductive::read_rec]: loop 0:
-    Source: 'src/inductive.rs', lines 1078:4-1099:1 -/
+    Source: 'src/inductive.rs', lines 1084:4-1105:1 -/
 @[rust_loop]
 def inductive.read_rec_loop
   (r : json.Value) (iter : json.Elements) (input : parse.Input)
@@ -113038,7 +113873,7 @@ def inductive.read_rec_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::read_rec]:
-    Source: 'src/inductive.rs', lines 1060:0-1099:1 -/
+    Source: 'src/inductive.rs', lines 1066:0-1105:1 -/
 def inductive.read_rec
   (input : parse.Input) (r : json.Value) :
   Result ((core.result.Result inductive.Rec (error_ast.Error error.Diagnostic))
@@ -113085,7 +113920,7 @@ def inductive.read_rec
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, input)
 
 /-- [leap_kernel::inductive::read_recs]: loop 0:
-    Source: 'src/inductive.rs', lines 920:4-922:5 -/
+    Source: 'src/inductive.rs', lines 926:4-928:5 -/
 @[rust_loop]
 def inductive.read_recs_loop
   (iter : json.Elements) (input : parse.Input)
@@ -113109,7 +113944,7 @@ def inductive.read_recs_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::read_recs]:
-    Source: 'src/inductive.rs', lines 918:0-924:1 -/
+    Source: 'src/inductive.rs', lines 924:0-930:1 -/
 def inductive.read_recs
   (input : parse.Input) (records : json.Value) :
   Result ((core.result.Result (alloc.vec.Vec inductive.Rec) (error_ast.Error
@@ -113131,7 +113966,7 @@ def inductive.read_recs
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, input)
 
 /-- [leap_kernel::inductive::read_ctors]: loop 0:
-    Source: 'src/inductive.rs', lines 894:4-917:1 -/
+    Source: 'src/inductive.rs', lines 900:4-923:1 -/
 @[rust_loop]
 def inductive.read_ctors_loop
   (iter : json.Elements) (input : parse.Input) (d : json.Document)
@@ -113259,7 +114094,7 @@ def inductive.read_ctors_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::read_ctors]:
-    Source: 'src/inductive.rs', lines 892:0-917:1 -/
+    Source: 'src/inductive.rs', lines 898:0-923:1 -/
 def inductive.read_ctors
   (input : parse.Input) (records : json.Value) :
   Result ((core.result.Result (alloc.vec.Vec inductive.Ctor) (error_ast.Error
@@ -113279,7 +114114,7 @@ def inductive.read_ctors
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, input)
 
 /-- [leap_kernel::inductive::read_inds]: loop 0:
-    Source: 'src/inductive.rs', lines 861:4-891:1 -/
+    Source: 'src/inductive.rs', lines 867:4-897:1 -/
 @[rust_loop]
 def inductive.read_inds_loop
   (iter : json.Elements) (input : parse.Input) (d : json.Document)
@@ -113487,7 +114322,7 @@ def inductive.read_inds_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::inductive::read_inds]:
-    Source: 'src/inductive.rs', lines 859:0-891:1 -/
+    Source: 'src/inductive.rs', lines 865:0-897:1 -/
 def inductive.read_inds
   (input : parse.Input) (types : json.Value) :
   Result ((core.result.Result (alloc.vec.Vec inductive.Ind) (error_ast.Error
@@ -113507,7 +114342,7 @@ def inductive.read_inds
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, input)
 
 /-- [leap_kernel::inductive::add]:
-    Source: 'src/inductive.rs', lines 679:0-687:1 -/
+    Source: 'src/inductive.rs', lines 685:0-693:1 -/
 def inductive.add
   (input : parse.Input) (v : json.Value) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
@@ -113569,14 +114404,14 @@ def inductive.add
     _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, input)
 
 /-- [leap_kernel::inductive::{impl core::clone::Clone for leap_kernel::inductive::Fields}::clone]:
-    Source: 'src/inductive.rs', lines 1502:9-1502:14
+    Source: 'src/inductive.rs', lines 1508:9-1508:14
     Visibility: public -/
 def inductive.Fields.Insts.CoreCloneClone.clone
   (self : inductive.Fields) : Result inductive.Fields := do
   _root_.Aeneas.Std.Result.ok self
 
 /-- Trait implementation: [leap_kernel::inductive::{impl core::clone::Clone for leap_kernel::inductive::Fields}]
-    Source: 'src/inductive.rs', lines 1502:9-1502:14 -/
+    Source: 'src/inductive.rs', lines 1508:9-1508:14 -/
 @[reducible]
 def inductive.Fields.Insts.CoreCloneClone : core.clone.Clone inductive.Fields
   := {
@@ -113584,7 +114419,7 @@ def inductive.Fields.Insts.CoreCloneClone : core.clone.Clone inductive.Fields
 }
 
 /-- Trait implementation: [leap_kernel::inductive::{impl core::marker::Copy for leap_kernel::inductive::Fields}]
-    Source: 'src/inductive.rs', lines 1502:16-1502:20 -/
+    Source: 'src/inductive.rs', lines 1508:16-1508:20 -/
 @[reducible]
 def inductive.Fields.Insts.CoreMarkerCopy : core.marker.Copy inductive.Fields
   := {
@@ -116561,56 +117396,56 @@ def native.Op.Insts.CoreFmtDebug : core.fmt.Debug native.Op := {
 }
 
 /-- [leap_kernel::native::{impl core::clone::Clone for leap_kernel::native::Logic}::clone]:
-    Source: 'src/native.rs', lines 346:9-346:14
+    Source: 'src/native.rs', lines 347:9-347:14
     Visibility: public -/
 def native.Logic.Insts.CoreCloneClone.clone
   (self : native.Logic) : Result native.Logic := do
   _root_.Aeneas.Std.Result.ok self
 
 /-- Trait implementation: [leap_kernel::native::{impl core::clone::Clone for leap_kernel::native::Logic}]
-    Source: 'src/native.rs', lines 346:9-346:14 -/
+    Source: 'src/native.rs', lines 347:9-347:14 -/
 @[reducible]
 def native.Logic.Insts.CoreCloneClone : core.clone.Clone native.Logic := {
   clone := native.Logic.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [leap_kernel::native::{impl core::marker::Copy for leap_kernel::native::Logic}]
-    Source: 'src/native.rs', lines 346:16-346:20 -/
+    Source: 'src/native.rs', lines 347:16-347:20 -/
 @[reducible]
 def native.Logic.Insts.CoreMarkerCopy : core.marker.Copy native.Logic := {
   cloneInst := native.Logic.Insts.CoreCloneClone
 }
 
 /-- [leap_kernel::native::{impl core::clone::Clone for leap_kernel::native::Fuel}::clone]:
-    Source: 'src/native.rs', lines 358:9-358:14
+    Source: 'src/native.rs', lines 359:9-359:14
     Visibility: public -/
 def native.Fuel.Insts.CoreCloneClone.clone
   (self : native.Fuel) : Result native.Fuel := do
   _root_.Aeneas.Std.Result.ok self
 
 /-- Trait implementation: [leap_kernel::native::{impl core::clone::Clone for leap_kernel::native::Fuel}]
-    Source: 'src/native.rs', lines 358:9-358:14 -/
+    Source: 'src/native.rs', lines 359:9-359:14 -/
 @[reducible]
 def native.Fuel.Insts.CoreCloneClone : core.clone.Clone native.Fuel := {
   clone := native.Fuel.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [leap_kernel::native::{impl core::marker::Copy for leap_kernel::native::Fuel}]
-    Source: 'src/native.rs', lines 358:16-358:20 -/
+    Source: 'src/native.rs', lines 359:16-359:20 -/
 @[reducible]
 def native.Fuel.Insts.CoreMarkerCopy : core.marker.Copy native.Fuel := {
   cloneInst := native.Fuel.Insts.CoreCloneClone
 }
 
 /-- [leap_kernel::native::{impl core::clone::Clone for leap_kernel::native::Recursion}::clone]:
-    Source: 'src/native.rs', lines 369:9-369:14
+    Source: 'src/native.rs', lines 370:9-370:14
     Visibility: public -/
 def native.Recursion.Insts.CoreCloneClone.clone
   (self : native.Recursion) : Result native.Recursion := do
   _root_.Aeneas.Std.Result.ok self
 
 /-- Trait implementation: [leap_kernel::native::{impl core::clone::Clone for leap_kernel::native::Recursion}]
-    Source: 'src/native.rs', lines 369:9-369:14 -/
+    Source: 'src/native.rs', lines 370:9-370:14 -/
 @[reducible]
 def native.Recursion.Insts.CoreCloneClone : core.clone.Clone native.Recursion
   := {
@@ -116618,7 +117453,7 @@ def native.Recursion.Insts.CoreCloneClone : core.clone.Clone native.Recursion
 }
 
 /-- Trait implementation: [leap_kernel::native::{impl core::marker::Copy for leap_kernel::native::Recursion}]
-    Source: 'src/native.rs', lines 369:16-369:20 -/
+    Source: 'src/native.rs', lines 370:16-370:20 -/
 @[reducible]
 def native.Recursion.Insts.CoreMarkerCopy : core.marker.Copy native.Recursion
   := {
@@ -116626,77 +117461,77 @@ def native.Recursion.Insts.CoreMarkerCopy : core.marker.Copy native.Recursion
 }
 
 /-- [leap_kernel::native::{impl core::clone::Clone for leap_kernel::native::Fix}::clone]:
-    Source: 'src/native.rs', lines 377:9-377:14
+    Source: 'src/native.rs', lines 378:9-378:14
     Visibility: public -/
 def native.Fix.Insts.CoreCloneClone.clone
   (self : native.Fix) : Result native.Fix := do
   _root_.Aeneas.Std.Result.ok self
 
 /-- Trait implementation: [leap_kernel::native::{impl core::clone::Clone for leap_kernel::native::Fix}]
-    Source: 'src/native.rs', lines 377:9-377:14 -/
+    Source: 'src/native.rs', lines 378:9-378:14 -/
 @[reducible]
 def native.Fix.Insts.CoreCloneClone : core.clone.Clone native.Fix := {
   clone := native.Fix.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [leap_kernel::native::{impl core::marker::Copy for leap_kernel::native::Fix}]
-    Source: 'src/native.rs', lines 377:16-377:20 -/
+    Source: 'src/native.rs', lines 378:16-378:20 -/
 @[reducible]
 def native.Fix.Insts.CoreMarkerCopy : core.marker.Copy native.Fix := {
   cloneInst := native.Fix.Insts.CoreCloneClone
 }
 
 /-- [leap_kernel::native::{impl core::clone::Clone for leap_kernel::native::Euclid}::clone]:
-    Source: 'src/native.rs', lines 393:9-393:14
+    Source: 'src/native.rs', lines 394:9-394:14
     Visibility: public -/
 def native.Euclid.Insts.CoreCloneClone.clone
   (self : native.Euclid) : Result native.Euclid := do
   _root_.Aeneas.Std.Result.ok self
 
 /-- Trait implementation: [leap_kernel::native::{impl core::clone::Clone for leap_kernel::native::Euclid}]
-    Source: 'src/native.rs', lines 393:9-393:14 -/
+    Source: 'src/native.rs', lines 394:9-394:14 -/
 @[reducible]
 def native.Euclid.Insts.CoreCloneClone : core.clone.Clone native.Euclid := {
   clone := native.Euclid.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [leap_kernel::native::{impl core::marker::Copy for leap_kernel::native::Euclid}]
-    Source: 'src/native.rs', lines 393:16-393:20 -/
+    Source: 'src/native.rs', lines 394:16-394:20 -/
 @[reducible]
 def native.Euclid.Insts.CoreMarkerCopy : core.marker.Copy native.Euclid := {
   cloneInst := native.Euclid.Insts.CoreCloneClone
 }
 
 /-- [leap_kernel::native::{impl core::clone::Clone for leap_kernel::native::Bits}::clone]:
-    Source: 'src/native.rs', lines 403:9-403:14
+    Source: 'src/native.rs', lines 404:9-404:14
     Visibility: public -/
 def native.Bits.Insts.CoreCloneClone.clone
   (self : native.Bits) : Result native.Bits := do
   _root_.Aeneas.Std.Result.ok self
 
 /-- Trait implementation: [leap_kernel::native::{impl core::clone::Clone for leap_kernel::native::Bits}]
-    Source: 'src/native.rs', lines 403:9-403:14 -/
+    Source: 'src/native.rs', lines 404:9-404:14 -/
 @[reducible]
 def native.Bits.Insts.CoreCloneClone : core.clone.Clone native.Bits := {
   clone := native.Bits.Insts.CoreCloneClone.clone
 }
 
 /-- Trait implementation: [leap_kernel::native::{impl core::marker::Copy for leap_kernel::native::Bits}]
-    Source: 'src/native.rs', lines 403:16-403:20 -/
+    Source: 'src/native.rs', lines 404:16-404:20 -/
 @[reducible]
 def native.Bits.Insts.CoreMarkerCopy : core.marker.Copy native.Bits := {
   cloneInst := native.Bits.Insts.CoreCloneClone
 }
 
 /-- [leap_kernel::native::{impl core::clone::Clone for leap_kernel::native::Relation}::clone]:
-    Source: 'src/native.rs', lines 416:9-416:14
+    Source: 'src/native.rs', lines 417:9-417:14
     Visibility: public -/
 def native.Relation.Insts.CoreCloneClone.clone
   (self : native.Relation) : Result native.Relation := do
   _root_.Aeneas.Std.Result.ok self
 
 /-- Trait implementation: [leap_kernel::native::{impl core::clone::Clone for leap_kernel::native::Relation}]
-    Source: 'src/native.rs', lines 416:9-416:14 -/
+    Source: 'src/native.rs', lines 417:9-417:14 -/
 @[reducible]
 def native.Relation.Insts.CoreCloneClone : core.clone.Clone native.Relation
   := {
@@ -116704,7 +117539,7 @@ def native.Relation.Insts.CoreCloneClone : core.clone.Clone native.Relation
 }
 
 /-- Trait implementation: [leap_kernel::native::{impl core::marker::Copy for leap_kernel::native::Relation}]
-    Source: 'src/native.rs', lines 416:16-416:20 -/
+    Source: 'src/native.rs', lines 417:16-417:20 -/
 @[reducible]
 def native.Relation.Insts.CoreMarkerCopy : core.marker.Copy native.Relation
   := {
@@ -117667,7 +118502,7 @@ def nbe.View.Insts.CoreMarkerCopy : core.marker.Copy nbe.View := {
 }
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::head_value]:
-    Source: 'src/nbe.rs', lines 2461:4-2468:5 -/
+    Source: 'src/nbe.rs', lines 2464:4-2471:5 -/
 def nbe.Engine.head_value
   (self : nbe.Engine) (h : nbe.Head) : Result (nbe.V × nbe.Engine) := do
   match h with
@@ -118016,7 +118851,7 @@ def parse.Input.pooled_verdicts
   parse.Input.pooled_verdicts_loop0 self known verdicts1 0#usize
 
 /-- [leap_kernel::parse::query::check_levels]: loop 1:
-    Source: 'src/parse/query.rs', lines 179:20-187:13 -/
+    Source: 'src/parse/query.rs', lines 180:20-188:13 -/
 @[rust_loop]
 def parse.query.check_levels_loop0_loop0
   (ck : check.Checker) (t : term.Terms) (s : nbe.Store)
@@ -118067,7 +118902,7 @@ def parse.query.check_levels_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::query::check_levels]: loop 0:
-    Source: 'src/parse/query.rs', lines 165:4-209:1 -/
+    Source: 'src/parse/query.rs', lines 166:4-210:1 -/
 @[rust_loop]
 def parse.query.check_levels_loop0
   (ck : check.Checker) (todo : alloc.vec.Vec Std.U32) (t : term.Terms)
@@ -118183,7 +119018,7 @@ def parse.query.check_levels_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::query::check_levels]:
-    Source: 'src/parse/query.rs', lines 160:0-209:1 -/
+    Source: 'src/parse/query.rs', lines 161:0-210:1 -/
 def parse.query.check_levels
   (ck : check.Checker) (root : Std.U32) :
   Result (core.result.Result Unit (error_ast.Error error.Diagnostic))
@@ -118205,7 +119040,7 @@ def parse.query.check_levels
     ck.en.probe ck.en.aborted ck.en.failure ck.gadgets root ck.en.t seen
 
 /-- [leap_kernel::parse::query::open]: loop 1:
-    Source: 'src/parse/query.rs', lines 133:8-157:1 -/
+    Source: 'src/parse/query.rs', lines 134:8-158:1 -/
 @[rust_loop]
 def parse.query.open_loop0_loop0
   (c : check.Checker) (n : Std.Usize) (locals : alloc.vec.Vec Std.U32)
@@ -118281,7 +119116,7 @@ def parse.query.open_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::query::open]: loop 0:
-    Source: 'src/parse/query.rs', lines 130:19-157:1 -/
+    Source: 'src/parse/query.rs', lines 131:19-158:1 -/
 @[rust_loop]
 def parse.query.open_loop0
   (iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter
@@ -118315,7 +119150,7 @@ def parse.query.open_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::query::open]:
-    Source: 'src/parse/query.rs', lines 127:0-157:1 -/
+    Source: 'src/parse/query.rs', lines 128:0-158:1 -/
 def parse.query.open
   (ck : check.Checker) (es : Slice Std.U32) (n : Std.Usize) :
   Result ((core.result.Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec
@@ -118329,7 +119164,7 @@ def parse.query.open
     (alloc.vec.Vec.new Std.U32)
 
 /-- [leap_kernel::parse::query::answer]:
-    Source: 'src/parse/query.rs', lines 105:0-124:1 -/
+    Source: 'src/parse/query.rs', lines 106:0-125:1 -/
 def parse.query.answer
   (ck : check.Checker) (query : parse.query.Query) (n : Std.Usize) :
   Result ((core.result.Result parse.query.Answer (error_ast.Error
@@ -118421,18 +119256,18 @@ def parse.query.answer
       _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, ck1)
 
 /-- [leap_kernel::parse::query::{leap_kernel::parse::Input}::query]: loop 1:
-    Source: 'src/parse/query.rs', lines 88:8-100:9 -/
+    Source: 'src/parse/query.rs', lines 89:8-101:9 -/
 @[rust_loop]
 def parse.query.Input.query_loop0_loop0
   (self : parse.Input) (params : alloc.vec.Vec Std.U32)
   (query : parse.query.Query) (n : Std.Usize) (store : nbe.Store)
-  (config : limits.Config) :
+  (config : limits.Config) (live : synthetic.Context) :
   Result ((core.result.Result parse.query.Answer (error_ast.Error
     error.Diagnostic)) × parse.Input)
   := do
   let (t, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault self.t
   let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 params
-  let ck ← check.Checker.new config t self.env synthetic.Context.LIVE store v
+  let ck ← check.Checker.new config t self.env live store v
   let e ← nbe.Engine.native_on_demand ck.en
   let (r, ck1) ← parse.query.answer { ck with en := e } query n
   let wanted ← nbe.Engine.impl.wanted ck1.en
@@ -118445,11 +119280,11 @@ def parse.query.Input.query_loop0_loop0
       native.authorized t1 self.env synthetic.Context.LIVE hm op
     let store2 := verdicts_back hm1
     parse.query.Input.query_loop0_loop0 { self with t := t2 } params query n
-      store2 config
+      store2 config live
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::query::{leap_kernel::parse::Input}::query]: loop 0:
-    Source: 'src/parse/query.rs', lines 56:8-101:5 -/
+    Source: 'src/parse/query.rs', lines 56:8-102:5 -/
 @[rust_loop]
 def parse.query.Input.query_loop0
   (iter : core.slice.iter.Iter Std.U32) (self : parse.Input)
@@ -118599,8 +119434,9 @@ def parse.query.Input.query_loop0
             let hm ← parse.Input.pooled_verdicts self3 known
             let store ← nbe.Store.with_verdicts known hm
             let l ← limits.Limits.declaring
+            let live ← parse.views.Input.live_context self3
             parse.query.Input.query_loop0_loop0 self3 params query2 n store
-              l.config
+              l.config live
           | Sum.inr p => _root_.Aeneas.Std.Result.ok p
         | Sum.inr p => _root_.Aeneas.Std.Result.ok p
       | core.result.Result.Err e =>
@@ -118616,7 +119452,7 @@ def parse.query.Input.query_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::query::{leap_kernel::parse::Input}::query]:
-    Source: 'src/parse/query.rs', lines 54:4-101:5 -/
+    Source: 'src/parse/query.rs', lines 54:4-102:5 -/
 def parse.query.Input.query'
   (self : parse.Input) (params : alloc.vec.Vec Std.U32)
   (query : parse.query.Query) (n : Std.Usize) :
@@ -118754,6 +119590,13 @@ def parse.views.ModuleViews.Insts.CoreDefaultDefault.default
   let m8 ← storage.Map.Insts.CoreDefaultDefault.default Std.U32 Std.U32
   let v2 ←
     alloc.vec.Vec.Insts.CoreDefaultDefault.default (alloc.sync.Arc env.Decl)
+  let a ←
+    alloc.sync.Arc.default (alloc.vec.Vec.Insts.CoreDefaultDefault Std.U32)
+  let v3 ← alloc.vec.Vec.Insts.CoreDefaultDefault.default Std.U32
+  let v4 ← alloc.vec.Vec.Insts.CoreDefaultDefault.default Std.U32
+  let o1 ←
+    core.option.Option.Insts.CoreDefaultDefault.default (alloc.sync.Arc
+      synthetic.OpaqueMask)
   let b5 ← core.default.DefaultBool.default
   _root_.Aeneas.Std.Result.ok
     {
@@ -118778,6 +119621,10 @@ def parse.views.ModuleViews.Insts.CoreDefaultDefault.default
       «local» := m7,
       minted := m8,
       partial_definitions := v2,
+      unexposed_owner := a,
+      unexposed_native := v3,
+      unexposed_undo := v4,
+      current_opaque := o1,
       generation := (core.default.DefaultU64.default),
       read_copy_component := b5
     }
@@ -118791,7 +119638,7 @@ def parse.views.ModuleViews.Insts.CoreDefaultDefault : core.default.Default
 }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::seal]:
-    Source: 'src/parse/views.rs', lines 84:4-90:5 -/
+    Source: 'src/parse/views.rs', lines 95:4-101:5 -/
 def parse.views.ModuleViews.seal
   (self : parse.views.ModuleViews) : Result parse.views.ModuleViews := do
   let b ← storage.Base.seal self.names
@@ -118852,7 +119699,7 @@ def storage.packed.OwnerMap.Insts.CoreCloneClone.clone
     { base := o, «local» := hm, len := i, undo := o1 }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::share]:
-    Source: 'src/parse/views.rs', lines 93:4-112:5 -/
+    Source: 'src/parse/views.rs', lines 104:4-125:5 -/
 def parse.views.ModuleViews.share
   (self : parse.views.ModuleViews) : Result parse.views.ModuleViews := do
   let b := core.option.Option.is_none self.current
@@ -118884,6 +119731,8 @@ def parse.views.ModuleViews.share
     storage.Map.Insts.CoreCloneClone.clone core.clone.CloneU32
       core.clone.CloneU32 self.copy_of
   let b5 ← storage.Base.share self.repeated
+  let a ← lift (alloc.sync.Arc.clone self.unexposed_owner)
+  let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 self.unexposed_native
   let mv ← parse.views.ModuleViews.Insts.CoreDefaultDefault.default
   _root_.Aeneas.Std.Result.ok
     {
@@ -118902,11 +119751,13 @@ def parse.views.ModuleViews.share
         identities := b4,
         copies := m5,
         copy_of := m6,
-        repeated := b5
+        repeated := b5,
+        unexposed_owner := a,
+        unexposed_native := v
     }
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::views::ModuleViews}::is_empty]:
-    Source: 'src/parse/views.rs', lines 113:4-115:5 -/
+    Source: 'src/parse/views.rs', lines 126:4-128:5 -/
 def parse.views.ModuleViews.is_empty
   (self : parse.views.ModuleViews) : Result Bool := do
   let b := core.option.Option.is_none self.current
@@ -118918,12 +119769,314 @@ def parse.views.ModuleViews.is_empty
     _root_.Aeneas.Std.Result.ok (Decidable.decide (i = 0#usize))
   else _root_.Aeneas.Std.Result.ok false
 
+/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::resolve_unexposed]: loop 0:
+    Source: 'src/parse/views.rs', lines 698:8-722:5 -/
+@[rust_loop]
+def parse.views.Input.resolve_unexposed_loop
+  (i : parse.Input) (module : Std.U32) (val : Std.U32)
+  (resolved : alloc.vec.Vec (Std.U32 × Bool))
+  (seen : std.collections.hash.set.HashSet Std.U32 rustc_hash.FxBuildHasher
+  alloc.alloc.Global) (max_name : Std.Usize)
+  (iter : core.slice.iter.Iter Std.U32) (s : Str) :
+  Result (_root_.Sum (core.result.Result (Std.U32 × (alloc.vec.Vec (Std.U32 ×
+    Bool)) × Std.Usize) (error_ast.Error error.Diagnostic)) (Std.U32 ×
+    (alloc.vec.Vec (Std.U32 × Bool)) × Std.Usize))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  let s1 : _root_.Sum (core.result.Result (Std.U32 × (alloc.vec.Vec (Std.U32 ×
+    Bool)) × Std.Usize) (error_ast.Error error.Diagnostic)) _ ←
+    match o with
+    | none =>
+      do
+      let o1 ← lift (U32.checked_add val 1#u32)
+      let r ← core.option.Option.ok_or o1 (toStr "module ordinal overflow")
+      match r with
+      | core.result.Result.Ok val1 =>
+        _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr (val1, resolved,
+          max_name)))
+      | core.result.Result.Err e =>
+        let e1 ←
+          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from» e
+        _root_.Aeneas.Std.Result.ok (Sum.inl (core.result.Result.Err e1))
+    | some display =>
+      do
+      let o1 ← parse.views.ModuleViews.resolve_owner_decl i.views val display
+      let r ←
+        core.option.Option.ok_or o1 (toStr
+          "unexposed definition has no installed declaration")
+      let s2 : _root_.Sum (core.result.Result (Std.U32 × (alloc.vec.Vec
+        (Std.U32 × Bool)) × Std.Usize) (error_ast.Error error.Diagnostic)) _ ←
+        match r with
+        | core.result.Result.Ok val1 =>
+          do
+          let m ← env.Environment.impl.decls i.env
+          let o2 ←
+            storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+              U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+              core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+              (core.borrow.Borrow.Blanket Std.U32)
+              PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord m val1
+          let r1 ←
+            core.option.Option.ok_or o2 (toStr
+              "unexposed definition has no installed declaration")
+          match r1 with
+          | core.result.Result.Ok val2 =>
+            let d ← lift (alloc.sync.Arc.deref val2)
+            let b ←
+              match d.kind with
+              | env.Kind.Definition _ _ => _root_.Aeneas.Std.Result.ok true
+              | _ => _root_.Aeneas.Std.Result.ok false
+            let s3 : _root_.Sum _ (_root_.Sum _ (core.result.Result (Std.U32 ×
+              (alloc.vec.Vec (Std.U32 × Bool)) × Std.Usize) (error_ast.Error
+              error.Diagnostic))) ←
+              if b
+              then
+                do
+                let d1 ← lift (alloc.sync.Arc.deref val2)
+                if d1.partial
+                then _root_.Aeneas.Std.Result.ok (Sum.inl ())
+                else
+                  let (b1, seen1) ←
+                    std.collections.hash.set.HashSet.insert core.cmp.EqU32
+                      U32.Insts.CoreHashHash
+                      rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
+                      seen val1
+                  if b1
+                  then
+                    let v ← lift (alloc.sync.Arc.deref i.views.unexposed_owner)
+                    let s4 := alloc.vec.Vec.deref v
+                    let i1 ← lift (UScalar.cast .Usize val1)
+                    let o3 ←
+                      core.slice.Slice.get
+                        (core.slice.index.SliceIndexUsizeSlice Std.U32) s4 i1
+                    let o4 ←
+                      core.option.OptionShared0T.copied core.marker.CopyU32 o3
+                    let i2 ← lift (core.option.Option.unwrap_or o4 0#u32)
+                    if i2 != 0#u32
+                    then
+                      let e ←
+                        core.convert.IntoFrom.into
+                          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                          (toStr "unexposed definition is already registered")
+                      _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr
+                        (core.result.Result.Err e)))
+                    else
+                      let i3 ← lift (UScalar.cast .Usize val1)
+                      let max_name1 ←
+                        lift (core.cmp.impls.OrdUsize.max max_name i3)
+                      let d2 ← lift (alloc.sync.Arc.deref val2)
+                      let b2 ←
+                        if d2.unsafe_
+                        then _root_.Aeneas.Std.Result.ok false
+                        else
+                          do
+                          let a ← env.Environment.impl.names i.env
+                          let i4 ← lift (UScalar.cast .Usize val1)
+                          let a1 ←
+                            verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+                              alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord
+                              a i4
+                          let s5 ← lift (alloc.sync.Arc.deref a1)
+                          let o5 ← native.Op.of s5
+                          _root_.Aeneas.Std.Result.ok
+                            (core.option.Option.is_some o5)
+                      let resolved1 ← alloc.vec.Vec.push resolved (val1, b2)
+                      _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inl (i, module,
+                        val, resolved1, seen1, max_name1, iter1, s)))
+                  else
+                    let e ←
+                      core.convert.IntoFrom.into
+                        error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                        (toStr "duplicate unexposed definition")
+                    _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inr
+                      (core.result.Result.Err e)))
+              else _root_.Aeneas.Std.Result.ok (Sum.inl ())
+            match s3 with
+            | Sum.inl _ =>
+              let e ←
+                core.convert.IntoFrom.into
+                  error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+                  (toStr
+                  "unexposed definition must name a non-partial definition")
+              _root_.Aeneas.Std.Result.ok (Sum.inl (core.result.Result.Err e))
+            | Sum.inr s4 =>
+              match s4 with
+              | Sum.inl t => _root_.Aeneas.Std.Result.ok (Sum.inr t)
+              | Sum.inr r2 => _root_.Aeneas.Std.Result.ok (Sum.inl r2)
+          | core.result.Result.Err e =>
+            let e1 ←
+              error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from»
+                e
+            _root_.Aeneas.Std.Result.ok (Sum.inl (core.result.Result.Err e1))
+        | core.result.Result.Err e =>
+          do
+          let e1 ←
+            error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from» e
+          _root_.Aeneas.Std.Result.ok (Sum.inl (core.result.Result.Err e1))
+      match s2 with
+      | Sum.inl r1 => _root_.Aeneas.Std.Result.ok (Sum.inl r1)
+      | Sum.inr t => _root_.Aeneas.Std.Result.ok (Sum.inr (Sum.inl t))
+  match s1 with
+  | Sum.inl r => _root_.Aeneas.Std.Result.ok (Sum.inl r)
+  | Sum.inr s2 =>
+    match s2 with
+    | Sum.inl t =>
+      let (i1, i2, i3, v, hs, i4, i5, s3) := t
+      parse.views.Input.resolve_unexposed_loop i1 i2 i3 v hs i4 i5 s3
+    | Sum.inr t => _root_.Aeneas.Std.Result.ok (Sum.inr t)
+partial_fixpoint monotonicity by kernel_monotonicity
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::resolve_unexposed]:
+    Source: 'src/parse/views.rs', lines 693:4-722:5 -/
+def parse.views.Input.resolve_unexposed
+  (self : parse.Input) (module : Std.U32) (display_names : Slice Std.U32) :
+  Result (core.result.Result (Std.U32 × (alloc.vec.Vec (Std.U32 × Bool)) ×
+    Std.Usize) (error_ast.Error error.Diagnostic))
+  := do
+  let o ←
+    storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash
+      core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      (core.borrow.Borrow.Blanket Std.U32)
+      PairU32U32.Insts.Leap_kernelStoragePageRecord self.views.modules module
+  let r ←
+    core.option.Option.ok_or o (toStr "unknown unexposed definition owner")
+  match r with
+  | core.result.Result.Ok val =>
+    let i := Slice.len display_names
+    let resolved := alloc.vec.Vec.with_capacity (Std.U32 × Bool) i
+    let seen ←
+      std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default
+        Std.U32 rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
+    let iter ←
+      SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+        display_names
+    let s : _root_.Sum (core.result.Result (Std.U32 × (alloc.vec.Vec (Std.U32 ×
+      Bool)) × Std.Usize) (error_ast.Error error.Diagnostic)) (Std.U32 ×
+      (alloc.vec.Vec (Std.U32 × Bool)) × Std.Usize) ←
+      parse.views.Input.resolve_unexposed_loop self module val resolved seen
+        0#usize iter (toStr "unknown unexposed definition owner")
+    match s with
+    | Sum.inl r1 => _root_.Aeneas.Std.Result.ok r1
+    | Sum.inr t => _root_.Aeneas.Std.Result.ok (core.result.Result.Ok t)
+  | core.result.Result.Err e =>
+    let e1 ← error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str.«from» e
+    _root_.Aeneas.Std.Result.ok (core.result.Result.Err e1)
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::register_unexposed_defs]: loop 0:
+    Source: 'src/parse/views.rs', lines 680:8-688:9
+    Visibility: public -/
+@[rust_loop]
+def parse.views.Input.register_unexposed_defs_loop
+  (iter : alloc.vec.into_iter.IntoIter (Std.U32 × Bool)) (o : Option Std.U64)
+  (v : alloc.vec.Vec Std.U32) (v1 : alloc.vec.Vec Std.U32) (tag : Std.U32)
+  (table1 : alloc.vec.Vec Std.U32) :
+  Result ((alloc.vec.Vec Std.U32) × (alloc.vec.Vec Std.U32) × (alloc.vec.Vec
+    Std.U32))
+  := do
+  let (o1, iter1) ← alloc.vec.into_iter.IteratorIntoIter.next iter
+  match o1 with
+  | none => _root_.Aeneas.Std.Result.ok (v, v1, table1)
+  | some p =>
+    let (n, native1) := p
+    let v2 ←
+      if native1
+      then alloc.vec.Vec.push v n
+      else _root_.Aeneas.Std.Result.ok v
+    let b := core.option.Option.is_some o
+    let v3 ←
+      if b
+      then alloc.vec.Vec.push v1 n
+      else _root_.Aeneas.Std.Result.ok v1
+    let i ← lift (UScalar.cast .Usize n)
+    let (_, index_mut_back) ←
+      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice Std.U32)
+        table1 i
+    let table2 := index_mut_back tag
+    parse.views.Input.register_unexposed_defs_loop iter1 o v2 v3 tag table2
+partial_fixpoint monotonicity by kernel_monotonicity
+
+/-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::register_unexposed_defs]:
+    Source: 'src/parse/views.rs', lines 664:4-690:5
+    Visibility: public -/
+def parse.views.Input.register_unexposed_defs
+  (self : parse.Input) (module : Std.U32) (display_names : Slice Std.U32) :
+  Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
+    parse.Input)
+  := do
+  let r ← parse.transaction.Input.transaction_ready self
+  match r with
+  | core.result.Result.Ok _ =>
+    let b := core.option.Option.is_some self.views.current
+    if b
+    then
+      let e ←
+        core.convert.IntoFrom.into
+          error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+          "cannot register unexposed definitions inside an active module view")
+      _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self)
+    else
+      let b1 ← alloc.vec.Vec.is_empty alloc.alloc.Global self.jobs
+      if b1
+      then
+        let b2 ← core.slice.Slice.is_empty display_names
+        if b2
+        then _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (), self)
+        else
+          let r1 ←
+            parse.views.Input.resolve_unexposed self module display_names
+          match r1 with
+          | core.result.Result.Ok val =>
+            let (tag, resolved, max_name) := val
+            let (table1, make_mut_back) ←
+              alloc.sync.Arc.make_mut (core.clone.CloneToUninit.Blanket
+                (core.clone.CloneallocvecVec core.clone.CloneU32))
+                alloc.alloc'.Global.Insts.CoreAllocAllocatorClone
+                self.views.unexposed_owner
+            let i := alloc.vec.Vec.len table1
+            let table2 ←
+              if i <= max_name
+              then
+                do
+                let i1 ← lift (Std.Usize.wrapping_add max_name 1#usize)
+                alloc.vec.Vec.resize core.clone.CloneU32 table1 i1 0#u32
+              else _root_.Aeneas.Std.Result.ok table1
+            let iter ← alloc.vec.IntoIteratorVec.into_iter resolved
+            let (v, v1, table3) ←
+              parse.views.Input.register_unexposed_defs_loop iter
+                self.transaction self.views.unexposed_native
+                self.views.unexposed_undo tag table2
+            let a := make_mut_back table3
+            _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (),
+              {
+                self
+                  with
+                  views :=
+                    {
+                      self.views
+                        with
+                        unexposed_owner := a,
+                        unexposed_native := v,
+                        unexposed_undo := v1
+                    }
+              })
+          | core.result.Result.Err e =>
+            _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self)
+      else
+        let e ←
+          core.convert.IntoFrom.into
+            error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str (toStr
+            "registering unexposed definitions requires the earlier checks to be finished")
+        _root_.Aeneas.Std.Result.ok (core.result.Result.Err e, self)
+  | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self)
+
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::enter_root_view]:
-    Source: 'src/parse/views.rs', lines 572:4-583:5
+    Source: 'src/parse/views.rs', lines 728:4-747:5
     Visibility: public -/
 def parse.views.Input.enter_root_view
   (self : parse.Input) (module : Std.U32) («name» : Str)
-  (imports : Slice Std.U32) (partial_axioms : Slice (Std.U32 × Std.U32)) :
+  (imports : Slice Std.U32) (partial_axioms : Slice (Std.U32 × Std.U32))
+  (expose_all : Bool) (expose_private_of : Slice Std.U32) :
   Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
     parse.Input)
   := do
@@ -118944,7 +120097,7 @@ def parse.views.Input.enter_root_view
       else
         let (r1, self1) ←
           parse.views.Input.enter_module_view self module «name» imports
-            partial_axioms
+            partial_axioms expose_all expose_private_of
         match r1 with
         | core.result.Result.Ok _ =>
           _root_.Aeneas.Std.Result.ok (core.result.Result.Ok (),
@@ -118959,14 +120112,14 @@ def parse.views.Input.enter_root_view
   | core.result.Result.Err _ => _root_.Aeneas.Std.Result.ok (r, self)
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::declaration_name]:
-    Source: 'src/parse/views.rs', lines 645:4-648:5
+    Source: 'src/parse/views.rs', lines 825:4-828:5
     Visibility: public -/
 def parse.views.Input.declaration_name
   (self : parse.Input) (n : Std.U32) : Result (Std.U32 × parse.Input) := do
   parse.views.Input.view_declaration_name self n self.root
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::declared]:
-    Source: 'src/parse/views.rs', lines 768:4-771:5
+    Source: 'src/parse/views.rs', lines 956:4-959:5
     Visibility: public -/
 def parse.views.Input.declared
   (self : parse.Input) (n : Std.U32) : Result Bool := do
@@ -118983,7 +120136,7 @@ def parse.views.Input.declared
   else _root_.Aeneas.Std.Result.ok false
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::repeated]:
-    Source: 'src/parse/views.rs', lines 796:4-798:5
+    Source: 'src/parse/views.rs', lines 984:4-986:5
     Visibility: public -/
 def parse.views.Input.repeated
   (self : parse.Input) (n : Std.U32) : Result Bool := do
@@ -119003,14 +120156,14 @@ def parse.views.Input.repeated
       PairU32U32.Insts.Leap_kernelStoragePageRecord self.views.local n
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::view_generation]:
-    Source: 'src/parse/views.rs', lines 800:4-802:5
+    Source: 'src/parse/views.rs', lines 988:4-990:5
     Visibility: public -/
 def parse.views.Input.view_generation
   (self : parse.Input) : Result Std.U64 := do
   _root_.Aeneas.Std.Result.ok self.views.generation
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::read_name_part]:
-    Source: 'src/parse/views.rs', lines 805:4-809:5 -/
+    Source: 'src/parse/views.rs', lines 993:4-997:5 -/
 def parse.views.Input.read_name_part
   (self : parse.Input) (part : Str) : Result parse.Input := do
   let i ← core.str.Str.len part
@@ -119026,7 +120179,7 @@ def parse.views.Input.read_name_part
   else _root_.Aeneas.Std.Result.ok self
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::check_quotient_bucket]: loop 0:
-    Source: 'src/parse/views.rs', lines 917:8-933:5 -/
+    Source: 'src/parse/views.rs', lines 1105:8-1121:5 -/
 @[rust_loop]
 def parse.views.Input.check_quotient_bucket_loop
   (candidates : Slice Std.U32) (kind : Str) (self : parse.Input)
@@ -119115,7 +120268,7 @@ def parse.views.Input.check_quotient_bucket_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::check_quotient_bucket]:
-    Source: 'src/parse/views.rs', lines 914:4-933:5 -/
+    Source: 'src/parse/views.rs', lines 1102:4-1121:5 -/
 @[reducible]
 def parse.views.Input.check_quotient_bucket
   (self : parse.Input) (candidates : Slice Std.U32) (kind : Str) :
@@ -119125,7 +120278,7 @@ def parse.views.Input.check_quotient_bucket
     (alloc.vec.Vec.new Std.U32) 0#usize
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::check_quotient_members]: loop 0:
-    Source: 'src/parse/views.rs', lines 903:8-911:5 -/
+    Source: 'src/parse/views.rs', lines 1091:8-1099:5 -/
 @[rust_loop]
 def parse.views.Input.check_quotient_members_loop
   (iter : core.array.iter.IntoIter (Str × Str) 3#usize) (self : parse.Input) :
@@ -119181,7 +120334,7 @@ def parse.views.Input.check_quotient_members_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::parse::views::{leap_kernel::parse::Input}::check_quotient_members]:
-    Source: 'src/parse/views.rs', lines 902:4-911:5 -/
+    Source: 'src/parse/views.rs', lines 1090:4-1099:5 -/
 def parse.views.Input.check_quotient_members
   (self : parse.Input) :
   Result (core.result.Result Unit (error_ast.Error error.Diagnostic))
@@ -120325,7 +121478,7 @@ def parse.Input.new
     std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
       Std.U32 Bool rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault
   let a := Array.repeat 25#usize none
-  let c ← synthetic.Context.new 1#u64 a
+  let c ← synthetic.Context.new 1#u64 a none
   let a1 ← lift (alloc.sync.Arc.new c)
   let nm ← node_memo.NodeMemo.Insts.CoreDefaultDefault.default Bool
   let hm2 ←

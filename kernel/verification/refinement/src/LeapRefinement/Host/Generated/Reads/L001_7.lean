@@ -3,10 +3,8 @@ module
 
 public import LeapRefinement.Host.Generated.Bodies.L001_7
 public import LeapRefinement.Host.ReadsWithin
-public import LeapRefinement.Host.Generated.Reads.L000_1
 public import LeapRefinement.Host.Generated.Reads.L000_10
 public import LeapRefinement.Host.Generated.Reads.L000_11
-public import LeapRefinement.Host.Generated.Reads.L000_12
 public import LeapRefinement.Host.Generated.Reads.L000_7
 public import LeapRefinement.Host.Generated.Reads.L000_8
 public import LeapRefinement.Host.Generated.Reads.L000_9
@@ -15,6 +13,8 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_7 Kernel.scope_backend.Storage.nodes_equal
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_7 Kernel.scope_backend.Storage.same_packed
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_7 Kernel.scope_backend.Storage.unpack_uncached
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_7 Kernel.scope_backend.Storage.view_packed
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_7 Kernel.scope_backend.StorageView.extra_at
@@ -25,6 +25,4 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_7 Kernel.sn
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_7 Kernel.snapshot.thaw.Frozen.renew_pages
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_7 Kernel.snapshot.thaw.Frozen.shared_page_bytes
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_7 Kernel.synthetic.known.closure.Insts.CoreOpsFunctionFnMutTupleShared1StrOptionU32.call_mut
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_7 Kernel.synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_7 Kernel.term.Universes.level
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L001_7

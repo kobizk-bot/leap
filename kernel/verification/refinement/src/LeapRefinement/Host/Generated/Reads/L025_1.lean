@@ -5,7 +5,6 @@ public import LeapRefinement.Host.Generated.Bodies.L025_1
 public import LeapRefinement.Host.ReadsWithin
 public import LeapRefinement.Host.Generated.Reads.L001_3
 public import LeapRefinement.Host.Generated.Reads.L002_5
-public import LeapRefinement.Host.Generated.Reads.L003_6
 public import LeapRefinement.Host.Generated.Reads.L003_7
 public import LeapRefinement.Host.Generated.Reads.L005_0
 public import LeapRefinement.Host.Generated.Reads.L005_4

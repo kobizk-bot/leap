@@ -243,19 +243,19 @@ private theorem baseIndex_L000_6_PairArcStrU32 {own : Option InputId}
     {b : storage.Base (alloc.sync.Arc Str × U32)} {i : Usize}
     (hb : FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord b) :
     PureReplyAgreement own
-      ((Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3476440801.LeapRefinement.Host.Twin.Bodies.L000_6 b i).eval
-       (Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3476440801.LeapRefinement.Host.Twin.Bodies.L000_6 b i).entry) := by
-  rw [Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3476440801.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body]
+      ((Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3476440801.LeapRefinement.Host.Twin.Bodies.L000_7 b i).eval
+       (Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3476440801.LeapRefinement.Host.Twin.Bodies.L000_7 b i).entry) := by
+  rw [Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3476440801.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body]
   refine PrefixAgreement.bind ?_ fun _ _ _ _ => PrefixAgreement.lift
-  rw [Twin.Body.Kernel.storage.Base.get.i2674132947.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body]
+  rw [Twin.Body.Kernel.storage.Base.get.i2674132947.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body]
   refine PrefixAgreement.bind PrefixAgreement.lift fun vo _ _ _ => ?_
   cases vo with
   | some _ => exact PrefixAgreement.lift
   | none =>
     refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
-    have heq : Twin.Body.Kernel.storage.Base.get_packed.i2088556507.LeapRefinement.Host.Twin.Bodies.L000_6 b i =
+    have heq : Twin.Body.Kernel.storage.Base.get_packed.i2088556507.LeapRefinement.Host.Twin.Bodies.L000_7 b i =
         Leap.Host.Accessors.twinGetPacked .PairArcStrU32 b i := by
-      rw [Twin.Body.Kernel.storage.Base.get_packed.i2088556507.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body]
+      rw [Twin.Body.Kernel.storage.Base.get_packed.i2088556507.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body]
       exact (Twin.Body.Kernel.storage.Base.get_packed.Prod_Arc_Str_U32_PairArcStrU32.eq_body b i).symm
     rw [heq]
     exact PrefixAgreement.packed .PairArcStrU32 hb

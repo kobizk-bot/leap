@@ -11,6 +11,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_8 Kernel.term.Terms.param_levels
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_8 Kernel.term.Terms.rewind_nodes
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_8 Kernel.term.Terms.same_structure
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_8 Kernel.term.Universes.level_eq

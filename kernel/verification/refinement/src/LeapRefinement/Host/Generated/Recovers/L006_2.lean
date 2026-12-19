@@ -8,6 +8,7 @@ public import LeapRefinement.Host.Generated.Recovers.L002_6
 public import LeapRefinement.Host.Generated.Recovers.L003_2
 public import LeapRefinement.Host.Generated.Recovers.L003_3
 public import LeapRefinement.Host.Generated.Recovers.L005_2
+public import LeapRefinement.Host.Generated.Recovers.L005_3
 public import LeapRefinement.Host.Generated.Recovers.L005_5
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.DeriveBodies
