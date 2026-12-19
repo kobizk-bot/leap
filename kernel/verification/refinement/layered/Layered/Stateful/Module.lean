@@ -10203,6 +10203,7 @@ theorem mask_dispatch_frame {mv : parse.views.ModuleViews} {all : Bool} {exposed
   cases prior with
   | Err err =>
     dsimp only at h
+    simp only [bind_ok] at h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨mv.current_opaque, rfl, fun h => by cases h⟩
   | Ok _ =>

@@ -60661,7 +60661,7 @@ private theorem opaque_def_returns (ctx : synthetic.Context) (key : U32) :
     simp only [lift, bind_ok]
     generalize alloc.sync.Arc.deref m = mask
     unfold synthetic.OpaqueMask.is_hidden
-    simp only [lift, bind_ok, core.slice.Slice.get, core.slice.index.SliceIndexUsizeSlice,
+    simp only [lift, bind_ok, core.slice.Slice.get,
       core.slice.index.Usize.get, core.option.OptionShared0T.copied]
     generalize core.option.Option.unwrap_or _ (0#u32) = raw
     split
@@ -60672,14 +60672,14 @@ private theorem opaque_def_returns (ctx : synthetic.Context) (key : U32) :
     obtain ⟨q, hq, _⟩ := UScalar.div_spec (UScalar.cast .Usize owner) (y := 64#usize) (by decide)
     rw [hq, bind_ok]
     cases hWord : (alloc.vec.Vec.deref mask.private_visible).val[q.val]? with
-    | none => exact ⟨true, rfl⟩
+    | none => exact ⟨true, by simp only [core.option.Option.is_some_and, bind_ok, Bool.not_false]⟩
     | some word =>
       unfold core.option.Option.is_some_and
         synthetic.OpaqueMask.is_hidden.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U64Bool
         synthetic.OpaqueMask.is_hidden.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U64Bool.call_once
       dsimp only
-      have hRem : ∃ r, owner % 64#u32 = .ok r := by
-        change ∃ r, UScalar.rem owner 64#u32 = .ok r
+      have hRem : ∃ r, owner % 64#u32 = Result.ok r := by
+        change ∃ r, UScalar.rem owner 64#u32 = Result.ok r
         unfold UScalar.rem
         have h64 : (64#u32).val = 64 := rfl
         split
@@ -60716,82 +60716,78 @@ private theorem gadget_find_call_returns {cur : parse.Input} {rows : U32 → Opt
     | none => exact ⟨_, rfl⟩
     | some row =>
       simp only [lift, bind_ok]
-      cases kind : row.kind <;> simp only <;> try exact ⟨_, rfl⟩
-      rename_i value hints
-      obtain ⟨hidden, hhidden⟩ := opaque_def_returns cur.context key
-      rw [hhidden, bind_ok]
-      split
-      · exact ⟨_, rfl⟩
-      split
-      · exact ⟨_, rfl⟩
-      split
-      · exact ⟨_, rfl⟩
-      split
-      · exact ⟨_, rfl⟩
-      rename_i hsize
-      have hlen : row.params.val.length = 1 := by
-        simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hsize
-        exact congrArg UScalar.val hsize
-      obtain ⟨param, hp⟩ := List.length_eq_one_iff.mp hlen
-      have hpSlice : row.params.slice.val = [param] := hp
-      have paramRead : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) row.params 0#usize =
-          .ok param := by
-        simp only [alloc.vec.Vec.index, Slice.index_usize, Slice.getElem?_Usize_eq, hpSlice,
-          show (0#usize : Usize).val = 0 from rfl, List.getElem?_cons_zero]
-      have hvalue := (phys.envHandles key row hit).2
-      rw [kind] at hvalue
-      obtain ⟨head, headRead⟩ := gadget_value_returns phys.terms hvalue
-      simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok, headRead]
-      cases head with
-      | Lam sort body =>
-        have cell := view_node_spec headRead
-        have sortBound := child hvalue cell (by simp [nodeChildren] : sort ∈ nodeChildren (.Lam sort body))
-        have bodyBound := child hvalue cell (by simp [nodeChildren] : body ∈ nodeChildren (.Lam sort body))
-        obtain ⟨dom, domRead⟩ := gadget_value_returns phys.terms sortBound
-        simp only [domRead, bind_ok]
-        cases dom with
-        | «Sort» l =>
-          have sortCell := view_node_scalar_cell domRead
-          have hl : l.val < arenaLen cur.t.u.levels := phys.terms.store.terms.levelsIn _ _ sortCell
-          obtain ⟨level, levelCell⟩ := phys.terms.levels.mem.cells _ hl
-          have levelRead : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-              level_ast.Univ.Insts.Leap_kernelStoragePageRecord cur.t.u.levels (UScalar.cast .Usize l) =
-              .ok level := arena_index_of_cell (by rwa [cast_usize_val])
-          simp only [bind_ok, levelRead]
-          cases level <;> simp only [bind_ok, Bool.false_eq_true, ↓reduceIte] <;> try exact ⟨_, rfl⟩
-          rename_i p
-          simp only [paramRead, bind_ok]
-          split
-          on_goal 2 => exact ⟨none, by simp only [bind_ok, Bool.false_eq_true, ↓reduceIte]⟩
-          simp only [bind_ok, ↓reduceIte]
-          cases binary with
-          | false =>
-            obtain ⟨last, readLast⟩ := gadget_value_returns phys.terms bodyBound
-            simp only [Bool.false_eq_true, ↓reduceIte, bind_ok, readLast]
-            cases last with
-            | Bound index =>
-              by_cases same : index = core.convert.num.FromU32Bool.from false
-              · exact ⟨some key, by simp only [same, ↓reduceIte, core.bool.Bool.then_some]⟩
-              · exact ⟨none, by simp only [same, Bool.false_eq_true, ↓reduceIte, core.bool.Bool.then_some]⟩
-            | _ => exact ⟨none, rfl⟩
-          | true =>
-            obtain ⟨middle, midRead⟩ := gadget_value_returns phys.terms bodyBound
-            simp only [↓reduceIte, midRead, bind_ok]
-            cases middle with
-            | Lam domain last =>
-              simp only [bind_ok]
-              have bodyCell := view_node_spec midRead
-              have lastBound := child bodyBound bodyCell (by simp [nodeChildren] :
-                last ∈ nodeChildren (.Lam domain last))
-              obtain ⟨view, readLast⟩ := gadget_value_returns phys.terms lastBound
-              simp only [readLast, bind_ok]
-              cases view with
-              | Bound index =>
-                by_cases same : index = core.convert.num.FromU32Bool.from true
-                · exact ⟨some key, by simp only [same, ↓reduceIte, core.bool.Bool.then_some]⟩
-                · exact ⟨none, by simp only [same, Bool.false_eq_true, ↓reduceIte, core.bool.Bool.then_some]⟩
-              | _ => exact ⟨none, rfl⟩
-            | _ => exact ⟨none, rfl⟩
+      cases kind : row.kind with
+      | Definition value hints =>
+        dsimp only
+        obtain ⟨hidden, hhidden⟩ := opaque_def_returns cur.context key
+        rw [hhidden, bind_ok]
+        split
+        · exact ⟨_, rfl⟩
+        split
+        · exact ⟨_, rfl⟩
+        split
+        · exact ⟨_, rfl⟩
+        split
+        · exact ⟨_, rfl⟩
+        rename_i hsize
+        have hlen : row.params.val.length = 1 := by
+          simp only [bne_iff_ne, ne_eq, Decidable.not_not] at hsize
+          exact congrArg UScalar.val hsize
+        obtain ⟨param, hp⟩ := List.length_eq_one_iff.mp hlen
+        have hpSlice : row.params.slice.val = [param] := hp
+        have paramRead : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice U32) row.params 0#usize =
+            .ok param := by
+          simp only [alloc.vec.Vec.index, Slice.index_usize, Slice.getElem?_Usize_eq, hpSlice,
+            show (0#usize : Usize).val = 0 from rfl, List.getElem?_cons_zero]
+        have hvalue := (phys.envHandles key row hit).2
+        rw [kind] at hvalue
+        obtain ⟨head, headRead⟩ := gadget_value_returns phys.terms hvalue
+        simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok, headRead]
+        cases head with
+        | Lam sort body =>
+          have cell := view_node_spec headRead
+          have sortBound := child hvalue cell (by simp [nodeChildren] : sort ∈ nodeChildren (.Lam sort body))
+          have bodyBound := child hvalue cell (by simp [nodeChildren] : body ∈ nodeChildren (.Lam sort body))
+          obtain ⟨dom, domRead⟩ := gadget_value_returns phys.terms sortBound
+          simp only [domRead, bind_ok]
+          cases dom with
+          | «Sort» l =>
+            have sortCell := view_node_scalar_cell domRead
+            have hl : l.val < arenaLen cur.t.u.levels := phys.terms.store.terms.levelsIn _ _ sortCell
+            obtain ⟨level, levelCell⟩ := phys.terms.levels.mem.cells _ hl
+            have levelRead : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+                level_ast.Univ.Insts.Leap_kernelStoragePageRecord cur.t.u.levels (UScalar.cast .Usize l) =
+                .ok level := arena_index_of_cell (by rwa [cast_usize_val])
+            simp only [bind_ok, levelRead]
+            split
+            · simp only [paramRead, bind_ok]
+              split
+              on_goal 2 => exact ⟨none, by simp only [bind_ok, Bool.false_eq_true, ↓reduceIte]⟩
+              simp only [bind_ok, ↓reduceIte]
+              cases binary with
+              | false =>
+                obtain ⟨last, readLast⟩ := gadget_value_returns phys.terms bodyBound
+                simp only [Bool.false_eq_true, ↓reduceIte, bind_ok, readLast]
+                split
+                · split <;> simp only [core.bool.Bool.then_some] <;> exact ⟨_, rfl⟩
+                · exact ⟨none, rfl⟩
+              | true =>
+                obtain ⟨middle, midRead⟩ := gadget_value_returns phys.terms bodyBound
+                simp only [↓reduceIte, midRead, bind_ok]
+                split
+                · rename_i domain last
+                  simp only [bind_ok]
+                  have bodyCell := view_node_spec midRead
+                  have lastBound := child bodyBound bodyCell (by simp [nodeChildren] :
+                    last ∈ nodeChildren (.Lam domain last))
+                  obtain ⟨view, readLast⟩ := gadget_value_returns phys.terms lastBound
+                  simp only [readLast, bind_ok]
+                  split
+                  · split <;> simp only [core.bool.Bool.then_some] <;> exact ⟨_, rfl⟩
+                  · exact ⟨none, rfl⟩
+                · exact ⟨none, by simp only [bind_ok]⟩
+            · exact ⟨none, by simp only [bind_ok, Bool.false_eq_true, ↓reduceIte]⟩
+          | _ => exact ⟨none, rfl⟩
         | _ => exact ⟨none, rfl⟩
       | _ => exact ⟨none, rfl⟩
 

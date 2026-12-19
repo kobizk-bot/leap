@@ -4959,8 +4959,12 @@ private theorem mask_dispatch_ghost
     obtain ⟨⟨r, b, v⟩, step, run⟩ := body_bind_lift_ok run
     obtain ⟨rfl, h⟩ := Prod.mk.inj (Result.ok_injective step)
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)
-    exact ⟨mv.current_opaque, rfl, rfl⟩
+    have ret := (body_lift_ok run).1
+    simp only [Std.uncurry_apply_pair, ↓reduceIte] at ret
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective ret)
+    refine ⟨mv.current_opaque, rfl, ?_⟩
+    erw [core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_1.eq_def]
+    simp only [Std.uncurry_apply_pair, bind_ok, ↓reduceIte]
   | Ok _ =>
     dsimp only at run
     obtain ⟨⟨r, b, v⟩, _, dispatch, run⟩ := body_bind_ok run
@@ -4982,7 +4986,7 @@ private theorem visibilityMaskBody {α : Type} (a : Bool)
     (mask : Option (alloc.sync.Arc synthetic.OpaqueMask)) (clear keep : α) :
     (if _ : a = true then clear else if _ : core.option.Option.is_some mask = true then clear else keep) =
     (if _ : (a || mask.isSome) = true then clear else keep) := by
-  cases a <;> rfl
+  cases a <;> cases mask <;> rfl
 
 private theorem select_after_mask_ghost
     {self : parse.views.ModuleViews} {t : term.Terms} {ev : env.Environment}
