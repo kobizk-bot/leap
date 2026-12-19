@@ -2459,6 +2459,32 @@ private theorem check_rule_cb_tok (tok₀ : limits.CancelToken) {cl : inductive.
   cases Result.ok_injective h
   exact ⟨bind_ok_of hs1 (bind_ok_of ho (bind_ok_of ho1 rfl)), rfl⟩
 
+private theorem checker_telescope_non_pi_finish
+    {own : Option InputId} {tok₀ : limits.CancelToken}
+    {I : Type} {A B : I → Type} {calls : ∀ i, A i → Core pureSignature (B i)}
+    {c0 ckV : check.Checker} {vals0 : alloc.vec.Vec U32} {body0 : U32}
+    {resV : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)}
+    {mid0 finish : Cursor pureSignature}
+    (hwf0 : EvalTransferWF c0.en) (hleg1 : AllReplies (LegalReply pureClosures own) mid0)
+    (run : let b : MBody pureSignature I A B (core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic) × check.Checker) :=
+        (MBody.ofBody (Twin.Body.Kernel.term.Terms.subst_many c0.en.t body0 (alloc.vec.Vec.deref vals0))).bind fun x =>
+        MBody.lift (Result.ok (core.result.Result.Ok (vals0, x.1), { c0 with en := { c0.en with t := x.2 } }))
+      b.evalWith calls b.entry mid0 = .ok ((resV, ckV), finish)) :
+    (do
+      let (restE, t1) ← (withTokenChecker tok₀ c0).en.t.subst_many body0 (alloc.vec.Vec.deref vals0)
+      Result.ok (core.result.Result.Ok (vals0, restE),
+        { withTokenChecker tok₀ c0 with en := { (withTokenChecker tok₀ c0).en with t := t1 } })) =
+      Result.ok (resV, withTokenChecker tok₀ ckV) ∧
+    EvalTransferWF ckV.en ∧ EngineStepFrame c0.en ckV.en ∧ (RecordedModeOK c0.en → RecordedModeOK ckV.en) := by
+  dsimp only at run ⊢
+  obtain ⟨⟨restE, t1⟩, mid1, sRun, run⟩ := bind_body_ok run
+  obtain ⟨hsSrc, ht1, hu1, hpre1⟩ := terms_subst_many_flat_src (TermsFlatWF.of_evalTransferWF hwf0) hleg1 sRun
+  have fin := (MBody.evalWith_lift_ok run).1
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+  erw [hsSrc, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  exact ⟨rfl, evalTransferWF_withTerms_ck hwf0 ht1 hu1, stepFrame_withTerms hpre1, id⟩
+
 /-- The parameter telescope of `RecursorApp::check_rule` (`inductive.rs`) reads the inductive's arguments it is given. -/
 theorem checker_telescope_check_rule_false_poll_sim_gen
     {own : Option InputId} {q rest : Cursor pureSignature}
@@ -2561,14 +2587,6 @@ theorem checker_telescope_check_rule_false_poll_sim_gen
           ih () ({ c0 with en := { c0.en with t := t1 } }, nxt1, vals1, b) mid2 (resV, ckV) finish (MBody.evalWith_call_ok run)
             hwf2 hleg3
         exact ⟨ihSrc, hwf3, (hfr1.trans hfr2).trans hfr3, fun h => hrec3 (hrec2 h)⟩
-  | _ =>
-    dsimp only at run ⊢
-    obtain ⟨⟨restE, t1⟩, mid1, sRun, run⟩ := bind_body_ok run
-    obtain ⟨hsSrc, ht1, hu1, hpre1⟩ := terms_subst_many_flat_src (TermsFlatWF.of_evalTransferWF hwf0) hleg1 sRun
-    have fin := (MBody.evalWith_lift_ok run).1
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
-    erw [hsSrc, bind_ok]
-    simp only [Aeneas.Std.uncurry_apply_pair]
-    exact ⟨rfl, evalTransferWF_withTerms_ck hwf0 ht1 hu1, stepFrame_withTerms hpre1, id⟩
+  | _ => exact checker_telescope_non_pi_finish hwf0 hleg1 run
 
 end Layered.Stateful.EvalPollSim

@@ -2488,7 +2488,7 @@ theorem verifier_decides_bool_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
     ∃ G' B, Bl = some B ∧ VState G' Δ w ∧ VExt v w ∧ w.next = v.next ∧ DecBoolSchC B Lh eqH decH :=
   verifier_decides_bool_soundP_parts hst hW hL hfootEq hkeptEq hfootDec hkeptDec hheadEq hheadDec legal hcall
 
-private theorem decides_le_ble_headP {G : Ghost} {Δ : Layered.Nbe.Ctx}
+start_proof decides_le_ble_headP {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {v v1 : native.Verifier} {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {l : native.Logic} {f : native.Fuel} {ble : U32}
@@ -2508,9 +2508,8 @@ private theorem decides_le_ble_headP {G : Ghost} {Δ : Layered.Nbe.Ctx}
   obtain ⟨⟨e, u5⟩, _, hrel1, lu5, hdec⟩ := body_bind_legal lu4 hdec
   obtain ⟨s0, hs0, hdec⟩ := body_bind_lift_ok hdec; simp only [lift] at hs0; cases Result.ok_injective hs0
   obtain ⟨⟨ot0, u6⟩, _, hty1, lu6, hdec⟩ := body_bind_legal lu5 hdec
-  cases ot0 with
-  | none => obtain ⟨fin, _⟩ := body_lift_ok hdec; cases (Prod.mk.inj (Result.ok_injective fin)).1
-  | some _ =>
+  cases ot0
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hdec; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨⟨⟨py1, y1⟩, u7⟩, _, hh3, lu7, hdec⟩ := body_bind_legal lu6 hdec
   obtain ⟨⟨⟨px1, x1⟩, u8⟩, _, hh4, lu8, hdec⟩ := body_bind_legal lu7 hdec
   obtain ⟨⟨prop_yx, u9⟩, _, hrel2, lu9, hdec⟩ := body_bind_legal lu8 hdec
@@ -2521,9 +2520,8 @@ private theorem decides_le_ble_headP {G : Ghost} {Δ : Layered.Nbe.Ctx}
   obtain ⟨⟨ty, u14⟩, _, hdecd, lu14, hdec⟩ := body_bind_legal lu13 hdec
   obtain ⟨s1, hs1, hdec⟩ := body_bind_lift_ok hdec; simp only [lift] at hs1; cases Result.ok_injective hs1
   obtain ⟨⟨ot1, u15⟩, _, hhold, _, hdec⟩ := body_bind_legal lu14 hdec
-  cases ot1 with
-  | none => obtain ⟨fin, _⟩ := body_lift_ok hdec; cases (Prod.mk.inj (Result.ok_injective fin)).1
-  | some _ =>
+  cases ot1
+  case none => obtain ⟨fin, _⟩ := body_lift_ok hdec; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨hst1, hx1, hn1, hrN⟩ := v_natP (ps := List.nil) (Γ := .nil) hst hW ⟨List.nodup_nil, by simp⟩ legal hnat
   obtain ⟨hst2, hx2, hn2, hrP⟩ := v_propP (ps := List.nil) (Γ := .nil) hst1 (hst.vworld_mono hW hx1) ⟨List.nodup_nil, by simp⟩ lu1 hprop
   obtain ⟨hst3, hx3, hn3, hyB⟩ := v_hole_rawP hst2 (by rw [hn2, hn1]; omega) lu2 hh1
@@ -2538,6 +2536,11 @@ private theorem decides_le_ble_headP {G : Ghost} {Δ : Layered.Nbe.Ctx}
     (fun pr hpr => by have h1 : pr = (py, nat) ∨ pr = (px, nat) := by simpa [Array.to_slice, Array.make] using hpr
                       rcases h1 with rfl | rfl <;> exact hN5) lu5 hty1
   have hn6' : u6.next.val = v.next.val + 2 := by rw [hn6, hn5, hn4, hn3, hn2, hn1]
+  have hx1_6 := ((((hx1.trans hx2).trans hx3).trans hx4).trans hx5).trans hx6
+  have hx2_6 := (((hx2.trans hx3).trans hx4).trans hx5).trans hx6
+  revert hrN hst1 G6 hst6 hn6' hx1_6 hx2_6
+
+finish_proof decides_le_ble_headP := by
   obtain ⟨hst7, hx7, hn7, hy1B⟩ := v_hole_rawP hst6 (by omega) lu6 hh3
   obtain ⟨hst8, hx8, hn8, hx1B⟩ := v_hole_rawP hst7 (by omega) lu7 hh4
   have hy1_8 := termLen_mono_of_vext hst7 hst8 hx8 hy1B
@@ -2572,9 +2575,9 @@ private theorem decides_le_ble_headP {G : Ghost} {Δ : Layered.Nbe.Ctx}
   obtain ⟨hst14, hx14, -, htyB, -⟩ := v_app_rawP hst13a hcdB (fun a ha => by
     have h1 : a = prop_yx := by simpa [Array.to_slice, Array.make] using ha
     subst h1; exact hpyx13a) lu13a hdecd
-  have hx1_14 := ((((((((((((hx1.trans hx2).trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans (hx12a.trans hx13)).trans (hx13a.trans hx14)
+  have hx1_14 := (((((((hx1_6.trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans (hx12a.trans hx13)).trans (hx13a.trans hx14)
   have hN14 := termLen_mono_of_vext' hst1 hst14
-    ((((((((((((hx2.trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans (hx12a.trans hx13)).trans (hx13a.trans hx14))
+    ((((((((hx2_6.trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans (hx12a.trans hx13)).trans (hx13a.trans hx14))
     (hrN.lt hst1)
   exact holds_const_arityP hst14 (hst.vworld_mono hW hx1_14)
     (cfootprint_of_vext hfBle hx1_14) hkBle htyB
@@ -5270,6 +5273,9 @@ resume_proof verifier_mod_branch_schemas_soundP_parts := by
   obtain ⟨⟨o1, v14⟩, _, hty2, l14, hcall⟩ := body_bind_legal l13 hcall
   cases o1
   case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
+  revert hn7' px1 x1 hh3 l8 py1 y1 v9 hh4 l9 e v10 he l10 p1 v11 hp1 l11 np v12 hnp l12 ty1 v13 harr2 l13 v14 hty2 l14
+
+resume_proof verifier_mod_branch_schemas_soundP_parts := by
   obtain ⟨hst8, hx8, -, -, hn8, hm1, hrX1⟩ :=
     v_holeP (L := L) (S_drop := S_drop) (g := g) (K₀ := K₀) (ps := List.nil) (Γ := .nil) (D := P.N) hst7 ⟨List.nodup_nil, by simp⟩ (by omega) l7 hh3
   obtain ⟨hst9, hx9, -, mf2, hn9, hm2, hrY1⟩ :=

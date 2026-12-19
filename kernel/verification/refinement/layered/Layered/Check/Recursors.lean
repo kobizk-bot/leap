@@ -1555,7 +1555,7 @@ theorem rec_field_tele_loop_ok (opened : alloc.vec.Vec U32) :
           obtain rfl := Option.some.inj hc
           simp only [reduceCtorEq, and_false, false_and, exists_false] at hnv
       exact ⟨G, m, [], [], rb, rb, hqS, fun hgI => hgI.mono hqS.xN hqS.xL, .inl rfl, le_refl _, hm, fun _ => rfl, by simp [hvals], ⟨.nil, .nil⟩,
-        fun _ hq => (by cases hq), by simpa using PeelRaw.zero, .nil, hnpB, by simpa using hrS, .of_same_locals rfl⟩
+        fun _ hq => (by cases hq), by rw [Nat.sub_self]; exact PeelRaw.zero, .nil, hnpB, by rw [List.append_nil]; exact hrS, .of_same_locals rfl⟩
 
 /-- `inductive.rs:ctor_fields`: the constructor type peels one Π binder per block parameter,
 instantiated at the parameters; the remaining Π binders open fresh checked field locals, and the

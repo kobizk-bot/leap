@@ -1731,6 +1731,141 @@ private theorem workerQuote_member1_spine_finish {rows : U32 → Option env.Decl
         hli2 W T F hX hT hW hL (workerQuote_member1_spine_lit hspr hp1 hs1' hi1v hli1 hp2 hX hT hW hL hP),
       hfa2⟩
 
+private theorem workerQuote_member1_neutral {o : Option InputId} {rows : U32 → Option env.Decl}
+    {calls : ∀ i, QuoteIn i → Core pureSignature (QuoteResult i)}
+    {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {v : nbe.V} {a : CVal}
+    {hd : nbe.Head} {sp : U32}
+    {r : core.result.Result U32 nbe.Fail} {q rest : Cursor pureSignature}
+    (ih : ∀ i x q out rest, calls i x q = .ok (out, rest) → quoteMemberSpec o rows i x q out rest)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (flat : LevelMapBaseOK en.t)
+    (hinv : Inv (worldIn true en) G Δ en) (ho : OuterOKIn true rows en)
+    (hr : ReadsVal (EngineRd en) v a) (hb : a.Below en.d.val) (ha : (G.handles.val v).Allows Δ)
+    (hneu : (EngineRd en).slotVal v = some (.Neutral hd sp))
+    (h : (Twin.Body.Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.member
+      (v, en)).evalWith calls (Twin.Body.Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.member (v, en)).entry q = .ok ((r, en'), rest)) :
+    ∃ G', ReadbackPostIn true rows G Δ en en' G' ∧ QuoteOut r en' ∧
+      QuoteCleanIn true en' G' Δ (fun W S F => CleanVal W S F a) r ∧
+      QuoteLitIn true en' G' Δ (fun W F => LitVal W strGate F a) r ∧
+      ∀ f, r = .Err f → FailureAt G' Δ en' f := by
+  unfold Twin.Body.Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.member at h
+  obtain ⟨vw, hvw, h⟩ := bind_lift_ok h
+  obtain ⟨xv, hxv, h⟩ := bind_lift_ok h
+  obtain ⟨-, -, -, hsv⟩ := view_val_spec hvw hxv
+  clear hxv hvw
+  have hEq : xv = .Neutral hd sp := Option.some.inj (hsv.symm.trans hneu)
+  subst hEq
+  dsimp only at h
+  obtain ⟨ch, es, rfl, hhr, hspr⟩ := reads_neutral_inv hr hsv
+  obtain ⟨hbh, hbel⟩ : ch.Below en.d.val ∧ ∀ x ∈ es, x.Below en.d.val := by
+    cases hb with
+    | neutral hh hargs => exact ⟨hh, hargs⟩
+  obtain ⟨s, mid, hs, h⟩ := MBody.evalWith_bind_ok h
+  obtain ⟨_, cut⟩ := member_prefix (fun i x q w mid call => (ih i x q w mid call).1) _ _ hs
+  have midLegal := allReplies_suffix (cut ▸ legal)
+  have hS : (∃ G1 E hd' e1, s = .inl (E, hd', sp, e1) ∧ ReadbackPostIn true rows G Δ en E G1 ∧
+        e1.val < termLen E.t.scope ∧ QuoteCleanIn true E G1 Δ (fun W S F => CleanHead W S F ch) (.Ok e1) ∧
+        QuoteLitIn true E G1 Δ (fun W F => LitHead W strGate F ch) (.Ok e1)) ∨
+      (∃ G1 p, s = .inr p ∧ ReadbackPostIn true rows G Δ en p.2 G1 ∧ QuoteOut p.1 p.2 ∧
+        QuoteCleanIn true p.2 G1 Δ (fun W S F => CleanHead W S F ch) p.1 ∧
+        QuoteLitIn true p.2 G1 Δ (fun W F => LitHead W strGate F ch) p.1 ∧ (∀ f, p.1 = .Err f → FailureAt G1 Δ p.2 f)) := by
+    clear h
+    cases hd with
+    | Var level ty =>
+      dsimp only at hs
+      by_cases far : level ≥ en.d
+      · replace hs := (evalWith_dite_pos far).symm.trans hs
+        obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
+        obtain ⟨⟨f, en1⟩, hf, finish⟩ := bind_eq_ok finish
+        cases Result.ok_injective finish
+        obtain ⟨hp, hplain⟩ := quote_fail_str_post hinv ho hf
+        exact .inr ⟨G, _, rfl, hp, (fun _ he => by cases he), QuoteCleanIn.err, QuoteLitIn.err,
+          (fun _ _ => hplain)⟩
+      · replace hs := (evalWith_dite_neg far).symm.trans hs
+        obtain ⟨i, _, hs⟩ := bind_lift_ok hs
+        obtain ⟨i1, _, hs⟩ := bind_lift_ok hs
+        obtain ⟨⟨e, t⟩, _, nodeRun, hs⟩ := bind_body_ok hs
+        obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
+        cases Result.ok_injective finish
+        obtain ⟨hp, hlt, hcl, hli⟩ := workerQuote_member1_var_ok hinv ho legal nodeRun
+        exact .inl ⟨G, _, _, _, rfl, hp, hlt, hcl, hli⟩
+    | Local id =>
+      dsimp only at hs
+      obtain ⟨i, hi, hs⟩ := bind_lift_ok hs
+      obtain ⟨li, hli, hs⟩ := bind_lift_ok hs
+      obtain ⟨⟨e, t⟩, _, nodeRun, hs⟩ := bind_body_ok hs
+      obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
+      cases Result.ok_injective finish
+      have hiv : i.val = id.val := by
+        simp only [lift] at hi; cases Result.ok_injective hi; exact cast_u32_usize_val id
+      have hli' : en.s.locals.val[id.val]? = some li := by rw [← hiv]; exact vec_index hli
+      obtain ⟨hp, hlt, hcl, hli⟩ := workerQuote_member1_local hinv ho hsv hhr hspr ha legal hli' nodeRun
+      exact .inl ⟨G, _, _, _, rfl, hp, hlt, hcl, hli⟩
+    | Proj n i s1 =>
+      dsimp only at hs
+      obtain ⟨⟨r1, en1⟩, after, hq, hs⟩ := bind_call_ok hs
+      obtain ⟨r0, rfl, hrs⟩ : ∃ r0, ch = .proj n i.val r0 ∧ ReadsVal (EngineRd en) s1 r0 := by
+        cases hhr with
+        | proj hrs => exact ⟨_, rfl, hrs⟩
+      have hbs : r0.Below en.d.val := by
+        cases hbh with
+        | proj h0 => exact h0
+      have has : (G.handles.val s1).Allows Δ := by
+        obtain ⟨vs, hsph, _⟩ := SpineHandles.of_reads hspr
+        obtain ⟨hGv, _⟩ := hinv.neuOrigin v (.Proj n i s1) sp vs hsv hsph
+        rw [hGv] at ha
+        exact LocalOrigin.join_allows_left ha
+      obtain ⟨G1, hp1, hout1, hcl1, hli1, hfa1⟩ := (ih 0 _ q (r1, en1) after hq).2 legal flat hinv ho hrs hbs has (Knot.point_self _ _)
+      obtain ⟨_, cut⟩ := (ih 0 _ q (r1, en1) after hq).1
+      have afterLegal := allReplies_suffix (cut ▸ legal)
+      cases r1 with
+      | Err _ =>
+        obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
+        cases Result.ok_injective finish
+        exact .inr ⟨G1, _, rfl, hp1, hout1, QuoteCleanIn.err, QuoteLitIn.err, hfa1⟩
+      | Ok val =>
+        obtain ⟨⟨e, t⟩, _, nodeRun, hs⟩ := bind_body_ok hs
+        obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
+        cases Result.ok_injective finish
+        obtain ⟨hp, hlt, hcl, hli⟩ := workerQuote_member1_proj_ok hp1 hout1 hcl1 hli1 afterLegal nodeRun
+        exact .inl ⟨G1, _, _, _, rfl, hp, hlt, hcl, hli⟩
+    | Const n l c1 =>
+      dsimp only at hs
+      obtain ⟨_, _, hs⟩ := bind_lift_ok hs
+      obtain ⟨_, _, hs⟩ := bind_lift_ok hs
+      obtain ⟨_, _, hs⟩ := bind_lift_ok hs
+      obtain ⟨⟨exported, levels⟩, after, loopRun, hs⟩ := bind_body_ok hs
+      obtain ⟨t1, shape, hls, wf, _, _⟩ := workerQuoteLevels_src hinv.levels.mem ho.levels.mem flat legal loopRun
+      obtain ⟨_, cut⟩ := body_prefix _ _ loopRun
+      have afterLegal := allReplies_suffix (cut ▸ legal)
+      have eq : exported = {en with t := t1} := shape
+      subst exported
+      obtain ⟨⟨e1, t⟩, _, constRun, hs⟩ := bind_body_ok hs
+      obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
+      cases Result.ok_injective finish
+      obtain ⟨hp, hlt, hcl, hli⟩ := workerQuote_member1_const hinv ho hhr hls wf afterLegal constRun
+      exact .inl ⟨G, _, _, _, rfl, hp, hlt, hcl, hli⟩
+  rcases hS with ⟨G1, E, hd', e1, rfl, hp1, he1, hcl1, hli1⟩ | ⟨G1, p, rfl, hp1, hout1, hcl1, hli1, hfa1⟩
+  · simp only at h
+    obtain ⟨i, hi, h⟩ := bind_lift_ok h
+    obtain ⟨s1, hs1, h⟩ := bind_lift_ok h
+    obtain ⟨i1, hi1, h⟩ := bind_lift_ok h
+    obtain ⟨s2, after, hloop, h⟩ := bind_call_ok h
+    obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
+    have hiv : i.val = sp.val := by
+      simp only [lift] at hi; cases Result.ok_injective hi; exact cast_u32_usize_val sp
+    have hs1' : E.s.spines.val[sp.val]? = some s1 := by rw [← hiv]; exact vec_index hs1
+    have hi1v : i1.val = s1.len.val := by
+      simp only [lift] at hi1; cases Result.ok_injective hi1; exact cast_u32_usize_val s1.len
+    have hpre := spine_args_preIn hinv hsv hspr hbel ha hp1 hs1'
+    have hrec := (ih 3 _ mid s2 after hloop).2 midLegal (flat.of_mapKeep (hp1.map arcGetMutLaw)) hp1.inv hp1.outer he1 (G := G1) (iter := { start := 0#usize, «end» := i1 })
+      (start := s1.start) (fun j _ hj => hpre j (by rw [← hi1v]; exact hj)) (Knot.point_self _ _)
+    exact workerQuote_member1_spine_finish hspr hp1 hs1' hi1v hcl1 hli1 hrec h
+  · obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
+    cases Result.ok_injective h
+    exact ⟨G1, hp1, hout1, fun W T S F hX hT hW hP => hcl1 W T S F hX hT hW hP.1,
+      fun W T F hX hT hW hL hP => hli1 W T F hX hT hW hL hP.1, hfa1⟩
+
 private theorem workerQuote_member1 {o : Option InputId} {rows : U32 → Option env.Decl} (x : QuoteIn 1) :
     Leap.Host.Occurrence.MBodySpec (quoteMemberSpec o rows) (quoteMemberSpec o rows 1 x) (quoteMembers 1 x) := by
   intro calls ih q out rest h
@@ -1740,6 +1875,7 @@ private theorem workerQuote_member1 {o : Option InputId} {rows : U32 → Option 
   subst hx hout
   change (Twin.Body.Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.member
     (v, en)).evalWith calls _ q = .ok ((r, en'), rest) at h
+  have h0 := h
   unfold Twin.Body.Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once.member at h
   obtain ⟨vw, hvw, h⟩ := bind_lift_ok h
   obtain ⟨xv, hxv, h⟩ := bind_lift_ok h
@@ -1747,115 +1883,7 @@ private theorem workerQuote_member1 {o : Option InputId} {rows : U32 → Option 
   clear hxv hvw
   cases xv
   case Neutral hd sp =>
-    obtain ⟨ch, es, rfl, hhr, hspr⟩ := reads_neutral_inv hr hsv
-    obtain ⟨hbh, hbel⟩ : ch.Below en.d.val ∧ ∀ x ∈ es, x.Below en.d.val := by
-      cases hb with
-      | neutral hh hargs => exact ⟨hh, hargs⟩
-    obtain ⟨s, mid, hs, h⟩ := MBody.evalWith_bind_ok h
-    obtain ⟨_, cut⟩ := member_prefix (fun i x q w mid call => (ih i x q w mid call).1) _ _ hs
-    have midLegal := allReplies_suffix (cut ▸ legal)
-    have hS : (∃ G1 E hd' e1, s = .inl (E, hd', sp, e1) ∧ ReadbackPostIn true rows G Δ en E G1 ∧
-          e1.val < termLen E.t.scope ∧ QuoteCleanIn true E G1 Δ (fun W S F => CleanHead W S F ch) (.Ok e1) ∧
-          QuoteLitIn true E G1 Δ (fun W F => LitHead W strGate F ch) (.Ok e1)) ∨
-        (∃ G1 p, s = .inr p ∧ ReadbackPostIn true rows G Δ en p.2 G1 ∧ QuoteOut p.1 p.2 ∧
-          QuoteCleanIn true p.2 G1 Δ (fun W S F => CleanHead W S F ch) p.1 ∧
-          QuoteLitIn true p.2 G1 Δ (fun W F => LitHead W strGate F ch) p.1 ∧ (∀ f, p.1 = .Err f → FailureAt G1 Δ p.2 f)) := by
-      clear h
-      cases hd with
-      | Var level ty =>
-        dsimp only at hs
-        by_cases far : level ≥ en.d
-        · replace hs := (evalWith_dite_pos far).symm.trans hs
-          obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
-          obtain ⟨⟨f, en1⟩, hf, finish⟩ := bind_eq_ok finish
-          cases Result.ok_injective finish
-          obtain ⟨hp, hplain⟩ := quote_fail_str_post hinv ho hf
-          exact .inr ⟨G, _, rfl, hp, (fun _ he => by cases he), QuoteCleanIn.err, QuoteLitIn.err,
-            (fun _ _ => hplain)⟩
-        · replace hs := (evalWith_dite_neg far).symm.trans hs
-          obtain ⟨i, _, hs⟩ := bind_lift_ok hs
-          obtain ⟨i1, _, hs⟩ := bind_lift_ok hs
-          obtain ⟨⟨e, t⟩, _, nodeRun, hs⟩ := bind_body_ok hs
-          obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
-          cases Result.ok_injective finish
-          obtain ⟨hp, hlt, hcl, hli⟩ := workerQuote_member1_var_ok hinv ho legal nodeRun
-          exact .inl ⟨G, _, _, _, rfl, hp, hlt, hcl, hli⟩
-      | Local id =>
-        dsimp only at hs
-        obtain ⟨i, hi, hs⟩ := bind_lift_ok hs
-        obtain ⟨li, hli, hs⟩ := bind_lift_ok hs
-        obtain ⟨⟨e, t⟩, _, nodeRun, hs⟩ := bind_body_ok hs
-        obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
-        cases Result.ok_injective finish
-        have hiv : i.val = id.val := by
-          simp only [lift] at hi; cases Result.ok_injective hi; exact cast_u32_usize_val id
-        have hli' : en.s.locals.val[id.val]? = some li := by rw [← hiv]; exact vec_index hli
-        obtain ⟨hp, hlt, hcl, hli⟩ := workerQuote_member1_local hinv ho hsv hhr hspr ha legal hli' nodeRun
-        exact .inl ⟨G, _, _, _, rfl, hp, hlt, hcl, hli⟩
-      | Proj n i s1 =>
-        dsimp only at hs
-        obtain ⟨⟨r1, en1⟩, after, hq, hs⟩ := bind_call_ok hs
-        obtain ⟨r0, rfl, hrs⟩ : ∃ r0, ch = .proj n i.val r0 ∧ ReadsVal (EngineRd en) s1 r0 := by
-          cases hhr with
-          | proj hrs => exact ⟨_, rfl, hrs⟩
-        have hbs : r0.Below en.d.val := by
-          cases hbh with
-          | proj h0 => exact h0
-        have has : (G.handles.val s1).Allows Δ := by
-          obtain ⟨vs, hsph, _⟩ := SpineHandles.of_reads hspr
-          obtain ⟨hGv, _⟩ := hinv.neuOrigin v (.Proj n i s1) sp vs hsv hsph
-          rw [hGv] at ha
-          exact LocalOrigin.join_allows_left ha
-        obtain ⟨G1, hp1, hout1, hcl1, hli1, hfa1⟩ := (ih 0 _ q (r1, en1) after hq).2 legal flat hinv ho hrs hbs has (Knot.point_self _ _)
-        obtain ⟨_, cut⟩ := (ih 0 _ q (r1, en1) after hq).1
-        have afterLegal := allReplies_suffix (cut ▸ legal)
-        cases r1 with
-        | Err _ =>
-          obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
-          cases Result.ok_injective finish
-          exact .inr ⟨G1, _, rfl, hp1, hout1, QuoteCleanIn.err, QuoteLitIn.err, hfa1⟩
-        | Ok val =>
-          obtain ⟨⟨e, t⟩, _, nodeRun, hs⟩ := bind_body_ok hs
-          obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
-          cases Result.ok_injective finish
-          obtain ⟨hp, hlt, hcl, hli⟩ := workerQuote_member1_proj_ok hp1 hout1 hcl1 hli1 afterLegal nodeRun
-          exact .inl ⟨G1, _, _, _, rfl, hp, hlt, hcl, hli⟩
-      | Const n l c1 =>
-        dsimp only at hs
-        obtain ⟨_, _, hs⟩ := bind_lift_ok hs
-        obtain ⟨_, _, hs⟩ := bind_lift_ok hs
-        obtain ⟨_, _, hs⟩ := bind_lift_ok hs
-        obtain ⟨⟨exported, levels⟩, after, loopRun, hs⟩ := bind_body_ok hs
-        obtain ⟨t1, shape, hls, wf, _, _⟩ := workerQuoteLevels_src hinv.levels.mem ho.levels.mem flat legal loopRun
-        obtain ⟨_, cut⟩ := body_prefix _ _ loopRun
-        have afterLegal := allReplies_suffix (cut ▸ legal)
-        have eq : exported = {en with t := t1} := shape
-        subst exported
-        obtain ⟨⟨e1, t⟩, _, constRun, hs⟩ := bind_body_ok hs
-        obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
-        cases Result.ok_injective finish
-        obtain ⟨hp, hlt, hcl, hli⟩ := workerQuote_member1_const hinv ho hhr hls wf afterLegal constRun
-        exact .inl ⟨G, _, _, _, rfl, hp, hlt, hcl, hli⟩
-    rcases hS with ⟨G1, E, hd', e1, rfl, hp1, he1, hcl1, hli1⟩ | ⟨G1, p, rfl, hp1, hout1, hcl1, hli1, hfa1⟩
-    · simp only at h
-      obtain ⟨i, hi, h⟩ := bind_lift_ok h
-      obtain ⟨s1, hs1, h⟩ := bind_lift_ok h
-      obtain ⟨i1, hi1, h⟩ := bind_lift_ok h
-      obtain ⟨s2, after, hloop, h⟩ := bind_call_ok h
-      obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
-      have hiv : i.val = sp.val := by
-        simp only [lift] at hi; cases Result.ok_injective hi; exact cast_u32_usize_val sp
-      have hs1' : E.s.spines.val[sp.val]? = some s1 := by rw [← hiv]; exact vec_index hs1
-      have hi1v : i1.val = s1.len.val := by
-        simp only [lift] at hi1; cases Result.ok_injective hi1; exact cast_u32_usize_val s1.len
-      have hpre := spine_args_preIn hinv hsv hspr hbel ha hp1 hs1'
-      have hrec := (ih 3 _ mid s2 after hloop).2 midLegal (flat.of_mapKeep (hp1.map arcGetMutLaw)) hp1.inv hp1.outer he1 (G := G1) (iter := { start := 0#usize, «end» := i1 })
-        (start := s1.start) (fun j _ hj => hpre j (by rw [← hi1v]; exact hj)) (Knot.point_self _ _)
-      exact workerQuote_member1_spine_finish hspr hp1 hs1' hi1v hcl1 hli1 hrec h
-    · obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
-      cases Result.ok_injective h
-      exact ⟨G1, hp1, hout1, fun W T S F hX hT hW hP => hcl1 W T S F hX hT hW hP.1,
-        fun W T F hX hT hW hL hP => hli1 W T F hX hT hW hL hP.1, hfa1⟩
+    exact workerQuote_member1_neutral ih legal flat hinv ho hr hb ha hsv h0
   case «Sort» l =>
     obtain ⟨⟨l1, en1⟩, after, exportRun, h⟩ := bind_body_ok h
     obtain ⟨⟨i, t⟩, _, nodeRun, h⟩ := bind_body_ok h
