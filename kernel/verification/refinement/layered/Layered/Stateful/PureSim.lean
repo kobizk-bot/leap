@@ -600,8 +600,7 @@ theorem commit_checkpoint_owned_simP {o : Option InputId} {used rest : Cursor pu
       rw [hown1, bind_ok]
       dsimp only
       rw [hclMod1, bind_ok]
-      simp only [Bool.false_eq_true, ↓reduceIte, bind_ok, hfl1]
-      change Std.bind (env.Environment.commit_transaction s1.env) _ = Result.ok (r, s')
+      simp only [Bool.false_eq_true, ↓reduceIte, bind_ok, Std.uncurry_apply_pair, hfl1]
       rw [hct', bind_ok]
       simp only [hn1, hl1, hx1, hv1, bind_ok]
       exact hfin

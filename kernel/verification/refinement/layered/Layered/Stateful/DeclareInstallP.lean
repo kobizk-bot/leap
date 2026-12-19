@@ -2722,7 +2722,8 @@ finish_proof quotientDeclareReplay := by
   subst same₇
   refine runLift run ?_
   intro live liveAt run
-  rw [liveAt, bind_ok]
+  dsimp only
+  erw [liveAt, bind_ok]
   refine runPair run ?_
   intro validated t₇ cursor validateRun run
   have legal₁₂ := quotientSourceRest legal₁₁ validateRun

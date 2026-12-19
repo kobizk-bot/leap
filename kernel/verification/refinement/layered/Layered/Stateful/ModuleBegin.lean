@@ -495,7 +495,8 @@ theorem register_unexposed_defs_twin_sim
       | Ok entry =>
         obtain ⟨tag, rows, maxName⟩ := entry
         have result := (body_lift_ok run).1
-        iterate 3 obtain ⟨_, _, result⟩ := bind_eq_ok result
+        obtain ⟨⟨_, _⟩, _, result⟩ := bind_eq_ok result
+        iterate 2 obtain ⟨_, _, result⟩ := bind_eq_ok result
         obtain ⟨⟨_, _, _⟩, _, result⟩ := bind_eq_ok result
         cases (Prod.mk.inj (Result.ok_injective result)).2
         rfl
