@@ -145,6 +145,8 @@ python3 -I kernel/verification/audit/check-image.py HEAD
 (cd kernel/verification/refinement && lake build)
 ```
 
+After replacing the generated kernel files and stamp, `extract-refinement.sh` also refreshes the closure inventory and generated host files (`pagekinds`, `instructions`, `rules`, `bodies`, `boundary`, `pure`) and regenerates `TwinPagesRelCore.lean` and `TwinPagesRel.lean` at the 20,000-heartbeat budget. The post-build audit (`audit/run.sh` via `audit/fixtures/pages-rel.py`) reruns `scripts/gen_pages_rel.lean` at 20,000 heartbeats and fails if either committed file differs byte for byte.
+
 See [REPRODUCE.md](aeneas/REPRODUCE.md) for the full extraction instructions and micro-pass audit.
 
 ## Checking the proof and audit

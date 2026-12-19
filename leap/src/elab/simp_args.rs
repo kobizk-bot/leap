@@ -191,16 +191,17 @@ impl<C: Core> Elab<C> {
             {
                 return Ok(SimpArgResult::Erase(Origin::Fvar(self.m.fvar_id(x))));
             }
-            // `realizeGlobalConstNoOverloadWithInfo`.
-            let cs = self.with_ref(&id, |me| me.resolve_global_logged(me.scope.ns, n))?;
-            if let [(c, fs)] = cs.as_slice()
-                && fs.is_empty()
-            {
-                let c = *c;
-                return Ok(if self.is_simproc_decl(c)? { SimpArgResult::EraseSimproc(c) } else { SimpArgResult::Erase(Origin::decl(c)) });
+            // `observing (realizeGlobalConstNoOverloadWithInfo id)`.
+            let msg_len = self.messages.len();
+            match self.realize_global_const_no_overload_with_info(&id) {
+                Ok(c) => {
+                    return Ok(if self.is_simproc_decl(c)? { SimpArgResult::EraseSimproc(c) } else { SimpArgResult::Erase(Origin::decl(c)) });
+                }
+                Err(ex) if !ex.is_error() => return Err(ex),
+                Err(_) => self.messages.truncate(msg_len),
             }
             let name = self.m.st_ref().names.erase_macro_scopes(n);
-            if self.is_simproc_decl(name)? {
+            if self.is_builtin_simproc_decl(name) {
                 return Ok(SimpArgResult::EraseSimproc(name));
             }
             // `throwUnknownConstantAt id name`.
@@ -298,6 +299,12 @@ impl<C: Core> Elab<C> {
             return Ok(ResolveSimpId::Ext(plain));
         }
         Ok(ResolveSimpId::None)
+    }
+
+    /// Lean's `Simp.isBuiltinSimproc`: a builtin simproc declaration.
+    pub(super) fn is_builtin_simproc_decl(&mut self, c: Name) -> bool {
+        super::method_specs::BUILTIN_SIMPROC_DECLS.contains(&self.m.st_ref().names.display(c).as_str())
+            || self.lean_builtin_simproc(c)
     }
 
     /// Lean's `Simp.isSimproc`: a simproc declaration, native or Lean's, builtin ones included.

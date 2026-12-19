@@ -264,7 +264,7 @@ impl<C: Core> Elab<C> {
                 };
                 match cs[..] {
                     [c] => {
-                        me.add_const_info(&id, c);
+                        me.add_const_info(&id, c)?;
                         me.record_extra_mod_use_from_decl(c, false)?;
                         Ok(me.name_to_expr(c))
                     }
