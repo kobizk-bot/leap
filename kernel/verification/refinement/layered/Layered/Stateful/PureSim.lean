@@ -530,6 +530,8 @@ theorem commit_checkpoint_owned_simP {o : Option InputId} {used rest : Cursor pu
     · simp [parse.views.Input.in_module, hcur]
     · rfl
   obtain ⟨cm, hcm, hrun⟩ := BodyRun.lift_bind hrun
+  obtain ⟨⟨_, _⟩, vis, hrun⟩ := BodyRun.lift_bind hrun
+  cases commitVisibility vis
   rw [hclMod] at hcm
   cases Result.ok_injective hcm
   simp only [Bool.false_eq_true, ↓reduceDIte] at hrun
@@ -1575,6 +1577,8 @@ private theorem failedOwnedCommitRun {s out : parse.Input} {cp : parse.transacti
     · rfl
   rw [hmod] at hmodule
   cases Result.ok_injective hmodule
+  obtain ⟨⟨_, _⟩, vis, afterModule⟩ := body_bind_lift_ok afterModule
+  cases commitVisibility vis
   obtain ⟨branch, mid, branchRun, afterBranch⟩ := body_bind_ok afterModule
   replace branchRun := (body_dite_neg (p := ((false : Bool) = true)) Bool.false_ne_true).symm.trans branchRun
   obtain ⟨hb, _⟩ := Leap.Host.PureRun.body_lift_ok branchRun

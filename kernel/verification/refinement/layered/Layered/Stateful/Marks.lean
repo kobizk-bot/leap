@@ -3004,6 +3004,8 @@ theorem rep_failed_refuses_mutators {s s' : parse.Input} (hfail : s.transaction_
     | Ok _ =>
       simp only at h
       obtain ⟨cm, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      obtain ⟨⟨_, _⟩, vis, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
+      cases commitVisibility vis
       obtain ⟨sm, hsm, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
       cases sm with
       | inr p =>

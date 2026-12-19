@@ -3887,26 +3887,22 @@ theorem AxiomMaskFrame.push {prior effective : U32 → Option env.Decl}
 
 /-- The inner copy-bucket scan walks the bucket from `ci` and returns the first candidate owned
 by `val`; every candidate before the returned one has an owner of its own other than `val`. -/
-theorem select_partial_axioms_bucket_scan :
-    ∀ (mv : parse.views.ModuleViews) (env1 : env.Environment) (current : U32)
-      (module display : U32) (iter : core.slice.iter.Iter (U32 × U32)) (module1 display1 : U32)
-      (val : U32) (copies : alloc.vec.Vec U32) (s s1 : Str) (ci : Usize)
-      (scanned : List U32) (out : Option U32),
+theorem resolve_owner_decl_bucket_scan :
+    ∀ (mv : parse.views.ModuleViews) (val : U32) (copies : alloc.vec.Vec U32) (ci : Usize)
+      (scanned : List U32) (out : U32 ⊕ Unit),
       (∀ x ∈ scanned, ∃ o, storage.packed.OwnerMap.owner mv.owners x = Result.ok o ∧ o ≠ some val) →
       copies.slice.val = scanned ++ copies.slice.val.drop ci.val →
-      parse.views.ModuleViews.select_partial_axioms_loop0_loop0 mv env1 current module display iter
-        module1 display1 val copies ci s s1 = Result.ok out →
-      out = none ∨ ∃ h pre post, out = some h ∧ copies.slice.val = pre ++ h :: post ∧
+      parse.views.ModuleViews.resolve_owner_decl_loop mv val copies ci = Result.ok out →
+      out = .inr () ∨ ∃ h pre post, out = .inl h ∧ copies.slice.val = pre ++ h :: post ∧
         storage.packed.OwnerMap.owner mv.owners h = Result.ok (some val) ∧
         ∀ x ∈ pre, ∃ o, storage.packed.OwnerMap.owner mv.owners x = Result.ok o ∧ o ≠ some val := by
-  intro mv env1 current module display iter module1 display1 val copies s s1
-  refine @parse.views.ModuleViews.select_partial_axioms_loop0_loop0.fixpoint_induct mv env1 current module
-    display iter module1 display1 val copies s s1
-    (fun g => ∀ (ci : Usize) (scanned : List U32) (out : Option U32),
+  intro mv val copies
+  refine @parse.views.ModuleViews.resolve_owner_decl_loop.fixpoint_induct mv val copies
+    (fun g => ∀ (ci : Usize) (scanned : List U32) (out : U32 ⊕ Unit),
       (∀ x ∈ scanned, ∃ o, storage.packed.OwnerMap.owner mv.owners x = Result.ok o ∧ o ≠ some val) →
       copies.slice.val = scanned ++ copies.slice.val.drop ci.val →
       g ci = Result.ok out →
-      out = none ∨ ∃ h pre post, out = some h ∧ copies.slice.val = pre ++ h :: post ∧
+      out = .inr () ∨ ∃ h pre post, out = .inl h ∧ copies.slice.val = pre ++ h :: post ∧
         storage.packed.OwnerMap.owner mv.owners h = Result.ok (some val) ∧
         ∀ x ∈ pre, ∃ o, storage.packed.OwnerMap.owner mv.owners x = Result.ok o ∧ o ≠ some val) ?_ ?_
   · admissible_ok_imp
@@ -3953,6 +3949,43 @@ theorem select_partial_axioms_bucket_scan :
           simp only [List.append_assoc, List.singleton_append]
     · rw [ite_eq_right hlt] at hcall
       exact Or.inl (Result.ok_injective hcall).symm
+
+/-- The selected handle is the display name or the first copy owned by the requested module.
+Both registration and partial-axiom selection resolve display names by this scan. -/
+theorem resolve_owner_decl_selected {views initial : parse.views.ModuleViews}
+    {module display val key : U32}
+    (hmOwners : views.owners = initial.owners) (hmCopies : views.copies = initial.copies)
+    (modAt : lookupModU32 initial.modules module = .ok (some val))
+    (call : parse.views.ModuleViews.resolve_owner_decl views val display = .ok (some key)) :
+    SelectedPartialHandle initial (module, display) key := by
+  unfold parse.views.ModuleViews.resolve_owner_decl at call
+  obtain ⟨bucket, lookup, call⟩ := bind_eq_ok call
+  refine ⟨val, modAt, ?_⟩
+  rw [← hmOwners, ← hmCopies]
+  cases bucket with
+  | none =>
+    obtain ⟨owner, read, call⟩ := bind_eq_ok call
+    obtain ⟨b, hb, call⟩ := bind_eq_ok call
+    cases b with
+    | false => cases Result.ok_injective call
+    | true =>
+      have eq : some display = some key := Result.ok_injective call
+      cases Option.some.inj eq
+      rw [Leap.Refinement.Models.option_eq_u32_spec] at hb
+      have same : owner = some val := of_decide_eq_true (Result.ok_injective hb)
+      exact ⟨same ▸ read, .inl ⟨lookup, rfl⟩⟩
+  | some copies =>
+    obtain ⟨answer, scan, call⟩ := bind_eq_ok call
+    cases answer with
+    | inr _ => cases Result.ok_injective call
+    | inl name =>
+      have eq : some name = some key := Result.ok_injective call
+      cases Option.some.inj eq
+      rcases resolve_owner_decl_bucket_scan views val copies 0#usize [] _ (by simp) (by simp) scan with
+        impossible | ⟨h, pre, post, same, order, owner, earlier⟩
+      · cases impossible
+      · cases same
+        exact ⟨owner, .inr ⟨copies, pre, post, lookup, order, earlier⟩⟩
 
 
 /-! ### The bucket-free handle choice -/
@@ -4003,12 +4036,12 @@ attribute [local instance] Classical.propDecidable in
 /-- `ModuleViews.select_partial_axioms` replaces each selected partial definition with an unsafe
 axiom and records its original row, preserving the name tables and every unmasked row. -/
 theorem select_partial_axioms_loop_spec (arc : ArcGetMutLaw)
-    {current : U32} {message : Str} {initial : parse.views.ModuleViews} {nLen : Nat} :
+    {current : U32} {initial : parse.views.ModuleViews} {nLen : Nat} :
     ∀ (iter : core.slice.iter.Iter (U32 × U32)) (views : parse.views.ModuleViews)
       (environment : env.Environment) (outViews : parse.views.ModuleViews)
       (outEnv : env.Environment) (r : core.result.Result Unit (error_ast.Error error.Diagnostic))
       (seen full : List (U32 × U32)) (prior effective : U32 → Option env.Decl),
-      parse.views.ModuleViews.select_partial_axioms_loop0 iter views environment current message =
+      parse.views.ModuleViews.select_partial_axioms_loop iter views environment current =
         Result.ok (r, outViews, outEnv) →
       full = seen ++ iter.slice.val.drop iter.i →
       views.modules = initial.modules → views.owners = initial.owners →
@@ -4023,7 +4056,7 @@ theorem select_partial_axioms_loop_spec (arc : ArcGetMutLaw)
         ModuleCodec.envNameFields outEnv = ModuleCodec.envNameFields environment ∧
         (r = .Ok () → List.Forall₂ (fun p d => SelectedPartialHandle initial p d.name ∧
           prior d.name = some d ∧ d.partial = true) full outViews.partial_definitions.val) := by
-  partial_induct parse.views.ModuleViews.select_partial_axioms_loop0
+  partial_induct parse.views.ModuleViews.select_partial_axioms_loop
   intro loop ih iter views environment outViews outEnv r seen full prior effective call hfull hm
     hmOwners hmCopies rows names namesLen frame selected
   dsimp only at call
@@ -4074,7 +4107,6 @@ theorem select_partial_axioms_loop_spec (arc : ArcGetMutLaw)
           exact ⟨effective, rows, frame, names, namesLen, rfl, fun hr => by cases hr⟩
         | true =>
           simp only [↓reduceIte] at call
-          obtain ⟨o2, ho2, call⟩ := bind_eq_ok call
           obtain ⟨n, hn2, call⟩ := bind_eq_ok call
           obtain ⟨key, hkey, call⟩ := bind_eq_ok call
           cases key with
@@ -4085,63 +4117,9 @@ theorem select_partial_axioms_loop_spec (arc : ArcGetMutLaw)
             exact ⟨effective, rows, frame, names, namesLen, rfl, fun hr => by cases hr⟩
           | Ok val1 =>
             have nSome : n = some val1 := ok_or_ok hkey
-            have sel : SelectedPartialHandle initial (module, display) val1 := by
-              cases o2 with
-              | none =>
-                obtain ⟨o3, ho3, hn2⟩ := bind_eq_ok hn2
-                obtain ⟨b1, hb1, hn2⟩ := bind_eq_ok hn2
-                simp only [core.bool.Bool.then_some] at hn2
-                have hb1t : b1 = true := by
-                  cases b1 with
-                  | false =>
-                    simp only [Bool.false_eq_true, ↓reduceIte] at hn2
-                    have hnil := Result.ok_injective hn2
-                    rw [← hnil] at nSome
-                    simp at nSome
-                  | true => rfl
-                rw [hb1t] at hn2
-                have hn' : n = some display := (Result.ok_injective hn2).symm
-                have hval1 : val1 = display := by
-                  have key : some val1 = some display := by rw [← nSome, hn']
-                  exact Option.some.inj key
-                have hspec := Leap.Refinement.Models.option_eq_u32_spec (x := o3) (y := some val)
-                rw [hspec] at hb1
-                have hsame : o3 = some val := by
-                  apply of_decide_eq_true
-                  rw [hb1t] at hb1
-                  exact Result.ok_injective hb1
-                have hownerInit : storage.packed.OwnerMap.owner initial.owners val1 =
-                    Result.ok (some val) := by
-                  rw [hval1, ← hmOwners, ← hsame]
-                  exact ho3
-                refine ⟨val, modAt, hownerInit, Or.inl ⟨?_, hval1⟩⟩
-                rw [← hmCopies]
-                exact ho2
-              | some copies =>
-                have hpre0 : copies.slice.val = [] ++ copies.slice.val.drop (0#usize).val := by
-                  simp
-                have seen0 : ∀ x ∈ ([] : List U32),
-                    ∃ o, storage.packed.OwnerMap.owner views.owners x = Result.ok o ∧
-                      o ≠ some val := by simp
-                rcases select_partial_axioms_bucket_scan views environment current module display
-                  remaining module display val copies message (toStr "unknown partial axiom owner")
-                  0#usize ([] : List U32) n seen0 hpre0 hn2 with
-                  hnone | ⟨h, pre, post, hnEq, hcsEq, hsort, hpreOK⟩
-                · rw [hnone] at nSome
-                  simp at nSome
-                · have hval1 : val1 = h := Option.some.inj (by rw [← nSome, hnEq])
-                  have hownerInit : storage.packed.OwnerMap.owner initial.owners val1 =
-                      Result.ok (some val) := by
-                    rw [hval1, ← hmOwners]
-                    exact hsort
-                  refine ⟨val, modAt, hownerInit, Or.inr ⟨copies, pre, post, ?_, ?_, ?_⟩⟩
-                  · rw [← hmCopies]
-                    exact ho2
-                  · rw [hval1]
-                    exact hcsEq
-                  · intro x hx
-                    rw [← hmOwners]
-                    exact hpreOK x hx
+            have sel : SelectedPartialHandle initial (module, display) val1 :=
+              Layered.Stateful.SelectPartialAxiomsProof.resolve_owner_decl_selected
+                hmOwners hmCopies modAt (nSome ▸ hn2)
             dsimp only at call
             simp only [env.Environment.impl.decls, alloc.sync.Arc.deref, bind_ok] at call
             change (do let d ← lookupDeclInMap environment.decls val1; _) = _ at call
@@ -4275,7 +4253,7 @@ theorem select_partial_axioms_sim {mv mv' : parse.views.ModuleViews}
   subst hiter'
   obtain ⟨output, stepRows, stepFrame, stepNames, stepLen, stepFields, stepSel⟩ :=
     select_partial_axioms_loop_spec (arc := arcGetMutLaw) (current := current)
-      (message := toStr "an entered module") (initial := mv) (nLen := arenaLen ev.names)
+      (initial := mv) (nLen := arenaLen ev.names)
       (iter := ⟨axioms, 0⟩) (views := mv) (environment := ev) (outViews := mv')
       (outEnv := ev') (r := r) (seen := ([] : List (U32 × U32))) (full := axioms.val)
       (prior := rows) (effective := rows) hcall
@@ -5687,13 +5665,13 @@ theorem FullAxiomMaskFrame.push {prior effective : U32 → Option env.Decl}
     rw [same, Function.update_of_ne (Ne.symm notNew)]
     exact frame.2 key (fun old found => outside old (List.mem_append_left [row] found))
 
-theorem select_partial_axioms_loop_full {current : U32} {message : Str}
+theorem select_partial_axioms_loop_full {current : U32}
     {initial : parse.views.ModuleViews} :
     ∀ (iter : core.slice.iter.Iter (U32 × U32)) (views : parse.views.ModuleViews)
       (environment : env.Environment) (outViews : parse.views.ModuleViews)
       (outEnv : env.Environment) (r : core.result.Result Unit (error_ast.Error error.Diagnostic))
       (seen full : List (U32 × U32)) (prior effective : U32 → Option env.Decl),
-      parse.views.ModuleViews.select_partial_axioms_loop0 iter views environment current message =
+      parse.views.ModuleViews.select_partial_axioms_loop iter views environment current =
         Result.ok (r, outViews, outEnv) →
       full = seen ++ iter.slice.val.drop iter.i →
       views = { initial with partial_definitions := views.partial_definitions } →
@@ -5717,7 +5695,7 @@ theorem select_partial_axioms_loop_full {current : U32} {message : Str}
           (∃ ord, lookupModU32 initial.modules p.1 = Result.ok (some ord) ∧
             ord ≠ current ∧ parse.views.ModuleViews.includes initial current ord = Result.ok true) ∧
           prior d.«name» = some d ∧ d.«partial» = true) full outViews.partial_definitions.val) := by
-  partial_induct parse.views.ModuleViews.select_partial_axioms_loop0
+  partial_induct parse.views.ModuleViews.select_partial_axioms_loop
   intro loop ih iter views environment outViews outEnv r seen full prior effective call hfull hvEq
     rows frame hnodup selected
   have hm : views.modules = initial.modules := by rw [hvEq]
@@ -5772,7 +5750,6 @@ theorem select_partial_axioms_loop_full {current : U32} {message : Str}
           have hincInit : parse.views.ModuleViews.includes initial current val = Result.ok true := by
             unfold parse.views.ModuleViews.includes at hinc ⊢
             rwa [← hmClosures]
-          obtain ⟨o2, ho2, call⟩ := bind_eq_ok call
           obtain ⟨n, hn2, call⟩ := bind_eq_ok call
           obtain ⟨key, hkey, call⟩ := bind_eq_ok call
           cases key with
@@ -5783,35 +5760,9 @@ theorem select_partial_axioms_loop_full {current : U32} {message : Str}
             exact ⟨effective, rows, frame, hnodup, EnvNonDeclEq.refl _, hvEq, fun _ h => h, rfl, Nat.le_refl _, fun _ => rfl, fun hr => by cases hr⟩
           | Ok val1 =>
             have nSome : n = some val1 := Layered.Stateful.SelectPartialAxiomsProof.ok_or_ok hkey
-            have sel : SelectedPartialHandle initial (module, display) val1 := by
-              cases o2 with
-              | none =>
-                obtain ⟨o3, ho3, hn2⟩ := bind_eq_ok hn2
-                obtain ⟨b1, hb1, hn2⟩ := bind_eq_ok hn2
-                simp only [core.bool.Bool.then_some] at hn2
-                have hb1t : b1 = true := by
-                  cases b1 with
-                  | false =>
-                    simp only [Bool.false_eq_true, ↓reduceIte] at hn2
-                    rw [← Result.ok_injective hn2] at nSome; cases nSome
-                  | true => rfl
-                rw [hb1t] at hn2
-                have hn' : n = some display := (Result.ok_injective hn2).symm
-                have hval1 : val1 = display := Option.some.inj (nSome.symm.trans hn')
-                have hspec := Leap.Refinement.Models.option_eq_u32_spec (x := o3) (y := some val)
-                rw [hspec] at hb1
-                have hsame : o3 = some val := of_decide_eq_true (by rw [hb1t] at hb1; exact Result.ok_injective hb1)
-                refine ⟨val, modAt, by rw [hval1, ← hmOwners, ← hsame]; exact ho3, Or.inl ⟨by rw [← hmCopies]; exact ho2, hval1⟩⟩
-              | some copies =>
-                rcases Layered.Stateful.SelectPartialAxiomsProof.select_partial_axioms_bucket_scan views environment
-                  current module display remaining module display val copies message (toStr "unknown partial axiom owner")
-                  0#usize ([] : List U32) n (by simp) (by simp) hn2 with
-                  hnone | ⟨h, pre, post, hnEq, hcsEq, hsort, hpreOK⟩
-                · rw [hnone] at nSome; cases nSome
-                · have hval1 : val1 = h := Option.some.inj (nSome.symm.trans hnEq)
-                  refine ⟨val, modAt, by rw [hval1, ← hmOwners]; exact hsort,
-                    Or.inr ⟨copies, pre, post, by rw [← hmCopies]; exact ho2, by rw [hval1]; exact hcsEq,
-                      fun x hx => by rw [← hmOwners]; exact hpreOK x hx⟩⟩
+            have sel : SelectedPartialHandle initial (module, display) val1 :=
+              Layered.Stateful.SelectPartialAxiomsProof.resolve_owner_decl_selected
+                hmOwners hmCopies modAt (nSome ▸ hn2)
             dsimp only at call
             simp only [env.Environment.impl.decls, alloc.sync.Arc.deref, bind_ok] at call
             change (do let d ← lookupDeclInMap environment.decls val1; _) = _ at call
@@ -5914,7 +5865,7 @@ theorem select_partial_axioms_full {mv mv' : parse.views.ModuleViews} {curOrd : 
     ⟨(fun _ h => by cases h), fun _ _ => rfl⟩
   have hvEq : mv = { mv with partial_definitions := mv.partial_definitions } := rfl
   obtain ⟨out, h1, h2, hnod, h3, h4, h5, h6, _, h7, h8⟩ :=
-    select_partial_axioms_loop_full (current := curOrd) (message := toStr "an entered module")
+    select_partial_axioms_loop_full (current := curOrd)
       (initial := mv) ⟨axioms, 0⟩ mv ev mv' ev' r ([] : List (U32 × U32)) axioms.val rows rows hcall
       (by simp) hvEq hrows (by rw [hempty]; exact baseFrame) (by rw [hempty]; exact List.nodup_nil)
       (by rw [hempty]; exact .nil)
@@ -10189,6 +10140,89 @@ theorem enter_module_view_ok_repM
     ⟨vModel, rfl, rfl, fun o => by simp [vModel, importsList], rfl⟩,
     fun maskPairs hfp => (hmaskProps maskPairs hfp).2, hrep'⟩
 
+/-- A view must drain queued checks before hiding a registered body. -/
+noncomputable def visibilityGuard (s : parse.Input) (all : Bool) :
+    Result (Unit ⊕ (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)) :=
+  if all then .ok (.inl ())
+  else do
+    let table ← lift (alloc.sync.Arc.deref s.views.unexposed_owner)
+    let empty ← alloc.vec.Vec.is_empty alloc.alloc.Global table
+    let step : Unit ⊕ (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input) ←
+      if empty then .ok (.inl ())
+      else do
+        let idle ← alloc.vec.Vec.is_empty alloc.alloc.Global s.jobs
+        if idle then .ok (.inl ())
+        else do
+          let e ← core.convert.IntoFrom.into error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
+            (toStr "masking unexposed definitions requires the earlier checks to be finished")
+          .ok (.inr (.Err e, s))
+    match step with
+    | .inl _ => .ok (.inl ())
+    | .inr _ => .ok step
+
+theorem visibilityGuard_refused {s : parse.Input} {all : Bool} {p}
+    (h : visibilityGuard s all = .ok (.inr p)) : ∃ err, p = (.Err err, s) := by
+  unfold visibilityGuard at h
+  unwind h
+  all_goals cases Result.ok_injective h
+  exact ⟨_, rfl⟩
+
+theorem visibilityGuard_views {s : parse.Input} {all : Bool}
+    (h : visibilityGuard s all = .ok (.inl ()))
+    (v : parse.views.ModuleViews) (same : v.unexposed_owner = s.views.unexposed_owner) :
+    visibilityGuard { s with views := v } all = .ok (.inl ()) := by
+  unfold visibilityGuard at h ⊢
+  cases all
+  · simp only [same, lift, bind_ok, alloc.vec.Vec.is_empty, Bool.false_eq_true, ↓reduceIte] at h ⊢
+    cases empty : (alloc.sync.Arc.deref s.views.unexposed_owner).val.isEmpty <;>
+      cases idle : s.jobs.val.isEmpty <;>
+      simp only [empty, idle, Bool.false_eq_true, ↓reduceIte, bind_ok] at h ⊢
+    unwind h
+    all_goals cases Result.ok_injective h
+  · rfl
+
+theorem visibilityMaskBranch {α : Sort _} (a : Bool)
+    (mask : Option (alloc.sync.Arc synthetic.OpaqueMask)) (clear keep : α) :
+    (if a then clear else if core.option.Option.is_some mask then clear else keep) =
+    (if a || mask.isSome then clear else keep) := by
+  cases a <;> rfl
+
+/-- Visibility selection can only replace the mask. Resolving imports uses the original
+declarations, including on the error path. -/
+theorem select_opaque_mask_frame {v out : parse.views.ModuleViews} {exposeAll : Bool}
+    {exposed : Slice U32} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (call : parse.views.ModuleViews.select_opaque_mask v exposeAll exposed = .ok (r, out)) :
+    ∃ mask, out = { v with current_opaque := mask } := by
+  unfold parse.views.ModuleViews.select_opaque_mask at call
+  obtain ⟨choice, _, call⟩ := bind_eq_ok call
+  cases choice <;> cases (Prod.mk.inj (Result.ok_injective call)).2 <;> exact ⟨_, rfl⟩
+
+/-- The mask callback leaves partial-axiom selection intact. A successful dispatch
+has already passed partial-axiom selection. -/
+theorem mask_dispatch_frame {mv : parse.views.ModuleViews} {all : Bool} {exposed : Slice U32}
+    {prior next : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    {c : parse.views.Input.enter_module_view.closure_1}
+    (h : core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_1
+      prior (mv, all, exposed) = .ok (next, c)) :
+    ∃ mask, c = ({ mv with current_opaque := mask }, all, exposed) ∧ (next = .Ok () → prior = .Ok ()) := by
+  erw [core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_1.eq_def] at h
+  cases prior with
+  | Err err =>
+    dsimp only at h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨mv.current_opaque, rfl, fun h => by cases h⟩
+  | Ok _ =>
+    dsimp only at h
+    obtain ⟨dispatch, dispatched, h⟩ := bind_eq_ok h
+    obtain ⟨callback, routed, dispatched⟩ := bind_eq_ok dispatched
+    erw [parse.views.Input.enter_module_view.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once.eq_def] at routed
+    obtain ⟨⟨result, out⟩, selected, routed⟩ := bind_eq_ok routed
+    cases Result.ok_injective routed
+    cases Result.ok_injective dispatched
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    obtain ⟨mask, rfl⟩ := select_opaque_mask_frame selected
+    exact ⟨mask, rfl, fun _ => rfl⟩
+
 theorem enter_module_view_sim_strong {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {modIdx : U32} {modName : Str} {modStr : String}
     {imports : Slice U32} {partialAxioms : Slice (U32 × U32)}
@@ -10292,6 +10326,13 @@ theorem enter_module_view_sim_strong {s s' : parse.Input} {k : Model.KM} {g : Re
             unfold alloc.vec.Vec.is_empty at hb3
             have h := (Result.ok_injective hb3).symm
             simpa using h
+        obtain ⟨maskGuard, guarded, hcall⟩ := bind_eq_ok hcall
+        cases maskGuard
+        case inr p =>
+          obtain ⟨err, rfl⟩ := visibilityGuard_refused (s := s) (all := exposeAll) guarded
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+          obtain ⟨hf, hb⟩ := arenasExtend_of_eq (s := s) (s' := s) rfl rfl rfl
+          exact ⟨hf, hb, (fun h => by cases h), fun _ _ => hrep⟩
         obtain ⟨oNat, hoNat, hcall⟩ := bind_eq_ok hcall
         obtain ⟨b3, hb3, hcall⟩ := bind_eq_ok hcall
         cases b3 with
@@ -10335,41 +10376,44 @@ theorem enter_module_view_sim_strong {s s' : parse.Input} {k : Model.KM} {g : Re
             exact ⟨hf, hb, (fun h => by cases h), fun _ _ => hrep⟩
           | Ok curOrd =>
             obtain ⟨⟨r1, mv1, e⟩, hspa, hcall⟩ := bind_eq_ok hcall
+            obtain ⟨⟨rBefore, cMask⟩, masked, hcall⟩ := bind_eq_ok hcall
+            obtain ⟨mask, rfl, ready⟩ := mask_dispatch_frame masked
             obtain ⟨selection, selectionAt, hcall2⟩ := bind_eq_ok hcall
             have ⟨selected, mv2, hselEq, hselSpec⟩ :
                 ∃ selected mv2,
-                  selection = (selected, ((s.t, e, mv2) : parse.views.Input.enter_module_view.closure_1)) ∧
-                  ((∃ err, r1 = .Err err ∧ selected = .Err err ∧ mv2 = mv1) ∨
-                   (r1 = .Ok () ∧ parse.views.ModuleViews.select_all mv1 s.t e = Result.ok (selected, mv2))) := by
-              erw [core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_1.eq_def] at selectionAt
-              cases r1 with
+                  selection = (selected, ((s.t, e, mv2) : parse.views.Input.enter_module_view.closure_2)) ∧
+                  ((∃ err, rBefore = .Err err ∧ selected = .Err err ∧ mv2 = { mv1 with current_opaque := mask }) ∨
+                   (rBefore = .Ok () ∧ parse.views.ModuleViews.select_all { mv1 with current_opaque := mask } s.t e = Result.ok (selected, mv2))) := by
+              erw [core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_2.eq_def] at selectionAt
+              cases rBefore with
               | Err err =>
                 dsimp only at selectionAt
                 simp only [bind_ok] at selectionAt
-                exact ⟨.Err err, mv1, (Result.ok_injective selectionAt).symm, Or.inl ⟨err, rfl, rfl, rfl⟩⟩
+                exact ⟨.Err err, { mv1 with current_opaque := mask }, (Result.ok_injective selectionAt).symm, Or.inl ⟨err, rfl, rfl, rfl⟩⟩
               | Ok _ =>
                 dsimp only at selectionAt
                 obtain ⟨dispatch, dispatched, selectionAt⟩ := bind_eq_ok selectionAt
                 obtain ⟨callback, routed, dispatched⟩ := bind_eq_ok dispatched
-                erw [parse.views.Input.enter_module_view.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once.eq_def] at routed
+                erw [parse.views.Input.enter_module_view.closure_2.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once.eq_def] at routed
                 obtain ⟨⟨selected, selectedViews⟩, routedAt, routed⟩ := bind_eq_ok routed
-                have callbackEq : callback = (selected, ((s.t, e, selectedViews) : parse.views.Input.enter_module_view.closure_1)) :=
+                have callbackEq : callback = (selected, ((s.t, e, selectedViews) : parse.views.Input.enter_module_view.closure_2)) :=
                   (Result.ok_injective routed).symm
                 subst callback
                 have dispatchEq : dispatch = (selected, false, selectedViews) :=
                   (Result.ok_injective dispatched).symm
                 subst dispatch
-                have selectionEq : selection = (selected, ((s.t, e, selectedViews) : parse.views.Input.enter_module_view.closure_1)) :=
+                have selectionEq : selection = (selected, ((s.t, e, selectedViews) : parse.views.Input.enter_module_view.closure_2)) :=
                   (Result.ok_injective selectionAt).symm
                 exact ⟨selected, selectedViews, selectionEq, Or.inr ⟨rfl, routedAt⟩⟩
             subst selection
             cases selected with
             | Ok _ =>
-              have ⟨hr1Ok, hsel⟩ : r1 = .Ok () ∧
-                  parse.views.ModuleViews.select_all mv1 s.t e = Result.ok (.Ok (), mv2) := by
+              have ⟨hrBeforeOk, hsel⟩ : rBefore = .Ok () ∧
+                  parse.views.ModuleViews.select_all { mv1 with current_opaque := mask } s.t e = Result.ok (.Ok (), mv2) := by
                 rcases hselSpec with ⟨_, _, h, _⟩ | h
                 · cases h
                 · exact h
+              have hr1Ok := ready hrBeforeOk
               subst hr1Ok
               simp only [lift, bind_ok] at hcall2
               obtain ⟨o1, ho1, hcall2⟩ := bind_eq_ok hcall2
@@ -10382,7 +10426,7 @@ theorem enter_module_view_sim_strong {s s' : parse.Input} {k : Model.KM} {g : Re
                 unfold alloc.vec.Vec.is_empty at hbi
                 have hbiEq : bi = mv2.partial_definitions.val.isEmpty := (Result.ok_injective hbi).symm
                 rw [h, hbiEq]
-              rw [hb5Eq] at hcall2
+              rw [hb5Eq, visibilityMaskBranch] at hcall2
               have ⟨s1, hrc, hcl, hrEq⟩ : ∃ s1,
                   (if !mv2.partial_definitions.val.isEmpty || mv2.current_opaque.isSome then
                     parse.transaction.Input.clear_checking_stores_for_mask
@@ -10435,7 +10479,7 @@ theorem enter_module_view_sim_strong {s s' : parse.Input} {k : Model.KM} {g : Re
                 select_partial_axioms_full hmv0Cur hrep.packed.envRows hmv0Pd hspa
               have hkeys' : NameKeysOK e := nameKeysOK_of_nonDeclEq hrep.packed.keys.keys hnd'
               have hJ' : EnvJournaled e (g.marks.reverse.map (·.e0)) := hJFn' _ hrep.marks.journaled
-              have hmv2EqMv1 : mv2 = mv1 := by
+              have hmv2EqMv1 : mv2 = { mv1 with current_opaque := mask } := by
                 rcases hselSpec with ⟨_, _, _, h⟩ | ⟨_, hsel'⟩
                 · exact h
                 · exact (select_all_full hsel').1 errSel rfl

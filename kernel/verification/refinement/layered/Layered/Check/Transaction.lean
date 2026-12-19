@@ -571,6 +571,12 @@ private theorem clear_dependencies_fields {a b : parse.Input}
   cases Result.ok_injective h
   exact ⟨rfl, rfl, rfl, rfl⟩
 
+/-- Remembering whether a closed view had a mask only reads the input. -/
+theorem commitVisibility {s t : parse.Input} {closes hadMask : Bool}
+    (h : (if closes then Result.ok (s, core.option.Option.is_some s.views.current_opaque)
+          else Result.ok (s, false)) = .ok (t, hadMask)) : s = t := by
+  split at h <;> exact (Prod.mk.inj (Result.ok_injective h)).1
+
 /-- The outermost commit releases the visibility journal. Nested checkpoints retain
 the journal for their parent. -/
 def finishViewCommit (mv : parse.views.ModuleViews) (parent : Option U64) : parse.views.ModuleViews :=
@@ -596,6 +602,8 @@ theorem input_commit_frame {inp inp' : parse.Input} {cp : parse.transaction.Chec
   | Ok u =>
     cases u
     obtain ⟨closes, hcl, h⟩ := bind_eq_ok h
+    obtain ⟨⟨_, _⟩, vis, h⟩ := bind_eq_ok h
+    cases commitVisibility vis
     have hclIff : closes = true ↔ core.option.Option.is_none cp.views.current = true ∧ inp.views.current.isSome = true := by
       cases hb : core.option.Option.is_none cp.views.current with
       | true =>

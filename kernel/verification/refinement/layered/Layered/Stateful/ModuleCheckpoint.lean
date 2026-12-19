@@ -3451,6 +3451,8 @@ theorem commit_checkpoint_repM_sim
       have hv := (hrep.marks.markViews 0 sm m (by rw [hgMarks]; rfl) (by rw [hkMarks]; rfl)).1
       rwa [hmCp] at hv
     obtain ⟨closes, hcl, hrun⟩ := BodyRun.lift_bind hrun
+    obtain ⟨⟨_, _⟩, vis, hrun⟩ := BodyRun.lift_bind hrun
+    cases commitVisibility vis
     cases closes with
     | true =>
       have hcpNone : cp.views.current = none := by
@@ -3708,6 +3710,8 @@ theorem failedCommitCheckpointRun {s s' : parse.Input} {cp : parse.transaction.C
   | Ok u =>
     cases u
     obtain ⟨closes, _, hrun⟩ := BodyRun.lift_bind hrun
+    obtain ⟨⟨_, _⟩, vis, hrun⟩ := BodyRun.lift_bind hrun
+    cases commitVisibility vis
     cases closes with
     | true =>
       simp only [↓reduceDIte] at hrun
@@ -4484,6 +4488,8 @@ theorem commit_artifact_checkpoint_sim
     exact (Result.ok_injective hOwn).symm
   subst hrOwn
   obtain ⟨closes, _, hcc⟩ := BodyRun.lift_bind hcc
+  obtain ⟨⟨_, _⟩, vis, hcc⟩ := BodyRun.lift_bind hcc
+  cases commitVisibility vis
   obtain ⟨sel, v1, v2, rfl, hsel, hcc⟩ := BodyRun.bind hcc
   obtain ⟨rsSel, _, hqSelRest⟩ := SimpleReplies.split hq1
   cases sel with

@@ -4214,6 +4214,8 @@ private theorem commit_module_inner_for_encode_sim_strong
     exact (Result.ok_injective hOwn).symm
   subst hrOwnOk
   obtain ⟨closes, hcl, hcpRun⟩ := BodyRun.lift_bind hcpRun
+  obtain ⟨⟨_, _⟩, vis, hcpRun⟩ := BodyRun.lift_bind hcpRun
+  cases commitVisibility vis
   have hclosesTrue : closes = true := by
     simp only [hmInCpCurNone, core.option.Option.is_none, Option.isNone_none, ↓reduceIte,
       parse.views.Input.in_module, core.option.Option.is_some, hcur, Option.isSome_some,
@@ -5736,6 +5738,8 @@ theorem commit_import_inner_physical
     exact (Result.ok_injective checkAt).symm
   subst checkOK
   obtain ⟨closes, closesAt, commit⟩ := BodyRun.lift_bind commit
+  obtain ⟨⟨_, _⟩, vis, commit⟩ := BodyRun.lift_bind commit
+  cases commitVisibility vis
   have closesTrue : closes = true := by
     simpa only [savedInactive, core.option.Option.is_none, Option.isNone_none, ↓reduceIte,
       parse.views.Input.in_module, core.option.Option.is_some, current, Option.isSome_some,
@@ -6982,6 +6986,8 @@ private theorem commit_outer_publication_peel
     exact (Result.ok_injective hOwn).symm
   subst hrOwnOk
   obtain ⟨closes, hcl, hcpRun⟩ := BodyRun.lift_bind hcpRun
+  obtain ⟨⟨_, _⟩, vis, hcpRun⟩ := BodyRun.lift_bind hcpRun
+  cases commitVisibility vis
   have hclosesFalse : closes = false := by
     cases hmc : cp.views.current with
     | some _ =>
@@ -7339,6 +7345,8 @@ private theorem commit_checkpoint_failed_twin {s0 sMid : parse.Input}
     exact (Result.ok_injective hOwn').symm
   subst hrOwn'
   obtain ⟨closes, _, hcpRun⟩ := BodyRun.lift_bind hcpRun
+  obtain ⟨⟨_, _⟩, vis, hcpRun⟩ := BodyRun.lift_bind hcpRun
+  cases commitVisibility vis
   cases closes with
   | false =>
     simp only [Bool.false_eq_true, ↓reduceDIte] at hcpRun

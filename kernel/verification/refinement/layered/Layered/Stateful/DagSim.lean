@@ -1175,6 +1175,8 @@ private theorem commit_checkpoint_tx {inp inp' : parse.Input} {cp : parse.transa
   | Ok _ =>
     dsimp only at h
     obtain ⟨closes, _, h⟩ := tx_bind_eq_ok h
+    obtain ⟨⟨_, _⟩, vis, h⟩ := tx_bind_eq_ok h
+    cases commitVisibility vis
     obtain ⟨s, hs, h⟩ := tx_bind_eq_ok h
     cases s with
     | inr p =>
