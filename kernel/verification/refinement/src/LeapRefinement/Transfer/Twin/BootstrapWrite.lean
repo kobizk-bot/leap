@@ -104,6 +104,25 @@ private theorem mapIndex_L000_5_PairU32ArcInstalled {own : Option InputId}
   rw [Twin.Body.Kernel.storage.Map.Insts.CoreOpsIndexIndexShared0QV.index.i1981876332.LeapRefinement.Host.Twin.Bodies.L000_5.eq_body]
   exact PrefixAgreement.bind hget fun _ _ _ _ => PrefixAgreement.lift
 
+/-- A returning twin run of `storage.Map.index` on `U32 → Arc Installed` agrees unconditionally
+with the source lookup (its only view-map reads are panic-decoded). -/
+theorem storage.Map.index_L000_5_PairU32ArcInstalled_src {own : Option InputId}
+    {m : storage.Map U32 (alloc.sync.Arc parse.artifact.Installed)} {key : U32}
+    {q rest : Cursor pureSignature} {res : alloc.sync.Arc parse.artifact.Installed}
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (hrun : (Twin.Body.Kernel.storage.Map.Insts.CoreOpsIndexIndexShared0QV.index.i1981876332.LeapRefinement.Host.Twin.Bodies.L000_5
+      m key).eval
+      (Twin.Body.Kernel.storage.Map.Insts.CoreOpsIndexIndexShared0QV.index.i1981876332.LeapRefinement.Host.Twin.Bodies.L000_5
+      m key).entry q = .ok (res, rest)) :
+    storage.Map.Insts.CoreOpsIndexIndexShared0QV.index U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
+      PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord m key = .ok res :=
+  PrefixAgreement.source_eq
+    (Twin.Body.Kernel.storage.Map.Insts.CoreOpsIndexIndexShared0QV.index.i1981876332.LeapRefinement.Host.Twin.Bodies.L000_5.recovers
+      m key)
+    mapIndex_L000_5_PairU32ArcInstalled hrun hq
+
 private theorem bootstrap_writable_all0_agree {own : Option InputId}
     {it : core.slice.iter.Iter (U32 × Array U8 32#usize)} {inp : parse.Input} :
     PureReplyAgreement own

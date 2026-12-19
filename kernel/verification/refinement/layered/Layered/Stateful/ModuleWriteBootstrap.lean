@@ -5338,7 +5338,7 @@ private theorem encode_tail_step {own : Option InputId}
 
 private theorem encode_sim {own : Option InputId}
     {inp : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {bootstrap : Slice U8} {source : U64 × U64}
+    {bootstrap : Slice U8} {sections : Slice (U32 × Array U8 32#usize)} {source : U64 × U64}
     {bw : alloc.io.buffered.bufwriter.BufWriter std.fs.File}
     {σ σ_end : ReplyState}
     {q rest : Cursor pureSignature}
@@ -5347,15 +5347,15 @@ private theorem encode_sim {own : Option InputId}
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some ⟨[], 0⟩)
     (hrun : (Twin.Body.Kernel.snapshot.encode.encode'.i599124919.LeapRefinement.Host.Twin.Bodies.L005_5
-      inp bootstrap source bw).eval
+      inp bootstrap sections source bw).eval
       (Twin.Body.Kernel.snapshot.encode.encode'.i599124919.LeapRefinement.Host.Twin.Bodies.L005_5
-      inp bootstrap source bw).entry q = .ok (res, rest)) :
+      inp bootstrap sections source bw).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ bw', res = .Ok bw' →
         ∃ (s_end : Sink) (r : PtrEqReplies),
           σ'.staged = some s_end ∧
           Layered.Check.encodeReply r (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
-            inp bootstrap source ByteBuf.empty = .ok (.Ok (byteBufOfSink s_end)) := by
+            inp bootstrap sections source ByteBuf.empty = .ok (.Ok (byteBufOfSink s_end)) := by
   have hpWF : ArenaWF inp.t.scope.packed := hrep.packed.terms.phys.store.terms.store.packed
   have hfbWF : ArenaWF inp.t.scope.free_bounds := hrep.packed.terms.phys.store.terms.store.free_bounds
   have hpB : FlatBaseOK PageRecordKind.PackedNode.record inp.t.scope.packed.base := hrep.packed.packedNodesBase
@@ -5521,9 +5521,9 @@ private theorem encode_sim {own : Option InputId}
                                 obtain ⟨s15, hs15, hmono15, hsHBuf⟩ := hsHInl w14 rfl
                                 dsimp only at hrun
                                 obtain ⟨σ', hrel', htailSim⟩ := encode_tail_step
-                                  (w14 := w14) (lvHashes := lvHashes) (nmHashes := nmHashes)
+                                  (inp := inp) (w14 := w14) (lvHashes := lvHashes) (nmHashes := nmHashes)
                                   (dispHashes := dispHashes) (declIdx := declIdx) (fn := fn) (fb := fb)
-                                  (bootstrap := bootstrap) (count := inp.count) (source := source)
+                                  (bootstrap := bootstrap) (sections := sections) (count := inp.count) (source := source)
                                   hrel15 hs15 hrun
                                 refine ⟨σ', hrel', fun bw' heq => ?_⟩
                                 obtain ⟨s_end, hsEnd, hcap15, htailBuf⟩ := htailSim bw' heq
@@ -5603,19 +5603,20 @@ private theorem staged_discard_sim {own : Option InputId}
 
 private theorem write_staged_sim {own : Option InputId}
     {inp : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
-    {dest : std.path.Path} {bootstrap : Slice U8} {source : U64 × U64}
+    {dest : std.path.Path} {bootstrap : Slice U8}
+    {sections : Slice (U32 × Array U8 32#usize)} {source : U64 × U64}
     {σ σ_end : ReplyState} {q rest : Cursor pureSignature}
     {res : core.result.Result snapshot.Staged core.io.error.Error}
     (hrep : RepM inp k g ctr)
     (hrel : SimpleReplies pureClosures own σ q σ_end)
-    (hrun : (Twin.Body.Kernel.snapshot.write_staged dest inp bootstrap source).eval
-      (Twin.Body.Kernel.snapshot.write_staged dest inp bootstrap source).entry q = .ok (res, rest)) :
+    (hrun : (Twin.Body.Kernel.snapshot.write_staged dest inp bootstrap sections source).eval
+      (Twin.Body.Kernel.snapshot.write_staged dest inp bootstrap sections source).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ st, res = .Ok st →
         ∃ (s_end : Sink) (r : PtrEqReplies),
           σ'.staged = some s_end ∧
           Layered.Check.encodeReply r (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
-            inp bootstrap source ByteBuf.empty = .ok (.Ok (byteBufOfSink s_end)) := by
+            inp bootstrap sections source ByteBuf.empty = .ok (.Ok (byteBufOfSink s_end)) := by
   rw [Twin.Body.Kernel.snapshot.write_staged.eq_body] at hrun
   obtain ⟨rc, _, q1, hq1, hrun⟩ := body_bind_read_ok hrun
   rw [hq1] at hrel
@@ -5700,7 +5701,7 @@ private theorem staged_rename_sim {own : Option InputId}
     exact ⟨_, hrel1, fun _ => rfl⟩
 
 /-- On an accepting `snapshot.write_bootstrap` Twin run under `SimpleReplies`, the source
-quiescence check and `encode_bootstrap_registry` succeed, `σ'.published` holds the exact
+quiescence check and `encode_bootstrap_registry_head` succeed, `σ'.published` holds the exact
 `ByteBuf`-encoded snapshot bytes, and `encodeReply r` produces that `ByteBuf` for some
 `r : PtrEqReplies`. -/
 theorem write_bootstrap_simple_ok {own : Option InputId}
@@ -5714,10 +5715,10 @@ theorem write_bootstrap_simple_ok {own : Option InputId}
       (Twin.Body.Kernel.snapshot.write_bootstrap inp dest secs tc).entry q = .ok (.Ok (), [])) :
     parse.Input.ensure_quiescent inp = .ok (.Ok ()) ∧
     ∃ (reg : alloc.vec.Vec U8) (s_end : Sink) (r : PtrEqReplies),
-      parse.artifact.io.bootstrap.encode_bootstrap_registry inp secs tc = .ok (.Ok reg) ∧
+      parse.artifact.io.bootstrap.encode_bootstrap_registry_head inp secs tc = .ok (.Ok reg) ∧
       σ'.published = some s_end.bytes ∧
       Layered.Check.encodeReply r (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
-        inp (alloc.vec.Vec.deref reg) snapshot.BOOTSTRAP_SOURCE ByteBuf.empty =
+        inp (alloc.vec.Vec.deref reg) secs snapshot.BOOTSTRAP_SOURCE ByteBuf.empty =
         .ok (.Ok (byteBufOfSink s_end)) := by
   rw [Twin.Body.Kernel.snapshot.write_bootstrap.eq_body] at hrun
   obtain ⟨rq, hrq, hrun⟩ := body_bind_lift_ok hrun
@@ -5726,7 +5727,7 @@ theorem write_bootstrap_simple_ok {own : Option InputId}
     obtain ⟨hfin, _⟩ := body_lift_ok hrun; cases Result.ok_injective hfin
   | Ok _ =>
     obtain ⟨rreg, q1, hregRun, hrun⟩ := body_bind_ok hrun
-    have hregSrc := parse.artifact.io.bootstrap.encode_bootstrap_registry_src
+    have hregSrc := parse.artifact.io.bootstrap.encode_bootstrap_registry_head_src
       (SimpleReplies.allLegal hrel) hregRun
     have hrel1 := simpleReplies_after_stateless (by reads_within) hrel hregRun
     cases rreg with
@@ -5816,9 +5817,9 @@ private theorem ensure_quiescent_fields {s : parse.Input}
 private theorem encode_bootstrap_registry_current_none {s : parse.Input}
     {sections : Slice (U32 × Array U8 32#usize)} {toolchain : Array U8 32#usize}
     {reg : alloc.vec.Vec U8}
-    (call : parse.artifact.io.bootstrap.encode_bootstrap_registry s sections toolchain = .ok (.Ok reg)) :
+    (call : parse.artifact.io.bootstrap.encode_bootstrap_registry_head s sections toolchain = .ok (.Ok reg)) :
     s.views.current = none := by
-  unfold parse.artifact.io.bootstrap.encode_bootstrap_registry at call
+  unfold parse.artifact.io.bootstrap.encode_bootstrap_registry_head at call
   obtain ⟨b, hlayout, call⟩ := bind_eq_ok call
   cases b with
   | false =>
