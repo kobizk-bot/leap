@@ -520,8 +520,10 @@ elab "derive_reads_within " inst:ident mod:ident : command => liftTermElabM do
   let mut keyOf : Std.HashMap Name Expr := {}
   for ((i, key), n) in cores.toList do
     if i == instName then keyOf := keyOf.insert n key
-  let rawCores := env.header.moduleData[idx.toNat]!.constNames.filter (keyOf.contains ·)
-  let modCores ← topoSortCores instName keyOf rawCores
+  -- Per-function commands have already proved most cores. Only missing bounds need a dependency order.
+  let pending := env.header.moduleData[idx.toNat]!.constNames.filter fun c =>
+    keyOf.contains c && !env.contains (readsName instName c)
+  let modCores ← topoSortCores instName keyOf pending
   let mut done : Nat := 0
   let mut failed : Nat := 0
   for c in modCores do
