@@ -933,24 +933,26 @@ pub(crate) fn dependency_set(set: &crate::artifact::Hash) -> String {
     key.finish()
 }
 
-/// Bootstrap images depend on both the kernel layout and the artifact toolchain. The empty
-/// dependency set has the same key across toolchains, but its bootstrap header is toolchain-specific.
+/// Kernel images, keyed by the dependency set they replay with a version: the binary that replays them (whose kernel
+/// worker writes them), the kernel layout and the artifact toolchain. The empty dependency set has the same key across
+/// toolchains, but its bootstrap header is toolchain-specific.
 pub(super) struct KernelImageKeys {
     prefix: &'static str,
     suffix: String,
 }
 
 impl KernelImageKeys {
-    // Bind both inputs in one digest so the key plus its lock suffix fits a 143-byte filename.
-    fn version(base: &Path, toolchain: &crate::artifact::Hash) -> blake3::Hash {
+    // Bind the inputs in one digest so the key plus its lock suffix fits a 143-byte filename.
+    fn version(build: &str, base: &Path, toolchain: &crate::artifact::Hash) -> blake3::Hash {
         let mut h = blake3::Hasher::new();
+        h.update(build.as_bytes());
         h.update(base.as_os_str().as_encoded_bytes());
         h.update(toolchain);
         h.finalize()
     }
 
     fn current_version() -> blake3::Hash {
-        Self::version(&leap_kernel::snapshot::path(Path::new("")), &crate::artifact::toolchain())
+        Self::version(env!("LEAP_BUILD_ID"), &leap_kernel::snapshot::path(Path::new("")), &crate::artifact::toolchain())
     }
 
     pub(super) fn dependencies() -> Self {
@@ -998,15 +1000,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn kernel_image_keys_isolate_layout_and_toolchain_even_for_empty_dependencies() {
+    fn kernel_image_keys_isolate_binary_layout_and_toolchain_even_for_empty_dependencies() {
         let empty = super::super::deps::DependencySet::key_of(std::iter::empty());
         let hash = crate::artifact::hex(&empty);
         let base = leap_kernel::snapshot::path(Path::new(""));
+        let build = env!("LEAP_BUILD_ID");
         let mut toolchain = crate::artifact::toolchain();
-        let version = KernelImageKeys::version(&base, &toolchain);
-        let other_layout = KernelImageKeys::version(Path::new(".kernelbase-another"), &toolchain);
+        let version = KernelImageKeys::version(build, &base, &toolchain);
+        let other_binary = KernelImageKeys::version("another build", &base, &toolchain);
+        let other_layout = KernelImageKeys::version(build, Path::new(".kernelbase-another"), &toolchain);
         toolchain[0] ^= 1;
-        let other_toolchain = KernelImageKeys::version(&base, &toolchain);
+        let other_toolchain = KernelImageKeys::version(build, &base, &toolchain);
         let deps = KernelImageKeys::dependencies();
         let workspace = KernelImageKeys::workspace();
         for (keys, other, stem) in [
@@ -1020,6 +1024,7 @@ mod tests {
             assert!(!other.matches(&key));
             assert!(!keys.matches(&format!("{key}.tmp")));
             assert!(!keys.matches(&format!("{stem}-0123456789abcdef")));
+            assert!(!keys.matches(&format!("{stem}-{other_binary}")));
             assert!(!keys.matches(&format!("{stem}-{other_layout}")));
             assert!(!keys.matches(&format!("{stem}-{other_toolchain}")));
         }

@@ -989,6 +989,7 @@ impl LspSession {
             if let Some(pre) = checkpoint::select_reusable_ws_kernel_for_lsp(
                 &cache_source,
                 dep_sections,
+                &set.key(),
                 &extra,
             ) {
                 let target_in_image = pre.manifest.modules.iter().any(|m| m.name == config.module_name);
