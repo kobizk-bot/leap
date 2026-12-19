@@ -375,6 +375,11 @@ pub(in crate::elab::lean_meta) fn is_escaped<C: Core>(rt: &Rt<H<C>>, value: Ref<
     rt.host.exts.realizations.objects.is_escaped(value)
 }
 
+#[cfg(test)]
+pub(in crate::elab::lean_meta) fn end_module_for_test<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.host.exts.realizations.objects.end_module();
+}
+
 pub(super) fn certify_imported_pair<C: Core>(rt: &mut Rt<H<C>>, entries: Ref<'_>, whole: Ref<'_>, payload_stable: bool) {
     rt.host.exts.realizations.objects.certify_imported_pair(&mut rt.host.hs, &rt.host.im, entries, whole, payload_stable);
 }

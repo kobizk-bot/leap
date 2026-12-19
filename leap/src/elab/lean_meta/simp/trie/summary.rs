@@ -13,7 +13,7 @@ use lean_rt::interp::{Host, R, Rt, Trap};
 use lean_rt::obj::{Any, ESCAPED_CONTEXT, Obj, Ref};
 use lean_rt::view::{Array, Nat, Prod};
 use lean_rt::views::{self as lean, DiscrKey, DiscrTrie};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use std::convert::Infallible;
 
@@ -56,30 +56,77 @@ pub(in crate::elab::lean_meta) enum SummaryKind {
     Instance,
 }
 
-/// Persistent-address sequence interner for summary-extension caches (only persistent `rc == 0`
-/// arrays enter this table, so addresses are never recycled across module reloads).
-#[derive(Default)]
-struct PersistentSeqKeys {
-    ids: FxHashMap<(usize, u8, usize, usize), usize>,
-    /// 1-indexed: entry `id - 1` is `(parent_id, persistent_array)`.
-    sources: Vec<(usize, Obj)>,
+#[inline]
+fn hash_addrs(addrs: &[usize]) -> u64 {
+    let mut h: u64 = addrs.len() as u64;
+    for &a in addrs {
+        h = h.rotate_left(5) ^ (a as u64);
+        h = h.wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    h
 }
 
-impl PersistentSeqKeys {
-    fn extend(&mut self, ext_idx: usize, kind: u8, parent: usize, arr: Ref<'_>) -> usize {
-        let addr = arr.addr();
-        if let Some(&id) = self.ids.get(&(ext_idx, kind, parent, addr)) {
-            return id;
+/// Strictly bounded LRU of final per-module summary artifacts keyed by the exact sequence of
+/// persistent input array addresses. Only final module results enter this LRU (never intermediate
+/// fold prefixes), preventing both unbounded cache growth and `SMap` CoW copies during folding.
+struct BoundedSeqLru<V> {
+    entries: Vec<(u64, Vec<usize>, V)>,
+}
+
+impl<V> Default for BoundedSeqLru<V> {
+    fn default() -> Self {
+        Self { entries: Vec::new() }
+    }
+}
+
+impl<V> BoundedSeqLru<V> {
+    fn get(&mut self, hash: u64, addrs: &[usize]) -> Option<&V> {
+        let pos = self.entries.iter().position(|(h, k, _)| *h == hash && k.as_slice() == addrs)?;
+        if pos + 1 < self.entries.len() {
+            let item = self.entries.remove(pos);
+            self.entries.push(item);
         }
-        let id = self.sources.len() + 1;
-        self.sources.push((parent, arr.to_owned()));
-        self.ids.insert((ext_idx, kind, parent, addr), id);
-        id
+        self.entries.last().map(|(_, _, v)| v)
     }
 
-    fn source(&self, id: usize) -> (usize, Ref<'_>) {
-        let (parent, ref obj) = self.sources[id - 1];
-        (parent, obj.borrow())
+    fn insert(&mut self, hash: u64, addrs: Vec<usize>, val: V) {
+        if let Some(pos) = self.entries.iter().position(|(h, k, _)| *h == hash && k.as_slice() == addrs.as_slice()) {
+            self.entries.remove(pos);
+        } else if self.entries.len() >= MAX_CACHED_FINAL_PER_SLOT {
+            self.entries.remove(0);
+        }
+        self.entries.push((hash, addrs, val));
+    }
+}
+
+/// Small zygote-only table of persistent (`lasting`) prefix checkpoints (at most `MAX_PREFIXES`
+/// per warmed extension), read-only in forked lanes.
+struct ZygotePrefixes<V> {
+    entries: Vec<(Vec<usize>, V)>,
+}
+
+impl<V> Default for ZygotePrefixes<V> {
+    fn default() -> Self {
+        Self { entries: Vec::new() }
+    }
+}
+
+impl<V> ZygotePrefixes<V> {
+    fn longest_prefix(&self, addrs: &[usize]) -> Option<(usize, &V)> {
+        let mut best: Option<(usize, &V)> = None;
+        for (pref, val) in &self.entries {
+            if addrs.starts_with(pref.as_slice()) && best.is_none_or(|(len, _)| pref.len() > len) {
+                best = Some((pref.len(), val));
+            }
+        }
+        best
+    }
+
+    fn insert(&mut self, addrs: Vec<usize>, val: V) {
+        if self.entries.iter().any(|(p, _)| p == &addrs) {
+            return;
+        }
+        self.entries.push((addrs, val));
     }
 }
 
@@ -110,41 +157,37 @@ pub(in crate::elab::lean_meta) struct CachedSummaryTree {
     pub(in crate::elab::lean_meta) pure: bool,
 }
 
-const MAX_CACHED_TREES_PER_SLOT: usize = 4;
+const MAX_CACHED_FINAL_PER_SLOT: usize = 4;
 
 /// Caches for `registerSimpleScopedEnvExtensionWithSummaries` (`SimpModuleSummary` and
-/// `InstanceModuleSummary`).
+/// `InstanceModuleSummary`). All lane caches are strictly bounded to [`MAX_CACHED_FINAL_PER_SLOT`]
+/// final entries per extension/slot, and zygote prefix tables are populated only during pre-fork
+/// warming.
 #[derive(Default)]
 pub(in crate::elab::lean_meta) struct SummaryImportCache {
-    keys: PersistentSeqKeys,
-    /// Persistent `ext` entry array address -> whether it contains any `.scoped` entry (`tag != 0`).
+    /// Persistent `.olean` `ext` entry array address -> whether it contains any `.scoped` entry (`tag != 0`).
     has_scoped: FxHashMap<usize, bool>,
     /// Empty `ScopedEntries` object obtained once from `ScopedEnvExtension.mkInitial`.
     empty_scoped: Option<State>,
-    /// Cached `ScopedEntries` by `(ext_idx, scoped_seq_key)`.
-    scoped_entries: FxHashMap<(usize, usize), State>,
-    /// Cached `ImportedDeclKeyedMap.foreign` PHashMap by `(ext_idx, foreign_seq_key)`.
-    foreign: FxHashMap<(usize, usize), State>,
-    /// Cached `(toUnfold, toUnfoldThms)` for `SimpModuleSummary.rest` by `(ext_idx, rest_seq_key)`.
-    simp_rest: FxHashMap<(usize, usize), (State, State)>,
-    /// Persistent zygote-warmed `DiscrTree` prefixes by `(ext_idx, slot, seq_key)`.
-    discr_prefixes: FxHashMap<(usize, u8, usize), std::rc::Rc<SummaryDiscrPrefix>>,
-    /// Small bounded LRU (size [`MAX_CACHED_TREES_PER_SLOT`]) of `DiscrTree`s per `(ext_idx, slot)`
-    /// (`slot` 0 = `pre` / `discrTree`, `slot` 1 = `post`), keyed by `roots_seq_key`.
-    trees: FxHashMap<(usize, u8), Vec<(usize, CachedSummaryTree)>>,
+    /// Zygote-warmed persistent `ScopedEntries` prefixes by `ext_idx`.
+    scoped_prefixes: FxHashMap<usize, ZygotePrefixes<State>>,
+    /// Bounded LRU of final `ScopedEntries` by `ext_idx`.
+    scoped_final: FxHashMap<usize, BoundedSeqLru<State>>,
+    /// Zygote-warmed persistent `ImportedDeclKeyedMap.foreign` prefixes by `ext_idx`.
+    foreign_prefixes: FxHashMap<usize, ZygotePrefixes<State>>,
+    /// Bounded LRU of final `ImportedDeclKeyedMap.foreign` maps by `ext_idx`.
+    foreign_final: FxHashMap<usize, BoundedSeqLru<State>>,
+    /// Zygote-warmed persistent `(toUnfold, toUnfoldThms)` prefixes by `ext_idx`.
+    simp_rest_prefixes: FxHashMap<usize, ZygotePrefixes<(State, State)>>,
+    /// Bounded LRU of final `(toUnfold, toUnfoldThms)` pairs by `ext_idx`.
+    simp_rest_final: FxHashMap<usize, BoundedSeqLru<(State, State)>>,
+    /// Zygote-warmed persistent `DiscrTree` prefixes by `(ext_idx, slot)`.
+    discr_prefixes: FxHashMap<(usize, u8), ZygotePrefixes<std::rc::Rc<SummaryDiscrPrefix>>>,
+    /// Bounded LRU of final `DiscrTree`s by `(ext_idx, slot)` (`slot` 0 = `pre` / `discrTree`, `slot` 1 = `post`).
+    trees: FxHashMap<(usize, u8), BoundedSeqLru<CachedSummaryTree>>,
 }
 
 impl SummaryImportCache {
-    pub(in crate::elab::lean_meta) fn clear(&mut self) {
-        self.keys = PersistentSeqKeys::default();
-        self.has_scoped.clear();
-        self.scoped_entries.clear();
-        self.foreign.clear();
-        self.simp_rest.clear();
-        self.discr_prefixes.clear();
-        self.trees.clear();
-    }
-
     fn has_scoped_entry(&mut self, arr: Ref<'_>) -> bool {
         if arr.is_persistent() {
             let addr = arr.addr();
@@ -158,26 +201,22 @@ impl SummaryImportCache {
             (0..arr.array_size()).any(|k| arr.array_get(k).obj_tag() != 0)
         }
     }
+}
 
-    fn tree_get(&mut self, ext_idx: usize, slot: u8, seq_key: usize) -> Option<&CachedSummaryTree> {
-        let bucket = self.trees.get_mut(&(ext_idx, slot))?;
-        let pos = bucket.iter().position(|(k, _)| *k == seq_key)?;
-        if pos + 1 < bucket.len() {
-            let item = bucket.remove(pos);
-            bucket.push(item);
-        }
-        bucket.last().map(|(_, v)| v)
-    }
-
-    fn tree_insert(&mut self, ext_idx: usize, slot: u8, seq_key: usize, entry: CachedSummaryTree) {
-        let bucket = self.trees.entry((ext_idx, slot)).or_default();
-        if let Some(pos) = bucket.iter().position(|(k, _)| *k == seq_key) {
-            bucket.remove(pos);
-        } else if bucket.len() >= MAX_CACHED_TREES_PER_SLOT {
-            bucket.remove(0);
-        }
-        bucket.push((seq_key, entry));
-    }
+/// Construct a lazy `DiscrTree.mergeGroup` thunk marked task-shared before first use so
+/// `force_shared_thunk` saves/restores heartbeats uniformly across cold, cached, zygote, and
+/// nested merges (matching Lean 4.37's task-spawned `importModulesCore` / `lean_thunk_get_core`).
+#[inline]
+fn mk_merge_thunk<V: Value>(
+    merge_group_lam: u32,
+    g_arr: Obj<Array<DiscrTrie<V::Lean>>>,
+    cell_ctx: usize,
+) -> Obj {
+    let mut slot = Some(g_arr.erase());
+    let closure = Obj::closure_from_fn(merge_group_lam, 2, 1, |_| slot.take().expect("single arg"));
+    let thunk = Obj::new_thunk_in(closure, cell_ctx);
+    thunk.borrow().mark_task_shared();
+    thunk
 }
 
 #[derive(Clone, Copy)]
@@ -309,9 +348,7 @@ fn of_module_roots_extend<C: Core, V: Value>(
                 all.push(tt.to_owned());
             }
             let g_arr = Obj::<Array<DiscrTrie<V::Lean>>>::array_of(all.into_iter());
-            let mut slot = Some(g_arr.erase());
-            let closure = Obj::closure_from_fn(merge_group_lam, 2, 1, |_| slot.take().expect("single arg"));
-            let thunk = Obj::new_thunk_in(closure, cell_ctx);
+            let thunk = mk_merge_thunk::<V>(merge_group_lam, g_arr, cell_ctx);
             if escaped_safe {
                 thunks.push(thunk.clone());
             }
@@ -320,9 +357,7 @@ fn of_module_roots_extend<C: Core, V: Value>(
             (k.to_owned(), tail_tries[0].to_owned())
         } else {
             let g_arr = Obj::<Array<DiscrTrie<V::Lean>>>::array_of(tail_tries.into_iter().map(Ref::to_owned));
-            let mut slot = Some(g_arr.erase());
-            let closure = Obj::closure_from_fn(merge_group_lam, 2, 1, |_| slot.take().expect("single arg"));
-            let thunk = Obj::new_thunk_in(closure, cell_ctx);
+            let thunk = mk_merge_thunk::<V>(merge_group_lam, g_arr, cell_ctx);
             if escaped_safe {
                 thunks.push(thunk.clone());
             }
@@ -430,9 +465,7 @@ fn of_module_roots<C: Core, V: Value>(
             tries[0].to_owned()
         } else {
             let g_arr = Obj::<Array<DiscrTrie<V::Lean>>>::array_of(tries.into_iter().map(Ref::to_owned));
-            let mut slot = Some(g_arr.erase());
-            let closure = Obj::closure_from_fn(merge_group_lam, 2, 1, |_| slot.take().expect("single arg"));
-            let thunk = Obj::new_thunk_in(closure, cell_ctx);
+            let thunk = mk_merge_thunk::<V>(merge_group_lam, g_arr, cell_ctx);
             if escaped_safe {
                 thunks.push(thunk.clone());
             }
@@ -447,15 +480,16 @@ fn of_module_roots<C: Core, V: Value>(
 
 /// Re-register all non-persistent `Thunk` cells reachable from a cached `DiscrTree`'s top-level
 /// `mergeGroup` thunks into the current module's `Objects::escaped_cells`. Returns `false` if any
-/// forced trie reached a non-escaped thunk or unexpected object shape.
+/// forced trie reached a non-escaped or non-task-shared thunk or unexpected object shape.
 fn re_register_cached_thunks<C: Core>(rt: &mut Rt<H<C>>, thunks: &[Obj]) -> bool {
     let mut work: Vec<Obj> = Vec::new();
+    let mut seen: FxHashSet<usize> = FxHashSet::default();
     for thunk in thunks {
         let r = thunk.borrow();
-        if r.ref_count() == 0 {
+        if r.ref_count() <= 0 {
             continue;
         }
-        if r.cell_context() != ESCAPED_CONTEXT {
+        if r.cell_context() != ESCAPED_CONTEXT || !r.is_task_shared_cell() {
             return false;
         }
         realize::note_escaped_cell(rt, r.addr());
@@ -465,7 +499,7 @@ fn re_register_cached_thunks<C: Core>(rt: &mut Rt<H<C>>, thunks: &[Obj]) -> bool
     }
     while let Some(node) = work.pop() {
         let r = node.borrow();
-        if r.is_scalar() || realize::is_certified(rt, r) {
+        if r.is_scalar() || !seen.insert(r.addr()) || realize::is_certified(rt, r) {
             continue;
         }
         match r.obj_tag() {
@@ -490,10 +524,10 @@ fn re_register_cached_thunks<C: Core>(rt: &mut Rt<H<C>>, thunks: &[Obj]) -> bool
             // `DiscrTree.Trie.lazy (t : Thunk (Trie α))`
             2 => {
                 let t = r.field(0);
-                if t.ref_count() == 0 {
+                if t.ref_count() <= 0 {
                     continue;
                 }
-                if t.cell_context() != ESCAPED_CONTEXT {
+                if t.cell_context() != ESCAPED_CONTEXT || !t.is_task_shared_cell() {
                     return false;
                 }
                 realize::note_escaped_cell(rt, t.addr());
@@ -625,9 +659,7 @@ fn merge_tries_rust<C: Core, V: Value>(
             tries.into_iter().next().expect("single trie")
         } else {
             let g_arr = Obj::<Array<DiscrTrie<V::Lean>>>::array_of(tries.into_iter());
-            let mut slot = Some(g_arr.erase());
-            let closure = Obj::closure_from_fn(merge_group_lam, 2, 1, |_| slot.take().expect("single arg"));
-            let thunk = Obj::new_thunk_in(closure, cell_ctx);
+            let thunk = mk_merge_thunk::<V>(merge_group_lam, g_arr, cell_ctx);
             if all_certified {
                 realize::note_escaped_cell(rt, thunk.borrow().addr());
                 has_thunks = true;
@@ -683,14 +715,17 @@ fn imported_origin_contains<C: Core>(
     Ok(ks.bin_search(0, n - 1, |k| origin_quick_cmp(k, origin)).is_some())
 }
 
-/// Fold `.scoped` entries from `ext_entries` (in module order) into `ScopedEntries`, sharing
-/// prefixes across modules via `SummaryImportCache::scoped_entries`.
+/// Fold `.scoped` entries from `ext_entries` (in module order) into `ScopedEntries`.
+/// Never retains or certifies intermediate `ScopedEntries` states (whose stage-1 `Std.HashMap`
+/// would CoW-copy on every step); instead folds in place from the longest persistent zygote
+/// prefix and caches only the final result in a bounded 4-entry LRU.
 fn build_scoped_entries<C: Core>(
     rt: &mut Rt<H<C>>,
     ext_idx: usize,
     descr: Ref<'_>,
     fns: SummaryMergeFns,
     ext_entries: &[Option<Ref<'_>>],
+    warm: bool,
 ) -> R<(Obj, bool)> {
     let empty_scoped = if let Some(s) = rt.host.exts.summary_cache.empty_scoped.clone() {
         s.into_obj()
@@ -736,45 +771,54 @@ fn build_scoped_entries<C: Core>(
     }
 
     if all_persistent {
-        let mut seq_key = 0usize;
-        for &arr in &non_empty {
-            seq_key = rt.host.exts.summary_cache.keys.extend(ext_idx, 0, seq_key, arr);
-        }
-        if let Some(hit) = rt.host.exts.summary_cache.scoped_entries.get(&(ext_idx, seq_key)).cloned() {
+        let addrs: Vec<usize> = non_empty.iter().map(|a| a.addr()).collect();
+        let hash = hash_addrs(&addrs);
+        if !warm
+            && let Some(hit) = rt.host.exts.summary_cache.scoped_final.get_mut(&ext_idx).and_then(|l| l.get(hash, &addrs)).cloned()
+        {
             let pure = !lean_rt::obj::global_has_impure() && realize::is_certified(rt, hit.ref_handle());
             return Ok((hit.into_obj(), pure));
         }
-        let mut pending = Vec::new();
-        let mut prefix = seq_key;
-        while prefix != 0 && !rt.host.exts.summary_cache.scoped_entries.contains_key(&(ext_idx, prefix)) {
-            pending.push(prefix);
-            prefix = rt.host.exts.summary_cache.keys.source(prefix).0;
-        }
-        let mut scoped = if prefix == 0 {
-            empty_scoped
+        let (start, mut scoped) = if let Some((pref_len, pref)) = rt
+            .host
+            .exts
+            .summary_cache
+            .scoped_prefixes
+            .get(&ext_idx)
+            .and_then(|z| z.longest_prefix(&addrs))
+        {
+            let obj = pref.clone().into_obj();
+            if pref_len == addrs.len() {
+                let pure = !lean_rt::obj::global_has_impure() && realize::is_certified(rt, obj.borrow());
+                return Ok((obj, pure));
+            }
+            (pref_len, obj)
         } else {
-            rt.host.exts.summary_cache.scoped_entries[&(ext_idx, prefix)].clone().into_obj()
+            (0, empty_scoped)
         };
-        let mut pure = all_certified && realize::is_certified(rt, scoped.borrow());
         let ep = lean_rt::obj::impure_epoch();
-        for next in pending.into_iter().rev() {
-            let arr = rt.host.exts.summary_cache.keys.source(next).1.to_owned();
-            let a = arr.borrow();
-            for k in 0..a.array_size() {
-                let entry = a.array_get(k);
+        for &arr in &non_empty[start..] {
+            for k in 0..arr.array_size() {
+                let entry = arr.array_get(k);
                 if entry.obj_tag() != 0 {
                     scoped = env::helper_obj(rt, fns.scoped_insert, [scoped, entry.field(0).to_owned(), entry.field(1).to_owned()])?;
                 }
             }
-            if pure && lean_rt::obj::impure_epoch() != ep {
-                pure = false;
-            }
-            if pure && !lean_rt::obj::global_has_impure() {
+        }
+        let pure = all_certified && lean_rt::obj::impure_epoch() == ep && !lean_rt::obj::global_has_impure();
+        if warm {
+            scoped.borrow().lasting();
+            if pure {
                 realize::certify_pure_root(rt, scoped.borrow());
             }
-            rt.host.exts.summary_cache.scoped_entries.insert((ext_idx, next), State::from(scoped.clone()));
+            rt.host.exts.summary_cache.scoped_prefixes.entry(ext_idx).or_default().insert(addrs, State::from(scoped.clone()));
+        } else {
+            if pure {
+                realize::certify_pure_root(rt, scoped.borrow());
+            }
+            rt.host.exts.summary_cache.scoped_final.entry(ext_idx).or_default().insert(hash, addrs, State::from(scoped.clone()));
         }
-        return Ok((scoped, pure && !lean_rt::obj::global_has_impure()));
+        return Ok((scoped, pure));
     }
 
     let mut scoped = empty_scoped;
@@ -825,12 +869,10 @@ fn build_cached_discr_tree<C: Core, V: Value>(
         }
         return (t, !lean_rt::obj::global_has_impure());
     }
-    let seq_key = if all_persistent {
-        let mut k = 0usize;
-        for &arr in &non_empty {
-            k = rt.host.exts.summary_cache.keys.extend(ext_idx, 10 + slot, k, arr.erase());
-        }
-        if let Some(hit) = rt.host.exts.summary_cache.tree_get(ext_idx, slot, k) {
+    let cache_key = if all_persistent {
+        let addrs: Vec<usize> = non_empty.iter().map(|a| a.erase().addr()).collect();
+        let hash = hash_addrs(&addrs);
+        if let Some(hit) = rt.host.exts.summary_cache.trees.get_mut(&(ext_idx, slot)).and_then(|l| l.get(hash, &addrs)) {
             let tree_obj = hit.tree.clone().into_obj();
             let pure = hit.pure;
             let thunks = hit.thunks.clone();
@@ -848,32 +890,20 @@ fn build_cached_discr_tree<C: Core, V: Value>(
             };
             return (typed, ok);
         }
-        // Check for a persistent zygote-warmed `SummaryDiscrPrefix` along `k`'s parent chain.
-        let mut tail_ids: Vec<usize> = Vec::new();
-        let mut cur = k;
-        while cur != 0 && !rt.host.exts.summary_cache.discr_prefixes.contains_key(&(ext_idx, slot, cur)) {
-            tail_ids.push(cur);
-            cur = rt.host.exts.summary_cache.keys.source(cur).0;
-        }
-        if cur != 0 {
-            let prefix = rt.host.exts.summary_cache.discr_prefixes[&(ext_idx, slot, cur)].clone();
-            if tail_ids.is_empty() {
-                // Exact hit on the persistent zygote prefix: zero allocations, zero thunks to track.
+        if let Some((pref_len, prefix_rc)) = rt
+            .host
+            .exts
+            .summary_cache
+            .discr_prefixes
+            .get(&(ext_idx, slot))
+            .and_then(|z| z.longest_prefix(&addrs))
+        {
+            let prefix = prefix_rc.clone();
+            if pref_len == addrs.len() {
                 let typed: Obj<lean::DiscrTree<V::Lean>> = prefix.root.clone().into_obj().downcast().expect("prefix DiscrTree");
                 return (typed, !lean_rt::obj::global_has_impure());
             }
-            let tail_objs: Vec<Obj<Array<Prod<DiscrKey, DiscrTrie<V::Lean>>>>> = tail_ids
-                .into_iter()
-                .rev()
-                .map(|id| {
-                    rt.host.exts.summary_cache.keys.source(id).1.to_owned()
-                        .downcast()
-                        .expect("tail roots array")
-                })
-                .collect();
-            let tail_refs: Vec<Ref<'_, Array<Prod<DiscrKey, DiscrTrie<V::Lean>>>>> =
-                tail_objs.iter().map(|o| o.borrow()).collect();
-            let (tree, thunks) = of_module_roots_extend::<C, V>(rt, &prefix, &tail_refs, merge_group_lam, all_certified);
+            let (tree, thunks) = of_module_roots_extend::<C, V>(rt, &prefix, &non_empty[pref_len..], merge_group_lam, all_certified);
             let pure = all_certified && prefix.pure && thunks.is_empty();
             let ok = if !all_certified || lean_rt::obj::global_has_impure() {
                 false
@@ -888,16 +918,15 @@ fn build_cached_discr_tree<C: Core, V: Value>(
                 true
             };
             if ok {
-                rt.host.exts.summary_cache.tree_insert(
-                    ext_idx,
-                    slot,
-                    k,
+                rt.host.exts.summary_cache.trees.entry((ext_idx, slot)).or_default().insert(
+                    hash,
+                    addrs,
                     CachedSummaryTree { tree: State::from(tree.clone().erase()), thunks, pure },
                 );
             }
             return (tree, ok);
         }
-        Some(k)
+        Some((hash, addrs))
     } else {
         None
     };
@@ -916,11 +945,10 @@ fn build_cached_discr_tree<C: Core, V: Value>(
         certify_phm_spine(rt, tree.borrow(), false);
         true
     };
-    if let Some(k) = seq_key && ok {
-        rt.host.exts.summary_cache.tree_insert(
-            ext_idx,
-            slot,
-            k,
+    if let Some((hash, addrs)) = cache_key && ok {
+        rt.host.exts.summary_cache.trees.entry((ext_idx, slot)).or_default().insert(
+            hash,
+            addrs,
             CachedSummaryTree { tree: State::from(tree.clone().erase()), thunks, pure },
         );
     }
@@ -992,11 +1020,15 @@ fn warm_discr_prefix<C: Core, V: Value>(
     if non_empty.is_empty() {
         return;
     }
-    let mut seq_key = 0usize;
-    for &arr in &non_empty {
-        seq_key = rt.host.exts.summary_cache.keys.extend(ext_idx, 10 + slot, seq_key, arr.erase());
-    }
-    if rt.host.exts.summary_cache.discr_prefixes.contains_key(&(ext_idx, slot, seq_key)) {
+    let addrs: Vec<usize> = non_empty.iter().map(|a| a.erase().addr()).collect();
+    if rt
+        .host
+        .exts
+        .summary_cache
+        .discr_prefixes
+        .get(&(ext_idx, slot))
+        .is_some_and(|z| z.entries.iter().any(|(p, _)| p == &addrs))
+    {
         return;
     }
     let mut idx: FxHashMap<DiscrKeyRef<'_>, u32> = FxHashMap::default();
@@ -1034,9 +1066,7 @@ fn warm_discr_prefix<C: Core, V: Value>(
             tries[0].to_owned()
         } else {
             let g_arr = Obj::<Array<DiscrTrie<V::Lean>>>::array_of(tries.into_iter().map(Ref::to_owned));
-            let mut slot_arg = Some(g_arr.erase());
-            let closure = Obj::closure_from_fn(merge_group_lam, 2, 1, |_| slot_arg.take().expect("single arg"));
-            let thunk = Obj::new_thunk_in(closure, ESCAPED_CONTEXT);
+            let thunk = mk_merge_thunk::<V>(merge_group_lam, g_arr, ESCAPED_CONTEXT);
             Obj::<DiscrTrie<V::Lean>>::lazy(thunk)
         };
         root = phm::phm_insert(&mut DiscrKeyKey, root, h, 1, k.to_owned(), val)
@@ -1047,8 +1077,8 @@ fn warm_discr_prefix<C: Core, V: Value>(
     // `Published` / `certify_escaped` stop at every shared subtree in O(1).
     root.borrow().erase().lasting();
     certify_persistent_phm_spine(rt, root.borrow());
-    rt.host.exts.summary_cache.discr_prefixes.insert(
-        (ext_idx, slot, seq_key),
+    rt.host.exts.summary_cache.discr_prefixes.entry((ext_idx, slot)).or_default().insert(
+        addrs,
         std::rc::Rc::new(SummaryDiscrPrefix { root: State::from(root.erase()), groups: prefix_groups, pure: true }),
     );
 }
@@ -1078,12 +1108,8 @@ pub(in crate::elab::lean_meta) fn warm_summary_prefix<C: Core>(
             let post_arrays: Vec<_> = summaries.iter().map(|s| s.post()).collect();
             warm_discr_prefix::<C, SimpTheorem>(rt, ext_idx, 0, &pre_arrays, fns.simp_merge_group_lam);
             warm_discr_prefix::<C, SimpTheorem>(rt, ext_idx, 1, &post_arrays, fns.simp_merge_group_lam);
-            let (foreign, _) = build_simp_foreign(rt, ext_idx, &summaries);
-            foreign.borrow().erase().lasting();
-            if let Some((u, ut, _)) = build_simp_rest_cached(rt, ext_idx, &summaries) {
-                u.borrow().erase().lasting();
-                ut.borrow().erase().lasting();
-            }
+            let _ = build_simp_foreign(rt, ext_idx, &summaries, true);
+            let _ = build_simp_rest_cached(rt, ext_idx, &summaries, true);
         }
         SummaryKind::Instance => {
             let mut summaries: Vec<Ref<'_, lean::InstanceModuleSummary>> = Vec::new();
@@ -1094,13 +1120,10 @@ pub(in crate::elab::lean_meta) fn warm_summary_prefix<C: Core>(
             }
             let root_arrays: Vec<_> = summaries.iter().map(|s| s.roots()).collect();
             warm_discr_prefix::<C, InstanceEntry>(rt, ext_idx, 0, &root_arrays, fns.inst_merge_group_lam);
-            if let Some((foreign, _)) = build_inst_foreign(rt, ext_idx, &summaries) {
-                foreign.borrow().erase().lasting();
-            }
+            let _ = build_inst_foreign(rt, ext_idx, &summaries, true);
         }
     }
-    let (scoped, _) = build_scoped_entries(rt, ext_idx, descr, fns, ext_entries)?;
-    scoped.borrow().lasting();
+    let _ = build_scoped_entries(rt, ext_idx, descr, fns, ext_entries, true)?;
     if let Some(es) = &rt.host.exts.summary_cache.empty_scoped {
         es.ref_handle().lasting();
     }
@@ -1112,6 +1135,7 @@ fn build_simp_foreign<C: Core>(
     rt: &mut Rt<H<C>>,
     ext_idx: usize,
     summaries: &[Ref<'_, lean::SimpModuleSummary>],
+    warm: bool,
 ) -> (Obj<lean::PersistentHashMap<lean::SimpOrigin, Any>>, bool) {
     let mut non_empty: Vec<Ref<'_, Array<lean::SimpOrigin>>> = Vec::new();
     let mut all_persistent = true;
@@ -1137,38 +1161,50 @@ fn build_simp_foreign<C: Core>(
         return (m, all_certified);
     }
     if all_persistent {
-        let mut seq_key = 0usize;
-        for &arr in &non_empty {
-            seq_key = rt.host.exts.summary_cache.keys.extend(ext_idx, 1, seq_key, arr.erase());
-        }
-        if let Some(hit) = rt.host.exts.summary_cache.foreign.get(&(ext_idx, seq_key)).cloned() {
+        let addrs: Vec<usize> = non_empty.iter().map(|a| a.erase().addr()).collect();
+        let hash = hash_addrs(&addrs);
+        if !warm
+            && let Some(hit) = rt.host.exts.summary_cache.foreign_final.get_mut(&ext_idx).and_then(|l| l.get(hash, &addrs)).cloned()
+        {
             let pure = !lean_rt::obj::global_has_impure() && realize::is_certified(rt, hit.ref_handle());
             return (hit.into_obj().downcast().expect("cached simp foreign"), pure);
         }
-        let mut pending = Vec::new();
-        let mut prefix = seq_key;
-        while prefix != 0 && !rt.host.exts.summary_cache.foreign.contains_key(&(ext_idx, prefix)) {
-            pending.push(prefix);
-            prefix = rt.host.exts.summary_cache.keys.source(prefix).0;
-        }
-        let mut map: Obj<lean::PersistentHashMap<lean::SimpOrigin, Any>> = if prefix == 0 {
-            empty()
+        let (start, mut map): (usize, Obj<lean::PersistentHashMap<lean::SimpOrigin, Any>>) = if let Some((pref_len, pref)) = rt
+            .host
+            .exts
+            .summary_cache
+            .foreign_prefixes
+            .get(&ext_idx)
+            .and_then(|z| z.longest_prefix(&addrs))
+        {
+            let obj = pref.clone().into_obj().downcast().expect("cached simp foreign");
+            if pref_len == addrs.len() {
+                let pure = !lean_rt::obj::global_has_impure() && realize::is_certified(rt, obj.borrow().erase());
+                return (obj, pure);
+            }
+            (pref_len, obj)
         } else {
-            rt.host.exts.summary_cache.foreign[&(ext_idx, prefix)].clone().into_obj().downcast().expect("cached simp foreign")
+            (0, empty())
         };
-        let pure = all_certified && (prefix == 0 || realize::is_certified(rt, map.borrow().erase()));
-        for next in pending.into_iter().rev() {
-            let arr_obj = rt.host.exts.summary_cache.keys.source(next).1.to_owned();
-            let arr = arr_obj.borrow().downcast::<Array<lean::SimpOrigin>>().expect("origin array");
+        let pure = all_certified && (start == 0 || realize::is_certified(rt, map.borrow().erase()));
+        for &arr in &non_empty[start..] {
             for origin in arr.iter() {
                 let h = OriginKey::hash_key(origin);
                 map = phm::phm_insert(&mut OriginKey, map, h, 1, origin.to_owned(), Obj::scalar(0))
                     .unwrap_or_else(|never| match never {});
             }
+        }
+        if warm {
+            map.borrow().erase().lasting();
             if pure {
                 realize::certify_pure_root(rt, map.borrow().erase());
             }
-            rt.host.exts.summary_cache.foreign.insert((ext_idx, next), State::from(map.clone().erase()));
+            rt.host.exts.summary_cache.foreign_prefixes.entry(ext_idx).or_default().insert(addrs, State::from(map.clone().erase()));
+        } else {
+            if pure {
+                realize::certify_pure_root(rt, map.borrow().erase());
+            }
+            rt.host.exts.summary_cache.foreign_final.entry(ext_idx).or_default().insert(hash, addrs, State::from(map.clone().erase()));
         }
         return (map, pure);
     }
@@ -1192,6 +1228,7 @@ fn build_inst_foreign<C: Core>(
     rt: &mut Rt<H<C>>,
     ext_idx: usize,
     summaries: &[Ref<'_, lean::InstanceModuleSummary>],
+    warm: bool,
 ) -> Option<(Obj<lean::PersistentHashMap<lean::Name, lean::MetaInstanceEntry>>, bool)> {
     let mut non_empty: Vec<Ref<'_, Prod<Array<lean::Name>, Array<lean::MetaInstanceEntry>>>> = Vec::new();
     let mut all_persistent = true;
@@ -1221,29 +1258,33 @@ fn build_inst_foreign<C: Core>(
         return Some((m, all_certified));
     }
     if all_persistent {
-        let mut seq_key = 0usize;
-        for &pair in &non_empty {
-            seq_key = rt.host.exts.summary_cache.keys.extend(ext_idx, 1, seq_key, pair.erase());
-        }
-        if let Some(hit) = rt.host.exts.summary_cache.foreign.get(&(ext_idx, seq_key)).cloned() {
+        let addrs: Vec<usize> = non_empty.iter().map(|p| p.erase().addr()).collect();
+        let hash = hash_addrs(&addrs);
+        if !warm
+            && let Some(hit) = rt.host.exts.summary_cache.foreign_final.get_mut(&ext_idx).and_then(|l| l.get(hash, &addrs)).cloned()
+        {
             let pure = !lean_rt::obj::global_has_impure() && realize::is_certified(rt, hit.ref_handle());
             return Some((hit.into_obj().downcast().expect("cached inst foreign"), pure));
         }
-        let mut pending = Vec::new();
-        let mut prefix = seq_key;
-        while prefix != 0 && !rt.host.exts.summary_cache.foreign.contains_key(&(ext_idx, prefix)) {
-            pending.push(prefix);
-            prefix = rt.host.exts.summary_cache.keys.source(prefix).0;
-        }
-        let mut map: Obj<lean::PersistentHashMap<lean::Name, lean::MetaInstanceEntry>> = if prefix == 0 {
-            empty()
+        let (start, mut map): (usize, Obj<lean::PersistentHashMap<lean::Name, lean::MetaInstanceEntry>>) = if let Some((pref_len, pref)) = rt
+            .host
+            .exts
+            .summary_cache
+            .foreign_prefixes
+            .get(&ext_idx)
+            .and_then(|z| z.longest_prefix(&addrs))
+        {
+            let obj = pref.clone().into_obj().downcast().expect("cached inst foreign");
+            if pref_len == addrs.len() {
+                let pure = !lean_rt::obj::global_has_impure() && realize::is_certified(rt, obj.borrow().erase());
+                return Some((obj, pure));
+            }
+            (pref_len, obj)
         } else {
-            rt.host.exts.summary_cache.foreign[&(ext_idx, prefix)].clone().into_obj().downcast().expect("cached inst foreign")
+            (0, empty())
         };
-        let pure = all_certified && (prefix == 0 || realize::is_certified(rt, map.borrow().erase()));
-        for next in pending.into_iter().rev() {
-            let pair_obj = rt.host.exts.summary_cache.keys.source(next).1.to_owned();
-            let pair = pair_obj.borrow().downcast::<Prod<Array<lean::Name>, Array<lean::MetaInstanceEntry>>>().expect("foreign pair");
+        let pure = all_certified && (start == 0 || realize::is_certified(rt, map.borrow().erase()));
+        for &pair in &non_empty[start..] {
             let (ks, vs) = (pair.fst(), pair.snd());
             for j in 0..ks.len() {
                 let k = ks.get(j).expect("foreign key");
@@ -1252,10 +1293,18 @@ fn build_inst_foreign<C: Core>(
                 map = phm::phm_insert(&mut NameKey, map, h, 1, k.to_owned(), v.to_owned())
                     .unwrap_or_else(|never| match never {});
             }
+        }
+        if warm {
+            map.borrow().erase().lasting();
             if pure {
                 realize::certify_pure_root(rt, map.borrow().erase());
             }
-            rt.host.exts.summary_cache.foreign.insert((ext_idx, next), State::from(map.clone().erase()));
+            rt.host.exts.summary_cache.foreign_prefixes.entry(ext_idx).or_default().insert(addrs, State::from(map.clone().erase()));
+        } else {
+            if pure {
+                realize::certify_pure_root(rt, map.borrow().erase());
+            }
+            rt.host.exts.summary_cache.foreign_final.entry(ext_idx).or_default().insert(hash, addrs, State::from(map.clone().erase()));
         }
         return Some((map, pure));
     }
@@ -1283,6 +1332,7 @@ fn build_simp_rest_cached<C: Core>(
     rt: &mut Rt<H<C>>,
     ext_idx: usize,
     summaries: &[Ref<'_, lean::SimpModuleSummary>],
+    warm: bool,
 ) -> Option<(Obj<lean::PersistentHashMap<lean::Name, Any>>, Obj<lean::PersistentHashMap<lean::Name, Array<lean::Name>>>, bool)> {
     let mut non_empty: Vec<Ref<'_, Array<lean::MetaSimpEntry>>> = Vec::new();
     let mut all_persistent = true;
@@ -1332,11 +1382,11 @@ fn build_simp_rest_cached<C: Core>(
         Some((u, ut))
     };
     if all_persistent {
-        let mut seq_key = 0usize;
-        for &arr in &non_empty {
-            seq_key = rt.host.exts.summary_cache.keys.extend(ext_idx, 2, seq_key, arr.erase());
-        }
-        if let Some((u, ut)) = rt.host.exts.summary_cache.simp_rest.get(&(ext_idx, seq_key)).cloned() {
+        let addrs: Vec<usize> = non_empty.iter().map(|a| a.erase().addr()).collect();
+        let hash = hash_addrs(&addrs);
+        if !warm
+            && let Some((u, ut)) = rt.host.exts.summary_cache.simp_rest_final.get_mut(&ext_idx).and_then(|l| l.get(hash, &addrs)).cloned()
+        {
             let pure = !lean_rt::obj::global_has_impure()
                 && realize::is_certified(rt, u.ref_handle())
                 && realize::is_certified(rt, ut.ref_handle());
@@ -1346,35 +1396,56 @@ fn build_simp_rest_cached<C: Core>(
                 pure,
             ));
         }
-        let mut pending = Vec::new();
-        let mut prefix = seq_key;
-        while prefix != 0 && !rt.host.exts.summary_cache.simp_rest.contains_key(&(ext_idx, prefix)) {
-            pending.push(prefix);
-            prefix = rt.host.exts.summary_cache.keys.source(prefix).0;
-        }
-        let (mut u, mut ut) = if prefix == 0 {
-            (empty::<lean::Name, Any>(), empty::<lean::Name, Array<lean::Name>>())
+        let (start, mut u, mut ut) = if let Some((pref_len, (pu, put))) = rt
+            .host
+            .exts
+            .summary_cache
+            .simp_rest_prefixes
+            .get(&ext_idx)
+            .and_then(|z| z.longest_prefix(&addrs))
+        {
+            let u_obj: Obj<lean::PersistentHashMap<lean::Name, Any>> = pu.clone().into_obj().downcast().expect("cached toUnfold");
+            let ut_obj: Obj<lean::PersistentHashMap<lean::Name, Array<lean::Name>>> =
+                put.clone().into_obj().downcast().expect("cached toUnfoldThms");
+            if pref_len == addrs.len() {
+                let pure = !lean_rt::obj::global_has_impure()
+                    && realize::is_certified(rt, u_obj.borrow().erase())
+                    && realize::is_certified(rt, ut_obj.borrow().erase());
+                return Some((u_obj, ut_obj, pure));
+            }
+            (pref_len, u_obj, ut_obj)
         } else {
-            let (pu, put) = &rt.host.exts.summary_cache.simp_rest[&(ext_idx, prefix)];
-            (
-                pu.clone().into_obj().downcast().expect("cached toUnfold"),
-                put.clone().into_obj().downcast().expect("cached toUnfoldThms"),
-            )
+            (0, empty::<lean::Name, Any>(), empty::<lean::Name, Array<lean::Name>>())
         };
         let pure = all_certified
-            && (prefix == 0
+            && (start == 0
                 || (realize::is_certified(rt, u.borrow().erase()) && realize::is_certified(rt, ut.borrow().erase())));
-        for next in pending.into_iter().rev() {
-            let arr_obj = rt.host.exts.summary_cache.keys.source(next).1.to_owned();
-            let arr = arr_obj.borrow().downcast::<Array<lean::MetaSimpEntry>>().expect("rest array");
+        for &arr in &non_empty[start..] {
             let (nu, nut) = apply_rest(u, ut, arr)?;
             u = nu;
             ut = nut;
+        }
+        if warm {
+            u.borrow().erase().lasting();
+            ut.borrow().erase().lasting();
             if pure {
                 realize::certify_pure_root(rt, u.borrow().erase());
                 realize::certify_pure_root(rt, ut.borrow().erase());
             }
-            rt.host.exts.summary_cache.simp_rest.insert((ext_idx, next), (State::from(u.clone().erase()), State::from(ut.clone().erase())));
+            rt.host.exts.summary_cache.simp_rest_prefixes.entry(ext_idx).or_default().insert(
+                addrs,
+                (State::from(u.clone().erase()), State::from(ut.clone().erase())),
+            );
+        } else {
+            if pure {
+                realize::certify_pure_root(rt, u.borrow().erase());
+                realize::certify_pure_root(rt, ut.borrow().erase());
+            }
+            rt.host.exts.summary_cache.simp_rest_final.entry(ext_idx).or_default().insert(
+                hash,
+                addrs,
+                (State::from(u.clone().erase()), State::from(ut.clone().erase())),
+            );
         }
         return Some((u, ut, pure));
     }
@@ -1435,7 +1506,7 @@ pub(in crate::elab::lean_meta) fn build_summary_scoped_state<C: Core>(
                 realize::certify_pure_root(rt, owned_keys.borrow().erase());
                 realize::certify_pure_root(rt, owned_vals.borrow().erase());
             }
-            let (foreign, foreign_pure) = build_simp_foreign(rt, ext_idx, &summaries);
+            let (foreign, foreign_pure) = build_simp_foreign(rt, ext_idx, &summaries, false);
             // Backward+forward converse check (SimpTheorems.lean:835).
             for &s in &summaries {
                 let bwd = s.backward();
@@ -1483,7 +1554,7 @@ pub(in crate::elab::lean_meta) fn build_summary_scoped_state<C: Core>(
             );
             let use_rest_cache = is_empty_phm(init.to_unfold()) && is_empty_phm(init.to_unfold_thms());
             let cached_rest = if use_rest_cache {
-                build_simp_rest_cached(rt, ext_idx, &summaries)
+                build_simp_rest_cached(rt, ext_idx, &summaries, false)
             } else {
                 None
             };
@@ -1559,7 +1630,7 @@ pub(in crate::elab::lean_meta) fn build_summary_scoped_state<C: Core>(
                 realize::certify_pure_root(rt, owned_keys.borrow().erase());
                 realize::certify_pure_root(rt, owned_vals.borrow().erase());
             }
-            let Some((foreign, foreign_pure)) = build_inst_foreign(rt, ext_idx, &summaries) else {
+            let Some((foreign, foreign_pure)) = build_inst_foreign(rt, ext_idx, &summaries, false) else {
                 return Ok(None);
             };
             let imported = Obj::ctor(0, [consts, owned_keys.erase(), owned_vals.erase(), foreign.erase()], 0);
@@ -1601,7 +1672,7 @@ pub(in crate::elab::lean_meta) fn build_summary_scoped_state<C: Core>(
         }
     };
 
-    let (scoped_entries, scoped_pure) = build_scoped_entries(rt, ext_idx, descr, fns, ext_entries)?;
+    let (scoped_entries, scoped_pure) = build_scoped_entries(rt, ext_idx, descr, fns, ext_entries, false)?;
     if !scoped_pure {
         escaped_ok = false;
     }
@@ -1722,21 +1793,33 @@ mod tests {
         )
     }
 
-    fn force_trie<C: Core>(rt: &mut Rt<H<C>>, t: Ref<'_, DiscrTrie<lean::MetaSimpTheorem>>) -> Obj<DiscrTrie<lean::MetaSimpTheorem>> {
+    fn force_trie_check_heartbeats<C: Core>(
+        rt: &mut Rt<H<C>>,
+        t: Ref<'_, DiscrTrie<lean::MetaSimpTheorem>>,
+        expect_zero_thunk_beats: bool,
+    ) -> Obj<DiscrTrie<lean::MetaSimpTheorem>> {
         match t.try_concrete().expect("trie") {
             ConcreteDiscrTrie::Lazy { t: thunk } => {
+                let beats = <H<C> as Host>::heartbeats(rt);
                 let forced = lean_rt::prims::sys::thunk_force(rt, thunk).expect("force lazy trie");
-                force_trie(rt, forced.borrow().downcast().expect("forced trie"))
+                if expect_zero_thunk_beats {
+                    assert_eq!(
+                        <H<C> as Host>::heartbeats(rt),
+                        beats,
+                        "forcing task-shared merge thunk must charge 0 heartbeats"
+                    );
+                }
+                force_trie_check_heartbeats(rt, forced.borrow().downcast().expect("forced trie"), expect_zero_thunk_beats)
             }
             ConcreteDiscrTrie::Chain { key, child } => {
-                let c = force_trie(rt, child);
+                let c = force_trie_check_heartbeats(rt, child, expect_zero_thunk_beats);
                 Obj::<DiscrTrie<lean::MetaSimpTheorem>>::chain(key.to_owned(), c)
             }
             ConcreteDiscrTrie::Node { vs, children } => {
                 let cs: Vec<_> = children
                     .iter()
                     .map(|p| {
-                        let c = force_trie(rt, p.snd());
+                        let c = force_trie_check_heartbeats(rt, p.snd(), expect_zero_thunk_beats);
                         Obj::<Prod<DiscrKey, DiscrTrie<lean::MetaSimpTheorem>>>::pair(p.fst().to_owned(), c)
                     })
                     .collect();
@@ -1744,6 +1827,10 @@ mod tests {
             }
             ConcreteDiscrTrie::Suffix { .. } => t.to_owned(),
         }
+    }
+
+    fn force_trie<C: Core>(rt: &mut Rt<H<C>>, t: Ref<'_, DiscrTrie<lean::MetaSimpTheorem>>) -> Obj<DiscrTrie<lean::MetaSimpTheorem>> {
+        force_trie_check_heartbeats(rt, t, false)
     }
 
     /// Assert two `DiscrTree` PHashMaps have identical HAMT structure, identical collision-node key
@@ -1764,7 +1851,7 @@ mod tests {
                         }
                         (lean::PhmEntryView::Entry(ea), lean::PhmEntryView::Entry(eb)) => {
                             assert!(key_eq_typed(ea.key(), eb.key()));
-                            let fa = force_trie(rt, ea.val());
+                            let fa = force_trie_check_heartbeats(rt, ea.val(), true);
                             let fb = force_trie(rt, eb.val());
                             super::super::tests::same(fa.borrow().erase(), fb.borrow().erase());
                         }
@@ -1777,7 +1864,7 @@ mod tests {
                 assert_eq!(ca.vs().len(), cb.vs().len());
                 for j in 0..ca.ks().len() {
                     assert!(key_eq_typed(ca.ks().get(j).unwrap(), cb.ks().get(j).unwrap()));
-                    let fa = force_trie(rt, ca.vs().get(j).unwrap());
+                    let fa = force_trie_check_heartbeats(rt, ca.vs().get(j).unwrap(), true);
                     let fb = force_trie(rt, cb.vs().get(j).unwrap());
                     super::super::tests::same(fa.borrow().erase(), fb.borrow().erase());
                 }
@@ -1861,6 +1948,38 @@ mod tests {
         assert!(entry.val().erase().same(v7.borrow().erase()));
     }
 
+    fn force_phm<C: Core>(
+        rt: &mut Rt<H<C>>,
+        node: Ref<'_, lean::DiscrTree<lean::MetaSimpTheorem>>,
+    ) -> Obj<lean::DiscrTree<lean::MetaSimpTheorem>> {
+        match node.view() {
+            lean::PhmNodeView::Entries(n) => {
+                let es: Vec<Obj> = n
+                    .es()
+                    .iter()
+                    .map(|e| match e.view() {
+                        lean::PhmEntryView::Null => Obj::scalar(2),
+                        lean::PhmEntryView::Ref(r) => {
+                            let child = force_phm(rt, r.node());
+                            Obj::ctor(1, [child.erase()], 0)
+                        }
+                        lean::PhmEntryView::Entry(en) => {
+                            let v = force_trie(rt, en.val());
+                            Obj::ctor(0, [en.key().to_owned().erase(), v.erase()], 0)
+                        }
+                    })
+                    .collect();
+                Obj::ctor(0, [Obj::array(es.into_iter())], 0).downcast().unwrap()
+            }
+            lean::PhmNodeView::Collision(c) => {
+                let vs: Vec<_> = c.vs().iter().map(|v| force_trie(rt, v)).collect();
+                Obj::ctor(1, [c.ks().to_owned().erase(), Obj::array_of(vs.into_iter()).erase()], 0)
+                    .downcast()
+                    .unwrap()
+            }
+        }
+    }
+
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn summary_of_module_roots_extend_and_merge_tries_equal_lean() {
@@ -1881,8 +2000,19 @@ mod tests {
                 let lean_merge_tries = rt
                     .find_str(<lean_rt::overrides::DiscrTreeMergeTriesSimp as lean_rt::typed::Signature>::NAME)
                     .expect("Lean SimpModuleSummary mergeTries");
+                // Disable ALL Rust summary merge overrides while building and fully forcing the
+                // stock Lean reference trees so `expected` exercises Lean's own `mergeGroup` and `mergeTries`.
+                let saved_merge_tries = (
+                    rt.fns[lean_merge_tries as usize].kind.clone(),
+                    rt.fns[lean_merge_tries as usize].host,
+                );
+                let saved_merge_lam = (
+                    rt.fns[fns.simp_merge_group_lam as usize].kind.clone(),
+                    rt.fns[fns.simp_merge_group_lam as usize].host,
+                );
                 force_ir(rt, lean_of_roots);
                 force_ir(rt, lean_merge_tries);
+                force_ir(rt, fns.simp_merge_group_lam);
 
                 let ka = mk_const_key("SumTest.collA", Some(77), 0);
                 let kb = mk_const_key("SumTest.collB", Some(77), 0);
@@ -1891,7 +2021,7 @@ mod tests {
                 let ksub1 = mk_const_key("SumTest.sub1", None, 0);
                 let ksub2 = mk_const_key("SumTest.sub2", None, 0);
 
-                // Module 1 (prefix): ka (chain), kb (suffix), ku (node).
+                // Module 1 (prefix): ka -> ksub1 -> suffix([ksub1, ksub2], 1, t1), kb (suffix), ku (node).
                 let m1 = Obj::array_of([
                     Obj::pair(ka.clone(), Obj::<DiscrTrie<lean::MetaSimpTheorem>>::chain(ksub1.clone(), mk_suffix_trie(&[ksub1.clone(), ksub2.clone()], 1, mk_simp_thm("SumTest.t1", 10)))),
                     Obj::pair(kb.clone(), mk_suffix_trie(&[ksub1.clone()], 0, mk_simp_thm("SumTest.t2", 20))),
@@ -1902,7 +2032,7 @@ mod tests {
                     Obj::pair(kc.clone(), mk_suffix_trie(&[ksub2.clone()], 1, mk_simp_thm("SumTest.t4", 40))),
                     Obj::pair(kb.clone(), mk_suffix_trie(&[ksub1.clone()], 0, mk_simp_thm("SumTest.t2", 25))),
                 ].into_iter());
-                // Module 3 (tail): ka (moves ka after kb/kc in collision node + merges chain with suffix + replaces equal proof).
+                // Module 3 (tail): ka (moves ka after kb/kc in collision node + creates nested lazy merge under ksub1).
                 let m3 = Obj::array_of([
                     Obj::pair(ka.clone(), Obj::<DiscrTrie<lean::MetaSimpTheorem>>::node(
                         Obj::array_of([mk_simp_thm("SumTest.t5", 50)].into_iter()),
@@ -1911,12 +2041,36 @@ mod tests {
                 ].into_iter());
 
                 let mods_lean = Obj::array_of([m1.clone(), m2.clone(), m3.clone()].into_iter());
-                let expected: Obj<lean::DiscrTree<lean::MetaSimpTheorem>> = rt
+                let expected_raw: Obj<lean::DiscrTree<lean::MetaSimpTheorem>> = rt
                     .call_objs(lean_of_roots, vec![mods_lean.erase()])
                     .expect("Lean ofModuleRoots")
                     .downcast()
                     .expect("DiscrTree");
+                let expected = force_phm(rt, expected_raw.borrow());
 
+                let pair_ts = Obj::array_of([
+                    Obj::<DiscrTrie<lean::MetaSimpTheorem>>::chain(ksub1.clone(), mk_suffix_trie(&[ksub1.clone(), ksub2.clone()], 1, mk_simp_thm("SumTest.t1", 10))),
+                    Obj::<DiscrTrie<lean::MetaSimpTheorem>>::node(
+                        Obj::array_of([mk_simp_thm("SumTest.t5", 50)].into_iter()),
+                        Obj::array_of([Obj::pair(ksub1.clone(), mk_suffix_trie(&[ksub1.clone(), ksub2.clone()], 1, mk_simp_thm("SumTest.t1", 99)))].into_iter()),
+                    ),
+                    mk_suffix_trie(&[ksub1.clone()], 1, mk_simp_thm("SumTest.t5", 55)),
+                ].into_iter());
+                let expected_merged_raw: Obj<DiscrTrie<lean::MetaSimpTheorem>> = rt
+                    .call_objs(lean_merge_tries, vec![pair_ts.clone().erase()])
+                    .expect("Lean mergeTries")
+                    .downcast()
+                    .expect("Trie");
+                let f_exp = force_trie(rt, expected_merged_raw.borrow());
+
+                // Restore Rust summary overrides before evaluating all actual paths.
+                rt.fns[lean_merge_tries as usize].kind = saved_merge_tries.0;
+                rt.fns[lean_merge_tries as usize].host = saved_merge_tries.1;
+                rt.fns[fns.simp_merge_group_lam as usize].kind = saved_merge_lam.0;
+                rt.fns[fns.simp_merge_group_lam as usize].host = saved_merge_lam.1;
+
+                // Cold uncached `of_module_roots`: forcing top-level & nested thunks must match
+                // Lean and charge identical (0) merge heartbeats (checked inside `assert_phm_eq`).
                 let (actual_full, thunks) = of_module_roots::<Native, SimpTheorem>(
                     rt,
                     &[m1.borrow(), m2.borrow(), m3.borrow()],
@@ -1924,10 +2078,11 @@ mod tests {
                     true,
                 );
                 assert!(!thunks.is_empty());
+                assert!(thunks.iter().all(|t| t.borrow().is_task_shared_cell()));
                 assert_phm_eq(rt, actual_full.borrow(), expected.borrow());
 
-                // Now warm a persistent prefix over [m1, m2] and extend with [m3]: must match
-                // stock Lean bit-for-bit, including collision-node order [kc, kb, ka] and lazy merges.
+                // Warm a persistent prefix over [m1, m2] and extend with [m3]: must match stock
+                // Lean bit-for-bit, including collision-node order [kc, kb, ka] and lazy merges.
                 m1.borrow().erase().lasting();
                 m2.borrow().erase().lasting();
                 m3.borrow().erase().lasting();
@@ -1943,9 +2098,43 @@ mod tests {
                     fns.simp_merge_group_lam,
                 );
                 assert!(ext_ok);
-                assert_phm_eq(rt, actual_ext.borrow(), expected.borrow());
 
-                // Second lookup hits `SummaryImportCache::trees` and re-registers escaped thunks cleanly.
+                // Force ONLY the outer `ka` thunk before `end_module`, leaving its nested `ksub1`
+                // merge thunk unforced, and verify 0 merge heartbeats on cold forcing.
+                let beats_ext = <H<Native> as Host>::heartbeats(rt);
+                let (_, ka_trie) = phm::phm_find(actual_ext.borrow(), DiscrKeyKey::hash_key(ka.borrow()), |k| {
+                    Ok::<_, Infallible>(key_eq_typed(k, ka.borrow()))
+                })
+                .unwrap()
+                .expect("ka entry");
+                let ConcreteDiscrTrie::Lazy { t: ka_thunk } = ka_trie.try_concrete().unwrap() else {
+                    panic!("expected outer lazy thunk for ka");
+                };
+                let forced_ka = lean_rt::prims::sys::thunk_force(rt, ka_thunk).expect("force outer ka");
+                assert_eq!(<H<Native> as Host>::heartbeats(rt), beats_ext);
+                // Confirm the forced `ka` node contains a nested unforced task-shared lazy thunk at `ksub1`.
+                let ConcreteDiscrTrie::Node { children, .. } = forced_ka
+                    .borrow()
+                    .downcast::<DiscrTrie<lean::MetaSimpTheorem>>()
+                    .unwrap()
+                    .try_concrete()
+                    .unwrap()
+                else {
+                    panic!("expected forced ka Node");
+                };
+                let ConcreteDiscrTrie::Lazy { t: nested_thunk } = children.get(0).unwrap().snd().try_concrete().unwrap() else {
+                    panic!("expected nested lazy thunk under ksub1");
+                };
+                assert!(nested_thunk.is_task_shared_cell());
+                assert!(nested_thunk.thunk_value_owned().is_none());
+
+                // Simulate a sibling module boundary: clears `Objects::escaped` and `escaped_cells`.
+                realize::end_module_for_test(rt);
+                assert!(!realize::is_escaped(rt, actual_ext.borrow().erase()));
+
+                // Sibling cache hit must re-register BOTH outer and nested thunks and pass
+                // `certify_escaped` (verified under `LEAP_VERIFY_PURE_PUBLISH=1`), and forcing the
+                // remaining nested thunk must match the cold path's 0-heartbeat force semantics.
                 let (actual_cached, cached_ok) = build_cached_discr_tree::<Native, SimpTheorem>(
                     rt,
                     9999,
@@ -1955,27 +2144,62 @@ mod tests {
                 );
                 assert!(cached_ok);
                 assert!(actual_cached.borrow().erase().same(actual_ext.borrow().erase()));
+                assert!(realize::is_escaped(rt, actual_cached.borrow().erase()));
+                assert_phm_eq(rt, actual_cached.borrow(), expected.borrow());
 
-                // Direct `merge_tries_rust` vs Lean `mergeTries` (Chain + Node + Suffix + value replacement).
-                let pair_ts = Obj::array_of([
-                    Obj::<DiscrTrie<lean::MetaSimpTheorem>>::chain(ksub1.clone(), mk_suffix_trie(&[ksub1.clone(), ksub2.clone()], 1, mk_simp_thm("SumTest.t1", 10))),
-                    Obj::<DiscrTrie<lean::MetaSimpTheorem>>::node(
-                        Obj::array_of([mk_simp_thm("SumTest.t5", 50)].into_iter()),
-                        Obj::array_of([Obj::pair(ksub1.clone(), mk_suffix_trie(&[ksub1.clone(), ksub2.clone()], 1, mk_simp_thm("SumTest.t1", 99)))].into_iter()),
-                    ),
-                    mk_suffix_trie(&[ksub1.clone()], 1, mk_simp_thm("SumTest.t5", 55)),
-                ].into_iter());
-                let expected_merged: Obj<DiscrTrie<lean::MetaSimpTheorem>> = rt
-                    .call_objs(lean_merge_tries, vec![pair_ts.clone().erase()])
-                    .expect("Lean mergeTries")
-                    .downcast()
-                    .expect("Trie");
+                // Direct `merge_tries_rust` vs pure-Lean `mergeTries`.
                 let actual_merged = merge_tries_rust::<Native, SimpTheorem>(rt, pair_ts, fns.simp_merge_group_lam)
                     .expect("merge_tries_rust")
                     .expect("concrete inputs");
-                let f_exp = force_trie(rt, expected_merged.borrow());
                 let f_act = force_trie(rt, actual_merged.borrow());
                 super::super::tests::same(f_act.borrow().erase(), f_exp.borrow().erase());
+
+                // Bounded `ScopedEntries` cache: 32 unique scoped namespaces + 8 divergent views
+                // must match Lean's `ScopedEntries.insert` and retain at most `MAX_CACHED_FINAL_PER_SLOT`
+                // final maps (never intermediate `SMap`s).
+                let simp_ext_fn = rt.find_str("Lean.Meta.simpExtension").expect("simpExtension");
+                let simp_ext = rt.call_objs(simp_ext_fn, Vec::new()).expect("simpExtension obj");
+                let descr = simp_ext.borrow().field(0).to_owned();
+                let mut scoped_arrays: Vec<Obj> = Vec::new();
+                for j in 0..32usize {
+                    let ns = Obj::<lean::Name>::of_str(&format!("ScpNs.n{j}")).erase();
+                    let entry = Obj::ctor(1, [ns, Obj::scalar(j + 1)], 0);
+                    let arr = Obj::array([entry].into_iter());
+                    arr.borrow().lasting();
+                    realize::certify_pure_root(rt, arr.borrow());
+                    scoped_arrays.push(arr);
+                }
+                let ext_entries: Vec<Option<Ref<'_>>> = scoped_arrays.iter().map(|a| Some(a.borrow())).collect();
+                let (actual_scoped, scoped_pure) = build_scoped_entries(rt, 9998, descr.borrow(), fns, &ext_entries, false)
+                    .expect("build_scoped_entries");
+                assert!(scoped_pure);
+                assert_eq!(rt.host.exts.summary_cache.scoped_final[&9998].entries.len(), 1);
+                // Reference fold using Lean's `ScopedEntries.insert` directly.
+                let mut expected_scoped = rt.host.exts.summary_cache.empty_scoped.clone().unwrap().into_obj();
+                for j in 0..32usize {
+                    let ns = Obj::<lean::Name>::of_str(&format!("ScpNs.n{j}")).erase();
+                    expected_scoped = env::helper_obj(rt, fns.scoped_insert, [expected_scoped, ns, Obj::scalar(j + 1)])
+                        .expect("Lean ScopedEntries.insert");
+                }
+                // Check every inserted namespace via `Lean.SMap.find?` on the stage-1 map.
+                let find_fn = rt.find_str("Lean.SMap.find?._at_.Lean.ScopedEnvExtension.ScopedEntries.insert.spec_0._redArg")
+                    .expect("SMap.find? for ScopedEntries");
+                for j in 0..32usize {
+                    let ns = Obj::<lean::Name>::of_str(&format!("ScpNs.n{j}")).erase();
+                    let got = rt.call_objs(find_fn, vec![actual_scoped.clone(), ns.clone()]).expect("find actual");
+                    let exp = rt.call_objs(find_fn, vec![expected_scoped.clone(), ns]).expect("find expected");
+                    assert!(!got.borrow().is_scalar() && !exp.borrow().is_scalar());
+                    assert_eq!(got.borrow().field(0).field(2).unbox(), exp.borrow().field(0).field(2).unbox());
+                }
+                // Divergent views beyond `MAX_CACHED_FINAL_PER_SLOT` stay strictly bounded.
+                for len in 25..=32usize {
+                    let _ = build_scoped_entries(rt, 9998, descr.borrow(), fns, &ext_entries[..len], false)
+                        .expect("divergent view");
+                }
+                assert_eq!(
+                    rt.host.exts.summary_cache.scoped_final[&9998].entries.len(),
+                    MAX_CACHED_FINAL_PER_SLOT
+                );
             });
         }).unwrap().join().unwrap();
     }
