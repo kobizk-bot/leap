@@ -3387,6 +3387,18 @@ pub fn unmatched_marker_ids<H: Host>(rt: &mut Rt<H>, matched_ref: Ref<'_, StRef<
     rt.call_stub(562, (matched_ref, ids, field2, ))
 }
 
+/// `Lean.Core.instantiateValueLevelParams : Lean.ConstantInfo → List Lean.Level → optParam Bool Bool.false → Lean.Core.CoreM Lean.Expr`
+#[inline(always)]
+pub fn core_instantiate_value_level_params<H: Host>(rt: &mut Rt<H>, c: Ref<'_, ConstantInfo>, us: Obj<List<Level>>, allow_opaque: bool, a: Ref<'_, CoreContext>, a4: Ref<'_, StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, Expr>>> {
+    rt.call_stub(563, (c, us, allow_opaque, a, a4, field5, ))
+}
+
+/// `Lean.Expr.betaRev : Lean.Expr → Array Lean.Expr → optParam Bool Bool.false → optParam Bool Bool.false → Lean.Expr`
+#[inline(always)]
+pub fn expr_beta_rev<H: Host>(rt: &mut Rt<H>, f: Obj<Expr>, rev_args: Ref<'_, Array<Expr>>, use_zeta: bool, preserve_m_data: bool) -> R<Obj<Expr>> {
+    rt.call_stub(564, (f, rev_args, use_zeta, preserve_m_data, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -3952,4 +3964,6 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.appendMarkedSnapshotTask", Sig { params: &[<Obj<Array<Any>> as Param>::PASS, <Obj<Str> as Param>::PASS, <Obj<MessageLog> as Param>::PASS, <Obj<Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Array<Any>> as Param>::PASS }),
     ("Leap.replaceSnapshotTasks", Sig { params: &[<Obj<Array<Any>> as Param>::PASS, <Ref<'static, Array<Nat>> as Param>::PASS, <Ref<'static, Array<MessageLog>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Prod<Array<Any>, Any>> as Param>::PASS }),
     ("Leap.unmatchedMarkerIds", Sig { params: &[<Ref<'static, StRef<HashMapRaw<Nat, Any>>> as Param>::PASS, <Ref<'static, Array<Nat>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Array<Nat>> as Param>::PASS }),
+    ("Lean.Core.instantiateValueLevelParams", Sig { params: &[<Ref<'static, ConstantInfo> as Param>::PASS, <Obj<List<Level>> as Param>::PASS, <bool as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Param>::PASS }),
+    ("Lean.Expr.betaRev", Sig { params: &[<Obj<Expr> as Param>::PASS, <Ref<'static, Array<Expr>> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS], result: <Obj<Expr> as Param>::PASS }),
 ];

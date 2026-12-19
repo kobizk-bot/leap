@@ -435,7 +435,12 @@ pub(crate) fn messages_to_diagnostics(
 
 /// Construct a fatal header diagnostic (e.g. header parse error or missing import).
 pub(crate) fn fatal_header_diagnostic(file_map: &FileMap, byte_pos: usize, msg: String) -> LeanDiagnostic {
-    let pos = file_map.utf8_to_lsp(byte_pos);
+    let pos = if byte_pos > file_map.text().len() {
+        let (line, col) = plan::line_col(file_map.text(), byte_pos);
+        file_map.lean_pos_to_lsp(line, col)
+    } else {
+        file_map.utf8_to_lsp(byte_pos)
+    };
     let range = Range { start: pos, end: pos };
     LeanDiagnostic {
         range,
@@ -2605,6 +2610,14 @@ fn fresh_rpc_session_id() -> u64 {
 mod tests {
     use super::{fresh_rpc_session_id, layer_split};
     use crate::build::deps::Layers;
+
+    #[test]
+    fn header_error_beyond_eof_uses_lean_position() {
+        let map = super::FileMap::new("import Init\n/-");
+        let (pos, msg) = super::plan::parse_imports(map.text()).err().unwrap();
+        let start = super::fatal_header_diagnostic(&map, pos, msg).range.start;
+        assert_eq!((start.line, start.character), (1, 1));
+    }
 
     #[test]
     fn fresh_rpc_session_ids_are_nonzero_and_distinct() {

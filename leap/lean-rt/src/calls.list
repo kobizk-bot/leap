@@ -561,3 +561,5 @@ Leap.appendSnapshotTasks as append_snapshot_tasks
 Leap.appendMarkedSnapshotTask as append_marked_snapshot_task
 Leap.replaceSnapshotTasks as replace_snapshot_tasks
 Leap.unmatchedMarkerIds as unmatched_marker_ids
+Lean.Core.instantiateValueLevelParams as core_instantiate_value_level_params
+Lean.Expr.betaRev as expr_beta_rev
