@@ -1245,7 +1245,7 @@ mod tests {
             el.effects.consts = vec![mk_const(bad1), mk_const(bad2), mk_const(good), mk_const(keep)];
             let mut module_consts = vec![mk_const(bad1), mk_const(bad2), mk_const(good), mk_const(keep)];
             let gid = el.realized_kernel_groups.len();
-            el.realized_kernel_groups.push(super::RealizedKernelGroup {
+            el.realized_kernel_groups.push(crate::elab::RealizedKernelGroup {
                 consts: vec![bad1, bad2, good],
                 checked: None,
                 reported: false,
