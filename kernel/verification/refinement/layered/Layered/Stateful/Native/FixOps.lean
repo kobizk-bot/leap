@@ -2343,7 +2343,7 @@ theorem v_bits_stepP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
   obtain ⟨hst6, hx6, hn6, hrPc⟩ := v_cP hst5 ⟨hps.1, fun q hq => Nat.lt_of_lt_of_le (hps.2 q hq) hx15.nextLe⟩
     (cfootprint_of_vext hB.footProof hx15) hB.keptProof hB.proof l5 hpc
   have hx16 := hx15.trans hx6
-  obtain ⟨hst7, hx7, hn7, hrLem⟩ := v_app3sP hst6 hrPc (hn.mono hx16) (hm.mono hx16) (hh.mono hx16) l6 hlem
+  obtain ⟨hst7, hx7, hn7, hrLem⟩ := v_app2sP hst6 hrPc (hn.mono hx16) (hh.mono hx16) l6 hlem
   have hx17 := hx16.trans hx7
   obtain ⟨hst8, hx8, hn8, hrCall⟩ := v_app2sP hst7 (hr.mono hx17) (hrNext.mono (hx6.trans hx7)) hrLem l7 hcal
   have hx18 := hx17.trans hx8
@@ -9268,10 +9268,9 @@ private theorem v_bits_step_rawP {v w : native.Verifier} {G : Ghost} {Δ : Layer
   obtain ⟨hst6, hx6, hn6, hpcB, hscPrf⟩ := v_c_rawP hst5 l5 hpc
   have hx16 := (hx14.trans hx5).trans hx6
   obtain ⟨hst7, hx7, hn7, hlemB, hscLem⟩ := v_app_rawP hst6 hpcB (fun z hz => by
-    have h1 : z = n ∨ z = m ∨ z = h := by simpa [Array.to_slice, Array.make] using hz
-    rcases h1 with rfl | rfl | rfl
+    have h1 : z = n ∨ z = h := by simpa [Array.to_slice, Array.make] using hz
+    rcases h1 with rfl | rfl
     · exact termLen_mono_of_vext hst hst6 hx16 hn
-    · exact termLen_mono_of_vext hst hst6 hx16 hm
     · exact termLen_mono_of_vext hst hst6 hx16 hh) l6 hlem
   have hx17 := hx16.trans hx7
   obtain ⟨hst8, hx8, hn8, hcallB, hscCall⟩ := v_app_rawP hst7 (termLen_mono_of_vext hst hst7 hx17 hr) (fun z hz => by
@@ -9670,7 +9669,7 @@ start_proof verifier_bits_schemas_recP {v22 w : native.Verifier} {G22 : Ghost} {
     (hnn02 : (Twin.Body.Kernel.native.Verifier.not v26 b.l n02).eval (Twin.Body.Kernel.native.Verifier.not v26 b.l n02).entry q26 = .ok ((nn02, v27), q27))
     (l27 : AllReplies (LegalReply pureClosures o) q27)
     (hpc : (Twin.Body.Kernel.native.Verifier.c v27 b.proof).eval (Twin.Body.Kernel.native.Verifier.c v27 b.proof).entry q27 = .ok ((pc, v28), q28))
-    (hs5 : s5.val = [n3, m3, h1])
+    (hs5 : s5.val = [n3, h1])
     (l28 : AllReplies (LegalReply pureClosures o) q28)
     (hlem : (Twin.Body.Kernel.native.Verifier.app v28 pc s5).eval
       (Twin.Body.Kernel.native.Verifier.app v28 pc s5).entry q28 = .ok ((lem, v29), q29))
@@ -9698,9 +9697,9 @@ start_proof verifier_bits_schemas_recP {v22 w : native.Verifier} {G22 : Ghost} {
           (Xh.mu P (Xh.pair P (ap₂ (Model.Native.w Bh.div) (Model.Native.v 0) (P.L 2))
             (ap₂ (Model.Native.w Bh.div) (Model.Native.v 1) (P.L 2))))
           (Xh.mu P (Xh.pair P (Model.Native.v 0) (Model.Native.v 1))))
-        (ap (Model.Native.w Bh.proof) ([Model.Native.v 0, Model.Native.v 1, Model.Native.v 2]))
-        (ap (Model.Native.w Bh.proof) ([Model.Native.v 0, Model.Native.v 1, Model.Native.v 2])) := by
-  have hs5Eq : s5 = Array.to_slice (Array.make 3#usize ([n3, m3, h1])) := Slice.ext _ _ hs5
+        (ap (Model.Native.w Bh.proof) ([Model.Native.v 0, Model.Native.v 2]))
+        (ap (Model.Native.w Bh.proof) ([Model.Native.v 0, Model.Native.v 2])) := by
+  have hs5Eq : s5 = Array.to_slice (Array.make 2#usize ([n3, h1])) := Slice.ext _ _ hs5
   have hs6Eq : s6 = Array.to_slice (Array.make 3#usize ([(pn3, nat), (pm3, nat), (ph1, nn02)])) := Slice.ext _ _ hs6
   subst hs5Eq hs6Eq
   obtain ⟨hst23, hx23, -, hf1', hn23, hl1', hrN23⟩ :=
@@ -9745,7 +9744,7 @@ resume_proof verifier_bits_schemas_recP := by
   have hrH3_27 : VRead L v27 S_drop g K₀ ([pn3, pm3, ph1]) Γ3 h1 (Model.Native.v (k := 3) 2) := hrH25.mono hx25_27
   obtain ⟨hst28, hx28, hn28, hrPc⟩ := v_cP (ps := [pn3, pm3, ph1]) (Γ := Γ3) hst27
     ⟨hrH3_27.1, hrH3_27.2.1⟩ (cfootprint_of_vext hB.footProof hx22_27) hB.keptProof hB.proof l27 hpc
-  obtain ⟨hst29, hx29, hn29, hrLem⟩ := v_app3sP hst28 hrPc (hrN3_27.mono hx28) (hrM3_27.mono hx28) (hrH3_27.mono hx28) l28 hlem
+  obtain ⟨hst29, hx29, hn29, hrLem⟩ := v_app2sP hst28 hrPc (hrN3_27.mono hx28) (hrH3_27.mono hx28) l28 hlem
   have hx27_29 := hx28.trans hx29
   have hx22_29 := hx22_27.trans hx27_29
   have hr2_29 : VRead L v29 S_drop g K₀ ([pn3, pm3, ph1]) Γ3 two (P.L 2) :=
@@ -9945,8 +9944,8 @@ start_proof verifier_bits_schemas_soundP_parts {v w : native.Verifier} {G : Ghos
           (Xh.mu P (Xh.pair P (ap₂ (Model.Native.w Bh.div) (Model.Native.v 0) (P.L 2))
                               (ap₂ (Model.Native.w Bh.div) (Model.Native.v 1) (P.L 2))))
           (Xh.mu P (Xh.pair P (Model.Native.v 0) (Model.Native.v 1))))
-        (ap (Model.Native.w Bh.proof) ([Model.Native.v 0, Model.Native.v 1, Model.Native.v 2]))
-        (ap (Model.Native.w Bh.proof) ([Model.Native.v 0, Model.Native.v 1, Model.Native.v 2])) := by
+        (ap (Model.Native.w Bh.proof) ([Model.Native.v 0, Model.Native.v 2]))
+        (ap (Model.Native.w Bh.proof) ([Model.Native.v 0, Model.Native.v 2])) := by
   rw [Twin.Body.Kernel.native.Verifier.bits_schemas.eq_body] at hcall
   -- Preamble + Check 1 (19 holes)
   obtain ⟨⟨nat, v1⟩, _, hnat, l1, hcall⟩ := body_bind_legal legal hcall
@@ -10178,8 +10177,8 @@ theorem verifier_bits_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
           (Xh.mu P (Xh.pair P (ap₂ (Model.Native.w Bh.div) (Model.Native.v 0) (P.L 2))
                               (ap₂ (Model.Native.w Bh.div) (Model.Native.v 1) (P.L 2))))
           (Xh.mu P (Xh.pair P (Model.Native.v 0) (Model.Native.v 1))))
-        (ap (Model.Native.w Bh.proof) ([Model.Native.v 0, Model.Native.v 1, Model.Native.v 2]))
-        (ap (Model.Native.w Bh.proof) ([Model.Native.v 0, Model.Native.v 1, Model.Native.v 2])) :=
+        (ap (Model.Native.w Bh.proof) ([Model.Native.v 0, Model.Native.v 2]))
+        (ap (Model.Native.w Bh.proof) ([Model.Native.v 0, Model.Native.v 2])) :=
   verifier_bits_schemas_soundP_parts hst hW hL hF hX hB hnext legal hcall
 
 private theorem four_le_usize_max : 4 ≤ Usize.max := by scalar_tac
