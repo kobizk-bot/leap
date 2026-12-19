@@ -304,7 +304,7 @@ fn build_with(
     let deps = out.join("deps");
     std::fs::create_dir_all(&deps).expect("create OUT/deps");
     let _set_reader_lease = super::deps::acquire_reader_lease(&set.dir);
-    let (mut settings, leap_only, olean_only, skip_precompile, mut native_keys) = match inputs {
+    let (settings, leap_only, olean_only, skip_precompile, mut native_keys) = match inputs {
         super::Inputs::Stock { project, .. } => {
             let targets: Vec<_> = (full_deps..layout.names.len()).filter(|&k| selected[k]).map(|k| layout.names[k].as_str()).collect();
             let mut settings = super::options::resolve(project, lake_workspace, &targets);
@@ -323,6 +323,7 @@ fn build_with(
             (rows.settings(), rows.leap_only, rows.olean_only, resolved.unverified_modules, resolved.fingerprints)
         }
     };
+    let mut settings = share_settings(settings);
     // `leap build`'s cache of module artifacts across builds, from which a plan's build takes the modules it has; a
     // program's run builds its one module afresh.
     let cache = (matches!(inputs, super::Inputs::Plan { .. }) && run_main.is_none()).then(super::user_cache::UserCache::open);
@@ -651,7 +652,9 @@ fn build_with(
             start_prepare_dependencies(&mut artifacts, &modules, &set, &layout, cache_source, can_project, &mut m.root_kernels.sources)
         };
         let start_early = (lanes.is_none() && prep.is_cached())
-            || (preselected_ws_kernel.is_none() && matches!(prep, KernelImagePrep::Projected(_)));
+            || (preselected_ws_kernel.is_none()
+                && (matches!(prep, KernelImagePrep::Projected(_))
+                    || (!*startup_only && prep.is_cached())));
         if start_early {
             let dep_img = prep.finish();
             let path = dep_img.lease.path.join("kernel.image");
@@ -3312,6 +3315,27 @@ impl Cx {
     }
 }
 
+/// Modules in a library usually share a settings row. Intern by the exact JSON bytes
+/// used in the module cache key, including any per-module command-line overrides.
+pub(super) type Settings = std::collections::HashMap<String, std::sync::Arc<serde_json::value::RawValue>>;
+
+fn share_settings(rows: std::collections::HashMap<String, Box<serde_json::value::RawValue>>) -> Settings {
+    use std::sync::Arc;
+    let mut shared = FxHashMap::<String, Arc<serde_json::value::RawValue>>::default();
+    rows.into_iter().map(|(module, row)| {
+        let value = match shared.get(row.get()) {
+            Some(value) => Arc::clone(value),
+            None => {
+                let key = row.get().to_owned();
+                let value = Arc::from(row);
+                shared.insert(key, Arc::clone(&value));
+                value
+            }
+        };
+        (module, value)
+    }).collect()
+}
+
 /// Module `k`'s module key in the user's cache over the toolchain's set of key `base`: its source and its Lake settings
 /// `settings`.
 pub(super) fn module_cache_key(
@@ -5740,6 +5764,16 @@ mod tests {
     use crate::expr::{BI, Base, E, Expr, Exprs, KVal};
     use crate::level::LevelStore;
     use crate::name::{Name, Names};
+
+    #[test]
+    fn settings_share_identical_bytes_only() {
+        let rows = [("A", "[]"), ("B", "[]"), ("C", "[ ]")].into_iter()
+            .map(|(name, raw)| (name.to_owned(), serde_json::from_str(raw).unwrap())).collect();
+        let settings = super::share_settings(rows);
+        assert!(std::sync::Arc::ptr_eq(&settings["A"], &settings["B"]));
+        assert!(!std::sync::Arc::ptr_eq(&settings["A"], &settings["C"]));
+        assert_eq!(settings["C"].get(), "[ ]");
+    }
 
     fn store() -> Store {
         let mut st = Store { names: Names::new(), lv: LevelStore::new(), ex: Exprs::new(Base::default(), Vec::new(), Vec::new(), Vec::new()),

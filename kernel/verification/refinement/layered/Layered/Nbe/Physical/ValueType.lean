@@ -367,6 +367,23 @@ theorem head_type_step {W : World} {fs : Proof.Core.Functions}
           have hsk : vs.Below k := by
             cases hk with | neutral h1 _ => cases h1 with | proj h2 => exact h2
           exact hscτ k ⟨hsk, hscSt k hsk⟩
+  | Stuck f =>
+    cases hh with
+    | stuck hfR _ =>
+      rename_i vf _
+      have hfBel : vf.Below en.d.val := by
+        cases hbel with | neutral h1 _ => cases h1 with | stuck h2 => exact h2
+      obtain ⟨G1, hp1, hvtOut⟩ := hc.value_type hinv hfR hfBel hallow h
+      refine ⟨G1, hp1, ?_⟩
+      cases r with
+      | Err _ => receipt
+      | Ok t =>
+        obtain ⟨τ, htR, hscτ, huτ, hevτ⟩ := hvtOut
+        refine ⟨τ, htR, ?_, huτ, fun Δ' hcur hΔ' => .headStuck (hevτ Δ' hcur hΔ')⟩
+        intro k hk
+        have hfk : vf.Below k := by
+          cases hk with | neutral h1 _ => cases h1 with | stuck h2 => exact h2
+        exact hscτ k hfk
   | Const n levels c =>
     cases hh with
     | const hl =>
@@ -602,7 +619,7 @@ theorem value_type_step {W : World} {fs : Proof.Core.Functions}
         simp only [↓reduceIte] at hs
         cases Result.ok_injective hs
         exact value_type_neutral_cached hc hinv hsv hh hsp hbvs hbel hallow h
-      | Var _ _ | Local _ | Const _ _ _ =>
+      | Var _ _ | Local _ | Const _ _ _ | Stuck _ =>
         cases Result.ok_injective hb
         simp only [Bool.false_eq_true, ↓reduceIte] at hs
         obtain ⟨⟨r0, self1⟩, hht, hs⟩ := bind_eq_ok hs
@@ -932,7 +949,7 @@ theorem value_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
         obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok selectRun
         cases Result.ok_injective eq
         exact value_type_neutral_cachedP hClosure hq hinv hsv hh hsp hbvs hbel hallow h
-      | Var _ _ | Local _ | Const _ _ _ =>
+      | Var _ _ | Local _ | Const _ _ _ | Stuck _ =>
         cases Result.ok_injective hb
         replace selectRun := (evalWith_dite_neg Bool.false_ne_true).symm.trans selectRun
         obtain ⟨⟨r0, self1⟩, _, headRun, selectRun⟩ := bind_call_ok selectRun
@@ -1167,6 +1184,24 @@ theorem head_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
           have hsk : vs.Below k := by
             cases hk with | neutral h1 _ => cases h1 with | proj h2 => exact h2
           exact hscτ k ⟨hsk, hscSt k hsk⟩
+  | Stuck f =>
+    dsimp only at h
+    cases hh with
+    | stuck hfR _ =>
+      rename_i vf _
+      have hfBel : vf.Below en.d.val := by
+        cases hbel with | neutral h1 _ => cases h1 with | stuck h2 => exact h2
+      obtain ⟨G1, hp1, hvtOut⟩ := hValueType q hleg hinv hfR hfBel hallow (atCursor_of (MBody.evalWith_call_ok h))
+      refine ⟨G1, hp1, ?_⟩
+      cases r with
+      | Err _ => receipt
+      | Ok t =>
+        obtain ⟨τ, htR, hscτ, huτ, hevτ⟩ := hvtOut
+        refine ⟨τ, htR, ?_, huτ, fun Δ' hcur hΔ' => .headStuck (hevτ Δ' hcur hΔ')⟩
+        intro k hk
+        have hfk : vf.Below k := by
+          cases hk with | neutral h1 _ => cases h1 with | stuck h2 => exact h2
+        exact hscτ k hfk
   | Const n levels c =>
     dsimp only at h
     cases hh with

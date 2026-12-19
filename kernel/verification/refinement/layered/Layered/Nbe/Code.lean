@@ -67,6 +67,7 @@ inductive CHead where
   | loc (id index : Nat) (ty : CVal) (value : Option Std.U32)
   | const (n : Std.U32) (levels : List Lvl) (cls : nbe.Class)
   | proj (owner : Std.U32) (field : Nat) (recv : CVal)
+  | stuck (fn : CVal)
 
 /-- The logical content of a store value, without memo fields or allocation identities.
 Neutral spines are flat `List CVal` (matching `nbe.Spine` / `spine_args` at `9f5a5d8b4d`). -/
@@ -89,6 +90,11 @@ inductive CEnv where
 end
 
 def CHead.bare (h : CHead) : CVal := .neutral h []
+
+/-- Non-function head accepted by `apply_stuck` (`nbe.rs`): `Sort`, `Pi`, `Nat`, `Str`. -/
+def StuckHead : CVal → Prop
+  | .sort _ | .pi .. | .nat _ | .str _ => True
+  | _ => False
 
 namespace CEnv
 
@@ -198,6 +204,7 @@ mutual
     | loc {id idx ty val} : CVal.Below k ty → CHead.Below k (.loc id idx ty val)
     | const {n us cls} : CHead.Below k (.const n us cls)
     | proj {owner field recv} : CVal.Below k recv → CHead.Below k (.proj owner field recv)
+    | stuck {fn} : CVal.Below k fn → CHead.Below k (.stuck fn)
 
   inductive CEnv.Below (k : Nat) : CEnv → Prop where
     | mk {s cells} : (∀ a, some a ∈ cells → CVal.Below k a) → CEnv.Below k (.mk s cells)
@@ -238,6 +245,8 @@ inductive TagRel (fits : Std.U32 → nbe.Class → Prop) :
       TagRel fits .head (.const n us c) (.const n us c')
   | proj {owner field recv recv'} : TagRel fits .val recv recv' →
       TagRel fits .head (.proj owner field recv) (.proj owner field recv')
+  | stuck {fn fn'} : TagRel fits .val fn fn' →
+      TagRel fits .head (.stuck fn) (.stuck fn')
   | nil : TagRel fits .spine [] []
   | cons {a a' rest rest'} : TagRel fits .val a a' → TagRel fits .spine rest rest' →
       TagRel fits .spine (a :: rest) (a' :: rest')

@@ -984,6 +984,7 @@ private def PendingBody (R₀ : Rd) (cl : List (Option Bool)) (rest : List (nbe.
       (match h with
        | .Var _ _ => False
        | .Proj _ _ s4 => ChildCovered cl rest s4
+       | .Stuck s4 => ChildCovered cl rest s4
        | _ => True) ∧
       (∀ args, Reads R₀ .spine sp args →
         ∀ a ∈ args, ∃ c, ReadsVal R₀ c a ∧ ChildCovered cl rest c)
@@ -1039,6 +1040,7 @@ private theorem pendingOK_step {R₀ : Rd} {cl cl' : List (Option Bool)}
     · cases h with
       | Var _ _ => exact hbody.1
       | Proj _ _ s4 => exact childCovered_mono hcl hlift hbody.1
+      | Stuck s4 => exact childCovered_mono hcl hlift hbody.1
       | _ => trivial
     · obtain ⟨c, hc, hcov⟩ := hbody.2 args hargs a ha
       exact ⟨c, hc, childCovered_mono hcl hlift hcov⟩
@@ -1093,6 +1095,7 @@ private theorem closed_of_pending_top {W G Δ} {en : nbe.Engine}
         exact .loc (hcl0 k)
       | const _ => exact .const
       | proj hr => exact .proj (hcov_closed hr hbody.1 k)
+      | stuck hf _ => exact .stuck (hcov_closed hf hbody.1 k)
     · intro arg hmem
       obtain ⟨c, hrc, hcov⟩ := hbody.2 _ hsp arg hmem
       exact hcov_closed hrc hcov k
@@ -1243,6 +1246,69 @@ private theorem pending_push {R : Rd} {cl : List (Option Bool)}
       have hmem := List.mem_of_getElem? hget
       have hfalse := hextraFalse u true hmem
       cases hfalse
+
+private theorem closed_loop_neutral_push {en₀ : nbe.Engine}
+    {v6 : nbe.View} {cl0 : alloc.vec.Vec (Option Bool)}
+    {todo1 : alloc.vec.Vec (nbe.V × Bool)} {v5 : nbe.V} {hd : nbe.Head} {sp : U32}
+    {s2 : Sum (alloc.vec.Vec (nbe.V × Bool) × nbe.EnvId)
+      (Sum (alloc.vec.Vec (Option Bool) × alloc.vec.Vec (nbe.V × Bool))
+        (Bool × nbe.Store))}
+    (hv6S : v6.s = { en₀.s with closed := cl0 })
+    (hnotVar : ∀ a b, hd ≠ nbe.Head.Var a b)
+    (hrun : (match Sum.inl (todo1, hd) with
+      | Sum.inl p1 =>
+        let (todo2, head) := p1
+        do
+        let todo3 ← todo2.push (v5, true)
+        let s5 ← match head with
+          | nbe.Head.Proj _ _ s4 => ok (Sum.inl s4)
+          | nbe.Head.Stuck s4 => ok (Sum.inl s4)
+          | _ => ok (Sum.inr todo3)
+        let todo4 ← match s5 with
+          | Sum.inl s4 => todo3.push (s4, false)
+          | Sum.inr v8 => ok v8
+        let todo5 ← v6.push_spine_args sp todo4
+        ok (Sum.inr (Sum.inl (cl0, todo5)))
+      | Sum.inr p1 => ok (Sum.inr (Sum.inr p1))) = ok s2) :
+    ∃ todo5 extra, s2 = Sum.inr (Sum.inl (cl0, todo5)) ∧
+      todo5.val = todo1.val ++ ((v5, true) :: extra) ∧
+      (∀ x d, (x, d) ∈ extra → d = false) ∧
+      (match hd with
+        | nbe.Head.Var _ _ => False
+        | nbe.Head.Proj _ _ s4 => ChildCovered cl0.val extra s4
+        | nbe.Head.Stuck s4 => ChildCovered cl0.val extra s4
+        | _ => True) ∧
+      (∀ args, Reads (EngineRd en₀) .spine sp args →
+        ∀ a, a ∈ args → ∃ c, ReadsVal (EngineRd en₀) c a ∧ ChildCovered cl0.val extra c) := by
+  obtain ⟨todo3, hpush3, hrun⟩ := bind_eq_ok hrun
+  obtain ⟨s5, hs5, hrun⟩ := bind_eq_ok hrun
+  obtain ⟨todo4, hpush4, hrun⟩ := bind_eq_ok hrun
+  obtain ⟨todo5, hpushSp, hrun⟩ := bind_eq_ok hrun
+  have hs2Eq := Result.ok_injective hrun
+  obtain ⟨added, htodo5, hfalseA, hcovSp⟩ :=
+    push_spine_args_spec (R₀ := EngineRd en₀) (by rw [hv6S]) (by rw [hv6S]) hpushSp
+  cases hd with
+  | Var a b => exact absurd rfl (hnotVar a b)
+  | Local _ | Const _ _ _ =>
+    cases Result.ok_injective hs5
+    cases Result.ok_injective hpush4
+    refine ⟨todo5, added, hs2Eq.symm,
+      by rw [htodo5, vec_push_eq hpush3, List.append_assoc]; rfl, hfalseA, trivial, ?_⟩
+    intro args hargs a ha
+    obtain ⟨c, hrc, hmem⟩ := hcovSp args hargs a ha
+    exact ⟨c, hrc, .inr ⟨false, hmem⟩⟩
+  | Proj _ _ s4 | Stuck s4 =>
+    cases Result.ok_injective hs5
+    refine ⟨todo5, (s4, false) :: added, hs2Eq.symm,
+      by rw [htodo5, vec_push_eq hpush4, vec_push_eq hpush3, List.append_assoc, List.append_assoc]; rfl,
+      fun x d hm => by
+        rcases List.mem_cons.mp hm with heq | hmem
+        · cases heq; rfl
+        · exact hfalseA x d hmem,
+      .inr ⟨false, by simp⟩, ?_⟩
+    intro args hargs a ha
+    obtain ⟨c, hrc, hmem⟩ := hcovSp args hargs a ha
+    exact ⟨c, hrc, .inr ⟨false, List.mem_cons_of_mem _ hmem⟩⟩
 
 private theorem closed_loop_loop_spec {W G Δ} {en₀ : nbe.Engine}
     (hinv : Inv W G Δ en₀) {self : nbe.Engine} :
@@ -1448,8 +1514,8 @@ private theorem closed_loop_loop_spec {W G Δ} {en₀ : nbe.Engine}
         cases v7 with
         | Neutral hd sp =>
           obtain ⟨s4, hs4, hs2⟩ := bind_eq_ok hs2
-          cases hd with
-          | Var _ _ =>
+          by_cases hvar : ∃ a b, hd = nbe.Head.Var a b
+          · rcases hvar with ⟨a, b, rfl⟩
             obtain ⟨⟨_, bA⟩, hmA, hs4⟩ := bind_eq_ok hs4
             obtain ⟨⟨_, bB⟩, hmB, hs4⟩ := bind_eq_ok hs4
             cases Result.ok_injective hs4
@@ -1460,57 +1526,17 @@ private theorem closed_loop_loop_spec {W G Δ} {en₀ : nbe.Engine}
             have hclA := closed_set_false cl0 _ _ bA hclOK hmA
             have hclB := closed_set_false (bA (some false)) _ _ bB hclA hmB
             exact ⟨bB (some false), rfl, hclB, fun hc => nomatch hc⟩
-          | Local lid =>
-            cases Result.ok_injective hs4
-            obtain ⟨todo3, hpush3, hs2⟩ := bind_eq_ok hs2
-            obtain ⟨todo4, htodo4Eq, hs2⟩ := bind_eq_ok hs2
-            obtain ⟨todo5, hpushSp, hs2⟩ := bind_eq_ok hs2
-            cases Result.ok_injective hs2
-            cases Result.ok_injective htodo4Eq
-            cases Result.ok_injective hs3
-            obtain ⟨added, htodo5, hfalseA, hcovSp⟩ :=
-              push_spine_args_spec (R₀ := EngineRd en₀) (by rw [hv6Eq]) (by rw [hv6Eq]) hpushSp
-            have htodo5Val : todo5.val = todo1.val ++ ((v5, true) :: added) := by
-              rw [htodo5, vec_push_eq hpush3, List.append_assoc]; rfl
-            exact hpushContinue todo5 added rfl htodo5Val hfalseA
-              ⟨trivial, fun args hargs a ha => by
-                obtain ⟨c, hrc, hmem⟩ := hcovSp args hargs a ha
-                exact ⟨c, hrc, .inr ⟨false, hmem⟩⟩⟩
-          | Const n l c =>
-            cases Result.ok_injective hs4
-            obtain ⟨todo3, hpush3, hs2⟩ := bind_eq_ok hs2
-            obtain ⟨todo4, htodo4Eq, hs2⟩ := bind_eq_ok hs2
-            obtain ⟨todo5, hpushSp, hs2⟩ := bind_eq_ok hs2
-            cases Result.ok_injective hs2
-            cases Result.ok_injective htodo4Eq
-            cases Result.ok_injective hs3
-            obtain ⟨added, htodo5, hfalseA, hcovSp⟩ :=
-              push_spine_args_spec (R₀ := EngineRd en₀) (by rw [hv6Eq]) (by rw [hv6Eq]) hpushSp
-            have htodo5Val : todo5.val = todo1.val ++ ((v5, true) :: added) := by
-              rw [htodo5, vec_push_eq hpush3, List.append_assoc]; rfl
-            exact hpushContinue todo5 added rfl htodo5Val hfalseA
-              ⟨trivial, fun args hargs a ha => by
-                obtain ⟨c, hrc, hmem⟩ := hcovSp args hargs a ha
-                exact ⟨c, hrc, .inr ⟨false, hmem⟩⟩⟩
-          | Proj owner field s4 =>
-            cases Result.ok_injective hs4
-            obtain ⟨todo3, hpush3, hs2⟩ := bind_eq_ok hs2
-            obtain ⟨todo4, hpush4, hs2⟩ := bind_eq_ok hs2
-            obtain ⟨todo5, hpushSp, hs2⟩ := bind_eq_ok hs2
-            cases Result.ok_injective hs2
-            cases Result.ok_injective hs3
-            obtain ⟨added, htodo5, hfalseA, hcovSp⟩ :=
-              push_spine_args_spec (R₀ := EngineRd en₀) (by rw [hv6Eq]) (by rw [hv6Eq]) hpushSp
-            have htodo5Val : todo5.val = todo1.val ++ ((v5, true) :: ((s4, false) :: added)) := by
-              rw [htodo5, vec_push_eq hpush4, vec_push_eq hpush3, List.append_assoc, List.append_assoc]; rfl
-            exact hpushContinue todo5 ((s4, false) :: added) rfl htodo5Val
-              (fun x d hm => by
-                rcases List.mem_cons.mp hm with heq | hmem
-                · cases heq; rfl
-                · exact hfalseA x d hmem)
-              ⟨.inr ⟨false, by simp⟩, fun args hargs a ha => by
-                obtain ⟨c, hrc, hmem⟩ := hcovSp args hargs a ha
-                exact ⟨c, hrc, .inr ⟨false, List.mem_cons_of_mem _ hmem⟩⟩⟩
+          · have hnotVar : ∀ a b, hd ≠ nbe.Head.Var a b := fun a b h => hvar ⟨a, b, h⟩
+            have hs4Eq : s4 = Sum.inl (todo1, hd) := by
+              cases hd with
+              | Var a b => exact absurd rfl (hnotVar a b)
+              | _ => exact (Result.ok_injective hs4).symm
+            rw [hs4Eq] at hs2
+            obtain ⟨todo5, extra, hs2Eq, htodo5Val, hfalseA, hhdCov, hspCov⟩ :=
+              closed_loop_neutral_push (todo1 := todo1) (v5 := v5) (hd := hd) (sp := sp) (s2 := s2) hv6Eq hnotVar hs2
+            rw [hs2Eq] at hs3
+            exact hpushContinue todo5 extra (Result.ok_injective hs3).symm htodo5Val hfalseA
+              ⟨by cases hd <;> exact hhdCov, hspCov⟩
         | Lam d env1 b =>
           cases Result.ok_injective hs2
           exact hclosureCase env1 rfl hslotV5 (.inl ⟨d, b, rfl⟩)

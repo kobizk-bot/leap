@@ -3520,10 +3520,10 @@ pub fn warm_native_tables<C: Core>(e: &mut Elab<C>) -> usize {
     meta.rt.warm_native_tables()
 }
 
-/// Release clean `Section::Ir` pages of imported images from this process's page tables (`MADV_DONTNEED`)
-/// after preparing functions (e.g. startup or `absorb_learned`).
+/// Release the clean function directory and IR pages touched while resolving reported functions.
 pub fn release_ir_pages<C: Core>(e: &mut Elab<C>) {
     let Some(meta) = Meta::enter(e) else { return };
+    meta.rt.release_directory_pages();
     image_index::release_ir_pages(&meta.rt.host.im);
     image_index::release_regions(meta.rt.host.exts.mapped_build_regions());
 }
@@ -3606,6 +3606,20 @@ pub fn save_learned(dir: &std::path::Path, module: &str) {
 /// What a forked process learned ([`save_learned`]): its functions, the native slots it resolved,
 /// and the inherited native module descriptors whose tables it initialized.
 pub type Learned = (Vec<lean_rt::learned::Learned>, Vec<(usize, u32, u32)>, Vec<usize>);
+
+/// Filter the lanes' reports against the zygote's function directory before absorption.
+pub fn retain_new_learned(set: &mut lean_rt::learned::LearnedSet, rows: &mut Vec<lean_rt::learned::Learned>) {
+    if !rows.is_empty() && let Some(meta) = Meta::<crate::meta::Meta>::enter_alone() {
+        set.retain_new(&meta.rt, rows);
+    }
+}
+
+/// Persist the union once, while the directory that assigned its function ids is still live.
+pub fn save_learned_set(key: &str, set: &lean_rt::learned::LearnedSet) {
+    if Meta::<crate::meta::Meta>::loaded() && let Some(meta) = Meta::<crate::meta::Meta>::enter_alone() {
+        merge_persisted_learned(key, &set.persisted(&meta.rt));
+    }
+}
 
 /// Take what the processes forked from this one learned (their [`save_learned`] rows): the declarations, prepared code,
 /// resolved slots, and initialized native module tables the processes forked next inherit. Returns the declarations

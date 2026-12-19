@@ -5236,10 +5236,10 @@ private theorem scoped_whnf_members_conv_inner_loop0 :
   fin_cases_member Body.Kernel.nbe.reduction.Engine.scoped_whnf.members Body.Kernel.nbe.Engine.conv_inner_loop0.index
 
 private theorem scoped_whnf_members_conv_closure :
-    ∀ x : Body.Kernel.nbe.reduction.Engine.scoped_whnf.In Body.Kernel.nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.index,
-    Body.Kernel.nbe.reduction.Engine.scoped_whnf.members Body.Kernel.nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.index x =
-      Body.Kernel.nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.member x := by
-  fin_cases_member Body.Kernel.nbe.reduction.Engine.scoped_whnf.members Body.Kernel.nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.index
+    ∀ x : Body.Kernel.nbe.reduction.Engine.scoped_whnf.In Body.Kernel.nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once.index,
+    Body.Kernel.nbe.reduction.Engine.scoped_whnf.members Body.Kernel.nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once.index x =
+      Body.Kernel.nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once.member x := by
+  fin_cases_member Body.Kernel.nbe.reduction.Engine.scoped_whnf.members Body.Kernel.nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once.index
 
 private theorem scoped_whnf_members_conv_step :
     ∀ x : Body.Kernel.nbe.reduction.Engine.scoped_whnf.In Body.Kernel.nbe.Engine.conv_step.index,
@@ -6874,19 +6874,19 @@ private theorem mquietEval_conv_step_sort1_sort0 {p : Nat} {tls : ThreadLocal p}
     (hleq_eval : QuietEval tls (Body.Kernel.nbe.Engine.level_eq { en with depth := 1#u32 } 1#u32 0#u32)
       (false, { en with depth := 1#u32, s := { en.s with level_eqs := hm } })) :
     MQuietEval tls Body.Kernel.nbe.reduction.Engine.scoped_whnf.members
-      (MBody.call Body.Kernel.nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.index
-        ((x, y), { en with depth := 1#u32 }))
+      (MBody.call Body.Kernel.nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once.index
+        ((x, y, false), { en with depth := 1#u32 }))
       (.Ok (nbe.Step.Done false), { en with depth := 1#u32, s := { en.s with level_eqs := hm } }) := by
   apply MQuietEval.call
   apply QuietEval.ofMutual_eq (scoped_whnf_members_conv_closure _)
   change MQuietEval tls Body.Kernel.nbe.reduction.Engine.scoped_whnf.members
-    (Body.Kernel.nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.member
-      ((x, y), { en with depth := 1#u32 })) _
-  unfold Body.Kernel.nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.member
+    (Body.Kernel.nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once.member
+      ((x, y, false), { en with depth := 1#u32 })) _
+  unfold Body.Kernel.nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once.member
   apply MQuietEval.call
   apply QuietEval.ofMutual_eq (scoped_whnf_members_conv_step _)
   change MQuietEval tls Body.Kernel.nbe.reduction.Engine.scoped_whnf.members
-    (Body.Kernel.nbe.Engine.conv_step.member ({ en with depth := 1#u32 }, x, y)) _
+    (Body.Kernel.nbe.Engine.conv_step.member ({ en with depth := 1#u32 }, x, y, false)) _
   unfold Body.Kernel.nbe.Engine.conv_step.member
   apply MQuietEval.bind (MQuietEval.lift (v := engineView { en with depth := 1#u32 }) (engine_view_eq _))
   apply MQuietEval.bind (MQuietEval.lift (v := nbe.Val.Sort 1#u32) (nbe_view_val_eq (engineView { en with depth := 1#u32 }) x _ hxlen hx))
@@ -6923,13 +6923,13 @@ private theorem mquietEval_conv_inner_loop0_sort1_sort0 {p : Nat} {tls : ThreadL
     (hleq_eval : QuietEval tls (Body.Kernel.nbe.Engine.level_eq { en with depth := 1#u32 } 1#u32 0#u32)
       (false, { en with depth := 1#u32, s := { en.s with level_eqs := hm } })) :
     MQuietEval tls Body.Kernel.nbe.reduction.Engine.scoped_whnf.members
-      (MBody.call Body.Kernel.nbe.Engine.conv_inner_loop0.index (en, x, y, 0#usize, false, sv0, alloc.vec.Vec.len en.s.vals, en.env, en.context))
+      (MBody.call Body.Kernel.nbe.Engine.conv_inner_loop0.index (en, x, y, 0#usize, false, sv0, alloc.vec.Vec.len en.s.vals, false, en.env, en.context))
       (.Ok false, { en with s := { en.s with level_eqs := hm } }, false, sv1) := by
   subst hkey
   apply MQuietEval.call
   apply QuietEval.ofMutual_eq (scoped_whnf_members_conv_inner_loop0 _)
   change MQuietEval tls Body.Kernel.nbe.reduction.Engine.scoped_whnf.members
-    (Body.Kernel.nbe.Engine.conv_inner_loop0.member (en, x, y, 0#usize, false, sv0, alloc.vec.Vec.len en.s.vals, en.env, en.context)) _
+    (Body.Kernel.nbe.Engine.conv_inner_loop0.member (en, x, y, 0#usize, false, sv0, alloc.vec.Vec.len en.s.vals, false, en.env, en.context)) _
   unfold Body.Kernel.nbe.Engine.conv_inner_loop0.member
   apply MQuietEval.bind (MQuietEval.lift (v := false) hbeq)
   rw [dite_eq_right (show ¬ (false = true) by decide)]
@@ -6967,7 +6967,8 @@ private theorem mquietEval_conv_inner_loop0_sort1_sort0 {p : Nat} {tls : ThreadL
         have hsub : U32.wrapping_sub 1#u32 1#u32 = en.depth := by
           rw [hdepth]; unfold U32.wrapping_sub UScalar.wrapping_sub; decide
         simp only [lift, hsub, Bind.bind, bind_ok])
-  · exact MQuietEval.lift rfl
+  · dsimp only
+    exact MQuietEval.bind (MQuietEval.lift rfl) (MQuietEval.lift rfl)
 
 
 theorem quietEval_engine_conv_types_sort1_sort0 {p : Nat} {tls : ThreadLocal p}

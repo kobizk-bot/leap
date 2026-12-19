@@ -166,6 +166,34 @@ theorem nbe.Engine.check_constant.ext_sim
   exact ⟨Pure.nbe.Engine.check_constant.tok_ok tok₀ en n levels r hsrc,
     WF.nbe.Engine.check_constant.teuc_wf t₀ env₀ ctx₀ en n levels r he hsrc⟩
 
+theorem nbe.Engine.check_proj_opaque.ext_sim
+    (hst : StaticTransferWF t₀ env₀) (tok₀ : limits.CancelToken)
+    {en : nbe.Engine} {v : nbe.V} {r : core.result.Result Unit nbe.Fail × nbe.Engine}
+    (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
+    (hleg : AllReplies (LegalReply pureClosures own) q)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (run : (Twin.Body.Kernel.nbe.Engine.check_proj_opaque en v).eval
+      (Twin.Body.Kernel.nbe.Engine.check_proj_opaque en v).entry q = Result.ok (r, rest)) :
+    nbe.Engine.check_proj_opaque (HasWithToken.setTok tok₀ en) v = Result.ok (HasWithToken.setTok tok₀ r) ∧
+      TEUCFrame.holds t₀ env₀ ctx₀ r := by
+  have hsrc := check_proj_opaque_src (evalTransferWF_of_teuc hst he) hleg run
+  exact ⟨Pure.nbe.Engine.check_proj_opaque.tok_ok tok₀ en v r hsrc,
+    WF.nbe.Engine.check_proj_opaque.teuc_wf t₀ env₀ ctx₀ en v r he hsrc⟩
+
+theorem nbe.Engine.same_opaque_atom.ext_sim
+    (hst : StaticTransferWF t₀ env₀) (tok₀ : limits.CancelToken)
+    {en : nbe.Engine} {x y : nbe.V} {r : Bool × nbe.Engine}
+    (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
+    (hleg : AllReplies (LegalReply pureClosures own) q)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (run : (Twin.Body.Kernel.nbe.Engine.same_opaque_atom en x y).eval
+      (Twin.Body.Kernel.nbe.Engine.same_opaque_atom en x y).entry q = Result.ok (r, rest)) :
+    nbe.Engine.same_opaque_atom (HasWithToken.setTok tok₀ en) x y = Result.ok (HasWithToken.setTok tok₀ r) ∧
+      TEUCFrame.holds t₀ env₀ ctx₀ r := by
+  have hsrc := same_opaque_atom_src (evalTransferWF_of_teuc hst he) hleg run
+  exact ⟨Pure.nbe.Engine.same_opaque_atom.tok_ok tok₀ en x y r hsrc,
+    WF.nbe.Engine.same_opaque_atom.teuc_wf t₀ env₀ ctx₀ en x y r he hsrc⟩
+
 theorem nbe.Engine.const_levels.ext_sim
     (hst : StaticTransferWF t₀ env₀) (tok₀ : limits.CancelToken)
     {en : nbe.Engine} {e : U32} {r : nbe.List × nbe.Engine}

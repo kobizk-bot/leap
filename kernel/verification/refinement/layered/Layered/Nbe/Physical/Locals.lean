@@ -146,6 +146,91 @@ private theorem alloc_local_cache {W G G' Δ} {en self2 : nbe.Engine} {slot : nb
     (by dsimp only [allocLocalEngine]; rw [heq])
     (hinv.cache.substIds.mono hx (fun _ _ hk => by dsimp only [allocLocalEngine] at hk; rw [heq] at hk; exact hk))
 
+private theorem alloc_local_neuOrigin {W G G' Δ} {en self2 en' : nbe.Engine}
+    {id : U32} {v : nbe.V} {info : nbe.LocalInfo}
+    (hinv : Inv W G Δ en)
+    (heqSp : self2.s.spines = en.s.spines ∧ self2.s.spine_args = en.s.spine_args)
+    (hvalsEq : self2.s.vals.val = en.s.vals.val ++ [{ val := .Neutral (.Local id) 0#u32, whnf_or_domain := nbe.NONE, red := nbe.NONE }])
+    (hvLen : v.val = en.s.vals.val.length)
+    (hen'Vals : en'.s.vals = self2.s.vals)
+    (hen'Spines : en'.s.spines = self2.s.spines)
+    (hen'SpineArgs : en'.s.spine_args = self2.s.spine_args)
+    (hx : StoreExtends (EngineRd en) (EngineRd en'))
+    (hg : GhostExtends G G' (EngineRd en))
+    (hLocId : (EngineRd en').s.locals.val[id.val]? = some info)
+    (hInfoHead : info.head = v)
+    (hSp0H : SpineHandles (EngineRd en') 0#u32 [])
+    (hGv : G'.handles.val v = .dependent Δ.context) :
+    NeuOriginOK G' (EngineRd en') := by
+  intro u hd sp vs hsv hsp
+  change Option.map nbe.Slot.val (en'.s.vals.val[u.val]?) = some (.Neutral hd sp) at hsv
+  rw [hen'Vals, hvalsEq] at hsv
+  by_cases hlt : u.val < en.s.vals.val.length
+  · rw [List.getElem?_append_left hlt] at hsv
+    change (EngineRd en).slotVal u = some (.Neutral hd sp) at hsv
+    have hsp0' : SpineHandles (EngineRd en) sp vs := by
+      obtain ⟨nd, hnd, hlen, hargs⟩ := hsp
+      change en'.s.spines.val[sp.val]? = some nd at hnd
+      rw [hen'Spines, heqSp.1] at hnd
+      exact ⟨nd, hnd, hlen, fun k hk => by
+        have := hargs k hk
+        change en'.s.spine_args.val[_]? = some _ at this
+        rw [hen'SpineArgs, heqSp.2] at this; exact this⟩
+    have huOld := hinv.neuOrigin u hd sp vs hsv hsp0'
+    have hGu : G'.handles.val u = G.handles.val u := hg.vals u _ hsv
+    have ⟨sl0, hsl0⟩ : ∃ sl0, en.s.vals.val[u.val]? = some sl0 := by
+      cases hg0 : en.s.vals.val[u.val]? with
+      | none => simp [Rd.slotVal, hg0] at hsv
+      | some sl0 => exact ⟨sl0, rfl⟩
+    obtain ⟨a0, ha0⟩ := hinv.valsRead u sl0 hsl0
+    have hHdEq : headOrigin G' (EngineRd en') hd = headOrigin G (EngineRd en) hd := by
+      cases ha0 with
+      | neutral hsv0 hhd0 _ =>
+        rw [hsv0] at hsv; cases hsv
+        cases hhd0 with
+        | const _ => rfl
+        | rigid hdR => exact hg.valOrigin hdR
+        | loc hli0 _ =>
+          have hli1 : (EngineRd en').s.locals.val[_]? = some _ := hx.locals _ _ hli0
+          obtain ⟨_, _, _, _, _, hsvH, _, _⟩ := hinv.localHead _ _ hli0
+          simp only [headOrigin, hli1, hli0]
+          exact hg.vals _ _ hsvH
+        | proj hrecR => exact hg.valOrigin hrecR
+        | stuck hfnR _ => exact hg.valOrigin hfnR
+      | sort hsv0 | nat hsv0 | str hsv0 | lam hsv0 | pi hsv0 | lamType hsv0 | unused hsv0 =>
+        rw [hsv0] at hsv; cases hsv
+    have hGwAll : ∀ w ∈ vs, G'.handles.val w = G.handles.val w := by
+      intro w hw
+      cases ha0 with
+      | neutral hsv0 _ hspR =>
+        rw [hsv0] at hsv; cases hsv
+        obtain ⟨vs0, hvs0, hfa⟩ := SpineHandles.of_reads hspR
+        have hvsEq : vs = vs0 := hsp0'.functional hvs0
+        subst hvsEq
+        exact forall₂_valOrigin_eq hg hfa w hw
+      | sort hsv0 | nat hsv0 | str hsv0 | lam hsv0 | pi hsv0 | lamType hsv0 | unused hsv0 =>
+        rw [hsv0] at hsv; cases hsv
+    have hMapEq : vs.map G'.handles.val = vs.map G.handles.val :=
+      List.map_congr_left (fun w hw => hGwAll w hw)
+    refine ⟨by rw [hGu, hHdEq, hMapEq]; exact huOld.1, fun w hw => ?_⟩
+    rw [hGu, hGwAll w hw]; exact huOld.2 w hw
+  · have huLen : u.val = en.s.vals.val.length := by
+      cases hgu : (en.s.vals.val ++ [{ val := .Neutral (.Local id) 0#u32, whnf_or_domain := nbe.NONE, red := nbe.NONE }])[u.val]? with
+      | none => simp [hgu] at hsv
+      | some sl =>
+        have := (List.getElem?_eq_some_iff.mp hgu).1
+        simp only [List.length_append, List.length_singleton] at this; omega
+    have huEq : u = v := UScalar.eq_of_val_eq (huLen.trans hvLen.symm)
+    subst huEq
+    rw [hvLen, List.getElem?_concat_length] at hsv
+    simp only [Option.map_some, Option.some.injEq, nbe.Val.Neutral.injEq] at hsv
+    obtain ⟨rfl, rfl⟩ := hsv
+    have hvsNil : vs = [] := hsp.functional hSp0H
+    subst hvsNil
+    refine ⟨?_, fun _ hw => by cases hw⟩
+    simp only [headOrigin, hLocId, hInfoHead, hGv]
+    exact .refl _
+
 /-- Standalone preservation of `Inv` under fresh local allocation (as performed by
 `nbe.Engine.make_local` on a `local_ids` miss): pushes `Val.Neutral (Head.Local id) 0#u32`,
 appends `{ index := i, ty := val1, value, head := v }` to `s.locals`, records it in
@@ -270,74 +355,8 @@ theorem Inv.of_alloc_local {W G Δ} {en self2 : nbe.Engine}
       cases hli
       exact ⟨Δ.context, T, hTyR.mono hx, hTyCl, by rw [hg.valOrigin hTyR]; exact hTyUs,
         hSlotV, hGv, hGlNew⟩
-  have hNeuOrigin' : NeuOriginOK G' (EngineRd en') := by
-    intro u hd sp vs hsv hsp
-    change Option.map nbe.Slot.val (self2.s.vals.val[u.val]?) = some (.Neutral hd sp) at hsv
-    rw [hvalsEq] at hsv
-    by_cases hlt : u.val < en.s.vals.val.length
-    · rw [List.getElem?_append_left hlt] at hsv
-      change (EngineRd en).slotVal u = some (.Neutral hd sp) at hsv
-      have hsp0' : SpineHandles (EngineRd en) sp vs := by
-        obtain ⟨nd, hnd, hlen, hargs⟩ := hsp
-        change self2.s.spines.val[sp.val]? = some nd at hnd
-        rw [heq] at hnd
-        exact ⟨nd, hnd, hlen, fun k hk => by
-          have := hargs k hk
-          change self2.s.spine_args.val[_]? = some _ at this
-          rw [heq] at this; exact this⟩
-      have huOld := hinv.neuOrigin u hd sp vs hsv hsp0'
-      have hGu : G'.handles.val u = G.handles.val u := hg.vals u _ hsv
-      have ⟨sl0, hsl0⟩ : ∃ sl0, en.s.vals.val[u.val]? = some sl0 := by
-        cases hg0 : en.s.vals.val[u.val]? with
-        | none => simp [Rd.slotVal, hg0] at hsv
-        | some sl0 => exact ⟨sl0, rfl⟩
-      obtain ⟨a0, ha0⟩ := hinv.valsRead u sl0 hsl0
-      have hHdEq : headOrigin G' (EngineRd en') hd = headOrigin G (EngineRd en) hd := by
-        cases ha0 with
-        | neutral hsv0 hhd0 _ =>
-          rw [hsv0] at hsv; cases hsv
-          cases hhd0 with
-          | const _ => rfl
-          | rigid hdR => exact hg.valOrigin hdR
-          | loc hli0 _ =>
-            have hli1 : (EngineRd en').s.locals.val[_]? = some _ := hx.locals _ _ hli0
-            obtain ⟨_, _, _, _, _, hsvH, _, _⟩ := hinv.localHead _ _ hli0
-            simp only [headOrigin, hli1, hli0]
-            exact hg.vals _ _ hsvH
-          | proj hrecR => exact hg.valOrigin hrecR
-        | sort hsv0 | nat hsv0 | str hsv0 | lam hsv0 | pi hsv0 | lamType hsv0 | unused hsv0 =>
-          rw [hsv0] at hsv; cases hsv
-      have hGwAll : ∀ w ∈ vs, G'.handles.val w = G.handles.val w := by
-        intro w hw
-        cases ha0 with
-        | neutral hsv0 _ hspR =>
-          rw [hsv0] at hsv; cases hsv
-          obtain ⟨vs0, hvs0, hfa⟩ := SpineHandles.of_reads hspR
-          have hvsEq : vs = vs0 := hsp0'.functional hvs0
-          subst hvsEq
-          exact forall₂_valOrigin_eq hg hfa w hw
-        | sort hsv0 | nat hsv0 | str hsv0 | lam hsv0 | pi hsv0 | lamType hsv0 | unused hsv0 =>
-          rw [hsv0] at hsv; cases hsv
-      have hMapEq : vs.map G'.handles.val = vs.map G.handles.val :=
-        List.map_congr_left (fun w hw => hGwAll w hw)
-      refine ⟨by rw [hGu, hHdEq, hMapEq]; exact huOld.1, fun w hw => ?_⟩
-      rw [hGu, hGwAll w hw]; exact huOld.2 w hw
-    · have huLen : u.val = en.s.vals.val.length := by
-        cases hgu : (en.s.vals.val ++ [{ val := .Neutral (.Local id) 0#u32, whnf_or_domain := nbe.NONE, red := nbe.NONE }])[u.val]? with
-        | none => simp [hgu] at hsv
-        | some sl =>
-          have := (List.getElem?_eq_some_iff.mp hgu).1
-          simp only [List.length_append, List.length_singleton] at this; omega
-      have huEq : u = v := UScalar.eq_of_val_eq (huLen.trans hvLen.symm)
-      subst huEq
-      rw [hvLen, List.getElem?_concat_length] at hsv
-      simp only [Option.map_some, Option.some.injEq, nbe.Val.Neutral.injEq] at hsv
-      obtain ⟨rfl, rfl⟩ := hsv
-      have hvsNil : vs = [] := hsp.functional hSp0H
-      subst hvsNil
-      refine ⟨?_, fun _ hw => by cases hw⟩
-      simp only [headOrigin, hLocId, info, hGv]
-      exact .refl _
+  have hNeuOrigin' : NeuOriginOK G' (EngineRd en') :=
+    alloc_local_neuOrigin hinv ⟨by rw [heq], by rw [heq]⟩ hvalsEq hvLen rfl rfl rfl hx hg hLocId rfl hSp0H hGv
   have hExtra' : LocalsAndExtraOK W G' Δ en' :=
     { localIds := fun ctx idx ty' val' u hmem => by
         change ((ctx, idx, ty', val'), u) ∈ hm.contents.entries at hmem
