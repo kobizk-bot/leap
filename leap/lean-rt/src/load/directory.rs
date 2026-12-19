@@ -496,21 +496,25 @@ impl Cache {
                     break;
                 }
                 let pkey = prefix_keys[p - 1];
-                let mut kh = blake3::Hasher::new();
-                kh.update(pkey.as_bytes());
-                let mut rem = p;
-                while rem > 0 {
-                    let step = rem.min(zeros.len());
-                    kh.update(&zeros[..step]);
-                    rem -= step;
-                }
-                kh.update(&self.registrations_hash);
-                let expected = kh.finalize();
                 let dir_name = crate::native::hex(&pkey.as_bytes()[..16]);
+                let mut expected: Option<blake3::Hash> = None;
                 for (root, names) in &root_dirs {
                     if !names.contains(&dir_name) { continue; }
                     let cand = root.join(&dir_name).join("ir-functions.bin");
-                    if cand.is_file() && try_candidate(cand, Some(expected), &mut best) {
+                    if !cand.is_file() { continue; }
+                    let exp = *expected.get_or_insert_with(|| {
+                        let mut kh = blake3::Hasher::new();
+                        kh.update(pkey.as_bytes());
+                        let mut rem = p;
+                        while rem > 0 {
+                            let step = rem.min(zeros.len());
+                            kh.update(&zeros[..step]);
+                            rem -= step;
+                        }
+                        kh.update(&self.registrations_hash);
+                        kh.finalize()
+                    });
+                    if try_candidate(cand, Some(exp), &mut best) {
                         break;
                     }
                 }
