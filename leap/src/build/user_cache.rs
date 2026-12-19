@@ -229,6 +229,14 @@ pub(crate) struct CandidateEntry {
     pub(crate) self_digests: Option<crate::build::interface::SelfDigests>,
 }
 
+impl CandidateEntry {
+    /// Whether validating this candidate can consult the workspace's `FileStampStore` (`verify_blake3`).
+    pub(crate) fn needs_file_stamps(&self) -> bool {
+        !self.stock_files_json.is_empty()
+            || self.reads_json.iter().any(|r| r.get("hash").is_some_and(|h| h.is_string()))
+    }
+}
+
 /// What the cache has for a module's key.
 pub(crate) struct Entry {
     pub(crate) artifact: Hash,
@@ -1268,6 +1276,64 @@ pub(crate) fn normalize_source(source: &Path) -> PathBuf {
 
 pub(crate) fn canonical_path(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| normalize_source(path))
+}
+
+/// Normalize and canonicalize each path in `sources`, caching canonicalized parent directories
+/// so symlinked package/workspace roots are resolved once per unique parent instead of repeating
+/// `std::fs::canonicalize` for every file. Produces the exact same `(norm_src, real_src)` pair as
+/// `(normalize_source(p), canonical_path(&norm_src))`.
+pub(crate) fn canonicalize_sources(sources: &[&Path]) -> Vec<(PathBuf, PathBuf)> {
+    use std::path::Component;
+    if sources.len() <= 8 {
+        return sources
+            .iter()
+            .map(|p| {
+                let norm = normalize_source(p);
+                let real = canonical_path(&norm);
+                (norm, real)
+            })
+            .collect();
+    }
+    fn split_normal(p: &Path) -> Option<(&Path, &std::ffi::OsStr, bool)> {
+        let bytes = p.as_os_str().as_encoded_bytes();
+        let trailing_slash = bytes.ends_with(b"/");
+        let mut comps = p.components();
+        let last = comps.next_back()?;
+        let Component::Normal(name) = last else { return None };
+        let parent = comps.as_path();
+        if parent.as_os_str().is_empty() {
+            return None;
+        }
+        Some((parent, name, trailing_slash))
+    }
+    let norms: Vec<PathBuf> = super::par::map(sources, |p| normalize_source(p));
+    let mut unique_parents: Vec<&Path> = Vec::new();
+    let mut seen_parents: rustc_hash::FxHashSet<&Path> = rustc_hash::FxHashSet::default();
+    for norm in &norms {
+        if let Some((parent, _, _)) = split_normal(norm)
+            && seen_parents.insert(parent)
+        {
+            unique_parents.push(parent);
+        }
+    }
+    let resolved_parents = super::par::map(&unique_parents, |dir| std::fs::canonicalize(dir).ok());
+    let parent_map: rustc_hash::FxHashMap<&Path, Option<PathBuf>> =
+        unique_parents.into_iter().zip(resolved_parents).collect();
+    let reals: Vec<PathBuf> = super::par::map(&norms, |norm| {
+        if let Some((parent, name, trailing_slash)) = split_normal(norm)
+            && let Some(Some(real_parent)) = parent_map.get(parent)
+        {
+            let candidate = real_parent.join(name);
+            if let Ok(meta) = std::fs::symlink_metadata(&candidate)
+                && !meta.file_type().is_symlink()
+                && (!trailing_slash || meta.is_dir())
+            {
+                return candidate;
+            }
+        }
+        canonical_path(norm)
+    });
+    norms.into_iter().zip(reals).collect()
 }
 
 fn key_for_path(key: &Hash, source: &Path, real_source: &Path) -> Hash {
@@ -2398,6 +2464,82 @@ mod tests {
         assert!(ext_hit.has_external_abs);
         std::fs::write(&tool_bin, b"cadical-v2").unwrap();
         assert!(cache.lookup_in(&key_ext, &src2, &wt2.join("app"), false).is_none());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn canonicalize_sources_matches_per_path_across_symlinks_and_missing() {
+        let root = std::env::temp_dir().join(format!("leap-canon-sources-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir_a = root.join("real/sub");
+        let dir_b = root.join("other");
+        std::fs::create_dir_all(&dir_a).unwrap();
+        std::fs::create_dir_all(&dir_b).unwrap();
+        let link_dir = root.join("link_sub");
+        std::os::unix::fs::symlink(&dir_a, &link_dir).unwrap();
+
+        let mut owned = Vec::new();
+        for i in 0..10 {
+            let f = dir_a.join(format!("Mod{i}.lean"));
+            std::fs::write(&f, format!("def x{i} := {i}\n")).unwrap();
+            owned.push(f);
+        }
+        // Symlinked parent directory, symlinked file itself, `..` segment, and missing file.
+        owned.push(link_dir.join("Mod0.lean"));
+        let link_file = dir_b.join("Alias.lean");
+        std::os::unix::fs::symlink(dir_a.join("Mod1.lean"), &link_file).unwrap();
+        owned.push(link_file);
+        owned.push(dir_a.join("../sub/Mod2.lean"));
+        owned.push(dir_a.join("Missing.lean"));
+        owned.push(root.join("no_such_dir/Missing.lean"));
+
+        let refs: Vec<&Path> = owned.iter().map(PathBuf::as_path).collect();
+        let batch = super::canonicalize_sources(&refs);
+        assert_eq!(batch.len(), refs.len());
+        for (p, got) in refs.iter().zip(batch) {
+            let norm = super::normalize_source(p);
+            let real = super::canonical_path(&norm);
+            assert_eq!(got, (norm, real), "mismatch for {}", p.display());
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn candidate_needs_file_stamps_reflects_hashed_reads_and_stock_files() {
+        let root = std::env::temp_dir().join(format!("leap-cand-stamps-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cache = UserCache::open_in(root.join("cache"), None);
+        let build = root.join("build");
+        std::fs::create_dir_all(&build).unwrap();
+        let src = root.join("M.lean");
+        std::fs::write(&src, "def a := 1\n").unwrap();
+        let read_file = root.join("data.txt");
+        std::fs::write(&read_file, "hello").unwrap();
+        let missing_file = root.join("absent.txt");
+        let art = *blake3::hash(b"dummy-artifact").as_bytes();
+        let art_path = crate::artifact::path(&build, &art);
+        std::fs::create_dir_all(art_path.parent().unwrap()).unwrap();
+        std::fs::write(&art_path, b"dummy-artifact").unwrap();
+
+        let norm = super::normalize_source(&src);
+        let real = super::canonical_path(&norm);
+        let ws = super::canonical_path(&root);
+
+        let k_none = [91; 32];
+        assert!(cache.record(&[90; 32], &k_none, &art, "", &[], &src, &root, &build, false));
+        let c_none = cache.read_candidate(&k_none, &norm, &real, &ws, false).expect("candidate without reads");
+        assert!(!c_none.needs_file_stamps());
+
+        let k_miss = [92; 32];
+        assert!(cache.record(&[90; 32], &k_miss, &art, "", &[src_read(missing_file)], &src, &root, &build, false));
+        let c_miss = cache.read_candidate(&k_miss, &norm, &real, &ws, false).expect("candidate with missing read only");
+        assert!(!c_miss.needs_file_stamps());
+
+        let k_read = [93; 32];
+        assert!(cache.record(&[90; 32], &k_read, &art, "", &[src_read(read_file)], &src, &root, &build, false));
+        let c_read = cache.read_candidate(&k_read, &norm, &real, &ws, false).expect("candidate with hashed read");
+        assert!(c_read.needs_file_stamps());
 
         let _ = std::fs::remove_dir_all(&root);
     }

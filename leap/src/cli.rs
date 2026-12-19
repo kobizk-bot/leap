@@ -2967,9 +2967,36 @@ fn publish_dir_preserving_old(src: &Path, dest: &Path) -> Result<(), String> {
         return Err(msg);
     }
     if let Some(old) = backup {
-        let _ = std::fs::remove_dir_all(&old);
+        remove_dir_all_parallel(&old);
     }
     Ok(())
+}
+
+/// Remove a retired build output directory, deleting large flat subdirectories (`artifacts/`,
+/// `lanes/checkpoints/`) in parallel without following symlinks before removing the root.
+fn remove_dir_all_parallel(dir: &Path) {
+    let clear_entries = |sub: &Path| {
+        if !std::fs::symlink_metadata(sub).is_ok_and(|m| m.file_type().is_dir()) {
+            return;
+        }
+        let Ok(rd) = std::fs::read_dir(sub) else { return };
+        let entries: Vec<(PathBuf, bool)> = rd
+            .flatten()
+            .map(|e| (e.path(), e.file_type().is_ok_and(|t| t.is_dir())))
+            .collect();
+        if entries.len() >= 16 {
+            crate::build::par::map(&entries, |(path, is_dir)| {
+                if *is_dir {
+                    let _ = std::fs::remove_dir_all(path);
+                } else {
+                    let _ = std::fs::remove_file(path);
+                }
+            });
+        }
+    };
+    clear_entries(&dir.join("artifacts"));
+    clear_entries(&dir.join("lanes/checkpoints"));
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 /// One library's native build outputs as `LakeOptions natives` / inline `LakeOptions meta` writes them.
@@ -7243,10 +7270,11 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
     let key = base.toolchain_key();
 
     let canon_ws = crate::build::user_cache::canonical_path(workspace);
-    cache.preload_stamps(&canon_ws);
 
     // Phase 1: read & hash each `.lean` source and canonicalize its path in parallel (dropping source bytes immediately).
-    let pre: Vec<Option<(crate::artifact::Hash, PathBuf, PathBuf)>> = crate::build::par::map(modules, |m| {
+    let raw_paths: Vec<&Path> = modules.iter().map(|m| m.file.as_path()).collect();
+    let canon_paths = crate::build::user_cache::canonicalize_sources(&raw_paths);
+    let mks: Vec<Option<crate::artifact::Hash>> = crate::build::par::map(modules, |m| {
         let source = std::fs::read(&m.file).ok()?;
         let mk = crate::build::user_cache::UserCache::module_key_with_natives(
             &key,
@@ -7256,10 +7284,13 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
             native_keys.get(&m.name).map(String::as_str),
         );
         drop(source);
-        let norm_src = crate::build::user_cache::normalize_source(&m.file);
-        let real_src = crate::build::user_cache::canonical_path(&norm_src);
-        Some((mk, norm_src, real_src))
+        Some(mk)
     });
+    let pre: Vec<Option<(crate::artifact::Hash, PathBuf, PathBuf)>> = mks
+        .into_iter()
+        .zip(canon_paths)
+        .map(|(mk, (norm_src, real_src))| mk.map(|mk| (mk, norm_src, real_src)))
+        .collect();
 
     // Phase 2: topological index walk to collect candidate entries without reading/hashing `stock_files` or `reads`.
     let mut hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
@@ -7337,6 +7368,11 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
             active_indices.push((i, ck, is_iface));
             active_cands.push(cand);
         }
+    }
+    if active_cands.iter().any(crate::build::user_cache::CandidateEntry::needs_file_stamps)
+        && cache.has_index_entries()
+    {
+        cache.preload_stamps(&canon_ws);
     }
     let validated_active: Vec<Option<crate::build::user_cache::Entry>> =
         crate::build::par::map(&active_cands, |cand| {
@@ -10315,6 +10351,38 @@ mod tests {
             std::fs::read_to_string(dest.join("status.jsonl")).unwrap(),
             "new-complete\n",
             "previous complete output must be rolled back when second rename fails"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn remove_dir_all_parallel_preserves_symlink_targets() {
+        let root = std::env::temp_dir().join(format!("leap-rm-par-{}", super::unique_suffix()));
+        let _ = std::fs::remove_dir_all(&root);
+        let keep = root.join("keep");
+        std::fs::create_dir_all(&keep).unwrap();
+        std::fs::write(keep.join("sentinel.txt"), "intact").unwrap();
+
+        let target = root.join("old-build");
+        let arts = target.join("artifacts");
+        let ckpts = target.join("lanes/checkpoints");
+        std::fs::create_dir_all(&arts).unwrap();
+        std::fs::create_dir_all(&ckpts).unwrap();
+        for i in 0..20 {
+            std::fs::write(arts.join(format!("a{i}.oleap")), "x").unwrap();
+            let d = ckpts.join(i.to_string());
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("status.json"), "{}\n").unwrap();
+        }
+        std::os::unix::fs::symlink(&keep, ckpts.join("ext-link")).unwrap();
+        std::os::unix::fs::symlink("../../artifacts", ckpts.join("artifacts")).unwrap();
+
+        super::remove_dir_all_parallel(&target);
+        assert!(!target.exists(), "target build directory should be completely removed");
+        assert_eq!(
+            std::fs::read_to_string(keep.join("sentinel.txt")).unwrap(),
+            "intact",
+            "symlink target outside removed directory must remain untouched"
         );
         let _ = std::fs::remove_dir_all(&root);
     }
