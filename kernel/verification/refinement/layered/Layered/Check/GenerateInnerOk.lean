@@ -512,10 +512,7 @@ theorem declOut_rowOK {self : inductive.Recursors} {inds : List inductive.Ind}
       ∀ text, arenaCell ev.names n.val = some text → text ∈ reservedTexts → ind.d.unsafe_ = false) :
     ∀ d ∈ decls, RowOK t ev d := by
   intro d hdm
-  have hd' := forall₂_imp_mem
-    (S := fun a b => b ∈ inds.zipIdx 0 ∧ DeclOut self inds N Pv Mv Miv P M Mi Rs Is np nInds k a b) hd
-    fun _ _ hab hb => ⟨hb, hab⟩
-  obtain ⟨ik, hik, hD⟩ := forall₂_mem_left hd' hdm
+  obtain ⟨ik, hik, hD⟩ := List.Forall₂.mem_left hd hdm
   obtain ⟨iq, -, hname, -, hunsafe, hpart, -, rules, hk, -⟩ := hD
   obtain ⟨-, hget⟩ := mem_zipIdx_get hik
   rw [Nat.sub_zero] at hget

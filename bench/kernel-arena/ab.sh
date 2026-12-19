@@ -164,12 +164,16 @@ for r in $(seq 1 "$rounds"); do
   done
 done
 
+# The arena's test suite of one published round, pinned by its checksum: the live one follows the arena's newest Lean
+# and export format, which a checker of an older one rejects whole. Round 2026-12: lean4export format 3.1.0.
 tests=$cache/tests
-curl -sSfL -o "$cache/tests.tar.gz.tmp" https://arena.lean-lang.org/lean-arena-tests.tar.gz \
-  || { rm -f "$cache/tests.tar.gz.tmp"; echo "ab: failed to download arena tests" >&2; exit 1; }
-sha=$(sha256sum "$cache/tests.tar.gz.tmp" | cut -d' ' -f1)
-[ -n "$sha" ] || { rm -f "$cache/tests.tar.gz.tmp"; echo "ab: empty sha256 for arena tests" >&2; exit 1; }
+url=https://github.com/leanprover/lean-kernel-arena/releases/download/round-2026-12/lean-arena-round-2026-12-tests.tar.gz
+sha=9eed60df0425cd93b7b672c507441d21734119e40ea448f524046a93ad7354d2
 if [ "$(cat "$tests/sha256" 2>/dev/null)" != "$sha" ]; then
+  curl -sSfL -o "$cache/tests.tar.gz.tmp" "$url" \
+    || { rm -f "$cache/tests.tar.gz.tmp"; echo "ab: failed to download arena tests" >&2; exit 1; }
+  [ "$(sha256sum "$cache/tests.tar.gz.tmp" | cut -d' ' -f1)" = "$sha" ] \
+    || { rm -f "$cache/tests.tar.gz.tmp"; echo "ab: the arena tests at $url are not the pinned ones ($sha)" >&2; exit 1; }
   rm -rf "$tests.tmp"
   mkdir -p "$tests.tmp"
   tar -xzf "$cache/tests.tar.gz.tmp" -C "$tests.tmp" \
