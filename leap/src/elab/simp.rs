@@ -1633,17 +1633,21 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Lean's `simpProj`: a projection of a constructor reduced, else its structure simplified when the
-    /// projection's type does not depend on it (the proof by `Eq.ndrec` on `fun s => e = s.i`), else `dsimp`.
+    /// Lean's `simpProj`: reduce a constructor projection, else simplify its structure first and only build/check
+    /// the `Eq.ndrec` motive (`fun s => e = s.i`) when `simp` produces a proof, falling back to `dsimp` when the
+    /// projection's type depends on the structure.
     fn simp_proj(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<SRes> {
         let E::Proj(sn, i, s) = self.m.st_ref().get(e) else { unreachable!() };
-        let c = self.m.with_transparency(T::Reducible, |m| m.whnf(s))?;
         if let Some(i) = i.small()
-            && let Some(v) = self.m.project_core(c, i)?
+            && let Some(v) = self.with_simp_reductions(ctx.cfg, false, |me| me.m.project(s, i))?
         {
             return Ok(SRes::same(v));
         }
-        // The motive is built and checked outside `withSimpMetaConfig`: in the caller's `zetaDelta` (`caller_zeta`).
+        let r = self.simp(ctx, s)?;
+        let e_new = self.m.st().mk(E::Proj(sn, i, r.expr));
+        let Some(h) = r.proof else { return Ok(SRes::same(e_new)) };
+        // The motive is only needed when `simp` produces a proof, and is built and checked outside
+        // `withSimpMetaConfig`: in the caller's `zetaDelta` (`caller_zeta`).
         let (on, set) = self.caller_zeta(ctx);
         let zeta = self.m.enter_zeta_delta(on, set);
         let st = self.m.infer(s);
@@ -1662,15 +1666,20 @@ impl<C: Core> Elab<C> {
             Ok(self.m.is_type_correct(motive).then_some((st, motive)))
         });
         self.m.set_lctx(saved);
+        let proof = match motive {
+            Ok(Some((st, motive))) => (|| -> R<Option<Expr>> {
+                let refl = self.mk_eq_refl(e)?;
+                let u = self.m.get_level(st)?;
+                Ok(Some(self.mk_const_app("Eq.ndrec", &[crate::level::LevelStore::ZERO, u], &[st, s, motive, refl, r.expr, h])))
+            })(),
+            Ok(None) => Ok(None),
+            Err(err) => Err(err),
+        };
         self.m.exit_zeta_delta(zeta);
-        let Some((st, motive)) = motive? else { return Ok(SRes::same(self.dsimp(ctx, e)?)) };
-        let r = self.simp(ctx, s)?;
-        let e_new = self.m.st().mk(E::Proj(sn, i, r.expr));
-        let Some(h) = r.proof else { return Ok(SRes::same(e_new)) };
-        let refl = self.mk_eq_refl(e)?;
-        let u = self.m.get_level(st)?;
-        let h_new = self.mk_const_app("Eq.ndrec", &[crate::level::LevelStore::ZERO, u], &[st, s, motive, refl, r.expr, h]);
-        Ok(SRes::new(e_new, Some(h_new)))
+        match proof? {
+            Some(h_new) => Ok(SRes::new(e_new, Some(h_new))),
+            None => Ok(SRes::same(self.dsimp(ctx, e)?)),
+        }
     }
 
     /// The first `@[congr]` theorem for `e`'s head constant that rewrites a part of `e`.
@@ -5990,6 +5999,167 @@ mod rewrite_tests {
         let unreduced = el.m.st.app(lam, alias);
         let r = el.try_theorem(&mut ctx, unreduced, LocalProof::Term(h, Levels(0)), false, false, 0, &label).unwrap();
         assert!(r.is_some_and(|r| el.m.st_ref().expr_eqv(r.expr, term)));
+    }
+
+    /// Lean 4.37's `simpProj` simplifies the projected structure before checking the `Eq.ndrec` motive:
+    /// a dependent projection whose base produces no proof still visits the base (realizing `congr_simp`),
+    /// falls back to `dsimp` when a proof rewrite hits a dependent motive, and builds `Eq.ndrec` for a
+    /// non-dependent field.
+    #[test]
+    fn simp_proj_visits_base_before_checking_dependent_motive() {
+        let mut st = Store::empty();
+        let (eq_n, eq_refl_n, eq_rec_n, eq_ndrec_n) =
+            (st.names.of("Eq"), st.names.of("Eq.refl"), st.names.of("Eq.rec"), st.names.of("Eq.ndrec"));
+        let (u_n, u1_n, u2_n, alpha_n, a_n, x_n, h_n, m_n) = (
+            st.names.of("u"),
+            st.names.of("u1"),
+            st.names.of("u2"),
+            st.names.of("α"),
+            st.names.of("a"),
+            st.names.of("x"),
+            st.names.of("h"),
+            st.names.of("motive"),
+        );
+        let (nat_n, true_n, ops_n, ops_mk_n, my_ops_n, other_ops_n, h_eq_n, aux_n, f_n, n_n, t_n) = (
+            st.names.of("Nat"),
+            st.names.of("True"),
+            st.names.of("Ops"),
+            st.names.of("Ops.mk"),
+            st.names.of("myOps"),
+            st.names.of("otherOps"),
+            st.names.of("hEq"),
+            st.names.of("Aux"),
+            st.names.of("f"),
+            st.names.of("n"),
+            st.names.of("t"),
+        );
+        let one = st.lv.one();
+        let two = st.lv.succ(one);
+        let u = st.lv.param(u_n);
+        let u1 = st.lv.param(u1_n);
+        let u2 = st.lv.param(u2_n);
+        let prop = st.prop();
+        let type0 = st.sort(one);
+        let type1 = st.sort(two);
+        let sort_u = st.sort(u);
+        let sort_u1 = st.sort(u1);
+        let sort_u2 = st.sort(u2);
+        let b0 = st.bvar(0);
+        let b1 = st.bvar(1);
+        let b2 = st.bvar(2);
+        let b3 = st.bvar(3);
+        let b4 = st.bvar(4);
+
+        // Eq.{u} : {α : Sort u} → α → α → Prop
+        let eq_ty = st.pi(Name::ANON, BI::Default, b1, prop);
+        let eq_ty = st.pi(Name::ANON, BI::Default, b0, eq_ty);
+        let eq_ty = st.pi(alpha_n, BI::Implicit, sort_u, eq_ty);
+        let eq_u = st.cnst(eq_n, &[u]);
+        // Eq.refl.{u} : {α : Sort u} → (a : α) → Eq.{u} α a a
+        let eq_refl_body = st.apps(eq_u, &[b1, b0, b0]);
+        let eq_refl_ty = st.pi(a_n, BI::Default, b0, eq_refl_body);
+        let eq_refl_ty = st.pi(alpha_n, BI::Implicit, sort_u, eq_refl_ty);
+        // Eq.rec.{u1, u2}
+        let eq_u2 = st.cnst(eq_n, &[u2]);
+        let eq_refl_u2 = st.cnst(eq_refl_n, &[u2]);
+        let eq_a_x_motive = st.apps(eq_u2, &[b2, b1, b0]);
+        let motive_rec_ty = st.pi(Name::ANON, BI::Default, eq_a_x_motive, sort_u1);
+        let motive_rec_ty = st.pi(x_n, BI::Default, b1, motive_rec_ty);
+        let refl_a = st.apps(eq_refl_u2, &[b2, b1]);
+        let base_rec = st.apps(b0, &[b1, refl_a]);
+        let eq_a_x_arg = st.apps(eq_u2, &[b4, b3, b0]);
+        let ret_rec = st.apps(b3, &[b1, b0]);
+        let eq_rec_ty = st.pi(h_n, BI::Default, eq_a_x_arg, ret_rec);
+        let eq_rec_ty = st.pi(x_n, BI::Implicit, b3, eq_rec_ty);
+        let eq_rec_ty = st.pi(Name::ANON, BI::Default, base_rec, eq_rec_ty);
+        let eq_rec_ty = st.pi(m_n, BI::Implicit, motive_rec_ty, eq_rec_ty);
+        let eq_rec_ty = st.pi(a_n, BI::Implicit, b0, eq_rec_ty);
+        let eq_rec_ty = st.pi(alpha_n, BI::Implicit, sort_u2, eq_rec_ty);
+        // Eq.ndrec.{u1, u2}
+        let motive_nd_ty = st.pi(x_n, BI::Default, b1, sort_u1);
+        let base_nd = st.app(b0, b1);
+        let eq_a_x_nd = st.apps(eq_u2, &[b4, b3, b0]);
+        let ret_nd = st.app(b3, b1);
+        let eq_ndrec_ty = st.pi(Name::ANON, BI::Default, eq_a_x_nd, ret_nd);
+        let eq_ndrec_ty = st.pi(x_n, BI::Implicit, b3, eq_ndrec_ty);
+        let eq_ndrec_ty = st.pi(Name::ANON, BI::Default, base_nd, eq_ndrec_ty);
+        let eq_ndrec_ty = st.pi(m_n, BI::Implicit, motive_nd_ty, eq_ndrec_ty);
+        let eq_ndrec_ty = st.pi(a_n, BI::Implicit, b0, eq_ndrec_ty);
+        let eq_ndrec_ty = st.pi(alpha_n, BI::Implicit, sort_u2, eq_ndrec_ty);
+
+        let nat_e = st.cnst(nat_n, &[]);
+        let true_e = st.cnst(true_n, &[]);
+        let ops_e = st.cnst(ops_n, &[]);
+        // Ops.mk : (Aux : Type 0) → (f : Aux → Nat) → Ops
+        let f_field_ty = st.pi(Name::ANON, BI::Default, b0, nat_e);
+        let ops_mk_ty = st.pi(f_n, BI::Default, f_field_ty, ops_e);
+        let ops_mk_ty = st.pi(aux_n, BI::Default, type0, ops_mk_ty);
+        // myOps : Nat → True → Ops
+        let my_ops_ty = st.pi(t_n, BI::Default, true_e, ops_e);
+        let my_ops_ty = st.pi(n_n, BI::Default, nat_e, my_ops_ty);
+        // hEq : ∀ (n : Nat) (t : True), Eq.{2} Ops (myOps n t) otherOps
+        let my_ops_c = st.cnst(my_ops_n, &[]);
+        let other_ops_c = st.cnst(other_ops_n, &[]);
+        let eq_2 = st.cnst(eq_n, &[two]);
+        let my_ops_app = st.apps(my_ops_c, &[b1, b0]);
+        let h_eq_body = st.apps(eq_2, &[ops_e, my_ops_app, other_ops_c]);
+        let h_eq_ty = st.pi(t_n, BI::Default, true_e, h_eq_body);
+        let h_eq_ty = st.pi(n_n, BI::Default, nat_e, h_eq_ty);
+
+        let decls = vec![
+            Const { name: eq_n, lparams: vec![u_n], ty: eq_ty, kind: Kind::Axiom, unsafe_: false },
+            Const { name: eq_refl_n, lparams: vec![u_n], ty: eq_refl_ty, kind: Kind::Axiom, unsafe_: false },
+            Const { name: eq_rec_n, lparams: vec![u1_n, u2_n], ty: eq_rec_ty, kind: Kind::Axiom, unsafe_: false },
+            Const { name: eq_ndrec_n, lparams: vec![u1_n, u2_n], ty: eq_ndrec_ty, kind: Kind::Axiom, unsafe_: false },
+            Const { name: nat_n, lparams: vec![], ty: type0, kind: Kind::Axiom, unsafe_: false },
+            Const { name: true_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false },
+            Const {
+                name: ops_n,
+                lparams: vec![],
+                ty: type1,
+                kind: Kind::Induct { nparams: 0, nindices: 0, all: vec![ops_n], ctors: vec![ops_mk_n], is_rec: false, reflexive: false, nnested: 0 },
+                unsafe_: false,
+            },
+            Const {
+                name: ops_mk_n,
+                lparams: vec![],
+                ty: ops_mk_ty,
+                kind: Kind::Ctor { induct: ops_n, cidx: 0, nparams: 0, nfields: 2 },
+                unsafe_: false,
+            },
+            Const { name: my_ops_n, lparams: vec![], ty: my_ops_ty, kind: Kind::Axiom, unsafe_: false },
+            Const { name: other_ops_n, lparams: vec![], ty: ops_e, kind: Kind::Axiom, unsafe_: false },
+            Const { name: h_eq_n, lparams: vec![], ty: h_eq_ty, kind: Kind::Axiom, unsafe_: false },
+        ];
+        let mut el = Elab::new(Meta::new(st, Env::new(decls), Default::default()));
+        el.enable_realizations(my_ops_n);
+
+        let n_fv = el.m.push_local(n_n, nat_e, None, BI::Default, false);
+        let t_fv = el.m.push_local(t_n, true_e, None, BI::Default, false);
+        let base = el.m.st.apps(my_ops_c, &[n_fv, t_fv]);
+        let dep_proj = el.m.st.mk(E::Proj(ops_n, ProjIndex::Small(1), base));
+        let nondep_proj = el.m.st.mk(E::Proj(ops_n, ProjIndex::Small(0), base));
+
+        // 1. Dependent projection with no rewrite proof still simplifies the base and realizes `myOps.congr_simp`.
+        let mut ctx = SimpCtx::new(Vec::new(), SimpCfg::default());
+        let r = el.simp(&mut ctx, dep_proj).unwrap();
+        assert_eq!(r.expr, dep_proj);
+        assert!(r.proof.is_none());
+        let congr_name = el.m.st.names.str(my_ops_n, "congr_simp");
+        assert!(el.m.find(congr_name).is_some(), "expected myOps.congr_simp to be realized through dependent projection");
+
+        // 2. Dependent projection whose base rewrites with a proof falls back to `dsimp` without an ill-typed `Eq.ndrec`.
+        let mut ctx_rw = SimpCtx::new(Vec::new(), SimpCfg::default());
+        el.add_local_thm(&mut ctx_rw, h_eq_n, false, false, 1000).unwrap();
+        let r_dep = el.simp(&mut ctx_rw, dep_proj).unwrap();
+        assert_eq!(r_dep.expr, dep_proj);
+        assert!(r_dep.proof.is_none());
+
+        // 3. Non-dependent projection whose base rewrites with a proof uses `Eq.ndrec`.
+        let r_nondep = el.simp(&mut ctx_rw, nondep_proj).unwrap();
+        let expected_nondep = el.m.st.mk(E::Proj(ops_n, ProjIndex::Small(0), other_ops_c));
+        assert_eq!(r_nondep.expr, expected_nondep);
+        assert!(r_nondep.proof.is_some());
     }
 }
 
