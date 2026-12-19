@@ -5135,11 +5135,381 @@ private theorem encode_hints_step {own : Option InputId}
       exact ⟨s15, hs15, hmono15, fun hcap => by
         simp only [hi2, hweBuf hcap, Std.bind_ok, Std.uncurry]⟩
 
+private theorem stream_bootstrap_modules_loop0_loop0_sim {own : Option InputId}
+    {out : flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File)}
+    {inp : parse.Input} {buf : alloc.vec.Vec U8}
+    {module : U32} {a : Array U8 32#usize}
+    {iter : core.slice.iter.Iter (U32 × Array U8 32#usize)} {module1 : U32}
+    {installed : alloc.sync.Arc parse.artifact.Installed}
+    {nm : Slice U8} {name_len direct_len : U32} {i1 : parse.artifact.Installed}
+    {iter1 : core.slice.iter.Iter U32} {s : Str} {i2 i3 : Usize} {s1 : Str}
+    {a1 : alloc.sync.Arc Str} {a2 a3 : Array U8 32#usize}
+    {p : parse.artifact.manifest.Provenance} {v : alloc.vec.Vec U32}
+    {ir : parse.artifact.InstalledRows} {s2 : Str}
+    {σ σ_end : ReplyState} {sk : Sink} {q rest : Cursor pureSignature}
+    {res : _root_.Sum (core.result.Result Unit core.io.error.Error ×
+      flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File))
+      (flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) ×
+        parse.Input × alloc.vec.Vec U8)}
+    (hrel : SimpleReplies pureClosures own σ q σ_end)
+    (hs : σ.staged = some sk)
+    (hrun : (Twin.Body.Kernel.parse.artifact.io.bootstrap.stream_bootstrap_modules_loop0_loop0.i1220068017.LeapRefinement.Host.Twin.Bodies.L005_5
+      out inp buf module a iter module1 installed nm name_len direct_len i1 iter1 s i2 i3 s1 a1 a2 a3 p v ir s2).eval
+      (Twin.Body.Kernel.parse.artifact.io.bootstrap.stream_bootstrap_modules_loop0_loop0.i1220068017.LeapRefinement.Host.Twin.Bodies.L005_5
+      out inp buf module a iter module1 installed nm name_len direct_len i1 iter1 s i2 i3 s1 a1 a2 a3 p v ir s2).entry q =
+      .ok (res, rest)) :
+    ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
+      (∀ p', res = .inl p' → p'.1 ≠ .Ok ()) ∧
+      ∀ w' inp' buf', res = .inr (w', inp', buf') →
+        ∃ sk', σ'.staged = some sk' ∧ sk.pos ≤ sk'.pos ∧
+          ∀ _hcap : sk'.pos ≤ U64.max,
+            parse.artifact.io.bootstrap.stream_bootstrap_modules_loop0_loop0
+              (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
+              (writerOfSink out sk) inp buf module a iter module1 installed nm name_len direct_len
+              i1 iter1 s i2 i3 s1 a1 a2 a3 p v ir s2 =
+              .ok (.inr (writerOfSink w' sk', inp', buf')) := by
+  rw [Twin.Body.Kernel.parse.artifact.io.bootstrap.stream_bootstrap_modules_loop0_loop0.i1220068017.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  let P : Unit →
+      (flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) × parse.Input ×
+        alloc.vec.Vec U8 × U32 × Array U8 32#usize ×
+        core.slice.iter.Iter (U32 × Array U8 32#usize) × U32 ×
+        alloc.sync.Arc parse.artifact.Installed × Slice U8 × U32 × U32 ×
+        parse.artifact.Installed × core.slice.iter.Iter U32 × Str × Usize × Usize × Str ×
+        alloc.sync.Arc Str × Array U8 32#usize × Array U8 32#usize ×
+        parse.artifact.manifest.Provenance × alloc.vec.Vec U32 × parse.artifact.InstalledRows × Str) →
+      Cursor pureSignature →
+      _root_.Sum (core.result.Result Unit core.io.error.Error ×
+        flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File))
+        (flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) ×
+          parse.Input × alloc.vec.Vec U8) →
+      Cursor pureSignature → Prop :=
+    fun _ st q0 res0 rest0 =>
+      ∀ σ0 σ_e sk0, SimpleReplies pureClosures own σ0 q0 σ_e → σ0.staged = some sk0 →
+        ∃ σ', SimpleReplies pureClosures own σ' rest0 σ_e ∧
+          (∀ p', res0 = .inl p' → p'.1 ≠ .Ok ()) ∧
+          ∀ w' inp' buf', res0 = .inr (w', inp', buf') →
+            ∃ sk', σ'.staged = some sk' ∧ sk0.pos ≤ sk'.pos ∧
+              ∀ _hcap : sk'.pos ≤ U64.max,
+                parse.artifact.io.bootstrap.stream_bootstrap_modules_loop0_loop0
+                  (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
+                  (writerOfSink st.1 sk0) st.2.1 st.2.2.1 st.2.2.2.1 st.2.2.2.2.1
+                  st.2.2.2.2.2.1 st.2.2.2.2.2.2.1 st.2.2.2.2.2.2.2.1 st.2.2.2.2.2.2.2.2.1
+                  st.2.2.2.2.2.2.2.2.2.1 st.2.2.2.2.2.2.2.2.2.2.1 st.2.2.2.2.2.2.2.2.2.2.2.1
+                  st.2.2.2.2.2.2.2.2.2.2.2.2.1 st.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+                  st.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 st.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+                  st.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 st.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+                  st.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 st.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+                  st.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 st.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+                  st.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 st.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 =
+                  .ok (.inr (writerOfSink w' sk', inp', buf'))
+  exact Body.mutual_spec (spec := P) _
+    (fun i st calls oracle q0 res0 rest0 hrun0 σ0 σ_e sk0 hrel0 hs0 => by
+      cases i
+      rcases st with ⟨out0, inp0, buf0, m0, a0, it0, m1, inst0, nm0, nl0, dl0, i10, it10,
+        s0s, i20, i30, s10, a10, a20, a30, p0, v0, ir0, s20⟩
+      obtain ⟨⟨o, it11⟩, hnext, hrun1⟩ := bind_lift_ok hrun0
+      obtain ⟨s3, q1, hs3Run, hrun2⟩ := MBody.evalWith_bind_ok hrun1
+      cases o with
+      | none =>
+        obtain ⟨b, hb, hs3Run⟩ := bind_lift_ok hs3Run
+        obtain ⟨s4, q1a, hs4Run, hs3Run⟩ := MBody.evalWith_bind_ok hs3Run
+        have hs4Step : ∃ σ1a, SimpleReplies pureClosures own σ1a q1a σ_e ∧
+            (∀ p', s4 = .inr p' → p'.1 ≠ .Ok ()) ∧
+            ∀ out1 buf1, s4 = .inl (out1, buf1) →
+              ∃ sk1a, σ1a.staged = some sk1a ∧ sk0.pos ≤ sk1a.pos ∧
+                ∀ _hcap : sk1a.pos ≤ U64.max,
+                  (if b = true then Result.ok (Sum.inl (writerOfSink out0 sk0, buf0))
+                   else do
+                     let (r, out1') ← flat.writer.Writer.put (ByteBuf.writeInst defaultIoErr)
+                       (ByteBuf.seekInst defaultIoErr) (writerOfSink out0 sk0) flat.BOOTSTRAP (alloc.vec.Vec.deref buf0)
+                     match r with
+                     | .Ok _ => do
+                       let buf1' ← alloc.vec.Vec.clear alloc.alloc.Global buf0
+                       Result.ok (Sum.inl (out1', buf1'))
+                     | .Err _ => Result.ok (Sum.inr (r, out1'))) =
+                    .ok (.inl (writerOfSink out1 sk1a, buf1)) := by
+          by_cases hbt : b = true
+          · rw [evalWith_dite_pos hbt] at hs4Run
+            obtain ⟨hfin, hq⟩ := MBody.evalWith_lift_ok hs4Run
+            rw [← hq] at hrel0
+            cases Result.ok_injective hfin
+            refine ⟨σ0, hrel0, (fun _ h => by cases h), fun out1 buf1 heq => ?_⟩
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Sum.inl.inj heq)
+            exact ⟨sk0, hs0, le_rfl, fun _ => by simp [hbt]⟩
+          · rw [evalWith_dite_neg hbt] at hs4Run
+            obtain ⟨⟨r, out1⟩, q1b, hput, hs4Run⟩ := bind_body_ok hs4Run
+            obtain ⟨σ1b, hrel1b, hputSim⟩ := writer_put_sim hrel0 hs0 hput
+            obtain ⟨hfin, hq⟩ := MBody.evalWith_lift_ok hs4Run
+            rw [← hq] at hrel1b
+            cases r with
+            | Err e =>
+              cases Result.ok_injective hfin
+              exact ⟨σ1b, hrel1b, (fun p' hp' hc => by cases Sum.inr.inj hp'; cases hc),
+                (fun _ _ h => by cases h)⟩
+            | Ok _ =>
+              obtain ⟨buf1, hclr, hfin⟩ := bind_eq_ok hfin
+              cases Result.ok_injective hfin
+              obtain ⟨sk1b, hsk1b, hmono1b, hputBuf⟩ := hputSim out1 rfl
+              refine ⟨σ1b, hrel1b, (fun _ h => by cases h), fun out1' buf1' heq => ?_⟩
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Sum.inl.inj heq)
+              exact ⟨sk1b, hsk1b, hmono1b, fun hcap => by
+                simp only [hbt, Bool.false_eq_true, ↓reduceIte]
+                rw [hputBuf hcap, Std.bind_ok]; simp only [hclr, Std.bind_ok]⟩
+        obtain ⟨σ1a, hrel1a, hs4Err, hs4Ok⟩ := hs4Step
+        cases s4 with
+        | inr p1 =>
+          obtain ⟨hfin, hq⟩ := MBody.evalWith_lift_ok hs3Run
+          rw [← hq] at hrel1a
+          cases Result.ok_injective hfin
+          obtain ⟨hfin2, hq2⟩ := MBody.evalWith_lift_ok hrun2
+          rw [← hq2] at hrel1a
+          cases Result.ok_injective hfin2
+          exact ⟨σ1a, hrel1a, fun p' hp' => by cases Sum.inl.inj hp'; exact hs4Err p' rfl,
+            fun _ _ _ h => by cases h⟩
+        | inl ob1 =>
+          rcases ob1 with ⟨out1, buf1⟩
+          obtain ⟨sk1a, hsk1a, hmono1a, hs4Buf⟩ := hs4Ok out1 buf1 rfl
+          obtain ⟨i4, hi4, hs3Run⟩ := bind_lift_ok hs3Run
+          obtain ⟨s5, hs5, hs3Run⟩ := bind_lift_ok hs3Run
+          obtain ⟨⟨r2, out2⟩, q1c, hput2, hs3Run⟩ := bind_body_ok hs3Run
+          obtain ⟨σ1c, hrel1c, hput2Sim⟩ := writer_put_sim hrel1a hsk1a hput2
+          obtain ⟨hfin, hq⟩ := MBody.evalWith_lift_ok hs3Run
+          rw [← hq] at hrel1c
+          cases r2 with
+          | Err e =>
+            cases Result.ok_injective hfin
+            obtain ⟨hfin2, hq2⟩ := MBody.evalWith_lift_ok hrun2
+            rw [← hq2] at hrel1c
+            cases Result.ok_injective hfin2
+            exact ⟨σ1c, hrel1c, (fun p' hp' hc => by cases Sum.inl.inj hp'; cases hc),
+              (fun _ _ _ h => by cases h)⟩
+          | Ok _ =>
+            cases Result.ok_injective hfin
+            obtain ⟨sk1c, hsk1c, hmono1c, hput2Buf⟩ := hput2Sim out2 rfl
+            obtain ⟨hfin2, hq2⟩ := MBody.evalWith_lift_ok hrun2
+            rw [← hq2] at hrel1c
+            cases Result.ok_injective hfin2
+            refine ⟨σ1c, hrel1c, (fun _ h => by cases h), fun w' inp' buf' heq => ?_⟩
+            obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Sum.inr.inj heq)
+            refine ⟨sk1c, hsk1c, Nat.le_trans hmono1a hmono1c, fun hcap => ?_⟩
+            rw [parse.artifact.io.bootstrap.stream_bootstrap_modules_loop0_loop0]
+            simp only [hnext, hb, Std.bind_ok]
+            rw [hs4Buf (Nat.le_trans hmono1c hcap), Std.bind_ok]
+            simp only [hi4, hs5, hput2Buf hcap, Std.bind_ok]
+      | some id =>
+        obtain ⟨a4, ha4, hs3Run⟩ := bind_lift_ok hs3Run
+        obtain ⟨s4, hs4, hs3Run⟩ := bind_lift_ok hs3Run
+        obtain ⟨buf1, hbuf1, hs3Run⟩ := bind_lift_ok hs3Run
+        obtain ⟨i5, hi5, hs3Run⟩ := bind_lift_ok hs3Run
+        by_cases hge : buf1.len ≥ i5
+        · rw [evalWith_dite_pos hge] at hs3Run
+          obtain ⟨⟨r, out1⟩, q1b, hput, hs3Run⟩ := bind_body_ok hs3Run
+          obtain ⟨σ1b, hrel1b, hputSim⟩ := writer_put_sim hrel0 hs0 hput
+          obtain ⟨hfin, hq⟩ := MBody.evalWith_lift_ok hs3Run
+          rw [← hq] at hrel1b
+          cases r with
+          | Err e =>
+            cases Result.ok_injective hfin
+            obtain ⟨hfin2, hq2⟩ := MBody.evalWith_lift_ok hrun2
+            rw [← hq2] at hrel1b
+            cases Result.ok_injective hfin2
+            exact ⟨σ1b, hrel1b, (fun p' hp' hc => by cases Sum.inl.inj hp'; cases hc),
+              (fun _ _ _ h => by cases h)⟩
+          | Ok _ =>
+            obtain ⟨buf2, hclr, hfin⟩ := bind_eq_ok hfin
+            cases Result.ok_injective hfin
+            obtain ⟨sk1b, hsk1b, hmono1b, hputBuf⟩ := hputSim out1 rfl
+            have hcall := MBody.evalWith_call_ok hrun2
+            obtain ⟨σ', hrel', hne, hrec⟩ := oracle ()
+              (out1, inp0, buf2, m0, a0, it0, m1, inst0, nm0, nl0, dl0, i10, it11,
+                s0s, i20, i30, s10, a10, a20, a30, p0, v0, ir0, s20)
+              q1 res0 rest0 hcall σ1b σ_e sk1b hrel1b hsk1b
+            refine ⟨σ', hrel', hne, fun w' inp' buf' heq => ?_⟩
+            obtain ⟨sk', hsk', hmono2, hrecBuf⟩ := hrec w' inp' buf' heq
+            refine ⟨sk', hsk', Nat.le_trans hmono1b hmono2, fun hcap => ?_⟩
+            rw [parse.artifact.io.bootstrap.stream_bootstrap_modules_loop0_loop0]
+            simp only [hnext, ha4, hs4, hbuf1, hi5, hge, ↓reduceIte, Std.bind_ok]
+            rw [hputBuf (Nat.le_trans hmono2 hcap), Std.bind_ok]
+            simp only [hclr, Std.bind_ok]
+            exact hrecBuf hcap
+        · rw [evalWith_dite_neg hge] at hs3Run
+          obtain ⟨hfin, hq⟩ := MBody.evalWith_lift_ok hs3Run
+          rw [← hq] at hrel0
+          cases Result.ok_injective hfin
+          have hcall := MBody.evalWith_call_ok hrun2
+          obtain ⟨σ', hrel', hne, hrec⟩ := oracle ()
+            (out0, inp0, buf1, m0, a0, it0, m1, inst0, nm0, nl0, dl0, i10, it11,
+              s0s, i20, i30, s10, a10, a20, a30, p0, v0, ir0, s20)
+            q1 res0 rest0 hcall σ0 σ_e sk0 hrel0 hs0
+          refine ⟨σ', hrel', hne, fun w' inp' buf' heq => ?_⟩
+          obtain ⟨sk', hsk', hmono2, hrecBuf⟩ := hrec w' inp' buf' heq
+          refine ⟨sk', hsk', hmono2, fun hcap => ?_⟩
+          rw [parse.artifact.io.bootstrap.stream_bootstrap_modules_loop0_loop0]
+          simp only [hnext, ha4, hs4, hbuf1, hi5, hge, ↓reduceIte, Std.bind_ok]
+          exact hrecBuf hcap)
+    () (out, inp, buf, module, a, iter, module1, installed, nm, name_len, direct_len,
+      i1, iter1, s, i2, i3, s1, a1, a2, a3, p, v, ir, s2) q res rest hrun σ σ_end sk hrel hs
+
+private theorem stream_bootstrap_modules_loop0_sim {own : Option InputId}
+    {iter : core.slice.iter.Iter (U32 × Array U8 32#usize)}
+    {out : flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File)}
+    {inp : parse.Input} {buf : alloc.vec.Vec U8}
+    {σ σ_end : ReplyState} {sk : Sink} {q rest : Cursor pureSignature}
+    {res : core.result.Result Unit core.io.error.Error ×
+      flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File)}
+    (hrel : SimpleReplies pureClosures own σ q σ_end)
+    (hs : σ.staged = some sk)
+    (hrun : (Twin.Body.Kernel.parse.artifact.io.bootstrap.stream_bootstrap_modules_loop0.i2164871905.LeapRefinement.Host.Twin.Bodies.L005_5
+      iter out inp buf).eval
+      (Twin.Body.Kernel.parse.artifact.io.bootstrap.stream_bootstrap_modules_loop0.i2164871905.LeapRefinement.Host.Twin.Bodies.L005_5
+      iter out inp buf).entry q = .ok (res, rest)) :
+    ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
+      ∀ w', res = (.Ok (), w') →
+        ∃ sk', σ'.staged = some sk' ∧ sk.pos ≤ sk'.pos ∧
+          ∀ _hcap : sk'.pos ≤ U64.max,
+            parse.artifact.io.bootstrap.stream_bootstrap_modules_loop0
+              (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
+              iter (writerOfSink out sk) inp buf =
+              .ok (.Ok (), writerOfSink w' sk') := by
+  rw [Twin.Body.Kernel.parse.artifact.io.bootstrap.stream_bootstrap_modules_loop0.i2164871905.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  let P : Unit →
+      (core.slice.iter.Iter (U32 × Array U8 32#usize) ×
+        flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) ×
+        parse.Input × alloc.vec.Vec U8) →
+      Cursor pureSignature →
+      (core.result.Result Unit core.io.error.Error ×
+        flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File)) →
+      Cursor pureSignature → Prop :=
+    fun _ st q0 res0 rest0 =>
+      ∀ σ0 σ_e sk0, SimpleReplies pureClosures own σ0 q0 σ_e → σ0.staged = some sk0 →
+        ∃ σ', SimpleReplies pureClosures own σ' rest0 σ_e ∧
+          ∀ w', res0 = (.Ok (), w') →
+            ∃ sk', σ'.staged = some sk' ∧ sk0.pos ≤ sk'.pos ∧
+              ∀ _hcap : sk'.pos ≤ U64.max,
+                parse.artifact.io.bootstrap.stream_bootstrap_modules_loop0
+                  (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
+                  st.1 (writerOfSink st.2.1 sk0) st.2.2.1 st.2.2.2 =
+                  .ok (.Ok (), writerOfSink w' sk')
+  exact Body.mutual_spec (spec := P) _
+    (fun i st calls oracle q0 res0 rest0 hrun0 σ0 σ_e sk0 hrel0 hs0 => by
+      cases i
+      rcases st with ⟨it0, out0, inp0, buf0⟩
+      obtain ⟨⟨o, it1⟩, hnext, hrun1⟩ := bind_lift_ok hrun0
+      cases o with
+      | none =>
+        obtain ⟨hfin, hq⟩ := MBody.evalWith_lift_ok hrun1
+        rw [← hq] at hrel0
+        cases Result.ok_injective hfin
+        refine ⟨σ0, hrel0, fun w' hw' => ?_⟩
+        obtain ⟨-, rfl⟩ := Prod.mk.inj hw'
+        refine ⟨sk0, hs0, le_rfl, fun _ => ?_⟩
+        rw [parse.artifact.io.bootstrap.stream_bootstrap_modules_loop0]
+        simp only [hnext, Std.bind_ok]
+      | some p =>
+        rcases p with ⟨modId, hash⟩
+        obtain ⟨installed, q1, hmap, hrun1⟩ := bind_body_ok hrun1
+        have hmapSrc := storage.Map.index_L000_5_PairU32ArcInstalled_src
+          (SimpleReplies.allLegal hrel0) hmap
+        have hrel1 := simpleReplies_after_stateless (by reads_within) hrel0 hmap
+        obtain ⟨i0, hi0, hrun1⟩ := bind_lift_ok hrun1
+        obtain ⟨s0, hs0s, hrun1⟩ := bind_lift_ok hrun1
+        obtain ⟨nm, hnm, hrun1⟩ := bind_lift_ok hrun1
+        obtain ⟨rNm, hrNm, hrun1⟩ := bind_lift_ok hrun1
+        obtain ⟨nameLen, hnameLen, hrun1⟩ := bind_lift_ok hrun1
+        obtain ⟨a1, ha1, hrun1⟩ := bind_lift_ok hrun1
+        obtain ⟨s1, hs1s, hrun1⟩ := bind_lift_ok hrun1
+        obtain ⟨⟨r1, out1⟩, q2, hput1, hrun1⟩ := bind_body_ok hrun1
+        obtain ⟨σ2, hrel2, hput1Sim⟩ := writer_put_sim hrel1 hs0 hput1
+        cases r1 with
+        | Err e =>
+          obtain ⟨hfin, hq⟩ := MBody.evalWith_lift_ok hrun1
+          rw [← hq] at hrel2
+          cases Result.ok_injective hfin
+          exact ⟨σ2, hrel2, fun _ h => by cases h⟩
+        | Ok _ =>
+          obtain ⟨sk2, hsk2, hmono2, hput1Buf⟩ := hput1Sim out1 rfl
+          obtain ⟨⟨r2, out2⟩, q3, hput2, hrun1⟩ := bind_body_ok hrun1
+          obtain ⟨σ3, hrel3, hput2Sim⟩ := writer_put_sim hrel2 hsk2 hput2
+          cases r2 with
+          | Err e =>
+            obtain ⟨hfin, hq⟩ := MBody.evalWith_lift_ok hrun1
+            rw [← hq] at hrel3
+            cases Result.ok_injective hfin
+            exact ⟨σ3, hrel3, fun _ h => by cases h⟩
+          | Ok _ =>
+            obtain ⟨sk3, hsk3, hmono3, hput2Buf⟩ := hput2Sim out2 rfl
+            obtain ⟨i2, hi2, hrun1⟩ := bind_lift_ok hrun1
+            obtain ⟨r3, hr3, hrun1⟩ := bind_lift_ok hrun1
+            obtain ⟨directLen, hdirectLen, hrun1⟩ := bind_lift_ok hrun1
+            obtain ⟨a2, ha2, hrun1⟩ := bind_lift_ok hrun1
+            obtain ⟨s2, hs2s, hrun1⟩ := bind_lift_ok hrun1
+            obtain ⟨buf1, hbuf1, hrun1⟩ := bind_lift_ok hrun1
+            obtain ⟨i4, hi4, hrun1⟩ := bind_lift_ok hrun1
+            obtain ⟨iter2, hiter2, hrun1⟩ := bind_lift_ok hrun1
+            obtain ⟨s3, q4, hinner, hrun1⟩ := bind_body_ok hrun1
+            obtain ⟨σ4, hrel4, hinnerNe, hinnerSim⟩ := stream_bootstrap_modules_loop0_loop0_sim hrel3 hsk3 hinner
+            cases s3 with
+            | inl p1 =>
+              obtain ⟨hfin, hq⟩ := MBody.evalWith_lift_ok hrun1
+              rw [← hq] at hrel4
+              cases Result.ok_injective hfin
+              exact ⟨σ4, hrel4, fun w' hw' => absurd (congrArg Prod.fst hw') (hinnerNe p1 rfl)⟩
+            | inr t =>
+              rcases t with ⟨w3, inp3, buf3⟩
+              obtain ⟨sk4, hsk4, hmono4, hinnerBuf⟩ := hinnerSim w3 inp3 buf3 rfl
+              have hcall := MBody.evalWith_call_ok hrun1
+              obtain ⟨σ', hrel', hrec⟩ := oracle () (it1, w3, inp3, buf3) q4 res0 rest0 hcall σ4 σ_e sk4 hrel4 hsk4
+              refine ⟨σ', hrel', fun w' hw' => ?_⟩
+              obtain ⟨sk', hsk', hmono5, hrecBuf⟩ := hrec w' hw'
+              have hmono25 := Nat.le_trans hmono2 (Nat.le_trans hmono3 (Nat.le_trans hmono4 hmono5))
+              refine ⟨sk', hsk', hmono25, fun hcap => ?_⟩
+              have hcap4 := Nat.le_trans hmono5 hcap
+              have hcap3 := Nat.le_trans hmono4 hcap4
+              have hcap2 := Nat.le_trans hmono3 hcap3
+              rw [parse.artifact.io.bootstrap.stream_bootstrap_modules_loop0]
+              simp only [hnext, hmapSrc, hi0, hs0s, hnm, hrNm, hnameLen, ha1, hs1s,
+                hput1Buf hcap2, hput2Buf hcap3, hi2, hr3, hdirectLen, ha2, hs2s, hbuf1,
+                hi4, hiter2, hinnerBuf hcap4, Std.bind_ok]
+              exact hrecBuf hcap)
+    () (iter, out, inp, buf) q res rest hrun σ σ_end sk hrel hs
+
+private theorem stream_bootstrap_modules_sim {own : Option InputId}
+    {out : flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File)}
+    {inp : parse.Input} {sections : Slice (U32 × Array U8 32#usize)}
+    {σ σ_end : ReplyState} {sk : Sink} {q rest : Cursor pureSignature}
+    {res : core.result.Result Unit core.io.error.Error ×
+      flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File)}
+    (hrel : SimpleReplies pureClosures own σ q σ_end)
+    (hs : σ.staged = some sk)
+    (hrun : (Twin.Body.Kernel.parse.artifact.io.bootstrap.stream_bootstrap_modules.i2127379957.LeapRefinement.Host.Twin.Bodies.L005_5
+      out inp sections).eval
+      (Twin.Body.Kernel.parse.artifact.io.bootstrap.stream_bootstrap_modules.i2127379957.LeapRefinement.Host.Twin.Bodies.L005_5
+      out inp sections).entry q = .ok (res, rest)) :
+    ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
+      ∀ w', res = (.Ok (), w') →
+        ∃ sk', σ'.staged = some sk' ∧ sk.pos ≤ sk'.pos ∧
+          ∀ _hcap : sk'.pos ≤ U64.max,
+            parse.artifact.io.bootstrap.stream_bootstrap_modules
+              (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
+              (writerOfSink out sk) inp sections =
+              .ok (.Ok (), writerOfSink w' sk') := by
+  rw [Twin.Body.Kernel.parse.artifact.io.bootstrap.stream_bootstrap_modules.i2127379957.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  obtain ⟨iter, hiter, hrun⟩ := body_bind_lift_ok hrun
+  obtain ⟨σ', hrel', hloopSim⟩ := stream_bootstrap_modules_loop0_sim hrel hs hrun
+  refine ⟨σ', hrel', fun w' hw' => ?_⟩
+  obtain ⟨sk', hsk', hmono, hloopBuf⟩ := hloopSim w' hw'
+  refine ⟨sk', hsk', hmono, fun hcap => ?_⟩
+  unfold parse.artifact.io.bootstrap.stream_bootstrap_modules
+  rw [hiter, Std.bind_ok]
+  exact hloopBuf hcap
+
 private noncomputable abbrev encodeTailBody
+    (inp : parse.Input)
     (w14 : flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File))
     (lvHashes nmHashes dispHashes : alloc.vec.Vec U32)
     (declIdx fn fb : alloc.vec.Vec U32)
-    (bootstrap : Slice U8) (count : Usize) (source : U64 × U64) :
+    (bootstrap : Slice U8) (sections : Slice (U32 × Array U8 32#usize))
+    (count : Usize) (source : U64 × U64) :
     Body pureSignature (core.result.Result (alloc.io.buffered.bufwriter.BufWriter std.fs.File) core.io.error.Error) :=
   (Body.lift (storage.table (alloc.vec.Vec.deref lvHashes))).bind fun v =>
   (Twin.Body.Kernel.flat.writer.Writer.u64s.i1130280834.LeapRefinement.Host.Twin.Bodies.L005_5
@@ -5178,8 +5548,13 @@ private noncomputable abbrev encodeTailBody
                             a5.2 flat.BOOTSTRAP bootstrap).bind fun a6 =>
                           core.result.Result.casesOn a6.1
                             (fun _ =>
-                              Twin.Body.Kernel.flat.writer.Writer.finish.i3707535569.LeapRefinement.Host.Twin.Bodies.L005_5
-                                a6.2 count source)
+                              (Twin.Body.Kernel.parse.artifact.io.bootstrap.stream_bootstrap_modules.i2127379957.LeapRefinement.Host.Twin.Bodies.L005_5
+                                a6.2 inp sections).bind fun a7 =>
+                              core.result.Result.casesOn a7.1
+                                (fun _ =>
+                                  Twin.Body.Kernel.flat.writer.Writer.finish.i3707535569.LeapRefinement.Host.Twin.Bodies.L005_5
+                                    a7.2 count source)
+                                (fun e => Body.lift (Result.ok (core.result.Result.Err e))))
                             (fun e => Body.lift (Result.ok (core.result.Result.Err e))))
                         (fun e => Body.lift (Result.ok (core.result.Result.Err e))))
                     (fun e => Body.lift (Result.ok (core.result.Result.Err e))))
@@ -5189,16 +5564,18 @@ private noncomputable abbrev encodeTailBody
     (fun e => Body.lift (Result.ok (core.result.Result.Err e)))
 
 private theorem encode_tail_step {own : Option InputId}
+    {inp : parse.Input}
     {w14 : flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File)}
     {lvHashes nmHashes dispHashes : alloc.vec.Vec U32}
     {declIdx fn fb : alloc.vec.Vec U32}
-    {bootstrap : Slice U8} {count : Usize} {source : U64 × U64}
+    {bootstrap : Slice U8} {sections : Slice (U32 × Array U8 32#usize)}
+    {count : Usize} {source : U64 × U64}
     {σ15 σ_end : ReplyState} {s15 : Sink} {q15 rest : Cursor pureSignature}
     {res : core.result.Result (alloc.io.buffered.bufwriter.BufWriter std.fs.File) core.io.error.Error}
     (hrel15 : SimpleReplies pureClosures own σ15 q15 σ_end)
     (hs15 : σ15.staged = some s15)
-    (hrun : (encodeTailBody w14 lvHashes nmHashes dispHashes declIdx fn fb bootstrap count source).eval
-      (encodeTailBody w14 lvHashes nmHashes dispHashes declIdx fn fb bootstrap count source).entry q15 =
+    (hrun : (encodeTailBody inp w14 lvHashes nmHashes dispHashes declIdx fn fb bootstrap sections count source).eval
+      (encodeTailBody inp w14 lvHashes nmHashes dispHashes declIdx fn fb bootstrap sections count source).entry q15 =
       .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ bw', res = .Ok bw' →
@@ -5241,8 +5618,14 @@ private theorem encode_tail_step {own : Option InputId}
                           (ByteBuf.seekInst defaultIoErr) out10 flat.BOOTSTRAP bootstrap
                         match r18 with
                         | .Ok _ =>
-                          flat.writer.Writer.finish (ByteBuf.writeInst defaultIoErr)
-                            (ByteBuf.seekInst defaultIoErr) out11 count source
+                          let (r19, out12) ← parse.artifact.io.bootstrap.stream_bootstrap_modules
+                            (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
+                            out11 inp sections
+                          match r19 with
+                          | .Ok _ =>
+                            flat.writer.Writer.finish (ByteBuf.writeInst defaultIoErr)
+                              (ByteBuf.seekInst defaultIoErr) out12 count source
+                          | .Err e => Result.ok (core.result.Result.Err e)
                         | .Err e => Result.ok (core.result.Result.Err e)
                       | .Err e => Result.ok (core.result.Result.Err e)
                     | .Err e => Result.ok (core.result.Result.Err e)
@@ -5316,25 +5699,35 @@ private theorem encode_tail_step {own : Option InputId}
                 exact ⟨σ22, hrel22, fun _ h => by cases h⟩
               | Ok _ =>
                 obtain ⟨s22, hs22, hmono22, hwBootBuf⟩ := hwBootSim w21 rfl
-                obtain ⟨σ', hrel', hfinSim⟩ := writer_finish_sim hrel22 hs22 hrun
-                refine ⟨σ', hrel', fun bw' heq => ?_⟩
-                obtain ⟨s_end, hsEnd, hcap22, hfinBuf⟩ := hfinSim bw' heq
-                have hcap21 := Nat.le_trans hmono22 hcap22
-                have hcap20 := Nat.le_trans hmono21 hcap21
-                have hcap19 := Nat.le_trans hmono20 hcap20
-                have hcap18 := Nat.le_trans hmono19 hcap19
-                have hcap17 := Nat.le_trans hmono18 hcap18
-                have hcap16 := Nat.le_trans hmono17 hcap17
-                have hcap15 := Nat.le_trans hmono16 hcap16
-                refine ⟨s_end, hsEnd, hcap15, ?_⟩
-                rw [hvLT, Std.bind_ok, hwLTBuf hcap16, Std.bind_ok]; dsimp only [Std.uncurry]
-                rw [hdropLv, Std.bind_ok, hvNT, Std.bind_ok, hwNTBuf hcap17, Std.bind_ok]; dsimp only [Std.uncurry]
-                rw [hdropNm, Std.bind_ok, hvDT, Std.bind_ok, hwDTBuf hcap18, Std.bind_ok]; dsimp only [Std.uncurry]
-                rw [hdropDp, Std.bind_ok, hwDIBuf hcap19, Std.bind_ok]; dsimp only [Std.uncurry]
-                rw [hdropDI, Std.bind_ok, hwFNBuf hcap20, Std.bind_ok]; dsimp only [Std.uncurry]
-                rw [hdropFN, Std.bind_ok, hwFBBuf hcap21, Std.bind_ok]; dsimp only [Std.uncurry]
-                rw [hdropFB, Std.bind_ok, hwBootBuf hcap22, Std.bind_ok]; dsimp only [Std.uncurry]
-                exact hfinBuf
+                obtain ⟨⟨r19, w22⟩, q23, hwStream, hrun⟩ := body_bind_ok hrun
+                obtain ⟨σ23, hrel23, hwStreamSim⟩ := stream_bootstrap_modules_sim hrel22 hs22 hwStream
+                cases r19 with
+                | Err e =>
+                  obtain ⟨hfin, hq⟩ := body_lift_ok hrun; rw [← hq] at hrel23; cases Result.ok_injective hfin
+                  exact ⟨σ23, hrel23, fun _ h => by cases h⟩
+                | Ok _ =>
+                  obtain ⟨s23, hs23, hmono23, hwStreamBuf⟩ := hwStreamSim w22 rfl
+                  obtain ⟨σ', hrel', hfinSim⟩ := writer_finish_sim hrel23 hs23 hrun
+                  refine ⟨σ', hrel', fun bw' heq => ?_⟩
+                  obtain ⟨s_end, hsEnd, hcap23, hfinBuf⟩ := hfinSim bw' heq
+                  have hcap22 := Nat.le_trans hmono23 hcap23
+                  have hcap21 := Nat.le_trans hmono22 hcap22
+                  have hcap20 := Nat.le_trans hmono21 hcap21
+                  have hcap19 := Nat.le_trans hmono20 hcap20
+                  have hcap18 := Nat.le_trans hmono19 hcap19
+                  have hcap17 := Nat.le_trans hmono18 hcap18
+                  have hcap16 := Nat.le_trans hmono17 hcap17
+                  have hcap15 := Nat.le_trans hmono16 hcap16
+                  refine ⟨s_end, hsEnd, hcap15, ?_⟩
+                  rw [hvLT, Std.bind_ok, hwLTBuf hcap16, Std.bind_ok]; dsimp only [Std.uncurry]
+                  rw [hdropLv, Std.bind_ok, hvNT, Std.bind_ok, hwNTBuf hcap17, Std.bind_ok]; dsimp only [Std.uncurry]
+                  rw [hdropNm, Std.bind_ok, hvDT, Std.bind_ok, hwDTBuf hcap18, Std.bind_ok]; dsimp only [Std.uncurry]
+                  rw [hdropDp, Std.bind_ok, hwDIBuf hcap19, Std.bind_ok]; dsimp only [Std.uncurry]
+                  rw [hdropDI, Std.bind_ok, hwFNBuf hcap20, Std.bind_ok]; dsimp only [Std.uncurry]
+                  rw [hdropFN, Std.bind_ok, hwFBBuf hcap21, Std.bind_ok]; dsimp only [Std.uncurry]
+                  rw [hdropFB, Std.bind_ok, hwBootBuf hcap22, Std.bind_ok]; dsimp only [Std.uncurry]
+                  rw [hwStreamBuf hcap23, Std.bind_ok]; dsimp only [Std.uncurry]
+                  exact hfinBuf
 
 private theorem encode_sim {own : Option InputId}
     {inp : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}

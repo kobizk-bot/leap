@@ -18,7 +18,7 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.pa
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.artifact.arena.Encoder.name_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.artifact.arena.Encoder.name_loop1
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.artifact.arena.read_tables_loop0_loop0
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0_loop1
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0_loop1
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.artifact.io.bootstrap.read_module_loop0_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.checkers.CHECKERS
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.checkers.Pool.impl.idle

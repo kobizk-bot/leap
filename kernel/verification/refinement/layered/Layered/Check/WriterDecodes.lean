@@ -1342,7 +1342,7 @@ def WriteBootstrapDecodes : Prop :=
     encodeReply r wi si input (alloc.vec.Vec.deref reg) sections snapshot.BOOTSTRAP_SOURCE w0 = Result.ok (.Ok w) →
     (∀ (c : U64) secs, secs.length = 20 → (abs w).bytes = streamOf fp snapshot.BOOTSTRAP_SOURCE c secs →
       DirChecks (streamDir c.val secs) (bytesOfL (abs w).bytes)) →
-    ∃ d V R (tailBytes : List U8),
+    ∃ d V R, ∃ tailBytes : List U8,
       loadDirectory (formatOfWith true snapshot.BOOTSTRAP_SOURCE fp) (bytesOfL (abs w).bytes) = .ok d ∧
       decodeProjection (formatOfWith true snapshot.BOOTSTRAP_SOURCE fp) (bytesOfL (abs w).bytes) = some V ∧
       DerivedAgree (formatOfWith true snapshot.BOOTSTRAP_SOURCE fp) (bytesOfL (abs w).bytes) V ∧

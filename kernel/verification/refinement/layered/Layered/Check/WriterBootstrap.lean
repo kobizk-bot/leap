@@ -239,8 +239,10 @@ private theorem u8ListToUInt8_inj : Function.Injective u8ListToUInt8 := by
       have hxy : x = y := by
         apply UScalar.eq_of_val_eq
         have hx := congrArg UInt8.toNat h.1
-        rw [UInt8.toNat_ofNat', UInt8.toNat_ofNat', Nat.mod_eq_of_lt x.bv.isLt,
-          Nat.mod_eq_of_lt y.bv.isLt] at hx
+        rw [UInt8.toNat_ofNat', UInt8.toNat_ofNat'] at hx
+        have hxlt : x.val < 2 ^ 8 := x.bv.isLt
+        have hylt : y.val < 2 ^ 8 := y.bv.isLt
+        rw [Nat.mod_eq_of_lt hxlt, Nat.mod_eq_of_lt hylt] at hx
         exact hx
       exact congrArg₂ List.cons hxy (ih h.2)
 
@@ -424,7 +426,6 @@ private theorem bootstrap_modules_check_loop_spec (input : parse.Input)
       cases r with
       | Err _ => cases Result.ok_injective hs3
       | Ok _ =>
-        simp only [lift, alloc.sync.Arc.deref, Std.bind_ok] at hs3
         obtain ⟨r1, hr1, hs3⟩ := bind_eq_ok hs3
         cases r1 with
         | Err _ => cases Result.ok_injective hs3
@@ -925,7 +926,6 @@ private theorem bootstrap_loop1_loop1_inr_ne_ok :
       cases r with
       | Err _ => cases Result.ok_injective hs3
       | Ok _ =>
-        simp only [lift, alloc.sync.Arc.deref, Std.bind_ok] at hs3
         obtain ⟨r1', _, hs3⟩ := bind_eq_ok hs3
         cases r1' with
         | Err _ => cases Result.ok_injective hs3
@@ -1123,6 +1123,7 @@ theorem encodeBootstrapHeadLayoutSpec : EncodeBootstrapHeadLayoutSpec := by
 /-! ### 2b. Streamed per-module tail (`stream_bootstrap_modules`) -/
 
 private theorem try_from_u32_expect_val {n : Usize} {msg : Str} {v : U32}
+    {r : core.result.Result U32 core.num.error.TryFromIntError}
     (hr : core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from n = Result.ok r)
     (he : core.result.Result.expect core.num.error.TryFromIntError.Insts.CoreFmtDebug r msg = Result.ok v) :
     v.val = n.val := by
@@ -1198,10 +1199,11 @@ private theorem stream_direct_loop_spec {W : Type}
         obtain ⟨ch, hch, hs3⟩ := bind_eq_ok hs3
         have hbuf1Val : buf1.val = buf.val ++ le32U8 (iter1.slice.val[iter1.i]'hlt').val := by
           have hve := vec_extend_from_slice_val (fun _ => rfl) hbuf1
+          change buf1.val = buf.val ++ (Array.to_slice (core.num.U32.to_le_bytes (iter1.slice.val[iter1.i]'hlt'))).val at hve
           have hts : (Array.to_slice (core.num.U32.to_le_bytes (iter1.slice.val[iter1.i]'hlt'))).val =
               (core.num.U32.to_le_bytes (iter1.slice.val[iter1.i]'hlt')).val := Slice.from_val _ _
           rw [hts, to_le_bytes_eq_le32U8] at hve
-          simpa only [List.get_eq_getElem] using hve
+          exact hve
         split at hs3
         · obtain ⟨⟨r, out1⟩, hput, hs3⟩ := bind_eq_ok hs3
           cases r with
@@ -1263,7 +1265,6 @@ private theorem stream_direct_loop_spec {W : Type}
           cases r2 with
           | Err _ => cases Result.ok_injective hs3
           | Ok _ =>
-            cases Result.ok_injective hs3
             have hstep1 : buf1.val = [] ∧ ∃ d1 c1, WriterAt abs out1 d1 c1 ∧
                 ∀ j, secView d1 c1 j =
                   if j = flat.BOOTSTRAP.val - 1 then secView d0 c0 j ++ buf.val else secView d0 c0 j := by
@@ -1276,7 +1277,7 @@ private theorem stream_direct_loop_spec {W : Type}
                   cases hbv : buf.val with
                   | nil => rfl
                   | cons _ _ =>
-                    simp only [alloc.vec.Vec.len, hbv, List.length_cons] at hb
+                    simp only [hbv, List.isEmpty_cons] at hb
                     cases Result.ok_injective hb
                 exact ⟨hnil, d0, c0, hx0, fun j => by rw [hnil]; split <;> simp⟩
               | false =>
@@ -1287,11 +1288,12 @@ private theorem stream_direct_loop_spec {W : Type}
                 | Ok _ =>
                   obtain ⟨buf1', hbuf1', hs4'⟩ := bind_eq_ok hs4'
                   cases Result.ok_injective hs4'
-                  have hnil : buf1'.val = [] := by
+                  have hnil : buf1.val = [] := by
                     unfold alloc.vec.Vec.clear at hbuf1'
                     cases Result.ok_injective hbuf1'; rfl
                   obtain ⟨d1, c1, hx1, -, -, hv1⟩ := put_view hs hx0 hput1
                   exact ⟨hnil, d1, c1, hx1, fun j => by simpa [alloc.vec.Vec.deref] using hv1 j⟩
+            cases Result.ok_injective hs3
             obtain ⟨hbuf1Nil, d1, c1, hx1, hv1⟩ := hstep1
             obtain ⟨dF, cF, hxF, -, -, hv2⟩ := put_view hs hx1 hput2
             refine ⟨rfl, hbuf1Nil, dF, cF, hxF, fun j => ?_⟩
@@ -1455,7 +1457,7 @@ private theorem stream_modules_loop_spec {W : Type}
         obtain ⟨s3, hs3, hcall⟩ := bind_eq_ok hcall
         cases s3 with
         | inl p1 =>
-          have hp1 : p1 = (.Ok (), out') := (Result.ok_injective hcall).symm
+          have hp1 : p1 = (.Ok (), out') := Result.ok_injective hcall
           subst hp1
           exact (stream_direct_loop_inl_ne_ok _ out2 buf1 out' hs3).elim
         | inr t =>
@@ -1482,8 +1484,15 @@ private theorem stream_modules_loop_spec {W : Type}
             (try_from_u32_expect_val hrDir hdirectLen).trans (alloc.vec.Vec.len_val _)
           have hbuf1Val : buf1.val = le32U8 (inst : parse.artifact.Installed).direct.val.length := by
             have hve := vec_extend_from_slice_val (fun _ => rfl) hbuf1
-            rw [hbufNil, List.nil_append, Slice.from_val, to_le_bytes_eq_le32U8, hdirVal] at hve
+            have hts : (Array.to_slice (core.num.U32.to_le_bytes directLen)).val =
+                (core.num.U32.to_le_bytes directLen).val := Slice.from_val _ _
+            rw [hbufNil, List.nil_append, hts, to_le_bytes_eq_le32U8, hdirVal] at hve
             exact hve
+          have hnmTs : (Array.to_slice (core.num.U32.to_le_bytes nameLen)).val =
+              le32U8 (inst : parse.artifact.Installed).«name».val.length := by
+            have hts : (Array.to_slice (core.num.U32.to_le_bytes nameLen)).val =
+                (core.num.U32.to_le_bytes nameLen).val := Slice.from_val _ _
+            rw [hts, to_le_bytes_eq_le32U8, hnmVal]
           have hchunk := hmodChunk iter.i hlt' inst tblBytes hlk' htbl'
           refine ⟨dF, cF, hxF, fun j => ?_⟩
           rw [hvF j, hv3 j, hv2 j, hv1 j]
@@ -1493,23 +1502,28 @@ private theorem stream_modules_loop_spec {W : Type}
                 modChunk iter.i hlt' ::
                 List.ofFn (n := sections.val.length - (iter.i + 1)) fun k =>
                   modChunk (iter.i + 1 + k.val) (by omega) := by
-              have hne : sections.val.length - iter.i = (sections.val.length - (iter.i + 1)) + 1 := by omega
-              rw [hne, List.ofFn_succ]
-              congr 1
-              · simp
-              · apply List.ofFn_congr; intro k; congr 1; omega
-            rw [hsplit, List.flatten_cons, hchunk, hbuf1Val]
-            simp only [Slice.from_val, to_le_bytes_eq_le32U8, hnmVal, alloc.vec.Vec.deref,
-              List.drop_zero, List.append_assoc]
+              refine List.ext_getElem ?_ ?_
+              · simp only [List.length_ofFn, List.length_cons]; omega
+              · intro k hk1 hk2
+                cases k with
+                | zero => simp only [List.getElem_ofFn, List.getElem_cons_zero, Nat.add_zero]
+                | succ k' =>
+                  simp only [List.getElem_ofFn, List.getElem_cons_succ]
+                  congr 1; omega
+            have hdirSlice : (inst : parse.artifact.Installed).direct.slice.val =
+                (inst : parse.artifact.Installed).direct.val := rfl
+            rw [hsplit, List.flatten_cons, hchunk, hbuf1Val, hnmTs]
+            simp only [List.drop_zero, hdirSlice, List.append_assoc]
           · rfl
   · rename_i hge
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
     obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
     have hge' : sections.val.length ≤ iter.i := by
       rw [← hslice]; exact Nat.le_of_not_lt (by simpa [Slice.len] using hge)
-    have hzero : sections.val.length - iter.i = 0 := by omega
+    have hnil : (List.ofFn (n := sections.val.length - iter.i) fun k => modChunk (iter.i + k.val) (by omega)) = [] :=
+      List.eq_nil_of_length_eq_zero (by rw [List.length_ofFn]; omega)
     refine ⟨d0, c0, hx0, fun j => ?_⟩
-    rw [hzero]
+    rw [hnil]
     split <;> simp
 
 theorem encodeBootstrapLayout_of_head_and_tail
@@ -1595,11 +1609,9 @@ theorem streamBootstrapModules_spec {W : Type}
     refine ⟨mods, ?_, by simp [mods], fun ord hord => ?_⟩
     · simp only [tailBytes, mods, u8ListToUInt8, List.map_flatten, List.map_ofFn]
       congr 1
-      apply List.ofFn_congr
-      intro k
-      exact hchunkU8 k.val k.isLt
+      exact congrArg List.ofFn (funext fun k => hchunkU8 k.val k.isLt)
     · exact ⟨inst ord hord, nmStr ord hord, tbl ord hord, hlk ord hord, hdv ord hord, het ord hord,
-        by simp [mods, List.getElem?_eq_getElem hord]⟩
+        by rw [List.getElem?_eq_getElem (by simp [mods]; exact hord)]; simp [mods]⟩
   · intro x19 x20 d19 c19 hx19 hcall
     unfold parse.artifact.io.bootstrap.stream_bootstrap_modules at hcall
     obtain ⟨it, hit, hcall⟩ := bind_eq_ok hcall

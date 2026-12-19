@@ -18,6 +18,6 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_5 Kernel.parse.Shared
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_5 Kernel.parse.artifact.decls.check_relocation
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_5 Kernel.parse.artifact.decls.valid_universes_loop3
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_5 Kernel.parse.artifact.installed_import
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_5 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0_loop1_loop1
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_5 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0_loop1_loop1
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_5 Kernel.parse.checkers.pool
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L000_5

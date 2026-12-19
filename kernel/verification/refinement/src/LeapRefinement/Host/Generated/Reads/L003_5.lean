@@ -17,7 +17,7 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.pa
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.parse.artifact.Module.resolve_imports
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.parse.artifact.arena.Encoder.declaration
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.parse.artifact.arena.Encoder.level_loop
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.parse.artifact.io.bootstrap.read_module_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.parse.artifact.manifest.read_references
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.parse.check_level_masks
