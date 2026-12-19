@@ -359,7 +359,7 @@ theorem recursor_params_small
     (by
       intro n hn
       obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hn
-      obtain ⟨_, found⟩ := forall₂_mem_right decoded hq
+      obtain ⟨_, _, found⟩ := List.Forall₂.mem_right decoded _ hq
       exact found.lt_len)
   rw [List.length_map] at count
   exact (count.trans beforeMotive).trans_lt limit.hBounds
@@ -453,7 +453,7 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
     lt_of_lt_of_le (htys i hi) (arenaLen_le_of_extends ho.store.terms.store.packed hq1.outer.store.terms.store.packed hq01.xN.packed)
   have hdp : (alloc.vec.Vec.deref params).val = params.val := by simp [alloc.vec.Vec.deref]
   obtain ⟨G2, qsM, hq2, hgI2, hst2, hcertsM, hrunM, hfrM, hrep2⟩ := motive_infos_ok hmi hq1.inv hq1.outer htys1
-    (by rw [hdp]; exact hrunP.1) (fun q hq => by obtain ⟨v, hv⟩ := forall₂_mem_right hrunP.1 hq; exact hv.lt_len)
+    (by rw [hdp]; exact hrunP.1) (fun q hq => by obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hrunP.1 _ hq; exact hv.lt_len)
     hLP (fun i hi => (hclsT i hi).mono hq1.xN fun _ h => h) hgI1
   have hq02 := hq01.trans hq2
   -- the motives
@@ -482,7 +482,7 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
       rw [this] at hi0v
       simp at hi0v
     | cons iq _ => exact ⟨iq, List.mem_cons_self⟩
-  obtain ⟨info0, hI0⟩ := forall₂_mem_right hIs hiq0
+  obtain ⟨info0, _, hI0⟩ := List.Forall₂.mem_right hIs _ hiq0
   have hvmo0 : VarOK ck2.en.t.scope ck2.en.locals info0.motive iq0.2.2 := hI0.2.2.2
   have hne2 : ck2.en.locals.val ≠ [] := by
     intro hnil
@@ -555,9 +555,9 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
   have hlv := terms_param_levels_cells hpl ho.levels
   -- the order of the opened locals
   have hP1 : ∀ q ∈ pqs, q.1.val < ck1.en.locals.val.length := fun q hq => by
-    obtain ⟨v, hv⟩ := forall₂_mem_right hrunP.1 hq; exact hv.lt_len
+    obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hrunP.1 _ hq; exact hv.lt_len
   have hM2 : ∀ q ∈ qsM, q.1.val < ck2.en.locals.val.length := fun q hq => by
-    obtain ⟨v, hv⟩ := forall₂_mem_right hrunM.1 hq; exact hv.lt_len
+    obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hrunM.1 _ hq; exact hv.lt_len
   have hl12 : ck1.en.locals.val.length ≤ ck2.en.locals.val.length := by
     obtain ⟨ad, had⟩ := hq2.locals; rw [had]; simp
   have hpw : (pqs ++ qsM ++ opens.flatten).Pairwise (fun a b => a.1.val < b.1.val) := by

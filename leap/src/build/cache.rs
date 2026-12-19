@@ -3,10 +3,45 @@
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 /// The variable naming a run's own build cache.
 const RUN_CACHE: &str = "LEAP_BUILD_CACHE";
+
+/// An exclusive advisory lock (`LOCK_EX`) that explicitly unlocks the shared open file description
+/// when dropped by its owning process, so a child forked between acquisition and drop (during a
+/// concurrent `fork`..`exec` or an un-exec'd lane/test fork) cannot keep the lock held after the
+/// owner releases it. Shared reader leases (`KEY.lease` with `LOCK_SH`) intentionally stay
+/// `close`-based so forked lanes keep protecting snapshots while they read them.
+pub(super) struct ExclusiveLock {
+    file: Option<File>,
+    owner: u32,
+}
+
+impl ExclusiveLock {
+    fn from_locked(file: File) -> Self {
+        Self { file: Some(file), owner: std::process::id() }
+    }
+
+    fn file(&self) -> &File {
+        self.file.as_ref().expect("exclusive lock file")
+    }
+
+    fn into_file(mut self) -> File {
+        self.file.take().expect("exclusive lock file")
+    }
+}
+
+impl Drop for ExclusiveLock {
+    fn drop(&mut self) {
+        if std::process::id() == self.owner
+            && let Some(file) = self.file.as_ref()
+        {
+            let _ = file.unlock();
+        }
+    }
+}
 
 /// A shared lease lasts for the entire file build, including accesses after the initial mapping.
 pub(crate) struct Lease {
@@ -15,10 +50,14 @@ pub(crate) struct Lease {
     file: Option<File>,
     /// The set's writer lock (`KEY.build`), held from acquisition until the set is published: one process at a time
     /// checks, makes or repairs a set, while sets of other keys are made at the same time.
-    writer: Option<File>,
+    writer: Option<ExclusiveLock>,
     /// Pre-acquired maker slot for non-blocking optional cache writes so pruning never evicts an existing snapshot
     /// when all maker slots are busy.
-    maker_slot: Option<File>,
+    maker_slot: Option<ExclusiveLock>,
+    /// Whether `file` currently holds `LOCK_EX` (so dropping the lease in `owner` must unlock it rather than
+    /// leaving an inherited copy holding an exclusive lock). Cleared once downgraded to `LOCK_SH`.
+    exclusive_lease: AtomicBool,
+    owner: u32,
 }
 
 /// Lock `file` as `flock`'s `operation` says: shared (`LOCK_SH`) or exclusive (`LOCK_EX`), failing at once on a
@@ -44,15 +83,21 @@ fn open_lock(path: &Path) -> std::io::Result<File> {
     File::options().read(true).write(true).create(true).truncate(false).open(path)
 }
 
-/// Open and lock the lock file at `path`, which prune may unlink: a lock taken on a file unlinked meanwhile is dropped
-/// and taken again on the file now at `path`.
-pub(super) fn lock_path(path: &Path, operation: i32) -> std::io::Result<File> {
+/// Open and exclusively lock the lock file at `path`, which prune may unlink: a lock taken on a file
+/// unlinked meanwhile is unlocked and dropped, then taken again on the file now at `path`. Wrapping in
+/// [`ExclusiveLock`] immediately after locking ensures even a metadata error or inode-mismatch retry
+/// releases the open file description immediately.
+pub(super) fn lock_exclusive_path(path: &Path, nonblocking: bool) -> std::io::Result<ExclusiveLock> {
     use std::os::unix::fs::MetadataExt;
+    let operation = if nonblocking { libc::LOCK_EX | libc::LOCK_NB } else { libc::LOCK_EX };
     loop {
         let file = open_lock(path)?;
         lock(&file, operation)?;
+        let guarded = ExclusiveLock::from_locked(file);
         match std::fs::metadata(path) {
-            Ok(now) if now.ino() == file.metadata()?.ino() && now.dev() == file.metadata()?.dev() => return Ok(file),
+            Ok(now) if now.ino() == guarded.file().metadata()?.ino() && now.dev() == guarded.file().metadata()?.dev() => {
+                return Ok(guarded);
+            }
             Ok(_) => {},
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
             Err(e) => return Err(e),
@@ -166,7 +211,7 @@ pub(crate) fn bundled_startup_roots() -> Vec<PathBuf> {
 
 impl Lease {
     pub(super) fn reader(path: PathBuf, file: File) -> Self {
-        Self { path, file: Some(file), writer: None, maker_slot: None }
+        Self { path, file: Some(file), writer: None, maker_slot: None, exclusive_lease: AtomicBool::new(false), owner: std::process::id() }
     }
 
     /// Acquire a read-only lease on a complete snapshot bundled in `<root>/programs/snapshots` or
@@ -179,7 +224,7 @@ impl Lease {
         for root in bundled_snapshot_roots() {
             let dir = root.join(key);
             if SnapshotFiles::complete(&dir, key).unwrap_or(false) {
-                return Some(Self { path: dir, file: None, writer: None, maker_slot: None });
+                return Some(Self { path: dir, file: None, writer: None, maker_slot: None, exclusive_lease: AtomicBool::new(false), owner: std::process::id() });
             }
         }
         None
@@ -209,7 +254,7 @@ impl Lease {
         let (root, _) = project_cache(source);
         let (path, file) = try_lease_existing(&root, key)?;
         touch_lease(&root, key);
-        Some(Lease { path, file: Some(file), writer: None, maker_slot: None })
+        Some(Lease { path, file: Some(file), writer: None, maker_slot: None, exclusive_lease: AtomicBool::new(false), owner: std::process::id() })
     }
 
     pub fn acquire_ws_kernel(source: &Path, key: &str) -> Self {
@@ -225,9 +270,10 @@ impl Lease {
         std::fs::create_dir_all(root)?;
         // The set's writer lock first, then the project lock: no process waits for a set while holding the project
         // lock, which covers only opening a lease and pruning (prune unlinks the lease files of the sets it removes).
-        let writer = lock_path(&root.join(format!("{key}.build")), libc::LOCK_EX)?;
+        let writer = lock_exclusive_path(&root.join(format!("{key}.build")), false)?;
         let project = open_lock(&root.join(".lock"))?;
         lock(&project, libc::LOCK_EX)?;
+        let _project = ExclusiveLock::from_locked(project);
         let file = open_lock(&root.join(format!("{key}.lease")))?;
         lock(&file, libc::LOCK_SH)?;
         file.set_modified(SystemTime::now())?;
@@ -236,12 +282,12 @@ impl Lease {
         if !root.join(key).exists() && std::env::var_os(RUN_CACHE).is_none() {
             prune(root, key, SystemTime::now(), retention)?;
         }
-        Ok(Self { path: root.join(key), file: Some(file), writer: Some(writer), maker_slot: None })
+        Ok(Self { path: root.join(key), file: Some(file), writer: Some(writer), maker_slot: None, exclusive_lease: AtomicBool::new(false), owner: std::process::id() })
     }
 
     fn try_in_project_nonblocking(root: &Path, key: &str, retention: Retention) -> io::Result<Option<Self>> {
         std::fs::create_dir_all(root)?;
-        let writer = match lock_path(&root.join(format!("{key}.build")), libc::LOCK_EX | libc::LOCK_NB) {
+        let writer = match lock_exclusive_path(&root.join(format!("{key}.build")), true) {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(None),
             Err(e) => return Err(e),
@@ -252,6 +298,7 @@ impl Lease {
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(None),
             Err(e) => return Err(e),
         }
+        let _project = ExclusiveLock::from_locked(project);
         let path = root.join(key);
         let reusable = crate::elab::lean_meta::cache_base_dir().is_none();
         let already_complete = reusable && SnapshotFiles::complete(&path, key)?;
@@ -263,7 +310,7 @@ impl Lease {
                 Err(e) => return Err(e),
             }
             file.set_modified(SystemTime::now())?;
-            return Ok(Some(Self { path, file: Some(file), writer: Some(writer), maker_slot: None }));
+            return Ok(Some(Self { path, file: Some(file), writer: Some(writer), maker_slot: None, exclusive_lease: AtomicBool::new(false), owner: std::process::id() }));
         }
         // Admit both exclusive entry lease and a maker slot before pruning so an optional publication skipped
         // on reader or slot contention never evicts an existing valid snapshot.
@@ -272,17 +319,50 @@ impl Lease {
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(None),
             Err(e) => return Err(e),
         }
+        let ex_lease = ExclusiveLock::from_locked(file);
         let Some(slot) = try_maker_slot(root)? else {
             return Ok(None);
         };
         // Keep the exclusive entry lease continuously through prune and snapshot preparation so a
         // concurrent `try_lease_existing` probe cannot take `LOCK_SH` in between and abort publication
         // after another snapshot was evicted.
-        file.set_modified(SystemTime::now())?;
+        ex_lease.file().set_modified(SystemTime::now())?;
         if !path.exists() && std::env::var_os(RUN_CACHE).is_none() {
             prune(root, key, SystemTime::now(), retention)?;
         }
-        Ok(Some(Self { path, file: Some(file), writer: Some(writer), maker_slot: Some(slot) }))
+        Ok(Some(Self {
+            path,
+            file: Some(ex_lease.into_file()),
+            writer: Some(writer),
+            maker_slot: Some(slot),
+            exclusive_lease: AtomicBool::new(true),
+            owner: std::process::id(),
+        }))
+    }
+
+    /// Upgrade `self.file` (`KEY.lease`) to `LOCK_EX` (blocking or non-blocking) and record ownership so
+    /// [`Lease::drop`] unlocks it if an error or unwind prevents a subsequent downgrade to `LOCK_SH`.
+    fn upgrade_lease_exclusive(&self, nonblocking: bool) -> io::Result<bool> {
+        let file = self.file.as_ref().expect("writable snapshot lease");
+        let op = if nonblocking { libc::LOCK_EX | libc::LOCK_NB } else { libc::LOCK_EX };
+        match lock(file, op) {
+            Ok(()) => {
+                self.exclusive_lease.store(true, Ordering::Release);
+                Ok(true)
+            }
+            Err(e) if nonblocking && e.kind() == io::ErrorKind::WouldBlock => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Downgrade `self.file` (`KEY.lease`) back to `LOCK_SH`, clearing `exclusive_lease` only after the
+    /// downgrade succeeds.
+    fn downgrade_lease_shared(&self) -> io::Result<()> {
+        if let Some(file) = self.file.as_ref() {
+            lock(file, libc::LOCK_SH)?;
+            self.exclusive_lease.store(false, Ordering::Release);
+        }
+        Ok(())
     }
 
     /// The set's writer lock serializes its writers. An exclusive entry lease also drains readers
@@ -299,8 +379,7 @@ impl Lease {
         // A bundled snapshot is complete by construction; one in a run's own cache is made again (`try_lease_existing`).
         let reusable = self.file.is_none() || crate::elab::lean_meta::cache_base_dir().is_none();
         if reusable && SnapshotFiles::complete(&self.path, key)? { return Ok(()); }
-        let file = self.file.as_ref().expect("writable snapshot lease");
-        lock(file, libc::LOCK_EX)?;
+        self.upgrade_lease_exclusive(false)?;
         if self.path.try_exists()? { fs::remove_dir_all(&self.path)?; }
         let staging = staging(&self.path);
         if staging.try_exists()? { fs::remove_dir_all(&staging)?; }
@@ -315,10 +394,10 @@ impl Lease {
         })();
         if let Err(e) = res {
             let _ = fs::remove_dir_all(&staging);
-            let _ = lock(file, libc::LOCK_SH);
+            let _ = self.downgrade_lease_shared();
             return Err(e);
         }
-        lock(file, libc::LOCK_SH)
+        self.downgrade_lease_shared()
     }
 
     /// Non-blocking variant of [`Self::try_prepare_snapshot`] for optional cache publication: returns `Ok(false)`
@@ -327,27 +406,22 @@ impl Lease {
         let key = self.path.file_name().unwrap().to_str().unwrap();
         let reusable = self.file.is_none() || crate::elab::lean_meta::cache_base_dir().is_none();
         if reusable && SnapshotFiles::complete(&self.path, key)? {
-            if self.maker_slot.is_some()
-                && let Some(file) = self.file.as_ref()
-            {
-                lock(file, libc::LOCK_SH)?;
+            if self.exclusive_lease.load(Ordering::Acquire) {
+                self.downgrade_lease_shared()?;
             }
             return Ok(true);
         }
-        let file = self.file.as_ref().expect("writable snapshot lease");
         let _slot = if self.maker_slot.is_some() {
             // Exclusive entry lease and maker slot were already admitted atomically by `try_in_project_nonblocking`.
             None
         } else {
-            match lock(file, libc::LOCK_EX | libc::LOCK_NB) {
-                Ok(()) => {}
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(false),
-                Err(e) => return Err(e),
+            if !self.upgrade_lease_exclusive(true)? {
+                return Ok(false);
             }
             match try_maker_slot(self.path.parent().unwrap())? {
                 Some(slot) => Some(slot),
                 None => {
-                    let _ = lock(file, libc::LOCK_SH);
+                    let _ = self.downgrade_lease_shared();
                     return Ok(false);
                 }
             }
@@ -365,10 +439,10 @@ impl Lease {
         })();
         if let Err(e) = res {
             let _ = fs::remove_dir_all(&staging);
-            let _ = lock(file, libc::LOCK_SH);
+            let _ = self.downgrade_lease_shared();
             return Err(e);
         }
-        lock(file, libc::LOCK_SH)?;
+        self.downgrade_lease_shared()?;
         Ok(true)
     }
 
@@ -377,10 +451,10 @@ impl Lease {
     }
 
     pub fn try_published(&mut self) -> io::Result<()> {
+        if self.exclusive_lease.load(Ordering::Acquire) {
+            self.downgrade_lease_shared()?;
+        }
         if let Some(ref file) = self.file {
-            if self.maker_slot.is_some() {
-                lock(file, libc::LOCK_SH)?;
-            }
             file.set_modified(SystemTime::now())?;
         }
         // The writer lock and maker slot cover publication; subsequent runs can share the snapshot while this lease lives.
@@ -431,7 +505,7 @@ pub(crate) fn ws_dep_staging_root(source: &Path) -> PathBuf {
 pub(crate) struct WsDepStaging {
     pub(crate) dir: PathBuf,
     lock_path: PathBuf,
-    _lock: File,
+    _lock: ExclusiveLock,
 }
 
 impl WsDepStaging {
@@ -453,9 +527,9 @@ impl WsDepStaging {
         let dir = parent.join(&name);
         // Verify the locked fd matches the live path inode so a concurrent orphan sweep cannot
         // leave us holding a lock on an unlinked inode before `create_dir`.
-        let lock_file = lock_path(&lock_file_path, libc::LOCK_EX | libc::LOCK_NB)?;
+        let lock_file = lock_exclusive_path(&lock_file_path, true)?;
         if let Err(e) = fs::create_dir(&dir) {
-            if matches!(same_inode(&lock_file, &lock_file_path), Ok(true)) {
+            if matches!(same_inode(lock_file.file(), &lock_file_path), Ok(true)) {
                 let _ = fs::remove_file(&lock_file_path);
             }
             return Err(e);
@@ -466,8 +540,11 @@ impl WsDepStaging {
 
 impl Drop for WsDepStaging {
     fn drop(&mut self) {
+        if std::process::id() != self._lock.owner {
+            return;
+        }
         let _ = fs::remove_dir_all(&self.dir);
-        if matches!(same_inode(&self._lock, &self.lock_path), Ok(true)) {
+        if matches!(same_inode(self._lock.file(), &self.lock_path), Ok(true)) {
             let _ = fs::remove_file(&self.lock_path);
         }
     }
@@ -479,6 +556,7 @@ fn prune_abandoned_ws_dep_staging(parent: &Path) {
     if lock(&sweep_lock, libc::LOCK_EX | libc::LOCK_NB).is_err() {
         return;
     }
+    let _sweep_lock = ExclusiveLock::from_locked(sweep_lock);
     let Ok(entries) = fs::read_dir(parent) else { return };
     for entry in entries.flatten() {
         let Ok(ft) = entry.file_type() else { continue };
@@ -489,10 +567,10 @@ fn prune_abandoned_ws_dep_staging(parent: &Path) {
         if ft.is_dir() {
             let path = entry.path();
             let lock_file_path = parent.join(format!("{name}.lock"));
-            let Ok(lock_file) = lock_path(&lock_file_path, libc::LOCK_EX | libc::LOCK_NB) else { continue };
+            let Ok(lock_file) = lock_exclusive_path(&lock_file_path, true) else { continue };
             if matches!(process_holds(&path), Ok(false)) {
                 let _ = fs::remove_dir_all(&path);
-                if matches!(same_inode(&lock_file, &lock_file_path), Ok(true)) {
+                if matches!(same_inode(lock_file.file(), &lock_file_path), Ok(true)) {
                     let _ = fs::remove_file(&lock_file_path);
                 }
             }
@@ -504,10 +582,13 @@ fn prune_abandoned_ws_dep_staging(parent: &Path) {
             let lock_file_path = entry.path();
             if let Ok(lock_file) = File::options().read(true).write(true).open(&lock_file_path)
                 && lock(&lock_file, libc::LOCK_EX | libc::LOCK_NB).is_ok()
-                && matches!(same_inode(&lock_file, &lock_file_path), Ok(true))
-                && !dir_path.exists()
             {
-                let _ = fs::remove_file(&lock_file_path);
+                let lock_file = ExclusiveLock::from_locked(lock_file);
+                if matches!(same_inode(lock_file.file(), &lock_file_path), Ok(true))
+                    && !dir_path.exists()
+                {
+                    let _ = fs::remove_file(&lock_file_path);
+                }
             }
         }
     }
@@ -604,18 +685,20 @@ fn maker_slot_count() -> io::Result<u64> {
     Ok(((total << 10) / MAKER_MEMORY).max(1))
 }
 
-fn try_maker_slot(root: &Path) -> io::Result<Option<File>> {
+fn try_maker_slot(root: &Path) -> io::Result<Option<ExclusiveLock>> {
     let slots = maker_slot_count()?;
     for slot in 0..slots {
         let file = open_lock(&root.join(format!(".make-{slot}")))?;
-        if lock(&file, libc::LOCK_EX | libc::LOCK_NB).is_ok() { return Ok(Some(file)); }
+        if lock(&file, libc::LOCK_EX | libc::LOCK_NB).is_ok() {
+            return Ok(Some(ExclusiveLock::from_locked(file)));
+        }
     }
     Ok(None)
 }
 
 /// A slot for making a set (`.make-N`), of one per MAKER_MEMORY of the machine's memory: sets of different keys are made
 /// at the same time as far as memory allows, and one at a time on a machine of less than twice that.
-fn maker_slot(root: &Path) -> io::Result<File> {
+fn maker_slot(root: &Path) -> io::Result<ExclusiveLock> {
     loop {
         if let Some(file) = try_maker_slot(root)? { return Ok(file); }
         std::thread::sleep(Duration::from_millis(500));
@@ -634,6 +717,9 @@ impl Drop for Lease {
         // Retention is measured from the end of use, including runs longer than the idle timeout.
         if let Some(ref file) = self.file {
             let _ = file.set_modified(SystemTime::now());
+            if self.exclusive_lease.load(Ordering::Acquire) && std::process::id() == self.owner {
+                let _ = file.unlock();
+            }
         }
     }
 }
@@ -737,6 +823,7 @@ fn prune(root: &Path, current: &str, now: SystemTime, retention: Retention) -> s
             retained += 1;
             continue;
         }
+        let lease = ExclusiveLock::from_locked(lease);
         match process_holds(&path) {
             Ok(false) => idle.push((used, name, lease_path, lease)),
             Ok(true) | Err(_) => retained += 1,
@@ -752,6 +839,7 @@ fn prune(root: &Path, current: &str, now: SystemTime, retention: Retention) -> s
                 // The set's writer lock goes with it unless a process holds it (or waits for it: lock_path).
                 let writer = root.join(format!("{}.build", name));
                 if let Ok(file) = open_lock(&writer) && lock(&file, libc::LOCK_EX | libc::LOCK_NB).is_ok() {
+                    let _writer = ExclusiveLock::from_locked(file);
                     std::fs::remove_file(&writer)?;
                 }
             }
@@ -819,12 +907,11 @@ pub(crate) fn install(root: &Path, staged: &Path) -> io::Result<bool> {
     let mut lease = Lease::in_project(root, key, USER);
     if !SnapshotFiles::complete(&lease.path, key)? {
         sync_tree(staged)?;
-        let file = lease.file.as_ref().expect("writable snapshot lease");
-        lock(file, libc::LOCK_EX)?;
+        lease.upgrade_lease_exclusive(false)?;
         if lease.path.try_exists()? { fs::remove_dir_all(&lease.path)?; }
         fs::rename(staged, &lease.path)?;
         File::open(root)?.sync_all()?;
-        lock(file, libc::LOCK_SH)?;
+        lease.downgrade_lease_shared()?;
     }
     lease.published();
     Ok(true)
@@ -1298,12 +1385,21 @@ mod tests {
         drop(existing);
         assert!(SnapshotFiles::complete(&root.join("existing"), "existing").unwrap());
 
+        // A process another test spawns or forks holds a copy of each descriptor open in this one, and so the lock on its
+        // file, until its exec or exit closes it, also after this test dropped its own: the locks the test takes wait, and
+        // those it releases it unlocks first.
+        let wait_free = |path: &Path| {
+            let file = open_lock(path).unwrap();
+            lock(&file, libc::LOCK_EX).unwrap();
+            file.unlock().unwrap();
+        };
+
         // Hold every maker slot in `root`.
         let slots = maker_slot_count().unwrap();
         let held_slots: Vec<File> = (0..slots)
             .map(|slot| {
                 let f = open_lock(&root.join(format!(".make-{slot}"))).unwrap();
-                lock(&f, libc::LOCK_EX | libc::LOCK_NB).unwrap();
+                lock(&f, libc::LOCK_EX).unwrap();
                 f
             })
             .collect();
@@ -1320,7 +1416,10 @@ mod tests {
 
         // Releasing slots allows non-blocking acquire + publication to proceed while holding the exclusive
         // lease continuously until preparation finishes (blocking concurrent shared probes in between).
+        for slot in &held_slots { slot.unlock().unwrap(); }
         drop(held_slots);
+        // The locks the skipped acquire took and dropped, which a copy of their descriptors may still hold.
+        for name in [".lock", "optional-new.build", "optional-new.lease"] { wait_free(&root.join(name)); }
         let mut acquired = Lease::try_in_project_nonblocking(root, "optional-new", single_keep)
             .unwrap()
             .expect("free maker slot must allow nonblocking acquire");
@@ -1350,5 +1449,84 @@ mod tests {
         drop(child.stdin.take());
         assert!(child.wait().unwrap().success());
         assert!(!open_files_below(fds, Path::new("/")).unwrap());
+    }
+
+    #[test]
+    fn exclusive_locks_unlock_on_owner_drop_while_shared_reader_leases_stay_held() {
+        let project = Project::new();
+        let root = &project.0;
+
+        // 1. ExclusiveLock: dropping in the owning process unlocks even when a dup/forked fd stays open.
+        let lock_file = root.join("ex.lock");
+        let f = open_lock(&lock_file).unwrap();
+        lock(&f, libc::LOCK_EX | libc::LOCK_NB).unwrap();
+        let ex = ExclusiveLock::from_locked(f);
+        let dup_fd = ex.file().try_clone().unwrap();
+        let probe = open_lock(&lock_file).unwrap();
+        assert_eq!(lock(&probe, libc::LOCK_EX | libc::LOCK_NB).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        drop(ex);
+        assert!(
+            lock(&probe, libc::LOCK_EX | libc::LOCK_NB).is_ok(),
+            "owner drop must unlock shared open file description even while dup/forked fd stays open"
+        );
+        let _ = probe.unlock();
+        drop(dup_fd);
+
+        // 2. ExclusiveLock dropped in a non-owning child pid must NOT unlock the parent's lock.
+        let f2 = open_lock(&lock_file).unwrap();
+        lock(&f2, libc::LOCK_EX | libc::LOCK_NB).unwrap();
+        let dup_parent = f2.try_clone().unwrap();
+        let child_copy = ExclusiveLock { file: Some(f2), owner: 0 };
+        drop(child_copy);
+        assert_eq!(
+            lock(&probe, libc::LOCK_EX | libc::LOCK_NB).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock,
+            "non-owner drop must not unlock parent's exclusive lock"
+        );
+        // Explicitly unlock the raw test duplicate before dropping so a concurrent test fork cannot hold it.
+        let _ = dup_parent.unlock();
+        drop(dup_parent);
+        assert!(lock(&probe, libc::LOCK_EX | libc::LOCK_NB).is_ok());
+        let _ = probe.unlock();
+
+        // 3. Dropping an unpublished nonblocking Lease unlocks writer, maker_slot, and exclusive KEY.lease
+        // even when dup/forked copies of all three fds remain open.
+        let lease = Lease::try_in_project_nonblocking(root, "aborted-key", USER)
+            .unwrap()
+            .expect("nonblocking acquire on empty root");
+        let dup_writer = lease.writer.as_ref().unwrap().file().try_clone().unwrap();
+        let dup_slot = lease.maker_slot.as_ref().unwrap().file().try_clone().unwrap();
+        let dup_entry = lease.file.as_ref().unwrap().try_clone().unwrap();
+        let writer_probe = open_lock(&root.join("aborted-key.build")).unwrap();
+        let slot_probe = open_lock(&root.join(".make-0")).unwrap();
+        let entry_probe = open_lock(&root.join("aborted-key.lease")).unwrap();
+        assert_eq!(lock(&writer_probe, libc::LOCK_EX | libc::LOCK_NB).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(lock(&slot_probe, libc::LOCK_EX | libc::LOCK_NB).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(lock(&entry_probe, libc::LOCK_SH | libc::LOCK_NB).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        drop(lease);
+        assert!(lock(&writer_probe, libc::LOCK_EX | libc::LOCK_NB).is_ok(), "aborted Lease must unlock KEY.build");
+        assert!(lock(&slot_probe, libc::LOCK_EX | libc::LOCK_NB).is_ok(), "aborted Lease must unlock .make-0");
+        assert!(lock(&entry_probe, libc::LOCK_EX | libc::LOCK_NB).is_ok(), "aborted Lease must unlock exclusive KEY.lease");
+        let _ = writer_probe.unlock();
+        let _ = slot_probe.unlock();
+        let _ = entry_probe.unlock();
+        drop((dup_writer, dup_slot, dup_entry));
+
+        // 4. Shared reader Lease (`LOCK_SH`): dropping parent Lease must NOT unlock while a forked/dup copy stays open.
+        let mut pub_lease = Lease::in_project(root, "shared-key", USER);
+        pub_lease.prepare_snapshot(|dir| { fs::write(dir.join("data"), b"ok").unwrap(); }).unwrap();
+        pub_lease.published();
+        let dup_shared = pub_lease.file.as_ref().unwrap().try_clone().unwrap();
+        drop(pub_lease);
+        let shared_probe = open_lock(&root.join("shared-key.lease")).unwrap();
+        assert_eq!(
+            lock(&shared_probe, libc::LOCK_EX | libc::LOCK_NB).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock,
+            "shared reader lease must remain locked while forked/dup copy stays open"
+        );
+        let _ = dup_shared.unlock();
+        drop(dup_shared);
+        assert!(lock(&shared_probe, libc::LOCK_EX | libc::LOCK_NB).is_ok());
+        let _ = shared_probe.unlock();
     }
 }

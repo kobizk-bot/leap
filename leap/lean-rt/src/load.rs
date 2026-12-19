@@ -5,11 +5,19 @@ use crate::images::Images;
 use crate::interp::{Host, Rt, SharedImports};
 use crate::name::to_string as name_to_string;
 mod directory;
-pub(crate) use directory::{FunctionIndex, MappedRows};
+pub(crate) use directory::{FunctionIndex, MappedRows, Regions};
 use crate::obj::*;
 use crate::region;
 use crate::views as lean;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+/// Module index in `im` owning IR declaration address `addr`, building `Regions` lazily on first query.
+fn module_of(regions: &mut Option<directory::Regions>, im: &Images, addr: usize) -> Option<u32> {
+    let r = regions.get_or_insert_with(|| directory::Regions::new(im));
+    r.locate(addr)
+        .filter(|loc| loc.region != u32::MAX)
+        .map(|loc| loc.region / 2)
+}
 
 /// The `ParametricAttribute` entries `(declName, value)` of extension `ext` in modules `range` of `im`.
 fn parametric_range(im: &Images, ext: &str, range: std::ops::Range<usize>) -> Result<Vec<(usize, Ref<'static, lean::Name>, Ref<'static>)>, region::Error> {
@@ -78,13 +86,32 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
             }
         }
     }
+    // Record all cross-module duplicate declarations/exports and cross-module extern/init links
+    // unconditionally (without consulting header import edges, which are outside the startup cache key)
+    // so cached directories remain valid across import-edge changes and callers filter by their own scope.
+    let mut dup_collisions: FxHashSet<(u32, u32)> = prefix
+        .as_ref()
+        .map(|p| p.ir_dup_collisions.iter().copied().collect())
+        .unwrap_or_default();
+    let mut extern_links: FxHashSet<(u32, u32)> = prefix
+        .as_ref()
+        .map(|p| p.extern_links.iter().copied().collect())
+        .unwrap_or_default();
+    let mut regions: Option<directory::Regions> = None;
     let marked = |i: usize| first.get(i).copied().unwrap_or(false);
     for pass in [true, false] {
         for (i, m) in im.modules().iter().enumerate().skip(start_mod) {
             if marked(i) != pass { continue; }
             if let Some(ds) = Images::ir_decls(m) {
                 for d in ds.iter() {
-                    rt.add_ir_decl(d);
+                    if let Some(existing_id) = rt.add_ir_decl_checked(d)
+                        && let Some(addr) = rt.fns[existing_id as usize].head.as_ref().map(|h| h.source_addr())
+                        && let Some(first_mod) = module_of(&mut regions, &im, addr)
+                        && first_mod != i as u32
+                    {
+                        let pair = (first_mod.min(i as u32), first_mod.max(i as u32));
+                        dup_collisions.insert(pair);
+                    }
                 }
             }
         }
@@ -98,10 +125,18 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
         }
     }
     let mut new_exports: FxHashMap<String, u32> = FxHashMap::default();
-    for (_, decl, sym) in parametric_range(&im, "Lean.exportAttr", start_mod..im.modules().len())? {
+    for (mod_i, decl, sym) in parametric_range(&im, "Lean.exportAttr", start_mod..im.modules().len())? {
         if let Some(id) = rt.find_name(decl) {
             let sym = name_to_string(sym.downcast::<lean::Name>().map_err(region::Error::Format)?);
-            exports.insert(sym.clone(), id);
+            if let Some(prev_id) = exports.insert(sym.clone(), id)
+                && prev_id != id
+                && let Some(prev_addr) = rt.fns[prev_id as usize].head.as_ref().map(|h| h.source_addr())
+                && let Some(first_mod) = module_of(&mut regions, &im, prev_addr)
+                && first_mod != mod_i as u32
+            {
+                let pair = (first_mod.min(mod_i as u32), first_mod.max(mod_i as u32));
+                dup_collisions.insert(pair);
+            }
             new_exports.insert(sym, id);
         }
     }
@@ -113,6 +148,16 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
         };
         for s in syms {
             if let Some(&imp) = exports.get(&s) {
+                if let (Some(f_addr), Some(imp_addr)) = (
+                    rt.fns[f].head.as_ref().map(|h| h.source_addr()),
+                    rt.fns[imp as usize].head.as_ref().map(|h| h.source_addr()),
+                ) && let (Some(consumer_mod), Some(provider_mod)) = (
+                    module_of(&mut regions, &im, f_addr),
+                    module_of(&mut regions, &im, imp_addr),
+                ) && provider_mod != consumer_mod
+                {
+                    extern_links.insert((provider_mod, consumer_mod));
+                }
                 rt.export(f as u32, imp);
             }
         }
@@ -126,6 +171,16 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
             };
             for s in syms {
                 if let Some(&imp) = new_exports.get(&s) {
+                    if let (Some(f_addr), Some(imp_addr)) = (
+                        rt.fns[f].head.as_ref().map(|h| h.source_addr()),
+                        rt.fns[imp as usize].head.as_ref().map(|h| h.source_addr()),
+                    ) && let (Some(consumer_mod), Some(provider_mod)) = (
+                        module_of(&mut regions, &im, f_addr),
+                        module_of(&mut regions, &im, imp_addr),
+                    ) && provider_mod != consumer_mod
+                    {
+                        extern_links.insert((provider_mod, consumer_mod));
+                    }
                     rt.export(f as u32, imp);
                 }
             }
@@ -138,6 +193,12 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
     let mut new_builtin_origins = Vec::new();
     for (image, decl, init) in parametric_range(&im, "Lean.builtinInitAttr", start_mod..im.modules().len())? {
         let d = rt.find_name(decl).ok_or_else(|| missing("the declaration", "Lean.builtinInitAttr", decl))?;
+        if let Some(d_addr) = rt.fns[d as usize].head.as_ref().map(|h| h.source_addr())
+            && let Some(decl_mod) = module_of(&mut regions, &im, d_addr)
+            && decl_mod != image as u32
+        {
+            extern_links.insert((image as u32, decl_mod));
+        }
         if !init.is_scalar() {
             let init = init.downcast::<lean::Name>().map_err(region::Error::Format)?;
             let i = rt.find_name(init).ok_or_else(|| missing("the initializer", "Lean.builtinInitAttr", init))?;
@@ -153,6 +214,12 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
     }
     for (image, decl, init) in parametric_range(&im, "Lean.regularInitAttr", start_mod..im.modules().len())? {
         let d = rt.find_name(decl).ok_or_else(|| missing("the declaration", "Lean.regularInitAttr", decl))?;
+        if let Some(d_addr) = rt.fns[d as usize].head.as_ref().map(|h| h.source_addr())
+            && let Some(decl_mod) = module_of(&mut regions, &im, d_addr)
+            && decl_mod != image as u32
+        {
+            extern_links.insert((image as u32, decl_mod));
+        }
         if !init.is_scalar() {
             let init = init.downcast::<lean::Name>().map_err(region::Error::Format)?;
             let i = rt.find_name(init).ok_or_else(|| missing("the initializer", "Lean.regularInitAttr", init))?;
@@ -161,6 +228,12 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
         rt.init_order.push(d);
         rt.init_origins.push((image, true));
     }
+    let mut ir_dup_collisions: Vec<(u32, u32)> = dup_collisions.into_iter().collect();
+    ir_dup_collisions.sort_unstable();
+    rt.ir_dup_collisions = ir_dup_collisions;
+    let mut sorted_links: Vec<(u32, u32)> = extern_links.into_iter().collect();
+    sorted_links.sort_unstable();
+    rt.extern_links = sorted_links;
     rt.export_symbols = std::sync::Arc::new(exports.clone());
     let exports_vec: Vec<(String, u32)> = exports.into_iter().collect();
     let mapped = match cache {

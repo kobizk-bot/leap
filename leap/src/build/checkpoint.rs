@@ -6856,6 +6856,7 @@ mod tests {
                     stock_files: Vec::new(),
                     path_dependent: false,
                     has_external_abs: false,
+                    stand_in: None,
                     self_digests: Some(self_d),
                 },
                 from_iface,
@@ -7043,6 +7044,7 @@ mod tests {
             stock_files: Vec::new(),
             path_dependent: false,
             has_external_abs: false,
+            stand_in: None,
             self_digests: None,
         };
         let mk_hit = |art| PrecomputedHit {

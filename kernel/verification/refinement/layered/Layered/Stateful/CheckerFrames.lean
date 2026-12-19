@@ -646,7 +646,7 @@ theorem ind_app_frame {rows : U32 → Option env.Decl} {ck ck' : check.Checker} 
   have ht := hp.terms.terms
   obtain ⟨raw, hraw⟩ := ht.store.terms.decodes e he
   obtain ⟨-, ind, -, -, -, -, hidx, -⟩ := Layered.Check.ind_app_some ht.store.terms.store hraw h
-  obtain ⟨r, hxr⟩ := Layered.Check.forall₂_mem_left hidx hx
+  obtain ⟨r, _, hxr⟩ := List.Forall₂.mem_left hidx hx
   obtain ⟨y, hy⟩ := rawTermDenotes_cell hxr
   exact termCell_some_lt ht.store.terms.store.packed hy
 

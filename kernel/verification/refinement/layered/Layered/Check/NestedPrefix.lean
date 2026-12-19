@@ -2179,7 +2179,7 @@ theorem paramLocalsScopedFrame {rows : U32 → Option env.Decl} :
           simp
         have hv : VarOK ckL.en.t.scope ckL.en.locals v (x, ra') := ⟨domain, none, hxcell, slot, ha'.mono hxN.cells⟩
         have past (q : U32 × RawTerm) (hq : q ∈ qs) : q.1.val < x.val := by
-          obtain ⟨_, hqv⟩ := forall₂_mem_right hopened.1 hq
+          obtain ⟨_, _, hqv⟩ := List.Forall₂.mem_right hopened.1 _ hq
           rw [hx]
           exact hqv.lt_len
         have opened : OpenedRun ckL.en.t.scope ckL.en.locals p.val (qs ++ [(x, ra')]) := by

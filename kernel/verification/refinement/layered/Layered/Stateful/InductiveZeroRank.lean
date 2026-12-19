@@ -1083,7 +1083,7 @@ private theorem terms_spine_bounds {t : term.Terms} (ht : TermsPhysOK t)
   obtain ⟨argsOK, hhead, hargs⟩ := terms_spine_spec ht.store.terms.store.packed ht.store.terms.store.extra hraw hs
   refine ⟨rawTermDenotes_lt ht.store.terms.store hhead, argsOK, ?_⟩
   intro a ha
-  obtain ⟨_, harg⟩ := forall₂_mem_left hargs ha
+  obtain ⟨_, _, harg⟩ := List.Forall₂.mem_left hargs ha
   exact rawTermDenotes_lt ht.store.terms.store harg
 
 private theorem view_node_const_of_cell {sc : scope_backend.Storage} {e : U32}
@@ -4868,7 +4868,7 @@ private theorem containerHitReadsTerms {T : Type} {fn : core.ops.function.FnOnce
               obtain ⟨argsOK, base, argRaw⟩ := terms_spine_spec ht.store.terms.store.packed ht.store.terms.store.extra decoded spine
               refine ⟨rawTermDenotes_lt ht.store.terms.store base, argsOK, ?_⟩
               intro arg mem
-              obtain ⟨_, rawArg⟩ := forall₂_mem_left argRaw mem
+              obtain ⟨_, _, rawArg⟩ := List.Forall₂.mem_left argRaw mem
               exact rawTermDenotes_lt ht.store.terms.store rawArg
             · cases Result.ok_injective run
           · cases Result.ok_injective run

@@ -3871,7 +3871,7 @@ private theorem index_locals_loop_frame {rows : U32 → Option env.Decl} :
         have hopen3 : OpenedRun ck2.en.t.scope ck2.en.locals (indices.val ++ [val1]) (qs0 ++ [(idx, rawTy)]) := by
           have hg := hopen.grow (hs13.cellsExtend hp) hlg03
           exact hg.push hvar1 fun p hp0 => by
-            obtain ⟨_, hpv⟩ := forall₂_mem_right hopen.1 hp0
+            obtain ⟨_, _, hpv⟩ := List.Forall₂.mem_right hopen.1 _ hp0
             have := hpv.lt_len; dsimp only; omega
         obtain ⟨indices1, hpush, hs⟩ := bind_eq_ok hs
         have hpushv := vec_push_val_phys hpush
@@ -3982,7 +3982,7 @@ private theorem binder_locals_loop_frame {rows : U32 → Option env.Decl} :
         have hopen3 : OpenedRun ck3.en.t.scope ck3.en.locals (locals.val ++ [val1]) (qs0 ++ [(idx, rawTy)]) := by
           have hg := hopen.grow (hs13.cellsExtend hp) hlg03
           exact hg.push hvar1 fun p hp0 => by
-            obtain ⟨_, hpv⟩ := forall₂_mem_right hopen.1 hp0
+            obtain ⟨_, _, hpv⟩ := List.Forall₂.mem_right hopen.1 _ hp0
             have := hpv.lt_len; dsimp only; omega
         obtain ⟨locals1, hpush, h⟩ := bind_eq_ok h
         have hpushv := vec_push_val_phys hpush
@@ -4244,7 +4244,7 @@ private theorem motive_info_struct_frame {rows : U32 → Option env.Decl} {ck ck
           have hopenMaj : OpenedRun ck3.en.t.scope ck3.en.locals (val1.val ++ [val2]) (qis ++ [(idxMaj, rawMaj)]) := by
             have hg := hopenI.grow ((hsW.trans hs3).cellsExtend hp2) hlg3
             exact hg.push hvarMaj fun p hp0 => by
-              obtain ⟨_, hpv⟩ := forall₂_mem_right hopenI.1 hp0
+              obtain ⟨_, _, hpv⟩ := List.Forall₂.mem_right hopenI.1 _ hp0
               have := hpv.lt_len; dsimp only at hidxMaj ⊢; omega
           have hp3 := hs3.1
           obtain ⟨⟨sort, t3⟩, hnode, hcall⟩ := bind_eq_ok hcall
@@ -4286,7 +4286,7 @@ private theorem motive_info_struct_frame {rows : U32 → Option env.Decl} {ck ck
                 (qis ++ [(idxMaj, rawMaj), (idxMot, rawMot)]) := by
               have hg := hopenMaj.grow (hs37.cellsExtend hp3) hlg37
               have hpushed := hg.push hvarMot fun p hp0 => by
-                obtain ⟨_, hpv⟩ := forall₂_mem_right hopenMaj.1 hp0
+                obtain ⟨_, _, hpv⟩ := List.Forall₂.mem_right hopenMaj.1 _ hp0
                 have := hpv.lt_len; dsimp only; rw [hidxMot, hl5]; exact this
               simpa [List.append_assoc] using hpushed
             refine ⟨hs07, hlg03.trans hlg37, fun info hinfo => ?_⟩
@@ -4366,7 +4366,7 @@ private theorem motive_infos_loop_frame {rows : U32 → Option env.Decl} (params
       have hopenNext : OpenedRun ck1.en.t.scope ck1.en.locals (infos1.val.flatMap infoHandles) (qs0 ++ q1) := by
         rw [hpushv, List.flatMap_append, List.flatMap_cons, List.flatMap_nil, List.append_nil]
         exact (hopen.grow (hs1.cellsExtend hp) hlg1).append hopen1 fun p hp0 q hq1 => by
-          obtain ⟨_, hpv⟩ := forall₂_mem_right hopen.1 hp0
+          obtain ⟨_, _, hpv⟩ := List.Forall₂.mem_right hopen.1 _ hp0
           exact lt_of_lt_of_le hpv.lt_len (hge1 q hq1)
       obtain ⟨hs2, hlg2, hr2⟩ := ih _ _ _ _ h _ hp1
         (fun i hi => by
@@ -4536,7 +4536,7 @@ private theorem ctor_fields_struct_frame {rows : U32 → Option env.Decl} {ck ck
             refine ⟨hlgP.trans hlgStep, fqs ++ [(idx, rawTy)], ?_, fun q hq => ?_⟩
             · rw [hvs1]
               exact (hopenP.grow ((hs1'.trans hs2').cellsExtend hp') hlgStep).push hvar fun p hp0 => by
-                obtain ⟨_, hpv⟩ := forall₂_mem_right hopenP.1 hp0
+                obtain ⟨_, _, hpv⟩ := List.Forall₂.mem_right hopenP.1 _ hp0
                 rw [hidx, hck2aeq]; exact hpv.lt_len
             · rcases List.mem_append.mp hq with hq | hq
               · exact hgeP q hq
@@ -4793,7 +4793,7 @@ private theorem minor_premise_closure_frame {rows : U32 → Option env.Decl}
       refine ⟨rfl, fun p hp' => by have := hPop p hp'; omega, hlg0.trans hlg23, xqs ++ [(idx, rawTy)], ?_, fun q hq => ?_⟩
       · rw [hdrop]
         exact (hopen.grow (hs23.cellsExtend hp) hlg23).push hvar fun p hp0 => by
-          obtain ⟨_, hpv⟩ := forall₂_mem_right hopen.1 hp0
+          obtain ⟨_, _, hpv⟩ := List.Forall₂.mem_right hopen.1 _ hp0
           rw [hidx, hck2eq]; exact hpv.lt_len
       · rcases List.mem_append.mp hq with hq | hq
         · exact hge q hq
@@ -5019,7 +5019,7 @@ private theorem minor_premise_ih_push_step {rows : U32 → Option env.Decl} {ind
       exact ⟨⟨fi, fq, hfi, (hsall.cellsExtend hp).cells _ _ hcell⟩, hind,
         fun x hx => by have := his1 x hx; omega, hopenX.grow (hsck3.cellsExtend hst.1) hlgck3⟩
     have hxlt : ∀ q ∈ xqs, q.1.val < idxIh.val := fun q hq => by
-      obtain ⟨_, hqv⟩ := forall₂_mem_right hopenX.1 hq
+      obtain ⟨_, _, hqv⟩ := List.Forall₂.mem_right hopenX.1 _ hq
       have := hqv.lt_len; omega
     have hpwNew : (xqs ++ [(idxIh, rawIh)]).Pairwise (fun a b => a.1.val < b.1.val) := by
       rw [List.pairwise_append]
@@ -5534,7 +5534,7 @@ private theorem minor_premise_struct_frame {rows : U32 → Option env.Decl} {ck 
           (by simpa using hopenFW.2)
           (fun q hq => by
             simp only [List.flatMap_nil, List.append_nil] at hq
-            obtain ⟨_, hqv⟩ := forall₂_mem_right hopenFW.1 hq
+            obtain ⟨_, _, hqv⟩ := List.Forall₂.mem_right hopenFW.1 _ hq
             exact hqv.lt_len)
           (fun f hf => by
             have hf' : f ∈ fields.val := by simpa [sliceRest, alloc.vec.Vec.deref] using hf
@@ -5565,7 +5565,7 @@ private theorem minor_premise_struct_frame {rows : U32 → Option env.Decl} {ck 
           · rw [List.append_assoc, List.mem_append] at hq
             rcases hq with hq | hq
             · refine ⟨hgeF q hq, ?_⟩
-              obtain ⟨_, hqv⟩ := forall₂_mem_right hopenF.1 hq
+              obtain ⟨_, _, hqv⟩ := List.Forall₂.mem_right hopenF.1 _ hq
               have := hqv.lt_len; have hlg3len := hlg3.len_le; dsimp only at hlg3len; omega
             · obtain ⟨hge, hlt⟩ := hbdZ q hq
               dsimp only at hge
@@ -6593,7 +6593,7 @@ private theorem recursor_declarations_struct {ck ck' : check.Checker}
       have : inds.val = [] := List.eq_nil_of_length_eq_zero (by simpa using hIlen.symm)
       rw [this] at hi0v; simp at hi0v
     | cons iq _ => exact ⟨iq, List.mem_cons_self⟩
-  obtain ⟨info0, hI0⟩ := forall₂_mem_right hIs hiq0
+  obtain ⟨info0, _, hI0⟩ := List.Forall₂.mem_right hIs _ hiq0
   have hn2 : 0 < ck2.en.locals.val.length := Nat.lt_of_le_of_lt (Nat.zero_le _) hI0.2.2.2.lt_len
   obtain ⟨⟨r3, ck3⟩, hmp, hcall⟩ := bind_eq_ok hcall
   cases r3 with
@@ -6642,7 +6642,7 @@ private theorem recursor_declarations_struct {ck ck' : check.Checker}
       (by
         intro n hn
         obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hn
-        obtain ⟨_, hv⟩ := forall₂_mem_right hopenP.1 hq
+        obtain ⟨_, _, hv⟩ := List.Forall₂.mem_right hopenP.1 _ hq
         exact hv.lt_len)
     rw [List.length_map] at hcnt
     have hlim : ck1.en.locals.val.length ≤ iq0.2.2.1.val := hgeM iq0.2.2 (hord iq0 hiq0).2
@@ -6671,9 +6671,9 @@ private theorem recursor_declarations_struct {ck ck' : check.Checker}
   have hk : self.k = kFlag := by rw [← hself]
   rw [hk] at hdecls
   have hP1 : ∀ q ∈ pqs, q.1.val < ck1.en.locals.val.length := fun q hq => by
-    obtain ⟨_, hv⟩ := forall₂_mem_right hopenP.1 hq; exact hv.lt_len
+    obtain ⟨_, _, hv⟩ := List.Forall₂.mem_right hopenP.1 _ hq; exact hv.lt_len
   have hM2 : ∀ q ∈ qsM, q.1.val < ck2.en.locals.val.length := fun q hq => by
-    obtain ⟨_, hv⟩ := forall₂_mem_right hopenM.1 hq; exact hv.lt_len
+    obtain ⟨_, _, hv⟩ := List.Forall₂.mem_right hopenM.1 _ hq; exact hv.lt_len
   have hl12 : ck1.en.locals.val.length ≤ ck2.en.locals.val.length := hlg2.len_le
   have hpwAll : (pqs ++ qsM ++ entries.flatMap minorEntryOpened).Pairwise (fun a b => a.1.val < b.1.val) := by
     rw [List.pairwise_append, List.pairwise_append]
@@ -7097,7 +7097,7 @@ theorem recursor_rules_preserve_types_phys_frame {rows : U32 → Option env.Decl
                   exact (prefixIn x (trimSubset x hit)).trans_le (piStep.termLen_le ready.1)
                 · intro x mem
                   rw [argEq] at mem
-                  obtain ⟨_, den⟩ := Layered.Check.forall₂_mem_left argsRead mem
+                  obtain ⟨_, _, den⟩ := List.Forall₂.mem_left argsRead mem
                   exact rawTermDenotes_lt phys.store.terms.store den
               unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter
                 core.slice.Slice.iter at iterCall
@@ -8313,7 +8313,7 @@ private theorem param_locals_loop_phys {rows : U32 → Option env.Decl} :
         have hopen2 : OpenedRun ck2.en.t.scope ck2.en.locals (params.val ++ [param]) (qs0 ++ [(idx, rawTy)]) := by
           have hg := hopen.grow (step.cellsExtend phys) hlg02
           exact hg.push hvarP fun p hp0 => by
-            obtain ⟨_, hpv⟩ := forall₂_mem_right hopen.1 hp0
+            obtain ⟨_, _, hpv⟩ := List.Forall₂.mem_right hopen.1 _ hp0
             have := hpv.lt_len; dsimp only; rw [hidx2, hck1eq]; exact this
         obtain ⟨params', pushed, run⟩ := bind_eq_ok run
         have hpushv := vec_push_val_phys pushed
@@ -9524,7 +9524,7 @@ private theorem nestedReplaceUncachedNeutral :
       have headIn := rawTermDenotes_lt core.terms.store.terms.store base
       have argsIn : ∀ arg ∈ argsVal args, arg.val < termLen input.t.scope := by
         intro arg mem
-        obtain ⟨_, rawArg⟩ := forall₂_mem_left argRaw mem
+        obtain ⟨_, _, rawArg⟩ := List.Forall₂.mem_left argRaw mem
         exact rawTermDenotes_lt core.terms.store.terms.store rawArg
       simp only [lift, alloc.sync.Arc.clone, alloc.sync.Arc.deref, bind_ok, Aeneas.Std.uncurry_apply_pair] at run
       split at run
@@ -24759,7 +24759,7 @@ private theorem block_stage_ctors_phys {cfg : limits.Config} {mode : BlockStageM
   have hp := block_continuing_phys hstage hinputs hlocals hstore hstart
   obtain ⟨same, env, ctx, -⟩ := checker_continuing_fields hstart
   have hlevelBounds : ∀ l ∈ levels.val, l.val < arenaLen cur.t.u.levels := fun l mem =>
-    let ⟨_, den⟩ := Layered.Check.forall₂_mem_left hlevels mem
+    let ⟨_, _, den⟩ := List.Forall₂.mem_left hlevels mem
     block_level_bound phys.terms.levels.mem den
   obtain ⟨finish, pre, env', shapeBounds⟩ := check_ctors_phys_core hp
     (same.symm ▸ phys.envHandles)
@@ -25613,7 +25613,7 @@ private theorem block_ctor_all {s : parse.Input} {ck : check.Checker} {L : U32 �
     obtain ⟨hj, filtered, get, owner, -, atShape, count, _, _, shape, -⟩ := data j slot
     exact ⟨_, _, _, _, hj, filtered, get, owner, count, atShape, shape⟩
   · intro ctor hc
-    obtain ⟨_, _, _, cert⟩ := Layered.Check.forall₂_mem_left certs hc
+    obtain ⟨_, _, _, _, cert⟩ := List.Forall₂.mem_left certs hc
     obtain ⟨ind, hi, h, -⟩ := (ctor_metadata cert).2
     exact ⟨ind, hi, h⟩
   · intro j slot
@@ -31194,7 +31194,7 @@ private theorem block_stage_ctors {cfg : limits.Config} {mode : BlockStageMode}
     (Result.ok_injective (startKnown.symm.trans (known_new_nonlive checked.checker.1.2.1)))
   have facts : ∀ c ∈ ctors.val, DeclFacts ck'.en.t cur.env c.d ∧ c.fields.val ≤ 2 ^ 32 := by
     intro c hc
-    obtain ⟨_, _, _, _, cert⟩ := Layered.Check.forall₂_mem_left certs hc
+    obtain ⟨_, _, _, _, _, cert⟩ := List.Forall₂.mem_left certs hc
     obtain ⟨hu, hp, -⟩ := hinputs.2.2.2 c hc
     exact ⟨⟨termClosed_mono (hclosed c hc) grow.2.2.1, fun _ _ _ => ⟨hu, hp⟩,
       (hinputs.1.2 c hc).2.1.1⟩, (ctor_metadata cert).1⟩
@@ -31209,14 +31209,14 @@ private theorem block_stage_ctors {cfg : limits.Config} {mode : BlockStageMode}
   have params' := pden.grow (locals' := ck'.en.locals) grow (by rw [← locEq]; exact post.locals)
   refine ⟨checked, facts, ⟨G', Δ₀, post.inv, retained', psEq, safeΔ, ?_⟩, params', ?_, ?_⟩
   · intro c hc
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, h, -⟩ := Layered.Check.forall₂_mem_left certs hc
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, h, -⟩ := List.Forall₂.mem_left certs hc
     exact h
   · intro empty
     subst reg
     apply block_seed_refs (first := first) (names := names) (idx := idx) (res := res) (rec := recursive)
       hin stage.checker.2.1 (hflatInputs rfl) hroots
     intro c hc tm ty h mentions
-    obtain ⟨_, _, _, _, cert⟩ := Layered.Check.forall₂_mem_left certs hc
+    obtain ⟨_, _, _, _, _, cert⟩ := List.Forall₂.mem_left certs hc
     obtain ⟨_, _, _, _, _, _, _, ⟨_, _, replay, -⟩, -⟩ := cert
     have table : EnvRows ck'.en.env (rowsAfter g.rows (blockFormerRows first inds names recursive res idx)) :=
       envEq ▸ hcore.checker.1.envRows
@@ -31278,7 +31278,7 @@ private theorem block_stage_ctors {cfg : limits.Config} {mode : BlockStageMode}
     intro cr hcr cn hcn
     obtain ⟨⟨c, sh⟩, hmem, hread⟩ := List.Forall₂.mem_right raw _ hcr
     have hc : c ∈ ctors.val := (List.of_mem_zip hmem).1
-    obtain ⟨_, _, _, _, cert⟩ := Layered.Check.forall₂_mem_left certs hc
+    obtain ⟨_, _, _, _, _, cert⟩ := List.Forall₂.mem_left certs hc
     obtain ⟨_, _, _, _, _, _, _, ⟨_, _, replay, -⟩, -⟩ := cert
     have table : EnvRows ck'.en.env (rowsAfter g.rows (blockFormerRows first inds names recursive res idx)) :=
       envEq ▸ hcore.checker.1.envRows
@@ -34150,12 +34150,12 @@ private theorem block_stage_generate_phys {cfg : limits.Config} {mode : BlockSta
   have recNames := block_gen_names (resolve := resolve) phys.keys hrecLen hresolve.2.2.1 hresolve.2.2.2.1
   have recParams : ∀ n ∈ recps.val, n.val < arenaLen cur.env.names := by
     intro n hn
-    obtain ⟨_, den⟩ := Layered.Check.forall₂_mem_left hrecps hn
+    obtain ⟨_, _, den⟩ := List.Forall₂.mem_left hrecps hn
     rw [phys.keys.tables.2.2.1]
     cases den <;> exact phys.keys.tables.2.1.some_lt ‹_›
   have lvls : ∀ l ∈ levels.val, l.val < arenaLen cur.t.u.levels := by
     intro l hl
-    obtain ⟨_, den⟩ := Layered.Check.forall₂_mem_left hlevels hl
+    obtain ⟨_, _, den⟩ := List.Forall₂.mem_left hlevels hl
     exact block_level_bound phys.terms.levels.mem den
   obtain ⟨mid, grow, bounds⟩ := block_generate_run hcore hinputs hshapeBounds recNames recParams lvls
     (block_level_bound phys.terms.levels.mem helim) hstore hstart hrun
@@ -44781,12 +44781,12 @@ private theorem block_stage_generate {cfg : limits.Config} {mode : BlockStageMod
   have recNames := block_gen_names (resolve := resolve) phys.keys hrecLen hresolve.2.2.1 hresolve.2.2.2.1
   have recParams : ∀ n ∈ recps.val, n.val < arenaLen cur.env.names := by
     intro n hn
-    obtain ⟨_, den⟩ := Layered.Check.forall₂_mem_left hrecps hn
+    obtain ⟨_, _, den⟩ := List.Forall₂.mem_left hrecps hn
     rw [phys.keys.tables.2.2.1]
     cases den <;> exact phys.keys.tables.2.1.some_lt ‹_›
   have lvls : ∀ l ∈ levels.val, l.val < arenaLen cur.t.u.levels := by
     intro l hl
-    obtain ⟨_, den⟩ := Layered.Check.forall₂_mem_left hlevels hl
+    obtain ⟨_, _, den⟩ := List.Forall₂.mem_left hlevels hl
     exact block_level_bound phys.terms.levels.mem den
   obtain ⟨hCoreMid, hExtCurCk, -⟩ := block_generate_run hcore hinputs hshapeBounds recNames recParams lvls
     (block_level_bound phys.terms.levels.mem helim) hstore hstart hrun
@@ -51441,7 +51441,7 @@ private theorem block_saved_params {cur : parse.Input} {params : alloc.vec.Vec U
       exact ⟨dv, ty, slot, by simp only [block_binder, eq, OpenTerm.close_toOpen]; exact dt⟩
   · intro p hp priv
     obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
-    obtain ⟨v, hv⟩ := Layered.Check.forall₂_mem_right opened.1 hq
+    obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right opened.1 _ hq
     obtain ⟨t, eq, -⟩ := pair v q hv hq
     simp only [block_binder, eq, OpenTerm.close_toOpen]
 
@@ -57566,7 +57566,7 @@ private theorem discovery_select_run {base s out : parse.Input} {rows : U32 → 
     refine discovery_fresh_hit entry clean len found eq (batch groups loop) before (phys.push_group eq)
       usIn ?_ pre restore count (forall₂_take' _ read) (discovery_drop _ read) levels
     intro p mem
-    obtain ⟨_, den⟩ := Layered.Check.forall₂_mem_left read (List.mem_of_mem_take mem)
+    obtain ⟨_, _, den⟩ := List.Forall₂.mem_left read (List.mem_of_mem_take mem)
     exact rawTermDenotes_lt phys.terms.store.terms.store den
   | some pair =>
     obtain ⟨aux, old⟩ := pair
@@ -60870,7 +60870,7 @@ private theorem block_param_bounds {s : parse.Input} {params : alloc.vec.Vec U32
     (hw : TermStoreWF s.t.scope) (h : BlockStageParams s priv params locals P) :
     ∀ p ∈ params.val, p.val < termLen s.t.scope := by
   intro p hp
-  obtain ⟨_, den, _⟩ := Layered.Check.forall₂_mem_left h hp
+  obtain ⟨_, _, den, _⟩ := List.Forall₂.mem_left h hp
   obtain ⟨_, raw⟩ := DenotesTerm.exists_raw den
   exact rawTermDenotes_lt hw raw
 
@@ -73187,7 +73187,7 @@ private theorem type_former_telescope_local_step
       ⟨a1, none, hcellVal, by rw [hlocCl]; dsimp only; rw [hxi, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]; rfl,
         hra1.mono hq1.xN.cells⟩
       (fun p hp => by
-        obtain ⟨v', hv'⟩ := Layered.Check.forall₂_mem_right hOpened.1 hp
+        obtain ⟨v', _, hv'⟩ := List.Forall₂.mem_right hOpened.1 _ hp
         obtain ⟨_, _, _, hloc', -⟩ := hv'
         have hlt := (List.getElem?_eq_some_iff.mp hloc').1
         dsimp only; rw [hxi]; omega)
@@ -73567,7 +73567,7 @@ private theorem check_formers_and_domains_paramOpenAt {cfg : limits.Config} {mod
                     exact hgI2.mono hq3.xN hq3.xL
                   have hvf3 : Layered.Check.ValueFree ck3.en.locals pqs2 :=
                     (hvf2 rfl).grow hq3.locals fun q hq => by
-                      obtain ⟨v, hv⟩ := Layered.Check.forall₂_mem_right hp2.1 hq
+                      obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hp2.1 _ hq
                       exact hv.lt_len
                   have hParLen1 : params1.val.length = first.params.val := by
                     have h2 := hParams2.length_eq
@@ -81342,7 +81342,7 @@ private theorem block_nested_registry_mono {a z : parse.Input} {b : BlockDecl} {
   obtain ⟨n, occ, hocc, hname, d, hd, hdName, hterm⟩ := h.2.1 i
   have cellEq : ∀ p ∈ nst.params.val, termCell a.t.scope p.val = termCell z.t.scope p.val := by
     intro p hm
-    obtain ⟨_, den, _⟩ := Layered.Check.forall₂_mem_left hp hm
+    obtain ⟨_, _, den, _⟩ := List.Forall₂.mem_left hp hm
     obtain ⟨_, hr⟩ := DenotesTerm.exists_raw den
     obtain ⟨_, hcell⟩ := rawDenotesCell hr
     exact hcell.trans (hx.2.2.1.node hcell).symm
@@ -90478,7 +90478,7 @@ private theorem nested_unsafe_after_save {cfg : limits.Config} {reply : env.Envi
         (by rw [List.pairwise_map]; exact hOpenStart.2)
         (fun n hn => by
           obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hn
-          obtain ⟨hvar, hvo⟩ := Layered.Check.forall₂_mem_right hOpenStart.1 hq
+          obtain ⟨hvar, _, hvo⟩ := List.Forall₂.mem_right hOpenStart.1 _ hq
           obtain ⟨_, _, hcell, _, _⟩ := hvo
           obtain ⟨p, hp⟩ := termCell_packed hcell
           have hm := hS1.store.terms.store.terms.cells hvar p (.free q.1) hp (.free hcell)

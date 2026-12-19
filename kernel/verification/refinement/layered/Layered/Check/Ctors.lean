@@ -328,7 +328,7 @@ theorem ValueFree.grow' {nodes : scope_backend.Storage} {L L' : alloc.vec.Vec (U
     {vs : List U32} {qs : List (U32 × RawTerm)} (h : ValueFree L qs) (hopen : OpenedRun nodes L vs qs)
     (hl : ∃ added, L'.val = L.val ++ added) : ValueFree L' qs :=
   h.grow hl fun q hq => by
-    obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 hq
+    obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hopen.1 _ hq
     exact hv.lt_len
 
 macro "ctor_err " h:ident hro:ident : tactic => `(tactic| (
@@ -664,7 +664,7 @@ private theorem ctor_field_step_ok
           obtain ⟨ad, had⟩ := hqAB.locals
           rw [had]; simp
         have hqs_lt : ∀ p ∈ qs, p.1.val < ck.en.locals.val.length := fun p hp => by
-          obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 hp
+          obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hopen.1 _ hp
           exact hv.lt_len
         have hlocx : ckD.en.locals.val[xi.val]? = some (a1, none) := by rw [hlocD', hxi']; simp
         have hvx : VarOK ckD.en.t.scope ckD.en.locals x (xi, ra1) :=
@@ -745,7 +745,7 @@ private theorem ctor_field_step_ok
             rcases hn with ⟨p, hp, rfl⟩ | ⟨p, hp, rfl⟩
             · have := hqs_lt p hp
               omega
-            · obtain ⟨v, hv⟩ := forall₂_mem_right hfor' hp
+            · obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hfor' _ hp
               exact hv.lt_len
           have hlen := pairwise_lt_length_le hpw hbd
           simp only [List.length_map] at hlen
@@ -1020,7 +1020,7 @@ theorem ctor_tele_loop_ok :
     have hl : 0 < qs.length := by
       rw [← hopen.1.length_eq]
       exact Nat.pos_of_ne_zero (fun h0 => hne (List.eq_nil_of_length_eq_zero h0))
-    obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 (List.getElem_mem hl)
+    obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hopen.1 _ (List.getElem_mem hl)
     have := hv.lt_len
     rw [hnil] at this
     simp at this
@@ -1106,12 +1106,12 @@ theorem ctor_tele_loop_ok :
           (qs ++ [q], rf', shapes') :=
         ⟨{ self with en := { self.en with t := t } }, q, ra, d, rfl,
           (fun y hy => by
-            obtain ⟨qy, hqy⟩ := forall₂_mem_left hopen.1 (hrfv y hy)
+            obtain ⟨qy, _, hqy⟩ := List.Forall₂.mem_left hopen.1 (hrfv y hy)
             obtain ⟨_, _, hcy, _, _⟩ := hqy
             exact ⟨_, hqS.xN.cells _ _ hcy⟩),
           ((hqS.trans hq1).trans hqR).env.symm, ((hqS.trans hq1).trans hqR).context.symm,
           (fun p hp => by
-            obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 hp
+            obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hopen.1 _ hp
             exact hv.lt_len),
           hra.mono hxF.cells, hrd.mono (hq1.xN.trans hqR.xN).cells,
           CtorArg.mono (ck' := self1) ⟨hpar1, hfld1⟩ hqR.wx hqR.ghost.locals hqR.xN hqR.xL hqR.locals (fun _ h => cacheR.keep h)⟩
@@ -1230,9 +1230,9 @@ theorem CtorCert.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {ck0 ck' ck'
     hname, hhead, hlen, hpar.imp (fun _ _ h => h.mono hn.cells), hidx.imp (fun _ _ h => h.mono hn.cells), havoid, ?_, hge,
     hcnt, hctor⟩
   intro x hx raw hraw y hy j hj
-  obtain ⟨r0, hr0⟩ := forall₂_mem_left hidx hx
+  obtain ⟨r0, _, hr0⟩ := List.Forall₂.mem_left hidx hx
   obtain rfl := RawTermDenotes.functional hraw (hr0.mono hn.cells)
-  obtain ⟨q, hq⟩ := forall₂_mem_left hrun.1 (hsub y hy)
+  obtain ⟨q, _, hq⟩ := List.Forall₂.mem_left hrun.1 (hsub y hy)
   obtain ⟨_, _, hcy, _, _⟩ := hq
   have hj' := hn.cells _ _ hcy
   rw [hj] at hj'
@@ -1369,7 +1369,7 @@ theorem check_ctor_ok {ck ck' : check.Checker} {c : inductive.Ctor}
             check_ctor_loop_ok inds _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hsl
               hqR.outer.store.terms (fun x hx => by
                 rw [hrest] at hx
-                obtain ⟨r, hr⟩ := forall₂_mem_left hidxs hx
+                obtain ⟨r, _, hr⟩ := List.Forall₂.mem_left hidxs hx
                 obtain ⟨n, hc⟩ := rtd_cell hr
                 exact termCell_some_lt hqR.outer.store.terms.store.packed hc) _ _ rfl
           rw [hind] at hi1

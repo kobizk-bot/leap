@@ -259,7 +259,7 @@ theorem familyRowFacts_of_cert {L : LogicalWorld} {gs : Option inductive.Gadgets
     fun j hj => hlit j (by omega), hEq, hpw, fun q hq => ?_, hlenI, hres, hco, ?_, ?_, htyM, haM⟩
   · rw [hN]; exact hinst.mono (WorldExtends.refl _) (fun _ _ _ h => h) hxN
   · rw [hN]; exact hpeel.mono (WorldExtends.refl _) (fun _ _ _ h => h) hxN (fun _ h => h)
-  · obtain ⟨v, hv⟩ := forall₂_mem_right hIdx hq
+  · obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hIdx _ hq
     exact hvar hv
   · rw [← hmajq]
   · rw [← hmotq, ← hmajq]
@@ -576,7 +576,7 @@ resume_proof recrRowBind_certificate := by
 finish_proof recrRowBind_certificate := by
   have hlocP : ∀ q ∈ pqs, ∃ a, RawTermDenotes L₁.nodes a q.2 := by
     intro q hq
-    obtain ⟨v, hv⟩ := forall₂_mem_right hVarP hq
+    obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hVarP _ hq
     obtain ⟨ty, _, _, _, hr⟩ := hv
     exact ⟨ty, hr.mono hxN.cells⟩
   have hpeelO : PiPeel W T Δ L₁.nodes gs (inds[0]'(Nat.lt_of_lt_of_eq h0s hnsorts.symm)).d.ty pqs e0 :=

@@ -461,6 +461,33 @@ impl Artifact {
         Ok(Artifact { path: path.to_path_buf(), file, map, hash: *hash, header, directory: Directory { manifest_at, header_len, entries } })
     }
 
+    /// Read only the [`Origin`] byte from an artifact's fixed header prefix without mapping the file or parsing
+    /// its import list and section directory.
+    pub fn read_origin(path: &Path) -> Result<Origin, String> {
+        use std::io::Read;
+        let fail = |e: String| format!("{}: {e}", path.display());
+        let mut file = std::fs::File::open(path).map_err(|e| fail(e.to_string()))?;
+        let file_len = file.metadata().map_err(|e| fail(e.to_string()))?.len() as usize;
+        let prefix_len = 16 + LEAN.len() + 8;
+        let mut buf = vec![0u8; prefix_len];
+        file.read_exact(&mut buf).map_err(|e| fail(e.to_string()))?;
+        let mut r = R { b: &buf, at: 0 };
+        if r.take(8).map_err(fail)? != MAGIC { return Err(fail("not a module artifact".into())); }
+        let version = r.u32().map_err(fail)?;
+        if version != VERSION { return Err(fail(format!("artifact format {version}, not {VERSION}"))); }
+        let header_len = r.u32().map_err(fail)? as usize;
+        if header_len < prefix_len || header_len > file_len {
+            return Err(fail("artifact header length invalid".into()));
+        }
+        if r.take(LEAN.len()).map_err(fail)? != LEAN { return Err(fail("an artifact of another Lean version".into())); }
+        match r.take(8).map_err(fail)?[0] {
+            0 => Ok(Origin::Built),
+            1 => Ok(Origin::StandIn),
+            2 => Ok(Origin::Bootstrap),
+            o => Err(fail(format!("artifact origin {o}"))),
+        }
+    }
+
     /// The header and directory of the artifact at `path`, named by `hash`, read without mapping it, for
     /// [`Artifact::remap`]: a build reads every dependency's header and maps the few artifacts whose sections it reads.
     pub fn header(path: &Path, hash: &Hash) -> Result<(Header, Directory), String> {
