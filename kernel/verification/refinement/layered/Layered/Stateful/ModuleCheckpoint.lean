@@ -80,7 +80,7 @@ private theorem dispatch_loop_1_root_view_local {iter : core.ops.range.Range Usi
     {work : parse.Input.dispatch_batch.closure_1} {dispatched : alloc.vec.Vec parse.Dispatched}
     {r : core.result.Result (alloc.vec.Vec parse.Dispatched) String}
     {used rest : Cursor pureSignature}
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L008_1
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L009_0
       iter s work dispatched) used rest (r, s')) :
     s'.root_view = s.root_view := by
   let spec := fun (_ : Unit)
@@ -88,7 +88,7 @@ private theorem dispatch_loop_1_root_view_local {iter : core.ops.range.Range Usi
       (_ : Cursor pureSignature) (out : core.result.Result (alloc.vec.Vec parse.Dispatched) String × parse.Input)
       (_ : Cursor pureSignature) =>
     out.2.root_view = args.2.1.root_view
-  rw [Leap.Host.Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L008_1.eq_body] at hrun
+  rw [Leap.Host.Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L009_0.eq_body] at hrun
   refine Body.mutual_spec (spec := spec) _ ?_ () (iter, s, work, dispatched) (used ++ rest) (r, s') rest hrun
   intro _ ⟨it, inp, wk, disp⟩ calls ih start out tail run
   dsimp only [spec] at run ⊢
@@ -127,7 +127,7 @@ private theorem dispatch_loop_3_root_view_local {iter : core.ops.range.Range Usi
     {work : parse.Input.dispatch_batch.closure_3} {dispatched : alloc.vec.Vec parse.Dispatched}
     {r : core.result.Result (alloc.vec.Vec parse.Dispatched) String}
     {used rest : Cursor pureSignature}
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L008_1
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L009_0
       iter s work dispatched) used rest (r, s')) :
     s'.root_view = s.root_view := by
   let spec := fun (_ : Unit)
@@ -135,7 +135,7 @@ private theorem dispatch_loop_3_root_view_local {iter : core.ops.range.Range Usi
       (_ : Cursor pureSignature) (out : core.result.Result (alloc.vec.Vec parse.Dispatched) String × parse.Input)
       (_ : Cursor pureSignature) =>
     out.2.root_view = args.2.1.root_view
-  rw [Leap.Host.Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L008_1.eq_body] at hrun
+  rw [Leap.Host.Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L009_0.eq_body] at hrun
   refine Body.mutual_spec (spec := spec) _ ?_ () (iter, s, work, dispatched) (used ++ rest) (r, s') rest hrun
   intro _ ⟨it, inp, wk, disp⟩ calls ih start out tail run
   dsimp only [spec] at run ⊢
@@ -204,7 +204,7 @@ private theorem dispatch_batch_body_root_view_local {s s' : parse.Input}
     · obtain ⟨⟨d1, s2⟩, hd1, hret⟩ := BodyRun.bind_lift hdisp
       obtain ⟨h2, _⟩ := Prod.mk.inj (Result.ok_injective hret)
       rw [← h2]
-      erw [Leap.Host.Twin.Body.Kernel.parse.Input.dispatch.i957972759.LeapRefinement.Host.Twin.Bodies.L008_1.eq_body] at hd1
+      erw [Leap.Host.Twin.Body.Kernel.parse.Input.dispatch.i957972759.LeapRefinement.Host.Twin.Bodies.L009_0.eq_body] at hd1
       have h := dispatch_loop_1_root_view_local hd1
       exact h
     · obtain ⟨_, _, hdisp⟩ := BodyRun.lift_bind hdisp
@@ -213,7 +213,7 @@ private theorem dispatch_batch_body_root_view_local {s s' : parse.Input}
       obtain ⟨⟨d1, s2⟩, hd1, hret⟩ := BodyRun.bind_lift hdisp
       obtain ⟨h2, _⟩ := Prod.mk.inj (Result.ok_injective hret)
       rw [← h2]
-      erw [Leap.Host.Twin.Body.Kernel.parse.Input.dispatch.i3750508433.LeapRefinement.Host.Twin.Bodies.L008_1.eq_body] at hd1
+      erw [Leap.Host.Twin.Body.Kernel.parse.Input.dispatch.i3750508433.LeapRefinement.Host.Twin.Bodies.L009_0.eq_body] at hd1
       have h := dispatch_loop_3_root_view_local hd1
       exact h
   obtain ⟨hfin, -⟩ := BodyRun.lift hfin
@@ -404,7 +404,7 @@ private theorem flush_body_root_view_local {s s' : parse.Input}
         rw [← hOut]
       | false =>
         rw [dite_eq_right Bool.false_ne_true] at hcheck
-        erw [Leap.Host.Twin.Body.Kernel.parse.Input.guarded.i1379490956.LeapRefinement.Host.Twin.Bodies.L041_0.eq_body] at hcheck
+        erw [Leap.Host.Twin.Body.Kernel.parse.Input.guarded.i1379490956.LeapRefinement.Host.Twin.Bodies.L042_0.eq_body] at hcheck
         obtain ⟨⟨_, g1⟩, hbody, hret⟩ := BodyRun.bind_lift hcheck
         simp only [core.mem.replace] at hret
         obtain ⟨_, hOut⟩ := Prod.mk.inj (Result.ok_injective hret)
@@ -636,18 +636,18 @@ local macro "replay_arena_freeze_packed" kind:term " with " appendSource:ident "
 private theorem base_append_level_src {base : storage.Base level_ast.Univ}
     {tail : alloc.vec.Vec level_ast.Univ} {q rest : Cursor pureSignature}
     {out : storage.Base level_ast.Univ × alloc.vec.Vec level_ast.Univ}
-    (run : let b := Twin.Body.Kernel.storage.Base.append.i2962644282.LeapRefinement.Host.Twin.Bodies.L000_11 base tail
+    (run : let b := Twin.Body.Kernel.storage.Base.append.i2962644282.LeapRefinement.Host.Twin.Bodies.L000_10 base tail
       b.eval b.entry q = .ok (out, rest)) :
     storage.Base.append base tail = .ok out := by
-  replay_base_append_packed .level using Twin.Body.Kernel.storage.Base.append.i2962644282.LeapRefinement.Host.Twin.Bodies.L000_11.eq_body
+  replay_base_append_packed .level using Twin.Body.Kernel.storage.Base.append.i2962644282.LeapRefinement.Host.Twin.Bodies.L000_10.eq_body
 
 private theorem arena_freeze_level_src {o : Option InputId} {a : verified_arena.Arena level_ast.Univ}
     {q rest : Cursor pureSignature} {out : Bool × verified_arena.Arena level_ast.Univ}
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let b := Twin.Body.Kernel.verified_arena.Arena.freeze.i2547216067.LeapRefinement.Host.Twin.Bodies.L000_11 a
+    (run : let b := Twin.Body.Kernel.verified_arena.Arena.freeze.i2547216067.LeapRefinement.Host.Twin.Bodies.L000_10 a
       b.eval b.entry q = .ok (out, rest)) :
     verified_arena.Arena.freeze a = .ok out := by
-  replay_arena_freeze_packed .levelBase with base_append_level_src using Twin.Body.Kernel.verified_arena.Arena.freeze.i2547216067.LeapRefinement.Host.Twin.Bodies.L000_11.eq_body
+  replay_arena_freeze_packed .levelBase with base_append_level_src using Twin.Body.Kernel.verified_arena.Arena.freeze.i2547216067.LeapRefinement.Host.Twin.Bodies.L000_10.eq_body
 
 private theorem universes_freeze_packed_src {o : Option InputId} {q rest : Cursor pureSignature}
     {u out : term.Universes}
@@ -674,10 +674,10 @@ private theorem universes_freeze_packed_src {o : Option InputId} {q rest : Curso
 private theorem base_append_name_src {base : storage.Base (alloc.sync.Arc Str)}
     {tail : alloc.vec.Vec (alloc.sync.Arc Str)} {q rest : Cursor pureSignature}
     {out : storage.Base (alloc.sync.Arc Str) × alloc.vec.Vec (alloc.sync.Arc Str)}
-    (run : let b := Twin.Body.Kernel.storage.Base.append.i1241205410.LeapRefinement.Host.Twin.Bodies.L000_0 base tail
+    (run : let b := Twin.Body.Kernel.storage.Base.append.i1241205410.LeapRefinement.Host.Twin.Bodies.L000_1 base tail
       b.eval b.entry q = .ok (out, rest)) :
     storage.Base.append base tail = .ok out := by
-  replay_base_append_packed .name using Twin.Body.Kernel.storage.Base.append.i1241205410.LeapRefinement.Host.Twin.Bodies.L000_0.eq_body
+  replay_base_append_packed .name using Twin.Body.Kernel.storage.Base.append.i1241205410.LeapRefinement.Host.Twin.Bodies.L000_1.eq_body
 
 private theorem arena_freeze_name_src {o : Option InputId} {a : verified_arena.Arena (alloc.sync.Arc Str)}
     {q rest : Cursor pureSignature} {out : Bool × verified_arena.Arena (alloc.sync.Arc Str)}
@@ -698,10 +698,10 @@ private theorem base_append_name_key_src {base : storage.Base env.NameKey}
 private theorem arena_freeze_name_key_src {o : Option InputId} {a : verified_arena.Arena env.NameKey}
     {q rest : Cursor pureSignature} {out : Bool × verified_arena.Arena env.NameKey}
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : let b := Twin.Body.Kernel.verified_arena.Arena.freeze.i1578364354.LeapRefinement.Host.Twin.Bodies.L000_0 a
+    (run : let b := Twin.Body.Kernel.verified_arena.Arena.freeze.i1578364354.LeapRefinement.Host.Twin.Bodies.L000_1 a
       b.eval b.entry q = .ok (out, rest)) :
     verified_arena.Arena.freeze a = .ok out := by
-  replay_arena_freeze_packed .nameKeyBase with base_append_name_key_src using Twin.Body.Kernel.verified_arena.Arena.freeze.i1578364354.LeapRefinement.Host.Twin.Bodies.L000_0.eq_body
+  replay_arena_freeze_packed .nameKeyBase with base_append_name_key_src using Twin.Body.Kernel.verified_arena.Arena.freeze.i1578364354.LeapRefinement.Host.Twin.Bodies.L000_1.eq_body
 
 private theorem terms_freeze_packed_src {o : Option InputId} {q rest : Cursor pureSignature}
     {s : parse.Input} {rows : U32 → Option env.Decl} {out : term.Terms}
@@ -3839,12 +3839,12 @@ private theorem dispatch_loop1_transaction
     {dispatched : alloc.vec.Vec parse.Dispatched}
     {r : core.result.Result (alloc.vec.Vec parse.Dispatched) String}
     {q rest : Cursor pureSignature}
-    (h : (Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L008_1
+    (h : (Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L009_0
       iter s work dispatched).eval
-      (Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L008_1
+      (Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L009_0
         iter s work dispatched).entry q = .ok ((r, s'), rest)) :
     s'.transaction = s.transaction := by
-  rw [Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L008_1.eq_body] at h
+  rw [Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L009_0.eq_body] at h
   refine Body.mutual_spec
     (spec := fun (_ : Unit) (args : core.ops.range.Range Usize × parse.Input ×
       parse.Input.dispatch_batch.closure_1 × alloc.vec.Vec parse.Dispatched)
@@ -3887,12 +3887,12 @@ private theorem dispatch_loop3_transaction
     {dispatched : alloc.vec.Vec parse.Dispatched}
     {r : core.result.Result (alloc.vec.Vec parse.Dispatched) String}
     {q rest : Cursor pureSignature}
-    (h : (Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L008_1
+    (h : (Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L009_0
       iter s work dispatched).eval
-      (Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L008_1
+      (Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L009_0
         iter s work dispatched).entry q = .ok ((r, s'), rest)) :
     s'.transaction = s.transaction := by
-  rw [Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L008_1.eq_body] at h
+  rw [Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L009_0.eq_body] at h
   refine Body.mutual_spec
     (spec := fun (_ : Unit) (args : core.ops.range.Range Usize × parse.Input ×
       parse.Input.dispatch_batch.closure_3 × alloc.vec.Vec parse.Dispatched)
@@ -3933,24 +3933,24 @@ private theorem dispatch1_transaction {s s' : parse.Input} {workers : Usize}
     {work : parse.Input.dispatch_batch.closure_1}
     {r : core.result.Result (alloc.vec.Vec parse.Dispatched) String}
     {q rest : Cursor pureSignature}
-    (h : (Twin.Body.Kernel.parse.Input.dispatch.i957972759.LeapRefinement.Host.Twin.Bodies.L008_1
+    (h : (Twin.Body.Kernel.parse.Input.dispatch.i957972759.LeapRefinement.Host.Twin.Bodies.L009_0
       s workers work).eval
-      (Twin.Body.Kernel.parse.Input.dispatch.i957972759.LeapRefinement.Host.Twin.Bodies.L008_1
+      (Twin.Body.Kernel.parse.Input.dispatch.i957972759.LeapRefinement.Host.Twin.Bodies.L009_0
         s workers work).entry q = .ok ((r, s'), rest)) :
     s'.transaction = s.transaction := by
-  rw [Twin.Body.Kernel.parse.Input.dispatch.i957972759.LeapRefinement.Host.Twin.Bodies.L008_1.eq_body] at h
+  rw [Twin.Body.Kernel.parse.Input.dispatch.i957972759.LeapRefinement.Host.Twin.Bodies.L009_0.eq_body] at h
   exact dispatch_loop1_transaction h
 
 private theorem dispatch3_transaction {s s' : parse.Input} {workers : Usize}
     {work : parse.Input.dispatch_batch.closure_3}
     {r : core.result.Result (alloc.vec.Vec parse.Dispatched) String}
     {q rest : Cursor pureSignature}
-    (h : (Twin.Body.Kernel.parse.Input.dispatch.i3750508433.LeapRefinement.Host.Twin.Bodies.L008_1
+    (h : (Twin.Body.Kernel.parse.Input.dispatch.i3750508433.LeapRefinement.Host.Twin.Bodies.L009_0
       s workers work).eval
-      (Twin.Body.Kernel.parse.Input.dispatch.i3750508433.LeapRefinement.Host.Twin.Bodies.L008_1
+      (Twin.Body.Kernel.parse.Input.dispatch.i3750508433.LeapRefinement.Host.Twin.Bodies.L009_0
         s workers work).entry q = .ok ((r, s'), rest)) :
     s'.transaction = s.transaction := by
-  rw [Twin.Body.Kernel.parse.Input.dispatch.i3750508433.LeapRefinement.Host.Twin.Bodies.L008_1.eq_body] at h
+  rw [Twin.Body.Kernel.parse.Input.dispatch.i3750508433.LeapRefinement.Host.Twin.Bodies.L009_0.eq_body] at h
   exact dispatch_loop3_transaction h
 
 private theorem dispatch_batch_transaction {s s' : parse.Input} {p : Usize × Usize} {u : Bool}
@@ -4086,7 +4086,7 @@ private theorem release_batch_tail_transaction {s s' : parse.Input} {b : parse.B
     {r0 : core.result.Result Unit (error_ast.Error error.Diagnostic)},
     st0.transaction = s.transaction →
     let tail := (Body.lift (st0.release_batch b)).bind fun a =>
-      (Twin.Body.Kernel.core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1.i355998548.LeapRefinement.Host.Twin.Bodies.L039_0
+      (Twin.Body.Kernel.core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure_1.i355998548.LeapRefinement.Host.Twin.Bodies.L040_0
         r0 a.t).bind fun a_4 =>
         Body.lift (let (r1, c) := a_4; Result.ok (r1, { a with t := c }))
     tail.eval tail.entry q0 = .ok ((r, s'), rest) →
@@ -4160,11 +4160,11 @@ private theorem guarded_check_queued_transaction {s s' : parse.Input}
     {f : parse.Input.check_queued_with_order.closure}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {q rest : Cursor pureSignature}
-    (h : (Twin.Body.Kernel.parse.Input.guarded.i1379490956.LeapRefinement.Host.Twin.Bodies.L041_0 s f).eval
-      (Twin.Body.Kernel.parse.Input.guarded.i1379490956.LeapRefinement.Host.Twin.Bodies.L041_0 s f).entry q =
+    (h : (Twin.Body.Kernel.parse.Input.guarded.i1379490956.LeapRefinement.Host.Twin.Bodies.L042_0 s f).eval
+      (Twin.Body.Kernel.parse.Input.guarded.i1379490956.LeapRefinement.Host.Twin.Bodies.L042_0 s f).entry q =
       .ok ((r, s'), rest)) :
     s'.transaction = s.transaction := by
-  rw [Twin.Body.Kernel.parse.Input.guarded.i1379490956.LeapRefinement.Host.Twin.Bodies.L041_0.eq_body] at h
+  rw [Twin.Body.Kernel.parse.Input.guarded.i1379490956.LeapRefinement.Host.Twin.Bodies.L042_0.eq_body] at h
   obtain ⟨⟨rG, sG⟩, _, hcall, hfin⟩ := body_bind_ok h
   rw [Twin.Body.Kernel.parse.Input.check_queued_with_order.closure.Insts.CoreOpsFunctionFnOnceTupleMut2InputResultTupleErrorDiagnostic.call_once.eq_body] at hcall
   obtain ⟨⟨rD, sD⟩, _, hdisp, hcall⟩ := body_bind_ok hcall

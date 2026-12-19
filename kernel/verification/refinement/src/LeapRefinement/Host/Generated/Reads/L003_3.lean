@@ -3,25 +3,27 @@ module
 
 public import LeapRefinement.Host.Generated.Bodies.L003_3
 public import LeapRefinement.Host.ReadsWithin
-public import LeapRefinement.Host.Generated.Reads.L001_2
+public import LeapRefinement.Host.Generated.Reads.L002_0
 public import LeapRefinement.Host.Generated.Reads.L002_2
+public import LeapRefinement.Host.Generated.Reads.L002_3
+public import LeapRefinement.Host.Generated.Reads.L002_4
+public import LeapRefinement.Host.Generated.Reads.L002_5
 public import LeapRefinement.Host.Generated.Reads.L002_6
-public import LeapRefinement.Host.Generated.Reads.L002_7
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.native.Closure.of_loop0_loop0
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.native.bitwise_function
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnOnceTupleShared1U32Bool.call_once
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared4Shared1U32Bool.call_once
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.nbe.Engine.const_levels_loop
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.nbe.Engine.export_level
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.nbe.Engine.impl.known
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.nbe.Engine.never_zero
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.nbe.Engine.positive_under
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.nbe.Engine.subst_root
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.nbe.Store.Insts.CoreDefaultDefault.default
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.nbe.Store.clear
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.nbe.mask_slow
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.parse.Input.get_decl
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.parse.Input.in_root_view
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.parse.Input.install.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.parse.Input.install.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.parse.Input.level
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.parse.Input.mutual_definitions.closure_2.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.parse.Input.mutual_definitions.closure_3.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.parse.Input.string_literal_support.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.parse.Input.visible_operations_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.parse.Shared.Insts.Leap_kernelParseRanges.next_range
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_3 Kernel.parse.artifact.Module.resolve_imports
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L003_3

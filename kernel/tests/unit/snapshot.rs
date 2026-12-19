@@ -56,7 +56,7 @@ mod tests {
         assert!(one.env.name_intern.iter().count() > 0);
         assert!(frozen.name_intern.shared_page_bytes() > 0);
         let last = (one.t.node_len() - 1) as u32;
-        let _ = *one.t.packed_ref(last);
+        let _ = one.t.packed_base()[last as usize];
         let decoded = one.t.packed_base().pages().unwrap().bytes();
         assert!(decoded > 0 && frozen.storage.packed_base().shared_page_bytes() == decoded);
         crate::parse::pages::trim(&mut one, 0);
@@ -72,7 +72,7 @@ mod tests {
         let reader = thaw(&first, NonZeroUsize::MIN);
         let installer = thaw(&first, NonZeroUsize::MIN);
         let last = (installer.t.node_len() - 1) as u32;
-        assert_eq!(*reader.t.packed_ref(last), *installer.t.packed_ref(last));
+        assert_eq!(reader.t.packed_base()[last as usize], installer.t.packed_base()[last as usize]);
         let decoded = reader.t.packed_base().pages().unwrap();
         assert!(decoded.bytes() > 0 && decoded.is_shared());
         let second = freeze_within(installer, 0).unwrap_or_else(|(e, _)| panic!("{e}"));
@@ -81,7 +81,7 @@ mod tests {
         assert_eq!(renewed.bytes(), 0);
         assert!(first.storage.packed_base().pages().unwrap().same_cache(decoded));
         let next = thaw(&second, NonZeroUsize::MIN);
-        assert_eq!(*next.t.packed_ref(last), *reader.t.packed_ref(last));
+        assert_eq!(next.t.packed_base()[last as usize], reader.t.packed_base()[last as usize]);
         drop(first);
         assert!(!reader.t.packed_base().pages().unwrap().is_shared());
         drop(next);
@@ -402,7 +402,7 @@ mod tests {
         let bytes = frozen.packed().pages().unwrap().bytes();
         assert!(bytes > 0);
         crate::parse::pages::trim(&mut input, bytes);
-        assert_eq!(held, *original.t.packed_ref(17));
+        assert_eq!(held, original.t.packed_ref(17));
         assert_eq!(input.env.decls().pages().unwrap().bytes(), 0);
         assert_eq!(input.env.name_intern.pages().unwrap().bytes(), 0);
 
@@ -421,11 +421,9 @@ mod tests {
             assert_eq!(input.t.unpack(i as u32), original.t.unpack(i as u32));
             assert_eq!(input.t.meta_at(i as u32), original.t.meta_at(i as u32));
         }
-        // A second round includes pages decoded again after eviction.
-        crate::parse::pages::trim(&mut input, bytes / 2);
+        // Packed term tables are read uncached by value; packed pages stay empty.
         let packed = input.t.packed_base().pages().unwrap();
-        assert!(packed.bytes() <= bytes / 2);
-        assert!(packed.bytes() > 0);
+        assert_eq!(packed.bytes(), 0);
     }
 
     #[test]
@@ -1005,5 +1003,192 @@ mod tests {
         write_bootstrap(&input, &dest, &[], tc).unwrap();
         let bytes = fs::read(&dest).unwrap();
         assert!(load_bootstrap_mapped(flat::owned(&bytes), &[], tc, NonZeroUsize::MIN).is_ok());
+    }
+
+    #[test]
+    fn uncached_term_and_display_reads_keep_pages_empty_across_backings() {
+        let original = fixture();
+        let mut input = from_image(encoded(&original), NonZeroUsize::MIN).unwrap();
+        let base_nodes = input.t.node_len();
+        let base_names = input.env.names().len();
+
+        // K1a: spelling/protected checks on image-backed and out-of-range names populate zero display pages.
+        for i in 0..base_names as u32 {
+            assert_eq!(crate::synthetic::is_spelling(&input.env, i), crate::synthetic::is_spelling(&original.env, i));
+            assert_eq!(crate::synthetic::is_protected(&input.env, i), crate::synthetic::is_protected(&original.env, i));
+        }
+        assert!(!crate::synthetic::is_spelling(&input.env, base_names as u32));
+        assert!(!crate::synthetic::is_protected(&input.env, base_names as u32 + 7));
+        assert!(!crate::synthetic::is_spelling(&input.env, u32::MAX));
+        assert!(!crate::synthetic::is_protected(&input.env, u32::MAX));
+        assert_eq!(input.env.names().base().decoded_pages(), 0);
+
+        // K1c: valid_name bounds check handles valid and invalid names with zero display page fills.
+        assert!(input.valid_name(0).is_ok());
+        assert!(input.valid_name((base_names - 1) as u32).is_ok());
+        assert!(input.valid_name(base_names as u32).unwrap_err().to_string().contains("unknown name handle"));
+        assert_eq!(input.env.names().base().decoded_pages(), 0);
+
+        // K2: reading all mapped packed/extra/level_args/wide_masks nodes leaves all four page caches at 0 pages.
+        for i in 0..base_nodes as u32 {
+            assert_eq!(input.t.unpack(i), original.t.unpack(i));
+            assert_eq!(input.t.view_node(i), original.t.view_node(i));
+            assert_eq!(input.t.meta_at(i), original.t.meta_at(i));
+            assert_eq!(input.t.packed_ref(i), original.t.packed_ref(i));
+            assert_eq!(input.t.const_universe_args(i), original.t.const_universe_args(i));
+        }
+        assert_eq!(input.t.try_view_node(base_nodes as u32), None);
+        assert_eq!(input.t.try_meta_at(base_nodes as u32), None);
+        assert_eq!(input.t.packed_base().decoded_pages(), 0);
+        assert_eq!(input.t.extra_base().decoded_pages(), 0);
+        let counts = input.t.scope.decoded_pages_counts();
+        assert_eq!(&counts[0..4], &[0, 0, 0, 0]);
+
+        // Sealed chunks + private tail still match after freezing and extending.
+        let s0 = input.t.node(Node::Sort(0));
+        let b0 = input.t.node(Node::Bound(0));
+        let sealed_node = input.t.node(Node::Let(s0, b0, b0));
+        let frozen = freeze(input).unwrap_or_else(|(e, _)| panic!("{e}"));
+        let mut thawed = thaw(&frozen, NonZeroUsize::MIN);
+        let tail_node = thawed.t.node(Node::Proj(0, 0, sealed_node));
+        assert_eq!(thawed.t.view_node(sealed_node), thawed.t.view_node(sealed_node));
+        assert!(thawed.t.try_view_node(tail_node).is_some());
+        assert_eq!(thawed.t.try_view_node(tail_node + 1), None);
+        assert_eq!(thawed.t.packed_base().decoded_pages(), 0);
+        assert_eq!(thawed.t.extra_base().decoded_pages(), 0);
+    }
+
+    #[test]
+    fn diagnostic_attach_text_and_application_keep_names_pages_empty_across_rewind() {
+        use crate::declaration::{Constructor, Declaration, Inductive, InductiveBlock, Safety, Signature};
+        use crate::env::Hints;
+        use crate::expr_ast::UniverseArgs;
+        use crate::term::Univ;
+
+        // Build a mapped base with a structure, two axioms, and a function so we can trigger both
+        // Text and Application diagnostics (with repeated Const and nested Proj) after a transaction rollback.
+        let mut base = Input::new(NonZeroUsize::MIN);
+        let prop = base.t.u.level(Univ::Zero);
+        let type0 = base.t.u.level(Univ::Succ(prop));
+        let sort0 = base.t.node(Node::Sort(prop));
+        let sort1 = base.t.node(Node::Sort(type0));
+        let p_name = base.env.name("Box1");
+        let p_ctor = base.env.name("Box1.mk");
+        let p2_name = base.env.name("Box2");
+        let p2_ctor = base.env.name("Box2.mk");
+        let a_name = base.env.name("A");
+        let b_name = base.env.name("B");
+        let f_name = base.env.name("f");
+        let x_name = base.env.name("x");
+        let y_name = base.env.name("y");
+        let a_const = base.t.node(Node::Const(a_name, UniverseArgs::new(vec![])));
+        let b_const = base.t.node(Node::Const(b_name, UniverseArgs::new(vec![])));
+        let p_const = base.t.node(Node::Const(p_name, UniverseArgs::new(vec![])));
+        let p2_const = base.t.node(Node::Const(p2_name, UniverseArgs::new(vec![])));
+        let f_ty = base.t.node(Node::Pi(a_const, a_const));
+        base.declare(Declaration::Axiom {
+            signature: Signature { name: a_name, params: vec![], ty: sort1 },
+            unsafe_: false,
+        }).unwrap();
+        base.declare(Declaration::Axiom {
+            signature: Signature { name: b_name, params: vec![], ty: sort1 },
+            unsafe_: false,
+        }).unwrap();
+        let ctor_ty = base.t.node(Node::Pi(b_const, p_const));
+        base.declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: Signature { name: p_name, params: vec![], ty: sort1 },
+                indices: 0,
+                constructors: vec![Constructor {
+                    signature: Signature {
+                        name: p_ctor,
+                        params: vec![],
+                        ty: ctor_ty,
+                    },
+                    fields: 1,
+                    unsafe_: false,
+                }],
+                unsafe_: false,
+            }],
+        })).unwrap();
+        let ctor2_ty = base.t.node(Node::Pi(p_const, p2_const));
+        base.declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: Signature { name: p2_name, params: vec![], ty: sort1 },
+                indices: 0,
+                constructors: vec![Constructor {
+                    signature: Signature {
+                        name: p2_ctor,
+                        params: vec![],
+                        ty: ctor2_ty,
+                    },
+                    fields: 1,
+                    unsafe_: false,
+                }],
+                unsafe_: false,
+            }],
+        })).unwrap();
+        base.declare(Declaration::Axiom {
+            signature: Signature { name: f_name, params: vec![], ty: f_ty },
+            unsafe_: false,
+        }).unwrap();
+        base.declare(Declaration::Axiom {
+            signature: Signature { name: x_name, params: vec![], ty: p2_const },
+            unsafe_: false,
+        }).unwrap();
+        base.declare(Declaration::Axiom {
+            signature: Signature { name: y_name, params: vec![], ty: sort0 },
+            unsafe_: false,
+        }).unwrap();
+        base.flush().unwrap();
+
+        let bytes = encoded(&base);
+        let mut mapped = from_image(bytes.clone(), NonZeroUsize::MIN).unwrap();
+        let mut plain = base;
+
+        // 1. Application mismatch with repeated Const (`f`) and nested Proj (`Box1.0(Box2.0(x))`).
+        let run_app_err = |inp: &mut Input| -> String {
+            let p_nm = inp.env.name("Box1");
+            let p2_nm = inp.env.name("Box2");
+            let f_nm = inp.env.name("f");
+            let x_nm = inp.env.name("x");
+            let a_nm = inp.env.name("A");
+            let bad_nm = inp.env.name("bad_app");
+            let f_e = inp.t.node(Node::Const(f_nm, UniverseArgs::new(vec![])));
+            let x_e = inp.t.node(Node::Const(x_nm, UniverseArgs::new(vec![])));
+            let a_e = inp.t.node(Node::Const(a_nm, UniverseArgs::new(vec![])));
+            let proj1 = inp.t.node(Node::Proj(p2_nm, 0, x_e));
+            let arg = inp.t.node(Node::Proj(p_nm, 0, proj1));
+            let inner = inp.t.node(Node::App(f_e, arg));
+            let val = inp.t.node(Node::App(f_e, inner));
+            let err = inp.declare(Declaration::Definition {
+                signature: Signature { name: bad_nm, params: vec![], ty: a_e },
+                value: val,
+                hints: Hints::Abbrev,
+                safety: Safety::Safe,
+            }).and_then(|()| inp.flush()).unwrap_err();
+            // Rollback happened on failure; formatting after rewind must still print exact names.
+            err.to_string()
+        };
+        let mapped_msg = run_app_err(&mut mapped);
+        let plain_msg = run_app_err(&mut plain);
+        assert_eq!(mapped_msg, plain_msg);
+        assert!(mapped_msg.contains("Box1.0(Box2.0(x))"), "expected nested Proj in {mapped_msg}");
+        assert!(mapped_msg.contains("application type mismatch"), "got {mapped_msg}");
+        assert_eq!(mapped.env.names().base().decoded_pages(), 0);
+
+        // 2. Text error (`ThmTypeIsNotProp`) also keeps names pages at 0.
+        let mut mapped2 = from_image(bytes, NonZeroUsize::MIN).unwrap();
+        let bad_thm = mapped2.env.name("bad_thm");
+        let a_nm = mapped2.env.name("A");
+        let a_e = mapped2.t.node(Node::Const(a_nm, UniverseArgs::new(vec![])));
+        let err = mapped2.declare(Declaration::Theorem {
+            signature: Signature { name: bad_thm, params: vec![], ty: a_e },
+            value: a_e,
+        }).and_then(|()| mapped2.flush()).unwrap_err();
+        assert!(!err.to_string().is_empty());
+        assert_eq!(mapped2.env.names().base().decoded_pages(), 0);
     }
 }

@@ -4,7 +4,11 @@ module
 public import LeapRefinement.Host.Twin.Bodies.L016_1
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
-public import LeapRefinement.Host.Twin.Same.L001_2
+public import LeapRefinement.Host.Twin.Same.L002_2
+public import LeapRefinement.Host.Twin.Same.L003_1
+public import LeapRefinement.Host.Twin.Same.L004_2
+public import LeapRefinement.Host.Twin.Same.L011_0
+public import LeapRefinement.Host.Twin.Same.L012_1
 public import LeapRefinement.Host.Twin.Same.L013_0
 public import LeapRefinement.Host.Twin.Same.L014_0
 public import LeapRefinement.Host.Twin.Same.L015_0
@@ -13,8 +17,6 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-derive_same_for LeapRefinement.Host.Twin.Bodies.L016_1 Kernel.native.Verifier.eq
-derive_same_for LeapRefinement.Host.Twin.Bodies.L016_1 Kernel.native.Verifier.fuel_lemma
 derive_same_for LeapRefinement.Host.Twin.Bodies.L016_1 Kernel.native.Verifier.go
 derive_same_for LeapRefinement.Host.Twin.Bodies.L016_1 Kernel.native.Verifier.holds_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L016_1 Kernel.native.Verifier.impl.succ
@@ -23,6 +25,14 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L016_1 Kernel.native.Verifier.lt
 derive_same_for LeapRefinement.Host.Twin.Bodies.L016_1 Kernel.native.Verifier.pair
 derive_same_for LeapRefinement.Host.Twin.Bodies.L016_1 Kernel.native.Verifier.sig
 derive_same_for LeapRefinement.Host.Twin.Bodies.L016_1 Kernel.native.Verifier.step_abstraction
-derive_same_for LeapRefinement.Host.Twin.Bodies.L016_1 Kernel.nbe.Engine.check_telescope_inner
-derive_same_for LeapRefinement.Host.Twin.Bodies.L016_1 Kernel.nbe.Engine.check_value_binders_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_1 Kernel.nbe.Engine.check_telescope_inner_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_1 Kernel.nbe.Engine.check_value_binders_loop0_loop0
+derive_same_mutual_member Kernel.nbe.Engine.quote 0
+derive_same_mutual_member Kernel.nbe.Engine.quote 1
+derive_same_mutual_member Kernel.nbe.Engine.quote 2
+derive_same_mutual_member Kernel.nbe.Engine.quote 3
+derive_same_mutual_finish Kernel.nbe.Engine.quote
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_1 Kernel.nbe.Engine.quote Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop1 Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once Kernel.nbe.Engine.quote_body
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_1 Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_1 Kernel.parse.Input.check_dependencies_loop
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L016_1

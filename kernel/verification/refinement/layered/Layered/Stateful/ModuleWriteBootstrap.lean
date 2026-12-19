@@ -5,13 +5,14 @@ import LeapRefinement.Transfer.Twin.BootstrapWrite
 import LeapRefinement.Host.ReadsWithin
 import LeapRefinement.Host.Twin.Reads
 import LeapRefinement.Host.Twin.Reads.Sites
+import LeapRefinement.Host.Twin.Bodies.L000_7
 import LeapRefinement.Host.Twin.Bodies.L000_8
-import LeapRefinement.Host.Twin.Bodies.L000_11
+import LeapRefinement.Host.Twin.Bodies.L000_9
 import LeapRefinement.Host.Twin.Bodies.L001_6
 import LeapRefinement.Host.Twin.Bodies.L001_7
-import LeapRefinement.Host.Twin.Bodies.L002_6
-import LeapRefinement.Host.Twin.Bodies.L003_7
-import LeapRefinement.Host.Twin.Bodies.L005_5
+import LeapRefinement.Host.Twin.Bodies.L002_5
+import LeapRefinement.Host.Twin.Bodies.L003_6
+import LeapRefinement.Host.Twin.Bodies.L005_7
 import LeapRefinement.Host.Twin.Bodies.L006_4
 import LeapRefinement.Host.ReadsCores
 
@@ -629,15 +630,15 @@ private theorem writer_new_sim {own : Option InputId} {σ σ_end : ReplyState}
     {res : core.result.Result (flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File)) core.io.error.Error}
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some ⟨[], 0⟩)
-    (hrun : (Twin.Body.Kernel.flat.writer.Writer.new.i637899328.LeapRefinement.Host.Twin.Bodies.L005_5 bw).eval
-      (Twin.Body.Kernel.flat.writer.Writer.new.i637899328.LeapRefinement.Host.Twin.Bodies.L005_5 bw).entry q =
+    (hrun : (Twin.Body.Kernel.flat.writer.Writer.new.i637899328.LeapRefinement.Host.Twin.Bodies.L005_7 bw).eval
+      (Twin.Body.Kernel.flat.writer.Writer.new.i637899328.LeapRefinement.Host.Twin.Bodies.L005_7 bw).entry q =
       .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ w, res = .Ok w →
         ∃ s', σ'.staged = some s' ∧
           flat.writer.Writer.new (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr) ByteBuf.empty =
             .ok (.Ok (writerOfSink w s')) := by
-  rw [Twin.Body.Kernel.flat.writer.Writer.new.i637899328.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.flat.writer.Writer.new.i637899328.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   obtain ⟨⟨r0, w1⟩, _, q1, hq1, hrun⟩ := body_bind_read_ok hrun
   rw [hq1] at hrel
   cases hrel with | cons hr0 hrel =>
@@ -728,8 +729,8 @@ private theorem writer_end_section_sim {own : Option InputId} {σ σ_end : Reply
       flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File)}
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.flat.writer.Writer.end_section.i2329396380.LeapRefinement.Host.Twin.Bodies.L005_5 w).eval
-      (Twin.Body.Kernel.flat.writer.Writer.end_section.i2329396380.LeapRefinement.Host.Twin.Bodies.L005_5 w).entry q =
+    (hrun : (Twin.Body.Kernel.flat.writer.Writer.end_section.i2329396380.LeapRefinement.Host.Twin.Bodies.L005_7 w).eval
+      (Twin.Body.Kernel.flat.writer.Writer.end_section.i2329396380.LeapRefinement.Host.Twin.Bodies.L005_7 w).entry q =
       .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ w', res = (.Ok (), w') →
@@ -737,7 +738,7 @@ private theorem writer_end_section_sim {own : Option InputId} {σ σ_end : Reply
           ∀ _hcap : s'.pos ≤ U64.max,
             flat.writer.Writer.end_section (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               (writerOfSink w s) = .ok (.Ok (), writerOfSink w' s') := by
-  rw [Twin.Body.Kernel.flat.writer.Writer.end_section.i2329396380.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.flat.writer.Writer.end_section.i2329396380.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   obtain ⟨i, hi, hrun⟩ := body_bind_lift_ok hrun
   obtain ⟨len, hlen, hrun⟩ := body_bind_lift_ok hrun
   obtain ⟨i1, hi1, hrun⟩ := body_bind_lift_ok hrun
@@ -792,8 +793,8 @@ private theorem writer_put_loop_sim {own : Option InputId}
       (flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File))}
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.flat.writer.Writer.put_loop.i436568099.LeapRefinement.Host.Twin.Bodies.L005_5 w id).eval
-      (Twin.Body.Kernel.flat.writer.Writer.put_loop.i436568099.LeapRefinement.Host.Twin.Bodies.L005_5 w id).entry q =
+    (hrun : (Twin.Body.Kernel.flat.writer.Writer.put_loop.i436568099.LeapRefinement.Host.Twin.Bodies.L005_7 w id).eval
+      (Twin.Body.Kernel.flat.writer.Writer.put_loop.i436568099.LeapRefinement.Host.Twin.Bodies.L005_7 w id).entry q =
       .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       (∀ p', res = .inl p' → p'.1 ≠ .Ok ()) ∧
@@ -802,7 +803,7 @@ private theorem writer_put_loop_sim {own : Option InputId}
           ∀ _hcap : s'.pos ≤ U64.max,
             flat.writer.Writer.put_loop (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               (writerOfSink w s) id = .ok (.inr (writerOfSink w' s')) := by
-  rw [Twin.Body.Kernel.flat.writer.Writer.put_loop.i436568099.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.flat.writer.Writer.put_loop.i436568099.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   let P : Unit → (flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) × Usize) →
       Cursor pureSignature →
       _root_.Sum (core.result.Result Unit core.io.error.Error ×
@@ -863,8 +864,8 @@ private theorem writer_put_sim {own : Option InputId} {σ σ_end : ReplyState}
       flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File)}
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.flat.writer.Writer.put.i3854880547.LeapRefinement.Host.Twin.Bodies.L005_5 w id bytes).eval
-      (Twin.Body.Kernel.flat.writer.Writer.put.i3854880547.LeapRefinement.Host.Twin.Bodies.L005_5 w id bytes).entry q =
+    (hrun : (Twin.Body.Kernel.flat.writer.Writer.put.i3854880547.LeapRefinement.Host.Twin.Bodies.L005_7 w id bytes).eval
+      (Twin.Body.Kernel.flat.writer.Writer.put.i3854880547.LeapRefinement.Host.Twin.Bodies.L005_7 w id bytes).entry q =
       .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ w', res = (.Ok (), w') →
@@ -872,7 +873,7 @@ private theorem writer_put_sim {own : Option InputId} {σ σ_end : ReplyState}
           ∀ _hcap : s'.pos ≤ U64.max,
             flat.writer.Writer.put (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               (writerOfSink w s) id bytes = .ok (.Ok (), writerOfSink w' s') := by
-  rw [Twin.Body.Kernel.flat.writer.Writer.put.i3854880547.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.flat.writer.Writer.put.i3854880547.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   by_cases hge : id ≥ w.current
   · rw [body_dite_pos hge] at hrun
     by_cases hle : id ≤ flat.SECTIONS
@@ -940,8 +941,8 @@ private theorem writer_u32s_sim {own : Option InputId} {σ σ_end : ReplyState}
       flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File)}
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.flat.writer.Writer.u32s.i861605426.LeapRefinement.Host.Twin.Bodies.L005_5 w id words).eval
-      (Twin.Body.Kernel.flat.writer.Writer.u32s.i861605426.LeapRefinement.Host.Twin.Bodies.L005_5 w id words).entry q =
+    (hrun : (Twin.Body.Kernel.flat.writer.Writer.u32s.i861605426.LeapRefinement.Host.Twin.Bodies.L005_7 w id words).eval
+      (Twin.Body.Kernel.flat.writer.Writer.u32s.i861605426.LeapRefinement.Host.Twin.Bodies.L005_7 w id words).entry q =
       .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ w', res = (.Ok (), w') →
@@ -949,7 +950,7 @@ private theorem writer_u32s_sim {own : Option InputId} {σ σ_end : ReplyState}
           ∀ _hcap : s'.pos ≤ U64.max,
             flat.writer.Writer.u32s (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               (writerOfSink w s) id words = .ok (.Ok (), writerOfSink w' s') := by
-  rw [Twin.Body.Kernel.flat.writer.Writer.u32s.i861605426.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.flat.writer.Writer.u32s.i861605426.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   obtain ⟨sl, hsl, hrun⟩ := body_bind_lift_ok hrun
   obtain ⟨σ', hrel', hput⟩ := writer_put_sim hrel hs hrun
   refine ⟨σ', hrel', fun w' hw' => ?_⟩
@@ -967,8 +968,8 @@ private theorem writer_u64s_sim {own : Option InputId} {σ σ_end : ReplyState}
       flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File)}
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.flat.writer.Writer.u64s.i1130280834.LeapRefinement.Host.Twin.Bodies.L005_5 w id words).eval
-      (Twin.Body.Kernel.flat.writer.Writer.u64s.i1130280834.LeapRefinement.Host.Twin.Bodies.L005_5 w id words).entry q =
+    (hrun : (Twin.Body.Kernel.flat.writer.Writer.u64s.i1130280834.LeapRefinement.Host.Twin.Bodies.L005_7 w id words).eval
+      (Twin.Body.Kernel.flat.writer.Writer.u64s.i1130280834.LeapRefinement.Host.Twin.Bodies.L005_7 w id words).entry q =
       .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ w', res = (.Ok (), w') →
@@ -976,7 +977,7 @@ private theorem writer_u64s_sim {own : Option InputId} {σ σ_end : ReplyState}
           ∀ _hcap : s'.pos ≤ U64.max,
             flat.writer.Writer.u64s (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               (writerOfSink w s) id words = .ok (.Ok (), writerOfSink w' s') := by
-  rw [Twin.Body.Kernel.flat.writer.Writer.u64s.i1130280834.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.flat.writer.Writer.u64s.i1130280834.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   obtain ⟨sl, hsl, hrun⟩ := body_bind_lift_ok hrun
   obtain ⟨σ', hrel', hput⟩ := writer_put_sim hrel hs hrun
   refine ⟨σ', hrel', fun w' hw' => ?_⟩
@@ -1062,16 +1063,16 @@ private theorem writer_finish_loop0_sim {own : Option InputId}
     {res : core.result.Result (alloc.io.buffered.bufwriter.BufWriter std.fs.File) core.io.error.Error}
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.flat.writer.Writer.finish_loop0.i3125135382.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.flat.writer.Writer.finish_loop0.i3125135382.LeapRefinement.Host.Twin.Bodies.L005_7
       w count source).eval
-      (Twin.Body.Kernel.flat.writer.Writer.finish_loop0.i3125135382.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.flat.writer.Writer.finish_loop0.i3125135382.LeapRefinement.Host.Twin.Bodies.L005_7
       w count source).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ bw', res = .Ok bw' →
         ∃ s_end, σ'.staged = some s_end ∧ s.pos ≤ U64.max ∧
           flat.writer.Writer.finish_loop0 (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
             (writerOfSink w s) count source = .ok (.Ok (byteBufOfSink s_end)) := by
-  rw [Twin.Body.Kernel.flat.writer.Writer.finish_loop0.i3125135382.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.flat.writer.Writer.finish_loop0.i3125135382.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   let P : Unit → (flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) × Usize × (U64 × U64)) →
       Cursor pureSignature →
       core.result.Result (alloc.io.buffered.bufwriter.BufWriter std.fs.File) core.io.error.Error →
@@ -1232,16 +1233,16 @@ private theorem writer_finish_sim {own : Option InputId}
     {res : core.result.Result (alloc.io.buffered.bufwriter.BufWriter std.fs.File) core.io.error.Error}
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.flat.writer.Writer.finish.i3707535569.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.flat.writer.Writer.finish.i3707535569.LeapRefinement.Host.Twin.Bodies.L005_7
       w count source).eval
-      (Twin.Body.Kernel.flat.writer.Writer.finish.i3707535569.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.flat.writer.Writer.finish.i3707535569.LeapRefinement.Host.Twin.Bodies.L005_7
       w count source).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ bw', res = .Ok bw' →
         ∃ s_end, σ'.staged = some s_end ∧ s.pos ≤ U64.max ∧
           flat.writer.Writer.finish (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
             (writerOfSink w s) count source = .ok (.Ok (byteBufOfSink s_end)) := by
-  rw [Twin.Body.Kernel.flat.writer.Writer.finish.i3707535569.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.flat.writer.Writer.finish.i3707535569.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   exact writer_finish_loop0_sim hrel hs hrun
 
 /-! ### Part C1. Non-hint section writers (`write_packed_nodes` through `write_decls`) -/
@@ -1261,9 +1262,9 @@ private theorem write_packed_nodes_loop1_sim {own : Option InputId}
     (hfb : ArenaWF inp.t.scope.free_bounds)
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_packed_nodes_loop1.i4074286243.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_packed_nodes_loop1.i4074286243.LeapRefinement.Host.Twin.Bodies.L005_7
       iter w inp fn fb).eval
-      (Twin.Body.Kernel.snapshot.encode.write_packed_nodes_loop1.i4074286243.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_packed_nodes_loop1.i4074286243.LeapRefinement.Host.Twin.Bodies.L005_7
       iter w inp fn fb).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       (∀ p', res = .inr p' → ∀ v, p'.1 ≠ .Ok v) ∧
@@ -1273,7 +1274,7 @@ private theorem write_packed_nodes_loop1_sim {own : Option InputId}
             snapshot.encode.write_packed_nodes_loop1
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               iter (writerOfSink w s) inp fn fb = .ok (.inl (writerOfSink w' s', fn', fb')) := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_packed_nodes_loop1.i4074286243.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_packed_nodes_loop1.i4074286243.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   let P : Unit →
       (core.ops.range.Range Usize ×
         flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) ×
@@ -1382,9 +1383,9 @@ private theorem write_packed_nodes_sim {own : Option InputId}
     (hfb : ArenaWF inp.t.scope.free_bounds)
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_packed_nodes.i4222688448.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_packed_nodes.i4222688448.LeapRefinement.Host.Twin.Bodies.L005_7
       w inp baseImg).eval
-      (Twin.Body.Kernel.snapshot.encode.write_packed_nodes.i4222688448.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_packed_nodes.i4222688448.LeapRefinement.Host.Twin.Bodies.L005_7
       w inp baseImg).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ fn' fb' w', res = (.Ok (fn', fb'), w') →
@@ -1393,7 +1394,7 @@ private theorem write_packed_nodes_sim {own : Option InputId}
             snapshot.encode.write_packed_nodes
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               (writerOfSink w s) inp baseImg = .ok (.Ok (fn', fb'), writerOfSink w' s') := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_packed_nodes.i4222688448.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_packed_nodes.i4222688448.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   obtain ⟨st, q1, hpref, hrun1⟩ := body_bind_ok hrun
   cases baseImg with
   | none =>
@@ -1519,9 +1520,9 @@ private theorem write_extra_loop_sim {own : Option InputId}
     (he : FlatBaseOK ArrayU322.Insts.Leap_kernelStoragePageRecord inp.t.scope.extra.base)
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_extra_loop.i917474175.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_extra_loop.i917474175.LeapRefinement.Host.Twin.Bodies.L005_7
       iter w inp).eval
-      (Twin.Body.Kernel.snapshot.encode.write_extra_loop.i917474175.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_extra_loop.i917474175.LeapRefinement.Host.Twin.Bodies.L005_7
       iter w inp).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       (∀ p', res = .inr p' → p'.1 ≠ .Ok ()) ∧
@@ -1531,7 +1532,7 @@ private theorem write_extra_loop_sim {own : Option InputId}
             snapshot.encode.write_extra_loop
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               iter (writerOfSink w s) inp = .ok (.inl (writerOfSink w' s')) := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_extra_loop.i917474175.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_extra_loop.i917474175.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   let P : Unit →
       (core.ops.range.Range Usize ×
         flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) × parse.Input) →
@@ -1598,9 +1599,9 @@ private theorem write_extra_sim {own : Option InputId}
     (he : FlatBaseOK ArrayU322.Insts.Leap_kernelStoragePageRecord inp.t.scope.extra.base)
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_extra.i4276139262.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_extra.i4276139262.LeapRefinement.Host.Twin.Bodies.L005_7
       w inp baseImg).eval
-      (Twin.Body.Kernel.snapshot.encode.write_extra.i4276139262.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_extra.i4276139262.LeapRefinement.Host.Twin.Bodies.L005_7
       w inp baseImg).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ w', res = (.Ok (), w') →
@@ -1609,7 +1610,7 @@ private theorem write_extra_sim {own : Option InputId}
             snapshot.encode.write_extra
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               (writerOfSink w s) inp baseImg = .ok (.Ok (), writerOfSink w' s') := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_extra.i4276139262.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_extra.i4276139262.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   obtain ⟨st, q1, hpref, hrun⟩ := body_bind_ok hrun
   cases baseImg with
   | none =>
@@ -1678,9 +1679,9 @@ private theorem write_level_args_loop_sim {own : Option InputId}
     (hla : FlatBaseOK U32.Insts.Leap_kernelStoragePageRecord inp.t.scope.level_args.base)
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_level_args_loop.i2061935249.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_level_args_loop.i2061935249.LeapRefinement.Host.Twin.Bodies.L005_7
       iter w inp).eval
-      (Twin.Body.Kernel.snapshot.encode.write_level_args_loop.i2061935249.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_level_args_loop.i2061935249.LeapRefinement.Host.Twin.Bodies.L005_7
       iter w inp).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       (∀ p', res = .inr p' → p'.1 ≠ .Ok ()) ∧
@@ -1690,7 +1691,7 @@ private theorem write_level_args_loop_sim {own : Option InputId}
             snapshot.encode.write_level_args_loop
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               iter (writerOfSink w s) inp = .ok (.inl (writerOfSink w' s')) := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_level_args_loop.i2061935249.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_level_args_loop.i2061935249.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   let P : Unit →
       (core.ops.range.Range Usize ×
         flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) × parse.Input) →
@@ -1757,9 +1758,9 @@ private theorem write_level_args_sim {own : Option InputId}
     (hla : FlatBaseOK U32.Insts.Leap_kernelStoragePageRecord inp.t.scope.level_args.base)
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_level_args.i3224018350.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_level_args.i3224018350.LeapRefinement.Host.Twin.Bodies.L005_7
       w inp baseImg).eval
-      (Twin.Body.Kernel.snapshot.encode.write_level_args.i3224018350.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_level_args.i3224018350.LeapRefinement.Host.Twin.Bodies.L005_7
       w inp baseImg).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ w', res = (.Ok (), w') →
@@ -1768,7 +1769,7 @@ private theorem write_level_args_sim {own : Option InputId}
             snapshot.encode.write_level_args
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               (writerOfSink w s) inp baseImg = .ok (.Ok (), writerOfSink w' s') := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_level_args.i3224018350.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_level_args.i3224018350.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   obtain ⟨st, q1, hpref, hrun⟩ := body_bind_ok hrun
   cases baseImg with
   | none =>
@@ -1837,9 +1838,9 @@ private theorem write_wide_masks_loop_sim {own : Option InputId}
     (hwm : FlatBaseOK U64.Insts.Leap_kernelStoragePageRecord inp.t.scope.wide_masks.base)
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_wide_masks_loop.i880387516.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_wide_masks_loop.i880387516.LeapRefinement.Host.Twin.Bodies.L005_7
       iter w inp).eval
-      (Twin.Body.Kernel.snapshot.encode.write_wide_masks_loop.i880387516.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_wide_masks_loop.i880387516.LeapRefinement.Host.Twin.Bodies.L005_7
       iter w inp).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       (∀ p', res = .inr p' → p'.1 ≠ .Ok ()) ∧
@@ -1849,7 +1850,7 @@ private theorem write_wide_masks_loop_sim {own : Option InputId}
             snapshot.encode.write_wide_masks_loop
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               iter (writerOfSink w s) inp = .ok (.inl (writerOfSink w' s')) := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_wide_masks_loop.i880387516.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_wide_masks_loop.i880387516.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   let P : Unit →
       (core.ops.range.Range Usize ×
         flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) × parse.Input) →
@@ -1916,9 +1917,9 @@ private theorem write_wide_masks_sim {own : Option InputId}
     (hwm : FlatBaseOK U64.Insts.Leap_kernelStoragePageRecord inp.t.scope.wide_masks.base)
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_wide_masks.i110988543.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_wide_masks.i110988543.LeapRefinement.Host.Twin.Bodies.L005_7
       w inp baseImg).eval
-      (Twin.Body.Kernel.snapshot.encode.write_wide_masks.i110988543.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_wide_masks.i110988543.LeapRefinement.Host.Twin.Bodies.L005_7
       w inp baseImg).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ w', res = (.Ok (), w') →
@@ -1927,7 +1928,7 @@ private theorem write_wide_masks_sim {own : Option InputId}
             snapshot.encode.write_wide_masks
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               (writerOfSink w s) inp baseImg = .ok (.Ok (), writerOfSink w' s') := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_wide_masks.i110988543.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_wide_masks.i110988543.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   obtain ⟨st, q1, hpref, hrun⟩ := body_bind_ok hrun
   cases baseImg with
   | none =>
@@ -1997,9 +1998,9 @@ private theorem write_nats_loop_sim {own : Option InputId}
     (hn : FlatBaseOK alloc.sync.ArcBigUint.Insts.Leap_kernelStoragePageRecord inp.t.scope.nats.base)
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_nats_loop.i3135769782.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_nats_loop.i3135769782.LeapRefinement.Host.Twin.Bodies.L005_7
       iter w inp pool).eval
-      (Twin.Body.Kernel.snapshot.encode.write_nats_loop.i3135769782.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_nats_loop.i3135769782.LeapRefinement.Host.Twin.Bodies.L005_7
       iter w inp pool).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       (∀ p', res = .inr p' → p'.1 ≠ .Ok ()) ∧
@@ -2009,7 +2010,7 @@ private theorem write_nats_loop_sim {own : Option InputId}
             snapshot.encode.write_nats_loop
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               iter (writerOfSink w s) inp pool = .ok (.inl (writerOfSink w' s', pool')) := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_nats_loop.i3135769782.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_nats_loop.i3135769782.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   let P : Unit →
       (core.ops.range.Range Usize ×
         flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) ×
@@ -2083,9 +2084,9 @@ private theorem write_nats_sim {own : Option InputId}
     (hn : FlatBaseOK alloc.sync.ArcBigUint.Insts.Leap_kernelStoragePageRecord inp.t.scope.nats.base)
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_nats.i3130138726.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_nats.i3130138726.LeapRefinement.Host.Twin.Bodies.L005_7
       w inp baseImg pool).eval
-      (Twin.Body.Kernel.snapshot.encode.write_nats.i3130138726.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_nats.i3130138726.LeapRefinement.Host.Twin.Bodies.L005_7
       w inp baseImg pool).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ w' pool', res = (.Ok (), w', pool') →
@@ -2094,7 +2095,7 @@ private theorem write_nats_sim {own : Option InputId}
             snapshot.encode.write_nats
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               (writerOfSink w s) inp baseImg pool = .ok (.Ok (), writerOfSink w' s', pool') := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_nats.i3130138726.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_nats.i3130138726.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   obtain ⟨st, q1, hpref, hrun⟩ := body_bind_ok hrun
   cases baseImg with
   | none =>
@@ -2168,9 +2169,9 @@ private theorem write_strs_loop_sim {own : Option InputId}
     (hstr : FlatBaseOK alloc.sync.ArcString.Insts.Leap_kernelStoragePageRecord inp.t.scope.strs.base)
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_strs_loop.i4124934941.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_strs_loop.i4124934941.LeapRefinement.Host.Twin.Bodies.L005_7
       iter w inp pool).eval
-      (Twin.Body.Kernel.snapshot.encode.write_strs_loop.i4124934941.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_strs_loop.i4124934941.LeapRefinement.Host.Twin.Bodies.L005_7
       iter w inp pool).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       (∀ p', res = .inr p' → p'.1 ≠ .Ok ()) ∧
@@ -2180,7 +2181,7 @@ private theorem write_strs_loop_sim {own : Option InputId}
             snapshot.encode.write_strs_loop
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               iter (writerOfSink w s) inp pool = .ok (.inl (writerOfSink w' s', pool')) := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_strs_loop.i4124934941.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_strs_loop.i4124934941.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   let P : Unit →
       (core.ops.range.Range Usize ×
         flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) ×
@@ -2254,9 +2255,9 @@ private theorem write_strs_sim {own : Option InputId}
     (hstr : FlatBaseOK alloc.sync.ArcString.Insts.Leap_kernelStoragePageRecord inp.t.scope.strs.base)
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_strs.i2166980815.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_strs.i2166980815.LeapRefinement.Host.Twin.Bodies.L005_7
       w inp baseImg pool).eval
-      (Twin.Body.Kernel.snapshot.encode.write_strs.i2166980815.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_strs.i2166980815.LeapRefinement.Host.Twin.Bodies.L005_7
       w inp baseImg pool).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ w' pool', res = (.Ok (), w', pool') →
@@ -2265,7 +2266,7 @@ private theorem write_strs_sim {own : Option InputId}
             snapshot.encode.write_strs
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               (writerOfSink w s) inp baseImg pool = .ok (.Ok (), writerOfSink w' s', pool') := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_strs.i2166980815.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_strs.i2166980815.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   obtain ⟨st, q1, hpref, hrun⟩ := body_bind_ok hrun
   cases baseImg with
   | none =>
@@ -2339,9 +2340,9 @@ private theorem write_levels_loop_sim {own : Option InputId}
     (hlv : FlatBaseOK level_ast.Univ.Insts.Leap_kernelStoragePageRecord inp.t.u.levels.base)
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_levels_loop.i2470162820.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_levels_loop.i2470162820.LeapRefinement.Host.Twin.Bodies.L005_7
       iter w inp lh).eval
-      (Twin.Body.Kernel.snapshot.encode.write_levels_loop.i2470162820.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_levels_loop.i2470162820.LeapRefinement.Host.Twin.Bodies.L005_7
       iter w inp lh).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       (∀ p', res = .inr p' → ∀ v, p'.1 ≠ .Ok v) ∧
@@ -2351,7 +2352,7 @@ private theorem write_levels_loop_sim {own : Option InputId}
             snapshot.encode.write_levels_loop
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               iter (writerOfSink w s) inp lh = .ok (.inl (writerOfSink w' s', lh')) := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_levels_loop.i2470162820.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_levels_loop.i2470162820.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   let P : Unit →
       (core.ops.range.Range Usize ×
         flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) ×
@@ -2425,9 +2426,9 @@ private theorem write_levels_sim {own : Option InputId}
     (hlv : FlatBaseOK level_ast.Univ.Insts.Leap_kernelStoragePageRecord inp.t.u.levels.base)
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_levels.i2278025405.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_levels.i2278025405.LeapRefinement.Host.Twin.Bodies.L005_7
       w inp baseImg).eval
-      (Twin.Body.Kernel.snapshot.encode.write_levels.i2278025405.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_levels.i2278025405.LeapRefinement.Host.Twin.Bodies.L005_7
       w inp baseImg).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ lh' w', res = (.Ok lh', w') →
@@ -2436,7 +2437,7 @@ private theorem write_levels_sim {own : Option InputId}
             snapshot.encode.write_levels
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               (writerOfSink w s) inp baseImg = .ok (.Ok lh', writerOfSink w' s') := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_levels.i2278025405.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_levels.i2278025405.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   obtain ⟨tot, htot, hrun⟩ := body_bind_lift_ok hrun
   obtain ⟨st, q1, hpref, hrun⟩ := body_bind_ok hrun
   cases baseImg with
@@ -2517,9 +2518,9 @@ private theorem write_names_loop_sim {own : Option InputId}
     (hnm : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord inp.env.names.base)
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_names_loop.i3259988360.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_names_loop.i3259988360.LeapRefinement.Host.Twin.Bodies.L005_7
       iter w inp pool nh dh).eval
-      (Twin.Body.Kernel.snapshot.encode.write_names_loop.i3259988360.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_names_loop.i3259988360.LeapRefinement.Host.Twin.Bodies.L005_7
       iter w inp pool nh dh).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       (∀ p', res = .inr p' → ∀ v, p'.1 ≠ .Ok v) ∧
@@ -2530,7 +2531,7 @@ private theorem write_names_loop_sim {own : Option InputId}
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               iter (writerOfSink w s) inp pool nh dh =
               .ok (.inl (writerOfSink w' s', pool', nh', dh')) := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_names_loop.i3259988360.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_names_loop.i3259988360.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   let P : Unit →
       (core.ops.range.Range Usize ×
         flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) ×
@@ -2636,9 +2637,9 @@ private theorem write_names_sim {own : Option InputId}
     (hnm : FlatBaseOK alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord inp.env.names.base)
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_names.i3401450056.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_names.i3401450056.LeapRefinement.Host.Twin.Bodies.L005_7
       w inp baseImg pool totNames).eval
-      (Twin.Body.Kernel.snapshot.encode.write_names.i3401450056.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_names.i3401450056.LeapRefinement.Host.Twin.Bodies.L005_7
       w inp baseImg pool totNames).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ nh' dh' w' pool', res = (.Ok (nh', dh'), w', pool') →
@@ -2648,7 +2649,7 @@ private theorem write_names_sim {own : Option InputId}
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               (writerOfSink w s) inp baseImg pool totNames =
               .ok (.Ok (nh', dh'), writerOfSink w' s', pool') := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_names.i3401450056.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_names.i3401450056.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   obtain ⟨st, q1, hpref, hrun⟩ := body_bind_ok hrun
   cases baseImg with
   | none =>
@@ -2737,9 +2738,9 @@ private theorem write_decls_loop0_sim {own : Option InputId}
     (hd : ∀ fm, decls.flat = some fm → FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.entries)
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_decls_loop0.i2404407297.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_decls_loop0.i2404407297.LeapRefinement.Host.Twin.Bodies.L005_7
       iter w pool written declIdx decls).eval
-      (Twin.Body.Kernel.snapshot.encode.write_decls_loop0.i2404407297.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_decls_loop0.i2404407297.LeapRefinement.Host.Twin.Bodies.L005_7
       iter w pool written declIdx decls).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       (∀ p', res = .inr p' → ∀ v, p'.1 ≠ .Ok v) ∧
@@ -2750,7 +2751,7 @@ private theorem write_decls_loop0_sim {own : Option InputId}
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               iter (writerOfSink w s) pool written declIdx decls =
               .ok (.inl (writerOfSink w' s', pool', di')) := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_decls_loop0.i2404407297.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_decls_loop0.i2404407297.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   let P : Unit →
       (alloc.vec.into_iter.IntoIter (U32 × storage.producer.SortedSource) ×
         flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) ×
@@ -2899,7 +2900,7 @@ private theorem write_decls_loop1_base_step {own : Option InputId}
             (MBody.lift (Slice.index_usize rec0 0#usize)).bind fun i10 =>
             (MBody.lift (lift (UScalar.cast .Usize i10))).bind fun i11 =>
             (MBody.lift (alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U32) di0 i11)).bind fun a =>
-            (MBody.ofBody (Twin.Body.Kernel.flat.writer.Writer.u32s.i861605426.LeapRefinement.Host.Twin.Bodies.L005_5 w0 flat.DECLS rec0)).bind fun a1 =>
+            (MBody.ofBody (Twin.Body.Kernel.flat.writer.Writer.u32s.i861605426.LeapRefinement.Host.Twin.Bodies.L005_7 w0 flat.DECLS rec0)).bind fun a1 =>
             MBody.lift (match a1.1 with
               | .Ok _ => do
                 let bi2 ← lift (Usize.wrapping_add bi1 1#usize)
@@ -2999,9 +3000,9 @@ private theorem write_decls_loop1_sim {own : Option InputId}
         snapshot.encode.Pools × alloc.vec.Vec U32)}
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_decls_loop1.i3050025918.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_decls_loop1.i3050025918.LeapRefinement.Host.Twin.Bodies.L005_7
       w inp img pool tot wr di bd bc ds loc bi li i1 i2 i3).eval
-      (Twin.Body.Kernel.snapshot.encode.write_decls_loop1.i3050025918.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_decls_loop1.i3050025918.LeapRefinement.Host.Twin.Bodies.L005_7
       w inp img pool tot wr di bd bc ds loc bi li i1 i2 i3).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       (∀ p', res = .inl p' → ∀ v, p'.1 ≠ .Ok v) ∧
@@ -3012,7 +3013,7 @@ private theorem write_decls_loop1_sim {own : Option InputId}
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               (writerOfSink w s) inp img pool tot wr di bd bc ds loc bi li i1 i2 i3 =
               .ok (.inr (writerOfSink w' s', pool', di')) := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_decls_loop1.i3050025918.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_decls_loop1.i3050025918.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   let P : Unit →
       (flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) ×
         parse.Input × alloc.sync.Arc flat.Image × snapshot.encode.Pools ×
@@ -3202,9 +3203,9 @@ private theorem write_decls_sim {own : Option InputId}
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.entries)
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_decls.i3254657093.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_decls.i3254657093.LeapRefinement.Host.Twin.Bodies.L005_7
       w inp baseImg pool totNames).eval
-      (Twin.Body.Kernel.snapshot.encode.write_decls.i3254657093.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_decls.i3254657093.LeapRefinement.Host.Twin.Bodies.L005_7
       w inp baseImg pool totNames).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ di' w' pool', res = (.Ok di', w', pool') →
@@ -3214,7 +3215,7 @@ private theorem write_decls_sim {own : Option InputId}
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               (writerOfSink w s) inp baseImg pool totNames =
               .ok (.Ok di', writerOfSink w' s', pool') := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_decls.i3254657093.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_decls.i3254657093.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   obtain ⟨di0, hdi0, hrun⟩ := body_bind_lift_ok hrun
   cases baseImg with
   | none =>
@@ -3284,9 +3285,9 @@ private theorem stream_hint_table_fresh_loop_sim {own : Option InputId}
       flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) × Usize}
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3_loop.i4055967501.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3_loop.i4055967501.LeapRefinement.Host.Twin.Bodies.L005_7
       back w bl buf off iter).eval
-      (Twin.Body.Kernel.snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3_loop.i4055967501.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3_loop.i4055967501.LeapRefinement.Host.Twin.Bodies.L005_7
       back w bl buf off iter).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ v w' b', res = (.Ok v, w', b') →
@@ -3297,7 +3298,7 @@ private theorem stream_hint_table_fresh_loop_sim {own : Option InputId}
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               back (writerOfSink w s) bl buf off iter =
               .ok (.Ok v, writerOfSink w' s', b') := by
-  rw [Twin.Body.Kernel.snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3_loop.i4055967501.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3_loop.i4055967501.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   let P : Unit →
       ((snapshot.encode.write_hints_fresh.closure_3 (alloc.io.buffered.bufwriter.BufWriter std.fs.File) → Usize) ×
         flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) ×
@@ -3439,9 +3440,9 @@ private theorem stream_hint_table_fresh_sim {own : Option InputId}
       snapshot.encode.write_hints_fresh.closure_3 (alloc.io.buffered.bufwriter.BufWriter std.fs.File)}
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3.i1078272575.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3.i1078272575.LeapRefinement.Host.Twin.Bodies.L005_7
       w totKeys bl).eval
-      (Twin.Body.Kernel.snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3.i1078272575.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3.i1078272575.LeapRefinement.Host.Twin.Bodies.L005_7
       w totKeys bl).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ v w' c', res = (.Ok v, w', c') →
@@ -3452,7 +3453,7 @@ private theorem stream_hint_table_fresh_sim {own : Option InputId}
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               (writerOfSink w s) totKeys bl =
               .ok (.Ok v, writerOfSink w' s', c') := by
-  rw [Twin.Body.Kernel.snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3.i1078272575.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.stream_hint_table0T0write_hints_freshclosure_3.i1078272575.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   rcases bl with ⟨st0, v0⟩
   obtain ⟨⟨r, w1, b1⟩, q1, hloop, hrun⟩ := body_bind_ok hrun
   obtain ⟨σ1, hrel1, hloopSim⟩ := stream_hint_table_fresh_loop_sim hrel hs hloop
@@ -3479,9 +3480,9 @@ private theorem write_hints_fresh_loop1_sim {own : Option InputId}
       flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File)}
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_hints_fresh_loop1.i461755398.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_hints_fresh_loop1.i461755398.LeapRefinement.Host.Twin.Bodies.L005_7
       iter w totKeys entries hbuf).eval
-      (Twin.Body.Kernel.snapshot.encode.write_hints_fresh_loop1.i461755398.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_hints_fresh_loop1.i461755398.LeapRefinement.Host.Twin.Bodies.L005_7
       iter w totKeys entries hbuf).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ w', res = (.Ok (), w') →
@@ -3491,7 +3492,7 @@ private theorem write_hints_fresh_loop1_sim {own : Option InputId}
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               iter (writerOfSink w s) totKeys entries hbuf =
               .ok (.Ok (), writerOfSink w' s') := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_hints_fresh_loop1.i461755398.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_hints_fresh_loop1.i461755398.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   let P : Unit →
       (core.slice.iter.Iter (U32 × U64 × U32) ×
         flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) ×
@@ -3666,9 +3667,9 @@ private theorem write_hints_fresh_sim {own : Option InputId}
     (hst : FlatBaseOK PageRecordKind.ArcString.record inp.t.scope.strs.base)
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_hints_fresh.i2132426460.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_hints_fresh.i2132426460.LeapRefinement.Host.Twin.Bodies.L005_7
       w inp nodeCount nameCount totKeys).eval
-      (Twin.Body.Kernel.snapshot.encode.write_hints_fresh.i2132426460.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_hints_fresh.i2132426460.LeapRefinement.Host.Twin.Bodies.L005_7
       w inp nodeCount nameCount totKeys).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ w', res = (.Ok (), w') →
@@ -3678,7 +3679,7 @@ private theorem write_hints_fresh_sim {own : Option InputId}
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               (writerOfSink w s) inp nodeCount nameCount totKeys =
               .ok (.Ok (), writerOfSink w' s') := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_hints_fresh.i2132426460.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_hints_fresh.i2132426460.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   obtain ⟨st0, hst0, hrun1⟩ := body_bind_lift_ok hrun
   obtain ⟨o0, ho0, hrun2⟩ := body_bind_lift_ok hrun1
   obtain ⟨ids0, hids0, hrun3⟩ := body_bind_lift_ok hrun2
@@ -3787,9 +3788,9 @@ private theorem stream_hint_table_extending_loop_sim {own : Option InputId}
       flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) × Usize}
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.stream_hint_table0T0write_hints_extendingclosure_1_loop.i2437807173.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.stream_hint_table0T0write_hints_extendingclosure_1_loop.i2437807173.LeapRefinement.Host.Twin.Bodies.L005_7
       back w bl buf off iter).eval
-      (Twin.Body.Kernel.snapshot.encode.stream_hint_table0T0write_hints_extendingclosure_1_loop.i2437807173.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.stream_hint_table0T0write_hints_extendingclosure_1_loop.i2437807173.LeapRefinement.Host.Twin.Bodies.L005_7
       back w bl buf off iter).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ v w' b', res = (.Ok v, w', b') →
@@ -3800,7 +3801,7 @@ private theorem stream_hint_table_extending_loop_sim {own : Option InputId}
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               back (writerOfSink w s) bl buf off iter =
               .ok (.Ok v, writerOfSink w' s', b') := by
-  rw [Twin.Body.Kernel.snapshot.encode.stream_hint_table0T0write_hints_extendingclosure_1_loop.i2437807173.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.stream_hint_table0T0write_hints_extendingclosure_1_loop.i2437807173.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   let P : Unit →
       ((snapshot.encode.write_hints_extending.closure_1 (alloc.io.buffered.bufwriter.BufWriter std.fs.File) → Usize) ×
         flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) ×
@@ -3944,9 +3945,9 @@ private theorem stream_hint_table_extending_sim {own : Option InputId}
       snapshot.encode.write_hints_extending.closure_1 (alloc.io.buffered.bufwriter.BufWriter std.fs.File)}
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.stream_hint_table0T0write_hints_extendingclosure_1.i655172188.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.stream_hint_table0T0write_hints_extendingclosure_1.i655172188.LeapRefinement.Host.Twin.Bodies.L005_7
       w totKeys bl).eval
-      (Twin.Body.Kernel.snapshot.encode.stream_hint_table0T0write_hints_extendingclosure_1.i655172188.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.stream_hint_table0T0write_hints_extendingclosure_1.i655172188.LeapRefinement.Host.Twin.Bodies.L005_7
       w totKeys bl).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ v w' c', res = (.Ok v, w', c') →
@@ -3957,7 +3958,7 @@ private theorem stream_hint_table_extending_sim {own : Option InputId}
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               (writerOfSink w s) totKeys bl =
               .ok (.Ok v, writerOfSink w' s', c') := by
-  rw [Twin.Body.Kernel.snapshot.encode.stream_hint_table0T0write_hints_extendingclosure_1.i655172188.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.stream_hint_table0T0write_hints_extendingclosure_1.i655172188.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   rcases bl with ⟨c0, c1, c2, c3, cs, st0, v0⟩
   obtain ⟨⟨r, w1, b1⟩, q1, hloop, hrun⟩ := body_bind_ok hrun
   obtain ⟨σ1, hrel1, hloopSim⟩ := stream_hint_table_extending_loop_sim hrel hs hloop
@@ -3983,9 +3984,9 @@ private theorem write_hint_bucket_loop0_sim {own : Option InputId}
       flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File)}
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_hint_bucket_loop0.i18365474.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_hint_bucket_loop0.i18365474.LeapRefinement.Host.Twin.Bodies.L005_7
       new w inp written iter).eval
-      (Twin.Body.Kernel.snapshot.encode.write_hint_bucket_loop0.i18365474.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_hint_bucket_loop0.i18365474.LeapRefinement.Host.Twin.Bodies.L005_7
       new w inp written iter).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ v w', res = (.Ok v, w') →
@@ -3995,7 +3996,7 @@ private theorem write_hint_bucket_loop0_sim {own : Option InputId}
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               new (writerOfSink w s) inp written iter =
               .ok (.Ok v, writerOfSink w' s') := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_hint_bucket_loop0.i18365474.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_hint_bucket_loop0.i18365474.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   let P : Unit →
       (Slice (U32 × U64 × U32) ×
         flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) ×
@@ -4075,9 +4076,9 @@ private theorem write_hint_bucket_loop1_loop0_sim {own : Option InputId}
       (flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) × U32)}
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_hint_bucket_loop1_loop0.i2864770329.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_hint_bucket_loop1_loop0.i2864770329.LeapRefinement.Host.Twin.Bodies.L005_7
       new w inp written oldPairs oi nj).eval
-      (Twin.Body.Kernel.snapshot.encode.write_hint_bucket_loop1_loop0.i2864770329.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_hint_bucket_loop1_loop0.i2864770329.LeapRefinement.Host.Twin.Bodies.L005_7
       new w inp written oldPairs oi nj).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       (∀ p', res = .inl p' → ∀ v, p'.1 ≠ .Ok v) ∧
@@ -4088,7 +4089,7 @@ private theorem write_hint_bucket_loop1_loop0_sim {own : Option InputId}
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               new (writerOfSink w s) inp written oldPairs oi nj =
               .ok (.inr (writerOfSink w' s', wr')) := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_hint_bucket_loop1_loop0.i2864770329.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_hint_bucket_loop1_loop0.i2864770329.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   let P : Unit →
       (Slice (U32 × U64 × U32) ×
         flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) ×
@@ -4174,9 +4175,9 @@ private theorem write_hint_bucket_loop1_sim {own : Option InputId}
     (hst : FlatBaseOK PageRecordKind.ArcString.record inp.t.scope.strs.base)
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_hint_bucket_loop1.i2020814951.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_hint_bucket_loop1.i2020814951.LeapRefinement.Host.Twin.Bodies.L005_7
       oldBucket new w inp written oldPairs oi nj).eval
-      (Twin.Body.Kernel.snapshot.encode.write_hint_bucket_loop1.i2020814951.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_hint_bucket_loop1.i2020814951.LeapRefinement.Host.Twin.Bodies.L005_7
       oldBucket new w inp written oldPairs oi nj).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       (∀ p', res = .inl p' → ∀ v, p'.1 ≠ .Ok v) ∧
@@ -4187,7 +4188,7 @@ private theorem write_hint_bucket_loop1_sim {own : Option InputId}
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               oldBucket new (writerOfSink w s) inp written oldPairs oi nj =
               .ok (.inr (wr', writerOfSink w' s')) := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_hint_bucket_loop1.i2020814951.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_hint_bucket_loop1.i2020814951.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   let P : Unit →
       (Slice U32 × Slice (U32 × U64 × U32) ×
         flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) ×
@@ -4535,9 +4536,9 @@ private theorem write_hint_bucket_sim {own : Option InputId}
     (hst : FlatBaseOK PageRecordKind.ArcString.record inp.t.scope.strs.base)
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_hint_bucket.i3920175751.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_hint_bucket.i3920175751.LeapRefinement.Host.Twin.Bodies.L005_7
       w inp oldBucket new written).eval
-      (Twin.Body.Kernel.snapshot.encode.write_hint_bucket.i3920175751.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_hint_bucket.i3920175751.LeapRefinement.Host.Twin.Bodies.L005_7
       w inp oldBucket new written).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ v w', res = (.Ok v, w') →
@@ -4547,7 +4548,7 @@ private theorem write_hint_bucket_sim {own : Option InputId}
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               (writerOfSink w s) inp oldBucket new written =
               .ok (.Ok v, writerOfSink w' s') := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_hint_bucket.i3920175751.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_hint_bucket.i3920175751.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   obtain ⟨b, hb, hrun⟩ := body_bind_lift_ok hrun
   by_cases hbt : b = true
   · rw [body_dite_pos hbt] at hrun
@@ -4688,9 +4689,9 @@ private theorem write_hints_extending_loop1_sim {own : Option InputId}
     (hst : FlatBaseOK PageRecordKind.ArcString.record inp.t.scope.strs.base)
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_hints_extending_loop1.i1865777554.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_hints_extending_loop1.i1865777554.LeapRefinement.Host.Twin.Bodies.L005_7
       iter w inp img nc nmc tk onc onmc odir ohints nent wh ni i1 i2 i3 i4).eval
-      (Twin.Body.Kernel.snapshot.encode.write_hints_extending_loop1.i1865777554.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_hints_extending_loop1.i1865777554.LeapRefinement.Host.Twin.Bodies.L005_7
       iter w inp img nc nmc tk onc onmc odir ohints nent wh ni i1 i2 i3 i4).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ w', res = (.Ok (), w') →
@@ -4700,7 +4701,7 @@ private theorem write_hints_extending_loop1_sim {own : Option InputId}
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               iter (writerOfSink w s) inp img nc nmc tk onc onmc odir ohints nent wh ni i1 i2 i3 i4 =
               .ok (.Ok (), writerOfSink w' s') := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_hints_extending_loop1.i1865777554.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_hints_extending_loop1.i1865777554.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   let P : Unit →
       (core.ops.range.Range U32 ×
         flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File) ×
@@ -4831,9 +4832,9 @@ private theorem write_hints_extending_sim {own : Option InputId}
     (hst : FlatBaseOK PageRecordKind.ArcString.record inp.t.scope.strs.base)
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some s)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.write_hints_extending.i3134905329.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.write_hints_extending.i3134905329.LeapRefinement.Host.Twin.Bodies.L005_7
       w inp img nodeCount nameCount totKeys).eval
-      (Twin.Body.Kernel.snapshot.encode.write_hints_extending.i3134905329.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_hints_extending.i3134905329.LeapRefinement.Host.Twin.Bodies.L005_7
       w inp img nodeCount nameCount totKeys).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ w', res = (.Ok (), w') →
@@ -4843,7 +4844,7 @@ private theorem write_hints_extending_sim {own : Option InputId}
               (ByteBuf.writeInst defaultIoErr) (ByteBuf.seekInst defaultIoErr)
               (writerOfSink w s) inp img nodeCount nameCount totKeys =
               .ok (.Ok (), writerOfSink w' s') := by
-  rw [Twin.Body.Kernel.snapshot.encode.write_hints_extending.i3134905329.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.write_hints_extending.i3134905329.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   obtain ⟨i0, hi0, hrun⟩ := body_bind_lift_ok hrun
   obtain ⟨on0, hon0, hrun⟩ := body_bind_lift_ok hrun
   obtain ⟨i1, hi1, hrun⟩ := body_bind_lift_ok hrun
@@ -4891,7 +4892,7 @@ private noncomputable abbrev encodeBaseWordsBody
     fun img =>
       (Body.lift (lift (alloc.sync.Arc.deref img))).bind fun i =>
       (Body.lift (flat.Image.section_bytes i flat.WORDS)).bind fun s1 =>
-      (Twin.Body.Kernel.flat.writer.Writer.put.i3854880547.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.flat.writer.Writer.put.i3854880547.LeapRefinement.Host.Twin.Bodies.L005_7
         w9 flat.WORDS s1).bind fun a =>
       Body.lift (let (r10, val14) := a; match r10 with
         | .Ok _ => Result.ok (Sum.inl (val14, some img, pl4))
@@ -4968,7 +4969,7 @@ private noncomputable abbrev encodeBaseBytesBody
     fun img =>
       (Body.lift (lift (alloc.sync.Arc.deref img))).bind fun i =>
       (Body.lift (flat.Image.section_bytes i flat.BYTES)).bind fun s3 =>
-      (Twin.Body.Kernel.flat.writer.Writer.put.i3854880547.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.flat.writer.Writer.put.i3854880547.LeapRefinement.Host.Twin.Bodies.L005_7
         w11 flat.BYTES s3).bind fun a =>
       Body.lift (let (r11, out2) := a; match r11 with
         | .Ok _ => Result.ok (Sum.inl (out2, some img))
@@ -5040,14 +5041,14 @@ private noncomputable abbrev encodeHintsBody
       (flat.writer.Writer (alloc.io.buffered.bufwriter.BufWriter std.fs.File))
       (core.result.Result (alloc.io.buffered.bufwriter.BufWriter std.fs.File) core.io.error.Error)) :=
   Option.casesOn bi2
-    ((Twin.Body.Kernel.snapshot.encode.write_hints_fresh.i2132426460.LeapRefinement.Host.Twin.Bodies.L005_5
+    ((Twin.Body.Kernel.snapshot.encode.write_hints_fresh.i2132426460.LeapRefinement.Host.Twin.Bodies.L005_7
         w13 inp ncH nmcH tkH).bind fun a =>
       Body.lift (let (r12, out4) := a; match r12 with
         | .Ok _ => Result.ok (Sum.inl out4)
         | .Err e => Result.ok (Sum.inr (core.result.Result.Err e))))
     fun img =>
       (Body.lift (lift (alloc.sync.Arc.deref img))).bind fun i2 =>
-      (Twin.Body.Kernel.snapshot.encode.write_hints_extending.i3134905329.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.write_hints_extending.i3134905329.LeapRefinement.Host.Twin.Bodies.L005_7
         w13 inp i2 ncH nmcH tkH).bind fun a =>
       Body.lift (let (r12, out4) := a; match r12 with
         | .Ok _ => Result.ok (Sum.inl out4)
@@ -5142,43 +5143,43 @@ private noncomputable abbrev encodeTailBody
     (bootstrap : Slice U8) (count : Usize) (source : U64 × U64) :
     Body pureSignature (core.result.Result (alloc.io.buffered.bufwriter.BufWriter std.fs.File) core.io.error.Error) :=
   (Body.lift (storage.table (alloc.vec.Vec.deref lvHashes))).bind fun v =>
-  (Twin.Body.Kernel.flat.writer.Writer.u64s.i1130280834.LeapRefinement.Host.Twin.Bodies.L005_5
+  (Twin.Body.Kernel.flat.writer.Writer.u64s.i1130280834.LeapRefinement.Host.Twin.Bodies.L005_7
     w14 flat.LEVEL_TABLE (alloc.vec.Vec.deref v)).bind fun a =>
   core.result.Result.casesOn a.1
     (fun _ =>
       (Body.lift (core.mem.drop lvHashes)).bind fun _ =>
       (Body.lift (storage.table (alloc.vec.Vec.deref nmHashes))).bind fun v1 =>
-      (Twin.Body.Kernel.flat.writer.Writer.u64s.i1130280834.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.flat.writer.Writer.u64s.i1130280834.LeapRefinement.Host.Twin.Bodies.L005_7
         a.2 flat.NAME_TABLE (alloc.vec.Vec.deref v1)).bind fun a1 =>
       core.result.Result.casesOn a1.1
         (fun _ =>
           (Body.lift (core.mem.drop nmHashes)).bind fun _ =>
           (Body.lift (storage.table (alloc.vec.Vec.deref dispHashes))).bind fun v2 =>
-          (Twin.Body.Kernel.flat.writer.Writer.u64s.i1130280834.LeapRefinement.Host.Twin.Bodies.L005_5
+          (Twin.Body.Kernel.flat.writer.Writer.u64s.i1130280834.LeapRefinement.Host.Twin.Bodies.L005_7
             a1.2 flat.DISPLAY_TABLE (alloc.vec.Vec.deref v2)).bind fun a2 =>
           core.result.Result.casesOn a2.1
             (fun _ =>
               (Body.lift (core.mem.drop dispHashes)).bind fun _ =>
-              (Twin.Body.Kernel.flat.writer.Writer.u32s.i861605426.LeapRefinement.Host.Twin.Bodies.L005_5
+              (Twin.Body.Kernel.flat.writer.Writer.u32s.i861605426.LeapRefinement.Host.Twin.Bodies.L005_7
                 a2.2 flat.DECL_INDEX (alloc.vec.Vec.deref declIdx)).bind fun a3 =>
               core.result.Result.casesOn a3.1
                 (fun _ =>
                   (Body.lift (core.mem.drop declIdx)).bind fun _ =>
-                  (Twin.Body.Kernel.flat.writer.Writer.u32s.i861605426.LeapRefinement.Host.Twin.Bodies.L005_5
+                  (Twin.Body.Kernel.flat.writer.Writer.u32s.i861605426.LeapRefinement.Host.Twin.Bodies.L005_7
                     a3.2 flat.FREE_NAMES (alloc.vec.Vec.deref fn)).bind fun a4 =>
                   core.result.Result.casesOn a4.1
                     (fun _ =>
                       (Body.lift (core.mem.drop fn)).bind fun _ =>
-                      (Twin.Body.Kernel.flat.writer.Writer.u32s.i861605426.LeapRefinement.Host.Twin.Bodies.L005_5
+                      (Twin.Body.Kernel.flat.writer.Writer.u32s.i861605426.LeapRefinement.Host.Twin.Bodies.L005_7
                         a4.2 flat.FREE_BOUNDS (alloc.vec.Vec.deref fb)).bind fun a5 =>
                       core.result.Result.casesOn a5.1
                         (fun _ =>
                           (Body.lift (core.mem.drop fb)).bind fun _ =>
-                          (Twin.Body.Kernel.flat.writer.Writer.put.i3854880547.LeapRefinement.Host.Twin.Bodies.L005_5
+                          (Twin.Body.Kernel.flat.writer.Writer.put.i3854880547.LeapRefinement.Host.Twin.Bodies.L005_7
                             a5.2 flat.BOOTSTRAP bootstrap).bind fun a6 =>
                           core.result.Result.casesOn a6.1
                             (fun _ =>
-                              Twin.Body.Kernel.flat.writer.Writer.finish.i3707535569.LeapRefinement.Host.Twin.Bodies.L005_5
+                              Twin.Body.Kernel.flat.writer.Writer.finish.i3707535569.LeapRefinement.Host.Twin.Bodies.L005_7
                                 a6.2 count source)
                             (fun e => Body.lift (Result.ok (core.result.Result.Err e))))
                         (fun e => Body.lift (Result.ok (core.result.Result.Err e))))
@@ -5346,9 +5347,9 @@ private theorem encode_sim {own : Option InputId}
     (hrep : RepM inp k g ctr)
     (hrel : SimpleReplies pureClosures own σ q σ_end)
     (hs : σ.staged = some ⟨[], 0⟩)
-    (hrun : (Twin.Body.Kernel.snapshot.encode.encode'.i599124919.LeapRefinement.Host.Twin.Bodies.L005_5
+    (hrun : (Twin.Body.Kernel.snapshot.encode.encode'.i599124919.LeapRefinement.Host.Twin.Bodies.L005_7
       inp bootstrap source bw).eval
-      (Twin.Body.Kernel.snapshot.encode.encode'.i599124919.LeapRefinement.Host.Twin.Bodies.L005_5
+      (Twin.Body.Kernel.snapshot.encode.encode'.i599124919.LeapRefinement.Host.Twin.Bodies.L005_7
       inp bootstrap source bw).entry q = .ok (res, rest)) :
     ∃ σ', SimpleReplies pureClosures own σ' rest σ_end ∧
       ∀ bw', res = .Ok bw' →
@@ -5373,7 +5374,7 @@ private theorem encode_sim {own : Option InputId}
   have hhB : ∀ fm, (alloc.sync.Arc.deref inp.t.scope.hints.heads.base).flat = some fm →
       FlatBaseOK PageRecordKind.PairU32U32.record fm.entries :=
     fun _ h => by cases hrep.packed.hintBasesUnpacked.1.symm.trans h
-  rw [Twin.Body.Kernel.snapshot.encode.encode'.i599124919.LeapRefinement.Host.Twin.Bodies.L005_5.eq_body] at hrun
+  rw [Twin.Body.Kernel.snapshot.encode.encode'.i599124919.LeapRefinement.Host.Twin.Bodies.L005_7.eq_body] at hrun
   obtain ⟨r0, q0, hnew, hrun⟩ := body_bind_ok hrun
   obtain ⟨σ0, hrel0, hnewSim⟩ := writer_new_sim hrel hs hnew
   cases r0 with

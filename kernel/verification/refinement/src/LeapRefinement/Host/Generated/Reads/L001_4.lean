@@ -4,25 +4,25 @@ module
 public import LeapRefinement.Host.Generated.Bodies.L001_4
 public import LeapRefinement.Host.ReadsWithin
 public import LeapRefinement.Host.Generated.Reads.L000_1
-public import LeapRefinement.Host.Generated.Reads.L000_12
 public import LeapRefinement.Host.Generated.Reads.L000_5
 public import LeapRefinement.Host.Generated.Reads.L000_6
 public import LeapRefinement.Host.Generated.Reads.L000_7
+public import LeapRefinement.Host.Generated.Reads.L000_8
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.artifact.InstalledRows.from_owned_loop
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.artifact.ResolvedImports.new_loop
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.artifact.arena.Encoder.name_loop0
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.artifact.arena.Encoder.name_loop1
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.artifact.arena.read_tables_loop0_loop0
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0_loop1
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.artifact.io.bootstrap.read_module_loop0_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.checkers.CHECKERS
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.checkers.Pool.impl.idle
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.fullest
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.level_mask_of
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_once
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.pages.Budget.visit_input
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.views.Input.artifact_imports
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.views.Input.current_module_is
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.views.ModuleViews.add_module
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.views.ModuleViews.pop_ready_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.views.ModuleViews.push_ready_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L001_4 Kernel.parse.views.ModuleViews.restore_partial_definitions_loop
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L001_4

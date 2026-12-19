@@ -8,8 +8,6 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_4 Kernel.nbe.View.delta_rank
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_4 Kernel.nbe.View.identity_levels_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_4 Kernel.nbe.View.name
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_4 Kernel.nbe.View.nonrec_structure
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_4 Kernel.nbe.string_schema.Syntax.zero
@@ -20,4 +18,6 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_4 Kernel.nb
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_4 Kernel.nested_key.same_level
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_4 Kernel.parse.Input.clique_complete
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_4 Kernel.parse.Input.dispatch_batch.closure_2.Insts.CoreOpsFunctionFnMutTupleUsizeMutexPairUsizeUsize.call_mut
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_4 Kernel.parse.Input.get_level
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_4 Kernel.parse.Input.join_abandoned_loop
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L000_4

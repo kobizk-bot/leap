@@ -727,7 +727,7 @@ theorem checkersPool_noSendTask (c : parse.checkers.Checkers) :
   reads_within
 
 theorem checkersSpawn_noSendTask (c : parse.checkers.Checkers) (body : parse.checkers.Checkers.start.closure) :
-    (Leap.Host.Generated.Body.Kernel.parse.checkers.spawn.i1102482382.LeapRefinement.Host.Generated.Bodies.L042_0 c body).ReadsWithin
+    (Leap.Host.Generated.Body.Kernel.parse.checkers.spawn.i1102482382.LeapRefinement.Host.Generated.Bodies.L043_0 c body).ReadsWithin
       (fun (s : Generated.Site) => s ≠ .send .task) := by
   reads_within
 
@@ -1337,7 +1337,7 @@ theorem deliver_stepsTo_sendResult {task : parse.checkers.Task} {c : parse.check
   obtain ⟨v_pool, hq1_split⟩ := Body.eval_suffix _ _ _ _ _ hev_pool
   obtain ⟨_, hr1⟩ := body_next_bind_inr_read hr
   obtain ⟨_, hr2⟩ := body_next_bind_inr_read hr1
-  unfold Leap.Host.Generated.Body.Kernel.parse.checkers.send.i462282238.LeapRefinement.Host.Generated.Bodies.L038_0 at h3 hr2
+  unfold Leap.Host.Generated.Body.Kernel.parse.checkers.send.i462282238.LeapRefinement.Host.Generated.Bodies.L039_0 at h3 hr2
   cases reusable with
   | true =>
     dsimp only [↓reduceDIte] at h3 hr2

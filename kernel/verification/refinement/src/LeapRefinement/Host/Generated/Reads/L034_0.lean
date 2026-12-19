@@ -3,17 +3,31 @@ module
 
 public import LeapRefinement.Host.Generated.Bodies.L034_0
 public import LeapRefinement.Host.ReadsWithin
-public import LeapRefinement.Host.Generated.Reads.L003_3
+public import LeapRefinement.Host.Generated.Reads.L000_0
+public import LeapRefinement.Host.Generated.Reads.L001_7
+public import LeapRefinement.Host.Generated.Reads.L002_6
+public import LeapRefinement.Host.Generated.Reads.L003_6
 public import LeapRefinement.Host.Generated.Reads.L004_3
+public import LeapRefinement.Host.Generated.Reads.L004_4
+public import LeapRefinement.Host.Generated.Reads.L004_7
+public import LeapRefinement.Host.Generated.Reads.L005_1
 public import LeapRefinement.Host.Generated.Reads.L005_5
-public import LeapRefinement.Host.Generated.Reads.L023_0
+public import LeapRefinement.Host.Generated.Reads.L005_7
+public import LeapRefinement.Host.Generated.Reads.L006_0
+public import LeapRefinement.Host.Generated.Reads.L006_1
+public import LeapRefinement.Host.Generated.Reads.L007_1
+public import LeapRefinement.Host.Generated.Reads.L008_0
+public import LeapRefinement.Host.Generated.Reads.L028_0
+public import LeapRefinement.Host.Generated.Reads.L030_0
+public import LeapRefinement.Host.Generated.Reads.L032_0
 public import LeapRefinement.Host.Generated.Reads.L033_0
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L034_0 Kernel.inductive.generate
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L034_0 Kernel.parse.check_one
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L034_0 Kernel.snapshot.thaw.freeze
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L034_0 Kernel.inductive.generate_inner
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L034_0 Kernel.parse.Input.take_package_store
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L034_0 Kernel.parse.check_job
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L034_0 Kernel.snapshot.thaw.freeze_within
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L034_0

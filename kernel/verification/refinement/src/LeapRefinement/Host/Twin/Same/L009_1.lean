@@ -4,14 +4,16 @@ module
 public import LeapRefinement.Host.Twin.Bodies.L009_1
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
-public import LeapRefinement.Host.Twin.Same.L000_11
 public import LeapRefinement.Host.Twin.Same.L000_8
 public import LeapRefinement.Host.Twin.Same.L000_9
+public import LeapRefinement.Host.Twin.Same.L001_5
+public import LeapRefinement.Host.Twin.Same.L001_6
 public import LeapRefinement.Host.Twin.Same.L002_0
+public import LeapRefinement.Host.Twin.Same.L003_5
+public import LeapRefinement.Host.Twin.Same.L003_6
 public import LeapRefinement.Host.Twin.Same.L004_7
-public import LeapRefinement.Host.Twin.Same.L005_5
+public import LeapRefinement.Host.Twin.Same.L006_3
 public import LeapRefinement.Host.Twin.Same.L006_4
-public import LeapRefinement.Host.Twin.Same.L007_2
 public import LeapRefinement.Host.Twin.Same.L008_1
 public import LeapRefinement.Host.Twin.Same.L008_2
 import all Aeneas.Std.Alloc.Vec.IntoIter
@@ -19,6 +21,10 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L009_1 Kernel.parse.artifact.arena.Encoder.term_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L009_1 Kernel.parse.artifact.decls.Directory.read_block
+derive_same_for LeapRefinement.Host.Twin.Bodies.L009_1 Kernel.parse.views.ModuleViews.select_all_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L009_1 Kernel.scope_backend.Storage.intern_binary_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L009_1 Kernel.scope_backend.Storage.intern_bound_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L009_1 Kernel.scope_backend.Storage.node
 derive_same_for LeapRefinement.Host.Twin.Bodies.L009_1 Kernel.snapshot.load_bootstrap_mapped

@@ -3,22 +3,25 @@ module
 
 public import LeapRefinement.Host.Generated.Bodies.L045_0
 public import LeapRefinement.Host.ReadsWithin
-public import LeapRefinement.Host.Generated.Reads.L000_0
-public import LeapRefinement.Host.Generated.Reads.L001_0
-public import LeapRefinement.Host.Generated.Reads.L002_5
-public import LeapRefinement.Host.Generated.Reads.L003_0
+public import LeapRefinement.Host.Generated.Reads.L000_1
+public import LeapRefinement.Host.Generated.Reads.L000_4
+public import LeapRefinement.Host.Generated.Reads.L001_3
+public import LeapRefinement.Host.Generated.Reads.L002_3
+public import LeapRefinement.Host.Generated.Reads.L004_7
 public import LeapRefinement.Host.Generated.Reads.L005_4
-public import LeapRefinement.Host.Generated.Reads.L007_3
-public import LeapRefinement.Host.Generated.Reads.L039_0
+public import LeapRefinement.Host.Generated.Reads.L007_0
+public import LeapRefinement.Host.Generated.Reads.L008_2
+public import LeapRefinement.Host.Generated.Reads.L009_0
+public import LeapRefinement.Host.Generated.Reads.L014_0
+public import LeapRefinement.Host.Generated.Reads.L022_1
+public import LeapRefinement.Host.Generated.Reads.L023_0
+public import LeapRefinement.Host.Generated.Reads.L026_1
 public import LeapRefinement.Host.Generated.Reads.L044_0
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L045_0 Kernel.core.result.Result.and_thenTupleErrorDiagnosticTupledeclareclosure_1
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L045_0 Kernel.declaration.Input.declare
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L045_0 Kernel.declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L045_0 Kernel.declaration.Input.declare.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once_loop
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L045_0 Kernel.parse.Input.check_queued_with_order.closure.Insts.CoreOpsFunctionFnOnceTupleMut2InputResultTupleErrorDiagnostic.call_once
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L045_0 Kernel.declaration.Input.declare_inner
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L045_0 Kernel.parse.Input.dispatch_batch
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L045_0

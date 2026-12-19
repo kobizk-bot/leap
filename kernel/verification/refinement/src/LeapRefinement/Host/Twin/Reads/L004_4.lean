@@ -4,31 +4,29 @@ module
 public import LeapRefinement.Host.Twin.Bodies.L004_4
 public import LeapRefinement.Host.ReadsWithin
 public import LeapRefinement.Host.Twin.Reads.L000_1
-public import LeapRefinement.Host.Twin.Reads.L000_4
-public import LeapRefinement.Host.Twin.Reads.L001_3
-public import LeapRefinement.Host.Twin.Reads.L001_6
-public import LeapRefinement.Host.Twin.Reads.L002_3
-public import LeapRefinement.Host.Twin.Reads.L002_5
-public import LeapRefinement.Host.Twin.Reads.L002_6
+public import LeapRefinement.Host.Twin.Reads.L001_2
+public import LeapRefinement.Host.Twin.Reads.L002_2
+public import LeapRefinement.Host.Twin.Reads.L002_4
 public import LeapRefinement.Host.Twin.Reads.L003_0
+public import LeapRefinement.Host.Twin.Reads.L003_2
+public import LeapRefinement.Host.Twin.Reads.L003_3
 public import LeapRefinement.Host.Twin.Reads.L003_4
-public import LeapRefinement.Host.Twin.Reads.L003_5
-public import LeapRefinement.Host.Twin.Reads.L003_7
+public import LeapRefinement.Host.Twin.Reads.L003_6
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_4 Kernel.nbe.string_schema.matches_schema.closure_12.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_4 Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_4 Kernel.nbe.string_schema.matches_schema.closure_3.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_4 Kernel.nbe.string_schema.matches_schema.closure_3.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_4 Kernel.nbe.string_schema.matches_schema.closure_6.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_4 Kernel.nbe.string_schema.matches_schema.closure_6.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_4 Kernel.nbe.string_schema.matches_schema.closure_7.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_4 Kernel.nbe.string_schema.matches_schema.closure_8.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_4 Kernel.nbe.string_schema.matches_schema.closure_9.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_4 Kernel.nested_key.same_key
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_4 Kernel.nbe.View.view_node
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_4 Kernel.nbe.string_schema.Syntax.bound
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_4 Kernel.nbe.string_schema.matches_schema.closure_2.Insts.CoreOpsFunctionFnTupleShared3DeclBool.call
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_4 Kernel.nbe.string_schema.matches_schema.closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_4 Kernel.nbe.string_schema.of_list_shape_loop
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_4 Kernel.parse.Input.literal_dependencies_loop
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_4 Kernel.parse.Input.num_name
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_4 Kernel.parse.Input.params_within_fast.closure.Insts.CoreOpsFunctionFnOnceTupleShared4SliceU32TupleBoolBoolU128.call_once
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_4 Kernel.parse.Input.params_within_fast.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared4SliceU32TupleBoolBoolU128.call_once
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_4 Kernel.parse.Input.str_name
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_4 Kernel.parse.Input.string_literal_support.closure.Insts.CoreOpsFunctionFnMutTupleShared1StrOptionU32.call_mut
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_4 Kernel.parse.Input.visible_operations
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L004_4

@@ -298,7 +298,7 @@ theorem baseHashTableOK_of_slots {K : Type} {b : ByteArray} {d : Directory} {tab
     exact ⟨_, by omega, _, hread _ hs, hne, hmod⟩
 
 private theorem probe_step_eval {K : Type} [DecidableEq K]
-    {b : ByteArray} {d : Directory} {tableSec : Nat} {entry : Nat → Option K}
+    {pageLen : Nat} {b : ByteArray} {d : Directory} {tableSec : Nat} {entry : Nat → Option K}
     {keys : Array K} {hashFn : K → Nat} {tbl hashes : List Nat}
     (ht : TableSlotsOK tbl hashes)
     (hlen : d.countOf tableSec = tbl.length)
@@ -312,7 +312,7 @@ private theorem probe_step_eval {K : Type} [DecidableEq K]
         tbl[(start + j) % tbl.length]'(Nat.mod_lt _ ht.pos) / 2 ^ 32 = hashFn key →
         keys[tbl[(start + j) % tbl.length]'(Nat.mod_lt _ ht.pos) % 2 ^ 32 - 1]'(by
           have := (ht.entries _ (Nat.mod_lt _ ht.pos) hne).2.1; omega) ≠ key) →
-      probe b d tableSec entry keys.size (hashFn key) (· = key) rem start = .absent := by
+      probe pageLen b d tableSec entry keys.size (hashFn key) (· = key) rem start = .absent := by
   intro rem
   induction rem with
   | zero => intro _ _ _ _; rfl
@@ -326,7 +326,7 @@ private theorem probe_step_eval {K : Type} [DecidableEq K]
       by_cases hheq : tbl[start] / 2 ^ 32 = hashFn key
       · obtain ⟨hpos, hlt, _⟩ := ht.entries start hstart hz
         have hlt' : tbl[start] % 2 ^ 32 - 1 < keys.size := by omega
-        have hpg : pageGet entry keys.size (tbl[start] % 2 ^ 32 - 1) = some keys[tbl[start] % 2 ^ 32 - 1] := by
+        have hpg : pageGet pageLen entry keys.size (tbl[start] % 2 ^ 32 - 1) = some keys[tbl[start] % 2 ^ 32 - 1] := by
           rw [pageGet_of_all hlt' (fun j hj => by rw [hentry j hj]; rfl)]
           exact hentry _ hlt'
         have hneq : keys[tbl[start] % 2 ^ 32 - 1] ≠ key := by
@@ -350,7 +350,7 @@ private theorem probe_step_eval {K : Type} [DecidableEq K]
         simpa only [hmod] using this
 
 private theorem probe_step_hit {K : Type} [DecidableEq K]
-    {b : ByteArray} {d : Directory} {tableSec : Nat} {entry : Nat → Option K}
+    {pageLen : Nat} {b : ByteArray} {d : Directory} {tableSec : Nat} {entry : Nat → Option K}
     {keys : Array K} {hashFn : K → Nat} {tbl hashes : List Nat}
     (ht : TableSlotsOK tbl hashes)
     (hlen : d.countOf tableSec = tbl.length)
@@ -370,7 +370,7 @@ private theorem probe_step_hit {K : Type} [DecidableEq K]
         (tbl[s] / 2 ^ 32 = hashFn key →
           keys[tbl[s] % 2 ^ 32 - 1]'(by
             have := (ht.entries s hs hne).2.1; omega) ≠ key)) →
-      probe b d tableSec entry keys.size (hashFn key) (· = key) rem start = .present target := by
+      probe pageLen b d tableSec entry keys.size (hashFn key) (· = key) rem start = .present target := by
   intro k
   induction k with
   | zero =>
@@ -386,18 +386,18 @@ private theorem probe_step_hit {K : Type} [DecidableEq K]
       have hid : tbl[start] % 2 ^ 32 - 1 = target := by omega
       have hheq : tbl[start] / 2 ^ 32 = hashFn key := by
         rw [hdiv, hhash _ (by omega)]; simp only [hid, hkey]
-      have hpg : pageGet entry keys.size (tbl[start] % 2 ^ 32 - 1) = some key := by
+      have hpg : pageGet pageLen entry keys.size (tbl[start] % 2 ^ 32 - 1) = some key := by
         rw [hid, pageGet_of_all htarg (fun j hj => by rw [hentry j hj]; rfl), hentry target htarg, hkey]
       cases he : tbl[start] with
       | zero => exact absurd he hne
       | succ m =>
         rw [he] at hpos hheq hpg hid
         change (if (m + 1) / 2 ^ 32 = hashFn key then if (m + 1) % 2 ^ 32 = 0 then Readback.nonreturn
-          else match pageGet entry keys.size ((m + 1) % 2 ^ 32 - 1) with
+          else match pageGet pageLen entry keys.size ((m + 1) % 2 ^ 32 - 1) with
             | none => Readback.nonreturn
             | some k => if decide (k = key) = true then Readback.present ((m + 1) % 2 ^ 32 - 1)
-              else probe b d tableSec entry keys.size (hashFn key) (· = key) rem ((start + 1) % d.countOf tableSec)
-          else probe b d tableSec entry keys.size (hashFn key) (· = key) rem ((start + 1) % d.countOf tableSec)) = .present target
+              else probe pageLen b d tableSec entry keys.size (hashFn key) (· = key) rem ((start + 1) % d.countOf tableSec)
+          else probe pageLen b d tableSec entry keys.size (hashFn key) (· = key) rem ((start + 1) % d.countOf tableSec)) = .present target
         rw [ite_eq_left hheq, ite_eq_right (Nat.ne_of_gt hpos), hpg]
         simp only [decide_true, ↓reduceIte, hid]
   | succ k ih =>
@@ -412,7 +412,7 @@ private theorem probe_step_hit {K : Type} [DecidableEq K]
       obtain ⟨hne, hmiss⟩ := h0
       have hstep : ∀ (m : Nat), ((start + 1) % tbl.length + m) % tbl.length = (start + (m + 1)) % tbl.length := by
         intro m; rw [Nat.add_mod, Nat.mod_mod, ← Nat.add_mod, Nat.add_assoc, Nat.add_comm 1 m]
-      have hih : probe b d tableSec entry keys.size (hashFn key) (· = key) rem ((start + 1) % tbl.length) =
+      have hih : probe pageLen b d tableSec entry keys.size (hashFn key) (· = key) rem ((start + 1) % tbl.length) =
           .present target := by
         apply ih rem ((start + 1) % tbl.length) (Nat.mod_lt _ ht.pos) (by omega)
         · simpa only [hstep k] using hhit
@@ -422,7 +422,7 @@ private theorem probe_step_hit {K : Type} [DecidableEq K]
       by_cases hheq : tbl[start] / 2 ^ 32 = hashFn key
       · obtain ⟨hpos, hlt, _⟩ := ht.entries start hstart hne
         have hlt' : tbl[start] % 2 ^ 32 - 1 < keys.size := by omega
-        have hpg : pageGet entry keys.size (tbl[start] % 2 ^ 32 - 1) = some keys[tbl[start] % 2 ^ 32 - 1] := by
+        have hpg : pageGet pageLen entry keys.size (tbl[start] % 2 ^ 32 - 1) = some keys[tbl[start] % 2 ^ 32 - 1] := by
           rw [pageGet_of_all hlt' (fun j hj => by rw [hentry j hj]; rfl)]
           exact hentry _ hlt'
         have hneq : keys[tbl[start] % 2 ^ 32 - 1] ≠ key := hmiss hheq
@@ -435,7 +435,7 @@ private theorem probe_step_hit {K : Type} [DecidableEq K]
 /-- Generic hash-table lookup correctness (covering `LEVEL_TABLE`, `NAME_TABLE`, and `DISPLAY_TABLE`,
 with or without duplicate keys). -/
 theorem hashLookup_of_slots {K : Type} [DecidableEq K]
-    {b : ByteArray} {d : Directory} {tableSec : Nat} {entry : Nat → Option K}
+    {pageLen : Nat} {b : ByteArray} {d : Directory} {tableSec : Nat} {entry : Nat → Option K}
     {keys : Array K} {hashFn : K → Nat} {tbl hashes : List Nat}
     (ht : TableSlotsOK tbl hashes)
     (hlen : d.countOf tableSec = tbl.length)
@@ -444,7 +444,7 @@ theorem hashLookup_of_slots {K : Type} [DecidableEq K]
     (hhlen : hashes.length = keys.size)
     (hhash : ∀ i (hi : i < keys.size), hashes[i]'(by omega) = hashFn keys[i])
     (key : K) :
-    hashLookup b d tableSec entry keys.size (hashFn key) (· = key) =
+    hashLookup pageLen b d tableSec entry keys.size (hashFn key) (· = key) =
       firstIndex keys (· = key) := by
   unfold hashLookup firstIndex
   rw [hlen]
@@ -3637,7 +3637,7 @@ theorem writerTableRead {K : Type} [DecidableEq K] {B : ByteArray} {dir : Direct
     (hashesAgree : ∀ i (hi : i < entries.size),
       (hashes.val[i]'(length.symm ▸ hi)).val = hash entries[i]) :
     BaseHashTableOK B dir id entries hash ∧
-      ∀ key, hashLookup B dir id dec n (hash key) (· = key) = firstIndex entries (· = key) := by
+      ∀ {pageLen : Nat} (key : K), hashLookup pageLen B dir id dec n (hash key) (· = key) = firstIndex entries (· = key) := by
   have layout := tableSpec (alloc.vec.Vec.deref hashes) tbl tableRun
   rw [vec_deref_val] at layout
   have tableCount : dir.countOf id = (tbl.val.map (·.val)).length :=
@@ -3655,7 +3655,7 @@ theorem writerTableRead {K : Type} [DecidableEq K] {B : ByteArray} {dir : Direct
     exact hashesAgree i hi
   obtain ⟨entryCount, entryRead⟩ := decodeAll_at decoded
   refine ⟨baseHashTableOK_of_slots layout tableCount tableRead hashCount hashRead, ?_⟩
-  intro key
+  intro pageLen key
   rw [← entryCount]
   exact hashLookup_of_slots layout tableCount tableRead entryRead hashCount hashRead key
 

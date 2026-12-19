@@ -1597,9 +1597,9 @@ impl<'v, 'a> View<'v, 'a> {
     }
 
     #[inline(always)]
-    fn packed(self, e: Expr) -> &'v PackedNode {
+    fn packed(self, e: Expr) -> PackedNode {
         match self.packed.get(e as usize) {
-            Some(p) => p,
+            Some(&p) => p,
             None => self.t.scope.packed_ref(e),
         }
     }
@@ -1633,7 +1633,7 @@ impl<'v, 'a> View<'v, 'a> {
     /// The universe arguments of constant `e`.
     #[inline]
     fn universe_args(self, e: Expr) -> SmallVec<[Level; 4]> {
-        self.t.const_universe_args_from_packed(*self.packed(e))
+        self.t.const_universe_args_from_packed(self.packed(e))
     }
 
     fn str_literal(self, e: Expr) -> &'v str {
@@ -1652,7 +1652,7 @@ impl<'v, 'a> View<'v, 'a> {
         spill: &'b mut Vec<Expr>,
     ) -> (Expr, PackedNode, &'b [Expr]) {
         loop {
-            let p = *self.packed(e);
+            let p = self.packed(e);
             if p.kind() != PackedKind::App {
                 return (e, p, &buf[..n]);
             }
@@ -1660,7 +1660,7 @@ impl<'v, 'a> View<'v, 'a> {
             if n == SPINE {
                 spill.extend_from_slice(buf);
                 loop {
-                    let p = *self.packed(e);
+                    let p = self.packed(e);
                     if p.kind() != PackedKind::App {
                         return (e, p, spill);
                     }
@@ -3109,7 +3109,7 @@ impl<'a> Engine<'a> {
 
     #[inline(always)]
     fn eval(&mut self, env: EnvId, e: Expr) -> Result<V> {
-        let p = *self.view().packed(e);
+        let p = self.view().packed(e);
         match p.kind() {
             PackedKind::Bound => self.lookup(env, p.unary()),
             PackedKind::App
@@ -3188,7 +3188,7 @@ impl<'a> Engine<'a> {
     #[cold]
     #[inline(never)]
     fn fast_key_env_slow(&mut self, env: EnvId, e: Expr) -> Result<EnvId> {
-        let p = *self.view().packed(e);
+        let p = self.view().packed(e);
         let mask = self.t.scope.mask_from_packed(&p);
         if mask != ALL_VARIABLES {
             return self.masked_key(env, mask);
@@ -3287,7 +3287,7 @@ impl<'a> Engine<'a> {
         body: Expr,
     ) -> Result<V> {
         let k = *n;
-        let bp = *self.view().packed(body);
+        let bp = self.view().packed(body);
         if bp.kind() == PackedKind::Bound {
             let idx = bp.unary() as usize;
             return if idx < k {
@@ -3462,7 +3462,7 @@ impl<'a> Engine<'a> {
 
     #[inline]
     fn eval_app(&mut self, env: EnvId, first_f: Expr, first_a: Expr) -> Result<V> {
-        let fp = *self.view().packed(first_f);
+        let fp = self.view().packed(first_f);
         if fp.kind() != PackedKind::App {
             if fp.kind() == PackedKind::Const {
                 let h = self.eval_const_head(env, first_f, fp);
@@ -3657,7 +3657,7 @@ impl<'a> Engine<'a> {
     fn eval_let(&mut self, mut env: EnvId, mut value: Expr, mut body: Expr) -> Result<V> {
         loop {
             let v = self.eval(env, value)?;
-            let p = *self.view().packed(body);
+            let p = self.view().packed(body);
             if p.kind() == PackedKind::Let {
                 let [nv, nb] = self.view().extra(p.extra_index());
                 env = self.extend(env, v);
@@ -5429,7 +5429,6 @@ impl<'a> Engine<'a> {
             }
             PackedKind::Str => self.string_type(),
             _ => {
-                let p = *p;
                 let meta = p.meta();
                 self.heartbeat()?;
                 let cacheable = !meta.has_free();
@@ -5499,7 +5498,7 @@ impl<'a> Engine<'a> {
                         };
                         head_env = self.extend(head_env, av);
                         head = body;
-                        hp = *self.view().packed(head);
+                        hp = self.view().packed(head);
                         args_len -= 1;
                     }
                     args = &args[..args_len];
@@ -5605,7 +5604,7 @@ impl<'a> Engine<'a> {
                                     let dom_v = self.pi_domain(pi)?;
                                     self.check_argument(e, env, a, dom_v, t, 0)?;
                                 }
-                                let bp = *self.view().packed(body);
+                                let bp = self.view().packed(body);
                                 if bp.meta().short_bound() == 0 {
                                     return self.eval(self.view().root_of(pi_env), body);
                                 }
@@ -5668,7 +5667,7 @@ impl<'a> Engine<'a> {
                                         )));
                                     }
                                 }
-                                let bp = *self.view().packed(body);
+                                let bp = self.view().packed(body);
                                 if bp.meta().short_bound() == 0 {
                                     pi_env = self.view().root_of(pi_env);
                                     n = 0;

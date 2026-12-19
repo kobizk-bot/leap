@@ -335,8 +335,8 @@ partial def isDictionary (type : Expr) : MetaM Bool := do
   forallTelescope (← instantiateForall ctor.type type.getAppArgs) fun fields _ => do
     if fields.size != info.fieldNames.size then return false
     fields.allM fun x => do
-      let t ← inferType x
-      pure (← whnf t).isForall <||> isDictionary t
+      let t ← whnf (← inferType x)
+      pure (t.isForall || t.getAppFn.isConstOf ``Aeneas.Std.Result) <||> isDictionary t
 
 /-- The type and dictionary arguments that select a generic function's instance: a prefix of its binders, which are
 types, or dictionaries (named `…Inst`, or wildcarded `_` of dictionary type, in generated code; in a library function,

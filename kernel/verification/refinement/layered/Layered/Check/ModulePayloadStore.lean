@@ -83,7 +83,7 @@ private theorem replay_term_value_closed {block : parse.artifact.decls.BlockRead
     unfold scope_backend.Storage.meta_at at hm
     simp only [lift, bind_ok] at hm
     obtain ⟨p, hp, _⟩ := bind_eq_ok hm
-    have hc := Layered.Check.index_cell_iff.mp hp
+    have hc := store.terms.store.packed.arenaCell_of_packed_uncached hp
     rw [cast_usize_val] at hc
     rw [arenaCell_eq_vals store.terms.store.packed] at hc
     have hlen : termLen input.t.scope = (arenaVals input.t.scope.packed).length :=

@@ -731,6 +731,7 @@ private theorem usize_max_ge_pow31 : 2 ^ 31 ≤ Usize.max := by
   scalar_tac
 
 private theorem fingerprint_packed_loop0_extends (s s' : scope_backend.Storage)
+    (hwLA : ArenaWF s.level_args) (hwLA' : ArenaWF s'.level_args)
     (hLA : ArenaExtends s.level_args s'.level_args)
     (off len : Usize) :
     ∀ (hash : U64) (i : Usize) (res : U64),
@@ -749,10 +750,9 @@ private theorem fingerprint_packed_loop0_extends (s s' : scope_backend.Storage)
   · rename_i hlt
     simp only [hlt, ↓reduceIte, lift, bind_ok] at h ⊢
     obtain ⟨v, hv, h⟩ := bind_eq_ok h
-    have hv' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-        U32.Insts.Leap_kernelStoragePageRecord s'.level_args
+    have hv' : scope_backend.Storage.level_args_uncached s'
         ((off.wrapping_add 1#usize).wrapping_add i) = ok v :=
-      arena_index_of_cell (hLA _ _ (arenaCell_of_index hv))
+      hwLA'.level_args_uncached_of_arenaCell (hLA _ _ (hwLA.arenaCell_of_level_args_uncached hv))
     rw [hv', bind_ok]
     obtain ⟨hash1, hh1, h⟩ := bind_eq_ok h
     rw [hh1, bind_ok]
@@ -780,7 +780,7 @@ theorem fingerprint_packed_with_hints_iff (s : scope_backend.Storage) (th : scop
     dsimp only at h ⊢
     split at h
     · rename_i hlt
-      simp only [hlt, ↓reduceIte, lift, bind_ok] at h ⊢
+      simp only [hlt, ↓reduceIte, lift, bind_ok, scope_backend.Storage.level_args_uncached] at h ⊢
       obtain ⟨v, hv, h⟩ := bind_eq_ok h
       rw [hv, bind_ok]
       obtain ⟨hash1, hh1, h⟩ := bind_eq_ok h
@@ -804,7 +804,7 @@ theorem fingerprint_packed_with_hints_iff (s : scope_backend.Storage) (th : scop
     dsimp only at h ⊢
     split at h
     · rename_i hlt
-      simp only [hlt, ↓reduceIte, lift, bind_ok] at h ⊢
+      simp only [hlt, ↓reduceIte, lift, bind_ok, scope_backend.Storage.level_args_uncached] at h ⊢
       obtain ⟨v, hv, h⟩ := bind_eq_ok h
       rw [hv, bind_ok]
       obtain ⟨hash1, hh1, h⟩ := bind_eq_ok h
@@ -814,7 +814,8 @@ theorem fingerprint_packed_with_hints_iff (s : scope_backend.Storage) (th : scop
       simp only [hge, ↓reduceIte] at h ⊢
       exact h
   constructor <;> intro h <;> unfold scope_backend.Storage.fingerprint_packed at h ⊢ <;>
-    simp only [lift, bind_ok] at h ⊢ <;>
+    simp only [lift, bind_ok, scope_backend.Storage.packed_uncached, scope_backend.Storage.level_args_uncached,
+      scope_backend.Storage.extra_uncached] at h ⊢ <;>
     obtain ⟨p, hp, h⟩ := bind_eq_ok h <;>
     rw [hp, bind_ok] <;>
     cases hk : p.kind <;> simp only [hk] at h ⊢
@@ -858,15 +859,15 @@ theorem fingerprint_packed_with_hints_iff (s : scope_backend.Storage) (th : scop
   · exact h
 
 theorem fingerprint_packed_mono {s s' : scope_backend.Storage}
+    (hw : TermStoreWF s) (hw' : TermStoreWF s')
     (hx : TermArenasExtend s s') {id : U32} {w : U64}
     (h : scope_backend.Storage.fingerprint_packed s id = ok w) :
     scope_backend.Storage.fingerprint_packed s' id = ok w := by
   unfold scope_backend.Storage.fingerprint_packed at h ⊢
   simp only [lift, bind_ok] at h ⊢
   obtain ⟨p, hp, h⟩ := bind_eq_ok h
-  have hp' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s'.packed (UScalar.cast .Usize id) = ok p :=
-    arena_index_of_cell (hx.packed _ _ (arenaCell_of_index hp))
+  have hp' : scope_backend.Storage.packed_uncached s' (UScalar.cast .Usize id) = ok p :=
+    hw'.packed.packed_uncached_of_arenaCell (hx.packed _ _ (hw.packed.arenaCell_of_packed_uncached hp))
   rw [hp', bind_ok]
   cases hk : p.kind <;> simp only [hk] at h ⊢
   · exact h
@@ -882,23 +883,21 @@ theorem fingerprint_packed_mono {s s' : scope_backend.Storage}
     | Pooled off =>
       dsimp only at h ⊢
       obtain ⟨len32, hlen32, h⟩ := bind_eq_ok h
-      have hlen32' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-          U32.Insts.Leap_kernelStoragePageRecord s'.level_args off = ok len32 :=
-        arena_index_of_cell (hx.level_args _ _ (arenaCell_of_index hlen32))
+      have hlen32' : scope_backend.Storage.level_args_uncached s' off = ok len32 :=
+        hw'.level_args.level_args_uncached_of_arenaCell
+          (hx.level_args _ _ (hw.level_args.arenaCell_of_level_args_uncached hlen32))
       rw [hlen32', bind_ok]
-      exact fingerprint_packed_loop0_extends s s' hx.level_args _ _ _ _ _ h
+      exact fingerprint_packed_loop0_extends s s' hw.level_args hw'.level_args hx.level_args _ _ _ _ _ h
   · exact h
   · exact h
   · exact h
   · obtain ⟨a, ha, h⟩ := bind_eq_ok h
-    have ha' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-        ArrayU322.Insts.Leap_kernelStoragePageRecord s'.extra (UScalar.cast .Usize p.b) = ok a :=
-      arena_index_of_cell (hx.extra _ _ (arenaCell_of_index ha))
+    have ha' : scope_backend.Storage.extra_uncached s' (UScalar.cast .Usize p.b) = ok a :=
+      hw'.extra.extra_uncached_of_arenaCell (hx.extra _ _ (hw.extra.arenaCell_of_extra_uncached ha))
     rw [ha', bind_ok]; exact h
   · obtain ⟨a, ha, h⟩ := bind_eq_ok h
-    have ha' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-        ArrayU322.Insts.Leap_kernelStoragePageRecord s'.extra (UScalar.cast .Usize p.b) = ok a :=
-      arena_index_of_cell (hx.extra _ _ (arenaCell_of_index ha))
+    have ha' : scope_backend.Storage.extra_uncached s' (UScalar.cast .Usize p.b) = ok a :=
+      hw'.extra.extra_uncached_of_arenaCell (hx.extra _ _ (hw.extra.arenaCell_of_extra_uncached ha))
     rw [ha', bind_ok]; exact h
   · obtain ⟨a, ha, h⟩ := bind_eq_ok h
     have ha' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
@@ -912,6 +911,7 @@ theorem fingerprint_packed_mono {s s' : scope_backend.Storage}
     rw [ha', bind_ok]; exact h
 
 private theorem fp_loop0_eq_node {s : scope_backend.Storage} {off : Usize} {ls : List U32} {sl : Slice U32}
+    (hwLA : ArenaWF s.level_args)
     (hsl : sl.val = ls)
     (hoff : off.val + 1 + ls.length ≤ arenaLen s.level_args)
     (hbound : arenaLen s.level_args < 2 ^ 31)
@@ -952,10 +952,9 @@ private theorem fp_loop0_eq_node {s : scope_backend.Storage} {off : Usize} {ls :
       have h2 : ((off.wrapping_add 1#usize).wrapping_add i).val = off.val + 1 + i.val := by
         rw [usize_wrapping_add_val _ i (by rw [h1]; omega), h1]
       rw [h2, hcells i.val hlt, hv']
-    have hidx : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-        U32.Insts.Leap_kernelStoragePageRecord s.level_args
+    have hidx : scope_backend.Storage.level_args_uncached s
         ((off.wrapping_add 1#usize).wrapping_add i) = ok v :=
-      arena_index_of_cell hcell
+      hwLA.level_args_uncached_of_arenaCell hcell
     rw [hidx, bind_ok]
     rw [← cast_u64_eq_from v]
     obtain ⟨hash1, hh1, h⟩ := bind_eq_ok h
@@ -1081,9 +1080,8 @@ theorem fingerprint_packed_eq_node {s : scope_backend.Storage} {id : U32}
     simp only [Bind.bind, Option.bind] at hcell
     unfold scope_backend.Storage.fingerprint_packed
     simp only [lift, bind_ok]
-    have hpIdx : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-        scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.packed (UScalar.cast .Usize id) = ok p :=
-      arena_index_of_cell (by rw [cast_usize_u32_val]; exact hp)
+    have hpIdx : scope_backend.Storage.packed_uncached s (UScalar.cast .Usize id) = ok p :=
+      hw.packed.packed_uncached_of_arenaCell (by rw [cast_usize_u32_val]; exact hp)
     rw [hpIdx, bind_ok]
     cases hk : p.kind <;> simp only [hk] at hcell ⊢
     · cases hcell; cases node <;> simp [NodeSame] at hsame
@@ -1190,10 +1188,9 @@ theorem fingerprint_packed_eq_node {s : scope_backend.Storage} {id : U32}
                       rw [hlastV] at hlast
                       have := hw.level_args.some_lt hlast
                       omega
-                have hlenIdx : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-                    U32.Insts.Leap_kernelStoragePageRecord s.level_args
+                have hlenIdx : scope_backend.Storage.level_args_uncached s
                     (UScalar.cast .Usize (p.b.wrapping_sub 1#u32)) = ok len32 :=
-                  arena_index_of_cell (by rw [hoffVal]; exact hlenC)
+                  hw.level_args.level_args_uncached_of_arenaCell (by rw [hoffVal]; exact hlenC)
                 rw [hlenIdx, bind_ok]
                 have hcast : UScalar.cast .Usize len32 = ⟨BitVec.ofNat UScalarTy.Usize.numBits ls.length⟩ := by
                   apply UScalar.eq_of_val_eq
@@ -1203,7 +1200,7 @@ theorem fingerprint_packed_eq_node {s : scope_backend.Storage} {id : U32}
                   rw [cast_usize_u32_val, ← hlenEq]
                   simpa [UScalar.val, UScalarTy.numBits] using (Nat.mod_eq_of_lt (by omega)).symm
                 rw [hcast]
-                exact fp_loop0_eq_node hslVal hoff1 hw.levelArgsBound
+                exact fp_loop0_eq_node hw.level_args hslVal hoff1 hw.levelArgsBound
                   (fun j hj => by rw [hoffVal]; exact hcells j (by omega))
                   hash 0#usize w (Nat.zero_le _) hfp
     · cases hcell; cases node <;> simp [NodeSame] at hsame
@@ -1227,9 +1224,8 @@ theorem fingerprint_packed_eq_node {s : scope_backend.Storage} {id : U32}
         cases hcell
         cases node <;> simp [NodeSame] at hsame
         obtain ⟨rfl, rfl, rfl⟩ := hsame
-        have heIdx : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-            ArrayU322.Insts.Leap_kernelStoragePageRecord s.extra (UScalar.cast .Usize p.b) = ok pair :=
-          arena_index_of_cell (by rw [cast_usize_u32_val]; exact he)
+        have heIdx : scope_backend.Storage.extra_uncached s (UScalar.cast .Usize p.b) = ok pair :=
+          hw.extra.extra_uncached_of_arenaCell (by rw [cast_usize_u32_val]; exact he)
         rw [heIdx, bind_ok]
         have hi0 : Array.index_usize pair 0#usize = ok (pair.val[0]'(by omega)) := by
           unfold Array.index_usize; simp
@@ -1249,9 +1245,8 @@ theorem fingerprint_packed_eq_node {s : scope_backend.Storage} {id : U32}
         cases hcell
         cases node <;> simp [NodeSame] at hsame
         obtain ⟨rfl, rfl, rfl⟩ := hsame
-        have heIdx : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-            ArrayU322.Insts.Leap_kernelStoragePageRecord s.extra (UScalar.cast .Usize p.b) = ok pair :=
-          arena_index_of_cell (by rw [cast_usize_u32_val]; exact he)
+        have heIdx : scope_backend.Storage.extra_uncached s (UScalar.cast .Usize p.b) = ok pair :=
+          hw.extra.extra_uncached_of_arenaCell (by rw [cast_usize_u32_val]; exact he)
         rw [heIdx, bind_ok]
         have hi0 : Array.index_usize pair 0#usize = ok (pair.val[0]'(by omega)) := by
           unfold Array.index_usize; simp
@@ -1303,7 +1298,7 @@ theorem fingerprint_packed_eq_node {s : scope_backend.Storage} {id : U32}
 decoded in `s₀` (used by `Storage::rewind`). -/
 theorem fingerprint_packed_back_of_prefix {s₀ s : scope_backend.Storage} {id : U32}
     {nd : expr_ast.Node} {w : U64}
-    (hw₀ : TermStoreWF s₀) (hx : TermArenasExtend s₀ s)
+    (hw₀ : TermStoreWF s₀) (hw : TermStoreWF s) (hx : TermArenasExtend s₀ s)
     (hcell₀ : termCell s₀ id.val = some nd)
     (hfp : scope_backend.Storage.fingerprint_packed s id = ok w) :
     scope_backend.Storage.fingerprint_packed s₀ id = ok w := by
@@ -1317,15 +1312,14 @@ theorem fingerprint_packed_back_of_prefix {s₀ s : scope_backend.Storage} {id :
     simp only [lift, bind_ok] at hfp ⊢
     obtain ⟨p', hp', hfp⟩ := bind_eq_ok hfp
     have hpEq : p' = p := by
-      have h1 := arenaCell_of_index hp'
+      have h1 := hw.packed.arenaCell_of_packed_uncached hp'
       have h2 := hx.packed _ _ hp₀
       rw [cast_usize_u32_val] at h1
       rw [h2] at h1
       exact (Option.some.inj h1).symm
     cases hpEq
-    have hp0Idx : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-        scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s₀.packed (UScalar.cast .Usize id) = ok p :=
-      arena_index_of_cell (by rw [cast_usize_u32_val]; exact hp₀)
+    have hp0Idx : scope_backend.Storage.packed_uncached s₀ (UScalar.cast .Usize id) = ok p :=
+      hw₀.packed.packed_uncached_of_arenaCell (by rw [cast_usize_u32_val]; exact hp₀)
     rw [hp0Idx, bind_ok]
     cases hk : p.kind <;> simp only [hk] at hcell₀ hfp ⊢
     · exact hfp
@@ -1371,14 +1365,13 @@ theorem fingerprint_packed_back_of_prefix {s₀ s : scope_backend.Storage} {id :
                 obtain ⟨hlenEq, hcells⟩ := mapM_range_len_cells hcl
                 obtain ⟨len32', hlen32', hfp⟩ := bind_eq_ok hfp
                 have hlenEq' : len32' = len32 := by
-                  have := arenaCell_of_index hlen32'
+                  have := hw.level_args.arenaCell_of_level_args_uncached hlen32'
                   rw [hoffVal, hx.level_args _ _ hlenC] at this
                   exact (Option.some.inj this).symm
                 cases hlenEq'
-                have hlen0Idx : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-                    U32.Insts.Leap_kernelStoragePageRecord s₀.level_args
+                have hlen0Idx : scope_backend.Storage.level_args_uncached s₀
                     (UScalar.cast .Usize (p.b.wrapping_sub 1#u32)) = ok len32 :=
-                  arena_index_of_cell (by rw [hoffVal]; exact hlenC)
+                  hw₀.level_args.level_args_uncached_of_arenaCell (by rw [hoffVal]; exact hlenC)
                 dsimp only
                 rw [hlen0Idx, bind_ok]
                 have hbound0 : (p.b.val - 1) + 1 + len32.val ≤ arenaLen s₀.level_args := by
@@ -1433,14 +1426,13 @@ theorem fingerprint_packed_back_of_prefix {s₀ s : scope_backend.Storage} {id :
                         exact absurd hls (by simp [List.getElem?_eq_getElem this])
                       | some v0 =>
                         rw [hls] at hc0
-                        have hv' := arenaCell_of_index hv
+                        have hv' := hw.level_args.arenaCell_of_level_args_uncached hv
                         rw [h2', hx.level_args _ _ hc0] at hv'
                         cases Option.some.inj hv'
                         exact hc0
-                    have hv0Idx : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-                        U32.Insts.Leap_kernelStoragePageRecord s₀.level_args
+                    have hv0Idx : scope_backend.Storage.level_args_uncached s₀
                         ((off.wrapping_add 1#usize).wrapping_add i) = ok v :=
-                      arena_index_of_cell hcell0
+                      hw₀.level_args.level_args_uncached_of_arenaCell hcell0
                     rw [hv0Idx, bind_ok]
                     obtain ⟨hash1, hh1, h⟩ := bind_eq_ok h
                     rw [hh1, bind_ok]
@@ -1457,13 +1449,12 @@ theorem fingerprint_packed_back_of_prefix {s₀ s : scope_backend.Storage} {id :
       | some pair =>
         obtain ⟨pair', hp', hfp⟩ := bind_eq_ok hfp
         have hpeq : pair' = pair := by
-          have := arenaCell_of_index hp'
+          have := hw.extra.arenaCell_of_extra_uncached hp'
           rw [cast_usize_u32_val, hx.extra _ _ he] at this
           exact (Option.some.inj this).symm
         cases hpeq
-        have he0Idx : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-            ArrayU322.Insts.Leap_kernelStoragePageRecord s₀.extra (UScalar.cast .Usize p.b) = ok pair :=
-          arena_index_of_cell (by rw [cast_usize_u32_val]; exact he)
+        have he0Idx : scope_backend.Storage.extra_uncached s₀ (UScalar.cast .Usize p.b) = ok pair :=
+          hw₀.extra.extra_uncached_of_arenaCell (by rw [cast_usize_u32_val]; exact he)
         rw [he0Idx, bind_ok]
         exact hfp
     · cases he : arenaCell s₀.extra p.b.val with
@@ -1471,13 +1462,12 @@ theorem fingerprint_packed_back_of_prefix {s₀ s : scope_backend.Storage} {id :
       | some pair =>
         obtain ⟨pair', hp', hfp⟩ := bind_eq_ok hfp
         have hpeq : pair' = pair := by
-          have := arenaCell_of_index hp'
+          have := hw.extra.arenaCell_of_extra_uncached hp'
           rw [cast_usize_u32_val, hx.extra _ _ he] at this
           exact (Option.some.inj this).symm
         cases hpeq
-        have he0Idx : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-            ArrayU322.Insts.Leap_kernelStoragePageRecord s₀.extra (UScalar.cast .Usize p.b) = ok pair :=
-          arena_index_of_cell (by rw [cast_usize_u32_val]; exact he)
+        have he0Idx : scope_backend.Storage.extra_uncached s₀ (UScalar.cast .Usize p.b) = ok pair :=
+          hw₀.extra.extra_uncached_of_arenaCell (by rw [cast_usize_u32_val]; exact he)
         rw [he0Idx, bind_ok]
         exact hfp
     · cases hn : arenaCell s₀.nats p.a.val with
@@ -2004,14 +1994,14 @@ theorem HintChainsOK.of_default {s : scope_backend.Storage}
   }
 
 theorem HintChainsOK.of_arenas_extend {s s' : scope_backend.Storage}
-    (hc : HintChainsOK s) (hx : TermArenasExtend s s')
+    (hc : HintChainsOK s) (hw : TermStoreWF s) (hw' : TermStoreWF s') (hx : TermArenasExtend s s')
     (hlen : termLen s ≤ termLen s')
     (hh : s'.hints = s.hints) (hbl : s'.base_len = s.base_len) :
     HintChainsOK s' := by
   have hfp : ∀ id w, id.val < termLen s →
       scope_backend.Storage.fingerprint_packed s id = ok w →
       scope_backend.Storage.fingerprint_packed s' id = ok w :=
-    fun _ _ _ hf => fingerprint_packed_mono hx hf
+    fun _ _ _ hf => fingerprint_packed_mono hw hw' hx hf
   exact {
     headsFlat := hh ▸ hc.headsFlat
     headsUndo := hh ▸ hc.headsUndo
@@ -2022,12 +2012,12 @@ theorem HintChainsOK.of_arenas_extend {s s' : scope_backend.Storage}
       rw [hbl] at hpos ⊢
       rw [hh]
       obtain ⟨p1, p2, p3, hm⟩ := hc.baseChains hpos
-      exact ⟨p1, p2, p3, hm.mono le_rfl (fun _ _ _ hf => fingerprint_packed_mono hx hf) le_rfl⟩
+      exact ⟨p1, p2, p3, hm.mono le_rfl (fun _ _ _ hf => fingerprint_packed_mono hw hw' hx hf) le_rfl⟩
   }
 
 theorem HintChainsOK.of_insert {s s1 s' : scope_backend.Storage} {tag id : U32} {hash : U64}
     {th : scope_backend.TermHints}
-    (hc : HintChainsOK s) (hw1 : TermStoreWF s1) (hx : TermArenasExtend s s1)
+    (hc : HintChainsOK s) (hw : TermStoreWF s) (hw1 : TermStoreWF s1) (hx : TermArenasExtend s s1)
     (hge : termLen s ≤ id.val) (hlt : id.val < termLen s1)
     (hh1 : s1.hints = s.hints) (hbl1 : s1.base_len = s.base_len)
     (hfpNew : scope_backend.Storage.fingerprint_packed s1 id = ok hash)
@@ -2059,7 +2049,7 @@ theorem HintChainsOK.of_insert {s s1 s' : scope_backend.Storage} {tag id : U32} 
   have hfpMono : ∀ x w, x.val < termLen s →
       scope_backend.Storage.fingerprint_packed s x = ok w →
       scope_backend.Storage.fingerprint_packed { s1 with hints := th } x = ok w :=
-    fun x w _ hf => (fingerprint_packed_with_hints_iff s1 th x w).mpr (fingerprint_packed_mono hx hf)
+    fun x w _ hf => (fingerprint_packed_with_hints_iff s1 th x w).mpr (fingerprint_packed_mono hw hw1 hx hf)
   have hfpNew' : scope_backend.Storage.fingerprint_packed { s1 with hints := th } id = ok hash :=
     (fingerprint_packed_with_hints_iff s1 th id hash).mpr hfpNew
   cases hOld : internerLookup s.hints.heads tag with
@@ -2083,7 +2073,7 @@ theorem HintChainsOK.of_insert {s s1 s' : scope_backend.Storage} {tag id : U32} 
         rw [hbase1 p2, hbl1]
         exact hm.mono le_rfl (fun x w _ hf => by
           rw [← hbl1, fingerprint_packed_with_hints_iff]
-          exact fingerprint_packed_mono hx hf) hminLe.1
+          exact fingerprint_packed_mono hw hw1 hx hf) hminLe.1
     }
   | some older =>
     rw [hOld] at hins
@@ -2107,11 +2097,11 @@ theorem HintChainsOK.of_insert {s s1 s' : scope_backend.Storage} {tag id : U32} 
         rw [hbaseh1 q2, hbasep1 q3, hbl1]
         exact hm.mono le_rfl (fun x w _ hf => by
           rw [← hbl1, fingerprint_packed_with_hints_iff]
-          exact fingerprint_packed_mono hx hf) hminLe.1
+          exact fingerprint_packed_mono hw hw1 hx hf) hminLe.1
     }
 
 theorem HintChainsOK.of_freeze {s s' : scope_backend.Storage}
-    (hc : HintChainsOK s)
+    (hc : HintChainsOK s) (hw : TermStoreWF s) (hw' : TermStoreWF s')
     (hx : TermArenasExtend s s') (hlen : termLen s' = termLen s)
     (hbl : s'.base_len = s.base_len) (hmin : s'.hints.min_id = s.hints.min_id)
     (hpriv : s'.hints.private = s.hints.private)
@@ -2129,18 +2119,18 @@ theorem HintChainsOK.of_freeze {s s' : scope_backend.Storage}
     headsUndo := hu1
     prevFlat := hf2
     prevUndo := hu2
-    maps := hc.maps.congr hlen.symm (fun _ _ _ hf => fingerprint_packed_mono hx hf)
+    maps := hc.maps.congr hlen.symm (fun _ _ _ hf => fingerprint_packed_mono hw hw' hx hf)
       (by rw [hmin]) hlu1 hlu2
     baseChains := fun hpos => by
       rw [hbl] at hpos ⊢
       obtain ⟨p1, p2, p3, hm⟩ := hc.baseChains hpos
       rw [hEq1 p2, hEq2 p3, hpriv, hmin]
-      exact ⟨p1, p2, p3, hm.mono le_rfl (fun _ _ _ hf => fingerprint_packed_mono hx hf) le_rfl⟩
+      exact ⟨p1, p2, p3, hm.mono le_rfl (fun _ _ _ hf => fingerprint_packed_mono hw hw' hx hf) le_rfl⟩
   }
 
 theorem HintChainsOK.of_fork_leased {s fork owner : scope_backend.Storage}
     {lease : scope_backend.HintsLease}
-    (hc : HintChainsOK s)
+    (hc : HintChainsOK s) (hw : TermStoreWF s) (hwF : TermStoreWF fork) (hwO : TermStoreWF owner)
     (hxF : TermArenasExtend s fork) (hlenF : termLen fork = termLen s)
     (hblF : fork.base_len.val = termLen s)
     (hxO : TermArenasExtend s owner) (hlenO : termLen owner = termLen s)
@@ -2186,10 +2176,10 @@ theorem HintChainsOK.of_fork_leased {s fork owner : scope_backend.Storage}
       headsUndo := by rw [hFH, hFbH]; exact hc.headsUndo
       prevFlat := by rw [hFP, hFbP]; exact hc.prevFlat
       prevUndo := by rw [hFP, hFbP]; exact hc.prevUndo
-      maps := hc.maps.congr hlenF.symm (fun _ _ _ hf => fingerprint_packed_mono hxF hf)
+      maps := hc.maps.congr hlenF.symm (fun _ _ _ hf => fingerprint_packed_mono hw hwF hxF hf)
         (by rw [hFmin]) hluF_H hluF_P
       baseChains := fun _ => ⟨hFpriv, by rw [hFH]; exact hFprH, by rw [hFP]; exact hFprP,
-        hc.maps.congr hblF.symm (fun _ _ _ hf => fingerprint_packed_mono hxF hf)
+        hc.maps.congr hblF.symm (fun _ _ _ hf => fingerprint_packed_mono hw hwF hxF hf)
           (by rw [hFmin]) hluB_H hluB_P⟩
     }
   · exact {
@@ -2197,18 +2187,18 @@ theorem HintChainsOK.of_fork_leased {s fork owner : scope_backend.Storage}
       headsUndo := by rw [hOH, hObH]; exact hc.headsUndo
       prevFlat := by rw [hOP, hObP]; exact hc.prevFlat
       prevUndo := by rw [hOP, hObP]; exact hc.prevUndo
-      maps := hc.maps.congr hlenO.symm (fun _ _ _ hf => fingerprint_packed_mono hxO hf)
+      maps := hc.maps.congr hlenO.symm (fun _ _ _ hf => fingerprint_packed_mono hw hwO hxO hf)
         (by rw [hOmin]) hluO_H hluO_P
       baseChains := fun hpos => by
         rw [hblO] at hpos ⊢
         obtain ⟨p1, p2, p3, hm⟩ := hc.baseChains hpos
         refine ⟨hOpriv ▸ p1, by rw [hOH, hOprH]; exact p2, by rw [hOP, hOprP]; exact p3, ?_⟩
         rw [hOH, hObH, hOP, hObP, hOmin]
-        exact hm.mono le_rfl (fun _ _ _ hf => fingerprint_packed_mono hxO hf) le_rfl
+        exact hm.mono le_rfl (fun _ _ _ hf => fingerprint_packed_mono hw hwO hxO hf) le_rfl
     }
 
 theorem HintChainsOK.of_retire {s s' : scope_backend.Storage} {lease : scope_backend.HintsLease}
-    (hc : HintChainsOK s)
+    (hc : HintChainsOK s) (hw : TermStoreWF s) (hw' : TermStoreWF s')
     (hx : TermArenasExtend s s') (hlen : termLen s' = termLen s)
     (hbl : s'.base_len = s.base_len)
     (hret : scope_backend.TermHints.retire s.hints lease = ok s'.hints) :
@@ -2228,7 +2218,7 @@ theorem HintChainsOK.of_retire {s s' : scope_backend.Storage} {lease : scope_bac
     headsUndo := by rw [hH, hbH]; exact hc.headsUndo
     prevFlat := by rw [hP, hbP]; exact hc.prevFlat
     prevUndo := by rw [hP, hbP]; exact hc.prevUndo
-    maps := hc.maps.congr hlen.symm (fun _ _ _ hf => fingerprint_packed_mono hx hf)
+    maps := hc.maps.congr hlen.symm (fun _ _ _ hf => fingerprint_packed_mono hw hw' hx hf)
       (by rw [hmin]) (fun k => by rw [hH]; simp [internerLookup, hbH, htH])
       (fun n => by rw [hP]; simp [internerLookup, hbP, htP])
     baseChains := fun hpos => by
@@ -2236,7 +2226,7 @@ theorem HintChainsOK.of_retire {s s' : scope_backend.Storage} {lease : scope_bac
       obtain ⟨q1, q2, q3, hm⟩ := hc.baseChains hpos
       refine ⟨hpriv ▸ q1, by rw [hH, hprH]; exact q2, by rw [hP, hprP]; exact q3, ?_⟩
       rw [hH, hbH, hP, hbP, hmin]
-      exact hm.mono le_rfl (fun _ _ _ hf => fingerprint_packed_mono hx hf) le_rfl
+      exact hm.mono le_rfl (fun _ _ _ hf => fingerprint_packed_mono hw hw' hx hf) le_rfl
   }
 
 /-! ### 6. Rewind helpers (`clear_all_if_above`, `pop`, `rewind_loop`) -/
@@ -2680,7 +2670,7 @@ theorem storage_node_hints {sc s' : scope_backend.Storage} {node : expr_ast.Node
     have hk := free_variable_hints h
     have hlen : termLen sc ≤ termLen s' :=
       arenaLen_le_of_extends_wf hwf.packed hwf'.packed hx.packed
-    exact hh.of_arenas_extend hx hlen hk.1 hk.2
+    exact hh.of_arenas_extend hwf hwf' hx hlen hk.1 hk.2
   · obtain ⟨len, -, h⟩ := bind_eq_ok h
     obtain ⟨b, -, h⟩ := bind_eq_ok h
     split at h
@@ -2722,9 +2712,9 @@ theorem storage_node_hints {sc s' : scope_backend.Storage} {node : expr_ast.Node
             cases Option.some.inj hi
             obtain ⟨old, hcell, hsame⟩ := hf2
             have hfpNew := fingerprint_packed_eq_node hwf2 hcell hsame hhash
-            exact hh.of_insert hwf2 hx2 (by omega) (by omega) hkh2.1 hkh2.2 hfpNew rfl hins rfl
+            exact hh.of_insert hwf hwf2 hx2 (by omega) (by omega) hkh2.1 hkh2.2 hfpNew rfl hins rfl
           · obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective ht)
-            exact hh.of_arenas_extend hx2 (by omega) hkh2.1 hkh2.2
+            exact hh.of_arenas_extend hwf hwf2 hx2 (by omega) hkh2.1 hkh2.2
         cases o with
         | none =>
           cases (hp : self1 = sc)

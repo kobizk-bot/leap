@@ -8,16 +8,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.intern_binary_loop0_loop0
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.intern_bound_loop0_loop0
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.level_args_at_loop
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.level_args_uncached
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.loose_from_packed
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.mask_from_packed
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.nat_literal
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.nat_literal_at
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.nat_uncached
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.nodes_equal_loop
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.packed_ref
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.packed_ref_slow
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.unpack_uncached.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.unpack_uncached_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.Storage.wide_masks_uncached
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.TermHints.insert
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.scope_backend.TermHints.pop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.snapshot.STAGING_LOCK
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.snapshot.Staged.discard
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.snapshot.encode.write_hints_fresh_loop0_loop0
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.synthetic.is_protected
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.synthetic.is_spelling
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_9 Kernel.synthetic.resolve
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L000_9

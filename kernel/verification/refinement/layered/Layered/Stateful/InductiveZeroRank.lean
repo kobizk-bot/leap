@@ -249,7 +249,7 @@ private theorem peelDomainsLoop0Terms (arity_msg : Str) (t : term.Terms) :
     exact PeelsPis.zero
   · simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at run
     obtain ⟨view, read, run⟩ := bind_eq_ok run
-    have shape := view_node_spec read
+    have shape := view_node_spec ht.store.terms.store.packed ht.store.terms.store.extra read
     cases view with
     | Pi dom body =>
       have cell : termCell t.scope cur.val = some (.Pi dom body) := by simpa using shape
@@ -296,7 +296,7 @@ private theorem peelDomainsLoop1Terms (field_msg : Str) (t : term.Terms) :
     · simp
   · simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at run
     obtain ⟨view, read, run⟩ := bind_eq_ok run
-    have shape := view_node_spec read
+    have shape := view_node_spec ht.store.terms.store.packed ht.store.terms.store.extra read
     cases view with
     | Pi dom body =>
       have cell : termCell t.scope cur.val = some (.Pi dom body) := by simpa using shape
@@ -437,9 +437,10 @@ private theorem setMem_iff_hashSetMem {K S A : Type}
     List.find?_isSome]
 
 private theorem view_node_pi_eq {sc : scope_backend.Storage} {e : U32} {nv : scope_backend.NodeView}
+    (hp : ArenaWF sc.packed) (he : ArenaWF sc.extra)
     (hview : scope_backend.Storage.view_node sc e = .ok nv) {d b : U32}
     (hcell : termCell sc e.val = some (.Pi d b)) : nv = .Pi d b := by
-  have hcg := view_node_cell hview hcell
+  have hcg := view_node_cell hp he hview hcell
   cases nv with
   | Pi x y =>
     dsimp only at hcg
@@ -448,9 +449,10 @@ private theorem view_node_pi_eq {sc : scope_backend.Storage} {e : U32} {nv : sco
   | _ => simp at hcg
 
 private theorem view_node_app_eq {sc : scope_backend.Storage} {e : U32} {nv : scope_backend.NodeView}
+    (hp : ArenaWF sc.packed) (he : ArenaWF sc.extra)
     (hview : scope_backend.Storage.view_node sc e = .ok nv) {f a : U32}
     (hcell : termCell sc e.val = some (.App f a)) : nv = .App f a := by
-  have hcg := view_node_cell hview hcell
+  have hcg := view_node_cell hp he hview hcell
   cases nv with
   | App x y =>
     dsimp only at hcg
@@ -495,7 +497,8 @@ theorem spineOf_unique {sc : scope_backend.Storage} {e : U32}
       obtain ⟨hh, ha⟩ := ih hrest₂
       exact ⟨hh, by rw [ha]⟩
 
-private theorem spineLoopOf (sc : scope_backend.Storage) :
+private theorem spineLoopOf (sc : scope_backend.Storage)
+    (hp : ArenaWF sc.packed) (he : ArenaWF sc.extra) :
     ∀ (head : U32) (args : small_args.Arguments) (out : U32 × small_args.Arguments),
       verified_structural.spine_loop head sc args = .ok out →
       ArgsOK args →
@@ -510,18 +513,19 @@ private theorem spineLoopOf (sc : scope_backend.Storage) :
     obtain ⟨args1, pushCall, run⟩ := bind_eq_ok run
     obtain ⟨hok1, hv1⟩ := args_push hok pushCall
     obtain ⟨extra, hokOut, hspine, hval⟩ := ih f args1 out run hok1
-    have hcell : termCell sc head.val = some (.App f a) := by simpa using view_node_spec read
+    have hcell : termCell sc head.val = some (.App f a) := by simpa using view_node_spec hp he read
     refine ⟨extra ++ [a], hokOut, SpineOf.app hcell hspine, ?_⟩
     rw [hval, hv1, List.append_assoc, List.reverse_append, List.reverse_singleton]
   | _ =>
     cases Result.ok_injective run
     refine ⟨[], hok, SpineOf.head ?_, by simp⟩
     intro f a hcell
-    have hview := view_node_app_eq read hcell
+    have hview := view_node_app_eq hp he read hcell
     cases hview
 
 /-- `term.Terms.spine` returns a well-formed `Arguments` buffer whose entries form the `SpineOf` argument list of `e`. -/
 theorem terms_spine_SpineOf {t : term.Terms} {e h : U32} {args : small_args.Arguments}
+    (hp : ArenaWF t.scope.packed) (he : ArenaWF t.scope.extra)
     (hs : term.Terms.spine t e = .ok (h, args)) :
     ArgsOK args ∧ SpineOf t.scope e h (argsVal args) := by
   unfold term.Terms.spine verified_structural.spine at hs
@@ -531,7 +535,7 @@ theorem terms_spine_SpineOf {t : term.Terms} {e h : U32} {args : small_args.Argu
   obtain ⟨a2, hrev, hs⟩ := bind_eq_ok hs
   obtain ⟨hEq, argsEq⟩ := Prod.mk.inj (Result.ok_injective hs)
   obtain ⟨extra, hok1, hspine, hval⟩ :=
-    spineLoopOf t.scope e a0 (head1, a1) hloop hok0
+    spineLoopOf t.scope hp he e a0 (head1, a1) hloop hok0
   obtain ⟨hok2, hv2⟩ := args_reverse hok1 hrev
   have hva2 : argsVal a2 = extra := by
     rw [hv2, hval, hv0]
@@ -551,7 +555,7 @@ private theorem scanFieldLoop0Terms (t : term.Terms) :
   obtain ⟨view, read, run⟩ := bind_eq_ok run
   cases view with
   | Pi dom body =>
-    have shape := view_node_spec read
+    have shape := view_node_spec ht.store.terms.store.packed ht.store.terms.store.extra read
     have hcell : termCell t.scope cur.val = some (.Pi dom body) := by simpa using shape
     obtain ⟨_, bodyIn⟩ := children_lt_of_storeOK ht.store shape
     obtain ⟨bound, doms, peels⟩ := ih body out run ht bodyIn
@@ -560,7 +564,7 @@ private theorem scanFieldLoop0Terms (t : term.Terms) :
     cases Result.ok_injective run
     refine ⟨hcur, [], PeelAllPis.done ?_⟩
     intro d b hcell
-    have hview := view_node_pi_eq read hcell
+    have hview := view_node_pi_eq ht.store.terms.store.packed ht.store.terms.store.extra read hcell
     cases hview
 
 private theorem scanFieldLoop1Terms (t : term.Terms) :
@@ -577,7 +581,7 @@ private theorem scanFieldLoop1Terms (t : term.Terms) :
   obtain ⟨view, read, run⟩ := bind_eq_ok run
   cases view with
   | Pi dom body =>
-    have shape := view_node_spec read
+    have shape := view_node_spec ht.store.terms.store.packed ht.store.terms.store.extra read
     have hcell : termCell t.scope cur.val = some (.Pi dom body) := by simpa using shape
     obtain ⟨domIn, bodyIn⟩ := children_lt_of_storeOK ht.store shape
     obtain ⟨acc1, pushCall, run⟩ := bind_eq_ok run
@@ -593,7 +597,7 @@ private theorem scanFieldLoop1Terms (t : term.Terms) :
     cases Result.ok_injective run
     refine ⟨[], by simp, PeelAllPis.done ?_, hcur, by simp⟩
     intro d b hcell
-    have hview := view_node_pi_eq read hcell
+    have hview := view_node_pi_eq ht.store.terms.store.packed ht.store.terms.store.extra read hcell
     cases hview
 
 private def ScanEdgeGood
@@ -840,7 +844,7 @@ private theorem scanFieldLoop2Terms
       have heBound : e.val < termLen t.scope := htodo e heMem
       obtain ⟨raw, hraw⟩ := ht.store.terms.decodes e heBound
       obtain ⟨nd, hcell⟩ := rawTermDenotes_cell hraw
-      have viewOK := view_node_cell read hcell
+      have viewOK := view_node_cell ht.store.terms.store.packed ht.store.terms.store.extra read hcell
       cases view <;> simp only [bind_ok, Aeneas.Std.uncurry_apply_pair] at viewOK run
       case App a b1 | Lam a b1 | Pi a b1 =>
         subst nd
@@ -1076,7 +1080,7 @@ private theorem terms_spine_bounds {t : term.Terms} (ht : TermsPhysOK t)
     h.val < termLen t.scope ∧ ArgsOK args ∧
       ∀ a ∈ argsVal args, a.val < termLen t.scope := by
   obtain ⟨raw, hraw⟩ := ht.store.terms.decodes e he
-  obtain ⟨argsOK, hhead, hargs⟩ := terms_spine_spec hraw hs
+  obtain ⟨argsOK, hhead, hargs⟩ := terms_spine_spec ht.store.terms.store.packed ht.store.terms.store.extra hraw hs
   refine ⟨rawTermDenotes_lt ht.store.terms.store hhead, argsOK, ?_⟩
   intro a ha
   obtain ⟨_, harg⟩ := forall₂_mem_left hargs ha
@@ -1084,11 +1088,12 @@ private theorem terms_spine_bounds {t : term.Terms} (ht : TermsPhysOK t)
 
 private theorem view_node_const_of_cell {sc : scope_backend.Storage} {e : U32}
     {nv : scope_backend.NodeView}
+    (hp : ArenaWF sc.packed) (he : ArenaWF sc.extra)
     (hview : scope_backend.Storage.view_node sc e = .ok nv)
     {tau : U32} {us : expr_ast.universe_args.UniverseArgs}
     (hcell : termCell sc e.val = some (.Const tau us)) :
     ∃ empty, nv = .Const tau empty := by
-  have hc := view_node_cell hview hcell
+  have hc := view_node_cell hp he hview hcell
   cases nv with
   | Const tau' empty =>
     obtain ⟨p, ls, us', _, _, _, heq, _⟩ := hc
@@ -1182,13 +1187,13 @@ private theorem expectedAuxOfView_eq_cell {t : term.Terms} (ht : TermsPhysOK t)
   obtain ⟨nd, hcell⟩ := rawTermDenotes_cell hraw
   by_cases hconst : ∃ tau us, termCell t.scope th.val = some (.Const tau us)
   · obtain ⟨tau, us, hcellC⟩ := hconst
-    obtain ⟨empty, hnv⟩ := view_node_const_of_cell hview hcellC
+    obtain ⟨empty, hnv⟩ := view_node_const_of_cell ht.store.terms.store.packed ht.store.terms.store.extra hview hcellC
     rw [expectedAuxOfView_const hnv, hcellC]
   · have hnvNot : ∀ tau empty, nv ≠ .Const tau empty := by
       intro tau empty hnv
       have hv' := hview
       rw [hnv] at hv'
-      have hcv := view_node_cell hv' hcell
+      have hcv := view_node_cell ht.store.terms.store.packed ht.store.terms.store.extra hv' hcell
       obtain ⟨_, _, us, _, _, _, hnd, _⟩ := hcv
       exact hconst ⟨tau, us, by rw [hcell, hnd]⟩
     have hndNot : ∀ tau us, nd ≠ .Const tau us := by
@@ -1264,14 +1269,14 @@ private theorem matchedOfView_eq_cell {t : term.Terms} (ht : TermsPhysOK t)
   | some exp =>
     by_cases hconst : ∃ tau us, termCell t.scope bh.val = some (.Const tau us)
     · obtain ⟨tau, us, hcellC⟩ := hconst
-      obtain ⟨empty, hnv⟩ := view_node_const_of_cell hview hcellC
+      obtain ⟨empty, hnv⟩ := view_node_const_of_cell ht.store.terms.store.packed ht.store.terms.store.extra hview hcellC
       rw [hnv, hcellC]
       rfl
     · have hnvNot : ∀ tau empty, nv ≠ .Const tau empty := by
         intro tau empty hnv
         have hv' := hview
         rw [hnv] at hv'
-        have hcv := view_node_cell hv' hcell
+        have hcv := view_node_cell ht.store.terms.store.packed ht.store.terms.store.extra hv' hcell
         obtain ⟨_, _, us, _, _, _, hnd, _⟩ := hcv
         exact hconst ⟨tau, us, by rw [hcell, hnd]⟩
       have hndNot : ∀ tau us, nd ≠ .Const tau us := by
@@ -1315,7 +1320,8 @@ theorem zero_rank_scan_field_spec {t : term.Terms} {g : Usize} {ti bi : U32}
   obtain ⟨tTailBound, tPis, peelT⟩ := scanFieldLoop0Terms t ti tTail loop0Call ht hti
   peel hcall as ⟨pT, spineT⟩
   obtain ⟨th, tArgs⟩ := pT
-  have spineTSpec : SpineOf t.scope tTail th (argsVal tArgs) := (terms_spine_SpineOf spineT).2
+  have spineTSpec : SpineOf t.scope tTail th (argsVal tArgs) :=
+    (terms_spine_SpineOf ht.store.terms.store.packed ht.store.terms.store.extra spineT).2
   obtain ⟨thBound, _, _⟩ := terms_spine_bounds ht tTailBound spineT
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hcall
   peel hcall as ⟨nvTh, readTh⟩
@@ -1335,7 +1341,8 @@ theorem zero_rank_scan_field_spec {t : term.Terms} {g : Usize} {ti bi : U32}
   have hvExtra : v.val = extra := by simpa [alloc.vec.Vec.new] using hv
   peel hcall as ⟨pB, spineB⟩
   obtain ⟨bh, bArgs⟩ := pB
-  have spineBSpec : SpineOf t.scope bTail bh (argsVal bArgs) := (terms_spine_SpineOf spineB).2
+  have spineBSpec : SpineOf t.scope bTail bh (argsVal bArgs) :=
+    (terms_spine_SpineOf ht.store.terms.store.packed ht.store.terms.store.extra spineB).2
   obtain ⟨bhBound, bArgsOK, bArgsBound⟩ := terms_spine_bounds ht bTailBound spineB
   peel hcall as ⟨nvBh, readBh⟩
   obtain ⟨matched, matchedCall, hcall⟩ := bind_eq_ok hcall
@@ -2983,7 +2990,7 @@ private theorem param_locals_loop_terms_phys :
   | some _ =>
     simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at run
     obtain ⟨view, read, run⟩ := bind_eq_ok run
-    have spec := view_node_spec read
+    have spec := view_node_spec phys.terms.store.terms.store.packed phys.terms.store.terms.store.extra read
     cases view with
     | Pi a b =>
       obtain ⟨domainBound, bodyBound⟩ := pi_children_lt phys.terms tyBound spec
@@ -3325,7 +3332,7 @@ private theorem instantiateParamsLoopTerms :
     | Pi _ body =>
       obtain ⟨⟨value, next⟩, subst, call⟩ := bind_eq_ok call
       have bodyIn : body.val < termLen s.t.scope :=
-        (children_lt_of_storeOK phys.store (view_node_spec read)).2
+        (children_lt_of_storeOK phys.store (view_node_spec phys.store.terms.store.packed phys.store.terms.store.extra read)).2
       have argMem : arg ∈ sliceRest it := List.mem_of_mem_head? head.symm
       obtain ⟨phys', pre, kept, valueIn⟩ := terms_subst_name_blind phys bodyIn (argsIn arg argMem) subst
       have termsLe := termLen_le_of_prefix phys.store.terms.store phys'.store.terms.store pre
@@ -3811,7 +3818,7 @@ private theorem copyLevelsGoTerms :
     simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at run
     obtain ⟨view, read, run⟩ := bind_eq_ok run
     obtain ⟨stage, select, run⟩ := bind_eq_ok run
-    have shape := view_node_spec read
+    have shape := view_node_spec ht.store.terms.store.packed ht.store.terms.store.extra read
     cases view with
     | «Sort» level =>
       obtain ⟨⟨⟨l1, changed⟩, copy1, t1⟩, levelCall, select⟩ := bind_eq_ok select
@@ -4719,7 +4726,7 @@ private theorem replaceTermsNoncontainer
   have scopeEq : scope = input.t.scope := (Result.ok_injective deref).symm
   subst scope
   obtain ⟨view, read, run⟩ := bind_eq_ok run
-  have shape := view_node_spec read
+  have shape := view_node_spec ht.store.terms.store.packed ht.store.terms.store.extra read
   cases view with
   | App a b =>
     dsimp only at run
@@ -4858,7 +4865,7 @@ private theorem containerHitReadsTerms {T : Type} {fn : core.ops.function.FnOnce
             split at run
             · cases Result.ok_injective run
               obtain ⟨raw, decoded⟩ := ht.store.terms.decodes e bound
-              obtain ⟨argsOK, base, argRaw⟩ := terms_spine_spec decoded spine
+              obtain ⟨argsOK, base, argRaw⟩ := terms_spine_spec ht.store.terms.store.packed ht.store.terms.store.extra decoded spine
               refine ⟨rawTermDenotes_lt ht.store.terms.store base, argsOK, ?_⟩
               intro arg mem
               obtain ⟨_, rawArg⟩ := forall₂_mem_left argRaw mem
@@ -7599,7 +7606,7 @@ private theorem view_node_const_decode {t : term.Terms} (ht : TermsPhysOK t) {hd
   simp only [lift, bind_ok] at hview
   obtain ⟨p, hp, hview⟩ := bind_eq_ok hview
   have hpCell : arenaCell t.scope.packed hd.val = some p := by
-    have := arenaCell_of_index (α := scope_backend.PackedNode) hp
+    have := ht.store.terms.store.packed.arenaCell_of_packed_uncached hp
     rwa [cast_usize_val] at this
   have hhdLt : hd.val < termLen t.scope := ht.store.terms.store.packed.some_lt hpCell
   obtain ⟨nd, hndCell⟩ := Layered.Terms.termCell_some_of_lt ht.store hhdLt
@@ -7632,7 +7639,7 @@ private theorem view_node_const_decode {t : term.Terms} (ht : TermsPhysOK t) {hd
           simp only [lift, bind_ok] at hsv
           obtain ⟨p', hp', hsv⟩ := bind_eq_ok hsv
           have hp'Cell : arenaCell t.scope.packed hd.val = some p' := by
-            have := arenaCell_of_index (α := scope_backend.PackedNode) hp'
+            have := ht.store.terms.store.packed.arenaCell_of_packed_uncached hp'
             rwa [cast_usize_val] at this
           rw [hpCell, Option.some.injEq] at hp'Cell
           subst p'
@@ -7694,7 +7701,7 @@ private theorem innerLoop1Spec (nst : inductive.Nested) (s0 : parse.Input) (rows
       Layered.Nbe.vec_index (by rwa [alloc.vec.Vec.index_slice_index] at hmapIdx)
     have hoccLt0 : occ.val < termLen s0.t.scope := hnst0.mapping (aux₀, occ) (List.mem_of_getElem? hmapAt)
     obtain ⟨⟨head, p_args_buf⟩, hspine, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨hargsOK, hspineInp⟩ := terms_spine_SpineOf hspine
+    obtain ⟨hargsOK, hspineInp⟩ := terms_spine_SpineOf ht.store.terms.store.packed ht.store.terms.store.extra hspine
     obtain ⟨hspine0, hheadLt0⟩ :=
       spineOf_orig_of_prefix ht0 ht hpreS hspineInp hoccLt0
     obtain ⟨p_args_sl, hasSlice, hcall⟩ := bind_eq_ok hcall

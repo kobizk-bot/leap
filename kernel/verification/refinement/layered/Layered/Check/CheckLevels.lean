@@ -235,12 +235,12 @@ private theorem check_levels_loop_ok {ck : check.Checker} {t : term.Terms} {s : 
         unfold scope_backend.Storage.view_node at hv
         simp only [lift, bind_ok] at hv
         obtain ⟨p, hp, _⟩ := bind_eq_ok hv
-        have hcell := arenaCell_of_index (α := scope_backend.PackedNode) hp
+        have hcell := hw.store.packed.arenaCell_of_packed_uncached hp
         rw [Layered.Terms.cast_usize_val] at hcell
         obtain ⟨raw, hraw⟩ := hw.decodes expr (hw.store.packed.some_lt hcell)
         exact rawTermDenotes_cell hraw
       obtain ⟨nd, hcell⟩ := hex
-      have viewOK := view_node_cell hv hcell
+      have viewOK := view_node_cell hw.store.packed hw.store.extra hv hcell
       cases view <;> simp only [bind_ok, Aeneas.Std.uncurry_apply_pair] at viewOK h
       case «Sort» l =>
         subst nd
@@ -260,7 +260,7 @@ private theorem check_levels_loop_ok {ck : check.Checker} {t : term.Terms} {s : 
             unfold scope_backend.Storage.const_universe_args at hsv
             simp only [lift, bind_ok] at hsv
             obtain ⟨p', hp', hsv⟩ := bind_eq_ok hsv
-            have hpCell := arenaCell_of_index (α := scope_backend.PackedNode) hp'
+            have hpCell := hw.store.packed.arenaCell_of_packed_uncached hp'
             rw [Layered.Terms.cast_usize_val, hp] at hpCell
             cases Option.some.inj hpCell
             exact const_universe_args_spec hw.store.level_args hw.store.levelArgsBound hlevels hsv

@@ -5,31 +5,20 @@ public import LeapRefinement.Host.Twin.Bodies.L014_0
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
 public import LeapRefinement.Host.Twin.Same.L000_0
-public import LeapRefinement.Host.Twin.Same.L000_2
-public import LeapRefinement.Host.Twin.Same.L000_4
-public import LeapRefinement.Host.Twin.Same.L000_9
+public import LeapRefinement.Host.Twin.Same.L001_0
 public import LeapRefinement.Host.Twin.Same.L001_1
-public import LeapRefinement.Host.Twin.Same.L001_2
-public import LeapRefinement.Host.Twin.Same.L001_7
-public import LeapRefinement.Host.Twin.Same.L002_1
 public import LeapRefinement.Host.Twin.Same.L002_2
-public import LeapRefinement.Host.Twin.Same.L002_3
-public import LeapRefinement.Host.Twin.Same.L002_6
-public import LeapRefinement.Host.Twin.Same.L002_7
-public import LeapRefinement.Host.Twin.Same.L003_2
+public import LeapRefinement.Host.Twin.Same.L003_1
 public import LeapRefinement.Host.Twin.Same.L003_3
-public import LeapRefinement.Host.Twin.Same.L003_4
-public import LeapRefinement.Host.Twin.Same.L003_5
-public import LeapRefinement.Host.Twin.Same.L003_8
-public import LeapRefinement.Host.Twin.Same.L004_2
-public import LeapRefinement.Host.Twin.Same.L004_3
+public import LeapRefinement.Host.Twin.Same.L004_1
+public import LeapRefinement.Host.Twin.Same.L004_4
 public import LeapRefinement.Host.Twin.Same.L004_7
-public import LeapRefinement.Host.Twin.Same.L005_1
 public import LeapRefinement.Host.Twin.Same.L005_2
-public import LeapRefinement.Host.Twin.Same.L005_3
-public import LeapRefinement.Host.Twin.Same.L005_6
-public import LeapRefinement.Host.Twin.Same.L007_1
-public import LeapRefinement.Host.Twin.Same.L008_1
+public import LeapRefinement.Host.Twin.Same.L005_4
+public import LeapRefinement.Host.Twin.Same.L005_5
+public import LeapRefinement.Host.Twin.Same.L006_0
+public import LeapRefinement.Host.Twin.Same.L007_0
+public import LeapRefinement.Host.Twin.Same.L008_0
 public import LeapRefinement.Host.Twin.Same.L012_0
 public import LeapRefinement.Host.Twin.Same.L012_1
 public import LeapRefinement.Host.Twin.Same.L013_0
@@ -38,6 +27,11 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_mutual_member Kernel.declaration.identical.Input.identical_redeclaration 0
+derive_same_mutual_member Kernel.declaration.identical.Input.identical_redeclaration 1
+derive_same_mutual_member Kernel.declaration.identical.Input.identical_redeclaration 2
+derive_same_mutual_finish Kernel.declaration.identical.Input.identical_redeclaration
+derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.declaration.identical.Input.identical_redeclaration Kernel.declaration.identical.Input.identical_mutual_definitions_loop Kernel.declaration.identical.Input.identical_mutual_definitions
 derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.error.Importer.expr
 derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.inductive.recursor_rules_preserve_types.closure.Insts.CoreOpsFunctionFnOnceTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_once
 derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.inductive.verify_rec_loop0
@@ -47,167 +41,6 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.native.Verifier.bo
 derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.native.Verifier.impl.nat
 derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.native.Verifier.impl.zero
 derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.native.Verifier.not
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 0
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 1
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 2
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 3
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 4
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 5
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 6
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 7
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 8
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 9
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 10
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 11
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 12
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 13
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 14
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 15
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 16
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 17
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 18
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 19
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 20
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 21
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 22
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 23
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 24
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 25
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 26
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 27
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 28
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 29
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 30
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 31
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 32
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 33
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 34
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 35
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 36
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 37
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 38
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 39
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 40
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 41
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 42
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 43
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 44
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 45
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 46
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 47
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 48
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 49
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 50
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 51
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 52
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 53
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 54
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 55
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 56
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 57
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 58
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 59
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 60
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 61
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 62
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 63
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 64
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 65
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 66
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 67
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 68
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 69
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 70
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 71
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 72
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 73
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 74
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 75
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 76
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 77
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 78
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 79
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 80
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 81
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 82
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 83
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 84
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 85
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 86
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 87
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 88
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 89
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 90
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 91
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 92
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 93
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 94
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 95
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 96
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 97
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 98
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 99
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 100
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 101
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 102
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 103
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 104
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 105
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 106
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 107
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 108
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 109
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 110
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 111
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 112
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 113
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 114
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 115
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 116
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 117
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 118
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 119
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 120
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 121
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 122
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 123
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 124
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 125
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 126
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 127
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 128
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 129
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 130
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 131
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 132
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 133
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 134
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 135
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 136
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 137
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 138
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 139
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 140
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 141
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 142
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 143
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 144
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 145
-derive_same_mutual_member Kernel.nbe.reduction.Engine.scoped_whnf 146
-derive_same_mutual_finish Kernel.nbe.reduction.Engine.scoped_whnf
-derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.nbe.reduction.Engine.scoped_whnf Kernel.nbe.reduction.Engine.scoped_eval Kernel.nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once Kernel.nbe.Engine.under01Boolcongruent_stepclosure Kernel.nbe.Engine.eval Kernel.nbe.Engine.eval_leaf Kernel.nbe.Engine.eval_memo_keyed Kernel.nbe.Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once Kernel.nbe.Engine.eval_memo Kernel.nbe.Engine.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once Kernel.nbe.Engine.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once Kernel.nbe.Engine.eval_under_args_mut
-derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.nbe.Engine.eval_under_args Kernel.nbe.Engine.local Kernel.nbe.Engine.make_local Kernel.nbe.Engine.eval_compound Kernel.nbe.Engine.apply Kernel.nbe.Engine.eval_app_loop0 Kernel.nbe.Engine.eval_app_loop1 Kernel.nbe.Engine.eval_app_loop2 Kernel.nbe.Engine.eval_app_loop3 Kernel.nbe.Engine.eval_app_loop4 Kernel.nbe.Engine.eval_app_loop5 Kernel.nbe.Engine.eval_app_loop5_loop0
-derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.nbe.Engine.eval_app_loop5_loop1 Kernel.nbe.Engine.eval_app_loop5_loop2 Kernel.nbe.Engine.eval_app_loop5_loop3 Kernel.nbe.Engine.eval_app Kernel.nbe.Engine.eval_lam_args_loop0 Kernel.nbe.Engine.eval_lam_args Kernel.nbe.Engine.eval_let_loop Kernel.nbe.Engine.eval_let Kernel.nbe.Engine.apply_many_loop0 Kernel.nbe.Engine.apply_many Kernel.nbe.Engine.apply_spine Kernel.nbe.Engine.project
-derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.nbe.Engine.lam_domain Kernel.nbe.Engine.ty_value Kernel.nbe.Engine.ty_pi Kernel.nbe.Engine.pi_domain Kernel.nbe.Engine.pi_apply Kernel.nbe.Engine.instantiate Kernel.nbe.Engine.string_list_loop Kernel.nbe.Engine.string_list Kernel.nbe.Engine.string_constructor Kernel.nbe.Engine.as_nat Kernel.nbe.Engine.nat_from_whnf_loop0 Kernel.nbe.Engine.nat_from_whnf
-derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.nbe.Engine.whnf Kernel.nbe.Engine.observe_whnf Kernel.nbe.Engine.whnf_walk_loop0 Kernel.nbe.Engine.whnf_walk Kernel.nbe.Engine.step Kernel.nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once Kernel.nbe.Engine.definition Kernel.nbe.Engine.unfold Kernel.nbe.Engine.unfold_body Kernel.nbe.Engine.native_operands Kernel.nbe.Engine.native_arithmetic Kernel.nbe.Engine.increment_operand_loop
-derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.nbe.Engine.increment_operand Kernel.nbe.Engine.iota Kernel.nbe.Engine.k_constructor Kernel.nbe.Engine.structure_eta_loop Kernel.nbe.Engine.structure_eta Kernel.nbe.Engine.proof_only_structure_loop Kernel.nbe.Engine.proof_only_structure Kernel.nbe.Engine.fields_are_proofs Kernel.nbe.Engine.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once Kernel.nbe.Engine.major_premise_loop Kernel.nbe.Engine.major_premise Kernel.nbe.Engine.constructor_of_family_loop
-derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.nbe.Engine.constructor_of_family Kernel.nbe.Engine.same_family_instance_loop Kernel.nbe.Engine.same_family_instance Kernel.nbe.Engine.quot Kernel.nbe.Engine.const_type Kernel.nbe.Engine.head_type Kernel.nbe.Engine.value_type Kernel.nbe.Engine.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once Kernel.nbe.Engine.spine_type_loop Kernel.nbe.Engine.spine_type Kernel.nbe.Engine.checked_head_type Kernel.nbe.Engine.checked_type
-derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.nbe.Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once Kernel.nbe.Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once Kernel.nbe.Engine.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Fail.call_once Kernel.nbe.Engine.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once Kernel.nbe.Engine.value_sort_level Kernel.nbe.Engine.source_sort_level Kernel.nbe.Engine.sort_level Kernel.nbe.Engine.type_level Kernel.nbe.Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once Kernel.nbe.Engine.type_level.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Fail.call_once Kernel.nbe.Engine.is_prop_type Kernel.nbe.Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFail.call_once
-derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.nbe.Engine.is_prop_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFail.call_once Kernel.nbe.Engine.projection_type_loop0 Kernel.nbe.Engine.projection_type_loop0_loop0 Kernel.nbe.Engine.projection_type Kernel.nbe.Engine.infer Kernel.nbe.Engine.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once Kernel.nbe.Engine.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once Kernel.nbe.Engine.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultVFail.call_once Kernel.nbe.Engine.infer_compound_loop0 Kernel.nbe.Engine.infer_compound_loop1 Kernel.nbe.Engine.infer_compound_loop1_loop1 Kernel.nbe.Engine.infer_compound_loop1_loop2
-derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.nbe.Engine.infer_compound Kernel.nbe.Engine.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once Kernel.nbe.Engine.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once Kernel.nbe.Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once Kernel.nbe.Engine.check_argument Kernel.nbe.Engine.conv_types Kernel.nbe.Engine.conv_loop0 Kernel.nbe.Engine.conv Kernel.nbe.Engine.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once Kernel.nbe.Engine.conv_step Kernel.nbe.Engine.congruent Kernel.nbe.Engine.congruent_body
-derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.nbe.Engine.congruent_step_loop Kernel.nbe.Engine.congruent_step Kernel.nbe.Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once Kernel.nbe.Engine.conv_spines_loop Kernel.nbe.Engine.conv_spines Kernel.nbe.Engine.probe_spines_loop Kernel.nbe.Engine.probe_spines Kernel.nbe.Engine.conv_delta Kernel.nbe.Engine.conv_cold Kernel.nbe.Engine.proof_irrelevant Kernel.nbe.Engine.static_proof Kernel.nbe.Engine.signature
-derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.nbe.Engine.declared_signature Kernel.nbe.Engine.telescope_signature Kernel.nbe.Engine.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFail.call_once Kernel.nbe.Engine.conv_pis Kernel.nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop Kernel.nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut Kernel.nbe.Engine.body_type Kernel.nbe.Engine.conv_lambdas Kernel.nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop Kernel.nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut Kernel.nbe.Engine.conv_eta Kernel.nbe.Engine.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once
-derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.nbe.Engine.conv_structure_eta_loop Kernel.nbe.Engine.conv_structure_eta Kernel.nbe.Engine.conv_unit
-derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.parse.Input.check_dependencies_loop_loop
-derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.parse.Input.check_dependencies_monotonic_loop_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.nbe.Engine.string_type
+derive_same_for LeapRefinement.Host.Twin.Bodies.L014_0 Kernel.parse.Input.string_literal_support
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L014_0

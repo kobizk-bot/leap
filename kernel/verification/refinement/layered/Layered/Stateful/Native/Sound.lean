@@ -1331,7 +1331,7 @@ private theorem closure_of_loop0_loop0_defWalk {t : term.Terms} {ev : env.Enviro
       have hcellE : ∃ nd, termCell t.scope e.val = some nd := by
         cases hrawE <;> exact ⟨_, ‹_›⟩
       obtain ⟨nd, hnd⟩ := hcellE
-      have hvc := Layered.Check.view_node_cell hview hnd
+      have hvc := Layered.Check.view_node_cell hstore.terms.store.packed hstore.terms.store.extra hview hnd
       have childLt : ∀ {x : U32}, x ∈ Layered.Check.nodeChildren nd → x.val < termLen t.scope := by
         intro x hx
         obtain ⟨nd', hnd', hch⟩ := Layered.Check.rawDenotes_children hrawE

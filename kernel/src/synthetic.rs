@@ -29,9 +29,13 @@ fn position(text: &str) -> Option<usize> {
 /// declares it at its exact key: a spelling a context resolves ([`SPELLINGS`]) or a name an artifact cannot relocate
 /// ([`crate::builtins::fixed_artifact_name`]: the reserved shapes and quotients, literal support, the named reductions).
 pub(crate) fn is_protected(env: &Environment, n: Name) -> bool {
-    env.names().try_get(n as usize).is_some_and(|text| {
-        crate::builtins::fixed_artifact_name(text.as_ref()) || position(text.as_ref()).is_some()
-    })
+    let i = n as usize;
+    if i >= env.names().len() {
+        return false;
+    }
+    let text = env.names().get_uncached(i);
+    let s = text.as_ref().as_ref();
+    crate::builtins::fixed_artifact_name(s) || position(s).is_some()
 }
 
 /// Whether `text` is any display string that checking, builtins, literals, quotients, or native
@@ -48,7 +52,12 @@ pub(crate) fn is_tracked_display(text: &str) -> bool {
 /// only to the declaration spelled exactly so, never to a copy, and the routes of the module views have their own
 /// generation (`Input::context`).
 pub(crate) fn is_spelling(env: &Environment, n: Name) -> bool {
-    env.names().try_get(n as usize).is_some_and(|text| position(text).is_some())
+    let i = n as usize;
+    if i >= env.names().len() {
+        return false;
+    }
+    let text = env.names().get_uncached(i);
+    position(text.as_ref().as_ref()).is_some()
 }
 
 /// How each spelling resolves, by its position in [`SPELLINGS`].

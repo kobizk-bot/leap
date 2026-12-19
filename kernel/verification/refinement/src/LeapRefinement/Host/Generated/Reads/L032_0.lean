@@ -3,15 +3,27 @@ module
 
 public import LeapRefinement.Host.Generated.Bodies.L032_0
 public import LeapRefinement.Host.ReadsWithin
-public import LeapRefinement.Host.Generated.Reads.L001_0
-public import LeapRefinement.Host.Generated.Reads.L020_0
+public import LeapRefinement.Host.Generated.Reads.L002_6
+public import LeapRefinement.Host.Generated.Reads.L003_6
+public import LeapRefinement.Host.Generated.Reads.L004_7
+public import LeapRefinement.Host.Generated.Reads.L005_2
+public import LeapRefinement.Host.Generated.Reads.L006_5
+public import LeapRefinement.Host.Generated.Reads.L007_0
+public import LeapRefinement.Host.Generated.Reads.L022_0
+public import LeapRefinement.Host.Generated.Reads.L023_0
+public import LeapRefinement.Host.Generated.Reads.L024_2
+public import LeapRefinement.Host.Generated.Reads.L028_0
+public import LeapRefinement.Host.Generated.Reads.L029_0
 public import LeapRefinement.Host.Generated.Reads.L031_0
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L032_0 Kernel.check.check_declaration
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L032_0 Kernel.inductive.check_computation_rules
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L032_0 Kernel.native.record
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L032_0 Kernel.check.check_declaration_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L032_0 Kernel.inductive.Nested.check_zero_rank
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L032_0 Kernel.inductive.check_computation_rules_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L032_0 Kernel.inductive.recursor_declarations
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L032_0 Kernel.native.record_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L032_0 Kernel.parse.query.Input.query_loop0_loop0
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L032_0

@@ -8,8 +8,6 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.Input.get_level
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.Input.join_abandoned_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.Input.name_text
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.Input.settle_batch_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.artifact.decls.check_relocation
@@ -20,4 +18,6 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.pa
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.checkers.Thread.Insts.CoreCloneClone.clone
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.checkers.pool
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.level_mask_of_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_mut
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_5 Kernel.parse.remaining
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L000_5

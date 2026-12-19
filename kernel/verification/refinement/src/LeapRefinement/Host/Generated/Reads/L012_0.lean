@@ -3,9 +3,13 @@ module
 
 public import LeapRefinement.Host.Generated.Bodies.L012_0
 public import LeapRefinement.Host.ReadsWithin
-public import LeapRefinement.Host.Generated.Reads.L002_6
-public import LeapRefinement.Host.Generated.Reads.L003_7
+public import LeapRefinement.Host.Generated.Reads.L000_0
+public import LeapRefinement.Host.Generated.Reads.L001_2
+public import LeapRefinement.Host.Generated.Reads.L002_2
+public import LeapRefinement.Host.Generated.Reads.L003_6
+public import LeapRefinement.Host.Generated.Reads.L004_6
 public import LeapRefinement.Host.Generated.Reads.L005_0
+public import LeapRefinement.Host.Generated.Reads.L006_2
 public import LeapRefinement.Host.Generated.Reads.L011_0
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
@@ -14,16 +18,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L012_0 Kernel.check.Checker.local
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L012_0 Kernel.core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_1
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L012_0 Kernel.declaration.identical.Input.identical_block
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L012_0 Kernel.declaration.identical.Input.identical_block_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L012_0 Kernel.inductive.copy_levels
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L012_0 Kernel.inductive.copy_levels.go
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L012_0 Kernel.inductive.copy_levels.go_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L012_0 Kernel.inductive.zero_rank_scan_family
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L012_0 Kernel.native.Verifier.arrow
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L012_0 Kernel.native.Verifier.hole
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L012_0 Kernel.native.Verifier.konst
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L012_0 Kernel.native.Verifier.lit
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L012_0 Kernel.native.Verifier.prop
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L012_0 Kernel.nbe.Engine.impl.string_expansion_supported
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L012_0 Kernel.nbe.canonical_string_package
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L012_0 Kernel.nbe.string_schema.supported
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L012_0 Kernel.parse.Input.node
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L012_0

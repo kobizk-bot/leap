@@ -8,9 +8,10 @@ import Layered.Stateful.NativeBackingP
 import Layered.Stateful.EngineBackingKeyP
 import Layered.Check.NativeVerdicts
 import Layered.Check.Declarations
-import LeapRefinement.Host.Twin.Bodies.L005_4
+import LeapRefinement.Host.Twin.Bodies.L006_3
 import LeapRefinement.Host.Twin.Bodies.L018_2
-import LeapRefinement.Host.Twin.Bodies.L023_1
+import LeapRefinement.Host.Twin.Bodies.L022_0
+import LeapRefinement.Host.Twin.Bodies.L024_2
 import LeapRefinement.Transfer.Twin.Error
 import LeapRefinement.Transfer.Twin.VerifiedLevelScope
 
@@ -1438,11 +1439,11 @@ private theorem weak_head_verdict_backing {o : Option InputId} {q rest : Cursor 
     {out : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
     (legal : AllReplies (LegalReply pureClosures o) q)
     (run : let body :=
-        Twin.Body.Kernel.nbe.diagnostic.verdict.i596844599.LeapRefinement.Host.Twin.Bodies.L021_1 en value
+        Twin.Body.Kernel.nbe.diagnostic.verdict.i596844599.LeapRefinement.Host.Twin.Bodies.L022_0 en value
       body.eval body.entry q = .ok ((out, en'), rest))
     (kept : BackingKey.TermsFit key en.t) : BackingKey.TermsFit key en'.t := by
   dsimp only at run
-  rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i596844599.LeapRefinement.Host.Twin.Bodies.L021_1.eq_body] at run
+  rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i596844599.LeapRefinement.Host.Twin.Bodies.L022_0.eq_body] at run
   cases value with
   | Ok val =>
     exact (Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)).2 ▸ kept

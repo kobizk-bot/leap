@@ -2176,7 +2176,7 @@ impl Input {
                     }
                 }
                 crate::term::NodeView::Const(name, empty) => {
-                    if self.env.names().try_get(name as usize).is_none() {
+                    if (name as usize) >= self.env.names().len() {
                         return Err("unknown name handle".into());
                     }
                     let arity = match scope.iter().find(|(n, _)| *n == name) {
@@ -2219,7 +2219,7 @@ impl Input {
                     todo.push(c);
                 }
                 crate::term::NodeView::Proj(name, _, argument) => {
-                    if self.env.names().try_get(name as usize).is_none() {
+                    if (name as usize) >= self.env.names().len() {
                         return Err("unknown name handle".into());
                     }
                     let owner = self.get_dependency(name)?;

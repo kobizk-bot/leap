@@ -3,25 +3,12 @@ module
 
 public import LeapRefinement.Host.Generated.Bodies.L044_0
 public import LeapRefinement.Host.ReadsWithin
-public import LeapRefinement.Host.Generated.Reads.L000_1
-public import LeapRefinement.Host.Generated.Reads.L000_4
-public import LeapRefinement.Host.Generated.Reads.L001_3
-public import LeapRefinement.Host.Generated.Reads.L002_4
-public import LeapRefinement.Host.Generated.Reads.L003_8
-public import LeapRefinement.Host.Generated.Reads.L005_3
-public import LeapRefinement.Host.Generated.Reads.L007_0
-public import LeapRefinement.Host.Generated.Reads.L007_2
-public import LeapRefinement.Host.Generated.Reads.L009_0
-public import LeapRefinement.Host.Generated.Reads.L013_0
-public import LeapRefinement.Host.Generated.Reads.L022_1
-public import LeapRefinement.Host.Generated.Reads.L023_0
-public import LeapRefinement.Host.Generated.Reads.L025_1
 public import LeapRefinement.Host.Generated.Reads.L043_0
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L044_0 Kernel.declaration.Input.declare_inner
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L044_0 Kernel.parse.Input.dispatch_batch
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L044_0 Kernel.inductive.add_typed
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L044_0 Kernel.parse.checkers.Checkers.run
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L044_0

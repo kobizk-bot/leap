@@ -8,8 +8,6 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_3 Kernel.inductive.generation_error_loop1
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_3 Kernel.inductive.generation_error_loop2
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_3 Kernel.inductive.generation_error_loop3
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_3 Kernel.inductive.is_zero
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_3 Kernel.inductive.literal_has_occ_loop
@@ -20,4 +18,6 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_3 Kernel.li
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_3 Kernel.native.boolean
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_3 Kernel.native.spelling_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_3 Kernel.nbe.View.class
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_3 Kernel.nbe.View.delta_rank
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_3 Kernel.nbe.View.identity_levels_loop
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L000_3

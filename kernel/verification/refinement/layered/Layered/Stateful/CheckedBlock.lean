@@ -376,8 +376,7 @@ theorem add_typed_lowering_runP {s s' : parse.Input} {k : Model.K} {g : RepGhost
   have namesBound : ∀ p ∈ (alloc.vec.Vec.deref header.ps).val, p.val < arenaLen s.env.names := by
     intro p hp
     rw [psEq, vec_deref_val] at hp
-    obtain ⟨_, cell⟩ := hparams p hp
-    exact hin.store.keys.tables.1.some_lt cell
+    exact hparams p hp
   obtain ⟨hin₁, grow, packed, physStep⟩ := BlockInputNeutral.param_levels hin namesBound levelsRun
   rw [← shape] at hin₁ grow packed physStep
   rcases finish with ⟨err, -, rfl, hs⟩ | ⟨ctors, q₁, orderRun, used, legal₁, check⟩
@@ -401,12 +400,9 @@ private theorem lowered_axiom_bounds {s : parse.Input}
     (call : declaration.Signature.into_decl raw s .Axiom u false = .ok (.Ok d)) :
     DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d ∧ d.name = raw.name ∧
       d.params.val.Nodup ∧ d.identity = none := by
-  obtain ⟨same, _, _, kind, _, _, hname, hparams, nodup, hty⟩ := into_decl_ok call
+  obtain ⟨same, _, _, kind, _, _, nameBound, paramsBound, nodup, hty⟩ := into_decl_ok call
   have identity := (signature_into_decl_ok call).2.2.2.2.2.2.1
-  have nameBound := let ⟨_, cell⟩ := hname; keys.tables.1.some_lt cell
-  have paramsBound : ∀ p ∈ d.params.val, p.val < arenaLen s.env.names := fun p hp =>
-    let ⟨_, cell⟩ := hparams p hp; keys.tables.1.some_lt cell
-  have typeBound := let ⟨_, cell⟩ := hty; terms.store.terms.store.packed.some_lt cell
+  have typeBound := hty
   refine ⟨⟨typeBound, ?_⟩, ⟨nameBound, paramsBound, ?_⟩, same, nodup, identity⟩ <;> rw [kind] <;> trivial
 
 /-- The lowered records and the header are well formed at the input with the header's levels. -/

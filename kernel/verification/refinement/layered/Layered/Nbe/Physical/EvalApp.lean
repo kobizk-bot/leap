@@ -1,8 +1,8 @@
 import Layered.Nbe.Physical.EvalCore
 import Layered.Nbe.Physical.ApplySpine
-import LeapRefinement.Host.Twin.Bodies.L014_0
+import LeapRefinement.Host.Twin.Bodies.L015_0
+import LeapRefinement.Host.Twin.Bodies.L022_0
 import LeapRefinement.Host.PureRun
-import LeapRefinement.Host.Twin.Bodies.L021_1
 import SessionTheory.ListLemmas
 
 /-!
@@ -316,14 +316,14 @@ private theorem evalOrigin_refines_of_dep_ea {W : World} {Δ : Ctx} {H : Handles
 `eval_under_args_mut_loop` does. -/
 private theorem lam_args_flush_eq
     {env1 : nbe.EnvId} {i : Usize} {first_a : nbe.V} {body : U32}
-    {pushed : Std.Array nbe.V 16#usize} {n : Usize} {b : U32} {a : nbe.V}
+    {pushed : Std.Array nbe.V 16#usize} {n : Usize} {p : scope_backend.PackedNode} {b : U32} {a : nbe.V}
     {pk : scope_backend.PackedKind} {i1 : U32} {v : nbe.V} {i2 : Usize}
     {e : env.Environment} {c : synthetic.Context}
     {s : Slice scope_backend.PackedNode} {s1 : Slice (Std.Array U32 2#usize)}
     {s2 : Slice env.DeclMeta} {e1 : env.Environment} {c1 : synthetic.Context} :
     ∀ {iter : core.slice.iter.Iter nbe.V} {self : nbe.Engine} {lenv : nbe.EnvId}
       {res : nbe.Engine × nbe.EnvId},
-      nbe.Engine.eval_lam_args_loop0_loop0 iter self env1 i lenv first_a body pushed n b a pk i1 v i2
+      nbe.Engine.eval_lam_args_loop0_loop0 iter self env1 i lenv first_a body pushed n p b a pk i1 v i2
         e c s s1 s2 e1 c1 = ok res →
       nbe.Engine.eval_under_args_mut_loop iter self lenv = ok res := by
   partial_induct nbe.Engine.eval_lam_args_loop0_loop0

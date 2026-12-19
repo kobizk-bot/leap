@@ -35,7 +35,7 @@ theorem check_closed_ok {inp : parse.Input} {n root : U32}
     simp only [lift, bind_ok] at hb
     obtain ⟨p, hp, hf⟩ := bind_eq_ok hb
     have hc : arenaCell inp.t.scope.packed root.val = some p := by
-      have := arenaCell_of_index (α := scope_backend.PackedNode) hp
+      have := hok.terms.store.packed.arenaCell_of_packed_uncached hp
       rwa [cast_usize_val] at this
     obtain ⟨raw, hraw⟩ := hok.terms.decodes root (hok.terms.store.packed.some_lt hc)
     have hm := hok.terms.cells root p raw hc hraw
@@ -56,7 +56,7 @@ theorem check_closed_ok {inp : parse.Input} {n root : U32}
     simp only [lift, bind_ok] at hi
     obtain ⟨p1, hp1, hi⟩ := bind_eq_ok hi
     have hc1 : arenaCell inp.t.scope.packed root.val = some p1 := by
-      have := arenaCell_of_index (α := scope_backend.PackedNode) hp1
+      have := hok.terms.store.packed.arenaCell_of_packed_uncached hp1
       rwa [cast_usize_val] at this
     cases Option.some.inj (hc1.symm.trans hc)
     cases Result.ok_injective hi

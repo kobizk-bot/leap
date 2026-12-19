@@ -551,7 +551,7 @@ signature as a definition of `m`'s value, with the block's flags and an interned
 def FromDef (ev : env.Environment) (u p : Bool) (m : declaration.MutualDefinition) (q : env.Decl × U32) : Prop :=
   q.1.name = m.signature.name ∧ q.1.params = m.signature.params ∧ q.1.ty = m.signature.ty ∧
     q.1.kind = .Definition m.value m.hints ∧ q.1.unsafe_ = u ∧ q.1.«partial» = p ∧ q.2 = m.value ∧
-    ∃ x, arenaCell ev.names q.1.name.val = some x
+    q.1.name.val < arenaLen ev.names
 
 theorem mutual_block_loop_err :
     ∀ (iter : alloc.vec.into_iter.IntoIter declaration.MutualDefinition) (s : parse.Input) (sf : declaration.Safety)

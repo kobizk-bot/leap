@@ -4,24 +4,30 @@ module
 public import LeapRefinement.Host.Twin.Bodies.L040_0
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
-public import LeapRefinement.Host.Twin.Same.L003_1
-public import LeapRefinement.Host.Twin.Same.L003_2
-public import LeapRefinement.Host.Twin.Same.L004_1
+public import LeapRefinement.Host.Twin.Same.L000_5
+public import LeapRefinement.Host.Twin.Same.L004_3
+public import LeapRefinement.Host.Twin.Same.L005_0
 public import LeapRefinement.Host.Twin.Same.L005_1
-public import LeapRefinement.Host.Twin.Same.L006_1
+public import LeapRefinement.Host.Twin.Same.L007_1
 public import LeapRefinement.Host.Twin.Same.L008_0
-public import LeapRefinement.Host.Twin.Same.L008_1
-public import LeapRefinement.Host.Twin.Same.L017_0
-public import LeapRefinement.Host.Twin.Same.L018_0
-public import LeapRefinement.Host.Twin.Same.L021_0
-public import LeapRefinement.Host.Twin.Same.L023_1
+public import LeapRefinement.Host.Twin.Same.L010_0
+public import LeapRefinement.Host.Twin.Same.L011_0
+public import LeapRefinement.Host.Twin.Same.L020_1
 public import LeapRefinement.Host.Twin.Same.L024_0
+public import LeapRefinement.Host.Twin.Same.L024_1
+public import LeapRefinement.Host.Twin.Same.L025_0
+public import LeapRefinement.Host.Twin.Same.L027_0
+public import LeapRefinement.Host.Twin.Same.L028_0
+public import LeapRefinement.Host.Twin.Same.L031_0
+public import LeapRefinement.Host.Twin.Same.L032_0
+public import LeapRefinement.Host.Twin.Same.L033_0
+public import LeapRefinement.Host.Twin.Same.L035_0
 public import LeapRefinement.Host.Twin.Same.L039_0
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-derive_same_for LeapRefinement.Host.Twin.Bodies.L040_0 Kernel.inductive.check_block_with_store
-derive_same_for LeapRefinement.Host.Twin.Bodies.L040_0 Kernel.parse.Input.check_queued_with_order.closure.Insts.CoreOpsFunctionFnOnceTupleMut2InputResultTupleErrorDiagnostic.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L040_0 Kernel.inductive.generate_nested
+derive_same_for LeapRefinement.Host.Twin.Bodies.L040_0 Kernel.parse.Input.settle_batch
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L040_0

@@ -550,11 +550,11 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
   have hg43 : ck4.gadgets = ck3.gadgets := by rw [hck4]
   have hst34 : ∀ g, ck3.gadgets = some g → ck4.gadgets = some g := fun g hg => by rw [hg43]; exact hg
   have hq3' := hq3.trans hq4'
-  have hst24S : GadgetsStep ck2 ck4 := hst3.trans (.inl hg43) hq4'.xN hq4'.xL hq4'.env hq4'.context
+  have hst24S : GadgetsStep ck2 ck4 := hst3.trans (.inl hg43) hq3.outer.store.terms.store hq4'.outer.store.terms.store hq4'.xN hq4'.xL hq4'.env hq4'.context
   have hst24 : ∀ g, ck2.gadgets = some g → ck4.gadgets = some g := fun _ hg => hst24S.keep hg
   have hst04 : GadgetsStep ck ck4 :=
-    ((show GadgetsStep ck ck1 from hst1).trans hst2 hq2.xN hq2.xL hq2.env hq2.context).trans
-      hst24S hq3'.xN hq3'.xL hq3'.env hq3'.context
+    ((show GadgetsStep ck ck1 from hst1).trans hst2 hq1.outer.store.terms.store hq2.outer.store.terms.store hq2.xN hq2.xL hq2.env hq2.context).trans
+      hst24S hq2.outer.store.terms.store hq4'.outer.store.terms.store hq3'.xN hq3'.xL hq3'.env hq3'.context
   have hq13' := hq2.trans hq3'
   have hqT' := (hq1.trans hq13')
   have hlv := terms_param_levels_cells hpl ho.levels

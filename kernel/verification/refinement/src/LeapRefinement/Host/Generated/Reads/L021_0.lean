@@ -3,6 +3,14 @@ module
 
 public import LeapRefinement.Host.Generated.Bodies.L021_0
 public import LeapRefinement.Host.ReadsWithin
+public import LeapRefinement.Host.Generated.Reads.L001_0
+public import LeapRefinement.Host.Generated.Reads.L001_1
+public import LeapRefinement.Host.Generated.Reads.L002_2
+public import LeapRefinement.Host.Generated.Reads.L003_3
+public import LeapRefinement.Host.Generated.Reads.L004_5
+public import LeapRefinement.Host.Generated.Reads.L005_4
+public import LeapRefinement.Host.Generated.Reads.L006_2
+public import LeapRefinement.Host.Generated.Reads.L009_0
 public import LeapRefinement.Host.Generated.Reads.L012_0
 public import LeapRefinement.Host.Generated.Reads.L012_1
 public import LeapRefinement.Host.Generated.Reads.L014_0
@@ -10,9 +18,12 @@ public import LeapRefinement.Host.Generated.Reads.L014_1
 public import LeapRefinement.Host.Generated.Reads.L015_0
 public import LeapRefinement.Host.Generated.Reads.L016_0
 public import LeapRefinement.Host.Generated.Reads.L016_1
+public import LeapRefinement.Host.Generated.Reads.L016_2
 public import LeapRefinement.Host.Generated.Reads.L017_0
 public import LeapRefinement.Host.Generated.Reads.L017_1
+public import LeapRefinement.Host.Generated.Reads.L018_0
 public import LeapRefinement.Host.Generated.Reads.L018_1
+public import LeapRefinement.Host.Generated.Reads.L018_2
 public import LeapRefinement.Host.Generated.Reads.L019_0
 public import LeapRefinement.Host.Generated.Reads.L020_0
 public import LeapRefinement.Host.Generated.Reads.L020_1
@@ -31,6 +42,6 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_0 Kernel.na
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_0 Kernel.native.Verifier.bits_on_false
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_0 Kernel.native.Verifier.euclid_lam
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_0 Kernel.native.Verifier.fix_context
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_0 Kernel.nbe.Engine.check_decl_type
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_0 Kernel.nbe.Engine.check_decl_value
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_0 Kernel.nbe.diagnostic.exception
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L021_0 Kernel.parse.Input.install
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L021_0

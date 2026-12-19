@@ -3,11 +3,23 @@ module
 
 public import LeapRefinement.Host.Generated.Bodies.L008_2
 public import LeapRefinement.Host.ReadsWithin
+public import LeapRefinement.Host.Generated.Reads.L000_0
+public import LeapRefinement.Host.Generated.Reads.L000_5
+public import LeapRefinement.Host.Generated.Reads.L003_0
+public import LeapRefinement.Host.Generated.Reads.L003_4
 public import LeapRefinement.Host.Generated.Reads.L007_3
+public import LeapRefinement.Host.Generated.Reads.L007_4
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008_2 Kernel.parse.artifact.decls.Directory.read_block_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008_2 Kernel.parse.artifact.decls.validate_inductive_links
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008_2 Kernel.parse.artifact.io.bootstrap.decode_bootstrap_registry
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008_2 Kernel.parse.reorder_jobs
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008_2 Kernel.parse.views.Input.check_quotient_member
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008_2 Kernel.parse.views.Input.check_quotient_members
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008_2 Kernel.parse.views.ModuleViews.select
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008_2 Kernel.scope_backend.Storage.push_node_slow
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L008_2

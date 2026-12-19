@@ -11,8 +11,9 @@ import LeapRefinement.Transfer.Twin.InductiveFront
 import LeapRefinement.Host.Transfer.Initialization
 import LeapRefinement.Host.Twin.Bodies.L003_0
 import LeapRefinement.Host.Twin.Bodies.L004_0
-import LeapRefinement.Host.Twin.Bodies.L005_1
-import LeapRefinement.Host.Twin.Bodies.L006_0
+import LeapRefinement.Host.Twin.Bodies.L005_0
+import LeapRefinement.Host.Twin.Bodies.L006_1
+import LeapRefinement.Host.Twin.Bodies.L007_0
 import LeapRefinement.Host.Twin.Bodies.L019_0
 import LeapRefinement.Host.Twin.Bodies.L020_0
 
@@ -670,97 +671,6 @@ private theorem attach_loop0_flat_src
     cases Result.ok_injective fin
     exact hi
 
-private theorem attach_closure_call_mut_src
-    {ev : env.Environment} {idx : Usize} {r : alloc.sync.Arc Str × env.Environment}
-    {own : Option InputId} {q rest : Cursor pureSignature}
-    (hn : ArenaWF ev.names)
-    (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.error.Diagnostic.attach.closure.Insts.CoreOpsFunctionFnMutTupleUsizeArcStr.call_mut ev idx).eval
-      (Twin.Body.Kernel.error.Diagnostic.attach.closure.Insts.CoreOpsFunctionFnMutTupleUsizeArcStr.call_mut ev idx).entry q =
-        Result.ok (r, rest)) :
-    error.Diagnostic.attach.closure.Insts.CoreOpsFunctionFnMutTupleUsizeArcStr.call_mut ev idx = Result.ok r ∧
-      r.2 = ev := by
-  rw [Twin.Body.Kernel.error.Diagnostic.attach.closure.Insts.CoreOpsFunctionFnMutTupleUsizeArcStr.call_mut.eq_body] at run
-  unfold error.Diagnostic.attach.closure.Insts.CoreOpsFunctionFnMutTupleUsizeArcStr.call_mut
-  obtain ⟨nm, hnm, run⟩ := body_bind_lift_ok run
-  rw [hnm, bind_ok]
-  change Result.ok ev.names = Result.ok nm at hnm
-  cases Result.ok_injective hnm
-  obtain ⟨s, _, irun, run⟩ := body_bind_ok run
-  have isrc : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-      alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord ev.names idx = Result.ok s :=
-    arena_index_transfer .ArcStr hn.base legal irun
-  rw [isrc, bind_ok]
-  have fin := (body_lift_ok run).1
-  refine ⟨fin, ?_⟩
-  obtain ⟨_, _, fin⟩ := bind_eq_ok fin
-  cases Result.ok_injective fin
-  rfl
-
-private theorem attach_names_iterToList_src
-    {it : core.iter.adapters.map.Map (core.ops.range.Range Usize) error.Diagnostic.attach.closure}
-    {acc out : List (alloc.sync.Arc Str)}
-    {own : Option InputId} {q rest : Cursor pureSignature}
-    (hn : ArenaWF it.f.names)
-    (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Aeneas.Std.alloc.vec.FromIteratorVec.iterToList.i1119723768.LeapRefinement.Host.Twin.Bodies.L019_0 it acc).eval
-      (Twin.Body.Aeneas.Std.alloc.vec.FromIteratorVec.iterToList.i1119723768.LeapRefinement.Host.Twin.Bodies.L019_0 it acc).entry q =
-        Result.ok (out, rest)) :
-    alloc.vec.FromIteratorVec.iterToList
-      (core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator
-        (core.iter.traits.iterator.IteratorRange core.iter.range.StepUsize)
-        error.Diagnostic.attach.closure.Insts.CoreOpsFunctionFnMutTupleUsizeArcStr)
-      it acc = Result.ok out := by
-  rw [Twin.Body.Aeneas.Std.alloc.vec.FromIteratorVec.iterToList.i1119723768.LeapRefinement.Host.Twin.Bodies.L019_0.eq_body] at run
-  let inst := core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator
-    (core.iter.traits.iterator.IteratorRange core.iter.range.StepUsize)
-    error.Diagnostic.attach.closure.Insts.CoreOpsFunctionFnMutTupleUsizeArcStr
-  let spec (_ : Unit)
-      (p : core.iter.adapters.map.Map (core.ops.range.Range Usize) error.Diagnostic.attach.closure × List (alloc.sync.Arc Str))
-      (start : Cursor pureSignature) (res : List (alloc.sync.Arc Str)) (finish : Cursor pureSignature) :=
-    (∃ used, start = used ++ finish) ∧
-      (ArenaWF p.1.f.names → AllReplies (LegalReply pureClosures own) start →
-        alloc.vec.FromIteratorVec.iterToList inst p.1 p.2 = Result.ok res)
-  apply (Body.mutual_spec (spec := spec) _ ?_ () (it, acc) q out rest run).2 hn legal
-  intro _ ⟨it, acc⟩ calls ih start value finish run
-  refine ⟨member_prefix (fun j x q w mid c => (ih j x q w mid c).1) _ _ run, ?_⟩
-  intro hn legal
-  dsimp only at run ⊢
-  rw [alloc.vec.FromIteratorVec.iterToList.eq_def]
-  obtain ⟨⟨mo, itNext⟩, mid1, step, run⟩ := MBody.evalWith_bind_ok run
-  obtain ⟨⟨ro, rng'⟩, hrng, step⟩ := bind_lift_ok step
-  have hmap : inst.next it = Result.ok (mo, itNext) ∧ itNext.f = it.f ∧
-      AllReplies (LegalReply pureClosures own) mid1 := by
-    dsimp only [inst, core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator]
-    unfold core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.next StdModel.mapIterator StdModel.mapNext
-    dsimp only
-    rw [hrng, bind_ok]
-    dsimp! (config := {zeta := true, iota := true, proj := true}) only
-    cases ro with
-    | none =>
-      dsimp only at step ⊢
-      obtain ⟨fin, rfl⟩ := MBody.evalWith_lift_ok step
-      refine ⟨fin, ?_, legal⟩
-      cases Result.ok_injective fin
-      rfl
-    | some idx =>
-      dsimp only at step ⊢
-      obtain ⟨⟨y, f'⟩, mid2, crun, done⟩ := bind_body_ok step
-      obtain ⟨csrc, hf'⟩ := attach_closure_call_mut_src hn legal crun
-      rw [csrc, bind_ok]
-      obtain ⟨_, pre⟩ := body_prefix _ _ crun
-      obtain ⟨fin, rfl⟩ := MBody.evalWith_lift_ok done
-      refine ⟨fin, ?_, allReplies_suffix (pre ▸ legal)⟩
-      cases Result.ok_injective fin
-      exact hf'
-  rw [hmap.1, bind_ok]
-  cases mo with
-  | none =>
-    exact (MBody.evalWith_lift_ok run).1
-  | some y =>
-    exact (ih () (itNext, y :: acc) mid1 value finish (MBody.evalWith_call_ok run)).2
-      (hmap.2.1.symm ▸ hn) hmap.2.2
-
 private theorem diagnostic_attach_flat_src
     {d d' : error.Diagnostic} {t : term.Terms} {ev : env.Environment}
     {own : Option InputId} {q rest : Cursor pureSignature}
@@ -812,9 +722,10 @@ private theorem diagnostic_attach_flat_src
     replace legal := allReplies_suffix (pre2 ▸ legal)
     obtain ⟨leg, hleg, run⟩ := body_bind_lift_ok run
     rw [hleg, bind_ok]
-    obtain ⟨⟨pres, leg1⟩, _, presRun, run⟩ := body_bind_ok run
-    obtain ⟨_, pre3⟩ := body_prefix _ _ presRun
-    refine (substitute_bind (a := (pres, leg1)) (P := fun _ => True) (Q := fun _ => True) ?_ (fun _ => ?_)).1
+    obtain ⟨nms, hnms, run⟩ := body_bind_lift_ok run
+    rw [hnms, bind_ok]
+    obtain ⟨⟨pres, leg1, nms1⟩, _, presRun, run⟩ := body_bind_ok run
+    refine (substitute_bind (a := (pres, leg1, nms1)) (P := fun _ => True) (Q := fun _ => True) ?_ (fun _ => ?_)).1
     · cases hp : d.presentation with
       | Text s =>
         rw [hp] at presRun; dsimp only at presRun ⊢
@@ -823,45 +734,13 @@ private theorem diagnostic_attach_flat_src
         rw [hp] at presRun; dsimp only at presRun ⊢
         obtain ⟨y, hy, presRun⟩ := body_bind_lift_ok presRun
         rw [hy, bind_ok]
-        obtain ⟨leg2, _, l1Run, presRun⟩ := body_bind_ok presRun
+        obtain ⟨⟨leg2, nms2⟩, _, l1Run, presRun⟩ := body_bind_ok presRun
         have l1Src := error.Diagnostic.attach_loop1_src ht.packed.base ht.extra.base
-          ht.level_args.base ht.nats.base ht.strs.base legal l1Run
+          ht.level_args.base ht.nats.base ht.strs.base hn.base legal l1Run
         rw [l1Src, bind_ok]
+        simp only [Aeneas.Std.uncurry_apply_pair]
         exact ⟨(body_lift_ok presRun).1, trivial⟩
-    · replace legal := allReplies_suffix (pre3 ▸ legal)
-      simp only [Aeneas.Std.uncurry_apply_pair]
-      obtain ⟨a, ha, run⟩ := body_bind_lift_ok run
-      obtain ⟨len1, hlen1, run⟩ := body_bind_lift_ok run
-      obtain ⟨m, hm2, run⟩ := body_bind_lift_ok run
-      rw [ha, bind_ok, hlen1, bind_ok]
-      change Result.ok { iter := { start := 0#usize, «end» := len1 }, f := ev } = Result.ok m at hm2
-      cases Result.ok_injective hm2
-      rw [show core.iter.traits.iterator.Iterator.map.default
-        (core.iter.traits.iterator.IteratorRange core.iter.range.StepUsize)
-        error.Diagnostic.attach.closure.Insts.CoreOpsFunctionFnMutTupleUsizeArcStr
-        { start := 0#usize, «end» := len1 } ev =
-        Result.ok { iter := { start := 0#usize, «end» := len1 }, f := ev } from rfl, bind_ok]
-      obtain ⟨v, _, colRun, run⟩ := body_bind_ok run
-      have hcol : core.iter.traits.iterator.Iterator.collect.default
-          (core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator
-            (core.iter.traits.iterator.IteratorRange core.iter.range.StepUsize)
-            error.Diagnostic.attach.closure.Insts.CoreOpsFunctionFnMutTupleUsizeArcStr)
-          (core.iter.traits.collect.FromIteratorVec (alloc.sync.Arc Str))
-          { iter := { start := 0#usize, «end» := len1 }, f := ev } = Result.ok v := by
-        unfold core.iter.traits.iterator.Iterator.collect.default
-          core.iter.traits.collect.FromIteratorVec
-          alloc.vec.FromIteratorVec.from_iter
-          core.iter.traits.collect.IntoIterator.Blanket
-          core.iter.traits.collect.IntoIterator.Blanket.into_iter
-        dsimp only
-        obtain ⟨w, hw, colRun⟩ := body_bind_lift_ok colRun
-        change Result.ok { iter := { start := 0#usize, «end» := len1 }, f := ev } = Result.ok w at hw
-        cases Result.ok_injective hw
-        obtain ⟨xs, _, ilRun, colRun⟩ := body_bind_ok colRun
-        have ilSrc := attach_names_iterToList_src hn legal ilRun
-        rw [bind_ok, ilSrc, bind_ok]
-        exact (body_lift_ok colRun).1
-      rw [hcol, bind_ok]
+    · simp only [Aeneas.Std.uncurry_apply_pair]
       exact ⟨(body_lift_ok run).1, trivial⟩
 
 /-- Flat-base replay of `error.ErrorDiagnostic.attach`. -/

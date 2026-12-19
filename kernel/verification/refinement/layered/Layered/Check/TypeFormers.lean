@@ -283,17 +283,19 @@ private theorem former_free_whnf {ck : check.Checker} {e i ty : U32}
 
 private theorem former_not_pi {s : scope_backend.Storage} {e : U32}
     {nv : scope_backend.NodeView} {n : expr_ast.Node}
+    (hw : TermStoreWF s)
     (view : scope_backend.Storage.view_node s e = .ok nv)
     (cell : termCell s e.val = some n) (nonPi : ∀ a b, nv ≠ .Pi a b) :
     ∀ a b, n ≠ .Pi a b := by
   intro a b eq
   subst n
-  have inv := view_node_cell view cell
+  have inv := view_node_cell hw.packed hw.extra view cell
   cases nv <;> simp at inv
   exact nonPi _ _ rfl
 
 private theorem former_redex {ck ck' : check.Checker} {e w : U32}
     {W : World} {T : LocalTable} {Δ : Ctx} {F : Nat → Prop}
+    (hwf : TermStoreWF ck.en.t.scope)
     (hw : check.Checker.whnf ck e = .ok (.Ok w, ck')) (hne : w ≠ e)
     (cert : WhnfCert W T Δ e w)
     (cells : ∀ n, termCell ck.en.t.scope e.val = some n → W.node e = some n)
@@ -306,7 +308,7 @@ private theorem former_redex {ck ck' : check.Checker} {e w : U32}
   obtain ⟨v, view, call⟩ := bind_eq_ok call
   obtain ⟨raw, read, -⟩ := id scope
   obtain ⟨n, cell⟩ := rawTermDenotes_cell read
-  have eq := view_node_cell view cell
+  have eq := view_node_cell hwf.packed hwf.extra view cell
   refine ⟨n, cell, ?_⟩
   cases v with
   | Bound i =>
@@ -348,7 +350,7 @@ private theorem former_ensure_sort {G : Ghost} {Δ : Ctx} {ck ck' : check.Checke
       cases hl
       obtain ⟨raw, hraw⟩ := hq.outer.store.terms.decodes w hlt
       obtain ⟨n, hn⟩ := rawTermDenotes_cell hraw
-      exact ⟨G1, w, hq, hck, (view_node_cell hview hn) ▸ hn, hwc, ⟨_, hw⟩, hlt, hclean⟩
+      exact ⟨G1, w, hq, hck, (view_node_cell hq.outer.store.terms.store.packed hq.outer.store.terms.store.extra hview hn) ▸ hn, hwc, ⟨_, hw⟩, hlt, hclean⟩
     | _ =>
       unwind h
       cases (Prod.mk.inj (Result.ok_injective h)).1
@@ -538,6 +540,7 @@ theorem TeleSteps.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx}
 /-- `Checker::annotation` (`check.rs`): the term `p` is a checker local's free variable, and the
 annotation is that local's type. -/
 theorem annotation_ok {ck : check.Checker} {p pt : U32}
+    (hpwf : ArenaWF ck.en.t.scope.packed)
     (h : check.Checker.annotation ck p = Result.ok pt) :
     ∃ (i : U32) (o : Option U32), termCell ck.en.t.scope p.val = some (.Free i) ∧
       ck.en.locals.val[i.val]? = some (pt, o) := by
@@ -563,7 +566,7 @@ theorem annotation_ok {ck : check.Checker} {p pt : U32}
       scope_backend.PackedNode.decode_view at hview
     simp only [lift, bind_ok] at hview
     obtain ⟨node, hpacked, hview⟩ := bind_eq_ok hview
-    have hc := arenaCell_of_index (α := scope_backend.PackedNode) hpacked
+    have hc := hpwf.arenaCell_of_packed_uncached hpacked
     rw [cast_usize_val] at hc
     cases hk : node.kind <;> simp only [hk] at hview
     case Free =>
@@ -886,7 +889,7 @@ private theorem former_binder_ok {ck : check.Checker} {np count : Usize} {first 
             have := Result.ok_injective hF4
             simp only [Sum.inl.injEq, Prod.mk.injEq] at this
             exact this
-          obtain ⟨li, lo, hcli, hli⟩ := annotation_ok hpt
+          obtain ⟨li, lo, hcli, hli⟩ := annotation_ok ho.store.terms.store.packed hpt
           have hpmem : p ∈ params.val := List.mem_of_getElem? (vec_index hp)
           cases s3 with
           | inr p1 =>
@@ -1144,7 +1147,7 @@ theorem former_tele_loop_ok :
   obtain ⟨nv, hview, hC⟩ := bind_eq_ok h0
   obtain ⟨rty, hrty⟩ := ho.decodes hty1
   obtain ⟨n, hcell⟩ := rawTermDenotes_cell hrty
-  have hnv := view_node_cell hview hcell
+  have hnv := view_node_cell ho.store.terms.store.packed ho.store.terms.store.extra hview hcell
   split at hC
   · rename_i a b
     subst n
@@ -1394,7 +1397,7 @@ theorem former_tele_loop_ok :
             · exact .inl h
             · by_cases same : val = ty2
               · exact .inl same
-              have shape := former_redex hwh same h (fun _ hc => hq3.xN.cells _ _ hc) hR2 free1
+              have shape := former_redex hq2.outer.store.terms.store hwh same h (fun _ hc => hq3.xN.cells _ _ hc) hR2 free1
               refine .inr ⟨h.mono hq4.wx hq4.ghost.locals, shape.grow (hq3.trans hq4).xN,
                 fun V U S' F' ext grow => hclw V U S' F' (hq4.wx.trans ext)
                   (fun c l v h => grow c l v (hq4.ghost.locals c l v h))⟩
@@ -1450,7 +1453,7 @@ theorem former_tele_loop_ok :
             · exact hq0L
             · exact hqs'L q hq
   · rename_i nonPi
-    have hnotPi := former_not_pi hview hcell nonPi
+    have hnotPi := former_not_pi ho.store.terms.store hview hcell nonPi
     exact former_tele_stop (np := np) (first := first) hinv ho hcell hnotPi hparams hil hgI hC
 
 /-- The locals a former's telescope binds are opened in order: binders at or past the parameters are
@@ -1631,7 +1634,7 @@ theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32
       by_cases same : w = ty
       · exact .inl same
       have cert := hc.resolve_left same
-      have shape := former_redex hw same cert (fun _ h => hq1.xN.cells _ _ h) hRty (fun _ h => h.elim)
+      have shape := former_redex ho.store.terms.store hw same cert (fun _ h => hq1.xN.cells _ _ h) hRty (fun _ h => h.elim)
       refine .inr ⟨cert.mono hq2.wx hq2.ghost.locals, shape.grow (hq1.trans hq2).xN,
         fun V U S' F' ext grow => hclw V U S' F' (hq2.wx.trans ext)
           (fun c l v h => grow c l v (hq2.ghost.locals c l v h))⟩
@@ -1926,7 +1929,7 @@ theorem check_type_formers_loop_ok (np : Usize) :
                   by_cases same : s = tyF
                   · exact .inl same
                   have cert := hscert.resolve_left same
-                  refine .inr ⟨cert, (former_redex hwhSort same cert (fun _ h => hq3.xN.cells _ _ h) hRF ?_).grow hq3.xN⟩
+                  refine .inr ⟨cert, (former_redex hq2.outer.store.terms.store hwhSort same cert (fun _ h => hq3.xN.cells _ _ h) hRF ?_).grow hq3.xN⟩
                   rintro i (h | ⟨q, hq, rfl⟩)
                   · exact h.elim
                   obtain ⟨_, ty, val, -, hit, -⟩ := forall₂_mem_right hqsF hq

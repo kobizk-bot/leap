@@ -3,12 +3,17 @@ module
 
 public import LeapRefinement.Host.Generated.Bodies.L043_0
 public import LeapRefinement.Host.ReadsWithin
+public import LeapRefinement.Host.Generated.Reads.L002_3
+public import LeapRefinement.Host.Generated.Reads.L003_4
+public import LeapRefinement.Host.Generated.Reads.L005_0
+public import LeapRefinement.Host.Generated.Reads.L009_0
+public import LeapRefinement.Host.Generated.Reads.L010_0
 public import LeapRefinement.Host.Generated.Reads.L042_0
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L043_0 Kernel.inductive.add_typed
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L043_0 Kernel.parse.checkers.Checkers.run
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L043_0 Kernel.inductive.add_typed_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L043_0 Kernel.parse.checkers.Checkers.start
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L043_0

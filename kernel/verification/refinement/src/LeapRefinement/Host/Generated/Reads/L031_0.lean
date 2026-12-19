@@ -3,27 +3,35 @@ module
 
 public import LeapRefinement.Host.Generated.Bodies.L031_0
 public import LeapRefinement.Host.ReadsWithin
-public import LeapRefinement.Host.Generated.Reads.L002_7
-public import LeapRefinement.Host.Generated.Reads.L003_8
-public import LeapRefinement.Host.Generated.Reads.L004_7
-public import LeapRefinement.Host.Generated.Reads.L005_2
+public import LeapRefinement.Host.Generated.Reads.L000_3
+public import LeapRefinement.Host.Generated.Reads.L001_2
+public import LeapRefinement.Host.Generated.Reads.L003_4
+public import LeapRefinement.Host.Generated.Reads.L003_6
+public import LeapRefinement.Host.Generated.Reads.L004_3
+public import LeapRefinement.Host.Generated.Reads.L005_4
 public import LeapRefinement.Host.Generated.Reads.L005_5
 public import LeapRefinement.Host.Generated.Reads.L006_0
-public import LeapRefinement.Host.Generated.Reads.L007_0
-public import LeapRefinement.Host.Generated.Reads.L022_0
-public import LeapRefinement.Host.Generated.Reads.L023_1
-public import LeapRefinement.Host.Generated.Reads.L027_0
-public import LeapRefinement.Host.Generated.Reads.L028_0
+public import LeapRefinement.Host.Generated.Reads.L006_1
+public import LeapRefinement.Host.Generated.Reads.L006_2
+public import LeapRefinement.Host.Generated.Reads.L006_5
+public import LeapRefinement.Host.Generated.Reads.L011_0
+public import LeapRefinement.Host.Generated.Reads.L012_1
+public import LeapRefinement.Host.Generated.Reads.L025_0
 public import LeapRefinement.Host.Generated.Reads.L030_0
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L031_0 Kernel.check.check_declaration_loop
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L031_0 Kernel.inductive.Nested.check_zero_rank
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L031_0 Kernel.inductive.check_computation_rules_loop
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L031_0 Kernel.inductive.recursor_declarations
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L031_0 Kernel.native.record_loop
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L031_0 Kernel.parse.query.Input.query_loop0_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L031_0 Kernel.inductive.Nested.check_original_ctors
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L031_0 Kernel.inductive.Nested.check_zero_rank_inner
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L031_0 Kernel.inductive.check_recursor_rules
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L031_0 Kernel.inductive.motive_infos
+derive_reads_mutual_sites Generated Kernel.native.authorized
+derive_reads_mutual_member Generated Kernel.native.authorized 0
+derive_reads_mutual_member Generated Kernel.native.authorized 1
+derive_reads_mutual_member Generated Kernel.native.authorized 2
+derive_reads_mutual_finish Generated Kernel.native.authorized
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L031_0 Kernel.native.authorized Kernel.native.verify_loop Kernel.native.verify
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L031_0 Kernel.parse.artifact.replay
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L031_0

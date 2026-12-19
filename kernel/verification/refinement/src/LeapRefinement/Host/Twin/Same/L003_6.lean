@@ -4,7 +4,10 @@ module
 public import LeapRefinement.Host.Twin.Bodies.L003_6
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
-public import LeapRefinement.Host.Twin.Same.L002_0
+public import LeapRefinement.Host.Twin.Same.L000_8
+public import LeapRefinement.Host.Twin.Same.L000_9
+public import LeapRefinement.Host.Twin.Same.L001_7
+public import LeapRefinement.Host.Twin.Same.L002_4
 public import LeapRefinement.Host.Twin.Same.L002_5
 public import LeapRefinement.Host.Twin.Same.L002_6
 import all Aeneas.Std.Alloc.Vec.IntoIter
@@ -12,16 +15,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.Input.refresh_context_loop
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.Input.screen_copy_name
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.ModuleViews.canonical_ranks_loop0
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.ModuleViews.release_dependents_loop
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.bootstrap.Input.bootstrap_layout_matches
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.prop_cheap_loop0
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.prop_cheap_loop1
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.prop_cheap_loop2
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.quotient.family
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.quotient.first_constructor
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.quotient.single_inductive
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.may_contain_atom
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.scope_backend.Storage.seal_shared
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeNodeView.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.scope_backend.Storage.view_node
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.scope_backend.StorageView.polymorphic_at
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.snapshot.encode.write_hints_extending_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.synthetic.known
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.term.Terms.Insts.CoreDefaultDefault.default
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.term.Terms.max
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.term.Terms.succ
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.term.Universes.imax
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.term.Universes.level_le
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L003_6

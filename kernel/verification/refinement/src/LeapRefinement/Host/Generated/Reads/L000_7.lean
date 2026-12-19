@@ -8,8 +8,6 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_7 Kernel.parse.views.Input.repeated
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_7 Kernel.parse.views.Input.visible_constant
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_7 Kernel.parse.views.ModuleViews.add_module_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_7 Kernel.parse.views.ModuleViews.includes
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_7 Kernel.parse.views.ModuleViews.name_precedes
@@ -20,4 +18,6 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_7 Kernel.pa
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_7 Kernel.parse.views.bootstrap.Input.restore_bootstrap_copy
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_7 Kernel.scope_backend.FrozenStorage.renew_pages
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_7 Kernel.scope_backend.FrozenStorage.shared_page_bytes
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_7 Kernel.scope_backend.Storage.extra_uncached
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000_7 Kernel.scope_backend.Storage.free_bound_lookup_base_loop
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L000_7

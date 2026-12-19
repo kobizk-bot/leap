@@ -49,19 +49,17 @@ theorem checker_pi_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w a b :
       obtain ⟨⟨rfl, rfl, rfl⟩, rfl⟩ := h'
       obtain ⟨raw, hraw⟩ := hq.outer.store.terms.decodes _ hlt
       obtain ⟨node, hcell⟩ := rawTermDenotes_cell hraw
-      exact ⟨G1, hq, hck, (view_node_cell hn hcell) ▸ hcell, hc, hcl, fun F nativeAuthorizedFrame hL hR => hq.scoped hcl hlt nativeAuthorizedFrame hL hR, hloc⟩
+      exact ⟨G1, hq, hck, (view_node_cell hq.outer.store.terms.store.packed hq.outer.store.terms.store.extra hn hcell) ▸ hcell, hc, hcl, fun F nativeAuthorizedFrame hL hR => hq.scoped hcl hlt nativeAuthorizedFrame hL hR, hloc⟩
     | _ =>
       unwind h
       cases (Prod.mk.inj (Result.ok_injective h)).1
 
 /-- `Checker::is_whnf` accepts a Π node. -/
 theorem is_whnf_pi {ck : check.Checker} {e a b : U32}
+    (hpwf : ArenaWF ck.en.t.scope.packed)
     (hc : termCell ck.en.t.scope e.val = some (.Pi a b)) : check.Checker.is_whnf ck e = Result.ok true := by
   obtain ⟨p, hp⟩ := termCell_packed hc
-  have hidx := arena_index_of_cell (i := UScalar.cast .Usize e) (by rwa [cast_usize_val])
-  change verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-    scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord ck.en.t.scope.packed
-    (UScalar.cast .Usize e) = Result.ok p at hidx
+  have hidx := hpwf.packed_uncached_of_arenaCell (i := UScalar.cast .Usize e) (by rwa [cast_usize_val])
   have hview : scope_backend.Storage.view_node ck.en.t.scope e = Result.ok (.Pi a b) := by
     rw [termCell_eq, hp, Option.bind_some] at hc
     unfold packedTerm at hc
@@ -75,14 +73,16 @@ theorem is_whnf_pi {ck : check.Checker} {e a b : U32}
 
 /-- `Checker::whnf` returns a literal Π and its input checker unchanged. -/
 theorem checker_whnf_pi {ck ck' : check.Checker} {e w a b : U32}
+    (hpwf : ArenaWF ck.en.t.scope.packed)
     (hc : termCell ck.en.t.scope e.val = some (.Pi a b))
     (h : check.Checker.whnf ck e = Result.ok (.Ok w, ck')) : w = e ∧ ck' = ck := by
-  simp only [check.Checker.whnf, check.Checker.reduce, is_whnf_pi hc, bind_ok, ↓reduceIte,
+  simp only [check.Checker.whnf, check.Checker.reduce, is_whnf_pi hpwf hc, bind_ok, ↓reduceIte,
     check.Checker.certify, Aeneas.Std.uncurry_apply_pair, Result.ok.injEq, Prod.mk.injEq, core.result.Result.Ok.injEq] at h
   exact ⟨h.1.symm, h.2.symm⟩
 
 /-- `Checker::pi` inspects a literal Π without changing the node or checker. -/
 theorem checker_pi_literal {ck ck' : check.Checker} {e w a b a' b' : U32}
+    (hpwf : ArenaWF ck.en.t.scope.packed)
     (hc : termCell ck.en.t.scope e.val = some (.Pi a' b'))
     (h : check.Checker.pi ck e = Result.ok (.Ok (w, a, b), ck')) : w = e ∧ ck' = ck := by
   unfold check.Checker.pi at h
@@ -90,7 +90,7 @@ theorem checker_pi_literal {ck ck' : check.Checker} {e w a b a' b' : U32}
   cases r with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
   | Ok val =>
-    obtain ⟨he, heq⟩ := checker_whnf_pi hc hwh
+    obtain ⟨he, heq⟩ := checker_whnf_pi hpwf hc hwh
     rw [← he]
     simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
     peel h as ⟨n, hn⟩
@@ -286,7 +286,7 @@ theorem binder_locals_loop_ok :
       obtain ⟨G1, hq1, hck, hcell, hwc, hcl1, hsc1, hloc1⟩ := checker_pi_ok hinv ho hty hpi
       have hstep : PiStep (engineWorld ck.en) G1.locals Δ (termCell c.en.t.scope) ty binder :=
         PiStep.of_cert (ho.cell hty) hwc hcl1
-          fun _ _ hc => (checker_pi_literal hc hpi).1
+          fun _ _ hc => (checker_pi_literal ho.store.terms.store.packed hc hpi).1
       obtain ⟨rbd, hrbd⟩ := hq1.outer.decodes (termCell_some_lt hq1.outer.store.terms.store.packed hcell)
       obtain ⟨ra, rb, rfl, hra, hrb⟩ := raw_inv hcell hrbd
       obtain ⟨⟨a1, ckU⟩, hun, h⟩ := bind_eq_ok h
@@ -294,7 +294,7 @@ theorem binder_locals_loop_ok :
       have hgI1 : GadgetsInv ck.en.t rows ck.gadgets := hgI.of_eq (by rw [hck]) hq1.xN hq1.xL
       obtain ⟨g, rfl, hsome, hnone, hunr⟩ := unannotated_ok hq1.outer.store.terms.store hun
       have hgg : GadgetsInv ck.en.t rows (some g) :=
-        gadgets_after hq1.outer.env.table hgI1 hsome hnone
+        gadgets_after hq1.outer.store.terms.store hq1.outer.env.table hgI1 hsome hnone
       obtain ⟨ra1, hra1, hUn⟩ := hunr ra hra
       obtain ⟨⟨r1, ck2⟩, hcl, h⟩ := bind_eq_ok h
       simp only [Aeneas.Std.uncurry_apply_pair] at h
@@ -336,9 +336,9 @@ theorem binder_locals_loop_ok :
           GadgetsStep.trans (.inl (by rw [hck]))
             (GadgetsStep.trans
               (GadgetsStep.of_call (c := ck) (d := { ck2 with en := { ck2.en with t := t } })
-                hsome hnone hg2' hq23.xN hq23.xL hq23.env hq23.context)
-              hstabR hqR.xN hqR.xL hqR.env hqR.context)
-            hqK.xN hqK.xL hqK.env hqK.context
+                hsome hnone hg2' hq1.outer.store.terms.store hq3.outer.store.terms.store hq23.xN hq23.xL hq23.env hq23.context)
+              hstabR hq3.outer.store.terms.store hqR.outer.store.terms.store hqR.xN hqR.xL hqR.env hqR.context)
+            hq1.outer.store.terms.store hqR.outer.store.terms.store hqK.xN hqK.xL hqK.env hqK.context
         refine ⟨G', (x, ra1) :: qs', hq13.trans hqR, hgR, hstepC,
           (by rw [List.append_assoc] at hrunR; exact hrunR),
           fun q hq => ?_,
@@ -373,7 +373,7 @@ theorem binder_locals_loop_ok :
           cases r <;> try trivial
           cases hr with
           | pi node hA hB =>
-            obtain ⟨he, heq⟩ := checker_pi_literal node hpi
+            obtain ⟨he, heq⟩ := checker_pi_literal ho.store.terms.store.packed node hpi
             subst binder ck
             cases Option.some.inj (hcell.symm.trans node)
             cases hrb.functional hB
@@ -508,7 +508,7 @@ theorem instantiate_pis_loop_ok :
       have hq12 := hq1.trans hq2
       have hstep : PiStep (engineWorld ck.en) G1.locals Δ (termCell c.en.t.scope) ty binder :=
         PiStep.of_cert (ho.cell hty) hwc hcl1
-          fun _ _ hc => (checker_pi_literal hc hpi).1
+          fun _ _ hc => (checker_pi_literal ho.store.terms.store.packed hc hpi).1
       refine ⟨G', hq12.trans hqR, by rw [hgR]; change ck.gadgets = c.gadgets; rw [hck], htyR,
         .cons (hstep.mono hqK.wx hqK.ghost.locals (hq1.xN.trans hqK.xN)) (hqK.xN.cells _ _ hcell) (hrb.mono hqK.xN.cells)
           (hr2.mono hqR.xN.cells) hinst, fun F nativeAuthorizedFrame hL hR hps => ?_, hlocR.trans hloc1⟩
@@ -563,19 +563,19 @@ theorem index_locals_loop_ok :
     obtain ⟨nv, hview, hs⟩ := bind_eq_ok hs
     obtain ⟨rbd, hrbd⟩ := hq1.outer.decodes hwlt
     obtain ⟨n, hcell⟩ := rawTermDenotes_cell hrbd
-    have hnv := view_node_cell hview hcell
+    have hnv := view_node_cell hq1.outer.store.terms.store.packed hq1.outer.store.terms.store.extra hview hcell
     cases nv with
     | Pi a b =>
       subst n
       have hstep : PiStep (engineWorld ck.en) G1.locals Δ (termCell c.en.t.scope) ty w :=
         PiStep.of_cert (ho.cell hty) hwc hclw
-          fun _ _ hc => (checker_whnf_pi hc hw).1
+          fun _ _ hc => (checker_whnf_pi ho.store.terms.store.packed hc hw).1
       obtain ⟨ra, rb, rfl, hra, hrb⟩ := raw_inv hcell hrbd
       obtain ⟨⟨a1, ckU⟩, hun, hs⟩ := bind_eq_ok hs
       simp only [Aeneas.Std.uncurry_apply_pair] at hs
       obtain ⟨g, rfl, hsome, hnone, hunr⟩ := unannotated_ok hq1.outer.store.terms.store hun
       have hgg : GadgetsInv ck.en.t rows (some g) :=
-        gadgets_after hq1.outer.env.table hgI1 hsome hnone
+        gadgets_after hq1.outer.store.terms.store hq1.outer.env.table hgI1 hsome hnone
       obtain ⟨ra1, hra1, hUn⟩ := hunr ra hra
       obtain ⟨⟨r1, ck2⟩, hcl, hs⟩ := bind_eq_ok hs
       simp only [Aeneas.Std.uncurry_apply_pair] at hs
@@ -622,9 +622,9 @@ theorem index_locals_loop_ok :
           GadgetsStep.trans (.inl (by rw [hck]))
             (GadgetsStep.trans
               (GadgetsStep.of_call (c := ck) (d := { ck2 with en := { ck2.en with t := t } })
-                hsome hnone hg2' hq23.xN hq23.xL hq23.env hq23.context)
-              hstabR hqR.xN hqR.xL hqR.env hqR.context)
-            hqK.xN hqK.xL hqK.env hqK.context
+                hsome hnone hg2' hq1.outer.store.terms.store hq3.outer.store.terms.store hq23.xN hq23.xL hq23.env hq23.context)
+              hstabR hq3.outer.store.terms.store hqR.outer.store.terms.store hqR.xN hqR.xL hqR.env hqR.context)
+            hq1.outer.store.terms.store hqR.outer.store.terms.store hqK.xN hqK.xL hqK.env hqK.context
         refine ⟨G', (x, ra1) :: qs', hq13.trans hqR, hgR, hstepC,
           (by rw [List.append_assoc] at hrunR; exact hrunR),
           fun q hq => ?_, fun F hF hL hR => ?_, ⟨eF,
@@ -874,8 +874,8 @@ theorem motive_info_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {i : indu
       (.of_same_locals hloc35)).trans hq6 (.of_push hlocMo hrep6))
   have hstep06 : GadgetsStep ck ck6 :=
     GadgetsStep.trans (.inl hg1)
-      (GadgetsStep.trans hstab2 (.inl hgF) hq26.xN hq26.xL hq26.env hq26.context)
-      hq16.xN hq16.xL hq16.env hq16.context
+      (GadgetsStep.trans hstab2 (.inl hgF) hq2.outer.store.terms.store hq6.outer.store.terms.store hq26.xN hq26.xL hq26.env hq26.context)
+      hq1.outer.store.terms.store hq6.outer.store.terms.store hq16.xN hq16.xL hq16.env hq16.context
   refine ⟨G6, val, eI, qsI, xM, xMo, hq06, hgI2.of_eq hgF hq26.xN hq26.xL,
     hstep06, by rw [← hlenI],
     hinst.mono hq16.wx hq16.ghost.locals hq16.xN,
@@ -1030,7 +1030,7 @@ theorem motive_infos_loop_ok (params levels : Slice U32) (elim : U32) :
           (fun j hj => (hcls j (by rw [hcons]; exact List.mem_cons_of_mem _ hj)).mono hq1.xN fun _ h => h) hgI1
       refine ⟨G', info :: rest, (qsI ++ [(xM, majorRaw i.d.name levels.val pqs qsI),
           (xMo, motiveRaw qsI xM (majorRaw i.d.name levels.val pqs qsI) elim)]) ++ qs', hq1.trans hqR,
-        hgIR, hstab1.trans hstabR hqR.xN hqR.xL hqR.env hqR.context,
+        hgIR, hstab1.trans hstabR hq1.outer.store.terms.store hqR.outer.store.terms.store hqR.xN hqR.xL hqR.env hqR.context,
         by rw [hinfR, hiv]; simp, ?_, by simpa using hopenR, fun q hq => ?_, hrep1.trans hqR hrepR⟩
       · rw [hcons]
         refine .cons ⟨ck.en.locals.val.length, le_refl _,
@@ -1071,7 +1071,7 @@ theorem tele_params_loop_ok (params : Slice U32) :
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
   obtain ⟨nv, hview, h⟩ := bind_eq_ok h
   obtain ⟨n, hcell⟩ := rawTermDenotes_cell hrb
-  have hnv := view_node_cell hview hcell
+  have hnv := view_node_cell ho.store.terms.store.packed ho.store.terms.store.extra hview hcell
   have hdv : (alloc.vec.Vec.deref values).val = params.val.take m := by
     rw [← hvals]; simp [alloc.vec.Vec.deref]
   have hlen : values.val.length = m := by rw [hvals]; simp; omega
@@ -1192,7 +1192,7 @@ theorem tele_fields_loop_ok :
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
   obtain ⟨nv, hview, h⟩ := bind_eq_ok h
   obtain ⟨n, hcell⟩ := rawTermDenotes_cell hrb
-  have hnv := view_node_cell hview hcell
+  have hnv := view_node_cell ho.store.terms.store.packed ho.store.terms.store.extra hview hcell
   have hdv : (alloc.vec.Vec.deref values).val = values.val := by simp [alloc.vec.Vec.deref]
   have hargs : List.Forall₂ (RawTermDenotes (termCell self.en.t.scope)) (alloc.vec.Vec.deref values).val
       (qs.map fun q => RawTerm.free q.1) := by
@@ -1224,7 +1224,7 @@ theorem tele_fields_loop_ok :
     simp only [Aeneas.Std.uncurry_apply_pair] at ho3c
     obtain ⟨g, rfl, hsome, hnone, hunr⟩ := unannotated_ok hqS.outer.store.terms.store hun
     have hgg : GadgetsInv self.en.t rows self.gadgets → GadgetsInv t rows (some g) := fun hgI =>
-      gadgets_after (ck := { self with en := { self.en with t := t } }) hqS.outer.env.table
+      gadgets_after (ck := { self with en := { self.en with t := t } }) hqS.outer.store.terms.store hqS.outer.env.table
         (hgI.mono hqS.xN hqS.xL) hsome hnone
     obtain ⟨⟨r1, ck2⟩, hcl, ho3c⟩ := bind_eq_ok ho3c
     simp only [Aeneas.Std.uncurry_apply_pair] at ho3c
@@ -1280,9 +1280,9 @@ theorem tele_fields_loop_ok :
         GadgetsStep.trans
           (GadgetsStep.trans (.inl (rfl : ({ self with en := { self.en with t := t } } : check.Checker).gadgets = self.gadgets))
             (GadgetsStep.of_call (c := { self with en := { self.en with t := t } }) (d := ck2)
-              hsome hnone hg2 hq2'.xN hq2'.xL hq2'.env hq2'.context)
-            hq2'.xN hq2'.xL hq2'.env hq2'.context)
-          hstabR hqR.xN hqR.xL hqR.env hqR.context
+              hsome hnone hg2 hqS.outer.store.terms.store hq2'.outer.store.terms.store hq2'.xN hq2'.xL hq2'.env hq2'.context)
+            hqS.outer.store.terms.store hq2'.outer.store.terms.store hq2'.xN hq2'.xL hq2'.env hq2'.context)
+          hstabR hq2'.outer.store.terms.store hqR.outer.store.terms.store hqR.xN hqR.xL hqR.env hqR.context
       refine ⟨G', (x, ra1) :: qs', rbF, hq02.trans hqR, fun hgI => hgR ((hgg hgI).of_eq hg2 hq2'.xN hq2'.xL),
         hstep0, by simpa using hrunR, free, fun q hq => ?_,
         .cons ⟨g, hstabR.keep hg2, hUn⟩ (by simpa using hpeelR), hnpR, by simpa using hrR,
@@ -1333,7 +1333,7 @@ theorem rec_tail_loop_ok (opened : alloc.vec.Vec U32) :
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
   obtain ⟨nv, hview, h⟩ := bind_eq_ok h
   obtain ⟨n, hcell⟩ := rawTermDenotes_cell hrb
-  have hnv := view_node_cell hview hcell
+  have hnv := view_node_cell ho.store.terms.store.packed ho.store.terms.store.extra hview hcell
   have hdv : (alloc.vec.Vec.deref values).val = values.val := by simp [alloc.vec.Vec.deref]
   have hargs : List.Forall₂ (RawTermDenotes (termCell self.en.t.scope)) (alloc.vec.Vec.deref values).val
       (qs.map fun q => RawTerm.free q.1) := by
@@ -1367,7 +1367,7 @@ theorem rec_tail_loop_ok (opened : alloc.vec.Vec U32) :
     simp only [Aeneas.Std.uncurry_apply_pair] at ho3c
     obtain ⟨g, rfl, hsome, hnone, hunr⟩ := unannotated_ok hqS.outer.store.terms.store hun
     have hgg : GadgetsInv self.en.t rows self.gadgets → GadgetsInv t rows (some g) := fun hgI =>
-      gadgets_after (ck := { self with en := { self.en with t := t } }) hqS.outer.env.table
+      gadgets_after (ck := { self with en := { self.en with t := t } }) hqS.outer.store.terms.store hqS.outer.env.table
         (hgI.mono hqS.xN hqS.xL) hsome hnone
     obtain ⟨⟨r1, ck2⟩, hcl, ho3c⟩ := bind_eq_ok ho3c
     simp only [Aeneas.Std.uncurry_apply_pair] at ho3c
@@ -1410,9 +1410,9 @@ theorem rec_tail_loop_ok (opened : alloc.vec.Vec U32) :
         GadgetsStep.trans
           (GadgetsStep.trans (.inl (rfl : ({ self with en := { self.en with t := t } } : check.Checker).gadgets = self.gadgets))
             (GadgetsStep.of_call (c := { self with en := { self.en with t := t } }) (d := ck2)
-              hsome hnone hg2 hq2'.xN hq2'.xL hq2'.env hq2'.context)
-            hq2'.xN hq2'.xL hq2'.env hq2'.context)
-          hstabR hqR.xN hqR.xL hqR.env hqR.context
+              hsome hnone hg2 hqS.outer.store.terms.store hq2'.outer.store.terms.store hq2'.xN hq2'.xL hq2'.env hq2'.context)
+            hqS.outer.store.terms.store hq2'.outer.store.terms.store hq2'.xN hq2'.xL hq2'.env hq2'.context)
+          hstabR hq2'.outer.store.terms.store hqR.outer.store.terms.store hqR.xN hqR.xL hqR.env hqR.context
       refine ⟨G', val :: ws, (x, ra1) :: qs', rbF, hq02.trans hqR,
         fun hgI => hgR ((hgg hgI).of_eq hg2 hq2'.xN hq2'.xL),
         hstep0, by rw [hvsR, hv1v]; simp,
@@ -1485,7 +1485,7 @@ theorem rec_field_tele_loop_ok (opened : alloc.vec.Vec U32) :
     simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
     obtain ⟨nv, hview, h⟩ := bind_eq_ok h
     obtain ⟨n, hcell⟩ := rawTermDenotes_cell hrb
-    have hnv := view_node_cell hview hcell
+    have hnv := view_node_cell ho.store.terms.store.packed ho.store.terms.store.extra hview hcell
     have hdv : (alloc.vec.Vec.deref values).val = opened.val.take m := by
       rw [← hvals]; simp [alloc.vec.Vec.deref]
     have hargs : List.Forall₂ (RawTermDenotes (termCell self.en.t.scope)) (alloc.vec.Vec.deref values).val
@@ -1538,7 +1538,7 @@ theorem rec_field_tele_loop_ok (opened : alloc.vec.Vec U32) :
           (by rw [hv1v, hvals, List.take_add_one, List.getElem?_eq_getElem hlt, hpv]; rfl) (by omega)
       have hlS : self.en.locals.val.length ≤ ({ self.en with t := t } : nbe.Engine).locals.val.length :=
         le_refl _
-      refine ⟨G', n', ws, qs', rbM, rbF, hqS.trans hqR, fun hgI => hgR (hgI.mono hqS.xN hqS.xL), GadgetsStep.trans (.inl (rfl : ({ self with en := { self.en with t := t } } : check.Checker).gadgets = self.gadgets)) hstabR hqR.xN hqR.xL hqR.env hqR.context, by omega, hn', hws, hvs, hrunR,
+      refine ⟨G', n', ws, qs', rbM, rbF, hqS.trans hqR, fun hgI => hgR (hgI.mono hqS.xN hqS.xL), GadgetsStep.trans (.inl (rfl : ({ self with en := { self.en with t := t } } : check.Checker).gadgets = self.gadgets)) hstabR hqS.outer.store.terms.store hqR.outer.store.terms.store hqR.xN hqR.xL hqR.env hqR.context, by omega, hn', hws, hvs, hrunR,
         fun q hq => le_trans hlS (hfreshR q hq), ?_, hfp, hnp, hrR, hrepR⟩
       have hsub : n' - m = (n' - (m + 1)) + 1 := by omega
       rw [hsub]
@@ -1605,7 +1605,7 @@ theorem ctor_fields_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : indu
       obtain ⟨G', qs, rbF, hq2, hgR, hstabR, hrun, free, hfr, hfp, hnp, hr2, hrep2⟩ :=
         tele_fields_loop_ok _ _ _ _ _ h fields ret ck' rfl G1 Δ hq1.inv hq1.outer _ hr1 ([] : List _)
           ⟨.nil, .nil⟩
-      refine ⟨G', rbP, qs, rbF, hq1.trans hq2, fun hgI => hgR (hgI.of_eq hg1 hq1.xN hq1.xL), GadgetsStep.trans (.inl hg1) hstabR hq2.xN hq2.xL hq2.env hq2.context,
+      refine ⟨G', rbP, qs, rbF, hq1.trans hq2, fun hgI => hgR (hgI.of_eq hg1 hq1.xN hq1.xL), GadgetsStep.trans (.inl hg1) hstabR hq1.outer.store.terms.store hq2.outer.store.terms.store hq2.xN hq2.xL hq2.env hq2.context,
         by simpa using hpeel, ⟨_, hr1.mono hq2.xN.cells⟩, by simpa using hrun, free, fun q hq => ?_,
         hfp, hnp, by simpa using hr2, (NewLocalsReplayed.of_same_locals hloc1).trans hq2 hrep2⟩
       have := hfr q hq

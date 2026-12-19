@@ -3,7 +3,9 @@ module
 
 public import LeapRefinement.Host.Generated.Bodies.L003_6
 public import LeapRefinement.Host.ReadsWithin
-public import LeapRefinement.Host.Generated.Reads.L002_0
+public import LeapRefinement.Host.Generated.Reads.L000_8
+public import LeapRefinement.Host.Generated.Reads.L000_9
+public import LeapRefinement.Host.Generated.Reads.L001_8
 public import LeapRefinement.Host.Generated.Reads.L002_5
 public import LeapRefinement.Host.Generated.Reads.L002_6
 import all Aeneas.Std.Alloc.Vec.IntoIter
@@ -11,16 +13,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.parse.views.Input.artifact_has_copy_component
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.parse.views.Input.get_dependency
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.parse.views.Input.refresh_context_loop
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.parse.views.Input.screen_copy_name
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.parse.views.ModuleViews.canonical_ranks_loop0
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.parse.views.ModuleViews.release_dependents_loop
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.parse.views.bootstrap.Input.bootstrap_layout_matches
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.parse.views.prop_cheap_loop0
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.parse.views.prop_cheap_loop1
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.parse.views.prop_cheap_loop2
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.quotient.family
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.quotient.first_constructor
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.scope_backend.Storage.rewind_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.scope_backend.Storage.same_node
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.scope_backend.Storage.seal_shared
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeNodeView.call_once
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.scope_backend.Storage.view_node
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.scope_backend.StorageView.polymorphic_at
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.snapshot.encode.write_hints_extending_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.synthetic.known
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.term.Terms.Insts.CoreDefaultDefault.default
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.term.Terms.max
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.term.Terms.succ
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L003_6
