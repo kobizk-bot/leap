@@ -241,12 +241,14 @@ fn replace(path: &std::path::Path, bytes: &[u8]) {
 }
 
 /// The key of stock's export of the fixture modules `modules` (in import order, each with its source) on `project`'s
-/// pinned data: what the export depends on, the sources and the export formats of the pinned data.
+/// pinned data: what the export depends on, the Lean toolchain, the sources, and the export formats of the pinned data.
 fn stock_key(project: &Project, modules: &[(&str, &str)]) -> String {
     let env = scratch().join(format!("verif-elab/{}-env", project.1));
     let mut h = blake3::Hasher::new();
     h.update(b"fixture-stock\0");
     h.update(project.1.as_bytes());
+    h.update(b"\0");
+    h.update(include_str!("../lean-meta/lean-toolchain").trim().as_bytes());
     for stamp in [env.join("modules/export-format"), env.join("meta/export-format")] {
         h.update(b"\0");
         h.update(&std::fs::read(&stamp).unwrap_or_else(|e| panic!("{}: {e}", stamp.display())));
