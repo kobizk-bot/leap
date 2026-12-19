@@ -539,8 +539,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn tac_delta(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let mut cs = Vec::new();
         for id in stx.arg(1).args() {
-            let Some(n) = id.ident_name() else { continue };
-            cs.push(self.resolve_global_const(n)?);
+            cs.push(self.realize_global_const_no_overload_with_info(id)?);
         }
         let names: Vec<String> = cs.iter().map(|&c| self.m.st_ref().names.display(c).to_string()).collect();
         // `{declNames}`: an array's message is its list's.

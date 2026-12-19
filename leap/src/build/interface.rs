@@ -1474,9 +1474,8 @@ mod tests {
         let prop = st.prop();
 
         // Hygienic binder names differing in macro scope nesting and counter: `x._@.M.123._hygCtx.5._hyg.17` vs `x._@.M.123._hyg.9`.
-        let hyg_a = st.names.of("x._@.M.123._hygCtx.5._hyg.17");
-        let hyg_b = st.names.of("x._@.M.123._hyg.9");
-        let hyg_y = st.names.of("y._@.M.123._hyg.9");
+        let [hyg_a, hyg_b, hyg_y] = [("x._@.M.123._hygCtx.5._hyg", 17), ("x._@.M.123._hyg", 9), ("y._@.M.123._hyg", 9)]
+            .map(|(scopes, i)| { let n = st.names.of(scopes); st.names.num(n, i) });
         let plain_x = st.names.of("x");
         let plain_y = st.names.of("y");
         assert!(st.names.has_macro_scopes(hyg_a));

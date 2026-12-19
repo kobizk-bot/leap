@@ -3111,10 +3111,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `gen_injective_theorems% T` command (`Lean/Elab/GenInjective.lean`).
     fn elab_gen_injective_theorems(&mut self, c: &Syntax) -> R<()> {
-        let Some(id) = c.arg(1).ident_name() else {
-            return err("gen_injective_theorems%: identifier expected");
-        };
-        let decl = self.resolve_global_const(id)?;
+        let decl = self.realize_global_const_no_overload_with_info(&c.arg(1))?;
         let exported = if self.module_file && self.m.st_ref().names.is_private(decl) {
             crate::modules::Exported::Absent
         } else {

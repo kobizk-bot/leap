@@ -126,6 +126,7 @@ pub(in crate::elab) enum Part<'a> {
     Exception(&'a crate::meta::Ex),
     Syntaxes(&'a [Syntax]),
     Goal(u32),
+    Exprs(&'a [Expr]),
 }
 
 impl Part<'_> {
@@ -179,6 +180,7 @@ impl Part<'_> {
                 let mvar = rt.elab().m.st().mvar(g);
                 Obj::<P>::goal(boundary::lean_expr(&mut rt.host, mvar))
             }
+            Self::Exprs(es) => Obj::<P>::exprs(exprs(h, es)),
         })
     }
 }
@@ -337,6 +339,7 @@ impl<C: Core> Elab<C> {
                 Part::Values(vs) => roots.extend(vs.values()),
                 Part::Defaults(ds) => roots.extend(ds.iter().map(|d| d.2)),
                 Part::Goal(g) => roots.push(self.m.st().mvar(*g)),
+                Part::Exprs(es) => roots.extend(*es),
                 _ => {}
             }
         }

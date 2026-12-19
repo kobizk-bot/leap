@@ -1908,9 +1908,8 @@ mod diagnostic_tests {
         let [p, s, q, r, other] = [p, s, q, r, other].map(|n| st.lam(n, crate::expr::BI::Default, prop, body));
         let [shared, distinct, split, collapsed, foreign] = [(p, p), (p, s), (q, r), (q, q), (q, other)].map(|(f, a)| st.app(f, a));
         let t = st.names.of("t");
-        let c1 = st.names.of("x._@.Mod.111._hygCtx._hyg.19");
-        let c2 = st.names.of("x._@.Mod.222._hygCtx._hyg.19");
-        let c1_other = st.names.of("x._@.Mod.111._hygCtx._hyg.20");
+        let [c1, c2, c1_other] = [("x._@.Mod.111._hygCtx._hyg", 19), ("x._@.Mod.222._hygCtx._hyg", 19), ("x._@.Mod.111._hygCtx._hyg", 20)]
+            .map(|(scopes, i)| { let n = st.names.of(scopes); st.names.num(n, i) });
         let [l1, l2, l1_other] = [c1, c2, c1_other].map(|n| st.lam(n, crate::expr::BI::Default, prop, body));
         let [ctx_same, ctx_diff, ctx_one] = [(l1, l2), (l1, l1_other), (l1, l1)].map(|(f, a)| st.app(f, a));
         let axiom = |ty| Const { name: t, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false };

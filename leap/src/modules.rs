@@ -830,6 +830,36 @@ mod tests {
         assert_eq!(meta.module_holders(name), vec![adopter]);
     }
 
+    #[test]
+    fn first_holder_depends_on_the_imported_part() {
+        use crate::core::Core;
+        let mut meta = crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let first = meta.st.names.of("First");
+        let second = meta.st.names.of("Second");
+        let ordinary = meta.st.names.of("Ordinary");
+        let all = meta.st.names.of("All");
+        let mut modules = Modules::empty();
+        let a = modules.add_module(first, &[], true);
+        let b = modules.add_module(second, &[], true);
+        modules.add_module(ordinary, &[(a, true, false, false), (b, true, false, false)], true);
+        modules.add_module(all, &[(a, false, true, false), (b, true, false, false)], true);
+        meta.modules = Some(modules);
+        let name = meta.st.names.of("realized");
+        let decl = Const { name, lparams: vec![], ty: meta.st.prop(), kind: Kind::Axiom, unsafe_: false };
+        meta.enter_module(first);
+        meta.add_const(decl.clone(), Exported::Absent);
+        let i = meta.env.index_of(name).unwrap();
+        meta.modules.as_mut().unwrap().adopt(b, i, &decl, Exported::Axiom);
+
+        let positions = [(first, 0), (second, 1)].into_iter().collect();
+        meta.enter_module(ordinary);
+        assert_eq!(meta.module_holders(name), vec![second]);
+        assert_eq!(meta.module_holder_pos(name, ordinary, &positions), Some(Some(1)));
+        meta.enter_module(all);
+        assert_eq!(meta.module_holders(name), vec![first, second]);
+        assert_eq!(meta.module_holder_pos(name, all, &positions), Some(Some(0)));
+    }
+
     /// A realization the module's environment has only behind a private import of its import is in no module of
     /// the module's `getModuleIdxFor?`: a constant's holders are the imports whose data the module loads.
     #[test]
@@ -1956,13 +1986,17 @@ impl Modules {
     pub fn of_const(&self, i: usize) -> u32 {
         self.of_const[i]
     }
-    /// The modules that hold constant `i` whose data a declaration seeing `v` loads (every holder with no view): its
-    /// first owner, then the modules that realized it independently, without those its import closure has only
-    /// behind a private import.
+    /// The owner and adopters whose loaded module data contains constant `i`. A private
+    /// realization contributes to `const2ModIdx` only when the import loads its private part.
     pub fn holders<'a>(&'a self, v: Option<&'a ModuleSet>, i: usize) -> impl Iterator<Item = u32> + 'a {
-        std::iter::once(self.of_const[i])
-            .chain(self.adopted.get(&(i as u32)).into_iter().flatten().map(|&(a, _)| a))
-            .filter(move |&m| v.is_none_or(|v| v.contains(m)))
+        let adopted = self.has_adopted(i).then(|| &self.adopted[&(i as u32)]);
+        std::iter::once((self.of_const[i], self.form[i]))
+            .chain(adopted.into_iter().flatten().copied())
+            .filter_map(move |(m, form)| {
+                let present = v.is_none_or(|v| v.contains(m)
+                    && (form != Exported::Absent || v.private(m) || !self.is_module(m)));
+                present.then_some(m)
+            })
     }
     /// How module `m` exports constant `i`, including a constant it adopts from another module.
     pub fn exported_form(&self, m: u32, i: usize) -> Option<Exported> {

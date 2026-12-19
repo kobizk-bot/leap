@@ -26974,6 +26974,7 @@ impl Shape for LeapStructureTracePart {
             Ctor::Heap { tag: 15, objs: 1, size } if size >= 16 => { todo.push::<Any>(o, 0); Ok(()) }
             Ctor::Heap { tag: 16, objs: 1, size } if size >= 16 => { todo.push::<Array<Syntax>>(o, 0); Ok(()) }
             Ctor::Heap { tag: 17, objs: 1, size } if size >= 16 => { todo.push::<Expr>(o, 0); Ok(()) }
+            Ctor::Heap { tag: 18, objs: 1, size } if size >= 16 => { todo.push::<Array<Expr>>(o, 0); Ok(()) }
             c => Err(crate::verified::bad_shape("a Leap.StructureTracePart", c)),
         }
     }
@@ -26999,6 +27000,7 @@ pub enum LeapStructureTracePartView<'a> {
     Exception(LeapStructureTracePartException<'a>),
     Stxs(LeapStructureTracePartStxs<'a>),
     Goal(LeapStructureTracePartGoal<'a>),
+    Exprs(LeapStructureTracePartExprs<'a>),
 }
 
 impl<'a> Clone for LeapStructureTracePartView<'a> {
@@ -27338,6 +27340,24 @@ impl<'a> LeapStructureTracePartGoal<'a> {
     pub fn e(self) -> Ref<'a, Expr> { unsafe { self.0.obj_field(17, 1, 0) } }
 }
 
+/// A `Leap.StructureTracePart.exprs`.
+pub struct LeapStructureTracePartExprs<'a>(Ref<'a, LeapStructureTracePart>);
+
+impl<'a> Clone for LeapStructureTracePartExprs<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for LeapStructureTracePartExprs<'a> {}
+
+impl<'a> LeapStructureTracePartExprs<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, LeapStructureTracePart> { self.0 }
+    /// `es : Array Lean.Expr`
+    #[inline(always)]
+    pub fn es(self) -> Ref<'a, Array<Expr>> { unsafe { self.0.obj_field(18, 1, 0) } }
+}
+
 impl<'a> Ref<'a, LeapStructureTracePart> {
     /// The value by its constructor.
     #[inline(always)]
@@ -27361,6 +27381,7 @@ impl<'a> Ref<'a, LeapStructureTracePart> {
             15 => LeapStructureTracePartView::Exception(LeapStructureTracePartException(self)),
             16 => LeapStructureTracePartView::Stxs(LeapStructureTracePartStxs(self)),
             17 => LeapStructureTracePartView::Goal(LeapStructureTracePartGoal(self)),
+            18 => LeapStructureTracePartView::Exprs(LeapStructureTracePartExprs(self)),
             t => unreachable!("a Leap.StructureTracePart of constructor index {t}"),
         }
     }
@@ -27458,6 +27479,11 @@ impl Obj<LeapStructureTracePart> {
         let mut o = Obj::ctor::<1>(17, [e.erase()], 0);
         unsafe { o.cast() }
     }
+    /// `Leap.StructureTracePart.exprs`
+    pub fn exprs(es: Obj<Array<Expr>>) -> Self {
+        let mut o = Obj::ctor::<1>(18, [es.erase()], 0);
+        unsafe { o.cast() }
+    }
 }
 
 /// A `Leap.StructureTracePart`, owned and exclusive, by its constructor.
@@ -27480,6 +27506,7 @@ pub enum LeapStructureTracePartMut {
     Exception(LeapStructureTracePartExceptionMut),
     Stxs(LeapStructureTracePartStxsMut),
     Goal(LeapStructureTracePartGoalMut),
+    Exprs(LeapStructureTracePartExprsMut),
 }
 
 /// A `Leap.StructureTracePart.text`, owned and exclusive: its fields are replaced, updated and set in place.
@@ -27891,6 +27918,28 @@ impl LeapStructureTracePartGoalMut {
     pub fn set_e(&mut self, v: Obj<Expr>) { self.0.set_field(0, v.erase()) }
 }
 
+/// A `Leap.StructureTracePart.exprs`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct LeapStructureTracePartExprsMut(Obj<LeapStructureTracePart>);
+
+impl LeapStructureTracePartExprsMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, LeapStructureTracePart> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<LeapStructureTracePart> { self.0 }
+    /// `es : Array Lean.Expr`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_es(&mut self, v: Obj<Array<Expr>>) -> Obj<Array<Expr>> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `es : Array Lean.Expr`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_es(&mut self, f: impl FnOnce(Obj<Array<Expr>>) -> Obj<Array<Expr>>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `es : Array Lean.Expr`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_es<E>(mut self, f: impl FnOnce(Obj<Array<Expr>>) -> Result<Obj<Array<Expr>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_es(&mut self, v: Obj<Array<Expr>>) { self.0.set_field(0, v.erase()) }
+}
+
 impl Obj<LeapStructureTracePart> {
     /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
     pub fn into_mut(self) -> LeapStructureTracePartMut {
@@ -27913,6 +27962,7 @@ impl Obj<LeapStructureTracePart> {
             15 => LeapStructureTracePartMut::Exception(LeapStructureTracePartExceptionMut(self.unshared_obj())),
             16 => LeapStructureTracePartMut::Stxs(LeapStructureTracePartStxsMut(self.unshared_obj())),
             17 => LeapStructureTracePartMut::Goal(LeapStructureTracePartGoalMut(self.unshared_obj())),
+            18 => LeapStructureTracePartMut::Exprs(LeapStructureTracePartExprsMut(self.unshared_obj())),
             t => unreachable!("a Leap.StructureTracePart of constructor index {t}"),
         }
     }
@@ -40025,6 +40075,7 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Leap.StructureTracePart.exception", cidx: 15, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Leap.StructureTracePart.stxs", cidx: 16, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Leap.StructureTracePart.goal", cidx: 17, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Leap.StructureTracePart.exprs", cidx: 18, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Leap.NativeTraceNode.mk", cidx: 0, size: 4, usize: 0, ssize: 1 },
     Layout { name: "Leap.InstanceViewChange.mk", cidx: 0, size: 5, usize: 0, ssize: 0 },
     Layout { name: "Lean.Data.Trie.leaf", cidx: 0, size: 1, usize: 0, ssize: 0 },

@@ -803,11 +803,6 @@ structure HintChainsOK (s : scope_backend.Storage) : Prop where
     hintGet s.hints.previous n ≠ Result.ok (some h)
   headsInj : ∀ k k' h, hintGet s.hints.heads k = Result.ok (some h) →
     hintGet s.hints.heads k' = Result.ok (some h) → k = k'
-  /-- `Interner::entries` lists the heads' keys once each, with the head each key reads to. -/
-  headsListed : ∀ v, verified_interner.Interner.entries U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 core.clone.CloneU32
-      PairU32U32.Insts.Leap_kernelStoragePageRecord s.hints.heads = Result.ok v →
-    (v.val.map (·.1)).Nodup ∧ ∀ e ∈ v.val, hintGet s.hints.heads e.1 = Result.ok (some e.2)
 
 /-- Flat-aware invariants of the writer's input stores (`RepM` + `Layered.Terms.TermStoreOK` at the
 caller), allowing both in-memory (`base.flat = none`) and flat-backed (`base.flat = some _`) tables.

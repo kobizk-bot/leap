@@ -526,8 +526,10 @@ pub trait Core: 'static {
     }
     fn save(&self) -> Self::Saved;
     fn restore(&mut self, s: Self::Saved);
-    /// Restore temporary metavariables while retaining tracked zeta-delta reductions.
-    fn restore_preserving_zeta(&mut self, s: Self::Saved);
+    /// Undo what happened since `p` (a `Point`), the metavariables made since included.
+    fn restore_point(&mut self, p: Self::Point);
+    /// Restore temporary metavariables to `p` while retaining tracked zeta-delta reductions.
+    fn restore_point_preserving_zeta(&mut self, p: Self::Point);
     /// `Meta::point`, `Meta::at_point`, `Meta::goto_point`, `Point::saved`.
     fn point(&mut self) -> Self::Point;
     fn at_point(&self, p: &Self::Point) -> bool;
@@ -1812,8 +1814,11 @@ impl Core for Meta {
     fn restore(&mut self, s: Saved) {
         Meta::restore(self, s)
     }
-    fn restore_preserving_zeta(&mut self, s: Saved) {
-        Meta::restore_preserving_zeta(self, s)
+    fn restore_point(&mut self, p: std::rc::Rc<crate::meta::Point>) {
+        Meta::restore_point(self, p)
+    }
+    fn restore_point_preserving_zeta(&mut self, p: std::rc::Rc<crate::meta::Point>) {
+        Meta::restore_point_preserving_zeta(self, p)
     }
     fn point(&mut self) -> std::rc::Rc<crate::meta::Point> {
         Meta::point(self)

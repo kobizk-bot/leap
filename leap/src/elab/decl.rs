@@ -1218,47 +1218,41 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Lean's `addConstInfo`: the constant `c` at its level parameters, elaborated at `stx`.
-    pub(super) fn add_const_info(&mut self, stx: &Syntax, c: Name) {
+    /// Lean's `addConstInfo`: the constant `c` at its level parameters, elaborated at `stx` in the empty local context.
+    pub(super) fn add_const_info(&mut self, stx: &Syntax, c: Name) -> R<()> {
         if !self.info.enabled {
-            return;
+            return Ok(());
         }
-        let Some(k) = self.m.find(c) else { return };
+        let Some(k) = self.m.find(c) else {
+            return self.with_ref(stx, |me| Err(Ex::error(me.unknown_constant(c))));
+        };
         let lparams = k.lparams.clone();
         let us: Vec<_> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let e = self.m.st().cnst(c, &us);
-        self.add_term_info(stx, e, None, None, super::info_tree::Elaborator::Anonymous, false);
+        self.add_term_info(stx, e, None, Some(crate::meta::Ctx::default()), super::info_tree::Elaborator::Anonymous, false);
+        Ok(())
     }
 
-    /// `elabAttr`'s declaration of the identifier `ident`: `realizeGlobalConstWithInfos` (its preresolved
-    /// constants, else the global constants it resolves to without field projections), else a builtin simproc of
+    /// `elabAttr`'s declaration of the identifier `ident`: `realizeGlobalConstWithInfos`, else a builtin simproc of
     /// that name (so that `attribute [-simp]` can disable one), else `throwUnknownConstantAt`; then
     /// `ensureNonAmbiguous`.
     fn attribute_target(&mut self, ident: &Syntax) -> R<Name> {
-        let n = ident.ident_name().expect("an identifier");
-        let pre: Vec<Name> = ident.pre().iter().filter_map(|p| match p {
-            crate::syntax::Pre::Decl(d, fs) if fs.is_empty() => Some(*d),
-            _ => None,
-        }).collect();
-        let decls = if pre.is_empty() {
-            self.resolve_global(n).into_iter().filter(|(_, fields)| fields.is_empty()).map(|(d, _)| d).collect()
-        } else {
-            pre
-        };
-        let decls = if !decls.is_empty() {
-            // `realizeGlobalConstWithInfos`' `addConstInfo` for each.
+        let decls = match self.realize_global_const(ident).and_then(|decls| {
             for &d in &decls {
-                self.add_const_info(ident, d);
+                self.add_const_info(ident, d)?;
             }
-            decls
-        } else {
-            let name = self.m.st().names.erase_macro_scopes(n);
-            if !self.is_simproc_decl(name)? {
-                let text = format!("Unknown constant `{}`", self.m.st_ref().names.display(name));
-                let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::UnknownConstant(name), args: Vec::new() };
-                return self.with_ref(ident, |me| Err(Ex::error(me.structured_message(text, msg))));
+            Ok(decls)
+        }) {
+            Ok(decls) => decls,
+            Err(ex) if !ex.is_error() => return Err(ex),
+            Err(_) => {
+                let n = ident.ident_name().unwrap_or(Name::ANON);
+                let name = self.m.st().names.erase_macro_scopes(n);
+                if !self.is_builtin_simproc_decl(name) {
+                    return self.with_ref(ident, |me| Err(Ex::error(me.unknown_constant(name))));
+                }
+                vec![name]
             }
-            vec![name]
         };
         match decls[..] {
             [d] => Ok(d),
