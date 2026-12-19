@@ -89,7 +89,7 @@ private theorem context_new_generation {gen : U64} {names : Array (Option U32) 2
 theorem clone_opaque_mask (mask : Option (alloc.sync.Arc synthetic.OpaqueMask)) :
     core.option.Option.Insts.CoreCloneClone.clone (core.clone.CloneArc synthetic.OpaqueMask) mask =
       Result.ok mask := by
-  cases mask <;> rfl
+  cases mask <;> simp [core.option.Option.Insts.CoreCloneClone.clone, alloc.sync.Arc.clone]
 
 theorem refreshed_mask_eq (ctx : synthetic.Context) (force : Bool)
     (mask : Option (alloc.sync.Arc synthetic.OpaqueMask)) :
@@ -104,6 +104,7 @@ theorem input_live_context (s : parse.Input) :
     parse.views.Input.live_context s = .ok (liveContext s.views.current_opaque) := by
   unfold parse.views.Input.live_context
   rw [clone_opaque_mask, bind_ok]
+  unfold liveContext synthetic.Context.LIVE
   rfl
 
 /-- A context refresh that constructs a context does so at the incremented generation, above the earlier
