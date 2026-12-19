@@ -1697,7 +1697,7 @@ impl BuildKernel {
 
     /// Complete an asynchronous restage once `image` has been atomically written: start a new worker mapping `image`,
     /// queue any sections installed since `snapshot` asynchronously, and retire the old worker.
-    pub fn restage(
+    pub(crate) fn restage(
         &mut self,
         image: &std::path::Path,
         snapshot: Vec<(u32, crate::artifact::Hash)>,
