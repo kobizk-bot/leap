@@ -263,11 +263,7 @@ fn stock_key(project: &Project, modules: &[(&str, &str)]) -> String {
 }
 
 /// Make stock's export of the fixture module `files[i]` the stock data the build compares it with: stock Lean's
-/// compile of its source as that module, on stock's compile of the fixture modules before it that are not `on_stock`
-/// (bench/file-build/fixture-stock.sh, kept in ~/code/leap-scratch/fixture-stock/KEY). The fixture takes the pinned
-/// module's place, which no pinned module outside the fixture imports. A missing export fails the test; with
-/// LEAP_FIXTURE_STOCK_REQUESTS set it is recorded there first (a JSON line: key, project, the test, the modules with
-/// their sources), for validation's fixtures part to make before it runs the test again.
+/// compile of its source as that module, on stock's compile of the fixture modules before it that are not `on_stock`.
 fn stock_reference(project: &Project, files: &[(&str, &str)], on_stock: &[&str], i: usize) {
     let module = files[i].0;
     let modules: Vec<(&str, &str)> = files[..=i].iter().copied().filter(|(m, _)| !on_stock.contains(m)).collect();
@@ -326,6 +322,21 @@ fn scratch() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").expect("home directory")).join("code/leap-scratch")
 }
 
+/// The toolchain set this checkout's revision reads (`deps/leap/KEY`, KEY `bench/leapmeta-key.py dir HEAD`'s), which
+/// every fixture build runs on (`LEAP_TOOLCHAIN`), not the machine's installed one, which another revision's job may
+/// have linked to its own.
+fn toolchain_set() -> PathBuf {
+    static SET: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    SET.get_or_init(|| {
+        let key_script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../bench/leapmeta-key.py");
+        let key = Command::new("python3").args(["-B", key_script.to_str().unwrap(), "dir", "HEAD"]).output().unwrap();
+        assert!(key.status.success(), "{}", String::from_utf8_lossy(&key.stderr));
+        let set = scratch().join("deps/leap").join(String::from_utf8_lossy(&key.stdout).trim());
+        assert!(set.join("modules.txt").is_file(), "{}", set.display());
+        set
+    }).clone()
+}
+
 /// A project of the fixture modules `files`, in import order, on the dependencies' pinned data, each fixture module
 /// compared with stock's compile of its source.
 fn fixture(files: &[(&str, &str)]) -> Project {
@@ -348,6 +359,49 @@ fn fixture_on_stock(files: &[(&str, &str)], on_stock: &[&str]) -> Project {
     project
 }
 
+/// A project of the fixture modules `files`, in import order, whose last module is expected to fail (so it has no
+/// stock reference export of its own, only its own header staged for the build graph).
+fn fixture_failing(files: &[(&str, &str)]) -> Project {
+    let project = Project::temporary(pinned_project(files[0].0));
+    for &(name, source) in files {
+        let path = project.0.join(name.replace('.', "/")).with_extension("lean");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, source).unwrap();
+    }
+    stage_inputs(&project, files, &[]);
+    for i in 0..files.len().saturating_sub(1) {
+        stock_reference(&project, files, &[], i);
+    }
+    project
+}
+
+/// A project of the fixture modules `files`, in import order, whose last module is expected to fail
+/// (e.g. an import conflict across siblings or behind a private import that `leapexport`'s `importAll`
+/// cannot export together), staging headers without requesting stock exports.
+fn fixture_failing_importer(files: &[(&str, &str)]) -> Project {
+    let project = Project::temporary(pinned_project(files[0].0));
+    for &(name, source) in files {
+        let path = project.0.join(name.replace('.', "/")).with_extension("lean");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, source).unwrap();
+    }
+    stage_inputs(&project, files, &[]);
+    let export = project.0.join("export");
+    let names = std::fs::read_to_string(export.join("modules.txt")).unwrap();
+    let names: Vec<&str> = names.lines().collect();
+    let slots: Vec<usize> = files.iter().map(|(m, _)| names.iter().position(|n| n == m).unwrap()).collect();
+    let imports = std::fs::read_to_string(export.join("imports.txt")).unwrap();
+    for (j, row) in imports.lines().enumerate() {
+        if slots.contains(&j) { continue; }
+        for &k in &slots {
+            let imported = row.split_whitespace().any(|i| i.trim_end_matches(|c: char| c.is_ascii_alphabetic()).parse() == Ok(k));
+            assert!(!imported, "fixture {}: the pinned {} module {} imports it, and would see the fixture's content",
+                names[k], project.1, names[j]);
+        }
+    }
+    project
+}
+
 /// Build `project` into `out` with the environment variables `vars`; its standard error.
 fn run_build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&str, PathBuf)]) -> String {
     let result = build(project, out, target, vars);
@@ -356,8 +410,21 @@ fn run_build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&s
     stderr
 }
 
+/// Build `project` into `out` with `--header-references` (still comparing against stock binaries in `driver::finish`,
+/// but keeping built fixture modules when incompatible instead of substituting stand-ins); its standard error.
+fn run_build_header_references(project: &Project, out: &std::path::Path, target: &str, vars: &[(&str, PathBuf)]) -> String {
+    let result = build_with(project, out, &["--header-references", target], vars);
+    let stderr = String::from_utf8_lossy(&result.stderr).into_owned();
+    assert!(result.status.success(), "fixture build aborted: {stderr}");
+    stderr
+}
+
 /// The build of `target` in `project` into `out`, with the environment `vars`, however it ends.
 fn build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&str, PathBuf)]) -> std::process::Output {
+    build_with(project, out, &[target], vars)
+}
+
+fn build_with(project: &Project, out: &std::path::Path, extra_args: &[&str], vars: &[(&str, PathBuf)]) -> std::process::Output {
     let scratch = scratch();
     let mut command = Command::new(env!("CARGO_BIN_EXE_leap-elab"));
     command.arg("build")
@@ -367,8 +434,9 @@ fn build(project: &Project, out: &std::path::Path, target: &str, vars: &[(&str, 
         .arg(project.0.join("meta"))
         .arg(project.0.join("parse.jsonl"))
         .arg(out)
-        .arg(target)
+        .args(extra_args)
         .env("LEAP_LEAN_PATH", project.lean_path(&scratch))
+        .env("LEAP_TOOLCHAIN", toolchain_set())
         .env("LEAP_BUILD_CACHE", run_cache())
         // One lane, unless the test asks for lanes.
         .env("LEAP_BUILD_LANES", "1");

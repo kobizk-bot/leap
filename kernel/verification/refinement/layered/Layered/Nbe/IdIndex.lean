@@ -103,6 +103,54 @@ theorem id_index_probe_loop_spec {T : Type} (predicate : core.ops.function.Fn T 
       cases Result.ok_injective hs
       exact ih _ _ _ _ _ _ _ _ called
 
+/-- A read-only probe in a region checks the persistent index before reserving
+a scratch slot. Every hit has passed the caller's full-key comparison. -/
+theorem id_index_get_loop_spec {T : Type} (predicate : core.ops.function.Fn T I Bool) :
+    ∀ index hash candidate mask tag position handle,
+      nbe.env_index.IdIndex.get_loop c.inst predicate index hash candidate mask tag position = ok (some handle) →
+      IdIndexHas c index handle ∧ predicate.call candidate handle = ok true := by
+  partial_induct nbe.env_index.IdIndex.get_loop
+  intro rec ih index hash candidate mask tag position handle called
+  dsimp only at called
+  obtain ⟨word, indexed, called⟩ := bind_eq_ok called
+  obtain ⟨s, hs, called⟩ := bind_eq_ok called
+  by_cases vacant : word = 0#u32
+  · simp only [vacant, ↓reduceIte] at hs
+    cases Result.ok_injective hs
+    cases Result.ok_injective called
+  · simp only [vacant, ↓reduceIte, lift, bind_ok, c.from_raw_ok] at hs
+    obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
+    by_cases tagged : word &&& ~~~index.id_mask = tag
+    · simp only [tagged, ↓reduceIte] at hs1
+      obtain ⟨agrees, compared, hs1⟩ := bind_eq_ok hs1
+      cases agrees with
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+        cases Result.ok_injective hs1
+        cases Result.ok_injective hs
+        exact ih _ _ _ _ _ _ _ called
+      | true =>
+        simp only [↓reduceIte] at hs1
+        cases Result.ok_injective hs1
+        cases Result.ok_injective hs
+        cases Result.ok_injective called
+        exact ⟨⟨word, List.mem_of_getElem? (indexed_word indexed), vacant, rfl⟩, compared⟩
+    · simp only [tagged, ↓reduceIte] at hs1
+      cases Result.ok_injective hs1
+      cases Result.ok_injective hs
+      exact ih _ _ _ _ _ _ _ called
+
+theorem id_index_get_spec {T : Type} (predicate : core.ops.function.Fn T I Bool)
+    {index hash candidate handle}
+    (called : nbe.env_index.IdIndex.get c.inst predicate index hash candidate = ok (some handle)) :
+    IdIndexHas c index handle ∧ predicate.call candidate handle = ok true := by
+  unfold nbe.env_index.IdIndex.get at called
+  obtain ⟨_, _, called⟩ := bind_eq_ok called
+  split at called
+  · cases Result.ok_injective called
+  · simp only [lift, bind_ok] at called
+    exact id_index_get_loop_spec c predicate _ _ _ _ _ _ _ called
+
 /-- The counter can skip clearing only when all slots are empty. A populated
 index already has the initial 24 handle bits before any subsequent growth. -/
 structure IdIndexReady (index : nbe.env_index.IdIndex I) : Prop where

@@ -1,5 +1,6 @@
 import Layered.Check.WriterFreshSections
 import Layered.Check.WriterBootstrap
+import Layered.Terms.Hints
 
 /-!
 # Extending-Branch Section Decomposition (`WriterDecodes`)
@@ -4856,7 +4857,7 @@ private def NewHintIdOK (input : parse.Input) (nodeCount nameCount : U32) (id : 
   ∃ node k, scope_backend.Storage.unpack_uncached input.t.scope id = Result.ok node ∧
     hint_index.key node nodeCount nameCount = Result.ok (some k)
 
-private theorem write_hints_ext_loop0_loop0_spec (input : parse.Input) (hok : WriterStoreOK input)
+private theorem new_hint_entries_loop0_loop0_spec (input : parse.Input) (hok : WriterStoreOK input)
     (nodeCount nameCount : U32) (k0 head0 : U32)
     (hhead0 : hintGet input.t.scope.hints.heads k0 = Result.ok (some head0)) :
     ∀ (n : Nat) (next : Option U32) (acc out : alloc.vec.Vec (U32 × U64 × U32)),
@@ -4868,7 +4869,7 @@ private theorem write_hints_ext_loop0_loop0_spec (input : parse.Input) (hok : Wr
       (∀ e ∈ acc.val, ¬ InChain input.t.scope head0 e.2.2 →
         ∃ k h, hintGet input.t.scope.hints.heads k = Result.ok (some h) ∧ h ≠ head0 ∧ InChain input.t.scope h e.2.2) →
       (acc.val.map (·.2.2.val)).Nodup →
-      snapshot.encode.write_hints_extending_loop0_loop0 next input nodeCount nameCount acc = Result.ok out →
+      snapshot.encode.new_hint_entries_loop0_loop0 next input nodeCount nameCount acc = Result.ok out →
       (∀ e ∈ out.val, NewHintIdOK input nodeCount nameCount e.2.2) ∧
       (∀ e ∈ out.val, ∃ k h, hintGet input.t.scope.hints.heads k = Result.ok (some h) ∧
         (h = head0 ∨ (∃ e0 ∈ acc.val, e0.2.2 = e.2.2)) ∧ InChain input.t.scope h e.2.2) ∧
@@ -4879,7 +4880,7 @@ private theorem write_hints_ext_loop0_loop0_spec (input : parse.Input) (hok : Wr
     intro next acc out hlt _ hacc _ _ hother hnodup h
     cases next with
     | none =>
-      rw [snapshot.encode.write_hints_extending_loop0_loop0.eq_1] at h
+      rw [snapshot.encode.new_hint_entries_loop0_loop0.eq_1] at h
       cases Result.ok_injective h
       refine ⟨hacc, fun e he => ?_, hnodup⟩
       by_cases hin : InChain input.t.scope head0 e.2.2
@@ -4891,7 +4892,7 @@ private theorem write_hints_ext_loop0_loop0_spec (input : parse.Input) (hok : Wr
     intro next acc out hlt hin hacc hnotIn hltPrev hother hnodup h
     cases next with
     | none =>
-      rw [snapshot.encode.write_hints_extending_loop0_loop0.eq_1] at h
+      rw [snapshot.encode.new_hint_entries_loop0_loop0.eq_1] at h
       cases Result.ok_injective h
       refine ⟨hacc, fun e he => ?_, hnodup⟩
       by_cases hinC : InChain input.t.scope head0 e.2.2
@@ -4899,7 +4900,7 @@ private theorem write_hints_ext_loop0_loop0_spec (input : parse.Input) (hok : Wr
       · obtain ⟨k, hd, hhd, _, hch⟩ := hother e he hinC
         exact ⟨k, hd, hhd, .inr ⟨e, he, rfl⟩, hch⟩
     | some id =>
-      rw [snapshot.encode.write_hints_extending_loop0_loop0.eq_2] at h
+      rw [snapshot.encode.new_hint_entries_loop0_loop0.eq_2] at h
       obtain ⟨s, hs, h1⟩ := bind_eq_ok h
       unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs; cases Result.ok_injective hs
       obtain ⟨node, hnode, h2⟩ := bind_eq_ok h1
@@ -4977,43 +4978,40 @@ private theorem write_hints_ext_loop0_loop0_spec (input : parse.Input) (hok : Wr
           rw [hEqHd] at hch
           exact ⟨k0, head0, hhead0, .inl rfl, hch⟩
 
-private theorem write_hints_ext_loop0_spec (input : parse.Input) (hok : WriterStoreOK input)
+private theorem new_hint_entries_loop0_spec (input : parse.Input) (hok : WriterStoreOK input)
     (nodeCount nameCount : U32) :
-    ∀ (m : Nat) (iter : alloc.vec.into_iter.IntoIter (U32 × U32))
+    ∀ (m : Nat) (iter : verified_interner.LocalEntries U32 U32)
       (acc out : alloc.vec.Vec (U32 × U64 × U32)),
-      iter.val.length = m →
-      (iter.val.map Prod.fst).Nodup →
-      (∀ p ∈ iter.val, hintGet input.t.scope.hints.heads p.1 = Result.ok (some p.2)) →
+      (Layered.Terms.hintEntries iter).length = m →
+      ((Layered.Terms.hintEntries iter).map Prod.fst).Nodup →
+      (∀ p ∈ (Layered.Terms.hintEntries iter), hintGet input.t.scope.hints.heads p.1 = Result.ok (some p.2)) →
       (∀ e ∈ acc.val, NewHintIdOK input nodeCount nameCount e.2.2) →
       (∀ e ∈ acc.val, ∃ k h, hintGet input.t.scope.hints.heads k = Result.ok (some h) ∧
-        k ∉ iter.val.map Prod.fst ∧ InChain input.t.scope h e.2.2) →
+        k ∉ (Layered.Terms.hintEntries iter).map Prod.fst ∧ InChain input.t.scope h e.2.2) →
       (acc.val.map (·.2.2.val)).Nodup →
-      snapshot.encode.write_hints_extending_loop0 iter input nodeCount nameCount acc = Result.ok out →
+      snapshot.encode.new_hint_entries_loop0 iter input nodeCount nameCount acc = Result.ok out →
       (∀ e ∈ out.val, NewHintIdOK input nodeCount nameCount e.2.2) ∧
       (out.val.map (·.2.2.val)).Nodup := by
   intro m
   induction m with
   | zero =>
     intro iter acc out hlen _ _ hacc _ hnodup h
-    rw [snapshot.encode.write_hints_extending_loop0.eq_1] at h
+    rw [snapshot.encode.new_hint_entries_loop0.eq_1] at h
     obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
-    unfold alloc.vec.into_iter.IteratorIntoIter.next at hnext
-    split at hnext
-    · cases Result.ok_injective hnext; cases Result.ok_injective h
+    have hval := Layered.Terms.hintEntries_next hnext
+    cases o with
+    | none =>
+      cases Result.ok_injective h
       exact ⟨hacc, hnodup⟩
-    · rename_i hval; rw [hval] at hlen; simp at hlen
+    | some p => simp [hval] at hlen
   | succ m ih =>
     intro iter acc out hlen hnodupK hheads hacc haccCh hnodup h
-    rw [snapshot.encode.write_hints_extending_loop0.eq_1] at h
+    rw [snapshot.encode.new_hint_entries_loop0.eq_1] at h
     obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
-    unfold alloc.vec.into_iter.IteratorIntoIter.next at hnext
-    split at hnext
-    · rename_i hval; rw [hval] at hlen; simp at hlen
-    · rename_i p tl hval
-      obtain ⟨hoEq, hiter1Eq⟩ := Prod.mk.inj (Result.ok_injective hnext)
-      subst hoEq
-      have hiter1Val : iter1.val = tl := by
-        rw [← hiter1Eq]; simp [alloc.vec.Vec.from, alloc.vec.Vec.val, Slice.from_val]
+    have hval := Layered.Terms.hintEntries_next hnext
+    cases o with
+    | none => simp [hval] at hlen
+    | some p =>
       rw [hval] at hnodupK
       obtain ⟨hpNotTl, htlNodup⟩ := List.nodup_cons.mp hnodupK
       obtain ⟨acc1, hinner, h⟩ := bind_eq_ok h
@@ -5027,7 +5025,7 @@ private theorem write_hints_ext_loop0_spec (input : parse.Input) (hok : WriterSt
         have hkEq := hok.hintChains.headsInj k p.1 p.2 hhd hpHead
         subst hkEq
         exact hkNot (by rw [hval]; simp)
-      obtain ⟨hacc1OK, hacc1Ch, hacc1Nodup⟩ := write_hints_ext_loop0_loop0_spec input hok
+      obtain ⟨hacc1OK, hacc1Ch, hacc1Nodup⟩ := new_hint_entries_loop0_loop0_spec input hok
         nodeCount nameCount p.1 p.2 hpHead
         (p.2.val + 1) (some p.2) acc acc1
         (fun id hid => by cases Option.some.inj hid; omega)
@@ -5042,15 +5040,15 @@ private theorem write_hints_ext_loop0_spec (input : parse.Input) (hok : WriterSt
           have hkEq := hok.hintChains.headsInj k p.1 p.2 hhd hpHead
           subst hkEq; exact hkNot (by rw [hval]; simp))
         hnodup hinner
-      refine ih iter1 acc1 out (by rw [hiter1Val]; rw [hval] at hlen; simpa using hlen)
-        (by rw [hiter1Val]; exact htlNodup)
-        (fun q hq => hheads q (by rw [hval]; exact List.mem_cons_of_mem _ (by rwa [hiter1Val] at hq)))
+      refine ih iter1 acc1 out (by rw [hval] at hlen; simpa using hlen)
+        htlNodup
+        (fun q hq => hheads q (by rw [hval]; exact List.mem_cons_of_mem _ hq))
         hacc1OK (fun e he => ?_) hacc1Nodup h
       obtain ⟨k, hd, hhd, hdisj, hch⟩ := hacc1Ch e he
       rcases hdisj with rfl | ⟨e0, he0, he0Eq⟩
-      · exact ⟨p.1, p.2, hpHead, by rw [hiter1Val]; exact hpNotTl, hch⟩
+      · exact ⟨p.1, p.2, hpHead, hpNotTl, hch⟩
       · obtain ⟨k', hd', hhd', hkNot, hch'⟩ := haccCh e0 he0
-        exact ⟨k', hd', hhd', fun hm => hkNot (by rw [hval]; exact List.mem_cons_of_mem _ (by rwa [hiter1Val] at hm)),
+        exact ⟨k', hd', hhd', fun hm => hkNot (by rw [hval]; exact List.mem_cons_of_mem _ hm),
           he0Eq ▸ hch'⟩
 
 private theorem nodup_nat_length_le {l : List Nat} {N : Nat}
@@ -5964,30 +5962,30 @@ private theorem stream_hint_table_ext_loop_spec {W : Type}
         have hk' : k' + 1 < wsR.length := by simp at hk; omega
         simpa using hmonoR k' hk'
 
-private theorem write_hints_ext_loop1_loop0_spec {W : Type}
+private theorem write_hints_ext_loop0_loop0_spec {W : Type}
     (out : flat.writer.Writer W) (input : parse.Input) (img : flat.Image)
     (nodeCount nameCount totalKeys oldNodes oldNames : U32)
     (oldDir oldHints : Slice U32) (newEntries : alloc.vec.Vec (U32 × U64 × U32))
     (writtenHints : U32) (ni : Usize) (nk : U32) (iter : core.ops.range.Range U32)
     (nk1 : U32) (oldBucket : Slice U32) (i1 i2 i3 i4 : Usize) :
-    ∀ (m : Nat) (ni1 niEnd : Usize) (inp1 : parse.Input),
+    ∀ (m : Nat) (ni1 niEnd : Usize),
       ni1.val ≤ newEntries.val.length → newEntries.val.length - ni1.val = m →
-      snapshot.encode.write_hints_extending_loop1_loop0 out input img nodeCount nameCount totalKeys
+      snapshot.encode.write_hints_extending_loop0_loop0 out input img nodeCount nameCount totalKeys
         oldNodes oldNames oldDir oldHints newEntries writtenHints ni nk iter nk1 oldBucket ni1 i1 i2 i3 i4 =
-        Result.ok (inp1, niEnd) →
-      inp1 = input ∧ ni1.val ≤ niEnd.val ∧ niEnd.val ≤ newEntries.val.length := by
+        Result.ok niEnd →
+      ni1.val ≤ niEnd.val ∧ niEnd.val ≤ newEntries.val.length := by
   intro m
   induction m with
   | zero =>
-    intro ni1 niEnd inp1 hle hm h
-    rw [snapshot.encode.write_hints_extending_loop1_loop0.eq_1] at h
+    intro ni1 niEnd hle hm h
+    rw [snapshot.encode.write_hints_extending_loop0_loop0.eq_1] at h
     have hge : ¬ ni1 < alloc.vec.Vec.len newEntries := by change ¬ ni1.val < newEntries.val.length; omega
     simp only [hge, ↓reduceIte, Std.bind_ok] at h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨rfl, Nat.le_refl _, hle⟩
+    cases Result.ok_injective h
+    exact ⟨Nat.le_refl _, hle⟩
   | succ m ih =>
-    intro ni1 niEnd inp1 hle hm h
-    rw [snapshot.encode.write_hints_extending_loop1_loop0.eq_1] at h
+    intro ni1 niEnd hle hm h
+    rw [snapshot.encode.write_hints_extending_loop0_loop0.eq_1] at h
     have hlt : ni1 < alloc.vec.Vec.len newEntries := by change ni1.val < newEntries.val.length; omega
     simp only [hlt, ↓reduceIte] at h
     obtain ⟨s, hs0, h⟩ := bind_eq_ok h
@@ -6004,14 +6002,14 @@ private theorem write_hints_ext_loop1_loop0_spec {W : Type}
         have hbd : ni1.val + 1 < 2 ^ UScalarTy.Usize.numBits := by
           have := newEntries.property; have := usize_max_lt_pow_h; omega
         rw [h1u, Nat.mod_eq_of_lt hbd]
-      obtain ⟨rfl, h1, h2⟩ := ih (Usize.wrapping_add ni1 1#usize) niEnd inp1 (by omega) (by omega) h
-      exact ⟨rfl, by omega, h2⟩
+      obtain ⟨h1, h2⟩ := ih (Usize.wrapping_add ni1 1#usize) niEnd (by omega) (by omega) h
+      exact ⟨by omega, h2⟩
     · rw [ite_eq_right hEq] at hs0
       cases Result.ok_injective hs0
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨rfl, Nat.le_refl _, hle⟩
+      cases Result.ok_injective h
+      exact ⟨Nat.le_refl _, hle⟩
 
-private theorem write_hints_ext_loop1_spec {W : Type}
+private theorem write_hints_ext_loop0_spec {W : Type}
     (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
     (hs : SinkFollows wi si abs) (P : U32 → Prop)
     (input : parse.Input) (img : flat.Image)
@@ -6028,7 +6026,7 @@ private theorem write_hints_ext_loop1_spec {W : Type}
       (written : U32) (ni : Usize),
       iter.start.val ≤ iter.end.val → iter.end.val - iter.start.val = m →
       ni.val ≤ newEntries.val.length →
-      snapshot.encode.write_hints_extending_loop1 wi si iter out input img nodeCount nameCount totalKeys
+      snapshot.encode.write_hints_extending_loop0 wi si iter out input img nodeCount nameCount totalKeys
         oldNodes oldNames oldDir oldHints newEntries written ni i1 i2 i3 i4 = Result.ok (.Ok (), out') →
       ∀ d0 c0, WriterAt abs out d0 c0 →
         ∃ d1 c1, ∃ hintWs tableWs : List U32,
@@ -6046,7 +6044,7 @@ private theorem write_hints_ext_loop1_spec {W : Type}
   induction m with
   | zero =>
     intro iter out out' written ni hle hm hni h
-    rw [snapshot.encode.write_hints_extending_loop1.eq_1] at h
+    rw [snapshot.encode.write_hints_extending_loop0.eq_1] at h
     obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
     obtain ⟨ho, _⟩ := (range_next_u32 hnext).2 (by omega)
     subst ho
@@ -6090,7 +6088,7 @@ private theorem write_hints_ext_loop1_spec {W : Type}
       obtain ⟨_, _, h⟩ := bind_eq_ok h; exact (fail_not_ok h).elim
   | succ m ih =>
     intro iter out out' written ni hle hm hni h
-    rw [snapshot.encode.write_hints_extending_loop1.eq_1] at h
+    rw [snapshot.encode.write_hints_extending_loop0.eq_1] at h
     obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
     obtain ⟨ho, hst1, hend1⟩ := (range_next_u32 hnext).1 (by omega)
     subst ho
@@ -6161,12 +6159,11 @@ private theorem write_hints_ext_loop1_spec {W : Type}
         have hidx : 2 * (i6.val + j) + 1 < oldHints.val.length := by omega
         have := holdHintsP (i6.val + j) hidx
         simpa [Nat.mul_add, Nat.add_assoc] using this
-    obtain ⟨⟨inp1, niEnd⟩, hloop0, h⟩ := bind_eq_ok h
-    obtain ⟨hinp1, hniLeEnd, hniEndLe⟩ := write_hints_ext_loop1_loop0_spec out input img
+    obtain ⟨niEnd, hloop0, h⟩ := bind_eq_ok h
+    obtain ⟨hniLeEnd, hniEndLe⟩ := write_hints_ext_loop0_loop0_spec out input img
       nodeCount nameCount totalKeys oldNodes oldNames oldDir oldHints newEntries written ni
-      iter.start iter1 iter.start oldBucket i1 i2 i3 i4 (newEntries.val.length - ni.val) ni niEnd inp1
+      iter.start iter1 iter.start oldBucket i1 i2 i3 i4 (newEntries.val.length - ni.val) ni niEnd
       hni rfl hloop0
-    have hinp1' := hinp1.symm; subst hinp1'
     obtain ⟨sNew, hsNew, h⟩ := bind_eq_ok h
     obtain ⟨_, _, hsNewVal⟩ := vec_index_range_triple hsNew
     have hsNewLen : sNew.val.length ≤ U32.max := by
@@ -6537,21 +6534,18 @@ theorem writeHintsExtendingSpec : WriteHintsExtendingSpec := by
   obtain ⟨oldNames, _, hcall4⟩ := bind_eq_ok hcall3
   obtain ⟨oldDir, holdDir, hcall5⟩ := bind_eq_ok hcall4
   obtain ⟨oldHints, holdHints, hcall6⟩ := bind_eq_ok hcall5
-  obtain ⟨s, hs0, hcall7⟩ := bind_eq_ok hcall6
+  obtain ⟨newEntries, hentries, hcall10⟩ := bind_eq_ok hcall6
+  unfold snapshot.encode.new_hint_entries at hentries
+  obtain ⟨s, hs0, hentries⟩ := bind_eq_ok hentries
   unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs0; cases Result.ok_injective hs0
-  obtain ⟨v, hv, hcall8⟩ := bind_eq_ok hcall7
-  obtain ⟨iter, hiter, hcall9⟩ := bind_eq_ok hcall8
-  have hiterEq : iter = v := by
-    unfold alloc.vec.IntoIteratorVec.into_iter at hiter; cases Result.ok_injective hiter; rfl
-  rw [hiterEq] at hcall9
-  obtain ⟨newEntries, hloop0, hcall10⟩ := bind_eq_ok hcall9
+  obtain ⟨v, hv, hloop0⟩ := bind_eq_ok hentries
   obtain ⟨⟨s1, derefBack⟩, hdm, hcall11⟩ := bind_eq_ok hcall10
   have hs1Val : s1.val = newEntries.val ∧ ∀ s', (derefBack s').val = s'.val := by
     unfold alloc.vec.Vec.deref_mut at hdm; cases Result.ok_injective hdm; exact ⟨rfl, fun _ => rfl⟩
   obtain ⟨s2, hsortCall, hcall⟩ := bind_eq_ok hcall11
-  obtain ⟨hheadsNodup, hheadsMem⟩ := hok.hintChains.headsListed v hv
-  obtain ⟨hnewOK, hnewNodup⟩ := write_hints_ext_loop0_spec input hok nodeCount nameCount
-    v.val.length v (alloc.vec.Vec.new _) newEntries rfl hheadsNodup hheadsMem
+  obtain ⟨hheadsNodup, hheadsMem⟩ := Layered.Terms.interner_local_entries_spec hv
+  obtain ⟨hnewOK, hnewNodup⟩ := new_hint_entries_loop0_spec input hok nodeCount nameCount
+    (Layered.Terms.hintEntries v).length v (alloc.vec.Vec.new _) newEntries rfl hheadsNodup hheadsMem
     (fun _ h => by cases h) (fun _ h => by cases h) List.nodup_nil hloop0
   have hperm : s2.val.Perm newEntries.val := by
     have hord := lawfulRustOrd_tuple4_h lawfulRustOrd_u32_h lawfulRustOrd_u32_h
@@ -6630,7 +6624,7 @@ theorem writeHintsExtendingSpec : WriteHintsExtendingSpec := by
     have hmem : (oldHints.val[2 * j + 1]'hj).val ∈ baseIds := by
       rw [Option.some.inj hstep]; exact List.getElem_mem _
     exact hBaseIdsOK _ hmem
-  have hmain := write_hints_ext_loop1_spec wi si abs hs P input (alloc.sync.Arc.deref baseImg)
+  have hmain := write_hints_ext_loop0_spec wi si abs hs P input (alloc.sync.Arc.deref baseImg)
     nodeCount nameCount totalKeys oldNodes oldNames oldDir oldHints (derefBack s2)
     flat.PACKED_NODES flat.NAMES flat.HINT_TABLE flat.HINTS
     holdDirMono holdHintsP hnew1Len (fun e he => .inr (hnew1OK e he))

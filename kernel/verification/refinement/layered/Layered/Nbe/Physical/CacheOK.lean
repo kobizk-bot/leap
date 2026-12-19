@@ -640,19 +640,52 @@ def ExactVarsEntry (W : World) (e : U32) (vars : alloc.vec.Vec U32) : Prop :=
 def ExactVarsOK (W : World) (R : Rd) : Prop :=
   ∀ e vars, (e, vars) ∈ R.s.exact_vars.contents.entries → ExactVarsEntry W e vars
 
-/-- Soundness invariant for the interned pruned-frame index `s.frame_ids`. -/
-def FrameIdsOK (G : Ghost) (R : Rd) : Prop :=
-  ∀ (f : nbe.EnvId), EnvIndexHas R.s.frame_ids f →
+/-- The sparse layout stores one capture inline and every other arity in the arena. -/
+def FrameStorage (R : Rd) (node : Rd.EnvCore) (vs : List nbe.V) : Prop :=
+  ((vs.length = 1 ∧ vs = [node.value] ∧ (R.slotVal node.value).isSome) ∨
+       (vs.length ≠ 1 ∧ ∀ (k : Nat) (hk : k < vs.length),
+         R.s.frame_values.val[node.frame_start.val + k]? = some (vs[k]'hk) ∧
+         (R.slotVal (vs[k]'hk)).isSome))
+
+/-- Physical captures and their exact origin, shared by both frame indexes. -/
+def FrameEntry (G : Ghost) (R : Rd) (f : nbe.EnvId) : Prop :=
     ∃ (node : Rd.EnvCore) (σ : CEnv) (vs : List nbe.V),
       R.envAt f = some node ∧ EnvRep R f σ ∧
       node.frame_start ≠ nbe.NONE ∧ isDenseFrameWord node.frame_start = false ∧
-      node.len.val ≤ 64 ∧ node.presence.val < 2 ^ node.len.val ∧
+      (node.len.val ≤ 64 ∧
+        node.len = U32.wrapping_sub 64#u32 (core.num.U64.leading_zeros node.presence)) ∧
+      node.presence.val < 2 ^ node.len.val ∧
       vs.length = ((List.range 64).filter (node.presence.val.testBit ·)).length ∧
-      ((vs.length = 1 ∧ vs = [node.value] ∧ (R.slotVal node.value).isSome) ∨
-       (vs.length ≠ 1 ∧ ∀ (k : Nat) (hk : k < vs.length),
-         R.s.frame_values.val[node.frame_start.val + k]? = some (vs[k]'hk) ∧
-         (R.slotVal (vs[k]'hk)).isSome)) ∧
-      UsableBy (LocalOrigin.joinList (vs.map G.handles.val)) (G.handles.env f)
+      FrameStorage R node vs ∧
+      G.handles.env f = LocalOrigin.joinList (vs.map G.handles.val)
+
+theorem FrameEntry.mono {G G' R R' f} (h : FrameEntry G R f)
+    (hx : StoreExtends R R') (hg : GhostExtends G G' R) : FrameEntry G' R' f := by
+    obtain ⟨node, σ, vs, hnd, hrep, hfs, hdense, hlen, hlt, hvslen, hfv, hu⟩ := h
+    have hmapEq : vs.map G'.handles.val = vs.map G.handles.val := by
+      apply List.map_congr_left
+      intro v hv
+      rcases hfv with ⟨_, rfl, hvalSome⟩ | ⟨_, hfv⟩
+      · simp only [List.mem_singleton] at hv; subst hv
+        obtain ⟨x, hx0⟩ := Option.isSome_iff_exists.mp hvalSome
+        exact hg.vals _ x hx0
+      · obtain ⟨k, hkLt, hkv⟩ := List.getElem_of_mem hv
+        subst hkv
+        obtain ⟨x, hx0⟩ := Option.isSome_iff_exists.mp (hfv k hkLt).2
+        exact hg.vals _ x hx0
+    refine ⟨node, σ, vs, hx.envs _ _ hnd, hrep.mono hx, hfs, hdense, hlen, hlt, hvslen, ?_, ?_⟩
+    · rcases hfv with ⟨h1, h2, hvalSome⟩ | ⟨hne1, hfv⟩
+      · obtain ⟨x, hx0⟩ := Option.isSome_iff_exists.mp hvalSome
+        exact .inl ⟨h1, h2, by simp [hx.vals _ x hx0]⟩
+      · refine .inr ⟨hne1, fun k hkLt => ?_⟩
+        obtain ⟨h1, h2⟩ := hfv k hkLt
+        obtain ⟨x, hx0⟩ := Option.isSome_iff_exists.mp h2
+        exact ⟨hx.frame_values _ _ h1, by simp [hx.vals _ x hx0]⟩
+    · rw [hmapEq, hg.envOrigin hrep]; exact hu
+
+/-- Soundness invariant for the interned pruned-frame index. -/
+def FrameIdsOK (G : Ghost) (R : Rd) : Prop :=
+  ∀ (f : nbe.EnvId), EnvIndexHas R.s.frame_ids f → FrameEntry G R f
 
 /-- Soundness invariant for the per-node 1-entry pruning cache (`nd.pruned`) and the
 direct-mapped overflow cache (`s.pruned_cache`). -/
@@ -679,10 +712,9 @@ def PrunedCacheOK (G : Ghost) (R : Rd) : Prop :=
         (∀ i, i < 64 → pnd.presence.val.testBit i = true → σ'.cell i = σ.cell i) ∧
         UsableBy (G.handles.env sl.env) (G.handles.env sl.pruned)))
 
-/-- Soundness invariant for canonical sparse-environment deduplication (`s.sparse_envs`). -/
-def SparseEnvsOK (G : Ghost) (R : Rd) : Prop :=
-  ∀ (subst : U32) (values : alloc.vec.Vec (U32 × nbe.V)) (canonical : nbe.EnvId),
-    ((subst, values), canonical) ∈ R.s.sparse_envs.contents.entries →
+/-- The canonical environment contains exactly the captured cells. -/
+def SparseEntry (G : Ghost) (R : Rd) (subst : U32) (values : alloc.vec.Vec (U32 × nbe.V))
+    (canonical : nbe.EnvId) : Prop :=
     ∃ (fo : Option (Assign → Assign)) (σ' : CEnv),
       R.SubstOptReads subst fo ∧ EnvRep R canonical σ' ∧
       σ'.substOpt = fo ∧
@@ -690,6 +722,26 @@ def SparseEnvsOK (G : Ghost) (R : Rd) : Prop :=
       (∀ i a, σ'.cell i = some a → ∃ p ∈ values.val, p.1.val = i ∧ ReadsVal R p.2 a) ∧
       UsableBy (LocalOrigin.joinList (values.val.map (fun p => G.handles.val p.2)))
         (G.handles.env canonical)
+
+theorem SparseEntry.mono {G G' R R' subst values canonical} (h : SparseEntry G R subst values canonical)
+    (hx : StoreExtends R R') (hg : GhostExtends G G' R) : SparseEntry G' R' subst values canonical := by
+    obtain ⟨fo, σ', hsub, hrep, hso, hall, hcell, hu⟩ := h
+    have hmapEq : values.val.map (fun p => G'.handles.val p.2) =
+        values.val.map (fun p => G.handles.val p.2) := by
+      apply List.map_congr_left
+      intro p hp
+      obtain ⟨a, ha, _⟩ := hall p hp
+      exact hg.valOrigin ha
+    refine ⟨fo, σ', hx.substOpt hsub, hrep.mono hx, hso,
+      fun p hp => let ⟨a, ha, hc⟩ := hall p hp; ⟨a, ha.mono hx, hc⟩,
+      fun i a hc => let ⟨p, hp, hi, ha⟩ := hcell i a hc; ⟨p, hp, hi, ha.mono hx⟩,
+      by rw [hmapEq, hg.envOrigin hrep]; exact hu⟩
+
+/-- Soundness invariant for canonical sparse-environment deduplication (`s.sparse_envs`). -/
+def SparseEnvsOK (G : Ghost) (R : Rd) : Prop :=
+  ∀ (subst : U32) (values : alloc.vec.Vec (U32 × nbe.V)) (canonical : nbe.EnvId),
+    ((subst, values), canonical) ∈ R.s.sparse_envs.contents.entries →
+    SparseEntry G R subst values canonical
 
 /-- Soundness invariant for the `(env, expr) ↦ keyEnv` sparse-key table (`s.sparse_keys`). -/
 def SparseKeysOK (W : World) (G : Ghost) (R : Rd) : Prop :=
@@ -719,11 +771,10 @@ structure KeyEnvCacheOK (W : World) (G : Ghost) (R : Rd) : Prop where
   sparseKeys : SparseKeysOK W G R
   sparseFrameParent : SparseFrameParentOK R
 
-theorem KeyEnvCacheOK.mono {W G G'} {R R' : Rd}
+theorem KeyEnvCacheOK.mono_with_exact {W G G'} {R R' : Rd}
     (hk : KeyEnvCacheOK W G R)
     (hx : StoreExtends R R') (hg : GhostExtends G G' R)
-    (hexact : ∀ e vars, (e, vars) ∈ R'.s.exact_vars.contents.entries →
-      (e, vars) ∈ R.s.exact_vars.contents.entries)
+    (hexact : ExactVarsOK W R')
     (hfids : ∀ f, EnvIndexHas R'.s.frame_ids f → EnvIndexHas R.s.frame_ids f)
     (hpruned : ∀ (e0 : nbe.EnvId) (raw : nbe.EnvNode), R'.s.envs.val[e0.val]? = some raw →
       R.s.envs.val[e0.val]? = some raw ∨
@@ -735,30 +786,8 @@ theorem KeyEnvCacheOK.mono {W G G'} {R R' : Rd}
       ((s, vs), c) ∈ R.s.sparse_envs.contents.entries)
     (hspKeys : ∀ k e, TableHas R'.s.sparse_keys k e → TableHas R.s.sparse_keys k e) :
     KeyEnvCacheOK W G' R' where
-  exactVars e vars hm := hk.exactVars e vars (hexact e vars hm)
-  frameIds f hf := by
-    obtain ⟨node, σ, vs, hnd, hrep, hfs, hdense, hlen, hlt, hvslen, hfv, hu⟩ :=
-      hk.frameIds f (hfids f hf)
-    have hmapEq : vs.map G'.handles.val = vs.map G.handles.val := by
-      apply List.map_congr_left
-      intro v hv
-      rcases hfv with ⟨_, rfl, hvalSome⟩ | ⟨_, hfv⟩
-      · simp only [List.mem_singleton] at hv; subst hv
-        obtain ⟨x, hx0⟩ := Option.isSome_iff_exists.mp hvalSome
-        exact hg.vals _ x hx0
-      · obtain ⟨k, hkLt, hkv⟩ := List.getElem_of_mem hv
-        subst hkv
-        obtain ⟨x, hx0⟩ := Option.isSome_iff_exists.mp (hfv k hkLt).2
-        exact hg.vals _ x hx0
-    refine ⟨node, σ, vs, hx.envs _ _ hnd, hrep.mono hx, hfs, hdense, hlen, hlt, hvslen, ?_, ?_⟩
-    · rcases hfv with ⟨h1, h2, hvalSome⟩ | ⟨hne1, hfv⟩
-      · obtain ⟨x, hx0⟩ := Option.isSome_iff_exists.mp hvalSome
-        exact .inl ⟨h1, h2, by simp [hx.vals _ x hx0]⟩
-      · refine .inr ⟨hne1, fun k hkLt => ?_⟩
-        obtain ⟨h1, h2⟩ := hfv k hkLt
-        obtain ⟨x, hx0⟩ := Option.isSome_iff_exists.mp h2
-        exact ⟨hx.frame_values _ _ h1, by simp [hx.vals _ x hx0]⟩
-    · rw [hmapEq, hg.envOrigin hrep]; exact hu
+  exactVars := hexact
+  frameIds f hf := (hk.frameIds f (hfids f hf)).mono hx hg
   pruned := ⟨fun env1 nd hget hne => by
     rcases hpruned env1 nd hget with hold | ⟨hp0, _⟩
     · obtain ⟨σ, σ', pnd, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := hk.pruned.1 env1 nd hold hne
@@ -774,18 +803,8 @@ theorem KeyEnvCacheOK.mono {W G G'} {R R' : Rd}
           (hk.pruned.2 sl (hprunedCache sl hsl (.inr hpne))).2 hpne
         exact ⟨σ, σ', pnd, h1.mono hx, h2.mono hx, hx.envs _ _ h3, h4, h5, h6, h7, h8, h9,
           by rw [hg.envOrigin h1, hg.envOrigin h2]; exact h10⟩⟩⟩
-  sparseEnvs subst values canonical hm := by
-    obtain ⟨fo, σ', hsub, hrep, hso, hall, hcell, hu⟩ := hk.sparseEnvs subst values canonical (hspEnvs _ _ _ hm)
-    have hmapEq : values.val.map (fun p => G'.handles.val p.2) =
-        values.val.map (fun p => G.handles.val p.2) := by
-      apply List.map_congr_left
-      intro p hp
-      obtain ⟨a, ha, _⟩ := hall p hp
-      exact hg.valOrigin ha
-    refine ⟨fo, σ', hx.substOpt hsub, hrep.mono hx, hso,
-      fun p hp => let ⟨a, ha, hc⟩ := hall p hp; ⟨a, ha.mono hx, hc⟩,
-      fun i a hc => let ⟨p, hp, hi, ha⟩ := hcell i a hc; ⟨p, hp, hi, ha.mono hx⟩,
-      by rw [hmapEq, hg.envOrigin hrep]; exact hu⟩
+  sparseEnvs subst values canonical hm :=
+    (hk.sparseEnvs subst values canonical (hspEnvs _ _ _ hm)).mono hx hg
   sparseKeys k keyEnv htab := by
     obtain ⟨env1, e, σ, σ', hkVal, h1, h2, hag, hres, hu⟩ := hk.sparseKeys k keyEnv (hspKeys k keyEnv htab)
     exact ⟨env1, e, σ, σ', hkVal, h1.mono hx, h2.mono hx, hag, hres,
@@ -799,6 +818,25 @@ theorem KeyEnvCacheOK.mono {W G G'} {R R' : Rd}
     · exact absurd hnone hfs
     · change isDenseFrameWord (frameWord raw.link) = false at hnotDense
       rw [hdense] at hnotDense; cases hnotDense
+
+theorem KeyEnvCacheOK.mono {W G G'} {R R' : Rd}
+    (hk : KeyEnvCacheOK W G R)
+    (hx : StoreExtends R R') (hg : GhostExtends G G' R)
+    (hexact : ∀ e vars, (e, vars) ∈ R'.s.exact_vars.contents.entries →
+      (e, vars) ∈ R.s.exact_vars.contents.entries)
+    (hfids : ∀ f, EnvIndexHas R'.s.frame_ids f → EnvIndexHas R.s.frame_ids f)
+    (hpruned : ∀ (e0 : nbe.EnvId) (raw : nbe.EnvNode), R'.s.envs.val[e0.val]? = some raw →
+      R.s.envs.val[e0.val]? = some raw ∨
+      (raw.pruned = nbe.ROOT ∧
+        (frameWord raw.link = nbe.NONE ∨ isDenseFrameWord (frameWord raw.link) = true)))
+    (hprunedCache : ∀ sl, sl ∈ R'.s.pruned_cache.slots.val →
+      (sl.env ≠ nbe.ROOT ∨ sl.pruned ≠ nbe.ROOT) → sl ∈ R.s.pruned_cache.slots.val)
+    (hspEnvs : ∀ s vs c, ((s, vs), c) ∈ R'.s.sparse_envs.contents.entries →
+      ((s, vs), c) ∈ R.s.sparse_envs.contents.entries)
+    (hspKeys : ∀ k e, TableHas R'.s.sparse_keys k e → TableHas R.s.sparse_keys k e) :
+    KeyEnvCacheOK W G' R' :=
+  hk.mono_with_exact hx hg (fun e vars hm => hk.exactVars e vars (hexact e vars hm))
+    hfids hpruned hprunedCache hspEnvs hspKeys
 
 theorem KeyEnvCacheOK.mono_same {W G G'} {R R' : Rd}
     (hk : KeyEnvCacheOK W G R)
@@ -945,7 +983,7 @@ structure CacheOK (W : World) (G : Ghost) (R : Rd) : Prop where
   extended : ExtendedOK R
   extendedOrigin : ∀ (e : nbe.EnvId), EnvIndexHas R.s.extended e →
     ∃ node, R.envAt e = some node ∧ (R.envAt node.parent).isSome ∧ (R.slotVal node.value).isSome ∧
-      UsableBy ((G.handles.env node.parent).join (G.handles.val node.value)) (G.handles.env e)
+      G.handles.env e = (G.handles.env node.parent).join (G.handles.val node.value)
   envChain : EnvChainOK R
   substRoots : SubstRootsOK R
   substRootsOrigin : G.handles.env nbe.ROOT = .independent ∧
@@ -964,7 +1002,7 @@ structure CacheOK (W : World) (G : Ghost) (R : Rd) : Prop where
 /-- Generic monotonicity transport for `CacheOK` across append-only store growth.
 Allows overriding slot-level `whnf`/`domain`/`red` checks while transporting every
 unchanged cache table in one call. -/
-theorem CacheOK.of_growth {W : World} {G G' : Ghost} {R R' : Rd}
+theorem CacheOK.of_growth_with_metadata {W : World} {G G' : Ghost} {R R' : Rd}
     (hc : CacheOK W G R)
     (hx : StoreExtends R R')
     (hg : GhostExtends G G' R)
@@ -1010,13 +1048,15 @@ theorem CacheOK.of_growth {W : World} {G G' : Ghost} {R R' : Rd}
     (hslist : SubstListsTableOK R')
     (hext : ExtendedOK R' ∧ ∀ (e : nbe.EnvId), EnvIndexHas R'.s.extended e →
       ∃ node, R'.envAt e = some node ∧ (R'.envAt node.parent).isSome ∧ (R'.slotVal node.value).isSome ∧
-        UsableBy ((G'.handles.env node.parent).join (G'.handles.val node.value)) (G'.handles.env e))
+        G'.handles.env e = (G'.handles.env node.parent).join (G'.handles.val node.value))
     (hchain : EnvChainOK R')
     (hsroots : SubstRootsOK R' ∧ G'.handles.env nbe.ROOT = .independent ∧
       ∀ (idx : Nat) (sb : nbe.Subst), R'.s.substs.val[idx]? = some sb → G'.handles.env sb.root = .independent)
-    (hscopes : R'.s.scopes = R.s.scopes)
+    (hscopes : ∀ (key : alloc.vec.Vec U32 × Bool × Bool) (sc : U32),
+      (key, sc) ∈ R'.s.scopes.contents.entries →
+      G'.scopes sc.val = some ⟨key.1.val, key.2.1, key.2.2⟩)
     (hkeyEnv : KeyEnvCacheOK W G' R')
-    (hleq : R'.s.level_eqs = R.s.level_eqs)
+    (hleq : LevelEqsOK R')
     (hsids : SubstIdsOK W R') :
     CacheOK W G' R' where
   propVal hne := by
@@ -1096,14 +1136,73 @@ theorem CacheOK.of_growth {W : World} {G G' : Ghost} {R R' : Rd}
   envChain := hchain
   substRoots := hsroots.1
   substRootsOrigin := hsroots.2
-  scopes key sc hlk := by
-    rw [hscopes] at hlk
-    exact hg.scopes _ _ (hc.scopes key sc hlk)
+  scopes := hscopes
   keyEnv := hkeyEnv
-  levelEqs := hc.levelEqs.mono hx (fun _ _ _ hm => hleq ▸ hm)
+  levelEqs := hleq
   substIds := hsids
   lists0 := hx.lists _ _ hc.lists0
   spines0 := hx.spines _ _ hc.spines0
+
+theorem CacheOK.of_growth {W : World} {G G' : Ghost} {R R' : Rd}
+    (hc : CacheOK W G R)
+    (hx : StoreExtends R R')
+    (hg : GhostExtends G G' R)
+    (hprop : R'.s.prop_val = R.s.prop_val)
+    (hwhnf : ∀ (v : nbe.V) (slot : nbe.Slot), R'.s.vals.val[v.val]? = some slot → slot.whnfMemo ≠ nbe.NONE →
+      ∃ a b, ReadsVal R' v a ∧ ReadsVal R' slot.whnfMemo b ∧
+        ScopedBy a.Below b ∧ UsableBy (G'.handles.val v) (G'.handles.val slot.whnfMemo) ∧
+        Evidence W G'.locals (G'.handles.val v) (.whnf a b))
+    (hdom : ∀ (v : nbe.V) (slot : nbe.Slot), R'.s.vals.val[v.val]? = some slot → slot.domainMemo ≠ nbe.NONE →
+      ∃ a D, ReadsVal R' v a ∧ ReadsVal R' slot.domainMemo D ∧
+        ScopedBy a.Below D ∧ UsableBy (G'.handles.val v) (G'.handles.val slot.domainMemo) ∧
+        Evidence W G'.locals (G'.handles.val v) (.dom a D))
+    (hred : ∀ (v : nbe.V) (slot : nbe.Slot), R'.s.vals.val[v.val]? = some slot →
+      slot.red ≠ nbe.NONE → slot.red ≠ STUCK_VAL →
+      ∃ a b, ReadsVal R' v a ∧ ReadsVal R' slot.red b ∧
+        ScopedBy a.Below b ∧ UsableBy (G'.handles.val v) (G'.handles.val slot.red) ∧
+        Evidence W G'.locals (G'.handles.val v) (.step a b))
+    (hprops : R'.s.props = R.s.props)
+    (heval : ∀ k v, TableHas R'.s.eval k v → TableHas R.s.eval k v)
+    (hconsts : ∀ k v, TableHas R'.s.consts k v → TableHas R.s.consts k v)
+    (htypes : R'.s.types = R.s.types)
+    (hchecked : ∀ k t, TableHas R'.s.checked k t → TableHas R.s.checked k t)
+    (hinfer : ∀ k e, TableHas R'.s.infer k e → TableHas R.s.infer k e)
+    (hct : R'.s.const_types = R.s.const_types)
+    (hunf : R'.s.unfolded = R.s.unfolded)
+    (heq : R'.s.equal = R.s.equal)
+    (hinsts : ∀ k v, LossyHas R'.s.insts k v → LossyHas R.s.insts k v)
+    (hsorts : SortTableOK R' ∧ ∀ k v, TableHas R'.s.sorts k v → G'.handles.val v = .independent)
+    (hvars : VarsTableOK R' ∧ ∀ (k : U64) (v : nbe.V), TableHas R'.s.vars k v →
+      ∃ (l : U32) (ty : nbe.V), k.val = l.val * 2 ^ 32 + ty.val ∧
+        (R'.slotVal v).isSome ∧ (R'.slotVal ty).isSome ∧ UsableBy (G'.handles.val ty) (G'.handles.val v))
+    (hheads : HeadsTableOK R' ∧ ∀ k v, TableHas R'.s.heads k v →
+      (R'.slotVal v).isSome ∧ G'.handles.val v = .independent)
+    (hlits : LiteralsOK W R' ∧ ∀ e v, (e, v) ∈ R'.s.literals.contents.entries →
+      G'.handles.val v = .independent)
+    (hnats : NatIdsOK R' ∧ ∀ b v, (b, v) ∈ R'.s.nat_ids.contents.entries →
+      G'.handles.val v = .independent)
+    (hlists : ListTablesOK R')
+    (himp : ImportedTableOK W R')
+    (hclists : ConstListsTableOK W R')
+    (hcslists : ConstSubstListsOK W R')
+    (hslev : SubstLevelsTableOK R')
+    (hslist : SubstListsTableOK R')
+    (hext : ExtendedOK R' ∧ ∀ (e : nbe.EnvId), EnvIndexHas R'.s.extended e →
+      ∃ node, R'.envAt e = some node ∧ (R'.envAt node.parent).isSome ∧ (R'.slotVal node.value).isSome ∧
+        G'.handles.env e = (G'.handles.env node.parent).join (G'.handles.val node.value))
+    (hchain : EnvChainOK R')
+    (hsroots : SubstRootsOK R' ∧ G'.handles.env nbe.ROOT = .independent ∧
+      ∀ (idx : Nat) (sb : nbe.Subst), R'.s.substs.val[idx]? = some sb → G'.handles.env sb.root = .independent)
+    (hscopes : R'.s.scopes = R.s.scopes)
+    (hkeyEnv : KeyEnvCacheOK W G' R')
+    (hleq : R'.s.level_eqs = R.s.level_eqs)
+    (hsids : SubstIdsOK W R') :
+    CacheOK W G' R' :=
+  hc.of_growth_with_metadata hx hg hprop hwhnf hdom hred hprops heval hconsts htypes hchecked
+    hinfer hct hunf heq hinsts hsorts hvars hheads hlits hnats hlists himp hclists hcslists
+    hslev hslist hext hchain hsroots
+    (fun key sc hlk => hg.scopes _ _ (hc.scopes key sc (hscopes ▸ hlk))) hkeyEnv
+    (hc.levelEqs.mono hx (fun _ _ _ hm => hleq ▸ hm)) hsids
 
 theorem CacheOK.sortsOrigin_mono {W G G'} {R R' : Rd}
     (hc : CacheOK W G R) (hg : GhostExtends G G' R)
@@ -1160,7 +1259,7 @@ theorem CacheOK.extendedOrigin_mono {W G G'} {R R' : Rd}
     (hsame : ∀ e, EnvIndexHas R'.s.extended e → EnvIndexHas R.s.extended e) :
     ∀ (e : nbe.EnvId), EnvIndexHas R'.s.extended e →
       ∃ node, R'.envAt e = some node ∧ (R'.envAt node.parent).isSome ∧ (R'.slotVal node.value).isSome ∧
-        UsableBy ((G'.handles.env node.parent).join (G'.handles.val node.value)) (G'.handles.env e) := by
+        G'.handles.env e = (G'.handles.env node.parent).join (G'.handles.val node.value) := by
   intro e hk
   obtain ⟨node, hnd, hpS, hvS, hu⟩ := hc.extendedOrigin e (hsame e hk)
   obtain ⟨xp, hxp⟩ := Option.isSome_iff_exists.mp hpS
@@ -1616,17 +1715,16 @@ theorem CacheOK.setConstSubstLists {W G} {s : nbe.Store} {env : env.Environment}
     (fun k' u hk' => let ⟨sub0, e0, f0, a0, h0, hsub0, ha0, h1, h2, h3⟩ := hc.consts k' u hk'
       ⟨sub0, e0, f0, a0, h0, hx.subst hsub0, ha0.mono hx, h1, h2, h3⟩)
 
-/-- Stamping `whnf_or_domain := D` on a `Lam` or `Pi` slot `v` preserves `CacheOK`. -/
-theorem CacheOK.setDomain {W G} {s : nbe.Store} {env : env.Environment}
-    {v d : nbe.V} {slot : nbe.Slot} {a D : CVal}
+/-- A shared word on a non-neutral slot needs domain evidence exactly for binders. -/
+theorem CacheOK.setNonNeutral {W G} {s : nbe.Store} {env : env.Environment}
+    {v d : nbe.V} {slot : nbe.Slot}
     (hc : CacheOK W G ⟨s, env⟩)
     (hget : s.vals.val[v.val]? = some slot)
-    (hdomSlot : slot.val.usesDomainMemo = true)
-    (ha : ReadsVal ⟨s, env⟩ v a)
-    (hD : ReadsVal ⟨s, env⟩ d D)
-    (hsc : ScopedBy a.Below D)
-    (hu : UsableBy (G.handles.val v) (G.handles.val d))
-    (hev : Evidence W G.locals (G.handles.val v) (.dom a D)) :
+    (other : ∀ h sp, slot.val ≠ .Neutral h sp)
+    (domain : slot.val.usesDomainMemo = true →
+      ∃ a D, ReadsVal ⟨s, env⟩ v a ∧ ReadsVal ⟨s, env⟩ d D ∧ ScopedBy a.Below D ∧
+        UsableBy (G.handles.val v) (G.handles.val d) ∧
+        Evidence W G.locals (G.handles.val v) (.dom a D)) :
     let i := UScalar.cast .Usize v
     CacheOK W G ⟨{ s with vals := s.vals.set i { slot with whnf_or_domain := d } }, env⟩ := by
   intro i
@@ -1655,7 +1753,9 @@ theorem CacheOK.setDomain {W G} {s : nbe.Store} {env : env.Environment}
     by_cases heq : u.val = i.val
     · rw [heq, List.getElem?_set_self hlt] at hgetU; cases hgetU
       have hm : ({ slot with whnf_or_domain := d } : nbe.Slot).whnfMemo = nbe.NONE := by
-        cases hv : slot.val <;> simp [nbe.Slot.whnfMemo, nbe.Val.usesDomainMemo, hv] at hdomSlot ⊢
+        cases hv : slot.val
+        · exact False.elim (other _ _ hv)
+        all_goals simp [nbe.Slot.whnfMemo]
       exact absurd hm hne
     · rw [List.getElem?_set_ne (Ne.symm heq)] at hgetU
       obtain ⟨a0, b0, ha0, hb0, h1, h2, h3⟩ := hc.whnf u sl hgetU hne
@@ -1666,6 +1766,10 @@ theorem CacheOK.setDomain {W G} {s : nbe.Store} {env : env.Environment}
     · have huv : u = v := UScalar.eq_of_val_eq (heq.trans hiVal)
       subst huv
       rw [heq, List.getElem?_set_self hlt] at hgetU; cases hgetU
+      have hdomSlot : slot.val.usesDomainMemo = true := by
+        by_contra h
+        exact hne (by simp [nbe.Slot.domainMemo, h])
+      obtain ⟨a, D, ha, hD, hsc, hu, hev⟩ := domain hdomSlot
       have hm : ({ slot with whnf_or_domain := d } : nbe.Slot).domainMemo = d := by
         simp [nbe.Slot.domainMemo, hdomSlot]
       rw [hm]

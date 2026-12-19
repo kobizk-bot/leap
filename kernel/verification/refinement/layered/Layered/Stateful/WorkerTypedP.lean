@@ -2150,11 +2150,6 @@ theorem workerTelescope_soundP {W : Layered.Nbe.World} {o : Option InputId}
   have root : EnvRep (EngineRd en) nbe.ROOT CEnv.empty := envRep_root_id inv.cache.substRoots
   have rootI : G.handles.env nbe.ROOT = .independent := inv.cache.substRootsOrigin.1
   have rootA : (G.handles.env nbe.ROOT).Allows Δ := by rw [rootI]; trivial
-  have rootLt : nbe.ROOT.val < U32.max := by
-    have zero : nbe.ROOT.val = 0 := by unfold nbe.ROOT; rfl
-    have max : U32.max = 2 ^ 32 - 1 := by simp [U32.max, U32.numBits]
-    rw [zero, max]
-    decide
   obtain ⟨view, viewEq, run⟩ := body_bind_lift_ok run
   obtain ⟨p, q₁, packed, run⟩ := body_bind_ok run
   have packedEq := KnotSrc.view_packed_src inv viewEq legal packed
@@ -2250,9 +2245,8 @@ theorem workerTelescope_soundP {W : Layered.Nbe.World} {o : Option InputId}
               obtain ⟨⟨r, out⟩, _, sort, hitRun⟩ := body_bind_ok hitRun
               obtain ⟨finish, _⟩ := body_lift_ok hitRun
               cases Result.ok_injective finish
-              have has := table_get_has (pack_ne_empty keyEq rootLt) cachedEq
               obtain ⟨env₀, e₀, σ₀, τ, matched, envRep, read, bound, use, infEv⟩ :=
-                inv.cache.infer key (v, scope) has
+                inv.lookupInfer cachedEq
               have keyVal := pack_val keyEq
               have eBound := e₀.hBounds
               have tyBound := ty.hBounds
@@ -2331,9 +2325,9 @@ theorem workerTelescope_soundP {W : Layered.Nbe.World} {o : Option InputId}
               · have different : scope ≠ nbe.ANY_SCOPE := fun eq => any (by rw [eq]; rfl)
                 rw [scopeVal different]
                 exact scopedInfer
-            have last := second.inv.setInfer write (pack_val newKeyEq)
-              (root.mono (first.ext.trans second.ext)) readVal (fun _ _ => .sort)
-              (by rw [valOrigin]; exact fun _ _ => trivial) evidence
+            have last := second.inv.insertInfer write ⟨nbe.ROOT, ty, CEnv.empty, .sort u, pack_val newKeyEq,
+              root.mono (first.ext.trans second.ext), readVal, (fun _ _ => .sort),
+              (by rw [valOrigin]; exact fun _ _ => trivial), evidence⟩
             refine ⟨G₂, first.trans (second.trans last), fun _ hit => ?_, fun _ no => by cases no⟩
             cases hit
             refine ⟨.sort u, u, (second.ext.trans last.ext).lvl readLevel, ?_, fun _ _ _ => .whnfRefl⟩

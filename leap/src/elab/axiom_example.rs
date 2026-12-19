@@ -11,7 +11,7 @@ impl<C: Core> Elab<C> {
     /// made parameters, added as an axiom, then the declaration's attributes (hook in `file_declaration`).
     pub(super) fn file_axiom(&mut self, c: &Syntax) -> R<()> {
         let name = self.file_decl_name(c)?;
-        self.with_aux_name_base(name, |me| me.file_axiom_named(c, name))
+        self.with_aux_name_base(name, |me| me.with_core_messages(|me| me.file_axiom_named(c, name)))
     }
 
     fn file_axiom_named(&mut self, c: &Syntax, name: Name) -> R<()> {
@@ -175,27 +175,25 @@ impl<C: Core> Elab<C> {
         self.m.submit_pending_kernel_declarations()?;
         self.set_exporting(false);
         self.with_discarded_environment(|me| {
-            me.in_example = true;
-            let errors_before = me.messages.own_errors();
-            let had_error_before = me.has_errors()?;
-            let r = f(me).and_then(|()| me.after_compilation());
-            // Check an elaborated example before discarding its environment, matching Lean's `elabMutualDef` +
-            // `addDecl` (which still runs kernel checking unless `debug.skipKernelTC` is set, even when earlier
-            // elaboration errors such as `unsolved goals` were logged; synthetic-sorry follow-up errors are
-            // suppressed by `Lean.logAt`).
-            let check = me.scope_option("debug.skipKernelTC").as_deref() != Some("true");
-            r.and_then(|()| {
-                if !check {
-                    Ok(())
-                } else {
-                    let prior_example_error =
-                        me.messages.own_errors() > errors_before || (!had_error_before && me.has_errors()?);
-                    if me.m.opts().elab_async {
-                        me.in_task_log(|me| me.report_command_kernel_refusals_with_prior(0, prior_example_error))
+            me.with_core_messages(|me| {
+                me.in_example = true;
+                let errors_before = me.messages.own_errors();
+                let had_error_before = me.has_errors()?;
+                let r = f(me).and_then(|()| me.after_compilation());
+                // Check an elaborated example before discarding its environment, matching Lean's `elabMutualDef` +
+                // `addDecl` (which still runs kernel checking unless `debug.skipKernelTC` is set, even when earlier
+                // elaboration errors such as `unsolved goals` were logged; synthetic-sorry follow-up errors are
+                // suppressed by `Lean.logAt`).
+                let check = me.scope_option("debug.skipKernelTC").as_deref() != Some("true");
+                r.and_then(|()| {
+                    if !check {
+                        Ok(())
                     } else {
+                        let prior_example_error =
+                            me.messages.own_errors() > errors_before || (!had_error_before && me.has_errors()?);
                         me.report_command_kernel_refusals_with_prior(0, prior_example_error)
                     }
-                }
+                })
             })
         })
     }

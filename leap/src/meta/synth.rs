@@ -2546,7 +2546,7 @@ mod tests {
         let record = Record::Instance {
             name: n,
             class: Some(class),
-            priority: prio,
+            priority: prio.into(),
             scope: None,
             synth_order,
             keys,

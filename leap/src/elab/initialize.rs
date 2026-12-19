@@ -215,6 +215,10 @@ impl<C: Core> Elab<C> {
     /// running under `with_command_aux_names`, matching stock `elabCommandTopLevel` (including skipping `#guard_msgs`).
     pub fn leave_top_level_command(&mut self) {
         self.clear_sync_kernel_refusals();
+        self.decl_kernel.clear();
+        self.decl_kernel_seq = 0;
+        self.sorry_marker_decls.clear();
+        self.task_had_err_or_sorry = false;
     }
 
     /// The hygienic name `base` a quotation of the command's elaborator makes, under the command's scope:
