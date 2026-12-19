@@ -6022,6 +6022,13 @@ impl Workspace {
                             own.extend(own_modules(all));
                         }
                         staged.admit_artifacts(&cache, |m| own.contains(m))?;
+                        // What the build derived from the dependency set, of the top package: one that does not come leaves
+                        // the package's admission as it is.
+                        match staged.admit_derived(&cache) {
+                            Some(Ok(bytes)) => log_line(cfg, &format!("downloaded what a build derived from {package}'s dependency set ({} MB) from the leap cache", bytes / 1_000_000)),
+                            Some(Err(e)) => log_warn(cfg, &format!("warning: the leap cache: {package}: {e}")),
+                            None => {}
+                        }
                         let keys = self.package_index_keys(plan, native_keys, &package, &staged, &mut whole, cfg);
                         staged.admit(&cache, &keys)
                     })();
@@ -6033,7 +6040,8 @@ impl Workspace {
                                 _ => Got::Unpacked { bytes, modules },
                             };
                         }
-                        Ok(_) => {}
+                        Ok(Got::Had) => if matches!(got, Got::Missing) { got = Got::Had },
+                        Ok(Got::Missing) => {}
                         Err(e) => log_warn(cfg, &format!("warning: the leap cache: {package}: {e}")),
                     }
                 }
