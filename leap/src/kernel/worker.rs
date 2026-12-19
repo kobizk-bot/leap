@@ -490,6 +490,18 @@ impl BuildKernel {
         Self::start_bin_with_trust(std::path::Path::new("/proc/self/exe"), None, trust_log.map(std::path::Path::to_path_buf), false, None)
     }
 
+    #[cfg(test)]
+    fn start_bin_no_instr(exe: &std::path::Path) -> Result<Self, String> {
+        let trust_log = create_trust_log_path()?;
+        match Self::start_bin_with_options(exe, None, Some(trust_log.clone()), true, None, true) {
+            Ok(kernel) => Ok(kernel),
+            Err(e) => {
+                remove_trust_log(&trust_log);
+                Err(e)
+            }
+        }
+    }
+
     fn start_bin_with_trust(
         exe: &std::path::Path,
         inherit_pid: Option<u32>,
@@ -497,10 +509,21 @@ impl BuildKernel {
         owns_trust_log: bool,
         trusted_store: Option<&std::path::Path>,
     ) -> Result<Self, String> {
+        Self::start_bin_with_options(exe, inherit_pid, trust_log, owns_trust_log, trusted_store, !crate::instr::enabled())
+    }
+
+    fn start_bin_with_options(
+        exe: &std::path::Path,
+        inherit_pid: Option<u32>,
+        trust_log: Option<std::path::PathBuf>,
+        owns_trust_log: bool,
+        trusted_store: Option<&std::path::Path>,
+        no_instr: bool,
+    ) -> Result<Self, String> {
         use std::os::unix::process::CommandExt;
         let mut command = Command::new(exe);
         command.arg0(std::fs::canonicalize(exe).map_err(|e| e.to_string())?).arg("kernel-worker").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(worker_stderr());
-        if !crate::instr::enabled() {
+        if no_instr {
             command.env("LEAP_NO_INSTR", "1");
         }
         // Pass the parent PID via env instead of a `pre_exec` hook so `Command::spawn` uses `posix_spawn` (`vfork`)
@@ -2813,7 +2836,7 @@ fn run(input: Box<dyn Read>, output: Box<dyn Write>) -> Result<(), String> {
     let (mut input, mut output) = (input, output);
     let base = {
         let mut host = HOST.lock().unwrap();
-        new_slot(&mut host, None)
+        new_slot(&mut host, false)
     };
     endpoint_thread(base);
     listen_for_cancels()?;
@@ -2851,6 +2874,16 @@ fn run(input: Box<dyn Read>, output: Box<dyn Write>) -> Result<(), String> {
             }
             Stop::Retire => {
                 BASE_RETIRING.store(true, std::sync::atomic::Ordering::Release);
+                // Drop every idle session thread's queue sender immediately so dormant threads exit and release their
+                // mimalloc thread-heaps while the retiring worker drains any lingering active sessions.
+                {
+                    let mut host = HOST.lock().unwrap();
+                    let idle = std::mem::take(&mut host.idle);
+                    for index in idle {
+                        host.txs[index as usize] = None;
+                        host.dormant.push(index);
+                    }
+                }
                 *LATEST_FROZEN.lock().unwrap() = None;
                 *ROOT_IMAGE_CACHE.lock().unwrap() = None;
                 drop(frozen);
@@ -3403,9 +3436,10 @@ struct Slot {
     /// The serial of the session the slot serves, and the socket its thread waits at until the session's client
     /// connects.
     session: std::sync::Mutex<(u64, Option<String>)>,
-    /// The sessions the slot's thread is to serve; none for the base's.
-    queue: Option<std::sync::mpsc::Sender<Session>>,
-    /// The slot's own checking threads, which carry its name: the inputs it serves check on them.
+    /// Whether this slot serves sessions rather than the base endpoint.
+    is_session: bool,
+    /// Checking threads for inputs served by this slot: shared across sessions when instruction profiling is off so
+    /// idle per-slot checker pools do not pin cross-thread-freed mimalloc pages, or per-slot when profiling is on.
     checkers: leap_kernel::parse::Checkers,
 }
 
@@ -3417,15 +3451,34 @@ struct Session {
     threads: std::num::NonZeroUsize,
 }
 
-/// The kernel process's slots, the idle sessions' among them, and the sessions not yet ended.
+/// How long an idle session thread stays parked for fast reuse before exiting so mimalloc reclaims its thread-heap.
+const SESSION_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Shared checking thread pool for all session slots when per-slot perf instruction counters are disabled.
+static SESSION_CHECKERS: std::sync::OnceLock<leap_kernel::parse::Checkers> = std::sync::OnceLock::new();
+
+/// The kernel process's slots, the live idle session threads, the dormant slots whose threads exited, and the active
+/// session count.
 struct Host {
     slots: Vec<&'static Slot>,
+    /// Queue senders for each slot (`Some` while a session thread is alive for that slot, `None` for base/dormant).
+    txs: Vec<Option<std::sync::mpsc::Sender<Session>>>,
+    /// Slot indices with a live session thread waiting for work.
     idle: Vec<u32>,
+    /// Existing session slot indices whose OS thread exited on idle timeout or worker retirement.
+    dormant: Vec<u32>,
     live: usize,
     serial: u64,
 }
 
-static HOST: std::sync::Mutex<Host> = std::sync::Mutex::new(Host { slots: Vec::new(), idle: Vec::new(), live: 0, serial: 0 });
+static HOST: std::sync::Mutex<Host> = std::sync::Mutex::new(Host {
+    slots: Vec::new(),
+    txs: Vec::new(),
+    idle: Vec::new(),
+    dormant: Vec::new(),
+    live: 0,
+    serial: 0,
+});
 /// Notified whenever a session ends.
 static ENDED: std::sync::Condvar = std::sync::Condvar::new();
 
@@ -3434,16 +3487,25 @@ thread_local! {
     static SLOT: std::cell::Cell<Option<&'static Slot>> = const { std::cell::Cell::new(None) };
 }
 
-fn new_slot(host: &mut Host, queue: Option<std::sync::mpsc::Sender<Session>>) -> &'static Slot {
+fn slot_checkers(index: u32, is_session: bool) -> leap_kernel::parse::Checkers {
+    if is_session && !crate::instr::enabled() {
+        SESSION_CHECKERS.get_or_init(|| leap_kernel::parse::checker_pool("kernel-check".into())).clone()
+    } else {
+        leap_kernel::parse::checker_pool(endpoint_name(index))
+    }
+}
+
+fn new_slot(host: &mut Host, is_session: bool) -> &'static Slot {
     let index = host.slots.len() as u32;
     let slot: &'static Slot = Box::leak(Box::new(Slot {
         index,
         cancel: std::sync::atomic::AtomicBool::new(false),
         session: std::sync::Mutex::new((0, None)),
-        queue,
-        checkers: leap_kernel::parse::checker_pool(endpoint_name(index)),
+        is_session,
+        checkers: slot_checkers(index, is_session),
     }));
     host.slots.push(slot);
+    host.txs.push(None);
     slot
 }
 
@@ -3459,7 +3521,7 @@ fn cancel_flag() -> &'static std::sync::atomic::AtomicBool {
 
 /// Whether the calling thread serves a session, rather than the base.
 fn in_session() -> bool {
-    SLOT.get().is_some_and(|slot| slot.queue.is_some())
+    SLOT.get().is_some_and(|slot| slot.is_session)
 }
 
 /// Take cancellations ([`EndpointId::cancel`]) on a thread of their own.
@@ -3523,13 +3585,38 @@ fn open_session_slot(frozen: Option<std::sync::Arc<leap_kernel::snapshot::Frozen
     let address = std::os::unix::net::SocketAddr::from_abstract_name(name).map_err(|e| e.to_string())?;
     let listener = std::os::unix::net::UnixListener::bind_addr(&address).map_err(|e| format!("{name}: {e}"))?;
     let mut host = HOST.lock().unwrap();
-    // Prefer the lowest-indexed idle slot so low-concurrency multi-threaded sessions concentrate on the
-    // lowest slots instead of expanding per-slot checking thread pools across every slot.
-    let slot = if let Some((pos, _)) = host.idle.iter().enumerate().min_by_key(|&(_, &idx)| idx) {
+    // Prefer the lowest-indexed live idle slot, then the lowest-indexed dormant slot, before allocating a new slot so
+    // session threads and per-slot checker pools (when profiling is enabled) stay concentrated on the lowest indices.
+    let (slot, tx) = if let Some((pos, _)) = host.idle.iter().enumerate().min_by_key(|&(_, &idx)| idx) {
         let index = host.idle.swap_remove(pos);
-        host.slots[index as usize]
+        let slot = host.slots[index as usize];
+        let tx = host.txs[index as usize].as_ref().expect("an idle session slot's sender").clone();
+        (slot, tx)
+    } else if let Some((pos, _)) = host.dormant.iter().enumerate().min_by_key(|&(_, &idx)| idx) {
+        let index = host.dormant.swap_remove(pos);
+        let slot = host.slots[index as usize];
+        match spawn_session_thread(slot) {
+            Ok(tx) => {
+                host.txs[index as usize] = Some(tx.clone());
+                (slot, tx)
+            }
+            Err(e) => {
+                host.dormant.push(index);
+                return Err(e);
+            }
+        }
     } else {
-        session_thread(&mut host)?
+        let slot = new_slot(&mut host, true);
+        match spawn_session_thread(slot) {
+            Ok(tx) => {
+                host.txs[slot.index as usize] = Some(tx.clone());
+                (slot, tx)
+            }
+            Err(e) => {
+                host.dormant.push(slot.index);
+                return Err(e);
+            }
+        }
     };
     host.serial += 1;
     let id = EndpointId { pid: std::process::id(), slot: slot.index, serial: host.serial };
@@ -3538,7 +3625,14 @@ fn open_session_slot(frozen: Option<std::sync::Arc<leap_kernel::snapshot::Frozen
     host.live += 1;
     let threads = std::num::NonZeroUsize::new(threads.max(1)).unwrap();
     let session = Session { listener, frozen, id, threads };
-    slot.queue.as_ref().expect("a session slot").send(session).map_err(|_| "a kernel session thread ended".to_string())?;
+    if tx.send(session).is_err() {
+        *slot.session.lock().unwrap() = (0, None);
+        host.txs[slot.index as usize] = None;
+        host.dormant.push(slot.index);
+        host.live -= 1;
+        ENDED.notify_all();
+        return Err("a kernel session thread ended".to_string());
+    }
     Ok(id)
 }
 
@@ -3796,32 +3890,63 @@ fn open_session(kernel: &mut Kernel, frozen: &mut Option<std::sync::Arc<leap_ker
     open_session_from_frozen(frozen.clone().expect("the frozen base"), name, threads)
 }
 
-/// A new session slot and its thread, which serves the sessions it is handed one after another.
-fn session_thread(host: &mut Host) -> Result<&'static Slot, String> {
+/// Start a session thread for `slot`. When per-slot perf instruction counters are disabled, idle session threads exit
+/// after [`SESSION_IDLE_TIMEOUT`] so mimalloc reclaims dormant thread-heaps during narrow phases; in profiled builds,
+/// session threads stay alive until worker retirement so per-slot checker threads keep inheriting the slot's counters.
+fn spawn_session_thread(slot: &'static Slot) -> Result<std::sync::mpsc::Sender<Session>, String> {
     let (queue, sessions) = std::sync::mpsc::channel::<Session>();
-    let slot = new_slot(host, Some(queue));
     start_uncounted(endpoint_name(slot.index), Box::new(move || {
         endpoint_thread(slot);
         // Its checking threads, which it starts, inherit the priority.
         crate::build::recovery::yield_to_zygote();
-        for session in sessions {
+        let retire_on_idle = !crate::instr::enabled();
+        loop {
+            let session = if retire_on_idle {
+                match sessions.recv_timeout(SESSION_IDLE_TIMEOUT) {
+                    Ok(session) => session,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        let mut host = HOST.lock().unwrap();
+                        if let Some(pos) = host.idle.iter().position(|&idx| idx == slot.index) {
+                            host.idle.swap_remove(pos);
+                            host.txs[slot.index as usize] = None;
+                            host.dormant.push(slot.index);
+                            return;
+                        }
+                        // `open_session_slot` already claimed this slot and is sending its `Session` on `tx`.
+                        continue;
+                    }
+                }
+            } else {
+                match sessions.recv() {
+                    Ok(session) => session,
+                    Err(_) => return,
+                }
+            };
             if let Err(e) = serve_session(slot, session) {
                 eprintln!("kernel session {}: {e}", slot.index);
             }
             collect_pages();
-            if BASE_RETIRING.load(std::sync::atomic::Ordering::Acquire)
+            let retiring = BASE_RETIRING.load(std::sync::atomic::Ordering::Acquire);
+            if retiring
                 || SESSIONS_SINCE_IMAGE_TRIM.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % SESSION_TRIM_INTERVAL == SESSION_TRIM_INTERVAL - 1
             {
                 trim_base_image();
             }
             *slot.session.lock().unwrap() = (0, None);
             let mut host = HOST.lock().unwrap();
-            host.idle.push(slot.index);
             host.live -= 1;
+            if retiring || BASE_RETIRING.load(std::sync::atomic::Ordering::Acquire) {
+                host.txs[slot.index as usize] = None;
+                host.dormant.push(slot.index);
+                ENDED.notify_all();
+                return;
+            }
+            host.idle.push(slot.index);
             ENDED.notify_all();
         }
     })).map_err(|e| format!("start a kernel session thread: {e}"))?;
-    Ok(slot)
+    Ok(queue)
 }
 
 /// A thread to start, by name, and the answer to whether it started.
@@ -3941,7 +4066,7 @@ impl Endpoint {
     #[cfg(test)]
     fn local() -> Self {
         let slot: &'static Slot = Box::leak(Box::new(Slot {
-            index: u32::MAX, cancel: Default::default(), session: Default::default(), queue: None,
+            index: u32::MAX, cancel: Default::default(), session: Default::default(), is_session: false,
             checkers: leap_kernel::parse::checker_pool(endpoint_name(u32::MAX)),
         }));
         SLOT.set(Some(slot));
@@ -8051,5 +8176,68 @@ mod tests {
         drop(w);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn session_threads_retire_after_idle_timeout_and_reuse_dormant_slot() {
+        let exe = std::env::current_exe().unwrap();
+        let bin = exe.ancestors().map(|d| d.join("leap-elab")).find(|p| p.is_file())
+            .unwrap_or_else(|| panic!("no leap-elab binary above {}", exe.display()));
+        let mut base = BuildKernel::start_bin_no_instr(&bin).unwrap();
+        base.register_modules(&[(0, "M1".into()), (1, "M2".into()), (2, "M3".into())]).unwrap();
+        let worker_pid = base.worker_pid().expect("background kernel worker pid");
+        let threads_of = || -> usize {
+            std::fs::read_to_string(format!("/proc/{worker_pid}/status"))
+                .ok()
+                .and_then(|s| s.lines().find_map(|l| l.strip_prefix("Threads:")?.trim().parse::<usize>().ok()))
+                .unwrap_or(0)
+        };
+        let baseline_threads = threads_of();
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let env = crate::env::Env::new(Vec::new());
+
+        // Fork two concurrent sessions so two session slots are active at once.
+        let pid = std::process::id();
+        let s1_name = format!("leap-idle-retire-1-{pid}");
+        let s2_name = format!("leap-idle-retire-2-{pid}");
+        let (ep1, _) = base.fork_async(&s1_name, 1).unwrap();
+        let (ep2, _) = base.fork_async(&s2_name, 1).unwrap();
+        let mut k1 = BuildKernel::connect(&s1_name).unwrap();
+        let mut k2 = BuildKernel::connect(&s2_name).unwrap();
+        let c1 = Const { name: st.names.of("A1"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let c2 = Const { name: st.names.of("A2"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        k1.begin_module(NativeModule { index: 0, name: "M1".into(), imports: Vec::new(), partial_axioms: Vec::new() }).unwrap();
+        k1.check(&st, &env, &[&c1]).unwrap();
+        k2.begin_module(NativeModule { index: 1, name: "M2".into(), imports: Vec::new(), partial_axioms: Vec::new() }).unwrap();
+        k2.check(&st, &env, &[&c2]).unwrap();
+        let active_threads = threads_of();
+        assert!(active_threads >= baseline_threads + 2, "expected at least two session threads (baseline={baseline_threads}, active={active_threads})");
+        assert_eq!(ep1.slot, 1);
+        assert_eq!(ep2.slot, 2);
+        drop(k1);
+        drop(k2);
+
+        // After SESSION_IDLE_TIMEOUT, both idle session threads must exit and move their slots to dormant.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while threads_of() > active_threads - 2 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(
+            threads_of() <= active_threads - 2,
+            "both idle session threads should exit after timeout (baseline={baseline_threads}, active={active_threads}, now={})",
+            threads_of()
+        );
+
+        // Re-opening a session must reuse the lowest dormant slot (slot 1) and check declarations cleanly.
+        let s3_name = format!("leap-idle-retire-3-{pid}");
+        let (ep3, _) = base.fork_async(&s3_name, 1).unwrap();
+        assert_eq!(ep3.slot, 1, "re-opened session should reuse dormant slot 1");
+        let mut k3 = BuildKernel::connect(&s3_name).unwrap();
+        let c3 = Const { name: st.names.of("A3"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        k3.begin_module(NativeModule { index: 2, name: "M3".into(), imports: Vec::new(), partial_axioms: Vec::new() }).unwrap();
+        k3.check(&st, &env, &[&c3]).unwrap();
+        drop(k3);
+        drop(base);
     }
 }

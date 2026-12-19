@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 fn main() {
-    let elan = lean_version(&PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../lean-meta/lean-toolchain"));
+    let elan = lean_version(std::path::Path::new("../lean-meta/lean-toolchain"));
     let home = std::env::var("HOME").unwrap();
     let tc = PathBuf::from(home).join(".elan/toolchains").join(elan);
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());

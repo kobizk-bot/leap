@@ -1327,10 +1327,16 @@ fn build_with(
                     && (in_process_single || stripe.is_none() || lane.is_none())
                     && sequential.len() == 0
                     && cx.reference.is_none();
-                let s = module(&mut cx, &layout.files[k], m, k, layout.stock[k], start, settings.as_deref().map(|raw| raw.get()), drop_export_after_start, &mut stages);
+                let forget_lane_state = recovery::in_lane()
+                    && !batch_has_more
+                    && run_main.is_none()
+                    && cx.reference.is_none();
+                let s = module(&mut cx, &layout.files[k], m, k, layout.stock[k], start, settings.as_deref().map(|raw| raw.get()), drop_export_after_start, forget_lane_state, &mut stages);
                 let reads = if cache.is_some() { crate::elab::lean_meta::take_file_reads(&mut cx.e) } else { None };
                 let file_name_observed = if cache.is_some() { crate::elab::lean_meta::take_file_name_observed(&mut cx.e) } else { None };
-                cx.e.leave_local_simp_scope(0);
+                if !(forget_lane_state && matches!(s, Status::Built { .. })) {
+                    cx.e.leave_local_simp_scope(0);
+                }
                 // The module's messages (`M.messages`, `line:column: severity: text`), as Lean's build prints them.
                 let msgs = cx.e.take_module_messages();
                 let messages = if msgs.is_empty() { String::new() } else { msgs.join("\n") + "\n" };
@@ -2775,7 +2781,7 @@ pub(super) fn enter_module_lean_meta(cx: &Cx) {
 
 /// Build module `m` of the project: its header, then each command parsed with the parser state the commands
 /// before it left, elaborated, and its constants checked; then its output written and compared with stock's.
-fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usize, settings: Option<&str>, drop_export_after_start: bool, stages: &mut Stages) -> Status {
+fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usize, settings: Option<&str>, drop_export_after_start: bool, forget_lane_state: bool, stages: &mut Stages) -> Status {
     use crate::parse::module::Frontend;
     use crate::parse::parsers::Src;
     let i0 = crate::instr::raw();
@@ -3107,7 +3113,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         }
         return failed;
     }
-    let imports = fe.imports.clone();
+    let imports = std::mem::take(&mut fe.imports);
     if drop_export_after_start {
         fe.scopes.clear();
         fe.scopes.shrink_to_fit();
@@ -3117,6 +3123,10 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         cx.ps = Lent::new(empty_ps);
         crate::elab::return_freed_memory();
         startup_phase("module drop parsers", &mut mod_phase);
+    } else if forget_lane_state {
+        // Single-module forked lanes `_exit` right after publishing without dropping `cx`: forgetting `fe` avoids
+        // CoW-dirtying inherited zygote `Arc`/`Rc` refcounts in `fe.scopes` (`discr::Node`, `TokenStr`) on drop.
+        std::mem::forget(fe);
     }
     let e = &mut cx.e;
     let mut entries = std::mem::take(&mut e.module_records);
@@ -3188,7 +3198,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     let parser = crate::parse::state::Module { imports, entries: parser_entries };
     let s = finish(cx, m, k, stock, start, &refs, &entries, &parser, region, drop_export_after_start, stages);
     startup_phase("module finish", &mut mod_phase);
-    if !drop_export_after_start && !matches!(s, Status::Incompatible { .. }) {
+    if !drop_export_after_start && !forget_lane_state && !matches!(s, Status::Incompatible { .. }) {
         cx.export.add(m.to_string(), parser);
     }
     s

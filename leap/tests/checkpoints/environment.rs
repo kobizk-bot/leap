@@ -328,6 +328,16 @@ fn parser_aliases_registered_by_import_initializers() {
     ]);
 }
 
+/// Imported parser descriptions can reference earlier categories. Parsing uses each
+/// category's full table, including scoped parsers after their namespace opens.
+#[test]
+fn lazy_imported_parsers_resolve_categories_at_declaration_and_use() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/parser_categories_producer.lean")),
+        ("CompPoly", include_str!("../fixtures/parser_categories_importer.lean")),
+    ]);
+}
+
 /// A syntax command applies user attributes before its generated parser attribute registers the new category kind.
 #[test]
 fn syntax_user_attributes_precede_parser_registration() {
@@ -2081,4 +2091,18 @@ fn abandoned_async_theorem_keeps_its_signature() {
     assert_eq!(row["status"], "failed", "{row}\n{stderr}");
     let messages = std::fs::read_to_string(out.join(format!("{module}.messages"))).unwrap();
     assert_eq!(messages, include_str!("../fixtures/async_theorem_abandoned.messages"));
+}
+
+/// Global import callbacks run before scoped entries are decoded against their result. Finalization
+/// affects the global accumulator, and opening a scope adds the already decoded entries.
+/// A hygienic name keeps its summary. An unrelated extension ending in `moduleSummary`
+/// exports its own entries.
+#[test]
+fn scoped_imports_decode_after_globals_before_finalization() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/scoped_import_definitions.lean")),
+        ("CompPoly.Bivariate.CMvEquiv", include_str!("../fixtures/scoped_import_entries.lean")),
+        ("CompPoly.Bivariate.Kronecker", include_str!("../fixtures/scoped_import_more.lean")),
+        ("CompPoly", include_str!("../fixtures/scoped_import_consumer.lean")),
+    ]);
 }
