@@ -383,12 +383,6 @@ fn build_with(
                 if let Some(out_sel) = out_selected {
                     *out_sel = selected.clone();
                 }
-                if let Ok(kernel) = kernel_worker.as_mut() {
-                    let ws_img_path = pre.dir.join("kernel.image");
-                    if ws_img_path.is_file() {
-                        let _ = kernel.load_bootstrap_image_async(&ws_img_path, pre.sections.clone());
-                    }
-                }
                 preselected_ws_kernel = Some(pre);
                 preselected_dep_sections = Some(dep_sections);
             }
@@ -436,7 +430,7 @@ fn build_with(
     let mut preselected_ws_fallback_dep: Option<super::checkpoint::WsFallbackDep> = None;
     let mut deferred_dep_replay: Option<DeferredDepKernelReplay> = None;
     let mut early_kernel_hashes: Option<Vec<(u32, crate::artifact::Hash)>> = None;
-    let mut early_image_slots: Option<(Vec<u32>, u32)> = None;
+    let mut early_sources = crate::kernel::worker::KernelSources::default();
     let mut pending_live_ws_placed: Option<Vec<crate::kernel::worker::SectionAt>> = None;
     if is_ws_set
         && preselected_ws_kernel.is_some()
@@ -469,22 +463,12 @@ fn build_with(
         if set.layers.is_some()
             && let Some((dep_img, sections, slots)) = packed_kernel_image_plan(&set, &layout, cache_source, true)
         {
-            let path = dep_img.lease.path.join("kernel.image");
-            if let Ok(kernel) = kernel_worker.as_mut() {
-                kernel.load_bootstrap_image_async(&path, dep_img.sections.clone())
-                    .unwrap_or_else(|e| panic!("starting dependencies' kernel image load: {e}"));
-            }
             bootstrap_lease_early = Some(dep_img);
             early_kernel_hashes = Some(sections);
-            early_image_slots = Some(slots);
+            early_sources.image_slots = Some(slots);
         } else {
             let placed = place_kernel_sections(&set);
             if let Some(dep_img) = try_cached_ws_bootstrap(&set, &placed, cache_source) {
-                let path = dep_img.lease.path.join("kernel.image");
-                if let Ok(kernel) = kernel_worker.as_mut() {
-                    kernel.load_bootstrap_image_async(&path, dep_img.sections.clone())
-                        .unwrap_or_else(|e| panic!("starting dependencies' kernel image load: {e}"));
-                }
                 early_kernel_hashes = Some(placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
                 bootstrap_lease_early = Some(dep_img);
             } else {
@@ -530,6 +514,20 @@ fn build_with(
         preselected_ws_fallback_dep.as_mut()
     {
         *dep_partial_axioms_len = artifacts.partial_axioms().len();
+    }
+    // Resolve the image's exported definitions while the elaborator reads the dependency metadata.
+    if let Ok(kernel) = kernel_worker.as_mut() {
+        if let Some(pre) = &preselected_ws_kernel {
+            let path = pre.dir.join("kernel.image");
+            if path.is_file() {
+                let hidden = early_sources.image_hidden(artifacts.unexposed_defs(), &pre.sections);
+                let _ = kernel.load_bootstrap_image_async(&path, pre.sections.clone(), hidden);
+            }
+        } else if let Some(image) = &bootstrap_lease_early {
+            let hidden = early_sources.image_hidden(artifacts.unexposed_defs(), &image.sections);
+            kernel.load_bootstrap_image_async(&image.lease.path.join("kernel.image"), image.sections.clone(), hidden)
+                .unwrap_or_else(|e| panic!("starting dependencies' kernel image load: {e}"));
+        }
     }
     startup_phase("artifact store", &mut phase);
     let set_data: Vec<super::deps::SetModuleData> = crate::json::from_slice_deep(&std::fs::read(cache_lease.path.join(SET_DATA)).expect("the set's module data"))
@@ -584,7 +582,7 @@ fn build_with(
     let i0 = crate::instr::raw();
     phase = i0;
     let mut m = crate::load_with_artifacts(snap.to_str().expect("a path in UTF-8"), &set.dir.join("artifacts"));
-    if let Some(slots) = early_image_slots.take() {
+    if let Some(slots) = early_sources.image_slots {
         m.root_kernels.sources.image_slots = Some(slots);
     }
     startup_phase("native environment", &mut phase);
@@ -613,13 +611,15 @@ fn build_with(
         } else {
             start_prepare_dependencies(&mut artifacts, &modules, &set, &layout, cache_source, can_project, &mut m.root_kernels.sources)
         };
-        let start_early = (lanes.is_none() && prep.is_cached())
-            || (preselected_ws_kernel.is_none() && matches!(prep, KernelImagePrep::Projected(_)));
+        // File builds have no workspace image to choose at the zygote barrier.
+        let start_early = preselected_ws_kernel.is_none() && prep.is_cached()
+            && (lanes.is_none() || matches!(inputs, super::Inputs::Stock { .. }) || matches!(prep, KernelImagePrep::Projected(_)));
         if start_early {
             let dep_img = prep.finish();
             let path = dep_img.lease.path.join("kernel.image");
             if let Ok(kernel) = kernel_worker.as_mut() {
-                kernel.load_bootstrap_image_async(&path, dep_img.sections.clone())
+                let hidden = m.root_kernels.sources.image_hidden(artifacts.unexposed_defs(), &dep_img.sections);
+                kernel.load_bootstrap_image_async(&path, dep_img.sections.clone(), hidden)
                     .unwrap_or_else(|e| panic!("starting dependencies' kernel image load: {e}"));
             }
             bootstrap_lease_early = Some(dep_img);
@@ -3216,12 +3216,10 @@ pub(super) fn install_dependencies_from_path(
         kernel.await_bootstrap_image()
             .unwrap_or_else(|e| panic!("loading the dependencies' kernel image: {e}"));
     } else {
-        kernel.load_bootstrap_image(path, sections.clone())
+        let hidden = cx.e.m.root_kernels.sources.image_hidden(cx.artifacts.unexposed_defs(), &sections);
+        kernel.load_bootstrap_image(path, sections.clone(), hidden)
             .unwrap_or_else(|e| panic!("loading the dependencies' kernel image: {e}"));
     }
-    let mapped_unexposed = cx.e.m.root_kernels.sources.image_hidden(cx.artifacts.unexposed_defs(), &sections);
-    kernel.register_unexposed_defs(&mapped_unexposed)
-        .unwrap_or_else(|e| panic!("registering dependencies' unexposed definitions: {e}"));
     cx.e.m.root_kernels.sources.image = Some((path.to_path_buf(), sections));
     cx.e.m.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
     cx.e.m.root_kernels.sources.unexposed_defs = cx.artifacts.unexposed_defs().clone();

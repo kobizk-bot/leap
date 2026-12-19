@@ -1965,16 +1965,13 @@ impl<'a> Zygote<'a> {
                 if kernel.has_pending_bootstrap() {
                     kernel.await_bootstrap_image()
                 } else {
-                    kernel.load_bootstrap_image(&ws_img_path, pre.sections.clone())
+                    let hidden = self.cx.e.m.root_kernels.sources.image_hidden(self.cx.artifacts.unexposed_defs(), &pre.sections);
+                    kernel.load_bootstrap_image(&ws_img_path, pre.sections.clone(), hidden)
                 }
             };
             match load_res {
                 Ok(()) => {
                     super::cache::touch_lease(&ws_root, &pre.cache_key);
-                    let dep_unexposed = self.cx.e.m.root_kernels.sources.image_hidden(self.cx.artifacts.unexposed_defs(), &pre.sections);
-                    self.cx.e.m.kernel.as_mut().expect("the build's kernel")
-                        .register_unexposed_defs(&dep_unexposed)
-                        .expect("registering ws-image dependency unexposed defs");
                     self.cx.e.m.root_kernels.sources.image = Some((ws_img_path, pre.sections.clone()));
                     self.cx.e.m.root_kernels.sources.partial_axioms = self.cx.artifacts.partial_axioms().to_vec();
                     self.cx.e.m.root_kernels.sources.unexposed_defs = self.cx.artifacts.unexposed_defs().clone();
@@ -2056,16 +2053,13 @@ impl<'a> Zygote<'a> {
                 && validate_ws_sections_structure(&ws_sections, dep_secs, &prefix_indices)
             {
                 let ws_img_path = dir.join("kernel.image");
+                let hidden = self.cx.e.m.root_kernels.sources.image_hidden(self.cx.artifacts.unexposed_defs(), &ws_sections);
                 let load_res = self.cx.e.m.kernel.as_mut()
                     .expect("the build's kernel")
-                    .load_bootstrap_image(&ws_img_path, ws_sections.clone());
+                    .load_bootstrap_image(&ws_img_path, ws_sections.clone(), hidden);
                 match load_res {
                     Ok(()) => {
                         super::cache::touch_lease(&ws_root, &cache_key);
-                        let dep_unexposed = self.cx.e.m.root_kernels.sources.image_hidden(self.cx.artifacts.unexposed_defs(), &ws_sections);
-                        self.cx.e.m.kernel.as_mut().expect("the build's kernel")
-                            .register_unexposed_defs(&dep_unexposed)
-                            .expect("registering ws-image dependency unexposed defs");
                         self.cx.e.m.root_kernels.sources.image = Some((ws_img_path, ws_sections.clone()));
                         self.cx.e.m.root_kernels.sources.partial_axioms = self.cx.artifacts.partial_axioms().to_vec();
                         self.cx.e.m.root_kernels.sources.unexposed_defs = self.cx.artifacts.unexposed_defs().clone();
@@ -2170,11 +2164,9 @@ impl<'a> Zygote<'a> {
         }
         let (dep_image_path, dep_sections) = self.materialize_fallback_dep(fb.dep);
         let Some(kernel) = self.cx.e.m.kernel.as_mut() else { return };
-        kernel.load_bootstrap_image(&dep_image_path, dep_sections.clone())
+        let hidden = self.cx.e.m.root_kernels.sources.image_hidden(self.cx.artifacts.unexposed_defs(), &dep_sections);
+        kernel.load_bootstrap_image(&dep_image_path, dep_sections.clone(), hidden)
             .unwrap_or_else(|e| panic!("falling back to dependency kernel image: {e}"));
-        let dep_unexposed = self.cx.e.m.root_kernels.sources.image_hidden(self.cx.artifacts.unexposed_defs(), &dep_sections);
-        kernel.register_unexposed_defs(&dep_unexposed)
-            .unwrap_or_else(|e| panic!("registering fallback dependency unexposed defs: {e}"));
         let mods: Vec<(u32, String)> = (self.layout.deps..self.layout.names.len())
             .filter(|&k| self.lane.selected[k])
             .map(|k| (k as u32, self.layout.names[k].clone()))

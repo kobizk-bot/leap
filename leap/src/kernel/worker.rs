@@ -224,8 +224,8 @@ enum Request {
     /// Write the dependencies' kernel image and return the section order stored in its registry.
     WriteBootstrapImage(std::path::PathBuf, BootstrapSections, Option<(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>)>),
     /// Take the dependencies' kernel image at the path, of their bootstrap sections `(index, hash)` in replay order, as
-    /// the kernel: before any other module.
-    LoadBootstrapImage(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>),
+    /// the kernel, with the definitions those sections export as axioms.
+    LoadBootstrapImage(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>, Vec<(u32, HiddenNames)>),
     /// Load an optional prefix bootstrap image and replay the remaining sections directly in this worker.
     LoadAndReplayBootstrap(
         Option<(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>)>,
@@ -1493,10 +1493,10 @@ impl BuildKernel {
                 // artifacts are completed first. When it refuses the base and a section the base covers is not in its
                 // file, every section is completed and the image is written again without the base.
                 let complete_from = |sections: BootstrapSections, from: usize| {
-                    let BootstrapSections { partial_axioms, sections } = sections;
+                    let BootstrapSections { partial_axioms, unexposed_defs, sections } = sections;
                     let (kept, replayed) = sections.split_at(from.min(sections.len()));
                     let replayed = crate::build::par::map(replayed, |(m, at)| (m.clone(), crate::build::partial::kernel_section(at)));
-                    BootstrapSections { partial_axioms, sections: kept.iter().cloned().chain(replayed).collect() }
+                    BootstrapSections { partial_axioms, unexposed_defs, sections: kept.iter().cloned().chain(replayed).collect() }
                 };
                 // The base the kernel process considers, as it filters it.
                 let covered = base.as_ref().filter(|(_, order)| !order.is_empty() && order.len() < sections.sections.len()).map_or(0, |(_, order)| order.len());
@@ -1534,19 +1534,29 @@ impl BuildKernel {
     }
 
     /// Take the dependencies' kernel image at `path`, of their bootstrap sections in replay order, as the kernel.
-    pub fn load_bootstrap_image(&mut self, path: &std::path::Path, sections: Vec<(u32, crate::artifact::Hash)>) -> Result<(), String> {
-        self.load_bootstrap_image_async(path, sections)?;
+    pub(crate) fn load_bootstrap_image(
+        &mut self,
+        path: &std::path::Path,
+        sections: Vec<(u32, crate::artifact::Hash)>,
+        hidden: Vec<(u32, HiddenNames)>,
+    ) -> Result<(), String> {
+        self.load_bootstrap_image_async(path, sections, hidden)?;
         self.await_bootstrap_image()
     }
 
     /// Start loading the dependencies' kernel image at `path` asynchronously in the background kernel worker so
     /// image verification/thawing overlaps with elaborator and runtime startup. Must be paired with
     /// [`Self::await_bootstrap_image`] (or drained automatically by the next synchronous barrier).
-    pub fn load_bootstrap_image_async(&mut self, path: &std::path::Path, sections: Vec<(u32, crate::artifact::Hash)>) -> Result<(), String> {
+    pub(crate) fn load_bootstrap_image_async(
+        &mut self,
+        path: &std::path::Path,
+        sections: Vec<(u32, crate::artifact::Hash)>,
+        hidden: Vec<(u32, HiddenNames)>,
+    ) -> Result<(), String> {
         match self {
             Self::Background(w) => {
                 w.finish_pending()?;
-                w.request(&Request::LoadBootstrapImage(path.to_path_buf(), sections.clone()));
+                w.request(&Request::LoadBootstrapImage(path.to_path_buf(), sections.clone(), hidden));
                 w.pending_bootstrap = Some(sections);
                 Ok(())
             }
@@ -1665,14 +1675,13 @@ impl BuildKernel {
         let Self::Background(old) = self else { unreachable!("file builds use the kernel process") };
         let replacement = (|| -> Result<Self, String> {
             let mut new = start()?;
-            new.load_bootstrap_image(image, snapshot.clone())?;
+            new.load_bootstrap_image(image, snapshot.clone(), hidden.to_vec())?;
             let in_image: rustc_hash::FxHashSet<u32> = snapshot.iter().map(|&(k, _)| k).collect();
             let pending: Vec<(u32, String)> = old.registered.iter()
                 .filter(|(index, _)| !in_image.contains(index))
                 .cloned()
                 .collect();
             new.register_modules(&pending)?;
-            new.register_unexposed_defs(hidden)?;
             for (m, at, from_cache) in tail {
                 if *from_cache {
                     new.import_cached_section_async(m.clone(), at.clone())?;
@@ -1722,15 +1731,14 @@ impl BuildKernel {
     ) -> Result<Self, String> {
         let mut kernel = start()?;
         let (path, sections) = sources.image.as_ref().ok_or("a kernel from its sources needs the dependencies' image")?;
-        kernel.load_bootstrap_image(path, sections.clone())?;
+        let img_unexposed = sources.image_hidden(&sources.unexposed_defs, sections);
+        kernel.load_bootstrap_image(path, sections.clone(), img_unexposed)?;
         let in_image: rustc_hash::FxHashSet<u32> = sections.iter().map(|&(k, _)| k).collect();
         let pending: Vec<(u32, String)> = sources.registered.iter()
             .filter(|(index, _)| !in_image.contains(index))
             .cloned()
             .collect();
         kernel.register_modules(&pending)?;
-        let img_unexposed = sources.image_hidden(&sources.unexposed_defs, sections);
-        kernel.register_unexposed_defs(&img_unexposed)?;
         for (module, at) in imported {
             let mut mapped = sources.image_module(module.clone());
             if let Some(names) = sources.unexposed_defs.get(&module.index) {
@@ -4430,14 +4438,7 @@ fn requests(
                 res
             }
             Request::RegisterUnexposedDefs(entries) => {
-                let mut res = Ok(Vec::new());
-                for (mod_idx, names) in entries {
-                    let k_names: Vec<_> = names.iter().map(|n| kernel_name(&mut kernel.input, n)).collect();
-                    if let Err(e) = kernel.input.register_unexposed_defs(mod_idx, &k_names) {
-                        res = Err(e.to_string());
-                        break;
-                    }
-                }
+                let res = register_hidden(&mut kernel.input, entries).map(|()| Vec::new());
                 if res.is_ok() && !in_session() && !is_root && module.0.is_none() {
                     publish_frozen(kernel, frozen, &mut endpoint.changed, endpoint.replayed_count)?;
                 }
@@ -4507,19 +4508,26 @@ fn requests(
                 write_bootstrap_image(&path, &set, base)
                     .map(|order| bincode::serialize(&order).expect("serialize kernel image section order"))
             }
-            Request::LoadBootstrapImage(path, sections) => load_bootstrap_image(&path, &sections)
-                .and_then(|(input, map)| {
+            Request::LoadBootstrapImage(path, sections, hidden) => load_bootstrap_image(&path, &sections)
+                .and_then(|(mut input, map)| {
+                    let _ = crate::expr::release_mmap_pages(&map);
+                    let has_hidden = !hidden.is_empty();
+                    // Validate the export forms on the incoming image before replacing the worker's live state.
+                    register_hidden(&mut input, hidden)?;
                     is_root = false;
                     imports_since_trim = 0;
                     endpoint.imports_since_image_trim = 0;
                     endpoint.replayed_count = 0;
-                    let _ = crate::expr::release_mmap_pages(&map);
                     *BASE_IMAGE.lock().unwrap() = Some(std::sync::Arc::downgrade(&map));
                     endpoint.image = Some(map);
                     *kernel = Kernel { input, to: super::ToKernel::new() };
                     if !in_session() && module.0.is_none() {
                         publish_frozen(kernel, frozen, &mut endpoint.changed, 0)?;
-                        if let Some(map) = endpoint.image.as_deref() {
+                        // Keep name and declaration pages visible to startup working-set recording.
+                        // Release the transient wire names and discarded decode pages before opening lanes.
+                        if has_hidden {
+                            collect_pages();
+                        } else if let Some(map) = endpoint.image.as_deref() {
                             let _ = crate::expr::release_mmap_pages(map);
                         }
                     }
@@ -5194,6 +5202,15 @@ fn write_bootstrap_image_bounded(
     }
     save(&kernel, path, sections.len())?;
     Ok(Some(order))
+}
+
+/// Resolve display names against this image's installed rows, including renamed copies.
+fn register_hidden(input: &mut leap_kernel::parse::Input, entries: Vec<(u32, HiddenNames)>) -> Result<(), String> {
+    for (mod_idx, names) in entries {
+        let k_names: Vec<_> = names.iter().map(|n| kernel_name(input, n)).collect();
+        input.register_unexposed_defs(mod_idx, &k_names).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Register unexposed definitions for modules already present in a loaded bootstrap prefix image.
@@ -6829,7 +6846,7 @@ mod tests {
         // Both images resolve declarations from the prefix and the later replay.
         for image in [&img_full, &img_bounded] {
             let mut verify = Vec::new();
-            for request in [Request::LoadBootstrapImage(image.clone(), order.clone()),
+            for request in [Request::LoadBootstrapImage(image.clone(), order.clone(), vec![]),
                 Request::Declared(name(&st, a.name)), Request::Declared(name(&st, b.name)), Request::Quit] {
                 send(&mut verify, &request).unwrap();
             }
@@ -6861,7 +6878,7 @@ mod tests {
         let img_restaged = dir.join("restaged.image");
         let mut reqs = Vec::new();
         for request in [
-            Request::LoadBootstrapImage(img_full.clone(), order.clone()),
+            Request::LoadBootstrapImage(img_full.clone(), order.clone(), vec![]),
             Request::WriteImage(img_restaged.clone(), order.clone()),
             Request::Declared(name(&st, a.name)),
             Request::Declared(name(&st, b.name)),
@@ -7206,7 +7223,7 @@ mod tests {
         // Phase 1: startup loads ws_img, registers non-prefix module 2, and allows preexisting module 1 BEFORE any Fork.
         let mut reqs1 = Vec::new();
         for r in [
-            Request::LoadBootstrapImage(ws_img, vec![(0, at_dep.hash), (1, at_pre.hash)]),
+            Request::LoadBootstrapImage(ws_img, vec![(0, at_dep.hash), (1, at_pre.hash)], vec![]),
             Request::RegisterModules(vec![(2, "NonPrefix".into())]),
             Request::AllowPreexisting(vec![(1, at_pre.hash)]),
             Request::Quit,
@@ -7232,7 +7249,7 @@ mod tests {
         let mut reqs2 = Vec::new();
         for r in [
             Request::AllowPreexisting(vec![(1, at_pre.hash)]),
-            Request::LoadBootstrapImage(dep_img, vec![(0, at_dep.hash)]),
+            Request::LoadBootstrapImage(dep_img, vec![(0, at_dep.hash)], vec![]),
             Request::RegisterModules(vec![(1, "Pre".into()), (2, "NonPrefix".into())]),
             Request::ImportSection(NativeModule { index: m_pre.index, name: m_pre.name.clone(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Default::default() }, at_pre),
             Request::ImportSection(NativeModule { index: m_non.index, name: m_non.name.clone(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Default::default() }, at_non),
@@ -7922,12 +7939,12 @@ mod tests {
 
         let mut bk = start_worker().unwrap();
         // 1. Load workspace image [0, 1], register complement [2, 3, 4], allow preexisting [1, 2].
-        bk.load_bootstrap_image(&ws_img, vec![(0, at_dep.hash), (1, at_pre.hash)]).unwrap();
+        bk.load_bootstrap_image(&ws_img, vec![(0, at_dep.hash), (1, at_pre.hash)], vec![]).unwrap();
         bk.register_modules(&[(2, "BuiltAfter".into()), (3, "StillPending".into()), (4, "PendingTwo".into())]).unwrap();
         bk.allow_preexisting(vec![(1, at_pre.hash), (2, at_after.hash)]).unwrap();
 
         // 2. Fallback: reload dep image [0], register all workspace modules [1, 2, 3, 4], replay 1 and 2.
-        bk.load_bootstrap_image(&dep_img, vec![(0, at_dep.hash)]).unwrap();
+        bk.load_bootstrap_image(&dep_img, vec![(0, at_dep.hash)], vec![]).unwrap();
         bk.register_modules(&[
             (1, "Pre".into()),
             (2, "BuiltAfter".into()),
@@ -8051,7 +8068,7 @@ mod tests {
         };
 
         let mut bk = start_worker().unwrap();
-        bk.load_bootstrap_image(&dep_img, vec![(0, at_dep.hash)]).unwrap();
+        bk.load_bootstrap_image(&dep_img, vec![(0, at_dep.hash)], vec![]).unwrap();
         bk.register_modules(&[(1, "Pre".into()), (2, "Pend".into())]).unwrap();
         bk.allow_preexisting(vec![(1, at_pre.hash)]).unwrap();
         bk.import_section_async(NativeModule { index: m_pre.index, name: m_pre.name.clone(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Default::default() }, at_pre.clone()).unwrap();
@@ -8062,8 +8079,18 @@ mod tests {
         let registered_before = match &bk { BuildKernel::Background(w) => w.registered.clone(), _ => unreachable!() };
 
         // Failed reload (missing image) must return Err and leave client installed/replayed/registered untouched.
-        let err = bk.load_bootstrap_image(&dir.join("does-not-exist.image"), vec![(0, at_dep.hash)]).unwrap_err();
+        let err = bk.load_bootstrap_image(&dir.join("does-not-exist.image"), vec![(0, at_dep.hash)], vec![]).unwrap_err();
         assert!(!err.is_empty());
+        assert_eq!(bk.installed_sections(), installed_before.as_slice());
+        assert_eq!(bk.replayed_since_image(), replayed_before);
+        if let BuildKernel::Background(w) = &bk {
+            assert_eq!(w.registered, registered_before);
+        }
+
+        // A bad export form on an otherwise valid image must leave the previous kernel installed.
+        let hidden = vec![(0, vec![wire_name(&st.names, d_dep.name)].into())];
+        let err = bk.load_bootstrap_image(&dep_img, vec![(0, at_dep.hash)], hidden).unwrap_err();
+        assert!(err.contains("non-partial definition"), "{err}");
         assert_eq!(bk.installed_sections(), installed_before.as_slice());
         assert_eq!(bk.replayed_since_image(), replayed_before);
         if let BuildKernel::Background(w) = &bk {
@@ -8161,7 +8188,7 @@ mod tests {
         ];
         for (label, sender) in senders {
             let mut bk = start_worker();
-            bk.load_bootstrap_image_async(&dep_img, vec![(0, at_dep.hash)]).unwrap();
+            bk.load_bootstrap_image_async(&dep_img, vec![(0, at_dep.hash)], vec![]).unwrap();
             assert!(bk.has_pending_bootstrap());
             sender(&mut bk, m_next.clone(), at_next.clone()).unwrap();
             assert!(!bk.has_pending_bootstrap(), "{label} must settle the bootstrap load before sending");
@@ -8458,7 +8485,7 @@ mod tests {
 
         // Start a base worker (without trust_log, exercising in-memory `forward_commit_to_successor` across restage).
         let mut base = BuildKernel::start_bin_with_trust(&bin, None, None, false, None).unwrap();
-        base.load_bootstrap_image(&boot_img, vec![(0, h0)]).unwrap();
+        base.load_bootstrap_image(&boot_img, vec![(0, h0)], vec![]).unwrap();
         base.register_modules(&[(1, "M1".into()), (2, "M2".into())]).unwrap();
         base.publish_frozen().unwrap();
 
@@ -8757,7 +8784,7 @@ mod tests {
 
         // Verify the restaged image loads cleanly in a fresh worker.
         let mut check_w = BuildKernel::start_bin(&bin).unwrap();
-        check_w.load_bootstrap_image(&restaged, vec![(0, h0), (1, h1)]).unwrap();
+        check_w.load_bootstrap_image(&restaged, vec![(0, h0), (1, h1)], vec![]).unwrap();
         assert!(check_w.declared(&st, a_n));
         assert!(check_w.declared(&st, b_n));
         drop(check_w);
@@ -8824,7 +8851,7 @@ mod tests {
         ).unwrap();
         assert!(recover.await_bootstrap_image().is_err(), "corrupt prefix image must fail LoadAndReplayBootstrap");
         assert!(recover.alive(), "failed prefix load must leave worker alive for fallback");
-        recover.load_bootstrap_image(&base_img, vec![(0, h0)]).unwrap();
+        recover.load_bootstrap_image(&base_img, vec![(0, h0)], vec![]).unwrap();
         assert!(recover.declared(&st, a_n));
         drop(recover);
 
@@ -8834,8 +8861,8 @@ mod tests {
         let mut worker_a = BuildKernel::start_bin(&bin).unwrap();
         let trust_log = worker_a.trust_log_path().map(std::path::Path::to_path_buf);
         let mut worker_b = BuildKernel::start_bin_with_trust(&bin, None, trust_log.clone(), false, None).unwrap();
-        worker_a.load_bootstrap_image(&base_img, vec![(0, h0)]).unwrap();
-        worker_b.load_bootstrap_image(&base_img, vec![(0, h0)]).unwrap();
+        worker_a.load_bootstrap_image(&base_img, vec![(0, h0)], vec![]).unwrap();
+        worker_b.load_bootstrap_image(&base_img, vec![(0, h0)], vec![]).unwrap();
 
         worker_a.register_modules(&[(2, "M2".into())]).unwrap();
         let m2 = NativeModule { index: 2, name: "M2".into(), imports: vec![(0, h0)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Default::default() };
@@ -8851,7 +8878,7 @@ mod tests {
 
         // Confirm M1 was NOT appended to the shared trust journal.
         let mut worker_c = BuildKernel::start_bin_with_trust(&bin, None, trust_log, false, None).unwrap();
-        worker_c.load_bootstrap_image(&base_img, vec![(0, h0)]).unwrap();
+        worker_c.load_bootstrap_image(&base_img, vec![(0, h0)], vec![]).unwrap();
         worker_c.register_modules(&[(1, "M1".into())]).unwrap();
         let imp_err = worker_c.import_section(m1.clone(), at1.clone()).expect_err("M1 must remain uncommitted in the shared trust journal");
         assert!(imp_err.contains("uncommitted"), "{imp_err}");
@@ -8902,7 +8929,7 @@ mod tests {
         assert!(!trust_race.lock().unwrap().committed.contains(&(1, h1)), "raced replay must not trust M1 locally");
 
         let mut worker_e = BuildKernel::start_bin_with_trust(&bin, None, Some(race_log), false, None).unwrap();
-        worker_e.load_bootstrap_image(&base_img, vec![(0, h0)]).unwrap();
+        worker_e.load_bootstrap_image(&base_img, vec![(0, h0)], vec![]).unwrap();
         worker_e.register_modules(&[(1, "M1".into())]).unwrap();
         let race_imp_err = worker_e.import_section(m1.clone(), at1.clone()).expect_err("raced replay must not commit M1 to trust log");
         assert!(race_imp_err.contains("uncommitted"), "{race_imp_err}");
