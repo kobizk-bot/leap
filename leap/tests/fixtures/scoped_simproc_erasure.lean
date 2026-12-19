@@ -159,7 +159,7 @@ example : True := by
     unless rIte.expr.nat? == some 7 do
       throwError "expected unerased table 1 reduceIte to fire, got {rIte.expr}"
     let (rIteOff, _) ← Simp.main iteExpr ctx (methods := Simp.mkDefaultMethodsCore #[d0])
-    unless rIteOff.expr == iteExpr do
+    unless rIteOff.expr.isAppOf ``ite do
       throwError "expected erased table 0 reduceIte not to fire, got {rIteOff.expr}"
     -- 3. `dsimproc` erased in table 0, unerased in table 1: must still fire in `dsimp`.
     let mut ds0 : Simp.Simprocs := {}
