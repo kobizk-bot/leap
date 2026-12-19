@@ -2795,7 +2795,9 @@ mod tests {
                 params: vec![],
                 ty: nat_e,
                 kind: Kind::Axiom,
-                safety: Safety::Safe,
+                unsafe_: false,
+                partial: false,
+                identity: None,
             })
             .unwrap();
             let mut en = Engine::new(
