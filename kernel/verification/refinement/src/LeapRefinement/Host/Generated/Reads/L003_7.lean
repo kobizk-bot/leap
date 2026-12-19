@@ -3,7 +3,6 @@ module
 
 public import LeapRefinement.Host.Generated.Bodies.L003_7
 public import LeapRefinement.Host.ReadsWithin
-public import LeapRefinement.Host.Generated.Reads.L000_10
 public import LeapRefinement.Host.Generated.Reads.L000_12
 public import LeapRefinement.Host.Generated.Reads.L001_6
 public import LeapRefinement.Host.Generated.Reads.L002_0
@@ -13,6 +12,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_7 Kernel.parse.views.prop_cheap_loop2
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_7 Kernel.quotient.family
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_7 Kernel.quotient.first_constructor
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_7 Kernel.quotient.single_inductive
@@ -24,5 +24,4 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_7 Kernel.sc
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_7 Kernel.scope_backend.Storage.push_binary_inline
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_7 Kernel.scope_backend.Storage.rewind
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_7 Kernel.scope_backend.Storage.try_view_node
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_7 Kernel.scope_backend.Storage.unpack_packed
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L003_7

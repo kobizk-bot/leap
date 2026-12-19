@@ -5,6 +5,7 @@ public import LeapRefinement.Host.Twin.Bodies.L003_6
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
 public import LeapRefinement.Host.Twin.Same.L002_0
+public import LeapRefinement.Host.Twin.Same.L002_4
 public import LeapRefinement.Host.Twin.Same.L002_5
 public import LeapRefinement.Host.Twin.Same.L002_6
 import all Aeneas.Std.Alloc.Vec.IntoIter
@@ -12,6 +13,7 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.Input.get_dependency
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.Input.refresh_context_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.Input.register_unexposed_defs
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.Input.screen_copy_name
@@ -23,5 +25,4 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.prop_c
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.prop_cheap_loop1
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.parse.views.prop_cheap_loop2
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.quotient.family
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.quotient.first_constructor
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L003_6

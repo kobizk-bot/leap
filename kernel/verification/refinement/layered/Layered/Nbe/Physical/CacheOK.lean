@@ -52,6 +52,7 @@ theorem CHead.Below.mono {k k' : Nat} (hk : k ≤ k') : ∀ {h : CHead}, h.Below
   | .loc _ _ _ _, .loc hty => .loc (CVal.Below.mono hk hty)
   | .const .., .const => .const
   | .proj .., .proj hr => .proj (CVal.Below.mono hk hr)
+  | .stuck _, .stuck hf => .stuck (CVal.Below.mono hk hf)
 
 theorem CEnv.Below.mono {k k' : Nat} (hk : k ≤ k') : ∀ {σ : CEnv}, σ.Below k → σ.Below k'
   | .mk _ _, .mk h => .mk (fun a ha => CVal.Below.mono hk (h a ha))
@@ -564,6 +565,7 @@ theorem LiteralsOK.mono {W R R'} (h : LiteralsOK W R) (hx : StoreExtends R R')
 def headOrigin (G : Ghost) (R : Rd) : nbe.Head → LocalOrigin
   | .Const _ _ _ => .independent
   | .Proj _ _ s => G.handles.val s
+  | .Stuck f => G.handles.val f
   | .Var _ ty => G.handles.val ty
   | .Local lid =>
     match R.s.locals.val[lid.val]? with
@@ -592,6 +594,7 @@ theorem headOrigin_mono {G G' R R'} (hx : StoreExtends R R') (hg : GhostExtends 
     exact hg.vals info.head x hx0
   | const _ => rfl
   | proj hs => exact hg.valOrigin hs
+  | stuck hf _ => exact hg.valOrigin hf
 
 theorem joinList_map_mono {G G' R} (hg : GhostExtends G G' R) :
     ∀ {vs : List nbe.V} {args : List CVal}, List.Forall₂ (ReadsVal R) vs args →

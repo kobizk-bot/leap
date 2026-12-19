@@ -75,7 +75,7 @@ theorem litTag_tagRel {P : Std.U32 → nbe.Class → Prop} {k : TagKind} {c c' :
   | lamType _ _ ih1 ih2 => intro ⟨ha, hb, hc⟩; exact ⟨ih1 ha, hb, (ih2 _).2 hc⟩
   | sort | unused | const _ _ | nil => intro _; trivial
   | nat | str => intro h; exact h
-  | rigid _ ih | proj _ ih => intro h; exact ih h
+  | rigid _ ih | proj _ ih | stuck _ ih => intro h; exact ih h
   | loc _ ih => intro ⟨hf, ha, hb⟩; exact ⟨hf, ih ha, hb⟩
   | cons _ _ ih1 ih2 => intro ⟨ha, hb⟩; exact ⟨ih1 ha, ih2 hb⟩
   | env _ ih => intro e; exact ⟨fun h => ih _ _ h, fun h => ih _ _ h⟩
@@ -216,7 +216,9 @@ theorem Derives.lit_transport {W : World} {g : LitGate} {F : Nat → Prop} {k' :
     intro hΔ hin
     obtain ⟨oR, dR⟩ := ih hΔ ⟨litEnvFor_push hin.1.2.2.2 hin.2, hin.1.2.1⟩
     exact ⟨oR, .beta dR⟩
-  case succLit h1 => intro _ hin; exact ⟨hin.2, .succLit (hS.trans h1)⟩
+  case stuckApp h1 =>
+    intro _ hin
+    exact ⟨⟨hin.1, ⟨hin.2, trivial⟩⟩, .stuckApp h1⟩
   case neutralApp h1 =>
     intro _ hin
     exact ⟨⟨hin.1.1, hin.1.2.append ⟨hin.2, trivial⟩⟩, .neutralApp (NeutralApplication.known h1)⟩
@@ -310,6 +312,14 @@ theorem Derives.lit_transport {W : World} {g : LitGate} {F : Nat → Prop} {k' :
     obtain ⟨o2, d2⟩ := ih2 hΔ o1
     obtain ⟨o3, d3⟩ := ih3 hΔ ⟨o2, hin.2⟩
     exact ⟨o3, .stepProj d1 d2 d3⟩
+  case stepSucc h1 h2 h3 h4 h5 _ ih =>
+    intro hΔ hin
+    have hgn : g.nat = false := by
+      cases hg : g.nat
+      · rfl
+      · exact absurd ((hNatCtors hg).2.symm.trans h1) (by intro h; cases h)
+    obtain ⟨-, da⟩ := ih hΔ (hin.2.get (i := 0) rfl)
+    exact ⟨hgn, .stepSucc (hS.trans h1) h2 h3 h4 ((hNat hgn).trans h5) da⟩
   case stepNative h1 h2 h3 _ _ h6 ih1 ih2 =>
     intro hΔ hin
     obtain ⟨oa, da⟩ := ih1 hΔ (hin.2.get (i := 0) rfl)
@@ -511,6 +521,10 @@ theorem Derives.lit_transport {W : World} {g : LitGate} {F : Nat → Prop} {k' :
     intro hΔ hin
     exact ⟨trivial, .convProj (fun hd => (ih1 hd hΔ ⟨hin.1.1, hin.2.1⟩).2) (fun hd => (ih2 hd hΔ ⟨hin.2.1, hin.1.1⟩).2)
       (ih3 hΔ ⟨hin.1.1, hin.1.2, hin.2.2⟩).2⟩
+  case convStuck _ _ _ ih1 ih2 ih3 =>
+    intro hΔ hin
+    exact ⟨trivial, .convStuck (fun hd => (ih1 hd hΔ ⟨hin.1.1, hin.2.1⟩).2) (fun hd => (ih2 hd hΔ ⟨hin.2.1, hin.1.1⟩).2)
+      (ih3 hΔ ⟨hin.1.1, hin.1.2, hin.2.2⟩).2⟩
   case convStrEq h1 h2 => intro _ _; exact ⟨trivial, .convStrEq h1 h2⟩
   case convNatZero h1 h2 => intro _ _; exact ⟨trivial, .convNatZero (NatZeroV.known hZ h1) (NatZeroV.known hZ h2)⟩
   case convNatPred h1 h2 _ _ ih3 ih4 =>
@@ -678,6 +692,10 @@ theorem Derives.lit_transport {W : World} {g : LitGate} {F : Nat → Prop} {k' :
     obtain ⟨o1, d1⟩ := ih1 hΔ hin
     obtain ⟨o2, d2⟩ := ih2 hΔ ⟨hin, o1⟩
     exact ⟨o2, .headProj d1 d2⟩
+  case headStuck _ ih =>
+    intro hΔ hin
+    obtain ⟨o, d⟩ := ih hΔ hin
+    exact ⟨o, .headStuck d⟩
   case inferBound h1 h2 _ ih =>
     intro hΔ hin
     obtain ⟨o, d⟩ := ih hΔ (litEnvFor_bound h1 h2 hin.1)

@@ -6,13 +6,14 @@ public import LeapRefinement.Host.ReadsWithin
 public import LeapRefinement.Host.Twin.Reads.L000_10
 public import LeapRefinement.Host.Twin.Reads.L000_12
 public import LeapRefinement.Host.Twin.Reads.L001_6
+public import LeapRefinement.Host.Twin.Reads.L002_0
 public import LeapRefinement.Host.Twin.Reads.L002_6
-public import LeapRefinement.Host.Twin.Reads.L002_7
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.quotient.first_constructor
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.quotient.single_inductive
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.may_contain_atom
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.Storage.const_universe_args
@@ -24,5 +25,4 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backen
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.Storage.try_view_node
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.Storage.unpack_packed
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.scope_backend.StorageView.decode_view
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_7 Kernel.snapshot.encode.new_hint_entries
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L003_7

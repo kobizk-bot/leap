@@ -16,6 +16,7 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.nbe.Store.clear
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.nbe.View.mask
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.nbe.View.peel_apps_from_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.nbe.View.quot_family
@@ -27,5 +28,4 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.nbe.string_schema.
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.nbe.string_schema.of_list_shape_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.parse.Input.get_decl
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.parse.Input.in_root_view
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.parse.Input.level
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L003_4

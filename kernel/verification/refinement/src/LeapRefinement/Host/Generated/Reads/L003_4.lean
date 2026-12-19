@@ -15,6 +15,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_4 Kernel.nbe.Store.clear
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_4 Kernel.nbe.View.mask
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_4 Kernel.nbe.View.peel_apps_from_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_4 Kernel.nbe.View.quot_family
@@ -26,5 +27,4 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_4 Kernel.nb
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_4 Kernel.nbe.string_schema.of_list_shape_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_4 Kernel.parse.Input.get_decl
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_4 Kernel.parse.Input.in_root_view
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_4 Kernel.parse.Input.level
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L003_4
