@@ -408,7 +408,9 @@ private theorem identical_redeclaration_roundP {o : Option InputId} {s : parse.I
       dsimp only
       rw [hide, bind_ok]
       cases hidden
-      case true => exact (MBody.evalWith_lift_ok afterGet).1
+      case true => exact (MBody.evalWith_lift_ok ((evalWith_dite_pos (show true = true from rfl)).symm.trans afterGet)).1
+      replace afterGet := (evalWith_dite_neg Bool.false_ne_true).symm.trans afterGet
+      rw [ite_eq_right Bool.false_ne_true]
       obtain ⟨_, newEq, afterDefault⟩ := bind_lift_ok afterGet
       obtain ⟨old, derefRun, afterDeref⟩ := bind_lift_ok afterDefault
       obtain ⟨⟨same, eq⟩, afterSignature, sigRun, compare⟩ := bind_body_ok afterDeref

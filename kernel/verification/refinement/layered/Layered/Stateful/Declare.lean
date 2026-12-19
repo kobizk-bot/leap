@@ -585,8 +585,9 @@ local macro "redecl_single " facts:ident " from " call:ident : tactic =>
       obtain ⟨hidden, _, h⟩ := bind_eq_ok h
       cases hidden
       case true =>
-        unwind h
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
+      rw [ite_eq_right Bool.false_ne_true] at h
       peel h as ⟨eq, created⟩
       peel h as ⟨pair, compared⟩
       obtain ⟨sameSig, eq'⟩ := pair

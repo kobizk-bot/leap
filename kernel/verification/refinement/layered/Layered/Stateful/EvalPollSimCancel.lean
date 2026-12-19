@@ -14176,8 +14176,10 @@ private theorem ctor_expose_clear {ck ck' : check.Checker} {e : U32}
     obtain ⟨hidden, _, run⟩ := body_bind_lift_ok run
     cases hidden
     case true =>
+      replace run := (body_dite_pos (show true = true from rfl)).symm.trans run
       cases Result.ok_injective (body_lift_ok run).1
       exact ready
+    replace run := (body_dite_neg Bool.false_ne_true).symm.trans run
     obtain ⟨_, _, run⟩ := body_bind_lift_ok run
     obtain ⟨item, _, _, run⟩ := body_bind_ok run
     cases item

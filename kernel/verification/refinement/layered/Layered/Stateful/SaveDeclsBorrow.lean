@@ -2178,9 +2178,11 @@ private theorem inductive_expose_head_twin_phys {own : Option InputId} {rows : U
       obtain ⟨hidden, _, run⟩ := body_bind_lift_ok run
       cases hidden
       case true =>
+        replace run := (body_dite_pos (show true = true from rfl)).symm.trans run
         obtain ⟨h, _⟩ := body_lift_ok run
         cases (Prod.mk.inj (Result.ok_injective h)).2
         rfl
+      replace run := (body_dite_neg Bool.false_ne_true).symm.trans run
       obtain ⟨_, _, run⟩ := body_bind_lift_ok run
       obtain ⟨o0, _, _, run⟩ := body_bind_ok run
       cases o0 with

@@ -1697,13 +1697,7 @@ theorem viewsIdle_begin {s : parse.Input} {k : Nat} {mark : parse.views.ViewsMar
     {mv : parse.views.ModuleViews} (hv : ViewsIdle s k)
     (h : parse.views.ModuleViews.begin s.views = Result.ok (mark, mv)) :
     ViewsIdle { s with views := mv } (k + 1) ∧ mark.current = none := by
-  refine ⟨ViewsIdle.begin hv h, ?_⟩
-  unfold parse.views.ModuleViews.begin at h
-  simp only [lift, bind_ok] at h
-  iterate 8 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
-  simp only at h
-  obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h)
-  exact hv.current
+  exact ⟨ViewsIdle.begin hv h, (views_begin_current h).1.trans hv.current⟩
 
 /-- `ModuleViews::commit` (`parse/views.rs`) on idle views, to a mark saved with no view current,
 closes one frame. -/
