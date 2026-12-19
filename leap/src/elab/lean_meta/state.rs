@@ -284,6 +284,10 @@ struct CallbackLocals {
 pub(super) struct CallbackCheckpoint {
     depth: usize,
     seq: u64,
+    /// Pin the callback's entry context while the callback runs so `collect_versions`
+    /// keeps its version and native save point even if Lean immediately derives a new
+    /// context (dropping the entry object), triggers collection, and later restores it.
+    _entry: Obj<lean::MetavarContext>,
 }
 
 /// The synchronized contexts of a suspended Lean caller.
@@ -1986,7 +1990,7 @@ pub(super) fn run_callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize
     let r = write_back(rt, m, roots)?;
     let top = rt.host.sync.versions.last().expect("the callback's entry context");
     debug_assert_eq!(top.addr(), r.borrow().addr());
-    let entry = CallbackCheckpoint { depth: rt.host.sync.depth, seq: top.seq };
+    let entry = CallbackCheckpoint { depth: rt.host.sync.depth, seq: top.seq, _entry: r.clone() };
     rt.host.sync.depth = top.depth;
     Ok((r, entry))
 }
