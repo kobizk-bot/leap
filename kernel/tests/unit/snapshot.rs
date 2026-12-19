@@ -1430,8 +1430,8 @@ mod tests {
         let big_name = format!("Big_{}", "b".repeat(8 * 1024));
         let direct_count = 16_500usize;
         let chunk_bytes = 60 * 1024;
-        let residual_tail_bytes = (direct_count * 4) % chunk_bytes;
-        assert_eq!(residual_tail_bytes, 4_560);
+        let residual_tail_bytes = (4 + direct_count * 4) % chunk_bytes;
+        assert_eq!(residual_tail_bytes, 4_564);
         let specs = [
             (1, "Base".to_string(), 0),
             (2, big_name.clone(), direct_count),
