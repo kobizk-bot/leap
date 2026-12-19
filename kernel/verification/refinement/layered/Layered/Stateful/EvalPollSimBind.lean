@@ -500,26 +500,26 @@ private theorem checker_consecutive_flat_src {ck : check.Checker} {vars : Slice 
   let spec (_ : Unit) :
       check.Checker × Slice U32 × term.Terms × nbe.Store × alloc.vec.Vec U32 ×
         alloc.vec.Vec (U32 × Option U32) × alloc.vec.Vec (U32 × U32) × table.Table nbe.V ×
-        table.Table nbe.V × alloc.vec.Vec (Option nbe.V) × U32 × Bool × nbe.Known ×
+        table.Table nbe.V × alloc.vec.Vec (Option nbe.V) × U32 × Bool × nbe.Known × limits.Config ×
         Option Bool × Bool × nbe.Native × Option U32 × U32 × U32 × U32 × limits.Budget ×
         nbe.reduction.Admission × Bool × U32 × alloc.vec.Vec nbe.reduction.Evaluation ×
         Option U32 × Bool × Option nbe.Failure × Option inductive.Gadgets × Usize →
       Cursor pureSignature → Bool → Cursor pureSignature → Prop :=
     fun p cursor out _ =>
-      let (self, vs, t, st, ps, locals, binders, infer, eval, values, scope, unsafeFlag, known, string,
+      let (self, vs, t, st, ps, locals, binders, infer, eval, values, scope, unsafeFlag, known, config, string,
         eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial,
         trials, probe, aborted, failure, gadgets, index) := p
       TermStoreWF t.scope → AllReplies (LegalReply pureClosures o) cursor →
         check.Checker.consecutive_loop self vs t st ps locals binders infer eval values scope unsafeFlag
-          known string eager native wanted diagnostic depth depthLimit budget admission whnf trial trials
+          known config string eager native wanted diagnostic depth depthLimit budget admission whnf trial trials
           probe aborted failure gadgets index = Result.ok out
   refine Body.mutual_spec (spec := spec) _ ?_ ()
     (ck, vars, ck.en.t, ck.en.s, ck.en.params, ck.en.locals, ck.en.local_binders, ck.en.local_infer,
-      ck.en.local_eval, ck.en.local_values, ck.en.scope, ck.en.unsafe_, ck.en.known,
+      ck.en.local_eval, ck.en.local_values, ck.en.scope, ck.en.unsafe_, ck.en.known, ck.en.config,
       ck.en.string_expansion_supported, ck.en.eager, ck.en.native, ck.en.wanted, ck.en.d, ck.en.depth,
       ck.en.depth_limit, ck.en.budget, ck.en.admission, ck.en.in_whnf, ck.en.first_trial_env,
       ck.en.trial_evals, ck.en.probe, ck.en.aborted, ck.en.failure, ck.gadgets, 1#usize) q out rest run wf legal
-  intro _ ⟨self, vs, t, st, ps, locals, binders, infer, eval, values, scope, unsafeFlag, known, string,
+  intro _ ⟨self, vs, t, st, ps, locals, binders, infer, eval, values, scope, unsafeFlag, known, config, string,
     eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial,
     trials, probe, aborted, failure, gadgets, index⟩ _ ih cursor out rest run wf legal
   dsimp only at run wf ⊢
@@ -550,7 +550,7 @@ private theorem checker_consecutive_flat_src {ck : check.Checker} {vars : Slice 
     obtain ⟨next, increment, run⟩ := bind_lift_ok run
     rw [increment, bind_ok]
     exact ih () (self, vs, t, st, ps, locals, binders, infer, eval, values, scope, unsafeFlag, known,
-      string, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial,
+      config, string, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial,
       trials, probe, aborted, failure, gadgets, next) _ _ _ (MBody.evalWith_call_ok run) wf legal
   · rw [ite_eq_right inRange]
     exact (MBody.evalWith_lift_ok ((evalWith_dite_neg inRange).symm.trans run)).1
@@ -561,7 +561,7 @@ start_proof checker_bind_loop0_flat_src
     {ev : env.Environment} {ctx : synthetic.Context} {st : nbe.Store} {params : alloc.vec.Vec U32}
     {locals : alloc.vec.Vec (U32 × Option U32)} {binders : alloc.vec.Vec (U32 × U32)}
     {infer : table.Table nbe.V} {evCache : table.Table nbe.V} {values : alloc.vec.Vec (Option nbe.V)}
-    {scope : U32} {unsafeFlag : Bool} {known : nbe.Known} {strings : Option Bool} {eager : Bool}
+    {scope : U32} {unsafeFlag : Bool} {known : nbe.Known} {config : limits.Config} {strings : Option Bool} {eager : Bool}
     {native : nbe.Native} {wanted : Option U32} {diagnostic : U32} {depth : U32} {depthLimit : U32}
     {budget : limits.Budget} {admission : nbe.reduction.Admission} {whnf : Bool} {trial : U32}
     {trials : alloc.vec.Vec nbe.reduction.Evaluation} {probe : Option U32} {aborted : Bool}
@@ -569,40 +569,40 @@ start_proof checker_bind_loop0_flat_src
     {body : U32} {lam : Bool} {first last firstRaw lastRaw lo : U32}
     {out : term.Terms × U32} {owner : Option InputId} {q rest : Cursor pureSignature}
     (pre : TermsFlatWF t) (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.check.Checker.bind_loop0 self iter t ev ctx st params locals binders infer evCache values scope unsafeFlag known strings eager
+    (run : (Twin.Body.Kernel.check.Checker.bind_loop0 self iter t ev ctx st params locals binders infer evCache values scope unsafeFlag known config strings eager
         native wanted diagnostic depth depthLimit budget admission whnf trial trials probe aborted failure
         gadgets body lam first last firstRaw lastRaw lo).eval
-      (Twin.Body.Kernel.check.Checker.bind_loop0 self iter t ev ctx st params locals binders infer evCache values scope unsafeFlag known strings eager
+      (Twin.Body.Kernel.check.Checker.bind_loop0 self iter t ev ctx st params locals binders infer evCache values scope unsafeFlag known config strings eager
         native wanted diagnostic depth depthLimit budget admission whnf trial trials probe aborted failure
         gadgets body lam first last firstRaw lastRaw lo).entry q = Result.ok (out, rest)) :
-    check.Checker.bind_loop0 self iter t ev ctx st params locals binders infer evCache values scope unsafeFlag known strings eager
+    check.Checker.bind_loop0 self iter t ev ctx st params locals binders infer evCache values scope unsafeFlag known config strings eager
         native wanted diagnostic depth depthLimit budget admission whnf trial trials probe aborted failure
         gadgets body lam first last firstRaw lastRaw lo = Result.ok out ∧
       TermsFlatWF out.1 ∧ out.1.u = t.u ∧ TermsPrefix t out.1 := by
   rw [Twin.Body.Kernel.check.Checker.bind_loop0.eq_body] at run
   let spec (_ : Unit) : (check.Checker × core.iter.adapters.rev.Rev (core.ops.range.Range U32) × term.Terms × env.Environment ×
       synthetic.Context × nbe.Store × alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Option U32) × alloc.vec.Vec (U32
-      × U32) × table.Table nbe.V × table.Table nbe.V × alloc.vec.Vec (Option nbe.V) × U32 × Bool × nbe.Known ×
+      × U32) × table.Table nbe.V × table.Table nbe.V × alloc.vec.Vec (Option nbe.V) × U32 × Bool × nbe.Known × limits.Config ×
       Option Bool × Bool × nbe.Native × Option U32 × U32 × U32 × U32 × limits.Budget × nbe.reduction.Admission ×
       Bool × U32 × alloc.vec.Vec nbe.reduction.Evaluation × Option U32 × Bool × Option nbe.Failure × Option
       inductive.Gadgets × U32 × Bool × U32 × U32 × U32 × U32 × U32) →
       Cursor pureSignature → term.Terms × U32 → Cursor pureSignature → Prop :=
     fun p cursor out tail =>
       let (self, iter, t, ev, ctx, st, params, locals, binders, infer, evCache, values, scope, unsafeFlag, known,
-      strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials,
+      config, strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials,
       probe, aborted, failure, gadgets, body, lam, first, last, firstRaw, lastRaw, lo) := p
       (∃ front, cursor = front ++ tail) ∧
         (TermsFlatWF t → AllReplies (LegalReply pureClosures owner) cursor →
-          check.Checker.bind_loop0 self iter t ev ctx st params locals binders infer evCache values scope unsafeFlag known strings eager
+          check.Checker.bind_loop0 self iter t ev ctx st params locals binders infer evCache values scope unsafeFlag known config strings eager
         native wanted diagnostic depth depthLimit budget admission whnf trial trials probe aborted failure
         gadgets body lam first last firstRaw lastRaw lo = Result.ok out ∧
           TermsFlatWF out.1 ∧ out.1.u = t.u ∧ TermsPrefix t out.1)
   refine (Body.mutual_spec (spec := spec) _ ?_ ()
       (self, iter, t, ev, ctx, st, params, locals, binders, infer, evCache, values, scope, unsafeFlag, known,
-      strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials,
+      config, strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials,
       probe, aborted, failure, gadgets, body, lam, first, last, firstRaw, lastRaw, lo) q out rest run).2 pre legal
   intro _ ⟨self, iter, t, ev, ctx, st, params, locals, binders, infer, evCache, values, scope, unsafeFlag, known,
-    strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials,
+    config, strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials,
     probe, aborted, failure, gadgets, body, lam, first, last, firstRaw, lastRaw, lo⟩ callCore ih cursor out rest run
   refine ⟨member_prefix (fun i a q v m call => (ih i a q v m call).1) _ _ run, ?_⟩
   intro pre legal
@@ -650,7 +650,7 @@ start_proof checker_bind_loop0_flat_src
       (fun i a q v m call => (ih i a q v m call).1) _ _ openDomain
     replace legal := allReplies_suffix (beforeDomain ▸ legal)
     clear * - ih run legal opened hu1 hpre1 self iter' ev ctx st params locals binders infer evCache values scope
-      unsafeFlag known strings eager native wanted diagnostic depth depthLimit budget admission whnf trial trials
+      unsafeFlag known config strings eager native wanted diagnostic depth depthLimit budget admission whnf trial trials
       probe aborted failure gadgets lam first last firstRaw lastRaw lo
 
 finish_proof checker_bind_loop0_flat_src := by
@@ -662,7 +662,7 @@ finish_proof checker_bind_loop0_flat_src := by
   obtain ⟨_, beforeNode⟩ := body_prefix _ _ node
   have ⟨hrec, hwfRec, huRec, hpreRec⟩ :=
     (ih () (self, iter', nextTerms, ev, ctx, st, params, locals, binders, infer, evCache, values, scope, unsafeFlag,
-      known, strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial,
+      known, config, strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial,
       trials, probe, aborted, failure, gadgets, nextBody, lam, first, last, firstRaw, lastRaw, lo) _ _ _
       (MBody.evalWith_call_ok run)).2 post (allReplies_suffix (beforeNode ▸ legal))
   exact ⟨hrec, hwfRec, huRec.trans (hu2.trans hu1), TermsPrefix.trans (TermsPrefix.trans hpre1 hpre2) hpreRec⟩
@@ -673,41 +673,41 @@ private theorem checker_bind_loop1_flat_src
     {ev : env.Environment} {ctx : synthetic.Context} {st : nbe.Store} {params : alloc.vec.Vec U32}
     {locals : alloc.vec.Vec (U32 × Option U32)} {binders : alloc.vec.Vec (U32 × U32)}
     {infer : table.Table nbe.V} {evCache : table.Table nbe.V} {values : alloc.vec.Vec (Option nbe.V)}
-    {scope : U32} {unsafeFlag : Bool} {known : nbe.Known} {strings : Option Bool} {eager : Bool}
+    {scope : U32} {unsafeFlag : Bool} {known : nbe.Known} {config : limits.Config} {strings : Option Bool} {eager : Bool}
     {native : nbe.Native} {wanted : Option U32} {diagnostic : U32} {depth : U32} {depthLimit : U32}
     {budget : limits.Budget} {admission : nbe.reduction.Admission} {whnf : Bool} {trial : U32}
     {trials : alloc.vec.Vec nbe.reduction.Evaluation} {probe : Option U32} {aborted : Bool}
     {failure : Option nbe.Failure} {body : U32} {lam : Bool}
     {out : term.Terms × U32} {owner : Option InputId} {q rest : Cursor pureSignature}
     (pre : TermsFlatWF t) (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.check.Checker.bind_loop1 self iter t ev ctx st params locals binders infer evCache values scope unsafeFlag known strings eager
+    (run : (Twin.Body.Kernel.check.Checker.bind_loop1 self iter t ev ctx st params locals binders infer evCache values scope unsafeFlag known config strings eager
         native wanted diagnostic depth depthLimit budget admission whnf trial trials probe aborted failure
         body lam).eval
-      (Twin.Body.Kernel.check.Checker.bind_loop1 self iter t ev ctx st params locals binders infer evCache values scope unsafeFlag known strings eager
+      (Twin.Body.Kernel.check.Checker.bind_loop1 self iter t ev ctx st params locals binders infer evCache values scope unsafeFlag known config strings eager
         native wanted diagnostic depth depthLimit budget admission whnf trial trials probe aborted failure
         body lam).entry q = Result.ok (out, rest)) :
-    check.Checker.bind_loop1 self iter t ev ctx st params locals binders infer evCache values scope unsafeFlag known strings eager
+    check.Checker.bind_loop1 self iter t ev ctx st params locals binders infer evCache values scope unsafeFlag known config strings eager
         native wanted diagnostic depth depthLimit budget admission whnf trial trials probe aborted failure
         body lam = Result.ok out ∧ TermsFlatWF out.1 ∧ out.1.u = t.u ∧ TermsPrefix t out.1 := by
   rw [Twin.Body.Kernel.check.Checker.bind_loop1.eq_body] at run
   let spec (_ : Unit) : (check.Checker × core.iter.adapters.rev.Rev (core.slice.iter.Iter U32) × term.Terms × env.Environment ×
       synthetic.Context × nbe.Store × alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Option U32) × alloc.vec.Vec (U32
-      × U32) × table.Table nbe.V × table.Table nbe.V × alloc.vec.Vec (Option nbe.V) × U32 × Bool × nbe.Known ×
+      × U32) × table.Table nbe.V × table.Table nbe.V × alloc.vec.Vec (Option nbe.V) × U32 × Bool × nbe.Known × limits.Config ×
       Option Bool × Bool × nbe.Native × Option U32 × U32 × U32 × U32 × limits.Budget × nbe.reduction.Admission ×
       Bool × U32 × alloc.vec.Vec nbe.reduction.Evaluation × Option U32 × Bool × Option nbe.Failure × U32 × Bool) →
       Cursor pureSignature → term.Terms × U32 → Cursor pureSignature → Prop :=
     fun p cursor out tail =>
       let (self, iter, t, ev, ctx, st, params, locals, binders, infer, evCache, values, scope, unsafeFlag, known,
-      strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials,
+      config, strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials,
       probe, aborted, failure, body, lam) := p
       (∃ front, cursor = front ++ tail) ∧
         (TermsFlatWF t → AllReplies (LegalReply pureClosures owner) cursor →
-          check.Checker.bind_loop1 self iter t ev ctx st params locals binders infer evCache values scope unsafeFlag known strings eager
+          check.Checker.bind_loop1 self iter t ev ctx st params locals binders infer evCache values scope unsafeFlag known config strings eager
         native wanted diagnostic depth depthLimit budget admission whnf trial trials probe aborted failure
         body lam = Result.ok out ∧ TermsFlatWF out.1 ∧ out.1.u = t.u ∧ TermsPrefix t out.1)
   exact (Body.mutual_spec (spec := spec) _ (by
     intro _ ⟨self, iter, t, ev, ctx, st, params, locals, binders, infer, evCache, values, scope, unsafeFlag, known,
-    strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials,
+    config, strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials,
     probe, aborted, failure, body, lam⟩ callCore ih cursor out rest run
     refine ⟨member_prefix (fun i a q v m call => (ih i a q v m call).1) _ _ run, ?_⟩
     intro pre legal
@@ -749,12 +749,12 @@ private theorem checker_bind_loop1_flat_src
       obtain ⟨_, preNode⟩ := body_prefix _ _ nodeRun
       have ⟨hrec, hwfRec, huRec, hpreRec⟩ :=
         (ih () (self, iter', nextTerms, ev, ctx, st, params, locals, binders, infer, evCache, values, scope, unsafeFlag,
-        known, strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial,
+        known, config, strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial,
         trials, probe, aborted, failure, nextBody, lam) _ _ _ (MBody.evalWith_call_ok run)).2 ht2
         (allReplies_suffix (preNode ▸ legal))
       exact ⟨hrec, hwfRec, huRec.trans (hu2.trans hu1), TermsPrefix.trans (TermsPrefix.trans hpre1 hpre2) hpreRec⟩) ()
       (self, iter, t, ev, ctx, st, params, locals, binders, infer, evCache, values, scope, unsafeFlag, known,
-      strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials,
+      config, strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials,
       probe, aborted, failure, body, lam) q out rest run).2 pre legal
 
 /-- Row-T transfer for `check.Checker.local` under `EvalTransferWF`. -/

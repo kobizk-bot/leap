@@ -154,7 +154,7 @@ theorem declareInductivesFrame {inp out : parse.Input} {inds : Slice inductive.I
 /-- Core post-prefix proof for the nested branch of `inductive::generate_nested` (independent of how
 `save_decls` obtained its saved-declarations frame): carries `TermsGrow`, `RowOK`, and the auxiliary
 and restored intermediate states `inp0`, `inpA`, `inpB`, `inpC` through the full nested run. -/
-theorem generate_nested_nested_core {W0 : Nbe.World}
+theorem generate_nested_nested_core {cfg : limits.Config} {W0 : Nbe.World}
     {rows : U32 → Option env.Decl} {input out inp1 inp2 inputR inp0 inpC input4 input5 input6 input7
       input8 input9 input10 input11 input12 : parse.Input}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
@@ -176,7 +176,7 @@ theorem generate_nested_nested_core {W0 : Nbe.World}
     (hcfs : ∀ c ∈ ctors.val, DeclFacts input.t input.env c.d ∧ c.fields.val ≤ 2 ^ 32)
     (hsI : ∀ i ∈ inds.val, i.d.unsafe_ = false) (hsC : ∀ c ∈ ctors.val, c.d.unsafe_ = false)
     (hlenI : inds.val.length ≤ recnames.val.length) (hrec : ∀ rn ∈ recnames.val, RecGood input.env rn)
-    (hnew : inductive.Nested.new input checks inds ctors = Result.ok (.Ok nst, inp1, checks1))
+    (hnew : inductive.Nested.new input cfg checks inds ctors = Result.ok (.Ok nst, inp1, checks1))
     (hrc : inductive.Nested.replace_ctors nst inp1 = Result.ok (.Ok (), nst1, inp2))
     (hset : inductive.Nested.set_nested_count nst1 nested = Result.ok nst2)
     (hrecnames : inductive.Nested.recursor_names nst2 inp2 inds recnames = Result.ok (.Ok (auxrecnames, recmap), inputR))
@@ -185,7 +185,7 @@ theorem generate_nested_nested_core {W0 : Nbe.World}
     (hc0 : inp0.env.checking_cache = inputR.env.checking_cache)
     (hn0 : inp0.env.names = inputR.env.names) (hm0 : inp0.env.name_map = inputR.env.name_map)
     (hk0 : inp0.env.name_keys = inputR.env.name_keys) (hi0env : inp0.env.name_intern = inputR.env.name_intern)
-    (haux : inductive.generate_auxiliary inp0 checks1 nst2 inds ctors (alloc.vec.Vec.deref auxrecnames)
+    (haux : inductive.generate_auxiliary inp0 cfg checks1 nst2 inds ctors (alloc.vec.Vec.deref auxrecnames)
       (alloc.vec.Vec.deref recmap) = Result.ok (.Ok (recursive, reflexive, res, ils, decls), inpC, finalAux))
     (hRestored : input4 = { inpC with
       env := input4.env, transaction_failed := inputR.transaction_failed,
@@ -207,8 +207,8 @@ theorem generate_nested_nested_core {W0 : Nbe.World}
     (hdeclCtors : inductive.declare_constructors input8 ctors i0.params = Result.ok (.Ok (), input9))
     (hwithout : inductive.without_rules (alloc.vec.Vec.deref decls) = Result.ok without)
     (hdeclare : inductive.declare input9 (alloc.vec.Vec.deref without) = Result.ok (.Ok (), input10))
-    (hcheckRestored : inductive.check_all_restored input10 checks6 (alloc.vec.Vec.deref decls) = Result.ok (.Ok (), input11, checks7))
-    (hcompRules : inductive.check_computation_rules input11 checks7 (alloc.vec.Vec.deref decls) = Result.ok (.Ok (), input12, checks8))
+    (hcheckRestored : inductive.check_all_restored input10 cfg checks6 (alloc.vec.Vec.deref decls) = Result.ok (.Ok (), input11, checks7))
+    (hcompRules : inductive.check_computation_rules input11 cfg checks7 (alloc.vec.Vec.deref decls) = Result.ok (.Ok (), input12, checks8))
     (hinstall : inductive.install_rules input12 checks8 (alloc.vec.Vec.deref decls) = Result.ok (out, checksOut)) :
     ∃ (inpA inpB : parse.Input) (generated : alloc.vec.Vec env.Decl) (ilsA : alloc.vec.Vec U32) (GR : Ghost),
       StoreOK inp0.t.u.levels inp0.t.scope ∧ LevelArenaWF inp0.t.u.levels ∧ InstOK inp0.t ∧
@@ -217,7 +217,7 @@ theorem generate_nested_nested_core {W0 : Nbe.World}
       HolderOK inp0.t inp0.env checks1.verdict_known checks1.native ∧
       HolderOK inp0.t inp0.env inp0.base_verdicts.1 inp0.base_verdicts.2 ∧
       StoreInv (staticWorld inp0.t inp0.env inp0.context inp0.context.known) GR checks1 inp0.env ∧
-      inductive.generate inp0 checks1 (alloc.vec.Vec.deref nst2.inds) (alloc.vec.Vec.deref nst2.ctors)
+      inductive.generate inp0 cfg checks1 (alloc.vec.Vec.deref nst2.inds) (alloc.vec.Vec.deref nst2.ctors)
         (alloc.vec.Vec.deref auxrecnames) = Result.ok (.Ok (generated, recursive, reflexive, res, ilsA), inpA, finalAux) ∧
       inductive.Nested.check_container_levels nst2 inpA res (alloc.vec.Vec.deref ilsA) = Result.ok (.Ok (), inpB) ∧
       inductive.Nested.restore_recursors nst2 inpB generated (alloc.vec.Vec.deref recmap) = Result.ok (.Ok decls, inpC) ∧

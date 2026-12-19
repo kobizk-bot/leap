@@ -88,44 +88,18 @@ private theorem packed_quotient_row {s : parse.Input} {d : env.Decl} {sig : Mode
     cases eq
     exact validTag
 
-private theorem quotient_declaration_inner_stages
-    {s out : parse.Input}
-    {raw : declaration.Signature} {qk : declaration.QuotientKind} {r : DeclareVerdict}
-    (arenas : DenotationArenasOK s)
-    (fresh : declaration.identical.Input.identical_redeclaration s (.Quotient raw qk) = .ok (.Ok false))
-    (call : declaration.Input.declare_inner s (.Quotient raw qk) = .ok (r, out)) :
-    (∃ err, r = .Err err ∧ out = s) ∨
-    ∃ (d : env.Decl) (sig : Model.Signature) (spelling : Str) (tag : String) (checked : parse.Input),
-      DenotesDeclSig s raw sig ∧ DenotesSig s d sig ∧ d.params.val.Nodup ∧
-      d.name = raw.name ∧ d.kind = .Quot tag ∧ d.unsafe_ = false ∧ d.«partial» = false ∧ d.identity = none ∧
-      declaration.QuotientKind.as_str qk = .ok spelling ∧
-      core.convert.IntoFrom.into alloc.string.String.Insts.CoreConvertFromShared0Str spelling = .ok tag ∧
-      quotient.declare s d spelling = .ok (r, checked) ∧
-      (out = match r with | .Ok _ => { checked with count := out.count } | .Err _ => checked) := by
-  simp only [declaration.Input.declare_inner, fresh, bind_ok, Bool.false_eq_true, ↓reduceIte] at call
-  obtain ⟨spelling, spelled, call⟩ := bind_eq_ok call
-  obtain ⟨tag, tagCall, call⟩ := bind_eq_ok call
-  obtain ⟨lowered, loweredCall, call⟩ := bind_eq_ok call
-  cases lowered with
-  | Err err =>
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
-    exact .inl ⟨err, rfl, rfl⟩
-  | Ok d =>
-    obtain ⟨⟨result, checked⟩, ran, call⟩ := bind_eq_ok call
-    obtain ⟨sig, rawDenoted, denoted, nd, kind, u, p, id⟩ := into_decl_denotes_of_arenas arenas loweredCall
-    have same := DenotesName.inj arenas.keys denoted.1 rawDenoted.1
-    unfold parse.Input.finish_package at call
-    cases result with
-    | Err err =>
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
-      exact .inr ⟨d, sig, spelling, tag, checked, rawDenoted, denoted, nd, same,
-        kind, u, p, id, spelled, tagCall, ran, by simp⟩
-    | Ok done =>
-      cases done
-      simp only [lift, bind_ok] at call
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
-      exact .inr ⟨d, sig, spelling, tag, checked, rawDenoted, denoted, nd, same,
-        kind, u, p, id, spelled, tagCall, ran, by simp⟩
+/-- An accepting quotient arm of `declare_inner`: the lowered signature, and the source `quotient::declare` at the
+configuration its `Limits::declaring()` read returned, followed by the package count. -/
+private def QuotientInnerAccepted (s : parse.Input) (raw : declaration.Signature) (qk : declaration.QuotientKind)
+    (out : parse.Input) : Prop :=
+  ∃ (d : env.Decl) (sig : Model.Signature) (spelling : Str) (tag : String) (checked : parse.Input)
+    (cfg : limits.Config),
+    DenotesDeclSig s raw sig ∧ DenotesSig s d sig ∧ d.params.val.Nodup ∧
+    d.name = raw.name ∧ d.kind = .Quot tag ∧ d.unsafe_ = false ∧ d.«partial» = false ∧ d.identity = none ∧
+    declaration.QuotientKind.as_str qk = .ok spelling ∧
+    core.convert.IntoFrom.into alloc.string.String.Insts.CoreConvertFromShared0Str spelling = .ok tag ∧
+    quotientDeclareAt cfg s d spelling = .ok (.Ok (), checked) ∧
+    out = { checked with count := out.count }
 
 private theorem packed_quotient_name_hit {s : parse.Input} {text : String} {nm : Model.Name} {key : U32}
     (keys : NameKeysOK s.env)
@@ -263,13 +237,13 @@ private inductive QuotientRefusalTrace (s : parse.Input) (d : env.Decl) (tag : S
     parse.Input → Prop
   | names {out : parse.Input} {keys : List U32} :
       QuotientNameTrace s d.name out keys → QuotientRefusalTrace s d tag out
-  | checked {atNames out : parse.Input} {keys : List U32} {q mk eq : U32} {res : DeclareVerdict}
+  | checked {cfg : limits.Config} {atNames out : parse.Input} {keys : List U32} {q mk eq : U32} {res : DeclareVerdict}
       {owner : Option InputId} {c rest : Cursor pureSignature} :
       QuotientNameTrace s d.name atNames keys →
       q ∈ keys → mk ∈ keys → eq ∈ keys →
       AllReplies (LegalReply pureClosures owner) c →
-      (Twin.Body.Kernel.quotient.check_primitive atNames d tag q mk (.some eq)).eval
-        (Twin.Body.Kernel.quotient.check_primitive atNames d tag q mk (.some eq)).entry c = .ok ((res, out), rest) →
+      (Twin.Body.Kernel.quotient.check_primitive cfg atNames d tag q mk (.some eq)).eval
+        (Twin.Body.Kernel.quotient.check_primitive cfg atNames d tag q mk (.some eq)).entry c = .ok ((res, out), rest) →
       QuotientRefusalTrace s d tag out
 
 private theorem quotient_prerequisite_repM {s s' : parse.Input}
@@ -417,6 +391,36 @@ private theorem accepting_ite_neg {β : Type} {c : Prop} [Decidable c] {t e : Re
   rw [ite_eq_right fails]
   exact tail
 
+/-- `replay_source_accepting_bind` before the configuration of the source run is chosen. -/
+private theorem replay_source_accepting_bind_ex {γ α β : Type} {x : Result α} {f : γ → α → Result β}
+    {a : α} {out : β} {accepted P : Prop}
+    (head : x = .ok a) (tail : (accepted → ∃ c, f c a = .ok out) ∧ P) :
+    (accepted → ∃ c, Aeneas.Std.bind x (f c) = .ok out) ∧ P :=
+  ⟨fun yes => let ⟨c, run⟩ := tail.1 yes; ⟨c, Layered.Check.bind_ok_of head run⟩, tail.2⟩
+
+/-- `accepting_bind_post` before the configuration of the source run is chosen. -/
+private theorem accepting_bind_post_ex {γ α β : Type} {x : Result α} {f : γ → α → Result β} {a : α} {out : β}
+    {settledDecls P Q : Prop} (head : x = .ok a ∧ Q) (tail : Q → (settledDecls → ∃ c, f c a = .ok out) ∧ P) :
+    (settledDecls → ∃ c, Aeneas.Std.bind x (f c) = .ok out) ∧ P :=
+  replay_source_accepting_bind_ex head.1 (tail head.2)
+
+private theorem accepting_ite_pos_ex {γ β : Type} {c : Prop} [Decidable c] {t e : γ → Result β} {out : β}
+    {settledDecls P : Prop} (holds : c) (tail : (settledDecls → ∃ x, t x = .ok out) ∧ P) :
+    (settledDecls → ∃ x, (if c then t x else e x) = .ok out) ∧ P := by
+  simp only [ite_eq_left holds]
+  exact tail
+
+private theorem accepting_ite_neg_ex {γ β : Type} {c : Prop} [Decidable c] {t e : γ → Result β} {out : β}
+    {settledDecls P : Prop} (fails : ¬c) (tail : (settledDecls → ∃ x, e x = .ok out) ∧ P) :
+    (settledDecls → ∃ x, (if c then t x else e x) = .ok out) ∧ P := by
+  simp only [ite_eq_right fails]
+  exact tail
+
+/-- The configuration of the source run, once its read returned. -/
+private theorem accepting_pick {γ β : Type} {g : γ → Result β} {out : β} {settledDecls P : Prop} (c : γ)
+    (tail : (settledDecls → g c = .ok out) ∧ P) : (settledDecls → ∃ c, g c = .ok out) ∧ P :=
+  ⟨fun yes => ⟨c, tail.1 yes⟩, tail.2⟩
+
 private theorem RepM.quotientNameBases {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     (rep : RepM s k g ctr) : Leap.Host.Transfer.NameBasesOK s.env :=
   ⟨rep.packed.keys.keys.tables.1.base, rep.packed.keys.keys.tables.2.1.base,
@@ -459,6 +463,18 @@ local macro "quotient_refused " t:term : tactic => `(tactic| (
        obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective returned))
   exact $t))
 
+set_option hygiene false in
+/-- `quotient_refused` before the configuration of the source run is chosen: the refusal is the same at every
+configuration. -/
+local macro "quotient_refused_ex " t:term : tactic => `(tactic| (
+  have returned := (body_lift_ok run).1
+  refine ⟨fun _ => ⟨(⟨0#u64, ()⟩ : limits.Config), returned⟩, fun _ _ => ?_⟩
+  first
+    | obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective returned)
+    | (obtain ⟨_, _, returned⟩ := bind_eq_ok returned
+       obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective returned))
+  exact $t))
+
 /- A generated run of `quotient::declare` on a module input replays the source when it accepts; a refusal follows a
 quotient refusal trace whose primitive check is the generated run. -/
 start_proof quotient_declare_twin_repM {s out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
@@ -469,28 +485,28 @@ start_proof quotient_declare_twin_repM {s out : parse.Input} {k : Model.KM} {g :
     (legal : AllReplies (LegalReply pureClosures owner) q)
     (run : (Twin.Body.Kernel.quotient.declare s d spelling).eval
       (Twin.Body.Kernel.quotient.declare s d spelling).entry q = .ok ((r, out), rest)) :
-    (r = .Ok () → quotient.declare s d spelling = .ok (r, out)) ∧
+    (r = .Ok () → ∃ cfg, quotientDeclareAt cfg s d spelling = .ok (r, out)) ∧
       (∀ err, r = .Err err → QuotientRefusalTrace s d spelling out) := by
   have startBound : d.name.val < arenaLen s.env.names :=
     (packed_quotient_row ⟨rep.packed.keys.keys, rep.packed.terms.phys, rep.packed.termNames⟩
       denoted kindEq valid).names.1
   rw [Twin.Body.Kernel.quotient.declare.eq_body] at run
-  unfold quotient.declare
+  unfold quotientDeclareAt
   obtain ⟨closed, cursor, closedRun, run⟩ := body_bind_ok run
-  refine replay_source_accepting_bind (Leap.Host.Transfer.parse.Input.check_closed_src
+  refine replay_source_accepting_bind_ex (Leap.Host.Transfer.parse.Input.check_closed_src
     rep.packed.keys.keys.tables.1 rep.packed.terms.phys.store.terms.store.packed legal closedRun) ?_
   have legal := quotientSourceRest legal closedRun
   cases closed
-  case Err => quotient_refused .names .start
+  case Err => quotient_refused_ex .names .start
   obtain ⟨named, namedAt, run⟩ := body_bind_lift_ok run
-  refine replay_source_accepting_bind namedAt ?_
+  refine replay_source_accepting_bind_ex namedAt ?_
   cases named
-  case Err => quotient_refused .names .start
+  case Err => quotient_refused_ex .names .start
   obtain ⟨isRoot, rootAt, run⟩ := body_bind_lift_ok run
-  refine replay_source_accepting_bind rootAt ?_
+  refine replay_source_accepting_bind_ex rootAt ?_
   obtain ⟨⟨input₁, display⟩, cursor, displayRun, run⟩ := body_bind_ok run
   have legal₁ := quotientSourceRest legal displayRun
-  refine accepting_bind_post (a := (input₁, display)) (Q := QuotientNameTrace s d.name input₁ (List.singleton d.name)) ?_ ?_
+  refine accepting_bind_post_ex (a := (input₁, display)) (Q := QuotientNameTrace s d.name input₁ (List.singleton d.name)) ?_ ?_
   · by_cases root : isRoot = true
     · rw [ite_eq_left root]
       replace displayRun := (body_dite_pos root).symm.trans displayRun
@@ -509,32 +525,32 @@ start_proof quotient_declare_twin_repM {s out : parse.Input} {k : Model.KM} {g :
   intro displayTrace
   have rep₁ := (quotient_name_trace_repM rep startBound displayTrace).1
   obtain ⟨names, namesAt, run⟩ := body_bind_lift_ok run
-  refine replay_source_accepting_bind namesAt ?_
+  refine replay_source_accepting_bind_ex namesAt ?_
   have namesEq : names = input₁.env.names := (Result.ok_injective namesAt).symm
   subst namesEq
   obtain ⟨index, indexAt, run⟩ := body_bind_lift_ok run
-  refine replay_source_accepting_bind indexAt ?_
+  refine replay_source_accepting_bind_ex indexAt ?_
   obtain ⟨cell, cursor, cellRun, run⟩ := body_bind_ok run
-  refine replay_source_accepting_bind (quotient_name_cell_src rep₁.packed.keys.keys.tables.1.base legal₁ cellRun) ?_
+  refine replay_source_accepting_bind_ex (quotient_name_cell_src rep₁.packed.keys.keys.tables.1.base legal₁ cellRun) ?_
   have legal₂ := quotientSourceRest legal₁ cellRun
   obtain ⟨spelled, spelledAt, run⟩ := body_bind_lift_ok run
-  refine replay_source_accepting_bind spelledAt ?_
+  refine replay_source_accepting_bind_ex spelledAt ?_
   obtain ⟨mismatch, mismatchAt, run⟩ := body_bind_lift_ok run
-  refine replay_source_accepting_bind mismatchAt ?_
+  refine replay_source_accepting_bind_ex mismatchAt ?_
   by_cases wrongName : mismatch = true
   · replace run := (body_dite_pos wrongName).symm.trans run
-    refine accepting_ite_pos wrongName ?_
-    quotient_refused .names displayTrace
+    refine accepting_ite_pos_ex wrongName ?_
+    quotient_refused_ex .names displayTrace
   replace run := (body_dite_neg wrongName).symm.trans run
-  refine accepting_ite_neg wrongName ?_
+  refine accepting_ite_neg_ex wrongName ?_
   clear * - rep startBound denoted kindEq valid display displayTrace rep₁ legal₂ run
 
 resume_proof quotient_declare_twin_repM := by
   obtain ⟨isType, typeAt, run⟩ := body_bind_lift_ok run
-  refine replay_source_accepting_bind typeAt ?_
+  refine replay_source_accepting_bind_ex typeAt ?_
   obtain ⟨⟨input₂, quot⟩, cursor, quotRun, run⟩ := body_bind_ok run
   have legal₃ := quotientSourceRest legal₂ quotRun
-  refine accepting_bind_post (a := (input₂, quot))
+  refine accepting_bind_post_ex (a := (input₂, quot))
     (Q := ∃ keys, QuotientNameTrace s d.name input₂ keys ∧ quot ∈ keys) ?_ ?_
   · by_cases ty : isType = true
     · rw [ite_eq_left ty]
@@ -553,7 +569,7 @@ resume_proof quotient_declare_twin_repM := by
   obtain ⟨⟨mk, input₃⟩, cursor, mkRun, run⟩ := body_bind_ok run
   have mkAt := quotient_prerequisite_twin_src rep₂ legal₃ mkRun
   have legal₄ := quotientSourceRest legal₃ mkRun
-  refine replay_source_accepting_bind mkAt ?_
+  refine replay_source_accepting_bind_ex mkAt ?_
   have mkTrace := quotTrace.prerequisite (.inr (.inl rfl)) mkAt
   have rep₃ := (quotient_name_trace_repM rep startBound mkTrace).1
   have names₃ := rep₃.packed.keys.keys.tables.1
@@ -561,10 +577,10 @@ resume_proof quotient_declare_twin_repM := by
       FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record input₃.views.closures :=
     fun _ _ => rep₃.views.viewsBases.2
   obtain ⟨notType, notTypeAt, run⟩ := body_bind_lift_ok run
-  refine replay_source_accepting_bind notTypeAt ?_
+  refine replay_source_accepting_bind_ex notTypeAt ?_
   obtain ⟨gate₁, cursor, gate₁Run, run⟩ := body_bind_ok run
   have legal₅ := quotientSourceRest legal₄ gate₁Run
-  refine accepting_bind_post (a := gate₁)
+  refine accepting_bind_post_ex (a := gate₁)
     (Q := (∀ x, gate₁ = .inl x → x = input₃) ∧ ∀ p, gate₁ = .inr p → p.2 = input₃) ?_ ?_
   · by_cases other : notType = true
     · rw [ite_eq_left other]
@@ -585,16 +601,16 @@ resume_proof quotient_declare_twin_repM := by
   case inr refusal =>
     obtain ⟨verdict, after⟩ := refusal
     cases refused₁ _ rfl
-    quotient_refused .names mkTrace
+    quotient_refused_ex .names mkTrace
   rename_i input₄
   cases passed₁ input₄ rfl
   obtain ⟨isLift, liftAt, run⟩ := body_bind_lift_ok run
-  refine replay_source_accepting_bind liftAt ?_
+  refine replay_source_accepting_bind_ex liftAt ?_
   obtain ⟨needsMk, needsMkAt, run⟩ := body_bind_lift_ok run
-  refine replay_source_accepting_bind needsMkAt ?_
+  refine replay_source_accepting_bind_ex needsMkAt ?_
   obtain ⟨gate₂, cursor, gate₂Run, run⟩ := body_bind_ok run
   have legal₆ := quotientSourceRest legal₅ gate₂Run
-  refine accepting_bind_post (a := gate₂) (Q := ∀ p, gate₂ = .inr p → p.2 = input₃) ?_ ?_
+  refine accepting_bind_post_ex (a := gate₂) (Q := ∀ p, gate₂ = .inr p → p.2 = input₃) ?_ ?_
   · by_cases eliminator : needsMk = true
     · rw [ite_eq_left eliminator]
       replace gate₂Run := (body_dite_pos eliminator).symm.trans gate₂Run
@@ -614,7 +630,7 @@ resume_proof quotient_declare_twin_repM := by
   case inr refusal =>
     obtain ⟨verdict, after⟩ := refusal
     cases refused₂ _ rfl
-    quotient_refused .names mkTrace
+    quotient_refused_ex .names mkTrace
   rename_i passed₂
   cases passed₂
   clear * - rep startBound denoted kindEq valid display quotMem mkTrace legal₆ run
@@ -624,7 +640,7 @@ resume_proof quotient_declare_twin_repM := by
   have rep₃ := (quotient_name_trace_repM rep startBound mkTrace).1
   have eqAt := quotient_prerequisite_twin_src rep₃ legal₆ eqRun
   have legal₇ := quotientSourceRest legal₆ eqRun
-  refine replay_source_accepting_bind eqAt ?_
+  refine replay_source_accepting_bind_ex eqAt ?_
   have eqTrace := mkTrace.prerequisite (.inr (.inr rfl)) eqAt
   have rep₅ := (quotient_name_trace_repM rep startBound eqTrace).1
   have names₅ := rep₅.packed.keys.keys.tables.1
@@ -632,17 +648,17 @@ resume_proof quotient_declare_twin_repM := by
       FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record input₅.views.closures :=
     fun _ _ => rep₅.views.viewsBases.2
   obtain ⟨eqVisible, cursor, eqVisRun, run⟩ := body_bind_ok run
-  refine replay_source_accepting_bind (quotient_visibility_src names₅ closures₅ legal₇ eqVisRun) ?_
+  refine replay_source_accepting_bind_ex (quotient_visibility_src names₅ closures₅ legal₇ eqVisRun) ?_
   have legal₈ := quotientSourceRest legal₇ eqVisRun
   cases eqVisible
-  case Err => quotient_refused .names eqTrace
+  case Err => quotient_refused_ex .names eqTrace
   obtain ⟨ctor, cursor, ctorRun, run⟩ := body_bind_ok run
-  refine replay_source_accepting_bind (quotient_first_constructor_src
+  refine replay_source_accepting_bind_ex (quotient_first_constructor_src
     (fun fm hf => (rep₅.packed.declsFlat.flatOK fm hf).1) names₅ legal₈ ctorRun) ?_
   have legal₉ := quotientSourceRest legal₈ ctorRun
   obtain ⟨gate₃, cursor, gate₃Run, run⟩ := body_bind_ok run
   have legal₁₀ := quotientSourceRest legal₉ gate₃Run
-  refine accepting_bind_post (a := gate₃) (Q := ∀ p, gate₃ = .inr p → p.2 = input₅) ?_ ?_
+  refine accepting_bind_post_ex (a := gate₃) (Q := ∀ p, gate₃ = .inr p → p.2 = input₅) ?_ ?_
   · cases ctor with
     | none =>
       have returned := (body_lift_ok gate₃Run).1
@@ -661,10 +677,15 @@ resume_proof quotient_declare_twin_repM := by
   case inr refusal =>
     obtain ⟨verdict, after⟩ := refusal
     cases refused₃ _ rfl
-    quotient_refused .names eqTrace
+    quotient_refused_ex .names eqTrace
   rename_i passed₃
   cases passed₃
-  obtain ⟨⟨checked, input₆⟩, cursor₆, primRun, run⟩ := body_bind_ok run
+  obtain ⟨lim, cursor₆', limRun, runL⟩ := body_bind_ok run
+  obtain ⟨_, rfl⟩ := body_read_ok limRun
+  replace legal₁₀ := allReplies_suffix (u := [_]) legal₁₀
+  refine accepting_pick lim.config ?_
+  clear run
+  obtain ⟨⟨checked, input₆⟩, cursor₆, primRun, run⟩ := body_bind_ok runL
   have legal₁₁ := quotientSourceRest legal₁₀ primRun
   obtain ⟨-, grow₅, bounds₅⟩ := quotient_name_trace_repM rep startBound eqTrace
   have rowOK₅ := packed_quotient_row
@@ -800,11 +821,11 @@ private theorem type_name_from_display {s : parse.Input} {d : env.Decl} {sig : M
 
 /-- A non-root quotient type uses the exact builtin names. The primitive check establishes its schema
 and adds only term cells before the final declaration-table insertion. -/
-private theorem quotient_type_checked_nonroot {s out : parse.Input}
+private theorem quotient_type_checked_nonroot {cfg : limits.Config} {s out : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat} {d : env.Decl} {sig : Model.Signature}
     (rep : RepM s k g ctr) (inv : Model.KM.Inv k) (root : s.root = false)
     (denoted : DenotesSig s d sig) (kind : d.kind = .Quot "type")
-    (call : quotient.declare s d (toStr "type") = .ok (.Ok (), out)) :
+    (call : quotientDeclareAt cfg s d (toStr "type") = .ok (.Ok (), out)) :
     ∃ checked, RepM checked k g ctr ∧ ArenasExtend s checked ∧ checked.views = s.views ∧
       checked.env.decls = s.env.decls ∧ DenotesSig checked d sig ∧ sig.name = `Quot ∧
       TermClosed checked.t d.ty ∧ sig.params.length = 1 ∧
@@ -1198,20 +1219,15 @@ private theorem quotient_type_nonroot_inner_success {blake3 : List UInt8 → Mod
     (nonRoot : s.root = false)
     (named : declaration.Declaration.names (.Quotient raw .«Type») = .ok (names, types))
     (htaken : taken = false ↔ ∀ key ∈ names.val, g.rows key = none)
-    (fresh : declaration.identical.Input.identical_redeclaration s (.Quotient raw .«Type») = .ok (.Ok false))
-    (inner : declaration.Input.declare_inner s (.Quotient raw .«Type») = .ok (.Ok (), before))
+    (inner : QuotientInnerAccepted s raw .«Type» before)
     (hregOk : taken = false → before.views.current.isSome → RegisterBacking before →
       parse.views.Input.register_installed before (alloc.vec.Vec.deref names) (alloc.vec.Vec.deref types) = .ok out)
     (hregSkip : (taken = true ∨ before.views.current = none) → out = before) :
     ∃ k' g' d, g'.marks = g.marks ∧ DenotesDeclaration s (.Quotient raw .«Type») d ∧
       Model.KM.Step blake3 k (.session (.declare d)) .ok k' ∧ ArenasExtend s out ∧
       QuotEqNameM6 k' ∧ EqRoutePreserved s out g.rows ∧ RepM out k' g' ctr := by
-  let arenas : DenotationArenasOK s :=
-    ⟨rep.packed.keys.keys, rep.packed.terms.phys, rep.packed.termNames⟩
-  rcases quotient_declaration_inner_stages arenas fresh inner with ⟨_, impossible, _⟩ |
-    ⟨row, sig, spelling, tag, inserted, rawSig, sigAt, nodup, rawName, rawKind, safe, total, noId, spelled,
-      converted, ran, counted⟩
-  · cases impossible
+  obtain ⟨row, sig, spelling, tag, inserted, cfg, rawSig, sigAt, nodup, rawName, rawKind, safe, total, noId, spelled,
+    converted, ran, counted⟩ := inner
   change before = { inserted with count := before.count } at counted
   have spellingEq : toStr "type" = spelling := Result.ok_injective spelled
   subst spelling
@@ -2551,13 +2567,13 @@ private theorem nonroot_quotient_family_owner {s : parse.Input} {k : Model.KM} {
     subst otherIdx
     exact otherModule.trans (congrArg some moduleAt)
 
-private theorem quotient_member_checked_nonroot {s out : parse.Input}
+private theorem quotient_member_checked_nonroot {cfg : limits.Config} {s out : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat} {d : env.Decl} {sig : Model.Signature}
     {q : Model.QuotKind}
     (rep : RepM s k g ctr) (inv : Model.KM.Inv k) (quot : QuotEqNameM6 k)
     (root : s.root = false) (isMember : q ≠ .type)
     (denoted : DenotesSig s d sig) (kind : d.kind = .Quot (quotientTag q))
-    (call : quotient.declare s d (toStr (quotientTag q)) = .ok (.Ok (), out)) :
+    (call : quotientDeclareAt cfg s d (toStr (quotientTag q)) = .ok (.Ok (), out)) :
     ∃ checked, RepM checked k g ctr ∧ ArenasExtend s checked ∧ checked.views = s.views ∧
       checked.env.decls = s.env.decls ∧ DenotesSig checked d sig ∧ sig.name = Model.quotName q ∧
       TermClosed checked.t d.ty ∧ sig.params.length = Model.quotArity q ∧
@@ -2965,7 +2981,7 @@ private theorem quotient_member_model_excluded_of_readback {s : parse.Input}
     s family (toStr (quotientTag q)) selected _ _ scan rfl h atZero raw _ occupied rawKind tested
   exact different (familyRead h raw old eq result logical found related oldKind readback)
 
-private theorem quotient_nonroot_member_prepared {blake3 : List UInt8 → Model.Digest}
+private theorem quotient_nonroot_member_prepared {cfg : limits.Config} {blake3 : List UInt8 → Model.Digest}
     {s out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {d : env.Decl} {sig : Model.Signature} {q : Model.QuotKind}
     (rep : RepM s k g ctr) (inv : Model.KM.Inv k) (quot : QuotEqNameM6 k)
@@ -2978,7 +2994,7 @@ private theorem quotient_nonroot_member_prepared {blake3 : List UInt8 → Model.
       (DenotesName checked h (Model.quotName q) ∧ ∀ cs, lookupCopiesMap checked.views.copies h ≠ .ok (some cs)) ∨
       ∃ disp cs, DenotesName checked disp (Model.quotName q) ∧
         lookupCopiesMap checked.views.copies disp = .ok (some cs) ∧ h ∈ cs.val)
-    (call : quotient.declare s d (toStr (quotientTag q)) = .ok (.Ok (), out)) :
+    (call : quotientDeclareAt cfg s d (toStr (quotientTag q)) = .ok (.Ok (), out)) :
     let row : Model.Row := ⟨sig.name, sig.params, sig.type, .quotient q `Quot `Eq, false, false⟩
     let decl : Model.Decl := .quotient sig q
     let entry : Model.MEntry := ⟨⟨decl, [row], true, []⟩, k.view.map (·.module), false⟩
@@ -3057,19 +3073,15 @@ private theorem quotient_member_nonroot_inner_success {blake3 : List UInt8 → M
     (named : declaration.Declaration.names (.Quotient raw qk) = .ok (names, types))
     (htaken : taken = false ↔ ∀ key ∈ names.val, g.rows key = none)
     (fresh : declaration.identical.Input.identical_redeclaration s (.Quotient raw qk) = .ok (.Ok false))
-    (inner : declaration.Input.declare_inner s (.Quotient raw qk) = .ok (.Ok (), before))
+    (inner : QuotientInnerAccepted s raw qk before)
     (hregOk : taken = false → before.views.current.isSome → RegisterBacking before →
       parse.views.Input.register_installed before (alloc.vec.Vec.deref names) (alloc.vec.Vec.deref types) = .ok out)
     (hregSkip : (taken = true ∨ before.views.current = none) → out = before) :
     ∃ k' g' d, g'.marks = g.marks ∧ DenotesDeclaration s (.Quotient raw qk) d ∧
       Model.KM.Step blake3 k (.session (.declare d)) .ok k' ∧ ArenasExtend s out ∧
       QuotEqNameM6 k' ∧ EqRoutePreserved s out g.rows ∧ RepM out k' g' ctr := by
-  let arenas : DenotationArenasOK s :=
-    ⟨rep.packed.keys.keys, rep.packed.terms.phys, rep.packed.termNames⟩
-  rcases quotient_declaration_inner_stages arenas fresh inner with ⟨_, impossible, _⟩ |
-    ⟨row, sig, spelling, tag, inserted, rawSig, sigAt, nodup, rawName, rawKind, safe, total, noId, spelled,
-      converted, ran, counted⟩
-  · cases impossible
+  obtain ⟨row, sig, spelling, tag, inserted, cfg, rawSig, sigAt, nodup, rawName, rawKind, safe, total, noId, spelled,
+    converted, ran, counted⟩ := inner
   change before = { inserted with count := before.count } at counted
   let q := quotKindOfRaw qk
   have asStr : declaration.QuotientKind.as_str qk = .ok (toStr (quotientTag q)) := by
@@ -3402,11 +3414,11 @@ private theorem quotient_constructor_equality {k : Model.KM} (inv : Model.KM.Inv
   have same := List.inj_on_of_nodup_map (Model.KM.allRows_names_nodup inv)
     row (List.mem_filter.mp isFamily).1 (rName.trans named.symm)
   exact (Model.Kind.quotient.inj (rKind.symm.trans (same ▸ kind))).2.2
-private theorem quotient_root_constructor_matches {s out : parse.Input}
+private theorem quotient_root_constructor_matches {cfg : limits.Config} {s out : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat} {d familyRaw ctorRaw : env.Decl} {family ctor : U32}
     {eqKey : Option U32} {fam ctorFam familyEq ctorEq : Model.Name} {rFam rCtor : Model.Row}
     (rep : RepM s k g ctr) (inv : Model.KM.Inv k)
-    (call : quotient.check_primitive s d (toStr "ind") family ctor eqKey = .ok (.Ok (), out))
+    (call : quotient.check_primitive cfg s d (toStr "ind") family ctor eqKey = .ok (.Ok (), out))
     (closed : TermClosed s.t d.ty)
     (familyName : DenotesName s family fam) (familyAt : g.rows family = some familyRaw)
     (familyTag : familyRaw.kind = .Quot "type")
@@ -3438,13 +3450,13 @@ private theorem quotient_root_constructor_matches {s out : parse.Input}
   have equality := quotient_constructor_equality inv modelFamily familyNamed familyKind modelCtor aligned
   rwa [← equality]
 
-private theorem quotient_member_checked_root {s out : parse.Input}
+private theorem quotient_member_checked_root {cfg : limits.Config} {s out : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat} {d : env.Decl} {sig : Model.Signature}
     {q : Model.QuotKind}
     (rep : RepM s k g ctr) (inv : Model.KM.Inv k)
     (root : s.root = true) (isMember : q ≠ .type)
     (denoted : DenotesSig s d sig) (kind : d.kind = .Quot (quotientTag q))
-    (call : quotient.declare s d (toStr (quotientTag q)) = .ok (.Ok (), out)) :
+    (call : quotientDeclareAt cfg s d (toStr (quotientTag q)) = .ok (.Ok (), out)) :
     ∃ (checked : parse.Input) (familyName mkName eqName familyEq : Model.Name) (shown family famDisp _mk Eq eqDisp : U32)
       (familyRaw : env.Decl),
       RepM checked k g ctr ∧ ArenasExtend s checked ∧ checked.views = s.views ∧
@@ -3566,7 +3578,7 @@ private theorem quotient_member_checked_root {s out : parse.Input}
     obtain ⟨raw, atRow, isCtor, safe, total⟩ := requiredMk tag
     obtain ⟨r, mem, fam, ctorEq, ctorName, ctorKind, ctorRow⟩ :=
       installed_quotient_row (q := .ctor) eqRep atRow ctorAtEq isCtor safe total
-    have indCheck : quotient.check_primitive atEq d (toStr "ind") family mk (.some eq) = .ok (.Ok (), checked) := by
+    have indCheck : quotient.check_primitive cfg atEq d (toStr "ind") family mk (.some eq) = .ok (.Ok (), checked) := by
       simpa only [ind, quotientTag] using primitive
     have atType := termClosed_mono (check_closed_ok rep.packed.terms.phys.store closed).toTermClosed namesGrow.2.2.1
     have agrees := quotient_root_constructor_matches eqRep inv indCheck atType familyAtEq familyAt rawFamilyKind
@@ -3595,7 +3607,7 @@ private theorem quotient_member_checked_root {s out : parse.Input}
     familyOwner, mkFacts, eqDisplay.mono checkGrow, eqDen.mono checkGrow, by rwa [shape], eqInstalled,
     by rwa [shape], memberAt, final⟩
 
-private theorem quotient_root_member_prepared {blake3 : List UInt8 → Model.Digest}
+private theorem quotient_root_member_prepared {cfg : limits.Config} {blake3 : List UInt8 → Model.Digest}
     {s out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {d : env.Decl} {sig : Model.Signature} {q : Model.QuotKind}
     (rep : RepM s k g ctr) (inv : Model.KM.Inv k) (quot : QuotEqNameM6 k)
@@ -3615,7 +3627,7 @@ private theorem quotient_root_member_prepared {blake3 : List UInt8 → Model.Dig
       k.ownerOf fam = k.view.map (·.module) →
       ∃ disp key, DenotesName checked disp `Eq ∧ DenotesName checked key equality ∧
         parse.views.Input.visible_constant checked disp = .ok key)
-    (call : quotient.declare s d (toStr (quotientTag q)) = .ok (.Ok (), out)) :
+    (call : quotientDeclareAt cfg s d (toStr (quotientTag q)) = .ok (.Ok (), out)) :
     ∃ checked fam eq shown,
       let row : Model.Row := ⟨sig.name, sig.params, sig.type, .quotient q fam eq, false, false⟩
       let decl : Model.Decl := .quotient sig q
@@ -3871,7 +3883,7 @@ private theorem quotient_member_root_inner_success {blake3 : List UInt8 → Mode
     (hroot : s.root = true → declaration.Input.root_declaration s (alloc.vec.Vec.deref names) (!taken) = .ok (.Ok ()))
     (hscreen : ∀ key ∈ names.val, parse.views.Input.screen_copy_name s key = .ok (.Ok ()))
     (fresh : declaration.identical.Input.identical_redeclaration s (.Quotient raw qk) = .ok (.Ok false))
-    (inner : declaration.Input.declare_inner s (.Quotient raw qk) = .ok (.Ok (), before))
+    (inner : QuotientInnerAccepted s raw qk before)
     (hregOk : taken = false → before.views.current.isSome → RegisterBacking before →
       parse.views.Input.register_installed before (alloc.vec.Vec.deref names) (alloc.vec.Vec.deref types) = .ok out) :
     ∃ k' g' d, g'.marks = g.marks ∧ DenotesDeclaration s (.Quotient raw qk) d ∧
@@ -3879,10 +3891,8 @@ private theorem quotient_member_root_inner_success {blake3 : List UInt8 → Mode
       QuotEqNameM6 k' ∧ EqRoutePreserved s out g.rows ∧ RepM out k' g' ctr := by
   let arenas : DenotationArenasOK s :=
     ⟨rep.packed.keys.keys, rep.packed.terms.phys, rep.packed.termNames⟩
-  rcases quotient_declaration_inner_stages arenas fresh inner with ⟨_, impossible, _⟩ |
-    ⟨row, sig, spelling, tag, inserted, rawSig, sigAt, nodup, rawName, rawKind, safe, total, noId, spelled,
-      converted, ran, counted⟩
-  · cases impossible
+  obtain ⟨row, sig, spelling, tag, inserted, cfg, rawSig, sigAt, nodup, rawName, rawKind, safe, total, noId, spelled,
+    converted, ran, counted⟩ := inner
   change before = { inserted with count := before.count } at counted
   let q := quotKindOfRaw qk
   have asStr : declaration.QuotientKind.as_str qk = .ok (toStr (quotientTag q)) := by
@@ -4030,11 +4040,11 @@ private theorem quotient_member_root_inner_success {blake3 : List UInt8 → Mode
     exact route (viewsEq.symm ▸ activeView) viewsKeep display dest (namedEq.mono grows) beforeRoute present
       (viewsEq.symm ▸ visible)
 
-private theorem quotient_type_checked_root {s out : parse.Input}
+private theorem quotient_type_checked_root {cfg : limits.Config} {s out : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat} {d : env.Decl} {sig : Model.Signature}
     (rep : RepM s k g ctr) (inv : Model.KM.Inv k) (root : s.root = true)
     (denoted : DenotesSig s d sig) (kind : d.kind = .Quot "type")
-    (call : quotient.declare s d (toStr "type") = .ok (.Ok (), out)) :
+    (call : quotientDeclareAt cfg s d (toStr "type") = .ok (.Ok (), out)) :
     ∃ (checked : parse.Input) (eqName : Model.Name) (eqKey eqDisp : U32),
       RepM checked k g ctr ∧ ArenasExtend s checked ∧ checked.views = s.views ∧
       checked.env.decls = s.env.decls ∧ DenotesSig checked d sig ∧
@@ -4135,8 +4145,7 @@ private theorem quotient_type_root_inner_success {blake3 : List UInt8 → Model.
     (htaken : taken = false ↔ ∀ key ∈ names.val, g.rows key = none)
     (hroot : s.root = true → declaration.Input.root_declaration s (alloc.vec.Vec.deref names) (!taken) = .ok (.Ok ()))
     (hscreen : ∀ key ∈ names.val, parse.views.Input.screen_copy_name s key = .ok (.Ok ()))
-    (fresh : declaration.identical.Input.identical_redeclaration s (.Quotient raw .«Type») = .ok (.Ok false))
-    (inner : declaration.Input.declare_inner s (.Quotient raw .«Type») = .ok (.Ok (), before))
+    (inner : QuotientInnerAccepted s raw .«Type» before)
     (hregOk : taken = false → before.views.current.isSome → RegisterBacking before →
       parse.views.Input.register_installed before (alloc.vec.Vec.deref names) (alloc.vec.Vec.deref types) = .ok out) :
     ∃ k' g' d, g'.marks = g.marks ∧ DenotesDeclaration s (.Quotient raw .«Type») d ∧
@@ -4144,10 +4153,8 @@ private theorem quotient_type_root_inner_success {blake3 : List UInt8 → Model.
       QuotEqNameM6 k' ∧ EqRoutePreserved s out g.rows ∧ RepM out k' g' ctr := by
   let arenas : DenotationArenasOK s :=
     ⟨rep.packed.keys.keys, rep.packed.terms.phys, rep.packed.termNames⟩
-  rcases quotient_declaration_inner_stages arenas fresh inner with ⟨_, impossible, _⟩ |
-    ⟨row, sig, spelling, tag, inserted, rawSig, sigAt, nodup, rawName, rawKind, safe, total, noId, spelled,
-      converted, ran, counted⟩
-  · cases impossible
+  obtain ⟨row, sig, spelling, tag, inserted, cfg, rawSig, sigAt, nodup, rawName, rawKind, safe, total, noId, spelled,
+    converted, ran, counted⟩ := inner
   change before = { inserted with count := before.count } at counted
   have spellingEq : toStr "type" = spelling := Result.ok_injective spelled
   subst spelling
@@ -4352,7 +4359,7 @@ private theorem quotient_declaration_inner_success {blake3 : List UInt8 → Mode
     (hroot : s.root = true → declaration.Input.root_declaration s (alloc.vec.Vec.deref names) (!taken) = .ok (.Ok ()))
     (hscreen : ∀ key ∈ names.val, parse.views.Input.screen_copy_name s key = .ok (.Ok ()))
     (fresh : declaration.identical.Input.identical_redeclaration s (.Quotient raw qk) = .ok (.Ok false))
-    (inner : declaration.Input.declare_inner s (.Quotient raw qk) = .ok (.Ok (), before))
+    (inner : QuotientInnerAccepted s raw qk before)
     (hregOk : taken = false → before.views.current.isSome → RegisterBacking before →
       parse.views.Input.register_installed before (alloc.vec.Vec.deref names) (alloc.vec.Vec.deref types) = .ok out)
     (hregSkip : (taken = true ∨ before.views.current = none) → out = before) :
@@ -4362,8 +4369,8 @@ private theorem quotient_declaration_inner_success {blake3 : List UInt8 → Mode
   by_cases isType : qk = .«Type»
   · subst qk
     cases root : s.root
-    · exact quotient_type_nonroot_inner_success rep inv quot root named htaken fresh inner hregOk hregSkip
-    · exact quotient_type_root_inner_success rep inv quot root named htaken hroot hscreen fresh inner hregOk
+    · exact quotient_type_nonroot_inner_success rep inv quot root named htaken inner hregOk hregSkip
+    · exact quotient_type_root_inner_success rep inv quot root named htaken hroot hscreen inner hregOk
   · have isMember : quotKindOfRaw qk ≠ .type := by
       cases qk <;> simp_all [quotKindOfRaw]
     cases root : s.root
@@ -11777,8 +11784,9 @@ private theorem declare_unflagged_inner_run {blake3 : List UInt8 → Model.Diges
           ⟨val, hrowSig, hnd, hvDen, hkd, hu, hp', hidN, rfl, rfl⟩
           (by simp [Model.Immediate]) (fun h => by cases h) (hrn ▸ hnv) htv (allReplies_suffix (hpreL ▸ hqV)) run
 
-/-- A generated quotient arm of `declare_inner` on a module input is the source run when it accepts; a refusal keeps
-the input or follows a quotient refusal trace. -/
+/-- A generated quotient arm of `declare_inner` on a module input that accepts lowers the signature and runs the source
+`quotient::declare` at the configuration its read returned; a refusal keeps the input or follows a quotient refusal
+trace. -/
 private theorem quotient_declare_inner_twin {s before : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {raw : declaration.Signature} {qk : declaration.QuotientKind} {answer : DeclareVerdict}
     {o : Option InputId} {q : Cursor pureSignature}
@@ -11786,40 +11794,35 @@ private theorem quotient_declare_inner_twin {s before : parse.Input} {k : Model.
     (fresh : declaration.identical.Input.identical_redeclaration s (.Quotient raw qk) = .ok (.Ok false))
     (legal : AllReplies (LegalReply pureClosures o) q)
     (run : bodyAt (Twin.Body.Kernel.declaration.Input.declare_inner s (.Quotient raw qk)) q = .ok (answer, before)) :
-    (answer = .Ok () → declaration.Input.declare_inner s (.Quotient raw qk) = .ok (answer, before)) ∧
+    (answer = .Ok () → QuotientInnerAccepted s raw qk before) ∧
       (∀ err, answer = .Err err → before = s ∨
         ∃ (d : env.Decl) (sig : Model.Signature) (tag : String) (spelling : Str),
           DenotesSig s d sig ∧ d.kind = .Quot tag ∧ (quotKindOfStr? tag).isSome ∧
           QuotientRefusalTrace s d spelling before) := by
   obtain ⟨rest, run⟩ := of_bodyAt run
   rw [Twin.Body.Kernel.declaration.Input.declare_inner.eq_body] at run
-  unfold declaration.Input.declare_inner
   obtain ⟨idAns, mid, duplicate, run⟩ := body_bind_ok run
   have same : idAns = .Ok false :=
     Result.ok_injective ((identical_redeclaration_reads_src (IdenticalReads.of_repM rep) legal duplicate).symm.trans fresh)
   subst same
-  refine replay_source_accepting_bind fresh ?_
   replace run := (body_dite_neg Bool.false_ne_true).symm.trans run
-  refine accepting_ite_neg Bool.false_ne_true ?_
   have legalMid := QuotientReplay.quotientSourceRest legal duplicate
   obtain ⟨spelling, spelled, run⟩ := body_bind_lift_ok run
-  refine replay_source_accepting_bind spelled ?_
   obtain ⟨tag, converted, run⟩ := body_bind_lift_ok run
-  refine replay_source_accepting_bind converted ?_
   obtain ⟨lowered, q₁, lower, run⟩ := body_bind_ok run
   have hp := rep.packed
   have wf := hp.terms.phys.store.terms.store
   have sourceLower := declaration.Signature.into_decl_flat_src hp.keys.keys.tables.1 wf.packed.base wf.extra.base
     wf.wide_masks.base wf.free_bounds.base legalMid lower
-  refine replay_source_accepting_bind sourceLower ?_
   have legal₁ := QuotientReplay.quotientSourceRest legalMid lower
   cases lowered with
   | Err _ =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)
     exact ⟨(fun refused => nomatch refused), fun _ _ => .inl rfl⟩
   | Ok row =>
-  obtain ⟨sig, -, rowSig, -, kindEq, -, -, -⟩ :=
-    into_decl_denotes_of_arenas ⟨hp.keys.keys, hp.terms.phys, hp.termNames⟩ sourceLower
+  have arenas : DenotationArenasOK s := ⟨hp.keys.keys, hp.terms.phys, hp.termNames⟩
+  obtain ⟨sig, rawSig, rowSig, nodup, kindEq, safe, total, noId⟩ := into_decl_denotes_of_arenas arenas sourceLower
+  have rawName := DenotesName.inj arenas.keys rowSig.1 rawSig.1
   have valid : (quotKindOfStr? tag).isSome := by rw [lowered_quotient_tag spelled converted]; rfl
   obtain ⟨⟨res, s₁⟩, q₂, declareRun, finishRun⟩ := body_bind_ok run
   obtain ⟨settledDecls, refused⟩ := quotient_declare_twin_repM rep rowSig kindEq valid legal₁ declareRun
@@ -11834,8 +11837,10 @@ private theorem quotient_declare_inner_twin {s before : parse.Input} {k : Model.
   | Ok u =>
     cases u
     simp only [lift, bind_ok] at shape
-    obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective shape)
-    exact ⟨fun _ => Layered.Check.bind_ok_of (settledDecls rfl) fin, fun _ impossible => nomatch impossible⟩
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective shape)
+    obtain ⟨cfg, ran⟩ := settledDecls rfl
+    exact ⟨fun _ => ⟨row, sig, spelling, tag, s₁, cfg, rawSig, rowSig, nodup, rawName, kindEq, safe, total, noId,
+      spelled, converted, ran, rfl⟩, fun _ impossible => nomatch impossible⟩
 
 /-- Remaining open leaf for the fresh generated `.Quotient` declaration arm under `RepM`.
 Identical redeclaration, early refusals, failed-input refusal, fresh `.Inductive` blocks, fresh

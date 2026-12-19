@@ -153,7 +153,7 @@ theorem query_checker_ok {rows : U32 → Option env.Decl} {ev : env.Environment}
       ck.en.context = synthetic.Context.LIVE ∧ ck.en.known = kn ∧ ck.en.locals.val = [] ∧
       Δ.params = params.val ∧ Δ.unsafe_ = false ∧ Δ.partial_ = false ∧
       ck.gadgets = none := by
-  obtain ⟨v, ck0, hv, hck0, rfl⟩ := hq
+  obtain ⟨_, v, ck0, hv, hck0, rfl⟩ := hq
   unfold check.Checker.new check.Checker.with_safety at hck0
   obtain ⟨store1, hs1, hck0⟩ := bind_eq_ok hck0
   obtain ⟨en, hnew, hck0⟩ := bind_eq_ok hck0

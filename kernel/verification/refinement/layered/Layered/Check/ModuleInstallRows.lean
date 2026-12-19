@@ -375,22 +375,22 @@ theorem BlockPublication.preserves_terms {input output : parse.Input}
     {reader tail : parse.artifact.wire.Reader} {start : Usize} {prior : U32 → Option env.Decl}
     (publication : BlockPublication input output group declarations reader tail start)
     (before : EnvRows input.env prior) {P : term.Terms → Prop} (entry : P input.t)
-    (quotient : ∀ row display checked, declarations.val[0]? = some row →
-      Kernel.quotient.check_replayed input row display = Result.ok (.Ok (), checked) → P checked.t) : P output.t := by
+    (quotient : ∀ cfg row display checked, declarations.val[0]? = some row →
+      quotientReplayedAt cfg input row display = Result.ok (.Ok (), checked) → P checked.t) : P output.t := by
   cases publication with
   | inserted _ _ _ checking terms _ _ _ =>
     rw [terms]
-    rcases checking with rfl | ⟨row, display, selected, call⟩
+    rcases checking with rfl | ⟨cfg, row, display, selected, call⟩
     · exact entry
-    · exact quotient row display _ selected call
+    · exact quotient cfg row display _ selected call
   | rechecked _ _ operands check post _ _ terms _ =>
     obtain ⟨_, _, checkedTerms, _⟩ := rechecked_registration_rows before operands check post
     rwa [terms, checkedTerms]
 
 /-- The payload reader publishes blocks in directory order, retaining the
 same mask across the complete sequence. -/
-theorem PayloadBlocksRead.rows_frame {imports needs rows directory index block input reader
-    declarations output tail} (trace : PayloadBlocksRead imports needs rows directory index block
+theorem PayloadBlocksRead.rows_frame {cfgAt : Std.Usize → limits.Config} {imports needs rows directory index block input reader
+    declarations output tail} (trace : PayloadBlocksRead cfgAt imports needs rows directory index block
       input reader declarations output tail) {prior : U32 → Option env.Decl}
     (before : EnvRows input.env prior) (distinct : (declarations.flatten.map (·.name)).Nodup) :
     EnvRows output.env (installedByKey declarations.flatten prior) ∧
@@ -425,7 +425,7 @@ theorem ReplayBinds.registration_frame
     (call : ReplayBinds before after reader arg tag rows addresses)
     {prior : U32 → Option env.Decl} (table : EnvRows before.env prior) :
     ∃ declarations : List (List env.Decl),
-      PayloadBlocksRead call.imported.deref call.needs.deref rows call.directory
+      PayloadBlocksRead call.cfgAt call.imported.deref call.needs.deref rows call.directory
         0#usize 0#usize call.afterTerms call.termsTail declarations after call.finalTail ∧
       declarations.flatten.map (·.name) = rows.declarations.val ∧
       EnvRows after.env (installedByKey declarations.flatten prior) ∧

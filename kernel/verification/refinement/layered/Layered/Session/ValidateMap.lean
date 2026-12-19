@@ -672,6 +672,7 @@ theorem validate_mapKeep {t t' : term.Terms} {ev : env.Environment}
         obtain ⟨⟨t2, _⟩, htake, h⟩ := bind_eq_ok h
         obtain ⟨_, -, h⟩ := bind_eq_ok h
         obtain ⟨_, -, h⟩ := bind_eq_ok h
+        obtain ⟨_, -, h⟩ := bind_eq_ok h
         obtain ⟨ck, hck, h⟩ := bind_eq_ok h
         obtain ⟨⟨r1, ck1⟩, hsig, h⟩ := bind_eq_ok h
         obtain ⟨⟨t3, _⟩, hparts, h⟩ := bind_eq_ok h

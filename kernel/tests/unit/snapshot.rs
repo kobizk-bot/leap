@@ -836,6 +836,152 @@ mod tests {
         assert_eq!(roundtripped.t.meta_at(kept), inc.t.meta_at(kept));
     }
 
+    /// Load the same terms with distinct process limits. Even a process that
+    /// refuses every literal must be able to authorize native arithmetic.
+    #[test]
+    fn nat_limit_across_queries_and_frozen_verdicts() {
+        use num_bigint::BigUint;
+        const IMAGE: &str = "LEAP_TEST_NAT_IMAGE";
+        let Some(path) = std::env::var_os(IMAGE) else {
+            // Default 128 MiB limit accepts both Nat alias conversion fixtures (including the 2 ^ 16777217 alias that stock refuses at 128 MiB).
+            for fixture in [
+                crate::fixtures::text!("tests/nat-alias-conversion"),
+                crate::fixtures::text!("tests/nat-big-alias-conversion"),
+            ] {
+                let (alias_res, _) = Input::new(NonZeroUsize::MIN).read_and_check(fixture.as_bytes(), None);
+                alias_res.unwrap();
+            }
+            let fixture = Fixture::new();
+            let mut input = Input::new(NonZeroUsize::MIN);
+            input.read(crate::fixtures::text!("tests/nat-init").as_bytes(), None).unwrap();
+            let bytes = encode(&input, &[], (0, 0), io::Cursor::new(Vec::new())).unwrap().into_inner();
+            fs::write(&fixture.0, bytes).unwrap();
+            for limit in ["0", "7", "8", "16", "16 ", "+16", "-1"] {
+                let output = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", std::thread::current().name().unwrap()])
+                    .env(IMAGE, &fixture.0)
+                    .env("LEAN_NAT_MAX_SIZE", limit)
+                    .output().unwrap();
+                assert!(output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+                    "{limit}: {} {}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+            }
+            return;
+        };
+        let raw = std::env::var("LEAN_NAT_MAX_SIZE").unwrap();
+        if matches!(raw.as_str(), "8" | "16") {
+            crate::limits::configure(crate::limits::Rules {}).unwrap();
+            crate::limits::configure(crate::limits::Rules {}).unwrap();
+        }
+        let expected = match raw.as_str() {
+            "16 " => crate::limits::DEFAULT_NAT_MAX_SIZE,
+            "-1" => u64::MAX,
+            text => text.parse().unwrap(),
+        };
+        let bytes = fs::read(path).unwrap();
+        let image = Image::load(flat::owned(&bytes), (0, 0)).unwrap();
+        let mut input = from_image(image, NonZeroUsize::MIN).unwrap();
+        // Query on a fresh thread before any declaration or main-thread TLS read.
+        let mut input = std::thread::spawn(move || {
+            use crate::limits::{Limits, Rules, configure, with_limits};
+            static FLAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            let a = input.t.node(Node::Nat((BigUint::from(1u32) << 64usize).into()));
+            assert_eq!(input.infer_under(vec![], a, 0).is_ok(), expected >= 16);
+            let cfg = Limits::declaring().config;
+            assert_eq!(cfg.nat_max_size, expected);
+            assert!(cfg.rules == Rules {});
+            configure(Rules {}).unwrap();
+            with_limits(1, 2, &FLAG, || {
+                let inner = Limits::declaring().config;
+                assert_eq!(inner.nat_max_size, expected);
+                assert!(inner.rules == Rules {});
+                with_limits(3, 4, &FLAG, || {
+                    let nested = Limits::declaring().config;
+                    assert_eq!(nested.nat_max_size, expected);
+                    assert!(nested.rules == Rules {});
+                });
+                assert_eq!(Limits::declaring().config.nat_max_size, expected);
+            });
+            assert_eq!(Limits::declaring().config.nat_max_size, expected);
+            input
+        }).join().unwrap();
+        let limit = crate::limits::Limits::declaring().config.nat_max_size;
+        assert_eq!(limit, expected);
+        crate::limits::configure(crate::limits::Rules {}).unwrap();
+        let mul = input.env.name_map()["Nat.mul"];
+        let pow = input.env.name_map()["Nat.pow"];
+        let succ = input.env.name_map()["Nat.succ"];
+        let zero_ctor = input.env.name_map()["Nat.zero"];
+        let a = input.t.node(Node::Nat((BigUint::from(1u32) << 64usize).into()));
+        let max = input.t.node(Node::Nat(BigUint::from(u64::MAX).into()));
+        let f = input.t.constant(mul, &[]);
+        let partial = input.t.app(f, a);
+        let product = input.t.app(partial, a);
+        let s = input.t.constant(succ, &[]);
+        let z = input.t.constant(zero_ctor, &[]);
+        let succ_zero = input.t.app(s, z);
+        let next = input.t.app(s, max);
+        let one = input.t.node(Node::Nat(BigUint::from(1u32).into()));
+        let id = input.t.app(f, one);
+        let reducible = input.t.app(id, max);
+        let wrapped = input.t.app(s, reducible);
+        let checks = |input: &mut Input| {
+            assert_eq!(input.whnf_under(vec![], a, 0).unwrap(), a);
+            assert_eq!(input.infer_under(vec![], a, 0).is_ok(), limit >= 16);
+            assert_eq!(input.infer_under(vec![], one, 0).is_ok(), limit >= 8);
+            for (expr, size) in [(succ_zero, 8), (product, 24), (next, 16), (wrapped, 16)] {
+                let result = input.whnf_under(vec![], expr, 0);
+                if limit < size {
+                    let err = result.unwrap_err();
+                    assert!(matches!(err, crate::error::Error::Unsupported(_)) && err.to_string().contains("LEAN_NAT_MAX_SIZE"), "{err}");
+                } else {
+                    result.unwrap();
+                }
+            }
+        };
+        crate::native::VERIFICATIONS.with(|n| n.set(0));
+        checks(&mut input);
+        assert!(crate::native::VERIFICATIONS.with(|n| n.get()) > 0);
+        let frozen = freeze(input).unwrap_or_else(|(e, _)| panic!("{e}"));
+        for op in [mul, pow] {
+            assert_eq!(frozen.verdicts.1.get(&op), Some(&true));
+        }
+        let mut thawed = thaw(&frozen, NonZeroUsize::new(2).unwrap());
+        crate::native::VERIFICATIONS.with(|n| n.set(0));
+        checks(&mut thawed);
+        checks(&mut thawed);
+        assert_eq!(crate::native::VERIFICATIONS.with(|n| n.get()), 0);
+        // Conversion-order resource-cutoff regressions: unfolding an alias (`oneAlias` or `big`) to a structurally
+        // identical expression avoids numeral reduction, so Leap accepts `oneAlias` at all limits (including 0 and 7,
+        // where stock refuses) and accepts `big` at any limit >= 8 (including default 128 MiB, where stock refuses;
+        // limits < 8 refuse the 8-byte `2` and `16777217` literals themselves).
+        let (alias_res, _) = Input::new(NonZeroUsize::MIN)
+            .read_and_check(crate::fixtures::text!("tests/nat-alias-conversion").as_bytes(), None);
+        alias_res.unwrap();
+        let (big_res, _) = Input::new(NonZeroUsize::MIN)
+            .read_and_check(crate::fixtures::text!("tests/nat-big-alias-conversion").as_bytes(), None);
+        assert_eq!(big_res.is_ok(), limit >= 8);
+        if let Err(err) = big_res {
+            assert!(matches!(err, crate::error::Error::Unsupported(_)) && err.to_string().contains("LEAN_NAT_MAX_SIZE"), "{err}");
+        }
+        // Declaration check (multi-threaded flush) honours the same process limit.
+        let cp = thawed.checkpoint().unwrap();
+        let def_name = thawed.str_name(0, "TestNatLit");
+        let a_thawed = thawed.node(Node::Nat((BigUint::from(1u32) << 64usize).into()));
+        let nat_thawed = thawed.t.constant(thawed.env.name_map()["Nat"], &[]);
+        thawed.declare(crate::declaration::Declaration::Definition {
+            signature: crate::declaration::Signature { name: def_name, params: vec![], ty: nat_thawed },
+            value: a_thawed,
+            hints: crate::env::Hints::Regular(0),
+            safety: crate::declaration::Safety::Safe,
+        }).unwrap();
+        let decl_res = thawed.flush();
+        assert_eq!(decl_res.is_ok(), limit >= 16);
+        if let Err(err) = decl_res {
+            assert!(err.to_string().contains("LEAN_NAT_MAX_SIZE"), "{err}");
+        }
+        thawed.rollback(cp).unwrap();
+    }
+
     /// A frozen base carries the native verdicts of the operations it declares into every input thawed from it.
     #[test]
     fn a_thaw_starts_with_the_bases_native_verdicts() {

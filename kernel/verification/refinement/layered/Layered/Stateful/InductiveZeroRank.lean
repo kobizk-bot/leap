@@ -3120,14 +3120,14 @@ private theorem storeTermsIn_for_context {st st' : nbe.Store} {ctx : synthetic.C
 
 /-- `Nested.new_template`: opens container parameter locals under name-blind `TermsPhysOK` +
 `StoreTermsIn` with `local_names = some U32.MAX`, mutating only `s.t` and `checks`. -/
-theorem nested_new_template_terms_frame {s s' : parse.Input} {checks checks' : nbe.Store}
+theorem nested_new_template_terms_frame {cfg : limits.Config} {s s' : parse.Input} {checks checks' : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {skip : alloc.vec.Vec U32}
     {r : core.result.Result inductive.Nested (error_ast.Error error.Diagnostic)}
     (ht : TermsPhysOK s.t) (hstr : StoreTermsIn checks s.t.scope)
     (hinds : ∀ ind ∈ inds.val, IndHandlesIn s.t ind)
     (hctors : ∀ c ∈ ctors.val, CtorHandlesIn s.t c)
-    (hcall : inductive.Nested.new_template s checks inds ctors skip = .ok (r, s', checks')) :
+    (hcall : inductive.Nested.new_template s cfg checks inds ctors skip = .ok (r, s', checks')) :
     s' = { s with t := s'.t } ∧
     TermsPhysOK s'.t ∧ TermsPrefix s.t s'.t ∧ TermsMetaKept s.t s'.t ∧
     StoreTermsIn checks' s'.t.scope ∧
@@ -5452,7 +5452,7 @@ structure ZeroRankTemplateWitness (nst : inductive.Nested) (s : parse.Input)
   r1Run : ∃ checks0 checks1 s1 s2 skipVec,
     nbe.Store.Insts.CoreDefaultDefault.default = .ok checks0 ∧
     skipVec.val = k_all.val ∧
-    inductive.Nested.new_template s checks0 (alloc.vec.Vec.deref kInds)
+    inductive.Nested.new_template s nst.config checks0 (alloc.vec.Vec.deref kInds)
       (alloc.vec.Vec.deref kCtors) skipVec = .ok (.Ok tmpl0, s1, checks1) ∧
     inductive.Nested.replace_ctors tmpl0 s1 = .ok (.Ok (), tmpl, s2) ∧
     s2.t = r1End ∧ TermsPrefix s.t r1End ∧ TermsPrefix r1End t'
@@ -5977,11 +5977,11 @@ private theorem templateMapOK_replace_ctors_env {nst nst' : inductive.Nested} {s
 
 /-- A template discovery run preserves `s.env`, assigns distinct synthetic auxiliary handles, and
 places each handle at or above `arenaLen s.env.names` when `arenaLen s.env.names ≤ Usize.max`. -/
-theorem nested_template_mapping_ok {s s1 s2 : parse.Input} {checks0 checks1 : nbe.Store}
+theorem nested_template_mapping_ok {cfg : limits.Config} {s s1 s2 : parse.Input} {checks0 checks1 : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {skip : alloc.vec.Vec U32}
     {tmpl0 tmpl : inductive.Nested}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (hnew : inductive.Nested.new_template s checks0 inds ctors skip = .ok (.Ok tmpl0, s1, checks1))
+    (hnew : inductive.Nested.new_template s cfg checks0 inds ctors skip = .ok (.Ok tmpl0, s1, checks1))
     (hrep : inductive.Nested.replace_ctors tmpl0 s1 = .ok (r, tmpl, s2)) :
     s1.env = s.env ∧ s2.env = s.env ∧ (tmpl.mapping.val.map Prod.fst).Nodup ∧
     ∀ p ∈ tmpl.mapping.val,
@@ -6004,10 +6004,10 @@ theorem nested_template_mapping_ok {s s1 s2 : parse.Input} {checks0 checks1 : nb
   rw [hs1Env] at hs2Env hmem
   exact ⟨hs1Env, hs2Env, hnd, fun p hp hbd => (hmem p hp).1 hbd⟩
 
-private theorem nested_new_template_mapping_empty {s s' : parse.Input} {checks checks' : nbe.Store}
+private theorem nested_new_template_mapping_empty {cfg : limits.Config} {s s' : parse.Input} {checks checks' : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {skip : alloc.vec.Vec U32}
     {tmpl : inductive.Nested}
-    (hcall : inductive.Nested.new_template s checks inds ctors skip = .ok (.Ok tmpl, s', checks')) :
+    (hcall : inductive.Nested.new_template s cfg checks inds ctors skip = .ok (.Ok tmpl, s', checks')) :
     tmpl.mapping.val = [] := by
   unfold inductive.Nested.new_template inductive.Nested.new_inner at hcall
   unwind hcall

@@ -619,6 +619,14 @@ impl Artifact {
         Ok(&self.map[e.offset..e.offset + e.len])
     }
 
+    /// The mapping and the range of `section` in it, the file closed: for a reader that keeps more sections mapped than
+    /// it may hold files open.
+    pub fn into_section(self, section: Section) -> Result<(memmap2::Mmap, std::ops::Range<usize>), String> {
+        let e = self.entry(section)?;
+        let range = e.offset..e.offset + e.len;
+        Ok((self.map, range))
+    }
+
     /// The bytes of `section` without requesting the whole section into page cache (for sparse header/index reads).
     pub fn section_lazy(&self, section: Section) -> Result<&[u8], String> {
         let e = self.entry(section)?;

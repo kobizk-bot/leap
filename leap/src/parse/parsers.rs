@@ -1056,9 +1056,11 @@ impl Parsers {
         scope
     }
     /// Discard parser-prefix caches and eval memos unused once a single-module build's starting
-    /// scope has been constructed.
+    /// scope has been constructed. Keeps `builtin.kinds`, which command elaboration consults via
+    /// `record_used_syntax_kinds`.
     pub fn release_single_module_scratch(&mut self) {
-        self.builtin = Scope { tokens: TokenTable::default(), cats: Default::default(), scoped: Default::default(), deferred_scoped: Default::default(), active: Default::default(), kinds: Default::default() };
+        let kinds = std::mem::take(&mut self.builtin.kinds);
+        self.builtin = Scope { tokens: TokenTable::default(), cats: Default::default(), scoped: Default::default(), deferred_scoped: Default::default(), active: Default::default(), kinds };
         self.scopes = FxHashMap::default();
         self.layers = Vec::new();
         self.bases = FxHashMap::default();
@@ -1591,6 +1593,16 @@ mod tests {
             _ => unreachable!(),
         }).collect();
         assert_eq!(tokens, ["A", "B"]);
+    }
+
+    #[test]
+    fn release_single_module_scratch_preserves_builtin_kinds() {
+        let mut names = Names::new();
+        let kind = names.of("Lean.Parser.Command.theorem");
+        let mut parsers = Parsers::empty(&mut names);
+        parsers.builtin.kinds.insert(kind);
+        parsers.release_single_module_scratch();
+        assert!(parsers.builtin.kinds.contains(&kind));
     }
 }
 

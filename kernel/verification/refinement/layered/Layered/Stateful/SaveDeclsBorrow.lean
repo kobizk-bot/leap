@@ -34,6 +34,21 @@ theorem save_decls_reply_of_twin {ev ev' : env.Environment} {saved : env.SavedDe
   cases h with
   | arcGetMut hSome hNone => exact ⟨hSome, hNone⟩
 
+/-- `withSavedDeclsGenAuxReply` on an auxiliary run that refuses: the saved declarations are discarded. -/
+private theorem with_saved_decls_gen_aux_reply_err {reply : DeclMapReply} {s s₁ : parse.Input}
+    {cfg : limits.Config} {checks checks₁ : nbe.Store} {nst : inductive.Nested} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {aux : alloc.vec.Vec U32} {recmap : alloc.vec.Vec (U32 × U32)}
+    {saved : env.SavedDecls} {ev discarded : env.Environment} {err : error_ast.Error error.Diagnostic}
+    (hsave : saveDeclsReply s.env reply = .ok (saved, ev))
+    (hgen : inductive.generate_auxiliary { s with env := ev, transaction_failed := true } cfg checks nst inds ctors
+      (alloc.vec.Vec.deref aux) (alloc.vec.Vec.deref recmap) = .ok (.Err err, s₁, checks₁))
+    (hdiscard : env.Environment.discard_decls s₁.env saved = .ok discarded) :
+    withSavedDeclsGenAuxReply reply s (cfg, checks, nst, inds, ctors, aux, recmap) =
+      .ok (.Err err, { s₁ with transaction_failed := s.transaction_failed, env := discarded },
+        (cfg, checks₁, nst, inds, ctors, aux, recmap)) := by
+  simp only [withSavedDeclsGenAuxReply, hsave, hgen, bind_ok, Aeneas.Std.uncurry_apply_pair]
+  simp only [hdiscard, bind_ok]
+
 /-- Bridge from an enclosing twin `with_saved_decls` run (`generate_nested` auxiliary save) to the
 single-reply model `withSavedDeclsGenAuxReply`, given the auxiliary callback replay and the flat-base
 reads for the post-restore context refresh. -/
@@ -52,16 +67,16 @@ private theorem with_saved_decls_gen_aux_of_twin {s s' : parse.Input}
       saveDeclsReply s.env reply = .ok (saved, ev) →
       AllReplies (LegalReply pureClosures own) q₁ →
       (Twin.Body.Kernel.inductive.generate_auxiliary
-        { s with env := ev, transaction_failed := true } cap.1 cap.2.1 cap.2.2.1 cap.2.2.2.1
-        (alloc.vec.Vec.deref cap.2.2.2.2.1) (alloc.vec.Vec.deref cap.2.2.2.2.2)).eval
+        { s with env := ev, transaction_failed := true } cap.1 cap.2.1 cap.2.2.1 cap.2.2.2.1 cap.2.2.2.2.1
+        (alloc.vec.Vec.deref cap.2.2.2.2.2.1) (alloc.vec.Vec.deref cap.2.2.2.2.2.2)).eval
         (Twin.Body.Kernel.inductive.generate_auxiliary
-        { s with env := ev, transaction_failed := true } cap.1 cap.2.1 cap.2.2.1 cap.2.2.2.1
-        (alloc.vec.Vec.deref cap.2.2.2.2.1) (alloc.vec.Vec.deref cap.2.2.2.2.2)).entry q₁ =
+        { s with env := ev, transaction_failed := true } cap.1 cap.2.1 cap.2.2.1 cap.2.2.2.1 cap.2.2.2.2.1
+        (alloc.vec.Vec.deref cap.2.2.2.2.2.1) (alloc.vec.Vec.deref cap.2.2.2.2.2.2)).entry q₁ =
         .ok ((r₁, s₁, checks₁), mid) →
       r₁ = r →
       inductive.generate_auxiliary
-        { s with env := ev, transaction_failed := true } cap.1 cap.2.1 cap.2.2.1 cap.2.2.2.1
-        (alloc.vec.Vec.deref cap.2.2.2.2.1) (alloc.vec.Vec.deref cap.2.2.2.2.2) =
+        { s with env := ev, transaction_failed := true } cap.1 cap.2.1 cap.2.2.1 cap.2.2.2.1 cap.2.2.2.2.1
+        (alloc.vec.Vec.deref cap.2.2.2.2.2.1) (alloc.vec.Vec.deref cap.2.2.2.2.2.2) =
         .ok (r₁, s₁, checks₁) ∧
       (∀ val, r₁ = .Ok val →
         ∀ restored, env.Environment.restore_decls s₁.env saved = .ok restored →
@@ -86,8 +101,8 @@ private theorem with_saved_decls_gen_aux_of_twin {s s' : parse.Input}
   obtain ⟨⟨r₂, c₂, inner₁⟩, _, callRun, guardTail⟩ := body_bind_ok guardRun
   obtain ⟨guardRet, _⟩ := body_lift_ok guardTail
   cases Result.ok_injective guardRet
-  rw [Twin.Body.Kernel.inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once.eq_body] at callRun
-  obtain ⟨checks, nst, inds, ctors, auxrecnames, recmap⟩ := cap
+  rw [Twin.Body.Kernel.inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut7InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once.eq_body] at callRun
+  obtain ⟨config, checks, nst, inds, ctors, auxrecnames, recmap⟩ := cap
   dsimp only at callRun
   obtain ⟨⟨r₃, mid, checks₁⟩, qAux, auxRun, callTail⟩ := body_bind_ok callRun
   obtain ⟨callRet, _⟩ := body_lift_ok callTail
@@ -112,7 +127,7 @@ private theorem with_saved_decls_gen_aux_of_twin {s s' : parse.Input}
     cases Result.ok_injective retEq
     obtain ⟨hgen, _⟩ := haux saved ev reply q₁ qAux (.Err err) inner₁ checks₁ hreply hsave legal₁ auxRun rfl
     refine ⟨reply, hreply, ?_⟩
-    simp only [withSavedDeclsGenAuxReply, hsave, hgen, hdiscard, bind_ok, Aeneas.Std.uncurry_apply_pair]
+    exact with_saved_decls_gen_aux_reply_err hsave hgen hdiscard
 
 private theorem save_decls_reply_backing {ev ev' : env.Environment} {reply : DeclMapReply}
     {saved : env.SavedDecls} (hreply : ArcReplyOK ev.decls reply)
@@ -181,7 +196,7 @@ theorem with_saved_decls_gen_aux_accepted_of_twin {s s' : parse.Input}
     (nameMap : NameMapFlatOK s.env)
     (closures : ∀ current, s.views.current = some current →
       FlatBaseOK Leap.Host.Accessors.GetKind.VecU64.kind.record s.views.closures)
-    (storeLevels : ArenaWF cap.1.u.levels) (storeMap : Layered.Nbe.LevelMapFlatOK cap.1.u)
+    (storeLevels : ArenaWF cap.2.1.u.levels) (storeMap : Layered.Nbe.LevelMapFlatOK cap.2.1.u)
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1
       s cap).eval
@@ -6094,7 +6109,7 @@ private theorem save_take_terms_step {own : Option InputId} {t t1 rep : term.Ter
   obtain ⟨_, cut⟩ := body_prefix _ _ defRun
   exact ⟨h1.symm, allReplies_suffix (cut ▸ legal)⟩
 
-private theorem save_checker_with_safety_entry {s₀ s s₁ cur : parse.Input} {saved : env.SavedDecls}
+private theorem save_checker_with_safety_entry {cfg : limits.Config} {s₀ s s₁ cur : parse.Input} {saved : env.SavedDecls}
     {g : RepGhost} {rowsIn rowsMid : U32 → Option env.Decl} {checks st : nbe.Store}
     {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
     {own : Option InputId} {q mid : Cursor pureSignature}
@@ -6103,9 +6118,9 @@ private theorem save_checker_with_safety_entry {s₀ s s₁ cur : parse.Input} {
     (hstL : ArenaWF st.u.levels) (hstM : Layered.Nbe.LevelMapFlatOK st.u)
     (hpar : ∀ p ∈ params.val, p.val < arenaLen cur.env.names)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (ckRun : (Twin.Body.Kernel.check.Checker.with_safety cur.t cur.env (alloc.sync.Arc.deref cur.context)
+    (ckRun : (Twin.Body.Kernel.check.Checker.with_safety cfg cur.t cur.env (alloc.sync.Arc.deref cur.context)
         st params unsafe_).eval
-      (Twin.Body.Kernel.check.Checker.with_safety cur.t cur.env (alloc.sync.Arc.deref cur.context)
+      (Twin.Body.Kernel.check.Checker.with_safety cfg cur.t cur.env (alloc.sync.Arc.deref cur.context)
         st params unsafe_).entry q = .ok (ck, mid)) :
     EvalTransferWF ck.en ∧ EnginePhysOK rowsMid ck.en ∧ EnvHandlesIn ck.en.t rowsMid ∧
       HasRecMode false ck.en ∧ HintBasesUnpacked ck.en.t.scope.hints ∧
@@ -6141,7 +6156,7 @@ private theorem save_checker_with_safety_entry {s₀ s s₁ cur : parse.Input} {
   exact ⟨hwf, hphys, het.symm ▸ h.store.envHandles, ⟨hrec.2.1, hrec.2.2.1, fun hc => by cases hc⟩,
     het.symm ▸ h.store.hintBasesUnpacked, het, henv, allReplies_suffix (cut ▸ legal)⟩
 
-private theorem engine_phys_of_continuing {rows : U32 → Option env.Decl}
+private theorem engine_phys_of_continuing {cfg : limits.Config} {rows : U32 → Option env.Decl}
     {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {st : nbe.Store}
     {params : alloc.vec.Vec U32} {unsafe_ : Bool}
     {locals : alloc.vec.Vec (U32 × Option U32)} {lbs : alloc.vec.Vec (U32 × U32)}
@@ -6152,7 +6167,7 @@ private theorem engine_phys_of_continuing {rows : U32 → Option env.Decl}
     (hst : StorePhysOK st t.scope ev.names)
     (hpar : ∀ p ∈ params.val, p.val < arenaLen ev.names)
     (hlocs : ∀ p ∈ locals.val, p.1.val < termLen t.scope ∧ ∀ v, p.2 = some v → v.val < termLen t.scope)
-    (hsrc : check.Checker.continuing t ev ctx st params unsafe_ locals lbs = .ok (withTokenChecker tok ck)) :
+    (hsrc : check.Checker.continuing cfg t ev ctx st params unsafe_ locals lbs = .ok (withTokenChecker tok ck)) :
     EnginePhysOK rows ck.en ∧ ck.en.s.u = st.u := by
   unfold check.Checker.continuing at hsrc
   obtain ⟨en, hnew, hsrc⟩ := bind_eq_ok hsrc
@@ -6192,7 +6207,7 @@ private theorem engine_phys_of_continuing {rows : U32 → Option env.Decl}
      by rw [hctx1, hev1]; exact hphys0.names.ctxNames, by rw [hp1, hev1]; exact hphys0.names.params,
      by rw [hfl1, hev1]; exact hphys0.names.failureNames⟩⟩, sameU⟩
 
-private theorem save_checker_continuing_entry {s₀ s s₁ cur : parse.Input} {saved : env.SavedDecls}
+private theorem save_checker_continuing_entry {cfg : limits.Config} {s₀ s s₁ cur : parse.Input} {saved : env.SavedDecls}
     {g : RepGhost} {rowsIn rowsMid : U32 → Option env.Decl} {checks st : nbe.Store}
     {params : alloc.vec.Vec U32} {unsafe_ : Bool}
     {locals : alloc.vec.Vec (U32 × Option U32)} {lbs : alloc.vec.Vec (U32 × U32)} {ck : check.Checker}
@@ -6203,11 +6218,11 @@ private theorem save_checker_continuing_entry {s₀ s s₁ cur : parse.Input} {s
     (hpar : ∀ p ∈ params.val, p.val < arenaLen cur.env.names)
     (hlocs : ∀ p ∈ locals.val, p.1.val < termLen cur.t.scope ∧ ∀ v, p.2 = some v → v.val < termLen cur.t.scope)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (ckRun : (Twin.Body.Kernel.check.Checker.continuing cur.t cur.env (alloc.sync.Arc.deref cur.context)
+    (ckRun : (Twin.Body.Kernel.check.Checker.continuing cfg cur.t cur.env (alloc.sync.Arc.deref cur.context)
         st params unsafe_ locals lbs).eval
-      (Twin.Body.Kernel.check.Checker.continuing cur.t cur.env (alloc.sync.Arc.deref cur.context)
+      (Twin.Body.Kernel.check.Checker.continuing cfg cur.t cur.env (alloc.sync.Arc.deref cur.context)
         st params unsafe_ locals lbs).entry q = .ok (ck, mid)) :
-    ∃ tok, check.Checker.continuing cur.t cur.env (alloc.sync.Arc.deref cur.context)
+    ∃ tok, check.Checker.continuing cfg cur.t cur.env (alloc.sync.Arc.deref cur.context)
         st params unsafe_ locals lbs = .ok (withTokenChecker tok ck) ∧
       EvalTransferWF ck.en ∧ EnginePhysOK rowsMid ck.en ∧ EnvHandlesIn ck.en.t rowsMid ∧
       HasRecMode false ck.en ∧ HintBasesUnpacked ck.en.t.scope.hints ∧
@@ -7018,7 +7033,7 @@ private theorem declNamesIn_mono {n m : Nat} {d : env.Decl} (h : DeclNamesIn n d
     exact ⟨hk.1.trans_le hle, fun r hr => (hk.2 r hr).trans_le hle⟩
   | _ => trivial
 
-private theorem check_computation_rules_during_save_twin {s₀ s s₁ cur out : parse.Input}
+private theorem check_computation_rules_during_save_twin {cfg : limits.Config} {s₀ s s₁ cur out : parse.Input}
     {saved : env.SavedDecls} {g : RepGhost} {rowsIn rowsMid : U32 → Option env.Decl}
     {checks checks' : nbe.Store} {recs : Slice env.Decl}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
@@ -7026,8 +7041,8 @@ private theorem check_computation_rules_during_save_twin {s₀ s s₁ cur out : 
     (h : SaveGenState s₀ s saved g s₁ rowsIn rowsMid cur checks)
     (hrecs : ∀ d ∈ recs.val, DeclHandlesIn cur.t d ∧ DeclNamesIn (arenaLen cur.env.names) d)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.inductive.check_computation_rules cur checks recs).eval
-      (Twin.Body.Kernel.inductive.check_computation_rules cur checks recs).entry q =
+    (run : (Twin.Body.Kernel.inductive.check_computation_rules cur cfg checks recs).eval
+      (Twin.Body.Kernel.inductive.check_computation_rules cur cfg checks recs).entry q =
         .ok ((r, out, checks'), rest)) :
     SaveGenState s₀ s saved g s₁ rowsIn rowsMid out checks' ∧
       ArenasExtend cur out ∧ out.env = cur.env ∧ AllReplies (LegalReply pureClosures own) rest := by
@@ -7036,8 +7051,8 @@ private theorem check_computation_rules_during_save_twin {s₀ s s₁ cur out : 
       SaveGenState s₀ s saved g s₁ rowsIn rowsMid inp chk →
       DeclHandlesIn inp.t d ∧ DeclNamesIn (arenaLen inp.env.names) d →
       AllReplies (LegalReply pureClosures own) q0 →
-      (Twin.Body.Kernel.inductive.check_recursor_rules inp chk d).eval
-        (Twin.Body.Kernel.inductive.check_recursor_rules inp chk d).entry q0 =
+      (Twin.Body.Kernel.inductive.check_recursor_rules inp cfg chk d).eval
+        (Twin.Body.Kernel.inductive.check_recursor_rules inp cfg chk d).entry q0 =
           .ok ((r1, out1, chk1), q1) →
       SaveGenState s₀ s saved g s₁ rowsIn rowsMid out1 chk1 ∧
         ArenasExtend inp out1 ∧ out1.env = inp.env ∧ AllReplies (LegalReply pureClosures own) q1 := by
@@ -7075,19 +7090,21 @@ private theorem check_computation_rules_during_save_twin {s₀ s s₁ cur out : 
     cases Result.ok_injective hit0
     simp [sliceRest]
   rw [Twin.Body.Kernel.inductive.check_computation_rules_loop.eq_body] at run
-  let spec (_ : Unit) (p : core.slice.iter.Iter env.Decl × parse.Input × nbe.Store)
+  let spec (_ : Unit) (p : core.slice.iter.Iter env.Decl × parse.Input × limits.Config × nbe.Store)
       (start : Cursor pureSignature)
       (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store)
       (finish : Cursor pureSignature) : Prop :=
-    SaveGenState s₀ s saved g s₁ rowsIn rowsMid p.2.1 p.2.2 →
+    cfg = p.2.2.1 →
+    SaveGenState s₀ s saved g s₁ rowsIn rowsMid p.2.1 p.2.2.2 →
     (∀ d ∈ sliceRest p.1, DeclHandlesIn p.2.1.t d ∧ DeclNamesIn (arenaLen p.2.1.env.names) d) →
     TwinPhys own (fun o => SaveGenState s₀ s saved g s₁ rowsIn rowsMid o.2.1 o.2.2 ∧
       ArenasExtend p.2.1 o.2.1 ∧ o.2.1.env = p.2.1.env) start res finish
   have hmain : (SaveGenState s₀ s saved g s₁ rowsIn rowsMid out checks' ∧
       ArenasExtend cur out ∧ out.env = cur.env) ∧ AllReplies (LegalReply pureClosures own) rest := by
-    refine Body.mutual_spec (spec := spec) _ ?_ () (it0, cur, checks) q (r, out, checks') rest run
-      h (by rw [hit0Rest]; exact hrecs) legal
-    intro _ ⟨it, inp, chk⟩ calls hcalls start value finish lrun hs0 hds0
+    refine Body.mutual_spec (spec := spec) _ ?_ () (it0, cur, cfg, checks) q (r, out, checks') rest run
+      rfl h (by rw [hit0Rest]; exact hrecs) legal
+    intro _ ⟨it, inp, cf, chk⟩ calls hcalls start value finish lrun hcf hs0 hds0
+    subst hcf
     refine (?_ : MBodySpec spec (TwinPhys own fun o => SaveGenState s₀ s saved g s₁ rowsIn rowsMid o.2.1 o.2.2 ∧
       ArenasExtend inp o.2.1 ∧ o.2.1.env = inp.env) _) calls hcalls start value finish lrun
     refine TwinPhys.lift_bind fun x hx => ?_
@@ -7115,11 +7132,11 @@ private theorem check_computation_rules_during_save_twin {s₀ s s₁ cur out : 
           fun x hx => ⟨declHandlesIn_of_prefix (hds0 x (sliceRest_tail_mem hrest1 hx)).1
               hs0.store.terms hs1.store.terms hgrow1.1,
             by rw [henv1]; exact (hds0 x (sliceRest_tail_mem hrest1 hx)).2⟩
-        obtain ⟨⟨hs2, hgrow2, henv2⟩, leg2⟩ := hspec hs1 hds1 leg
+        obtain ⟨⟨hs2, hgrow2, henv2⟩, leg2⟩ := hspec rfl hs1 hds1 leg
         exact ⟨⟨hs2, hgrow1.trans hgrow2, henv2.trans henv1⟩, leg2⟩
   exact ⟨hmain.1.1, hmain.1.2.1, hmain.1.2.2, hmain.2⟩
 
-private noncomputable def saveGenStage45Body (input : parse.Input) (checks : nbe.Store)
+private noncomputable def saveGenStage45Body (cfg : limits.Config) (input : parse.Input) (checks : nbe.Store)
     (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
     (shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize))))
     (recnames : Slice U32) (recps1 levels0 : alloc.vec.Vec U32)
@@ -7133,7 +7150,7 @@ private noncomputable def saveGenStage45Body (input : parse.Input) (checks : nbe
             Body.lift (Result.ok (input.t, replacement))).bind fun a1 =>
           (Body.lift (lift context3.deref)).bind fun c7 =>
             (Body.lift (alloc.vec.CloneVec.clone core.clone.CloneU32 recps1)).bind fun v3 =>
-              (Twin.Body.Kernel.check.Checker.with_safety a1.1 input.env c7 a.1 v3 unsafe_).bind fun ck7 =>
+              (Twin.Body.Kernel.check.Checker.with_safety cfg a1.1 input.env c7 a.1 v3 unsafe_).bind fun ck7 =>
                 (Twin.Body.Kernel.inductive.recursor_declarations ck7 inds ctors shapes.deref recnames recps1.deref
                     levels0.deref k elim).bind fun a2 =>
                   (Body.lift a2.2.into_parts).bind fun a3 =>
@@ -7151,7 +7168,7 @@ private noncomputable def saveGenStage45Body (input : parse.Input) (checks : nbe
                                         fun a5 =>
                                         core.result.Result.casesOn a5.1
                                           (fun _ =>
-                                            (Twin.Body.Kernel.inductive.check_computation_rules a5.2 a3.2
+                                            (Twin.Body.Kernel.inductive.check_computation_rules a5.2 cfg a3.2
                                                 val3.deref).bind fun a6 =>
                                               core.result.Result.casesOn a6.1
                                                 (fun _ =>
@@ -7172,7 +7189,7 @@ private noncomputable def saveGenStage45Body (input : parse.Input) (checks : nbe
                       (fun e =>
                         Body.lift (Result.ok (core.result.Result.Err e, { input with t := a3.1 }, a3.2)))
 
-private theorem generate_inner_stage45_during_save {s₀ s s₁ cur out : parse.Input}
+private theorem generate_inner_stage45_during_save {cfg : limits.Config} {s₀ s s₁ cur out : parse.Input}
     {saved : env.SavedDecls} {g : RepGhost} {rowsIn rowsMid : U32 → Option env.Decl}
     {checks outStore : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize)))}
@@ -7190,9 +7207,9 @@ private theorem generate_inner_stage45_during_save {s₀ s s₁ cur out : parse.
     (hls : ∀ l ∈ levels0.val, l.val < arenaLen cur.t.u.levels)
     (helim : elim.val < arenaLen cur.t.u.levels)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (saveGenStage45Body cur checks inds ctors shapes recnames recps1 levels0 unsafe_ k rec1 refl1 res1'
+    (run : (saveGenStage45Body cfg cur checks inds ctors shapes recnames recps1 levels0 unsafe_ k rec1 refl1 res1'
         elim idx1).eval
-      (saveGenStage45Body cur checks inds ctors shapes recnames recps1 levels0 unsafe_ k rec1 refl1 res1'
+      (saveGenStage45Body cfg cur checks inds ctors shapes recnames recps1 levels0 unsafe_ k rec1 refl1 res1'
         elim idx1).entry q = .ok ((r, out, outStore), rest)) :
     (∃ rows', SaveGenState s₀ s saved g s₁ rowsIn rows' out outStore ∧ ArenasExtend cur out) ∧
       (∀ gen rec refl res idx, r = .Ok (gen, rec, refl, res, idx) →
@@ -7369,7 +7386,7 @@ private theorem generate_inner_stage45_during_save {s₀ s s₁ cur out : parse.
           have hb := hval4At6 d (by simpa [alloc.vec.Vec.deref] using hd)
           rw [ht7, hn7]; exact ⟨hb.1, hb.2.1, hgenNames d hd⟩
 
-private noncomputable def saveGenStage3Body (input2 : parse.Input) (checks2 : nbe.Store)
+private noncomputable def saveGenStage3Body (cfg : limits.Config) (input2 : parse.Input) (checks2 : nbe.Store)
     (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
     (ps params levels0 : alloc.vec.Vec U32) (recnames : Slice U32)
     (unsafe_ rec1 refl1 : Bool) (np : Usize) (res1' : U32) (idx1 : alloc.vec.Vec U32)
@@ -7384,7 +7401,7 @@ private noncomputable def saveGenStage3Body (input2 : parse.Input) (checks2 : nb
             Body.lift (Result.ok (input2.t, replacement))).bind fun a1 =>
           (Body.lift (lift context2.deref)).bind fun c5 =>
             (Body.lift (alloc.vec.CloneVec.clone core.clone.CloneU32 ps)).bind fun v2 =>
-              (Twin.Body.Kernel.check.Checker.continuing a1.1 input2.env c5 a.1 v2 unsafe_ saved_locals1
+              (Twin.Body.Kernel.check.Checker.continuing cfg a1.1 input2.env c5 a.1 v2 unsafe_ saved_locals1
                   saved_binders1).bind fun ck4 =>
                 (Twin.Body.Kernel.inductive.eliminates_only_into_prop ck4 inds ctors params.deref res1').bind
                   fun a2 =>
@@ -7414,12 +7431,12 @@ private noncomputable def saveGenStage3Body (input2 : parse.Input) (checks2 : nb
                                         (Twin.Body.Kernel.term.Terms.level decl.2.t (.Param a5.1)).bind fun a6 =>
                                           Body.lift (Prod.casesOn (motive := fun _ => Result _) a6 fun elim1 t8 =>
                                             Result.ok ({ decl.2 with t := t8, env := a5.2 }, recps2, elim1))).bind fun a7 =>
-                                    saveGenStage45Body a7.1 a4.2 inds ctors shapes
+                                    saveGenStage45Body cfg a7.1 a4.2 inds ctors shapes
                                       recnames a7.2.1 levels0 unsafe_ a3.2 rec1 refl1 res1' a7.2.2 idx1)
                               (fun e => Body.lift (Result.ok (core.result.Result.Err e, decl.2, a4.2))))
                         (fun e => Body.lift (Result.ok (core.result.Result.Err e, { input2 with t := a4.1 }, a4.2)))
 
-private theorem generate_inner_stage3_during_save {s₀ s s₁ cur out : parse.Input}
+private theorem generate_inner_stage3_during_save {cfg : limits.Config} {s₀ s s₁ cur out : parse.Input}
     {saved : env.SavedDecls} {g : RepGhost} {rowsIn rowsMid : U32 → Option env.Decl}
     {checks outStore : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {ps params levels0 : alloc.vec.Vec U32} {recnames : Slice U32}
@@ -7440,9 +7457,9 @@ private theorem generate_inner_stage3_during_save {s₀ s s₁ cur out : parse.I
     (hrecn : ∀ n ∈ recnames.val, n.val < arenaLen cur.env.names)
     (hlocs : ∀ p ∈ saved_locals1.val, p.1.val < termLen cur.t.scope ∧ ∀ v, p.2 = some v → v.val < termLen cur.t.scope)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (saveGenStage3Body cur checks inds ctors ps params levels0 recnames unsafe_ rec1 refl1 np res1' idx1
+    (run : (saveGenStage3Body cfg cur checks inds ctors ps params levels0 recnames unsafe_ rec1 refl1 np res1' idx1
         shapes saved_locals1 saved_binders1).eval
-      (saveGenStage3Body cur checks inds ctors ps params levels0 recnames unsafe_ rec1 refl1 np res1' idx1
+      (saveGenStage3Body cfg cur checks inds ctors ps params levels0 recnames unsafe_ rec1 refl1 np res1' idx1
         shapes saved_locals1 saved_binders1).entry q = .ok ((r, out, outStore), rest)) :
     (∃ rows', SaveGenState s₀ s saved g s₁ rowsIn rows' out outStore ∧ ArenasExtend cur out) ∧
       (∀ gen rec refl res idx, r = .Ok (gen, rec, refl, res, idx) →
@@ -7568,7 +7585,7 @@ private theorem generate_inner_stage3_during_save {s₀ s s₁ cur out : parse.I
         helim4 leg6 run
       exact ⟨⟨rows', hFin, hgrow34.trans hgrow45⟩, hgenOk, legFin⟩
 
-private noncomputable def saveGenStage2Body (input1 : parse.Input) (checks1 : nbe.Store)
+private noncomputable def saveGenStage2Body (cfg : limits.Config) (input1 : parse.Input) (checks1 : nbe.Store)
     (inds : Slice inductive.Ind) (ctors : Slice inductive.Ctor)
     (ps params levels0 names0 : alloc.vec.Vec U32) (recnames : Slice U32)
     (unsafe_ rec1 : Bool) (np : Usize) (res1' : U32) (idx1 : alloc.vec.Vec U32)
@@ -7582,7 +7599,7 @@ private noncomputable def saveGenStage2Body (input1 : parse.Input) (checks1 : nb
             Body.lift (Result.ok (input1.t, replacement))).bind fun a1 =>
           (Body.lift (lift context1.deref)).bind fun c3 =>
             (Body.lift (alloc.vec.CloneVec.clone core.clone.CloneU32 ps)).bind fun v1 =>
-              (Twin.Body.Kernel.check.Checker.continuing a1.1 input1.env c3 a.1 v1 unsafe_ saved_locals
+              (Twin.Body.Kernel.check.Checker.continuing cfg a1.1 input1.env c3 a.1 v1 unsafe_ saved_locals
                   saved_binders).bind fun ck2 =>
                 (Twin.Body.Kernel.inductive.check_ctors ck2 ctors inds params.deref levels0.deref res1'
                     names0.deref inductive.Fields.Positive).bind fun a2 =>
@@ -7594,19 +7611,19 @@ private noncomputable def saveGenStage2Body (input1 : parse.Input) (checks1 : nb
                         (Body.lift a2.2.into_parts).bind fun a3 =>
                           core.result.Result.casesOn a2.1
                             (fun val1 =>
-                              saveGenStage3Body { input1 with t := a3.1 } a3.2 inds ctors ps params levels0 recnames
+                              saveGenStage3Body cfg { input1 with t := a3.1 } a3.2 inds ctors ps params levels0 recnames
                                 unsafe_ rec1 val1.1 np res1' idx1 val1.2 saved_locals1 saved_binders1)
                             (fun e =>
                               Body.lift (Result.ok (core.result.Result.Err e, { input1 with t := a3.1 }, a3.2)))
 
-private theorem check_ctors_ok_shapes {cur : parse.Input} {rowsMid : U32 → Option env.Decl}
+private theorem check_ctors_ok_shapes {cfg : limits.Config} {cur : parse.Input} {rowsMid : U32 → Option env.Decl}
     {ck2 ck3 : check.Checker} {tok2 : limits.CancelToken} {st1 : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {ps params levels0 names0 : alloc.vec.Vec U32} {unsafe_ refl1 : Bool} {res1' : U32}
     {saved_locals : alloc.vec.Vec (U32 × Option U32)} {saved_binders : alloc.vec.Vec (U32 × U32)}
     {shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize)))} {t4 : term.Terms}
     {own : Option InputId} {q rest : Cursor pureSignature}
-    (hcont2 : check.Checker.continuing cur.t cur.env cur.context.deref st1 ps unsafe_ saved_locals saved_binders =
+    (hcont2 : check.Checker.continuing cfg cur.t cur.env cur.context.deref st1 ps unsafe_ saved_locals saved_binders =
       .ok (withTokenChecker tok2 ck2))
     (hwf2 : EvalTransferWF ck2.en) (hphys2 : EnginePhysOK rowsMid ck2.en)
     (hhh2 : EnvHandlesIn ck2.en.t rowsMid)
@@ -7654,7 +7671,7 @@ private theorem check_ctors_ok_shapes {cur : parse.Input} {rowsMid : U32 → Opt
     (by change res1'.val < arenaLen ck2.en.t.u.levels; rw [hct2]; exact hres) hsrc
   rw [ht4Eq]; exact hbd refl1 shapes rfl
 
-private theorem generate_inner_stage2_during_save {s₀ s s₁ cur out : parse.Input}
+private theorem generate_inner_stage2_during_save {cfg : limits.Config} {s₀ s s₁ cur out : parse.Input}
     {saved : env.SavedDecls} {g : RepGhost} {rowsIn rowsMid : U32 → Option env.Decl}
     {checks outStore : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {ps params levels0 names0 : alloc.vec.Vec U32} {recnames : Slice U32}
@@ -7674,9 +7691,9 @@ private theorem generate_inner_stage2_during_save {s₀ s s₁ cur out : parse.I
     (hrecn : ∀ n ∈ recnames.val, n.val < arenaLen cur.env.names)
     (hlocs : ∀ p ∈ saved_locals.val, p.1.val < termLen cur.t.scope ∧ ∀ v, p.2 = some v → v.val < termLen cur.t.scope)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (saveGenStage2Body cur checks inds ctors ps params levels0 names0 recnames unsafe_ rec1 np res1' idx1
+    (run : (saveGenStage2Body cfg cur checks inds ctors ps params levels0 names0 recnames unsafe_ rec1 np res1' idx1
         saved_locals saved_binders).eval
-      (saveGenStage2Body cur checks inds ctors ps params levels0 names0 recnames unsafe_ rec1 np res1' idx1
+      (saveGenStage2Body cfg cur checks inds ctors ps params levels0 names0 recnames unsafe_ rec1 np res1' idx1
         saved_locals saved_binders).entry q = .ok ((r, out, outStore), rest)) :
     (∃ rows', SaveGenState s₀ s saved g s₁ rowsIn rows' out outStore ∧ ArenasExtend cur out) ∧
       (∀ gen rec refl res idx, r = .Ok (gen, rec, refl, res, idx) →
@@ -7740,7 +7757,7 @@ private theorem generate_inner_stage2_during_save {s₀ s s₁ cur out : parse.I
       hlocs1 leg4 run
     exact ⟨⟨rows', hFin, hgrow2.trans hgrow35⟩, hgenOk, legFin⟩
 
-private theorem generate_inner_stage1_ok_bounds {s₀ s s₁ cur : parse.Input}
+private theorem generate_inner_stage1_ok_bounds {cfg : limits.Config} {s₀ s s₁ cur : parse.Input}
     {saved : env.SavedDecls} {g : RepGhost} {rowsIn rowsMid : U32 → Option env.Decl}
     {checks st0 : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {ps params idx1 : alloc.vec.Vec U32} {np : Usize} {unsafe_ : Bool} {res1' : U32}
@@ -7751,8 +7768,8 @@ private theorem generate_inner_stage1_ok_bounds {s₀ s s₁ cur : parse.Input}
     (hst0P : StorePhysOK st0 t1.scope cur.env.names)
     (hst0L : ArenaWF st0.u.levels) (hst0M : Layered.Nbe.LevelMapFlatOK st0.u)
     (ht2Eq : t2 = ck1.en.t) (leg3 : AllReplies (LegalReply pureClosures own) q)
-    (ck0Run : (Twin.Body.Kernel.check.Checker.with_safety t1 cur.env cur.context.deref st0 ps unsafe_).eval
-      (Twin.Body.Kernel.check.Checker.with_safety t1 cur.env cur.context.deref st0 ps unsafe_).entry q =
+    (ck0Run : (Twin.Body.Kernel.check.Checker.with_safety cfg t1 cur.env cur.context.deref st0 ps unsafe_).eval
+      (Twin.Body.Kernel.check.Checker.with_safety cfg t1 cur.env cur.context.deref st0 ps unsafe_).entry q =
         .ok (ck0, mid0))
     (fRun : (Twin.Body.Kernel.inductive.check_formers_and_domains ck0 inds ctors np (alloc.vec.Vec.new U32)).eval
       (Twin.Body.Kernel.inductive.check_formers_and_domains ck0 inds ctors np (alloc.vec.Vec.new U32)).entry mid0 =
@@ -7814,7 +7831,7 @@ private theorem generate_inner_stage1_ok_bounds {s₀ s s₁ cur : parse.Input}
       exact ⟨fun v hv => (hpsf v hv).trans_le htmLeD, hresf.trans_le hlvLeD,
         fun l hl => (hidxf l hl).trans_le hlvLeD⟩
 
-private theorem generate_inner_during_save_twin_frame {s₀ s s₁ cur out : parse.Input}
+private theorem generate_inner_during_save_twin_frame {cfg : limits.Config} {s₀ s s₁ cur out : parse.Input}
     {saved : env.SavedDecls} {g : RepGhost} {rowsIn rowsMid : U32 → Option env.Decl}
     {checks outStore : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {recnames : Slice U32}
@@ -7827,8 +7844,8 @@ private theorem generate_inner_during_save_twin_frame {s₀ s s₁ cur out : par
     (hwf : BlockInputsWF cur inds.val ctors.val)
     (hrecn : ∀ n ∈ recnames.val, n.val < arenaLen cur.env.names)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.inductive.generate_inner cur checks inds ctors recnames).eval
-      (Twin.Body.Kernel.inductive.generate_inner cur checks inds ctors recnames).entry q =
+    (run : (Twin.Body.Kernel.inductive.generate_inner cur cfg checks inds ctors recnames).eval
+      (Twin.Body.Kernel.inductive.generate_inner cur cfg checks inds ctors recnames).entry q =
         .ok ((r, out, outStore), rest)) :
     (∃ rows', SaveGenState s₀ s saved g s₁ rowsIn rows' out outStore ∧ ArenasExtend cur out) ∧
       (∀ gen rec refl res idx, r = .Ok (gen, rec, refl, res, idx) →
@@ -7955,7 +7972,7 @@ private theorem generate_inner_during_save_twin_frame {s₀ s s₁ cur out : par
       obtain ⟨rfl, rfl, hds⟩ := hgenOk gen rec refl res idx hok
       exact ⟨hres2.trans_le hlvLe25, fun lv hlv => (hidx2 lv hlv).trans_le hlvLe25, hds⟩
 
-private theorem generate_during_save_twin_frame {s₀ s s₁ cur out : parse.Input}
+private theorem generate_during_save_twin_frame {cfg : limits.Config} {s₀ s s₁ cur out : parse.Input}
     {saved : env.SavedDecls} {g : RepGhost} {rowsIn rowsMid : U32 → Option env.Decl}
     {checks outStore : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {recnames : Slice U32}
@@ -7968,8 +7985,8 @@ private theorem generate_during_save_twin_frame {s₀ s s₁ cur out : parse.Inp
     (hwf : BlockInputsWF cur inds.val ctors.val)
     (hrecn : ∀ n ∈ recnames.val, n.val < arenaLen cur.env.names)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.inductive.generate cur checks inds ctors recnames).eval
-      (Twin.Body.Kernel.inductive.generate cur checks inds ctors recnames).entry q =
+    (run : (Twin.Body.Kernel.inductive.generate cur cfg checks inds ctors recnames).eval
+      (Twin.Body.Kernel.inductive.generate cur cfg checks inds ctors recnames).entry q =
         .ok ((r, out, outStore), rest)) :
     (∃ rows', SaveGenState s₀ s saved g s₁ rowsIn rows' out outStore ∧ ArenasExtend cur out) ∧
       (∀ gen rec refl res idx, r = .Ok (gen, rec, refl, res, idx) →
@@ -8064,7 +8081,7 @@ private theorem SaveGenState.of_terms_only_step {s₀ s s₁ cur nxt : parse.Inp
       storeLevels := h.storeLevels
       storeMap := h.storeMap }
 
-private theorem generate_auxiliary_twin_frame {s₀ s s₁ out : parse.Input}
+private theorem generate_auxiliary_twin_frame {cfg : limits.Config} {s₀ s s₁ out : parse.Input}
     {saved : env.SavedDecls} {g : RepGhost} {rowsIn : U32 → Option env.Decl}
     {checks outStore : nbe.Store} {nst : inductive.Nested}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
@@ -8078,8 +8095,8 @@ private theorem generate_auxiliary_twin_frame {s₀ s s₁ out : parse.Input}
     (hauxNames : ∀ n ∈ auxrecnames.val, n.val < arenaLen s₁.env.names)
     (hrm : ∀ p ∈ recmap.val, p.1.val < arenaLen s₁.env.names ∧ p.2.val < arenaLen s₁.env.names)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.inductive.generate_auxiliary s₁ checks nst inds ctors auxrecnames recmap).eval
-      (Twin.Body.Kernel.inductive.generate_auxiliary s₁ checks nst inds ctors auxrecnames recmap).entry q =
+    (run : (Twin.Body.Kernel.inductive.generate_auxiliary s₁ cfg checks nst inds ctors auxrecnames recmap).eval
+      (Twin.Body.Kernel.inductive.generate_auxiliary s₁ cfg checks nst inds ctors auxrecnames recmap).entry q =
         .ok ((r, out, outStore), rest)) :
     (∃ rows', SaveGenState s₀ s saved g s₁ rowsIn rows' out outStore ∧ ArenasExtend s₁ out) ∧
     (∀ rec refl res idx restored, r = .Ok (rec, refl, res, idx, restored) →
@@ -8214,31 +8231,31 @@ theorem with_saved_decls_gen_aux_twin_frame {s₀ s s' : parse.Input}
     {r : core.result.Result (Bool × Bool × U32 × alloc.vec.Vec U32 × alloc.vec.Vec env.Decl)
       (error_ast.Error error.Diagnostic)}
     {own : Option InputId} {q rest : Cursor pureSignature}
-    (hstage : BlockStageCore s₀ g rows ds s cap.1)
-    (hnst : NestedWF cap.2.1 s)
-    (hauxNames : ∀ n ∈ cap.2.2.2.2.1.val, n.val < arenaLen s.env.names)
-    (hrm : ∀ p ∈ cap.2.2.2.2.2.val, p.1.val < arenaLen s.env.names ∧ p.2.val < arenaLen s.env.names)
-    (storeLevels : ArenaWF cap.1.u.levels)
-    (storeMap : Layered.Nbe.LevelMapFlatOK cap.1.u)
+    (hstage : BlockStageCore s₀ g rows ds s cap.2.1)
+    (hnst : NestedWF cap.2.2.1 s)
+    (hauxNames : ∀ n ∈ cap.2.2.2.2.2.1.val, n.val < arenaLen s.env.names)
+    (hrm : ∀ p ∈ cap.2.2.2.2.2.2.val, p.1.val < arenaLen s.env.names ∧ p.2.val < arenaLen s.env.names)
+    (storeLevels : ArenaWF cap.2.1.u.levels)
+    (storeMap : Layered.Nbe.LevelMapFlatOK cap.2.1.u)
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1
       s cap).eval
       (Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1
       s cap).entry q = .ok ((r, s', cap'), rest)) :
     (∀ rec refl res idx restored, r = .Ok (rec, refl, res, idx, restored) →
-      Layered.Sim.ArenasExtend s s' ∧ BlockStageCore s₀ g rows ds s' cap'.1 ∧
-        NestedWF cap.2.1 s' ∧
+      Layered.Sim.ArenasExtend s s' ∧ BlockStageCore s₀ g rows ds s' cap'.2.1 ∧
+        NestedWF cap.2.2.1 s' ∧
         res.val < arenaLen s'.t.u.levels ∧
-        idx.val.length = cap.2.2.1.val.length ∧
+        idx.val.length = cap.2.2.2.1.val.length ∧
         (∀ lv ∈ idx.val, lv.val < arenaLen s'.t.u.levels) ∧
         (∀ d ∈ restored.val, DeclNamesIn (arenaLen s'.env.names) d ∧ DeclHandlesIn s'.t d ∧
           ∀ str, d.kind ≠ .Quot str) ∧
         (∀ recnames : List U32,
-          (∀ n ∈ cap.2.2.2.2.1.val, n ∈ recnames ++ cap.2.2.2.2.2.val.map Prod.fst) →
-          ∀ d ∈ restored.val, d.name ∈ recnames ++ cap.2.2.2.2.2.val.map Prod.snd)) ∧
+          (∀ n ∈ cap.2.2.2.2.2.1.val, n ∈ recnames ++ cap.2.2.2.2.2.2.val.map Prod.fst) →
+          ∀ d ∈ restored.val, d.name ∈ recnames ++ cap.2.2.2.2.2.2.val.map Prod.snd)) ∧
     (∀ err, r = .Err err →
       Layered.Sim.ArenasExtend s s' ∧ NeutralFailCore s₀ s' g rows ∧ BlockPackedFrame s₀ s' ∧
-        StorePhysOK cap'.1 s'.t.scope s'.env.names) := by
+        StorePhysOK cap'.2.1 s'.t.scope s'.env.names) := by
   rw [Twin.Body.Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1.eq_body] at run
   dsimp only at run
   obtain ⟨⟨saved, ev⟩, q₁, saveRun, run⟩ := body_bind_ok run
@@ -8253,8 +8270,8 @@ theorem with_saved_decls_gen_aux_twin_frame {s₀ s s' : parse.Input}
   obtain ⟨⟨r₂, c₂, inner₁⟩, _, callRun, guardTail⟩ := body_bind_ok guardRun
   obtain ⟨guardRet, _⟩ := body_lift_ok guardTail
   cases Result.ok_injective guardRet
-  rw [Twin.Body.Kernel.inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once.eq_body] at callRun
-  obtain ⟨checks, nst, inds, ctors, auxrecnames, recmap⟩ := cap
+  rw [Twin.Body.Kernel.inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut7InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once.eq_body] at callRun
+  obtain ⟨config, checks, nst, inds, ctors, auxrecnames, recmap⟩ := cap
   dsimp only at callRun
   obtain ⟨⟨r₃, mid, checks₁⟩, _, auxRun, callTail⟩ := body_bind_ok callRun
   obtain ⟨callRet, _⟩ := body_lift_ok callTail
@@ -8472,7 +8489,7 @@ private theorem stage_store_step_core {s : parse.Input} {checks st stRem : nbe.S
   obtain ⟨_, cut⟩ := body_prefix _ _ stRun
   exact ⟨hst, hphys, hL, hM, allReplies_suffix (cut ▸ legal)⟩
 
-private theorem checker_with_safety_entry_core {s : parse.Input} {rowMap : U32 → Option env.Decl}
+private theorem checker_with_safety_entry_core {cfg : limits.Config} {s : parse.Input} {rowMap : U32 → Option env.Decl}
     {st : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
     {own : Option InputId} {q mid : Cursor pureSignature}
     (hp : RepStoreCore s rowMap) (hctx : ContextNamesIn s.context s.env.names)
@@ -8480,9 +8497,9 @@ private theorem checker_with_safety_entry_core {s : parse.Input} {rowMap : U32 �
     (hstL : ArenaWF st.u.levels) (hstM : Layered.Nbe.LevelMapFlatOK st.u)
     (hpar : ∀ p ∈ params.val, p.val < arenaLen s.env.names)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (ckRun : (Twin.Body.Kernel.check.Checker.with_safety s.t s.env (alloc.sync.Arc.deref s.context)
+    (ckRun : (Twin.Body.Kernel.check.Checker.with_safety cfg s.t s.env (alloc.sync.Arc.deref s.context)
         st params unsafe_).eval
-      (Twin.Body.Kernel.check.Checker.with_safety s.t s.env (alloc.sync.Arc.deref s.context)
+      (Twin.Body.Kernel.check.Checker.with_safety cfg s.t s.env (alloc.sync.Arc.deref s.context)
         st params unsafe_).entry q = .ok (ck, mid)) :
     EvalTransferWF ck.en ∧ EnginePhysOK rowMap ck.en ∧ EnvHandlesIn ck.en.t rowMap ∧
       HasRecMode false ck.en ∧ HintBasesUnpacked ck.en.t.scope.hints ∧
@@ -8941,7 +8958,7 @@ private theorem restored_types_twin_phys {own : Option InputId} {rowMap : U32 �
 /-- Twin polling physical frame for `inductive::check_all_restored`: preserves the input shape,
 `ArenasExtend`, `RepStoreCore`, `BlockPackedFrame`, and checker store invariants on both
 verdicts, cancellation included. -/
-theorem check_all_restored_twin_frame {s s' : parse.Input} {rowMap : U32 → Option env.Decl}
+theorem check_all_restored_twin_frame {cfg : limits.Config} {s s' : parse.Input} {rowMap : U32 → Option env.Decl}
     {checks checks' : nbe.Store} {restored : Slice env.Decl}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {own : Option InputId} {q rest : Cursor pureSignature}
@@ -8950,8 +8967,8 @@ theorem check_all_restored_twin_frame {s s' : parse.Input} {rowMap : U32 → Opt
     (hstore : StorePhysOK checks s.t.scope s.env.names)
     (storeLevels : ArenaWF checks.u.levels) (storeMap : Layered.Nbe.LevelMapFlatOK checks.u)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.inductive.check_all_restored s checks restored).eval
-      (Twin.Body.Kernel.inductive.check_all_restored s checks restored).entry q =
+    (run : (Twin.Body.Kernel.inductive.check_all_restored s cfg checks restored).eval
+      (Twin.Body.Kernel.inductive.check_all_restored s cfg checks restored).entry q =
         .ok ((r, s', checks'), rest)) :
     s' = { s with t := s'.t } ∧ ArenasExtend s s' ∧ RepStoreCore s' rowMap ∧
       BlockPackedFrame s s' ∧ StorePhysOK checks' s'.t.scope s'.env.names ∧
@@ -8963,8 +8980,8 @@ theorem check_all_restored_twin_frame {s s' : parse.Input} {rowMap : U32 → Opt
       DeclNamesIn (arenaLen inp.env.names) d →
       StorePhysOK chk inp.t.scope inp.env.names → ArenaWF chk.u.levels → Layered.Nbe.LevelMapFlatOK chk.u →
       AllReplies (LegalReply pureClosures own) q0 →
-      (Twin.Body.Kernel.inductive.check_restored inp chk d).eval
-        (Twin.Body.Kernel.inductive.check_restored inp chk d).entry q0 = .ok ((r1, out1, chk1), q1) →
+      (Twin.Body.Kernel.inductive.check_restored inp cfg chk d).eval
+        (Twin.Body.Kernel.inductive.check_restored inp cfg chk d).entry q0 = .ok ((r1, out1, chk1), q1) →
       (out1 = { inp with t := out1.t } ∧ ArenasExtend inp out1 ∧ RepStoreCore out1 rowMap ∧
         BlockPackedFrame inp out1 ∧ StorePhysOK chk1 out1.t.scope out1.env.names ∧
         ArenaWF chk1.u.levels ∧ Layered.Nbe.LevelMapFlatOK chk1.u) ∧
@@ -9001,21 +9018,23 @@ theorem check_all_restored_twin_frame {s s' : parse.Input} {rowMap : U32 → Opt
     unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hit0
     cases Result.ok_injective hit0; simp [sliceRest]
   rw [Twin.Body.Kernel.inductive.check_all_restored_loop.eq_body] at run
-  let spec (_ : Unit) (p : core.slice.iter.Iter env.Decl × parse.Input × nbe.Store)
+  let spec (_ : Unit) (p : core.slice.iter.Iter env.Decl × parse.Input × limits.Config × nbe.Store)
       (start : Cursor pureSignature)
       (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store)
       (finish : Cursor pureSignature) : Prop :=
+    cfg = p.2.2.1 →
     RepStoreCore p.2.1 rowMap → ContextNamesIn p.2.1.context p.2.1.env.names →
     (∀ d ∈ sliceRest p.1, DeclNamesIn (arenaLen p.2.1.env.names) d) →
-    StorePhysOK p.2.2 p.2.1.t.scope p.2.1.env.names →
-    ArenaWF p.2.2.u.levels → Layered.Nbe.LevelMapFlatOK p.2.2.u →
+    StorePhysOK p.2.2.2 p.2.1.t.scope p.2.1.env.names →
+    ArenaWF p.2.2.2.u.levels → Layered.Nbe.LevelMapFlatOK p.2.2.2.u →
     TwinPhys own (fun o => o.2.1 = { p.2.1 with t := o.2.1.t } ∧ ArenasExtend p.2.1 o.2.1 ∧
       RepStoreCore o.2.1 rowMap ∧ BlockPackedFrame p.2.1 o.2.1 ∧
       StorePhysOK o.2.2 o.2.1.t.scope o.2.1.env.names ∧
       ArenaWF o.2.2.u.levels ∧ Layered.Nbe.LevelMapFlatOK o.2.2.u) start res finish
-  refine (Body.mutual_spec (spec := spec) _ ?_ () (it0, s, checks) q (r, s', checks') rest run
-    hp hctx (by rw [hit0Rest]; exact hrecs) hstore storeLevels storeMap legal).1
-  intro _ ⟨it, inp, chk⟩ calls hcalls start value finish lrun hp0 hctx0 hds0 hst0 hL0 hM0
+  refine (Body.mutual_spec (spec := spec) _ ?_ () (it0, s, cfg, checks) q (r, s', checks') rest run
+    rfl hp hctx (by rw [hit0Rest]; exact hrecs) hstore storeLevels storeMap legal).1
+  intro _ ⟨it, inp, cf, chk⟩ calls hcalls start value finish lrun hcf hp0 hctx0 hds0 hst0 hL0 hM0
+  subst hcf
   refine (?_ : MBodySpec spec (TwinPhys own fun o => o.2.1 = { inp with t := o.2.1.t } ∧ ArenasExtend inp o.2.1 ∧
     RepStoreCore o.2.1 rowMap ∧ BlockPackedFrame inp o.2.1 ∧
     StorePhysOK o.2.2 o.2.1.t.scope o.2.1.env.names ∧
@@ -9046,13 +9065,13 @@ theorem check_all_restored_twin_frame {s s' : parse.Input} {rowMap : U32 → Opt
       have hctx1 : ContextNamesIn inp1.context inp1.env.names := by rw [hsh1]; exact hctx0
       have hds1 : ∀ x ∈ sliceRest it1, DeclNamesIn (arenaLen inp1.env.names) x := by
         rw [hsh1]; exact fun x hx => hds0 x (sliceRest_tail_mem hrest1 hx)
-      obtain ⟨⟨hsh2, hgrow2, hp2, hpack2, hst2, hL2, hM2⟩, leg2⟩ := hspec hp1 hctx1 hds1 hst1 hL1 hM1 leg
+      obtain ⟨⟨hsh2, hgrow2, hp2, hpack2, hst2, hL2, hM2⟩, leg2⟩ := hspec rfl hp1 hctx1 hds1 hst1 hL1 hM1 leg
       exact ⟨⟨by rw [hsh2, hsh1], hgrow1.trans hgrow2, hp2, hpack1.trans hpack2, hst2, hL2, hM2⟩, leg2⟩
 
 /-- Twin polling physical frame for `inductive::check_computation_rules`: preserves the input
 shape, `ArenasExtend`, `RepStoreCore`, `BlockPackedFrame`, and checker store physical
 invariants on both verdicts, cancellation included. -/
-theorem check_computation_rules_twin_frame {s s' : parse.Input} {rowMap : U32 → Option env.Decl}
+theorem check_computation_rules_twin_frame {cfg : limits.Config} {s s' : parse.Input} {rowMap : U32 → Option env.Decl}
     {checks checks' : nbe.Store} {recs : Slice env.Decl}
     {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {own : Option InputId} {q rest : Cursor pureSignature}
@@ -9061,8 +9080,8 @@ theorem check_computation_rules_twin_frame {s s' : parse.Input} {rowMap : U32 �
     (hstore : StorePhysOK checks s.t.scope s.env.names)
     (storeLevels : ArenaWF checks.u.levels) (storeMap : Layered.Nbe.LevelMapFlatOK checks.u)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.inductive.check_computation_rules s checks recs).eval
-      (Twin.Body.Kernel.inductive.check_computation_rules s checks recs).entry q =
+    (run : (Twin.Body.Kernel.inductive.check_computation_rules s cfg checks recs).eval
+      (Twin.Body.Kernel.inductive.check_computation_rules s cfg checks recs).entry q =
         .ok ((r, s', checks'), rest)) :
     s' = { s with t := s'.t } ∧ ArenasExtend s s' ∧ RepStoreCore s' rowMap ∧
       BlockPackedFrame s s' ∧ StorePhysOK checks' s'.t.scope s'.env.names := by
@@ -9073,8 +9092,8 @@ theorem check_computation_rules_twin_frame {s s' : parse.Input} {rowMap : U32 �
       DeclHandlesIn inp.t d ∧ DeclNamesIn (arenaLen inp.env.names) d →
       StorePhysOK chk inp.t.scope inp.env.names → ArenaWF chk.u.levels → Layered.Nbe.LevelMapFlatOK chk.u →
       AllReplies (LegalReply pureClosures own) q0 →
-      (Twin.Body.Kernel.inductive.check_recursor_rules inp chk d).eval
-        (Twin.Body.Kernel.inductive.check_recursor_rules inp chk d).entry q0 = .ok ((r1, out1, chk1), q1) →
+      (Twin.Body.Kernel.inductive.check_recursor_rules inp cfg chk d).eval
+        (Twin.Body.Kernel.inductive.check_recursor_rules inp cfg chk d).entry q0 = .ok ((r1, out1, chk1), q1) →
       (out1 = { inp with t := out1.t } ∧ ArenasExtend inp out1 ∧ RepStoreCore out1 rowMap ∧
         BlockPackedFrame inp out1 ∧ StorePhysOK chk1 out1.t.scope out1.env.names ∧
         ArenaWF chk1.u.levels ∧ Layered.Nbe.LevelMapFlatOK chk1.u) ∧
@@ -9112,20 +9131,22 @@ theorem check_computation_rules_twin_frame {s s' : parse.Input} {rowMap : U32 �
     unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hit0
     cases Result.ok_injective hit0; simp [sliceRest]
   rw [Twin.Body.Kernel.inductive.check_computation_rules_loop.eq_body] at run
-  let spec (_ : Unit) (p : core.slice.iter.Iter env.Decl × parse.Input × nbe.Store)
+  let spec (_ : Unit) (p : core.slice.iter.Iter env.Decl × parse.Input × limits.Config × nbe.Store)
       (start : Cursor pureSignature)
       (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store)
       (finish : Cursor pureSignature) : Prop :=
+    cfg = p.2.2.1 →
     RepStoreCore p.2.1 rowMap → ContextNamesIn p.2.1.context p.2.1.env.names →
     (∀ d ∈ sliceRest p.1, DeclHandlesIn p.2.1.t d ∧ DeclNamesIn (arenaLen p.2.1.env.names) d) →
-    StorePhysOK p.2.2 p.2.1.t.scope p.2.1.env.names →
-    ArenaWF p.2.2.u.levels → Layered.Nbe.LevelMapFlatOK p.2.2.u →
+    StorePhysOK p.2.2.2 p.2.1.t.scope p.2.1.env.names →
+    ArenaWF p.2.2.2.u.levels → Layered.Nbe.LevelMapFlatOK p.2.2.2.u →
     TwinPhys own (fun o => o.2.1 = { p.2.1 with t := o.2.1.t } ∧ ArenasExtend p.2.1 o.2.1 ∧
       RepStoreCore o.2.1 rowMap ∧ BlockPackedFrame p.2.1 o.2.1 ∧
       StorePhysOK o.2.2 o.2.1.t.scope o.2.1.env.names) start res finish
-  refine (Body.mutual_spec (spec := spec) _ ?_ () (it0, s, checks) q (r, s', checks') rest run
-    hp hctx (by rw [hit0Rest]; exact hrecs) hstore storeLevels storeMap legal).1
-  intro _ ⟨it, inp, chk⟩ calls hcalls start value finish lrun hp0 hctx0 hds0 hst0 hL0 hM0
+  refine (Body.mutual_spec (spec := spec) _ ?_ () (it0, s, cfg, checks) q (r, s', checks') rest run
+    rfl hp hctx (by rw [hit0Rest]; exact hrecs) hstore storeLevels storeMap legal).1
+  intro _ ⟨it, inp, cf, chk⟩ calls hcalls start value finish lrun hcf hp0 hctx0 hds0 hst0 hL0 hM0
+  subst hcf
   refine (?_ : MBodySpec spec (TwinPhys own fun o => o.2.1 = { inp with t := o.2.1.t } ∧ ArenasExtend inp o.2.1 ∧
     RepStoreCore o.2.1 rowMap ∧ BlockPackedFrame inp o.2.1 ∧
     StorePhysOK o.2.2 o.2.1.t.scope o.2.1.env.names) _) calls hcalls start value finish lrun
@@ -9157,13 +9178,13 @@ theorem check_computation_rules_twin_frame {s s' : parse.Input} {rowMap : U32 �
         fun x hx => ⟨declHandlesIn_of_prefix (hds0 x (sliceRest_tail_mem hrest1 hx)).1
             hp0.terms hp1.terms hgrow1.1,
           by rw [hsh1]; exact (hds0 x (sliceRest_tail_mem hrest1 hx)).2⟩
-      obtain ⟨⟨hsh2, hgrow2, hp2, hpack2, hst2⟩, leg2⟩ := hspec hp1 hctx1 hds1 hst1 hL1 hM1 leg
+      obtain ⟨⟨hsh2, hgrow2, hp2, hpack2, hst2⟩, leg2⟩ := hspec rfl hp1 hctx1 hds1 hst1 hL1 hM1 leg
       exact ⟨⟨by rw [hsh2, hsh1], hgrow1.trans hgrow2, hp2, hpack1.trans hpack2, hst2⟩, leg2⟩
 
 /-- Twin polling physical frame for `inductive::Nested::new`: preserves `ArenasExtend`,
 `BlockStageCore`, and checker universe invariants on both verdicts, and builds `NestedWF`
 on success. -/
-theorem nested_new_twin_frame {s₀ s s' : parse.Input} {g : RepGhost} {rows : List Model.Row}
+theorem nested_new_twin_frame {cfg : limits.Config} {s₀ s s' : parse.Input} {g : RepGhost} {rows : List Model.Row}
     {ds : List env.Decl} {checks checks' : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {r : core.result.Result inductive.Nested (error_ast.Error error.Diagnostic)}
@@ -9172,8 +9193,8 @@ theorem nested_new_twin_frame {s₀ s s' : parse.Input} {g : RepGhost} {rows : L
     (hwf : BlockInputsWF s inds.val ctors.val)
     (storeLevels : ArenaWF checks.u.levels) (storeMap : Layered.Nbe.LevelMapFlatOK checks.u)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.inductive.Nested.new s checks inds ctors).eval
-      (Twin.Body.Kernel.inductive.Nested.new s checks inds ctors).entry q =
+    (run : (Twin.Body.Kernel.inductive.Nested.new s cfg checks inds ctors).eval
+      (Twin.Body.Kernel.inductive.Nested.new s cfg checks inds ctors).entry q =
         .ok ((r, s', checks'), rest)) :
     ArenasExtend s s' ∧ BlockStageCore s₀ g rows ds s' checks' ∧
       ArenaWF checks'.u.levels ∧ Layered.Nbe.LevelMapFlatOK checks'.u ∧
@@ -9370,7 +9391,7 @@ private theorem store_keep_verdicts_terms_in {st st' : nbe.Store} {k : nbe.Known
     simp only [Bool.false_eq_true, ↓reduceIte] at hk
     cases Result.ok_injective hk; exact h
 
-private theorem nested_new_template_twin_terms_frame {s inp out : parse.Input}
+private theorem nested_new_template_twin_terms_frame {cfg : limits.Config} {s inp out : parse.Input}
     {rowMap : U32 → Option env.Decl} {checks checks' : nbe.Store}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {skip : alloc.vec.Vec U32}
     {r : core.result.Result inductive.Nested (error_ast.Error error.Diagnostic)}
@@ -9383,8 +9404,8 @@ private theorem nested_new_template_twin_terms_frame {s inp out : parse.Input}
     (hstore : StoreTermsIn checks inp.t.scope)
     (storeLevels : ArenaWF checks.u.levels) (storeMap : Layered.Nbe.LevelMapFlatOK checks.u)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.inductive.Nested.new_template inp checks inds ctors skip).eval
-      (Twin.Body.Kernel.inductive.Nested.new_template inp checks inds ctors skip).entry q =
+    (run : (Twin.Body.Kernel.inductive.Nested.new_template inp cfg checks inds ctors skip).eval
+      (Twin.Body.Kernel.inductive.Nested.new_template inp cfg checks inds ctors skip).entry q =
         .ok ((r, out, checks'), rest)) :
     out = { inp with t := out.t } ∧ TermsPhysOK out.t ∧ TermsPrefix inp.t out.t ∧
       TermsMetaKept inp.t out.t ∧
@@ -10066,7 +10087,7 @@ private theorem zero_rank_nested_family_twin_terms_frame {s inp out : parse.Inpu
         (Q := fun w => w.2.1 = { inp with t := w.2.1.t } ∧ TermsPhysOK w.2.1.t ∧
           TermsPrefix inp.t w.2.1.t ∧ TermsMetaKept inp.t w.2.1.t ∧
           ∀ n1, w.1 = .Ok n1 → NestedTermsWF n1 w.2.1.t ∧ n1.local_names.isSome ∧
-            inductive.Nested.new_template inp tc kiA.deref kcA.deref vSkip = .ok (.Ok n1, w.2.1, w.2.2))
+            inductive.Nested.new_template inp nstA.config tc kiA.deref kcA.deref vSkip = .ok (.Ok n1, w.2.1, w.2.2))
         (TwinPhys.ofBody fun qT w mid tRun leg => by
           obtain ⟨hsh1, ht1, hpre1, hmeta1, hok1, leg1⟩ :=
             nested_new_template_twin_terms_frame hp hinp ht hmeta
@@ -10963,7 +10984,7 @@ private theorem FlatGenState.stage_store_step {s₀ cur : parse.Input} {g : RepG
   obtain ⟨_, cut⟩ := body_prefix _ _ stRun
   exact ⟨hst, hphys, hL, hM, allReplies_suffix (cut ▸ legal)⟩
 
-private theorem FlatGenState.checker_with_safety_entry {s₀ cur : parse.Input} {g : RepGhost}
+private theorem FlatGenState.checker_with_safety_entry {cfg : limits.Config} {s₀ cur : parse.Input} {g : RepGhost}
     {rows : List Model.Row} {rowsMid : U32 → Option env.Decl} {checks st : nbe.Store}
     {ps : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
     {own : Option InputId} {q mid : Cursor pureSignature}
@@ -10972,15 +10993,15 @@ private theorem FlatGenState.checker_with_safety_entry {s₀ cur : parse.Input} 
     (hstL : ArenaWF st.u.levels) (hstM : Layered.Nbe.LevelMapFlatOK st.u)
     (hps : ∀ p ∈ ps.val, p.val < arenaLen cur.env.names)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (ckRun : (Twin.Body.Kernel.check.Checker.with_safety cur.t cur.env cur.context.deref st ps unsafe_).eval
-      (Twin.Body.Kernel.check.Checker.with_safety cur.t cur.env cur.context.deref st ps unsafe_).entry q =
+    (ckRun : (Twin.Body.Kernel.check.Checker.with_safety cfg cur.t cur.env cur.context.deref st ps unsafe_).eval
+      (Twin.Body.Kernel.check.Checker.with_safety cfg cur.t cur.env cur.context.deref st ps unsafe_).entry q =
         .ok (ck, mid)) :
     EvalTransferWF ck.en ∧ EnginePhysOK rowsMid ck.en ∧ EnvHandlesIn ck.en.t rowsMid ∧
       HasRecMode false ck.en ∧ HintBasesUnpacked ck.en.t.scope.hints ∧
       ck.en.t = cur.t ∧ ck.en.env = cur.env ∧ AllReplies (LegalReply pureClosures own) mid :=
   checker_with_safety_entry_core h.store h.ctxNames hstP hstL hstM hps legal ckRun
 
-private theorem FlatGenState.checker_continuing_entry {s₀ cur : parse.Input} {g : RepGhost}
+private theorem FlatGenState.checker_continuing_entry {cfg : limits.Config} {s₀ cur : parse.Input} {g : RepGhost}
     {rows : List Model.Row} {rowsMid : U32 → Option env.Decl} {checks st : nbe.Store}
     {ps : alloc.vec.Vec U32} {unsafe_ : Bool}
     {savedLocals : alloc.vec.Vec (U32 × Option U32)} {savedBinders : alloc.vec.Vec (U32 × U32)}
@@ -10991,11 +11012,11 @@ private theorem FlatGenState.checker_continuing_entry {s₀ cur : parse.Input} {
     (hps : ∀ p ∈ ps.val, p.val < arenaLen cur.env.names)
     (hlocs : ∀ p ∈ savedLocals.val, p.1.val < termLen cur.t.scope ∧ ∀ v, p.2 = some v → v.val < termLen cur.t.scope)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (ckRun : (Twin.Body.Kernel.check.Checker.continuing cur.t cur.env cur.context.deref st ps unsafe_
+    (ckRun : (Twin.Body.Kernel.check.Checker.continuing cfg cur.t cur.env cur.context.deref st ps unsafe_
         savedLocals savedBinders).eval
-      (Twin.Body.Kernel.check.Checker.continuing cur.t cur.env cur.context.deref st ps unsafe_
+      (Twin.Body.Kernel.check.Checker.continuing cfg cur.t cur.env cur.context.deref st ps unsafe_
         savedLocals savedBinders).entry q = .ok (ck, mid)) :
-    ∃ tok, check.Checker.continuing cur.t cur.env cur.context.deref st ps unsafe_ savedLocals savedBinders =
+    ∃ tok, check.Checker.continuing cfg cur.t cur.env cur.context.deref st ps unsafe_ savedLocals savedBinders =
         .ok (withTokenChecker tok ck) ∧
       EvalTransferWF ck.en ∧ EnginePhysOK rowsMid ck.en ∧ EnvHandlesIn ck.en.t rowsMid ∧
       HasRecMode false ck.en ∧ HintBasesUnpacked ck.en.t.scope.hints ∧
@@ -11300,7 +11321,7 @@ private theorem FlatGenState.of_fresh_universe_level {s₀ cur : parse.Input} {g
   exact ⟨⟨hcore', hstore', (h.packed.trans hpack1).trans hpack2, ⟨h.views.closures⟩, htrack',
     hchk', h.storeLevels, h.storeMap, h.keptEntry⟩, hgrowAll, hnBound, hlBound⟩
 
-private theorem flat_generate_stage45_twin {s₀ cur out : parse.Input}
+private theorem flat_generate_stage45_twin {cfg : limits.Config} {s₀ cur out : parse.Input}
     {g : RepGhost} {rows : List Model.Row} {rowsMid : U32 → Option env.Decl}
     {checks outStore : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {shapes : alloc.vec.Vec (alloc.vec.Vec (Option (U32 × Usize)))}
@@ -11319,9 +11340,9 @@ private theorem flat_generate_stage45_twin {s₀ cur out : parse.Input}
     (hls : ∀ l ∈ levels0.val, l.val < arenaLen cur.t.u.levels)
     (helim : elim.val < arenaLen cur.t.u.levels)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (saveGenStage45Body cur checks inds ctors shapes recnames recps1 levels0 unsafe_ k rec1 refl1 res1'
+    (run : (saveGenStage45Body cfg cur checks inds ctors shapes recnames recps1 levels0 unsafe_ k rec1 refl1 res1'
         elim idx1).eval
-      (saveGenStage45Body cur checks inds ctors shapes recnames recps1 levels0 unsafe_ k rec1 refl1 res1'
+      (saveGenStage45Body cfg cur checks inds ctors shapes recnames recps1 levels0 unsafe_ k rec1 refl1 res1'
         elim idx1).entry q = .ok ((r, out, outStore), rest)) :
     ArenasExtend cur out ∧ NeutralFailCore s₀ out g rows ∧ BlockPackedFrame s₀ out ∧
       (∀ gen rec refl res idx, r = .Ok (gen, rec, refl, res, idx) →
@@ -11552,7 +11573,7 @@ private theorem flat_generate_stage45_twin {s₀ cur out : parse.Input}
             have h0 := hrecsAt6 d (by simpa [vec_deref_val] using hd)
             exact ⟨declNamesIn_mono h0.2.1 hnsLe7, DeclHandlesIn.grow_bounds htmLe7 hlvLe7 h0.1⟩
 
-private theorem flat_generate_stage3_twin {s₀ cur out : parse.Input}
+private theorem flat_generate_stage3_twin {cfg : limits.Config} {s₀ cur out : parse.Input}
     {g : RepGhost} {rows : List Model.Row} {rowsMid : U32 → Option env.Decl}
     {checks outStore : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {ps params levels0 : alloc.vec.Vec U32} {recnames : Slice U32}
@@ -11573,9 +11594,9 @@ private theorem flat_generate_stage3_twin {s₀ cur out : parse.Input}
     (hformers : ∀ ind ∈ inds.val, ∃ x, rowsMid ind.d.«name» = some x)
     (hlocs : ∀ p ∈ saved_locals1.val, p.1.val < termLen cur.t.scope ∧ ∀ v, p.2 = some v → v.val < termLen cur.t.scope)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (saveGenStage3Body cur checks inds ctors ps params levels0 recnames unsafe_ rec1 refl1 np res1' idx1
+    (run : (saveGenStage3Body cfg cur checks inds ctors ps params levels0 recnames unsafe_ rec1 refl1 np res1' idx1
         shapes saved_locals1 saved_binders1).eval
-      (saveGenStage3Body cur checks inds ctors ps params levels0 recnames unsafe_ rec1 refl1 np res1' idx1
+      (saveGenStage3Body cfg cur checks inds ctors ps params levels0 recnames unsafe_ rec1 refl1 np res1' idx1
         shapes saved_locals1 saved_binders1).entry q = .ok ((r, out, outStore), rest)) :
     ArenasExtend cur out ∧ NeutralFailCore s₀ out g rows ∧ BlockPackedFrame s₀ out ∧
       (∀ gen rec refl res idx, r = .Ok (gen, rec, refl, res, idx) →
@@ -11704,7 +11725,7 @@ private theorem flat_generate_stage3_twin {s₀ cur out : parse.Input}
         (fun ind hi => let ⟨x, hx⟩ := hformers ind hi; ⟨x, keepD _ _ hx⟩) hrecp4 (fun l hl => (hls l hl).trans_le hlvLe34) helim4 leg6 run
       exact ⟨hgrow34.trans hgrow45, hcoreFin, hpackFin, hgenOk, legFin⟩
 
-private theorem flat_generate_stage2_twin {s₀ cur out : parse.Input}
+private theorem flat_generate_stage2_twin {cfg : limits.Config} {s₀ cur out : parse.Input}
     {g : RepGhost} {rows : List Model.Row} {rowsMid : U32 → Option env.Decl}
     {checks outStore : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {ps params levels0 names0 : alloc.vec.Vec U32} {recnames : Slice U32}
@@ -11724,9 +11745,9 @@ private theorem flat_generate_stage2_twin {s₀ cur out : parse.Input}
     (hformers : ∀ ind ∈ inds.val, ∃ x, rowsMid ind.d.«name» = some x)
     (hlocs : ∀ p ∈ saved_locals.val, p.1.val < termLen cur.t.scope ∧ ∀ v, p.2 = some v → v.val < termLen cur.t.scope)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (saveGenStage2Body cur checks inds ctors ps params levels0 names0 recnames unsafe_ rec1 np res1' idx1
+    (run : (saveGenStage2Body cfg cur checks inds ctors ps params levels0 names0 recnames unsafe_ rec1 np res1' idx1
         saved_locals saved_binders).eval
-      (saveGenStage2Body cur checks inds ctors ps params levels0 names0 recnames unsafe_ rec1 np res1' idx1
+      (saveGenStage2Body cfg cur checks inds ctors ps params levels0 names0 recnames unsafe_ rec1 np res1' idx1
         saved_locals saved_binders).entry q = .ok ((r, out, outStore), rest)) :
     ArenasExtend cur out ∧ NeutralFailCore s₀ out g rows ∧ BlockPackedFrame s₀ out ∧
       (∀ gen rec refl res idx, r = .Ok (gen, rec, refl, res, idx) →
@@ -11793,7 +11814,7 @@ private theorem flat_generate_stage2_twin {s₀ cur out : parse.Input}
       hformers hlocs1 leg4 run
     exact ⟨hgrow2.trans hgrow35, hcoreFin, hpackFin, hgenOk, legFin⟩
 
-private theorem flat_stage1_ok_bounds {s₀ cur : parse.Input}
+private theorem flat_stage1_ok_bounds {cfg : limits.Config} {s₀ cur : parse.Input}
     {g : RepGhost} {rows : List Model.Row} {rowsMid : U32 → Option env.Decl}
     {checks st0 : nbe.Store} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {ps params idx1 : alloc.vec.Vec U32} {np : Usize} {unsafe_ : Bool} {res1' : U32}
@@ -11804,8 +11825,8 @@ private theorem flat_stage1_ok_bounds {s₀ cur : parse.Input}
     (hst0P : StorePhysOK st0 t1.scope cur.env.names)
     (hst0L : ArenaWF st0.u.levels) (hst0M : Layered.Nbe.LevelMapFlatOK st0.u)
     (ht2Eq : t2 = ck1.en.t) (leg3 : AllReplies (LegalReply pureClosures own) q)
-    (ck0Run : (Twin.Body.Kernel.check.Checker.with_safety t1 cur.env cur.context.deref st0 ps unsafe_).eval
-      (Twin.Body.Kernel.check.Checker.with_safety t1 cur.env cur.context.deref st0 ps unsafe_).entry q =
+    (ck0Run : (Twin.Body.Kernel.check.Checker.with_safety cfg t1 cur.env cur.context.deref st0 ps unsafe_).eval
+      (Twin.Body.Kernel.check.Checker.with_safety cfg t1 cur.env cur.context.deref st0 ps unsafe_).entry q =
         .ok (ck0, mid0))
     (fRun : (Twin.Body.Kernel.inductive.check_formers_and_domains ck0 inds ctors np (alloc.vec.Vec.new U32)).eval
       (Twin.Body.Kernel.inductive.check_formers_and_domains ck0 inds ctors np (alloc.vec.Vec.new U32)).entry mid0 =
@@ -11872,7 +11893,7 @@ private theorem flat_stage1_ok_bounds {s₀ cur : parse.Input}
 preserves `ArenasExtend`, `NeutralFailCore`, and `BlockPackedFrame` on both exits (cancellation
 included), and on success yields `CacheTracked`, every former lookup, every pre-existing `g.rows`
 lookup, and bounds on the generated recursors and universe levels. -/
-theorem inductive_generate_twin_frame {s₀ s s' : parse.Input} {checks checks' : nbe.Store}
+theorem inductive_generate_twin_frame {cfg : limits.Config} {s₀ s s' : parse.Input} {checks checks' : nbe.Store}
     {g : RepGhost} {rows : List Model.Row}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {recnames : Slice U32}
     {r : core.result.Result (alloc.vec.Vec env.Decl × Bool × Bool × U32 × alloc.vec.Vec U32)
@@ -11884,8 +11905,8 @@ theorem inductive_generate_twin_frame {s₀ s s' : parse.Input} {checks checks' 
     (hfreshR : ∀ n ∈ recnames.val, ∀ row ∈ rows, ¬ DenotesName s n row.name)
     (hstoreLevels : ArenaWF checks.u.levels) (hstoreMap : Layered.Nbe.LevelMapFlatOK checks.u)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.inductive.generate s checks inds ctors recnames).eval
-      (Twin.Body.Kernel.inductive.generate s checks inds ctors recnames).entry q =
+    (run : (Twin.Body.Kernel.inductive.generate s cfg checks inds ctors recnames).eval
+      (Twin.Body.Kernel.inductive.generate s cfg checks inds ctors recnames).entry q =
         .ok ((r, s', checks'), rest)) :
     ArenasExtend s s' ∧ NeutralFailCore s₀ s' g rows ∧ BlockPackedFrame s₀ s' ∧
     (∀ recs rec refl res idx, r = .Ok (recs, rec, refl, res, idx) →

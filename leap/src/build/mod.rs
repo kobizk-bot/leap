@@ -12,6 +12,7 @@ pub(crate) mod compare_artifacts;
 pub(crate) mod const_section;
 pub mod driver;
 pub mod equiv;
+pub(crate) mod export;
 #[cfg(test)]
 mod format_fixtures;
 pub(crate) mod interface;

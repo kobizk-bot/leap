@@ -3373,6 +3373,8 @@ struct TrustState {
     build_started: bool,
     begun: rustc_hash::FxHashSet<u32>,
     committed: rustc_hash::FxHashSet<(u32, crate::artifact::Hash)>,
+    /// The user cache's artifacts, whose sections a build imports without checking them again: a run's read-only home
+    /// cache (`lean_meta::cache_base_dir`) when it has one, never the run's own cache, which the project can write.
     cache_artifacts_dir: std::path::PathBuf,
     /// Prebuilt workspace artifact store trusted by an `lsp-template` kernel worker across forked file sessions.
     trusted_store: Option<std::path::PathBuf>,
@@ -3386,7 +3388,8 @@ struct TrustState {
 
 impl TrustState {
     fn new() -> Self {
-        let dir = crate::elab::lean_meta::cache_dir().join("artifacts");
+        let root = crate::elab::lean_meta::cache_base_dir().unwrap_or_else(crate::elab::lean_meta::cache_dir);
+        let dir = root.join("artifacts");
         let cache_artifacts_dir = std::fs::canonicalize(&dir).unwrap_or(dir);
         Self {
             build_started: false,

@@ -81,11 +81,16 @@ pub(crate) fn get(key: &Hash, cache: &Path, downloading: impl FnOnce()) -> Resul
     get_from(&url(), key, cache, downloading)
 }
 
+/// Whether `cache` has the archive of `key` unpacked.
+pub(crate) fn had(key: &Hash, cache: &Path) -> bool {
+    cache.join("downloads").join(crate::artifact::hex(key)).exists()
+}
+
 /// [`get`] from the server directory `server`.
 fn get_from(server: &str, key: &Hash, cache: &Path, downloading: impl FnOnce()) -> Result<Got, String> {
     let url = format!("{server}/{}", archive_path(key));
+    if had(key, cache) { return Ok(Got::Had); }
     let marker = cache.join("downloads").join(crate::artifact::hex(key));
-    if marker.exists() { return Ok(Got::Had); }
     let missing = marker.with_extension("missing");
     let recent = |m: std::fs::Metadata| m.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age < MISSING_FOR);
     if std::fs::metadata(&missing).is_ok_and(recent) { return Ok(Got::Missing); }

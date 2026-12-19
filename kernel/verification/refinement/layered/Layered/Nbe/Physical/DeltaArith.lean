@@ -1171,7 +1171,7 @@ private theorem inc_number {W : World} {fs : Proof.Core.Functions} (hc : CoreCon
           cases Result.ok_injective hs
           exact Or.inl ⟨self3, G3, none, rfl, hp3, fun _ h => by cases h⟩
         | some b1 =>
-          iterate 7 obtain ⟨_, -, hs5⟩ := bind_eq_ok hs5
+          iterate 6 obtain ⟨_, -, hs5⟩ := bind_eq_ok hs5
           split at hs5
           · obtain ⟨⟨f, self4⟩, hov, hs5⟩ := bind_eq_ok hs5
             cases Result.ok_injective hs5
@@ -1688,7 +1688,6 @@ private theorem native_finish_res {W G0 G2 Δ} {en en2 en' : nbe.Engine}
   obtain ⟨b3, -, hcall⟩ := bind_eq_ok hcall
   split at hcall
   · obtain ⟨_, -, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨_, -, hcall⟩ := bind_eq_ok hcall
     split at hcall
     · obtain ⟨⟨f, self3⟩, hov, hcall⟩ := bind_eq_ok hcall
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
@@ -1785,7 +1784,6 @@ private theorem native_compute2 {W : World} {G G2 : Ghost} {Δ : Ctx} {en self2 
         · obtain ⟨i1, _, hs3⟩ := bind_eq_ok hs3
           simp only [lift, bind_ok] at hs3
           obtain ⟨i3, _, hs3⟩ := bind_eq_ok hs3
-          obtain ⟨i4, _, hs3⟩ := bind_eq_ok hs3
           split at hs3
           · obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
             obtain ⟨⟨_, en4⟩, hf4, hs3⟩ := bind_eq_ok hs3
@@ -1914,7 +1912,7 @@ private theorem native_compute2 {W : World} {G G2 : Ghost} {Δ : Ctx} {en self2 
         obtain ⟨hen3, hval1Eq⟩ := native_count_spec hrShl
         subst en3
         dsimp only [uncurry] at hs3
-        iterate 6 obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+        iterate 5 obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
         split at hs3
         · obtain ⟨⟨f, en4⟩, hov, hs3⟩ := bind_eq_ok hs3
           cases Result.ok_injective hs3
@@ -2578,7 +2576,7 @@ private theorem inc_numberP {W : World} {cl : PureClosures} {own : Option InputI
           cases Result.ok_injective hs
           exact Or.inl ⟨self3, G3, none, rfl, hp3, fun _ h => by cases h⟩
         | some b1 =>
-          iterate 7 obtain ⟨_, -, hs5⟩ := bind_eq_ok hs5
+          iterate 6 obtain ⟨_, -, hs5⟩ := bind_eq_ok hs5
           split at hs5
           · obtain ⟨⟨f, self4⟩, hov, hs5⟩ := bind_eq_ok hs5
             cases Result.ok_injective hs5

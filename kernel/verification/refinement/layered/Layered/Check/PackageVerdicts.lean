@@ -397,9 +397,10 @@ theorem check_block_recorded_holderP {inp out : parse.Input}
     (legal : AllReplies (LegalReply pureClosures owner) q)
     (run : let body := Twin.Body.Kernel.inductive.check_block inp inds ctors header recursors
       body.eval body.entry q = .ok ((result, out), rest)) :
-    ∃ (store : nbe.Store) (recorded : parse.Input) (cursor : Cursor pureSignature),
+    ∃ (store : nbe.Store) (recorded : parse.Input) (start cursor : Cursor pureSignature),
+      AllReplies (LegalReply pureClosures owner) start ∧
       (let body := Twin.Body.Kernel.parse.Input.take_package_store inp
-       body.eval body.entry q = .ok ((store, recorded), cursor)) ∧
+       body.eval body.entry start = .ok ((store, recorded), cursor)) ∧
       AllReplies (LegalReply pureClosures owner) cursor ∧
       recorded.env = inp.env ∧ recorded.context = inp.context ∧ recorded.generations = inp.generations ∧
       store.verdict_known = inp.context.known ∧
@@ -407,9 +408,12 @@ theorem check_block_recorded_holderP {inp out : parse.Input}
       HolderOK recorded.t inp.env store.verdict_known store.native := by
   dsimp only at run
   rw [Twin.Body.Kernel.inductive.check_block.eq_body] at run
-  obtain ⟨⟨store, recorded⟩, cursor, taken, _⟩ := body_bind_ok run
+  obtain ⟨_, start, read, cont⟩ := body_bind_ok run
+  obtain ⟨_, rfl⟩ := body_read_ok read
+  replace legal := allReplies_suffix (u := [_]) legal
+  obtain ⟨⟨store, recorded⟩, cursor, taken, _⟩ := body_bind_ok cont
   obtain ⟨_, cut⟩ := body_prefix _ _ taken
-  exact ⟨store, recorded, cursor, taken, allReplies_suffix (cut ▸ legal),
+  exact ⟨store, recorded, start, cursor, legal, taken, allReplies_suffix (cut ▸ legal),
     take_package_store_frameP hs hl hi envOK keysBase cached closed package base legal taken⟩
 
 /-- Every engine at the context `ctx` over the terms `t`, the environment `ev` and the known names `kn` has a ghost under

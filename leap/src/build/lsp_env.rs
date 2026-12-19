@@ -534,7 +534,8 @@ impl LspBase {
         lsp_phase("open: dependency snapshot");
         let base_key = base.key();
         let partial_axioms = bincode::deserialize(
-            &std::fs::read(snap.join(SET_PARTIAL_AXIOMS)).map_err(|e| (0, e.to_string()))?,
+            // The snapshot's own data from the snapshot itself; `snap` may be a run's mirror of it.
+            &std::fs::read(deps_lease.path.join(SET_PARTIAL_AXIOMS)).map_err(|e| (0, e.to_string()))?,
         )
         .map_err(|e| (0, e.to_string()))?;
 
@@ -547,7 +548,7 @@ impl LspBase {
             partial_axioms,
         );
         let set_data: Vec<super::deps::SetModuleData> = crate::json::from_slice_deep(
-            &std::fs::read(snap.join(SET_DATA)).map_err(|e| (0, e.to_string()))?,
+            &std::fs::read(deps_lease.path.join(SET_DATA)).map_err(|e| (0, e.to_string()))?,
         )
         .map_err(|e| (0, e.to_string()))?;
 
@@ -647,7 +648,7 @@ impl LspBase {
         // per-file module names, keyed identically to `driver.rs` (`plan-base-v1`) with no per-file
         // runtime fingerprint so `leap build` and every open file over `base_key` share it.
         let first_base_parser_name = m.st.names.len();
-        let base_parser_key = super::cache::parsers(export_key.as_bytes(), b"plan-base-v1", &[]);
+        let base_parser_key = super::cache::base_parsers(&export_key, &pexport);
         let base_parser_cache = snap.join(format!("parsers-base-{base_parser_key}.bin"));
         let ps = crate::parse::cache::load(&base_parser_cache, &mut m.st).unwrap_or_else(|| {
             let mut tables = crate::parse::parsers::PlainStore {

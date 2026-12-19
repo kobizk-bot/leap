@@ -113,7 +113,7 @@ mod tests {
         let proposition = t.app(prop_family, z);
         let data_type = t.app(data_family, z);
         let overapplied = t.app(proposition, z);
-        let mut checker = Checker::new(t, &env, &crate::synthetic::Context::LIVE, crate::nbe::Store::default(), vec![]);
+        let mut checker = Checker::new(crate::limits::Config::DEFAULT, t, &env, &crate::synthetic::Context::LIVE, crate::nbe::Store::default(), vec![]);
         assert!(!checker.is_prop(prop_family).unwrap());
         assert!(checker.is_prop(proposition).unwrap());
         assert!(!checker.is_prop(data_type).unwrap());
@@ -174,7 +174,7 @@ mod tests {
         .unwrap();
         let h = axiom(&mut env, "h", both_expr);
         let h = t.constant(h, &[]);
-        let mut ck = Checker::new(t, &env, &crate::synthetic::Context::LIVE, crate::nbe::Store::default(), vec![]);
+        let mut ck = Checker::new(crate::limits::Config::DEFAULT, t, &env, &crate::synthetic::Context::LIVE, crate::nbe::Store::default(), vec![]);
         let motive_type = ck.en.t.node(Node::Pi(both_expr, type_));
         let motive = ck.local(motive_type, None, None);
         let x = ck.local(p, None, None);
@@ -218,7 +218,7 @@ mod tests {
         let minor = t.node(Node::Lam(p, tail));
         let rf = t.constant(rec, &[]);
         let call = t.apps(rf, &[motive, minor, h]);
-        let mut ck = Checker::new(t, &env, &crate::synthetic::Context::LIVE, crate::nbe::Store::default(), vec![]);
+        let mut ck = Checker::new(crate::limits::Config::DEFAULT, t, &env, &crate::synthetic::Context::LIVE, crate::nbe::Store::default(), vec![]);
         let ty = ck.infer(call, true).unwrap();
         assert!(ck.defeq(ty, nat).unwrap());
         assert!(ck.defeq(call, zero).unwrap());
@@ -239,7 +239,7 @@ mod tests {
         let g = axiom(&mut env, "g", function_type);
         let g = terms.constant(g, &[]);
         let lambda = terms.node(Node::Lam(p, h));
-        let mut checker = Checker::new(terms, &env, &crate::synthetic::Context::LIVE, crate::nbe::Store::default(), vec![]);
+        let mut checker = Checker::new(crate::limits::Config::DEFAULT, terms, &env, &crate::synthetic::Context::LIVE, crate::nbe::Store::default(), vec![]);
         checker.infer(lambda, true).unwrap();
         assert!(!checker.defeq(lambda, g).unwrap());
     }
@@ -248,7 +248,7 @@ mod tests {
     fn checker_context_distinguishes_source_openings_from_internal_locals() {
         use crate::{env::Environment, nbe::Store, term::Terms};
         let environment = Environment::new();
-        let mut ck = Checker::new(Terms::new(), &environment, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
+        let mut ck = Checker::new(crate::limits::Config::DEFAULT, Terms::new(), &environment, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
         let prop = ck.en.t.node(Node::Sort(0));
         let one = ck.en.t.succ(0);
         let ty = ck.en.t.node(Node::Sort(one));
@@ -287,7 +287,7 @@ mod tests {
             partial: false,
             identity: None,
         };
-        let mut ck = Checker::new(t, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
+        let mut ck = Checker::new(crate::limits::Config::DEFAULT, t, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
         let err = check_typed(&mut ck.en, &d, Some(bad_val), false).unwrap_err();
         assert!(matches!(err.exception(), KernelException::FunExpected { .. }), "{err:?}");
     }

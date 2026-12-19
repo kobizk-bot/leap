@@ -539,7 +539,6 @@ private theorem apply_many_loop_neutral {W : World} {fs : Proof.Core.Functions}
               obtain ⟨bu1, hbu1, hs⟩ := bind_eq_ok hs
               obtain ⟨n1, hn1, hs⟩ := bind_eq_ok hs
               obtain ⟨_, -, hs⟩ := bind_eq_ok hs
-              obtain ⟨_, -, hs⟩ := bind_eq_ok hs
               split at hs
               rotate_left
               · have hcis : W.ClassIs n .Constructor := by
@@ -925,7 +924,6 @@ private theorem apply_many_loop_neutralP {W : World} {c : PureClosures} {own : O
               obtain ⟨bu, hbu, hs⟩ := bind_eq_ok hs
               obtain ⟨bu1, hbu1, hs⟩ := bind_eq_ok hs
               obtain ⟨n1, hn1, hs⟩ := bind_eq_ok hs
-              obtain ⟨_, -, hs⟩ := bind_eq_ok hs
               obtain ⟨_, -, hs⟩ := bind_eq_ok hs
               split at hs
               rotate_left

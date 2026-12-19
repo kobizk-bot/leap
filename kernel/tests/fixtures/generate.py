@@ -28,6 +28,12 @@ def generate(root: Path):
         (slices / (name + ".ndjson")).write_bytes(export(source, [name]))
     gate = KERNEL / "tests" / "lean-deviations" / "Gate.lean"
     (tests / "opaque-theorem-major.ndjson").write_bytes(export(gate, ["Issue.gateT"]))
+    nat_alias = KERNEL / "tests" / "lean-deviations" / "NatAlias.lean"
+    (tests / "nat-alias-conversion.ndjson").write_bytes(export(nat_alias, ["t"]))
+    nat_big_alias = KERNEL / "tests" / "lean-deviations" / "NatBigAlias.lean"
+    (tests / "nat-big-alias-conversion.ndjson").write_bytes(
+        export(nat_big_alias, ["t"], env={"LEAN_NAT_MAX_SIZE": "268435456"})
+    )
     small.generate(root)
     verification.generate(root)
 

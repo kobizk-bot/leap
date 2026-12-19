@@ -1384,6 +1384,7 @@ Kernel.Funs	def	Kernel.inductive.block_header.closure.Insts.CoreOpsFunctionFnMut
 Kernel.Funs	def	Kernel.inductive.block_header.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndU32.call_once	public
 Kernel.Funs	def	Kernel.inductive.check_all_restored	public
 Kernel.Funs	def	Kernel.inductive.check_all_restored_loop	public
+Kernel.Funs	def	Kernel.inductive.check_all_restored_loop.mutual	public
 Kernel.Funs	def	Kernel.inductive.check_block	public
 Kernel.Funs	def	Kernel.inductive.check_block_closed	public
 Kernel.Funs	def	Kernel.inductive.check_block_closed.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndShared1Decl.call_mut	public
@@ -1412,6 +1413,7 @@ Kernel.Funs	def	Kernel.inductive.check_block_with_store.closure_2.Insts.CoreOpsF
 Kernel.Funs	def	Kernel.inductive.check_block_with_store_loop	public
 Kernel.Funs	def	Kernel.inductive.check_computation_rules	public
 Kernel.Funs	def	Kernel.inductive.check_computation_rules_loop	public
+Kernel.Funs	def	Kernel.inductive.check_computation_rules_loop.mutual	public
 Kernel.Funs	def	Kernel.inductive.check_ctor	public
 Kernel.Funs	def	Kernel.inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut	public
 Kernel.Funs	def	Kernel.inductive.check_ctor.closure.Insts.CoreOpsFunctionFnMutTupleMut13CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut_loop	public
@@ -1536,7 +1538,7 @@ Kernel.Funs	def	Kernel.inductive.generate_inner.closure.Insts.CoreOpsFunctionFnO
 Kernel.Funs	def	Kernel.inductive.generate_nested	public
 Kernel.Funs	def	Kernel.inductive.generate_nested.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndBool.call_mut	public
 Kernel.Funs	def	Kernel.inductive.generate_nested.closure.Insts.CoreOpsFunctionFnOnceTupleShared0IndBool.call_once	public
-Kernel.Funs	def	Kernel.inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once	public
+Kernel.Funs	def	Kernel.inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut7InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once	public
 Kernel.Funs	def	Kernel.inductive.generate_nested.closure_2.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once	public
 Kernel.Funs	def	Kernel.inductive.generate_nested.closure_3.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once	public
 Kernel.Funs	def	Kernel.inductive.generate_nested.closure_4.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once	public
@@ -1761,6 +1763,8 @@ Kernel.Funs	def	Kernel.limits.Budget.is_limited	public
 Kernel.Funs	def	Kernel.limits.Budget.spent	public
 Kernel.Funs	def	Kernel.limits.Budget.stop	public
 Kernel.Funs	def	Kernel.limits.Budget.unlimited	public
+Kernel.Funs	def	Kernel.limits.Config.DEFAULT	public
+Kernel.Funs	def	Kernel.limits.DEFAULT_NAT_MAX_SIZE	public
 Kernel.Funs	def	Kernel.limits.Limits.impl.max_rec_depth	public
 Kernel.Funs	def	Kernel.limits.exceeded	public
 Kernel.Funs	def	Kernel.limits.recursion_limit	public
@@ -2311,7 +2315,6 @@ Kernel.Funs	def	Kernel.nbe.List.Insts.CoreDefaultDefault.default	public
 Kernel.Funs	def	Kernel.nbe.List.Insts.CoreHashHash.hash	public
 Kernel.Funs	def	Kernel.nbe.LookupErr.into_failure	public
 Kernel.Funs	def	Kernel.nbe.NONE	public
-Kernel.Funs	def	Kernel.nbe.NUMERAL_MAX_BYTES	public
 Kernel.Funs	def	Kernel.nbe.Native.Insts.CoreCmpPartialEqNative.eq	public
 Kernel.Funs	def	Kernel.nbe.PROBE_BUDGET	public
 Kernel.Funs	def	Kernel.nbe.PRUNED_CACHE_BITS	public
@@ -4208,6 +4211,7 @@ Kernel.Types	abbrev	Kernel.inductive.verify_recs.closure	public
 Kernel.Types	abbrev	Kernel.inductive.verify_recs.closure_1	public
 Kernel.Types	abbrev	Kernel.inductive.verify_recs.closure_1.closure	public
 Kernel.Types	abbrev	Kernel.inductive.whnf_fields.closure	public
+Kernel.Types	abbrev	Kernel.limits.Rules	public
 Kernel.Types	abbrev	Kernel.nbe.Engine.can_reclaim.closure	public
 Kernel.Types	abbrev	Kernel.nbe.Engine.checked_type.closure	public
 Kernel.Types	abbrev	Kernel.nbe.Engine.checked_type.closure.closure_2	public
@@ -4514,6 +4518,7 @@ Kernel.Types	constructor	Kernel.level_ast.Univ.Param	public
 Kernel.Types	constructor	Kernel.level_ast.Univ.Succ	public
 Kernel.Types	constructor	Kernel.level_ast.Univ.Zero	public
 Kernel.Types	constructor	Kernel.limits.Budget.mk	public
+Kernel.Types	constructor	Kernel.limits.Config.mk	public
 Kernel.Types	constructor	Kernel.limits.Exceeded.Cancelled	public
 Kernel.Types	constructor	Kernel.limits.Exceeded.Heartbeats	public
 Kernel.Types	constructor	Kernel.limits.Limits.mk	public
@@ -5036,6 +5041,7 @@ Kernel.Types	field	Kernel.inductive.LevelCopy.copied	public
 Kernel.Types	field	Kernel.inductive.LevelCopy.ls	public
 Kernel.Types	field	Kernel.inductive.LevelCopy.not_zero	public
 Kernel.Types	field	Kernel.inductive.LevelCopy.ps	public
+Kernel.Types	field	Kernel.inductive.Nested.config	public
 Kernel.Types	field	Kernel.inductive.Nested.ctor_mapping	public
 Kernel.Types	field	Kernel.inductive.Nested.ctors	public
 Kernel.Types	field	Kernel.inductive.Nested.groups	public
@@ -5077,7 +5083,9 @@ Kernel.Types	field	Kernel.inductive.dependencies.DependencyWalk.terms_todo	publi
 Kernel.Types	field	Kernel.limits.Budget.cancel	public
 Kernel.Types	field	Kernel.limits.Budget.left	public
 Kernel.Types	field	Kernel.limits.Budget.reached	public
+Kernel.Types	field	Kernel.limits.Config.nat_max_size	public
 Kernel.Types	field	Kernel.limits.Limits.cancel	public
+Kernel.Types	field	Kernel.limits.Limits.config	public
 Kernel.Types	field	Kernel.limits.Limits.heartbeats	public
 Kernel.Types	field	Kernel.limits.Limits.max_rec_depth	public
 Kernel.Types	field	Kernel.native.Bits.add	public
@@ -5128,6 +5136,7 @@ Kernel.Types	field	Kernel.native.Verifier.zero	public
 Kernel.Types	field	Kernel.nbe.Engine.aborted	public
 Kernel.Types	field	Kernel.nbe.Engine.admission	public
 Kernel.Types	field	Kernel.nbe.Engine.budget	public
+Kernel.Types	field	Kernel.nbe.Engine.config	public
 Kernel.Types	field	Kernel.nbe.Engine.context	public
 Kernel.Types	field	Kernel.nbe.Engine.d	public
 Kernel.Types	field	Kernel.nbe.Engine.decl_meta	public
@@ -5789,6 +5798,7 @@ Kernel.Types	inductive	Kernel.inductive.dependencies.DependencyWalk	public
 Kernel.Types	inductive	Kernel.ingest.Index	public
 Kernel.Types	inductive	Kernel.level_ast.Univ	public
 Kernel.Types	inductive	Kernel.limits.Budget	public
+Kernel.Types	inductive	Kernel.limits.Config	public
 Kernel.Types	inductive	Kernel.limits.Exceeded	public
 Kernel.Types	inductive	Kernel.limits.Limits	public
 Kernel.Types	inductive	Kernel.native.Bits	public
@@ -9038,7 +9048,7 @@ LeapRefinement.Host.Generated.Bodies.L034_0	def	Leap.Host.Generated.Body.Kernel.
 LeapRefinement.Host.Generated.Bodies.L035_0	def	Leap.Host.Generated.Body.Kernel.inductive.generate_auxiliary	public
 LeapRefinement.Host.Generated.Bodies.L035_0	def	Leap.Host.Generated.Body.Kernel.parse.check_positions_loop	public
 LeapRefinement.Host.Generated.Bodies.L035_0	def	Leap.Host.Generated.Body.Kernel.parse.recheck_run_loop	public
-LeapRefinement.Host.Generated.Bodies.L036_0	def	Leap.Host.Generated.Body.Kernel.inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once	public
+LeapRefinement.Host.Generated.Bodies.L036_0	def	Leap.Host.Generated.Body.Kernel.inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut7InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once	public
 LeapRefinement.Host.Generated.Bodies.L036_0	def	Leap.Host.Generated.Body.Kernel.parse.check_positions	public
 LeapRefinement.Host.Generated.Bodies.L036_0	def	Leap.Host.Generated.Body.Kernel.parse.recheck_run	public
 LeapRefinement.Host.Generated.Bodies.L037_0	def	Leap.Host.Generated.Body.Kernel.parse.Input.guarded0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1	public

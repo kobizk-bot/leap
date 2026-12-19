@@ -464,21 +464,21 @@ theorem core.sync.atomic.AtomicBoolAlign1U8.load.eq_source : @core.sync.atomic.A
   exact (@core.sync.atomic.AtomicBoolAlign1U8.load.sealed a o).2
 
 /-- [leap_kernel::limits::{leap_kernel::limits::CancelToken}::poll]:
-    Source: 'src/limits.rs', lines 44:4-46:5
+    Source: 'src/limits.rs', lines 129:4-131:5
     `self.0.load(Ordering::Relaxed)`, the token unchanged. -/
 noncomputable def limits.CancelToken.poll (t : limits.CancelToken) : Result (Bool × limits.CancelToken) := do
   let b ← core.sync.atomic.AtomicBoolAlign1U8.load t.flag core.sync.atomic.Ordering.Relaxed
   ok (b, t)
 
 /-- [leap_kernel::limits::NEVER]
-    Source: 'src/limits.rs', lines 11:0-11:50
+    Source: 'src/limits.rs', lines 85:0-85:50
     `static NEVER: AtomicBool = AtomicBool::new(false)`: the one static flag, which no one sets. Its host cell is 1;
     cell 0 is the checkpoint counter's (`AtomicU64::new`). -/
 def limits.NEVER : Result (core.sync.atomic.Atomic Bool (core.sync.atomic.private.Align1 Std.U8)) :=
   ok ⟨1, false⟩
 
 /-- [leap_kernel::limits::{leap_kernel::limits::CancelToken}::never]:
-    Source: 'src/limits.rs', lines 40:4-42:5
+    Source: 'src/limits.rs', lines 124:4-126:5
     `CancelToken(&NEVER)`. -/
 def limits.CancelToken.never : Result limits.CancelToken := do
   let f ← limits.NEVER
@@ -587,9 +587,10 @@ axiom std.thread.local.LocalKeyCell.get {T : Type} (CopyInst : core.marker.Copy 
   std.thread.local.LocalKey (core.cell.Cell T) → Result T
 
 /-- [leap_kernel::limits::DECLARING]
-    Source: '/rustc/library/std/src/thread/local.rs', lines 284:25-285:100; this code is generated from a macro invocation at: 'src/limits.rs', lines 13:0-16:1
-    `thread_local! { static DECLARING: Cell<Limits> = const { Cell::new(Limits::none()) } }`: the host's key 0, the
-    same on every thread, each thread's cell starting at `Limits::none()`. -/
+    Source: '/rustc/library/std/src/thread/local.rs', lines 284:25-285:100; this code is generated from a macro invocation at: 'src/limits.rs', lines 87:0-95:1
+    `thread_local! { static DECLARING: Cell<Limits> = { ...; Cell::new(Limits { config, ..Limits::none() }) } }`: the
+    host's key 0, the same on every thread, each thread's cell starting at `Limits::none()` with the process `Config`
+    (from `CONFIG`) in place of the default. -/
 def limits.DECLARING : Result (std.thread.local.LocalKey (core.cell.Cell limits.Limits)) :=
   ok ⟨0⟩
 
@@ -600,7 +601,7 @@ def limits.DECLARING.limitsCopy : core.marker.Copy limits.Limits := {
 }
 
 /-- [leap_kernel::limits::{leap_kernel::limits::Limits}::declaring]:
-    Source: 'src/limits.rs', lines 64:4-66:5
+    Source: 'src/limits.rs', lines 150:4-152:5
     `DECLARING.get()`. -/
 noncomputable def limits.Limits.declaring : Result limits.Limits := do
   let k ← limits.DECLARING
@@ -866,8 +867,17 @@ axiom mimalloc.MiMalloc.Insts.CoreAllocGlobalGlobalAlloc.realloc
   mimalloc.MiMalloc → MutRawPtr Std.U8 → core.alloc.layout.Layout → Std.Usize →
     Result (MutRawPtr Std.U8)
 
+/-- [leap_kernel::limits::CONFIG]
+    Source: 'src/limits.rs', lines 65:0-65:72 -/
+axiom limits.CONFIG : Result (std.sync.once_lock.OnceLock limits.Config)
+
+/-- [leap_kernel::limits::configure]:
+    Source: 'src/limits.rs', lines 70:0-83:1
+    Visibility: public -/
+axiom limits.configure : limits.Rules → Result (core.result.Result Unit Str)
+
 /-- [leap_kernel::limits::with_limits]:
-    Source: 'src/limits.rs', lines 24:0-32:1
+    Source: 'src/limits.rs', lines 103:0-116:1
     Visibility: public -/
 axiom limits.with_limits
   {T : Type _} {T1 : Type _} (coreopsfunctionFnOnceT1TupleTInst :
@@ -876,7 +886,7 @@ axiom limits.with_limits
     (core.sync.atomic.private.Align1 Std.U8) → T1 → Result T
 
 /-- [leap_kernel::limits::{impl core::clone::Clone for leap_kernel::limits::CancelToken}::clone]:
-    Source: 'src/limits.rs', lines 35:9-35:14
+    Source: 'src/limits.rs', lines 119:9-119:14
     Visibility: public -/
 def limits.CancelToken.Insts.CoreCloneClone.clone (t : limits.CancelToken) : Result limits.CancelToken := ok t
 
@@ -888,7 +898,7 @@ axiom alloc.sync.Arc.strong_count
   {T : Type _} (A : Type _) : alloc.sync.Arc T → Result Std.Usize
 
 /-- The ABI emitted by the stamped kernel's build script. -/
-def flat.fingerprint : Result Std.U64 := ok 0x3f4c6e3bc3b6504a#u64
+def flat.fingerprint : Result Std.U64 := ok 0xcbe0a1b8f8536ed8#u64
 
 axiom flat.invalidDataError : Str → core.io.error.Error
 

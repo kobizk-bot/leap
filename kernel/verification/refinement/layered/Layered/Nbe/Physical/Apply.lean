@@ -217,7 +217,6 @@ theorem apply_step {W : World} {fs : Proof.Core.Functions}
                   obtain ⟨bu1, hbu1, h⟩ := bind_eq_ok h
                   obtain ⟨n1, hn1, h⟩ := bind_eq_ok h
                   obtain ⟨_, -, h⟩ := bind_eq_ok h
-                  obtain ⟨_, -, h⟩ := bind_eq_ok h
                   split at h
                   rotate_left
                   · have hcis : W.ClassIs n .Constructor := by
@@ -386,7 +385,6 @@ theorem apply_stepP {W : World} {cl : PureClosures} {own : Option InputId}
                   obtain ⟨bu, hbu, h⟩ := bind_eq_ok h
                   obtain ⟨bu1, hbu1, h⟩ := bind_eq_ok h
                   obtain ⟨n1, hn1, h⟩ := bind_eq_ok h
-                  obtain ⟨_, -, h⟩ := bind_eq_ok h
                   obtain ⟨_, -, h⟩ := bind_eq_ok h
                   split at h
                   rotate_left
