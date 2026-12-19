@@ -157,12 +157,9 @@ theorem cleanInputs_maskWorld (W : World) (S_drop : Std.U32 → Bool) (F_ok : Na
   have hce : ∀ e σ, CleanEnvFor (maskWorld W S_drop) S_drop F_ok e σ ↔ CleanEnvFor W S_drop F_ok e σ := by
     intro e σ
     simp only [cleanEnvFor_iff, avoids_world_eq (W₁ := (maskWorld W S_drop)) (W₂ := W) rfl, hv]
-  have hcb : ∀ b σ, CleanEnvForBody (maskWorld W S_drop) S_drop F_ok b σ ↔ CleanEnvForBody W S_drop F_ok b σ := by
-    intro b σ
-    simp only [cleanEnvForBody_iff, avoids_world_eq (W₁ := (maskWorld W S_drop)) (W₂ := W) rfl, hv]
   have ht : ∀ e, CleanTerm (maskWorld W S_drop) S_drop F_ok e ↔ CleanTerm W S_drop F_ok e := fun _ => Iff.rfl
   have hs : StringKnownClean (maskWorld W S_drop) S_drop ↔ StringKnownClean W S_drop := Iff.rfl
-  cases f <;> simp only [CleanInputs, hv, hh, hsp, hce, hcb, ht, hs]
+  cases f <;> simp only [CleanInputs, hv, hh, hsp, hce, ht, hs]
 
 theorem cleanOutputs_maskWorld (W : World) (S_drop : Std.U32 → Bool) (F_ok : Nat → Prop) (f : Form) :
     CleanOutputs (maskWorld W S_drop) S_drop F_ok f ↔ CleanOutputs W S_drop F_ok f := by

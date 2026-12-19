@@ -77,6 +77,7 @@ mod simpa;
 pub mod simp_arith;
 pub mod simp_args;
 pub mod simp_attr;
+pub mod simp_grind;
 pub mod simp_lit;
 pub mod simp_stats;
 pub mod size_of;
