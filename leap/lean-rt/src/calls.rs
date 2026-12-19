@@ -1113,10 +1113,10 @@ pub fn add_mvar_error_infos<H: Host>(rt: &mut Rt<H>, s: Obj<TermState>, infos: R
     rt.call_stub(183, (s, infos, arg_names, ))
 }
 
-/// `Leap.runFrontendLinters : Leap.FrameSpec → Lean.Syntax → Array Lean.Elab.InfoTree → IO (Option (Prod Lean.Environment (Prod Nat (Prod (Array Lean.Elab.InfoTree) (Option (List Lean.Elab.Command.Scope))))))`
+/// `Leap.runFrontendLinters : Leap.FrameSpec → Lean.Syntax → Array Lean.Elab.InfoTree → Array (Prod Lean.MVarId Lean.Elab.InfoTree) → IO (Option (Prod Lean.Environment (Prod Nat (Prod (Array Lean.Elab.InfoTree) (Option (List Lean.Elab.Command.Scope))))))`
 #[inline(always)]
-pub fn run_frontend_linters<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, stx: Obj<Syntax>, trees: Obj<Array<InfoTree>>, field3: Erased) -> R<Obj<EstOut<Any, Any, Opt<Prod<Any, Prod<Nat, Prod<Array<InfoTree>, Opt<List<CommandScope>>>>>>>>> {
-    rt.call_stub(184, (s, stx, trees, field3, ))
+pub fn run_frontend_linters<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, stx: Obj<Syntax>, trees: Obj<Array<InfoTree>>, lazy: Obj<Array<Prod<Name, InfoTree>>>, field4: Erased) -> R<Obj<EstOut<Any, Any, Opt<Prod<Any, Prod<Nat, Prod<Array<InfoTree>, Opt<List<CommandScope>>>>>>>>> {
+    rt.call_stub(184, (s, stx, trees, lazy, field4, ))
 }
 
 /// `Leap.addLazyInfo : Lean.Elab.InfoState → Array (Prod Lean.MVarId Lean.Elab.InfoTree) → Lean.Elab.InfoState`
@@ -3525,7 +3525,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.mvarErrorHole", Sig { params: &[<Ref<'static, Expr> as Param>::PASS, <Obj<Syntax> as Param>::PASS], result: <Obj<TermMVarErrorInfo> as Param>::PASS }),
     ("Leap.mvarErrorCustom", Sig { params: &[<Ref<'static, Expr> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<TermMVarErrorInfo> as Param>::PASS }),
     ("Leap.addMVarErrorInfos", Sig { params: &[<Obj<TermState> as Param>::PASS, <Ref<'static, Array<TermMVarErrorInfo>> as Param>::PASS, <Ref<'static, Array<Prod<Expr, Name>>> as Param>::PASS], result: <Obj<TermState> as Param>::PASS }),
-    ("Leap.runFrontendLinters", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Obj<Array<InfoTree>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<Prod<Any, Prod<Nat, Prod<Array<InfoTree>, Opt<List<CommandScope>>>>>>>> as Param>::PASS }),
+    ("Leap.runFrontendLinters", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Obj<Array<InfoTree>> as Param>::PASS, <Obj<Array<Prod<Name, InfoTree>>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<Prod<Any, Prod<Nat, Prod<Array<InfoTree>, Opt<List<CommandScope>>>>>>>> as Param>::PASS }),
     ("Leap.addLazyInfo", Sig { params: &[<Obj<InfoState> as Param>::PASS, <Ref<'static, Array<Prod<Name, InfoTree>>> as Param>::PASS], result: <Obj<InfoState> as Param>::PASS }),
     ("Leap.takeForwardedLazyInfo", Sig { params: &[<Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Prod<Name, InfoTree>>>> as Param>::PASS }),
     ("Lean.Elab.isAutoBoundImplicitLocalException?", Sig { params: &[<Ref<'static, Any> as Param>::PASS], result: <Obj<Opt<Name>> as Param>::PASS }),
