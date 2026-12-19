@@ -727,7 +727,7 @@ theorem checkersPool_noSendTask (c : parse.checkers.Checkers) :
   reads_within
 
 theorem checkersSpawn_noSendTask (c : parse.checkers.Checkers) (body : parse.checkers.Checkers.start.closure) :
-    (Leap.Host.Generated.Body.Kernel.parse.checkers.spawn.i1102482382.LeapRefinement.Host.Generated.Bodies.L042_0 c body).ReadsWithin
+    (Leap.Host.Generated.Body.Kernel.parse.checkers.spawn.i1102482382 c body).ReadsWithin
       (fun (s : Generated.Site) => s ≠ .send .task) := by
   reads_within
 
@@ -741,8 +741,8 @@ theorem handleWait_fine {h : PureSite.Arg .handleWait} {q mid : Cursor Generated
     ∃ (mxR : Generated.Reply .mutexIntoInner) (rx' : std.sync.mpsc.Receiver WorkerValue) (t₁ t₂ : Nat),
       q = ⟨.mutexIntoInner, h, mxR, t₁⟩ :: ⟨.recv .result, rx', ret, t₂⟩ :: mid ∧
       (mxR = .Ok rx' ∨ mxR = .Err ⟨rx'⟩) := by
-  change (Leap.Host.Generated.Body.Kernel.parse.checkers.Handle.wait.i969590990.LeapRefinement.Host.Generated.Bodies.TwinLower h).eval _ q = ok (ret, mid) at hrun
-  unfold Leap.Host.Generated.Body.Kernel.parse.checkers.Handle.wait.i969590990.LeapRefinement.Host.Generated.Bodies.TwinLower at hrun
+  change (Leap.Host.Generated.Body.Kernel.parse.checkers.Handle.wait.i969590990 h).eval _ q = ok (ret, mid) at hrun
+  unfold Leap.Host.Generated.Body.Kernel.parse.checkers.Handle.wait.i969590990 at hrun
   obtain ⟨⟨mxR, q₁⟩, h1, hrun1⟩ := bind_eq_ok ((Body.bind_eval_ok_iff ..).1 hrun)
   obtain ⟨t₁, rfl⟩ := gread_ok h1
   dsimp only at hrun1
@@ -1337,7 +1337,7 @@ theorem deliver_stepsTo_sendResult {task : parse.checkers.Task} {c : parse.check
   obtain ⟨v_pool, hq1_split⟩ := Body.eval_suffix _ _ _ _ _ hev_pool
   obtain ⟨_, hr1⟩ := body_next_bind_inr_read hr
   obtain ⟨_, hr2⟩ := body_next_bind_inr_read hr1
-  unfold Leap.Host.Generated.Body.Kernel.parse.checkers.send.i462282238.LeapRefinement.Host.Generated.Bodies.L038_0 at h3 hr2
+  unfold Leap.Host.Generated.Body.Kernel.parse.checkers.send.i462282238 at h3 hr2
   cases reusable with
   | true =>
     dsimp only [↓reduceDIte] at h3 hr2

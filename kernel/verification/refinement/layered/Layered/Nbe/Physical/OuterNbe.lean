@@ -40,7 +40,7 @@ theorem Derives.with_context {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ
   | letE h1 _ _ ih1 ih2 => intro c; exact .letE h1 (ih1 c) (ih2 c)
   | proj h1 _ _ ih1 ih2 => intro c; exact .proj h1 (ih1 c) (ih2 c)
   | beta _ ih => intro c; exact .beta (ih c)
-  | succLit h1 => intro c; exact .succLit h1
+  | stuckApp h1 => intro c; exact .stuckApp h1
   | neutralApp h1 => intro c; exact .neutralApp h1
   | applySpineNil => intro c; exact .applySpineNil
   | applySpineCons _ _ ih1 ih2 => intro c; exact .applySpineCons (ih1 c) (ih2 c)
@@ -62,6 +62,7 @@ theorem Derives.with_context {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ
   | whnfStep _ _ ih1 ih2 => intro c; exact .whnfStep (ih1 c) (ih2 c)
   | stepLocal _ _ h3 ih1 ih2 => intro c; exact .stepLocal (ih1 c) (ih2 c) h3
   | stepProj _ _ _ ih1 ih2 ih3 => intro c; exact .stepProj (ih1 c) (ih2 c) (ih3 c)
+  | stepSucc h1 h2 h3 h4 h5 _ ih => intro c; exact .stepSucc h1 h2 h3 h4 h5 (ih c)
   | stepNative h1 h2 h3 _ _ h6 ih1 ih2 => intro c; exact .stepNative h1 h2 h3 (ih1 c) (ih2 c) h6
   | stepDelta h1 h2 h3 h4 h5 _ _ ih1 ih2 => intro c; exact .stepDelta h1 h2 h3 h4 h5 (ih1 c) (ih2 c)
   | stepIota h1 h2 h3 h4 _ _ _ _ h9 h10 h11 h12 h13 _ h15 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 =>
@@ -107,14 +108,9 @@ theorem Derives.with_context {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ
   | convStepR _ _ _ ih1 ih2 ih3 => intro c; exact .convStepR (ih1 c) (fun hd => ih2 hd c) (fun hd => ih3 hd c)
   | convWhnfL _ _ _ ih1 ih2 ih3 => intro c; exact .convWhnfL (ih1 c) (fun hd => ih2 hd c) (fun hd => ih3 hd c)
   | convWhnfR _ _ _ ih1 ih2 ih3 => intro c; exact .convWhnfR (ih1 c) (fun hd => ih2 hd c) (fun hd => ih3 hd c)
-  | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 =>
+  | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     intro c; exact .convLam (ih1 c) (ih2 c) (fun hd => ih3 hd c) (fun hd => ih4 hd c) h5 h6 h7 h8
-      (ih5 c) (ih6 c) (ih7 c) (fun hd => ih8 hd c) (fun hd => ih9 hd c)
-  | convLamNested _ _ _ _ h5 h6 h7 h8 _ _ h11 h12 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    intro c; exact .convLamNested (ih1 c) (ih2 c) (fun hd => ih3 hd c) (fun hd => ih4 hd c) h5 h6 h7 h8
-      (ih5 c) (ih6 c) h11 h12 (fun hd => ih7 hd c) (fun hd => ih8 hd c)
-  | bodiesTyped _ _ _ _ ih1 ih2 ih3 ih4 =>
-    intro c; exact .bodiesTyped (ih1 c) (ih2 c) (fun hd => ih3 hd c) (fun hd => ih4 hd c)
+      (ih5 c) (ih6 c) (fun hd => ih7 hd c) (fun hd => ih8 hd c)
   | convPi h1 h2 _ _ _ _ h7 h8 h9 h10 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     intro c; exact .convPi h1 h2 (ih1 c) (ih2 c) (fun hd => ih3 hd c) (fun hd => ih4 hd c) h7 h8 h9 h10
       (ih5 c) (ih6 c) (fun hd => ih7 hd c) (fun hd => ih8 hd c)
@@ -124,6 +120,8 @@ theorem Derives.with_context {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ
   | convNeutral h1 _ ih => intro c; exact .convNeutral h1 (ih c)
   | convProj _ _ _ ih1 ih2 ih3 =>
     intro c; exact .convProj (fun hd => ih1 hd c) (fun hd => ih2 hd c) (ih3 c)
+  | convStuck _ _ _ ih1 ih2 ih3 =>
+    intro c; exact .convStuck (fun hd => ih1 hd c) (fun hd => ih2 hd c) (ih3 c)
   | convStrEq h1 h2 => intro c; exact .convStrEq h1 h2
   | convNatZero h1 h2 => intro c; exact .convNatZero h1 h2
   | convNatPred h1 h2 _ _ ih1 ih2 =>
@@ -186,6 +184,7 @@ theorem Derives.with_context {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ
   | headLoc => intro c; exact .headLoc
   | headConst h1 h2 h3 _ ih => intro c; exact .headConst h1 h2 h3 (ih c)
   | headProj _ _ ih1 ih2 => intro c; exact .headProj (ih1 c) (ih2 c)
+  | headStuck _ ih => intro c; exact .headStuck (ih c)
   | inferBound h1 h2 _ ih => intro c; exact .inferBound h1 h2 (ih c)
   | inferFree h1 h2 h3 => intro c; exact .inferFree h1 h2 h3
   | inferSort h1 h2 h3 => intro c; exact .inferSort h1 h2 h3

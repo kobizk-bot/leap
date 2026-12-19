@@ -43,6 +43,7 @@ private theorem tagRel_symm {fits : Std.U32 → nbe.Class → Prop} {k : TagKind
   | loc _ ih => exact .loc ih
   | const h1 h2 => exact .const h2 h1
   | proj _ ih => exact .proj ih
+  | stuck _ ih => exact .stuck ih
   | nil => exact .nil
   | cons _ _ ih1 ih2 => exact .cons ih1 ih2
   | env _ ih => exact .env ih
@@ -133,6 +134,10 @@ private theorem tagRel_names {node : Std.U32 → Option expr_ast.Node}
     cases hc with
     | projOwner => exact .projOwner
     | projRecv h => exact .projRecv (ih c h)
+  | stuck _ ih =>
+    intro c hc
+    cases hc with
+    | stuck h => exact .stuck (ih c h)
   | nil => intro c ⟨_, hm, _⟩; cases hm
   | cons _ _ ih1 ih2 =>
     intro c ⟨a, hm, ha⟩
@@ -182,6 +187,7 @@ private theorem tagRel_below {d : Nat} {fits : Std.U32 → nbe.Class → Prop} {
   | loc _ ih => intro hb; cases hb with | loc ht => exact .loc (ih ht)
   | const _ _ => intro _; exact .const
   | proj _ ih => intro hb; cases hb with | proj hr => exact .proj (ih hr)
+  | stuck _ ih => intro hb; cases hb with | stuck hf => exact .stuck (ih hf)
   | nil => intro _ _ hm; cases hm
   | cons _ _ ih1 ih2 =>
     intro hs b hm
@@ -299,6 +305,10 @@ private theorem tagRel_repC {W : World} {L : LogicalWorld} {n : Nat}
     cases hr with
     | proj h1 h2 h3 h4 hlt h5 hr h6 h7 h8 h9 =>
       exact .proj h1 h2 h3 h4 hlt h5 (ih _ hr) h6 h7 h8 h9
+  | stuck _ ih =>
+    intro e hr
+    cases hr with
+    | stuck hf => exact .stuck (ih _ hf)
   | nil => exact ⟨rfl, fun _ hi => by cases hi⟩
   | @cons a a' rest rest' _ _ ih1 ih2 =>
     refine ⟨congrArg Nat.succ ih2.1, fun i hi1 hi2 e hr => ?_⟩
@@ -390,6 +400,7 @@ private theorem tagRel_valScoped {W : World} {L : LogicalWorld} {n : Nat}
     | loc hγ hty heT => exact .loc hγ (tagRel_repC hd _ hty) heT
   | const _ _ => intro hs; cases hs with | const hu => exact .const hu
   | proj _ ih => intro hs; cases hs with | proj hr => exact .proj (ih hr)
+  | stuck _ ih => intro hs; cases hs with | stuck hf => exact .stuck (ih hf)
   | nil => exact ⟨rfl, fun _ _ hi => by cases hi⟩
   | @cons a a' rest rest' _ _ ih1 ih2 =>
     refine ⟨congrArg Nat.succ ih2.1, fun hs i hi => ?_⟩

@@ -127,18 +127,18 @@ impl FunctionIndex {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Location {
-    region: u32,
+pub(crate) struct Location {
+    pub(crate) region: u32,
     offset: u64,
 }
 
-struct Regions {
+pub(crate) struct Regions {
     ordered: Vec<Region>,
     by_address: Vec<usize>,
 }
 
 impl Regions {
-    fn new(images: &Images) -> Self {
+    pub(crate) fn new(images: &Images) -> Self {
         let ordered: Vec<_> = images.modules().iter().flat_map(|m| [m.ir_sig.unwrap_or(m.ir), m.ir]).collect();
         let mut by_address: Vec<_> = (0..ordered.len()).collect();
         by_address.sort_unstable_by_key(|&i| ordered[i].begin);
@@ -146,7 +146,7 @@ impl Regions {
     }
 
     /// The location of the object at `address`, or of the scalar it is.
-    fn locate(&self, address: usize) -> Option<Location> {
+    pub(crate) fn locate(&self, address: usize) -> Option<Location> {
         if address & 1 == 1 { return Some(Location { region: u32::MAX, offset: address as u64 }); }
         let end = self.by_address.partition_point(|&i| self.ordered[i].begin <= address);
         let region = *self.by_address.get(end.checked_sub(1)?)?;
@@ -165,7 +165,7 @@ impl Regions {
 }
 
 const FLAT_ROW_BYTES: usize = 32;
-const DIRECTORY_FORMAT_VERSION: u32 = 3;
+const DIRECTORY_FORMAT_VERSION: u32 = 5;
 
 const BINDING_SHIFT: u32 = 29;
 const BINDING_PAYLOAD_MASK: u32 = (1u32 << BINDING_SHIFT) - 1;
@@ -182,9 +182,27 @@ pub(crate) struct MappedRows {
     sig_table: u16,
     signatures: &'static [u8],
     len: usize,
+    /// Optional per-image mask restricting resolved IR declarations to the target's actual import closure.
+    allowed_modules: Option<Box<[bool]>>,
 }
 
 impl MappedRows {
+    /// Restrict decoded IR declarations to images marked `true` in `mask`.
+    pub(crate) fn set_allowed_modules(&mut self, mask: Box<[bool]>) {
+        self.allowed_modules = Some(mask);
+    }
+
+    #[inline(always)]
+    fn is_allowed_region(&self, decl_region: u32) -> bool {
+        match &self.allowed_modules {
+            None => true,
+            Some(mask) => {
+                decl_region == u32::MAX
+                    || mask.get((decl_region / 2) as usize).copied().unwrap_or(false)
+            }
+        }
+    }
+
     /// Both sidecars are whole, permanent, read-only file mappings.
     pub(crate) fn release_pages(&self) {
         crate::region::release_arena_slice(self.rows);
@@ -219,24 +237,50 @@ impl MappedRows {
     }
 
     #[inline]
-    pub(crate) fn decl_addr_at(&self, id: usize) -> usize {
+    pub(crate) fn decl_addr_at(&self, id: usize) -> Option<usize> {
         let base = id * FLAT_ROW_BYTES;
         let chunk = &self.rows[base..base + FLAT_ROW_BYTES];
         let region = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
+        if !self.is_allowed_region(region) {
+            return None;
+        }
         let offset = u64::from_le_bytes([chunk[16], chunk[17], chunk[18], chunk[19], chunk[20], chunk[21], chunk[22], chunk[23]]);
-        if region == u32::MAX {
+        Some(if region == u32::MAX {
             offset as usize
         } else {
             self.regions[region as usize].begin + offset as usize
-        }
+        })
     }
 
     #[inline(always)]
     pub(crate) fn is_pure_ir_at(&self, id: usize) -> bool {
         let base = id * FLAT_ROW_BYTES;
         let chunk = &self.rows[base..base + FLAT_ROW_BYTES];
+        let decl_region = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
+        if !self.is_allowed_region(decl_region) {
+            return false;
+        }
         let binding_word = u32::from_le_bytes([chunk[28], chunk[29], chunk[30], chunk[31]]);
         (binding_word & !BINDING_PAYLOAD_MASK) == BINDING_IR
+    }
+
+    /// `(arity, is_extern, is_registered_binding, is_missing)` for row `id` without decoding `Fun<H>`
+    /// or touching IR image pages.
+    #[inline(always)]
+    pub(crate) fn quick_slot_info(&self, id: usize) -> (u16, bool, bool, bool) {
+        let base = id * FLAT_ROW_BYTES;
+        let chunk = &self.rows[base..base + FLAT_ROW_BYTES];
+        let decl_region = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
+        let binding_word = u32::from_le_bytes([chunk[28], chunk[29], chunk[30], chunk[31]]);
+        let tag = binding_word & !BINDING_PAYLOAD_MASK;
+        if !self.is_allowed_region(decl_region) {
+            return (0, true, tag == BINDING_REGISTERED, true);
+        }
+        let signature = u32::from_le_bytes([chunk[24], chunk[25], chunk[26], chunk[27]]) as usize;
+        let sig = &self.signatures[signature..];
+        let is_extern = sig[0] != 0;
+        let arity = u16::from_le_bytes([sig[2], sig[3]]);
+        (arity, is_extern, tag == BINDING_REGISTERED, tag == BINDING_MISSING)
     }
 
     #[inline]
@@ -246,11 +290,18 @@ impl MappedRows {
         let name_region = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
         let decl_region = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
         let name_offset = u64::from_le_bytes([chunk[8], chunk[9], chunk[10], chunk[11], chunk[12], chunk[13], chunk[14], chunk[15]]);
+        let name = self.resolve_raw(name_region, name_offset).expect("ir-rows name location");
+        if !self.is_allowed_region(decl_region) {
+            let (kind, host) = registered
+                .get(&(id as u32))
+                .cloned()
+                .unwrap_or((Kind::Missing, false));
+            return Fun::new_deferred(name, None, kind, host);
+        }
         let decl_offset = u64::from_le_bytes([chunk[16], chunk[17], chunk[18], chunk[19], chunk[20], chunk[21], chunk[22], chunk[23]]);
         let signature = u32::from_le_bytes([chunk[24], chunk[25], chunk[26], chunk[27]]);
         let binding_word = u32::from_le_bytes([chunk[28], chunk[29], chunk[30], chunk[31]]);
         assert!((signature as usize) < self.signatures.len(), "ir-rows signature offset out of bounds");
-        let name = self.resolve_raw(name_region, name_offset).expect("ir-rows name location");
         let source = self.resolve_raw(decl_region, decl_offset).expect("ir-rows decl location");
         assert!(!source.is_scalar(), "ir-rows decl is scalar");
         let payload = binding_word & BINDING_PAYLOAD_MASK;
@@ -312,6 +363,10 @@ struct Directory {
     /// Function IDs whose binding is `BINDING_REGISTERED` (host overrides and runtime primitives), resolved eagerly
     /// while all other rows decode lazily from the `mmap`ped `ir-rows` sidecar.
     registered_ids: Vec<u32>,
+    /// Unconditional cross-module duplicate IR declaration or `@[export]` symbol pairs `(a, b)` in `0..modules.len()`.
+    ir_dup_collisions: Vec<(u32, u32)>,
+    /// Unconditional cross-module `(provider_mod, consumer_mod)` pairs from `@[extern]`->`@[export]` and `[init]` links.
+    extern_links: Vec<(u32, u32)>,
 }
 
 pub(super) struct PrefixRestore {
@@ -319,6 +374,8 @@ pub(super) struct PrefixRestore {
     pub(super) fns: usize,
     pub(super) name_hashes: Vec<u64>,
     pub(super) exports: Vec<(String, u32)>,
+    pub(super) ir_dup_collisions: Vec<(u32, u32)>,
+    pub(super) extern_links: Vec<(u32, u32)>,
     pub(super) signatures: &'static [u8],
     pub(super) row_sig_offsets: Vec<u32>,
 }
@@ -379,11 +436,9 @@ impl Cache {
         Ok(false)
     }
 
-    /// Search `im.startup_search_dirs` for the longest matching prefix cache (`0..p`) so extending a dependency
-    /// set (e.g. toolchain -> toolchain + deps) touches zero IR pages of modules `0..p`.
-    pub(super) fn restore_prefix<H: Host>(&self, rt: &mut Rt<H>, im: &Images) -> Result<Option<PrefixRestore>, Error> {
+    fn find_best_prefix_candidate(&self, im: &Images) -> Option<(usize, PathBuf, Directory)> {
         if !self.no_first_order || im.startup_search_dirs.is_empty() {
-            return Ok(None);
+            return None;
         }
         let fps: Vec<[u8; 32]> = im.modules().iter().map(|m| m.ir.fingerprint).collect();
         let mut best: Option<(usize, PathBuf, Directory)> = None;
@@ -404,10 +459,21 @@ impl Cache {
             }
             false
         };
-        if !im.startup_prefix_keys.is_empty() {
+        let keyed = !im.startup_prefix_keys.is_empty() || im.startup_prefix_key_salt.is_some();
+        let lazy_pkeys: Vec<blake3::Hash>;
+        let prefix_keys: &[blake3::Hash] = if !im.startup_prefix_keys.is_empty() {
+            &im.startup_prefix_keys
+        } else if let Some(salt) = im.startup_prefix_key_salt {
+            lazy_pkeys = im.compute_startup_prefix_keys(salt);
+            &lazy_pkeys
+        } else {
+            &[]
+        };
+        if keyed {
             // Check direct `<toolchain>/startup/ir-functions.bin` files first, then look up only the exact
             // hex directory names corresponding to prefixes `modules[..p]` (longest first) instead of reading
-            // every unrelated entry in `~/.cache/leap/startup`.
+            // every unrelated entry in `~/.cache/leap/startup`. Never fall back to an unrestricted scan when
+            // startup prefix keys are in use (including when keys were deferred on an exact `olean-entries.bin` hit).
             let mut root_dirs: Vec<(&PathBuf, FxHashSet<String>)> = Vec::with_capacity(im.startup_search_dirs.len());
             for root in &im.startup_search_dirs {
                 let direct = root.join("ir-functions.bin");
@@ -424,16 +490,31 @@ impl Cache {
                 }
                 root_dirs.push((root, names));
             }
-            for p in (1..=im.startup_prefix_keys.len().min(fps.len())).rev() {
+            let zeros = [0u8; 256];
+            for p in (1..prefix_keys.len().min(fps.len())).rev() {
                 if best.as_ref().is_some_and(|(bp, _, _)| *bp >= p) {
                     break;
                 }
-                let pkey = im.startup_prefix_keys[p - 1];
+                let pkey = prefix_keys[p - 1];
                 let dir_name = crate::native::hex(&pkey.as_bytes()[..16]);
+                let mut expected: Option<blake3::Hash> = None;
                 for (root, names) in &root_dirs {
                     if !names.contains(&dir_name) { continue; }
                     let cand = root.join(&dir_name).join("ir-functions.bin");
-                    if cand.is_file() && try_candidate(cand, None, &mut best) {
+                    if !cand.is_file() { continue; }
+                    let exp = *expected.get_or_insert_with(|| {
+                        let mut kh = blake3::Hasher::new();
+                        kh.update(pkey.as_bytes());
+                        let mut rem = p;
+                        while rem > 0 {
+                            let step = rem.min(zeros.len());
+                            kh.update(&zeros[..step]);
+                            rem -= step;
+                        }
+                        kh.update(&self.registrations_hash);
+                        kh.finalize()
+                    });
+                    if try_candidate(cand, Some(exp), &mut best) {
                         break;
                     }
                 }
@@ -454,7 +535,13 @@ impl Cache {
                 }
             }
         }
-        let Some((_, cand_path, dir)) = best else { return Ok(None) };
+        best
+    }
+
+    /// Search `im.startup_search_dirs` for the longest matching prefix cache (`0..p`) so extending a dependency
+    /// set (e.g. toolchain -> toolchain + deps) touches zero IR pages of modules `0..p`.
+    pub(super) fn restore_prefix<H: Host>(&self, rt: &mut Rt<H>, im: &Images) -> Result<Option<PrefixRestore>, Error> {
+        let Some((_, cand_path, dir)) = self.find_best_prefix_candidate(im) else { return Ok(None) };
         Self::apply_directory(rt, im, dir, &cand_path, true)
     }
 
@@ -478,6 +565,7 @@ impl Cache {
             || dir.inits.iter().chain(&dir.reduced).chain(&dir.exported).any(|(a, b)| !valid(a) || !valid(b))
             || dir.exports.iter().any(|(_, id)| !valid(id))
             || dir.registered_ids.iter().any(|id| !valid(id))
+            || dir.ir_dup_collisions.iter().chain(&dir.extern_links).any(|&(a, b)| (a as usize) >= dir.modules.len() || (b as usize) >= dir.modules.len())
         {
             return Ok(None);
         }
@@ -496,6 +584,7 @@ impl Cache {
                 sig_table,
                 signatures,
                 len: n,
+                allowed_modules: None,
             };
             let mut registered = FxHashMap::with_capacity_and_hasher(dir.registered_ids.len(), Default::default());
             for &id in &dir.registered_ids {
@@ -554,11 +643,15 @@ impl Cache {
         rt.reduced_original = dir.reduced;
         rt.exported_original = dir.exported;
         rt.export_symbols = std::sync::Arc::new(dir.exports.iter().cloned().collect());
+        rt.ir_dup_collisions = dir.ir_dup_collisions.clone();
+        rt.extern_links = dir.extern_links.clone();
         Ok(Some(PrefixRestore {
             modules: dir.modules.len(),
             fns: n,
             name_hashes,
             exports: if need_prefix { dir.exports } else { Vec::new() },
+            ir_dup_collisions: if need_prefix { dir.ir_dup_collisions } else { Vec::new() },
+            extern_links: if need_prefix { dir.extern_links } else { Vec::new() },
             signatures,
             row_sig_offsets,
         }))
@@ -649,6 +742,8 @@ impl Cache {
             exported: rt.exported_original.clone(),
             exports,
             registered_ids,
+            ir_dup_collisions: rt.ir_dup_collisions.clone(),
+            extern_links: rt.extern_links.clone(),
         };
         let payload = bincode::serialize(&dir).expect("serialize imported IR directory");
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -715,5 +810,145 @@ fn map_readonly_file(path: &std::path::Path, len: u64, random: bool) -> Result<O
         let advice = if random { libc::MADV_RANDOM } else { libc::MADV_SEQUENTIAL };
         if libc::madvise(at, size, advice) != 0 { return Err(io::Error::last_os_error().into()); }
         Ok(Some(std::slice::from_raw_parts(at as *const u8, size)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct NoHost;
+    impl Host for NoHost {
+        fn can_hold_local_handles(&self) -> bool { false }
+        fn ext_tag(_: &mut Rt<Self>, _: Ref<'_>) -> crate::interp::R<usize> {
+            crate::interp::trap("external object")
+        }
+        fn ext_proj<'a>(_: &mut Rt<Self>, _: Ref<'a>, _: usize) -> crate::interp::R<Ref<'a>> {
+            crate::interp::trap("external object")
+        }
+        fn ext_sproj(_: &mut Rt<Self>, _: Ref<'_>, _: usize, _: usize) -> crate::interp::R<u64> {
+            crate::interp::trap("external object")
+        }
+    }
+
+    fn write_dir_file(path: &std::path::Path, key: blake3::Hash, dir: &Directory) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        let payload = bincode::serialize(dir).unwrap();
+        let mut bytes = Vec::with_capacity(64 + payload.len());
+        bytes.extend_from_slice(key.as_bytes());
+        bytes.extend_from_slice(blake3::hash(&payload).as_bytes());
+        bytes.extend_from_slice(&payload);
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    fn make_dummy_dir(modules: Vec<[u8; 32]>, registrations_hash: [u8; 32]) -> Directory {
+        Directory {
+            version: DIRECTORY_FORMAT_VERSION,
+            modules,
+            registrations_hash,
+            row_count: 0,
+            rows_file: ([0; 32], 0),
+            hashes_file: ([0; 32], 0),
+            slots_file: ([0; 32], 8, 1),
+            signatures: ([0; 32], 0),
+            inits: FxHashMap::default(),
+            init_order: Vec::new(),
+            init_origins: Vec::new(),
+            reduced: FxHashMap::default(),
+            exported: FxHashMap::default(),
+            exports: Vec::new(),
+            registered_ids: Vec::new(),
+            ir_dup_collisions: Vec::new(),
+            extern_links: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn deferred_prefix_keys_reject_unrelated_same_ir_cache_on_exact_ir_failure() {
+        let dir = std::env::temp_dir().join(format!("leap-rt-deferred-pkeys-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("startup");
+        std::fs::create_dir_all(&root).unwrap();
+
+        let ir_a = *blake3::hash(b"ir-a").as_bytes();
+        let ir_b = *blake3::hash(b"ir-b").as_bytes();
+        let olean_a_current = *blake3::hash(b"olean-a-current").as_bytes();
+        let olean_a_other = *blake3::hash(b"olean-a-other").as_bytes();
+        let olean_b = *blake3::hash(b"olean-b").as_bytes();
+
+        let mut im = Images::from_test_modules(&[("ModA", ir_a, olean_a_current), ("ModB", ir_b, olean_b)]);
+        let salt = "test-image-cache-id";
+        let expected_pkeys = im.compute_startup_prefix_keys(salt);
+        assert_eq!(expected_pkeys.len(), 2);
+        let exact_identity = expected_pkeys[1];
+        let exact_dir_name = crate::native::hex(&exact_identity.as_bytes()[..16]);
+        let exact_path = root.join(&exact_dir_name).join("ir-functions.bin");
+
+        // Defer startup_prefix_keys (exact `olean-entries.bin` hit), leaving only `startup_prefix_key_salt`.
+        im.registration_cache = Some((exact_path.clone(), exact_identity));
+        im.startup_search_dirs = vec![root.clone()];
+        im.startup_prefix_keys.clear();
+        im.startup_prefix_key_salt = Some(salt);
+
+        let rt = Rt::new(NoHost);
+        let cache = Cache::new(&rt, &im, &[false, false]).expect("cache");
+
+        // Exact IR file exists on disk (as after a valid olean-entries.bin hit) but is truncated and rejected.
+        std::fs::create_dir_all(exact_path.parent().unwrap()).unwrap();
+        std::fs::write(&exact_path, b"truncated").unwrap();
+        let mut rt_restore = Rt::new(NoHost);
+        assert!(!cache.restore(&mut rt_restore, &im).unwrap());
+
+        // Write an unrelated hashed cache directory with the EXACT same IR fingerprints and registrations_hash,
+        // but for a different olean[2] entry fingerprint (`olean_a_other`).
+        let other_im = Images::from_test_modules(&[("ModA", ir_a, olean_a_other), ("ModB", ir_b, olean_b)]);
+        let other_pkeys = other_im.compute_startup_prefix_keys(salt);
+        let other_dir_name = crate::native::hex(&other_pkeys[1].as_bytes()[..16]);
+        assert_ne!(other_dir_name, exact_dir_name);
+        let other_cache_key = {
+            let mut h = blake3::Hasher::new();
+            h.update(other_pkeys[1].as_bytes());
+            h.update(&[0u8; 2]);
+            h.update(&cache.registrations_hash);
+            h.finalize()
+        };
+        write_dir_file(
+            &root.join(&other_dir_name).join("ir-functions.bin"),
+            other_cache_key,
+            &make_dummy_dir(vec![ir_a, ir_b], cache.registrations_hash),
+        );
+
+        // Lazy keyed prefix lookup must NOT accept the unrelated same-IR/different-entries hashed directory.
+        assert!(cache.find_best_prefix_candidate(&im).is_none());
+
+        // Also cover a syntactically valid exact IR file whose sidecar is missing: `restore` must reject it,
+        // and lazy keyed prefix lookup (even while the broken exact file stays on disk) still ignores the
+        // unrelated hashed directory and falls back only to a matching keyed prefix.
+        write_dir_file(&exact_path, cache.key, &make_dummy_dir(vec![ir_a, ir_b], cache.registrations_hash));
+        assert!(!cache.restore(&mut rt_restore, &im).unwrap());
+        assert!(cache.find_best_prefix_candidate(&im).is_none());
+        assert!(cache.restore_prefix(&mut rt_restore, &im).unwrap().is_none());
+
+        // Writing a matching keyed prefix cache for `[ModA]` with `olean_a_current` must be found lazily.
+        let prefix1_dir_name = crate::native::hex(&expected_pkeys[0].as_bytes()[..16]);
+        let prefix1_cache_key = {
+            let mut h = blake3::Hasher::new();
+            h.update(expected_pkeys[0].as_bytes());
+            h.update(&[0u8; 1]);
+            h.update(&cache.registrations_hash);
+            h.finalize()
+        };
+        write_dir_file(
+            &root.join(&prefix1_dir_name).join("ir-functions.bin"),
+            prefix1_cache_key,
+            &make_dummy_dir(vec![ir_a], cache.registrations_hash),
+        );
+        let (p, path, _) = cache.find_best_prefix_candidate(&im).expect("keyed prefix match");
+        assert_eq!(p, 1);
+        assert_eq!(path, root.join(&prefix1_dir_name).join("ir-functions.bin"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

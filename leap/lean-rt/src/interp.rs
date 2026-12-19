@@ -690,7 +690,7 @@ impl<H: Host> ImportedFunctions<H> {
     fn quick_decl_addr(&self, id: usize) -> Option<usize> {
         match &self.storage {
             ImportedStorage::Eager(fns) => fns[id].head.as_ref().map(Head::source_addr),
-            ImportedStorage::Mapped { src, .. } => Some(src.decl_addr_at(id)),
+            ImportedStorage::Mapped { src, .. } => src.decl_addr_at(id),
         }
     }
 
@@ -710,6 +710,28 @@ impl<H: Host> ImportedFunctions<H> {
                 chunks[id / FN_CHUNK].get().and_then(|c| c[id % FN_CHUNK].native)
             }
         }
+    }
+
+    #[inline(always)]
+    fn quick_slot_meta(&self, id: usize) -> (u16, bool, bool, bool) {
+        match &self.storage {
+            ImportedStorage::Eager(fns) => fun_slot_meta(&fns[id]),
+            ImportedStorage::Mapped { src, registered, .. } => {
+                let (arity, is_extern, is_registered, is_missing) = src.quick_slot_info(id);
+                let is_prim = is_registered && registered.get(&(id as u32)).is_some_and(|(k, _)| k.is_prim());
+                (arity, is_extern, is_prim, is_missing)
+            }
+        }
+    }
+}
+
+#[inline(always)]
+fn fun_slot_meta<H: Host>(fun: &Fun<H>) -> (u16, bool, bool, bool) {
+    let is_prim = fun.kind.is_prim();
+    let is_missing = matches!(fun.kind, Kind::Missing);
+    match &fun.head {
+        Some(h) => (u16::try_from(h.params_len()).unwrap_or(0), h.is_extern(), is_prim, is_missing),
+        None => (0, true, is_prim, true),
     }
 }
 
@@ -849,6 +871,21 @@ impl<H: Host> Functions<H> {
             }
         } else {
             self.added[id - n].native
+        }
+    }
+
+    /// `(arity, is_extern, is_prim, is_missing)` for function `id` without materializing untouched `Mapped` chunks.
+    #[inline(always)]
+    pub(crate) fn quick_slot_meta(&self, id: usize) -> (u16, bool, bool, bool) {
+        let n = self.imported.len();
+        if id < n {
+            if !self.is_changed(id) {
+                self.imported.quick_slot_meta(id)
+            } else {
+                fun_slot_meta(&self.changed[&(id as u32)])
+            }
+        } else {
+            self.added.get(id - n).map_or((0, true, false, true), fun_slot_meta)
         }
     }
 
@@ -1246,6 +1283,10 @@ pub struct Rt<H: Host> {
     pub(crate) export_symbols: std::sync::Arc<FxHashMap<String, u32>>,
     /// Initializers: a nullary declaration's value is computed by the `IO` action of its `[init]` function.
     pub inits: FxHashMap<u32, u32>,
+    /// Unconditional cross-module duplicate IR declaration or `@[export]` symbol pairs `(a, b)`.
+    pub ir_dup_collisions: Vec<(u32, u32)>,
+    /// Unconditional cross-module `(provider_mod, consumer_mod)` pairs from `@[extern]`->`@[export]` and `[init]` links.
+    pub extern_links: Vec<(u32, u32)>,
     /// The regular `[init]` initializers of declarations whose module's initialization waits for an import
     /// ([`Rt::run_pending_init`]): until then, reading the declaration fails, as stock's interpreter refuses an
     /// uninitialized `[init]` declaration.
@@ -1354,7 +1395,55 @@ pub(crate) fn observe_str_capi(addr: usize) {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), export_symbols: std::sync::Arc::new(FxHashMap::default()), inits: FxHashMap::default(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Entries::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, fallback_native: FxHashMap::default(), prepared: None, taken: Default::default(), learning: None, directory_key: None, file_name_ptr: 0, file_name_observed: false, ref_undo_active: false, ref_undo_local_context: None, ref_undo: None, ref_undo_stack: Vec::new() }
+        Rt { registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), export_symbols: std::sync::Arc::new(FxHashMap::default()), inits: FxHashMap::default(), ir_dup_collisions: Vec::new(), extern_links: Vec::new(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Entries::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, fallback_native: FxHashMap::default(), prepared: None, taken: Default::default(), learning: None, directory_key: None, file_name_ptr: 0, file_name_observed: false, ref_undo_active: false, ref_undo_local_context: None, ref_undo: None, ref_undo_stack: Vec::new() }
+    }
+
+    /// Hide imported IR declarations and `@[export]` symbols belonging to images outside `in_scope`
+    /// so later workspace declarations cannot inherit heads or exports from unrelated shared-cache images.
+    /// Must be called right after `load::load`, before any imported functions are materialized or shared.
+    pub fn restrict_imported_modules(&mut self, im: &crate::images::Images, in_scope: &[bool]) {
+        {
+            let imported = std::sync::Arc::get_mut(&mut self.fns.imported)
+                .expect("unshared imported functions before startup restriction");
+            match &mut imported.storage {
+                ImportedStorage::Mapped { src, chunks, .. } => {
+                    debug_assert!(chunks.iter().all(|c| c.get().is_none()), "mapped chunks materialized before restriction");
+                    src.set_allowed_modules(in_scope.to_vec().into_boxed_slice());
+                }
+                ImportedStorage::Eager(fns) => {
+                    let regions = crate::load::Regions::new(im);
+                    for fun in fns.iter_mut() {
+                        if let Some(addr) = fun.head.as_ref().map(Head::source_addr)
+                            && let Some(loc) = regions.locate(addr)
+                            && loc.region != u32::MAX
+                            && !in_scope.get((loc.region / 2) as usize).copied().unwrap_or(false)
+                        {
+                            fun.head = None;
+                            if !fun.host && !fun.kind.is_prim() {
+                                fun.kind = Kind::Missing;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !self.export_symbols.is_empty() {
+            let filtered: FxHashMap<String, u32> = self
+                .export_symbols
+                .iter()
+                .filter(|&(_, &id)| self.fns.quick_decl_addr(id as usize).is_some())
+                .map(|(sym, &id)| (sym.clone(), id))
+                .collect();
+            self.export_symbols = std::sync::Arc::new(filtered);
+        }
+        self.reduced_original.retain(|&k, &mut v| {
+            self.fns.quick_decl_addr(k as usize).is_some()
+                && self.fns.quick_decl_addr(v as usize).is_some()
+        });
+        self.exported_original.retain(|&k, &mut v| {
+            self.fns.quick_decl_addr(k as usize).is_some()
+                && self.fns.quick_decl_addr(v as usize).is_some()
+        });
     }
 
     /// Track observations of the current module's `fileName` string object at `addr`.
@@ -1886,13 +1975,19 @@ impl<H: Host> Rt<H> {
 
     /// Add an IR declaration (a `Lean.IR.Decl` object).
     pub fn add_ir_decl(&mut self, d: Ref<'_, crate::views::IrDecl>) {
+        let _ = self.add_ir_decl_checked(d);
+    }
+
+    /// Add an IR declaration, returning `Some(existing_id)` when a declaration of the same name was already
+    /// registered (so the first declaration stays active).
+    pub(crate) fn add_ir_decl_checked(&mut self, d: Ref<'_, crate::views::IrDecl>) -> Option<u32> {
         let name = match d.view() {
             crate::views::IrDeclView::Fdecl(x) => x.f(),
             crate::views::IrDeclView::Extern(x) => x.f(),
         };
         let id = self.fun_id_of(name);
         if self.fns[id as usize].head.is_some() {
-            return;
+            return Some(id);
         }
         let f = &mut self.fns[id as usize];
         // `fun_id_of` resolves the registered implementation even before a declaration is available.
@@ -1914,6 +2009,7 @@ impl<H: Host> Rt<H> {
         }
         self.native_for_added(id, d.addr());
         self.learn_decl(id, d.addr());
+        None
     }
 
     /// Install `d` (a `Lean.IR.Decl`) in place of the declaration of the same name, its decoded code and constant
@@ -1924,9 +2020,6 @@ impl<H: Host> Rt<H> {
             crate::views::IrDeclView::Extern(x) => x.f(),
         };
         let id = self.fun_id_of(name);
-        let had_native = self.fns.quick_native(id as usize).is_some()
-            || self.entry_native(id).is_some()
-            || self.has_image_native(id);
         let f = &mut self.fns[id as usize];
         f.head = None;
         f.code = None;
@@ -1937,7 +2030,7 @@ impl<H: Host> Rt<H> {
         self.primitive_builtins.borrow_mut().remove(&id);
         self.add_ir_decl(d);
         self.refuse_signature_errors();
-        if had_native { self.link_native(); }
+        self.relink_native_for(id);
     }
 
     /// Run `f` from native code `n` (compiled from its declaration), which takes parameters or not.
@@ -1963,6 +2056,12 @@ impl<H: Host> Rt<H> {
     #[inline(always)]
     pub(crate) fn cache_entry_native(&mut self, f: u32, n: crate::native::NativeFn) {
         self.entry[f as usize] = Entry::Native(n);
+    }
+
+    /// Clear cached fast dispatch and inlining state for `f` so a subsequent call re-dispatches from `self.fns[f]`.
+    pub fn reset_entry(&mut self, f: u32) {
+        self.entry.set_slow(f as usize);
+        self.inline_bodies.remove(&f);
     }
 
     /// Record compiled native code `n` for `f`'s original Lean IR when `f` is replaced by a host override
@@ -2029,6 +2128,16 @@ impl<H: Host> Rt<H> {
     /// Whether `f`'s value is computed and cached (a constant).
     pub(crate) fn is_constant(&self, f: u32) -> bool {
         matches!(self.entry[f as usize], Entry::Const(_) | Entry::ConstShared(_))
+    }
+
+    /// Persistent cached value of constant `f` if already computed (`Entry::Const` only),
+    /// without allocating untouched entry chunks.
+    #[inline(always)]
+    pub(crate) fn persistent_const_value(&self, f: u32) -> Option<u64> {
+        match self.entry.get_copy(f as usize) {
+            Entry::Const(v) => Some(v),
+            _ => None,
+        }
     }
 
     /// A locally added or replaced constant whose value this runtime has already computed.
@@ -3895,6 +4004,42 @@ mod tests {
     fn obj_word(w: u64) -> Obj {
         // SAFETY: test helper wrapping an owned Lean value word returned by `Rt::call`.
         unsafe { Obj::from_word(w) }
+    }
+
+    #[test]
+    fn learned_flags_follow_names_into_the_runtime_directory() {
+        let mut rt = Rt::new(TestHost);
+        let mut set = crate::learned::LearnedSet::default();
+        let name = |s| Obj::<crate::views::Name>::of_str(s).persist();
+        let [f, g, h, imported] = ["Test.f", "Test.g", "Test.h", "Test.imported"].map(name);
+        rt.fun_id_of(name("Test.unreported"));
+        rt.fun_id_of(imported);
+        rt.finish_imports();
+        rt.compact_imported_index();
+        let [f_bytes, g_bytes, h_bytes, imported] = [f, g, h, imported].map(crate::native::encode_name);
+        let mut first = vec![
+            (f_bytes.clone(), 0, true), (f_bytes.clone(), 0, false), (g_bytes.clone(), 0, false),
+            (h_bytes.clone(), 1, false), (imported.clone(), 0, true),
+        ];
+        set.retain_new(&rt, &mut first);
+        assert_eq!(first, [
+            (f_bytes.clone(), 0, true), (g_bytes.clone(), 0, false),
+            (h_bytes.clone(), 1, false), (imported.clone(), 0, true),
+        ]);
+        rt.fun_id_of(f);
+        rt.fun_id_of(h);
+        let mut next = vec![
+            (f_bytes.clone(), 0, false), (f_bytes.clone(), 1, false), (f_bytes.clone(), 1, true),
+            (imported.clone(), 0, false),
+        ];
+        set.retain_new(&rt, &mut next);
+        assert_eq!(next, [(f_bytes.clone(), 1, true)]);
+        assert_eq!(set.unresolved_len(), 1, "only Test.g is still unknown");
+        let mut saved = set.persisted(&rt);
+        saved.sort();
+        let mut expected = [(f_bytes, true), (g_bytes, false), (h_bytes, false), (imported, true)];
+        expected.sort();
+        assert_eq!(saved, expected);
     }
 
     #[test]

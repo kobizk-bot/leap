@@ -529,6 +529,58 @@ impl Meta {
         r
     }
 
+    /// Pass 1 only (`instantiate_direct_fn`): expand direct and universe-level assignments with
+    /// write-back, leaving delayed-assigned metavariables unexpanded while pre-normalizing their
+    /// pending goals. Returns `(result, has_updateable_delayed)`.
+    pub fn instantiate_direct_pass1(&mut self, e: Expr) -> (Expr, bool) {
+        if !self.st.ex.has_any_mvar(e) {
+            return (e, false);
+        }
+        if self.dassign.is_empty() && self.imv_memo.len() < 262_144 {
+            let v = self.imv_direct_uncached_in::<false>(e);
+            let value = if v == e { v } else { self.fvars_in_context(self.lctx, v) };
+            return (value, false);
+        }
+        let mut cache = self.st.pool.take();
+        let mut already_norm: FxHashMap<u32, (Expr, bool)> = FxHashMap::default();
+        let (e1, has_del) = self.imv_pass1(e, &mut cache, &mut already_norm);
+        self.st.pool.give(cache);
+        let value = if e1 == e { e1 } else { self.fvars_in_context(self.lctx, e1) };
+        (value, has_del)
+    }
+
+    /// Pre-normalize `mid`'s delayed pending goal with pass-1 direct/level write-back (matching
+    /// `imv_pass1_uncached_in`), returning whether `mid` has a delayed assignment whose pending
+    /// goal is currently assigned.
+    pub fn prenorm_delayed_pending(&mut self, mid: u32) -> bool {
+        let Some(pending) = self.dassign.get(&mid).map(|d| d.pending) else {
+            return false;
+        };
+        let Some(pv) = self.assignment(pending) else {
+            return false;
+        };
+        let mut cache = self.st.pool.take();
+        let mut already_norm: FxHashMap<u32, (Expr, bool)> = FxHashMap::default();
+        let _ = self.get_assignment_pass1(pending, pv, &mut cache, &mut already_norm);
+        self.st.pool.give(cache);
+        true
+    }
+
+    /// Outer-mode write-back of a normalized pending goal's assignment in its declaration's local
+    /// context (matching `DelayedPass2::get_assignment`). Returns `true` if the stored assignment changed.
+    pub fn normalize_pending_assignment(&mut self, mid: u32, new_val: Expr) -> bool {
+        if let Some(old) = self.assignment(mid)
+            && old != new_val
+        {
+            let v = self.fvars_in_context(self.mdecl(mid).lctx, new_val);
+            if v != old {
+                self.reassign_delayed_wb(mid, v);
+                return true;
+            }
+        }
+        false
+    }
+
     /// Whether `e` mentions an unassigned (and not delayed-instantiable) metavariable.
     pub fn has_unassigned_mvar(&mut self, e: Expr) -> bool {
         let e = self.instantiate_mvars(e);
@@ -2032,7 +2084,9 @@ impl<'a> DelayedPass2<'a> {
             let a_new = self.visit(a);
             if a_new != a {
                 let a_new = self.m.fvars_in_context(self.m.mdecl(mid).lctx, a_new);
-                self.m.reassign_pub(mid, a_new);
+                if a_new != a {
+                    self.m.reassign_delayed_wb(mid, a_new);
+                }
                 return Some(a_new);
             }
             Some(a)

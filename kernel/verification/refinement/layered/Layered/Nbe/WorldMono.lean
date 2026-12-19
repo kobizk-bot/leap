@@ -281,6 +281,7 @@ theorem TagRel.mono {fits fits' : Std.U32 → nbe.Class → Prop} (hf : ∀ n c,
   | loc _ ih => exact .loc ih
   | const h1 h2 => exact .const (hf _ _ h1) (hf _ _ h2)
   | proj _ ih => exact .proj ih
+  | stuck _ ih => exact .stuck ih
   | nil => exact .nil
   | cons _ _ ih1 ih2 => exact .cons ih1 ih2
   | env _ ih => exact .env ih
@@ -339,7 +340,7 @@ theorem Derives.mono_world {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ f
   | letE h1 _ _ ih1 ih2 => intro _ hX; exact .letE (by wm hX h1) (ih1 hX) (ih2 hX)
   | proj h1 _ _ ih1 ih2 => intro _ hX; exact .proj (by wm hX h1) (ih1 hX) (ih2 hX)
   | beta _ ih => intro _ hX; exact .beta (ih hX)
-  | succLit h1 => intro _ hX; exact .succLit (by wm hX h1)
+  | stuckApp h1 => intro _ hX; exact .stuckApp h1
   | neutralApp h1 => intro _ hX; exact .neutralApp (by wm hX h1)
   | applySpineNil => intro _ hX; exact .applySpineNil
   | applySpineCons _ _ ih1 ih2 => intro _ hX; exact .applySpineCons (ih1 hX) (ih2 hX)
@@ -361,6 +362,8 @@ theorem Derives.mono_world {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ f
   | whnfStep _ _ ih1 ih2 => intro _ hX; exact .whnfStep (ih1 hX) (ih2 hX)
   | stepLocal _ _ h3 ih1 ih2 => intro _ hX; exact .stepLocal (ih1 hX) (ih2 hX) (by wm hX h3)
   | stepProj _ _ _ ih1 ih2 ih3 => intro _ hX; exact .stepProj (ih1 hX) (ih2 hX) (ih3 hX)
+  | stepSucc h1 h2 h3 h4 h5 _ ih =>
+    intro _ hX; exact .stepSucc (by wm hX h1) (by wm hX h2) (by wm hX h3) (by wm hX h4) (by wm hX h5) (ih hX)
   | stepNative h1 h2 h3 _ _ h6 ih1 ih2 => intro _ hX; exact .stepNative (by wm hX h1) (by wm hX h2) (by wm hX h3) (ih1 hX) (ih2 hX) (by wm hX h6)
   | stepDelta h1 h2 h3 h4 h5 _ _ ih1 ih2 => intro _ hX; exact .stepDelta (by wm hX h1) (by wm hX h2) (by wm hX h3) (by wm hX h4) (by wm hX h5) (ih1 hX) (ih2 hX)
   | stepIota h1 h2 h3 h4 _ _ _ _ h9 h10 h11 h12 h13 _ h15 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 =>
@@ -406,14 +409,9 @@ theorem Derives.mono_world {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ f
   | convStepR _ _ _ ih1 ih2 ih3 => intro _ hX; exact .convStepR (ih1 hX) (fun hd => ih2 hd hX) (fun hd => ih3 hd hX)
   | convWhnfL _ _ _ ih1 ih2 ih3 => intro _ hX; exact .convWhnfL (ih1 hX) (fun hd => ih2 hd hX) (fun hd => ih3 hd hX)
   | convWhnfR _ _ _ ih1 ih2 ih3 => intro _ hX; exact .convWhnfR (ih1 hX) (fun hd => ih2 hd hX) (fun hd => ih3 hd hX)
-  | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 =>
+  | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     intro _ hX; exact .convLam (ih1 hX) (ih2 hX) (fun hd => ih3 hd hX) (fun hd => ih4 hd hX) (by wm hX h5) (by wm hX h6) (by wm hX h7) (by wm hX h8)
-      (ih5 hX) (ih6 hX) (ih7 hX) (fun hd => ih8 hd hX) (fun hd => ih9 hd hX)
-  | convLamNested _ _ _ _ h5 h6 h7 h8 _ _ h11 h12 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    intro _ hX; exact .convLamNested (ih1 hX) (ih2 hX) (fun hd => ih3 hd hX) (fun hd => ih4 hd hX) (by wm hX h5) (by wm hX h6) (by wm hX h7) (by wm hX h8)
-      (ih5 hX) (ih6 hX) (by wm hX h11) (by wm hX h12) (fun hd => ih7 hd hX) (fun hd => ih8 hd hX)
-  | bodiesTyped _ _ _ _ ih1 ih2 ih3 ih4 =>
-    intro _ hX; exact .bodiesTyped (ih1 hX) (ih2 hX) (fun hd => ih3 hd hX) (fun hd => ih4 hd hX)
+      (ih5 hX) (ih6 hX) (fun hd => ih7 hd hX) (fun hd => ih8 hd hX)
   | convPi h1 h2 _ _ _ _ h7 h8 h9 h10 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     intro _ hX; exact .convPi (by wm hX h1) (by wm hX h2) (ih1 hX) (ih2 hX) (fun hd => ih3 hd hX) (fun hd => ih4 hd hX) (by wm hX h7) (by wm hX h8) (by wm hX h9) (by wm hX h10)
       (ih5 hX) (ih6 hX) (fun hd => ih7 hd hX) (fun hd => ih8 hd hX)
@@ -423,6 +421,8 @@ theorem Derives.mono_world {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ f
   | convNeutral h1 _ ih => intro _ hX; exact .convNeutral (by wm hX h1) (ih hX)
   | convProj _ _ _ ih1 ih2 ih3 =>
     intro _ hX; exact .convProj (fun hd => ih1 hd hX) (fun hd => ih2 hd hX) (ih3 hX)
+  | convStuck _ _ _ ih1 ih2 ih3 =>
+    intro _ hX; exact .convStuck (fun hd => ih1 hd hX) (fun hd => ih2 hd hX) (ih3 hX)
   | convStrEq h1 h2 => intro _ hX; exact .convStrEq (by wm hX h1) (by wm hX h2)
   | convNatZero h1 h2 => intro _ hX; exact .convNatZero (by wm hX h1) (by wm hX h2)
   | convNatPred h1 h2 _ _ ih1 ih2 =>
@@ -485,6 +485,7 @@ theorem Derives.mono_world {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ f
   | headLoc => intro _ hX; exact .headLoc
   | headConst h1 h2 h3 _ ih => intro _ hX; exact .headConst (by wm hX h1) (by wm hX h2) (by wm hX h3) (ih hX)
   | headProj _ _ ih1 ih2 => intro _ hX; exact .headProj (ih1 hX) (ih2 hX)
+  | headStuck _ ih => intro _ hX; exact .headStuck (ih hX)
   | inferBound h1 h2 _ ih => intro _ hX; exact .inferBound (by wm hX h1) (by wm hX h2) (ih hX)
   | inferFree h1 h2 h3 => intro _ hX; exact .inferFree (by wm hX h1) (by wm hX h2) (by wm hX h3)
   | inferSort h1 h2 h3 => intro _ hX; exact .inferSort (by wm hX h1) (by wm hX h2) (fun hg => ⟨(h3 hg).1, fun hs => ((h3 hg).2 hs).mono_world hX⟩)

@@ -24,6 +24,7 @@ mutual
     | loc {id idx ty val} : CValMono ty → CHeadMono (.loc id idx ty val)
     | const {n us cls} : (∀ u ∈ us, Lvl.AllowedIn [] u) → CHeadMono (.const n us cls)
     | proj {owner field recv} : CValMono recv → CHeadMono (.proj owner field recv)
+    | stuck {fn} : CValMono fn → CHeadMono (.stuck fn)
 
   inductive CValMono : CVal → Prop where
     | neutral {h args} : CHeadMono h → (∀ (i : Nat) (hi : i < args.length), CValMono (args[i]'hi)) →
@@ -56,7 +57,7 @@ private theorem CValMono_of_apply_neutral {W : World} {Δ f a r}
     (hneu : f.IsNeutral) (hd : Derives W Δ (.apply f a r)) : CValMono r := by
   cases hd with
   | beta _ => cases hneu
-  | succLit _ => exact .nat
+  | stuckApp hs => cases f <;> simp [StuckHead] at hs <;> simp [CVal.IsNeutral] at hneu
   | @neutralApp _ h args _ _ =>
     cases hf with
     | neutral hh hargs =>
@@ -92,13 +93,13 @@ private theorem CValMono_of_strList {W : World} {Δ check cs r}
     have hChM := CValMono_of_apply_neutral hcnM .nat trivial ha2
     have hC1Neu : C1.IsNeutral := by
       cases ha1 with
-      | succLit _ => exact False.elim (by cases ha3)
+      | stuckApp hs => cases hs
       | neutralApp _ => trivial
     have hPM := CValMono_of_apply_neutral hC1M hChM hC1Neu ha3
     have hPNeu : P.IsNeutral := by
       cases ha3 with
       | beta _ => cases hC1Neu
-      | succLit _ => exact False.elim (by cases ha4)
+      | stuckApp hs => cases C1 <;> simp [StuckHead] at hs <;> simp [CVal.IsNeutral] at hC1Neu
       | neutralApp _ => trivial
     exact CValMono_of_apply_neutral hPM (ihL rfl) hPNeu ha4
   | _ => cases hf
@@ -125,6 +126,7 @@ private theorem CValMono_of_tagRel {fits}
   | loc _ iht => intro hm; cases hm with | loc h => exact .loc (iht h)
   | const _ _ => intro hm; cases hm with | const h => exact .const h
   | proj _ ihr => intro hm; cases hm with | proj h => exact .proj (ihr h)
+  | stuck _ ihf => intro hm; cases hm with | stuck h => exact .stuck (ihf h)
   | nil => intro _ _ hi; cases hi
   | cons _ _ iha ihr =>
     intro hm i hi
@@ -168,7 +170,7 @@ theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
   | proj h1 _ _ ih1 ih2 =>
     intro ps sc u p _; exact .proj h1 (ih1 ps sc u p trivial) (ih2 ps sc u p trivial)
   | beta _ ih => intro ps sc u p _; exact .beta (ih ps sc u p trivial)
-  | succLit h1 => intro _ _ _ _ _; exact .succLit h1
+  | stuckApp h1 => intro _ _ _ _ _; exact .stuckApp h1
   | neutralApp h1 => intro _ _ _ _ _; exact .neutralApp h1
   | applySpineNil => intro _ _ _ _ _; exact .applySpineNil
   | applySpineCons _ _ ih1 ih2 =>
@@ -209,9 +211,9 @@ theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
     rcases h6 with ⟨_, _, rfl⟩
     have hC1M := CValMono_of_apply_neutral hcoM hchM trivial ha1
     have hChM := CValMono_of_apply_neutral hcnM .nat trivial ha2
-    have hC1Neu : C1.IsNeutral := by cases ha1 with | succLit _ => cases ha3 | neutralApp _ => trivial
+    have hC1Neu : C1.IsNeutral := by cases ha1 with | stuckApp hs => cases hs | neutralApp _ => trivial
     have hPM := CValMono_of_apply_neutral hC1M hChM hC1Neu ha3
-    have hPNeu : P.IsNeutral := by cases ha3 with | beta _ => cases hC1Neu | succLit _ => cases ha4 | neutralApp _ => trivial
+    have hPNeu : P.IsNeutral := by cases ha3 with | beta _ => cases hC1Neu | stuckApp hs => (cases C1 <;> simp [StuckHead] at hs <;> simp [CVal.IsNeutral] at hC1Neu) | neutralApp _ => trivial
     exact ihV rfl ps sc u p ⟨hok, CValMono_of_apply_neutral hPM (CValMono_of_strList hL) hPNeu ha4⟩
   | strCtor h1 _ h3 h4 _ ihL ihA =>
     intro ps sc u p _; exact .strCtor h1 (ihL ps sc u p trivial) h3 h4 (ihA ps sc u p trivial)
@@ -225,6 +227,8 @@ theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
   | stepLocal _ _ h3 ih1 ih2 => intro ps sc u p _; exact .stepLocal (ih1 ps sc u p trivial) (ih2 ps sc u p trivial) h3
   | stepProj _ _ _ ih1 ih2 ih3 =>
     intro ps sc u p _; exact .stepProj (ih1 ps sc u p trivial) (ih2 ps sc u p trivial) (ih3 ps sc u p trivial)
+  | stepSucc h1 h2 h3 h4 h5 _ ih =>
+    intro ps sc u p _; exact .stepSucc h1 h2 h3 h4 h5 (ih ps sc u p trivial)
   | stepNative h1 h2 h3 _ _ h6 ih1 ih2 =>
     intro ps sc u p _; exact .stepNative h1 h2 h3 (ih1 ps sc u p trivial) (ih2 ps sc u p trivial) h6
   | stepDelta h1 h2 h3 h4 h5 _ _ ih1 ih2 =>
@@ -304,22 +308,12 @@ theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
   | convWhnfR _ _ _ ih1 ih2 ih3 =>
     intro ps sc u p _
     exact .convWhnfR (ih1 ps sc u p trivial) (fun hd => ih2 hd ps sc u p trivial) (fun hd => ih3 hd ps sc u p trivial)
-  | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 =>
+  | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     intro ps sc u p _
     exact .convLam (ih1 ps sc u p trivial) (ih2 ps sc u p trivial)
       (fun hd => ih3 hd ps sc u p trivial) (fun hd => ih4 hd ps sc u p trivial) h5 h6 h7 h8
-      (ih5 ps sc u p trivial) (ih6 ps sc u p trivial) (ih7 ps sc u p trivial)
-      (fun hd => ih8 hd ps sc u p trivial) (fun hd => ih9 hd ps sc u p trivial)
-  | convLamNested _ _ _ _ h5 h6 h7 h8 _ _ h11 h12 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    intro ps sc u p _
-    exact .convLamNested (ih1 ps sc u p trivial) (ih2 ps sc u p trivial)
-      (fun hd => ih3 hd ps sc u p trivial) (fun hd => ih4 hd ps sc u p trivial) h5 h6 h7 h8
-      (ih5 ps sc u p trivial) (ih6 ps sc u p trivial) h11 h12
+      (ih5 ps sc u p trivial) (ih6 ps sc u p trivial)
       (fun hd => ih7 hd ps sc u p trivial) (fun hd => ih8 hd ps sc u p trivial)
-  | bodiesTyped h1 h2 _ _ _ _ ih3 ih4 =>
-    intro ps sc u p _
-    exact .bodiesTyped (by simpa [Ctx.rescope] using h1) (by simpa [Ctx.rescope] using h2)
-      (fun hd => ih3 hd ps sc u p trivial) (fun hd => ih4 hd ps sc u p trivial)
   | convPi h1 h2 _ _ _ _ h7 h8 h9 h10 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     intro ps sc u p _
     exact .convPi h1 h2 (ih1 ps sc u p trivial) (ih2 ps sc u p trivial)
@@ -336,6 +330,10 @@ theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
   | convProj _ _ _ ih1 ih2 ih3 =>
     intro ps sc u p _
     exact .convProj (fun hd => ih1 hd ps sc u p trivial) (fun hd => ih2 hd ps sc u p trivial)
+      (ih3 ps sc u p trivial)
+  | convStuck _ _ _ ih1 ih2 ih3 =>
+    intro ps sc u p _
+    exact .convStuck (fun hd => ih1 hd ps sc u p trivial) (fun hd => ih2 hd ps sc u p trivial)
       (ih3 ps sc u p trivial)
   | convStrEq h1 h2 => intro _ _ _ _ _; exact .convStrEq h1 h2
   | convNatZero h1 h2 => intro _ _ _ _ _; exact .convNatZero h1 h2
@@ -454,6 +452,14 @@ theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
       rcases hok with ⟨hu, hm⟩
       cases hm with
       | proj hr => exact .headProj (ihV ps sc u p ⟨hu, hr⟩) (ihP ps sc u p hu)
+  | @headStuck Δ g f τ _ ihV =>
+    intro ps sc u p hok
+    cases g with
+    | io => exact .headStuck (ihV ps sc u p trivial)
+    | full =>
+      rcases hok with ⟨hu, hm⟩
+      cases hm with
+      | stuck hf => exact .headStuck (ihV ps sc u p ⟨hu, hf⟩)
   | inferBound h1 h2 _ ih => intro ps sc u p _; exact .inferBound h1 h2 (ih ps sc u p trivial)
   | inferFree h1 h2 h3 => intro _ _ _ _ _; exact .inferFree h1 h2 h3
   | @inferSort Δ g σ e j u0 h1 h2 hgate =>

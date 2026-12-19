@@ -6,7 +6,8 @@ derive_l014_teuc Engine.conv_types
 derive_l014_teuc Engine.conv
 derive_l014_teuc Engine.conv_inner
 derive_l014_teuc Engine.conv_inner_loop0
-derive_l014_teuc Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once
+derive_l014_teuc Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once
+derive_l014_teuc Engine.infer_for_conv
 split_l014_teuc Engine.conv_step 12
 split_l014_teuc Engine.conv_step 12
 split_l014_teuc Engine.conv_step 12
@@ -22,6 +23,14 @@ split_l014_teuc Engine.conv_step 12
 split_l014_teuc Engine.conv_step 12
 split_l014_teuc Engine.conv_step 12
 derive_l014_teuc Engine.conv_step
+split_l014_teuc Engine.conv_cold 24
+split_l014_teuc Engine.conv_cold 24
+split_l014_teuc Engine.conv_cold 12
+split_l014_teuc Engine.conv_cold 12
+split_l014_teuc Engine.conv_cold 12
+split_l014_teuc Engine.conv_cold 12
+split_l014_teuc Engine.conv_cold 12
+split_l014_teuc Engine.conv_cold 12
 derive_l014_teuc Engine.conv_cold
 derive_l014_teuc Engine.conv_unit
 derive_l014_teuc Engine.value_type

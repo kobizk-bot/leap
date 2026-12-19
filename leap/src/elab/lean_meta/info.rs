@@ -251,7 +251,7 @@ fn with_conv<C: Core, T>(rt: &mut Rt<H<C>>, f: impl FnOnce(&mut Conv, &mut Rt<H<
     r
 }
 
-fn empty_mctx_obj<C: Core>(rt: &mut Rt<H<C>>) -> R<Obj<MetavarContext>> {
+pub(super) fn empty_mctx_obj<C: Core>(rt: &mut Rt<H<C>>) -> R<Obj<MetavarContext>> {
     if let Some(m) = &rt.host.info_empty_mctx {
         return Ok(m.clone());
     }

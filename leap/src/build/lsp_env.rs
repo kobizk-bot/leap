@@ -729,7 +729,7 @@ impl LspBase {
             let key = crate::artifact::hex(&self.base_key);
             let persisted = lean_meta::load_persisted_learned(&key);
             if !persisted.is_empty() {
-                let (_, prepared, _) = lean_meta::absorb_learned(&mut cx.e, &persisted, &[]);
+                let (_, prepared, _, _) = lean_meta::absorb_learned(&mut cx.e, &persisted, &[], &[]);
                 if prepared > 0 {
                     lsp_phase("template: absorbed persisted learned");
                 }
@@ -778,23 +778,24 @@ impl LspBase {
     /// the build's zygote takes its lanes': the workers forked next inherit it instead of each preparing its own.
     pub(crate) fn absorb_learned(&mut self) {
         let Ok(files) = std::fs::read_dir(self.learned_dir()) else { return };
-        let (mut learned, mut slots) = (Vec::new(), Vec::new());
+        let (mut learned, mut slots, mut tables) = (Vec::new(), Vec::new(), Vec::new());
         for file in files.flatten() {
             let path = file.path();
             if path.extension().is_none_or(|x| x != "bin") { continue; }
             let Ok(bytes) = std::fs::read(&path) else { continue };
             let _ = std::fs::remove_file(&path);
-            let Ok((rows, resolved)) = bincode::deserialize::<lean_meta::Learned>(&bytes) else { continue };
+            let Ok((rows, resolved, init_tables)) = bincode::deserialize::<lean_meta::Learned>(&bytes) else { continue };
             learned.extend(rows);
             slots.extend(resolved);
+            tables.extend(init_tables);
         }
-        if learned.is_empty() && slots.is_empty() { return; }
+        if learned.is_empty() && slots.is_empty() && tables.is_empty() { return; }
         let persisted: Vec<(Vec<u8>, bool)> = learned.iter().map(|(n, _, c)| (n.clone(), *c)).collect();
-        let (_, prepared, _) = lean_meta::absorb_learned(&mut self.cx.e, &learned, &slots);
+        let (_, prepared, _, _) = lean_meta::absorb_learned(&mut self.cx.e, &learned, &slots, &tables);
         if !persisted.is_empty() {
             lean_meta::merge_persisted_learned(&crate::artifact::hex(&self.base_key), &persisted);
         }
-        drop((learned, slots, persisted));
+        drop((learned, slots, tables, persisted));
         if prepared > 0 {
             lean_meta::release_ir_pages(&mut self.cx.e);
         }
@@ -2034,7 +2035,7 @@ impl LspSession {
                         }
                         let mut later = Vec::new();
                         let mut later_packed = false;
-                        match super::driver::lint_command_sync(&mut self.cx.e, &self.cx.unloaded, &mut stages, &top_ref, &all, &mut self.consts, lint_in_place, kernel_ready) {
+                        match super::driver::lint_command_sync(&mut self.cx.e, &self.cx.unloaded, &mut stages, &top_ref, &all, &mut self.consts, lint_in_place, kernel_ready, true) {
                             Ok(l) => {
                                 lint_checked = l.waited;
                                 later = l.later;

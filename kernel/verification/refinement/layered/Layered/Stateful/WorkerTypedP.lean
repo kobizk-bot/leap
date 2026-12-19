@@ -1680,6 +1680,56 @@ private theorem workerQuote_binder {o : Option InputId} {rows : U32 → Option e
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         exact workerQuote_member1_binder_err hp1 hp2 hp3 hseg hDr hDb hDa hi1v hd2 hfa4 hbf
 
+private theorem workerQuote_member1_head_stuck {o : Option InputId} {rows : U32 → Option env.Decl}
+    {calls : ∀ i, QuoteIn i → Core pureSignature (QuoteResult i)}
+    {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {sp : U32} {v f : nbe.V} {es : List CVal}
+    {ch : CHead} {s : (nbe.Engine × nbe.Head × U32 × U32) ⊕ (core.result.Result U32 nbe.Fail × nbe.Engine)}
+    {q mid : Cursor pureSignature}
+    (ih : ∀ i x q out rest, calls i x q = .ok (out, rest) → quoteMemberSpec o rows i x q out rest)
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (flat : LevelMapBaseOK (quoteInputTerms 1 (v, en)))
+    (hinv : Inv (worldIn true en) G Δ en) (ho : OuterOKIn true rows en)
+    (hsv : (EngineRd en).slotVal v = some (.Neutral (.Stuck f) sp))
+    (hhr : Reads (EngineRd en) .head (.Stuck f) ch) (hspr : Reads (EngineRd en) .spine sp es)
+    (hbh : ch.Below en.d.val) (ha : (G.handles.val v).Allows Δ)
+    (hs :
+      let m : MBody pureSignature (Fin 4) QuoteIn QuoteResult
+          ((nbe.Engine × nbe.Head × U32 × U32) ⊕ (core.result.Result U32 nbe.Fail × nbe.Engine)) :=
+        (MBody.call (In := QuoteIn) (Out := QuoteResult) 0 (en, f)).bind fun a_1 =>
+          MBody.lift
+            (let (r, tupled_args1) := a_1
+            match r with
+            | core.result.Result.Ok val => Result.ok (Sum.inl (tupled_args1, nbe.Head.Stuck f, sp, val))
+            | core.result.Result.Err _ => Result.ok (Sum.inr (r, tupled_args1)))
+      m.evalWith calls m.entry q = .ok (s, mid)) :
+    (∃ G1 E hd' e1, s = .inl (E, hd', sp, e1) ∧ ReadbackPostIn true rows G Δ en E G1 ∧
+      e1.val < termLen E.t.scope ∧ QuoteCleanIn true E G1 Δ (fun W S F => CleanHead W S F ch) (.Ok e1) ∧
+      QuoteLitIn true E G1 Δ (fun W F => LitHead W strGate F ch) (.Ok e1)) ∨
+    (∃ G1 p, s = .inr p ∧ ReadbackPostIn true rows G Δ en p.2 G1 ∧ QuoteOut p.1 p.2 ∧
+      QuoteCleanIn true p.2 G1 Δ (fun W S F => CleanHead W S F ch) p.1 ∧
+      QuoteLitIn true p.2 G1 Δ (fun W F => LitHead W strGate F ch) p.1 ∧ (∀ f, p.1 = .Err f → FailureAt G1 Δ p.2 f)) := by
+  obtain ⟨⟨r1, en1⟩, after, hq, hs⟩ := bind_call_ok hs
+  obtain ⟨f0, rfl, hrf⟩ : ∃ f0, ch = .stuck f0 ∧ ReadsVal (EngineRd en) f f0 := by
+    cases hhr with
+    | stuck hrf => exact ⟨_, rfl, hrf⟩
+  have hbf : f0.Below en.d.val := by
+    cases hbh with
+    | stuck h0 => exact h0
+  have haf : (G.handles.val f).Allows Δ := by
+    obtain ⟨vs, hsph, _⟩ := SpineHandles.of_reads hspr
+    obtain ⟨hGv, _⟩ := hinv.neuOrigin v (.Stuck f) sp vs hsv hsph
+    rw [hGv] at ha
+    exact LocalOrigin.join_allows_left ha
+  obtain ⟨G1, hp1, hout1, hcl1, hli1, hfa1⟩ := (ih 0 _ q (r1, en1) after hq).2 legal flat hinv ho hrf hbf haf (Knot.point_self _ _)
+  obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
+  cases r1 with
+  | Err _ =>
+    cases Result.ok_injective finish
+    exact .inr ⟨G1, _, rfl, hp1, hout1, QuoteCleanIn.err, QuoteLitIn.err, hfa1⟩
+  | Ok val =>
+    cases Result.ok_injective finish
+    exact .inl ⟨G1, _, _, _, rfl, hp1, hout1 val rfl, hcl1, hli1⟩
+
 private theorem workerQuote_member1 {o : Option InputId} {rows : U32 → Option env.Decl} (x : QuoteIn 1) :
     Leap.Host.Occurrence.MBodySpec (quoteMemberSpec o rows) (quoteMemberSpec o rows 1 x) (quoteMembers 1 x) := by
   intro calls ih q out rest h
@@ -1769,6 +1819,8 @@ private theorem workerQuote_member1 {o : Option InputId} {rows : U32 → Option 
           cases Result.ok_injective finish
           obtain ⟨hp, hlt, hcl, hli⟩ := workerQuote_member1_proj_ok hp1 hout1 hcl1 hli1 afterLegal nodeRun
           exact .inl ⟨G1, _, _, _, rfl, hp, hlt, hcl, hli⟩
+      | Stuck f =>
+        exact workerQuote_member1_head_stuck ih legal flat hinv ho hsv hhr hspr hbh ha hs
       | Const n l c1 =>
         dsimp only at hs
         obtain ⟨_, _, hs⟩ := bind_lift_ok hs
@@ -1983,7 +2035,7 @@ theorem workerTypesAgree_readbackP {o : Option InputId} {rows : U32 → Option e
   obtain ⟨⟨result, mid⟩, after, convRun, run⟩ := body_bind_ok run
   obtain ⟨a, rx, bx, ax⟩ := vx
   obtain ⟨b, ry, by', ay⟩ := vy
-  obtain ⟨G₁, corePost, converted⟩ := Knot.engine_conv_types_soundP (engineWorld en) o q legal
+  obtain ⟨G₁, corePost, converted⟩ := Knot.engine_conv_entry_soundP (engineWorld en) o q legal
     inv rx ry bx by' ax ay (bodyAt_of convRun)
   have frame := ReadbackPostIn.of_engine (outer.toIn true) corePost
   obtain ⟨_, cut⟩ := body_prefix _ _ convRun

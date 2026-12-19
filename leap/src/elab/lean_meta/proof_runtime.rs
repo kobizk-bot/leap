@@ -13,6 +13,7 @@ pub(in crate::elab) struct ProofRuntime {
     expected_extensions: FxHashMap<usize, String>,
     initialized: InitializedConstants,
     imports_directory: SharedImports<MetaHost<NativeMeta>>,
+    active_image_scope: Option<std::sync::Arc<[bool]>>,
     imports: Option<Vec<String>>,
 }
 
@@ -29,6 +30,7 @@ impl ProofRuntime {
             expected_extensions,
             initialized: rt.initialized_constants(),
             imports_directory: rt.shared_imports(),
+            active_image_scope: rt.host.active_image_scope.clone(),
             imports: IMPORTS.with(|imports| imports.borrow().clone()),
         })
     }
@@ -41,6 +43,7 @@ impl ProofRuntime {
             self.images,
             self.initialized,
             self.imports_directory,
+            self.active_image_scope,
         );
         let actual = env::extension_names(&mut meta.rt).map_err(|Trap(error)| error)?;
         if actual != self.expected_extensions {

@@ -1172,7 +1172,7 @@ theorem workerTypesAgree_physP {own : Option InputId} {rows : U32 → Option env
     fun x hx => legal x (List.mem_append_left _ hx)
   have hlegA : AllReplies (LegalReply pureClosures own) after :=
     fun x hx => legal x (List.mem_append_right _ hx)
-  obtain ⟨hpost1, ht1⟩ := engine_conv_types_worker_phys_runP (rows := rows) hwf hp hlegU (body_truncate _ convRun)
+  obtain ⟨hpost1, ht1⟩ := engine_conv_entry_worker_phys_runP (rows := rows) hwf hp hlegU (body_truncate _ convRun)
   rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i1581052555.LeapRefinement.Host.Twin.Bodies.L021_1.eq_body] at vRun
   exact composeVerdict ⟨hpost1, by rw [ht1]⟩ hlegA vRun
 
