@@ -60650,6 +60650,45 @@ private theorem gadget_resolve_returns {cur : parse.Input} {rows : U32 → Optio
   obtain ⟨spelled, hspelled⟩ := spelling_returns envRows total route ht
   exact ⟨_, cached.2.2.2 text ht _ hspelled⟩
 
+private theorem opaque_def_returns (ctx : synthetic.Context) (key : U32) :
+    ∃ b, synthetic.Context.is_opaque_def ctx key = .ok b := by
+  unfold synthetic.Context.is_opaque_def
+  cases ctx.«opaque» with
+  | none => exact ⟨false, rfl⟩
+  | some m =>
+    let mask := alloc.sync.Arc.deref m
+    change ∃ b, synthetic.OpaqueMask.is_hidden mask key = .ok b
+    unfold synthetic.OpaqueMask.is_hidden
+    simp only [lift, bind_ok, core.slice.Slice.get, core.slice.index.SliceIndexUsizeSlice,
+      core.slice.index.Usize.get, core.option.OptionShared0T.copied]
+    generalize core.option.Option.unwrap_or _ (0#u32) = raw
+    split
+    · exact ⟨false, rfl⟩
+    generalize U32.wrapping_sub raw 1#u32 = owner
+    split
+    · exact ⟨false, rfl⟩
+    obtain ⟨q, hq, _⟩ := UScalar.div_spec (UScalar.cast .Usize owner) (y := 64#usize) (by decide)
+    rw [hq, bind_ok]
+    cases hWord : (alloc.vec.Vec.deref mask.private_visible).val[q.val]? with
+    | none => exact ⟨true, rfl⟩
+    | some word =>
+      unfold core.option.Option.is_some_and
+        synthetic.OpaqueMask.is_hidden.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U64Bool
+        synthetic.OpaqueMask.is_hidden.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U64Bool.call_once
+      dsimp only
+      have hRem : ∃ r, owner % 64#u32 = ok r := by
+        change ∃ r, UScalar.rem owner 64#u32 = ok r
+        unfold UScalar.rem
+        have h64 : (64#u32).val = 64 := rfl
+        split
+        · exact ⟨_, rfl⟩
+        · rename_i h; simp [h64] at h
+      obtain ⟨r, hr⟩ := hRem
+      simp only [hr, lift, bind_ok]
+      unfold Shared0U64.Insts.CoreOpsBitBitAndU64U64.bitand
+      simp only [bind_ok]
+      exact ⟨_, rfl⟩
+
 private theorem gadget_find_call_returns {cur : parse.Input} {rows : U32 → Option env.Decl} {text : Str}
     (phys : RepStoreCore cur rows) {found : Option U32}
     (resolve : synthetic.resolve cur.env cur.context text = .ok found) (binary : Bool) :
@@ -60677,6 +60716,10 @@ private theorem gadget_find_call_returns {cur : parse.Input} {rows : U32 → Opt
       simp only [lift, bind_ok]
       cases kind : row.kind <;> simp only <;> try exact ⟨_, rfl⟩
       rename_i value hints
+      obtain ⟨hidden, hhidden⟩ := opaque_def_returns cur.context key
+      rw [hhidden, bind_ok]
+      split
+      · exact ⟨_, rfl⟩
       split
       · exact ⟨_, rfl⟩
       split
