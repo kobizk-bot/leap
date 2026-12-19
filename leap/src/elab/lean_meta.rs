@@ -2402,10 +2402,11 @@ impl<C: Core> Meta<C> {
             }
             rt.host.native_lib = Some(lib);
             rt.host.native_stale = loaded.stale;
+            let mut stock_so_cache = precompiled::StockPrecompiledCache::default();
             for i in 0..im.modules().len() {
                 let mod_name = im.module_name(i);
                 let module = lean_rt::name::to_string(mod_name);
-                if !precompiled::is_precompiled(&module) && !precompiled::stock_precompiled(&im.modules()[i].path, &module) { continue; }
+                if !precompiled::is_precompiled(&module) && !stock_so_cache.contains(&im.modules()[i].path, &module) { continue; }
                 let ir_root = im.modules()[i].ir.root();
                 if let (Some(decls), Some(image)) = (lean_rt::images::Images::entries(ir_root, "Lean.IR.declMapExt"), images.get(&NameRef(mod_name))) {
                     let content = image.hash;
