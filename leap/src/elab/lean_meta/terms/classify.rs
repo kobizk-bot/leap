@@ -975,7 +975,7 @@ pub(super) fn grind_proof_in_session<C: Core>(
     ctx: MetaArgs<'_>,
     session: &mut MetaSession<'_>,
 ) -> R<MarkClassification> {
-    use super::super::boundary::{GrindEnteredOut, ex_result, grind_classify_type_entered, grind_proof_entered, lean_expr};
+    use super::super::boundary::{GrindEnteredOut, grind_classify_type_entered, grind_proof_entered, lean_expr};
     let quick = grind_quick_in(rt, e, ctx, &mut Some(session))?;
     let Some(value) = quick.borrow().ok() else {
         session.exit(rt, &[])?;
@@ -1007,7 +1007,7 @@ pub(super) fn grind_proof_in_session<C: Core>(
             }
             GrindEnteredOut::Err(ex) => {
                 session.exit(rt, &[])?;
-                Ok(MarkClassification::Err(ex_result(rt, ex)?))
+                Ok(MarkClassification::Err(session.mrefs.ex_result(rt, ex)?))
             }
         };
     }
@@ -1053,7 +1053,7 @@ pub(super) fn grind_proof_in_session<C: Core>(
                 }
                 GrindEnteredOut::Err(ex) => {
                     session.exit(rt, &[])?;
-                    Ok(MarkClassification::Err(ex_result(rt, ex)?))
+                    Ok(MarkClassification::Err(session.mrefs.ex_result(rt, ex)?))
                 }
             };
         }

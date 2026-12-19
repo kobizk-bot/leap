@@ -16,7 +16,7 @@ use smallvec::SmallVec;
 pub(super) enum WhnfKind {
     Core,
     Nat,
-    Unfolded(u32),
+    Unfolded(u64),
 }
 
 /// Slice into `EvalArena::bvars` (de Bruijn order: last element is `BVar(0)`).
@@ -471,7 +471,7 @@ impl Meta {
         mut orig: Option<Expr>,
         unfold: bool,
     ) -> R<EvalOut> {
-        let mut unfolds: u32 = 0;
+        let mut unfolds: u64 = 0;
         let mut head_reduced = false;
         let res = (|| -> R<EvalOut> {
             loop {

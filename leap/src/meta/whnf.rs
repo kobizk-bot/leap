@@ -1956,6 +1956,10 @@ impl Meta {
         self.whnf_let_mvar |= outer;
         self.infer_dep_mvar |= let_mvar;
         let r = r?;
+        // A later call with more depth must retry a partial reduction.
+        if self.hb.timeout == Some(super::Timeout::RecDepth) {
+            return Ok(r);
+        }
         if use_cache && !let_mvar {
             if let Some(key) = diagnostic {
                 self.caches.diagnostic_whnf.insert(key, r);
@@ -2351,6 +2355,29 @@ mod tests {
             assert!(m.zeta_tracked_contains(id));
         }
         m.exit_zeta_tracking(tracking);
+    }
+
+    #[test]
+    fn whnf_retries_an_interrupted_unfolding() {
+        for diagnostics in [false, true] {
+            let (mut m, _) = nat_variable();
+            m.opts.diagnostics = diagnostics;
+            let name = m.n("num");
+            let ty = m.st.cnst(m.k.nat, &[]);
+            let value = m.st.nat_lit(19);
+            m.env.push(crate::env::Const {
+                name, ty, lparams: vec![], unsafe_: false,
+                kind: Kind::Def { value, hints: Hints::Abbrev, all: crate::env::Block::Alone, partial: false },
+            });
+            let term = m.st.cnst(name, &[]);
+            m.recursion_depth.limit = Some(1);
+            m.whnf(term).unwrap();
+            assert!(crate::core::Core::take_rec_depth_exceeded(&mut m));
+            assert_eq!(m.recursion_depth.current, 0);
+            m.recursion_depth.limit = Some(2);
+            assert_eq!(m.whnf(term).unwrap(), value, "an interrupted reduction is not a cache entry");
+            assert!(!crate::core::Core::take_rec_depth_exceeded(&mut m));
+        }
     }
 
     #[test]

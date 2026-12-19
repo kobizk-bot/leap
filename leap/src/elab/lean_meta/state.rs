@@ -1579,7 +1579,7 @@ fn extend_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>,
 }
 
 /// The engine's free variable for Lean's local declaration `d` of local context `l`: one of its ID with the same
-/// kind, type and value, which the ID names from now on.
+/// kind, let opacity, type and value, which the ID names from now on.
 fn known_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>, d: Ref<'_, lean::LocalDecl>) -> R<Option<u32>> {
     let id = decl_parts(d).id;
     let key = NameRef(id);
@@ -1599,7 +1599,7 @@ fn known_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>,
     Ok(None)
 }
 
-/// Whether the engine's free variable `x` has the kind, type and value of Lean's local declaration `d` of local
+/// Whether the engine's free variable `x` has the kind, let opacity, type and value of Lean's local declaration `d` of local
 /// context `l`.
 fn same_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>, x: u32, d: Ref<'_, lean::LocalDecl>) -> R<bool> {
     if rt.host.sync.locals.matched.get(&x).is_some_and(|o| o.borrow().same(d)) {
@@ -1611,7 +1611,7 @@ fn same_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>, 
     let kind = local_kind(rt, l, &parts)?;
     let m = &mut rt.elab().m;
     let native = m.fdecl(x).clone();
-    let same = native.kind == kind && m.instantiate_mvars(native.ty) == m.instantiate_mvars(ty)
+    let same = native.kind == kind && native.nondep == parts.nondep && m.instantiate_mvars(native.ty) == m.instantiate_mvars(ty)
         && native.val.map(|v| m.instantiate_mvars(v)) == val.map(|v| m.instantiate_mvars(v));
     if same { rt.host.sync.locals.matched.insert(x, d.to_owned()); }
     Ok(same)

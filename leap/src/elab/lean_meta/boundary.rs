@@ -559,7 +559,7 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
 
 /// The recursion reader of a Lean call, including changes made directly to `Core.Context`.
 pub(super) fn core_recursion_depth(ctx: Ref<'_, lean::CoreContext>) -> crate::core::RecursionDepth {
-    let nat = |n: Ref<'_, Nat>| n.to_machine().unwrap_or(u32::MAX);
+    let nat = |n: Ref<'_, Nat>| n.to_machine().unwrap_or(u64::MAX);
     crate::core::RecursionDepth { current: nat(ctx.curr_rec_depth()), limit: Some(nat(ctx.to_cold().max_rec_depth())) }
 }
 
@@ -572,12 +572,12 @@ pub(super) fn core_heartbeat_budget(ctx: Ref<'_, lean::CoreContext>) -> (u64, u6
 }
 
 /// Continue in an existing Core reader at the native caller's current recursion depth.
-pub(super) fn core_at_depth(ctx: Ref<'_, lean::CoreContext>, depth: u32) -> Obj<lean::CoreContext> {
+pub(super) fn core_at_depth(ctx: Ref<'_, lean::CoreContext>, depth: u64) -> Obj<lean::CoreContext> {
     if ctx.curr_rec_depth().small() == Some(depth as usize) {
         return ctx.to_owned();
     }
     let mut ctx = ctx.to_owned().into_mut();
-    ctx.set_curr_rec_depth(Obj::<Nat>::small(depth as usize));
+    ctx.set_curr_rec_depth(Obj::<Nat>::of_u64(depth));
     ctx.into_obj()
 }
 
@@ -853,6 +853,19 @@ fn engine_err<C: Core, T, U>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<
     }
 }
 
+/// Native whnf can stop at the limit with a partially reduced term. Report
+/// the limit before a caller can mistake that term for a normal form or an
+/// ordinary type error. An exception already raised by Lean keeps its data.
+fn reduction_result<C: Core, T>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> crate::meta::R<T> {
+    if !rt.elab().m.take_rec_depth_exceeded() {
+        return r;
+    }
+    match r {
+        Err(e) if e.is_runtime() => Err(e),
+        _ => Err(crate::meta::Runtime::limit(crate::meta::RuntimeLimit::RecDepth, crate::meta::MAX_REC_DEPTH_MESSAGE).raise()),
+    }
+}
+
 #[inline]
 fn is_unreducible_fvar(lctx: Ref<'_, lean::LocalContext>, id: Ref<'_, lean::Name>) -> bool {
     super::phm::id_value(lctx.fvar_id_to_decl(), id).is_some_and(|d| match d.view() {
@@ -1033,7 +1046,7 @@ fn whnf_unchanged<C: Core>(rt: &mut Rt<H<C>>, term: Ref<'_, lean::Expr>, m: Meta
         return Ok(None);
     }
     let mut depth = core_recursion_depth(m.cctx);
-    if let Err(error) = depth.enter(0) { return ex_result(rt, error).map(Some); }
+    if let Err(error) = depth.enter(0) { return m.ex_result(rt, error).map(Some); }
     if let Some(err) = check_system_of(rt, Err("whnf"), m.cctx, m.csref)? {
         return Ok(Some(err.rethrow()));
     }
@@ -1052,17 +1065,13 @@ fn whnf_enter<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_
     } else { m.enter(rt)? };
     let x = entered_try!(rt, old, to_expr_here(rt, e));
     let r = rt.elab().m.whnf(x);
-    let r = match engine_err(rt, r) {
+    let r = match m.reduction_result(rt, r) {
         Ok(r) => r,
         Err(e) => {
             leave(rt, old, &[])?;
             return e;
         }
     };
-    if rt.elab().m.take_rec_depth_exceeded() {
-        leave(rt, old, &[])?;
-        return ex_result(rt, crate::meta::Runtime::limit(crate::meta::RuntimeLimit::RecDepth, crate::meta::MAX_REC_DEPTH_MESSAGE).raise());
-    }
     leave(rt, old, &[r])?;
     Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, r)))
 }
@@ -1376,7 +1385,7 @@ fn whnf_core_enter<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRe
     let old = m.enter(rt)?;
     let x = entered_try!(rt, old, to_expr(&mut rt.host, e.erase()));
     let r = rt.elab().m.whnf_core(x);
-    let r = match engine_err(rt, r) {
+    let r = match m.reduction_result(rt, r) {
         Ok(r) => r,
         Err(e) => {
             leave(rt, old, &[])?;
@@ -1486,7 +1495,7 @@ fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs
     // it is about to add) is looked up only where its type is needed, as Lean's `inferType` does.
     let x = entered_try!(rt, old, to_expr_here(rt, e));
     let r = rt.elab().m.infer(x);
-    let r = match engine_err(rt, r) {
+    let r = match m.reduction_result(rt, r) {
         Ok(r) => r,
         Err(e) => {
             leave(rt, old, &[])?;
@@ -1507,17 +1516,13 @@ pub(super) fn is_prop_slow_native<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::E
     let old = m.enter(rt)?;
     let x = entered_try!(rt, old, to_expr_here(rt, e));
     let r = rt.elab().m.is_prop(x);
-    let ans = match engine_err(rt, r) {
+    let ans = match m.reduction_result(rt, r) {
         Ok(ans) => ans,
         Err(err) => {
             leave(rt, old, &[])?;
             return err.map(Some);
         }
     };
-    if rt.elab().m.take_rec_depth_exceeded() {
-        leave(rt, old, &[])?;
-        return ex_result(rt, crate::meta::Runtime::limit(crate::meta::RuntimeLimit::RecDepth, crate::meta::MAX_REC_DEPTH_MESSAGE).raise()).map(Some);
-    }
     leave(rt, old, &[])?;
     Ok(Some(Obj::<IoResult<Any>>::ok(Obj::bool_of(ans).erase())))
 }
@@ -1533,17 +1538,13 @@ pub(super) fn is_proof_slow_native<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::
         let t = rt.elab().m.infer(x)?;
         rt.elab().m.is_prop(t)
     })();
-    let ans = match engine_err(rt, r) {
+    let ans = match m.reduction_result(rt, r) {
         Ok(ans) => ans,
         Err(err) => {
             leave(rt, old, &[])?;
             return err.map(Some);
         }
     };
-    if rt.elab().m.take_rec_depth_exceeded() {
-        leave(rt, old, &[])?;
-        return ex_result(rt, crate::meta::Runtime::limit(crate::meta::RuntimeLimit::RecDepth, crate::meta::MAX_REC_DEPTH_MESSAGE).raise()).map(Some);
-    }
     leave(rt, old, &[])?;
     Ok(Some(Obj::<IoResult<Any>>::ok(Obj::bool_of(ans).erase())))
 }
@@ -1599,17 +1600,13 @@ pub(super) fn grind_proof_native<C: Core>(
         }
         Ok(Out::No)
     })();
-    let out = match engine_err(rt, r) {
+    let out = match m.reduction_result(rt, r) {
         Ok(out) => out,
         Err(err) => {
             leave(rt, old, &[])?;
             return err.map(Some);
         }
     };
-    if rt.elab().m.take_rec_depth_exceeded() {
-        leave(rt, old, &[])?;
-        return ex_result(rt, crate::meta::Runtime::limit(crate::meta::RuntimeLimit::RecDepth, crate::meta::MAX_REC_DEPTH_MESSAGE).raise()).map(Some);
-    }
     let res = match out {
         Out::No => {
             leave(rt, old, &[])?;
@@ -1653,13 +1650,7 @@ pub(super) fn grind_proof_entered<C: Core>(
         }
         Ok(GrindEnteredOut::No)
     })();
-    if rt.elab().m.take_rec_depth_exceeded() {
-        return Ok(GrindEnteredOut::Err(crate::meta::Runtime::limit(
-            crate::meta::RuntimeLimit::RecDepth,
-            crate::meta::MAX_REC_DEPTH_MESSAGE,
-        ).raise()));
-    }
-    Ok(match r {
+    Ok(match reduction_result(rt, r) {
         Ok(out) => out,
         Err(ex) => GrindEnteredOut::Err(ex),
     })
@@ -1680,13 +1671,7 @@ pub(super) fn grind_classify_type_entered<C: Core>(
         }
         Ok(GrindEnteredOut::No)
     })();
-    if rt.elab().m.take_rec_depth_exceeded() {
-        return Ok(GrindEnteredOut::Err(crate::meta::Runtime::limit(
-            crate::meta::RuntimeLimit::RecDepth,
-            crate::meta::MAX_REC_DEPTH_MESSAGE,
-        ).raise()));
-    }
-    Ok(match r {
+    Ok(match reduction_result(rt, r) {
         Ok(out) => out,
         Err(ex) => GrindEnteredOut::Err(ex),
     })
@@ -1713,17 +1698,13 @@ pub(super) fn grind_classify_type_native<C: Core>(
         }
         Ok(Out::No)
     })();
-    let out = match engine_err(rt, r) {
+    let out = match m.reduction_result(rt, r) {
         Ok(out) => out,
         Err(err) => {
             leave(rt, old, &[])?;
             return err.map(Some);
         }
     };
-    if rt.elab().m.take_rec_depth_exceeded() {
-        leave(rt, old, &[])?;
-        return ex_result(rt, crate::meta::Runtime::limit(crate::meta::RuntimeLimit::RecDepth, crate::meta::MAX_REC_DEPTH_MESSAGE).raise()).map(Some);
-    }
     let res = match out {
         Out::No => {
             leave(rt, old, &[])?;
@@ -2113,6 +2094,14 @@ impl<'a> MetaRefs<'a> {
         cctx: &'a Obj<lean::CoreContext>, csref: &'a Obj<lean_rt::view::StRef<lean::CoreState>>) -> Self {
         MetaRefs { ctx: ctx.borrow(), sref: sref.borrow(), cctx: cctx.borrow(), csref: csref.borrow() }
     }
+    fn reduction_result<C: Core, T, U>(self, rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<T, R<Obj<IoResult<U>>>> {
+        reduction_result(rt, r).map_err(|e| self.ex_result(rt, e))
+    }
+    /// A native limit without a source reference belongs to the calling MetaM action.
+    pub(super) fn ex_result<C: Core, T>(self, rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<Obj<IoResult<T>>> {
+        let ex = exception_with_ref(rt, e, |_| self.cctx.ref_().to_owned())?;
+        Ok(Obj::<IoResult<T>>::error(ex))
+    }
     /// Whether the caller's environment is one the engine elaborates in; Lean's code runs for the others.
     pub(super) fn native<C: Core>(self, rt: &Rt<H<C>>) -> bool {
         elaborates_in(rt, self.csref)
@@ -2122,9 +2111,7 @@ impl<'a> MetaRefs<'a> {
     pub(super) fn native_with_rec_depth<C: Core>(self, rt: &Rt<H<C>>) -> bool {
         let Some(depth) = self.cctx.curr_rec_depth().small() else { return false };
         let Some(limit) = self.cctx.to_cold().max_rec_depth().small() else { return false };
-        // The native reader must represent both the limit and the incremented depth.
-        depth < u32::MAX as usize && limit <= u32::MAX as usize
-            && (limit == 0 || depth != limit) && self.native(rt)
+        (limit == 0 || depth != limit) && self.native(rt)
     }
     fn cheap_whnf_sync<C: Core>(self, rt: &Rt<H<C>>) -> bool {
         self.sref.with_value(rt, |st| rt.host.sync.cheap_whnf_sync(st.mctx()))
@@ -2872,6 +2859,15 @@ pub(super) fn ex_result<C: Core, T>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<
 
 /// Lean's `Exception` for the engine's exception `e`.
 pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<Obj> {
+    exception_with_ref(rt, e, |rt| {
+        let reference = rt.elab().get_ref().clone();
+        super::syntax::to_lean_owned(&mut rt.host, &reference)
+    })
+}
+
+fn exception_with_ref<C: Core>(
+    rt: &mut Rt<H<C>>, e: crate::meta::Ex, caller_ref: impl FnOnce(&mut Rt<H<C>>) -> Obj<lean::Syntax>,
+) -> R<Obj> {
     use crate::meta::{Caught, RuntimeParts};
     Ok(match e.into_caught() {
         Err(runtime) => match runtime.into_parts() {
@@ -2885,8 +2881,10 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<Obj
                 // `Exception.isRuntime` reads, so that only `tryCatchRuntimeEx` catches the exception.
                 let tag = limit.tag().expect("a limit's tag");
                 let text = super::messages::error_text(rt, &msg).to_owned();
-                let reference = msg.reference().cloned().unwrap_or_else(|| rt.elab().get_ref().clone());
-                let reference = super::syntax::to_lean_owned(&mut rt.host, &reference);
+                let reference = match msg.reference() {
+                    Some(reference) => super::syntax::to_lean_owned(&mut rt.host, reference),
+                    None => caller_ref(rt),
+                };
                 // `MessageData.ofFormat (.text text)`.
                 let data = lean_rt::calls::instance_note_of_string(rt, Obj::string_of(&text))?;
                 let data = Obj::<lean::MessageData>::tagged(Obj::<lean::Name>::of_str(tag), data);
@@ -3126,10 +3124,7 @@ fn elaborate_forwarded<C: Core>(
             let scope = small(reader.fst())?;
             let current = small(reader.snd())?;
             let limit = csref.with_value(rt, |st| small(st.max_rec_depth()))?;
-            let depth = crate::core::RecursionDepth {
-                current: u32::try_from(current).unwrap_or(u32::MAX),
-                limit: Some(u32::try_from(limit).unwrap_or(u32::MAX)),
-            };
+            let depth = crate::core::RecursionDepth { current, limit: Some(limit) };
             let el = rt.elab();
             let saved = (el.aux_name_base, el.aux_name_idx, std::mem::take(&mut el.aux_name_parents));
             let result = set_decl_ngen(&mut rt.host, csref.get_owned().borrow().aux_decl_n_gen()).and_then(|()| {
@@ -4810,6 +4805,60 @@ mod expression_tests {
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn whnf_distinguishes_let_opacity_across_local_contexts() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            use super::super::metam::testing;
+            use lean_rt::calls;
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), Default::default()));
+            let prop = elab.m.st.prop();
+            let one = elab.m.st.lv.succ(crate::level::Level(0));
+            let ty = elab.m.st.sort(one);
+            let x = elab.m.n("x");
+            let body = elab.m.st.bvar(0);
+            let identity = elab.m.st.lam(x, crate::expr::BI::Default, ty, body);
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
+                let cs = testing::core_state(rt, env);
+                let core = testing::core_context(rt, 1000);
+                let base = calls::meta_context_default(rt).unwrap();
+                let ms = testing::meta_state(rt, &[]);
+                let prop = lean_expr(&mut rt.host, prop);
+                let ty = lean_expr(&mut rt.host, ty);
+                let identity = lean_expr(&mut rt.host, identity);
+                let a = Obj::<lean::Name>::of_str("a");
+                let var = calls::expr_fvar(rt, a.clone()).unwrap();
+                // Only after beta reduction does whnf see the local variable.
+                let term = calls::expr_app(rt, identity, var.clone()).unwrap();
+                let imp = rt.find_str("Lean.Meta.whnfImp").unwrap();
+                let imp = rt.typed_fn::<_, Obj<IoResult<lean::Expr>>>(imp);
+                let ir = ["Lean.Meta.whnfEasyCases", "Lean.Meta.whnfCore", "_private.Lean.Meta.WHNF.0.Lean.Meta.whnfCore.go"]
+                    .map(|name| rt.find_str(name).unwrap());
+                // LocalDecl.setNondep preserves the id, type, value and kind.
+                let contexts = [false, true].map(|nondep| {
+                    let mut ctx = base.clone().into_mut();
+                    ctx.set_lctx(state::lctx_mk_let_decl(base.borrow().lctx().to_owned(), a.clone(), a.clone(), ty.clone(), prop.clone(), nondep, 0));
+                    ctx.into_obj()
+                });
+                for nondep in [false, true, false, true] {
+                    let ctx = &contexts[nondep as usize];
+                    let args = (term.clone(), ctx.clone(), ms.clone(), core.clone(), cs.clone(), Erased);
+                    let expected = terms::testing::lean(rt, imp, &ir, args).unwrap();
+                    let actual = calls::whnf(rt, term.clone(), ctx.clone(), ms.clone(), core.clone(), cs.clone(), Erased).unwrap();
+                    let want = if nondep { var.borrow() } else { prop.borrow() };
+                    assert!(terms::eq(rt, expected.borrow().ok().unwrap(), want, false).unwrap(), "Lean whnf, nondep = {nondep}");
+                    assert!(terms::eq(rt, actual.borrow().ok().unwrap(), want, false).unwrap(), "native whnf, nondep = {nondep}");
+                }
+                rt.host.sync.end_declaration();
+                rt.host.hs.end_declaration();
+            });
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn whnf_reads_assignments_in_a_separate_metavariable_context() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
@@ -4882,6 +4931,104 @@ mod expression_tests {
                 assert!(rt.elab().m.assignment(id).is_none());
                 rt.host.sync.end_declaration();
                 rt.host.hs.end_declaration();
+            });
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn infer_type_can_enter_a_binder_across_the_u32_boundary() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            use super::super::metam::testing;
+            use lean_rt::calls;
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), Default::default()));
+            let prop = elab.m.st.prop();
+            let x = elab.m.n("x");
+            let body = elab.m.st.bvar(0);
+            let identity = elab.m.st.lam(x, crate::expr::BI::Default, prop, body);
+            let arrow = elab.m.st.pi(x, crate::expr::BI::Default, prop, prop);
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
+                let cs = testing::core_state(rt, env);
+                let mut core = testing::core_context(rt, 0).into_mut();
+                core.set_curr_rec_depth(Obj::<Nat>::of_u64(u32::MAX as u64 - 1));
+                let ctx = calls::meta_context_default(rt).unwrap();
+                let ms = testing::meta_state(rt, &[]);
+                let identity = lean_expr(&mut rt.host, identity);
+                let arrow = lean_expr(&mut rt.host, arrow);
+                let args = (identity, ctx, ms, core.into_obj(), cs, Erased);
+                let imp = rt.find_str("Lean.Meta.inferTypeImp").unwrap();
+                let imp = rt.typed_fn::<_, Obj<IoResult<lean::Expr>>>(imp);
+                let expected = rt.call_fn(imp, args.clone()).unwrap();
+                let (term, ctx, ms, core, cs, w) = args;
+                let actual = calls::infer_type(rt, term, ctx, ms, core, cs, w).unwrap();
+                for value in [expected, actual] {
+                    let ty = value.borrow().ok().expect("a disabled limit permits the nested inference");
+                    assert!(terms::eq(rt, ty, arrow.borrow(), true).unwrap());
+                }
+            });
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn infer_type_reports_nested_limits_at_the_callers_reference() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            use super::super::{frame, metam::testing};
+            use crate::env::{Block, Const, Env, Hints, Kind, Store};
+            use crate::modules::Exported;
+            use lean_rt::calls;
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+            let prop = elab.m.st.prop();
+            let one = elab.m.st.lv.succ(crate::level::Level(0));
+            let ty = elab.m.st.sort(one);
+            let arrow = elab.m.st.pi(crate::name::Name::ANON, crate::expr::BI::Default, prop, prop);
+            let alias = elab.m.n("Arrow");
+            let kind = Kind::Def { value: arrow, hints: Hints::Abbrev, all: Block::Alone, partial: false };
+            elab.m.add_const(Const { name: alias, lparams: vec![], ty, kind, unsafe_: false }, Exported::AsIs);
+            let indirect = elab.m.st.cnst(alias, &[]);
+            let mut axiom = |s, ty| {
+                let name = elab.m.n(s);
+                elab.m.add_const(Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
+                elab.m.st.cnst(name, &[])
+            };
+            let p = axiom("p", prop);
+            let f = axiom("f", arrow);
+            let g = axiom("g", indirect);
+            let direct = elab.m.st.app(f, p);
+            let through_alias = elab.m.st.app(g, p);
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
+                let cs = testing::core_state(rt, env);
+                let core = testing::core_context(rt, 1000);
+                let ctx = calls::meta_context_default(rt).unwrap();
+                let ms = testing::meta_state(rt, &[]);
+                let imp = rt.find_str("Lean.Meta.inferTypeImp").unwrap();
+                let imp = rt.typed_fn::<_, Obj<IoResult<lean::Expr>>>(imp);
+                // Both applications infer their head. The second also unfolds its type in whnf.
+                for (term, depth) in [(direct, 999), (through_alias, 998)] {
+                    let term = lean_expr(&mut rt.host, term);
+                    let mut at = core_at_depth(core.borrow(), depth).into_mut();
+                    at.set_ref(Obj::<lean::Syntax>::atom(Obj::<lean::SourceInfo>::none_(), Obj::string_of("call-site")));
+                    let at = at.into_obj();
+                    let actual = calls::infer_type(rt, term.clone(), ctx.clone(), ms.clone(), at.clone(), cs.clone(), Erased).unwrap();
+                    let expected = rt.call_fn(imp, (term.clone(), ctx.clone(), ms.clone(), at, cs.clone(), Erased)).unwrap();
+                    for value in [expected, actual] {
+                        let Err(error) = frame::ok_or_runtime(rt, value.borrow()).unwrap() else { panic!("expected maxRecDepth on the application head or its type") };
+                        let crate::meta::RuntimeParts::Limit(crate::meta::RuntimeLimit::RecDepth, msg) = error.into_parts() else { panic!("expected maxRecDepth") };
+                        assert_eq!(msg.reference().and_then(|r| r.atom_val()), Some("call-site"));
+                    }
+                    let deeper = core_at_depth(core.borrow(), depth - 1);
+                    let actual = calls::infer_type(rt, term, ctx.clone(), ms.clone(), deeper, cs.clone(), Erased).unwrap();
+                    let target = lean_expr(&mut rt.host, prop);
+                    assert!(terms::eq(rt, actual.borrow().ok().expect("one more level suffices"), target.borrow(), true).unwrap());
+                }
             });
         }).unwrap().join().unwrap();
     }

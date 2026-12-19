@@ -18,8 +18,9 @@ use num_bigint::BigUint;
 /// Native recursion accounting, with a limit supplied by the active Lean reader when there is one.
 #[derive(Clone, Copy, Default)]
 pub struct RecursionDepth {
-    pub(crate) current: u32,
-    pub(crate) limit: Option<u32>,
+    // Every scalar Lean Nat fits, with room for nested native entries.
+    pub(crate) current: u64,
+    pub(crate) limit: Option<u64>,
 }
 
 impl RecursionDepth {
@@ -35,8 +36,8 @@ impl RecursionDepth {
     /// One level deeper, unless the limit or the native stack is reached: for a step that cannot fail, which records
     /// the limit itself (`Timeout::RecDepth`).
     pub(crate) fn try_enter(&mut self, option_limit: u32) -> bool {
-        let limit = self.limit.unwrap_or(option_limit);
-        if (limit != 0 && self.current == limit) || self.current == u32::MAX || !crate::stack::ok() {
+        let limit = self.limit.unwrap_or(option_limit as u64);
+        if (limit != 0 && self.current == limit) || self.current == u64::MAX || !crate::stack::ok() {
             return false;
         }
         self.current += 1;
