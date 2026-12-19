@@ -46,12 +46,35 @@ impl BNode {
     }
 }
 
+/// Backing for a snapshot's hash table: either leaked static mapping (`map_base`/`map_prefix`)
+/// or an owned `Mmap` that unmaps cleanly on drop (`open_base`).
+enum TableSlice {
+    Static(&'static [u32]),
+    Mapped(memmap2::Mmap),
+}
+
+impl Default for TableSlice {
+    fn default() -> Self {
+        Self::Static(&[])
+    }
+}
+
+impl TableSlice {
+    #[inline(always)]
+    fn as_slice(&self) -> &[u32] {
+        match self {
+            Self::Static(s) => s,
+            Self::Mapped(m) => bytemuck::cast_slice(m),
+        }
+    }
+}
+
 /// The hash tables of a snapshot's names and symbols, mapped from its files: open addressing over one more than
 /// each id (0 for an empty slot); the anonymous name is not in its table.
 #[derive(Default)]
 struct Base {
-    name_table: &'static [u32],
-    sym_table: &'static [u32],
+    name_table: TableSlice,
+    sym_table: TableSlice,
     names: usize,
     symbols: usize,
 }
@@ -187,6 +210,9 @@ impl Names {
     pub fn len(&self) -> usize {
         self.nodes.len()
     }
+    pub fn base_len(&self) -> usize {
+        self.base.names
+    }
     /// In a lane just forked from the zygote: the name and symbol tables the zygote filled become read-only layers
     /// under fresh ones the lane adds to, so that its interning writes no page it shares with the zygote.
     pub(crate) fn layer_for_lane(&mut self) {
@@ -227,7 +253,7 @@ impl Names {
     }
     /// The base's symbol `s`.
     fn base_sym(&self, s: &str) -> Option<u32> {
-        let t = self.base.sym_table;
+        let t = self.base.sym_table.as_slice();
         if t.is_empty() {
             return None;
         }
@@ -245,7 +271,7 @@ impl Names {
     }
     /// The base's name `pre.p`.
     fn base_find(&self, pre: Name, p: Part, hash: u64) -> Option<Name> {
-        let t = self.base.name_table;
+        let t = self.base.name_table.as_slice();
         if pre.0 as usize >= self.base.names || matches!(p, Part::Str(s) if s as usize >= self.base.symbols) {
             return None;
         }
@@ -422,18 +448,48 @@ impl Names {
         let pre = self.append(a, pre);
         self.mk(pre, p)
     }
+    /// For a name with macro scopes (`has_macro_scopes`), split it into `(base, has_scope_suffix)` matching
+    /// Lean's `extractMacroScopes` + `MacroScopesView.review`: `None` without macro scopes; `Some((base, true))`
+    /// when `_@` is present and there is at least one numeric scope after `_hyg`; `Some((base, false))` when
+    /// `extractMacroScopes` yields empty scopes (no numeric scope after `_hyg`, or missing `_@`, whose default
+    /// view has `name = Name::ANON`), so `review` emits no scope suffix.
+    fn split_macro_scopes(&self, n: Name) -> Option<(Name, bool)> {
+        if !self.has_macro_scopes(n) {
+            return None;
+        }
+        let mut tail = n;
+        let mut has_nums = false;
+        while !tail.is_anon() && matches!(self.part(tail), Part::Num(_)) {
+            has_nums = true;
+            tail = self.prefix(tail);
+        }
+        let mut m = self.prefix(tail);
+        while !m.is_anon() {
+            if let Part::Str(s) = self.part(m)
+                && self.sym_str(s) == "_@"
+            {
+                return Some((self.prefix(m), has_nums));
+            }
+            m = self.prefix(m);
+        }
+        Some((Name::ANON, false))
+    }
     /// Lean's `Name.append`: append the base names and carry the macro scopes to the end.
     pub fn append_scoped(&mut self, a: Name, b: Name) -> Name {
-        let a_base = self.erase_macro_scopes(a);
-        let b_base = self.erase_macro_scopes(b);
-        let scopes = match (a != a_base, b != b_base) {
-            (true, true) => return Name::ANON,
-            (true, false) => self.strip_prefix(a_base, a),
-            (false, true) => self.strip_prefix(b_base, b),
-            (false, false) => None,
-        };
-        let base = self.append(a_base, b_base);
-        self.append(base, scopes.unwrap_or(Name::ANON))
+        match (self.split_macro_scopes(a), self.split_macro_scopes(b)) {
+            (Some(_), Some(_)) => Name::ANON,
+            (Some((a_base, keep)), None) => {
+                let scopes = keep.then(|| self.strip_prefix(a_base, a).unwrap_or(Name::ANON));
+                let base = self.append(a_base, b);
+                self.append(base, scopes.unwrap_or(Name::ANON))
+            }
+            (None, Some((b_base, keep))) => {
+                let scopes = keep.then(|| self.strip_prefix(b_base, b).unwrap_or(Name::ANON));
+                let base = self.append(a, b_base);
+                self.append(base, scopes.unwrap_or(Name::ANON))
+            }
+            (None, None) => self.append(a, b),
+        }
     }
     /// Append an atomic string component, propagating the namespace's macro scopes.
     pub fn str_scoped(&mut self, namespace: Name, suffix: &str) -> Name {
@@ -443,9 +499,9 @@ impl Names {
     }
     /// Look up an existing suffixed name, carrying the namespace's macro scopes to the end.
     pub fn find_str_scoped(&self, namespace: Name, suffix: &str) -> Option<Name> {
-        let base = self.erase_macro_scopes(namespace);
+        let (base, keep) = self.split_macro_scopes(namespace).unwrap_or((namespace, false));
         let mut name = self.find_str(base, suffix)?;
-        if base != namespace {
+        if keep {
             let mut scope = Vec::new();
             let mut n = namespace;
             while n != base {
@@ -506,31 +562,31 @@ impl Names {
         let scopes = self.strip_prefix(base, n).expect("macro scope prefix");
         self.append(out, scopes)
     }
+    /// Lean's `Name.hasMacroScopes`: the last string component, after any numerals, is the `_hyg` marker.
     pub fn has_macro_scopes(&self, mut n: Name) -> bool {
-        // Macro scopes end in a numeral after a `_hyg` marker; check for `_@`.
         while !n.is_anon() {
-            if let Part::Str(s) = self.part(n)
-                && self.sym_str(s) == "_@"
-            {
-                return true;
+            match self.part(n) {
+                Part::Str(s) => return self.sym_str(s) == "_hyg",
+                Part::Num(_) => n = self.prefix(n),
             }
-            n = self.prefix(n);
         }
         false
     }
-    /// The name without macro scopes: the components before `_@`.
+    /// Lean's `Name.eraseMacroScopes`: for a name with macro scopes, the components before its last `_@`.
     pub fn erase_macro_scopes(&self, n: Name) -> Name {
+        if !self.has_macro_scopes(n) {
+            return n;
+        }
         let mut m = n;
-        let mut cut = None;
         while !m.is_anon() {
             if let Part::Str(s) = self.part(m)
                 && self.sym_str(s) == "_@"
             {
-                cut = Some(self.prefix(m));
+                return self.prefix(m);
             }
             m = self.prefix(m);
         }
-        cut.unwrap_or(n)
+        Name::ANON
     }
     /// Whether some component starts with `_` (Lean's `isInternal`).
     pub fn is_internal(&self, mut n: Name) -> bool {
@@ -615,16 +671,21 @@ impl Names {
         n.depth.truncate(names);
         n.syms.truncate(syms);
         let (name_table, sym_table) = n.tables();
-        n.base = Base { name_table: Vec::leak(name_table), sym_table: Vec::leak(sym_table), names, symbols: syms };
+        n.base = Base {
+            name_table: TableSlice::Static(Vec::leak(name_table)),
+            sym_table: TableSlice::Static(Vec::leak(sym_table)),
+            names,
+            symbols: syms,
+        };
         n
     }
-    /// The names `save` wrote to `dir`, mapped.
+    /// The names `save` wrote to `dir`, mapped (leaking hash table mmaps for process-lifetime snapshots).
     pub fn map_base(dir: &Path) -> Names {
         let nodes = MapVec::of_file(&dir.join("name_nodes.bin"));
         let syms = StrTable::of_files(&dir.join("sym_bytes.bin"), &dir.join("sym_end.bin"));
         let base = Base {
-            name_table: bytemuck::cast_slice(map(&dir.join("name_table.bin"))),
-            sym_table: bytemuck::cast_slice(map(&dir.join("sym_table.bin"))),
+            name_table: TableSlice::Static(bytemuck::cast_slice(map(&dir.join("name_table.bin")))),
+            sym_table: TableSlice::Static(bytemuck::cast_slice(map(&dir.join("sym_table.bin")))),
             names: nodes.len(),
             symbols: syms.len(),
         };
@@ -635,6 +696,166 @@ impl Names {
             syms,
             ..Default::default()
         }
+    }
+    /// Like [`Self::map_base`], but owns its hash-table mappings so dropping the returned [`Names`]
+    /// unmaps every file cleanly. Validates node/depth/symbol/hash-table invariants and returns `None`
+    /// if any required file is missing or malformed.
+    pub fn try_open_base(dir: &Path) -> Option<Names> {
+        let map_table = |path: std::path::PathBuf| -> Option<TableSlice> {
+            let f = std::fs::File::open(&path).ok()?;
+            let len = f.metadata().ok()?.len();
+            if len == 0 {
+                return Some(TableSlice::Static(&[]));
+            }
+            if len % 4 != 0 || !(len / 4).is_power_of_two() {
+                return None;
+            }
+            let m = crate::artifact::map_immutable(&f).ok()?;
+            if m.len() as u64 != len {
+                return None;
+            }
+            let _ = m.advise(memmap2::Advice::Random);
+            Some(TableSlice::Mapped(m))
+        };
+        let nodes = MapVec::<BNode>::try_of_file(&dir.join("name_nodes.bin"))?;
+        let depth = MapVec::<u32>::try_of_file(&dir.join("name_depth.bin"))?;
+        let syms = StrTable::try_of_files(&dir.join("sym_bytes.bin"), &dir.join("sym_end.bin"))?;
+        if nodes.is_empty() || nodes.len() != depth.len() {
+            return None;
+        }
+        let nodes_s = nodes.as_slice();
+        let depth_s = depth.as_slice();
+        if nodes_s[0].pre != 0 || nodes_s[0].num != 1 || nodes_s[0].val != 0 || depth_s[0] != 0 {
+            return None;
+        }
+        let n_syms = syms.len();
+        for i in 1..nodes_s.len() {
+            let node = nodes_s[i];
+            let pre = node.pre as usize;
+            if pre >= i {
+                return None;
+            }
+            if node.num == 0 {
+                if node.val > u32::MAX as u64 || (node.val as usize) >= n_syms {
+                    return None;
+                }
+            }
+            if depth_s[pre].checked_add(1) != Some(depth_s[i]) {
+                return None;
+            }
+        }
+        let name_table = map_table(dir.join("name_table.bin"))?;
+        let sym_table = map_table(dir.join("sym_table.bin"))?;
+        // Validate open-addressing tables: non-empty when populated, at least one empty (0) slot so
+        // linear probing always terminates, exact occupancy, and lookup completeness for every base
+        // name and symbol so suffix interning can never split name identity.
+        let nt = name_table.as_slice();
+        if nodes_s.len() > 1 {
+            if nt.is_empty() {
+                return None;
+            }
+            let mut occupied = 0usize;
+            for &entry in nt {
+                if entry != 0 {
+                    let id = (entry - 1) as usize;
+                    if id == 0 || id >= nodes_s.len() {
+                        return None;
+                    }
+                    occupied += 1;
+                }
+            }
+            if occupied != nodes_s.len() - 1 || occupied == nt.len() {
+                return None;
+            }
+            let mask = nt.len() - 1;
+            for id in 1..nodes_s.len() {
+                let node = nodes_s[id];
+                let mut j = slot(part_hash(Name(node.pre), node.part()), nt.len());
+                let want = (id as u32) + 1;
+                loop {
+                    let entry = nt[j];
+                    if entry == 0 {
+                        return None;
+                    }
+                    if entry == want {
+                        break;
+                    }
+                    j = (j + 1) & mask;
+                }
+            }
+        } else if nt.iter().any(|&e| e != 0) {
+            return None;
+        }
+        let st = sym_table.as_slice();
+        if n_syms > 0 {
+            if st.is_empty() {
+                return None;
+            }
+            let mut occupied = 0usize;
+            for &entry in st {
+                if entry != 0 {
+                    if (entry - 1) as usize >= n_syms {
+                        return None;
+                    }
+                    occupied += 1;
+                }
+            }
+            if occupied != n_syms || occupied == st.len() {
+                return None;
+            }
+            let mask = st.len() - 1;
+            for id in 0..n_syms {
+                let mut j = slot(str_hash(syms.get(id as u32)), st.len());
+                let want = (id as u32) + 1;
+                loop {
+                    let entry = st[j];
+                    if entry == 0 {
+                        return None;
+                    }
+                    if entry == want {
+                        break;
+                    }
+                    j = (j + 1) & mask;
+                }
+            }
+        } else if st.iter().any(|&e| e != 0) {
+            return None;
+        }
+        let base = Base {
+            name_table,
+            sym_table,
+            names: nodes_s.len(),
+            symbols: n_syms,
+        };
+        Some(Names { base, nodes, depth, syms, ..Default::default() })
+    }
+
+    /// Content fingerprint of the first `count` interned names (`0..count`), independent of any
+    /// additional symbols/names interned afterwards.
+    pub(crate) fn prefix_fingerprint(&self, count: usize) -> Option<[u8; 32]> {
+        if count > self.len() {
+            return None;
+        }
+        let nodes = self.nodes.as_slice();
+        let mut h = blake3::Hasher::new();
+        h.update(b"LEAP-NAMES-PREFIX-V1");
+        h.update(&(count as u64).to_le_bytes());
+        for i in 0..count {
+            let node = nodes[i];
+            h.update(&node.pre.to_le_bytes());
+            if node.num == 0 {
+                h.update(&[0u8]);
+                if i > 0 {
+                    let s = self.syms.get(node.val as u32).as_bytes();
+                    h.update(&(s.len() as u64).to_le_bytes());
+                    h.update(s);
+                }
+            } else {
+                h.update(&[1u8]);
+                h.update(&node.val.to_le_bytes());
+            }
+        }
+        Some(*h.finalize().as_bytes())
     }
 }
 
@@ -647,7 +868,11 @@ enum Component { Str(String), Num(u64) }
 
 impl NameDelta {
     pub(crate) fn capture(names: &Names, first: usize) -> Self {
-        Self((first..names.len()).map(|i| {
+        Self::capture_range(names, first, names.len())
+    }
+
+    pub(crate) fn capture_range(names: &Names, first: usize, end: usize) -> Self {
+        Self((first..end).map(|i| {
             let n = Name(i as u32);
             (names.prefix(n), match names.part(n) {
                 Part::Str(s) => Component::Str(names.sym_str(s).to_string()), Part::Num(k) => Component::Num(k),
@@ -661,6 +886,48 @@ impl NameDelta {
             let n = match part { Component::Str(s) => names.str(prefix, &s), Component::Num(k) => names.num(prefix, k) };
             assert_eq!(n.0 as usize, first + i, "cached name table");
         }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Validate that every entry's prefix lies strictly before its own original id (`orig_first + i`),
+    /// so [`Self::remap_from`] cannot fail mid-interning.
+    pub(crate) fn prefixes_valid(&self, orig_first: usize) -> bool {
+        self.0.iter().enumerate().all(|(i, (prefix, _))| (prefix.0 as usize) < orig_first + i)
+    }
+
+    /// Intern a `NameDelta` captured at `orig_first` into `names`, where ids `0..base_env_names` are identical
+    /// to the original table and ids `base_env_names..orig_first` map through `mid_remap`.
+    /// Returns the remapped [`Name`] for each original id `orig_first + i`.
+    pub(crate) fn remap_from(
+        self,
+        orig_first: usize,
+        base_env_names: usize,
+        mid_remap: &[Name],
+        names: &mut Names,
+    ) -> Option<Vec<Name>> {
+        if orig_first != base_env_names + mid_remap.len() || !self.prefixes_valid(orig_first) {
+            return None;
+        }
+        let mut out = Vec::with_capacity(self.0.len());
+        for (prefix, part) in self.0 {
+            let pid = prefix.0 as usize;
+            let mapped_pre = if pid < base_env_names {
+                prefix
+            } else if pid < orig_first {
+                mid_remap[pid - base_env_names]
+            } else {
+                out[pid - orig_first]
+            };
+            let n = match part {
+                Component::Str(s) => names.str(mapped_pre, &s),
+                Component::Num(k) => names.num(mapped_pre, k),
+            };
+            out.push(n);
+        }
+        Some(out)
     }
 }
 
@@ -696,6 +963,34 @@ mod tests {
     }
 
     #[test]
+    fn macro_scopes_are_only_at_a_names_end() {
+        let mut names = Names::new();
+        let scopes = names.of("pos.Ok.some._@.M._hyg");
+        let scoped = names.num(scopes, 85);
+        let tag = names.str(scoped, "isFalse");
+        let nested = names.of("x._@.M._hygCtx._hyg._@.N._hyg");
+        let nested = names.num(nested, 3);
+        assert!(names.has_macro_scopes(scoped));
+        assert_eq!(names.erase_macro_scopes(scoped), names.of("pos.Ok.some"));
+        assert!(!names.has_macro_scopes(tag));
+        assert_eq!(names.erase_macro_scopes(tag), tag);
+        assert_eq!(names.erase_macro_scopes(nested), names.of("x._@.M._hygCtx._hyg"));
+
+        // Malformed `_hyg` without `_@` (or without trailing numeric scopes) drops the suffix in
+        // `append_scoped` / `str_scoped` / `find_str_scoped`, matching Lean's `Name.append`.
+        let bare = names.of("x._hyg");
+        let bare = names.num(bare, 3);
+        let b = names.of("b");
+        assert_eq!(names.append_scoped(bare, b), b);
+        assert_eq!(names.str_scoped(bare, "b"), b);
+        assert_eq!(names.find_str_scoped(bare, "b"), Some(b));
+        let empty_scopes = names.of("x._@.M._hyg");
+        let xb = names.of("x.b");
+        assert_eq!(names.append_scoped(empty_scopes, b), xb);
+        assert_eq!(names.find_str_scoped(empty_scopes, "b"), Some(xb));
+    }
+
+    #[test]
     fn mapped_names_and_prefixes_intern_identically_with_appended_components() {
         let dir = std::env::temp_dir().join(format!("leap-names-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
@@ -723,6 +1018,130 @@ mod tests {
             assert_eq!(mapped.len(), first);
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn try_open_base_and_name_delta_remap_match_full_table() {
+        let dir = std::env::temp_dir().join(format!("leap-name-open-base-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Build base table + save.
+        let mut base = Names::new();
+        let a = base.of("Base.Alpha");
+        let b = base.num(a, 7);
+        let c = base.of("Base.Beta.Gamma");
+        let base_env_names = base.len();
+        base.save(&dir).unwrap();
+
+        // Simulate base snapshot load -> mid_delta (module names) -> export_delta (parser names).
+        let mut base_loaded = Names::try_open_base(&dir).expect("open base");
+        assert_eq!(base_loaded.len(), base_env_names);
+        let m1 = base_loaded.of("ModOnly.One");
+        let m2 = base_loaded.of("ModOnly.Two");
+        let mid_delta = NameDelta::capture(&base_loaded, base_env_names);
+        let orig_first = base_loaded.len();
+        let e1 = base_loaded.str(m1, "ParserDecl");
+        let e2 = base_loaded.num(e1, 3);
+        let e3 = base_loaded.str(b, "OnBase");
+        let export_delta = NameDelta::capture(&base_loaded, orig_first);
+
+        // Now build extended table: base + workspace names inserted BEFORE mid/export names.
+        let mut ext = Names::try_open_base(&dir).expect("open base for extend");
+        let ws1 = ext.of("Workspace.NewMod");
+        let ws2 = ext.str(c, "WsSub");
+        assert!(ws1.0 as usize >= base_env_names && ws2.0 as usize >= base_env_names);
+        // Save extended table and reopen to verify owned mmaps + resave parity.
+        let dir2 = dir.join("ext");
+        std::fs::create_dir_all(&dir2).unwrap();
+        ext.save(&dir2).unwrap();
+        let mut ext_reloaded = Names::try_open_base(&dir2).expect("reopen ext");
+        assert_eq!(ext_reloaded.display(a), "Base.Alpha");
+        assert_eq!(ext_reloaded.display(b), "Base.Alpha.7");
+        assert_eq!(ext_reloaded.display(ws1), "Workspace.NewMod");
+        assert_eq!(ext_reloaded.display(ws2), "Base.Beta.Gamma.WsSub");
+
+        // Remap mid_delta and export_delta into ext_reloaded.
+        let mid_remap = mid_delta.remap_from(base_env_names, base_env_names, &[], &mut ext_reloaded).unwrap();
+        let exp_remap = export_delta.remap_from(orig_first, base_env_names, &mid_remap, &mut ext_reloaded).unwrap();
+        let resolve = |old: Name| -> Name {
+            let id = old.0 as usize;
+            if id < base_env_names {
+                old
+            } else if id < orig_first {
+                mid_remap[id - base_env_names]
+            } else {
+                exp_remap[id - orig_first]
+            }
+        };
+        assert_eq!(ext_reloaded.display(resolve(m1)), "ModOnly.One");
+        assert_eq!(ext_reloaded.display(resolve(m2)), "ModOnly.Two");
+        assert_eq!(ext_reloaded.display(resolve(e1)), "ModOnly.One.ParserDecl");
+        assert_eq!(ext_reloaded.display(resolve(e2)), "ModOnly.One.ParserDecl.3");
+        assert_eq!(ext_reloaded.display(resolve(e3)), "Base.Alpha.7.OnBase");
+
+        // Out-of-bounds prefix fails cleanly without panicking.
+        let bad = NameDelta(vec![(Name(99999), Component::Str("x".into()))]);
+        assert!(!bad.prefixes_valid(base_env_names));
+        assert!(bad.remap_from(base_env_names, base_env_names, &[], &mut ext_reloaded).is_none());
+
+        // Prefix fingerprint of base matches prefix of extended table, and differs when components differ.
+        assert_eq!(base_loaded.prefix_fingerprint(base_env_names), ext_reloaded.prefix_fingerprint(base_env_names));
+        let mut alt = Names::new();
+        let _ = alt.of("Base.Different");
+        let _ = alt.num(Name(1), 7);
+        let _ = alt.of("Base.Beta.Gamma");
+        assert_eq!(alt.len(), base_env_names);
+        assert_ne!(alt.prefix_fingerprint(base_env_names), base_loaded.prefix_fingerprint(base_env_names));
+
+        // Malformed files in try_open_base must return None instead of panicking.
+        let bad_utf8 = dir.join("bad-utf8");
+        std::fs::create_dir_all(&bad_utf8).unwrap();
+        base.save(&bad_utf8).unwrap();
+        std::fs::write(bad_utf8.join("sym_bytes.bin"), vec![0xffu8; std::fs::metadata(bad_utf8.join("sym_bytes.bin")).unwrap().len() as usize]).unwrap();
+        assert!(Names::try_open_base(&bad_utf8).is_none());
+
+        let bad_full_ht = dir.join("bad-full-ht");
+        std::fs::create_dir_all(&bad_full_ht).unwrap();
+        base.save(&bad_full_ht).unwrap();
+        let nt_len = std::fs::metadata(bad_full_ht.join("name_table.bin")).unwrap().len() as usize / 4;
+        let full_nt = vec![2u32; nt_len];
+        std::fs::write(bad_full_ht.join("name_table.bin"), bytemuck::cast_slice(&full_nt)).unwrap();
+        assert!(Names::try_open_base(&bad_full_ht).is_none());
+
+        let bad_oob_ht = dir.join("bad-oob-ht");
+        std::fs::create_dir_all(&bad_oob_ht).unwrap();
+        base.save(&bad_oob_ht).unwrap();
+        let mut st_bad = vec![0u32; std::fs::metadata(bad_oob_ht.join("sym_table.bin")).unwrap().len() as usize / 4];
+        st_bad[0] = 999_999;
+        std::fs::write(bad_oob_ht.join("sym_table.bin"), bytemuck::cast_slice(&st_bad)).unwrap();
+        assert!(Names::try_open_base(&bad_oob_ht).is_none());
+
+        // All-zero name_table or sym_table for populated tables must fail lookup completeness.
+        let bad_zero_nt = dir.join("bad-zero-nt");
+        std::fs::create_dir_all(&bad_zero_nt).unwrap();
+        base.save(&bad_zero_nt).unwrap();
+        let zero_nt = vec![0u32; std::fs::metadata(bad_zero_nt.join("name_table.bin")).unwrap().len() as usize / 4];
+        std::fs::write(bad_zero_nt.join("name_table.bin"), bytemuck::cast_slice(&zero_nt)).unwrap();
+        assert!(Names::try_open_base(&bad_zero_nt).is_none());
+
+        let bad_zero_st = dir.join("bad-zero-st");
+        std::fs::create_dir_all(&bad_zero_st).unwrap();
+        base.save(&bad_zero_st).unwrap();
+        let zero_st = vec![0u32; std::fs::metadata(bad_zero_st.join("sym_table.bin")).unwrap().len() as usize / 4];
+        std::fs::write(bad_zero_st.join("sym_table.bin"), bytemuck::cast_slice(&zero_st)).unwrap();
+        assert!(Names::try_open_base(&bad_zero_st).is_none());
+
+        // Unreferenced trailing symbol bytes must fail validation.
+        let bad_trail = dir.join("bad-trail");
+        std::fs::create_dir_all(&bad_trail).unwrap();
+        base.save(&bad_trail).unwrap();
+        let mut sb = std::fs::read(bad_trail.join("sym_bytes.bin")).unwrap();
+        sb.extend_from_slice(b"junk");
+        std::fs::write(bad_trail.join("sym_bytes.bin"), &sb).unwrap();
+        assert!(Names::try_open_base(&bad_trail).is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

@@ -183,6 +183,8 @@ pub trait Core: 'static {
     /// Add a constant a command's elaboration made (Lean's `addDecl`), for the rest of the run: `find` sees it at
     /// once, and importers that do not see the module's private part see it as `export` says.
     fn add_const(&mut self, c: Const, export: crate::modules::Exported);
+    /// Add a refused preliminary constant while binding its already-checked kernel replacement axiom.
+    fn add_const_held(&mut self, c: Const, export: crate::modules::Exported, replacement: Const);
     /// Register the structural pre-definition from which unfolding equations are stated.
     fn register_structural_eqn(&mut self, name: Name, info: crate::env::StructuralEqnInfo);
     /// Register `name`'s well-founded recursion information (`WF.eqnInfoExt`), its expressions made persistent.
@@ -228,6 +230,13 @@ pub trait Core: 'static {
     }
     /// Check and keep a batch. An explicit mutual block contains precisely the submitted definitions.
     fn check_declaration_batch(&mut self, cs: &[&Const], mutual: bool, limits: &crate::kernel::worker::Limits) -> R<()>;
+    /// Check a closed, safe, standalone `decide +kernel` auxiliary theorem and keep it in an owned pending
+    /// layer until identical publication consumes it or an intervening operation/scope exit retracts it.
+    fn check_pending_decide(&mut self, c: &Const) -> R<()>;
+    /// Retract owned pending `decide +kernel` layers whose names are in `names`.
+    fn retract_pending_decide(&mut self, names: &[Name]);
+    /// Retract all unconsumed owned pending `decide +kernel` layers.
+    fn retract_all_pending_decide(&mut self);
     /// The kernel heartbeat budget of declarations checked after their command, keyed by their installation.
     fn limit_pending_declarations(&mut self, names: &[Name], heartbeats: u64, max_rec_depth: u32);
     /// Check a declaration against its live auxiliary prefix without publishing either. The auxiliary
@@ -517,8 +526,10 @@ pub trait Core: 'static {
     }
     fn save(&self) -> Self::Saved;
     fn restore(&mut self, s: Self::Saved);
-    /// Restore temporary metavariables while retaining tracked zeta-delta reductions.
-    fn restore_preserving_zeta(&mut self, s: Self::Saved);
+    /// Undo what happened since `p` (a `Point`), the metavariables made since included.
+    fn restore_point(&mut self, p: Self::Point);
+    /// Restore temporary metavariables to `p` while retaining tracked zeta-delta reductions.
+    fn restore_point_preserving_zeta(&mut self, p: Self::Point);
     /// `Meta::point`, `Meta::at_point`, `Meta::goto_point`, `Point::saved`.
     fn point(&mut self) -> Self::Point;
     fn at_point(&self, p: &Self::Point) -> bool;
@@ -705,8 +716,8 @@ pub trait Core: 'static {
     fn dt_get_match<T: crate::meta::discr::TrieRead + ?Sized>(&mut self, trie: &T, e: Expr) -> R<Vec<u32>>;
     fn dt_get_match_with_extra<T: crate::meta::discr::MatchTree + ?Sized>(&mut self, trie: &T, e: Expr) -> R<Vec<(T::Value, u32)>>;
     fn dt_get_match_liberal<T: crate::meta::discr::MatchTree + ?Sized>(&mut self, trie: &T, e: Expr) -> R<Vec<(T::Value, u32)>>;
-    /// The discrimination tree path of a pattern.
-    fn dt_path(&mut self, e: Expr) -> R<Vec<crate::meta::discr::Key>>;
+    /// `DiscrTree.mkPath` for a pattern, with wildcard application arguments when `no_index_at_args`.
+    fn dt_path(&mut self, e: Expr, no_index_at_args: bool) -> R<Vec<crate::meta::discr::Key>>;
     /// Whether the current declaration sees entries module `m` added (see `Meta::visible_module`).
     fn visible_module(&self, m: u32) -> bool;
     /// Whether the current environment sees entries of the named module; without module filtering all entries
@@ -1052,6 +1063,9 @@ impl Core for Meta {
     fn add_const(&mut self, c: Const, export: crate::modules::Exported) {
         Meta::add_const(self, c, export)
     }
+    fn add_const_held(&mut self, c: Const, export: crate::modules::Exported, replacement: Const) {
+        Meta::add_const_with_held(self, c, export, replacement)
+    }
     fn repoint_const(&mut self, n: Name, kept: Option<u32>) -> Result<bool, String> {
         let preliminary = self.env.index_of(n).is_some_and(|i| self.kernel.as_ref().is_some_and(|k| k.preliminary_only(i)));
         let retracted = self.kernel.as_mut().map(|k| k.retract(&self.env, &[n])).unwrap_or_default();
@@ -1176,7 +1190,29 @@ impl Core for Meta {
         let pending = self.kernel_pending.iter().map(|&n| {
             self.env.get(&self.st, n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
         }).collect::<R<Vec<_>>>()?;
-        kernel.check_tentative(&self.st, &self.env, &pending, cs, mutual, limits).map_err(crate::meta::Ex::error)
+        kernel.check_tentative(&mut self.st, &self.env, &pending, cs, mutual, limits).map_err(crate::meta::Ex::error)
+    }
+    fn check_pending_decide(&mut self, c: &Const) -> R<()> {
+        self.select_kernel_branch();
+        let limits = crate::kernel::worker::Limits::from_options(self.opts());
+        let Some(kernel) = self.kernel.as_mut() else {
+            self.kernel_missed = true;
+            return Ok(());
+        };
+        let pending = self.kernel_pending.iter().map(|&n| {
+            self.env.get(&self.st, n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
+        }).collect::<R<Vec<_>>>()?;
+        kernel.check_pending_decide(&mut self.st, &self.env, &pending, c, &limits).map_err(crate::meta::Ex::error)
+    }
+    fn retract_pending_decide(&mut self, names: &[Name]) {
+        if let Some(kernel) = self.kernel.as_mut() {
+            kernel.retract_pending_decide(&self.env, names);
+        }
+    }
+    fn retract_all_pending_decide(&mut self) {
+        if let Some(kernel) = self.kernel.as_mut() {
+            kernel.retract_all_pending_decide(&self.env);
+        }
     }
     fn limit_pending_declarations(&mut self, names: &[Name], heartbeats: u64, max_rec_depth: u32) {
         if let Some(kernel) = self.kernel.as_mut() {
@@ -1778,8 +1814,11 @@ impl Core for Meta {
     fn restore(&mut self, s: Saved) {
         Meta::restore(self, s)
     }
-    fn restore_preserving_zeta(&mut self, s: Saved) {
-        Meta::restore_preserving_zeta(self, s)
+    fn restore_point(&mut self, p: std::rc::Rc<crate::meta::Point>) {
+        Meta::restore_point(self, p)
+    }
+    fn restore_point_preserving_zeta(&mut self, p: std::rc::Rc<crate::meta::Point>) {
+        Meta::restore_point_preserving_zeta(self, p)
     }
     fn point(&mut self) -> std::rc::Rc<crate::meta::Point> {
         Meta::point(self)
@@ -2324,7 +2363,7 @@ impl Core for Meta {
         }
         None
     }
-    fn dt_path(&mut self, e: Expr) -> R<Vec<crate::meta::discr::Key>> {
-        Meta::dt_path(self, e)
+    fn dt_path(&mut self, e: Expr, no_index_at_args: bool) -> R<Vec<crate::meta::discr::Key>> {
+        Meta::dt_path(self, e, no_index_at_args)
     }
 }

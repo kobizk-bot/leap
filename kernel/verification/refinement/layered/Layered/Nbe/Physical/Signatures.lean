@@ -1526,7 +1526,7 @@ open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndSta
 private abbrev In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
 private abbrev Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
 private noncomputable abbrev Oracle :=
-  ∀ i : Fin 147, In i → Core pureSignature (Out i)
+  ∀ i : Fin 150, In i → Core pureSignature (Out i)
 
 /-! #### 1. `telescope_signature.closure` -/
 
@@ -1758,7 +1758,7 @@ theorem telescope_signature_stepP {W : World} {cl : PureClosures} {own : Option 
               have hdomV : ValAt G5 Δ (EngineRd self5) self5.d val2 := ⟨D, hDR, hDB5, hDUt Δ htA⟩
               obtain ⟨G7a, en7a, xv, d7, r0', en7b, qMid, hp7a, hxvR, hG7xv, hd7Val, hinv7d, hcall, hunderWrap⟩ :=
                 under_evalWith_spec (cc := cc)
-                  (call := fun e d xv => MBody.call (I := Fin 147) (In := In) (Out := Out)
+                  (call := fun e d xv => MBody.call (I := Fin 150) (In := In) (Out := Out)
                     Leap.Host.Twin.Body.Kernel.nbe.Engine.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFail.call_once.index
                     ((val1, k), { e with d := d }, xv))
                   hp7.inv (hDR.mono (hp6.ext.trans hp7.ext)) hunder

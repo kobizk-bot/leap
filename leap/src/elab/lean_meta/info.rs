@@ -1831,6 +1831,24 @@ fn substitute_info_tree(t: Ref<'_, lean::InfoTree>, map: &NameMap<Obj<lean::Info
     }
 }
 
+fn substitute_converted(
+    out: &mut [Obj<lean::InfoTree>],
+    lazy_bodies: Option<&mut [(Obj<lean::Name>, Obj<lean::InfoTree>)]>,
+    map: &NameMap<Obj<lean::InfoTree>>,
+) {
+    if map.is_empty() {
+        return;
+    }
+    for t in out {
+        *t = substitute_info_tree(t.borrow(), map);
+    }
+    if let Some(bodies) = lazy_bodies {
+        for (_, t) in bodies {
+            *t = substitute_info_tree(t.borrow(), map);
+        }
+    }
+}
+
 fn convert_all<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment) -> R<Vec<LeanTree>> {
     let mut out = Vec::with_capacity(ts.len());
     for t in ts {
@@ -1847,9 +1865,10 @@ fn convert_all<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment) 
         map.insert(NameKey::from_owned(id), val);
     }
     if !map.is_empty() {
-        for t in &mut out {
-            *t = substitute_info_tree(t.borrow(), &map);
-        }
+        with_conv(rt, |c, _| {
+            substitute_converted(&mut out, c.lazy_bodies.as_deref_mut(), &map);
+            Ok(())
+        })?;
     }
     Ok(out.into_iter().map(LeanTree).collect())
 }
@@ -2527,6 +2546,26 @@ mod tests {
         drop(saved);
         contexts.forget_tactics();
         assert!(contexts.owned.is_empty());
+    }
+
+    #[test]
+    fn lazy_body_holes_are_substituted_with_outer_trees() {
+        let lazy_id = lean_rt::name::mk_num(Obj::<lean::Name>::of_str("_leap_async_body"), 0);
+        let postponed = lean_rt::name::mk_num(Obj::<lean::Name>::of_str("_uniq"), 7);
+        let leaf = Obj::<lean::InfoTree>::node(
+            Obj::<lean::Info>::of_field_redecl_info(Obj::<lean::Syntax>::missing()),
+            state::pa_from_vec(Vec::new()),
+        );
+        let mut out = vec![Obj::<lean::InfoTree>::hole(lazy_id.clone())];
+        let mut lazy_bodies = vec![(lazy_id, Obj::<lean::InfoTree>::hole(postponed.clone()))];
+        let mut map = NameMap::default();
+        map.insert(NameKey::from_owned(postponed), leaf.clone());
+
+        substitute_converted(&mut out, Some(&mut lazy_bodies), &map);
+
+        assert!(obj_eq(lazy_bodies[0].1.borrow().erase(), leaf.borrow().erase()));
+        let expanded = substitute_lazy(out.into_iter().map(LeanTree).collect(), &lazy_bodies);
+        assert!(obj_eq(expanded[0].0.borrow().erase(), leaf.borrow().erase()));
     }
 
     fn obj_eq(a: Ref, b: Ref) -> bool {

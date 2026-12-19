@@ -359,9 +359,9 @@ theorem step.Engine_eval_app_loop0 {W : World} {o : Option InputId} (x : In Engi
   have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
     fun i x q w mid h => (hcc i x q w mid h).1
   refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
-  have hS : EvalAppLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 a34 a35 => atCursor
+  have hS : EvalAppLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 a34 => atCursor
       (fun arg => (Engine.eval_app_loop0.member arg).evalWith cc (Engine.eval_app_loop0.member arg).entry) q
-      (show In Engine.eval_app_loop0.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28, a29, a30, a31, a32, a33, a34, a35))) :=
+      (show In Engine.eval_app_loop0.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28, a29, a30, a31, a32, a33, a34))) :=
     Layered.Nbe.Physical.PureTrial.eval_app_loop0_stepP
       hpre
       (fun q hq => of_post.Engine_eval (fun x w mid h => (hcc Engine.eval.index x q w mid h).2 hq))
@@ -398,7 +398,7 @@ theorem step.reduction_Engine_scoped_eval {W : World} {o : Option InputId} (x : 
   have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
     fun i x q w mid h => (hcc i x q w mid h).1
   refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
-  have hS : ScopedEvalSpec W (fun a1 a2 a3 a4 => atCursor
+  have hS : TrialEvalSpec W (fun a1 a2 a3 a4 => atCursor
       (fun arg => (reduction.Engine.scoped_eval.member arg).evalWith cc (reduction.Engine.scoped_eval.member arg).entry) q
       (show In reduction.Engine.scoped_eval.index from (a1, a2, a3, a4))) :=
     Layered.Nbe.Physical.scoped_eval_stepP
@@ -908,9 +908,9 @@ theorem step.Engine_increment_operand_loop {W : World} {o : Option InputId} (x :
   have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
     fun i x q w mid h => (hcc i x q w mid h).1
   refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
-  have hS : IncrementOperandLoopSpec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 => atCursor
+  have hS : IncrementOperandLoopSpec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 => atCursor
       (fun arg => (Engine.increment_operand_loop.member arg).evalWith cc (Engine.increment_operand_loop.member arg).entry) q
-      (show In Engine.increment_operand_loop.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10))) :=
+      (show In Engine.increment_operand_loop.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9))) :=
     Layered.Nbe.Physical.PureTrial.increment_operand_loop_stepP
       hpre
       (fun q hq => of_post.Engine_step (fun x w mid h => (hcc Engine.step.index x q w mid h).2 hq))

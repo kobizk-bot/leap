@@ -121,15 +121,21 @@ theorem TermLevelsIn.mono_world {W W' : Nbe.World} (hX : WorldExtends W W') {ps 
 and returns the terms unchanged. -/
 theorem check_levels_args_ok {ck : check.Checker} {t : term.Terms} {s : nbe.Store}
     {params : alloc.vec.Vec U32} {v : alloc.vec.Vec (U32 × Option U32)} {v1 : alloc.vec.Vec (U32 × U32)}
-    {t1 t2 : table.Table nbe.V} {v2 : alloc.vec.Vec (Option nbe.V)} {i : U32} {b : Bool} {k : nbe.Known}
+    {t1 t2 : table.Table nbe.V} {v2 : alloc.vec.Vec (Option nbe.V)} {i : U32} {b : Bool} {k : nbe.Known} {cf : limits.Config}
     {o : Option Bool} {b1 : Bool} {native : nbe.Native} {wanted : Option U32} {i1 i2 i3 : U32} {b2 : limits.Budget} {a : nbe.reduction.Admission}
-    {b3 : Bool} {i4 : U32} {v3 : alloc.vec.Vec nbe.reduction.Evaluation} {o1 : Option U32} {b4 : Bool}
+    {b3 : Bool} {i4 : U32} {v3 : alloc.vec.Vec nbe.reduction.Evaluation}
+    {threshold : Usize}
+    {region : Option nbe.region.RegionFrame}
+    {fps : std.collections.hash.map.HashMap U64 Unit rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {keys : std.collections.hash.map.HashMap U32 U64 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {closures : std.collections.hash.map.HashMap (Bool × U32 × nbe.EnvId × U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {o1 : Option U32} {b4 : Bool}
     {fl : Option nbe.Failure} {o2 : Option inductive.Gadgets} {root : U32} {t3 : term.Terms}
     {seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     {todo : alloc.vec.Vec U32} {expr expr1 i5 : U32} {empty empty1 : Bool}
     {s1 : scope_backend.Storage} {ls : smallvec.SmallVec (Array U32 4#usize) U32} :
     ∀ (i6 : Usize) (t4 : term.Terms),
-      parse.query.check_levels_loop0_loop0 ck t s params v v1 t1 t2 v2 i b k o b1 native wanted i1 i2 i3 b2 a b3 i4 v3 o1 b4
+      parse.query.check_levels_loop0_loop0 ck t s params v v1 t1 t2 v2 i b k cf o b1 native wanted i1 i2 i3 b2 a b3 i4 v3 threshold region fps keys closures o1 b4
         fl o2 root t3 seen todo expr expr1 i5 empty s1 empty1 ls i6 = Result.ok (Sum.inr t4) →
       t4 = t3 ∧ ∀ (j : Nat) (hj : j < ls.data.val.length), i6.val ≤ j →
         term.Universes.level_allowed t3.u ls.data.val[j] (alloc.vec.Vec.deref ck.en.params) = Result.ok true := by
@@ -168,14 +174,20 @@ abbrev LevelsAllowed (u : term.Universes) (ps : Slice U32) : expr_ast.Node → P
 
 private theorem check_levels_loop_ok {ck : check.Checker} {t : term.Terms} {s : nbe.Store}
     {params : alloc.vec.Vec U32} {v : alloc.vec.Vec (U32 × Option U32)} {v1 : alloc.vec.Vec (U32 × U32)}
-    {t1 t2 : table.Table nbe.V} {v2 : alloc.vec.Vec (Option nbe.V)} {i : U32} {b : Bool} {k : nbe.Known}
+    {t1 t2 : table.Table nbe.V} {v2 : alloc.vec.Vec (Option nbe.V)} {i : U32} {b : Bool} {k : nbe.Known} {cf : limits.Config}
     {o : Option Bool} {b1 : Bool} {native : nbe.Native} {wanted : Option U32} {i1 i2 i3 : U32} {b2 : limits.Budget} {a : nbe.reduction.Admission}
-    {b3 : Bool} {i4 : U32} {v3 : alloc.vec.Vec nbe.reduction.Evaluation} {o1 : Option U32} {b4 : Bool}
+    {b3 : Bool} {i4 : U32} {v3 : alloc.vec.Vec nbe.reduction.Evaluation}
+    {threshold : Usize}
+    {region : Option nbe.region.RegionFrame}
+    {fps : std.collections.hash.map.HashMap U64 Unit rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {keys : std.collections.hash.map.HashMap U32 U64 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {closures : std.collections.hash.map.HashMap (Bool × U32 × nbe.EnvId × U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {o1 : Option U32} {b4 : Bool}
     {fl : Option nbe.Failure} {o2 : Option inductive.Gadgets} {root : U32} :
     ∀ (todo : alloc.vec.Vec U32) (t3 : term.Terms)
       (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
       (r : core.result.Result Unit (error_ast.Error error.Diagnostic)),
-      parse.query.check_levels_loop0 ck todo t s params v v1 t1 t2 v2 i b k o b1 native wanted i1 i2 i3 b2 a b3 i4 v3 o1 b4
+      parse.query.check_levels_loop0 ck todo t s params v v1 t1 t2 v2 i b k cf o b1 native wanted i1 i2 i3 b2 a b3 i4 v3 threshold region fps keys closures o1 b4
         fl o2 root t3 seen = Result.ok r → r = .Ok () → TermStoreOK t3.u.levels t3.scope →
       WalkOK (termCell t3.scope) (LevelsAllowed t3.u (alloc.vec.Vec.deref ck.en.params)) seen todo.val →
       ∃ F : U32 → Prop, (∀ x, SetMem seen x → F x) ∧ (∀ x ∈ todo.val, F x) ∧

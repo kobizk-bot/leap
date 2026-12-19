@@ -96,16 +96,16 @@ private def sourceBudget : limits.Budget :=
   { left := core.num.U64.MAX, cancel := ⟨⟨1, false⟩⟩, reached := none }
 
 /-- Replay fresh checker construction with the source budget while preserving the host run’s terms and environment. -/
-theorem check.Checker.new_fresh_normalize_budget_src {t : term.Terms} {ev : env.Environment}
+theorem check.Checker.new_fresh_normalize_budget_src {cfg : limits.Config} {t : term.Terms} {ev : env.Environment}
     {ctx : synthetic.Context} {store : nbe.Store} {params : alloc.vec.Vec U32}
     {out : check.Checker} {o : Option InputId} {q rest : Cursor pureSignature}
     (fresh : store.last_scope.2.2.2 = 0#u32)
     (flat : ∀ fm, (alloc.sync.Arc.deref ev.name_map).flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.check.Checker.new t ev ctx store params).eval
-      (Twin.Body.Kernel.check.Checker.new t ev ctx store params).entry q = Result.ok (out, rest)) :
-    check.Checker.new t ev ctx store params =
+    (run : (Twin.Body.Kernel.check.Checker.new cfg t ev ctx store params).eval
+      (Twin.Body.Kernel.check.Checker.new cfg t ev ctx store params).entry q = Result.ok (out, rest)) :
+    check.Checker.new cfg t ev ctx store params =
       Result.ok { out with en := { out.en with budget := sourceBudget } } ∧
     out.en.t = t ∧ out.en.env = ev ∧ out.en.s.u = store.u := by
   rw [Twin.Body.Kernel.check.Checker.new.eq_body, Twin.Body.Kernel.check.Checker.with_safety.eq_body] at run
@@ -336,12 +336,14 @@ theorem builtins.validate_axiom_of_signature_src {t : term.Terms} {ev : env.Envi
       replace legal := allReplies_suffix (pre ▸ legal)
       obtain ⟨_, copied, run⟩ := body_bind_lift_ok run
       rw [copied, bind_ok]
+      obtain ⟨cfg, cfgAt, run⟩ := body_bind_lift_ok run
+      rw [cfgAt, bind_ok]
       obtain ⟨ck, _, mk, run⟩ := body_bind_ok run
       obtain ⟨source, terms, environment, _⟩ :=
         check.Checker.new_fresh_normalize_budget_src (fresh_default_store store)
           (fun fm flat => by change ev.name_map.flat = some fm at flat; rw [unpacked] at flat; cases flat)
           legal mk
-      change check.Checker.new t' ev ctx st _ = Result.ok (withBudget ck sourceBudget) at source
+      change check.Checker.new cfg t' ev ctx st _ = Result.ok (withBudget ck sourceBudget) at source
       rw [source, bind_ok]
       obtain ⟨_, pre⟩ := body_prefix _ _ mk
       replace legal := allReplies_suffix (pre ▸ legal)
@@ -413,14 +415,14 @@ private noncomputable def bindLoop0WithBudget := check.Checker.bind_loop0
 private noncomputable def bindLoop1WithBudget := check.Checker.bind_loop1
 
 private theorem bind_loop0_budget
-    {self ev ctx st ps ls lbs li le lv scope unsafeFlag known str eager native wanted
-      depth inDepth limit budget adm whnf trial trials probe aborted failure gadgets lam first last first1 last1 lo} :
+    {self ev ctx st ps ls lbs li le lv scope unsafeFlag known cfgv str eager native wanted
+      depth inDepth limit budget adm whnf trial trials threshold region fps keys closures probe aborted failure gadgets lam first last first1 last1 lo} :
     ∀ iter t body out,
-      check.Checker.bind_loop0 self iter t ev ctx st ps ls lbs li le lv scope unsafeFlag known str
-        eager native wanted depth inDepth limit budget adm whnf trial trials probe aborted failure
+      check.Checker.bind_loop0 self iter t ev ctx st ps ls lbs li le lv scope unsafeFlag known cfgv str
+        eager native wanted depth inDepth limit budget adm whnf trial trials threshold region fps keys closures probe aborted failure
         gadgets body lam first last first1 last1 lo = Result.ok out →
       ∀ newBudget, bindLoop0WithBudget (withBudget self newBudget) iter t ev ctx st ps ls lbs li le lv
-        scope unsafeFlag known str eager native wanted depth inDepth limit newBudget adm whnf trial trials
+        scope unsafeFlag known cfgv str eager native wanted depth inDepth limit newBudget adm whnf trial trials threshold region fps keys closures
         probe aborted failure gadgets body lam first last first1 last1 lo = Result.ok out := by
   partial_induct check.Checker.bind_loop0
   intro loop ih iter t body out call newBudget
@@ -435,14 +437,14 @@ private theorem bind_loop0_budget
 
 
 private theorem bind_loop1_budget
-    {self ev ctx st ps ls lbs li le lv scope unsafeFlag known str eager native wanted
-      depth inDepth limit budget adm whnf trial trials probe aborted failure  lam } :
+    {self ev ctx st ps ls lbs li le lv scope unsafeFlag known cfgv str eager native wanted
+      depth inDepth limit budget adm whnf trial trials threshold region fps keys closures probe aborted failure  lam } :
     ∀ iter t body out,
-      check.Checker.bind_loop1 self iter t ev ctx st ps ls lbs li le lv scope unsafeFlag known str
-        eager native wanted depth inDepth limit budget adm whnf trial trials probe aborted failure
+      check.Checker.bind_loop1 self iter t ev ctx st ps ls lbs li le lv scope unsafeFlag known cfgv str
+        eager native wanted depth inDepth limit budget adm whnf trial trials threshold region fps keys closures probe aborted failure
          body lam  = Result.ok out →
       ∀ newBudget, bindLoop1WithBudget (withBudget self newBudget) iter t ev ctx st ps ls lbs li le lv
-        scope unsafeFlag known str eager native wanted depth inDepth limit newBudget adm whnf trial trials
+        scope unsafeFlag known cfgv str eager native wanted depth inDepth limit newBudget adm whnf trial trials threshold region fps keys closures
         probe aborted failure  body lam  = Result.ok out := by
   partial_induct check.Checker.bind_loop1
   intro loop ih iter t body out call newBudget
@@ -458,14 +460,14 @@ private theorem bind_loop1_budget
 private noncomputable def consecutiveLoopWithBudget := check.Checker.consecutive_loop
 
 private theorem consecutive_loop_budget
-    {self vars t st ps ls lbs li le lv scope unsafeFlag known str eager native wanted
-      depth inDepth limit budget adm whnf trial trials probe aborted failure gadgets} :
+    {self vars t st ps ls lbs li le lv scope unsafeFlag known cfgv str eager native wanted
+      depth inDepth limit budget adm whnf trial trials threshold region fps keys closures probe aborted failure gadgets} :
     ∀ index out,
-      check.Checker.consecutive_loop self vars t st ps ls lbs li le lv scope unsafeFlag known str
-        eager native wanted depth inDepth limit budget adm whnf trial trials probe aborted failure
+      check.Checker.consecutive_loop self vars t st ps ls lbs li le lv scope unsafeFlag known cfgv str
+        eager native wanted depth inDepth limit budget adm whnf trial trials threshold region fps keys closures probe aborted failure
         gadgets index = Result.ok out →
       ∀ newBudget, consecutiveLoopWithBudget (withBudget self newBudget) vars t st ps ls lbs li le lv
-        scope unsafeFlag known str eager native wanted depth inDepth limit newBudget adm whnf trial trials
+        scope unsafeFlag known cfgv str eager native wanted depth inDepth limit newBudget adm whnf trial trials threshold region fps keys closures
         probe aborted failure gadgets index = Result.ok out := by
   partial_induct check.Checker.consecutive_loop
   intro loop ih index out call newBudget
@@ -3422,7 +3424,8 @@ private theorem validate_flat_after_shape {t : term.Terms} {ev : env.Environment
           Body.lift (Result.ok (p.1, spare))).bind fun taken =>
           (Twin.Body.Kernel.nbe.Store.Insts.CoreDefaultDefault.default).bind fun st =>
             (Body.lift (alloc.vec.CloneVec.clone core.clone.CloneU32 row.params)).bind fun v =>
-              (Twin.Body.Kernel.check.Checker.new taken.1 ev ctx st v).bind fun ck =>
+              (Body.lift limits.Config.DEFAULT).bind fun c =>
+              (Twin.Body.Kernel.check.Checker.new c taken.1 ev ctx st v).bind fun ck =>
                 (Twin.Body.Kernel.builtins.check_signature ck nm p.2 row.ty).bind fun sig =>
                   Body.lift (do let p1 ← check.Checker.into_parts sig.2; Result.ok (sig.1, p1.1)))
       b.eval b.entry q = Result.ok (out, rest)) :
@@ -3436,7 +3439,8 @@ private theorem validate_flat_after_shape {t : term.Terms} {ev : env.Environment
       let (t2, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault t1
       let s2 ← nbe.Store.Insts.CoreDefaultDefault.default
       let v ← alloc.vec.CloneVec.clone core.clone.CloneU32 row.params
-      let ck ← check.Checker.new t2 ev ctx s2 v
+      let c ← limits.Config.DEFAULT
+      let ck ← check.Checker.new c t2 ev ctx s2 v
       let (r, ck1) ← builtins.check_signature ck nm u row.ty
       let (t4, _) ← check.Checker.into_parts ck1
       Result.ok (r, t4)) = Result.ok out ∧ Layered.Nbe.LevelMapFlatOK out.2.u := by
@@ -3480,10 +3484,12 @@ private theorem validate_flat_after_shape {t : term.Terms} {ev : env.Environment
   replace legal := legal_after_body legal create
   obtain ⟨_, copied, run⟩ := body_bind_lift_ok run
   rw [copied, bind_ok]
+  obtain ⟨cfg, cfgAt, run⟩ := body_bind_lift_ok run
+  rw [cfgAt, bind_ok]
   obtain ⟨ck, _, mk, run⟩ := body_bind_ok run
   obtain ⟨source, initialTerms, initialEnv, initialUniverses⟩ :=
     check.Checker.new_fresh_normalize_budget_src (fresh_default_store store) nameMap legal mk
-  change check.Checker.new t' ev ctx st _ = Result.ok (withBudget ck sourceBudget) at source
+  change check.Checker.new cfg t' ev ctx st _ = Result.ok (withBudget ck sourceBudget) at source
   rw [source, bind_ok]
   replace legal := legal_after_body legal mk
   obtain ⟨⟨verdict, checked⟩, _, signatureRun, run⟩ := body_bind_ok run

@@ -16,7 +16,7 @@
   ones, must be accepted; the others declare a reserved name with the wrong kind or as unsafe or
   partial, and must be rejected.
 - `slices/`: standalone modular arithmetic, borrow and enumeration proofs exported from stock Lean.
-- `lean-deviations/`: a conversion that depends on unfolding an opaque theorem in Lean.
+- `lean-deviations/`: conversions where Leap differs from stock Lean (opaque theorem unfolding, and numeral-limit conversion order).
 
 A rejected input that declares unsafe or partial constants may be declined instead: this
 checker does not vouch for unsafe code, and declining does not accept it.
@@ -132,6 +132,8 @@ def generated_cases(root):
     for path in fixtures((root / "reserved").glob("*.ndjson"), root / "reserved"):
         yield ACCEPT if path.name == "prelude.ndjson" else REJECT, f"reserved/{path.name}", path, TIMEOUT
     yield REJECT, "lean-deviations/opaque-theorem-major.ndjson", root / "opaque-theorem-major.ndjson", TIMEOUT
+    yield ACCEPT, "lean-deviations/nat-alias-conversion.ndjson", root / "nat-alias-conversion.ndjson", TIMEOUT
+    yield ACCEPT, "lean-deviations/nat-big-alias-conversion.ndjson", root / "nat-big-alias-conversion.ndjson", TIMEOUT
 
 
 def parse_insns(perf_path):

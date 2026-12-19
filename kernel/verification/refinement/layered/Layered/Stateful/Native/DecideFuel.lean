@@ -2585,6 +2585,41 @@ private theorem decides_le_ble_headP {G : Ghost} {Δ : Layered.Nbe.Ctx}
     (.inr (.inr (.inl (schemaConstArity_mono (fun j z hz => (hx13a.trans hx14).cells j.val z hz) hscBle13))))
     lu14 hhold
 
+private theorem holeBound {n : Nat} (h : n + 27 < 2 ^ 32) (k : Nat) (hk : k ≤ 27) :
+    n + k < 2 ^ 32 :=
+  Nat.lt_of_le_of_lt (Nat.add_le_add (Nat.le_refl n) hk) h
+
+private theorem argumentBounds {x y z : U32} {n : Nat}
+    (hx : x.val < n) (hy : y.val < n) (hz : z.val < n) :
+    ∀ a ∈ [x, y, z], a.val < n := by
+  simp [hx, hy, hz]
+
+private theorem argumentBound {x : U32} {n : Nat} (hx : x.val < n) :
+    ∀ a ∈ [x], a.val < n := by
+  simp [hx]
+
+/-- The term for Decidable preserves the verifier and exposes its head at arity zero. -/
+private theorem v_decidable_rawP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {l : native.Logic} {p i : U32} {o : Option InputId} {q rest : Cursor pureSignature}
+    (hst : VState G Δ v) (hp : p.val < Leap.Refinement.Terms.termLen v.en.t.scope)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (hcall : (Twin.Body.Kernel.native.Verifier.decidable v l p).eval
+      (Twin.Body.Kernel.native.Verifier.decidable v l p).entry q = .ok ((i, w), rest)) :
+    VState G Δ w ∧ VExt v w ∧ w.next = v.next ∧ i.val < Leap.Refinement.Terms.termLen w.en.t.scope ∧
+      SchemaConstArity (fun z => termCell w.en.t.scope z.val) l.decidable 0 i := by
+  rw [Twin.Body.Kernel.native.Verifier.decidable.eq_body] at hcall
+  obtain ⟨⟨d, first⟩, _, hc, valid, hcall⟩ := body_bind_legal legal hcall
+  obtain ⟨_, hs, hcall⟩ := body_bind_lift_ok hcall
+  cases Result.ok_injective hs
+  obtain ⟨hs1, hx1, hn1, bound, head⟩ := v_c_rawP hst legal hc
+  obtain ⟨hs2, hx2, hn2, hi, app⟩ := v_app_rawP hs1 bound
+    (by exact argumentBound (termLen_mono_of_vext hst hs1 hx1 hp)) valid hcall
+  exact ⟨hs2, hx1.trans hx2, hn2.trans hn1, hi, app _ _ (.inl head)⟩
+
+private theorem twoBinderBounds (x y : U32) {ty : U32} {n : Nat} (bound : ty.val < n) :
+    ∀ p ∈ [(x, ty), (y, ty)], p.2.val < n := by
+  simp [bound]
+
 start_proof verifier_decides_le_soundP_parts {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
@@ -3091,40 +3126,34 @@ finish_proof decides_headsP_parts := by
   have hscRd13 : SchemaConstArity (fun z => termCell u13.en.t.scope z.val) l.reflects_decide 0 rhs :=
     hscIntro l.reflects_decide 0 (.inr ⟨r, by simp [Array.to_slice, Array.make],
       schemaConstArity_mono (fun j z hz => hx12a.cells j.val z hz) hscRd⟩)
-  rw [Twin.Body.Kernel.native.Verifier.decidable.eq_body] at hdecd
-  obtain ⟨⟨cd, u13a⟩, _, hcd, lu13a, hdecd⟩ := body_bind_legal lu13 hdecd
-  obtain ⟨sd, hsd, hdecd⟩ := body_bind_lift_ok hdecd; simp only [lift] at hsd; cases Result.ok_injective hsd
-  obtain ⟨hst13a, hx13a, hn13a, hcdB, hscDecC⟩ := v_c_rawP hst13 lu13 hcd
-  have hpyx13a := termLen_mono_of_vext hst12a hst13a (hx13.trans hx13a) hpyx12a
-  obtain ⟨hst14, hx14, hn14, htyB, hscDecApp⟩ := v_app_rawP hst13a hcdB (fun a ha => by
-    have h1 : a = prop_yx := by simpa [Array.to_slice, Array.make] using ha
-    subst h1; exact hpyx13a) lu13a hdecd
-  have hx1_14 := ((((((((((((hx1.trans hx2).trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans (hx12a.trans hx13)).trans (hx13a.trans hx14)
+  obtain ⟨hst14, hx14, hn14, htyB, hscDecApp⟩ := v_decidable_rawP hst13
+    (termLen_mono_of_vext hst12a hst13 hx13 hpyx12a) lu13 hdecd
+  have hx1_14 := ((((((((((((hx1.trans hx2).trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans (hx12a.trans hx13)).trans hx14
   have hN14 := termLen_mono_of_vext' hst1 hst14
-    ((((((((((((hx2.trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans (hx12a.trans hx13)).trans (hx13a.trans hx14))
+    ((((((((((((hx2.trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans (hx12a.trans hx13)).trans hx14)
     (hrN.lt hst1)
-  have hdyx14 := termLen_mono_of_vext hst10 hst14 (((hx11.trans hx12).trans (hx12a.trans hx13)).trans (hx13a.trans hx14)) hdyxB
-  have hrhs14 := termLen_mono_of_vext hst13 hst14 (hx13a.trans hx14) hrhsB
+  have hdyx14 := termLen_mono_of_vext hst10 hst14 (((hx11.trans hx12).trans (hx12a.trans hx13)).trans hx14) hdyxB
+  have hrhs14 := termLen_mono_of_vext hst13 hst14 hx14 hrhsB
   have hctx14 : ∀ pr ∈ (Array.make 2#usize ([(py1, nat), (px1, nat)])).to_slice.val,
       pr.2.val < Leap.Refinement.Terms.termLen u14.en.t.scope := fun pr hpr => by
     have h1 : pr = (py1, nat) ∨ pr = (px1, nat) := by simpa [Array.to_slice, Array.make] using hpr
     rcases h1 with rfl | rfl <;> exact hN14
   have hW14 := hst.vworld_mono hW hx1_14
   obtain ⟨dH, hdH⟩ := holds_const_arityP hst14 hW14 (cfootprint_of_vext hfD hx1_14) hkD htyB hdyx14 hrhs14 hctx14
-    (.inr (.inl (schemaConstArity_mono (fun j z hz => (((hx11.trans hx12).trans (hx12a.trans hx13)).trans (hx13a.trans hx14)).cells j.val z hz) hscD))) lu14 hhold
+    (.inr (.inl (schemaConstArity_mono (fun j z hz => (((hx11.trans hx12).trans (hx12a.trans hx13)).trans hx14).cells j.val z hz) hscD))) lu14 hhold
   obtain ⟨opH, hopH⟩ := holds_const_arityP hst14 hW14 (cfootprint_of_vext hfOp hx1_14) hkOp htyB hdyx14 hrhs14 hctx14
-    (.inr (.inr (.inl (schemaConstArity_mono (fun j z hz => (hx13a.trans hx14).cells j.val z hz) hscOp13)))) lu14 hhold
+    (.inr (.inr (.inl (schemaConstArity_mono (fun j z hz => hx14.cells j.val z hz) hscOp13)))) lu14 hhold
   obtain ⟨decH, hdecH⟩ := holds_const_arityP hst14 hW14 (cfootprint_of_vext hfDec hx1_14) hkDec htyB hdyx14 hrhs14 hctx14
-    (.inl (hscDecApp _ 0 (.inl hscDecC))) lu14 hhold
+    (.inl hscDecApp) lu14 hhold
   obtain ⟨introH, hintroH⟩ := holds_const_arityP hst14 hW14 (cfootprint_of_vext hfInt hx1_14) hkInt htyB hdyx14 hrhs14 hctx14
-    (.inr (.inr (.inl (schemaConstArity_mono (fun j z hz => (hx13a.trans hx14).cells j.val z hz) hscInt13)))) lu14 hhold
+    (.inr (.inr (.inl (schemaConstArity_mono (fun j z hz => hx14.cells j.val z hz) hscInt13)))) lu14 hhold
   obtain ⟨rdH, hrdH⟩ := holds_const_arityP hst14 hW14 (cfootprint_of_vext hfRd hx1_14) hkRd htyB hdyx14 hrhs14 hctx14
-    (.inr (.inr (.inl (schemaConstArity_mono (fun j z hz => (hx13a.trans hx14).cells j.val z hz) hscRd13)))) lu14 hhold
+    (.inr (.inr (.inl (schemaConstArity_mono (fun j z hz => hx14.cells j.val z hz) hscRd13)))) lu14 hhold
   -- Check 3: reflects
   obtain ⟨G15, hst15, hx15, hn15⟩ := v_holds_rawP hst14 htyB hdyx14 hrhs14 hctx14 lu14 hhold
   have hx1_15 := hx1_14.trans hx15
   have hn15' : u15.next.val = v.next.val + 4 := by
-    rw [hn15, hn14, hn13a, hn13, hn12a, hn12, hn11, hn10, hn9, hn8, hn7, hn6']
+    rw [hn15, hn14, hn13, hn12a, hn12, hn11, hn10, hn9, hn8, hn7, hn6']
   obtain ⟨⟨⟨py2, y2⟩, u16⟩, _, hh5, lu16, hcall⟩ := body_bind_legal lu15 hcall
   obtain ⟨⟨⟨px2, x2⟩, u17⟩, _, hh6, lu17, hcall⟩ := body_bind_legal lu16 hcall
   obtain ⟨⟨prop_yx1, u18⟩, _, hrel3, lu18, hcall⟩ := body_bind_legal lu17 hcall
@@ -3153,7 +3182,7 @@ finish_proof decides_headsP_parts := by
   have hx15_22 := (((((hx16.trans hx17).trans hx18).trans hx19).trans hx20).trans hx21).trans hx22
   have hx1_22 := hx1_15.trans hx15_22
   have hN22 := termLen_mono_of_vext' hst1 hst22
-    (((((((((((((hx2.trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans (hx12a.trans hx13)).trans ((hx13a.trans hx14).trans hx15)).trans hx15_22)
+    (((((((((((((hx2.trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans (hx12a.trans hx13)).trans (hx14.trans hx15)).trans hx15_22)
     (hrN.lt hst1)
   obtain ⟨reflH, hreflH⟩ := typed_const_arityP hst22 (hst.vworld_mono hW hx1_22) (cfootprint_of_vext hfRefl hx1_22) hkRefl
     hty1B (termLen_mono_of_vext hst21 hst22 hx22 hr1B)

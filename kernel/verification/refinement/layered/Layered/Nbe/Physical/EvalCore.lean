@@ -117,9 +117,9 @@ theorem scoped_eval_closure_step {W : World} {fs : Proof.Core.Functions}
 
 theorem scoped_eval_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
-    ScopedEvalSpec W (Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval (Proof.Core.body fs)) := by
+    TrialEvalSpec W (Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval (Proof.Core.body fs)) := by
   rw [Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval.eq_body]
-  intro G Δ en en' env1 e p σ r hinv hrep hbel hnf hallow hpat h
+  intro G Δ en en' env1 e p σ r hinv hrep hbel hnf hallow hpat trial h
   core_opaque dsimp only [Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval.body] at h
   obtain ⟨key, _, h⟩ := bind_eq_ok h
   let i2 := U64.wrapping_shr (core.num.U64.wrapping_mul key 11400714819323198485#u64)
@@ -198,11 +198,11 @@ theorem scoped_eval_step {W : World} {fs : Proof.Core.Functions}
         rcases mem_vec_set hmem' with hold | rfl
         · exact hp1.inv.trialEvals ent hold hne'
         · exact ⟨σ, a, hrep.mono hp1.ext, hvalR, hsc, henvOrig1.symm ▸ hu, henvOrig1.symm ▸ hev⟩
-      have hp2 : EnginePost W G1 Δ self1
+      have hp2 : EnginePost W G Δ en
           { self1 with trial_evals := (self1.trial_evals.set (UScalar.cast .Usize i2)
               { env := env1, expr := e, value := val }) } G1 :=
-        hp1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl htrial'
-      refine ⟨G1, hp1.trans hp2, a, hvalR, hsc,
+        hp1.controlAfter rfl htrial' hp1.effect.trial (fun _ _ _ first => False.elim (trial first))
+      refine ⟨G1, hp2, a, hvalR, hsc,
         by rw [evalOrigin_no_free hnf]; exact hu,
         by rw [evalOrigin_no_free hnf]; exact hev⟩
 
@@ -831,9 +831,9 @@ theorem scoped_eval_stepP {W : World} {cl : PureClosures} {own : Option InputId}
       EvalClosurePackedSpec W (fun x1 x2 =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once.index) q (x1, x2))) :
     ∀ q, AllReplies (LegalReply cl own) q →
-      ScopedEvalSpec W (fun en env1 e p =>
+      TrialEvalSpec W (fun en env1 e p =>
         atCursor (fun x => (scopedEvalMember x).evalWith cc (scopedEvalMember x).entry) q (en, env1, e, p)) := by
-  intro q hleg G Δ en en' env1 e p σ r hinv hrep hbel hnf hallow hpat h0
+  intro q hleg G Δ en en' env1 e p σ r hinv hrep hbel hnf hallow hpat trial h0
   obtain ⟨rest, h⟩ := of_atCursor h0
   dsimp only [scopedEvalMember] at h
   rw [Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_eval.member.eq_body] at h
@@ -934,11 +934,11 @@ theorem scoped_eval_stepP {W : World} {cl : PureClosures} {own : Option InputId}
         rcases mem_vec_set hmem' with hold | rfl
         · exact hp1.inv.trialEvals ent hold hne'
         · exact ⟨σ, a, hrep.mono hp1.ext, hvalR, hsc, henvOrig1.symm ▸ hu, henvOrig1.symm ▸ hev⟩
-      have hp2 : EnginePost W G1 Δ self1
+      have hp2 : EnginePost W G Δ en
           { self1 with trial_evals := (self1.trial_evals.set i3
               { env := env1, expr := e, value := val }) } G1 :=
-        hp1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl htrial'
-      refine ⟨G1, hp1.trans hp2, a, hvalR, hsc,
+        hp1.controlAfter rfl htrial' hp1.effect.trial (fun _ _ _ first => False.elim (trial first))
+      refine ⟨G1, hp2, a, hvalR, hsc,
         by rw [evalOrigin_no_free hnf]; exact hu,
         by rw [evalOrigin_no_free hnf]; exact hev⟩
 

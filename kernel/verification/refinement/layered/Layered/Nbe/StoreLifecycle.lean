@@ -1206,5 +1206,227 @@ theorem store_new_local_context_spec {s s' : nbe.Store} (hcl : StoreClearable s)
     fun _ _ hx => hx, fun _ _ hx => hx, fun _ _ hx => hx, fun _ _ hx => hx,
     fun _ _ hx => hx, fun _ _ hx => hx⟩
 
+/-! ### Scratch index reset
+
+Each frame is born with empty indices. A checkpoint reuses their buffers
+after clearing every occupied entry, before reassigning any arena ID. -/
+
+namespace Physical.Region
+
+structure ScratchReady (s : nbe.region.ScratchTables) : Prop where
+  neus : IdIndexReady s.neus
+  extended : IdIndexReady s.extended
+  frame_ids : IdIndexReady s.frame_ids
+  sorts : TableClearable s.sorts
+  vars : TableClearable s.vars
+  heads : TableClearable s.heads
+  subst_ids : TableClearable s.subst_ids
+  eval : TableClearable s.eval
+  whnf : TableClearable s.whnf
+  unfolded : TableClearable s.unfolded
+  infer : TableClearable s.infer
+  checked : TableClearable s.checked
+  equal0 : TableClearable (s.equal.val[0]'(array2_zero_lt s.equal))
+  equal1 : TableClearable (s.equal.val[1]'(array2_one_lt s.equal))
+  unequal0 : TableClearable (s.unequal.val[0]'(array2_zero_lt s.unequal))
+  unequal1 : TableClearable (s.unequal.val[1]'(array2_one_lt s.unequal))
+  incongruent0 : TableClearable (s.incongruent.val[0]'(array2_zero_lt s.incongruent))
+  incongruent1 : TableClearable (s.incongruent.val[1]'(array2_one_lt s.incongruent))
+
+structure ScratchEmpty (s : nbe.region.ScratchTables) : Prop where
+  neus : ∀ id, ¬ IdIndexHas vCodec s.neus id
+  extended : ∀ id, ¬ IdIndexHas envIdCodec s.extended id
+  frame_ids : ∀ id, ¬ IdIndexHas envIdCodec s.frame_ids id
+  sorts : ∀ key v, ¬ TableHas s.sorts key v
+  vars : ∀ key v, ¬ TableHas s.vars key v
+  heads : ∀ key v, ¬ TableHas s.heads key v
+  nat_ids : s.nat_ids.contents.entries = []
+  subst_ids : ∀ key v, ¬ TableHas s.subst_ids key v
+  literals : s.literals.contents.entries = []
+  closures : s.closures.contents.entries = []
+  sparse_envs : s.sparse_envs.contents.entries = []
+  eval : ∀ key v, ¬ TableHas s.eval key v
+  whnf : ∀ key v, ¬ TableHas s.whnf key v
+  unfolded : ∀ key v, ¬ TableHas s.unfolded key v
+  infer : ∀ key v, ¬ TableHas s.infer key v
+  types : s.types.contents.entries = []
+  checked : ∀ key v, ¬ TableHas s.checked key v
+  props : s.props.contents.entries = []
+  equal0 : ∀ key v, ¬ TableHas (s.equal.val[0]'(array2_zero_lt s.equal)) key v
+  equal1 : ∀ key v, ¬ TableHas (s.equal.val[1]'(array2_one_lt s.equal)) key v
+  unequal0 : ∀ key v, ¬ TableHas (s.unequal.val[0]'(array2_zero_lt s.unequal)) key v
+  unequal1 : ∀ key v, ¬ TableHas (s.unequal.val[1]'(array2_one_lt s.unequal)) key v
+  incongruent0 : ∀ key v, ¬ TableHas (s.incongruent.val[0]'(array2_zero_lt s.incongruent)) key v
+  incongruent1 : ∀ key v, ¬ TableHas (s.incongruent.val[1]'(array2_one_lt s.incongruent)) key v
+  expensive_whnf : s.expensive_whnf.val = []
+
+theorem scratch_default {out : nbe.region.ScratchTables}
+    (call : nbe.region.ScratchTables.Insts.CoreDefaultDefault.default = ok out) : ScratchReady out ∧ ScratchEmpty out := by
+  unfold nbe.region.ScratchTables.Insts.CoreDefaultDefault.default at call
+  obtain ⟨_, call_neus, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_extended, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_frame_ids, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_sorts, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_vars, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_heads, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_nat_ids, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_subst_ids, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_literals, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_closures, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_sparse_envs, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_eval, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_whnf, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_unfolded, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_infer, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_types, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_checked, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_props, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_equal, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_unequal, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_incongruent, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_expensive_whnf, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  have neus := id_index_default_empty vCodec call_neus
+  have extended := id_index_default_empty envIdCodec call_extended
+  have frame_ids := id_index_default_empty envIdCodec call_frame_ids
+  obtain ⟨equal0, equal1⟩ := array2_default_tables call_equal
+  obtain ⟨unequal0, unequal1⟩ := array2_default_tables call_unequal
+  obtain ⟨incongruent0, incongruent1⟩ := array2_default_tables call_incongruent
+  constructor
+  · exact ⟨neus.1,
+      extended.1,
+      frame_ids.1,
+      TableClearable.default call_sorts,
+      TableClearable.default call_vars,
+      TableClearable.default call_heads,
+      TableClearable.default call_subst_ids,
+      TableClearable.default call_eval,
+      TableClearable.default call_whnf,
+      TableClearable.default call_unfolded,
+      TableClearable.default call_infer,
+      TableClearable.default call_checked,
+      equal0.1,
+      equal1.1,
+      unequal0.1,
+      unequal1.1,
+      incongruent0.1,
+      incongruent1.1⟩
+  · exact ⟨neus.2,
+      extended.2,
+      frame_ids.2,
+      table_default_empty call_sorts,
+      table_default_empty call_vars,
+      table_default_empty call_heads,
+      hashmap_default_entries call_nat_ids,
+      table_default_empty call_subst_ids,
+      hashmap_default_entries call_literals,
+      hashmap_default_entries call_closures,
+      hashmap_default_entries call_sparse_envs,
+      table_default_empty call_eval,
+      table_default_empty call_whnf,
+      table_default_empty call_unfolded,
+      table_default_empty call_infer,
+      hashmap_default_entries call_types,
+      table_default_empty call_checked,
+      hashmap_default_entries call_props,
+      equal0.2,
+      equal1.2,
+      unequal0.2,
+      unequal1.2,
+      incongruent0.2,
+      incongruent1.2,
+      vec_default_val call_expensive_whnf⟩
+
+theorem scratch_clear {s out : nbe.region.ScratchTables}
+    (ready : ScratchReady s)
+    (call : nbe.region.ScratchTables.clear s = ok out) : ScratchReady out ∧ ScratchEmpty out := by
+  unfold nbe.region.ScratchTables.clear at call
+  obtain ⟨_, call_neus, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_extended, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_frame_ids, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_sorts, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_vars, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_heads, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_nat_ids, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_subst_ids, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_literals, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_closures, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_sparse_envs, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_eval, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_whnf, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_unfolded, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_infer, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_types, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_checked, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_props, call⟩ := bind_eq_ok call
+  obtain ⟨⟨_, _⟩, equalRead0, call⟩ := bind_eq_ok call
+  obtain ⟨_, equalClear0, call⟩ := bind_eq_ok call
+  obtain ⟨⟨_, _⟩, equalRead1, call⟩ := bind_eq_ok call
+  obtain ⟨_, equalClear1, call⟩ := bind_eq_ok call
+  obtain ⟨⟨_, _⟩, unequalRead0, call⟩ := bind_eq_ok call
+  obtain ⟨_, unequalClear0, call⟩ := bind_eq_ok call
+  obtain ⟨⟨_, _⟩, unequalRead1, call⟩ := bind_eq_ok call
+  obtain ⟨_, unequalClear1, call⟩ := bind_eq_ok call
+  obtain ⟨⟨_, _⟩, incongruentRead0, call⟩ := bind_eq_ok call
+  obtain ⟨_, incongruentClear0, call⟩ := bind_eq_ok call
+  obtain ⟨⟨_, _⟩, incongruentRead1, call⟩ := bind_eq_ok call
+  obtain ⟨_, incongruentClear1, call⟩ := bind_eq_ok call
+  obtain ⟨_, call_expensive_whnf, call⟩ := bind_eq_ok call
+  cases Result.ok_injective call
+  have neus := id_index_clear_empty vCodec ready.neus call_neus
+  have extended := id_index_clear_empty envIdCodec ready.extended call_extended
+  have frame_ids := id_index_clear_empty envIdCodec ready.frame_ids call_frame_ids
+  obtain ⟨equal0, equal1⟩ := array2_clear_tables ready.equal0 ready.equal1
+    equalRead0 equalClear0 equalRead1 equalClear1 rfl
+  obtain ⟨unequal0, unequal1⟩ := array2_clear_tables ready.unequal0 ready.unequal1
+    unequalRead0 unequalClear0 unequalRead1 unequalClear1 rfl
+  obtain ⟨incongruent0, incongruent1⟩ := array2_clear_tables ready.incongruent0 ready.incongruent1
+    incongruentRead0 incongruentClear0 incongruentRead1 incongruentClear1 rfl
+  constructor
+  · exact ⟨neus.1,
+      extended.1,
+      frame_ids.1,
+      ready.sorts.clear call_sorts,
+      ready.vars.clear call_vars,
+      ready.heads.clear call_heads,
+      ready.subst_ids.clear call_subst_ids,
+      ready.eval.clear call_eval,
+      ready.whnf.clear call_whnf,
+      ready.unfolded.clear call_unfolded,
+      ready.infer.clear call_infer,
+      ready.checked.clear call_checked,
+      equal0.1,
+      equal1.1,
+      unequal0.1,
+      unequal1.1,
+      incongruent0.1,
+      incongruent1.1⟩
+  · exact ⟨neus.2,
+      extended.2,
+      frame_ids.2,
+      table_clear_empty ready.sorts call_sorts,
+      table_clear_empty ready.vars call_vars,
+      table_clear_empty ready.heads call_heads,
+      hashmap_clear_entries call_nat_ids,
+      table_clear_empty ready.subst_ids call_subst_ids,
+      hashmap_clear_entries call_literals,
+      hashmap_clear_entries call_closures,
+      hashmap_clear_entries call_sparse_envs,
+      table_clear_empty ready.eval call_eval,
+      table_clear_empty ready.whnf call_whnf,
+      table_clear_empty ready.unfolded call_unfolded,
+      table_clear_empty ready.infer call_infer,
+      hashmap_clear_entries call_types,
+      table_clear_empty ready.checked call_checked,
+      hashmap_clear_entries call_props,
+      equal0.2,
+      equal1.2,
+      unequal0.2,
+      unequal1.2,
+      incongruent0.2,
+      incongruent1.2,
+      vec_clear_val call_expensive_whnf⟩
+
+end Physical.Region
 
 end Layered.Nbe

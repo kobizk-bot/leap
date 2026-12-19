@@ -534,7 +534,27 @@ elab "derive_key_frame " fn:ident : command => do
         unfold $fn at h
         core_opaque (expose_tuple_aliases; walk_external_key h key)))
 
+derive_key_frame Kernel.nbe.region.Engine.insert_nat_id
+derive_key_frame Kernel.nbe.region.Engine.insert_head
+derive_key_frame Kernel.nbe.region.Engine.set_whnf
+derive_key_frame Kernel.nbe.region.Engine.set_red
+derive_key_frame Kernel.nbe.region.Engine.insert_literal
+derive_key_frame Kernel.nbe.region.Engine.insert_subst_id
+derive_key_frame Kernel.nbe.region.Engine.insert_var
+derive_key_frame Kernel.nbe.region.Engine.insert_sort
+derive_key_frame Kernel.nbe.region.Engine.insert_eval_region
+derive_key_frame Kernel.nbe.region.Engine.insert_closure
+derive_key_frame Kernel.nbe.region.Engine.insert_unfolded
+derive_key_frame Kernel.nbe.region.Engine.record_congruence_region
+derive_key_frame Kernel.nbe.region.Engine.insert_conv_verdict
+derive_key_frame Kernel.nbe.region.Engine.insert_prop
+derive_key_frame Kernel.nbe.region.Engine.insert_checked
+derive_key_frame Kernel.nbe.region.Engine.insert_type
+derive_key_frame Kernel.nbe.region.Engine.insert_infer
+derive_key_frame Kernel.nbe.region.Engine.record_expensive_whnf
+
 derive_key_frame Kernel.nbe.reduction.ReductionCheckpoint.restore
+derive_key_frame Kernel.nbe.Engine.whnf_walk_loop0
 derive_key_frame Kernel.nbe.Engine.whnf_walk_loop1
 derive_key_frame Kernel.nbe.Engine.nat_from_whnf_loop1
 derive_key_frame Kernel.nbe.Engine.fail
@@ -545,15 +565,25 @@ derive_key_frame Kernel.nbe.Engine.level_eq
 derive_key_frame Kernel.nbe.Engine.fail_str
 derive_key_frame Kernel.nbe.Engine.push
 derive_key_frame Kernel.nbe.Engine.nat
+derive_key_frame Kernel.nbe.Engine.neutral_apply_head_inner
+derive_key_frame Kernel.nbe.Engine.neutral_apply_head_scratch
 derive_key_frame Kernel.nbe.Engine.neutral_apply_head
+derive_key_frame Kernel.nbe.Engine.neutral_apply_slice_inner
+derive_key_frame Kernel.nbe.Engine.neutral_apply_slice_scratch
 derive_key_frame Kernel.nbe.Engine.neutral_apply_slice
 derive_key_frame Kernel.nbe.Engine.apply_many_loop0_loop0
 derive_key_frame Kernel.nbe.diagnostic.Engine.diagnostic'
 derive_key_frame Kernel.nbe.Engine.fail_lookup
 derive_key_frame Kernel.nbe.Engine.lookup
+derive_key_frame Kernel.nbe.Engine.intern_frame_one_inner
+derive_key_frame Kernel.nbe.Engine.intern_frame_one_scratch
 derive_key_frame Kernel.nbe.Engine.intern_frame_one
+derive_key_frame Kernel.nbe.Engine.intern_frame_inner
+derive_key_frame Kernel.nbe.Engine.intern_frame_scratch
 derive_key_frame Kernel.nbe.Engine.intern_frame
 derive_key_frame Kernel.nbe.Engine.prune_pushed
+derive_key_frame Kernel.nbe.Engine.extend_inner
+derive_key_frame Kernel.nbe.Engine.extend_scratch
 derive_key_frame Kernel.nbe.Engine.extend
 derive_key_frame Kernel.nbe.Engine.eval_under_args_mut_loop
 derive_key_frame Kernel.nbe.Engine.prune
@@ -602,7 +632,7 @@ derive_key_frame Kernel.nbe.Engine.binds_unused
 derive_key_frame Kernel.nbe.Engine.literal
 derive_key_frame Kernel.nbe.Engine.infer_compound_loop1_loop2_loop0
 derive_key_frame Kernel.nbe.Engine.infer_compound_loop1_loop2_loop1
-derive_key_frame Kernel.nbe.Engine.conv_loop1
+derive_key_frame Kernel.nbe.Engine.conv_loop
 derive_key_frame Kernel.nbe.Engine.same_closure
 derive_key_frame Kernel.nbe.Engine.nat_predecessor
 derive_key_frame Kernel.nbe.Engine.levels_eq_loop
@@ -625,6 +655,27 @@ derive_key_frame Kernel.nbe.Engine.oversized_nat
 derive_key_frame Kernel.nbe.Engine.finish_increment_pending_loop
 derive_key_frame Kernel.nbe.Engine.finish_increment_pending
 derive_key_frame Kernel.nbe.Engine.take_failure
+
+derive_key_frame Kernel.nbe.region.Engine.truncate_to_frame
+derive_key_frame Kernel.nbe.region.Engine.exit_conv_region_loop
+derive_key_frame Kernel.nbe.region.Engine.exit_conv_region
+derive_key_frame Kernel.nbe.region.Engine.stamp_region_whnf_on_exit
+derive_key_frame Kernel.nbe.region.Engine.set_domain
+derive_key_frame Kernel.nbe.region.Engine.reinstall_plan_loop0_loop0
+derive_key_frame Kernel.nbe.region.Engine.reinstall_plan_loop0
+derive_key_frame Kernel.nbe.region.Engine.reinstall_plan_loop1
+derive_key_frame Kernel.nbe.region.Engine.reinstall_plan
+derive_key_frame Kernel.nbe.region.Engine.transfer_region_loop3
+derive_key_frame Kernel.nbe.region.Engine.transfer_region_loop4
+derive_key_frame Kernel.nbe.region.Engine.transfer_region
+derive_key_frame Kernel.nbe.region.Engine.exit_whnf_region_loop0
+derive_key_frame Kernel.nbe.region.Engine.exit_whnf_region_loop1
+derive_key_frame Kernel.nbe.region.Engine.exit_whnf_region
+derive_key_frame Kernel.nbe.region.Engine.checkpoint_region
+derive_key_frame Kernel.nbe.region.Engine.open_region
+derive_key_frame Kernel.nbe.region.Engine.maybe_open_region
+derive_key_frame Kernel.nbe.Engine.whnf_walk_inner_loop0_loop0
+derive_key_frame Kernel.nbe.Engine.conv_inner_loop0_loop0
 
 theorem guardedKeepsKey {α β : Type}
     {f : core.ops.function.FnOnce β nbe.Engine (core.result.Result α nbe.Fail × nbe.Engine)}

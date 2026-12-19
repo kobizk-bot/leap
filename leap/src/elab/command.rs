@@ -431,19 +431,25 @@ impl<C: Core> Elab<C> {
         self.commands_running -= 1;
         let traces = std::mem::replace(&mut self.traces, outer_traces);
         self.trace_floor = outer_floor;
-        self.flush_traces(&reference, traces)?;
-        // A file command reports its tasks after the command's own messages, the output of its isolated streams last
-        // among them (`doElab`). A nested command returns its tasks to its caller.
-        if self.commands_running == 0 && !super::lean_meta::in_forwarded_command::<C>() {
-            self.finish_output(None)?;
-            if !self.defer_task_logs {
-                self.report_task_logs(tasks)?;
+        let cleanup = (|| -> R<()> {
+            self.flush_traces(&reference, traces)?;
+            // A file command reports its tasks after the command's own messages, the output of its isolated streams last
+            // among them (`doElab`). A nested command returns its tasks to its caller.
+            if self.commands_running == 0 && !super::lean_meta::in_forwarded_command::<C>() {
+                self.finish_output(None)?;
+                if !self.defer_task_logs {
+                    self.report_task_logs(tasks)?;
+                }
             }
-        }
+            Ok(())
+        })();
         // A command that fails, also in compiling, leaves nothing for later commands to compile or apply.
-        let r = r.and(context_result);
+        let r = cleanup.and(r).and(context_result);
         if r.is_err() {
             self.clear_command_work();
+        }
+        if self.commands_running == 0 {
+            self.m.retract_all_pending_decide();
         }
         self.restore_command_work(outer_work);
         r
@@ -2529,6 +2535,18 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    pub(super) fn install_const_held_with_limit(
+        &mut self, c: crate::env::Const, exported: crate::modules::Exported,
+        limits: crate::kernel::worker::CheckLimit, replacement: crate::env::Const,
+    ) -> R<()> {
+        self.note_added(c.name);
+        self.supersede_hidden_names(&[c.name])?;
+        let name = c.name;
+        self.m.add_const_held(c, exported, replacement);
+        self.m.limit_pending_declarations(&[name], limits.heartbeats, limits.max_rec_depth);
+        Ok(())
+    }
+
     pub(super) fn apply_aux_limit(&mut self, name: Name, limit: Option<crate::kernel::worker::CheckLimit>) {
         if let Some(limit) = limit {
             self.m.limit_pending_declarations(&[name], limit.heartbeats, limit.max_rec_depth);
@@ -2592,6 +2610,38 @@ impl<C: Core> Elab<C> {
             } else {
                 self.m.kernel_refuse(name, message, fallback, replacement);
             }
+        }
+        Ok(())
+    }
+
+    /// Commit auxiliary declarations created by a realization when they do not depend on earlier
+    /// uncommitted auxiliaries of an enclosing declaration, as Lean's `realizeConst` publishes them
+    /// immediately into the environment.
+    pub(in crate::elab) fn commit_realization_aux(&mut self, start: &super::RealizationStart) -> R<()> {
+        if !self.in_file || self.aux_decls.len() <= start.aux_decls {
+            return Ok(());
+        }
+        if start.aux_decls > 0 {
+            let outer: Vec<Name> = self.aux_decls.iter().take(start.aux_decls).map(|d| d.name).collect();
+            if self.aux_decls.iter().skip(start.aux_decls).any(|d| {
+                self.mentions_any(d.ty, &outer) || self.mentions_any(d.value, &outer)
+            }) {
+                return Ok(());
+            }
+        }
+        let made: Vec<super::decl::AuxDecl> = self.aux_decls.drain_from(start.aux_decls).collect();
+        self.commit_aux_info_since(start.aux_registrations);
+        for a in made {
+            let (ty, value) = (
+                crate::env::strip_unexported_mdata(self.m.st(), a.ty),
+                crate::env::strip_unexported_mdata(self.m.st(), a.value),
+            );
+            let kind = a.const_kind(value);
+            let name = a.name;
+            self.branch_decls.insert(name);
+            self.note_realized(name);
+            let c = crate::env::Const { name, lparams: a.lparams, ty, kind, unsafe_: a.unsafe_ };
+            self.publish_decl(c, a.exported, a.kernel_replacement.map(|axiom| *axiom), a.check_limit)?;
         }
         Ok(())
     }
@@ -3061,10 +3111,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `gen_injective_theorems% T` command (`Lean/Elab/GenInjective.lean`).
     fn elab_gen_injective_theorems(&mut self, c: &Syntax) -> R<()> {
-        let Some(id) = c.arg(1).ident_name() else {
-            return err("gen_injective_theorems%: identifier expected");
-        };
-        let decl = self.resolve_global_const(id)?;
+        let decl = self.realize_global_const_no_overload_with_info(&c.arg(1))?;
         let exported = if self.module_file && self.m.st_ref().names.is_private(decl) {
             crate::modules::Exported::Absent
         } else {
@@ -3159,8 +3206,12 @@ impl<C: Core> Elab<C> {
     /// Retain auxiliary registrations after a successful declaration elaboration: their records, logged when they
     /// were made, are the command's.
     pub(super) fn commit_aux_info(&mut self) {
+        self.commit_aux_info_since(0);
+    }
+
+    pub(super) fn commit_aux_info_since(&mut self, from: usize) {
         // The auxiliary metadata stays in the module and is serialized with its declarations.
-        for entry in self.take_aux_registrations() {
+        for entry in self.take_aux_registrations_since(from) {
             if let Some(rec) = self.aux_record(&entry.restore) {
                 self.new_entries.push_at(entry.layer, rec);
             }

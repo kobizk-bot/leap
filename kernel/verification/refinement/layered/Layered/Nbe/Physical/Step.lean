@@ -8,7 +8,7 @@ import Layered.Nbe.Physical.Contracts
 Proves `step_closure_step` and `step_step` on the `Proof.Core` block:
 - `step`: non-neutral → `Ok none`; neutral with `s.red = STUCK` → `Ok none`;
   `s.red ≠ NONE, STUCK` → `CacheOK.red` hit; `s.red = NONE` → `charge_probe` +
-  `guarded step.closure` + `Inv.setRed`, with uniform `EnginePost` on both `Ok` and `Err`.
+  `guarded step.closure` + `Inv.recordStep`, with uniform `EnginePost` on both `Ok` and `Err`.
 - `step.closure`: `Var` → `Ok none`; `Local lid` → `LocalHeadOK` + `NeuOriginOK.of_local` +
   `eval ROOT` + `apply_spine` (`Derives.stepLocal`); `Proj` → `whnf` + `project` + `apply_spine`
   (`Derives.stepProj`); `Const` → `unfold` / `iota` / `quot` via `ValsClassOK`.
@@ -36,22 +36,6 @@ private theorem origin_joinList_refines_of_parts {os : List LocalOrigin} {o : Lo
   | cons x xs ih =>
     exact origin_join_refines_of_parts (hos x (List.mem_cons_self ..))
       (ih (fun y hy => hos y (List.mem_cons_of_mem _ hy)))
-
-private theorem vec_index_mut_usize_spec' {α : Type} {v : alloc.vec.Vec α} {i : Usize}
-    {x y : α} {back : α → alloc.vec.Vec α}
-    (hget : v.val[i.val]? = some x)
-    (h : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice α) v i = ok (y, back)) :
-    y = x ∧ back = v.set i := by
-  rw [alloc.vec.Vec.index_mut_slice_index] at h
-  unfold alloc.vec.Vec.index_mut_usize at h
-  obtain ⟨z, hz, h⟩ := bind_eq_ok h
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  have hlt : i.val < v.val.length := (List.getElem?_eq_some_iff.mp hget).1
-  have hsp := alloc.vec.Vec.index_usize_spec v i hlt
-  rw [hz, WP.spec_ok] at hsp
-  have hget' : v.val[i.val]? = some z := by
-    rw [List.getElem?_eq_getElem hlt, ← hsp]
-  exact ⟨Option.some.inj (hget'.symm.trans hget), rfl⟩
 
 /-- A forced successor is checked for size and stays neutral. -/
 private theorem step_closure_succ {W : World}
@@ -421,27 +405,17 @@ theorem step_step {W : World} {fs : Proof.Core.Functions}
         | Ok opt =>
           obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
           obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
-          obtain ⟨⟨s1, back⟩, hidx, h⟩ := bind_eq_ok h
+          obtain ⟨_, red, h⟩ := bind_eq_ok h
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           have hi1Eq : i1 = STUCK_VAL := by rw [nbe_stuck_eq] at hi1; exact (Result.ok_injective hi1).symm
           subst hi1Eq
-          have hslot2 : ∃ sl2, self2.s.vals.val[v.val]? = some sl2 := by
-            have hsv2 := hp12.ext.vals v _ hsv
-            unfold Rd.slotVal at hsv2
-            cases hg2 : self2.s.vals.val[v.val]? with
-            | none => simp [hg2] at hsv2
-            | some sl2 => exact ⟨sl2, rfl⟩
-          obtain ⟨sl2, hget2⟩ := hslot2
-          have hiVal : (UScalar.cast .Usize v).val = v.val := cast_u32_usize_val v
-          obtain ⟨hs1Eq, rfl⟩ := vec_index_mut_usize_spec' (hiVal ▸ hget2) hidx
-          rw [hs1Eq]
           have hvOrig2 : G2.handles.val v = G.handles.val v := hp12.ghost.vals v _ hsv
           cases opt with
           | none =>
             unfold core.option.Option.map_or at hi2
             have hi2Eq : i2 = STUCK_VAL := (Result.ok_injective hi2).symm
             subst hi2Eq
-            have hp3 := hp2.inv.setRed hget2 (fun _ hneSt => absurd rfl hneSt)
+            have hp3 := hp2.inv.recordStep red (fun _ hneSt => absurd rfl hneSt)
             exact ⟨G2, hp12.trans hp3, trivial⟩
           | some out =>
             unfold core.option.Option.map_or
@@ -450,7 +424,7 @@ theorem step_step {W : World} {fs : Proof.Core.Functions}
             have hi2Eq : i2 = out := (Result.ok_injective hi2).symm
             subst hi2Eq
             obtain ⟨b, hbR, hsc, hu, hev⟩ := hres2
-            have hp3 := hp2.inv.setRed hget2 (fun _ _ =>
+            have hp3 := hp2.inv.recordStep red (fun _ _ =>
               ⟨a, b, hread.mono hp12.ext, hbR, hsc, hvOrig2.symm ▸ hu, hvOrig2.symm ▸ hev⟩)
             exact ⟨G2, hp12.trans hp3, b, hbR.mono hp3.ext, hsc, hu, hev⟩
     · -- `s.red = 4294967294#u32` (`STUCK_VAL`): known stuck
@@ -560,29 +534,17 @@ theorem step_stepP {W : World} {cl : PureClosures} {own : Option InputId}
           obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
           obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
           obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
-          obtain ⟨_, hcast, h⟩ := bind_eq_ok h
-          cases Result.ok_injective hcast
-          obtain ⟨⟨s1, back⟩, hidx, h⟩ := bind_eq_ok h
+          obtain ⟨_, red, h⟩ := bind_eq_ok h
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           have hi1Eq : i1 = STUCK_VAL := by rw [nbe_stuck_eq] at hi1; exact (Result.ok_injective hi1).symm
           subst hi1Eq
-          have hslot2 : ∃ sl2, guarded.s.vals.val[v.val]? = some sl2 := by
-            have hsv2 := hp13.ext.vals v _ hsv
-            unfold Rd.slotVal at hsv2
-            cases hg2 : guarded.s.vals.val[v.val]? with
-            | none => simp [hg2] at hsv2
-            | some sl2 => exact ⟨sl2, rfl⟩
-          obtain ⟨sl2, hget2⟩ := hslot2
-          have hiVal : (UScalar.cast .Usize v).val = v.val := cast_u32_usize_val v
-          obtain ⟨hs1Eq, rfl⟩ := vec_index_mut_usize_spec' (hiVal ▸ hget2) hidx
-          subst hs1Eq
           have hvOrig2 : G3.handles.val v = G.handles.val v := hp13.ghost.vals v _ hsv
           cases opt with
           | none =>
             unfold core.option.Option.map_or at hi2
             have hi2Eq : i2 = STUCK_VAL := (Result.ok_injective hi2).symm
             subst hi2Eq
-            have hp4 := hp3.inv.setRed hget2 (fun _ hneSt => absurd rfl hneSt)
+            have hp4 := hp3.inv.recordStep red (fun _ hneSt => absurd rfl hneSt)
             exact ⟨G3, hp13.trans hp4, trivial⟩
           | some out =>
             unfold core.option.Option.map_or
@@ -591,7 +553,7 @@ theorem step_stepP {W : World} {cl : PureClosures} {own : Option InputId}
             have hi2Eq : i2 = out := (Result.ok_injective hi2).symm
             subst hi2Eq
             obtain ⟨b, hbR, hsc, hu, hev⟩ := hres3
-            have hp4 := hp3.inv.setRed hget2 (fun _ _ =>
+            have hp4 := hp3.inv.recordStep red (fun _ _ =>
               ⟨a, b, hread.mono hp13.ext, hbR, hsc, hvOrig2.symm ▸ hu, hvOrig2.symm ▸ hev⟩)
             exact ⟨G3, hp13.trans hp4, b, hbR.mono hp4.ext, hsc, hu, hev⟩
     · replace h := (evalWith_dite_neg hn).symm.trans h

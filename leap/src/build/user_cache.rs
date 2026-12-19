@@ -175,6 +175,12 @@ impl FileStampStore {
 }
 
 pub(crate) struct UserCache {
+    /// Where entries are looked up: the cache's own directories, or a run's read-only home cache
+    /// (`lean_meta::cache_base_dir`).
+    read_store: PathBuf,
+    read_index: PathBuf,
+    read_modules: PathBuf,
+    /// Where entries are recorded.
     store: PathBuf,
     index: PathBuf,
     modules: PathBuf,
@@ -245,12 +251,29 @@ pub(crate) struct Entry {
 
 impl UserCache {
     pub(crate) fn open() -> UserCache {
-        let root = crate::elab::lean_meta::cache_dir();
+        UserCache::open_in(crate::elab::lean_meta::cache_dir(), crate::elab::lean_meta::cache_base_dir())
+    }
+
+    /// The cache in `root`, its entries looked up in `base` instead when a run caches apart from its read-only home cache.
+    fn open_in(root: PathBuf, base: Option<PathBuf>) -> UserCache {
         let (store, index, modules, stamps_dir) = (root.join("artifacts"), root.join("index"), root.join("modules"), root.join("file-stamps"));
         for dir in [&store, &index, &modules] {
             std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
         }
-        UserCache { store, index, modules, stamps_dir: Some(stamps_dir), file_stamps: RwLock::new(None) }
+        // A run that caches in its workspace finds entries in the read-only home cache alone, and keeps no file stamps:
+        // what it records lands in its own cache, which the project could have written, and is never looked up.
+        let stamps_dir = base.is_none().then_some(stamps_dir);
+        let read = base.unwrap_or(root);
+        UserCache {
+            read_store: read.join("artifacts"),
+            read_index: read.join("index"),
+            read_modules: read.join("modules"),
+            store,
+            index,
+            modules,
+            stamps_dir,
+            file_stamps: RwLock::new(None),
+        }
     }
 
     /// Preload the workspace's settled file-stamp cache before a parallel lookup batch.
@@ -283,7 +306,7 @@ impl UserCache {
 
     /// Cheap check whether the cache's index directory has at least one entry.
     pub(crate) fn has_index_entries(&self) -> bool {
-        std::fs::read_dir(&self.index).ok().and_then(|mut it| it.next()).is_some()
+        std::fs::read_dir(&self.read_index).ok().and_then(|mut it| it.next()).is_some()
     }
 
     fn verify_blake3(&self, path: &Path, expected_hex: &str, canon_ws: Option<&Path>) -> bool {
@@ -367,12 +390,12 @@ impl UserCache {
 
     /// Whether the cache has an entry under a key of module key `module`.
     pub(crate) fn has_module(&self, module: &Hash) -> bool {
-        self.modules.join(crate::artifact::hex(module)).exists()
+        self.read_modules.join(crate::artifact::hex(module)).exists()
     }
 
     /// The store, where each artifact is the file its hash names.
     pub(crate) fn store(&self) -> &Path {
-        &self.store
+        &self.read_store
     }
 
     /// Look up `key` for `source` in `workspace`: prefers Leap's own source-built entry (portable or
@@ -527,7 +550,7 @@ impl UserCache {
         }
         let artifact = crate::artifact::of_hex(entry["artifact"].as_str().expect("an index entry's artifact"))
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        let stored = crate::artifact::path(&self.store, &artifact);
+        let stored = crate::artifact::path(&self.read_store, &artifact);
         if !stored.is_file() {
             return None;
         }
@@ -582,7 +605,7 @@ impl UserCache {
     }
 
     fn read_index(&self, key: &Hash) -> Option<(PathBuf, serde_json::Value)> {
-        let path = self.index.join(crate::artifact::hex(key));
+        let path = self.read_index.join(crate::artifact::hex(key));
         let text = match std::fs::read_to_string(&path) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
@@ -619,7 +642,7 @@ impl UserCache {
         let artifact = crate::artifact::of_hex(entry["artifact"].as_str().expect("an index entry's artifact"))
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         // An artifact the store no longer has (pruned) leaves the module to build.
-        let stored = crate::artifact::path(&self.store, &artifact);
+        let stored = crate::artifact::path(&self.read_store, &artifact);
         if !stored.is_file() { return None; }
         let (reads, missing_reads, has_external_abs) = self.validate_reads(
             entry["reads"].as_array().expect("an index entry's reads"),
@@ -721,7 +744,7 @@ impl UserCache {
 
     /// The store's artifact `artifact` in the build's store `build` as well.
     pub(crate) fn fetch(&self, artifact: &Hash, build: &Path) {
-        link(&crate::artifact::path(&self.store, artifact), &crate::artifact::path(build, artifact));
+        link(&crate::artifact::path(&self.read_store, artifact), &crate::artifact::path(build, artifact));
     }
 
     /// Record the artifact `artifact` of the build's store `build` as `key`'s, a key of module key `module`, with the
@@ -1306,8 +1329,8 @@ fn relative(dir: &Path, path: &Path) -> PathBuf {
     out
 }
 
-/// `to` as a hard link to `from`, or a copy across filesystems, unless it exists; a copy is written beside its place and
-/// renamed into it.
+/// `to` as a hard link to `from`, or a copy across filesystems or where the link is refused (`fs.protected_hardlinks`,
+/// when another user owns `from`), unless it exists; a copy is written beside its place and renamed into it.
 fn link(from: &Path, to: &Path) {
     if to.exists() { return; }
     let dir = to.parent().expect("a store's directory");
@@ -1315,7 +1338,7 @@ fn link(from: &Path, to: &Path) {
     match std::fs::hard_link(from, to) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::CrossesDevices | std::io::ErrorKind::PermissionDenied) => {
             let staging = to.with_extension(format!("{}.tmp", std::process::id()));
             std::fs::copy(from, &staging).unwrap_or_else(|e| panic!("{}: {e}", staging.display()));
             std::fs::rename(&staging, to).unwrap_or_else(|e| panic!("{}: {e}", to.display()));
@@ -1340,12 +1363,55 @@ mod tests {
         ObservedRead { raw: path.clone(), abs: path, source_relative: false, redirected_from: None }
     }
 
+    /// A run that caches apart from its read-only home cache finds entries there alone: an index entry, artifact or
+    /// module mark put into its own cache, by the project or by the run, is never a hit.
+    #[test]
+    fn a_runs_own_cache_never_serves_an_entry() {
+        let root = std::env::temp_dir().join(format!("leap-user-cache-run-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, run, build) = (root.join("home"), root.join("run"), root.join("build"));
+        let src = root.join("M.lean");
+        std::fs::create_dir_all(&build).unwrap();
+        let built = |bytes: &[u8]| {
+            let artifact = *blake3::hash(bytes).as_bytes();
+            let file = crate::artifact::path(&build, &artifact);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, bytes).unwrap();
+            artifact
+        };
+        // The home cache, as an image warmed it.
+        let warm = built(b"a checked artifact");
+        let home_cache = UserCache::open_in(home.clone(), None);
+        assert!(home_cache.record(&[1; 32], &[2; 32], &warm, "", &[], &src, &root, &build, false));
+        let cache = UserCache::open_in(run.clone(), Some(home.clone()));
+        assert_eq!(cache.store(), home.join("artifacts"));
+        assert_eq!(cache.lookup(&[2; 32], &src).map(|e| e.artifact), Some(warm), "the home cache's entry");
+        assert!(cache.has_module(&[1; 32]));
+        // What the run's own cache holds: entries it recorded, and ones the project planted (an index entry for a key
+        // the build will look up, naming an artifact only the run's store has).
+        let own = built(b"an artifact this run recorded");
+        assert!(cache.record(&[3; 32], &[4; 32], &own, "", &[], &src, &root, &build, false));
+        assert!(cache.lookup(&[4; 32], &src).is_none(), "an entry the run recorded");
+        assert!(!cache.has_module(&[3; 32]));
+        let planted = *blake3::hash(b"an unchecked artifact").as_bytes();
+        let planted_file = crate::artifact::path(&run.join("artifacts"), &planted);
+        std::fs::create_dir_all(planted_file.parent().unwrap()).unwrap();
+        std::fs::write(&planted_file, b"an unchecked artifact").unwrap();
+        let entry = std::fs::read_to_string(home.join("index").join(crate::artifact::hex(&[2; 32]))).unwrap();
+        let entry = entry.replace(&crate::artifact::hex(&warm), &crate::artifact::hex(&planted));
+        std::fs::write(run.join("index").join(crate::artifact::hex(&[5; 32])), entry).unwrap();
+        std::fs::write(run.join("modules").join(crate::artifact::hex(&[6; 32])), "").unwrap();
+        assert!(cache.lookup(&[5; 32], &src).is_none(), "a planted index entry");
+        assert!(!cache.has_module(&[6; 32]), "a planted module mark");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// A module another binary built is not this binary's: its entry is under the other build's key.
     #[test]
     fn another_binarys_entry_misses() {
         let root = std::env::temp_dir().join(format!("leap-user-cache-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None) };
+        let cache = UserCache::open_in(root.clone(), None);
         let build = root.join("build");
         for dir in [&cache.store, &cache.index, &cache.modules, &build] { std::fs::create_dir_all(dir).unwrap(); }
         let artifact = *blake3::hash(b"an artifact").as_bytes();
@@ -1377,7 +1443,7 @@ mod tests {
     fn reads_follow_the_checkout() {
         let root = std::env::temp_dir().join(format!("leap-user-cache-reads-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None) };
+        let cache = UserCache::open_in(root.clone(), None);
         let build = root.join("build");
         for dir in [&cache.store, &cache.index, &cache.modules, &build, &root.join("a/pkg/Src"), &root.join("a/pkg/js"), &root.join("b/pkg/Src"), &root.join("b/pkg/js")] {
             std::fs::create_dir_all(dir).unwrap();
@@ -1404,7 +1470,7 @@ mod tests {
     fn conditional_entries_verify_and_promote_across_opposite_parity_checkouts() {
         let root = std::env::temp_dir().join(format!("leap-user-cache-conditional-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None) };
+        let cache = UserCache::open_in(root.clone(), None);
         let build = root.join("build");
         // Checkouts `a` and `ccc` have paths of one parity, `bb` of the other.
         for dir in [&cache.store, &cache.index, &cache.modules, &build, &root.join("a/Pkg"), &root.join("bb/Pkg"), &root.join("ccc/Pkg")] {
@@ -1489,7 +1555,7 @@ mod tests {
     fn path_dependent_entries_isolate_checkouts_without_thrashing() {
         let root = std::env::temp_dir().join(format!("leap-user-cache-pathdep-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None) };
+        let cache = UserCache::open_in(root.clone(), None);
         let build = root.join("build");
         for dir in [&cache.store, &cache.index, &cache.modules, &build, &root.join("checkout-a/Src"), &root.join("checkout-b/Src")] {
             std::fs::create_dir_all(dir).unwrap();
@@ -1557,7 +1623,7 @@ mod tests {
         use crate::artifact::{Header, Origin, Section};
         let root = std::env::temp_dir().join(format!("leap-user-cache-standin-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None) };
+        let cache = UserCache::open_in(root.clone(), None);
         let build = root.join("build");
         let (ws_a, ws_b, shared) = (root.join("ws-a"), root.join("ws-checkout-b"), root.join("shared"));
         for dir in [&cache.store, &cache.index, &cache.modules, &build, &ws_a, &ws_b, &shared] {
@@ -1650,7 +1716,7 @@ mod tests {
         use crate::artifact::{Header, Origin, Section};
         let root = std::env::temp_dir().join(format!("leap-user-cache-symlink-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None) };
+        let cache = UserCache::open_in(root.clone(), None);
         let build = root.join("build");
         let (ws1, ws2, ws3, shared, targets) = (
             root.join("ws-1"),
@@ -1769,7 +1835,7 @@ mod tests {
         use crate::artifact::{Header, Origin, Section};
         let root = std::env::temp_dir().join(format!("leap-user-cache-symdir-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None) };
+        let cache = UserCache::open_in(root.clone(), None);
         let build = root.join("build");
         let (ws_sym, external, ws_real, ws_decoy) = (
             root.join("ws-sym"),
@@ -2022,6 +2088,9 @@ mod tests {
                 store: root.join("artifacts"),
                 index: root.join("index"),
                 modules: root.join("modules"),
+                read_store: root.join("artifacts"),
+                read_index: root.join("index"),
+                read_modules: root.join("modules"),
                 stamps_dir: Some(stamps_dir.clone()),
                 file_stamps: std::sync::RwLock::new(None),
             };
@@ -2081,6 +2150,9 @@ mod tests {
             store: root.join("artifacts"),
             index: root.join("index"),
             modules: root.join("modules"),
+            read_store: root.join("artifacts"),
+            read_index: root.join("index"),
+            read_modules: root.join("modules"),
             stamps_dir: None,
             file_stamps: std::sync::RwLock::new(None),
         };
@@ -2149,6 +2221,9 @@ mod tests {
             store: root.join("store"),
             index: root.join("index"),
             modules: root.join("modules"),
+            read_store: root.join("store"),
+            read_index: root.join("index"),
+            read_modules: root.join("modules"),
             stamps_dir: None,
             file_stamps: std::sync::RwLock::new(None),
         };
@@ -2216,7 +2291,7 @@ mod tests {
         use crate::artifact::{Header, Origin, Section};
         let root = std::env::temp_dir().join(format!("leap-user-cache-derived-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let cache = UserCache { store: root.join("artifacts"), index: root.join("index"), modules: root.join("modules"), stamps_dir: Some(root.join("file-stamps")), file_stamps: std::sync::RwLock::new(None) };
+        let cache = UserCache::open_in(root.clone(), None);
         let build = root.join("build");
         let tool_bin = root.join("toolchain/bin/cadical");
         let (wt1, wt2) = (root.join("wt1"), root.join("wt2"));

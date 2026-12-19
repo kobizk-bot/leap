@@ -56,6 +56,8 @@ As in stock Lean, inspecting only the head of a `Nat.succ` chain whose predecess
 
 When the kernel detects a cycle in weak-head reduction during a speculative probe, it abandons the probe and checking can continue. Outside a probe, the reduction reports a heartbeat timeout if the budget is finite, and with unlimited heartbeats it reports `non-terminating weak-head reduction`. If that error reaches the command-line checker, it declines the declaration (exit status 2).
 
+Nat numeral checks enforce `LEAN_NAT_MAX_SIZE` (default 128 MiB), read once per process with stock Lean 4.36's base-10 `strtoull` rules (inherited by `kernel-worker`, while native schema verification stays fixed at 128 MiB). Like Lake, Leap excludes `LEAN_NAT_MAX_SIZE` from build cache keys, and raising the ceiling can let the kernel or worker run out of memory.
+
 ## Rust library API
 
 Leap calls `leap-kernel` directly through its typed Rust interface without export indices or JSON:

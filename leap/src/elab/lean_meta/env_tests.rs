@@ -722,6 +722,52 @@ fn scope_catch_up_keeps_delimiter_changes_in_enclosing_scopes() {
 }
 
 #[test]
+fn import_chains_index_only_nonconsecutive_edges() {
+    let mut layers = ImportLayers::default();
+    let mut parent = 0;
+    for i in 0..4096 {
+        let next = layers.extend(parent, ImportSource::Image(i, false));
+        assert_eq!(next, i + 1);
+        assert_eq!(layers.node(next).parent(), parent);
+        parent = next;
+    }
+    assert!(layers.planned.branches.is_empty());
+    layers.freeze();
+    for i in 0..4096 {
+        let private = ImportSource::Image(i, true);
+        let project = ImportSource::Entries(ModuleId(i as u32), true);
+        let branch = layers.extend(i, private);
+        let entries = layers.extend(i, project);
+        assert_eq!(layers.extend(i, ImportSource::Image(i, false)), i + 1);
+        assert_ne!(branch, entries);
+        assert_eq!(layers.node(branch).source(), private);
+        assert_eq!(layers.node(entries).source(), project);
+        assert!(!layers.is_project(branch));
+        assert!(layers.is_project(entries));
+    }
+    for i in (0..4096).rev() {
+        assert_eq!(layers.extend(i, ImportSource::Image(i, true)), 4097 + 2 * i);
+        assert_eq!(layers.extend(i, ImportSource::Entries(ModuleId(i as u32), true)), 4098 + 2 * i);
+    }
+}
+
+#[test]
+fn lane_import_nodes_follow_the_planned_layers() {
+    let mut lane = ImportEdges::default();
+    let base = 17;
+    let first = ImportNode::new(base, ImportSource::Image(1, true), false);
+    let branch = ImportNode::new(1, ImportSource::Image(1, true), false);
+    let tail = ImportNode::new(base + 2, ImportSource::Image(2, false), false);
+    for _ in 0..2 {
+        assert_eq!(lane.intern(base, first), base + 1);
+        assert_eq!(lane.intern(base, branch), base + 2);
+        assert_eq!(lane.intern(base, tail), base + 3);
+    }
+    assert_eq!(lane.branches.len(), 1);
+    assert_eq!(lane.nodes.len(), 3);
+}
+
+#[test]
 fn frozen_import_layers_keep_the_planned_graph_while_adding_lane_views() {
     let mut layers = ImportLayers::default();
     let dependency = layers.extend(0, ImportSource::Image(1, false));
@@ -733,8 +779,10 @@ fn frozen_import_layers_keep_the_planned_graph_while_adding_lane_views() {
     let project = layers.extend(dependency, ImportSource::Entries(ModuleId(3), false));
     let descendant = layers.extend(project, ImportSource::Image(4, false));
     assert_eq!(layers.extend(project, ImportSource::Image(4, false)), descendant);
-    assert_eq!(*layers.node(project), (dependency, ImportSource::Entries(ModuleId(3), false)));
-    assert_eq!(*layers.node(descendant), (project, ImportSource::Image(4, false)));
+    assert_eq!(layers.node(project).parent(), dependency);
+    assert_eq!(layers.node(project).source(), ImportSource::Entries(ModuleId(3), false));
+    assert_eq!(layers.node(descendant).parent(), project);
+    assert_eq!(layers.node(descendant).source(), ImportSource::Image(4, false));
     assert!(!layers.is_project(inherited));
     assert!(layers.is_project(project));
     assert!(layers.is_project(descendant));

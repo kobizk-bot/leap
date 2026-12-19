@@ -67,10 +67,17 @@ fn call_io<C: Core>(rt: &mut Rt<H<C>>, name: &str, mut args: Vec<Value>) -> Resu
     if let Some((m_saved, env_saved, aux_len, compile_len, entries_len)) = saved {
         rt.host.sync.clear();
         let elab = rt.elab();
-        for d in &elab.aux_decls[aux_len.min(elab.aux_decls.len())..] {
-            elab.branch_decls.remove(&d.name);
+        let dropped: Vec<crate::name::Name> = elab.aux_decls[aux_len.min(elab.aux_decls.len())..]
+            .iter()
+            .map(|d| d.name)
+            .collect();
+        for &name in &dropped {
+            elab.branch_decls.remove(&name);
         }
         elab.aux_decls.truncate(aux_len);
+        if !dropped.is_empty() {
+            elab.m.retract_pending_decide(&dropped);
+        }
         elab.compile_queue.truncate(compile_len);
         elab.new_entries.truncate(entries_len);
         elab.m.restore_environment(&env_saved);

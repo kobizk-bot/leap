@@ -450,7 +450,7 @@ private abbrev ProjectRunResult := core.result.Result nbe.V nbe.Fail × nbe.Engi
 in `Body.Kernel.nbe.Engine.project.member.eq_body`, named so the source's `project_stage2`
 reasoning can be replayed over it. Proof structure only. -/
 private noncomputable def projectStage2 (en : nbe.Engine) (val : nbe.V) (n i : U32) :
-    Leap.Host.Occurrence.MBody Twin.signature (Fin 147)
+    Leap.Host.Occurrence.MBody Twin.signature (Fin 150)
       Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
       Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
       (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=

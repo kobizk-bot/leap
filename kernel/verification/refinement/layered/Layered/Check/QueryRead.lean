@@ -25,9 +25,9 @@ namespace Layered.Check
 
 
 /-- A checker over a fresh engine starts at binder depth `0`. -/
-theorem with_safety_d {t : term.Terms} {ev : env.Environment} {s : nbe.Store} {params : alloc.vec.Vec U32}
+theorem with_safety_d {cfg : limits.Config} {t : term.Terms} {ev : env.Environment} {s : nbe.Store} {params : alloc.vec.Vec U32}
     {unsafe_ : Bool} {ck : check.Checker}
-    (h : check.Checker.with_safety t ev synthetic.Context.LIVE s params unsafe_ = Result.ok ck) : ck.en.d = 0#u32 := by
+    (h : check.Checker.with_safety cfg t ev synthetic.Context.LIVE s params unsafe_ = Result.ok ck) : ck.en.d = 0#u32 := by
   unfold check.Checker.with_safety at h
   obtain ⟨store1, -, h0⟩ := bind_eq_ok h
   obtain ⟨en, hnew, h0⟩ := bind_eq_ok h0
@@ -37,7 +37,7 @@ theorem with_safety_d {t : term.Terms} {ev : env.Environment} {s : nbe.Store} {p
 /-- The checker of a query pass starts at binder depth `0`. -/
 theorem QueryChecker.d {ev : env.Environment} {params : alloc.vec.Vec U32} {t : term.Terms} {s : nbe.Store}
     {ck : check.Checker} (hq : QueryChecker ev params t s ck) : ck.en.d = 0#u32 := by
-  obtain ⟨v, ck0, -, hck, rfl⟩ := hq
+  obtain ⟨_, v, ck0, -, hck, rfl⟩ := hq
   unfold check.Checker.new at hck
   exact (with_safety_d hck :)
 

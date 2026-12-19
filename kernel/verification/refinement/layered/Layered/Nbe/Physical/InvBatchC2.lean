@@ -131,7 +131,7 @@ theorem hashmap_insert_mem_u32_3 {V : Type}
 theorem Inv.setRules {W G Δ} {en : nbe.Engine}
     {m' : std.collections.hash.map.HashMap (U32 × U32 × U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global}
     {n rhs l : U32} {v : nbe.V} {d : DeclInfo} {us : List Lvl} {σ₀ : CEnv} {a : CVal}
-    (hinv : Inv W G Δ en)
+    (hinv : Inv W G Δ en) (idle : en.region = none)
     (hins : ∀ k' v', (k', v') ∈ m'.contents.entries →
       (k' = (n, rhs, l) ∧ v' = v) ∨ (k', v') ∈ en.s.rules.contents.entries)
     (hd : W.decl n = some d) (hl : (EngineRd en).LvlsReads l us)
@@ -161,9 +161,13 @@ theorem Inv.setRules {W G Δ} {en : nbe.Engine}
       hinv.cache.envChain (hinv.cache.substRoots_mono hx (.refl _ _) rfl) rfl
       (hinv.cache.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl rfl)
       rfl (hinv.cache.substIds.mono hx (fun _ _ h => h))
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .base idle idle⟩
   exact
-    { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
+    { intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      binders := hinv.binders.mono hx (.refl _ _) rfl
+      reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
+      world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
       clearable := by cases hinv.clearable; constructor <;> assumption
       localEvalClearable := hinv.localEvalClearable

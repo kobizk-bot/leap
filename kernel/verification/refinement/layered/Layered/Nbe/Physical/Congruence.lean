@@ -207,7 +207,8 @@ theorem under01Boolcongruent_stepclosure_step {W : World} {fs : Proof.Core.Funct
       sameSynContext := hp2.sameSynContext
       sameD := hd2Eq.trans hp1.sameD.symm
       sameNative := hp2.sameNative
-      sameVerdictKnown := hp2.sameVerdictKnown }
+      sameVerdictKnown := hp2.sameVerdictKnown
+      effect := ⟨hp2.effect.idle, hp2.effect.wasIdle, hp2.effect.trial, hp2.effect.active, hp2.effect.fresh⟩ }
   have hp12 := hp1.trans hp2d
   obtain ⟨bErr, hbErr, h⟩ := bind_eq_ok h
   cases r1 with
@@ -1208,25 +1209,24 @@ theorem congruent_fn_step {W : World} {fs : Proof.Core.Functions}
       obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
       obtain ⟨key, hkey, h⟩ := bind_eq_ok h
       obtain ⟨eager, heager, h⟩ := bind_eq_ok h
-      obtain ⟨tEq, htEq, h⟩ := bind_eq_ok h
       obtain ⟨oEq, hoEq, h⟩ := bind_eq_ok h
       have hKeyOrd := pack_ordered_spec hb1 hkey
       cases oEq with
-      | some _ =>
-        simp only [core.option.Option.is_some] at h
+      | true =>
+        simp only [↓reduceIte] at h
         obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         refine ⟨G, EnginePost.refl hinv, fun _ Δ' hcur hal => ?_⟩
         rcases hKeyOrd with ⟨_, hxyK⟩ | ⟨_, hyxK⟩
-        · have hConv := array_equal_get_spec hinv htEq hoEq hxyK hxR hyR
+        · have hConv := is_equal_spec hinv hoEq hxyK hxR hyR
           rcases hConv Δ' hcur hal with h1 | h2
           · exact .inl (.congConv (dir := true) (fun _ => h1) (fun h => by cases h))
           · exact .inl (.congConv (dir := false) (fun h => by cases h) (fun _ => h2))
-        · have hConv := conv_evidence_comm hyA hxA (array_equal_get_spec hinv htEq hoEq hyxK hyR hxR)
+        · have hConv := conv_evidence_comm hyA hxA (is_equal_spec hinv hoEq hyxK hyR hxR)
           rcases hConv Δ' hcur hal with h1 | h2
           · exact .inl (.congConv (dir := true) (fun _ => h1) (fun h => by cases h))
           · exact .inl (.congConv (dir := false) (fun h => by cases h) (fun _ => h2))
-      | none =>
-        simp only [core.option.Option.is_some] at h
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
         obtain ⟨⟨r1, self1⟩, hsc, h⟩ := bind_eq_ok h
         obtain ⟨hpSc, hokSc, hfiSc, hscSound⟩ := Inv.of_same_closure hinv hxR hyR hsc
         cases r1 with
@@ -1241,13 +1241,12 @@ theorem congruent_fn_step {W : World} {fs : Proof.Core.Functions}
             obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
             exact ⟨G, EnginePost.refl hinv, fun _ _ _ _ => .inl (.congClosure (hscSound rfl))⟩
           | false =>
-            obtain ⟨tInc, _, h⟩ := bind_eq_ok h
             obtain ⟨oInc, _, h⟩ := bind_eq_ok h
             cases oInc with
-            | some _ =>
+            | true =>
               obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
               exact ⟨G, EnginePost.refl hinv, fun hc => by cases hc⟩
-            | none =>
+            | false =>
               obtain ⟨⟨r2, self2, bud2⟩, hstep, h⟩ := bind_eq_ok h
               obtain ⟨G2, hp2, hstepPost⟩ := ih.congruent_step hinv hxR hyR haxB hayB hxA hyA hstep
               cases r2 with
@@ -1261,7 +1260,7 @@ theorem congruent_fn_step {W : World} {fs : Proof.Core.Functions}
                   rcases hKeyOrd with ⟨_, hxy⟩ | ⟨_, hyx⟩
                   · exact table_key_pair_live hxy (.inl (val_read_lt_max hinv.clearable hxR))
                   · exact table_key_pair_live hyx (.inl (val_read_lt_max hinv.clearable hyR))
-                have hrec := record_congruence_spec hp2.inv live hs' (fun hval => by
+                have hrec := record_congruence_region_spec hp2.inv live hs' (fun hval => by
                   have hBody := hstepPost hval
                   have hConvXY : ConversionEvidence W G2.locals ((G2.handles.val x).join (G2.handles.val y)) ax ay := by
                     rw [hp2.ghost.valOrigin hxR, hp2.ghost.valOrigin hyR]
@@ -1332,28 +1331,27 @@ theorem congruent_fn_stepP {W : World} {c : PureClosures} {own : Option InputId}
       obtain ⟨b1, hb1, h⟩ := bind_lift_ok h
       obtain ⟨key, hkey, h⟩ := bind_lift_ok h
       obtain ⟨eager, heager, h⟩ := bind_lift_ok h
-      obtain ⟨tEq, htEq, h⟩ := bind_lift_ok h
       obtain ⟨oEq, hoEq, h⟩ := bind_lift_ok h
       have hKeyOrd := pack_ordered_spec hb1 hkey
       cases oEq with
-      | some _ =>
+      | true =>
         dsimp only at h
-        replace h := (evalWith_dite_pos (p := (core.option.Option.is_some (some _) = true)) (by rfl)).symm.trans h
+        replace h := (evalWith_dite_pos (p := (true = true)) (by rfl)).symm.trans h
         obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
         obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         refine ⟨G, EnginePost.refl hinv, fun _ Δ' hcur hal => ?_⟩
         rcases hKeyOrd with ⟨_, hxyK⟩ | ⟨_, hyxK⟩
-        · have hConv := array_equal_get_spec hinv htEq hoEq hxyK hxR hyR
+        · have hConv := is_equal_spec hinv hoEq hxyK hxR hyR
           rcases hConv Δ' hcur hal with h1 | h2
           · exact .inl (.congConv (dir := true) (fun _ => h1) (fun h => by cases h))
           · exact .inl (.congConv (dir := false) (fun h => by cases h) (fun _ => h2))
-        · have hConv := conv_evidence_comm hyA hxA (array_equal_get_spec hinv htEq hoEq hyxK hyR hxR)
+        · have hConv := conv_evidence_comm hyA hxA (is_equal_spec hinv hoEq hyxK hyR hxR)
           rcases hConv Δ' hcur hal with h1 | h2
           · exact .inl (.congConv (dir := true) (fun _ => h1) (fun h => by cases h))
           · exact .inl (.congConv (dir := false) (fun h => by cases h) (fun _ => h2))
-      | none =>
+      | false =>
         dsimp only at h
-        replace h := (evalWith_dite_neg (p := (core.option.Option.is_some (none : Option Unit) = true)) (by simp)).symm.trans h
+        replace h := (evalWith_dite_neg (p := (false = true)) (by simp)).symm.trans h
         obtain ⟨⟨r1, self1⟩, q2, hscT, h⟩ := bind_body_ok h
         have hleg2 : AllReplies (LegalReply c own) q2 := by
           obtain ⟨u, rfl⟩ := body_prefix _ _ hscT; exact allReplies_suffix hleg
@@ -1378,16 +1376,15 @@ theorem congruent_fn_stepP {W : World} {c : PureClosures} {own : Option InputId}
           | false =>
             dsimp only at h
             replace h := (evalWith_dite_neg (p := ((false : Bool) = true)) Bool.false_ne_true).symm.trans h
-            obtain ⟨tInc, hinc, h⟩ := bind_lift_ok h
             obtain ⟨oInc, hoInc, h⟩ := bind_lift_ok h
             cases oInc with
-            | some _ =>
-              replace h := (evalWith_dite_pos (p := (core.option.Option.is_some (some _) = true)) (by rfl)).symm.trans h
+            | true =>
+              replace h := (evalWith_dite_pos (p := (true = true)) (by rfl)).symm.trans h
               obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
               obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
               exact ⟨G, EnginePost.refl hinv, fun hc => by cases hc⟩
-            | none =>
-              replace h := (evalWith_dite_neg (p := (core.option.Option.is_some (none : Option Unit) = true)) (by simp)).symm.trans h
+            | false =>
+              replace h := (evalWith_dite_neg (p := (false = true)) (by simp)).symm.trans h
               obtain ⟨⟨r2, self2, bud2⟩, q3, hstepT, h⟩ := bind_call_ok h
               have hleg3 : AllReplies (LegalReply c own) q3 := by
                 obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hstepT; exact allReplies_suffix hleg2
@@ -1406,7 +1403,7 @@ theorem congruent_fn_stepP {W : World} {c : PureClosures} {own : Option InputId}
                   rcases hKeyOrd with ⟨_, hxy⟩ | ⟨_, hyx⟩
                   · exact table_key_pair_live hxy (.inl (val_read_lt_max hinv.clearable hxR))
                   · exact table_key_pair_live hyx (.inl (val_read_lt_max hinv.clearable hyR))
-                have hrec := record_congruence_spec hp2.inv live hs' (fun hval => by
+                have hrec := record_congruence_region_spec hp2.inv live hs' (fun hval => by
                   have hBody := hstepPost hval
                   have hConvXY : ConversionEvidence W G2.locals ((G2.handles.val x).join (G2.handles.val y)) ax ay := by
                     rw [hp2.ghost.valOrigin hxR, hp2.ghost.valOrigin hyR]
@@ -1459,7 +1456,7 @@ variable {W : World} {cl : PureClosures} {own : Option InputId}
         (Leap.Host.Twin.Body.Kernel.nbe.Engine.level_eq en a b).entry q = ok (out, rest) →
       AllReplies (LegalReply cl own) q → nbe.Engine.level_eq en a b = ok out)
 
-private abbrev CongruentRun := MBody pureSignature (Fin 147)
+private abbrev CongruentRun := MBody pureSignature (Fin 150)
   Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
   Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
 
@@ -2369,7 +2366,8 @@ theorem under01Boolcongruent_stepclosure_stepP {W : World} {cl : PureClosures} {
       sameSynContext := hp2.sameSynContext
       sameD := hd2Eq.trans hp1.sameD.symm
       sameNative := hp2.sameNative
-      sameVerdictKnown := hp2.sameVerdictKnown }
+      sameVerdictKnown := hp2.sameVerdictKnown
+      effect := ⟨hp2.effect.idle, hp2.effect.wasIdle, hp2.effect.trial, hp2.effect.active, hp2.effect.fresh⟩ }
   have hp12 := hp1.trans hp2d
   obtain ⟨bErr, hbErr, h⟩ := bind_eq_ok h
   cases r1 with

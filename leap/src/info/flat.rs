@@ -299,6 +299,10 @@ struct InstRec {
     module: u32,
 }
 
+// Section byte lengths fit in u32, so a count of u32s has a spare high bit.
+// When set, the span starts with the priority's words and prio gives their count.
+const WIDE_PRIORITY: u32 = 1 << 31;
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct AddedRec {
@@ -868,12 +872,18 @@ impl FlatInfo {
 
     #[inline]
     pub(super) fn inst_get(&self, i: usize) -> Option<InstRef<'_>> {
-        let r = *self.slice::<InstRec>(SEC_INSTANCES).get(i)?;
+        let r = self.slice::<InstRec>(SEC_INSTANCES).get(i)?;
+        let span = self.u32_pool([r.synth_start, r.synth_len & !WIDE_PRIORITY]);
+        let (prio, synth_order) = if r.synth_len & WIDE_PRIORITY == 0 {
+            (std::slice::from_ref(&r.prio), span)
+        } else {
+            span.split_at(r.prio as usize)
+        };
         Some(InstRef {
             name: Name(r.name),
             class: Name(r.class),
-            prio: r.prio,
-            synth_order: self.u32_pool([r.synth_start, r.synth_len]),
+            prio,
+            synth_order,
             scope: (r.scope != u32::MAX).then_some(Name(r.scope)),
             module: r.module,
         })
@@ -1277,7 +1287,7 @@ impl SparseCasesOnRef<'_> {
 pub struct InstRef<'a> {
     pub name: Name,
     pub class: Name,
-    pub prio: u32,
+    pub prio: &'a [u32],
     pub synth_order: &'a [u32],
     pub scope: Option<Name>,
     pub module: u32,
@@ -2127,7 +2137,7 @@ impl InstVec {
             Some(InstRef {
                 name: e.name,
                 class: e.class,
-                prio: e.prio,
+                prio: e.prio.words(),
                 synth_order: &e.synth_order,
                 scope: e.scope,
                 module: e.module,
@@ -2593,13 +2603,19 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
     // Instances
     let inst_recs: Vec<InstRec> = info.instances.iter().map(|e| {
         let synth_start = u32_pool.len() as u32;
+        let (prio, flag) = if let &[word] = e.prio {
+            (word, 0)
+        } else {
+            u32_pool.extend_from_slice(e.prio);
+            (e.prio.len() as u32, WIDE_PRIORITY)
+        };
         u32_pool.extend_from_slice(e.synth_order);
         InstRec {
             name: e.name.0,
             class: e.class.0,
-            prio: e.prio,
+            prio,
             synth_start,
-            synth_len: e.synth_order.len() as u32,
+            synth_len: (u32_pool.len() as u32 - synth_start) | flag,
             scope: e.scope.map_or(u32::MAX, |s| s.0),
             module: e.module,
         }
@@ -2876,50 +2892,309 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
     })
 }
 
+
+fn validate_elab_contents(flat: &FlatInfo, path: &Path) -> Result<(), String> {
+    let check_range = |start: u32, len: u32, total: usize, what: &str| -> Result<(), String> {
+        if (start as usize).checked_add(len as usize).is_none_or(|e| e > total) {
+            return Err(format!("{}: {what} range out of bounds", path.display()));
+        }
+        Ok(())
+    };
+
+    let u32_pool_len = flat.slice::<u32>(SEC_U32_POOL).len();
+    let name_pool_len = flat.slice::<Name>(SEC_NAME_POOL).len();
+    let alt_infos_len = flat.slice::<AltInfoRec>(SEC_ALT_INFOS).len();
+    let overlaps = flat.slice::<OverlapRec>(SEC_OVERLAPS);
+    let fields_len = flat.slice::<FieldRec>(SEC_FIELDS).len();
+    let parents_len = flat.slice::<ParentRec>(SEC_PARENTS).len();
+    let congr_bytes = flat.raw(SEC_CONGR_KIND_BYTES);
+    let no_index_lists = flat.slice::<RangeRec>(SEC_NO_INDEX_LISTS);
+    let no_index_keys = flat.slice::<KeyRec>(SEC_NO_INDEX_KEYS);
+    let added_payload = flat.raw(SEC_ADDED_PAYLOAD);
+    let added_recs = flat.slice::<AddedRec>(SEC_ADDED_RECS);
+    let inst_recs = flat.slice::<InstRec>(SEC_INSTANCES);
+
+    for r in flat.slice::<ClassRec>(SEC_CLASSES) {
+        check_range(r.out_start, r.out_len, u32_pool_len, "class out")?;
+        check_range(r.level_start, r.level_len, u32_pool_len, "class level")?;
+    }
+    for r in flat.slice::<MatcherRec>(SEC_MATCHERS) {
+        check_range(r.alt_num_params[0], r.alt_num_params[1], u32_pool_len, "matcher alt_num_params")?;
+        check_range(r.alt_infos[0], r.alt_infos[1], alt_infos_len, "matcher alt_infos")?;
+        check_range(r.discr_hnames[0], r.discr_hnames[1], u32_pool_len, "matcher discr_hnames")?;
+        check_range(r.overlaps[0], r.overlaps[1], overlaps.len(), "matcher overlaps")?;
+    }
+    for r in overlaps {
+        check_range(r.start, r.len, u32_pool_len, "overlap")?;
+    }
+    for r in flat.slice::<StructRec>(SEC_STRUCTURES) {
+        check_range(r.field_names[0], r.field_names[1], name_pool_len, "struct field_names")?;
+        check_range(r.fields[0], r.fields[1], fields_len, "struct fields")?;
+        check_range(r.parents[0], r.parents[1], parents_len, "struct parents")?;
+        check_range(r.res_order[0], r.res_order[1], name_pool_len, "struct res_order")?;
+    }
+    for r in flat.slice::<SparseCasesRec>(SEC_SPARSE_CASES) {
+        check_range(r.ctors_start, r.ctors_len, name_pool_len, "sparse_cases ctors")?;
+    }
+    for r in flat.slice::<CongrKindsRec>(SEC_CONGR_KINDS) {
+        check_range(r.start, r.len, congr_bytes.len(), "congr_kinds")?;
+    }
+    for &b in congr_bytes {
+        if b > 5 {
+            return Err(format!("{}: invalid CongrArgKind tag {b}", path.display()));
+        }
+    }
+    for r in flat.slice::<NoIndexRec>(SEC_NO_INDEX) {
+        check_range(r.lists_start, r.lists_len, no_index_lists.len(), "no_index lists")?;
+    }
+    for r in no_index_lists {
+        check_range(r.start, r.len, no_index_keys.len(), "no_index keys")?;
+    }
+    for k in no_index_keys {
+        if !k.is_valid() {
+            return Err(format!("{}: invalid no_index key tag", path.display()));
+        }
+    }
+    for r in inst_recs {
+        let len = r.synth_len & !WIDE_PRIORITY;
+        check_range(r.synth_start, len, u32_pool_len, "inst synth_order")?;
+        if r.synth_len & WIDE_PRIORITY != 0
+            && (r.prio < 2 || r.prio > len || flat.u32_pool([r.synth_start, len])[0] == 0)
+        {
+            return Err(format!("{}: invalid wide instance priority", path.display()));
+        }
+    }
+    for r in added_recs {
+        let tag = r.tag_and_flags & 0xff;
+        let flags = (r.tag_and_flags >> 8) & 0xff;
+        match tag {
+            ADDED_RED | ADDED_SCOPED_RED => {
+                if flags > 4 {
+                    return Err(format!("{}: invalid Added Red flag {flags}", path.display()));
+                }
+            }
+            ADDED_COE => {
+                if flags > 2 {
+                    return Err(format!("{}: invalid Added CoeKind flag {flags}", path.display()));
+                }
+            }
+            ADDED_MATCH_PATTERN | ADDED_ALIAS | ADDED_NAMESPACE => {}
+            ADDED_PAYLOAD => {
+                check_range(r.a, r.b, added_payload.len(), "added payload")?;
+                let bytes = &added_payload[r.a as usize..(r.a as usize + r.b as usize)];
+                if bincode::deserialize::<Added>(bytes).is_err() {
+                    return Err(format!("{}: corrupt Added payload", path.display()));
+                }
+            }
+            _ => return Err(format!("{}: invalid Added tag {tag}", path.display())),
+        }
+    }
+    let red_heads = flat.aux_slice::<RedHeadRec>(AUX_RED_HEADS);
+    let red_links = flat.aux_slice::<RedLinkRec>(AUX_RED_LINKS);
+    for h in red_heads {
+        if h.link != u32::MAX && (h.link as usize) >= red_links.len() {
+            return Err(format!("{}: red head link out of bounds", path.display()));
+        }
+    }
+    for (idx, l) in red_links.iter().enumerate() {
+        if l.red > 4 {
+            return Err(format!("{}: invalid red link tag {}", path.display(), l.red));
+        }
+        if l.prev != u32::MAX && (l.prev as usize) >= idx {
+            return Err(format!("{}: red link {idx} non-acyclic prev {}", path.display(), l.prev));
+        }
+    }
+    let ns_heads = flat.aux_slice::<NsHeadRec>(AUX_NS_HEADS);
+    let ns_links = flat.aux_slice::<NsLinkRec>(AUX_NS_LINKS);
+    for h in ns_heads {
+        if h.link != NO_LINK && (h.link as usize) >= ns_links.len() {
+            return Err(format!("{}: ns head link out of bounds", path.display()));
+        }
+    }
+    for (idx, l) in ns_links.iter().enumerate() {
+        if l.prev != NO_LINK && (l.prev as usize) >= idx {
+            return Err(format!("{}: ns link {idx} non-acyclic prev {}", path.display(), l.prev));
+        }
+    }
+    let dep_runs = flat.aux_slice::<RunRec>(AUX_DEP_RUNS);
+    for ds in flat.aux_slice::<DepSourceRec>(AUX_DEP_SOURCES) {
+        check_range(ds.added_runs_start, ds.added_runs_len, dep_runs.len(), "dep added_runs")?;
+        check_range(ds.inst_runs_start, ds.inst_runs_len, dep_runs.len(), "dep inst_runs")?;
+        for rr in &dep_runs[ds.added_runs_start as usize..(ds.added_runs_start + ds.added_runs_len) as usize] {
+            check_range(rr.start, rr.len, added_recs.len(), "dep added run")?;
+        }
+        for rr in &dep_runs[ds.inst_runs_start as usize..(ds.inst_runs_start + ds.inst_runs_len) as usize] {
+            check_range(rr.start, rr.len, inst_recs.len(), "dep inst run")?;
+        }
+    }
+
+    // Validate hash-table lookup completeness and membership bitsets for all 9 flat maps
+    // plus AUX_RED_TABLE / red_bits and AUX_NS_TABLE so collect_entries / lookups cannot panic.
+    let check_name_map = |map_idx: usize, count: usize, key_of: &dyn Fn(usize) -> u32, label: &str| -> Result<(), String> {
+        let m = flat.0.maps[map_idx];
+        if count == 0 {
+            return Ok(());
+        }
+        let table: &[u32] = bytemuck::cast_slice(&flat.0.backing[m.table_off..m.table_off + m.table_byte_len]);
+        let occupied = table.iter().filter(|&&e| e != 0).count();
+        if occupied != count {
+            return Err(format!("{}: {label} table occupancy {occupied} != {count}", path.display()));
+        }
+        for idx in 0..count {
+            let key = Name(key_of(idx));
+            if !flat.map_may_contain(map_idx, key) {
+                return Err(format!("{}: {label} bitset missing entry {idx}", path.display()));
+            }
+            if flat.probe_table_only(m, key, key_of) != Some(idx) {
+                return Err(format!("{}: {label} table missing entry {idx}", path.display()));
+            }
+        }
+        Ok(())
+    };
+    let classes = flat.slice::<ClassRec>(SEC_CLASSES);
+    check_name_map(MAP_CLASSES, classes.len(), &|i| classes[i].key, "classes")?;
+    let projections = flat.slice::<ProjRec>(SEC_PROJECTIONS);
+    check_name_map(MAP_PROJECTIONS, projections.len(), &|i| projections[i].key, "projections")?;
+    let matchers = flat.slice::<MatcherRec>(SEC_MATCHERS);
+    check_name_map(MAP_MATCHERS, matchers.len(), &|i| matchers[i].key, "matchers")?;
+    let structures = flat.slice::<StructRec>(SEC_STRUCTURES);
+    check_name_map(MAP_STRUCTURES, structures.len(), &|i| structures[i].key, "structures")?;
+    let sparse_cases = flat.slice::<SparseCasesRec>(SEC_SPARSE_CASES);
+    check_name_map(MAP_SPARSE_CASES, sparse_cases.len(), &|i| sparse_cases[i].key, "sparse_cases")?;
+    let congr_kinds = flat.slice::<CongrKindsRec>(SEC_CONGR_KINDS);
+    check_name_map(MAP_CONGR_KINDS, congr_kinds.len(), &|i| congr_kinds[i].key, "congr_kinds")?;
+    let structural_rec = flat.slice::<U32MapRec>(SEC_STRUCTURAL_REC);
+    check_name_map(MAP_STRUCTURAL_REC, structural_rec.len(), &|i| structural_rec[i].key, "structural_rec")?;
+    let aux_parent = flat.slice::<AuxParentRec>(SEC_AUX_PARENT_PROJ);
+    check_name_map(MAP_AUX_PARENT_PROJ, aux_parent.len(), &|i| aux_parent[i].key, "aux_parent_proj")?;
+
+    let no_index = flat.slice::<NoIndexRec>(SEC_NO_INDEX);
+    if !no_index.is_empty() {
+        let m = flat.0.maps[MAP_NO_INDEX];
+        let table: &[u32] = bytemuck::cast_slice(&flat.0.backing[m.table_off..m.table_off + m.table_byte_len]);
+        let occupied = table.iter().filter(|&&e| e != 0).count();
+        if occupied != no_index.len() {
+            return Err(format!("{}: no_index table occupancy {occupied} != {}", path.display(), no_index.len()));
+        }
+        let mask = table.len() - 1;
+        for (idx, r) in no_index.iter().enumerate() {
+            if r.inv > 1 || !flat.map_may_contain(MAP_NO_INDEX, Name(r.name)) {
+                return Err(format!("{}: no_index entry {idx} invalid or missing in bitset", path.display()));
+            }
+            let mut slot = no_index_hash(r.name, r.inv) & mask;
+            loop {
+                let entry = table[slot];
+                if entry == 0 {
+                    return Err(format!("{}: no_index table missing entry {idx}", path.display()));
+                }
+                if (entry - 1) as usize == idx {
+                    break;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+    }
+
+    let red_table = flat.aux_slice::<u32>(AUX_RED_TABLE);
+    if !red_heads.is_empty() {
+        if red_table.is_empty() || red_table.iter().filter(|&&e| e != 0).count() != red_heads.len() {
+            return Err(format!("{}: red table occupancy mismatch", path.display()));
+        }
+        for h in red_heads {
+            if flat.red_head(Name(h.name)) != Some(h.link) {
+                return Err(format!("{}: red head/bitset lookup mismatch", path.display()));
+            }
+        }
+    }
+    let ns_table = flat.aux_slice::<u32>(AUX_NS_TABLE);
+    if !ns_heads.is_empty() {
+        if ns_table.is_empty() || ns_table.iter().filter(|&&e| e != 0).count() != ns_heads.len() {
+            return Err(format!("{}: ns table occupancy mismatch", path.display()));
+        }
+        let mask = ns_table.len() - 1;
+        for (idx, h) in ns_heads.iter().enumerate() {
+            let mut slot = name_hash(h.name) & mask;
+            loop {
+                let entry = ns_table[slot];
+                if entry == 0 {
+                    return Err(format!("{}: ns table missing entry {idx}", path.display()));
+                }
+                if (entry - 1) as usize == idx {
+                    break;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn read_elab(dir: &Path, stamp: u64, schema: u64) -> Info {
+    try_read_elab(dir, stamp, schema, false).unwrap_or_else(|e| panic!("{e}"))
+}
+
+pub(super) fn try_read_elab(dir: &Path, stamp: u64, schema: u64, validate_contents: bool) -> Result<Info, String> {
     let path = dir.join("elab.bin");
-    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let mmap = crate::artifact::map_immutable(&file).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    mmap.advise(memmap2::Advice::Random).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let file = std::fs::File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mmap = crate::artifact::map_immutable(&file).map_err(|e| format!("{}: {e}", path.display()))?;
+    mmap.advise(memmap2::Advice::Random).map_err(|e| format!("{}: {e}", path.display()))?;
     let mmap = Arc::new(mmap);
     let data: &[u8] = &mmap;
-    assert!(data.len() >= 24 + 8 * NUM_SECTIONS, "{}: truncated elab.bin header", path.display());
+    if data.len() < 24 + 8 * NUM_SECTIONS {
+        return Err(format!("{}: truncated elab.bin header", path.display()));
+    }
     let saved = u64::from_le_bytes(data[0..8].try_into().unwrap());
-    assert_eq!(saved, stamp, "{} was built against another name table; rebuild the snapshot with build-env", path.display());
+    if saved != stamp {
+        return Err(format!("{} was built against another name table; rebuild the snapshot with build-env", path.display()));
+    }
     let saved_schema = u64::from_le_bytes(data[8..16].try_into().unwrap());
-    assert_eq!(saved_schema, schema, "{} was written by an elaborator with other data types; rebuild it with build-meta", path.display());
+    if saved_schema != schema {
+        return Err(format!("{} was written by an elaborator with other data types; rebuild it with build-meta", path.display()));
+    }
     let num_sec = u32::from_le_bytes(data[16..20].try_into().unwrap()) as usize;
-    assert_eq!(num_sec, NUM_SECTIONS, "{}: unexpected elab.bin section count {num_sec}", path.display());
+    if num_sec != NUM_SECTIONS {
+        return Err(format!("{}: unexpected elab.bin section count {num_sec}", path.display()));
+    }
 
     let mut ranges = [(0usize, 0usize); NUM_SECTIONS];
     for (i, r) in ranges.iter_mut().enumerate() {
         let off = u32::from_le_bytes(data[24 + 8 * i..28 + 8 * i].try_into().unwrap()) as usize;
         let len = u32::from_le_bytes(data[28 + 8 * i..32 + 8 * i].try_into().unwrap()) as usize;
-        let end = off.checked_add(len).expect("elab.bin section overflow");
-        let _ = &data[off..end];
+        let end = off.checked_add(len).ok_or_else(|| format!("{}: elab.bin section {i} overflow", path.display()))?;
+        if end > data.len() {
+            return Err(format!("{}: elab.bin section {i} out of bounds", path.display()));
+        }
         *r = (off, len);
     }
 
     let (aux_off, aux_len) = ranges[SEC_AUX_INDEXES];
     let aux_data = &data[aux_off..aux_off + aux_len];
-    assert!(aux_data.len() >= 8 * AUX_SUB_SECTIONS, "{}: truncated aux index header", path.display());
+    if aux_data.len() < 8 * AUX_SUB_SECTIONS {
+        return Err(format!("{}: truncated aux index header", path.display()));
+    }
     let mut aux_ranges = [(0usize, 0usize); AUX_SUB_SECTIONS];
     for (i, r) in aux_ranges.iter_mut().enumerate() {
         let rel = u32::from_le_bytes(aux_data[8 * i..8 * i + 4].try_into().unwrap()) as usize;
         let len = u32::from_le_bytes(aux_data[8 * i + 4..8 * i + 8].try_into().unwrap()) as usize;
-        let end = rel.checked_add(len).expect("elab.bin aux section overflow");
-        let _ = &aux_data[rel..end];
+        let end = rel.checked_add(len).ok_or_else(|| format!("{}: elab.bin aux section {i} overflow", path.display()))?;
+        if end > aux_data.len() {
+            return Err(format!("{}: elab.bin aux section {i} out of bounds", path.display()));
+        }
         *r = (aux_off + rel, len);
     }
 
-    // Validate all typed slice alignments and lengths up front and pre-resolve set/map byte ranges.
     let sec_slice = |sec: usize| &data[ranges[sec].0..ranges[sec].0 + ranges[sec].1];
     let aux_slice = |sub: usize| &data[aux_ranges[sub].0..aux_ranges[sub].0 + aux_ranges[sub].1];
 
-    let set_descs: &[SetDesc] = bytemuck::cast_slice(sec_slice(SEC_SET_DESCS));
-    assert_eq!(set_descs.len(), NUM_SETS);
-    let set_bits_all: &[u64] = bytemuck::cast_slice(sec_slice(SEC_SET_BITS));
-    let set_sorted_all: &[Name] = bytemuck::cast_slice(sec_slice(SEC_SET_SORTED));
+    let set_descs: &[SetDesc] = bytemuck::try_cast_slice(sec_slice(SEC_SET_DESCS))
+        .map_err(|e| format!("{}: set_descs: {e}", path.display()))?;
+    if set_descs.len() != NUM_SETS {
+        return Err(format!("{}: set_descs len mismatch", path.display()));
+    }
+    let set_bits_all: &[u64] = bytemuck::try_cast_slice(sec_slice(SEC_SET_BITS))
+        .map_err(|e| format!("{}: set_bits: {e}", path.display()))?;
+    let set_sorted_all: &[Name] = bytemuck::try_cast_slice(sec_slice(SEC_SET_SORTED))
+        .map_err(|e| format!("{}: set_sorted: {e}", path.display()))?;
     let mut sets = [FlatSet { kind: SET_BITS as u8, len: 0, off: 0, byte_len: 0 }; NUM_SETS];
     for (i, &d) in set_descs.iter().enumerate() {
         sets[i] = match d.kind {
@@ -2927,8 +3202,10 @@ pub(super) fn read_elab(dir: &Path, stamp: u64, schema: u64) -> Info {
             SET_BITS => {
                 let start = d.start as usize;
                 let count = d.count as usize;
-                let end = start.checked_add(count).expect("set_bits range overflow");
-                assert!(end <= set_bits_all.len(), "{}: set {i} bits out of bounds", path.display());
+                let end = start.checked_add(count).ok_or_else(|| format!("{}: set_bits range overflow", path.display()))?;
+                if end > set_bits_all.len() {
+                    return Err(format!("{}: set {i} bits out of bounds", path.display()));
+                }
                 FlatSet {
                     kind: SET_BITS as u8,
                     len: d.len,
@@ -2939,8 +3216,10 @@ pub(super) fn read_elab(dir: &Path, stamp: u64, schema: u64) -> Info {
             SET_SORTED => {
                 let start = d.start as usize;
                 let count = d.count as usize;
-                let end = start.checked_add(count).expect("set_sorted range overflow");
-                assert!(end <= set_sorted_all.len(), "{}: set {i} sorted out of bounds", path.display());
+                let end = start.checked_add(count).ok_or_else(|| format!("{}: set_sorted range overflow", path.display()))?;
+                if end > set_sorted_all.len() {
+                    return Err(format!("{}: set {i} sorted out of bounds", path.display()));
+                }
                 FlatSet {
                     kind: SET_SORTED as u8,
                     len: d.len,
@@ -2948,48 +3227,75 @@ pub(super) fn read_elab(dir: &Path, stamp: u64, schema: u64) -> Info {
                     byte_len: count * 4,
                 }
             }
-            other => panic!("{}: invalid set kind {other}", path.display()),
+            other => return Err(format!("{}: invalid set kind {other}", path.display())),
         };
     }
 
-    let map_descs: &[MapDesc] = bytemuck::cast_slice(sec_slice(SEC_MAP_DESCS));
-    assert_eq!(map_descs.len(), NUM_MAPS);
-    let map_tables_all: &[u32] = bytemuck::cast_slice(sec_slice(SEC_MAP_TABLES));
-    let map_bits_all: &[u64] = bytemuck::cast_slice(sec_slice(SEC_MAP_BITS));
-    let _ = bytemuck::cast_slice::<u8, u32>(sec_slice(SEC_U32_POOL));
-    let _ = bytemuck::cast_slice::<u8, Name>(sec_slice(SEC_NAME_POOL));
+    let map_descs: &[MapDesc] = bytemuck::try_cast_slice(sec_slice(SEC_MAP_DESCS))
+        .map_err(|e| format!("{}: map_descs: {e}", path.display()))?;
+    if map_descs.len() != NUM_MAPS {
+        return Err(format!("{}: map_descs len mismatch", path.display()));
+    }
+    let map_tables_all: &[u32] = bytemuck::try_cast_slice(sec_slice(SEC_MAP_TABLES))
+        .map_err(|e| format!("{}: map_tables: {e}", path.display()))?;
+    let map_bits_all: &[u64] = bytemuck::try_cast_slice(sec_slice(SEC_MAP_BITS))
+        .map_err(|e| format!("{}: map_bits: {e}", path.display()))?;
+    let _ = bytemuck::try_cast_slice::<u8, u32>(sec_slice(SEC_U32_POOL)).map_err(|e| format!("{}: u32_pool: {e}", path.display()))?;
+    let _ = bytemuck::try_cast_slice::<u8, Name>(sec_slice(SEC_NAME_POOL)).map_err(|e| format!("{}: name_pool: {e}", path.display()))?;
     let map_rec_lens = [
-        bytemuck::cast_slice::<u8, ClassRec>(sec_slice(SEC_CLASSES)).len(),
-        bytemuck::cast_slice::<u8, ProjRec>(sec_slice(SEC_PROJECTIONS)).len(),
-        bytemuck::cast_slice::<u8, MatcherRec>(sec_slice(SEC_MATCHERS)).len(),
-        bytemuck::cast_slice::<u8, StructRec>(sec_slice(SEC_STRUCTURES)).len(),
-        bytemuck::cast_slice::<u8, SparseCasesRec>(sec_slice(SEC_SPARSE_CASES)).len(),
-        bytemuck::cast_slice::<u8, CongrKindsRec>(sec_slice(SEC_CONGR_KINDS)).len(),
-        bytemuck::cast_slice::<u8, U32MapRec>(sec_slice(SEC_STRUCTURAL_REC)).len(),
-        bytemuck::cast_slice::<u8, AuxParentRec>(sec_slice(SEC_AUX_PARENT_PROJ)).len(),
-        bytemuck::cast_slice::<u8, NoIndexRec>(sec_slice(SEC_NO_INDEX)).len(),
+        bytemuck::try_cast_slice::<u8, ClassRec>(sec_slice(SEC_CLASSES)).map_err(|e| format!("{}: classes: {e}", path.display()))?.len(),
+        bytemuck::try_cast_slice::<u8, ProjRec>(sec_slice(SEC_PROJECTIONS)).map_err(|e| format!("{}: projections: {e}", path.display()))?.len(),
+        bytemuck::try_cast_slice::<u8, MatcherRec>(sec_slice(SEC_MATCHERS)).map_err(|e| format!("{}: matchers: {e}", path.display()))?.len(),
+        bytemuck::try_cast_slice::<u8, StructRec>(sec_slice(SEC_STRUCTURES)).map_err(|e| format!("{}: structures: {e}", path.display()))?.len(),
+        bytemuck::try_cast_slice::<u8, SparseCasesRec>(sec_slice(SEC_SPARSE_CASES)).map_err(|e| format!("{}: sparse_cases: {e}", path.display()))?.len(),
+        bytemuck::try_cast_slice::<u8, CongrKindsRec>(sec_slice(SEC_CONGR_KINDS)).map_err(|e| format!("{}: congr_kinds: {e}", path.display()))?.len(),
+        bytemuck::try_cast_slice::<u8, U32MapRec>(sec_slice(SEC_STRUCTURAL_REC)).map_err(|e| format!("{}: structural_rec: {e}", path.display()))?.len(),
+        bytemuck::try_cast_slice::<u8, AuxParentRec>(sec_slice(SEC_AUX_PARENT_PROJ)).map_err(|e| format!("{}: aux_parent_proj: {e}", path.display()))?.len(),
+        bytemuck::try_cast_slice::<u8, NoIndexRec>(sec_slice(SEC_NO_INDEX)).map_err(|e| format!("{}: no_index: {e}", path.display()))?.len(),
     ];
-    let _ = bytemuck::cast_slice::<u8, AltInfoRec>(sec_slice(SEC_ALT_INFOS));
-    let _ = bytemuck::cast_slice::<u8, OverlapRec>(sec_slice(SEC_OVERLAPS));
-    let _ = bytemuck::cast_slice::<u8, FieldRec>(sec_slice(SEC_FIELDS));
-    let _ = bytemuck::cast_slice::<u8, ParentRec>(sec_slice(SEC_PARENTS));
-    let _ = bytemuck::cast_slice::<u8, RangeRec>(sec_slice(SEC_NO_INDEX_LISTS));
-    let _ = bytemuck::cast_slice::<u8, KeyRec>(sec_slice(SEC_NO_INDEX_KEYS));
-    let _ = bytemuck::cast_slice::<u8, InstRec>(sec_slice(SEC_INSTANCES));
-    let _ = bytemuck::cast_slice::<u8, u32>(sec_slice(SEC_SOURCE_ORDER));
-    let _ = bytemuck::cast_slice::<u8, AddedRec>(sec_slice(SEC_ADDED_RECS));
+    let _ = bytemuck::try_cast_slice::<u8, AltInfoRec>(sec_slice(SEC_ALT_INFOS)).map_err(|e| format!("{}: alt_infos: {e}", path.display()))?;
+    let _ = bytemuck::try_cast_slice::<u8, OverlapRec>(sec_slice(SEC_OVERLAPS)).map_err(|e| format!("{}: overlaps: {e}", path.display()))?;
+    let _ = bytemuck::try_cast_slice::<u8, FieldRec>(sec_slice(SEC_FIELDS)).map_err(|e| format!("{}: fields: {e}", path.display()))?;
+    let _ = bytemuck::try_cast_slice::<u8, ParentRec>(sec_slice(SEC_PARENTS)).map_err(|e| format!("{}: parents: {e}", path.display()))?;
+    let _ = bytemuck::try_cast_slice::<u8, RangeRec>(sec_slice(SEC_NO_INDEX_LISTS)).map_err(|e| format!("{}: no_index_lists: {e}", path.display()))?;
+    let _ = bytemuck::try_cast_slice::<u8, KeyRec>(sec_slice(SEC_NO_INDEX_KEYS)).map_err(|e| format!("{}: no_index_keys: {e}", path.display()))?;
+    let _ = bytemuck::try_cast_slice::<u8, InstRec>(sec_slice(SEC_INSTANCES)).map_err(|e| format!("{}: instances: {e}", path.display()))?;
+    let _ = bytemuck::try_cast_slice::<u8, u32>(sec_slice(SEC_SOURCE_ORDER)).map_err(|e| format!("{}: source_order: {e}", path.display()))?;
+    let _ = bytemuck::try_cast_slice::<u8, AddedRec>(sec_slice(SEC_ADDED_RECS)).map_err(|e| format!("{}: added_recs: {e}", path.display()))?;
     let mut maps = [FlatMap { recs_len: 0, bits_off: 0, bits_byte_len: 0, table_off: 0, table_byte_len: 0 }; NUM_MAPS];
     for (i, &d) in map_descs.iter().enumerate() {
         let recs_len = d.recs_len as usize;
-        assert_eq!(recs_len, map_rec_lens[i], "{}: map {i} record count mismatch", path.display());
+        if recs_len != map_rec_lens[i] {
+            return Err(format!("{}: map {i} record count mismatch", path.display()));
+        }
         let b_start = d.bits_start as usize;
         let b_len = d.bits_len as usize;
-        assert!(b_start.checked_add(b_len).is_some_and(|e| e <= map_bits_all.len()), "{}: map {i} bits out of bounds", path.display());
+        if b_start.checked_add(b_len).is_none_or(|e| e > map_bits_all.len()) {
+            return Err(format!("{}: map {i} bits out of bounds", path.display()));
+        }
         let t_start = d.table_start as usize;
         let t_len = d.table_len as usize;
-        assert!(t_start.checked_add(t_len).is_some_and(|e| e <= map_tables_all.len()), "{}: map {i} table out of bounds", path.display());
+        if t_start.checked_add(t_len).is_none_or(|e| e > map_tables_all.len()) {
+            return Err(format!("{}: map {i} table out of bounds", path.display()));
+        }
         if recs_len > 0 {
-            assert!(t_len.is_power_of_two(), "{}: map {i} table len {t_len} not power of two", path.display());
+            if !t_len.is_power_of_two() {
+                return Err(format!("{}: map {i} table len {t_len} not power of two", path.display()));
+            }
+            if validate_contents {
+                let table = &map_tables_all[t_start..t_start + t_len];
+                let mut has_empty = false;
+                for &entry in table {
+                    if entry == 0 {
+                        has_empty = true;
+                    } else if (entry - 1) as usize >= recs_len {
+                        return Err(format!("{}: map {i} table entry out of bounds", path.display()));
+                    }
+                }
+                if !has_empty {
+                    return Err(format!("{}: map {i} table has no empty slot", path.display()));
+                }
+            }
         }
         maps[i] = FlatMap {
             recs_len,
@@ -3000,22 +3306,65 @@ pub(super) fn read_elab(dir: &Path, stamp: u64, schema: u64) -> Info {
         };
     }
 
-    let red_table = bytemuck::cast_slice::<u8, u32>(aux_slice(AUX_RED_TABLE));
-    assert!(red_table.is_empty() || red_table.len().is_power_of_two());
-    let _ = bytemuck::cast_slice::<u8, RedHeadRec>(aux_slice(AUX_RED_HEADS));
-    let _ = bytemuck::cast_slice::<u8, RedLinkRec>(aux_slice(AUX_RED_LINKS));
-    let _ = bytemuck::cast_slice::<u8, DepSourceRec>(aux_slice(AUX_DEP_SOURCES));
-    let _ = bytemuck::cast_slice::<u8, RunRec>(aux_slice(AUX_DEP_RUNS));
-    let ns_table = bytemuck::cast_slice::<u8, u32>(aux_slice(AUX_NS_TABLE));
-    assert!(ns_table.is_empty() || ns_table.len().is_power_of_two());
-    let _ = bytemuck::cast_slice::<u8, NsHeadRec>(aux_slice(AUX_NS_HEADS));
-    let _ = bytemuck::cast_slice::<u8, NsLinkRec>(aux_slice(AUX_NS_LINKS));
-    let _ = bytemuck::cast_slice::<u8, u64>(aux_slice(AUX_RED_BITS));
+    let check_aux_ht = |table: &[u32], limit: usize, label: &str| -> Result<(), String> {
+        if table.is_empty() {
+            return Ok(());
+        }
+        if !table.len().is_power_of_two() {
+            return Err(format!("{}: {label} table not power of two", path.display()));
+        }
+        if validate_contents {
+            let mut has_empty = false;
+            for &entry in table {
+                if entry == 0 {
+                    has_empty = true;
+                } else if (entry - 1) as usize >= limit {
+                    return Err(format!("{}: {label} table entry out of bounds", path.display()));
+                }
+            }
+            if !has_empty {
+                return Err(format!("{}: {label} table has no empty slot", path.display()));
+            }
+        }
+        Ok(())
+    };
+    let red_table = bytemuck::try_cast_slice::<u8, u32>(aux_slice(AUX_RED_TABLE))
+        .map_err(|e| format!("{}: red_table: {e}", path.display()))?;
+    let red_heads = bytemuck::try_cast_slice::<u8, RedHeadRec>(aux_slice(AUX_RED_HEADS))
+        .map_err(|e| format!("{}: red_heads: {e}", path.display()))?;
+    check_aux_ht(red_table, red_heads.len(), "red")?;
+    let _ = bytemuck::try_cast_slice::<u8, RedLinkRec>(aux_slice(AUX_RED_LINKS))
+        .map_err(|e| format!("{}: red_links: {e}", path.display()))?;
+    let _ = bytemuck::try_cast_slice::<u8, DepSourceRec>(aux_slice(AUX_DEP_SOURCES))
+        .map_err(|e| format!("{}: dep_sources: {e}", path.display()))?;
+    let _ = bytemuck::try_cast_slice::<u8, RunRec>(aux_slice(AUX_DEP_RUNS))
+        .map_err(|e| format!("{}: dep_runs: {e}", path.display()))?;
+    let ns_table = bytemuck::try_cast_slice::<u8, u32>(aux_slice(AUX_NS_TABLE))
+        .map_err(|e| format!("{}: ns_table: {e}", path.display()))?;
+    let ns_heads = bytemuck::try_cast_slice::<u8, NsHeadRec>(aux_slice(AUX_NS_HEADS))
+        .map_err(|e| format!("{}: ns_heads: {e}", path.display()))?;
+    check_aux_ht(ns_table, ns_heads.len(), "ns")?;
+    let _ = bytemuck::try_cast_slice::<u8, NsLinkRec>(aux_slice(AUX_NS_LINKS))
+        .map_err(|e| format!("{}: ns_links: {e}", path.display()))?;
+    let _ = bytemuck::try_cast_slice::<u8, u64>(aux_slice(AUX_RED_BITS))
+        .map_err(|e| format!("{}: red_bits: {e}", path.display()))?;
     let red_bits = aux_ranges[AUX_RED_BITS];
 
     let flat = FlatInfo(Arc::new(FlatInfoInner { backing: mmap, ranges, aux_ranges, sets, maps, red_bits }));
 
-    let tail: InfoTail = bincode::deserialize(flat.aux_raw(AUX_TAIL)).expect("elab.bin tail");
+    if validate_contents {
+        validate_elab_contents(&flat, &path)?;
+    }
+
+    let tail: InfoTail = bincode::deserialize(flat.aux_raw(AUX_TAIL))
+        .map_err(|e| format!("{}: elab.bin tail: {e}", path.display()))?;
+    let simp_sets = super::SimpSets::try_map(&dir.join("simp.bin"), stamp, validate_contents)?;
+    let inst_trie = crate::meta::discr::InstTrie::try_map(&dir.join("inst.bin"), stamp, schema, validate_contents)?;
+    if validate_contents {
+        inst_trie
+            .validate_vals_lt(flat.inst_len())
+            .map_err(|e| format!("{}: {e}", dir.join("inst.bin").display()))?;
+    }
 
     let source_order_vec = flat.source_order().to_vec();
     let num_sources = source_order_vec.len();
@@ -3027,10 +3376,10 @@ pub(super) fn read_elab(dir: &Path, stamp: u64, schema: u64) -> Info {
     let red = Reducibility::from_flat(tail.red_entries, RedIndex::from_flat(flat.clone()), all_sources, tail.red_extra);
 
     let inst_indexed = flat.inst_len().min(tail.instance_records);
-    let info = Info {
+    Ok(Info {
         view: None,
         big_lits: tail.big_lits,
-        simp_sets: super::SimpSets::map(&dir.join("simp.bin"), stamp).into(),
+        simp_sets: simp_sets.into(),
         simp_data: Default::default(),
         saved_simp: Default::default(),
         simp_entries: Default::default(),
@@ -3048,7 +3397,7 @@ pub(super) fn read_elab(dir: &Path, stamp: u64, schema: u64) -> Info {
         namespace_links: Default::default(),
         namespace_indexed: flat.added_len(),
         source_order: source_order_vec.into(),
-        inst_trie: crate::meta::discr::InstTrie::map(&dir.join("inst.bin"), stamp, schema),
+        inst_trie,
         inst_view: Default::default(),
         inst_private: Default::default(),
         scoped_instances: tail.scoped_instances,
@@ -3088,8 +3437,7 @@ pub(super) fn read_elab(dir: &Path, stamp: u64, schema: u64) -> Info {
         partial_fixpoint: InfoNameSet::from_mapped(flat.clone(), SET_PARTIAL_FIXPOINT),
         views: super::Views::from_flat(flat, inst_indexed).into(),
         in_lane: false,
-    };
-    info
+    })
 }
 
 #[cfg(test)]
@@ -3163,11 +3511,11 @@ mod tests {
         let inst1 = names.of("Inst1");
         let scope_ns = names.of("MyScope");
         let rec_i0 = crate::record::Record::Instance {
-            name: inst0, class: Some(Name(100)), priority: 1000, synth_order: vec![],
+            name: inst0, class: Some(Name(100)), priority: 1000.into(), synth_order: vec![],
             scope: None, keys: vec!["const:Class:0".into()],
         };
         let rec_i1 = crate::record::Record::Instance {
-            name: inst1, class: Some(Name(100)), priority: 500, synth_order: vec![1, 0],
+            name: inst1, class: Some(Name(100)), priority: num_bigint::BigUint::from((1u128 << 64) + 99).into(), synth_order: vec![1, 0],
             scope: Some(scope_ns), keys: vec!["const:Class:0".into()],
         };
         info.apply_record(&mut names, &rec_i0, 1, None, false);
@@ -3251,6 +3599,8 @@ mod tests {
         // Verify instances, RedIndex, and NamespaceIndex.
         assert_eq!(r1.instances.len(), 2);
         assert_eq!(r1.instances.at(0).synth_order, &[] as &[u32]);
+        assert_eq!(r1.instances.at(0).prio, &[1000]);
+        assert_eq!(r1.instances.at(1).prio, &[1, 0, 99]);
         assert_eq!(r1.instances.at(1).synth_order, &[1, 0]);
         assert_eq!(r1.red(Name(300)), Red::Irreducible);
         assert_eq!(r1.namespace_modules(Name(301)).collect::<Vec<_>>(), vec![2, 1]);
@@ -3279,8 +3629,23 @@ mod tests {
         // Verify double round-trip (save -> read -> mutate -> save -> read).
         branch.red.insert(Name(300), Red::ImplicitReducible);
         branch.coes.insert(Name(400), CoeInfo { kind: CoeKind::Coe, num_args: 1, coercee: 0 });
+        assert!(Info::try_read(&dir1, 99).is_some(), "round-trip fixture must pass deep Info::try_read");
+        // All-zero map hash table on a populated map (matchers) must fail Info::try_read.
+        let bad_zero_map = tmp_dir("r1-zero-map");
+        for f in ["elab.bin", "simp.bin", "inst.bin"] {
+            std::fs::copy(dir1.join(f), bad_zero_map.join(f)).unwrap();
+        }
+        let mut eb_zm = std::fs::read(bad_zero_map.join("elab.bin")).unwrap();
+        let mt_off = u32::from_le_bytes(eb_zm[24 + 8 * SEC_MAP_TABLES..28 + 8 * SEC_MAP_TABLES].try_into().unwrap()) as usize;
+        let mt_len = u32::from_le_bytes(eb_zm[28 + 8 * SEC_MAP_TABLES..32 + 8 * SEC_MAP_TABLES].try_into().unwrap()) as usize;
+        eb_zm[mt_off..mt_off + mt_len].fill(0);
+        std::fs::write(bad_zero_map.join("elab.bin"), &eb_zm).unwrap();
+        assert!(Info::try_read(&bad_zero_map, 99).is_none());
+        let _ = std::fs::remove_dir_all(&bad_zero_map);
+
         let dir2 = tmp_dir("r2");
         branch.save(&dir2, 100).unwrap();
+        assert!(Info::try_read(&dir2, 100).is_some(), "double round-trip fixture must pass deep Info::try_read");
         let mut r2 = Info::read(&dir2, 100);
         assert!(!r2.protected.contains(&Name(2)));
         assert!(r2.protected.contains(&Name(5000)));
@@ -3310,7 +3675,7 @@ mod tests {
 
         let mut info = Info::default();
         let inst_rec = |name| crate::record::Record::Instance {
-            name, class: Some(cls), priority: 1000, synth_order: vec![],
+            name, class: Some(cls), priority: 1000.into(), synth_order: vec![],
             scope: None, keys: vec!["const:MyClass:0".into()],
         };
         let red_rec = |status: &str| crate::record::Record::Reducibility {
@@ -3484,5 +3849,309 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir1);
         let _ = std::fs::remove_dir_all(&dir2);
+    }
+
+    #[test]
+    fn extend_full_view_from_base_matches_single_pass_info() {
+        use crate::record::{Record, Tag};
+        let dir = tmp_dir("extend-full-view");
+        let base_dir = dir.join("base");
+        let ext_dir = dir.join("ext");
+        let full_dir = dir.join("full");
+        for d in [&base_dir, &ext_dir, &full_dir] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+
+        let mut names = Names::new();
+        let n_red = names.of("My.Red");
+        let n_scope = names.of("My.Scope");
+        let n_cls = names.of("My.Class");
+        let n_inst1 = names.of("My.Inst1");
+        let n_inst2 = names.of("My.Inst2");
+        let n_sinst1 = names.of("My.ScopedInst1");
+        let n_sinst2 = names.of("My.ScopedInst2");
+        let n_alias = names.of("My.Alias");
+        let n_tgt1 = names.of("My.Target1");
+        let n_tgt2 = names.of("My.Target2");
+        let n_ns1 = names.of("My.Ns1");
+        let n_ns2 = names.of("My.Ns2");
+        let n_simp = names.of("simp");
+        let n_thm1 = names.of("My.Thm1");
+        let n_thm2 = names.of("My.Thm2");
+        let n_mp1 = names.of("My.Mp1");
+        let n_mp2 = names.of("My.Mp2");
+        let n_coe1 = names.of("My.Coe1");
+        let n_coe2 = names.of("My.Coe2");
+        let n_prot1 = names.of("My.Prot1");
+        let n_prot2 = names.of("My.Prot2");
+
+        let base_recs = vec![
+            (0u32, Record::Reducibility { name: n_red, status: "reducible".into(), scope: None }),
+            (0, Record::Reducibility { name: n_red, status: "irreducible".into(), scope: Some(n_scope) }),
+            (0, Record::Instance { name: n_inst1, class: Some(n_cls), priority: 100.into(), synth_order: vec![0], scope: None, keys: vec!["const:My.Class:0".into()] }),
+            (0, Record::Instance { name: n_sinst1, class: Some(n_cls), priority: 50.into(), synth_order: vec![], scope: Some(n_scope), keys: vec!["const:My.Class:0".into()] }),
+            (0, Record::DefaultInstance { name: n_inst1, class: n_cls, priority: 100 }),
+            (0, Record::Alias { name: n_alias, target: n_tgt1 }),
+            (0, Record::Tag(Tag::Namespace, n_ns1)),
+            (0, Record::Tag(Tag::MatchPattern, n_mp1)),
+            (0, Record::Tag(Tag::Protected, n_prot1)),
+            (0, Record::Coe { name: n_coe1, ty: "coe".into(), num_args: 1, coercee: 0, scope: None }),
+            (0, Record::SimpThm { set: n_simp, thm: Some(n_thm1), proof: Some(n_thm1), inv: false, keys: vec!["const:My.Thm1:0".into()], priority: 1000, post: true, perm: false, rfl: false, scope: None, level_params: vec![] }),
+        ];
+        let suffix_recs = vec![
+            (1u32, Record::Reducibility { name: n_red, status: "irreducible".into(), scope: None }),
+            (1, Record::Instance { name: n_inst2, class: Some(n_cls), priority: 200.into(), synth_order: vec![0, 1], scope: None, keys: vec!["const:My.Class:0".into()] }),
+            (1, Record::Instance { name: n_sinst2, class: Some(n_cls), priority: 80.into(), synth_order: vec![], scope: Some(n_scope), keys: vec!["const:My.Class:0".into()] }),
+            (1, Record::DefaultInstance { name: n_inst2, class: n_cls, priority: 200 }),
+            (1, Record::Alias { name: n_alias, target: n_tgt2 }),
+            (1, Record::Tag(Tag::Namespace, n_ns2)),
+            (1, Record::Tag(Tag::MatchPattern, n_mp2)),
+            (1, Record::Tag(Tag::Protected, n_prot2)),
+            (1, Record::Coe { name: n_coe2, ty: "coeFun".into(), num_args: 2, coercee: 1, scope: None }),
+            (1, Record::SimpThm { set: n_simp, thm: Some(n_thm2), proof: Some(n_thm2), inv: false, keys: vec!["const:My.Thm2:0".into()], priority: 1000, post: true, perm: false, rfl: false, scope: None, level_params: vec![] }),
+        ];
+
+        // 1. Build base and save.
+        let mut base = Info::default();
+        for (m, r) in &base_recs {
+            base.apply_record(&mut names, r, *m, None, false);
+        }
+        base.view(&names, |_, _| true);
+        base.save(&base_dir, 42).unwrap();
+
+        // 2. Extend from base via try_read + apply_record + extend_full_view + save.
+        let mut ext = Info::try_read(&base_dir, 42).expect("try_read base");
+        let from_added = ext.added_len();
+        let from_inst = ext.instances.len();
+        for (m, r) in &suffix_recs {
+            ext.apply_record(&mut names, r, *m, None, false);
+        }
+        ext.extend_full_view(from_added, from_inst);
+        ext.save(&ext_dir, 99).unwrap();
+
+        // 3. Single-pass full build.
+        let mut full = Info::default();
+        for (m, r) in base_recs.iter().chain(&suffix_recs) {
+            full.apply_record(&mut names, r, *m, None, false);
+        }
+        full.view(&names, |_, _| true);
+        full.save(&full_dir, 99).unwrap();
+
+        // 4. Reload both and assert exact equivalence across all view & indexed structures.
+        let e = Info::read(&ext_dir, 99);
+        let f = Info::read(&full_dir, 99);
+        assert_eq!(e.red(n_red), f.red(n_red));
+        assert_eq!(e.red.extra_len(), f.red.extra_len());
+        assert_eq!(e.instances.len(), f.instances.len());
+        assert_eq!(e.added_len(), f.added_len());
+        assert_eq!(e.scoped_instances.get(&n_scope).map(|v| v.iter().copied().collect::<Vec<_>>()),
+                   f.scoped_instances.get(&n_scope).map(|v| v.iter().copied().collect::<Vec<_>>()));
+        assert_eq!(e.default_instances_of(n_cls), f.default_instances_of(n_cls));
+        assert_eq!(e.alias_targets(n_alias), f.alias_targets(n_alias));
+        assert_eq!(e.namespaces.contains(&n_ns1), f.namespaces.contains(&n_ns1));
+        assert_eq!(e.namespaces.contains(&n_ns2), f.namespaces.contains(&n_ns2));
+        assert_eq!(e.match_patterns.contains(&n_mp1), f.match_patterns.contains(&n_mp1));
+        assert_eq!(e.match_patterns.contains(&n_mp2), f.match_patterns.contains(&n_mp2));
+        assert_eq!(e.protected.contains(&n_prot1), f.protected.contains(&n_prot1));
+        assert_eq!(e.protected.contains(&n_prot2), f.protected.contains(&n_prot2));
+        assert_eq!(e.coes.len(), f.coes.len());
+        assert_eq!(e.simp_sets.get(&n_simp).unwrap().len(), f.simp_sets.get(&n_simp).unwrap().len());
+        // Check stamp mismatch returns None from try_read.
+        assert!(Info::try_read(&base_dir, 999).is_none());
+
+        // Malformed elab.bin / simp.bin / inst.bin with valid stamp+schema headers must return None instead of panicking.
+        let copy_base = |sub: &str| {
+            let d = dir.join(sub);
+            std::fs::create_dir_all(&d).unwrap();
+            for f in ["elab.bin", "simp.bin", "inst.bin"] {
+                std::fs::copy(base_dir.join(f), d.join(f)).unwrap();
+            }
+            d
+        };
+        let bad_elab = copy_base("bad-elab-off");
+        let mut eb = std::fs::read(bad_elab.join("elab.bin")).unwrap();
+        eb[24..28].copy_from_slice(&0xffff_ff00u32.to_le_bytes());
+        std::fs::write(bad_elab.join("elab.bin"), &eb).unwrap();
+        assert!(Info::try_read(&bad_elab, 42).is_none());
+
+        let bad_inst = copy_base("bad-inst-magic");
+        let mut ib = std::fs::read(bad_inst.join("inst.bin")).unwrap();
+        ib[0..8].copy_from_slice(b"BADMAGIC");
+        std::fs::write(bad_inst.join("inst.bin"), &ib).unwrap();
+        assert!(Info::try_read(&bad_inst, 42).is_none());
+
+        let bad_simp = copy_base("bad-simp-off");
+        let mut sb = std::fs::read(bad_simp.join("simp.bin")).unwrap();
+        sb[16..20].copy_from_slice(&0xffff_ff00u32.to_le_bytes());
+        std::fs::write(bad_simp.join("simp.bin"), &sb).unwrap();
+        assert!(Info::try_read(&bad_simp, 42).is_none());
+
+        // Bad AddedRec tag inside valid section bounds must fail try_read cleanly.
+        let bad_added = copy_base("bad-added-tag");
+        let mut eb2 = std::fs::read(bad_added.join("elab.bin")).unwrap();
+        let added_off = u32::from_le_bytes(eb2[24 + 8 * SEC_ADDED_RECS..28 + 8 * SEC_ADDED_RECS].try_into().unwrap()) as usize;
+        eb2[added_off + 4..added_off + 8].copy_from_slice(&0xffu32.to_le_bytes());
+        std::fs::write(bad_added.join("elab.bin"), &eb2).unwrap();
+        assert!(Info::try_read(&bad_added, 42).is_none());
+
+        // Self-cyclic RedLinkRec must fail try_read cleanly (no infinite loop).
+        let bad_red_cyc = copy_base("bad-red-cycle");
+        let mut eb3 = std::fs::read(bad_red_cyc.join("elab.bin")).unwrap();
+        let aux_off = u32::from_le_bytes(eb3[24 + 8 * SEC_AUX_INDEXES..28 + 8 * SEC_AUX_INDEXES].try_into().unwrap()) as usize;
+        let rl_rel = u32::from_le_bytes(eb3[aux_off + 8 * AUX_RED_LINKS..aux_off + 8 * AUX_RED_LINKS + 4].try_into().unwrap()) as usize;
+        let rl_off = aux_off + rl_rel;
+        // Set prev = 0 on link 0 -> self-cycle.
+        eb3[rl_off + 8..rl_off + 12].copy_from_slice(&0u32.to_le_bytes());
+        std::fs::write(bad_red_cyc.join("elab.bin"), &eb3).unwrap();
+        assert!(Info::try_read(&bad_red_cyc, 42).is_none());
+
+        // Self-referential star child in inst.bin trie must fail try_read cleanly.
+        let bad_inst_cyc = copy_base("bad-inst-cycle");
+        let mut ib2 = std::fs::read(bad_inst_cyc.join("inst.bin")).unwrap();
+        let nodes_off = u32::from_le_bytes(ib2[24..28].try_into().unwrap()) as usize;
+        // FlatNode.star is at byte offset 8 within node 0: set star = 0 (self-loop).
+        ib2[nodes_off + 8..nodes_off + 12].copy_from_slice(&0u32.to_le_bytes());
+        std::fs::write(bad_inst_cyc.join("inst.bin"), &ib2).unwrap();
+        assert!(Info::try_read(&bad_inst_cyc, 42).is_none());
+
+        // Out-of-bounds ThmRec.chain in simp.bin must fail try_read cleanly.
+        let bad_simp_chain = copy_base("bad-simp-chain");
+        let mut sb2 = std::fs::read(bad_simp_chain.join("simp.bin")).unwrap();
+        // array 1 in simp.bin header (offset 16 + 8*1) is thms; ThmRec.chain is the 9th u32 (offset 32).
+        let thms_off = u32::from_le_bytes(sb2[24..28].try_into().unwrap()) as usize;
+        sb2[thms_off + 32..thms_off + 36].copy_from_slice(&999u32.to_le_bytes());
+        std::fs::write(bad_simp_chain.join("simp.bin"), &sb2).unwrap();
+        assert!(Info::try_read(&bad_simp_chain, 42).is_none());
+
+        // Zero-node inst.bin trie (missing root) must fail try_read cleanly.
+        let bad_inst_empty = copy_base("bad-inst-empty");
+        let mut ib3 = std::fs::read(bad_inst_empty.join("inst.bin")).unwrap();
+        ib3[28..32].copy_from_slice(&0u32.to_le_bytes());
+        std::fs::write(bad_inst_empty.join("inst.bin"), &ib3).unwrap();
+        assert!(Info::try_read(&bad_inst_empty, 42).is_none());
+
+        // Out-of-bounds instance leaf value in inst.bin must fail try_read cleanly.
+        let bad_inst_val = copy_base("bad-inst-val");
+        let mut ib4 = std::fs::read(bad_inst_val.join("inst.bin")).unwrap();
+        let vals_off = u32::from_le_bytes(ib4[32..36].try_into().unwrap()) as usize;
+        let vals_len = u32::from_le_bytes(ib4[36..40].try_into().unwrap()) as usize;
+        assert!(vals_len >= 4, "base fixture must have at least one instance leaf value");
+        ib4[vals_off..vals_off + 4].copy_from_slice(&999u32.to_le_bytes());
+        std::fs::write(bad_inst_val.join("inst.bin"), &ib4).unwrap();
+        assert!(Info::try_read(&bad_inst_val, 42).is_none());
+
+        // Indexed trie (> INDEX_MIN kids) tests: all-zero hash tables and shared child nodes in both inst.bin and simp.bin.
+        let indexed_dir = dir.join("indexed-base");
+        std::fs::create_dir_all(&indexed_dir).unwrap();
+        let mut idx_info = Info::default();
+        for i in 0..10u32 {
+            let inst_name = names.of(&format!("My.IdxInst{i}"));
+            let thm_name = names.of(&format!("My.IdxThm{i}"));
+            idx_info.apply_record(
+                &mut names,
+                &Record::Instance {
+                    name: inst_name,
+                    class: Some(n_cls),
+                    priority: 100.into(),
+                    synth_order: vec![],
+                    scope: None,
+                    keys: vec![format!("const:My.IdxK{i}:0")],
+                },
+                0,
+                None,
+                false,
+            );
+            idx_info.apply_record(
+                &mut names,
+                &Record::SimpThm {
+                    set: n_simp,
+                    thm: Some(thm_name),
+                    proof: Some(thm_name),
+                    inv: false,
+                    keys: vec![format!("const:My.IdxS{i}:0")],
+                    priority: 1000,
+                    post: true,
+                    perm: false,
+                    rfl: false,
+                    scope: None,
+                    level_params: vec![],
+                },
+                0,
+                None,
+                false,
+            );
+        }
+        idx_info.view(&names, |_, _| true);
+        idx_info.save(&indexed_dir, 42).unwrap();
+        assert!(Info::try_read(&indexed_dir, 42).is_some(), "valid indexed fixture must pass Info::try_read");
+
+        let copy_indexed = |sub: &str| {
+            let d = dir.join(sub);
+            std::fs::create_dir_all(&d).unwrap();
+            for f in ["elab.bin", "simp.bin", "inst.bin"] {
+                std::fs::copy(indexed_dir.join(f), d.join(f)).unwrap();
+            }
+            d
+        };
+
+        // 1. All-zero hash table on a populated inst.bin node must fail try_read cleanly.
+        let bad_inst_zero_tbl = copy_indexed("bad-inst-zero-table");
+        let mut iz = std::fs::read(bad_inst_zero_tbl.join("inst.bin")).unwrap();
+        let it_off = u32::from_le_bytes(iz[48..52].try_into().unwrap()) as usize;
+        let it_len = u32::from_le_bytes(iz[52..56].try_into().unwrap()) as usize;
+        assert!(it_len > 0, "indexed inst.bin must have a non-empty trie hash table");
+        iz[it_off..it_off + it_len].fill(0);
+        std::fs::write(bad_inst_zero_tbl.join("inst.bin"), &iz).unwrap();
+        assert!(Info::try_read(&bad_inst_zero_tbl, 42).is_none());
+
+        // 2. All-zero hash table on a populated simp.bin node must fail try_read cleanly.
+        let bad_simp_zero_tbl = copy_indexed("bad-simp-zero-table");
+        let mut sz = std::fs::read(bad_simp_zero_tbl.join("simp.bin")).unwrap();
+        // array 6 in simp.bin header (offset 16 + 8*6 = 64) is `table`.
+        let st_off = u32::from_le_bytes(sz[64..68].try_into().unwrap()) as usize;
+        let st_len = u32::from_le_bytes(sz[68..72].try_into().unwrap()) as usize;
+        assert!(st_len > 0, "indexed simp.bin must have a non-empty trie hash table");
+        sz[st_off..st_off + st_len].fill(0);
+        std::fs::write(bad_simp_zero_tbl.join("simp.bin"), &sz).unwrap();
+        assert!(Info::try_read(&bad_simp_zero_tbl, 42).is_none());
+
+        // 3. Shared child node across two kids (acyclic DAG) in inst.bin must fail try_read cleanly.
+        let bad_inst_shared_kids = copy_indexed("bad-inst-shared-kids");
+        let mut isk = std::fs::read(bad_inst_shared_kids.join("inst.bin")).unwrap();
+        let ik_off = u32::from_le_bytes(isk[40..44].try_into().unwrap()) as usize;
+        let ik_len = u32::from_le_bytes(isk[44..48].try_into().unwrap()) as usize;
+        let kid_sz = std::mem::size_of::<crate::meta::discr::Kid>();
+        assert!(ik_len >= 2 * kid_sz, "indexed inst.bin must have at least two kids");
+        let child0: [u8; 4] = isk[ik_off + 16..ik_off + 20].try_into().unwrap();
+        let child1: [u8; 4] = isk[ik_off + kid_sz + 16..ik_off + kid_sz + 20].try_into().unwrap();
+        assert_ne!(child0, child1);
+        isk[ik_off + kid_sz + 16..ik_off + kid_sz + 20].copy_from_slice(&child0);
+        std::fs::write(bad_inst_shared_kids.join("inst.bin"), &isk).unwrap();
+        assert!(Info::try_read(&bad_inst_shared_kids, 42).is_none());
+
+        // 4. Shared child node across star + kid (acyclic DAG) in inst.bin must fail try_read cleanly.
+        let bad_inst_shared_star = copy_indexed("bad-inst-shared-star");
+        let mut iss = std::fs::read(bad_inst_shared_star.join("inst.bin")).unwrap();
+        let in_off = u32::from_le_bytes(iss[24..28].try_into().unwrap()) as usize;
+        // Root node 0's `star` field (offset 8..12) set to child0 (already targeted by kids[0]).
+        iss[in_off + 8..in_off + 12].copy_from_slice(&child0);
+        std::fs::write(bad_inst_shared_star.join("inst.bin"), &iss).unwrap();
+        assert!(Info::try_read(&bad_inst_shared_star, 42).is_none());
+
+        // 5. Shared child node across two kids (acyclic DAG) in simp.bin must fail try_read cleanly.
+        let bad_simp_shared_kids = copy_indexed("bad-simp-shared-kids");
+        let mut ssk = std::fs::read(bad_simp_shared_kids.join("simp.bin")).unwrap();
+        // array 5 in simp.bin header (offset 16 + 8*5 = 56) is `kids`.
+        let sk_off = u32::from_le_bytes(ssk[56..60].try_into().unwrap()) as usize;
+        let sk_len = u32::from_le_bytes(ssk[60..64].try_into().unwrap()) as usize;
+        assert!(sk_len >= 2 * kid_sz, "indexed simp.bin must have at least two kids");
+        let schild0: [u8; 4] = ssk[sk_off + 16..sk_off + 20].try_into().unwrap();
+        let schild1: [u8; 4] = ssk[sk_off + kid_sz + 16..sk_off + kid_sz + 20].try_into().unwrap();
+        assert_ne!(schild0, schild1);
+        ssk[sk_off + kid_sz + 16..sk_off + kid_sz + 20].copy_from_slice(&schild0);
+        std::fs::write(bad_simp_shared_kids.join("simp.bin"), &ssk).unwrap();
+        assert!(Info::try_read(&bad_simp_shared_kids, 42).is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

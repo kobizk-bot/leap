@@ -71,7 +71,9 @@ private theorem EnginePost.trans_withD {W G Δ G1 G2} {en e1 e2 : nbe.Engine} {d
     sameSynContext := h2.sameSynContext.trans h1.sameSynContext
     sameD := rfl
     sameNative := h2.sameNative.trans h1.sameNative
-    sameVerdictKnown := h2.sameVerdictKnown.trans h1.sameVerdictKnown }
+    sameVerdictKnown := h2.sameVerdictKnown.trans h1.sameVerdictKnown
+    effect := h1.effect.trans
+      ⟨h2.effect.idle, h2.effect.wasIdle, h2.effect.trial, h2.effect.active, h2.effect.fresh⟩ h1.ext h2.ext h2.ghost }
 
 private theorem EnginePost.withD_self {W G Δ G1} {en e1 : nbe.Engine}
     (h1 : EnginePost W G Δ en e1 G1) :
@@ -2016,9 +2018,9 @@ open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndSta
 private abbrev In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
 private abbrev Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
 private noncomputable abbrev Oracle :=
-  ∀ i : Fin 147, In i → Core pureSignature (Out i)
+  ∀ i : Fin 150, In i → Core pureSignature (Out i)
 
-private theorem atCursor_of_call_be {cc : Oracle} {j : Fin 147} {x : In j}
+private theorem atCursor_of_call_be {cc : Oracle} {j : Fin 150} {x : In j}
     {q rest : Cursor pureSignature} {out : Out j}
     (run : (MBody.call j x).evalWith cc (MBody.call (Out := Out) j x).entry q = ok (out, rest)) :
     atCursor (cc j) q x = ok out :=
@@ -2027,7 +2029,7 @@ private theorem atCursor_of_call_be {cc : Oracle} {j : Fin 147} {x : In j}
 private abbrev BinderTrial := core.result.Result Bool nbe.Fail × nbe.V × nbe.V × nbe.Engine
 
 private noncomputable def compareBinderDomainsBody (en : nbe.Engine) (v v' dx dy : nbe.V) (ne : Bool) :
-    MBody pureSignature (Fin 147) In Out (nbe.Engine ⊕ BinderTrial) :=
+    MBody pureSignature (Fin 150) In Out (nbe.Engine ⊕ BinderTrial) :=
   if _ : ne = true then
     (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.conv.index (en, dx, dy)).bind fun result =>
       MBody.lift (let (r, out) := result
@@ -2041,7 +2043,7 @@ private noncomputable def compareBinderDomainsBody (en : nbe.Engine) (v v' dx dy
 private theorem compareBinderDomains_post {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : Oracle} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {v v' dx dy : nbe.V} {a b : CVal}
     {origin : LocalOrigin} {ne : Bool} {q rest : Cursor pureSignature} {out : nbe.Engine ⊕ BinderTrial}
-    {body : MBody pureSignature (Fin 147) In Out (nbe.Engine ⊕ BinderTrial)}
+    {body : MBody pureSignature (Fin 150) In Out (nbe.Engine ⊕ BinderTrial)}
     (pre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ front, q = front ++ mid)
     (convSpec : ∀ q, AllReplies (LegalReply cl own) q →
       ConvTypesSpec W (fun en x y =>
@@ -2115,13 +2117,13 @@ private theorem comparison_false_post {W : World} {G G' : Ghost} {Δ : Ctx} {en 
   exact ⟨G', post, fun h => nomatch h⟩
 
 private noncomputable def comparePiBodiesFallback (en : nbe.Engine) (x y : nbe.V) :
-    MBody pureSignature (Fin 147) In Out BinderTrial :=
+    MBody pureSignature (Fin 150) In Out BinderTrial :=
   (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.conv.index (en, x, y)).bind fun p =>
     MBody.lift (let (r, out) := p; Result.ok (r, x, y, out))
 
 private noncomputable def comparePiBodiesBody (en : nbe.Engine) (x y : nbe.V)
-    (recur : MBody pureSignature (Fin 147) In Out BinderTrial) :
-    MBody pureSignature (Fin 147) In Out BinderTrial :=
+    (recur : MBody pureSignature (Fin 150) In Out BinderTrial) :
+    MBody pureSignature (Fin 150) In Out BinderTrial :=
   (MBody.lift en.view).bind fun view =>
     (MBody.lift (view.is_pi x)).bind fun left =>
       if _ : left = true then
@@ -2135,7 +2137,7 @@ private noncomputable def comparePiBodiesBody (en : nbe.Engine) (x y : nbe.V)
 private theorem comparePiBodies_postP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : Oracle} {G : Ghost} {Δ : Ctx} {en outEn : nbe.Engine} {val3 val4 v' v1' : nbe.V}
     {bx by' : CVal} {origin : LocalOrigin} {r : core.result.Result Bool nbe.Fail}
-    {q rest : Cursor pureSignature} {body recur : MBody pureSignature (Fin 147) In Out BinderTrial}
+    {q rest : Cursor pureSignature} {body recur : MBody pureSignature (Fin 150) In Out BinderTrial}
     (hConv : ∀ q, AllReplies (LegalReply cl own) q →
       ConvTypesSpec W (fun en x y => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv.index) q (en, x, y)))
     (legal : AllReplies (LegalReply cl own) q) (inv : Inv W G Δ en)
@@ -2191,10 +2193,10 @@ private theorem comparePiBodies_postP {W : World} {cl : PureClosures} {own : Opt
       intro Δ' hcur hal'
       exact hrecPost rfl Δ' hcur (hRefBody Δ' hal')
 
-private abbrev PiBodyCall := nbe.V → nbe.V → nbe.Engine → MBody pureSignature (Fin 147) In Out BinderTrial
+private abbrev PiBodyCall := nbe.V → nbe.V → nbe.Engine → MBody pureSignature (Fin 150) In Out BinderTrial
 
 private noncomputable def instantiatePiBodies (en : nbe.Engine) (v v1 fresh : nbe.V) (recur : PiBodyCall) :
-    MBody pureSignature (Fin 147) In Out BinderTrial :=
+    MBody pureSignature (Fin 150) In Out BinderTrial :=
   (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.instantiate.index (en, v, fresh)).bind fun first =>
     core.result.Result.casesOn first.1
       (fun left =>
@@ -2208,7 +2210,7 @@ private theorem instantiatePiBodies_postP {W : World} {cl : PureClosures} {own :
     {cc : Oracle} {Δ : Ctx} {G G2 G3 G4 G5 : Ghost}
     {en en' e2 e3 e4 e5Base e6 : nbe.Engine} {ax ay dx dy va : CVal} {v v1 v2 v' v1' : nbe.V}
     {i : U32} {r : core.result.Result Bool nbe.Fail} {qS1 rest : Cursor pureSignature}
-    {body : MBody pureSignature (Fin 147) In Out BinderTrial} {recur : PiBodyCall}
+    {body : MBody pureSignature (Fin 150) In Out BinderTrial} {recur : PiBodyCall}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ front, q = front ++ mid)
     (hConv : ∀ q, AllReplies (LegalReply cl own) q →
       ConvTypesSpec W (fun en x y => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv.index) q (en, x, y)))
@@ -2557,7 +2559,7 @@ theorem conv_pis_loop_stepP {W : World} {cl : PureClosures} {own : Option InputI
                     exact hdxUs.trans huV
                 obtain ⟨G5, e5Base, va, hp5, he6Eq, hv2R, haxB6, hayB6, hvaB6, hv2Us, hvaCase⟩ := hSetup
                 let recur : PiBodyCall := fun x y e =>
-                  MBody.call (I := Fin 147) (In := In) (Out := Out)
+                  MBody.call (I := Fin 150) (In := In) (Out := Out)
                     Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index
                     (x, y, e, i)
                 have recurSpec (q : Cursor pureSignature) (legal : AllReplies (LegalReply cl own) q) : ConvPisLoopSpec W (fun x y en i₀ => atCursor (fun arg =>
@@ -2678,7 +2680,7 @@ theorem body_type_stepP {W : World} {cl : PureClosures} {own : Option InputId} {
       · exact scoped_evidence_mono_be (LocalTable.Grows.refl _) (fun _ _ h => h) hevRef hτEv
 
 private noncomputable def compareLambdaBodyTypes (en : nbe.Engine) (v v1 fresh left right : nbe.V) :
-    MBody pureSignature (Fin 147) In Out BinderTrial :=
+    MBody pureSignature (Fin 150) In Out BinderTrial :=
   (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.body_type.index (en, v, fresh)).bind fun first =>
     core.result.Result.casesOn first.1
       (fun leftTy =>
@@ -2697,7 +2699,7 @@ private noncomputable def compareLambdaBodyTypes (en : nbe.Engine) (v v1 fresh l
       (fun f => MBody.lift (Result.ok (.Err f, v, v1, first.2)))
 
 private noncomputable def compareLambdaBodiesBody (en : nbe.Engine) (v v1 fresh left right : nbe.V) (i : U32) :
-    MBody pureSignature (Fin 147) In Out BinderTrial :=
+    MBody pureSignature (Fin 150) In Out BinderTrial :=
   (MBody.lift en.view).bind fun view =>
     (MBody.lift (view.val left)).bind fun x =>
       (MBody.lift en.view).bind fun view =>
@@ -2708,7 +2710,7 @@ private noncomputable def compareLambdaBodiesBody (en : nbe.Engine) (v v1 fresh 
               | _ => Result.ok false
             | _ => Result.ok false)).bind fun bothLambdas =>
             if _ : bothLambdas = true then
-              MBody.call (I := Fin 147) (In := In) (Out := Out)
+              MBody.call (I := Fin 150) (In := In) (Out := Out)
                 Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index
                 (left, right, en, i)
             else compareLambdaBodyTypes en v v1 fresh left right
@@ -2717,7 +2719,7 @@ private theorem compareLambdaBodies_postP {W : World} {cl : PureClosures} {own :
     {cc : Oracle} {Δ : Ctx} {G G2 G3 G4 G5 G6 G7 : Ghost}
     {en en' e2 e3 e4 e5 e6 e7 : nbe.Engine} {depth d1 d2 b1 b2 i : U32} {σ1 σ2 : CEnv}
     {v v1 v2 val3 val4 v' v1' : nbe.V} {dx dy bx by' : CVal} {r : core.result.Result Bool nbe.Fail}
-    {qA2 rest : Cursor pureSignature} {body : MBody pureSignature (Fin 147) In Out BinderTrial}
+    {qA2 rest : Cursor pureSignature} {body : MBody pureSignature (Fin 150) In Out BinderTrial}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ front, q = front ++ mid)
     (hConv : ∀ q, AllReplies (LegalReply cl own) q →
       ConvTypesSpec W (fun en x y => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv.index) q (en, x, y)))
@@ -2983,7 +2985,7 @@ private theorem compareLambdaBodies_postP {W : World} {cl : PureClosures} {own :
                 happX' happY' hBodiesTyped hdomC' hbodyC')
 
 private noncomputable def applyLambdaBodies (en : nbe.Engine) (v v1 dx : nbe.V) (i : U32) :
-    MBody pureSignature (Fin 147) In Out BinderTrial :=
+    MBody pureSignature (Fin 150) In Out BinderTrial :=
   (MBody.lift (en.fresh en.d dx)).bind fun fresh =>
     (MBody.lift (lift (fresh.2.d.wrapping_add 1#u32))).bind fun depth =>
       (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.apply.index ({ fresh.2 with d := depth }, v, fresh.1)).bind fun first =>
@@ -2999,7 +3001,7 @@ private theorem applyLambdaBodies_postP {W : World} {cl : PureClosures} {own : O
     {cc : Oracle} {Δ : Ctx} {G G2 G3 G4 : Ghost} {en en' e2 e3 e4 : nbe.Engine}
     {d1 d2 b1 b2 i : U32} {σ1 σ2 : CEnv} {v v1 v' v1' val1 : nbe.V} {dx dy : CVal}
     {r : core.result.Result Bool nbe.Fail} {qS rest : Cursor pureSignature}
-    {body : MBody pureSignature (Fin 147) In Out BinderTrial}
+    {body : MBody pureSignature (Fin 150) In Out BinderTrial}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ front, q = front ++ mid)
     (hConv : ∀ q, AllReplies (LegalReply cl own) q →
       ConvTypesSpec W (fun en x y => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv.index) q (en, x, y)))
@@ -3611,7 +3613,7 @@ theorem conv_eta_stepP {W : World} {cl : PureClosures} {own : Option InputId} {c
                 replace h := (evalWith_dite_pos (rfl : true = true)).symm.trans h
                 obtain ⟨G6, e6, xv, d1, r0, e7, _, hp6, hxvR6, hG6xv, hd1Val, hinv6d, hcall, hunderPost⟩ :=
                   under_evalWith_spec (cc := cc)
-                    (call := fun e d xv => MBody.call (I := Fin 147) (In := In) (Out := Out)
+                    (call := fun e d xv => MBody.call (I := Fin 150) (In := In) (Out := Out)
                       Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once.index
                       ((lam, other), { e with d := d }, xv))
                     hp5.inv hdlR5 h

@@ -87,9 +87,9 @@ theorem reserved_shape_quot {x : Str}
 
 /-- `Engine::new` (`nbe.rs`) without a frozen store keeps the term store, environment and context it is
 given, starts with empty overlays and no locals, and reads its known constants from the environment. -/
-theorem engine_new_fields {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+theorem engine_new_fields {cfg : limits.Config} {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool} {en : nbe.Engine}
-    (h : nbe.Engine.new t none ev ctx s params unsafe_ partial_ = Result.ok en) :
+    (h : nbe.Engine.new cfg t none ev ctx s params unsafe_ partial_ = Result.ok en) :
     en.t = t ∧ en.env = ev ∧ en.context = ctx ∧ nbe.Known.new ev ctx = Result.ok en.known ∧
       en.packed.val = [] ∧ en.extra.val = [] ∧ en.locals.val = [] ∧ en.d = 0#u32 ∧
       en.s.verdict_known = en.known ∧

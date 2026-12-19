@@ -3,7 +3,7 @@
 //! - Section-local name table (referencing parent local name IDs and local string IDs).
 //! - Tagged binary records for every variant of [`crate::record::Record`].
 use crate::name::{Name, Names, Part};
-use crate::record::{AltInfo, Field, NoConfusionShape, Parent, Record, Tag};
+use crate::record::{AltInfo, Field, InstancePriority, NoConfusionShape, Parent, Record, Tag};
 use rustc_hash::FxHashMap;
 use serde_json::Value;
 
@@ -156,8 +156,22 @@ impl<'a> Encoder<'a> {
                 self.strings(keys); self.opt_name(*scope);
             }
             Record::Instance { name, class, priority, synth_order, scope, keys } => {
-                self.body.push(6);
-                self.name(*name); self.opt_name(*class); self.u32(*priority);
+                // Keep tag 6 identical for u32 priorities; use tag 40 for wide priorities so older readers
+                // reject wide records explicitly instead of silently truncating >= 2^64.
+                match priority {
+                    InstancePriority::Small(n) => {
+                        self.body.push(6);
+                        self.name(*name); self.opt_name(*class); self.u32(*n);
+                    }
+                    InstancePriority::Wide(_) => {
+                        self.body.push(40);
+                        self.name(*name); self.opt_name(*class);
+                        let mut digits = priority.nat().to_radix_le(128);
+                        let (last, prefix) = digits.split_last_mut().unwrap();
+                        self.body.extend(prefix.iter().map(|b| b | 0x80));
+                        self.body.push(*last);
+                    }
+                }
                 self.u32s(synth_order); self.opt_name(*scope); self.strings(keys);
             }
             Record::DefaultInstance { name, class, priority } => {
@@ -338,6 +352,24 @@ impl<'a> Decoder<'a> {
     fn u32(&mut self) -> Result<u32, String> {
         u32::try_from(self.u64()?).map_err(|_| "u32 overflow in binary records".into())
     }
+    // Instance priorities use the same unsigned varint as indices but have no width bound.
+    fn instance_priority(&mut self) -> Result<InstancePriority, String> {
+        let start = self.at;
+        let mut word = 0u32;
+        for shift in (0..32).step_by(7) {
+            let b = self.byte()?;
+            if shift == 28 && b >= 16 {
+                if b >= 128 {
+                    while self.byte()? >= 128 {}
+                }
+                let digits: Vec<_> = self.b[start..self.at].iter().map(|b| b & 0x7f).collect();
+                return Ok(num_bigint::BigUint::from_radix_le(&digits, 128).unwrap().into());
+            }
+            word |= u32::from(b & 0x7f) << shift;
+            if b < 128 { return Ok(InstancePriority::Small(word)); }
+        }
+        unreachable!()
+    }
     fn bool(&mut self) -> Result<bool, String> { Ok(self.byte()? != 0) }
     fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
         let end = self.at.checked_add(n).filter(|&e| e <= self.b.len()).ok_or("truncated binary records")?;
@@ -407,7 +439,7 @@ impl<'a> Decoder<'a> {
                 Record::Simproc { name, set, builtin, post: flags & 4 != 0, keys: self.strings()?, scope: self.opt_name()? }
             }
             6 => Record::Instance {
-                name: self.name()?, class: self.opt_name()?, priority: self.u32()?,
+                name: self.name()?, class: self.opt_name()?, priority: self.u32()?.into(),
                 synth_order: self.u32s()?, scope: self.opt_name()?, keys: self.strings()?,
             },
             7 => Record::DefaultInstance { name: self.name()?, class: self.name()?, priority: self.u32()? },
@@ -511,6 +543,10 @@ impl<'a> Decoder<'a> {
                 symbols: self.values()?, level_params: self.names()?, scope: self.opt_name()?,
             },
             39 => Record::GrindFunCC { set: self.name()?, fun_cc: self.name()?, scope: self.opt_name()? },
+            40 => Record::Instance {
+                name: self.name()?, class: self.opt_name()?, priority: self.instance_priority()?,
+                synth_order: self.u32s()?, scope: self.opt_name()?, keys: self.strings()?,
+            },
             k => return Err(format!("unknown binary record kind {k}")),
         })
     }
@@ -599,6 +635,21 @@ mod tests {
         assert_eq!(decoded.len(), records.len());
         for (a, b) in records.iter().zip(&decoded) {
             assert_eq!(a.to_json(&names), b.to_json(&names2));
+        }
+    }
+
+    #[test]
+    fn instance_priority_survives_binary_records_and_branch_snapshots() {
+        let mut names = Names::new();
+        for n in [0u128, u32::MAX as u128, 1 << 32, (1 << 60) + 1, u64::MAX as u128, 1 << 64, u128::MAX] {
+            let line = format!(r#"{{"instance":["inst"],"class":["C"],"priority":{n},"synthOrder":[1,0],"scope":null,"keys":[]}}"#);
+            let record = Record::from_json(&mut names, &crate::json::J::parse(&line)).unwrap();
+            let Record::Instance { priority, .. } = &record else { unreachable!() };
+            assert_eq!(priority.nat(), num_bigint::BigUint::from(n));
+            let branch = record.to_json(&names);
+            assert_eq!(Record::from_value(&mut names, &branch).unwrap(), record);
+            let bytes = encode(&names, std::slice::from_ref(&record));
+            assert_eq!(decode(&mut names, &bytes).unwrap(), [record]);
         }
     }
 

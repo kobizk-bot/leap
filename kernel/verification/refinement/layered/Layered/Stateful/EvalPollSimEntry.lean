@@ -62,16 +62,16 @@ theorem nbe_known_new_src_of_live {ev : env.Environment} {ctx : synthetic.Contex
 -- Generalizes VerifierEngineP.engine_new_fresh_budget_normalizedP to arbitrary store/flags/live.
 /-- General `nbe.Engine.new` simulation for any store, `frozen`, `unsafe_`, `partial`, requiring
 `NameMapFlatOK ev` only when `ctx.live = true`. -/
-theorem engine_new_sim {t : term.Terms} {frozen : Option term.Frozen} {ev : env.Environment}
+theorem engine_new_sim {cfg : limits.Config} {t : term.Terms} {frozen : Option term.Frozen} {ev : env.Environment}
     {ctx : synthetic.Context} {store : nbe.Store} {params : alloc.vec.Vec U32}
     {unsafe_ «partial» : Bool} {out : nbe.Engine}
     {own : Option InputId} {q rest : Cursor pureSignature}
     (hflat : ctx.live = true → NameMapFlatOK ev)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Leap.Host.Twin.Body.Kernel.nbe.Engine.new t frozen ev ctx store params unsafe_ «partial»).eval
-      (Leap.Host.Twin.Body.Kernel.nbe.Engine.new t frozen ev ctx store params unsafe_ «partial»).entry q =
+    (run : (Leap.Host.Twin.Body.Kernel.nbe.Engine.new cfg t frozen ev ctx store params unsafe_ «partial»).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.new cfg t frozen ev ctx store params unsafe_ «partial»).entry q =
       .ok (out, rest)) :
-    nbe.Engine.new t frozen ev ctx store params unsafe_ «partial» =
+    nbe.Engine.new cfg t frozen ev ctx store params unsafe_ «partial» =
       .ok { out with budget := sourceBudget } ∧
       EngineEqModToken out { out with budget := sourceBudget } ∧
       RecordedModeOK out ∧ out.t = t ∧ out.env = ev ∧ out.locals.val = [] := by
@@ -113,9 +113,12 @@ theorem engine_new_sim {t : term.Terms} {frozen : Option term.Frozen} {ev : env.
   have ⟨hleft, hreach⟩ := budget_unlimited_run hb
   erw [sourceBudget_eq]
   have finish := (body_lift_ok run).1
+  obtain ⟨_, hm, finish⟩ := bind_eq_ok finish
+  obtain ⟨_, keys, finish⟩ := bind_eq_ok finish
+  obtain ⟨_, closures, finish⟩ := bind_eq_ok finish
   cases Result.ok_injective finish
   refine ⟨?_, ?_, ?_, rfl, rfl, rfl⟩
-  · erw [bind_ok, bind_ok]
+  · erw [bind_ok, bind_ok, hm, bind_ok, keys, bind_ok, closures, bind_ok]
   · unfold EngineEqModToken sourceBudget
     cases b
     simp only at hleft hreach
@@ -124,15 +127,15 @@ theorem engine_new_sim {t : term.Terms} {frozen : Option term.Frozen} {ev : env.
   · exact ⟨rfl, rfl, rfl, rfl⟩
 
 /-- Proved, zero-`sorry` simulation for `check.Checker.with_safety`. -/
-theorem checker_with_safety_sim {own : Option InputId} {used : Cursor pureSignature}
+theorem checker_with_safety_sim {cfg : limits.Config} {own : Option InputId} {used : Cursor pureSignature}
     {t : term.Terms} {env1 : env.Environment} {ctx : synthetic.Context}
     {store : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
     (hflat : ctx.live = true → NameMapFlatOK env1)
     (legal : AllReplies (LegalReply pureClosures own) used)
-    (run : (Leap.Host.Twin.Body.Kernel.check.Checker.with_safety t env1 ctx store params unsafe_).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.with_safety t env1 ctx store params unsafe_).entry used =
+    (run : (Leap.Host.Twin.Body.Kernel.check.Checker.with_safety cfg t env1 ctx store params unsafe_).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.with_safety cfg t env1 ctx store params unsafe_).entry used =
       .ok (ck, [])) :
-    ∃ ck₀, check.Checker.with_safety t env1 ctx store params unsafe_ = .ok ck₀ ∧
+    ∃ ck₀, check.Checker.with_safety cfg t env1 ctx store params unsafe_ = .ok ck₀ ∧
       CheckerEqModToken ck ck₀ ∧ RecordedModeOK ck.en ∧ ck.en.t = t ∧ ck.en.env = env1 := by
   rw [Leap.Host.Twin.Body.Kernel.check.Checker.with_safety.eq_body] at run
   rw [check.Checker.with_safety.eq_def]
@@ -171,9 +174,9 @@ theorem store_default_universes {s : nbe.Store}
   exact defaulted
 
 /-- A checker keeps the universes of the store it starts from. -/
-theorem checker_with_safety_universes {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+theorem checker_with_safety_universes {cfg : limits.Config} {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {st : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
-    (call : check.Checker.with_safety t ev ctx st params unsafe_ = .ok ck) :
+    (call : check.Checker.with_safety cfg t ev ctx st params unsafe_ = .ok ck) :
     ck.en.s.u = st.u := by
   unfold check.Checker.with_safety at call
   obtain ⟨s₁, localAt, call⟩ := bind_eq_ok call
@@ -194,15 +197,15 @@ theorem checkerWithSafetySimSpec_proved : CheckerWithSafetySimSpec :=
   fun hflat legal run => checker_with_safety_sim hflat legal run
 
 /-- Proved, zero-`sorry` simulation for `check.Checker.new`. -/
-theorem checker_new_sim {own : Option InputId} {used : Cursor pureSignature}
+theorem checker_new_sim {cfg : limits.Config} {own : Option InputId} {used : Cursor pureSignature}
     {t : term.Terms} {env1 : env.Environment} {ctx : synthetic.Context}
     {store : nbe.Store} {params : alloc.vec.Vec U32} {ck : check.Checker}
     (hflat : ctx.live = true → NameMapFlatOK env1)
     (legal : AllReplies (LegalReply pureClosures own) used)
-    (run : (Leap.Host.Twin.Body.Kernel.check.Checker.new t env1 ctx store params).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.new t env1 ctx store params).entry used =
+    (run : (Leap.Host.Twin.Body.Kernel.check.Checker.new cfg t env1 ctx store params).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.new cfg t env1 ctx store params).entry used =
       .ok (ck, [])) :
-    ∃ ck₀, check.Checker.new t env1 ctx store params = .ok ck₀ ∧
+    ∃ ck₀, check.Checker.new cfg t env1 ctx store params = .ok ck₀ ∧
       CheckerEqModToken ck ck₀ ∧ RecordedModeOK ck.en ∧ ck.en.t = t ∧ ck.en.env = env1 := by
   rw [Leap.Host.Twin.Body.Kernel.check.Checker.new.eq_body] at run
   rw [check.Checker.new.eq_def]
@@ -212,17 +215,17 @@ theorem checkerNewSimSpec_proved : CheckerNewSimSpec :=
   fun hflat legal run => checker_new_sim hflat legal run
 
 /-- Proved, zero-`sorry` simulation for `check.Checker.continuing`. -/
-theorem checker_continuing_sim {own : Option InputId} {used : Cursor pureSignature}
+theorem checker_continuing_sim {cfg : limits.Config} {own : Option InputId} {used : Cursor pureSignature}
     {t : term.Terms} {env1 : env.Environment} {ctx : synthetic.Context}
     {store : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ : Bool}
     {locals : alloc.vec.Vec (U32 × Option U32)} {local_binders : alloc.vec.Vec (U32 × U32)}
     {ck : check.Checker}
     (hflat : ctx.live = true → NameMapFlatOK env1)
     (legal : AllReplies (LegalReply pureClosures own) used)
-    (run : (Leap.Host.Twin.Body.Kernel.check.Checker.continuing t env1 ctx store params unsafe_ locals local_binders).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.continuing t env1 ctx store params unsafe_ locals local_binders).entry used =
+    (run : (Leap.Host.Twin.Body.Kernel.check.Checker.continuing cfg t env1 ctx store params unsafe_ locals local_binders).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.continuing cfg t env1 ctx store params unsafe_ locals local_binders).entry used =
       .ok (ck, [])) :
-    ∃ ck₀, check.Checker.continuing t env1 ctx store params unsafe_ locals local_binders = .ok ck₀ ∧
+    ∃ ck₀, check.Checker.continuing cfg t env1 ctx store params unsafe_ locals local_binders = .ok ck₀ ∧
       CheckerEqModToken ck ck₀ ∧ RecordedModeOK ck.en ∧ ck.en.t = t ∧ ck.en.env = env1 := by
   rw [Leap.Host.Twin.Body.Kernel.check.Checker.continuing.eq_body] at run
   rw [check.Checker.continuing.eq_def]

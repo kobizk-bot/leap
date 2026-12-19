@@ -307,8 +307,8 @@ theorem slice_index_to_mem {s sl : Slice U32} {a : Usize}
     exact List.mem_of_mem_take hx'
   · simp at h
 
-theorem checker_new_terms {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {s : nbe.Store}
-    {ps : alloc.vec.Vec U32} {ck : check.Checker} (h : check.Checker.new t ev ctx s ps = Result.ok ck) : ck.en.t = t := by
+theorem checker_new_terms {cfg : limits.Config} {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {s : nbe.Store}
+    {ps : alloc.vec.Vec U32} {ck : check.Checker} (h : check.Checker.new cfg t ev ctx s ps = Result.ok ck) : ck.en.t = t := by
   unfold check.Checker.new check.Checker.with_safety at h
   obtain ⟨s1, _, h⟩ := bind_eq_ok h
   obtain ⟨en, hen, h⟩ := bind_eq_ok h

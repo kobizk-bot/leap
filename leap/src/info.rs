@@ -360,7 +360,7 @@ impl Reducibility {
 pub struct InstEntry {
     pub name: Name,
     pub class: Name,
-    pub prio: u32,
+    pub prio: crate::record::InstancePriority,
     pub synth_order: std::rc::Rc<Vec<u32>>,
     pub scope: Option<Name>,
     /// The module that added it ([`ALWAYS`] for none).
@@ -390,7 +390,7 @@ impl InstanceView {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum InstanceScopeAction {
     Open(Name),
-    Local(Name, u32),
+    Local(Name, crate::record::InstancePriority),
     Erase(Name),
     View(std::rc::Rc<InstanceViewChange>),
 }
@@ -407,7 +407,7 @@ pub struct InstanceViewChange {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct InstanceLeafChange {
     pub keys: Vec<String>,
-    pub values: Vec<(Name, u32, Vec<u32>)>,
+    pub values: Vec<(Name, crate::record::InstancePriority, Vec<u32>)>,
 }
 
 /// One operation in a command's active instance scope, after a prefix of registrations.
@@ -1662,55 +1662,149 @@ impl SimpSets {
         Self::save_merged(None, sets, path, stamp)
     }
     /// The sets `save` wrote to `path`, for the snapshot with `stamp`, mapped.
-    fn map(path: &std::path::Path, stamp: u64) -> SimpSets {
-        let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        let mmap = crate::artifact::map_immutable(&file).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        mmap.advise(memmap2::Advice::Random).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    fn try_map(path: &std::path::Path, stamp: u64, validate_contents: bool) -> Result<SimpSets, String> {
+        let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mmap = crate::artifact::map_immutable(&file).map_err(|e| format!("{}: {e}", path.display()))?;
+        mmap.advise(memmap2::Advice::Random).map_err(|e| format!("{}: {e}", path.display()))?;
         let mmap = std::sync::Arc::new(mmap);
         let data: &[u8] = &mmap;
+        if data.len() < 16 + 15 * 8 {
+            return Err(format!("{}: truncated simp.bin header", path.display()));
+        }
         let word = |i: usize| u64::from_le_bytes(data[8 * i..8 * i + 8].try_into().unwrap());
-        assert_eq!(word(0), stamp, "{} was built against another name table; rebuild the snapshot with build-env", path.display());
-        assert_eq!(word(1), SCHEMA, "{} was written by an elaborator with other data types; rebuild it with build-meta", path.display());
-        let array_range = |i: usize| -> (usize, usize) {
+        if word(0) != stamp {
+            return Err(format!("{} was built against another name table; rebuild the snapshot with build-env", path.display()));
+        }
+        if word(1) != SCHEMA {
+            return Err(format!("{} was written by an elaborator with other data types; rebuild it with build-meta", path.display()));
+        }
+        let array_range = |i: usize| -> Result<(usize, usize), String> {
             let off = u32::from_le_bytes(data[16 + 8 * i..16 + 8 * i + 4].try_into().unwrap()) as usize;
             let len = u32::from_le_bytes(data[16 + 8 * i + 4..16 + 8 * i + 8].try_into().unwrap()) as usize;
-            let _ = &data[off..off + len];
-            (off, len)
+            let end = off.checked_add(len).ok_or_else(|| format!("{}: section {i} overflow", path.display()))?;
+            if end > data.len() {
+                return Err(format!("{}: section {i} out of bounds", path.display()));
+            }
+            Ok((off, len))
         };
-        let (recs_off, recs_len) = array_range(0);
-        let recs: &[SetRec] = bytemuck::cast_slice(&data[recs_off..recs_off + recs_len]);
-        let ranges = std::array::from_fn(|i| array_range(i + 1));
+        let (recs_off, recs_len) = array_range(0)?;
+        let recs: &[SetRec] = bytemuck::try_cast_slice(&data[recs_off..recs_off + recs_len])
+            .map_err(|e| format!("{}: bad SetRec slice: {e}", path.display()))?;
+        let mut ranges = [(0usize, 0usize); 14];
+        for (i, slot) in ranges.iter_mut().enumerate() {
+            *slot = array_range(i + 1)?;
+        }
         let slice = |i: usize| -> &[u8] {
             let (off, len) = ranges[i];
             &data[off..off + len]
         };
-        let thms: &[ThmRec] = bytemuck::cast_slice(slice(0));
-        let _: &[KeyRec] = bytemuck::cast_slice(slice(1));
-        let nodes: &[FlatNode] = bytemuck::cast_slice(slice(2));
-        let _: &[u32] = bytemuck::cast_slice(slice(3));
-        let _: &[crate::meta::discr::Kid] = bytemuck::cast_slice(slice(4));
-        let _: &[u32] = bytemuck::cast_slice(slice(5));
-        let unfold: &[UnfoldRec] = bytemuck::cast_slice(slice(6));
-        let unfold_thms: &[UnfoldThms] = bytemuck::cast_slice(slice(7));
-        let _: &[Name] = bytemuck::cast_slice(slice(8));
-        let chains: &[ChainRec] = bytemuck::cast_slice(slice(9));
-        let _: &[u32] = bytemuck::cast_slice(slice(10));
-        let origins: &[OriginRec] = bytemuck::cast_slice(slice(11));
-        let events: &[EventsRec] = bytemuck::cast_slice(slice(12));
-        let _: &[DirEvent] = bytemuck::cast_slice(slice(13));
-        let check = |r: [u32; 2], len: usize| assert!((r[0] as usize) + (r[1] as usize) <= len);
-        let sets = recs.iter().map(|&r| {
-            check(r.thms, thms.len());
-            check(r.pre, nodes.len());
-            check(r.post, nodes.len());
-            check(r.unfold, unfold.len());
-            check(r.unfold_thms, unfold_thms.len());
-            check(r.chains, chains.len());
-            check(r.origins, origins.len());
-            check(r.events, events.len());
-            (Name(r.name), r)
-        }).collect();
-        SimpSets { sets, ranges, backing: Some(mmap), stamp }
+        let cast = |i: usize, label: &str| -> Result<&[u8], String> { Ok(slice(i)) };
+        let thms: &[ThmRec] = bytemuck::try_cast_slice(cast(0, "thms")?).map_err(|e| format!("{}: thms: {e}", path.display()))?;
+        let keys: &[KeyRec] = bytemuck::try_cast_slice(cast(1, "keys")?).map_err(|e| format!("{}: keys: {e}", path.display()))?;
+        let nodes: &[FlatNode] = bytemuck::try_cast_slice(cast(2, "nodes")?).map_err(|e| format!("{}: nodes: {e}", path.display()))?;
+        let vals: &[u32] = bytemuck::try_cast_slice(cast(3, "vals")?).map_err(|e| format!("{}: vals: {e}", path.display()))?;
+        let kids: &[crate::meta::discr::Kid] = bytemuck::try_cast_slice(cast(4, "kids")?).map_err(|e| format!("{}: kids: {e}", path.display()))?;
+        let table: &[u32] = bytemuck::try_cast_slice(cast(5, "table")?).map_err(|e| format!("{}: table: {e}", path.display()))?;
+        let unfold: &[UnfoldRec] = bytemuck::try_cast_slice(cast(6, "unfold")?).map_err(|e| format!("{}: unfold: {e}", path.display()))?;
+        let unfold_thms: &[UnfoldThms] = bytemuck::try_cast_slice(cast(7, "unfold_thms")?).map_err(|e| format!("{}: unfold_thms: {e}", path.display()))?;
+        let unfold_names: &[Name] = bytemuck::try_cast_slice(cast(8, "unfold_names")?).map_err(|e| format!("{}: unfold_names: {e}", path.display()))?;
+        let chains: &[ChainRec] = bytemuck::try_cast_slice(cast(9, "chains")?).map_err(|e| format!("{}: chains: {e}", path.display()))?;
+        let chain_members: &[u32] = bytemuck::try_cast_slice(cast(10, "chain_members")?).map_err(|e| format!("{}: chain_members: {e}", path.display()))?;
+        let origins: &[OriginRec] = bytemuck::try_cast_slice(cast(11, "origins")?).map_err(|e| format!("{}: origins: {e}", path.display()))?;
+        let events: &[EventsRec] = bytemuck::try_cast_slice(cast(12, "events")?).map_err(|e| format!("{}: events: {e}", path.display()))?;
+        let dir_events: &[DirEvent] = bytemuck::try_cast_slice(cast(13, "dir_events")?).map_err(|e| format!("{}: dir_events: {e}", path.display()))?;
+        let check = |r: [u32; 2], len: usize| -> Result<std::ops::Range<usize>, String> {
+            let s = r[0] as usize;
+            let e = s.checked_add(r[1] as usize).ok_or_else(|| format!("{}: set range overflow", path.display()))?;
+            if e > len {
+                return Err(format!("{}: set range out of bounds", path.display()));
+            }
+            Ok(s..e)
+        };
+        if validate_contents {
+            for k in keys {
+                if !k.is_valid() {
+                    return Err(format!("{}: invalid simp key tag", path.display()));
+                }
+            }
+            for t in thms {
+                if (t.keys_start as usize).checked_add(t.keys_len as usize).is_none_or(|e| e > keys.len()) {
+                    return Err(format!("{}: theorem keys range out of bounds", path.display()));
+                }
+            }
+            for ut in unfold_thms {
+                if (ut.start as usize).checked_add(ut.len as usize).is_none_or(|e| e > unfold_names.len()) {
+                    return Err(format!("{}: unfold_thms range out of bounds", path.display()));
+                }
+            }
+            for c in chains {
+                if (c.start as usize).checked_add(c.len as usize).is_none_or(|e| e > chain_members.len()) {
+                    return Err(format!("{}: chain range out of bounds", path.display()));
+                }
+            }
+            for ev in events {
+                if (ev.start as usize).checked_add(ev.len as usize).is_none_or(|e| e > dir_events.len()) {
+                    return Err(format!("{}: events range out of bounds", path.display()));
+                }
+            }
+        }
+        let mut sets = FxHashMap::with_capacity_and_hasher(recs.len(), Default::default());
+        for &r in recs {
+            let thms_r = check(r.thms, thms.len())?;
+            let pre_r = check(r.pre, nodes.len())?;
+            let post_r = check(r.post, nodes.len())?;
+            check(r.unfold, unfold.len())?;
+            check(r.unfold_thms, unfold_thms.len())?;
+            let chains_r = check(r.chains, chains.len())?;
+            let origins_r = check(r.origins, origins.len())?;
+            check(r.events, events.len())?;
+            if validate_contents {
+                let set_thms = &thms[thms_r];
+                let set_chains = &chains[chains_r];
+                let set_origins = &origins[origins_r];
+                for t in set_thms {
+                    if t.chain != NO_LINK && (t.chain as usize) >= set_chains.len() {
+                        return Err(format!("{}: theorem chain id {} out of bounds ({})", path.display(), t.chain, set_chains.len()));
+                    }
+                }
+                for c in set_chains {
+                    for &m in &chain_members[c.start as usize..(c.start + c.len) as usize] {
+                        if (m as usize) >= set_thms.len() {
+                            return Err(format!("{}: chain member {m} out of bounds", path.display()));
+                        }
+                    }
+                }
+                for o in set_origins {
+                    if (o.thm as usize) >= set_thms.len() {
+                        return Err(format!("{}: origin theorem {} out of bounds", path.display(), o.thm));
+                    }
+                }
+                crate::meta::discr::InstTrie::validate_flat(&nodes[pre_r.clone()], vals, kids, table)
+                    .map_err(|e| format!("{}: pre trie: {e}", path.display()))?;
+                crate::meta::discr::InstTrie::validate_flat(&nodes[post_r.clone()], vals, kids, table)
+                    .map_err(|e| format!("{}: post trie: {e}", path.display()))?;
+                let check_trie_vals = |tr: std::ops::Range<usize>| -> Result<(), String> {
+                    use crate::meta::discr::{FlatTrie, TrieRead};
+                    let ft = FlatTrie { nodes: &nodes[tr], vals, kids, table };
+                    for ni in 0..ft.nodes.len() {
+                        for &v in ft.vals(ni as u32) {
+                            if (v as usize) >= set_thms.len() {
+                                return Err(format!("{}: trie value {v} out of bounds", path.display()));
+                            }
+                        }
+                    }
+                    Ok(())
+                };
+                check_trie_vals(pre_r)?;
+                check_trie_vals(post_r)?;
+            }
+            sets.insert(Name(r.name), r);
+        }
+        Ok(SimpSets { sets, ranges, backing: Some(mmap), stamp })
+    }
+
+    fn map(path: &std::path::Path, stamp: u64) -> SimpSets {
+        Self::try_map(path, stamp, false).unwrap_or_else(|e| panic!("{e}"))
     }
 }
 
@@ -2019,6 +2113,10 @@ impl Info {
     /// The data `save` wrote to `dir`, for the snapshot with `stamp`.
     pub fn read(dir: &std::path::Path, stamp: u64) -> Info {
         flat::read_elab(dir, stamp, SCHEMA)
+    }
+    /// Fallibly load and deeply validate `elab.bin`, `simp.bin`, and `inst.bin` in `dir` against `(stamp, SCHEMA)`.
+    pub fn try_read(dir: &std::path::Path, stamp: u64) -> Option<Info> {
+        flat::try_read_elab(dir, stamp, SCHEMA, true).ok()
     }
     pub fn red(&self, n: Name) -> Red {
         self.red.lookup(n)
@@ -3139,7 +3237,7 @@ mod tests {
         let rec = |name, scope| crate::record::Record::Instance {
             name,
             class: Some(cls),
-            priority: 1000,
+            priority: 1000.into(),
             synth_order: vec![],
             scope,
             keys: vec!["const:Class:0".into()],

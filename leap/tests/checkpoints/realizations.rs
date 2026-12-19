@@ -488,3 +488,21 @@ fn a_constant_realized_twice_has_one_exported_axioms_entry() {
 fn attribute_realized_splitter_compiles() {
     check_project(&[("CompPoly", include_str!("../fixtures/attr_realized_splitter.lean"))]);
 }
+
+/// A definition realizes a congruence theorem whose first installation is hidden behind a private import.
+/// Its importer sees the theorem as an axiom, but exports its dependencies from the visible holder's entries.
+#[test]
+fn exported_axioms_use_the_visible_realization() {
+    let project = check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/repeated_realization_base.lean")),
+        ("CompPoly.Bivariate.CMvEquiv", include_str!("../fixtures/repeated_realization_producer3.lean")),
+        ("CompPoly.Bivariate.GuruswamiSudan", include_str!("../fixtures/repeated_realization_hider.lean")),
+        ("CompPoly.Bivariate.GuruswamiSudan.Interpolation", include_str!("../fixtures/exported_axioms_holder.lean")),
+        ("CompPoly.Bivariate.Kronecker", include_str!("../fixtures/exported_axioms_use.lean")),
+        ("CompPoly", include_str!("../fixtures/exported_axioms_root.lean")),
+    ]);
+    for module in ["CompPoly.Bivariate.Kronecker", "CompPoly"] {
+        let messages = std::fs::read_to_string(project.0.join(format!("out/{module}.messages"))).unwrap();
+        assert!(messages.contains("axiomProbe") && !messages.contains("congr_simp"), "{messages}");
+    }
+}

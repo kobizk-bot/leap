@@ -93,6 +93,17 @@ impl Info {
             }
         }
     }
+    /// Incrementally extend an already full-view [`Info`] (such as one loaded by [`Info::read`]) with
+    /// newly appended records `from_added..` and instances `from_inst..` before [`Info::save`].
+    pub fn extend_full_view(&mut self, from_added: usize, from_inst: usize) {
+        for i in from_added..self.added.len() {
+            let (m, a) = self.added.get_owned(i);
+            self.apply(m, a);
+        }
+        for index in from_inst..self.instances.len() {
+            self.register_instance_in_view(index as u32);
+        }
+    }
     /// Take up an entry module `m` added into the maps a declaration seeing it consults.
     pub(super) fn apply(&mut self, m: u32, a: Added) {
         match a {
@@ -375,7 +386,7 @@ impl Info {
             }
             Record::Instance { name, class, priority, synth_order, scope, keys: ks } => {
                 let e = InstEntry {
-                    name: *name, class: class.unwrap_or(Name::ANON), prio: *priority,
+                    name: *name, class: class.unwrap_or(Name::ANON), prio: priority.clone(),
                     synth_order: std::rc::Rc::new(synth_order.clone()), scope: *scope, module,
                 };
                 let idx = self.instances.len() as u32;

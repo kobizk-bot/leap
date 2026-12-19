@@ -740,12 +740,18 @@ start_proof exactVarsLoop_arenas (self : nbe.Engine) (t : term.Terms) (ev : env.
     (c : synthetic.Context) (v : alloc.vec.Vec U32)
     (v1 : alloc.vec.Vec (U32 × Option U32)) (v2 : alloc.vec.Vec (U32 × U32))
     (t1 t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32) (b : Bool)
-    (k : nbe.Known) (o : Option Bool) (b1 : Bool) (n : nbe.Native) (o1 : Option U32)
+    (k : nbe.Known) (cf : limits.Config) (o : Option Bool) (b1 : Bool) (n : nbe.Native) (o1 : Option U32)
     (i1 i2 i3 : U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool) (i4 : U32)
-    (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (o2 : Option U32) (b4 : Bool)
+    (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
+    (threshold : Usize)
+    (region : Option nbe.region.RegionFrame)
+    (fps : std.collections.hash.map.HashMap U64 Unit rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (keys : std.collections.hash.map.HashMap U32 U64 rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (closures : std.collections.hash.map.HashMap (Bool × U32 × nbe.EnvId × U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (o2 : Option U32) (b4 : Bool)
     (o3 : Option nbe.Failure) (e : U32) :
-    ∀ todo store out, nbe.Engine.exact_vars_loop0 self todo t ev c store v v1 v2 t1 t2 v3 i b k o b1
-      n o1 i1 i2 i3 b2 a b3 i4 v4 o2 b4 o3 e = .ok out →
+    ∀ todo store out, nbe.Engine.exact_vars_loop0 self todo t ev c store v v1 v2 t1 t2 v3 i b k cf o b1
+      n o1 i1 i2 i3 b2 a b3 i4 v4 threshold region fps keys closures o2 b4 o3 e = .ok out →
       out.vals = store.vals ∧ out.u = store.u := by
   partial_induct nbe.Engine.exact_vars_loop0
   intro loop ih todo store out h
@@ -803,7 +809,7 @@ private theorem exactVars_workerPost {rows : U32 → Option env.Decl}
     obtain ⟨next, call, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     obtain ⟨hvals, hu⟩ := exactVarsLoop_arenas _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
-      _ _ _ _ call
+      _ _ _ _ _ _ _ _ _ _ call
     have hwf' := evalTransferWF_of_same_arenas (en' := { en with s := next }) hwf rfl rfl hu
     have hW : WorkerEngineNamesOK rows en → WorkerEngineNamesOK rows { en with s := next } := fun h =>
       { tNames := h.tNames
@@ -1236,18 +1242,18 @@ private theorem quote_fresh_post {rows : U32 → Option env.Decl} {en en' : nbe.
     {depth : U32} {dom v : nbe.V}
     (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
     (h : nbe.Engine.fresh en depth dom = .ok (v, en')) : WorkerVerdictPost rows en en' := by
-  obtain ⟨s', rfl, hstore⟩ := fresh_store_fields h
+  obtain ⟨s', frame, rfl, hstore⟩ := fresh_store_fields h
   have step := WF.nbe.Engine.fresh.teuc_wf en.t en.env en.context en depth dom
-    (v, { en with s := s' })
+    (v, { en with s := s', region := frame })
     ⟨rfl, rfl, rfl, hwf.storeLevelsWF, hwf.storeLevelMapFlat⟩ h
   have hf := nbe.Engine.fresh.phys_kept en.t en depth dom
-    (v, { en with s := s' }) h hp.terms (toFixed hp)
+    (v, { en with s := s', region := frame }) h hp.terms (toFixed hp)
   obtain ⟨hp', hpre⟩ := fromFixed hp hf.2
   have names : WorkerEngineNamesOK rows en →
-      WorkerEngineNamesOK rows { en with s := s' } := fun w =>
+      WorkerEngineNamesOK rows { en with s := s', region := frame } := fun w =>
     ⟨w.tNames, hstore w.storeNames, w.envRows, w.envNames, w.keys, w.known,
       w.ctxNames, w.params, w.failureNames⟩
-  have hc : WorkerVerdictCorePost en { en with s := s' } :=
+  have hc : WorkerVerdictCorePost en { en with s := s', region := frame } :=
     ⟨hp', hpre, rfl, rfl,
      EvalPollSim.WF.evalTransferWF_of_teuc (EvalPollSim.WF.EvalTransferWF.toStatic hwf) step.2,
      rfl, rfl⟩
@@ -1952,7 +1958,7 @@ resume_proof workerDiagnosticExprLoop_physP := by
   case' some index =>
     obtain ⟨selected, mid, inspect, run⟩ := MBody.evalWith_bind_ok run
     suffices hInsp : AllReplies (LegalReply pureClosures own) mid ∧
-        (match selected with
+        (match (generalizing := false) selected with
         | .inl _ => True
         | .inr (.inl (out, _, _, value)) =>
           WorkerVerdictPost rows en out ∧ value.val < termLen out.t.scope
@@ -1961,7 +1967,7 @@ resume_proof workerDiagnosticExprLoop_physP := by
       obtain ⟨legalMid, hInspPost⟩ := hInsp
       obtain ⟨next, after, process, run⟩ := MBody.evalWith_bind_ok run
       have hProc : AllReplies (LegalReply pureClosures own) after ∧
-          (match next with
+          (match (generalizing := false) next with
           | .inl (out, _, _, value) =>
             WorkerVerdictPost rows en out ∧ value.val < termLen out.t.scope
           | .inr (r, out, _, _) =>
@@ -2014,7 +2020,7 @@ finish_proof workerDiagnosticExprLoop_physP := by
       cases r with
       | Err _ =>
         obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok inspect
-        cases Result.ok_injective finish
+        rw [← Result.ok_injective finish]
         exact ⟨legal, hpL, fun _ h => by cases h⟩
       | Ok val =>
         obtain ⟨⟨quoted, en'⟩, afterQ, quoteRun, inspect⟩ := bind_body_ok inspect
@@ -2022,18 +2028,18 @@ finish_proof workerDiagnosticExprLoop_physP := by
         obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok inspect
         cases quoted with
         | Ok v =>
-          cases Result.ok_injective finish
+          rw [← Result.ok_injective finish]
           exact ⟨legalQ, hpL.trans hpQ, hbQ v rfl⟩
         | Err _ =>
-          cases Result.ok_injective finish
+          rw [← Result.ok_injective finish]
           exact ⟨legalQ, hpL.trans hpQ, fun _ h => by cases h⟩
     · replace inspect := (evalWith_dite_neg hit).symm.trans inspect
       obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok inspect
-      cases Result.ok_injective finish
+      rw [← Result.ok_injective finish]
       exact ⟨legal, trivial⟩
   · replace inspect := (evalWith_dite_neg any).symm.trans inspect
     obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok inspect
-    cases Result.ok_injective finish
+    rw [← Result.ok_injective finish]
     exact ⟨legal, trivial⟩
 
 private theorem workerDiagnosticExpr_physP {own : Option InputId} {rows : U32 → Option env.Decl}

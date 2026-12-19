@@ -466,9 +466,9 @@ theorem occurrencesFrame : OccurrencesFrame := by
 rule right-hand sides on fresh checkers: of the input only the terms
 change, growing and keeping their invariants. -/
 def RestoredFrame : Prop :=
-  ∀ (rows : U32 → Option env.Decl) (inp inp' : parse.Input)
+  ∀ {cfg : limits.Config} (rows : U32 → Option env.Decl) (inp inp' : parse.Input)
     (checks checks' : nbe.Store) (restored : Slice env.Decl),
-    inductive.check_all_restored inp checks restored = Result.ok (.Ok (), inp', checks') →
+    inductive.check_all_restored inp cfg checks restored = Result.ok (.Ok (), inp', checks') →
     GenerationCheckInput inp checks rows →
     inp' = { inp with t := inp'.t } ∧ TermsGrow inp.t inp'.t ∧
       GenerationCheckInput inp' checks' rows ∧ VerdictsFrom checks' checks inp.base_verdicts
@@ -527,9 +527,9 @@ private theorem restoredTypesPost {rows : U32 → Option env.Decl} {ck ck' : che
          obtain ⟨G2, tail⟩ := restoredTypesLoopPost _ _ _ hloop _ target G1 Δ step.inv step.outer
          exact ⟨G2, step.trans tail⟩)
 
-private theorem checkRestoredFrame {rows : U32 → Option env.Decl} {inp out : parse.Input}
+private theorem checkRestoredFrame {cfg : limits.Config} {rows : U32 → Option env.Decl} {inp out : parse.Input}
     {checks checks' : nbe.Store} {d : env.Decl}
-    (h : inductive.check_restored inp checks d = Result.ok (.Ok (), out, checks'))
+    (h : inductive.check_restored inp cfg checks d = Result.ok (.Ok (), out, checks'))
     (entry : GenerationCheckInput inp checks rows) :
     out = { inp with t := out.t } ∧ TermsGrow inp.t out.t ∧
       GenerationCheckInput out checks' rows ∧ VerdictsFrom checks' checks inp.base_verdicts := by
@@ -563,9 +563,9 @@ private theorem checkRestoredFrame {rows : U32 → Option env.Decl} {inp out : p
       (post.known.trans hknown0) hxN hxL native key provenance,
     (VerdictsFrom.of_eq _ native key).trans provenance⟩
 
-private theorem checkAllRestoredLoopFrame {rows : U32 → Option env.Decl} :
+private theorem checkAllRestoredLoopFrame {cfg : limits.Config} {rows : U32 → Option env.Decl} :
     ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input) (checks : nbe.Store) out,
-      inductive.check_all_restored_loop iter inp checks = Result.ok out →
+      inductive.check_all_restored_loop iter inp cfg checks = Result.ok out →
       ∀ inp' checks', out = (.Ok (), inp', checks') → GenerationCheckInput inp checks rows →
         inp' = { inp with t := inp'.t } ∧ TermsGrow inp.t inp'.t ∧
           GenerationCheckInput inp' checks' rows ∧ VerdictsFrom checks' checks inp.base_verdicts := by
@@ -592,7 +592,7 @@ private theorem checkAllRestoredLoopFrame {rows : U32 → Option env.Decl} :
       exact ⟨eq, grow1.trans grow2, entry2, verdicts2.trans verdicts1⟩
 
 theorem restoredFrame : RestoredFrame := by
-  intro rows inp inp' checks checks' restored h entry
+  intro cfg rows inp inp' checks checks' restored h entry
   unfold inductive.check_all_restored at h
   obtain ⟨iter, -, h⟩ := bind_eq_ok h
   exact checkAllRestoredLoopFrame iter inp checks _ h inp' checks' rfl entry
@@ -659,7 +659,7 @@ generation and the zero-rank check leave, the original types are declared with t
 generated metadata, their constructors are checked and declared, and the restored recursors are
 declared without rules, checked, and given their rules. The output's environment holds exactly the
 input's rows, the metadata rows, the constructors' rows and the restored recursors. -/
-theorem generate_nested_tail_ok
+theorem generate_nested_tail_ok {cfg : limits.Config}
     {rows : U32 → Option env.Decl} {input4 input5 input6 input7 input8
       input9 input10 input11 input12 : parse.Input} {nst : inductive.Nested} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {recursive : Bool} {result : U32} {ils : alloc.vec.Vec U32}
@@ -686,9 +686,9 @@ theorem generate_nested_tail_ok
     (hdc : inductive.declare_constructors input7 ctors i0.params = Result.ok (.Ok (), input8))
     (hwr : inductive.without_rules (alloc.vec.Vec.deref restored) = Result.ok v)
     (hdcl : inductive.declare input8 (alloc.vec.Vec.deref v) = Result.ok (.Ok (), input9))
-    (hcar : inductive.check_all_restored input9 checks6 (alloc.vec.Vec.deref restored) =
+    (hcar : inductive.check_all_restored input9 cfg checks6 (alloc.vec.Vec.deref restored) =
       Result.ok (.Ok (), input10, checks7))
-    (hcr : inductive.check_computation_rules input10 checks7 (alloc.vec.Vec.deref restored) =
+    (hcr : inductive.check_computation_rules input10 cfg checks7 (alloc.vec.Vec.deref restored) =
       Result.ok (.Ok (), input11, checks8))
     (hir : inductive.install_rules input11 checks8 (alloc.vec.Vec.deref restored) = Result.ok (input12, checksOut))
     (hrows : ∀ d ∈ restored.val, RowOK input4.t input4.env d) :
@@ -848,14 +848,14 @@ private theorem map_err_eq {T E F O : Type} {inst : core.ops.function.FnOnce O E
 /-- `inductive::generate_auxiliary` (`inductive.rs`): the auxiliary block is generated by `generate`, its
 container levels are checked, and the generated recursors are restored; the index levels returned are the
 original types'. -/
-theorem generate_auxiliary_split {inp out : parse.Input} {checks checksOut : nbe.Store} {nst : inductive.Nested}
+theorem generate_auxiliary_split {cfg : limits.Config} {inp out : parse.Input} {checks checksOut : nbe.Store} {nst : inductive.Nested}
     {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor} {auxrecnames : Slice U32}
     {recmap : Slice (U32 × U32)} {recursive reflexive : Bool} {res : U32} {ils : alloc.vec.Vec U32}
     {restored : alloc.vec.Vec env.Decl}
-    (h : inductive.generate_auxiliary inp checks nst inds ctors auxrecnames recmap =
+    (h : inductive.generate_auxiliary inp cfg checks nst inds ctors auxrecnames recmap =
       Result.ok (.Ok (recursive, reflexive, res, ils, restored), out, checksOut)) :
     ∃ (inpA inpB : parse.Input) (generated : alloc.vec.Vec env.Decl) (ilsA : alloc.vec.Vec U32),
-      inductive.generate inp checks (alloc.vec.Vec.deref nst.inds) (alloc.vec.Vec.deref nst.ctors) auxrecnames
+      inductive.generate inp cfg checks (alloc.vec.Vec.deref nst.inds) (alloc.vec.Vec.deref nst.ctors) auxrecnames
         = Result.ok (.Ok (generated, recursive, reflexive, res, ilsA), inpA, checksOut) ∧
       inductive.Nested.check_container_levels nst inpA res (alloc.vec.Vec.deref ilsA) = Result.ok (.Ok (), inpB) ∧
       ils.val = ilsA.val.take inds.val.length ∧ ils.val.length = inds.val.length ∧
@@ -914,10 +914,10 @@ pass builds its state and replaces the constructors' nested occurrences, the aux
 the auxiliary recursor names are chosen, and the auxiliary block is generated under saved declarations; after the
 zero-rank check, the original block is declared by the steps of `generate_nested_tail_ok`, with the restored
 recursors as its recursors. -/
-theorem generate_nested_split {input out : parse.Input} {checks checksOut : nbe.Store} {inds : Slice inductive.Ind}
+theorem generate_nested_split {cfg : limits.Config} {input out : parse.Input} {checks checksOut : nbe.Store} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {recnames : Slice U32} {decls : alloc.vec.Vec env.Decl}
     {recursive reflexive : Bool} {nested : Usize} {res : U32} {ils : alloc.vec.Vec U32}
-    (h : inductive.generate_nested input checks inds ctors recnames .Generated =
+    (h : inductive.generate_nested input cfg checks inds ctors recnames .Generated =
       Result.ok (.Ok (decls, recursive, reflexive, nested, res, ils), out, checksOut))
     (hnz : nested ≠ 0#usize) :
     ∃ (nst nst1 nst2 : inductive.Nested) (inp1 inp2 input3 input4 input5 input6 input7 input8 input9 input10
@@ -926,16 +926,16 @@ theorem generate_nested_split {input out : parse.Input} {checks checksOut : nbe.
       (recmap : alloc.vec.Vec (U32 × U32)) (v : alloc.vec.Vec env.Decl) (i0 : inductive.Ind)
       (depCtx : synthetic.Context) (known : nbe.Known),
       inductive.may_have_nested input inds ctors .Generated = Result.ok true ∧
-      inductive.Nested.new input checks inds ctors = Result.ok (.Ok nst, inp1, checks1) ∧
+      inductive.Nested.new input cfg checks inds ctors = Result.ok (.Ok nst, inp1, checks1) ∧
       inductive.Nested.replace_ctors nst inp1 = Result.ok (.Ok (), nst1, inp2) ∧
       nested.val = nst1.mapping.val.length ∧
       (∃ order, inductive.Nested.group_order nst1 inp2 = Result.ok (.Ok order)) ∧
       inductive.Nested.set_nested_count nst1 nested = Result.ok nst2 ∧
       inductive.Nested.recursor_names nst2 inp2 inds recnames = Result.ok (.Ok (auxrecnames, recmap), input3) ∧
       parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1 input3
-        (checks1, nst2, inds, ctors, auxrecnames, recmap) = Result.ok (.Ok (recursive, reflexive, res, ils, decls), input4, c) ∧
+        (cfg, checks1, nst2, inds, ctors, auxrecnames, recmap) = Result.ok (.Ok (recursive, reflexive, res, ils, decls), input4, c) ∧
       inductive.Nested.check_zero_rank nst2 input4 res = Result.ok (.Ok (), input5) ∧
-      nbe.Store.reset_keeping_verdicts c.1 = Result.ok checks4 ∧
+      nbe.Store.reset_keeping_verdicts c.2.1 = Result.ok checks4 ∧
       inductive.declare_inductives input5 inds recursive res (alloc.vec.Vec.deref ils) = Result.ok (.Ok (), input6) ∧
       inductive.Nested.check_original_ctors nst2 input6 checks4 inds ctors res = Result.ok (.Ok (), input7, checks5) ∧
       inductive.Nested.check_occurrences nst2 input7 checks5 = Result.ok (.Ok (), input8, checks6) ∧
@@ -945,8 +945,8 @@ theorem generate_nested_split {input out : parse.Input} {checks checksOut : nbe.
       inductive.dependencies.check input9 known inds ctors (alloc.vec.Vec.deref decls) = Result.ok (.Ok ()) ∧
       inductive.without_rules (alloc.vec.Vec.deref decls) = Result.ok v ∧
       inductive.declare input9 (alloc.vec.Vec.deref v) = Result.ok (.Ok (), input10) ∧
-      inductive.check_all_restored input10 checks6 (alloc.vec.Vec.deref decls) = Result.ok (.Ok (), input11, checks7) ∧
-      inductive.check_computation_rules input11 checks7 (alloc.vec.Vec.deref decls) =
+      inductive.check_all_restored input10 cfg checks6 (alloc.vec.Vec.deref decls) = Result.ok (.Ok (), input11, checks7) ∧
+      inductive.check_computation_rules input11 cfg checks7 (alloc.vec.Vec.deref decls) =
         Result.ok (.Ok (), input12, checks8) ∧
       inductive.install_rules input12 checks8 (alloc.vec.Vec.deref decls) = Result.ok (out, checksOut) := by
   unfold inductive.generate_nested at h
@@ -1108,7 +1108,7 @@ the auxiliary run grows the terms and the consistent name tables and restores re
 admissible; with the saved declarations back, the original types, their constructors and the restored
 recursors are declared. The output's environment holds exactly the input's rows, the metadata rows, the
 constructors' rows and the restored recursors, over grown terms and the auxiliary run's name tables. -/
-theorem generate_nested_restored_ok {ctx : synthetic.Context}
+theorem generate_nested_restored_ok {cfg : limits.Config} {ctx : synthetic.Context}
     {rows : U32 → Option env.Decl} {input3 inpC input4 input4z input5 input6 input7
       input8 input9 input10 input11 out : parse.Input} {nst : inductive.Nested} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {recursive : Bool} {res : U32} {ils : alloc.vec.Vec U32}
@@ -1146,9 +1146,9 @@ theorem generate_nested_restored_ok {ctx : synthetic.Context}
     (hdc : inductive.declare_constructors input7 ctors i0.params = Result.ok (.Ok (), input8))
     (hwr : inductive.without_rules (alloc.vec.Vec.deref decls) = Result.ok v)
     (hdcl : inductive.declare input8 (alloc.vec.Vec.deref v) = Result.ok (.Ok (), input9))
-    (hcar : inductive.check_all_restored input9 checks6 (alloc.vec.Vec.deref decls) =
+    (hcar : inductive.check_all_restored input9 cfg checks6 (alloc.vec.Vec.deref decls) =
       Result.ok (.Ok (), input10, checks7))
-    (hcr : inductive.check_computation_rules input10 checks7 (alloc.vec.Vec.deref decls) =
+    (hcr : inductive.check_computation_rules input10 cfg checks7 (alloc.vec.Vec.deref decls) =
       Result.ok (.Ok (), input11, checks8))
     (hir : inductive.install_rules input11 checks8 (alloc.vec.Vec.deref decls) = Result.ok (out, checksOut)) :
     ∃ ds, List.Forall₂ (NestedIndRow i0 recursive (inds.val.map (·.d.name)) res) (inds.val.zip ils.val) ds ∧
@@ -1669,9 +1669,9 @@ private theorem declare_checked_inductives_checkpoint {inp out : parse.Input} {i
        have frame := loopKeeps _ _ _ (by assumption)
        exact frame)
 
-private theorem generate_inner_checkpoint {base : DeclMap} {inp out : parse.Input} {checks checksOut : nbe.Store}
+private theorem generate_inner_checkpoint {cfg : limits.Config} {base : DeclMap} {inp out : parse.Input} {checks checksOut : nbe.Store}
     {inds ctors names decls recursive reflexive result indexLevels}
-    (h : inductive.generate_inner inp checks inds ctors names =
+    (h : inductive.generate_inner inp cfg checks inds ctors names =
       Result.ok (.Ok (decls, recursive, reflexive, result, indexLevels), out, checksOut))
     (total : DeclCheckpoint base inp.env.decls) : DeclCheckpoint base out.env.decls := by
   obtain ⟨t, i, ps, levels, formerParams, local1, binders1, local2, binders2, formCtorNames,
@@ -1699,9 +1699,9 @@ private theorem generate_inner_checkpoint {base : DeclMap} {inp out : parse.Inpu
   rw [check_computation_rules_frame computation]
   exact (declare_checkpoint declare).run stage4
 
-private theorem generate_wrapped_checkpoint {base : DeclMap} {inp out : parse.Input} {checks checksOut : nbe.Store}
+private theorem generate_wrapped_checkpoint {cfg : limits.Config} {base : DeclMap} {inp out : parse.Input} {checks checksOut : nbe.Store}
     {inds ctors names decls recursive reflexive result indexLevels}
-    (h : inductive.generate inp checks inds ctors names =
+    (h : inductive.generate inp cfg checks inds ctors names =
       Result.ok (.Ok (decls, recursive, reflexive, result, indexLevels), out, checksOut))
     (total : DeclCheckpoint base inp.env.decls) : DeclCheckpoint base out.env.decls :=
   generate_inner_checkpoint (generate_ok h) total
@@ -2110,11 +2110,11 @@ private theorem restore_recursors_env {ns : inductive.Nested} {inp out : parse.I
   exact loopKeeps _ _ _ _ h
 
 
-private theorem generate_auxiliary_checkpoint {base : DeclMap} {inp out : parse.Input}
+private theorem generate_auxiliary_checkpoint {cfg : limits.Config} {base : DeclMap} {inp out : parse.Input}
     {checks checksOut : nbe.Store} {nst : inductive.Nested} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {auxNames : Slice U32} {recmap : Slice (U32 × U32)}
     {recursive reflexive : Bool} {res : U32} {ils : alloc.vec.Vec U32} {restored : alloc.vec.Vec env.Decl}
-    (h : inductive.generate_auxiliary inp checks nst inds ctors auxNames recmap =
+    (h : inductive.generate_auxiliary inp cfg checks nst inds ctors auxNames recmap =
       Result.ok (.Ok (recursive, reflexive, res, ils, restored), out, checksOut))
     (tracked : DeclCheckpoint base inp.env.decls) : DeclCheckpoint base out.env.decls := by
   obtain ⟨mid, levelsChecked, _, _, hgenerate, hlevels, _, _, hrestore⟩ := generate_auxiliary_split h
@@ -2123,11 +2123,11 @@ private theorem generate_auxiliary_checkpoint {base : DeclMap} {inp out : parse.
   rw [restore_recursors_env hrestore, henv]
   exact kept
 
-private theorem SavedDeclState.generate_auxiliary {before : DeclMap} {inp out : parse.Input} {saved : env.SavedDecls}
+private theorem SavedDeclState.generate_auxiliary {cfg : limits.Config} {before : DeclMap} {inp out : parse.Input} {saved : env.SavedDecls}
     {checks checksOut : nbe.Store} {nst : inductive.Nested} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {auxNames : Slice U32} {recmap : Slice (U32 × U32)}
     {recursive reflexive : Bool} {res : U32} {ils : alloc.vec.Vec U32} {restored : alloc.vec.Vec env.Decl}
-    (h : inductive.generate_auxiliary inp checks nst inds ctors auxNames recmap =
+    (h : inductive.generate_auxiliary inp cfg checks nst inds ctors auxNames recmap =
       Result.ok (.Ok (recursive, reflexive, res, ils, restored), out, checksOut))
     (tracked : SavedDeclState before inp.env.decls saved) : SavedDeclState before out.env.decls saved := by
   unfold SavedDeclState at tracked ⊢
@@ -2141,7 +2141,7 @@ private theorem SavedDeclState.generate_auxiliary {before : DeclMap} {inp out : 
 
 /-- Restoring declarations after `inductive::generate_auxiliary` recovers the saved declaration lookup table
 and flat base under either branch of `save_decls` (an in-place `Map.begin` undo checkpoint or a cloned map). -/
-theorem generate_auxiliary_restore_state {before active restored : env.Environment}
+theorem generate_auxiliary_restore_state {cfg : limits.Config} {before active restored : env.Environment}
     {inp0 inp1 : parse.Input} {saved : env.SavedDecls}
     {checks checksOut : nbe.Store} {nst : inductive.Nested} {inds : Slice inductive.Ind}
     {ctors : Slice inductive.Ctor} {auxNames : Slice U32} {recmap : Slice (U32 × U32)}
@@ -2150,7 +2150,7 @@ theorem generate_auxiliary_restore_state {before active restored : env.Environme
       (saved.map = none ∧ storage.Map.begin U32.Insts.CoreHashHash core.cmp.EqU32
         U32.Insts.Leap_kernelStorageStableHash before.decls = Result.ok active.decls))
     (hinp0 : inp0.env = active)
-    (hgen : inductive.generate_auxiliary inp0 checks nst inds ctors auxNames recmap =
+    (hgen : inductive.generate_auxiliary inp0 cfg checks nst inds ctors auxNames recmap =
       Result.ok (.Ok (recursive, reflexive, res, ils, decls), inp1, checksOut))
     (hrestore : env.Environment.restore_decls inp1.env saved = Result.ok restored) :
     (∀ n, lookupDeclInMap restored.decls n = lookupDeclInMap before.decls n) ∧

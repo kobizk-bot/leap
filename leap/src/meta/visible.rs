@@ -255,6 +255,13 @@ impl Meta {
         Ok(())
     }
     pub fn add_const(&mut self, c: Const, export: Exported) {
+        self.add_const_inner(c, export, None);
+    }
+    /// Add a refused preliminary constant for elaboration while recording `held` as the kernel's replacement axiom.
+    pub fn add_const_with_held(&mut self, c: Const, export: Exported, held: Const) {
+        self.add_const_inner(c, export, Some(held));
+    }
+    fn add_const_inner(&mut self, c: Const, export: Exported, held: Option<Const>) {
         self.environment_generation += 1;
         let kind = match c.kind {
             Kind::Def { value, hints, all, partial } => {
@@ -306,7 +313,13 @@ impl Meta {
         }
         self.branch_take_up(c.name);
         if let Some(kernel) = &mut self.kernel {
-            kernel.published(&self.env, i);
+            match held {
+                Some(mut axiom) => {
+                    axiom.ty = self.st.persist(axiom.ty).expect("the persistent segment is full");
+                    kernel.published_held(&self.st, &self.env, i, axiom);
+                }
+                None => kernel.published(&self.st, &self.env, i),
+            }
         }
     }
     /// Register an artifact-backed constant lazily during `Zygote::install` (`restore_artifact`) without decoding its
@@ -325,7 +338,7 @@ impl Meta {
         }
         self.branch_take_up(name);
         if let Some(kernel) = &mut self.kernel {
-            kernel.published(&self.env, i);
+            kernel.published(&self.st, &self.env, i);
         }
     }
     /// `c`, the module's checked constant of its name, in place of the installation the module's elaboration had
@@ -573,10 +586,14 @@ impl Meta {
         let red_before = self.info.red.version();
         let first = self.info.instances.len();
         if self.info.add_record(&mut self.st.names, r, module) {
-            for index in first..self.info.instances.len() {
-                self.index_instance_registration(index as u32);
+            if self.restore_view_only {
+                self.prepare_instance_indexes();
+            } else {
+                for index in first..self.info.instances.len() {
+                    self.index_instance_registration(index as u32);
+                }
+                self.extend_instance_view(first, rebuild);
             }
-            self.extend_instance_view(first, rebuild);
             self.registered_view(r);
         }
         // Instance answers and candidates kept across declarations were found under the reducibility settings in force.

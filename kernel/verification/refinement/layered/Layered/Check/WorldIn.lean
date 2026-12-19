@@ -144,6 +144,10 @@ theorem _root_.Layered.Nbe.Physical.Inv.with_terms_locals {W W' : World} {G : Gh
     exact hget
   exact { h with
     world := hw
+    binders := h.binders.mono_world hX h.closureOrigin.2.2
+    intern := fun f active => (h.intern f active).mono_world hX h.closureOrigin.2.2
+    reverseKeys := fun m active i key ge live mem =>
+      (h.reverseKeys m active i key ge live mem).mono_world hX
     cache := h.cache.mono_world hX
     valsClass := h.valsClass.mono_world hX
     closureOrigin := h.closureOrigin.mono_world hX

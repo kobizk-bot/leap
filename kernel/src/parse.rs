@@ -2872,7 +2872,7 @@ impl Input {
 /// Stack of every checking thread; the engine's recursion is bounded.
 pub(crate) const STACK_BYTES: usize = 1 << 30;
 /// Upper bound of a worker's adaptive live-entry store budget.
-const STORE_BYTES: usize = 216 << 20;
+pub(crate) const STORE_BYTES: usize = 216 << 20;
 /// Base live-entry store budget for typical declarations, sized to keep per-worker
 /// hash tables and value arenas cache- and dTLB-resident.
 const STORE_BASE_BYTES: usize = 4 << 20;

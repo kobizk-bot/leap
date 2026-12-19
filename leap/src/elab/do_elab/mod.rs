@@ -164,7 +164,12 @@ impl<C: Core> Elab<C> {
         };
         let ctx = DoCtx { mi, liveness: CodeLiveness::Alive, muts: Rc::new(Vec::new()), block_ty: ty, ci: Rc::new(ContInfo { ret, brk: None, cont: None }), ops: None };
         let cont = self.pure_cont(ty);
-        self.elab_do_seq(&ctx, &stx.arg(1), cont, true)
+        let res = self.elab_do_seq(&ctx, &stx.arg(1), cont, true)?;
+        if self.m.opts().trace_elab_do {
+            let traced = self.m.instantiate_mvars(res);
+            self.capture_trace("Elab.do", &[crate::elab::lean_meta::traces::Part::Expr(traced)])?;
+        }
+        Ok(res)
     }
 
     /// `elabFixedTermElab`.
@@ -892,6 +897,12 @@ impl<C: Core> Elab<C> {
 
     /// `elabDoElem`: the element's macro expanded, its nested actions lifted, then its elaborator.
     fn elab_do_elem(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>, catch_postpone: bool) -> R<Expr> {
+        if self.m.opts().trace_elab_do_step {
+            self.capture_trace("Elab.do.step", &[
+                crate::elab::lean_meta::traces::Part::Text("do element: "),
+                crate::elab::lean_meta::traces::Part::Syntax(stx),
+            ])?;
+        }
         if !self.m.tick() {
             return Err(self.m.limit_error("do element elaborator"));
         }

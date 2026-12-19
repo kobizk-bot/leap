@@ -12,8 +12,8 @@ use super::state::{Entry, Import, Module};
 use crate::name::{Name, NameDelta, Names};
 
 const MAGIC: [u8; 8] = *b"LEAPEXP1";
-const VERSION: u32 = 1;
-const NUM_SECTIONS: usize = 8;
+const VERSION: u32 = 2;
+const NUM_SECTIONS: usize = 9;
 
 const SEC_NAMES: usize = 0;
 const SEC_BUILTIN: usize = 1;
@@ -23,6 +23,7 @@ const SEC_MOD_TABLE: usize = 4;
 const SEC_IMPORTS: usize = 5;
 const SEC_GCATS: usize = 6;
 const SEC_ENTRIES: usize = 7;
+const SEC_PRE_NAMES: usize = 8;
 
 const MOD_FLAG_DEFINED: u32 = 1 << 0;
 const IMP_FLAG_EXPORTED: u8 = 1 << 0;
@@ -312,6 +313,17 @@ impl FlatExport {
         Some(Module { imports, entries })
     }
 
+    pub(super) fn names_fingerprint(&self) -> [u8; 32] {
+        let mut h = blake3::Hasher::new();
+        let pre = self.bytes(SEC_PRE_NAMES);
+        h.update(&(pre.len() as u64).to_le_bytes());
+        h.update(pre);
+        let names = self.bytes(SEC_NAMES);
+        h.update(&(names.len() as u64).to_le_bytes());
+        h.update(names);
+        *h.finalize().as_bytes()
+    }
+
     pub(super) fn open(path: &Path, names: &mut Names) -> Option<Self> {
         let file = match File::open(path) {
             Ok(f) => f,
@@ -324,6 +336,151 @@ impl FlatExport {
             .expect("flat parser export names");
         delta.restore(names);
         Some(Self { inner: Arc::new(inner) })
+    }
+
+    /// Fallibly open a base snapshot's flat parser export and materialize its builtin JSON and defined modules
+    /// with every `Name` id remapped into `names`.
+    /// Validates all section/string/name bounds before mutating `names` so returning `None` leaves `names` untouched.
+    pub(super) fn try_materialize_remapped(
+        path: &Path,
+        base_env_names: usize,
+        expected_base_fp: [u8; 32],
+        names: &mut Names,
+    ) -> Option<(serde_json::Value, FxHashMap<String, Module>)> {
+        let file = File::open(path).ok()?;
+        let mmap = Arc::new(crate::artifact::map_immutable(&file).ok()?);
+        let inner = Self::validate(mmap).ok()?;
+        let flat = Self { inner: Arc::new(inner) };
+        let pre_raw = flat.bytes(SEC_PRE_NAMES);
+        if pre_raw.is_empty() {
+            return None;
+        }
+        let (stored_fp, stored_base_len, mid_delta): ([u8; 32], u32, NameDelta) =
+            bincode::deserialize(pre_raw).ok()?;
+        if stored_base_len as usize != base_env_names
+            || stored_fp != expected_base_fp
+            || names.prefix_fingerprint(base_env_names) != Some(expected_base_fp)
+        {
+            return None;
+        }
+        let export_delta: NameDelta = bincode::deserialize(flat.bytes(SEC_NAMES)).ok()?;
+        let orig_first = base_env_names.checked_add(mid_delta.len())?;
+        let orig_total = orig_first.checked_add(export_delta.len())?;
+        if !mid_delta.prefixes_valid(base_env_names) || !export_delta.prefixes_valid(orig_first) {
+            return None;
+        }
+        let builtin_raw = flat.bytes(SEC_BUILTIN);
+        let builtin: serde_json::Value = if builtin_raw.is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::from_slice(builtin_raw).ok()?
+        };
+        let strings = flat.bytes(SEC_STRINGS);
+        let mods = flat.mods();
+        let imports_all = flat.imports_all();
+        let entries_all = flat.entries_all();
+        let valid_str = |off: u32, len: u32| -> bool {
+            let Some(end) = (off as usize).checked_add(len as usize) else { return false };
+            strings.get(off as usize..end).is_some_and(|b| std::str::from_utf8(b).is_ok())
+        };
+        for m in mods {
+            if !valid_str(m.name_off, m.name_len) {
+                return None;
+            }
+            let imp_end = (m.imp_start as usize).checked_add(m.imp_len as usize)?;
+            if imp_end > imports_all.len() {
+                return None;
+            }
+            for imp in &imports_all[m.imp_start as usize..imp_end] {
+                if (imp.target as usize) >= mods.len() {
+                    return None;
+                }
+            }
+            let ent_end = (m.ent_start as usize).checked_add(m.ent_len as usize)?;
+            if ent_end > entries_all.len() {
+                return None;
+            }
+            for &e in &entries_all[m.ent_start as usize..ent_end] {
+                if e.scoped != u32::MAX && (e.scoped as usize) >= orig_total {
+                    return None;
+                }
+                match e.tag {
+                    ENT_TOKEN => {
+                        if !valid_str(e.a, e.b) {
+                            return None;
+                        }
+                    }
+                    ENT_KIND => {
+                        if (e.a as usize) >= orig_total {
+                            return None;
+                        }
+                    }
+                    ENT_CATEGORY => {
+                        if (e.a as usize) >= orig_total
+                            || (e.b as usize) >= orig_total
+                            || behavior_from_u8(e.behavior).is_none()
+                        {
+                            return None;
+                        }
+                    }
+                    ENT_PARSER => {
+                        if (e.a as usize) >= orig_total || (e.b as usize) >= orig_total {
+                            return None;
+                        }
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        // All bounds validated; safe to intern and remap names.
+        let mid_remap = mid_delta.remap_from(base_env_names, base_env_names, &[], names)?;
+        let delta_remap = export_delta.remap_from(orig_first, base_env_names, &mid_remap, names)?;
+        let remap = |n: Name| -> Name {
+            let id = n.0 as usize;
+            if id < base_env_names {
+                n
+            } else if id < orig_first {
+                mid_remap[id - base_env_names]
+            } else {
+                delta_remap[id - orig_first]
+            }
+        };
+        let mut out: FxHashMap<String, Module> = FxHashMap::with_capacity_and_hasher(mods.len(), Default::default());
+        for i in 0..mods.len() {
+            if !flat.mod_defined(i) {
+                continue;
+            }
+            let imports = flat
+                .mod_imports(i)
+                .iter()
+                .map(|imp| Import {
+                    module: flat.mod_name(imp.target as usize).to_owned(),
+                    exported: imp.exported(),
+                    all: imp.all(),
+                })
+                .collect();
+            let entries = flat
+                .mod_entries(i)
+                .iter()
+                .map(|&e| {
+                    let (ns, view) = flat.decode_entry(e);
+                    let ns = ns.map(remap);
+                    let entry = match view {
+                        EntryView::Token(s) => Entry::Token(s.into()),
+                        EntryView::Kind(k) => Entry::Kind(remap(k)),
+                        EntryView::Category { cat, decl, behavior } => {
+                            Entry::Category { cat: remap(cat), decl: remap(decl), behavior }
+                        }
+                        EntryView::Parser { cat, decl, prio } => {
+                            Entry::Parser { cat: remap(cat), decl: remap(decl), prio }
+                        }
+                    };
+                    (ns, entry)
+                })
+                .collect();
+            out.insert(flat.mod_name(i).to_owned(), Module { imports, entries });
+        }
+        Some((builtin, out))
     }
 
     fn validate(mmap: Arc<memmap2::Mmap>) -> Result<FlatExportInner, String> {
@@ -347,6 +504,7 @@ impl FlatExport {
             check_section::<FlatImport>(mmap.len(), hdr.sections[SEC_IMPORTS])?,
             check_section::<u32>(mmap.len(), hdr.sections[SEC_GCATS])?,
             check_section::<FlatEntry>(mmap.len(), hdr.sections[SEC_ENTRIES])?,
+            check_section::<u8>(mmap.len(), hdr.sections[SEC_PRE_NAMES])?,
         ];
         let mod_count = sections[SEC_MODS][1] / std::mem::size_of::<FlatMod>();
         let table_len = sections[SEC_MOD_TABLE][1] / std::mem::size_of::<u32>();
@@ -522,6 +680,14 @@ fn write_export_with(
     };
 
     let delta_bytes = bincode::serialize(&NameDelta::capture(names, first_name)).expect("serialize export NameDelta");
+    let base_len = names.base_len();
+    let pre_names_bytes = if first_name >= base_len && first_name <= names.len() {
+        let base_fp = names.prefix_fingerprint(base_len).expect("base prefix fingerprint");
+        let pre = NameDelta::capture_range(names, base_len, first_name);
+        bincode::serialize(&(base_fp, base_len as u32, pre)).expect("serialize pre-names")
+    } else {
+        Vec::new()
+    };
     let builtin_bytes = serde_json::to_vec(builtin).expect("serialize builtin json");
 
     let hdr_sz = std::mem::size_of::<Header>();
@@ -535,6 +701,7 @@ fn write_export_with(
     sections[SEC_IMPORTS] = push_section(&mut out, bytemuck::cast_slice(&flat_imports));
     sections[SEC_GCATS] = push_section(&mut out, bytemuck::cast_slice(&flat_gcats));
     sections[SEC_ENTRIES] = push_section(&mut out, bytemuck::cast_slice(&flat_entries));
+    sections[SEC_PRE_NAMES] = push_section(&mut out, &pre_names_bytes);
 
     let hdr = Header { magic: MAGIC, version: VERSION, mod_table_mask, sections };
     out[..hdr_sz].copy_from_slice(bytemuck::bytes_of(&hdr));
@@ -603,5 +770,80 @@ mod tests {
         assert!(matches!(flat_reader.decode_entry(entries_b[0]).1, EntryView::Token("tokB")));
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn try_materialize_remapped_remaps_names_and_validates_bounds_before_mutating() {
+        let dir = std::env::temp_dir().join(format!("leap-flat-export-remap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("base.bin");
+
+        let mut base_names_init = Names::new();
+        let base_cat = base_names_init.of("Base.Cat");
+        let base_env_names = base_names_init.len();
+        base_names_init.save(&dir).unwrap();
+        let mut base_names = Names::try_open_base(&dir).unwrap();
+        let base_fp = base_names.prefix_fingerprint(base_env_names).unwrap();
+
+        let mid_ns = base_names.of("Mid.Ns");
+        let first_export = base_names.len();
+        let exp_decl = base_names.str(mid_ns, "MyParser");
+        let exp_kind = base_names.of("Export.Kind");
+
+        let mut mods = FxHashMap::default();
+        mods.insert(
+            "BaseMod".to_owned(),
+            Module {
+                imports: Vec::new(),
+                entries: vec![
+                    (None, Entry::Token("tok".into())),
+                    (Some(mid_ns), Entry::Kind(exp_kind)),
+                    (None, Entry::Category { cat: base_cat, decl: exp_decl, behavior: Behavior::Symbol }),
+                    (Some(mid_ns), Entry::Parser { cat: base_cat, decl: exp_decl, prio: 42 }),
+                ],
+            },
+        );
+        let builtin = serde_json::json!({"tokens": ["x"]});
+        let _flat = write_export(&path, &base_names, first_export, &builtin, &mods);
+
+        // Extend base names with unrelated workspace names BEFORE remapping.
+        let mut ext_names = Names::try_open_base(&dir).unwrap();
+        let _ws = ext_names.of("Workspace.InsertedBefore");
+        let (got_builtin, got_mods) =
+            FlatExport::try_materialize_remapped(&path, base_env_names, base_fp, &mut ext_names)
+                .expect("remap flat export");
+        assert_eq!(got_builtin, builtin);
+        let bm = &got_mods["BaseMod"];
+        assert_eq!(bm.entries.len(), 4);
+        assert!(matches!(&bm.entries[0], (None, Entry::Token(t)) if &**t == "tok"));
+        let (Some(ns1), Entry::Kind(k1)) = &bm.entries[1] else { panic!("expected Kind") };
+        assert_eq!(ext_names.display(*ns1), "Mid.Ns");
+        assert_eq!(ext_names.display(*k1), "Export.Kind");
+        let (None, Entry::Category { cat, decl, behavior }) = &bm.entries[2] else { panic!("expected Category") };
+        assert_eq!(ext_names.display(*cat), "Base.Cat");
+        assert_eq!(ext_names.display(*decl), "Mid.Ns.MyParser");
+        assert_eq!(*behavior, Behavior::Symbol);
+        let (Some(ns3), Entry::Parser { cat, decl, prio }) = &bm.entries[3] else { panic!("expected Parser") };
+        assert_eq!(ext_names.display(*ns3), "Mid.Ns");
+        assert_eq!(ext_names.display(*cat), "Base.Cat");
+        assert_eq!(ext_names.display(*decl), "Mid.Ns.MyParser");
+        assert_eq!(*prio, 42);
+
+        // Wrong base_env_names or mismatched base fingerprint (same length, different components)
+        // must fail cleanly without mutating names.
+        let mut clean_names = Names::try_open_base(&dir).unwrap();
+        let len_before = clean_names.len();
+        assert!(FlatExport::try_materialize_remapped(&path, 1, base_fp, &mut clean_names).is_none());
+        assert!(FlatExport::try_materialize_remapped(&path, base_env_names, [0x99u8; 32], &mut clean_names).is_none());
+        assert_eq!(clean_names.len(), len_before, "failed validation must not mutate names");
+
+        let mut alt_names = Names::new();
+        let _ = alt_names.of("Other.Cat");
+        assert_eq!(alt_names.len(), base_env_names);
+        assert!(FlatExport::try_materialize_remapped(&path, base_env_names, base_fp, &mut alt_names).is_none());
+        assert_eq!(alt_names.len(), base_env_names, "mismatched target base names must not mutate names");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

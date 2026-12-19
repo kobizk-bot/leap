@@ -227,6 +227,7 @@ impl<C: Core> Elab<C> {
         let installed: Vec<Name> = made.iter().copied().filter(|&n| {
             self.m.env().index_of(n).is_some_and(|i| i >= first_installation)
         }).collect();
+        self.m.retract_all_pending_decide();
         let retracted = self.m.retract_declarations(&installed);
         let retired = branch.map_or(Ok(()), |epoch| self.retire_discarded(&made, epoch));
         self.freeze_info_trees();

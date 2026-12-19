@@ -895,11 +895,11 @@ private theorem check_string_literals_body_root_view {s s' : parse.Input} {root 
       obtain ⟨_, hOut⟩ := Prod.mk.inj (Result.ok_injective hfin)
       rw [← hOut]; exact hloopRv
 
-private theorem query_loop0_loop0_body_root_view {s s' : parse.Input}
+private theorem query_loop0_loop0_body_root_view {cfg : limits.Config} {s s' : parse.Input}
     {params : alloc.vec.Vec U32} {q : parse.query.Query} {n : Usize} {st : nbe.Store}
     {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
     {used rest : Cursor pureSignature}
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.query_loop0_loop0 s params q n st)
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.query.Input.query_loop0_loop0 s params q n st cfg)
       used rest (r, s')) :
     s'.root_view = s.root_view :=
   congrArg (·.root_view) (queryLoopRecordUpdate hrun)
@@ -1085,7 +1085,8 @@ private theorem query_body_root_view {s s' : parse.Input}
             obtain ⟨_, _, _, run1⟩ := bind_body_ok run
             obtain ⟨_, _, run2⟩ := bind_lift_ok run1
             obtain ⟨_, _, _, run3⟩ := bind_body_ok run2
-            have ⟨uQ, hQ⟩ := bodyRun_of_evalWith_ofBody run3
+            obtain ⟨_, _, _, run4⟩ := bind_body_ok run3
+            have ⟨uQ, hQ⟩ := bodyRun_of_evalWith_ofBody run4
             exact (query_loop0_loop0_body_root_view hQ).trans (hs4Rv.trans hinp2)
 
 /-- Lifted `parse.Input.flush` simulation under `RepM` over `BodyRun` and `SimpleReplies`: steps

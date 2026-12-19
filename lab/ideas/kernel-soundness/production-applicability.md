@@ -118,7 +118,7 @@ The formal proof specifies permitted executions as `Runs` (for one session) and 
 
 **Background checks.** Each connection has a pool of checking threads. The worker keeps a handle to that pool for the lifetime of the process and copies the handle into each kernel input before use (`worker.rs:2670,3158–3174,3482,3675,4372`). An idle checking thread may retain its own handle even after an input is discarded. Each thread runs one task at a time and sends the result back on that task’s reply channel (`kernel/src/parse/checkers.rs:25–50,116–159`).
 
-**Cancellation.** Each connection’s request thread stores its connection in thread-local storage so `with_limits` reads the right cancellation flag for each batch. The worker clears the flag before reuse, and the cancellation listener sets it for the targeted connection. The kernel notices cancellation when it checks that flag (`worker.rs:3172–3208,3258,3673,3981,4020,4203`, `kernel/src/limits.rs:45–46`).
+**Cancellation.** Each connection’s request thread stores its connection in thread-local storage so `with_limits` reads the right cancellation flag for each batch. The worker clears the flag before reuse, and the cancellation listener sets it for the targeted connection. The kernel notices cancellation when it checks that flag (`worker.rs:3179,3209,3260,3680,3995,4034,4217`, `kernel/src/limits.rs:129–131`).
 
 **Creating and ending sessions.** When a build forks a lane or the editor forks a worker from its template, the child leaves the inherited worker connection alone and opens its own (`build/driver.rs:899`, `build/checkpoint.rs:1152`, `lsp/template.rs:155–163`, `build/lsp_env.rs:811–831`).
 
@@ -127,6 +127,8 @@ On retirement, the main worker drops its kernel before waiting for active sessio
 **Sharing state.** The worker can freeze a checked kernel state so multiple sessions can start from it, each receiving its own working input. The sharing test counts references to the cache of decoded pages independently of the underlying file (`kernel/src/storage/page_cache.rs:72–88`).
 
 A background image writer receives its own input from the frozen state and counts as active until it finishes. Its helper thread only releases clean pages and exits before the writer finishes (`worker.rs:3223–3245,3397–3470`).
+
+**Numeral size limit.** The process reads `LEAN_NAT_MAX_SIZE` once into a process-wide `OnceLock` via `limits::configure` (called explicitly by the host or on first initialization of the `DECLARING` thread-local limits while `Rules` is empty), and `kernel-worker` inherits the variable from its parent process environment (`kernel/src/limits.rs:11–95`). Parsing follows stock Lean 4.36's base-10 `strtoull` end-check rules: an unset or malformed value gives 128 MiB, `0` sets a zero-byte ceiling, a representable negative value wraps modulo `2^64`, and overflow saturates to `u64::MAX`. Each checking entry reads `Limits::declaring()` once and threads its `Config`, `with_limits` preserves the config (`kernel/src/limits.rs:103–116`), and the two isolated checks (`builtins::validate`, `kernel/src/builtins.rs:127–135`, and native schema verification in `Engine::without_native`, `kernel/src/nbe.rs:1939–1951`) stay fixed at `Config::DEFAULT` (128 MiB). The proof allows an arbitrary `Config` at each read of the limits, including reads by different jobs and processes. Like Lake, Leap leaves `LEAN_NAT_MAX_SIZE` out of its build cache keys. Raising the ceiling can let the kernel or worker run out of memory.
 
 ## 4. Where the bytes came from
 

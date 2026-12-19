@@ -56,7 +56,7 @@ mod tests {
         let instance = m.st.names.of("instance");
         let ty = m.st.prop();
         m.env.push(crate::env::Const { name: instance, lparams: vec![class], ty, kind: crate::env::Kind::Axiom, unsafe_: false });
-        m.info.instances.push(crate::info::InstEntry { name: instance, class, prio: 1000,
+        m.info.instances.push(crate::info::InstEntry { name: instance, class, prio: 1000.into(),
             synth_order: Rc::new(Vec::new()), scope: None, module: crate::info::ALWAYS });
         m.prepare_instance_indexes();
         let saved = m.xcands.environment(m.info.instances.len());
@@ -122,7 +122,10 @@ impl Meta {
 
     fn inst_unify_go(&mut self, trie: &InstTrie, body: Expr) -> R<Rc<[u32]>> {
         let mut c = self.dt_get_unify_inst(trie, body)?;
-        c.sort_by_key(|&i| self.info.instances.at(i as usize).prio);
+        c.sort_by_key(|&i| {
+            let priority = self.info.instances.at(i as usize).prio;
+            (priority.len(), priority)
+        });
         Ok(c.into())
     }
 
@@ -138,7 +141,8 @@ impl Meta {
         toks.push((self.info.instances.len() - self.local.base) as u32);
         for i in self.local.base..self.info.instances.len() {
             let entry = self.info.instances.at(i);
-            toks.extend([entry.name.0, entry.prio]);
+            toks.extend([entry.name.0, entry.prio.len() as u32]);
+            toks.extend_from_slice(entry.prio);
         }
         self.ser(body, toks, vars, lvars, MAX_CANDIDATE_KEY_TOKENS)?;
         toks.push(u32::MAX);

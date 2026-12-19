@@ -725,9 +725,9 @@ derive_tx_frame Kernel.parse.Input.mutual_definitions
 derive_tx_frame Kernel.declaration.Input.mutual_definition_block_loop
 derive_tx_frame Kernel.declaration.Input.mutual_definition_block
 
-theorem _root_.Layered.Stateful.HeldOwnersDistinctProof.TxFrames.Kernel.quotient.check_primitive.kept
+theorem _root_.Layered.Stateful.HeldOwnersDistinctProof.TxFrames.Kernel.quotient.check_primitive.kept {cfg : limits.Config}
     (input : parse.Input) (d : env.Decl) (kind : Str) (quot mk : U32) (eq : Option U32) (out)
-    (h : quotient.check_primitive input d kind quot mk eq = Result.ok out) :
+    (h : quotient.check_primitive cfg input d kind quot mk eq = Result.ok out) :
     KeepsTx.keeps input.transaction out := by
   unfold quotient.check_primitive at h
   tx_unwind h
@@ -902,7 +902,7 @@ derive_tx_frame Kernel.inductive.Nested.restore_recursor
 derive_tx_frame Kernel.inductive.Nested.restore_recursors_loop
 derive_tx_frame Kernel.inductive.Nested.restore_recursors
 derive_tx_frame Kernel.inductive.generate_auxiliary
-derive_tx_frame Kernel.inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut6InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once
+derive_tx_frame Kernel.inductive.generate_nested.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut7InputResultTupleBoolBoolU32VecU32VecDeclErrorDiagnostic.call_once
 derive_tx_frame Kernel.parse.Input.guarded0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1
 derive_tx_frame Kernel.parse.Input.with_saved_decls0TupleBoolBoolU32VecU32VecDeclgenerate_nestedclosure_1
 derive_tx_frame Kernel.inductive.generate_nested

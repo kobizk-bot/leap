@@ -350,6 +350,10 @@ pub fn nat_lit<H: Host>(h: &H, stx: &Stx) -> Option<u64> {
 
 /// The value of a numeral's source text: binary, octal, hexadecimal or decimal digits, `_` separators ignored.
 pub fn decode_nat_lit(v: &str) -> Option<u64> {
+    decode_numeral(v)
+}
+
+pub(crate) fn decode_numeral<T: num_traits::Num>(v: &str) -> Option<T> {
     let v: String = v.chars().filter(|&c| c != '_').collect();
     let (radix, digits) = match v.get(..2) {
         Some("0b" | "0B") => (2, &v[2..]),
@@ -357,7 +361,7 @@ pub fn decode_nat_lit(v: &str) -> Option<u64> {
         Some("0x" | "0X") => (16, &v[2..]),
         _ => (10, &v[..]),
     };
-    u64::from_str_radix(digits, radix).ok()
+    T::from_str_radix(digits, radix).ok()
 }
 
 /// Lean's `String.decodeLit` for a string literal's source: escapes, gaps and raw strings.

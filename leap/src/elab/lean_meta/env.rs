@@ -458,51 +458,97 @@ enum ImportSource {
     Entries(ModuleId, bool),
 }
 
+/// A one-based layer names the edge from its parent to the next imported module.
+/// The parent word also records whether the chain includes a project module.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct ImportNode {
+    parent: u32,
+    source: u32,
+}
+
+impl ImportNode {
+    const PROJECT: u32 = 1 << 31;
+    const ENTRIES: u32 = 1 << 30;
+    const PRIVATE: u32 = 1 << 31;
+
+    fn new(parent: usize, source: ImportSource, project: bool) -> Self {
+        let (index, private, kind) = match source {
+            ImportSource::Image(i, private) => (i, private, 0),
+            ImportSource::Entries(module, private) => (module.0 as usize, private, Self::ENTRIES),
+        };
+        assert!(parent < Self::PROJECT as usize && index < Self::ENTRIES as usize, "import layer too large");
+        Self {
+            parent: parent as u32 | if project { Self::PROJECT } else { 0 },
+            source: index as u32 | kind | if private { Self::PRIVATE } else { 0 },
+        }
+    }
+
+    fn parent(self) -> usize { (self.parent & !Self::PROJECT) as usize }
+    fn project(self) -> bool { self.parent & Self::PROJECT != 0 }
+    fn source(self) -> ImportSource {
+        let index = self.source & (Self::ENTRIES - 1);
+        let private = self.source & Self::PRIVATE != 0;
+        if self.source & Self::ENTRIES == 0 { ImportSource::Image(index as usize, private) }
+        else { ImportSource::Entries(ModuleId(index), private) }
+    }
+}
+
+#[derive(Default)]
+struct ImportEdges {
+    nodes: Vec<ImportNode>,
+    /// A chain grows in order, so its next layer is usually the parent's successor.
+    /// Only edges elsewhere in the vector need an index.
+    branches: FxHashMap<ImportNode, usize>,
+}
+
+impl ImportEdges {
+    fn find(&self, base: usize, edge: ImportNode) -> Option<usize> {
+        let parent = edge.parent();
+        if parent >= base && self.nodes.get(parent - base) == Some(&edge) { return Some(parent + 1); }
+        self.branches.get(&edge).copied()
+    }
+
+    fn intern(&mut self, base: usize, edge: ImportNode) -> usize {
+        if let Some(layer) = self.find(base, edge) { return layer; }
+        let next = base + self.nodes.len() + 1;
+        if next != edge.parent() + 1 { self.branches.insert(edge, next); }
+        self.nodes.push(edge);
+        next
+    }
+}
+
 #[derive(Default)]
 struct ImportLayers {
     /// Import edges planned before the lanes fork; they remain shared and read-only in each lane.
-    edges: FxHashMap<(usize, ImportSource), usize>,
-    nodes: Vec<(usize, ImportSource)>,
-    project: Vec<bool>,
+    planned: ImportEdges,
     frozen: bool,
     /// Import views created by one lane after the fork.
-    lane_edges: FxHashMap<(usize, ImportSource), usize>,
-    lane_nodes: Vec<(usize, ImportSource)>,
-    lane_project: Vec<bool>,
+    lane: ImportEdges,
 }
 
 impl ImportLayers {
     fn freeze(&mut self) {
-        assert!(self.lane_edges.is_empty() && self.lane_nodes.is_empty() && self.lane_project.is_empty());
+        assert!(self.lane.nodes.is_empty());
         self.frozen = true;
     }
 
     fn extend(&mut self, parent: usize, source: ImportSource) -> usize {
-        let edge = (parent, source);
+        let project = matches!(source, ImportSource::Entries(..)) || self.is_project(parent);
+        let edge = ImportNode::new(parent, source, project);
         if !self.frozen || !crate::build::recovery::in_lane() {
-            let next = self.nodes.len() + 1;
-            let project = self.is_project(parent) || !matches!(source, ImportSource::Image(..));
-            return *self.edges.entry(edge).or_insert_with(|| {
-                self.nodes.push(edge);
-                self.project.push(project);
-                next
-            });
+            return self.planned.intern(0, edge);
         }
-        if let Some(&layer) = self.edges.get(&edge).or_else(|| self.lane_edges.get(&edge)) { return layer; }
-        let next = self.nodes.len() + self.lane_nodes.len() + 1;
-        let project = self.is_project(parent) || !matches!(source, ImportSource::Image(..));
-        self.lane_edges.insert(edge, next);
-        self.lane_nodes.push(edge);
-        self.lane_project.push(project);
-        next
+        if let Some(layer) = self.planned.find(0, edge) { return layer; }
+        self.lane.intern(self.planned.nodes.len(), edge)
     }
-    fn node(&self, layer: usize) -> &(usize, ImportSource) {
-        if layer <= self.nodes.len() { &self.nodes[layer - 1] } else { &self.lane_nodes[layer - self.nodes.len() - 1] }
+
+    fn node(&self, layer: usize) -> ImportNode {
+        let n = self.planned.nodes.len();
+        if layer <= n { self.planned.nodes[layer - 1] } else { self.lane.nodes[layer - n - 1] }
     }
+
     fn is_project(&self, layer: usize) -> bool {
-        if layer == 0 { false }
-        else if layer <= self.project.len() { self.project[layer - 1] }
-        else { self.lane_project[layer - self.project.len() - 1] }
+        layer != 0 && self.node(layer).project()
     }
 }
 
@@ -3410,6 +3456,7 @@ fn supersede_staged<C: Core>(rt: &mut Rt<H<C>>, n: Name) -> R<()> {
     let pending = &mut rt.elab().aux_decls;
     let Some(index) = pending.iter().rposition(|d| d.name == n) else { return Ok(()) };
     let d = pending.extract_from(index, |d| d.name == n).next().unwrap();
+    rt.elab().m.retract_pending_decide(&[n]);
     rt.host.exts.envs.clear();
     retire_binding(rt, n, &binding, Some(Box::new((index, d))))
 }
@@ -3482,6 +3529,7 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: Env<'_>
                 retire_binding(rt, Name(n), &binding, None)?;
                 let (index, d) = *pending;
                 let elab = rt.elab();
+                elab.m.retract_pending_decide(&[d.name]);
                 elab.aux_decls.extract_from(0, |a| a.name == d.name).for_each(drop);
                 elab.install_queued_aux(&d);
                 elab.aux_decls.splice_at(index, [d]);
@@ -5366,11 +5414,13 @@ fn smap_find<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         None => bx(0) as u64,
     })
 }
-// `SMap.contains (m) (k)`, each specialization, on the engine's constant map.
+// `SMap.contains (m) (k)`, each specialization, on the engine's constant map: a `._boxed` variant's `Bool` boxed.
 fn smap_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let Some((consts, key)) = constants_arg(rt, a) else { return rt.fallback(a) };
     let _meter = super::meters::enter(super::meters::Kind::Environment);
-    Ok(constants_find(rt, consts, key)?.is_some() as u64)
+    let found = constants_find(rt, consts, key)?.is_some();
+    let boxed = rt.fns[rt.current() as usize].head.as_ref().is_some_and(|h| h.ret_is_obj());
+    Ok(if boxed { Obj::scalar(found as usize).into_raw() as u64 } else { found as u64 })
 }
 // `SMap.insert (m) (k) (v)` and `SMap.insert' (m) (k) (v)`, each specialization, on the engine's constant map:
 // inserts into the handle's `extra` overlay without materializing `SMap.map₁` (`imported_constant_map`). It takes
@@ -5893,7 +5943,7 @@ pub fn warm_imported_image_caches<C: Core>(rt: &mut Rt<H<C>>) {
             let mut cur = dep_layer;
             while cur != 0 {
                 chain.push(cur);
-                cur = rt.host.exts.imports.node(cur).0;
+                cur = rt.host.exts.imports.node(cur).parent();
             }
             chain.reverse();
             let empty = empty_array();
@@ -5906,7 +5956,7 @@ pub fn warm_imported_image_caches<C: Core>(rt: &mut Rt<H<C>>) {
                 let Ok(table) = image_entry_table(rt, &name) else { continue };
                 let mut key = 0usize;
                 for &layer in &chain {
-                    let source = rt.host.exts.imports.node(layer).1;
+                    let source = rt.host.exts.imports.node(layer).source();
                     let entries = match source {
                         ImportSource::Image(m, private) => table.get(m, private).map_or(empty, Persistent::get),
                         ImportSource::Entries(..) => empty,
@@ -7987,7 +8037,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         let mut layer = target;
         while layer != 0 && rt.host.exts.cached_entry_key(i, layer).is_none() {
             chain.push(layer);
-            layer = rt.host.exts.imports.node(layer).0;
+            layer = rt.host.exts.imports.node(layer).parent();
         }
         let mut key = if layer == 0 { 0 } else { rt.host.exts.cached_entry_key(i, layer).expect("a cached import prefix") };
         enum SparseEntries {
@@ -7999,7 +8049,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         let mut ext_name_cache: Option<(String, bool, Option<u16>, SparseEntries)> = None;
         let empty = empty_array();
         for layer in chain.into_iter().rev() {
-            let source = rt.host.exts.imports.node(layer).1;
+            let source = rt.host.exts.imports.node(layer).source();
             let entries = match &source {
                 ImportSource::Image(m, private) => image(rt, *m, *private)?,
                 ImportSource::Entries(m, private) => {
@@ -8330,11 +8380,11 @@ fn source_map_dep_state<C: Core>(
     let mut layer = dep_layer;
     while layer != 0 && rt.host.exts.cached_entry_key(i, layer).is_none() {
         chain.push(layer);
-        layer = rt.host.exts.imports.node(layer).0;
+        layer = rt.host.exts.imports.node(layer).parent();
     }
     let mut key = if layer == 0 { 0 } else { rt.host.exts.cached_entry_key(i, layer).expect("cached dep key") };
     for l in chain.into_iter().rev() {
-        let ImportSource::Image(m, private) = rt.host.exts.imports.node(l).1 else {
+        let ImportSource::Image(m, private) = rt.host.exts.imports.node(l).source() else {
             unreachable!("dependency_layer holds only images");
         };
         let entries = image_table.get(m, private).unwrap_or_else(Persistent::empty_array).get();
@@ -8542,7 +8592,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
         let mut pending = Vec::new();
         while rt.host.exts.dependency_state_get((target, i)).is_none() {
             pending.push(target);
-            target = rt.host.exts.imports.node(target).0;
+            target = rt.host.exts.imports.node(target).parent();
         }
         let base_st = rt.host.exts.dependency_state_get((target, i)).expect("cached dependency state");
         previous_state = Some(base_st.clone());
@@ -8558,7 +8608,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
             v
         } else {
             pending.into_iter().rev().map(|layer| {
-                let ImportSource::Entries(module, private) = rt.host.exts.imports.node(layer).1 else { unreachable!("a build module's entries") };
+                let ImportSource::Entries(module, private) = rt.host.exts.imports.node(layer).source() else { unreachable!("a build module's entries") };
                 let es = module_entries(rt, module, private, &name);
                 let save = (!single_use || Some(layer) == final_layer).then_some(layer);
                 (save, es)
@@ -9386,7 +9436,7 @@ struct AxiomCtx<'a> {
     module: Name,
     ax_table: &'a ImageEntryTable,
     ax_ext_id: Option<u16>,
-    mod_arrs: FxHashMap<Name, Option<Ref<'static>>>,
+    mod_arrs: FxHashMap<usize, Option<Ref<'static>>>,
     memo: FxHashMap<Name, AxSet>,
     in_progress: FxHashSet<Name>,
     /// Compact `u64` axiom bitmask cache for pure compound `Expr` nodes (when <= 64 distinct axioms).
@@ -9586,27 +9636,32 @@ fn stage_two_order(hashes: &[u64]) -> Vec<usize> {
     out
 }
 
-/// The axioms constant `c` depends on (`CollectAxioms.collect`): an imported declaration's from its module's
-/// `exportedAxiomsExt` entries when they have it, else those of the constants its type and value (an inductive
-/// type's: its constructors) use, and `c` itself when it is an axiom. A constant reached again while its own walk
-/// runs contributes none, as in Lean.
+/// Lean's `ExportedAxiomsState.find?` uses the first import holding the declaration, as
+/// `getModuleIdxFor?` does. A theorem realized independently in several modules can have a
+/// first installation outside the current imports. Its public constant alone looks like an axiom.
 fn imported_module_axioms_array<C: Core>(
     rt: &mut Rt<H<C>>,
     ctx: &mut AxiomCtx<'_>,
-    owner: Name,
+    c: Name,
 ) -> R<Option<Ref<'static>>> {
-    if let Some(&cached) = ctx.mod_arrs.get(&owner) {
+    let imports = match rt.host.exts.headers.get(&ctx.module.0) {
+        Some(imports) => imports,
+        None => {
+            if rt.host.elab_ref().m.module_of(c).is_none() {
+                return Ok(None);
+            }
+            imported(rt, ctx.module)?;
+            &rt.host.exts.headers[&ctx.module.0]
+        }
+    };
+    let Some(Some(pos)) = rt.host.elab_ref().m.module_holder_pos(c, ctx.module, &imports.by_native_module) else {
+        return Ok(None);
+    };
+    if let Some(&cached) = ctx.mod_arrs.get(&pos) {
         return Ok(cached);
     }
-    let src_opt = imported(rt, ctx.module)?
-        .by_native_module
-        .get(&owner)
-        .copied()
-        .and_then(|k| {
-            let (src, level) = imported(rt, ctx.module).ok()?.srcs[k];
-            level.map(|lvl| (src, lvl == OLeanLevel::Private))
-        });
-    let found = match src_opt {
+    let (src, level) = imports.srcs[pos];
+    let found = match level.map(|lvl| (src, lvl == OLeanLevel::Private)) {
         Some((Src::Image(i), private)) => ctx.ax_table.get(i as usize, private).map(Persistent::get),
         Some((Src::Build(_, id), private)) => {
             let es = module_entries_fast(rt, id, private, EXPORTED_AXIOMS, false, &mut ctx.ax_ext_id);
@@ -9614,10 +9669,14 @@ fn imported_module_axioms_array<C: Core>(
         }
         None => None,
     };
-    ctx.mod_arrs.insert(owner, found);
+    ctx.mod_arrs.insert(pos, found);
     Ok(found)
 }
 
+/// The axioms constant `c` depends on (`CollectAxioms.collect`): an imported declaration's from its module's
+/// `exportedAxiomsExt` entries when they have it, else those of the constants its type and value (an inductive
+/// type's: its constructors) use, and `c` itself when it is an axiom. A constant reached again while its own walk
+/// runs contributes none, as in Lean.
 fn axioms_of<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut AxiomCtx<'_>, c: Name) -> R<(AxSet, bool)> {
     if ctx.in_progress.contains(&c) {
         return Ok((AxSet::empty(), false));
@@ -9625,9 +9684,7 @@ fn axioms_of<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut AxiomCtx<'_>, c: Name) -> R<(
     if let Some(axs) = ctx.memo.get(&c) {
         return Ok((axs.clone(), true));
     }
-    if let Some(owner) = rt.elab().m.module_of(c)
-        && let Some(arr_ref) = imported_module_axioms_array(rt, ctx, owner)?
-    {
+    if let Some(arr_ref) = imported_module_axioms_array(rt, ctx, c)? {
         let target = super::syntax::lean_name_owned(&mut rt.host, c);
         let target_ref = target.borrow().erase();
         let mut lo = 0usize;
@@ -9689,22 +9746,29 @@ fn axioms_of<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut AxiomCtx<'_>, c: Name) -> R<(
     Ok((acc, pure))
 }
 
-/// Scan a mapped module's `Lean.IR.declMapExt` array for the IR declaration named `n`, caching the result on hit.
+/// The IR declaration named `n` in a mapped module's `Lean.IR.declMapExt` array, caching the result on hit. The array
+/// is sorted by `Name.quickLt`, as Lean's `findEnvDecl` searches it: the first declaration of the name, by binary search.
 fn find_ir_decl_in_module<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId, n: Ref<'_>) -> Option<Ref<'static>> {
     let ext_id = rt.host.exts.ext_names.get("Lean.IR.declMapExt")?;
     let decls = rt.host.exts.module_ir_entries.get(&id).and_then(|part| lookup_entry_part(part, ext_id))?;
-    let target = NameRef::from_any(n);
-    for k in 0..decls.array_size() {
-        let d = decls.array_get(k);
-        let decl_name = NameRef::from_any(d.field(0));
-        if decl_name == target {
-            if !rt.host.exts.build_ir_cache.contains_key(&decl_name) {
-                rt.host.exts.build_ir_cache.insert(NameKey::of(decl_name.0), d);
-            }
-            return Some(d);
+    let (mut lo, mut hi) = (0, decls.array_size());
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if lean_rt::name::name_quick_cmp(decls.array_get(mid).field(0), n) == std::cmp::Ordering::Less {
+            lo = mid + 1;
+        } else {
+            hi = mid;
         }
     }
-    None
+    let d = (lo < decls.array_size()).then(|| decls.array_get(lo))?;
+    let decl_name = NameRef::from_any(d.field(0));
+    if decl_name != NameRef::from_any(n) {
+        return None;
+    }
+    if !rt.host.exts.build_ir_cache.contains_key(&decl_name) {
+        rt.host.exts.build_ir_cache.insert(NameKey::of(decl_name.0), d);
+    }
+    Some(d)
 }
 
 /// The IR declaration named `n` (borrowed) that a finished build module exports.
@@ -9756,7 +9820,7 @@ thread_local! {
 }
 
 pub(super) fn zygote_pack_append(file: &std::fs::File, offset: usize, len: usize, hash: &[u8; 32]) -> Option<lean_rt::region::Region> {
-    if !super::is_multi_module_build() || crate::build::recovery::in_lane() || std::env::var_os("LEAP_NO_REGION_PACK").is_some() { return None; }
+    if !super::is_multi_module_build() || crate::build::recovery::in_lane() || super::region_packs_off() { return None; }
     ZYGOTE_ARENA.with(|cell| {
         let mut slot = cell.borrow_mut();
         let arena = slot.get_or_insert_with(|| {
