@@ -536,12 +536,13 @@ fn build_with(
         .expect("the set's partial axiom exports");
     let unexposed_defs = bincode::deserialize(&std::fs::read(cache_lease.path.join(SET_UNEXPOSED_DEFS)).expect("the set's unexposed definitions"))
         .expect("the set's unexposed definitions");
-    let mut artifacts = super::artifacts::Artifacts::new(
+    let mut artifacts = super::artifacts::Artifacts::new_with_digests(
         stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts),
         &set,
         &layout,
         partial_axioms,
         unexposed_defs,
+        Some(&set_digests),
     );
     if let Some(hashes) = early_kernel_hashes.take() {
         for (k, hash) in hashes {

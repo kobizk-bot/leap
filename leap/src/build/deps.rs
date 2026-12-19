@@ -981,10 +981,18 @@ const WS_SET_META_FILE: &str = "ws-meta.bin";
 const WS_SET_META_MAGIC: &[u8; 8] = b"LWSM0002";
 
 impl WsSetMeta {
-    pub(crate) fn read(dir: &Path) -> Option<Self> {
-        let bytes = std::fs::read(dir.join(WS_SET_META_FILE)).ok()?;
+    pub(crate) fn read_raw(dir: &Path) -> Option<Vec<u8>> {
+        std::fs::read(dir.join(WS_SET_META_FILE)).ok()
+    }
+
+    pub(crate) fn decode_raw(bytes: &[u8]) -> Option<Self> {
         let body = bytes.strip_prefix(WS_SET_META_MAGIC)?;
         bincode::deserialize(body).ok()
+    }
+
+    pub(crate) fn read(dir: &Path) -> Option<Self> {
+        let bytes = Self::read_raw(dir)?;
+        Self::decode_raw(&bytes)
     }
 
     pub(crate) fn write_atomic(dir: &Path, meta: &Self) -> std::io::Result<()> {
