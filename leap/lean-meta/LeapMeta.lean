@@ -3602,6 +3602,25 @@ unsafe def addedRecords {α} (recent held : Array RecordEntry) (ext : Name) (e�
     out := out.eraseIdx! i
   return out
 
+/-- The current module's new or replaced declaration ranges in name order. Shared subtrees
+contain only unchanged entries. Rotations can move a key to another position, so compare a
+non-shared node against the entire old map. -/
+private unsafe def changedDeclRanges (old current : NameMap DeclarationRanges) :
+    Array (Name × DeclarationRanges) :=
+  let rec visit (before after : Std.DTreeMap.Internal.Impl Name (fun _ => DeclarationRanges))
+      (out : Array (Name × DeclarationRanges)) : Array (Name × DeclarationRanges) := Id.run do
+    if ptrEq before after then return out
+    let .inner _ n r left right := after | return out
+    let (left₀, right₀) := match before with
+      | .inner _ _ _ l r => (l, r)
+      | .leaf => (.leaf, .leaf)
+    let mut out := visit left₀ left out
+    unless (old.find? n).any (fun previous =>
+        decide (previous.range = r.range) && decide (previous.selectionRange = r.selectionRange)) do
+      out := out.push (n, r)
+    return visit right₀ right out
+  visit old.inner.inner current.inner.inner #[]
+
 /-- The records of what `env` adds beyond `env₀` to the extensions named `changed`, each with the entries it holds of
 the extensions whose module states take the module's records (`decodedExtensions`); `recent` are the entries of the
 records logged since the command began and `held` those of them `env` holds (`addedRecords`). -/
@@ -3678,11 +3697,10 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
     let rangeJson (r : DeclarationRange) : Json :=
       toJson [r.pos.line, r.pos.column, r.charUtf16, r.endPos.line, r.endPos.column, r.endCharUtf16]
     let old := declRangeExt.toPersistentEnvExtension.getState (asyncMode := .local) env₀
-    for (n, r) in (declRangeExt.toPersistentEnvExtension.getState (asyncMode := .local) env).toList do
-      unless (old.find? n).any (fun previous =>
-          decide (previous.range = r.range) && decide (previous.selectionRange = r.selectionRange)) do
-        out := out.push (record [("declRanges", nameToJson n), ("range", rangeJson r.range),
-          ("selection", rangeJson r.selectionRange)], #[recordEntry declRangeExt.name (n, r)])
+    let current := declRangeExt.toPersistentEnvExtension.getState (asyncMode := .local) env
+    for (n, r) in changedDeclRanges old current do
+      out := out.push (record [("declRanges", nameToJson n), ("range", rangeJson r.range),
+        ("selection", rangeJson r.selectionRange)], #[recordEntry declRangeExt.name (n, r)])
   if changed.contains aliasExtension.name then
     out := out ++ (← persistentRecords aliasExtension.name fun es => return es.toArray.map fun entry =>
       let (a, t) : AliasEntry := unsafeCast entry
@@ -3797,9 +3815,12 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
       unless old.contains n do
         out := out.push (record [("matchPattern", nameToJson n)], #[recordEntry matchPatternAttr.ext.name n])
   if changed.contains Meta.Match.Extension.extension.name then
-    out := out ++ (← persistentRecords Meta.Match.Extension.extension.name fun es => return es.toArray.map fun e =>
-      let m : Meta.Match.Extension.Entry := unsafeCast e
-      (matcherRecord m.name m.info, #[⟨Meta.Match.Extension.extension.name, e⟩]))
+    -- The matcher extension exports every entry privately, oldest first. Its visibility
+    -- filter only affects the exported and server arrays.
+    let ext := Meta.Match.Extension.extension
+    let entries (e : Environment) := ModuleEntries.ofArray (ext.getEntries e).reverse.toArray
+    out := out ++ (← addedRecords recent held ext.name (entries env₀) (entries env) unsafeCast fun es =>
+      return es.toArray.map fun m => (matcherRecord m.name m.info, #[recordEntry ext.name m]))
   if changed.contains sparseCasesOnInfoExtName then
     let some ext := (← persistentEnvExtensionsRef.get).find? (·.name == sparseCasesOnInfoExtName)
       | throw <| IO.userError s!"no extension {sparseCasesOnInfoExtName}"
