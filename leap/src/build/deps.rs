@@ -549,15 +549,8 @@ impl DependencySet {
             let raw: Raw = crate::json::from_slice_deep(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module)))
                 .expect("module data");
             let is_module = raw.visibility["module"].as_bool().expect("module visibility flag");
-            let unexposed = if raw.visibility["axioms"].as_array().is_some_and(|xs| !xs.is_empty()) {
-                let cs = super::const_section::ConstSection::parse(
-                    a.section(Section::Constants).unwrap_or_else(|e| panic!("{}: {e}", a.header.module)),
-                )
+            let unexposed = super::artifacts::artifact_unexposed(&a, &raw.visibility)
                 .unwrap_or_else(|e| panic!("{}: {e}", a.header.module));
-                cs.unexposed_defs(&raw.visibility)
-            } else {
-                Vec::new()
-            };
             let vis_line = raw.visibility.to_string();
             let set_data = SetModuleData { renames: raw.renames, recursion: raw.recursion, visibility: SetVisibility { module: is_module } };
             (set_data, vis_line, raw.partial_axioms, unexposed)

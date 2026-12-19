@@ -4006,12 +4006,8 @@ impl<'a> Zygote<'a> {
             if self.cx.artifacts.kernel_hash(k).is_none() {
                 let prev_pa = self.cx.artifacts.partial_axioms().len();
                 self.cx.artifacts.record_partial_axioms_json(k, &mut self.cx.e.m.st.names, &meta.partial_axioms);
-                if meta.visibility["axioms"].as_array().is_some_and(|xs| !xs.is_empty()) {
-                    let const_sec = artifact.section(Section::Constants).map_err(|e| format!("{m}: {e}"))?;
-                    let cs = super::const_section::ConstSection::parse(const_sec)
-                        .map_err(|e| format!("{m}: {e}"))?;
-                    self.cx.artifacts.record_unexposed_defs_list(k, cs.unexposed_defs(&meta.visibility));
-                }
+                let defs = super::artifacts::artifact_unexposed(&artifact, &meta.visibility).map_err(|e| format!("{m}: {e}"))?;
+                self.cx.artifacts.record_unexposed_defs_list(k, defs);
                 if self.cx.e.m.root_kernels.sources.partial_axioms.len() == prev_pa {
                     self.cx.e.m.root_kernels.sources.partial_axioms
                         .extend_from_slice(&self.cx.artifacts.partial_axioms()[prev_pa..]);

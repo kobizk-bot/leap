@@ -334,6 +334,15 @@ impl Artifacts {
     }
 }
 
+/// The constants prefix contains every name and declaration header, including in an artifact
+/// whose theorem proofs and kernel section are deferred.
+pub(super) fn artifact_unexposed(a: &crate::artifact::Artifact, visibility: &serde_json::Value) -> Result<Vec<WireName>, String> {
+    if !visibility["axioms"].as_array().is_some_and(|xs| !xs.is_empty()) {
+        return Ok(Vec::new());
+    }
+    Ok(super::const_section::ConstSection::of_artifact(a)?.unexposed_defs(visibility))
+}
+
 /// Intersect the exported axiom names with the module's actual definition records.
 pub(super) fn unexposed_names(visibility: &serde_json::Value, defs: impl Iterator<Item = WireName>) -> Vec<WireName> {
     use crate::kernel::worker::Component;
