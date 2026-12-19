@@ -3748,6 +3748,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     && !terminal
                     && stop_after.is_none()
                     && !crate::tactic_dump::enabled()
+                    && !e.has_pending_lean_tasks()
                     && e.m.kernel.is_some()
                     && (!e.m.kernel_pending.is_empty()
                         || e.m.kernel.as_ref().is_some_and(|kernel| kernel.has_pending_batch() || kernel.has_parked()));
@@ -3761,15 +3762,19 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     }
                     match e.prepare_frontend_linters_for_driver(&top_ref) {
                         Ok(Some(prepared)) => {
-                            let kernel_done = match e.m.kernel.as_mut() {
-                                Some(kernel) => match kernel.try_finish(2) {
-                                    Ok(done) => done,
-                                    Err(reason) => {
-                                        stages.elaborated(i0, meta0, workers0);
-                                        return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
-                                    }
-                                },
-                                None => true,
+                            let kernel_done = if std::env::var_os("LEAP_TEST_DEFER_LINT").is_some() {
+                                false
+                            } else {
+                                match e.m.kernel.as_mut() {
+                                    Some(kernel) => match kernel.try_finish(2) {
+                                        Ok(done) => done,
+                                        Err(reason) => {
+                                            stages.elaborated(i0, meta0, workers0);
+                                            return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
+                                        }
+                                    },
+                                    None => true,
+                                }
                             };
                             if kernel_done {
                                 let own_refusals = e.m.kernel.as_mut()

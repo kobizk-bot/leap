@@ -82,15 +82,16 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
     let (curr, next) = scope.current_and_next();
     // Diagnostic/linter frames use a disjoint run-ID space so whether they run in-place or deferred
     // never shifts elaboration `rt.host.runs` (and thus `_uniq` IDs persisted in extensions like Verso docstrings).
+    let lmvars = rt.elab().m.num_lmvars() as u32;
     let run_id = if rt.host.in_diagnostic_run > 0 {
         rt.host.diagnostic_runs += 1;
         let id = DIAGNOSTIC_RUN_BASE + rt.host.diagnostic_runs;
-        assert!(id <= (usize::MAX >> 1) / RUN_NAMES, "diagnostic Lean run counter overflow");
+        assert!(id < DIAGNOSTIC_RUN_LIMIT, "diagnostic Lean run counter overflow");
+        rt.host.diagnostic_run_lmvar_counts.push(lmvars);
         id
     } else {
         rt.host.runs += 1;
         assert!(rt.host.runs < DIAGNOSTIC_RUN_BASE, "elaboration Lean run counter overflow");
-        let lmvars = rt.elab().m.num_lmvars() as u32;
         rt.host.run_lmvar_counts.push(lmvars);
         rt.host.runs
     };
@@ -246,8 +247,10 @@ impl<T> Ran<T> {
 
 /// The `_uniq` indices of each Lean run: run `R` names from `R * RUN_NAMES`.
 pub(super) const RUN_NAMES: usize = 1 << 32;
-/// Disjoint run-ID base for diagnostic/linter frames (`(base + k) * RUN_NAMES < 2^63`).
-const DIAGNOSTIC_RUN_BASE: usize = 1 << 28;
+/// Disjoint run-ID range `[DIAGNOSTIC_RUN_BASE + 1, DIAGNOSTIC_RUN_LIMIT)` for diagnostic/linter frames,
+/// keeping `(id * RUN_NAMES)` strictly above elaboration runs (`< 2^60`) and below info-conversion names (`>= 2^62`).
+pub(super) const DIAGNOSTIC_RUN_BASE: usize = 1 << 28;
+const DIAGNOSTIC_RUN_LIMIT: usize = 1 << 30;
 
 /// Share `Core.State.nextMacroScope` with the native elaborator across a callback.
 pub(super) fn take_macro_scope(state: Ref<'_, lean_rt::view::StRef<lean::CoreState>>) -> R<()> {

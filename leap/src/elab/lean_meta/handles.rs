@@ -2837,20 +2837,44 @@ pub fn to_level<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Level> {
     })
 }
 
+fn lmvar_created_after(
+    names: &crate::name::Names,
+    lean_name: crate::name::Name,
+    run_lmvar_counts: &[u32],
+    diagnostic_run_lmvar_counts: &[u32],
+    fallback: u32,
+) -> u32 {
+    let parts = names.parts(lean_name);
+    let run = match parts.as_slice() {
+        [crate::name::Part::Str(root), crate::name::Part::Num(n), ..] if names.sym_str(*root) == "_uniq" => {
+            Some(*n as usize / super::frame::RUN_NAMES)
+        }
+        _ => None,
+    };
+    run.and_then(|r| {
+        if r >= super::frame::DIAGNOSTIC_RUN_BASE {
+            r.checked_sub(super::frame::DIAGNOSTIC_RUN_BASE + 1)
+                .and_then(|i| diagnostic_run_lmvar_counts.get(i))
+        } else {
+            r.checked_sub(1).and_then(|i| run_lmvar_counts.get(i))
+        }
+    })
+    .copied()
+    .unwrap_or(fallback)
+}
+
 /// The order of a universe metavariable Lean code named `lean_name`: one Lean run `R` named `_uniq.N…`, with `N` in
 /// its range of indices (`frame::RUN_NAMES`), comes after the engine's metavariables made before the run started;
 /// another one after all of them.
 pub(super) fn lmvar_order<C: Core>(h: &mut MetaHost<C>, lean_name: crate::name::Name) -> crate::meta::LMVarOrder {
-    let names = &h.elab_held().m.st_ref().names;
-    let parts = names.parts(lean_name);
-    let run = match parts.as_slice() {
-        [crate::name::Part::Str(root), crate::name::Part::Num(n), ..] if names.sym_str(*root) == "_uniq" => Some(*n as usize / super::frame::RUN_NAMES),
-        _ => None,
-    };
-    let created_after = match run.and_then(|r| r.checked_sub(1)).and_then(|r| h.run_lmvar_counts.get(r)) {
-        Some(&n) => n,
-        None => h.elab_held().m.num_lmvars() as u32,
-    };
+    let elab = h.elab_held();
+    let created_after = lmvar_created_after(
+        &elab.m.st_ref().names,
+        lean_name,
+        &h.run_lmvar_counts,
+        &h.diagnostic_run_lmvar_counts,
+        elab.m.num_lmvars() as u32,
+    );
     crate::meta::LMVarOrder { created_after, lean_name }
 }
 
@@ -2862,6 +2886,26 @@ mod tests {
     /// A name of its own, `Name.str .anonymous s`.
     fn name(s: &str) -> Obj<Name> {
         Obj::<Name>::str(Obj::scalar(0).downcast().unwrap(), Obj::string(s).downcast().unwrap())
+    }
+
+    #[test]
+    fn lmvar_order_resolves_diagnostic_run_counts() {
+        let mut names = crate::name::Names::new();
+        let uniq = names.str(crate::name::Name::ANON, "_uniq");
+        let elab_name = names.num(uniq, (super::super::frame::RUN_NAMES + 5) as u64);
+        let diag1_a = names.num(uniq, ((super::super::frame::DIAGNOSTIC_RUN_BASE + 1) * super::super::frame::RUN_NAMES + 3) as u64);
+        let diag1_b = names.num(uniq, ((super::super::frame::DIAGNOSTIC_RUN_BASE + 1) * super::super::frame::RUN_NAMES + 9) as u64);
+        let diag2 = names.num(uniq, ((super::super::frame::DIAGNOSTIC_RUN_BASE + 2) * super::super::frame::RUN_NAMES + 1) as u64);
+        let info_name = names.num(uniq, (1u64 << 62) + 1);
+
+        let run_counts = [4, 7];
+        let diag_counts = [10, 12];
+        assert_eq!(lmvar_created_after(&names, elab_name, &run_counts, &diag_counts, 99), 4);
+        // Multiple universe metavariables from one diagnostic run share their run's `created_after` even as `fallback` grows.
+        assert_eq!(lmvar_created_after(&names, diag1_a, &run_counts, &diag_counts, 20), 10);
+        assert_eq!(lmvar_created_after(&names, diag1_b, &run_counts, &diag_counts, 21), 10);
+        assert_eq!(lmvar_created_after(&names, diag2, &run_counts, &diag_counts, 22), 12);
+        assert_eq!(lmvar_created_after(&names, info_name, &run_counts, &diag_counts, 99), 99);
     }
 
     #[test]

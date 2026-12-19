@@ -252,6 +252,8 @@ pub struct MetaHost<C: Core> {
     /// The engine's universe metavariable count when each Lean run started, for the order of the metavariables the
     /// run names (`LMVarOrder`).
     run_lmvar_counts: Vec<u32>,
+    /// The engine's universe metavariable count when each diagnostic/linter Lean run started (`LMVarOrder`).
+    diagnostic_run_lmvar_counts: Vec<u32>,
     /// The images the interpreter's objects live in.
     im: Images,
     /// `Simp.mainCore` calls on the native simp, and those that ran from IR by reason.
@@ -2248,6 +2250,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         diagnostic_runs: 0,
         in_diagnostic_run: 0,
         run_lmvar_counts: Vec::new(),
+        diagnostic_run_lmvar_counts: Vec::new(),
         im: Images::new(Vec::new()),
         simp_counts: simp::Counts::default(),
         simp_runs: Vec::new(),
@@ -4475,6 +4478,7 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     rt.host.diagnostic_runs = 0;
     rt.host.in_diagnostic_run = 0;
     rt.host.run_lmvar_counts.clear();
+    rt.host.diagnostic_run_lmvar_counts.clear();
     rt.host.info_epoch = 0;
     rt.host.frozen_mctxs.clear();
     rt.host.reducible_target_cache = None;
@@ -4537,6 +4541,7 @@ pub fn begin_stand_in_module<C: Core>(
     rt.host.diagnostic_runs = 0;
     rt.host.in_diagnostic_run = 0;
     rt.host.run_lmvar_counts.clear();
+    rt.host.diagnostic_run_lmvar_counts.clear();
     rt.host.info_epoch = 0;
     rt.host.frozen_mctxs.clear();
     rt.host.reducible_target_cache = None;
@@ -6982,6 +6987,12 @@ impl<C: Core> Elab<C> {
         let stx = syntax::to_lean_owned(&mut rt.host, header);
         drop(lean_rt::calls::run_header_checks(rt, env.ref_handle(), opts, stx, lean_rt::typed::Erased).map_err(tr)?);
         Ok(())
+    }
+
+    /// Whether the Lean meta runtime currently has pending cooperative tasks (which may have been spawned at
+    /// elaboration depth 0 and must not be forced in a timing-dependent order across deferred linting).
+    pub(crate) fn has_pending_lean_tasks(&self) -> bool {
+        Meta::<C>::enter_alone().is_some_and(|m| m.rt.tasks.has_pending())
     }
 
     /// Run stock's command linters on the info trees collected by the file frontend.
