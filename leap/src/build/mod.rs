@@ -24,6 +24,7 @@ mod options;
 pub(crate) mod startup_files;
 pub(crate) mod plan;
 pub(crate) mod par;
+pub(crate) mod partial;
 pub(crate) mod plan_cache;
 pub(crate) mod recovery;
 pub(crate) mod toml_parse;

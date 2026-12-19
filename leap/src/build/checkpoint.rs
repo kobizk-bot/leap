@@ -285,6 +285,21 @@ impl PrefetchedForRepack {
             Self::RepackOnly(p) => &p.output.visibility,
         }
     }
+
+    /// Its artifact completed when partial (`partial::whole_artifact`); a failure to complete it ends the process.
+    fn into_whole(self) -> Self {
+        let whole = |a: Artifact| super::partial::whole_artifact(a).unwrap_or_else(|e| super::partial::fatal(&e));
+        match self {
+            Self::Full(mut p) => {
+                p.artifact = whole(p.artifact);
+                Self::Full(p)
+            }
+            Self::RepackOnly(mut p) => {
+                p.artifact = whole(p.artifact);
+                Self::RepackOnly(p)
+            }
+        }
+    }
 }
 
 fn prefetch_repack_artifact(store: &Path, module: &str, hash: &crate::artifact::Hash, verify: Verify<'_>) -> PrefetchedRepack {
@@ -292,11 +307,11 @@ fn prefetch_repack_artifact(store: &Path, module: &str, hash: &crate::artifact::
     let manifest = match verify {
         Verify::Skip => None,
         Verify::Alloc => {
-            artifact.verify().unwrap_or_else(|e| panic!("{module}: {e}"));
+            super::partial::verify(&artifact).unwrap_or_else(|e| panic!("{module}: {e}"));
             Some(artifact.manifest().unwrap_or_else(|e| panic!("{module}: {e}")))
         }
         Verify::WithBuf(buf) => {
-            artifact.verify_with_buf(buf).unwrap_or_else(|e| panic!("{module}: {e}"));
+            super::partial::verify_with_buf(&artifact, buf).unwrap_or_else(|e| panic!("{module}: {e}"));
             Some(artifact.manifest().unwrap_or_else(|e| panic!("{module}: {e}")))
         }
     };
@@ -319,11 +334,11 @@ pub(super) fn prefetch_artifact(store: &Path, module: &str, hash: &crate::artifa
     let manifest = match verify {
         Verify::Skip => None,
         Verify::Alloc => {
-            artifact.verify().unwrap_or_else(|e| panic!("{module}: {e}"));
+            super::partial::verify(&artifact).unwrap_or_else(|e| panic!("{module}: {e}"));
             Some(artifact.manifest().unwrap_or_else(|e| panic!("{module}: {e}")))
         }
         Verify::WithBuf(buf) => {
-            artifact.verify_with_buf(buf).unwrap_or_else(|e| panic!("{module}: {e}"));
+            super::partial::verify_with_buf(&artifact, buf).unwrap_or_else(|e| panic!("{module}: {e}"));
             Some(artifact.manifest().unwrap_or_else(|e| panic!("{module}: {e}")))
         }
     };
@@ -418,6 +433,8 @@ fn install_prefetched_artifact_timed(
     if output.visibility["unknown"].as_array().is_some_and(|names| !names.is_empty()) {
         return None;
     }
+    // A repack writes the artifact again from its sections: a partial artifact's, once completed.
+    let artifact = if needs_repack { super::partial::whole_artifact(artifact).unwrap_or_else(|e| super::partial::fatal(&e)) } else { artifact };
     let (kernel_offset, kernel_len, kernel_hash) = artifact.place(Section::Kernel).unwrap_or_else(|e| panic!("{module}: {e}"));
     let is_zygote = !super::recovery::in_lane();
     if is_zygote && cx.e.m.ws_kernel_preinstalled.contains(&(k as u32))
@@ -462,8 +479,7 @@ fn install_prefetched_artifact_timed(
     let first_env = meta.env.len();
     let index = meta.modules.as_ref().expect("the build's modules").current.expect("the module entered");
     let (const_off, const_len, _) = artifact.place(Section::Constants).unwrap_or_else(|e| panic!("{module}: {e}"));
-    let sec = super::const_section::ConstSection::parse(artifact.section_lazy(Section::Constants).unwrap_or_else(|e| panic!("{module}: {e}")))
-        .unwrap_or_else(|e| panic!("{module}: parse constants: {e}"));
+    let sec = super::const_section::ConstSection::of_artifact(&artifact).unwrap_or_else(|e| panic!("{module}: parse constants: {e}"));
     let mut name_memo = super::const_section::DecodeMemo::default();
     let mut const_entries = Vec::with_capacity(sec.const_count());
     let mut wf_names = Vec::with_capacity(sec.wf_count());
@@ -2645,6 +2661,11 @@ impl<'a> Zygote<'a> {
         if wave.is_empty() {
             return;
         }
+        // A repack writes the artifact again from its sections: a partial artifact's, once completed.
+        let wave: Vec<PendingRepack> = wave.into_iter().map(|mut item| {
+            item.prefetched = item.prefetched.into_whole();
+            item
+        }).collect();
         let t0 = std::time::Instant::now();
         self.flush_deferred_workspace_kernel();
         let _ = self.cx.e.m.with_live_kernel(|_| Ok(()));
@@ -3898,7 +3919,7 @@ impl<'a> Zygote<'a> {
             let already_settled = self.is_kernel_settled(k);
             if self.needs_verify[k] && !already_settled {
                 let buf = verify_buf.get_or_insert_with(|| vec![0u8; crate::artifact::VERIFY_BUF]);
-                artifact.verify_with_buf(buf).map_err(|e| format!("{m}: {e}"))?;
+                super::partial::verify_with_buf(&artifact, buf).map_err(|e| format!("{m}: {e}"))?;
                 if artifact.header != self.cx.artifacts.header(k, artifact.header.origin) {
                     return Err(format!("{m}: stale artifact header"));
                 }
@@ -4826,7 +4847,7 @@ fn withdraw_stale_with(stripe: &Stripe, artifacts: &super::artifacts::Artifacts,
             (manifest, Ok(artifact)) => {
                 let expected = artifacts.header(k, artifact.header.origin);
                 let buf = verify_buf.get_or_insert_with(|| vec![0u8; crate::artifact::VERIFY_BUF]);
-                if artifact.verify_with_buf(buf).is_err() { Err("artifact does not verify") }
+                if super::partial::verify_with_buf(&artifact, buf).is_err() { Err("artifact does not verify") }
                 else if artifact.header.module != expected.module { Err("header: another module") }
                 else if artifact.header.base != expected.base { Err("header: another dependency set (base)") }
                 else if artifact.header.direct != expected.direct { Err("header: other direct imports") }
@@ -7330,6 +7351,15 @@ fn validate_stand_in_artifact_visibility(
     let Some(modules) = meta.modules.as_ref() else { return false };
     let Some(mod_name) = find_module_name(&meta.st.names, module) else { return false };
     let Some(m) = modules.index(mod_name) else { return false };
+    // The adoption check reads the theorems' proofs: a partial artifact's, once completed.
+    let completed;
+    let artifact = if artifact.is_partial() {
+        let path = super::partial::whole_or_exit(&artifact.path, &artifact.hash);
+        completed = Artifact::remap(&path, &artifact.hash, &artifact.header, artifact.directory()).unwrap_or_else(|e| panic!("{module}: {e}"));
+        &completed
+    } else {
+        artifact
+    };
     let Ok(bytes) = artifact.section_lazy(Section::Constants) else { return false };
     let Ok(sec) = super::const_section::ConstSection::parse(bytes) else { return false };
     let loaded = modules.loaded(m);
