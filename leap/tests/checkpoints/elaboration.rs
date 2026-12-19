@@ -789,8 +789,8 @@ fn commands_and_proof_tasks_capture_their_own_output() {
 #[test]
 fn custom_eqns_extension_and_reused_eqns_attribute_name_are_generic() {
     check_project(&[
-        ("CompPoly.Bivariate.Kronecker", include_str!("../fixtures/custom_eqns_ext_def.lean")),
-        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/custom_eqns_ext_producer.lean")),
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/custom_eqns_ext_def.lean")),
+        ("CompPoly.Bivariate.Kronecker", include_str!("../fixtures/custom_eqns_ext_producer.lean")),
         ("CompPoly", include_str!("../fixtures/custom_eqns_ext_consumer.lean")),
     ]);
 }

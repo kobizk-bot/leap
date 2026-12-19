@@ -23,7 +23,18 @@ Note: This linter can be disabled with `set_option linter.unusedTactic false`
 #guard_msgs in
 example : True := by apply id <;> trivial
 
-#guard_msgs in
+/--
+warning: Code element could be more specific.
+
+Hint: Insert a role to document it:
+
+  - local notation3 "ONE" => (⟨1, by decide⟩ : {n : Nat // n < 2})
+  + {kw (of := Mathlib.Notation3.notation3)}local notation3 "ONE" => (⟨1, by decide⟩ : {n : Nat // n < 2})
+
+  - local notation3 "ONE" => (⟨1, by decide⟩ : {n : Nat // n < 2})
+  + {lit}local notation3 "ONE" => (⟨1, by decide⟩ : {n : Nat // n < 2})
+-/
+#guard_msgs (whitespace := lax) in
 local notation3 "ONE" => (⟨1, by decide⟩ : {n : Nat // n < 2})
 
 #guard_msgs in

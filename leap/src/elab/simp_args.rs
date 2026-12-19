@@ -486,6 +486,9 @@ impl<C: Core> Elab<C> {
                     None
                 });
                 if let Some(i) = slot {
+                    // Lean 4.37's `DiscrTree.insertAux` forces a `.suffix` path into `.chain`/`.node`
+                    // before `insertVal` replaces an equal entry in place.
+                    trie.mark_forced(&thm.keys);
                     ctx.local[i] = thm;
                 } else {
                     ctx.local.push(thm);
@@ -600,5 +603,73 @@ mod tests {
         assert_eq!(ctx.local_post.vals(ctx.local_post.star(0).unwrap()), &[0, 1, 4]);
         assert_eq!(ctx.local_pre.vals(ctx.local_pre.star(0).unwrap()), &[3]);
         assert_eq!(ctx.local_post.vals(ctx.local_post.child(0, Key::Other).unwrap()), &[2]);
+    }
+
+    #[test]
+    fn duplicate_local_simp_proof_forces_wildcard_reduction() {
+        let mut st = Store::empty();
+        let u1 = st.lv.succ(crate::level::LevelStore::ZERO);
+        let type0 = st.sort(u1);
+        let nat_n = st.names.of("Nat");
+        let f_n = st.names.of("f");
+        let g_n = st.names.of("g");
+        let h_n = st.names.of("h");
+        let x_n = st.names.of("x");
+        let y_n = st.names.of("y");
+        let nat_ty = st.cnst(nat_n, &[]);
+        let inner = st.pi(y_n, crate::expr::BI::Default, nat_ty, nat_ty);
+        let f_ty = st.pi(x_n, crate::expr::BI::Default, nat_ty, inner);
+        let axiom = |name, ty| crate::env::Const { name, lparams: vec![], ty, kind: crate::env::Kind::Axiom, unsafe_: false };
+        let env = Env::new(vec![
+            axiom(nat_n, type0),
+            axiom(f_n, f_ty),
+            axiom(g_n, nat_ty),
+            axiom(h_n, nat_ty),
+        ]);
+        let mut el = Elab::new(Meta::new(st, env, Default::default()));
+        let nat_ty = el.m.st.cnst(nat_n, &[]);
+        let f_c = el.m.st.cnst(f_n, &[]);
+        let g_c = el.m.st.cnst(g_n, &[]);
+        let h_c = el.m.st.cnst(h_n, &[]);
+        let s_n = el.m.st.names.of("s");
+        let s_e = el.m.push_local(s_n, nat_ty, Some(h_c), crate::expr::BI::Default, false);
+        let s_id = el.m.fvar_id(s_e);
+        let term = el.m.st.apps(f_c, &[s_e, g_c]);
+
+        let mut ctx = SimpCtx::new(Vec::new(), Default::default());
+        let keys = vec![Key::Const(f_n, 2), Key::Star, Key::Star];
+        let mk_entry = |origin: u32| SimpEntry::Thm(LocalThm {
+            proof: LocalProof::Const(Name(1)), post: true, perm: false, rfl: false, backward_rfl: false,
+            origin: Origin::Fvar(origin), keys: keys.clone(), prio: 1000,
+        });
+
+        // First insertion: single-value `.suffix`, skips reducing `s`.
+        el.apply_simp_entry(&mut ctx, mk_entry(10));
+        let mut zset = rustc_hash::FxHashSet::default();
+        zset.insert(s_id);
+        let (res, used) = el.m.with_zeta_delta(false, zset.clone(), |m| {
+            m.with_zeta_delta_tracking(|m| m.dt_get_match(&ctx.local_post, term))
+        });
+        assert_eq!(res.unwrap(), vec![0]);
+        assert!(!used.contains(&s_id));
+
+        // Second insertion of the same proof replaces the single slot in place, forcing the path out of `.suffix`.
+        el.apply_simp_entry(&mut ctx, mk_entry(11));
+        assert_eq!(ctx.local.len(), 1);
+        let (res, used) = el.m.with_zeta_delta(false, zset.clone(), |m| {
+            m.with_zeta_delta_tracking(|m| m.dt_get_match(&ctx.local_post, term))
+        });
+        assert_eq!(res.unwrap(), vec![0]);
+        assert!(used.contains(&s_id), "forced single-slot leaf must reduce star argument");
+
+        // Same behavior through SimpMatchTree.
+        let tree = crate::meta::discr::SimpMatchTree {
+            mapped: None, added: None, local: Some(&ctx.local_post), post: true, active: &[], scope_hash: 0,
+        };
+        let (res, used) = el.m.with_zeta_delta(false, zset, |m| {
+            m.with_zeta_delta_tracking(|m| m.dt_get_match_with_extra(&tree, term))
+        });
+        assert_eq!(res.unwrap().len(), 1);
+        assert!(used.contains(&s_id), "SimpMatchTree must honor forced local leaf");
     }
 }

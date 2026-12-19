@@ -1,7 +1,7 @@
 module
 
-public import CompPoly.Fields.Goldilocks
-public import CompPoly.Fields.Goldilocks.Bytes
+public import CompPoly.Fields.BLS12_381
+public import CompPoly.Fields.BN254
 
 public section
 
