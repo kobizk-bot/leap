@@ -40,6 +40,8 @@ instance : KeepsTerms nbe.Engine.conv_lambdas.closure :=
   ⟨fun t c => c.2.2.1.t = t⟩
 instance : KeepsTerms nbe.Engine.conv_pis.closure :=
   ⟨fun t c => c.2.2.1.t = t⟩
+instance : KeepsTerms nbe.Engine.conv_structure_eta.closure :=
+  ⟨fun t c => c.2.2.2.2.2.1.t = t⟩
 
 private partial def engineInput (x : Expr) (ty : Expr) : MetaM (Option Expr) := do
   let ty ← whnf ty

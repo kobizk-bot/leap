@@ -2479,6 +2479,10 @@ impl Info {
         let mut views = std::mem::take(&mut self.views);
         views.index(self);
         self.views = views;
+        self.index_private_instances(names);
+    }
+
+    fn index_private_instances(&mut self, names: &Names) {
         let n = self.instances.len();
         let (known, private) = &mut self.inst_private;
         if *known < n {
@@ -2849,15 +2853,7 @@ impl Info {
     /// 64 instance visibility bits per word instead of scanning every `InstanceEntry` individually.
     fn set_instance_view_from_sources(&mut self, names: &Names, modules: &crate::modules::Modules, visible: &crate::modules::ModuleSet) {
         let n = self.instances.len();
-        let (known, private) = &mut self.inst_private;
-        if *known < n {
-            let bits = std::rc::Rc::make_mut(private);
-            bits.resize(n.div_ceil(64), 0);
-            for i in *known..n {
-                if names.is_private(self.instances.at(i).name) { bits[i / 64] |= 1 << (i % 64); }
-            }
-            *known = n;
-        }
+        self.index_private_instances(names);
         let private = &self.inst_private.1;
         let mut bits = vec![0u64; n.div_ceil(64)];
         let indexed = self.views.instances;
@@ -3076,15 +3072,7 @@ impl Info {
     /// name.
     pub(crate) fn set_instance_view(&mut self, names: &Names, mut sees: impl FnMut(u32, bool) -> bool) {
         let n = self.instances.len();
-        let (known, private) = &mut self.inst_private;
-        if *known < n {
-            let bits = std::rc::Rc::make_mut(private);
-            bits.resize(n.div_ceil(64), 0);
-            for (i, e) in self.instances.iter().enumerate().skip(*known) {
-                if names.is_private(e.name) { bits[i / 64] |= 1 << (i % 64); }
-            }
-            *known = n;
-        }
+        self.index_private_instances(names);
         let private = &self.inst_private.1;
         // Per module, for a public and a private name: bit 2 and 4 when the view sees it, 8 and 16 when it does not.
         let mut modules: Vec<u8> = Vec::new();

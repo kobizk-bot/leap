@@ -100,8 +100,13 @@ impl Meta {
 
     pub(super) fn prepare_instance_lparams(&mut self) {
         let from = self.xcands.lparams.len();
-        if from < self.info.instances.len() {
-            self.xcands.lparams.extend(self.info.instances.iter().skip(from).map(|e| self.env.lparam_count(e.name).map_or(u32::MAX, |k| k as u32)));
+        let end = self.info.instances.len();
+        if from < end {
+            // Skip the prefix before looking up entries. Skipping on the mapped iterator
+            // reads every imported instance on each change to the local suffix.
+            self.xcands.lparams.extend((from..end).map(|i| {
+                self.env.lparam_count(self.info.instances.at(i).name).map_or(u32::MAX, |k| k as u32)
+            }));
         }
     }
 

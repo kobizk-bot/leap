@@ -45,6 +45,8 @@ instance : KeepsVerdicts nbe.Engine.conv_lambdas.closure :=
   ⟨fun t c => verdictFields c.2.2.1.s = verdictFields t⟩
 instance : KeepsVerdicts nbe.Engine.conv_pis.closure :=
   ⟨fun t c => verdictFields c.2.2.1.s = verdictFields t⟩
+instance : KeepsVerdicts nbe.Engine.conv_structure_eta.closure :=
+  ⟨fun t c => verdictFields c.2.2.2.2.2.1.s = verdictFields t⟩
 
 private partial def engineInput (x : Expr) (ty : Expr) : MetaM (Option Expr) := do
   let ty ← whnf ty

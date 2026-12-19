@@ -4,13 +4,56 @@ use super::Meta;
 use crate::info::ALWAYS;
 use crate::env::{Const, Kind, LazyExpr, NestedRecursors, RecRule};
 use crate::expr::Expr;
-use crate::modules::{Exported, ModuleSet};
+use crate::modules::{Exported, ModuleSet, Modules};
 use crate::name::Name;
 
 impl crate::info::SeesEntry for Meta {
     fn sees_entry(&self, module: u32, origin: Name) -> bool {
         self.visible_entry(module, origin)
     }
+}
+
+/// Deterministic ordering of two candidate copies of a constant: higher import rank wins, breaking equal-rank
+/// ties between distinct modules by component-wise module name (`level::name_cmp_root`, zero allocations), and
+/// within the same module by later declaration index.
+fn cmp_copy_rank(names: &crate::name::Names, modules: &Modules, rank: &[u32], a: usize, b: usize) -> std::cmp::Ordering {
+    let ra = rank.get(modules.of_const(a) as usize).map_or(0, |&r| r.wrapping_add(1));
+    let rb = rank.get(modules.of_const(b) as usize).map_or(0, |&r| r.wrapping_add(1));
+    ra.cmp(&rb).then_with(|| {
+        let ma = modules.of_const(a);
+        let mb = modules.of_const(b);
+        if ma == mb {
+            a.cmp(&b)
+        } else {
+            crate::level::name_cmp_root(names, modules.name(ma), modules.name(mb))
+        }
+    })
+}
+
+/// Among repeated copies of a constant, pick the visible one that stands in `visible`: whole beats axiom,
+/// breaking ties by [`cmp_copy_rank`].
+fn select_visible_copy(
+    names: &crate::name::Names,
+    modules: &Modules,
+    visible: &ModuleSet,
+    rank: &[u32],
+    copies: &[u32],
+) -> Option<usize> {
+    let mut best: Option<(u8, usize)> = None;
+    for &raw in copies {
+        let i = raw as usize;
+        let tier = match modules.seen_as(visible, i, || false) {
+            Some(false) => 2u8,
+            Some(true) => 1u8,
+            None => continue,
+        };
+        if best.is_none_or(|(bt, bi)| {
+            tier.cmp(&bt).then_with(|| cmp_copy_rank(names, modules, rank, i, bi)).is_gt()
+        }) {
+            best = Some((tier, i));
+        }
+    }
+    best.map(|(_, i)| i)
 }
 
 impl Meta {
@@ -692,29 +735,58 @@ impl Meta {
         self.synth.clear_scope_caches();
         self.synth.change_view(self.info.red.version());
     }
+    fn select_loaded_copy(
+        &self,
+        modules: &Modules,
+        loaded: &ModuleSet,
+        visible: Option<&ModuleSet>,
+        rank: &[u32],
+        copies: &[u32],
+    ) -> Option<usize> {
+        let mut best: Option<(u8, usize)> = None;
+        for &raw in copies {
+            let j = raw as usize;
+            if !loaded.contains(modules.of_const(j)) {
+                continue;
+            }
+            let tier = match visible.and_then(|v| modules.seen_as(v, j, || false)) {
+                Some(false) => 2u8,
+                Some(true) => 1u8,
+                None => 0u8,
+            };
+            if best.is_none_or(|(bt, bi)| {
+                tier.cmp(&bt).then_with(|| cmp_copy_rank(&self.st.names, modules, rank, j, bi)).is_gt()
+            }) {
+                best = Some((tier, j));
+            }
+        }
+        best.map(|(_, j)| j)
+    }
+
     /// The constant named `n` loaded in module `m`'s import closure `loaded` (preferring one visible whole in
-    /// `visible`, then visible as axiom, then any loaded copy, breaking multi-copy ties by `m`'s import rank).
+    /// `visible`, then visible as axiom, then any loaded copy, breaking multi-copy ties by `m`'s import rank and
+    /// module name so selection does not depend on parallel build completion order).
     pub(crate) fn loaded_copy_in(&self, m: u32, loaded: &ModuleSet, visible: &ModuleSet, n: Name) -> Option<usize> {
         let modules = self.modules.as_ref()?;
         let i = self.env.index_of(n)?;
         if let Some(copies) = self.env.copies(n) {
-            let loaded_copies: Vec<usize> = copies.iter().map(|&j| j as usize)
-                .filter(|&j| loaded.contains(modules.of_const(j)))
-                .collect();
-            if loaded_copies.len() <= 1 {
-                return loaded_copies.into_iter().next();
+            let mut single = None;
+            let mut count = 0usize;
+            for &raw in copies {
+                let j = raw as usize;
+                if loaded.contains(modules.of_const(j)) {
+                    single = Some(j);
+                    count += 1;
+                    if count > 1 {
+                        break;
+                    }
+                }
+            }
+            if count <= 1 {
+                return single;
             }
             let rank = modules.import_rank(m);
-            let ranked = |j: usize| rank.get(modules.of_const(j) as usize).map_or(0, |&r| r.wrapping_add(1));
-            let score = |j: usize| {
-                let vis_tier = match modules.seen_as(visible, j, || false) {
-                    Some(false) => 2u8,
-                    Some(true) => 1u8,
-                    None => 0u8,
-                };
-                (vis_tier, ranked(j))
-            };
-            loaded_copies.into_iter().max_by_key(|&j| score(j))
+            self.select_loaded_copy(modules, loaded, Some(visible), &rank, copies)
         } else if loaded.contains(modules.of_const(i)) {
             Some(i)
         } else {
@@ -723,16 +795,41 @@ impl Meta {
     }
 
     /// The constant named `n` the current module's environment has, of a module in its whole import closure or the
-    /// module itself (Lean's import loads them all, its realizations found there): the one it resolves `n` to when
-    /// that one, else the one latest in its import order.
+    /// module itself (Lean's import loads them all, its realizations found there), chosen deterministically by
+    /// visibility tier, import rank, and module name regardless of parallel build order.
     pub fn loaded_copy(&self, n: Name) -> Option<usize> {
         let i = self.env.index_of(n)?;
-        if self.loads_const(i) {
+        let (Some(modules), Some(loaded)) = (self.modules.as_ref(), self.loaded.as_ref()) else {
             return Some(i);
+        };
+        let Some(copies) = self.env.copies(n) else {
+            return loaded.contains(modules.of_const(i)).then_some(i);
+        };
+        let mut single = None;
+        let mut count = 0usize;
+        for &raw in copies {
+            let j = raw as usize;
+            if loaded.contains(modules.of_const(j)) {
+                single = Some(j);
+                count += 1;
+                if count > 1 {
+                    break;
+                }
+            }
         }
-        let ms = self.modules.as_ref();
-        let ranked = |j: usize| ms.and_then(|ms| self.import_rank.get(ms.of_const(j) as usize)).map_or(0, |&r| r.wrapping_add(1));
-        self.env.copies(n)?.iter().map(|&j| j as usize).filter(|&j| self.loads_const(j)).max_by_key(|&j| ranked(j))
+        if count <= 1 {
+            return single;
+        }
+        let computed_rank;
+        let rank: &[u32] = if !self.import_rank.is_empty() {
+            &self.import_rank
+        } else if let Some(cur) = modules.current {
+            computed_rank = modules.import_rank(cur);
+            &computed_rank
+        } else {
+            &[]
+        };
+        self.select_loaded_copy(modules, loaded, self.visible_constants.as_ref(), rank, copies)
     }
     /// Whether the module loads module `m`'s data.
     pub(crate) fn loads_module_data(&self, m: u32) -> bool {
@@ -792,15 +889,10 @@ impl Meta {
         // Each name more than one module defines: the constant this module sees, through its own module or a module
         // that adopted it (`Modules::seen_as`), never another module's. Lean's import adds the modules in import order
         // and a copy replaces an earlier one it subsumes: a copy seen whole replaces its axiom view (`subsumesInfo`),
-        // and of equal forms the one latest in the import order stands, whatever order the build loaded them in.
-        let ranked = |i: usize| self.import_rank.get(modules.of_const(i) as usize).map_or(0, |&r| r.wrapping_add(1));
+        // and of equal forms the one latest in the import order (breaking equal-rank ties from adopted private copies
+        // by module name) stands, whatever order the build loaded them in.
         let repeated: Vec<usize> = self.env.repeated()
-            .filter_map(|(_, is)| {
-                let latest = |whole: bool| is.iter().map(|&i| i as usize)
-                    .filter(|&i| modules.seen_as(&visible, i, || false).is_some_and(|axiom| !axiom || !whole))
-                    .max_by_key(|&i| ranked(i));
-                latest(true).or_else(|| latest(false))
-            })
+            .filter_map(|(_, is)| select_visible_copy(&self.st.names, modules, &visible, &self.import_rank, is))
             .collect();
         for i in repeated {
             self.env.point(i);
@@ -848,14 +940,8 @@ impl Meta {
         self.lasting.begin_module();
         self.hb.units = crate::units::cost();
         self.hb.remainder = 0;
-        let ranked = |i: usize| self.import_rank.get(modules.of_const(i) as usize).map_or(0, |&r| r.wrapping_add(1));
         let repeated: Vec<usize> = self.env.repeated()
-            .filter_map(|(_, is)| {
-                let latest = |whole: bool| is.iter().map(|&i| i as usize)
-                    .filter(|&i| modules.seen_as(&visible, i, || false).is_some_and(|axiom| !axiom || !whole))
-                    .max_by_key(|&i| ranked(i));
-                latest(true).or_else(|| latest(false))
-            })
+            .filter_map(|(_, is)| select_visible_copy(&self.st.names, modules, &visible, &self.import_rank, is))
             .collect();
         for i in repeated {
             self.env.point(i);
@@ -908,6 +994,7 @@ impl Meta {
         let modules = self.modules.as_mut().expect("enter_module_for_restore without the snapshot's modules");
         let m = modules.index(module).unwrap_or_else(|| panic!("module {} not in the environment", self.st.names.display(module)));
         modules.current = Some(m);
+        self.import_rank = Default::default();
         self.kernel_pending.clear();
         self.xcache.clear_answers();
         self.xcands.clear();
@@ -1408,5 +1495,273 @@ mod tests {
         assert!(trie_names.contains(&restored_inst_n), "rebuilt inst_trie must contain restored instance");
         assert!(!trie_names.contains(&local_n1) && !trie_names.contains(&local_n2));
         assert!(!trie_names.contains(&user_local_n1) && !trie_names.contains(&user_local_n2));
+    }
+
+    /// Two independently built sibling modules that both realize the same theorem (behind private imports, or in
+    /// different import-rank positions) must produce the exact same `loaded_copy`, `loaded_copy_in`, and `adopt_const`
+    /// result regardless of which sibling was installed first in parallel build order.
+    #[test]
+    fn loaded_copy_and_adopt_const_are_independent_of_module_install_order() {
+        use crate::env::Block;
+
+        let run = |install_beta_first: bool, direct_private: bool| -> (String, String, String) {
+            let mut meta = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+            let alpha_n = meta.st.names.of("Pkg.Alpha");
+            let beta_n = meta.st.names.of("Pkg.Beta");
+            let mid_a_n = meta.st.names.of("Pkg.MidA");
+            let mid_b_n = meta.st.names.of("Pkg.MidB");
+            let user_n = meta.st.names.of("Pkg.User");
+            let real_n = meta.st.names.of("Origin.stripPis.eq_3");
+            let pf_alpha_n = meta.st.names.of("_private.Pkg.Alpha.0.pf");
+            let pf_beta_n = meta.st.names.of("_private.Pkg.Beta.0.pf");
+            let pf_user_n = meta.st.names.of("_private.Pkg.User.0.pf");
+            let prop = meta.st.prop();
+            let pf_alpha = meta.st.cnst(pf_alpha_n, &[]);
+            let pf_beta = meta.st.cnst(pf_beta_n, &[]);
+            let pf_user = meta.st.cnst(pf_user_n, &[]);
+            let mk_thm = |value: Expr| Const {
+                name: real_n,
+                lparams: vec![],
+                ty: prop,
+                kind: Kind::Thm { value: value.into(), all: Block::Alone },
+                unsafe_: false,
+            };
+
+            let mut modules = Modules::empty();
+            let (a, b) = if install_beta_first {
+                let b = modules.add_module(beta_n, &[], true);
+                let a = modules.add_module(alpha_n, &[], true);
+                (a, b)
+            } else {
+                let a = modules.add_module(alpha_n, &[], true);
+                let b = modules.add_module(beta_n, &[], true);
+                (a, b)
+            };
+            let user_id = if direct_private {
+                // Both siblings are directly privately imported (`Beta` then `Alpha` in header order).
+                modules.add_module(user_n, &[(b, false, false, false), (a, false, false, false)], true)
+            } else {
+                // Both siblings sit behind private imports of `MidA`/`MidB`, so neither is in `User`'s
+                // `header_modules` (`import_rank == u32::MAX` for both, exercising the module-name tie-breaker).
+                let ma = modules.add_module(mid_a_n, &[(a, false, false, false)], true);
+                let mb = modules.add_module(mid_b_n, &[(b, false, false, false)], true);
+                modules.add_module(user_n, &[(ma, true, false, false), (mb, true, false, false)], true)
+            };
+            meta.modules = Some(modules);
+
+            let install_alpha = |meta: &mut Meta| {
+                meta.enter_module(alpha_n);
+                meta.add_const(mk_thm(pf_alpha), Exported::Absent);
+            };
+            let install_beta = |meta: &mut Meta| {
+                meta.enter_module(beta_n);
+                meta.add_const(mk_thm(pf_beta), Exported::Absent);
+            };
+            if install_beta_first {
+                install_beta(&mut meta);
+                install_alpha(&mut meta);
+            } else {
+                install_alpha(&mut meta);
+                install_beta(&mut meta);
+            }
+
+            meta.enter_module(user_n);
+            let loaded = meta.modules.as_ref().unwrap().loaded(user_id);
+            let visible = meta.modules.as_ref().unwrap().visible(user_id);
+            let via_loaded_copy = meta.loaded_copy(real_n).expect("loaded copy");
+            let via_loaded_copy_in = meta.loaded_copy_in(user_id, &loaded, &visible, real_n).expect("loaded copy in");
+            assert_eq!(via_loaded_copy, via_loaded_copy_in);
+            let chosen_mod = |idx: usize| {
+                let ms = meta.modules.as_ref().unwrap();
+                meta.st.names.display(ms.name(ms.of_const(idx)))
+            };
+            let m1 = chosen_mod(via_loaded_copy);
+            let m2 = chosen_mod(via_loaded_copy_in);
+
+            assert!(meta.adopt_const(&mk_thm(pf_user), Exported::Absent));
+            let adopted = meta.env.get(&meta.st, real_n).unwrap();
+            let pf_expr = meta.env.value(&meta.st, adopted).expect("theorem value");
+            let pf_name = meta.st.const_name(pf_expr).unwrap();
+            (m1, m2, meta.st.names.display(pf_name))
+        };
+
+        // Direct private imports (`Beta` then `Alpha`): `Alpha` has higher import rank and must win in both orders.
+        let direct_ab = run(false, true);
+        let direct_ba = run(true, true);
+        assert_eq!(direct_ab, direct_ba);
+        assert_eq!(direct_ab.0, "Pkg.Alpha");
+        assert_eq!(direct_ab.2, "_private.Pkg.Alpha.0.pf");
+
+        // Transitive private imports (both outside `header_modules`, rank ties at 0): lexicographically larger
+        // module name (`Pkg.Beta`) wins deterministically in both install orders.
+        let trans_ab = run(false, false);
+        let trans_ba = run(true, false);
+        assert_eq!(trans_ab, trans_ba);
+        assert_eq!(trans_ab.0, "Pkg.Beta");
+        assert_eq!(trans_ab.2, "_private.Pkg.Beta.0.pf");
+
+        // Restore modes (`enter_module_for_restore` with warm_views=true and warm_views=false +
+        // `ensure_restore_visibility`) must clear any previous module's stale `import_rank` so `loaded_copy`
+        // agrees with `loaded_copy_in` regardless of sibling installation order.
+        let run_restore = |install_beta_first: bool, warm_views: bool| -> (String, String, String) {
+            let mut meta = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+            let alpha_n = meta.st.names.of("Pkg.Alpha");
+            let beta_n = meta.st.names.of("Pkg.Beta");
+            let user_n = meta.st.names.of("Pkg.User");
+            let real_n = meta.st.names.of("Origin.stripPis.eq_3");
+            let pf_alpha_n = meta.st.names.of("_private.Pkg.Alpha.0.pf");
+            let pf_beta_n = meta.st.names.of("_private.Pkg.Beta.0.pf");
+            let pf_user_n = meta.st.names.of("_private.Pkg.User.0.pf");
+            let prop = meta.st.prop();
+            let pf_alpha = meta.st.cnst(pf_alpha_n, &[]);
+            let pf_beta = meta.st.cnst(pf_beta_n, &[]);
+            let pf_user = meta.st.cnst(pf_user_n, &[]);
+            let mk_thm = |value: Expr| Const {
+                name: real_n,
+                lparams: vec![],
+                ty: prop,
+                kind: Kind::Thm { value: value.into(), all: Block::Alone },
+                unsafe_: false,
+            };
+
+            let mut modules = Modules::empty();
+            let (a, b) = if install_beta_first {
+                let b = modules.add_module(beta_n, &[], true);
+                let a = modules.add_module(alpha_n, &[], true);
+                (a, b)
+            } else {
+                let a = modules.add_module(alpha_n, &[], true);
+                let b = modules.add_module(beta_n, &[], true);
+                (a, b)
+            };
+            let user_id = modules.add_module(user_n, &[(b, false, false, false), (a, false, false, false)], true);
+            meta.modules = Some(modules);
+
+            if install_beta_first {
+                meta.enter_module(beta_n);
+                meta.add_const(mk_thm(pf_beta), Exported::Absent);
+                meta.enter_module(alpha_n);
+                meta.add_const(mk_thm(pf_alpha), Exported::Absent);
+            } else {
+                meta.enter_module(alpha_n);
+                meta.add_const(mk_thm(pf_alpha), Exported::Absent);
+                meta.enter_module(beta_n);
+                meta.add_const(mk_thm(pf_beta), Exported::Absent);
+            }
+            // Previous `enter_module` left a nonempty `self.import_rank` for the last sibling!
+            assert!(!meta.import_rank.is_empty());
+
+            meta.enter_module_for_restore(user_n, warm_views);
+            if !warm_views {
+                meta.ensure_restore_visibility();
+            }
+            let loaded = meta.modules.as_ref().unwrap().loaded(user_id);
+            let visible = meta.modules.as_ref().unwrap().visible(user_id);
+            let via_loaded_copy = meta.loaded_copy(real_n).expect("loaded copy");
+            let via_loaded_copy_in = meta.loaded_copy_in(user_id, &loaded, &visible, real_n).expect("loaded copy in");
+            assert_eq!(via_loaded_copy, via_loaded_copy_in);
+            let chosen_mod = |idx: usize| {
+                let ms = meta.modules.as_ref().unwrap();
+                meta.st.names.display(ms.name(ms.of_const(idx)))
+            };
+            let m1 = chosen_mod(via_loaded_copy);
+            let m2 = chosen_mod(via_loaded_copy_in);
+            assert!(meta.adopt_const(&mk_thm(pf_user), Exported::Absent));
+            let adopted = meta.env.get(&meta.st, real_n).unwrap();
+            let pf_expr = meta.env.value(&meta.st, adopted).expect("theorem value");
+            let pf_name = meta.st.const_name(pf_expr).unwrap();
+            (m1, m2, meta.st.names.display(pf_name))
+        };
+
+        for warm_views in [true, false] {
+            let r_ab = run_restore(false, warm_views);
+            let r_ba = run_restore(true, warm_views);
+            assert_eq!(r_ab, r_ba, "warm_views={warm_views}");
+            assert_eq!(r_ab.0, "Pkg.Alpha");
+            assert_eq!(r_ab.2, "_private.Pkg.Alpha.0.pf");
+        }
+
+        // Visible-through-adopters tie: `MidA` adopts private `Alpha`'s copy as `AsIs` and `MidB` adopts private
+        // `Beta`'s copy as `AsIs`. Both copies are visible to `User` while both original owners have rank MAX.
+        // `enter_module`, `enter_module_for_stand_in`, and `loaded_copy` must all agree regardless of install order.
+        let run_adopted_visible = |install_beta_first: bool, stand_in: bool| -> (String, String) {
+            let mut meta = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+            let alpha_n = meta.st.names.of("Pkg.Alpha");
+            let beta_n = meta.st.names.of("Pkg.Beta");
+            let mid_a_n = meta.st.names.of("Pkg.MidA");
+            let mid_b_n = meta.st.names.of("Pkg.MidB");
+            let user_n = meta.st.names.of("Pkg.User");
+            let real_n = meta.st.names.of("Origin.stripPis.eq_3");
+            let pf_alpha_n = meta.st.names.of("_private.Pkg.Alpha.0.pf");
+            let pf_beta_n = meta.st.names.of("_private.Pkg.Beta.0.pf");
+            let prop = meta.st.prop();
+            let pf_alpha = meta.st.cnst(pf_alpha_n, &[]);
+            let pf_beta = meta.st.cnst(pf_beta_n, &[]);
+            let mk_thm = |value: Expr| Const {
+                name: real_n,
+                lparams: vec![],
+                ty: prop,
+                kind: Kind::Thm { value: value.into(), all: Block::Alone },
+                unsafe_: false,
+            };
+
+            let mut modules = Modules::empty();
+            let (a, b) = if install_beta_first {
+                let b = modules.add_module(beta_n, &[], true);
+                let a = modules.add_module(alpha_n, &[], true);
+                (a, b)
+            } else {
+                let a = modules.add_module(alpha_n, &[], true);
+                let b = modules.add_module(beta_n, &[], true);
+                (a, b)
+            };
+            let ma = modules.add_module(mid_a_n, &[(a, false, false, false)], true);
+            let mb = modules.add_module(mid_b_n, &[(b, false, false, false)], true);
+            modules.add_module(user_n, &[(ma, true, false, false), (mb, true, false, false)], true);
+            meta.modules = Some(modules);
+
+            let install_a = |meta: &mut Meta| {
+                meta.enter_module(alpha_n);
+                meta.add_const(mk_thm(pf_alpha), Exported::Absent);
+                meta.enter_module(mid_a_n);
+                assert!(meta.adopt_const(&mk_thm(pf_alpha), Exported::AsIs));
+            };
+            let install_b = |meta: &mut Meta| {
+                meta.enter_module(beta_n);
+                meta.add_const(mk_thm(pf_beta), Exported::Absent);
+                meta.enter_module(mid_b_n);
+                assert!(meta.adopt_const(&mk_thm(pf_beta), Exported::AsIs));
+            };
+            if install_beta_first {
+                install_b(&mut meta);
+                install_a(&mut meta);
+            } else {
+                install_a(&mut meta);
+                install_b(&mut meta);
+            }
+
+            if stand_in {
+                meta.enter_module_for_stand_in(user_n);
+            } else {
+                meta.enter_module(user_n);
+            }
+            let idx_env = meta.env.index_of(real_n).expect("env index");
+            let idx_loaded = meta.loaded_copy(real_n).expect("loaded copy");
+            assert_eq!(idx_env, idx_loaded);
+            let ms = meta.modules.as_ref().unwrap();
+            let owner = meta.st.names.display(ms.name(ms.of_const(idx_env)));
+            let c = meta.env.at(&meta.st, idx_env);
+            let pf_expr = meta.env.value(&meta.st, c).expect("theorem value");
+            let pf_name = meta.st.names.display(meta.st.const_name(pf_expr).unwrap());
+            (owner, pf_name)
+        };
+
+        for stand_in in [false, true] {
+            let v_ab = run_adopted_visible(false, stand_in);
+            let v_ba = run_adopted_visible(true, stand_in);
+            assert_eq!(v_ab, v_ba, "stand_in={stand_in}");
+            assert_eq!(v_ab.0, "Pkg.Beta");
+            assert_eq!(v_ab.1, "_private.Pkg.Beta.0.pf");
+        }
     }
 }

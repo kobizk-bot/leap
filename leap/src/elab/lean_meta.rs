@@ -255,6 +255,7 @@ pub struct MetaHost<C: Core> {
     /// state back (grind's simp calls): the engine terms they hold live until the declaration ends.
     simp_state_caches: Option<(Obj<lean_rt::views::MetaSimpState>, crate::elab::simp::SimpCaches)>,
     grind_simprocs: grind::Simprocs,
+    grind_parents: FxHashMap<usize, grind::ParentIndex>,
     /// Instructions synchronizing the engine and Lean's metavariable contexts in the declaration.
     sync_instr: u64,
     /// The parsing calls in progress and `LeapMeta`'s parser helpers.
@@ -275,6 +276,9 @@ pub struct MetaHost<C: Core> {
     realizing: Vec<Option<crate::name::Name>>,
     /// Whether a command elaborator runs: `addDecl` adds the module's constants.
     command: bool,
+    /// Active non-command Lean frames (`run_term`, `run_tactic`, `messages::run_frame`, `do` handlers,
+    /// snapshot forcing): their environment reads select record layers as a Lean command's do.
+    lean_frames: usize,
     /// Where the auxiliary declarations the running command's Lean code has the native elaborator make start.
     command_aux: usize,
     /// The extensions whose entries become records (`LeapMeta.recordExtensions`), on first use.
@@ -454,6 +458,7 @@ struct TaskCalls<C: Core> {
     info_conv: Option<Box<info::Conv>>,
     realizing: Vec<Option<crate::name::Name>>,
     command: bool,
+    lean_frames: usize,
     command_aux: usize,
     branch_view: crate::meta::BranchState,
     adds_native: Option<String>,
@@ -499,6 +504,7 @@ impl<C: Core> TaskContext<C> {
                 info_conv: None,
                 realizing: h.realizing.clone(),
                 command: h.command,
+                lean_frames: h.lean_frames,
                 command_aux: h.command_aux,
                 branch_view: crate::meta::BranchState { view: h.exts.none_hidden(), aux_revision: 0, found: None },
                 adds_native: h.adds_native.clone(),
@@ -559,7 +565,7 @@ impl<C: Core> TaskContext<C> {
         let h = &mut rt.host;
         let c = &mut self.calls;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut h.$f, &mut c.$f);)* } }
-        fields!(tasks, const_inits, core_depth, simp_runs, parsing, info_conv, realizing, command, command_aux, adds_native, eval_envs,
+        fields!(tasks, const_inits, core_depth, simp_runs, parsing, info_conv, realizing, command, lean_frames, command_aux, adds_native, eval_envs,
             eval_envs_held, term_states, unfold_failure, fresh_marks, message_scope, forward_depth);
         // Native code holds the cell; the task's Lean caller is its value.
         c.core_state = h.replace_core_state(c.core_state.take());
@@ -2207,11 +2213,13 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         simp_congr_cache: None,
         simp_state_caches: None,
         grind_simprocs: grind::Simprocs::default(),
+        grind_parents: FxHashMap::default(),
         sync_instr: 0,
         core_state: Default::default(),
         overlays: Default::default(),
         realizing: Vec::new(),
         command: false,
+        lean_frames: 0,
         command_aux: 0,
         record_exts: None,
         adds_native: None,
@@ -3070,7 +3078,7 @@ impl<C: Core> Meta<C> {
         let elab_fn = closure(rt, f).map_err(tr)?;
         let env0 = env::State::of(spec.borrow().env());
         let roots = rt.host.term_states.roots();
-        let r = lean_rt::calls::run_term(rt, spec, elab_fn, stx, expected, lean_rt::typed::Erased);
+        let r = layers::in_lean_frame(rt, |rt| lean_rt::calls::run_term(rt, spec, elab_fn, stx, expected, lean_rt::typed::Erased));
         boundary::end_term_state_roots(rt, roots);
         let r = r.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t} (in {})", rt.trap_frames())))?;
         let mut ran = frame::finish(rt, &env0, r, epoch0).map_err(tr)?;
@@ -3112,7 +3120,7 @@ impl<C: Core> Meta<C> {
         let env0 = env::State::of(spec.borrow().env());
         let roots = rt.host.term_states.roots();
         let recover = rt.elab().tactic_recover;
-        let r = lean_rt::calls::run_tactic(rt, spec, tac, elaborator, stx, gl, recover, lean_rt::typed::Erased);
+        let r = layers::in_lean_frame(rt, |rt| lean_rt::calls::run_tactic(rt, spec, tac, elaborator, stx, gl, recover, lean_rt::typed::Erased));
         boundary::end_term_state_roots(rt, roots);
         let r = r.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t} (in {})", rt.trap_frames())))?;
         let mut ran = frame::finish(rt, &env0, r, epoch0).map_err(tr)?;
@@ -6111,6 +6119,7 @@ pub fn forget_terms<C: Core>() {
         m.rt.host.simp_bases_cache = None;
         m.rt.host.simp_closest_cache.clear();
         m.rt.host.simproc_bases_cache = None;
+        crate::shared::clear_map(&mut m.rt.host.grind_parents);
         // Retire declaration handles after all host tables above have released their references.
         m.rt.host.hs.end_declaration();
     }

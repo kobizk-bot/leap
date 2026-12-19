@@ -19,3 +19,9 @@ end
 run_cmd do
   let env ← getEnv
   logInfo m!"after {delayedScope.getState env} {customScope.getState env} {customFullScope.getState env}"
+
+/-- info: summaries 17 212 -/
+#guard_msgs in
+run_cmd do
+  let env ← getEnv
+  logInfo m!"summaries {independent.getState env} {summarized.getState env}"

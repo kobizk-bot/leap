@@ -554,7 +554,7 @@ pub(super) fn run_frame<C: Core, T>(
         let ref_stx = syntax::to_lean_owned(&mut rt.host, reference);
         let epoch0 = rt.host.exts.newest_epoch();
         let spec = frame::current_scope_spec(rt, frame::FrameIn { lctx, roots, ref_stx, command: false })?;
-        let out = run(rt, spec.clone())?;
+        let out = super::layers::in_lean_frame(rt, |rt| run(rt, spec.clone()))?;
         let env0 = env::State::of(spec.borrow().env());
         let mut ran = frame::finish(rt, &env0, out, epoch0)?;
         Ok(ran.check().map(|()| ran.value().to_owned()))
@@ -577,7 +577,7 @@ impl<C: Core> Elab<C> {
             let module = rt.elab().module;
             let caller = env::environment(rt, module)?;
             let before = rt.host.exts.newest_epoch();
-            let messages = lean_rt::calls::snapshot_messages(rt, tasks.0, Erased);
+            let messages = super::layers::in_lean_frame(rt, |rt| lean_rt::calls::snapshot_messages(rt, tasks.0, Erased));
             forget_unseen(rt, before, caller.ref_handle()).map_err(Trap)?;
             let messages = messages?;
             if messages.borrow().len() == 0 { return Ok(()); }

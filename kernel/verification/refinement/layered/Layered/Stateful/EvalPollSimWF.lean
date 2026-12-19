@@ -86,6 +86,9 @@ instance : TEUCFrame nbe.Engine.conv_pis.closure where
 instance : TEUCFrame nbe.Engine.conv_lambdas.closure where
   holds := fun t₀ env₀ ctx₀ c => TEUCFrame.holds t₀ env₀ ctx₀ c.2.2.1
 
+instance : TEUCFrame nbe.Engine.conv_structure_eta.closure where
+  holds := fun t₀ env₀ ctx₀ c => TEUCFrame.holds t₀ env₀ ctx₀ c.2.2.2.2.2.1
+
 instance {α β : Type} [TEUCFrame α] [TEUCFrame β] : TEUCFrame (α × β) where
   holds := fun t₀ env₀ ctx₀ p => TEUCFrame.holds t₀ env₀ ctx₀ p.1 ∧ TEUCFrame.holds t₀ env₀ ctx₀ p.2
 
@@ -222,7 +225,8 @@ meta def mentionsTEUCTy (ty : Expr) : Bool :=
   ty.foldConsts false fun c acc =>
     acc || c == ``nbe.Engine || c == ``nbe.Store || c == ``term.Universes ||
       c == ``term.Terms || c == ``env.Environment || c == ``synthetic.Context ||
-      c == ``nbe.Engine.conv_pis.closure || c == ``nbe.Engine.conv_lambdas.closure
+      c == ``nbe.Engine.conv_pis.closure || c == ``nbe.Engine.conv_lambdas.closure ||
+      c == ``nbe.Engine.conv_structure_eta.closure
 
 private meta def unfoldTEUC (e : Expr) : MetaM Expr := do
   let e := e.consumeMData.headBeta
@@ -537,7 +541,13 @@ meta partial def solveTEUC (fuel : Nat) (t₀ env₀ ctx₀ : Expr) (ihInfo : Op
     if let some d := m.discrs[0]? then
       let (discrFVar, hUse, goal) ← goal.withContext do
         if d.isFVar then return (d.fvarId!, h, goal)
-        let (reverted, g1) ← goal.revert #[h]
+        -- Frame facts about the scrutinee follow it into the cases.
+        let frames ← (← getLCtx).foldlM (init := #[]) fun acc ld => do
+          if ld.isImplementationDetail || ld.fvarId == h then return acc
+          let ty ← instantiateMVars ld.type
+          if ty.isAppOf ``TEUCFrame.holds && (ty.find? (· == d)).isSome then return acc.push ld.fvarId
+          return acc
+        let (reverted, g1) ← goal.revert (#[h] ++ frames)
         let (fvs, g2) ← g1.generalize #[{ expr := d, xName? := `discr, hName? := some `hdiscr }]
         let (reintros, g3) ← g2.introNP reverted.size
         let hIdx := reverted.idxOf? h |>.getD 0

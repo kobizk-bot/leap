@@ -267,11 +267,25 @@ elab "names_apply_back_frames" : tactic => withMainContext do
         let xs ← Term.exprToSyntax x
         evalTactic (← `(tactic| try have := $hb $xs (by assumption)))
 
+/-- Unfold the frames of structure-eta closures, which carry the structure's name beside the engine,
+after their writeback functions have been applied. -/
+elab "names_unfold_closure_frames" : tactic => withMainContext do
+  let mut targets : Array Term := #[]
+  for ld in ← getLCtx do
+    if ld.isImplementationDetail then continue
+    let ty ← instantiateMVars ld.type
+    unless ty.isAppOfArity ``KeepsNames.keeps 4 do continue
+    if (← inferType ty.appArg!).isConstOf ``nbe.Engine.conv_structure_eta.closure then
+      targets := targets.push (← Term.exprToSyntax ld.toExpr)
+  unless targets.isEmpty do
+    evalTactic (← `(tactic| try names_simp at $[$targets:term]*))
+
 macro "names_core_normalize" : tactic =>
   `(tactic|
     (try phys_subst_small
      try names_split_pairs
      names_apply_back_frames
+     names_unfold_closure_frames
      names_core_unfold_rel
      try casesm* _ ∧ _
      try phys_subst_small

@@ -14,3 +14,7 @@ end LateOpen
 run_cmd delayedScope.add 2 .global
 run_cmd customScope.add 2 .global
 run_cmd customFullScope.add 2 .global
+
+run_cmd modifyEnv fun env => independent.addEntry env 17
+run_cmd summarized.add 2 .global
+run_cmd summarized.add 3 .global

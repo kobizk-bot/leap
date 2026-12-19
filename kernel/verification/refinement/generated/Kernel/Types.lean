@@ -1770,20 +1770,26 @@ structure scope_backend.PackedMeta where
   flags : Std.U8
   rng : Std.U16
 
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_structure_eta::{closure}]
+    Source: 'src/nbe.rs', lines 6622:19-6640:9 -/
+def nbe.Engine.conv_structure_eta.closure :=
+  nbe.V × nbe.V × nbe.V × Std.Usize × Std.Usize × nbe.Engine × Std.U32 ×
+  Std.U32 × Std.Usize × Std.Usize
+
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_eta::{closure}]
-    Source: 'src/nbe.rs', lines 6566:23-6575:9 -/
+    Source: 'src/nbe.rs', lines 6579:23-6588:9 -/
 def nbe.Engine.conv_eta.closure := nbe.V × nbe.V
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_lambdas::{closure}]
-    Source: 'src/nbe.rs', lines 6517:19-6548:9 -/
+    Source: 'src/nbe.rs', lines 6530:19-6561:9 -/
 def nbe.Engine.conv_lambdas.closure := nbe.V × nbe.V × nbe.Engine × Std.U32
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_pis::{closure}]
-    Source: 'src/nbe.rs', lines 6472:19-6498:9 -/
+    Source: 'src/nbe.rs', lines 6485:19-6511:9 -/
 def nbe.Engine.conv_pis.closure := nbe.V × nbe.V × nbe.Engine × Std.U32
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::telescope_signature::{closure}]
-    Source: 'src/nbe.rs', lines 6460:35-6463:9 -/
+    Source: 'src/nbe.rs', lines 6473:35-6476:9 -/
 def nbe.Engine.telescope_signature.closure := nbe.V × Std.U32
 
 /-- [leap_kernel::nbe::View]
@@ -2381,7 +2387,7 @@ structure nbe.reduction.ReductionCheckpoint where
   local_values : alloc.vec.Vec (Option nbe.V)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quote::{closure}]
-    Source: 'src/nbe.rs', lines 6648:21-6705:9 -/
+    Source: 'src/nbe.rs', lines 6699:21-6756:9 -/
 @[reducible]
 def nbe.Engine.quote.closure := nbe.V
 

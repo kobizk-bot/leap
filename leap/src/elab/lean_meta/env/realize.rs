@@ -690,11 +690,12 @@ pub(super) fn import_root_environment<C: Core>(rt: &mut Rt<H<C>>, root: Name, na
     root_view.forwarded_exts = None;
     root_view.record_layers = Default::default();
     root_view.layered_bases = Default::default();
-    let (visible, project, missing) = view_modules(rt, view);
+    let (visible, mut project, missing) = view_modules(rt, view);
+    let order: Vec<(ModuleId, bool)> = order.iter().map(|(m, private)| (rt.host.exts.intern_module(m), *private)).collect();
+    super::sort_project_by_order(&mut project, &order, &rt.host.exts.module_names.names);
     root_view.visible = Some(visible.into());
     root_view.project = project.into();
     root_view.module_error = missing;
-    let order: Vec<(ModuleId, bool)> = order.iter().map(|(m, private)| (rt.host.exts.intern_module(m), *private)).collect();
     root_view.main_module = order.last().map(|&(m, _)| m);
     root_view.order = order.into();
     root_view.base.clear();
@@ -906,6 +907,7 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, query: bool, f: impl
         let reducibility = std::mem::take(&mut rt.host.reducibility);
         let grind = std::mem::take(&mut rt.host.grind_simprocs);
         let command = std::mem::replace(&mut rt.host.command, false);
+        let lean_frames = std::mem::replace(&mut rt.host.lean_frames, 0);
         let core_state = rt.host.replace_core_state(None);
         let realizing = std::mem::take(&mut rt.host.realizing);
         let adds_native = rt.host.adds_native.take();
@@ -917,6 +919,7 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, query: bool, f: impl
         rt.host.adds_native = adds_native;
         rt.host.realizing = realizing;
         rt.host.replace_core_state(core_state);
+        rt.host.lean_frames = lean_frames;
         rt.host.command = command;
         rt.host.grind_simprocs = grind;
         rt.host.reducibility = reducibility;
@@ -1099,6 +1102,7 @@ pub(super) fn run_in_command_scope<C: Core>(
         let reducibility = std::mem::take(&mut rt.host.reducibility);
         let grind = std::mem::take(&mut rt.host.grind_simprocs);
         let command = std::mem::replace(&mut rt.host.command, false);
+        let lean_frames = std::mem::replace(&mut rt.host.lean_frames, 0);
         let core_state = rt.host.replace_core_state(None);
         let realizing = std::mem::take(&mut rt.host.realizing);
         let adds_native = rt.host.adds_native.take();
@@ -1132,6 +1136,7 @@ pub(super) fn run_in_command_scope<C: Core>(
         rt.host.adds_native = adds_native;
         rt.host.realizing = realizing;
         rt.host.replace_core_state(core_state);
+        rt.host.lean_frames = lean_frames;
         rt.host.command = command;
         rt.host.grind_simprocs = grind;
         rt.host.reducibility = reducibility;

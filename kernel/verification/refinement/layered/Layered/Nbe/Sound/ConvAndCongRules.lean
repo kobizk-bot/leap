@@ -1457,51 +1457,28 @@ theorem sound_convUnit {W : World} {g : GenContextC} {Δ : Ctx}
           exact heta1.symm.trans heta2
       exact Defeq.retype L.hE hΓ he12_ind h1
 
-theorem sound_etaConv {W : World} {g : GenContextC} {Δ : Ctx}
+/-- The saturated case of structure eta: a constructor application with all its parameters and
+fields against `e₁`, both typed at `T`, given the fieldwise conversions. -/
+private theorem etaConv_saturated_sound {W : World} {g : GenContextC} {Δ : Ctx}
     {x : CVal} {c : Std.U32} {cus : List Lvl} {yargs : List CVal}
     {cd : DeclInfo} {induct : Std.U32} {params fields : Std.Usize}
-    {tx ty : CVal} {dir : Bool}
     (hdeclC : W.decl c = some cd)
     (hkindC : cd.kind = .Constructor induct params fields)
     (hnonrec : NonrecStructure W induct)
     (hyargsLenW : yargs.length = params.val + fields.val)
-    (ihVTx : SoundnessMotive W g Δ (.vtype .io x tx))
-    (ihVTy : SoundnessMotive W g Δ (.vtype .io (.neutral (.const c cus .Constructor) yargs) ty))
-    (ihC1 : dir = true → SoundnessMotive W g Δ (.conv tx ty))
-    (ihC2 : dir = false → SoundnessMotive W g Δ (.conv ty tx))
-    (ihEF : SoundnessMotive W g Δ (.etaConvFields x induct 0 (yargs.drop params.val))) :
-    SoundnessMotive W g Δ (.etaConv x (.neutral (.const c cus .Constructor) yargs)) := by
-  intro L hL dep n Γ ρ e₁ e₂ T₁ T₂ hΓ hρ hloc hxB hyB hr1 hr2 h1 h2
+    (ihEF : SoundnessMotive W g Δ (.etaConvFields x induct 0 (yargs.drop params.val)))
+    {L : LogicalWorld}
+    (hLEF : WorldAgreesC W g (Form.inputNames W Δ (.etaConvFields x induct 0 (yargs.drop params.val))) L)
+    (dep : Nat) {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
+    (e₁ e₂ T : Expr L.ζ L.ps.length n)
+    (hΓ : L.E[Γ] ⊢ ok) (hρ : RigidDomBelow ρ.rigid dep) (hloc : LocalsPartialOK W L Γ ρ Δ.locals)
+    (hxB : x.Below dep) (hyB : (CVal.neutral (.const c cus .Constructor) yargs).Below dep)
+    (hr1 : RepC W L Γ ρ x e₁) (hr2 : RepC W L Γ ρ (.neutral (.const c cus .Constructor) yargs) e₂)
+    (he1_ty : L.E[Γ] ⊢ e₁ : T) (he2_ty : L.E[Γ] ⊢ e₂ : T) :
+    L.E[Γ] ⊢ e₁ ≡ e₂ : T := by
   have hPUnit : (L.E.get (Head.here.map L.pre.sigs)).block = Metalean.Checker.Value.PUnit.block :=
     L.punitBlock
-  have hLVTx := hL.of_sub (K₁ := Form.inputNames W Δ (.vtype .io x tx)) (fun z hz => by
-    rcases hz with hz | hz; exact .inl hz; exact .inr (.inl hz))
-  have hLVTy := hL.of_sub (K₁ := Form.inputNames W Δ (.vtype .io (.neutral (.const c cus .Constructor) yargs) ty)) (fun z hz => by
-    rcases hz with hz | hz; exact .inl hz; exact .inr (.inr hz))
-  have hfootTx : ∀ z, CValNames W.node tx z →
-      CFootprint W g (Form.inputNames W Δ (.conv x (.neutral (.const c cus .Constructor) yargs))) z := fun z hz =>
-    (ihVTx.1 z hz).of_sub (fun w hw => by rcases hw with hw | hw; exact .inl hw; exact .inr (.inl hw))
-  have hfootTy : ∀ z, CValNames W.node ty z →
-      CFootprint W g (Form.inputNames W Δ (.conv x (.neutral (.const c cus .Constructor) yargs))) z := fun z hz =>
-    (ihVTy.1 z hz).of_sub (fun w hw => by rcases hw with hw | hw; exact .inl hw; exact .inr (.inr hw))
-  obtain ⟨htxB, tx', htxRep, he1_tx⟩ := ihVTx.2 L hLVTx dep Γ ρ e₁ hΓ hρ hloc hxB hr1 ⟨T₁, h1⟩
-  obtain ⟨htyB, ty', htyRep, he2_ty⟩ := ihVTy.2 L hLVTy dep Γ ρ e₂ hΓ hρ hloc hyB hr2 ⟨T₂, h2⟩
-  obtain ⟨uTx, htxSort⟩ := he1_tx.regular
-  obtain ⟨uTy, htySort⟩ := he2_ty.regular
-  have htx_ty : L.E[Γ] ⊢ tx' ≡ ty' : .sort uTx := by
-    cases hdir : dir with
-    | true =>
-      have hLC := hL.mono (K₁ := Form.inputNames W Δ (.conv tx ty)) (fun z hz => by
-        rcases hz with hz | hz | hz; exact .ofKey (.inl hz); exact hfootTx z hz; exact hfootTy z hz)
-      exact ihC1 hdir L hLC dep Γ ρ tx' ty' (.sort uTx) (.sort uTy)
-        hΓ hρ hloc htxB htyB htxRep htyRep htxSort htySort
-    | false =>
-      have hLC := hL.mono (K₁ := Form.inputNames W Δ (.conv ty tx)) (fun z hz => by
-        rcases hz with hz | hz | hz; exact .ofKey (.inl hz); exact hfootTy z hz; exact hfootTx z hz)
-      have hsym := ihC2 hdir L hLC dep Γ ρ ty' tx' (.sort uTy) (.sort uTx)
-        hΓ hρ hloc htyB htxB htyRep htxRep htySort htxSort
-      exact Defeq.retype L.hE hΓ hsym.symm htxSort
-  have he1_ty : L.E[Γ] ⊢ e₁ : ty' := Defeq.defeqDF htx_ty he1_tx
+  have hL := hLEF
   cases hr2 with
   | @neutral _ _ hc' yargs' hCtorHead hlenYargs hyargsRep =>
     cases hCtorHead with
@@ -1540,9 +1517,9 @@ theorem sound_etaConv {W : World} {g : GenContextC} {Δ : Ctx}
           HC.term.wkClosed.apps (fun v : Fin HC.arity => yargs'[v.val]'(by omega)) :=
         applyArgs_eq_apps HC.term.wkClosed yargs' hyargsLen
       have hsat : L.E[Γ] ⊢ applyArgs HC.term.wkClosed yargs' ≡
-          HC.body.subst (fun v : Fin HC.arity => yargs'[v.val]'(by omega)) : ty' := by
-        have htyHC : L.E[Γ] ⊢ HC.term.wkClosed.apps (fun v : Fin HC.arity => yargs'[v.val]'(by omega)) : ty' := by
-          have h2' : L.E[Γ] ⊢ applyArgs HC.term.wkClosed yargs' : ty' := he2_ty
+          HC.body.subst (fun v : Fin HC.arity => yargs'[v.val]'(by omega)) : T := by
+        have htyHC : L.E[Γ] ⊢ HC.term.wkClosed.apps (fun v : Fin HC.arity => yargs'[v.val]'(by omega)) : T := by
+          have h2' : L.E[Γ] ⊢ applyArgs HC.term.wkClosed yargs' : T := he2_ty
           rwa [hHCapps] at h2'
         have h1' := HC.term_saturate_defeq L.hE hΓ htyHC
         rwa [← hHCapps] at h1'
@@ -1565,7 +1542,7 @@ theorem sound_etaConv {W : World} {g : GenContextC} {Δ : Ctx}
       have hIndEq0 : L.E[Γ] ⊢ .ind η sSort lsFun ps_raw0 hi.elim ≡ .ind η sSort lsFun ps_raw hi.elim :
           .sort (L.E.get η).block.level{lsFun} :=
         Defeq.indDF hps_raw0 (fun j => hi.elim j)
-      have hIndTEq' : TypeEq L.E Γ ty' (.ind η sSort lsFun ps_raw hi.elim) := by
+      have hIndTEq' : TypeEq L.E Γ T (.ind η sSort lsFun ps_raw hi.elim) := by
         have hti : (fun i => ((L.E.get η).block.ctors sSort cIdx).targetIndex lsFun ps_raw0 fds0 i) = hi.elim :=
           funext hi.elim
         rw [hti] at hIndTEq
@@ -1673,12 +1650,6 @@ theorem sound_etaConv {W : World} {g : GenContextC} {Δ : Ctx}
             rw [happsProjEq]
             exact (hetaApps hst).symm
           -- Now equate `applyArgs (applyArgs HC.term.wkClosed pargs') projs ≡ applyArgs (applyArgs HC.term.wkClosed pargs') fargs'` via `ihEF` + `applyArgs_congr`!
-          have hLEF := hL.mono (K₁ := Form.inputNames W Δ (.etaConvFields x induct 0 (yargs.drop params.val))) (fun z hz => by
-            rcases hz with hz | hz | rfl | ⟨v, hv, hvn⟩
-            · exact .ofKey (.inl hz)
-            · exact .ofKey (.inr (.inl hz))
-            · exact .step (.ofKey (.inr (.inr (.neuHead .const)))) (.ctorInduct hdeclC hkindC)
-            · exact .ofKey (.inr (.inr (.neuSpine (List.mem_of_mem_drop hv) hvn))))
           have hdropB : ∀ a ∈ yargs.drop params.val, a.Below dep := fun a ha => by
             cases hyB with | neutral _ h => exact h a (List.mem_of_mem_drop ha)
           have hAppYTy : L.E[Γ] ⊢ applyArgs (applyArgs HC.term.wkClosed pargs') fargs' : .ind η sSort lsFun ps_raw hi.elim := by
@@ -1701,7 +1672,59 @@ theorem sound_etaConv {W : World} {g : GenContextC} {Δ : Ctx}
             rw [← applyArgs_append, ← hySplit]
           rw [hRHS] at hProjToE2
           exact hProjToE1.symm.trans hProjToE2
-      exact Defeq.retype L.hE hΓ he12_ind h1
+      exact Defeq.retype L.hE hΓ he12_ind he1_ty
+
+theorem sound_etaConv {W : World} {g : GenContextC} {Δ : Ctx}
+    {x : CVal} {c : Std.U32} {cus : List Lvl} {yargs : List CVal}
+    {cd : DeclInfo} {induct : Std.U32} {params fields : Std.Usize}
+    {tx ty : CVal} {dir : Bool}
+    (hdeclC : W.decl c = some cd)
+    (hkindC : cd.kind = .Constructor induct params fields)
+    (hnonrec : NonrecStructure W induct)
+    (hyargsLenW : yargs.length = params.val + fields.val)
+    (ihVTx : SoundnessMotive W g Δ (.vtype .io x tx))
+    (ihVTy : SoundnessMotive W g Δ (.vtype .io (.neutral (.const c cus .Constructor) yargs) ty))
+    (ihC1 : dir = true → SoundnessMotive W g Δ (.conv tx ty))
+    (ihC2 : dir = false → SoundnessMotive W g Δ (.conv ty tx))
+    (ihEF : SoundnessMotive W g Δ (.etaConvFields x induct 0 (yargs.drop params.val))) :
+    SoundnessMotive W g Δ (.etaConv x (.neutral (.const c cus .Constructor) yargs)) := by
+  intro L hL dep n Γ ρ e₁ e₂ T₁ T₂ hΓ hρ hloc hxB hyB hr1 hr2 h1 h2
+  have hLVTx := hL.of_sub (K₁ := Form.inputNames W Δ (.vtype .io x tx)) (fun z hz => by
+    rcases hz with hz | hz; exact .inl hz; exact .inr (.inl hz))
+  have hLVTy := hL.of_sub (K₁ := Form.inputNames W Δ (.vtype .io (.neutral (.const c cus .Constructor) yargs) ty)) (fun z hz => by
+    rcases hz with hz | hz; exact .inl hz; exact .inr (.inr hz))
+  have hfootTx : ∀ z, CValNames W.node tx z →
+      CFootprint W g (Form.inputNames W Δ (.conv x (.neutral (.const c cus .Constructor) yargs))) z := fun z hz =>
+    (ihVTx.1 z hz).of_sub (fun w hw => by rcases hw with hw | hw; exact .inl hw; exact .inr (.inl hw))
+  have hfootTy : ∀ z, CValNames W.node ty z →
+      CFootprint W g (Form.inputNames W Δ (.conv x (.neutral (.const c cus .Constructor) yargs))) z := fun z hz =>
+    (ihVTy.1 z hz).of_sub (fun w hw => by rcases hw with hw | hw; exact .inl hw; exact .inr (.inr hw))
+  obtain ⟨htxB, tx', htxRep, he1_tx⟩ := ihVTx.2 L hLVTx dep Γ ρ e₁ hΓ hρ hloc hxB hr1 ⟨T₁, h1⟩
+  obtain ⟨htyB, ty', htyRep, he2_ty⟩ := ihVTy.2 L hLVTy dep Γ ρ e₂ hΓ hρ hloc hyB hr2 ⟨T₂, h2⟩
+  obtain ⟨uTx, htxSort⟩ := he1_tx.regular
+  obtain ⟨uTy, htySort⟩ := he2_ty.regular
+  have htx_ty : L.E[Γ] ⊢ tx' ≡ ty' : .sort uTx := by
+    cases hdir : dir with
+    | true =>
+      have hLC := hL.mono (K₁ := Form.inputNames W Δ (.conv tx ty)) (fun z hz => by
+        rcases hz with hz | hz | hz; exact .ofKey (.inl hz); exact hfootTx z hz; exact hfootTy z hz)
+      exact ihC1 hdir L hLC dep Γ ρ tx' ty' (.sort uTx) (.sort uTy)
+        hΓ hρ hloc htxB htyB htxRep htyRep htxSort htySort
+    | false =>
+      have hLC := hL.mono (K₁ := Form.inputNames W Δ (.conv ty tx)) (fun z hz => by
+        rcases hz with hz | hz | hz; exact .ofKey (.inl hz); exact hfootTy z hz; exact hfootTx z hz)
+      have hsym := ihC2 hdir L hLC dep Γ ρ ty' tx' (.sort uTy) (.sort uTx)
+        hΓ hρ hloc htyB htxB htyRep htxRep htySort htxSort
+      exact Defeq.retype L.hE hΓ hsym.symm htxSort
+  have he1_ty : L.E[Γ] ⊢ e₁ : ty' := Defeq.defeqDF htx_ty he1_tx
+  have hLEF := hL.mono (K₁ := Form.inputNames W Δ (.etaConvFields x induct 0 (yargs.drop params.val))) (fun z hz => by
+    rcases hz with hz | hz | rfl | ⟨v, hv, hvn⟩
+    · exact .ofKey (.inl hz)
+    · exact .ofKey (.inr (.inl hz))
+    · exact .step (.ofKey (.inr (.inr (.neuHead .const)))) (.ctorInduct hdeclC hkindC)
+    · exact .ofKey (.inr (.inr (.neuSpine (List.mem_of_mem_drop hv) hvn))))
+  exact Defeq.retype L.hE hΓ (etaConv_saturated_sound hdeclC hkindC hnonrec hyargsLenW ihEF hLEF
+    dep Γ ρ e₁ e₂ ty' hΓ hρ hloc hxB hyB hr1 hr2 he1_ty he2_ty) h1
 
 theorem sound_etaConvFieldsNil {W : World} {g : GenContextC} {Δ : Ctx}
     {x : CVal} {induct : Std.U32} {f : Nat} :
@@ -1782,6 +1805,227 @@ theorem sound_etaConvFieldsCons {W : World} {g : GenContextC} {Δ : Ctx}
           exact ihRest L hLrest dep Γ ρ projs' args'' hΓ hρ hloc hxB
             (fun v hv => hargsB v (List.mem_cons_of_mem _ hv)) hpl' hfaRest hprojs' htyped'
             j' (Nat.lt_of_succ_lt_succ hj) T hT
+
+/-! ### 4b. Structure Eta for an Under-Applied Constructor (3 rules) -/
+
+theorem sound_etaConvPartial {W : World} {g : GenContextC} {Δ : Ctx}
+    {x : CVal} {c : Std.U32} {cus : List Lvl} {yargs : List CVal} {tx ty : CVal} {dir : Bool}
+    (ihVTx : SoundnessMotive W g Δ (.vtype .io x tx))
+    (ihVTy : SoundnessMotive W g Δ (.vtype .io (.neutral (.const c cus .Constructor) yargs) ty))
+    (ihC1 : dir = true → SoundnessMotive W g Δ (.conv tx ty))
+    (ihC2 : dir = false → SoundnessMotive W g Δ (.conv ty tx))
+    (ihU : SoundnessMotive W g Δ (.etaConvUnder x (.neutral (.const c cus .Constructor) yargs) ty)) :
+    SoundnessMotive W g Δ (.etaConv x (.neutral (.const c cus .Constructor) yargs)) := by
+  intro L hL dep n Γ ρ e₁ e₂ T₁ T₂ hΓ hρ hloc hxB hyB hr1 hr2 h1 h2
+  have hLVTx := hL.of_sub (K₁ := Form.inputNames W Δ (.vtype .io x tx)) (fun z hz => by
+    rcases hz with hz | hz; exact .inl hz; exact .inr (.inl hz))
+  have hLVTy := hL.of_sub (K₁ := Form.inputNames W Δ (.vtype .io (.neutral (.const c cus .Constructor) yargs) ty)) (fun z hz => by
+    rcases hz with hz | hz; exact .inl hz; exact .inr (.inr hz))
+  have hfootTx : ∀ z, CValNames W.node tx z →
+      CFootprint W g (Form.inputNames W Δ (.conv x (.neutral (.const c cus .Constructor) yargs))) z := fun z hz =>
+    (ihVTx.1 z hz).of_sub (fun w hw => by rcases hw with hw | hw; exact .inl hw; exact .inr (.inl hw))
+  have hfootTy : ∀ z, CValNames W.node ty z →
+      CFootprint W g (Form.inputNames W Δ (.conv x (.neutral (.const c cus .Constructor) yargs))) z := fun z hz =>
+    (ihVTy.1 z hz).of_sub (fun w hw => by rcases hw with hw | hw; exact .inl hw; exact .inr (.inr hw))
+  obtain ⟨htxB, tx', htxRep, he1_tx⟩ := ihVTx.2 L hLVTx dep Γ ρ e₁ hΓ hρ hloc hxB hr1 ⟨T₁, h1⟩
+  obtain ⟨htyB, ty', htyRep, he2_ty⟩ := ihVTy.2 L hLVTy dep Γ ρ e₂ hΓ hρ hloc hyB hr2 ⟨T₂, h2⟩
+  obtain ⟨uTx, htxSort⟩ := he1_tx.regular
+  obtain ⟨uTy, htySort⟩ := he2_ty.regular
+  have htx_ty : L.E[Γ] ⊢ tx' ≡ ty' : .sort uTx := by
+    cases hdir : dir with
+    | true =>
+      have hLC := hL.mono (K₁ := Form.inputNames W Δ (.conv tx ty)) (fun z hz => by
+        rcases hz with hz | hz | hz; exact .ofKey (.inl hz); exact hfootTx z hz; exact hfootTy z hz)
+      exact ihC1 hdir L hLC dep Γ ρ tx' ty' (.sort uTx) (.sort uTy)
+        hΓ hρ hloc htxB htyB htxRep htyRep htxSort htySort
+    | false =>
+      have hLC := hL.mono (K₁ := Form.inputNames W Δ (.conv ty tx)) (fun z hz => by
+        rcases hz with hz | hz | hz; exact .ofKey (.inl hz); exact hfootTy z hz; exact hfootTx z hz)
+      have hsym := ihC2 hdir L hLC dep Γ ρ ty' tx' (.sort uTy) (.sort uTx)
+        hΓ hρ hloc htyB htxB htyRep htxRep htySort htxSort
+      exact Defeq.retype L.hE hΓ hsym.symm htxSort
+  have he1_ty : L.E[Γ] ⊢ e₁ : ty' := Defeq.defeqDF htx_ty he1_tx
+  have hLU := hL.mono
+      (K₁ := Form.inputNames W Δ (.etaConvUnder x (.neutral (.const c cus .Constructor) yargs) ty))
+      (fun z hz => by
+        rcases hz with hz | hz | hz | hz
+        · exact .ofKey (.inl hz)
+        · exact .ofKey (.inr (.inl hz))
+        · exact .ofKey (.inr (.inr hz))
+        · exact hfootTy z hz)
+  exact Defeq.retype L.hE hΓ
+    (ihU L hLU dep Γ ρ e₁ e₂ ty' hΓ hρ hloc hxB hyB htyB hr1 hr2 htyRep he1_ty he2_ty) h1
+
+theorem sound_etaConvUnderStep {W : World} {g : GenContextC} {Δ : Ctx}
+    {x y t P D : CVal} {k : Nat} {x' y' t' : CVal}
+    (ihW : SoundnessMotive W g Δ (.whnf t P)) (hpi : IsPi P)
+    (ihD : SoundnessMotive W g Δ (.dom P D))
+    (hxk : x.Below k) (hyk : y.Below k) (hPk : P.Below k) (hDk : D.Below k)
+    (ihAx : SoundnessMotive W g Δ (.apply x (.rigidVar k D) x'))
+    (ihAy : SoundnessMotive W g Δ (.apply y (.rigidVar k D) y'))
+    (ihI : SoundnessMotive W g Δ (.inst P (.rigidVar k D) t'))
+    (ihU : SoundnessMotive W g Δ (.etaConvUnder x' y' t')) :
+    SoundnessMotive W g Δ (.etaConvUnder x y t) := by
+  intro L hL dep n Γ ρ e₁ e₂ T hΓ hρ hloc _ _ htB hr1 hr2 hrT h1 h2
+  -- Footprints of the premises' outputs, inside the inputs `Δ`, `x`, `y`, `t`
+  have hLW : WorldAgreesC W g (Form.inputNames W Δ (.whnf t P)) L :=
+    hL.of_sub (fun c hc => by rcases hc with hc | hc; exact .inl hc; exact .inr (.inr (.inr hc)))
+  have hfootP : ∀ c, CValNames W.node P c →
+      CFootprint W g (Form.inputNames W Δ (.etaConvUnder x y t)) c := fun c hc =>
+    (ihW.1 c hc).of_sub (fun z hz => by rcases hz with hz | hz; exact .inl hz; exact .inr (.inr (.inr hz)))
+  have hLD : WorldAgreesC W g (Form.inputNames W Δ (.dom P D)) L :=
+    hL.mono (fun c hc => by rcases hc with hc | hc; exact .ofKey (.inl hc); exact hfootP c hc)
+  have hfootD : ∀ c, CValNames W.node D c →
+      CFootprint W g (Form.inputNames W Δ (.etaConvUnder x y t)) c := fun c hc =>
+    (ihD.1 c hc).mono (fun z hz => by rcases hz with hz | hz; exact .ofKey (.inl hz); exact hfootP z hz)
+  have hrv : ∀ c, CValNames W.node (.rigidVar k D) c →
+      CFootprint W g (Form.inputNames W Δ (.etaConvUnder x y t)) c := fun c hc => by
+    cases hc with
+    | neuHead hh => cases hh with | rigid hr => exact hfootD c hr
+    | neuSpine ha _ => cases ha
+  have hLAx : WorldAgreesC W g (Form.inputNames W Δ (.apply x (.rigidVar k D) x')) L :=
+    hL.mono (fun c hc => by
+      rcases hc with hc | hc | hc
+      · exact .ofKey (.inl hc)
+      · exact .ofKey (.inr (.inl hc))
+      · exact hrv c hc)
+  have hfootX : ∀ c, CValNames W.node x' c →
+      CFootprint W g (Form.inputNames W Δ (.etaConvUnder x y t)) c := fun c hc =>
+    (ihAx.1 c hc).mono (fun z hz => by
+      rcases hz with hz | hz | hz
+      · exact .ofKey (.inl hz)
+      · exact .ofKey (.inr (.inl hz))
+      · exact hrv z hz)
+  have hLAy : WorldAgreesC W g (Form.inputNames W Δ (.apply y (.rigidVar k D) y')) L :=
+    hL.mono (fun c hc => by
+      rcases hc with hc | hc | hc
+      · exact .ofKey (.inl hc)
+      · exact .ofKey (.inr (.inr (.inl hc)))
+      · exact hrv c hc)
+  have hfootY : ∀ c, CValNames W.node y' c →
+      CFootprint W g (Form.inputNames W Δ (.etaConvUnder x y t)) c := fun c hc =>
+    (ihAy.1 c hc).mono (fun z hz => by
+      rcases hz with hz | hz | hz
+      · exact .ofKey (.inl hz)
+      · exact .ofKey (.inr (.inr (.inl hz)))
+      · exact hrv z hz)
+  have hLI : WorldAgreesC W g (Form.inputNames W Δ (.inst P (.rigidVar k D) t')) L :=
+    hL.mono (fun c hc => by
+      rcases hc with hc | hc | hc
+      · exact .ofKey (.inl hc)
+      · exact hfootP c hc
+      · exact hrv c hc)
+  have hfootT : ∀ c, CValNames W.node t' c →
+      CFootprint W g (Form.inputNames W Δ (.etaConvUnder x y t)) c := fun c hc =>
+    (ihI.1 c hc).mono (fun z hz => by
+      rcases hz with hz | hz | hz
+      · exact .ofKey (.inl hz)
+      · exact hfootP z hz
+      · exact hrv z hz)
+  have hLU : WorldAgreesC W g (Form.inputNames W Δ (.etaConvUnder x' y' t')) L :=
+    hL.mono (fun c hc => by
+      rcases hc with hc | hc | hc | hc
+      · exact .ofKey (.inl hc)
+      · exact hfootX c hc
+      · exact hfootY c hc
+      · exact hfootT c hc)
+  -- `T` reduces to `.forallE D₀ B₀`, the representation of `P`, whose domain is `D'`
+  obtain ⟨uT, hTSort⟩ := h1.regular
+  obtain ⟨hPB, P', hPRep, hTP⟩ := ihW.2 L hLW dep Γ ρ T hΓ hρ hloc htB hrT ⟨.sort uT, hTSort⟩
+  have hTP' := hTP (.sort uT) hTSort
+  obtain ⟨D₀, B₀, rfl⟩ : ∃ D₀ B₀, P' = .forallE D₀ B₀ := by
+    cases P <;> simp [IsPi] at hpi <;> cases hPRep <;> exact ⟨_, _, rfl⟩
+  have ⟨⟨uD, hD₀Sort⟩, ⟨uB, hB₀Sort⟩⟩ := Defeq.forallE_inv hTP'.right
+  obtain ⟨_, D', hDRep, hD₀D⟩ := ihD.2.1 L hLD dep Γ ρ D₀ B₀ hΓ hρ hloc hPB (.inl hPRep) ⟨uD, hD₀Sort⟩
+  have hD₀D' := hD₀D uD hD₀Sort
+  have he1P : L.E[Γ] ⊢ e₁ : .forallE D₀ B₀ := Defeq.defeqDF hTP' h1
+  have he2P : L.E[Γ] ⊢ e₂ : .forallE D₀ B₀ := Defeq.defeqDF hTP' h2
+  -- The extended context `Γ' := Γ.snoc D'` with the rigid variable `k` at its last position
+  let ρ₀ : VarMap L.ζ L.ps.length n := ρ.restrictRigid k
+  have hρ₀ : RigidDomBelow ρ₀.rigid k := RigidDomBelow.restrict
+  have hρ₀Eq : ∀ lvl < k, ρ.rigid lvl = ρ₀.rigid lvl := restrictRigid_agree ρ.rigid k
+  have hr1₀ : RepC W L Γ ρ₀ x e₁ := repC_frame L k Γ ρ ρ₀ x e₁ hxk rfl hρ₀Eq hr1
+  have hr2₀ : RepC W L Γ ρ₀ y e₂ := repC_frame L k Γ ρ ρ₀ y e₂ hyk rfl hρ₀Eq hr2
+  have hPRep₀ : RepC W L Γ ρ₀ P (.forallE D₀ B₀) := repC_frame L k Γ ρ ρ₀ P _ hPk rfl hρ₀Eq hPRep
+  have hDRep₀ : RepC W L Γ ρ₀ D D' := repC_frame L k Γ ρ ρ₀ D D' hDk rfl hρ₀Eq hDRep
+  let Γ' := Γ.snoc D'
+  let ρ' := ρ₀.extendRigid k
+  have hΓ' : L.E[Γ'] ⊢ ok := hΓ.snoc ⟨uD, hD₀D'.right⟩
+  have hρ' : RigidDomBelow ρ'.rigid (k + 1) := hρ₀.extend
+  have hloc' : LocalsPartialOK W L Γ' ρ' Δ.locals := (hloc.restrictRigid (k := k)).extendRigid
+  have hrvB : (CVal.rigidVar k D).Below (k + 1) := CVal.Below.rigidVar hDk
+  have hr1' : RepC W L Γ' ρ' x e₁.wk := hr1₀.wk_extendRigid hxk
+  have hr2' : RepC W L Γ' ρ' y e₂.wk := hr2₀.wk_extendRigid hyk
+  have hPRep' : RepC W L Γ' ρ' P (.forallE D₀.wk (B₀.wkFrom n)) := by
+    simpa [Expr.wk, Expr.wkFrom_forallE (Nat.le_refl n)] using hPRep₀.wk_extendRigid hPk
+  have hrvRep' : RepC W L Γ' ρ' (.rigidVar k D) (.var (Fin.last n)) := RepC.rigidVar hDk hDRep₀
+  have hvarD₀ : L.E[Γ'] ⊢ .var (Fin.last n) : D₀.wk := by
+    have hv : L.E[Γ'] ⊢ .var (Fin.last n) : Γ'.get (Fin.last n) := hΓ'.var (Fin.last n)
+    have hget : Γ'.get (Fin.last n) = D'.wk := by simp [Γ', Ctx.get]
+    rw [hget] at hv
+    exact Defeq.defeqDF (Defeq.wk D' hD₀D').symm hv
+  have hD₀w : L.E[Γ'] ⊢ D₀.wk : .sort uD := Defeq.wk D' hD₀Sort
+  have hB₀w : L.E[Γ'.snoc D₀.wk] ⊢ B₀.wkFrom n : .sort uB := Defeq.wkFrom Γ (.snoc .nil D₀) D' hB₀Sort
+  have hB₀' : L.E[Γ'] ⊢ B₀ : .sort uB := Defeq.snocConv hD₀D' hB₀Sort
+  have hinstB₀ : L.E[Γ'] ⊢ (B₀.wkFrom n).inst (.var (Fin.last n)) : .sort uB := by
+    rw [Expr.inst_wkFrom_last]; exact hB₀'
+  have happ : ∀ {e : Expr L.ζ L.ps.length n}, L.E[Γ] ⊢ e : .forallE D₀ B₀ →
+      L.E[Γ'] ⊢ .app e.wk (.var (Fin.last n)) : B₀ := by
+    intro e he
+    have hw : L.E[Γ'] ⊢ e.wk : .forallE D₀.wk (B₀.wkFrom n) := by
+      have hw := Defeq.wk D' he
+      simpa [Expr.wk, Expr.wkFrom_forallE (Nat.le_refl n)] using hw
+    have h1' := Defeq.appDF hD₀w hB₀w hw hvarD₀ hinstB₀
+    rwa [Expr.inst_wkFrom_last] at h1'
+  have hApp1 := happ he1P
+  have hApp2 := happ he2P
+  -- Both applications and the instantiated codomain, in `Γ'`
+  obtain ⟨hx'B, x'', hx'Rep, hx'Eq⟩ := ihAx.2 L hLAx (k + 1) Γ' ρ' e₁.wk (.var (Fin.last n))
+    hΓ' hρ' hloc' (hxk.mono (Nat.le_succ k)) hrvB hr1' hrvRep' ⟨B₀, hApp1⟩
+  have hx'Eq' := hx'Eq B₀ hApp1
+  obtain ⟨hy'B, y'', hy'Rep, hy'Eq⟩ := ihAy.2 L hLAy (k + 1) Γ' ρ' e₂.wk (.var (Fin.last n))
+    hΓ' hρ' hloc' (hyk.mono (Nat.le_succ k)) hrvB hr2' hrvRep' ⟨B₀, hApp2⟩
+  have hy'Eq' := hy'Eq B₀ hApp2
+  have hPw : L.E[Γ'] ⊢ .forallE D₀.wk (B₀.wkFrom n) : .sort uT := by
+    have hw := Defeq.wk D' hTP'.right
+    simpa [Expr.wk, Expr.wkFrom_forallE (Nat.le_refl n)] using hw
+  obtain ⟨ht'B, t'', ht'Rep, ht'Eq⟩ := (ihI.2 L hLI (k + 1) Γ' ρ' D₀.wk (B₀.wkFrom n) uT
+    hΓ' hρ' hloc' (hPk.mono (Nat.le_succ k)) hrvB hPRep' hPw).1 (.var (Fin.last n)) hvarD₀ (.inl hrvRep')
+  have hB₀t : L.E[Γ'] ⊢ B₀ ≡ t'' : .sort uB := by
+    have h := ht'Eq uB hinstB₀
+    change L.E[Γ'] ⊢ (B₀.wkFrom n).inst (.var (Fin.last n)) ≡ t'' : .sort uB at h
+    rwa [Expr.inst_wkFrom_last] at h
+  -- The applications agree at `t''`, hence at `B₀`
+  have hrec := ihU L hLU (k + 1) Γ' ρ' x'' y'' t'' hΓ' hρ' hloc' hx'B hy'B ht'B hx'Rep hy'Rep ht'Rep
+    (Defeq.defeqDF hB₀t hx'Eq'.right) (Defeq.defeqDF hB₀t hy'Eq'.right)
+  have hbody : L.E[Γ'] ⊢ .app e₁.wk (.var (Fin.last n)) ≡ .app e₂.wk (.var (Fin.last n)) : B₀ :=
+    hx'Eq'.trans ((Defeq.retype L.hE hΓ' hrec hx'Eq'.right).trans hy'Eq'.symm)
+  -- Function eta on both sides, under the binder `D₀`
+  have heta1 : L.E[Γ] ⊢ .lam D₀ (.app e₁.wk (.var (Fin.last n))) ≡ e₁ : .forallE D₀ B₀ :=
+    Defeq.lam_eta_eq ⟨uD, hD₀Sort⟩ he1P (Defeq.snocConv hD₀D'.symm hApp1)
+  have heta2 : L.E[Γ] ⊢ .lam D₀ (.app e₁.wk (.var (Fin.last n))) ≡ e₂ : .forallE D₀ B₀ :=
+    Defeq.lam_eta_eq ⟨uD, hD₀Sort⟩ he2P (Defeq.snocConv hD₀D'.symm hbody)
+  exact Defeq.retype L.hE hΓ (heta1.symm.trans heta2) h1
+
+theorem sound_etaConvUnderDone {W : World} {g : GenContextC} {Δ : Ctx}
+    {x : CVal} {c : Std.U32} {cus : List Lvl} {yargs : List CVal}
+    {cd : DeclInfo} {induct : Std.U32} {params fields : Std.Usize} {t : CVal}
+    (hdeclC : W.decl c = some cd)
+    (hkindC : cd.kind = .Constructor induct params fields)
+    (hnonrec : NonrecStructure W induct)
+    (hyargsLenW : yargs.length = params.val + fields.val)
+    (ihEF : SoundnessMotive W g Δ (.etaConvFields x induct 0 (yargs.drop params.val))) :
+    SoundnessMotive W g Δ (.etaConvUnder x (.neutral (.const c cus .Constructor) yargs) t) := by
+  intro L hL dep n Γ ρ e₁ e₂ T hΓ hρ hloc hxB hyB _ hr1 hr2 _ h1 h2
+  have hLEF := hL.mono (K₁ := Form.inputNames W Δ (.etaConvFields x induct 0 (yargs.drop params.val)))
+    (fun z hz => by
+      rcases hz with hz | hz | rfl | ⟨v, hv, hvn⟩
+      · exact .ofKey (.inl hz)
+      · exact .ofKey (.inr (.inl hz))
+      · exact .step (.ofKey (.inr (.inr (.inl (.neuHead .const))))) (.ctorInduct hdeclC hkindC)
+      · exact .ofKey (.inr (.inr (.inl (.neuSpine (List.mem_of_mem_drop hv) hvn)))))
+  exact etaConv_saturated_sound hdeclC hkindC hnonrec hyargsLenW ihEF hLEF
+    dep Γ ρ e₁ e₂ T hΓ hρ hloc hxB hyB hr1 hr2 h1 h2
 
 /-! ### 5. Spines Base & Argument Conversion (2 rules) -/
 

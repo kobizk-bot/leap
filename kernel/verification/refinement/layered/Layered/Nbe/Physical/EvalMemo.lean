@@ -1239,7 +1239,7 @@ private noncomputable abbrev evalUnderArgsMutMember :=
 /-- The fallback extends the environment over the selected arguments before memoizing evaluation. -/
 private noncomputable abbrev evalUnderArgsFallback (en : nbe.Engine) (env1 : nbe.EnvId)
     (pushed : Slice nbe.V) (n : Usize) (body : U32) (bp : scope_backend.PackedNode) :
-    MBody pureSignature (Fin 147) Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
+    MBody pureSignature (Fin 150) Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
       Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
       (core.result.Result nbe.V nbe.Fail × nbe.Engine × nbe.EnvId × Usize) :=
   (MBody.lift (core.slice.index.Slice.index

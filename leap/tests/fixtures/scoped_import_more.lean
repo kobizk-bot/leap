@@ -23,3 +23,10 @@ end LateOpen
 run_cmd delayedScope.add 4 .global
 run_cmd customScope.add 4 .global
 run_cmd customFullScope.add 4 .global
+
+/-- info: summaries 17 105 -/
+#guard_msgs in
+run_cmd do
+  let env ← getEnv
+  logInfo m!"summaries {independent.getState env} {summarized.getState env}"
+run_cmd summarized.add 7 .global

@@ -9401,7 +9401,11 @@ mod tests {
         );
         assert_eq!(line, expected);
         assert!(line.starts_with("leap "));
-        assert!(line.contains(&format!(", Lean {}, artifact format ", super::LEAN_VERSION)));
+        let pin = include_str!("../lean-meta/lean-toolchain").trim();
+        assert_eq!(super::TOOLCHAIN, pin);
+        let version = pin.strip_prefix("leanprover/lean4:v").unwrap();
+        assert_eq!(lean_rt::region::lean_version(), version);
+        assert!(line.contains(&format!(", Lean {version}, artifact format ")));
     }
 
     #[test]
