@@ -454,7 +454,9 @@ fn trivial_expands_as_its_macro() {
 /// Lean tactics read the same scoped simproc erasures as native `simp`.
 #[test]
 fn scoped_simproc_erasure_is_visible_to_lean_tactics() {
-    check_project(&[("CompPoly", include_str!("../fixtures/scoped_simproc_erasure.lean"))]);
+    let project = check_project(&[("CompPoly", include_str!("../fixtures/scoped_simproc_erasure.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    assert_eq!(messages.matches("dupLogProc fired").count(), 2, "expected dupLogProc to fire once per example:\n{messages}");
 }
 
 /// A hypothesis whose statement applies a `let`-bound predicate rewrites the predicate's occurrences to `True`, with or

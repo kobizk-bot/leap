@@ -1169,20 +1169,18 @@ fn is_registered_simproc_ext(
     registered.contains(&alias)
 }
 
-fn install_simproc_tables(ctx: &mut SimpCtx, tables: Vec<(bool, crate::elab::simp::SimprocTable)>) {
-    for (is_default, table) in tables {
-        if table.procs.is_empty() {
-            continue;
-        }
-        ctx.simprocs |= is_default;
-        for sp in table.procs.iter() {
-            if sp.native && !table.erased.contains(&sp.name) {
-                ctx.listed_simprocs.insert(sp.name);
-                ctx.native_phases.insert((sp.name, sp.post));
-            }
-        }
-        ctx.lean_simproc_tables.push(table);
+fn install_simproc_table(ctx: &mut SimpCtx, is_default: bool, natives: &[(Name, bool)], table: crate::elab::simp::SimprocTable) {
+    if table.procs.is_empty() {
+        return;
     }
+    ctx.simprocs |= is_default;
+    for &(n, post) in natives {
+        if !table.erased.contains(&n) {
+            ctx.listed_simprocs.insert(n);
+            ctx.native_phases.insert((n, post));
+        }
+    }
+    ctx.lean_simproc_tables.push(table);
 }
 
 /// Apply ordered `SimprocArg` erasure/re-addition semantics (`Elab/Tactic/Simp.lean:444–471`,
@@ -1192,9 +1190,12 @@ fn install_simproc_tables(ctx: &mut SimpCtx, tables: Vec<(bool, crate::elab::sim
 /// - `tables[1..]` holds each resolved `Ext` table in order (matching `getSimprocExtension?`).
 /// - Replaying `actions` updates only `.erased` sets: `Ext` activates the next table, `Erase(n)`
 ///   erases `n` from tables `0..active`, and `Add { name, .. }` removes `name` from `tables[0].erased`.
+/// - Explicit `Add` names that survive `tables[0].erased` are kept in `ctx.listed_simprocs` /
+///   `ctx.native_phases` so non-`sp.native` native fast paths (`reduceBEq`, `reduceOrd`, `reduceCtorIdx`,
+///   literal dsimprocs) still dispatch via `simproc_listed`.
 fn apply_simproc_action_erasures(
     ctx: &mut SimpCtx,
-    mut tables: Vec<(bool, crate::elab::simp::SimprocTable)>,
+    mut tables: Vec<(bool, &[(Name, bool)], crate::elab::simp::SimprocTable)>,
     ext_active: &[bool],
     actions: &[crate::elab::simp_args::SimprocArg],
 ) {
@@ -1213,15 +1214,15 @@ fn apply_simproc_action_erasures(
                 ext_pos += 1;
             }
             SimprocArg::Erase(n) => {
-                for (_, table) in &mut tables[..active] {
+                for (_, _, table) in &mut tables[..active] {
                     if !table.erased.contains(&n) {
                         Rc::make_mut(&mut table.erased).insert(n);
                     }
                 }
             }
             SimprocArg::Add { name, .. } => {
-                if tables[0].1.erased.contains(&name) {
-                    Rc::make_mut(&mut tables[0].1.erased).remove(&name);
+                if tables[0].2.erased.contains(&name) {
+                    Rc::make_mut(&mut tables[0].2.erased).remove(&name);
                 }
             }
         }
@@ -1230,7 +1231,18 @@ fn apply_simproc_action_erasures(
     ctx.erased_simprocs.clear();
     ctx.listed_simprocs.clear();
     ctx.native_phases.clear();
-    install_simproc_tables(ctx, tables);
+    let base_erased = tables[0].2.erased.clone();
+    for (is_default, natives, table) in tables {
+        install_simproc_table(ctx, is_default, natives, table);
+    }
+    for &action in actions {
+        if let SimprocArg::Add { name, post } = action
+            && !base_erased.contains(&name)
+        {
+            ctx.listed_simprocs.insert(name);
+            ctx.native_phases.insert((name, post));
+        }
+    }
 }
 
 /// Add the simprocs `s` gives to `ctx`: each table stays separate in `ctx.lean_simproc_tables` with its own
@@ -1242,7 +1254,7 @@ fn add_simprocs(ctx: &mut SimpCtx, s: &SimprocsOf) {
         return;
     }
     let table = simproc_table_of(s);
-    install_simproc_tables(ctx, vec![(s.default, table)]);
+    install_simproc_table(ctx, s.default, &s.natives, table);
 }
 
 /// The entries of every node of a `DiscrTree` (its root map), together with whether each entry came
@@ -2118,6 +2130,10 @@ impl<C: Core> Elab<C> {
                     };
                     add_simprocs(ctx, &s);
                 }
+                for &(name, post) in &listed {
+                    ctx.listed_simprocs.insert(name);
+                    ctx.native_phases.insert((name, post));
+                }
             } else {
                 let map_val = map.borrow().get_owned();
                 let registered_exts: rustc_hash::FxHashSet<Name> = hashmap_entries(map_val.borrow())
@@ -2127,14 +2143,15 @@ impl<C: Core> Elab<C> {
                 let ext_active: Vec<bool> = sets.iter()
                     .map(|&n| is_registered_simproc_ext(&mut rt.elab().m.st().names, &registered_exts, n))
                     .collect();
-                let mut tables = Vec::with_capacity(simprocs.len());
+                let mut fetched = Vec::with_capacity(simprocs.len());
                 for sp in simprocs.iter() {
                     let s = match cached_simprocs_of(rt, sp, &sp_bases) {
                         Ok(s) => s,
                         Err(m) => return Ok(Err(crate::meta::Ex::error(m))),
                     };
-                    tables.push((s.default, simproc_table_of(&s)));
+                    fetched.push(s);
                 }
+                let tables: Vec<_> = fetched.iter().map(|s| (s.default, s.natives.as_slice(), simproc_table_of(s))).collect();
                 apply_simproc_action_erasures(ctx, tables, &ext_active, actions);
             }
             if rt.trace_frames {
@@ -2734,22 +2751,23 @@ mod tests {
             post: crate::meta::discr::Trie::new(),
             erased: Default::default(),
         };
+        let ext_natives = [(reduce_ite, false)];
         let ext_table = || {
             let s = SimprocsOf {
                 default: true,
                 erased: vec![],
-                natives: vec![(reduce_ite, false)],
+                natives: ext_natives.to_vec(),
                 procs: vec![mk_ite()],
                 indexes: Default::default(),
             };
-            (true, simproc_table_of(&s))
+            (true, ext_natives.as_slice(), simproc_table_of(&s))
         };
 
         // `[-reduceIte, simp]`: erase hits only table 0, so later `simp` (`simprocAttr`) table stays active.
         let mut ctx1 = SimpCtx::new(Vec::new(), SimpCfg::default());
         apply_simproc_action_erasures(
             &mut ctx1,
-            vec![(false, empty_table()), ext_table()],
+            vec![(false, &[], empty_table()), ext_table()],
             &[true],
             &[SimprocArg::Erase(reduce_ite), SimprocArg::Ext(simp_attr)],
         );
@@ -2762,7 +2780,7 @@ mod tests {
         let mut ctx2 = SimpCtx::new(Vec::new(), SimpCfg::default());
         apply_simproc_action_erasures(
             &mut ctx2,
-            vec![(false, empty_table()), ext_table()],
+            vec![(false, &[], empty_table()), ext_table()],
             &[true],
             &[SimprocArg::Ext(simp_attr), SimprocArg::Erase(reduce_ite)],
         );
@@ -2772,8 +2790,8 @@ mod tests {
 
         // `[simprocAttr, -reduceIte, reduceIte]`: `tables[0]` already has `reduceIte` from Lean's `simprocsArray`,
         // and replaying restores `reduceIte` on table 0 only.
-        let base_with_ite = (false, simproc_table_of(&SimprocsOf {
-            default: false, erased: vec![], natives: vec![(reduce_ite, false)], procs: vec![mk_ite()], indexes: Default::default(),
+        let base_with_ite = (false, ext_natives.as_slice(), simproc_table_of(&SimprocsOf {
+            default: false, erased: vec![], natives: ext_natives.to_vec(), procs: vec![mk_ite()], indexes: Default::default(),
         }));
         let mut ctx3 = SimpCtx::new(Vec::new(), SimpCfg::default());
         apply_simproc_action_erasures(
@@ -2786,6 +2804,35 @@ mod tests {
         assert!(!ctx3.lean_simproc_tables[0].erased.contains(&reduce_ite));
         assert!(ctx3.lean_simproc_tables[1].erased.contains(&reduce_ite));
         assert!(ctx3.listed_simprocs.contains(&reduce_ite));
+
+        // Explicit non-`sp.native` `Add` (`reduceBEq`) survives in `listed_simprocs` unless erased after.
+        let reduce_beq = names.of("reduceBEq");
+        let mk_beq = LeanSimproc {
+            name: reduce_beq, post: true, dsimp: false, native: false, forced: false,
+            keys: vec![Key::Const(Name(31), 1), Key::Star],
+            h: Rc::new(LeanFn { f: Obj::scalar(0) }),
+        };
+        let base_with_beq = || (false, [].as_slice(), simproc_table_of(&SimprocsOf {
+            default: false, erased: vec![], natives: vec![], procs: vec![mk_beq.clone()], indexes: Default::default(),
+        }));
+        let mut ctx4 = SimpCtx::new(Vec::new(), SimpCfg::default());
+        apply_simproc_action_erasures(
+            &mut ctx4,
+            vec![base_with_beq()],
+            &[],
+            &[SimprocArg::Erase(reduce_beq), SimprocArg::Add { name: reduce_beq, post: true }],
+        );
+        assert!(ctx4.listed_simprocs.contains(&reduce_beq));
+        assert!(ctx4.native_phases.contains(&(reduce_beq, true)));
+
+        let mut ctx5 = SimpCtx::new(Vec::new(), SimpCfg::default());
+        apply_simproc_action_erasures(
+            &mut ctx5,
+            vec![base_with_beq()],
+            &[],
+            &[SimprocArg::Add { name: reduce_beq, post: true }, SimprocArg::Erase(reduce_beq)],
+        );
+        assert!(!ctx5.listed_simprocs.contains(&reduce_beq));
     }
 
     #[test]

@@ -94,11 +94,28 @@ simproc dupLogProc (perTableTag _) := fun e => do
     logInfo "dupLogProc fired"
   return .continue
 
-example : perTableTag 5 = perTableTag 5 := by
-  simp only [dupLogProc, dupLogProc]
+example : perTableTag 5 = 0 := by
+  try simp only [dupLogProc, dupLogProc]
+  rfl
 
-example : perTableTag 5 = perTableTag 5 := by
-  simp [-dupLogProc, dupLogProc]
+example : perTableTag 5 = 0 := by
+  try simp [-dupLogProc, dupLogProc]
+  rfl
+
+-- Explicit `reduceBEq` must preserve `listed_simprocs` for locally defined `@[method_specs]` BEq instances.
+inductive PerTableBox where
+  | mk : Nat → PerTableBox
+  deriving BEq
+
+example (x : Nat) : (PerTableBox.mk x == PerTableBox.mk x) = (x == x) := by
+  simp only [reduceBEq]
+
+example (x : Nat) : (PerTableBox.mk x == PerTableBox.mk x) = (x == x) := by
+  simp only [-reduceBEq, reduceBEq]
+
+example (x : Nat) : (PerTableBox.mk x == PerTableBox.mk x) = (x == x) := by
+  fail_if_success simp only [reduceBEq, -reduceBEq]
+  simp only [reduceBEq]
 
 example : True := by
   run_tac do
