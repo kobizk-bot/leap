@@ -1418,7 +1418,7 @@ impl Obj {
     pub fn take_ctor_field(mut self, i: usize, n: u32) -> Result<Obj, Obj> {
         let Some((h, fields)) = self.borrow().ctor_header_and_fields() else { return Err(self); };
         let v = if h.rc.load(Ordering::Relaxed) == 1 {
-            let (_, objs) = self.ctor_fields_mut_raw(false).expect("exclusive constructor");
+            let (_, objs) = self.ctor_fields_mut().expect("exclusive constructor");
             let old = std::mem::replace(&mut objs[i], bx(0));
             let v = Obj(old, std::marker::PhantomData);
             if n > 1 { v.borrow().retain_n(n - 1); }
@@ -1448,10 +1448,7 @@ impl Obj {
     #[track_caller]
     pub fn array_replace<F>(&mut self, i: usize, v: Obj<F>) -> Obj {
         if self.borrow().array_len().is_none_or(|n| i >= n) || !self.is_exclusive() { misuse("replacing an element", self.0); }
-        let (ah, init, _) = self.array_parts_mut_raw(false);
-        if ah.header.is_visited() && !try_mark_task_safe(v.borrow().erase()) {
-            ah.header.forget_children();
-        }
+        let (_, init, _) = self.array_parts_mut();
         let old = std::mem::replace(&mut init[i], v.into_raw());
         Obj(old, std::marker::PhantomData)
     }
@@ -1481,11 +1478,8 @@ impl Obj {
     #[track_caller]
     pub fn set_field_unowned(&mut self, i: usize, v: Obj) {
         let o = self.0;
-        let Some((h, objs)) = self.ctor_fields_mut_raw(false) else { misuse("setting a field", o); };
+        let Some((_, objs)) = self.ctor_fields_mut() else { misuse("setting a field", o); };
         let Some(slot) = objs.get_mut(i) else { misuse("setting a field", o); };
-        if h.is_visited() && !try_mark_task_safe(v.borrow()) {
-            h.forget_children();
-        }
         let raw = v.into_raw();
         watch(o, "ctor_set");
         watch(raw, "stored by ctor_set");
@@ -1496,7 +1490,7 @@ impl Obj {
     #[track_caller]
     pub fn set_tag(&mut self, tag: u8) {
         assert!(tag <= MAX_CTOR_TAG, "valid constructor tag");
-        let Some((h, _)) = self.ctor_fields_mut_raw(false) else { misuse("setting a constructor tag", self.0); };
+        let Some((h, _)) = self.ctor_fields_mut() else { misuse("setting a constructor tag", self.0); };
         h.tag = tag;
     }
 }
@@ -1513,11 +1507,6 @@ impl<T> Obj<T> {
     /// Exclusive mutable access to a constructor's `(header, object_fields)`.
     #[inline(always)]
     fn ctor_fields_mut(&mut self) -> Option<(&mut Header, &mut [O])> {
-        self.ctor_fields_mut_raw(true)
-    }
-    /// Exclusive mutable access to a constructor's `(header, object_fields)`, clearing the task-visited bit when `forget`.
-    #[inline(always)]
-    fn ctor_fields_mut_raw(&mut self, forget: bool) -> Option<(&mut Header, &mut [O])> {
         if !self.is_exclusive() { return None; }
         check_live(self.0, "ctor_fields_mut");
         let base = self.0 as *mut u8;
@@ -1526,7 +1515,7 @@ impl<T> Obj<T> {
         unsafe {
             let h = &mut *self.0;
             if h.tag > MAX_CTOR_TAG { return None; }
-            if forget { h.forget_children(); }
+            h.forget_children();
             let objs = std::slice::from_raw_parts_mut(base.add(layout::HEADER as usize) as *mut O, h.other as usize);
             Some((h, objs))
         }
@@ -1554,11 +1543,6 @@ impl<T> Obj<T> {
     /// Exclusive mutable access to an array's `(header, initialized_elems, spare_capacity)`.
     #[inline(always)]
     fn array_parts_mut(&mut self) -> (&mut ArrayHeader, &mut [O], &mut [std::mem::MaybeUninit<O>]) {
-        self.array_parts_mut_raw(true)
-    }
-    /// Exclusive mutable access to an array's `(header, initialized_elems, spare_capacity)`, clearing the task-visited bit when `forget`.
-    #[inline(always)]
-    fn array_parts_mut_raw(&mut self, forget: bool) -> (&mut ArrayHeader, &mut [O], &mut [std::mem::MaybeUninit<O>]) {
         assert!(!is_scalar(self.0) && self.is_exclusive(), "mutating a shared or scalar array");
         check_live(self.0, "array_parts_mut");
         let base = self.0 as *mut u8;
@@ -1567,7 +1551,7 @@ impl<T> Obj<T> {
         unsafe {
             let ah = &mut *(base as *mut ArrayHeader);
             assert_eq!(ah.header.tag, ARRAY, "an array");
-            if forget { ah.header.forget_children(); }
+            ah.header.forget_children();
             let (len, cap) = (ah.size, ah.capacity);
             let data = base.add(layout::ARRAY_DATA as usize);
             let init = std::slice::from_raw_parts_mut(data as *mut O, len);
@@ -1625,11 +1609,8 @@ impl<T> Obj<T> {
     #[track_caller]
     pub(crate) fn replace_field(&mut self, i: usize, v: Obj) -> Obj {
         let o = self.0;
-        let Some((h, objs)) = self.ctor_fields_mut_raw(false) else { misuse("replacing a field", o); };
+        let Some((_, objs)) = self.ctor_fields_mut() else { misuse("replacing a field", o); };
         let Some(slot) = objs.get_mut(i) else { misuse("replacing a field", o); };
-        if h.is_visited() && !try_mark_task_safe(v.borrow()) {
-            h.forget_children();
-        }
         let raw = v.into_raw();
         watch(o, "ctor_set");
         watch(raw, "stored by ctor_set");
@@ -2554,7 +2535,7 @@ impl<'a, T> Ref<'a, T> {
         let r = self.erase();
         let Some(h) = r.header() else { return 0; };
         let sz = if h.tag <= MAX_CTOR_TAG {
-            h.cs_sz.load(Ordering::Relaxed) as usize
+            h.heap_size() as usize
         } else {
             match h.tag {
                 ARRAY => 24 + 8 * r.array_cap(),
@@ -2562,7 +2543,7 @@ impl<'a, T> Ref<'a, T> {
                 STRING => 32 + r.str_capacity(),
                 CLOSURE => 24 + 8 * r.closure_parts().expect("closure").0.fixed as usize,
                 PROMISE | REF | THUNK | TASK => if h.other == CELL_CONTEXT_MARK { 32 } else { 24 },
-                EXTERNAL => h.cs_sz.load(Ordering::Relaxed) as usize,
+                EXTERNAL => h.size() as usize,
                 MPZ => 8 + std::mem::size_of::<BigInt>(),
                 t => unreachable!("byte size of an object with tag {t}"),
             }
@@ -2779,8 +2760,8 @@ impl SpanLookup<'_> {
 }
 
 /// Whether a non-scalar, non-immutable heap object `r` is already a no-op for `mark_task_shared`:
-/// persistent/MT (`rc <= 0`), leaf (`STRING`/`MPZ`/`SCALAR_ARRAY`/`PROMISE`/`EXTERNAL`), 0-field
-/// constructor, already-visited compound (`cs_sz & 1 != 0`), already-task-shared cell, or non-local task.
+/// persistent/MT (`rc <= 0`), leaf (`STRING`/`MPZ`/`SCALAR_ARRAY`/`PROMISE`/`EXTERNAL`), empty
+/// compound, already-visited compound (`cs_sz & 1 != 0`), already-task-shared cell, or non-local task.
 #[inline(always)]
 fn is_task_shared_node_done(r: Ref<'_>) -> bool {
     let h = r.header().expect("a heap object");
@@ -2790,8 +2771,10 @@ fn is_task_shared_node_done(r: Ref<'_>) -> bool {
     let tag = h.tag;
     if tag <= MAX_CTOR_TAG {
         h.other == 0 || h.is_visited()
-    } else if tag == ARRAY || tag == CLOSURE {
-        h.is_visited()
+    } else if tag == ARRAY {
+        h.is_visited() || r.array_parts().is_none_or(|(_, f)| f.is_empty())
+    } else if tag == CLOSURE {
+        h.is_visited() || r.closure_parts().is_none_or(|(_, f)| f.is_empty())
     } else if tag == THUNK || tag == REF {
         r.is_task_shared_cell()
     } else if tag == TASK {
@@ -2801,122 +2784,52 @@ fn is_task_shared_node_done(r: Ref<'_>) -> bool {
     }
 }
 
-/// Whether child `c` needs to be visited by `mark_task_shared`, skipping scalars, immutable ranges,
-/// persistent/MT objects, leaves, and already-visited nodes without pushing them onto the work stack.
+/// Mark `c` as visited/task-shared on entry, returning `true` iff its children still need traversal.
+/// Marking on push prevents duplicate DAG references from entering the worklist and avoids re-checking
+/// popped nodes.
 #[inline(always)]
-fn needs_task_share(c: Ref<'_>, imm: &mut SpanLookup<'_>) -> bool {
+fn enter_task_share(c: Ref<'_>, imm: &mut SpanLookup<'_>) -> bool {
     if c.is_scalar() || imm.is_immutable(c.addr()) {
         return false;
     }
-    !is_task_shared_node_done(c)
-}
-
-/// Check whether `v` can be written into an already-visited container without clearing the container's
-/// `cs_sz & 1` task-visited mark. Returns `true` ONLY when `v` has no reachable unshared local
-/// `THUNK`, `REF`, or `TASK` (so marking up to a small bounded number of pure compound nodes in `v`
-/// is 100% observationally invisible — never touching any `THUNK`, `REF`, or `TASK`).
-#[inline(always)]
-fn try_mark_task_safe(v: Ref<'_>) -> bool {
-    if v.is_scalar() {
-        return true;
-    }
-    let max = IMMUTABLE_MAX.load(Ordering::Acquire);
-    if max != 0 {
-        let addr = v.addr();
-        if addr < max && addr >= IMMUTABLE_MIN.load(Ordering::Acquire) {
-            return try_mark_task_safe_slow(v);
-        }
-    }
-    if is_task_shared_node_done(v) {
-        return true;
-    }
-    let h = v.header().expect("a heap object");
-    if matches!(h.tag, THUNK | REF | TASK) {
+    let h = c.header().expect("a heap object");
+    if h.rc.load(Ordering::Relaxed) <= 0 {
         return false;
     }
-    try_mark_task_safe_slow(v)
-}
-
-#[cold]
-fn try_mark_task_safe_slow(root: Ref<'_>) -> bool {
-    const MAX_COMPOUNDS: usize = 16;
-    const MAX_FIELDS: usize = 32;
-    const MAX_TODO: usize = 64;
-    let mut imm = SpanLookup::new();
-    let mut todo: smallvec::SmallVec<[Ref<'_>; 32]> = smallvec::SmallVec::new();
-    let mut marked: smallvec::SmallVec<[&Header; MAX_COMPOUNDS]> = smallvec::SmallVec::new();
-    todo.push(root);
-    while let Some(r) = todo.pop() {
-        if r.is_scalar() || imm.is_immutable(r.addr()) {
-            continue;
-        }
-        let h = r.header().expect("a heap object");
-        if h.rc.load(Ordering::Relaxed) <= 0 {
-            continue;
-        }
-        let tag = h.tag;
-        let fields: &[Ref<'_>] = if tag <= MAX_CTOR_TAG {
-            if h.other == 0 || h.is_visited() {
-                continue;
-            }
-            let Some((_, f)) = r.ctor_header_and_fields() else { continue };
-            f
-        } else if tag == ARRAY {
-            if h.is_visited() {
-                continue;
-            }
-            let Some((_, f)) = r.array_parts() else { continue };
-            if f.len() > MAX_FIELDS {
-                for m in marked { m.forget_children(); }
+    let tag = h.tag;
+    if tag <= MAX_CTOR_TAG {
+        h.other != 0 && h.visit_children()
+    } else if tag == ARRAY {
+        c.array_parts().is_some_and(|(_, f)| !f.is_empty()) && h.visit_children()
+    } else if tag == CLOSURE {
+        c.closure_parts().is_some_and(|(_, f)| !f.is_empty()) && h.visit_children()
+    } else if tag == THUNK || tag == REF {
+        if let Some(ctx) = c.cell_context_atomic() {
+            let old = ctx.load(Ordering::Relaxed);
+            if old & TASK_SHARED_CELL != 0 {
                 return false;
             }
-            f
-        } else if tag == CLOSURE {
-            if h.is_visited() {
-                continue;
-            }
-            let Some((_, f)) = r.closure_parts() else { continue };
-            if f.len() > MAX_FIELDS {
-                for m in marked { m.forget_children(); }
-                return false;
-            }
-            f
-        } else if tag == THUNK || tag == REF {
-            if r.is_task_shared_cell() {
-                continue;
-            }
-            for m in marked { m.forget_children(); }
-            return false;
-        } else if tag == TASK {
-            if r.task_context_atomic().is_none_or(|c| c.load(Ordering::Relaxed) & LOCAL_TASK_RESULT == 0) {
-                continue;
-            }
-            for m in marked { m.forget_children(); }
-            return false;
+            // A thunk may first be forced outside its creating invocation. A reference
+            // keeps its provenance for undo tracking and conversion on writes.
+            let context = if tag == THUNK { ESCAPED_CONTEXT } else { old };
+            ctx.store(context | TASK_SHARED_CELL, Ordering::Relaxed);
+            true
         } else {
-            continue;
-        };
-        if marked.len() >= MAX_COMPOUNDS {
-            for m in marked { m.forget_children(); }
+            // Cells from Lean's C ABI have no context word.
+            h.visit_children()
+        }
+    } else if tag == TASK {
+        let ctx = c.task_context_atomic().expect("a local task has a context");
+        let old = ctx.load(Ordering::Relaxed);
+        if old & LOCAL_TASK_RESULT == 0 {
             return false;
         }
-        h.visit_children();
-        marked.push(h);
-        for &c in fields {
-            if c.is_scalar() || imm.is_immutable(c.addr()) {
-                continue;
-            }
-            if is_task_shared_node_done(c) {
-                continue;
-            }
-            if todo.len() >= MAX_TODO {
-                for m in marked { m.forget_children(); }
-                return false;
-            }
-            todo.push(c);
-        }
+        ctx.store(old & !LOCAL_TASK_RESULT, Ordering::Relaxed);
+        true
+    } else {
+        // Leaf, Promise, and External carry no cooperative-task-shared children.
+        false
     }
-    true
 }
 
 /// Returns `(lo, hi, imm)` covering `addr` (`lo <= addr < hi`), where every address in `[lo, hi)` has the same
@@ -3405,7 +3318,7 @@ unsafe fn destroy(mut o: O) {
                 let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
                 if let Some((h, fields)) = r.ctor_header_and_fields() {
                     let sz = h.heap_size() as usize;
-                    if sz <= SMALL {
+                    if sz > 0 && sz <= SMALL {
                         let mut next: O = std::ptr::null_mut();
                         release_ctor_children(fields, |c| {
                             if next.is_null() { next = c; } else { (*releases).pending.push(c); }
@@ -3639,67 +3552,43 @@ mod tests {
     }
 
     #[test]
-    fn pure_container_updates_preserve_task_visit_without_overmarking_cells() {
-        // Pure updates (scalar, string, fresh cell-free ctor) keep `cs_sz & 1 == 1` on arrays and ctors.
-        let mut arr = Obj::<crate::view::Array<Any>>::empty_with_capacity(4);
-        arr.borrow().erase().mark_task_shared();
-        assert!(arr.borrow().erase().header().unwrap().is_visited());
-        arr = arr.push(Obj::scalar(1));
-        assert!(arr.borrow().erase().header().unwrap().is_visited());
-        let pair = Obj::ctor(0, [Obj::string("k"), Obj::scalar(7)], 0);
-        arr = arr.push(pair.clone());
-        assert!(arr.borrow().erase().header().unwrap().is_visited());
-        assert!(pair.borrow().header().unwrap().is_visited());
-        // Grow/copy, swap, pop, and set with pure value preserve `is_visited()`.
-        for i in 0..8 {
-            arr = arr.push(Obj::ctor(0, [Obj::scalar(i), Obj::string("v")], 0));
-            assert!(arr.borrow().erase().header().unwrap().is_visited());
-        }
-        let shared = arr.clone();
-        arr = arr.set(0, Obj::ctor(0, [Obj::scalar(99), Obj::string("cow")], 0));
-        drop(shared);
-        assert!(arr.borrow().erase().header().unwrap().is_visited());
-        arr = arr.swap(0, 1);
-        assert!(arr.borrow().erase().header().unwrap().is_visited());
-        arr = arr.pop();
-        assert!(arr.borrow().erase().header().unwrap().is_visited());
+    fn mark_task_shared_handles_dags_empty_compounds_cycles_and_visited_heap_size() {
+        // DAG with duplicate children and visited `heap_size` parity.
+        let leaf = Obj::new_thunk_in(Obj::closure(0, 1), 27);
+        let inner = Obj::ctor(1, [leaf.clone(), leaf.clone()], 5);
+        let orig_size = inner.borrow().header().unwrap().size();
+        let orig_cell = inner.borrow().cell_size();
+        let arr = Obj::array([inner.clone(), inner.clone(), leaf.clone()].into_iter());
+        arr.borrow().mark_task_shared();
+        assert!(leaf.borrow().is_task_shared_cell());
+        assert_eq!(leaf.borrow().cell_context(), ESCAPED_CONTEXT);
+        assert!(inner.borrow().header().unwrap().is_visited());
+        assert_eq!(inner.borrow().header().unwrap().heap_size(), orig_size);
+        assert_eq!(inner.borrow().cell_size(), orig_cell);
 
-        // Writing a value containing an unshared local thunk MUST NOT eagerly mark the thunk
-        // (preserving local heartbeat semantics) and MUST roll back tentative marks and clear `is_visited()`
-        // on the container so a later `mark_task_shared()` reaches the thunk.
-        let thunk = Obj::new_thunk_in(Obj::closure(0, 1), 29);
-        let pure_sibling = Obj::ctor(0, [Obj::string("sib"), Obj::scalar(1)], 0);
-        let wrapper = Obj::ctor(0, [pure_sibling.clone(), thunk.clone()], 0);
-        arr = arr.push(wrapper.clone());
-        assert!(!thunk.borrow().is_task_shared_cell(), "local thunk must not be over-marked on exclusive push");
-        assert!(!wrapper.borrow().header().unwrap().is_visited(), "tentative mark on wrapper must roll back");
-        assert!(!pure_sibling.borrow().header().unwrap().is_visited(), "tentative mark on sibling must roll back");
-        assert!(!arr.borrow().erase().header().unwrap().is_visited(), "container must forget visited mark");
-        arr.borrow().erase().mark_task_shared();
-        assert!(thunk.borrow().is_task_shared_cell(), "subsequent mark_task_shared must reach the thunk");
+        // Empty arrays and 0-capture closures stay unmarked.
+        let empty_arr = Obj::array(std::iter::empty::<Obj>());
+        let empty_cls = Obj::closure(0, 1);
+        empty_arr.borrow().mark_task_shared();
+        empty_cls.borrow().mark_task_shared();
+        assert!(!empty_arr.borrow().header().unwrap().is_visited());
+        assert!(!empty_cls.borrow().header().unwrap().is_visited());
 
-        // Constructor `set_tag` and pure `set_field` preserve `is_visited()`, while unshared thunk clears it.
-        let mut ctor = Obj::ctor(0, [Obj::scalar(1), Obj::scalar(2)], 8);
-        ctor.borrow().mark_task_shared();
-        assert!(ctor.borrow().header().unwrap().is_visited());
-        ctor.set_tag(1);
-        assert!(ctor.borrow().header().unwrap().is_visited());
-        ctor.set_field(0, Obj::ctor(0, [Obj::string("pure")], 0));
-        assert!(ctor.borrow().header().unwrap().is_visited());
-        let thunk2 = Obj::new_thunk_in(Obj::closure(0, 1), 31);
-        ctor.set_field(1, thunk2.clone());
-        assert!(!thunk2.borrow().is_task_shared_cell());
-        assert!(!ctor.borrow().header().unwrap().is_visited());
-        ctor.borrow().mark_task_shared();
-        assert!(thunk2.borrow().is_task_shared_cell());
+        // Reference cycle carrying a thunk terminates and marks both cells.
+        let cyc_thunk = Obj::new_thunk_in(Obj::closure(0, 1), 29);
+        let cyc_ref = Obj::new_cell_in(REF, Obj::scalar(0), Obj::scalar(0), 29);
+        let pair = Obj::ctor(0, [cyc_ref.clone(), cyc_thunk.clone()], 0);
+        cyc_ref.borrow().set_local_ref(pair);
+        cyc_ref.borrow().mark_task_shared();
+        assert!(cyc_ref.borrow().is_task_shared_cell());
+        assert!(cyc_thunk.borrow().is_task_shared_cell());
+        cyc_ref.borrow().set_local_ref(Obj::scalar(0));
 
-        // Unmapped pointer in a registered immutable range must not be dereferenced by `mark_task_shared`
-        // or `try_mark_task_safe`.
-        let base = 0x5f60_0000_0000usize;
+        // Unmapped address inside a registered immutable range is skipped without dereferencing.
+        let base = 0x7000_0000_0000usize;
         register_immutable_range(base, 4096);
-        let unmapped = Ref(std::ptr::without_provenance_mut(base + 0x80), std::marker::PhantomData);
+        let unmapped = Ref::<Any>(base as O, std::marker::PhantomData);
         unmapped.mark_task_shared();
-        assert!(try_mark_task_safe(unmapped));
         unregister_immutable_range(base, 4096);
     }
 
@@ -4593,20 +4482,18 @@ impl<T> Obj<crate::view::Array<T>> {
         let (ah, elems) = r.array_parts().expect("an array");
         let n = ah.size;
         let marked = ah.header.other & LINEAR_MARK != 0;
-        let src_visited = ah.header.rc.load(Ordering::Relaxed) <= 0 || ah.header.is_visited();
         if self.is_exclusive() {
             if extra == 0 || ah.capacity >= n + extra {
                 return self;
             }
             let mut dst = Self::array_with_capacity((n + extra).max(2 * n + 1));
             {
-                let (src_ah, src_init, _) = self.array_parts_mut_raw(false);
-                let (dst_ah, _, dst_spare) = dst.array_parts_mut_raw(false);
+                let (src_ah, src_init, _) = self.array_parts_mut();
+                let (dst_ah, _, dst_spare) = dst.array_parts_mut();
                 if marked { dst_ah.header.other |= LINEAR_MARK; }
                 dst_spare[..n].write_copy_of_slice(src_init);
                 dst_ah.size = n;
                 src_ah.size = 0;
-                if src_visited { dst_ah.header.visit_children(); }
             }
             self.erase().del();
             dst
@@ -4617,14 +4504,13 @@ impl<T> Obj<crate::view::Array<T>> {
             let cap = if extra == 0 { n } else { (n + extra).max(2 * n + 1) };
             let mut dst = Self::array_with_capacity(cap);
             {
-                let (dst_ah, _, dst_spare) = dst.array_parts_mut_raw(false);
+                let (dst_ah, _, dst_spare) = dst.array_parts_mut();
                 if marked { dst_ah.header.other |= LINEAR_MARK; }
                 for (slot, &e) in dst_spare[..n].iter_mut().zip(elems) {
                     e.retain_n(1);
                     slot.write(e.0);
                 }
                 dst_ah.size = n;
-                if src_visited { dst_ah.header.visit_children(); }
             }
             drop(self);
             dst
@@ -4639,52 +4525,10 @@ impl<T> Obj<crate::view::Array<T>> {
         // SAFETY: `Obj<T>` is `#[repr(transparent)]` over `O`, and every initialized element of `Array<T>` is an owned `T`.
         unsafe { std::slice::from_raw_parts_mut(init.as_mut_ptr() as *mut Obj<T>, init.len()) }
     }
-    /// Swap elements `i` and `j` in place when exclusive (preserves task-visited mark).
-    #[inline]
-    pub(crate) fn array_swap_in_place(mut self, i: usize, j: usize) -> Self {
-        let n = self.borrow().erase().array_size();
-        if i < n && j < n {
-            self = self.array_reserve(0);
-            let (_, init, _) = self.array_parts_mut_raw(false);
-            init.swap(i, j);
-        }
-        self
-    }
-    /// Set element `i` in place on an exclusive array, preserving task-visited mark when `v` is task-safe.
-    #[inline]
-    pub(crate) fn array_set_elem(&mut self, i: usize, v: Obj<T>) {
-        let (ah, init, _) = self.array_parts_mut_raw(false);
-        if ah.header.is_visited() && !try_mark_task_safe(v.borrow().erase()) {
-            ah.header.forget_children();
-        }
-        let old = std::mem::replace(&mut init[i], v.into_raw());
-        drop(Obj::<Any>(old, std::marker::PhantomData));
-    }
-    /// Rotate elements in `range` right by 1 in place when exclusive (preserves task-visited mark).
-    #[inline]
-    pub(crate) fn array_rotate_right(mut self, start: usize, end_inclusive: usize) -> Self {
-        if start < end_inclusive {
-            self = self.array_reserve(0);
-            let (_, init, _) = self.array_parts_mut_raw(false);
-            init[start..=end_inclusive].rotate_right(1);
-        }
-        self
-    }
-    /// Rotate elements in `start..len` left by 1 in place when exclusive (preserves task-visited mark).
-    #[inline]
-    pub(crate) fn array_rotate_left_from(mut self, start: usize) -> Self {
-        self = self.array_reserve(0);
-        let (_, init, _) = self.array_parts_mut_raw(false);
-        init[start..].rotate_left(1);
-        self
-    }
     /// Append `v` in place when exclusive.
     pub(crate) fn array_push(self, v: Obj<T>) -> Self {
         let mut a = self.array_reserve(1);
-        let (ah, _, spare) = a.array_parts_mut_raw(false);
-        if ah.header.is_visited() && !try_mark_task_safe(v.borrow().erase()) {
-            ah.header.forget_children();
-        }
+        let (ah, _, spare) = a.array_parts_mut();
         spare[0].write(v.into_raw());
         ah.size += 1;
         a
@@ -4696,7 +4540,7 @@ impl<T> Obj<crate::view::Array<T>> {
         }
         let mut a = self.array_reserve(0);
         let raw = {
-            let (ah, init, _) = a.array_parts_mut_raw(false);
+            let (ah, init, _) = a.array_parts_mut();
             let raw = init[ah.size - 1];
             ah.size -= 1;
             raw
@@ -4710,9 +4554,8 @@ impl<T> Obj<crate::view::Array<T>> {
             return self;
         }
         let aliased = values.0 == self.0;
-        let vals_visited = values.erase().header().is_some_and(|h| h.rc.load(Ordering::Relaxed) <= 0 || h.is_visited());
         let mut a = self.array_reserve(len);
-        let (ah, init, spare) = a.array_parts_mut_raw(!vals_visited);
+        let (ah, init, spare) = a.array_parts_mut();
         if aliased {
             for (dst, &elem) in spare[..len].iter_mut().zip(init.iter()) {
                 inc_n(elem, 1);
@@ -5388,90 +5231,61 @@ impl<'a> Ref<'a> {
     #[cold]
     fn mark_task_shared_slow(self) {
         let mut imm = SpanLookup::new();
-        if imm.is_immutable(self.addr()) { return; }
+        if !enter_task_share(self, &mut imm) {
+            return;
+        }
         let mut todo: smallvec::SmallVec<[Ref<'_>; 32]> = smallvec::SmallVec::new();
         let mut cur = self;
         loop {
-            let h = cur.header().expect("a heap object");
-            if h.rc.load(Ordering::Relaxed) > 0 {
-                let mut next: Option<Ref<'_>> = None;
-                let tag = h.tag;
-                if tag <= MAX_CTOR_TAG {
-                    if h.other != 0 && h.visit_children() {
-                        if let Some((_, fields)) = cur.ctor_header_and_fields() {
-                            for &c in fields {
-                                if needs_task_share(c, &mut imm) {
-                                    if next.is_none() { next = Some(c); } else { todo.push(c); }
-                                }
-                            }
-                        }
-                    }
-                } else if tag == ARRAY {
-                    if h.visit_children() {
-                        if let Some((_, fields)) = cur.array_parts() {
-                            for &c in fields {
-                                if needs_task_share(c, &mut imm) {
-                                    if next.is_none() { next = Some(c); } else { todo.push(c); }
-                                }
-                            }
-                        }
-                    }
-                } else if tag == CLOSURE {
-                    if let Some((_, fields)) = cur.closure_parts() {
-                        if !fields.is_empty() && h.visit_children() {
-                            for &c in fields {
-                                if needs_task_share(c, &mut imm) {
-                                    if next.is_none() { next = Some(c); } else { todo.push(c); }
-                                }
-                            }
-                        }
-                    }
-                } else if tag == THUNK || tag == REF {
-                    let enter = if let Some(ctx) = cur.cell_context_atomic() {
-                        let old = ctx.load(Ordering::Relaxed);
-                        if old & TASK_SHARED_CELL != 0 {
-                            false
-                        } else {
-                            // A thunk may first be forced outside its creating invocation. A reference
-                            // keeps its provenance for undo tracking and conversion on writes.
-                            let context = if tag == THUNK { ESCAPED_CONTEXT } else { old };
-                            ctx.store(context | TASK_SHARED_CELL, Ordering::Relaxed);
-                            true
-                        }
-                    } else {
-                        // Cells from Lean's C ABI have no context word.
-                        h.visit_children()
-                    };
-                    if enter {
-                        // The local cell owns both slots throughout this walk. No Lean code
-                        // runs and no task switches, so neither slot can be taken or replaced.
-                        for child in [cur.local_cell_val().get(), cur.cell_fun_raw_relaxed()] {
-                            if !child.is_null() && !is_scalar(child) {
-                                let c = Ref(child, std::marker::PhantomData);
-                                if needs_task_share(c, &mut imm) {
-                                    if next.is_none() { next = Some(c); } else { todo.push(c); }
-                                }
-                            }
-                        }
-                    }
-                } else if tag == TASK {
-                    let ctx = cur.task_context_atomic().expect("a local task has a context");
-                    let old = ctx.load(Ordering::Relaxed);
-                    if old & LOCAL_TASK_RESULT != 0 {
-                        ctx.store(old & !LOCAL_TASK_RESULT, Ordering::Relaxed);
-                        if let Some(value) = cur.task_result() && needs_task_share(value, &mut imm) {
-                            next = Some(value);
+            let mut next: Option<Ref<'_>> = None;
+            let tag = cur.header().expect("a heap object").tag;
+            if tag <= MAX_CTOR_TAG {
+                if let Some((_, fields)) = cur.ctor_header_and_fields() {
+                    for &c in fields {
+                        if enter_task_share(c, &mut imm) {
+                            if next.is_none() { next = Some(c); } else { todo.push(c); }
                         }
                     }
                 }
-                // Leaf, Promise, and External carry no cooperative-task-shared children.
-                if let Some(n) = next {
-                    cur = n;
-                    continue;
+            } else if tag == ARRAY {
+                if let Some((_, fields)) = cur.array_parts() {
+                    for &c in fields {
+                        if enter_task_share(c, &mut imm) {
+                            if next.is_none() { next = Some(c); } else { todo.push(c); }
+                        }
+                    }
+                }
+            } else if tag == CLOSURE {
+                if let Some((_, fields)) = cur.closure_parts() {
+                    for &c in fields {
+                        if enter_task_share(c, &mut imm) {
+                            if next.is_none() { next = Some(c); } else { todo.push(c); }
+                        }
+                    }
+                }
+            } else if tag == THUNK || tag == REF {
+                // The local cell owns both slots throughout this walk. No Lean code
+                // runs and no task switches, so neither slot can be taken or replaced.
+                for child in [cur.local_cell_val().get(), cur.cell_fun_raw_relaxed()] {
+                    if !child.is_null() && !is_scalar(child) {
+                        let c = Ref(child, std::marker::PhantomData);
+                        if enter_task_share(c, &mut imm) {
+                            if next.is_none() { next = Some(c); } else { todo.push(c); }
+                        }
+                    }
+                }
+            } else if tag == TASK {
+                if let Some(value) = cur.task_result() && enter_task_share(value, &mut imm) {
+                    next = Some(value);
                 }
             }
-            let Some(p) = todo.pop() else { return; };
-            cur = p;
+            if let Some(n) = next {
+                cur = n;
+            } else if let Some(p) = todo.pop() {
+                cur = p;
+            } else {
+                return;
+            }
         }
     }
     /// Whether this cell is shared across threads or persistent.

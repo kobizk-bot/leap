@@ -79,29 +79,33 @@ impl<T> Obj<Array<T>> {
     pub fn insert(self, i: usize, v: Obj<T>) -> Self {
         let n = self.borrow().len();
         assert!(i <= n, "an insertion index of the array");
-        self.push(v).array_rotate_right(i, n)
+        let mut a = self.push(v);
+        a.make_mut()[i..=n].rotate_right(1);
+        a
     }
     /// Rotate element `j` down into position `i` (`i < j < len`), in place when exclusive.
-    pub fn rotate_insert(self, i: usize, j: usize) -> Self {
-        self.array_rotate_right(i, j)
+    pub fn rotate_insert(mut self, i: usize, j: usize) -> Self {
+        if i < j {
+            self.make_mut()[i..=j].rotate_right(1);
+        }
+        self
     }
     /// `Array.pop`: remove and return the last element, if any.
     pub fn pop_value(self) -> (Self, Option<Obj<T>>) {
         self.array_pop_value()
     }
     /// `Array.eraseIdx`: element `i` removed, moving the suffix left, and given back.
-    pub fn remove(self, i: usize) -> (Self, Obj<T>) {
+    pub fn remove(mut self, i: usize) -> (Self, Obj<T>) {
         let n = self.borrow().len();
         assert!(i < n, "an element of the array");
-        let (a, v) = self.array_rotate_left_from(i).pop_value();
+        self.make_mut()[i..n].rotate_left(1);
+        let (a, v) = self.pop_value();
         (a, v.expect("non-empty array"))
     }
     /// `Array.set!` without its panic: element `i` replaced by `v` when the array has one, else the array as it is.
-    pub fn set(self, i: usize, v: Obj<T>) -> Self {
+    pub fn set(mut self, i: usize, v: Obj<T>) -> Self {
         if i < self.borrow().len() {
-            let mut a = self.reserve(0);
-            a.array_set_elem(i, v);
-            return a;
+            self.make_mut()[i] = v;
         }
         self
     }
@@ -110,8 +114,12 @@ impl<T> Obj<Array<T>> {
         self.pop_value().0
     }
     /// `Array.swap`: elements `i` and `j` exchanged, or the array as it is when it lacks either.
-    pub fn swap(self, i: usize, j: usize) -> Self {
-        self.array_swap_in_place(i, j)
+    pub fn swap(mut self, i: usize, j: usize) -> Self {
+        let n = self.borrow().len();
+        if i < n && j < n {
+            self.make_mut().swap(i, j);
+        }
+        self
     }
     /// An empty array with room for `capacity` elements.
     pub fn empty_with_capacity(capacity: usize) -> Self {
