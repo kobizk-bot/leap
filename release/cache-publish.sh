@@ -27,17 +27,24 @@ others=$(cd "$out" && find . -mindepth 1 ! -path "./$lean" ! -path "./$lean/$for
   ! -path "./$lean/$format/$manifest" ! -path "./$lean/$format/packs" ! -path "./$lean/$format/packs/*" ! -name '*.log' \
   ! -path ./dependencies.tsv)
 [ -z "$others" ] || fail "$out holds more than the manifest and its packs: $(echo $others)"
-for f in "$dir"/packs/*; do
-  [ -e "$f" ] || continue
+# Every entry of packs/, dotfiles too.
+entries=$( [ ! -d "$dir/packs" ] || find "$dir/packs" -mindepth 1 -printf '%f\n' | sort)
+for name in $entries; do
+  f=$dir/packs/$name
   [ -f "$f" ] && [ ! -L "$f" ] || fail "$f is not a file"
-  name=${f##*/}
   [[ $name =~ ^[0-9a-f]{64}\.(tar\.zst|deferred)$ ]] || fail "$name is not a pack's name"
   [ "$(sha256sum < "$f" | cut -c1-64)" = "${name%%.*}" ] || fail "$name does not hash to its name"
 done
 # pack_file NAME: the pack or deferred pack NAME, OUT's or the server's; fails when neither has it.
 pack_file() { if [ -f "$dir/packs/$1" ]; then echo "$dir/packs/$1"; elif [ -f "$dest/packs/$1" ]; then echo "$dest/packs/$1"; else return 1; fi; }
 text=$(zstd -dcq "$dir/$manifest") || fail "$manifest does not decompress"
-packs=$(jq -r '.packs[]' <<< "$text") || fail "$manifest names no packs"
+# The manifest as the client reads it (leap/src/build/dependency_cache.rs's Manifest): its packs, at least one, its index
+# entries and its derived pack or null, the IDs SHA-256s in hex, nothing else.
+jq -e 'type == "object" and (keys - ["derived", "index", "packs"] == []) and (.index | type == "object")
+  and (.packs | type == "array" and length > 0 and all(type == "string" and test("^[0-9a-f]{64}$")))
+  and (.derived == null or (.derived | type == "string" and test("^[0-9a-f]{64}$")))' <<< "$text" > /dev/null ||
+  fail "$manifest is no manifest of packs, index entries and a derived pack"
+packs=$(jq -r '.packs[]' <<< "$text")
 derived=$(jq -r '.derived // empty' <<< "$text")
 [ -z "$derived" ] || [ "$role" = top ] || fail "a dependency's manifest names a derived pack"
 named=()
@@ -45,28 +52,36 @@ for id in $packs $derived; do
   [[ $id =~ ^[0-9a-f]{64}$ ]] || fail "$manifest names $id, not a pack"
   pack=$(pack_file "$id.tar.zst") || fail "neither $out nor the server has the pack $id"
   named+=("$id.tar.zst")
-  did=$(tar --zstd -xOf "$pack" deferred 2> /dev/null || true)
-  [ -n "$did" ] || continue
+  # The pack's entries: one that names a deferred pack holds `deferred`, which a pack with partial records needs.
+  members=$(tar --zstd -tf "$pack" | sed 's|^\./||') || fail "the pack $id does not read as a tar"
+  if ! grep -qx deferred <<< "$members"; then
+    ! grep -q '^partial/' <<< "$members" || fail "the pack $id has partial records and names no deferred pack"
+    continue
+  fi
+  did=$(tar --zstd -xOf "$pack" deferred 2> /dev/null || tar --zstd -xOf "$pack" ./deferred) || fail "the pack $id's deferred does not read"
   [[ $did =~ ^[0-9a-f]{64}$ ]] || fail "the pack $id names $did, not a deferred pack"
   pack_file "$did.deferred" > /dev/null || fail "neither $out nor the server has the deferred pack $did the pack $id names"
   named+=("$did.deferred")
 done
-for f in "$dir"/packs/*; do
-  [ -e "$f" ] || continue
-  [[ " ${named[*]} " == *" ${f##*/} "* ]] || fail "the manifest names no ${f##*/}"
+for name in $entries; do
+  [[ " ${named[*]} " == *" $name "* ]] || fail "the manifest names no $name"
 done
 mkdir -p "$dest/manifests" "$dest/packs"
 chmod a+rX "$cache/$lean" "$dest" "$dest/manifests" "$dest/packs"
-# put FILE: OUT's FILE (relative to its format directory) at the same place on the server, unless it is there already.
+# put FILE: OUT's FILE (relative to its format directory) at the same place on the server, unless it is there already:
+# copied beside it, checked to be the same bytes, then linked in.
 put() {
   local tmp=$dest/$1.$$.tmp
   [ ! -e "$dest/$1" ] || return 0
-  cp "$dir/$1" "$tmp" && chmod 644 "$tmp"
+  if ! cp "$dir/$1" "$tmp" || ! chmod 644 "$tmp" || ! cmp -s "$dir/$1" "$tmp"; then
+    rm -f "$tmp"
+    fail "could not copy $1"
+  fi
   ln "$tmp" "$dest/$1" 2> /dev/null || [ -e "$dest/$1" ] || { rm -f "$tmp"; fail "could not put $1"; }
   rm -f "$tmp"
 }
-for f in "$dir"/packs/*.deferred; do [ ! -e "$f" ] || put "packs/${f##*/}"; done
-for f in "$dir"/packs/*.tar.zst; do [ ! -e "$f" ] || put "packs/${f##*/}"; done
+for name in $entries; do [[ $name != *.deferred ]] || put "packs/$name"; done
+for name in $entries; do [[ $name != *.tar.zst ]] || put "packs/$name"; done
 if [ ! -e "$dest/$manifest" ]; then
   put "$manifest"
   echo "release/cache-publish.sh: $lean/$format/$manifest"

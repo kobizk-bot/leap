@@ -46,12 +46,12 @@ PY
 archive=$(cd "$dir" && "$leap" cache key | awk -v n="$name" '$1 == n {print $2}')
 [ -n "$archive" ] || { echo "release/cache-dependency.sh: the workspace has no archive of $name ($log)" >&2; exit 4; }
 # What the server has once the package is published: its manifest, or for a release before manifests its archive's
-# .sha256.
-case $archive in */manifests/*.json.zst) published=$archive ;; *) published=$archive.sha256 ;; esac
+# .sha256, which release/cache-publish.sh no longer publishes: such a release's cache is what the server has.
+case $archive in */manifests/*.json.zst) published=$archive legacy= ;; *) published=$archive.sha256 legacy=1 ;; esac
 served=$(curl -sI -o /dev/null -w '%{http_code}' "https://leap.mitscha-baude.at/cache/$lean/$published" || true)
 case $served in
   200) echo "release/cache-dependency.sh: $name at $rev for $tag is cached already ($lean/$archive)"; exit 0 ;;
-  404) ;;
+  404) [ -z "$legacy" ] || { echo "release/cache-dependency.sh: $tag predates manifests, and release/cache-publish.sh adds nothing to such a release's cache: $name is not built ($lean/$archive)"; exit 0; } ;;
   *) echo "release/cache-dependency.sh: the server answered ${served:-nothing} for $lean/$published" >&2; exit 1 ;;
 esac
 start=$SECONDS
