@@ -2082,3 +2082,15 @@ fn abandoned_async_theorem_keeps_its_signature() {
     let messages = std::fs::read_to_string(out.join(format!("{module}.messages"))).unwrap();
     assert_eq!(messages, include_str!("../fixtures/async_theorem_abandoned.messages"));
 }
+
+/// Global import callbacks run before scoped entries are decoded against their result. Finalization
+/// affects the global accumulator, and opening a scope adds the already decoded entries.
+#[test]
+fn scoped_imports_decode_after_globals_before_finalization() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/scoped_import_definitions.lean")),
+        ("CompPoly.Bivariate.CMvEquiv", include_str!("../fixtures/scoped_import_entries.lean")),
+        ("CompPoly.Bivariate.Kronecker", include_str!("../fixtures/scoped_import_more.lean")),
+        ("CompPoly", include_str!("../fixtures/scoped_import_consumer.lean")),
+    ]);
+}
