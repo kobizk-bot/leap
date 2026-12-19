@@ -61,6 +61,27 @@ impl<T: NonZeroId> Default for IdIndex<T> {
 
 impl<T: NonZeroId> IdIndex<T> {
     #[inline]
+    pub(super) fn get(&self, hash: u32, matches: impl Fn(T) -> bool) -> Option<T> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let tag = hash & !self.id_mask;
+        let mut i = hash as usize & mask;
+        loop {
+            let word = self.slots[i];
+            if word == 0 {
+                return None;
+            }
+            let id = T::from_raw(word & self.id_mask);
+            if word & !self.id_mask == tag && matches(id) {
+                return Some(id);
+            }
+            i = (i + 1) & mask;
+        }
+    }
+
+    #[inline]
     pub(super) fn probe(
         &mut self,
         hash: u32,

@@ -448,18 +448,48 @@ impl Names {
         let pre = self.append(a, pre);
         self.mk(pre, p)
     }
+    /// For a name with macro scopes (`has_macro_scopes`), split it into `(base, has_scope_suffix)` matching
+    /// Lean's `extractMacroScopes` + `MacroScopesView.review`: `None` without macro scopes; `Some((base, true))`
+    /// when `_@` is present and there is at least one numeric scope after `_hyg`; `Some((base, false))` when
+    /// `extractMacroScopes` yields empty scopes (no numeric scope after `_hyg`, or missing `_@`, whose default
+    /// view has `name = Name::ANON`), so `review` emits no scope suffix.
+    fn split_macro_scopes(&self, n: Name) -> Option<(Name, bool)> {
+        if !self.has_macro_scopes(n) {
+            return None;
+        }
+        let mut tail = n;
+        let mut has_nums = false;
+        while !tail.is_anon() && matches!(self.part(tail), Part::Num(_)) {
+            has_nums = true;
+            tail = self.prefix(tail);
+        }
+        let mut m = self.prefix(tail);
+        while !m.is_anon() {
+            if let Part::Str(s) = self.part(m)
+                && self.sym_str(s) == "_@"
+            {
+                return Some((self.prefix(m), has_nums));
+            }
+            m = self.prefix(m);
+        }
+        Some((Name::ANON, false))
+    }
     /// Lean's `Name.append`: append the base names and carry the macro scopes to the end.
     pub fn append_scoped(&mut self, a: Name, b: Name) -> Name {
-        let a_base = self.erase_macro_scopes(a);
-        let b_base = self.erase_macro_scopes(b);
-        let scopes = match (a != a_base, b != b_base) {
-            (true, true) => return Name::ANON,
-            (true, false) => self.strip_prefix(a_base, a),
-            (false, true) => self.strip_prefix(b_base, b),
-            (false, false) => None,
-        };
-        let base = self.append(a_base, b_base);
-        self.append(base, scopes.unwrap_or(Name::ANON))
+        match (self.split_macro_scopes(a), self.split_macro_scopes(b)) {
+            (Some(_), Some(_)) => Name::ANON,
+            (Some((a_base, keep)), None) => {
+                let scopes = keep.then(|| self.strip_prefix(a_base, a).unwrap_or(Name::ANON));
+                let base = self.append(a_base, b);
+                self.append(base, scopes.unwrap_or(Name::ANON))
+            }
+            (None, Some((b_base, keep))) => {
+                let scopes = keep.then(|| self.strip_prefix(b_base, b).unwrap_or(Name::ANON));
+                let base = self.append(a, b_base);
+                self.append(base, scopes.unwrap_or(Name::ANON))
+            }
+            (None, None) => self.append(a, b),
+        }
     }
     /// Append an atomic string component, propagating the namespace's macro scopes.
     pub fn str_scoped(&mut self, namespace: Name, suffix: &str) -> Name {
@@ -469,9 +499,9 @@ impl Names {
     }
     /// Look up an existing suffixed name, carrying the namespace's macro scopes to the end.
     pub fn find_str_scoped(&self, namespace: Name, suffix: &str) -> Option<Name> {
-        let base = self.erase_macro_scopes(namespace);
+        let (base, keep) = self.split_macro_scopes(namespace).unwrap_or((namespace, false));
         let mut name = self.find_str(base, suffix)?;
-        if base != namespace {
+        if keep {
             let mut scope = Vec::new();
             let mut n = namespace;
             while n != base {
@@ -532,31 +562,31 @@ impl Names {
         let scopes = self.strip_prefix(base, n).expect("macro scope prefix");
         self.append(out, scopes)
     }
+    /// Lean's `Name.hasMacroScopes`: the last string component, after any numerals, is the `_hyg` marker.
     pub fn has_macro_scopes(&self, mut n: Name) -> bool {
-        // Macro scopes end in a numeral after a `_hyg` marker; check for `_@`.
         while !n.is_anon() {
-            if let Part::Str(s) = self.part(n)
-                && self.sym_str(s) == "_@"
-            {
-                return true;
+            match self.part(n) {
+                Part::Str(s) => return self.sym_str(s) == "_hyg",
+                Part::Num(_) => n = self.prefix(n),
             }
-            n = self.prefix(n);
         }
         false
     }
-    /// The name without macro scopes: the components before `_@`.
+    /// Lean's `Name.eraseMacroScopes`: for a name with macro scopes, the components before its last `_@`.
     pub fn erase_macro_scopes(&self, n: Name) -> Name {
+        if !self.has_macro_scopes(n) {
+            return n;
+        }
         let mut m = n;
-        let mut cut = None;
         while !m.is_anon() {
             if let Part::Str(s) = self.part(m)
                 && self.sym_str(s) == "_@"
             {
-                cut = Some(self.prefix(m));
+                return self.prefix(m);
             }
             m = self.prefix(m);
         }
-        cut.unwrap_or(n)
+        Name::ANON
     }
     /// Whether some component starts with `_` (Lean's `isInternal`).
     pub fn is_internal(&self, mut n: Name) -> bool {
@@ -930,6 +960,34 @@ mod tests {
             assert_eq!(names.lean_hash(sibling), hash(sibling_object.borrow()));
         }
         assert_eq!(names.lean_hash(Name::ANON), 1723);
+    }
+
+    #[test]
+    fn macro_scopes_are_only_at_a_names_end() {
+        let mut names = Names::new();
+        let scopes = names.of("pos.Ok.some._@.M._hyg");
+        let scoped = names.num(scopes, 85);
+        let tag = names.str(scoped, "isFalse");
+        let nested = names.of("x._@.M._hygCtx._hyg._@.N._hyg");
+        let nested = names.num(nested, 3);
+        assert!(names.has_macro_scopes(scoped));
+        assert_eq!(names.erase_macro_scopes(scoped), names.of("pos.Ok.some"));
+        assert!(!names.has_macro_scopes(tag));
+        assert_eq!(names.erase_macro_scopes(tag), tag);
+        assert_eq!(names.erase_macro_scopes(nested), names.of("x._@.M._hygCtx._hyg"));
+
+        // Malformed `_hyg` without `_@` (or without trailing numeric scopes) drops the suffix in
+        // `append_scoped` / `str_scoped` / `find_str_scoped`, matching Lean's `Name.append`.
+        let bare = names.of("x._hyg");
+        let bare = names.num(bare, 3);
+        let b = names.of("b");
+        assert_eq!(names.append_scoped(bare, b), b);
+        assert_eq!(names.str_scoped(bare, "b"), b);
+        assert_eq!(names.find_str_scoped(bare, "b"), Some(b));
+        let empty_scopes = names.of("x._@.M._hyg");
+        let xb = names.of("x.b");
+        assert_eq!(names.append_scoped(empty_scopes, b), xb);
+        assert_eq!(names.find_str_scoped(empty_scopes, "b"), Some(xb));
     }
 
     #[test]

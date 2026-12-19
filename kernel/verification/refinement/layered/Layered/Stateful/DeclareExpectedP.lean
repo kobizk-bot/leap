@@ -264,25 +264,29 @@ theorem TermReplayOK.consecutive_src {ck : check.Checker} {vars : Slice U32}
         table.Table nbe.V × alloc.vec.Vec (Option nbe.V) × U32 × Bool × nbe.Known × limits.Config ×
         Option Bool × Bool × nbe.Native × Option U32 × U32 × U32 × U32 × limits.Budget ×
         nbe.reduction.Admission × Bool × U32 × alloc.vec.Vec nbe.reduction.Evaluation ×
-        Option U32 × Bool × Option nbe.Failure × Option inductive.Gadgets × Usize →
+      Usize × Option nbe.region.RegionFrame ×
+      std.collections.hash.map.HashMap U64 Unit rustc_hash.FxBuildHasher alloc.alloc.Global ×
+      std.collections.hash.map.HashMap U32 U64 rustc_hash.FxBuildHasher alloc.alloc.Global ×
+      std.collections.hash.map.HashMap (Bool × U32 × nbe.EnvId × U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global ×
+      Option U32 × Bool × Option nbe.Failure × Option inductive.Gadgets × Usize →
       Cursor pureSignature → Bool → Cursor pureSignature → Prop :=
     fun p cursor out _ =>
       let (self, vs, t, st, ps, locals, binders, infer, eval, values, scope, unsafeFlag, known, config, string,
         eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial,
-        trials, probe, aborted, failure, gadgets, index) := p
+        trials, threshold, region, fps, keys, closures, probe, aborted, failure, gadgets, index) := p
       TermReplayOK t → AllReplies (LegalReply pureSessionProgram.closures o) cursor →
         check.Checker.consecutive_loop self vs t st ps locals binders infer eval values scope unsafeFlag
-          known config string eager native wanted diagnostic depth depthLimit budget admission whnf trial trials
-          probe aborted failure gadgets index = Result.ok out
+          known config string eager native wanted diagnostic depth depthLimit budget admission whnf trial trials threshold region fps keys closures probe aborted failure gadgets index = Result.ok out
   refine Body.mutual_spec (spec := spec) _ ?_ ()
     (ck, vars, ck.en.t, ck.en.s, ck.en.params, ck.en.locals, ck.en.local_binders, ck.en.local_infer,
       ck.en.local_eval, ck.en.local_values, ck.en.scope, ck.en.unsafe_, ck.en.known, ck.en.config,
       ck.en.string_expansion_supported, ck.en.eager, ck.en.native, ck.en.wanted, ck.en.d, ck.en.depth,
       ck.en.depth_limit, ck.en.budget, ck.en.admission, ck.en.in_whnf, ck.en.first_trial_env,
-      ck.en.trial_evals, ck.en.probe, ck.en.aborted, ck.en.failure, ck.gadgets, 1#usize) q out rest run pre legal
+      ck.en.trial_evals, ck.en.region_at, ck.en.region, ck.en.dropped_whnf_fps, ck.en.region_subst_keys,
+      ck.en.closures, ck.en.probe, ck.en.aborted, ck.en.failure, ck.gadgets, 1#usize) q out rest run pre legal
   intro _ ⟨self, vs, t, st, ps, locals, binders, infer, eval, values, scope, unsafeFlag, known, config, string,
     eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial,
-    trials, probe, aborted, failure, gadgets, index⟩ _ ih cursor out rest run pre legal
+    trials, threshold, region, fps, keys, closures, probe, aborted, failure, gadgets, index⟩ _ ih cursor out rest run pre legal
   dsimp only at run pre ⊢
   rw [check.Checker.consecutive_loop.eq_def]
   by_cases inRange : index < vs.len
@@ -312,9 +316,18 @@ theorem TermReplayOK.consecutive_src {ck : check.Checker} {vars : Slice U32}
     rw [increment, bind_ok]
     exact ih () (self, vs, t, st, ps, locals, binders, infer, eval, values, scope, unsafeFlag, known,
       config, string, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial,
-      trials, probe, aborted, failure, gadgets, next) _ _ _ (MBody.evalWith_call_ok run) pre legal
+      trials, threshold, region, fps, keys, closures, probe, aborted, failure, gadgets, next) _ _ _ (MBody.evalWith_call_ok run) pre legal
   · rw [ite_eq_right inRange]
     exact (MBody.evalWith_lift_ok ((evalWith_dite_neg inRange).symm.trans run)).1
+
+private theorem TermReplayOK.abstract_range {t : term.Terms} {e lo hi : U32}
+    {out : U32 × term.Terms} (pre : TermReplayOK t)
+    (source : t.abstract_range e lo hi = Result.ok out) : TermReplayOK out.2 := by
+  obtain ⟨store, arenas, levels, _, _⟩ := Layered.Terms.abstract_range_ok pre.phys.store source
+  have scope := Layered.Check.abstract_range_scope source
+  have phys : TermsPhysOK out.2 :=
+    ⟨store, levels.symm ▸ pre.phys.levels, pre.phys.inst.scope_grow scope arenas⟩
+  exact pre.transport phys (terms_abstract_range_backing source)
 
 theorem TermReplayOK.abstract_range_src {t : term.Terms} {e lo hi : U32}
     {out : U32 × term.Terms} {o : Option InputId} {q rest : Cursor pureSignature}
@@ -323,11 +336,7 @@ theorem TermReplayOK.abstract_range_src {t : term.Terms} {e lo hi : U32}
       (Twin.Body.Kernel.term.Terms.abstract_range t e lo hi).entry q = Result.ok (out, rest)) :
     t.abstract_range e lo hi = Result.ok out ∧ TermReplayOK out.2 := by
   have source := (term.Terms.abstract_range_src pre.phys.store.terms.store pre.phys.levels.mem legal run).1
-  obtain ⟨store, arenas, levels, _, _⟩ := Layered.Terms.abstract_range_ok pre.phys.store source
-  have scope := Layered.Check.abstract_range_scope source
-  have phys : TermsPhysOK out.2 :=
-    ⟨store, levels.symm ▸ pre.phys.levels, pre.phys.inst.scope_grow scope arenas⟩
-  exact ⟨source, pre.transport phys (terms_abstract_range_backing source)⟩
+  exact ⟨source, pre.abstract_range source⟩
 
 theorem TermReplayOK.named_const_src {ck : check.Checker} {nm : Str} {us : Slice U32}
     {out : core.result.Result U32 (error_ast.Error error.Diagnostic) × check.Checker}
@@ -368,96 +377,54 @@ theorem TermReplayOK.bind_loop0_src {self : check.Checker} {iter : core.iter.ada
     : table.Table nbe.V} {values : alloc.vec.Vec (Option nbe.V)} {scope : U32} {unsafeFlag : Bool} {known :
     nbe.Known} {config : limits.Config} {strings : Option Bool} {eager : Bool} {native : nbe.Native} {wanted : Option U32} {diagnostic :
     U32} {depth : U32} {depthLimit : U32} {budget : limits.Budget} {admission : nbe.reduction.Admission} {whnf :
-    Bool} {trial : U32} {trials : alloc.vec.Vec nbe.reduction.Evaluation} {probe : Option U32} {aborted : Bool}
+    Bool} {trial : U32} {trials : alloc.vec.Vec nbe.reduction.Evaluation}
+    {threshold : Usize}
+    {region : Option nbe.region.RegionFrame}
+    {fps : std.collections.hash.map.HashMap U64 Unit rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {keys : std.collections.hash.map.HashMap U32 U64 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {closures : std.collections.hash.map.HashMap (Bool × U32 × nbe.EnvId × U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {probe : Option U32} {aborted : Bool}
     {failure : Option nbe.Failure} {gadgets : Option inductive.Gadgets} {body : U32} {lam : Bool} {first : U32}
     {last : U32} {firstRaw : U32} {lastRaw : U32} {lo : U32}
     {out : term.Terms × U32} {owner : Option InputId} {q rest : Cursor pureSignature}
     (pre : TermReplayOK t) (legal : AllReplies (LegalReply pureSessionProgram.closures owner) q)
     (run : (Twin.Body.Kernel.check.Checker.bind_loop0 self iter t ev ctx st params locals binders infer evCache values scope unsafeFlag known config strings eager
-        native wanted diagnostic depth depthLimit budget admission whnf trial trials probe aborted failure
+        native wanted diagnostic depth depthLimit budget admission whnf trial trials threshold region fps keys closures probe aborted failure
         gadgets body lam first last firstRaw lastRaw lo).eval
       (Twin.Body.Kernel.check.Checker.bind_loop0 self iter t ev ctx st params locals binders infer evCache values scope unsafeFlag known config strings eager
-        native wanted diagnostic depth depthLimit budget admission whnf trial trials probe aborted failure
+        native wanted diagnostic depth depthLimit budget admission whnf trial trials threshold region fps keys closures probe aborted failure
         gadgets body lam first last firstRaw lastRaw lo).entry q = Result.ok (out, rest)) :
     check.Checker.bind_loop0 self iter t ev ctx st params locals binders infer evCache values scope unsafeFlag known config strings eager
-        native wanted diagnostic depth depthLimit budget admission whnf trial trials probe aborted failure
+        native wanted diagnostic depth depthLimit budget admission whnf trial trials threshold region fps keys closures probe aborted failure
         gadgets body lam first last firstRaw lastRaw lo = Result.ok out ∧ TermReplayOK out.1 := by
-  rw [Twin.Body.Kernel.check.Checker.bind_loop0.eq_body] at run
-  let spec (_ : Unit) : (check.Checker × core.iter.adapters.rev.Rev (core.ops.range.Range U32) × term.Terms × env.Environment ×
-      synthetic.Context × nbe.Store × alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Option U32) × alloc.vec.Vec (U32
-      × U32) × table.Table nbe.V × table.Table nbe.V × alloc.vec.Vec (Option nbe.V) × U32 × Bool × nbe.Known × limits.Config ×
-      Option Bool × Bool × nbe.Native × Option U32 × U32 × U32 × U32 × limits.Budget × nbe.reduction.Admission ×
-      Bool × U32 × alloc.vec.Vec nbe.reduction.Evaluation × Option U32 × Bool × Option nbe.Failure × Option
-      inductive.Gadgets × U32 × Bool × U32 × U32 × U32 × U32 × U32) →
-      Cursor pureSignature → term.Terms × U32 → Cursor pureSignature → Prop :=
-    fun p cursor out tail =>
-      let (self, iter, t, ev, ctx, st, params, locals, binders, infer, evCache, values, scope, unsafeFlag, known,
-      config, strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials,
-      probe, aborted, failure, gadgets, body, lam, first, last, firstRaw, lastRaw, lo) := p
-      (∃ front, cursor = front ++ tail) ∧
-        (TermReplayOK t → AllReplies (LegalReply pureSessionProgram.closures owner) cursor →
-          check.Checker.bind_loop0 self iter t ev ctx st params locals binders infer evCache values scope unsafeFlag known config strings eager
-        native wanted diagnostic depth depthLimit budget admission whnf trial trials probe aborted failure
-        gadgets body lam first last firstRaw lastRaw lo = Result.ok out ∧ TermReplayOK out.1)
-  exact (Body.mutual_spec (spec := spec) _ (by
-    intro _ ⟨self, iter, t, ev, ctx, st, params, locals, binders, infer, evCache, values, scope, unsafeFlag, known,
-    config, strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials,
-    probe, aborted, failure, gadgets, body, lam, first, last, firstRaw, lastRaw, lo⟩ callCore ih cursor out rest run
-    refine ⟨member_prefix (fun i a q v m call => (ih i a q v m call).1) _ _ run, ?_⟩
-    intro pre legal
-    dsimp only at run pre ⊢
-    rw [check.Checker.bind_loop0.eq_def]
-    obtain ⟨⟨next, iter'⟩, pop, run⟩ := bind_lift_ok run
-    rw [pop, bind_ok]
-    simp only [Aeneas.Std.uncurry_apply_pair]
-    cases next with
-    | none =>
-      have finish := (MBody.evalWith_lift_ok run).1
-      cases Result.ok_injective finish
-      exact ⟨rfl, pre⟩
-    | some i =>
-      obtain ⟨_, localsRun, run⟩ := bind_lift_ok run
-      obtain ⟨_, cast, run⟩ := bind_lift_ok run
-      obtain ⟨⟨ty, _⟩, index, run⟩ := bind_lift_ok run
-      simp only [localsRun, cast, index, bind_ok, Aeneas.Std.uncurry_apply_pair]
-      obtain ⟨⟨domainTerms, domain⟩, mid, openDomain, run⟩ := MBody.evalWith_bind_ok run
-      have ⟨domainSource, opened⟩ :
-          (if i > lo then do
-            let hi ← lift (U32.wrapping_sub i 1#u32)
-            let (ty', t') ← t.abstract_range ty lo hi
-            Result.ok (t', ty')
-          else Result.ok (t, ty)) = Result.ok (domainTerms, domain) ∧ TermReplayOK domainTerms := by
-        by_cases needsOpening : i > lo
-        · rw [ite_eq_left needsOpening]
-          replace openDomain := (evalWith_dite_pos needsOpening).symm.trans openDomain
-          obtain ⟨_, upper, openDomain⟩ := bind_lift_ok openDomain
-          rw [upper, bind_ok]
-          obtain ⟨⟨_, _⟩, _, abstract, openDomain⟩ := bind_body_ok openDomain
-          have ⟨source, post⟩ := pre.abstract_range_src legal abstract
-          simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
-          have finish := (MBody.evalWith_lift_ok openDomain).1
-          cases Result.ok_injective finish
-          exact ⟨rfl, post⟩
-        · rw [ite_eq_right needsOpening]
-          have finish := (MBody.evalWith_lift_ok ((evalWith_dite_neg needsOpening).symm.trans openDomain)).1
-          cases Result.ok_injective finish
-          exact ⟨rfl, pre⟩
-      simp only [domainSource, bind_ok, Aeneas.Std.uncurry_apply_pair]
-      obtain ⟨_, beforeDomain⟩ := member_prefix
-        (fun i a q v m call => (ih i a q v m call).1) _ _ openDomain
-      replace legal := allReplies_suffix (beforeDomain ▸ legal)
-      obtain ⟨_, shape, run⟩ := bind_lift_ok run
-      rw [shape, bind_ok]
-      obtain ⟨⟨nextBody, nextTerms⟩, _, node, run⟩ := bind_body_ok run
-      have ⟨source, post⟩ := opened.node_src legal node
-      simp only [source, bind_ok, Aeneas.Std.uncurry_apply_pair]
-      obtain ⟨_, beforeNode⟩ := body_prefix _ _ node
-      exact (ih () (self, iter', nextTerms, ev, ctx, st, params, locals, binders, infer, evCache, values, scope, unsafeFlag,
-      known, config, strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial,
-      trials, probe, aborted, failure, gadgets, nextBody, lam, first, last, firstRaw, lastRaw, lo) _ _ _ (MBody.evalWith_call_ok run)).2 post
-        (allReplies_suffix (beforeNode ▸ legal))) () (self, iter, t, ev, ctx, st, params, locals, binders, infer, evCache, values, scope, unsafeFlag, known,
-      config, strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials,
-      probe, aborted, failure, gadgets, body, lam, first, last, firstRaw, lastRaw, lo) q out rest run).2 pre legal
+  have source := EvalPollSim.checker_bind_loop0_src
+    ⟨pre.phys.store.terms.store, pre.phys.levels.mem⟩ legal run
+  refine ⟨source, ?_⟩
+  clear run legal
+  revert iter t body out source pre
+  partial_induct check.Checker.bind_loop0
+  intro loop ih iter t body out pre source
+  obtain ⟨⟨next, iter'⟩, -, source⟩ := bind_eq_ok source
+  cases next with
+  | none =>
+    cases Result.ok_injective source
+    exact pre
+  | some i =>
+    obtain ⟨_, -, source⟩ := bind_eq_ok source
+    obtain ⟨_, -, source⟩ := bind_eq_ok source
+    obtain ⟨⟨ty, _⟩, -, source⟩ := bind_eq_ok source
+    obtain ⟨⟨domainTerms, domain⟩, openDomain, source⟩ := bind_eq_ok source
+    have opened : TermReplayOK domainTerms := by
+      split at openDomain
+      · obtain ⟨_, -, openDomain⟩ := bind_eq_ok openDomain
+        obtain ⟨⟨_, _⟩, abstract, openDomain⟩ := bind_eq_ok openDomain
+        cases Result.ok_injective openDomain
+        exact pre.abstract_range abstract
+      · cases Result.ok_injective openDomain
+        exact pre
+    obtain ⟨_, -, source⟩ := bind_eq_ok source
+    obtain ⟨⟨_, _⟩, node, source⟩ := bind_eq_ok source
+    exact ih (opened.node node) source
 
 theorem TermReplayOK.bind_loop1_of_abstract_src {self : check.Checker} {iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter U32)} {t : term.Terms} {ev :
     env.Environment} {ctx : synthetic.Context} {st : nbe.Store} {params : alloc.vec.Vec U32} {locals :
@@ -465,7 +432,13 @@ theorem TermReplayOK.bind_loop1_of_abstract_src {self : check.Checker} {iter : c
     : table.Table nbe.V} {values : alloc.vec.Vec (Option nbe.V)} {scope : U32} {unsafeFlag : Bool} {known :
     nbe.Known} {config : limits.Config} {strings : Option Bool} {eager : Bool} {native : nbe.Native} {wanted : Option U32} {diagnostic :
     U32} {depth : U32} {depthLimit : U32} {budget : limits.Budget} {admission : nbe.reduction.Admission} {whnf :
-    Bool} {trial : U32} {trials : alloc.vec.Vec nbe.reduction.Evaluation} {probe : Option U32} {aborted : Bool}
+    Bool} {trial : U32} {trials : alloc.vec.Vec nbe.reduction.Evaluation}
+    {threshold : Usize}
+    {region : Option nbe.region.RegionFrame}
+    {fps : std.collections.hash.map.HashMap U64 Unit rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {keys : std.collections.hash.map.HashMap U32 U64 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {closures : std.collections.hash.map.HashMap (Bool × U32 × nbe.EnvId × U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {probe : Option U32} {aborted : Bool}
     {failure : Option nbe.Failure} {body : U32} {lam : Bool}
     {out : term.Terms × U32} {owner : Option InputId} {q rest : Cursor pureSignature}
     (abstractSrc : ∀ {a : term.Terms} {body var depth : U32} {out : U32 × term.Terms}
@@ -476,34 +449,37 @@ theorem TermReplayOK.bind_loop1_of_abstract_src {self : check.Checker} {iter : c
       a.abstract_free body var depth = Result.ok out ∧ TermReplayOK out.2)
     (pre : TermReplayOK t) (legal : AllReplies (LegalReply pureSessionProgram.closures owner) q)
     (run : (Twin.Body.Kernel.check.Checker.bind_loop1 self iter t ev ctx st params locals binders infer evCache values scope unsafeFlag known config strings eager
-        native wanted diagnostic depth depthLimit budget admission whnf trial trials probe aborted failure
+        native wanted diagnostic depth depthLimit budget admission whnf trial trials threshold region fps keys closures probe aborted failure
         body lam).eval
       (Twin.Body.Kernel.check.Checker.bind_loop1 self iter t ev ctx st params locals binders infer evCache values scope unsafeFlag known config strings eager
-        native wanted diagnostic depth depthLimit budget admission whnf trial trials probe aborted failure
+        native wanted diagnostic depth depthLimit budget admission whnf trial trials threshold region fps keys closures probe aborted failure
         body lam).entry q = Result.ok (out, rest)) :
     check.Checker.bind_loop1 self iter t ev ctx st params locals binders infer evCache values scope unsafeFlag known config strings eager
-        native wanted diagnostic depth depthLimit budget admission whnf trial trials probe aborted failure
+        native wanted diagnostic depth depthLimit budget admission whnf trial trials threshold region fps keys closures probe aborted failure
         body lam = Result.ok out ∧ TermReplayOK out.1 := by
   rw [Twin.Body.Kernel.check.Checker.bind_loop1.eq_body] at run
   let spec (_ : Unit) : (check.Checker × core.iter.adapters.rev.Rev (core.slice.iter.Iter U32) × term.Terms × env.Environment ×
       synthetic.Context × nbe.Store × alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Option U32) × alloc.vec.Vec (U32
       × U32) × table.Table nbe.V × table.Table nbe.V × alloc.vec.Vec (Option nbe.V) × U32 × Bool × nbe.Known × limits.Config ×
       Option Bool × Bool × nbe.Native × Option U32 × U32 × U32 × U32 × limits.Budget × nbe.reduction.Admission ×
-      Bool × U32 × alloc.vec.Vec nbe.reduction.Evaluation × Option U32 × Bool × Option nbe.Failure × U32 × Bool) →
+      Bool × U32 × alloc.vec.Vec nbe.reduction.Evaluation ×
+      Usize × Option nbe.region.RegionFrame ×
+      std.collections.hash.map.HashMap U64 Unit rustc_hash.FxBuildHasher alloc.alloc.Global ×
+      std.collections.hash.map.HashMap U32 U64 rustc_hash.FxBuildHasher alloc.alloc.Global ×
+      std.collections.hash.map.HashMap (Bool × U32 × nbe.EnvId × U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global ×
+      Option U32 × Bool × Option nbe.Failure × U32 × Bool) →
       Cursor pureSignature → term.Terms × U32 → Cursor pureSignature → Prop :=
     fun p cursor out tail =>
       let (self, iter, t, ev, ctx, st, params, locals, binders, infer, evCache, values, scope, unsafeFlag, known,
-      config, strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials,
-      probe, aborted, failure, body, lam) := p
+      config, strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials, threshold, region, fps, keys, closures, probe, aborted, failure, body, lam) := p
       (∃ front, cursor = front ++ tail) ∧
         (TermReplayOK t → AllReplies (LegalReply pureSessionProgram.closures owner) cursor →
           check.Checker.bind_loop1 self iter t ev ctx st params locals binders infer evCache values scope unsafeFlag known config strings eager
-        native wanted diagnostic depth depthLimit budget admission whnf trial trials probe aborted failure
+        native wanted diagnostic depth depthLimit budget admission whnf trial trials threshold region fps keys closures probe aborted failure
         body lam = Result.ok out ∧ TermReplayOK out.1)
   exact (Body.mutual_spec (spec := spec) _ (by
     intro _ ⟨self, iter, t, ev, ctx, st, params, locals, binders, infer, evCache, values, scope, unsafeFlag, known,
-    config, strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials,
-    probe, aborted, failure, body, lam⟩ callCore ih cursor out rest run
+    config, strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials, threshold, region, fps, keys, closures, probe, aborted, failure, body, lam⟩ callCore ih cursor out rest run
     refine ⟨member_prefix (fun i a q v m call => (ih i a q v m call).1) _ _ run, ?_⟩
     intro pre legal
     dsimp only at run pre ⊢
@@ -545,10 +521,9 @@ theorem TermReplayOK.bind_loop1_of_abstract_src {self : check.Checker} {iter : c
       obtain ⟨_, beforeNode⟩ := body_prefix _ _ node
       exact (ih () (self, iter', nextTerms, ev, ctx, st, params, locals, binders, infer, evCache, values, scope, unsafeFlag,
       known, config, strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial,
-      trials, probe, aborted, failure, nextBody, lam) _ _ _ (MBody.evalWith_call_ok run)).2 post
+      trials, threshold, region, fps, keys, closures, probe, aborted, failure, nextBody, lam) _ _ _ (MBody.evalWith_call_ok run)).2 post
         (allReplies_suffix (beforeNode ▸ legal))) () (self, iter, t, ev, ctx, st, params, locals, binders, infer, evCache, values, scope, unsafeFlag, known,
-      config, strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials,
-      probe, aborted, failure, body, lam) q out rest run).2 pre legal
+      config, strings, eager, native, wanted, diagnostic, depth, depthLimit, budget, admission, whnf, trial, trials, threshold, region, fps, keys, closures, probe, aborted, failure, body, lam) q out rest run).2 pre legal
 
 private theorem sourceBindInv {A B : Type} {step : Result A} {next : A → Result B}
     {a : A} {b : B} {P : A → Prop} {Q : B → Prop}

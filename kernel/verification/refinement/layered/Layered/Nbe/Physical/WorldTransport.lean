@@ -222,6 +222,79 @@ theorem HasFree.of_world (hX : WorldExtends W W') {e : U32} {N : Nat} (hN : Avoi
     cases h' <;> simp_all
     exact .proj hn ‹_›
 
+theorem HasFree.mono_world (hX : WorldExtends W W') {e : U32}
+    (h : HasFree W e) : HasFree W' e := by
+  induction h with
+  | free hn => exact .free (hX.node _ _ hn)
+  | appL hn _ ih => exact .appL (hX.node _ _ hn) ih
+  | appR hn _ ih => exact .appR (hX.node _ _ hn) ih
+  | lamD hn _ ih => exact .lamD (hX.node _ _ hn) ih
+  | lamB hn _ ih => exact .lamB (hX.node _ _ hn) ih
+  | piD hn _ ih => exact .piD (hX.node _ _ hn) ih
+  | piB hn _ ih => exact .piB (hX.node _ _ hn) ih
+  | letT hn _ ih => exact .letT (hX.node _ _ hn) ih
+  | letV hn _ ih => exact .letV (hX.node _ _ hn) ih
+  | letB hn _ ih => exact .letB (hX.node _ _ hn) ih
+  | proj hn _ ih => exact .proj (hX.node _ _ hn) ih
+
+theorem Binders.mono_world (hX : WorldExtends W W') {ctx table} (hw : ClosureWorldOK W R)
+    (h : Binders W G ctx R table) : Binders W' G ctx R table := by
+  rintro ⟨pi, d, e, b⟩ v hit
+  obtain ⟨slot, live, org⟩ := h _ _ hit
+  obtain ⟨⟨_, hd⟩, ⟨_, hb⟩⟩ := hw.1 v d e b (by
+    cases pi
+    · exact .inl slot
+    · exact .inr slot)
+  refine ⟨slot, live, ?_⟩
+  have xd : HasFree W' d ↔ HasFree W d := ⟨HasFree.of_world hX hd, HasFree.mono_world hX⟩
+  have xb : HasFree W' b ↔ HasFree W b := ⟨HasFree.of_world hX hb, HasFree.mono_world hX⟩
+  apply org.trans
+  unfold binderOrigin
+  split
+  · next free => rw [ite_eq_left ((or_congr xd xb).mpr free)]
+  · next closed => rw [ite_eq_right (fun free => closed ((or_congr xd xb).mp free))]
+
+theorem SubstEntry.mono_world (hX : WorldExtends W W') {k i}
+    (h : SubstEntry W R k i) : SubstEntry W' R k i := by
+  obtain ⟨n, ls, d, sb, pack, live, decl, read, params, levels⟩ := h
+  exact ⟨n, ls, d, sb, pack, live, hX.decl _ _ decl, read, params, levels⟩
+
+theorem InternOK.mono_world (hX : WorldExtends W W') {ctx mark t} (hw : ClosureWorldOK W R)
+    (h : InternOK W G ctx R mark t) : InternOK W' G ctx R mark t :=
+  { h with
+    closures := h.closures.mono_world hX hw
+    props := fun v b hm => by
+      obtain ⟨a, h1, h2⟩ := h.props v b hm
+      exact ⟨a, h1, h2.mono_world hX⟩
+    eval := fun k v hk => by
+      obtain ⟨env, e, σ, a, h1, h2, h3, h4, h5, h6⟩ := h.eval k v hk
+      exact ⟨env, e, σ, a, h1, h2, h3, h4, h5, h6.mono_world hX⟩
+    types := fun v t hm => by
+      obtain ⟨a, τ, h1, h2, h3, h4, h5⟩ := h.types v t hm
+      exact ⟨a, τ, h1, h2, h3, h4, h5.mono_world hX⟩
+    checked := fun k t hk => by
+      obtain ⟨sc, v, a, τ, h1, h2, h3, h4, h5, h6⟩ := h.checked k t hk
+      exact ⟨sc, v, a, τ, h1, h2, h3, h4, h5, h6.mono_world hX⟩
+    infer := fun k entry hk => by
+      obtain ⟨env, e, σ, τ, h1, h2, h3, h4, h5, h6⟩ := h.infer k entry hk
+      exact ⟨env, e, σ, τ, h1, h2, h3, h4, h5, h6.mono_world hX⟩
+    equal := fun idx tbl ht k u hk => by
+      obtain ⟨x, y, a, b, h1, h2, h3, h4⟩ := h.equal idx tbl ht k u hk
+      exact ⟨x, y, a, b, h1, h2, h3, h4.mono_world hX⟩
+    unfolded := fun k v hk => by
+      obtain ⟨n, l, pack, us, d, val, hints, a, σ₀, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ :=
+        h.unfolded k v hk
+      exact ⟨n, l, pack, us, d, val, hints, a, σ₀, h1, hX.decl _ _ h2, h3, h4, h5, h6, h7, h8, h9,
+        h10.mono_world hX⟩
+    substIds := fun k i hk => (h.substIds k i hk).mono_world hX
+    whnf := fun k w hk => by
+      obtain ⟨v, hd, sp, a, b, eq, lt, slot, va, wb, bound, usable, ev⟩ := h.whnf k w hk
+      exact ⟨v, hd, sp, a, b, eq, lt, slot, va, wb, bound, usable, ev.mono_world hX⟩
+    literals := fun id v hm => by
+      obtain ⟨entry, org⟩ := h.literals id v hm
+      exact ⟨entry.imp (fun ⟨k, h1, h2⟩ => ⟨k, hX.node _ _ h1, h2⟩)
+        (fun ⟨s, h1, h2⟩ => ⟨s, hX.node _ _ h1, h2⟩), org⟩ }
+
 theorem ClosureWorldOK.mono_world (hX : WorldExtends W W') (h : ClosureWorldOK W R) : ClosureWorldOK W' R :=
   ⟨fun v d env1 body hsv => by
     obtain ⟨⟨N, hN⟩, ⟨M, hM⟩⟩ := h.1 v d env1 body hsv
@@ -316,6 +389,10 @@ theorem Inv.mono_world (hX : WorldExtends W W')
     Inv W' G Δ en :=
   { h with
     world := hw
+    binders := h.binders.mono_world hX h.closureOrigin.2.2
+    intern := fun f active => (h.intern f active).mono_world hX h.closureOrigin.2.2
+    reverseKeys := fun m active i key ge live mem =>
+      (h.reverseKeys m active i key ge live mem).mono_world hX
     cache := h.cache.mono_world hX
     valsClass := h.valsClass.mono_world hX
     closureOrigin := h.closureOrigin.mono_world hX

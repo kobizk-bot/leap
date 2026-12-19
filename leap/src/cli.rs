@@ -1065,9 +1065,13 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                 print_build_help();
                 return 0;
             }
-            leap_sys::allocator::configure_build_allocator();
             targets.extend(extra);
             let ws = workspace_at(&opts.workspace_dir().0);
+            // Use small pages for the first plan, before sparse allocations can pin huge
+            // pages throughout a dependency build. Keep huge pages for fast warm builds.
+            if !ws.state.join("plans").is_dir() {
+                leap_sys::allocator::configure_build_allocator();
+            }
             let cfg = BuildCfg::new(LogStream::Build, &opts);
             let mut plan = ws.plan(&targets, cfg);
             let modules = plan_modules(&plan);
@@ -2415,8 +2419,7 @@ fn build_standalone_file(
         .env("LEAP_BUILD_LANES", cfg.jobs.unwrap_or(1).to_string());
     let requested = std::slice::from_ref(&module_name);
     let scope = ReportScope::new(&plan, requested, raw_target_file);
-    let stream_files: rustc_hash::FxHashMap<String, PathBuf> =
-        plan.modules.iter().map(|m| (m.name.clone(), m.file.clone())).collect();
+    let files = plan.modules.iter().map(|m| (m.name.as_str(), m.file.as_path())).collect();
     let stream_warnings: rustc_hash::FxHashMap<String, Vec<String>> = plan
         .modules
         .iter()
@@ -2428,7 +2431,7 @@ fn build_standalone_file(
         &out,
         &temp.path().join("build.log"),
         display_root,
-        &stream_files,
+        &files,
         &stream_warnings,
         0,
         1,
@@ -2442,19 +2445,20 @@ fn build_standalone_file(
 /// Write `.lake/leap/dependencies.txt` only when the kept external-dependency list changes: whether it wrote it.
 /// Leaves a missing file absent when `dependencies` is empty so `LakeOptions`' `keep.pathExists`
 /// observation stays valid in the plan cache on fresh workspaces with no external dependencies.
-fn write_kept_dependencies(path: &Path, dependencies: &[&crate::build::plan::Module]) -> bool {
+fn write_kept_dependencies(path: &Path, dependencies: &[&crate::build::plan::Module]) -> Option<Vec<u8>> {
     let names: std::collections::BTreeSet<&str> = dependencies.iter().map(|m| m.name.as_str()).collect();
     let lines: String = names.iter().map(|n| format!("{n}\n")).collect();
     if lines.is_empty() && !path.exists() {
-        return false;
+        return None;
     }
     if std::fs::read_to_string(path).is_ok_and(|text| text == lines) {
-        return false;
+        return None;
     }
+    let bytes = lines.into_bytes();
     let staging = path.with_extension(format!("tmp-{}", unique_suffix()));
-    std::fs::write(&staging, lines).unwrap_or_else(|e| fail(&format!("{}: {e}", staging.display())));
+    std::fs::write(&staging, &bytes).unwrap_or_else(|e| fail(&format!("{}: {e}", staging.display())));
     std::fs::rename(&staging, path).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
-    true
+    Some(bytes)
 }
 
 /// Match an executable target named `name` (handling Lean guillemet-escaped target names like `«cli-test»`).
@@ -2781,6 +2785,16 @@ impl Drop for TempPath {
     }
 }
 
+/// Publish the cached diagnostic plan through a private sibling. Keep the guard armed:
+/// if another writer publishes the same inode first, rename succeeds but leaves both links.
+fn publish_cached_plan(cached: &Path, path: &Path) -> std::io::Result<()> {
+    let staging = TempPath::new(path.with_extension(format!("tmp-{}", unique_suffix())));
+    if std::fs::hard_link(cached, staging.path()).is_err() {
+        std::fs::copy(cached, staging.path())?;
+    }
+    std::fs::rename(staging.path(), path)
+}
+
 /// Write `bytes` to `path` via a unique sibling temp file and atomic rename.
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
@@ -2877,7 +2891,7 @@ struct Workspace {
     /// dependency packages' checkouts among it, is unchanged.
     cached_plan: std::cell::Cell<bool>,
     /// The plan cache's entry of the last plan, when it has one.
-    plan_entry: std::cell::RefCell<Option<PathBuf>>,
+    plan_entry: std::cell::RefCell<Option<(PathBuf, crate::artifact::Hash)>>,
     /// Native build outputs produced inline by the last plan's resolver run, kept in memory so concurrent builds
     /// cannot clobber a shared `natives-built.json`.
     inline_natives: std::cell::RefCell<Option<Vec<BuiltNative>>>,
@@ -3000,17 +3014,115 @@ impl Workspace {
         cached
     }
 
-    /// Strip ephemeral temp files (and optionally `.lake/leap/dependencies.txt`) from an [`Observed`] set.
+    /// Strip ephemeral temp files (and optionally `.lake/leap/dependencies.txt`) from an [`Observed`] set
+    /// and its transient captured values.
     fn strip_observed_paths(obs: &mut lean_rt::prims::io::Observed, paths: &[&Path]) {
         for &p in paths {
             let abs = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
             for q in [p, abs.as_path()] {
                 obs.read.remove(q);
+                obs.listed.remove(q);
                 obs.stat.remove(q);
                 obs.lstat.remove(q);
                 obs.real.remove(q);
+                obs.captured.read.remove(q);
+                obs.captured.listed.remove(q);
+                obs.captured.stat.remove(q);
+                obs.captured.lstat.remove(q);
+                obs.captured.real.remove(q);
+                obs.captured.changed_paths.remove(q);
             }
         }
+    }
+
+    /// Strip `target` and any atomic staging sibling (`<name>.tmp` or `<name>.tmp.<pid>.<nanos>`) in the same
+    /// directory from `obs` and its transient captured values (e.g. `frontend-options.json` written by `LakeOptions`).
+    fn strip_observed_tmp_siblings(obs: &mut lean_rt::prims::io::Observed, target: &Path) {
+        let abs = std::path::absolute(target).unwrap_or_else(|_| target.to_path_buf());
+        let Some(name) = abs.file_name().and_then(|n| n.to_str()) else { return };
+        let exact_tmp = format!("{name}.tmp");
+        let prefix_tmp = format!("{name}.tmp.");
+        let parent_raw = target.parent();
+        let parent_abs = abs.parent();
+        let matches = |p: &Path| {
+            if p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+                return false;
+            }
+            if p == target || p == abs.as_path() {
+                return true;
+            }
+            let same_parent = p.parent().is_some_and(|pp| parent_raw == Some(pp) || parent_abs == Some(pp));
+            same_parent
+                && p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n == exact_tmp || n.starts_with(&prefix_tmp))
+        };
+        obs.read.retain(|p| !matches(p));
+        obs.listed.retain(|p| !matches(p));
+        obs.stat.retain(|p| !matches(p));
+        obs.lstat.retain(|p| !matches(p));
+        obs.real.retain(|p| !matches(p));
+        obs.captured.read.retain(|p, _| !matches(p));
+        obs.captured.listed.retain(|p, _| !matches(p));
+        obs.captured.stat.retain(|p, _| !matches(p));
+        obs.captured.lstat.retain(|p, _| !matches(p));
+        obs.captured.real.retain(|p, _| !matches(p));
+        obs.captured.changed_paths.retain(|p| !matches(p));
+    }
+
+    /// Strip all paths strictly contained under `prefix` (such as Leap's own `.lake/leap/config` lakefile.olean
+    /// cache directory) from an [`Observed`] set and its transient captured values. Rejects a symlinked `prefix`,
+    /// `..` components, and any symlink component beneath `prefix` so external files are never stripped.
+    fn strip_observed_prefix(obs: &mut lean_rt::prims::io::Observed, prefix: &Path) {
+        if std::fs::symlink_metadata(prefix).is_ok_and(|m| m.file_type().is_symlink()) {
+            return;
+        }
+        let abs = std::path::absolute(prefix).unwrap_or_else(|_| prefix.to_path_buf());
+        if std::fs::symlink_metadata(&abs).is_ok_and(|m| m.file_type().is_symlink()) {
+            return;
+        }
+        let canon = std::fs::canonicalize(prefix).ok();
+        let matches = |p: &Path| {
+            if p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+                return false;
+            }
+            let matched_root = if let Ok(rel) = p.strip_prefix(prefix) {
+                Some((prefix, rel))
+            } else if let Ok(rel) = p.strip_prefix(&abs) {
+                Some((abs.as_path(), rel))
+            } else if let Some(ref c) = canon
+                && let Ok(rel) = p.strip_prefix(c)
+            {
+                Some((c.as_path(), rel))
+            } else {
+                None
+            };
+            let Some((root, rel)) = matched_root else {
+                return false;
+            };
+            let mut cur = root.to_path_buf();
+            for comp in rel.components() {
+                let std::path::Component::Normal(part) = comp else {
+                    return false;
+                };
+                cur.push(part);
+                if std::fs::symlink_metadata(&cur).is_ok_and(|m| m.file_type().is_symlink()) {
+                    return false;
+                }
+            }
+            true
+        };
+        obs.read.retain(|p| !matches(p));
+        obs.listed.retain(|p| !matches(p));
+        obs.stat.retain(|p| !matches(p));
+        obs.lstat.retain(|p| !matches(p));
+        obs.real.retain(|p| !matches(p));
+        obs.captured.read.retain(|p, _| !matches(p));
+        obs.captured.listed.retain(|p, _| !matches(p));
+        obs.captured.stat.retain(|p, _| !matches(p));
+        obs.captured.lstat.retain(|p, _| !matches(p));
+        obs.captured.real.retain(|p, _| !matches(p));
+        obs.captured.changed_paths.retain(|p| !matches(p));
     }
 
     fn workspace_catalog_entry(&self, resolver: &Path, leap: &Path) -> PathBuf {
@@ -3082,7 +3194,8 @@ impl Workspace {
         announced_resolving: &mut bool,
     ) -> Option<Result<Plan, PlanError>> {
         let catalog_entry = self.workspace_catalog_entry(resolver, leap);
-        let (bytes, mut plan_obs) = plan_cache::lookup_value_with_observed(&catalog_entry, given)?;
+        let (bytes, catalog_obs_orig, catalog_snap) = plan_cache::lookup_value_with_snapshot(&catalog_entry, given)?;
+        let mut plan_obs = catalog_obs_orig.clone();
         let catalog: crate::build::plan::WorkspaceCatalog = serde_json::from_slice(&bytes).ok()?;
         match crate::build::plan::resolve_targets_from_catalog(&catalog, targets, &self.kept(), &self.dir) {
             crate::build::plan::CatalogResolve::Fallback => None,
@@ -3091,7 +3204,7 @@ impl Workspace {
             crate::build::plan::CatalogResolve::Resolved {
                 plan,
                 plan_bytes,
-                scanned_files,
+                mut scanned,
                 listed_dirs,
                 checked_paths,
                 real_paths,
@@ -3103,7 +3216,7 @@ impl Workspace {
                 let kept_abs = std::path::absolute(&kept).unwrap_or(kept);
                 plan_obs.read.insert(kept_abs.clone());
                 plan_obs.stat.insert(kept_abs);
-                for file in &scanned_files {
+                for file in &scanned.files {
                     plan_obs.read.insert(file.clone());
                     plan_obs.real.insert(file.clone());
                 }
@@ -3119,20 +3232,31 @@ impl Workspace {
                 }
                 self.cached_plan.set(true);
                 *self.inline_natives.borrow_mut() = None;
+                let source_set: std::collections::HashSet<&Path> = plan
+                    .modules
+                    .iter()
+                    .map(|m| m.file.as_path())
+                    .chain(scanned.files.iter().map(PathBuf::as_path))
+                    .collect();
                 if plan_cache::can_cache(&plan_obs)
+                    && let Some(plan_snap) = plan_cache::snapshot_captured(
+                        &plan_obs,
+                        &source_set,
+                        Some(scanned.taken),
+                        &mut scanned.captured,
+                        Some((&catalog_obs_orig, &catalog_snap)),
+                        given,
+                    )
                     && std::fs::create_dir_all(entry.parent().expect("the plans' directory")).is_ok()
                 {
                     self.flush_plan_store();
+                    let plan_hash = *blake3::hash(&plan_bytes).as_bytes();
                     let entry_bg = entry.to_path_buf();
                     let ctx_bg = plan_cache::context_key(resolver, leap, &self.dir, &self.prefix);
-                    let mut sources: Vec<PathBuf> = plan.modules.iter().map(|m| m.file.clone()).collect();
-                    sources.extend(scanned_files);
-                    let given_bg: Vec<(String, String)> = given.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect();
                     self.plan_store.borrow_mut().0 = Some(std::thread::spawn(move || {
-                        let given_ref: Vec<(&str, String)> = given_bg.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-                        let _ = plan_cache::store_bytes_in_context(&entry_bg, Some(&ctx_bg), &plan_bytes, &sources, &plan_obs, &given_ref);
+                        let _ = plan_cache::store_snapshot_in_context(&entry_bg, Some(&ctx_bg), &plan_bytes, &plan_obs, &plan_snap);
                     }));
-                    *self.plan_entry.borrow_mut() = Some(entry.to_path_buf());
+                    *self.plan_entry.borrow_mut() = Some((entry.to_path_buf(), plan_hash));
                 }
                 if !*announced_resolving {
                     log_progress(cfg, "Using cached workspace plan.");
@@ -3159,10 +3283,26 @@ impl Workspace {
         let githash = resolver_githash(resolver);
         let tc_key = crate::artifact::hex(&load_set(&self.base).key());
         let frontend = load_frontend_options(resolver);
-        let crate::build::toml_workspace::NativeTomlResult::Resolved { catalog, observed: catalog_obs, mutated } =
-            crate::build::toml_workspace::resolve_workspace(&self.dir, &self.prefix, &githash, &tc_key, frontend.as_ref())
+        let crate::build::toml_workspace::NativeTomlResult::Resolved {
+            catalog,
+            observed: catalog_obs,
+            snapshot: catalog_snap_opt,
+            mutated,
+        } = crate::build::toml_workspace::resolve_workspace(
+            &self.dir,
+            &self.prefix,
+            &githash,
+            &tc_key,
+            frontend.as_ref(),
+            given,
+        )
         else {
             return None;
+        };
+        let catalog_snap = if !mutated && plan_cache::can_cache(&catalog_obs) {
+            catalog_snap_opt
+        } else {
+            None
         };
         let mut plan_obs = catalog_obs.clone();
         match crate::build::plan::resolve_targets_from_catalog(&catalog, targets, &self.kept(), &self.dir) {
@@ -3173,7 +3313,7 @@ impl Workspace {
             crate::build::plan::CatalogResolve::Resolved {
                 plan,
                 plan_bytes,
-                scanned_files,
+                mut scanned,
                 listed_dirs,
                 checked_paths,
                 real_paths,
@@ -3189,7 +3329,7 @@ impl Workspace {
                 let kept_abs = std::path::absolute(&kept).unwrap_or(kept);
                 plan_obs.read.insert(kept_abs.clone());
                 plan_obs.stat.insert(kept_abs);
-                for file in &scanned_files {
+                for file in &scanned.files {
                     plan_obs.read.insert(file.clone());
                     plan_obs.real.insert(file.clone());
                 }
@@ -3206,28 +3346,37 @@ impl Workspace {
                 self.cached_plan.set(false);
                 *self.inline_natives.borrow_mut() = None;
                 *self.inline_stock.borrow_mut() = None;
-                if !mutated
+                let source_set: std::collections::HashSet<&Path> = plan
+                    .modules
+                    .iter()
+                    .map(|m| m.file.as_path())
+                    .chain(scanned.files.iter().map(PathBuf::as_path))
+                    .collect();
+                if let Some(cat_snap) = catalog_snap
                     && plan_cache::can_cache(&plan_obs)
+                    && let Some(plan_snap) = plan_cache::snapshot_captured(
+                        &plan_obs,
+                        &source_set,
+                        Some(scanned.taken),
+                        &mut scanned.captured,
+                        Some((&catalog_obs, &cat_snap)),
+                        given,
+                    )
                     && std::fs::create_dir_all(entry.parent().expect("the plans' directory")).is_ok()
                 {
                     self.flush_plan_store();
+                    let plan_hash = *blake3::hash(&plan_bytes).as_bytes();
                     let entry_bg = entry.to_path_buf();
                     let ctx_bg = plan_cache::context_key(resolver, leap, &self.dir, &self.prefix);
                     let catalog_entry_bg = self.workspace_catalog_entry(resolver, leap);
-                    let catalog_bytes = serde_json::to_vec(&catalog).ok();
-                    let mut sources: Vec<PathBuf> = plan.modules.iter().map(|m| m.file.clone()).collect();
-                    sources.extend(scanned_files);
-                    let given_bg: Vec<(String, String)> = given.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect();
+                    let catalog_payload = serde_json::to_vec(&catalog).ok().map(|b| (b, cat_snap));
                     self.plan_store.borrow_mut().0 = Some(std::thread::spawn(move || {
-                        let given_ref: Vec<(&str, String)> = given_bg.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-                        let _ = plan_cache::store_bytes_in_context(&entry_bg, Some(&ctx_bg), &plan_bytes, &sources, &plan_obs, &given_ref);
-                        if let Some(cat_bytes) = catalog_bytes
-                            && plan_cache::can_cache(&catalog_obs)
-                        {
-                            let _ = plan_cache::store_value(&catalog_entry_bg, &cat_bytes, &catalog_obs, &given_ref);
+                        let _ = plan_cache::store_snapshot_in_context(&entry_bg, Some(&ctx_bg), &plan_bytes, &plan_obs, &plan_snap);
+                        if let Some((cat_bytes, cat_snap)) = catalog_payload {
+                            let _ = plan_cache::store_value_snapshot(&catalog_entry_bg, &cat_bytes, &catalog_obs, &cat_snap);
                         }
                     }));
-                    *self.plan_entry.borrow_mut() = Some(entry.to_path_buf());
+                    *self.plan_entry.borrow_mut() = Some((entry.to_path_buf(), plan_hash));
                 }
                 Some(Ok(plan))
             }
@@ -3243,12 +3392,12 @@ impl Workspace {
         let resolver = self.resolver_path();
         let given = resolver_given(&resolver);
         let entry = self.state.join("plans").join(plan_cache::key(&resolver, &leap, &self.dir, &self.prefix, targets));
-        let cached = if cfg.reconfigure { None } else { plan_cache::lookup(&entry, &given) };
+        let cached = if cfg.reconfigure { None } else { plan_cache::lookup_with_hash(&entry, &given) };
         self.cached_plan.set(cached.is_some());
         *self.inline_natives.borrow_mut() = None;
-        *self.plan_entry.borrow_mut() = cached.is_some().then(|| entry.clone());
+        *self.plan_entry.borrow_mut() = cached.as_ref().map(|(_, h)| (entry.clone(), *h));
         let is_no_targets = targets == [NO_TARGETS_SPEC];
-        if let Some(plan) = cached {
+        if let Some((plan, _)) = cached {
             // Write-only diagnostic snapshot for external scripts (`plan-cache.sh`, `mathlib-cold.sh`); never read back.
             // Hard-link the cache entry's existing `plan.json` (skipping if already linked to the same inode) to avoid
             // re-serializing multi-megabyte JSON on every cached invocation.
@@ -3269,19 +3418,10 @@ impl Workspace {
                             let _ = std::fs::set_permissions(&cached_plan, std::fs::Permissions::from_mode(0o444));
                         }
                     }
-                    let staging = diag_plan_path.with_extension(format!("tmp-{}", unique_suffix()));
-                    let mut staging_guard = TempPath::new(staging.clone());
-                    let linked = std::fs::hard_link(&cached_plan, &staging).is_ok()
-                        || std::fs::copy(&cached_plan, &staging).is_ok();
-                    if linked {
-                        if std::fs::rename(&staging, &diag_plan_path).is_ok() {
-                            staging_guard.disarm();
-                        }
-                    } else {
-                        drop(staging_guard);
-                        if let Ok(json) = serde_json::to_vec(&plan) {
-                            let _ = write_atomic(&diag_plan_path, &json);
-                        }
+                    if publish_cached_plan(&cached_plan, &diag_plan_path).is_err()
+                        && let Ok(json) = serde_json::to_vec(&plan)
+                    {
+                        let _ = write_atomic(&diag_plan_path, &json);
                     }
                 }
             }
@@ -3406,7 +3546,7 @@ impl Workspace {
                 let _ = std::fs::remove_file(after_obs);
             }
             let mut meta_handled = false;
-            let mut resolved: Option<Result<(Plan, Vec<u8>, Vec<PathBuf>, crate::build::plan::WorkspaceCatalog, Vec<crate::build::toml_workspace::ExtractedPkgConfig>), String>> = None;
+            let mut resolved: Option<Result<(Plan, Vec<u8>, crate::build::plan::ScannedHeaders, crate::build::plan::WorkspaceCatalog, Vec<crate::build::toml_workspace::ExtractedPkgConfig>), String>> = None;
             let mut inline_natives_sent = false;
             let mut inline_stock_sent = false;
             let (code, observed, output) = run_resolver_interactive(
@@ -3546,7 +3686,7 @@ impl Workspace {
                     LogStream::Other => std::io::Write::write_all(&mut std::io::stderr(), &output).expect("print the resolver's output"),
                 }
             }
-            let (plan, plan_bytes, scanned_files, catalog, pkg_configs) = match resolved {
+            let (plan, plan_bytes, mut scanned, catalog, pkg_configs) = match resolved {
                 Some(Ok(r)) => r,
                 Some(Err(msg)) => return Err(PlanError::Failed(format!("{msg}\n").into_bytes())),
                 None => return Err(PlanError::Failed(b"resolver produced no workspace metadata\n".to_vec())),
@@ -3597,15 +3737,24 @@ impl Workspace {
             }
             let ephemeral_refs: Vec<&Path> = ephemeral_strip.iter().map(PathBuf::as_path).collect();
             Self::strip_observed_paths(&mut meta_observed, &ephemeral_refs);
+            Self::strip_observed_tmp_siblings(&mut meta_observed, &frontend_cache_out);
+            Self::strip_observed_prefix(&mut meta_observed, &self.lake_config_dir());
+            meta_observed.env.remove("LEAP_FRONTEND_OPTIONS_OUT");
+            meta_observed.captured.env.remove("LEAP_FRONTEND_OPTIONS_OUT");
+            let kept_path = self.kept();
+            let kept_abs = std::path::absolute(&kept_path).unwrap_or_else(|_| kept_path.clone());
             let mut plan_observed = meta_observed.clone();
-            for file in &scanned_files {
+            // Always record `dependencies.txt` in `read` and `stat` even when initially absent, so refreshing
+            // missing -> present tracks its content hash and invalidates on subsequent dependency changes.
+            plan_observed.read.insert(kept_abs.clone());
+            plan_observed.stat.insert(kept_abs.clone());
+            for file in &scanned.files {
                 plan_observed.read.insert(file.clone());
                 plan_observed.real.insert(file.clone());
             }
             // Prepare target-independent WorkspaceCatalog and post-build `natives-check` cache payloads.
             let mut catalog_obs = meta_observed;
-            let kept_path = self.kept();
-            Self::strip_observed_paths(&mut catalog_obs, &[kept_path.as_path()]);
+            Self::strip_observed_paths(&mut catalog_obs, &[kept_path.as_path(), kept_abs.as_path()]);
             let mut strip_list = ephemeral_strip;
             strip_list.push(kept_path);
             let strip_refs: Vec<&Path> = strip_list.iter().map(PathBuf::as_path).collect();
@@ -3621,6 +3770,7 @@ impl Workspace {
                 for (row, mut lib_obs) in nc_rows.into_iter().zip(after_segs) {
                     if row.up_to_date {
                         Self::strip_observed_paths(&mut lib_obs, &strip_refs);
+                        lib_obs.clear_captured();
                         if plan_cache::can_cache(&lib_obs) {
                             ok_pairs.push((row, lib_obs));
                         }
@@ -3655,8 +3805,31 @@ impl Workspace {
                 None
             };
             std::fs::create_dir_all(entry.parent().expect("the plans' directory")).expect("create the plans' directory");
-            if plan_cache::can_cache(&plan_observed) {
+            let inner_given = resolver_given(&resolver);
+            let source_set: std::collections::HashSet<&Path> = plan
+                .modules
+                .iter()
+                .map(|m| m.file.as_path())
+                .chain(scanned.files.iter().map(PathBuf::as_path))
+                .collect();
+            let catalog_snap = if plan_cache::can_cache(&catalog_obs) {
+                plan_cache::snapshot_from_observed(&catalog_obs, &inner_given)
+            } else {
+                None
+            };
+            if plan_cache::can_cache(&plan_observed)
+                && catalog_snap.is_some()
+                && let Some(plan_snap) = plan_cache::snapshot_captured(
+                    &plan_observed,
+                    &source_set,
+                    Some(scanned.taken),
+                    &mut scanned.captured,
+                    catalog_snap.as_ref().map(|cs| (&catalog_obs, cs)),
+                    &inner_given,
+                )
+            {
                 self.flush_plan_store();
+                let plan_hash = *blake3::hash(&plan_bytes).as_bytes();
                 let entry_bg = entry.clone();
                 let ctx_bg = plan_cache::context_key(&resolver, &leap, &self.dir, &self.prefix);
                 if !pkg_configs.is_empty()
@@ -3667,28 +3840,22 @@ impl Workspace {
                     let tc_key = crate::artifact::hex(&load_set(&self.base).key());
                     crate::build::toml_workspace::store_lean_pkg_configs(&tc_key, &pkg_configs, &catalog_obs);
                 }
+                plan_observed.clear_captured();
+                catalog_obs.clear_captured();
                 let catalog_entry_bg = self.workspace_catalog_entry(&resolver, &leap);
-                let catalog_bytes = serde_json::to_vec(&catalog).ok();
-                let mut sources: Vec<PathBuf> = plan.modules.iter().map(|m| m.file.clone()).collect();
-                sources.extend(scanned_files);
-                let given_bg: Vec<(String, String)> = resolver_given(&resolver)
-                    .into_iter()
-                    .map(|(k, v)| (k.to_owned(), v))
-                    .collect();
+                let catalog_payload = catalog_snap
+                    .and_then(|cat_snap| serde_json::to_vec(&catalog).ok().map(|b| (b, cat_snap)));
                 self.plan_store.borrow_mut().0 = Some(std::thread::spawn(move || {
-                    let given_ref: Vec<(&str, String)> = given_bg.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
-                    let _ = plan_cache::store_bytes_in_context(&entry_bg, Some(&ctx_bg), &plan_bytes, &sources, &plan_observed, &given_ref);
-                    if let Some(cat_bytes) = catalog_bytes
-                        && plan_cache::can_cache(&catalog_obs)
-                    {
-                        let _ = plan_cache::store_value(&catalog_entry_bg, &cat_bytes, &catalog_obs, &given_ref);
+                    let _ = plan_cache::store_snapshot_in_context(&entry_bg, Some(&ctx_bg), &plan_bytes, &plan_observed, &plan_snap);
+                    if let Some((cat_bytes, cat_snap)) = catalog_payload {
+                        let _ = plan_cache::store_value_snapshot(&catalog_entry_bg, &cat_bytes, &catalog_obs, &cat_snap);
                     }
                     if let Some((state_bg, res_bg, leap_bg, dir_bg, prefix_bg, base_obs, ok_pairs, nc_given)) = natives_check_payload {
                         let nc_given_ref: Vec<(&str, String)> = nc_given.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
                         Self::store_native_check_rows(&state_bg, &res_bg, &leap_bg, &dir_bg, &prefix_bg, &base_obs, &ok_pairs, &nc_given_ref);
                     }
                 }));
-                *self.plan_entry.borrow_mut() = Some(entry);
+                *self.plan_entry.borrow_mut() = Some((entry, plan_hash));
                 return Ok(plan);
             }
             if again { return Ok(plan); }
@@ -3757,7 +3924,7 @@ impl Workspace {
         link_exes: bool,
         raw_target_file: Option<&str>,
     ) -> bool {
-        let (mut native_files, verified_natives) = if cfg.olean_only {
+        let (native_files, verified_natives) = if cfg.olean_only {
             self.available_natives(plan)
         } else {
             let nf = self.natives(plan, cfg);
@@ -3767,7 +3934,6 @@ impl Workspace {
             (nf, verified)
         };
         let mut native_keys = plan.native_fingerprints(&native_files, &verified_natives);
-        drop(verified_natives);
         if modules.is_empty() {
             return finish_report(&[], cfg);
         }
@@ -3805,7 +3971,7 @@ impl Workspace {
             // in one process over either the cached dependency prefix set (when a substantial downward-closed
             // subset of dependencies is already cached, e.g. Mathlib behind fresh downstream deps) or `self.base`.
             // The complete dependency set is packed from `UserCache` afterwards for subsequent builds and LSP.
-            let (base_path, mut packed_msgs, cached_covered) = match dep_match {
+            let (base_path, packed_msgs, cached_covered) = match dep_match {
                 DependencySetMatch::Partial { packed, covered } => (packed.dir, packed.messages, Some(covered)),
                 DependencySetMatch::None => (self.base.clone(), Vec::new(), None),
                 DependencySetMatch::Complete(_) => unreachable!(),
@@ -3830,15 +3996,13 @@ impl Workspace {
                 );
             }
             drop(dep_mods);
-            let mut all_targets: Vec<String> = dependencies.clone();
-            let dep_names: rustc_hash::FxHashSet<&str> = dependencies.iter().map(String::as_str).collect();
-            for m in modules {
-                if !dep_names.contains(m.as_str()) {
-                    all_targets.push(m.clone());
-                }
-            }
+            drop(cached_covered);
+            let mut all_targets = dependencies;
+            let dep_names: rustc_hash::FxHashSet<&str> = all_targets.iter().map(String::as_str).collect();
+            let extra: Vec<_> = modules.iter().filter(|m| !dep_names.contains(m.as_str())).cloned().collect();
             drop(dep_names);
-            failed = self.run(plan, &mut native_files, &mut native_keys, &base_path, &mut packed_msgs, &run_out, &all_targets, modules, cfg, true, exact_set, false, raw_target_file);
+            all_targets.extend(extra);
+            failed = self.run(plan, native_files, &verified_natives, &mut native_keys, &base_path, packed_msgs, &run_out, Some(all_targets), modules, cfg, exact_set, raw_target_file);
             let full = self.dependency_set(plan, &native_keys, cfg.no_olean, true);
             if full.is_some() && !has_ad_hoc {
                 let dep_mods = plan.dependencies();
@@ -3860,11 +4024,11 @@ impl Workspace {
                 self.keep(&dep_mods);
             }
             drop(dependencies);
-            let (base_dir, mut packed_msgs): (PathBuf, Vec<(String, String)>) = match base {
+            let (base_dir, packed_msgs): (PathBuf, Vec<(String, String)>) = match base {
                 Some(p) => (p.dir, p.messages),
                 None => (self.base.clone(), Vec::new()),
             };
-            let own_failed = self.run(plan, &mut native_files, &mut native_keys, &base_dir, &mut packed_msgs, &run_out, modules, modules, cfg, false, exact_set, true, raw_target_file);
+            let own_failed = self.run(plan, native_files, &verified_natives, &mut native_keys, &base_dir, packed_msgs, &run_out, None, modules, cfg, exact_set, raw_target_file);
             for m in own_failed {
                 if !failed.contains(&m) {
                     failed.push(m);
@@ -3963,34 +4127,34 @@ impl Workspace {
         Ok(())
     }
 
-    /// The build of `scheduled` over the set `base` in `out`, made afresh (a build's directory holds that build's outputs
-    /// alone: what carries over between builds is the user's cache), its log beside it (`OUT.log`): when the user's
-    /// cache has each of `scheduled` that the set lacks, in the plan's order, the build is theirs (`cached_build`), with no
-    /// build process; otherwise the build takes the requested `scheduled` modules still missing from the set and streams
-    /// progress live as modules finish. Returns the list of failed module names.
+    /// Build the requested modules over `base`, scheduling the remaining dependencies with them
+    /// when `with_dependencies` supplies the combined target list. Replay a fully cached build in
+    /// plan order, otherwise stream the child build's progress. Streaming consumes the plan's
+    /// modules and native keys unless dependency packing needs them. Return failed module names.
     #[allow(clippy::too_many_arguments)]
     fn run(
         &self,
         plan: &mut Plan,
-        native_files: &mut Vec<crate::build::plan::NativeFile>,
+        native_files: Vec<crate::build::plan::NativeFile>,
+        verified_natives: &rustc_hash::FxHashSet<(String, String)>,
         native_keys: &mut std::collections::HashMap<String, String>,
         base: &Path,
-        packed_msgs: &mut Vec<(String, String)>,
+        packed_msgs: Vec<(String, String)>,
         out: &Path,
-        scheduled: &[String],
+        with_dependencies: Option<Vec<String>>,
         requested: &[String],
         cfg: BuildCfg,
-        is_deps: bool,
         exact_set: bool,
-        drop_plan_before_spawn: bool,
         raw_target_file: Option<&str>,
     ) -> Vec<String> {
+        let is_deps = with_dependencies.is_some();
+        let scheduled = with_dependencies.as_deref().unwrap_or(requested);
         // The earlier build's outputs and log go: what the parts' logs hold is this build's.
         if out.exists() { std::fs::remove_dir_all(out).expect("remove the earlier build"); }
         let _ = std::fs::remove_file(out.with_extension("log"));
         let base_set = load_set(base);
         let present: rustc_hash::FxHashSet<&str> = base_set.names().collect();
-        let mut scope = ReportScope::new(plan, requested, raw_target_file);
+        let scope = ReportScope::new(plan, requested, raw_target_file);
         let unbuilt: Vec<&crate::build::plan::Module> = plan.modules.iter().filter(|m| !present.contains(m.name.as_str())).collect();
 
         // Replay diagnostics and Lake plan warnings for packed dependency-set modules in the transitive
@@ -4215,18 +4379,19 @@ impl Workspace {
             }
             // Retain only the file paths and Lake warnings for modules the child process can emit, and spill
             // workspace-prefix replay buffers to temp files so the parent CLI stays tiny while the child runs.
-            let mut stream_files: rustc_hash::FxHashMap<String, PathBuf> = Default::default();
+            let mut stream_files: Vec<(Box<str>, Box<Path>)> = Vec::new();
             let mut stream_warnings: rustc_hash::FxHashMap<String, Vec<String>> = Default::default();
             for m in &unbuilt {
                 if ws_covered_names.contains(m.name.as_str()) {
                     continue;
                 }
-                stream_files.insert(m.name.clone(), m.file.clone());
+                stream_files.push((m.name.as_str().into(), m.file.as_path().into()));
                 if !m.warnings.is_empty() {
                     stream_warnings.insert(m.name.clone(), m.warnings.clone());
                 }
             }
-            scope.retain_needed(&stream_files);
+            let files = stream_files.iter().map(|(name, file)| (name.as_ref(), file.as_ref())).collect();
+            let scope = scope.for_stream(&files);
             let ws_status_spill = if ws_covered_count > 0 {
                 let path = out.with_extension("ws-status");
                 std::fs::write(&path, &ws_status_lines)
@@ -4249,6 +4414,7 @@ impl Workspace {
             drop(ws_messages);
             drop(ws_covered_names);
             drop(targets);
+            drop(with_dependencies);
             drop(uncached_names);
             drop(exact_names);
             drop(exact_hits);
@@ -4259,19 +4425,15 @@ impl Workspace {
             drop(present);
             drop(base_set);
             drop(cache);
-            native_files.clear();
-            native_files.shrink_to_fit();
-            packed_msgs.clear();
-            packed_msgs.shrink_to_fit();
-            if drop_plan_before_spawn {
-                plan.modules = Vec::new();
-                plan.modules.shrink_to_fit();
-                native_keys.clear();
-                native_keys.shrink_to_fit();
-            } else {
-                // Only dependency modules (and their native keys) are read after `self.run` to pack the dependency set.
-                retain_plan_dependencies(plan, native_keys);
-            }
+            drop(packed_msgs);
+            *native_keys = Default::default();
+            // The private run plan has the native files and the original modules in order, with
+            // only the stock conversion paths changed. Restore them for packing dependencies.
+            // Borrow the modules to collect the paths so collect cannot reuse the module buffer.
+            let original_oleans = is_deps.then(|| {
+                plan.modules.iter_mut().map(|m| m.olean.take()).collect::<Vec<_>>()
+            });
+            plan.modules = Vec::new();
             release_loaded_sets();
             self.flush_plan_store();
             self.join_pack_prewarm();
@@ -4281,7 +4443,7 @@ impl Workspace {
                 out,
                 &out.with_extension("log"),
                 &self.dir,
-                &stream_files,
+                &files,
                 &stream_warnings,
                 replayed_count + ws_covered_count,
                 total,
@@ -4290,6 +4452,15 @@ impl Workspace {
                 &scope,
             );
             drop(ws_lease);
+            if let Some(oleans) = original_oleans {
+                let run_plan = Plan::load(run_plan_guard.path());
+                assert_eq!(run_plan.modules.len(), oleans.len(), "run plan module count changed");
+                plan.modules = run_plan.modules;
+                for (module, olean) in plan.modules.iter_mut().zip(oleans) {
+                    module.olean = olean;
+                }
+                *native_keys = plan.native_fingerprints(run_plan.native_files.as_deref().expect("the run plan's native files"), verified_natives);
+            }
             drop(run_plan_guard);
             if ws_covered_count > 0 && out.is_dir() {
                 if let Some(msg_spill) = ws_messages_spill {
@@ -4336,7 +4507,7 @@ impl Workspace {
     fn plan_oleans(
         &self,
         plan: &Plan,
-        native_files: &[crate::build::plan::NativeFile],
+        native_files: Vec<crate::build::plan::NativeFile>,
         modules: &[&crate::build::plan::Module],
         cached: &rustc_hash::FxHashSet<&str>,
         cfg: BuildCfg,
@@ -4344,7 +4515,7 @@ impl Workspace {
         let mut run_plan = plan.clone();
         run_plan.leap_only = cfg.no_olean;
         run_plan.olean_only = cfg.olean_only;
-        run_plan.native_files = Some(native_files.to_vec());
+        run_plan.native_files = Some(native_files);
         let oleans = if cfg.no_olean {
             Default::default()
         } else {
@@ -5046,11 +5217,15 @@ impl Workspace {
     /// [`Workspace::kept`] as the plan's dependency modules `dependencies`; written only when that changes it, as the
     /// plan cache observes the file.
     fn keep(&self, dependencies: &[&crate::build::plan::Module]) {
-        if write_kept_dependencies(&self.kept(), dependencies) {
+        let kept = self.kept();
+        if let Some(written) = write_kept_dependencies(&kept, dependencies) {
             // The plan's resolver run read the list before it: the plan of the new list is the same plan, whose
-            // dependency modules the list now names.
+            // dependency modules the list now names. Refresh only `kept` (and only if disk bytes and cached plan
+            // still match ours) so concurrent edits to source imports, config, or `dependencies.txt` still invalidate.
             self.flush_plan_store();
-            if let Some(entry) = self.plan_entry.borrow().as_ref() { plan_cache::refresh(entry, &resolver_given(&self.resolver_path())); }
+            if let Some((entry, plan_hash)) = self.plan_entry.borrow().as_ref() {
+                plan_cache::refresh_file(entry, &kept, &written, Some(plan_hash));
+            }
         }
     }
 
@@ -5818,9 +5993,9 @@ enum DependencySetMatch {
 /// User-requested target scope for diagnostic reporting and failure gating, kept distinct from
 /// opportunistic build scheduling (such as rebuilding unrelated kept dependencies to pack the
 /// shared dependency set on a dependency-set miss).
-struct ReportScope<'a> {
-    targets: rustc_hash::FxHashSet<String>,
-    needed: rustc_hash::FxHashSet<String>,
+struct ReportScope<'a, 'm> {
+    targets: rustc_hash::FxHashSet<&'a str>,
+    needed: rustc_hash::FxHashSet<&'m str>,
     /// Exact CLI file argument for the target in `RawLean` mode (stock `lean` uses this verbatim as `msg.fileName`).
     raw_target_file: Option<&'a str>,
     /// Modules without an `irArts` job: requested only for their elaboration artifacts (`M:olean`, `M:elabArts`)
@@ -5828,15 +6003,14 @@ struct ReportScope<'a> {
     no_ir_arts: rustc_hash::FxHashSet<String>,
 }
 
-impl<'a> ReportScope<'a> {
-    fn new(plan: &Plan, requested_targets: &[String], raw_target_file: Option<&'a str>) -> Self {
-        let targets = requested_targets.iter().cloned().collect();
-        let needed: rustc_hash::FxHashSet<String> =
-            transitive_module_closure(plan, requested_targets).into_iter().map(str::to_owned).collect();
+impl<'a, 'm> ReportScope<'a, 'm> {
+    fn new(plan: &'m Plan, requested_targets: &'a [String], raw_target_file: Option<&'a str>) -> Self {
+        let targets = requested_targets.iter().map(String::as_str).collect();
+        let needed = transitive_module_closure(plan, requested_targets);
         let imported: rustc_hash::FxHashSet<String> = plan
             .modules
             .iter()
-            .filter(|m| needed.contains(&m.name))
+            .filter(|m| needed.contains(m.name.as_str()))
             .flat_map(|m| m.imports.iter().map(|imp| imp.module.replace(['«', '»'], "")))
             .collect();
         let no_ir_arts = plan
@@ -5848,9 +6022,10 @@ impl<'a> ReportScope<'a> {
         Self { targets, needed, raw_target_file, no_ir_arts }
     }
 
-    fn retain_needed(&mut self, keep: &rustc_hash::FxHashMap<String, PathBuf>) {
-        self.needed.retain(|m| keep.contains_key(m));
-        self.needed.shrink_to_fit();
+    /// Borrow the remaining module names from the file index so the plan can be dropped.
+    fn for_stream<'f>(self, files: &rustc_hash::FxHashMap<&'f str, &Path>) -> ReportScope<'a, 'f> {
+        let needed = files.keys().copied().filter(|name| self.needed.contains(*name)).collect();
+        ReportScope { targets: self.targets, needed, raw_target_file: self.raw_target_file, no_ir_arts: self.no_ir_arts }
     }
 }
 
@@ -5905,7 +6080,7 @@ fn emit_status_row(
     total: usize,
     cfg: BuildCfg,
     is_deps: bool,
-    scope: &ReportScope<'_>,
+    scope: &ReportScope<'_, '_>,
 ) -> Vec<String> {
     let Some(m) = row["module"].as_str() else { return Vec::new() };
     let messages = std::fs::read_to_string(out.join(format!("{m}.messages"))).unwrap_or_default();
@@ -5923,7 +6098,7 @@ fn emit_status_row_with_messages(
     total: usize,
     cfg: BuildCfg,
     is_deps: bool,
-    scope: &ReportScope<'_>,
+    scope: &ReportScope<'_, '_>,
 ) -> Vec<String> {
     let mut stdout = std::io::stdout().lock();
     let mut stderr = std::io::stderr().lock();
@@ -5954,7 +6129,7 @@ fn emit_status_row_to_writers(
     total: usize,
     cfg: BuildCfg,
     is_deps: bool,
-    scope: &ReportScope<'_>,
+    scope: &ReportScope<'_, '_>,
     stdout_w: &mut dyn std::io::Write,
     stderr_w: &mut dyn std::io::Write,
 ) -> Vec<String> {
@@ -6176,7 +6351,7 @@ fn report_build_rows(
     total: usize,
     cfg: BuildCfg,
     is_deps: bool,
-    scope: &ReportScope<'_>,
+    scope: &ReportScope<'_, '_>,
 ) -> Vec<String> {
     let files: rustc_hash::FxHashMap<&str, &Path> = plan.modules.iter().map(|m| (m.name.as_str(), m.file.as_path())).collect();
     let plan_warnings: rustc_hash::FxHashMap<&str, &[String]> = plan
@@ -6205,13 +6380,13 @@ fn run_build_streaming(
     out: &Path,
     log_path: &Path,
     display_root: &Path,
-    stream_files: &rustc_hash::FxHashMap<String, PathBuf>,
+    files: &rustc_hash::FxHashMap<&str, &Path>,
     stream_warnings: &rustc_hash::FxHashMap<String, Vec<String>>,
     index_offset: usize,
     total: usize,
     cfg: BuildCfg,
     is_deps: bool,
-    scope: &ReportScope<'_>,
+    scope: &ReportScope<'_, '_>,
 ) -> Vec<String> {
     use std::io::{Read, Seek, SeekFrom};
     check_received_signal();
@@ -6224,8 +6399,6 @@ fn run_build_streaming(
         .expect("run the build");
     let mut guard = ActiveChildGuard::arm(child.id());
 
-    let files: rustc_hash::FxHashMap<&str, &Path> =
-        stream_files.iter().map(|(k, v)| (k.as_str(), v.as_path())).collect();
     let plan_warnings: rustc_hash::FxHashMap<&str, &[String]> = stream_warnings
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_slice()))
@@ -6254,7 +6427,7 @@ fn run_build_streaming(
                 let Some(module) = row["module"].as_str() else { continue };
                 if !seen_modules.insert(module.to_owned()) { continue; }
                 *seen += 1;
-                failed.extend(emit_status_row(display_root, &files, &plan_warnings, out, &row, index_offset + *seen, total, cfg, is_deps, scope));
+                failed.extend(emit_status_row(display_root, files, &plan_warnings, out, &row, index_offset + *seen, total, cfg, is_deps, scope));
             }
         }
     };
@@ -7351,17 +7524,18 @@ pub(crate) fn lake_options(dir: &Path, modules: &[&str]) -> serde_json::Map<Stri
         let githash = resolver_githash(&resolver_path);
         let tc_key = crate::artifact::hex(&load_set(&toolchain).key());
         let frontend = load_frontend_options(&resolver_path);
-        let native = match crate::build::toml_workspace::resolve_workspace(dir, &prefix, &githash, &tc_key, frontend.as_ref()) {
-            crate::build::toml_workspace::NativeTomlResult::Resolved { catalog, observed: obs, mutated } => {
-                crate::build::plan::lake_options_from_catalog(&catalog, &missing).map(|res| (res, obs, mutated))
+        let given = resolver_given(&resolver_path);
+        let native = match crate::build::toml_workspace::resolve_workspace(dir, &prefix, &githash, &tc_key, frontend.as_ref(), &given) {
+            crate::build::toml_workspace::NativeTomlResult::Resolved { catalog, observed: obs, snapshot, mutated } => {
+                crate::build::plan::lake_options_from_catalog(&catalog, &missing).map(|res| (res, obs, snapshot, mutated))
             }
             crate::build::toml_workspace::NativeTomlResult::Fallback => None,
         };
-        if let Some((resolved, run, mutated)) = native {
+        if let Some((resolved, run, snapshot, mutated)) = native {
             rows.extend(resolved);
-            if !mutated {
+            if !mutated && snapshot.is_some() {
                 plan_cache::merge(&mut observed, run);
-                plan_cache::store_rows(&entry, &rows, &observed, &resolver_given(&resolver_path));
+                plan_cache::store_rows(&entry, &rows, &observed, &given);
             }
         } else {
             let resolver = resolver(&toolchain, std::slice::from_ref(&on));
@@ -7378,7 +7552,8 @@ pub(crate) fn lake_options(dir: &Path, modules: &[&str]) -> serde_json::Map<Stri
             if code != 0 { fail(&format!("Lake option resolution in {} failed: {}", dir.display(), String::from_utf8_lossy(&output))); }
             let resolved: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&output).expect("resolved Lake module options");
             rows.extend(resolved);
-            if let Some(run) = run {
+            if let Some(mut run) = run {
+                run.clear_captured();
                 plan_cache::merge(&mut observed, run);
                 plan_cache::store_rows(&entry, &rows, &observed, &resolver_given(&resolver));
             }
@@ -8576,46 +8751,71 @@ fn try_workspace_plan_with_progress(
     crate::build::lsp_env::lsp_phase("plan: cache miss");
     let tc_key = crate::artifact::hex(&load_set(&ws.base).key());
     let frontend = load_frontend_options(&resolver_path);
-    if let crate::build::toml_workspace::NativeTomlResult::Resolved { catalog, observed: mut obs, mutated } =
-        crate::build::toml_workspace::resolve_workspace(&ws.dir, &ws.prefix, &githash, &tc_key, frontend.as_ref())
-        && let crate::build::plan::CatalogResolve::Resolved {
+    if let crate::build::toml_workspace::NativeTomlResult::Resolved {
+        catalog,
+        observed: catalog_obs,
+        snapshot: catalog_snap_opt,
+        mutated,
+    } = crate::build::toml_workspace::resolve_workspace(&ws.dir, &ws.prefix, &githash, &tc_key, frontend.as_ref(), &given)
+    {
+        let catalog_snap = if !mutated && plan_cache::can_cache(&catalog_obs) {
+            catalog_snap_opt
+        } else {
+            None
+        };
+        if let crate::build::plan::CatalogResolve::Resolved {
             plan,
             plan_bytes,
-            scanned_files,
+            mut scanned,
             listed_dirs,
             checked_paths,
             real_paths,
         } = crate::build::plan::resolve_targets_from_catalog(&catalog, targets, &ws.kept(), &ws.dir)
-    {
-        crate::build::lsp_env::lsp_phase("plan: native toml");
-        if !mutated {
-            let kept = ws.kept();
-            let kept_abs = std::path::absolute(&kept).unwrap_or(kept);
-            obs.read.insert(kept_abs.clone());
-            obs.stat.insert(kept_abs);
-            for file in &scanned_files {
-                obs.read.insert(file.clone());
-                obs.real.insert(file.clone());
+        {
+            crate::build::lsp_env::lsp_phase("plan: native toml");
+            if let Some(cat_snap) = catalog_snap {
+                let mut obs = catalog_obs.clone();
+                let kept = ws.kept();
+                let kept_abs = std::path::absolute(&kept).unwrap_or(kept);
+                obs.read.insert(kept_abs.clone());
+                obs.stat.insert(kept_abs);
+                for file in &scanned.files {
+                    obs.read.insert(file.clone());
+                    obs.real.insert(file.clone());
+                }
+                for dir in listed_dirs {
+                    obs.listed.insert(dir);
+                }
+                for path in checked_paths {
+                    obs.stat.insert(path.clone());
+                    obs.lstat.insert(path);
+                }
+                for path in real_paths {
+                    obs.real.insert(path);
+                }
+                let source_set: std::collections::HashSet<&Path> = plan
+                    .modules
+                    .iter()
+                    .map(|m| m.file.as_path())
+                    .chain(scanned.files.iter().map(PathBuf::as_path))
+                    .collect();
+                if plan_cache::can_cache(&obs)
+                    && let Some(snap) = plan_cache::snapshot_captured(
+                        &obs,
+                        &source_set,
+                        Some(scanned.taken),
+                        &mut scanned.captured,
+                        Some((&catalog_obs, &cat_snap)),
+                        &given,
+                    )
+                {
+                    let ctx = plan_cache::context_key(&resolver_path, &leap, &ws.dir, &ws.prefix);
+                    let _ = std::fs::create_dir_all(entry.parent().expect("plans dir"));
+                    plan_cache::store_snapshot_in_context(&entry, Some(&ctx), &plan_bytes, &obs, &snap);
+                }
             }
-            for dir in listed_dirs {
-                obs.listed.insert(dir);
-            }
-            for path in checked_paths {
-                obs.stat.insert(path.clone());
-                obs.lstat.insert(path);
-            }
-            for path in real_paths {
-                obs.real.insert(path);
-            }
-            if plan_cache::can_cache(&obs) {
-                let mut sources: Vec<PathBuf> = plan.modules.iter().map(|m| m.file.clone()).collect();
-                sources.extend(scanned_files);
-                let ctx = plan_cache::context_key(&resolver_path, &leap, &ws.dir, &ws.prefix);
-                let _ = std::fs::create_dir_all(entry.parent().expect("plans dir"));
-                plan_cache::store_bytes_in_context(&entry, Some(&ctx), &plan_bytes, &sources, &obs, &given);
-            }
+            return Ok(plan);
         }
-        return Ok(plan);
     }
     if !program_set_cached(&ws.base, "resolver", "LakeOptions", LAKE_OPTIONS) {
         on_progress("Preparing workspace resolver (one-time)...");
@@ -8656,20 +8856,55 @@ fn try_workspace_plan_with_progress(
     let mut meta: crate::build::plan::WorkspaceMeta = serde_json::from_slice(&meta_bytes)
         .map_err(|e| format!("{}: {e}", meta_out.display()))?;
     let pkg_configs = std::mem::take(&mut meta.pkg_configs);
-    let (plan, scanned_files) = crate::build::plan::resolve_from_meta(meta, &ws.kept(), &ws.dir)?;
+    let (plan, mut scanned) = crate::build::plan::resolve_from_meta(meta, &ws.kept(), &ws.dir)?;
     let json = serde_json::to_vec(&plan).expect("serialize build plan");
     if let Some(ref mut obs) = observed {
-        if output.is_empty() && !ws.lake_config_dir().join("has-messages").exists() {
-            crate::build::toml_workspace::store_lean_pkg_configs(&tc_key, &pkg_configs, obs);
-        }
-        for file in scanned_files {
+        let meta_tmp = PathBuf::from(format!("{}.tmp", meta_out.display()));
+        let fe_cache = frontend_options_cache_path(&resolver);
+        Workspace::strip_observed_paths(obs, &[meta_out.as_path(), meta_tmp.as_path()]);
+        Workspace::strip_observed_tmp_siblings(obs, &fe_cache);
+        Workspace::strip_observed_prefix(obs, &ws.lake_config_dir());
+        obs.env.remove("LEAP_FRONTEND_OPTIONS_OUT");
+        obs.captured.env.remove("LEAP_FRONTEND_OPTIONS_OUT");
+        let kept = ws.kept();
+        let kept_abs = std::path::absolute(&kept).unwrap_or(kept);
+        let mut cfg_obs = obs.clone();
+        Workspace::strip_observed_paths(&mut cfg_obs, &[ws.kept().as_path(), kept_abs.as_path()]);
+        let cfg_snap = if plan_cache::can_cache(&cfg_obs) {
+            plan_cache::snapshot_from_observed(&cfg_obs, &given)
+        } else {
+            None
+        };
+        obs.read.insert(kept_abs.clone());
+        obs.stat.insert(kept_abs);
+        for file in &scanned.files {
             obs.read.insert(file.clone());
-            obs.real.insert(file);
+            obs.real.insert(file.clone());
         }
-        let sources: Vec<PathBuf> = plan.modules.iter().map(|m| m.file.clone()).collect();
-        let ctx = plan_cache::context_key(&resolver, &leap, &ws.dir, &ws.prefix);
-        let _ = std::fs::create_dir_all(entry.parent().expect("plans dir"));
-        plan_cache::store_bytes_in_context(&entry, Some(&ctx), &json, &sources, obs, &given);
+        let source_set: std::collections::HashSet<&Path> = plan
+            .modules
+            .iter()
+            .map(|m| m.file.as_path())
+            .chain(scanned.files.iter().map(PathBuf::as_path))
+            .collect();
+        if let Some(cs) = cfg_snap {
+            if !pkg_configs.is_empty() && output.is_empty() && !ws.lake_config_dir().join("has-messages").exists() {
+                crate::build::toml_workspace::store_lean_pkg_configs(&tc_key, &pkg_configs, &cfg_obs);
+            }
+            if let Some(snap) = plan_cache::snapshot_captured(
+                obs,
+                &source_set,
+                Some(scanned.taken),
+                &mut scanned.captured,
+                Some((&cfg_obs, &cs)),
+                &given,
+            ) {
+                obs.clear_captured();
+                let ctx = plan_cache::context_key(&resolver, &leap, &ws.dir, &ws.prefix);
+                let _ = std::fs::create_dir_all(entry.parent().expect("plans dir"));
+                plan_cache::store_snapshot_in_context(&entry, Some(&ctx), &json, obs, &snap);
+            }
+        }
     }
     Ok(plan)
 }
@@ -9340,36 +9575,6 @@ pub(crate) fn resolve_lsp_document_with_progress(
     }
 }
 
-fn retain_plan_dependencies(plan: &mut Plan, native_keys: &mut std::collections::HashMap<String, String>) {
-    let keep_deps: rustc_hash::FxHashSet<String> =
-        plan.dependencies().into_iter().map(|m| m.name.clone()).collect();
-    // Preserve at most one root and one external ad-hoc override sentinel so `dependency_set_match` still sees
-    // the exact same `has_any_override` and `has_external_override` flags for memo suppression on `-D` builds.
-    let mut kept_root_override = false;
-    let mut kept_ext_override = false;
-    let root = plan.root.as_deref();
-    plan.modules.retain(|m| {
-        if keep_deps.contains(&m.name) {
-            return true;
-        }
-        if m.is_ad_hoc_override() {
-            if m.package.as_deref() == root {
-                if !kept_root_override {
-                    kept_root_override = true;
-                    return true;
-                }
-            } else if !kept_ext_override {
-                kept_ext_override = true;
-                return true;
-            }
-        }
-        false
-    });
-    plan.modules.shrink_to_fit();
-    native_keys.retain(|k, _| keep_deps.contains(k));
-    native_keys.shrink_to_fit();
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
@@ -9760,6 +9965,19 @@ mod tests {
         // Missing lean-toolchain file is allowed (matching Lake).
         let tmp = super::TempDir::new("leap-tc-test");
         super::check_lean_toolchain(tmp.path());
+    }
+
+    #[test]
+    fn concurrent_plan_publication_cleans_up_same_inode_rename() {
+        let tmp = super::TempDir::new("leap-plan-publication");
+        let cached = tmp.path().join("cached.json");
+        let plan = tmp.path().join("plan.json");
+        std::fs::write(&cached, b"{}").unwrap();
+        // Another invocation published between this writer's inode check and rename.
+        std::fs::hard_link(&cached, &plan).unwrap();
+        super::publish_cached_plan(&cached, &plan).unwrap();
+        assert_eq!(std::fs::read(&plan).unwrap(), b"{}");
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 2);
     }
 
     #[test]
@@ -10996,7 +11214,14 @@ package dep
         let row_warn_fresh = serde_json::json!({"module": "Ext.WarnA", "status": "built", "cached": false});
         let req_a = vec!["App.UsesA".to_owned()];
         let req_b = vec!["App.UsesB".to_owned()];
-        let scope_a = super::ReportScope::new(&plan, &req_a, None);
+        // The build can report modules outside the requested closure, while a cached prefix
+        // has already reported some of the closure. Keep only the intersection.
+        let mut streamed = files.clone();
+        streamed.remove("Ext.WarnA");
+        let filtered = super::ReportScope::new(&plan, &req_a, None).for_stream(&streamed);
+        assert_eq!(filtered.needed.len(), 1);
+        assert!(filtered.needed.contains("App.UsesA"));
+        let scope_a = super::ReportScope::new(&plan, &req_a, None).for_stream(&files);
         let scope_b = super::ReportScope::new(&plan, &req_b, None);
         let scope_a_raw = super::ReportScope::new(&plan, &req_a, Some("./App/UsesA.lean"));
         let scope_b_raw = super::ReportScope::new(&plan, &req_b, Some("/tmp/App/UsesB.lean"));
@@ -11635,86 +11860,48 @@ package dep
     }
 
     #[test]
-    fn retain_plan_dependencies_drops_root_and_tainted_modules_preserving_deps_and_settings() {
-        let mk_mod = |name: &str, pkg: &str, imps: &[&str], skip_stock_olean: bool| crate::build::plan::Module {
-            name: name.into(),
-            file: std::path::PathBuf::from(format!("/tmp/{name}.lean")),
-            package: Some(pkg.into()),
-            module: false,
-            imports: imps.iter().map(|i| crate::build::plan::Import { module: (*i).into(), import_all: false, is_exported: true, is_meta: false }).collect(),
-            settings: serde_json::value::RawValue::from_string("{}".into()).unwrap(),
-            precompile: false,
-            warnings: Vec::new(),
-            olean: None,
-            lean_args: Vec::new(),
-            weak_lean_args: Vec::new(),
-            server_options: None,
-            skip_stock_olean,
-            cli_defines: Vec::new(),
-            raw_lean: false,
-            by_src_owner: false,
-        };
-        let mut plan = crate::build::plan::Plan {
-            root: Some("mathlib".into()),
-            targets: Vec::new(),
-            modules: vec![
-                mk_mod("Dep.A", "dep", &[], false),
-                mk_mod("Dep.B", "dep", &["Dep.A"], false),
-                mk_mod("Dep.Override1", "dep", &[], true),
-                mk_mod("Dep.Override2", "dep", &[], true),
-                mk_mod("Dep.Tainted", "dep", &["Dep.Override1"], false),
-                mk_mod("Mathlib.Root1", "mathlib", &["Dep.B"], false),
-                mk_mod("Mathlib.RootOverride1", "mathlib", &["Dep.B"], true),
-                mk_mod("Mathlib.RootOverride2", "mathlib", &["Dep.B"], true),
-            ],
-            env: Vec::new(),
-            natives: Vec::new(),
-            leap_only: false,
-            olean_only: false,
-            custom_targets: Vec::new(),
-            elab_only_targets: Vec::new(),
-            native_files: None,
-            root_lean_options: None,
-            root_lean_args: Vec::new(),
-            more_global_server_args: Vec::new(),
-            root_server_options: None,
-        };
-        let mut native_keys: std::collections::HashMap<String, String> = plan
-            .modules
-            .iter()
-            .map(|m| (m.name.clone(), format!("k:{}", m.name)))
-            .collect();
+    fn strip_observed_prefix_rejects_escapes_and_symlinked_root() {
+        let dir = std::env::temp_dir().join(format!("leap-strip-prefix-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ws = dir.join("ws");
+        let cfg = ws.join(".lake/leap/config");
+        std::fs::create_dir_all(cfg.join("0")).unwrap();
+        let lakefile = ws.join("lakefile.lean");
+        let trace = cfg.join("0/lakefile.olean.trace");
+        std::fs::write(&lakefile, "package t\n").unwrap();
+        std::fs::write(&trace, "ok\n").unwrap();
+        std::os::unix::fs::symlink(&lakefile, cfg.join("link-file")).unwrap();
+        std::os::unix::fs::symlink(&ws, cfg.join("link-ws")).unwrap();
 
-        let deps_before: Vec<String> = plan.dependencies().into_iter().map(|m| m.name.clone()).collect();
-        let settings_before: std::collections::HashMap<String, String> = plan
-            .settings()
-            .into_iter()
-            .filter(|(k, _)| deps_before.contains(k))
-            .map(|(k, v)| (k, v.get().to_owned()))
-            .collect();
-        let any_override_before = plan.modules.iter().any(|m| m.is_ad_hoc_override());
-        let ext_override_before = plan.modules.iter().any(|m| m.package != plan.root && m.is_ad_hoc_override());
+        let escape_dotdot = cfg.join("../../../ws/lakefile.lean");
+        let link_file = cfg.join("link-file");
+        let link_desc = cfg.join("link-ws/lakefile.lean");
 
-        super::retain_plan_dependencies(&mut plan, &mut native_keys);
+        let mut obs = lean_rt::prims::io::Observed::default();
+        for p in [&trace, &lakefile, &escape_dotdot, &link_file, &link_desc] {
+            obs.read.insert(p.clone());
+            obs.captured.changed_paths.insert(p.clone());
+        }
+        super::Workspace::strip_observed_prefix(&mut obs, &cfg);
+        assert!(!obs.read.contains(&trace));
+        assert!(!obs.captured.changed_paths.contains(&trace));
+        for kept in [&lakefile, &escape_dotdot, &link_file, &link_desc] {
+            assert!(obs.read.contains(kept), "must not strip {}", kept.display());
+            assert!(obs.captured.changed_paths.contains(kept), "must not strip changed {}", kept.display());
+        }
 
-        let deps_after: Vec<String> = plan.dependencies().into_iter().map(|m| m.name.clone()).collect();
-        let settings_after: std::collections::HashMap<String, String> = plan
-            .settings()
-            .into_iter()
-            .filter(|(k, _)| deps_after.contains(k))
-            .map(|(k, v)| (k, v.get().to_owned()))
-            .collect();
-        let any_override_after = plan.modules.iter().any(|m| m.is_ad_hoc_override());
-        let ext_override_after = plan.modules.iter().any(|m| m.package != plan.root && m.is_ad_hoc_override());
+        // If the config directory itself is a symlink to the workspace root, nothing may be stripped.
+        let sym_cfg = ws.join(".lake/leap/sym-config");
+        std::os::unix::fs::symlink(&ws, &sym_cfg).unwrap();
+        let mut obs_sym = lean_rt::prims::io::Observed::default();
+        obs_sym.read.insert(lakefile.clone());
+        obs_sym.read.insert(sym_cfg.join("lakefile.lean"));
+        obs_sym.captured.changed_paths.insert(sym_cfg.join("lakefile.lean"));
+        super::Workspace::strip_observed_prefix(&mut obs_sym, &sym_cfg);
+        assert!(obs_sym.read.contains(&lakefile));
+        assert!(obs_sym.read.contains(&sym_cfg.join("lakefile.lean")));
+        assert!(obs_sym.captured.changed_paths.contains(&sym_cfg.join("lakefile.lean")));
 
-        assert_eq!(deps_before, vec!["Dep.A", "Dep.B"]);
-        assert_eq!(deps_after, deps_before);
-        // 2 retained deps + 1 external override sentinel + 1 root override sentinel (duplicates and tainted/root dropped).
-        assert_eq!(plan.modules.len(), 4);
-        assert_eq!(settings_after, settings_before);
-        assert_eq!(any_override_after, any_override_before);
-        assert_eq!(ext_override_after, ext_override_before);
-        assert_eq!(native_keys.len(), 2);
-        assert!(native_keys.contains_key("Dep.A") && native_keys.contains_key("Dep.B"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

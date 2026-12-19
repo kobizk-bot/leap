@@ -107,13 +107,19 @@ theorem bind_loop0_growth {self : check.Checker}
     {t1 t2 : table.Table nbe.V} {v3 : alloc.vec.Vec (Option nbe.V)} {i : U32} {b : Bool}
     {k : nbe.Known} {cf : limits.Config} {o : Option Bool} {b1 : Bool} {nativeMode : nbe.Native} {wanted : Option U32} {i1 i2 i3 : U32}
     {b2 : limits.Budget} {a : nbe.reduction.Admission} {b3 : Bool} {i4 : U32}
-    {v4 : alloc.vec.Vec nbe.reduction.Evaluation} {o1 : Option U32} {b4 : Bool} {fl : Option nbe.Failure}
+    {v4 : alloc.vec.Vec nbe.reduction.Evaluation}
+    {threshold : Usize}
+    {region : Option nbe.region.RegionFrame}
+    {fps : std.collections.hash.map.HashMap U64 Unit rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {keys : std.collections.hash.map.HashMap U32 U64 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {closures : std.collections.hash.map.HashMap (Bool × U32 × nbe.EnvId × U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {o1 : Option U32} {b4 : Bool} {fl : Option nbe.Failure}
     {o2 : Option inductive.Gadgets}
     {lambda : Bool} {first last first1 last1 lo : U32} :
     ∀ (iter : core.iter.adapters.rev.Rev (core.ops.range.Range U32))
       (t : term.Terms) (body : U32) (res : term.Terms × U32),
       check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k cf o b1 nativeMode wanted i1 i2 i3 b2 a b3
-        i4 v4 o1 b4 fl o2 body lambda first last first1 last1 lo = Result.ok res →
+        i4 v4 threshold region fps keys closures o1 b4 fl o2 body lambda first last first1 last1 lo = Result.ok res →
       TermArenaGrowth t res.1 := by
   partial_induct check.Checker.bind_loop0
   intro loop ih iter t body res h
@@ -142,12 +148,18 @@ theorem bind_loop1_growth {self : check.Checker}
     {t1 t2 : table.Table nbe.V} {v3 : alloc.vec.Vec (Option nbe.V)} {i : U32} {b : Bool}
     {k : nbe.Known} {cf : limits.Config} {o : Option Bool} {b1 : Bool} {nativeMode : nbe.Native} {wanted : Option U32} {i1 i2 i3 : U32}
     {b2 : limits.Budget} {a : nbe.reduction.Admission} {b3 : Bool} {i4 : U32}
-    {v4 : alloc.vec.Vec nbe.reduction.Evaluation} {o1 : Option U32} {b4 : Bool} {fl : Option nbe.Failure}
+    {v4 : alloc.vec.Vec nbe.reduction.Evaluation}
+    {threshold : Usize}
+    {region : Option nbe.region.RegionFrame}
+    {fps : std.collections.hash.map.HashMap U64 Unit rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {keys : std.collections.hash.map.HashMap U32 U64 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {closures : std.collections.hash.map.HashMap (Bool × U32 × nbe.EnvId × U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {o1 : Option U32} {b4 : Bool} {fl : Option nbe.Failure}
     {lambda : Bool} :
     ∀ (iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter U32))
       (t : term.Terms) (body : U32) (res : term.Terms × U32),
       check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k cf o b1 nativeMode wanted i1 i2 i3 b2 a b3
-        i4 v4 o1 b4 fl body lambda = Result.ok res →
+        i4 v4 threshold region fps keys closures o1 b4 fl body lambda = Result.ok res →
       TermArenaGrowth t res.1 := by
   partial_induct check.Checker.bind_loop1
   intro loop ih iter t body res h

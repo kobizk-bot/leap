@@ -199,6 +199,10 @@ pub trait Core: 'static {
     fn repoint_const(&mut self, n: Name, kept: Option<u32>) -> Result<bool, String>;
     /// Take up `c`, realized by the current module, as an identical constant another module added (`Meta::adopt_const`).
     fn adopt_const(&mut self, c: &Const, export: crate::modules::Exported) -> bool;
+    /// Update the current module's export view for an already-loaded constant `n` without re-checking its type.
+    fn set_const_export(&mut self, n: Name, export: crate::modules::Exported) -> bool;
+    /// Exact lossless type recorded when the current lossless module adopted a lossy owner's constant `n`.
+    fn current_adopted_exact_ty(&self, n: Name) -> Option<Expr>;
     /// The declarations of `n`'s well-founded recursion clique, when an import defined `n` by it (Lean's
     /// `WF.eqnInfoExt`).
     fn wf_decl_names(&self, n: Name) -> Option<&[Name]>;
@@ -529,8 +533,10 @@ pub trait Core: 'static {
     }
     fn save(&self) -> Self::Saved;
     fn restore(&mut self, s: Self::Saved);
-    /// Restore temporary metavariables while retaining tracked zeta-delta reductions.
-    fn restore_preserving_zeta(&mut self, s: Self::Saved);
+    /// Undo what happened since `p` (a `Point`), the metavariables made since included.
+    fn restore_point(&mut self, p: Self::Point);
+    /// Restore temporary metavariables to `p` while retaining tracked zeta-delta reductions.
+    fn restore_point_preserving_zeta(&mut self, p: Self::Point);
     /// `Meta::point`, `Meta::at_point`, `Meta::goto_point`, `Point::saved`.
     fn point(&mut self) -> Self::Point;
     fn at_point(&self, p: &Self::Point) -> bool;
@@ -721,8 +727,8 @@ pub trait Core: 'static {
     fn dt_get_match<T: crate::meta::discr::TrieRead + ?Sized>(&mut self, trie: &T, e: Expr) -> R<Vec<u32>>;
     fn dt_get_match_with_extra<T: crate::meta::discr::MatchTree + ?Sized>(&mut self, trie: &T, e: Expr) -> R<Vec<(T::Value, u32)>>;
     fn dt_get_match_liberal<T: crate::meta::discr::MatchTree + ?Sized>(&mut self, trie: &T, e: Expr) -> R<Vec<(T::Value, u32)>>;
-    /// The discrimination tree path of a pattern.
-    fn dt_path(&mut self, e: Expr) -> R<Vec<crate::meta::discr::Key>>;
+    /// `DiscrTree.mkPath` for a pattern, with wildcard application arguments when `no_index_at_args`.
+    fn dt_path(&mut self, e: Expr, no_index_at_args: bool) -> R<Vec<crate::meta::discr::Key>>;
     /// Whether the current declaration sees entries module `m` added (see `Meta::visible_module`).
     fn visible_module(&self, m: u32) -> bool;
     /// Whether the current environment sees entries of the named module; without module filtering all entries
@@ -1140,6 +1146,12 @@ impl Core for Meta {
     }
     fn adopt_const(&mut self, c: &Const, export: crate::modules::Exported) -> bool {
         Meta::adopt_const(self, c, export)
+    }
+    fn set_const_export(&mut self, n: Name, export: crate::modules::Exported) -> bool {
+        Meta::set_const_export(self, n, export)
+    }
+    fn current_adopted_exact_ty(&self, n: Name) -> Option<Expr> {
+        Meta::current_adopted_exact_ty(self, n)
     }
     fn wf_decl_names(&self, n: Name) -> Option<&[Name]> {
         self.wf_eqn_info(n).map(|i| i.decl_names.as_slice())
@@ -1843,8 +1855,11 @@ impl Core for Meta {
     fn restore(&mut self, s: Saved) {
         Meta::restore(self, s)
     }
-    fn restore_preserving_zeta(&mut self, s: Saved) {
-        Meta::restore_preserving_zeta(self, s)
+    fn restore_point(&mut self, p: std::rc::Rc<crate::meta::Point>) {
+        Meta::restore_point(self, p)
+    }
+    fn restore_point_preserving_zeta(&mut self, p: std::rc::Rc<crate::meta::Point>) {
+        Meta::restore_point_preserving_zeta(self, p)
     }
     fn point(&mut self) -> std::rc::Rc<crate::meta::Point> {
         Meta::point(self)
@@ -2405,7 +2420,7 @@ impl Core for Meta {
         }
         None
     }
-    fn dt_path(&mut self, e: Expr) -> R<Vec<crate::meta::discr::Key>> {
-        Meta::dt_path(self, e)
+    fn dt_path(&mut self, e: Expr, no_index_at_args: bool) -> R<Vec<crate::meta::discr::Key>> {
+        Meta::dt_path(self, e, no_index_at_args)
     }
 }

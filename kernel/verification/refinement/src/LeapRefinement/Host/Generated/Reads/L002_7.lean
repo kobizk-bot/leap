@@ -12,8 +12,8 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.snapshot.encode.new_hint_entries_loop0_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.snapshot.encode.shared_base_image
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.snapshot.encode.write_hints_extending_loop0_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.snapshot.encode.write_hints_fresh.closure_3.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.synthetic.known.closure.Insts.CoreOpsFunctionFnOnceTupleShared1StrOptionU32.call_once
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_7 Kernel.synthetic.require

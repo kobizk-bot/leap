@@ -3,9 +3,12 @@ module
 
 public import LeapRefinement.Host.Generated.Bodies.L007_3
 public import LeapRefinement.Host.ReadsWithin
+public import LeapRefinement.Host.Generated.Reads.L000_11
 public import LeapRefinement.Host.Generated.Reads.L000_6
 public import LeapRefinement.Host.Generated.Reads.L001_5
+public import LeapRefinement.Host.Generated.Reads.L001_7
 public import LeapRefinement.Host.Generated.Reads.L002_0
+public import LeapRefinement.Host.Generated.Reads.L003_5
 public import LeapRefinement.Host.Generated.Reads.L004_6
 public import LeapRefinement.Host.Generated.Reads.L005_5
 public import LeapRefinement.Host.Generated.Reads.L006_3
@@ -20,4 +23,5 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L007_3 Kernel.pa
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L007_3 Kernel.parse.views.Input.replay_declaration_name
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L007_3 Kernel.parse.views.ModuleViews.select_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L007_3 Kernel.scope_backend.Storage.meta_of
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L007_3 Kernel.snapshot.write_bootstrap
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L007_3

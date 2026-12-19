@@ -569,6 +569,7 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn install_queued_aux(&mut self, d: &AuxDecl) {
+        self.note_decl_kernel(d.name);
         self.note_added(d.name);
         if self.async_proof {
             self.branch_decls.insert(d.name);
@@ -696,13 +697,18 @@ impl<C: Core> Elab<C> {
         let saved_transparency = self.m.transparency();
         self.m.set_transparency(crate::meta::Transparency::Default);
         let hb = self.m.enter_realization_heartbeats();
-        let r = self.as_realization_of(owner, |me| me.in_task_log(|me| me.with_realization_quot_context(|me| me.with_fresh_aux_name_base(base, realize))));
+        let mut r = self.as_realization_of(owner, |me| me.in_task_log(|me| me.with_realization_quot_context(|me| me.with_fresh_aux_name_base(base, realize))));
         self.m.leave_realization_heartbeats(hb);
         self.m.set_transparency(saved_transparency);
         self.info.enabled = info_enabled;
         self.in_imported_realization = prev_imp;
         if imported_owner {
             self.realization_local_consts = prev_local;
+        }
+        if fresh && r.is_ok()
+            && let Err(x) = self.commit_realization_aux(&start)
+        {
+            r = Err(x);
         }
         self.branch_realized = saved_branch;
         self.realization_matcher_skip = prev_mskip;
@@ -1144,10 +1150,10 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `evalPrio`: the priority `stx` with its macros expanded (`expandMacros`, which records them), a numeral.
-    pub(super) fn priority(&mut self, stx: &Syntax) -> R<u32> {
+    pub(super) fn priority<T: num_traits::Num>(&mut self, stx: &Syntax) -> R<T> {
         let e = self.expand_term_macros(stx)?;
-        let value = (e.kind() == self.k.num).then(|| e.arg(0).atom_val().and_then(super::syntax_cmds::decode_nat_lit)).flatten();
-        match value.and_then(|v| u32::try_from(v).ok()) {
+        let value = (e.kind() == self.k.num).then(|| e.arg(0).atom_val().and_then(super::syntax_cmds::decode_numeral)).flatten();
+        match value {
             Some(v) => Ok(v),
             None => self.with_ref(&e, |_| err("unexpected priority")),
         }
@@ -1253,7 +1259,10 @@ impl<C: Core> Elab<C> {
             let names: Vec<Name> = additions.iter().filter_map(|a| self.attr_syntax_name(&a.arg(1))).collect();
             for (k, ident) in idents.iter().enumerate() {
                 let decl = self.attribute_target(ident)?;
+                let before = self.aux_decls.len();
                 self.realize_reserved(decl)?;
+                self.commit_aux_since(before)?;
+                self.publish_pending_entries();
                 // An automation attribute on a deprecated target reports the target below instead.
                 self.lean_check_attribute_target_deprecated(ident, decl, &names)?;
                 // `elabAttr`: the declaration is a dependency, exported unless it is private or every attribute local.
@@ -1295,9 +1304,9 @@ impl<C: Core> Elab<C> {
             let red = match name.as_str() {
                 "instance" => {
                     if local {
-                        let prio = if attr.arg(1).nargs() > 0 { self.priority(&attr.arg(1).arg(0))? } else { 1000 };
+                        let prio = self.instance_priority(&attr)?;
                         for &n in targets.iter().flatten() {
-                            self.scope_instance_event(crate::info::InstanceScopeAction::Local(n, prio));
+                            self.scope_instance_event(crate::info::InstanceScopeAction::Local(n, prio.clone()));
                         }
                     }
                     continue;
@@ -1325,47 +1334,41 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Lean's `addConstInfo`: the constant `c` at its level parameters, elaborated at `stx`.
-    pub(super) fn add_const_info(&mut self, stx: &Syntax, c: Name) {
+    /// Lean's `addConstInfo`: the constant `c` at its level parameters, elaborated at `stx` in the empty local context.
+    pub(super) fn add_const_info(&mut self, stx: &Syntax, c: Name) -> R<()> {
         if !self.info.enabled {
-            return;
+            return Ok(());
         }
-        let Some(k) = self.m.find(c) else { return };
+        let Some(k) = self.m.find(c) else {
+            return self.with_ref(stx, |me| Err(Ex::error(me.unknown_constant(c))));
+        };
         let lparams = k.lparams.clone();
         let us: Vec<_> = lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let e = self.m.st().cnst(c, &us);
-        self.add_term_info(stx, e, None, None, super::info_tree::Elaborator::Anonymous, false);
+        self.add_term_info(stx, e, None, Some(crate::meta::Ctx::default()), super::info_tree::Elaborator::Anonymous, false);
+        Ok(())
     }
 
-    /// `elabAttr`'s declaration of the identifier `ident`: `realizeGlobalConstWithInfos` (its preresolved
-    /// constants, else the global constants it resolves to without field projections), else a builtin simproc of
+    /// `elabAttr`'s declaration of the identifier `ident`: `realizeGlobalConstWithInfos`, else a builtin simproc of
     /// that name (so that `attribute [-simp]` can disable one), else `throwUnknownConstantAt`; then
     /// `ensureNonAmbiguous`.
     fn attribute_target(&mut self, ident: &Syntax) -> R<Name> {
-        let n = ident.ident_name().expect("an identifier");
-        let pre: Vec<Name> = ident.pre().iter().filter_map(|p| match p {
-            crate::syntax::Pre::Decl(d, fs) if fs.is_empty() => Some(*d),
-            _ => None,
-        }).collect();
-        let decls = if pre.is_empty() {
-            self.resolve_global(n).into_iter().filter(|(_, fields)| fields.is_empty()).map(|(d, _)| d).collect()
-        } else {
-            pre
-        };
-        let decls = if !decls.is_empty() {
-            // `realizeGlobalConstWithInfos`' `addConstInfo` for each.
+        let decls = match self.realize_global_const(ident).and_then(|decls| {
             for &d in &decls {
-                self.add_const_info(ident, d);
+                self.add_const_info(ident, d)?;
             }
-            decls
-        } else {
-            let name = self.m.st().names.erase_macro_scopes(n);
-            if !self.is_simproc_decl(name)? {
-                let text = format!("Unknown constant `{}`", self.m.st_ref().names.display(name));
-                let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::UnknownConstant(name), args: Vec::new() };
-                return self.with_ref(ident, |me| Err(Ex::error(me.structured_message(text, msg))));
+            Ok(decls)
+        }) {
+            Ok(decls) => decls,
+            Err(ex) if !ex.is_error() => return Err(ex),
+            Err(_) => {
+                let n = ident.ident_name().unwrap_or(Name::ANON);
+                let name = self.m.st().names.erase_macro_scopes(n);
+                if !self.is_builtin_simproc_decl(name) {
+                    return self.with_ref(ident, |me| Err(Ex::error(me.unknown_constant(name))));
+                }
+                vec![name]
             }
-            vec![name]
         };
         match decls[..] {
             [d] => Ok(d),
@@ -2158,7 +2161,7 @@ impl<C: Core> Elab<C> {
             let abandoned = crate::env::Const { name: decl_name, lparams: lparams.clone(), ty, kind: crate::env::Kind::Axiom, unsafe_: false };
             let commit = AsyncProofCommit { lparams, ty, decl_name, decl: decl.clone(), decl_id: decl_id.clone(),
                 fun_local, fun_lctx, info_enabled: proof_info.is_some() };
-            self.in_task_log(|me| me.elaborate_decl_body(inputs).and_then(|proof| {
+            self.in_decl_task_log(decl_name, |me| me.elaborate_decl_body(inputs).and_then(|proof| {
                 me.commit_async_decl_body(proof, commit)
             }).or_else(|ex| {
                 // `commitSignature` ran before the proof: the signature stays whatever the proof's exception.
@@ -2452,7 +2455,8 @@ impl<C: Core> Elab<C> {
         };
         if self.has_errors().unwrap_or(false)
             || log_has_err_or_sorry(&self.messages)
-            || self.task_logs.iter().any(log_has_err_or_sorry)
+            || self.task_had_err_or_sorry
+            || self.task_logs.iter().any(|t| log_has_err_or_sorry(&t.log))
         {
             return;
         }

@@ -34,7 +34,7 @@ impl<C: Core> Elab<C> {
             };
             let f = self.mono_fun(f)?;
             let (_, e) = self.lambda_bounded(f, 1);
-            let keys = self.m.with_transparency(Transparency::Reducible, |m| m.dt_path(e))?;
+            let keys = self.m.with_transparency(Transparency::Reducible, |m| m.dt_path(e, false))?;
             keys.iter().map(|&k| self.key_string(k)).collect::<R<Vec<_>>>()
         })();
         self.m.exit_depth(saved_level_depth);

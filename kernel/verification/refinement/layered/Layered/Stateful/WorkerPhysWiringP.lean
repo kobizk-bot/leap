@@ -364,141 +364,45 @@ private theorem inferPost {rows : U32 → Option env.Decl} {own : Option InputId
   exact ⟨engine_infer_worker_phys_runP wf hp
     (fun x hx => legal x (List.mem_append_left _ hx)) (body_truncate _ run), allReplies_suffix legal⟩
 
-private theorem extendLoopStores : ∀ iter s cur out,
-    nbe.Engine.extend_loop iter s cur = .ok out →
-    out.vals = s.vals ∧ out.locals = s.locals ∧ out.u = s.u := by
-  partial_induct nbe.Engine.extend_loop
-  intro loop ih iter s cur out run
-  obtain ⟨⟨o, iter'⟩, _, run⟩ := bind_eq_ok run
-  cases o with
-  | none => cases Result.ok_injective run; exact ⟨rfl, rfl, rfl⟩
-  | some _ =>
-    obtain ⟨_, _, run⟩ := bind_eq_ok run
-    obtain ⟨_, _, run⟩ := bind_eq_ok run
-    obtain ⟨_, _, run⟩ := bind_eq_ok run
-    have step := ih _ _ _ _ run
-    exact step
-
-private theorem extendStores {en out : nbe.Engine} {parent r : nbe.EnvId} {v : nbe.V}
-    (run : nbe.Engine.extend en parent v = .ok (r, out)) :
-    out = { en with s := out.s } ∧ out.s.vals = en.s.vals ∧
-      out.s.locals = en.s.locals ∧ out.s.u = en.s.u := by
-  unfold nbe.Engine.extend at run
-  obtain ⟨_, _, run⟩ := bind_eq_ok run
-  obtain ⟨⟨probe, _⟩, _, run⟩ := bind_eq_ok run
-  cases probe with
-  | Found _ => cases Result.ok_injective run; exact ⟨rfl, rfl, rfl, rfl⟩
-  | Vacant slot =>
-    iterate 10 obtain ⟨_, _, run⟩ := bind_eq_ok run
-    dsimp only at run
-    split at run
-    · obtain ⟨s, branch, run⟩ := bind_eq_ok run
-      cases s with
-      | inr p =>
-        cases Result.ok_injective run
-        split at branch
-        · cases Result.ok_injective branch
-        · obtain ⟨_, _, branch⟩ := bind_eq_ok branch
-          split at branch
-          · cases Result.ok_injective branch
-          · iterate 4 obtain ⟨_, _, branch⟩ := bind_eq_ok branch
-            cases Result.ok_injective branch
-            exact ⟨rfl, rfl, rfl, rfl⟩
-      | inl _ =>
-        iterate 5 obtain ⟨_, _, run⟩ := bind_eq_ok run
-        split at run
-        · iterate 5 obtain ⟨_, _, run⟩ := bind_eq_ok run
-          obtain ⟨_, loop, run⟩ := bind_eq_ok run
-          have eq := extendLoopStores _ _ _ _ loop
-          split at run
-          · iterate 9 obtain ⟨_, _, run⟩ := bind_eq_ok run
-            cases Result.ok_injective run; exact ⟨rfl, eq⟩
-          · iterate 4 obtain ⟨_, _, run⟩ := bind_eq_ok run
-            cases Result.ok_injective run; exact ⟨rfl, eq⟩
-        · iterate 4 obtain ⟨_, _, run⟩ := bind_eq_ok run
-          cases Result.ok_injective run
-          exact ⟨rfl, rfl, rfl, rfl⟩
-    · iterate 4 obtain ⟨_, _, run⟩ := bind_eq_ok run
-      cases Result.ok_injective run
-      exact ⟨rfl, rfl, rfl, rfl⟩
-
-private theorem fixedStore {rows : U32 → Option env.Decl} {en : nbe.Engine} {s : nbe.Store}
-    (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
-    (u : s.u = en.s.u) (terms : StoreTermsIn s en.t.scope)
-    (names : StoreNamesOK en.s en.env.names → StoreNamesOK s en.env.names) :
-    FixedPost rows en { en with s } := by
-  refine ⟨⟨⟨{ hp with storeTerms := terms }, Layered.Check.TermsPrefix.refl _, rfl, rfl,
-    fun hn => { hn with storeNames := names hn.storeNames }⟩,
-    fun hn => { hn with storeNames := names hn.storeNames }, ?_, rfl⟩, rfl⟩
-  exact { wf with storeLevelsWF := u.symm ▸ wf.storeLevelsWF, storeLevelMapFlat := u.symm ▸ wf.storeLevelMapFlat }
+open Layered.Stateful.EvalPollSim.WF
 
 private theorem extendPost {rows : U32 → Option env.Decl} {en out : nbe.Engine}
     {parent r : nbe.EnvId} {v : nbe.V}
     (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
-    (run : nbe.Engine.extend en parent v = .ok (r, out)) : FixedPost rows en out := by
-  obtain ⟨eq, vals, locals, u⟩ := extendStores run
-  rw [eq]
-  refine fixedStore wf hp u ?_ ?_
-  · unfold StoreTermsIn
-    rw [vals, locals]
-    exact hp.storeTerms
-  · intro hn
-    constructor
-    · rw [u]; exact hn.lvlNames
-    · rw [vals]; exact hn.valNames
-
-private theorem pushPost {rows : U32 → Option env.Decl} {en out : nbe.Engine}
-    {v : nbe.Val} {x : nbe.V}
-    (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
-    (ht : ValTermsIn (termLen en.t.scope) v) (hn : ValNamesIn (arenaLen en.env.names) v)
-    (run : nbe.Engine.push en v = .ok (x, out)) : FixedPost rows en out := by
-  unfold nbe.Engine.push at run
-  obtain ⟨_, _, run⟩ := bind_eq_ok run
-  obtain ⟨slot, made, run⟩ := bind_eq_ok run
-  obtain ⟨_, pushed, run⟩ := bind_eq_ok run
-  cases Result.ok_injective run
-  unfold nbe.Slot.new at made
-  cases Result.ok_injective made
-  refine fixedStore wf hp rfl ?_ ?_
-  · exact StoreTermsIn.push_val hp.storeTerms (by exact ht) pushed
-  intro names
-  apply StoreNamesIn.toOK
-  exact ⟨names.lvlNames, SlotNamesIn.push names.toIn.2 (by exact hn) pushed⟩
+    (run : nbe.Engine.extend en parent v = .ok (r, out)) : FixedPost rows en out :=
+  worker_fixed_post wf hp
+    ((WF.nbe.Engine.extend.teuc_wf _ _ _ _ _ _ _ (teuc_of_evalTransferWF en wf) run).2)
+    (same_names_key (nbe.Engine.extend.key_kept _ _ _ _ _ run rfl).2)
+    ((nbe.Engine.extend.phys_kept en.t _ _ _ _ run hp.terms hp.keeps).2)
+    (fun key held => (nbe.Engine.extend.names_kept ⟨en.t, NamesKey.of en, rows⟩ _ _ _ _ run hp.terms key held).2)
 
 private theorem freshPost {rows : U32 → Option env.Decl} {en out : nbe.Engine}
     {v x : nbe.V} {d : U32} (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
-    (run : nbe.Engine.fresh en d v = .ok (x, out)) : FixedPost rows en out := by
-  unfold nbe.Engine.fresh at run
-  obtain ⟨_, _, run⟩ := bind_eq_ok run
-  obtain ⟨_, _, run⟩ := bind_eq_ok run
-  obtain ⟨⟨probe, vars⟩, _, run⟩ := bind_eq_ok run
-  have start : FixedPost rows en { en with s := { en.s with vars } } :=
-    fixedStore wf hp rfl hp.storeTerms (fun h => ⟨h.lvlNames, h.valNames⟩)
-  cases probe with
-  | Found _ => cases Result.ok_injective run; exact start
-  | Vacant _ =>
-    obtain ⟨⟨_, _⟩, push, run⟩ := bind_eq_ok run
-    have mid := start.trans (pushPost (v := .Neutral (.Var d v) 0#u32) start.1.2.2.1 start.1.1.1 trivial trivial push)
-    obtain ⟨_, _, run⟩ := bind_eq_ok run
-    cases Result.ok_injective run
-    exact mid.trans (fixedStore mid.1.2.2.1 mid.1.1.1 rfl mid.1.1.1.storeTerms
-      (fun h => ⟨h.lvlNames, h.valNames⟩))
+    (run : nbe.Engine.fresh en d v = .ok (x, out)) : FixedPost rows en out :=
+  worker_fixed_post wf hp
+    ((WF.nbe.Engine.fresh.teuc_wf _ _ _ _ _ _ _ (teuc_of_evalTransferWF en wf) run).2)
+    (same_names_key (nbe.Engine.fresh.key_kept _ _ _ _ _ run rfl).2)
+    ((nbe.Engine.fresh.phys_kept en.t _ _ _ _ run hp.terms hp.keeps).2)
+    (fun key held => (nbe.Engine.fresh.names_kept ⟨en.t, NamesKey.of en, rows⟩ _ _ _ _ run hp.terms key held).2)
 
 private theorem sortPost {rows : U32 → Option env.Decl} {en out : nbe.Engine}
     {l : U32} {x : nbe.V} (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
-    (run : nbe.Engine.sort en l = .ok (x, out)) : FixedPost rows en out := by
-  unfold nbe.Engine.sort at run
-  obtain ⟨_, _, run⟩ := bind_eq_ok run
-  obtain ⟨o, _, run⟩ := bind_eq_ok run
-  cases o with
-  | some _ => cases Result.ok_injective run; exact fixedSelf wf hp
-  | none =>
-    obtain ⟨⟨_, _⟩, push, run⟩ := bind_eq_ok run
-    have mid := pushPost (rows := rows) wf hp (v := .Sort l) trivial trivial push
-    obtain ⟨_, _, run⟩ := bind_eq_ok run
-    cases Result.ok_injective run
-    exact mid.trans (fixedStore mid.1.2.2.1 mid.1.1.1 rfl mid.1.1.1.storeTerms
-      (fun h => ⟨h.lvlNames, h.valNames⟩))
+    (run : nbe.Engine.sort en l = .ok (x, out)) : FixedPost rows en out :=
+  worker_fixed_post wf hp
+    ((WF.nbe.Engine.sort.teuc_wf _ _ _ _ _ _ (teuc_of_evalTransferWF en wf) run).2)
+    (same_names_key (nbe.Engine.sort.key_kept _ _ _ _ run rfl).2)
+    ((nbe.Engine.sort.phys_kept en.t _ _ _ run hp.terms hp.keeps).2)
+    (fun key held => (nbe.Engine.sort.names_kept ⟨en.t, NamesKey.of en, rows⟩ _ _ _ run hp.terms key held).2)
+
+private theorem insertInferPost {rows : U32 → Option env.Decl} {en out : nbe.Engine}
+    {key : U64} {v : nbe.V × U32}
+    (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
+    (run : nbe.region.Engine.insert_infer en key v = .ok out) : FixedPost rows en out :=
+  worker_fixed_post wf hp
+    (WF.nbe.region.Engine.insert_infer.teuc_wf _ _ _ _ _ _ _ (teuc_of_evalTransferWF en wf) run)
+    (same_names_key (nbe.region.Engine.insert_infer.key_kept _ _ _ _ _ run rfl ⟨trivial, trivial⟩))
+    (nbe.region.Engine.insert_infer.phys_kept en.t _ _ _ _ run hp.terms hp.keeps ⟨trivial, trivial⟩)
+    (fun key held => (nbe.region.Engine.insert_infer.names_kept ⟨en.t, NamesKey.of en, rows⟩ _ _ _ _ run hp.terms key held ⟨trivial, trivial⟩))
 
 private theorem fixedDepth {rows : U32 → Option env.Decl} {en : nbe.Engine} {d : U32}
     (wf : EvalTransferWF en) (hp : EngineTermsPhysOK en) : FixedPost rows en { en with d } :=
@@ -731,11 +635,11 @@ theorem engine_check_telescope_worker_phys_runP {own : Option InputId} {used : C
       | Ok _ =>
         obtain ⟨finish, _⟩ := body_lift_ok fastRun
         obtain ⟨⟨_, _⟩, sort, finish⟩ := bind_eq_ok finish
-        iterate 2 obtain ⟨_, _, finish⟩ := bind_eq_ok finish
+        obtain ⟨_, _, finish⟩ := bind_eq_ok finish
+        obtain ⟨_, write, finish⟩ := bind_eq_ok finish
         cases Result.ok_injective finish
         have next := restored.trans (sortPost restored.1.2.2.1 restored.1.1.1 sort)
-        exact next.trans (fixedStore next.1.2.2.1 next.1.1.1 rfl next.1.1.1.storeTerms
-          (fun h => ⟨h.lvlNames, h.valNames⟩))
+        exact next.trans (insertInferPost next.1.2.2.1 next.1.1.1 write)
       | Err _ =>
         obtain ⟨⟨failureValue, cleared⟩, taken, fastRun⟩ := body_bind_lift_ok fastRun
         obtain ⟨known, rfl⟩ := take_failure_ok taken

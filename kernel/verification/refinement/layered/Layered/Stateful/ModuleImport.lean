@@ -3647,11 +3647,7 @@ private theorem hintChains_after_insert {before after : scope_backend.Storage} {
     (heads : ∀ q, Layered.Check.hintGet after.hints.heads q =
       if q = tag then .ok (some key) else Layered.Check.hintGet before.hints.heads q)
     (previous : ∀ q, Layered.Check.hintGet after.hints.previous q =
-      if q = key ∧ oldHead.isSome then .ok oldHead else Layered.Check.hintGet before.hints.previous q)
-    (listed : ∀ v, verified_interner.Interner.entries U32.Insts.CoreHashHash core.cmp.EqU32
-      U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 core.clone.CloneU32
-      PairU32U32.Insts.Leap_kernelStoragePageRecord after.hints.heads = Result.ok v →
-      (v.val.map (·.1)).Nodup ∧ ∀ e ∈ v.val, Layered.Check.hintGet after.hints.heads e.1 = Result.ok (some e.2)) :
+      if q = key ∧ oldHead.isSome then .ok oldHead else Layered.Check.hintGet before.hints.previous q) :
     Layered.Check.HintChainsOK after := by
   have headCases : ∀ q n, Layered.Check.hintGet after.hints.heads q = .ok (some n) →
       (q = tag ∧ n = key) ∨ (q ≠ tag ∧ Layered.Check.hintGet before.hints.heads q = .ok (some n)) := by
@@ -3675,7 +3671,7 @@ private theorem hintChains_after_insert {before after : scope_backend.Storage} {
   have oldPreviousSmall {q n : U32} (found : Layered.Check.hintGet before.hints.previous q = .ok (some n)) :
       n.val < key.val :=
     (prior.prevDown q n found).trans (fresh ▸ prior.prevKeysIn q n found)
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, listed⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro q n read
     rcases headCases q n read with ⟨_, rfl⟩ | ⟨_, old⟩
     · exact inserted
@@ -3766,7 +3762,7 @@ private theorem constructArtifact_hintChains {s sc : scope_backend.Storage} {nod
   have wf' := nodeSpec.1
   have grow := arenaLen_le_of_extends wf.packed wf'.packed nodeSpec.2.1.packed
   rcases constructArtifact_hints wf call with same | ⟨fresh, tag, inserted⟩
-  · refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, same.symm ▸ headsFlat, same.symm ▸ prevFlat⟩
+  · refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_⟩, same.symm ▸ headsFlat, same.symm ▸ prevFlat⟩
     · intro k n read
       exact Nat.lt_of_lt_of_le (prior.headsIn k n (by rwa [same] at read)) grow
     · simpa only [same] using prior.prevDown
@@ -3775,15 +3771,14 @@ private theorem constructArtifact_hintChains {s sc : scope_backend.Storage} {nod
     · simpa only [same] using prior.prevInj
     · simpa only [same] using prior.headNotPrev
     · simpa only [same] using prior.headsInj
-    · simpa only [same] using prior.headsListed
   · obtain ⟨head, atHead, heads, prev, _⟩ := hintInsertLookup inserted
     obtain ⟨headsBase, prevBase⟩ := hintInsert_flats inserted
     have headsNone := headsBase.trans headsFlat
     have prevNone := prevBase.trans prevFlat
     obtain ⟨stored, atKey, _⟩ := nodeSpec.2.2.1
     have bound := termCell_some_lt wf'.packed atKey
-    exact ⟨hintChains_after_insert prior fresh.symm bound grow atHead heads prev
-      (fun _ listed => Layered.Terms.interner_entries_spec headsNone listed), headsNone, prevNone⟩
+    exact ⟨hintChains_after_insert prior fresh.symm bound grow atHead heads prev,
+      headsNone, prevNone⟩
 
 
 private theorem arenaCell_before_extension {α : Type} [ArenaRecord α]
@@ -5691,7 +5686,7 @@ private theorem HintEdit.apply {s : scope_backend.Storage} {out : Option U32 × 
     refine ⟨hw, ?_⟩
     rcases edit with same | ⟨key, tag, equals, fresh, inserted⟩
     · change next.hints = s.hints at same
-      refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, same.symm ▸ headsFlat, same.symm ▸ prevFlat⟩
+      refine ⟨⟨?_, ?_, ?_, ?_, ?_, ?_⟩, same.symm ▸ headsFlat, same.symm ▸ prevFlat⟩
       · intro k n read
         exact (prior.headsIn k n (by rwa [same] at read)).trans_le grow
       · rw [same]
@@ -5704,8 +5699,6 @@ private theorem HintEdit.apply {s : scope_backend.Storage} {out : Option U32 × 
         exact prior.headNotPrev
       · rw [same]
         exact prior.headsInj
-      · rw [same]
-        exact prior.headsListed
     · cases Option.some.inj equals
       obtain ⟨head, atHead, heads, prev, _⟩ := hintInsertLookup inserted
       obtain ⟨headsBase, prevBase⟩ := hintInsert_flats inserted
@@ -5713,8 +5706,8 @@ private theorem HintEdit.apply {s : scope_backend.Storage} {out : Option U32 × 
       have prevNone := prevBase.trans prevFlat
       obtain ⟨stored, atKey, _⟩ := spec.2.2.1
       have bound := termCell_some_lt hw.packed atKey
-      exact ⟨hintChains_after_insert prior fresh.symm bound grow atHead heads prev
-        (fun _ listed => Layered.Terms.interner_entries_spec headsNone listed), headsNone, prevNone⟩
+      exact ⟨hintChains_after_insert prior fresh.symm bound grow atHead heads prev,
+        headsNone, prevNone⟩
 
 private theorem storageNodeHintEdit {s : scope_backend.Storage} {node : expr_ast.Node}
     {poly : Bool} {out : Option U32 × scope_backend.Storage} (wf : TermStoreWF s)
@@ -6161,7 +6154,7 @@ local macro "keep_scope_support " prior:ident : tactic => `(tactic|
     source.store.wideMasksBound⟩, ?_, source.heads, source.previous, source.strings⟩
    exact ⟨source.chains.headsIn, source.chains.prevDown, source.chains.prevKeysIn,
      source.chains.prevInj, source.chains.headNotPrev,
-     source.chains.headsInj, source.chains.headsListed⟩))
+     source.chains.headsInj⟩))
 
 private theorem saveBlockSupport {s s' : scope_backend.Storage} {e d r : U32}
     (call : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block s e d r = .ok s') :
@@ -6676,13 +6669,19 @@ private theorem bindRangeLoopSupport {self : check.Checker}
     {t1 t2 : table.Table nbe.V} {v3 : alloc.vec.Vec (Option nbe.V)} {i : U32} {b : Bool}
     {k : nbe.Known} {cf : limits.Config} {o : Option Bool} {b1 : Bool} {nativeMode : nbe.Native} {wanted : Option U32} {i1 i2 i3 : U32}
     {b2 : limits.Budget} {a : nbe.reduction.Admission} {b3 : Bool} {i4 : U32}
-    {v4 : alloc.vec.Vec nbe.reduction.Evaluation} {o1 : Option U32} {b4 : Bool} {fl : Option nbe.Failure}
+    {v4 : alloc.vec.Vec nbe.reduction.Evaluation}
+    {threshold : Usize}
+    {region : Option nbe.region.RegionFrame}
+    {fps : std.collections.hash.map.HashMap U64 Unit rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {keys : std.collections.hash.map.HashMap U32 U64 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {closures : std.collections.hash.map.HashMap (Bool × U32 × nbe.EnvId × U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {o1 : Option U32} {b4 : Bool} {fl : Option nbe.Failure}
     {o2 : Option inductive.Gadgets}
     {lambda : Bool} {first last first1 last1 lo : U32} :
     ∀ (iter : core.iter.adapters.rev.Rev (core.ops.range.Range U32))
       (t : term.Terms) (body : U32) (res : term.Terms × U32),
       check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k cf o b1 nativeMode wanted i1 i2 i3 b2 a b3
-        i4 v4 o1 b4 fl o2 body lambda first last first1 last1 lo = Result.ok res →
+        i4 v4 threshold region fps keys closures o1 b4 fl o2 body lambda first last first1 last1 lo = Result.ok res →
       ReplaySupport t res.1 := by
   partial_induct check.Checker.bind_loop0
   intro loop ih iter t body res h
@@ -6712,12 +6711,18 @@ private theorem bindFreeLoopSupport {self : check.Checker}
     {t1 t2 : table.Table nbe.V} {v3 : alloc.vec.Vec (Option nbe.V)} {i : U32} {b : Bool}
     {k : nbe.Known} {cf : limits.Config} {o : Option Bool} {b1 : Bool} {nativeMode : nbe.Native} {wanted : Option U32} {i1 i2 i3 : U32}
     {b2 : limits.Budget} {a : nbe.reduction.Admission} {b3 : Bool} {i4 : U32}
-    {v4 : alloc.vec.Vec nbe.reduction.Evaluation} {o1 : Option U32} {b4 : Bool} {fl : Option nbe.Failure}
+    {v4 : alloc.vec.Vec nbe.reduction.Evaluation}
+    {threshold : Usize}
+    {region : Option nbe.region.RegionFrame}
+    {fps : std.collections.hash.map.HashMap U64 Unit rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {keys : std.collections.hash.map.HashMap U32 U64 rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {closures : std.collections.hash.map.HashMap (Bool × U32 × nbe.EnvId × U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {o1 : Option U32} {b4 : Bool} {fl : Option nbe.Failure}
     {lambda : Bool} :
     ∀ (iter : core.iter.adapters.rev.Rev (core.slice.iter.Iter U32))
       (t : term.Terms) (body : U32) (res : term.Terms × U32),
       check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k cf o b1 nativeMode wanted i1 i2 i3 b2 a b3
-        i4 v4 o1 b4 fl body lambda = Result.ok res →
+        i4 v4 threshold region fps keys closures o1 b4 fl body lambda = Result.ok res →
       ReplaySupport t res.1 := by
   partial_induct check.Checker.bind_loop1
   intro loop ih iter t body res h

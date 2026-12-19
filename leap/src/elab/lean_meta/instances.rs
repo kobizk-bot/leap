@@ -166,12 +166,18 @@ fn key_to_string(key: Ref<'_, DiscrKey>) -> String {
 fn decode_entry_values<'a, C: Core>(
     rt: &mut Rt<H<C>>,
     entries: impl IntoIterator<Item = Ref<'a, lean::MetaInstanceEntry>>,
-) -> R<Vec<(crate::name::Name, u32, Vec<u32>)>> {
+) -> R<Vec<(crate::name::Name, crate::record::InstancePriority, Vec<u32>)>> {
     let mut out = Vec::new();
     for entry in entries {
         let Some(name) = entry.global_name().get() else { continue };
         let name = super::syntax::native_name_ref(&mut rt.host, name);
-        let priority = small(entry.priority(), "instance priority out of range")?;
+        let priority = match entry.priority().to_machine::<u32>() {
+            Some(n) => n.into(),
+            None => match entry.priority().small() {
+                Some(n) => num_bigint::BigUint::from(n).into(),
+                None => entry.priority().big().magnitude().clone().into(),
+            },
+        };
         let order = entry.synth_order().iter().map(|i| small(i, "instance argument index out of range")).collect::<R<_>>()?;
         out.push((name, priority, order));
     }

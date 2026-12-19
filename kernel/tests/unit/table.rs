@@ -22,8 +22,13 @@ mod tests {
             assert_eq!(t.get(key), m.get(&key).copied());
         }
         assert_eq!(t.len(), m.len());
+        assert!(t.slots.len() > MIN_SLOTS);
+        let entries = t.entries();
+        assert_eq!(entries.len(), m.len());
+        assert_eq!(entries.into_iter().collect::<std::collections::HashMap<_, _>>(), m);
         t.clear();
         assert_eq!(t.len(), 0);
+        assert!(t.entries().is_empty());
         assert_eq!(t.get(1), None);
         t.insert(1, 42);
         assert_eq!(t.get(u64::MAX), None);

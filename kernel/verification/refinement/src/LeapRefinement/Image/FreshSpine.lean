@@ -669,7 +669,7 @@ theorem hints_frame (hs : SinkFollows wi si abs) {inp : Kernel.parse.Input} {nc 
     (h : Kernel.snapshot.encode.write_hints_fresh wi si out inp nc mc tk = Result.ok (.Ok (), out')) :
     SecFrame abs (fun j => j = Kernel.flat.HINTS.val - 1 ∨ j = Kernel.flat.HINT_TABLE.val - 1) out out' := by
   unfold Kernel.snapshot.encode.write_hints_fresh at h
-  iterate 10 obtain ⟨_, -, h⟩ := bind_eq_ok h
+  iterate 9 obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨⟨_, _⟩, -, h⟩ := bind_eq_ok h
   simp only [uncurry_apply_pair] at h
   obtain ⟨_, -, h⟩ := bind_eq_ok h

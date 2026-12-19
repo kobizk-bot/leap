@@ -63518,7 +63518,7 @@ private theorem checker_with_safety_unsafe {cfg : limits.Config} {t : term.Terms
   cases Result.ok_injective h
   unfold nbe.Engine.new at hnew
   reduce_lets hnew
-  iterate 16 obtain ⟨_, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
+  iterate 19 obtain ⟨_, -, hnew⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hnew
   cases Result.ok_injective hnew; rfl
 
 private theorem block_flat_rows3_facts {s₁ cur out : parse.Input}
@@ -73467,6 +73467,13 @@ private theorem type_former_telescope_step_paramOpenAt
     blockStageParams_grow_t hStageP1 hq23.xN hq23.xL hq23.locals,
     hvalWLt, fun hne => by obtain ⟨hvEq, hckEq⟩ := hWhEq hne; rw [hvEq, hckEq]; exact hdenTy2⟩
 
+private theorem paramOpenAt_cons_pi {unary binary : List Model.Name} {e : OpenTerm}
+    {k : Nat} {hd : OpenBinderT} {tl : List OpenBinderT}
+    (h : ParamOpenAt unary binary e k (hd :: tl)) : ∃ A B, e = .pi A B := by
+  cases e with
+  | pi A B => exact ⟨A, B, rfl⟩
+  | _ => cases h
+
 private theorem type_former_telescope_loop_paramOpenAt
     {cur : parse.Input} {rows : U32 → Option env.Decl} {unary binary : List Model.Name}
     {priv : Nat → Model.Name} {ty : U32} {np : Usize} {Δ : Layered.Nbe.Ctx}
@@ -73513,74 +73520,73 @@ private theorem type_former_telescope_loop_paramOpenAt
     have hLocLen : ck.en.locals.val.length = count.val := hLocEq hNe
     have hDen' := hDen hNe
     have hPub' := hPub hNe
-    cases e with
-    | pi A B =>
-      rcases p0 with ⟨id0, A'⟩
-      obtain ⟨rfl, hUnT, hPo'⟩ := hPo
-      obtain ⟨aU, bU, hcell, hdenA, hdenB⟩ := denotesTerm_pi_inv hDen'
-      have hPubAB : (OpenTerm.close priv A).toOpen = A ∧ (OpenTerm.close priv B).toOpen = B := by
-        simp only [OpenTerm.close, Model.Term.toOpen, OpenTermH.pi.injEq] at hPub'
-        exact hPub'
-      unfold inductive.type_former_telescope_loop at hRun
-      simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hRun
-      obtain ⟨nv, hview, hRun⟩ := bind_eq_ok hRun
-      cases view_node_eq_pi hcell hview
-      have hLt : count < np := by
-        change count.val < np.val
-        simp only [List.length_cons] at hCnt; omega
-      obtain ⟨s1, hs1, hRun⟩ := bind_eq_ok hRun
-      simp only [hLt, ↓reduceIte] at hs1
-      obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
-      obtain ⟨⟨a1, ck1⟩, hUn, hs2⟩ := bind_eq_ok hs2
-      obtain ⟨⟨rCl, ckCl⟩, hCl, hs2⟩ := bind_eq_ok hs2
-      cases rCl with
+    obtain ⟨A, B, rfl⟩ := paramOpenAt_cons_pi hPo
+    rcases p0 with ⟨id0, A'⟩
+    obtain ⟨rfl, hUnT, hPo'⟩ := hPo
+    obtain ⟨aU, bU, hcell, hdenA, hdenB⟩ := denotesTerm_pi_inv hDen'
+    have hPubAB : (OpenTerm.close priv A).toOpen = A ∧ (OpenTerm.close priv B).toOpen = B := by
+      simp only [OpenTerm.close, Model.Term.toOpen, OpenTermH.pi.injEq] at hPub'
+      exact hPub'
+    unfold inductive.type_former_telescope_loop at hRun
+    simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hRun
+    obtain ⟨nv, hview, hRun⟩ := bind_eq_ok hRun
+    cases view_node_eq_pi hcell hview
+    have hNext : count.val + 1 + P_rest.length = np.val := by
+      rw [Nat.add_right_comm]
+      exact hCnt
+    have hLt : count < np := by
+      change count.val + 1 ≤ np.val
+      exact Nat.le.intro hNext
+    obtain ⟨s1, hs1, hRun⟩ := bind_eq_ok hRun
+    simp only [hLt, ↓reduceIte] at hs1
+    obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
+    obtain ⟨⟨a1, ck1⟩, hUn, hs2⟩ := bind_eq_ok hs2
+    obtain ⟨⟨rCl, ckCl⟩, hCl, hs2⟩ := bind_eq_ok hs2
+    cases rCl with
+    | Err _ =>
+      cases Result.ok_injective hs2
+      obtain ⟨s3', hs3', hs1⟩ := bind_eq_ok hs1
+      cases Result.ok_injective hs3'; cases Result.ok_injective hs1
+      obtain ⟨s2', hs2', hRun⟩ := bind_eq_ok hRun; cases Result.ok_injective hs2'
+      obtain ⟨s3'', hs3'', hRun⟩ := bind_eq_ok hRun; cases Result.ok_injective hs3''
+      cases Result.ok_injective hRun
+    | Ok val =>
+      obtain ⟨params1, hpush, hs2⟩ := bind_eq_ok hs2
+      cases Result.ok_injective hs2
+      obtain ⟨s3', hs3', hs1⟩ := bind_eq_ok hs1
+      cases Result.ok_injective hs3'; cases Result.ok_injective hs1
+      obtain ⟨s2', hs2', hRun⟩ := bind_eq_ok hRun
+      obtain ⟨⟨ty2, t1⟩, hsub, hs2'⟩ := bind_eq_ok hs2'
+      obtain ⟨⟨rWh, ckW⟩, hwh, hs2'⟩ := bind_eq_ok hs2'
+      cases rWh with
       | Err _ =>
-        cases Result.ok_injective hs2
-        obtain ⟨s3', hs3', hs1⟩ := bind_eq_ok hs1
-        cases Result.ok_injective hs3'; cases Result.ok_injective hs1
-        obtain ⟨s2', hs2', hRun⟩ := bind_eq_ok hRun; cases Result.ok_injective hs2'
+        cases Result.ok_injective hs2'
         obtain ⟨s3'', hs3'', hRun⟩ := bind_eq_ok hRun; cases Result.ok_injective hs3''
         cases Result.ok_injective hRun
-      | Ok val =>
-        obtain ⟨params1, hpush, hs2⟩ := bind_eq_ok hs2
-        cases Result.ok_injective hs2
-        obtain ⟨s3', hs3', hs1⟩ := bind_eq_ok hs1
-        cases Result.ok_injective hs3'; cases Result.ok_injective hs1
-        obtain ⟨s2', hs2', hRun⟩ := bind_eq_ok hRun
-        obtain ⟨⟨ty2, t1⟩, hsub, hs2'⟩ := bind_eq_ok hs2'
-        obtain ⟨⟨rWh, ckW⟩, hwh, hs2'⟩ := bind_eq_ok hs2'
-        cases rWh with
-        | Err _ =>
-          cases Result.ok_injective hs2'
-          obtain ⟨s3'', hs3'', hRun⟩ := bind_eq_ok hRun; cases Result.ok_injective hs3''
-          cases Result.ok_injective hRun
-        | Ok valW =>
-          obtain ⟨count1, hadd, hs2'⟩ := bind_eq_ok hs2'
-          cases Result.ok_injective hs2'
-          obtain ⟨s3'', hs3'', hRun⟩ := bind_eq_ok hRun; cases Result.ok_injective hs3''
-          have hCount1Val : count1.val = count.val + 1 := by
-            have hltU : count.val + 1 ≤ Usize.max := by
-              have h1 : count.val < np.val := by simp only [List.length_cons] at hCnt; omega
-              have h2 := np.hBounds
-              scalar_tac
-            simp only [lift, Result.ok.injEq] at hadd
-            rw [← hadd]
-            exact Leap.Refinement.Models.usize_wrapping_add_val count 1#usize hltU
-          obtain ⟨G3, xi, ra1, hInvW, hOuterW, hEnvW, hCtxW, hCurNW, hCurLW, hGadInvW, hGadCacheW,
-            hLocEqW, hLocLeW, hpushVal, hOpenedW, hStagePW, hvalWLt, hDenW⟩ :=
-            type_former_telescope_step_paramOpenAt hkeys hgad hInv hOuter hEnv hCtx hCurN hCurL
-              hGadInv hGadCache hLocLen hCount1Val hOpened hStageP hdenA hdenB hPubAB hUnT hPo'
-              hUn hCl hpush hsub hwh
-          have hStep := ih (P_done ++ [(count.val, A')]) ckW ck2 params1 params2 valW count1
-            (B.substOne (.free count.val) 0) G3 (pqs ++ [(xi, ra1)]) cnt tyF il
-            hInvW hOuterW hEnvW hCtxW hCurNW hCurLW hGadInvW hGadCacheW hLocEqW hLocLeW
-            (by rw [hCount1Val]; simp only [List.length_cons] at hCnt; omega)
-            (by rw [hpushVal, List.length_append, List.length_singleton, hParLen, hCount1Val])
-            hOpenedW hStagePW hvalWLt hDenW
-            (fun _ => openTerm_public_substOne hPubAB.2 rfl)
-            (hCount1Val ▸ hPo') hRun
-          simpa only [List.append_assoc, List.singleton_append] using hStep
-    | _ => cases hPo
+      | Ok valW =>
+        obtain ⟨count1, hadd, hs2'⟩ := bind_eq_ok hs2'
+        cases Result.ok_injective hs2'
+        obtain ⟨s3'', hs3'', hRun⟩ := bind_eq_ok hRun; cases Result.ok_injective hs3''
+        have hCount1Val : count1.val = count.val + 1 := by
+          simp only [lift, Result.ok.injEq] at hadd
+          rw [← hadd]
+          exact Leap.Refinement.Models.usize_wrapping_succ_val count (len := np.val) hLt
+            (by clear * - np; scalar_tac)
+        obtain ⟨G3, xi, ra1, hInvW, hOuterW, hEnvW, hCtxW, hCurNW, hCurLW, hGadInvW, hGadCacheW,
+          hLocEqW, hLocLeW, hpushVal, hOpenedW, hStagePW, hvalWLt, hDenW⟩ :=
+          type_former_telescope_step_paramOpenAt hkeys hgad hInv hOuter hEnv hCtx hCurN hCurL
+            hGadInv hGadCache hLocLen hCount1Val hOpened hStageP hdenA hdenB hPubAB hUnT hPo'
+            hUn hCl hpush hsub hwh
+        have hStep := ih (P_done ++ [(count.val, A')]) ckW ck2 params1 params2 valW count1
+          (B.substOne (.free count.val) 0) G3 (pqs ++ [(xi, ra1)]) cnt tyF il
+          hInvW hOuterW hEnvW hCtxW hCurNW hCurLW hGadInvW hGadCacheW hLocEqW hLocLeW
+          (by rw [hCount1Val]; exact hNext)
+          (by rw [hpushVal, List.length_append, List.length_singleton, hParLen, hCount1Val])
+          hOpenedW hStagePW hvalWLt hDenW
+          (fun _ => openTerm_public_substOne hPubAB.2 rfl)
+          (hCount1Val ▸ hPo') hRun
+        rw [List.append_assoc] at hStep
+        exact hStep
 
 /-- `check_formers_and_domains` on a fresh checker (`ck.en.locals = []`) produces
 `BlockStageParams` for the exact `P` specified by `ParamOpenAt` on the first former. -/

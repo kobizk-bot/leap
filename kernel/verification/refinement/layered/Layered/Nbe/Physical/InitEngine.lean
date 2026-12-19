@@ -1066,6 +1066,11 @@ theorem engine_new_of_store_inv_grown {cfg : limits.Config} {W : World} {G : Gho
   obtain ⟨t1, ht1, hnew⟩ := bind_eq_ok hnew
   obtain ⟨_, evalTable, hnew⟩ := bind_eq_ok hnew
   obtain ⟨bud, _, hnew⟩ := bind_eq_ok hnew
+  iterate 2 obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
+  obtain ⟨_, closures, hnew⟩ := bind_eq_ok hnew
+  unfold std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default at closures
+  obtain ⟨_, _, closures⟩ := bind_eq_ok closures
+  cases Result.ok_injective closures
   cases Result.ok_injective hnew
   -- Analyze the `s1` fast-path check on `last_scope`
   have hs1Spec : ∀ r, s1 = .inr r →
@@ -1196,6 +1201,9 @@ theorem engine_new_of_store_inv_grown {cfg : limits.Config} {W : World} {G : Gho
   refine ⟨G', fun t' lv lb hfresh hw => ?_, selected, hGloc, hctxEq, rfl⟩
   refine {
     world := hw
+    intern := fun _ h => nomatch h
+    binders := by intro k v h; change (k, v) ∈ ([] : List (BinderKey × nbe.V)) at h; cases h
+    reverseKeys := fun _ h => nomatch h
     levels := selected.levels
     clearable := selected.clearable
     localEvalClearable := TableClearable.default evalTable
@@ -1287,7 +1295,7 @@ theorem engine_new_same_generation {cfg : limits.Config}
   obtain ⟨_, hk, hnew⟩ := bind_eq_ok hnew
   obtain ⟨_, rfl, _⟩ := keep_verdicts_fields s2' known hk
   simp only [lift, bind_ok] at hnew
-  iterate 8 obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
+  iterate 11 obtain ⟨_, _, hnew⟩ := bind_eq_ok hnew
   cases Result.ok_injective hnew
   cases hs1C : s1' with
   | inr r =>
