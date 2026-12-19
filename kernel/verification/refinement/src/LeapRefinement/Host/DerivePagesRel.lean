@@ -370,16 +370,16 @@ def isDefEqFast (a b : Expr) : MetaM Bool := do
           return ← isDefEq a b
   return false
 
-partial def findInAnd (pf ty goalTy : Expr) : MetaM (Option Expr) := do
+partial def findInAndOpen (pf ty goalTy : Expr) : MetaM (Option Expr) := do
   if ← isDefEqFast ty goalTy then
     return some pf
   let tyW ← whnfR ty
   if tyW.isAppOfArity ``And 2 then
     let lhs := tyW.appFn!.appArg!
     let rhs := tyW.appArg!
-    if let some p ← findInAnd (mkApp3 (.const ``And.left []) lhs rhs pf) lhs goalTy then
+    if let some p ← findInAndOpen (mkApp3 (.const ``And.left []) lhs rhs pf) lhs goalTy then
       return some p
-    if let some p ← findInAnd (mkApp3 (.const ``And.right []) lhs rhs pf) rhs goalTy then
+    if let some p ← findInAndOpen (mkApp3 (.const ``And.right []) lhs rhs pf) rhs goalTy then
       return some p
   let fn := tyW.getAppFn
   if let .const c _ := fn then
@@ -387,8 +387,46 @@ partial def findInAnd (pf ty goalTy : Expr) : MetaM (Option Expr) := do
       if let some tyU ← unfoldDefinition? tyW then
         let tyU := tyU.headBeta
         if tyU != tyW then
-          return ← findInAnd pf tyU goalTy
+          return ← findInAndOpen pf tyU goalTy
   return none
+
+partial def findInAndClosed (pf ty goalTy goalW : Expr) : MetaM (Option Expr) := do
+  let tyW ← whnfR ty
+  let isAnd := tyW.isAppOfArity ``And 2
+  let sameAppShape := ty.isApp && goalTy.isApp && ty.getAppFn == goalTy.getAppFn &&
+    ty.getAppArgs.size == goalTy.getAppArgs.size
+  let mismatch := !sameAppShape &&
+    ((isAnd && !goalW.isAppOfArity ``And 2) ||
+      (match tyW.getAppFn, goalW.getAppFn with
+       | .const c1 _, .const c2 _ => c1 != c2
+       | _, _ => false))
+  if !mismatch then
+    if ← isDefEqFast ty goalTy then
+      return some pf
+  if isAnd then
+    let lhs := tyW.appFn!.appArg!
+    let rhs := tyW.appArg!
+    if let some p ← findInAndClosed (mkApp3 (.const ``And.left []) lhs rhs pf) lhs goalTy goalW then
+      return some p
+    if let some p ← findInAndClosed (mkApp3 (.const ``And.right []) lhs rhs pf) rhs goalTy goalW then
+      return some p
+  else
+    let fn := tyW.getAppFn
+    if let .const c _ := fn then
+      if (`Leap.Host.PagesRel).isPrefixOf c && !isOpaqueRelPred c then
+        if let some tyU ← unfoldDefinition? tyW then
+          let tyU := tyU.headBeta
+          if tyU != tyW then
+            return ← findInAndClosed pf tyU goalTy goalW
+  return none
+
+partial def findInAnd (pf ty goalTy : Expr) : MetaM (Option Expr) := do
+  let goalClosed := !goalTy.hasExprMVar && !goalTy.hasLevelMVar
+  let tyClosed := !ty.hasExprMVar && !ty.hasLevelMVar
+  if goalClosed && tyClosed then
+    findInAndClosed pf ty goalTy (← whnfR goalTy)
+  else
+    findInAndOpen pf ty goalTy
 
 def unfoldPredOnCtor1 (goal : Expr) : MetaM Expr := do
   let g := goal.consumeMData.headBeta
@@ -2064,18 +2102,10 @@ def ensureMembersStep (pr : Provers) (memNm : Name) : MetaM (Name × Name × Nam
 
 /-! ### 6. Tie the recursion knot and bottom-up dependency batching -/
 
-partial def mkProvers (_ : Unit) : Provers :=
-  { proveVal := fun ctx e q => proveValStep (mkProvers ()) ctx e q
-    proveBody := fun ctx b q => proveBodyStep (mkProvers ()) ctx b q
-    proveMBody := fun ctx m q => proveMBodyStep (mkProvers ()) ctx m q
-    ensureBody := fun fn => ensureBodyStep (mkProvers ()) fn
-    ensurePure := fun fn => ensurePureStep (mkProvers ()) fn
-    ensureMembers := fun fn => ensureMembersStep (mkProvers ()) fn }
-
 inductive RelTask where
   | body (fn : Name)
   | memberFam (memNm : Name)
-  | memberArm (memNm : Name) (idx : Nat)
+  | memberArm (memNm : Name) (idx : Nat) (arms : Array Expr)
   | members (memNm : Name)
 
 def collectExprBodies (e : Expr) : Array Name :=
@@ -2095,37 +2125,27 @@ def isBodyDefType (ty : Expr) : Bool :=
     | e => e.isAppOf `Leap.Host.Occurrence.Body
   go ty
 
-partial def visitPending (env : Environment) (limit : Nat) (c : Name) : StateT CollectState MetaM Unit := do
-  if (← get).tasks.size >= limit then return
+partial def visitPending (env : Environment) (derived : NameSet) (c : Name) : StateT CollectState MetaM Unit := do
   if (← get).visited.contains c then return
   modify fun st => { st with visited := st.visited.insert c }
+  let present (n : Name) : Bool := derived.contains n || env.contains n
   if c.toString.endsWith ".members" then
-    if env.contains (membersRelName c) then return
-    if !env.contains (memberOutOKName c) then
-      modify fun st =>
-        let tasks := if st.tasks.size < limit then st.tasks.push (.memberFam c) else st.tasks
-        { st with tasks, totalPending := st.totalPending + 1 }
-    if (← get).tasks.size >= limit then return
+    if present (membersRelName c) then return
+    if !present (memberOutOKName c) then
+      modify fun st => { st with tasks := st.tasks.push (.memberFam c), totalPending := st.totalPending + 1 }
     let arms ← extractMemberArms c
     for k in [:arms.size] do
-      if (← get).tasks.size >= limit then return
       let armNm := memberArmRelName c k
-      if !env.contains armNm then
+      if !present armNm then
         let armExpr := match arms[k]! with
           | .const cn _ => match env.find? cn with | some (.defnInfo da) => da.value | _ => arms[k]!
           | other => other
         for dep in collectExprBodies armExpr do
-          visitPending env limit dep
-          if (← get).tasks.size >= limit then return
-        modify fun st =>
-          let tasks := if st.tasks.size < limit then st.tasks.push (.memberArm c k) else st.tasks
-          { st with tasks, totalPending := st.totalPending + 1 }
-    if (← get).tasks.size >= limit then return
-    modify fun st =>
-      let tasks := if st.tasks.size < limit then st.tasks.push (.members c) else st.tasks
-      { st with tasks, totalPending := st.totalPending + 1 }
+          visitPending env derived dep
+        modify fun st => { st with tasks := st.tasks.push (.memberArm c k arms), totalPending := st.totalPending + 1 }
+    modify fun st => { st with tasks := st.tasks.push (.members c), totalPending := st.totalPending + 1 }
     return
-  if env.contains (bodyRelName c) then return
+  if present (bodyRelName c) then return
   let some (.defnInfo d) := env.find? c | return
   if !isBodyDefType d.type then return
   let skipCallees ←
@@ -2140,47 +2160,122 @@ partial def visitPending (env : Environment) (limit : Nat) (c : Name) : StateT C
       pure false
   if !skipCallees then
     for dep in collectExprBodies d.value do
-      visitPending env limit dep
-      if (← get).tasks.size >= limit then return
-  if (← get).tasks.size >= limit then return
-  modify fun st =>
-    let tasks := if st.tasks.size < limit then st.tasks.push (.body c) else st.tasks
-    { st with tasks, totalPending := st.totalPending + 1 }
+      visitPending env derived dep
+  modify fun st => { st with tasks := st.tasks.push (.body c), totalPending := st.totalPending + 1 }
 
-def collectPendingTasks (root : Name) (limit : Nat) : MetaM (Array RelTask × Nat) := do
-  let env ← getEnv
-  let (_, st) ← (visitPending env limit root).run {}
+def collectPendingTasksWith (env : Environment) (derived : NameSet) (root : Name) : MetaM (Array RelTask × Nat) := do
+  let (_, st) ← (visitPending env derived root).run {}
   return (st.tasks, st.totalPending)
+
+def collectPendingTasks (root : Name) : MetaM (Array RelTask × Nat) := do
+  collectPendingTasksWith (← getEnv) {} root
+
+def RelTask.declName : RelTask → Name
+  | .body c => bodyRelName c
+  | .memberFam c => memberOutOKName c
+  | .memberArm c k _ => memberArmRelName c k
+  | .members c => membersRelName c
+
+partial def mkStrictProvers (_ : Unit) : Provers :=
+  { proveVal := fun ctx e q => proveValStep (mkStrictProvers ()) ctx e q
+    proveBody := fun ctx b q => proveBodyStep (mkStrictProvers ()) ctx b q
+    proveMBody := fun ctx m q => proveMBodyStep (mkStrictProvers ()) ctx m q
+    ensureBody := fun fn => do
+      let nm := bodyRelName fn
+      unless (← getEnv).contains nm do
+        throwError "derive_pages_rel: missing derived body theorem {nm}; emit its derive_pages_rel_body command before this one"
+      return nm
+    ensurePure := fun fn => ensurePureStep (mkStrictProvers ()) fn
+    ensureMembers := fun fn => do
+      let env ← getEnv
+      let inOK := memberInOKName fn
+      let outOK := memberOutOKName fn
+      let nm := membersRelName fn
+      unless env.contains inOK do
+        throwError "derive_pages_rel: missing family setup declaration {inOK}"
+      unless env.contains outOK do
+        throwError "derive_pages_rel: missing family setup declaration {outOK}"
+      unless env.contains nm do
+        throwError "derive_pages_rel: missing derived members theorem {nm}; emit its derive_pages_rel_members command before this one"
+      return (inOK, outOK, nm) }
+
+elab "derive_pages_rel_body " fn:ident : command => liftTermElabM do
+  let fnNm ← resolveGlobalConstNoOverload fn
+  let thmNm := bodyRelName fnNm
+  if (← getEnv).contains thmNm then
+    throwError "derive_pages_rel_body: {thmNm} is already derived"
+  let _ ← ensureBodyStep (mkStrictProvers ()) fnNm
+  logInfo m!"derived {thmNm}"
+
+elab "derive_pages_rel_member_setup " memNm:ident : command => liftTermElabM do
+  let mem ← resolveGlobalConstNoOverload memNm
+  let inNm := memberInOKName mem
+  let outNm := memberOutOKName mem
+  let env ← getEnv
+  if env.contains inNm || env.contains outNm then
+    throwError "derive_pages_rel_member_setup: {inNm} or {outNm} is already derived"
+  let _ ← ensureMemberFamDefs mem
+  logInfo m!"derived {inNm} {outNm}"
+
+elab "derive_pages_rel_member_arm " memNm:ident idx:num : command => liftTermElabM do
+  let mem ← resolveGlobalConstNoOverload memNm
+  let k := idx.getNat
+  let armNm := memberArmRelName mem k
+  let env ← getEnv
+  if env.contains armNm then
+    throwError "derive_pages_rel_member_arm: {armNm} is already derived"
+  unless env.contains (memberInOKName mem) && env.contains (memberOutOKName mem) do
+    throwError "derive_pages_rel_member_arm: missing family setup declarations for {mem}"
+  let arms ← extractMemberArms mem
+  unless k < arms.size do
+    throwError "derive_pages_rel_member_arm: arm index {k} out of range for {mem} ({arms.size} arms)"
+  let _ ← ensureMemberArm (mkStrictProvers ()) mem arms k
+  logInfo m!"derived {armNm}"
+
+elab "derive_pages_rel_members " memNm:ident : command => liftTermElabM do
+  let mem ← resolveGlobalConstNoOverload memNm
+  let thmNm := membersRelName mem
+  let env ← getEnv
+  if env.contains thmNm then
+    throwError "derive_pages_rel_members: {thmNm} is already derived"
+  unless env.contains (memberInOKName mem) && env.contains (memberOutOKName mem) do
+    throwError "derive_pages_rel_members: missing family setup declarations for {mem}"
+  let arms ← extractMemberArms mem
+  for k in [:arms.size] do
+    let armNm := memberArmRelName mem k
+    unless env.contains armNm do
+      throwError "derive_pages_rel_members: missing derived arm theorem {armNm}"
+  let _ ← ensureMembersStep (mkStrictProvers ()) mem
+  logInfo m!"derived {thmNm}"
 
 elab "derive_pages_rel " fn:ident : command => liftTermElabM do
   let fnNm ← resolveGlobalConstNoOverload fn
-  let thmNm ← (mkProvers ()).ensureBody fnNm
+  let thmNm := bodyRelName fnNm
+  if (← getEnv).contains thmNm then
+    throwError "derive_pages_rel: {thmNm} is already derived"
+  let (tasks, _) ← collectPendingTasks fnNm
+  let mut missing? : Option Name := none
+  for t in tasks do
+    let nm? := match t with
+      | .body c => if c == fnNm then none else some (bodyRelName c)
+      | .memberFam c => some (memberOutOKName c)
+      | .memberArm c k _ => some (memberArmRelName c k)
+      | .members c => some (membersRelName c)
+    if missing?.isNone then missing? := nm?
+  if let some nm := missing? then
+    throwError "derive_pages_rel {fnNm}: missing derived declaration {nm} before root"
+  if tasks.size != 1 then
+    throwError "derive_pages_rel {fnNm}: expected only the root task, found {tasks.size} pending tasks"
+  let _ ← ensureBodyStep (mkStrictProvers ()) fnNm
   logInfo m!"derived {thmNm}"
 
-elab "derive_pages_rel_deps " fn:ident n:num : command => liftTermElabM do
-  let fnNm ← resolveGlobalConstNoOverload fn
-  let limit := n.getNat
-  let (tasks, _) ← collectPendingTasks fnNm limit
-  let pr := mkProvers ()
-  let hStart : Nat ← IO.getNumHeartbeats
-  let mut doneCount : Nat := 0
-  for t in tasks do
-    let hNow : Nat ← IO.getNumHeartbeats
-    if doneCount > 0 && hNow - hStart >= 8000000 then
-      break
-    match t with
-    | .body c =>
-      let _ ← pr.ensureBody c
-    | .memberFam memNm =>
-      let _ ← ensureMemberFamDefs memNm
-    | .memberArm memNm idx =>
-      let arms ← extractMemberArms memNm
-      let _ ← ensureMemberArm pr memNm arms idx
-    | .members memNm =>
-      let _ ← pr.ensureMembers memNm
-    doneCount := doneCount + 1
-  if doneCount > 0 then
-    logInfo m!"derived {doneCount} deps for {fnNm}"
+elab "check_pages_rel_roots " roots:(ppSpace ident)* : command => liftTermElabM do
+  for r in roots do
+    let nm ← resolveGlobalConstNoOverload r
+    let thmNm := bodyRelName nm
+    unless (← getEnv).contains thmNm do
+      throwError "check_pages_rel_roots: missing derived root theorem {thmNm}"
+  logInfo m!"checked {roots.size} PagesRel roots"
 
 /-- Unfold `Leap.Host.Generated.Body.*` on the LHS of an equality so `Body.bind`/`Body.mutual`
 align at the head before checking definitional equality. -/

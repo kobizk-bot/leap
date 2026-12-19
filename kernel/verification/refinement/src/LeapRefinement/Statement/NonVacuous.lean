@@ -4446,8 +4446,8 @@ theorem tableHome1024_lt (key : U64) : (tableHome1024 key).val < 1024 := by
 
 /-- `table.words key` as a pure value. -/
 def tableWordsVal (key : U64) : Array U32 2#usize :=
-  Array.make 2#usize (List.cons (UScalar.cast .U32 (Std.UScalar.wrapping_shr_IScalar key 32#i32))
-    (List.cons (UScalar.cast .U32 key) List.nil))
+  Array.make 2#usize (List.cons (UScalar.cast .U32 key)
+    (List.cons (UScalar.cast .U32 (Std.UScalar.wrapping_shr_IScalar key 32#i32)) List.nil))
 
 theorem table_words_eq (key : U64) : table.words key = Result.ok (tableWordsVal key) := by
   unfold table.words tableWordsVal; simp [lift, bind_ok]
@@ -5034,8 +5034,8 @@ theorem tableHome1024_2 : tableHome1024 2#u64 = 241#usize :=
 theorem tableWordsVal_ne_empty_of_lt {key : U64} (h : key.val < 2 ^ 32) :
     tableWordsVal key ≠ table.EMPTY := by
   intro heq
-  have h0 := congrArg (fun a => (a.val[0]'(by simp)).val) heq
-  have hlo : (UScalar.cast UScalarTy.U32 (UScalar.wrapping_shr_IScalar key 32#i32)).val = 0 := by
+  have h1 := congrArg (fun a => (a.val[1]'(by simp)).val) heq
+  have hhi : (UScalar.cast UScalarTy.U32 (UScalar.wrapping_shr_IScalar key 32#i32)).val = 0 := by
     have hshr : (UScalar.wrapping_shr_IScalar key 32#i32).val = 0 := by
       have : key.bv.ushiftRight 32 = 0#64 := by
         apply BitVec.eq_of_toNat_eq
@@ -5049,9 +5049,9 @@ theorem tableWordsVal_ne_empty_of_lt {key : U64} (h : key.val < 2 ^ 32) :
       change (BitVec.setWidth 32 (UScalar.wrapping_shr_IScalar key 32#i32).bv).toNat = _
       rw [BitVec.toNat_setWidth]; rfl
     omega
-  have hmax : (table.EMPTY.val[0]'(by simp)).val = 4294967295 := by
+  have hmax : (table.EMPTY.val[1]'(by simp)).val = 4294967295 := by
     unfold table.EMPTY; decide
-  simp only [tableWordsVal, Array.make_val, List.getElem_cons_zero] at h0
+  simp only [tableWordsVal, Array.make_val, List.getElem_cons_succ, List.getElem_cons_zero] at h1
   omega
 
 private theorem nbe_view_val_eq (vw : nbe.View) (v : nbe.V) (slot : nbe.Slot)
@@ -5127,11 +5127,10 @@ theorem nbe_engine_sort_hit (en : nbe.Engine) (l : U32) (v : nbe.V)
     (hget : table.Table.get nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault
       en.s.sorts (core.convert.num.FromU64U32.from l) = Result.ok (some v)) :
     nbe.Engine.sort en l = Result.ok (v, en) := by
-  unfold nbe.Engine.sort
-  simp only [lift, bind_ok]
-  rw [hget, bind_ok]
+  simp only [nbe.Engine.sort, lift, nbe.region.Engine.lookup_sort, hget, bind_ok]
 
 theorem nbe_engine_sort_miss (en : nbe.Engine) (l : U32) (t' : table.Table nbe.V)
+    (hregion : en.region = none)
     (hlen : en.s.vals.val.length < 4294967294)
     (hget : table.Table.get nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault
       en.s.sorts (core.convert.num.FromU64U32.from l) = Result.ok none)
@@ -5143,12 +5142,8 @@ theorem nbe_engine_sort_miss (en : nbe.Engine) (l : U32) (t' : table.Table nbe.V
         { en with s := { en.s with vals := vals', sorts := t' } }) := by
   obtain ⟨vals', hval, hpush⟩ := nbe_engine_push_ok en (nbe.Val.Sort l) hlen
   refine ⟨vals', hval, ?_⟩
-  unfold nbe.Engine.sort
-  simp only [lift, bind_ok]
-  rw [hget, bind_ok]
-  exact (congrArg (fun m => Std.bind m _) hpush).trans
-    ((Aeneas.Std.bind_ok _ _).trans
-      ((congrArg (fun m => Std.bind m _) hins).trans (Aeneas.Std.bind_ok _ _)))
+  simp only [nbe.Engine.sort, lift, nbe.region.Engine.lookup_sort, hget, hregion, bind_ok, hpush,
+    nbe.region.Engine.insert_sort, core.option.Option.as_mut, uncurry, hins]
 
 theorem quietEval_engine_whnf_sort {p : Nat} {tls : ThreadLocal p}
     (en : nbe.Engine) (v : nbe.V) (l : U32)
@@ -5190,17 +5185,23 @@ private theorem scoped_whnf_members_conv :
       Body.Kernel.nbe.Engine.conv.member x := by
   fin_cases_member Body.Kernel.nbe.reduction.Engine.scoped_whnf.members Body.Kernel.nbe.Engine.conv.index
 
-private theorem scoped_whnf_members_conv_loop0 :
-    ∀ x : Body.Kernel.nbe.reduction.Engine.scoped_whnf.In Body.Kernel.nbe.Engine.conv_loop0.index,
-    Body.Kernel.nbe.reduction.Engine.scoped_whnf.members Body.Kernel.nbe.Engine.conv_loop0.index x =
-      Body.Kernel.nbe.Engine.conv_loop0.member x := by
-  fin_cases_member Body.Kernel.nbe.reduction.Engine.scoped_whnf.members Body.Kernel.nbe.Engine.conv_loop0.index
+private theorem scoped_whnf_members_conv_inner :
+    ∀ x : Body.Kernel.nbe.reduction.Engine.scoped_whnf.In Body.Kernel.nbe.Engine.conv_inner.index,
+    Body.Kernel.nbe.reduction.Engine.scoped_whnf.members Body.Kernel.nbe.Engine.conv_inner.index x =
+      Body.Kernel.nbe.Engine.conv_inner.member x := by
+  fin_cases_member Body.Kernel.nbe.reduction.Engine.scoped_whnf.members Body.Kernel.nbe.Engine.conv_inner.index
+
+private theorem scoped_whnf_members_conv_inner_loop0 :
+    ∀ x : Body.Kernel.nbe.reduction.Engine.scoped_whnf.In Body.Kernel.nbe.Engine.conv_inner_loop0.index,
+    Body.Kernel.nbe.reduction.Engine.scoped_whnf.members Body.Kernel.nbe.Engine.conv_inner_loop0.index x =
+      Body.Kernel.nbe.Engine.conv_inner_loop0.member x := by
+  fin_cases_member Body.Kernel.nbe.reduction.Engine.scoped_whnf.members Body.Kernel.nbe.Engine.conv_inner_loop0.index
 
 private theorem scoped_whnf_members_conv_closure :
-    ∀ x : Body.Kernel.nbe.reduction.Engine.scoped_whnf.In Body.Kernel.nbe.Engine.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.index,
-    Body.Kernel.nbe.reduction.Engine.scoped_whnf.members Body.Kernel.nbe.Engine.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.index x =
-      Body.Kernel.nbe.Engine.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.member x := by
-  fin_cases_member Body.Kernel.nbe.reduction.Engine.scoped_whnf.members Body.Kernel.nbe.Engine.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.index
+    ∀ x : Body.Kernel.nbe.reduction.Engine.scoped_whnf.In Body.Kernel.nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.index,
+    Body.Kernel.nbe.reduction.Engine.scoped_whnf.members Body.Kernel.nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.index x =
+      Body.Kernel.nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.member x := by
+  fin_cases_member Body.Kernel.nbe.reduction.Engine.scoped_whnf.members Body.Kernel.nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.index
 
 private theorem scoped_whnf_members_conv_step :
     ∀ x : Body.Kernel.nbe.reduction.Engine.scoped_whnf.In Body.Kernel.nbe.Engine.conv_step.index,
@@ -5299,7 +5300,7 @@ theorem quietEval_engine_new {cfg : limits.Config} {p : Nat} {tls : ThreadLocal 
       en.packed = packedSlice ∧ en.extra = extraSlice ∧
       en.params = alloc.vec.Vec.new U32 ∧ en.unsafe_ = false ∧
       en.d = 0#u32 ∧ en.depth = 0#u32 ∧ en.depth_limit = nbe.DEPTH_LIMIT ∧
-      en.eager = false ∧ en.wanted = none ∧ en.probe = none ∧ en.aborted = false ∧
+      en.region = none ∧ en.eager = false ∧ en.wanted = none ∧ en.probe = none ∧ en.aborted = false ∧
       en.failure = none ∧ en.s.u = initUniverses ∧
       en.s.vals = s.vals ∧ en.s.envs = s.envs ∧
       en.s.sorts = s.sorts ∧ en.s.imported = s.imported ∧ en.s.consts = s.consts ∧
@@ -5444,6 +5445,9 @@ theorem quietEval_engine_new {cfg : limits.Config} {p : Nat} {tls : ThreadLocal 
       budget := b_unlim,
       admission := a, in_whnf := false, first_trial_env := nbe.NONE,
       trial_evals := alloc.vec.Vec.new nbe.reduction.Evaluation,
+      region_at := core.num.Usize.MAX, region := none,
+      dropped_whnf_fps := emptyHashMap U64 Unit, region_subst_keys := emptyHashMap U32 U64,
+      closures := emptyHashMap (Bool × U32 × nbe.EnvId × U32) nbe.V,
       probe := none, aborted := false, failure := none }
   have hok_inj : ∀ {α : Type} {x y : α}, Result.ok x = Result.ok y → x = y := fun {α} {x} {y} h => by
     have h1 : Result.ok x ⦃ z => z = x ⦄ := (WP.spec_ok x).mpr rfl
@@ -5455,7 +5459,7 @@ theorem quietEval_engine_new {cfg : limits.Config} {p : Nat} {tls : ThreadLocal 
     unfold limits.Budget.unlimited limits.CancelToken.never
     rw [hnever, bind_ok, bind_ok]
   refine ⟨en, ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-    hsu, rfl, rfl, rfl, rfl, rfl, rfl, hprop, rfl, rfl⟩
+    rfl, hsu, rfl, rfl, rfl, rfl, rfl, rfl, hprop, rfl, rfl⟩
   rw [Body.Kernel.nbe.Engine.new.eq_body]
   apply QuietEval.bind (QuietEval.lift (v := Sum.inl ()) (by
     rw [hlast]; exact ite_eq_right (by decide)))
@@ -5496,7 +5500,7 @@ theorem quietEval_engine_new {cfg : limits.Config} {p : Nat} {tls : ThreadLocal 
       | none =>
         simp only [core.option.Option.and_then, lift, bind_ok, core.option.Option.unwrap_or] at hs9 ⊢
         have hs9' := hok_inj hs9; rw [hs9']
-        rw [hadm, bind_ok, htV, bind_ok, bind_ok, hunlim, bind_ok]
+        rw [hadm, bind_ok, htV, bind_ok, bind_ok, hunlim, bind_ok, hashMap_default_ok, bind_ok, hashMap_default_ok, bind_ok, hashMap_default_ok, bind_ok]
       | some cc =>
         simp only [core.option.Option.and_then,
           nbe.Engine.new.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared1CheckingCacheOptionShared2SliceDeclMeta.call_once,
@@ -5505,11 +5509,11 @@ theorem quietEval_engine_new {cfg : limits.Config} {p : Nat} {tls : ThreadLocal 
         | none =>
           simp only [hcc2, core.option.Option.as_deref, bind_ok, core.option.Option.unwrap_or] at hs9 ⊢
           have hs9' := hok_inj hs9; rw [hs9']
-          rw [hadm, bind_ok, htV, bind_ok, bind_ok, hunlim, bind_ok]
+          rw [hadm, bind_ok, htV, bind_ok, bind_ok, hunlim, bind_ok, hashMap_default_ok, bind_ok, hashMap_default_ok, bind_ok, hashMap_default_ok, bind_ok]
         | some v =>
           simp only [hcc2, core.option.Option.as_deref, bind_ok, core.option.Option.unwrap_or] at hs9 ⊢
           have hs9' := hok_inj hs9; rw [hs9']
-          rw [hadm, bind_ok, htV, bind_ok, bind_ok, hunlim, bind_ok])
+          rw [hadm, bind_ok, htV, bind_ok, bind_ok, hunlim, bind_ok, hashMap_default_ok, bind_ok, hashMap_default_ok, bind_ok, hashMap_default_ok, bind_ok])
 
 /-! ### Concrete `Universes` and good-path `check_declaration` -/
 
@@ -6207,6 +6211,7 @@ theorem quietEval_engine_eval_sort1_hit {p : Nat} {tls : ThreadLocal p}
     (hconsts_lim0 : en.s.consts.limit = 0#usize)
     (himp : QuietEval tls (Body.Kernel.nbe.Engine.import_level en 1#u32) (1#u32, en))
     (hsort : nbe.Engine.sort en 1#u32 = Result.ok (v1, en))
+    (hregion : en.region = none)
     (hbl : UScalar.cast .Usize e < en.t.scope.packed.base.len) :
     ∃ consts1 : table.Table nbe.V,
       consts1.slots.val.length = 1024 ∧ consts1.len = 1#usize ∧
@@ -6257,15 +6262,31 @@ theorem quietEval_engine_eval_sort1_hit {p : Nat} {tls : ThreadLocal p}
       let s ← term.Terms.Insts.CoreOpsDerefDerefStorage.deref self3.t
       let i2 ← s.base_node_len
       if i1 < i2 then do
-        let t ← table.Table.insert nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault self3.s.consts key v
-        Result.ok (core.result.Result.Ok v, { self3 with s := { self3.s with consts := t } })
+        let b ← nbe.region.Engine.in_region self3
+        if b then Result.ok (core.result.Result.Ok v, self3)
+        else do
+          let t ← table.Table.insert nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault self3.s.consts key v
+          Result.ok (core.result.Result.Ok v, { self3 with s := { self3.s with consts := t } })
       else Result.ok (core.result.Result.Ok v, self3)) = _
     rw [hsort]; simp only [Bind.bind, lift, bind_ok]
     rw [show term.Terms.Insts.CoreOpsDerefDerefStorage.deref en.t = Result.ok en.t.scope from rfl, bind_ok]
     rw [show scope_backend.Storage.base_node_len en.t.scope = Result.ok en.t.scope.packed.base.len from by
       unfold scope_backend.Storage.base_node_len verified_arena.Arena.base_len storage.Base.impl.len
       simp [alloc.sync.Arc.deref, lift, bind_ok], bind_ok]
-    rw [ite_eq_left hbl, hins, bind_ok])
+    simp [hbl, nbe.region.Engine.in_region, hregion, core.option.Option.is_some, hins, bind_ok])
+
+private theorem clone_witness_params (ty : U32) :
+    alloc.vec.CloneVec.clone core.clone.CloneU32 (envDeclDef ty).params = Result.ok (alloc.vec.Vec.new U32) := by
+  unfold envDeclDef alloc.vec.CloneVec.clone
+  have hsp := Slice.clone_spec (clone := core.clone.CloneU32.clone)
+    (s := (alloc.vec.Vec.new U32).slice) (fun _ _ => rfl)
+  cases hc : Slice.clone core.clone.CloneU32.clone (alloc.vec.Vec.new U32).slice with
+  | ret s' =>
+    change _ = Result.ok s' at hc; rw [hc] at hsp
+    have hs' := (WP.spec_ok s').mp hsp; subst hs'
+    simp
+  | vis e k => rw [hc] at hsp; exact False.elim ((WP.spec_vis e k).mp hsp)
+  | div => rw [hc] at hsp; exact False.elim (WP.spec_div.mp hsp)
 
 theorem quietEval_check_declaration_good {p : Nat} {tls : ThreadLocal p}
     (t : term.Terms) (env1 : env.Environment) (s : nbe.Store)
@@ -6294,25 +6315,14 @@ theorem quietEval_check_declaration_good {p : Nat} {tls : ThreadLocal p}
   have hfr : term.Terms.frozen t = Result.ok { packed := t.scope.packed.base, extra := t.scope.extra.base } := by
     unfold term.Terms.frozen scope_backend.Storage.frozen_bases verified_arena.Arena.shared_base
     simp [hp_priv, he_priv, massert, alloc.sync.Arc.clone, bind_ok]
-  have hcl_params : alloc.vec.CloneVec.clone core.clone.CloneU32 (envDeclDef 1#u32).params =
-      Result.ok (alloc.vec.Vec.new U32) := by
-    unfold envDeclDef alloc.vec.CloneVec.clone
-    have hsp := Slice.clone_spec (clone := core.clone.CloneU32.clone)
-      (s := (alloc.vec.Vec.new U32).slice) (fun _ _ => rfl)
-    cases hc : Slice.clone core.clone.CloneU32.clone (alloc.vec.Vec.new U32).slice with
-    | ret s' =>
-      change _ = Result.ok s' at hc; rw [hc] at hsp
-      have hs' := (WP.spec_ok s').mp hsp; subst hs'
-      simp
-    | vis e k => rw [hc] at hsp; exact False.elim ((WP.spec_vis e k).mp hsp)
-    | div => rw [hc] at hsp; exact False.elim (WP.spec_div.mp hsp)
-  obtain ⟨en0, hen0_eval, ht0, henv0, hctx0, hpk0, hex0, hpar0, huns0, hd0, hdep0, hlim0, heag0,
+  have hcl_params := clone_witness_params 1#u32
+  obtain ⟨en0, hen0_eval, ht0, henv0, hctx0, hpk0, hex0, hpar0, huns0, hd0, hdep0, hlim0, hregion, heag0,
     hwant0, hpr0, hab0, hfail0, hu0_en, hvals0, henvs0, hsorts0, himp0, hconsts0, hleq0, hprop0,
     heq0, hun0⟩ :=
     quietEval_engine_new (cfg := witnessLimits.config) t { packed := t.scope.packed.base, extra := t.scope.extra.base }
       env1 s hs packedSlice extraSlice hpack hextra hcc
   let b0 : limits.Budget := { left := witnessLimits.heartbeats, cancel := witnessLimits.cancel, reached := none }
-  let en_start : nbe.Engine := { en0 with native := nbe.Native.OnDemand, depth_limit := nbe.DEPTH_LIMIT, budget := b0 }
+  let en_start : nbe.Engine := { en0 with native := nbe.Native.OnDemand, depth_limit := nbe.DEPTH_LIMIT, budget := b0, region_at := core.num.Usize.saturating_add (alloc.vec.Vec.len en0.s.vals) nbe.region.REGION_TRIGGER }
   have hk0 : scope_backend.PackedNode.impl.kind (packedSort 0#u32) = Result.ok .Sort := by
     unfold packedSort scope_backend.PackedNode.impl.kind; simp
   have hun_0 : scope_backend.PackedNode.unary (packedSort 0#u32) = Result.ok 0#u32 := by
@@ -6345,7 +6355,7 @@ theorem quietEval_check_declaration_good {p : Nat} {tls : ThreadLocal p}
       (by simp [en1, en_start, hsorts0, hsorts_lim0])
       (core.convert.num.FromU64U32.from 2#u32) v0
   obtain ⟨vals1, hvals1_eq, hsort1_ok⟩ :=
-    nbe_engine_sort_miss { en1 with s := { en1.s with u := universes3 } } 2#u32 sorts1
+    nbe_engine_sort_miss { en1 with s := { en1.s with u := universes3 } } 2#u32 sorts1 hregion
       (by simp [hvals0_len]) hsorts_get2 hsorts_ins1
   let en2 : nbe.Engine := { en1 with s := { en1.s with u := universes3, vals := vals1, sorts := sorts1 } }
   have hvals1_len : vals1.val.length = 2 := by simp [hvals1_eq, en1, en_start, hvals0, hsvals]
@@ -6386,7 +6396,7 @@ theorem quietEval_check_declaration_good {p : Nat} {tls : ThreadLocal p}
     table_insert_slot_empty nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault sorts1 1#u64 v1
       hsorts1_len hsorts1_shift hsorts1_lim (by rw [hsorts1_1]; scalar_tac) hsorts1_emp1
   obtain ⟨vals2, hvals2_eq, hsort2_ok⟩ :=
-    nbe_engine_sort_miss en2 1#u32 sorts2 (by simp [en2, hvals1_len]) hsorts1_get1
+    nbe_engine_sort_miss en2 1#u32 sorts2 hregion (by simp [en2, hvals1_len]) hsorts1_get1
       (by rw [fromU64U32_eq 1#u32 1#u64 rfl]; exact hsorts_ins2)
   let en3 : nbe.Engine := { en2 with s := { en2.s with vals := vals2, sorts := sorts2 } }
   have hinfer0 : QuietEval tls (Body.Kernel.nbe.Engine.infer en2 true nbe.ROOT 0#u32) (.Ok v1, en3) :=
@@ -6414,7 +6424,7 @@ theorem quietEval_check_declaration_good {p : Nat} {tls : ThreadLocal p}
       (by simp [en3, en2, en1, en_start, hconsts0, hcon_s0])
       (by simp [en3, en2, en1, en_start, hconsts0, hcon_len0])
       (by simp [en3, en2, en1, en_start, hconsts0, hcon_lim0])
-      himp_hit1 (nbe_engine_sort_hit en3 1#u32 v1 hsorts2_get1)
+      himp_hit1 (nbe_engine_sort_hit en3 1#u32 v1 hsorts2_get1) hregion
       (by
         have hc : UScalar.cast .Usize 1#u32 = 1#usize := cast_u32_to_usize_eq rfl
         rw [hc]; simp [en3, en2, en1, en_start, ht0]; exact hpacked_bl)
@@ -6467,6 +6477,11 @@ theorem quietEval_check_declaration_good {p : Nat} {tls : ThreadLocal p}
     apply MQuietEval.bind (MQuietEval.lift (v := { en0 with native := nbe.Native.OnDemand, depth_limit := nbe.DEPTH_LIMIT }) (by
       unfold nbe.Engine.limit_recursion limits.recursion_limit; simp [bind_ok]))
     apply MQuietEval.bind (MQuietEval.lift (v := b0) (by unfold limits.Budget.from; rfl))
+    apply MQuietEval.bind (MQuietEval.lift (v := { en0 with
+      native := nbe.Native.OnDemand, depth_limit := nbe.DEPTH_LIMIT, budget := { left := witnessLimits.heartbeats, cancel := witnessLimits.cancel, reached := none },
+      region_at := core.num.Usize.saturating_add (alloc.vec.Vec.len en0.s.vals) nbe.region.REGION_TRIGGER }) (by
+        unfold nbe.Engine.start_attempt limits.Budget.is_limited
+        simp only [b0, witnessLimits, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, lift, bind_ok]))
     apply MQuietEval.bind (MQuietEval.ofBody hchk_typed)
     apply MQuietEval.bind (MQuietEval.lift (v := core.result.Result.Ok ()) (by
       unfold limits.Budget.finish; simp [en4, en3, en2, en1, en_start, b0]))
@@ -6709,6 +6724,7 @@ theorem quietEval_engine_eval_sort0_bad {p : Nat} {tls : ThreadLocal p}
     (hkind : scope_backend.PackedNode.impl.kind pn = Result.ok .Sort)
     (hunary : scope_backend.PackedNode.unary pn = Result.ok 0#u32)
     (hprop : en.s.prop_val = nbe.UNUSED)
+    (hregion : en1.region = none)
     (hsort : nbe.Engine.sort en 0#u32 = Result.ok (v0, en1)) :
     QuietEval tls (Body.Kernel.nbe.Engine.eval en nbe.ROOT e)
       (.Ok v0, { en1 with s := { en1.s with prop_val := v0 } }) := by
@@ -6750,9 +6766,12 @@ theorem quietEval_engine_eval_sort0_bad {p : Nat} {tls : ThreadLocal p}
       if b = true then Result.ok (core.result.Result.Ok en.s.prop_val, en)
       else do
         let (v, self1) ← en.sort 0#u32
-        Result.ok (core.result.Result.Ok v, { self1 with s := { self1.s with prop_val := v } })) = _
+        let b1 ← nbe.region.Engine.in_region self1
+        if b1 then Result.ok (core.result.Result.Ok v, self1)
+        else
+          Result.ok (core.result.Result.Ok v, { self1 with s := { self1.s with prop_val := v } })) = _
     rw [hne_prop]; simp only [Bind.bind, bind_ok, Bool.false_eq_true, ↓reduceIte]
-    rw [hsort]; simp only [bind_ok])
+    rw [hsort]; simp [bind_ok, nbe.region.Engine.in_region, hregion, core.option.Option.is_some])
 
 theorem quietEval_engine_same_closure_sorts {p : Nat} {tls : ThreadLocal p}
     (en : nbe.Engine) (x y : nbe.V) (lx ly : U32)
@@ -6769,8 +6788,9 @@ theorem quietEval_engine_same_closure_sorts {p : Nat} {tls : ThreadLocal p}
   apply QuietEval.bind (QuietEval.lift (v := Sum.inr (core.result.Result.Ok false, en)) rfl)
   exact QuietEval.lift rfl
 
-private theorem conv_loop1_single_unequal
+private theorem conv_loop_single_unequal
     (en : nbe.Engine) (hm : std.collections.hash.map.HashMap (U32 × U32) Bool rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (hregion : en.region = none)
     (key : U64) (t1 : table.Table Unit)
     (hun_idx : Array.index_usize en.s.unequal 0#usize = Result.ok (en.s.unequal.val[0]'(by simp)))
     (hins_unq : table.Table.insert (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault
@@ -6778,7 +6798,7 @@ private theorem conv_loop1_single_unequal
     (do
       let iter ← smallvec.SmallVec.Insts.CoreIterTraitsCollectIntoIteratorClause0_ItemIntoIter.into_iter
         (ArrayT4.Insts.SmallvecArray U64) (smallvec.SmallVec.mk (alloc.vec.Vec.from (List.cons key List.nil) (by simp; scalar_tac)))
-      let e1 ← nbe.Engine.conv_loop1 iter { en with s := { en.s with level_eqs := hm } } 0#usize false
+      let e1 ← nbe.Engine.conv_loop iter { en with s := { en.s with level_eqs := hm } } 0#usize false
       Result.ok ((core.result.Result.Ok false : core.result.Result Bool nbe.Fail), e1)) =
     Result.ok ((core.result.Result.Ok false : core.result.Result Bool nbe.Fail),
       { en with s := { en.s with level_eqs := hm, unequal := en.s.unequal.set 0#usize t1 } }) := by
@@ -6786,24 +6806,21 @@ private theorem conv_loop1_single_unequal
       (ArrayT4.Insts.SmallvecArray U64) (smallvec.SmallVec.mk (alloc.vec.Vec.from (List.cons key List.nil) (by simp; scalar_tac))) =
       Result.ok ⟨List.cons key List.nil⟩ := rfl
   rw [hinto]; simp only [bind_ok]
-  have hloop : nbe.Engine.conv_loop1 ⟨List.cons key List.nil⟩
+  have hloop : nbe.Engine.conv_loop ⟨List.cons key List.nil⟩
       { en with s := { en.s with level_eqs := hm } } 0#usize false =
       Result.ok { en with s := { en.s with level_eqs := hm, unequal := en.s.unequal.set 0#usize t1 } } := by
-    rw [nbe.Engine.conv_loop1.eq_1]
+    rw [nbe.Engine.conv_loop.eq_1]
     have hnext1 : smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.next
         (ArrayT4.Insts.SmallvecArray U64) ⟨List.cons key List.nil⟩ = Result.ok (some key, ⟨List.nil⟩) := rfl
     rw [hnext1, bind_ok]
-    change (do
-      let (t, index_mut_back) ← Array.index_mut_usize en.s.unequal 0#usize
-      let t1 ← table.Table.insert (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault t key ()
-      nbe.Engine.conv_loop1 ⟨List.nil⟩
-        { en with s := { en.s with level_eqs := hm, unequal := index_mut_back t1 } } 0#usize false) = _
+    dsimp only
+    simp only [uncurry, nbe.region.Engine.insert_conv_verdict, hregion, Bool.false_eq_true, ↓reduceIte]
     have him : Array.index_mut_usize en.s.unequal 0#usize =
         Result.ok (en.s.unequal.val[0]'(by simp), en.s.unequal.set 0#usize) := by
       unfold Array.index_mut_usize; rw [hun_idx]; simp only [Bind.bind, bind_ok]
-    rw [him]; simp only [Bind.bind, bind_ok]
+    rw [him]; simp only [uncurry, bind_ok]
     rw [hins_unq]; simp only [bind_ok]
-    rw [nbe.Engine.conv_loop1.eq_1]
+    rw [nbe.Engine.conv_loop.eq_1]
     have hnext2 : smallvec.IntoIter.Insts.CoreIterTraitsIteratorIterator.next
         (ArrayT4.Insts.SmallvecArray U64) ⟨List.nil⟩ = Result.ok (none, ⟨List.nil⟩) := rfl
     rw [hnext2]; simp only [bind_ok]; rfl
@@ -6819,15 +6836,15 @@ private theorem mquietEval_conv_step_sort1_sort0 {p : Nat} {tls : ThreadLocal p}
     (hleq_eval : QuietEval tls (Body.Kernel.nbe.Engine.level_eq { en with depth := 1#u32 } 1#u32 0#u32)
       (false, { en with depth := 1#u32, s := { en.s with level_eqs := hm } })) :
     MQuietEval tls Body.Kernel.nbe.reduction.Engine.scoped_whnf.members
-      (MBody.call Body.Kernel.nbe.Engine.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.index
+      (MBody.call Body.Kernel.nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.index
         ((x, y), { en with depth := 1#u32 }))
       (.Ok (nbe.Step.Done false), { en with depth := 1#u32, s := { en.s with level_eqs := hm } }) := by
   apply MQuietEval.call
   apply QuietEval.ofMutual_eq (scoped_whnf_members_conv_closure _)
   change MQuietEval tls Body.Kernel.nbe.reduction.Engine.scoped_whnf.members
-    (Body.Kernel.nbe.Engine.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.member
+    (Body.Kernel.nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.member
       ((x, y), { en with depth := 1#u32 })) _
-  unfold Body.Kernel.nbe.Engine.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.member
+  unfold Body.Kernel.nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.member
   apply MQuietEval.call
   apply QuietEval.ofMutual_eq (scoped_whnf_members_conv_step _)
   change MQuietEval tls Body.Kernel.nbe.reduction.Engine.scoped_whnf.members
@@ -6842,8 +6859,9 @@ private theorem mquietEval_conv_step_sort1_sort0 {p : Nat} {tls : ThreadLocal p}
     exact MQuietEval.lift rfl
   · exact MQuietEval.lift rfl
 
-private theorem mquietEval_conv_loop0_sort1_sort0 {p : Nat} {tls : ThreadLocal p}
+private theorem mquietEval_conv_inner_loop0_sort1_sort0 {p : Nat} {tls : ThreadLocal p}
     (en : nbe.Engine) (x y : nbe.V)
+    (hregion : en.region = none)
     (hm : std.collections.hash.map.HashMap (U32 × U32) Bool rustc_hash.FxBuildHasher alloc.alloc.Global)
     (sv0 sv1 : smallvec.SmallVec (Array U64 4#usize) U64) (key : U64)
     (hxlen : x.val < en.s.vals.val.length)
@@ -6867,62 +6885,56 @@ private theorem mquietEval_conv_loop0_sort1_sort0 {p : Nat} {tls : ThreadLocal p
     (hleq_eval : QuietEval tls (Body.Kernel.nbe.Engine.level_eq { en with depth := 1#u32 } 1#u32 0#u32)
       (false, { en with depth := 1#u32, s := { en.s with level_eqs := hm } })) :
     MQuietEval tls Body.Kernel.nbe.reduction.Engine.scoped_whnf.members
-      (MBody.call Body.Kernel.nbe.Engine.conv_loop0.index (en, x, y, x, y, sv0, 0#usize, en.env, en.context))
-      (Sum.inl ({ en with s := { en.s with level_eqs := hm } }, x, y, sv1, false)) := by
+      (MBody.call Body.Kernel.nbe.Engine.conv_inner_loop0.index (en, x, y, 0#usize, false, sv0, alloc.vec.Vec.len en.s.vals, en.env, en.context))
+      (.Ok false, { en with s := { en.s with level_eqs := hm } }, false, sv1) := by
   subst hkey
   apply MQuietEval.call
-  apply QuietEval.ofMutual_eq (scoped_whnf_members_conv_loop0 _)
+  apply QuietEval.ofMutual_eq (scoped_whnf_members_conv_inner_loop0 _)
   change MQuietEval tls Body.Kernel.nbe.reduction.Engine.scoped_whnf.members
-    (Body.Kernel.nbe.Engine.conv_loop0.member (en, x, y, x, y, sv0, 0#usize, en.env, en.context)) _
-  unfold Body.Kernel.nbe.Engine.conv_loop0.member
+    (Body.Kernel.nbe.Engine.conv_inner_loop0.member (en, x, y, 0#usize, false, sv0, alloc.vec.Vec.len en.s.vals, en.env, en.context)) _
+  unfold Body.Kernel.nbe.Engine.conv_inner_loop0.member
   apply MQuietEval.bind (MQuietEval.lift (v := false) hbeq)
-  apply MQuietEval.bind (a := Sum.inr (Sum.inr (Sum.inl ({ en with s := { en.s with level_eqs := hm } }, x, y, sv1, false))))
-  · split
-    · rename_i hc; cases hc
-    apply MQuietEval.bind (MQuietEval.ofBody (quietEval_engine_same_closure_sorts en x y 1#u32 0#u32 hxlen hylen hx hy))
-    dsimp only
+  rw [dite_eq_right (show ¬ (false = true) by decide)]
+  apply MQuietEval.bind (MQuietEval.ofBody (quietEval_engine_same_closure_sorts en x y 1#u32 0#u32 hxlen hylen hx hy))
+  dsimp only
+  rw [dite_eq_right (show ¬ (false = true) by decide)]
+  apply MQuietEval.bind (MQuietEval.ofBody (quietEval_engine_charge_probe_ok en hleft hnever hprobe))
+  dsimp only
+  apply MQuietEval.bind (MQuietEval.lift (v := (en, x, y, sv0)) rfl)
+  apply MQuietEval.bind (MQuietEval.lift (v := true) hlt_ok)
+  apply MQuietEval.bind (MQuietEval.lift (v := tablePackVal x y) (by simp only [↓reduceIte]; exact table_pack_eq x y))
+  apply MQuietEval.bind (MQuietEval.lift (v := false) (by
+    simp [nbe.region.Engine.is_equal, hregion, heq_idx, bind_ok, heq_get, core.option.Option.is_some]))
+  rw [dite_eq_right (show ¬ (false = true) by decide)]
+  apply MQuietEval.bind (MQuietEval.lift (v := false) (by
+    simp [nbe.region.Engine.is_unequal, hregion, hun_idx, bind_ok, hun_get, core.option.Option.is_some]))
+  rw [dite_eq_right (show ¬ (false = true) by decide)]
+  apply MQuietEval.bind (MQuietEval.lift (v := 0#usize) hsv_len)
+  apply MQuietEval.bind (MQuietEval.lift (v := sv1) (by
+    simp only [show 0#usize < nbe.CONV_VISITED_LIMIT by unfold nbe.CONV_VISITED_LIMIT; scalar_tac, ↓reduceIte]
+    exact hsv_push))
+  apply MQuietEval.bind (a := (.Ok (nbe.Step.Done false), { en with s := { en.s with level_eqs := hm } }))
+  · apply MQuietEval.bind (MQuietEval.lift (v := 1#u32) (by
+      simp only [lift, hdepth]
+      exact congrArg Result.ok (by unfold U32.wrapping_add UScalar.wrapping_add; decide)))
     split
-    · rename_i hc; cases hc
-    apply MQuietEval.bind (MQuietEval.ofBody (quietEval_engine_charge_probe_ok en hleft hnever hprobe))
-    dsimp only
-    apply MQuietEval.bind (MQuietEval.lift (v := true) hlt_ok)
-    apply MQuietEval.bind (MQuietEval.lift (v := tablePackVal x y) (by simp only [↓reduceIte]; exact table_pack_eq x y))
-    apply MQuietEval.bind (MQuietEval.lift (v := en.s.equal.val[0]'(by simp)) heq_idx)
-    apply MQuietEval.bind (MQuietEval.lift (v := none) heq_get)
-    apply MQuietEval.bind (a := Sum.inl ({ en with s := { en.s with level_eqs := hm } }, sv1, false))
-    · split
-      · rename_i hc; cases hc
-      apply MQuietEval.bind (MQuietEval.lift (v := en.s.unequal.val[0]'(by simp)) hun_idx)
-      apply MQuietEval.bind (MQuietEval.lift (v := none) hun_get)
-      split
-      · rename_i hc; cases hc
-      apply MQuietEval.bind (MQuietEval.lift (v := 0#usize) hsv_len)
-      apply MQuietEval.bind (MQuietEval.lift (v := sv1) (by
-        simp only [show 0#usize < nbe.CONV_VISITED_LIMIT by unfold nbe.CONV_VISITED_LIMIT; scalar_tac, ↓reduceIte]
-        exact hsv_push))
-      apply MQuietEval.bind (a := (.Ok (nbe.Step.Done false), { en with s := { en.s with level_eqs := hm } }))
-      · apply MQuietEval.bind (MQuietEval.lift (v := 1#u32) (by
-          simp only [lift, hdepth]
-          exact congrArg Result.ok (by unfold U32.wrapping_add UScalar.wrapping_add; decide)))
-        split
-        · rename_i hc; rw [hdlim] at hc; unfold nbe.DEPTH_LIMIT at hc; scalar_tac
-        apply MQuietEval.bind (a := (.Ok (nbe.Step.Done false), { en with depth := 1#u32, s := { en.s with level_eqs := hm } }))
-        · exact mquietEval_conv_step_sort1_sort0 en x y hm hxlen hylen hx hy hleq_eval
-        · exact MQuietEval.lift (by
-            change (do
-              let i1 ← lift (U32.wrapping_sub 1#u32 1#u32)
-              Result.ok (core.result.Result.Ok (nbe.Step.Done false),
-                { en with depth := i1, s := { en.s with level_eqs := hm } })) = _
-            have hsub : U32.wrapping_sub 1#u32 1#u32 = en.depth := by
-              rw [hdepth]; unfold U32.wrapping_sub UScalar.wrapping_sub; decide
-            simp only [lift, hsub, Bind.bind, bind_ok])
-      · exact MQuietEval.lift rfl
-    · exact MQuietEval.lift rfl
-  · apply MQuietEval.bind (MQuietEval.lift (v := Sum.inl ({ en with s := { en.s with level_eqs := hm } }, x, y, sv1, false)) (by rfl))
-    exact MQuietEval.lift rfl
+    · rename_i hc; rw [hdlim] at hc; unfold nbe.DEPTH_LIMIT at hc; scalar_tac
+    apply MQuietEval.bind (a := (.Ok (nbe.Step.Done false), { en with depth := 1#u32, s := { en.s with level_eqs := hm } }))
+    · exact mquietEval_conv_step_sort1_sort0 en x y hm hxlen hylen hx hy hleq_eval
+    · exact MQuietEval.lift (by
+        change (do
+          let i1 ← lift (U32.wrapping_sub 1#u32 1#u32)
+          Result.ok (core.result.Result.Ok (nbe.Step.Done false),
+            { en with depth := i1, s := { en.s with level_eqs := hm } })) = _
+        have hsub : U32.wrapping_sub 1#u32 1#u32 = en.depth := by
+          rw [hdepth]; unfold U32.wrapping_sub UScalar.wrapping_sub; decide
+        simp only [lift, hsub, Bind.bind, bind_ok])
+  · exact MQuietEval.lift rfl
+
 
 theorem quietEval_engine_conv_types_sort1_sort0 {p : Nat} {tls : ThreadLocal p}
     (en : nbe.Engine) (x y : nbe.V)
+    (hregion : en.region = none)
     (hlt : x < y)
     (hxlen : x.val < en.s.vals.val.length)
     (hylen : y.val < en.s.vals.val.length)
@@ -6995,10 +7007,12 @@ theorem quietEval_engine_conv_types_sort1_sort0 {p : Nat} {tls : ThreadLocal p}
   apply MQuietEval.bind (MQuietEval.lift (v := sv0) hsv_new)
   apply MQuietEval.bind (MQuietEval.lift (v := 0#usize) (by
     simp only [lift, heager, core.convert.num.FromUsizeBool.from]; rfl))
-  apply MQuietEval.bind (a := Sum.inl ({ en with s := { en.s with level_eqs := hm } }, x, y, sv1, false))
-  · exact mquietEval_conv_loop0_sort1_sort0 en x y hm sv0 sv1 key hxlen hylen hx hy
+  apply MQuietEval.bind (a := (.Ok false, { en with s := { en.s with level_eqs := hm } }, false, sv1))
+  · apply MQuietEval.call
+    apply QuietEval.ofMutual_eq (scoped_whnf_members_conv_inner _)
+    exact mquietEval_conv_inner_loop0_sort1_sort0 en x y hregion hm sv0 sv1 key hxlen hylen hx hy
       hdepth hdlim hleft hnever hprobe hbeq hlt_ok rfl heq_idx heq_get hun_idx hun_get hsv_len hsv_push hleq_eval
-  · exact MQuietEval.lift (conv_loop1_single_unequal en hm key t1 hun_idx hins_unq)
+  · exact MQuietEval.lift (conv_loop_single_unequal en hm hregion key t1 hun_idx hins_unq)
 
 
 /-! ### `export_level`, `quote`, `infer_term`, `read_back`, `attach`, and `check_declaration_bad` -/
@@ -8335,7 +8349,7 @@ private theorem quietEval_check_decl_bad_wrap {p : Nat} {tls : ThreadLocal p}
     (hcl_params : alloc.vec.CloneVec.clone core.clone.CloneU32 (envDeclDef 0#u32).params = Result.ok (alloc.vec.Vec.new U32))
     (hen0_eval : QuietEval tls
       (Body.Kernel.nbe.Engine.new witnessLimits.config t (some fb) env1 initContext s (alloc.vec.Vec.new U32) false false) en0)
-    (hen_start : en_start = { en0 with native := nbe.Native.OnDemand, depth_limit := nbe.DEPTH_LIMIT, budget := b0 })
+    (hen_start : en_start = { en0 with native := nbe.Native.OnDemand, depth_limit := nbe.DEPTH_LIMIT, budget := b0, region_at := core.num.Usize.saturating_add (alloc.vec.Vec.len en0.s.vals) nbe.region.REGION_TRIGGER })
     (hb0 : b0 = { left := witnessLimits.heartbeats, cancel := witnessLimits.cancel, reached := none })
     (htel : QuietEval tls (Body.Kernel.nbe.Engine.check_telescope en_start 0#u32) (.Ok 1#u32, en2))
     (hchk_val : QuietEval tls (Body.Kernel.nbe.Engine.check_value en2 0#u32 0#u32) (.Ok false, en4))
@@ -8356,7 +8370,7 @@ private theorem quietEval_check_decl_bad_wrap {p : Nat} {tls : ThreadLocal p}
       (t2, en4.s, .Err (error_ast.Error.Invalid diag)) := by
   subst hen_start hb0
   let bS : limits.Budget := { left := witnessLimits.heartbeats, cancel := witnessLimits.cancel, reached := none }
-  let enS : nbe.Engine := { en0 with native := nbe.Native.OnDemand, depth_limit := nbe.DEPTH_LIMIT, budget := bS }
+  let enS : nbe.Engine := { en0 with native := nbe.Native.OnDemand, depth_limit := nbe.DEPTH_LIMIT, budget := bS, region_at := core.num.Usize.saturating_add (alloc.vec.Vec.len en0.s.vals) nbe.region.REGION_TRIGGER }
   have hchk_typed : QuietEval tls
       (Body.Kernel.check.check_typed enS (envDeclDef 0#u32) (some 0#u32) false)
       (.Err (error_ast.Error.Invalid diag0), { en4 with t := t2 }) := by
@@ -8407,6 +8421,11 @@ private theorem quietEval_check_decl_bad_wrap {p : Nat} {tls : ThreadLocal p}
     apply MQuietEval.bind (MQuietEval.lift (v := { en0 with native := nbe.Native.OnDemand, depth_limit := nbe.DEPTH_LIMIT }) (by
       unfold nbe.Engine.limit_recursion limits.recursion_limit; simp [bind_ok]))
     apply MQuietEval.bind (MQuietEval.lift (v := { left := witnessLimits.heartbeats, cancel := witnessLimits.cancel, reached := none }) (by unfold limits.Budget.from; rfl))
+    apply MQuietEval.bind (MQuietEval.lift (v := { en0 with
+      native := nbe.Native.OnDemand, depth_limit := nbe.DEPTH_LIMIT, budget := { left := witnessLimits.heartbeats, cancel := witnessLimits.cancel, reached := none },
+      region_at := core.num.Usize.saturating_add (alloc.vec.Vec.len en0.s.vals) nbe.region.REGION_TRIGGER }) (by
+        unfold nbe.Engine.start_attempt limits.Budget.is_limited
+        simp only [witnessLimits, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte, lift, bind_ok]))
     apply MQuietEval.bind (MQuietEval.ofBody hchk_typed)
     apply MQuietEval.bind (MQuietEval.lift (v := core.result.Result.Err (error_ast.Error.Invalid diag0)) (by
       unfold limits.Budget.finish; simp [hreached]))
@@ -8428,6 +8447,7 @@ private theorem quietEval_check_decl_bad_wrap {p : Nat} {tls : ThreadLocal p}
 
 private theorem quietEval_check_decl_bad_step1 {p : Nat} {tls : ThreadLocal p}
     (en_start : nbe.Engine) (packedSlice : Slice scope_backend.PackedNode)
+    (hregion : en_start.region = none)
     (hpk0 : en_start.packed = packedSlice)
     (hp_len : 1 ≤ packedSlice.val.length)
     (hp0 : packedSlice.val[0]'(by omega) = packedSort 0#u32)
@@ -8474,7 +8494,7 @@ private theorem quietEval_check_decl_bad_step1 {p : Nat} {tls : ThreadLocal p}
       en1.s.sorts (core.convert.num.FromU64U32.from 1#u32) = Result.ok none :=
     by unfold table.Table.get; simp [en1, hsorts_len0]
   obtain ⟨vals1, hvals1_eq, hsort1_ok⟩ :=
-    nbe_engine_sort_miss { en1 with s := { en1.s with u := universes2 } } 1#u32 sorts1
+    nbe_engine_sort_miss { en1 with s := { en1.s with u := universes2 } } 1#u32 sorts1 hregion
       (by simp [en1, hvals_len0]) hsorts0_get1
       (by rw [fromU64U32_eq 1#u32 1#u64 rfl]; exact hsorts_ins1)
   have hvals1_len : vals1.val.length = 2 := by rw [hvals1_eq]; simp [en1, hvals_len0]
@@ -8558,24 +8578,14 @@ theorem quietEval_check_declaration_bad {p : Nat} {tls : ThreadLocal p}
   have hfr : term.Terms.frozen t = Result.ok { packed := t.scope.packed.base, extra := t.scope.extra.base } := by
     unfold term.Terms.frozen scope_backend.Storage.frozen_bases verified_arena.Arena.shared_base
     simp [hp_priv, he_priv, massert, alloc.sync.Arc.clone, bind_ok]
-  have hcl_params : alloc.vec.CloneVec.clone core.clone.CloneU32 (envDeclDef 0#u32).params =
-      Result.ok (alloc.vec.Vec.new U32) := by
-    unfold envDeclDef alloc.vec.CloneVec.clone
-    have hsp := Slice.clone_spec (clone := core.clone.CloneU32.clone)
-      (s := (alloc.vec.Vec.new U32).slice) (fun _ _ => rfl)
-    cases hc : Slice.clone core.clone.CloneU32.clone (alloc.vec.Vec.new U32).slice with
-    | ret s' =>
-      change _ = Result.ok s' at hc; rw [hc] at hsp
-      have hs' := (WP.spec_ok s').mp hsp; subst hs'; simp
-    | vis e k => rw [hc] at hsp; exact False.elim ((WP.spec_vis e k).mp hsp)
-    | div => rw [hc] at hsp; exact False.elim (WP.spec_div.mp hsp)
-  obtain ⟨en0, hen0_eval, ht0, henv0, hctx0, hpk0, hex0, hpar0, huns0, hd0, hdep0, hlim0, heag0,
+  have hcl_params := clone_witness_params 0#u32
+  obtain ⟨en0, hen0_eval, ht0, henv0, hctx0, hpk0, hex0, hpar0, huns0, hd0, hdep0, hlim0, hregion, heag0,
     hwant0, hpr0, hab0, hfail0, hu0_en, hvals0, henvs0, hsorts0, himp0, hconsts0, hleq0, hprop0,
     heq0, hun0⟩ :=
     quietEval_engine_new (cfg := witnessLimits.config) t { packed := t.scope.packed.base, extra := t.scope.extra.base }
       env1 s hs packedSlice extraSlice hpack hextra hcc
   let b0 : limits.Budget := { left := witnessLimits.heartbeats, cancel := witnessLimits.cancel, reached := none }
-  let en_start : nbe.Engine := { en0 with native := nbe.Native.OnDemand, depth_limit := nbe.DEPTH_LIMIT, budget := b0 }
+  let en_start : nbe.Engine := { en0 with native := nbe.Native.OnDemand, depth_limit := nbe.DEPTH_LIMIT, budget := b0, region_at := core.num.Usize.saturating_add (alloc.vec.Vec.len en0.s.vals) nbe.region.REGION_TRIGGER }
   have hk0 : scope_backend.PackedNode.impl.kind (packedSort 0#u32) = Result.ok .Sort := by
     unfold packedSort scope_backend.PackedNode.impl.kind; simp
   have hun_0 : scope_backend.PackedNode.unary (packedSort 0#u32) = Result.ok 0#u32 := by
@@ -8587,13 +8597,17 @@ theorem quietEval_check_declaration_bad {p : Nat} {tls : ThreadLocal p}
     simp [en_start, hvals0, hsvals]
   have henvs_at0 : en_start.s.envs.val[0]? = some (nbe.EnvNode.mk nbe.ROOT 0#u32 0#u32 nbe.NONE nbe.ROOT nbe.ROOT 0#u64) := by
     simp only [en_start, henvs0, hsenvs]; rfl
+  have hpacked : 0 < en_start.packed.val.length := by change 1 ≤ en0.packed.val.length; rw [hpk0]; exact hp_len
+  have hat : en_start.packed.val[0]'hpacked = packedSort 0#u32 := by
+    change en0.packed.val[0]'hpacked = _
+    simp only [hpk0, hp0]
   -- 1. check_decl_type on Sort 0: imports 0 -> 0, creates universes2, pushes v1 = Sort 1 at index 1
   obtain ⟨imp1, sorts1, vals1, v1, himp1_slots, himp1_len, himp1_1, himp1_shift,
     hsorts1_slots, hsorts1_len, hsorts1_1, hsorts1_lim, hsorts1_shift, hv1_eq, hvals1_len,
     hvals1_at1_fn, htel⟩ :=
-    quietEval_check_decl_bad_step1 en_start packedSlice (by simp [en_start, hpk0]) hp_len hp0
+    quietEval_check_decl_bad_step1 en_start packedSlice hregion hpk0 hp_len hp0
       (by simp [en_start, ht0, hl_bl]) (by simp [en_start, ht0]; exact hl_get0)
-      (by simp [en_start, hu0_en]) hvals_len0 henvs_at0
+      hu0_en hvals_len0 henvs_at0
       (by simp [en_start, hsorts0, hsorts_slots0]) (by simp [en_start, hsorts0, hsorts_len0]) (by simp [en_start, hsorts0, hsorts_lim0])
       (by simp [en_start, himp0, himp_slots0]) (by simp [en_start, himp0, himp_len0]) (by simp [en_start, himp0, himp_lim0])
   have hvals1_at1 : vals1.val[v1.val]'(by rw [hv1_eq, hvals1_len]; decide) =
@@ -8614,8 +8628,8 @@ theorem quietEval_check_declaration_bad {p : Nat} {tls : ThreadLocal p}
       (by simp only [hsorts1_slots]; rw [List.getElem_set_self])
   have hinfer0_hit : QuietEval tls (Body.Kernel.nbe.Engine.infer en2 true nbe.ROOT 0#u32) (.Ok v1, en2) :=
     quietEval_engine_infer_sort en2 en2 en2 0#u32 0#u32 0#u32 1#u32 universes2 v1 (packedSort 0#u32)
-      (by simp [en2, en_start, hpk0]; omega) (by simp [en2, en_start, hpk0, hp0]) hk0 hun_0
-      himp_hit0 (by simp [en2, henvs_at0])
+      hpacked hat hk0 hun_0
+      himp_hit0 henvs_at0
       (quietEval_verified_level_scope_allowed_zero univArena2 _ rfl
         (by unfold univArena2 core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get; simp [alloc.vec.Vec.deref]))
       quietEval_universes_level_hit_1_in_u2 (nbe_engine_sort_hit en2 1#u32 v1 hsorts1_get1)
@@ -8634,7 +8648,7 @@ theorem quietEval_check_declaration_bad {p : Nat} {tls : ThreadLocal p}
     table_insert_slot_empty nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault sorts1 0#u64 v2
       hsorts1_len hsorts1_shift hsorts1_lim (by rw [hsorts1_1]; scalar_tac) hsorts1_emp0
   obtain ⟨vals2, hvals2_eq, hsort2_ok⟩ :=
-    nbe_engine_sort_miss en2 0#u32 sorts2 (by simp [en2, hvals1_len]) hsorts1_get0
+    nbe_engine_sort_miss en2 0#u32 sorts2 hregion (by simp [en2, hvals1_len]) hsorts1_get0
       (by rw [fromU64U32_eq 0#u32 0#u64 rfl]; exact hsorts_ins2)
   have hvals2_len : vals2.val.length = 3 := by rw [hvals2_eq]; simp [en2, hvals1_len]
   have hvals2_at1 : vals2.val[v1.val]'(by rw [hv1_eq, hvals2_len]; decide) =
@@ -8649,16 +8663,16 @@ theorem quietEval_check_declaration_bad {p : Nat} {tls : ThreadLocal p}
   let en3 : nbe.Engine := { en2 with s := { en2.s with vals := vals2, sorts := sorts2, prop_val := v2 } }
   have heval0 : QuietEval tls (Body.Kernel.nbe.Engine.eval en2 nbe.ROOT 0#u32) (.Ok v2, en3) :=
     quietEval_engine_eval_sort0_bad en2 { en2 with s := { en2.s with vals := vals2, sorts := sorts2 } } 0#u32 v2
-      (packedSort 0#u32) (by simp [en2, en_start, hpk0]; omega) (by simp [en2, en_start, hpk0, hp0])
-      hk0 hun_0 (by simp [en2, en_start, hprop0]) hsort2_ok
+      (packedSort 0#u32) hpacked hat
+      hk0 hun_0 hprop0 hregion hsort2_ok
   obtain ⟨hm_leq, unq1, hconv⟩ :=
-    quietEval_engine_conv_types_sort1_sort0 en3 v1 v2
+    quietEval_engine_conv_types_sort1_sort0 en3 v1 v2 hregion
       (by rw [hv1_eq, hv2_eq]; scalar_tac)
       (by rw [hv1_eq]; simp [en3, hvals2_len]) (by rw [hv2_eq]; simp [en3, hvals2_len])
       hvals2_at1 hvals2_at2 rfl (by simp [en3, en2, en_start, hleq0, hsleq])
-      (by simp [en3, en2, en_start, heag0]) (by simp [en3, en2, en_start, hdep0])
+      heag0 hdep0
       rfl rfl (by simp [en3, en2, en_start, b0, witnessLimits, Flag.ofCell])
-      (by simp [en3, en2, en_start, hpr0])
+      hpr0
       (by simp [en3, en2, en_start, heq0, hseq0])
       (by simp [en3, en2, en_start, hun0, hun0_len])
       (by simp [en3, en2, en_start, hun0, hun0_slots])
@@ -8668,7 +8682,7 @@ theorem quietEval_check_declaration_bad {p : Nat} {tls : ThreadLocal p}
     unfold Body.Kernel.nbe.Engine.check_value
     apply QuietEval.bind (QuietEval.lift (v := engineView en2) (engine_view_eq en2))
     apply QuietEval.bind (quietEval_view_packed_hit (engineView en2) 0#u32 (packedSort 0#u32)
-      (by simp [engineView, en2, en_start, hpk0]; omega) (by simp [engineView, en2, en_start, hpk0, hp0]))
+      hpacked hat)
     apply QuietEval.bind (QuietEval.lift (v := scope_backend.PackedKind.Sort) hk0)
     apply QuietEval.bind (QuietEval.lift (v := true) (packedKind_ne_ok .Sort .Lam (by intro hc; cases hc)))
     apply QuietEval.bind (a := Sum.inl ())
@@ -8696,31 +8710,32 @@ theorem quietEval_check_declaration_bad {p : Nat} {tls : ThreadLocal p}
   have hinfer_term : QuietEval tls (Body.Kernel.nbe.Engine.infer_term en4 true 0#u32) (.Ok v1, en4) :=
     quietEval_engine_infer_term_ok en4 en4 true 0#u32 v1
       (quietEval_engine_infer_sort en4 en4 en4 0#u32 0#u32 0#u32 1#u32 universes2 v1 (packedSort 0#u32)
-        (by simp [en4, en3, en2, en_start, hpk0]; omega) (by simp [en4, en3, en2, en_start, hpk0, hp0]) hk0 hun_0
-        himp_hit0_4 (by simp [en4, en3, en2, henvs_at0])
+        hpacked hat hk0 hun_0
+        himp_hit0_4 henvs_at0
         (quietEval_verified_level_scope_allowed_zero univArena2 _ rfl
           (by unfold univArena2 core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get; simp [alloc.vec.Vec.deref]))
         quietEval_universes_level_hit_1_in_u2 (nbe_engine_sort_hit en4 1#u32 v1 hsorts2_get1))
+  have ht4 : en4.t = t := ht0
   -- 4. read_back en4 v1 = (.Ok 1#u32, { en4 with t := t2 })
   obtain ⟨t2, hquote, ht2_u, ht2_pk⟩ :=
     quietEval_engine_quote_sort1 en4 v1
       (by rw [hv1_eq]; simp [en4, en3, hvals2_len]) hvals2_at1
-      (by simp [en4, en3, en2, en_start, hdep0]) rfl rfl
-      (by simp [en4, en3, en2, en_start, ht0, hm_priv])
-      (by simp [en4, en3, en2, en_start, ht0, hm_tail])
-      (by simp [en4, en3, en2, en_start, ht0, hm_base])
-      (by simp [en4, en3, en2, en_start, ht0, hl_none1])
-      (by simp [en4, en3, en2, en_start, ht0, hl_bl])
-      (by simp [en4, en3, en2, en_start, ht0, hl_get0])
-      (by simp [en4, en3, en2, en_start, ht0, hl_tail])
-      (by simp [en4, en3, en2, en_start, ht0, hpacked_bl])
-      (by simp [en4, en3, en2, en_start, ht0, hp_tail])
-      (by simp [en4, en3, en2, en_start, ht0, hs_bl])
-      (by simp [en4, en3, en2, en_start, ht0, hh_packed])
-      (by simp [en4, en3, en2, en_start, ht0, hh_min])
-      (by simp [en4, en3, en2, en_start, ht0, hh_priv])
-      (by simp [en4, en3, en2, en_start, ht0, hh_tail])
-      (by simp [en4, en3, en2, en_start, ht0, hh_base])
+      hdep0 rfl rfl
+      (by rw [ht4]; exact hm_priv)
+      (by rw [ht4]; exact hm_tail)
+      (by rw [ht4]; exact hm_base)
+      (by rw [ht4]; exact hl_none1)
+      (by rw [ht4]; exact hl_bl)
+      (by rw [ht4]; exact hl_get0)
+      (by rw [ht4]; exact hl_tail)
+      (by rw [ht4]; exact hpacked_bl)
+      (by rw [ht4]; exact hp_tail)
+      (by rw [ht4]; exact hs_bl)
+      (by rw [ht4]; exact hh_packed)
+      (by rw [ht4]; exact hh_min)
+      (by rw [ht4]; exact hh_priv)
+      (by rw [ht4]; exact hh_tail)
+      (by rw [ht4]; exact hh_base)
   have hread_back : QuietEval tls (Body.Kernel.nbe.Engine.read_back en4 v1) (.Ok 1#u32, { en4 with t := t2 }) :=
     quietEval_engine_read_back_ok en4 { en4 with t := t2 } v1 1#u32 hquote
   let diag0 : error.Diagnostic := {
@@ -8735,17 +8750,17 @@ theorem quietEval_check_declaration_bad {p : Nat} {tls : ThreadLocal p}
   have hattach : QuietEval tls (Body.Kernel.error.ErrorDiagnostic.attach (error_ast.Error.Invalid diag0) t2 env1)
       (error_ast.Error.Invalid diag) :=
     quietEval_error_attach_bad t2 env1 "value does not have the declared type"
-      (by rw [ht2_u]; simp [en4, en3, en2, en_start, ht0, hl_get0])
-      (by rw [ht2_u]; simp [en4, en3, en2, en_start, ht0, hl_none1])
-      (by rw [ht2_u]; simp [en4, en3, en2, en_start, ht0, hl_bl])
+      (by rw [ht2_u]; simp only [ht4, hl_get0])
+      (by rw [ht2_u]; simp only [ht4, hl_none1])
+      (by rw [ht2_u]; simp only [ht4, hl_bl])
       (by simp only [ht2_u])
-      (by rw [ht2_pk]; simp [en4, en3, en2, en_start, ht0, hp_base0])
-      (by rw [ht2_pk]; simp [en4, en3, en2, en_start, ht0, hp_none1])
-      (by rw [ht2_pk]; simp [en4, en3, en2, en_start, ht0, hpacked_bl])
+      (by rw [ht2_pk]; simp only [ht4, hp_base0])
+      (by rw [ht2_pk]; simp only [ht4, hp_none1])
+      (by rw [ht2_pk]; simp only [ht4, hpacked_bl])
       (by simp only [ht2_pk])
       hn_bl hn_tail hn0 hn1
   exact ⟨t2, en4.s, quietEval_check_decl_bad_wrap t t2 { packed := t.scope.packed.base, extra := t.scope.extra.base } env1 s en0 en_start en2 en4 b0 v1 diag0 diag
-    hfr hcl_params hen0_eval rfl rfl htel hchk_val hinfer_term hread_back hstruct rfl (by simp [en4, en3, en2, en_start, hwant0]) rfl hattach⟩
+    hfr hcl_params hen0_eval rfl rfl htel hchk_val hinfer_term hread_back hstruct rfl hwant0 rfl hattach⟩
 
 
 /-! ### Worker `catchWorkerCursor` evaluation for the good and bad witnesses -/

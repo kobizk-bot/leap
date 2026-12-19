@@ -71,9 +71,12 @@ theorem engine_new_fresh_budget_normalizedP {cfg : limits.Config} {t : term.Term
   obtain ⟨_, _, _, run⟩ := body_bind_ok run
   erw [sourceBudget_eq]
   have finish := (body_lift_ok run).1
+  obtain ⟨_, hm, finish⟩ := bind_eq_ok finish
+  obtain ⟨_, keys, finish⟩ := bind_eq_ok finish
+  obtain ⟨_, closures, finish⟩ := bind_eq_ok finish
   cases Result.ok_injective finish
   refine ⟨?_, rfl, rfl, keptUniverses.trans universes⟩
-  erw [bind_ok, bind_ok]
+  erw [bind_ok, bind_ok, hm, bind_ok, keys, bind_ok, closures, bind_ok]
 
 private def verifierBudget (hb : U64) : limits.Budget := {sourceBudget with left := hb}
 
@@ -101,10 +104,19 @@ theorem engine_without_native_normalized_src {t : term.Terms} {ev : env.Environm
   obtain ⟨_, cfgAt, run⟩ := body_bind_lift_ok run
   obtain ⟨_, _, engineRun, run⟩ := body_bind_ok run
   have source := (engine_new_fresh_budget_normalizedP fresh flat legal engineRun).1
-  obtain ⟨_, _, _, run⟩ := body_bind_ok run
-  cases Result.ok_injective (body_lift_ok run).1
+  obtain ⟨actual, _, budgetRun, run⟩ := body_bind_ok run
+  have left : actual.left = hb := by
+    rw [Twin.Body.Kernel.limits.Budget.fixed.eq_body] at budgetRun
+    obtain ⟨_, _, _, budgetRun⟩ := body_bind_ok budgetRun
+    cases Result.ok_injective (body_lift_ok budgetRun).1
+    rfl
+  obtain ⟨started, init, finish⟩ := bind_eq_ok (body_lift_ok run).1
+  cases Result.ok_injective finish
   unfold nbe.Engine.without_native
   simp only [defaultCall, cfgAt, source, verifierBudget_eq, bind_ok]
+  simp only [nbe.Engine.start_attempt, limits.Budget.is_limited, left, verifierBudget,
+    lift, bind_ok] at init ⊢
+  split at init <;> cases Result.ok_injective init <;> simp_all only [Bool.false_eq_true, ↓reduceIte, bind_ok]
 
 /-- The verifier engine's invariant holds with the actual budget returned by its generated initialization. -/
 theorem verifier_engine_invP {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}

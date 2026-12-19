@@ -44,6 +44,12 @@ impl<C: Core> Elab<C> {
                 if self.is_atomic_do_discr(&d.arg(1)) {
                     sep.push(d.clone());
                 } else {
+                    if self.m.opts().trace_elab_do_match {
+                        self.capture_trace("Elab.do.match", &[
+                            crate::elab::lean_meta::traces::Part::Text("elabNonAtomicDiscrs: "),
+                            crate::elab::lean_meta::traces::Part::Syntax(&d.arg(1)),
+                        ])?;
+                    }
                     let e = self.elab(&d.arg(1), None)?;
                     let es = self.expr_to_syntax(e)?;
                     sep.push(Syntax::node(d.kind(), vec![d.arg(0), es]));
@@ -101,6 +107,15 @@ impl<C: Core> Elab<C> {
     fn do_match_to_term_match(&mut self, ctx: &DoCtx<C>, stx: &Syntax, dec: DoCont<C>) -> R<Expr> {
         let alts: Vec<Syntax> = stx.arg(6).arg(0).args().to_vec();
         let dependent = self.do_match_dependent(stx);
+        if self.m.opts().trace_elab_do_match {
+            use crate::elab::lean_meta::traces::Part;
+            self.capture_trace("Elab.do.match", &[
+                Part::Text(if dependent { "expandToTermMatch. dependent: true, doBlockResultType: " } else { "expandToTermMatch. dependent: false, doBlockResultType: " }),
+                Part::Expr(ctx.block_ty),
+                Part::Text(", dec.resultType: "),
+                Part::Expr(dec.ty),
+            ])?;
+        }
         if dependent {
             let (rt, bt) = (dec.ty, ctx.block_ty);
             let same = self.with_new_mctx_depth(|me| me.m.is_def_eq(rt, bt).unwrap_or(false));
@@ -167,6 +182,12 @@ impl<C: Core> Elab<C> {
                 ty, " was not def eq to ", mg,
             ])
         })?;
+        if self.m.opts().trace_elab_do_match {
+            self.capture_trace("Elab.do.match", &[
+                crate::elab::lean_meta::traces::Part::Text("newDoBlockResultType: "),
+                crate::elab::lean_meta::traces::Part::Expr(gamma),
+            ])?;
+        }
         let dec = DoCont { ty: gamma, ..dec };
         let ci = super::ContInfo { ret: super::ReturnCont { ty: gamma, k: ctx.ci.ret.k.clone() }, brk: ctx.ci.brk.clone(), cont: ctx.ci.cont.clone() };
         let ctx = DoCtx { block_ty: gamma, ci: Rc::new(ci), ..ctx.clone() };
@@ -222,10 +243,32 @@ impl<C: Core> Elab<C> {
 
     /// `elabDoMatchCore` given the duplicable continuation.
     fn elab_do_match_core(&mut self, ctx: &DoCtx<C>, discr_stxs: &[Syntax], alts: &[AltView], dec: DoCont<C>) -> R<Expr> {
+        if self.m.opts().trace_elab_do_match {
+            use crate::elab::lean_meta::traces::Part;
+            let may_postpone = if self.may_postpone { "true" } else { "false" };
+            self.capture_trace("Elab.do.match", &[
+                Part::Text("discrs: "),
+                Part::Syntaxes(discr_stxs),
+                Part::Text(", nondupDec.resultType: "),
+                Part::Expr(dec.ty),
+                Part::Text(", may postpone: "),
+                Part::Text(may_postpone),
+            ])?;
+        }
         // `tryPostponeIfDiscrTypeIsMVar`.
         for d in discr_stxs {
             let e = self.elab(&d.arg(1), None)?;
             let t = self.m.infer(e)?;
+            if self.m.opts().trace_elab_do_match {
+                use crate::elab::lean_meta::traces::Part;
+                let ti = self.m.instantiate_mvars(t);
+                self.capture_trace("Elab.do.match", &[
+                    Part::Text("discr "),
+                    Part::Expr(e),
+                    Part::Text(" : "),
+                    Part::Expr(ti),
+                ])?;
+            }
             self.try_postpone_if_mvar(t)?;
         }
         let saved = self.save_elab();
@@ -283,7 +326,14 @@ impl<C: Core> Elab<C> {
         let mut r = self.m.st().app(res.matcher, motive?);
         let des: Vec<Expr> = discrs.iter().map(|d| d.expr).collect();
         r = self.m.st().apps(r, &des);
-        Ok(self.m.st().apps(r, &rhss))
+        let r = self.m.st().apps(r, &rhss);
+        if self.m.opts().trace_elab_do_match {
+            self.capture_trace("Elab.do.match", &[
+                crate::elab::lean_meta::traces::Part::Text("result: "),
+                crate::elab::lean_meta::traces::Part::Expr(r),
+            ])?;
+        }
+        Ok(r)
     }
 
     /// `elabDiscrs`.
@@ -356,6 +406,12 @@ impl<C: Core> Elab<C> {
         let saved = self.m.lctx();
         let r = (|| {
             let (patterns, pvars) = self.collect_pattern_vars(&alt.patterns)?;
+            if self.m.opts().trace_elab_do_match {
+                self.capture_trace("Elab.do.match", &[
+                    crate::elab::lean_meta::traces::Part::Text("patternVars: "),
+                    crate::elab::lean_meta::traces::Part::Syntaxes(&pvars),
+                ])?;
+            }
             let mut explicit = Vec::new();
             for v in &pvars {
                 let t = self.m.new_type_mvar();
@@ -364,8 +420,20 @@ impl<C: Core> Elab<C> {
                 explicit.push(self.m.fvar_id(x));
             }
             let ps = self.with_ref(&alt.lhs, |me| me.with_synthesize(|me| me.elab_do_patterns(&patterns, discrs.len(), mt)))?;
+            if self.m.opts().trace_elab_do_match {
+                self.capture_trace("Elab.do.match", &[
+                    crate::elab::lean_meta::traces::Part::Text("patterns: "),
+                    crate::elab::lean_meta::traces::Part::Exprs(&ps),
+                ])?;
+            }
             let (decls, pats, _) = self.to_dep_elim_patterns(&explicit, &ps, mt)?;
             let eqs = self.alt_eqs(discrs, &pats)?;
+            if self.m.opts().trace_elab_do_match {
+                self.capture_trace("Elab.do.match", &[
+                    crate::elab::lean_meta::traces::Part::Text("elabMatchAlt: "),
+                    crate::elab::lean_meta::traces::Part::Syntax(&alt.lhs),
+                ])?;
+            }
             let rhs = self.elab_do_seq(ctx, &alt.rhs, dec, true)?;
             let mut xs: Vec<Expr> = decls.iter().map(|&x| self.m.st().fvar(x)).collect();
             xs.extend(eqs);
@@ -377,6 +445,12 @@ impl<C: Core> Elab<C> {
             } else {
                 self.m.mk_lambda(&xs, rhs)?
             };
+            if self.m.opts().trace_elab_do_match {
+                self.capture_trace("Elab.do.match", &[
+                    crate::elab::lean_meta::traces::Part::Text("rhs: "),
+                    crate::elab::lean_meta::traces::Part::Expr(rhs),
+                ])?;
+            }
             Ok((AltLhs { reference: alt.lhs.clone(), fvar_decls: decls, patterns: pats }, rhs))
         })();
         self.m.set_lctx(saved);

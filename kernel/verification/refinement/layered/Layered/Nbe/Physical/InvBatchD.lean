@@ -54,9 +54,13 @@ theorem Inv.withEager {W G Δ} {en : nbe.Engine} (hinv : Inv W G Δ en) (e : Boo
     EnginePost W G Δ en { en with eager := e } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with eager := e }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .growth hx⟩
   exact
-    { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
+    { intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      binders := hinv.binders.mono hx (.refl _ _) rfl
+      reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
+      world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
       clearable := hinv.clearable
       localEvalClearable := hinv.localEvalClearable
@@ -76,7 +80,7 @@ theorem Inv.withEager {W G Δ} {en : nbe.Engine} (hinv : Inv W G Δ en) (e : Boo
 
 theorem Inv.setChecked {W G Δ} {en : nbe.Engine}
     {t' : table.Table nbe.V} {k : U64} {v tv : nbe.V} {sc : U32} {a τ : CVal}
-    (hinv : Inv W G Δ en)
+    (hinv : Inv W G Δ en) (idle : en.region = none)
     (ht' : table.Table.insert nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault
       en.s.checked k tv = ok t')
     (hkVal : k.val = v.val * 2 ^ 32 + sc.val)
@@ -86,9 +90,13 @@ theorem Inv.setChecked {W G Δ} {en : nbe.Engine}
     EnginePost W G Δ en { en with s := { en.s with checked := t' } } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with checked := t' } }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .base idle idle⟩
   exact
-    { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
+    { intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      binders := hinv.binders.mono hx (.refl _ _) rfl
+      reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
+      world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
       clearable := { hinv.clearable with
         checked := hinv.clearable.checked.insert
@@ -111,7 +119,7 @@ theorem Inv.setChecked {W G Δ} {en : nbe.Engine}
 theorem Inv.setInfer {W G Δ} {en : nbe.Engine}
     {t' : table.Table (nbe.V × U32)} {k : U64} {root : nbe.EnvId} {e : U32}
     {v : nbe.V} {stamp : U32} {σ : CEnv} {τ : CVal}
-    (hinv : Inv W G Δ en)
+    (hinv : Inv W G Δ en) (idle : en.region = none)
     (ht' : table.Table.insert (BuiltinCopy (nbe.V × U32))
       (Pair.Insts.CoreDefaultDefault nbe.V.Insts.CoreDefaultDefault core.default.DefaultU32)
       en.s.infer k (v, stamp) = ok t')
@@ -123,9 +131,13 @@ theorem Inv.setInfer {W G Δ} {en : nbe.Engine}
     EnginePost W G Δ en { en with s := { en.s with infer := t' } } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with infer := t' } }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .base idle idle⟩
   exact
-    { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
+    { intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      binders := hinv.binders.mono hx (.refl _ _) rfl
+      reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
+      world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
       clearable := { hinv.clearable with
         infer := by
@@ -147,11 +159,194 @@ theorem Inv.setInfer {W G Δ} {en : nbe.Engine}
       spinesPos := hinv.spinesPos
       extra := hinv.extra.mono hx (.refl _ _) }
 
+theorem Inv.lookupChecked {W G Δ} {en : nbe.Engine} {k : U64} {v : nbe.V}
+    (hinv : Inv W G Δ en) (get : nbe.region.Engine.lookup_checked en k = ok (some v)) :
+    CheckedEntry W (EngineRd en) G k v := by
+  unfold nbe.region.Engine.lookup_checked at get
+  obtain ⟨hit, base, get⟩ := bind_eq_ok get
+  cases hit with
+  | some _ =>
+    cases Result.ok_injective get
+    exact hinv.cache.checked _ _ (table_get_has' base)
+  | none =>
+    dsimp only at get
+    split at get
+    · cases Result.ok_injective get
+    · rename_i f active
+      obtain ⟨hit, scratch, get⟩ := bind_eq_ok get
+      cases hit with
+      | none => cases Result.ok_injective get
+      | some _ =>
+        cases Result.ok_injective get
+        exact (hinv.intern f active).checked _ _ (table_get_has' scratch)
+
+theorem Inv.insertChecked {W G Δ} {en out : nbe.Engine} {k : U64} {v : nbe.V}
+    (hinv : Inv W G Δ en) (insert : nbe.region.Engine.insert_checked en k v = ok out)
+    (entry : CheckedEntry W (EngineRd en) G k v) : EnginePost W G Δ en out G := by
+  unfold nbe.region.Engine.insert_checked at insert
+  split at insert
+  · obtain ⟨_, write, insert⟩ := bind_eq_ok insert
+    cases Result.ok_injective insert
+    obtain ⟨sc, v, a, τ, key, read, ty, bound, usable, ev⟩ := entry
+    exact hinv.setChecked (by assumption) write key read ty bound usable ev
+  · rename_i f active
+    obtain ⟨_, write, insert⟩ := bind_eq_ok insert
+    cases Result.ok_injective insert
+    apply hinv.of_scratch (by rw [active]; exact ⟨_, rfl, trivial⟩)
+    intro g hg
+    cases hg
+    have old := hinv.intern f active
+    have live : k ≠ core.num.U64.MAX := by
+      obtain ⟨_, _, _, _, key, read, _⟩ := entry
+      exact table_key_pair_live key (.inl (val_read_lt_max hinv.clearable read))
+    refine { old with
+      ready := { old.ready with checked := old.ready.checked.insert live write }
+      checked := ?_ }
+    intro k' v' mem
+    rcases table_insert_has write mem with ⟨rfl, rfl⟩ | keep
+    · exact entry
+    · exact old.checked _ _ keep
+
+theorem Inv.lookupInfer {W G Δ} {en : nbe.Engine} {k : U64} {v : nbe.V × U32}
+    (hinv : Inv W G Δ en) (get : nbe.region.Engine.lookup_infer en k = ok (some v)) :
+    InferEntry W (EngineRd en) G k v := by
+  unfold nbe.region.Engine.lookup_infer at get
+  obtain ⟨hit, base, get⟩ := bind_eq_ok get
+  cases hit with
+  | some _ =>
+    cases Result.ok_injective get
+    exact hinv.cache.infer _ _ (table_get_has' base)
+  | none =>
+    dsimp only at get
+    split at get
+    · cases Result.ok_injective get
+    · rename_i f active
+      obtain ⟨hit, scratch, get⟩ := bind_eq_ok get
+      cases hit with
+      | none => cases Result.ok_injective get
+      | some _ =>
+        cases Result.ok_injective get
+        exact (hinv.intern f active).infer _ _ (table_get_has' scratch)
+
+theorem Inv.insertInfer {W G Δ} {en out : nbe.Engine} {k : U64} {v : nbe.V × U32}
+    (hinv : Inv W G Δ en) (insert : nbe.region.Engine.insert_infer en k v = ok out)
+    (entry : InferEntry W (EngineRd en) G k v) : EnginePost W G Δ en out G := by
+  unfold nbe.region.Engine.insert_infer at insert
+  split at insert
+  · obtain ⟨_, write, insert⟩ := bind_eq_ok insert
+    cases Result.ok_injective insert
+    rcases v with ⟨_, _⟩
+    obtain ⟨env, e, σ, τ, key, read, ty, bound, usable, ev⟩ := entry
+    exact hinv.setInfer (by assumption) write key read ty bound usable ev
+  · rename_i f active
+    obtain ⟨_, write, insert⟩ := bind_eq_ok insert
+    cases Result.ok_injective insert
+    apply hinv.of_scratch (by rw [active]; exact ⟨_, rfl, trivial⟩)
+    intro g hg
+    cases hg
+    have old := hinv.intern f active
+    have live : k ≠ core.num.U64.MAX := by
+      obtain ⟨_, _, _, _, key, read, _⟩ := entry
+      exact table_key_pair_live key (.inl (env_slot_lt_max hinv.clearable read.node.choose_spec.1))
+    refine { old with
+      ready := { old.ready with infer := old.ready.infer.insert live write }
+      infer := ?_ }
+    intro k' v' mem
+    rcases table_insert_has write mem with ⟨rfl, rfl⟩ | keep
+    · exact entry
+    · exact old.infer _ _ keep
+
+theorem Inv.lookupType {W G Δ} {en : nbe.Engine} {k : nbe.V} {v : nbe.V}
+    (hinv : Inv W G Δ en) (get : nbe.region.Engine.lookup_type en k = ok (some v)) :
+    TypeEntry W (EngineRd en) G k v := by
+  unfold nbe.region.Engine.lookup_type at get
+  obtain ⟨hit, base, get⟩ := bind_eq_ok get
+  cases hit with
+  | some _ =>
+    cases Result.ok_injective get
+    exact hinv.cache.types _ _ (hashmap_get_mem_v base)
+  | none =>
+    dsimp only at get
+    split at get
+    · cases Result.ok_injective get
+    · rename_i f active
+      obtain ⟨hit, scratch, get⟩ := bind_eq_ok get
+      cases hit with
+      | none => cases Result.ok_injective get
+      | some _ =>
+        cases Result.ok_injective get
+        exact (hinv.intern f active).types _ _ (hashmap_get_mem_v scratch)
+
+theorem Inv.insertType {W G Δ} {en out : nbe.Engine} {k : nbe.V} {v : nbe.V}
+    (hinv : Inv W G Δ en) (insert : nbe.region.Engine.insert_type en k v = ok out)
+    (entry : TypeEntry W (EngineRd en) G k v) : EnginePost W G Δ en out G := by
+  unfold nbe.region.Engine.insert_type at insert
+  split at insert
+  · obtain ⟨⟨_, _⟩, write, insert⟩ := bind_eq_ok insert
+    cases Result.ok_injective insert
+    obtain ⟨a, τ, read, ty, bound, usable, ev⟩ := entry
+    exact hinv.setTypes (by assumption) (hashmap_insert_mem_v write) read ty bound usable ev
+  · rename_i f active
+    obtain ⟨⟨_, _⟩, write, insert⟩ := bind_eq_ok insert
+    cases Result.ok_injective insert
+    apply hinv.of_scratch (by rw [active]; exact ⟨_, rfl, trivial⟩)
+    intro g hg
+    cases hg
+    have old := hinv.intern f active
+    refine { old with ready := { (old).ready with }, types := ?_ }
+    intro k' v' mem
+    rcases hashmap_insert_mem_v write k' v' mem with ⟨rfl, rfl⟩ | keep
+    · exact entry
+    · exact old.types _ _ keep
+
+theorem Inv.lookupProp {W G Δ} {en : nbe.Engine} {k : nbe.V} {v : Bool}
+    (hinv : Inv W G Δ en) (get : nbe.region.Engine.lookup_prop en k = ok (some v)) :
+    PropEntry W (EngineRd en) G k v := by
+  unfold nbe.region.Engine.lookup_prop at get
+  obtain ⟨hit, base, get⟩ := bind_eq_ok get
+  cases hit with
+  | some _ =>
+    cases Result.ok_injective get
+    exact hinv.cache.props _ _ (hashmap_get_mem_v base)
+  | none =>
+    dsimp only at get
+    split at get
+    · cases Result.ok_injective get
+    · rename_i f active
+      obtain ⟨hit, scratch, get⟩ := bind_eq_ok get
+      cases hit with
+      | none => cases Result.ok_injective get
+      | some _ =>
+        cases Result.ok_injective get
+        exact (hinv.intern f active).props _ _ (hashmap_get_mem_v scratch)
+
+theorem Inv.insertProp {W G Δ} {en out : nbe.Engine} {k : nbe.V} {v : Bool}
+    (hinv : Inv W G Δ en) (insert : nbe.region.Engine.insert_prop en k v = ok out)
+    (entry : PropEntry W (EngineRd en) G k v) : EnginePost W G Δ en out G := by
+  unfold nbe.region.Engine.insert_prop at insert
+  split at insert
+  · obtain ⟨⟨_, _⟩, write, insert⟩ := bind_eq_ok insert
+    cases Result.ok_injective insert
+    obtain ⟨a, read, ev⟩ := entry
+    exact hinv.setProps (by assumption) (hashmap_insert_mem_v write) read ev
+  · rename_i f active
+    obtain ⟨⟨_, _⟩, write, insert⟩ := bind_eq_ok insert
+    cases Result.ok_injective insert
+    apply hinv.of_scratch (by rw [active]; exact ⟨_, rfl, trivial⟩)
+    intro g hg
+    cases hg
+    have old := hinv.intern f active
+    refine { old with ready := { (old).ready with }, props := ?_ }
+    intro k' v' mem
+    rcases hashmap_insert_mem_v write k' v' mem with ⟨rfl, rfl⟩ | keep
+    · exact entry
+    · exact old.props _ _ keep
+
 theorem Inv.setConstInfer {W G Δ} {en : nbe.Engine}
     {t' : table.Table (nbe.V × nbe.List × U32)} {k : U64}
     {sub e n : U32} {us : expr_ast.universe_args.UniverseArgs} {ls : List Lvl}
     {f : Assign → Assign} {d : DeclInfo} {ty : nbe.V} {lvls : nbe.List} {stamp : U32} {τ : CVal}
-    (hinv : Inv W G Δ en)
+    (hinv : Inv W G Δ en) (idle : en.region = none)
     (ht' : table.Table.insert (BuiltinCopy (nbe.V × nbe.List × U32))
       (TupleVUT.Insts.CoreDefaultDefault nbe.V.Insts.CoreDefaultDefault
         nbe.List.Insts.CoreDefaultDefault core.default.DefaultU32)
@@ -192,9 +387,13 @@ theorem Inv.setConstInfer {W G Δ} {en : nbe.Engine}
       hinv.cache.envChain (hinv.cache.substRoots_mono hx (.refl _ _) rfl) rfl
       (hinv.cache.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl rfl)
       rfl (hinv.cache.substIds.mono hx (fun _ _ h => h))
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .base idle idle⟩
   exact
-    { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
+    { intern := hinv.intern.same hx (.refl _ _) rfl rfl
+      binders := hinv.binders.mono hx (.refl _ _) rfl
+      reverseKeys := hinv.reverseKeys.same hx rfl rfl rfl
+      world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
       clearable := { hinv.clearable with
         const_infer := hinv.clearable.const_infer.insert
@@ -254,7 +453,7 @@ theorem Inv.setConstInfer {W G Δ} {en : nbe.Engine}
 theorem Inv.setLocalInfer {W G Δ} {en : nbe.Engine}
     {t' : table.Table nbe.V} {k : U64} {root : nbe.EnvId} {e : U32}
     {v : nbe.V} {σ : CEnv} {τ : CVal}
-    (hinv : Inv W G Δ en)
+    (hinv : Inv W G Δ en) (idle : en.region = none)
     (ht' : table.Table.insert nbe.V.Insts.CoreMarkerCopy nbe.V.Insts.CoreDefaultDefault
       en.local_infer k v = ok t')
     (hkVal : k.val = root.val * 2 ^ 32 + e.val)
@@ -263,9 +462,13 @@ theorem Inv.setLocalInfer {W G Δ} {en : nbe.Engine}
     (hu : UsableBy (.dependent Δ.context) (G.handles.val v))
     (hev : ScopedEvidence W G (.dependent Δ.context) Δ.scope (.infer .full σ e τ)) :
     EnginePost W G Δ en { en with local_infer := t' } G := by
-  refine ⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    .base idle idle⟩
   exact
-    { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
+    { intern := hinv.intern.same (.refl _) (.refl _ _) rfl rfl
+      binders := hinv.binders.mono (.refl _) (.refl _ _) rfl
+      reverseKeys := hinv.reverseKeys.same (.refl _) rfl rfl rfl
+      world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
       clearable := hinv.clearable
       localEvalClearable := hinv.localEvalClearable

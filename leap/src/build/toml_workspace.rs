@@ -23,6 +23,8 @@ pub enum NativeTomlResult {
     Resolved {
         catalog: WorkspaceCatalog,
         observed: Observed,
+        /// Exact snapshot captured as observations were performed; `None` if an observation changed mid-resolution.
+        snapshot: Option<super::plan_cache::Snapshot>,
         /// Whether dependency materialization mutated the filesystem (git clone/checkout or copy).
         mutated: bool,
     },
@@ -1141,9 +1143,8 @@ fn env_to_bool(s: &str) -> Option<bool> {
     }
 }
 
-fn get_env(obs: &mut Observed, key: &str) -> Option<String> {
-    obs.env.insert(key.to_owned());
-    std::env::var(key).ok()
+fn get_env(obs: &mut super::plan_cache::ObservedRecorder, key: &str) -> Option<String> {
+    obs.get_env(key)
 }
 
 fn strip_trailing_slash(mut s: String) -> String {
@@ -1167,26 +1168,16 @@ fn toolchain_to_dir(tc: &str) -> String {
     out
 }
 
-fn read_observed_file(obs: &mut Observed, path: &Path) -> Option<String> {
-    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    obs.read.insert(abs.clone());
-    obs.stat.insert(abs.clone());
-    std::fs::read_to_string(&abs).ok()
+fn read_observed_file(obs: &mut super::plan_cache::ObservedRecorder, path: &Path) -> Option<String> {
+    obs.read_string(path)
 }
 
-fn path_exists_observed(obs: &mut Observed, path: &Path) -> bool {
-    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    obs.stat.insert(abs.clone());
-    obs.lstat.insert(abs.clone());
-    abs.exists()
+fn path_exists_observed(obs: &mut super::plan_cache::ObservedRecorder, path: &Path) -> bool {
+    obs.path_exists(path)
 }
 
-fn canonicalize_observed(obs: &mut Observed, path: &Path) -> Option<PathBuf> {
-    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    obs.real.insert(abs.clone());
-    obs.stat.insert(abs.clone());
-    obs.lstat.insert(abs.clone());
-    std::fs::canonicalize(&abs).ok()
+fn canonicalize_observed(obs: &mut super::plan_cache::ObservedRecorder, path: &Path) -> Option<PathBuf> {
+    obs.canonicalize(path)
 }
 
 const PKG_CONFIG_CACHE_VERSION: u32 = 1;
@@ -1579,15 +1570,18 @@ pub fn write_bundled_pkg_config(
 /// `LakeOptions meta` run so future builds (including fresh `.lake/` or sibling workspaces) reuse them
 /// without starting `LakeOptions`.
 pub fn store_lean_pkg_configs(toolchain_key: &str, configs: &[ExtractedPkgConfig], obs: &Observed) {
-    if configs.is_empty() || toolchain_key.is_empty() || !crate::build::plan_cache::can_cache(obs) {
+    if toolchain_key.is_empty()
+        || configs.is_empty()
+        || obs.captured.incomplete
+        || !obs.captured.changed_paths.is_empty()
+    {
         return;
     }
-    let mut extra_env: Vec<(String, Option<String>)> = obs
-        .env
-        .iter()
-        .filter(|k| !is_standard_lake_env(k))
-        .map(|k| (k.clone(), std::env::var(k).ok()))
-        .collect();
+    let mut extra_env: Vec<(String, Option<String>)> = Vec::new();
+    for k in obs.env.iter().filter(|k| !is_standard_lake_env(k)) {
+        let Some(v) = obs.captured.env.get(k) else { return };
+        extra_env.push((k.clone(), v.clone()));
+    }
     extra_env.sort_by(|a, b| a.0.cmp(&b.0));
 
     let all_pkg_dirs: Vec<PathBuf> = configs
@@ -1598,8 +1592,27 @@ pub fn store_lean_pkg_configs(toolchain_key: &str, configs: &[ExtractedPkgConfig
 
     for (idx, cfg) in configs.iter().enumerate() {
         let pkg_dir = &all_pkg_dirs[idx];
-        let lakefile_path = join_relative(pkg_dir, Path::new(&cfg.rel_config_file));
+        let rel_cfg = Path::new(&cfg.rel_config_file);
+        let lakefile_path = join_relative(pkg_dir, rel_cfg);
+        let raw_lakefile_path = {
+            let p = join_relative(Path::new(&cfg.pkg_dir), rel_cfg);
+            std::path::absolute(&p).unwrap_or(p)
+        };
+        let expected_hash = obs
+            .captured
+            .read
+            .get(&lakefile_path)
+            .or_else(|| obs.captured.read.get(&raw_lakefile_path))
+            .and_then(|(_, c)| match c {
+                lean_rt::prims::io::CapturedReadContent::Hash(h) => Some(h.as_str()),
+                lean_rt::prims::io::CapturedReadContent::Kind(_) => None,
+            });
+        let Some(expected_hash) = expected_hash else { continue };
         let Ok(source_bytes) = std::fs::read(&lakefile_path) else { continue };
+        // Verify on-disk bytes still match the exact lakefile hash that `LakeOptions` executed.
+        if blake3::hash(&source_bytes).to_hex().as_str() != expected_hash {
+            continue;
+        }
         let Ok(source_str) = std::str::from_utf8(&source_bytes) else { continue };
         if !lakefile_imports_are_toolchain_only(source_str) {
             continue;
@@ -1620,21 +1633,24 @@ pub fn store_lean_pkg_configs(toolchain_key: &str, configs: &[ExtractedPkgConfig
             continue;
         }
 
-        let rel_cfg = Path::new(&cfg.rel_config_file);
         let mut extra_files: Vec<(String, Option<String>)> = Vec::new();
         let mut read_ok = true;
-        for read_path in &obs.read {
-            let Ok(rel) = read_path.strip_prefix(pkg_dir) else { continue };
+        let extra_paths: std::collections::BTreeSet<&Path> = obs
+            .read
+            .iter()
+            .chain(obs.stat.iter())
+            .chain(obs.lstat.iter())
+            .map(PathBuf::as_path)
+            .collect();
+        for extra_path in extra_paths {
+            let Ok(rel) = extra_path.strip_prefix(pkg_dir) else { continue };
             // Ignore files belonging to nested workspace packages (monorepo path deps).
             if all_pkg_dirs.iter().enumerate().any(|(j, other)| {
-                j != idx && other.starts_with(pkg_dir) && read_path.starts_with(other)
+                j != idx && other.starts_with(pkg_dir) && extra_path.starts_with(other)
             }) {
                 continue;
             }
             if rel.as_os_str().is_empty() || rel == rel_cfg || rel == Path::new("lake-manifest.json") {
-                continue;
-            }
-            if read_path.is_dir() {
                 continue;
             }
             if let Some(first) = rel.components().next().and_then(|c| c.as_os_str().to_str())
@@ -1646,13 +1662,40 @@ pub fn store_lean_pkg_configs(toolchain_key: &str, configs: &[ExtractedPkgConfig
                 continue;
             }
             let rel_str = rel.to_string_lossy().into_owned();
-            if let Ok(bytes) = std::fs::read(read_path) {
-                extra_files.push((rel_str, Some(blake3::hash(&bytes).to_hex().to_string())));
-            } else if !read_path.exists() {
-                extra_files.push((rel_str, None));
-            } else {
+            // Check `lstat` independently before `read`: `lookup_lean_pkg_config` follows symlinks (`stat`/`read`),
+            // so any non-directory `lstat` observation (whether absent, regular, or symlink) cannot be validated
+            // faithfully through `extra_files` (e.g. replacing a regular file with a symlink to identical bytes).
+            if obs.lstat.contains(extra_path) && obs.captured.lstat.get(extra_path).copied() != Some(2) {
                 read_ok = false;
                 break;
+            }
+            if obs.read.contains(extra_path) {
+                match obs.captured.read.get(extra_path) {
+                    Some((_, lean_rt::prims::io::CapturedReadContent::Hash(h))) => {
+                        extra_files.push((rel_str, Some(h.clone())));
+                    }
+                    Some((_, lean_rt::prims::io::CapturedReadContent::Kind(0))) => {
+                        extra_files.push((rel_str, None));
+                    }
+                    Some((_, lean_rt::prims::io::CapturedReadContent::Kind(2))) => {
+                        // Directory open; skip as before.
+                    }
+                    _ => {
+                        read_ok = false;
+                        break;
+                    }
+                }
+            } else if obs.stat.contains(extra_path) {
+                // Path was only checked via `stat` (following symlinks, e.g. `pathExists` on an absent optional file).
+                match obs.captured.stat.get(extra_path).copied() {
+                    Some(0) => extra_files.push((rel_str, None)),
+                    Some(2) => {} // Directory stat (e.g. srcDir); skip.
+                    _ => {
+                        // Existing non-directory extra file statted without reading cannot be content-verified.
+                        read_ok = false;
+                        break;
+                    }
+                }
             }
         }
         if !read_ok {
@@ -1672,15 +1715,12 @@ pub fn store_lean_pkg_configs(toolchain_key: &str, configs: &[ExtractedPkgConfig
     }
 }
 
-fn read_observed_bytes(obs: &mut Observed, path: &Path) -> Option<Vec<u8>> {
-    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    obs.read.insert(abs.clone());
-    obs.stat.insert(abs.clone());
-    std::fs::read(&abs).ok()
+fn read_observed_bytes(obs: &mut super::plan_cache::ObservedRecorder, path: &Path) -> Option<Vec<u8>> {
+    obs.read_bytes(path)
 }
 
 fn lookup_lean_pkg_config(
-    obs: &mut Observed,
+    obs: &mut super::plan_cache::ObservedRecorder,
     toolchain_key: &str,
     pkg_dir: PathBuf,
     source_bytes: &[u8],
@@ -1740,7 +1780,7 @@ enum ConfigFile {
 
 /// Resolve a package's config file (`Lake/Load/Package.lean:resolveConfigFile`), preserving Lake's
 /// `.lean` over `.toml` precedence when `rel_config` has no extension.
-fn resolve_config_file(obs: &mut Observed, pkg_dir: &Path, rel_config: &str) -> Option<ConfigFile> {
+fn resolve_config_file(obs: &mut super::plan_cache::ObservedRecorder, pkg_dir: &Path, rel_config: &str) -> Option<ConfigFile> {
     let rel = Path::new(rel_config);
     if let Some(ext) = rel.extension().and_then(|e| e.to_str()) {
         let full = join_relative(pkg_dir, rel);
@@ -1760,7 +1800,7 @@ fn resolve_config_file(obs: &mut Observed, pkg_dir: &Path, rel_config: &str) -> 
 }
 
 fn load_pkg_config(
-    obs: &mut Observed,
+    obs: &mut super::plan_cache::ObservedRecorder,
     toolchain_key: &str,
     pkg_dir: PathBuf,
     rel_config: &str,
@@ -1781,7 +1821,7 @@ fn load_pkg_config(
 }
 
 /// Compute `pkgUrlMap` from `LAKE_PKG_URL_MAP` matching `Lake.Env.computePkgUrlMap`.
-fn compute_pkg_url_map(obs: &mut Observed) -> Option<(FxHashMap<LeanName, String>, String)> {
+fn compute_pkg_url_map(obs: &mut super::plan_cache::ObservedRecorder) -> Option<(FxHashMap<LeanName, String>, String)> {
     let Some(raw) = get_env(obs, "LAKE_PKG_URL_MAP") else {
         return Some((FxHashMap::default(), String::from("{}")));
     };
@@ -1804,7 +1844,7 @@ fn compute_pkg_url_map(obs: &mut Observed) -> Option<(FxHashMap<LeanName, String
     Some((map, compressed))
 }
 
-fn run_git_query(obs: &mut Observed, repo: &Path, args: &[&str]) -> Option<(i32, String)> {
+fn run_git_query(obs: &mut super::plan_cache::ObservedRecorder, repo: &Path, args: &[&str]) -> Option<(i32, String)> {
     let out = Command::new("git")
         .args(args)
         .current_dir(repo)
@@ -1813,13 +1853,18 @@ fn run_git_query(obs: &mut Observed, repo: &Path, args: &[&str]) -> Option<(i32,
         .output()
         .ok()?;
     let code = out.status.code()?;
-    obs.spawned.push(Spawn {
-        cmd: String::from("git"),
-        args: args.iter().map(|s| (*s).to_owned()).collect(),
-        cwd: repo.to_path_buf(),
-        env: Vec::new(),
-        inherit_env: true,
-    });
+    obs.record_spawn(
+        Spawn {
+            cmd: String::from("git"),
+            args: args.iter().map(|s| (*s).to_owned()).collect(),
+            cwd: repo.to_path_buf(),
+            env: Vec::new(),
+            inherit_env: true,
+            capture_stdout: true,
+        },
+        Some(code),
+        &out.stdout,
+    );
     Some((code, String::from_utf8_lossy(&out.stdout).trim().to_owned()))
 }
 
@@ -1830,7 +1875,7 @@ fn is_full_sha1(s: &str) -> bool {
 /// Fast-verify an already-materialized git dependency without spawning git subprocesses when
 /// `.git/HEAD` is detached at `rev` and `.git/config` has `origin` at `url`; otherwise fall back
 /// to read-only git queries (or return `Fallback` if checkout/fetch/warning is needed).
-fn verify_git_dep(obs: &mut Observed, repo_dir: &Path, url: &str, rev: &str) -> bool {
+fn verify_git_dep(obs: &mut super::plan_cache::ObservedRecorder, repo_dir: &Path, url: &str, rev: &str) -> bool {
     let git_dir = repo_dir.join(".git");
     if !path_exists_observed(obs, &git_dir) {
         return false;
@@ -1919,7 +1964,7 @@ fn manifest_matches_root_deps(
 
 /// Compute `ws.augmentedEnvVars` matching `Lake/Config/Workspace.lean:417-431` and `Lake/Config/Env.lean`.
 fn build_augmented_env(
-    obs: &mut Observed,
+    obs: &mut super::plan_cache::ObservedRecorder,
     pkgs: &[ParsedPkgCfg],
     prefix: &Path,
     githash: &str,
@@ -2019,7 +2064,7 @@ fn build_augmented_env(
     let enable_artifact_cache = env_enable_artifact_cache.or(root.enable_artifact_cache);
     let restore_all_artifacts = env_restore_all_artifacts.or(root.restore_all_artifacts);
 
-    let parse_search_path = |obs: &mut Observed, var: &str| -> Vec<String> {
+    let parse_search_path = |obs: &mut super::plan_cache::ObservedRecorder, var: &str| -> Vec<String> {
         match get_env(obs, var) {
             Some(val) if !val.is_empty() => val.split(':').map(str::to_owned).collect(),
             _ => Vec::new(),
@@ -2116,8 +2161,9 @@ pub fn resolve_workspace(
     githash: &str,
     toolchain_key: &str,
     frontend_options: Option<&FxHashSet<String>>,
+    given: &[(&str, String)],
 ) -> NativeTomlResult {
-    let mut obs = Observed::default();
+    let mut obs = super::plan_cache::ObservedRecorder::new();
     if get_env(&mut obs, "LAKE_OVERRIDE_LEAN")
         .as_deref()
         .and_then(env_to_bool)
@@ -2425,7 +2471,8 @@ pub fn resolve_workspace(
         root_server_options: Some(root_server_options),
     };
 
-    NativeTomlResult::Resolved { catalog, observed: obs, mutated: false }
+    let (observed, snapshot) = obs.into_parts(given);
+    NativeTomlResult::Resolved { catalog, observed, snapshot, mutated: false }
 }
 
 #[cfg(test)]
@@ -2551,7 +2598,7 @@ root = "MyLib.Main"
         std::fs::write(root.join("MyLib.lean"), "def x := 1\n").unwrap();
         std::fs::write(root.join("MyLib/Main.lean"), "def main : IO Unit := pure ()\n").unwrap();
 
-        let res = resolve_workspace(&root, Path::new("/opt/lean"), "leap-test", "tc-test", None);
+        let res = resolve_workspace(&root, Path::new("/opt/lean"), "leap-test", "tc-test", None, &[]);
         let NativeTomlResult::Resolved { catalog, .. } = res else {
             panic!("expected native TOML resolution");
         };
@@ -2580,7 +2627,7 @@ root = "MyLib.Main"
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("lakefile.lean"), "import Lake\n").unwrap();
         std::fs::write(root.join("lakefile.toml"), "name = \"foo\"\n").unwrap();
-        let res = resolve_workspace(&root, Path::new("/opt/lean"), "leap-test", "tc-test", None);
+        let res = resolve_workspace(&root, Path::new("/opt/lean"), "leap-test", "tc-test", None, &[]);
         assert!(matches!(res, NativeTomlResult::Fallback));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -2632,5 +2679,166 @@ root = "MyLib.Main"
                 r#"{"frontend":true,"name":"autoImplicit","value":false}]"#
             )
         );
+    }
+
+    #[test]
+    fn resolve_workspace_captures_missing_lakefile_lean_against_concurrent_creation() {
+        let root = std::env::temp_dir().join(format!(
+            "leap-toml-race-test-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("lakefile.toml"),
+            "name = \"Demo\"\ndefaultTargets = [\"Demo\"]\n\n[[lean_lib]]\nname = \"Demo\"\n",
+        )
+        .unwrap();
+
+        let NativeTomlResult::Resolved { catalog, observed, snapshot, mutated } =
+            resolve_workspace(&root, Path::new("/opt/lean"), "leap-test", "tc-test", None, &[])
+        else {
+            panic!("expected NativeTomlResult::Resolved");
+        };
+        assert!(!mutated);
+        let snap = snapshot.expect("expected consistent captured snapshot");
+        let entry = root.join(".lake/leap/workspace-meta/test-entry");
+        let bytes = serde_json::to_vec(&catalog).unwrap();
+
+        // Create a higher-priority lakefile.lean AFTER resolve_workspace selected lakefile.toml,
+        // BEFORE persisting the captured snapshot.
+        std::fs::write(root.join("lakefile.lean"), "import Lake\nopen Lake DSL\npackage Demo\n").unwrap();
+
+        assert!(crate::build::plan_cache::store_value_snapshot(&entry, &bytes, &observed, &snap));
+        assert!(
+            crate::build::plan_cache::lookup_value(&entry, &[]).is_none(),
+            "creating higher-priority lakefile.lean after TOML selection must invalidate cached catalog"
+        );
+
+        std::fs::remove_file(root.join("lakefile.lean")).unwrap();
+        assert!(
+            crate::build::plan_cache::lookup_value(&entry, &[]).is_some(),
+            "removing lakefile.lean must restore valid catalog cache hit"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn store_lean_pkg_configs_skips_edited_lakefile() {
+        let root = std::env::temp_dir().join(format!(
+            "leap-pkgcfg-race-test-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let lf = root.join("lakefile.lean");
+        let tc_key = format!(
+            "test-pkgcfg-race-{}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        );
+        let orig = b"import Lake\nopen Lake DSL\npackage RacePkg\n";
+        let edited = b"import Lake\nopen Lake DSL\npackage RacePkgEdited\n";
+        std::fs::write(&lf, orig).unwrap();
+
+        // Concurrent edit to lakefile.lean after LakeOptions captured `orig`.
+        std::fs::write(&lf, edited).unwrap();
+
+        let cfg = ExtractedPkgConfig {
+            pkg_dir: root.display().to_string(),
+            rel_config_file: String::from("lakefile.lean"),
+            lake_opts: Vec::new(),
+            pkg: CachedPkgConfig {
+                orig_name: String::from("RacePkg"),
+                bootstrap: false,
+                src_dir: String::from("."),
+                build_dir: String::from(".lake/build"),
+                lean_lib_dir: String::from("lib/lean"),
+                native_lib_dir: String::from("lib"),
+                bin_dir: String::from("bin"),
+                packages_dir: String::from(".lake/packages"),
+                precompile_modules: false,
+                more_global_server_args: Vec::new(),
+                has_extra_dep_targets: false,
+                has_extern_libs: false,
+                enable_artifact_cache: None,
+                restore_all_artifacts: None,
+                lean: CachedLeanCfg {
+                    build_type: String::from("release"),
+                    lean_options: Vec::new(),
+                    more_server_options: Vec::new(),
+                    more_lean_args: Vec::new(),
+                    weak_lean_args: Vec::new(),
+                    allow_non_modules: true,
+                    requires_module_system: false,
+                    has_link_objs_or_libs: false,
+                },
+                default_targets: Vec::new(),
+                custom_targets: Vec::new(),
+                libs: Vec::new(),
+                exes: Vec::new(),
+                deps: Vec::new(),
+            },
+        };
+        let mut obs = Observed::default();
+        let lf_abs = std::fs::canonicalize(&lf).unwrap();
+        obs.read.insert(lf_abs.clone());
+        let orig_hash = blake3::hash(orig).to_hex().to_string();
+        obs.captured
+            .read
+            .insert(lf_abs, (None, lean_rt::prims::io::CapturedReadContent::Hash(orig_hash)));
+        store_lean_pkg_configs(&tc_key, std::slice::from_ref(&cfg), &obs);
+
+        let cache_dir = crate::elab::lean_meta::cache_dir().join("package-configs");
+        let edited_key = package_config_key(&tc_key, edited, &[]);
+        let orig_key = package_config_key(&tc_key, orig, &[]);
+        let edited_cached = cache_dir.join(format!("{edited_key}.json"));
+        let orig_cached = cache_dir.join(format!("{orig_key}.json"));
+        assert!(!edited_cached.exists(), "must not cache old pkg config under edited lakefile.lean key");
+        assert!(!orig_cached.exists(), "must not cache when on-disk lakefile.lean disagrees with captured hash");
+
+        // Positive control + absent stat-only optional file: restore `orig`, record an absent `extra.cfg`
+        // via `stat` only, verify cache entry is written and invalidated once `extra.cfg` is created.
+        std::fs::write(&lf, orig).unwrap();
+        let opt_cfg = std::fs::canonicalize(&root).unwrap().join("extra.cfg");
+        obs.stat.insert(opt_cfg.clone());
+        obs.captured.stat.insert(opt_cfg.clone(), 0);
+        store_lean_pkg_configs(&tc_key, std::slice::from_ref(&cfg), &obs);
+        assert!(orig_cached.exists(), "matching lakefile.lean must write package-configs/<key>.json");
+
+        let mut rec1 = crate::build::plan_cache::ObservedRecorder::new();
+        assert!(
+            lookup_lean_pkg_config(&mut rec1, &tc_key, root.clone(), orig, &[], 0, None).is_some(),
+            "package config must hit while stat-only optional file remains absent"
+        );
+        std::fs::write(&opt_cfg, b"enabled = true\n").unwrap();
+        let mut rec2 = crate::build::plan_cache::ObservedRecorder::new();
+        assert!(
+            lookup_lean_pkg_config(&mut rec2, &tc_key, root.clone(), orig, &[], 0, None).is_none(),
+            "creating stat-only optional file must invalidate cached package config"
+        );
+
+        let _ = std::fs::remove_file(&orig_cached);
+
+        // An absent `lstat` observation must decline package-config caching (since lookup follows symlinks
+        // and would fail to detect a dangling symlink replacing the absent path).
+        let _ = std::fs::remove_file(&opt_cfg);
+        let lstat_opt = std::fs::canonicalize(&root).unwrap().join("maybe-link.cfg");
+        obs.lstat.insert(lstat_opt.clone());
+        obs.captured.lstat.insert(lstat_opt.clone(), 0);
+        store_lean_pkg_configs(&tc_key, std::slice::from_ref(&cfg), &obs);
+        assert!(!orig_cached.exists(), "absent lstat observation must decline package-config caching");
+
+        // Even when a path is ALSO in `obs.read`, a non-directory `lstat` must still decline caching
+        // (replacing a regular file with a symlink to identical bytes would otherwise fool lookup).
+        obs.read.insert(lstat_opt.clone());
+        obs.captured.read.insert(
+            lstat_opt.clone(),
+            (None, lean_rt::prims::io::CapturedReadContent::Hash(blake3::hash(b"x").to_hex().to_string())),
+        );
+        obs.captured.lstat.insert(lstat_opt, 1);
+        store_lean_pkg_configs(&tc_key, std::slice::from_ref(&cfg), &obs);
+        assert!(!orig_cached.exists(), "read + non-dir lstat observation must decline package-config caching");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -172,7 +172,7 @@ theorem hints_fresh_count (hs : SinkFollows wi si abs) {inp : parse.Input} {nc n
         secView done cur (flat.HINT_TABLE.val - 1) ++ leBytes32 (ws ++ [val]) ∧
       ws.length = tk.val := by
   unfold snapshot.encode.write_hints_fresh at h
-  iterate 10 obtain ⟨_, -, h⟩ := bind_eq_ok h
+  iterate 9 obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨⟨s1, back⟩, -, h⟩ := bind_eq_ok h
   simp only [uncurry_apply_pair] at h
   obtain ⟨s2, -, h⟩ := bind_eq_ok h

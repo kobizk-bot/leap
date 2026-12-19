@@ -39,7 +39,9 @@ pub(crate) fn pack(a: u32, b: u32) -> u64 {
 
 #[inline]
 fn words(key: u64) -> [u32; 2] {
-    [(key >> 32) as u32, key as u32]
+    // Match the little-endian layout of a packed key without requiring
+    // eight-byte slot alignment or rotating the key on every lookup.
+    [key as u32, (key >> 32) as u32]
 }
 
 impl<T: Copy + Default> Default for Table<T> {
@@ -145,7 +147,20 @@ impl<T: Copy + Default> Table<T> {
 
     #[cfg(any(debug_assertions, test))]
     pub(crate) fn all_entries(&self, valid: impl Fn(u32, u32, T) -> bool) -> bool {
-        self.slots.iter().all(|slot| slot.key == EMPTY || valid(slot.key[0], slot.key[1], slot.value))
+        self.slots.iter().all(|slot| slot.key == EMPTY || valid(slot.key[1], slot.key[0], slot.value))
+    }
+
+    /// Copy the occupied slots in table order for a reduction checkpoint.
+    pub(crate) fn entries(&self) -> Vec<(u64, T)> {
+        let mut pairs = Vec::new();
+        if self.len != 0 {
+            for slot in &self.slots {
+                if slot.key != EMPTY {
+                    pairs.push((pack(slot.key[1], slot.key[0]), slot.value));
+                }
+            }
+        }
+        pairs
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -189,7 +204,7 @@ impl<T: Copy + Default> Table<T> {
         let mask = size - 1;
         for slot in old {
             if slot.key != EMPTY {
-                let mut i = self.home(pack(slot.key[0], slot.key[1]));
+                let mut i = self.home(pack(slot.key[1], slot.key[0]));
                 while self.slots[i].key != EMPTY {
                     i = (i + 1) & mask;
                 }

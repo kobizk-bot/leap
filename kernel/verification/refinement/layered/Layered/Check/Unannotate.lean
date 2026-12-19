@@ -92,16 +92,21 @@ theorem unannotated_loop_ok :
       (v3 : alloc.vec.Vec (Option nbe.V)) (i : Std.U32) (b : Bool) (k : nbe.Known) (cf : limits.Config) (o : Option Bool)
       (b1 : Bool) (nativeMode : nbe.Native) (wanted : Option Std.U32) (i1 : Std.U32) (i2 : Std.U32) (i3 : Std.U32) (b2 : limits.Budget)
       (a : nbe.reduction.Admission) (b3 : Bool) (i4 : Std.U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
-      (o1 : Option Std.U32) (b4 : Bool) (fl : Option nbe.Failure) (g : inductive.Gadgets) (ty : Std.U32) (gadgets : inductive.Gadgets)
+    (threshold : Usize)
+    (region : Option nbe.region.RegionFrame)
+    (fps : std.collections.hash.map.HashMap U64 Unit rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (keys : std.collections.hash.map.HashMap U32 U64 rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (closures : std.collections.hash.map.HashMap (Bool × U32 × nbe.EnvId × U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (o1 : Option Std.U32) (b4 : Bool) (fl : Option nbe.Failure) (g : inductive.Gadgets) (ty : Std.U32) (gadgets : inductive.Gadgets)
       (e1 : Std.U32) (r : U32),
-      inductive.unannotated_loop t e c s v v1 v2 t1 t2 v3 i b k cf o b1 nativeMode wanted i1 i2 i3 b2 a b3 i4 v4 o1 b4 fl g ty
+      inductive.unannotated_loop t e c s v v1 v2 t1 t2 v3 i b k cf o b1 nativeMode wanted i1 i2 i3 b2 a b3 i4 v4 threshold region fps keys closures o1 b4 fl g ty
         gadgets e1 = Result.ok r →
       TermStoreWF t.scope → ∀ raw, RawTermDenotes (termCell t.scope) e1 raw →
         ∃ raw', RawTermDenotes (termCell t.scope) r raw' ∧
           Unannotates gadgets.unary.val gadgets.binary.val raw raw' := by
   partial_induct inductive.unannotated_loop
   intro loop ih t e c s v v1 v2 t1 t2 v3 i b k cf o b1 nativeMode wanted i1 i2 i3 b2 a b3 i4
-    v4 o1 b4 fl g ty gadgets e1 r h hw raw hr
+    v4 threshold region fps keys closures o1 b4 fl g ty gadgets e1 r h hw raw hr
   have hstop : e1 = r → Unannotates gadgets.unary.val gadgets.binary.val raw raw → ∃ raw', RawTermDenotes (termCell t.scope) r raw' ∧
       Unannotates gadgets.unary.val gadgets.binary.val raw raw' := fun h hu => ⟨raw, h ▸ hr, hu⟩
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
@@ -147,7 +152,7 @@ theorem unannotated_loop_ok :
         rw [Array.val_to_slice] at hmem
         simp only [↓reduceIte, bind_ok] at h
         unwind h
-        obtain ⟨raw', hr', hu⟩ := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h hw _ ha
+        obtain ⟨raw', hr', hu⟩ := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h hw _ ha
         exact ⟨raw', hr', .unary hmem hu⟩
     case App g1 arg1 =>
       subst nf
@@ -181,7 +186,7 @@ theorem unannotated_loop_ok :
           rw [Array.val_to_slice] at hmem
           simp only [↓reduceIte, bind_ok] at h
           unwind h
-          obtain ⟨raw', hr', hu⟩ := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h hw _ hb
+          obtain ⟨raw', hr', hu⟩ := ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h hw _ hb
           exact ⟨raw', hr', .binary hmem hu⟩
 
 /-- `inductive::unannotated` (`inductive.rs:403-425`): the result strips gadget annotations off the
@@ -211,7 +216,7 @@ theorem unannotated_ok {ck ck' : check.Checker} {ty e : U32} (hw : TermStoreWF c
   obtain ⟨r, hr, h⟩ := bind_eq_ok h
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   exact ⟨gadgets, rfl, hsome, hnone, fun raw hraw =>
-    unannotated_loop_ok _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr hw raw hraw⟩
+    unannotated_loop_ok _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr hw raw hraw⟩
 
 
 private theorem gadget_view_grow {a b : scope_backend.Storage} {e : U32} {view : scope_backend.NodeView}

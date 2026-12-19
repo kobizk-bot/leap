@@ -46,7 +46,7 @@ impl<C: Core> Elab<C> {
             if self.m.st_ref().const_name(f) != Some(eq) || args.len() != 3 || !is_mvar(self, args[1]) || !is_mvar(self, args[2]) {
                 return err("`[ext]` attribute only applies to structures and to theorems proving `x = y` where `x` and `y` are variables");
             }
-            self.m.with_transparency(Transparency::Reducible, |m| m.dt_path(args[0]))
+            self.m.with_transparency(Transparency::Reducible, |m| m.dt_path(args[0], false))
         })();
         self.m.exit_depth(saved_level_depth);
         self.m.restore(s);

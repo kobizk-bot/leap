@@ -269,13 +269,49 @@ lean_rt::prim! {
     /// `isReservedName (env) (name)`: a name the native elaborator reserves, or one Lean's registered predicates
     /// reserve.
     fn is_reserved_name[C: Core](rt: MetaHost<C>) for lean_rt::overrides::IsReservedName => (env, lname) -> bool {
-        let name = native_name_ref(&mut rt.host, lname.borrow());
-        let parent = rt.elab().m.st_ref().names.prefix(name);
-        if rt.elab().reserved_name(name).is_some() && !super::env::hidden(rt, super::env::Env::of(env.borrow())?, parent) {
-            return Ok(true);
+        if !rt.host.formatting_message {
+            return reserved_in(rt, env, lname);
         }
-        rt.fallback_fn((env, lname))
+        let key = (env.borrow().addr(), state_of(rt.elab()), lean_rt::name::NameKey::of(lname.borrow()));
+        if let Some(&r) = rt.host.reserved_in_format.answers.get(&key) {
+            return Ok(r);
+        }
+        let held = env.clone().erase();
+        let r = reserved_in(rt, env, lname)?;
+        let memo = &mut rt.host.reserved_in_format;
+        memo.envs.entry(key.0).or_insert(held);
+        memo.answers.insert(key, r);
+        Ok(r)
     }
+}
+
+/// `isReservedName`'s answers while a message is formatted, by environment (held, so that its address stays its own),
+/// the elaboration state they read ([`state_of`]) and name. A message's pretty-printing asks about the same names many
+/// times (`unresolveNameGlobal`'s candidates). Each task has its own, emptied when its message is formatted.
+#[derive(Default)]
+pub(super) struct ReservedInFormat {
+    answers: rustc_hash::FxHashMap<(usize, ReservedState, lean_rt::name::NameKey), bool>,
+    envs: rustc_hash::FxHashMap<usize, Obj>,
+}
+
+/// What of the elaboration state an `isReservedName` answer reads besides its environment and name: the running
+/// realization's owner (1 + its name, 0 for none) and visibility cutoff, and sizes that change with the rest: the
+/// realizations running and the constants and realizations made so far.
+type ReservedState = [usize; 7];
+
+fn state_of<C: Core>(e: &crate::elab::Elab<C>) -> ReservedState {
+    [e.realizing.last().map_or(0, |n| n.0 as usize + 1), e.realizing_env_len.last().copied().unwrap_or(0), e.realizing.len(),
+        e.m.env().len(), e.realized_consts.len(), e.branch_realized.len(), e.async_realized.len()]
+}
+
+/// `isReservedName env name`: a name the native elaborator reserves, or one Lean's registered predicates reserve.
+fn reserved_in<C: Core>(rt: &mut Rt<MetaHost<C>>, env: Obj<Any>, lname: Obj<lean_rt::views::Name>) -> R<bool> {
+    let name = native_name_ref(&mut rt.host, lname.borrow());
+    let parent = rt.elab().m.st_ref().names.prefix(name);
+    if rt.elab().reserved_name(name).is_some() && !super::env::hidden(rt, super::env::Env::of(env.borrow())?, parent) {
+        return Ok(true);
+    }
+    rt.fallback_fn((env, lname))
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {

@@ -1996,9 +1996,8 @@ theorem workerTelescope_frameP {W : Layered.Nbe.World} {o : Option InputId}
               obtain ⟨⟨r, out⟩, _, sort, hitRun⟩ := body_bind_ok hitRun
               obtain ⟨finish, _⟩ := body_lift_ok hitRun
               cases Result.ok_injective finish
-              have has := table_get_has (pack_ne_empty keyEq rootLt) cachedEq
               obtain ⟨env₀, e₀, σ₀, τ, matched, envRep, read, bound, use, _⟩ :=
-                inv.cache.infer key (v, scope) has
+                inv.lookupInfer cachedEq
               have keyVal := pack_val keyEq
               have eBound := e₀.hBounds
               have tyBound := ty.hBounds
@@ -2056,9 +2055,9 @@ theorem workerTelescope_frameP {W : Layered.Nbe.World} {o : Option InputId}
               · have different : scope ≠ nbe.ANY_SCOPE := fun eq => any (by rw [eq]; rfl)
                 rw [scopeVal different]
                 exact scopedInfer
-            have last := second.inv.setInfer write (pack_val newKeyEq)
-              (root.mono (first.ext.trans second.ext)) readVal (fun _ _ => .sort)
-              (by rw [valOrigin]; exact fun _ _ => trivial) evidence
+            have last := second.inv.insertInfer write ⟨nbe.ROOT, ty, CEnv.empty, .sort u, pack_val newKeyEq,
+              root.mono (first.ext.trans second.ext), readVal, (fun _ _ => .sort),
+              (by rw [valOrigin]; exact fun _ _ => trivial), evidence⟩
             exact ⟨G₂, first.trans (second.trans last),
               (fun _ hit => by cases hit; exact ⟨u, (second.ext.trans last.ext).lvl readLevel⟩), fun _ no => by cases no⟩
           | Err f =>

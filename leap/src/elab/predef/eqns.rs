@@ -149,6 +149,7 @@ impl<C: Core> Elab<C> {
                 self.note_realized(name);
                 self.aux_name_idx += 1;
             } else {
+                self.commit_realization_aux(&start)?;
                 self.realized_on_branch(name, start);
             }
         } else if !realizes {
@@ -693,7 +694,12 @@ impl<C: Core> Elab<C> {
             let start = self.realizes(eq1).then(|| self.realization_start());
             self.check_realization_owner(c, None)?;
             let saved_branch = std::mem::take(&mut self.branch_realized);
-            let r = self.with_equation_options(c, |me| me.simple_equation(c, eq1));
+            let mut r = self.with_equation_options(c, |me| me.simple_equation(c, eq1));
+            if r.is_ok() && let Some(s) = &start
+                && let Err(x) = self.commit_realization_aux(s)
+            {
+                r = Err(x);
+            }
             self.branch_realized = saved_branch;
             r?;
             self.finish_generated_eqn(eq1, start);
@@ -708,7 +714,7 @@ impl<C: Core> Elab<C> {
         let exporting = self.realization_exporting(c, eq1);
         let saved_branch = std::mem::take(&mut self.branch_realized);
         let mut names = Vec::new();
-        let r = self.with_equation_options(c, |me| me.with_exporting(exporting, |me| me.without_tactic_hygiene(|me| {
+        let mut r = self.with_equation_options(c, |me| me.with_exporting(exporting, |me| me.without_tactic_hygiene(|me| {
             let base = if me.m.st_ref().names.is_private(eq1) { me.mk_private_name(eq1) } else { eq1 };
             let types = me.eqn_realization_value(|me| {
                 me.with_fresh_aux_name_base(base, |me| {
@@ -736,6 +742,11 @@ impl<C: Core> Elab<C> {
             }
             Ok(())
         })));
+        if r.is_ok() && let Some(s) = &start
+            && let Err(x) = self.commit_realization_aux(s)
+        {
+            r = Err(x);
+        }
         self.branch_realized = saved_branch;
         r?;
         self.finish_generated_eqn(eq1, start);
