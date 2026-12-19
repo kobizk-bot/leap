@@ -1284,17 +1284,25 @@ fn snapshot_with_captured(
 
 enum ReadContentsSource<'a> {
     Slice(&'a [Content]),
-    LazyBin(&'a [u8], std::sync::OnceLock<Option<Vec<Content>>>),
+    LazyBin(&'a [u8], usize, std::sync::OnceLock<Option<Vec<Content>>>),
 }
 
 impl ReadContentsSource<'_> {
     fn get(&self) -> Option<&[Content]> {
         match self {
             Self::Slice(s) => Some(s),
-            Self::LazyBin(bytes, cell) => cell
-                .get_or_init(|| bincode::deserialize::<Vec<Content>>(bytes).ok())
+            Self::LazyBin(bytes, expected_len, cell) => cell
+                .get_or_init(|| {
+                    bincode::deserialize::<Vec<Content>>(bytes)
+                        .ok()
+                        .filter(|v| v.len() == *expected_len)
+                })
                 .as_deref(),
         }
+    }
+
+    fn decode_failed(&self) -> bool {
+        matches!(self, Self::LazyBin(_, _, cell) if matches!(cell.get(), Some(None)))
     }
 }
 
@@ -1364,8 +1372,10 @@ fn validate_settled_with_bg<T: Send>(
             rustc_hash::FxHashMap::default()
         };
 
-        // Pair identical paths present in both `obs.read` and `obs.real` (both sorted from `BTreeSet`)
+        // Pair byte-identical paths present in both `obs.read` and `obs.real` (both sorted from `BTreeSet`)
         // so non-symlink files verify both `real` and `read` stamp in a single `lstat` syscall.
+        // Paths that are only component-equal (e.g. `p` vs `p/` or `p/.`) are left unpaired so each spelling
+        // is validated independently.
         let mut real_for_read: Vec<Option<usize>> = vec![None; obs.read.len()];
         let mut real_handled: Vec<bool> = vec![false; obs.real.len()];
         {
@@ -1373,8 +1383,10 @@ fn validate_settled_with_bg<T: Send>(
             while ri < obs.read.len() && rj < obs.real.len() {
                 match obs.read[ri].cmp(&obs.real[rj]) {
                     std::cmp::Ordering::Equal => {
-                        real_for_read[ri] = Some(rj);
-                        real_handled[rj] = true;
+                        if obs.read[ri].as_os_str() == obs.real[rj].as_os_str() {
+                            real_for_read[ri] = Some(rj);
+                            real_handled[rj] = true;
+                        }
                         ri += 1;
                         rj += 1;
                     }
@@ -1596,6 +1608,52 @@ fn validate_and_touch_json(
     Some(p)
 }
 
+fn lookup_json_entry(plans: &Path, entry: &Path, given: &[(&str, String)]) -> Option<(Plan, [u8; 32])> {
+    let (observed_bytes, snapshot_bytes, plan_bytes, stamps) = {
+        let _guard = lock_dir(plans, false).ok()?;
+        let stamps = entry_json_stamps(entry)?;
+        let observed_bytes = std::fs::read(entry.join("observed.json")).ok()?;
+        let snapshot_bytes = std::fs::read(entry.join("snapshot.json")).ok()?;
+        let plan_bytes = std::fs::read(entry.join("plan.json")).ok()?;
+        (observed_bytes, snapshot_bytes, plan_bytes, stamps)
+    };
+    let observed: Observed = serde_json::from_slice(&observed_bytes).ok()?;
+    let recorded: Snapshot = serde_json::from_slice(&snapshot_bytes).ok()?;
+    let p: Plan = serde_json::from_slice(&plan_bytes).ok()?;
+    let plan_hash = *blake3::hash(&plan_bytes).as_bytes();
+    let plan = validate_and_touch_json(plans, entry, observed, recorded, p, plan_hash, given, stamps)?;
+    Some((plan, plan_hash))
+}
+
+fn lookup_json_entry_for_file(
+    plans: &Path,
+    entry: &Path,
+    context: &str,
+    file: &Path,
+    given: &[(&str, String)],
+) -> Option<Plan> {
+    let (observed, recorded, p, plan_hash, stamps) = {
+        let _guard = lock_dir(plans, false).ok()?;
+        let ctx = std::fs::read_to_string(entry.join("context.txt")).ok()?;
+        if ctx != context {
+            return None;
+        }
+        let stamps = entry_json_stamps(entry)?;
+        let plan_bytes = std::fs::read(entry.join("plan.json")).ok()?;
+        let p = serde_json::from_slice::<Plan>(&plan_bytes).ok()?;
+        if p.root.is_none() || !p.modules.iter().any(|m| m.file == file && m.by_src_owner) {
+            return None;
+        }
+        let observed_bytes = std::fs::read(entry.join("observed.json")).ok()?;
+        let snapshot_bytes = std::fs::read(entry.join("snapshot.json")).ok()?;
+        let observed = serde_json::from_slice::<Observed>(&observed_bytes).ok()?;
+        let recorded = serde_json::from_slice::<Snapshot>(&snapshot_bytes).ok()?;
+        let plan_hash = *blake3::hash(&plan_bytes).as_bytes();
+        (observed, recorded, p, plan_hash, stamps)
+    };
+    validate_and_touch_json(plans, entry, observed, recorded, p, plan_hash, given, stamps)
+}
+
 /// The plan of entry `entry` (`plans/KEY`), when each of its observations still gives what it gave; `given` as for
 /// [`snapshot`]. Safe under concurrent stores, refreshes, and eviction across processes and threads: returns `None`
 /// if `entry` is absent or evicted rather than panicking, and never writes a shared `plan.json` outside the cache.
@@ -1631,28 +1689,36 @@ pub(crate) fn lookup_with_hash(entry: &Path, given: &[(&str, String)]) -> Option
             if raw.meta.snapshot.settled {
                 let read_src = ReadContentsSource::LazyBin(
                     &raw.bytes[raw.read_range.clone()],
+                    raw.meta.observed.read.len(),
                     std::sync::OnceLock::new(),
                 );
                 let plan_bytes = &raw.bytes[raw.plan_range.clone()];
-                let (deferred, plan) = validate_settled_with_bg(
+                let res = validate_settled_with_bg(
                     &raw.meta.observed,
                     &raw.meta.snapshot,
                     &read_src,
                     given,
                     || bincode::deserialize::<super::plan::PlanBin>(plan_bytes).ok().and_then(|pb| pb.into_plan().ok()),
-                )?;
-                let plan = plan?;
-                if !deferred_hash_checks_ok(&raw.meta.observed, &deferred, Some(&plan)) {
-                    return None;
+                );
+                match res {
+                    Some((deferred, Some(plan))) => {
+                        if !deferred_hash_checks_ok(&raw.meta.observed, &deferred, Some(&plan)) {
+                            return None;
+                        }
+                        if let Ok(_guard) = lock_dir(plans, false) {
+                            let _ = File::open(entry).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+                        }
+                        Some((plan, raw.meta.plan_hash))
+                    }
+                    Some((_, None)) => lookup_json_entry(plans, entry, given),
+                    None if read_src.decode_failed() => lookup_json_entry(plans, entry, given),
+                    None => None,
                 }
-                if let Ok(_guard) = lock_dir(plans, false) {
-                    let _ = File::open(entry).and_then(|f| f.set_modified(std::time::SystemTime::now()));
-                }
-                Some((plan, raw.meta.plan_hash))
-            } else {
-                let (observed, recorded, p, plan_hash, stamps) = raw.into_full_parts()?;
+            } else if let Some((observed, recorded, p, plan_hash, stamps)) = raw.into_full_parts() {
                 let plan = validate_and_touch_unsettled(plans, entry, observed, recorded, p, plan_hash, given, stamps)?;
                 Some((plan, plan_hash))
+            } else {
+                lookup_json_entry(plans, entry, given)
             }
         }
         Loaded::Json(observed_bytes, snapshot_bytes, plan_bytes, stamps) => {
@@ -1707,8 +1773,9 @@ pub fn lookup_for_file(
             if ctx != context {
                 continue;
             }
-            if let Some(raw) = read_cache_bin_raw(&entry) {
-                let Some(p) = raw.deserialize_plan() else { continue };
+            if let Some(raw) = read_cache_bin_raw(&entry)
+                && let Some(p) = raw.deserialize_plan()
+            {
                 if p.root.is_none() || !p.modules.iter().any(|m| m.file == file && m.by_src_owner) {
                     continue;
                 }
@@ -1733,6 +1800,7 @@ pub fn lookup_for_file(
                 if raw.meta.snapshot.settled {
                     let read_src = ReadContentsSource::LazyBin(
                         &raw.bytes[raw.read_range.clone()],
+                        raw.meta.observed.read.len(),
                         std::sync::OnceLock::new(),
                     );
                     if let Some((deferred, ())) = validate_settled_with_bg(
@@ -1747,12 +1815,15 @@ pub fn lookup_for_file(
                             let _ = File::open(&entry).and_then(|f| f.set_modified(std::time::SystemTime::now()));
                         }
                         Some(p)
+                    } else if read_src.decode_failed() {
+                        lookup_json_entry_for_file(plans, &entry, context, file, given)
                     } else {
                         None
                     }
-                } else {
-                    let Some((observed, recorded, _, plan_hash, stamps)) = raw.into_full_parts() else { continue };
+                } else if let Some((observed, recorded, _, plan_hash, stamps)) = raw.into_full_parts() {
                     validate_and_touch_unsettled(plans, &entry, observed, recorded, p, plan_hash, given, stamps)
+                } else {
+                    lookup_json_entry_for_file(plans, &entry, context, file, given)
                 }
             }
             LoadedForFile::Json(observed, recorded, p, plan_hash, stamps) => {
@@ -3691,7 +3762,7 @@ mod tests {
                 "imports": [],
                 "settings": [],
                 "precompile": false,
-                "by_src_owner": true,
+                "bySrcOwner": true,
             }));
         }
         let plan_json = serde_json::json!({
@@ -3720,12 +3791,16 @@ mod tests {
         // 1. Clean settled hit via CacheBin must NOT even deserialize the lazy `Vec<Content>` section.
         let raw = read_cache_bin_raw(&entry).expect("v5 CacheBin must load");
         assert!(raw.meta.snapshot.settled);
-        let lazy = ReadContentsSource::LazyBin(&raw.bytes[raw.read_range.clone()], std::sync::OnceLock::new());
+        let lazy = ReadContentsSource::LazyBin(
+            &raw.bytes[raw.read_range.clone()],
+            raw.meta.observed.read.len(),
+            std::sync::OnceLock::new(),
+        );
         let (deferred, ()) = validate_settled_with_bg(&raw.meta.observed, &raw.meta.snapshot, &lazy, &given, || ())
             .expect("clean settled hit");
         assert!(deferred.is_empty());
         assert!(
-            matches!(lazy, ReadContentsSource::LazyBin(_, ref cell) if cell.get().is_none()),
+            matches!(lazy, ReadContentsSource::LazyBin(_, _, ref cell) if cell.get().is_none()),
             "clean settled hit must skip deserializing recorded read contents"
         );
         assert!(lookup_with_hash(&entry, &given).is_some(), "settled CacheBin lookup hit");
@@ -3825,5 +3900,65 @@ mod tests {
         let resolved = canonicalize_paths(&refs);
         assert_eq!(resolved.last().unwrap(), &std::fs::canonicalize(&dot_path).ok());
         assert!(resolved.last().unwrap().is_none(), "regular file with trailing `/.` must not canonicalize");
+
+        // 11. Normalized-equal spellings (`p/` vs `p`) in `obs.read` and `obs.real` must NOT be paired:
+        // creating regular file `p` must invalidate both `(read={p/}, real={p})` and `(read={p}, real={p/})`.
+        for (idx, read_has_slash) in [true, false].into_iter().enumerate() {
+            let probe = d.join(format!("slash-probe-{idx}"));
+            let mut slash_os = probe.as_os_str().to_os_string();
+            slash_os.push("/");
+            let probe_slash = PathBuf::from(slash_os);
+            let mut sp_obs = Observed::default();
+            if read_has_slash {
+                sp_obs.read.insert(probe_slash.clone());
+                sp_obs.real.insert(probe.clone());
+            } else {
+                sp_obs.read.insert(probe.clone());
+                sp_obs.real.insert(probe_slash.clone());
+            }
+            let mut sp_snap = snapshot(&sp_obs, &p, None, &[]).unwrap();
+            sp_snap.taken += 2 * RACY;
+            assert!(sp_snap.settled());
+            assert!(matches_recorded_settled_observed(&sp_obs, &sp_snap, Some(&p), &[]));
+            std::fs::write(&probe, "now a regular file\n").unwrap();
+            assert!(
+                !matches_recorded_settled_observed(&sp_obs, &sp_snap, Some(&p), &[]),
+                "creating regular file must invalidate unpaired slash spelling (read_has_slash={read_has_slash})"
+            );
+            assert!(!snapshot(&sp_obs, &p, Some(&sp_snap), &[]).unwrap().same(&sp_snap));
+            std::fs::remove_file(&probe).unwrap();
+            assert!(matches_recorded_settled_observed(&sp_obs, &sp_snap, Some(&p), &[]));
+        }
+
+        // 12. Corruption inside a length-valid `PlanBin` or `Vec<Content>` section of `cache.bin` must fall back
+        // to intact JSON for both `lookup` and `lookup_for_file`.
+        let bin_path = entry.join(CACHE_BIN_FILE);
+        let good_raw = read_cache_bin_raw(&entry).expect("valid v5 CacheBin");
+        // 12a. Corrupt PlanBin section (length-valid).
+        let mut corrupt_plan = good_raw.bytes.clone();
+        for b in &mut corrupt_plan[good_raw.plan_range.clone()] {
+            *b ^= 0xff;
+        }
+        std::fs::write(&bin_path, &corrupt_plan).unwrap();
+        assert!(lookup(&entry, &given).is_some(), "corrupt PlanBin section must recover via JSON");
+        std::fs::write(&bin_path, &corrupt_plan).unwrap();
+        assert!(
+            lookup_for_file(&plans_dir, &ctx, &first_src, &given, &[]).is_some(),
+            "lookup_for_file must recover from corrupt PlanBin section via JSON"
+        );
+        // 12b. Corrupt Vec<Content> section (length-valid) and trigger lazy decode via body-only edit.
+        let mut corrupt_read = good_raw.bytes.clone();
+        for b in &mut corrupt_read[good_raw.read_range.clone()] {
+            *b ^= 0xff;
+        }
+        std::fs::write(&first_src, "import Init\ndef m0 := 42 -- body edit\n").unwrap();
+        std::fs::write(&bin_path, &corrupt_read).unwrap();
+        assert!(lookup(&entry, &given).is_some(), "corrupt Vec<Content> section must recover via JSON");
+        std::fs::write(&bin_path, &corrupt_read).unwrap();
+        assert!(
+            lookup_for_file(&plans_dir, &ctx, &first_src, &given, &[]).is_some(),
+            "lookup_for_file must recover from corrupt Vec<Content> section via JSON"
+        );
+        std::fs::write(&first_src, "import Init\ndef m0 := 0\n").unwrap();
     }
 }
