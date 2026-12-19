@@ -15,8 +15,41 @@ use std::process::{Child, Command, Stdio};
 pub(crate) enum Component { Str(String), Num(u64) }
 pub(crate) type WireName = Vec<Component>;
 
-/// Definitions exported as axioms, shared between artifact bookkeeping and replay requests.
-pub(crate) type HiddenNames = std::sync::Arc<[WireName]>;
+/// Keep the dependency registry in its wire format. Forks, image loads and retries can
+/// forward a module's names without retaining a separate allocation per component.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct HiddenNames(std::sync::Arc<[u8]>);
+
+impl Serialize for HiddenNames {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        bytes::serialize(&self.0, s)
+    }
+}
+
+impl<'de> Deserialize<'de> for HiddenNames {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(Self(bytes::deserialize(d)?.into()))
+    }
+}
+
+impl From<Vec<WireName>> for HiddenNames {
+    fn from(names: Vec<WireName>) -> Self {
+        if names.is_empty() { return Self::default(); }
+        Self(bincode::serialize(&names).expect("encode exported names").into())
+    }
+}
+
+impl HiddenNames {
+    pub(crate) fn is_empty(&self) -> bool { self.0.is_empty() }
+
+    fn register(&self, input: &mut leap_kernel::parse::Input, module: u32) -> Result<(), String> {
+        if self.is_empty() { return Ok(()); }
+        let names: Vec<WireName> = bincode::deserialize(&self.0).map_err(|e| format!("exported names for module {module}: {e}"))?;
+        let keys: Vec<_> = names.iter().map(|n| kernel_name(input, n)).collect();
+        input.register_unexposed_defs(module, &keys).map_err(|e| e.to_string())
+    }
+}
+
 pub(crate) type HiddenByModule = im::OrdMap<u32, HiddenNames>;
 
 fn name(st: &Store, n: Name) -> WireName {
@@ -5233,8 +5266,7 @@ fn write_bootstrap_image_bounded(
 /// Resolve display names against this image's installed rows, including renamed copies.
 fn register_hidden(input: &mut leap_kernel::parse::Input, entries: Vec<(u32, HiddenNames)>) -> Result<(), String> {
     for (mod_idx, names) in entries {
-        let k_names: Vec<_> = names.iter().map(|n| kernel_name(input, n)).collect();
-        input.register_unexposed_defs(mod_idx, &k_names).map_err(|e| e.to_string())?;
+        names.register(input, mod_idx)?;
     }
     Ok(())
 }
@@ -5250,9 +5282,8 @@ fn register_prefix_unexposed(
     }
     let in_prefix: rustc_hash::FxHashSet<u32> = prefix.iter().map(|(m, _)| m.index).collect();
     for (mod_idx, names) in unexposed_defs {
-        if in_prefix.contains(mod_idx) && !names.is_empty() {
-            let k_names: Vec<_> = names.iter().map(|n| kernel_name(&mut kernel.input, n)).collect();
-            kernel.input.register_unexposed_defs(*mod_idx, &k_names).map_err(|e| e.to_string())?;
+        if in_prefix.contains(mod_idx) {
+            names.register(&mut kernel.input, *mod_idx)?;
         }
     }
     Ok(())
@@ -5275,8 +5306,7 @@ fn replay_bootstrap_sections(
         m.with_kernel_axioms(&mut kernel.input, &seen, |input, m| input.import_module_artifact(m, bytes, hash))
             .map(|_| ()).map_err(|e| e.to_string())?;
         if let Some(ns) = unexposed_defs.get(&m.index) {
-            let k_names: Vec<_> = ns.iter().map(|n| kernel_name(&mut kernel.input, n)).collect();
-            kernel.input.register_unexposed_defs(m.index, &k_names).map_err(|e| e.to_string())?;
+            ns.register(&mut kernel.input, m.index)?;
         }
         Ok(())
     };
@@ -5411,11 +5441,7 @@ fn read_section_bytes(at: &SectionAt) -> Result<Vec<u8>, String> {
 fn import_section(kernel: &mut Kernel, module: &NativeModule, at: &SectionAt) -> Result<(), String> {
     let bytes = read_section_bytes(at)?;
     module.with_kernel(&mut kernel.input, |input, m| input.import_module_artifact(m, &bytes, at.hash)).map(|_| ()).map_err(|e| e.to_string())?;
-    if !module.unexposed_defs.is_empty() {
-        let k_names: Vec<_> = module.unexposed_defs.iter().map(|n| kernel_name(&mut kernel.input, n)).collect();
-        kernel.input.register_unexposed_defs(module.index, &k_names).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    module.unexposed_defs.register(&mut kernel.input, module.index)
 }
 
 fn release_checking_memory(kernel: &mut Kernel) -> Result<(), String> {

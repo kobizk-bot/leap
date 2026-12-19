@@ -6272,7 +6272,7 @@ mod tests {
         assert_eq!(defs.len(), 2);
         for (i, module) in [(0, "M0"), (1, "M1")] {
             use crate::kernel::worker::Component::Str;
-            assert_eq!(&*defs[&i], &[vec![Str(module.into()), Str("hidden".into())]]);
+            assert_eq!(defs[&i], crate::kernel::worker::HiddenNames::from(vec![vec![Str(module.into()), Str("hidden".into())]]));
         }
 
         // 4. Compare loaded environments and infos.
