@@ -103,6 +103,7 @@ enum EvacHead {
     Var(u32, ValRef),
     Local(u32),
     Proj(Name, u32, ValRef),
+    Stuck(ValRef),
 }
 
 enum EvacVal {
@@ -271,6 +272,10 @@ impl Engine<'_> {
                         mix(&mut h, 14);
                         mix(&mut h, pack(n, idx));
                         mix(&mut h, self.val_fingerprint(r, depth - 1));
+                    }
+                    Head::Stuck(f) => {
+                        mix(&mut h, 15);
+                        mix(&mut h, self.val_fingerprint(f, depth - 1));
                     }
                 }
                 let spn = self.s.spines[sp as usize];
@@ -629,7 +634,7 @@ impl Engine<'_> {
                                                 work.push(EvacWork::Val(ty, false));
                                             }
                                         }
-                                        Head::Proj(_, _, r) => {
+                                        Head::Proj(_, _, r) | Head::Stuck(r) => {
                                             if (r.0 as usize) >= vals_mark && !seen_vals.contains_key(&r.0) {
                                                 work.push(EvacWork::Val(r, false));
                                             }
@@ -680,6 +685,7 @@ impl Engine<'_> {
                                         Head::Var(lv, ty) => EvacHead::Var(lv, resolve_v(ty)),
                                         Head::Local(id) => EvacHead::Local(id),
                                         Head::Proj(n, i, r) => EvacHead::Proj(n, i, resolve_v(r)),
+                                        Head::Stuck(f) => EvacHead::Stuck(resolve_v(f)),
                                     };
                                     let spn = s.spines[sp as usize];
                                     let args =
@@ -961,6 +967,13 @@ impl Engine<'_> {
                                         ValRef::Plan(j) => new_vals[j],
                                     };
                                     Head::Proj(n, i, rr)
+                                }
+                                EvacHead::Stuck(f) => {
+                                    let ff = match f {
+                                        ValRef::Pre(vv) => vv,
+                                        ValRef::Plan(j) => new_vals[j],
+                                    };
+                                    Head::Stuck(ff)
                                 }
                             };
                             let resolved_args = resolve_values(args, &new_vals);
@@ -1503,7 +1516,7 @@ impl Engine<'_> {
                         && match head {
                             Head::Var(_, ty) => value(ty),
                             Head::Local(i) => (i as usize) < s.locals.len(),
-                            Head::Proj(_, _, r) => value(r),
+                            Head::Proj(_, _, r) | Head::Stuck(r) => value(r),
                             Head::Const(_, l, _) => list(l),
                         }
                 }

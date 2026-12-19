@@ -186,6 +186,8 @@ pub(crate) struct UserCache {
     modules: PathBuf,
     stamps_dir: Option<PathBuf>,
     file_stamps: RwLock<Option<FileStampStore>>,
+    /// The index of an archive being admitted, read where the cache's own has no entry ([`UserCache::with_staged`]).
+    staged: Option<PathBuf>,
 }
 
 impl Drop for UserCache {
@@ -226,7 +228,16 @@ pub(crate) struct CandidateEntry {
     norm_src: PathBuf,
     path_dependent: bool,
     pub(crate) from_stand_in: bool,
+    stand_in: Option<bool>,
     pub(crate) self_digests: Option<crate::build::interface::SelfDigests>,
+}
+
+impl CandidateEntry {
+    /// Whether validating this candidate can consult the workspace's `FileStampStore` (`verify_blake3`).
+    pub(crate) fn needs_file_stamps(&self) -> bool {
+        !self.stock_files_json.is_empty()
+            || self.reads_json.iter().any(|r| r.get("hash").is_some_and(|h| h.is_string()))
+    }
 }
 
 /// What the cache has for a module's key.
@@ -245,6 +256,8 @@ pub(crate) struct Entry {
     /// Whether the entry depends on an absolute file outside the workspace/package tree (e.g. a toolchain binary):
     /// reusable across worktrees on the same machine, omitted from portable release dependency packs.
     pub(crate) has_external_abs: bool,
+    /// Cached stand-in origin flag (`Origin::StandIn`) when recorded in the index entry, avoiding per-hit artifact opens.
+    pub(crate) stand_in: Option<bool>,
     /// Cached per-level interface digests (`pub`, `meta`, `all`) when recorded by the producer.
     pub(crate) self_digests: Option<crate::build::interface::SelfDigests>,
 }
@@ -273,7 +286,18 @@ impl UserCache {
             modules,
             stamps_dir,
             file_stamps: RwLock::new(None),
+            staged: None,
         }
+    }
+
+    /// The user's cache with `staged`, the index entries of a downloaded archive not yet admitted, read where its own
+    /// index has none: what a lookup of the archive's package's modules finds once it is admitted, from which `leap cache
+    /// get` computes the keys it admits. It keeps no file stamps.
+    pub(crate) fn with_staged(staged: PathBuf) -> UserCache {
+        let mut cache = UserCache::open();
+        cache.stamps_dir = None;
+        cache.staged = Some(staged);
+        cache
     }
 
     /// Preload the workspace's settled file-stamp cache before a parallel lookup batch.
@@ -520,6 +544,7 @@ impl UserCache {
             stock_files,
             path_dependent: cand.path_dependent,
             has_external_abs,
+            stand_in: cand.stand_in,
             self_digests: cand.self_digests,
         })
     }
@@ -551,12 +576,17 @@ impl UserCache {
         let artifact = crate::artifact::of_hex(entry["artifact"].as_str().expect("an index entry's artifact"))
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let stored = crate::artifact::path(&self.read_store, &artifact);
-        if !stored.is_file() {
+        if !stored.is_file() || crate::build::partial::evicted(&artifact, &stored) {
             return None;
         }
         let reads_json = entry["reads"].as_array().expect("an index entry's reads").clone();
         let messages = entry["messages"].as_str().expect("an index entry's messages").to_owned();
         let self_digests = entry.get("self_digests").and_then(|v| serde_json::from_value(v.clone()).ok());
+        let stand_in = if from_stand_in {
+            Some(true)
+        } else {
+            entry.get("stand_in").and_then(|v| v.as_bool())
+        };
         Some(CandidateEntry {
             artifact,
             messages,
@@ -565,6 +595,7 @@ impl UserCache {
             norm_src: source.to_path_buf(),
             path_dependent,
             from_stand_in,
+            stand_in,
             self_digests,
         })
     }
@@ -605,12 +636,20 @@ impl UserCache {
     }
 
     fn read_index(&self, key: &Hash) -> Option<(PathBuf, serde_json::Value)> {
-        let path = self.read_index.join(crate::artifact::hex(key));
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        let read = |path: PathBuf| match std::fs::read_to_string(&path) {
+            Ok(text) => Some((path, text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => panic!("{}: {e}", path.display()),
         };
+        let name = crate::artifact::hex(key);
+        let local = self.read_index.join(&name);
+        // An archive's staged entry is read where the cache has none, and over a path-dependent marker, which admitting
+        // the archive replaces with it ([`yields_to`]).
+        let path = match self.staged.as_ref().map(|dir| dir.join(&name)).filter(|staged| staged.exists()) {
+            Some(staged) if !local.exists() || yields_to(&local, &staged) => staged,
+            _ => local,
+        };
+        let (path, text) = read(path)?;
         let entry: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         Some((path, entry))
     }
@@ -643,7 +682,7 @@ impl UserCache {
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         // An artifact the store no longer has (pruned) leaves the module to build.
         let stored = crate::artifact::path(&self.read_store, &artifact);
-        if !stored.is_file() { return None; }
+        if !stored.is_file() || crate::build::partial::evicted(&artifact, &stored) { return None; }
         let (reads, missing_reads, has_external_abs) = self.validate_reads(
             entry["reads"].as_array().expect("an index entry's reads"),
             source,
@@ -651,6 +690,11 @@ impl UserCache {
             expected_source_path.is_some(),
         )?;
         let self_digests = entry.get("self_digests").and_then(|v| serde_json::from_value(v.clone()).ok());
+        let stand_in = if !stock_files.is_empty() {
+            Some(true)
+        } else {
+            entry.get("stand_in").and_then(|v| v.as_bool())
+        };
         Some(Entry {
             artifact,
             messages: entry["messages"].as_str().expect("an index entry's messages").to_owned(),
@@ -659,6 +703,7 @@ impl UserCache {
             stock_files,
             path_dependent,
             has_external_abs,
+            stand_in,
             self_digests,
         })
     }
@@ -876,6 +921,9 @@ impl UserCache {
         self_digests: Option<crate::build::interface::SelfDigests>,
     ) {
         let mut entry = serde_json::json!({"artifact": crate::artifact::hex(artifact), "messages": messages, "reads": recorded_reads});
+        if let Ok(origin) = crate::artifact::Artifact::read_origin(&crate::artifact::path(&self.store, artifact)) {
+            entry["stand_in"] = serde_json::Value::Bool(origin == crate::artifact::Origin::StandIn);
+        }
         if let Some(d) = self_digests {
             entry["self_digests"] = serde_json::to_value(d).expect("self_digests");
         }
@@ -1270,6 +1318,64 @@ pub(crate) fn canonical_path(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| normalize_source(path))
 }
 
+/// Normalize and canonicalize each path in `sources`, caching canonicalized parent directories
+/// so symlinked package/workspace roots are resolved once per unique parent instead of repeating
+/// `std::fs::canonicalize` for every file. Produces the exact same `(norm_src, real_src)` pair as
+/// `(normalize_source(p), canonical_path(&norm_src))`.
+pub(crate) fn canonicalize_sources(sources: &[&Path]) -> Vec<(PathBuf, PathBuf)> {
+    use std::path::Component;
+    if sources.len() <= 8 {
+        return sources
+            .iter()
+            .map(|p| {
+                let norm = normalize_source(p);
+                let real = canonical_path(&norm);
+                (norm, real)
+            })
+            .collect();
+    }
+    fn split_normal(p: &Path) -> Option<(&Path, &std::ffi::OsStr, bool)> {
+        let bytes = p.as_os_str().as_encoded_bytes();
+        let trailing_slash = bytes.ends_with(b"/");
+        let mut comps = p.components();
+        let last = comps.next_back()?;
+        let Component::Normal(name) = last else { return None };
+        let parent = comps.as_path();
+        if parent.as_os_str().is_empty() {
+            return None;
+        }
+        Some((parent, name, trailing_slash))
+    }
+    let norms: Vec<PathBuf> = super::par::map(sources, |p| normalize_source(p));
+    let mut unique_parents: Vec<&Path> = Vec::new();
+    let mut seen_parents: rustc_hash::FxHashSet<&Path> = rustc_hash::FxHashSet::default();
+    for norm in &norms {
+        if let Some((parent, _, _)) = split_normal(norm)
+            && seen_parents.insert(parent)
+        {
+            unique_parents.push(parent);
+        }
+    }
+    let resolved_parents = super::par::map(&unique_parents, |dir| std::fs::canonicalize(dir).ok());
+    let parent_map: rustc_hash::FxHashMap<&Path, Option<PathBuf>> =
+        unique_parents.into_iter().zip(resolved_parents).collect();
+    let reals: Vec<PathBuf> = super::par::map(&norms, |norm| {
+        if let Some((parent, name, trailing_slash)) = split_normal(norm)
+            && let Some(Some(real_parent)) = parent_map.get(parent)
+        {
+            let candidate = real_parent.join(name);
+            if let Ok(meta) = std::fs::symlink_metadata(&candidate)
+                && !meta.file_type().is_symlink()
+                && (!trailing_slash || meta.is_dir())
+            {
+                return candidate;
+            }
+        }
+        canonical_path(norm)
+    });
+    norms.into_iter().zip(reals).collect()
+}
+
 fn key_for_path(key: &Hash, source: &Path, real_source: &Path) -> Hash {
     let mut h = blake3::Hasher::new_derive_key("leap module cache v3: path");
     h.update(key);
@@ -1297,12 +1403,12 @@ fn stand_in_key(key: &Hash, workspace: &Path, source: &Path, real_source: &Path)
 /// Whether the artifact `artifact` in `cache`'s store is a stand-in of stock's build of the module.
 pub(crate) fn stand_in_artifact(cache: &UserCache, artifact: &Hash) -> bool {
     let path = crate::artifact::path(cache.store(), artifact);
-    crate::artifact::Artifact::map(&path, artifact).is_ok_and(|a| a.header.origin == crate::artifact::Origin::StandIn)
+    crate::artifact::Artifact::read_origin(&path).is_ok_and(|o| o == crate::artifact::Origin::StandIn)
 }
 
 /// Whether the artifact of `entry` is a stand-in of stock's build of the module (converted from its `.olean`).
 pub(crate) fn stand_in(cache: &UserCache, entry: &Entry) -> bool {
-    stand_in_artifact(cache, &entry.artifact)
+    entry.stand_in.unwrap_or_else(|| stand_in_artifact(cache, &entry.artifact))
 }
 
 fn leap_built_artifact(cache: &UserCache, artifact: &Hash) -> bool {
@@ -1332,7 +1438,12 @@ fn relative(dir: &Path, path: &Path) -> PathBuf {
 /// `to` as a hard link to `from`, or a copy across filesystems or where the link is refused (`fs.protected_hardlinks`,
 /// when another user owns `from`), unless it exists; a copy is written beside its place and renamed into it.
 fn link(from: &Path, to: &Path) {
-    if to.exists() { return; }
+    if let Ok(had) = std::fs::metadata(to) {
+        // A partial artifact's prefix there (`build::partial`) yields to the whole artifact, renamed over it, so that what
+        // a reader mapped of the prefix stays as it was; else the file there stays.
+        if std::fs::metadata(from).is_ok_and(|m| m.len() > had.len()) { replace(from, to); }
+        return;
+    }
     let dir = to.parent().expect("a store's directory");
     std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     match std::fs::hard_link(from, to) {
@@ -1345,6 +1456,19 @@ fn link(from: &Path, to: &Path) {
         }
         Err(e) => panic!("{}: {e}", to.display()),
     }
+}
+
+/// `to`, an artifact's file, replaced by `from`, the same artifact's: a link of it (a copy across filesystems), renamed
+/// over `to`.
+fn replace(from: &Path, to: &Path) {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let staging = to.with_extension(format!("{}-{n}.whole", std::process::id()));
+    let made = std::fs::hard_link(from, &staging).or_else(|e| match e.kind() {
+        std::io::ErrorKind::CrossesDevices | std::io::ErrorKind::PermissionDenied => std::fs::copy(from, &staging).map(|_| ()),
+        _ => Err(e),
+    });
+    made.and_then(|()| std::fs::rename(&staging, to)).unwrap_or_else(|e| panic!("{}: {e}", to.display()));
 }
 
 #[cfg(test)]
@@ -2093,6 +2217,7 @@ mod tests {
                 read_modules: root.join("modules"),
                 stamps_dir: Some(stamps_dir.clone()),
                 file_stamps: std::sync::RwLock::new(None),
+                staged: None,
             };
             uc.preload_stamps(&ws);
             assert!(uc.file_stamps.read().unwrap().is_some());
@@ -2155,6 +2280,7 @@ mod tests {
             read_modules: root.join("modules"),
             stamps_dir: None,
             file_stamps: std::sync::RwLock::new(None),
+            staged: None,
         };
         let build = root.join("build");
         let ws = root.join("ws");
@@ -2226,6 +2352,7 @@ mod tests {
             read_modules: root.join("modules"),
             stamps_dir: None,
             file_stamps: std::sync::RwLock::new(None),
+            staged: None,
         };
         for d in [&ws.join("Pkg"), &build, &cache.store, &cache.index, &cache.modules] {
             std::fs::create_dir_all(d).unwrap();
@@ -2398,6 +2525,137 @@ mod tests {
         assert!(ext_hit.has_external_abs);
         std::fs::write(&tool_bin, b"cadical-v2").unwrap();
         assert!(cache.lookup_in(&key_ext, &src2, &wt2.join("app"), false).is_none());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn canonicalize_sources_matches_per_path_across_symlinks_and_missing() {
+        let root = std::env::temp_dir().join(format!("leap-canon-sources-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir_a = root.join("real/sub");
+        let dir_b = root.join("other");
+        std::fs::create_dir_all(&dir_a).unwrap();
+        std::fs::create_dir_all(&dir_b).unwrap();
+        let link_dir = root.join("link_sub");
+        std::os::unix::fs::symlink(&dir_a, &link_dir).unwrap();
+
+        let mut owned = Vec::new();
+        for i in 0..10 {
+            let f = dir_a.join(format!("Mod{i}.lean"));
+            std::fs::write(&f, format!("def x{i} := {i}\n")).unwrap();
+            owned.push(f);
+        }
+        // Symlinked parent directory, symlinked file itself, `..` segment, and missing file.
+        owned.push(link_dir.join("Mod0.lean"));
+        let link_file = dir_b.join("Alias.lean");
+        std::os::unix::fs::symlink(dir_a.join("Mod1.lean"), &link_file).unwrap();
+        owned.push(link_file);
+        owned.push(dir_a.join("../sub/Mod2.lean"));
+        owned.push(dir_a.join("Missing.lean"));
+        owned.push(root.join("no_such_dir/Missing.lean"));
+
+        let refs: Vec<&std::path::Path> = owned.iter().map(std::path::PathBuf::as_path).collect();
+        let batch = super::canonicalize_sources(&refs);
+        assert_eq!(batch.len(), refs.len());
+        for (p, got) in refs.iter().zip(batch) {
+            let norm = super::normalize_source(p);
+            let real = super::canonical_path(&norm);
+            assert_eq!(got, (norm, real), "mismatch for {}", p.display());
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn candidate_needs_file_stamps_reflects_hashed_reads_and_stock_files() {
+        let root = std::env::temp_dir().join(format!("leap-cand-stamps-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cache = UserCache::open_in(root.join("cache"), None);
+        let build = root.join("build");
+        std::fs::create_dir_all(&build).unwrap();
+        let src = root.join("M.lean");
+        std::fs::write(&src, "def a := 1\n").unwrap();
+        let read_file = root.join("data.txt");
+        std::fs::write(&read_file, "hello").unwrap();
+        let missing_file = root.join("absent.txt");
+        let art = *blake3::hash(b"dummy-artifact").as_bytes();
+        let art_path = crate::artifact::path(&build, &art);
+        std::fs::create_dir_all(art_path.parent().unwrap()).unwrap();
+        std::fs::write(&art_path, b"dummy-artifact").unwrap();
+
+        let norm = super::normalize_source(&src);
+        let real = super::canonical_path(&norm);
+        let ws = super::canonical_path(&root);
+
+        let k_none = [91; 32];
+        assert!(cache.record(&[90; 32], &k_none, &art, "", &[], &src, &root, &build, false));
+        let c_none = cache.read_candidate(&k_none, &norm, &real, &ws, false).expect("candidate without reads");
+        assert!(!c_none.needs_file_stamps());
+
+        let k_miss = [92; 32];
+        assert!(cache.record(&[90; 32], &k_miss, &art, "", &[src_read(missing_file)], &src, &root, &build, false));
+        let c_miss = cache.read_candidate(&k_miss, &norm, &real, &ws, false).expect("candidate with missing read only");
+        assert!(!c_miss.needs_file_stamps());
+
+        let k_read = [93; 32];
+        assert!(cache.record(&[90; 32], &k_read, &art, "", &[src_read(read_file)], &src, &root, &build, false));
+        let c_read = cache.read_candidate(&k_read, &norm, &real, &ws, false).expect("candidate with hashed read");
+        assert!(c_read.needs_file_stamps());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stand_in_flag_is_cached_in_index_and_falls_back_to_read_origin() {
+        use crate::artifact::{Artifact, Header, Origin, Section};
+        let root = std::env::temp_dir().join(format!("leap-user-cache-origin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cache = UserCache::open_in(root.clone(), None);
+        let build = root.join("build");
+        let ws = root.join("ws");
+        for dir in [&cache.store, &cache.index, &cache.modules, &build, &ws] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let src = ws.join("M.lean");
+        std::fs::write(&src, "def x := 1\n").unwrap();
+        let olean = ws.join("M.olean");
+        std::fs::write(&olean, b"stock-olean").unwrap();
+        let olean_hash = *blake3::hash(b"stock-olean").as_bytes();
+
+        let mk_art = |origin: Origin, body: &[u8]| {
+            let hdr = Header { module: "M".into(), origin, base: [1; 32], direct: Vec::new() };
+            crate::artifact::store(&build, &hdr, &[], &[(Section::Constants, body)]).unwrap()
+        };
+        let built_art = mk_art(Origin::Built, b"built");
+        let standin_art = mk_art(Origin::StandIn, b"standin");
+        let boot_art = mk_art(Origin::Bootstrap, b"boot");
+
+        assert_eq!(Artifact::read_origin(&crate::artifact::path(&build, &built_art)).unwrap(), Origin::Built);
+        assert_eq!(Artifact::read_origin(&crate::artifact::path(&build, &standin_art)).unwrap(), Origin::StandIn);
+        assert_eq!(Artifact::read_origin(&crate::artifact::path(&build, &boot_art)).unwrap(), Origin::Bootstrap);
+
+        let key_built = [90; 32];
+        assert!(cache.record(&[91; 32], &key_built, &built_art, "", &[], &src, &ws, &build, false));
+        let hit_built = cache.lookup_in(&key_built, &src, &ws, false).unwrap();
+        assert_eq!(hit_built.stand_in, Some(false));
+        assert!(!super::stand_in(&cache, &hit_built));
+
+        let key_standin = [92; 32];
+        assert!(cache.record_stand_in(&[93; 32], &key_standin, &standin_art, "", &src, &ws, &[(olean, olean_hash)], &build));
+        let hit_standin = cache.lookup_in(&key_standin, &src, &ws, false).unwrap();
+        assert_eq!(hit_standin.stand_in, Some(true));
+        assert!(super::stand_in(&cache, &hit_standin));
+
+        // Legacy index entry without `"stand_in"` falls back to `Artifact::read_origin`.
+        let key_legacy = [94; 32];
+        cache.write_index(&key_legacy, &serde_json::json!({
+            "artifact": crate::artifact::hex(&standin_art),
+            "messages": "",
+            "reads": [],
+        }));
+        let hit_legacy = cache.lookup_in(&key_legacy, &src, &ws, false).unwrap();
+        assert_eq!(hit_legacy.stand_in, None);
+        assert!(super::stand_in(&cache, &hit_legacy));
 
         let _ = std::fs::remove_dir_all(&root);
     }

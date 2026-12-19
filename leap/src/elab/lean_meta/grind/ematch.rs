@@ -39,17 +39,32 @@ fn goal_args<'a>(a: Obj<Choice>, b: Obj<lean::Expr>, e: Obj<lean::Expr>, c: Goal
 type Choice = lean::GrindEMatchChoice;
 type ResultChoice = IoResult<Opt<Choice>>;
 
+/// Result of matching a single argument: either a direct `Option<Obj<Choice>>` without allocating an `IoResult`,
+/// or a Lean-returned `Obj<ResultChoice>` (e.g. an error or fallback result).
+enum MatchOut {
+    Ok(Option<Obj<Choice>>),
+    Raw(Obj<ResultChoice>),
+}
+
 fn some_choice(c: Obj<Choice>) -> Obj<ResultChoice> {
     Obj::<IoResult<Opt<Choice>>>::ok(Obj::<Opt<Choice>>::some(c))
 }
 
-fn constraint(
-    c: Ref<Choice>,
+fn into_result(out: MatchOut) -> Obj<ResultChoice> {
+    match out {
+        MatchOut::Ok(Some(c)) => some_choice(c),
+        MatchOut::Ok(None) => Obj::<IoResult<Opt<Choice>>>::ok(Obj::none()),
+        MatchOut::Raw(raw) => raw,
+    }
+}
+
+fn constraint_in_place(
+    c: Obj<Choice>,
     gen_info: Option<Ref<Any>>,
     p: Ref<lean::Expr>,
     k: Option<Ref<Nat>>,
     e: Ref<lean::Expr>,
-) -> Obj<ResultChoice> {
+) -> Obj<Choice> {
     let gen_info = match gen_info {
         Some(info) => Obj::<Opt<Any>>::some(info.to_owned()),
         None => Obj::none(),
@@ -63,35 +78,129 @@ fn constraint(
         ),
         None => Obj::<lean::GrindEMatchCnstr>::match_(gen_info, p.to_owned(), e.to_owned()),
     };
-    let mut choice = c.copy_ctor().into_mut();
-    let prior = choice.get().cnstrs().to_owned();
-    choice.set_cnstrs(Obj::<List<lean::GrindEMatchCnstr>>::cons(cnstr, prior));
-    some_choice(choice.into_obj())
+    let mut choice = c.into_mut();
+    choice.update_cnstrs(|prior| Obj::<List<lean::GrindEMatchCnstr>>::cons(cnstr, prior));
+    choice.into_obj()
+}
+
+/// Resolve and cache the closed `EMatch.unassigned` marker expression so `assign?` can test pointer equality
+/// (`isSameExpr v unassigned`) directly in Rust without invoking Lean IR.
+fn ematch_unassigned<C: Core>(rt: &mut Rt<H<C>>) -> R<Option<Obj<lean::Expr>>> {
+    if let Some(u) = &rt.host.ematch_unassigned {
+        return Ok(Some(u.clone()));
+    }
+    let Some(id) = rt.find_str("_private.Lean.Meta.Tactic.Grind.EMatch.0.Lean.Meta.Grind.EMatch.unassigned") else {
+        return Ok(None);
+    };
+    if matches!(rt.fns[id as usize].kind, lean_rt::interp::Kind::Missing) {
+        return Ok(None);
+    }
+    let u: Obj<lean::Expr> = rt.call_objs(id, Vec::new())?.downcast().map_err(lean_rt::interp::Trap)?;
+    rt.host.ematch_unassigned = Some(u.clone());
+    Ok(Some(u))
+}
+
+/// Native `Lean.Meta.Grind.EMatch.assign?`: updates `c.assignment[bidx]` in-place when unassigned, or checks
+/// `Grind.isEqv` via `nodes::equal_roots` directly on `goal.to_goal_state().enode_map()`.
+fn assign_native<C: Core>(
+    rt: &mut Rt<H<C>>,
+    c: Obj<Choice>,
+    idx: Ref<Nat>,
+    e: Ref<lean::Expr>,
+    context: GoalArgs<'_>,
+) -> R<MatchOut> {
+    let Some(bidx) = idx.to_machine::<usize>() else {
+        return Ok(MatchOut::Raw(goal_call!(rt, calls::ematch_assign, context, c, idx, e.to_owned())?));
+    };
+    let Some(unassigned) = ematch_unassigned(rt)? else {
+        return Ok(MatchOut::Raw(goal_call!(rt, calls::ematch_assign, context, c, idx, e.to_owned())?));
+    };
+    let action = {
+        let assign = c.borrow().assignment();
+        let Some(v) = assign.get(bidx) else {
+            return Ok(MatchOut::Raw(goal_call!(rt, calls::ematch_assign, context, c, idx, e.to_owned())?));
+        };
+        if v.same(unassigned.borrow()) {
+            0u8
+        } else if v.same(e) {
+            1u8
+        } else {
+            let map = context.goal.get(rt).to_goal_state().enode_map();
+            if nodes::equal_roots(map, v, e) { 1u8 } else { 2u8 }
+        }
+    };
+    match action {
+        0 => {
+            let mut cm = c.into_mut();
+            cm.update_assignment(|mut arr| {
+                arr.put(bidx, e.to_owned());
+                arr
+            });
+            Ok(MatchOut::Ok(Some(cm.into_obj())))
+        }
+        1 => Ok(MatchOut::Ok(Some(c))),
+        _ => Ok(MatchOut::Ok(None)),
+    }
+}
+
+/// Native `Lean.Meta.Grind.groundPattern?`: `Expr.annotation? `grind.ground_pat e`.
+fn ground_pattern_native<'a, C: Core>(rt: &mut Rt<H<C>>, p: Ref<'a, lean::Expr>) -> R<Option<Ref<'a, lean::Expr>>> {
+    let ExprView::Mdata(v) = p.view(rt)? else { return Ok(None) };
+    let data = v.data(rt)?;
+    let Some((pair, tail)) = data.uncons() else { return Ok(None) };
+    if !tail.is_scalar() {
+        return Ok(None);
+    }
+    let lean_rt::views::NameView::Str(leaf) = pair.fst().view() else { return Ok(None) };
+    if leaf.str().bytes() != b"ground_pat" {
+        return Ok(None);
+    }
+    let lean_rt::views::NameView::Str(pre) = leaf.pre().view() else { return Ok(None) };
+    if !pre.pre().is_scalar() || pre.str().bytes() != b"grind" {
+        return Ok(None);
+    }
+    let lean_rt::views::DataValueView::OfBool(b) = pair.snd().view() else { return Ok(None) };
+    if !b.v() {
+        return Ok(None);
+    }
+    Ok(Some(v.expr(rt)?))
 }
 
 fn match_ground<C: Core>(
     rt: &mut Rt<H<C>>,
-    c: Ref<Choice>,
+    c: Obj<Choice>,
     p: Ref<lean::Expr>,
     e: Ref<lean::Expr>,
     gen_info: Option<Ref<Any>>,
     context: GoalArgs<'_>,
-) -> R<Obj<ResultChoice>> {
-    let out = goal_call!(rt, calls::ematch_match_ground_pattern, context, p.to_owned(), e.to_owned())?;
-    let Some(matched) = out.borrow().ok() else {
-        return Ok(out.rethrow());
+) -> R<MatchOut> {
+    // `matchGroundPattern`: when `!p.hasLevelMVar`, `isEqv p e` short-circuits `<||> isDefEq`.
+    let has_lmvar = (super::super::handles::expr_flags(rt, p.erase())? >> 42) & 1 != 0;
+    let matched_fast = !has_lmvar && {
+        let map = context.goal.get(rt).to_goal_state().enode_map();
+        nodes::equal_roots(map, p, e)
     };
-    if matched.obj_tag() == 0 {
-        return Ok(Obj::<IoResult<Opt<Choice>>>::ok(Obj::none()));
+    if !matched_fast {
+        let out = goal_call!(rt, calls::ematch_match_ground_pattern, context, p.to_owned(), e.to_owned())?;
+        let Some(matched) = out.borrow().ok() else {
+            return Ok(MatchOut::Raw(out.rethrow()));
+        };
+        if matched.obj_tag() == 0 {
+            return Ok(MatchOut::Ok(None));
+        }
     }
     match gen_info {
-        None => Ok(some_choice(c.to_owned())),
-        Some(info) => goal_call!(rt, calls::gen_pattern_assign, context, info, c.to_owned(), e.to_owned()),
+        None => Ok(MatchOut::Ok(Some(c))),
+        Some(info) => Ok(MatchOut::Raw(goal_call!(rt, calls::gen_pattern_assign, context, info, c, e.to_owned())?)),
     }
 }
 
 /// `isPatternDontCare e`: `e == Expr.const (Name.mkSimple "[grind_dontcare]") []`.
 fn is_pattern_dont_care_native<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_, lean::Expr>) -> R<bool> {
+    let er = p.erase();
+    if !er.is_external() && er.obj_tag() != 4 {
+        return Ok(false);
+    }
     let ExprView::Const(v) = p.view(rt)? else { return Ok(false) };
     if !v.us(rt)?.is_scalar() {
         return Ok(false);
@@ -141,6 +250,16 @@ fn classify_app_pattern<C: Core>(rt: &mut Rt<H<C>>, mut p: Ref<'_, lean::Expr>) 
     Ok(AppPattern::None)
 }
 
+/// Extract `(inner, k)` from a confirmed `AppPattern::Offset` (`Lean.Grind.offset inner (.lit (.natVal k))`).
+fn offset_pattern_parts<'a, C: Core>(rt: &mut Rt<H<C>>, p: Ref<'a, lean::Expr>) -> R<Option<(Ref<'a, lean::Expr>, Ref<'a, Nat>)>> {
+    let ExprView::App(a2) = p.view(rt)? else { return Ok(None) };
+    let k_expr = a2.arg(rt)?;
+    let ExprView::Lit(lit) = k_expr.view(rt)? else { return Ok(None) };
+    let lean_rt::views::LiteralView::NatVal(k) = lit.field0(rt)?.view() else { return Ok(None) };
+    let ExprView::App(a1) = a2.fn_(rt)?.view(rt)? else { return Ok(None) };
+    Ok(Some((a1.arg(rt)?, k.val())))
+}
+
 /// `Grind.Context.ematchDiag`: 10 object fields followed by 4 Bool scalar fields (`cheapCases`, `reportMVarIssue`,
 /// `debug`, `ematchDiag`). Falls back to `true` if layout ever differs.
 #[inline(always)]
@@ -150,100 +269,106 @@ fn ematch_diag_enabled(grind_ctx: Ref<'_>) -> bool {
 
 fn after_source<C: Core>(
     rt: &mut Rt<H<C>>,
-    c: Ref<Choice>,
-    original: (&Obj<Choice>, &Obj<lean::Expr>, &Obj<lean::Expr>),
+    c: Obj<Choice>,
+    fallback_choice: Option<&Obj<Choice>>,
     p: Ref<lean::Expr>,
     e: Ref<lean::Expr>,
     context: GoalArgs<'_>,
-) -> R<Obj<ResultChoice>> {
+) -> R<MatchOut> {
     match p.view(rt)? {
         ExprView::Bvar(v) => {
             let idx = v.de_bruijn_index(rt)?;
-            return goal_call!(rt, calls::ematch_assign, context, c.to_owned(), idx, e.to_owned());
+            assign_native(rt, c, idx, e, context)
         }
         ExprView::Mdata(_) => {
-            let ground = calls::ground_pattern(rt, p)?;
-            if let Some(inner) = ground.borrow().get() {
+            if let Some(inner) = ground_pattern_native(rt, p)? {
                 return match_ground(rt, c, inner, e, None, context);
             }
-            return Ok(constraint(c, None, p, None, e));
+            Ok(MatchOut::Ok(Some(constraint_in_place(c, None, p, None, e))))
         }
         ExprView::App(_) => match classify_app_pattern(rt, p)? {
-            AppPattern::None => return Ok(constraint(c, None, p, None, e)),
+            AppPattern::None => Ok(MatchOut::Ok(Some(constraint_in_place(c, None, p, None, e)))),
             AppPattern::Offset => {
-                let offset = calls::is_offset_pattern(rt, p.to_owned())?;
-                if let Some(pair) = offset.borrow().get() {
-                    let (inner, k) = (pair.fst(), pair.snd());
+                if let Some((inner, k)) = offset_pattern_parts(rt, p)? {
                     let invalid = matches!(classify_app_pattern(rt, inner)?, AppPattern::Offset)
-                        && calls::is_offset_pattern(rt, inner.to_owned())?.borrow().get().is_some();
+                        && offset_pattern_parts(rt, inner)?.is_some();
                     if invalid || is_pattern_dont_care_native(rt, inner)? {
-                        return rt.fallback_fn(goal_args(original.0.clone(), original.1.clone(), original.2.clone(), context));
+                        let orig_c = fallback_choice.cloned().unwrap_or(c);
+                        return Ok(MatchOut::Raw(rt.fallback_fn(goal_args(orig_c, p.to_owned(), e.to_owned(), context))?));
                     }
-                    return Ok(constraint(c, None, inner, Some(k), e));
+                    return Ok(MatchOut::Ok(Some(constraint_in_place(c, None, inner, Some(k), e))));
                 }
-                return Ok(constraint(c, None, p, None, e));
+                Ok(MatchOut::Ok(Some(constraint_in_place(c, None, p, None, e))))
             }
             AppPattern::Gen => {
                 let generated = calls::is_gen_pattern(rt, p.to_owned())?;
                 if let Some(pair) = generated.borrow().get() {
-                    let (info, p) = (pair.fst(), pair.snd());
-                    match p.view(rt)? {
+                    let (info, inner_p) = (pair.fst(), pair.snd());
+                    match inner_p.view(rt)? {
                         ExprView::Bvar(v) => {
                             let idx = v.de_bruijn_index(rt)?;
-                            let assigned = goal_call!(rt, calls::ematch_assign, context, c.to_owned(), idx, e.to_owned())?;
-                            let Some(choice) = assigned.borrow().ok().and_then(|opt| opt.get()) else {
-                                return Ok(assigned);
+                            let choice = match assign_native(rt, c, idx, e, context)? {
+                                MatchOut::Ok(Some(ch)) => ch,
+                                MatchOut::Ok(None) => return Ok(MatchOut::Ok(None)),
+                                MatchOut::Raw(raw) => match raw.borrow().ok() {
+                                    Some(opt) => match opt.get() {
+                                        Some(ch) => ch.to_owned(),
+                                        None => return Ok(MatchOut::Ok(None)),
+                                    },
+                                    None => return Ok(MatchOut::Raw(raw)),
+                                },
                             };
-                            return goal_call!(rt, calls::gen_pattern_assign, context, info, choice.to_owned(), e.to_owned());
+                            return Ok(MatchOut::Raw(goal_call!(rt, calls::gen_pattern_assign, context, info, choice, e.to_owned())?));
                         }
                         ExprView::Mdata(_) => {
-                            let ground = calls::ground_pattern(rt, p)?;
-                            if let Some(inner) = ground.borrow().get() {
+                            if let Some(inner) = ground_pattern_native(rt, inner_p)? {
                                 return match_ground(rt, c, inner, e, Some(info), context);
                             }
-                            return Ok(constraint(c, Some(info), p, None, e));
+                            return Ok(MatchOut::Ok(Some(constraint_in_place(c, Some(info), inner_p, None, e))));
                         }
-                        ExprView::App(_) if matches!(classify_app_pattern(rt, p)?, AppPattern::Offset) => {
-                            let offset = calls::is_offset_pattern(rt, p.to_owned())?;
-                            if let Some(pair) = offset.borrow().get() {
-                                return Ok(constraint(c, Some(info), pair.fst(), Some(pair.snd()), e));
+                        ExprView::App(_) if matches!(classify_app_pattern(rt, inner_p)?, AppPattern::Offset) => {
+                            if let Some((off_inner, k)) = offset_pattern_parts(rt, inner_p)? {
+                                return Ok(MatchOut::Ok(Some(constraint_in_place(c, Some(info), off_inner, Some(k), e))));
                             }
-                            return Ok(constraint(c, Some(info), p, None, e));
+                            return Ok(MatchOut::Ok(Some(constraint_in_place(c, Some(info), inner_p, None, e))));
                         }
-                        _ => return Ok(constraint(c, Some(info), p, None, e)),
+                        _ => return Ok(MatchOut::Ok(Some(constraint_in_place(c, Some(info), inner_p, None, e)))),
                     }
                 }
-                return Ok(constraint(c, None, p, None, e));
+                Ok(MatchOut::Ok(Some(constraint_in_place(c, None, p, None, e))))
             }
         },
-        _ => return Ok(constraint(c, None, p, None, e)),
+        _ => Ok(MatchOut::Ok(Some(constraint_in_place(c, None, p, None, e)))),
     }
 }
 
 lean_rt::prim! {
     fn match_arg[C: Core](rt: H<C>) for lean_rt::overrides::TacticGrindEMatchGrindEMatchMatchArg => (c, p, e, goal, methods, grind_ctx, grind_state, sym_ctx, sym_state, ctx, state, core_ctx, core_state, _w) -> Obj<ResultChoice> {
-        match_arg_in(rt, c, p, e, GoalArgs { goal, methods, grind_ctx, grind_state, sym_ctx, sym_state, meta: MetaArgs { ctx, state, core_ctx, core_state } })
+        let out = match_arg_opt(rt, c, p.borrow(), e.borrow(), GoalArgs { goal, methods, grind_ctx, grind_state, sym_ctx, sym_state, meta: MetaArgs { ctx, state, core_ctx, core_state } })?;
+        Ok(into_result(out))
     }
 }
 
-fn match_arg_in<C: Core>(
+fn match_arg_opt<C: Core>(
     rt: &mut Rt<H<C>>,
     c: Obj<Choice>,
-    p: Obj<lean::Expr>,
-    e: Obj<lean::Expr>,
+    p: Ref<lean::Expr>,
+    e: Ref<lean::Expr>,
     context: GoalArgs<'_>,
-) -> R<Obj<ResultChoice>> {
-    if is_pattern_dont_care_native(rt, p.borrow())? {
-        return Ok(some_choice(c));
+) -> R<MatchOut> {
+    if is_pattern_dont_care_native(rt, p)? {
+        return Ok(MatchOut::Ok(Some(c)));
     }
     if ematch_diag_enabled(context.grind_ctx) {
-        let saved = goal_call!(rt, calls::ematch_save_source, context, c.clone(), e.borrow())?;
+        let saved = goal_call!(rt, calls::ematch_save_source, context, c.clone(), e)?;
         let Some(choice) = saved.borrow().ok() else {
-            return Ok(saved.rethrow());
+            return Ok(MatchOut::Raw(saved.rethrow()));
         };
-        return after_source(rt, choice, (&c, &p, &e), p.borrow(), e.borrow(), context);
+        let choice_owned = choice.to_owned();
+        drop(saved);
+        return after_source(rt, choice_owned, Some(&c), p, e, context);
     }
-    after_source(rt, c.borrow(), (&c, &p, &e), p.borrow(), e.borrow(), context)
+    after_source(rt, c, None, p, e, context)
 }
 
 lean_rt::prim! {
@@ -252,7 +377,8 @@ lean_rt::prim! {
     }
 }
 
-/// Lean matches the last argument first, carrying each choice to the next argument.
+/// Lean matches the last argument first, carrying each choice to the next argument in place without
+/// allocating intermediate `IoResult`/`Option` wrappers.
 fn match_args_in<C: Core>(
     rt: &mut Rt<H<C>>,
     mut choice: Obj<Choice>,
@@ -266,13 +392,18 @@ fn match_args_in<C: Core>(
             // Lean's app projections supply the diagnostic for a malformed application spine.
             return rt.fallback_fn(goal_args(choice, pattern.to_owned(), term.to_owned(), context));
         };
-        let pattern_arg = pa.arg(rt)?.to_owned();
-        let term_arg = ea.arg(rt)?.to_owned();
-        let out = match_arg_in(rt, choice, pattern_arg, term_arg, context)?;
-        let Some(next) = out.borrow().ok().and_then(|opt| opt.get()) else {
-            return Ok(out);
+        let pattern_arg = pa.arg(rt)?;
+        let term_arg = ea.arg(rt)?;
+        choice = match match_arg_opt(rt, choice, pattern_arg, term_arg, context)? {
+            MatchOut::Ok(Some(next)) => next,
+            MatchOut::Ok(None) => return Ok(Obj::<IoResult<Opt<Choice>>>::ok(Obj::none())),
+            MatchOut::Raw(out) => {
+                let Some(next) = out.borrow().ok().and_then(|opt| opt.get()) else {
+                    return Ok(out);
+                };
+                next.to_owned()
+            }
         };
-        choice = next.to_owned();
         pattern = pa.fn_(rt)?;
         term = ea.fn_(rt)?;
     }

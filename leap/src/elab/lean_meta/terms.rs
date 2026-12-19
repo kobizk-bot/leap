@@ -72,15 +72,17 @@ const PROJ: usize = 11;
 
 /// Standard Lean core predicates passed to `Expr.findImpl?`, matched by closure function ID.
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
 pub(super) enum FindPred {
-    IsMData,
-    IsProj,
-    IsLet,
-    IsDepLet,
-    IsPreMatchCond,
-    IsSimpMatchDiscrsOnly,
-    IsBinderNameHint,
-    IsEtaReducible,
+    IsMData = 0,
+    IsProj = 1,
+    IsLet = 2,
+    IsDepLet = 3,
+    IsPreMatchCond = 4,
+    IsSimpMatchDiscrsOnly = 5,
+    IsBinderNameHint = 6,
+    IsEtaReducible = 7,
+    IsUnnormalizedLevel = 8,
 }
 
 /// The Lean functions the term primitives call, resolved and checked against their declarations at load.
@@ -130,6 +132,10 @@ impl Fns {
             "Lean.Expr.hasBinderNameHint._lam_0", "Lean.Expr.hasBinderNameHint._lam_0._boxed",
         ], FindPred::IsBinderNameHint, true);
         reg(&["Lean.Meta.Sym.isEtaReducible", "Lean.Meta.Sym.isEtaReducible._boxed"], FindPred::IsEtaReducible, false);
+        reg(&[
+            "_private.Lean.Meta.Sym.Util.0.Lean.Meta.Sym.levelsAlreadyNormalized._lam_0",
+            "_private.Lean.Meta.Sym.Util.0.Lean.Meta.Sym.levelsAlreadyNormalized._lam_0._boxed",
+        ], FindPred::IsUnnormalizedLevel, true);
         Fns {
             transform_visit: transform::Visit::resolve(rt),
             sharing: sharing::Functions::resolve(rt),
@@ -1417,30 +1423,148 @@ fn is_binder_name_hint_const(name: Ref<lean::Name>) -> bool {
     leaf.str().bytes() == b"binderNameHint" && matches!(leaf.pre().view(), NameView::Anonymous)
 }
 
+/// Native port of `Lean.Level.isAlreadyNormalizedCheap` (`Lean/Level.lean`).
+pub(super) fn native_level_already_normalized_cheap(lv: &crate::level::LevelStore, mut u: crate::level::Level) -> bool {
+    loop {
+        match lv.get(u) {
+            crate::level::LNode::Zero | crate::level::LNode::Param(_) | crate::level::LNode::MVar(_) => return true,
+            crate::level::LNode::Succ(inner) => u = inner,
+            crate::level::LNode::Max(_, _) | crate::level::LNode::IMax(_, _) => return false,
+        }
+    }
+}
+
+fn lean_level_already_normalized_cheap<C: Core>(rt: &mut Rt<H<C>>, mut u: Ref<'_, lean::Level>) -> R<bool> {
+    loop {
+        let r = u.erase();
+        if let Some((k, _)) = r.external_word() && k & 0xff == super::handles::K_LEVEL {
+            let l = crate::level::Level((k >> 32) as u32);
+            return Ok(native_level_already_normalized_cheap(&rt.elab().m.st_ref().lv, l));
+        }
+        match u.view(rt)? {
+            lean::LevelView::Zero | lean::LevelView::Param(_) | lean::LevelView::Mvar(_) => return Ok(true),
+            lean::LevelView::Succ(s) => u = s.field0(rt)?,
+            lean::LevelView::Max(_) | lean::LevelView::Imax(_) => return Ok(false),
+        }
+    }
+}
+
+fn lean_levels_has_unnormalized<C: Core>(rt: &mut Rt<H<C>>, us: Ref<'_, List<lean::Level>>) -> R<bool> {
+    for u in us.iter() {
+        if !lean_level_already_normalized_cheap(rt, u)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Native port of `Lean.Meta.Sym.isEtaReducible` (`Lean/Meta/Sym/Eta.lean`) on native store expressions.
+pub(super) fn is_eta_reducible_native(st: &crate::env::Store, e: crate::expr::Expr) -> bool {
+    use crate::expr::E as NE;
+    let mut cur = e;
+    let mut n = 0u32;
+    while let NE::Lam(_, _, _, b) = st.get(cur) {
+        cur = b;
+        n = match n.checked_add(1) {
+            Some(next) => next,
+            None => return false,
+        };
+    }
+    if n == 0 { return false; }
+    for i in 0..n {
+        let NE::App(f, a) = st.get(cur) else { return false; };
+        if !matches!(st.get(a), NE::BVar(j) if j == i) { return false; }
+        cur = f;
+    }
+    !st.has_loose_bvar_below(cur, n)
+}
+
+/// Native port of `Lean.Meta.Sym.isEtaReducible` (`Lean/Meta/Sym/Eta.lean`) on Lean `Expr` objects.
+fn is_eta_reducible_lean<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<bool> {
+    let mut cur = e;
+    let mut n = 0u32;
+    while let ExprView::Lam(b) = cur.view(rt)? {
+        cur = b.body(rt)?;
+        n = match n.checked_add(1) {
+            Some(next) => next,
+            None => return Ok(false),
+        };
+    }
+    if n == 0 { return Ok(false); }
+    for i in 0..n {
+        let ExprView::App(a) = cur.view(rt)? else { return Ok(false); };
+        let arg = a.arg(rt)?;
+        let ExprView::Bvar(bv) = arg.view(rt)? else { return Ok(false); };
+        if bv.de_bruijn_index(rt)?.to_machine::<u32>() != Some(i) {
+            return Ok(false);
+        }
+        cur = a.fn_(rt)?;
+    }
+    let range = super::handles::expr_range(rt, cur.erase())?;
+    if range == 0 { return Ok(true); }
+    for i in 0..n {
+        if range < 0xFFFFF && i >= range { break; }
+        let hit = match super::handles::expr_handle(&mut rt.host, cur.erase())? {
+            Some(ek) => rt.elab().m.st_ref().has_loose_bvar(ek, i),
+            None => has_loose_bvar(rt, cur, i)?,
+        };
+        if hit { return Ok(false); }
+    }
+    Ok(true)
+}
+
+pub(super) const FIND_NEG_CACHE_CAP: usize = 16_384;
+
 /// Fast native `Expr.findImpl?` for recognized zero-capture Lean core predicates on Lean `Expr` objects.
-pub(super) fn find_fast_lean<C: Core>(rt: &mut Rt<H<C>>, e: E, p: Ref, pred: FindPred) -> R<Obj<Opt<lean::Expr>>> {
+pub(super) fn find_fast_lean<C: Core>(rt: &mut Rt<H<C>>, e: E, pred: FindPred) -> R<Obj<Opt<lean::Expr>>> {
+    let bit = 1u16 << (pred as u8);
+    if e.is_shared() && !rt.host.find_neg_cache.is_empty() && rt.host.find_neg_cache.get(&e.addr()).is_some_and(|(_, m)| m & bit != 0) {
+        return Ok(Obj::none());
+    }
     let req_flag: u32 = match pred {
         FindPred::IsMData => crate::expr::F_MDATA,
         FindPred::IsProj => crate::expr::F_PROJ,
         FindPred::IsLet | FindPred::IsDepLet => crate::expr::F_LET,
         _ => 0,
     };
-    let mut seen = FxHashSet::default();
+    let mut seen: Option<FxHashSet<usize>> = None;
+    let mut steps: usize = 0;
     let mut todo: smallvec::SmallVec<[E<'_>; 32]> = smallvec::smallvec![e];
     while let Some(x) = todo.pop() {
         let rx = x.erase();
         if !rx.is_external() {
             match x.view(rt)? {
-                ExprView::Bvar(_) | ExprView::Fvar(_) | ExprView::Mvar(_) | ExprView::Sort(_) | ExprView::Lit(_) => continue,
+                ExprView::Bvar(_) | ExprView::Fvar(_) | ExprView::Mvar(_) | ExprView::Lit(_) => continue,
+                ExprView::Sort(s) => {
+                    if pred == FindPred::IsUnnormalizedLevel {
+                        let u = s.u(rt)?;
+                        if !lean_level_already_normalized_cheap(rt, u)? {
+                            return Ok(Obj::some(x.to_owned()));
+                        }
+                    }
+                    continue;
+                }
                 ExprView::Const(c) => {
                     if pred == FindPred::IsBinderNameHint && is_binder_name_hint_const(c.decl_name(rt)?) {
                         return Ok(Obj::some(x.to_owned()));
                     }
+                    if pred == FindPred::IsUnnormalizedLevel {
+                        let us = c.us(rt)?;
+                        if lean_levels_has_unnormalized(rt, us)? {
+                            return Ok(Obj::some(x.to_owned()));
+                        }
+                    }
                     continue;
                 }
                 ExprView::App(a) => {
-                    if rx.is_shared() && !seen.insert(rx.addr()) {
-                        continue;
+                    if rx.is_shared() {
+                        if !rt.host.find_neg_cache.is_empty() && rt.host.find_neg_cache.get(&rx.addr()).is_some_and(|(_, m)| m & bit != 0) {
+                            continue;
+                        }
+                        steps += 1;
+                        if steps >= 16 && !seen.get_or_insert_with(FxHashSet::default).insert(rx.addr()) {
+                            continue;
+                        }
                     }
                     let f = a.fn_(rt)?;
                     match pred {
@@ -1486,30 +1610,45 @@ pub(super) fn find_fast_lean<C: Core>(rt: &mut Rt<H<C>>, e: E, p: Ref, pred: Fin
                     continue;
                 }
                 ExprView::Lam(b) => {
-                    if rx.is_shared() && !seen.insert(rx.addr()) {
-                        continue;
-                    }
-                    if pred == FindPred::IsEtaReducible {
-                        let step = rt.apply_obj::<Obj>(p.to_owned(), [rx.to_owned()])?.borrow().obj_tag();
-                        if step != 0 {
-                            return Ok(Obj::some(x.to_owned()));
+                    if rx.is_shared() {
+                        if !rt.host.find_neg_cache.is_empty() && rt.host.find_neg_cache.get(&rx.addr()).is_some_and(|(_, m)| m & bit != 0) {
+                            continue;
                         }
+                        steps += 1;
+                        if steps >= 16 && !seen.get_or_insert_with(FxHashSet::default).insert(rx.addr()) {
+                            continue;
+                        }
+                    }
+                    if pred == FindPred::IsEtaReducible && is_eta_reducible_lean(rt, x)? {
+                        return Ok(Obj::some(x.to_owned()));
                     }
                     todo.push(b.body(rt)?);
                     todo.push(b.binder_type(rt)?);
                     continue;
                 }
                 ExprView::ForallE(b) => {
-                    if rx.is_shared() && !seen.insert(rx.addr()) {
-                        continue;
+                    if rx.is_shared() {
+                        if !rt.host.find_neg_cache.is_empty() && rt.host.find_neg_cache.get(&rx.addr()).is_some_and(|(_, m)| m & bit != 0) {
+                            continue;
+                        }
+                        steps += 1;
+                        if steps >= 16 && !seen.get_or_insert_with(FxHashSet::default).insert(rx.addr()) {
+                            continue;
+                        }
                     }
                     todo.push(b.body(rt)?);
                     todo.push(b.binder_type(rt)?);
                     continue;
                 }
                 ExprView::LetE(l) => {
-                    if rx.is_shared() && !seen.insert(rx.addr()) {
-                        continue;
+                    if rx.is_shared() {
+                        if !rt.host.find_neg_cache.is_empty() && rt.host.find_neg_cache.get(&rx.addr()).is_some_and(|(_, m)| m & bit != 0) {
+                            continue;
+                        }
+                        steps += 1;
+                        if steps >= 16 && !seen.get_or_insert_with(FxHashSet::default).insert(rx.addr()) {
+                            continue;
+                        }
                     }
                     if pred == FindPred::IsLet || (pred == FindPred::IsDepLet && !l.nondep(rt)?) {
                         return Ok(Obj::some(x.to_owned()));
@@ -1520,8 +1659,14 @@ pub(super) fn find_fast_lean<C: Core>(rt: &mut Rt<H<C>>, e: E, p: Ref, pred: Fin
                     continue;
                 }
                 ExprView::Mdata(m) => {
-                    if rx.is_shared() && !seen.insert(rx.addr()) {
-                        continue;
+                    if rx.is_shared() {
+                        if !rt.host.find_neg_cache.is_empty() && rt.host.find_neg_cache.get(&rx.addr()).is_some_and(|(_, m)| m & bit != 0) {
+                            continue;
+                        }
+                        steps += 1;
+                        if steps >= 16 && !seen.get_or_insert_with(FxHashSet::default).insert(rx.addr()) {
+                            continue;
+                        }
                     }
                     if pred == FindPred::IsMData {
                         return Ok(Obj::some(x.to_owned()));
@@ -1530,8 +1675,14 @@ pub(super) fn find_fast_lean<C: Core>(rt: &mut Rt<H<C>>, e: E, p: Ref, pred: Fin
                     continue;
                 }
                 ExprView::Proj(pr) => {
-                    if rx.is_shared() && !seen.insert(rx.addr()) {
-                        continue;
+                    if rx.is_shared() {
+                        if !rt.host.find_neg_cache.is_empty() && rt.host.find_neg_cache.get(&rx.addr()).is_some_and(|(_, m)| m & bit != 0) {
+                            continue;
+                        }
+                        steps += 1;
+                        if steps >= 16 && !seen.get_or_insert_with(FxHashSet::default).insert(rx.addr()) {
+                            continue;
+                        }
                     }
                     if pred == FindPred::IsProj {
                         return Ok(Obj::some(x.to_owned()));
@@ -1542,22 +1693,34 @@ pub(super) fn find_fast_lean<C: Core>(rt: &mut Rt<H<C>>, e: E, p: Ref, pred: Fin
             }
         }
         if let Some((k, _)) = rx.external_word() && k & 0xff == super::handles::K_EXPR {
-            if rx.is_shared() && !seen.insert(rx.addr()) {
-                continue;
+            if rx.is_shared() {
+                if !rt.host.find_neg_cache.is_empty() && rt.host.find_neg_cache.get(&rx.addr()).is_some_and(|(_, m)| m & bit != 0) {
+                    continue;
+                }
+                steps += 1;
+                if steps >= 16 && !seen.get_or_insert_with(FxHashSet::default).insert(rx.addr()) {
+                    continue;
+                }
             }
             let ek = crate::expr::Expr((k >> 32) as u32);
             if req_flag != 0 && (rt.elab().m.st_ref().ex.flags(ek) & req_flag) == 0 {
                 continue;
             }
-            let res = super::boundary::find_fast_kexpr(rt, p, ek, pred)?;
+            let res = super::boundary::find_fast_kexpr(rt, ek, pred)?;
             if res.borrow().obj_tag() != 0 {
                 return Ok(res);
             }
             continue;
         }
         let v = x.view(rt)?;
-        if !matches!(v, ExprView::Const(_) | ExprView::Bvar(_) | ExprView::Sort(_)) && x.is_shared() && !seen.insert(x.addr()) {
-            continue;
+        if !matches!(v, ExprView::Const(_) | ExprView::Bvar(_) | ExprView::Sort(_)) && x.is_shared() {
+            if !rt.host.find_neg_cache.is_empty() && rt.host.find_neg_cache.get(&x.addr()).is_some_and(|(_, m)| m & bit != 0) {
+                continue;
+            }
+            steps += 1;
+            if steps >= 16 && !seen.get_or_insert_with(FxHashSet::default).insert(x.addr()) {
+                continue;
+            }
         }
         let matched = match pred {
             FindPred::IsMData => matches!(v, ExprView::Mdata(_)),
@@ -1582,12 +1745,18 @@ pub(super) fn find_fast_lean<C: Core>(rt: &mut Rt<H<C>>, e: E, p: Ref, pred: Fin
             FindPred::IsBinderNameHint => {
                 matches!(v, ExprView::Const(c) if is_binder_name_hint_const(c.decl_name(rt)?))
             }
-            FindPred::IsEtaReducible => {
-                if matches!(v, ExprView::Lam(_)) {
-                    let step = rt.apply_obj::<Obj>(p.to_owned(), [x.to_owned().erase()])?.borrow().obj_tag();
-                    step != 0
-                } else { false }
-            }
+            FindPred::IsEtaReducible => matches!(v, ExprView::Lam(_)) && is_eta_reducible_lean(rt, x)?,
+            FindPred::IsUnnormalizedLevel => match v {
+                ExprView::Sort(s) => {
+                    let u = s.u(rt)?;
+                    !lean_level_already_normalized_cheap(rt, u)?
+                }
+                ExprView::Const(c) => {
+                    let us = c.us(rt)?;
+                    lean_levels_has_unnormalized(rt, us)?
+                }
+                _ => false,
+            },
         };
         if matched {
             return Ok(Obj::some(x.to_owned()));
@@ -1603,6 +1772,14 @@ pub(super) fn find_fast_lean<C: Core>(rt: &mut Rt<H<C>>, e: E, p: Ref, pred: Fin
             ExprView::Proj(p) => todo.push(p.struct_(rt)?),
             ExprView::Mdata(m) => todo.push(m.expr(rt)?),
             _ => {}
+        }
+    }
+    if e.is_shared() && steps > 0 {
+        let addr = e.addr();
+        if let Some((_, m)) = rt.host.find_neg_cache.get_mut(&addr) {
+            *m |= bit;
+        } else if rt.host.find_neg_cache.len() < FIND_NEG_CACHE_CAP {
+            rt.host.find_neg_cache.insert(addr, (e.to_owned(), bit));
         }
     }
     Ok(Obj::none())
@@ -3580,12 +3757,15 @@ pub(super) mod testing {
         let mut saved = Vec::new();
         for &g in std::iter::once(&f.id()).chain(ir) {
             let kind = std::mem::replace(&mut rt.fns[g as usize].kind, Kind::Ir);
-            saved.push((g, kind, std::mem::replace(&mut rt.fns[g as usize].host, false)));
+            let host = std::mem::replace(&mut rt.fns[g as usize].host, false);
+            rt.reset_entry(g);
+            saved.push((g, kind, host));
         }
         let r = rt.call_fn(f, args);
         for (g, kind, host) in saved {
             rt.fns[g as usize].kind = kind;
             rt.fns[g as usize].host = host;
+            rt.reset_entry(g);
         }
         r
     }
@@ -4283,6 +4463,212 @@ mod tests {
                     "5f: set_assignment(new) must preserve exact Lean pointer");
                 rt.elab().m.restore(snap_5f);
                 assert!(!rt.elab().m.is_delayed_written_back(p_e_id));
+            });
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn native_eta_reducible_and_level_normalized_cases() {
+        use crate::expr::BI;
+        let mut st = crate::env::Store::empty();
+        let x = st.names.of("x");
+        let y = st.names.of("y");
+        let f_name = st.names.of("f");
+        let g_name = st.names.of("g");
+        let u_name = st.names.of("u");
+
+        let l_zero = st.lv.mk(crate::level::LNode::Zero);
+        let l_param = st.lv.param(u_name);
+        let l_mvar = st.lv.mvar(1);
+        let l_succ_p = st.lv.succ(l_param);
+        let l_succ_m = st.lv.succ(l_mvar);
+        let l_max = st.lv.max_raw(l_zero, l_param);
+        let l_imax = st.lv.imax_raw(l_param, l_zero);
+        let l_succ_max = st.lv.succ(l_max);
+
+        assert!(native_level_already_normalized_cheap(&st.lv, l_zero));
+        assert!(native_level_already_normalized_cheap(&st.lv, l_param));
+        assert!(native_level_already_normalized_cheap(&st.lv, l_mvar));
+        assert!(native_level_already_normalized_cheap(&st.lv, l_succ_p));
+        assert!(native_level_already_normalized_cheap(&st.lv, l_succ_m));
+        assert!(!native_level_already_normalized_cheap(&st.lv, l_max));
+        assert!(!native_level_already_normalized_cheap(&st.lv, l_imax));
+        assert!(!native_level_already_normalized_cheap(&st.lv, l_succ_max));
+
+        let prop = st.sort(l_zero);
+        let f = st.cnst(f_name, &[]);
+        let g = st.cnst(g_name, &[]);
+        let b0 = st.bvar(0);
+        let b1 = st.bvar(1);
+        let b2 = st.bvar(2);
+
+        // Non-lambda
+        assert!(!is_eta_reducible_native(&st, f));
+        // `fun x => f x` -> reducible
+        let f_b0 = st.app(f, b0);
+        let lam1 = st.lam(x, BI::Default, prop, f_b0);
+        assert!(is_eta_reducible_native(&st, lam1));
+        // `fun x y => f x y` (`App(App(f, #1), #0)`) -> reducible
+        let f_b1 = st.app(f, b1);
+        let f_b1_b0 = st.app(f_b1, b0);
+        let lam2_inner = st.lam(y, BI::Default, prop, f_b1_b0);
+        let lam2 = st.lam(x, BI::Default, prop, lam2_inner);
+        assert!(is_eta_reducible_native(&st, lam2));
+        // `fun x y => f y x` (swapped indices) -> NOT reducible
+        let f_b0_b1 = st.app(f_b0, b1);
+        let lam2_swap_in = st.lam(y, BI::Default, prop, f_b0_b1);
+        let lam2_swap = st.lam(x, BI::Default, prop, lam2_swap_in);
+        assert!(!is_eta_reducible_native(&st, lam2_swap));
+        // `fun x y => (g x) x y` (head uses #1 in [0, 2)) -> NOT reducible
+        let g_b1 = st.app(g, b1);
+        let g_b1_b1 = st.app(g_b1, b1);
+        let g_b1_b1_b0 = st.app(g_b1_b1, b0);
+        let lam2_used_in = st.lam(y, BI::Default, prop, g_b1_b1_b0);
+        let lam2_used = st.lam(x, BI::Default, prop, lam2_used_in);
+        assert!(!is_eta_reducible_native(&st, lam2_used));
+        // `fun x => #0 #0` (head uses #0) -> NOT reducible
+        let b0_b0 = st.app(b0, b0);
+        let lam_self = st.lam(x, BI::Default, prop, b0_b0);
+        assert!(!is_eta_reducible_native(&st, lam_self));
+        // `fun x => #1 #0` (head uses outer #1 >= 1) -> reducible
+        let b1_b0 = st.app(b1, b0);
+        let lam_outer_bv = st.lam(x, BI::Default, prop, b1_b0);
+        assert!(is_eta_reducible_native(&st, lam_outer_bv));
+        // `fun x y => #2 #1 #0` (head uses outer #2 >= 2) -> reducible
+        let b2_b1 = st.app(b2, b1);
+        let b2_b1_b0 = st.app(b2_b1, b0);
+        let lam2_outer_in = st.lam(y, BI::Default, prop, b2_b1_b0);
+        let lam2_outer = st.lam(x, BI::Default, prop, lam2_outer_in);
+        assert!(is_eta_reducible_native(&st, lam2_outer));
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn find_fast_eta_and_unnormalized_levels_match_lean_ir() {
+        use crate::elab::lean_meta::lend::Lend as _;
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(
+                crate::env::Store::empty(),
+                crate::env::Env::new(Vec::new()),
+                crate::info::Info::default(),
+            ));
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let eta_id = rt.find_str("Lean.Meta.Sym.isEtaReducible._boxed").expect("isEtaReducible._boxed");
+                let lvl_id = rt.find_str("_private.Lean.Meta.Sym.Util.0.Lean.Meta.Sym.levelsAlreadyNormalized._lam_0._boxed")
+                    .expect("levelsAlreadyNormalized._lam_0._boxed");
+                let eta_cl = Obj::closure(eta_id, 1);
+                let lvl_cl = Obj::closure(lvl_id, 1);
+                assert!(matches!(match_find_pred(rt, eta_cl.borrow()), Some(FindPred::IsEtaReducible)));
+                assert!(matches!(match_find_pred(rt, lvl_cl.borrow()), Some(FindPred::IsUnnormalizedLevel)));
+
+                let find_id = super::super::fun(rt, "Lean.Expr.findImpl?");
+                let find_fn: Fun<(Ref<'static, Any>, Ref<'static, lean::Expr>), Obj<Opt<lean::Expr>>> = rt.typed_fn(find_id);
+
+                let xn = Obj::<lean::Name>::of_str("x");
+                let yn = Obj::<lean::Name>::of_str("y");
+                let fn_ = Obj::<lean::Name>::of_str("f");
+                let gn = Obj::<lean::Name>::of_str("g");
+                let un = Obj::<lean::Name>::of_str("u");
+                let mn = Obj::<lean::Name>::of_str("m");
+
+                let l_zero = Obj::<lean::Level>::zero_impl();
+                let l_param = constructors::mk_level_param(un);
+                let l_mvar = constructors::mk_level_mvar(mn);
+                let l_succ_p = constructors::mk_level_succ(rt, l_param.clone()).unwrap();
+                let l_succ_m = constructors::mk_level_succ(rt, l_mvar).unwrap();
+                let l_max = constructors::mk_level_max(rt, false, l_zero.clone(), l_param.clone()).unwrap();
+                let l_imax = constructors::mk_level_max(rt, true, l_param, l_zero.clone()).unwrap();
+                let l_succ_max = constructors::mk_level_succ(rt, l_max.clone()).unwrap();
+
+                let prop = constructors::mk_sort(rt, l_zero.clone()).unwrap();
+                let sort_ok = constructors::mk_sort(rt, l_succ_p.clone()).unwrap();
+                let sort_bad = constructors::mk_sort(rt, l_succ_max).unwrap();
+                let const_ok = constructors::mk_const(
+                    rt, fn_.clone(), Obj::list_of([l_zero.clone(), l_succ_m].into_iter()),
+                ).unwrap();
+                let const_bad = constructors::mk_const(
+                    rt, gn.clone(), Obj::list_of([l_succ_p, l_imax].into_iter()),
+                ).unwrap();
+                let f = constructors::mk_const(rt, fn_, Obj::list_of(std::iter::empty())).unwrap();
+                let g = constructors::mk_const(rt, gn, Obj::list_of(std::iter::empty())).unwrap();
+                let b0 = mk_bvar(rt, 0).unwrap();
+                let b1 = mk_bvar(rt, 1).unwrap();
+
+                let f_b0 = mk_app(rt, f.clone(), b0.clone()).unwrap();
+                let lam_eta1 = mk_binding(rt, LAM, xn.clone(), prop.clone(), f_b0.clone(), 0).unwrap();
+
+                let f_b1 = mk_app(rt, f.clone(), b1.clone()).unwrap();
+                let f_b1_b0 = mk_app(rt, f_b1, b0.clone()).unwrap();
+                let lam_eta2_in = mk_binding(rt, LAM, yn.clone(), prop.clone(), f_b1_b0, 0).unwrap();
+                let lam_eta2 = mk_binding(rt, LAM, xn.clone(), prop.clone(), lam_eta2_in, 0).unwrap();
+
+                let f_b0_b1 = mk_app(rt, f_b0, b1.clone()).unwrap();
+                let lam_swap_in = mk_binding(rt, LAM, yn.clone(), prop.clone(), f_b0_b1, 0).unwrap();
+                let lam_swap = mk_binding(rt, LAM, xn.clone(), prop.clone(), lam_swap_in, 0).unwrap();
+
+                let g_b0 = mk_app(rt, g.clone(), b0.clone()).unwrap();
+                let g_b0_eta = mk_app(rt, g_b0, lam_eta1.clone()).unwrap();
+                let lam_nested_eta = mk_binding(rt, LAM, xn.clone(), prop.clone(), g_b0_eta, 0).unwrap();
+
+                let b1_b0 = mk_app(rt, b1.clone(), b0.clone()).unwrap();
+                let lam_outer_bv = mk_binding(rt, LAM, xn.clone(), prop.clone(), b1_b0, 0).unwrap();
+
+                let b0_b0 = mk_app(rt, b0.clone(), b0).unwrap();
+                let lam_self = mk_binding(rt, LAM, xn, prop, b0_b0, 0).unwrap();
+
+                let neg_app = mk_app(rt, lam_swap.clone(), const_ok.clone()).unwrap();
+                let app_with_bad_lvl = mk_app(rt, neg_app.clone(), const_bad).unwrap();
+                let app_with_sort_bad = mk_app(rt, neg_app.clone(), sort_bad).unwrap();
+                let app_with_eta = mk_app(rt, neg_app.clone(), lam_eta1.clone()).unwrap();
+                let app_all_clean = mk_app(rt, neg_app.clone(), sort_ok).unwrap();
+
+                let lean_cases = vec![
+                    lam_eta1, lam_eta2, lam_swap, lam_nested_eta, lam_outer_bv, lam_self,
+                    neg_app.clone(), app_with_bad_lvl, app_with_sort_bad, app_with_eta, app_all_clean.clone(),
+                ];
+
+                // Build matching K_EXPR handles for every case as well.
+                let mut all_cases = Vec::with_capacity(lean_cases.len() * 2);
+                for e in &lean_cases {
+                    all_cases.push(("lean", e.clone()));
+                    let native = super::super::boundary::to_expr_here(rt, e.borrow()).unwrap();
+                    let handle = super::super::boundary::lean_expr(&mut rt.host, native);
+                    all_cases.push(("kexpr", handle));
+                }
+
+                for (pred_name, pred_cl, pred) in [
+                    ("isEtaReducible", eta_cl.borrow(), FindPred::IsEtaReducible),
+                    ("levelsAlreadyNormalized", lvl_cl.borrow(), FindPred::IsUnnormalizedLevel),
+                ] {
+                    rt.host.find_neg_cache.clear();
+                    for (kind, e) in &all_cases {
+                        let expected = find(rt, e.borrow(), pred_cl, false).unwrap();
+                        let actual_cold = rt.call_fn(find_fn, (pred_cl, e.borrow())).unwrap();
+                        let actual_warm = rt.call_fn(find_fn, (pred_cl, e.borrow())).unwrap();
+                        for (pass, actual) in [("cold", actual_cold), ("warm", actual_warm)] {
+                            match (expected.borrow().get(), actual.borrow().get()) {
+                                (None, None) => {}
+                                (Some(x), Some(y)) => {
+                                    assert!(
+                                        eq(rt, x, y, true).unwrap(),
+                                        "{pred_name} ({kind}, {pass}): matched subterm differs"
+                                    );
+                                }
+                                _ => panic!("{pred_name} ({kind}, {pass}): Some/None mismatch"),
+                            }
+                        }
+                    }
+                    // Verify shared negative composite was cached with the predicate bit.
+                    let bit = 1u16 << (pred as u8);
+                    let cached = rt.host.find_neg_cache.get(&app_all_clean.borrow().addr()).map(|(_, m)| *m);
+                    assert!(
+                        cached.is_some_and(|m| m & bit != 0),
+                        "{pred_name}: expected shared negative root in find_neg_cache"
+                    );
+                }
             });
         }).unwrap().join().unwrap();
     }

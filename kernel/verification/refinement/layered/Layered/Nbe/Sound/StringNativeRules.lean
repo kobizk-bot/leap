@@ -4,7 +4,7 @@ import Layered.Nbe.Sound.ConvAndCongRules
 # Soundness Preservation Proofs: Strings, Numerals, Native Arithmetic & Simple Steps (12 rules)
 
 Proves `SoundnessMotive` preservation for 12 `Derives` rules:
-1. `sound_succLit` (`Derives.succLit`)
+1. `sound_stepSucc` (`Derives.stepSucc`)
 2. `sound_strProj` (`Derives.strProj`)
 3. `sound_strNil` (`Derives.strNil`)
 4. `sound_strCons` (`Derives.strCons`)
@@ -234,45 +234,62 @@ private theorem repC_neutral_three {W : World} {L : LogicalWorld} {m : Nat}
         | 1 => exact hb
         | 2 => exact hc)
 
-/-! ### 1. `succLit` -/
+/-! ### 1. `stepSucc` -/
 
-theorem sound_succLit {W : World} {g : GenContextC} {Δ : Ctx}
-    {n : Std.U32} {us : List Lvl} {k : Nat}
-    (hsucc : W.known.nat_succ = some n) :
+theorem sound_stepSucc {W : World} {g : GenContextC} {Δ : Ctx}
+    {s : Std.U32} {us : List Lvl} {c : nbe.Class} {a : CVal} {k : Nat}
+    (hsucc : W.known.nat_succ = some s)
+    (ihA : SoundnessMotive W g Δ (.asNat a k)) :
     SoundnessMotive W g Δ
-      (.apply (.neutral (.const n us .Constructor) List.nil) (.nat k) (.nat (k + 1))) := by
+      (.step (.neutral (.const s us c) (a :: List.nil)) (.nat (k + 1))) := by
   refine ⟨(fun _ hc => by cases hc), ?_⟩
-  intro L hL dep m Γ ρ fn' a' hΓ hρ _ _ _ hfnRep haRep _
-  cases hfnRep with
-  | @neutral _ _ _ args' hhRep hlen _ =>
-    cases args' with
-    | cons _ _ => simp at hlen
-    | nil =>
-      cases hhRep with
-      | @const _ _ _ occ rc _ t_s hres hco _ hden =>
-        cases haRep with
-        | @nat _ a_t haLit =>
-          obtain ⟨d, hd, hdsafe⟩ := hL.resolveSafe n occ hres
-          obtain ⟨occ', hres', hsup⟩ :=
-            resolve_known_safe hL fixed_mem_nat_succ hL.knownMatch.nat_succ hsucc hd hdsafe
-          rw [hres] at hres'; cases hres'
-          have hg : g.resolve `Nat.succ = some n := hL.knownMatch.nat_succ.symm.trans hsucc
-          obtain ⟨s₀, hs₀⟩ := hL.reservedBuiltins.2.2.1 n d hg hd hdsafe
-          let ls0 : Param 0 → Level L.ps.length := fun i => i.elim0
-          have hsL : litC L.E L.B (ℓ := L.ps.length) `Nat.succ List.nil = some (s₀{ls0}) := by
-            simpa using litC_instL ls0 hs₀
-          have hden0 : denoteCoord L.E L.B rc List.nil = some (s₀{ls0}) := by
-            simpa [litC, hsup, hco] using hsL
-          have hlsNil : _ = List.nil := denoteCoord_eq_nil_of_nil hden hden0
-          subst hlsNil
-          rw [hden] at hden0
-          have htEq : t_s = s₀{ls0} := Option.some.inj hden0
-          have hlitSucc : litN L.E L.B (k + 1) = some (.app t_s a_t) := by
-            unfold litN
-            simp only [hsL, ← htEq, haLit, Bind.bind, Option.bind, Pure.pure]
-          refine ⟨.nat, .app t_s.wkClosed a_t.wkClosed, ?_, fun T hT => hT⟩
-          simpa [applyArgs, Expr.wkClosed] using
-            (RepC.nat (W := W) (L := L) (Γ := Γ) (ρ := ρ) hlitSucc)
+  intro L hL dep m Γ ρ e' hΓ hρ hloc heB heRep hty
+  cases heB with
+  | neutral _ haB =>
+    have haB0 : a.Below dep := haB a List.mem_cons_self
+    cases heRep with
+    | @neutral _ _ h' args' hhRep hlen hargsRep =>
+      cases args' with
+      | nil => simp at hlen
+      | cons a' rest' =>
+        cases rest' with
+        | cons _ _ => simp at hlen
+        | nil =>
+          cases hhRep with
+          | @const _ _ _ occ rc _ t_s hres hco _ hden =>
+            have haRep : RepC W L Γ ρ a a' := hargsRep 0 (by simp)
+            obtain ⟨T₀, hT₀⟩ := hty
+            simp only [applyArgs] at hT₀
+            obtain ⟨D, B, hfTy, haTy, _⟩ := Defeq.app_inv hT₀
+            have hLA : WorldAgreesC W g (Form.inputNames W Δ (.asNat a k)) L :=
+              hL.of_sub (fun x hx => by
+                rcases hx with hx | hx
+                · exact .inl hx
+                · exact .inr (.neuSpine List.mem_cons_self hx))
+            obtain ⟨na', haLit, haEq⟩ := ihA L hLA dep Γ ρ a' hΓ hρ hloc haB0 haRep ⟨D, haTy⟩
+            obtain ⟨d', hd', hdsafe⟩ := hL.resolveSafe s occ hres
+            obtain ⟨occ', hres', hsup⟩ :=
+              resolve_known_safe hL fixed_mem_nat_succ hL.knownMatch.nat_succ hsucc hd' hdsafe
+            rw [hres] at hres'; cases hres'
+            have hg : g.resolve `Nat.succ = some s := hL.knownMatch.nat_succ.symm.trans hsucc
+            obtain ⟨s₀, hs₀⟩ := hL.reservedBuiltins.2.2.1 s d' hg hd' hdsafe
+            let ls0 : Param 0 → Level L.ps.length := fun i => i.elim0
+            have hsL : litC L.E L.B (ℓ := L.ps.length) `Nat.succ List.nil = some (s₀{ls0}) := by
+              simpa using litC_instL ls0 hs₀
+            have hden0 : denoteCoord L.E L.B rc List.nil = some (s₀{ls0}) := by
+              simpa [litC, hsup, hco] using hsL
+            have hlsNil : _ = List.nil := denoteCoord_eq_nil_of_nil hden hden0
+            subst hlsNil
+            rw [hden] at hden0
+            have htEq : t_s = s₀{ls0} := Option.some.inj hden0
+            have hlitSucc : litN L.E L.B (k + 1) = some (.app t_s na') := by
+              unfold litN
+              simp only [hsL, ← htEq, haLit, Bind.bind, Option.bind, Pure.pure]
+            have hAppEq := Defeq.app_typed_congr hfTy (haEq D haTy)
+            refine ⟨.nat, .app t_s.wkClosed na'.wkClosed, ?_, fun T hT => ?_⟩
+            · simpa [Expr.wkClosed] using
+                (RepC.nat (W := W) (L := L) (Γ := Γ) (ρ := ρ) hlitSucc)
+            · exact Defeq.retype L.hE hΓ hAppEq hT
 
 /-! ### 2. `strProj` -/
 
@@ -334,13 +351,13 @@ theorem sound_strProj {W : World} {g : GenContextC} {Δ : Ctx}
 
 private theorem derives_apply_const_nonnat {W : World} {Δ : Ctx}
     {cn : Std.U32} {us : List Lvl} {cls : nbe.Class} {args : List CVal} {a r : CVal}
-    (ha : ∀ k, a ≠ .nat k)
+    (_ha : ∀ k, a ≠ .nat k)
     (hd : Derives W Δ (.apply (.neutral (.const cn us cls) args) a r)) :
     r = .neutral (.const cn us cls) (args ++ (a :: List.nil)) := by
   generalize hf : Form.apply (.neutral (.const cn us cls) args) a r = f at hd
   cases hd with
-  | succLit _ => cases hf; exact absurd rfl (ha _)
   | neutralApp _ => cases hf; rfl
+  | stuckApp hs => cases hf; cases hs
   | _ => cases hf
 
 private theorem derives_apply_const_nat {W : World} {Δ : Ctx}
@@ -350,8 +367,8 @@ private theorem derives_apply_const_nat {W : World} {Δ : Ctx}
       (W.known.nat_succ = some cn ∧ r = .nat (k + 1)) := by
   generalize hf : Form.apply (.neutral (.const cn us cls) List.nil) (.nat k) r = f at hd
   cases hd with
-  | succLit hs => cases hf; exact .inr ⟨hs, rfl⟩
   | neutralApp _ => cases hf; exact .inl rfl
+  | stuckApp hs => cases hf; cases hs
   | _ => cases hf
 
 private theorem derives_apply_const_cons {W : World} {Δ : Ctx}
@@ -361,6 +378,7 @@ private theorem derives_apply_const_cons {W : World} {Δ : Ctx}
   generalize hf : Form.apply (.neutral (.const cn us cls) (x :: xs)) a r = f at hd
   cases hd with
   | neutralApp _ => cases hf; rfl
+  | stuckApp hs => cases hf; cases hs
   | _ => cases hf
 
 private theorem valScoped_const_closed {W : World} {L : LogicalWorld} {m : Nat}

@@ -33,6 +33,7 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L016 Kernel.nati
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L016 Kernel.native.Verifier.step_abstraction
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L016 Kernel.nbe.Engine.check_telescope_inner
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L016 Kernel.nbe.Engine.check_value_binders_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L016 Kernel.nbe.Engine.conv_entry
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L016 Kernel.nbe.diagnostic.diagnostic_expr
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L016 Kernel.nbe.diagnostic.exception_loop0_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L016 Kernel.parse.Input.check_dependencies_monotonic

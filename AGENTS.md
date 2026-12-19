@@ -17,7 +17,7 @@ Build on a machine with enough cores and memory: a release build of `leap-elab` 
 
 ## Test
 
-- Unit tests: `cargo test --release --lib --bins` in `leap/` and in `leap/lean-rt/` (`bench/gate/unit-tests.sh` runs both).
+- Unit tests: `cargo test --release --lib --bins` in `leap/` and in `leap/lean-rt/`, `cargo test --release --locked` in `kernel/` (`bench/gate/unit-tests.sh` runs them).
 - A feature's fixture against stock Lean: the `leap/*-regress.sh` scripts.
 - Lean's own test suite: `bench/lean-tests/run.py`.
 - A failed CI item again, as the CI ran it: the `bench/gate/rerun.sh` command the failing check names.

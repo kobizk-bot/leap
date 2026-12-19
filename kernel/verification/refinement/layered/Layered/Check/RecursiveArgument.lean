@@ -320,7 +320,7 @@ theorem localsScoped_of_opened {nodes : scope_backend.Storage} {locals : alloc.v
   intro k ty val hk hFk
   rcases hFk with hf | ⟨q, hq, hqk⟩
   · exact hf.elim
-  obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 hq
+  obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hopen.1 _ hq
   obtain ⟨ty', val', -, hloc, hden⟩ := hv
   have hvn := hvf q hq ty' val' hloc
   have hsame : some (ty', val') = some (ty, val) := hloc.symm.trans (by rw [hqk]; exact hk)
@@ -512,7 +512,7 @@ theorem recursive_argument_scope {rows : U32 → Option env.Decl}
   have hFlt : ∀ i, addQs (fun _ => False) qs i → i < ck.en.locals.val.length := fun i hi => by
     rcases hi with hi | ⟨q, hq, rfl⟩
     · exact hi.elim
-    · obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 hq
+    · obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hopen.1 _ hq
       exact hv.lt_len
   obtain ⟨ps', raw', -, hvar, hden, hT', hR⟩ := (recursive_argument_loop_scope rows inds params levels _ _ _ _ _ _ _
     h o hro G Δ hinv ho he _ hFlt (localsScoped_of_opened hopen hvf hT) ⟨raw, hr, hra⟩).2.2 fam xs' hpo

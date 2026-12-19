@@ -1,6 +1,7 @@
 module
 
 public import Model.Module.ImportSound
+import SessionTheory.ListLemmas
 
 /-!
 # Multi-process pure-model DAG soundness theorem
@@ -112,14 +113,6 @@ theorem closureReach_cons_fresh {k : KM} {idx : ModIdx} {ts : Nat} {art : Instal
     exact hfresh p hp hp1
   · exact hfresh p hp hp1
 
-theorem forall₂_imp_mem {α β : Type} {R S : α → β → Prop} :
-    ∀ {l₁ : List α} {l₂ : List β}, (∀ a ∈ l₁, ∀ b, R a b → S a b) →
-      List.Forall₂ R l₁ l₂ → List.Forall₂ S l₁ l₂
-  | _, _, _, .nil => .nil
-  | _, _, h, .cons hab hrest =>
-    .cons (h _ (List.mem_cons_self ..) _ hab)
-      (forall₂_imp_mem (fun a ha b hb => h a (List.mem_cons_of_mem _ ha) b hb) hrest)
-
 /-- Every artifact reachable from an installed artifact's direct imports is reachable from it. -/
 theorem closureReach_direct_sub {k : KM} {idx : ModIdx} {ts : Nat} {art : Installed}
     (hp : (idx, ts, art) ∈ k.artifacts) :
@@ -217,7 +210,7 @@ theorem ArtCert.extend {secOfHash : Digest → Option ASection} {k k' : KM}
     exact KM.artifactByName_cons_ne harts (hfresh _ hmr).2
   have hts := hlen _ hp
   refine ⟨σ, h1, h2, ?_, h4, ?_, ⟨h6.1, ?_⟩, ?_, ?_, h9, h10⟩
-  · refine forall₂_imp_mem (fun d hd dir hdir => ?_) h3
+  · refine h3.imp_of_mem fun d hd dir _ hdir => ?_
     obtain ⟨dart, hdart, h1', h2'⟩ := hdir
     exact ⟨dart, by rw [hOf d (hdirKey d hd)]; exact hdart, h1', h2'⟩
   · intro p hpr
@@ -362,7 +355,7 @@ theorem ArtifactsCertified.of_truncate {secOfHash : Digest → Option ASection} 
   have htake : (k.entries.take mk.len).take ts = k.entries.take ts := by
     rw [List.take_take, Nat.min_eq_left htsL]
   refine ⟨σ, h1, h2, ?_, h4, ?_, ⟨h6.1, ?_⟩, ?_, ?_, h9, h10⟩
-  · refine forall₂_imp_mem (fun d hd dir hdir => ?_) h3
+  · refine h3.imp_of_mem fun d hd dir _ hdir => ?_
     obtain ⟨dart, hdart, h1', h2'⟩ := hdir
     exact ⟨dart, hOf d dart hdart (closureReach_self _ _ hd), h1', h2'⟩
   · intro p hpr
@@ -435,7 +428,7 @@ theorem ArtifactsCertified.of_commitModule {secOfHash : Digest → Option ASecti
       simp [rowNamesOf, List.getElem?_map]
     refine ⟨σ, hreg, hrefs.1.symm, ?_, hrefs.2.2.2.2.1, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · rw [List.forall₂_map_left_iff]
-      refine forall₂_imp_mem (fun imp himp dir hdir => ?_) hrefs.2.2.2.1
+      refine hrefs.2.2.2.1.imp_of_mem fun imp himp dir _ hdir => ?_
       obtain ⟨art', hart', hn', hh', hh'', _⟩ := hdir
       obtain ⟨ts', hm'⟩ := KM.artifactOf_some hart'
       exact ⟨art', by rw [KM.artifactOf_cons_ne harts (hfresh _ hm').1]; exact hart', hn',
@@ -539,7 +532,7 @@ theorem ArtifactsCertified.of_importModule {secOfHash : Digest → Option ASecti
     refine ⟨σ, hreg, hrefs.1.symm, ?_, hrefs.2.2.2.2.1, ?_, ?_, ?_, ?_, hlenNames,
       FixedPreserving.congr hown hfixR⟩
     · rw [List.forall₂_map_left_iff]
-      refine forall₂_imp_mem (fun imp himp dir hdir => ?_) hrefs.2.2.2.1
+      refine hrefs.2.2.2.1.imp_of_mem fun imp himp dir _ hdir => ?_
       obtain ⟨art', hart', hn', hh', hh'', _⟩ := hdir
       obtain ⟨ts', hm'⟩ := KM.artifactOf_some hart'
       exact ⟨art', by rw [KM.artifactOf_cons_ne harts (hfresh _ hm').1]; exact hart', hn',

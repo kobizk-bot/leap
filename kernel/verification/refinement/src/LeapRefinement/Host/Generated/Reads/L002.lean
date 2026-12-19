@@ -150,6 +150,7 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.nati
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.native.bitwise_function
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.nbe.Engine.check_constant.closure.Insts.CoreOpsFunctionFnOnceTupleShared1U32Bool.call_once
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.nbe.Engine.check_constant.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared4Shared1U32Bool.call_once
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.nbe.Engine.check_proj_opaque
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.nbe.Engine.const_levels_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.nbe.Engine.export_level
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.nbe.Engine.impl.known

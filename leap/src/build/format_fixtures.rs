@@ -17,10 +17,11 @@ fn container() {
     let region = vec![9u8; 4096 + 3];
     let ir_region = vec![7u8; 4096 + 1];
     let states_region = vec![5u8; 16];
-    let sections: [(Section, &[u8]); 7] = [
+    let cold_region = vec![3u8; 4096 + 2];
+    let sections: [(Section, &[u8]); 8] = [
         (Section::Constants, b"c"), (Section::Records, b""), (Section::Entries, &region),
         (Section::Module, b"{}"), (Section::Kernel, b"kernel"),
-        (Section::Ir, &ir_region), (Section::States, &states_region),
+        (Section::Ir, &ir_region), (Section::States, &states_region), (Section::ColdEntries, &cold_region),
     ];
     let hash = store(&dir, &header, &manifest, &sections).unwrap();
     let bytes = std::fs::read(path(&dir, &hash)).unwrap();

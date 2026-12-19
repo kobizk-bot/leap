@@ -342,6 +342,119 @@ impl Layout {
         }
         (0..self.deps).filter(|&j| is_root[j]).map(|j| self.names[j].as_str()).collect()
     }
+
+    /// Every module in `0..self.names.len()` reachable from `order` (including `order` itself and its
+    /// transitive imports across both workspace modules and dependency sets).
+    pub fn reachable(&self, order: &[usize]) -> Vec<bool> {
+        let mut seen = vec![false; self.names.len()];
+        let mut stack = Vec::with_capacity(order.len());
+        for &k in order {
+            if k < seen.len() && !seen[k] {
+                seen[k] = true;
+                stack.push(k);
+            }
+        }
+        while let Some(k) = stack.pop() {
+            for &(j, _) in &self.imports[k] {
+                if j < seen.len() && !seen[j] {
+                    seen[j] = true;
+                    stack.push(j);
+                }
+            }
+        }
+        seen
+    }
+
+    /// Dependency roots for the meta layer, canonicalizing the external dependency layer
+    /// (`toolchain_len..dep_layer_end`) to its own leaf modules whenever `order` reaches that layer.
+    /// Every target build over the same external dependency set (or a workspace-prefix set layered
+    /// over it) then traverses the same external module prefix in the same order and shares one
+    /// `startup/` index and IR function directory cache.
+    pub fn canonical_roots(
+        &self,
+        order: &[usize],
+        toolchain_len: usize,
+        dep_layer_end: usize,
+    ) -> Vec<&str> {
+        let dep_layer_end = dep_layer_end.min(self.deps);
+        if dep_layer_end <= toolchain_len {
+            return self.roots(order);
+        }
+        let mut is_root = vec![false; self.deps];
+        let mut reaches_ext = false;
+        let mut seen_ws = Vec::new();
+        let mut stack = Vec::new();
+        for &k in order {
+            for &(j, _) in &self.imports[k] {
+                if j < self.deps {
+                    is_root[j] = true;
+                    if j >= toolchain_len && !reaches_ext {
+                        if j < dep_layer_end {
+                            reaches_ext = true;
+                        } else {
+                            if seen_ws.is_empty() {
+                                seen_ws.resize(self.deps - dep_layer_end, false);
+                            }
+                            let ws_i = j - dep_layer_end;
+                            if !seen_ws[ws_i] {
+                                seen_ws[ws_i] = true;
+                                stack.push(j);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        while !reaches_ext && let Some(k) = stack.pop() {
+            for &(j, _) in &self.imports[k] {
+                if j >= toolchain_len && j < self.deps {
+                    if j < dep_layer_end {
+                        reaches_ext = true;
+                        break;
+                    }
+                    let ws_i = j - dep_layer_end;
+                    if !seen_ws[ws_i] {
+                        seen_ws[ws_i] = true;
+                        stack.push(j);
+                    }
+                }
+            }
+        }
+        if !reaches_ext {
+            return (0..self.deps).filter(|&j| is_root[j]).map(|j| self.names[j].as_str()).collect();
+        }
+        let ext_len = dep_layer_end - toolchain_len;
+        let mut imported_in_ext = vec![false; ext_len];
+        for k in toolchain_len..dep_layer_end {
+            for &(j, _) in &self.imports[k] {
+                if j >= toolchain_len && j < dep_layer_end {
+                    imported_in_ext[j - toolchain_len] = true;
+                }
+            }
+        }
+        let mut roots = Vec::new();
+        // External dependency layer leaves first so `load_images` produces the exact same ordered
+        // prefix for `0..dep_layer_end` across all targets and workspace-prefix sets.
+        for j in toolchain_len..dep_layer_end {
+            if !imported_in_ext[j - toolchain_len] {
+                roots.push(self.names[j].as_str());
+            }
+        }
+        // Directly imported toolchain modules (e.g. `Lake`) and workspace-prefix layer roots
+        // (`dep_layer_end..self.deps`) follow after the canonical external prefix so `startup/`
+        // prefix reuse hits the full external layer.
+        for j in 0..toolchain_len {
+            if is_root[j] {
+                roots.push(self.names[j].as_str());
+            }
+        }
+        for j in dep_layer_end..self.deps {
+            if is_root[j] {
+                roots.push(self.names[j].as_str());
+            }
+        }
+        roots
+    }
 }
 
 /// The source file of module `m` in the checkout at `project`.
@@ -434,5 +547,65 @@ mod tests {
         assert!(layout.align_to_ws_kernel(&ws_entries, &mut selected).is_none());
         assert_eq!(layout.names, orig_names);
         assert_eq!(selected, orig_selected);
+    }
+
+    #[test]
+    fn canonical_roots_unifies_single_target_and_full_builds_over_external_layer() {
+        // 0: Init, 1: Lake (toolchain_len = 2)
+        // 2: ExtA -> [0], 3: ExtB -> [2], 4: ExtC -> [0] (dep_layer_end = 5)
+        // 5: AppA -> [2], 6: AppB -> [4], 7: AppToolchainOnly -> [0, 1], 8: AppWithLake -> [1, 2]
+        let mut layout = test_layout(5, &[
+            ("AppA", &[2]),
+            ("AppB", &[4]),
+            ("AppToolchainOnly", &[0, 1]),
+            ("AppWithLake", &[1, 2]),
+        ]);
+        layout.names[0] = "Init".into();
+        layout.names[1] = "Lake".into();
+        layout.names[2] = "ExtA".into();
+        layout.names[3] = "ExtB".into();
+        layout.names[4] = "ExtC".into();
+        layout.imports[1] = vec![(0, String::new())];
+        layout.imports[2] = vec![(0, String::new())];
+        layout.imports[3] = vec![(2, String::new())];
+        layout.imports[4] = vec![(0, String::new())];
+
+        // Single targets importing different external modules share identical canonical roots.
+        assert_eq!(layout.canonical_roots(&[5], 2, 5), vec!["ExtB", "ExtC"]);
+        assert_eq!(layout.canonical_roots(&[6], 2, 5), vec!["ExtB", "ExtC"]);
+        assert_eq!(layout.canonical_roots(&[5, 6], 2, 5), vec!["ExtB", "ExtC"]);
+        // A pure-toolchain target does not pull in the external dependency layer.
+        assert_eq!(layout.canonical_roots(&[7], 2, 5), vec!["Init", "Lake"]);
+        // Extra toolchain imports follow the canonical external prefix so startup prefix reuse hits.
+        assert_eq!(layout.canonical_roots(&[8], 2, 5), vec!["ExtB", "ExtC", "Lake"]);
+    }
+
+    #[test]
+    fn canonical_roots_keeps_external_prefix_before_ws_set_layer() {
+        // 0: Init (toolchain_len = 1)
+        // 1: ExtA -> [0], 2: ExtB -> [1], 3: ExtC -> [0] (dep_layer_end = 4)
+        // 4: WsPure -> [0], 5: WsMath -> [1] (ws-set layer 4..6)
+        // 6: TargetPure -> [4], 7: TargetMath -> [5]
+        let mut layout = test_layout(6, &[("TargetPure", &[4]), ("TargetMath", &[5])]);
+        layout.names[0] = "Init".into();
+        layout.names[1] = "ExtA".into();
+        layout.names[2] = "ExtB".into();
+        layout.names[3] = "ExtC".into();
+        layout.names[4] = "WsPure".into();
+        layout.names[5] = "WsMath".into();
+        layout.imports[1] = vec![(0, String::new())];
+        layout.imports[2] = vec![(1, String::new())];
+        layout.imports[3] = vec![(0, String::new())];
+        layout.imports[4] = vec![(0, String::new())];
+        layout.imports[5] = vec![(1, String::new())];
+
+        // Target reaching external deps through a ws-set module puts canonical external leaves first.
+        assert_eq!(layout.canonical_roots(&[7], 1, 4), vec!["ExtB", "ExtC", "WsMath"]);
+        // Target reaching only pure-toolchain ws-set modules does not pull in external deps.
+        assert_eq!(layout.canonical_roots(&[6], 1, 4), vec!["WsPure"]);
+        // A ws-set over a pure toolchain (`dep_layer_end == toolchain_len`) keeps direct roots.
+        assert_eq!(layout.canonical_roots(&[7], 1, 1), vec!["WsMath"]);
+        // Reachable closure of TargetPure excludes external deps and unrelated ws modules.
+        assert_eq!(layout.reachable(&[6]), vec![true, false, false, false, true, false, true, false]);
     }
 }

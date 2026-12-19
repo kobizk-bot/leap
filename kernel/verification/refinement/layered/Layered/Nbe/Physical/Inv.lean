@@ -240,6 +240,9 @@ structure WorldMatches (W : World) (en : nbe.Engine) : Prop where
      k = en.known.bool_false ∧ what = toStr "Bool.false") →
     nbe.Engine.impl.known en k what = ok (.Ok n, en') →
     W.ReservedSafe k n
+  reservedPresentSafe : ∀ (k : Option U32) (n : U32) (d : DeclInfo),
+    (k = en.known.nat_zero ∨ k = en.known.nat_succ) →
+    k = some n → W.decl n = some d → W.ReservedSafe k n
   knownDecl : ∀ (k : Option U32) (what : Str) (n : U32) (en' : nbe.Engine),
     (k = en.known.string ∧ what = toStr "String" ∨
      k = en.known.string_of_list ∧ what = toStr "String.ofList" ∨
@@ -487,6 +490,8 @@ theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
     obtain ⟨en0, hkn0⟩ := engine_known_ok_of_fields henv.symm hctx.symm hkn
     rw [hknown] at hkind
     exact hw.knownReserved k what n en0 hkind hkn0
+  reservedPresentSafe k n d hkind hk hd :=
+    hw.reservedPresentSafe k n d (hknown ▸ hkind) hk hd
   knownDecl k what n en2 hkind hkn := by
     obtain ⟨en0, hkn0⟩ := engine_known_ok_of_fields henv.symm hctx.symm hkn
     rw [hknown] at hkind
