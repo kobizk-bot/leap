@@ -6646,39 +6646,18 @@ impl<'a> Engine<'a> {
         Ok(decided)
     }
 
-    #[cold]
-    #[inline(never)]
-    fn conv_proj_receiver(&mut self, v: V) -> Result<Option<V>> {
-        if let Val::Neutral(Head::Proj(n, i, s), sp) = self.view().val(v)
-            && matches!(self.view().val(s), Val::Neutral(..))
-            && let Some(s_red) = self.get_whnf(s)
-            && s_red != s
-            && matches!(self.view().val(s_red), Val::Neutral(..))
-        {
-            let p = self.neutral_proj(s_red, n, i);
-            return self.apply_spine(p, sp).map(Some);
-        }
-        Ok(None)
-    }
-
     fn conv_delta(&mut self, x: V, y: V, unfolded: bool) -> Result<Step> {
         // Let-bound locals, and projections out of definitions, reduce
         // before any comparison of heads.
-        if self.view().reduces_first(x) {
-            if let Some(r) = self.step(x, false)? {
-                return Ok(Step::Unfolded(r, y));
-            }
-            if let Some(r) = self.conv_proj_receiver(x)? {
-                return Ok(Step::Unfolded(r, y));
-            }
+        if self.view().reduces_first(x)
+            && let Some(r) = self.step(x, false)?
+        {
+            return Ok(Step::Unfolded(r, y));
         }
-        if self.view().reduces_first(y) {
-            if let Some(r) = self.step(y, false)? {
-                return Ok(Step::Unfolded(x, r));
-            }
-            if let Some(r) = self.conv_proj_receiver(y)? {
-                return Ok(Step::Unfolded(x, r));
-            }
+        if self.view().reduces_first(y)
+            && let Some(r) = self.step(y, false)?
+        {
+            return Ok(Step::Unfolded(x, r));
         }
         // Equally headed definitions: compare the arguments first, as equal
         // arguments make equal applications. Arguments of the same structure
@@ -6751,10 +6730,32 @@ impl<'a> Engine<'a> {
             && ix == iy
             && sx != sy
             && self.view().spine_len(spx) == self.view().spine_len(spy)
-            && self.conv(sx, sy)?
-            && self.conv_spines(x, y)?
         {
-            return Ok(Step::Done(true));
+            let sx = match self.get_whnf(sx) {
+                Some(w)
+                    if matches!(
+                        self.view().val(w),
+                        Val::Neutral(h, _) if !matches!(h, Head::Stuck(_))
+                    ) =>
+                {
+                    w
+                }
+                _ => sx,
+            };
+            let sy = match self.get_whnf(sy) {
+                Some(w)
+                    if matches!(
+                        self.view().val(w),
+                        Val::Neutral(h, _) if !matches!(h, Head::Stuck(_))
+                    ) =>
+                {
+                    w
+                }
+                _ => sy,
+            };
+            if self.conv(sx, sy)? && self.conv_spines(x, y)? {
+                return Ok(Step::Done(true));
+            }
         }
         self.conv_cold(x, y, unfolded)
     }
