@@ -279,37 +279,18 @@ fn module_fingerprints(images: &Images, regions: &[([Region; 3], Option<[Region;
     }).collect()
 }
 
-#[inline]
-fn update_module_key(h: &mut blake3::Hasher, images: &Images, i: usize, ir_fp: &[u8; 32], olean2_fp: &[u8; 32], cold_fp: &[u8; 32]) {
-    let name = lean_rt::name::to_string(images.module_name(i));
-    h.update(&(name.len() as u64).to_le_bytes());
-    h.update(name.as_bytes());
-    h.update(ir_fp);
-    h.update(olean2_fp);
-    h.update(cold_fp);
-}
-
 fn full_key(images: &Images, regions: &[([Region; 3], Option<[Region; 3]>)]) -> blake3::Hash {
     let mut h = blake3::Hasher::new();
     h.update(env!("LEAP_IMAGE_CACHE_ID").as_bytes());
     for (i, (m, (parts, _))) in images.modules().iter().zip(regions).enumerate() {
-        let cold = m.cold_fingerprint().unwrap_or([0; 32]);
-        update_module_key(&mut h, images, i, &m.ir.fingerprint, &parts[2].fingerprint, &cold);
+        let name = lean_rt::name::to_string(images.module_name(i));
+        h.update(&(name.len() as u64).to_le_bytes());
+        h.update(name.as_bytes());
+        h.update(&m.ir.fingerprint);
+        h.update(&parts[2].fingerprint);
+        h.update(&m.cold_fingerprint().unwrap_or([0; 32]));
     }
     h.finalize()
-}
-
-fn prefix_keys(images: &Images, regions: &[([Region; 3], Option<[Region; 3]>)]) -> (blake3::Hash, Vec<blake3::Hash>) {
-    let mut h = blake3::Hasher::new();
-    h.update(env!("LEAP_IMAGE_CACHE_ID").as_bytes());
-    let mut pkeys = Vec::with_capacity(images.modules().len());
-    for (i, (m, (parts, _))) in images.modules().iter().zip(regions).enumerate() {
-        let cold = m.cold_fingerprint().unwrap_or([0; 32]);
-        update_module_key(&mut h, images, i, &m.ir.fingerprint, &parts[2].fingerprint, &cold);
-        pkeys.push(h.finalize());
-    }
-    let full = pkeys.last().copied().unwrap_or_else(|| h.finalize());
-    (full, pkeys)
 }
 
 fn resolve_directory(directory: &Directory, regions: &[([Region; 3], Option<[Region; 3]>)]) -> Option<ImageEntries> {
@@ -557,19 +538,17 @@ fn populate(images: &mut Images) -> Result<(), lean_rt::region::Error> {
     let path = path.as_path();
     images.registration_cache = Some((dir.join("ir-functions.bin"), key));
     images.startup_search_dirs = search_dirs.clone();
+    images.startup_prefix_key_salt = Some(env!("LEAP_IMAGE_CACHE_ID"));
     for root in &search_dirs {
         let cand = root.join(&dir_name).join("olean-entries.bin");
         if let Ok(raw) = std::fs::read(&cand)
             && let Some((indices, ir_indices)) = decode(&raw, key, &regions, &ir_regions)
         {
             images.set_entry_directory(indices, ir_indices);
-            if !search_dirs.iter().any(|r| r.join(&dir_name).join("ir-functions.bin").is_file()) {
-                images.startup_prefix_keys = prefix_keys(images, &regions).1;
-            }
             return Ok(());
         }
     }
-    let (_, pkeys) = prefix_keys(images, &regions);
+    let pkeys = images.compute_startup_prefix_keys(env!("LEAP_IMAGE_CACHE_ID"));
     images.startup_prefix_keys = pkeys.clone();
     let fps = module_fingerprints(images, &regions);
     let (prefix_len, mut directory, mut ir_directory) = find_best_prefix(&search_dirs, &fps, &pkeys)

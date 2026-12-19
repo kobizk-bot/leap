@@ -10135,8 +10135,8 @@ mod region_header_cache_tests {
         for s in ["", "Init", "Mathlib.Algebra.Group.Defs", "Mathlib.Algebra.Group.Basic", "A..B"] {
             let expected = Obj::<lean_rt::views::Name>::of_str(s);
             let got = intern_name(&mut cache, s);
-            assert!(got.eq(expected.r()), "name mismatch for {s:?}");
-            assert_eq!(got.hash(), expected.r().hash(), "hash mismatch for {s:?}");
+            assert!(got.eq(expected.borrow()), "name mismatch for {s:?}");
+            assert_eq!(got.hash(), expected.borrow().hash(), "hash mismatch for {s:?}");
         }
         // Sibling modules share the exact same persistent parent Name node.
         let defs = intern_name(&mut cache, "Mathlib.Algebra.Group.Defs");
