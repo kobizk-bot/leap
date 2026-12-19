@@ -1232,6 +1232,8 @@ pub struct Exts {
     env_exts_ref_fn: Option<u32>,
     persistent_ext_names: FxHashMap<usize, std::rc::Rc<str>>,
     image_entry_tables: FxHashMap<String, std::rc::Rc<ImageEntryTable>>,
+    /// Per-extension entry lookup cache keyed by persistent extension index `i`.
+    ext_entry_meta: FxHashMap<usize, ExtEntryMeta>,
     /// The `ModuleData` objects Lean code gets for artifact images ([`artifact_module_data`]): each view's image, level
     /// and fields made so far, and the object of each image and level.
     module_data_views: Vec<ModuleDataView>,
@@ -4141,6 +4143,28 @@ pub(super) fn lookup_constant_info<C: Core>(rt: &mut Rt<H<C>>, env: Ref, name: R
     Ok(lookup_constant(rt, Env::of(env)?, name.erase())?.map(Constant::into_info))
 }
 
+/// Look up a constant as `Environment.find? (skipRealize := false)` does, including Lean-side `asyncConsts`
+/// and the abandoned-async-theorem fallback (`Form::Info`).
+pub(in crate::elab::lean_meta) fn find_constant_info<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env: Ref,
+    name: Ref<lean_rt::views::Name>,
+) -> R<Option<Obj<lean_rt::views::ConstantInfo>>> {
+    let checked_env = match rt.host.exts.checked_env.as_ref().and_then(|c| Env::of_checked(env, c)) {
+        Some(checked) if !has_lean_async(checked) => Some(checked),
+        _ => {
+            let checked = Env::of(env)?;
+            (checked.engine() && !has_lean_async(checked)).then_some(checked)
+        }
+    };
+    let opt = match checked_env {
+        Some(checked) => find_constant(rt, checked, name.erase())?,
+        None => lean_rt::calls::environment_find(rt, env.to_owned(), name.to_owned(), false)?.erase(),
+    };
+    let opt = opt.downcast::<lean_rt::view::Opt<lean_rt::views::ConstantInfo>>().map_err(Trap)?;
+    Ok(opt.borrow().get().map(|c| c.to_owned()))
+}
+
 #[inline(always)]
 fn read_grind_constant<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_>, value: Option<Ref<'_>>) {
     if !rt.host.grind_simprocs.is_reading() {
@@ -6637,16 +6661,23 @@ pub(super) fn module_const2modidx<C: Core>(rt: &mut Rt<H<C>>) -> R<State> {
     })
 }
 
+/// Per-extension cached metadata for single-module entry lookups (`single_module_decl_entries`).
+struct ExtEntryMeta {
+    name: std::rc::Rc<str>,
+    is_cold: bool,
+    image_table: Option<std::rc::Rc<ImageEntryTable>>,
+    ext_id: Option<u16>,
+}
+
 /// Build the indexed public/private views of an extension from its immutable sparse directory.
 fn image_entry_table<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> R<std::rc::Rc<ImageEntryTable>> {
-    let slot = rt.host.exts.image_entry_tables.entry(name.to_string());
-    match slot {
-        std::collections::hash_map::Entry::Occupied(e) => Ok(e.get().clone()),
-        std::collections::hash_map::Entry::Vacant(e) => {
-            let entries = rt.host.im.extension_entries(name).map_err(|e| lean_rt::interp::Trap(e.to_string()))?;
-            Ok(e.insert(std::rc::Rc::new(ImageEntryTable::new(entries))).clone())
-        }
+    if let Some(table) = rt.host.exts.image_entry_tables.get(name) {
+        return Ok(table.clone());
     }
+    let entries = rt.host.im.extension_entries(name).map_err(|e| lean_rt::interp::Trap(e.to_string()))?;
+    let table = std::rc::Rc::new(ImageEntryTable::new(entries));
+    rt.host.exts.image_entry_tables.insert(name.to_string(), table.clone());
+    Ok(table)
 }
 
 /// An image's declarations at the level visible in the current environment.
@@ -11770,9 +11801,14 @@ fn single_module_decl_entries<C: Core>(
     if !realize::extensions_loaded(rt) || !super::file_build() {
         return Ok(SingleModule::Fallback);
     }
-    let Some(name) = persistent_ext_name(rt, i)? else {
-        return Ok(SingleModule::Fallback);
-    };
+    if !rt.host.exts.ext_entry_meta.contains_key(&i) {
+        let Some(name) = persistent_ext_name(rt, i)? else {
+            return Ok(SingleModule::Fallback);
+        };
+        let is_cold = is_cold_entry_ext(&name);
+        let ext_id = rt.host.exts.ext_names.get(&name);
+        rt.host.exts.ext_entry_meta.insert(i, ExtEntryMeta { name, is_cold, image_table: None, ext_id });
+    }
     let view = imported(rt, current_mod)?;
     let Some(&(src, data)) = view.srcs.get(module_idx) else {
         return Ok(SingleModule::OutOfRange);
@@ -11781,22 +11817,37 @@ fn single_module_decl_entries<C: Core>(
         Src::Image(img) => {
             let img = img as usize;
             if data.is_some() {
-                let table = image_entry_table(rt, &name)?;
-                visible_image_entries(rt, img, &table).map(Persistent::get)
+                if let Some(table) = rt.host.exts.ext_entry_meta[&i].image_table.as_deref() {
+                    visible_image_entries(rt, img, table).map(Persistent::get)
+                } else {
+                    let name = rt.host.exts.ext_entry_meta[&i].name.clone();
+                    let table = image_entry_table(rt, &name)?;
+                    let res = visible_image_entries(rt, img, &table).map(Persistent::get);
+                    rt.host.exts.ext_entry_meta.get_mut(&i).expect("cached ext meta").image_table = Some(table);
+                    res
+                }
             } else {
+                let name = rt.host.exts.ext_entry_meta[&i].name.clone();
                 ir_entries(rt, img, &name).map(Persistent::get)
             }
         }
         Src::Build(_, m) => {
             if data.is_none() {
+                let name = rt.host.exts.ext_entry_meta[&i].name.clone();
                 module_ir_entries_by_id(rt, m, &name)
             } else if Some(m) == rt.host.exts.main_module {
                 None
             } else {
                 let private = data == Some(OLeanLevel::Private);
-                let is_cold = is_cold_entry_ext(&name);
-                let mut ext_id = rt.host.exts.ext_names.get(&name);
+                let (name, is_cold, cached_id) = {
+                    let meta = &rt.host.exts.ext_entry_meta[&i];
+                    (meta.name.clone(), meta.is_cold, meta.ext_id)
+                };
+                let mut ext_id = cached_id.or_else(|| rt.host.exts.ext_names.get(&name));
                 let es = module_entries_fast(rt, m, private, &name, is_cold, &mut ext_id);
+                if cached_id.is_none() && ext_id.is_some() {
+                    rt.host.exts.ext_entry_meta.get_mut(&i).expect("cached ext meta").ext_id = ext_id;
+                }
                 non_empty_array(es).then_some(es)
             }
         }

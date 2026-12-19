@@ -6159,3 +6159,75 @@ impl Signature for DiscrTreeMergeTriesInst {
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
 }
 
+/// `Lean.Meta.deltaExpand : Lean.Expr → (Lean.Name → Bool) → optParam Bool Bool.false → Lean.Core.CoreM Lean.Expr`
+pub enum MetaDeltaExpand {}
+
+impl ParamAt<0> for MetaDeltaExpand { type T = Expr; }
+impl ParamAt<1> for MetaDeltaExpand { type T = Any; }
+impl ParamAt<3> for MetaDeltaExpand { type T = CoreContext; }
+impl ParamAt<4> for MetaDeltaExpand { type T = StRef<CoreState>; }
+impl Signature for MetaDeltaExpand {
+    const NAME: &'static str = "Lean.Meta.deltaExpand";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<Any> as Param>::PASS, <bool as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Give>::PASS };
+    type Params<'a> = (Obj<Expr>, Obj<Any>, bool, Ref<'a, CoreContext>, Ref<'a, StRef<CoreState>>, Erased, );
+    type Result = Obj<EstOut<Any, Any, Expr>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), ) }
+}
+
+/// `Lean.Meta.SimpLemmaNames.contains : Lean.Meta.SimpLemmaNames → Lean.Meta.Origin → Bool`
+pub enum SimpLemmaNamesContains {}
+
+impl ParamAt<0> for SimpLemmaNamesContains { type T = DeclKeyedMap<SimpOrigin, Any>; }
+impl ParamAt<1> for SimpLemmaNamesContains { type T = SimpOrigin; }
+impl Signature for SimpLemmaNamesContains {
+    const NAME: &'static str = "Lean.Meta.SimpLemmaNames.contains";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, DeclKeyedMap<SimpOrigin, Any>> as Param>::PASS, <Ref<'static, SimpOrigin> as Param>::PASS], result: <bool as Give>::PASS };
+    type Params<'a> = (Ref<'a, DeclKeyedMap<SimpOrigin, Any>>, Ref<'a, SimpOrigin>, );
+    type Result = bool;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
+/// `Lean.Meta.SimpTheorems.isLemma : Lean.Meta.SimpTheorems → Lean.Meta.Origin → Bool`
+pub enum SimpTheoremsIsLemma {}
+
+impl ParamAt<0> for SimpTheoremsIsLemma { type T = MetaSimpTheorems; }
+impl ParamAt<1> for SimpTheoremsIsLemma { type T = SimpOrigin; }
+impl Signature for SimpTheoremsIsLemma {
+    const NAME: &'static str = "Lean.Meta.SimpTheorems.isLemma";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, MetaSimpTheorems> as Param>::PASS, <Ref<'static, SimpOrigin> as Param>::PASS], result: <bool as Give>::PASS };
+    type Params<'a> = (Ref<'a, MetaSimpTheorems>, Ref<'a, SimpOrigin>, );
+    type Result = bool;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
+/// `Lean.Meta.SimpTheorems.isDeclToUnfold : Lean.Meta.SimpTheorems → Lean.Name → Bool`
+pub enum SimpTheoremsIsDeclToUnfold {}
+
+impl ParamAt<0> for SimpTheoremsIsDeclToUnfold { type T = MetaSimpTheorems; }
+impl ParamAt<1> for SimpTheoremsIsDeclToUnfold { type T = Name; }
+impl Signature for SimpTheoremsIsDeclToUnfold {
+    const NAME: &'static str = "Lean.Meta.SimpTheorems.isDeclToUnfold";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, MetaSimpTheorems> as Param>::PASS, <Ref<'static, Name> as Param>::PASS], result: <bool as Give>::PASS };
+    type Params<'a> = (Ref<'a, MetaSimpTheorems>, Ref<'a, Name>, );
+    type Result = bool;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
+/// `Lean.Meta.SimpTheorems.isLetDeclToUnfold : Lean.Meta.SimpTheorems → Lean.FVarId → Bool`
+pub enum SimpTheoremsIsLetDeclToUnfold {}
+
+impl ParamAt<0> for SimpTheoremsIsLetDeclToUnfold { type T = MetaSimpTheorems; }
+impl ParamAt<1> for SimpTheoremsIsLetDeclToUnfold { type T = Name; }
+impl Signature for SimpTheoremsIsLetDeclToUnfold {
+    const NAME: &'static str = "Lean.Meta.SimpTheorems.isLetDeclToUnfold";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, MetaSimpTheorems> as Param>::PASS, <Ref<'static, Name> as Param>::PASS], result: <bool as Give>::PASS };
+    type Params<'a> = (Ref<'a, MetaSimpTheorems>, Ref<'a, Name>, );
+    type Result = bool;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
