@@ -258,8 +258,7 @@ theorem owner_journal_rollback {before after : storage.packed.OwnerMap}
     have earlierOrder := List.pairwise_append.mp (stack ▸ monotone)
     have remaining : List.Forall₂ (fun p old => p.1.val ≤ finalUndo.entries.val.length ∧
         (undoOwners (finalUndo.entries.val.drop p.1.val) (fmLook table.contents), p.2) = old) prior snapshots := by
-      apply forall₂_imp_left_mem earlier
-      intro p inPrefix old related
+      refine earlier.imp_of_mem fun p inPrefix old _ related => ?_
       have beforeMark := earlierOrder.2.2 p inPrefix (position, oldLen) (by simp)
       refine ⟨?_, ?_⟩
       · rw [entriesAt, List.length_take]

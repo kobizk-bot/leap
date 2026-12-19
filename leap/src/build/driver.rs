@@ -973,6 +973,9 @@ fn build_with(
         if zygote.remaining_unpublished() > 1 {
             if zygote.is_remaining_chain() {
                 zygote.finish_before_fork();
+            } else if zygote.should_defer_multi_lane_warm() {
+                zygote.arm_deferred_multi_lane_warm(defer_dep_parsers);
+                zygote.finish_before_fork();
             } else {
                 if defer_dep_parsers {
                     zygote.compile_dependency_parsers();
@@ -1048,8 +1051,10 @@ fn build_with(
                     zygote.save_dependency_kernel_image(&set_hashes, dep_toolchain_len, cache_source, layout.dep_end);
                 }
                 if code == 0 {
-                    zygote.finish_pending_dep_write();
-                    zygote.finish_pending_ws_kernel_restage();
+                    deferred_dep_write = zygote.finish_pending_dep_write();
+                    if deferred_dep_write.is_none() {
+                        zygote.finish_pending_ws_kernel_restage();
+                    }
                 } else {
                     deferred_dep_write = zygote.take_pending_dep_write();
                     if deferred_dep_write.is_none() {
@@ -1680,19 +1685,22 @@ fn build_with(
     if let Some(restage) = deferred_ws_restage.take() {
         restage.finish(&mut cx.e.m.kernel, &cx.artifacts);
     }
-    if let Some(dep_write) = deferred_dep_write.take() {
-        dep_write.finish(&mut cx.e.m.kernel);
-    }
+    let unsettled_dep_write = deferred_dep_write
+        .take()
+        .and_then(|dep_write| dep_write.finish_bounded(&mut cx.e.m.kernel));
     if recovery::in_lane() {
         // `_exit` closes the lane's kernel session socket and the zygote cancels it immediately: skip the synchronous `Quit` RPC.
         std::mem::forget(cx);
     } else if !profiling {
         // The process ends here and the OS reclaims its memory: only shut its kernel worker down rather than walk
-        // and free the loaded environment.
+        // and free the loaded environment. Shut the worker down before dropping any still-staging dep write so no
+        // background thread races with staging directory removal.
         drop(cx.e.m.kernel.take());
+        drop(unsettled_dep_write);
         std::mem::forget(cx);
     } else {
         drop(cx);
+        drop(unsettled_dep_write);
     }
     drop(memory);
     if recovery::in_lane() {
@@ -2247,8 +2255,7 @@ fn deps_snapshot_with_hook(
             let loaded = super::par::map(chunk, |module| {
                 let a = module.open();
                 let (const_off, const_len, _) = a.place(Section::Constants).unwrap_or_else(|e| panic!("{}: {e}", module.header.module));
-                let const_bytes = a.section_lazy(Section::Constants).unwrap_or_else(|e| panic!("{}: {e}", module.header.module));
-                let sec = super::const_section::ConstSection::parse(const_bytes)
+                let sec = super::const_section::ConstSection::of_artifact(&a)
                     .unwrap_or_else(|e| panic!("{}: random-access constants section: {e}", module.header.module));
                 sec.prefault_index();
                 let rec_bytes = a.section(Section::Records).unwrap_or_else(|e| panic!("{}: {e}", module.header.module)).to_vec();
@@ -2257,8 +2264,7 @@ fn deps_snapshot_with_hook(
             for (offset_k, ((a, const_off, const_len, rec_bytes), module)) in loaded.into_iter().zip(chunk.iter()).enumerate() {
                 let k = start_k + offset_k;
                 lazy_modules.push((module.hash, const_off, const_len));
-                let const_bytes = a.section_lazy(Section::Constants).unwrap_or_else(|e| panic!("{}: {e}", module.header.module));
-                let sec = super::const_section::ConstSection::parse(const_bytes)
+                let sec = super::const_section::ConstSection::of_artifact(&a)
                     .unwrap_or_else(|e| panic!("{}: random-access constants section: {e}", module.header.module));
                 let mut memo = super::const_section::DecodeMemo::default();
                 let mut sink = super::const_section::MutStoreSink { st: &mut st, persist: false, renamed: &empty_renames };
@@ -2691,11 +2697,44 @@ pub(super) struct DetachedDepKernelWrite {
     manifest_meta: Option<DepManifestMeta>,
 }
 
+const DETACHED_DEP_WRITE_EXIT_GRACE: std::time::Duration = std::time::Duration::from_millis(500);
+
 impl DetachedDepKernelWrite {
+    fn is_done_with_alive(&self, alive: bool) -> bool {
+        self.image.exists() || self.image.with_extension("err").exists() || !alive
+    }
+
     pub(super) fn is_done(&self, kernel: &mut Option<crate::kernel::worker::BuildKernel>) -> bool {
         let alive = kernel.as_mut()
             .is_some_and(|k| k.worker_pid() == Some(self.worker_pid) && k.alive());
-        self.image.exists() || self.image.with_extension("err").exists() || !alive
+        self.is_done_with_alive(alive)
+    }
+
+    fn wait_bounded_with(
+        &self,
+        grace: std::time::Duration,
+        mut is_done: impl FnMut(&Self) -> bool,
+    ) -> bool {
+        let deadline = std::time::Instant::now() + grace;
+        while !is_done(self) {
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        true
+    }
+
+    /// Wait briefly for an in-flight background workspace-prefix kernel image write to complete and publish
+    /// it if ready. Returns `Some(self)` without publishing if the write is still running after
+    /// [`DETACHED_DEP_WRITE_EXIT_GRACE`], so the caller shuts down the kernel worker before dropping the
+    /// staging directory rather than blocking build exit for tens of seconds on an optional cache write.
+    pub(super) fn finish_bounded(self, kernel: &mut Option<crate::kernel::worker::BuildKernel>) -> Option<Self> {
+        if !self.wait_bounded_with(DETACHED_DEP_WRITE_EXIT_GRACE, |w| w.is_done(kernel)) {
+            return Some(self);
+        }
+        self.finish(kernel);
+        None
     }
 
     pub(super) fn finish(self, kernel: &mut Option<crate::kernel::worker::BuildKernel>) {
@@ -2711,32 +2750,13 @@ impl DetachedDepKernelWrite {
         };
         match wait_res {
             Ok(()) if self.image.exists() => {
-                let res = (|| -> std::io::Result<()> {
-                    let mut lease = super::cache::Lease::try_acquire(&self.source, &self.key)?;
-                    lease.try_prepare_snapshot(|staging| {
-                        let dst = staging.join("kernel.image");
-                        if std::fs::hard_link(&self.image, &dst).is_err() {
-                            std::fs::rename(&self.image, &dst)?;
-                        }
-                        let section_bytes = encode_kernel_sections_pairs(&self.sections);
-                        std::fs::write(staging.join(KERNEL_SECTIONS_FILE), &section_bytes)?;
-                        if let Some((dep_count, ref entries)) = self.manifest_meta
-                            && self.sections.len() >= dep_count
-                        {
-                            let manifest = super::checkpoint::build_dep_kernel_manifest(
-                                dep_count,
-                                &self.sections[..dep_count],
-                                entries.iter().cloned(),
-                            );
-                            if let Ok(mb) = bincode::serialize(&manifest) {
-                                let _ = std::fs::write(staging.join(super::checkpoint::WS_MANIFEST_FILE), &mb);
-                            }
-                        }
-                        Ok(())
-                    })?;
-                    lease.try_published()
-                })();
-                if let Err(e) = res {
+                if let Err(e) = publish_staged_dep_kernel_image(
+                    &self.source,
+                    &self.key,
+                    &self.image,
+                    &self.sections,
+                    self.manifest_meta.as_ref(),
+                ) {
                     eprintln!("workspace dependency kernel image skipped: {e}");
                 }
             }
@@ -2748,6 +2768,47 @@ impl DetachedDepKernelWrite {
             }
         }
     }
+}
+
+/// Publish a staged workspace-prefix dependency kernel image under nonblocking cache admission:
+/// skips cleanly with `Ok(false)` (leaving no partial snapshot) if a concurrent build holds the
+/// cache lock or maker slot.
+fn publish_staged_dep_kernel_image(
+    source: &Path,
+    key: &str,
+    image: &Path,
+    sections: &[(u32, crate::artifact::Hash)],
+    manifest_meta: Option<&DepManifestMeta>,
+) -> std::io::Result<bool> {
+    let Some(mut lease) = super::cache::Lease::try_acquire_nonblocking(source, key)? else {
+        return Ok(false);
+    };
+    let prepared = lease.try_prepare_snapshot_nonblocking(|staging| {
+        let dst = staging.join("kernel.image");
+        if std::fs::hard_link(image, &dst).is_err() {
+            std::fs::rename(image, &dst)?;
+        }
+        let section_bytes = encode_kernel_sections_pairs(sections);
+        std::fs::write(staging.join(KERNEL_SECTIONS_FILE), &section_bytes)?;
+        if let Some((dep_count, entries)) = manifest_meta
+            && sections.len() >= *dep_count
+        {
+            let manifest = super::checkpoint::build_dep_kernel_manifest(
+                *dep_count,
+                &sections[..*dep_count],
+                entries.iter().cloned(),
+            );
+            if let Ok(mb) = bincode::serialize(&manifest) {
+                let _ = std::fs::write(staging.join(super::checkpoint::WS_MANIFEST_FILE), &mb);
+            }
+        }
+        Ok(())
+    })?;
+    if !prepared {
+        return Ok(false);
+    }
+    lease.try_published()?;
+    Ok(true)
 }
 
 fn try_cached_ws_bootstrap(
@@ -2878,9 +2939,19 @@ pub(crate) fn seed_live_replayed_suffix(
 }
 
 /// Persist a ~0.5–1 GiB workspace-prefix kernel image only when the replayed workspace suffix is
-/// large enough that replaying it on every subsequent edit would visibly add to startup latency.
+/// large enough (or actually stalled startup long enough) that amortizing the multi-second image
+/// serialization + fsync pays off on subsequent edits.
 const LIVE_WS_RESTAGE_MIN_SUFFIX: usize = 256;
-const LIVE_WS_RESTAGE_MIN_AWAIT: std::time::Duration = std::time::Duration::from_millis(300);
+const LIVE_WS_RESTAGE_MIN_AWAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+fn should_start_live_ws_restage(
+    allow_restage: bool,
+    suffix_len: usize,
+    await_elapsed: std::time::Duration,
+) -> bool {
+    allow_restage
+        && (suffix_len >= LIVE_WS_RESTAGE_MIN_SUFFIX || await_elapsed >= LIVE_WS_RESTAGE_MIN_AWAIT)
+}
 
 fn finish_live_ws_bootstrap(
     cx: &mut Cx,
@@ -2919,9 +2990,7 @@ fn finish_live_ws_bootstrap(
     cx.e.m.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
     cx.e.m.root_kernels.sources.trust_log = kernel.trust_log_path().map(std::path::Path::to_path_buf);
 
-    let worth_restaging = suffix_len >= LIVE_WS_RESTAGE_MIN_SUFFIX
-        || await_elapsed >= LIVE_WS_RESTAGE_MIN_AWAIT;
-    if !allow_restage || !worth_restaging {
+    if !should_start_live_ws_restage(allow_restage, suffix_len, await_elapsed) {
         return None;
     }
 
@@ -3103,7 +3172,7 @@ fn load_parser_bootstrap(set: super::deps::DependencySet, names: &mut crate::nam
     st.names = std::mem::take(names);
     let mut consts = Vec::new();
     for module in set.modules {
-        let artifact = module.open();
+        let artifact = module.open_whole();
         let bytes = artifact.section(crate::artifact::Section::Constants).expect("parser bootstrap constants");
         let (next, cs) = crate::ingest::read_module(st, bytes);
         st = next;
@@ -3282,7 +3351,10 @@ fn embeds_source_path(
         return Ok(true);
     }
     let artifact = crate::artifact::Artifact::open(store, hash)?;
-    Ok(needles.iter().any(|n| artifact.contains_bytes(n)))
+    for n in &needles {
+        if artifact.contains_bytes(n)? { return Ok(true); }
+    }
+    Ok(false)
 }
 
 pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
@@ -3346,7 +3418,13 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     // `include_str` match stock Lake. Synthetic stock-export layouts canonicalize their symlink farms in `Layout::place`.
     // `lean` reads its file as bytes and decodes them lossily (`decodeLossyUTF8`); `mkInputContext` normalizes its line
     // endings (`String.crlfToLf`, which keeps every character's line and column).
-    let text = std::fs::read(file).map(|b| crlf_to_lf(decode_lossy_utf8(&b)));
+    let text = std::fs::read(file).map(|b| {
+        let s = crlf_to_lf(decode_lossy_utf8(&b));
+        match crate::parse::module::strip_hash_lang(&s) {
+            Ok(rest) if rest.len() != s.len() => rest.to_owned(),
+            _ => s,
+        }
+    });
     let name = enter_module(cx, m);
     stages.load += crate::instr::raw() - i0;
     if let Some(reason) = cx.e.m.import_conflict() {
@@ -4315,7 +4393,13 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
         olean_fault("decode", m);
         // The module starts as its header starts it ([`module`]), Lake's settings and its imports' initializers included:
         // what those register (simp, simproc and grind sets, options) is what its records' Lean code finds.
-        let text = std::fs::read(file).map(|b| crlf_to_lf(decode_lossy_utf8(&b))).map_err(|e| OleanError::retryable(format!("{}: {e}", file.display())))?;
+        let text = std::fs::read(file).map(|b| {
+            let s = crlf_to_lf(decode_lossy_utf8(&b));
+            match crate::parse::module::strip_hash_lang(&s) {
+                Ok(rest) if rest.len() != s.len() => rest.to_owned(),
+                _ => s,
+            }
+        }).map_err(|e| OleanError::retryable(format!("{}: {e}", file.display())))?;
         let name = crate::meta::discr::parse_name(&mut cx.e.m.st.names, m);
         cx.e.new_file(name, stock.visibility["module"] == true);
         let has_noindex = stock.consts.iter().any(|c| {
@@ -5132,7 +5216,7 @@ fn crlf_to_lf(text: String) -> String {
 
 /// Lean's `decodeLossyUTF8` (`lean_mk_string_from_bytes`): the bytes as UTF-8, each byte that does not start a valid
 /// encoding (`validate_utf8_one`) with the continuation bytes after it replaced by U+FFFD.
-fn decode_lossy_utf8(b: &[u8]) -> String {
+pub(crate) fn decode_lossy_utf8(b: &[u8]) -> String {
     // The length of the valid encoding at `i`, if there is one.
     let one = |i: usize| -> Option<usize> {
         let c = b[i] as u32;
@@ -6174,5 +6258,142 @@ mod tests {
             super::merge_base_dep_order(&placed, None),
             vec![(0, [1; 32]), (1, [2; 32]), (2, [3; 32]), (3, [4; 32])]
         );
+    }
+
+    #[test]
+    fn live_ws_restage_threshold_ignores_short_page_cache_hiccups() {
+        let ms = std::time::Duration::from_millis;
+        // Small workspace suffix with a brief ~370ms cold-page-cache await does not trigger a 600MB write.
+        assert!(!super::should_start_live_ws_restage(true, 92, ms(370)));
+        assert!(!super::should_start_live_ws_restage(true, 255, ms(1999)));
+        // Large suffix or multi-second replay stall triggers background restaging when allowed.
+        assert!(super::should_start_live_ws_restage(true, 256, ms(10)));
+        assert!(super::should_start_live_ws_restage(true, 92, ms(2000)));
+        // Startup-only / disallowed builds never restage.
+        assert!(!super::should_start_live_ws_restage(false, 512, ms(5000)));
+    }
+
+    #[test]
+    fn detached_dep_write_skips_publication_on_writer_lock_contention_and_cleans_staging() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let test_name = format!("leap-dep-write-contend-{}-{nanos}", std::process::id());
+        let root = std::env::temp_dir().join(&test_name);
+        let source = root.join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        let cache_root = crate::build::cache::cache_root(&source);
+        std::fs::create_dir_all(&cache_root).unwrap();
+        let key = format!("contended-dep-key-{}-{nanos}", std::process::id());
+
+        // Hold the writer lock (`{key}.build`) as a concurrent build would.
+        let writer_lock_path = cache_root.join(format!("{key}.build"));
+        let held_writer = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&writer_lock_path)
+            .unwrap();
+        held_writer.try_lock().unwrap();
+
+        let staging = crate::build::cache::WsDepStaging::create(&source).unwrap();
+        let staging_dir = staging.dir.clone();
+        let image = staging_dir.join("kernel.image");
+        std::fs::write(&image, b"dummy-image").unwrap();
+        let sections = vec![(0u32, [1u8; 32])];
+
+        // Optional publication must return immediately with Ok(false) and leave no partial snapshot.
+        let t0 = std::time::Instant::now();
+        let published = super::publish_staged_dep_kernel_image(&source, &key, &image, &sections, None).unwrap();
+        assert!(!published, "contention on writer lock must skip optional publication");
+        assert!(t0.elapsed() < std::time::Duration::from_secs(1), "publication must not block on held writer lock");
+        assert!(!cache_root.join(&key).exists(), "contended publication must not leave a partial snapshot dir");
+        assert!(!cache_root.join(format!("{key}.tmp")).exists(), "contended publication must not leave a temp dir");
+
+        // Dropping the staging handle after skipping cleans up the staging directory.
+        drop(staging);
+        assert!(!staging_dir.exists(), "staging dir must be cleaned up on drop");
+
+        // Once the lock is released, publication succeeds cleanly.
+        drop(held_writer);
+        let staging2 = crate::build::cache::WsDepStaging::create(&source).unwrap();
+        let image2 = staging2.dir.join("kernel.image");
+        std::fs::write(&image2, b"dummy-image").unwrap();
+        assert!(super::publish_staged_dep_kernel_image(&source, &key, &image2, &sections, None).unwrap());
+        assert!(crate::build::cache::snapshot_complete(&cache_root.join(&key), &key));
+        drop(staging2);
+
+        let _ = std::fs::remove_dir_all(cache_root.join(&key));
+        let _ = std::fs::remove_file(cache_root.join(format!("{key}.lease")));
+        let _ = std::fs::remove_file(cache_root.join(format!("{key}.build")));
+        if cache_root
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with(&test_name))
+        {
+            let _ = std::fs::remove_dir_all(&cache_root);
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn detached_dep_write_bounds_exit_wait_on_delayed_write_and_cleans_staging_on_drop() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let test_name = format!("leap-dep-write-delay-{}-{nanos}", std::process::id());
+        let root = std::env::temp_dir().join(&test_name);
+        let source = root.join("source");
+        std::fs::create_dir_all(&source).unwrap();
+        let cache_root = crate::build::cache::cache_root(&source);
+        std::fs::create_dir_all(&cache_root).unwrap();
+        let key = format!("delayed-dep-key-{}-{nanos}", std::process::id());
+
+        let staging = crate::build::cache::WsDepStaging::create(&source).unwrap();
+        let staging_dir = staging.dir.clone();
+        let staging_lock = staging_dir.with_file_name(format!(
+            "{}.lock",
+            staging_dir.file_name().unwrap().to_str().unwrap()
+        ));
+        let image = staging_dir.join("kernel.image");
+        let write = super::DetachedDepKernelWrite {
+            worker_pid: std::process::id(),
+            _staging: staging,
+            image,
+            source: source.clone(),
+            key: key.clone(),
+            sections: vec![(0u32, [2u8; 32])],
+            manifest_meta: None,
+        };
+
+        // While the image file has not yet appeared and the worker is still alive, wait_bounded_with
+        // returns false once the grace period elapses without publishing anything.
+        let t0 = std::time::Instant::now();
+        let ready = write.wait_bounded_with(
+            std::time::Duration::from_millis(30),
+            |w| w.is_done_with_alive(true),
+        );
+        assert!(!ready, "delayed write must time out when grace expires");
+        assert!(t0.elapsed() < std::time::Duration::from_secs(1), "exit wait must be bounded");
+        assert!(staging_dir.exists(), "staging dir stays alive until caller shuts down kernel worker");
+        assert!(!cache_root.join(&key).exists(), "delayed write must not publish partial snapshot");
+        assert!(!cache_root.join(format!("{key}.tmp")).exists(), "delayed write must not leave temp snapshot");
+
+        // Dropping the unsettled handle after kernel shutdown removes the staging directory and its lock file.
+        drop(write);
+        assert!(!staging_dir.exists(), "staging dir must be removed after shutdown drop");
+        assert!(!staging_lock.exists(), "staging lock file must be removed after shutdown drop");
+
+        if cache_root
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with(&test_name))
+        {
+            let _ = std::fs::remove_dir_all(&cache_root);
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

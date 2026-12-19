@@ -285,6 +285,21 @@ impl PrefetchedForRepack {
             Self::RepackOnly(p) => &p.output.visibility,
         }
     }
+
+    /// Its artifact completed when partial (`partial::whole_artifact`); a failure to complete it ends the process.
+    fn into_whole(self) -> Self {
+        let whole = |a: Artifact| super::partial::whole_artifact(a).unwrap_or_else(|e| super::partial::fatal(&e));
+        match self {
+            Self::Full(mut p) => {
+                p.artifact = whole(p.artifact);
+                Self::Full(p)
+            }
+            Self::RepackOnly(mut p) => {
+                p.artifact = whole(p.artifact);
+                Self::RepackOnly(p)
+            }
+        }
+    }
 }
 
 fn prefetch_repack_artifact(store: &Path, module: &str, hash: &crate::artifact::Hash, verify: Verify<'_>) -> PrefetchedRepack {
@@ -292,11 +307,11 @@ fn prefetch_repack_artifact(store: &Path, module: &str, hash: &crate::artifact::
     let manifest = match verify {
         Verify::Skip => None,
         Verify::Alloc => {
-            artifact.verify().unwrap_or_else(|e| panic!("{module}: {e}"));
+            super::partial::verify(&artifact).unwrap_or_else(|e| panic!("{module}: {e}"));
             Some(artifact.manifest().unwrap_or_else(|e| panic!("{module}: {e}")))
         }
         Verify::WithBuf(buf) => {
-            artifact.verify_with_buf(buf).unwrap_or_else(|e| panic!("{module}: {e}"));
+            super::partial::verify_with_buf(&artifact, buf).unwrap_or_else(|e| panic!("{module}: {e}"));
             Some(artifact.manifest().unwrap_or_else(|e| panic!("{module}: {e}")))
         }
     };
@@ -319,11 +334,11 @@ pub(super) fn prefetch_artifact(store: &Path, module: &str, hash: &crate::artifa
     let manifest = match verify {
         Verify::Skip => None,
         Verify::Alloc => {
-            artifact.verify().unwrap_or_else(|e| panic!("{module}: {e}"));
+            super::partial::verify(&artifact).unwrap_or_else(|e| panic!("{module}: {e}"));
             Some(artifact.manifest().unwrap_or_else(|e| panic!("{module}: {e}")))
         }
         Verify::WithBuf(buf) => {
-            artifact.verify_with_buf(buf).unwrap_or_else(|e| panic!("{module}: {e}"));
+            super::partial::verify_with_buf(&artifact, buf).unwrap_or_else(|e| panic!("{module}: {e}"));
             Some(artifact.manifest().unwrap_or_else(|e| panic!("{module}: {e}")))
         }
     };
@@ -418,6 +433,8 @@ fn install_prefetched_artifact_timed(
     if output.visibility["unknown"].as_array().is_some_and(|names| !names.is_empty()) {
         return None;
     }
+    // A repack writes the artifact again from its sections: a partial artifact's, once completed.
+    let artifact = if needs_repack { super::partial::whole_artifact(artifact).unwrap_or_else(|e| super::partial::fatal(&e)) } else { artifact };
     let (kernel_offset, kernel_len, kernel_hash) = artifact.place(Section::Kernel).unwrap_or_else(|e| panic!("{module}: {e}"));
     let is_zygote = !super::recovery::in_lane();
     if is_zygote && cx.e.m.ws_kernel_preinstalled.contains(&(k as u32))
@@ -462,8 +479,7 @@ fn install_prefetched_artifact_timed(
     let first_env = meta.env.len();
     let index = meta.modules.as_ref().expect("the build's modules").current.expect("the module entered");
     let (const_off, const_len, _) = artifact.place(Section::Constants).unwrap_or_else(|e| panic!("{module}: {e}"));
-    let sec = super::const_section::ConstSection::parse(artifact.section_lazy(Section::Constants).unwrap_or_else(|e| panic!("{module}: {e}")))
-        .unwrap_or_else(|e| panic!("{module}: parse constants: {e}"));
+    let sec = super::const_section::ConstSection::of_artifact(&artifact).unwrap_or_else(|e| panic!("{module}: parse constants: {e}"));
     let mut name_memo = super::const_section::DecodeMemo::default();
     let mut const_entries = Vec::with_capacity(sec.const_count());
     let mut wf_names = Vec::with_capacity(sec.wf_count());
@@ -1258,6 +1274,10 @@ pub(super) struct Zygote<'a> {
     last_frozen_replayed: usize,
     /// Cumulative parallel repack stats: `(count, sum_ms, max_ms, dispatch_ms)`.
     repack_stats: (usize, u64, u64, u64),
+    /// Multi-lane zygote warm-up deferred (`Some(defer_dep_parsers)`) while at most one unpublished module is
+    /// ready to elaborate (avoiding upfront parser/extension/image-cache warming when early-cutoff eliminates
+    /// downstream work).
+    deferred_multi_lane_warm: Option<bool>,
 }
 
 #[derive(Clone)]
@@ -1636,7 +1656,8 @@ impl<'a> Zygote<'a> {
             module_digests, iface_hit: vec![false; n], iface_keys: vec![None; n],
             exact_all, exact_required,
             baseline_overrides, baseline_consistent,
-            in_flight_repacks: Default::default(), active_lanes: 0, last_frozen_replayed, repack_stats: (0, 0, 0, 0) }
+            in_flight_repacks: Default::default(), active_lanes: 0, last_frozen_replayed, repack_stats: (0, 0, 0, 0),
+            deferred_multi_lane_warm: None }
     }
 
     /// Close this zygote's file descriptors in a forked lane and leak its inherited heap collections so dropping
@@ -1663,6 +1684,7 @@ impl<'a> Zygote<'a> {
         if let Some(d) = self.pending_dep_write.take() {
             std::mem::forget(d);
         }
+        self.deferred_multi_lane_warm = None;
         let mut this = std::mem::ManuallyDrop::new(self);
         // Replace `progress` with `/dev/null`? Even simpler: leave `progress` closed via fd? No, ManuallyDrop leaks the
         // struct cleanly; `progress` is append-only and never written by lanes.
@@ -1674,6 +1696,69 @@ impl<'a> Zygote<'a> {
         (self.layout.deps..self.layout.names.len())
             .filter(|&k| self.lane.selected[k] && !self.lane.is_published(k))
             .count()
+    }
+
+    /// How many selected unpublished, unclaimed modules currently have all of their imports published.
+    pub(super) fn ready_unpublished_count(&self) -> usize {
+        count_ready_unpublished(
+            self.layout.deps,
+            self.layout.names.len(),
+            &self.lane.selected,
+            &self.lane.local,
+            &self.lane.published,
+            &self.lane.claimed,
+            &self.lane.unpublished_imports,
+        )
+    }
+
+    /// How many selected unpublished, unclaimed modules currently have all of their imports published and
+    /// settled in the zygote (ready to be forked for elaboration right now).
+    pub(super) fn ready_settled_unpublished_count(&self) -> usize {
+        count_ready_settled_unpublished(
+            self.layout.deps,
+            self.layout.names.len(),
+            &self.lane.selected,
+            &self.lane.local,
+            &self.lane.published,
+            &self.lane.claimed,
+            &self.lane.imports,
+            &self.settled,
+        )
+    }
+
+    /// Whether multi-lane zygote warm-up should be deferred until more than one unpublished module is
+    /// actually ready to elaborate. On cached builds with a single-module bottleneck (such as a proof edit
+    /// to a widely-imported module whose downstream importers may all cut off on interface match), warming
+    /// parser decodes, scoped extensions, and image caches upfront wastes time and memory if the downstream
+    /// DAG never elaborates.
+    pub(super) fn should_defer_multi_lane_warm(&self) -> bool {
+        self.cache.is_some() && self.ready_unpublished_count() <= 1
+    }
+
+    /// Record multi-lane warm-up parameters to run lazily if the build fans out to >1 ready modules.
+    pub(super) fn arm_deferred_multi_lane_warm(&mut self, defer_dep_parsers: bool) {
+        self.deferred_multi_lane_warm = Some(defer_dep_parsers);
+    }
+
+    /// Run deferred multi-lane warm-up once more than one unpublished module has all of its imports
+    /// published and settled and no exact repack is in flight.
+    pub(super) fn maybe_run_deferred_multi_lane_warm(&mut self) -> bool {
+        if self.deferred_multi_lane_warm.is_none()
+            || self.has_pending_exact_repack()
+            || self.ready_settled_unpublished_count() <= 1
+        {
+            return false;
+        }
+        let defer_dep_parsers = self.deferred_multi_lane_warm.take().expect("checked above");
+        let Some(settings) = self.cache.as_ref().map(|c| c.settings) else {
+            return false;
+        };
+        if defer_dep_parsers {
+            self.compile_dependency_parsers();
+        }
+        self.warm_for_multi_lane(settings);
+        self.build_image_caches();
+        true
     }
 
     /// Whether the remaining unpublished selected modules form a non-empty dependency chain
@@ -1745,11 +1830,13 @@ impl<'a> Zygote<'a> {
         self.pending_dep_write.take()
     }
 
-    /// Wait for and publish any still-pending background dependency kernel image write at successful shutdown.
-    pub(super) fn finish_pending_dep_write(&mut self) {
-        if let Some(dep_write) = self.pending_dep_write.take() {
-            dep_write.finish(&mut self.cx.e.m.kernel);
-        }
+    /// Wait briefly for and publish any still-pending background dependency kernel image write at successful
+    /// shutdown. Returns `Some(write)` if the write did not finish within the exit grace window so the caller
+    /// shuts down the kernel worker before dropping the staging directory.
+    pub(super) fn finish_pending_dep_write(&mut self) -> Option<super::driver::DetachedDepKernelWrite> {
+        self.pending_dep_write
+            .take()
+            .and_then(|dep_write| dep_write.finish_bounded(&mut self.cx.e.m.kernel))
     }
 
     /// Transfer any on-demand fallback dependency image lease out of `Zygote` so the caller keeps it alive
@@ -2146,7 +2233,9 @@ impl<'a> Zygote<'a> {
             crate::elab::lean_meta::on_zygote_restore(&self.cx.e, "", true);
             self.cx.e.m.root_kernels.close();
         }
-        self.restage_inst_sync();
+        if self.pending_inst_restage.is_none() {
+            self.restage_inst_sync();
+        }
     }
 
     /// Verify fork invariants, freeze import layers, and release clean startup/image pages
@@ -2572,6 +2661,11 @@ impl<'a> Zygote<'a> {
         if wave.is_empty() {
             return;
         }
+        // A repack writes the artifact again from its sections: a partial artifact's, once completed.
+        let wave: Vec<PendingRepack> = wave.into_iter().map(|mut item| {
+            item.prefetched = item.prefetched.into_whole();
+            item
+        }).collect();
         let t0 = std::time::Instant::now();
         self.flush_deferred_workspace_kernel();
         let _ = self.cx.e.m.with_live_kernel(|_| Ok(()));
@@ -3168,9 +3262,11 @@ impl<'a> Zygote<'a> {
         let mut planned_repack: Vec<bool> = (0..n).map(|j| self.is_kernel_settled(j)).collect();
         // When capturing a cached workspace prefix, hold off installing non-target modules (e.g. newly built
         // edited modules) until the cached prefix settles and triggers `StartWriteImage`, so the captured image
-        // never embeds an edited module that would block reuse on the next edit.
+        // never embeds an edited module that would block reuse on the next edit. Never hold non-targets behind
+        // an in-flight background dependency kernel image write.
         let hold_non_targets = should_hold_non_targets_for_ws_capture(
             &mut self.ws_kernel_capture,
+            self.pending_dep_write.is_some(),
             |k| self.lane.is_published(k),
             |k| needed_elab[k] || needed_repack[k],
             |k| may_be_needed[k],
@@ -3837,7 +3933,7 @@ impl<'a> Zygote<'a> {
             let already_settled = self.is_kernel_settled(k);
             if self.needs_verify[k] && !already_settled {
                 let buf = verify_buf.get_or_insert_with(|| vec![0u8; crate::artifact::VERIFY_BUF]);
-                artifact.verify_with_buf(buf).map_err(|e| format!("{m}: {e}"))?;
+                super::partial::verify_with_buf(&artifact, buf).map_err(|e| format!("{m}: {e}"))?;
                 if artifact.header != self.cx.artifacts.header(k, artifact.header.origin) {
                     return Err(format!("{m}: stale artifact header"));
                 }
@@ -4018,6 +4114,13 @@ impl<'a> Zygote<'a> {
         if self.cx.e.m.kernel.as_mut().is_some_and(|k| k.has_retired_alive()) {
             return;
         }
+        if self.pending_dep_write.as_ref().is_some_and(|w| w.is_done(&mut self.cx.e.m.kernel)) {
+            let dep_write = self.pending_dep_write.take().unwrap();
+            dep_write.finish(&mut self.cx.e.m.kernel);
+        }
+        if defer_ws_capture_for_pending_dep_write(self.pending_dep_write.is_some(), &mut self.ws_kernel_capture) {
+            return;
+        }
         let Some(capture) = self.ws_kernel_capture.as_ref() else { return };
         if capture.started {
             return;
@@ -4115,9 +4218,6 @@ impl<'a> Zygote<'a> {
         if let Err(e) = fs::create_dir_all(&ws_root) {
             eprintln!("workspace kernel image dir skipped: {e}");
             return;
-        }
-        if let Some(dep_write) = self.pending_dep_write.take() {
-            dep_write.finish(&mut self.cx.e.m.kernel);
         }
         let Some(worker_pid) = self.cx.e.m.kernel.as_ref().and_then(|k| k.worker_pid()) else {
             return;
@@ -4763,7 +4863,7 @@ fn withdraw_stale_with(stripe: &Stripe, artifacts: &super::artifacts::Artifacts,
             (manifest, Ok(artifact)) => {
                 let expected = artifacts.header(k, artifact.header.origin);
                 let buf = verify_buf.get_or_insert_with(|| vec![0u8; crate::artifact::VERIFY_BUF]);
-                if artifact.verify_with_buf(buf).is_err() { Err("artifact does not verify") }
+                if super::partial::verify_with_buf(&artifact, buf).is_err() { Err("artifact does not verify") }
                 else if artifact.header.module != expected.module { Err("header: another module") }
                 else if artifact.header.base != expected.base { Err("header: another dependency set (base)") }
                 else if artifact.header.direct != expected.direct { Err("header: other direct imports") }
@@ -7267,6 +7367,15 @@ fn validate_stand_in_artifact_visibility(
     let Some(modules) = meta.modules.as_ref() else { return false };
     let Some(mod_name) = find_module_name(&meta.st.names, module) else { return false };
     let Some(m) = modules.index(mod_name) else { return false };
+    // The adoption check reads the theorems' proofs: a partial artifact's, once completed.
+    let completed;
+    let artifact = if artifact.is_partial() {
+        let path = super::partial::whole_or_exit(&artifact.path, &artifact.hash);
+        completed = Artifact::remap(&path, &artifact.hash, &artifact.header, artifact.directory()).unwrap_or_else(|e| panic!("{module}: {e}"));
+        &completed
+    } else {
+        artifact
+    };
     let Ok(bytes) = artifact.section_lazy(Section::Constants) else { return false };
     let Ok(sec) = super::const_section::ConstSection::parse(bytes) else { return false };
     let loaded = modules.loaded(m);
@@ -7549,6 +7658,61 @@ mod stand_in_validation_tests {
     }
 
     #[test]
+    fn deferred_multi_lane_warm_tracks_ready_and_settled_counts() {
+        // Graph: 0 (dep), 1 (edited low module), 2 and 3 import 1 (downstream fan-out).
+        let deps = 1;
+        let n = 4;
+        let selected = vec![true; n];
+        let local = vec![false; n];
+        let mut published = vec![true, false, false, false];
+        let claimed = vec![false; n];
+        let mut unpublished_imports = vec![0u32, 0, 1, 1];
+        let imports = vec![vec![], vec![], vec![1], vec![1]];
+        let mut settled = vec![true, false, false, false];
+
+        // At startup (low-proof / low-iface bottleneck): only module 1 is ready -> defer warm-up.
+        assert_eq!(
+            count_ready_unpublished(deps, n, &selected, &local, &published, &claimed, &unpublished_imports),
+            1
+        );
+        // Before module 1 settles, neither 2 nor 3 is settled-ready.
+        assert_eq!(
+            count_ready_settled_unpublished(deps, n, &selected, &local, &published, &claimed, &imports, &settled),
+            1
+        );
+
+        // Module 1 publishes, unlocking 2 and 3 in `round == 0` BEFORE `install()` settles module 1:
+        // settled-ready count must still be 0 so we don't warm before `publish_cached()` checks early-cutoff.
+        published[1] = true;
+        unpublished_imports[2] = 0;
+        unpublished_imports[3] = 0;
+        assert_eq!(
+            count_ready_unpublished(deps, n, &selected, &local, &published, &claimed, &unpublished_imports),
+            2
+        );
+        assert_eq!(
+            count_ready_settled_unpublished(deps, n, &selected, &local, &published, &claimed, &imports, &settled),
+            0
+        );
+
+        // After `install()` settles module 1 and `publish_cached()` misses on 2 and 3 (low-iface):
+        // settled-ready count is 2 -> triggers deferred multi-lane warm-up before forking wave 2.
+        settled[1] = true;
+        assert_eq!(
+            count_ready_settled_unpublished(deps, n, &selected, &local, &published, &claimed, &imports, &settled),
+            2
+        );
+
+        // If early-cutoff published 2 and 3 (low-proof), settled-ready count drops to 0.
+        published[2] = true;
+        published[3] = true;
+        assert_eq!(
+            count_ready_settled_unpublished(deps, n, &selected, &local, &published, &claimed, &imports, &settled),
+            0
+        );
+    }
+
+    #[test]
     fn ws_capture_defers_non_targets_until_prefix_settles_and_cancels_on_withdrawal() {
         let mut cap = Some(WsKernelCapture::new(
             PathBuf::from("/tmp/cache"),
@@ -7561,6 +7725,7 @@ mod stand_in_validation_tests {
         // do not hold non-targets yet and keep `defer_non_targets` armed for when they become needed.
         assert!(!should_hold_non_targets_for_ws_capture(
             &mut cap,
+            false,
             |k| matches!(k, 2 | 3),
             |_| false,
             |k| matches!(k, 2 | 3),
@@ -7571,6 +7736,7 @@ mod stand_in_validation_tests {
         // Once targets become needed and at least one is unsettled, hold non-targets.
         assert!(should_hold_non_targets_for_ws_capture(
             &mut cap,
+            false,
             |k| matches!(k, 2 | 3),
             |k| matches!(k, 2 | 3),
             |k| matches!(k, 2 | 3),
@@ -7581,6 +7747,7 @@ mod stand_in_validation_tests {
         // Once all needed targets are kernel-settled, stop holding non-targets.
         assert!(!should_hold_non_targets_for_ws_capture(
             &mut cap,
+            false,
             |k| matches!(k, 2 | 3),
             |k| matches!(k, 2 | 3),
             |k| matches!(k, 2 | 3),
@@ -7592,6 +7759,7 @@ mod stand_in_validation_tests {
         // dropping below `min_targets` disables deferral without dropping capture.
         assert!(!should_hold_non_targets_for_ws_capture(
             &mut cap,
+            false,
             |k| matches!(k, 2 | 3),
             |k| k == 2,
             |k| k == 2,
@@ -7609,6 +7777,7 @@ mod stand_in_validation_tests {
         ));
         assert!(!should_hold_non_targets_for_ws_capture(
             &mut cap2,
+            false,
             |k| k == 2,
             |_| true,
             |_| true,
@@ -7616,6 +7785,33 @@ mod stand_in_validation_tests {
             2,
         ));
         assert!(cap2.is_none());
+    }
+
+    #[test]
+    fn ws_capture_defers_without_holding_non_targets_while_dep_write_is_pending() {
+        let mut cap = Some(WsKernelCapture::new(
+            PathBuf::from("/tmp/cache"),
+            vec![2, 3],
+            Vec::new(),
+            false,
+            true,
+        ));
+        // While a background dependency kernel write is still running, never hold non-target installs.
+        assert!(!should_hold_non_targets_for_ws_capture(
+            &mut cap,
+            true,
+            |k| matches!(k, 2 | 3),
+            |k| matches!(k, 2 | 3),
+            |k| matches!(k, 2 | 3),
+            |k| k == 2,
+            2,
+        ));
+        // A competing workspace capture attempt defers (returns true) without marking `started = true`
+        // and clears `defer_non_targets` so lane dispatch is never stalled behind the dep write.
+        assert!(defer_ws_capture_for_pending_dep_write(true, &mut cap));
+        assert!(cap.as_ref().is_some_and(|c| !c.started && !c.defer_non_targets));
+        // Once the dep write finishes, workspace capture is no longer deferred.
+        assert!(!defer_ws_capture_for_pending_dep_write(false, &mut cap));
     }
 
     #[test]
@@ -7639,12 +7835,30 @@ fn should_swap_worker_on_ws_capture(preinstalled_empty: bool, remaining_unpublis
     preinstalled_empty && restage_threshold(remaining_unpublished).is_some_and(|t| replayed_bytes >= t)
 }
 
+/// While a background dependency kernel image write is still running, skip starting a competing
+/// workspace-prefix kernel capture (leaving `pending_dep_write` intact for polling and bounded shutdown
+/// and `started = false` so capture can still run once the dep write finishes) and clear `defer_non_targets`
+/// so non-target installs are never held behind the dep write.
+fn defer_ws_capture_for_pending_dep_write(
+    dep_write_pending: bool,
+    cap: &mut Option<WsKernelCapture>,
+) -> bool {
+    if !dep_write_pending {
+        return false;
+    }
+    if let Some(c) = cap.as_mut() {
+        c.defer_non_targets = false;
+    }
+    true
+}
+
 /// Whether `Zygote::install` should temporarily hold non-target modules until a cached-prefix
 /// `WsKernelCapture` settles, canceling capture if a target withdraws, pruning targets that are no longer
 /// needed or reachable from any unpublished module, and keeping deferral armed while targets are still
 /// reachable from an unpublished downstream module whose own cache lookup is pending.
 fn should_hold_non_targets_for_ws_capture(
     cap: &mut Option<WsKernelCapture>,
+    dep_write_pending: bool,
     is_published: impl Fn(usize) -> bool,
     is_needed: impl Fn(usize) -> bool,
     may_be_needed: impl Fn(usize) -> bool,
@@ -7652,7 +7866,7 @@ fn should_hold_non_targets_for_ws_capture(
     min_targets: usize,
 ) -> bool {
     let Some(c) = cap.as_ref() else { return false };
-    if c.started || !c.defer_non_targets {
+    if c.started || !c.defer_non_targets || dep_write_pending {
         return false;
     }
     if c.target_indices.iter().any(|&k| !is_published(k)) {
@@ -7673,4 +7887,40 @@ fn should_hold_non_targets_for_ws_capture(
 /// can ever be ready at a time.
 fn is_dependency_chain(chain: &[usize], imports: &[Vec<usize>]) -> bool {
     !chain.is_empty() && chain.windows(2).all(|w| imports[w[1]].contains(&w[0]))
+}
+
+fn count_ready_unpublished(
+    deps: usize,
+    n: usize,
+    selected: &[bool],
+    local: &[bool],
+    published: &[bool],
+    claimed: &[bool],
+    unpublished_imports: &[u32],
+) -> usize {
+    (deps..n)
+        .filter(|&k| selected[k] && !local[k] && !published[k] && !claimed[k] && unpublished_imports[k] == 0)
+        .count()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn count_ready_settled_unpublished(
+    deps: usize,
+    n: usize,
+    selected: &[bool],
+    local: &[bool],
+    published: &[bool],
+    claimed: &[bool],
+    imports: &[Vec<usize>],
+    settled: &[bool],
+) -> usize {
+    (deps..n)
+        .filter(|&k| {
+            selected[k]
+                && !local[k]
+                && !published[k]
+                && !claimed[k]
+                && imports[k].iter().all(|&j| published[j] && settled[j])
+        })
+        .count()
 }
