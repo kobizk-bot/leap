@@ -870,9 +870,16 @@ mod tests {
                     let ctx_unchecked = Obj::<lean::AlphaShareContext>::new(Obj::scalar(0), false, false);
                     let b0 = mk_bvar(rt, 0).unwrap();
                     let b1 = mk_bvar(rt, 1).unwrap();
+                    let b0_dup = mk_bvar(rt, 0).unwrap();
+                    let b1_dup = mk_bvar(rt, 1).unwrap();
                     let b2 = mk_bvar(rt, 2).unwrap();
+                    // `distinct_leaf_app` has fresh `bvar` children that canonicalize to `b0`/`b1`,
+                    // causing `rebuilt_parent` to allocate a new node (`!same_ptr`) and populate both
+                    // `(e, form)` and `(form, form)` entries in the error cache before `right_proj` throws.
                     let shared_leaf_app = mk_app(rt, b0, b1).unwrap();
-                    let dup_app = mk_app(rt, shared_leaf_app.clone(), shared_leaf_app.clone()).unwrap();
+                    let distinct_leaf_app = mk_app(rt, b0_dup, b1_dup).unwrap();
+                    let rebuilt_parent = mk_app(rt, distinct_leaf_app, b2.clone()).unwrap();
+                    let dup_app = mk_app(rt, shared_leaf_app.clone(), rebuilt_parent).unwrap();
                     let left_lam = mk_binding(rt, LAM, name.clone(), sort.clone(), dup_app, 0).unwrap();
                     let left = mk_app(rt, left_lam, shared_leaf_app).unwrap();
                     let right_proj = mk_proj(rt, name.clone(), Obj::small(0), b2.clone()).unwrap();
@@ -911,10 +918,11 @@ mod tests {
                     let b1_nat = rt.elab().m.st().bvar(1);
                     let proj_ty_nat = rt.elab().m.st().mk(crate::expr::E::Proj(n_s, crate::expr::ProjIndex::Small(0), b1_nat));
                     let let_with_proj_ty = rt.elab().m.st().mk(crate::expr::E::Let(n_let, proj_ty_nat, prop_nat, b0_nat, false));
-                    let let_handle = super::super::boundary::lean_expr(&mut rt.host, let_with_proj_ty);
+                    let let_handle = super::super::super::boundary::lean_expr(&mut rt.host, let_with_proj_ty);
 
                     // Warm `let_handle` with checks disabled against a set already containing a `LetE` with `type_ = Prop`.
-                    let canonical_let = mk_let(rt, name.clone(), sort.clone(), sort.clone(), mk_bvar(rt, 0).unwrap(), false).unwrap();
+                    let b0_obj = mk_bvar(rt, 0).unwrap();
+                    let canonical_let = mk_let(rt, name.clone(), sort.clone(), sort.clone(), b0_obj, false).unwrap();
                     let seeded_exp = rt.call_fn(
                         share,
                         (canonical_let.clone(), ctx_unchecked.borrow(), Obj::<lean::AlphaShareState>::new(pointer_empty(), empty_map())),
