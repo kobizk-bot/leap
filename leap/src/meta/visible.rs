@@ -569,12 +569,16 @@ impl Meta {
         }
         let red_before = self.info.red.version();
         let first = self.info.instances.len();
-        if self.info.add_record(&mut self.st.names, r, module) && !self.restore_view_only {
-            for index in first..self.info.instances.len() {
-                self.index_instance_registration(index as u32);
+        if self.info.add_record(&mut self.st.names, r, module) {
+            if self.restore_view_only {
+                self.local.base = self.info.instances.len();
+            } else {
+                for index in first..self.info.instances.len() {
+                    self.index_instance_registration(index as u32);
+                }
+                self.extend_instance_view(first, rebuild);
+                self.registered_view(r);
             }
-            self.extend_instance_view(first, rebuild);
-            self.registered_view(r);
         }
         // Instance answers and candidates kept across declarations were found under the reducibility settings in force.
         if let crate::record::Record::Reducibility { name, status, scope } = r {
@@ -843,6 +847,7 @@ impl Meta {
         self.import_revision = Some((self.env.revision(), self.env.len()));
         self.loaded = Some(modules.loaded(m));
         self.clear_local_instance_suffix();
+        self.local.base = self.info.instances.len();
         self.inst_trie = Default::default();
         self.environment_generation += 1;
         self.visible_constants = Some(visible.clone());
@@ -893,6 +898,7 @@ impl Meta {
         self.lasting.begin_module();
         self.import_revision = Some((self.env.revision(), self.env.len()));
         self.clear_local_instance_suffix();
+        self.local.base = self.info.instances.len();
         self.inst_trie = Default::default();
         self.environment_generation += 1;
         self.restore_view_only = true;
@@ -1355,6 +1361,12 @@ mod tests {
             scope: None,
             keys: vec!["const:Base.C:0".into()],
         });
+        // `warm_restored_keyed_decodes` freezes an imported realization environment right after restore;
+        // `local.base` must stay synced with `info.instances.len()` so `clone_module_view` does not
+        // truncate registered instances below `info.instance_records`.
+        assert_eq!(meta.local.base, meta.info.instances.len());
+        let env = meta.realization_environment(true);
+        assert_eq!(env.info.instances.len(), meta.info.instances.len());
 
         // 4. Next elaboration rebuilds `inst_trie` cleanly and sees both installed instances.
         meta.enter_module(user_m);
