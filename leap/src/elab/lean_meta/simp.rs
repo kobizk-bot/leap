@@ -1943,11 +1943,13 @@ fn callback_in<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, e: &Rc<SimpEnv>, ctx: &mu
     }
     let (mctx, checkpoint) = state::run_callback_context(rt, e.id(), &roots)?;
     if !ms.with_value(rt, |st| st.mctx().same(mctx.borrow())) {
-        ms.modify(rt, |st| {
+        let previous = ms.modify(rt, |st| {
+            let previous = st.borrow().mctx().addr();
             let mut st = st.into_mut();
             st.set_mctx(mctx);
-            (st.into_obj(), ())
+            (st.into_obj(), previous)
         })?;
+        rt.host.sync.release_held(previous);
     }
     let c = rt.elab().m.lctx();
     let result = (|| -> R<_> {

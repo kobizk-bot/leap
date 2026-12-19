@@ -766,6 +766,24 @@ impl<C: Core> Sync<C> {
         }
     }
 
+    /// A callback's cache and its Lean state cell may each be the last reader of
+    /// a retired projection. Release its save point as soon as both let go.
+    pub(super) fn release_held(&mut self, addr: usize) {
+        if let std::collections::hash_map::Entry::Occupied(v) = self.held.entry(addr)
+            && !held(v.get().context().erase())
+        {
+            self.level_extensions.remove(&v.remove().seq);
+        }
+    }
+
+    fn release_projection(&mut self, i: usize) {
+        if let Some(p) = self.runs[i].locals.take().and_then(|l| l.projection) {
+            let addr = p.borrow().addr();
+            drop(p);
+            self.release_held(addr);
+        }
+    }
+
     /// Put the context a callback left back on the path. The engine already extends it.
     fn continue_version(&mut self, v: Version<C::Point>) {
         if self.versions.last().is_some_and(|last| last.addr() == v.addr()) {
@@ -1918,15 +1936,18 @@ fn callback_locals<C: Core>(rt: &mut Rt<MetaHost<C>>, i: usize, m: Obj<lean::Met
     let rebound = rt.host.hs.has_rebound_names();
     let (el, sync) = rt.host.elab_and_sync();
     let ctx = el.m.lctx();
-    if ctx.0 == 0 { return Ok(m); }
+    let depth = el.m.mctx_depth();
+    let level_floor = el.m.level_floor();
+    if ctx.0 == 0 {
+        sync.release_projection(i);
+        return Ok(with_depth(m, depth, level_floor));
+    }
     let revision = el.m.st_ref().fvar_alias_ver;
     let top = sync.versions.last().expect("the callback's source");
     let source = top.seq;
     let scope = el.m.native_mctx_scope();
-    let depth = el.m.mctx_depth();
-    let level_floor = el.m.level_floor();
     if let Some(last) = &sync.runs[i].locals && last.ctx == ctx && last.revision == revision {
-        let Some(p) = &last.projection else { return Ok(m) };
+        let Some(p) = &last.projection else { return Ok(with_depth(m, depth, level_floor)) };
         if !rebound && last.source == source && last.scope == scope && last.depth == depth && last.level_floor == level_floor {
             // run_continued left the projection either on top or in the held versions.
             // Move it back without copying the sets of declared and assigned variables.
@@ -1943,52 +1964,32 @@ fn callback_locals<C: Core>(rt: &mut Rt<MetaHost<C>>, i: usize, m: Obj<lean::Met
             }
         }
     }
+    sync.release_projection(i);
     let mut terms = Vec::new();
     local_roots(&el.m, ctx, |term| terms.push(term));
-    let mut locals = CallbackLocals { ctx, revision, source, scope, depth, level_floor, projection: None };
-    let r = if terms.is_empty() { m } else {
-        let r = write_back(rt, m, &terms)?;
-        locals.projection = Some(r.clone());
-        r
-    };
-    rt.host.sync.runs[i].locals = Some(locals);
+    // Raise the object before writing, but keep the source's save point until
+    // write_back has found assignments made since the run's entry.
+    let m = with_depth(m, depth, level_floor);
+    let r = if terms.is_empty() { m } else { write_back(rt, m, &terms)? };
+    if terms.is_empty() || !rebound {
+        let projection = (!terms.is_empty()).then(|| r.clone());
+        rt.host.sync.runs[i].locals = Some(CallbackLocals { ctx, revision, source, scope, depth, level_floor, projection });
+    }
     Ok(r)
 }
 
-/// The metavariable context a callback of run `env` runs in: the context the run goes on from (`run_continued`) with
-/// what the engine added since that `roots` reach, at the engine's depth (`at_engine_depth`); and the synchronized
-/// depth to go back to when it ends (`run_callback_left`).
+/// Write the callback argument on top of the local declarations at the engine's
+/// depth. Only synchronize the depth for the duration of this callback.
 pub(super) fn run_callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize, roots: &[Expr]) -> R<(Obj<lean::MetavarContext>, CallbackCheckpoint)> {
     let i = run_index(rt, env);
     let m = run_continued(rt, i);
-    let n0 = rt.host.sync.versions.len();
     let m = callback_locals(rt, i, m)?;
     let r = write_back(rt, m, roots)?;
-    if rt.host.sync.versions.len() == n0 {
-        // When write_back added nothing and the engine is still at the top version's exact save point,
-        // the top version already captures this state — no need to clone its IdSets via `record_now`.
-        let reuse = {
-            let (el, sync) = rt.host.elab_and_sync();
-            sync.versions.last().and_then(|top| {
-                let same_obj = top.obj.as_ref().is_some_and(|o| o.borrow().addr() == r.borrow().addr());
-                let same_pt = top.point.as_ref().is_some_and(|p| el.m.at_point(p));
-                (same_obj && same_pt && top.depth == el.m.mctx_depth() as usize).then_some((top.seq, sync.depth))
-            })
-        };
-        if let Some((seq, prev_depth)) = reuse {
-            rt.host.sync.depth = rt.elab().m.mctx_depth() as usize;
-            return Ok((r, CallbackCheckpoint { depth: prev_depth, seq }));
-        }
-        let c = r.borrow().copy_ctor();
-        drop(r);
-        record_now(rt, c.borrow())?;
-        let (c, depth) = at_engine_depth(rt, c)?;
-        let seq = rt.host.sync.versions.last().expect("the callback's entry context").seq;
-        return Ok((c, CallbackCheckpoint { depth, seq }));
-    }
-    let (r, depth) = at_engine_depth(rt, r)?;
-    let seq = rt.host.sync.versions.last().expect("the callback's entry context").seq;
-    Ok((r, CallbackCheckpoint { depth, seq }))
+    let top = rt.host.sync.versions.last().expect("the callback's entry context");
+    debug_assert_eq!(top.addr(), r.borrow().addr());
+    let entry = CallbackCheckpoint { depth: rt.host.sync.depth, seq: top.seq };
+    rt.host.sync.depth = top.depth;
+    Ok((r, entry))
 }
 
 /// Resume the enclosing depth and retain changes to the callback's Lean context for later callbacks.
@@ -2006,6 +2007,7 @@ pub(super) fn run_callback_left<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize, e
 /// Run `env` ends: the context its caller's write-back adds to (owned), as `run_continued`.
 pub(super) fn run_left<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize) -> Obj<lean::MetavarContext> {
     let i = run_index(rt, env);
+    rt.host.sync.release_projection(i);
     let m = run_continued(rt, i);
     rt.host.sync.runs.remove(i);
     m
@@ -2014,7 +2016,9 @@ pub(super) fn run_left<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize) -> Obj<lea
 /// A callback frame of its own ends with run `env` (a native simp tactic's callback, `native_callback`), which
 /// `stash_callback` continues.
 pub(super) fn run_dropped<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize) {
-    rt.host.sync.runs.remove(run_index(rt, env));
+    let i = run_index(rt, env);
+    rt.host.sync.release_projection(i);
+    rt.host.sync.runs.remove(i);
 }
 
 /// The engine's metavariable state as a Lean `MetavarContext`, made the first version.
@@ -3029,7 +3033,8 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>
         rt.host.sync.level_extensions.insert(seq, x);
     }
     let m = with_counters(m, counter, lcounter);
-    let depth = rt.host.sync.versions[top].depth;
+    // A native callback can write into a deeper scope than the source version.
+    let depth = meta_depth(m.borrow().depth())? as usize;
     let point = rt.elab().m.point();
     let retained = m.clone();
     let renamed = rt.host.hs.renames();

@@ -1026,9 +1026,10 @@ fn simp_callbacks_project_local_types_and_values() {
         let (a, i) = hole();
         let (b, j) = hole();
         let (extra, k) = hole();
+        let (open, h) = hole();
         elab.m.assign(i, prop);
         layer.rt.with_test_elab(&mut elab, |rt| {
-            let entry = initial(rt, &[]).unwrap();
+            let entry = initial(rt, &[open]).unwrap();
             let outer = rt.elab().m.lctx();
             run_entered(rt, 1);
             let x = rt.elab().m.n("x");
@@ -1055,8 +1056,11 @@ fn simp_callbacks_project_local_types_and_values() {
                 run_callback_left(rt, 1, checkpoint, true);
                 rt.host.sync.collect_versions();
             }
+            let previous = projected.as_ref().unwrap().borrow().addr();
+            drop(projected);
             rt.elab().m.restore(saved);
             let (context, checkpoint) = run_callback_context(rt, 1, &[local]).unwrap();
+            assert!(!rt.host.sync.held.contains_key(&previous), "a replaced projection retires with its last reader");
             assert!(id_value(context.borrow().decls(), names[1].borrow()).is_some());
             assert!(id_value(context.borrow().e_assignment(), names[1].borrow()).is_none());
             assert!(id_value(context.borrow().e_assignment(), names[0].borrow()).is_some());
@@ -1066,13 +1070,32 @@ fn simp_callbacks_project_local_types_and_values() {
             let (changed, checkpoint) = run_callback_context(rt, 1, &[local]).unwrap();
             assert!(id_value(changed.borrow().decls(), names[2].borrow()).is_some());
             assert!(id_value(changed.borrow().decls(), names[1].borrow()).is_none());
+            let retained = context.borrow().addr();
+            assert!(rt.host.sync.held.contains_key(&retained), "a caller can still restore the old context");
+            drop(context);
+            rt.host.sync.release_held(retained);
+            assert!(!rt.host.sync.held.contains_key(&retained));
             run_callback_left(rt, 1, checkpoint, true);
+            rt.elab().m.assign(h, prop);
+            let name = mvar_name(&mut rt.host, h);
             let scope = rt.elab().m.enter_depth_scope();
             let (inner, checkpoint) = run_callback_context(rt, 1, &[local]).unwrap();
             assert_eq!(inner.borrow().depth().small(), Some(1));
+            assert_eq!(inner.borrow().level_assign_depth().small(), Some(1));
             assert!(id_value(inner.borrow().decls(), names[2].borrow()).is_some());
+            assert!(id_value(inner.borrow().e_assignment(), name.borrow()).is_some(), "an outer assignment reaches the inner callback");
             run_callback_left(rt, 1, checkpoint, true);
+            assert_eq!(rt.host.sync.depth, 0);
+            let (again, checkpoint) = run_callback_context(rt, 1, &[local]).unwrap();
+            assert!(inner.borrow().same(again.borrow()), "callbacks at the same depth reuse the projection");
+            assert_eq!(rt.host.sync.depth, 1);
+            run_callback_left(rt, 1, checkpoint, true);
+            let addr = inner.borrow().addr();
+            drop((inner, again));
             rt.elab().m.exit_depth_scope(scope);
+            assert!(run_left(rt, 1).borrow().same(entry.borrow()));
+            assert!(!rt.host.sync.held.contains_key(&addr), "finishing a run releases its projection");
+            run_entered(rt, 1);
             rt.elab().m.set_lctx(outer);
             let (context, checkpoint) = run_callback_context(rt, 1, &[prop]).unwrap();
             assert!(names.iter().all(|n| id_value(context.borrow().decls(), n.borrow()).is_none()));
