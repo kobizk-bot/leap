@@ -7,11 +7,11 @@ use std::convert::Infallible;
 
 type Entry<K, V> = PhmEntry<K, V, PhmNode<K, V>>;
 
-fn empty<K, V>() -> Obj<PhmNode<K, V>> {
+pub(super) fn empty<K, V>() -> Obj<PhmNode<K, V>> {
     Obj::<PhmNode<K, V>>::entries(Obj::array_of((0..32).map(|_| Obj::<Entry<K, V>>::null())))
 }
 
-trait MapKey {
+pub(super) trait MapKey {
     type Key;
     fn eq_key(a: Ref<Self::Key>, b: Ref<Self::Key>) -> bool;
     fn hash_key(a: Ref<Self::Key>) -> u64;
@@ -23,7 +23,7 @@ impl<M: MapKey> Keys<M::Key> for M {
     fn hash(&mut self, a: Ref<M::Key>) -> Result<u64, Infallible> { Ok(M::hash_key(a)) }
 }
 
-struct DiscrKeyKey;
+pub(super) struct DiscrKeyKey;
 impl MapKey for DiscrKeyKey {
     type Key = lean::DiscrKey;
     fn eq_key(a: Ref<Self::Key>, b: Ref<Self::Key>) -> bool {
@@ -37,7 +37,7 @@ impl MapKey for DiscrKeyKey {
             DiscrKeyView::Other => 2411,
             DiscrKeyView::Arrow => 17,
             DiscrKeyView::Lit(k) => mix_hash(1879, match k.field0().view() {
-                LiteralView::NatVal(n) => n.val().to_u64_wrapping(),
+                LiteralView::NatVal(n) => lean_rt::prims::num::nat_hash_val(n.val()),
                 LiteralView::StrVal(s) => lean_rt::name::string_hash(s.val().bytes()),
             }),
             DiscrKeyView::Fvar(k) => mix_hash(3541, mix_hash(mix_hash(0, k.field0().hash()), k.field1().to_u64_wrapping())),
@@ -47,16 +47,16 @@ impl MapKey for DiscrKeyKey {
     }
 }
 
-struct NameKey;
+pub(super) struct NameKey;
 impl MapKey for NameKey {
     type Key = lean::Name;
     fn eq_key(a: Ref<Self::Key>, b: Ref<Self::Key>) -> bool { a.eq(b) }
     fn hash_key(a: Ref<Self::Key>) -> u64 { a.hash() }
 }
 
-struct OriginKey;
+pub(super) struct OriginKey;
 impl OriginKey {
-    fn name(origin: Ref<lean::SimpOrigin>) -> Ref<lean::Name> {
+    pub(super) fn name(origin: Ref<lean::SimpOrigin>) -> Ref<lean::Name> {
         match origin.view() {
             SimpOriginView::Decl(v) => v.decl_name(),
             SimpOriginView::Fvar(v) => v.fvar_id(),
@@ -91,7 +91,7 @@ pub(in crate::elab::lean_meta) fn origin_in(names: Ref<lean::PersistentHashMap<l
         .unwrap_or_else(|never| match never {}).is_some()
 }
 
-fn origin_quick_cmp(a: Ref<lean::SimpOrigin>, b: Ref<lean::SimpOrigin>) -> std::cmp::Ordering {
+pub(super) fn origin_quick_cmp(a: Ref<lean::SimpOrigin>, b: Ref<lean::SimpOrigin>) -> std::cmp::Ordering {
     match (a.view(), b.view()) {
         (SimpOriginView::Decl(a), SimpOriginView::Decl(b)) => {
             name_quick_cmp(a.decl_name(), b.decl_name()).then_with(|| a.inv().cmp(&b.inv()))
@@ -394,7 +394,7 @@ pub(in crate::elab::lean_meta::simp) fn add_theorem_ref<C: Core>(
 
 /// Direct Rust entry point for `Lean.Meta.SimpTheorems.addSimpEntry`, borrowing `entry` so immutable
 /// `Section::Entries` objects are never copied before inspecting their tag.
-fn add_simp_entry_ref<C: Core>(
+pub(super) fn add_simp_entry_ref<C: Core>(
     rt: &mut Rt<H<C>>,
     state: Obj<lean::MetaSimpTheorems>,
     entry: Ref<'_, lean::MetaSimpEntry>,
@@ -493,6 +493,41 @@ lean_rt::prim! {
     }
 }
 
+#[inline]
+fn name_in_phm(names: Ref<lean::PersistentHashMap<lean::Name, Any>>, name: Ref<lean::Name>) -> bool {
+    phm::phm_find(names, name.hash(), |k| Ok::<_, Infallible>(k.eq(name)))
+        .unwrap_or_else(|never| match never {})
+        .is_some()
+}
+
+lean_rt::prim! {
+    /// `Lean.Meta.SimpLemmaNames.contains`.
+    fn simp_lemma_names_contains[C: Core](rt: H<C>) for lean_rt::overrides::SimpLemmaNamesContains => (names, origin) -> bool {
+        decl_keyed_origin_contains(rt, names, origin)
+    }
+}
+
+lean_rt::prim! {
+    /// `Lean.Meta.SimpTheorems.isLemma`.
+    fn simp_theorems_is_lemma[C: Core](rt: H<C>) for lean_rt::overrides::SimpTheoremsIsLemma => (thms, origin) -> bool {
+        decl_keyed_origin_contains(rt, thms.lemma_names(), origin)
+    }
+}
+
+lean_rt::prim! {
+    /// `Lean.Meta.SimpTheorems.isDeclToUnfold`.
+    fn simp_theorems_is_decl_to_unfold[C: Core](_rt: H<C>) for lean_rt::overrides::SimpTheoremsIsDeclToUnfold => (thms, decl_name) -> bool {
+        Ok(name_in_phm(thms.to_unfold(), decl_name))
+    }
+}
+
+lean_rt::prim! {
+    /// `Lean.Meta.SimpTheorems.isLetDeclToUnfold`.
+    fn simp_theorems_is_let_decl_to_unfold[C: Core](_rt: H<C>) for lean_rt::overrides::SimpTheoremsIsLetDeclToUnfold => (thms, fvar_id) -> bool {
+        Ok(name_in_phm(thms.to_unfold(), fvar_id))
+    }
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig(add_instance::<C>());
     rt.over_sig(add_imported_instance::<C>());
@@ -502,6 +537,10 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig(alter_simproc::<C>());
     rt.over_sig(add_theorem::<C>());
     rt.over_sig(add_entry::<C>());
+    rt.over_sig(simp_lemma_names_contains::<C>());
+    rt.over_sig(simp_theorems_is_lemma::<C>());
+    rt.over_sig(simp_theorems_is_decl_to_unfold::<C>());
+    rt.over_sig(simp_theorems_is_let_decl_to_unfold::<C>());
 }
 
 #[cfg(test)]

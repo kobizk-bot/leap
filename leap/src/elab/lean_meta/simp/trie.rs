@@ -10,6 +10,7 @@ use lean_rt::views::{self as lean, DiscrKey, DiscrTrie};
 
 pub(in crate::elab::lean_meta) mod lazy;
 pub(in crate::elab::lean_meta) mod map;
+pub(in crate::elab::lean_meta) mod summary;
 
 pub(super) trait Value: 'static {
     type Lean: lean_rt::verified::Shape + 'static;
@@ -292,6 +293,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig(key_lt_prim::<C>());
     map::register(rt);
     lazy::register(rt);
+    summary::register(rt);
 }
 
 #[cfg(test)]

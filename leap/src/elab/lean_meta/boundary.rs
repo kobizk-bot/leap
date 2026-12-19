@@ -1089,17 +1089,29 @@ fn whnf_of<C: Core>(rt: &mut Rt<H<C>>, mut e: Obj<lean::Expr>, m: MetaRefs<'_>, 
     whnf_enter(rt, e.borrow(), MetaRefs { ctx: ctx.borrow(), ..m }).map(Ok)
 }
 
+/// `Core.checkInterrupted` in the caller's `CoreM` (`cctx`, `csref`); Lean constructs the interrupt exception.
+pub(super) fn check_interrupted_of<C: Core>(
+    rt: &mut Rt<H<C>>,
+    cctx: Ref<'_, lean::CoreContext>,
+    csref: Ref<'_, StRef<lean::CoreState>>,
+) -> R<Option<Obj<IoResult<Any>>>> {
+    let cold = cctx.to_cold();
+    if let Some(token) = cold.cancel_tk().get() && token.set_ref().with_value(rt, |set| set.obj_tag() != 0) {
+        return lean_rt::calls::throw_interrupt(rt, cctx, csref, Erased).map(Some);
+    }
+    Ok(None)
+}
+
 /// `Core.checkSystem moduleName`'s common case in the caller's `CoreM` (`cctx`, `csref`); Lean constructs cancellation
 /// and timeout exceptions.
 pub(super) fn check_system_of<C: Core>(
     rt: &mut Rt<H<C>>, module: Result<Ref<'_, lean_rt::view::Str>, &str>,
     cctx: Ref<'_, lean::CoreContext>, csref: Ref<'_, StRef<lean::CoreState>>,
 ) -> R<Option<Obj<IoResult<Any>>>> {
-    let cold = cctx.to_cold();
-    // `checkInterrupted`: a cancellation token that is set (`IO.CancelToken.setRef`).
-    if let Some(token) = cold.cancel_tk().get() && token.set_ref().with_value(rt, |set| set.obj_tag() != 0) {
-        return lean_rt::calls::throw_interrupt(rt, cctx, csref, Erased).map(Some);
+    if let Some(err) = check_interrupted_of(rt, cctx, csref)? {
+        return Ok(Some(err));
     }
+    let cold = cctx.to_cold();
     // `checkMaxHeartbeats`.
     let (limit, init) = (cold.max_heartbeats(), cold.init_heartbeats());
     let max = match limit.small() {
