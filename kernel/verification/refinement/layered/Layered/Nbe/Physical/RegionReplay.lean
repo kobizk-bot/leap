@@ -39,8 +39,8 @@ private noncomputable abbrev conv_innerMember := Leap.Host.Twin.Body.Kernel.nbe.
 
 theorem conv_inner_stepP
     (each : ∀ q, AllReplies (LegalReply cl own) q →
-      ConvLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 =>
-      atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_inner_loop0.index) q (a1, a2, a3, a4, a5, a6, a7, a8, a9))) :
+      ConvLoop0Spec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 =>
+      atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_inner_loop0.index) q (a1, a2, a3, a4, a5, a6, a7, a8, a9, a10))) :
     ∀ q, AllReplies (LegalReply cl own) q →
       ConvInnerSpec W (fun a1 a2 a3 a4 a5 a6 =>
       atCursor (fun x => (conv_innerMember x).evalWith cc (conv_innerMember x).entry) q (a1, a2, a3, a4, a5, a6)) := by
@@ -49,7 +49,7 @@ theorem conv_inner_stepP
   dsimp only [conv_innerMember] at call
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_inner.member.eq_body] at call
   dsimp only at call
-  exact each q legal (owned := false) (start := en) (initial := G) (.refl inv : EnginePost W G Δ en en G)
+  exact each q legal (owned := false) (unfolded := false) (start := en) (initial := G) (.refl inv : EnginePost W G Δ en en G)
     left right lo hi useX useY seen (atCursor_of (MBody.evalWith_call_ok call))
 
 private noncomputable abbrev convMember := Leap.Host.Twin.Body.Kernel.nbe.Engine.conv.member

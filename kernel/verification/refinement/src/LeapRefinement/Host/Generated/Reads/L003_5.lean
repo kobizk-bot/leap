@@ -6,11 +6,13 @@ public import LeapRefinement.Host.ReadsWithin
 public import LeapRefinement.Host.Generated.Reads.L001_4
 public import LeapRefinement.Host.Generated.Reads.L002_4
 public import LeapRefinement.Host.Generated.Reads.L002_5
+public import LeapRefinement.Host.Generated.Reads.L002_7
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.parse.Input.level
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.parse.Input.string_literal_support.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.parse.Input.visible_operations_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.parse.Shared.Insts.Leap_kernelParseRanges.next_range
@@ -22,5 +24,4 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.pa
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.parse.artifact.manifest.read_references
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.parse.check_level_masks
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.parse.checkers.Checkers.start_loop
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_5 Kernel.parse.pages.trim_decoded_pages
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L003_5

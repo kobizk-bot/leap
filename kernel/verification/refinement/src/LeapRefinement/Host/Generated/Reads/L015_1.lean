@@ -4,7 +4,9 @@ module
 public import LeapRefinement.Host.Generated.Bodies.L015_1
 public import LeapRefinement.Host.ReadsWithin
 public import LeapRefinement.Host.Generated.Reads.L003_3
+public import LeapRefinement.Host.Generated.Reads.L004_2
 public import LeapRefinement.Host.Generated.Reads.L005_5
+public import LeapRefinement.Host.Generated.Reads.L010_0
 public import LeapRefinement.Host.Generated.Reads.L011_0
 public import LeapRefinement.Host.Generated.Reads.L012_1
 public import LeapRefinement.Host.Generated.Reads.L014_0
@@ -14,6 +16,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L015_1 Kernel.nbe.Engine.conv_entry_loop
 derive_reads_mutual_sites Generated Kernel.nbe.Engine.quote
 derive_reads_mutual_member Generated Kernel.nbe.Engine.quote 0
 derive_reads_mutual_member Generated Kernel.nbe.Engine.quote 1
