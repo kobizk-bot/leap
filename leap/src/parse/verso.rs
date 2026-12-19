@@ -210,15 +210,10 @@ pub(crate) fn run_verso_comment_body_with(
     let ini_outer_sz = s.size();
     let start_pos = s.pos;
     let lx = Lexer::new(src, tokens);
-    let comment_end = match lx.finish_comment_block(start_pos as usize, 1) {
-        Ok(stop) => stop,
-        Err(err) => {
-            // `finishCommentBlock (pushMissingOnError := true) 1` failed; outer `node` wraps it.
-            s.pos = err.pos as u32;
-            s.mk_unexpected(err.msg, true);
-            s.mk_node(vk.verso_comment_body, ini_outer_sz);
-            return true;
-        }
+    let Ok(comment_end) = lx.finish_comment_block(start_pos as usize, 1) else {
+        // Defer unterminated doc comments (including trailing lone `-` or `/` at EOF) to Lean's
+        // `versoCommentBodyFn` so `finishCommentBlock` produces exact error positions and messages.
+        return false;
     };
 
     // `endPos := c.prev (c.prev commentEndPos)` (clamped to input end).
@@ -270,9 +265,12 @@ pub(crate) fn run_verso_comment_body_with(
     // `docCommentCloseFn`: `"-/"` atom followed by standard Lean whitespace.
     let closer_pos = s.pos as usize;
     let stop_pos = (closer_pos + 2).min(src.len());
-    let (after_ws, failed_ws) = match lx.whitespace(stop_pos) {
-        Ok(p) => (p, None),
-        Err(err) => (err.pos, Some(err)),
+    let Ok(after_ws) = lx.whitespace(stop_pos) else {
+        // Defer trailing whitespace errors (e.g. an unclosed block comment after `-/`) to Lean.
+        s.stack.truncate(s.drop + ini_outer_sz);
+        s.pos = start_pos;
+        s.err = None;
+        return false;
     };
     let close_info = Info::Orig {
         lead: closer_pos as u32,
@@ -282,14 +280,6 @@ pub(crate) fn run_verso_comment_body_with(
     };
     s.pos = after_ws as u32;
     s.stack.push(Stx::Atom(close_info, "-/".into()));
-    if let Some(err) = failed_ws {
-        if err.expected {
-            s.mk_error_at(err.msg, err.pos as u32, None);
-        } else {
-            s.pos = err.pos as u32;
-            s.mk_unexpected(err.msg, err.push_missing);
-        }
-    }
 
     s.mk_node(vk.verso_comment_body, ini_outer_sz);
     true
@@ -3587,6 +3577,79 @@ impl<'a> VersoParser<'a> {
         self.mk_node(self.vk.document, base);
         if let Some(doc) = self.stack.last_mut() {
             set_start_leading(start_pos, doc);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parse::engine::line_starts;
+
+    fn doc_state(src: &str, open_pos: usize, delim: &str) -> St {
+        let stop = open_pos + delim.len();
+        let mut ws_end = stop;
+        for ch in src[stop..].chars() {
+            if is_whitespace(ch) {
+                ws_end += ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+        let mut st = St::new(src.len(), ws_end as u32);
+        st.stack.push(Stx::Atom(
+            Info::Orig {
+                lead: open_pos as u32,
+                pos: open_pos as u32,
+                end: stop as u32,
+                trail: ws_end as u32,
+            },
+            delim.into(),
+        ));
+        st
+    }
+
+    #[test]
+    fn native_verso_handles_valid_failure_and_defers_unterminated_and_metadata() {
+        let mut names = Names::new();
+        let k = Kinds::new(&mut names);
+        let vk = VersoKinds::new(&mut names);
+        let tokens = TokenTable::default();
+
+        // Valid docstring produces `versoCommentBody` -> `[document, "-/"]`.
+        let src = "/-- Hello `code` and _em_. -/ def x := 1";
+        let lines = line_starts(src);
+        let mut st = doc_state(src, 0, "/--");
+        assert!(run_verso_comment_body_with(src, &lines, &k, vk, &mut names, &tokens, &mut st));
+        assert!(!st.has_error());
+        assert_eq!(st.pos as usize, "/-- Hello `code` and _em_. -/ ".len());
+        let body = st.stack.last().unwrap();
+        assert_eq!(body.node_kind(), Some(vk.verso_comment_body));
+        assert_eq!(body.args()[0].node_kind(), Some(vk.document));
+
+        // Verso syntax error produces `parseFailure` + `"-/"` without setting parser error.
+        let bad = "/-- `unclosed -/ def x := 1";
+        let lines = line_starts(bad);
+        let mut st = doc_state(bad, 0, "/--");
+        assert!(run_verso_comment_body_with(bad, &lines, &k, vk, &mut names, &tokens, &mut st));
+        assert!(!st.has_error());
+        let body = st.stack.last().unwrap();
+        assert_eq!(body.args()[0].node_kind(), Some(vk.parse_failure));
+
+        // Metadata blocks and unterminated comments (including trailing `-` or `/`) defer untouched.
+        for src in ["/-!\n%%%\nfoo := 1\n%%%\n-/", "/-- unclosed", "/-- x-", "/-- x/", "/-- ok -/ /- x-"] {
+            let delim = if src.starts_with("/--") { "/--" } else { "/-!" };
+            let lines = line_starts(src);
+            let mut st = doc_state(src, 0, delim);
+            let init_pos = st.pos;
+            let init_len = st.stack.len();
+            assert!(
+                !run_verso_comment_body_with(src, &lines, &k, vk, &mut names, &tokens, &mut st),
+                "expected fallback for {src:?}"
+            );
+            assert_eq!(st.pos, init_pos);
+            assert_eq!(st.stack.len(), init_len);
+            assert!(!st.has_error());
         }
     }
 }

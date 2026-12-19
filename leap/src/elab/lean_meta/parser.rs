@@ -658,24 +658,21 @@ mod tests {
             .unwrap_or_else(|e| panic!("{label}: Lean versoCommentBody failed: {e}"));
 
         assert_eq!(
-            st_rust.err.is_some(),
-            st_lean.err.is_some(),
-            "{label}: error flag mismatch\n  rust={:?}\n  lean={:?}\n  src={src:?}",
             st_rust.err,
             st_lean.err,
+            "{label}: error mismatch\n  src={src:?}"
         );
         assert_eq!(st_rust.pos, st_lean.pos, "{label}: pos mismatch\n  src={src:?}");
-        if st_rust.err.is_none() {
-            assert!(
-                stack_eq(&st_rust.stack, &st_lean.stack),
-                "{label}: Stx mismatch!\n  src={src:?}\n  rust={:#?}\n  lean={:#?}",
-                st_rust.stack,
-                st_lean.stack,
-            );
-        }
+        assert!(
+            stack_eq(&st_rust.stack, &st_lean.stack),
+            "{label}: Stx mismatch!\n  src={src:?}\n  rust={:#?}\n  lean={:#?}",
+            st_rust.stack,
+            st_lean.stack,
+        );
     }
 
     #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn verso_comment_body_matches_lean_and_caches_file_map() {
         let h = std::thread::Builder::new()
             .stack_size(crate::stack::STACK_BYTES)
@@ -751,7 +748,10 @@ mod tests {
                     ("err_trailing_backslash", "/-- trailing \\-/", false),
                     ("err_multiline_str_arg", "/-- {foo \"a\nb\"}[x] -/", false),
                     ("err_midline_link_ref", "/--\n> [r]: url\n-/", false),
-                    ("err_unclosed_comment", "/-- unclosed", false),
+                    ("err_unclosed_comment", "/-- unclosed", true),
+                    ("err_unclosed_trailing_dash", "/-- x-", true),
+                    ("err_unclosed_trailing_slash", "/-- x/", true),
+                    ("err_trailing_unclosed_comment", "/-- ok -/ /- x-", true),
                     ("metadata_fallback", "/-!\n%%%\nfoo := 1\n%%%\n-/", true),
                 ];
 
@@ -797,12 +797,13 @@ mod tests {
         h.join().unwrap();
     }
 
-    /// Differential corpus sweep over every `.lean` file in `LEAP_VERSO_CORPUS_DIR` (e.g. Mathlib 4.37).
+    /// Differential corpus sweep over every `.lean` file in `LEAP_VERSO_CORPUS_DIR` (defaults to
+    /// the checked-in `tests/fixtures` directory; set `LEAP_VERSO_CORPUS_DIR` to sweep Mathlib).
     #[test]
-    #[ignore]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn verso_comment_body_corpus_parity() {
         let dir = std::env::var("LEAP_VERSO_CORPUS_DIR")
-            .expect("set LEAP_VERSO_CORPUS_DIR to a directory of .lean files");
+            .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures").to_string());
         let h = std::thread::Builder::new()
             .stack_size(crate::stack::STACK_BYTES)
             .spawn(move || {
@@ -915,19 +916,20 @@ mod tests {
                                 if is_parse_fail {
                                     failures += 1;
                                 }
-                                if st_rust.err.is_some() != st_lean.err.is_some()
+                                if st_rust.err != st_lean.err
                                     || st_rust.pos != st_lean.pos
-                                    || (st_rust.err.is_none() && !stack_eq(&st_rust.stack, &st_lean.stack))
+                                    || !stack_eq(&st_rust.stack, &st_lean.stack)
                                 {
                                     let end = st_lean.pos.min(src.len() as u32) as usize;
-                                    let snippet = &src[i..end.min(i + 240)];
+                                    let clip = src.floor_char_boundary(end.min(i + 240).min(src.len()));
+                                    let snippet = &src[i..clip];
                                     diffs.push(format!(
-                                        "{}:{i} (rust_pos={} lean_pos={} rust_err={} lean_err={}): {snippet:?}",
+                                        "{}:{i} (rust_pos={} lean_pos={} rust_err={:?} lean_err={:?}): {snippet:?}",
                                         path.display(),
                                         st_rust.pos,
                                         st_lean.pos,
-                                        st_rust.err.is_some(),
-                                        st_lean.err.is_some(),
+                                        st_rust.err,
+                                        st_lean.err,
                                     ));
                                     if diffs.len() >= 20 {
                                         break;
@@ -963,6 +965,7 @@ mod tests {
                     "verso corpus parity: checked={checked} parse_failures={failures} fallbacks={fallbacks} diffs={}",
                     diffs.len()
                 );
+                assert!(checked > 0, "expected at least one docstring in {dir}");
                 assert!(diffs.is_empty(), "verso corpus diffs:\n{}", diffs.join("\n"));
             })
             .unwrap();

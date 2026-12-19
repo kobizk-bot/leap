@@ -1365,13 +1365,13 @@ impl St {
         self.set_error(Error::expected(msg));
         self.stack.push(Stx::Missing);
     }
-    pub(super) fn mk_unexpected(&mut self, msg: &str, push_missing: bool) {
+    fn mk_unexpected(&mut self, msg: &str, push_missing: bool) {
         self.set_error(Error::new(msg.into(), Vec::new()));
         if push_missing {
             self.stack.push(Stx::Missing);
         }
     }
-    pub(super) fn mk_error_at(&mut self, msg: &str, pos: u32, ini: Option<usize>) {
+    fn mk_error_at(&mut self, msg: &str, pos: u32, ini: Option<usize>) {
         self.pos = pos;
         if let Some(n) = ini {
             self.shrink(n);
