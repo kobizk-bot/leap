@@ -9087,7 +9087,9 @@ fn scoped_parser_state<C: Core>(
                         aliases.clone(),
                     ).erase();
                     if prefix_pure && !lean_rt::obj::global_has_impure() {
-                        realize::certify_pure_root(rt, global_st.borrow());
+                        if all_pure {
+                            realize::certify_pure_root(rt, global_st.borrow());
+                        }
                         realize::certify_pure_root(rt, snap.deferred.borrow().erase());
                     }
                     let sp = ScopedPrefix {
@@ -16041,13 +16043,34 @@ mod import_tests {
                 assert!(refresh_parser_aliases(rt, i, Some(impure_aliases.clone())).unwrap());
                 assert!(!rt.host.exts.scoped_imports[&i].pure_closures);
                 assert!(rt.host.exts.scoped_imports[&i].parser_prefixes.contains_key(&key_parser));
-                let (s_impure, purity_impure) = scoped_state(rt, p, descr.ref_handle(), ctx.borrow(), layer_parser, image).unwrap();
+                // Extending a retained pure token-only prefix with another token-only layer after an impure
+                // alias refresh must NOT certify the checkpoint `global` containing `impure_aliases`, while
+                // keeping the alias-independent `ParserPrefix` itself pure for later pure-alias reuse.
+                let tok2_entry = Obj::<lean::ParserOLeanEntry>::token(Obj::string_of("alias_refresh_tok_2")).erase();
+                let img_tok2 = Obj::array([global(tok2_entry)].into_iter()).persist();
+                let layer_tok2 = rt.host.exts.imports.extend(layer_tok, ImportSource::Image(2, false));
+                let image3 = |_: &mut Rt<H<Native>>, m: usize, _| Ok([img_tok, img_parser, img_tok2][m]);
+                let (_, purity_tok2_impure) = scoped_state(rt, p, descr.ref_handle(), ctx.borrow(), layer_tok2, image3).unwrap();
+                assert_eq!(purity_tok2_impure, ImportPurity::Unknown);
+                let key_tok2 = rt.host.exts.cached_entry_key(i, layer_tok2).unwrap();
+                assert!(rt.host.exts.scoped_imports[&i].parser_prefixes[&key_tok2].pure);
+                let saved_tok2_global = rt.host.exts.scoped_imports[&i].states[&key_tok2].global.clone();
+                assert!(!realize::is_certified(rt, saved_tok2_global.ref_handle()));
+
+                let (s_impure, purity_impure) = scoped_state(rt, p, descr.ref_handle(), ctx.borrow(), layer_parser, image3).unwrap();
                 assert_eq!(purity_impure, ImportPurity::Unknown);
                 assert_eq!(count_thunks_capturing(s_impure.ref_handle(), impure_aliases.borrow()), 1);
 
                 assert!(refresh_parser_aliases(rt, i, Some(pure_aliases.clone())).unwrap());
+                rt.host.exts.dependency_states.retain(|&(_, j), _| j != i);
                 assert!(rt.host.exts.scoped_imports[&i].pure_closures);
-                let (_, purity_restored) = scoped_state(rt, p, descr.ref_handle(), ctx.borrow(), layer_parser, image).unwrap();
+                assert!(rt.host.exts.scoped_imports[&i].parser_prefixes[&key_tok2].pure);
+                let (s_tok2_pure, purity_tok2_pure) = scoped_state(rt, p, descr.ref_handle(), ctx.borrow(), layer_tok2, image3).unwrap();
+                assert_eq!(purity_tok2_pure, ImportPurity::Pure);
+                assert!(s_tok2_pure.ref_handle().field(0).field(0).field(0)
+                    .downcast::<lean::ParserExtensionState>().unwrap()
+                    .aliases().erase().same(pure_aliases.borrow()));
+                let (_, purity_restored) = scoped_state(rt, p, descr.ref_handle(), ctx.borrow(), layer_parser, image3).unwrap();
                 assert_eq!(purity_restored, ImportPurity::Escaped);
 
                 // Missing or wrong-typed `new_aliases` returns `Ok(false)` so the caller drops `scoped_imports`.
