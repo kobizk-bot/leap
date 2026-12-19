@@ -9113,7 +9113,7 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
 
 /// Order a build-module list by deterministic import order (`compact_order`, breaking any ties by module name)
 /// rather than `Modules::view`'s parallel build-completion order.
-pub(super) fn sort_project_by_order(project: &mut [(ModuleId, bool)], compact_order: &[(ModuleId, bool)], names: &[String]) {
+pub(super) fn sort_project_by_order(project: &mut [(ModuleId, bool)], compact_order: &[(ModuleId, bool)], names: &[std::rc::Rc<str>]) {
     if project.len() > 1 {
         let pos: FxHashMap<ModuleId, usize> = compact_order.iter().enumerate().map(|(k, &(id, _))| (id, k)).collect();
         project.sort_by(|&(a, _), &(b, _)| {
