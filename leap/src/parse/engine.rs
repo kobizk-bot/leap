@@ -1346,7 +1346,7 @@ impl St {
         self.err = None;
         self.pos = pos;
     }
-    fn mk_node(&mut self, k: Name, ini: usize) {
+    pub(super) fn mk_node(&mut self, k: Name, ini: usize) {
         if self.err.is_some() && self.size() == ini {
             self.stack.push(Stx::Missing);
         } else {
@@ -1365,13 +1365,13 @@ impl St {
         self.set_error(Error::expected(msg));
         self.stack.push(Stx::Missing);
     }
-    fn mk_unexpected(&mut self, msg: &str, push_missing: bool) {
+    pub(super) fn mk_unexpected(&mut self, msg: &str, push_missing: bool) {
         self.set_error(Error::new(msg.into(), Vec::new()));
         if push_missing {
             self.stack.push(Stx::Missing);
         }
     }
-    fn mk_error_at(&mut self, msg: &str, pos: u32, ini: Option<usize>) {
+    pub(super) fn mk_error_at(&mut self, msg: &str, pos: u32, ini: Option<usize>) {
         self.pos = pos;
         if let Some(n) = ini {
             self.shrink(n);
@@ -1394,6 +1394,8 @@ pub struct Engine<'a> {
     mapped: &'a [FlatNode],
     pub rt: &'a mut dyn Interp,
     pub k: &'a Kinds,
+    /// Optional cached Verso syntax kinds (shared per `Parsers` to avoid re-interning per comment).
+    pub verso_k: Option<&'a std::cell::OnceCell<super::verso::VersoKinds>>,
     pub src: &'a str,
     /// The byte offsets of the line starts, for columns ([`line_starts`]).
     pub lines: &'a [u32],
@@ -1411,7 +1413,7 @@ pub struct Engine<'a> {
 
 impl<'a> Engine<'a> {
     pub fn new(g: &'a Graph, rt: &'a mut dyn Interp, k: &'a Kinds, src: &'a str, lines: &'a [u32], antiquot_expr: Pid) -> Engine<'a> {
-        Engine { g, mapped: g.flat_nodes(), rt, k, src, lines, antiquot_expr, unsupported: FxHashMap::default(), lean_error: None, needed: Vec::new(), needed_scoped: Vec::new() }
+        Engine { g, mapped: g.flat_nodes(), rt, k, verso_k: None, src, lines, antiquot_expr, unsupported: FxHashMap::default(), lean_error: None, needed: Vec::new(), needed_scoped: Vec::new() }
     }
 
     /// Run a predicate closure; one that fails to evaluate counts as unsupported and is false.
@@ -2079,7 +2081,12 @@ impl<'a> Engine<'a> {
                 s.drop = drop;
             }
             PView::Lean(h, decl, _) => {
-                let (g, k, src, lines, ae) = (self.g, self.k, self.src, self.lines, self.antiquot_expr);
+                if super::verso::is_verso_comment_body(self.rt.names(), decl, self.verso_k)
+                    && super::verso::run_verso_comment_body(self, c, s)
+                {
+                    return;
+                }
+                let (g, k, verso_k, src, lines, ae) = (self.g, self.k, self.verso_k, self.src, self.lines, self.antiquot_expr);
                 let (mut unsupported, mut needed, mut needed_scoped): (FxHashMap<Name, u32>, Vec<Name>, Vec<Name>) = (FxHashMap::default(), Vec::new(), Vec::new());
                 let mut lean_error = None;
                 let mut native = |rt: &mut dyn Interp, id: Pid, input: &str, c: &Ctx, s: &mut St| {
@@ -2091,6 +2098,7 @@ impl<'a> Engine<'a> {
                         &own
                     };
                     let mut e = Engine::new(g, rt, k, input, lines, ae);
+                    e.verso_k = verso_k;
                     e.run(id, c, s);
                     for (n, k) in e.unsupported {
                         *unsupported.entry(n).or_default() += k;

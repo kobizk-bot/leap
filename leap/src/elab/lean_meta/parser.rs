@@ -47,11 +47,31 @@ pub struct Parsing<C: Core + 'static> {
     ctxs: Vec<(Obj<lean::DataTrie<Str>>, Ctx)>,
     tokens: Option<(TokenTable, Obj<lean::DataTrie<Str>>)>,
     aliases: Option<Obj<lean::TreeImpl<lean::Name, Any>>>,
+    /// Reusable Lean string objects for the current source file and file name across `run_go` calls.
+    input_cache: Option<(Obj<Str>, Obj<Str>)>,
+    /// Last `FileMap.ofString` result, keyed by the owned `Obj<Str>` heap address (which cannot be
+    /// recycled while this cache holds an owned reference).
+    pub(super) file_map_cache: Option<(Obj<Str>, Obj<lean::FileMap>)>,
 }
 
 impl<C: Core + 'static> Default for Parsing<C> {
     fn default() -> Self {
-        Parsing { native: Rc::default(), ctxs: Vec::new(), tokens: None, aliases: None }
+        Parsing {
+            native: Rc::default(),
+            ctxs: Vec::new(),
+            tokens: None,
+            aliases: None,
+            input_cache: None,
+            file_map_cache: None,
+        }
+    }
+}
+
+impl<C: Core + 'static> Parsing<C> {
+    /// Drop cached source strings and `FileMap` when leaving a module.
+    pub(super) fn clear_input_cache(&mut self) {
+        self.input_cache = None;
+        self.file_map_cache = None;
     }
 }
 
@@ -315,7 +335,19 @@ pub fn run_parser_fn<C: Core>(e: &mut Elab<C>, h: u32, input: &str, file: &str, 
 fn run_go<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, input: &str, file: &str, ctx: &Ctx, tokens: Obj<lean::DataTrie<Str>>, st: &mut St) -> R<()> {
     // `Parser { info, fn }`.
     let f = p.field(1).to_owned();
-    let inp = Obj::<Str>::string_of(input);
+    let (inp, file_obj) = match &rt.host.parsing.input_cache {
+        Some((cached_inp, cached_file))
+            if cached_inp.borrow().as_str() == input && cached_file.borrow().as_str() == file =>
+        {
+            (cached_inp.clone(), cached_file.clone())
+        }
+        _ => {
+            let inp = Obj::<Str>::string_of(input);
+            let file_obj = Obj::<Str>::string_of(file);
+            rt.host.parsing.input_cache = Some((inp.clone(), file_obj.clone()));
+            (inp, file_obj)
+        }
+    };
     let cc = cacheable(rt, ctx)?;
     let s = encode_state(rt, inp.borrow(), st)?;
     let module = rt.elab().module;
@@ -323,7 +355,7 @@ fn run_go<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, input: &str, file: &str, ctx: 
     let opts = super::options::caller(rt)?;
     let ns = rt.elab().scope.ns;
     let ns = super::syntax::lean_name_owned(&mut rt.host, ns);
-    let r = lean_rt::calls::run_parser_fn(rt, f, inp, Obj::string_of(file), env, opts, ns, tokens, cc, s)?;
+    let r = lean_rt::calls::run_parser_fn(rt, f, inp, file_obj, env, opts, ns, tokens, cc, s)?;
     decode_state(rt, r.borrow(), st)
 }
 
@@ -512,4 +544,428 @@ pub(super) fn stx_of<C: Core>(h: &mut H<C>, s: Ref<'_, lean::Syntax>) -> R<Stx> 
             Stx::Ident(info, (small(raw.start_pos())?, small(raw.stop_pos())?), native_name_ref(h, x.val()), pre)
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::{Env, Store};
+    use crate::parse::chars::is_whitespace;
+    use crate::parse::engine::{Kinds, Scope, line_starts};
+    use crate::parse::verso::{VersoKinds, run_verso_comment_body_with};
+
+    struct NoNative;
+    impl NativeParsers<crate::meta::Meta> for NoNative {
+        fn run(&mut self, _: &mut Elab<crate::meta::Meta>, _: u32, _: &str, _: &str, _: &Ctx, _: &mut St) {
+            unreachable!("versoCommentBody does not invoke native parser callbacks")
+        }
+    }
+
+    fn init_doc_open_state(src: &str, open_pos: usize, delim: &str) -> St {
+        let stop = open_pos + delim.len();
+        let mut ws_end = stop;
+        for ch in src[stop..].chars() {
+            if is_whitespace(ch) {
+                ws_end += ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+        let mut st = St::new(src.len(), ws_end as u32);
+        st.stack.push(Stx::Atom(
+            Info::Orig {
+                lead: open_pos as u32,
+                pos: open_pos as u32,
+                end: stop as u32,
+                trail: ws_end as u32,
+            },
+            delim.into(),
+        ));
+        st
+    }
+
+    fn info_eq(a: Info, b: Info) -> bool {
+        match (a, b) {
+            (Info::None, Info::None) => true,
+            (
+                Info::Orig { lead: l1, pos: p1, trail: t1, end: e1 },
+                Info::Orig { lead: l2, pos: p2, trail: t2, end: e2 },
+            ) => l1 == l2 && p1 == p2 && t1 == t2 && e1 == e2,
+            (
+                Info::Synth { pos: p1, end: e1, canonical: c1 },
+                Info::Synth { pos: p2, end: e2, canonical: c2 },
+            ) => p1 == p2 && e1 == e2 && c1 == c2,
+            _ => false,
+        }
+    }
+
+    fn stx_eq(a: &Stx, b: &Stx) -> bool {
+        match (a, b) {
+            (Stx::Missing, Stx::Missing) => true,
+            (Stx::Atom(i1, v1), Stx::Atom(i2, v2)) => info_eq(*i1, *i2) && v1 == v2,
+            (Stx::Ident(i1, r1, n1, p1), Stx::Ident(i2, r2, n2, p2)) => {
+                info_eq(*i1, *i2) && r1 == r2 && n1 == n2 && p1 == p2
+            }
+            (Stx::Node(i1, k1, a1), Stx::Node(i2, k2, a2)) => {
+                info_eq(*i1, *i2)
+                    && k1 == k2
+                    && a1.len() == a2.len()
+                    && a1.iter().zip(a2.iter()).all(|(x, y)| stx_eq(x, y))
+            }
+            _ => false,
+        }
+    }
+
+    fn stack_eq(a: &[Stx], b: &[Stx]) -> bool {
+        a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| stx_eq(x, y))
+    }
+
+    fn check_verso_case(
+        el: &mut Elab<crate::meta::Meta>,
+        lean_h: u32,
+        k: &Kinds,
+        vk: VersoKinds,
+        ctx: &Ctx,
+        label: &str,
+        src: &str,
+        open_pos: usize,
+        delim: &str,
+        expect_fallback: bool,
+    ) {
+        let lines = line_starts(src);
+        let mut st_rust = init_doc_open_state(src, open_pos, delim);
+        let mut st_lean = init_doc_open_state(src, open_pos, delim);
+
+        let handled = run_verso_comment_body_with(
+            src,
+            &lines,
+            k,
+            vk,
+            &mut el.m.st().names,
+            &ctx.scope.tokens,
+            &mut st_rust,
+        );
+        assert_eq!(handled, !expect_fallback, "{label}: unexpected fallback flag");
+        if expect_fallback {
+            // State must be left unmodified for fallback to Lean.
+            assert!(stack_eq(&st_rust.stack, &st_lean.stack), "{label}: fallback mutated stack");
+            assert_eq!(st_rust.pos, st_lean.pos, "{label}: fallback mutated pos");
+            assert_eq!(st_rust.err.is_some(), st_lean.err.is_some(), "{label}: fallback mutated err");
+            return;
+        }
+
+        run_parser_fn(el, lean_h, src, "test.lean", ctx, &mut st_lean, &mut NoNative)
+            .unwrap_or_else(|e| panic!("{label}: Lean versoCommentBody failed: {e}"));
+
+        assert_eq!(
+            st_rust.err.is_some(),
+            st_lean.err.is_some(),
+            "{label}: error flag mismatch\n  rust={:?}\n  lean={:?}\n  src={src:?}",
+            st_rust.err,
+            st_lean.err,
+        );
+        assert_eq!(st_rust.pos, st_lean.pos, "{label}: pos mismatch\n  src={src:?}");
+        if st_rust.err.is_none() {
+            assert!(
+                stack_eq(&st_rust.stack, &st_lean.stack),
+                "{label}: Stx mismatch!\n  src={src:?}\n  rust={:#?}\n  lean={:#?}",
+                st_rust.stack,
+                st_lean.stack,
+            );
+        }
+    }
+
+    #[test]
+    fn verso_comment_body_matches_lean_and_caches_file_map() {
+        let h = std::thread::Builder::new()
+            .stack_size(crate::stack::STACK_BYTES)
+            .spawn(|| {
+                type Native = crate::meta::Meta;
+                super::super::set_imports(&["Lean".into()]);
+                let mut el = Elab::new(Native::new(
+                    Store::empty(),
+                    Env::new(Vec::new()),
+                    Default::default(),
+                ));
+                let verso_name = el.m.n("Lean.Parser.Command.versoCommentBody");
+                let (lean_h, _) = eval_parser(&mut el, LeanParser::Declaration(verso_name), &[])
+                    .expect("eval Lean.Parser.Command.versoCommentBody");
+                let k = Kinds::new(&mut el.m.st().names);
+                let vk = VersoKinds::new(&mut el.m.st().names);
+                let scope = Rc::new(Scope {
+                    tokens: TokenTable::default(),
+                    cats: Default::default(),
+                    scoped: Default::default(),
+                    deferred_scoped: Default::default(),
+                    active: Default::default(),
+                    kinds: Default::default(),
+                });
+                let ctx = Ctx {
+                    prec: 0,
+                    quot_depth: 0,
+                    suppress_inside_quot: false,
+                    saved_pos: None,
+                    forbidden: Rc::new(Vec::new()),
+                    scope,
+                    opened: Rc::new(Vec::new()),
+                    verso: true,
+                    verso_module: Some(true),
+                };
+
+                let cases: &[(&str, &str, bool)] = &[
+                    ("empty", "/-- -/ def x := 1", false),
+                    ("empty_newlines", "/--\n\n-/ def x := 1", false),
+                    ("simple_para", "/-- Hello world! -/ def x := 1", false),
+                    ("multiline_para", "/--\nLine one\nLine two\n\nSecond para.\n-/", false),
+                    ("indented_doc", "  /--\n  Indented line 1\n    Indented line 2\n  -/", false),
+                    ("escapes", r"/-- Escaped \* \_ \[ \] \{ \} \` \\ \!\[ \$` \$$` -/", false),
+                    ("dollars_and_bang", "/-- Price is $5, $$10, !bang, $$$`x` -/", false),
+                    ("emph_and_bold", "/-- _em_ and *bold* and **nested *bold* and __deep _em___** -/", false),
+                    ("inline_code", "/-- `x + 1` and `` `a` `` and `` ` `` and `  ` -/", false),
+                    ("inline_code_boundary_spaces", "/-- ` a ` and ` a\nb ` and `` `a` `` -/", false),
+                    ("inline_code_multiline", "  /--\n  `line1\n  line2\n    indented`\n  -/", false),
+                    ("math", "/-- $`x^2` and $$`\\sum_i x_i` -/", false),
+                    ("links_and_images", "/-- [click](https://example.com/a\\)b) [ref][r1] ![alt\\]text](img.png) [^fn1] -/", false),
+                    ("roles_bracketed", "/-- {lean}[Nat.add] and {name +flag -off (k := \"v\") x := 42 1.5}[body] -/", false),
+                    ("roles_non_bracketed", "/-- {lean}`Nat.add` and {tech}_term_ -/", false),
+                    ("header_first_line", "/-! # Title\n\nBody text. -/", false),
+                    ("header_multiline", "  /-!\n  ## Subheading\n  Paragraph\n  -/", false),
+                    ("unordered_lists", "/--\n* item 1\n  cont\n* item 2\n\n- dash 1\n- dash 2\n\n+ plus 1\n-/", false),
+                    ("ordered_lists", "/--\n1. first\n2. second\n\n1) paren one\n2) paren two\n-/", false),
+                    ("desc_list", "/--\n: term 1\n  desc 1\n: term 2\n  desc 2\n-/", false),
+                    ("blockquote", "/--\n> quoted line\n> second line\n>\n> > nested\n-/", false),
+                    ("code_block", "  /--\n  ```lean +show (name := \"ex\")\n  def f := 1\n\n    def g := 2\n  ```\n  -/", false),
+                    ("code_block_nested_ticks", "/--\n````\n```\ninside\n```\n````\n-/", false),
+                    ("directive_nested", "/--\n:::: outer a := 1\n::: inner +flag\nbody\n:::\n::::\n-/", false),
+                    ("block_command", "/--\n{include 1 \"foo\"}\n\nAfter.\n-/", false),
+                    ("link_and_footnote_refs", "/--\n[r1]: https://example.com   \n[^fn1]: Footnote body.\n-/", false),
+                    ("unicode_columns", "  /--\n  αβγ `code\n  δ` _ε_\n  -/", false),
+                    ("comment_after_close", "/-- ok -/ -- line comment\ndef x := 1", false),
+                    ("nested_comment_in_doc", "/-- a /- nested -/ b -/", false),
+                    ("err_unclosed_code", "/-- `unclosed -/", false),
+                    ("err_too_many_ticks", "/-- `a `` b` -/", false),
+                    ("err_unclosed_emph", "/-- _unclosed -/", false),
+                    ("err_header_no_space", "/--\n#nospace\n-/", false),
+                    ("err_header_indented", "/--\n  # indented header\n-/", false),
+                    ("err_tab", "/--\n\ttabbed\n-/", false),
+                    ("err_trailing_backslash", "/-- trailing \\-/", false),
+                    ("err_multiline_str_arg", "/-- {foo \"a\nb\"}[x] -/", false),
+                    ("err_midline_link_ref", "/--\n> [r]: url\n-/", false),
+                    ("err_unclosed_comment", "/-- unclosed", false),
+                    ("metadata_fallback", "/-!\n%%%\nfoo := 1\n%%%\n-/", true),
+                ];
+
+                for &(label, src, expect_fallback) in cases {
+                    let (open_pos, delim) = if let Some(p) = src.find("/--") {
+                        (p, "/--")
+                    } else {
+                        (src.find("/-!").unwrap(), "/-!")
+                    };
+                    check_verso_case(&mut el, lean_h, &k, vk, &ctx, label, src, open_pos, delim, expect_fallback);
+                }
+
+                // Verify `run_go` input cache and `FileMap.ofString` cache reuse and invalidation.
+                let src1 = "/-- first -/\n/-- second -/";
+                let mut st1 = init_doc_open_state(src1, 0, "/--");
+                run_parser_fn(&mut el, lean_h, src1, "a.lean", &ctx, &mut st1, &mut NoNative).unwrap();
+                let (inp_addr1, fm_addr1) = {
+                    let meta = Meta::enter(&mut el).unwrap();
+                    let inp_addr = meta.rt.host.parsing.input_cache.as_ref().unwrap().0.borrow().addr();
+                    let fm_addr = meta.rt.host.parsing.file_map_cache.as_ref().unwrap().1.borrow().addr();
+                    (inp_addr, fm_addr)
+                };
+                let mut st2 = init_doc_open_state(src1, src1.rfind("/--").unwrap(), "/--");
+                run_parser_fn(&mut el, lean_h, src1, "a.lean", &ctx, &mut st2, &mut NoNative).unwrap();
+                {
+                    let mut meta = Meta::enter(&mut el).unwrap();
+                    assert_eq!(
+                        meta.rt.host.parsing.input_cache.as_ref().unwrap().0.borrow().addr(),
+                        inp_addr1,
+                        "second run_go on same input should reuse cached Obj<Str>"
+                    );
+                    assert_eq!(
+                        meta.rt.host.parsing.file_map_cache.as_ref().unwrap().1.borrow().addr(),
+                        fm_addr1,
+                        "second run_go on same input should reuse cached FileMap"
+                    );
+                    meta.rt.host.parsing.clear_input_cache();
+                    assert!(meta.rt.host.parsing.input_cache.is_none());
+                    assert!(meta.rt.host.parsing.file_map_cache.is_none());
+                }
+            })
+            .unwrap();
+        h.join().unwrap();
+    }
+
+    /// Differential corpus sweep over every `.lean` file in `LEAP_VERSO_CORPUS_DIR` (e.g. Mathlib 4.37).
+    #[test]
+    #[ignore]
+    fn verso_comment_body_corpus_parity() {
+        let dir = std::env::var("LEAP_VERSO_CORPUS_DIR")
+            .expect("set LEAP_VERSO_CORPUS_DIR to a directory of .lean files");
+        let h = std::thread::Builder::new()
+            .stack_size(crate::stack::STACK_BYTES)
+            .spawn(move || {
+                type Native = crate::meta::Meta;
+                super::super::set_imports(&["Lean".into()]);
+                let mut el = Elab::new(Native::new(
+                    Store::empty(),
+                    Env::new(Vec::new()),
+                    Default::default(),
+                ));
+                let verso_name = el.m.n("Lean.Parser.Command.versoCommentBody");
+                let (lean_h, _) = eval_parser(&mut el, LeanParser::Declaration(verso_name), &[])
+                    .expect("eval Lean.Parser.Command.versoCommentBody");
+                let k = Kinds::new(&mut el.m.st().names);
+                let vk = VersoKinds::new(&mut el.m.st().names);
+                let scope = Rc::new(Scope {
+                    tokens: TokenTable::default(),
+                    cats: Default::default(),
+                    scoped: Default::default(),
+                    deferred_scoped: Default::default(),
+                    active: Default::default(),
+                    kinds: Default::default(),
+                });
+                let ctx = Ctx {
+                    prec: 0,
+                    quot_depth: 0,
+                    suppress_inside_quot: false,
+                    saved_pos: None,
+                    forbidden: Rc::new(Vec::new()),
+                    scope,
+                    opened: Rc::new(Vec::new()),
+                    verso: true,
+                    verso_module: Some(true),
+                };
+
+                let mut files = Vec::new();
+                fn walk(p: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+                    let Ok(rd) = std::fs::read_dir(p) else { return };
+                    for e in rd.flatten() {
+                        let path = e.path();
+                        if path.is_dir() {
+                            walk(&path, out);
+                        } else if path.extension().and_then(|s| s.to_str()) == Some("lean") {
+                            out.push(path);
+                        }
+                    }
+                }
+                walk(std::path::Path::new(&dir), &mut files);
+                files.sort();
+
+                let mut checked = 0usize;
+                let mut fallbacks = 0usize;
+                let mut failures = 0usize;
+                let mut diffs = Vec::new();
+
+                for path in &files {
+                    let Ok(src) = std::fs::read_to_string(path) else { continue };
+                    let bytes = src.as_bytes();
+                    let lines = line_starts(&src);
+                    let mut i = 0usize;
+                    while i + 2 < bytes.len() {
+                        // Skip line comments and string literals to avoid false doc markers.
+                        if bytes[i] == b'"' {
+                            i += 1;
+                            while i < bytes.len() {
+                                if bytes[i] == b'\\' {
+                                    i = (i + 2).min(bytes.len());
+                                } else if bytes[i] == b'"' {
+                                    i += 1;
+                                    break;
+                                } else {
+                                    i += 1;
+                                }
+                            }
+                            continue;
+                        }
+                        if bytes[i] == b'-' && bytes[i + 1] == b'-' {
+                            while i < bytes.len() && bytes[i] != b'\n' {
+                                i += 1;
+                            }
+                            continue;
+                        }
+                        if bytes[i] == b'/' && bytes[i + 1] == b'-' {
+                            let is_doc = matches!(bytes[i + 2], b'-' | b'!')
+                                && !(bytes[i + 2] == b'-' && i + 3 < bytes.len() && bytes[i + 3] == b'/');
+                            if is_doc {
+                                let delim = if bytes[i + 2] == b'-' { "/--" } else { "/-!" };
+                                let mut st_rust = init_doc_open_state(&src, i, delim);
+                                let mut st_lean = init_doc_open_state(&src, i, delim);
+                                let handled = run_verso_comment_body_with(
+                                    &src,
+                                    &lines,
+                                    &k,
+                                    vk,
+                                    &mut el.m.st().names,
+                                    &ctx.scope.tokens,
+                                    &mut st_rust,
+                                );
+                                if !handled {
+                                    fallbacks += 1;
+                                    i += 3;
+                                    continue;
+                                }
+                                run_parser_fn(&mut el, lean_h, &src, "corpus.lean", &ctx, &mut st_lean, &mut NoNative)
+                                    .unwrap();
+                                checked += 1;
+                                let is_parse_fail = st_rust.stack.last().is_some_and(|n| {
+                                    n.args().first().and_then(|c| c.node_kind()) == Some(vk.parse_failure)
+                                });
+                                if is_parse_fail {
+                                    failures += 1;
+                                }
+                                if st_rust.err.is_some() != st_lean.err.is_some()
+                                    || st_rust.pos != st_lean.pos
+                                    || (st_rust.err.is_none() && !stack_eq(&st_rust.stack, &st_lean.stack))
+                                {
+                                    let end = st_lean.pos.min(src.len() as u32) as usize;
+                                    let snippet = &src[i..end.min(i + 240)];
+                                    diffs.push(format!(
+                                        "{}:{i} (rust_pos={} lean_pos={} rust_err={} lean_err={}): {snippet:?}",
+                                        path.display(),
+                                        st_rust.pos,
+                                        st_lean.pos,
+                                        st_rust.err.is_some(),
+                                        st_lean.err.is_some(),
+                                    ));
+                                    if diffs.len() >= 20 {
+                                        break;
+                                    }
+                                }
+                                i = (st_lean.pos as usize).max(i + 3);
+                                continue;
+                            } else {
+                                // Regular block comment: skip nested /- ... -/
+                                let mut depth = 1usize;
+                                i += 2;
+                                while i + 1 < bytes.len() && depth > 0 {
+                                    if bytes[i] == b'/' && bytes[i + 1] == b'-' {
+                                        depth += 1;
+                                        i += 2;
+                                    } else if bytes[i] == b'-' && bytes[i + 1] == b'/' {
+                                        depth -= 1;
+                                        i += 2;
+                                    } else {
+                                        i += 1;
+                                    }
+                                }
+                                continue;
+                            }
+                        }
+                        i += 1;
+                    }
+                    if diffs.len() >= 20 {
+                        break;
+                    }
+                }
+                eprintln!(
+                    "verso corpus parity: checked={checked} parse_failures={failures} fallbacks={fallbacks} diffs={}",
+                    diffs.len()
+                );
+                assert!(diffs.is_empty(), "verso corpus diffs:\n{}", diffs.join("\n"));
+            })
+            .unwrap();
+        h.join().unwrap();
+    }
 }

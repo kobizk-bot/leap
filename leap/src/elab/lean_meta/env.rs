@@ -9554,6 +9554,7 @@ pub fn on_zygote_restore<C: Core>(rt: &mut Rt<H<C>>, module: &str, warmed_keyed:
     rt.host.exts.ordered_entries.clear();
     if let Some(paths) = &mut rt.host.exts.imported_paths { paths.release_unused(); }
     rt.host.exts.forget_terms();
+    rt.host.parsing.clear_input_cache();
     if super::file_build() {
         rt.host.hs.collect_lasting();
         rt.host.exts.realizations.end_module();
@@ -9599,6 +9600,7 @@ fn enter_module_resolved<C: Core>(
     rt.host.exts.diagnostic_env = None;
     rt.host.exts.library_search = None;
     rt.host.exts.module_error = missing;
+    rt.host.parsing.clear_input_cache();
     let same_order = *rt.host.exts.order == compact_order;
     // A module's own states start afresh, also after a module with the same view (a sibling with the same imports). A
     // file build's imported realization contexts are the module's, which a sibling does not use.
