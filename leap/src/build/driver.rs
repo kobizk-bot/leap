@@ -3672,23 +3672,92 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     && !terminal
                     && stop_after.is_none()
                     && !crate::tactic_dump::enabled()
-                    && e.m.kernel.is_some();
+                    && e.m.kernel.is_some()
+                    && (!e.m.kernel_pending.is_empty()
+                        || e.m.kernel.as_ref().is_some_and(|kernel| kernel.has_pending_batch() || kernel.has_parked()));
                 if can_defer {
-                    match e.capture_pending_lint(&top_ref, all.clone()) {
-                        Ok(Some((lint, _))) => {
-                            let module_msg_slot = e.module_messages_len();
-                            captured_lint = Some(DriverPendingLint {
-                                lint,
-                                module_msg_slot,
-                                cmd_idx: k,
-                                cmd_line,
-                                kind: kind.clone(),
-                                from_handler: !std::rc::Rc::ptr_eq(&text, &fe.file.src),
-                            });
-                            stages.elaborated(i0, meta0, workers0);
+                    // Submit the command's declarations first so the background kernel worker checks them
+                    // while `prepare_frontend_linters_for_driver` converts the command's info trees. If the
+                    // batch has already finished by then, lint in place without freezing the environment.
+                    if let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
+                        stages.elaborated(i0, meta0, workers0);
+                        return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
+                    }
+                    match e.prepare_frontend_linters_for_driver(&top_ref) {
+                        Ok(Some(prepared)) => {
+                            let kernel_done = match e.m.kernel.as_mut() {
+                                Some(kernel) => match kernel.try_finish(2) {
+                                    Ok(done) => done,
+                                    Err(reason) => {
+                                        stages.elaborated(i0, meta0, workers0);
+                                        return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
+                                    }
+                                },
+                                None => true,
+                            };
+                            if kernel_done {
+                                let own_refusals = e.m.kernel.as_mut()
+                                    .map_or_else(Vec::new, |k| k.take_refusals_of(&e.m.st, &all));
+                                if !own_refusals.is_empty() {
+                                    let mut cmd_consts = std::mem::take(&mut e.effects.consts);
+                                    e.apply_refusal_fallbacks(&own_refusals, &mut cmd_consts);
+                                    e.apply_refusal_fallbacks(&own_refusals, &mut consts);
+                                    e.effects.consts = cmd_consts;
+                                }
+                                let linted = e.prepare_async_linter_tasks(own_refusals)
+                                    .and_then(|()| e.run_prepared_frontend_linters_sync(prepared));
+                                e.clear_linted_trees();
+                                if linted.is_ok() { errors = e.command_logged_errors(); }
+                                stages.elaborated(i0, meta0, workers0);
+                                if let Err(x) = linted {
+                                    let reason = message(e, x);
+                                    return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });
+                                }
+                            } else {
+                                match e.capture_pending_lint_from_prepared(&top_ref, all.clone(), prepared) {
+                                    Ok(Some(lint)) => {
+                                        let module_msg_slot = e.module_messages_len();
+                                        captured_lint = Some(DriverPendingLint {
+                                            lint,
+                                            module_msg_slot,
+                                            cmd_idx: k,
+                                            cmd_line,
+                                            kind: kind.clone(),
+                                            from_handler: !std::rc::Rc::ptr_eq(&text, &fe.file.src),
+                                        });
+                                        stages.elaborated(i0, meta0, workers0);
+                                    }
+                                    Ok(None) => {
+                                        let (linted, later) = match lint_command_sync(e, &cx.unloaded, stages, &top_ref, &all, &mut consts, lint_in_place, true, false) {
+                                            Ok(l) => (l.linted.map(|_| ()), l.later),
+                                            Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason }),
+                                        };
+                                        let linted = linted.and_then(|()| {
+                                            let mut cmd_consts = std::mem::take(&mut e.effects.consts);
+                                            let r = if later.is_empty() { Ok(()) } else {
+                                                e.apply_refusal_fallbacks(&later, &mut consts);
+                                                e.report_kernel_refusals_in_command(later, &mut cmd_consts)
+                                            };
+                                            e.effects.consts = cmd_consts;
+                                            r
+                                        });
+                                        if linted.is_ok() { errors = e.command_logged_errors(); }
+                                        stages.elaborated(i0, meta0, workers0);
+                                        if let Err(x) = linted {
+                                            let reason = message(e, x);
+                                            return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });
+                                        }
+                                    }
+                                    Err(x) => {
+                                        stages.elaborated(i0, meta0, workers0);
+                                        let reason = message(e, x);
+                                        return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });
+                                    }
+                                }
+                            }
                         }
                         Ok(None) => {
-                            let (linted, later) = match lint_command_sync(e, &cx.unloaded, stages, &top_ref, &all, &mut consts, lint_in_place, true) {
+                            let (linted, later) = match lint_command_sync(e, &cx.unloaded, stages, &top_ref, &all, &mut consts, lint_in_place, true, false) {
                                 Ok(l) => (l.linted.map(|_| ()), l.later),
                                 Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason }),
                             };
@@ -3715,7 +3784,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                         }
                     }
                 } else {
-                    let (linted, later, later_packed) = match lint_command_sync(e, &cx.unloaded, stages, &top_ref, &all, &mut consts, lint_in_place, true) {
+                    let (linted, later, later_packed) = match lint_command_sync(e, &cx.unloaded, stages, &top_ref, &all, &mut consts, lint_in_place, true, false) {
                         Ok(l) => (l.linted.map(|_| ()), l.later, l.later_packed),
                         Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason }),
                     };
@@ -4073,6 +4142,7 @@ pub(super) fn lint_command_sync(
     module_consts: &mut Vec<crate::env::Const>,
     lint_in_place: bool,
     kernel_ready: bool,
+    keep_trees: bool,
 ) -> Result<LintedCommand, String> {
     let own: Vec<crate::name::Name> = all.iter().copied().filter(|&n| !lint_in_place || !e.declared_async(n)).collect();
     let waited = kernel_ready && !all.is_empty() && e.m.kernel.is_some();
@@ -4125,7 +4195,11 @@ pub(super) fn lint_command_sync(
         e.clear_linted_trees();
         return Ok(LintedCommand { linted: Err(x), waited, later, later_packed });
     }
-    let linted = e.lean_meta_frontend_linters_with_trees(top_ref);
+    let linted = if keep_trees {
+        e.lean_meta_frontend_linters_with_trees(top_ref)
+    } else {
+        e.lean_meta_frontend_linters_for_driver(top_ref)
+    };
     e.clear_linted_trees();
     Ok(LintedCommand { linted, waited, later, later_packed })
 }
