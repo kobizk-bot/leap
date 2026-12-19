@@ -99,7 +99,7 @@ theorem worker_check_typed_frame {d value thm result}
           | Ok b => cases b <;> cases Result.ok_injective hb <;> exact ⟨_, p₃⟩
           | Err err =>
             cases err with
-            | Unsupported msg => cases Result.ok_injective hb; exact ⟨_, p₃⟩
+            | Unsupported msg | Internal msg => cases Result.ok_injective hb; exact ⟨_, p₃⟩
             | Invalid msg =>
               obtain ⟨⟨ri, ei⟩, hi, hb⟩ := bind_eq_ok hb
               obtain ⟨_, pi, values⟩ := worker_infer_verdict p₃.inv p₃.outer.toOuter hi

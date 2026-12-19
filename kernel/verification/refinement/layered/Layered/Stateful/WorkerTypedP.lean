@@ -148,7 +148,7 @@ private theorem workerCheckTyped_readbackP {o : Option InputId} {rows : U32 → 
             split at done <;> cases Result.ok_injective done <;> exact ⟨_, post⟩
           | Err err =>
             cases err with
-            | Unsupported d =>
+            | Unsupported d | Internal d =>
               obtain ⟨done, _⟩ := body_lift_ok nextRun
               cases Result.ok_injective done
               exact ⟨_, post⟩
@@ -4104,7 +4104,7 @@ theorem workerCheckTyped_certP {W : Layered.Nbe.World} {o : Option InputId}
               cases Result.ok_injective done
           | Err err =>
             cases err with
-            | Unsupported _ =>
+            | Unsupported _ | Internal _ =>
               obtain ⟨done, _⟩ := body_lift_ok nextRun
               cases Result.ok_injective done
             | Invalid _ =>

@@ -4083,7 +4083,7 @@ theorem error_import_phys_frame {t t' : term.Terms}
     TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' := by
   unfold error.ErrorDiagnostic.import at hcall
   cases err with
-  | Invalid d | Unsupported d =>
+  | Invalid d | Unsupported d | Internal d =>
     simp only [error.ErrorDiagnostic.diagnostic_mut, bind_ok] at hcall
     simp only [ErrorPhysOK, errorStorage] at herr
     conv at hcall => lhs; whnf

@@ -97,7 +97,7 @@ def LocalsIn (locals : alloc.vec.Vec (U32 × Option U32))
 /-- Extract the optional `error.Storage` attached to an `error_ast.Error error.Diagnostic`. -/
 def errorStorage (err : error_ast.Error error.Diagnostic) : Option error.Storage :=
   match err with
-  | .Invalid d | .Unsupported d => d.storage
+  | .Invalid d | .Unsupported d | .Internal d => d.storage
 
 /-- Every error whose `Diagnostic.storage` was attached carries well-formed, name-bounded terms. -/
 def ErrorPhysOK (err : error_ast.Error error.Diagnostic)
