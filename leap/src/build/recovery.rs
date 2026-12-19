@@ -354,7 +354,9 @@ fn abandon_lane(
         Some((k, unbuilt_row(module, format!("lane {i} ended for good in this module, {summary}"))))
     });
     eprintln!("lane {i} ended for good {summary}: the other lanes take its modules");
-    stripe.abandon(failed);
+    // A cache failure ends the build without a verdict on the module, which builds again or reports the failure as
+    // the build's (`super::partial::EVICT_VAR`): no failed row for it.
+    stripe.abandon(if code == super::partial::EXIT { None } else { failed });
 }
 
 /// Finalize a lane's terminal nonzero exit on claimed module `module`:
@@ -524,9 +526,14 @@ pub(super) enum Fork {
 
 /// Lower the calling thread's scheduling priority below the zygote's and its kernel zygote's, once forked as a lane or a
 /// lane's kernel worker, while single-threaded (the threads it starts inherit it): the zygote installs, releases and
-/// forks serially for every lane, and a lane that shares its CPU otherwise holds up every lane waiting to be forked.
+/// forks serially for every lane, and a lane that shares its CPU otherwise holds up every lane waiting to be forked. A
+/// build that runs at a lower priority already (`nice`, a background `leap cache complete`) keeps it: a process may not
+/// raise its own.
 pub(crate) fn yield_to_zygote() {
-    let err = leap_sys::uv::setpriority(0, 10);
+    const LANE: i32 = 10;
+    let now = leap_sys::uv::getpriority(0).unwrap_or_else(|err| panic!("a lane's priority: {}", std::io::Error::from_raw_os_error(-err)));
+    if now >= LANE { return; }
+    let err = leap_sys::uv::setpriority(0, LANE);
     if err != 0 {
         panic!("lower a lane's priority: {}", std::io::Error::from_raw_os_error(-err));
     }

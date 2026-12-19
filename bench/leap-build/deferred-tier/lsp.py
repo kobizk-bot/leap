@@ -1,6 +1,6 @@
 """lsp.py FILE...: open the FILEs, of one workspace, in one language server (`lake serve` through leap, LEAP the binary)
 and print the messages of the diagnostics it publishes for each, one per line as `FILE: MESSAGE`, once each file is
-processed or its worker ended."""
+processed or its worker ended. It fails when a file is not processed within ten minutes."""
 import json, os, subprocess, sys, time
 
 leap = os.environ['LEAP']
@@ -57,3 +57,5 @@ try:
     server.wait(timeout=30)
 except subprocess.TimeoutExpired:
     os.killpg(server.pid, 9)
+if len(done) < len(uris):
+    sys.exit('lsp.py: not processed: ' + ', '.join(sorted(uris[u] for u in uris if u not in done)))
