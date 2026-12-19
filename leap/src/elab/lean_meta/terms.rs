@@ -1424,7 +1424,7 @@ fn is_binder_name_hint_const(name: Ref<lean::Name>) -> bool {
 }
 
 /// Native port of `Lean.Level.isAlreadyNormalizedCheap` (`Lean/Level.lean`).
-pub(super) fn native_level_already_normalized_cheap(lv: &crate::level::Levels, mut u: crate::level::Level) -> bool {
+pub(super) fn native_level_already_normalized_cheap(lv: &crate::level::LevelStore, mut u: crate::level::Level) -> bool {
     loop {
         match lv.get(u) {
             crate::level::LNode::Zero | crate::level::LNode::Param(_) | crate::level::LNode::MVar(_) => return true,
@@ -1443,18 +1443,17 @@ fn lean_level_already_normalized_cheap<C: Core>(rt: &mut Rt<H<C>>, mut u: Ref<'_
         }
         match u.view(rt)? {
             lean::LevelView::Zero | lean::LevelView::Param(_) | lean::LevelView::Mvar(_) => return Ok(true),
-            lean::LevelView::Succ(s) => u = s.u(rt)?,
+            lean::LevelView::Succ(s) => u = s.field0(rt)?,
             lean::LevelView::Max(_) | lean::LevelView::Imax(_) => return Ok(false),
         }
     }
 }
 
-fn lean_levels_has_unnormalized<C: Core>(rt: &mut Rt<H<C>>, mut us: Ref<'_, List<lean::Level>>) -> R<bool> {
-    while let ListView::Cons(c) = us.view() {
-        if !lean_level_already_normalized_cheap(rt, c.head())? {
+fn lean_levels_has_unnormalized<C: Core>(rt: &mut Rt<H<C>>, us: Ref<'_, List<lean::Level>>) -> R<bool> {
+    for u in us.iter() {
+        if !lean_level_already_normalized_cheap(rt, u)? {
             return Ok(true);
         }
-        us = c.tail();
     }
     Ok(false)
 }
@@ -1477,8 +1476,7 @@ pub(super) fn is_eta_reducible_native(st: &crate::env::Store, e: crate::expr::Ex
         if !matches!(st.get(a), NE::BVar(j) if j == i) { return false; }
         cur = f;
     }
-    if st.ex.loose_bvar_range(cur) == 0 { return true; }
-    !(0..n).any(|i| st.has_loose_bvar(cur, i))
+    !st.has_loose_bvar_below(cur, n)
 }
 
 /// Native port of `Lean.Meta.Sym.isEtaReducible` (`Lean/Meta/Sym/Eta.lean`) on Lean `Expr` objects.
@@ -1538,8 +1536,11 @@ pub(super) fn find_fast_lean<C: Core>(rt: &mut Rt<H<C>>, e: E, pred: FindPred) -
             match x.view(rt)? {
                 ExprView::Bvar(_) | ExprView::Fvar(_) | ExprView::Mvar(_) | ExprView::Lit(_) => continue,
                 ExprView::Sort(s) => {
-                    if pred == FindPred::IsUnnormalizedLevel && !lean_level_already_normalized_cheap(rt, s.u(rt)?)? {
-                        return Ok(Obj::some(x.to_owned()));
+                    if pred == FindPred::IsUnnormalizedLevel {
+                        let u = s.u(rt)?;
+                        if !lean_level_already_normalized_cheap(rt, u)? {
+                            return Ok(Obj::some(x.to_owned()));
+                        }
                     }
                     continue;
                 }
@@ -1547,8 +1548,11 @@ pub(super) fn find_fast_lean<C: Core>(rt: &mut Rt<H<C>>, e: E, pred: FindPred) -
                     if pred == FindPred::IsBinderNameHint && is_binder_name_hint_const(c.decl_name(rt)?) {
                         return Ok(Obj::some(x.to_owned()));
                     }
-                    if pred == FindPred::IsUnnormalizedLevel && lean_levels_has_unnormalized(rt, c.us(rt)?)? {
-                        return Ok(Obj::some(x.to_owned()));
+                    if pred == FindPred::IsUnnormalizedLevel {
+                        let us = c.us(rt)?;
+                        if lean_levels_has_unnormalized(rt, us)? {
+                            return Ok(Obj::some(x.to_owned()));
+                        }
                     }
                     continue;
                 }
@@ -1743,8 +1747,14 @@ pub(super) fn find_fast_lean<C: Core>(rt: &mut Rt<H<C>>, e: E, pred: FindPred) -
             }
             FindPred::IsEtaReducible => matches!(v, ExprView::Lam(_)) && is_eta_reducible_lean(rt, x)?,
             FindPred::IsUnnormalizedLevel => match v {
-                ExprView::Sort(s) => !lean_level_already_normalized_cheap(rt, s.u(rt)?)?,
-                ExprView::Const(c) => lean_levels_has_unnormalized(rt, c.us(rt)?)?,
+                ExprView::Sort(s) => {
+                    let u = s.u(rt)?;
+                    !lean_level_already_normalized_cheap(rt, u)?
+                }
+                ExprView::Const(c) => {
+                    let us = c.us(rt)?;
+                    lean_levels_has_unnormalized(rt, us)?
+                }
                 _ => false,
             },
         };
@@ -4464,13 +4474,13 @@ mod tests {
         let g_name = st.names.of("g");
         let u_name = st.names.of("u");
 
-        let l_zero = st.lv.zero();
+        let l_zero = st.lv.mk(crate::level::LNode::Zero);
         let l_param = st.lv.param(u_name);
-        let l_mvar = st.lv.mvar(crate::level::LMVarId(1));
+        let l_mvar = st.lv.mvar(1);
         let l_succ_p = st.lv.succ(l_param);
         let l_succ_m = st.lv.succ(l_mvar);
-        let l_max = st.lv.max(l_zero, l_param);
-        let l_imax = st.lv.imax(l_param, l_zero);
+        let l_max = st.lv.max_raw(l_zero, l_param);
+        let l_imax = st.lv.imax_raw(l_param, l_zero);
         let l_succ_max = st.lv.succ(l_max);
 
         assert!(native_level_already_normalized_cheap(&st.lv, l_zero));
@@ -4543,9 +4553,9 @@ mod tests {
                 crate::info::Info::default(),
             ));
             layer.rt.with_test_elab(&mut elab, |rt| {
-                let eta_id = rt.find_str("Lean.Meta.Sym.isEtaReducible").expect("isEtaReducible");
-                let lvl_id = rt.find_str("_private.Lean.Meta.Sym.Util.0.Lean.Meta.Sym.levelsAlreadyNormalized._lam_0")
-                    .expect("levelsAlreadyNormalized._lam_0");
+                let eta_id = rt.find_str("Lean.Meta.Sym.isEtaReducible._boxed").expect("isEtaReducible._boxed");
+                let lvl_id = rt.find_str("_private.Lean.Meta.Sym.Util.0.Lean.Meta.Sym.levelsAlreadyNormalized._lam_0._boxed")
+                    .expect("levelsAlreadyNormalized._lam_0._boxed");
                 let eta_cl = Obj::closure(eta_id, 1);
                 let lvl_cl = Obj::closure(lvl_id, 1);
                 assert!(matches!(match_find_pred(rt, eta_cl.borrow()), Some(FindPred::IsEtaReducible)));
@@ -4574,10 +4584,10 @@ mod tests {
                 let sort_ok = constructors::mk_sort(rt, l_succ_p.clone()).unwrap();
                 let sort_bad = constructors::mk_sort(rt, l_succ_max).unwrap();
                 let const_ok = constructors::mk_const(
-                    rt, fn_.clone(), Obj::list_of([l_zero.clone(), l_succ_m]),
+                    rt, fn_.clone(), Obj::list_of([l_zero.clone(), l_succ_m].into_iter()),
                 ).unwrap();
                 let const_bad = constructors::mk_const(
-                    rt, gn.clone(), Obj::list_of([l_succ_p, l_imax]),
+                    rt, gn.clone(), Obj::list_of([l_succ_p, l_imax].into_iter()),
                 ).unwrap();
                 let f = constructors::mk_const(rt, fn_, Obj::list_of(std::iter::empty())).unwrap();
                 let g = constructors::mk_const(rt, gn, Obj::list_of(std::iter::empty())).unwrap();

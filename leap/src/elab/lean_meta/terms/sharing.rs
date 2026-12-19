@@ -297,17 +297,15 @@ impl ShareState for lean::AlphaShareState {
     }
 }
 
-impl lean::AlphaShareState {
-    fn save_direct<C: Core>(rt: &mut Rt<H<C>>, state: Obj<Self>, e: Obj<lean::Expr>, r: Obj<lean::Expr>) -> R<(Obj<lean::Expr>, Obj<Self>)> {
-        let (canonical, fresh, state) = Self::save_set(rt, state, r, None)?;
-        let same_ptr = e.borrow().same(canonical.borrow());
-        let mut state = state.into_mut();
-        state.update_map(|map| {
-            let map = pointer_insert(map, e, canonical.clone());
-            if fresh && !same_ptr { pointer_insert(map, canonical.clone(), canonical.clone()) } else { map }
-        });
-        Ok((canonical, state.into_obj()))
-    }
+fn save_direct<C: Core>(rt: &mut Rt<H<C>>, state: Obj<lean::AlphaShareState>, e: Obj<lean::Expr>, r: Obj<lean::Expr>) -> R<(Obj<lean::Expr>, Obj<lean::AlphaShareState>)> {
+    let (canonical, fresh, state) = lean::AlphaShareState::save_set(rt, state, r, None)?;
+    let same_ptr = e.borrow().same(canonical.borrow());
+    let mut state = state.into_mut();
+    state.update_map(|map| {
+        let map = pointer_insert(map, e, canonical.clone());
+        if fresh && !same_ptr { pointer_insert(map, canonical.clone(), canonical.clone()) } else { map }
+    });
+    Ok((canonical, state.into_obj()))
 }
 
 impl ShareState for AlphaSet {
@@ -619,7 +617,7 @@ lean_rt::prim! {
 
 lean_rt::prim! {
     fn save[C: Core](rt: H<C>) for lean_rt::overrides::SymAlphaShareCommonSymSaveredArg => (e, r, state) -> Obj<ShareResult<lean::AlphaShareState>> {
-        let (value, state) = lean::AlphaShareState::save_direct(rt, state, e, r)?;
+        let (value, state) = save_direct(rt, state, e, r)?;
         Ok(Obj::<ShareResult<_>>::ok(value, state))
     }
 }

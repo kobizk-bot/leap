@@ -190,7 +190,7 @@ pub struct MetaHost<C: Core> {
     /// Cross-call instantiation cache for the active non-frozen `MetavarContext`.
     live_inst_cache: Option<terms::LiveInstCache>,
     /// Per-declaration negative-result bitmask cache for pure `Expr.findImpl?` predicates on shared `Expr`s.
-    find_neg_cache: FxHashMap<usize, (Obj<lean::Expr>, u16)>,
+    find_neg_cache: FxHashMap<usize, (Obj<lean_rt::views::Expr>, u16)>,
     /// The declaration's last tactic context handed to Lean code's info trees and its projection history, which the
     /// next live conversion continues.
     info_projection: Option<info::Projection>,
