@@ -562,10 +562,12 @@ struct ScopedImports {
     template: State,
     insert: u32,
     pure_closures: bool,
-    /// Whether `global_decode` is a pure 4-argument `ImportM` identity `(s, a, ctx, w) -> EStateM.Result.ok a`.
-    identity_global_decode: bool,
-    /// Whether `descr.ofOLeanEntry` is a pure 4-argument `ImportM` identity `(s, a, ctx, w) -> EStateM.Result.ok a`.
-    identity_scoped_decode: bool,
+    /// Whether `global_decode` is a pure 4-argument `ImportM` identity `(s, a, ctx, w) -> EStateM.Result.ok a`
+    /// (computed lazily on first global entry so unused extensions fault no IR pages).
+    identity_global_decode: Option<bool>,
+    /// Whether `descr.ofOLeanEntry` is a pure 4-argument `ImportM` identity `(s, a, ctx, w) -> EStateM.Result.ok a`
+    /// (computed lazily on first scoped entry unless already matched by `simple_scoped_decode`).
+    identity_scoped_decode: Option<bool>,
     /// Direct 2-object-argument `global_add` signature, avoiding per-entry `Vec` allocation and signature checks.
     direct_add_fn: Option<lean_rt::typed::Obj2Fn>,
     states: FxHashMap<usize, ScopedPrefix>,
@@ -8496,14 +8498,14 @@ fn fn_returns_ok_param<C: Core>(rt: &Rt<H<C>>, f: u32, ar: usize, alpha_pos: usi
         return false;
     }
     let Some(head) = func.head.as_ref() else { return false };
-    if head.is_extern() || head.ext.is_some() || head.params.len() != ar || alpha_pos >= ar {
+    if head.is_extern() || head.params_len() != ar || !head.ret_is_obj() {
         return false;
     }
-    if !head.params[alpha_pos].ty.is_obj() || !head.ret.is_obj() {
+    let Some((alpha_var, alpha_ty, _)) = head.param_info(alpha_pos) else { return false };
+    if !alpha_ty.is_obj() {
         return false;
     }
-    let Some(mut body) = head.body() else { return false };
-    let alpha_var = head.params[alpha_pos].x;
+    let Some(mut body) = head.fdecl_body_no_learn() else { return false };
     let mut ok_var: Option<u32> = None;
     for _ in 0..32 {
         match body.view() {
@@ -8548,7 +8550,7 @@ fn fn_returns_ok_param<C: Core>(rt: &Rt<H<C>>, f: u32, ar: usize, alpha_pos: usi
                                 IrArgView::Erased => {}
                                 IrArgView::Var(v) => {
                                     let Some(var) = ir_var(v.id_()) else { return false };
-                                    if !head.params.iter().any(|p| p.x == var) {
+                                    if !(0..ar).any(|j| head.param_info(j).is_some_and(|(px, _, _)| px == var)) {
                                         return false;
                                     }
                                     if var == alpha_var && alpha_idx.is_none() {
@@ -8610,10 +8612,23 @@ fn ensure_scoped_imports<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: Ref<'_>, descr
         && realize::is_immutable_graph(rt, active.ref_handle())
         && realize::is_immutable_graph(rt, add)
         && realize::is_immutable_graph(rt, descr.field(6));
-    let identity_global_decode = is_identity_import_m_decode(rt, decode);
     let of_olean = descr.field(2);
-    let identity_scoped_decode = rt.host.exts.simple_scoped_decode == Some(of_olean.addr())
-        || is_identity_import_m_decode(rt, of_olean);
+    let is_parser = rt.host.exts.parser_ext_idx == Some(i);
+    let is_keyed = of_olean.closure_info().is_some_and(|(f, _, _)| Some(f) == rt.host.exts.keyed_decls_decode_fn);
+    let identity_global_decode = if is_parser || (is_keyed && decode.same(of_olean)) {
+        Some(false)
+    } else if rt.host.exts.simple_scoped_decode == Some(decode.addr()) {
+        Some(true)
+    } else {
+        None
+    };
+    let identity_scoped_decode = if rt.host.exts.simple_scoped_decode == Some(of_olean.addr()) {
+        Some(true)
+    } else if is_parser || is_keyed {
+        Some(false)
+    } else {
+        None
+    };
     let direct_add_fn = add.closure_info()
         .and_then(|(f, ar, fx)| (ar == 2 && fx == 0).then(|| rt.obj2_fn(f)).flatten());
     let insert = rt.find_str("Lean.ScopedEnvExtension.ScopedEntries.insert").expect("scoped entry insertion");
@@ -8730,7 +8745,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
     let mut scoped = saved.scoped.clone().into_obj();
     let mut deferred = saved.deferred.clone().into_obj().downcast::<lean_rt::view::List<Any>>().map_err(Trap)?;
     let (template, insert, pure_closures) = (imports.template.clone(), imports.insert, imports.pure_closures);
-    let (identity_global_decode, identity, direct_add_fn) =
+    let (mut identity_global_decode, mut identity_scoped_decode, direct_add_fn) =
         (imports.identity_global_decode, imports.identity_scoped_decode, imports.direct_add_fn);
     let decode = imports.global_decode.clone().into_obj();
     let add = imports.global_add.clone().into_obj();
@@ -8759,6 +8774,13 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         for k in 0..entries.array_size() {
             let entry = entries.array_get(k);
             if entry.obj_tag() != 0 {
+                let identity = *identity_scoped_decode.get_or_insert_with(|| {
+                    let is_id = is_identity_import_m_decode(rt, of_olean);
+                    if let Some(imp) = rt.host.exts.scoped_imports.get_mut(&i) {
+                        imp.identity_scoped_decode = Some(is_id);
+                    }
+                    is_id
+                });
                 let alpha = entry.field(1);
                 // Keep insertion order even when only some keyed entries have been decoded.
                 // A cache miss can fail, so run it only after the global fold succeeds.
@@ -8792,7 +8814,14 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 pure = false;
                 continue;
             }
-            if identity_global_decode {
+            let global_identity = *identity_global_decode.get_or_insert_with(|| {
+                let is_id = is_identity_import_m_decode(rt, decode.borrow());
+                if let Some(imp) = rt.host.exts.scoped_imports.get_mut(&i) {
+                    imp.identity_global_decode = Some(is_id);
+                }
+                is_id
+            });
+            if global_identity {
                 rt.host.exts.lazy_tries.folding = true;
                 let added = if is_keyed_add {
                     super::keyed_decls::add_entry_direct(rt, &add, state, alpha.to_owned())
@@ -16246,11 +16275,11 @@ mod import_tests {
                 rt.host.exts.lane_scoped_finalized.clear();
                 {
                     let imp = rt.host.exts.scoped_imports.get_mut(&i).unwrap();
-                    assert!(imp.identity_global_decode);
-                    assert!(imp.identity_scoped_decode);
+                    assert_eq!(imp.identity_global_decode, Some(true));
+                    assert_eq!(imp.identity_scoped_decode, Some(true));
                     assert!(imp.direct_add_fn.is_some());
-                    imp.identity_global_decode = false;
-                    imp.identity_scoped_decode = false;
+                    imp.identity_global_decode = Some(false);
+                    imp.identity_scoped_decode = Some(false);
                     imp.direct_add_fn = None;
                     imp.finalized.clear();
                     imp.states.retain(|&k, _| k == 0);

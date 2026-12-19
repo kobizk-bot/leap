@@ -569,14 +569,8 @@ impl<H: Host> crate::interp::Rt<H> {
         if idx >= self.fns.len() {
             return None;
         }
-        let head = self.fns[idx].head.as_ref()?;
-        if head.params.len() != 2 || !head.ret.is_obj() {
-            return None;
-        }
-        if !head.params[0].ty.is_obj() || !head.params[1].ty.is_obj() {
-            return None;
-        }
-        Some(Obj2Fn { f, borrow0: head.params[0].borrow, borrow1: head.params[1].borrow })
+        let (borrow0, borrow1) = self.fns[idx].head.as_ref()?.obj2_signature()?;
+        Some(Obj2Fn { f, borrow0, borrow1 })
     }
 
     /// Call a validated [`Obj2Fn`] without heap allocation, respecting each parameter's borrow convention.
