@@ -9114,11 +9114,23 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
 fn enter_module_resolved<C: Core>(
     rt: &mut Rt<H<C>>,
     visible: FxHashMap<usize, bool>,
-    project: Vec<(ModuleId, bool)>,
+    mut project: Vec<(ModuleId, bool)>,
     missing: Option<String>,
     compact_order: Vec<(ModuleId, bool)>,
     loads: impl Fn(Name) -> bool,
 ) {
+    // Keep `project` in deterministic import order (`compact_order`, breaking any ties by module name)
+    // rather than `Modules::view`'s build-completion order, so `ensure_import_layers` and
+    // `collect_project_entries` fold build-module extension entries deterministically across parallel runs.
+    if project.len() > 1 {
+        let pos: FxHashMap<ModuleId, usize> = compact_order.iter().enumerate().map(|(k, &(id, _))| (id, k)).collect();
+        let names = &rt.host.exts.module_names.names;
+        project.sort_by(|&(a, _), &(b, _)| {
+            pos.get(&a).copied().unwrap_or(usize::MAX)
+                .cmp(&pos.get(&b).copied().unwrap_or(usize::MAX))
+                .then_with(|| names[a.0 as usize].cmp(&names[b.0 as usize]))
+        });
+    }
     // Conversions start empty in each module: Lean terms an earlier module of the process converted would otherwise
     // reach the module's commands without the store work their first conversion counts (ideas/heartbeats.md, rule 6).
     rt.host.hs.release_conversions();
