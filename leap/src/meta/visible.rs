@@ -1302,7 +1302,8 @@ mod tests {
 
         let cls_n = meta.st.names.of("Base.C");
         let cls_ty = meta.st.cnst(cls_n, &[]);
-        let local_n = meta.st.names.of("FailMod.localInst");
+        let local_n1 = meta.st.names.of("FailMod.localInst1");
+        let local_n2 = meta.st.names.of("FailMod.localInst2");
         let stand_in_inst_n = meta.st.names.of("FailMod.standInInst");
         let restored_inst_n = meta.st.names.of("RestoredMod.inst");
 
@@ -1310,11 +1311,13 @@ mod tests {
         meta.add_const(Const { name: cls_n, lparams: vec![], ty: type0, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
         meta.add_held_entry(&Record::Class { name: cls_n, out_params: vec![], out_level_params: vec![] });
 
-        // 1. Elaborate `FailMod` with a local instance (pushed past `local.base` into `inst_trie`).
+        // 1. Elaborate `FailMod` with two local instances (pushed at `base` and `base + 1` in `inst_trie`,
+        // so `base + 1` stays out of bounds after one stand-in registration).
         meta.enter_module(fail_m);
-        meta.add_const(Const { name: local_n, lparams: vec![], ty: cls_ty, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
-        meta.set_scope(&[], &[(local_n, 1000)], &[]);
-        assert!(meta.local.local_count > 0);
+        meta.add_const(Const { name: local_n1, lparams: vec![], ty: cls_ty, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
+        meta.add_const(Const { name: local_n2, lparams: vec![], ty: cls_ty, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
+        meta.set_scope(&[], &[(local_n1, 1000), (local_n2, 1000)], &[]);
+        assert_eq!(meta.local.local_count, 2);
 
         // 2. Fall back to a stand-in for `FailMod`: `enter_module_for_stand_in` truncates the local
         // instance suffix and enters `restore_view_only`. Installing a stand-in `Record::Instance`
@@ -1333,12 +1336,14 @@ mod tests {
             keys: vec!["const:Base.C:0".into()],
         });
 
-        // 3. Same sequence for `enter_module_for_restore` after a module with a local instance.
+        // 3. Same sequence for `enter_module_for_restore` after a module with two local instances.
         meta.enter_module(user_m);
-        let user_local_n = meta.st.names.of("UserMod.localInst");
-        meta.add_const(Const { name: user_local_n, lparams: vec![], ty: cls_ty, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
-        meta.set_scope(&[], &[(user_local_n, 1000)], &[]);
-        assert!(meta.local.local_count > 0);
+        let user_local_n1 = meta.st.names.of("UserMod.localInst1");
+        let user_local_n2 = meta.st.names.of("UserMod.localInst2");
+        meta.add_const(Const { name: user_local_n1, lparams: vec![], ty: cls_ty, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
+        meta.add_const(Const { name: user_local_n2, lparams: vec![], ty: cls_ty, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
+        meta.set_scope(&[], &[(user_local_n1, 1000), (user_local_n2, 1000)], &[]);
+        assert_eq!(meta.local.local_count, 2);
 
         meta.enter_module_for_restore(restored_m, false);
         meta.add_const(Const { name: restored_inst_n, lparams: vec![], ty: cls_ty, kind: Kind::Axiom, unsafe_: false }, Exported::AsIs);
@@ -1359,6 +1364,17 @@ mod tests {
             .collect();
         assert!(visible_names.contains(&stand_in_inst_n), "downstream module must see stand-in instance");
         assert!(visible_names.contains(&restored_inst_n), "downstream module must see restored instance");
-        assert!(!visible_names.contains(&local_n), "truncated local instance must not survive");
+        assert!(!visible_names.contains(&local_n1), "truncated local instance must not survive");
+        assert!(!visible_names.contains(&local_n2), "truncated local instance must not survive");
+        let trie_names: Vec<Name> = meta
+            .inst_trie
+            .child_vals(crate::meta::discr::Key::Const(cls_n, 0))
+            .into_iter()
+            .map(|i| meta.info.instances.at(i as usize).name)
+            .collect();
+        assert!(trie_names.contains(&stand_in_inst_n), "rebuilt inst_trie must contain stand-in instance");
+        assert!(trie_names.contains(&restored_inst_n), "rebuilt inst_trie must contain restored instance");
+        assert!(!trie_names.contains(&local_n1) && !trie_names.contains(&local_n2));
+        assert!(!trie_names.contains(&user_local_n1) && !trie_names.contains(&user_local_n2));
     }
 }
