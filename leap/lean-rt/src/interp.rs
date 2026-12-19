@@ -4007,6 +4007,42 @@ mod tests {
     }
 
     #[test]
+    fn learned_flags_follow_names_into_the_runtime_directory() {
+        let mut rt = Rt::new(TestHost);
+        let mut set = crate::learned::LearnedSet::default();
+        let name = |s| Obj::<crate::views::Name>::of_str(s).persist();
+        let [f, g, h, imported] = ["Test.f", "Test.g", "Test.h", "Test.imported"].map(name);
+        rt.fun_id_of(name("Test.unreported"));
+        rt.fun_id_of(imported);
+        rt.finish_imports();
+        rt.compact_imported_index();
+        let [f_bytes, g_bytes, h_bytes, imported] = [f, g, h, imported].map(crate::native::encode_name);
+        let mut first = vec![
+            (f_bytes.clone(), 0, true), (f_bytes.clone(), 0, false), (g_bytes.clone(), 0, false),
+            (h_bytes.clone(), 1, false), (imported.clone(), 0, true),
+        ];
+        set.retain_new(&rt, &mut first);
+        assert_eq!(first, [
+            (f_bytes.clone(), 0, true), (g_bytes.clone(), 0, false),
+            (h_bytes.clone(), 1, false), (imported.clone(), 0, true),
+        ]);
+        rt.fun_id_of(f);
+        rt.fun_id_of(h);
+        let mut next = vec![
+            (f_bytes.clone(), 0, false), (f_bytes.clone(), 1, false), (f_bytes.clone(), 1, true),
+            (imported.clone(), 0, false),
+        ];
+        set.retain_new(&rt, &mut next);
+        assert_eq!(next, [(f_bytes.clone(), 1, true)]);
+        assert_eq!(set.unresolved_len(), 1, "only Test.g is still unknown");
+        let mut saved = set.persisted(&rt);
+        saved.sort();
+        let mut expected = [(f_bytes, true), (g_bytes, false), (h_bytes, false), (imported, true)];
+        expected.sort();
+        assert_eq!(saved, expected);
+    }
+
+    #[test]
     fn file_name_observation_tracks_only_active_string_addr() {
         let mut rt = Rt::new(TestHost);
         let file = Obj::<crate::view::Str>::string_of("/checkout-a/Foo.lean");
