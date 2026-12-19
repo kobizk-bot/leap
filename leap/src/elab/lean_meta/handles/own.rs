@@ -885,6 +885,10 @@ impl Objects {
         self.is_certified_in(o, &mut hs.images)
     }
 
+    pub(crate) fn is_escaped(&self, o: Ref<'_>) -> bool {
+        !o.is_scalar() && self.escaped.contains(&o.id())
+    }
+
     /// Certify `o` as immutable without mutating it; returns `false` if any reachable node is mutable or local.
     pub(crate) fn is_immutable_graph(&mut self, o: Ref<'_>, hs: &mut super::Handles, im: &lean_rt::images::Images) -> bool {
         hs.images.update(im);
