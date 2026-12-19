@@ -2454,13 +2454,13 @@ mod tests {
         assert!(cache.record(&[91; 32], &key_built, &built_art, "", &[], &src, &ws, &build, false));
         let hit_built = cache.lookup_in(&key_built, &src, &ws, false).unwrap();
         assert_eq!(hit_built.stand_in, Some(false));
-        assert!(!stand_in(&cache, &hit_built));
+        assert!(!super::stand_in(&cache, &hit_built));
 
         let key_standin = [92; 32];
         assert!(cache.record_stand_in(&[93; 32], &key_standin, &standin_art, "", &src, &ws, &[(olean, olean_hash)], &build));
         let hit_standin = cache.lookup_in(&key_standin, &src, &ws, false).unwrap();
         assert_eq!(hit_standin.stand_in, Some(true));
-        assert!(stand_in(&cache, &hit_standin));
+        assert!(super::stand_in(&cache, &hit_standin));
 
         // Legacy index entry without `"stand_in"` falls back to `Artifact::read_origin`.
         let key_legacy = [94; 32];
@@ -2471,7 +2471,7 @@ mod tests {
         }));
         let hit_legacy = cache.lookup_in(&key_legacy, &src, &ws, false).unwrap();
         assert_eq!(hit_legacy.stand_in, None);
-        assert!(stand_in(&cache, &hit_legacy));
+        assert!(super::stand_in(&cache, &hit_legacy));
 
         let _ = std::fs::remove_dir_all(&root);
     }

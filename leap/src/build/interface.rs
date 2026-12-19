@@ -280,9 +280,16 @@ fn write_dep_digests_file(path: &std::path::Path, cache_key: &Hash, digests: &[M
 /// Dependency-set modules without stored `self_digests` safely fall back to their full artifact hashes.
 /// For sets of at least 16 modules, results are cached on disk beside `set-index.bin` (with a fallback under
 /// `cache_dir()/set-digests/` for read-only sets) keyed by the exact module headers, hashes, and `ws-meta.bin`.
+/// In isolated runs (`cache_base_dir().is_some()`), disk caching is disabled so project-writable run caches cannot
+/// supply unverified interface digests.
 pub(crate) fn dep_set_digests(set: &crate::build::deps::DependencySet) -> Vec<ModuleDigests> {
+    dep_set_digests_with_cache(set, crate::elab::lean_meta::cache_base_dir().is_none())
+}
+
+fn dep_set_digests_with_cache(set: &crate::build::deps::DependencySet, use_disk_cache: bool) -> Vec<ModuleDigests> {
     let ws_meta_raw = crate::build::deps::WsSetMeta::read_raw(&set.dir);
-    let cache_key = (set.modules.len() >= 16).then(|| dep_set_digests_cache_key(set, ws_meta_raw.as_deref()));
+    let cache_key = (use_disk_cache && set.modules.len() >= 16)
+        .then(|| dep_set_digests_cache_key(set, ws_meta_raw.as_deref()));
     if let Some(key) = cache_key.as_ref() {
         let local = set.dir.join(DEP_DIGESTS_FILE);
         if let Some(cached) = read_dep_digests_file(&local, key, set.modules.len())
@@ -1775,10 +1782,10 @@ mod tests {
         DependencySet::update(&set_dir, &base, &[store.as_path()], &made, &head);
         let set = DependencySet::load(&set_dir);
 
-        let first = dep_set_digests(&set);
+        let first = dep_set_digests_with_cache(&set, true);
         let cache_file = set_dir.join(DEP_DIGESTS_FILE);
         assert!(cache_file.is_file(), "dep-digests.bin should be written for >= 16 modules");
-        let second = dep_set_digests(&set);
+        let second = dep_set_digests_with_cache(&set, true);
         assert_eq!(first, second);
 
         // Updating ws-meta.bin with a real SelfDigests invalidates the cached digests and updates downstream trans_d.
@@ -1789,14 +1796,22 @@ mod tests {
             modules: vec![WsSetModule {
                 name: "Pkg.M00".into(),
                 artifact: made[0].1,
-                stand_in: false,
+                is_stand_in: false,
                 self_digests: Some(custom_sd),
             }],
         }).unwrap();
-        let third = dep_set_digests(&set);
+        let third = dep_set_digests_with_cache(&set, true);
         assert_eq!(third[0].self_d, custom_sd);
         assert_ne!(third[1].trans_d, first[1].trans_d);
-        assert_eq!(dep_set_digests(&set), third);
+        assert_eq!(dep_set_digests_with_cache(&set, true), third);
+
+        // Isolated-run mode (`use_disk_cache = false`, matching `cache_base_dir().is_some()`) ignores even a
+        // header-valid, key-matching tampered `dep-digests.bin` and recomputes the true digests.
+        let key_third = dep_set_digests_cache_key(&set, WsSetMeta::read_raw(&set_dir).as_deref());
+        let mut tampered = third.clone();
+        tampered[0].self_d.pub_hash = [0xEE; 32];
+        assert!(write_dep_digests_file(&cache_file, &key_third, &tampered));
+        assert_eq!(dep_set_digests_with_cache(&set, false), third);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
