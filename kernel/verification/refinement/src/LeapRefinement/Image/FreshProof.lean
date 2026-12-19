@@ -347,9 +347,9 @@ private theorem fresh_writer_views {W : Type}
     {w : W} {fp : U64}
     {pool0 pool1 pool2 pool3 pool4 : Kernel.snapshot.encode.Pools}
     {x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 : Kernel.flat.writer.Writer W}
-    {idx idx0 : alloc.vec.Vec U32} {tn : Usize} {v : alloc.vec.Vec (U32 × U32)}
+    {idx : alloc.vec.Vec U32} {tn : Usize}
     (hs : SinkFollows wi si abs) (hfp : _root_.flat.fingerprint = Result.ok fp)
-    (hok : WriterInputOK input) (hp0 : Kernel.snapshot.encode.Pools.new = Result.ok pool0)
+    (hok : WriterInputOK input) (hp0 : Kernel.snapshot.encode.Pools.new 0#u32 0#u64 = Result.ok pool0)
     (hx0 : WriterAt abs x0 List.nil List.nil)
     (hf1 : SecFrame abs (· = Kernel.flat.PACKED_NODES.val - 1) x0 x1)
     (hf2 : SecFrame abs (· = Kernel.flat.EXTRA.val - 1) x1 x2)
@@ -362,11 +362,7 @@ private theorem fresh_writer_views {W : Type}
     (hf7 : SecFrame abs (· = Kernel.flat.LEVELS.val - 1) x6 x7)
     (hf8 : SecFrame abs (· = Kernel.flat.NAMES.val - 1) x7 x8)
     (hpe8 : PoolExt pool2 pool3)
-    (hv : Kernel.snapshot.encode.sorted_sources input.env.decls = Result.ok v)
-    (hidx0 : idx0.val = List.replicate tn.val 0#u32)
-    (hloop : Kernel.snapshot.encode.write_decls_loop0 wi si x8 input.env.decls pool3
-        v idx0 0#usize = Result.ok (.Ok idx, x9, pool4))
-    (hvlen : v.val.length ≤ tn.val)
+    (h9 : Kernel.snapshot.encode.write_decls wi si x8 input none pool3 tn = Result.ok (.Ok idx, x9, pool4))
     (htn32 : tn.val < 2 ^ 32)
     (h10 : Kernel.flat.writer.Writer.u32s wi si x9 Kernel.flat.WORDS pool4.words.deref = Result.ok (.Ok (), x10))
     (h11 : Kernel.flat.writer.Writer.put wi si x10 Kernel.flat.BYTES pool4.bytes.deref = Result.ok (.Ok (), x11))
@@ -378,12 +374,18 @@ private theorem fresh_writer_views {W : Type}
     (hf17 : SecFrame abs (· = Kernel.flat.FREE_NAMES.val - 1) x16 x17)
     (hf18 : SecFrame abs (· = Kernel.flat.FREE_BOUNDS.val - 1) x17 x18)
     (hf19 : SecFrame abs (· = Kernel.flat.BOOTSTRAP.val - 1) x18 x19)
-    (hfin : Kernel.flat.writer.Writer.finish wi si x19 source.1 source.2 = Result.ok (.Ok w))
+    (hfin : Kernel.flat.writer.Writer.finish wi si x19 input.count source = .ok (.Ok w))
     (hchk : ∀ (c : U64) secs, secs.length = 20 → (abs w).bytes = streamOf fp source c secs →
       DirChecks (streamDir c.val secs) (bytesOfL (abs w).bytes)) :
     ∃ d, loadDirectory (formatOf source fp) (bytesOfL (abs w).bytes) = .ok d ∧
-      ∀ n, decodeDecl (bytesOfL (abs w).bytes) d n =
-        decodeDeclOf input.env.decls n := by
+      CatalogueEqAt input (.mapped (bytesOfL (abs w).bytes) d List.nil) := by
+  obtain ⟨v, idx0, hv, hidx0, hloop⟩ := decls_fresh h9
+  have hasc := (sorted_sources_agrees input.env.decls v hok.flat hv).1
+  have hkeys0 := decls_loop0_keys _ _ _ _ _ _ hloop
+  simp only [hidx0, List.length_replicate] at hkeys0
+  have hvlen := ascending_length_le _ tn.val hasc (fun x hx => by
+    obtain ⟨e, he, rfl⟩ := List.mem_map.mp hx; exact hkeys0 e he)
+  simp only [List.length_map] at hvlen
   obtain ⟨d1, c1, hx1, hv1⟩ := frame_step hf1 hx0
   obtain ⟨d2, c2, hx2, hv2⟩ := frame_step hf2 hx1
   obtain ⟨d3, c3, hx3, hv3⟩ := frame_step hf3 hx2
@@ -566,26 +568,18 @@ theorem fresh_writer : FreshWriter := by
   cases r19 with
   | Err e => cases Result.ok_injective h
   | Ok u19 =>
-  obtain ⟨⟨r20, x20⟩, h20, h⟩ := bind_eq_ok h
+  obtain ⟨⟨r20, x20⟩, h20, hfin⟩ := bind_eq_ok h
   rcases stream_bootstrap_modules_empty wi si x19 input h20 with ⟨rfl, rfl⟩
-  have hfin := h
+  dsimp only at hfin
   clear h h20
-  -- the declaration visit
-  obtain ⟨v, idx0, hv, hidx0, hloop⟩ := decls_fresh h9
-  have hasc := (sorted_sources_agrees input.env.decls v hok.flat hv).1
-  have hkeys0 := decls_loop0_keys _ _ _ _ _ _ hloop
-  simp only [hidx0, List.length_replicate] at hkeys0
   have htn32 : tn.val < 2 ^ 32 := by rw [← narrow_val hnc]; exact nc.bv.isLt
-  have hvlen := ascending_length_le _ tn.val hasc (fun x hx => by
-    obtain ⟨e, he, rfl⟩ := List.mem_map.mp hx; exact hkeys0 e he)
-  simp only [List.length_map] at hvlen
   obtain ⟨hf5, hpe5⟩ := write_nats_frame hs h5
   obtain ⟨hf6, hpe6⟩ := write_strs_frame hs h6
   obtain ⟨hf8, hpe8⟩ := write_names_frame hs h8
   exact fresh_writer_views hs hfp hok hp0 hx0
     (write_packed_nodes_frame hs h1) (write_extra_frame hs h2) (write_level_args_frame hs h3)
     (write_wide_masks_frame hs h4) hf5 hpe5 hf6 hpe6 (write_levels_frame hs h7) hf8 hpe8
-    hv hidx0 hloop hvlen htn32 h10 h11
+    h9 htn32 h10 h11
     (hints_frame hs h12) (u64s_frame hs h13) (u64s_frame hs h14) (u64s_frame hs h15) h16
     (u32s_frame hs h17) (u32s_frame hs h18) (put_frame hs h19) hfin hchk
 

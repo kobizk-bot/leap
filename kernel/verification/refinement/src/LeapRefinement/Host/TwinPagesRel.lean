@@ -1073,10 +1073,10 @@ derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.views.bootstrap.Input.boo
 derive_pages_rel_body Leap.Host.Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_5
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.storage.Map.Insts.CoreOpsIndexIndexShared0QV.index.i1981876332.LeapRefinement.Host.Twin.Bodies.L000_5
-derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0_loop1_loop1
-derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0_loop1
-derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0
-derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
+derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0_loop1_loop1
+derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0_loop1
+derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0
+derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.snapshot.STAGING_LOCK
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.flat.writer.Writer.new.i637899328.LeapRefinement.Host.Twin.Bodies.L006_4
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.snapshot.encode.shared_base_image
@@ -1158,6 +1158,9 @@ derive_pages_rel_body Leap.Host.Twin.Body.Kernel.snapshot.encode.write_hint_buck
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.snapshot.encode.write_hint_bucket.i3920175751.LeapRefinement.Host.Twin.Bodies.L006_4
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.snapshot.encode.write_hints_extending_loop0.i2734486883.LeapRefinement.Host.Twin.Bodies.L006_4
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.snapshot.encode.write_hints_extending.i3134905329.LeapRefinement.Host.Twin.Bodies.L006_4
+derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.artifact.io.bootstrap.stream_bootstrap_modules_loop0_loop0.i1220068017.LeapRefinement.Host.Twin.Bodies.L006_4
+derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.artifact.io.bootstrap.stream_bootstrap_modules_loop0.i2164871905.LeapRefinement.Host.Twin.Bodies.L006_4
+derive_pages_rel_body Leap.Host.Twin.Body.Kernel.parse.artifact.io.bootstrap.stream_bootstrap_modules.i2127379957.LeapRefinement.Host.Twin.Bodies.L006_4
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.flat.writer.Writer.finish.i3707535569.LeapRefinement.Host.Twin.Bodies.L006_4
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.snapshot.encode.encode'.i599124919.LeapRefinement.Host.Twin.Bodies.L006_4
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.snapshot.Staged.discard
