@@ -3804,6 +3804,7 @@ fn flush_driver_pending_lint(
         None => Vec::new(),
     };
     stages.check += crate::instr::count_with_workers() - i0;
+    let refusals = e.filter_realized_kernel_refusals(refusals);
     if !refusals.is_empty() {
         e.apply_refusal_fallbacks(&refusals, consts);
     }
@@ -3871,6 +3872,7 @@ pub(super) fn lint_command_sync(
             }
             None => Vec::new(),
         };
+        let refusals = e.filter_realized_kernel_refusals(refusals);
         let (own_r, rest): (Vec<_>, Vec<_>) = refusals.into_iter().partition(|r| own.contains(&r.name(&mut e.m.st)));
         own_refusals = own_r;
         later = rest;

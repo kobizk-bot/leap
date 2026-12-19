@@ -1572,6 +1572,7 @@ impl LspSession {
                     } else {
                         Vec::new()
                     };
+                    let own_refusals = self.cx.e.filter_realized_kernel_refusals(own_refusals);
                     if !own_refusals.is_empty() {
                         self.cx.e.apply_refusal_fallbacks(&own_refusals, &mut self.consts);
                     }
