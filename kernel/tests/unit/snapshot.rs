@@ -1283,12 +1283,19 @@ mod tests {
 
     #[test]
     fn uncached_term_and_display_reads_keep_pages_empty_across_backings() {
-        let original = fixture();
+        let mut original = fixture();
+        // Add Let and Proj before encoding so the mapped `extra` and `wide_masks` bases are nonempty.
+        let orig_s0 = original.t.node(Node::Sort(0));
+        let orig_b0 = original.t.node(Node::Bound(0));
+        let orig_b100 = original.t.node(Node::Bound(100));
+        let orig_let = original.t.node(Node::Let(orig_s0, orig_b0, orig_b100));
+        let _orig_proj = original.t.node(Node::Proj(0, 0, orig_let));
         let mut input = from_image(encoded(&original), NonZeroUsize::MIN).unwrap();
         let base_nodes = input.t.node_len();
         let base_names = input.env.names().len();
+        assert!(input.t.extra_base().len() > 0);
 
-        // K1a: spelling/protected checks on image-backed and out-of-range names populate zero display pages.
+        // Spelling/protected checks on image-backed and out-of-range names populate zero display pages.
         for i in 0..base_names as u32 {
             assert_eq!(crate::synthetic::is_spelling(&input.env, i), crate::synthetic::is_spelling(&original.env, i));
             assert_eq!(crate::synthetic::is_protected(&input.env, i), crate::synthetic::is_protected(&original.env, i));
@@ -1299,20 +1306,26 @@ mod tests {
         assert!(!crate::synthetic::is_protected(&input.env, u32::MAX));
         assert_eq!(input.env.names().base().decoded_pages(), 0);
 
-        // K1c: valid_name bounds check handles valid and invalid names with zero display page fills.
+        // valid_name bounds check handles valid and invalid names with zero display page fills.
         assert!(input.valid_name(0).is_ok());
         assert!(input.valid_name((base_names - 1) as u32).is_ok());
         assert!(input.valid_name(base_names as u32).unwrap_err().to_string().contains("unknown name handle"));
         assert_eq!(input.env.names().base().decoded_pages(), 0);
 
-        // K2: reading all mapped packed/extra/level_args/wide_masks nodes leaves all four page caches at 0 pages.
+        // Reading all mapped packed/extra/level_args/wide_masks nodes leaves all four page caches at 0 pages.
+        let mut saw_const = false;
         for i in 0..base_nodes as u32 {
-            assert_eq!(input.t.unpack(i), original.t.unpack(i));
+            let unpacked = original.t.unpack(i);
+            assert_eq!(input.t.unpack(i), unpacked);
             assert_eq!(input.t.view_node(i), original.t.view_node(i));
             assert_eq!(input.t.meta_at(i), original.t.meta_at(i));
             assert_eq!(input.t.packed_ref(i), original.t.packed_ref(i));
-            assert_eq!(input.t.const_universe_args(i), original.t.const_universe_args(i));
+            if matches!(unpacked, Node::Const(_, _)) {
+                saw_const = true;
+                assert_eq!(input.t.const_universe_args(i), original.t.const_universe_args(i));
+            }
         }
+        assert!(saw_const);
         assert_eq!(input.t.try_view_node(base_nodes as u32), None);
         assert_eq!(input.t.try_meta_at(base_nodes as u32), None);
         assert_eq!(input.t.packed_base().decoded_pages(), 0);
@@ -1327,8 +1340,11 @@ mod tests {
         let frozen = freeze(input).unwrap_or_else(|(e, _)| panic!("{e}"));
         let mut thawed = thaw(&frozen, NonZeroUsize::MIN);
         let tail_node = thawed.t.node(Node::Proj(0, 0, sealed_node));
-        assert_eq!(thawed.t.view_node(sealed_node), thawed.t.view_node(sealed_node));
-        assert!(thawed.t.try_view_node(tail_node).is_some());
+        assert_eq!(thawed.t.unpack(sealed_node), Node::Let(s0, b0, b0));
+        assert_eq!(thawed.t.unpack(tail_node), Node::Proj(0, 0, sealed_node));
+        assert_eq!(thawed.t.view_node(sealed_node), crate::scope_backend::NodeView::Let(s0, b0, b0));
+        assert_eq!(thawed.t.view_node(tail_node), crate::scope_backend::NodeView::Proj(0, 0, sealed_node));
+        assert_eq!(thawed.t.try_view_node(tail_node), Some(crate::scope_backend::NodeView::Proj(0, 0, sealed_node)));
         assert_eq!(thawed.t.try_view_node(tail_node + 1), None);
         assert_eq!(thawed.t.packed_base().decoded_pages(), 0);
         assert_eq!(thawed.t.extra_base().decoded_pages(), 0);

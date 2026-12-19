@@ -19,7 +19,7 @@ This file proves, with zero sorries and zero assumptions on the host cells:
 - `pages_get_eq_decode`: whenever `Pages.get` returns `ok v` on a cache with empty `parked` map,
   `PageRecord.decode` on the backing `flat.Image` returns `ok v` (unconditionally, with no
   assumption on `decoded_bytes`).
-- `pages_get_of_decode`: conversely, when `CacheLayoutOK` holds, `i < len`, `page_start + 64` is
+- `pages_get_of_decode`: conversely, when `CacheLayoutOK` holds, `i < len`, `page_start + pageLen` is
   representable, every entry of `i`'s page decodes, and `PageRecord.decoded_bytes` returns on
   slices of decoded elements, `Pages.get` returns `ok (f i.val)`.
 - `arenaCell_packed_eq_of_some` and `arenaCell_packed_eq_decode`: the corresponding soundness and
@@ -872,7 +872,7 @@ theorem arenaCell_packed_eq_of_some {α : Type} [ArenaRecord α]
 
 /-- Pinning lemma for `arenaCell` on a packed `verified_arena.Arena` prefix:
 when `p.cache` satisfies `CacheLayoutOK` (in particular, empty initial `parked` map as produced by
-`Cache.new`), `i` lies in the packed prefix with `page_start + 64 ≤ Usize.max`, every entry on
+`Cache.new`), `i` lies in the packed prefix with `page_start + pageLen.val ≤ Usize.max`, every entry on
 `i`'s page decodes via `f`, and `ArenaRecord.record.decoded_bytes` returns on slices of decoded elements, `arenaCell a i`
 is pinned to `some (f i)`. -/
 theorem arenaCell_packed_eq_decode {α : Type} [ArenaRecord α]

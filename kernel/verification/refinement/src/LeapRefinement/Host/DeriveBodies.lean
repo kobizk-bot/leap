@@ -325,7 +325,7 @@ def nameScore (inst : Expr) (args : Array Expr) : MetaM (Option Nat) := do
         return none
     return some score
 
-/-- A dictionary type: a non-empty structure whose fields are all functions or dictionaries. -/
+/-- A dictionary type: a non-empty structure whose fields are all functions, `Result`-valued associated constants, or dictionaries. -/
 partial def isDictionary (type : Expr) : MetaM Bool := do
   let type ← whnf type
   let some n := type.getAppFn.constName? | return false
