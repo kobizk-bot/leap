@@ -96,10 +96,9 @@ impl<C: Core> Elab<C> {
             me.synthesize(Postpone::No)?;
             Ok((xs, ty))
         })))?;
-        let mut ty = ty;
-        let xs = self.add_auto_bound(autos, xs, std::slice::from_mut(&mut ty))?;
         let ty = self.m.instantiate_mvars(ty);
-        let ty = self.m.mk_forall(&xs, ty)?;
+        let bound = self.collect_auto_bound(autos, xs)?;
+        let ty = self.mk_forall_bound(&bound, ty, false)?;
         let var_ids: Vec<u32> = var_fvars.iter().map(|&x| self.m.fvar_id(x)).collect();
         let ty = self.m.mk_binding(false, &var_ids, ty, true)?;
         let ty = self.level_mvar_to_param(ty, false);
