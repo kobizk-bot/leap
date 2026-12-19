@@ -1401,6 +1401,73 @@ mod tests {
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn classifiers_use_the_callers_reference_and_full_depth() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            layer::set_imports(&["Lean".into()]);
+            let mut layer = layer::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            let prop = elab.m.st.prop();
+            let one = elab.m.st.lv.succ(crate::level::Level(0));
+            let ty = elab.m.st.sort(one);
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let env = layer::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
+                let cs = core_state(rt, env);
+                let cctx = core_context(rt, 1000);
+                let ms = meta_state(rt, &[]);
+                let base = calls::meta_context_default(rt).unwrap();
+                // let A : Type := Prop, p : A, h : p. Both quick classifiers are undecided.
+                let a = Obj::<lean::Name>::of_str("A");
+                let p = Obj::<lean::Name>::of_str("p");
+                let h = Obj::<lean::Name>::of_str("h");
+                let prop = layer::handles::term(&mut rt.host, prop);
+                let ty = layer::handles::term(&mut rt.host, ty);
+                let l = layer::state::lctx_mk_let_decl(base.borrow().lctx().to_owned(), a.clone(), a.clone(), ty, prop, false, 0);
+                let l = layer::state::lctx_mk_local_decl(l, p.clone(), p.clone(), constructors::mk_fvar(a), 0, 0);
+                let p = constructors::mk_fvar(p);
+                let l = layer::state::lctx_mk_local_decl(l, h.clone(), h.clone(), p.clone(), 0, 0);
+                let mut context = base.into_mut();
+                context.set_lctx(l);
+                let context = context.into_obj();
+                let h = constructors::mk_fvar(h);
+                let p = mk_mdata(rt, Obj::list_of(std::iter::empty()), p).unwrap();
+                let is_prop: MetaFn<ExprArg, Bool> = f(rt, "Lean.Meta.isProp");
+                let is_proof: MetaFn<ExprArg, Bool> = f(rt, "Lean.Meta.isProof");
+                let grind: MetaFn<ExprArg, lean::ProofOrDecidableResult> = f(rt, &format!("{GRIND}.isProofOrDecidable"));
+                for (depth, limit) in [(1000, 1000), (u32::MAX as u64, 0), (1 << 40, 1 << 42), (u64::MAX - 1, u64::MAX)] {
+                    let mut core = cctx.clone().into_mut();
+                    core.set_ref(Obj::<lean::Syntax>::atom(Obj::<lean::SourceInfo>::none_(), Obj::string_of("call-site")));
+                    core.set_curr_rec_depth(Obj::<Nat>::of_u64(depth));
+                    let mut cold = cctx.borrow().to_cold().to_owned().into_mut();
+                    cold.set_max_rec_depth(Obj::<Nat>::of_u64(limit));
+                    core.set_to_cold(cold.into_obj());
+                    let core = core.into_obj();
+                    let ctx = MetaArgs { ctx: context.borrow(), state: ms.borrow(), core_ctx: core.borrow(), core_state: cs.borrow() };
+                    for (classifier, e) in [(is_prop, &p), (is_proof, &h)] {
+                        let args = (e.clone(),).meta(ctx);
+                        let expected = super::super::testing::lean(rt, classifier, &[], args.clone()).unwrap();
+                        let result = rt.call_fn(classifier, args).unwrap();
+                        for value in [expected, result] {
+                            if depth == limit {
+                                let Err(error) = layer::frame::ok_or_runtime(rt, value.borrow()).unwrap() else { panic!("expected maxRecDepth") };
+                                let crate::meta::RuntimeParts::Limit(crate::meta::RuntimeLimit::RecDepth, msg) = error.into_parts() else { panic!("expected maxRecDepth") };
+                                assert_eq!(msg.reference().and_then(|r| r.atom_val()), Some("call-site"));
+                            } else {
+                                assert!(value.borrow().ok().expect("depth below limit").get());
+                            }
+                        }
+                    }
+                    if depth != limit {
+                        let result = rt.call_fn(grind, (h.clone(),).meta(ctx)).unwrap();
+                        assert!(matches!(result.borrow().ok().expect("depth below limit").view(), ProofOrDecidableResultView::Proof(_)));
+                    }
+                }
+            });
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn grind_declaration_shortcuts_respect_infer_type_depth() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
