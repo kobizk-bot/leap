@@ -1128,6 +1128,9 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
             if running.is_empty() && leaving.is_empty() {
                 oom_tracker.sync_idle();
             }
+            if round == 1 && !idle.is_empty() {
+                zygote.maybe_run_deferred_multi_lane_warm();
+            }
             let mut avail_batch: Option<u64> = None;
             let mut held_by_memory = false;
             let mut held_by_slot = false;
