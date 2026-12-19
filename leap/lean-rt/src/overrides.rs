@@ -6065,6 +6065,60 @@ impl Signature for ParseImports {
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), ) }
 }
 
+/// `_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.mergeGroup._at_.Lean.Meta.DiscrTree.ofModuleRoots._at_.Lean.Meta.SimpModuleSummary.addImported.spec_8.spec_13._lam_0`, of `_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.mergeGroup : {α : Type} → [BEq α] → Array (Lean.Meta.DiscrTree.Trie α) → Lean.Meta.DiscrTree.Trie α`
+pub enum DiscrTreeMergeGroupSimpLam {}
+
+impl ParamAt<0> for DiscrTreeMergeGroupSimpLam { type T = Array<DiscrTrie<MetaSimpTheorem>>; }
+impl ParamAt<1> for DiscrTreeMergeGroupSimpLam { type T = Any; }
+impl Signature for DiscrTreeMergeGroupSimpLam {
+    const NAME: &'static str = "_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.mergeGroup._at_.Lean.Meta.DiscrTree.ofModuleRoots._at_.Lean.Meta.SimpModuleSummary.addImported.spec_8.spec_13._lam_0";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Array<DiscrTrie<MetaSimpTheorem>>> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<DiscrTrie<MetaSimpTheorem>> as Give>::PASS };
+    type Params<'a> = (Obj<Array<DiscrTrie<MetaSimpTheorem>>>, Obj<Any>, );
+    type Result = Obj<DiscrTrie<MetaSimpTheorem>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
+/// `_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.mergeTries._at_._private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.mergeGroup._at_.Lean.Meta.DiscrTree.ofModuleRoots._at_.Lean.Meta.SimpModuleSummary.addImported.spec_8.spec_13.spec_14`, of `_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.mergeTries : {α : Type} → [BEq α] → Array (Lean.Meta.DiscrTree.Trie α) → Lean.Meta.DiscrTree.Trie α`
+pub enum DiscrTreeMergeTriesSimp {}
+
+impl ParamAt<0> for DiscrTreeMergeTriesSimp { type T = Array<DiscrTrie<MetaSimpTheorem>>; }
+impl Signature for DiscrTreeMergeTriesSimp {
+    const NAME: &'static str = "_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.mergeTries._at_._private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.mergeGroup._at_.Lean.Meta.DiscrTree.ofModuleRoots._at_.Lean.Meta.SimpModuleSummary.addImported.spec_8.spec_13.spec_14";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Array<DiscrTrie<MetaSimpTheorem>>> as Param>::PASS], result: <Obj<DiscrTrie<MetaSimpTheorem>> as Give>::PASS };
+    type Params<'a> = (Obj<Array<DiscrTrie<MetaSimpTheorem>>>, );
+    type Result = Obj<DiscrTrie<MetaSimpTheorem>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
+}
+
+/// `_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.mergeGroup._at_.Lean.Meta.DiscrTree.ofModuleRoots._at_.Lean.Meta.InstanceModuleSummary.addImported.spec_2.spec_3._lam_0`, of `_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.mergeGroup : {α : Type} → [BEq α] → Array (Lean.Meta.DiscrTree.Trie α) → Lean.Meta.DiscrTree.Trie α`
+pub enum DiscrTreeMergeGroupInstLam {}
+
+impl ParamAt<0> for DiscrTreeMergeGroupInstLam { type T = Array<DiscrTrie<MetaInstanceEntry>>; }
+impl ParamAt<1> for DiscrTreeMergeGroupInstLam { type T = Any; }
+impl Signature for DiscrTreeMergeGroupInstLam {
+    const NAME: &'static str = "_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.mergeGroup._at_.Lean.Meta.DiscrTree.ofModuleRoots._at_.Lean.Meta.InstanceModuleSummary.addImported.spec_2.spec_3._lam_0";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Array<DiscrTrie<MetaInstanceEntry>>> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<DiscrTrie<MetaInstanceEntry>> as Give>::PASS };
+    type Params<'a> = (Obj<Array<DiscrTrie<MetaInstanceEntry>>>, Obj<Any>, );
+    type Result = Obj<DiscrTrie<MetaInstanceEntry>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
+/// `_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.mergeTries._at_._private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.mergeGroup._at_.Lean.Meta.DiscrTree.ofModuleRoots._at_.Lean.Meta.InstanceModuleSummary.addImported.spec_2.spec_3.spec_4`, of `_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.mergeTries : {α : Type} → [BEq α] → Array (Lean.Meta.DiscrTree.Trie α) → Lean.Meta.DiscrTree.Trie α`
+pub enum DiscrTreeMergeTriesInst {}
+
+impl ParamAt<0> for DiscrTreeMergeTriesInst { type T = Array<DiscrTrie<MetaInstanceEntry>>; }
+impl Signature for DiscrTreeMergeTriesInst {
+    const NAME: &'static str = "_private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.mergeTries._at_._private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.mergeGroup._at_.Lean.Meta.DiscrTree.ofModuleRoots._at_.Lean.Meta.InstanceModuleSummary.addImported.spec_2.spec_3.spec_4";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Array<DiscrTrie<MetaInstanceEntry>>> as Param>::PASS], result: <Obj<DiscrTrie<MetaInstanceEntry>> as Give>::PASS };
+    type Params<'a> = (Obj<Array<DiscrTrie<MetaInstanceEntry>>>, );
+    type Result = Obj<DiscrTrie<MetaInstanceEntry>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
+}
+
 /// `Std.Format.pretty : Std.Format → optParam Nat Std.Format.defWidth → optParam Nat 0 → optParam Nat 0 → String`
 pub enum FormatPretty {}
 

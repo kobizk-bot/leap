@@ -128,6 +128,11 @@ pub(in crate::elab::lean_meta) const WARMED_SCOPED_EXTENSIONS: &[&str] = &[
     // (tokens, kinds, category kinds, category snapshots, and pre-bucketed parser specs — zero thunks
     // and zero captured `Environment`), which each module materializes with its real `ImportM.Context`.
     "Lean.Parser.parserExtension",
+    // Summary-scoped extensions (`SimpModuleSummary` / `InstanceModuleSummary`) warm persistent
+    // zygote `SummaryDiscrPrefix`es, `foreign`/`rest` maps, and `scopedEntries` for incremental tail
+    // extension in forked lanes.
+    "Lean.Meta.simpExtension",
+    "Lean.Meta.instanceExtension",
     "Lean.Elab.macroAttribute",
     "Lean.Meta.Grind.grindExt",
     "Lean.Elab.Command.commandElabAttribute",
@@ -153,6 +158,8 @@ pub(in crate::elab::lean_meta) fn scoped_prefixes<C: Core>(rt: &mut Rt<H<C>>, e:
     // failed while initializers were pending.
     const PURE_DATA_SCOPED_EXTENSIONS: &[&str] = &[
         "Lean.Parser.parserExtension",
+        "Lean.Meta.simpExtension",
+        "Lean.Meta.instanceExtension",
         "Lean.Meta.Grind.grindExt",
     ];
     let mut id_to_image: Vec<Option<usize>> = Vec::new();
@@ -260,7 +267,42 @@ pub(in crate::elab::lean_meta) fn warm_scoped_prefix<C: Core>(rt: &mut Rt<H<C>>,
     };
     let Some(p) = persistent_ext(rt, i)? else { return Ok(()) };
     let Some(descr) = scoped_descr(rt, i)? else { return Ok(()) };
-    if scoped_globals(rt, descr.ref_handle()).is_none() { return Ok(()); }
+    if scoped_globals(rt, descr.ref_handle()).is_none() {
+        if let Some((kind, summary_name, _initial, fns)) = summary_scoped_info(rt, descr.ref_handle())? {
+            let table = image_entry_table(rt, ext_name)?;
+            let summary_table = image_entry_table(rt, &summary_name)?;
+            let mut chain = Vec::new();
+            let mut cur = layer;
+            while cur != 0 {
+                let &(parent, src) = rt.host.exts.imports.node(cur);
+                if let ImportSource::Image(m, private) = src {
+                    chain.push((m, private));
+                }
+                cur = parent;
+            }
+            chain.reverse();
+            let mut summary_entries: Vec<Option<Ref<'static>>> = Vec::with_capacity(chain.len());
+            let mut ext_entries: Vec<Option<Ref<'static>>> = Vec::with_capacity(chain.len());
+            for (m, private) in chain {
+                let s = summary_table.get(m, private).map(Persistent::get);
+                summary_entries.push(s.and_then(|a| (a.array_size() > 0).then(|| a.array_get(0))));
+                let e = table.get(m, private).map(Persistent::get);
+                ext_entries.push(e.filter(|a| a.array_size() > 0));
+            }
+            import_work(rt, |rt| {
+                super::super::simp::trie::summary::warm_summary_prefix(
+                    rt,
+                    i,
+                    kind,
+                    descr.ref_handle(),
+                    fns,
+                    &summary_entries,
+                    &ext_entries,
+                )
+            })?;
+        }
+        return Ok(());
+    }
     ensure_import_layers(rt);
     let table = image_entry_table(rt, ext_name)?;
     if ext_name == "Lean.Parser.parserExtension" {
