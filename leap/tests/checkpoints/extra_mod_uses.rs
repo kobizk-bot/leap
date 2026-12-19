@@ -341,3 +341,20 @@ fn a_proof_branch_s_extra_mod_use_is_recorded_again_on_the_main_branch() {
     let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
     assert!(messages.contains("private Init.Omega uses 2"), "{messages}");
 }
+
+/// A Lean tactic frame run from a native declaration (`theorem` / `def`, outside a Lean command elaborator) that
+/// triggers native work inside `withoutModifyingEnv'` sees the restored environment without the discarded record
+/// layers, and does not export the discarded `extraModUses`.
+#[test]
+fn extra_mod_uses_of_a_restored_tactic_frame() {
+    let project = check_project(&[("Aeneas", include_str!("../fixtures/extra_mod_uses_restored_tactic_frame.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/Aeneas.messages")).unwrap();
+    assert!(messages.contains("restored lacks list=true omega=true, kept lacks list=false omega=false"), "{messages}");
+    let metadata = std::fs::read_to_string(project.0.join("out/Aeneas.jsonl")).unwrap();
+    let uses: Vec<String> = metadata.lines().filter_map(|line| {
+        let row: serde_json::Value = serde_json::from_str(line).unwrap();
+        let module = row["extraModUse"].as_array()?;
+        Some(module.iter().map(|part| part.as_str().unwrap()).collect::<Vec<_>>().join("."))
+    }).collect();
+    assert!(!uses.iter().any(|m| m == "Init.Data.List.Basic" || m == "Init.Omega"), "unexpected discarded extraModUses: {uses:?}");
+}
