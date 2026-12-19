@@ -6948,9 +6948,8 @@ theorem writeHintsFreshSpec : WriteHintsFreshSpec := by
   obtain ⟨o, _, hcall2⟩ := bind_eq_ok hcall1
   obtain ⟨ids, _, hcall3⟩ := bind_eq_ok hcall2
   obtain ⟨s1, _, hcall4⟩ := bind_eq_ok hcall3
-  obtain ⟨v, _, hcall5⟩ := bind_eq_ok hcall4
-  obtain ⟨iter, _, hcall6⟩ := bind_eq_ok hcall5
-  obtain ⟨ids1, _, hcall7⟩ := bind_eq_ok hcall6
+  obtain ⟨iter, _, hcall5⟩ := bind_eq_ok hcall4
+  obtain ⟨ids1, _, hcall7⟩ := bind_eq_ok hcall5
   obtain ⟨ii, _, hcall8⟩ := bind_eq_ok hcall7
   obtain ⟨m, hm, hcall9⟩ := bind_eq_ok hcall8
   have hmF : m.f = (input, nodeCount, nameCount) := by

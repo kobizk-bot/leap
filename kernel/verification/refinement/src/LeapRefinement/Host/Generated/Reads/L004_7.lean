@@ -25,7 +25,7 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.sc
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.scope_backend.Storage.try_push_inline
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.scope_backend.Storage.unpack
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.scope_backend.StorageView.view_node
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.snapshot.encode.write_hints_extending.closure_1.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.snapshot.encode.new_hint_entries
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.term.Terms.new
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.term.Terms.param_levels
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L004_7

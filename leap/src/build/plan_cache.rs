@@ -17,10 +17,12 @@
 use super::plan::Plan;
 use lean_rt::prims::io::{Observed, Spawn};
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// How many entries a workspace keeps: the most recently used.
@@ -661,62 +663,79 @@ impl SpawnKey {
 
 #[derive(Default)]
 struct QueryCacheState {
-    depth: usize,
     epoch: u64,
     entries: HashMap<SpawnKey, (Option<i32>, String)>,
 }
 
-static QUERY_CACHE: Mutex<Option<QueryCacheState>> = Mutex::new(None);
+#[derive(Default)]
+struct ThreadQueryScope {
+    depth: usize,
+    cache: Option<Arc<Mutex<QueryCacheState>>>,
+}
 
-/// Scoped memoization of read-only Git queries ([`run_query`]) across the plan, catalog, and `natives-check`
-/// cache lookups of one CLI command. Cleared on [`invalidate_query_cache`] and when the last scope drops.
-pub struct QueryScope(());
+thread_local! {
+    static QUERY_CACHE: RefCell<ThreadQueryScope> = RefCell::new(ThreadQueryScope::default());
+}
+
+fn current_query_cache() -> Option<Arc<Mutex<QueryCacheState>>> {
+    QUERY_CACHE.with(|cell| cell.borrow().cache.clone())
+}
+
+/// Thread-scoped memoization of read-only Git queries ([`run_query`]) across the plan, catalog, and `natives-check`
+/// cache lookups of one CLI command. Cleared on [`invalidate_query_cache`] and when the thread's last scope drops.
+/// Isolated per thread so concurrent commands or tests never share cached query answers.
+pub struct QueryScope(PhantomData<*const ()>);
 
 impl QueryScope {
     pub fn enter() -> Self {
-        let mut guard = QUERY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        let state = guard.get_or_insert_with(QueryCacheState::default);
-        state.depth += 1;
-        Self(())
+        QUERY_CACHE.with(|cell| {
+            let mut scope = cell.borrow_mut();
+            if scope.depth == 0 {
+                scope.cache = Some(Arc::new(Mutex::new(QueryCacheState::default())));
+            }
+            scope.depth += 1;
+        });
+        Self(PhantomData)
     }
 }
 
 impl Drop for QueryScope {
     fn drop(&mut self) {
-        let mut guard = QUERY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(state) = guard.as_mut() {
-            state.depth = state.depth.saturating_sub(1);
-            if state.depth == 0 {
-                state.entries.clear();
-                state.epoch = state.epoch.wrapping_add(1);
+        QUERY_CACHE.with(|cell| {
+            let mut scope = cell.borrow_mut();
+            scope.depth = scope.depth.saturating_sub(1);
+            if scope.depth == 0
+                && let Some(cache) = scope.cache.take()
+            {
+                let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+                guard.entries.clear();
+                guard.epoch = guard.epoch.wrapping_add(1);
             }
-        }
+        });
     }
 }
 
-/// Discard memoized read-only Git query results (called around subprocesses that may mutate the workspace).
+/// Discard memoized read-only Git query results for the current thread (called around subprocesses that may mutate
+/// the workspace).
 pub fn invalidate_query_cache() {
-    let mut guard = QUERY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(state) = guard.as_mut() {
-        state.entries.clear();
-        state.epoch = state.epoch.wrapping_add(1);
+    if let Some(cache) = current_query_cache() {
+        let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        guard.entries.clear();
+        guard.epoch = guard.epoch.wrapping_add(1);
     }
 }
 
 /// Query `s` run again as the resolver ran it: its exit status and the hash of its output.
-fn run_query(s: &Spawn) -> (Option<i32>, String) {
-    let cached_key = {
-        let guard = QUERY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        match guard.as_ref() {
-            Some(state) if state.depth > 0 => {
-                let key = SpawnKey::of(s);
-                if let Some(hit) = state.entries.get(&key) {
-                    return hit.clone();
-                }
-                Some((key, state.epoch))
-            }
-            _ => None,
+fn run_query(s: &Spawn, cache: Option<&Mutex<QueryCacheState>>) -> (Option<i32>, String) {
+    let cached_key = if let Some(cache) = cache {
+        let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        let key = SpawnKey::of(s);
+        if let Some(hit) = guard.entries.get(&key) {
+            return hit.clone();
         }
+        Some((key, guard.epoch))
+    } else {
+        None
     };
     let mut c = std::process::Command::new(&s.cmd);
     c.args(&s.args).current_dir(&s.cwd).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
@@ -733,13 +752,10 @@ fn run_query(s: &Spawn) -> (Option<i32>, String) {
         Ok(out) => (out.status.code(), blake3::hash(&out.stdout).to_hex().to_string()),
         Err(_) => (None, String::new()),
     };
-    if let Some((key, epoch)) = cached_key {
-        let mut guard = QUERY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(state) = guard.as_mut()
-            && state.depth > 0
-            && state.epoch == epoch
-        {
-            state.entries.insert(key, res.clone());
+    if let (Some(cache), Some((key, epoch))) = (cache, cached_key) {
+        let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.epoch == epoch {
+            guard.entries.insert(key, res.clone());
         }
     }
     res
@@ -1012,13 +1028,14 @@ fn snapshot_with_captured(
         })
         .collect();
 
+    let query_cache = current_query_cache();
     let spawned_list: Vec<&Spawn> = o.spawned.iter().collect();
     let spawned = super::par::map(&spawned_list, |sp| {
         base_spawned
             .iter()
             .find(|(k, _)| k == sp)
             .map(|(_, v)| (*v).clone())
-            .unwrap_or_else(|| run_query(sp))
+            .unwrap_or_else(|| run_query(sp, query_cache.as_deref()))
     });
 
     Some(Snapshot { taken, stamps, read, listed, stat, lstat, real, env, spawned })
@@ -2555,5 +2572,51 @@ mod tests {
         let entry_sp = d.join("meta").join("e2");
         assert!(store_value_snapshot(&entry_sp, b"ok", &stored_sp, &snap_sp));
         assert!(lookup_value(&entry_sp, &[]).is_none(), "stale captured git query must invalidate against live state");
+    }
+
+    #[test]
+    fn query_scope_is_isolated_per_thread() {
+        let dir = Dir::new("query-scope-iso");
+        let d = dir.path();
+        std::fs::write(d.join("A.lean"), "def a := 1\n").unwrap();
+        let mut o = Observed::default();
+        o.spawned.push(Spawn {
+            cmd: "git".into(),
+            args: vec!["rev-parse".into(), "--is-inside-work-tree".into()],
+            cwd: d.to_owned(),
+            env: Vec::new(),
+            inherit_env: true,
+        });
+        let p = plan(d);
+
+        // Another thread holding an active `QueryScope` must not cause this thread's snapshots to memoize.
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let _scope = QueryScope::enter();
+            entered_tx.send(()).unwrap();
+            let _ = done_rx.recv();
+        });
+        entered_rx.recv().unwrap();
+
+        let before = snapshot(&o, &p, None, &[]).unwrap();
+        assert!(std::process::Command::new("git").arg("init").arg("-q").arg(d).status().unwrap().success());
+        let after = snapshot(&o, &p, Some(&before), &[]).unwrap();
+        assert!(!after.same(&before), "concurrent QueryScope on another thread must not cache this thread's git query");
+
+        let _ = done_tx.send(());
+        holder.join().unwrap();
+
+        // On the same thread, an active `QueryScope` still memoizes across snapshots until invalidated or dropped.
+        {
+            let _scope = QueryScope::enter();
+            let s1 = snapshot(&o, &p, None, &[]).unwrap();
+            std::fs::remove_dir_all(d.join(".git")).unwrap();
+            let s2 = snapshot(&o, &p, Some(&s1), &[]).unwrap();
+            assert!(s2.same(&s1), "same-thread QueryScope should memoize within scope");
+            invalidate_query_cache();
+            let s3 = snapshot(&o, &p, Some(&s1), &[]).unwrap();
+            assert!(!s3.same(&s1), "invalidate_query_cache must clear the current thread's scope");
+        }
     }
 }

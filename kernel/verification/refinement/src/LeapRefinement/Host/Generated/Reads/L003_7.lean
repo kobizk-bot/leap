@@ -24,5 +24,5 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_7 Kernel.sc
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_7 Kernel.scope_backend.Storage.try_view_node
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_7 Kernel.scope_backend.Storage.unpack_packed
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_7 Kernel.scope_backend.StorageView.decode_view
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_7 Kernel.snapshot.encode.write_hints_extending_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_7 Kernel.snapshot.encode.new_hint_entries_loop0
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L003_7
