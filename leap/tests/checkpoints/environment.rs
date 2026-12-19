@@ -2172,3 +2172,115 @@ fn import_refuses_private_import_adopted_copies_differing_in_non_dep() {
     assert_eq!(row["reason"], "import CompPoly.Bivariate.Kronecker failed, environment already contains 'importConflictT' \
         from CompPoly.Bivariate.Bytes", "{row}");
 }
+
+/// Read-only diagnostic and frontend-linter frames must not shift `rt.host.runs` (`_uniq` IDs) for subsequent
+/// elaboration commands: a `set_option doc.verso true` module whose preceding declaration is deferred on one
+/// build and linted synchronously (`LEAP_PROFILE_BUILD=1`) on another must produce bit-identical artifacts and
+/// promote to a portable user-cache entry across worktrees of opposite path-length parity.
+#[test]
+fn verso_docstring_artifact_matches_across_sync_and_deferred_linting() {
+    use std::fs;
+    let fixture = Project::temporary("verso-sync-defer");
+    let root = &fixture.0;
+    let (leap, leap_home, elan) = leap_install(root);
+    let toolchain = concat!(env!("LEAN_TOOLCHAIN"), "\n");
+
+    let dep_lakefile = "import Lake\nopen Lake DSL\n\npackage dep\n\n@[default_target]\nlean_lib Dep\n";
+    let app_lakefile = "import Lake\nopen Lake DSL\n\npackage app\n\nrequire dep from \"packages/dep\"\n\n@[default_target]\nlean_lib App\n";
+
+    // A module that:
+    // 1. Triggers `FileNameVerdict::Full` (like `ProofWidgets.Data.Html.Elab`), so a second worktree must
+    //    rebuild from scratch and compare artifacts via `write_conditional` to become portable.
+    // 2. Has a preceding declaration whose kernel check exceeds `try_finish(2)` (>2 ms), so normal builds defer
+    //    its frontend linting while `LEAP_PROFILE_BUILD=1` runs frontend linting synchronously in place.
+    // 3. Follows with a `doc.verso true` declaration referencing a local parameter (`{name}`x``), which serializes
+    //    the parameter's `_uniq` FVarId (encoding `rt.host.runs`) into `Lean.versoDocStringExt`.
+    let dep_verso = r#"import Lean
+set_option doc.verso true
+
+open Lean Elab Command in
+elab "observe_filename_def" n:ident : command => do
+  let _ ← getFileName
+  elabCommand (← `(def $n : Nat := 1))
+
+observe_filename_def observedTag
+
+def fibSlow : Nat → Nat
+  | 0 => 0
+  | 1 => 1
+  | n + 2 => fibSlow (n + 1) + fibSlow n
+
+theorem slowKernelCheck : fibSlow 20 = 6765 := rfl
+
+/-- References the local parameter {name}`x` in a Verso docstring. -/
+def versoWithLocalRef (x : Nat) : Nat := x + observedTag
+"#;
+    let dep_root = "import Dep.VersoFull\n";
+    let app_use = "import Dep.VersoFull\ndef appVal : Nat := versoWithLocalRef 41\n";
+
+    let ws1 = root.join("wt1");
+    let ws2 = root.join("wt2-longer");
+    let ws3 = root.join("wt3");
+    for ws in [&ws1, &ws2, &ws3] {
+        let dep = ws.join("packages/dep");
+        fs::create_dir_all(dep.join("Dep")).unwrap();
+        fs::create_dir_all(ws.join("App")).unwrap();
+        fs::write(dep.join("lean-toolchain"), toolchain).unwrap();
+        fs::write(dep.join("lakefile.lean"), dep_lakefile).unwrap();
+        fs::write(dep.join("Dep.lean"), dep_root).unwrap();
+        fs::write(dep.join("Dep/VersoFull.lean"), dep_verso).unwrap();
+        fs::write(ws.join("lean-toolchain"), toolchain).unwrap();
+        fs::write(ws.join("lakefile.lean"), app_lakefile).unwrap();
+        fs::write(ws.join("App/Use.lean"), app_use).unwrap();
+    }
+
+    let run_build = |ws: &std::path::Path, sync_lint: bool| {
+        let mut command = Command::new(&leap);
+        command
+            .env("HOME", &leap_home)
+            .env("XDG_CACHE_HOME", leap_home.join(".cache"))
+            .env("ELAN_HOME", &elan)
+            .env("LEAP_BUILD_CACHE", run_cache())
+            .env("LAKE_NO_CACHE", "1")
+            .env("LEAP_NATIVE", "off")
+            .env_remove("LEAP_BUILD_LANES")
+            .env_remove("LEAN_PATH")
+            .env_remove("LEAP_LEAN_PATH")
+            .current_dir(ws)
+            .args(["build", "App.Use"]);
+        if sync_lint {
+            command.env("LEAP_PROFILE_BUILD", "1");
+        } else {
+            command.env_remove("LEAP_PROFILE_BUILD");
+        }
+        run_fixture_command(&mut command)
+    };
+
+    // Build 1 (wt1): normal mode (slowKernelCheck defers linting).
+    let out1 = run_build(&ws1, false);
+    assert!(
+        out1.status.success(),
+        "wt1 build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out1.stdout),
+        String::from_utf8_lossy(&out1.stderr),
+    );
+
+    // Build 2 (wt2-longer, opposite length parity): `LEAP_PROFILE_BUILD=1` forces synchronous linting.
+    let out2 = run_build(&ws2, true);
+    assert!(
+        out2.status.success(),
+        "wt2-longer build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out2.stdout),
+        String::from_utf8_lossy(&out2.stderr),
+    );
+
+    // Build 3 (wt3): Dep.VersoFull must now be portable in the shared cache (zero Dep rebuilds).
+    let out3 = run_build(&ws3, false);
+    let stdout3 = String::from_utf8_lossy(&out3.stdout);
+    let stderr3 = String::from_utf8_lossy(&out3.stderr);
+    assert!(out3.status.success(), "wt3 build failed:\nstdout:\n{stdout3}\nstderr:\n{stderr3}");
+    assert!(
+        !stdout3.contains("Building dependency set") && !stderr3.contains("Building dependency set"),
+        "wt3 must reuse Dep.VersoFull as portable after wt1 (deferred) + wt2-longer (sync):\nstdout:\n{stdout3}\nstderr:\n{stderr3}",
+    );
+}

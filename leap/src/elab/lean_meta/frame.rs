@@ -80,14 +80,25 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
     let opens = rt.elab().scope.opens.clone();
     let opens = super::scopes::open_decls_cached(&mut rt.host, &opens);
     let (curr, next) = scope.current_and_next();
-    rt.host.runs += 1;
-    let lmvars = rt.elab().m.num_lmvars() as u32;
-    rt.host.run_lmvar_counts.push(lmvars);
+    // Diagnostic/linter frames use a disjoint run-ID space so whether they run in-place or deferred
+    // never shifts elaboration `rt.host.runs` (and thus `_uniq` IDs persisted in extensions like Verso docstrings).
+    let run_id = if rt.host.in_diagnostic_run > 0 {
+        rt.host.diagnostic_runs += 1;
+        let id = DIAGNOSTIC_RUN_BASE + rt.host.diagnostic_runs;
+        assert!(id <= (usize::MAX >> 1) / RUN_NAMES, "diagnostic Lean run counter overflow");
+        id
+    } else {
+        rt.host.runs += 1;
+        assert!(rt.host.runs < DIAGNOSTIC_RUN_BASE, "elaboration Lean run counter overflow");
+        let lmvars = rt.elab().m.num_lmvars() as u32;
+        rt.host.run_lmvar_counts.push(lmvars);
+        rt.host.runs
+    };
     // Lean code names what it makes `_uniq.N`, as Lean's one `NameGenerator` does: each run from an index of its own,
     // `RUN_NAMES` per run, which also tells the run that made a name (`handles::lmvar_order`).
     let uniq = rt.elab().m.st().names.str(crate::name::Name::ANON, "_uniq");
     let prefix = syntax::lean_name_owned(&mut rt.host, uniq);
-    let first_name = rt.host.runs * RUN_NAMES;
+    let first_name = run_id * RUN_NAMES;
     let config_key = rt.elab().m.meta_config_key();
     let decl_name = match rt.elab().decl_name {
         crate::name::Name::ANON => Obj::none(),
@@ -235,6 +246,8 @@ impl<T> Ran<T> {
 
 /// The `_uniq` indices of each Lean run: run `R` names from `R * RUN_NAMES`.
 pub(super) const RUN_NAMES: usize = 1 << 32;
+/// Disjoint run-ID base for diagnostic/linter frames (`(base + k) * RUN_NAMES < 2^63`).
+const DIAGNOSTIC_RUN_BASE: usize = 1 << 28;
 
 /// Share `Core.State.nextMacroScope` with the native elaborator across a callback.
 pub(super) fn take_macro_scope(state: Ref<'_, lean_rt::view::StRef<lean::CoreState>>) -> R<()> {
