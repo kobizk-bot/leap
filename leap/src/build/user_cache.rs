@@ -262,6 +262,12 @@ pub(crate) struct Entry {
     pub(crate) self_digests: Option<crate::build::interface::SelfDigests>,
 }
 
+enum StandInLookup {
+    Hit(Entry),
+    OtherArtifact,
+    Miss,
+}
+
 impl UserCache {
     pub(crate) fn open() -> UserCache {
         UserCache::open_in(crate::elab::lean_meta::cache_dir(), crate::elab::lean_meta::cache_base_dir())
@@ -427,10 +433,24 @@ impl UserCache {
     /// `.olean` conversion (`Origin::StandIn`) so unknown stock provenance never leaks across checkouts, distinct
     /// lexical symlinks, or rebuilt `.olean`s, while preserving same-checkout warm hits and `--no-olean` independence.
     pub(crate) fn lookup_in(&self, key: &Hash, source: &Path, workspace: &Path, leap_only: bool) -> Option<Entry> {
+        self.lookup_in_prefer(key, source, workspace, leap_only, None)
+    }
+
+    /// Like [`UserCache::lookup_in`], additionally preserving `preferred_stand_in` when `!leap_only` and this
+    /// workspace's stand-in slot still holds that exact validated artifact (preventing a later source build in
+    /// another workspace from invalidating a warm mixed workspace's downstream dependents).
+    pub(crate) fn lookup_in_prefer(
+        &self,
+        key: &Hash,
+        source: &Path,
+        workspace: &Path,
+        leap_only: bool,
+        preferred_stand_in: Option<&Hash>,
+    ) -> Option<Entry> {
         let canon_ws = canonical_path(workspace);
         let norm_src = normalize_source(source);
         let real_src = canonical_path(&norm_src);
-        self.lookup_in_precomputed(key, &norm_src, &real_src, &canon_ws, leap_only)
+        self.lookup_in_precomputed_prefer(key, &norm_src, &real_src, &canon_ws, leap_only, preferred_stand_in)
     }
 
     /// Like [`UserCache::lookup_in`], reusing already-normalized/canonicalized workspace and source paths.
@@ -442,34 +462,91 @@ impl UserCache {
         canon_ws: &Path,
         leap_only: bool,
     ) -> Option<Entry> {
+        self.lookup_in_precomputed_prefer(key, norm_src, real_src, canon_ws, leap_only, None)
+    }
+
+    /// Like [`UserCache::lookup_in_prefer`], reusing already-normalized/canonicalized workspace and source paths.
+    pub(crate) fn lookup_in_precomputed_prefer(
+        &self,
+        key: &Hash,
+        norm_src: &Path,
+        real_src: &Path,
+        canon_ws: &Path,
+        leap_only: bool,
+        preferred_stand_in: Option<&Hash>,
+    ) -> Option<Entry> {
+        let mut stand_in_checked = false;
+        if !leap_only
+            && let Some(pref) = preferred_stand_in
+        {
+            match self.lookup_stand_in_precomputed(key, norm_src, real_src, canon_ws, Some(pref)) {
+                StandInLookup::Hit(entry) => return Some(entry),
+                StandInLookup::Miss => stand_in_checked = true,
+                StandInLookup::OtherArtifact => {}
+            }
+        }
         if let Some(entry) = self.lookup_with_workspace_precomputed(key, norm_src, Some(real_src), Some(canon_ws))
             && (!leap_only || leap_built(self, &entry))
         {
             return Some(entry);
         }
-        if leap_only {
+        if leap_only || stand_in_checked {
             return None;
         }
+        match self.lookup_stand_in_precomputed(key, norm_src, real_src, canon_ws, None) {
+            StandInLookup::Hit(entry) => Some(entry),
+            StandInLookup::Miss | StandInLookup::OtherArtifact => None,
+        }
+    }
+
+    fn lookup_stand_in_precomputed(
+        &self,
+        key: &Hash,
+        norm_src: &Path,
+        real_src: &Path,
+        canon_ws: &Path,
+        expected_artifact: Option<&Hash>,
+    ) -> StandInLookup {
         let skey = stand_in_key(key, canon_ws, norm_src, real_src);
-        let (path, entry) = self.read_index(&skey)?;
+        let Some((path, entry)) = self.read_index(&skey) else {
+            return StandInLookup::Miss;
+        };
         if entry.get("workspace").and_then(|v| v.as_str()) != Some(canon_ws.to_string_lossy().as_ref()) {
-            return None;
+            return StandInLookup::Miss;
         }
-        let stock_files_json = entry.get("stock_files").and_then(|v| v.as_array())?;
+        if let Some(expected) = expected_artifact {
+            let Some(hex) = entry.get("artifact").and_then(|v| v.as_str()) else {
+                return StandInLookup::Miss;
+            };
+            let Ok(artifact) = crate::artifact::of_hex(hex) else {
+                return StandInLookup::Miss;
+            };
+            if artifact != *expected {
+                return StandInLookup::OtherArtifact;
+            }
+        }
+        let Some(stock_files_json) = entry.get("stock_files").and_then(|v| v.as_array()) else {
+            return StandInLookup::Miss;
+        };
         if stock_files_json.is_empty() {
-            return None;
+            return StandInLookup::Miss;
         }
         let mut stock_files = Vec::with_capacity(stock_files_json.len());
         for item in stock_files_json {
-            let (Some(file), Some(hash)) = (item[0].as_str(), item[1].as_str()) else { return None };
+            let (Some(file), Some(hash)) = (item[0].as_str(), item[1].as_str()) else {
+                return StandInLookup::Miss;
+            };
             // Verify the recorded current path directly (without canonicalizing away symlinks) so retargeting a
             // symlink invalidates even if the old target file still exists on disk.
             if !self.verify_blake3(Path::new(file), hash, Some(canon_ws)) {
-                return None;
+                return StandInLookup::Miss;
             }
             stock_files.push(PathBuf::from(file));
         }
-        self.validate_entry(&entry, &path, norm_src, Some(canon_ws), Some((norm_src, real_src)), stock_files, true)
+        match self.validate_entry(&entry, &path, norm_src, Some(canon_ws), Some((norm_src, real_src)), stock_files, true) {
+            Some(entry) => StandInLookup::Hit(entry),
+            None => StandInLookup::Miss,
+        }
     }
 
     /// Phase 1 of batch lookup: read index metadata and check artifact presence/scoping without hashing
@@ -482,6 +559,35 @@ impl UserCache {
         canon_ws: &Path,
         leap_only: bool,
     ) -> Option<CandidateEntry> {
+        self.read_candidate_prefer(key, norm_src, real_src, canon_ws, leap_only, None)
+    }
+
+    /// Like [`UserCache::read_candidate`], checking the workspace's stand-in slot first when `!leap_only` and
+    /// `preferred_stand_in` matches its artifact hash. If the preferred stand-in fails Phase 2 validation (e.g.
+    /// modified `.olean`), callers fall back to [`UserCache::lookup_in_precomputed_prefer`] which falls through to
+    /// any valid source-built entry at `key`.
+    pub(crate) fn read_candidate_prefer(
+        &self,
+        key: &Hash,
+        norm_src: &Path,
+        real_src: &Path,
+        canon_ws: &Path,
+        leap_only: bool,
+        preferred_stand_in: Option<&Hash>,
+    ) -> Option<CandidateEntry> {
+        let mut other_stand_in = None;
+        let mut stand_in_checked = false;
+        if !leap_only
+            && let Some(pref) = preferred_stand_in
+        {
+            stand_in_checked = true;
+            if let Some(cand) = self.read_stand_in_candidate(key, norm_src, real_src, canon_ws) {
+                if cand.artifact == *pref {
+                    return Some(cand);
+                }
+                other_stand_in = Some(cand);
+            }
+        }
         if let Some((path, entry)) = self.read_index(key) {
             let (cand_path, cand_entry, scoped) = if entry.get("path_dependent").and_then(|v| v.as_bool()) == Some(true) {
                 let path_key = key_for_path(key, norm_src, real_src);
@@ -508,6 +614,22 @@ impl UserCache {
         if leap_only {
             return None;
         }
+        if other_stand_in.is_some() {
+            return other_stand_in;
+        }
+        if stand_in_checked {
+            return None;
+        }
+        self.read_stand_in_candidate(key, norm_src, real_src, canon_ws)
+    }
+
+    fn read_stand_in_candidate(
+        &self,
+        key: &Hash,
+        norm_src: &Path,
+        real_src: &Path,
+        canon_ws: &Path,
+    ) -> Option<CandidateEntry> {
         let skey = stand_in_key(key, canon_ws, norm_src, real_src);
         let (path, entry) = self.read_index(&skey)?;
         if entry.get("workspace").and_then(|v| v.as_str()) != Some(canon_ws.to_string_lossy().as_ref()) {
@@ -2656,6 +2778,77 @@ mod tests {
         let hit_legacy = cache.lookup_in(&key_legacy, &src, &ws, false).unwrap();
         assert_eq!(hit_legacy.stand_in, None);
         assert!(super::stand_in(&cache, &hit_legacy));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn preferred_stand_in_survives_other_workspace_source_build() {
+        use crate::artifact::{Header, Origin, Section};
+        let root = std::env::temp_dir().join(format!("leap-user-cache-prefer-standin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cache = UserCache::open_in(root.clone(), None);
+        let build = root.join("build");
+        let ws_a = root.join("ws-a");
+        let ws_b = root.join("ws-b");
+        for dir in [&cache.store, &cache.index, &cache.modules, &build, &ws_a, &ws_b] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let src_a = ws_a.join("Header.lean");
+        let src_b = ws_b.join("Header.lean");
+        std::fs::write(&src_a, "def h := 1\n").unwrap();
+        std::fs::write(&src_b, "def h := 1\n").unwrap();
+        let olean_a = ws_a.join("Header.olean");
+        std::fs::write(&olean_a, b"stock-olean-a").unwrap();
+        let hash_a = *blake3::hash(b"stock-olean-a").as_bytes();
+
+        let mk_art = |origin: Origin, body: &[u8]| {
+            let hdr = Header { module: "Header".into(), origin, base: [1; 32], direct: Vec::new() };
+            crate::artifact::store(&build, &hdr, &[], &[(Section::Constants, body)]).unwrap()
+        };
+        let standin_a = mk_art(Origin::StandIn, b"standin-a");
+        let built_b = mk_art(Origin::Built, b"built-b");
+        let other_hash = [99; 32];
+
+        let (mod_key, key, key_only_standin) = ([41; 32], [42; 32], [43; 32]);
+        assert!(cache.record_stand_in(&mod_key, &key, &standin_a, "", &src_a, &ws_a, &[(olean_a.clone(), hash_a)], &build));
+        assert!(cache.record_stand_in(&mod_key, &key_only_standin, &standin_a, "", &src_a, &ws_a, &[(olean_a.clone(), hash_a)], &build));
+        // Workspace B publishes a portable source-built artifact under the same key.
+        assert!(cache.record(&mod_key, &key, &built_b, "", &[], &src_b, &ws_b, &build, false));
+
+        let canon_a = canonical_path(&ws_a);
+        let norm_a = normalize_source(&src_a);
+        let real_a = canonical_path(&norm_a);
+
+        // Without prior preference (e.g. fresh workspace or after `--no-olean`), source-first returns B's portable build.
+        assert_eq!(cache.lookup_in_prefer(&key, &src_a, &ws_a, false, None).unwrap().artifact, built_b);
+        assert_eq!(cache.read_candidate_prefer(&key, &norm_a, &real_a, &canon_a, false, None).unwrap().artifact, built_b);
+
+        // With A's prior stand-in preference in mixed mode, A retains its still-valid stand-in.
+        assert_eq!(cache.lookup_in_prefer(&key, &src_a, &ws_a, false, Some(&standin_a)).unwrap().artifact, standin_a);
+        let cand = cache.read_candidate_prefer(&key, &norm_a, &real_a, &canon_a, false, Some(&standin_a)).unwrap();
+        assert_eq!(cand.artifact, standin_a);
+        assert!(cand.from_stand_in);
+        assert_eq!(cache.validate_candidate_ref(&cand, &canon_a).unwrap().artifact, standin_a);
+
+        // Explicit `--no-olean` (`leap_only = true`) ignores the preference and returns B's portable build.
+        assert_eq!(cache.lookup_in_prefer(&key, &src_a, &ws_a, true, Some(&standin_a)).unwrap().artifact, built_b);
+        assert_eq!(cache.read_candidate_prefer(&key, &norm_a, &real_a, &canon_a, true, Some(&standin_a)).unwrap().artifact, built_b);
+
+        // A stale/mismatched preferred hash prefers B's portable build when present, and still falls back to the
+        // valid stand-in when no portable build exists.
+        assert_eq!(cache.lookup_in_prefer(&key, &src_a, &ws_a, false, Some(&other_hash)).unwrap().artifact, built_b);
+        assert_eq!(cache.read_candidate_prefer(&key, &norm_a, &real_a, &canon_a, false, Some(&other_hash)).unwrap().artifact, built_b);
+        assert_eq!(cache.lookup_in_prefer(&key_only_standin, &src_a, &ws_a, false, Some(&other_hash)).unwrap().artifact, standin_a);
+        assert_eq!(cache.read_candidate_prefer(&key_only_standin, &norm_a, &real_a, &canon_a, false, Some(&other_hash)).unwrap().artifact, standin_a);
+
+        // If A's stock `.olean` changes on disk, Phase 2 validation rejects the stand-in candidate and Phase 4
+        // exact lookup falls through cleanly to B's portable source build.
+        std::fs::write(&olean_a, b"stock-olean-a-modified").unwrap();
+        let stale_cand = cache.read_candidate_prefer(&key, &norm_a, &real_a, &canon_a, false, Some(&standin_a)).unwrap();
+        assert_eq!(stale_cand.artifact, standin_a);
+        assert!(cache.validate_candidate_ref(&stale_cand, &canon_a).is_none());
+        assert_eq!(cache.lookup_in_prefer(&key, &src_a, &ws_a, false, Some(&standin_a)).unwrap().artifact, built_b);
 
         let _ = std::fs::remove_dir_all(&root);
     }
