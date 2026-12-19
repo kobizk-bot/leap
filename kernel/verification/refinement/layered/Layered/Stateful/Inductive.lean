@@ -2618,7 +2618,7 @@ theorem expose_head_phys_frame {ck ck' : check.Checker} {e : U32} {res : Option 
   cases view <;> dsimp only at fields hcall
   all_goals try exact noExposure (Result.ok_injective hcall)
   case Const declName empty =>
-    obtain ⟨hidden, _, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨hidden, _, hcall⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hcall
     cases hidden
     case true => exact noExposure (Result.ok_injective hcall)
     simp only [Bool.false_eq_true, ↓reduceIte] at hcall
@@ -31885,7 +31885,8 @@ private theorem block_stage_gadgets_of_input_names {cur out : parse.Input}
       (cur.env, cur.context, cur.t) (text, bin)
     rw [lhs, rhs]
     dsimp! only
-    simp only [hresolve text hsp, pass.env.declarations.1, env.Environment.impl.decls, hc]
+    rw [hresolve text hsp]
+    simp only [pass.env.declarations.1, env.Environment.impl.decls, hc]
   have hfindEnv : inductive.Gadgets.find cur.t out.env out.context = .ok g := by
     rw [inductive.Gadgets.find.eq_def] at hfind ⊢
     rw [hcall _ ⟨23, by rw [spellings_val]; rfl⟩ false,
@@ -60657,8 +60658,8 @@ private theorem opaque_def_returns (ctx : synthetic.Context) (key : U32) :
   cases ctx.«opaque» with
   | none => exact ⟨false, rfl⟩
   | some m =>
-    let mask := alloc.sync.Arc.deref m
-    change ∃ b, synthetic.OpaqueMask.is_hidden mask key = .ok b
+    simp only [lift, bind_ok]
+    generalize alloc.sync.Arc.deref m = mask
     unfold synthetic.OpaqueMask.is_hidden
     simp only [lift, bind_ok, core.slice.Slice.get, core.slice.index.SliceIndexUsizeSlice,
       core.slice.index.Usize.get, core.option.OptionShared0T.copied]
@@ -60677,8 +60678,8 @@ private theorem opaque_def_returns (ctx : synthetic.Context) (key : U32) :
         synthetic.OpaqueMask.is_hidden.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U64Bool
         synthetic.OpaqueMask.is_hidden.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U64Bool.call_once
       dsimp only
-      have hRem : ∃ r, owner % 64#u32 = ok r := by
-        change ∃ r, UScalar.rem owner 64#u32 = ok r
+      have hRem : ∃ r, owner % 64#u32 = .ok r := by
+        change ∃ r, UScalar.rem owner 64#u32 = .ok r
         unfold UScalar.rem
         have h64 : (64#u32).val = 64 := rfl
         split
@@ -60741,52 +60742,58 @@ private theorem gadget_find_call_returns {cur : parse.Input} {rows : U32 → Opt
       rw [kind] at hvalue
       obtain ⟨head, headRead⟩ := gadget_value_returns phys.terms hvalue
       simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok, headRead]
-      cases head <;> try exact ⟨_, rfl⟩
-      rename_i sort body
-      have cell := view_node_spec headRead
-      have sortBound := child hvalue cell (by simp [nodeChildren] : sort ∈ nodeChildren (.Lam sort body))
-      have bodyBound := child hvalue cell (by simp [nodeChildren] : body ∈ nodeChildren (.Lam sort body))
-      obtain ⟨dom, domRead⟩ := gadget_value_returns phys.terms sortBound
-      simp only [domRead, bind_ok]
-      cases dom <;> try exact ⟨_, rfl⟩
-      rename_i l
-      have sortCell := view_node_scalar_cell domRead
-      have hl : l.val < arenaLen cur.t.u.levels := phys.terms.store.terms.levelsIn _ _ sortCell
-      obtain ⟨level, levelCell⟩ := phys.terms.levels.mem.cells _ hl
-      have levelRead : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-          level_ast.Univ.Insts.Leap_kernelStoragePageRecord cur.t.u.levels (UScalar.cast .Usize l) =
-          .ok level := arena_index_of_cell (by rwa [cast_usize_val])
-      simp only [bind_ok, levelRead]
-      cases level <;> simp only [bind_ok, Bool.false_eq_true, ↓reduceIte] <;> try exact ⟨_, rfl⟩
-      rename_i p
-      simp only [paramRead, bind_ok]
-      split
-      on_goal 2 => exact ⟨none, by simp only [bind_ok, Bool.false_eq_true, ↓reduceIte]⟩
-      simp only [bind_ok, ↓reduceIte]
-      cases binary with
-      | false =>
-        obtain ⟨last, readLast⟩ := gadget_value_returns phys.terms bodyBound
-        simp only [Bool.false_eq_true, ↓reduceIte, bind_ok, readLast]
-        cases last <;> try exact ⟨_, rfl⟩
-        rename_i index
-        by_cases same : index = core.convert.num.FromU32Bool.from false
-        · exact ⟨some key, by simp only [same, ↓reduceIte, core.bool.Bool.then_some]⟩
-        · exact ⟨none, by simp only [same, Bool.false_eq_true, ↓reduceIte, core.bool.Bool.then_some]⟩
-      | true =>
-        obtain ⟨middle, midRead⟩ := gadget_value_returns phys.terms bodyBound
-        simp only [↓reduceIte, midRead, bind_ok]
-        cases middle <;> simp only [bind_ok] <;> try exact ⟨_, rfl⟩
-        rename_i domain last
-        have bodyCell := view_node_spec midRead
-        have lastBound := child bodyBound bodyCell (by simp [nodeChildren] :
-          last ∈ nodeChildren (.Lam domain last))
-        obtain ⟨view, readLast⟩ := gadget_value_returns phys.terms lastBound
-        simp only [readLast, bind_ok]
-        cases view <;> try exact ⟨_, rfl⟩
-        rename_i index
-        by_cases same : index = core.convert.num.FromU32Bool.from true
-        · exact ⟨some key, by simp only [same, ↓reduceIte, core.bool.Bool.then_some]⟩
-        · exact ⟨none, by simp only [same, Bool.false_eq_true, ↓reduceIte, core.bool.Bool.then_some]⟩
+      cases head with
+      | Lam sort body =>
+        have cell := view_node_spec headRead
+        have sortBound := child hvalue cell (by simp [nodeChildren] : sort ∈ nodeChildren (.Lam sort body))
+        have bodyBound := child hvalue cell (by simp [nodeChildren] : body ∈ nodeChildren (.Lam sort body))
+        obtain ⟨dom, domRead⟩ := gadget_value_returns phys.terms sortBound
+        simp only [domRead, bind_ok]
+        cases dom with
+        | «Sort» l =>
+          have sortCell := view_node_scalar_cell domRead
+          have hl : l.val < arenaLen cur.t.u.levels := phys.terms.store.terms.levelsIn _ _ sortCell
+          obtain ⟨level, levelCell⟩ := phys.terms.levels.mem.cells _ hl
+          have levelRead : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
+              level_ast.Univ.Insts.Leap_kernelStoragePageRecord cur.t.u.levels (UScalar.cast .Usize l) =
+              .ok level := arena_index_of_cell (by rwa [cast_usize_val])
+          simp only [bind_ok, levelRead]
+          cases level <;> simp only [bind_ok, Bool.false_eq_true, ↓reduceIte] <;> try exact ⟨_, rfl⟩
+          rename_i p
+          simp only [paramRead, bind_ok]
+          split
+          on_goal 2 => exact ⟨none, by simp only [bind_ok, Bool.false_eq_true, ↓reduceIte]⟩
+          simp only [bind_ok, ↓reduceIte]
+          cases binary with
+          | false =>
+            obtain ⟨last, readLast⟩ := gadget_value_returns phys.terms bodyBound
+            simp only [Bool.false_eq_true, ↓reduceIte, bind_ok, readLast]
+            cases last with
+            | Bound index =>
+              by_cases same : index = core.convert.num.FromU32Bool.from false
+              · exact ⟨some key, by simp only [same, ↓reduceIte, core.bool.Bool.then_some]⟩
+              · exact ⟨none, by simp only [same, Bool.false_eq_true, ↓reduceIte, core.bool.Bool.then_some]⟩
+            | _ => exact ⟨none, rfl⟩
+          | true =>
+            obtain ⟨middle, midRead⟩ := gadget_value_returns phys.terms bodyBound
+            simp only [↓reduceIte, midRead, bind_ok]
+            cases middle with
+            | Lam domain last =>
+              simp only [bind_ok]
+              have bodyCell := view_node_spec midRead
+              have lastBound := child bodyBound bodyCell (by simp [nodeChildren] :
+                last ∈ nodeChildren (.Lam domain last))
+              obtain ⟨view, readLast⟩ := gadget_value_returns phys.terms lastBound
+              simp only [readLast, bind_ok]
+              cases view with
+              | Bound index =>
+                by_cases same : index = core.convert.num.FromU32Bool.from true
+                · exact ⟨some key, by simp only [same, ↓reduceIte, core.bool.Bool.then_some]⟩
+                · exact ⟨none, by simp only [same, Bool.false_eq_true, ↓reduceIte, core.bool.Bool.then_some]⟩
+              | _ => exact ⟨none, rfl⟩
+            | _ => exact ⟨none, rfl⟩
+        | _ => exact ⟨none, rfl⟩
+      | _ => exact ⟨none, rfl⟩
 
 private def CanonicalGadgetRow (r : Model.Row) (binary : Bool) : Prop :=
   match binary with

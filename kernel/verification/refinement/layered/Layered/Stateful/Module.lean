@@ -10172,20 +10172,14 @@ theorem visibilityGuard_views {s : parse.Input} {all : Bool}
     (v : parse.views.ModuleViews) (same : v.unexposed_owner = s.views.unexposed_owner) :
     visibilityGuard { s with views := v } all = .ok (.inl ()) := by
   unfold visibilityGuard at h ⊢
-  cases all
-  · simp only [same, lift, bind_ok, alloc.vec.Vec.is_empty, Bool.false_eq_true, ↓reduceIte] at h ⊢
-    cases empty : (alloc.sync.Arc.deref s.views.unexposed_owner).val.isEmpty <;>
-      cases idle : s.jobs.val.isEmpty <;>
-      simp only [empty, idle, Bool.false_eq_true, ↓reduceIte, bind_ok] at h ⊢
-    unwind h
-    all_goals cases Result.ok_injective h
-  · rfl
+  simp only [same]
+  exact h
 
 theorem visibilityMaskBranch {α : Sort _} (a : Bool)
     (mask : Option (alloc.sync.Arc synthetic.OpaqueMask)) (clear keep : α) :
     (if a then clear else if core.option.Option.is_some mask then clear else keep) =
     (if a || mask.isSome then clear else keep) := by
-  cases a <;> rfl
+  cases a <;> cases mask <;> rfl
 
 /-- Visibility selection can only replace the mask. Resolving imports uses the original
 declarations, including on the error path. -/
