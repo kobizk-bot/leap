@@ -385,7 +385,11 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, r: &Record) -> R<
         }
         Record::Instance { name, priority, synth_order, scope, keys: ks, .. } => {
             let (name, ks, scope) = (nm(rt, *name), keys(rt, ks)?, opt(rt, *scope));
-            let out = calls::instance_entries(rt, env.to_owned(), name, ks, nat(*priority), nats(synth_order.iter().copied()), scope, Erased);
+            let priority = match priority {
+                crate::record::InstancePriority::Small(n) => nat(*n),
+                crate::record::InstancePriority::Wide(_) => Obj::<Nat>::of_big(priority.nat().into()),
+            };
+            let out = calls::instance_entries(rt, env.to_owned(), name, ks, priority, nats(synth_order.iter().copied()), scope, Erased);
             entries(rt, out, "Leap.instanceEntries")?
         }
         Record::NoConfusion { name, arity, shape } => {

@@ -601,6 +601,76 @@ theorem Kernel.nbe.diagnostic.Engine.diagnostic'.names_kept :
   exact Kernel.nbe.Engine.fail.names_kept c _ _ _ _ h ht hk hself
     (fun f hf => by cases Result.ok_injective hf; exact hkind)
 
+derive_names_frame Kernel.nbe.region.Engine.insert_nat_id
+derive_names_frame Kernel.nbe.region.Engine.insert_head
+helper_names_type Kernel.nbe.region.Engine.set_whnf
+theorem Kernel.nbe.region.Engine.set_whnf.names_kept : Kernel.nbe.region.Engine.set_whnf.NamesFrame := by
+  intro c e v w out call _ _ kept
+  simp only [Kernel.nbe.region.Engine.set_whnf, lift, bind_ok] at call
+  split at call
+  · obtain ⟨⟨s, back⟩, idx, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    obtain ⟨ht, he, hp, hx, hs, hf⟩ := kept
+    exact ⟨ht, he, hp, hx, ⟨hs.1, SlotNamesIn.update hs.2 idx rfl⟩, hf⟩
+  · split at call
+    · obtain ⟨_, _, call⟩ := bind_eq_ok call
+      split at call
+      · obtain ⟨_, _, call⟩ := bind_eq_ok call
+        cases Result.ok_injective call; exact kept
+      · cases Result.ok_injective call; exact kept
+    · obtain ⟨⟨s, back⟩, idx, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      obtain ⟨ht, he, hp, hx, hs, hf⟩ := kept
+      exact ⟨ht, he, hp, hx, ⟨hs.1, SlotNamesIn.update hs.2 idx rfl⟩, hf⟩
+
+helper_names_type Kernel.nbe.region.Engine.set_red
+theorem Kernel.nbe.region.Engine.set_red.names_kept : Kernel.nbe.region.Engine.set_red.NamesFrame := by
+  intro c e v w out call _ _ kept
+  simp only [Kernel.nbe.region.Engine.set_red, lift, bind_ok] at call
+  split at call
+  · obtain ⟨⟨s, back⟩, idx, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    obtain ⟨ht, he, hp, hx, hs, hf⟩ := kept
+    exact ⟨ht, he, hp, hx, ⟨hs.1, SlotNamesIn.update hs.2 idx rfl⟩, hf⟩
+  · split at call
+    · cases Result.ok_injective call; exact kept
+    · obtain ⟨⟨s, back⟩, idx, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      obtain ⟨ht, he, hp, hx, hs, hf⟩ := kept
+      exact ⟨ht, he, hp, hx, ⟨hs.1, SlotNamesIn.update hs.2 idx rfl⟩, hf⟩
+
+derive_names_frame Kernel.nbe.region.Engine.insert_literal
+derive_names_frame Kernel.nbe.region.Engine.insert_subst_id
+derive_names_frame Kernel.nbe.region.Engine.insert_var
+derive_names_frame Kernel.nbe.region.Engine.insert_sort
+derive_names_frame Kernel.nbe.region.Engine.insert_eval_region
+derive_names_frame Kernel.nbe.region.Engine.insert_closure
+derive_names_frame Kernel.nbe.region.Engine.insert_unfolded
+derive_names_frame Kernel.nbe.Store.record_congruence
+derive_names_frame Kernel.nbe.region.Engine.record_congruence_region
+derive_names_frame Kernel.nbe.region.Engine.insert_conv_verdict
+derive_names_frame Kernel.nbe.region.Engine.insert_prop
+derive_names_frame Kernel.nbe.region.Engine.insert_checked
+derive_names_frame Kernel.nbe.region.Engine.insert_type
+derive_names_frame Kernel.nbe.region.Engine.insert_infer
+derive_names_frame Kernel.nbe.region.Engine.record_expensive_whnf
+helper_names_type Kernel.nbe.region.Engine.set_domain
+theorem Kernel.nbe.region.Engine.set_domain.names_kept : Kernel.nbe.region.Engine.set_domain.NamesFrame := by
+  intro c e v w out call _ _ kept
+  simp only [Kernel.nbe.region.Engine.set_domain, lift, bind_ok] at call
+  split at call
+  · obtain ⟨⟨s, back⟩, idx, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    obtain ⟨ht, he, hp, hx, hs, hf⟩ := kept
+    exact ⟨ht, he, hp, hx, ⟨hs.1, SlotNamesIn.update hs.2 idx rfl⟩, hf⟩
+  · split at call
+    · cases Result.ok_injective call; exact kept
+    · obtain ⟨⟨s, back⟩, idx, call⟩ := bind_eq_ok call
+      cases Result.ok_injective call
+      obtain ⟨ht, he, hp, hx, hs, hf⟩ := kept
+      exact ⟨ht, he, hp, hx, ⟨hs.1, SlotNamesIn.update hs.2 idx rfl⟩, hf⟩
+
+
 derive_names_frame Kernel.nbe.Engine.view
 derive_names_frame Kernel.nbe.Engine.fresh
 derive_names_frame Kernel.nbe.Engine.fail_str
@@ -609,10 +679,18 @@ derive_names_frame Kernel.nbe.Engine.fail_depth_limit
 derive_names_frame Kernel.nbe.Engine.charge_probe
 derive_names_frame Kernel.nbe.Engine.level_eq
 derive_names_frame Kernel.nbe.Engine.nat
+derive_names_frame Kernel.nbe.Engine.neutral_apply_head_inner
+derive_names_frame Kernel.nbe.Engine.neutral_apply_head_scratch
 derive_names_frame Kernel.nbe.Engine.neutral_apply_head
+derive_names_frame Kernel.nbe.Engine.neutral_apply_slice_inner
+derive_names_frame Kernel.nbe.Engine.neutral_apply_slice_scratch
 derive_names_frame Kernel.nbe.Engine.neutral_apply_slice
 derive_names_frame Kernel.nbe.Engine.apply_many_loop0_loop0
+derive_names_frame Kernel.nbe.Engine.intern_frame_one_inner
+derive_names_frame Kernel.nbe.Engine.intern_frame_one_scratch
 derive_names_frame Kernel.nbe.Engine.intern_frame_one
+derive_names_frame Kernel.nbe.Engine.intern_frame_inner
+derive_names_frame Kernel.nbe.Engine.intern_frame_scratch
 derive_names_frame Kernel.nbe.Engine.intern_frame
 derive_names_frame Kernel.nbe.Engine.sparse_key_loop1_loop0
 derive_names_frame Kernel.nbe.Engine.prune_sparse_loop0_loop0
@@ -671,7 +749,7 @@ derive_names_frame Kernel.nbe.Engine.subst_list
 derive_names_frame Kernel.nbe.Engine.constant
 derive_names_frame Kernel.nbe.Engine.named
 derive_names_frame Kernel.nbe.Engine.infer_compound_loop1_loop0
-derive_names_frame Kernel.nbe.Engine.conv_loop1
+derive_names_frame Kernel.nbe.Engine.conv_loop
 derive_names_frame Kernel.nbe.Engine.levels_eq_loop
 derive_names_frame Kernel.nbe.Engine.levels_eq
 derive_names_frame Kernel.nbe.Engine.same_head
@@ -686,12 +764,46 @@ theorem Kernel.nbe.Engine.eval_const_head.names_kept : Kernel.nbe.Engine.eval_co
   walk_names_external call
 derive_names_frame Kernel.nbe.Engine.native_count
 derive_names_frame Kernel.nbe.Engine.oversized_nat
-derive_names_frame Kernel.nbe.Engine.extend_loop
-derive_names_frame Kernel.nbe.Engine.exact_vars_loop0
+derive_names_frame Kernel.nbe.Engine.extend_inner_loop
+helper_names_type Kernel.nbe.Engine.exact_vars_loop0
+theorem Kernel.nbe.Engine.exact_vars_loop0.names_kept :
+    Kernel.nbe.Engine.exact_vars_loop0.NamesFrame := by
+  intro c
+  intro_fixed_phys Kernel.nbe.Engine.exact_vars_loop0
+  partial_induct Kernel.nbe.Engine.exact_vars_loop0
+  intro loop ih
+  intros
+  name_phys_call call
+  dsimp only at call
+  obtain ⟨⟨o, ret⟩, _, call⟩ := bind_eq_ok call
+  cases o with
+  | none => cases Result.ok_injective call; assumption
+  | some p =>
+    obtain ⟨_, _⟩ := p
+    obtain ⟨hit, _, call⟩ := bind_eq_ok call
+    obtain ⟨branch, changeStore, call⟩ := bind_eq_ok call
+    cases branch with
+    | inl todo => apply ih <;> first | exact call | assumption
+    | inr next =>
+      cases hit
+      · iterate 2 obtain ⟨_, _, changeStore⟩ := bind_eq_ok changeStore
+        obtain ⟨step, _, changeStore⟩ := bind_eq_ok changeStore
+        cases step with
+        | inr _ => cases Result.ok_injective changeStore
+        | inl pair =>
+          obtain ⟨_, _⟩ := pair
+          iterate 3 obtain ⟨_, _, changeStore⟩ := bind_eq_ok changeStore
+          obtain ⟨⟨_, _⟩, _, changeStore⟩ := bind_eq_ok changeStore
+          cases Sum.inr.inj (Result.ok_injective changeStore)
+          dsimp only at call
+          apply ih <;> first | exact call | assumption
+      · cases Result.ok_injective changeStore
 derive_names_frame Kernel.nbe.Engine.closed_loop_loop
 derive_names_frame Kernel.nbe.LookupErr.into_failure
 derive_names_frame Kernel.nbe.Engine.fail_lookup
 derive_names_frame Kernel.nbe.Engine.lookup
+derive_names_frame Kernel.nbe.Engine.extend_inner
+derive_names_frame Kernel.nbe.Engine.extend_scratch
 derive_names_frame Kernel.nbe.Engine.extend
 derive_names_frame Kernel.nbe.Engine.eval_under_args_mut_loop
 derive_names_frame Kernel.nbe.Engine.exact_vars

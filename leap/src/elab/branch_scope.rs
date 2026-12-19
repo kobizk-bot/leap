@@ -24,10 +24,10 @@ struct BranchVar {
 
 enum BranchInstanceAction {
     Open(u32),
-    Local(u32, u32),
+    Local(u32, crate::record::InstancePriority),
     Erase(u32),
     View {
-        leaves: Vec<(Vec<String>, Vec<(u32, u32, Vec<u32>)>)>,
+        leaves: Vec<(Vec<String>, Vec<(u32, crate::record::InstancePriority, Vec<u32>)>)>,
         opened: Vec<u32>,
         closed: Vec<u32>,
         erased: Vec<u32>,
@@ -199,7 +199,7 @@ impl BranchNativeScope {
                 let action = match &event.action {
                     InstanceScopeAction::Open(n) => BranchInstanceAction::Open(name(*n)),
                     InstanceScopeAction::Local(n, priority) => {
-                        BranchInstanceAction::Local(name(*n), *priority)
+                        BranchInstanceAction::Local(name(*n), priority.clone())
                     }
                     InstanceScopeAction::Erase(n) => BranchInstanceAction::Erase(name(*n)),
                     InstanceScopeAction::View(view) => BranchInstanceAction::View {
@@ -212,7 +212,7 @@ impl BranchNativeScope {
                                     leaf.values
                                         .iter()
                                         .map(|(n, priority, path)| {
-                                            (name(*n), *priority, path.clone())
+                                            (name(*n), priority.clone(), path.clone())
                                         })
                                         .collect(),
                                 )

@@ -501,7 +501,7 @@ mod tests {
                 .filter(|&index| info.instance_visible(index))
                 .map(|index| {
                     let instance = info.instances.at(index as usize);
-                    (instance.name, instance.prio)
+                    (instance.name, instance.prio.to_vec())
                 }).collect::<Vec<_>>()
         };
         let private = crate::info::name(&mut st.names, &serde_json::json!(["_private", "A", 0, "inst"]));

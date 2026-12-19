@@ -2488,6 +2488,41 @@ theorem verifier_decides_bool_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
     ∃ G' B, Bl = some B ∧ VState G' Δ w ∧ VExt v w ∧ w.next = v.next ∧ DecBoolSchC B Lh eqH decH :=
   verifier_decides_bool_soundP_parts hst hW hL hfootEq hkeptEq hfootDec hkeptDec hheadEq hheadDec legal hcall
 
+private theorem holeBound {n : Nat} (h : n + 27 < 2 ^ 32) (k : Nat) (hk : k ≤ 27) :
+    n + k < 2 ^ 32 :=
+  Nat.lt_of_le_of_lt (Nat.add_le_add (Nat.le_refl n) hk) h
+
+private theorem argumentBounds {x y z : U32} {n : Nat}
+    (hx : x.val < n) (hy : y.val < n) (hz : z.val < n) :
+    ∀ a ∈ [x, y, z], a.val < n := by
+  simp [hx, hy, hz]
+
+private theorem argumentBound {x : U32} {n : Nat} (hx : x.val < n) :
+    ∀ a ∈ [x], a.val < n := by
+  simp [hx]
+
+/-- The term for Decidable preserves the verifier and exposes its head at arity zero. -/
+private theorem v_decidable_rawP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {l : native.Logic} {p i : U32} {o : Option InputId} {q rest : Cursor pureSignature}
+    (hst : VState G Δ v) (hp : p.val < Leap.Refinement.Terms.termLen v.en.t.scope)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (hcall : (Twin.Body.Kernel.native.Verifier.decidable v l p).eval
+      (Twin.Body.Kernel.native.Verifier.decidable v l p).entry q = .ok ((i, w), rest)) :
+    VState G Δ w ∧ VExt v w ∧ w.next = v.next ∧ i.val < Leap.Refinement.Terms.termLen w.en.t.scope ∧
+      SchemaConstArity (fun z => termCell w.en.t.scope z.val) l.decidable 0 i := by
+  rw [Twin.Body.Kernel.native.Verifier.decidable.eq_body] at hcall
+  obtain ⟨⟨d, first⟩, _, hc, valid, hcall⟩ := body_bind_legal legal hcall
+  obtain ⟨_, hs, hcall⟩ := body_bind_lift_ok hcall
+  cases Result.ok_injective hs
+  obtain ⟨hs1, hx1, hn1, bound, head⟩ := v_c_rawP hst legal hc
+  obtain ⟨hs2, hx2, hn2, hi, app⟩ := v_app_rawP hs1 bound
+    (by exact argumentBound (termLen_mono_of_vext hst hs1 hx1 hp)) valid hcall
+  exact ⟨hs2, hx1.trans hx2, hn2.trans hn1, hi, app _ _ (.inl head)⟩
+
+private theorem twoBinderBounds (x y : U32) {ty : U32} {n : Nat} (bound : ty.val < n) :
+    ∀ p ∈ [(x, ty), (y, ty)], p.2.val < n := by
+  simp [bound]
+
 start_proof verifier_decides_le_soundP_parts {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
@@ -2524,7 +2559,7 @@ start_proof verifier_decides_le_soundP_parts {v w : native.Verifier} {G : Ghost}
     obtain ⟨⟨⟨py, y⟩, u3⟩, _, hh1, lu3, hdec⟩ := body_bind_legal lu2 hdec
     obtain ⟨⟨⟨px, x⟩, u4⟩, _, hh2, lu4, hdec⟩ := body_bind_legal lu3 hdec
     obtain ⟨⟨e, u5⟩, _, hrel1, lu5, hdec⟩ := body_bind_legal lu4 hdec
-    obtain ⟨s0, hs0, hdec⟩ := body_bind_lift_ok hdec; simp only [lift] at hs0; cases Result.ok_injective hs0
+    obtain ⟨s0, hs0, hdec⟩ := body_bind_lift_ok hdec; cases Result.ok_injective hs0
     obtain ⟨⟨ot0, u6⟩, _, hty1, lu6, hdec⟩ := body_bind_legal lu5 hdec
     cases ot0 with
     | none => obtain ⟨fin, _⟩ := body_lift_ok hdec; cases (Prod.mk.inj (Result.ok_injective fin)).1
@@ -2537,70 +2572,69 @@ start_proof verifier_decides_le_soundP_parts {v w : native.Verifier} {G : Ghost}
     obtain ⟨⟨r, u12⟩, _, hr, lu12, hdec⟩ := body_bind_legal lu11 hdec
     obtain ⟨⟨rhs, u13⟩, _, hint, lu13, hdec⟩ := body_bind_legal lu12 hdec
     obtain ⟨⟨ty, u14⟩, _, hdecd, lu14, hdec⟩ := body_bind_legal lu13 hdec
-    obtain ⟨s1, hs1, hdec⟩ := body_bind_lift_ok hdec; simp only [lift] at hs1; cases Result.ok_injective hs1
+    obtain ⟨s1, hs1, hdec⟩ := body_bind_lift_ok hdec; cases Result.ok_injective hs1
     obtain ⟨⟨ot1, u15⟩, _, hhold, _, hdec⟩ := body_bind_legal lu14 hdec
     cases ot1 with
     | none => obtain ⟨fin, _⟩ := body_lift_ok hdec; cases (Prod.mk.inj (Result.ok_injective fin)).1
     | some _ =>
     obtain ⟨hst1, hx1, hn1, hrN⟩ := v_natP (ps := List.nil) (Γ := .nil) hst hW ⟨List.nodup_nil, by simp⟩ legal hnat
     obtain ⟨hst2, hx2, hn2, hrP⟩ := v_propP (ps := List.nil) (Γ := .nil) hst1 (hst.vworld_mono hW hx1) ⟨List.nodup_nil, by simp⟩ lu1 hprop
-    obtain ⟨hst3, hx3, hn3, hyB⟩ := v_hole_rawP hst2 (by rw [hn2, hn1]; omega) lu2 hh1
-    obtain ⟨hst4, hx4, hn4, hxB⟩ := v_hole_rawP hst3 (by rw [hn3, hn2, hn1]; omega) lu3 hh2
+    obtain ⟨hst3, hx3, hn3, hyB⟩ := v_hole_rawP hst2 (by
+      rw [hn2, hn1]
+      exact holeBound hnext 1 (by decide)) lu2 hh1
+    obtain ⟨hst4, hx4, hn4, hxB⟩ := v_hole_rawP hst3 (by
+      rw [hn3, hn2, hn1]
+      exact holeBound hnext 2 (by decide)) lu3 hh2
     rw [Twin.Body.Kernel.native.Verifier.relation.eq_body] at hrel1 hrel2
     dsimp only at hrel1 hrel2
     rw [Twin.Body.Kernel.native.Verifier.le.eq_body] at hrel1 hrel2
-    obtain ⟨hst5, hx5, hn5, heB, -, -⟩ := v_app2_rawP hst4 (termLen_mono_of_vext hst3 hst4 hx4 hyB) hxB lu4 hrel1
+    obtain ⟨hst5, hx5, hn5, heB, _, _⟩ := v_app2_rawP hst4 (termLen_mono_of_vext hst3 hst4 hx4 hyB) hxB lu4 hrel1
     have hN5 : nat.val < Leap.Refinement.Terms.termLen u5.en.t.scope := termLen_mono_of_vext hst1 hst5 (((hx2.trans hx3).trans hx4).trans hx5) (hrN.lt hst1)
     have hP5 : prop.val < Leap.Refinement.Terms.termLen u5.en.t.scope := termLen_mono_of_vext hst2 hst5 ((hx3.trans hx4).trans hx5) (hrP.lt hst2)
     obtain ⟨G6, hst6, hx6, hn6⟩ := v_typed_rawP hst5 hP5 heB
-      (fun pr hpr => by have h1 : pr = (py, nat) ∨ pr = (px, nat) := by simpa [Array.to_slice, Array.make] using hpr
-                        rcases h1 with rfl | rfl <;> exact hN5) lu5 hty1
+      (by exact twoBinderBounds py px hN5) lu5 hty1
     have hn6' : u6.next.val = v.next.val + 2 := by rw [hn6, hn5, hn4, hn3, hn2, hn1]
-    obtain ⟨hst7, hx7, hn7, hy1B⟩ := v_hole_rawP hst6 (by omega) lu6 hh3
-    obtain ⟨hst8, hx8, hn8, hx1B⟩ := v_hole_rawP hst7 (by omega) lu7 hh4
+    obtain ⟨hst7, hx7, hn7, hy1B⟩ := v_hole_rawP hst6 (by
+      rw [hn6']
+      exact holeBound hnext 3 (by decide)) lu6 hh3
+    obtain ⟨hst8, hx8, hn8, hx1B⟩ := v_hole_rawP hst7 (by
+      rw [hn7, hn6']
+      exact holeBound hnext 4 (by decide)) lu7 hh4
     have hy1_8 := termLen_mono_of_vext hst7 hst8 hx8 hy1B
-    obtain ⟨hst9, hx9, hn9, hpyxB, -, -⟩ := v_app2_rawP hst8 hy1_8 hx1B lu8 hrel2
-    obtain ⟨hst10, hx10, hn10, hdyxB, -, -⟩ :=
+    obtain ⟨hst9, hx9, hn9, hpyxB, _, _⟩ := v_app2_rawP hst8 hy1_8 hx1B lu8 hrel2
+    obtain ⟨hst10, hx10, hn10, hdyxB, _, _⟩ :=
       v_app2_rawP hst9 (termLen_mono_of_vext hst8 hst9 hx9 hy1_8) (termLen_mono_of_vext hst8 hst9 hx9 hx1B) lu9 hdyx
-    obtain ⟨hst11, hx11, hn11, hbB, hscBle, -⟩ :=
+    obtain ⟨hst11, hx11, hn11, hbB, hscBle, _⟩ :=
       v_app2_rawP hst10 (termLen_mono_of_vext hst8 hst10 (hx9.trans hx10) hy1_8)
         (termLen_mono_of_vext hst8 hst10 (hx9.trans hx10) hx1B) lu10 hb
     rw [Twin.Body.Kernel.native.Verifier.reflects_decide.eq_body] at hr
-    obtain ⟨hst12, hx12, hn12, hrB, -, -⟩ :=
+    obtain ⟨hst12, hx12, hn12, hrB, _, _⟩ :=
       v_app2_rawP hst11 (termLen_mono_of_vext hst9 hst11 (hx10.trans hx11) hpyxB)
         (termLen_mono_of_vext hst10 hst11 hx11 hdyxB) lu11 hr
     rw [Twin.Body.Kernel.native.Verifier.intro.eq_body] at hint
     obtain ⟨⟨ci, u12a⟩, _, hci, lu12a, hint⟩ := body_bind_legal lu12 hint
-    obtain ⟨si, hsi, hint⟩ := body_bind_lift_ok hint; simp only [lift] at hsi; cases Result.ok_injective hsi
-    obtain ⟨hst12a, hx12a, hn12a, hciB, -⟩ := v_c_rawP hst12 lu12 hci
+    obtain ⟨si, hsi, hint⟩ := body_bind_lift_ok hint; cases Result.ok_injective hsi
+    obtain ⟨hst12a, hx12a, _, hciB, _⟩ := v_c_rawP hst12 lu12 hci
     have hpyx12a := termLen_mono_of_vext hst9 hst12a (((hx10.trans hx11).trans hx12).trans hx12a) hpyxB
     have hb12a := termLen_mono_of_vext hst11 hst12a (hx12.trans hx12a) hbB
     have hr12a := termLen_mono_of_vext hst12 hst12a hx12a hrB
-    obtain ⟨hst13, hx13, hn13, hrhsB, hscIntro⟩ := v_app_rawP hst12a hciB (fun a ha => by
-      have h1 : a = prop_yx ∨ a = b ∨ a = r := by simpa [Array.to_slice, Array.make] using ha
-      rcases h1 with rfl | rfl | rfl <;> assumption) lu12a hint
+    obtain ⟨hst13, hx13, _, hrhsB, hscIntro⟩ := v_app_rawP hst12a hciB
+      (by exact argumentBounds hpyx12a hb12a hr12a) lu12a hint
     have hscBle13 : SchemaConstArity (fun z => termCell u13.en.t.scope z.val) ble 0 rhs :=
-      hscIntro ble 0 (.inr ⟨b, by simp [Array.to_slice, Array.make],
+      hscIntro ble 0 (.inr ⟨b, List.Mem.tail _ (List.Mem.head _),
         schemaConstArity_mono (fun j z hz => (hx12.trans hx12a).cells j.val z hz) hscBle⟩)
-    rw [Twin.Body.Kernel.native.Verifier.decidable.eq_body] at hdecd
-    obtain ⟨⟨cd, u13a⟩, _, hcd, lu13a, hdecd⟩ := body_bind_legal lu13 hdecd
-    obtain ⟨sd, hsd, hdecd⟩ := body_bind_lift_ok hdecd; simp only [lift] at hsd; cases Result.ok_injective hsd
-    obtain ⟨hst13a, hx13a, -, hcdB, -⟩ := v_c_rawP hst13 lu13 hcd
-    have hpyx13a := termLen_mono_of_vext hst12a hst13a (hx13.trans hx13a) hpyx12a
-    obtain ⟨hst14, hx14, -, htyB, -⟩ := v_app_rawP hst13a hcdB (fun a ha => by
-      have h1 : a = prop_yx := by simpa [Array.to_slice, Array.make] using ha
-      subst h1; exact hpyx13a) lu13a hdecd
-    have hx1_14 := ((((((((((((hx1.trans hx2).trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans (hx12a.trans hx13)).trans (hx13a.trans hx14)
-    have hN14 := termLen_mono_of_vext' hst1 hst14
-      ((((((((((((hx2.trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans (hx12a.trans hx13)).trans (hx13a.trans hx14))
+    obtain ⟨hst14, hx14, _, htyB, _⟩ := v_decidable_rawP hst13
+      (termLen_mono_of_vext hst12a hst13 hx13 hpyx12a) lu13 hdecd
+    have hx2_14 := (((((((((((hx2.trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans (hx12a.trans hx13)).trans hx14
+    have hx1_14 := hx1.trans hx2_14
+    have hN14 := termLen_mono_of_vext' hst1 hst14 hx2_14
       (hrN.lt hst1)
-    exact holds_const_arityP hst14 (hst.vworld_mono hW hx1_14)
+    exact holds_const_arityP (k := 0) hst14 (hst.vworld_mono hW hx1_14)
       (cfootprint_of_vext hfBle hx1_14) hkBle htyB
-      (termLen_mono_of_vext hst10 hst14 ((((hx11.trans hx12).trans (hx12a.trans hx13)).trans (hx13a.trans hx14))) hdyxB)
-      (termLen_mono_of_vext hst13 hst14 (hx13a.trans hx14) hrhsB)
-      (fun pr hpr => by have h1 : pr = (py1, nat) ∨ pr = (px1, nat) := by simpa [Array.to_slice, Array.make] using hpr
-                        rcases h1 with rfl | rfl <;> exact hN14)
-      (.inr (.inr (.inl (schemaConstArity_mono (fun j z hz => (hx13a.trans hx14).cells j.val z hz) hscBle13))))
+      (termLen_mono_of_vext hst10 hst14 ((((hx11.trans hx12).trans (hx12a.trans hx13)).trans hx14)) hdyxB)
+      (termLen_mono_of_vext hst13 hst14 hx14 hrhsB)
+      (by exact twoBinderBounds py1 px1 hN14)
+      (.inr (.inr (.inl (schemaConstArity_mono (fun j z hz => hx14.cells j.val z hz) hscBle13))))
       lu14 hhold
   revert hget hfBle hkBle hdec legal1 hbleHead hL hF hfootDecLe hkeptDecLe hdecLe
 
@@ -3078,40 +3112,34 @@ finish_proof decides_headsP_parts := by
   have hscRd13 : SchemaConstArity (fun z => termCell u13.en.t.scope z.val) l.reflects_decide 0 rhs :=
     hscIntro l.reflects_decide 0 (.inr ⟨r, by simp [Array.to_slice, Array.make],
       schemaConstArity_mono (fun j z hz => hx12a.cells j.val z hz) hscRd⟩)
-  rw [Twin.Body.Kernel.native.Verifier.decidable.eq_body] at hdecd
-  obtain ⟨⟨cd, u13a⟩, _, hcd, lu13a, hdecd⟩ := body_bind_legal lu13 hdecd
-  obtain ⟨sd, hsd, hdecd⟩ := body_bind_lift_ok hdecd; simp only [lift] at hsd; cases Result.ok_injective hsd
-  obtain ⟨hst13a, hx13a, hn13a, hcdB, hscDecC⟩ := v_c_rawP hst13 lu13 hcd
-  have hpyx13a := termLen_mono_of_vext hst12a hst13a (hx13.trans hx13a) hpyx12a
-  obtain ⟨hst14, hx14, hn14, htyB, hscDecApp⟩ := v_app_rawP hst13a hcdB (fun a ha => by
-    have h1 : a = prop_yx := by simpa [Array.to_slice, Array.make] using ha
-    subst h1; exact hpyx13a) lu13a hdecd
-  have hx1_14 := ((((((((((((hx1.trans hx2).trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans (hx12a.trans hx13)).trans (hx13a.trans hx14)
+  obtain ⟨hst14, hx14, hn14, htyB, hscDecApp⟩ := v_decidable_rawP hst13
+    (termLen_mono_of_vext hst12a hst13 hx13 hpyx12a) lu13 hdecd
+  have hx1_14 := ((((((((((((hx1.trans hx2).trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans (hx12a.trans hx13)).trans hx14
   have hN14 := termLen_mono_of_vext' hst1 hst14
-    ((((((((((((hx2.trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans (hx12a.trans hx13)).trans (hx13a.trans hx14))
+    ((((((((((((hx2.trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans (hx12a.trans hx13)).trans hx14)
     (hrN.lt hst1)
-  have hdyx14 := termLen_mono_of_vext hst10 hst14 (((hx11.trans hx12).trans (hx12a.trans hx13)).trans (hx13a.trans hx14)) hdyxB
-  have hrhs14 := termLen_mono_of_vext hst13 hst14 (hx13a.trans hx14) hrhsB
+  have hdyx14 := termLen_mono_of_vext hst10 hst14 (((hx11.trans hx12).trans (hx12a.trans hx13)).trans hx14) hdyxB
+  have hrhs14 := termLen_mono_of_vext hst13 hst14 hx14 hrhsB
   have hctx14 : ∀ pr ∈ (Array.make 2#usize ([(py1, nat), (px1, nat)])).to_slice.val,
       pr.2.val < Leap.Refinement.Terms.termLen u14.en.t.scope := fun pr hpr => by
     have h1 : pr = (py1, nat) ∨ pr = (px1, nat) := by simpa [Array.to_slice, Array.make] using hpr
     rcases h1 with rfl | rfl <;> exact hN14
   have hW14 := hst.vworld_mono hW hx1_14
   obtain ⟨dH, hdH⟩ := holds_const_arityP hst14 hW14 (cfootprint_of_vext hfD hx1_14) hkD htyB hdyx14 hrhs14 hctx14
-    (.inr (.inl (schemaConstArity_mono (fun j z hz => (((hx11.trans hx12).trans (hx12a.trans hx13)).trans (hx13a.trans hx14)).cells j.val z hz) hscD))) lu14 hhold
+    (.inr (.inl (schemaConstArity_mono (fun j z hz => (((hx11.trans hx12).trans (hx12a.trans hx13)).trans hx14).cells j.val z hz) hscD))) lu14 hhold
   obtain ⟨opH, hopH⟩ := holds_const_arityP hst14 hW14 (cfootprint_of_vext hfOp hx1_14) hkOp htyB hdyx14 hrhs14 hctx14
-    (.inr (.inr (.inl (schemaConstArity_mono (fun j z hz => (hx13a.trans hx14).cells j.val z hz) hscOp13)))) lu14 hhold
+    (.inr (.inr (.inl (schemaConstArity_mono (fun j z hz => hx14.cells j.val z hz) hscOp13)))) lu14 hhold
   obtain ⟨decH, hdecH⟩ := holds_const_arityP hst14 hW14 (cfootprint_of_vext hfDec hx1_14) hkDec htyB hdyx14 hrhs14 hctx14
-    (.inl (hscDecApp _ 0 (.inl hscDecC))) lu14 hhold
+    (.inl hscDecApp) lu14 hhold
   obtain ⟨introH, hintroH⟩ := holds_const_arityP hst14 hW14 (cfootprint_of_vext hfInt hx1_14) hkInt htyB hdyx14 hrhs14 hctx14
-    (.inr (.inr (.inl (schemaConstArity_mono (fun j z hz => (hx13a.trans hx14).cells j.val z hz) hscInt13)))) lu14 hhold
+    (.inr (.inr (.inl (schemaConstArity_mono (fun j z hz => hx14.cells j.val z hz) hscInt13)))) lu14 hhold
   obtain ⟨rdH, hrdH⟩ := holds_const_arityP hst14 hW14 (cfootprint_of_vext hfRd hx1_14) hkRd htyB hdyx14 hrhs14 hctx14
-    (.inr (.inr (.inl (schemaConstArity_mono (fun j z hz => (hx13a.trans hx14).cells j.val z hz) hscRd13)))) lu14 hhold
+    (.inr (.inr (.inl (schemaConstArity_mono (fun j z hz => hx14.cells j.val z hz) hscRd13)))) lu14 hhold
   -- Check 3: reflects
   obtain ⟨G15, hst15, hx15, hn15⟩ := v_holds_rawP hst14 htyB hdyx14 hrhs14 hctx14 lu14 hhold
   have hx1_15 := hx1_14.trans hx15
   have hn15' : u15.next.val = v.next.val + 4 := by
-    rw [hn15, hn14, hn13a, hn13, hn12a, hn12, hn11, hn10, hn9, hn8, hn7, hn6']
+    rw [hn15, hn14, hn13, hn12a, hn12, hn11, hn10, hn9, hn8, hn7, hn6']
   obtain ⟨⟨⟨py2, y2⟩, u16⟩, _, hh5, lu16, hcall⟩ := body_bind_legal lu15 hcall
   obtain ⟨⟨⟨px2, x2⟩, u17⟩, _, hh6, lu17, hcall⟩ := body_bind_legal lu16 hcall
   obtain ⟨⟨prop_yx1, u18⟩, _, hrel3, lu18, hcall⟩ := body_bind_legal lu17 hcall
@@ -3140,7 +3168,7 @@ finish_proof decides_headsP_parts := by
   have hx15_22 := (((((hx16.trans hx17).trans hx18).trans hx19).trans hx20).trans hx21).trans hx22
   have hx1_22 := hx1_15.trans hx15_22
   have hN22 := termLen_mono_of_vext' hst1 hst22
-    (((((((((((((hx2.trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans (hx12a.trans hx13)).trans ((hx13a.trans hx14).trans hx15)).trans hx15_22)
+    (((((((((((((hx2.trans hx3).trans hx4).trans hx5).trans hx6).trans hx7).trans hx8).trans hx9).trans hx10).trans hx11).trans hx12).trans (hx12a.trans hx13)).trans (hx14.trans hx15)).trans hx15_22)
     (hrN.lt hst1)
   obtain ⟨reflH, hreflH⟩ := typed_const_arityP hst22 (hst.vworld_mono hW hx1_22) (cfootprint_of_vext hfRefl hx1_22) hkRefl
     hty1B (termLen_mono_of_vext hst21 hst22 hx22 hr1B)

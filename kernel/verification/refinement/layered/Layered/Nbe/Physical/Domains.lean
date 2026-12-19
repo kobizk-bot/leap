@@ -21,24 +21,6 @@ open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
 
 namespace Layered.Nbe.Physical
 
-private theorem vec_index_mut_usize_slot {α : Type} {v : alloc.vec.Vec α} {i : Usize}
-    {x : α} {back : α → alloc.vec.Vec α}
-    (h : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice α) v i = ok (x, back)) :
-    v.val[i.val]? = some x ∧ back = v.set i := by
-  rw [alloc.vec.Vec.index_mut_slice_index] at h
-  unfold alloc.vec.Vec.index_mut_usize at h
-  obtain ⟨x', hx', h⟩ := bind_eq_ok h
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  have hget : v.val[i.val]? = some x' := by
-    unfold alloc.vec.Vec.index_usize at hx'
-    cases hg : v.val[i.val]? with
-    | none => rw [alloc.vec.Vec.getElem?_Nat_eq, hg] at hx'; exact absurd hx' (by simp)
-    | some y =>
-      rw [alloc.vec.Vec.getElem?_Nat_eq, hg] at hx'
-      cases Result.ok_injective hx'
-      rfl
-  exact ⟨hget, rfl⟩
-
 private theorem evalOrigin_eq_of_envOrigin {W : World} {Δ : Ctx} {H₁ H₂ : Handles}
     {env1 : nbe.EnvId} {e : U32} (h : H₁.env env1 = H₂.env env1) :
     evalOrigin W Δ H₁ env1 e = evalOrigin W Δ H₂ env1 e := by
@@ -115,11 +97,8 @@ private theorem lam_domain_closure_branch {W G Δ} {en en' : nbe.Engine}
         let (r0, self1) ← Proof.Core.eval fs en env1 d
         match r0 with
         | core.result.Result.Ok val =>
-          let (s1, index_mut_back) ←
-            alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice nbe.Slot)
-              self1.s.vals (UScalar.cast .Usize v)
-          ok (core.result.Result.Ok val,
-            { self1 with s := { self1.s with vals := index_mut_back { s1 with whnf_or_domain := val } } })
+          let self2 ← nbe.region.Engine.set_domain self1 v val
+          ok (r0, self2)
         | core.result.Result.Err _ => ok (r0, self1)) = ok (r, en')) :
     ∃ G', EnginePost W G Δ en en' G' ∧
       match (generalizing := false) r with
@@ -147,15 +126,8 @@ private theorem lam_domain_closure_branch {W G Δ} {en en' : nbe.Engine}
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       exact ⟨G1, hp1, (by receipt)⟩
     | Ok val =>
-      obtain ⟨⟨s1, back⟩, hidx, h⟩ := bind_eq_ok h
+      obtain ⟨_, write, h⟩ := bind_eq_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      obtain ⟨hget1, rfl⟩ := vec_index_mut_usize_slot hidx
-      rw [cast_u32_usize_val] at hget1
-      have hs1Val : s1.val = slot.val := by
-        have hsv0 : (EngineRd en).slotVal v = some slot.val := by simp [Rd.slotVal, hget]
-        have hsv1 := hp1.ext.vals v slot.val hsv0
-        simp only [Rd.slotVal, hget1, Option.map_some, Option.some.injEq] at hsv1
-        exact hsv1
       obtain ⟨D, hD, hscD, huD, hevD⟩ := hevOut
       have hevOrigEq : evalOrigin W Δ G1.handles env1 d = evalOrigin W Δ G.handles env1 d :=
         evalOrigin_eq_of_envOrigin (hp1.ghost.envOrigin henvR)
@@ -167,7 +139,15 @@ private theorem lam_domain_closure_branch {W G Δ} {en en' : nbe.Engine}
       have hevDom : Evidence W G1.locals (G.handles.val v) (.dom a D) :=
         fun Δ' hcur hΔ' => hmkDom (hevD Δ' hcur (hRef Δ' hΔ'))
       have hvOrig1 : G1.handles.val v = G.handles.val v := hp1.ghost.valOrigin hread
-      have hp2 := Inv.setDomain hp1.inv hget1 (hs1Val ▸ hdomSlot) (hread.mono hp1.ext) hD hscA
+      rcases Region.set_domain write with rfl | ⟨guard, s1, hget1, rfl⟩
+      · exact ⟨G1, hp1, D, hD, hscA, huVal, hevDom⟩
+      rw [cast_u32_usize_val] at hget1
+      have hs1Val : s1.val = slot.val := by
+        have hsv0 : (EngineRd en).slotVal v = some slot.val := by simp [Rd.slotVal, hget]
+        have hsv1 := hp1.ext.vals v slot.val hsv0
+        simp only [Rd.slotVal, hget1, Option.map_some, Option.some.injEq] at hsv1
+        exact hsv1
+      have hp2 := Inv.setDomain hp1.inv guard hget1 (hs1Val ▸ hdomSlot) (hread.mono hp1.ext) hD hscA
         (hvOrig1.symm ▸ huVal) (hvOrig1.symm ▸ hevDom)
       exact ⟨G1, hp1.trans hp2, D, hD.mono hp2.ext, hscA, huVal, hevDom⟩
 
@@ -683,8 +663,6 @@ theorem instantiate_step {W : World} {fs : Proof.Core.Functions}
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           exact ⟨G2, hp2, (by receipt)⟩
         | Ok val =>
-          obtain ⟨l', hl', h⟩ := bind_eq_ok h
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           obtain ⟨vr, hvr, hscVr, huVr, hevVr⟩ := hevOut
           have hscInst : ScopedBy (fun k => (CVal.pi d _ body).Below k ∧ va.Below k) vr :=
             fun k ⟨hP, hva⟩ => hscVr k (CEnv.Below.push (CVal.Below.pi_inv hP) hva)
@@ -693,7 +671,13 @@ theorem instantiate_step {W : World} {fs : Proof.Core.Functions}
             fun Δ' hcur hΔ' => .instPi (hevVr Δ' hcur hΔ')
           have hPOrig2 : G2.handles.val p = G.handles.val p := hp2.ghost.valOrigin (.pi hsv henvR)
           have hAOrig2 : G2.handles.val a = G.handles.val a := hp2.ghost.valOrigin haR
-          have hp3 := Inv.setInsts hp2.inv hl' (pack_val hkey)
+          obtain ⟨_, frameMode, h⟩ := bind_eq_ok h
+          split at h
+          · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            exact ⟨G2, hp2, vr, hvr, hscInst, huVr, hevInst⟩
+          obtain ⟨l', hl', h⟩ := bind_eq_ok h
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          have hp3 := Inv.setInsts hp2.inv (Region.idle frameMode (by assumption)) hl' (pack_val hkey)
             ((Reads.pi hsv henvR).mono hp2.ext) (haR.mono hp2.ext) hvr hscInst
             (hPOrig2.symm ▸ hAOrig2.symm ▸ huVr) (hPOrig2.symm ▸ hAOrig2.symm ▸ hevInst)
           exact ⟨G2, hp2.trans hp3, vr, hvr.mono hp3.ext, hscInst, huVr, hevInst⟩
@@ -765,36 +749,28 @@ private theorem lam_domain_closure_branchP {W G Δ} {cl : PureClosures} {own : O
     (h : (if _ : (slot.whnf_or_domain != nbe.NONE) = true then
         MBody.lift (ok (core.result.Result.Ok slot.whnf_or_domain, en))
       else
-        (MBody.call (I := Fin 147)
+        (MBody.call (I := Fin 150)
           (In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In)
           (Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out)
           Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index (en, env1, d)).bind fun p =>
         MBody.lift (let (r0, self1) := p
           match r0 with
           | core.result.Result.Ok val => do
-            let i0 ← lift (UScalar.cast .Usize v)
-            let (s1, index_mut_back) ←
-              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice nbe.Slot)
-                self1.s.vals i0
-            ok (core.result.Result.Ok val,
-              { self1 with s := { self1.s with vals := index_mut_back { s1 with whnf_or_domain := val } } })
+            let self2 ← nbe.region.Engine.set_domain self1 v val
+            ok (r0, self2)
           | core.result.Result.Err _ => ok (r0, self1))).evalWith cc
       (if _ : (slot.whnf_or_domain != nbe.NONE) = true then
         MBody.lift (ok (core.result.Result.Ok slot.whnf_or_domain, en))
       else
-        (MBody.call (I := Fin 147)
+        (MBody.call (I := Fin 150)
           (In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In)
           (Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out)
           Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index (en, env1, d)).bind fun p =>
         MBody.lift (let (r0, self1) := p
           match r0 with
           | core.result.Result.Ok val => do
-            let i0 ← lift (UScalar.cast .Usize v)
-            let (s1, index_mut_back) ←
-              alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice nbe.Slot)
-                self1.s.vals i0
-            ok (core.result.Result.Ok val,
-              { self1 with s := { self1.s with vals := index_mut_back { s1 with whnf_or_domain := val } } })
+            let self2 ← nbe.region.Engine.set_domain self1 v val
+            ok (r0, self2)
           | core.result.Result.Err _ => ok (r0, self1))).entry q = ok ((r, en'), rest)) :
     ∃ G', EnginePost W G Δ en en' G' ∧
       match (generalizing := false) r with
@@ -824,16 +800,8 @@ private theorem lam_domain_closure_branchP {W G Δ} {cl : PureClosures} {own : O
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
       exact ⟨G1, hp1, (by receipt)⟩
     | Ok val =>
-      simp only [lift, bind_ok] at h'
-      obtain ⟨⟨s1, back⟩, hidx, h'⟩ := bind_eq_ok h'
+      obtain ⟨_, write, h'⟩ := bind_eq_ok h'
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-      obtain ⟨hget1, rfl⟩ := vec_index_mut_usize_slot hidx
-      rw [cast_u32_usize_val] at hget1
-      have hs1Val : s1.val = slot.val := by
-        have hsv0 : (EngineRd en).slotVal v = some slot.val := by simp [Rd.slotVal, hget]
-        have hsv1 := hp1.ext.vals v slot.val hsv0
-        simp only [Rd.slotVal, hget1, Option.map_some, Option.some.injEq] at hsv1
-        exact hsv1
       obtain ⟨D, hD, hscD, huD, hevD⟩ := hevOut
       have hevOrigEq : evalOrigin W Δ G1.handles env1 d = evalOrigin W Δ G.handles env1 d :=
         evalOrigin_eq_of_envOrigin (hp1.ghost.envOrigin henvR)
@@ -845,7 +813,15 @@ private theorem lam_domain_closure_branchP {W G Δ} {cl : PureClosures} {own : O
       have hevDom : Evidence W G1.locals (G.handles.val v) (.dom a D) :=
         fun Δ' hcur hΔ' => hmkDom (hevD Δ' hcur (hRef Δ' hΔ'))
       have hvOrig1 : G1.handles.val v = G.handles.val v := hp1.ghost.valOrigin hread
-      have hp2 := Inv.setDomain hp1.inv hget1 (hs1Val ▸ hdomSlot) (hread.mono hp1.ext) hD hscA
+      rcases Region.set_domain write with rfl | ⟨guard, s1, hget1, rfl⟩
+      · exact ⟨G1, hp1, D, hD, hscA, huVal, hevDom⟩
+      rw [cast_u32_usize_val] at hget1
+      have hs1Val : s1.val = slot.val := by
+        have hsv0 : (EngineRd en).slotVal v = some slot.val := by simp [Rd.slotVal, hget]
+        have hsv1 := hp1.ext.vals v slot.val hsv0
+        simp only [Rd.slotVal, hget1, Option.map_some, Option.some.injEq] at hsv1
+        exact hsv1
+      have hp2 := Inv.setDomain hp1.inv guard hget1 (hs1Val ▸ hdomSlot) (hread.mono hp1.ext) hD hscA
         (hvOrig1.symm ▸ huVal) (hvOrig1.symm ▸ hevDom)
       exact ⟨G1, hp1.trans hp2, D, hD.mono hp2.ext, hscA, huVal, hevDom⟩
 
@@ -968,13 +944,13 @@ private theorem ty_pi_slow_pathP {W G Δ} {cl : PureClosures} {own : Option Inpu
     (hleg : AllReplies (LegalReply cl own) q)
     (hinv : Inv W G Δ en) (htyR : TyRep (EngineRd en) t tc)
     (hbel : tc.Below en.d.val) (hallow : tyAllows G.handles Δ t)
-    (hbody : ((MBody.call (I := Fin 147)
+    (hbody : ((MBody.call (I := Fin 150)
         (In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In)
         (Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out)
         Leap.Host.Twin.Body.Kernel.nbe.Engine.ty_value.index (en, t)).bind fun p0 =>
       core.result.Result.rec
         (fun val =>
-          (MBody.call (I := Fin 147)
+          (MBody.call (I := Fin 150)
             (In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In)
             (Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out)
             Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf.index (p0.2, val)).bind fun p1 =>
@@ -991,13 +967,13 @@ private theorem ty_pi_slow_pathP {W G Δ} {cl : PureClosures} {own : Option Inpu
               | _ => ok (core.result.Result.Ok none, self2)
             | core.result.Result.Err e => ok (core.result.Result.Err e, self2)))
         (fun e => MBody.lift (ok (core.result.Result.Err e, p0.2))) p0.1).evalWith cc
-      ((MBody.call (I := Fin 147)
+      ((MBody.call (I := Fin 150)
         (In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In)
         (Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out)
         Leap.Host.Twin.Body.Kernel.nbe.Engine.ty_value.index (en, t)).bind fun p0 =>
       core.result.Result.rec
         (fun val =>
-          (MBody.call (I := Fin 147)
+          (MBody.call (I := Fin 150)
             (In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In)
             (Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out)
             Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf.index (p0.2, val)).bind fun p1 =>
@@ -1482,8 +1458,6 @@ theorem instantiate_stepP {W : World} {cl : PureClosures} {own : Option InputId}
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
           exact ⟨G2, hp2, (by receipt)⟩
         | Ok val =>
-          obtain ⟨l', hl', h'⟩ := bind_eq_ok h'
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
           obtain ⟨vr, hvr, hscVr, huVr, hevVr⟩ := hevOut
           have hscInst : ScopedBy (fun k => (CVal.pi d _ body).Below k ∧ va.Below k) vr :=
             fun k ⟨hP, hva⟩ => hscVr k (CEnv.Below.push (CVal.Below.pi_inv hP) hva)
@@ -1492,7 +1466,13 @@ theorem instantiate_stepP {W : World} {cl : PureClosures} {own : Option InputId}
             fun Δ' hcur hΔ' => .instPi (hevVr Δ' hcur hΔ')
           have hPOrig2 : G2.handles.val p = G.handles.val p := hp2.ghost.valOrigin (.pi hsv henvR)
           have hAOrig2 : G2.handles.val a = G.handles.val a := hp2.ghost.valOrigin haR
-          have hp3 := Inv.setInsts hp2.inv hl' (pack_val hkey)
+          obtain ⟨_, frameMode, h'⟩ := bind_eq_ok h'
+          split at h'
+          · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+            exact ⟨G2, hp2, vr, hvr, hscInst, huVr, hevInst⟩
+          obtain ⟨l', hl', h'⟩ := bind_eq_ok h'
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+          have hp3 := Inv.setInsts hp2.inv (Region.idle frameMode (by assumption)) hl' (pack_val hkey)
             ((Reads.pi hsv henvR).mono hp2.ext) (haR.mono hp2.ext) hvr hscInst
             (hPOrig2.symm ▸ hAOrig2.symm ▸ huVr) (hPOrig2.symm ▸ hAOrig2.symm ▸ hevInst)
           exact ⟨G2, hp2.trans hp3, vr, hvr.mono hp3.ext, hscInst, huVr, hevInst⟩

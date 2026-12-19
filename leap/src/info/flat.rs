@@ -299,6 +299,10 @@ struct InstRec {
     module: u32,
 }
 
+// Section byte lengths fit in u32, so a count of u32s has a spare high bit.
+// When set, the span starts with the priority's words and prio gives their count.
+const WIDE_PRIORITY: u32 = 1 << 31;
+
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct AddedRec {
@@ -868,12 +872,18 @@ impl FlatInfo {
 
     #[inline]
     pub(super) fn inst_get(&self, i: usize) -> Option<InstRef<'_>> {
-        let r = *self.slice::<InstRec>(SEC_INSTANCES).get(i)?;
+        let r = self.slice::<InstRec>(SEC_INSTANCES).get(i)?;
+        let span = self.u32_pool([r.synth_start, r.synth_len & !WIDE_PRIORITY]);
+        let (prio, synth_order) = if r.synth_len & WIDE_PRIORITY == 0 {
+            (std::slice::from_ref(&r.prio), span)
+        } else {
+            span.split_at(r.prio as usize)
+        };
         Some(InstRef {
             name: Name(r.name),
             class: Name(r.class),
-            prio: r.prio,
-            synth_order: self.u32_pool([r.synth_start, r.synth_len]),
+            prio,
+            synth_order,
             scope: (r.scope != u32::MAX).then_some(Name(r.scope)),
             module: r.module,
         })
@@ -1277,7 +1287,7 @@ impl SparseCasesOnRef<'_> {
 pub struct InstRef<'a> {
     pub name: Name,
     pub class: Name,
-    pub prio: u32,
+    pub prio: &'a [u32],
     pub synth_order: &'a [u32],
     pub scope: Option<Name>,
     pub module: u32,
@@ -2127,7 +2137,7 @@ impl InstVec {
             Some(InstRef {
                 name: e.name,
                 class: e.class,
-                prio: e.prio,
+                prio: e.prio.words(),
                 synth_order: &e.synth_order,
                 scope: e.scope,
                 module: e.module,
@@ -2593,13 +2603,19 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
     // Instances
     let inst_recs: Vec<InstRec> = info.instances.iter().map(|e| {
         let synth_start = u32_pool.len() as u32;
+        let (prio, flag) = if let &[word] = e.prio {
+            (word, 0)
+        } else {
+            u32_pool.extend_from_slice(e.prio);
+            (e.prio.len() as u32, WIDE_PRIORITY)
+        };
         u32_pool.extend_from_slice(e.synth_order);
         InstRec {
             name: e.name.0,
             class: e.class.0,
-            prio: e.prio,
+            prio,
             synth_start,
-            synth_len: e.synth_order.len() as u32,
+            synth_len: (u32_pool.len() as u32 - synth_start) | flag,
             scope: e.scope.map_or(u32::MAX, |s| s.0),
             module: e.module,
         }
@@ -2940,7 +2956,13 @@ fn validate_elab_contents(flat: &FlatInfo, path: &Path) -> Result<(), String> {
         }
     }
     for r in inst_recs {
-        check_range(r.synth_start, r.synth_len, u32_pool_len, "inst synth_order")?;
+        let len = r.synth_len & !WIDE_PRIORITY;
+        check_range(r.synth_start, len, u32_pool_len, "inst synth_order")?;
+        if r.synth_len & WIDE_PRIORITY != 0
+            && (r.prio < 2 || r.prio > len || flat.u32_pool([r.synth_start, len])[0] == 0)
+        {
+            return Err(format!("{}: invalid wide instance priority", path.display()));
+        }
     }
     for r in added_recs {
         let tag = r.tag_and_flags & 0xff;
@@ -3489,11 +3511,11 @@ mod tests {
         let inst1 = names.of("Inst1");
         let scope_ns = names.of("MyScope");
         let rec_i0 = crate::record::Record::Instance {
-            name: inst0, class: Some(Name(100)), priority: 1000, synth_order: vec![],
+            name: inst0, class: Some(Name(100)), priority: 1000.into(), synth_order: vec![],
             scope: None, keys: vec!["const:Class:0".into()],
         };
         let rec_i1 = crate::record::Record::Instance {
-            name: inst1, class: Some(Name(100)), priority: 500, synth_order: vec![1, 0],
+            name: inst1, class: Some(Name(100)), priority: num_bigint::BigUint::from((1u128 << 64) + 99).into(), synth_order: vec![1, 0],
             scope: Some(scope_ns), keys: vec!["const:Class:0".into()],
         };
         info.apply_record(&mut names, &rec_i0, 1, None, false);
@@ -3577,6 +3599,8 @@ mod tests {
         // Verify instances, RedIndex, and NamespaceIndex.
         assert_eq!(r1.instances.len(), 2);
         assert_eq!(r1.instances.at(0).synth_order, &[] as &[u32]);
+        assert_eq!(r1.instances.at(0).prio, &[1000]);
+        assert_eq!(r1.instances.at(1).prio, &[1, 0, 99]);
         assert_eq!(r1.instances.at(1).synth_order, &[1, 0]);
         assert_eq!(r1.red(Name(300)), Red::Irreducible);
         assert_eq!(r1.namespace_modules(Name(301)).collect::<Vec<_>>(), vec![2, 1]);
@@ -3651,7 +3675,7 @@ mod tests {
 
         let mut info = Info::default();
         let inst_rec = |name| crate::record::Record::Instance {
-            name, class: Some(cls), priority: 1000, synth_order: vec![],
+            name, class: Some(cls), priority: 1000.into(), synth_order: vec![],
             scope: None, keys: vec!["const:MyClass:0".into()],
         };
         let red_rec = |status: &str| crate::record::Record::Reducibility {
@@ -3864,8 +3888,8 @@ mod tests {
         let base_recs = vec![
             (0u32, Record::Reducibility { name: n_red, status: "reducible".into(), scope: None }),
             (0, Record::Reducibility { name: n_red, status: "irreducible".into(), scope: Some(n_scope) }),
-            (0, Record::Instance { name: n_inst1, class: Some(n_cls), priority: 100, synth_order: vec![0], scope: None, keys: vec!["const:My.Class:0".into()] }),
-            (0, Record::Instance { name: n_sinst1, class: Some(n_cls), priority: 50, synth_order: vec![], scope: Some(n_scope), keys: vec!["const:My.Class:0".into()] }),
+            (0, Record::Instance { name: n_inst1, class: Some(n_cls), priority: 100.into(), synth_order: vec![0], scope: None, keys: vec!["const:My.Class:0".into()] }),
+            (0, Record::Instance { name: n_sinst1, class: Some(n_cls), priority: 50.into(), synth_order: vec![], scope: Some(n_scope), keys: vec!["const:My.Class:0".into()] }),
             (0, Record::DefaultInstance { name: n_inst1, class: n_cls, priority: 100 }),
             (0, Record::Alias { name: n_alias, target: n_tgt1 }),
             (0, Record::Tag(Tag::Namespace, n_ns1)),
@@ -3876,8 +3900,8 @@ mod tests {
         ];
         let suffix_recs = vec![
             (1u32, Record::Reducibility { name: n_red, status: "irreducible".into(), scope: None }),
-            (1, Record::Instance { name: n_inst2, class: Some(n_cls), priority: 200, synth_order: vec![0, 1], scope: None, keys: vec!["const:My.Class:0".into()] }),
-            (1, Record::Instance { name: n_sinst2, class: Some(n_cls), priority: 80, synth_order: vec![], scope: Some(n_scope), keys: vec!["const:My.Class:0".into()] }),
+            (1, Record::Instance { name: n_inst2, class: Some(n_cls), priority: 200.into(), synth_order: vec![0, 1], scope: None, keys: vec!["const:My.Class:0".into()] }),
+            (1, Record::Instance { name: n_sinst2, class: Some(n_cls), priority: 80.into(), synth_order: vec![], scope: Some(n_scope), keys: vec!["const:My.Class:0".into()] }),
             (1, Record::DefaultInstance { name: n_inst2, class: n_cls, priority: 200 }),
             (1, Record::Alias { name: n_alias, target: n_tgt2 }),
             (1, Record::Tag(Tag::Namespace, n_ns2)),
@@ -4028,7 +4052,7 @@ mod tests {
                 &Record::Instance {
                     name: inst_name,
                     class: Some(n_cls),
-                    priority: 100,
+                    priority: 100.into(),
                     synth_order: vec![],
                     scope: None,
                     keys: vec![format!("const:My.IdxK{i}:0")],

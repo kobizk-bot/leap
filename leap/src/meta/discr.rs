@@ -2337,10 +2337,9 @@ impl Meta {
         }
         Ok(out)
     }
-    /// Lean's `mkPath` for a pattern (metavariables are wildcards; instance arguments, proofs and
-    /// implicit arguments that are not types too).
-    /// The path of a pattern (Lean's `mkPath`): arguments `ignoreArg` drops become stars.
-    pub fn dt_path(&mut self, e: Expr) -> R<Vec<Key>> {
+    /// Lean's `DiscrTree.mkPath`. Local simp proofs use `noIndexAtArgs`: applications have one
+    /// wildcard per argument, and projections and arrows still index their receiver or domain.
+    pub fn dt_path(&mut self, e: Expr, no_index_at_args: bool) -> R<Vec<Key>> {
         self.with_transparency(T::Reducible, |m| {
             let mut keys = Vec::new();
             let mut todo = vec![(e, false)];
@@ -2386,7 +2385,13 @@ impl Meta {
                     continue;
                 }
                 let r = m.dt_reduce(e, was_root)?;
+                // Lean's `pushArgs` infers the function type even when it will mask the arguments.
                 let infos = m.fun_info(m.st.app_fn(r), nargs as usize)?;
+                if no_index_at_args {
+                    // `pushArgs` puts these stars ahead of the projection receiver on the work list.
+                    keys.extend(std::iter::repeat_n(Key::Star, nargs as usize));
+                    continue;
+                }
                 for (i, a) in (0..nargs as usize).rev().zip(args) {
                     let ign = m.dt_ignore_arg(a, infos.get(i).map(|p| p.bi))?;
                     todo.push((a, ign));
@@ -2729,8 +2734,8 @@ mod tests {
         let alias_app = m.st.app(f_e, alias_e);
 
         let mut trie = Trie::new();
-        let root_keys = m.dt_path(root_app).unwrap();
-        let alias_keys = m.dt_path(alias_app).unwrap();
+        let root_keys = m.dt_path(root_app, false).unwrap();
+        let alias_keys = m.dt_path(alias_app, false).unwrap();
         assert_eq!(root_keys, alias_keys);
         assert!(root_keys.contains(&Key::FVar(root_id, 0)));
 

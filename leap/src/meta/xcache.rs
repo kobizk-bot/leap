@@ -333,7 +333,8 @@ impl Meta {
                     }
                 }
                 crate::info::InstanceScopeAction::Local(n, prio) => {
-                    toks.extend([2, event.after as u32, n.0, *prio]);
+                    toks.extend([2, event.after as u32, n.0, prio.words().len() as u32]);
+                    toks.extend_from_slice(prio.words());
                 }
                 crate::info::InstanceScopeAction::Erase(n) => {
                     toks.extend([3, n.0]);
@@ -351,8 +352,10 @@ impl Meta {
                 }
             }
             toks.push(u32::MAX - 3);
-            for &(n, prio) in &self.local_insts {
-                toks.extend([n.0, prio]);
+            toks.push(self.local_insts.len() as u32);
+            for (n, prio) in &self.local_insts {
+                toks.extend([n.0, prio.words().len() as u32]);
+                toks.extend_from_slice(prio.words());
             }
             toks.push(u32::MAX - 3);
             toks.extend(self.erased_insts.iter().map(|n| n.0));

@@ -151,8 +151,7 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// An attribute `apply_attr` has no case for, named `name`: a simp set the imports register (Lean's
-    /// `register_simp_attr`) is applied as `simp` is, and other attributes use their registered Lean handler.
+    /// Apply `mkSimpAttr`'s handler as for `simp`, and run other attributes through their Lean handlers.
     pub(super) fn other_attr(&mut self, decl: Name, inst: &Syntax, name: &str) -> R<()> {
         let n = self.m.n(name);
         match self.dependency_attribute(n) {
@@ -318,7 +317,7 @@ impl<C: Core> Elab<C> {
         };
         for proof in proofs {
             let pv = self.m.st().cnst(proof, &us);
-            let Some((keys, perm)) = self.thm_keys(pv, super::simp::SimpCfg::global_index(), Default::default())? else { return err("Unexpected kind of simp theorem") };
+            let Some((keys, perm)) = self.thm_keys(pv, super::simp::SimpCfg::global_index(), Default::default(), false)? else { return err("Unexpected kind of simp theorem") };
             self.warn_simp_head(keys.first().copied())?;
             let keys = keys.iter().map(|&k| self.key_string(k)).collect::<R<Vec<_>>>()?;
             let rfl = self.m.info().defeq.contains(&proof);
@@ -446,4 +445,18 @@ impl<C: Core> Elab<C> {
             result
         })
     }
+}
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn registered_simp_handlers_use_their_own_extensions() {
+    use super::lean_meta::{AttrKind, set_imports};
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        set_imports(&["Lean".into()]);
+        let mut e = Elab::new(crate::meta::Meta::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+        for (attr, expected) in [("simp", Some(AttrKind::Simp)), ("seval", Some(AttrKind::Simp)), ("inline", Some(AttrKind::Other)), ("missing_attr", None)] {
+            let name = e.m.n(attr);
+            assert_eq!(e.dependency_attribute(name), expected, "{attr}");
+        }
+    }).unwrap().join().unwrap();
 }

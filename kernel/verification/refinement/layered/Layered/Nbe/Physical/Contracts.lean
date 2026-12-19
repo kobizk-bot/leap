@@ -23,6 +23,68 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.Refinement.Le
 
 namespace Layered.Nbe.Physical
 
+theorem Region.idle {en : nbe.Engine} {b : Bool} (flag : nbe.region.Engine.in_region en = ok b)
+    (off : ¬ b = true) : en.region = none := by
+  cases eq : en.region with
+  | none => rfl
+  | some f =>
+    rw [nbe.region.Engine.in_region, eq] at flag
+    exact False.elim (off (Result.ok_injective flag).symm)
+
+theorem Region.present {en : nbe.Engine} {b : Bool} (flag : nbe.region.Engine.in_region en = ok b)
+    (on : b = true) : en.region ≠ none := by
+  intro eq
+  rw [nbe.region.Engine.in_region, eq, on] at flag
+  cases Result.ok_injective flag
+
+theorem Region.trial_key {W G Δ} {en : nbe.Engine} {env : nbe.EnvId} {σ}
+    (hinv : Inv W G Δ en) (rep : EnvRep (EngineRd en) env σ) (ge : env ≥ en.first_trial_env) :
+    en.first_trial_env ≠ nbe.NONE := by
+  intro h
+  have lt := env_slot_lt_max hinv.clearable rep.node.choose_spec.1
+  have eq : nbe.NONE.val = U32.max := by
+    simp [nbe.NONE, core.num.U32.MAX, U32.max, U32.numBits, U32.rMax]
+  rw [h] at ge
+  exact Nat.not_lt_of_ge (show nbe.NONE.val ≤ env.val from ge) (eq.symm ▸ lt)
+
+/-- Close an observation or update its trial table. The effects are discharged
+relative to the caller, since the trial's own boundary may be reset here. -/
+theorem EnginePost.controlAfter {W G Δ G'} {en mid out : nbe.Engine}
+    (post : EnginePost W G Δ en mid G')
+    (shape : out = { mid with
+      admission := out.admission, in_whnf := out.in_whnf
+      first_trial_env := out.first_trial_env, trial_evals := out.trial_evals })
+    (valid : TrialEvalsOK W G' out) (trial : Region.Trial en out)
+    (active : Region.Active en out) : EnginePost W G Δ en out G' := by
+  rw [shape] at valid trial active ⊢
+  refine ⟨?_, post.ext, post.ghost, post.sameEnv, post.sameT, post.samePacked, post.sameExtra,
+    post.sameDeclMeta, post.sameKnown, post.sameLocalsVec, post.sameContext, post.sameGeneration,
+    post.sameParams, post.sameScope, post.sameUnsafe, post.sameSynContext, post.sameD, post.sameNative,
+    post.sameVerdictKnown, ⟨post.effect.idle, post.effect.wasIdle, trial, active, post.effect.fresh⟩⟩
+  have h := post.inv
+  exact {
+    world := h.world.of_same_static rfl rfl rfl rfl rfl rfl rfl
+    binders := h.binders
+    intern := h.intern
+    reverseKeys := h.reverseKeys
+    levels := h.levels
+    clearable := h.clearable
+    localEvalClearable := h.localEvalClearable
+    cache := h.cache
+    valsRead := h.valsRead
+    envsRead := h.envsRead
+    envOrigin := h.envOrigin
+    valsClass := h.valsClass
+    closureOrigin := h.closureOrigin
+    neuOrigin := h.neuOrigin
+    localHead := h.localHead
+    frame := frame_mono h.frame (.refl _ _) rfl rfl rfl rfl
+    localEval := h.localEval
+    trialEvals := valid
+    spinesPos := h.spinesPos
+    extra := h.extra.mono (.refl _) (.refl _ _) }
+
+
 /-! ### 1. Non-Mutual Helper Specifications -/
 
 theorem add_arity_val {a b c : Usize} (h : nbe.add_arity a b = ok c) :
@@ -115,7 +177,9 @@ theorem Inv.of_heartbeatP {W G Δ} {en en' : nbe.Engine}
   exact hinv.of_control (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
     (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
     (by rw [he]) (by rw [he]; exact hinv.trialEvals)
-    (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
+    (by rw [he]) (by rw [he])
+    (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
+    (by rw [he]; exact .growth (.refl _))
 
 /-- `charge_probe_spec` over the twin's pure core: `Layered.Nbe.charge_probe_specP` fixes every
 field outside `budget`, `probe`, `aborted`, and `failure`, so `Inv.of_control` transfers the
@@ -129,7 +193,9 @@ theorem charge_probe_specP {W G Δ} {en en' : nbe.Engine} {r : core.result.Resul
   exact hinv.of_control (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
     (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
     (by rw [he]) (by rw [he]; exact hinv.trialEvals)
-    (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
+    (by rw [he]) (by rw [he])
+    (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he]) (by rw [he])
+    (by rw [he]; exact .growth (.refl _))
 
 theorem projection_error_spec {W G Δ} {en en' : nbe.Engine} {s : nbe.V} {n i : U32} {msg : Str}
     {f : nbe.Fail} (hinv : Inv W G Δ en)
@@ -712,10 +778,11 @@ def NeutralWhnfSpec (W : World)
     (fn : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) : Prop :=
   ∀ {G Δ} {en en' : nbe.Engine} {v : nbe.V} {slot : nbe.Slot} {hd : nbe.Head} {sp : U32}
     {a : CVal} {r : core.result.Result nbe.V nbe.Fail},
-    Inv W G Δ en → en.s.vals.val[v.val]? = some slot → slot.val = .Neutral hd sp →
+    Inv W G Δ { en with in_whnf := false } → en.region = none → en.in_whnf = true →
+    en.s.vals.val[v.val]? = some slot → slot.val = .Neutral hd sp →
     ReadsVal (EngineRd en) v a → a.Below en.d.val → (G.handles.val v).Allows Δ →
     fn en v = ok (r, en') →
-    WhnfResult W G Δ en en' v a r
+    WhnfResult W G Δ { en with in_whnf := false } en' v a r
 
 /-- `whnf_walk` in either mode: a successor scan stops at a successor and stamps nothing. -/
 def WhnfWalkSpec (W : World)
@@ -733,46 +800,62 @@ def ObserveWhnfSpec (W : World)
   ∀ {G Δ} {en en' : nbe.Engine} {v : nbe.V} {nm : U32} {start : Usize}
     {slot : nbe.Slot} {hd : nbe.Head} {sp : U32}
     {a : CVal} {r : core.result.Result nbe.V nbe.Fail},
-    Inv W G Δ en → en.s.vals.val[v.val]? = some slot → slot.val = .Neutral hd sp →
+    Inv W G Δ { en with in_whnf := false } → en.region = none → en.in_whnf = true →
+    en.s.vals.val[v.val]? = some slot → slot.val = .Neutral hd sp →
     ReadsVal (EngineRd en) v a → a.Below en.d.val → (G.handles.val v).Allows Δ →
     fn en v nm start = ok (r, en') →
-    WhnfResult W G Δ en en' v a r
+    WhnfResult W G Δ { en with in_whnf := false } en' v a r
 
-def TrailOK (W : World) (G : Ghost) (en : nbe.Engine) (cur : nbe.V) (aCur : CVal)
-    (trail : List nbe.V) : Prop :=
-  ∀ node ∈ trail,
-    ∃ sl h0 sp0 a0, en.s.vals.val[node.val]? = some sl ∧ sl.val = .Neutral h0 sp0 ∧
-      ReadsVal (EngineRd en) node a0 ∧ ScopedBy a0.Below aCur ∧
-      UsableBy (G.handles.val node) (G.handles.val cur) ∧
-      Evidence W G.locals (G.handles.val node) (.whnf a0 aCur)
+/-- Before admission the loop extends its caller. Once it owns the frame,
+the stable reference point is the store at opening. Suffix IDs at intermediate
+iterations need not survive the next checkpoint. -/
+def WalkState (W : World) (Δ : Ctx) (start : nbe.Engine) (initial : Ghost)
+    (owned : Bool) (en : nbe.Engine) (G : Ghost) : Prop :=
+  if owned then
+    ∃ mark saved first active, EnginePost W initial Δ start mark saved ∧
+      start.region = none ∧ mark.region = none ∧ mark.first_trial_env = nbe.NONE ∧
+      Region.Marks mark.s first ∧ Region.Marks mark.s active ∧
+      en.region = some active ∧ Region.Prefix mark.s en.s ∧
+      EnginePost W saved Δ { mark with region := some first } en G
+  else EnginePost W initial Δ start en G
+
+abbrev WhnfTrail := smallvec.SmallVec (Array nbe.V 8#usize) nbe.V
+abbrev WalkAnswer := (core.result.Result nbe.V nbe.Fail) × nbe.Engine × Bool × WhnfTrail
+
+def WalkResult (W : World) (Δ : Ctx) (start : nbe.Engine) (initial G : Ghost)
+    (cur : nbe.V) (a : CVal) (out : WalkAnswer) : Prop :=
+  ∃ G', WalkState W Δ start initial out.2.2.1 out.2.1 G' ∧ LocalTable.Grows G.locals G'.locals ∧
+    match out.1 with
+    | .Err err => FailureIn W G' Δ out.2.1 err
+    | .Ok res =>
+      ∃ b, ReadsVal (EngineRd out.2.1) res b ∧ ScopedBy a.Below b ∧
+        UsableBy (G.handles.val cur) (G'.handles.val res) ∧
+        Evidence W G'.locals (G.handles.val cur) (.whnf a b) ∧
+        TrailOK W G' out.2.1 res b out.2.2.2.data.val
+
+def WhnfWalkInnerSpec (W : World)
+    (fn : nbe.Engine → nbe.V → Bool → Bool → WhnfTrail → Result WalkAnswer) : Prop :=
+  ∀ {G Δ} {en : nbe.Engine} {v : nbe.V} {scanning : Bool} {trail : WhnfTrail}
+    {slot : nbe.Slot} {hd : nbe.Head} {sp : U32} {a : CVal} {out : WalkAnswer},
+    Inv W G Δ en → en.s.vals.val[v.val]? = some slot → slot.val = .Neutral hd sp →
+    ReadsVal (EngineRd en) v a → a.Below en.d.val → (G.handles.val v).Allows Δ →
+    TrailOK W G en v a trail.data.val →
+    fn en v scanning false trail = ok out →
+    WalkResult W Δ en G G v a out
 
 def WhnfWalkLoop0Spec (W : World)
-    (fn : nbe.Engine → nbe.V → Bool → nbe.V → nbe.V → Usize → Usize →
-      smallvec.SmallVec (Array nbe.V 8#usize) nbe.V →
-      env.Environment → synthetic.Context →
-      Result (_root_.Sum (nbe.Engine × nbe.V × nbe.V × Usize × Usize ×
-        smallvec.SmallVec (Array nbe.V 8#usize) nbe.V × U32)
-        ((core.result.Result nbe.V nbe.Fail) × nbe.Engine))) : Prop :=
-  ∀ {G Δ} {en : nbe.Engine} {v0 cur tortoise : nbe.V} {scanning : Bool}
-    {power steps : Usize}
-    {trail : smallvec.SmallVec (Array nbe.V 8#usize) nbe.V}
-    {e1 : env.Environment} {c1 : synthetic.Context}
-    {slot : nbe.Slot} {hd : nbe.Head} {sp : U32} {aCur : CVal}
-    {out : _root_.Sum (nbe.Engine × nbe.V × nbe.V × Usize × Usize ×
-      smallvec.SmallVec (Array nbe.V 8#usize) nbe.V × U32)
-      ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)},
-    Inv W G Δ en → en.s.vals.val[cur.val]? = some slot → slot.val = .Neutral hd sp →
+    (fn : nbe.V → nbe.Engine → nbe.V → Bool → Bool → WhnfTrail → Usize → nbe.V →
+      Usize → Usize → env.Environment → synthetic.Context → Result WalkAnswer) : Prop :=
+  ∀ {initial G Δ} {start en : nbe.Engine} {v0 cur tortoise : nbe.V} {scanning owned : Bool}
+    {power steps entry : Usize} {trail : WhnfTrail} {e1 : env.Environment} {c1 : synthetic.Context}
+    {slot : nbe.Slot} {hd : nbe.Head} {sp : U32} {aCur : CVal} {out : WalkAnswer},
+    WalkState W Δ start initial owned en G →
+    en.s.vals.val[cur.val]? = some slot → slot.val = .Neutral hd sp →
     ReadsVal (EngineRd en) cur aCur → aCur.Below en.d.val → (G.handles.val cur).Allows Δ →
+    ((EngineRd en).slotVal tortoise).isSome →
     TrailOK W G en cur aCur trail.data.val →
-    fn en v0 scanning cur tortoise power steps trail e1 c1 = ok out →
-    (∀ res en', out = _root_.Sum.inr (res, en') →
-      ∃ G' err, res = core.result.Result.Err err ∧ EnginePost W G Δ en en' G' ∧ FailureIn W G' Δ en' err) ∧
-    (∀ en' res tort' pow' stp' trail' u, out = _root_.Sum.inl (en', res, tort', pow', stp', trail', u) →
-      ∃ G' b, EnginePost W G Δ en en' G' ∧
-        ReadsVal (EngineRd en') res b ∧ ScopedBy aCur.Below b ∧
-        UsableBy (G.handles.val cur) (G'.handles.val res) ∧
-        Evidence W G'.locals (G.handles.val cur) (.whnf aCur b) ∧
-        TrailOK W G' en' res b trail'.data.val)
+    fn cur en v0 scanning owned trail entry tortoise power steps e1 c1 = ok out →
+    WalkResult W Δ start initial G cur aCur out
 
 /-! ### 4. Batch A1 Component Contracts (`eval_let`, `apply_many`, `eval_lam_args`, `eval_app*`) -/
 
@@ -1781,10 +1864,10 @@ def NativeArithmeticSpec (W : World)
 
 def IncrementOperandLoopSpec (W : World)
     (fn : nbe.Engine → nbe.V → U32 → nbe.V → nbe.V →
-      alloc.vec.Vec (nbe.V × nbe.V) → Bool → U32 → env.Environment → synthetic.Context →
+      alloc.vec.Vec (nbe.V × nbe.V) → Bool → env.Environment → synthetic.Context →
       Result ((core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail) × nbe.Engine)) : Prop :=
   ∀ {G Δ} {en en' : nbe.Engine} {root : nbe.V} {add : U32} {one cur : nbe.V}
-    {pending : alloc.vec.Vec (nbe.V × nbe.V)} {stamp_root : Bool} {i : U32}
+    {pending : alloc.vec.Vec (nbe.V × nbe.V)} {stamp_root : Bool}
     {e1 : env.Environment} {c1 : synthetic.Context}
     {origRoot : nbe.V} {aOrig aRoot aCur vOne : CVal}
     {r : core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail},
@@ -1798,7 +1881,7 @@ def IncrementOperandLoopSpec (W : World)
     ScopedBy aRoot.Below aCur → UsableBy (G.handles.val root) (G.handles.val cur) →
     Evidence W G.locals (G.handles.val root) (.whnf aRoot aCur) →
     PendingChain W G en add one vOne origRoot aOrig root aRoot pending.val.reverse →
-    fn en root add one cur pending stamp_root i e1 c1 = ok (r, en') →
+    fn en root add one cur pending stamp_root e1 c1 = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
       | .Err f => FailureIn W G' Δ en' f
@@ -3020,16 +3103,21 @@ abbrev ProbeSpinesErrRet :=
   (alloc.vec.Vec (U32 × U32)) × (table.Table nbe.V) × (table.Table nbe.V) ×
   (alloc.vec.Vec (Option nbe.V)) × U32 × Bool × nbe.Known × limits.Config × (Option Bool) × Bool ×
   nbe.Native × Option U32 × U32 × U32 × U32 × limits.Budget × nbe.reduction.Admission × Bool × U32 ×
-  (alloc.vec.Vec nbe.reduction.Evaluation) × Bool × (Option nbe.Failure) ×
+  (alloc.vec.Vec nbe.reduction.Evaluation) × Usize × (Option nbe.region.RegionFrame) ×
+  (std.collections.hash.map.HashMap U64 Unit rustc_hash.FxBuildHasher alloc.alloc.Global) ×
+  (std.collections.hash.map.HashMap U32 U64 rustc_hash.FxBuildHasher alloc.alloc.Global) ×
+  (std.collections.hash.map.HashMap (Bool × U32 × nbe.EnvId × U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global) ×
+  Bool × (Option nbe.Failure) ×
   (core.ops.range.Range Usize) × (core.ops.range.Range Usize → core.ops.range.Range Usize)
 
 def probeSpinesErrEngine (t : ProbeSpinesErrRet) : nbe.Engine :=
-  let (_, t1, s4, s5, s5b, e, c, s6, v3, v4, v5, t2, t3, v6, i2, b1, k, cf, o, b2, mode, wanted, i3, i4, i5, b3, a, b4, i6, v7, b5, fail0, _, _) := t
+  let (_, t1, s4, s5, s5b, e, c, s6, v3, v4, v5, t2, t3, v6, i2, b1, k, cf, o, b2, mode, wanted, i3, i4, i5, b3, a, b4, i6, v7, threshold, region, fps, keys, closures, b5, fail0, _, _) := t
   { t := t1, packed := s4, extra := s5, decl_meta := s5b, env := e, context := c, s := s6,
     params := v3, locals := v4, local_binders := v5, local_infer := t2, local_eval := t3,
     local_values := v6, scope := i2, unsafe_ := b1, known := k, config := cf,
     string_expansion_supported := o, eager := b2, native := mode, wanted := wanted, d := i3, depth := i4, depth_limit := i5,
     budget := b3, admission := a, in_whnf := b4, first_trial_env := i6, trial_evals := v7,
+    region_at := threshold, region, dropped_whnf_fps := fps, region_subst_keys := keys, closures,
     probe := none, aborted := b5, failure := fail0 }
 
 def ProbeSpinesLoopSpec (W : World)
@@ -3289,7 +3377,7 @@ def ConvStepSpec (W : World)
             (Derives W Δ' (.conv ax ay) ∨ Derives W Δ' (.conv ay ax))
 
 def ConvClosureSpec (W : World)
-    (fn : nbe.Engine.conv.closure → nbe.Engine →
+    (fn : nbe.Engine.conv_inner.closure → nbe.Engine →
       Result ((core.result.Result nbe.Step nbe.Fail) × nbe.Engine)) : Prop :=
   ∀ {G Δ} {en en' : nbe.Engine} {x y : nbe.V} {ax ay : CVal}
     {r : core.result.Result nbe.Step nbe.Fail},
@@ -3312,51 +3400,62 @@ def ConvClosureSpec (W : World)
             (Derives W Δ' (.conv va vb) ∨ Derives W Δ' (.conv vb va)) →
             (Derives W Δ' (.conv ax ay) ∨ Derives W Δ' (.conv ay ax))
 
+/-- Conversion carries the implication from the current pair back to each visited pair.
+A rollback may discard an implication but cannot reinterpret its key after ID reuse. -/
+def VisitedPair (W : World) (R : Rd) (G : Ghost) (x y : nbe.V) (a b : CVal) (key : U64) : Prop :=
+  ∃ (u v : nbe.V) (p q : CVal), key.val = u.val * 2 ^ 32 + v.val ∧
+    ReadsVal R u p ∧ ReadsVal R v q ∧
+    UsableBy ((G.handles.val u).join (G.handles.val v)) ((G.handles.val x).join (G.handles.val y)) ∧
+    ∀ Δ, LocalsExtends (G.locals Δ.context) Δ.locals →
+      ((G.handles.val u).join (G.handles.val v)).Allows Δ →
+      (Derives W Δ (.conv a b) ∨ Derives W Δ (.conv b a)) →
+      (Derives W Δ (.conv p q) ∨ Derives W Δ (.conv q p))
+
+abbrev ConvTrail := smallvec.SmallVec (Array U64 4#usize) U64
+abbrev ConvAnswer := (core.result.Result Bool nbe.Fail) × nbe.Engine × Bool × ConvTrail
+
+def ConvWalkResult (W : World) (Δ : Ctx) (start : nbe.Engine) (initial G : Ghost)
+    (x y : nbe.V) (a b : CVal) (out : ConvAnswer) : Prop :=
+  ∃ G', WalkState W Δ start initial out.2.2.1 out.2.1 G' ∧ LocalTable.Grows G.locals G'.locals ∧
+    match out.1 with
+    | .Err err => FailureIn W G' Δ out.2.1 err
+    | .Ok verdict =>
+      (∀ key ∈ out.2.2.2.data.val, key ≠ core.num.U64.MAX) ∧
+      (verdict = true →
+        ConversionEvidence W G'.locals ((G.handles.val x).join (G.handles.val y)) a b ∧
+        ∀ key ∈ out.2.2.2.data.val,
+          ∃ (vx vy : nbe.V) (va vb : CVal),
+            key.val = vx.val * 2 ^ 32 + vy.val ∧
+            ReadsVal (EngineRd out.2.1) vx va ∧ ReadsVal (EngineRd out.2.1) vy vb ∧
+            ConversionEvidence W G'.locals ((G'.handles.val vx).join (G'.handles.val vy)) va vb)
+
+def ConvInnerSpec (W : World)
+    (fn : nbe.Engine → nbe.V → nbe.V → Usize → Bool → ConvTrail → Result ConvAnswer) : Prop :=
+  ∀ {G Δ} {en : nbe.Engine} {x y : nbe.V} {eager : Usize} {visited : ConvTrail}
+    {ax ay : CVal} {out : ConvAnswer},
+    Inv W G Δ en → ReadsVal (EngineRd en) x ax → ReadsVal (EngineRd en) y ay →
+    ax.Below en.d.val → ay.Below en.d.val →
+    (G.handles.val x).Allows Δ → (G.handles.val y).Allows Δ →
+    (∀ key ∈ visited.data.val, VisitedPair W (EngineRd en) G x y ax ay key) →
+    fn en x y eager false visited = ok out →
+    ConvWalkResult W Δ en G G x y ax ay out
+
 def ConvLoop0Spec (W : World)
-    (fn : nbe.Engine → nbe.V → nbe.V → nbe.V → nbe.V →
-      smallvec.SmallVec (Array U64 4#usize) U64 → Usize →
-      env.Environment → synthetic.Context →
-      Result (_root_.Sum (nbe.Engine × nbe.V × nbe.V ×
-        (smallvec.SmallVec (Array U64 4#usize) U64) × Bool)
-        ((core.result.Result Bool nbe.Fail) × nbe.Engine))) : Prop :=
-  ∀ {G Δ} {en : nbe.Engine} {x y x1 y1 : nbe.V}
-    {visited : smallvec.SmallVec (Array U64 4#usize) U64} {eager : Usize}
-    {e : env.Environment} {c : synthetic.Context} {ax1 ay1 : CVal}
-    {out : _root_.Sum (nbe.Engine × nbe.V × nbe.V ×
-      (smallvec.SmallVec (Array U64 4#usize) U64) × Bool)
-      ((core.result.Result Bool nbe.Fail) × nbe.Engine)},
-    Inv W G Δ en →
-    ReadsVal (EngineRd en) x1 ax1 → ReadsVal (EngineRd en) y1 ay1 →
-    ax1.Below en.d.val → ay1.Below en.d.val →
-    (G.handles.val x1).Allows Δ → (G.handles.val y1).Allows Δ →
-    (∀ key ∈ visited.data.val,
-      ∃ (vx vy : nbe.V) (va vb : CVal),
-        key.val = vx.val * 2 ^ 32 + vy.val ∧
-        ReadsVal (EngineRd en) vx va ∧ ReadsVal (EngineRd en) vy vb ∧
-        UsableBy ((G.handles.val vx).join (G.handles.val vy))
-          ((G.handles.val x1).join (G.handles.val y1)) ∧
-        ∀ Δ', LocalsExtends (G.locals Δ'.context) Δ'.locals →
-          ((G.handles.val vx).join (G.handles.val vy)).Allows Δ' →
-          (Derives W Δ' (.conv ax1 ay1) ∨ Derives W Δ' (.conv ay1 ax1)) →
-          (Derives W Δ' (.conv va vb) ∨ Derives W Δ' (.conv vb va))) →
-    fn en x y x1 y1 visited eager e c = ok out →
-    (∀ en' xf yf visited' verdict, out = .inl (en', xf, yf, visited', verdict) →
-      ∃ G', EnginePost W G Δ en en' G' ∧
-        (∀ key ∈ visited'.data.val, key ≠ core.num.U64.MAX) ∧
-        (verdict = true →
-          ConversionEvidence W G'.locals ((G.handles.val x1).join (G.handles.val y1)) ax1 ay1 ∧
-          ∀ key ∈ visited'.data.val,
-            ∃ (vx vy : nbe.V) (va vb : CVal),
-              key.val = vx.val * 2 ^ 32 + vy.val ∧
-              ReadsVal (EngineRd en') vx va ∧ ReadsVal (EngineRd en') vy vb ∧
-              ConversionEvidence W G'.locals ((G'.handles.val vx).join (G'.handles.val vy)) va vb)) ∧
-    (∀ r en', out = .inr (r, en') →
-      ∃ G', EnginePost W G Δ en en' G' ∧ (∀ val, r = .Ok val → val = false) ∧
-        ∀ f, r = .Err f → FailureIn W G' Δ en' f)
+    (fn : nbe.Engine → nbe.V → nbe.V → Usize → Bool → ConvTrail → Usize →
+      env.Environment → synthetic.Context → Result ConvAnswer) : Prop :=
+  ∀ {initial G Δ} {start en : nbe.Engine} {x y : nbe.V} {owned : Bool} {visited : ConvTrail}
+    {eager entry : Usize} {e : env.Environment} {c : synthetic.Context} {ax ay : CVal} {out : ConvAnswer},
+    WalkState W Δ start initial owned en G →
+    ReadsVal (EngineRd en) x ax → ReadsVal (EngineRd en) y ay →
+    ax.Below en.d.val → ay.Below en.d.val →
+    (G.handles.val x).Allows Δ → (G.handles.val y).Allows Δ →
+    (∀ key ∈ visited.data.val, VisitedPair W (EngineRd en) G x y ax ay key) →
+    fn en x y eager owned visited entry e c = ok out →
+    ConvWalkResult W Δ start initial G x y ax ay out
 
 /-! ### 5. Simultaneous `CoreContract` and Admissibility on `Proof.Core` -/
 
-/-- Contract for `scoped_eval` and `eval_memo_keyed` (called only on free-variable-free expressions). -/
+/-- Contract for `eval_memo_keyed` (called only on free-variable-free expressions). -/
 def ScopedEvalSpec (W : World)
     (fn : nbe.Engine → nbe.EnvId → U32 → scope_backend.PackedNode →
       Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) : Prop :=
@@ -3365,6 +3464,17 @@ def ScopedEvalSpec (W : World)
     Inv W G Δ en → EnvRep (EngineRd en) env1 σ → σ.Below en.d.val →
     ¬ HasFree W e → (G.handles.env env1).Allows Δ → PackedAt en e p →
     fn en env1 e p = ok (r, en') →
+    EvalResult W G Δ en en' env1 e σ r
+
+/-- A trial window is entered only for a key at or above the trial boundary. -/
+def TrialEvalSpec (W : World)
+    (fn : nbe.Engine → nbe.EnvId → U32 → scope_backend.PackedNode →
+      Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32} {p : scope_backend.PackedNode}
+    {σ : CEnv} {r : core.result.Result nbe.V nbe.Fail},
+    Inv W G Δ en → EnvRep (EngineRd en) env1 σ → σ.Below en.d.val →
+    ¬ HasFree W e → (G.handles.env env1).Allows Δ → PackedAt en e p →
+    en.first_trial_env ≠ nbe.NONE → fn en env1 e p = ok (r, en') →
     EvalResult W G Δ en en' env1 e σ r
 
 /-- Combined contract for the `Proof.Core` components covered across physical gate + Batches A–C
@@ -3378,10 +3488,11 @@ structure CoreContract (W : World) (fs : Proof.Core.Functions) : Prop where
   eval_memo_c1 : EvalClosurePackedSpec W (Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once fs)
   eval_memo_keyed : ScopedEvalSpec W (Proof.Core.eval_memo_keyed fs)
   eval_memo_keyed_c : EvalClosurePackedSpec W (Proof.Core.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once fs)
+  eval_memo_keyed_c1 : EvalClosurePackedSpec W (Proof.Core.eval_memo_keyed.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once fs)
   eval_under_args_mut : EvalUnderArgsMutSpec W (Proof.Core.eval_under_args_mut fs)
   eval_under_args : EvalUnderArgsSpec W (Proof.Core.eval_under_args fs)
   eval_compound : EvalCompoundSpec W (Proof.Core.eval_compound fs)
-  scoped_eval : ScopedEvalSpec W (Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval fs)
+  scoped_eval : TrialEvalSpec W (Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval fs)
   scoped_eval_c : EvalClosurePackedSpec W (Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once fs)
   eval_let_loop : EvalLetLoopSpec W (Proof.Core.eval_let_loop fs)
   eval_let : EvalLetSpec W (Proof.Core.eval_let fs)
@@ -3415,7 +3526,8 @@ structure CoreContract (W : World) (fs : Proof.Core.Functions) : Prop where
   whnf : WhnfSpec W (Proof.Core.whnf fs)
   observe_whnf : ObserveWhnfSpec W (Proof.Core.observe_whnf fs)
   whnf_walk : WhnfWalkSpec W (Proof.Core.whnf_walk fs)
-  whnf_walk_loop0 : WhnfWalkLoop0Spec W (Proof.Core.whnf_walk_loop0 fs)
+  whnf_walk_inner : WhnfWalkInnerSpec W (Proof.Core.whnf_walk_inner fs)
+  whnf_walk_loop0 : WhnfWalkLoop0Spec W (Proof.Core.whnf_walk_inner_loop0 fs)
   scoped_whnf : NeutralWhnfSpec W (Proof.Core.Kernel.nbe.reduction.Engine.scoped_whnf fs)
   lam_domain : LamDomainSpec W (Proof.Core.lam_domain fs)
   ty_value : TyValueSpec W (Proof.Core.ty_value fs)
@@ -3515,8 +3627,9 @@ structure CoreContract (W : World) (fs : Proof.Core.Functions) : Prop where
   conv_cold : ConvStepSpec W (Proof.Core.conv_cold fs)
   conv_delta : ConvStepSpec W (Proof.Core.conv_delta fs)
   conv_step : ConvStepSpec W (Proof.Core.conv_step fs)
-  conv_c : ConvClosureSpec W (Proof.Core.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once fs)
-  conv_loop0 : ConvLoop0Spec W (Proof.Core.conv_loop0 fs)
+  conv_c : ConvClosureSpec W (Proof.Core.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once fs)
+  conv_inner : ConvInnerSpec W (Proof.Core.conv_inner fs)
+  conv_loop0 : ConvLoop0Spec W (Proof.Core.conv_inner_loop0 fs)
   conv : ConvTypesSpec W (Proof.Core.conv fs)
 
 
@@ -3543,6 +3656,9 @@ private theorem EvalCompoundSpec_adm (W : World) : @Lean.Order.admissible _ (by 
 
 private theorem ScopedEvalSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (ScopedEvalSpec W) := by
   unfold ScopedEvalSpec; admissible_call_eq_ok
+
+private theorem TrialEvalSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (TrialEvalSpec W) := by
+  unfold TrialEvalSpec; admissible_call_eq_ok
 
 private theorem EvalLetLoopSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (EvalLetLoopSpec W) := by
   unfold EvalLetLoopSpec; admissible_call_eq_ok
@@ -3642,6 +3758,9 @@ private theorem NeutralWhnfSpec_adm (W : World) : @Lean.Order.admissible _ (by m
 
 private theorem WhnfWalkSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (WhnfWalkSpec W) := by
   unfold WhnfWalkSpec; admissible_call_eq_ok
+
+private theorem WhnfWalkInnerSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (WhnfWalkInnerSpec W) := by
+  unfold WhnfWalkInnerSpec; admissible_call_eq_ok
 
 private theorem WhnfWalkLoop0Spec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (WhnfWalkLoop0Spec W) := by
   unfold WhnfWalkLoop0Spec; admissible_call_eq_ok
@@ -3916,6 +4035,9 @@ private theorem ConvStepSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_c
 private theorem ConvClosureSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (ConvClosureSpec W) := by
   unfold ConvClosureSpec; admissible_call_eq_ok
 
+private theorem ConvInnerSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (ConvInnerSpec W) := by
+  unfold ConvInnerSpec; admissible_call_eq_ok
+
 private theorem ConvLoop0Spec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (ConvLoop0Spec W) := by
   unfold ConvLoop0Spec; admissible_call_eq_ok
 
@@ -3935,10 +4057,11 @@ contract_adm eval_memo_c0 Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOn
 contract_adm eval_memo_c1 Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once EvalClosurePackedSpec
 contract_adm eval_memo_keyed Proof.Core.eval_memo_keyed ScopedEvalSpec
 contract_adm eval_memo_keyed_c Proof.Core.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once EvalClosurePackedSpec
+contract_adm eval_memo_keyed_c1 Proof.Core.eval_memo_keyed.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once EvalClosurePackedSpec
 contract_adm eval_under_args_mut Proof.Core.eval_under_args_mut EvalUnderArgsMutSpec
 contract_adm eval_under_args Proof.Core.eval_under_args EvalUnderArgsSpec
 contract_adm eval_compound Proof.Core.eval_compound EvalCompoundSpec
-contract_adm scoped_eval Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval ScopedEvalSpec
+contract_adm scoped_eval Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval TrialEvalSpec
 contract_adm scoped_eval_c Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFail.call_once EvalClosurePackedSpec
 contract_adm eval_let_loop Proof.Core.eval_let_loop EvalLetLoopSpec
 contract_adm eval_let Proof.Core.eval_let EvalLetSpec
@@ -3972,7 +4095,8 @@ contract_adm quot Proof.Core.quot QuotSpec
 contract_adm whnf Proof.Core.whnf WhnfSpec
 contract_adm observe_whnf Proof.Core.observe_whnf ObserveWhnfSpec
 contract_adm whnf_walk Proof.Core.whnf_walk WhnfWalkSpec
-contract_adm whnf_walk_loop0 Proof.Core.whnf_walk_loop0 WhnfWalkLoop0Spec
+contract_adm whnf_walk_inner Proof.Core.whnf_walk_inner WhnfWalkInnerSpec
+contract_adm whnf_walk_loop0 Proof.Core.whnf_walk_inner_loop0 WhnfWalkLoop0Spec
 contract_adm scoped_whnf Proof.Core.Kernel.nbe.reduction.Engine.scoped_whnf NeutralWhnfSpec
 contract_adm lam_domain Proof.Core.lam_domain LamDomainSpec
 contract_adm ty_value Proof.Core.ty_value TyValueSpec
@@ -4072,8 +4196,9 @@ contract_adm conv_unit Proof.Core.conv_unit ConvTypesSpec
 contract_adm conv_cold Proof.Core.conv_cold ConvStepSpec
 contract_adm conv_delta Proof.Core.conv_delta ConvStepSpec
 contract_adm conv_step Proof.Core.conv_step ConvStepSpec
-contract_adm conv_c Proof.Core.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once ConvClosureSpec
-contract_adm conv_loop0 Proof.Core.conv_loop0 ConvLoop0Spec
+contract_adm conv_c Proof.Core.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once ConvClosureSpec
+contract_adm conv_inner Proof.Core.conv_inner ConvInnerSpec
+contract_adm conv_loop0 Proof.Core.conv_inner_loop0 ConvLoop0Spec
 contract_adm conv Proof.Core.conv ConvTypesSpec
 
 theorem CoreContract_admissible (W : World) :
@@ -4087,6 +4212,7 @@ theorem CoreContract_admissible (W : World) :
       eval_memo_c1 := eval_memo_c1_chain W hch hmem,
       eval_memo_keyed := eval_memo_keyed_chain W hch hmem,
       eval_memo_keyed_c := eval_memo_keyed_c_chain W hch hmem,
+      eval_memo_keyed_c1 := eval_memo_keyed_c1_chain W hch hmem,
       eval_under_args_mut := eval_under_args_mut_chain W hch hmem,
       eval_under_args := eval_under_args_chain W hch hmem,
       eval_compound := eval_compound_chain W hch hmem,
@@ -4124,6 +4250,7 @@ theorem CoreContract_admissible (W : World) :
       whnf := whnf_chain W hch hmem,
       observe_whnf := observe_whnf_chain W hch hmem,
       whnf_walk := whnf_walk_chain W hch hmem,
+      whnf_walk_inner := whnf_walk_inner_chain W hch hmem,
       whnf_walk_loop0 := whnf_walk_loop0_chain W hch hmem,
       scoped_whnf := scoped_whnf_chain W hch hmem,
       lam_domain := lam_domain_chain W hch hmem,
@@ -4225,6 +4352,7 @@ theorem CoreContract_admissible (W : World) :
       conv_delta := conv_delta_chain W hch hmem,
       conv_step := conv_step_chain W hch hmem,
       conv_c := conv_c_chain W hch hmem,
+      conv_inner := conv_inner_chain W hch hmem,
       conv_loop0 := conv_loop0_chain W hch hmem,
       conv := conv_chain W hch hmem }
 

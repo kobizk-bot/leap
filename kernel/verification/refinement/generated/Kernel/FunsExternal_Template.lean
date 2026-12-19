@@ -682,14 +682,6 @@ axiom U128.Insts.CoreHashHash.hash
 axiom U8.Insts.CoreHashHash.hash
   {H : Type _} (HasherInst : core.hash.Hasher H) : Std.U8 → H → Result H
 
-/-- [core::hash::impls::{impl core::hash::Hash for isize}::hash]:
-    Source: '/rustc/library/core/src/hash/mod.rs', lines 813:16-813:56; this code is generated from a macro invocation at: '/rustc/library/core/src/hash/mod.rs', lines 831:4-844:5
-    Name pattern: [core::hash::impls::{core::hash::Hash<isize>}::hash]
-    Visibility: public -/
-@[rust_fun "core::hash::impls::{core::hash::Hash<isize>}::hash"]
-axiom Isize.Insts.CoreHashHash.hash
-  {H : Type _} (HasherInst : core.hash.Hasher H) : Std.Isize → H → Result H
-
 /-- [core::hash::impls::{impl core::hash::Hash for u64}::hash]:
     Source: '/rustc/library/core/src/hash/mod.rs', lines 813:16-813:56; this code is generated from a macro invocation at: '/rustc/library/core/src/hash/mod.rs', lines 831:4-844:5
     Name pattern: [core::hash::impls::{core::hash::Hash<u64>}::hash]
@@ -697,6 +689,14 @@ axiom Isize.Insts.CoreHashHash.hash
 @[rust_fun "core::hash::impls::{core::hash::Hash<u64>}::hash"]
 axiom U64.Insts.CoreHashHash.hash
   {H : Type _} (HasherInst : core.hash.Hasher H) : Std.U64 → H → Result H
+
+/-- [core::hash::impls::{impl core::hash::Hash for isize}::hash]:
+    Source: '/rustc/library/core/src/hash/mod.rs', lines 813:16-813:56; this code is generated from a macro invocation at: '/rustc/library/core/src/hash/mod.rs', lines 831:4-844:5
+    Name pattern: [core::hash::impls::{core::hash::Hash<isize>}::hash]
+    Visibility: public -/
+@[rust_fun "core::hash::impls::{core::hash::Hash<isize>}::hash"]
+axiom Isize.Insts.CoreHashHash.hash
+  {H : Type _} (HasherInst : core.hash.Hasher H) : Std.Isize → H → Result H
 
 /-- [core::hash::impls::{impl core::hash::Hash for bool}::hash]:
     Source: '/rustc/library/core/src/hash/mod.rs', lines 849:8-849:48
@@ -3644,6 +3644,13 @@ axiom MutAVec.Insts.CoreIterTraitsCollectIntoIteratorMutATIterMut.into_iter
   alloc.vec.Vec T → Result ((core.slice.iter.IterMut T) ×
     (core.slice.iter.IterMut T → alloc.vec.Vec T))
 
+/-- [core::slice::{[T]}::last]:
+    Source: '/rustc/library/core/src/slice/mod.rs', lines 283:4-283:42
+    Name pattern: [core::slice::{[@T]}::last]
+    Visibility: public -/
+@[rust_fun "core::slice::{[@T]}::last"]
+axiom core.slice.Slice.last {T : Type _} : Slice T → Result (Option T)
+
 /-- [alloc::vec::{alloc::vec::Vec<T>}::extend_from_within]:
     Source: '/rustc/library/alloc/src/vec/mod.rs', lines 3674:4-3676:30
     Name pattern: [alloc::vec::{alloc::vec::Vec<@T>}::extend_from_within]
@@ -3820,13 +3827,6 @@ axiom smallvec.SmallVec.is_empty
   Clause0_Item) :
   smallvec.SmallVec A Clause0_Item → Result Bool
 
-/-- [core::slice::{[T]}::last]:
-    Source: '/rustc/library/core/src/slice/mod.rs', lines 283:4-283:42
-    Name pattern: [core::slice::{[@T]}::last]
-    Visibility: public -/
-@[rust_fun "core::slice::{[@T]}::last"]
-axiom core.slice.Slice.last {T : Type _} : Slice T → Result (Option T)
-
 /-- [alloc::vec::{impl core::hash::Hash for alloc::vec::Vec<T>}::hash]:
     Source: '/rustc/library/alloc/src/vec/mod.rs', lines 3965:4-3965:44
     Name pattern: [alloc::vec::{core::hash::Hash<alloc::vec::Vec<@T>>}::hash]
@@ -3894,6 +3894,32 @@ axiom TupleVUT.Insts.CoreDefaultDefault.default
   (defaultDefaultInst2 : core.default.Default T) :
   Result (V × U × T)
 
+/-- [core::tuple::{impl core::cmp::PartialEq<(W, V, U, T)> for (W, V, U, T)}::ne]:
+    Source: '/rustc/library/core/src/tuple.rs', lines 34:16-34:55; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
+    Name pattern: [core::tuple::{core::cmp::PartialEq<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::ne]
+    Visibility: public -/
+@[rust_fun
+  "core::tuple::{core::cmp::PartialEq<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::ne"]
+axiom TupleWVUT.Insts.CoreCmpPartialEqTupleWVUT.ne
+  {W : Type _} {V : Type _} {U : Type _} {T : Type _} (cmpPartialEqInst :
+  core.cmp.PartialEq W W) (cmpPartialEqInst1 : core.cmp.PartialEq V V)
+  (cmpPartialEqInst2 : core.cmp.PartialEq U U) (cmpPartialEqInst3 :
+  core.cmp.PartialEq T T) :
+  (W × V × U × T) → (W × V × U × T) → Result Bool
+
+/-- [core::tuple::{impl core::cmp::PartialEq<(W, V, U, T)> for (W, V, U, T)}::eq]:
+    Source: '/rustc/library/core/src/tuple.rs', lines 30:16-30:55; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
+    Name pattern: [core::tuple::{core::cmp::PartialEq<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::eq]
+    Visibility: public -/
+@[rust_fun
+  "core::tuple::{core::cmp::PartialEq<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::eq"]
+axiom TupleWVUT.Insts.CoreCmpPartialEqTupleWVUT.eq
+  {W : Type _} {V : Type _} {U : Type _} {T : Type _} (cmpPartialEqInst :
+  core.cmp.PartialEq W W) (cmpPartialEqInst1 : core.cmp.PartialEq V V)
+  (cmpPartialEqInst2 : core.cmp.PartialEq U U) (cmpPartialEqInst3 :
+  core.cmp.PartialEq T T) :
+  (W × V × U × T) → (W × V × U × T) → Result Bool
+
 /-- [alloc::vec::{alloc::vec::Vec<T>}::truncate]:
     Source: '/rustc/library/alloc/src/vec/mod.rs', lines 1816:4-1816:42
     Name pattern: [alloc::vec::{alloc::vec::Vec<@T>}::truncate]
@@ -3910,6 +3936,17 @@ axiom alloc.vec.Vec.truncate
 @[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::clear"]
 axiom alloc.vec.Vec.clear
   {T : Type _} (A : Type _) : alloc.vec.Vec T → Result (alloc.vec.Vec T)
+
+/-- [std::collections::hash::map::{std::collections::hash::map::HashMap<K, V, S, A>}::clear]:
+    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 866:4-866:27
+    Name pattern: [std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::clear]
+    Visibility: public -/
+@[rust_fun
+  "std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::clear"]
+axiom std.collections.hash.map.HashMap.clear
+  {K : Type _} {V : Type _} {S : Type _} {A : Type _} :
+  std.collections.hash.map.HashMap K V S A → Result
+    (std.collections.hash.map.HashMap K V S A)
 
 /-- [smallvec::{impl smallvec::Array<T> for [T; 8usize]}::size]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2688:16-2688:34; this code is generated from a macro invocation at: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2695:0-2699:1
@@ -4219,32 +4256,6 @@ axiom Pair.Insts.CoreCmpPartialOrdPair.gt
   (cmpPartialOrdInst1 : core.cmp.PartialOrd T T) :
   (U × T) → (U × T) → Result Bool
 
-/-- [core::tuple::{impl core::cmp::PartialEq<(W, V, U, T)> for (W, V, U, T)}::ne]:
-    Source: '/rustc/library/core/src/tuple.rs', lines 34:16-34:55; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
-    Name pattern: [core::tuple::{core::cmp::PartialEq<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::ne]
-    Visibility: public -/
-@[rust_fun
-  "core::tuple::{core::cmp::PartialEq<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::ne"]
-axiom TupleWVUT.Insts.CoreCmpPartialEqTupleWVUT.ne
-  {W : Type _} {V : Type _} {U : Type _} {T : Type _} (cmpPartialEqInst :
-  core.cmp.PartialEq W W) (cmpPartialEqInst1 : core.cmp.PartialEq V V)
-  (cmpPartialEqInst2 : core.cmp.PartialEq U U) (cmpPartialEqInst3 :
-  core.cmp.PartialEq T T) :
-  (W × V × U × T) → (W × V × U × T) → Result Bool
-
-/-- [core::tuple::{impl core::cmp::PartialEq<(W, V, U, T)> for (W, V, U, T)}::eq]:
-    Source: '/rustc/library/core/src/tuple.rs', lines 30:16-30:55; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
-    Name pattern: [core::tuple::{core::cmp::PartialEq<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::eq]
-    Visibility: public -/
-@[rust_fun
-  "core::tuple::{core::cmp::PartialEq<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::eq"]
-axiom TupleWVUT.Insts.CoreCmpPartialEqTupleWVUT.eq
-  {W : Type _} {V : Type _} {U : Type _} {T : Type _} (cmpPartialEqInst :
-  core.cmp.PartialEq W W) (cmpPartialEqInst1 : core.cmp.PartialEq V V)
-  (cmpPartialEqInst2 : core.cmp.PartialEq U U) (cmpPartialEqInst3 :
-  core.cmp.PartialEq T T) :
-  (W × V × U × T) → (W × V × U × T) → Result Bool
-
 /-- [core::tuple::{impl core::cmp::PartialEq<(V, U, T)> for (V, U, T)}::ne]:
     Source: '/rustc/library/core/src/tuple.rs', lines 34:16-34:55; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
     Name pattern: [core::tuple::{core::cmp::PartialEq<(@V, @U, @T), (@V, @U, @T)>}::ne]
@@ -4288,17 +4299,6 @@ axiom alloc.vec.Vec.Insts.CoreCmpPartialEqShared0Slice.ne
   {T : Type _} {U : Type _} (A : Type _) (corecmpPartialEqInst :
   core.cmp.PartialEq T U) :
   alloc.vec.Vec T → Slice U → Result Bool
-
-/-- [std::collections::hash::map::{std::collections::hash::map::HashMap<K, V, S, A>}::clear]:
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 866:4-866:27
-    Name pattern: [std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::clear]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::clear"]
-axiom std.collections.hash.map.HashMap.clear
-  {K : Type _} {V : Type _} {S : Type _} {A : Type _} :
-  std.collections.hash.map.HashMap K V S A → Result
-    (std.collections.hash.map.HashMap K V S A)
 
 /-- [alloc::string::{impl core::convert::From<&'_0 str> for alloc::string::String}::from]:
     Source: '/rustc/library/alloc/src/string.rs', lines 3185:4-3185:30

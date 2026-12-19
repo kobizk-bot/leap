@@ -951,7 +951,12 @@ private abbrev UnannotatedLoopIn :=
   alloc.vec.Vec (U32 × Option U32) × alloc.vec.Vec (U32 × U32) × table.Table nbe.V ×
   table.Table nbe.V × alloc.vec.Vec (Option nbe.V) × U32 × Bool × nbe.Known × limits.Config × Option Bool ×
   Bool × nbe.Native × Option U32 × U32 × U32 × U32 × limits.Budget × nbe.reduction.Admission ×
-  Bool × U32 × alloc.vec.Vec nbe.reduction.Evaluation × Option U32 × Bool × Option nbe.Failure ×
+  Bool × U32 × alloc.vec.Vec nbe.reduction.Evaluation ×
+      Usize × Option nbe.region.RegionFrame ×
+      std.collections.hash.map.HashMap U64 Unit rustc_hash.FxBuildHasher alloc.alloc.Global ×
+      std.collections.hash.map.HashMap U32 U64 rustc_hash.FxBuildHasher alloc.alloc.Global ×
+      std.collections.hash.map.HashMap (Bool × U32 × nbe.EnvId × U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global ×
+      Option U32 × Bool × Option nbe.Failure ×
   inductive.Gadgets × U32 × inductive.Gadgets × U32
 
 private theorem inductive_unannotated_loop_flat_src
@@ -960,43 +965,37 @@ private theorem inductive_unannotated_loop_flat_src
     (v2 : alloc.vec.Vec (U32 × U32)) (t1 t2 : table.Table nbe.V) (v3 : alloc.vec.Vec (Option nbe.V))
     (i : U32) (b : Bool) (k : nbe.Known) (cf : limits.Config) (o : Option Bool) (b1 : Bool) (n : nbe.Native)
     (o1 : Option U32) (i1 i2 i3 : U32) (b2 : limits.Budget) (a : nbe.reduction.Admission)
-    (b3 : Bool) (i4 : U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (o2 : Option U32)
+    (b3 : Bool) (i4 : U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation)
+    (threshold : Usize)
+    (region : Option nbe.region.RegionFrame)
+    (fps : std.collections.hash.map.HashMap U64 Unit rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (keys : std.collections.hash.map.HashMap U32 U64 rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (closures : std.collections.hash.map.HashMap (Bool × U32 × nbe.EnvId × U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (o2 : Option U32)
     (b4 : Bool) (o3 : Option nbe.Failure) (g : inductive.Gadgets) (ty : U32)
     (gadgets : inductive.Gadgets) (e1 : U32) {out : U32}
     {own : Option InputId} {q rest : Cursor pureSignature}
     (ht : TermStoreWF t.scope)
     (legal : AllReplies (LegalReply pureClosures own) q)
     (run : (Twin.Body.Kernel.inductive.unannotated_loop t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1
-      i1 i2 i3 b2 a b3 i4 v4 o2 b4 o3 g ty gadgets e1).eval
+      i1 i2 i3 b2 a b3 i4 v4 threshold region fps keys closures o2 b4 o3 g ty gadgets e1).eval
       (Twin.Body.Kernel.inductive.unannotated_loop t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1
-        i1 i2 i3 b2 a b3 i4 v4 o2 b4 o3 g ty gadgets e1).entry q = Result.ok (out, rest)) :
+        i1 i2 i3 b2 a b3 i4 v4 threshold region fps keys closures o2 b4 o3 g ty gadgets e1).entry q = Result.ok (out, rest)) :
     inductive.unannotated_loop t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1
-      i1 i2 i3 b2 a b3 i4 v4 o2 b4 o3 g ty gadgets e1 = Result.ok out := by
+      i1 i2 i3 b2 a b3 i4 v4 threshold region fps keys closures o2 b4 o3 g ty gadgets e1 = Result.ok out := by
   rw [Twin.Body.Kernel.inductive.unannotated_loop.eq_body] at run
   let spec (_ : Unit) (p : UnannotatedLoopIn) (start : Cursor pureSignature) (res : U32) (finish : Cursor pureSignature) :=
+    let (t, e, c, s, v, v1, v2, t1, t2, v3, i, b, k, cf, o, b1, n, o1, i1, i2, i3, b2, a, b3, i4,
+      v4, threshold, region, fps, keys, closures, o2, b4, o3, g, ty, gadgets, e1) := p
     (∃ used, start = used ++ finish) ∧
-      (TermStoreWF p.1.scope → AllReplies (LegalReply pureClosures own) start →
-        inductive.unannotated_loop p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1 p.2.2.2.2.2.2.1
-          p.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.1
-          p.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-          p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-          p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-          p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-          p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-          p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-          p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-          p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-          p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-          p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-          p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-          p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-          p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
-          p.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 = Result.ok res)
+      (TermStoreWF t.scope → AllReplies (LegalReply pureClosures own) start →
+        inductive.unannotated_loop t e c s v v1 v2 t1 t2 v3 i b k cf o b1 n o1 i1 i2 i3 b2 a b3 i4
+          v4 threshold region fps keys closures o2 b4 o3 g ty gadgets e1 = Result.ok res)
   apply (Body.mutual_spec (spec := spec) _ ?_ ()
-    (t, e, c, s, v, v1, v2, t1, t2, v3, i, b, k, cf, o, b1, n, o1, i1, i2, i3, b2, a, b3, i4, v4, o2, b4, o3, g, ty, gadgets, e1)
+    (t, e, c, s, v, v1, v2, t1, t2, v3, i, b, k, cf, o, b1, n, o1, i1, i2, i3, b2, a, b3, i4, v4, threshold, region, fps, keys, closures, o2, b4, o3, g, ty, gadgets, e1)
     q out rest run).2 ht legal
   intro _ p calls ih start value finish run
-  rcases p with ⟨t, e, c, s, v, v1, v2, t1, t2, v3, i, b, k, cf, o, b1, n, o1, i1, i2, i3, b2, a, b3, i4, v4, o2, b4, o3, g, ty, gadgets, e1⟩
+  rcases p with ⟨t, e, c, s, v, v1, v2, t1, t2, v3, i, b, k, cf, o, b1, n, o1, i1, i2, i3, b2, a, b3, i4, v4, threshold, region, fps, keys, closures, o2, b4, o3, g, ty, gadgets, e1⟩
   have consumed := fun j x q w mid c => (ih j x q w mid c).1
   refine ⟨member_prefix consumed _ _ run, ?_⟩
   intro ht legal
@@ -1078,7 +1077,7 @@ theorem inductive_unannotated_flat_src
   obtain ⟨⟨g, gadgets⟩, _, gRun, run⟩ := body_bind_ok run
   obtain ⟨_, pre⟩ := body_prefix _ _ gRun
   obtain ⟨eOut, _, lRun, run⟩ := body_bind_ok run
-  have hl := inductive_unannotated_loop_flat_src _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+  have hl := inductive_unannotated_loop_flat_src _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
     hwf.storeWF (allReplies_suffix (pre ▸ legal)) lRun
   have fin := (body_lift_ok run).1
   cases hck : ck.gadgets with

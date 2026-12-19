@@ -57,69 +57,41 @@ derive_names_frame Kernel.nbe.Engine.string_type
 derive_names_frame Kernel.nbe.Engine.nat_constructor
 derive_names_frame Kernel.nbe.Engine.string_parts
 
-helper_names_type Kernel.nbe.Engine.whnf_walk_loop1
-theorem Kernel.nbe.Engine.whnf_walk_loop1.names_kept : Kernel.nbe.Engine.whnf_walk_loop1.NamesFrame := by
-  unfold Kernel.nbe.Engine.whnf_walk_loop1.NamesFrame
-  intro c
-  intro_fixed_phys Kernel.nbe.Engine.whnf_walk_loop1
-  partial_induct Kernel.nbe.Engine.whnf_walk_loop1
-  intro loop ih iter en out h ht hk hen
-  dsimp only at h
-  obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
-  cases o with
-  | none => cases Result.ok_injective h; exact ⟨hen, trivial⟩
-  | some node =>
-    simp only [lift, bind_ok] at h
-    obtain ⟨⟨s, back⟩, hidx, h⟩ := bind_eq_ok h
-    refine ih _ _ _ h ht hk ?_
-    obtain ⟨het, he, hp, hx, hs, hf⟩ := hen
-    exact ⟨het, he, hp, hx, ⟨hs.1, SlotNamesIn.update hs.2 hidx rfl⟩, hf⟩
-
-helper_names_type Kernel.nbe.Engine.nat_from_whnf_loop1
-theorem Kernel.nbe.Engine.nat_from_whnf_loop1.names_kept : Kernel.nbe.Engine.nat_from_whnf_loop1.NamesFrame := by
-  unfold Kernel.nbe.Engine.nat_from_whnf_loop1.NamesFrame
-  intro c
-  partial_induct Kernel.nbe.Engine.nat_from_whnf_loop1
-  intro loop ih pending en out h ht hk hen
-  dsimp only at h
-  obtain ⟨⟨o, pending1⟩, -, h⟩ := bind_eq_ok h
-  cases o with
-  | none => cases Result.ok_injective h; exact hen
-  | some node =>
-    simp only [lift, bind_ok] at h
-    obtain ⟨s, -, h⟩ := bind_eq_ok h
-    split at h
-    · obtain ⟨⟨s1, back⟩, hidx, h⟩ := bind_eq_ok h
-      obtain ⟨_, -, h⟩ := bind_eq_ok h
-      refine ih _ _ _ h ht hk ?_
-      obtain ⟨het, he, hp, hx, hs, hf⟩ := hen
-      exact ⟨het, he, hp, hx, ⟨hs.1, SlotNamesIn.update hs.2 hidx rfl⟩, hf⟩
-    · exact ih _ _ _ h ht hk hen
-
-helper_names_type Kernel.nbe.Engine.finish_increment_pending_loop
-theorem Kernel.nbe.Engine.finish_increment_pending_loop.names_kept :
-    Kernel.nbe.Engine.finish_increment_pending_loop.NamesFrame := by
-  unfold Kernel.nbe.Engine.finish_increment_pending_loop.NamesFrame
-  intro c byN isOne
-  partial_induct Kernel.nbe.Engine.finish_increment_pending_loop
-  intro loop ih pending en number out h ht hk hen
-  dsimp only at h
-  obtain ⟨⟨o, pending1⟩, -, h⟩ := bind_eq_ok h
-  cases o with
-  | none => cases Result.ok_injective h; exact ⟨trivial, hen, trivial⟩
-  | some p =>
-    obtain ⟨operand, application⟩ := p
-    obtain ⟨number1, -, h⟩ := bind_eq_ok h
-    obtain ⟨bu, -, h⟩ := bind_eq_ok h
-    obtain ⟨⟨result, self⟩, hnat, h⟩ := bind_eq_ok h
-    have hself := Kernel.nbe.Engine.nat.names_kept c en bu _ hnat ht hk hen
-    simp only [lift, bind_ok] at h
-    obtain ⟨⟨s, back⟩, hidx, h⟩ := bind_eq_ok h
-    obtain ⟨⟨s1, back1⟩, hidx1, h⟩ := bind_eq_ok h
-    refine ih _ _ _ _ h ht hk ?_
-    obtain ⟨-, het, he, hp, hx, hs, hf⟩ := hself
-    exact ⟨het, he, hp, hx, ⟨hs.1,
-      SlotNamesIn.update (SlotNamesIn.update hs.2 hidx (y := { s with red := result }) rfl) hidx1 rfl⟩, hf⟩
+derive_names_frame Kernel.nbe.Engine.whnf_walk_loop0
+derive_names_frame Kernel.nbe.Engine.whnf_walk_loop1
+derive_names_frame Kernel.nbe.Engine.nat_from_whnf_loop1
+derive_names_frame Kernel.nbe.Engine.finish_increment_pending_loop
+derive_names_frame Kernel.nbe.region.Engine.exit_conv_region_loop
+helper_names_type Kernel.nbe.region.Engine.stamp_region_whnf_on_exit
+theorem Kernel.nbe.region.Engine.stamp_region_whnf_on_exit.names_kept :
+    Kernel.nbe.region.Engine.stamp_region_whnf_on_exit.NamesFrame := by
+  intro c e v w out call _ _ kept
+  simp only [nbe.region.Engine.stamp_region_whnf_on_exit, lift, bind_ok] at call
+  obtain ⟨_, _, call⟩ := bind_eq_ok call
+  split at call
+  · obtain ⟨⟨s, back⟩, idx, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    obtain ⟨ht, he, hp, hx, hs, hf⟩ := kept
+    exact ⟨ht, he, hp, hx, ⟨hs.1, SlotNamesIn.update hs.2 idx rfl⟩, hf⟩
+  · cases Result.ok_injective call; exact kept
+derive_names_frame Kernel.nbe.region.Engine.reinstall_plan_loop0_loop0
+helper_names_type Kernel.nbe.region.Engine.reinstall_plan_loop1
+theorem Kernel.nbe.region.Engine.reinstall_plan_loop1.names_kept :
+    Kernel.nbe.region.Engine.reinstall_plan_loop1.NamesFrame := by
+  intro c vs iter e out call ht hk kept
+  exact RegionBounds.stamps (P := fun en => KeepsNames.keeps c (en : nbe.Engine))
+    (fun e v w out h => nbe.region.Engine.set_whnf.names_kept c e v w out h ht hk)
+    (fun e v w out h => nbe.region.Engine.set_domain.names_kept c e v w out h ht hk)
+    vs iter e out call kept
+derive_names_frame Kernel.nbe.region.Engine.transfer_region_loop3
+derive_names_frame Kernel.nbe.region.Engine.transfer_region_loop4
+derive_names_frame Kernel.nbe.region.Engine.exit_whnf_region_loop0
+derive_names_frame Kernel.nbe.region.Engine.exit_whnf_region_loop1
+derive_names_frame Kernel.nbe.region.Engine.open_region
+derive_names_frame Kernel.nbe.region.Engine.maybe_open_region
+derive_names_frame Kernel.nbe.Engine.whnf_walk_inner_loop0_loop0
+derive_names_frame Kernel.nbe.Engine.conv_inner_loop0_loop0
+derive_names_frame Kernel.nbe.region.Engine.transfer_region_loop2
 
 helper_names_type Kernel.nbe.reduction.ReductionCheckpoint.new
 theorem Kernel.nbe.reduction.ReductionCheckpoint.new.names_kept :
@@ -208,7 +180,6 @@ derive_names_frame Kernel.nbe.Engine.sparse_key
 derive_names_frame Kernel.nbe.Engine.fast_key_env_slow
 derive_names_frame Kernel.nbe.Engine.fast_key_env_inline
 derive_names_frame Kernel.nbe.reduction.Engine.scoped_whnf_loop
-derive_names_frame Kernel.nbe.Store.record_congruence
 derive_names_frame Kernel.nbe.View.peel_apps_from_loop0_loop0
 derive_names_frame Kernel.nbe.View.peel_apps_from_loop0
 derive_names_frame Kernel.nbe.View.peel_apps_from

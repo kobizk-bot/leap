@@ -732,8 +732,8 @@ private theorem evalAppNeutralPost_step {W G G1 Δ} {en self1 en' : nbe.Engine}
 private theorem neutral_apply_head_slice {en en' : nbe.Engine} {hd : nbe.Head} {s : Slice nbe.V}
     {v : nbe.V} (h : nbe.Engine.neutral_apply_head en hd s = ok (v, en')) :
     nbe.Engine.neutral_apply_slice en hd 0#u32 s = ok (v, en') := by
-  unfold nbe.Engine.neutral_apply_slice
-  simpa using h
+  rw [Region.neutral_apply_slice_route]
+  simpa [nbe.Engine.neutral_apply_slice_inner] using h
 
 theorem eval_app_loop1_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
@@ -2139,13 +2139,19 @@ private theorem eval_const_head_spec {W G Δ} {en en' : nbe.Engine} {vw : nbe.Vi
         obtain ⟨hp2, hl2⟩ := hp1.inv.of_subst_list (hrep.mono hp1.ext) hl1 hsubL
         have hp12 := hp1.trans hp2
         split at h
-        · obtain ⟨t', ht', h⟩ := bind_eq_ok h
+        · obtain ⟨_, frameMode, h⟩ := bind_eq_ok h
+          split at h
+          · obtain ⟨v, hv, h⟩ := bind_eq_ok h
+            obtain ⟨c, hc, h⟩ := bind_eq_ok h
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            exact ⟨hp.a, us, ls, l, c, hndW, hls, rfl, hp12, hl2, hcls hp12 hv hc⟩
+          obtain ⟨t', ht', h⟩ := bind_eq_ok h
           obtain ⟨v, hv, h⟩ := bind_eq_ok h
           obtain ⟨c, hc, h⟩ := bind_eq_ok h
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           have hsr2 : (EngineRd self2).SubstReads envNd.subst σ.subst :=
             hp12.ext.subst (envRep_subst_reads hrep hgetE)
-          have hp3 := hp2.inv.setConstSubstLists ht' (pack_val hkey) hnone hsr2 hndW hls hl2
+          have hp3 := hp2.inv.setConstSubstLists (Region.idle frameMode (by assumption)) ht' (pack_val hkey) hnone hsr2 hndW hls hl2
           exact ⟨hp.a, us, ls, l, c, hndW, hls, rfl, hp12.trans hp3, hp3.ext.lvls hl2,
             hcls (hp12.trans hp3) hv hc⟩
         · obtain ⟨v, hv, h⟩ := bind_eq_ok h
@@ -3426,7 +3432,7 @@ private theorem eval_app_singleP
 
 private noncomputable def neutralTail (self1 : nbe.Engine) (env1 : nbe.EnvId) (args : Slice U32)
     (n1 : U32) (levels : nbe.List) (cls : nbe.Class) :
-    MBody pureSignature (Fin 147) In Out (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
+    MBody pureSignature (Fin 150) In Out (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
   if _ : args.len ≤ 4#usize then
     MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop2.index
       (self1, env1, args, n1, levels, cls, args.len, Array.repeat 4#usize nbe.UNUSED, 0#usize)
@@ -3487,7 +3493,7 @@ private noncomputable def succSpine (en self1 : nbe.Engine) (env1 : nbe.EnvId)
     (first_f first_a : U32) (fp : scope_backend.PackedNode) (head : U32)
     (hp : scope_backend.PackedNode) (args : Slice U32) (n1 : U32) (levels : nbe.List)
     (i1 : Usize) (i2 : U32) :
-    MBody pureSignature (Fin 147) In Out (Unit ⊕ core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
+    MBody pureSignature (Fin 150) In Out (Unit ⊕ core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
   (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index (self1, env1, i2)).bind fun res =>
     core.result.Result.rec (fun val =>
       (MBody.lift res.2.view).bind fun v =>
@@ -3508,7 +3514,7 @@ private noncomputable def succSpine (en self1 : nbe.Engine) (env1 : nbe.EnvId)
                 res.2.packed, res.2.extra, res.2.decl_meta, res.2.env, res.2.context)).bind fun out =>
             MBody.lift (ok (.inr out))
           else MBody.lift (ok (Sum.inl res.2.config))) next :
-          MBody pureSignature (Fin 147) In Out (limits.Config ⊕ core.result.Result nbe.V nbe.Fail × nbe.Engine))).bind
+          MBody pureSignature (Fin 150) In Out (limits.Config ⊕ core.result.Result nbe.V nbe.Fail × nbe.Engine))).bind
         fun s2 =>
         Sum.rec
           (fun c =>
@@ -3625,7 +3631,7 @@ private theorem succ_spineP
 private noncomputable def generalSpine (en : nbe.Engine) (env1 : nbe.EnvId)
     (first_f first_a : U32) (fp : scope_backend.PackedNode) (head : U32)
     (hp : scope_backend.PackedNode) (args : Slice U32) :
-    MBody pureSignature (Fin 147) In Out (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
+    MBody pureSignature (Fin 150) In Out (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
   (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index (en, env1, head)).bind fun res =>
     core.result.Result.rec (fun val =>
       (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5.index
@@ -4747,10 +4753,10 @@ private noncomputable abbrev evalAppLoop5Member :=
 private theorem val_other {α : Type} {v : nbe.Val} {cc : Oracle}
     {q qs : Cursor pureSignature} {s : α}
     (ho : match v with | .Neutral .. | .Lam .. => False | _ => True)
-    {neutral : nbe.Head → U32 → MBody pureSignature (Fin 147) In Out α}
-    {lam : U32 → nbe.EnvId → U32 → MBody pureSignature (Fin 147) In Out α}
-    {fallback : MBody pureSignature (Fin 147) In Out α}
-    (h : let m := nbe.Val.rec (motive := fun _ => MBody pureSignature (Fin 147) In Out α)
+    {neutral : nbe.Head → U32 → MBody pureSignature (Fin 150) In Out α}
+    {lam : U32 → nbe.EnvId → U32 → MBody pureSignature (Fin 150) In Out α}
+    {fallback : MBody pureSignature (Fin 150) In Out α}
+    (h : let m := nbe.Val.rec (motive := fun _ => MBody pureSignature (Fin 150) In Out α)
           neutral lam (fun _ _ _ => fallback) (fun _ _ _ => fallback) (fun _ => fallback)
           (fun _ => fallback) (fun _ => fallback) fallback v
          m.evalWith cc m.entry q = ok (s, qs)) :
@@ -4848,10 +4854,10 @@ private theorem eval_app_loop5_succP
         (∀ a ∈ args.val.take i'.val, HasFree W a → HasFree W e) →
         ReadsVal (EngineRd en2) f' vf' → ScopedBy σ.Below vf' →
         UsableBy (evalOrigin W Δ G2.handles env1 e) (G2.handles.val f') →
-        (MBody.call (I := Fin 147) (In := In) (Out := Out)
+        (MBody.call (I := Fin 150) (In := In) (Out := Out)
           Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5.index
           (en2, env1, first_f, first_a, fp, f2, a2, head, hp, args, f', i', pk, pk1, e1, c1)).evalWith cc
-          (MBody.call (I := Fin 147) (In := In) (Out := Out)
+          (MBody.call (I := Fin 150) (In := In) (Out := Out)
             Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5.index
             (en2, env1, first_f, first_a, fp, f2, a2, head, hp, args, f', i', pk, pk1, e1, c1)).entry qRec = ok (out, rest) →
         EvalAppOutOk W G2 Δ en2 env1 e args i' σ vf' out :=
@@ -5112,10 +5118,10 @@ private theorem eval_app_loop5_lamP
       (∀ a ∈ args.val.take i'.val, HasFree W a → HasFree W e) →
       ReadsVal (EngineRd en2) f' vf' → ScopedBy σ.Below vf' →
       UsableBy (evalOrigin W Δ G2.handles env1 e) (G2.handles.val f') →
-      (MBody.call (I := Fin 147) (In := In) (Out := Out)
+      (MBody.call (I := Fin 150) (In := In) (Out := Out)
         Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5.index
         (en2, env1, first_f, first_a, fp, f2, a2, head, hp, args, f', i', pk, pk1, e1, c1)).evalWith cc
-        (MBody.call (I := Fin 147) (In := In) (Out := Out)
+        (MBody.call (I := Fin 150) (In := In) (Out := Out)
           Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5.index
           (en2, env1, first_f, first_a, fp, f2, a2, head, hp, args, f', i', pk, pk1, e1, c1)).entry qRec = ok (out, rest) →
       EvalAppOutOk W G2 Δ en2 env1 e args i' σ vf' out :=
@@ -5275,10 +5281,10 @@ private theorem eval_app_loop5_otherP {vf : CVal} (hreadF : ReadsVal (EngineRd e
       (∀ a ∈ args.val.take i'.val, HasFree W a → HasFree W e) →
       ReadsVal (EngineRd en2) f' vf' → ScopedBy σ.Below vf' →
       UsableBy (evalOrigin W Δ G2.handles env1 e) (G2.handles.val f') →
-      (MBody.call (I := Fin 147) (In := In) (Out := Out)
+      (MBody.call (I := Fin 150) (In := In) (Out := Out)
         Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5.index
         (en2, env1, first_f, first_a, fp, f2, a2, head, hp, args, f', i', pk, pk1, e1, c1)).evalWith cc
-        (MBody.call (I := Fin 147) (In := In) (Out := Out)
+        (MBody.call (I := Fin 150) (In := In) (Out := Out)
           Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5.index
           (en2, env1, first_f, first_a, fp, f2, a2, head, hp, args, f', i', pk, pk1, e1, c1)).entry qRec = ok (out, rest) →
       EvalAppOutOk W G2 Δ en2 env1 e args i' σ vf' out :=

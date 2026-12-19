@@ -2088,3 +2088,11 @@ fn abandoned_async_theorem_keeps_its_signature() {
     let messages = std::fs::read_to_string(out.join(format!("{module}.messages"))).unwrap();
     assert_eq!(messages, include_str!("../fixtures/async_theorem_abandoned.messages"));
 }
+
+#[test]
+fn instance_priorities_preserve_natural_number_order_across_imports() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/instance_priority_producer.lean")),
+        ("CompPoly", include_str!("../fixtures/instance_priority_consumer.lean")),
+    ]);
+}

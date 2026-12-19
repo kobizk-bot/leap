@@ -208,9 +208,55 @@ fn discrimination_tree_keys_count_the_nodes_an_insertion_reads() {
         let x = m.st.nat_lit(1);
         let e = spine(&mut m, n, x);
         let before = by_path();
-        m.dt_path(e).unwrap();
+        m.dt_path(e, false).unwrap();
         assert!(since(before, Path::Discr) >= n as u64, "{n}: {}", since(before, Path::Discr));
     }
+}
+
+#[test]
+fn local_simp_paths_visit_only_the_head_of_an_application() {
+    use super::discr::Key;
+    let mut m = meta();
+    let x = m.st.nat_lit(1);
+    let e = spine(&mut m, 40, x);
+    let f = m.n("f");
+    let before = by_path();
+    assert_eq!(m.dt_path(e, true).unwrap(), [Key::Const(f, 2), Key::Star, Key::Star]);
+    assert_eq!(since(before, Path::Discr), 1);
+    assert!(m.dt_path(e, false).unwrap().len() > 40);
+}
+
+#[test]
+fn local_simp_paths_index_domains_and_nonclass_receivers_after_wildcards() {
+    use super::discr::Key;
+    let mut m = meta();
+    let nat = m.st.cnst(m.k.nat, &[]);
+    let one = m.st.lv.one();
+    let sort = m.st.sort(one);
+    let family = m.st.pi(Name::ANON, BI::Default, nat, sort);
+    let f = m.push_local_raw(Name::ANON, family, None, BI::Default);
+    let E::FVar(id) = m.st.get(f) else { unreachable!() };
+    let zero = m.st.nat_lit(0);
+    let domain = m.st.app(f, zero);
+    let arrow = m.st.pi(Name::ANON, BI::Default, domain, nat);
+    assert_eq!(m.dt_path(arrow, true).unwrap(), [Key::Arrow, Key::FVar(m.st.fvar_root(id), 1), Key::Star]);
+
+    let s = m.n("S");
+    let mk = m.n("S.mk");
+    let kind = Kind::Induct { nparams: 0, nindices: 0, all: vec![s], ctors: vec![mk], is_rec: false, reflexive: false, nnested: 0 };
+    m.env.push(Const { name: s, lparams: vec![], ty: sort, kind, unsafe_: false });
+    let st = m.st.cnst(s, &[]);
+    let function = m.st.pi(Name::ANON, BI::Default, nat, nat);
+    let ty = m.st.pi(Name::ANON, BI::Default, function, st);
+    let kind = Kind::Ctor { induct: s, cidx: 0, nparams: 0, nfields: 1 };
+    m.env.push(Const { name: mk, lparams: vec![], ty, kind, unsafe_: false });
+    let x = m.push_local_raw(Name::ANON, st, None, BI::Default);
+    let E::FVar(id) = m.st.get(x) else { unreachable!() };
+    let proj = m.st.proj(s, 0, x);
+    let app = m.st.app(proj, zero);
+    assert_eq!(m.dt_path(app, true).unwrap(), [Key::Proj(s, 0, 1), Key::Star, Key::FVar(m.st.fvar_root(id), 0)]);
+    m.info.classes.insert(s, crate::info::ClassInfo::default());
+    assert_eq!(m.dt_path(app, true).unwrap(), [Key::Proj(s, 0, 1), Key::Star, Key::Star]);
 }
 
 /// A match counts the discrimination-tree keys and reductions it executes on visible subtrees (G4).
@@ -221,7 +267,7 @@ fn discrimination_tree_match_counts_the_keys_it_computes() {
         let x = m.st.nat_lit(1);
         let e = spine(&mut m, n, x);
         let mut trie = super::discr::Trie::new();
-        let path = m.dt_path(e).unwrap();
+        let path = m.dt_path(e, false).unwrap();
         trie.insert(&path, 0);
         trie.prepare_reads();
         m.caches.dt_key.clear();
@@ -240,15 +286,15 @@ fn a_discrimination_tree_match_ignores_invisible_entries_of_other_modules() {
     let e = spine(&mut m, 30, x);
     let f_name = m.n("f");
     let vis_path = vec![super::discr::Key::Const(f_name, 2), super::discr::Key::Star, super::discr::Key::Star];
-    let inv_path = m.dt_path(e).unwrap();
+    let inv_path = m.dt_path(e, false).unwrap();
     let class = m.n("C");
     let vis_inst = m.n("vis_inst");
     let inv_inst = m.n("inv_inst");
     m.info.instances.push(crate::info::InstEntry {
-        name: vis_inst, class, prio: 1000, synth_order: std::rc::Rc::new(Vec::new()), scope: None, module: 0,
+        name: vis_inst, class, prio: 1000.into(), synth_order: std::rc::Rc::new(Vec::new()), scope: None, module: 0,
     });
     m.info.instances.push(crate::info::InstEntry {
-        name: inv_inst, class, prio: 1000, synth_order: std::rc::Rc::new(Vec::new()), scope: None, module: 1,
+        name: inv_inst, class, prio: 1000.into(), synth_order: std::rc::Rc::new(Vec::new()), scope: None, module: 1,
     });
     m.info.set_instance_view(&m.st.names, |module, _| module == 0);
     let mut alone = super::discr::InstTrie::new();
@@ -603,7 +649,7 @@ fn r1_cases() {
         let x = m.st.nat_lit(1);
         let e = spine(&mut m, n, x);
         Box::new(move || {
-            m.dt_path(e).unwrap();
+            m.dt_path(e, false).unwrap();
         })
     });
     // State: undoing assignments.

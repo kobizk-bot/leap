@@ -3380,8 +3380,18 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                 let workers0 = (crate::instr::background(), crate::instr::tools());
                 let i0 = crate::instr::raw();
                 e.complete_command_info(0, &top_ref);
-                let linted = e.lean_meta_frontend_linters(&top_ref)
-                    .and_then(|()| if lint_in_place { e.report_task_logs(0) } else { Ok(()) });
+                let (linted, later) = match lint_command(e, &cx.unloaded, stages, &top_ref, lint_in_place, true) {
+                    Ok(l) => (l.linted.map(|_| ()), l.later),
+                    Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason }),
+                };
+                let linted = linted.and_then(|()| {
+                    let mut consts = std::mem::take(&mut e.effects.consts);
+                    let r = if lint_in_place { e.report_task_logs_with(0, later, &mut consts) }
+                        else if later.is_empty() { Ok(()) }
+                        else { e.report_kernel_refusals_in_command(later, &mut consts) };
+                    e.effects.consts = consts;
+                    r
+                });
                 if linted.is_ok() { errors = e.command_logged_errors(); }
                 stages.elaborated(i0, meta0, workers0);
                 if profiling { profile_command(m, cmd_line, k, Boundary::Last(&errors), &mut e.m); }
@@ -3628,6 +3638,68 @@ fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crat
 
 /// Send the completed command's declarations while the next command elaborates. The module transaction
 /// accepts them together, or discards its suffix before stock's stand-in replaces a failed build.
+/// Run the linters of the file command whose top-level syntax is `top_ref`, as `runLintersAsync` does: once the
+/// command's kernel checks are done, so that a refusal's error silences those that skip a command with errors, when
+/// the linters wait for the command's tasks or the kernel checked in place (no `Elab.async` when the declarations
+/// were added). The kernel's results matter to linters that logged something: only then the command waits for them,
+/// and on a refusal of one of its declarations the linters run again after its error; the language server, whose
+/// kernel may still be loading the imports, waits for it only once it has (`kernel_ready`). The command's info trees
+/// as Lean's (the language server's); the outer error is the kernel's.
+pub(super) fn lint_command(
+    e: &mut crate::elab::Elab<crate::meta::Meta>, unloaded: &Option<String>, stages: &mut Stages, top_ref: &crate::syntax::Syntax,
+    lint_in_place: bool, kernel_ready: bool,
+) -> Result<LintedCommand, String> {
+    // The command's declarations, and those the linters see the kernel's results of: all of them when the linters
+    // wait for the command's tasks, else those checked in place (added without `Elab.async`).
+    let all: Vec<crate::name::Name> = e.effects.consts.iter().map(|c| c.name).collect();
+    let own: Vec<crate::name::Name> = all.iter().copied().filter(|&n| !lint_in_place || !e.declared_async(n)).collect();
+    let mut attempt = e.begin_linter_attempt();
+    let mut linted = e.lean_meta_frontend_linters_with_trees(top_ref);
+    let fired = match e.end_linter_attempt(&mut attempt) {
+        Ok(fired) => fired,
+        Err(x) => { linted = Err(x); false }
+    };
+    let waited = linted.is_ok() && fired && kernel_ready && !own.is_empty();
+    let mut later = Vec::new();
+    if waited {
+        submit_declarations(&mut e.m, unloaded, stages)?;
+        // The command's own refusals; the earlier commands' stay for their reports. Those of its declarations checked
+        // asynchronously come after its in-place linters and tasks.
+        let refusals = match &mut e.m.kernel {
+            Some(kernel) => {
+                kernel.finish()?;
+                kernel.take_refusals_of(&e.m.st, &all)
+            }
+            None => Vec::new(),
+        };
+        let (refusals, rest): (Vec<_>, Vec<_>) = refusals.into_iter().partition(|r| own.contains(&r.name(&mut e.m.st)));
+        later = rest;
+        if !refusals.is_empty() {
+            // The command's constants, which a refusal's fallback replaces, are still its effects.
+            let mut consts = std::mem::take(&mut e.effects.consts);
+            linted = match e.undo_linter_attempt(attempt) {
+                Ok(true) => e.report_kernel_refusals_in_command(refusals, &mut consts)
+                    .and_then(|()| e.lean_meta_frontend_linters_with_trees(top_ref)),
+                // Linters that did what cannot be undone keep their messages.
+                Ok(false) => e.report_kernel_refusals_in_command(refusals, &mut consts).and(linted),
+                Err(x) => Err(x),
+            };
+            e.effects.consts = consts;
+        }
+    }
+    e.clear_linted_trees();
+    Ok(LintedCommand { linted, waited, later })
+}
+
+/// What [`lint_command`] leaves: the linters' result with the command's info trees as Lean's, whether the kernel
+/// checked the command's declarations, and the refusals of those it checked asynchronously, which the caller reports
+/// after the command's task logs (`report_kernel_refusals_in_command`).
+pub(super) struct LintedCommand {
+    pub(super) linted: crate::meta::R<Vec<crate::elab::info_tree::LeanTree>>,
+    pub(super) waited: bool,
+    pub(super) later: Vec<crate::kernel::worker::Refusal>,
+}
+
 pub(super) fn submit_declarations(m: &mut crate::meta::Meta, unloaded: &Option<String>, stages: &mut Stages) -> Result<(), String> {
     m.select_kernel_branch();
     if m.kernel_pending.is_empty() && !m.kernel.as_ref().is_some_and(|kernel| kernel.has_parked()) { return Ok(()) }
@@ -3834,7 +3906,7 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     // The stand-in's records are stock's, under the renaming; its Lean entries are those of stock's `.olean`.
     let stock_records = String::from_utf8(read(meta_dir)).expect("UTF-8");
     let lines = stock_records.lines().filter(|l| !l.is_empty()).map(|l| if records.is_empty() { l.to_string() } else {
-        records.apply(crate::json::J::parse(l).to_value()).to_string()
+        records.apply(super::equiv::record_json_value(&crate::json::J::parse(l))).to_string()
     }).collect();
     let regions = crate::elab::lean_meta::export_stand_in_entries(&mut cx.e, m)?;
     // `Limits::NONE` is strictly confined to this non-CLI validation-reference stand-in path (`Inputs::Stock`);

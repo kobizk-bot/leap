@@ -702,3 +702,18 @@ fn postponed_tactic_info_survives_context_restoration() {
 fn simp_callbacks_unfold_the_runs_let_variables() {
     check_project(&[("CompPoly", include_str!("../fixtures/simp_callback_zeta_delta.lean"))]);
 }
+
+/// A simp set name used in an attribute invokes its registered handler with the attribute's own grammar.
+#[test]
+fn simp_set_with_custom_attribute_syntax() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/simp_set_custom_attr.lean")),
+        ("CompPoly", include_str!("../fixtures/simp_set_custom_use.lean")),
+    ]);
+}
+
+/// The let-bound record updates share subterms that local simp indexing must leave untouched.
+#[test]
+fn simp_local_proof_arguments_are_wildcards() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_local_proof_args.lean"))]);
+}

@@ -386,7 +386,7 @@ impl Info {
             }
             Record::Instance { name, class, priority, synth_order, scope, keys: ks } => {
                 let e = InstEntry {
-                    name: *name, class: class.unwrap_or(Name::ANON), prio: *priority,
+                    name: *name, class: class.unwrap_or(Name::ANON), prio: priority.clone(),
                     synth_order: std::rc::Rc::new(synth_order.clone()), scope: *scope, module,
                 };
                 let idx = self.instances.len() as u32;

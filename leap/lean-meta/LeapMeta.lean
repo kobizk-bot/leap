@@ -2489,12 +2489,15 @@ def simpSets : IO (Array (Name × SimpExtension)) := do
     -- `grind`'s normalizer (`@[grind norm]`, `@[grind unfold]`), which is not a simp attribute either.
     (`Lean.Meta.Grind.normExt, Grind.normExt)]
 
-/-- Whether `n` is an attribute `env`'s imports register: 0 when not, 1 for a simp attribute (a simp set, as
-`getSimpExtension?` finds it), 2 for another. -/
-def attributeKind (env : Environment) (n : Name) : IO Nat := do
-  unless isAttribute env n do return 0
-  if (← simpExtensionMapRef.get).contains n then return 1
-  return 2
+abbrev AttributeAdd := Name → Syntax → AttributeKind → AttrM Unit
+
+/-- The outer option says whether the attribute is registered. When the attribute also names a simp set,
+return that set, its handler, and the handler of `simp` for identifying `mkSimpAttr`'s implementation. -/
+def attributeHandlers (env : Environment) (n : Name) : IO (Option (Option (SimpExtension × AttributeAdd × AttributeAdd))) := do
+  let .ok attr := getAttributeImpl env n | return none
+  let some ext := (← simpExtensionMapRef.get)[n]? | return some none
+  let .ok simpAttr := getAttributeImpl env `simp | return some none
+  return some (some (ext, attr.add, simpAttr.add))
 
 /-- The declaration that registers attribute `n` (its `ref`), when `env`'s imports register it. -/
 def attributeRef (env : Environment) (n : Name) : IO (Option Name) :=
