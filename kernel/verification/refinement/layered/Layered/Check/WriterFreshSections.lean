@@ -3772,7 +3772,7 @@ theorem writerFreeRows (input : parse.Input) (hok : WriterStoreOK input)
 
 theorem writerRegistryRead {input : parse.Input} {B : ByteArray} {boot : Bool}
     {reg : Option RegistryProjection} {V : ImageProjection} {source : U64 × U64} {fp : U64}
-    {bootstrap : Slice U8} {dir : Directory} {es : List (U32 × env.Decl)}
+    {bootstrapBytes : List U8} {dir : Directory} {es : List (U32 × env.Decl)}
     (hload : loadDirectory (formatOfWith boot source fp) B = .ok dir)
     (hrows : WriterRowsWith input reg V.rows)
     (hdeclsAsc : V.decls.toList.Pairwise (fun left right => left.name < right.name))
@@ -3783,7 +3783,7 @@ theorem writerRegistryRead {input : parse.Input} {B : ByteArray} {boot : Bool}
       (V.decls[j]'(hdeclSize.symm ▸ hj)).name = es[j].1.val)
     (hboot :
       match boot, reg with
-      | false, none => bootstrap.val = List.nil
+      | false, none => bootstrapBytes = List.nil
       | true, some R =>
         ∀ d V,
           loadDirectory (formatOfWith true source fp) B = .ok d →
@@ -3793,11 +3793,11 @@ theorem writerRegistryRead {input : parse.Input} {B : ByteArray} {boot : Bool}
           d.countOf NAMES = V.display.size →
           (∀ row ∈ V.decls, row.name < 2 ^ 32) →
           (∀ row ∈ V.decls, (declK row).isSome) →
-          decodeRegistry (u8ListToUInt8 bootstrap.val) (d.countOf DECLS) (d.countOf NAMES) = some R ∧
+          decodeRegistry (u8ListToUInt8 bootstrapBytes) (d.countOf DECLS) (d.countOf NAMES) = some R ∧
           RegistryOwnership V R ∧ RegistryLevelsClosed V R
       | _, _ => False) :
-    (if boot then (decodeRegistry (u8ListToUInt8 bootstrap.val) (dir.countOf DECLS) (dir.countOf NAMES)).map some
-      else if u8ListToUInt8 bootstrap.val = List.nil then some none else none) = some reg ∧
+    (if boot then (decodeRegistry (u8ListToUInt8 bootstrapBytes) (dir.countOf DECLS) (dir.countOf NAMES)).map some
+      else if u8ListToUInt8 bootstrapBytes = List.nil then some none else none) = some reg ∧
       ∀ R, reg = some R → RegistryOwnership V R ∧ RegistryLevelsClosed V R := by
   cases boot with
   | false =>
@@ -3930,16 +3930,23 @@ private theorem freshWriterFromWrites (hPacked : WritePackedNodesFreshSpec) (hEx
   (hStrs : WriteStrsFreshSpec) (hDecode : PackedDecodeRoundTripSpec) (hLevels : WriteLevelsFreshSpec)
   (hNames : WriteNamesFreshSpec) (hTable : StorageTableSpec) (hHints : WriteHintsFreshSpec) (hkl : Leap.Statement.SortUnstableByKeyLaw)
   {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink) (input : parse.Input)
-  (bootstrap : Slice U8) (source : U64 × U64) (w : W) (val : flat.writer.Writer W) {fp : U64} (boot : Bool)
+  (bootstrap : Slice U8) (sections : Slice (U32 × Array U8 32#usize)) (tailBytes : List U8)
+  (source : U64 × U64) (w : W) (val : flat.writer.Writer W) {fp : U64} (boot : Bool)
   (reg : Option RegistryProjection) (hs : SinkFollows wi si abs) (hfp : flat.fingerprint = Result.ok fp)
   (hok : WriterStoreOK input)
+  (hstream : ∀ (x19 x20 : flat.writer.Writer W) d19 c19,
+    WriterAt abs x19 d19 c19 →
+    parse.artifact.io.bootstrap.stream_bootstrap_modules wi si x19 input sections = Result.ok (.Ok (), x20) →
+    ∃ dF cF, WriterAt abs x20 dF cF ∧
+      ∀ j, secView dF cF j =
+        if j = flat.BOOTSTRAP.val - 1 then secView d19 c19 j ++ tailBytes else secView d19 c19 j)
   (hchk :
     ∀ (c : U64) (secs : List (List U8)),
       secs.length = 20 →
         (abs w).bytes = streamOf fp source c secs → DirChecks (streamDir (↑c) secs) (bytesOfL (abs w).bytes))
   (hboot :
     match boot, reg with
-    | false, none => bootstrap.val = List.nil
+    | false, none => bootstrap.val ++ tailBytes = List.nil
     | true, some R =>
       ∀ (d : Directory) (V : ImageProjection),
         loadDirectory (formatOfWith true source fp) (bytesOfL (abs w).bytes) = Except.ok d →
@@ -3949,7 +3956,7 @@ private theorem freshWriterFromWrites (hPacked : WritePackedNodesFreshSpec) (hEx
                 d.countOf NAMES = V.display.size →
                   (∀ row ∈ V.decls, row.name < 2 ^ 32) →
                     (∀ row ∈ V.decls, (declK row).isSome = true) →
-                      decodeRegistry (u8ListToUInt8 bootstrap.val) (d.countOf DECLS) (d.countOf NAMES) = some R ∧
+                      decodeRegistry (u8ListToUInt8 (bootstrap.val ++ tailBytes)) (d.countOf DECLS) (d.countOf NAMES) = some R ∧
                         RegistryOwnership V R ∧ RegistryLevelsClosed V R
     | _, _ => False)
   (hx0 : WriterAt abs val List.nil List.nil) (pool0 : snapshot.encode.Pools)
@@ -3999,14 +4006,16 @@ private theorem freshWriterFromWrites (hPacked : WritePackedNodesFreshSpec) (hEx
     flat.writer.Writer.u32s wi si x17 flat.FREE_BOUNDS fbounds.deref = Result.ok (.Ok (), x18))
   (x19 : flat.writer.Writer W)
   (h19 : flat.writer.Writer.put wi si x18 flat.BOOTSTRAP bootstrap = Result.ok (.Ok (), x19))
-  (hfin : flat.writer.Writer.finish wi si x19 input.count source = Result.ok (.Ok w)) :
+  (x20 : flat.writer.Writer W)
+  (h20s : parse.artifact.io.bootstrap.stream_bootstrap_modules wi si x19 input sections = Result.ok (.Ok (), x20))
+  (hfin : flat.writer.Writer.finish wi si x20 input.count source = Result.ok (.Ok w)) :
     ∃ d V,
       loadDirectory (formatOfWith boot source fp) (bytesOfL (abs w).bytes) = .ok d ∧
       decodeProjection (formatOfWith boot source fp) (bytesOfL (abs w).bytes) = some V ∧
       DerivedAgree (formatOfWith boot source fp) (bytesOfL (abs w).bytes) V ∧
       EncoderTablesOK (bytesOfL (abs w).bytes) d V ∧
       WriterRowsWith input reg V.rows ∧
-      WriterSectionsAgree input (bytesOfL (abs w).bytes) d (u8ListToUInt8 bootstrap.val) := by
+      WriterSectionsAgree input (bytesOfL (abs w).bytes) d (u8ListToUInt8 (bootstrap.val ++ tailBytes)) := by
   -- Apply all 10 fresh section specs + FreshProof's decls visit
   obtain ⟨d1, c1, packedWs, hx1, _, hv1, hs1, hpl, hpRaw, ⟨fnPairs, hfnLen, hfnGet, hfnPerm⟩,
     ⟨fbPairs, hfbLen, hfbGet, hfbOK, hfbMem⟩⟩ := hPacked wi si abs input val x1 fnames fbounds hs hok h1 _ _ hx0
@@ -4046,7 +4055,16 @@ private theorem freshWriterFromWrites (hPacked : WritePackedNodesFreshSpec) (hEx
   obtain ⟨d16, c16, hx16, -, -, hv16⟩ := u32s_view hs hx15 h16
   obtain ⟨d17, c17, hx17, -, -, hv17⟩ := u32s_view hs hx16 h17
   obtain ⟨d18, c18, hx18, -, -, hv18⟩ := u32s_view hs hx17 h18
-  obtain ⟨dF, cF, hxF, -, -, hv19⟩ := put_view hs hx18 h19
+  obtain ⟨d19, c19, hx19, -, -, hv19'⟩ := put_view hs hx18 h19
+  obtain ⟨dF, cF, hxF, hv20⟩ := hstream x19 x20 d19 c19 hx19 h20s
+  have hv19 : ∀ j, secView dF cF j =
+      if j = flat.BOOTSTRAP.val - 1 then secView d18 c18 j ++ (bootstrap.val ++ tailBytes)
+      else secView d18 c18 j := by
+    intro j
+    rw [hv20 j, hv19' j]
+    split
+    · exact List.append_assoc _ _ _
+    · rfl
   -- Finished stream and directory
   obtain ⟨hw, h20, hint, hm⟩ := writer_finish_ok hs hxF hfp hfin
   have hb : (abs w).bytes = streamOf fp source (u64of input.count.val) (closedSecs dF cF) := by
@@ -4133,7 +4151,7 @@ private theorem freshWriterFromWrites (hPacked : WritePackedNodesFreshSpec) (hEx
   obtain ⟨hcFBounds, hu32FBounds, -⟩ :=
     writtenSection32 (hBdef.trans streamBytes) hdd h20 hmax (by decide) (by decide) hsec18 (stride := 2) rfl
       (by decide) hfbLen
-  clear * - hBdef hDecode hTable input bootstrap source w val fp boot reg hs hok lh tn htnVal nh dh pool4
+  clear * - hBdef hDecode hTable input bootstrap tailBytes source w val fp boot reg hs hok lh tn htnVal nh dh pool4
     idx nodeCount nameCount hnodeCountVal hnameCountVal ltbl hltbl ntbl hntbl dtbl hdtbl hpl hpRaw
     fnPairs hfnLen hfnGet hfnPerm fbPairs hfbLen hfbGet hfbOK hfbMem hel heGet hlaGet hwmGet hnatl
     hnatDec hstrl hstrDec hlhLen hlhHash hlvll hlvlDec hnhLen hdhLen hnhHash hdhHash hnml hnmDec vSrc
@@ -4227,7 +4245,7 @@ private theorem freshWriterFromWrites (hPacked : WritePackedNodesFreshSpec) (hEx
   have hrows : WriterRowsWith input reg V.rows :=
     ⟨hkeysRows, hdispRows, hlvlsRows, hnodesRows, hdeclEq, rfl, rfl⟩
   -- Bootstrap section decode + RegistryOwnership/RegistryLevelsClosed
-  have hbootSec : sectionBytes B dir BOOTSTRAP = some (u8ListToUInt8 bootstrap.val) := by
+  have hbootSec : sectionBytes B dir BOOTSTRAP = some (u8ListToUInt8 (bootstrap.val ++ tailBytes)) := by
     simp only [hBdef, hb]; rw [← hdd, ← bytesN_eq_u8ListToUInt8]
     have hdivB : ((closedSecs dF cF).getD (BOOTSTRAP - 1) List.nil).length % widths.getD (BOOTSTRAP - 1) 0 = 0 := by
       rw [show widths.getD (BOOTSTRAP - 1) 0 = 1 by decide]; exact Nat.mod_one _
@@ -4328,7 +4346,7 @@ theorem fresh_writer_decodes_of_sections
     (hTable : StorageTableSpec)
     (hHints : WriteHintsFreshSpec) :
     FreshWriterDecodes := by
-  intro hkl W wi si abs input bootstrap source w0 w val fp boot reg hs hfp hok hnew hbody hchk hboot
+  intro hkl W wi si abs input bootstrap sections tailBytes source w0 w val fp boot reg hs hfp hok hnew hbody hstream hchk hboot
   have hx0 := writer_new hs hnew
   unfold encodeBody at hbody
   obtain ⟨pool0, hp0, more⟩ := bind_eq_ok hbody
@@ -4534,14 +4552,19 @@ theorem fresh_writer_decodes_of_sections
   clear hbody
   have hbody := more
   clear more
-  obtain ⟨⟨r19, x19⟩, h19, hfin⟩ := bind_eq_ok hbody
-  obtain ⟨⟨⟩, rfl⟩ := writer_successful_result r19 hfin (by intro failure refused; rw [refused]; rfl)
+  obtain ⟨⟨r19, x19⟩, h19, more⟩ := bind_eq_ok hbody
+  clear hbody
+  have hbody := more
+  clear more
+  obtain ⟨⟨⟩, rfl⟩ := writer_successful_result r19 hbody (by intro failure refused; rw [refused]; rfl)
+  obtain ⟨⟨r20, x20⟩, h20s, hfin⟩ := bind_eq_ok hbody
+  obtain ⟨⟨⟩, rfl⟩ := writer_successful_result r20 hfin (by intro failure refused; rw [refused]; rfl)
   exact freshWriterFromWrites hPacked hExtra hLevelArgs hWideMasks hNats hStrs hDecode hLevels hNames
-    hTable hHints hkl wi si abs input bootstrap source w val boot reg hs hfp hok hchk hboot hx0 pool0
+    hTable hHints hkl wi si abs input bootstrap sections tailBytes source w val boot reg hs hfp hok hstream hchk hboot hx0 pool0
     hp0 x1 fnames fbounds h1 x2 h2 x3 h3 x4 h4 x5 pool1 h5 x6 pool2 h6 x7 lh h7 tn htnVal x8 pool3 nh
     dh h8 x9 pool4 idx h9 x10 h10 x11 h11 nodeCount nameCount hnameCount hnodeCountVal
     hnameCountVal totalKeys htotVal x12 h12 ltbl hltbl x13 h13 ntbl hntbl x14 h14 dtbl hdtbl x15
-    h15 x16 h16 x17 h17 x18 h18 x19 h19 hfin
+    h15 x16 h16 x17 h17 x18 h18 x19 h19 x20 h20s hfin
 
 /-! ### 4. Proved section specs: `writePackedNodesFreshSpec`, `packedDecodeRoundTripSpec`, `writeHintsFreshSpec` -/
 

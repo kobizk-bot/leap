@@ -441,8 +441,18 @@ theorem fresh_writer : FreshWriter := by
   cases r19 with
   | Err e => exact absurd (Result.ok_injective h) (by simp)
   | Ok u19 =>
+  obtain ⟨⟨r20, x20⟩, h20, h⟩ := bind_eq_ok h
+  have hx20 : r20 = .Ok () ∧ x20 = x19 := by
+    unfold Kernel.parse.artifact.io.bootstrap.stream_bootstrap_modules at h20
+    unfold Kernel.SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at h20
+    rw [bind_ok] at h20
+    unfold Kernel.parse.artifact.io.bootstrap.stream_bootstrap_modules_loop0 at h20
+    simp only [Kernel.core.slice.iter.IteratorSliceIter.next, Slice.from_val, List.length_nil,
+      Nat.not_lt_zero, ↓reduceIte, bind_ok] at h20
+    exact Prod.mk.inj (Result.ok_injective h20).symm
+  rcases hx20 with ⟨rfl, rfl⟩
   have hfin := h
-  clear h
+  clear h h20
   -- the declaration visit
   obtain ⟨v, idx0, hv, hidx0, hloop⟩ := decls_fresh h9
   have hasc := (sorted_sources_agrees input.env.decls v hok.flat hv).1
