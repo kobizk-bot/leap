@@ -213,44 +213,12 @@ fn escape_part(s: &str) -> String {
 }
 
 fn take_name_part(s: &str) -> (&str, Option<NamePart>) {
-    let mut chars = s.chars();
-    let Some(curr) = chars.next() else {
-        return (s, None);
-    };
-    if curr == '«' {
-        let after_open = chars.as_str();
-        if let Some(end_idx) = after_open.find('»') {
-            let id = &after_open[..end_idx];
-            let rest = &after_open[end_idx + '»'.len_utf8()..];
-            return (rest, Some(NamePart::Str(id.to_owned())));
-        }
-        return (s, None);
+    use crate::parse::chars::{NameComponent, take_name_component};
+    match take_name_component(s) {
+        Some((NameComponent::Str(part), rest)) => (rest, Some(NamePart::Str(part.to_owned()))),
+        Some((NameComponent::Num(digits), rest)) if let Ok(n) = digits.parse() => (rest, Some(NamePart::Num(n))),
+        _ => (s, None),
     }
-    if is_id_first(curr) {
-        let mut end = curr.len_utf8();
-        for c in chars {
-            if is_id_rest(c) {
-                end += c.len_utf8();
-            } else {
-                break;
-            }
-        }
-        return (&s[end..], Some(NamePart::Str(s[..end].to_owned())));
-    }
-    if curr.is_ascii_digit() {
-        let mut end = 1;
-        for b in s.as_bytes()[1..].iter().copied() {
-            if b.is_ascii_digit() {
-                end += 1;
-            } else {
-                break;
-            }
-        }
-        if let Ok(n) = s[..end].parse::<u64>() {
-            return (&s[end..], Some(NamePart::Num(n)));
-        }
-    }
-    (s, None)
 }
 
 fn take_name(s: &str) -> (&str, LeanName) {
@@ -2522,6 +2490,10 @@ mod tests {
         assert_eq!(LeanName::legal_or_simple("my-pkg").to_string_unescaped(), "my-pkg");
         assert_eq!(LeanName::legal_or_simple("my-pkg").push_num(0).to_string_escaped(), "«my-pkg».0");
         assert_eq!(LeanName::legal_or_simple("Foo.Bar").to_string_with_sep("-", false), "Foo-Bar");
+        let (rest, name) = take_name("Foo.«a.b».2.*");
+        assert_eq!(name.to_string_escaped(), "Foo.«a.b».2");
+        assert_eq!(rest, ".*");
+        assert_eq!(take_name("Foo.18446744073709551616").0, ".18446744073709551616");
         let w = LeanName::parse("weak.linter.strata.flexible").unwrap();
         assert_eq!(w.strip_weak_prefix().to_string_escaped(), "linter.strata.flexible");
         let a = LeanName::parse("autoImplicit").unwrap();

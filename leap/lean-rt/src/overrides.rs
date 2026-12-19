@@ -4562,6 +4562,33 @@ impl Signature for NameSetInsert {
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
 }
 
+/// `Lean.NameSet.append : Lean.NameSet → Lean.NameSet → Lean.NameSet`
+pub enum NameSetAppend {}
+
+impl ParamAt<0> for NameSetAppend { type T = TreeImpl<Name, Any>; }
+impl ParamAt<1> for NameSetAppend { type T = TreeImpl<Name, Any>; }
+impl Signature for NameSetAppend {
+    const NAME: &'static str = "Lean.NameSet.append";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<TreeImpl<Name, Any>> as Param>::PASS, <Obj<TreeImpl<Name, Any>> as Param>::PASS], result: <Obj<TreeImpl<Name, Any>> as Give>::PASS };
+    type Params<'a> = (Obj<TreeImpl<Name, Any>>, Obj<TreeImpl<Name, Any>>, );
+    type Result = Obj<TreeImpl<Name, Any>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
+/// `String.toName : String → Lean.Name`
+pub enum StringToName {}
+
+impl ParamAt<0> for StringToName { type T = Str; }
+impl Signature for StringToName {
+    const NAME: &'static str = "String.toName";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Str> as Param>::PASS], result: <Obj<Name> as Give>::PASS };
+    type Params<'a> = (Obj<Str>, );
+    type Result = Obj<Name>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
+}
+
 /// `Std.DTreeMap.Internal.Impl.insert._at_.Lean.NameMap.insert.spec_0._redArg`, of `Std.DTreeMap.Internal.Impl.insert : {α : Type u} → {β : α → Type v} → [Ord α] → (k : α) → β k → (t : Std.DTreeMap.Internal.Impl α β) → t.Balanced → Std.DTreeMap.Internal.Impl.SizedBalancedTree α β t.size (instHAdd.hAdd t.size 1)`
 pub enum DTreeMapImplInsertAtredArg {}
 

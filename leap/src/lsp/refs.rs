@@ -1022,43 +1022,7 @@ fn private_to_user_name(name: &str) -> String {
 
 /// Port of `!(String.toName s).isAnonymous` (`Init/Meta/Defs.lean:splitNameLitAux`).
 fn is_valid_lean_name(s: &str) -> bool {
-    let mut rest = s;
-    let mut count = 0usize;
-    loop {
-        let mut chars = rest.chars();
-        let Some(curr) = chars.next() else {
-            return false;
-        };
-        let after_comp = if curr == '«' {
-            let Some(end) = rest.find('»') else {
-                return false;
-            };
-            &rest[end + '»'.len_utf8()..]
-        } else if crate::parse::chars::is_id_first(curr) {
-            let len = rest
-                .char_indices()
-                .find(|(_, c)| !crate::parse::chars::is_id_rest(*c))
-                .map_or(rest.len(), |(i, _)| i);
-            &rest[len..]
-        } else if curr.is_ascii_digit() {
-            let len = rest
-                .char_indices()
-                .find(|(_, c)| !c.is_ascii_digit())
-                .map_or(rest.len(), |(i, _)| i);
-            &rest[len..]
-        } else {
-            return false;
-        };
-        count += 1;
-        if after_comp.is_empty() {
-            return count > 0;
-        }
-        if let Some(next) = after_comp.strip_prefix('.') {
-            rest = next;
-        } else {
-            return false;
-        }
-    }
+    crate::parse::chars::fold_name_lit(s, (), |(), _| ()).is_some()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
