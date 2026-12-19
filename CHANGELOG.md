@@ -9,6 +9,7 @@
 - A build that needs a part of a downloaded artifact it cannot fetch (offline, under `--offline` or `--no-cache`, or with the release server down) builds that dependency module from source instead of failing, and so does the language server.
 - After a build that succeeds, `leap cache complete` downloads the rest of the artifacts `leap cache get` brought, in the background and at the lowest priority, so that a later build needs no server.
 - `leap cache get`, and a build that fetches the deferred parts of artifacts, hold about 120 MB less memory: the leap cache's archives and deferred packs are compressed in a zstd window of 8 MiB, at 2.8% more size for Mathlib's.
+- A first build over dependencies whose cache has no kernel image (`leap cache get` brought none) downloads the deferred parts it needs together, each deferred frame once, rather than one artifact at a time; `leap cache get --full` and `leap cache complete` download only the frames their artifacts need.
 
 ## 4.36-0.10
 
