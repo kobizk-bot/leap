@@ -68,19 +68,37 @@ example (a b : Nat) : (if True then a else b) = a := by
   simp only [simprocAttr, -reduceIte, reduceIte]
 
 example (a b : Nat) : (if True then a else b) = a := by
-  simp [-reduceIte, reduceIte]
+  simp [-ite_true, -reduceIte, reduceIte]
 
 example (a b : Nat) : (if True then a else b) = a := by
-  fail_if_success simp [reduceIte, -reduceIte]
+  fail_if_success simp [-ite_true, reduceIte, -reduceIte]
   simp
 
--- Native `dsimp` tactic argument order exercising `run_dsimproc_tables` per-table erasure directly.
+-- Native `dsimp` tactic argument order exercising `run_dsimproc_tables` per-table erasure
+-- and `simp` -> `simprocAttr` extension aliasing directly.
 example : perTableTag 3 = perTableTag 4 := by
   dsimp only [-perTableDProc, simprocAttr]
 
 example : perTableTag 3 = perTableTag 4 := by
-  fail_if_success dsimp only [simprocAttr, -perTableDProc]
-  dsimp only [simprocAttr, -perTableDProc, perTableDProc]
+  dsimp only [-perTableDProc, simp]
+
+example : perTableTag 3 = perTableTag 4 := by
+  fail_if_success dsimp only [simp, -perTableDProc]
+  dsimp only [simp, -perTableDProc, perTableDProc]
+
+-- Duplicate `Add` or erase-then-readd must replace in place (not execute a `.continue` simproc twice).
+simproc dupLogProc (perTableTag _) := fun e => do
+  let .app _ arg := e | return .continue
+  let some n := arg.nat? | return .continue
+  if n == 5 then
+    logInfo "dupLogProc fired"
+  return .continue
+
+example : perTableTag 5 = perTableTag 5 := by
+  simp only [dupLogProc, dupLogProc]
+
+example : perTableTag 5 = perTableTag 5 := by
+  simp [-dupLogProc, dupLogProc]
 
 example : True := by
   run_tac do
