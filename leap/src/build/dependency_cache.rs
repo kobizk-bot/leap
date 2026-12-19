@@ -532,7 +532,7 @@ pub(crate) fn derived_files(cache: &Path, set: &Hash) -> Result<Derived, String>
 }
 
 /// The archive of the cache files `files` (paths relative to the user's cache `cache`), as `OUT/FORMAT/KEY.tar.zst`
-/// with its SHA-256 beside it: zstd at level 19 with a window of 2^27, compressed on `threads` threads. Its path.
+/// with its SHA-256 beside it: zstd at level 19 with a window of 2^`WINDOW_LOG`, compressed on `threads` threads. Its path.
 pub(crate) fn pack(key: &Hash, cache: &Path, files: &[PathBuf], out: &Path, threads: u32) -> Result<PathBuf, String> {
     let archive = out.join(archive_path(key));
     // An archive is one workspace's dependency set with what its build derived from that set: another workspace's pack
