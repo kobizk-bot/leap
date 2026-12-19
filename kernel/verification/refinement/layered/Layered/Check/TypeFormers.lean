@@ -186,15 +186,6 @@ theorem OpenedRun.push {a : scope_backend.Storage} {locals : alloc.vec.Vec (U32 
     subst hb
     exact hgt p hp⟩⟩
 
-theorem forall₂_mem_right {α β : Type} {R : α → β → Prop} {l1 : List α} {l2 : List β}
-    (h : List.Forall₂ R l1 l2) {b : β} (hb : b ∈ l2) : ∃ a, R a b := by
-  induction h with
-  | nil => cases hb
-  | cons hr _ ih =>
-    rcases List.mem_cons.mp hb with rfl | hb
-    · exact ⟨_, hr⟩
-    · exact ih hb
-
 theorem pairwise_lt_length_le {l : List Nat} {N : Nat} (h : l.Pairwise (· < ·)) (hb : ∀ a ∈ l, a < N) :
     l.length ≤ N := by
   have hk : ∀ k (hk : k < l.length), k ≤ l[k] := by
@@ -220,25 +211,16 @@ theorem OpenedRun.length_le {nodes : scope_backend.Storage}
     (List.pairwise_map.mpr h.2) (by
       intro i hi
       obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hi
-      obtain ⟨_, hv⟩ := forall₂_mem_right h.1 hq
+      obtain ⟨_, _, hv⟩ := List.Forall₂.mem_right h.1 _ hq
       exact hv.lt_len)
   simpa only [h.1.length_eq, List.length_map] using bound
-
-theorem forall₂_mem_left {α β : Type} {R : α → β → Prop} {l1 : List α} {l2 : List β}
-    (h : List.Forall₂ R l1 l2) {a : α} (ha : a ∈ l1) : ∃ b, R a b := by
-  induction h with
-  | nil => cases ha
-  | cons hr _ ih =>
-    rcases List.mem_cons.mp ha with rfl | ha
-    · exact ⟨_, hr⟩
-    · exact ih ha
 
 /-- Every handle of an opened run is a node of the arena. -/
 theorem OpenedRun.lt_arena {nodes : scope_backend.Storage} {locals : alloc.vec.Vec (U32 × Option U32)}
     {vs : List U32} {qs : List (U32 × RawTerm)} (h : OpenedRun nodes locals vs qs) (hw : TermStoreWF nodes) :
     ∀ v ∈ vs, v.val < termLen nodes := by
   intro v hv
-  obtain ⟨q, _, _, hc, _, _⟩ := forall₂_mem_left h.1 hv
+  obtain ⟨q, _, _, _, hc, _, _⟩ := List.Forall₂.mem_left h.1 hv
   exact termCell_some_lt hw.packed hc
 
 /-- A changed telescope reduct starts at a node on which the model permits reduction. -/
@@ -857,7 +839,7 @@ private theorem former_binder_ok {ck : check.Checker} {np count : Usize} {first 
             · rw [hloc2, hxi]
               simp
             · intro p hp
-              obtain ⟨v, hv⟩ := forall₂_mem_right hparams.1 hp
+              obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hparams.1 _ hp
               have := hv.lt_len
               change p.1.val < xi.val
               omega
@@ -929,7 +911,7 @@ private theorem former_binder_ok {ck : check.Checker} {np count : Usize} {first 
                 have hgadA : ckC.gadgets = ck.gadgets := ((congrArg check.Checker.gadgets hckC).trans rfl).trans hgB
                 have hq03 := QuotePost.of_engine hq0.outer hp3
                 have hq3 := hq0.trans hq03
-                obtain ⟨qp, hqp⟩ := forall₂_mem_left hparams.1 hpmem
+                obtain ⟨qp, _, hqp⟩ := List.Forall₂.mem_left hparams.1 hpmem
                 obtain ⟨added3, hadd3⟩ := hq3.locals
                 refine ⟨G3, hq3, ?_, rfl, hq3.lt ho (hparams.lt_arena ho.store.terms.store p hpmem),
                   ⟨pqs, hparams.grow hq3.xN hq3.locals⟩, fun _ => rfl, fun h _ => absurd h hfst,
@@ -1220,7 +1202,7 @@ theorem former_tele_loop_ok :
               (by rw [hkeep1 (.inl hf)]; exact (hparams.grow hq1.xN hq1.locals).1)
             rw [hpq]
             exact (hnone0 hf).grow (hq1.trans (hq2.trans hq3)).locals fun q hq => by
-              obtain ⟨v, hv⟩ := forall₂_mem_right hparams.1 hq
+              obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hparams.1 _ hq
               exact hv.lt_len)
           (fun hf hle => by
             rw [hpush1 hf (by omega), List.length_append, hlen0 hf (by omega)]
@@ -1549,7 +1531,7 @@ theorem former_tele_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty : U32
     have hrec := former_tele_loop_ok ck1 ty np first params w 0#usize none s hs G1 Δ hq1.inv hq1.outer
       hlt (Nat.zero_le _) pqs (hparams.grow hq1.xN hq1.locals)
       (fun hf => (hnone0 hf).grow hq1.locals fun q hq => by
-        obtain ⟨v, hv⟩ := forall₂_mem_right hparams.1 hq
+        obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hparams.1 _ hq
         exact hv.lt_len)
       (fun hf _ => by rw [hfst0 hf]; rfl) (fun _ hm => by cases hm) (by rw [hg1]; exact hgI.mono hq1.xN hq1.xL)
     cases s with
@@ -1856,7 +1838,7 @@ theorem check_type_formers_loop_ok (np : Usize) :
           (fun hf => (hvf0 (by
             simp only [decide_eq_false_iff_not] at hf
             exact Nat.pos_of_ne_zero fun h => hf (UScalar.eq_of_val_eq (by simp [h])))).grow hq1.locals fun q hq => by
-              obtain ⟨v, hv⟩ := forall₂_mem_right hparams.1 hq
+              obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hparams.1 _ hq
               exact hv.lt_len)
           (by rw [hg1]; exact hgI.mono hq1.xN hq1.xL) htel
         obtain ⟨ils1, hpush, hD⟩ := bind_eq_ok hC
@@ -1929,7 +1911,7 @@ theorem check_type_formers_loop_ok (np : Usize) :
                   refine .inr ⟨cert, (former_redex hwhSort same cert (fun _ h => hq3.xN.cells _ _ h) hRF ?_).grow hq3.xN⟩
                   rintro i (h | ⟨q, hq, rfl⟩)
                   · exact h.elim
-                  obtain ⟨_, ty, val, -, hit, -⟩ := forall₂_mem_right hqsF hq
+                  obtain ⟨_, _, ty, val, -, hit, -⟩ := List.Forall₂.mem_right hqsF _ hq
                   exact ⟨ty, by rw [hit, hvfF q hq ty val hit]⟩
                 refine ⟨⟨τ, u, w, tyF, s, hre1.mono (hq2.trans hq3).wx (hq2.trans hq3).ghost.locals,
                   hre2.mono (hq2.trans hq3).wx (hq2.trans hq3).ghost.locals, ?_,
@@ -1961,12 +1943,12 @@ theorem check_type_formers_loop_ok (np : Usize) :
                     rw [hkeep2 hf]
                     exact (((hPA (by omega)).grow hq1.xN hq1.locals).grow hq2.xN hq2.locals).grow hq3.xN hq3.locals
               have hltF : ∀ q ∈ qsF, q.1.val < ck2.en.locals.val.length := fun q hq => by
-                obtain ⟨v, hv⟩ := forall₂_mem_right hqsF hq
+                obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hqsF _ hq
                 exact hv.lt_len
               have hvfF3 : ValueFree ck3.en.locals qsF := hvfF.grow hq3.locals hltF
               have hvf3 : ValueFree ck3.en.locals pqs2 := by
                 have hlt2 : ∀ q ∈ pqs2, q.1.val < ck2.en.locals.val.length := fun q hq => by
-                  obtain ⟨v, hv⟩ := forall₂_mem_right hp2.1 hq
+                  obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hp2.1 _ hq
                   exact hv.lt_len
                 by_cases h0 : iter.count.val = 0
                 · have hf : decide (iter.count = 0#usize) = true := by
@@ -1980,7 +1962,7 @@ theorem check_type_formers_loop_ok (np : Usize) :
                     exact forall₂_varOK_functional hp2.1 (hparams.grow (hq1.xN.trans hq2.xN) (hq1.trans hq2).locals).1
                   rw [hpq]
                   exact (hvf0 (by omega)).grow (hq13.locals) fun q hq => by
-                    obtain ⟨v, hv⟩ := forall₂_mem_right hparams.1 hq
+                    obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hparams.1 _ hq
                     exact hv.lt_len
               have hcount1 : 0 < iter1.count.val := by rw [hc1]; omega
               have hlenP : params1.val.length = np.val := by

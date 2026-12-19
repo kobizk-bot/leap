@@ -1173,6 +1173,16 @@ impl BuildKernel {
         }
     }
 
+    /// Settle the pending batch if its response arrives within `timeout_ms` (or nothing is pending).
+    /// Returns `Ok(true)` once no pending batch remains, `Ok(false)` while the worker is still checking.
+    pub fn try_finish(&mut self, timeout_ms: i32) -> Result<bool, String> {
+        match self {
+            Self::Background(w) => w.try_finish(timeout_ms),
+            #[cfg(test)]
+            Self::Local(_) => Ok(true),
+        }
+    }
+
     /// The declarations the kernel refused in the batches checked so far, with their replacements, once.
     pub fn take_refusals(&mut self) -> Vec<Refusal> {
         match self {
@@ -1443,7 +1453,12 @@ impl BuildKernel {
                 let complete_from = |sections: BootstrapSections, from: usize| {
                     let BootstrapSections { partial_axioms, sections } = sections;
                     let (kept, replayed) = sections.split_at(from.min(sections.len()));
-                    let replayed = crate::build::par::map(replayed, |(m, at)| (m.clone(), crate::build::partial::kernel_section(at)));
+                    // Every section that cannot be completed is a cache failure, all of them recorded together, so that
+                    // one run again builds all their modules.
+                    let replayed = crate::build::par::map(replayed, |(m, at)| crate::build::partial::try_kernel_section(at).map(|at| (m.clone(), at)));
+                    let failed: Vec<crate::build::partial::CacheError> = replayed.iter().filter_map(|r| r.as_ref().err()).cloned().collect();
+                    if !failed.is_empty() { crate::build::partial::fatal_all(&failed); }
+                    let replayed: Vec<_> = replayed.into_iter().map(|r| r.expect("a completed section")).collect();
                     BootstrapSections { partial_axioms, sections: kept.iter().cloned().chain(replayed).collect() }
                 };
                 // The base the kernel process considers, as it filters it.
@@ -2594,6 +2609,17 @@ impl Worker {
             if self.lost.is_some() { panic!("{error}"); }
             error
         })
+    }
+
+    fn try_finish(&mut self, timeout_ms: i32) -> Result<bool, String> {
+        if (self.pending.is_some() || self.pending_bootstrap.is_some())
+            && self.output.buffer().is_empty()
+            && !leap_sys::process::poll_read(self.fd, timeout_ms).unwrap_or(false)
+        {
+            return Ok(false);
+        }
+        self.finish()?;
+        Ok(true)
     }
 
     /// Settle queued work for callers that handle a lost endpoint themselves.

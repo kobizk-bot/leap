@@ -323,12 +323,6 @@ fn build_with(
             (rows.settings(), rows.leap_only, rows.olean_only, resolved.unverified_modules, resolved.fingerprints)
         }
     };
-    #[derive(serde::Deserialize)]
-    struct Precompile { precompile: bool }
-    crate::elab::lean_meta::precompiled::set_precompiled(settings.iter()
-        .filter(|(m, row)| !skip_precompile.contains(m.as_str())
-            && serde_json::from_str::<Precompile>(row.get()).expect("a resolved module's precompile flag").precompile)
-        .map(|(m, _)| m.clone()));
     // `leap build`'s cache of module artifacts across builds, from which a plan's build takes the modules it has; a
     // program's run builds its one module afresh.
     let cache = (matches!(inputs, super::Inputs::Plan { .. }) && run_main.is_none()).then(super::user_cache::UserCache::open);
@@ -410,23 +404,67 @@ fn build_with(
         |stripe| { let (order, lane) = stripe.plan(&layout, &selected, &held.present); (order, Some(lane)) },
     );
     if stripe.is_some() && order.is_empty() { return None; }
-    let static_roots: Vec<String> = if program_extra.is_empty() {
-        layout.roots(&order).into_iter().map(str::to_owned).collect()
-    } else {
-        let mut imported = vec![false; full_deps];
-        for &k in &order {
-            for &(j, _) in &layout.imports[k] {
-                if j < full_deps { imported[j] = true; }
-            }
-        }
-        (0..full_deps).filter(|&j| imported[j]).map(|j| layout.names[j].clone()).collect()
-    };
+    // Restrict eager precompiled native installation to modules actually reachable from this build's
+    // targets (`run_main` keeps full set scope since programs may dynamically import any set module).
+    #[derive(serde::Deserialize)]
+    struct Precompile { precompile: bool }
+    let reachable_names: Option<rustc_hash::FxHashSet<String>> = run_main.is_none().then(|| {
+        let reachable = layout.reachable(&order);
+        layout
+            .names
+            .iter()
+            .enumerate()
+            .filter(|&(k, _)| reachable[k])
+            .map(|(_, name)| name.clone())
+            .collect()
+    });
+    crate::elab::lean_meta::precompiled::set_precompiled(settings.iter()
+        .filter(|(m, row)| !skip_precompile.contains(m.as_str())
+            && reachable_names.as_ref().is_none_or(|allowed| allowed.contains(m.as_str()))
+            && serde_json::from_str::<Precompile>(row.get()).expect("a resolved module's precompile flag").precompile)
+        .map(|(m, _)| m.clone()));
+    crate::elab::lean_meta::precompiled::set_startup_scope(reachable_names.clone());
     // A running program may import any module of its set at run time (`Lean.importModules`): its run maps them all, and
     // runs at start the initializers of its static imports alone.
-    let (roots, startup_roots) = if run_main.is_some() {
+    let direct_roots = || -> Vec<String> {
+        if program_extra.is_empty() {
+            layout.roots(&order).into_iter().map(str::to_owned).collect()
+        } else {
+            let mut imported = vec![false; full_deps];
+            for &k in &order {
+                for &(j, _) in &layout.imports[k] {
+                    if j < full_deps { imported[j] = true; }
+                }
+            }
+            (0..full_deps).filter(|&j| imported[j]).map(|j| layout.names[j].clone()).collect()
+        }
+    };
+    let (roots, direct_fallback, startup_roots) = if run_main.is_some() {
         crate::elab::lean_meta::set_running_program();
-        (layout.names[..full_deps].to_vec(), static_roots)
-    } else { (static_roots, crate::elab::lean_meta::STOCK_STARTUP_ROOTS.map(String::from).to_vec()) };
+        (layout.names[..full_deps].to_vec(), None, direct_roots())
+    } else {
+        let direct = direct_roots();
+        let (roots, fallback) = if program_extra.is_empty()
+            && !toolchain
+            && let Some(layers) = set.layers
+        {
+            let dep_layer_end = if is_ws_set || layers.base > layers.toolchain {
+                layers.base
+            } else {
+                full_deps
+            };
+            let canonical: Vec<String> = layout
+                .canonical_roots(&order, layers.toolchain, dep_layer_end)
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            let fallback = (canonical != direct).then_some(direct);
+            (canonical, fallback)
+        } else {
+            (direct, None)
+        };
+        (roots, fallback, crate::elab::lean_meta::STOCK_STARTUP_ROOTS.map(String::from).to_vec())
+    };
     std::fs::write(deps.join("roots.txt"), roots.iter().map(|n| format!("{n}\n")).collect::<String>()).expect("write roots.txt");
     // The meta layer imports the dependencies alone; the project's modules are the build's own.
     startup_phase("input plan", &mut phase);
@@ -512,7 +550,13 @@ fn build_with(
     // The snapshot's own data from the snapshot itself; `snap` may be a run's mirror of it (`lean_meta::writable_snapshot`).
     let partial_axioms = bincode::deserialize(&std::fs::read(cache_lease.path.join(SET_PARTIAL_AXIOMS)).expect("the set's partial axiom exports"))
         .expect("the set's partial axiom exports");
-    let mut artifacts = super::artifacts::Artifacts::new(stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts), &set, &layout, partial_axioms);
+    let mut artifacts = super::artifacts::Artifacts::new_with_digests(
+        stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts),
+        &set,
+        &layout,
+        partial_axioms,
+        Some(&set_digests),
+    );
     if let Some(hashes) = early_kernel_hashes.take() {
         for (k, hash) in hashes {
             artifacts.set_kernel(k as usize, hash);
@@ -572,6 +616,7 @@ fn build_with(
     });
     crate::elab::lean_meta::set_multi_module_build(uncached_build_count >= 16 && !bundled);
     crate::elab::lean_meta::set_build_imports(&roots, startup_roots, &layout.names[full_deps..], images);
+    crate::elab::lean_meta::set_direct_imports(direct_fallback.zip(reachable_names));
     eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - dependency_start) as f64 / 1e9);
     let i0 = crate::instr::raw();
     phase = i0;
@@ -3679,23 +3724,92 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     && !terminal
                     && stop_after.is_none()
                     && !crate::tactic_dump::enabled()
-                    && e.m.kernel.is_some();
+                    && e.m.kernel.is_some()
+                    && (!e.m.kernel_pending.is_empty()
+                        || e.m.kernel.as_ref().is_some_and(|kernel| kernel.has_pending_batch() || kernel.has_parked()));
                 if can_defer {
-                    match e.capture_pending_lint(&top_ref, all.clone()) {
-                        Ok(Some((lint, _))) => {
-                            let module_msg_slot = e.module_messages_len();
-                            captured_lint = Some(DriverPendingLint {
-                                lint,
-                                module_msg_slot,
-                                cmd_idx: k,
-                                cmd_line,
-                                kind: kind.clone(),
-                                from_handler: !std::rc::Rc::ptr_eq(&text, &fe.file.src),
-                            });
-                            stages.elaborated(i0, meta0, workers0);
+                    // Submit the command's declarations first so the background kernel worker checks them
+                    // while `prepare_frontend_linters_for_driver` converts the command's info trees. If the
+                    // batch has already finished by then, lint in place without freezing the environment.
+                    if let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
+                        stages.elaborated(i0, meta0, workers0);
+                        return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
+                    }
+                    match e.prepare_frontend_linters_for_driver(&top_ref) {
+                        Ok(Some(prepared)) => {
+                            let kernel_done = match e.m.kernel.as_mut() {
+                                Some(kernel) => match kernel.try_finish(2) {
+                                    Ok(done) => done,
+                                    Err(reason) => {
+                                        stages.elaborated(i0, meta0, workers0);
+                                        return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
+                                    }
+                                },
+                                None => true,
+                            };
+                            if kernel_done {
+                                let own_refusals = e.m.kernel.as_mut()
+                                    .map_or_else(Vec::new, |k| k.take_refusals_of(&e.m.st, &all));
+                                if !own_refusals.is_empty() {
+                                    let mut cmd_consts = std::mem::take(&mut e.effects.consts);
+                                    e.apply_refusal_fallbacks(&own_refusals, &mut cmd_consts);
+                                    e.apply_refusal_fallbacks(&own_refusals, &mut consts);
+                                    e.effects.consts = cmd_consts;
+                                }
+                                let linted = e.prepare_async_linter_tasks(own_refusals)
+                                    .and_then(|()| e.run_prepared_frontend_linters_sync(prepared));
+                                e.clear_linted_trees();
+                                if linted.is_ok() { errors = e.command_logged_errors(); }
+                                stages.elaborated(i0, meta0, workers0);
+                                if let Err(x) = linted {
+                                    let reason = message(e, x);
+                                    return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });
+                                }
+                            } else {
+                                match e.capture_pending_lint_from_prepared(&top_ref, all.clone(), prepared) {
+                                    Ok(Some(lint)) => {
+                                        let module_msg_slot = e.module_messages_len();
+                                        captured_lint = Some(DriverPendingLint {
+                                            lint,
+                                            module_msg_slot,
+                                            cmd_idx: k,
+                                            cmd_line,
+                                            kind: kind.clone(),
+                                            from_handler: !std::rc::Rc::ptr_eq(&text, &fe.file.src),
+                                        });
+                                        stages.elaborated(i0, meta0, workers0);
+                                    }
+                                    Ok(None) => {
+                                        let (linted, later) = match lint_command_sync(e, &cx.unloaded, stages, &top_ref, &all, &mut consts, lint_in_place, true, false) {
+                                            Ok(l) => (l.linted.map(|_| ()), l.later),
+                                            Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason }),
+                                        };
+                                        let linted = linted.and_then(|()| {
+                                            let mut cmd_consts = std::mem::take(&mut e.effects.consts);
+                                            let r = if later.is_empty() { Ok(()) } else {
+                                                e.apply_refusal_fallbacks(&later, &mut consts);
+                                                e.report_kernel_refusals_in_command(later, &mut cmd_consts)
+                                            };
+                                            e.effects.consts = cmd_consts;
+                                            r
+                                        });
+                                        if linted.is_ok() { errors = e.command_logged_errors(); }
+                                        stages.elaborated(i0, meta0, workers0);
+                                        if let Err(x) = linted {
+                                            let reason = message(e, x);
+                                            return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });
+                                        }
+                                    }
+                                    Err(x) => {
+                                        stages.elaborated(i0, meta0, workers0);
+                                        let reason = message(e, x);
+                                        return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });
+                                    }
+                                }
+                            }
                         }
                         Ok(None) => {
-                            let (linted, later) = match lint_command_sync(e, &cx.unloaded, stages, &top_ref, &all, &mut consts, lint_in_place, true) {
+                            let (linted, later) = match lint_command_sync(e, &cx.unloaded, stages, &top_ref, &all, &mut consts, lint_in_place, true, false) {
                                 Ok(l) => (l.linted.map(|_| ()), l.later),
                                 Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason }),
                             };
@@ -3722,7 +3836,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                         }
                     }
                 } else {
-                    let (linted, later, later_packed) = match lint_command_sync(e, &cx.unloaded, stages, &top_ref, &all, &mut consts, lint_in_place, true) {
+                    let (linted, later, later_packed) = match lint_command_sync(e, &cx.unloaded, stages, &top_ref, &all, &mut consts, lint_in_place, true, false) {
                         Ok(l) => (l.linted.map(|_| ()), l.later, l.later_packed),
                         Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason }),
                     };
@@ -4080,6 +4194,7 @@ pub(super) fn lint_command_sync(
     module_consts: &mut Vec<crate::env::Const>,
     lint_in_place: bool,
     kernel_ready: bool,
+    keep_trees: bool,
 ) -> Result<LintedCommand, String> {
     let own: Vec<crate::name::Name> = all.iter().copied().filter(|&n| !lint_in_place || !e.declared_async(n)).collect();
     let waited = kernel_ready && !all.is_empty() && e.m.kernel.is_some();
@@ -4132,7 +4247,11 @@ pub(super) fn lint_command_sync(
         e.clear_linted_trees();
         return Ok(LintedCommand { linted: Err(x), waited, later, later_packed });
     }
-    let linted = e.lean_meta_frontend_linters_with_trees(top_ref);
+    let linted = if keep_trees {
+        e.lean_meta_frontend_linters_with_trees(top_ref)
+    } else {
+        e.lean_meta_frontend_linters_for_driver(top_ref)
+    };
     e.clear_linted_trees();
     Ok(LintedCommand { linted, waited, later, later_packed })
 }

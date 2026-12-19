@@ -5,6 +5,10 @@
 - Builds no longer elaborate a second time the commands that read the file name, such as Mathlib's header linter: a module whose elaboration reads its path is reused in another checkout once its commands up to the last that read it give the same result there, and its cache entry serves every checkout once two checkouts of path lengths of opposite parity agree.
 - Builds work where `~/.cache/leap` is read-only, as in a verifier's sandbox: a command that opens a workspace removes its `.lake/leap` first and caches in `.lake/leap/run-cache`, and takes cached modules, snapshots and precompiled module libraries from `~/.cache/leap` alone. `lake env` sets `LEAN_SYSROOT`, and an artifact another user owns is copied where the system refuses a hard link to it.
 - `leap cache get` downloads about half as much for Mathlib, and a first build from it is faster: artifacts arrive without their theorem proofs, kernel declarations and cold entries, which a build fetches by range from the release server when it needs them. `leap cache get --full` downloads every artifact whole.
+- `leap cache get` downloads an archive per dependency package, all at once, which every workspace on that package's revision shares; the modules of a package's archive enter the cache only under the keys the workspace computes for that package's own modules.
+- A build that needs a part of a downloaded artifact it cannot fetch (offline, under `--offline` or `--no-cache`, or with the release server down) builds that dependency module from source instead of failing, and so does the language server.
+- After a build that succeeds, `leap cache complete` downloads the rest of the artifacts `leap cache get` brought, in the background and at the lowest priority, so that a later build needs no server.
+- `leap cache get`, and a build that fetches the deferred parts of artifacts, hold about 120 MB less memory: the leap cache's archives and deferred packs are compressed in a zstd window of 8 MiB, at 2.8% more size for Mathlib's.
 
 ## 4.36-0.10
 

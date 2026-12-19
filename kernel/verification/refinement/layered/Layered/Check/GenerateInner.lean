@@ -119,7 +119,7 @@ theorem param_domains_tele_loop_ok (np : Usize) (params : Slice U32) (c0 : induc
     intro hne hnil
     rw [hdv] at hne
     obtain ⟨p, ps', hp⟩ := List.exists_cons_of_ne_nil hne
-    obtain ⟨q, hq⟩ := forall₂_mem_left hps (List.mem_of_mem_take (by rw [hp]; exact List.mem_cons_self))
+    obtain ⟨q, _, hq⟩ := List.Forall₂.mem_left hps (List.mem_of_mem_take (by rw [hp]; exact List.mem_cons_self))
     have := hq.lt_len
     rw [hnil] at this
     simp at this
@@ -295,7 +295,7 @@ theorem check_formers_and_domains_ok {G : Ghost} {Δ : Ctx} {ck : check.Checker}
       refine ⟨G2, ul, hq1.trans hq2, LvlEval.mono hq2.xL hres, fun ind hind => (hall ind hind).mono hq2.wx
         hq2.ghost.locals hq2.xN hq2.xL hq2.locals (List.prefix_refl _) (fun g0 h0 => hg2.trans h0),
         ⟨pqs, hrun.grow hq2.xN hq2.locals, hTP, hlitP, fun hne => (hvfP hne).grow hq2.locals fun q hq => by
-          obtain ⟨v, hv⟩ := forall₂_mem_right hrun.1 hq
+          obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hrun.1 _ hq
           exact hv.lt_len⟩, by rw [hg2]; exact hgI1.mono hq2.xN hq2.xL,
         fun g0 h0 => hg2.trans (hmono1 g0 h0), hlen, hils, fun s hs => ?_⟩
       obtain ⟨xs, hl, l, hlvl, hc, hvf, hpol⟩ := hallC s hs
@@ -1173,7 +1173,7 @@ theorem has_unfixed_data_field_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker
       refine ⟨fields, ret, rbF, hpeel, hrun.grow hq'.xN hq'.locals, hfp, hnpi, fun p hp q hq => ?_,
         hret.mono hq'.xN.cells, fun f hf =>
         (hall f hf).imp (fun hm => ⟨ra, hraOK, hraR.imp fun _ _ h => h.mono hq'.xN.cells, hm⟩) id⟩
-      obtain ⟨v, hv⟩ := forall₂_mem_right hps hp
+      obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hps _ hp
       exact Nat.lt_of_lt_of_le hv.lt_len (hfresh q hq)
 
 /-- `inductive::eliminates_only_into_prop` (`inductive.rs:1078-1093`): the recursor may eliminate into

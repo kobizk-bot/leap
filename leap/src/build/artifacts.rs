@@ -43,19 +43,35 @@ pub(super) struct Artifacts {
 
 impl Artifacts {
     pub(super) fn new(dir: PathBuf, set: &super::deps::DependencySet, layout: &Layout, partial_axioms: Vec<(u32, WireName)>) -> Self {
+        Self::new_with_digests(dir, set, layout, partial_axioms, None)
+    }
+
+    pub(super) fn new_with_digests(
+        dir: PathBuf,
+        set: &super::deps::DependencySet,
+        layout: &Layout,
+        partial_axioms: Vec<(u32, WireName)>,
+        dep_digests: Option<&[super::interface::ModuleDigests]>,
+    ) -> Self {
         let direct: Vec<Vec<(usize, DirectImport)>> = layout.imports.iter().map(|is| is.iter().map(|(j, flags)| (*j, DirectImport {
             module: layout.names[*j].clone(),
             public: flags.contains('p'), all: flags.contains('a'), meta: flags.contains('m'),
         })).collect()).collect();
-        let all: Vec<usize> = (0..layout.names.len()).collect();
-        let order = crate::artifact::canonical_order(&all, &|j| direct[j].iter().map(|&(i, _)| i).collect(), &|j| layout.names[j].clone());
-        let mut rank = vec![0; layout.names.len()];
-        for (i, k) in order.into_iter().enumerate() { rank[k] = i; }
+        let rank = dense_canonical_rank(&layout.names, &direct);
         let n = layout.names.len();
         let dep_artifacts = set.modules[..layout.deps].iter().map(|m| (m.hash, m.header.origin == Origin::StandIn)).collect();
         let mut digests = vec![None; n];
-        for (k, d) in super::interface::dep_set_digests(set).into_iter().take(layout.deps).enumerate() {
-            digests[k] = Some(d);
+        match dep_digests {
+            Some(pre) => {
+                for (k, &d) in pre.iter().take(layout.deps).enumerate() {
+                    digests[k] = Some(d);
+                }
+            }
+            None => {
+                for (k, d) in super::interface::dep_set_digests(set).into_iter().take(layout.deps).enumerate() {
+                    digests[k] = Some(d);
+                }
+            }
         }
         Artifacts { dir, base: set.toolchain_key(), names: layout.names.clone(), deps: layout.deps, dep_end: layout.dep_end, toolchain: set.toolchain_len(),
             dep_artifacts, direct, rank, present: vec![None; n], kernel: vec![None; n], digests, own_self_digests: vec![None; n],
@@ -76,7 +92,7 @@ impl Artifacts {
     /// with the dependencies' environment and kernel entries these hold.
     pub(super) fn extended(&self, set: &super::deps::DependencySet, layout: &Layout) -> Self {
         assert_eq!(layout.deps, self.deps, "an extended layout has the same dependencies");
-        let mut a = Artifacts::new(self.dir.clone(), set, layout, self.partial_axioms.clone());
+        let mut a = Artifacts::new_with_digests(self.dir.clone(), set, layout, self.partial_axioms.clone(), Some(&[]));
         a.present[..self.deps].clone_from_slice(&self.present[..self.deps]);
         a.kernel[..self.deps].clone_from_slice(&self.kernel[..self.deps]);
         a.digests[..self.deps].clone_from_slice(&self.digests[..self.deps]);
@@ -347,4 +363,69 @@ fn seen<'a>(all: &'a [(u32, WireName)], modules: &'a crate::modules::Modules, vi
         last = Some((owner, vis));
         vis
     }).map(|(i, _)| i)
+}
+
+/// Dense `0..n` equivalent of [`crate::artifact::canonical_order`] returning `rank[k] = position`, avoiding
+/// hash tables, per-module `Vec` allocations, and `String` clones.
+fn dense_canonical_rank(names: &[String], direct: &[Vec<(usize, DirectImport)>]) -> Vec<usize> {
+    let n = names.len();
+    let mut pending = vec![0usize; n];
+    let mut importers: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (k, deps) in direct.iter().enumerate() {
+        pending[k] = deps.len();
+        for &(j, _) in deps {
+            importers[j].push(k);
+        }
+    }
+    let mut ready: std::collections::BTreeSet<(&str, usize)> = (0..n)
+        .filter(|&k| pending[k] == 0)
+        .map(|k| (names[k].as_str(), k))
+        .collect();
+    let mut rank = vec![0usize; n];
+    let mut pos = 0usize;
+    while let Some((_, k)) = ready.pop_first() {
+        rank[k] = pos;
+        pos += 1;
+        for &d in &importers[k] {
+            pending[d] -= 1;
+            if pending[d] == 0 {
+                ready.insert((names[d].as_str(), d));
+            }
+        }
+    }
+    assert_eq!(pos, n, "an import cycle");
+    rank
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dense_canonical_rank_matches_artifact_canonical_order() {
+        let names: Vec<String> = ["Root.Z", "Root.A", "Mid.B", "Mid.A", "Top.C", "Top.A"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let mk_imp = |j: usize| (j, DirectImport { module: names[j].clone(), public: true, all: false, meta: false });
+        let direct = vec![
+            vec![],
+            vec![],
+            vec![mk_imp(0), mk_imp(1)],
+            vec![mk_imp(1)],
+            vec![mk_imp(2), mk_imp(3)],
+            vec![mk_imp(2)],
+        ];
+        let all: Vec<usize> = (0..names.len()).collect();
+        let order = crate::artifact::canonical_order(
+            &all,
+            &|j| direct[j].iter().map(|&(i, _)| i).collect(),
+            &|j| names[j].clone(),
+        );
+        let mut expected = vec![0; names.len()];
+        for (i, k) in order.into_iter().enumerate() {
+            expected[k] = i;
+        }
+        assert_eq!(dense_canonical_rank(&names, &direct), expected);
+    }
 }
