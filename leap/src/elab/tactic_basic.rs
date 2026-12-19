@@ -1462,20 +1462,26 @@ impl<C: Core> Elab<C> {
         Ok(Some(self.mk_const_app("Nat.eq_of_beq_eq_true", &[], &[lhs, rhs, rfl])))
     }
 
-    /// Lean's `nestedFalseElim`: the proof `p` of some `False.elim p` in `e` without loose bound
-    /// variables.
+    /// Lean's `nestedFalseElim`: `Expr.find?` visits a shared subterm once, in preorder,
+    /// including partial applications. The proof must be independent of enclosing binders.
     fn nested_false_elim(&mut self, e: Expr) -> Option<Expr> {
         let fe = self.m.n("False.elim");
+        let st = self.m.st_ref();
+        let mut seen = rustc_hash::FxHashSet::default();
         let mut stack = vec![e];
         while let Some(e) = stack.pop() {
-            let (f, args) = self.m.st_ref().app_args(e);
-            if self.m.st_ref().const_name(f) == Some(fe) && args.len() == 2 && self.m.st_ref().ex.lbr(args[1]) == 0 {
-                return Some(args[1]);
-            }
-            match self.m.st_ref().get(e) {
-                E::App(f, a) => stack.extend([f, a]),
-                E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => stack.extend([d, b]),
-                E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
+            if !seen.insert(e) { continue; }
+            match st.get(e) {
+                E::App(f, a) => {
+                    if let E::App(head, _) = st.get(f)
+                        && st.is_const_of(head, fe) && st.ex.lbr(a) == 0
+                    {
+                        return Some(a);
+                    }
+                    stack.extend([a, f]);
+                }
+                E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => stack.extend([b, d]),
+                E::Let(_, t, v, b, _) => stack.extend([b, v, t]),
                 E::Proj(_, _, x) | E::MData(_, x) => stack.push(x),
                 _ => {}
             }
@@ -1593,5 +1599,35 @@ impl<C: Core> Elab<C> {
         let new = self.apply_core(g, ctor)?;
         goals.splice(0..1, new);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::{Env, Store};
+    use crate::meta::Meta;
+
+    #[test]
+    fn nested_false_elim_uses_the_first_closed_proof() {
+        let mut e = Elab::new(Meta::new(Store::empty(), Env::new(vec![]), Default::default()));
+        let prop = e.m.st.prop();
+        let one = e.m.st.lv.one();
+        let fls = e.mk_const_app("False", &[], &[]);
+        let x = e.m.n("x");
+        let p = e.m.push_local(x, fls, None, BI::Default, false);
+        let q = e.m.push_local(x, fls, None, BI::Default, false);
+        let bvar = e.m.st.bvar(0);
+        let body = e.mk_const_app("False.elim", &[one], &[prop, bvar]);
+        let bound = e.m.st.pi(x, BI::Default, fls, body);
+        let left = e.mk_const_app("False.elim", &[one], &[prop, p]);
+        let right = e.mk_const_app("False.elim", &[one], &[prop, q]);
+        let both = e.mk_const_app("And", &[], &[left, right]);
+        let mut shared = bound;
+        for _ in 0..24 {
+            shared = e.mk_const_app("And", &[], &[shared, shared]);
+        }
+        let target = e.mk_const_app("And", &[], &[shared, both]);
+        assert_eq!(e.nested_false_elim(target), Some(p));
     }
 }
