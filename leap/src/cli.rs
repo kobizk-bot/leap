@@ -2888,14 +2888,6 @@ struct BuiltNative {
     libraries: Vec<PathBuf>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum NativeCheckEnv {
-    /// Standalone `LakeOptions natives-check` / `build_natives` (`LAKE_NO_CACHE=1`, `PATH=<state>/bin:$PATH`).
-    Standalone,
-    /// Inline `nativesCheckLines` inside `LakeOptions meta` (`resolver_given` + ambient environment).
-    Inline,
-}
-
 /// One library's read-only freshness check result from `LakeOptions natives-check`.
 #[derive(serde::Deserialize, serde::Serialize, Clone, Debug)]
 struct CheckedNative {
@@ -3175,39 +3167,11 @@ impl Workspace {
             .join(plan_cache::context_key(resolver, leap, dir, prefix))
     }
 
-    /// Separate cache entry for inline `natives-check` rows captured inside `LakeOptions meta` (which runs under
-    /// `resolver_given` + the user's real environment rather than the standalone `LAKE_NO_CACHE=1`/`PATH=search`
-    /// overrides of `check_natives_up_to_date_for` and `build_natives`).
-    fn native_check_inline_entry_in(
-        state: &Path,
-        resolver: &Path,
-        leap: &Path,
-        dir: &Path,
-        prefix: &Path,
-    ) -> PathBuf {
-        state
-            .join("natives-check")
-            .join(plan_cache::key(resolver, leap, dir, prefix, &[String::from("__inline_v1")]))
-    }
-
-    /// Look up `key_refs` across `primary` and `secondary` native-check tables, validating both strictly against
-    /// `given` (the environment of the operation being skipped) so a row recorded under a different resolver
-    /// environment cannot produce a cross-table hit when an observed env var differs.
-    fn lookup_native_check_entries(
-        primary: &Path,
-        secondary: &Path,
-        key_refs: &[&str],
-        given: &[(&str, String)],
-    ) -> std::collections::HashMap<String, Vec<u8>> {
-        let mut cached: std::collections::HashMap<String, Vec<u8>> =
-            plan_cache::lookup_keyed_values(primary, key_refs, given).into_iter().collect();
-        let unhit_refs: Vec<&str> = key_refs.iter().copied().filter(|k| !cached.contains_key(*k)).collect();
-        if !unhit_refs.is_empty() {
-            for (k, v) in plan_cache::lookup_keyed_values(secondary, &unhit_refs, given) {
-                cached.entry(k).or_insert(v);
-            }
-        }
-        cached
+    /// Fixed resolver environment shared across `LakeOptions meta` (inline natives), `LakeOptions natives`,
+    /// and `LakeOptions natives-check` (all three load the workspace with `self.prefix` under the ambient
+    /// process environment and switch `wsNat` to `self.state` + `noCache := true` inside `LakeOptions.lean`).
+    fn native_check_given(res: &Path) -> [(&'static str, String); 1] {
+        resolver_given(res)
     }
 
     fn store_native_check_snapshots(
@@ -3525,12 +3489,12 @@ impl Workspace {
         }
         let run_tag = unique_suffix();
         // Under `--olean-only` or `--no-targets`, never prepare a native sysroot or trigger inline native builds in `LakeOptions meta`.
-        let (natives_sysroot_arg, natives_out_opt) = if cfg.olean_only || is_no_targets {
-            (String::new(), None)
+        let (natives_sysroot_arg, natives_search_opt, natives_out_opt) = if cfg.olean_only || is_no_targets {
+            (String::new(), None, None)
         } else {
-            let (sysroot, _search) = self.prepare_lake_sysroot(&leap);
+            let (sysroot, search) = self.prepare_lake_sysroot(&leap);
             let out = self.state.join(format!("natives-built-{run_tag}.json"));
-            (sysroot.display().to_string(), Some(out))
+            (sysroot.display().to_string(), Some(search), Some(out))
         };
         let inline_stock_eligible = !is_no_targets && !cfg.no_olean && self.has_lake_build();
         let stock_list_opt = inline_stock_eligible.then(|| self.state.join(format!("stock-modules-{run_tag}.txt")));
@@ -3551,6 +3515,8 @@ impl Workspace {
         let _meta_tmp_guard = TempPath::new(PathBuf::from(format!("{}.tmp", meta_out.display())));
         let _natives_guard = natives_out_opt.as_ref().map(|p| TempPath::new(p.clone()));
         let _natives_tmp_guard = natives_out_opt.as_ref().map(|p| TempPath::new(PathBuf::from(format!("{}.tmp", p.display()))));
+        let _natives_env_start_guard = natives_out_opt.as_ref().map(|p| TempPath::new(PathBuf::from(format!("{}.env-start", p.display()))));
+        let _natives_env_start_tmp_guard = natives_out_opt.as_ref().map(|p| TempPath::new(PathBuf::from(format!("{}.env-start.tmp", p.display()))));
         let _natives_check_guard = natives_check_out_opt.as_ref().map(|p| TempPath::new(p.clone()));
         let _natives_check_tmp_guard = natives_check_out_opt.as_ref().map(|p| TempPath::new(PathBuf::from(format!("{}.tmp", p.display()))));
         let _natives_check_sep_guard = natives_check_sep_opt.as_ref().map(|p| TempPath::new(p.clone()));
@@ -3573,6 +3539,13 @@ impl Workspace {
             run_env.push(("LEAP_OBSERVED_AFTER_RENAME", natives_out_abs.display().to_string()));
             run_env.push(("LEAP_OBSERVED_AFTER_SEP", check_sep_abs.display().to_string()));
             run_env.push(("LEAP_OBSERVED_AFTER_OUT", after_obs_abs.display().to_string()));
+            if let Some(ref search) = natives_search_opt {
+                let env_start_abs = PathBuf::from(format!("{}.env-start", natives_out_abs.display()));
+                run_env.push(("LEAP_NATIVES_CHILD_ENV_START", env_start_abs.display().to_string()));
+                run_env.push(("LEAP_NATIVES_CHILD_PATH", search.clone()));
+                run_env.push(("LEAP_NATIVES_CHILD_NO_CACHE", "1".into()));
+                run_env.push(("LEAP_NATIVES_CHILD_TOOLCHAIN", self.base.display().to_string()));
+            }
         }
         let mut args = vec![
             String::from("meta"),
@@ -3588,16 +3561,23 @@ impl Workspace {
         let githash = resolver_githash(&resolver);
         self.seed_lake_configs(&githash);
         self.start_pack_prewarm();
+        let mut announced_natives = false;
         for again in [false, true] {
             let _ = std::fs::remove_file(&meta_out);
             let _ = std::fs::remove_file(format!("{}.tmp", meta_out.display()));
             if let Some(ref natives_out) = natives_out_opt {
                 let _ = std::fs::remove_file(natives_out);
                 let _ = std::fs::remove_file(format!("{}.tmp", natives_out.display()));
+                let _ = std::fs::remove_file(format!("{}.env-start", natives_out.display()));
+                let _ = std::fs::remove_file(format!("{}.env-start.tmp", natives_out.display()));
             }
             if let Some(ref check_out) = natives_check_out_opt {
                 let _ = std::fs::remove_file(check_out);
                 let _ = std::fs::remove_file(format!("{}.tmp", check_out.display()));
+            }
+            if let Some(ref check_sep) = natives_check_sep_opt {
+                let _ = std::fs::remove_file(check_sep);
+                let _ = std::fs::remove_file(format!("{}.tmp", check_sep.display()));
             }
             if let Some(ref after_obs) = natives_after_obs_opt {
                 let _ = std::fs::remove_file(after_obs);
@@ -3605,6 +3585,7 @@ impl Workspace {
             let mut meta_handled = false;
             let mut resolved: Option<Result<(Plan, Vec<u8>, crate::build::plan::ScannedHeaders, crate::build::plan::WorkspaceCatalog, Vec<crate::build::toml_workspace::ExtractedPkgConfig>), String>> = None;
             let mut inline_natives_sent = false;
+            let mut inline_natives_checked_only = false;
             let mut inline_stock_sent = false;
             let (code, observed, output) = run_resolver_interactive(
                 &resolver,
@@ -3638,30 +3619,44 @@ impl Workspace {
                             let _ = write_atomic(&diag_plan_path, json);
                         }
                         if let Some(mut pipe) = stdin.take() {
-                            let (avail_natives, verified_natives) = if !cfg.olean_only && !plan.natives.is_empty() && !again {
+                            let (avail_natives, verified_natives) = if !cfg.olean_only && !plan.natives.is_empty() {
                                 if cfg.reconfigure {
                                     (Vec::new(), rustc_hash::FxHashSet::default())
                                 } else {
-                                    self.available_natives_inner(plan, true, NativeCheckEnv::Inline)
+                                    self.available_natives_inner(plan, true)
                                 }
                             } else {
                                 (Vec::new(), rustc_hash::FxHashSet::default())
                             };
-                            if !cfg.olean_only && !plan.natives.is_empty() && !again {
-                                let unverified: Vec<&crate::build::plan::Natives> = plan
-                                    .natives
-                                    .iter()
-                                    .filter(|n| !verified_natives.contains(&(n.package.clone(), n.library.clone())))
-                                    .collect();
-                                if !unverified.is_empty() {
-                                    log_progress(cfg, "Building native libraries...");
-                                    let lines: String = unverified
-                                        .iter()
-                                        .map(|n| format!("{} {}\n", n.package, n.library))
-                                        .collect();
-                                    let _ = std::io::Write::write_all(&mut pipe, lines.as_bytes());
+                            if !cfg.olean_only && !plan.natives.is_empty() {
+                                let prev_inline = self.inline_natives.borrow();
+                                let has_prev_inline = |pkg: &str, lib: &str| {
+                                    prev_inline.as_ref().is_some_and(|rows| {
+                                        rows.iter().any(|b| b.package == pkg && b.library == lib)
+                                    })
+                                };
+                                let mut to_build_lines = String::new();
+                                let mut to_check_lines = String::new();
+                                for n in &plan.natives {
+                                    if verified_natives.contains(&(n.package.clone(), n.library.clone())) {
+                                        continue;
+                                    }
+                                    if again && has_prev_inline(&n.package, &n.library) {
+                                        to_check_lines.push_str(&format!("@NATIVES_CHECK\t{} {}\n", n.package, n.library));
+                                    } else {
+                                        to_build_lines.push_str(&format!("{} {}\n", n.package, n.library));
+                                    }
+                                }
+                                if !to_build_lines.is_empty() || !to_check_lines.is_empty() {
+                                    if !to_build_lines.is_empty() && !announced_natives {
+                                        log_progress(cfg, "Building native libraries...");
+                                        announced_natives = true;
+                                    }
+                                    let _ = std::io::Write::write_all(&mut pipe, to_build_lines.as_bytes());
+                                    let _ = std::io::Write::write_all(&mut pipe, to_check_lines.as_bytes());
                                     let _ = std::io::Write::flush(&mut pipe);
-                                    inline_natives_sent = true;
+                                    inline_natives_sent = !to_build_lines.is_empty();
+                                    inline_natives_checked_only = to_build_lines.is_empty() && !to_check_lines.is_empty();
                                 }
                             }
                             if !again
@@ -3749,14 +3744,60 @@ impl Workspace {
                 None => return Err(PlanError::Failed(b"resolver produced no workspace metadata\n".to_vec())),
             };
             let mut inline_natives_linked = false;
+            if again {
+                *self.inline_natives.borrow_mut() = None;
+            }
             if inline_natives_sent
                 && let Some(ref natives_out) = natives_out_opt
                 && let Ok(text) = std::fs::read_to_string(natives_out)
-                && let Ok(rows) = serde_json::from_str::<Vec<BuiltNative>>(&text)
+                && let Ok(mut rows) = serde_json::from_str::<Vec<BuiltNative>>(&text)
             {
                 let _ = std::fs::remove_file(natives_out);
+                if again
+                    && let Some(ref check_out) = natives_check_out_opt
+                    && let Ok(nc_bytes) = std::fs::read(check_out)
+                    && let Ok(nc_rows) = serde_json::from_slice::<Vec<CheckedNative>>(&nc_bytes)
+                {
+                    for row in nc_rows {
+                        if row.up_to_date
+                            && !rows.iter().any(|b| b.package == row.package && b.library == row.library)
+                        {
+                            rows.push(BuiltNative {
+                                package: row.package,
+                                library: row.library,
+                                objects: row.objects,
+                                libraries: row.libraries,
+                            });
+                        }
+                    }
+                }
                 inline_natives_linked = rows.iter().any(|r| !r.objects.is_empty() || !r.libraries.is_empty());
                 *self.inline_natives.borrow_mut() = Some(rows);
+            } else if inline_natives_checked_only {
+                if let Some(ref natives_out) = natives_out_opt {
+                    let _ = std::fs::remove_file(natives_out);
+                }
+                // Replace pass-1 inline rows with ONLY the libraries verified up-to-date under the retry
+                // workspace, using their freshly-resolved paths; any stale library drops out so `natives()`
+                // rebuilds it cleanly.
+                let fresh_rows: Vec<BuiltNative> = natives_check_out_opt
+                    .as_ref()
+                    .and_then(|p| std::fs::read(p).ok())
+                    .and_then(|bytes| serde_json::from_slice::<Vec<CheckedNative>>(&bytes).ok())
+                    .map(|nc_rows| {
+                        nc_rows
+                            .into_iter()
+                            .filter(|row| row.up_to_date)
+                            .map(|row| BuiltNative {
+                                package: row.package,
+                                library: row.library,
+                                objects: row.objects,
+                                libraries: row.libraries,
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                *self.inline_natives.borrow_mut() = (!fresh_rows.is_empty()).then_some(fresh_rows);
             }
             if inline_stock_sent
                 && !inline_natives_linked
@@ -3773,6 +3814,8 @@ impl Workspace {
             if let Some(ref natives_out) = natives_out_opt {
                 ephemeral_strip.push(natives_out.clone());
                 ephemeral_strip.push(PathBuf::from(format!("{}.tmp", natives_out.display())));
+                ephemeral_strip.push(PathBuf::from(format!("{}.env-start", natives_out.display())));
+                ephemeral_strip.push(PathBuf::from(format!("{}.env-start.tmp", natives_out.display())));
             }
             if let Some(ref check_out) = natives_check_out_opt {
                 ephemeral_strip.push(check_out.clone());
@@ -3828,9 +3871,9 @@ impl Workspace {
             } else {
                 None
             };
-            // Pair inline `natives-check` rows only with the same attempt's valid `catalog_snap`, under the exact
-            // `inner_given` environment that `LakeOptions meta` actually ran with (stored in its own cache entry).
-            let natives_check_payload = if inline_natives_sent
+            // Pair inline `natives-check` rows only with the same attempt's valid `catalog_snap`, under the
+            // shared `inner_given` environment used by `meta`, `natives`, and `natives-check`.
+            let natives_check_payload = if (inline_natives_sent || inline_natives_checked_only)
                 && let (Some(cat_snap), Some(check_out), Some(after_obs_path)) =
                     (catalog_snap.as_ref(), &natives_check_out_opt, &natives_after_obs_opt)
                 && let Ok(nc_bytes) = std::fs::read(check_out)
@@ -3855,7 +3898,7 @@ impl Workspace {
                 if !ok_pairs.is_empty() {
                     let mut base_obs = catalog_obs.clone();
                     base_obs.clear_captured();
-                    let nc_entry = Self::native_check_inline_entry_in(&self.state, &resolver, &leap, &self.dir, &self.prefix);
+                    let nc_entry = Self::native_check_entry_in(&self.state, &resolver, &leap, &self.dir, &self.prefix);
                     Some((nc_entry, base_obs, cat_snap.clone(), ok_pairs))
                 } else {
                     None
@@ -4872,7 +4915,6 @@ impl Workspace {
         &self,
         libs: &[(&str, &str)],
         cached_only: bool,
-        env_mode: NativeCheckEnv,
     ) -> Option<Vec<CheckedNative>> {
         if libs.is_empty() {
             return Some(Vec::new());
@@ -4892,20 +4934,12 @@ impl Workspace {
         let mut specs: Vec<(&str, &str)> = libs.to_vec();
         specs.sort_unstable();
         specs.dedup();
-        let search = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
-        let inline_given = resolver_given(&res);
-        let mut given = inline_given.to_vec();
-        given.push(on);
-        given.push(("LAKE_NO_CACHE", "1".into()));
-        given.push(("PATH", search.clone()));
+        let given = Self::native_check_given(&res);
         let entry = Self::native_check_entry_in(&self.state, &res, &leap, &self.dir, &self.prefix);
-        let inline_entry = Self::native_check_inline_entry_in(&self.state, &res, &leap, &self.dir, &self.prefix);
         let spec_keys: Vec<String> = specs.iter().map(|(pkg, lib)| format!("{pkg} {lib}")).collect();
         let key_refs: Vec<&str> = spec_keys.iter().map(String::as_str).collect();
-        let cached = match env_mode {
-            NativeCheckEnv::Standalone => Self::lookup_native_check_entries(&entry, &inline_entry, &key_refs, &given),
-            NativeCheckEnv::Inline => Self::lookup_native_check_entries(&inline_entry, &entry, &key_refs, &inline_given),
-        };
+        let cached: std::collections::HashMap<String, Vec<u8>> =
+            plan_cache::lookup_keyed_values(&entry, &key_refs, &given).into_iter().collect();
         let mut found: Vec<CheckedNative> = Vec::new();
         let mut missing: Vec<String> = Vec::new();
         for (&(pkg, lib), key) in specs.iter().zip(&spec_keys) {
@@ -4944,7 +4978,7 @@ impl Workspace {
         let ready_abs = std::path::absolute(&ready).unwrap_or_else(|_| ready.clone());
         let sep_abs = std::path::absolute(&sep).unwrap_or_else(|_| sep.clone());
         let after_obs_abs = std::path::absolute(&after_obs_path).unwrap_or_else(|_| after_obs_path.clone());
-        let mut run_env = given.clone();
+        let mut run_env = given.to_vec();
         run_env.push(("LEAP_OBSERVED_UNTIL", ready_abs.display().to_string()));
         run_env.push(("LEAP_OBSERVED_AFTER_RENAME", ready_abs.display().to_string()));
         run_env.push(("LEAP_OBSERVED_AFTER_SEP", sep_abs.display().to_string()));
@@ -4953,6 +4987,7 @@ impl Workspace {
             String::from("natives-check"),
             list.display().to_string(),
             out.display().to_string(),
+            self.prefix.display().to_string(),
             self.state.display().to_string(),
         ];
         let (code, observed, _) = run_resolver(&res, &args, &leap, &self.dir, &run_env);
@@ -5006,14 +5041,13 @@ impl Workspace {
     /// `.so` files, recorded input stamps, Lake `noBuild` freshness (`c/add.c`, `lakefile.lean`, dependency C sources),
     /// and exact resolved link input path lists all hold. Never builds natives and never panics when absent or stale.
     fn available_natives(&self, plan: &Plan) -> (Vec<crate::build::plan::NativeFile>, rustc_hash::FxHashSet<(String, String)>) {
-        self.available_natives_inner(plan, false, NativeCheckEnv::Standalone)
+        self.available_natives_inner(plan, false)
     }
 
     fn available_natives_inner(
         &self,
         plan: &Plan,
         cached_only: bool,
-        env_mode: NativeCheckEnv,
     ) -> (Vec<crate::build::plan::NativeFile>, rustc_hash::FxHashSet<(String, String)>) {
         if plan.natives.is_empty() {
             return (Vec::new(), Default::default());
@@ -5041,7 +5075,7 @@ impl Workspace {
             .iter()
             .map(|r| (r.package.as_str(), r.library.as_str()))
             .collect();
-        let Some(checked) = self.check_natives_up_to_date_for(&candidate_specs, cached_only, env_mode) else {
+        let Some(checked) = self.check_natives_up_to_date_for(&candidate_specs, cached_only) else {
             return (Vec::new(), Default::default());
         };
         let mut matched = Vec::new();
@@ -5085,7 +5119,7 @@ impl Workspace {
         let (avail, verified) = if cfg.reconfigure {
             (Vec::new(), rustc_hash::FxHashSet::default())
         } else {
-            self.available_natives_inner(plan, true, NativeCheckEnv::Standalone)
+            self.available_natives_inner(plan, true)
         };
         let mut inline_targets: Vec<&crate::build::plan::Natives> = Vec::new();
         let mut to_build: Vec<&crate::build::plan::Natives> = Vec::new();
@@ -5228,6 +5262,8 @@ impl Workspace {
         let _list_guard = TempPath::new(list.clone());
         let _built_guard = TempPath::new(built.clone());
         let _built_tmp_guard = TempPath::new(built_tmp.clone());
+        let _built_env_start_guard = TempPath::new(PathBuf::from(format!("{}.env-start", built.display())));
+        let _built_env_start_tmp_guard = TempPath::new(PathBuf::from(format!("{}.env-start.tmp", built.display())));
         let _ready_guard = TempPath::new(ready.clone());
         let _ready_tmp_guard = TempPath::new(ready_tmp.clone());
         let _check_guard = TempPath::new(check_out.clone());
@@ -5250,18 +5286,27 @@ impl Workspace {
         let built_abs = std::path::absolute(&built).unwrap_or_else(|_| built.clone());
         let check_sep_abs = std::path::absolute(&check_sep).unwrap_or_else(|_| check_sep.clone());
         let after_obs_abs = std::path::absolute(&after_obs_path).unwrap_or_else(|_| after_obs_path.clone());
-        let args = [String::from("natives"), list.display().to_string(), built.display().to_string(), sysroot.display().to_string()];
-        let run_env = [
-            ("LEAP_TOOLCHAIN", self.base.display().to_string()),
-            ("LAKE_NO_CACHE", "1".into()),
-            ("PATH", search.clone()),
-            ("LEAN_GITHASH", githash.clone()),
-            ("LEAP_OBSERVED_UNTIL", ready_abs.display().to_string()),
-            ("LEAP_OBSERVED_AFTER_RENAME", built_abs.display().to_string()),
-            ("LEAP_OBSERVED_AFTER_SEP", check_sep_abs.display().to_string()),
-            ("LEAP_OBSERVED_AFTER_OUT", after_obs_abs.display().to_string()),
+        let args = [
+            String::from("natives"),
+            list.display().to_string(),
+            built.display().to_string(),
+            self.prefix.display().to_string(),
+            sysroot.display().to_string(),
         ];
+        let nc_given = Self::native_check_given(&res);
+        let mut run_env = nc_given.to_vec();
+        run_env.push(("LEAP_OBSERVED_UNTIL", ready_abs.display().to_string()));
+        run_env.push(("LEAP_OBSERVED_AFTER_RENAME", built_abs.display().to_string()));
+        run_env.push(("LEAP_OBSERVED_AFTER_SEP", check_sep_abs.display().to_string()));
+        run_env.push(("LEAP_OBSERVED_AFTER_OUT", after_obs_abs.display().to_string()));
+        let env_start_abs = PathBuf::from(format!("{}.env-start", built_abs.display()));
+        run_env.push(("LEAP_NATIVES_CHILD_ENV_START", env_start_abs.display().to_string()));
+        run_env.push(("LEAP_NATIVES_CHILD_PATH", search));
+        run_env.push(("LEAP_NATIVES_CHILD_NO_CACHE", "1".into()));
+        run_env.push(("LEAP_NATIVES_CHILD_TOOLCHAIN", self.base.display().to_string()));
         let (code, observed, output) = run_resolver(&res, &args, &leap, &self.dir, &run_env);
+        drop(_built_env_start_guard);
+        drop(_built_env_start_tmp_guard);
         if code == 0 { self.store_lake_configs(&githash); }
         if !output.is_empty() && (code != 0 || cfg.show_info()) {
             let formatted = format_resolver_output(&output);
@@ -5292,10 +5337,6 @@ impl Workspace {
             ];
             Self::strip_observed_paths(&mut ws_obs, &strip_refs);
             Self::strip_observed_prefix(&mut ws_obs, &self.lake_config_dir());
-            let mut nc_given = resolver_given(&res).to_vec();
-            nc_given.push(("LEAP_TOOLCHAIN", self.base.display().to_string()));
-            nc_given.push(("LAKE_NO_CACHE", "1".into()));
-            nc_given.push(("PATH", search));
             if plan_cache::can_cache(&ws_obs)
                 && let Some(base_snap) = plan_cache::snapshot_from_observed(&ws_obs, &nc_given)
             {
@@ -8518,7 +8559,11 @@ fn run_program_core(
         .env_remove("LEAP_OBSERVED_AFTER_SEP")
         .env_remove("LEAP_OBSERVED_AFTER_OUT")
         .env_remove("LEAP_LAKE_CONFIG_FROM")
-        .env_remove("LEAP_LAKE_CONFIG_TO");
+        .env_remove("LEAP_LAKE_CONFIG_TO")
+        .env_remove("LEAP_NATIVES_CHILD_ENV_START")
+        .env_remove("LEAP_NATIVES_CHILD_PATH")
+        .env_remove("LEAP_NATIVES_CHILD_NO_CACHE")
+        .env_remove("LEAP_NATIVES_CHILD_TOOLCHAIN");
     for (k, v) in env {
         match v {
             Some(v) => { build.env(k, v); }
@@ -12258,73 +12303,42 @@ package dep
         std::fs::write(&c_src, "int add(int x) { return x + 2; }\n").unwrap();
         assert!(crate::build::plan_cache::lookup_keyed_values(&entry, &["t T"], &[]).is_empty());
 
-        // Cross-table consumer check: standalone and inline tables must both be validated strictly against
-        // the environment of the operation being skipped (no cross-env hit when an observed env var differs).
-        let env_var = "LEAP_TEST_NATIVES_CROSS_ENV";
-        let standalone_entry = state.join("natives-check/00000000000000000000000000000011");
-        let inline_entry = state.join("natives-check/00000000000000000000000000000012");
-        let row_inline = super::CheckedNative {
+        // Changing an observed env var (e.g. ambient LAKE_NO_CACHE or custom env) must invalidate the unified
+        // natives-check table, while matching env hits the same entry across meta / natives / natives-check.
+        let env_var = "LEAP_TEST_NATIVES_UNIFIED_ENV";
+        let env_entry = state.join("natives-check/00000000000000000000000000000011");
+        let row_env = super::CheckedNative {
             package: "t".into(),
-            library: "InlineOnly".into(),
+            library: "EnvLib".into(),
             up_to_date: true,
             objects: vec!["a.o".into()],
             libraries: vec![],
         };
-        let row_standalone = super::CheckedNative {
-            package: "t".into(),
-            library: "StandaloneOnly".into(),
-            up_to_date: true,
-            objects: vec!["b.o".into()],
-            libraries: vec![],
-        };
-        let mut obs_inline = lean_rt::prims::io::Observed::default();
-        obs_inline.env.insert(env_var.into());
-        obs_inline.captured.env.insert(env_var.into(), None);
-        let snap_inline = crate::build::plan_cache::snapshot_from_observed(&obs_inline, &[]).expect("inline snap");
-        obs_inline.clear_captured();
-
-        let mut obs_standalone = lean_rt::prims::io::Observed::default();
-        obs_standalone.env.insert(env_var.into());
-        obs_standalone.captured.env.insert(env_var.into(), Some("1".into()));
-        let standalone_given = [(env_var, "1".to_owned())];
-        let snap_standalone =
-            crate::build::plan_cache::snapshot_from_observed(&obs_standalone, &standalone_given).expect("standalone snap");
-        obs_standalone.clear_captured();
+        let mut obs_env = lean_rt::prims::io::Observed::default();
+        obs_env.env.insert(env_var.into());
+        obs_env.captured.env.insert(env_var.into(), None);
+        let snap_env = crate::build::plan_cache::snapshot_from_observed(&obs_env, &[]).expect("env snap");
+        obs_env.clear_captured();
 
         let empty_lib = lean_rt::prims::io::Observed::default();
         let empty_snap = crate::build::plan_cache::snapshot_from_observed(&empty_lib, &[]).expect("empty snap");
         super::Workspace::store_native_check_snapshots(
-            &inline_entry,
-            &obs_inline,
-            &snap_inline,
-            &[(row_inline, empty_lib.clone(), empty_snap.clone())],
-        );
-        super::Workspace::store_native_check_snapshots(
-            &standalone_entry,
-            &obs_standalone,
-            &snap_standalone,
-            &[(row_standalone, empty_lib, empty_snap)],
+            &env_entry,
+            &obs_env,
+            &snap_env,
+            &[(row_env, empty_lib, empty_snap)],
         );
 
-        // Standalone consumer (`env_var = "1"`) hits StandaloneOnly and must MISS InlineOnly (observed None).
-        let standalone_hits = super::Workspace::lookup_native_check_entries(
-            &standalone_entry,
-            &inline_entry,
-            &["t StandaloneOnly", "t InlineOnly"],
-            &standalone_given,
+        assert_eq!(
+            crate::build::plan_cache::lookup_keyed_values(&env_entry, &["t EnvLib"], &[]).len(),
+            1,
+            "matching ambient env must hit unified natives-check entry"
         );
-        assert!(standalone_hits.contains_key("t StandaloneOnly"));
-        assert!(!standalone_hits.contains_key("t InlineOnly"), "standalone consumer must reject inline row from mismatched env");
-
-        // Inline consumer (ambient env where `env_var` is unset) hits InlineOnly and must MISS StandaloneOnly.
-        let inline_hits = super::Workspace::lookup_native_check_entries(
-            &inline_entry,
-            &standalone_entry,
-            &["t InlineOnly", "t StandaloneOnly"],
-            &[],
+        let changed_given = [(env_var, "1".to_owned())];
+        assert!(
+            crate::build::plan_cache::lookup_keyed_values(&env_entry, &["t EnvLib"], &changed_given).is_empty(),
+            "changed observed env var must miss unified natives-check entry"
         );
-        assert!(inline_hits.contains_key("t InlineOnly"));
-        assert!(!inline_hits.contains_key("t StandaloneOnly"), "inline consumer must reject standalone row from mismatched env");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

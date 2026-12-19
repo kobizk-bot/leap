@@ -5677,12 +5677,32 @@ pub(crate) fn run_main<C: Core>(e: &mut Elab<C>, args: &[String], app_path: &str
     if let Some((froms, to)) = redirect {
         meta.rt.io.set_path_redirect(froms, to);
     }
+    let mut post_freeze_env: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    for (src, dst) in [
+        ("LEAP_NATIVES_CHILD_PATH", b"PATH".as_slice()),
+        ("LEAP_NATIVES_CHILD_NO_CACHE", b"LAKE_NO_CACHE".as_slice()),
+        ("LEAP_NATIVES_CHILD_TOOLCHAIN", b"LEAP_TOOLCHAIN".as_slice()),
+    ] {
+        if let Some(val) = std::env::var_os(src)
+            && !val.is_empty()
+        {
+            use std::os::unix::ffi::OsStrExt;
+            post_freeze_env.push((dst.to_vec(), val.as_bytes().to_vec()));
+        }
+    }
+    if let Some(start) = std::env::var_os("LEAP_NATIVES_CHILD_ENV_START")
+        && !start.is_empty()
+        && !post_freeze_env.is_empty()
+    {
+        meta.rt.io.set_post_freeze_child_env(std::path::PathBuf::from(start), post_freeze_env);
+    }
     let until = std::env::var_os("LEAP_OBSERVED_UNTIL").map(std::path::PathBuf::from);
     let after_rename = std::env::var_os("LEAP_OBSERVED_AFTER_RENAME").map(std::path::PathBuf::from);
     let after_sep = std::env::var_os("LEAP_OBSERVED_AFTER_SEP").map(std::path::PathBuf::from);
     let after_out = std::env::var_os("LEAP_OBSERVED_AFTER_OUT").map(std::path::PathBuf::from);
     meta.rt.io.start_observing_with_values(until, after_rename, after_sep);
     let result = env::run_module_main(&mut meta.rt, args, app_path).map_err(|lean_rt::interp::Trap(msg)| msg);
+    meta.rt.io.clear_post_freeze_child_env();
     meta.rt.io.clear_path_redirect();
     let record = meta.rt.io.take_observed().expect("the program's observations");
     let after_segments = meta.rt.io.take_observed_after_segments();
