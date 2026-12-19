@@ -1844,31 +1844,33 @@ impl Meta {
         Ok(Some(self.mk_nat_big(r)))
     }
 
-    pub fn whnf(&mut self, e: Expr) -> R<Expr> {
-        match self.st.get(e) {
-            E::Pi(..) | E::Lam(..) | E::Sort(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) | E::BVar(_) => return Ok(e),
-            E::FVar(x) => match self.fvar_let_val(x) {
-                Some(v) if self.unfolds_let(x) => {
-                    self.whnf_let_mvar |= self.st.has_mvar(v);
-                    return self.whnf(v);
-                }
-                _ => return Ok(e),
-            },
-            E::MVar(m) => match self.assignment(m) {
-                Some(v) => return self.whnf(v),
-                None => return Ok(e),
-            },
-            _ => {}
-        }
+    pub fn whnf(&mut self, mut e: Expr) -> R<Expr> {
         if self.hb.timeout == Some(super::Timeout::RecDepth) {
             return Ok(e);
         }
-        // `whnfImp`'s `withIncRecDepth`, counted once per call that gets past the easy cases.
+        // `whnfImp` enters once before `whnfEasyCases`, including for values.
         if !self.recursion_depth.try_enter(self.opts.max_rec_depth) {
             self.hb.timeout = Some(super::Timeout::RecDepth);
             return Ok(e);
         }
-        let r = self.whnf_main(e);
+        let r = loop {
+            e = match self.st.get(e) {
+                E::Pi(..) | E::Lam(..) | E::Sort(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) | E::BVar(_) => break Ok(e),
+                E::MData(_, body) => body,
+                E::FVar(x) => match self.fvar_let_val(x) {
+                    Some(v) if self.unfolds_let(x) => {
+                        self.whnf_let_mvar |= self.st.has_mvar(v);
+                        v
+                    }
+                    _ => break Ok(e),
+                },
+                E::MVar(m) => match self.assignment(m) {
+                    Some(v) => v,
+                    None => break Ok(e),
+                },
+                _ => break self.whnf_main(e),
+            };
+        };
         self.recursion_depth.current -= 1;
         r
     }
@@ -2315,6 +2317,40 @@ mod tests {
         let name = m.n(key);
         let kv = m.st.kv(&[(name, crate::expr::KVal::Bool(true))]);
         m.st.mdata(kv, e)
+    }
+
+    #[test]
+    fn whnf_checks_depth_before_following_assignments_and_let_values() {
+        let (mut m, var) = nat_variable();
+        m.zeta_delta = true;
+        let ty = m.st.cnst(m.k.nat, &[]);
+        let value = m.st.nat_lit(5);
+        let x = m.n("x");
+        let local = m.push_local(x, ty, Some(value), BI::Default, false);
+        let id = m.fvar_id(local);
+        let tagged = mark(&mut m, "tag", local);
+        let hole = m.new_mvar(ty, crate::meta::MKind::Natural);
+        let E::MVar(mvar) = m.st.get(hole) else { unreachable!() };
+        m.assign(mvar, tagged);
+        let tracking = m.enter_zeta_tracking();
+        m.recursion_depth.limit = Some(2);
+        m.recursion_depth.current = 2;
+        for term in [value, var, local, hole] {
+            assert_eq!(m.whnf(term).unwrap(), term);
+            assert!(crate::core::Core::take_rec_depth_exceeded(&mut m), "whnf missed the limit on {term:?}");
+            assert_eq!(m.recursion_depth.current, 2);
+            assert!(!m.zeta_tracked_contains(id));
+        }
+        // The entire chain of easy cases takes one level, with no check between links.
+        for (limit, depth) in [(2, 1), (2, 3), (0, 0)] {
+            m.recursion_depth.limit = Some(limit);
+            m.recursion_depth.current = depth;
+            assert_eq!(m.whnf(hole).unwrap(), value);
+            assert_eq!(m.recursion_depth.current, depth);
+            assert!(!crate::core::Core::take_rec_depth_exceeded(&mut m));
+            assert!(m.zeta_tracked_contains(id));
+        }
+        m.exit_zeta_tracking(tracking);
     }
 
     #[test]

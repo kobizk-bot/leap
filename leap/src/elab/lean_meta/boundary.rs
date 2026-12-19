@@ -872,26 +872,46 @@ fn is_nat_const(name: Ref<'_, lean::Name>) -> bool {
     }
 }
 
-/// Weak-head normalization returns binders, sorts, literals, bound variables, and non-let free variables
-/// immediately without entering the engine or checking recursion depth/heartbeats (matching `Meta::whnf`).
-fn whnf_value<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Option<Obj<IoResult<lean::Expr>>>> {
-    if e.is_external() && let Some(native) = handles::expr_handle(&mut rt.host, e.erase())? {
-        let value = match rt.elab().m.st_ref().get(native) {
-            E::Sort(_) | E::Lam(..) | E::Pi(..) | E::Nat(_) | E::BigNat(_) | E::Str(_) | E::BVar(_) => true,
-            E::FVar(x) => {
-                let id = handles::fvar_name(&mut rt.host, x);
-                is_unreducible_fvar(m.ctx.lctx(), id.borrow())
+enum WhnfCase {
+    Value,
+    Reduce,
+    Lean,
+}
+
+/// Follow the easy cases in the caller's state. The remaining term goes to
+/// the continuation, or to Lean for a loose bvar or an unknown free variable.
+fn whnf_easy_cases_of<C: Core>(rt: &mut Rt<H<C>>, e: &mut Obj<lean::Expr>, m: MetaRefs<'_>) -> R<WhnfCase> {
+    loop {
+        *e = match e.borrow().view(rt)? {
+            ExprView::Sort(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::Lit(_) => return Ok(WhnfCase::Value),
+            ExprView::Mdata(v) => v.expr(rt)?.to_owned(),
+            ExprView::Fvar(v) => {
+                let id = v.fvar_id(rt)?;
+                let Some(decl) = super::phm::id_value(m.ctx.lctx().fvar_id_to_decl(), id) else {
+                    return Ok(WhnfCase::Lean);
+                };
+                let lean::LocalDeclView::Ldecl(decl) = decl.view() else { return Ok(WhnfCase::Value) };
+                // Any kind but default is an implementation detail.
+                if decl.nondep() || (decl.kind() == 0 && !m.ctx.keyed_config().config().zeta_delta()
+                    && terms::name_tree_value(m.ctx.zeta_delta_set(), id).is_none())
+                {
+                    return Ok(WhnfCase::Value);
+                }
+                if m.ctx.track_zeta_delta() {
+                    add_zeta_delta_fvar_ids(rt, m.sref, Obj::array_of(std::iter::once(id.to_owned())))?;
+                }
+                decl.value().to_owned()
             }
-            _ => false,
+            ExprView::Mvar(v) => {
+                let id = v.mvar_id(rt)?;
+                let value = m.sref.with_value(rt, |st| super::phm::id_value(st.mctx().e_assignment(), id).map(|v| v.to_owned()));
+                let Some(value) = value else { return Ok(WhnfCase::Value) };
+                value
+            }
+            ExprView::Bvar(_) => return Ok(WhnfCase::Lean),
+            ExprView::App(_) | ExprView::Const(_) | ExprView::LetE(_) | ExprView::Proj(_) => return Ok(WhnfCase::Reduce),
         };
-        return Ok(value.then(|| Obj::<IoResult<lean::Expr>>::ok(e.to_owned())));
     }
-    let value = match e.view(rt)? {
-        ExprView::Sort(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::Lit(_) | ExprView::Bvar(_) => true,
-        ExprView::Fvar(v) => is_unreducible_fvar(m.ctx.lctx(), v.fvar_id(rt)?),
-        _ => false,
-    };
-    Ok(value.then(|| Obj::<IoResult<lean::Expr>>::ok(e.to_owned())))
 }
 
 /// Head of `term` along `Expr.app` chains, walking `K_EXPR` handles directly in the native store without projecting.
@@ -1047,10 +1067,16 @@ fn whnf_enter<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_
     Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, r)))
 }
 
-/// Reduce at the requested transparency. Return None to run Lean's implementation
-/// on the caller's state when entering the engine would import a large context.
-fn whnf_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>, mode: u8) -> R<Option<Obj<IoResult<lean::Expr>>>> {
-    if let Some(value) = whnf_value(rt, e, m)? { return Ok(Some(value)); }
+/// Reduce at the requested transparency. On `None`, Lean takes the remaining
+/// term in the caller's state, including any zeta-delta tracking so far.
+fn whnf_of<C: Core>(rt: &mut Rt<H<C>>, e: &mut Obj<lean::Expr>, m: MetaRefs<'_>, mode: u8) -> R<Option<Obj<IoResult<lean::Expr>>>> {
+    if !m.native_with_rec_depth(rt) { return Ok(None); }
+    match whnf_easy_cases_of(rt, e, m)? {
+        WhnfCase::Value => return Ok(Some(Obj::<IoResult<lean::Expr>>::ok(e.clone()))),
+        WhnfCase::Lean => return Ok(None),
+        WhnfCase::Reduce => {}
+    }
+    let e = e.borrow();
     if let Some(value) = whnf_unchanged(rt, e, m, mode)? { return Ok(Some(value)); }
     if !m.cheap_whnf_sync(rt) { return Ok(None); }
     let keyed = m.ctx.keyed_config();
@@ -1350,64 +1376,6 @@ fn whnf_core_enter<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRe
     Ok(Obj::<IoResult<lean::Expr>>::ok(lean_expr(&mut rt.host, r)))
 }
 
-/// `whnfEasyCases e k` in the caller's `MetaM` (`m`): binders, sorts, literals and unassigned metavariables as they
-/// are, through annotations, assigned metavariables and the let variables `zetaDelta` unfolds (recorded under
-/// `trackZetaDelta`), `k` on the rest.
-fn whnf_easy_cases_of<C: Core>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, k: Obj<Any>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
-    let done = |e| Ok(Obj::<IoResult<lean::Expr>>::ok(e));
-    let mut e = e;
-    loop {
-        let next = match e.borrow().view(rt)? {
-            ExprView::Bvar(_) | ExprView::Sort(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::Lit(_) => return done(e),
-            ExprView::Mdata(v) => v.expr(rt)?.to_owned(),
-            ExprView::Fvar(v) => {
-                let id = v.fvar_id(rt)?;
-                let Some(decl) = super::phm::id_value(m.ctx.lctx().fvar_id_to_decl(), id) else {
-                    return lean_rt::calls::throw_unknown_fvar_id(rt, id.to_owned(), m.cctx, m.csref, Erased).map(Obj::rethrow);
-                };
-                let lean::LocalDeclView::Ldecl(decl) = decl.view() else { return done(e) };
-                if decl.nondep() {
-                    return done(e);
-                }
-                // `LocalDecl.isImplementationDetail`: any kind but `default`.
-                let impl_detail = decl.kind() != 0;
-                let zeta_delta = m.ctx.keyed_config().key() >> 15 & 1 == 1;
-                if !impl_detail && !zeta_delta && !in_zeta_delta_set(rt, m.ctx, id)? {
-                    return done(e);
-                }
-                if m.ctx.track_zeta_delta() {
-                    add_zeta_delta_fvar_ids(rt, m.sref, Obj::array_of(std::iter::once(id.to_owned())))?;
-                }
-                decl.value().to_owned()
-            }
-            ExprView::Mvar(v) => {
-                let st = m.sref.get_owned();
-                let id = v.mvar_id(rt)?;
-                let assigned = lean_rt::calls::get_expr_assignment(rt, st.borrow().mctx(), id)?;
-                match assigned.borrow().get() {
-                    Some(value) => value.to_owned(),
-                    None => return done(e),
-                }
-            }
-            // Applications, constants, projections and lets.
-            _ => {
-                let args = [e.erase(), m.ctx.to_owned().erase(), m.sref.to_owned().erase(), m.cctx.to_owned().erase(), m.csref.to_owned().erase(), Obj::scalar(0)];
-                return rt.apply_obj(k, args);
-            }
-        };
-        e = next;
-    }
-}
-
-/// Whether the free variable `id` is in the caller's `zetaDeltaSet` (all borrowed).
-fn in_zeta_delta_set<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetaContext>, id: Ref<'_, lean::FVarId>) -> R<bool> {
-    if mctx.zeta_delta_set().is_scalar() {
-        return Ok(false);
-    }
-    let ids = lean_rt::calls::zeta_delta_fvars(rt, mctx.to_owned())?;
-    Ok(ids.borrow().iter().any(|x| lean_rt::name::eq(x, id)))
-}
-
 /// `Meta.State.zetaDeltaFVarIds` of the state `sref` extended by `ids` (`Leap.addZetaDeltaFVarIds`).
 fn add_zeta_delta_fvar_ids<C: Core>(rt: &mut Rt<H<C>>, sref: Ref<'_, StRef<lean::MetaState>>, ids: Obj<Array<lean::Name>>) -> R<()> {
     sref.take_with(rt, |rt, st| Ok((lean_rt::calls::add_zeta_delta_fvar_ids(rt, st, ids.borrow())?, ())))
@@ -1442,7 +1410,7 @@ fn get_unfoldable<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, m: Meta
 }
 
 /// `inferType e` in the caller's `MetaM` (`m`).
-pub(super) fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
+fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
     // inferFVarType and inferMVarType return the actual declaration type. Its subterms may
     // be hash-consed in the caller's state (for example, in grind's E-graph).
     let declared = match e.view(rt)? {
@@ -1597,7 +1565,7 @@ pub(super) fn grind_proof_native<C: Core>(
     proof_known: bool,
     m: MetaRefs<'_>,
 ) -> R<Option<Obj<IoResult<lean::ProofOrDecidableResult>>>> {
-    if !m.native(rt) {
+    if !m.native_with_rec_depth(rt) {
         return Ok(None);
     }
     let old = m.enter(rt)?;
@@ -2130,6 +2098,13 @@ impl<'a> MetaRefs<'a> {
     /// Whether the caller's environment is one the engine elaborates in; Lean's code runs for the others.
     pub(super) fn native<C: Core>(self, rt: &Rt<H<C>>) -> bool {
         elaborates_in(rt, self.csref)
+    }
+    /// `inferTypeImp` and `whnfImp` enter one level even for immediate results.
+    /// Let Lean report the limit at the caller's reference.
+    pub(super) fn native_with_rec_depth<C: Core>(self, rt: &Rt<H<C>>) -> bool {
+        let depth = self.cctx.curr_rec_depth().small();
+        let limit = self.cctx.to_cold().max_rec_depth().small();
+        matches!((depth, limit), (Some(d), Some(max)) if max == 0 || d != max) && self.native(rt)
     }
     fn cheap_whnf_sync<C: Core>(self, rt: &Rt<H<C>>) -> bool {
         self.sref.with_value(rt, |st| rt.host.sync.cheap_whnf_sync(st.mctx()))
@@ -3979,12 +3954,8 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `inferType (e)` in `MetaM`.
     pub(super) fn infer_type[C: Core](rt: H<C>) for lean_rt::overrides::MetaInferType => (e, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
-        // inferTypeImp enters one level even for a declaration lookup. Let Lean
-        // report the limit at the caller's reference before reading the type.
         let m = MetaRefs::of(&ctx, &sref, &cctx, &csref);
-        let depth = m.cctx.curr_rec_depth().small();
-        let limit = m.cctx.to_cold().max_rec_depth().small();
-        if !matches!((depth, limit), (Some(d), Some(max)) if max == 0 || d != max) || !m.native(rt) {
+        if !m.native_with_rec_depth(rt) {
             return rt.fallback_fn((e, ctx, sref, cctx, csref, w));
         }
         infer_type_of(rt, e.borrow(), m)
@@ -4025,7 +3996,8 @@ lean_rt::prim! {
     /// `whnf (e)` in `MetaM`.
     pub(super) fn whnf[C: Core](rt: H<C>) for lean_rt::overrides::MetaWhnf => (e, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
         let m = MetaRefs::of(&ctx, &sref, &cctx, &csref);
-        if m.native(rt) && let Some(value) = whnf_of(rt, e.borrow(), m, m.ctx.keyed_config().config().transparency())? {
+        let mut e = e;
+        if let Some(value) = whnf_of(rt, &mut e, m, m.ctx.keyed_config().config().transparency())? {
             return Ok(value);
         }
         rt.fallback_fn((e, ctx, sref, cctx, csref, w))
@@ -4078,7 +4050,8 @@ lean_rt::prim! {
     /// `whnfD (e)` in `MetaM`.
     fn whnf_d[C: Core](rt: H<C>) for lean_rt::overrides::MetaWhnfD => (e, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
         let m = MetaRefs { ctx, sref, cctx, csref };
-        if m.native(rt) && let Some(value) = whnf_of(rt, e.borrow(), m, 1)? {
+        let mut e = e;
+        if let Some(value) = whnf_of(rt, &mut e, m, 1)? {
             return Ok(value);
         }
         rt.fallback_fn((e, ctx, sref, cctx, csref, w))
@@ -4089,7 +4062,8 @@ lean_rt::prim! {
     /// `whnfR (e)` in `MetaM`.
     fn whnf_r[C: Core](rt: H<C>) for lean_rt::overrides::MetaWhnfR => (e, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
         let m = MetaRefs { ctx, sref, cctx, csref };
-        if m.native(rt) && let Some(value) = whnf_of(rt, e.borrow(), m, 2)? {
+        let mut e = e;
+        if let Some(value) = whnf_of(rt, &mut e, m, 2)? {
             return Ok(value);
         }
         rt.fallback_fn((e, ctx, sref, cctx, csref, w))
@@ -4100,7 +4074,8 @@ lean_rt::prim! {
     /// `whnfI (e)` in `MetaM`.
     fn whnf_i[C: Core](rt: H<C>) for lean_rt::overrides::MetaWhnfI => (e, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
         let m = MetaRefs { ctx, sref, cctx, csref };
-        if m.native(rt) && let Some(value) = whnf_of(rt, e.borrow(), m, 3)? {
+        let mut e = e;
+        if let Some(value) = whnf_of(rt, &mut e, m, 3)? {
             return Ok(value);
         }
         rt.fallback_fn((e, ctx, sref, cctx, csref, w))
@@ -4152,7 +4127,15 @@ lean_rt::prim! {
     fn whnf_easy_cases[C: Core](rt: H<C>) for lean_rt::overrides::MetaWhnfEasyCases => (e, k, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
         let m = MetaRefs { ctx, sref, cctx, csref };
         if !m.native(rt) { return rt.fallback_fn((e, k, ctx, sref, cctx, csref, w)); }
-        whnf_easy_cases_of(rt, e, k, m)
+        let mut e = e;
+        match whnf_easy_cases_of(rt, &mut e, m)? {
+            WhnfCase::Value => Ok(Obj::<IoResult<lean::Expr>>::ok(e)),
+            WhnfCase::Lean => rt.fallback_fn((e, k, ctx, sref, cctx, csref, w)),
+            WhnfCase::Reduce => {
+                let args = [e.erase(), ctx.to_owned().erase(), sref.to_owned().erase(), cctx.to_owned().erase(), csref.to_owned().erase(), Obj::scalar(0)];
+                rt.apply_obj(k, args)
+            }
+        }
     }
 }
 
@@ -4704,6 +4687,113 @@ mod expression_tests {
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn whnf_easy_cases_use_the_callers_depth_and_declarations() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            use super::super::{config, frame, metam::testing};
+            use lean_rt::calls;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(),
+                crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            let prop = elab.m.st.prop();
+            let one = elab.m.st.lv.succ(crate::level::Level(0));
+            let ty = elab.m.st.sort(one);
+            let hole = elab.m.new_mvar(ty, crate::meta::MKind::Natural);
+            let E::MVar(id) = elab.m.st.get(hole) else { unreachable!() };
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let env = super::super::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
+                let cs = testing::core_state(rt, env);
+                let core = testing::core_context(rt, 1000);
+                let base = calls::meta_context_default(rt).unwrap();
+                let ms = testing::meta_state(rt, &[hole]);
+                let prop = lean_expr(&mut rt.host, prop);
+                let ty = lean_expr(&mut rt.host, ty);
+                let hole = lean_expr(&mut rt.host, hole);
+                let name = handles::mvar_name(&mut rt.host, id);
+                let imp = rt.find_str("Lean.Meta.whnfImp").unwrap();
+                let imp = rt.typed_fn::<_, Obj<IoResult<lean::Expr>>>(imp);
+                let easy = rt.find_str("Lean.Meta.whnfEasyCases").unwrap();
+                let whnf_r = rt.find_str("Lean.Meta.whnfR").unwrap();
+                let whnf_r = rt.typed_fn::<_, Obj<IoResult<lean::Expr>>>(whnf_r);
+                let whnf_i = rt.find_str("Lean.Meta.whnfI").unwrap();
+                let whnf_i = rt.typed_fn::<_, Obj<IoResult<lean::Expr>>>(whnf_i);
+                let fresh = || Obj::<lean::Name>::of_str("missing");
+                let unknown = calls::expr_fvar(rt, fresh()).unwrap();
+                for depth in [1000, 999, 1001] {
+                    let cc = core_at_depth(core.borrow(), depth);
+                    for e in [&prop, &hole, &unknown] {
+                        let args = (e.clone(), base.clone(), ms.clone(), cc.clone(), cs.clone(), Erased);
+                        let expected = terms::testing::lean(rt, imp, &[easy], args).unwrap();
+                        let args = (e.clone(), base.borrow(), ms.borrow(), cc.borrow(), cs.borrow(), Erased);
+                        let d = calls::whnf_d(rt, e.clone(), args.1, args.2, args.3, args.4, Erased);
+                        for result in [
+                            calls::whnf(rt, e.clone(), base.clone(), ms.clone(), cc.clone(), cs.clone(), Erased),
+                            d, rt.call_fn(whnf_r, args.clone()), rt.call_fn(whnf_i, args),
+                        ] {
+                            let actual = result.unwrap();
+                            assert_eq!(actual.borrow().ok().is_some(), expected.borrow().ok().is_some(), "whnf at depth {depth}");
+                            if depth == 1000 {
+                                let Err(err) = frame::ok_or_runtime(rt, actual.borrow()).unwrap() else { panic!("expected maxRecDepth") };
+                                assert!(matches!(err.into_parts(), crate::meta::RuntimeParts::Limit(crate::meta::RuntimeLimit::RecDepth, _)));
+                            } else if let Some(v) = expected.borrow().ok() {
+                                assert!(terms::eq(rt, v, actual.borrow().ok().unwrap(), false).unwrap());
+                            }
+                        }
+                    }
+                }
+                // Follow a caller-only assignment through metadata to a let declaration.
+                let a = Obj::<lean::Name>::of_str("a");
+                let var = calls::expr_fvar(rt, a.clone()).unwrap();
+                let rhs = calls::expr_mdata(rt, Obj::list_of(std::iter::empty()), var.clone()).unwrap();
+                ms.borrow().modify(rt, |st| {
+                    let mut st = st.into_mut();
+                    st.update_mctx(|mc| state::assign_expr(mc, name.borrow(), rhs));
+                    (st.into_obj(), ())
+                }).unwrap();
+                let before = rt.host.hs.fvar_of.len();
+                for (nondep, kind, zeta, selected) in [
+                    (true, 0, true, true), (false, 0, false, false), (false, 0, true, false),
+                    (false, 0, false, true), (false, 1, false, false), (false, 2, false, false),
+                ] {
+                    let l = state::lctx_mk_let_decl(base.borrow().lctx().to_owned(), a.clone(), a.clone(), ty.clone(), prop.clone(), nondep, kind);
+                    let mut ctx = base.clone().into_mut();
+                    ctx.set_lctx(l);
+                    let mut cfg = base.borrow().keyed_config().config().to_owned().into_mut();
+                    cfg.set_zeta_delta(zeta);
+                    let cfg = cfg.into_obj();
+                    let key = config::key_in(cfg.borrow());
+                    ctx.set_keyed_config(Obj::<lean::MetaConfigWithKey>::new(cfg, key));
+                    ctx.set_track_zeta_delta(true);
+                    if selected {
+                        ctx.set_zeta_delta_set(terms::name_set_insert_obj(Obj::<lean::TreeImpl<_, _>>::leaf(), a.clone()).unwrap());
+                    }
+                    let ctx = ctx.into_obj();
+                    let state = ms.borrow().get_owned();
+                    let oracle = rt.new_ref(state.clone());
+                    let actual = rt.new_ref(state);
+                    let args = (hole.clone(), ctx.clone(), oracle.clone(), core.clone(), cs.clone(), Erased);
+                    let expected = terms::testing::lean(rt, imp, &[easy], args).unwrap();
+                    let result = calls::whnf(rt, hole.clone(), ctx.clone(), actual.clone(), core.clone(), cs.clone(), Erased).unwrap();
+                    let unfolded = !nondep && (kind != 0 || zeta || selected);
+                    let got = result.borrow().ok().expect("whnf");
+                    assert!(terms::eq(rt, got, expected.borrow().ok().expect("Lean whnf"), false).unwrap());
+                    assert!(terms::eq(rt, got, if unfolded { prop.borrow() } else { var.borrow() }, false).unwrap());
+                    for state in [oracle, actual] {
+                        let state = state.borrow().get_owned();
+                        assert_eq!(terms::name_tree_value(state.borrow().zeta_delta_f_var_ids(), a.borrow()).is_some(), unfolded);
+                    }
+                }
+                assert_eq!(rt.host.hs.fvar_of.len(), before, "easy cases need no local context import");
+                assert!(rt.elab().m.assignment(id).is_none());
+                rt.host.sync.end_declaration();
+                rt.host.hs.end_declaration();
+            });
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn whnf_reads_assignments_in_a_separate_metavariable_context() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
@@ -4812,7 +4902,7 @@ mod expression_tests {
                             for term in [prop, identity, beta] {
                                 let term = lean_expr(&mut rt.host, term);
                                 let expected = rt.call_ir_sig(ir, (term.clone(), ctx.borrow(), reference.borrow(), core_ctx.borrow(), core_state.borrow(), Erased)).unwrap();
-                                let actual = whnf_of(rt, term.borrow(), MetaRefs::of(&ctx, &reference, &core_ctx, &core_state), $mode).unwrap().expect("small context");
+                                let actual = whnf_of(rt, &mut term.clone(), MetaRefs::of(&ctx, &reference, &core_ctx, &core_state), $mode).unwrap().expect("small context");
                                 let (Ok(expected), Ok(actual)) = (expected.into_result(), actual.into_result()) else { panic!("whnf threw") };
                                 assert!(terms::eq(rt, expected.borrow(), actual.borrow(), false).unwrap());
                                 assert_eq!(keyed.borrow().config().transparency(), mode);
@@ -5240,7 +5330,7 @@ mod expression_tests {
                     for term in [zero_expr, pat_expr] {
                         let term_lean = lean_expr(&mut rt.host, term);
                         // Without `.atMatcher`, semireducible defs stay unreduced.
-                        let unreduced = whnf_of(rt, term_lean.borrow(), m_default, mode).unwrap().expect("small context").into_result().ok().expect("whnf ok");
+                        let unreduced = whnf_of(rt, &mut term_lean.clone(), m_default, mode).unwrap().expect("small context").into_result().ok().expect("whnf ok");
                         assert!(terms::eq(rt, unreduced.borrow(), term_lean.borrow(), false).unwrap(), "default mode {mode}");
                         // With `.atMatcher`, `whnf_unchanged` must return `None` and `whnf_of` must unfold.
                         assert!(whnf_unchanged(rt, term_lean.borrow(), m_at, mode).unwrap().is_none(), "atMatcher whnf_unchanged mode {mode}");
@@ -5248,7 +5338,7 @@ mod expression_tests {
                             ctx: ctx_at.borrow(), state: reference.borrow(), core_ctx: core_ctx.borrow(), core_state: core_state.borrow(),
                         };
                         assert!(!discr_step_unchanged(rt, term_lean.borrow(), meta_args).unwrap(), "atMatcher discr_step_unchanged mode {mode}");
-                        let unfolded = whnf_of(rt, term_lean.borrow(), m_at, mode).unwrap().expect("small context").into_result().ok().expect("whnf ok");
+                        let unfolded = whnf_of(rt, &mut term_lean.clone(), m_at, mode).unwrap().expect("small context").into_result().ok().expect("whnf ok");
                         assert!(terms::eq(rt, unfolded.borrow(), prop_lean.borrow(), false).unwrap(), "atMatcher whnf_of mode {mode}");
                     }
                 }
@@ -5258,12 +5348,12 @@ mod expression_tests {
                 let red_name_lean = super::super::syntax::lean_name_owned(&mut rt.host, red_name);
                 let m_base = MetaRefs::of(&context, &reference, &core_ctx, &core_state);
                 assert_eq!(reducibility_status_cached(rt, env.borrow(), red_name_lean.borrow()).unwrap(), 1);
-                let unreduced = whnf_of(rt, red_lean.borrow(), m_base, 2).unwrap().expect("small context").into_result().ok().expect("whnf ok");
+                let unreduced = whnf_of(rt, &mut red_lean.clone(), m_base, 2).unwrap().expect("small context").into_result().ok().expect("whnf ok");
                 assert!(terms::eq(rt, unreduced.borrow(), red_lean.borrow(), false).unwrap());
 
                 rt.elab().m.info_mut().red.insert(red_name, crate::info::Red::Reducible);
                 assert!(whnf_unchanged(rt, red_lean.borrow(), m_base, 2).unwrap().is_none());
-                let unfolded = whnf_of(rt, red_lean.borrow(), m_base, 2).unwrap().expect("small context").into_result().ok().expect("whnf ok");
+                let unfolded = whnf_of(rt, &mut red_lean.clone(), m_base, 2).unwrap().expect("small context").into_result().ok().expect("whnf ok");
                 assert!(terms::eq(rt, unfolded.borrow(), prop_lean.borrow(), false).unwrap());
                 rt.elab().m.info_mut().red.remove(&red_name);
 

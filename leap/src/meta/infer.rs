@@ -168,9 +168,17 @@ impl Meta {
         self.with_inc_rec_depth(|me| me.infer_go(e))
     }
 
-    fn infer_go(&mut self, e: Expr) -> R<Expr> {
-        crate::units::unit(crate::units::Path::Infer);
-        match self.st.get(e) {
+    fn infer_go(&mut self, mut e: Expr) -> R<Expr> {
+        // `inferTypeImp` strips annotations in its local loop, inside the single
+        // `withIncRecDepth`. Only the underlying expression is a cache key.
+        let node = loop {
+            crate::units::unit(crate::units::Path::Infer);
+            match self.st.get(e) {
+                E::MData(_, body) => e = body,
+                node => break node,
+            }
+        };
+        match node {
             E::BVar(_) => err("unexpected bound variable"),
             // `inferFVarType`: the declaration of the Lean free variable in the current local context.
             E::FVar(x) => match self.local_fvar(self.lctx, x) {
@@ -308,7 +316,6 @@ impl Meta {
             E::Pi(..) => self.infer_pi(e),
             E::Lam(..) | E::Let(..) => self.infer_lambda(e),
             E::Proj(s, i, x) => self.infer_proj(s, i, x),
-            E::MData(_, x) => self.infer(x),
             _ => unreachable!(),
         }
     }
@@ -945,6 +952,23 @@ mod tests {
     use super::*;
     use crate::env::{Const, Env, Store};
     use crate::info::ClassInfo;
+
+    #[test]
+    fn infer_counts_one_level_for_a_chain_of_metadata() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let prop = m.st.prop();
+        let annotation = m.st.kv(&[]);
+        let term = (0..4096).fold(prop, |e, _| m.st.mdata(annotation, e));
+        let ty = m.infer(prop).unwrap();
+        m.recursion_depth.limit = Some(2);
+        m.recursion_depth.current = 1;
+        assert_eq!(m.infer(term).expect("metadata shares the inferType level"), ty);
+        assert_eq!(m.recursion_depth.current, 1);
+        m.recursion_depth.current = 2;
+        let limit = m.infer(term).unwrap_err().into_caught().unwrap_err();
+        assert!(matches!(limit.into_parts(), crate::meta::RuntimeParts::Limit(crate::meta::RuntimeLimit::RecDepth, _)));
+        assert_eq!(m.recursion_depth.current, 2);
+    }
 
     #[test]
     fn inferred_motive_beta_reduces_an_annotated_lambda_in_function_position() {

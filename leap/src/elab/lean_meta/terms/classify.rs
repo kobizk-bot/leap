@@ -329,7 +329,7 @@ impl<'a> MetaSession<'a> {
         if self.entered.is_some() {
             return Ok(true);
         }
-        if !self.mrefs.native(rt) {
+        if !self.mrefs.native_with_rec_depth(rt) {
             return Ok(false);
         }
         self.entered = Some(self.mrefs.enter(rt)?);
@@ -939,7 +939,7 @@ fn grind_proof_fallback<C: Core>(
     let mrefs = super::super::boundary::MetaRefs {
         ctx: ctx.ctx, sref: ctx.state, cctx: ctx.core_ctx, csref: ctx.core_state,
     };
-    let typed = super::super::boundary::infer_type_of(rt, e, mrefs)?;
+    let typed = meta_call!(owned rt, calls::infer_type, ctx, e.to_owned())?;
     let Some(ty) = typed.borrow().ok() else { return Ok(typed.rethrow()); };
     if proof_known { return Ok(io_ok(Obj::<Result>::proof(ty.to_owned()))); }
     // Fast syntactic checks on `ty` before entering Meta.
@@ -1027,7 +1027,7 @@ pub(super) fn grind_proof_in_session<C: Core>(
         }
         _ => None,
     };
-    if let Some(ty) = direct_ty {
+    if let Some(ty) = direct_ty && session.mrefs.native_with_rec_depth(rt) {
         if proof_known {
             session.exit(rt, &[])?;
             return Ok(MarkClassification::Proof(ty));
@@ -1395,6 +1395,76 @@ mod tests {
                 let ctx = MetaArgs { ctx: base.borrow(), state: ms.borrow(), core_ctx: cctx.borrow(), core_state: cs.borrow() };
                 let hole = layer::handles::term(&mut rt.host, hole);
                 compare_success(rt, is_prop, &[quick.id()], (hole,).meta(ctx), |_, x, y| x.get() && y.get());
+            });
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn grind_declaration_shortcuts_respect_infer_type_depth() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            layer::set_imports(&["Lean".into()]);
+            let mut layer = layer::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            let prop = elab.m.st.prop();
+            let one = elab.m.st.lv.mk(crate::level::LNode::Succ(crate::level::LevelStore::ZERO));
+            let type_ = elab.m.st.sort(one);
+            let name = elab.m.st.names.of("Decidable");
+            let ty = elab.m.st.pi(crate::name::Name::ANON, crate::expr::BI::Default, prop, type_);
+            elab.m.add_const(crate::env::Const { name, lparams: vec![], ty, kind: crate::env::Kind::Axiom, unsafe_: false }, crate::modules::Exported::AsIs);
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let env = layer::env::environment(rt, crate::name::Name::ANON).unwrap().into_obj();
+                let cs = core_state(rt, env);
+                let cctx = core_context(rt, 1000);
+                let ms = meta_state(rt, &[]);
+                let base = calls::meta_context_default(rt).unwrap();
+                let prop = layer::handles::term(&mut rt.host, prop);
+                let p = Obj::<lean::Name>::of_str("p");
+                let h = Obj::<lean::Name>::of_str("h");
+                let d = Obj::<lean::Name>::of_str("d");
+                let l = layer::state::lctx_mk_local_decl(base.borrow().lctx().to_owned(), p.clone(), p.clone(), prop.clone(), 0, 0);
+                let p = constructors::mk_fvar(p);
+                let l = layer::state::lctx_mk_local_decl(l, h.clone(), h.clone(), p.clone(), 0, 0);
+                let decidable = constructors::mk_const(rt, Obj::<lean::Name>::of_str("Decidable"), Obj::list_of(std::iter::empty())).unwrap();
+                let ty = mk_app(rt, decidable, p.clone()).unwrap();
+                let l = layer::state::lctx_mk_local_decl(l, d.clone(), d.clone(), ty, 0, 0);
+                let mut context = base.into_mut();
+                context.set_lctx(l);
+                let context = context.into_obj();
+                let proof: MetaFn<ExprArg, lean::ProofOrDecidableResult> = f(rt, &format!("{GRIND}.isProofOrDecidable"));
+                let h = constructors::mk_fvar(h);
+                let tagged = mk_mdata(rt, Obj::list_of(std::iter::empty()), h.clone()).unwrap();
+                let cases = [prop, h, constructors::mk_fvar(d), tagged];
+                let infer: layer::metam::MetaOwnedFn<ExprArg, lean::Expr> = f(rt, "Lean.Meta.inferTypeImp");
+                for depth in [1000, 999, 1001] {
+                    let core = layer::boundary::core_at_depth(cctx.borrow(), depth);
+                    let ctx = MetaArgs { ctx: context.borrow(), state: ms.borrow(), core_ctx: core.borrow(), core_state: cs.borrow() };
+                    for (i, e) in cases.iter().enumerate() {
+                        let expect_limit = i != 0 && depth == 1000;
+                        let inferred = super::super::testing::lean(rt, infer, &[], (e.clone(),).meta_owned(ctx)).unwrap();
+                        assert_eq!(inferred.borrow().ok().is_none(), depth == 1000, "inferTypeImp {i}, depth {depth}");
+                        let args = (e.clone(),).meta(ctx);
+                        let expected = super::super::testing::lean(rt, proof, &[], args.clone()).unwrap();
+                        let result = rt.call_fn(proof, args).unwrap();
+                        assert_eq!(expected.borrow().ok().is_none(), expect_limit, "Lean grind classifier {i}, depth {depth}");
+                        assert_eq!(result.borrow().ok().is_none(), expect_limit, "grind classifier {i}, depth {depth}");
+                        let mut session = MetaSession::new(ctx);
+                        let result = grind_proof_in_session(rt, e.borrow(), ctx, &mut session).unwrap();
+                        session.exit(rt, &[]).unwrap();
+                        match (i, result) {
+                            (0, MarkClassification::No) => {}
+                            (1, MarkClassification::Proof(ty)) if !expect_limit => assert!(ty.borrow().same(p.borrow())),
+                            (2, MarkClassification::Decidable(arg)) if !expect_limit => assert!(arg.borrow().same(p.borrow())),
+                            (3, MarkClassification::Proof(ty)) if !expect_limit => assert!(eq(rt, ty.borrow(), p.borrow(), true).unwrap()),
+                            (_, MarkClassification::Err(err)) if expect_limit => {
+                                let Err(error) = layer::frame::ok_or_runtime(rt, err.borrow()).unwrap() else { panic!("expected maxRecDepth") };
+                                assert!(matches!(error.into_parts(), crate::meta::RuntimeParts::Limit(crate::meta::RuntimeLimit::RecDepth, _)));
+                            }
+                            _ => panic!("grind session {i}, depth {depth}"),
+                        }
+                    }
+                }
             });
         }).unwrap().join().unwrap();
     }
