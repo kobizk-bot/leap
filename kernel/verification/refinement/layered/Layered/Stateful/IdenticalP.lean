@@ -417,7 +417,6 @@ private theorem identical_redeclaration_roundP {o : Option InputId} {s : parse.I
       have legalSig : AllReplies (LegalReply pureSessionProgram.closures o) afterSignature := by
         obtain ⟨_, rfl⟩ := body_prefix _ _ sigRun
         exact allReplies_suffix legalMid
-      dsimp only
       rw [newEq, bind_ok, derefRun, bind_ok,
         declaration.identical.Equal.signature_src scope.packed.base scope.extra.base
           scope.level_args.base scope.nats.base scope.strs.base levels.base legalMid sigRun, bind_ok]

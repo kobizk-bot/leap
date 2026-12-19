@@ -7606,7 +7606,7 @@ private theorem replayEqPacked {cfg : limits.Config} {s : parse.Input} {rows : U
     (ctorRead : env.Environment.get s.env ctorKey = .ok (.Ok ctor))
     (defaulted : nbe.Store.Insts.CoreDefaultDefault.default = .ok st)
     (cloned : alloc.vec.CloneVec.clone core.clone.CloneU32 former.params = .ok params)
-    (opened : check.Checker.new cfg s.t s.env synthetic.Context.LIVE st params = .ok ck)
+    (opened : check.Checker.new cfg s.t s.env (liveContext s.views.current_opaque) st params = .ok ck)
     (call : quotient.check_eq ck key eu former ctor = .ok (status, checked)) :
     ArenasExtend s { s with t := checked.en.t } ∧ RepPacked { s with t := checked.en.t } rows ∧
     ReplayTermBacking s.t checked.en.t := by
@@ -7637,7 +7637,7 @@ private theorem replayTypePacked {cfg : limits.Config} {s : parse.Input} {rows :
     (eqBound : eq.val < arenaLen s.env.names)
     (defaulted : nbe.Store.Insts.CoreDefaultDefault.default = .ok st)
     (cloned : alloc.vec.CloneVec.clone core.clone.CloneU32 d.params = .ok params)
-    (opened : check.Checker.new cfg s.t s.env synthetic.Context.LIVE st params = .ok ck)
+    (opened : check.Checker.new cfg s.t s.env (liveContext s.views.current_opaque) st params = .ok ck)
     (call : quotient.check_quotient_type ck d kind quot mk eq u v = .ok (status, checked)) :
     ArenasExtend s { s with t := checked.en.t } ∧ RepPacked { s with t := checked.en.t } rows ∧
     ReplayTermBacking s.t checked.en.t := by
@@ -8280,9 +8280,9 @@ private theorem quotientCheckerNewRun {cfg : limits.Config}
     (rep : RepPacked s rows)
     (defaulted : nbe.Store.Insts.CoreDefaultDefault.default = .ok st)
     (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.check.Checker.new cfg s.t s.env synthetic.Context.LIVE st params).eval
-      (Twin.Body.Kernel.check.Checker.new cfg s.t s.env synthetic.Context.LIVE st params).entry q = .ok (ck, rest)) :
-    ∃ src, check.Checker.new cfg s.t s.env synthetic.Context.LIVE st params = .ok src ∧
+    (run : (Twin.Body.Kernel.check.Checker.new cfg s.t s.env (liveContext s.views.current_opaque) st params).eval
+      (Twin.Body.Kernel.check.Checker.new cfg s.t s.env (liveContext s.views.current_opaque) st params).entry q = .ok (ck, rest)) :
+    ∃ src, check.Checker.new cfg s.t s.env (liveContext s.views.current_opaque) st params = .ok src ∧
       CheckerEqModToken ck src ∧ RecordedModeOK ck.en ∧ EvalTransferWF ck.en := by
   obtain ⟨_, _, usedLegal, newRun⟩ := eval_to_consumed _ legal run
   obtain ⟨src, built, token, ready, terms, environment⟩ := checker_new_sim
@@ -8328,7 +8328,11 @@ private theorem quotientPrimitiveTailRunPacked {cfg : limits.Config}
       ArenasExtend input output ∧ RepPacked output rows ∧ ReplayTermBacking input.t output.t ∧
         output = { input with t := output.t } := by
   unfold quotientPrimitiveTailBody at run
+  obtain ⟨live, liveAt, run⟩ := body_bind_lift_ok run
+  rw [input_live_context] at liveAt
+  cases Result.ok_injective liveAt
   unfold quotientPrimitiveTail
+  rw [input_live_context, bind_ok]
   obtain ⟨terms, _, takeTerms, run⟩ := body_bind_ok run
   obtain ⟨_, _, makeTerms, takeTerms⟩ := body_bind_ok takeTerms
   have termSource := term.Terms.Insts.CoreDefaultDefault.default_src legal makeTerms
@@ -8443,10 +8447,11 @@ private abbrev QuotientEqGate := (term.Terms × Option U32) ⊕ (BlockVerdict ×
 private noncomputable def quotientEqGateTail (cfg : limits.Config) (s : parse.Input) (t : term.Terms)
     (param key : U32) (selected : Option U32) (former ctor : env.Decl) : Result QuotientEqGate := do
   let (eu, t) ← term.Terms.level t (.Param param)
+  let live ← parse.views.Input.live_context { s with t }
   let (t, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault t
   let store ← nbe.Store.Insts.CoreDefaultDefault.default
   let params ← alloc.vec.CloneVec.clone core.clone.CloneU32 former.params
-  let ck ← check.Checker.new cfg t s.env synthetic.Context.LIVE store params
+  let ck ← check.Checker.new cfg t s.env live store params
   let (verdict, checked) ← quotient.check_eq ck key eu former ctor
   let (t, _) ← checked.into_parts
   match verdict with
@@ -8456,18 +8461,19 @@ private noncomputable def quotientEqGateTail (cfg : limits.Config) (s : parse.In
 private noncomputable def quotientEqGateTailBody (cfg : limits.Config) (s : parse.Input) (t : term.Terms)
     (param key : U32) (former ctor : env.Decl) : Body pureSignature QuotientEqGate :=
   (Twin.Body.Kernel.term.Terms.level t (.Param param)).bind fun level =>
-    (Twin.Body.Kernel.term.Terms.Insts.CoreDefaultDefault.default.bind fun replacement =>
-      Body.lift (.ok (level.2, replacement))).bind fun taken =>
-      Twin.Body.Kernel.nbe.Store.Insts.CoreDefaultDefault.default.bind fun store =>
-        (Body.lift (alloc.vec.CloneVec.clone core.clone.CloneU32 former.params)).bind fun params =>
-          (Twin.Body.Kernel.check.Checker.new cfg taken.1 s.env synthetic.Context.LIVE store params).bind fun ck =>
-            (Twin.Body.Kernel.quotient.check_eq ck key level.1 former ctor).bind fun checked =>
-              Body.lift (let (verdict, ck) := checked
-                do
-                  let (t, _) ← ck.into_parts
-                  match verdict with
-                  | .Ok _ => .ok (.inl (t, some key))
-                  | .Err _ => .ok (.inr (verdict, { s with t })))
+    (Body.lift (parse.views.Input.live_context { s with t := level.2 })).bind fun live =>
+      (Twin.Body.Kernel.term.Terms.Insts.CoreDefaultDefault.default.bind fun replacement =>
+        Body.lift (.ok (level.2, replacement))).bind fun taken =>
+        Twin.Body.Kernel.nbe.Store.Insts.CoreDefaultDefault.default.bind fun store =>
+          (Body.lift (alloc.vec.CloneVec.clone core.clone.CloneU32 former.params)).bind fun params =>
+            (Twin.Body.Kernel.check.Checker.new cfg taken.1 s.env live store params).bind fun ck =>
+              (Twin.Body.Kernel.quotient.check_eq ck key level.1 former ctor).bind fun checked =>
+                Body.lift (let (verdict, ck) := checked
+                  do
+                    let (t, _) ← ck.into_parts
+                    match verdict with
+                    | .Ok _ => .ok (.inl (t, some key))
+                    | .Err _ => .ok (.inr (verdict, { s with t })))
 
 private def QuotientEqGateFrame (s : parse.Input) (rows : U32 → Option env.Decl)
     (eq : Option U32) (gate : QuotientEqGate) : Prop :=
@@ -8501,6 +8507,10 @@ private theorem quotient_eq_gate_tail_frame {cfg : limits.Config} {owner : Optio
   obtain ⟨eqLevelGrowth, before, eqLevelBacking⟩ := replayLevelPacked (node := .Param param) staged bounded levelAt
   have levelBound := (terms_level_phys_frame (u := .Param param) staged.terms.phys
     staged.termNames bounded levelAt).2.2.2
+  obtain ⟨live, liveAt, run⟩ := body_bind_lift_ok run
+  rw [liveAt, bind_ok]
+  rw [input_live_context] at liveAt
+  cases Result.ok_injective liveAt
   obtain ⟨taken, _, takeRun, run⟩ := body_bind_ok run
   obtain ⟨replacement, _, makeTerms, takeRun⟩ := body_bind_ok takeRun
   have termsAt := term.Terms.Insts.CoreDefaultDefault.default_src legal makeTerms

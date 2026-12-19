@@ -1550,10 +1550,10 @@ finish_proof quotientCheckTypeFrame := by
   frame_finish lastArgs
 
 /-- A fresh checker on the live context keeps the universes of its store. -/
-theorem QuotientReplay.quotientCheckerNewUniverses {cfg : limits.Config}
+theorem QuotientReplay.quotientCheckerNewUniverses {cfg : limits.Config} {ctx : synthetic.Context}
     {t : term.Terms} {ev : env.Environment} {params : alloc.vec.Vec U32}
     {st : nbe.Store} {ck : check.Checker}
-    (call : check.Checker.new cfg t ev synthetic.Context.LIVE st params = .ok ck) :
+    (call : check.Checker.new cfg t ev ctx st params = .ok ck) :
     ck.en.s.u = st.u := by
   unfold check.Checker.new at call
   exact checker_with_safety_universes call
@@ -1565,9 +1565,9 @@ private theorem quotientCheckerNewRun {cfg : limits.Config}
     (phys : RepPhysFailed s rows)
     (defaulted : nbe.Store.Insts.CoreDefaultDefault.default = .ok st)
     (legal : AllReplies (LegalReply pureClosures owner) q)
-    (run : (Twin.Body.Kernel.check.Checker.new cfg s.t s.env synthetic.Context.LIVE st params).eval
-      (Twin.Body.Kernel.check.Checker.new cfg s.t s.env synthetic.Context.LIVE st params).entry q = .ok (ck, rest)) :
-    ∃ src, check.Checker.new cfg s.t s.env synthetic.Context.LIVE st params = .ok src ∧
+    (run : (Twin.Body.Kernel.check.Checker.new cfg s.t s.env (liveContext s.views.current_opaque) st params).eval
+      (Twin.Body.Kernel.check.Checker.new cfg s.t s.env (liveContext s.views.current_opaque) st params).entry q = .ok (ck, rest)) :
+    ∃ src, check.Checker.new cfg s.t s.env (liveContext s.views.current_opaque) st params = .ok src ∧
       CheckerEqModToken ck src ∧ RecordedModeOK ck.en ∧ EvalTransferWF ck.en ∧
       ck.en.t = s.t ∧ ck.en.env = s.env := by
   obtain ⟨used, split, usedLegal, newRun⟩ := eval_to_consumed _ legal run
@@ -1601,25 +1601,27 @@ private theorem QuotTerms.level {s : parse.Input} {t out : term.Terms} {p l : U3
 noncomputable def QuotientReplay.quotientPrimitiveTailBody (cfg : limits.Config)
     (input : parse.Input) (d : env.Decl) (kind : Str) (quot mk u v : U32) (eq : Option U32) :
     Body pureSignature (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input) :=
-  ((Twin.Body.Kernel.term.Terms.Insts.CoreDefaultDefault.default.bind fun replacement =>
-    Body.lift (.ok (input.t, replacement))).bind fun terms =>
-      Twin.Body.Kernel.nbe.Store.Insts.CoreDefaultDefault.default.bind fun store =>
-        (Body.lift (alloc.vec.CloneVec.clone core.clone.CloneU32 d.params)).bind fun params =>
-          (Twin.Body.Kernel.check.Checker.new cfg terms.1 input.env synthetic.Context.LIVE store params).bind fun ck =>
-            (Body.lift (lift (core.option.Option.unwrap_or eq 0#u32))).bind fun eqKey =>
-              (Twin.Body.Kernel.quotient.check_quotient_type ck d kind quot mk eqKey u v).bind fun out =>
-                Body.lift do
-                  let (t, released) ← out.2.into_parts
-                  .ok (out.1, { input with t }))
+  (Body.lift (parse.views.Input.live_context input)).bind fun live =>
+    ((Twin.Body.Kernel.term.Terms.Insts.CoreDefaultDefault.default.bind fun replacement =>
+      Body.lift (.ok (input.t, replacement))).bind fun terms =>
+        Twin.Body.Kernel.nbe.Store.Insts.CoreDefaultDefault.default.bind fun store =>
+          (Body.lift (alloc.vec.CloneVec.clone core.clone.CloneU32 d.params)).bind fun params =>
+            (Twin.Body.Kernel.check.Checker.new cfg terms.1 input.env live store params).bind fun ck =>
+              (Body.lift (lift (core.option.Option.unwrap_or eq 0#u32))).bind fun eqKey =>
+                (Twin.Body.Kernel.quotient.check_quotient_type ck d kind quot mk eqKey u v).bind fun out =>
+                  Body.lift do
+                    let (t, released) ← out.2.into_parts
+                    .ok (out.1, { input with t }))
 
 /-- The signature stage of `quotient.check_primitive`. -/
 noncomputable def QuotientReplay.quotientPrimitiveTail (cfg : limits.Config)
     (input : parse.Input) (d : env.Decl) (kind : Str) (quot mk u v : U32) (eq : Option U32) :
     Result (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input) := do
+  let live ← parse.views.Input.live_context input
   let (t, replacement) ← core.mem.take term.Terms.Insts.CoreDefaultDefault input.t
   let store ← nbe.Store.Insts.CoreDefaultDefault.default
   let params ← alloc.vec.CloneVec.clone core.clone.CloneU32 d.params
-  let ck ← check.Checker.new cfg t input.env synthetic.Context.LIVE store params
+  let ck ← check.Checker.new cfg t input.env live store params
   let eqKey ← lift (core.option.Option.unwrap_or eq 0#u32)
   let (r, checked) ← quotient.check_quotient_type ck d kind quot mk eqKey u v
   let (t, store) ← checked.into_parts
@@ -1634,7 +1636,11 @@ private theorem quotientPrimitiveTailAcceptedSrc {cfg : limits.Config}
       (quotientPrimitiveTailBody cfg input d kind quot mk u v eq).entry q = .ok ((.Ok (), output), rest)) :
     quotientPrimitiveTail cfg input d kind quot mk u v eq = .ok (.Ok (), output) := by
   unfold quotientPrimitiveTailBody at run
+  obtain ⟨live, liveAt, run⟩ := body_bind_lift_ok run
+  rw [input_live_context] at liveAt
+  cases Result.ok_injective liveAt
   unfold quotientPrimitiveTail
+  rw [input_live_context, bind_ok]
   obtain ⟨terms, cursor, takeTerms, run⟩ := body_bind_ok run
   obtain ⟨value, cursor, makeTerms, takeTerms⟩ := body_bind_ok takeTerms
   have termSource := term.Terms.Insts.CoreDefaultDefault.default_src legal makeTerms
@@ -1681,6 +1687,9 @@ private theorem quotientPrimitiveTailFrame {cfg : limits.Config}
     output = { s with t := output.t } ∧ QuotTerms s output.t := by
   have phys := state.phys hrep
   unfold quotientPrimitiveTailBody at run
+  obtain ⟨live, liveAt, run⟩ := body_bind_lift_ok run
+  rw [input_live_context] at liveAt
+  cases Result.ok_injective liveAt
   obtain ⟨terms, cursor, takeTerms, run⟩ := body_bind_ok run
   obtain ⟨value, cursor, makeTerms, takeTerms⟩ := body_bind_ok takeTerms
   have legal := quotientSourceRest legal makeTerms
@@ -1735,7 +1744,7 @@ private theorem quotientEqTerms {cfg : limits.Config} {s : parse.Input} {k : Mod
     (ctorRead : env.Environment.get s.env ctorKey = .ok (.Ok ctor))
     (defaulted : nbe.Store.Insts.CoreDefaultDefault.default = .ok st)
     (cloned : alloc.vec.CloneVec.clone core.clone.CloneU32 former.params = .ok params)
-    (opened : check.Checker.new cfg t s.env synthetic.Context.LIVE st params = .ok ck)
+    (opened : check.Checker.new cfg t s.env (liveContext s.views.current_opaque) st params = .ok ck)
     (call : quotient.check_eq ck key eu former ctor = .ok (status, checked)) :
     QuotTerms s checked.en.t := by
   have phys := state.phys hrep
@@ -2050,6 +2059,11 @@ finish_proof quotientPrimitiveReach := by
           have levelState := staged.level bounded levelAt
           have levelBound := (terms_level_phys_frame (u := .Param p) staged.terms
             staged.names bounded levelAt).2.2.2
+          refine runLift eqRun ?_
+          intro live liveAt eqRun
+          rw [liveAt, bind_ok]
+          rw [input_live_context] at liveAt
+          cases Result.ok_injective liveAt
           refine runStep eqRun ?_
           intro taken cursor takeRun eqRun
           refine runStep takeRun ?_
@@ -2383,6 +2397,9 @@ private theorem quotientPrimitiveTailShape {cfg : limits.Config} {input output :
       (quotientPrimitiveTailBody cfg input d kind quot mk u v eq).entry q = .ok ((r, output), rest)) :
     output = { input with t := output.t } := by
   unfold quotientPrimitiveTailBody at run
+  obtain ⟨live, liveAt, run⟩ := body_bind_lift_ok run
+  rw [input_live_context] at liveAt
+  cases Result.ok_injective liveAt
   obtain ⟨terms, takenCursor, takeTerms, run⟩ := body_bind_ok run
   obtain ⟨store, storeCursor, makeStore, run⟩ := body_bind_ok run
   obtain ⟨params, cloned, run⟩ := body_bind_lift_ok run
@@ -2703,6 +2720,9 @@ finish_proof quotientDeclareReplay := by
   | inl input₇ =>
   have same₇ := passed₄ input₇ rfl
   subst same₇
+  refine runLift run ?_
+  intro live liveAt run
+  rw [liveAt, bind_ok]
   refine runPair run ?_
   intro validated t₇ cursor validateRun run
   have legal₁₂ := quotientSourceRest legal₁₁ validateRun

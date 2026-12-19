@@ -6747,17 +6747,17 @@ theorem quotientFailCore {s out : parse.Input} {k : Model.K} {g : RepGhost} {ctr
   obtain ⟨notFailed, _, phys, rows, marks, caches, _⟩ := rep
   exact ⟨notFailed, ext, g.rows, phys.core, rows.complete, marks, caches.baseHolder, caches.constant⟩
 
-theorem quotientCheckerNew {cfg : limits.Config} {ev : env.Environment} {rows : U32 → Option env.Decl}
+theorem quotientCheckerNew {cfg : limits.Config} {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)} {ev : env.Environment} {rows : U32 → Option env.Decl}
     {t : term.Terms} {st : nbe.Store} {params : alloc.vec.Vec U32} {ck : check.Checker}
     (ht : TermsPhysOK t) (hn : TermNamesIn t ev.names) (hrows : EnvRows ev rows)
     (he : EnvNamesIn rows (arenaLen ev.names)) (keys : NameKeysOK ev)
     (defaulted : nbe.Store.Insts.CoreDefaultDefault.default = .ok st)
     (ps : ∀ p ∈ params.val, p.val < arenaLen ev.names)
-    (run : check.Checker.new cfg t ev synthetic.Context.LIVE st params = .ok ck) :
+    (run : check.Checker.new cfg t ev (liveContext mask) st params = .ok ck) :
     EnginePhysOK rows ck.en ∧ ck.en.t = t ∧ ck.en.env = ev := by
   have hs : StorePhysOK st t.scope ev.names := storePhysOK_default defaulted
-  have context : ContextNamesIn synthetic.Context.LIVE ev.names := by
-    simp [ContextNamesIn, synthetic.Context.LIVE, KnownNamesIn, nbe.Known.NONE, Array.repeat]
+  have context : ContextNamesIn (liveContext mask) ev.names := by
+    simp [ContextNamesIn, liveContext, synthetic.Context.LIVE, KnownNamesIn, nbe.Known.NONE, Array.repeat]
   unfold check.Checker.new check.Checker.with_safety at run
   peel run as ⟨st1, locals⟩
   peel run as ⟨en, engine⟩
@@ -6952,7 +6952,7 @@ private theorem quotientEqChecked {cfg : limits.Config} {s : parse.Input} {k : M
     (levelAdd : term.Terms.level t (.Param p) = .ok (eu, checkT)) (arg : tArg = checkT)
     (defaulted : nbe.Store.Insts.CoreDefaultDefault.default = .ok st)
     (cloned : alloc.vec.CloneVec.clone core.clone.CloneU32 info.params = .ok ps)
-    (opened : check.Checker.new cfg tArg s.env synthetic.Context.LIVE st ps = .ok ck)
+    (opened : check.Checker.new cfg tArg s.env (liveContext s.views.current_opaque) st ps = .ok ck)
     (run : quotient.check_eq ck eq eu info constructor = .ok (r, ck')) :
     QuotTerms s ck'.en.t ∧ TermsPrefix t ck'.en.t ∧ (r = .Ok () → Model.HasCanonicalEqAt nm (Model.logical k.entries)) := by
   subst tArg
@@ -7012,7 +7012,7 @@ private theorem quotientCheckSignature {cfg : limits.Config} {s : parse.Input} {
       | .type => "type" | .ctor => "ctor" | .lift => "lift" | .ind => "ind"))
     (arg : tArg = t) (defaulted : nbe.Store.Insts.CoreDefaultDefault.default = .ok st)
     (cloned : alloc.vec.CloneVec.clone core.clone.CloneU32 d.params = .ok ps)
-    (opened : check.Checker.new cfg tArg s.env synthetic.Context.LIVE st ps = .ok ck)
+    (opened : check.Checker.new cfg tArg s.env (liveContext s.views.current_opaque) st ps = .ok ck)
     (run : quotient.check_quotient_type ck d kind quot mk (eq.getD 0#u32) u v = .ok (r, ck')) :
     QuotTerms s ck'.en.t ∧
       (r = .Ok () → ∀ e eqNm, eq = some e → DenotesName s e eqNm →
@@ -7186,6 +7186,7 @@ private theorem primitive_eq_gate {cfg : limits.Config} {s : parse.Input} {k : M
             rw [ite_eq_right_of_eq_false _ _ (eq_false partialCtor)] at eqCont
             obtain ⟨param, paramIndex, eqCont⟩ := bind_eq_ok eqCont
             obtain ⟨⟨eu,eqT⟩, levelAdd, eqCont⟩ := bind_eq_ok eqCont
+            simp only [input_live_context, bind_ok] at eqCont
             obtain ⟨⟨arg,discard⟩, take, eqCont⟩ := bind_eq_ok eqCont
             obtain ⟨st, initial, eqCont⟩ := bind_eq_ok eqCont
             obtain ⟨ps, clone, eqCont⟩ := bind_eq_ok eqCont
@@ -7326,11 +7327,12 @@ theorem quotient_check_primitive_facts {cfg : limits.Config} {s s' : parse.Input
   | inl acceptedPair =>
     obtain ⟨tEq, chosen⟩ := acceptedPair
     obtain ⟨grown, pref, eqSame, canonical⟩ := afterEq
+    simp only [input_live_context, bind_ok] at continuation
     change (do
       let (arg, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault tEq
       let store ← nbe.Store.Insts.CoreDefaultDefault.default
       let ps ← alloc.vec.CloneVec.clone core.clone.CloneU32 d.params
-      let ck ← check.Checker.new cfg arg s.env synthetic.Context.LIVE store ps
+      let ck ← check.Checker.new cfg arg s.env (liveContext s.views.current_opaque) store ps
       let eqKey ← lift (core.option.Option.unwrap_or chosen 0#u32)
       let (verdict, checked) ← quotient.check_quotient_type ck d kind quot mk eqKey u v
       let (tOut, _) ← check.Checker.into_parts checked
@@ -7360,8 +7362,8 @@ theorem quotient_check_primitive_facts {cfg : limits.Config} {s s' : parse.Input
 /-- Quotient helper 3 (`quotient.check_primitive` in `quotient.rs`): verifies universe arity, prerequisite
 `Quot`/`Quot.mk` kinds, canonical `Eq` shape (via `quotient_check_eq_sim`, using `hinv : Model.Inv k`
 to align the safe inductive former/constructor universe parameters so `instantiate_levels` takes its
-identity fast path), and `d.ty` (via `quotient_check_quotient_type_sim`) on a local default store at
-`Context::LIVE`, preserving `Rep` on `Ok` and `IndFailCore` on `Err` with `s'.env = s.env` and
+identity fast path), and `d.ty` (via `quotient_check_quotient_type_sim`) on a local default store with
+live spellings and the current visibility mask, preserving `Rep` on `Ok` and `IndFailCore` on `Err` with `s'.env = s.env` and
 `ArenasExtend s s'`. -/
 theorem quotient_check_primitive_sim {cfg : limits.Config} {s s' : parse.Input} {k : Model.K} {g : RepGhost} {ctr : Nat}
     {d : env.Decl} {kind : Str} {quot mk : U32} {eq : Option U32}
@@ -7988,9 +7990,8 @@ noncomputable def quotientDeclareWith
                     else Result.ok (Sum.inl input6)
                   match s4 with
                   | Sum.inl input7 =>
-                    let (r4, t) ←
-                      builtins.validate input7.t input7.env
-                        synthetic.Context.LIVE d
+                    let live ← parse.views.Input.live_context input7
+                    let (r4, t) ← builtins.validate input7.t input7.env live d
                     match r4 with
                     | core.result.Result.Ok _ =>
                       parse.Input.insert_decl { input7 with t } d
@@ -8457,8 +8458,9 @@ theorem quotient_declare_sim {s s' : parse.Input} {k : Model.K} {g : RepGhost} {
       alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord checked.env.names
       (UScalar.cast .Usize rawRow.name) = .ok display :=
     arena_index_of_cell (by rw [cast_usize_val]; exact keptDisplay)
-  have validated := builtins_validate_quotient (t := checked.t) readChecked displaySpelling hrowKind hrowSafe
-  simp only [validated, bind_ok] at hcall
+  have validated := builtins_validate_quotient (t := checked.t) (ctx := liveContext checked.views.current_opaque)
+    readChecked displaySpelling hrowKind hrowSafe
+  simp only [input_live_context, validated, bind_ok] at hcall
   change parse.Input.insert_decl checked rawRow = .ok (r, s') at hcall
   cases r with
   | Err err =>

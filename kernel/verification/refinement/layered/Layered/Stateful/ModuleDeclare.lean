@@ -178,10 +178,10 @@ private theorem validation_branch {α : Type} {p : Prop} [Decidable p] {l r : Re
   · exact .inl h
   · exact .inr h
 
-private theorem builtins_validate_quotient_terms {t out : term.Terms}
+private theorem builtins_validate_quotient_terms {t out : term.Terms} {ctx : synthetic.Context}
     {ev : env.Environment} {d : env.Decl} {kind : String} {res : DeclareVerdict}
     (kindEq : d.kind = .Quot kind)
-    (call : builtins.validate t ev synthetic.Context.LIVE d = .ok (res, out)) : out = t := by
+    (call : builtins.validate t ev ctx d = .ok (res, out)) : out = t := by
   unfold builtins.validate at call
   simp only [env.Environment.impl.names, lift, alloc.sync.Arc.as_ref, bind_ok] at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -742,6 +742,8 @@ finish_proof quotient_declare_twin_repM := by
     quotient_refused checkedTrace
   | inl input₇ =>
   cases passed₄ input₇ rfl
+  obtain ⟨live, liveAt, run⟩ := body_bind_lift_ok run
+  refine replay_source_accepting_bind liveAt ?_
   obtain ⟨⟨validated, t₇⟩, cursor, validateRun, run⟩ := body_bind_ok run
   have validateAt := builtins.validate_quot_src kindEq rep₅.packed.keys.keys.tables.1 legal₁₂ validateRun
   have legal₁₃ := quotientSourceRest legal₁₂ validateRun

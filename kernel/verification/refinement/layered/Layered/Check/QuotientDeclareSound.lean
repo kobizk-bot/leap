@@ -99,13 +99,13 @@ theorem primitive_name_text {kind out : Str}
   cases Result.ok_injective run
 
 /-- The reserved quotient check leaves the term store untouched. -/
-theorem builtins_validate_quotient {t : term.Terms} {ev : env.Environment} {d : env.Decl} {nm : Str}
+theorem builtins_validate_quotient {ctx : synthetic.Context} {t : term.Terms} {ev : env.Environment} {d : env.Decl} {nm : Str}
     {k : String}
     (read : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
       alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord ev.names (UScalar.cast .Usize d.name) = .ok nm)
     (spelling : nm = toStr "Quot" ∨ nm = toStr "Quot.mk" ∨ nm = toStr "Quot.lift" ∨ nm = toStr "Quot.ind")
     (kind : d.kind = .Quot k) (safe : d.unsafe_ = false ∧ d.«partial» = false) :
-    builtins.validate t ev synthetic.Context.LIVE d = .ok (.Ok (), t) := by
+    builtins.validate t ev ctx d = .ok (.Ok (), t) := by
   unfold builtins.validate
   simp only [env.Environment.impl.names, lift, bind_ok, alloc.sync.Arc.as_ref, read,
     quotient_name_of spelling, reserved_shape_quot spelling, safe.1, safe.2, kind, Bool.false_eq_true, ↓reduceIte]

@@ -474,25 +474,31 @@ theorem register_unexposed_defs_twin_sim
         rfl
       replace run := (body_dite_neg active).symm.trans run
       obtain ⟨empty, _, run⟩ := body_bind_lift_ok run
-      cases empty
-      case false =>
-        have result := (body_lift_ok run).1
-        unwind result
+      by_cases drained : empty = true
+      case neg =>
+        have result := (body_lift_ok ((body_dite_neg drained).symm.trans run)).1
+        obtain ⟨_, _, result⟩ := bind_eq_ok result
         cases (Prod.mk.inj (Result.ok_injective result)).2
         rfl
+      replace run := (body_dite_pos drained).symm.trans run
       obtain ⟨noneGiven, _, run⟩ := body_bind_lift_ok run
-      cases noneGiven
-      case true =>
+      by_cases noNames : noneGiven = true
+      · have result := (body_lift_ok ((body_dite_pos noNames).symm.trans run)).1
+        cases (Prod.mk.inj (Result.ok_injective result)).2
+        rfl
+      replace run := (body_dite_neg noNames).symm.trans run
+      obtain ⟨resolved, _, _, run⟩ := body_bind_ok run
+      cases resolved with
+      | Err _ =>
         cases (Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)).2
         rfl
-      obtain ⟨resolved, _, _, run⟩ := body_bind_ok run
-      cases resolved <;> dsimp only at run
-      all_goals
+      | Ok entry =>
+        obtain ⟨tag, rows, maxName⟩ := entry
         have result := (body_lift_ok run).1
-        unwind result
-        all_goals
-          cases (Prod.mk.inj (Result.ok_injective result)).2
-          rfl
+        iterate 3 obtain ⟨_, _, result⟩ := bind_eq_ok result
+        obtain ⟨⟨_, _, _⟩, _, result⟩ := bind_eq_ok result
+        cases (Prod.mk.inj (Result.ok_injective result)).2
+        rfl
 
 end Registration
 
