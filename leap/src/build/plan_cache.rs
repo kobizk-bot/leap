@@ -3265,7 +3265,7 @@ mod tests {
         // Revert cfg back to opt = 1 so A's snapshot validates, then run A's delayed refresh.
         std::fs::write(&cfg, "opt = 1\n").unwrap();
         let plan_hash_a = *blake3::hash(&plan_bytes_a).as_bytes();
-        let _ = validate_and_touch_parsed(&plans_dir, &entry, o.clone(), snap_a, p_a, plan_hash_a, &[], false, stamps_a);
+        let _ = validate_and_touch_json(&plans_dir, &entry, o.clone(), snap_a, p_a, plan_hash_a, &[], stamps_a);
 
         // B's snapshot.json must remain untouched (A must not overwrite B's entry with A's snapshot).
         assert_eq!(std::fs::read(entry.join("snapshot.json")).unwrap(), snap_b_before);
