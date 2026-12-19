@@ -205,7 +205,12 @@ const IR_OWNER_MULTI_TAG: u32 = 1 << 31;
 
 #[inline]
 fn ir_name_key_str(name: &str) -> u128 {
-    let hash = blake3::hash(name.as_bytes());
+    ir_name_key_bytes(name.as_bytes())
+}
+
+#[inline]
+fn ir_name_key_bytes(name: &[u8]) -> u128 {
+    let hash = blake3::hash(name);
     u128::from_le_bytes(hash.as_bytes()[..16].try_into().expect("blake3 16-byte prefix"))
 }
 
@@ -219,15 +224,16 @@ fn ir_name_key_ref(orig_n: Ref<'_>) -> u128 {
     if parts.is_empty() {
         return ir_name_key_str("[anonymous]");
     }
-    let mut hasher = blake3::Hasher::new();
+    // Most dotted names fit on the stack. Hash the bytes together, including the separators.
+    let mut bytes = smallvec::SmallVec::<[u8; 128]>::new();
     let mut num_buf = [0u8; 24];
     for (idx, part) in parts.into_iter().rev().enumerate() {
         if idx > 0 {
-            hasher.update(b".");
+            bytes.push(b'.');
         }
         match part.obj_tag() {
             1 => {
-                hasher.update(part.field(1).bytes());
+                bytes.extend_from_slice(part.field(1).bytes());
             }
             2 => {
                 let k = part.field(1);
@@ -244,7 +250,7 @@ fn ir_name_key_ref(orig_n: Ref<'_>) -> u128 {
                             x /= 10;
                         }
                     }
-                    hasher.update(&num_buf[pos..]);
+                    bytes.extend_from_slice(&num_buf[pos..]);
                 } else {
                     return ir_name_key_str(&name_text(orig_n));
                 }
@@ -252,8 +258,7 @@ fn ir_name_key_ref(orig_n: Ref<'_>) -> u128 {
             _ => {}
         }
     }
-    let hash = hasher.finalize();
-    u128::from_le_bytes(hash.as_bytes()[..16].try_into().expect("blake3 16-byte prefix"))
+    ir_name_key_bytes(&bytes)
 }
 
 enum IrOwnerSlice<'a> {
@@ -1142,6 +1147,9 @@ pub struct Exts {
     owners_revision: usize,
     /// `lean_module_idx`'s answers by native name, with the module, view and owners revision they hold for.
     module_idx_memo: Option<ModuleIdxMemo>,
+    /// Realization queries alternate between the caller and a saved view. Keep the last view's
+    /// answers too, under exactly the same identity and revision checks.
+    previous_idx_memo: Option<ModuleIdxMemo>,
     /// The current view's IR extension states (`irBaseExts`), by module and extension index.
     ir_states: FxHashMap<(u32, usize), State>,
     /// The current module's sources of its IR extension states (`ir_sources`), with the owners revision they hold for.
@@ -5783,7 +5791,7 @@ const MODULE_IDX_RECENT_LEN: usize = 256;
 
 struct ModuleIdxMemo {
     module: Name,
-    project: crate::shared::Shared<Vec<(ModuleId, bool)>>,
+    project: crate::shared::Identity<Vec<(ModuleId, bool)>>,
     owners_revision: usize,
     answers: FxHashMap<u32, Option<usize>>,
     persistent_answers: FxHashMap<usize, Option<usize>>,
@@ -5817,23 +5825,36 @@ impl ModuleIdxMemo {
     }
 }
 
+impl Exts {
+    #[inline]
+    fn select_module_idx_memo(&mut self, module: Name) {
+        let matches = |m: &ModuleIdxMemo| m.module == module && m.owners_revision == self.owners_revision
+            && m.project.is(&self.project);
+        if self.module_idx_memo.as_ref().is_some_and(matches) {
+            return;
+        }
+        if self.previous_idx_memo.as_ref().is_some_and(matches) {
+            std::mem::swap(&mut self.module_idx_memo, &mut self.previous_idx_memo);
+            return;
+        }
+        self.previous_idx_memo = self.module_idx_memo.take().filter(|m| m.owners_revision == self.owners_revision);
+        self.module_idx_memo = Some(ModuleIdxMemo {
+            module,
+            project: Shared::identity(&self.project),
+            owners_revision: self.owners_revision,
+            answers: FxHashMap::default(),
+            persistent_answers: FxHashMap::default(),
+            recent: Box::new(std::array::from_fn(|_| std::cell::Cell::new((0, 0)))),
+        });
+    }
+}
+
 fn lean_module_idx<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>) -> R<Option<usize>> {
     let module = rt.elab().module;
     let persistent = !n.is_scalar() && n.is_persistent();
     {
         let exts = &mut rt.host.exts;
-        if exts.module_idx_memo.as_ref().is_none_or(|m| m.module != module || m.owners_revision != exts.owners_revision
-            || !crate::shared::Shared::ptr_eq(&m.project, &exts.project))
-        {
-            exts.module_idx_memo = Some(ModuleIdxMemo {
-                module,
-                project: exts.project.clone(),
-                owners_revision: exts.owners_revision,
-                answers: FxHashMap::default(),
-                persistent_answers: FxHashMap::default(),
-                recent: Box::new(std::array::from_fn(|_| std::cell::Cell::new((0, 0)))),
-            });
-        }
+        exts.select_module_idx_memo(module);
         if persistent {
             let memo = exts.module_idx_memo.as_ref().expect("the memo");
             let addr = n.addr();
@@ -6161,13 +6182,12 @@ fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: Ref<'_>) -> Optio
         return None;
     }
     let key = ir_name_key_ref(n);
-    if rt.host.exts.ir_owners.get(key).is_none() && rt.host.exts.has_unresolved_ir_unknown() {
+    if rt.host.exts.has_unresolved_ir_unknown() && rt.host.exts.ir_owners.get(key).is_none() {
         ensure_ir_for_name(rt, n, key, Some(module));
     }
-    let owner_ids: Vec<ModuleId> = rt.host.exts.ir_owners.get(key)?.as_slice().to_vec();
-    let mut candidates: Vec<(ModuleId, usize)> = Vec::with_capacity(owner_ids.len());
     let build_pos = &rt.host.exts.headers[&module.0].build_pos;
-    for id in owner_ids {
+    let mut candidates = smallvec::SmallVec::<[(ModuleId, usize); 1]>::new();
+    for &id in rt.host.exts.ir_owners.get(key)?.as_slice() {
         if let Some(&idx) = build_pos.get(&id) {
             candidates.push((id, idx));
         }
@@ -6205,6 +6225,11 @@ pub fn build_image_caches<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
         image_entry_table(rt, &name)?;
     }
     ensure_is_artifact_module(rt);
+    // A build fixes its module set before forking. LSP workers add the edited module after
+    // forking, so they compute image membership on first use in the worker.
+    if super::is_multi_module_build() {
+        rt.host.exts.ensure_ir_regions(&rt.host.im);
+    }
     module_indices(rt);
     let n_im = rt.host.im.modules().len();
     for i in 0..n_im {
@@ -6599,6 +6624,18 @@ pub(super) fn module_data_is_module<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_>) -> u
     rt.host.exts.module_data_views[k].root.scalar_field::<u8>(7, 0) as u64
 }
 
+impl Exts {
+    /// Index the address ranges of the mapped IR and signature parts without reading either part.
+    fn ensure_ir_regions(&mut self, images: &Images) {
+        if !self.ir_regions.is_empty() { return; }
+        self.ir_regions = images.modules().iter().enumerate()
+            .flat_map(|(i, m)| [Some(m.ir), m.ir_sig].into_iter().flatten().map(move |r| (r.begin, r.begin + r.size, i)))
+            .collect();
+        self.ir_regions.sort_unstable();
+        self.is_build_image = images.modules().iter().map(|m| super::is_build_module(&m.name.to_string())).collect();
+    }
+}
+
 /// The image whose IR declares `n` (a Lean name, borrowed), an auxiliary declaration of the compiler, when it is not
 /// a build module: the first in the images' order, as the runtime's directory of imported functions keeps a name's
 /// first declaration. The directory and the declaration's address answer it, so that no image's IR is read for it.
@@ -6608,17 +6645,7 @@ fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>) -> Option<usize> {
     let id = rt.find_name(n_name)? as usize;
     let fun = &rt.fns[id];
     let (name, declaration) = (fun.name(), fun.head.as_ref()?.source_addr());
-    if rt.host.exts.ir_regions.is_empty() {
-        let n_im = rt.host.im.modules().len();
-        let mut regions: Vec<_> = rt.host.im.modules().iter().enumerate()
-            .flat_map(|(i, m)| [Some(m.ir), m.ir_sig].into_iter().flatten().map(move |r| (r.begin, r.begin + r.size, i)))
-            .collect();
-        regions.sort_unstable();
-        rt.host.exts.ir_regions = regions;
-        rt.host.exts.is_build_image = (0..n_im)
-            .map(|i| super::is_build_module(&rt.host.im.module_name(i).to_string()))
-            .collect();
-    }
+    rt.host.exts.ensure_ir_regions(&rt.host.im);
     let regions = &rt.host.exts.ir_regions;
     let &(_, end, i) = regions.get(regions.partition_point(|r| r.0 <= declaration).checked_sub(1)?)?;
     if declaration >= end || rt.host.exts.is_build_image.get(i).copied().unwrap_or(false) { return None; }
@@ -10936,10 +10963,10 @@ pub fn build_ir_decl<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>) -> Option<Ref<'stat
         return Some(d);
     }
     let key = ir_name_key_ref(n);
-    if rt.host.exts.ir_owners.get(key).is_none() && rt.host.exts.has_unresolved_ir_unknown() {
+    if rt.host.exts.has_unresolved_ir_unknown() && rt.host.exts.ir_owners.get(key).is_none() {
         ensure_ir_for_name(rt, n, key, None);
     }
-    let owner_ids: Vec<ModuleId> = rt.host.exts.ir_owners.get(key)?.as_slice().to_vec();
+    let owner_ids = smallvec::SmallVec::<[ModuleId; 1]>::from_slice(rt.host.exts.ir_owners.get(key)?.as_slice());
     for id in owner_ids {
         ensure_module_ir_by_id(rt, id);
         if let Some(d) = find_ir_decl_in_module(rt, id, n) {
@@ -15888,6 +15915,45 @@ mod import_tests {
                 }
             }
         }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn module_idx_memos_follow_the_view_and_owners_revision() {
+        let mut exts = Exts::default();
+        let module = Name(1);
+        let first = exts.project.clone();
+        let second = Shared::from(vec![(ModuleId(3), false)]);
+        exts.select_module_idx_memo(module);
+        exts.module_idx_memo.as_mut().unwrap().answers.insert(2, Some(5));
+        exts.project = second.clone();
+        exts.select_module_idx_memo(module);
+        assert!(exts.module_idx_memo.as_ref().unwrap().answers.is_empty());
+        exts.module_idx_memo.as_mut().unwrap().answers.insert(2, None);
+        exts.project = first;
+        exts.select_module_idx_memo(module);
+        assert_eq!(exts.module_idx_memo.as_ref().unwrap().answers[&2], Some(5));
+        exts.project = second;
+        exts.select_module_idx_memo(module);
+        assert_eq!(exts.module_idx_memo.as_ref().unwrap().answers[&2], None);
+        exts.select_module_idx_memo(Name(2));
+        assert!(exts.module_idx_memo.as_ref().unwrap().answers.is_empty());
+        exts.owners_revision += 1;
+        exts.select_module_idx_memo(module);
+        assert!(exts.module_idx_memo.as_ref().unwrap().answers.is_empty());
+        assert!(exts.previous_idx_memo.is_none());
+    }
+
+    #[test]
+    fn ir_owner_keys_use_dotted_name_bytes() {
+        use lean_rt::view::Nat;
+        let key = |n: &Obj<lean::Name>| ir_name_key_ref(n.borrow().erase());
+        assert_eq!(key(&Obj::anonymous_impl()), ir_name_key_str("[anonymous]"));
+        let prefix = Obj::<lean::Name>::of_str("Δ.f");
+        let zero = Obj::<lean::Name>::num(prefix, Obj::<Nat>::small(0));
+        let suffix = Obj::<lean::Name>::num(zero, Obj::<Nat>::small(12345));
+        assert_eq!(key(&suffix), ir_name_key_str("Δ.f.0.12345"));
+        let long = "A.".repeat(80) + "f";
+        assert_eq!(key(&Obj::of_str(&long)), ir_name_key_str(&long));
     }
 
     #[test]
