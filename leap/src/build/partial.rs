@@ -314,11 +314,11 @@ pub(crate) fn write(cache: &Path, hash: &Hash, record: &Record) -> Result<(), St
 
 /// The lock on the artifact `hash` in the user's cache `cache`, under which its place in the store changes: one
 /// completion or admission of it at a time.
-fn lock(cache: &Path, hash: &Hash) -> Result<std::fs::File, String> {
+fn lock(cache: &Path, hash: &Hash) -> Result<super::cache::ExclusiveLock, String> {
     let dir = records(cache);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let lock = dir.join(format!("{}.lock", crate::artifact::hex(hash)));
-    super::cache::lock_path(&lock, libc::LOCK_EX).map_err(|e| format!("{}: {e}", lock.display()))
+    super::cache::lock_exclusive_path(&lock, false).map_err(|e| format!("{}: {e}", lock.display()))
 }
 
 /// Admit the prefix at `staged` of the partial artifact `hash`, whose record is `record`, into the user's cache `cache`
