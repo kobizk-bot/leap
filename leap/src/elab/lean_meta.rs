@@ -2675,7 +2675,7 @@ impl<C: Core> Meta<C> {
         crate::build::startup_files::snapshot_before_release();
         let pack_span = startup_pack_span();
         image_index::release_ir_pages_outside(&im, pack_span);
-        if rt.ir_pages_scanned && pack_span.is_some() {
+        if pack_span.is_some() {
             release_startup_pack_pages();
         }
         alias_stock_names(&mut rt, path);
@@ -10251,6 +10251,13 @@ mod region_header_cache_tests {
         let empty_dir = crate::artifact::Directory::default();
         assert!(section_in_file_with(&h2, &missing, &empty_dir, crate::artifact::Section::ColdEntries, &partials));
         assert!(!section_in_file_with(&h1, &missing, &empty_dir, crate::artifact::Section::ColdEntries, &partials));
+
+        // Unreadable/non-directory `partial` (ENOTDIR) must fail closed to `Unknown` and fall back to metadata.
+        let _ = std::fs::remove_dir_all(&partial_dir);
+        std::fs::write(&partial_dir, b"not-a-dir").unwrap();
+        let unknown = partial_record_hashes_in(&dir);
+        assert!(matches!(unknown, PartialRecords::Unknown));
+        assert!(!section_in_file_with(&h2, &missing, &empty_dir, crate::artifact::Section::ColdEntries, &unknown));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
