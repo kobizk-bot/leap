@@ -2033,6 +2033,68 @@ impl<'a> Engine<'a> {
 
     #[cold]
     #[inline(never)]
+    fn reducible_masked(&self, mut v: V) -> bool {
+        let view = self.view();
+        loop {
+            match view.val(v) {
+                Val::Neutral(Head::Const(n, _, c), sp) => {
+                    return match c {
+                        Class::Definition => {
+                            !self.context.is_opaque_def(n)
+                                || (view.spine_len(sp) == 2
+                                    && crate::native::Op::of(view.name(n)).is_some())
+                        }
+                        Class::Recursor | Class::QuotLift | Class::QuotInd => true,
+                        _ => false,
+                    };
+                }
+                Val::Neutral(Head::Local(id), _) => {
+                    return view.s.locals[id as usize].value.is_some();
+                }
+                Val::Neutral(Head::Proj(_, _, s), _) => v = s,
+                _ => return false,
+            }
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn is_definition_masked(&self, v: V) -> bool {
+        let view = self.view();
+        match view.val(v) {
+            Val::Neutral(Head::Const(n, _, Class::Definition), sp) => {
+                !self.context.is_opaque_def(n)
+                    || (view.spine_len(sp) == 2 && crate::native::Op::of(view.name(n)).is_some())
+            }
+            _ => false,
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn reduces_first_masked(&self, v: V) -> bool {
+        match self.view().val(v) {
+            Val::Neutral(Head::Local(_), _) => self.reducible_masked(v),
+            Val::Neutral(Head::Proj(_, _, s), _) => self.reducible_masked(s),
+            _ => false,
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn delta_rank_masked(&self, v: V) -> (u8, u32) {
+        let view = self.view();
+        let Val::Neutral(Head::Const(n, _, Class::Definition), _) = view.val(v) else {
+            return (0, 0);
+        };
+        if self.context.is_opaque_def(n) {
+            return (0, 0);
+        }
+        view.delta_rank(v)
+    }
+
+    #[cold]
+    #[inline(never)]
     fn fail(&mut self, failure: impl Into<Failure>) -> Fail {
         self.failure = Some(failure.into());
         Fail
@@ -4512,6 +4574,9 @@ impl<'a> Engine<'a> {
 
     /// The value of definition `n` at `levels`, evaluated once per store.
     fn definition(&mut self, n: Name, levels: List) -> Result<Option<V>> {
+        if self.context.is_opaque_def(n) {
+            return Ok(None);
+        }
         if let Some(v) = self.lookup_unfolded(&(n, levels)) {
             return Ok(Some(v));
         }
@@ -6292,9 +6357,15 @@ impl<'a> Engine<'a> {
         if self.view().nat_zero(x) && self.view().nat_zero(y) {
             return Ok(Step::Done(true));
         }
+        let masked = self.context.has_opaque();
         let neutrals =
             matches!(self.view().val(x), Val::Neutral(..)) && matches!(self.view().val(y), Val::Neutral(..));
-        if neutrals && !self.view().reducible(x) {
+        let rx = if masked {
+            self.reducible_masked(x)
+        } else {
+            self.view().reducible(x)
+        };
+        if neutrals && !rx {
             if self.same_head(x, y) && self.conv_spines(x, y)? {
                 return Ok(Step::Done(true));
             }
@@ -6312,7 +6383,14 @@ impl<'a> Engine<'a> {
                 return Ok(Step::Done(true));
             }
         }
-        if self.view().reducible(x) || self.view().reducible(y) {
+        let ry = if rx {
+            true
+        } else if masked {
+            self.reducible_masked(y)
+        } else {
+            self.view().reducible(y)
+        };
+        if ry {
             return self.conv_delta(x, y);
         }
         self.conv_cold(x, y)
@@ -6566,14 +6644,15 @@ impl<'a> Engine<'a> {
     }
 
     fn conv_delta(&mut self, x: V, y: V) -> Result<Step> {
+        let masked = self.context.has_opaque();
         // Let-bound locals, and projections out of definitions, reduce
         // before any comparison of heads.
-        if self.view().reduces_first(x)
+        if (if masked { self.reduces_first_masked(x) } else { self.view().reduces_first(x) })
             && let Some(r) = self.step(x, false)?
         {
             return Ok(Step::Next(r, y));
         }
-        if self.view().reduces_first(y)
+        if (if masked { self.reduces_first_masked(y) } else { self.view().reduces_first(y) })
             && let Some(r) = self.step(y, false)?
         {
             return Ok(Step::Next(x, r));
@@ -6584,7 +6663,11 @@ impl<'a> Engine<'a> {
         // costly to unfold, then have their arguments compared in full, both
         // under a budget.
         let same = self.same_head(x, y);
-        let rank = self.view().delta_rank(x).0;
+        let rank = if masked {
+            self.delta_rank_masked(x).0
+        } else {
+            self.view().delta_rank(x).0
+        };
         let mut budget = PROBE_BUDGET;
         if same
             && rank > 0
@@ -6605,9 +6688,23 @@ impl<'a> Engine<'a> {
         {
             return Ok(Step::Next(x, r));
         }
-        match (self.view().is_definition(x), self.view().is_definition(y)) {
+        let is_dx = if masked {
+            self.is_definition_masked(x)
+        } else {
+            self.view().is_definition(x)
+        };
+        let is_dy = if masked {
+            self.is_definition_masked(y)
+        } else {
+            self.view().is_definition(y)
+        };
+        match (is_dx, is_dy) {
             (true, true) => {
-                let (rx, ry) = (self.view().delta_rank(x), self.view().delta_rank(y));
+                let (rx, ry) = if masked {
+                    (self.delta_rank_masked(x), self.delta_rank_masked(y))
+                } else {
+                    (self.view().delta_rank(x), self.view().delta_rank(y))
+                };
                 let (sx, sy) = if self.same_head(x, y) || rx == ry {
                     (self.step(x, false)?, self.step(y, false)?)
                 } else if rx > ry {
@@ -6770,6 +6867,9 @@ impl<'a> Engine<'a> {
     /// them, and the rest of its type after them never mention. The
     /// definition must be one `definition` unfolds.
     fn absent_arguments(&mut self, n: Name) -> u64 {
+        if self.context.is_opaque_def(n) {
+            return 0;
+        }
         let Some(d) = self.view().decl(n) else {
             return 0;
         };

@@ -64,6 +64,14 @@ pub(crate) struct ModuleViews {
     minted: Map<Name, Name>,
     /// Full declarations of the current view's imported partial axioms.
     partial_definitions: Vec<Arc<Decl>>,
+    /// Per-`Name` `owner_ordinal + 1` for registered unexposed safe definitions (`0` if exposed/not registered).
+    unexposed_owner: Arc<Vec<u32>>,
+    /// Count of non-zero entries in `unexposed_owner`.
+    unexposed_count: usize,
+    /// Checkpoint undo log for `unexposed_owner` updates.
+    unexposed_undo: Vec<(Name, u32)>,
+    /// Active checking-view body visibility mask for the entered module, or `None` when unmasked / `expose_all`.
+    pub(super) current_opaque: Option<Arc<crate::synthetic::OpaqueMask>>,
     generation: u64,
     /// Whether an export name record had the component [`COPY`].
     read_copy_component: bool,
@@ -77,6 +85,7 @@ pub(crate) struct ViewsMark {
     pub(super) current: Option<u32>,
     next_row: u32,
     blocks: usize,
+    unexposed_undo: usize,
 }
 
 impl ModuleViews {
@@ -107,6 +116,8 @@ impl ModuleViews {
             copies: self.copies.clone(),
             copy_of: self.copy_of.clone(),
             repeated: self.repeated.share(),
+            unexposed_owner: Arc::clone(&self.unexposed_owner),
+            unexposed_count: self.unexposed_count,
             ..Self::default()
         }
     }
@@ -127,6 +138,7 @@ impl ModuleViews {
             current: self.current,
             next_row: self.next_row,
             blocks: self.installed_blocks.len(),
+            unexposed_undo: self.unexposed_undo.len(),
         }
     }
     /// Keep the changes since `mark`; the view ends with the checkpoint that entered it.
@@ -139,11 +151,15 @@ impl ModuleViews {
         self.copy_of.commit();
         if mark.current.is_none() && self.current.is_some() {
             self.current = None;
+            self.current_opaque = None;
             self.next_row = 0;
             self.direct_imports.clear();
             self.installed_blocks.clear();
             self.clear_view();
         }
+    }
+    pub(crate) fn clear_unexposed_undo(&mut self) {
+        self.unexposed_undo.clear();
     }
     pub(crate) fn rollback(&mut self, t: &Terms, env: &Environment, mark: ViewsMark) {
         self.modules.rollback();
@@ -161,9 +177,25 @@ impl ModuleViews {
         self.current = mark.current;
         self.next_row = mark.next_row;
         self.installed_blocks.truncate(mark.blocks);
+        if self.unexposed_undo.len() > mark.unexposed_undo {
+            let table = Arc::make_mut(&mut self.unexposed_owner);
+            for (n, old) in self.unexposed_undo.drain(mark.unexposed_undo..).rev() {
+                let idx = n as usize;
+                if idx < table.len() {
+                    let prev = table[idx];
+                    if prev != 0 && old == 0 {
+                        self.unexposed_count -= 1;
+                    } else if prev == 0 && old != 0 {
+                        self.unexposed_count += 1;
+                    }
+                    table[idx] = old;
+                }
+            }
+        }
         if self.current.is_none() {
             self.direct_imports.clear();
             self.partial_definitions.clear();
+            self.current_opaque = None;
         }
         self.clear_view();
         if self.current.is_some() {
@@ -217,6 +249,61 @@ impl ModuleViews {
         let Some(owner) = self.owners.owner(n) else { return true };
         self.includes(current, owner)
     }
+    pub(crate) fn is_opaque_def(&self, n: Name) -> bool {
+        self.current_opaque.as_ref().is_some_and(|m| m.is_hidden(n))
+    }
+    fn resolve_owner_decl(&self, owner: u32, display: Name) -> Option<Name> {
+        if let Some(copies) = self.copies.get(&display) {
+            let mut ci = 0;
+            while ci < copies.len() {
+                let cand = copies[ci];
+                if self.owners.owner(cand) == Some(owner) {
+                    return Some(cand);
+                }
+                ci += 1;
+            }
+            None
+        } else {
+            (self.owners.owner(display) == Some(owner)).then_some(display)
+        }
+    }
+    /// Select the active checking-view body visibility mask before resolving competing copies.
+    fn select_opaque_mask(&mut self, expose_all: bool, expose_private_of: &[u32]) -> Result<()> {
+        let current = self.current.expect("an entered module");
+        if expose_all {
+            if !expose_private_of.is_empty() {
+                return Err("expose_private_of must be empty when expose_all is set".into());
+            }
+            self.current_opaque = None;
+            return Ok(());
+        }
+        let mut private_visible = if expose_private_of.is_empty() {
+            Vec::new()
+        } else {
+            vec![0u64; current as usize / 64 + 1]
+        };
+        let mut i = 0;
+        while i < expose_private_of.len() {
+            let module = expose_private_of[i];
+            let &owner = self.modules.get(&module).ok_or("unknown expose_private_of module")?;
+            if owner == current || !self.includes(current, owner) {
+                return Err("expose_private_of module is outside the module's imports".into());
+            }
+            let word = owner as usize / 64;
+            let bit = 1u64 << (owner % 64);
+            if private_visible[word] & bit != 0 {
+                return Err("duplicate expose_private_of module".into());
+            }
+            private_visible[word] |= bit;
+            i += 1;
+        }
+        self.current_opaque = Some(Arc::new(crate::synthetic::OpaqueMask {
+            unexposed_owner: Arc::clone(&self.unexposed_owner),
+            current,
+            private_visible,
+        }));
+        Ok(())
+    }
     /// Select the export form of one installed declaration, before resolving competing copies.
     fn select_partial_axioms(&mut self, env: &mut Environment, axioms: &[(u32, Name)]) -> Result<()> {
         let current = self.current.expect("an entered module");
@@ -225,22 +312,7 @@ impl ModuleViews {
             if owner == current || !self.includes(current, owner) {
                 return Err("partial axiom owner is outside the module's imports".into());
             }
-            let n = if let Some(copies) = self.copies.get(&display) {
-                let mut found = None;
-                let mut ci = 0;
-                while ci < copies.len() {
-                    let cand = copies[ci];
-                    if self.owners.owner(cand) == Some(owner) {
-                        found = Some(cand);
-                        break;
-                    }
-                    ci += 1;
-                }
-                found
-            } else {
-                (self.owners.owner(display) == Some(owner)).then_some(display)
-            };
-            let n = n.ok_or("partial axiom has no installed declaration")?;
+            let n = self.resolve_owner_decl(owner, display).ok_or("partial axiom has no installed declaration")?;
             let d = env.decls().get(&n).ok_or("partial axiom has no installed declaration")?;
             if !d.partial {
                 return Err("partial axiom does not name a partial definition".into());
@@ -296,8 +368,8 @@ impl ModuleViews {
             }
             chosen = match chosen {
                 None => Some(c),
-                Some(prev) if subsumes(t, env, c, prev) => {
-                    if subsumes(t, env, prev, c) {
+                Some(prev) if subsumes(t, env, self.current_opaque.as_deref(), c, prev) => {
+                    if subsumes(t, env, self.current_opaque.as_deref(), prev, c) {
                         if ranks.is_none() {
                             *ranks = Some(self.canonical_ranks());
                         }
@@ -308,7 +380,7 @@ impl ModuleViews {
                         Some(c)
                     }
                 }
-                Some(prev) if subsumes(t, env, prev, c) => Some(prev),
+                Some(prev) if subsumes(t, env, self.current_opaque.as_deref(), prev, c) => Some(prev),
                 Some(_) => {
                     return Err(crate::error::Error::structured(
                         crate::error::KernelException::AlreadyDeclared { name: display },
@@ -473,9 +545,16 @@ fn add_dependents(dependents: &mut [Vec<usize>], parents: &[u32], module: usize)
 }
 
 /// Stock's `subsumesInfo`: `a` may stand for `b` when both have the same type and universe parameters and `a` is a
-/// theorem and `b` a theorem or a safe axiom, or both are axioms of the same safety with propositional types.
-fn subsumes(t: &Terms, env: &Environment, a: Name, b: Name) -> bool {
-    let (Ok(a), Ok(b)) = (env.get(a), env.get(b)) else { return false };
+/// theorem and `b` a theorem or a safe axiom (including a masked non-exposed safe definition), or both are axioms of
+/// the same safety with propositional types.
+fn subsumes(
+    t: &Terms,
+    env: &Environment,
+    opaque: Option<&crate::synthetic::OpaqueMask>,
+    a_name: Name,
+    b_name: Name,
+) -> bool {
+    let (Ok(a), Ok(b)) = (env.get(a_name), env.get(b_name)) else { return false };
     if a.params != b.params || !t.same_structure(a.ty, b.ty) {
         return false;
     }
@@ -483,10 +562,24 @@ fn subsumes(t: &Terms, env: &Environment, a: Name, b: Name) -> bool {
         matches!(d.kind, Kind::Opaque)
             && matches!(d.identity.as_deref(), Some(Identity::Body { theorem: true, .. } | Identity::Theorem { .. }))
     };
+    let axiom_safety = |name: Name, d: &crate::env::Decl| {
+        if matches!(d.kind, Kind::Definition { .. })
+            && !d.unsafe_
+            && !d.partial
+            && opaque.is_some_and(|m| m.is_hidden(name))
+        {
+            Some(false)
+        } else if matches!(d.kind, Kind::Axiom) {
+            Some(d.unsafe_)
+        } else {
+            None
+        }
+    };
     if theorem(a) {
-        return theorem(b) || (matches!(b.kind, Kind::Axiom) && !b.unsafe_);
+        return theorem(b) || axiom_safety(b_name, b) == Some(false);
     }
-    matches!((&a.kind, &b.kind), (Kind::Axiom, Kind::Axiom)) && a.unsafe_ == b.unsafe_ && prop_cheap(t, env, a.ty)
+    matches!((axiom_safety(a_name, a), axiom_safety(b_name, b)), (Some(sa), Some(sb)) if sa == sb)
+        && prop_cheap(t, env, a.ty)
 }
 
 /// Stock's `isPropCheap`: `ty = ∀ ..., p xs...` where `p : ∀ args..., Prop` has as many binders as `xs`.
@@ -566,10 +659,76 @@ impl Input {
         None
     }
 
+    /// Register safe, non-partial definitions owned by `module` as unexposed (body-hidden to downstream `module`
+    /// views that do not include `module` in `expose_private_of`).
+    pub fn register_unexposed_defs(&mut self, module: u32, display_names: &[Name]) -> Result<()> {
+        self.transaction_ready()?;
+        if self.views.current.is_some() {
+            return Err("cannot register unexposed definitions inside an active module view".into());
+        }
+        if !self.jobs.is_empty() {
+            return Err("registering unexposed definitions requires the earlier checks to be finished".into());
+        }
+        if display_names.is_empty() {
+            return Ok(());
+        }
+        let &owner = self.views.modules.get(&module).ok_or("unknown unexposed definition owner")?;
+        let mut resolved = Vec::with_capacity(display_names.len());
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut max_name = 0usize;
+        for &display in display_names {
+            let n = self
+                .views
+                .resolve_owner_decl(owner, display)
+                .ok_or("unexposed definition has no installed declaration")?;
+            let d = self
+                .env
+                .decls()
+                .get(&n)
+                .ok_or("unexposed definition has no installed declaration")?;
+            if !matches!(d.kind, Kind::Definition { .. }) || d.unsafe_ || d.partial {
+                return Err("unexposed definition must name a safe total definition".into());
+            }
+            if !seen.insert(n) {
+                return Err("duplicate unexposed definition".into());
+            }
+            if self.views.unexposed_owner.get(n as usize).copied().unwrap_or(0) != 0 {
+                return Err("unexposed definition is already registered".into());
+            }
+            max_name = max_name.max(n as usize);
+            resolved.push(n);
+        }
+        let record_undo = self.transaction.is_some();
+        let table = Arc::make_mut(&mut self.views.unexposed_owner);
+        if table.len() <= max_name {
+            table.resize(max_name + 1, 0);
+        }
+        let tag = owner.checked_add(1).ok_or("module ordinal overflow")?;
+        for n in resolved {
+            let idx = n as usize;
+            let old = table[idx];
+            if record_undo {
+                self.views.unexposed_undo.push((n, old));
+            }
+            table[idx] = tag;
+            self.views.unexposed_count += 1;
+        }
+        Ok(())
+    }
+
     /// Enter import root `module`'s view in an import root's input, as [`Input::enter_module`] enters a module's, with
     /// the partial definitions of its imports it sees as axioms (`partial_axioms`, as a native module's entry takes
-    /// them). The module must not be one registered as a native module: a root publishes nothing.
-    pub fn enter_root_view(&mut self, module: u32, name: &str, imports: &[u32], partial_axioms: &[(u32, Name)]) -> Result<()> {
+    /// them) and its body-exposure settings (`expose_all`, `expose_private_of`). The module must not be one registered
+    /// as a native module: a root publishes nothing.
+    pub fn enter_root_view(
+        &mut self,
+        module: u32,
+        name: &str,
+        imports: &[u32],
+        partial_axioms: &[(u32, Name)],
+        expose_all: bool,
+        expose_private_of: &[u32],
+    ) -> Result<()> {
         self.transaction_ready()?;
         if !self.root {
             return Err("only an import root's input enters a root view".into());
@@ -577,12 +736,18 @@ impl Input {
         if self.native_module_name(module).is_some() {
             return Err("an import root's view is no native module's".into());
         }
-        self.enter_module_view(module, name, imports, partial_axioms)?;
+        self.enter_module_view(module, name, imports, partial_axioms, expose_all, expose_private_of)?;
         self.root_view = Some(module);
         Ok(())
     }
     pub(in crate::parse) fn enter_module_view(
-        &mut self, module: u32, name: &str, imports: &[u32], partial_axioms: &[(u32, Name)],
+        &mut self,
+        module: u32,
+        name: &str,
+        imports: &[u32],
+        partial_axioms: &[(u32, Name)],
+        expose_all: bool,
+        expose_private_of: &[u32],
     ) -> Result<()> {
         if self.transaction.is_none() {
             return Err("entering a module requires an active checkpoint".into());
@@ -590,19 +755,26 @@ impl Input {
         if self.views.current.is_some() {
             return Err("a module is entered already".into());
         }
-        // A mask replaces declarations, which the queued checks read as they were.
+        // A mask replaces declarations or hides definition bodies, which queued checks read as they were.
         if !partial_axioms.is_empty() && !self.jobs.is_empty() {
             return Err("masking partial axioms requires the earlier checks to be finished".into());
+        }
+        if !expose_all && self.views.unexposed_count > 0 && !self.jobs.is_empty() {
+            return Err("masking unexposed definitions requires the earlier checks to be finished".into());
         }
         if self.native_module_name(module).is_some_and(|expected| expected != name) {
             return Err("module name differs from its registered artifact identity".into());
         }
         let ordinal = self.views.add_module(module, name, imports)?;
         self.views.current = Some(ordinal);
-        let selected = self.views.select_partial_axioms(&mut self.env, partial_axioms)
+        let selected = self
+            .views
+            .select_partial_axioms(&mut self.env, partial_axioms)
+            .and_then(|()| self.views.select_opaque_mask(expose_all, expose_private_of))
             .and_then(|()| self.views.select_all(&self.t, &self.env));
         if let Err(error) = selected {
             self.views.restore_partial_definitions(&mut self.env);
+            self.views.current_opaque = None;
             self.views.current = None;
             self.views.remove_last_module(module);
             return Err(error);
@@ -610,7 +782,7 @@ impl Input {
         if self.views.identities[ordinal as usize].is_some() {
             self.views.direct_imports.extend_from_slice(imports);
         }
-        if self.has_partial_axioms() {
+        if self.has_partial_axioms() || self.views.current_opaque.is_some() {
             self.clear_checking_stores_for_mask();
         } else {
             self.refresh_context(false);
@@ -620,6 +792,9 @@ impl Input {
     }
     pub(super) fn has_partial_axioms(&self) -> bool {
         !self.views.partial_definitions.is_empty()
+    }
+    pub(crate) fn is_opaque_def(&self, name: Name) -> bool {
+        self.views.is_opaque_def(name)
     }
     pub(super) fn restore_partial_definitions(&mut self) {
         if self.has_partial_axioms() {
@@ -752,6 +927,10 @@ impl Input {
     pub(crate) fn context(&self) -> Arc<crate::synthetic::Context> {
         Arc::clone(&self.context)
     }
+    /// Live spelling resolution carrying the active checking-view body visibility mask.
+    pub(crate) fn live_context(&self) -> crate::synthetic::Context {
+        crate::synthetic::Context::live_with_opaque(self.views.current_opaque.clone())
+    }
     /// Refresh the spelling context eagerly after a spelling, view, mask, ownership or rollback change.
     /// With `force`, always allocate a new generation even if every spelling resolves alike.
     pub(crate) fn refresh_context(&mut self, force: bool) {
@@ -761,7 +940,11 @@ impl Input {
         }
         if force || !self.context.resolves_as(&names) {
             self.generations = self.generations.checked_add(1).expect("spelling context generation overflow");
-            self.context = Arc::new(crate::synthetic::Context::new(self.generations, names));
+            self.context = Arc::new(crate::synthetic::Context::new(
+                self.generations,
+                names,
+                self.views.current_opaque.clone(),
+            ));
         }
     }
     /// Whether the current view sees a declaration of display name `n`.

@@ -39,10 +39,18 @@ pub(super) struct Artifacts {
     baseline_override: Vec<bool>,
     /// Partial definitions that their declaring module exports as axioms.
     partial_axioms: Vec<(u32, WireName)>,
+    /// Safe non-partial definitions exported as axioms, grouped by owning module index.
+    unexposed_defs: Vec<(u32, Vec<WireName>)>,
 }
 
 impl Artifacts {
-    pub(super) fn new(dir: PathBuf, set: &super::deps::DependencySet, layout: &Layout, partial_axioms: Vec<(u32, WireName)>) -> Self {
+    pub(super) fn new(
+        dir: PathBuf,
+        set: &super::deps::DependencySet,
+        layout: &Layout,
+        partial_axioms: Vec<(u32, WireName)>,
+        unexposed_defs: Vec<(u32, Vec<WireName>)>,
+    ) -> Self {
         let direct: Vec<Vec<(usize, DirectImport)>> = layout.imports.iter().map(|is| is.iter().map(|(j, flags)| (*j, DirectImport {
             module: layout.names[*j].clone(),
             public: flags.contains('p'), all: flags.contains('a'), meta: flags.contains('m'),
@@ -59,7 +67,7 @@ impl Artifacts {
         }
         Artifacts { dir, base: set.toolchain_key(), names: layout.names.clone(), deps: layout.deps, dep_end: layout.dep_end, toolchain: set.toolchain_len(),
             dep_artifacts, direct, rank, present: vec![None; n], kernel: vec![None; n], digests, own_self_digests: vec![None; n],
-            baseline_override: vec![false; n], partial_axioms }
+            baseline_override: vec![false; n], partial_axioms, unexposed_defs }
     }
 
     /// Drop the per-module graph tables (`names`, `direct`, `rank`, `dep_artifacts`) in a template before forking:
@@ -76,7 +84,7 @@ impl Artifacts {
     /// with the dependencies' environment and kernel entries these hold.
     pub(super) fn extended(&self, set: &super::deps::DependencySet, layout: &Layout) -> Self {
         assert_eq!(layout.deps, self.deps, "an extended layout has the same dependencies");
-        let mut a = Artifacts::new(self.dir.clone(), set, layout, self.partial_axioms.clone());
+        let mut a = Artifacts::new(self.dir.clone(), set, layout, self.partial_axioms.clone(), self.unexposed_defs.clone());
         a.present[..self.deps].clone_from_slice(&self.present[..self.deps]);
         a.kernel[..self.deps].clone_from_slice(&self.kernel[..self.deps]);
         a.digests[..self.deps].clone_from_slice(&self.digests[..self.deps]);
@@ -187,6 +195,84 @@ impl Artifacts {
         self.partial_axioms.truncate(len);
     }
 
+    /// Safe non-partial definitions that their declaring module exports as axioms, grouped by module.
+    pub(super) fn unexposed_defs(&self) -> &[(u32, Vec<WireName>)] {
+        &self.unexposed_defs
+    }
+
+    pub(super) fn truncate_unexposed_defs(&mut self, len: usize) {
+        self.unexposed_defs.truncate(len);
+    }
+
+    pub(super) fn record_unexposed_defs<'a>(
+        &mut self,
+        k: usize,
+        st: &crate::env::Store,
+        consts: impl IntoIterator<Item = &'a crate::env::Const>,
+        visibility: &serde_json::Value,
+    ) -> Vec<WireName> {
+        let Some(axioms) = visibility["axioms"].as_array().filter(|axioms| !axioms.is_empty()) else {
+            return Vec::new();
+        };
+        let mut wanted: rustc_hash::FxHashSet<WireName> = rustc_hash::FxHashSet::default();
+        wanted.reserve(axioms.len());
+        for j in axioms {
+            if let Some(arr) = j.as_array() {
+                let mut wn = Vec::with_capacity(arr.len());
+                let mut ok = true;
+                for c in arr {
+                    if let Some(s) = c.as_str() {
+                        wn.push(crate::kernel::worker::Component::Str(s.to_owned()));
+                    } else if let Some(n) = c.as_u64() {
+                        wn.push(crate::kernel::worker::Component::Num(n));
+                    } else {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok {
+                    wanted.insert(wn);
+                }
+            }
+        }
+        if wanted.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for c in consts {
+            if !c.unsafe_ && matches!(c.kind, crate::env::Kind::Def { partial: false, .. }) {
+                let wn = wire_name(&st.names, c.name);
+                if wanted.remove(&wn) {
+                    out.push(wn);
+                    if wanted.is_empty() {
+                        break;
+                    }
+                }
+            }
+        }
+        if !out.is_empty() {
+            self.unexposed_defs.push((k as u32, out.clone()));
+        }
+        out
+    }
+
+    pub(super) fn unexposed_defs_for(&self, k: usize) -> Vec<WireName> {
+        let target = k as u32;
+        let mut out = Vec::new();
+        for (m, ns) in &self.unexposed_defs {
+            if *m == target {
+                out.extend(ns.iter().cloned());
+            }
+        }
+        out
+    }
+
+    pub(super) fn record_unexposed_defs_list(&mut self, k: usize, defs: Vec<WireName>) {
+        if !defs.is_empty() {
+            self.unexposed_defs.push((k as u32, defs));
+        }
+    }
+
     pub(super) fn name(&self, k: usize) -> &str {
         &self.names[k]
     }
@@ -251,7 +337,8 @@ impl Artifacts {
     /// Module `k` as the kernel's sections name it: the kernel section of each direct import, in source order, repeats
     /// included. Every direct import is installed in the kernel.
     pub(super) fn native(&self, k: usize, modules: &crate::modules::Modules) -> NativeModule {
-        self.native_with(k, module_partial_axioms(&self.partial_axioms, modules, k as u32))
+        let (expose_all, expose_private_of) = module_body_visibility(&self.direct, |d| d.all, modules, k);
+        self.native_with(k, module_partial_axioms(&self.partial_axioms, modules, k as u32), expose_all, expose_private_of)
     }
 
     /// Rebuild the module descriptor for a saved kernel section. Its direct imports are settled before it is
@@ -263,23 +350,67 @@ impl Artifacts {
 
     /// The dependency set's modules, whose kernel sections are `placed`, as the kernel's bootstrap replay takes them.
     pub(super) fn bootstrap_sections(&self, placed: &[SectionAt], modules: &crate::modules::Modules) -> BootstrapSections {
-        bootstrap_sections_from(&self.names, &self.direct, &self.partial_axioms, placed, modules, 0)
+        bootstrap_sections_from(&self.names, &self.direct, |d| d.all, &self.partial_axioms, &self.unexposed_defs, placed, modules, 0)
     }
 
-    fn native_with<A>(&self, k: usize, partial_axioms: Vec<A>) -> NativeModule<A> {
+    fn native_with<A>(&self, k: usize, partial_axioms: Vec<A>, expose_all: bool, expose_private_of: Vec<u32>) -> NativeModule<A> {
         let imports = self.direct[k].iter().map(|&(j, _)| {
             (j as u32, self.kernel[j].unwrap_or_else(|| panic!("{} imports {}, which the kernel does not have", self.names[k], self.names[j])))
         }).collect();
-        NativeModule { index: k as u32, name: self.names[k].clone(), imports, partial_axioms }
+        NativeModule {
+            index: k as u32,
+            name: self.names[k].clone(),
+            imports,
+            partial_axioms,
+            expose_all,
+            expose_private_of,
+            unexposed_defs: self.unexposed_defs_for(k),
+        }
     }
 }
 
+/// `(expose_all, expose_private_of)` for module `k`:
+/// - Non-`module` files (`!modules.is_module(current)`): `(true, vec![])`.
+/// - `module` files: `(false, transitive closure of `import all` edges from `k`, excluding `k`)`.
+pub(super) fn module_body_visibility<T>(
+    direct: &[Vec<(usize, T)>],
+    is_all: impl Fn(&T) -> bool,
+    modules: &crate::modules::Modules,
+    k: usize,
+) -> (bool, Vec<u32>) {
+    let current = modules.index(modules.name(k as u32)).expect("known module");
+    if !modules.is_module(current) {
+        return (true, Vec::new());
+    }
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut todo = Vec::new();
+    for &(j, ref edge) in &direct[k] {
+        if is_all(edge) && j != k && seen.insert(j) {
+            todo.push(j);
+        }
+    }
+    let mut out = Vec::new();
+    while let Some(j) = todo.pop() {
+        out.push(j as u32);
+        for &(i, ref edge) in &direct[j] {
+            if is_all(edge) && i != k && seen.insert(i) {
+                todo.push(i);
+            }
+        }
+    }
+    out.sort_unstable();
+    (false, out)
+}
+
 /// Build [`BootstrapSections`] directly from module names, direct import indices, exported partial axioms,
-/// placed kernel sections, and module visibility (usable before [`Artifacts`] or the full snapshot are loaded).
+/// unexposed safe definitions, placed kernel sections, and module visibility.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn bootstrap_sections_from<T>(
     names: &[String],
     direct: &[Vec<(usize, T)>],
+    is_all: impl Fn(&T) -> bool,
     partial_axioms: &[(u32, WireName)],
+    unexposed_defs: &[(u32, Vec<WireName>)],
     placed: &[SectionAt],
     modules: &crate::modules::Modules,
     start: usize,
@@ -291,20 +422,31 @@ pub(super) fn bootstrap_sections_from<T>(
                 name: String::new(),
                 imports: Vec::new(),
                 partial_axioms: Vec::new(),
+                expose_all: true,
+                expose_private_of: Vec::new(),
+                unexposed_defs: Vec::new(),
             };
             return (native, at.clone());
         }
         let seen = seen_by_module(partial_axioms, modules, k as u32).into_iter().map(|i| i as u32).collect();
+        let (expose_all, expose_private_of) = module_body_visibility(direct, &is_all, modules, k);
         let imports = direct[k].iter().map(|&(j, _)| (j as u32, placed[j].hash)).collect();
         let native = NativeModule {
             index: k as u32,
             name: names[k].clone(),
             imports,
             partial_axioms: seen,
+            expose_all,
+            expose_private_of,
+            unexposed_defs: Vec::new(),
         };
         (native, at.clone())
     }).collect();
-    BootstrapSections { partial_axioms: partial_axioms.to_vec(), sections }
+    BootstrapSections {
+        partial_axioms: partial_axioms.to_vec(),
+        unexposed_defs: unexposed_defs.to_vec(),
+        sections,
+    }
 }
 
 /// The exported partial axioms `all` the build's module `k` sees as axioms.

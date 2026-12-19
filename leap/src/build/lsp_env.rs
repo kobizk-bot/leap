@@ -9,7 +9,7 @@ use super::artifacts::Artifacts;
 use super::checkpoint;
 use super::deps::DependencySet;
 use super::driver::{
-    self, CommandParser, Cx, Lent, SET_DATA, SET_PARTIAL_AXIOMS, Stages, apply_parser_effects,
+    self, CommandParser, Cx, Lent, SET_DATA, SET_PARTIAL_AXIOMS, SET_UNEXPOSED_DEFS, Stages, apply_parser_effects,
     deps_snapshot_with_progress, enter_module, install_dependencies, lean_exception, message,
     prepare_dependencies, submit_declarations, visible_renames,
 };
@@ -538,6 +538,10 @@ impl LspBase {
             &std::fs::read(deps_lease.path.join(SET_PARTIAL_AXIOMS)).map_err(|e| (0, e.to_string()))?,
         )
         .map_err(|e| (0, e.to_string()))?;
+        let unexposed_defs = bincode::deserialize(
+            &std::fs::read(deps_lease.path.join(SET_UNEXPOSED_DEFS)).map_err(|e| (0, e.to_string()))?,
+        )
+        .map_err(|e| (0, e.to_string()))?;
 
         // Point `Artifacts::dir` at `set_dir/artifacts` so `checkpoint::restore_artifact` reads
         // root-package artifacts directly without copying them.
@@ -546,6 +550,7 @@ impl LspBase {
             &base,
             &base_layout(&base),
             partial_axioms,
+            unexposed_defs,
         );
         let set_data: Vec<super::deps::SetModuleData> = crate::json::from_slice_deep(
             &std::fs::read(deps_lease.path.join(SET_DATA)).map_err(|e| (0, e.to_string()))?,
@@ -1002,6 +1007,14 @@ impl LspSession {
                     if let Some(kernel) = cx.e.m.kernel.as_mut()
                         && kernel.load_bootstrap_image(&ws_img_path, pre.sections.clone()).is_ok()
                     {
+                        let in_img: rustc_hash::FxHashSet<u32> = pre.sections.iter().map(|&(k, _)| k).collect();
+                        let dep_unexposed: Vec<_> = cx.artifacts.unexposed_defs().iter()
+                            .filter_map(|(m, ns)| {
+                                let idx = cx.e.m.root_kernels.sources.image_index(*m);
+                                in_img.contains(&idx).then(|| (idx, ns.clone()))
+                            })
+                            .collect();
+                        let _ = kernel.register_unexposed_defs(&dep_unexposed);
                         let ws_root = super::cache::ws_kernel_root(&cache_source);
                         super::cache::touch_lease(&ws_root, &pre.cache_key);
                         cx.e.m.root_kernels.sources.image = Some((ws_img_path, pre.sections.clone()));

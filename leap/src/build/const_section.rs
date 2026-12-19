@@ -1204,6 +1204,76 @@ impl<'a> ConstSection<'a> {
         (head.ty, head.flags)
     }
 
+    /// Whether constant `idx` is a safe, non-partial definition (`Kind::Def` with `!unsafe_ && !partial`).
+    #[inline]
+    pub(crate) fn is_safe_total_def(&self, idx: usize) -> bool {
+        let flags = self.record_head(idx).flags;
+        (flags & 0xff) == 1 && (flags & ((1 << 8) | (1 << 9))) == 0
+    }
+
+    /// Decode name node `id` into a [`crate::kernel::worker::WireName`] without interning into `Names`.
+    fn decode_wire_name(&self, id: u32) -> crate::kernel::worker::WireName {
+        let mut chain = Vec::new();
+        let mut cur = id;
+        while cur != 0 {
+            let ln = self.name_node(cur);
+            if ln.num == 0 {
+                chain.push(crate::kernel::worker::Component::Str(self.sym_str(ln.val as u32).to_owned()));
+            } else {
+                chain.push(crate::kernel::worker::Component::Num(ln.val));
+            }
+            cur = ln.pre;
+        }
+        chain.reverse();
+        chain
+    }
+
+    /// Structural names of safe, non-partial definitions in this section that appear in `visibility["axioms"]`,
+    /// reading only constant record headers (no types, bodies, or proofs decoded).
+    pub(crate) fn unexposed_safe_defs(&self, visibility: &serde_json::Value) -> Vec<crate::kernel::worker::WireName> {
+        let Some(axioms) = visibility["axioms"].as_array().filter(|a| !a.is_empty()) else {
+            return Vec::new();
+        };
+        let mut wanted: rustc_hash::FxHashSet<crate::kernel::worker::WireName> = rustc_hash::FxHashSet::default();
+        wanted.reserve(axioms.len());
+        for j in axioms {
+            if let Some(arr) = j.as_array() {
+                let mut wn = Vec::with_capacity(arr.len());
+                let mut ok = true;
+                for c in arr {
+                    if let Some(s) = c.as_str() {
+                        wn.push(crate::kernel::worker::Component::Str(s.to_owned()));
+                    } else if let Some(n) = c.as_u64() {
+                        wn.push(crate::kernel::worker::Component::Num(n));
+                    } else {
+                        ok = false;
+                        break;
+                    }
+                }
+                if ok {
+                    wanted.insert(wn);
+                }
+            }
+        }
+        if wanted.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for idx in 0..self.num_consts {
+            let head = self.record_head(idx);
+            if (head.flags & 0xff) == 1 && (head.flags & ((1 << 8) | (1 << 9))) == 0 {
+                let wn = self.decode_wire_name(head.name);
+                if wanted.remove(&wn) {
+                    out.push(wn);
+                    if wanted.is_empty() {
+                        break;
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// View expression node `id` in place without decoding into a [`Store`].
     #[inline]
     pub(crate) fn expr_view(&self, id: u32) -> E {

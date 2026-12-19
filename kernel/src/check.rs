@@ -408,15 +408,20 @@ impl<'a> Checker<'a> {
                 let (head, arity) = self.en.t.head_arity(e);
                 match self.en.t.view_node(head) {
                     NodeView::Const(n, _) if arity == 1 && self.en.is_nat_succ(n) => false,
-                    NodeView::Const(n, _) => matches!(
-                        self.en.env.decls().get(&n).map(|d| &d.kind),
-                        Some(
-                            Kind::Inductive { .. }
-                                | Kind::Constructor { .. }
-                                | Kind::Axiom
-                                | Kind::Opaque
+                    NodeView::Const(n, _) => {
+                        if self.en.context.has_opaque() && self.is_opaque_non_native_const(n, arity) {
+                            return true;
+                        }
+                        matches!(
+                            self.en.env.decls().get(&n).map(|d| &d.kind),
+                            Some(
+                                Kind::Inductive { .. }
+                                    | Kind::Constructor { .. }
+                                    | Kind::Axiom
+                                    | Kind::Opaque
+                            )
                         )
-                    ),
+                    }
                     NodeView::Free(i) => self
                         .en
                         .locals()
@@ -427,6 +432,12 @@ impl<'a> Checker<'a> {
             }
             _ => false,
         }
+    }
+    #[cold]
+    #[inline(never)]
+    fn is_opaque_non_native_const(&self, n: Name, arity: usize) -> bool {
+        self.en.context.is_opaque_def(n)
+            && !(arity == 2 && crate::native::Op::of(&self.en.env.names()[n as usize]).is_some())
     }
     pub(crate) fn defeq(&mut self, a: Expr, b: Expr) -> Result<bool> {
         let en = &mut self.en;

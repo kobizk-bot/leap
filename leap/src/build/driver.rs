@@ -470,13 +470,13 @@ fn build_with(
     // Held to the end of the build, so that no other process prunes the snapshot meanwhile.
     // On a cold single-module workspace-prefix set, kick off live kernel replay inside `deps_snapshot`
     // as soon as `partial_axioms` and `is_module` are decoded, overlapping replay with snapshot indexing.
-    let cache_lease = deps_snapshot_with_hook(&set, &snap, cache_source, &mut |_| {}, &mut |partial_axioms, is_module| {
+    let cache_lease = deps_snapshot_with_hook(&set, &snap, cache_source, &mut |_| {}, &mut |partial_axioms, unexposed_defs, is_module| {
         if let Some(placed) = pending_live_ws_placed.as_ref()
             && deferred_dep_replay.is_none()
             && let Ok(kernel) = kernel_worker.as_mut()
         {
             let graph = crate::modules::Modules::from_import_graph(&set.import_edges(), is_module);
-            if let Some(replay) = try_start_live_ws_replay(kernel, &set, &layout, placed, partial_axioms, &graph, cache_source) {
+            if let Some(replay) = try_start_live_ws_replay(kernel, &set, &layout, placed, partial_axioms, unexposed_defs, &graph, cache_source) {
                 early_kernel_hashes = Some(placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
                 deferred_dep_replay = Some(replay);
                 pending_live_ws_placed = None;
@@ -487,7 +487,15 @@ fn build_with(
     // The snapshot's own data from the snapshot itself; `snap` may be a run's mirror of it (`lean_meta::writable_snapshot`).
     let partial_axioms = bincode::deserialize(&std::fs::read(cache_lease.path.join(SET_PARTIAL_AXIOMS)).expect("the set's partial axiom exports"))
         .expect("the set's partial axiom exports");
-    let mut artifacts = super::artifacts::Artifacts::new(stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts), &set, &layout, partial_axioms);
+    let unexposed_defs = bincode::deserialize(&std::fs::read(cache_lease.path.join(SET_UNEXPOSED_DEFS)).expect("the set's unexposed safe definitions"))
+        .expect("the set's unexposed safe definitions");
+    let mut artifacts = super::artifacts::Artifacts::new(
+        stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts),
+        &set,
+        &layout,
+        partial_axioms,
+        unexposed_defs,
+    );
     if let Some(hashes) = early_kernel_hashes.take() {
         for (k, hash) in hashes {
             artifacts.set_kernel(k as usize, hash);
@@ -503,7 +511,7 @@ fn build_with(
     {
         let is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
         let graph = crate::modules::Modules::from_import_graph(&set.import_edges(), &is_module);
-        if let Some(replay) = try_start_live_ws_replay(kernel, &set, &layout, &placed, artifacts.partial_axioms(), &graph, cache_source) {
+        if let Some(replay) = try_start_live_ws_replay(kernel, &set, &layout, &placed, artifacts.partial_axioms(), artifacts.unexposed_defs(), &graph, cache_source) {
             for (k, at) in placed.iter().enumerate() {
                 artifacts.set_kernel(k, at.hash);
             }
@@ -1748,6 +1756,8 @@ fn profile_command(module: &str, line: usize, k: usize, at: Boundary<'_>, m: &mu
 pub(super) const SET_DATA: &str = "set-data.json";
 /// Sparse export forms from the dependency set, indexed before same-named declarations are merged.
 pub(super) const SET_PARTIAL_AXIOMS: &str = "partial-axioms.bin";
+/// Safe non-partial definitions exported as axioms from the dependency set, grouped by module index.
+pub(super) const SET_UNEXPOSED_DEFS: &str = "unexposed-defs.bin";
 /// Metadata recorded when a snapshot was extended directly from an earlier published base prefix snapshot.
 const BASE_PREFIX_META: &str = "base-prefix.bin";
 
@@ -1784,6 +1794,7 @@ struct LoadedBaseSnapshot {
     set_data: Vec<super::deps::SetModuleData>,
     visibility_lines: Vec<String>,
     partial_axioms: Vec<(u32, crate::kernel::worker::WireName)>,
+    unexposed_defs: Vec<(u32, Vec<crate::kernel::worker::WireName>)>,
     names: crate::name::Names,
     base_names_fp: [u8; 32],
     info: crate::info::Info,
@@ -1882,13 +1893,18 @@ fn try_load_base_snapshot(base_dir: &Path, prefix: &[super::deps::Module]) -> Op
     if partial_axioms.iter().any(|&(owner, _)| (owner as usize) >= prefix.len()) {
         return None;
     }
+    let unexposed_defs: Vec<(u32, Vec<crate::kernel::worker::WireName>)> =
+        bincode::deserialize(&std::fs::read(base_dir.join(SET_UNEXPOSED_DEFS)).ok()?).ok()?;
+    if unexposed_defs.iter().any(|(owner, _)| (*owner as usize) >= prefix.len()) {
+        return None;
+    }
     let names = crate::name::Names::try_open_base(base_dir)?;
     if names.len() != raw.env_names as usize {
         return None;
     }
     let base_names_fp = names.prefix_fingerprint(raw.env_names as usize)?;
     let info = crate::info::Info::try_read(base_dir, raw.stamp)?;
-    Some(LoadedBaseSnapshot { raw, set_data, visibility_lines, partial_axioms, names, base_names_fp, info })
+    Some(LoadedBaseSnapshot { raw, set_data, visibility_lines, partial_axioms, unexposed_defs, names, base_names_fp, info })
 }
 
 fn try_extend_parser_export(
@@ -1953,15 +1969,20 @@ pub(crate) fn deps_snapshot_with_progress(
     source: &Path,
     on_phase: &mut dyn FnMut(&str),
 ) -> super::cache::Lease {
-    deps_snapshot_with_hook(set, snap, source, on_phase, &mut |_, _| {})
+    deps_snapshot_with_hook(set, snap, source, on_phase, &mut |_, _, _| {})
 }
 
+#[allow(clippy::type_complexity)]
 fn deps_snapshot_with_hook(
     set: &super::deps::DependencySet,
     snap: &Path,
     source: &Path,
     on_phase: &mut dyn FnMut(&str),
-    on_module_data: &mut dyn FnMut(&[(u32, crate::kernel::worker::WireName)], &[bool]),
+    on_module_data: &mut dyn FnMut(
+        &[(u32, crate::kernel::worker::WireName)],
+        &[(u32, Vec<crate::kernel::worker::WireName>)],
+        &[bool],
+    ),
 ) -> super::cache::Lease {
     let mut phase = crate::instr::raw();
     let key = super::cache::dependency_set(&set.key());
@@ -1982,6 +2003,7 @@ fn deps_snapshot_with_hook(
             Vec<super::deps::SetModuleData>,
             Vec<String>,
             Vec<Vec<serde_json::Value>>,
+            Vec<Vec<crate::kernel::worker::WireName>>,
         )> = None;
         if let Some(layers) = set.layers {
             let mut candidates = Vec::new();
@@ -1994,7 +2016,7 @@ fn deps_snapshot_with_hook(
                 let base_set_key = super::deps::DependencySet::key_of(set.modules[..n].iter().map(|m| &m.hash));
                 let base_snap_key = super::cache::dependency_set(&base_set_key);
                 let Some(b_lease) = try_acquire_base_snapshot_lease(source, &base_snap_key) else { continue };
-                let (suffix_data, suffix_vis, suffix_axioms) = set.snapshot_module_data_range(n);
+                let (suffix_data, suffix_vis, suffix_axioms, suffix_unexposed) = set.snapshot_module_data_range(n);
                 if suffix_data.iter().any(|d| !d.renames.is_empty()) {
                     continue;
                 }
@@ -2008,7 +2030,7 @@ fn deps_snapshot_with_hook(
                         layers_base: n as u32,
                     });
                     base_lease_guard = Some(b_lease);
-                    extended_state = Some((n, loaded, suffix_data, suffix_vis, suffix_axioms));
+                    extended_state = Some((n, loaded, suffix_data, suffix_vis, suffix_axioms, suffix_unexposed));
                     break;
                 }
             }
@@ -2029,7 +2051,7 @@ fn deps_snapshot_with_hook(
             mut module_recs,
             mut wf_map,
             mut structural_map,
-        ) = if let Some((n, loaded, suffix_data, suffix_vis, suffix_axioms)) = extended_state {
+        ) = if let Some((n, loaded, suffix_data, suffix_vis, suffix_axioms, suffix_unexposed)) = extended_state {
             startup_phase("cache module data", &mut phase);
             if std::env::var_os("LEAP_LOG_STARTUP").is_some() {
                 eprintln!("  deps_snapshot: extended base prefix {n}/{} modules", set.modules.len());
@@ -2049,14 +2071,26 @@ fn deps_snapshot_with_hook(
                     }
                 }
             }
+            let mut unexposed_defs = loaded.unexposed_defs;
+            for (offset, defs) in suffix_unexposed.into_iter().enumerate() {
+                if !defs.is_empty() {
+                    unexposed_defs.push(((n + offset) as u32, defs));
+                }
+            }
             let is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
-            on_module_data(&partial_axioms, &is_module);
+            on_module_data(&partial_axioms, &unexposed_defs, &is_module);
             std::fs::write(
                 temp.join(SET_PARTIAL_AXIOMS),
                 bincode::serialize(&partial_axioms).expect("the set's partial axiom exports"),
             )
             .expect("write the set's partial axiom exports");
+            std::fs::write(
+                temp.join(SET_UNEXPOSED_DEFS),
+                bincode::serialize(&unexposed_defs).expect("the set's unexposed safe definitions"),
+            )
+            .expect("write the set's unexposed safe definitions");
             drop(partial_axioms);
+            drop(unexposed_defs);
             let mut st = crate::env::Store::empty();
             st.names = loaded.names;
             let info = loaded.info;
@@ -2083,7 +2117,7 @@ fn deps_snapshot_with_hook(
                 loaded.raw.structural_map,
             )
         } else {
-            let (set_data, visibility_lines, raw_partial_axioms) = set.snapshot_module_data();
+            let (set_data, visibility_lines, raw_partial_axioms, raw_unexposed_defs) = set.snapshot_module_data();
             startup_phase("cache module data", &mut phase);
             let mut st = crate::env::Store::empty();
             // Partial axiom exports from each module's ModuleData (no constant decoding needed).
@@ -2097,14 +2131,25 @@ fn deps_snapshot_with_hook(
                     }
                 }
             }
+            let unexposed_defs: Vec<(u32, Vec<crate::kernel::worker::WireName>)> = raw_unexposed_defs
+                .into_iter()
+                .enumerate()
+                .filter_map(|(k, defs)| (!defs.is_empty()).then_some((k as u32, defs)))
+                .collect();
             let is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
-            on_module_data(&partial_axioms, &is_module);
+            on_module_data(&partial_axioms, &unexposed_defs, &is_module);
             std::fs::write(
                 temp.join(SET_PARTIAL_AXIOMS),
                 bincode::serialize(&partial_axioms).expect("the set's partial axiom exports"),
             )
             .expect("write the set's partial axiom exports");
+            std::fs::write(
+                temp.join(SET_UNEXPOSED_DEFS),
+                bincode::serialize(&unexposed_defs).expect("the set's unexposed safe definitions"),
+            )
+            .expect("write the set's unexposed safe definitions");
             drop(partial_axioms);
+            drop(unexposed_defs);
             drop(raw_partial_axioms);
             // Apply `head.jsonl` (renamed for the set's auxiliary declarations) before module records.
             let mut info = crate::info::Info::default();
@@ -2605,12 +2650,14 @@ fn try_cached_ws_bootstrap(
 /// instead of spawning a separate worker to write and reload a ~1 GB bootstrap image before elaboration.
 /// Once replay finishes, `StartWriteImage` writes the reusable `ws-snapshots/<key>-image-<abi>`
 /// concurrently with elaboration.
+#[allow(clippy::too_many_arguments)]
 fn try_start_live_ws_replay(
     kernel: &mut crate::kernel::worker::BuildKernel,
     set: &super::deps::DependencySet,
     layout: &Layout,
     placed: &[crate::kernel::worker::SectionAt],
     partial_axioms: &[(u32, crate::kernel::worker::WireName)],
+    unexposed_defs: &[(u32, Vec<crate::kernel::worker::WireName>)],
     modules: &crate::modules::Modules,
     source: &Path,
 ) -> Option<DeferredDepKernelReplay> {
@@ -2636,7 +2683,16 @@ fn try_start_live_ws_replay(
                 .collect();
             (l.toolchain, entries)
         });
-    let sections = super::artifacts::bootstrap_sections_from(&layout.names, &layout.imports, partial_axioms, placed, modules, start);
+    let sections = super::artifacts::bootstrap_sections_from(
+        &layout.names,
+        &layout.imports,
+        |flags| flags.contains('a'),
+        partial_axioms,
+        unexposed_defs,
+        placed,
+        modules,
+        start,
+    );
     let mut recorded_order: Vec<(u32, crate::artifact::Hash)> =
         placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect();
     recorded_order[..start].copy_from_slice(&base_secs);
@@ -2654,6 +2710,9 @@ fn try_start_live_ws_replay(
                         name: m.name.clone(),
                         imports: m.imports.clone(),
                         partial_axioms: Vec::new(),
+                        expose_all: m.expose_all,
+                        expose_private_of: m.expose_private_of.clone(),
+                        unexposed_defs: Vec::new(),
                     },
                     at.clone(),
                 )
@@ -2742,6 +2801,7 @@ fn finish_live_ws_bootstrap(
     cx.e.m.root_kernels.sources.registered.extend(replay.suffix_registered);
     cx.e.m.root_kernels.sources.imported.extend(replay.suffix_imported);
     cx.e.m.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
+    cx.e.m.root_kernels.sources.unexposed_defs = cx.artifacts.unexposed_defs().to_vec();
     cx.e.m.root_kernels.sources.trust_log = kernel.trust_log_path().map(std::path::Path::to_path_buf);
 
     // Stage outside the pruned `ws-snapshots` root (on the same filesystem) with an exclusive lock
@@ -2903,8 +2963,18 @@ pub(super) fn install_dependencies(cx: &mut Cx, image: &DependencyImage) {
         kernel.load_bootstrap_image(&path, image.sections.clone())
             .unwrap_or_else(|e| panic!("loading the dependencies' kernel image: {e}"));
     }
+    let in_img: FxHashSet<u32> = image.sections.iter().map(|&(k, _)| k).collect();
+    let mapped_unexposed: Vec<_> = cx.artifacts.unexposed_defs().iter()
+        .filter_map(|(m, ns)| {
+            let idx = cx.e.m.root_kernels.sources.image_index(*m);
+            in_img.contains(&idx).then(|| (idx, ns.clone()))
+        })
+        .collect();
+    kernel.register_unexposed_defs(&mapped_unexposed)
+        .unwrap_or_else(|e| panic!("registering dependencies' unexposed definitions: {e}"));
     cx.e.m.root_kernels.sources.image = Some((path, image.sections.clone()));
     cx.e.m.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
+    cx.e.m.root_kernels.sources.unexposed_defs = cx.artifacts.unexposed_defs().to_vec();
     cx.e.m.root_kernels.sources.trust_log = cx.e.m.kernel.as_ref().and_then(|k| k.trust_log_path().map(std::path::Path::to_path_buf));
 }
 
@@ -5036,6 +5106,14 @@ fn store_artifact_opt(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, co
     }
     let artifact = crate::artifact::Artifact::open(&cx.artifacts.dir, &hash)?;
     cx.artifacts.record_partial_axioms(k, &cx.e.m.st, consts.iter().copied(), &data.visibility);
+    let unexposed = cx.artifacts.record_unexposed_defs(k, &cx.e.m.st, consts.iter().copied(), &data.visibility);
+    if !unexposed.is_empty() {
+        let mapped_k = cx.e.m.root_kernels.sources.image_index(k as u32);
+        if let Some(kernel) = cx.e.m.kernel.as_mut() {
+            kernel.register_unexposed_defs(&[(mapped_k, unexposed)])
+                .unwrap_or_else(|e| panic!("registering unexposed definitions for {}: {e}", cx.artifacts.name(k)));
+        }
+    }
     cx.artifacts.set_kernel(k, kernel.0);
     // An import root of a later module may import this one: its kernel takes the section the module committed.
     let (offset, len, kernel_hash) = artifact.place(Section::Kernel)?;
@@ -5044,6 +5122,7 @@ fn store_artifact_opt(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, co
     let sources = &mut cx.e.m.root_kernels.sources;
     sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at));
     sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
+    sources.unexposed_defs = cx.artifacts.unexposed_defs().to_vec();
     Ok(Some(artifact))
 }
 
