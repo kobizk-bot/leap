@@ -10,7 +10,7 @@ Provides:
    `StaticTransferWF t₀ env₀`, `TEUCFrame.holds` on inputs, `AllReplies (LegalReply pureClosures own) q`,
    and `∀ used, q = used ++ rest → AllFalsePolls used`.
 2. `MBody` lockstep simulation combinators and the `solveMBodySim` / `derive_l014_step` metaprogram.
-3. Concrete `L014Spec` for `Body.mutual_spec` over all 147 members of `L014_0` (handling members
+3. Concrete `L014Spec` for `Body.mutual_spec` over all 150 members of `L014_0` (handling members
    `conv_lambdas` and `conv_pis` closure writebacks via their `back2`-preserving existential postcondition).
 -/
 

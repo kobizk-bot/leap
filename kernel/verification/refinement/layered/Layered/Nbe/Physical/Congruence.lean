@@ -1459,7 +1459,7 @@ variable {W : World} {cl : PureClosures} {own : Option InputId}
         (Leap.Host.Twin.Body.Kernel.nbe.Engine.level_eq en a b).entry q = ok (out, rest) →
       AllReplies (LegalReply cl own) q → nbe.Engine.level_eq en a b = ok out)
 
-private abbrev CongruentRun := MBody pureSignature (Fin 147)
+private abbrev CongruentRun := MBody pureSignature (Fin 150)
   Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
   Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
 

@@ -19,7 +19,7 @@ open Lean Meta Elab Tactic
 
 namespace Layered.Stateful.EvalPollSim.ArbL014
 
--- Assemble the dependent dispatch over the 147 generated member types.
+-- Assemble the dependent dispatch over the 150 generated member types.
 private theorem l014_teuc_knot_step (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment)
     (ctx₀ : synthetic.Context) (hst : StaticTransferWF t₀ env₀) :
     ∀ i x, MBodySpec (L014TEUCSpec own t₀ env₀ ctx₀) (L014TEUCSpec own t₀ env₀ ctx₀ i x) (members i x) := by
@@ -30,7 +30,7 @@ private theorem l014_teuc_knot_step (own : Option InputId) (t₀ : term.Terms) (
 on-demand workers, the `Whnf`, `Infer` and `DefEq` queries and pending verdict requests. -/
 theorem l014_teuc_uncond (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment)
     (ctx₀ : synthetic.Context) (hst : StaticTransferWF t₀ env₀)
-    (i : Fin 147) (x : In i) (q : Cursor pureSignature) (w : Out i) (rest : Cursor pureSignature)
+    (i : Fin 150) (x : In i) (q : Cursor pureSignature) (w : Out i) (rest : Cursor pureSignature)
     (run : (Body.mutual members i x).eval (Body.mutual members i x).entry q = Result.ok (w, rest)) :
     L014TEUCSpec own t₀ env₀ ctx₀ i x q w rest :=
   Body.mutual_spec (spec := L014TEUCSpec own t₀ env₀ ctx₀) members

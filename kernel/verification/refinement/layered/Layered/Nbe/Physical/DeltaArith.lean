@@ -2155,7 +2155,7 @@ open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndSta
 private abbrev In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
 private abbrev Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
 private noncomputable abbrev Oracle :=
-  ∀ i : Fin 147, In i → Core pureSignature (Out i)
+  ∀ i : Fin 150, In i → Core pureSignature (Out i)
 
 private noncomputable abbrev definitionMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.definition.member
@@ -3109,7 +3109,7 @@ private theorem native_finish_boolP {W G0 G2 Δ} {cl : PureClosures} {own : Opti
     (hFalse : yes = false → ∀ b c, W.ReservedSafe W.known.bool_false b → W.Named b [] c →
       NativeResult W op x y c)
     (hcall : (if _ : yes = true then
-        (MBody.ofBody (I := Fin 147) (In := In) (Out := Out)
+        (MBody.ofBody (I := Fin 150) (In := In) (Out := Out)
           (Leap.Host.Twin.Body.Kernel.nbe.Engine.impl.known en2 en2.known.bool_true (toStr "Bool.true"))).bind
         fun p => core.result.Result.rec
           (fun val1 => (MBody.lift (lift (Array.to_slice (Std.Array.empty Std.U32)))).bind
@@ -3121,7 +3121,7 @@ private theorem native_finish_boolP {W G0 G2 Δ} {cl : PureClosures} {own : Opti
                 (nbe.Engine × native.Op × num_bigint.biguint.BigUint ⊕
                 core.result.Result (Option nbe.V) nbe.Fail × nbe.Engine)))) p.1
       else
-        (MBody.ofBody (I := Fin 147) (In := In) (Out := Out)
+        (MBody.ofBody (I := Fin 150) (In := In) (Out := Out)
           (Leap.Host.Twin.Body.Kernel.nbe.Engine.impl.known en2 en2.known.bool_false (toStr "Bool.false"))).bind
         fun p => core.result.Result.rec
           (fun val1 => (MBody.lift (lift (Array.to_slice (Std.Array.empty Std.U32)))).bind
@@ -3133,7 +3133,7 @@ private theorem native_finish_boolP {W G0 G2 Δ} {cl : PureClosures} {own : Opti
                 (nbe.Engine × native.Op × num_bigint.biguint.BigUint ⊕
                 core.result.Result (Option nbe.V) nbe.Fail × nbe.Engine)))) p.1).evalWith cc
       (if _ : yes = true then
-        (MBody.ofBody (I := Fin 147) (In := In) (Out := Out)
+        (MBody.ofBody (I := Fin 150) (In := In) (Out := Out)
           (Leap.Host.Twin.Body.Kernel.nbe.Engine.impl.known en2 en2.known.bool_true (toStr "Bool.true"))).bind
         fun p => core.result.Result.rec
           (fun val1 => (MBody.lift (lift (Array.to_slice (Std.Array.empty Std.U32)))).bind
@@ -3145,7 +3145,7 @@ private theorem native_finish_boolP {W G0 G2 Δ} {cl : PureClosures} {own : Opti
                 (nbe.Engine × native.Op × num_bigint.biguint.BigUint ⊕
                 core.result.Result (Option nbe.V) nbe.Fail × nbe.Engine)))) p.1
       else
-        (MBody.ofBody (I := Fin 147) (In := In) (Out := Out)
+        (MBody.ofBody (I := Fin 150) (In := In) (Out := Out)
           (Leap.Host.Twin.Body.Kernel.nbe.Engine.impl.known en2 en2.known.bool_false (toStr "Bool.false"))).bind
         fun p => core.result.Result.rec
           (fun val1 => (MBody.lift (lift (Array.to_slice (Std.Array.empty Std.U32)))).bind

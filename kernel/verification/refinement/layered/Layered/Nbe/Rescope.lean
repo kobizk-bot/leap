@@ -387,6 +387,16 @@ theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
     intro ps sc u p _
     exact .etaConvFieldsCons (ih1 ps sc u p trivial) (fun hd => ih2 hd ps sc u p trivial)
       (fun hd => ih3 hd ps sc u p trivial) (ih4 ps sc u p trivial)
+  | etaConvPartial h1 h2 h3 h4 h5 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
+    intro ps sc u p _
+    exact .etaConvPartial h1 h2 h3 h4 h5 (ih1 ps sc u p trivial) (ih2 ps sc u p trivial)
+      (fun hd => ih3 hd ps sc u p trivial) (fun hd => ih4 hd ps sc u p trivial) (ih5 ps sc u p trivial)
+  | etaConvUnderStep _ h2 _ h4 h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
+    intro ps sc u p _
+    exact .etaConvUnderStep (ih1 ps sc u p trivial) h2 (ih2 ps sc u p trivial) h4 h5 h6 h7 h8
+      (ih3 ps sc u p trivial) (ih4 ps sc u p trivial) (ih5 ps sc u p trivial) (ih6 ps sc u p trivial)
+  | etaConvUnderDone h1 h2 h3 h4 _ ih1 =>
+    intro ps sc u p _; exact .etaConvUnderDone h1 h2 h3 h4 (ih1 ps sc u p trivial)
   | spinesNil => intro _ _ _ _ _; exact .spinesNil
   | spinesApp _ _ _ ih1 ih2 ih3 =>
     intro ps sc u p _

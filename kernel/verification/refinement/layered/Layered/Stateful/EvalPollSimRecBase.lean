@@ -76,6 +76,9 @@ instance : RecModeFrame nbe.Engine.conv_pis.closure where
 instance : RecModeFrame nbe.Engine.conv_lambdas.closure where
   holds := fun nv₀ wn₀ ab₀ pr₀ c => RecModeFrame.holds nv₀ wn₀ ab₀ pr₀ c.2.2.1
 
+instance : RecModeFrame nbe.Engine.conv_structure_eta.closure where
+  holds := fun nv₀ wn₀ ab₀ pr₀ c => RecModeFrame.holds nv₀ wn₀ ab₀ pr₀ c.2.2.2.2.2.1
+
 instance : RecModeFrame nbe.Native where
   holds := fun nv₀ _ _ _ n => n = nv₀
 
@@ -176,7 +179,8 @@ meta def recThmName (fnName : Name) : Name :=
 meta def mentionsRecTy (ty : Expr) : Bool :=
   ty.foldConsts false fun c acc =>
     acc || c == ``nbe.Engine || c == ``nbe.Native ||
-      c == ``nbe.Engine.conv_pis.closure || c == ``nbe.Engine.conv_lambdas.closure
+      c == ``nbe.Engine.conv_pis.closure || c == ``nbe.Engine.conv_lambdas.closure ||
+      c == ``nbe.Engine.conv_structure_eta.closure
 
 private meta def unfoldRec (e : Expr) : MetaM Expr := do
   let e := e.consumeMData.headBeta

@@ -4,12 +4,13 @@
 [generated_stamp]
 patches none
 mode whole
-sources c19385b97eb3d43ca0c9553b23d5b3ef7e647a5c4771a5a8ca1b95927e2bd70b
+sources c587915a214d56ae9808d5eca80c26ad1f203e680f6bc8576da7d403ca154f4e
 translate f84fa51c626f659242298fe108f05ca4b9df1686727a66d3194772742743a297
-generated ceeb24c4086c0c9bc7783559b0400fd913c6155d0f287d3f607f0b55cbec8a7b
+generated 40d1ede5c3ba21dd74f0f4f23963145e2829e21122aaaff32c1f46cafa5c65ea
 charon 0.1.308 (90d3f8dc4cce1bfc0be93af508ead6afee833492)
 aeneas 9197b3f6
 lean leanprover/lean4:v4.36.0
+
 [callback_site_exclusions]
 EXCLUSION	M1_CALLBACKS	Kernel.native.reference	Kernel.native.Reference	Kernel.native.authorized.mutual -> Kernel.native.Verifier.op
 EXCLUSION	M1_M3_CALLBACKS	Kernel.native.reference	Kernel.native.Reference	Kernel.native.authorized.mutual -> Kernel.native.Verifier.op
@@ -37,12 +38,12 @@ closure.m1_m3_callbacks:
   lib_opaque    reachable= 51  D= 12  H= 37  I=  0  O=  2  U=  0
 
 [sha256]
-e33ae9322f004ff710124705b25d14ad13109acbbec399aa10165747affed989  generated/Kernel/Funs.lean
-6250cdd239754a0bb01e86ab3982a379b97a822875f89b2535bf19d26eaf4d42  generated/Kernel/FunsExternal.lean
+657c3d361960240eafc8f14ddce48d53297dbaaa9e2acaed06ab2d99f591201a  generated/Kernel/Funs.lean
+47061b0b250dd8e0986d75b429ca218fa2fb4d0a4357522a0a6fa906553a1795  generated/Kernel/FunsExternal.lean
 ad14ed4b768e63be405fd6fe49fc0c0905cecc3a151ae1a207f825ee877ab27d  generated/Kernel/FunsExternal_Template.lean
-aef74d2052a85bd76f321c85fc3296989faaab22cea7318d1c96c08e89eb7fb4  generated/Kernel/Generated.stamp
+984db6cd4e3c6fb468a4c7cf4a8e47a0d8c28c15d1135ae1f418d2517176f3a3  generated/Kernel/Generated.stamp
 dfe12bcb2e966db7a5d5dd135560ecd5a0abaa4227070281a328c9add7c17845  generated/Kernel/Monotonicity.lean
-955edd384c3c220fa57a3bf5ef2f835940c6621892da4eff673a3b26d600960a  generated/Kernel/Types.lean
+55459160795e0e4943e857715362373eabc842371e8614c278f3131e140c4cf5  generated/Kernel/Types.lean
 273d92de5844099e3420595078d5a0e317afee69067ad5dfa0a5026b087a9c5e  generated/Kernel/TypesExternal.lean
 218ccf55222fd61dbaf46d7a1e3ad3473225dbcd20a54f9007f9ecbfdee6b212  generated/Kernel/TypesExternal_Template.lean
 2f9b52b49abdceed246c470ece7293b06891eb76430d906b3d147f33fcd31a5a  inventory/m1-callsites.tsv

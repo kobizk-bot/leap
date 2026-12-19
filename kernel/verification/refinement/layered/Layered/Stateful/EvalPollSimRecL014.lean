@@ -8,7 +8,7 @@ import Lean
 /-!
 # Evaluator frames on returning runs
 
-The 147 members of `L014_0` preserve the `TEUCFrame` on any legal cursor. The recorded
+The 150 members of `L014_0` preserve the `TEUCFrame` on any legal cursor. The recorded
 specialization also tracks `HasRecMode` at the caller's strictness, which a recursive probe
 can weaken. Both inductions use the same traversal of the generated bodies.
 -/
@@ -115,25 +115,25 @@ instance (priority := high) : RecOutStrict
 
 open Lean Meta Elab Command Tactic
 
--- Generating concrete Fin 147 dispatch tables for L014OutTEUC, L014InRec, L014OutRec.
+-- Generating concrete Fin 150 dispatch tables for L014OutTEUC, L014InRec, L014OutRec.
 run_cmd liftTermElabM do
-  let fin147 := mkApp (mkConst ``Fin) (mkNatLit 147)
+  let fin150 := mkApp (mkConst ``Fin) (mkNatLit 150)
   let outC := mkConst ``Out
 
-  -- 1. `L014OutTEUC : term.Terms → env.Environment → synthetic.Context → (i : Fin 147) → Out i → Prop`
+  -- 1. `L014OutTEUC : term.Terms → env.Environment → synthetic.Context → (i : Fin 150) → Out i → Prop`
   let outTeucTy ←
     withLocalDeclD `t₀ (mkConst ``term.Terms) fun t₀ =>
     withLocalDeclD `env₀ (mkConst ``env.Environment) fun env₀ =>
     withLocalDeclD `ctx₀ (mkConst ``synthetic.Context) fun ctx₀ =>
-    withLocalDeclD `i fin147 fun i => do
+    withLocalDeclD `i fin150 fun i => do
       mkForallFVars #[t₀, env₀, ctx₀, i] (← mkArrow (mkApp outC i) (mkSort Level.zero))
   let outTeucVal ←
     withLocalDeclD `t₀ (mkConst ``term.Terms) fun t₀ =>
     withLocalDeclD `env₀ (mkConst ``env.Environment) fun env₀ =>
     withLocalDeclD `ctx₀ (mkConst ``synthetic.Context) fun ctx₀ => do
-      let m ← withLocalDeclD `i fin147 fun i => do
+      let m ← withLocalDeclD `i fin150 fun i => do
         mkLambdaFVars #[i] (← mkArrow (mkApp outC i) (mkSort Level.zero))
-      let tbl ← buildFin147 m fun owner => do
+      let tbl ← buildFin150 m fun owner => do
         let kFin := mkConst (owner ++ `index)
         let outTy ← whnf (mkApp outC kFin)
         withLocalDeclD `w outTy fun w => do
@@ -145,6 +145,12 @@ run_cmd liftTermElabM do
             let w222 ← mkAppM ``Prod.snd #[w22]
             let w2222 ← mkAppM ``Prod.snd #[w222]
             let p ← mkAppM ``TEUCFrame.holds #[t₀, env₀, ctx₀, mkApp w2222 w21]
+            mkLambdaFVars #[w] p
+          else if owner == ``Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut then
+            let w2 ← mkAppM ``Prod.snd #[w]
+            let w21 ← mkAppM ``Prod.fst #[w2]
+            let w22 ← mkAppM ``Prod.snd #[w2]
+            let p ← mkAppM ``TEUCFrame.holds #[t₀, env₀, ctx₀, mkApp w22 w21]
             mkLambdaFVars #[w] p
           else
             let p ← mkAppM ``TEUCFrame.holds #[t₀, env₀, ctx₀, w]
@@ -160,18 +166,18 @@ run_cmd liftTermElabM do
   })
 
 run_cmd liftTermElabM do
-  let fin147 := mkApp (mkConst ``Fin) (mkNatLit 147)
+  let fin150 := mkApp (mkConst ``Fin) (mkNatLit 150)
   let inC := mkConst ``In
-  -- 2. `L014InRec : Bool → (i : Fin 147) → In i → Prop`
+  -- 2. `L014InRec : Bool → (i : Fin 150) → In i → Prop`
   let inRecTy ←
     withLocalDeclD `strict (mkConst ``Bool) fun strict =>
-    withLocalDeclD `i fin147 fun i => do
+    withLocalDeclD `i fin150 fun i => do
       mkForallFVars #[strict, i] (← mkArrow (mkApp inC i) (mkSort Level.zero))
   let inRecVal ←
     withLocalDeclD `strict (mkConst ``Bool) fun strict => do
-      let m ← withLocalDeclD `i fin147 fun i => do
+      let m ← withLocalDeclD `i fin150 fun i => do
         mkLambdaFVars #[i] (← mkArrow (mkApp inC i) (mkSort Level.zero))
-      let tbl ← buildFin147 m fun owner => do
+      let tbl ← buildFin150 m fun owner => do
         let kFin := mkConst (owner ++ `index)
         let inTy ← whnf (mkApp inC kFin)
         withLocalDeclD `x inTy fun x => do
@@ -188,18 +194,18 @@ run_cmd liftTermElabM do
   })
 
 run_cmd liftTermElabM do
-  let fin147 := mkApp (mkConst ``Fin) (mkNatLit 147)
+  let fin150 := mkApp (mkConst ``Fin) (mkNatLit 150)
   let outC := mkConst ``Out
-  -- 3. `L014OutRec : Bool → (i : Fin 147) → Out i → Prop`
+  -- 3. `L014OutRec : Bool → (i : Fin 150) → Out i → Prop`
   let outRecTy ←
     withLocalDeclD `strict (mkConst ``Bool) fun strict =>
-    withLocalDeclD `i fin147 fun i => do
+    withLocalDeclD `i fin150 fun i => do
       mkForallFVars #[strict, i] (← mkArrow (mkApp outC i) (mkSort Level.zero))
   let outRecVal ←
     withLocalDeclD `strict (mkConst ``Bool) fun strict => do
-      let m ← withLocalDeclD `i fin147 fun i => do
+      let m ← withLocalDeclD `i fin150 fun i => do
         mkLambdaFVars #[i] (← mkArrow (mkApp outC i) (mkSort Level.zero))
-      let tbl ← buildFin147 m fun owner => do
+      let tbl ← buildFin150 m fun owner => do
         let kFin := mkConst (owner ++ `index)
         let outTy ← whnf (mkApp outC kFin)
         withLocalDeclD `w outTy fun w => do
@@ -211,6 +217,12 @@ run_cmd liftTermElabM do
             let w222 ← mkAppM ``Prod.snd #[w22]
             let w2222 ← mkAppM ``Prod.snd #[w222]
             let p ← mkAppM ``RecOutStrict.holds #[strict, mkApp w2222 w21]
+            mkLambdaFVars #[w] p
+          else if owner == ``Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut then
+            let w2 ← mkAppM ``Prod.snd #[w]
+            let w21 ← mkAppM ``Prod.fst #[w2]
+            let w22 ← mkAppM ``Prod.snd #[w2]
+            let p ← mkAppM ``RecOutStrict.holds #[strict, mkApp w22 w21]
             mkLambdaFVars #[w] p
           else
             let p ← mkAppM ``RecOutStrict.holds #[strict, w]
@@ -225,21 +237,21 @@ run_cmd liftTermElabM do
     safety := .safe
   })
 
-/-- Unconditional `TEUCFrame` + `HasRecMode` mutual specification for all 147 members of `L014_0`. -/
+/-- Unconditional `TEUCFrame` + `HasRecMode` mutual specification for all 150 members of `L014_0`. -/
 def L014RecSpec (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment)
     (ctx₀ : synthetic.Context)
-    (i : Fin 147) (x : In i) (q : Cursor pureSignature) (w : Out i) (rest : Cursor pureSignature) : Prop :=
+    (i : Fin 150) (x : In i) (q : Cursor pureSignature) (w : Out i) (rest : Cursor pureSignature) : Prop :=
   (∃ used, q = used ++ rest) ∧
   (AllReplies (LegalReply pureClosures own) q →
     L014InTEUC t₀ env₀ ctx₀ i x →
     ∀ strict, L014InRec strict i x →
       L014OutTEUC t₀ env₀ ctx₀ i w ∧ L014OutRec strict i w)
 
-/-- The `TEUCFrame` specification of the 147 members of `L014_0` in every native mode: `L014RecSpec` without the
+/-- The `TEUCFrame` specification of the 150 members of `L014_0` in every native mode: `L014RecSpec` without the
 recorded-mode clauses. The run consumes a prefix of its cursor, and on a legal cursor a member entered with the
 `TEUCFrame` input facts returns with the `TEUCFrame` output facts. -/
 def _root_.Layered.Stateful.EvalPollSim.ArbL014.L014TEUCSpec (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment) (ctx₀ : synthetic.Context)
-    (i : Fin 147) (x : In i) (q : Cursor pureSignature) (w : Out i) (rest : Cursor pureSignature) : Prop :=
+    (i : Fin 150) (x : In i) (q : Cursor pureSignature) (w : Out i) (rest : Cursor pureSignature) : Prop :=
   (∃ used, q = used ++ rest) ∧
   (AllReplies (LegalReply pureClosures own) q →
     L014InTEUC t₀ env₀ ctx₀ i x → L014OutTEUC t₀ env₀ ctx₀ i w)
@@ -327,9 +339,9 @@ theorem mbody_rec_bind_ofBody {α β : Type} [TEUCFrame α] [RecOutStrict α]
   obtain ⟨ht, hr⟩ := hb a mid hrun1
   exact hk a mid hrun1 hleg_mid ht hr hrun2
 
-theorem mbody_rec_bind_call {j : Fin 147} {y : In j} {β : Type}
-    {cc : ∀ i : Fin 147, In i → Core pureSignature (Out i)}
-    {k : Out j → MBody pureSignature (Fin 147) In Out β}
+theorem mbody_rec_bind_call {j : Fin 150} {y : In j} {β : Type}
+    {cc : ∀ i : Fin 150, In i → Core pureSignature (Out i)}
+    {k : Out j → MBody pureSignature (Fin 150) In Out β}
     {q rest : Cursor pureSignature} {w : β} {P : Prop} {strict : Bool}
     (hcc : ∀ i x q w mid, cc i x q = Result.ok (w, mid) → L014RecSpec own t₀ env₀ ctx₀ i x q w mid)
     (hleg : AllReplies (LegalReply pureClosures own) q)
@@ -360,8 +372,8 @@ theorem mbody_rec_ofBody {α : Type} {b : Body pureSignature α} {q rest : Curso
     (hb : b.eval b.entry q = Result.ok (w, rest) → P) : P :=
   hb (MBody.evalWith_ofBody_ok run)
 
-theorem mbody_rec_call_gen {j : Fin 147} {y : In j} {P : Prop}
-    {cc : ∀ i : Fin 147, In i → Core pureSignature (Out i)}
+theorem mbody_rec_call_gen {j : Fin 150} {y : In j} {P : Prop}
+    {cc : ∀ i : Fin 150, In i → Core pureSignature (Out i)}
     {q rest : Cursor pureSignature} {w : Out j} {strict : Bool}
     (hcc : ∀ i x q w mid, cc i x q = Result.ok (w, mid) → L014RecSpec own t₀ env₀ ctx₀ i x q w mid)
     (hleg : AllReplies (LegalReply pureClosures own) q)
@@ -1719,10 +1731,10 @@ private meta partial def solveMBodyRec (parts : ProofParts) (fuel : Nat) (ctx : 
 private meta def startFrame (parts : ProofParts) (owner : Name) (recorded : Bool) : TermElabM (Expr × Expr) := do
   let specName := if recorded then ``L014RecSpec else ``Layered.Stateful.EvalPollSim.ArbL014.L014TEUCSpec
   let memName := owner ++ `member
-  let fin147 := mkApp (mkConst ``Fin) (mkNatLit 147)
+  let fin150 := mkApp (mkConst ``Fin) (mkNatLit 150)
   let kFin := mkConst (owner ++ `index)
   let ownTy := mkApp (mkConst ``Option (List.cons Level.zero List.nil)) (mkConst ``InputId)
-  let ccTy ← withLocalDeclD `i fin147 fun i => do
+  let ccTy ← withLocalDeclD `i fin150 fun i => do
     mkForallFVars #[i] (← mkArrow (mkApp (mkConst ``In) i)
       (mkApp2 (mkConst ``Core) (mkConst ``pureSignature) (mkApp (mkConst ``Out) i)))
   let thmTy ←
@@ -1734,7 +1746,7 @@ private meta def startFrame (parts : ProofParts) (owner : Name) (recorded : Bool
     withLocalDeclD `x (mkApp (mkConst ``In) kFin) fun x =>
     withLocalDeclD `cc ccTy fun cc => do
       let hccTy ←
-        withLocalDeclD `j fin147 fun j =>
+        withLocalDeclD `j fin150 fun j =>
         withLocalDeclD `y (mkApp (mkConst ``In) j) fun y =>
         withLocalDeclD `q (mkApp (mkConst ``Cursor) (mkConst ``pureSignature)) fun q =>
         withLocalDeclD `w (mkApp (mkConst ``Out) j) fun w =>
@@ -1844,7 +1856,7 @@ elab "derive_l014_rec " key:ident : command => liftTermElabM do
 elab "derive_l014_teuc " key:ident : command => liftTermElabM do
   deriveL014Frame (← l014MemberOwner key) false none
 
-/-! ### 5. Direct proofs for `conv_lambdas`, `conv_pis` and their closure writebacks -/
+/-! ### 5. Direct proofs for `conv_lambdas`, `conv_pis` and the conversion closure writebacks -/
 
 theorem Rec.Engine.conv_lambdas (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment)
     (ctx₀ : synthetic.Context) (_ : StaticTransferWF t₀ env₀)
@@ -1951,5 +1963,32 @@ theorem Rec.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFai
     hleg ⟨trivial, trivial, heT, trivial⟩ strict ⟨trivial, trivial, heR, trivial⟩
   cases Result.ok_injective hliftEq
   exact ⟨hteucLoop.2.2.2, hrecLoop.2.2.2⟩
+
+theorem Rec.Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut
+    (own : Option InputId) (t₀ : term.Terms) (env₀ : env.Environment)
+    (ctx₀ : synthetic.Context) (_ : StaticTransferWF t₀ env₀)
+    (x : In Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index) :
+    MBodySpec (L014RecSpec own t₀ env₀ ctx₀)
+      (L014RecSpec own t₀ env₀ ctx₀ Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x)
+      (members Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x) := by
+  intro cc hcc q w rest run
+  refine ⟨member_prefix (fun j y q w mid h => (hcc j y q w mid h).1) _ _ run, ?_⟩
+  intro hleg hteuc strict hrec
+  rw [show members Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index = Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.member from
+    member_eq% Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index] at run
+  rcases x with ⟨⟨vx, vy, vt, i, i1, e, i2, i3, i4, i5⟩, ⟨⟩⟩
+  have heT : TEUCFrame.holds t₀ env₀ ctx₀ e := hteuc.1
+  have heR : HasRecMode strict e := hrec.1
+  unfold Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.member at run
+  dsimp only at run
+  obtain ⟨⟨r, e1⟩, mid, hcall, hlift⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨hliftEq, rfl⟩ := MBody.evalWith_lift_ok hlift
+  have hcall' := MBody.evalWith_call_ok hcall
+  obtain ⟨hteucLoop, hrecLoop⟩ := (hcc Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index
+    ({ start := i, «end» := i1 }, e, i2, i3, i4, i5, vx, vy, vt) q (r, e1) rest hcall').2
+    hleg ⟨trivial, heT, trivial, trivial, trivial, trivial, trivial, trivial, trivial⟩ strict
+    ⟨trivial, heR, trivial, trivial, trivial, trivial, trivial, trivial, trivial⟩
+  cases Result.ok_injective hliftEq
+  exact ⟨hteucLoop.2, hrecLoop.2⟩
 
 end Layered.Stateful.EvalPollSim.RecL014

@@ -5,8 +5,8 @@ import Layered.Nbe.Physical.KnotSteps3
 /-!
 # Evaluator Mutual Fixed-Point Soundness on Pure Twin Bodies (`Knot`)
 
-Assembles all 147 member step obligations into `Body.mutual_spec`
-(`evaluator_knot`), proving `evaluator_twin_spec` for every member of the 147-function
+Assembles all 150 member step obligations into `Body.mutual_spec`
+(`evaluator_knot`), proving `evaluator_twin_spec` for every member of the 150-function
 evaluator mutual block on any legal pure-host cursor `q`, together with direct specializations
 to the generated `Twin.Body.Kernel.nbe.Engine` entry points.
 -/
@@ -22,15 +22,15 @@ open Leap.Host.Twin.Body.Kernel.nbe
 
 open Layered.Nbe.Physical
 
-/-- Combined one-step obligation over all 147 members of the evaluator mutual block. -/
+/-- Combined one-step obligation over all 150 members of the evaluator mutual block. -/
 theorem evaluator_knot_step (W : World) (o : Option InputId) :
     ∀ i x, MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o i x) (members i x) := by
   knot_dispatch step W o
 
-/-- **Headline M5 (A) evaluator pure-run knot:** every member of the 147-function evaluator
+/-- **Headline M5 (A) evaluator pure-run knot:** every member of the 150-function evaluator
 mutual block satisfies its `memberSpec` (prefix consumption + `CoreContract` postcondition
 on any legal pure-host cursor). -/
-theorem evaluator_twin_spec (W : World) (o : Option InputId) (i : Fin 147) (x : In i) :
+theorem evaluator_twin_spec (W : World) (o : Option InputId) (i : Fin 150) (x : In i) :
     CoreSpec (memberSpec W pureClosures o i x)
       ((Body.mutual members i x).eval (Body.mutual members i x).entry) :=
   evaluator_knot (evaluator_knot_step W o) i x

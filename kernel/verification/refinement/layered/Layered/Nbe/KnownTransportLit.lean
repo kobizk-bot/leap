@@ -603,6 +603,23 @@ theorem Derives.lit_transport {W : World} {g : LitGate} {F : Nat → Prop} {k' :
     obtain ⟨o1, d1⟩ := ih1 hΔ hin.1
     exact ⟨trivial, .etaConvFieldsCons d1 (fun hd => (ih2 hd hΔ ⟨o1, hin.2.1⟩).2)
       (fun hd => (ih3 hd hΔ ⟨hin.2.1, o1⟩).2) (ih4 hΔ ⟨hin.1, hin.2.2⟩).2⟩
+  case etaConvPartial h1 h2 h3 h4 h5 _ _ _ _ _ ih6 ih7 ih8 ih9 ih10 =>
+    intro hΔ hin
+    obtain ⟨o6, d6⟩ := ih6 hΔ hin.1
+    obtain ⟨o7, d7⟩ := ih7 hΔ hin.2
+    exact ⟨trivial, .etaConvPartial h1 h2 h3 h4 h5 d6 d7 (fun hd => (ih8 hd hΔ ⟨o6, o7⟩).2)
+      (fun hd => (ih9 hd hΔ ⟨o7, o6⟩).2) (ih10 hΔ ⟨hin.1, hin.2, o7⟩).2⟩
+  case etaConvUnderStep _ h2 _ h4 h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
+    intro hΔ hin
+    obtain ⟨o1, d1⟩ := ih1 hΔ hin.2.2
+    obtain ⟨o2, d2⟩ := ih2 hΔ o1
+    obtain ⟨o3, d3⟩ := ih3 hΔ ⟨hin.1, o2.rigidVar _⟩
+    obtain ⟨o4, d4⟩ := ih4 hΔ ⟨hin.2.1, o2.rigidVar _⟩
+    obtain ⟨o5, d5⟩ := ih5 hΔ ⟨o1, o2.rigidVar _⟩
+    exact ⟨trivial, .etaConvUnderStep d1 h2 d2 h4 h5 h6 h7 h8 d3 d4 d5 (ih6 hΔ ⟨o3, o4, o5⟩).2⟩
+  case etaConvUnderDone h1 h2 h3 h4 _ ih1 =>
+    intro hΔ hin
+    exact ⟨trivial, .etaConvUnderDone h1 h2 h3 h4 (ih1 hΔ ⟨hin.1, hin.2.1.2.drop _⟩).2⟩
   case spinesNil => intro _ _; exact ⟨trivial, .spinesNil⟩
   case spinesApp _ _ _ ih1 ih2 ih3 =>
     intro hΔ hin

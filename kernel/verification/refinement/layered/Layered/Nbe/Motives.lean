@@ -198,6 +198,7 @@ def Form.inputNames (W : World) (Δ : Ctx) (f : Form) (c : Std.U32) : Prop :=
   | .etaConv x y => CValNames W.node x c ∨ CValNames W.node y c
   | .etaConvFields x induct _ args =>
       CValNames W.node x c ∨ c = induct ∨ CValListNames W.node args c
+  | .etaConvUnder x y t => CValNames W.node x c ∨ CValNames W.node y c ∨ CValNames W.node t c
   | .dom v _ => CValNames W.node v c
   | .constType n _ _ => c = n
   | .headTy _ h _ => CHeadNames W.node h c
@@ -247,7 +248,7 @@ def Form.outputNames (W : World) (f : Form) (c : Std.U32) : Prop :=
   | .asNat .. | .iotaCheck .. | .quotCheck .. | .etaProp .. | .proofOnly .. | .fieldsProofs ..
   | .sameFamily .. | .convArgs .. | .conv .. | .bodiesTyped .. | .cong .. | .congBody ..
   | .congArgs .. | .spines .. | .sigArg .. | .teleArg .. | .etaConv .. | .etaConvFields ..
-  | .level .. | .isProp .. | .propGuard .. | .projProp .. | .checkValue .. => False
+  | .etaConvUnder .. | .level .. | .isProp .. | .propGuard .. | .projProp .. | .checkValue .. => False
 
 /-! ### 2. Semantic Level Reading, Environment Substitution, and `RepC` -/
 
@@ -1817,6 +1818,19 @@ def MotiveEtaConvFields (W : World) (g : GenContextC) (Δ : Ctx)
         (L.E[Γ] ⊢ projs[j]'(hpl.symm ▸ hj) : T) →
         L.E[Γ] ⊢ projs[j]'(hpl.symm ▸ hj) ≡ args'[j]'(hfa.length_eq ▸ hj) : T
 
+/-- Auxiliary motive for `etaConvUnder`: `x` and `y` typed at the type `t` are convertible there. -/
+def MotiveEtaConvUnder (W : World) (g : GenContextC) (Δ : Ctx) (x y t : CVal) : Prop :=
+  ∀ (L : LogicalWorld), WorldAgreesC W g (Form.inputNames W Δ (.etaConvUnder x y t)) L →
+    ∀ (d : Nat) {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
+      (e₁ e₂ T : Expr L.ζ L.ps.length n),
+      (L.E[Γ] ⊢ ok) →
+      RigidDomBelow ρ.rigid d →
+      LocalsPartialOK W L Γ ρ Δ.locals →
+      x.Below d → y.Below d → t.Below d →
+      RepC W L Γ ρ x e₁ → RepC W L Γ ρ y e₂ → RepC W L Γ ρ t T →
+      (L.E[Γ] ⊢ e₁ : T) → (L.E[Γ] ⊢ e₂ : T) →
+      L.E[Γ] ⊢ e₁ ≡ e₂ : T
+
 /-- Auxiliary motive for `kCtor` (`M2`): K-like constructor replacement for a major premise
 living in `Prop` (`.sort .zero`), justified by `Defeq.proofIrrel`. -/
 def MotiveKCtor (W : World) (g : GenContextC) (Δ : Ctx)
@@ -1923,6 +1937,7 @@ def SoundnessMotive (W : World) (g : GenContextC) (Δ : Ctx) (f : Form) : Prop :
   | .kCtor induct np m k => MotiveKCtor W g Δ induct np m k
   | .etaConv x y => MotiveConv W g Δ x y
   | .etaConvFields x induct f args => MotiveEtaConvFields W g Δ x induct f args
+  | .etaConvUnder x y t => MotiveEtaConvUnder W g Δ x y t
   | .iotaCheck .. | .quotCheck .. | .majorPremise .. | .sameFamily .. =>
       ∀ c, f.outputNames W c → CFootprint W g (f.inputNames W Δ) c
 

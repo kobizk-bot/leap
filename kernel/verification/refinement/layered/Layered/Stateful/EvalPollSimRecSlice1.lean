@@ -41,7 +41,9 @@ derive_l014_rec Engine.const_type
 derive_l014_rec Engine.checked_head_type
 split_l014_rec Engine.conv_structure_eta 48
 derive_l014_rec Engine.conv_structure_eta
-derive_l014_rec Engine.conv_structure_eta_loop
+derive_l014_rec Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop
+derive_l014_rec Engine.conv_structure_fields_loop
+derive_l014_rec Engine.conv_structure_fields
 split_l014_rec Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop 72
 derive_l014_rec Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop
 derive_l014_rec Engine.body_type
