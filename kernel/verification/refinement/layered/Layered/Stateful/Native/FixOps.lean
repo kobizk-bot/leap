@@ -9390,7 +9390,7 @@ start_proof v_bits_right_rawP_parts {v w : native.Verifier} {G : Ghost} {Δ : La
   obtain ⟨⟨j, v9⟩, _, hcd, _, hcall⟩ := body_bind_legal l8 hcall
   obtain ⟨fin, _⟩ := body_lift_ok hcall
   obtain ⟨h1, rfl⟩ := Prod.mk.inj (Result.ok_injective fin); cases Option.some.inj h1
-  revert hzero l1 hb1 l2 hb2 l3 hm0 l4 hd l5 ht l6 hift l7 hst_ l8 hcd
+  revert hst hW hg hn hm hr hh hzero l1 hb1 l2 hb2 l3 hm0 l4 hd l5 ht l6 hift l7 hst_ l8 hcd
 
 finish_proof v_bits_right_rawP_parts := by
   obtain ⟨hst1, hx1, hn1, hrZ⟩ := v_litP (ps := List.nil) (Γ := .nil) hst hW ⟨List.nodup_nil, by simp⟩ legal hzero
@@ -9548,7 +9548,7 @@ start_proof v_bits_body_rawP_parts {v w : native.Verifier} {G : Ghost} {Δ : Lay
   obtain ⟨⟨j, v10⟩, _, hdite, _, hcall⟩ := body_bind_legal l9 hcall
   obtain ⟨fin, _⟩ := body_lift_ok hcall
   obtain ⟨h1, rfl⟩ := Prod.mk.inj (Result.ok_injective fin); cases Option.some.inj h1
-  revert hzero l1 hb1 l2 hb2 l3 hn0 l4 hd l5 ht l6 hift l7 hkn l8 hof l9 hdite
+  revert hst hW hg hn hm hr hnext hzero l1 hb1 l2 hb2 l3 hn0 l4 hd l5 ht l6 hift l7 hkn l8 hof l9 hdite
 
 finish_proof v_bits_body_rawP_parts := by
   obtain ⟨hst1, hx1, hn1, hrZ⟩ := v_litP (ps := List.nil) (Γ := .nil) hst hW ⟨List.nodup_nil, by simp⟩ legal hzero

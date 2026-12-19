@@ -4,9 +4,9 @@ module
 public import LeapRefinement.Host.Twin.Rules
 public import LeapRefinement.Host.Generated.Equations
 public import LeapRefinement.Host.Twin.Bodies.L002_0
-public import LeapRefinement.Host.Twin.Bodies.L002_7
-public import LeapRefinement.Host.Twin.Bodies.L003_3
-public import LeapRefinement.Host.Twin.Bodies.L003_8
+public import LeapRefinement.Host.Twin.Bodies.L002_6
+public import LeapRefinement.Host.Twin.Bodies.L003_2
+public import LeapRefinement.Host.Twin.Bodies.L003_6
 public import LeapRefinement.Host.Twin.Bodies.L007_0
 public import LeapRefinement.Host.Twin.Bodies.L012_0
 public import LeapRefinement.Host.Twin.Bodies.L014_0
@@ -16,9 +16,8 @@ public import LeapRefinement.Host.Twin.Bodies.L017_1
 public import LeapRefinement.Host.Twin.Bodies.L019_1
 public import LeapRefinement.Host.Twin.Bodies.L020_0
 public import LeapRefinement.Host.Twin.Bodies.L020_1
-public import LeapRefinement.Host.Twin.Bodies.L022_1
 public import LeapRefinement.Host.Twin.Bodies.L023_1
-public import LeapRefinement.Host.Twin.Bodies.L023_2
+public import LeapRefinement.Host.Twin.Bodies.L024_2
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.DeriveBodies
 meta import LeapRefinement.Host.Refused

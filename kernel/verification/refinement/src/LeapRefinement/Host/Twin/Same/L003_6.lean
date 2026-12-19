@@ -6,10 +6,11 @@ public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
 public import LeapRefinement.Host.Twin.Same.L000_8
 public import LeapRefinement.Host.Twin.Same.L000_9
-public import LeapRefinement.Host.Twin.Same.L001_7
+public import LeapRefinement.Host.Twin.Same.L001_8
 public import LeapRefinement.Host.Twin.Same.L002_4
 public import LeapRefinement.Host.Twin.Same.L002_5
 public import LeapRefinement.Host.Twin.Same.L002_6
+public import LeapRefinement.Host.Twin.Same.L002_7
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.SameCores
 
@@ -20,11 +21,11 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.scope_backend.Stor
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.scope_backend.Storage.view_node
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.scope_backend.StorageView.polymorphic_at
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.snapshot.encode.write_hints_extending_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.snapshot.encode.new_hint_entries
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.snapshot.encode.order_hint_bucket_loop1
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.synthetic.known
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.term.Terms.Insts.CoreDefaultDefault.default
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.term.Terms.max
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.term.Terms.succ
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.term.Universes.imax
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_6 Kernel.term.Universes.level_le
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L003_6

@@ -22,7 +22,7 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.scope_backen
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.scope_backend.Storage.view_packed
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.scope_backend.StorageView.extra_at
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.scope_backend.StorageView.packed_ref
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.snapshot.encode.shared_base_image
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.snapshot.encode.write_hints_extending_loop0_loop0
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.snapshot.encode.write_hints_fresh.closure_3.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.snapshot.encode.new_hint_entries_loop0
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.snapshot.encode.order_hint_bucket_loop0
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_5 Kernel.snapshot.encode.order_hint_bucket_loop1_loop1
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L002_5

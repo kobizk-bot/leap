@@ -5,6 +5,7 @@ public import LeapRefinement.Host.Twin.Rules
 public import LeapRefinement.Host.Generated.Equations
 public import LeapRefinement.Host.Twin.Bodies.L002_5
 public import LeapRefinement.Host.Twin.Bodies.L003_6
+public import LeapRefinement.Host.Twin.Bodies.L003_7
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.DeriveBodies
 meta import LeapRefinement.Host.Refused

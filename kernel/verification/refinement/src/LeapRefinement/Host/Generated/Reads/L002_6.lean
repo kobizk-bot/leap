@@ -4,6 +4,7 @@ module
 public import LeapRefinement.Host.Generated.Bodies.L002_6
 public import LeapRefinement.Host.ReadsWithin
 public import LeapRefinement.Host.Generated.Reads.L000_10
+public import LeapRefinement.Host.Generated.Reads.L001_6
 public import LeapRefinement.Host.Generated.Reads.L001_7
 public import LeapRefinement.Host.Generated.Reads.L001_8
 import all Aeneas.Std.Alloc.Vec.IntoIter
@@ -11,7 +12,9 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.snapshot.encode.write_hints_extending_loop0_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.snapshot.encode.order_hint_bucket_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.snapshot.encode.order_hint_bucket_loop1_loop1
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.snapshot.encode.shared_base_image
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.snapshot.encode.write_hints_fresh.closure_3.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.synthetic.known.closure.Insts.CoreOpsFunctionFnOnceTupleShared1StrOptionU32.call_once
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.synthetic.require
@@ -21,6 +24,4 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.te
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.term.Universes.max
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.term.Universes.param_levels_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.term.Universes.rewind
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.term.Universes.succ
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_6 Kernel.verified_leaf_scope.parameters
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L002_6

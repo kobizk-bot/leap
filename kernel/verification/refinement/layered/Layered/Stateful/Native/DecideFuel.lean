@@ -2538,7 +2538,7 @@ start_proof decides_le_ble_headP {G : Ghost} {Δ : Layered.Nbe.Ctx}
   have hn6' : u6.next.val = v.next.val + 2 := by rw [hn6, hn5, hn4, hn3, hn2, hn1]
   have hx1_6 := ((((hx1.trans hx2).trans hx3).trans hx4).trans hx5).trans hx6
   have hx2_6 := (((hx2.trans hx3).trans hx4).trans hx5).trans hx6
-  revert hrN hst1 G6 hst6 hn6' hx1_6 hx2_6
+  revert hfBle hkBle hrN hst1 G6 hst6 hn6' hx1_6 hx2_6
 
 finish_proof decides_le_ble_headP := by
   obtain ⟨hst7, hx7, hn7, hy1B⟩ := v_hole_rawP hst6 (by omega) lu6 hh3

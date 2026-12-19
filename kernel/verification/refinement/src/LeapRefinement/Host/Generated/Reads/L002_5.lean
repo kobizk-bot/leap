@@ -8,7 +8,6 @@ public import LeapRefinement.Host.Generated.Reads.L000_8
 public import LeapRefinement.Host.Generated.Reads.L001_5
 public import LeapRefinement.Host.Generated.Reads.L001_6
 public import LeapRefinement.Host.Generated.Reads.L001_7
-public import LeapRefinement.Host.Generated.Reads.L001_8
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
@@ -25,5 +24,5 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_5 Kernel.sc
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_5 Kernel.scope_backend.Storage.view_packed
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_5 Kernel.scope_backend.StorageView.extra_at
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_5 Kernel.scope_backend.StorageView.packed_ref
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_5 Kernel.snapshot.encode.shared_base_image
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002_5 Kernel.snapshot.encode.new_hint_entries_loop0
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L002_5

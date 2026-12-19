@@ -396,7 +396,7 @@ theorem add_typed_lowering_runP {s s' : parse.Input} {k : Model.K} {g : RepGhost
 arenas, named as the signature, with distinct parameters and no identity. -/
 private theorem lowered_axiom_bounds {s : parse.Input}
     {raw : declaration.Signature} {u : Bool} {d : env.Decl}
-    (keys : NameKeysOK s.env) (terms : TermsPhysOK s.t)
+    (_keys : NameKeysOK s.env) (_terms : TermsPhysOK s.t)
     (call : declaration.Signature.into_decl raw s .Axiom u false = .ok (.Ok d)) :
     DeclHandlesIn s.t d ∧ DeclNamesIn (arenaLen s.env.names) d ∧ d.name = raw.name ∧
       d.params.val.Nodup ∧ d.identity = none := by

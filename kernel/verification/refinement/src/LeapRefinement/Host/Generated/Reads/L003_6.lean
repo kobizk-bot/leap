@@ -20,9 +20,9 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.sc
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.scope_backend.Storage.view_node
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.scope_backend.StorageView.decode_view.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.scope_backend.StorageView.polymorphic_at
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.snapshot.encode.write_hints_extending_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.snapshot.encode.new_hint_entries
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.snapshot.encode.order_hint_bucket_loop1
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.synthetic.known
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.term.Terms.Insts.CoreDefaultDefault.default
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.term.Terms.max
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L003_6 Kernel.term.Terms.succ
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L003_6
