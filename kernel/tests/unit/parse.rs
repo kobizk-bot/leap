@@ -450,7 +450,7 @@ mod tests {
         assert_eq!(store.recorded_verdicts().get(&add), Some(&true));
         // An engine.
         let env = Environment::new();
-        let engine = crate::nbe::Engine::new(Terms::new(), None, &env, &with_string, recorded(&without_string), vec![], false, false);
+        let engine = crate::nbe::Engine::new(crate::limits::Config::DEFAULT, Terms::new(), None, &env, &with_string, recorded(&without_string), vec![], false, false);
         let (_, store) = engine.into_parts();
         assert!(store.recorded_verdicts().is_empty());
         // The pooled stores and the base.
@@ -1410,6 +1410,7 @@ mod tests {
         let frozen = fork.frozen();
         let store = input.stores.pop().unwrap();
         let mut worker = crate::nbe::Engine::new(
+            crate::limits::Config::DEFAULT,
             fork, Some(&frozen),
             &input.env, &crate::synthetic::Context::LIVE, store, vec![], false, false,
         );
@@ -2176,6 +2177,7 @@ mod tests {
             }
             assert_eq!(input.whnf_under(vec![], prop, 0).unwrap(), prop);
             let mut checker = crate::check::Checker::new(
+                crate::limits::Config::DEFAULT,
                 std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![],
             );
             let error = checker.defeq(literal, expansion).unwrap_err();

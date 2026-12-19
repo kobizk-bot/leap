@@ -477,15 +477,15 @@ private theorem release_values_src {o : Option InputId} {q rest : Cursor pureSig
   exact endEq
 
 -- A worker installs its job budget before running check_typed.
-private theorem workerEngine_new_normalize_budget_src {t : term.Terms} {frozen : Option term.Frozen}
+private theorem workerEngine_new_normalize_budget_src {cfg : limits.Config} {t : term.Terms} {frozen : Option term.Frozen}
     {ev : env.Environment} {ctx : synthetic.Context} {s : nbe.Store}
     {params : alloc.vec.Vec U32} {unsafeFlag partialFlag : Bool} {en : nbe.Engine}
     {q rest : Cursor pureSignature}
     (dead : ctx.live = false)
-    (run : let b := Twin.Body.Kernel.nbe.Engine.new t frozen ev ctx s params unsafeFlag partialFlag
+    (run : let b := Twin.Body.Kernel.nbe.Engine.new cfg t frozen ev ctx s params unsafeFlag partialFlag
       b.eval b.entry q = .ok (en, rest)) :
     ∃ budget, limits.Budget.unlimited = .ok budget ∧
-      nbe.Engine.new t frozen ev ctx s params unsafeFlag partialFlag =
+      nbe.Engine.new cfg t frozen ev ctx s params unsafeFlag partialFlag =
         .ok { en with budget := budget } := by
   dsimp only at run
   rw [Twin.Body.Kernel.nbe.Engine.new.eq_body] at run
@@ -556,12 +556,12 @@ private theorem workerEngine_new_normalize_budget_src {t : term.Terms} {frozen :
   refine ⟨budget, rfl, ?_⟩
   erw [bind_ok, bind_ok]
 
-private theorem workerEngine_new_key {t : term.Terms} {frozen : Option term.Frozen}
+private theorem workerEngine_new_key {cfg : limits.Config} {t : term.Terms} {frozen : Option term.Frozen}
     {ev : env.Environment} {ctx : synthetic.Context} {s : nbe.Store}
     {params : alloc.vec.Vec U32} {unsafeFlag partialFlag : Bool} {en : nbe.Engine}
     {q rest : Cursor pureSignature}
     (dead : ctx.live = false)
-    (run : let b := Twin.Body.Kernel.nbe.Engine.new t frozen ev ctx s params unsafeFlag partialFlag
+    (run : let b := Twin.Body.Kernel.nbe.Engine.new cfg t frozen ev ctx s params unsafeFlag partialFlag
       b.eval b.entry q = .ok (en, rest)) :
     en.s.verdict_known = ctx.known := by
   obtain ⟨_, _, source⟩ := workerEngine_new_normalize_budget_src dead run
@@ -758,7 +758,7 @@ private theorem workerFrozen_prefix {t : term.Terms} {fz : term.Frozen}
   exact ⟨workerBase_values_prefix hw.packed, workerBase_values_prefix hw.extra⟩
 
 /-- The selected store seeds the actual engine returned by the generated constructor. -/
-private theorem workerEngine_seedP {t : term.Terms} {fz : term.Frozen}
+private theorem workerEngine_seedP {cfg : limits.Config} {t : term.Terms} {fz : term.Frozen}
     {ev : env.Environment} {ctx : synthetic.Context} {rows : U32 → Option env.Decl} {s : nbe.Store}
     {params : alloc.vec.Vec U32} {unsafeFlag partialFlag : Bool} {en : nbe.Engine} {G : Ghost}
     {q rest : Cursor pureSignature}
@@ -770,7 +770,7 @@ private theorem workerEngine_seedP {t : term.Terms} {fz : term.Frozen}
     (store : StoreInv (staticWorld t ev ctx ctx.known) G s ev)
     (empty : ∀ lid, G.locals s.context.val lid = none)
     (key : s.verdict_known = ctx.known)
-    (run : let body := Twin.Body.Kernel.nbe.Engine.new t (some fz) ev ctx s params unsafeFlag partialFlag
+    (run : let body := Twin.Body.Kernel.nbe.Engine.new cfg t (some fz) ev ctx s params unsafeFlag partialFlag
       body.eval body.entry q = .ok (en, rest)) :
     OuterOK rows en ∧
       (∃ G' Δ, Inv (engineWorld en) G' Δ en ∧
@@ -780,7 +780,7 @@ private theorem workerEngine_seedP {t : term.Terms} {fz : term.Frozen}
       en.s.generation = s.generation ∧ en.locals.val = [] := by
   obtain ⟨sourceBudget, _, new⟩ := workerEngine_new_normalize_budget_src dead run
   let src := { en with budget := sourceBudget }
-  change nbe.Engine.new t (some fz) ev ctx s params unsafeFlag partialFlag = .ok src at new
+  change nbe.Engine.new cfg t (some fz) ev ctx s params unsafeFlag partialFlag = .ok src at new
   obtain ⟨sameT, sameEnv, sameCtx, knownRun, packedEq, extraEq, locals, _, keyOut, native, _, _⟩ :=
     engine_new_overlay_fields new
   have knownEq := Result.ok_injective (knownRun.symm.trans (known_new_nonlive dead))
@@ -1243,14 +1243,14 @@ private theorem workerAuthorized_stepP
   exact ⟨termsPhys, termsPre, backing, mapKeep, flat.of_mapKeep mapKeep, post.env, post.closed,
     holderOut, boundsOut, worldEq, storeInvOut, post.arenas, post.levelCells, post.nodes⟩
 
-private theorem workerEngine_new_replace_native_of_ne {t : term.Terms} {frozen : Option term.Frozen}
+private theorem workerEngine_new_replace_native_of_ne {cfg : limits.Config} {t : term.Terms} {frozen : Option term.Frozen}
     {ev : env.Environment} {ctx : synthetic.Context} {s : nbe.Store}
     {params : alloc.vec.Vec U32} {unsafeFlag partialFlag : Bool} {en : nbe.Engine}
     {known : nbe.Known} (vs : NativeVerdicts)
     (hknown : nbe.Known.new ev ctx = .ok known)
     (hne : s.verdict_known ≠ known)
-    (hnew : nbe.Engine.new t frozen ev ctx s params unsafeFlag partialFlag = .ok en) :
-    nbe.Engine.new t frozen ev ctx { s with native := vs } params unsafeFlag partialFlag = .ok en := by
+    (hnew : nbe.Engine.new cfg t frozen ev ctx s params unsafeFlag partialFlag = .ok en) :
+    nbe.Engine.new cfg t frozen ev ctx { s with native := vs } params unsafeFlag partialFlag = .ok en := by
   unfold nbe.Engine.new at hnew ⊢
   dsimp only at hnew ⊢
   rcases hls : s.last_scope with ⟨v, b, b1, scope⟩
@@ -1364,7 +1364,7 @@ private theorem workerEngine_new_replace_native_of_ne {t : term.Terms} {frozen :
       refine (bind_of_ok hkeep).trans ?_
       exact hnew
 
-private theorem workerEngine_seed_poolP {t : term.Terms} {fz : term.Frozen}
+private theorem workerEngine_seed_poolP {cfg : limits.Config} {t : term.Terms} {fz : term.Frozen}
     {ev : env.Environment} {ctx : synthetic.Context} {rows : U32 → Option env.Decl} {s : nbe.Store}
     {params : alloc.vec.Vec U32} {unsafeFlag partialFlag : Bool} {en : nbe.Engine} {G : Ghost}
     {q rest : Cursor pureSignature}
@@ -1376,7 +1376,7 @@ private theorem workerEngine_seed_poolP {t : term.Terms} {fz : term.Frozen}
     (storeVs : ∃ vs, StoreInv (staticWorld t ev ctx ctx.known) G { s with native := vs } ev)
     (empty : ∀ lid, G.locals s.context.val lid = none)
     (holder : HolderOK t ev s.verdict_known s.native)
-    (run : let body := Twin.Body.Kernel.nbe.Engine.new t (some fz) ev ctx s params unsafeFlag partialFlag
+    (run : let body := Twin.Body.Kernel.nbe.Engine.new cfg t (some fz) ev ctx s params unsafeFlag partialFlag
       body.eval body.entry q = .ok (en, rest)) :
     OuterOK rows en ∧
       (∃ G' Δ, Inv (engineWorld en) G' Δ en ∧
@@ -1400,7 +1400,7 @@ private theorem workerEngine_seed_poolP {t : term.Terms} {fz : term.Frozen}
   · obtain ⟨vs, hsinv⟩ := storeVs
     obtain ⟨sourceBudget, _, new⟩ := workerEngine_new_normalize_budget_src dead run
     let src := { en with budget := sourceBudget }
-    change nbe.Engine.new t (some fz) ev ctx s params unsafeFlag partialFlag = .ok src at new
+    change nbe.Engine.new cfg t (some fz) ev ctx s params unsafeFlag partialFlag = .ok src at new
     obtain ⟨sameT, sameEnv, sameCtx, knownRun, packedEq, extraEq, locals, _, keyOut, _, nativeEmpty, _⟩ :=
       engine_new_overlay_fields new
     have knownEq := Result.ok_injective (knownRun.symm.trans (known_new_nonlive dead))
@@ -1770,12 +1770,12 @@ theorem check_job_soundP
   exact check_declaration_soundP hrep hsafe hinv hj hidx he hsnapT hsnapE
     pool (.inr gen) legal (bodyAt_of run)
 
-private theorem workerEngine_new_phys_fields
+private theorem workerEngine_new_phys_fields {cfg : limits.Config}
     {t : term.Terms} {frozen : Option term.Frozen}
     {env : env.Environment} {context : synthetic.Context}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool}
     {en : nbe.Engine}
-    (hnew : nbe.Engine.new t frozen env context s params unsafe_ partial_ = .ok en) :
+    (hnew : nbe.Engine.new cfg t frozen env context s params unsafe_ partial_ = .ok en) :
     en.s.vals = s.vals ∧ en.s.u = s.u ∧ en.params = params ∧ en.failure = none := by
   unfold nbe.Engine.new at hnew
   rcases hls : s.last_scope with ⟨v, b, b1, scope⟩
@@ -8379,20 +8379,20 @@ theorem rep_release_checking_memoryP {o : Option InputId} {q : Cursor pureSignat
 end ReleaseMemory
 
 /-- A returning run of the raw query loop changes only its term store. -/
-theorem queryLoopRecordUpdate {s out : parse.Input} {params : alloc.vec.Vec U32}
+theorem queryLoopRecordUpdate {cfg : limits.Config} {s out : parse.Input} {params : alloc.vec.Vec U32}
     {qry : parse.query.Query} {n : Usize} {st : nbe.Store}
     {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
     {q rest : Cursor pureSignature}
-    (run : let b := Twin.Body.Kernel.parse.query.Input.query_loop0_loop0 s params qry n st
+    (run : let b := Twin.Body.Kernel.parse.query.Input.query_loop0_loop0 s params qry n st cfg
       b.eval b.entry q = .ok ((r, out), rest)) :
     out = { s with t := out.t } := by
   dsimp only at run
   rw [Twin.Body.Kernel.parse.query.Input.query_loop0_loop0.eq_body] at run
   refine Body.mutual_spec
-    (spec := fun (_ : Unit) (p : parse.Input × alloc.vec.Vec U32 × parse.query.Query × Usize × nbe.Store)
+    (spec := fun (_ : Unit) (p : parse.Input × alloc.vec.Vec U32 × parse.query.Query × Usize × nbe.Store × limits.Config)
       _ (result : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic) × parse.Input) _ =>
       result.2 = { p.1 with t := result.2.t }) _ ?_ () _ q (r, out) rest run
-  intro _ ⟨s, params, qry, n, store⟩ calls ih q result rest run
+  intro _ ⟨s, params, qry, n, store, c⟩ calls ih q result rest run
   dsimp only at run ⊢
   iterate 5 obtain ⟨_, _, _, run⟩ := MBody.evalWith_bind_ok run
   obtain ⟨wanted, _, run⟩ := bind_lift_ok run
@@ -8748,7 +8748,7 @@ private theorem queryLoopPost_of_step {s out : parse.Input} {t1 : term.Terms}
     exact hnext.answer a ha mq ma hqDen1 haDen
 
 /-- The query loop's body run on a legal cursor. -/
-theorem query_loop_simP
+theorem query_loop_simP {cfg : limits.Config}
     {o : Option InputId} {qc : Cursor pureSignature}
     {s s' : parse.Input}
     {k : Model.K}
@@ -8778,7 +8778,7 @@ theorem query_loop_simP
           scope_backend.Storage.has_free_at s.t.scope a = .ok false ∧
           scope_backend.Storage.has_free_at s.t.scope b = .ok false)
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) qc)
-    (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.query.Input.query_loop0_loop0 s params q n st) qc = .ok (r, s')) :
+    (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.query.Input.query_loop0_loop0 s params q n st cfg) qc = .ok (r, s')) :
     QueryLoopPost s s' k g q n ps r := by
   unfold bodyAt at hrun
   obtain ⟨⟨⟨r', s''⟩, rest0⟩, hrun, hret⟩ := bind_eq_ok hrun
@@ -8786,18 +8786,18 @@ theorem query_loop_simP
   subst r'; subst s''
   rw [Twin.Body.Kernel.parse.query.Input.query_loop0_loop0.eq_body] at hrun
   refine Body.mutual_spec
-    (spec := fun (_ : Unit) (p : parse.Input × alloc.vec.Vec U32 × parse.query.Query × Usize × nbe.Store)
+    (spec := fun (_ : Unit) (p : parse.Input × alloc.vec.Vec U32 × parse.query.Query × Usize × nbe.Store × limits.Config)
       (qc : Cursor pureSignature)
       (result : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic) × parse.Input)
       (_ : Cursor pureSignature) =>
       ∀ (k : Model.K) (g : RepGhost) (ps : List Model.Name) (kn : nbe.Known),
         FlushInput p.1 k g → SafeRowsFor p.1 k g → Model.Inv k → p.1.jobs.val = [] →
         List.Forall₂ (DenotesName p.1) p.2.1.val ps → ps.Nodup →
-        StorePhysOK p.2.2.2.2 p.1.t.scope p.1.env.names →
-        HolderOK p.1.t p.1.env p.2.2.2.2.verdict_known p.2.2.2.2.native →
+        StorePhysOK p.2.2.2.2.1 p.1.t.scope p.1.env.names →
+        HolderOK p.1.t p.1.env p.2.2.2.2.1.verdict_known p.2.2.2.2.1.native →
         nbe.Known.new p.1.env synthetic.Context.LIVE = .ok kn →
         KnownResolutions p.1.env synthetic.Context.LIVE kn →
-        QueryState g.rows p.1.env kn p.1.t p.2.2.2.2 →
+        QueryState g.rows p.1.env kn p.1.t p.2.2.2.2.1 →
         (match (generalizing := false) p.2.2.1 with
           | .Whnf e | .Infer e => e.val < termLen p.1.t.scope
           | .DefEq a b => a.val < termLen p.1.t.scope ∧ b.val < termLen p.1.t.scope) →
@@ -8808,9 +8808,9 @@ theorem query_loop_simP
               scope_backend.Storage.has_free_at p.1.t.scope b = .ok false) →
         AllReplies (LegalReply pureSessionProgram.closures o) qc →
         QueryLoopPost p.1 result.2 k g p.2.2.1 p.2.2.2.1 ps result.1)
-    _ ?_ () (s, params, q, n, st) qc (r, s') rest0 hrun
+    _ ?_ () (s, params, q, n, st, cfg) qc (r, s') rest0 hrun
     k g ps kn hrep hsafe hinv hquiesc hps hnd hst hhold hkn hkr hstate hqBound hnoFree hq
-  intro _ ⟨s, params, q, n, st⟩ calls ih qc ⟨r, out⟩ rest run
+  intro _ ⟨s, params, q, n, st, c⟩ calls ih qc ⟨r, out⟩ rest run
     k g ps kn hrep hsafe hinv hquiesc hps hnd hst hhold hkn hkr hstate hqBound hnoFree hleg
   dsimp only at run ⊢
   -- Step 1: core.mem.take s.t
@@ -8842,7 +8842,7 @@ theorem query_loop_simP
   subst he1
   let ck1 : check.Checker := { ck with en := { ck.en with native := .OnDemand } }
   let ck1₀ : check.Checker := { ck₀ with en := { ck₀.en with native := .OnDemand } }
-  have hqc : QueryChecker s.env params s.t st ck1₀ := ⟨v, ck₀, hClone, hNewSrc, rfl⟩
+  have hqc : QueryChecker s.env params s.t st ck1₀ := ⟨_, v, ck₀, hClone, hNewSrc, rfl⟩
   have hMod1 : EvalPollSim.CheckerEqModToken ck1 ck1₀ := by
     refine ⟨?_, hMod0.2⟩
     have h1 := hMod0.1
@@ -9105,7 +9105,7 @@ theorem query_loop_simP
       | DefEq a b =>
         exact ⟨has_free_at_of_extends hgrow2.2.2.1 hnoFree.1,
           has_free_at_of_extends hgrow2.2.2.1 hnoFree.2⟩
-    have hnext := ih () ({ s with t := t2 }, params, q, n, { ck2.en.s with native := hm1 })
+    have hnext := ih () ({ s with t := t2 }, params, q, n, { ck2.en.s with native := hm1 }, c)
       mid3 (r, out) rest (MBody.evalWith_call_ok run)
       k g ps kn hrep2 hsafe2 hinv hquiesc hps2 hnd hst2Phys hhold2' hkn hkr hstate2
       hqBound2 hnoFree2 hlegAfterAuth
@@ -9986,7 +9986,11 @@ finish_proof query_simP_proof := by
   obtain ⟨hm, hpool, run8⟩ := bind_lift_ok run7
   obtain ⟨store, qSt, stRun, run9⟩ := bind_body_ok run8
   obtain ⟨uSt, hqSt⟩ := body_prefix _ _ stRun
-  obtain ⟨uLoop, hloopTail⟩ := member_prefix hpre _ _ run9
+  obtain ⟨lim, qL, limRun, run9⟩ := MBody.evalWith_bind_ok run9
+  obtain ⟨tk, hqL⟩ := body_read_ok (MBody.evalWith_ofBody_ok limRun)
+  obtain ⟨uL, hloopL⟩ := member_prefix hpre _ _ run9
+  have hloopTail : qSt = (⟨.limitsDeclaring, (), lim, tk⟩ :: uL) ++ tail := by rw [hqL, hloopL]; rfl
+  set uLoop := (⟨.limitsDeclaring, (), lim, tk⟩ :: uL : Cursor pureSignature)
   have huAfterKn : uAfterKn = uSt ++ uLoop :=
     List.append_cancel_right (by simpa [List.append_assoc, hloopTail, hafterKn] using hqSt)
   subst huAfterKn
@@ -10007,8 +10011,10 @@ finish_proof query_simP_proof := by
   have hps3 := query_parameter_names_extend hframe3.growth hps1
   have hqBound3 := query_bound_of_terms_eq (qry := qry) (congrArg parse.Input.t same3) hqBound1
   have hloopBody := MBody.evalWith_ofBody_ok run9
+  have hlegL : AllReplies (LegalReply pureSessionProgram.closures o) uL :=
+    fun x hx => hlegLoop x (List.mem_cons_of_mem _ hx)
   have qlp := query_loop_simP hrep3 hsafe3 hinv1 hjobs3 hps3 hnd hstPhys hhold hkn hkr hstate
-    hqBound3 hnoFree3 hlegLoop (bodyAt_of (body_truncate _ (hloopTail ▸ hloopBody)))
+    hqBound3 hnoFree3 hlegL (bodyAt_of (body_truncate _ (hloopL ▸ hloopBody)))
   exact query_post_of_loop hfr13 hflushOK hrep3 hps3 hnd hqBound3 qlp
 
 /-- A query on a represented input, run on replies that obey the simple host's rules.

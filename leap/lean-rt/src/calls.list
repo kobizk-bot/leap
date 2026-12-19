@@ -183,6 +183,8 @@ Leap.mvarErrorHole as mvar_error_hole
 Leap.mvarErrorCustom as mvar_error_custom
 Leap.addMVarErrorInfos as add_mvar_error_infos
 Leap.runFrontendLinters as run_frontend_linters
+Leap.addLazyInfo as add_lazy_info
+Leap.takeForwardedLazyInfo as take_forwarded_lazy_info
 Lean.Elab.isAutoBoundImplicitLocalException? as is_auto_bound_implicit_local_exception
 Lean.Elab.macroAttribute as macro_attribute
 Lean.Elab.Tactic.tacticElabAttribute as tactic_elab_attribute

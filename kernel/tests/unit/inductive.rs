@@ -307,11 +307,11 @@ mod tests {
         let ty = block.types[0].constructors[0].signature.ty;
         input.declare(Declaration::Inductive(block)).unwrap();
         let terms = std::mem::take(&mut input.t);
-        let mut ck = Checker::with_safety(terms, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], true);
+        let mut ck = Checker::with_safety(crate::limits::Config::DEFAULT, terms, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], true);
         ck.infer_sort(ty, true).unwrap();
 
         let (terms, store) = ck.into_parts();
-        let mut ck = Checker::new(terms, &input.env, &crate::synthetic::Context::LIVE, store, vec![]);
+        let mut ck = Checker::new(crate::limits::Config::DEFAULT, terms, &input.env, &crate::synthetic::Context::LIVE, store, vec![]);
         let error = ck.infer_sort(ty, true).unwrap_err();
         assert!(error.to_string().contains("it uses unsafe declaration 'Negative'"), "{error}");
     }
@@ -459,10 +459,10 @@ mod tests {
         // the block's rules, and not under the rule-free recursor.
         replace(&mut input, recs[0].clone());
         let mut checks = Store::default();
-        check_computation_rules(&mut input, &mut checks, &recs).unwrap();
+        check_computation_rules(&mut input, crate::limits::Config::DEFAULT, &mut checks, &recs).unwrap();
         replace(&mut input, without_rules(&recs).remove(0));
         checks = Store::default();
-        let error = check_computation_rules(&mut input, &mut checks, &recs).unwrap_err().to_string();
+        let error = check_computation_rules(&mut input, crate::limits::Config::DEFAULT, &mut checks, &recs).unwrap_err().to_string();
         assert!(error.contains("mismatch"), "{error}");
     }
 
@@ -597,6 +597,7 @@ mod tests {
         let lam = input.t.node(Node::Lam(type_, prop));
         let erased = input.t.app(lam, n);
         let mut ck = Checker::new(
+            crate::limits::Config::DEFAULT,
             std::mem::take(&mut input.t),
             &input.env,
             &crate::synthetic::Context::LIVE,
@@ -780,6 +781,7 @@ mod tests {
         let mut input = Input::new(NonZeroUsize::MIN);
         let inds = [positivity_inductive(&mut input)];
         let mut ck = Checker::new(
+            crate::limits::Config::DEFAULT,
             std::mem::take(&mut input.t),
             &input.env,
             &crate::synthetic::Context::LIVE,
@@ -845,6 +847,7 @@ mod tests {
                 let field = input.t.node(Node::Pi(literal, prop));
                 let indexed = input.t.app(family, literal);
                 let mut ck = Checker::new(
+                    crate::limits::Config::DEFAULT,
                     std::mem::take(&mut input.t),
                     &input.env,
                     &crate::synthetic::Context::LIVE,
@@ -1007,7 +1010,7 @@ mod tests {
             params: 0,
             fields: 1,
         };
-        let mut ck = Checker::new(std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
+        let mut ck = Checker::new(crate::limits::Config::DEFAULT, std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
         let inds = [ind];
         let check = |ck: &mut Checker<'_>, ty, fields| {
             check_ctors(ck, &[original(ty)], &inds, &[], &[], one, &[tree], fields).map(|_| ())
@@ -1224,7 +1227,7 @@ mod tests {
             fields: 0,
         }];
         let mut checks = Store::default();
-        let error2 = generate_inner(&mut input2, &mut checks, &inds, &ctors, &[u_rec])
+        let error2 = generate_inner(&mut input2, crate::limits::Config::DEFAULT, &mut checks, &inds, &ctors, &[u_rec])
             .unwrap_err()
             .to_string();
         assert!(error2.contains("duplicate declaration U.mk"), "{error2}");
@@ -1433,7 +1436,7 @@ mod group_order_tests {
                 fields: c.fields as usize,
             };
             let mut checks = Store::default();
-            let mut nested = Nested::new(input, &mut checks, &[ind], &[ctor]).unwrap();
+            let mut nested = Nested::new(input, crate::limits::Config::DEFAULT, &mut checks, &[ind], &[ctor]).unwrap();
             nested.replace_ctors(input).unwrap();
             let heads = nested
                 .groups

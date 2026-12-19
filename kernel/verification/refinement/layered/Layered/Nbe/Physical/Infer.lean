@@ -4033,7 +4033,7 @@ private theorem infer_nat_branch
   obtain ⟨k, hnk, -⟩ := hN hk
   have hndW : W.node e = some (.Nat k) := hnk ▸ hndW0
   have hnf : ¬ HasFree W e := not_hasFree_of_leaf hndW trivial
-  iterate 5 obtain ⟨_, -, hcall⟩ := bind_eq_ok hcall
+  iterate 4 obtain ⟨_, -, hcall⟩ := bind_eq_ok hcall
   split at hcall
   · obtain ⟨⟨f, selfF⟩, hov, hcall⟩ := bind_eq_ok hcall
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
@@ -10165,8 +10165,7 @@ private theorem infer_natP_branch
   have hqN : AllReplies (LegalReply cl own) qN := by
     obtain ⟨u, rfl⟩ := body_prefix _ _ hnlT; exact allReplies_suffix hqP
   obtain ⟨i1, -, hcall⟩ := bind_lift_ok hcall
-  obtain ⟨i2, -, hcall⟩ := bind_lift_ok hcall
-  by_cases hbig : i1 > i2
+  by_cases hbig : i1 > en.config.nat_max_size
   · rw [evalWith_dite_pos hbig] at hcall
     obtain ⟨hcall, _⟩ := MBody.evalWith_lift_ok hcall
     obtain ⟨⟨f, selfF⟩, hov, hcall⟩ := bind_eq_ok hcall

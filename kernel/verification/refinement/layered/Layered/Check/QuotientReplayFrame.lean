@@ -11,9 +11,9 @@ open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Laye
 
 namespace Layered.Check
 
-private theorem quotient_checker_terms {t : term.Terms} {ev : env.Environment} {s : nbe.Store}
+private theorem quotient_checker_terms {cfg : limits.Config} {t : term.Terms} {ev : env.Environment} {s : nbe.Store}
     {params : alloc.vec.Vec U32} {ck : check.Checker}
-    (call : check.Checker.new t ev synthetic.Context.LIVE s params = Result.ok ck) :
+    (call : check.Checker.new cfg t ev synthetic.Context.LIVE s params = Result.ok ck) :
     ck.en.t = t := by
   unfold check.Checker.new check.Checker.with_safety at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -26,7 +26,7 @@ private theorem quotient_checker_result_terms {ck : check.Checker} {t : term.Ter
   unfold check.Checker.into_parts nbe.Engine.into_parts at call
   exact (Prod.mk.inj (Result.ok_injective call)).1.symm
 
-private theorem quotient_eq_terms {t t' start : term.Terms} {e : env.Environment}
+private theorem quotient_eq_terms {cfg : limits.Config} {t t' start : term.Terms} {e : env.Environment}
     {eq eu param a b : U32} {former ctor : env.Decl} {s : nbe.Store} {params : alloc.vec.Vec U32}
     {ck checked : check.Checker} {rest : nbe.Store}
     (store : StoreOK t.u.levels t.scope) (levels : LevelArenaWF t.u.levels) (inst : InstOK t)
@@ -35,7 +35,7 @@ private theorem quotient_eq_terms {t t' start : term.Terms} {e : env.Environment
     (family : env.Environment.get e a = Result.ok (.Ok former))
     (constructor : env.Environment.get e b = Result.ok (.Ok ctor))
     (level : term.Terms.level t (.Param param) = Result.ok (eu, start))
-    (fresh : check.Checker.new start e synthetic.Context.LIVE s params = Result.ok ck)
+    (fresh : check.Checker.new cfg start e synthetic.Context.LIVE s params = Result.ok ck)
     (accepted : quotient.check_eq ck eq eu former ctor = Result.ok (.Ok (), checked))
     (returned : check.Checker.into_parts checked = Result.ok (t', rest)) :
     StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
@@ -64,7 +64,7 @@ local macro "accept_quotient_guard " h:ident r:ident " unless " p:term : tactic 
    rw [ite_eq_right_of_eq_false _ _ (eq_false wrong)] at $h:ident))
 
 /-- The sort-check tail of `check_primitive`, from the term store the equality check leaves. -/
-private theorem quotient_primitive_finish {input output : parse.Input} {d : env.Decl}
+private theorem quotient_primitive_finish {cfg : limits.Config} {input output : parse.Input} {d : env.Decl}
     {kind : Str} {quot mk u v : U32} {eq : Option U32} {T : RawTerm}
     (type : RawTermDenotes (termCell input.t.scope) d.ty T)
     (start : term.Terms)
@@ -76,7 +76,7 @@ private theorem quotient_primitive_finish {input output : parse.Input} {d : env.
       let (taken, _) ← core.mem.take term.Terms.Insts.CoreDefaultDefault start
       let st ← nbe.Store.Insts.CoreDefaultDefault.default
       let ps ← alloc.vec.CloneVec.clone core.clone.CloneU32 d.params
-      let ck ← check.Checker.new taken input.env synthetic.Context.LIVE st ps
+      let ck ← check.Checker.new cfg taken input.env synthetic.Context.LIVE st ps
       let key ← lift (core.option.Option.unwrap_or eq 0#u32)
       let (verdict, checked) ← quotient.check_quotient_type ck d kind quot mk key u v
       let (returned, _) ← check.Checker.into_parts checked
@@ -85,7 +85,7 @@ private theorem quotient_primitive_finish {input output : parse.Input} {d : env.
       (base stage checked : check.Checker) (l : U32),
       T = quotSigRaw kind quot mk (eq.getD 0#u32) sourceLevel targetLevel ∧
       nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s ∧
-      check.Checker.new start input.env synthetic.Context.LIVE s ps = Result.ok base ∧
+      check.Checker.new cfg start input.env synthetic.Context.LIVE s ps = Result.ok base ∧
       Grown base stage ∧ ScopeOnly base.en.t stage.en.t ∧ stage.en.locals.val ≠ [] ∧
       StoreOK stage.en.t.u.levels stage.en.t.scope ∧ LevelArenaWF stage.en.t.u.levels ∧ InstOK stage.en.t ∧
       TermArenasExtend input.t.scope stage.en.t.scope ∧
@@ -123,13 +123,13 @@ private theorem quotient_primitive_finish {input output : parse.Input} {d : env.
 
 /-- The optional equality check of `check_primitive`: when it does not reject, it keeps the term
 store's physical facts and continues with its terms. -/
-private theorem quotient_eq_gate_accept {input : parse.Input} {t₁ : term.Terms} {eq : U32}
+private theorem quotient_eq_gate_accept {cfg : limits.Config} {input : parse.Input} {t₁ : term.Terms} {eq : U32}
     {eqGate : term.Terms × Option U32 ⊕ core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input}
     (store₁ : StoreOK t₁.u.levels t₁.scope) (wf₁ : LevelArenaWF t₁.u.levels) (inst₁ : InstOK t₁)
     (scope₁ : t₁.scope = input.t.scope)
     (rows : ∀ key row, env.Environment.get input.env key = Result.ok (.Ok row) →
       ∃ T, RawTermDenotes (termCell input.t.scope) row.ty T)
-    (eqRun : QPrim.eqGate input (some eq) t₁ = Result.ok eqGate)
+    (eqRun : QPrim.eqGate cfg input (some eq) t₁ = Result.ok eqGate)
     (rejects : ∀ {err : error_ast.Error error.Diagnostic} {state : parse.Input},
       eqGate = .inr (.Err err, state) → False) :
     ∃ t₄, eqGate = .inl (t₄, some eq) ∧ StoreOK t₄.u.levels t₄.scope ∧ LevelArenaWF t₄.u.levels ∧
@@ -200,9 +200,9 @@ private theorem quotient_eq_gate_accept {input : parse.Input} {t₁ : term.Terms
 -- The equality check inlines its nested row and safety guards.
 /-- A successful primitive check reaches the signature's actual sort checker
 with intact physical stores, including after the optional equality check. -/
-private theorem quotient_primitive_sort_trace {input output : parse.Input} {d : env.Decl}
+private theorem quotient_primitive_sort_trace {cfg : limits.Config} {input output : parse.Input} {d : env.Decl}
     {kind : Str} {quot mk : U32} {eq : Option U32}
-    (run : quotient.check_primitive input d kind quot mk eq = Result.ok (.Ok (), output))
+    (run : quotient.check_primitive cfg input d kind quot mk eq = Result.ok (.Ok (), output))
     (store : StoreOK input.t.u.levels input.t.scope) (levels : LevelArenaWF input.t.u.levels)
     (inst : InstOK input.t)
     (rows : ∀ key row, env.Environment.get input.env key = Result.ok (.Ok row) →
@@ -212,7 +212,7 @@ private theorem quotient_primitive_sort_trace {input output : parse.Input} {d : 
       (base stage checked : check.Checker) (l : U32),
       T = quotSigRaw kind quot mk (eq.getD 0#u32) u v ∧
       nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s ∧
-      check.Checker.new start input.env synthetic.Context.LIVE s ps = Result.ok base ∧
+      check.Checker.new cfg start input.env synthetic.Context.LIVE s ps = Result.ok base ∧
       Grown base stage ∧ ScopeOnly base.en.t stage.en.t ∧ stage.en.locals.val ≠ [] ∧
       StoreOK stage.en.t.u.levels stage.en.t.scope ∧ LevelArenaWF stage.en.t.u.levels ∧ InstOK stage.en.t ∧
       TermArenasExtend input.t.scope stage.en.t.scope ∧
@@ -279,9 +279,9 @@ private theorem quotient_primitive_sort_trace {input output : parse.Input} {d : 
 
 /-- A successful primitive check reaches the signature's actual sort checker
 with intact physical stores, including after the optional equality check. -/
-theorem quotient_primitive_sort_entry {input output : parse.Input} {d : env.Decl}
+theorem quotient_primitive_sort_entry {cfg : limits.Config} {input output : parse.Input} {d : env.Decl}
     {kind : Str} {quot mk : U32} {eq : Option U32}
-    (run : quotient.check_primitive input d kind quot mk eq = Result.ok (.Ok (), output))
+    (run : quotient.check_primitive cfg input d kind quot mk eq = Result.ok (.Ok (), output))
     (store : StoreOK input.t.u.levels input.t.scope) (levels : LevelArenaWF input.t.u.levels)
     (inst : InstOK input.t)
     (rows : ∀ key row, env.Environment.get input.env key = Result.ok (.Ok row) →
@@ -289,7 +289,7 @@ theorem quotient_primitive_sort_entry {input output : parse.Input} {d : env.Decl
     {T : RawTerm} (type : RawTermDenotes (termCell input.t.scope) d.ty T) :
     ∃ start s ps base stage checked l,
       nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s ∧
-      check.Checker.new start input.env synthetic.Context.LIVE s ps = Result.ok base ∧
+      check.Checker.new cfg start input.env synthetic.Context.LIVE s ps = Result.ok base ∧
       Grown base stage ∧ ScopeOnly base.en.t stage.en.t ∧ stage.en.locals.val ≠ [] ∧
       StoreOK stage.en.t.u.levels stage.en.t.scope ∧ LevelArenaWF stage.en.t.u.levels ∧ InstOK stage.en.t ∧
       TermArenasExtend input.t.scope stage.en.t.scope ∧
@@ -302,9 +302,9 @@ theorem quotient_primitive_sort_entry {input output : parse.Input} {d : env.Decl
 
 /-- The replay wrapper can intern a spelling before checking an eliminator.
 That step keeps the declaration reads and the same term operands. -/
-theorem replayed_quotient_sort_entry {input output : parse.Input} {d : env.Decl} {display : U32}
+theorem replayed_quotient_sort_entry {cfg : limits.Config} {input output : parse.Input} {d : env.Decl} {display : U32}
     {prior : U32 → Option env.Decl}
-    (call : quotient.check_replayed input d display = Result.ok (.Ok (), output))
+    (call : quotientReplayedAt cfg input d display = Result.ok (.Ok (), output))
     (table : EnvRows input.env prior)
     (store : StoreOK input.t.u.levels input.t.scope) (levels : LevelArenaWF input.t.u.levels)
     (inst : InstOK input.t)
@@ -313,7 +313,7 @@ theorem replayed_quotient_sort_entry {input output : parse.Input} {d : env.Decl}
     {T : RawTerm} (type : RawTermDenotes (termCell input.t.scope) d.ty T) :
     ∃ e start s ps base stage checked l,
       nbe.Store.Insts.CoreDefaultDefault.default = Result.ok s ∧
-      check.Checker.new start e synthetic.Context.LIVE s ps = Result.ok base ∧
+      check.Checker.new cfg start e synthetic.Context.LIVE s ps = Result.ok base ∧
       Grown base stage ∧ ScopeOnly base.en.t stage.en.t ∧ stage.en.locals.val ≠ [] ∧
       StoreOK stage.en.t.u.levels stage.en.t.scope ∧ LevelArenaWF stage.en.t.u.levels ∧ InstOK stage.en.t ∧
       TermArenasExtend input.t.scope stage.en.t.scope ∧
@@ -400,9 +400,9 @@ theorem infer_sort_level_steps {ck checked : check.Checker} {e l : U32}
       exact ⟨inferred, normalized, type, whnf, ran, head, steps⟩
 
 /-- The accepted primitive's raw signature and the sort check in the actual checker world. -/
-theorem quotient_primitive_infer {input output : parse.Input} {d : env.Decl} {kind : Str}
+theorem quotient_primitive_infer {cfg : limits.Config} {input output : parse.Input} {d : env.Decl} {kind : Str}
     {quot mk : U32} {eq : Option U32} {rows : U32 → Option env.Decl}
-    (run : quotient.check_primitive input d kind quot mk eq = .ok (.Ok (), output))
+    (run : quotient.check_primitive cfg input d kind quot mk eq = .ok (.Ok (), output))
     (store : StoreOK input.t.u.levels input.t.scope) (levels : LevelArenaWF input.t.u.levels)
     (inst : InstOK input.t) (envOK : EnvOK input.t input.env synthetic.Context.LIVE rows)
     (closed : TermClosed input.t d.ty) :

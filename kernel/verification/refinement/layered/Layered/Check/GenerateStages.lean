@@ -23,7 +23,7 @@ variable {rows : U32 → Option env.Decl}
 /-- The first phase of `generate_inner` (`inductive.rs:997-1020`): over the input with its universe
 parameters interned, a checker at the captured context `ctx` and the selected store `s` checks the type
 formers and the constructors' parameter domains, and the formers are declared. -/
-theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+theorem generate_phase1 {cfg : limits.Config} {inp : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {ctx : synthetic.Context} {s : nbe.Store} {kn : nbe.Known} {W : World} {G : Ghost}
     (hokI : StoreOK inp.t.u.levels inp.t.scope) (hlwI : LevelArenaWF inp.t.u.levels) (hinstI : InstOK inp.t)
     (hEI : EnvOK inp.t inp.env synthetic.Context.LIVE rows)
@@ -38,7 +38,7 @@ theorem generate_phase1 {inp : parse.Input} {inds : Slice inductive.Ind} {ctors 
     {levels : alloc.vec.Vec U32} {t : term.Terms}
     (hpl : term.Terms.param_levels inp.t (alloc.vec.Vec.deref i0.d.params) = Result.ok (levels, t))
     {ck : check.Checker}
-    (hws : check.Checker.with_safety t inp.env ctx s i0.d.params i0.d.unsafe_ = Result.ok ck)
+    (hws : check.Checker.with_safety cfg t inp.env ctx s i0.d.params i0.d.unsafe_ = Result.ok ck)
     (native : NativeOK (engineWorld ck.en) ⟨s, inp.env⟩)
     {res : U32} {ils : alloc.vec.Vec U32} {ck1 : check.Checker} {params : alloc.vec.Vec U32}
     (hfd : inductive.check_formers_and_domains ck inds ctors i0.params (alloc.vec.Vec.new U32) =
@@ -255,7 +255,7 @@ theorem stage_store_inv {W W' : World} {G : Ghost} {s s' : nbe.Store} {ev : env.
 /-- A stage's continuing checker over the store `stage_store` selected from the previous checker's
 store: its engine satisfies `Inv` and `OuterOK` in a world extending the previous checker's, with the
 previous ghost locals at a retained generation and none at a new one. -/
-theorem phase_selected {rows rows' : U32 → Option env.Decl} {ck ck2 : check.Checker} {G : Ghost} {Δ : Ctx}
+theorem phase_selected {cfg : limits.Config} {rows rows' : U32 → Option env.Decl} {ck ck2 : check.Checker} {G : Ghost} {Δ : Ctx}
     {ev' : env.Environment} {ctx' : synthetic.Context} {s' : nbe.Store} {inp : parse.Input} {rest : nbe.Store}
     {params : alloc.vec.Vec U32} {unsafe_ : Bool}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
@@ -268,7 +268,7 @@ theorem phase_selected {rows rows' : U32 → Option env.Decl} {ck ck2 : check.Ch
     (nativeOld : synthetic.Context.impl.known ctx' = Result.ok ck.en.s.verdict_known →
       NativeOK (engineWorld ck2.en) ⟨ck.en.s, ev'⟩)
     (hNat : ∀ n, (engineWorld ck2.en).authorized n → NatReservedOK (engineWorld ck2.en))
-    (h : check.Checker.continuing ck.en.t ev' ctx' s' params unsafe_ ck.en.locals ck.en.local_binders = Result.ok ck2) :
+    (h : check.Checker.continuing cfg ck.en.t ev' ctx' s' params unsafe_ ck.en.locals ck.en.local_binders = Result.ok ck2) :
     ∃ G' Δ', Inv (engineWorld ck2.en) G' Δ' ck2.en ∧ OuterOK rows' ck2.en ∧
       WorldExtends (engineWorld ck.en) (engineWorld ck2.en) ∧ (G'.locals = G.locals ∨ G'.locals = Ghost.init.locals) ∧
       ck2.en.locals = ck.en.locals ∧ ck2.en.local_binders = ck.en.local_binders ∧ ck2.en.t = ck.en.t ∧
@@ -291,7 +291,7 @@ theorem phase_selected {rows rows' : U32 → Option env.Decl} {ck ck2 : check.Ch
   · exact .inr hGl
 /-- A stage's fresh checker over the store `stage_store` selected from the previous checker's store,
 at grown terms: its engine satisfies `Inv` and `OuterOK` in a world extending the previous checker's. -/
-theorem phase_selected_fresh {rows rows' : U32 → Option env.Decl} {ck ck2 : check.Checker} {G : Ghost} {Δ : Ctx}
+theorem phase_selected_fresh {cfg : limits.Config} {rows rows' : U32 → Option env.Decl} {ck ck2 : check.Checker} {G : Ghost} {Δ : Ctx}
     {t' : term.Terms} {ev' : env.Environment} {ctx' : synthetic.Context} {s' : nbe.Store} {inp : parse.Input} {rest : nbe.Store}
     {params : alloc.vec.Vec U32} {unsafe_ : Bool}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
@@ -306,7 +306,7 @@ theorem phase_selected_fresh {rows rows' : U32 → Option env.Decl} {ck ck2 : ch
     (nativeOld : synthetic.Context.impl.known ctx' = Result.ok ck.en.s.verdict_known →
       NativeOK (engineWorld ck2.en) ⟨ck.en.s, ev'⟩)
     (hNat : ∀ n, (engineWorld ck2.en).authorized n → NatReservedOK (engineWorld ck2.en))
-    (h : check.Checker.with_safety t' ev' ctx' s' params unsafe_ = Result.ok ck2) :
+    (h : check.Checker.with_safety cfg t' ev' ctx' s' params unsafe_ = Result.ok ck2) :
     ∃ G' Δ', Inv (engineWorld ck2.en) G' Δ' ck2.en ∧ OuterOK rows' ck2.en ∧
       WorldExtends (engineWorld ck.en) (engineWorld ck2.en) ∧ StoreInv (engineWorld ck2.en) G' ck2.en.s ev' ∧
       ck2.en.t = t' ∧ ck2.en.env = ev' ∧ ck2.en.context = ctx' ∧ ck2.en.known = ck.en.known ∧
@@ -353,7 +353,7 @@ its engine satisfies `Inv` and `OuterOK` in its own world, at the context's know
 ghost, with no relation to the previous checker's world. No reopened local is materialized at entry; the
 stage's run materializes a local on first use by evaluating its source type in the stage's own store and
 world, which is all the invariant asks of a local (`OpenLocalsOK`). -/
-theorem phase_selected_reset {rows rows' : U32 → Option env.Decl} {ck ck2 : check.Checker}
+theorem phase_selected_reset {cfg : limits.Config} {rows rows' : U32 → Option env.Decl} {ck ck2 : check.Checker}
     {ev' : env.Environment} {ctx' : synthetic.Context} {s' : nbe.Store} {inp : parse.Input} {rest : nbe.Store}
     {params : alloc.vec.Vec U32} {unsafe_ : Bool} {kn' : nbe.Known} {g : U64}
     (ho : OuterOK rows ck.en) (hE' : EnvOK ck.en.t ev' ctx' rows')
@@ -364,7 +364,7 @@ theorem phase_selected_reset {rows rows' : U32 → Option env.Decl} {ck ck2 : ch
     (nativeOld : synthetic.Context.impl.known ctx' = Result.ok ck.en.s.verdict_known →
       NativeOK (engineWorld ck2.en) ⟨ck.en.s, ev'⟩)
     (hNat : ∀ n, (engineWorld ck2.en).authorized n → NatReservedOK (engineWorld ck2.en))
-    (h : check.Checker.continuing ck.en.t ev' ctx' s' params unsafe_ ck.en.locals ck.en.local_binders = Result.ok ck2) :
+    (h : check.Checker.continuing cfg ck.en.t ev' ctx' s' params unsafe_ ck.en.locals ck.en.local_binders = Result.ok ck2) :
     ∃ G' Δ', Inv (engineWorld ck2.en) G' Δ' ck2.en ∧ OuterOK rows' ck2.en ∧ G'.locals = Ghost.init.locals ∧
       ck2.en.locals = ck.en.locals ∧ ck2.en.local_binders = ck.en.local_binders ∧ ck2.en.t = ck.en.t ∧
       ck2.en.env = ev' ∧ ck2.en.context = ctx' ∧ ck2.en.known = kn' ∧ ck2.gadgets = none ∧
@@ -381,7 +381,7 @@ theorem phase_selected_reset {rows rows' : U32 → Option env.Decl} {ck ck2 : ch
 /-- A stage's fresh checker over the store `stage_store` selected at a context of a new generation: its
 engine satisfies `Inv` and `OuterOK` in its own world, at the context's known record, under the initial
 ghost. -/
-theorem phase_selected_fresh_reset {rows' : U32 → Option env.Decl} {ck ck2 : check.Checker}
+theorem phase_selected_fresh_reset {cfg : limits.Config} {rows' : U32 → Option env.Decl} {ck ck2 : check.Checker}
     {t' : term.Terms} {ev' : env.Environment} {ctx' : synthetic.Context} {s' : nbe.Store} {inp : parse.Input} {rest : nbe.Store}
     {params : alloc.vec.Vec U32} {unsafe_ : Bool} {kn' : nbe.Known} {g : U64}
     (hok : StoreOK t'.u.levels t'.scope) (hlw : LevelArenaWF t'.u.levels) (hinst : InstOK t')
@@ -392,7 +392,7 @@ theorem phase_selected_fresh_reset {rows' : U32 → Option env.Decl} {ck ck2 : c
     (nativeOld : synthetic.Context.impl.known ctx' = Result.ok ck.en.s.verdict_known →
       NativeOK (engineWorld ck2.en) ⟨ck.en.s, ev'⟩)
     (hNat : ∀ n, (engineWorld ck2.en).authorized n → NatReservedOK (engineWorld ck2.en))
-    (h : check.Checker.with_safety t' ev' ctx' s' params unsafe_ = Result.ok ck2) :
+    (h : check.Checker.with_safety cfg t' ev' ctx' s' params unsafe_ = Result.ok ck2) :
     ∃ G' Δ', Inv (engineWorld ck2.en) G' Δ' ck2.en ∧ OuterOK rows' ck2.en ∧
       StoreInv (engineWorld ck2.en) G' ck2.en.s ev' ∧
       ck2.en.t = t' ∧ ck2.en.env = ev' ∧ ck2.en.context = ctx' ∧ ck2.en.known = kn' ∧

@@ -137,11 +137,24 @@ pub enum Tree {
 /// Hole assignments saved with a speculative elaboration. A snapshot shares the existing tree bodies.
 pub type InfoAssignment = im::HashMap<u32, std::rc::Rc<Tree>, rustc_hash::FxBuildHasher>;
 
+/// The trees of an asynchronous theorem's proof a frozen tree has as the hole named `.0` (`elabAsync`'s
+/// `lazyAssignment`).
+#[derive(Clone)]
+pub struct LazyBody(pub lean_rt::obj::Obj<lean_rt::views::Name>, pub LeanTree);
+
+impl std::fmt::Debug for LazyBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "LazyBody({:?})", self.1)
+    }
+}
+
 /// `InfoState`: the trees of the node being recorded, and the trees of holes filled in.
 #[derive(Clone, Debug)]
 pub struct State {
     pub enabled: bool,
     pub assignment: InfoAssignment,
+    /// The proof trees of the asynchronous theorems whose holes the frozen trees have, filled once read.
+    pub lazy: Vec<LazyBody>,
     pub trees: Vec<Tree>,
     /// The trees of the enclosing nodes being recorded, set aside for their children's.
     pub frames: Vec<Vec<Tree>>,
@@ -152,7 +165,7 @@ pub struct State {
 
 impl Default for State {
     fn default() -> Self {
-        State { enabled: true, assignment: Default::default(), trees: Vec::new(), frames: Vec::new(), tactic_elaborator: None }
+        State { enabled: true, assignment: Default::default(), lazy: Vec::new(), trees: Vec::new(), frames: Vec::new(), tactic_elaborator: None }
     }
 }
 
@@ -605,7 +618,7 @@ impl<C: Core> Elab<C> {
                 t => Tree::Context(Context::Command, Box::new(t.substitute(&holes))),
             }));
         }
-        let mut frozen = match self.lean_meta_info_trees(&trees, &holes) {
+        let mut frozen = match self.lean_meta_info_trees_lazy(&trees, &holes) {
             Some(Ok(ts)) => ts.into_iter().map(Tree::Frozen).collect::<Vec<_>>().into_iter(),
             Some(Err(m)) => panic!("{m}"),
             None => Vec::new().into_iter(),

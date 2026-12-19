@@ -54,6 +54,7 @@ mod tests {
     /// An engine over an empty environment.
     fn engine(environment: &Environment) -> Engine<'_> {
         Engine::new(
+            crate::limits::Config::DEFAULT,
             Terms::new(),
             None,
             environment,
@@ -125,7 +126,7 @@ mod tests {
         let literal = input.t.app(s, literal);
         input.declare(Declaration::Definition { signature: signature(two, nt), value: literal, hints: crate::env::Hints::Regular(1), safety: Safety::Safe }).unwrap();
         input.flush().unwrap();
-        let mut en = Engine::new(std::mem::take(&mut input.t), None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
+        let mut en = Engine::new(crate::limits::Config::DEFAULT, std::mem::take(&mut input.t), None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let unfolded = en.named(two, &[]);
         let value = en.eval(ROOT, literal).ok().unwrap();
         en.budget = crate::limits::Budget::from(crate::limits::Limits::spent());
@@ -143,6 +144,7 @@ mod tests {
         let wrapper = input.env.name("wrappedSucc");
         let opaque = input.env.name("opaqueNat");
         let mut en = Engine::new(
+            crate::limits::Config::DEFAULT,
             std::mem::take(&mut input.t), None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
         );
         let succ = en.named(input.env.name_map()["Nat.succ"], &[]);
@@ -205,11 +207,11 @@ mod tests {
         input.read(crate::fixtures::text!("tests/nat-init").as_bytes(), None).unwrap();
         let huge = 1u64 << 32;
         for (op, base, count, reason) in [
-            ("Nat.pow", 2u64, NUMERAL_MAX_BYTES / 8 + 1, "maximum numeral size"),
+            ("Nat.pow", 2u64, crate::limits::DEFAULT_NAT_MAX_SIZE / 8 + 1, "maximum numeral size; increase the LEAN_NAT_MAX_SIZE environment variable to allow it"),
             ("Nat.pow", 2, huge, "32-bit unsigned integer"),
             ("Nat.pow", 1, huge, "32-bit unsigned integer"),
             ("Nat.pow", 0, huge, "32-bit unsigned integer"),
-            ("Nat.shiftLeft", 1, (NUMERAL_MAX_BYTES - 8) * 8, "size exceeds the maximum"),
+            ("Nat.shiftLeft", 1, (crate::limits::DEFAULT_NAT_MAX_SIZE - 8) * 8, "size exceeds the maximum; increase the LEAN_NAT_MAX_SIZE environment variable to allow it"),
             ("Nat.shiftLeft", 1, huge, "32-bit unsigned integer"),
         ] {
             let f = input.t.constant(input.env.name_map()[op], &[]);
@@ -236,6 +238,7 @@ mod tests {
         let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
         input.read(crate::fixtures::text!("tests/nat-init").as_bytes(), None).unwrap();
         let mut engine = Engine::new(
+            crate::limits::Config::DEFAULT,
             std::mem::take(&mut input.t), None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
         );
         let zero = engine.nat(BigUint::zero());
@@ -261,6 +264,7 @@ mod tests {
         let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
         input.read(crate::fixtures::text!("tests/nat-init").as_bytes(), None).unwrap();
         let mut engine = Engine::new(
+            crate::limits::Config::DEFAULT,
             std::mem::take(&mut input.t), None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
         );
         let (add, modulo) = (input.env.name_map()["Nat.add"], input.env.name_map()["Nat.mod"]);
@@ -345,7 +349,7 @@ mod tests {
         let literal = t.node(Node::Str(Arc::new(String::new())));
         let rec_expr = t.constant(rec, &[]);
         let call = t.app(rec_expr, literal);
-        let mut en = Engine::new(t, None, env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
+        let mut en = Engine::new(crate::limits::Config::DEFAULT, t, None, env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let call = en.eval_term(call).unwrap();
         let Val::Neutral(Head::Const(_, ls, _), sp) = en.view().val(call) else { unreachable!() };
         en.iota(rec, ls, sp).ok().expect("iota verdict").is_none()
@@ -422,6 +426,199 @@ mod tests {
     }
 
     #[test]
+    fn small_limit_successor_scan_and_pending_addition_peak_checks() {
+        let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
+        input.read(crate::fixtures::text!("tests/nat-init").as_bytes(), None).unwrap();
+        let wrapper = input.env.name("wrappedSucc");
+        let rec = input.env.name("rec");
+        let add = input.env.name_map()["Nat.add"];
+        let succ_name = input.env.name_map()["Nat.succ"];
+        let zero_name = input.env.name_map()["Nat.zero"];
+
+        let mut terms = std::mem::take(&mut input.t);
+
+        // Limits below 8 bytes reject any computed scalar numeral, including Nat.succ Nat.zero,
+        // without stamping visited nodes so repeated attempts still fail.
+        for limit in [0u64, 7] {
+            let mut en = Engine::new(
+                crate::limits::Config { nat_max_size: limit, ..crate::limits::Config::DEFAULT }, terms, None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
+            );
+            let succ = en.named(succ_name, &[]);
+            let zero = en.named(zero_name, &[]);
+            let lit_zero = en.nat(BigUint::zero());
+            let one_ctor = en.neutral_apply(succ, zero);
+            let two_ctor = en.neutral_apply(succ, one_ctor);
+            let succ_lit = en.apply(succ, lit_zero).unwrap();
+            assert!(matches!(en.view().val(succ_lit), Val::Neutral(..)), "limit {limit}: eager succ must not fold above limit");
+            for term in [one_ctor, two_ctor, succ_lit] {
+                for _ in 0..2 {
+                    let err = en.weak_head(term).unwrap_err();
+                    assert!(
+                        matches!(err, crate::error::Error::Unsupported(_))
+                            && err.to_string().contains("LEAN_NAT_MAX_SIZE"),
+                        "limit {limit}: {err}"
+                    );
+                    let slot = &en.s.vals[term.0 as usize];
+                    assert_eq!((slot.red, slot.whnf_or_domain), (NONE, NONE));
+                }
+            }
+            // Pending shared-RHS addition checks its peak before stamping even for 0 + 0.
+            let plus = en.push(Val::Neutral(Head::Const(add, List(0), Class::Definition), 0));
+            let recursor = Val::Neutral(Head::Const(rec, List(0), Class::Recursor), 0);
+            let child = en.push(recursor);
+            en.s.vals[child.0 as usize].red = lit_zero.0;
+            let f = en.neutral_apply(plus, child);
+            let application = en.neutral_apply(f, lit_zero);
+            let root = en.push(recursor);
+            en.s.vals[root.0 as usize].red = application.0;
+            en.in_whnf = true;
+            for _ in 0..2 {
+                assert!(en.increment_operand(root, add, lit_zero).is_err());
+                en.failure = None;
+                assert_eq!(en.s.vals[child.0 as usize].whnf_or_domain, NONE);
+                assert_eq!(en.s.vals[application.0 as usize].red, NONE);
+                assert_eq!(en.s.vals[root.0 as usize].whnf_or_domain, NONE);
+            }
+            terms = en.into_parts().0;
+        }
+
+        // At limit 8, u64::MAX fits (8 bytes) while 2^64 (16 bytes) overflows in eager succ,
+        // wrapped successor scans, and multi-step pending additions.
+        {
+            let mut en = Engine::new(
+                crate::limits::Config { nat_max_size: 8, ..crate::limits::Config::DEFAULT }, terms, None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
+            );
+            let succ = en.named(succ_name, &[]);
+            let wrapped = en.push(Val::Neutral(Head::Const(wrapper, List(0), Class::Definition), 0));
+            en.s.unfolded.insert((wrapper, List(0)), succ);
+            let max_minus_1 = en.nat(BigUint::from(u64::MAX - 1));
+            let folded_max = en.apply(succ, max_minus_1).unwrap();
+            assert_eq!(en.view().nat_value(folded_max), Some(&BigUint::from(u64::MAX)));
+            let over = en.apply(succ, folded_max).unwrap();
+            assert!(matches!(en.view().val(over), Val::Neutral(..)));
+            for _ in 0..2 {
+                assert!(en.weak_head(over).is_err());
+                let slot = &en.s.vals[over.0 as usize];
+                assert_eq!((slot.red, slot.whnf_or_domain), (NONE, NONE));
+            }
+            let base = en.nat(BigUint::from(u64::MAX - 2));
+            let s1 = en.neutral_apply(wrapped, base);
+            let s2 = en.neutral_apply(wrapped, s1);
+            let s3 = en.neutral_apply(wrapped, s2);
+            for _ in 0..2 {
+                assert!(en.weak_head(s3).is_err());
+                for node in [s1, s2, s3] {
+                    let slot = &en.s.vals[node.0 as usize];
+                    assert_eq!(slot.whnf_or_domain, NONE);
+                }
+            }
+            // Pending addition: first partial sum fits (u64::MAX - 1), second overflows (2^64 + 1).
+            let plus = en.push(Val::Neutral(Head::Const(add, List(0), Class::Definition), 0));
+            let recursor = Val::Neutral(Head::Const(rec, List(0), Class::Recursor), 0);
+            let two = en.nat(BigUint::from(2u32));
+            let child = en.push(recursor);
+            let start = en.nat(BigUint::from(u64::MAX - 3));
+            en.s.vals[child.0 as usize].red = start.0;
+            let f1 = en.neutral_apply(plus, child);
+            let app1 = en.neutral_apply(f1, two);
+            let mid = en.push(recursor);
+            en.s.vals[mid.0 as usize].red = app1.0;
+            let f2 = en.neutral_apply(plus, mid);
+            let app2 = en.neutral_apply(f2, two);
+            let root = en.push(recursor);
+            en.s.vals[root.0 as usize].red = app2.0;
+            en.in_whnf = true;
+            for _ in 0..2 {
+                assert!(en.increment_operand(root, add, two).is_err());
+                en.failure = None;
+                for node in [child, mid, root] {
+                    assert_eq!(en.s.vals[node.0 as usize].whnf_or_domain, NONE);
+                }
+                for app in [app1, app2] {
+                    assert_eq!(en.s.vals[app.0 as usize].red, NONE);
+                }
+            }
+            // Fitting two-step pending addition reaches u64::MAX exactly.
+            let child_ok = en.push(recursor);
+            let start_ok = en.nat(BigUint::from(u64::MAX - 4));
+            en.s.vals[child_ok.0 as usize].red = start_ok.0;
+            let g1 = en.neutral_apply(plus, child_ok);
+            let a1 = en.neutral_apply(g1, two);
+            let mid_ok = en.push(recursor);
+            en.s.vals[mid_ok.0 as usize].red = a1.0;
+            let g2 = en.neutral_apply(plus, mid_ok);
+            let a2 = en.neutral_apply(g2, two);
+            let root_ok = en.push(recursor);
+            en.s.vals[root_ok.0 as usize].red = a2.0;
+            assert_eq!(en.increment_operand(root_ok, add, two).ok().flatten(), Some(BigUint::from(u64::MAX)));
+            terms = en.into_parts().0;
+        }
+
+        // At limit 16, check pow/shiftLeft estimate boundaries and unchecked ops at limit 0.
+        {
+            let mut en = Engine::new(
+                crate::limits::Config { nat_max_size: 16, ..crate::limits::Config::DEFAULT }, terms, None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
+            );
+            for op_name in ["Nat.pow", "Nat.shiftLeft", "Nat.add", "Nat.mul"] {
+                let op = input.env.name_map()[op_name];
+                assert!(crate::native::authorized(&mut en.t, &input.env, &crate::synthetic::Context::LIVE, &mut en.s.native, op));
+            }
+            let call = |en: &mut Engine<'_>, op: &str, a: BigUint, b: BigUint| {
+                let f = en.named(input.env.name_map()[op], &[]);
+                let av = en.nat(a);
+                let bv = en.nat(b);
+                let p = en.neutral_apply(f, av);
+                let e = en.neutral_apply(p, bv);
+                let Val::Neutral(_, sp) = en.view().val(e) else { unreachable!() };
+                en.native_arithmetic(input.env.name_map()[op], sp, true)
+            };
+            assert!(call(&mut en, "Nat.pow", BigUint::from(2u32), BigUint::from(2u32)).is_ok());
+            assert!(call(&mut en, "Nat.pow", BigUint::from(2u32), BigUint::from(3u32)).is_err());
+            let Failure::Error(err) = en.take_failure() else { panic!("expected Error failure") };
+            assert!(err.to_string().contains("Nat.pow") && err.to_string().contains("LEAN_NAT_MAX_SIZE"), "{err}");
+            assert!(call(&mut en, "Nat.shiftLeft", BigUint::one(), BigUint::from(56u32)).is_ok());
+            assert!(call(&mut en, "Nat.shiftLeft", BigUint::one(), BigUint::from(64u32)).is_err());
+            en.failure = None;
+            let max_16 = (BigUint::one() << 128usize) - BigUint::one();
+            assert!(call(&mut en, "Nat.add", max_16.clone(), BigUint::zero()).is_ok());
+            assert!(call(&mut en, "Nat.add", max_16, BigUint::one()).is_err());
+            en.failure = None;
+            terms = en.into_parts().0;
+        }
+        {
+            let mut en = Engine::new(
+                crate::limits::Config { nat_max_size: 0, ..crate::limits::Config::DEFAULT }, terms, None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
+            );
+            for op_name in ["Nat.pow", "Nat.shiftLeft", "Nat.div", "Nat.mod", "Nat.sub"] {
+                let op = input.env.name_map()[op_name];
+                assert!(crate::native::authorized(&mut en.t, &input.env, &crate::synthetic::Context::LIVE, &mut en.s.native, op));
+            }
+            let call = |en: &mut Engine<'_>, op: &str, a: u32, b: u32| {
+                let f = en.named(input.env.name_map()[op], &[]);
+                let av = en.nat(BigUint::from(a));
+                let bv = en.nat(BigUint::from(b));
+                let p = en.neutral_apply(f, av);
+                let e = en.neutral_apply(p, bv);
+                let Val::Neutral(_, sp) = en.view().val(e) else { unreachable!() };
+                en.native_arithmetic(input.env.name_map()[op], sp, true)
+            };
+            // Stock does not check Nat.pow when base <= 1 or exp == 0, Nat.shiftLeft when a == 0, or div/mod.
+            assert!(call(&mut en, "Nat.pow", 0, 5).is_ok());
+            assert!(call(&mut en, "Nat.pow", 1, 5).is_ok());
+            assert!(call(&mut en, "Nat.pow", 2, 0).is_ok());
+            assert!(call(&mut en, "Nat.pow", 2, 1).is_err());
+            en.failure = None;
+            assert!(call(&mut en, "Nat.shiftLeft", 0, 100).is_ok());
+            assert!(call(&mut en, "Nat.shiftLeft", 1, 0).is_err());
+            en.failure = None;
+            assert!(call(&mut en, "Nat.div", 10, 3).is_ok());
+            assert!(call(&mut en, "Nat.mod", 10, 3).is_ok());
+            assert!(call(&mut en, "Nat.sub", 1, 1).is_err());
+            en.failure = None;
+        }
+    }
+
+    #[test]
     fn pending_increment_stamps_and_fallback_follow_the_operand_result() {
         let mut environment = Environment::new();
         let add = environment.name("add");
@@ -431,7 +628,7 @@ mod tests {
         let seven = terms.node(Node::Nat(BigUint::from(7u32).into()));
         let body = terms.node(Node::Lam(ty, seven));
         let function = terms.node(Node::Lam(ty, body));
-        let mut en = Engine::new(terms, None, &environment, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
+        let mut en = Engine::new(crate::limits::Config::DEFAULT, terms, None, &environment, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let fallback = en.eval(ROOT, function).ok().unwrap();
         en.s.unfolded.insert((add, List(0)), fallback);
         let plus = en.push(Val::Neutral(Head::Const(add, List(0), Class::Definition), 0));
@@ -468,7 +665,7 @@ mod tests {
     #[test]
     fn nested_type_comparison_aborts_an_exhausted_argument_probe() {
         let env = Environment::new();
-        let mut en = Engine::new(Terms::new(), None, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
+        let mut en = Engine::new(crate::limits::Config::DEFAULT, Terms::new(), None, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let prop = en.sort(0);
         let one = en.s.u.succ(0);
         let type_ = en.sort(one);
@@ -490,6 +687,7 @@ mod tests {
     fn lambda_body_congruence_does_not_read_conversion_cache() {
         let environment = Environment::new();
         let mut engine = Engine::new(
+            crate::limits::Config::DEFAULT,
             Terms::new(),
             None,
             &environment,
@@ -533,6 +731,7 @@ mod tests {
         let (fork, lease) = terms.fork_leased();
         let frozen = fork.frozen();
         let mut engine = Engine::new(
+            crate::limits::Config::DEFAULT,
             fork,
             Some(&frozen),
             &environment,
@@ -579,6 +778,7 @@ mod tests {
     fn value_failures_allocate_expressions_only_at_the_boundary() {
         let environment = Environment::new();
         let mut engine = Engine::new(
+            crate::limits::Config::DEFAULT,
             Terms::new(),
             None,
             &environment,
@@ -620,6 +820,7 @@ mod tests {
     fn diagnostic_readback_failures_retain_outer_binders() {
         let environment = Environment::new();
         let mut engine = Engine::new(
+            crate::limits::Config::DEFAULT,
             Terms::new(),
             None,
             &environment,
@@ -658,6 +859,7 @@ mod tests {
     fn sparse_cached_local_type_discards_unmentioned_rigid_captures() {
         let environment = Environment::new();
         let mut engine = Engine::new(
+            crate::limits::Config::DEFAULT,
             Terms::new(),
             None,
             &environment,
@@ -705,7 +907,7 @@ mod tests {
     #[test]
     fn diagnostics_read_only_mentioned_environment_cells() {
         let environment = Environment::new();
-        let mut engine = Engine::new(Terms::new(), None, &environment, &crate::synthetic::Context::LIVE, Store::default(), Vec::new(), false, false);
+        let mut engine = Engine::new(crate::limits::Config::DEFAULT, Terms::new(), None, &environment, &crate::synthetic::Context::LIVE, Store::default(), Vec::new(), false, false);
         let prop = engine.t.node(Node::Sort(0));
         let value = engine.sort(0);
         let env = engine.extend(ROOT, value);
@@ -775,6 +977,7 @@ mod tests {
     fn closedness_cache_tracks_immutable_graphs_and_is_cleared_with_values() {
         let environment = Environment::new();
         let mut engine = Engine::new(
+            crate::limits::Config::DEFAULT,
             Terms::new(),
             None,
             &environment,
@@ -819,6 +1022,7 @@ mod tests {
     fn exact_variables_follow_binders_lets_and_projections() {
         let environment = Environment::new();
         let mut engine = Engine::new(
+            crate::limits::Config::DEFAULT,
             Terms::new(),
             None,
             &environment,
@@ -855,6 +1059,7 @@ mod tests {
     fn sparse_environment_keys_preserve_referenced_values_and_universes() {
         let environment = Environment::new();
         let mut engine = Engine::new(
+            crate::limits::Config::DEFAULT,
             Terms::new(),
             None,
             &environment,
@@ -932,6 +1137,7 @@ mod tests {
     fn sparse_frames_preserve_only_support_across_boundaries_and_gaps() {
         let environment = Environment::new();
         let mut engine = Engine::new(
+            crate::limits::Config::DEFAULT,
             Terms::new(),
             None,
             &environment,
@@ -1002,6 +1208,7 @@ mod tests {
     fn sparse_key_caches_are_store_owned_accounted_and_cleared_before_id_reuse() {
         let environment = Environment::new();
         let mut engine = Engine::new(
+            crate::limits::Config::DEFAULT,
             Terms::new(),
             None,
             &environment,
@@ -1048,6 +1255,7 @@ mod tests {
     fn pruned_environment_cache_preserves_support_and_closedness_when_masks_change() {
         let environment = Environment::new();
         let mut engine = Engine::new(
+            crate::limits::Config::DEFAULT,
             Terms::new(), None, &environment, &crate::synthetic::Context::LIVE, Store::default(), Vec::new(), false, false,
         );
         let one = engine.nat(BigUint::one());
@@ -1082,7 +1290,7 @@ mod tests {
     fn structure_eta_at_a_local(input: &mut crate::parse::Input, n: Name) -> (bool, bool) {
         let ty = input.t.constant(n, &[]);
         let mut ck =
-            crate::check::Checker::new(std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
+            crate::check::Checker::new(crate::limits::Config::DEFAULT, std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
         let a = ck.local(ty, None, None);
         let b = ck.local(ty, None, None);
         let convertible = ck.defeq(a, b).unwrap();
@@ -1201,7 +1409,7 @@ mod tests {
         // Ex.mk.{0} P p projects a proof.
         let mk_zero = input.t.constant(mk, &[0]);
         let proved = input.t.apps(mk_zero, &[truth, proof]);
-        let mut ck = crate::check::Checker::new(std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
+        let mut ck = crate::check::Checker::new(crate::limits::Config::DEFAULT, std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
         let forged = ck.en.eval_term(forged).unwrap();
         assert!(ck.en.project(forged, ex, 0).is_err());
         let proved = ck.en.eval_term(proved).unwrap();
@@ -1234,7 +1442,7 @@ mod tests {
             levels.sort_unstable();
             levels.dedup();
         }
-        let mut ck = crate::check::Checker::new(t, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
+        let mut ck = crate::check::Checker::new(crate::limits::Config::DEFAULT, t, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
         let store = &mut ck.en.s.u;
         let zero = store.level(Univ::Zero);
         let one = store.level(Univ::Succ(zero));
@@ -1274,7 +1482,7 @@ mod tests {
     fn checked_field_projection(input: &mut crate::parse::Input, n: Name) -> bool {
         let ty = input.t.constant(n, &[]);
         let mut ck =
-            crate::check::Checker::new(std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
+            crate::check::Checker::new(crate::limits::Config::DEFAULT, std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
         let x = ck.local(ty, None, None);
         let xv = ck.en.eval_term(x).unwrap();
         let tv = ck.en.eval_term(ty).unwrap();
@@ -1380,7 +1588,7 @@ mod tests {
         let app_130 = t.node(Node::App(b0, b130));
         let app_150 = t.node(Node::App(b0, b150));
         t.freeze();
-        let mut en = Engine::new(t, None, &env_map, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
+        let mut en = Engine::new(crate::limits::Config::DEFAULT, t, None, &env_map, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let mut e = ROOT;
         let mut vals = Vec::new();
         let mut lv = 0;
@@ -1453,7 +1661,7 @@ mod tests {
         let env_map = Environment::new();
         let prop = t.node(Node::Sort(0));
         t.freeze();
-        let mut en = Engine::new(t, None, &env_map, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
+        let mut en = Engine::new(crate::limits::Config::DEFAULT, t, None, &env_map, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let mut e = ROOT;
         let mut lv = 0;
         for _ in 0..5u32 {
@@ -1552,7 +1760,7 @@ mod tests {
         let dep_redex = t.node(Node::App(dep_lam, a_const));
         let expected_dep_ty = t.node(Node::App(p_const, a_const));
         t.freeze();
-        let mut en = Engine::new(t, None, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
+        let mut en = Engine::new(crate::limits::Config::DEFAULT, t, None, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let t_closed = en.infer(true, ROOT, closed_redex).ok().unwrap();
         let pv = en.eval(ROOT, prop).ok().unwrap();
         assert_eq!(en.conv_types(t_closed, pv).ok(), Some(true));
@@ -1762,6 +1970,7 @@ mod tests {
         let env = Environment::new();
         let f0 = t.node(Node::Free(0));
         let mut ck = crate::check::Checker::new(
+            crate::limits::Config::DEFAULT,
             t,
             &env,
             &crate::synthetic::Context::LIVE,
@@ -1805,6 +2014,7 @@ mod tests {
                 .unwrap();
                 let lit = t.node(Node::Str(Arc::new("hi".to_string())));
                 let mut ck = crate::check::Checker::with_safety(
+                    crate::limits::Config::DEFAULT,
                     t,
                     &env,
                     &crate::synthetic::Context::LIVE,
@@ -1865,6 +2075,7 @@ mod tests {
         let bad_sort = t.node(Node::Pi(ax_e, prop));
         let good_tele = t.node(Node::Pi(ax_e, ind_e));
         let mut ck = crate::check::Checker::new(
+            crate::limits::Config::DEFAULT,
             t,
             &env,
             &crate::synthetic::Context::LIVE,
@@ -1934,6 +2145,7 @@ mod tests {
                 .unwrap();
                 let x_e = t.constant(x, &[]);
                 let mut ck = crate::check::Checker::with_safety(
+                    crate::limits::Config::DEFAULT,
                     t,
                     &env,
                     &crate::synthetic::Context::LIVE,
@@ -2019,6 +2231,7 @@ mod tests {
         .unwrap();
         let x_e = t.constant(x, &[]);
         let mut ck = crate::check::Checker::with_safety(
+            crate::limits::Config::DEFAULT,
             t,
             &env,
             &crate::synthetic::Context::LIVE,
@@ -2108,6 +2321,7 @@ mod tests {
         let f_prop = t.node(Node::App(ignore_f_e, prop));
         t.freeze();
         let mut en = Engine::new(
+            crate::limits::Config::DEFAULT,
             t,
             None,
             &env,
@@ -2203,6 +2417,7 @@ mod tests {
         t.freeze();
         // 1. `conv` walks > CONV_VISITED_LIMIT lazy-delta steps without unbounded `visited` / `equal`.
         let mut en = Engine::new(
+            crate::limits::Config::DEFAULT,
             t,
             None,
             &env,

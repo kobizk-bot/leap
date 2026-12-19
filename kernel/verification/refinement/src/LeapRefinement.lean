@@ -3,7 +3,6 @@ module
 public import LeapRefinement.Decode
 public import LeapRefinement.EndStatement.Statement
 public import LeapRefinement.EndStatement.Separators
-public import LeapRefinement.Session.Semantic
 public import LeapRefinement.Fixpoint
 public import LeapRefinement.Models.Host
 public import LeapRefinement.Terms.Arena

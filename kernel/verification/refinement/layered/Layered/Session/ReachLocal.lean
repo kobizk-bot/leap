@@ -1,5 +1,4 @@
-import LeapRefinement.Session.Queries
-import LeapRefinement.Session.Declare
+import LeapRefinement.EndStatement.Statement
 import Layered.Session.Core
 import Layered.Check.StorePool
 import Layered.Check.PooledNameRows

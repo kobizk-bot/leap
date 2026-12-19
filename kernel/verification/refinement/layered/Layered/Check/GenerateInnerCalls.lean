@@ -60,9 +60,9 @@ theorem saved_locals_eq {en : nbe.Engine} {s : Slice (U32 × Option U32)} {sl : 
 
 open scoped Model.ProofParts
 
-start_proof generate_inner_calls_parts {inp out : parse.Input} {checks checksOut : nbe.Store}
+start_proof generate_inner_calls_parts {cfg : limits.Config} {inp out : parse.Input} {checks checksOut : nbe.Store}
     {inds ctors names decls recursive reflexive result indexLevels}
-    (run : inductive.generate_inner inp checks inds ctors names =
+    (run : inductive.generate_inner inp cfg checks inds ctors names =
       Result.ok (.Ok (decls, recursive, reflexive, result, indexLevels), out, checksOut)) :
     ∃ t i ps levels formerParams local1 binders1 local2 binders2 formCtorNames shapes onlyProp
       k recPs elim, ∃ p1 : PackageCapture { inp with t } checks, ∃ ck1 end1 t2 checks1 before2,
@@ -75,19 +75,19 @@ start_proof generate_inner_calls_parts {inp out : parse.Input} {checks checksOut
       local1 = end1.en.locals ∧ binders1 = end1.en.local_binders ∧
       local2 = end2.en.locals ∧ binders2 = end2.en.local_binders ∧
       term.Terms.param_levels inp.t (alloc.vec.Vec.deref ps) = Result.ok (levels, t) ∧
-      check.Checker.with_safety t inp.env p1.ctx p1.selected ps i.d.unsafe_ = Result.ok ck1 ∧
+      check.Checker.with_safety cfg t inp.env p1.ctx p1.selected ps i.d.unsafe_ = Result.ok ck1 ∧
       inductive.check_formers_and_domains ck1 inds ctors i.params (alloc.vec.Vec.new U32) =
         Result.ok (.Ok (result, indexLevels), end1, formerParams) ∧
       check.Checker.into_parts end1 = Result.ok (t2, checks1) ∧
       inductive.has_recursive_ctor t2 inp.env ctors (alloc.vec.Vec.deref formCtorNames) = Result.ok recursive ∧
       inductive.declare_checked_inductives { inp with t := t2 } inds ctors (alloc.vec.Vec.deref formCtorNames)
         recursive result (alloc.vec.Vec.deref indexLevels) = Result.ok (.Ok (), before2) ∧
-      check.Checker.continuing before2.t before2.env p2.ctx p2.selected ps i.d.unsafe_ local1 binders1 =
+      check.Checker.continuing cfg before2.t before2.env p2.ctx p2.selected ps i.d.unsafe_ local1 binders1 =
         Result.ok ck2 ∧
       inductive.check_ctors ck2 ctors inds (alloc.vec.Vec.deref formerParams) (alloc.vec.Vec.deref levels)
         result (alloc.vec.Vec.deref formCtorNames) .Positive = Result.ok (.Ok (reflexive, shapes), end2) ∧
       check.Checker.into_parts end2 = Result.ok (t4, checks2) ∧
-      check.Checker.continuing t4 before2.env p3.ctx p3.selected ps i.d.unsafe_ local2 binders2 =
+      check.Checker.continuing cfg t4 before2.env p3.ctx p3.selected ps i.d.unsafe_ local2 binders2 =
         Result.ok ck3 ∧
       inductive.eliminates_only_into_prop ck3 inds ctors (alloc.vec.Vec.deref formerParams) result =
         Result.ok (.Ok onlyProp, end3) ∧
@@ -107,7 +107,7 @@ start_proof generate_inner_calls_parts {inp out : parse.Input} {checks checksOut
           let recParams ← alloc.vec.Vec.insert ps 0#usize freshName
           let (elimLevel, nextTerms) ← term.Terms.level before3.t (.Param freshName)
           Result.ok (nextTerms, nextEnv, recParams, elimLevel)) = Result.ok (t7, e7, recPs, elim) ∧
-      check.Checker.with_safety t7 e7 p4.ctx p4.selected recPs i.d.unsafe_ = Result.ok ck4 ∧
+      check.Checker.with_safety cfg t7 e7 p4.ctx p4.selected recPs i.d.unsafe_ = Result.ok ck4 ∧
       inductive.recursor_declarations ck4 inds ctors (alloc.vec.Vec.deref shapes) names
         (alloc.vec.Vec.deref recPs) (alloc.vec.Vec.deref levels) k elim = Result.ok (.Ok decls, end4) ∧
       check.Checker.into_parts end4 = Result.ok (t9, checks4) ∧
@@ -118,7 +118,7 @@ start_proof generate_inner_calls_parts {inp out : parse.Input} {checks checksOut
       inductive.without_rules (alloc.vec.Vec.deref decls) = Result.ok without ∧
       inductive.declare { before3 with t := t9, env := e7 } (alloc.vec.Vec.deref without) =
         Result.ok (.Ok (), declared) ∧
-      inductive.check_computation_rules declared checks4 (alloc.vec.Vec.deref decls) =
+      inductive.check_computation_rules declared cfg checks4 (alloc.vec.Vec.deref decls) =
         Result.ok (.Ok (), checked, rulesChecks) ∧
       inductive.install_rules checked rulesChecks (alloc.vec.Vec.deref decls) = Result.ok (out, checksOut) := by
   unfold inductive.generate_inner at run
@@ -300,9 +300,9 @@ finish_proof generate_inner_calls_parts := by
 
 /-- Successful generation checks four stages, each with a checker on the store `stage_store` selects from the
 checking store the previous stage handed back. Dependencies read the context once more. -/
-theorem generate_inner_calls {inp out : parse.Input} {checks checksOut : nbe.Store}
+theorem generate_inner_calls {cfg : limits.Config} {inp out : parse.Input} {checks checksOut : nbe.Store}
     {inds ctors names decls recursive reflexive result indexLevels}
-    (run : inductive.generate_inner inp checks inds ctors names =
+    (run : inductive.generate_inner inp cfg checks inds ctors names =
       Result.ok (.Ok (decls, recursive, reflexive, result, indexLevels), out, checksOut)) :
     ∃ t i ps levels formerParams local1 binders1 local2 binders2 formCtorNames shapes onlyProp
       k recPs elim, ∃ p1 : PackageCapture { inp with t } checks, ∃ ck1 end1 t2 checks1 before2,
@@ -315,19 +315,19 @@ theorem generate_inner_calls {inp out : parse.Input} {checks checksOut : nbe.Sto
       local1 = end1.en.locals ∧ binders1 = end1.en.local_binders ∧
       local2 = end2.en.locals ∧ binders2 = end2.en.local_binders ∧
       term.Terms.param_levels inp.t (alloc.vec.Vec.deref ps) = Result.ok (levels, t) ∧
-      check.Checker.with_safety t inp.env p1.ctx p1.selected ps i.d.unsafe_ = Result.ok ck1 ∧
+      check.Checker.with_safety cfg t inp.env p1.ctx p1.selected ps i.d.unsafe_ = Result.ok ck1 ∧
       inductive.check_formers_and_domains ck1 inds ctors i.params (alloc.vec.Vec.new U32) =
         Result.ok (.Ok (result, indexLevels), end1, formerParams) ∧
       check.Checker.into_parts end1 = Result.ok (t2, checks1) ∧
       inductive.has_recursive_ctor t2 inp.env ctors (alloc.vec.Vec.deref formCtorNames) = Result.ok recursive ∧
       inductive.declare_checked_inductives { inp with t := t2 } inds ctors (alloc.vec.Vec.deref formCtorNames)
         recursive result (alloc.vec.Vec.deref indexLevels) = Result.ok (.Ok (), before2) ∧
-      check.Checker.continuing before2.t before2.env p2.ctx p2.selected ps i.d.unsafe_ local1 binders1 =
+      check.Checker.continuing cfg before2.t before2.env p2.ctx p2.selected ps i.d.unsafe_ local1 binders1 =
         Result.ok ck2 ∧
       inductive.check_ctors ck2 ctors inds (alloc.vec.Vec.deref formerParams) (alloc.vec.Vec.deref levels)
         result (alloc.vec.Vec.deref formCtorNames) .Positive = Result.ok (.Ok (reflexive, shapes), end2) ∧
       check.Checker.into_parts end2 = Result.ok (t4, checks2) ∧
-      check.Checker.continuing t4 before2.env p3.ctx p3.selected ps i.d.unsafe_ local2 binders2 =
+      check.Checker.continuing cfg t4 before2.env p3.ctx p3.selected ps i.d.unsafe_ local2 binders2 =
         Result.ok ck3 ∧
       inductive.eliminates_only_into_prop ck3 inds ctors (alloc.vec.Vec.deref formerParams) result =
         Result.ok (.Ok onlyProp, end3) ∧
@@ -347,7 +347,7 @@ theorem generate_inner_calls {inp out : parse.Input} {checks checksOut : nbe.Sto
           let recParams ← alloc.vec.Vec.insert ps 0#usize freshName
           let (elimLevel, nextTerms) ← term.Terms.level before3.t (.Param freshName)
           Result.ok (nextTerms, nextEnv, recParams, elimLevel)) = Result.ok (t7, e7, recPs, elim) ∧
-      check.Checker.with_safety t7 e7 p4.ctx p4.selected recPs i.d.unsafe_ = Result.ok ck4 ∧
+      check.Checker.with_safety cfg t7 e7 p4.ctx p4.selected recPs i.d.unsafe_ = Result.ok ck4 ∧
       inductive.recursor_declarations ck4 inds ctors (alloc.vec.Vec.deref shapes) names
         (alloc.vec.Vec.deref recPs) (alloc.vec.Vec.deref levels) k elim = Result.ok (.Ok decls, end4) ∧
       check.Checker.into_parts end4 = Result.ok (t9, checks4) ∧
@@ -358,22 +358,22 @@ theorem generate_inner_calls {inp out : parse.Input} {checks checksOut : nbe.Sto
       inductive.without_rules (alloc.vec.Vec.deref decls) = Result.ok without ∧
       inductive.declare { before3 with t := t9, env := e7 } (alloc.vec.Vec.deref without) =
         Result.ok (.Ok (), declared) ∧
-      inductive.check_computation_rules declared checks4 (alloc.vec.Vec.deref decls) =
+      inductive.check_computation_rules declared cfg checks4 (alloc.vec.Vec.deref decls) =
         Result.ok (.Ok (), checked, rulesChecks) ∧
       inductive.install_rules checked rulesChecks (alloc.vec.Vec.deref decls) = Result.ok (out, checksOut) := by
   exact generate_inner_calls_parts run
 
 /-- Checking a recursor's computation rules changes only the input's terms. -/
-theorem check_recursor_rules_frame {entry out : parse.Input} {checks checks' : nbe.Store} {d r}
-    (h : inductive.check_recursor_rules entry checks d = Result.ok (r, out, checks')) :
+theorem check_recursor_rules_frame {cfg : limits.Config} {entry out : parse.Input} {checks checks' : nbe.Store} {d r}
+    (h : inductive.check_recursor_rules entry cfg checks d = Result.ok (r, out, checks')) :
     out = { entry with t := out.t } := by
   unfold inductive.check_recursor_rules at h
   unwind h
   cases Result.ok_injective h
   rfl
 
-private theorem check_computation_rules_loop_frame :
-    ∀ it inp checks res, inductive.check_computation_rules_loop it inp checks = Result.ok res →
+private theorem check_computation_rules_loop_frame {cfg : limits.Config} :
+    ∀ it inp checks res, inductive.check_computation_rules_loop it inp cfg checks = Result.ok res →
       res.2.1 = { inp with t := res.2.1.t } := by
   partial_induct inductive.check_computation_rules_loop
   intro loop ih it inp checks res h
@@ -391,8 +391,8 @@ private theorem check_computation_rules_loop_frame :
       have hout := ih _ _ _ _ h
       rw [hout, hf]
 
-theorem check_computation_rules_frame {inp out : parse.Input} {checks checks' : nbe.Store} {recs r}
-    (run : inductive.check_computation_rules inp checks recs = Result.ok (r, out, checks')) :
+theorem check_computation_rules_frame {cfg : limits.Config} {inp out : parse.Input} {checks checks' : nbe.Store} {recs r}
+    (run : inductive.check_computation_rules inp cfg checks recs = Result.ok (r, out, checks')) :
     out = { inp with t := out.t } := by
   unfold inductive.check_computation_rules at run
   obtain ⟨it, _, run⟩ := bind_eq_ok run

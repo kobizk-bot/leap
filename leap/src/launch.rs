@@ -71,8 +71,25 @@ fn program_set(exe: &Path, toolchain: &DependencySet, modules: &str, base_layer:
     let cache = crate::elab::lean_meta::cache_dir();
     let dir = cache.join("sets").join(hex(&key));
     if !dir.join("modules.txt").is_file() {
+        // Outside a leap command, a read-only home cache can hold no program set, and a sandboxed build's modules are in
+        // its run's cache.
+        if crate::elab::lean_meta::cache_base_dir().is_none()
+            && let Ok(Some(home)) = crate::elab::lean_meta::read_only_home()
+        {
+            fail(&format!("{}: {} is read-only and lacks this program's modules: run it with `leap exe` in its workspace",
+                exe.display(), home.display()));
+        }
         let store = cache.join("artifacts");
         let own = &listed[base.len()..];
+        // A run that caches apart from the read-only home cache took the modules the home cache had from there.
+        if crate::elab::lean_meta::cache_base_dir().is_some() {
+            let user = crate::build::user_cache::UserCache::open();
+            for (_, h) in own {
+                if !crate::artifact::path(&store, h).is_file() && crate::artifact::path(user.store(), h).is_file() {
+                    user.fetch(h, &store);
+                }
+            }
+        }
         if let Some((module, _)) = own.iter().find(|(_, h)| !crate::artifact::path(&store, h).is_file()) {
             fail(&format!("{}: {module}'s artifact is not in the user cache ({}); rerun `leap build`", exe.display(), store.display()));
         }

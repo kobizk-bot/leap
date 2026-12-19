@@ -1188,12 +1188,12 @@ private theorem closed_loop_loop_spec {W G Δ} {en₀ : nbe.Engine}
       {e : env.Environment} {c : synthetic.Context} {s : nbe.Store}
       {v : alloc.vec.Vec U32} {v1 : alloc.vec.Vec (U32 × Option U32)}
       {v2 : alloc.vec.Vec (U32 × U32)} {t1 t2 : table.Table nbe.V}
-      {v3 : alloc.vec.Vec (Option nbe.V)} {i : U32} {b : Bool} {k : nbe.Known}
+      {v3 : alloc.vec.Vec (Option nbe.V)} {i : U32} {b : Bool} {k : nbe.Known} {cf : limits.Config}
       {o : Option Bool} {b1 : Bool} {mode : nbe.Native} {wanted : Option U32} {i1 i2 i3 : U32} {b2 : limits.Budget}
       {a : nbe.reduction.Admission} {b3 : Bool} {i4 : U32}
       {v4 : alloc.vec.Vec nbe.reduction.Evaluation} {o1 : Option U32} {b4 : Bool}
       {oFail : Option nbe.Failure} {root : nbe.V} {res : Bool} {s' : nbe.Store},
-      nbe.Engine.closed_loop_loop self todo t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2
+      nbe.Engine.closed_loop_loop self todo t e c s v v1 v2 t1 t2 v3 i b k cf o b1 mode wanted i1 i2 i3 b2
         a b3 i4 v4 o1 b4 oFail root = ok (res, s') →
       (∃ cl0, s = { en₀.s with closed := cl0 }) →
       ClosedListOK (EngineRd en₀) s.closed.val →
@@ -1203,7 +1203,7 @@ private theorem closed_loop_loop_spec {W G Δ} {en₀ : nbe.Engine}
           (∀ (u : nbe.V), s.closed.val[u.val]? = some (some true) → cl'.val[u.val]? = some (some true)) ∧
           (∀ u d, (u, d) ∈ todo.val → cl'.val[u.val]? = some (some true)))) := by
   partial_induct nbe.Engine.closed_loop_loop
-  intro loop ih todo t e c s v v1 v2 t1 t2 v3 i b k o b1 mode wanted i1 i2 i3 b2 a b3 i4 v4 o1 b4 oFail root res s'
+  intro loop ih todo t e c s v v1 v2 t1 t2 v3 i b k cf o b1 mode wanted i1 i2 i3 b2 a b3 i4 v4 o1 b4 oFail root res s'
     h hsEq hclOK hpendOK
   obtain ⟨cl0, rfl⟩ := hsEq
   dsimp only at h

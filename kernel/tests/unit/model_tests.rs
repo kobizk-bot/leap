@@ -283,7 +283,7 @@ fn accepted_inference_and_conversion_obey_finite_set_reading() {
     let mut typed = Vec::new();
     let mut membership = 0;
     let mut skipped = 0;
-    let mut ck = Checker::new(t, &env, &crate::synthetic::Context::LIVE, crate::nbe::Store::default(), vec![]);
+    let mut ck = Checker::new(crate::limits::Config::DEFAULT, t, &env, &crate::synthetic::Context::LIVE, crate::nbe::Store::default(), vec![]);
     for &e in &initial {
         let Ok(ty) = ck.infer(e, true) else {
             continue;
@@ -406,7 +406,7 @@ fn reused_locals_stay_fresh_for_open_terms_and_nested_binders() {
     assert_eq!(reading.closed(&terms, impossible).unwrap(), reading.false_);
     let denotation = reading.closed(&terms, value).unwrap();
     assert!(!reading.sets.contains(reading.false_, denotation));
-    let mut checker = Checker::new(terms, &env, &crate::synthetic::Context::LIVE, crate::nbe::Store::default(), vec![]);
+    let mut checker = Checker::new(crate::limits::Config::DEFAULT, terms, &env, &crate::synthetic::Context::LIVE, crate::nbe::Store::default(), vec![]);
     checker.infer(impossible, true).unwrap();
     checker.infer(value, true).unwrap();
     assert!(!checker.check_type(value, impossible).unwrap_or(false));
@@ -458,7 +458,7 @@ fn lambda_conversion_checks_the_body_before_untyped_beta() {
     assert_eq!(model.application(left_value, zero).unwrap(), model.proof);
     assert_eq!(model.application(left_value, one).unwrap(), one);
     assert_eq!(model.application(right_value, zero).unwrap(), one);
-    let mut checker = Checker::new(t, &env, &crate::synthetic::Context::LIVE, crate::nbe::Store::default(), vec![]);
+    let mut checker = Checker::new(crate::limits::Config::DEFAULT, t, &env, &crate::synthetic::Context::LIVE, crate::nbe::Store::default(), vec![]);
     assert!(checker.infer(right, true).is_ok());
     assert!(checker.infer(left, true).is_err());
     assert!(!checker.defeq(left, right).unwrap_or(false));
@@ -495,7 +495,7 @@ fn checked_lambda_proofs_still_require_a_common_proposition() {
     assert_eq!(reading.closed(&t, left).unwrap(), marker);
     assert_eq!(reading.closed(&t, same_proof).unwrap(), marker);
     assert_ne!(reading.closed(&t, right).unwrap(), marker);
-    let mut checker = Checker::new(t, &env, &crate::synthetic::Context::LIVE, crate::nbe::Store::default(), vec![]);
+    let mut checker = Checker::new(crate::limits::Config::DEFAULT, t, &env, &crate::synthetic::Context::LIVE, crate::nbe::Store::default(), vec![]);
     checker.infer(left, true).unwrap();
     checker.infer(right, true).unwrap();
     checker.infer(same_proof, true).unwrap();

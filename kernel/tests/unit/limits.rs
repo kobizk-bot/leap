@@ -1,7 +1,7 @@
 impl Limits {
     /// None left, for tests of a check that reaches its limit.
     pub(crate) const fn spent() -> Self {
-        Limits { heartbeats: 0, max_rec_depth: 0, cancel: CancelToken::never() }
+        Limits { heartbeats: 0, ..Limits::none() }
     }
 }
 
@@ -113,5 +113,37 @@ mod tests {
             let error = declare_deep_value(1, wide_spine).unwrap_err();
             assert!(matches!(error.exception(), KernelException::DeepRecursion), "{error:?}");
         }
+    }
+}
+
+#[test]
+fn configure_is_idempotent_and_preserved_across_threads_and_with_limits() {
+    static FLAG: AtomicBool = AtomicBool::new(false);
+    configure(Rules {}).unwrap();
+    configure(Rules {}).unwrap();
+    let main_cfg = Limits::declaring().config;
+    std::thread::spawn(move || {
+        let thread_cfg = Limits::declaring().config;
+        assert_eq!(thread_cfg.nat_max_size, main_cfg.nat_max_size);
+        assert!(thread_cfg.rules == main_cfg.rules);
+        with_limits(10, 5, &FLAG, || {
+            let scoped = Limits::declaring().config;
+            assert_eq!(scoped.nat_max_size, main_cfg.nat_max_size);
+            assert!(scoped.rules == main_cfg.rules);
+        });
+    }).join().unwrap();
+}
+
+#[test]
+fn nat_size_matches_strtoull_with_end_check() {
+    for text in [b"".as_slice(), b" ", b"+", b"-", b"16 ", b"0x10", b"16\xff", b"18446744073709551616x"] {
+        assert_eq!(parse_nat_max_size(text), DEFAULT_NAT_MAX_SIZE, "{text:?}");
+    }
+    for (text, expected) in [
+        ("0", 0), ("-0", 0), (" \t\n\x0b\x0c\r+016", 16), ("-1", u64::MAX),
+        ("-18446744073709551615", 1), ("18446744073709551615", u64::MAX),
+        ("18446744073709551616", u64::MAX), ("-18446744073709551616", u64::MAX),
+    ] {
+        assert_eq!(parse_nat_max_size(text.as_bytes()), expected, "{text}");
     }
 }

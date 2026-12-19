@@ -105,12 +105,12 @@ instance (priority := high) : RecOutStrict
      Slice (Array U32 2#usize) × Slice env.DeclMeta × env.Environment × synthetic.Context ×
      nbe.Store × alloc.vec.Vec U32 × alloc.vec.Vec (U32 × Option U32) × alloc.vec.Vec (U32 × U32) ×
      table.Table nbe.V × table.Table nbe.V × alloc.vec.Vec (Option nbe.V) × U32 × Bool ×
-     nbe.Known × Option Bool × Bool × nbe.Native × Option U32 × U32 × U32 × U32 ×
+     nbe.Known × limits.Config × Option Bool × Bool × nbe.Native × Option U32 × U32 × U32 × U32 ×
      limits.Budget × nbe.reduction.Admission × Bool × U32 × alloc.vec.Vec nbe.reduction.Evaluation ×
      Bool × Option nbe.Failure × core.ops.range.Range Usize ×
      (core.ops.range.Range Usize → core.ops.range.Range Usize)) where
   holds := fun _ t =>
-    let (_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, nv, wn, _, _, _, _, _, _, _, _, ab, _, _, _) := t
+    let (_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, nv, wn, _, _, _, _, _, _, _, _, ab, _, _, _) := t
     nv = .Recorded ∧ wn = none ∧ ab = false
 
 open Lean Meta Elab Command Tactic

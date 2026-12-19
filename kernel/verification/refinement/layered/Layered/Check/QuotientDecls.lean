@@ -219,8 +219,8 @@ theorem infer_sort_nodes {stage checked : check.Checker} {ty l : U32}
   exact TermArenasExtend.refl _
 
 
-theorem check_primitive_grows {input output : parse.Input} {d : env.Decl} {kind : Str} {quot mk : U32}
-    {eq : Option U32} (run : quotient.check_primitive input d kind quot mk eq = Result.ok (.Ok (), output))
+theorem check_primitive_grows {cfg : limits.Config} {input output : parse.Input} {d : env.Decl} {kind : Str} {quot mk : U32}
+    {eq : Option U32} (run : quotient.check_primitive cfg input d kind quot mk eq = Result.ok (.Ok (), output))
     (store : StoreOK input.t.u.levels input.t.scope) (levels : LevelArenaWF input.t.u.levels)
     (inst : InstOK input.t)
     (rows : ∀ key row, env.Environment.get input.env key = Result.ok (.Ok row) →

@@ -460,9 +460,9 @@ theorem CacheTracked.fresh_universe {inp : parse.Input} {ev' : env.Environment} 
     CacheTracked { inp with env := ev' } :=
   cacheTracked_trackPred.fresh_universe T hc h
 
-theorem check_recursor_rules_trackP {P : parse.Input → Prop} (hP : TrackPred P) {inp out : parse.Input} {d : env.Decl}
+theorem check_recursor_rules_trackP {cfg : limits.Config} {P : parse.Input → Prop} (hP : TrackPred P) {inp out : parse.Input} {d : env.Decl}
     {checks checks' : nbe.Store} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : inductive.check_recursor_rules inp checks d = Result.ok (r, out, checks')) (T : P inp) : P out := by
+    (h : inductive.check_recursor_rules inp cfg checks d = Result.ok (r, out, checks')) (T : P inp) : P out := by
   unfold inductive.check_recursor_rules at h
   obtain ⟨⟨ctx, i1⟩, _hc, h⟩ := bind_eq_ok h
   simp only [lift, alloc.sync.Arc.deref, bind_ok] at h
@@ -475,9 +475,9 @@ theorem check_recursor_rules_trackP {P : parse.Input → Prop} (hP : TrackPred P
   cases Result.ok_injective h
   exact hP.congr T rfl rfl rfl rfl
 
-theorem check_computation_rules_loop_trackP {P : parse.Input → Prop} (hP : TrackPred P) : ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input)
+theorem check_computation_rules_loop_trackP {cfg : limits.Config} {P : parse.Input → Prop} (hP : TrackPred P) : ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input)
     (checks : nbe.Store) (res : core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input × nbe.Store),
-    inductive.check_computation_rules_loop iter inp checks = Result.ok res → P inp → P res.2.1 := by
+    inductive.check_computation_rules_loop iter inp cfg checks = Result.ok res → P inp → P res.2.1 := by
   partial_induct inductive.check_computation_rules_loop
   intro loop ih iter inp checks res h T
   obtain ⟨⟨o, iter1⟩, -, h⟩ := bind_eq_ok h
@@ -490,9 +490,9 @@ theorem check_computation_rules_loop_trackP {P : parse.Input → Prop} (hP : Tra
     | Ok _ => exact ih _ _ _ _ h T'
     | Err _ => cases Result.ok_injective h; exact T'
 
-theorem check_computation_rules_trackP {P : parse.Input → Prop} (hP : TrackPred P) {inp out : parse.Input} {decls : Slice env.Decl}
+theorem check_computation_rules_trackP {cfg : limits.Config} {P : parse.Input → Prop} (hP : TrackPred P) {inp out : parse.Input} {decls : Slice env.Decl}
     {checks checks' : nbe.Store} {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
-    (h : inductive.check_computation_rules inp checks decls = Result.ok (r, out, checks')) (T : P inp) : P out := by
+    (h : inductive.check_computation_rules inp cfg checks decls = Result.ok (r, out, checks')) (T : P inp) : P out := by
   unfold inductive.check_computation_rules at h
   obtain ⟨iter, -, h⟩ := bind_eq_ok h
   exact check_computation_rules_loop_trackP hP _ _ _ _ h T
@@ -770,7 +770,7 @@ theorem declare_constructors_compact {inp out : parse.Input} {ctors : Slice indu
 #decompose inductive.generate_inner GenInnerTrackC.split
   afterLets (branch 0 (full)) => GenInnerTrackC.stage2
 
-private theorem generate_inner_trackP_stage2 {P : parse.Input → Prop} (hP : TrackPred P)
+private theorem generate_inner_trackP_stage2 {cfg : limits.Config} {P : parse.Input → Prop} (hP : TrackPred P)
     {inp out : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {recnames : Slice U32} {names : alloc.vec.Vec U32} {i1 : inductive.Ind}
     {ps levels : alloc.vec.Vec U32} {i3 : inductive.Ind} {params : alloc.vec.Vec U32}
@@ -778,7 +778,7 @@ private theorem generate_inner_trackP_stage2 {P : parse.Input → Prop} (hP : Tr
     {t2 : term.Terms} {checks1 checks' : nbe.Store} {v : U32 × alloc.vec.Vec U32}
     {r : core.result.Result ((alloc.vec.Vec env.Decl) × Bool × Bool × U32 × (alloc.vec.Vec U32))
       (error_ast.Error error.Diagnostic)}
-    (run : GenInnerTrackC.stage2 inp inds ctors recnames names i1 ps levels i3 params
+    (run : GenInnerTrackC.stage2 inp cfg inds ctors recnames names i1 ps levels i3 params
       saved_locals saved_binders t2 checks1 v = Result.ok (r, out, checks'))
     (T : P inp) (hc : inp.env.compact_name_intern = none) :
     P out := by
@@ -897,11 +897,11 @@ private theorem generate_inner_trackP_stage2 {P : parse.Input → Prop} (hP : Tr
   | some y => exact ⟨y, rfl⟩
 
 /-- `inductive::generate_inner` (`inductive.rs`) keeps the cache tracked on every return. -/
-theorem generate_inner_trackP {P : parse.Input → Prop} (hP : TrackPred P) {inp out : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
+theorem generate_inner_trackP {cfg : limits.Config} {P : parse.Input → Prop} (hP : TrackPred P) {inp out : parse.Input} {inds : Slice inductive.Ind} {ctors : Slice inductive.Ctor}
     {recnames : Slice U32}
     {r : core.result.Result ((alloc.vec.Vec env.Decl) × Bool × Bool × U32 × (alloc.vec.Vec U32))
       (error_ast.Error error.Diagnostic)}
-    {checks checks' : nbe.Store} (run : inductive.generate_inner inp checks inds ctors recnames = Result.ok (r, out, checks')) (T : P inp)
+    {checks checks' : nbe.Store} (run : inductive.generate_inner inp cfg checks inds ctors recnames = Result.ok (r, out, checks')) (T : P inp)
     (hc : inp.env.compact_name_intern = none) :
     P out := by
   have withTerms {i : parse.Input} (Ti : P i) (t : term.Terms) : P { i with t } :=

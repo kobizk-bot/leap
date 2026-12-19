@@ -1022,12 +1022,47 @@ impl<C: Core> Elab<C> {
             let saved = self.save_env();
             let made = self.module_aux_lemmas.len();
             let n = self.mk_aux_lemma_kind(lps.clone(), p, v, "_proof", true, false, false)?;
-            // `mkAuxLemma` under `Elab.async := false`: the kernel's verdict on a new lemma is the tactic's, though our
-            // build checks the command's declarations after it (the lemma is checked here via a staged probe, then left
-            // to that check).
-            if self.module_aux_lemmas.len() > made && let Some(c) = self.m.find(n).cloned() {
-                let limits = crate::kernel::worker::Limits::from_options(self.m.opts());
-                let verdict = self.check_staged_aux(&[&c], false, &limits);
+            // `mkAuxLemma` under `Elab.async := false`: the kernel's verdict on a new lemma is the tactic's.
+            // Check the actual queued `AuxDecl` (never `m.find`, which may return an exported axiom or provisional
+            // overlay). For a closed, safe, standalone theorem with no un-submitted auxiliary dependencies, keep the
+            // checked lemma in an owned pending tentative layer so identical publication consumes it without re-checking;
+            // otherwise probe via `check_staged_aux` so staged auxiliary dependencies are visible without leaking.
+            if self.module_aux_lemmas.len() > made {
+                let a = self.aux_decls.last().filter(|a| a.name == n)
+                    .expect("new aux lemma must be queued at the end of aux_decls")
+                    .clone();
+                let (ty, value) = (
+                    crate::env::strip_unexported_mdata(self.m.st(), a.ty),
+                    crate::env::strip_unexported_mdata(self.m.st(), a.value),
+                );
+                let c = crate::env::Const {
+                    name: a.name,
+                    lparams: a.lparams.clone(),
+                    ty,
+                    kind: a.const_kind(value),
+                    unsafe_: a.unsafe_,
+                };
+                match self.native_decl_open_refusal(&c) {
+                    Ok(Some(ex)) => {
+                        self.restore_env(&saved);
+                        return self.decide_kernel_failure(g, d, ex, None);
+                    }
+                    Err(e) => {
+                        self.restore_env(&saved);
+                        return Err(e);
+                    }
+                    Ok(None) => {}
+                }
+                let verdict = if !a.unsafe_
+                    && a.kind == super::decl::AuxKind::Thm
+                    && a.kernel_replacement.is_none()
+                    && !self.has_staged_aux_dep(&c)
+                {
+                    self.m.check_pending_decide(&c)
+                } else {
+                    let limits = crate::kernel::worker::Limits::from_options(self.m.opts());
+                    self.check_staged_aux(&[&c], false, &limits)
+                };
                 if let Err(e) = verdict {
                     let report = self.m.take_kernel_report();
                     self.restore_env(&saved);
