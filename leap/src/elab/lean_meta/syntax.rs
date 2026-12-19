@@ -21,7 +21,14 @@ const NO_INFO: usize = 2;
 lean_rt::prim! {
     /// `FileMap.ofString (s)`.
     fn file_map[C: Core](rt: MetaHost<C>) for lean_rt::overrides::FileMapOfString => (s) -> Obj<lean::FileMap> {
-        Ok(file_map_of(s))
+        if let Some((cached_s, cached_fm)) = &rt.host.parsing.file_map_cache
+            && cached_s.borrow().addr() == s.borrow().addr()
+        {
+            return Ok(cached_fm.clone());
+        }
+        let fm = file_map_of(s.clone());
+        rt.host.parsing.file_map_cache = Some((s, fm.clone()));
+        Ok(fm)
     }
 }
 
