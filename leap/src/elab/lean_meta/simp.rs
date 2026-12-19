@@ -446,12 +446,22 @@ trait ErasingSet: Sized {
     fn removed_diff_ok(_base: Ref<'_, Self>, _target: Ref<'_, Self>, _removable: &impl Fn(Ref<'_, Self::K>) -> bool, _limit: usize, _changes: &mut usize) -> bool { true }
 }
 
-fn no_imports(s: Ref<'_, lean::SimpLemmaNames>) -> bool {
+fn no_import_table(s: Ref<'_, lean::SimpLemmaNames>) -> bool {
     s.imported().owned_keys().is_empty() && phm_empty(s.imported().foreign())
 }
 
-fn simp_lemma_names_empty(s: Ref<'_, lean::SimpLemmaNames>) -> bool {
-    phm_empty(s.added()) && no_imports(s)
+/// Whether a base without an index can be omitted from simplification. `SimpModuleSummary.addImported`
+/// gives every module an owned-key array, including modules without any theorems in this set.
+/// Check the keys themselves here, keeping the table identity check for matching overlays.
+fn empty_simp_base(s: Ref<'_, lean::MetaSimpTheorems>) -> bool {
+    let names = s.lemma_names();
+    phm_empty(s.to_unfold())
+        && phm_empty(s.erased())
+        && phm_empty(s.pre())
+        && phm_empty(s.post())
+        && phm_empty(names.added())
+        && phm_empty(names.imported().foreign())
+        && names.imported().owned_keys().iter().all(|keys| keys.is_empty())
 }
 
 /// `SimpTheorems`: `lemmaNames` (`DeclKeyedMap`) and `erased`, by origin.
@@ -465,7 +475,7 @@ impl ErasingSet for lean::MetaSimpTheorems {
         // DeclKeyedMap.insert and erase preserve the imported table. Comparing only the overlays
         // lets an empty extension tie with the real base and reindex every import as a local theorem.
         let (b, t) = (base.lemma_names(), target.lemma_names());
-        b.imported().same(t.imported()) || (no_imports(t) && no_imports(b))
+        b.imported().same(t.imported()) || (no_import_table(t) && no_import_table(b))
     }
     fn removed_diff_ok(base: Ref<'_, Self>, target: Ref<'_, Self>, removable: &impl Fn(Ref<'_, Self::K>) -> bool, limit: usize, changes: &mut usize) -> bool {
         let (br, tr) = (base.lemma_names().removed(), target.lemma_names().removed());
@@ -879,7 +889,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>, cfg: SimpCfg) -> Result<
                         }
                     }
                 }
-            } else if !(simp_lemma_names_empty(state.lemma_names()) && phm_empty(state.to_unfold())) {
+            } else if !empty_simp_base(state) {
                 return Err(format!("simp set {} with no native index", rt.elab().m.st_ref().names.display(n)));
             }
         }
@@ -2451,10 +2461,37 @@ mod tests {
             Obj::<lean::MetaSimpTheorems>::new(empty(), empty(), lemmas, empty(), empty(), empty())
         };
         let blank = mk(Obj::empty(), empty());
+        assert!(empty_simp_base(blank.borrow()));
+        let slots = mk(Obj::array_of([Obj::empty(), Obj::empty()].into_iter()), empty());
+        assert!(empty_simp_base(slots.borrow()));
+        assert_eq!(closest(&[(Obj::of_str("blank"), blank.clone())], slots.borrow()), None);
+        // An extension can populate the lookup trees independently of the name table.
+        let root = || {
+            let t = Obj::<DiscrTrie<lean::MetaSimpTheorem>>::node(Obj::empty(), Obj::empty());
+            Obj::collision(Obj::array_of([key("theorem")].into_iter()), Obj::array_of([t].into_iter()))
+        };
+        let mut pre = slots.clone().into_mut();
+        pre.set_pre(root());
+        assert!(!empty_simp_base(pre.get()));
+        let mut post = slots.clone().into_mut();
+        post.set_post(root());
+        assert!(!empty_simp_base(post.get()));
+        let mut local = slots.clone().into_mut();
+        local.set_to_unfold(node(&[1]));
+        assert!(!empty_simp_base(local.get()));
+        let mut erased = slots.clone().into_mut();
+        erased.set_erased(names());
+        assert!(!empty_simp_base(erased.get()));
+        let mut added = slots.into_mut();
+        let mut lemmas = added.get().lemma_names().to_owned().into_mut();
+        lemmas.set_added(names());
+        added.set_lemma_names(lemmas.into_obj());
+        assert!(!empty_simp_base(added.get()));
         for shared in [
-            mk(Obj::array_of([Obj::array_of([origin()].into_iter())].into_iter()), empty()),
+            mk(Obj::array_of([Obj::empty(), Obj::array_of([origin()].into_iter())].into_iter()), empty()),
             mk(Obj::empty(), names()),
         ] {
+            assert!(!empty_simp_base(shared.borrow()));
             let bases = [(Obj::of_str("blank"), blank.clone()), (Obj::of_str("imported"), shared.clone())];
             let mut target = shared.into_mut();
             target.set_to_unfold(node(&[1]));
