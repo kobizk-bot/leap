@@ -1711,7 +1711,6 @@ fn unexposed_def_validation_rollback_and_subsumption() {
     use crate::declaration::Safety;
     use crate::env::Hints;
     let mut b = base();
-    let prop = b.input.t.node(Node::Sort(0));
     let p = b.p;
     let hp = b.hp;
 
@@ -1743,12 +1742,17 @@ fn unexposed_def_validation_rollback_and_subsumption() {
     assert!(b.input.register_unexposed_defs(0, &[sdef_n, sax_n]).is_err());
     assert!(b.input.register_unexposed_defs(0, &[sdef_n, sdef_n]).is_err());
 
-    // Rollback of a checkpoint restores `register_unexposed_defs`.
-    let cp_reg = b.input.checkpoint().unwrap();
+    // A nested commit retains the parent's rollback information. Only the outermost commit retires it.
+    let outer = b.input.checkpoint().unwrap();
+    let inner = b.input.checkpoint().unwrap();
     b.input.register_unexposed_defs(0, &[sdef_n]).unwrap();
-    b.input.rollback(cp_reg).unwrap();
-    // Now register for real outside any view.
+    b.input.commit_checkpoint(&inner).unwrap();
+    assert!(b.input.register_unexposed_defs(0, &[sdef_n]).is_err());
+    b.input.rollback(outer).unwrap();
+    let committed = b.input.checkpoint().unwrap();
     b.input.register_unexposed_defs(0, &[sdef_n]).unwrap();
+    b.input.commit_checkpoint(&committed).unwrap();
+    assert!(b.input.views.unexposed_undo.is_empty());
 
     assert!(b.input.register_unexposed_defs(0, &[sdef_n]).is_err());
 
@@ -1760,11 +1764,22 @@ fn unexposed_def_validation_rollback_and_subsumption() {
     assert_eq!(err, "masking unexposed definitions requires the earlier checks to be finished");
     b.input.rollback(cp_q).unwrap();
 
-    // Unknown module in `expose_private_of` is refused cleanly without poisoning state.
-    assert!(b.input.enter_module_view(1, "M1", &[0], &[], false, &[77]).is_err());
+    // Each failed selection must undo M1's registration before another attempt in the same checkpoint.
+    let cp1 = b.input.checkpoint().unwrap();
+    for (imports, all, exposed, expected) in [
+        (&[0][..], false, &[77][..], "unknown expose_private_of module"),
+        (&[], false, &[0], "expose_private_of module is outside the module's imports"),
+        (&[0], false, &[1], "expose_private_of module is outside the module's imports"),
+        (&[0], false, &[0, 0], "duplicate expose_private_of module"),
+        (&[0], true, &[0], "expose_private_of must be empty when expose_all is set"),
+    ] {
+        let err = b.input.enter_module_view(1, "M1", imports, &[], all, exposed).unwrap_err();
+        assert_eq!(err.to_string(), expected);
+        assert!(b.input.views.current.is_none());
+        assert!(b.input.views.current_opaque.is_none());
+    }
 
     // Disjoint Module 1 declares safe propositional axiom `sdef : P` (same display name -> copy).
-    let cp1 = b.input.checkpoint().unwrap();
     b.input.enter_module_view(1, "M1", &[], &[], false, &[]).unwrap();
     let sdef_copy = b.input.declaration_name(sdef_n);
     assert_ne!(sdef_copy, sdef_n);
@@ -1787,7 +1802,6 @@ fn unexposed_def_validation_rollback_and_subsumption() {
     });
     assert!(dup.is_err());
     b.input.rollback(cp2).unwrap();
-    let _ = prop;
 }
 
 /// Native arithmetic verification (`native::verify`) strips only `opaque` via `Context::without_opaque`
