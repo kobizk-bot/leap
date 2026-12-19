@@ -1,22 +1,24 @@
 #!/usr/bin/env bash
 # deferred-tier.sh: the leap cache's deferred tier end to end (leap/src/build/partial.rs). A producer builds a
-# workspace whose dependency is a git package and packs it (`leap cache pack`); a range-answering server serves the
-# archive and its deferred pack (deferred-tier/serve.py). Each consumer, in a home of its own on the checkout's toolchain
+# workspace whose dependency is a git package, itself on another git package, and packs each (`leap cache pack`): an
+# archive per package, each with the dependency set's snapshot and kernel image, which a consumer takes from the archive
+# of the package that depends on the other alone; a range-answering server serves the archives and their deferred packs
+# (deferred-tier/serve.py). Each consumer, in a home of its own on the checkout's toolchain
 # set (deps/leap/NAME, NAME what `leapmeta-key.py dir HEAD` names), downloads it (`leap cache get`), which leaves the
-# dependency's artifacts partial, and builds the workspace:
+# dependency's artifacts partial, and builds the workspace. A deferred part the build cannot have (the server down or
+# serving corrupt suffixes, --offline, --no-cache) evicts its partial artifact, whose module then builds from source,
+# as it would without the cache: each such build succeeds, with an online build's messages.
 # - over the shipped kernel image, with the server down: the build fetches nothing, and the artifacts stay partial;
-# - without the image, with the server down, then up: the kernel replays the dependencies' sections, which a cache
-#   failure ends the build on, then completes;
-# - with a coverage gap, another dependency package built here over the downloaded one, with the server down, then up:
-#   the build of the dependency set restores the downloaded modules into a kernel of its own, which reads their
-#   sections, which a cache failure ends the build on, then completes;
-# - reading a dependency's theorem proof, with the server down, serving corrupt suffixes, then up: a cache failure ends
-#   the build, which names the module, the theorem and `leap cache get --full`, publishes nothing of the module and
-#   stands in no stock module for it; then the build completes the artifact;
-# - reading the proof under --offline and --no-cache with the server up: a cache failure, and no request reaches the
-#   server; once the artifact is completed here, the same build under --offline succeeds;
-# - in the language server, the same proof with the server down, then up, beside a file that needs no deferred part:
-#   the proof's file reports the cache failure, the other none.
+# - without the image, with the server down: the kernel replays the dependencies' sections, and their modules build
+#   from source;
+# - with a coverage gap, another dependency package built here over the downloaded one, with the server down;
+# - `get --full` before a first build, with a coverage gap, and after a get that ended before its marker;
+# - reading a dependency's theorem proof, with the server down, serving corrupt suffixes, under --offline and
+#   --no-cache (no request reaching the server), and up;
+# - compiling a definition against a dependency's, which reads its cold entries, with the server down;
+# - in the language server, the proof with the server down beside a file that needs no deferred part, and a partial
+#   set without its kernel image;
+# - a build that succeeds online, whose background completion (`leap cache complete`) completes the artifacts after it.
 # It passes when each does.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -53,19 +55,32 @@ serve() {
 }
 stop() { [ -z "$server" ] || { kill "$server"; wait "$server" 2> /dev/null || true; server=; }; }
 
-# The dependency, a git package: a theorem whose proof only reading its value needs, and a definition.
+# The dependency's own dependency, a git package with a definition.
+mkdir -p "$work/base"
+printf 'import Lake\nopen Lake DSL\n\npackage base\n\nlean_lib Base\n' > "$work/base/lakefile.lean"
+printf 'def Base.one : Nat := 1\n' > "$work/base/Base.lean"
+cp "$repo/bench/leap-build/root/lean-toolchain" "$work/base/"
+git -C "$work/base" init -q -b main
+git -C "$work/base" add -A
+git -C "$work/base" -c user.name=t -c user.email=t@t commit -qm base
+# A git package Dep requires and nothing imports, as Mathlib requires Cli: Dep's closure holds more than the workspace's
+# dependency set, and Dep's archive still brings what a build derives from that set.
+mkdir -p "$work/extra"
+printf 'import Lake\nopen Lake DSL\n\npackage extra\n\nlean_lib Extra\n' > "$work/extra/lakefile.lean"
+printf 'def Extra.zero : Nat := 0\n' > "$work/extra/Extra.lean"
+cp "$repo/bench/leap-build/root/lean-toolchain" "$work/extra/"
+git -C "$work/extra" init -q -b main
+git -C "$work/extra" add -A
+git -C "$work/extra" -c user.name=t -c user.email=t@t commit -qm extra
+# The dependency, a git package on Base: a theorem whose proof only reading its value needs, and a definition.
 mkdir -p "$work/dep/Dep"
-cat > "$work/dep/lakefile.lean" <<'LEAN'
-import Lake
-open Lake DSL
-
-package dep
-
-lean_lib Dep
-LEAN
-printf 'def Dep.val : Nat := 41\n\ntheorem Dep.val_pos : 0 < Dep.val := by decide\n' > "$work/dep/Dep/Basic.lean"
+printf 'import Lake\nopen Lake DSL\n\npackage dep\n\nrequire base from git "%s" @ "main"\nrequire extra from git "%s" @ "main"\n\nlean_lib Dep\n' "$work/base" "$work/extra" > "$work/dep/lakefile.lean"
+printf 'import Base\n\ndef Dep.val : Nat := 40 + Base.one\n\ntheorem Dep.val_pos : 0 < Dep.val := by decide\n' > "$work/dep/Dep/Basic.lean"
 printf 'import Dep.Basic\n\ntheorem Dep.thm : Dep.val + 1 = 42 := by decide\n' > "$work/dep/Dep.lean"
 cp "$repo/bench/leap-build/root/lean-toolchain" "$work/dep/"
+(export HOME=$work/dep-home; home "$HOME"; cd "$work/dep" && exec -a lake "$leap" update) > "$work/dep-update.log" 2>&1 ||
+  { cat "$work/dep-update.log" >&2; fail "lake update of dep failed"; }
+rm -rf "$work/dep/.lake"
 git -C "$work/dep" init -q -b main
 git -C "$work/dep" add -A
 git -C "$work/dep" -c user.name=t -c user.email=t@t commit -qm dep
@@ -73,11 +88,12 @@ git -C "$work/dep" -c user.name=t -c user.email=t@t commit -qm dep
 # calls Dep's reads Dep's cold entries); Proof prints Dep.thm, its proof with it.
 mkdir -p "$work/ws"
 cp "$repo/bench/leap-build/root/lean-toolchain" "$work/ws/"
-printf 'import Lake\nopen Lake DSL\n\npackage ws\n\nrequire dep from git "%s" @ "main"\n\nlean_lib Root\nlean_lib Proof\n' "$work/dep" > "$work/ws/lakefile.lean"
+printf 'import Lake\nopen Lake DSL\n\npackage ws\n\nrequire dep from git "%s" @ "main"\n\nlean_lib Root\nlean_lib Proof\nlean_lib Compiled\n' "$work/dep" > "$work/ws/lakefile.lean"
 # Root, the default target, gives `cache get` the dependency modules it looks for in the user's cache.
 sed -i 's/^lean_lib Root$/@[default_target]\nlean_lib Root/' "$work/ws/lakefile.lean"
 printf 'import Dep\n\ntheorem Root.val : Dep.val = 41 := rfl\n' > "$work/ws/Root.lean"
 printf 'import Dep\n\n#print Dep.thm\n' > "$work/ws/Proof.lean"
+printf 'import Dep\n\ndef Compiled.val : Nat := Dep.val + 1\n\n#eval Compiled.val\n' > "$work/ws/Compiled.lean"
 
 # The producer: builds the workspace and packs its dependency.
 export HOME=$work/producer
@@ -92,19 +108,35 @@ printf '\ntheorem Root.again : Dep.val = 41 := Root.val\n' >> Root.lean
 printf '\n#check Dep.thm\n' >> Proof.lean
 leap build Root Proof > "$work/producer-again.log" 2>&1 || { cat "$work/producer-again.log" >&2; fail "the producer's second build failed"; }
 cp "$work/ws/Root.lean" "$work/ws/Proof.lean" .
-leap cache pack "$work/served" > "$work/pack.log" 2>&1 || { cat "$work/pack.log" >&2; fail "leap cache pack failed"; }
-grep -q "with the set's snapshot and kernel image" "$work/pack.log" || { cat "$work/pack.log" >&2; fail "the archive has no kernel image"; }
+for p in dep base; do
+  leap cache pack "$work/served" $p >> "$work/pack.log" 2>&1 || { cat "$work/pack.log" >&2; fail "leap cache pack of $p failed"; }
+done
+grep -q "^packed dep .*with the set's snapshot and kernel image" "$work/pack.log" || { cat "$work/pack.log" >&2; fail "dep's archive has no kernel image"; }
+grep -q "^packed base (1 modules, [0-9]* MB)" "$work/pack.log" || { cat "$work/pack.log" >&2; fail "base's archive does not hold base alone, without the set's derived files"; }
+[ "$(find "$work/served" -name '*.tar.zst' | wc -l)" = 2 ] || { find "$work/served" >&2; fail "not an archive per package"; }
 
 # consumer NAME: a fresh home and copy of the workspace, its dependency downloaded partial; HOME and the working
 # directory its.
+# settle: the background completion that a build of the current consumer started (`leap cache complete`, its pid in
+# .lake/leap/completion.pid) has ended, so that it sends no request while another consumer counts them.
+settle() {
+  [ -e .lake/leap/completion.pid ] || return 0
+  local pid; pid=$(cat .lake/leap/completion.pid)
+  while kill -0 "$pid" 2> /dev/null; do sleep 0.2; done
+}
 consumer() {
+  [ ! -d .lake/leap ] || settle
   export HOME=$work/$1
   home "$HOME"
-  cp -r "$work/producer-ws" "$work/$1-ws"
-  rm -rf "$work/$1-ws/.lake/leap" "$work/$1-ws/.lake/build"
+  # The workspace's sources and packages, without the producer's builds (its dependency set holds the toolchain's).
+  mkdir "$work/$1-ws"
+  tar -C "$work/producer-ws" --exclude=./.lake/leap --exclude=./.lake/build -cf - . | tar -C "$work/$1-ws" -xf -
   cd "$work/$1-ws"
   serve
   leap cache get > "$work/$1-get.log" 2>&1 || { cat "$work/$1-get.log" >&2; fail "$1: leap cache get failed"; }
+  for p in dep base; do
+    grep -q "^downloaded $p " "$work/$1-get.log" || { cat "$work/$1-get.log" >&2; fail "$1: leap cache get did not download $p's archive"; }
+  done
   ls "$HOME/.cache/leap/partial/"*.json > /dev/null 2>&1 || fail "$1: leap cache get left no partial artifact"
 }
 # partial: how many of the downloaded artifacts are still partial.
@@ -131,11 +163,36 @@ for root, _, names in os.walk(os.path.join(cache, 'sets')):
 print(n)
 PY
 }
-# cache_failure LOG WHAT: LOG reports a cache failure naming WHAT and the remedy.
-cache_failure() {
-  grep -q "the leap cache: " "$1" || { cat "$1" >&2; fail "no cache failure in $1"; }
-  grep "the leap cache: " "$1" | grep -q -- "$2" || { cat "$1" >&2; fail "the cache failure in $1 does not name $2"; }
-  grep "the leap cache: " "$1" | grep -q -- "leap cache get --full" || { cat "$1" >&2; fail "the cache failure in $1 does not name leap cache get --full"; }
+# no_cache_failure LOG: LOG reports no cache failure.
+no_cache_failure() {
+  ! grep -q "error: the leap cache: \|is not complete here" "$1" || { cat "$1" >&2; fail "$1 reports a cache failure"; }
+}
+# rebuilt LOG WHAT: LOG tells of an evicted artifact of WHAT, which builds from source, and of no cache failure.
+rebuilt() {
+  grep "the leap cache: " "$1" | grep -q -- "$2.*building it from source" || { cat "$1" >&2; fail "$1 tells of no artifact of $2 building from source"; }
+  no_cache_failure "$1"
+}
+# messages LOG FILE: the Lean messages LOG has of FILE.
+messages() { grep -o "^\(info\|warning\|error\): $2:.*" "$1" || true; }
+# same_messages LOG REFERENCE FILE: LOG has the Lean messages of FILE that REFERENCE, an online build's, has.
+same_messages() {
+  [ -n "$(messages "$2" "$3")" ] || { cat "$2" >&2; fail "$2 has no message of $3"; }
+  diff <(messages "$1" "$3") <(messages "$2" "$3") >&2 || fail "$1 has other messages of $3 than the online build's $2"
+}
+# reproduced: how many evicted artifacts a source build made again, whole at their place: longer than their records'
+# cut.
+reproduced() {
+  python3 - "$HOME/.cache/leap" <<'PY'
+import json, os, sys
+cache = sys.argv[1]
+log = os.path.join(cache, 'partial', 'evictions')
+hashes = set(open(log).read().split()) if os.path.exists(log) else set()
+def whole(h):
+    path = os.path.join(cache, 'artifacts', h + '.oleap')
+    cut = json.load(open(os.path.join(cache, 'partial', h + '.json')))['cut']
+    return os.path.exists(path) and os.path.getsize(path) > cut
+print(f'{sum(whole(h) for h in hashes)} of {len(hashes)}')
+PY
 }
 
 # 1. The shipped image: a build that reads no proof fetches nothing.
@@ -144,18 +201,17 @@ before=$(partial)
 stop
 leap build Root > "$work/image.log" 2>&1 || { cat "$work/image.log" >&2; fail "image: the build over the shipped image failed with the server down"; }
 [ "$(partial)" = "$before" ] || fail "image: the build completed artifacts ($before partial before, $(partial) after)"
+no_cache_failure "$work/image.log"
 
-# 2. No image: the kernel replays the dependencies' sections.
+# 2. No image, the server down: the kernel replays the dependencies' sections, whose modules build from source.
 consumer noimage
 find "$HOME/.cache/leap/snapshots" -maxdepth 1 -name '*image*' -exec rm -rf {} +
 stop
-status=0; leap build Root > "$work/noimage-down.log" 2>&1 || status=$?
-[ "$status" = 76 ] || { cat "$work/noimage-down.log" >&2; fail "noimage: the build without the image and the server ended with $status, not 76"; }
-cache_failure "$work/noimage-down.log" "module Dep"
-serve
-leap build Root > "$work/noimage-up.log" 2>&1 || { cat "$work/noimage-up.log" >&2; fail "noimage: the build without the image failed with the server up"; }
+leap build Root > "$work/noimage.log" 2>&1 || { cat "$work/noimage.log" >&2; fail "noimage: the build without the image failed with the server down"; }
+rebuilt "$work/noimage.log" "\(Dep\|Base\)"
+echo "deferred-tier: noimage: a source build made $(reproduced) evicted artifacts again"
 
-# 3. A coverage gap: a second dependency, built here, after the downloaded one.
+# 3. A coverage gap: a second dependency, built here, after the downloaded one, the server down.
 mkdir -p "$work/dep2"
 printf 'import Lake\nopen Lake DSL\n\npackage dep2\n\nrequire dep from git "%s" @ "main"\n\nlean_lib Dep2\n' "$work/dep" > "$work/dep2/lakefile.lean"
 printf 'import Dep\n\ntheorem Dep2.val : Dep.val + 1 = 42 := rfl\n' > "$work/dep2/Dep2.lean"
@@ -168,11 +224,8 @@ printf '\nrequire dep2 from git "%s" @ "main"\n' "$work/dep2" >> lakefile.lean
 printf 'import Dep2\n\ntheorem Root.val : Dep.val = 41 := rfl\n' > Root.lean
 (exec -a lake "$leap" update) > "$work/gap-update.log" 2>&1 || { cat "$work/gap-update.log" >&2; fail "gap: lake update failed"; }
 stop
-status=0; leap build Root > "$work/gap-down.log" 2>&1 || status=$?
-[ "$status" = 76 ] || { cat "$work/gap-down.log" >&2; fail "gap: the build with a coverage gap and without the server ended with $status, not 76"; }
-cache_failure "$work/gap-down.log" "module Dep"
-serve
-leap build Root > "$work/gap-up.log" 2>&1 || { cat "$work/gap-up.log" >&2; fail "gap: the build with a coverage gap failed with the server up"; }
+leap build Root > "$work/gap.log" 2>&1 || { cat "$work/gap.log" >&2; fail "gap: the build with a coverage gap failed with the server down"; }
+rebuilt "$work/gap.log" "\(Dep\|Base\)"
 
 # 3b. `get --full` before the first build, with a coverage gap and an unrelated record: the downloaded artifacts
 # complete, no set holds a link of their prefixes, and the build needs the server no more. Under --offline or
@@ -193,23 +246,9 @@ leap cache get --full > "$work/full.log" 2>&1 || { cat "$work/full.log" >&2; fai
 stop
 leap build Root > "$work/full-build.log" 2>&1 || { cat "$work/full-build.log" >&2; fail "full: the build after --full failed with the server down"; }
 [ "$(set_links_partial)" = 0 ] || fail "full: a dependency set links a prefix after the build"
+no_cache_failure "$work/full-build.log"
 
-# 4. A proof read: down, corrupt, up.
-consumer proof
-stop
-status=0; leap build Proof > "$work/proof-down.log" 2>&1 || status=$?
-[ "$status" = 76 ] || { cat "$work/proof-down.log" >&2; fail "proof: the build reading a proof with the server down ended with $status, not 76"; }
-cache_failure "$work/proof-down.log" "theorem Dep.thm"
-! grep -q "stand-in\|stock stand-in" "$work/proof-down.log" || { cat "$work/proof-down.log" >&2; fail "proof: a stand-in for the module"; }
-! ls .lake/leap/build/Proof.* > /dev/null 2>&1 || fail "proof: the failed module's outputs published"
-serve corrupt
-status=0; leap build Proof > "$work/proof-corrupt.log" 2>&1 || status=$?
-[ "$status" = 76 ] || { cat "$work/proof-corrupt.log" >&2; fail "proof: the build reading a corrupt suffix ended with $status, not 76"; }
-cache_failure "$work/proof-corrupt.log" "theorem Dep.thm"
-serve
-leap build Proof > "$work/proof-up.log" 2>&1 || { cat "$work/proof-up.log" >&2; fail "proof: the build reading a proof failed with the server up"; }
-
-# 4b. `get --full` after a get that admitted the archive and ended before its marker: the cache's hits are completed,
+# 3c. `get --full` after a get that admitted the archive and ended before its marker: the cache's hits are completed,
 # and a build reading the proof then needs no server.
 consumer interrupted
 rm "$HOME/.cache/leap/downloads/"[0-9a-f]*[0-9a-f]
@@ -217,38 +256,78 @@ leap cache get --full > "$work/interrupted.log" 2>&1 || { cat "$work/interrupted
 [ "$(partial)" = 0 ] || { cat "$work/interrupted.log" >&2; fail "interrupted: $(partial) artifacts still partial after --full"; }
 stop
 leap build --offline Proof > "$work/interrupted-build.log" 2>&1 || { cat "$work/interrupted-build.log" >&2; fail "interrupted: the build reading a proof failed offline after --full"; }
+no_cache_failure "$work/interrupted-build.log"
 
-# 5. --offline and --no-cache: no request, however reachable the server; a completed artifact serves.
-consumer offline
+# 4. A proof read with the server up, which completes the artifact: the online build's messages.
+consumer proof-up
+leap build Proof > "$work/proof-up.log" 2>&1 || { cat "$work/proof-up.log" >&2; fail "proof: the build reading a proof failed with the server up"; }
+no_cache_failure "$work/proof-up.log"
+[ -n "$(messages "$work/proof-up.log" Proof.lean)" ] || { cat "$work/proof-up.log" >&2; fail "proof: the online build printed no message of Proof.lean"; }
+
+# 4b. The proof read with the server down, serving corrupt suffixes, under --offline and under --no-cache (no request
+# reaching the server): the module builds from source, with the online build's messages, no stand-in, and the build
+# succeeds.
 requests() { wc -l < "$work/requests"; }
-for flag in --offline --no-cache; do
+for how in down corrupt --offline --no-cache; do
+  consumer "proof$how"
+  flag=
+  case $how in
+    down) stop ;;
+    corrupt) serve corrupt ;;
+    *) flag=$how ;;
+  esac
   before=$(requests)
-  status=0; leap build $flag Proof > "$work/offline$flag.log" 2>&1 || status=$?
-  [ "$status" = 76 ] || { cat "$work/offline$flag.log" >&2; fail "offline: the build under $flag reading a proof ended with $status, not 76"; }
-  cache_failure "$work/offline$flag.log" "theorem Dep.thm"
-  [ "$(requests)" = "$before" ] || fail "offline: the build under $flag sent $(( $(requests) - before )) requests to the server"
+  leap build $flag Proof > "$work/proof$how.log" 2>&1 || { cat "$work/proof$how.log" >&2; fail "proof $how: the build reading a proof failed"; }
+  rebuilt "$work/proof$how.log" "Dep"
+  same_messages "$work/proof$how.log" "$work/proof-up.log" Proof.lean
+  ! grep -q "stand-in" "$work/proof$how.log" || { cat "$work/proof$how.log" >&2; fail "proof $how: a stand-in for the module"; }
+  [ -z "$flag" ] || [ "$(requests)" = "$before" ] || fail "proof $how: the build sent $(( $(requests) - before )) requests to the server"
+  echo "deferred-tier: proof $how: a source build made $(reproduced) evicted artifacts again"
 done
-leap build Proof > "$work/offline-up.log" 2>&1 || { cat "$work/offline-up.log" >&2; fail "offline: the build reading a proof failed with the server up"; }
-printf '\n#print Dep.thm\n' >> Proof.lean
-before=$(requests)
-leap build --offline Proof > "$work/offline-local.log" 2>&1 || { cat "$work/offline-local.log" >&2; fail "offline: the build under --offline over a completed artifact failed"; }
-[ "$(requests)" = "$before" ] || fail "offline: the build under --offline over a completed artifact sent requests"
 
-# 6. The language server: the same proof, down, then up, beside a file that needs no deferred part.
-consumer editor
+# 5. A definition compiled against a dependency's, which reads its cold entries: online, then with the server down.
+consumer compiled-up
+leap build Compiled > "$work/compiled-up.log" 2>&1 || { cat "$work/compiled-up.log" >&2; fail "compiled: the build failed with the server up"; }
+no_cache_failure "$work/compiled-up.log"
+consumer compiled-down
 stop
-LEAP=$leap python3 -B "$here/deferred-tier/lsp.py" Proof.lean Root.lean > "$work/editor-down.log" 2>&1 || true
-grep "^Proof.lean: " "$work/editor-down.log" > "$work/editor-down-proof.log" || true
-cache_failure "$work/editor-down-proof.log" "leap cache"
-! grep -q "^Root.lean: .*the leap cache: " "$work/editor-down.log" || { cat "$work/editor-down.log" >&2; fail "editor: the file needing no deferred part reports a cache failure"; }
+leap build Compiled > "$work/compiled-down.log" 2>&1 || { cat "$work/compiled-down.log" >&2; fail "compiled: the build failed with the server down"; }
+rebuilt "$work/compiled-down.log" "Dep"
+same_messages "$work/compiled-down.log" "$work/compiled-up.log" Compiled.lean
+
+# 6. The language server: the proof with the server up, then down, beside a file that needs no deferred part: the
+# same messages, no cache failure, and none of the other file.
+consumer editor
 serve
-LEAP=$leap python3 -B "$here/deferred-tier/lsp.py" Proof.lean > "$work/editor-up.log" 2>&1 || true
-! grep -q "the leap cache: " "$work/editor-up.log" || { cat "$work/editor-up.log" >&2; fail "editor: a cache failure with the server up"; }
-# 7. The language server's template loads a partial set without its kernel image, with the server down: the kernel
-# replays the dependencies' sections, and the file reports the template's cache failure.
+LEAP=$leap python3 -B "$here/deferred-tier/lsp.py" Proof.lean > "$work/editor-up.log" 2>&1 || { cat "$work/editor-up.log" >&2; fail "editor: the language server failed with the server up"; }
+consumer editor-down
+stop
+LEAP=$leap python3 -B "$here/deferred-tier/lsp.py" Proof.lean Root.lean > "$work/editor-down.log" 2>&1 || { cat "$work/editor-down.log" >&2; fail "editor: the language server failed with the server down"; }
+rebuilt "$work/editor-down.log" "Dep"
+! grep -q "^Root.lean: " "$work/editor-down.log" || { cat "$work/editor-down.log" >&2; fail "editor: messages of Root.lean"; }
+grep "^Proof.lean: " "$work/editor-up.log" > "$work/editor-up-proof.log" || true
+grep "^Proof.lean: " "$work/editor-down.log" > "$work/editor-down-proof.log" || true
+[ -s "$work/editor-up-proof.log" ] || { cat "$work/editor-up.log" >&2; fail "editor: no message of Proof.lean online"; }
+diff "$work/editor-down-proof.log" "$work/editor-up-proof.log" >&2 || fail "editor: other messages of Proof.lean with the server down than online"
+
+# 7. The language server's template loads a partial set without its kernel image, with the server down: the
+# dependencies' modules build from source, and the file reports no cache failure.
 consumer editor-noimage
 find "$HOME/.cache/leap/snapshots" -maxdepth 1 -name '*image*' -exec rm -rf {} +
 stop
-LEAP=$leap python3 -B "$here/deferred-tier/lsp.py" Root.lean > "$work/editor-noimage.log" 2>&1 || true
-cache_failure "$work/editor-noimage.log" "module Dep"
+LEAP=$leap python3 -B "$here/deferred-tier/lsp.py" Root.lean > "$work/editor-noimage.log" 2>&1 || { cat "$work/editor-noimage.log" >&2; fail "editor-noimage: the language server failed"; }
+rebuilt "$work/editor-noimage.log" "\(Dep\|Base\)"
+! grep -q "^Root.lean: " "$work/editor-noimage.log" || { cat "$work/editor-noimage.log" >&2; fail "editor-noimage: messages of Root.lean"; }
+
+# 8. Background completion: a build that succeeds online starts `leap cache complete`, which completes the downloaded
+# artifacts after it; a later build reading a proof then needs no server, and builds nothing from source.
+consumer background
+leap build Root > "$work/background.log" 2>&1 || { cat "$work/background.log" >&2; fail "background: the build failed"; }
+settle
+[ "$(partial)" = 0 ] || { cat .lake/leap/completion.log >&2; fail "background: $(partial) artifacts still partial after the background completion"; }
+[ ! -e .lake/leap/completion-pending ] || { cat .lake/leap/completion.log >&2; fail "background: the completion is still pending"; }
+stop
+leap build --offline Proof > "$work/background-offline.log" 2>&1 || { cat "$work/background-offline.log" >&2; fail "background: the offline build reading a proof failed"; }
+no_cache_failure "$work/background-offline.log"
+! grep -q "building it from source" "$work/background-offline.log" || { cat "$work/background-offline.log" >&2; fail "background: the offline build evicted an artifact"; }
 echo "deferred-tier: pass"

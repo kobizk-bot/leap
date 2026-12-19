@@ -1999,6 +1999,12 @@ impl<H: Host> Rt<H> {
         self.entry[f as usize] = Entry::Native(n);
     }
 
+    /// Clear cached fast dispatch and inlining state for `f` so a subsequent call re-dispatches from `self.fns[f]`.
+    pub fn reset_entry(&mut self, f: u32) {
+        self.entry.set_slow(f as usize);
+        self.inline_bodies.remove(&f);
+    }
+
     /// Record compiled native code `n` for `f`'s original Lean IR when `f` is replaced by a host override
     /// or `_redArg` expansion, so [`Rt::call_ir`] / [`Rt::fallback`] runs native code instead of interpreting.
     pub(crate) fn set_fallback_native(&mut self, f: u32, n: crate::native::NativeFn) {

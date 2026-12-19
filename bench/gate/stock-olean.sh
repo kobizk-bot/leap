@@ -1092,7 +1092,7 @@ def appVal : Nat := SymDep.depPure + SymDep.usesLen
 LEAN
 HOME_NAME=psym-pack build psym-pack-build "$w/psym-pack/app" --no-olean; c_sym_pb=$?
 HOME="$w/home-psym-pack" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
-  bash -c 'cd "$1" && exec -a leap "$2" cache pack "$3"' _ "$w/psym-pack/app" "$BIN" "$w/psym-pack/out" \
+  bash -c 'cd "$1" && exec -a leap "$2" cache pack "$3" SymDep' _ "$w/psym-pack/app" "$BIN" "$w/psym-pack/out" \
   > "$out/psym-pack.log" 2>&1; c_sym_pk=$?
 
 # 6. Symlinked package dir (`ws/Pkg -> external/Pkg`) reading workspace-relative `data.txt` (`IO.FS.readFile "data.txt"`)
