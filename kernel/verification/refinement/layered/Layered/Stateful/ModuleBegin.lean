@@ -4769,6 +4769,165 @@ private theorem ordinals_hideKey_insert
     unfold alloc.vec.Vec.push; dsimp only; rw [dite_eq_left hcond]; simp only [bind_ok]
     exact ⟨_, rfl⟩
 
+private theorem opaque_mask_loop_ghost
+    {mv : parse.views.ModuleViews} {all : Bool} {exposed : Slice U32}
+    {current : U32} {bits : alloc.vec.Vec U64} {i : Usize} {msg : Str}
+    {ordG : storage.Map (alloc.sync.Arc Str) U32}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {r : core.result.Result (Option (alloc.sync.Arc synthetic.OpaqueMask)) (error_ast.Error error.Diagnostic) ⊕
+      alloc.sync.Arc synthetic.OpaqueMask}
+    (hc : FlatBaseOK GetKind.VecU64.kind.record mv.closures)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (run : let b := Twin.Body.Kernel.parse.views.ModuleViews.opaque_mask_loop exposed mv all current bits i msg
+      b.eval b.entry q = .ok (r, rest)) :
+    parse.views.ModuleViews.opaque_mask_loop exposed { mv with ordinals_by_name := ordG }
+      all current bits i msg = .ok r := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.parse.views.ModuleViews.opaque_mask_loop.eq_body] at run
+  refine (Body.mutual_spec
+    (spec := fun (_ : Unit)
+      (p : Slice U32 × parse.views.ModuleViews × Bool × U32 × alloc.vec.Vec U64 × Usize × Str) q w mid =>
+      (∃ used, q = used ++ mid) ∧
+      (FlatBaseOK GetKind.VecU64.kind.record p.2.1.closures →
+        AllReplies (LegalReply pureClosures own) q →
+        parse.views.ModuleViews.opaque_mask_loop p.1 { p.2.1 with ordinals_by_name := ordG }
+          p.2.2.1 p.2.2.2.1 p.2.2.2.2.1 p.2.2.2.2.2.1 p.2.2.2.2.2.2 = .ok w))
+    _ ?_ () (exposed, mv, all, current, bits, i, msg) q r rest run).2 hc hq
+  intro _ ⟨xs, v, expose, cur, words, idx, text⟩ cc ih start out stop h
+  refine ⟨member_prefix (fun j x a b c hs => (ih j x a b c hs).1) _ _ h, ?_⟩
+  intro closures legal
+  rw [parse.views.ModuleViews.opaque_mask_loop]
+  dsimp only at h ⊢
+  by_cases more : idx < xs.len
+  · rw [dite_eq_left more] at h
+    rw [ite_eq_left more]
+    obtain ⟨key, index, h⟩ := bind_lift_ok h
+    obtain ⟨entry, _, lookup, h⟩ := bind_body_ok h
+    have lookup' := Leap.Host.Accessors.mapGet_U32_EqU32_Blanket_PairU32U32 legal lookup
+    have after := cursor_after legal lookup
+    obtain ⟨owner, resolve, h⟩ := bind_lift_ok h
+    rw [index, bind_ok, lookup', bind_ok, resolve, bind_ok]
+    cases owner with
+    | Err _ => exact (MBody.evalWith_lift_ok h).1
+    | Ok val =>
+      dsimp only at h ⊢
+      obtain ⟨step, mid, stepRun, h⟩ := MBody.evalWith_bind_ok h
+      by_cases self : val = cur
+      · rw [dite_eq_left self] at stepRun
+        rw [ite_eq_left self, bind_ok]
+        cases Result.ok_injective (MBody.evalWith_lift_ok stepRun).1
+        obtain ⟨next, nextRun, h⟩ := bind_lift_ok h
+        obtain ⟨err, errRun, nextRun⟩ := bind_eq_ok nextRun
+        cases Result.ok_injective nextRun
+        simp only [errRun, bind_ok]
+        exact (MBody.evalWith_lift_ok h).1
+      · rw [dite_eq_right self] at stepRun
+        rw [ite_eq_right self]
+        obtain ⟨included, _, inc, stepRun⟩ := bind_body_ok stepRun
+        have inc' := Leap.Host.Transfer.parse.views.ModuleViews.includes_src closures after inc
+        have read : parse.views.ModuleViews.includes { v with ordinals_by_name := ordG } cur val =
+            .ok included := by
+          unfold parse.views.ModuleViews.includes at inc' ⊢
+          exact inc'
+        rw [read, bind_ok]
+        obtain ⟨checked, unchanged⟩ := MBody.evalWith_lift_ok stepRun
+        have legalMid : AllReplies (LegalReply pureClosures own) mid := unchanged ▸ cursor_after after inc
+        by_cases imported : included = true
+        · rw [ite_eq_left imported] at checked ⊢
+          obtain ⟨offset, cast, checked⟩ := bind_eq_ok checked
+          obtain ⟨word, div, checked⟩ := bind_eq_ok checked
+          obtain ⟨shift, rem, checked⟩ := bind_eq_ok checked
+          obtain ⟨bit, shl, checked⟩ := bind_eq_ok checked
+          obtain ⟨prior, fetch, checked⟩ := bind_eq_ok checked
+          obtain ⟨seen, test, checked⟩ := bind_eq_ok checked
+          rw [cast, bind_ok, div, bind_ok, rem, bind_ok, shl, bind_ok, fetch, bind_ok, test, bind_ok]
+          by_cases duplicate : (seen != 0#u64) = true
+          · rw [ite_eq_left duplicate] at checked ⊢
+            obtain ⟨err, errRun, checked⟩ := bind_eq_ok checked
+            cases Result.ok_injective checked
+            obtain ⟨next, nextRun, h⟩ := bind_lift_ok h
+            cases Result.ok_injective nextRun
+            simp only [errRun, bind_ok]
+            exact (MBody.evalWith_lift_ok h).1
+          · rw [ite_eq_right duplicate] at checked ⊢
+            obtain ⟨⟨old, put⟩, update, checked⟩ := bind_eq_ok checked
+            obtain ⟨new, set, checked⟩ := bind_eq_ok checked
+            obtain ⟨j, advance, checked⟩ := bind_eq_ok checked
+            cases Result.ok_injective checked
+            obtain ⟨next, nextRun, h⟩ := bind_lift_ok h
+            cases Result.ok_injective nextRun
+            simp only [Std.uncurry_apply_pair, update, set, advance, bind_ok]
+            exact (ih () _ _ _ _ (MBody.evalWith_call_ok h)).2 closures legalMid
+        · rw [ite_eq_right imported] at checked ⊢
+          cases Result.ok_injective checked
+          obtain ⟨next, nextRun, h⟩ := bind_lift_ok h
+          obtain ⟨err, errRun, nextRun⟩ := bind_eq_ok nextRun
+          cases Result.ok_injective nextRun
+          simp only [errRun, bind_ok]
+          exact (MBody.evalWith_lift_ok h).1
+  · rw [dite_eq_right more] at h
+    rw [ite_eq_right more]
+    exact (MBody.evalWith_lift_ok h).1
+
+/-- The mask reads module indices and import closures. The name-to-ordinal map is irrelevant. -/
+private theorem opaque_mask_ghost
+    {mv : parse.views.ModuleViews} {all : Bool} {exposed : Slice U32}
+    {ordG : storage.Map (alloc.sync.Arc Str) U32}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {result : core.result.Result (Option (alloc.sync.Arc synthetic.OpaqueMask)) (error_ast.Error error.Diagnostic)}
+    (hc : FlatBaseOK GetKind.VecU64.kind.record mv.closures)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (run : let b := Twin.Body.Kernel.parse.views.ModuleViews.opaque_mask mv all exposed
+      b.eval b.entry q = .ok (result, rest)) :
+    parse.views.ModuleViews.opaque_mask { mv with ordinals_by_name := ordG } all exposed =
+      .ok result := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.parse.views.ModuleViews.opaque_mask.eq_body] at run
+  unfold parse.views.ModuleViews.opaque_mask
+  obtain ⟨current, entered, run⟩ := body_bind_lift_ok run
+  rw [entered, bind_ok]
+  by_cases expose : all = true
+  · rw [body_dite_pos expose] at run
+    rw [ite_eq_left expose]
+    exact (body_lift_ok run).1
+  · rw [body_dite_neg expose] at run
+    rw [ite_eq_right expose]
+    obtain ⟨empty, test, run⟩ := body_bind_lift_ok run
+    obtain ⟨bits, init, run⟩ := body_bind_lift_ok run
+    rw [test, bind_ok, init, bind_ok]
+    obtain ⟨choice, _, loop, run⟩ := body_bind_ok run
+    have loop' := opaque_mask_loop_ghost (ordG := ordG) hc hq loop
+    rw [loop', bind_ok]
+    exact (body_lift_ok run).1
+
+/-- Updating the ghost name table preserves the result of visibility selection. On an error
+the view retains its previous mask, and on success it installs exactly the validated mask. -/
+private theorem select_opaque_mask_ghost
+    {mv out : parse.views.ModuleViews} {all : Bool} {exposed : Slice U32}
+    {ordG : storage.Map (alloc.sync.Arc Str) U32}
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {result : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (hc : FlatBaseOK GetKind.VecU64.kind.record mv.closures)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (run : let b := Twin.Body.Kernel.parse.views.ModuleViews.select_opaque_mask mv all exposed
+      b.eval b.entry q = .ok ((result, out), rest)) :
+    ∃ mask, out = { mv with current_opaque := mask } ∧
+      parse.views.ModuleViews.select_opaque_mask { mv with ordinals_by_name := ordG } all exposed =
+        .ok (result, { mv with ordinals_by_name := ordG, current_opaque := mask }) := by
+  dsimp only at run
+  rw [Twin.Body.Kernel.parse.views.ModuleViews.select_opaque_mask.eq_body] at run
+  obtain ⟨choice, _, validate, run⟩ := body_bind_ok run
+  have replay := opaque_mask_ghost (ordG := ordG) hc hq validate
+  unfold parse.views.ModuleViews.select_opaque_mask
+  rw [replay, bind_ok]
+  cases choice with
+  | Err _ =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)
+    exact ⟨mv.current_opaque, rfl, rfl⟩
+  | Ok mask =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)
+    exact ⟨mask, rfl, rfl⟩
+
 /-- Running the mask callback is insensitive to the ghost name table. The closure
 returns its original exposure arguments in both branches of `and_then`. -/
 private theorem mask_dispatch_ghost
