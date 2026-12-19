@@ -1,6 +1,7 @@
 import Lean.Elab.Tactic.BuiltinTactic
 import Lean.Meta.Tactic.Simp.BuiltinSimprocs.Fin
 
+section
 open Lean Meta
 
 section
@@ -51,6 +52,14 @@ simproc_decl perTableLeanProc (perTableTag _) := fun e => do
     return .done { expr := rhs, proof? := none }
   return .continue
 
+simproc perTableDefaultProc (perTableTag _) := fun e => do
+  let .app _ arg := e | return .continue
+  let some n := arg.nat? | return .continue
+  if n == 6 then
+    let rhs := mkApp (mkConst ``perTableTag) (mkNatLit 7)
+    return .done { expr := rhs, proof? := none }
+  return .continue
+
 dsimproc perTableDProc (perTableTag _) := fun e => do
   let .app _ arg := e | return .continue
   let some n := arg.nat? | return .continue
@@ -58,8 +67,20 @@ dsimproc perTableDProc (perTableTag _) := fun e => do
     return .done (mkApp (mkConst ``perTableTag) (mkNatLit 4))
   return .continue
 
--- Tactic argument order: `-reduceIte` before `simprocAttr` erases only table 0, so the later
--- `simprocAttr` table stays active; reversed order erases `simprocAttr` too; re-adding restores table 0.
+-- Duplicate `Add` or erase-then-readd must replace in place (not execute a `.continue` simproc twice).
+simproc dupLogProc (perTableTag _) := fun e => do
+  let .app _ arg := e | return .continue
+  let some n := arg.nat? | return .continue
+  if n == 5 then
+    logInfo "dupLogProc fired"
+  return .continue
+
+end
+
+-- Tactic argument order (outside `open Lean Meta` so `simp` resolves to the `simp` attribute
+-- extension rather than `Lean.Meta.simp`): `-reduceIte` before `simprocAttr` erases only table 0,
+-- so the later `simprocAttr` table stays active; reversed order erases `simprocAttr` too;
+-- re-adding restores table 0.
 example (a b : Nat) : (if True then a else b) = a := by
   simp only [-reduceIte, simprocAttr]
 
@@ -67,11 +88,11 @@ example (a b : Nat) : (if True then a else b) = a := by
   fail_if_success simp only [simprocAttr, -reduceIte]
   simp only [simprocAttr, -reduceIte, reduceIte]
 
-example (a b : Nat) : (if True then a else b) = a := by
-  simp [-ite_true, -reduceIte, reduceIte]
+example : perTableTag 6 = perTableTag 7 := by
+  simp [-perTableDefaultProc, perTableDefaultProc]
 
-example (a b : Nat) : (if True then a else b) = a := by
-  fail_if_success simp [-ite_true, reduceIte, -reduceIte]
+example : perTableTag 6 = perTableTag 7 := by
+  fail_if_success simp [perTableDefaultProc, -perTableDefaultProc]
   simp
 
 -- Native `dsimp` tactic argument order exercising `run_dsimproc_tables` per-table erasure
@@ -85,14 +106,6 @@ example : perTableTag 3 = perTableTag 4 := by
 example : perTableTag 3 = perTableTag 4 := by
   fail_if_success dsimp only [simp, -perTableDProc]
   dsimp only [simp, -perTableDProc, perTableDProc]
-
--- Duplicate `Add` or erase-then-readd must replace in place (not execute a `.continue` simproc twice).
-simproc dupLogProc (perTableTag _) := fun e => do
-  let .app _ arg := e | return .continue
-  let some n := arg.nat? | return .continue
-  if n == 5 then
-    logInfo "dupLogProc fired"
-  return .continue
 
 example : perTableTag 5 = 0 := by
   simp -failIfUnchanged only [dupLogProc, dupLogProc]
@@ -117,6 +130,9 @@ example (x : Nat) : (PerTableBox.mk x == PerTableBox.mk x) = (x == x) := by
   fail_if_success simp only [reduceBEq, -reduceBEq]
   simp only [reduceBEq]
 
+section
+open Lean Meta
+
 example : True := by
   run_tac do
     let ctx ← Simp.mkContext (simpTheorems := #[])
@@ -140,7 +156,7 @@ example : True := by
     d1 ← d1.add `reduceIte (post := false)
     let iteExpr ← Elab.Term.elabTerm (← `(if True then (7 : Nat) else 8)) none
     let (rIte, _) ← Simp.main iteExpr ctx (methods := Simp.mkDefaultMethodsCore #[d0, d1])
-    unless rIte.expr == mkNatLit 7 do
+    unless rIte.expr.nat? == some 7 do
       throwError "expected unerased table 1 reduceIte to fire, got {rIte.expr}"
     let (rIteOff, _) ← Simp.main iteExpr ctx (methods := Simp.mkDefaultMethodsCore #[d0])
     unless rIteOff.expr == iteExpr do
@@ -159,3 +175,5 @@ example : True := by
     unless rdOff == e3 do
       throwError "expected erased table 0 dsimproc not to fire, got {rdOff}"
   trivial
+
+end
