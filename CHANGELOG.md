@@ -8,6 +8,7 @@
 - `leap cache get` downloads an archive per dependency package, all at once, which every workspace on that package's revision shares; the modules of a package's archive enter the cache only under the keys the workspace computes for that package's own modules.
 - A build that needs a part of a downloaded artifact it cannot fetch (offline, under `--offline` or `--no-cache`, or with the release server down) builds that dependency module from source instead of failing, and so does the language server.
 - After a build that succeeds, `leap cache complete` downloads the rest of the artifacts `leap cache get` brought, in the background and at the lowest priority, so that a later build needs no server.
+- `leap cache get`, and a build that fetches the deferred parts of artifacts, hold about 120 MB less memory: the leap cache's archives and deferred packs are compressed in a zstd window of 8 MiB, at 1.4% more size for Mathlib's.
 
 ## 4.36-0.10
 
