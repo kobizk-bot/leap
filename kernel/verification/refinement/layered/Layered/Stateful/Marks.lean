@@ -1036,6 +1036,7 @@ private theorem views_begin_fields {v mv : parse.views.ModuleViews} {mark : pars
       (∀ n, storage.packed.OwnerMap.owner mv.owners n = storage.packed.OwnerMap.owner v.owners n) ∧
       mark.current = v.current := by
   unfold parse.views.ModuleViews.begin at h
+  simp only [lift, bind_ok] at h
   obtain ⟨m, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨m1, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   obtain ⟨m2, -, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h

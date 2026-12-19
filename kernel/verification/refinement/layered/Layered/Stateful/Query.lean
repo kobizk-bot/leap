@@ -6565,6 +6565,9 @@ private theorem positiveExposeHeadFrame {keeps : term.Terms → term.Terms → P
   obtain ⟨view, _, hcall⟩ := bind_eq_ok hcall
   cases view with
   | Const nm empty =>
+    obtain ⟨hidden, _, hcall⟩ := bind_eq_ok hcall
+    cases hidden
+    case true => exact noExp (Result.ok_injective hcall)
     obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
     obtain ⟨o, _, hcall⟩ := bind_eq_ok hcall
     cases o with

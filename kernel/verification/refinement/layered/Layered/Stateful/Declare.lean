@@ -582,6 +582,11 @@ local macro "redecl_single " facts:ident " from " call:ident : tactic =>
     | some old =>
       have data_ := redeclRow hr hp.keys looked
       obtain ⟨row, r, found, den⟩ := data_
+      obtain ⟨hidden, _, h⟩ := bind_eq_ok h
+      cases hidden
+      case true =>
+        unwind h
+        cases Result.ok_injective h
       peel h as ⟨eq, created⟩
       peel h as ⟨pair, compared⟩
       obtain ⟨sameSig, eq'⟩ := pair

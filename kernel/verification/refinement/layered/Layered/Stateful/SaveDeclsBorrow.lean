@@ -2100,6 +2100,9 @@ private theorem expose_head_shape_and_frame {P : term.Terms → term.Terms → P
   obtain ⟨view, _, hcall⟩ := bind_eq_ok hcall
   cases view with
   | Const nm empty =>
+    obtain ⟨hidden, _, hcall⟩ := bind_eq_ok hcall
+    cases hidden
+    case true => exact noExp (Result.ok_injective hcall)
     obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
     obtain ⟨o, _, hcall⟩ := bind_eq_ok hcall
     cases o with
@@ -2172,6 +2175,12 @@ private theorem inductive_expose_head_twin_phys {own : Option InputId} {rows : U
     obtain ⟨view, _, _, run⟩ := body_bind_ok run
     cases view with
     | Const _ _ =>
+      obtain ⟨hidden, _, run⟩ := body_bind_lift_ok run
+      cases hidden
+      case true =>
+        obtain ⟨h, _⟩ := body_lift_ok run
+        cases (Prod.mk.inj (Result.ok_injective h)).2
+        rfl
       obtain ⟨_, _, run⟩ := body_bind_lift_ok run
       obtain ⟨o0, _, _, run⟩ := body_bind_ok run
       cases o0 with
@@ -6450,7 +6459,7 @@ private theorem refresh_context_names_in {inp out : parse.Input} {rows : U32 →
       · exact hkeys.tables.1.some_lt (hkeys.tables.2.2.2.2.2.1 _ _ (spelling_positive hrows hsp).1)
       · exact harr (some n) hold n rfl
   unfold parse.views.Input.refresh_context at h
-  simp only [lift, bind_ok, alloc.sync.Arc.deref] at h
+  simp only [lift, bind_ok, Layered.Check.refreshed_mask_eq, alloc.sync.Arc.deref] at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨names, hnames, h⟩ := bind_eq_ok h

@@ -104,7 +104,7 @@ inductive AbiEntry where
   | inputNew | strName | numName | level | node | declare | flush
   | checkpoint | commitCheckpoint | rollback
   | whnfUnder | inferUnder | isDefEqUnder
-  | inputNewRoot | nameNativeModule | registerUnexposedDefs
+  | inputNewRoot | nameNativeModule
   | enterRootView | visibleConstant | declarationName | declared | displayName
   | repeated | viewGeneration
   | beginModuleArtifact | commitModuleArtifact | rollbackModuleArtifact | importModuleArtifact
@@ -114,6 +114,7 @@ inductive AbiEntry where
   | getDecl | nameKey | nameText | nameCount | getLevel | getNode | termCounts | count
   | releaseCheckingMemory | takeLargeCheckingRelease
   | checkerPool | checkersClone | bindCheckers
+  | registerUnexposedDefs
   deriving DecidableEq
 
 /-- One consumer of a build in one `argv[0]` mode: its executable and the kernel ABI entries the

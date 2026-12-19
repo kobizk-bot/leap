@@ -410,7 +410,7 @@ impl<'a> Checker<'a> {
                     NodeView::Const(n, _) if arity == 1 && self.en.is_nat_succ(n) => false,
                     NodeView::Const(n, _) => {
                         // An imported axiom form has no delta step. A fully applied native operation
-                        // can still compute on closed operands.
+                        // can still compute when its operands reduce to numerals.
                         if self.en.context.is_opaque_def(n) && !(arity == 2 && self.en.context.is_hidden_native(n)) {
                             return true;
                         }

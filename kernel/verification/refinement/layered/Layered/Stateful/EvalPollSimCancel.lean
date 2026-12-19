@@ -14173,6 +14173,11 @@ private theorem ctor_expose_clear {ck ck' : check.Checker} {e : U32}
   obtain ⟨nv, _, _, run⟩ := body_bind_ok run
   cases nv
   case Const =>
+    obtain ⟨hidden, _, run⟩ := body_bind_lift_ok run
+    cases hidden
+    case true =>
+      cases Result.ok_injective (body_lift_ok run).1
+      exact ready
     obtain ⟨_, _, run⟩ := body_bind_lift_ok run
     obtain ⟨item, _, _, run⟩ := body_bind_ok run
     cases item

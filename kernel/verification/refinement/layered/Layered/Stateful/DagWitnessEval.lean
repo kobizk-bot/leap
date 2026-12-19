@@ -722,7 +722,8 @@ private theorem ownerMap_begin_2 (om : storage.packed.OwnerMap) :
   rfl
 
 private def viewsMark0 : parse.views.ViewsMark :=
-  { closures := 0#usize, base := 0#usize, repeated := 0#usize, current := none, next_row := 0#u32, blocks := 0#usize }
+  { closures := 0#usize, base := 0#usize, repeated := 0#usize, current := none, next_row := 0#u32, blocks := 0#usize,
+    unexposed_undo := 0#usize, unexposed_len := 0#usize, unexposed_native := 0#usize }
 
 private def viewsTx1 : parse.views.ModuleViews :=
   { witnessViews1 with

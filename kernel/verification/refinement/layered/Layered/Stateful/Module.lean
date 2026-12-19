@@ -5447,8 +5447,9 @@ theorem remove_last_module_undo {mv mv1 mv3 mv4 : parse.views.ModuleViews}
     (reg : ModuleRegistration mv mv1 modIdx modName imports ord)
     (hnameFresh : lookupStrU32 mv.ordinals_by_name modName = Result.ok none)
     (hpd : mv3.partial_definitions = mv.partial_definitions)
-    (h3 : mv3 = { mv1 with current := mv3.current, partial_definitions := mv3.partial_definitions })
-    (hrem : parse.views.ModuleViews.remove_last_module { mv3 with current := none } modIdx = Result.ok mv4) :
+    (h3 : mv3 = { mv1 with current := mv3.current, current_opaque := mv3.current_opaque,
+        partial_definitions := mv3.partial_definitions })
+    (hrem : parse.views.ModuleViews.remove_last_module { mv3 with current := none, current_opaque := none } modIdx = Result.ok mv4) :
     mv4.names = mv.names ∧ mv4.identities = mv.identities ∧
     mv4.parents = mv.parents ∧ mv4.closures = mv.closures ∧
     mv4.current = none ∧ mv4.partial_definitions = mv.partial_definitions ∧
@@ -7626,7 +7627,7 @@ theorem refresh_context_true_gen_gt {inp out : parse.Input}
     CachedContextOK out := by
   have hcached := refresh_context_forced_cached h
   unfold parse.views.Input.refresh_context at h
-  simp only [lift, bind_ok, ↓reduceIte] at h
+  simp only [lift, bind_ok, Layered.Check.refreshed_mask_eq, ↓reduceIte] at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -8315,19 +8316,11 @@ private theorem enter_views
         lookupModU32 mv.modules p.1 = Result.ok (some ord) ∧
           ord ≠ curOrd ∧
             mv.includes curOrd ord = Result.ok true ∧
-              SelectedPartialHandle
-                  { modules := mv.modules, ordinals_by_name := mv.ordinals_by_name, names := mv.names,
-                    parents := mv.parents, closures := mv.closures, base := mv.base, owners := mv.owners,
-                    native_modules := mv.native_modules, native_indices := mv.native_indices, artifacts := mv.artifacts,
-                    identities := mv.identities, next_row := mv.next_row, direct_imports := mv.direct_imports,
-                    installed_blocks := mv.installed_blocks, copies := mv.copies, copy_of := mv.copy_of,
-                    repeated := mv.repeated, current := some curOrd, «local» := mv.«local», minted := mv.minted,
-                    partial_definitions := mv.partial_definitions, generation := mv.generation,
-                    read_copy_component := mv.read_copy_component }
-                  p d.name ∧
+              SelectedPartialHandle { mv with current := some curOrd } p d.name ∧
                 g.rows d.name = some d ∧ d.partial = true)
     ↑partialAxioms mv1.partial_definitions.val)
-    (hmv2Eq : mv2 = { mv1 with «local» := mv2.«local», generation := mv2.generation })
+    {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)}
+    (hmv2Eq : mv2 = { mv1 with current_opaque := mask, «local» := mv2.«local», generation := mv2.generation })
     (hmv2LocFlat : mv2.«local».flat = none)
     (hmv2LocInv : ∀ (disp actual : U32),
     lookupModU32 mv2.«local» disp = Result.ok (some actual) →
@@ -9243,16 +9236,7 @@ private theorem enter_caches
         lookupModU32 mv.modules p.1 = Result.ok (some ord) ∧
           ord ≠ curOrd ∧
             mv.includes curOrd ord = Result.ok true ∧
-              SelectedPartialHandle
-                  { modules := mv.modules, ordinals_by_name := mv.ordinals_by_name, names := mv.names,
-                    parents := mv.parents, closures := mv.closures, base := mv.base, owners := mv.owners,
-                    native_modules := mv.native_modules, native_indices := mv.native_indices, artifacts := mv.artifacts,
-                    identities := mv.identities, next_row := mv.next_row, direct_imports := mv.direct_imports,
-                    installed_blocks := mv.installed_blocks, copies := mv.copies, copy_of := mv.copy_of,
-                    repeated := mv.repeated, current := some curOrd, «local» := mv.«local», minted := mv.minted,
-                    partial_definitions := mv.partial_definitions, generation := mv.generation,
-                    read_copy_component := mv.read_copy_component }
-                  p d.name ∧
+              SelectedPartialHandle { mv with current := some curOrd } p d.name ∧
                 g.rows d.name = some d ∧ d.partial = true)
     ↑partialAxioms mv1.partial_definitions.val)
     (hs1Shape : s1 = { s with env := e, views := { mv2 with direct_imports := dirImp }, context := s1.context, generations := s1.generations } ∧
@@ -9450,16 +9434,7 @@ private theorem enter_jobs
         lookupModU32 mv.modules p.1 = Result.ok (some ord) ∧
           ord ≠ curOrd ∧
             mv.includes curOrd ord = Result.ok true ∧
-              SelectedPartialHandle
-                  { modules := mv.modules, ordinals_by_name := mv.ordinals_by_name, names := mv.names,
-                    parents := mv.parents, closures := mv.closures, base := mv.base, owners := mv.owners,
-                    native_modules := mv.native_modules, native_indices := mv.native_indices, artifacts := mv.artifacts,
-                    identities := mv.identities, next_row := mv.next_row, direct_imports := mv.direct_imports,
-                    installed_blocks := mv.installed_blocks, copies := mv.copies, copy_of := mv.copy_of,
-                    repeated := mv.repeated, current := some curOrd, «local» := mv.«local», minted := mv.minted,
-                    partial_definitions := mv.partial_definitions, generation := mv.generation,
-                    read_copy_component := mv.read_copy_component }
-                  p d.name ∧
+              SelectedPartialHandle { mv with current := some curOrd } p d.name ∧
                 g.rows d.name = some d ∧ d.partial = true)
     ↑partialAxioms mv1.partial_definitions.val)
     (hs1Shape : s1 = { s with env := e, views := { mv2 with direct_imports := dirImp }, context := s1.context, generations := s1.generations } ∧
@@ -9572,13 +9547,14 @@ theorem enter_module_view_ok_repM
     (hadd : parse.views.ModuleViews.add_module s.views modIdx modName imports = Result.ok (.Ok curOrd, mv))
     (hspa : parse.views.ModuleViews.select_partial_axioms { mv with current := some curOrd } s.env partialAxioms =
       Result.ok (.Ok (), mv1, e))
-    (hsel : parse.views.ModuleViews.select_all mv1 s.t e = Result.ok (.Ok (), mv2))
+    {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)}
+    (hsel : parse.views.ModuleViews.select_all { mv1 with current_opaque := mask } s.t e = Result.ok (.Ok (), mv2))
     (hdir : (if reg_id = true then alloc.vec.Vec.extend_from_slice core.clone.CloneU32 mv2.direct_imports imports
       else Result.ok mv2.direct_imports) = Result.ok dirImp)
     (hregId : ∀ o1, storage.Base.Insts.CoreOpsIndexIndexUsizeT.index
         core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord mv2.identities (UScalar.cast UScalarTy.Usize curOrd) =
         Result.ok o1 → reg_id = o1.isSome)
-    (hrc : (if !(mv2.partial_definitions.val.isEmpty) then
+    (hrc : (if !mv2.partial_definitions.val.isEmpty || mv2.current_opaque.isSome then
         parse.transaction.Input.clear_checking_stores_for_mask
           { s with env := e, views := { mv2 with direct_imports := dirImp } }
       else
@@ -9739,9 +9715,19 @@ theorem enter_module_view_ok_repM
       CachedContextOK s1 ∧
       (s1.context = s.context ∨ s.generations.val < s1.context.generation.val) ∧
       (mv1.partial_definitions.val ≠ [] → s.generations.val < s1.context.generation.val) := by
-    by_cases hpd : mv1.partial_definitions.val = []
-    · have hemp : mv2.partial_definitions.val.isEmpty = true := by rw [hmv2PdEq, hpd]; rfl
-      simp only [hemp, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hrc
+    by_cases clear : (!mv2.partial_definitions.val.isEmpty || mv2.current_opaque.isSome) = true
+    · rw [ite_eq_left clear] at hrc
+      unfold parse.transaction.Input.clear_checking_stores_for_mask at hrc
+      obtain ⟨hsh, hgt, hctxGen, hcached⟩ := refresh_context_true_gen_gt hrc
+      have hle : s.generations.val ≤ s1.generations.val := by
+        rw [← hctxGen]; exact Nat.le_of_lt hgt
+      exact ⟨hsh, hle, hcached, Or.inr hgt, fun _ => hgt⟩
+    · rw [ite_eq_right clear] at hrc
+      have hpd : mv1.partial_definitions.val = [] := by
+        rw [hmv2PdEq] at clear
+        cases h : mv1.partial_definitions.val with
+        | nil => rfl
+        | cons d ds => simp [h] at clear
       obtain ⟨hsh, _, hle, hprog⟩ := refresh_context_progress hrc
       have hcached : CachedContextOK s1 := by
         apply refresh_context_cached_of_wf (inp := mid) _ hrep.caches.cached.2.1 hrep.caches.cached.2.2.1 hrc
@@ -9749,16 +9735,6 @@ theorem enter_module_view_ok_repM
         rw [synthetic_resolve_dead_eq ev s.env hrep.caches.cached.2.1 text]
         exact hrep.caches.cached.1 i text o ht ho
       exact ⟨hsh, hle, hcached, hprog, fun hne => absurd hpd hne⟩
-    · have hemp : mv2.partial_definitions.val.isEmpty = false := by
-        rw [hmv2PdEq]; cases h : mv1.partial_definitions.val with
-        | nil => exact absurd h hpd
-        | cons _ _ => rfl
-      simp only [hemp, Bool.not_false, ↓reduceIte] at hrc
-      unfold parse.transaction.Input.clear_checking_stores_for_mask at hrc
-      obtain ⟨hsh, hgt, hctxGen, hcached⟩ := refresh_context_true_gen_gt hrc
-      have hle : s.generations.val ≤ s1.generations.val := by
-        rw [← hctxGen]; exact Nat.le_of_lt hgt
-      exact ⟨hsh, hle, hcached, Or.inr hgt, fun _ => hgt⟩
   obtain ⟨vStream, hs'Eq, hdepFalse⟩ := clear_dependencies_fields hcl
   -- Key field equalities for s'
   have hs'T : s'.t = s.t := by rw [hs'Eq, hs1Shape.1]
@@ -10360,14 +10336,14 @@ theorem enter_module_view_sim_strong {s s' : parse.Input} {k : Model.KM} {g : Re
                 rw [h, hbiEq]
               rw [hb5Eq] at hcall2
               have ⟨s1, hrc, hcl, hrEq⟩ : ∃ s1,
-                  (if !(mv2.partial_definitions.val.isEmpty) then
+                  (if !mv2.partial_definitions.val.isEmpty || mv2.current_opaque.isSome then
                     parse.transaction.Input.clear_checking_stores_for_mask
                       { s with env := e, views := { mv2 with direct_imports := dirImp } }
                   else
                     parse.views.Input.refresh_context
                       { s with env := e, views := { mv2 with direct_imports := dirImp } } false) = Result.ok s1 ∧
                   parse.Input.clear_dependencies s1 = Result.ok s' ∧ r = .Ok () := by
-                by_cases hne : (!(mv2.partial_definitions.val.isEmpty)) = true
+                by_cases hne : (!mv2.partial_definitions.val.isEmpty || mv2.current_opaque.isSome) = true
                 · simp only [hne, ↓reduceIte] at hcall2 ⊢
                   obtain ⟨s1, h1, hcall2⟩ := bind_eq_ok hcall2
                   obtain ⟨s2, h2, hcall2⟩ := bind_eq_ok hcall2
@@ -10422,7 +10398,8 @@ theorem enter_module_view_sim_strong {s s' : parse.Input} {k : Model.KM} {g : Re
               have hnd1s : EnvNonDeclEq e1 s.env := EnvNonDeclEq.trans hnd1 hnd'
               have hmv3PdEq : mv3.partial_definitions = s.views.partial_definitions :=
                 alloc.vec.Vec.ext _ _ (by rw [hmv3Pd, hsPdEmpty])
-              have hmv3Shape : mv3 = { mv with current := mv3.current, partial_definitions := mv3.partial_definitions } := by
+              have hmv3Shape : mv3 = { mv with current := mv3.current, current_opaque := mv3.current_opaque,
+                  partial_definitions := mv3.partial_definitions } := by
                 rw [hmv3Eq, hmv1Eq]
               obtain ⟨hvNames, hvIdent, hvPar, hvClo, hvCur, hvPd, hvArt, hvOwn, hvCop, hvCopOf,
                 hvRep, hvLoc, hvMint, hvDir, hvBlk, hvNatM, hvNatI, hvBase, _, _,
@@ -25346,7 +25323,7 @@ theorem rollback_root_view {s out : parse.Input} {cp : parse.transaction.Checkpo
       cases Result.ok_injective hs2; rfl
     have hr3 : s3.root_view = s2.root_view := by
       unfold parse.views.Input.refresh_context at hs3
-      simp only [lift, bind_ok, ↓reduceIte] at hs3
+      simp only [lift, bind_ok, Layered.Check.refreshed_mask_eq, ↓reduceIte] at hs3
       obtain ⟨_, -, hs3⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs3
       obtain ⟨_, -, hs3⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs3
       obtain ⟨_, -, hs3⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hs3

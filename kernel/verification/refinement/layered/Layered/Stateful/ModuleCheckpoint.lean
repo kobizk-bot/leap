@@ -1151,7 +1151,10 @@ private structure ViewsBeginSteps (v mv : parse.views.ModuleViews) (mark : parse
     repeated := v.repeated.len
     current := v.current
     next_row := v.next_row
-    blocks := alloc.vec.Vec.len v.installed_blocks }
+    blocks := alloc.vec.Vec.len v.installed_blocks
+    unexposed_undo := alloc.vec.Vec.len v.unexposed_undo
+    unexposed_len := alloc.vec.Vec.len v.unexposed_owner.deref
+    unexposed_native := alloc.vec.Vec.len v.unexposed_native }
 
 private theorem views_begin_steps {v mv : parse.views.ModuleViews} {mark : parse.views.ViewsMark}
     (h : parse.views.ModuleViews.begin v = .ok (mark, mv)) : ViewsBeginSteps v mv mark := by
@@ -1162,7 +1165,7 @@ private theorem views_begin_steps {v mv : parse.views.ModuleViews} {mark : parse
   obtain ⟨om, hom, h⟩ := bind_eq_ok h
   obtain ⟨m3, hm3, h⟩ := bind_eq_ok h
   obtain ⟨m4, hm4, h⟩ := bind_eq_ok h
-  simp only [storage.Base.impl.len, bind_ok] at h
+  simp only [storage.Base.impl.len, lift, bind_ok] at h
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   exact ⟨hm, hm1, hm2, hom, hm3, hm4, rfl, rfl⟩
 
@@ -4314,24 +4317,10 @@ private theorem refresh_context_body_storage {s s' : parse.Input} {force : Bool}
   obtain ⟨_, _, h⟩ := body_bind_lift_ok h
   obtain ⟨_, _, _, h⟩ := body_bind_ok h
   obtain ⟨hfin, -⟩ := body_lift_ok h
-  split at hfin
-  · obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
-    obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
-    obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
-    obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
+  unwind hfin
+  all_goals
     cases Result.ok_injective hfin
     exact ⟨rfl, rfl, rfl, rfl, rfl⟩
-  · obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
-    obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
-    split at hfin
-    · cases Result.ok_injective hfin
-      exact ⟨rfl, rfl, rfl, rfl, rfl⟩
-    · obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
-      obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
-      obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
-      obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
-      cases Result.ok_injective hfin
-      exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 private theorem restore_partial_input_body_storage {s s' : parse.Input}
     {q rest : Cursor pureSignature}

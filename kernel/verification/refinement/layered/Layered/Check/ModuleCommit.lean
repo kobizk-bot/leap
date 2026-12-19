@@ -54,7 +54,7 @@ theorem checkpoint_rollback_frame {before after : parse.Input} {cp : parse.trans
     unfold parse.views.Input.refresh_context at hrefresh
     iterate 4 obtain ⟨_, _, hrefresh⟩ := bind_eq_ok hrefresh
     simp only [↓reduceIte] at hrefresh
-    iterate 4 obtain ⟨_, _, hrefresh⟩ := bind_eq_ok hrefresh
+    repeat obtain ⟨_, _, hrefresh⟩ := bind_eq_ok hrefresh
     cases Result.ok_injective hrefresh
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective call)
     exact .inr ⟨frozen, rfl, freezeAt, rewindAt, envAt, viewsAt, rfl⟩

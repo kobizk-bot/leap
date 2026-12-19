@@ -2618,6 +2618,9 @@ theorem expose_head_phys_frame {ck ck' : check.Checker} {e : U32} {res : Option 
   cases view <;> dsimp only at fields hcall
   all_goals try exact noExposure (Result.ok_injective hcall)
   case Const declName empty =>
+    obtain ⟨hidden, _, hcall⟩ := bind_eq_ok hcall
+    cases hidden
+    case true => exact noExposure (Result.ok_injective hcall)
     obtain ⟨packed, levels, us, packedAt, readLevels, argsLevels, rfl, isEmpty⟩ := fields
     have values := universeArgsOfList_toList argsLevels
     have rowRead := hp.names.envRows.map declName

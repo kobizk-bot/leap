@@ -461,6 +461,7 @@ theorem clear_view_current {v v' : parse.views.ModuleViews}
 theorem views_begin_current {v v' : parse.views.ModuleViews} {mk : parse.views.ViewsMark}
     (h : parse.views.ModuleViews.begin v = Result.ok (mk, v')) : mk.current = v.current ∧ v'.current = v.current := by
   unfold parse.views.ModuleViews.begin at h
+  simp only [lift, bind_ok] at h
   iterate 8 obtain ⟨_, -, h⟩ := bind_eq_ok h
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   exact ⟨rfl, rfl⟩

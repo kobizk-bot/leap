@@ -103,6 +103,9 @@ theorem expose_head_ok {ck ck' : check.Checker} {e : U32} {o : Option U32} {raw 
   cases view <;> dsimp only at hfields h
   all_goals try exact hnone (Result.ok_injective h)
   case Const n2 empty =>
+    obtain ⟨hidden, _, h⟩ := bind_eq_ok h
+    cases hidden
+    case true => exact hnone (Result.ok_injective h)
     obtain ⟨packed, ls, us, hPacked, hLevels, hUS, rfl, hEmpty⟩ := hfields
     have hraw := raw_inv hCell hf
     have hus : UniverseArgs.toList us = ls := universeArgsOfList_toList hUS

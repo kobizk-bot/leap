@@ -1699,6 +1699,7 @@ theorem viewsIdle_begin {s : parse.Input} {k : Nat} {mark : parse.views.ViewsMar
     ViewsIdle { s with views := mv } (k + 1) ∧ mark.current = none := by
   refine ⟨ViewsIdle.begin hv h, ?_⟩
   unfold parse.views.ModuleViews.begin at h
+  simp only [lift, bind_ok] at h
   iterate 8 obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   simp only at h
   obtain ⟨rfl, -⟩ := Prod.mk.inj (Result.ok_injective h)

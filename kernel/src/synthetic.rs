@@ -137,7 +137,7 @@ impl Context {
             opaque: None,
         }
     }
-    /// Native arithmetic can still reduce a hidden definition on closed arguments.
+    /// A hidden native operation can still compute when its operands reduce to numerals.
     /// The verifier checks the operation against the installed body before use.
     pub(crate) fn is_hidden_native(&self, n: Name) -> bool {
         self.opaque.as_ref().is_some_and(|mask| mask.unexposed_native.contains(&n))

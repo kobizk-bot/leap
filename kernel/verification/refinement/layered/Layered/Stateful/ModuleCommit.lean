@@ -2721,7 +2721,7 @@ private theorem refresh_context_congr_failed_ok {s s' : parse.Input} {force : Bo
             | cons _ tl => rw [hrest, hsr]; simp
         exact ih _ (by omega) it1 rfl arr1 res hl
   unfold parse.views.Input.refresh_context at hcall ⊢
-  simp only [lift, bind_ok] at hcall ⊢
+  simp only [lift, bind_ok, Layered.Check.refreshed_mask_eq] at hcall ⊢
   obtain ⟨sl, hsl, hcall⟩ := bind_eq_ok hcall
   obtain ⟨it, hit, hcall⟩ := bind_eq_ok hcall
   obtain ⟨names, hnames, hcall⟩ := bind_eq_ok hcall

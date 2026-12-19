@@ -478,6 +478,63 @@ private theorem registered_rep {s : parse.Input} {k : Model.KM} {g : RepGhost} {
     identityOK := DeclIdentityOK.of_arenasExtend arenas_extend_of_views h.identityOK
     prefixSafeRowRefs := h.prefixSafeRowRefs }
 
+/-- Visibility registration can only update the three registry fields, even when the
+lookup uses a mapped page. A failed transaction refuses before reading the registry. -/
+theorem register_unexposed_defs_twin_sim
+    {s s' : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
+    {idx : U32} {names : Slice U32} {q rest : Cursor pureSignature}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (inv : if k.failed then RepMFailed s k g ctr else RepM s k g ctr)
+    (run : (Twin.Body.Kernel.parse.views.Input.register_unexposed_defs s idx names).eval
+      (Twin.Body.Kernel.parse.views.Input.register_unexposed_defs s idx names).entry q =
+        .ok ((r, s'), rest)) :
+    ArenasExtend s s' ∧ ArenasExtend s' s ∧
+      (if k.failed then RepMFailed s' k g ctr else RepM s' k g ctr) := by
+  rw [Twin.Body.Kernel.parse.views.Input.register_unexposed_defs.eq_body] at run
+  obtain ⟨ready, guardRun, run⟩ := body_bind_lift_ok run
+  cases ready with
+  | Err _ =>
+    cases (Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)).2
+    exact ⟨ArenasExtend.refl _, ArenasExtend.refl _, inv⟩
+  | Ok _ =>
+    split at inv
+    · unfold parse.transaction.Input.transaction_ready at guardRun
+      simp only [inv.failed.1, ↓reduceIte] at guardRun
+      obtain ⟨_, _, guardRun⟩ := bind_eq_ok guardRun
+      cases Result.ok_injective guardRun
+    next healthy =>
+      rw [ite_eq_right healthy]
+      suffices frame : s' = registered s s'.views by
+        rw [frame]
+        exact ⟨arenas_extend_of_views, arenas_extend_of_views_rev,
+          registered_rep inv _⟩
+      by_cases active : core.option.Option.is_some s.views.current = true
+      · have result := (body_lift_ok ((body_dite_pos active).symm.trans run)).1
+        unwind result
+        cases (Prod.mk.inj (Result.ok_injective result)).2
+        rfl
+      replace run := (body_dite_neg active).symm.trans run
+      obtain ⟨empty, _, run⟩ := body_bind_lift_ok run
+      cases empty
+      case false =>
+        have result := (body_lift_ok run).1
+        unwind result
+        cases (Prod.mk.inj (Result.ok_injective result)).2
+        rfl
+      obtain ⟨noneGiven, _, run⟩ := body_bind_lift_ok run
+      cases noneGiven
+      case true =>
+        cases (Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)).2
+        rfl
+      obtain ⟨resolved, _, _, run⟩ := body_bind_ok run
+      cases resolved <;> dsimp only at run
+      all_goals
+        have result := (body_lift_ok run).1
+        unwind result
+        all_goals
+          cases (Prod.mk.inj (Result.ok_injective result)).2
+          rfl
+
 end Registration
 
 private theorem native_module_name_twin_src {own : Option InputId}
@@ -4171,29 +4228,20 @@ private theorem refresh_context_congr_ord_rep
       (Array.repeat 25#usize none) = .ok names1 :=
     refresh_context_loop_congr_ord_rep ordG repG s iter _ names1 hloop
   rw [hsl, bind_ok, hit0, bind_ok, hiter, bind_ok, hloop', bind_ok]
-  by_cases hf : force = true
-  · rw [ite_eq_left hf] at hcall ⊢
-    obtain ⟨o, ho, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨i1, hi1, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨c, hc, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨a, ha, hcall⟩ := bind_eq_ok hcall
-    cases Result.ok_injective hcall
-    exact ⟨rfl, rfl, by rw [ho, bind_ok, hi1, bind_ok, hc, bind_ok, ha, bind_ok]⟩
-  · rw [ite_eq_right hf] at hcall ⊢
-    obtain ⟨c, hc, hcall⟩ := bind_eq_ok hcall
+  simp only [lift, bind_ok, Layered.Check.refreshed_mask_eq] at hcall ⊢
+  cases force <;> simp only [↓reduceIte, Bool.false_eq_true] at hcall ⊢
+  case false =>
     obtain ⟨b, hb, hcall⟩ := bind_eq_ok hcall
-    rw [hc, bind_ok, hb, bind_ok]
-    by_cases hbt : b = true
-    · rw [ite_eq_left hbt] at hcall ⊢
+    rw [hb, bind_ok]
+    cases b <;> simp only [↓reduceIte, Bool.false_eq_true] at hcall ⊢
+    case true =>
       cases Result.ok_injective hcall
       exact ⟨rfl, rfl, rfl⟩
-    · rw [ite_eq_right hbt] at hcall ⊢
-      obtain ⟨o, ho, hcall⟩ := bind_eq_ok hcall
-      obtain ⟨i1, hi1, hcall⟩ := bind_eq_ok hcall
-      obtain ⟨c1, hc1, hcall⟩ := bind_eq_ok hcall
-      obtain ⟨a, ha, hcall⟩ := bind_eq_ok hcall
-      cases Result.ok_injective hcall
-      exact ⟨rfl, rfl, by rw [ho, bind_ok, hi1, bind_ok, hc1, bind_ok, ha, bind_ok]⟩
+  all_goals
+    obtain ⟨gen, hgen, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨ctx, hctx, hcall⟩ := bind_eq_ok hcall
+    cases Result.ok_injective hcall
+    exact ⟨rfl, rfl, by rw [hgen, bind_ok, hctx, bind_ok]⟩
 
 private theorem clear_dependencies_congr_ord_rep
     (ordG : storage.Map (alloc.sync.Arc Str) U32) (repG : storage.Base U32)
@@ -4888,11 +4936,11 @@ private theorem rollback_failed_selection
     (hmv2Eq : mv2 = { s.views with
       modules := mMod, ordinals_by_name := mOrd1, names := b4, parents := b5,
       closures := b2, identities := b3, current := some curOrd,
-      partial_definitions := mv2.partial_definitions })
+      current_opaque := mv2.current_opaque, partial_definitions := mv2.partial_definitions })
     (hrestSrc : parse.views.ModuleViews.restore_partial_definitions mv2 e1 = .ok (mv3, e2))
     (hq5 : AllReplies (LegalReply pureClosures own) mid5)
-    (hremCall : (Twin.Body.Kernel.parse.views.ModuleViews.remove_last_module { mv3 with current := none } modIdx).eval
-      (Twin.Body.Kernel.parse.views.ModuleViews.remove_last_module { mv3 with current := none } modIdx).entry mid5 = .ok (mv4, mid6)) :
+    (hremCall : (Twin.Body.Kernel.parse.views.ModuleViews.remove_last_module { mv3 with current := none, current_opaque := none } modIdx).eval
+      (Twin.Body.Kernel.parse.views.ModuleViews.remove_last_module { mv3 with current := none, current_opaque := none } modIdx).entry mid5 = .ok (mv4, mid6)) :
     ArenasExtend s { s with env := e2, views := mv4 } ∧
     ArenasExtend { s with env := e2, views := mv4 } s ∧ RepM { s with env := e2, views := mv4 } k g ctr := by
   have hmv2Ord : mv2.ordinals_by_name = mOrd1 := by rw [hmv2Eq]
@@ -4911,6 +4959,7 @@ private theorem rollback_failed_selection
   have hmv4Eq : mv4 =
       { mv3 with
         current := none
+        current_opaque := none
         modules := mMod4
         ordinals_by_name := mOrd4
         names := bNames
@@ -5056,7 +5105,7 @@ private theorem entered_view_fields
     (hmv2Eq : mv2 = { s.views with
         modules := mMod, ordinals_by_name := mOrd1, names := b4, parents := b5,
         closures := b2, identities := b3, current := some curOrd,
-        partial_definitions := mv2.partial_definitions, «local» := mv2.«local», generation := mv2.generation })
+        current_opaque := mv2.current_opaque, partial_definitions := mv2.partial_definitions, «local» := mv2.«local», generation := mv2.generation })
     {vDir : alloc.vec.Vec U32}
     {bHasPart : Bool}
     {s1 : parse.Input}
@@ -5100,33 +5149,9 @@ private theorem entered_view_fields
             s1.base_verdicts = s.base_verdicts ∧ s1.root = s.root ∧ s1.threads = s.threads ∧
             s1.root_view = s.root_view := by
         intro clearB hrc
-        unfold parse.views.Input.refresh_context at hrc
-        obtain ⟨_, _, hrc⟩ := bind_eq_ok hrc
-        obtain ⟨_, _, hrc⟩ := bind_eq_ok hrc
-        obtain ⟨_, _, hrc⟩ := bind_eq_ok hrc
-        obtain ⟨_, _, hrc⟩ := bind_eq_ok hrc
-        by_cases hcb : clearB = true
-        · rw [ite_eq_left hcb] at hrc
-          obtain ⟨_, _, hrc⟩ := bind_eq_ok hrc
-          obtain ⟨_, _, hrc⟩ := bind_eq_ok hrc
-          obtain ⟨_, _, hrc⟩ := bind_eq_ok hrc
-          obtain ⟨_, _, hrc⟩ := bind_eq_ok hrc
-          cases Result.ok_injective hrc
-          exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-        · rw [ite_eq_right hcb] at hrc
-          obtain ⟨_, _, hrc⟩ := bind_eq_ok hrc
-          obtain ⟨b0, _, hrc⟩ := bind_eq_ok hrc
-          by_cases hb0 : b0 = true
-          · rw [ite_eq_left hb0] at hrc
-            cases Result.ok_injective hrc
-            exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-          · rw [ite_eq_right hb0] at hrc
-            obtain ⟨_, _, hrc⟩ := bind_eq_ok hrc
-            obtain ⟨_, _, hrc⟩ := bind_eq_ok hrc
-            obtain ⟨_, _, hrc⟩ := bind_eq_ok hrc
-            obtain ⟨_, _, hrc⟩ := bind_eq_ok hrc
-            cases Result.ok_injective hrc
-            exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+        have shape := (refresh_context_progress hrc).1
+        rw [shape]
+        exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
       by_cases hb5t : bHasPart = true
       · rw [ite_eq_left hb5t] at hs1Eq
         unfold parse.transaction.Input.clear_checking_stores_for_mask at hs1Eq
@@ -5221,7 +5246,7 @@ private theorem transport_entered_view
     (hmv2Eq : mv2 = { s.views with
         modules := mMod, ordinals_by_name := mOrd1, names := b4, parents := b5,
         closures := b2, identities := b3, current := some curOrd,
-        partial_definitions := mv2.partial_definitions, «local» := mv2.«local», generation := mv2.generation })
+        current_opaque := mv2.current_opaque, partial_definitions := mv2.partial_definitions, «local» := mv2.«local», generation := mv2.generation })
     {vDir : alloc.vec.Vec U32}
     {bHasPart : Bool}
     {s1 : parse.Input}
@@ -6281,7 +6306,7 @@ private theorem enter_module_view_twin_sim
                     have shape : mv2 = { s.views with
                         modules := mMod, ordinals_by_name := mOrd1, names := b4, parents := b5,
                         closures := b2, identities := b3, current := some curOrd,
-                        partial_definitions := mv2.partial_definitions } := by rw [hmv2Eq, hmv1Eq]
+                        current_opaque := mv2.current_opaque, partial_definitions := mv2.partial_definitions } := by rw [hmv2Eq, hmv1Eq]
                     obtain ⟨hf, hb, hrep4⟩ := rollback_failed_selection (mv2 := mv2)
                       hrep hcurNone hkViewNone hrawNe hmodNone hb2Push hb3Push hmModSrc hmOrd1Flat hmOrd1Loc
                       hmOrd1Rem huOrd1 hmOrd1Ne hmOrd1J hb4Push hb5Push hpdOrigNil hrowsSpa
@@ -6309,7 +6334,7 @@ private theorem enter_module_view_twin_sim
                     have shape : mv2 = { s.views with
                         modules := mMod, ordinals_by_name := mOrd1, names := b4, parents := b5,
                         closures := b2, identities := b3, current := some curOrd,
-                        partial_definitions := mv2.partial_definitions, «local» := mv2.«local», generation := mv2.generation } := by
+                        current_opaque := mv2.current_opaque, partial_definitions := mv2.partial_definitions, «local» := mv2.«local», generation := mv2.generation } := by
                       rw [hmv2Eq, hmv1Eq]
                     obtain ⟨forward, backward, entered⟩ := transport_entered_view hrep hinv hstr htxSome hmarksNe hcurNone hkViewNone hnatAgree
                       hartNone hnoArtName hrawNe hb2Push hb3Push hmModSrc hmOrd1Flat hmOrd1Loc hmOrd1Ne hmOrd1J

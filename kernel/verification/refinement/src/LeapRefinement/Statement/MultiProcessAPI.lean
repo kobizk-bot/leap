@@ -92,7 +92,6 @@ inductive Call where
   | session (c : Leap.Statement.Call)
   | newRoot (threads : NonZeroUsize)
   | nameNativeModule (iid : InputId) (modIdx : U32) («name» : String)
-  | registerUnexposedDefs (iid : InputId) (modIdx : U32) (names : List U32)
   | enterRootView (iid : InputId) (modIdx : U32) («name» : String)
       (imports : List U32) (partialAxioms : List (U32 × U32)) (exposeAll : Bool) (exposePrivateOf : List U32)
   | beginModuleArtifact (iid : InputId) (arg : AbiModuleArg)
@@ -112,6 +111,7 @@ inductive Call where
   | checkerPool («name» : String)
   | cloneCheckers (pid : PoolId)
   | bindCheckers (iid : InputId) (pid : PoolId)
+  | registerUnexposedDefs (iid : InputId) (modIdx : U32) (names : List U32)
 
 /-- Return type of each multi-process call. -/
 abbrev CallReturn : Call → Type

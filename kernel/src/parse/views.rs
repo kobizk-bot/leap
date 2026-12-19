@@ -66,7 +66,7 @@ pub(crate) struct ModuleViews {
     partial_definitions: Vec<Arc<Decl>>,
     /// Per-`Name` `owner_ordinal + 1` for registered unexposed definitions (`0` if exposed/not registered).
     unexposed_owner: Arc<Vec<u32>>,
-    /// Registered native arithmetic names, which remain eligible for closed reduction.
+    /// Registered native arithmetic names eligible for authorized numeral computation.
     unexposed_native: Vec<Name>,
     /// Checkpoint undo log for `unexposed_owner` updates.
     unexposed_undo: Vec<Name>,
