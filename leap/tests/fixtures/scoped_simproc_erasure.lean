@@ -95,11 +95,11 @@ simproc dupLogProc (perTableTag _) := fun e => do
   return .continue
 
 example : perTableTag 5 = 0 := by
-  try simp only [dupLogProc, dupLogProc]
+  simp -failIfUnchanged only [dupLogProc, dupLogProc]
   rfl
 
 example : perTableTag 5 = 0 := by
-  try simp [-dupLogProc, dupLogProc]
+  simp -failIfUnchanged [-dupLogProc, dupLogProc]
   rfl
 
 -- Explicit `reduceBEq` must preserve `listed_simprocs` for locally defined `@[method_specs]` BEq instances.
