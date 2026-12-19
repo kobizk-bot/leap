@@ -2235,7 +2235,7 @@ fn deps_snapshot_with_hook(
             let unexposed_defs: crate::kernel::worker::HiddenByModule = raw_unexposed_defs
                 .into_iter()
                 .enumerate()
-                .filter_map(|(k, defs)| (!defs.is_empty()).then(|| (k as u32, defs.into())))
+                .filter_map(|(k, defs)| (!defs.is_empty()).then(|| (k as u32, crate::kernel::worker::HiddenNames::from(defs))))
                 .collect();
             let is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
             on_module_data(&partial_axioms, &unexposed_defs, &is_module);
