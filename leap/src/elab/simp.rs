@@ -2583,6 +2583,7 @@ impl<C: Core> Elab<C> {
         }
         let start = ctx.local.len();
         let saved_scope = std::mem::replace(&mut ctx.local_scope_start, start);
+        let saved_post = ctx.local_post.clone();
         let cache = std::mem::take(&mut ctx.cache);
         let mut r = Ok(());
         for &x in xs {
@@ -2595,10 +2596,7 @@ impl<C: Core> Elab<C> {
             }
         }
         let out = r.and_then(|()| f(self, ctx));
-        for i in (start..ctx.local.len()).rev() {
-            let keys = ctx.local[i].keys.clone();
-            ctx.local_post.pop(&keys, i as u32);
-        }
+        ctx.local_post = saved_post;
         ctx.local.truncate(start);
         ctx.local_scope_start = saved_scope;
         ctx.overlay_version += 1;
