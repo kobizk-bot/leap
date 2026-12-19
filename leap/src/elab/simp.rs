@@ -1177,7 +1177,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `simpMatchDiscrs?`: the matcher application with each discriminant simplified, or `dsimp`ed when later
     /// arguments depend on it; none when no discriminant changes.
-    fn simp_match_discrs(&mut self, ctx: &mut SimpCtx, mi: &crate::info::MatcherInfo, e: Expr) -> R<Option<SRes>> {
+    pub(super) fn simp_match_discrs(&mut self, ctx: &mut SimpCtx, mi: &crate::info::MatcherInfo, e: Expr) -> R<Option<SRes>> {
         let (head, args) = self.m.st_ref().app_args(e);
         let args = args.to_vec();
         let prefix = mi.num_params as usize + 1;
@@ -4346,20 +4346,37 @@ impl<C: Core> Elab<C> {
     /// (`SimprocEntry.try`, `Step.addExtraArgs`). Simprocs run in the caller's `zetaDelta` (`caller_zeta`).
     fn lean_simproc(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool, found: Vec<(u32, u32)>) -> R<Option<Step>> {
         for (i, extra) in found {
-            let h = ctx.lean_simprocs[i as usize].clone();
-            if h.native || ctx.erased_simprocs.contains(&h.name) {
+            let (name, native, grind) = {
+                let sp = &ctx.lean_simprocs[i as usize];
+                (sp.name, sp.native, sp.grind)
+            };
+            if native || ctx.erased_simprocs.contains(&name) {
                 continue;
             }
             let (p, rest) = self.peel(e, extra);
-            let (on, set) = self.caller_zeta(ctx);
-            let zeta = self.m.enter_zeta_delta(on, set);
-            let s = self.lean_meta_simproc(&h, ctx, p);
-            self.m.exit_zeta_delta(zeta);
-            let s = s?;
+            let s = if let Some(g) = grind {
+                if g == super::simp_grind::GrindSimproc::UnfoldReducible && !self.is_unfold_reducible_app(p) {
+                    continue;
+                }
+                let (on, set) = self.caller_zeta(ctx);
+                let zeta = self.m.enter_zeta_delta(on, set);
+                let s = self.run_grind_simproc(ctx, g, p);
+                self.m.exit_zeta_delta(zeta);
+                s?
+            } else {
+                let h = ctx.lean_simprocs[i as usize].clone();
+                let (on, set) = self.caller_zeta(ctx);
+                let zeta = self.m.enter_zeta_delta(on, set);
+                let s = self.lean_meta_simproc(&h, ctx, p);
+                self.m.exit_zeta_delta(zeta);
+                s?
+            };
             if !matches!(s, Step::Continue(None)) {
-                self.record_simp_theorem(ctx, super::simp_stats::Origin::Decl { name: h.name, post, inv: false });
+                self.record_simp_theorem(ctx, super::simp_stats::Origin::Decl { name, post, inv: false });
             }
-            let add = |me: &mut Self, r: SRes| -> R<SRes> { rest.iter().try_fold(r, |r, &a| me.congr_fun_res_in(Some(ctx), r, a)) };
+            let add = |me: &mut Self, r: SRes| -> R<SRes> {
+                if rest.is_empty() { Ok(r) } else { rest.iter().try_fold(r, |r, &a| me.congr_fun_res_in(Some(ctx), r, a)) }
+            };
             match s {
                 Step::Continue(None) => {}
                 Step::Done(r) => return Ok(Some(Step::Done(add(self, r)?))),
@@ -4371,31 +4388,51 @@ impl<C: Core> Elab<C> {
     }
 
     /// `e` without its last `extra` arguments, and those arguments.
-    fn peel(&mut self, e: Expr, extra: u32) -> (Expr, Vec<Expr>) {
+    fn peel(&mut self, e: Expr, extra: u32) -> (Expr, smallvec::SmallVec<[Expr; 4]>) {
+        if extra == 0 {
+            return (e, smallvec::SmallVec::new());
+        }
         let (f, args) = self.m.st_ref().app_args(e);
         let k = args.len() - extra as usize;
         let p = self.m.st().apps(f, &args[..k]);
-        (p, args[k..].to_vec())
+        (p, smallvec::SmallVec::from_slice(&args[k..]))
     }
 
     /// The Lean `dsimproc`s among `found` ([`simproc_candidates`] of `e`), up to the first that applies (Lean's
     /// `dsimprocCore`), the remaining arguments applied again.
     fn lean_dsimproc(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool, found: Vec<(u32, u32)>) -> R<Option<Step>> {
         for (i, extra) in found {
-            let h = ctx.lean_simprocs[i as usize].clone();
-            if !h.dsimp || h.native || ctx.erased_simprocs.contains(&h.name) {
+            let (name, dsimp, native, grind) = {
+                let sp = &ctx.lean_simprocs[i as usize];
+                (sp.name, sp.dsimp, sp.native, sp.grind)
+            };
+            if !dsimp || native || ctx.erased_simprocs.contains(&name) {
                 continue;
             }
             let (p, rest) = self.peel(e, extra);
-            let add = |me: &mut Self, r: SRes| SRes::same(me.m.st().apps(r.expr, &rest));
-            let (on, set) = self.caller_zeta(ctx);
-            let zeta = self.m.enter_zeta_delta(on, set);
-            let s = self.lean_meta_dsimproc(&h, ctx, p);
-            self.m.exit_zeta_delta(zeta);
-            let s = s?;
+            let s = if let Some(g) = grind {
+                if g == super::simp_grind::GrindSimproc::UnfoldReducible && !self.is_unfold_reducible_app(p) {
+                    continue;
+                }
+                let (on, set) = self.caller_zeta(ctx);
+                let zeta = self.m.enter_zeta_delta(on, set);
+                let s = self.run_grind_simproc(ctx, g, p);
+                self.m.exit_zeta_delta(zeta);
+                s?
+            } else {
+                let h = ctx.lean_simprocs[i as usize].clone();
+                let (on, set) = self.caller_zeta(ctx);
+                let zeta = self.m.enter_zeta_delta(on, set);
+                let s = self.lean_meta_dsimproc(&h, ctx, p);
+                self.m.exit_zeta_delta(zeta);
+                s?
+            };
             if !matches!(s, Step::Continue(None)) {
-                self.record_simp_theorem(ctx, super::simp_stats::Origin::Decl { name: h.name, post, inv: false });
+                self.record_simp_theorem(ctx, super::simp_stats::Origin::Decl { name, post, inv: false });
             }
+            let add = |me: &mut Self, r: SRes| {
+                if rest.is_empty() { r } else { SRes::same(me.m.st().apps(r.expr, &rest)) }
+            };
             match s {
                 Step::Continue(None) => {}
                 Step::Done(r) => return Ok(Some(Step::Done(add(self, r)))),

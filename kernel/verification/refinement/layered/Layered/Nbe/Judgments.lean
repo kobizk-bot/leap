@@ -13,7 +13,7 @@ Cache-free operational relation for the NbE evaluator with flat spines (`List CV
 3. `whnfRefl`, `convEta`, and `convEtaR` carry no forward-replay decline guards.
 
 Additional shape properties:
-- rescoped `.rescope` premises in `structEta`, `bodiesTyped`, `convEta`, `convEtaR`,
+- rescoped `.rescope` premises in `structEta`, `convEta`, `convEtaR`,
   `ctorProjChecked`, `ioOfFull`, `checkFamily`, `quotFamily`;
 - `projType` checks owner `n` safety when `g = .full` (`Δ.unsafe_ = false → d.Safe`) matching
   `nbe.rs`, and `ctorProjChecked` rescopes both `vtype .full` and `projType .full`;
@@ -356,7 +356,7 @@ structure Ctx where
   context : Nat
 
 /-- Rescope a frame to another checking scope `(ps, sc, u, p)` (used by existing rescoped rules
-`structEta`, `bodiesTyped`, `convEta`, `ctorProjChecked`, `ioOfFull`, `checkFamily`, `quotFamily`). -/
+`structEta`, `convEta`, `ctorProjChecked`, `ioOfFull`, `checkFamily`, `quotFamily`). -/
 def Ctx.rescope (Δ : Ctx) (ps : List Std.U32) (sc : Nat) (u p : Bool) : Ctx :=
   { Δ with params := ps, scope := sc, unsafe_ := u, partial_ := p }
 
@@ -394,8 +394,6 @@ inductive Form where
   | sameFamily (actual expected : CVal)
   | convArgs (xs ys : List CVal)
   | conv (x y : CVal)
-  | bodiesTyped (d₁ : Std.U32) (σ₁ : CEnv) (b₁ : Std.U32)
-      (d₂ : Std.U32) (σ₂ : CEnv) (b₂ : Std.U32) (k : Nat) (dx : CVal)
   | cong (x y : CVal)
   | congBody (x y : CVal)
   | congArgs (xs ys : List CVal)
@@ -655,23 +653,8 @@ inductive Derives (W : World) : Ctx → Form → Prop
       σ₁.Below k → σ₂.Below k → dx.Below k → dy.Below k →
       Derives W Δ (.apply (.lam d₁ σ₁ b₁) (.rigidVar k dx) bx) →
       Derives W Δ (.apply (.lam d₂ σ₂ b₂) (.rigidVar k dx) by') →
-      Derives W Δ (.bodiesTyped d₁ σ₁ b₁ d₂ σ₂ b₂ k dx) →
       (dirB = true → Derives W Δ (.conv bx by')) → (dirB = false → Derives W Δ (.conv by' bx)) →
       Derives W Δ (.conv (.lam d₁ σ₁ b₁) (.lam d₂ σ₂ b₂))
-  | convLamNested {Δ d₁ σ₁ b₁ d₂ σ₂ b₂ dx dy k bx by' dirD dirB} :
-      Derives W Δ (.dom (.lam d₁ σ₁ b₁) dx) → Derives W Δ (.dom (.lam d₂ σ₂ b₂) dy) →
-      (dirD = true → Derives W Δ (.conv dx dy)) → (dirD = false → Derives W Δ (.conv dy dx)) →
-      σ₁.Below k → σ₂.Below k → dx.Below k → dy.Below k →
-      Derives W Δ (.apply (.lam d₁ σ₁ b₁) (.rigidVar k dx) bx) →
-      Derives W Δ (.apply (.lam d₂ σ₂ b₂) (.rigidVar k dx) by') →
-      IsLam bx → IsLam by' →
-      (dirB = true → Derives W Δ (.conv bx by')) → (dirB = false → Derives W Δ (.conv by' bx)) →
-      Derives W Δ (.conv (.lam d₁ σ₁ b₁) (.lam d₂ σ₂ b₂))
-  | bodiesTyped {Δ d₁ σ₁ b₁ d₂ σ₂ b₂ k dx ps₁ sc₁ u₁ p₁ t₁ ps₂ sc₂ u₂ p₂ t₂ dirT} :
-      Derives W (Δ.rescope ps₁ sc₁ u₁ p₁) (.infer .full (σ₁.push (.rigidVar k dx)) b₁ t₁) →
-      Derives W (Δ.rescope ps₂ sc₂ u₂ p₂) (.infer .full (σ₂.push (.rigidVar k dx)) b₂ t₂) →
-      (dirT = true → Derives W Δ (.conv t₁ t₂)) → (dirT = false → Derives W Δ (.conv t₂ t₁)) →
-      Derives W Δ (.bodiesTyped d₁ σ₁ b₁ d₂ σ₂ b₂ k dx)
   | convPi {Δ x y dx dy k bx by' dirD dirB} : IsPi x → IsPi y →
       Derives W Δ (.dom x dx) → Derives W Δ (.dom y dy) →
       (dirD = true → Derives W Δ (.conv dx dy)) → (dirD = false → Derives W Δ (.conv dy dx)) →
@@ -1121,14 +1104,9 @@ theorem Derives.mono_locals {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ 
   | convStepR _ _ _ ih1 ih2 ih3 => intro _ hE; exact .convStepR (ih1 hE) (fun hd => ih2 hd hE) (fun hd => ih3 hd hE)
   | convWhnfL _ _ _ ih1 ih2 ih3 => intro _ hE; exact .convWhnfL (ih1 hE) (fun hd => ih2 hd hE) (fun hd => ih3 hd hE)
   | convWhnfR _ _ _ ih1 ih2 ih3 => intro _ hE; exact .convWhnfR (ih1 hE) (fun hd => ih2 hd hE) (fun hd => ih3 hd hE)
-  | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 =>
+  | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     intro _ hE; exact .convLam (ih1 hE) (ih2 hE) (fun hd => ih3 hd hE) (fun hd => ih4 hd hE) h5 h6 h7 h8
-      (ih5 hE) (ih6 hE) (ih7 hE) (fun hd => ih8 hd hE) (fun hd => ih9 hd hE)
-  | convLamNested _ _ _ _ h5 h6 h7 h8 _ _ h11 h12 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    intro _ hE; exact .convLamNested (ih1 hE) (ih2 hE) (fun hd => ih3 hd hE) (fun hd => ih4 hd hE) h5 h6 h7 h8
-      (ih5 hE) (ih6 hE) h11 h12 (fun hd => ih7 hd hE) (fun hd => ih8 hd hE)
-  | bodiesTyped _ _ _ _ ih1 ih2 ih3 ih4 =>
-    intro _ hE; exact .bodiesTyped (ih1 hE) (ih2 hE) (fun hd => ih3 hd hE) (fun hd => ih4 hd hE)
+      (ih5 hE) (ih6 hE) (fun hd => ih7 hd hE) (fun hd => ih8 hd hE)
   | convPi h1 h2 _ _ _ _ h7 h8 h9 h10 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     intro _ hE; exact .convPi h1 h2 (ih1 hE) (ih2 hE) (fun hd => ih3 hd hE) (fun hd => ih4 hd hE) h7 h8 h9 h10
       (ih5 hE) (ih6 hE) (fun hd => ih7 hd hE) (fun hd => ih8 hd hE)

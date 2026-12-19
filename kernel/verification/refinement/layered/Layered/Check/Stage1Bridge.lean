@@ -120,8 +120,6 @@ def retagForm (S_new : Std.U32 → Bool) : Form → Form
   | .sameFamily a e => .sameFamily (retagVal S_new a) (retagVal S_new e)
   | .convArgs xs ys => .convArgs (retagSpine S_new xs) (retagSpine S_new ys)
   | .conv x y => .conv (retagVal S_new x) (retagVal S_new y)
-  | .bodiesTyped d₁ σ₁ b₁ d₂ σ₂ b₂ k dx =>
-      .bodiesTyped d₁ (retagEnv S_new σ₁) b₁ d₂ (retagEnv S_new σ₂) b₂ k (retagVal S_new dx)
   | .cong x y => .cong (retagVal S_new x) (retagVal S_new y)
   | .congBody x y => .congBody (retagVal S_new x) (retagVal S_new y)
   | .congArgs xs ys => .congArgs (retagSpine S_new xs) (retagSpine S_new ys)
@@ -359,8 +357,6 @@ theorem sameClosure_retag {S_new : Std.U32 → Bool} {W : World} {x y : CVal} (h
 
 theorem isPi_retag_iff (S_new : Std.U32 → Bool) (v : CVal) : IsPi (retagVal S_new v) ↔ IsPi v := by
   cases v <;> simp [IsPi, retagVal]
-theorem isLam_retag_iff (S_new : Std.U32 → Bool) (v : CVal) : IsLam (retagVal S_new v) ↔ IsLam v := by
-  cases v <;> simp [IsLam, retagVal]
 theorem isTypeV_retag_iff (S_new : Std.U32 → Bool) (v : CVal) : IsTypeV (retagVal S_new v) ↔ IsTypeV v := by
   cases v <;> simp [IsTypeV, retagVal]
 theorem isTypeOrLit_retag_iff (S_new : Std.U32 → Bool) (v : CVal) :
@@ -1124,17 +1120,9 @@ theorem derives_rekind_stage1 {W : World} {S_new : Std.U32 → Bool}
   | convStepR _ _ _ ih1 ih2 ih3 => exact .convStepR ih1 ih2 ih3
   | convWhnfL _ _ _ ih1 ih2 ih3 => exact .convWhnfL ih1 ih2 ih3
   | convWhnfR _ _ _ ih1 ih2 ih3 => exact .convWhnfR ih1 ih2 ih3
-  | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 =>
+  | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     exact .convLam ih1 ih2 ih3 ih4 (retagEnv_below S_new _ _ h5) (retagEnv_below S_new _ _ h6)
-      (retagVal_below S_new _ _ h7) (retagVal_below S_new _ _ h8) ih5 ih6 ih7 ih8 ih9
-  | convLamNested _ _ _ _ h5 h6 h7 h8 _ _ h11 h12 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    exact .convLamNested ih1 ih2 ih3 ih4 (retagEnv_below S_new _ _ h5) (retagEnv_below S_new _ _ h6)
-      (retagVal_below S_new _ _ h7) (retagVal_below S_new _ _ h8) ih5 ih6
-      ((isLam_retag_iff S_new _).mpr h11) ((isLam_retag_iff S_new _).mpr h12) ih7 ih8
-  | bodiesTyped _ _ _ _ ih1 ih2 ih3 ih4 =>
-    exact .bodiesTyped
-      (by simpa [RekindMotive, retagForm, retagEnv_push] using ih1)
-      (by simpa [RekindMotive, retagForm, retagEnv_push] using ih2) ih3 ih4
+      (retagVal_below S_new _ _ h7) (retagVal_below S_new _ _ h8) ih5 ih6 ih7 ih8
   | convPi h1 h2 _ _ _ _ h7 h8 h9 h10 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     exact .convPi ((isPi_retag_iff S_new _).mpr h1) ((isPi_retag_iff S_new _).mpr h2) ih1 ih2 ih3 ih4
       (retagVal_below S_new _ _ h7) (retagVal_below S_new _ _ h8)
