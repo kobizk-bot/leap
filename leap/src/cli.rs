@@ -8899,6 +8899,10 @@ fn rerun_past_cache_misses() -> i32 {
 /// send to the run as it does `SIGINT`, the run gets too.
 fn wait_through_signals(child: &mut std::process::Child) -> std::process::ExitStatus {
     const GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+    // The run's pidfd, which polls readable once the run ends: the wait between looks for signals sees its end at once,
+    // and a signal interrupts it. The run stays unreaped until its status is taken, so a signal by its pid reaches it alone.
+    let pidfd = leap_sys::process::pidfd_open(child.id() as libc::pid_t)
+        .unwrap_or_else(|e| fail(&format!("wait for the build: {e}")));
     let mut signalled: Option<std::time::Instant> = None;
     loop {
         if let Some(status) = child.try_wait().unwrap_or_else(|e| fail(&format!("wait for the build: {e}"))) { return status; }
@@ -8913,7 +8917,11 @@ fn wait_through_signals(child: &mut std::process::Child) -> std::process::ExitSt
                 return child.wait().unwrap_or_else(|e| fail(&format!("wait for the build: {e}")));
             }
         }
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        match leap_sys::process::poll_read(std::os::fd::AsRawFd::as_raw_fd(&pidfd), 10) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => fail(&format!("wait for the build: {e}")),
+        }
     }
 }
 
