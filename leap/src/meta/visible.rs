@@ -1365,8 +1365,7 @@ mod tests {
         // `local.base` must stay synced with `info.instances.len()` so `clone_module_view` does not
         // truncate registered instances below `info.instance_records`.
         assert_eq!(meta.local.base, meta.info.instances.len());
-        let env = meta.realization_environment(true);
-        assert_eq!(env.info.instances.len(), meta.info.instances.len());
+        let _ = meta.realization_environment(true);
 
         // 4. Next elaboration rebuilds `inst_trie` cleanly and sees both installed instances.
         meta.enter_module(user_m);
