@@ -570,7 +570,6 @@ theorem fresh_writer : FreshWriter := by
   | Ok u19 =>
   obtain ⟨⟨r20, x20⟩, h20, hfin⟩ := bind_eq_ok h
   rcases stream_bootstrap_modules_empty wi si x19 input h20 with ⟨rfl, rfl⟩
-  dsimp only at hfin
   clear h h20
   have htn32 : tn.val < 2 ^ 32 := by rw [← narrow_val hnc]; exact nc.bv.isLt
   obtain ⟨hf5, hpe5⟩ := write_nats_frame hs h5

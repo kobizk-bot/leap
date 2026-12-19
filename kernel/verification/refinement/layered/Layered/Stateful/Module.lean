@@ -50200,7 +50200,7 @@ private theorem bootstrapReplayOfWriter (w64 : System.Platform.numBits = 64)
   have sameSections : secsL = secsW := by
     apply Slice.ext
     exact (List.map_inj_right (fun _ _ h => bootstrapSectionIdentityInjective h)).mp (idsAgree.symm.trans tagIdx)
-  have sameToolchain := loadedToolchainMatches hkey hrep hinv hq enc image dec
+  have sameToolchain := loadedToolchainMatches hkey hrep hinv hq enc htail image dec
   have anchor (data : Slice U8) (loaded : flat.Image.bootstrap img = .ok data) :
       ModuleCodec.remainingBytes reader = (MultiProcess.bytesOfU8List data.val).drop (data.val.length - reader.remaining.val.length) := by
     cases Result.ok_injective (loaded.symm.trans bootRead)
