@@ -2153,6 +2153,12 @@ impl Modules {
         }
         form
     }
+    /// All owners in the installed directory, including adoptions. Slots allocated in another
+    /// realization can be outside the directory or reserved without an owner.
+    pub(crate) fn installed_holders(&self, i: usize) -> impl Iterator<Item = u32> + '_ {
+        self.of_const.get(i).into_iter().flat_map(move |_| self.holders(None, i))
+            .filter(|&m| m != crate::info::ALWAYS)
+    }
     /// The module of the `i`-th constant.
     #[inline]
     pub fn of_const(&self, i: usize) -> u32 {

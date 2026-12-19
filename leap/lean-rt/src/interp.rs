@@ -969,7 +969,7 @@ pub trait Host: Sized {
     /// address `previous`: the cell's value it retained before, or for a cell emptied by `ST.Ref.take` the value last
     /// taken from it, which may since have been freed (a scalar when there is neither). A host reads `previous` only
     /// once it has certified it itself: its address alone vouches for nothing.
-    fn retain_cell_value(_: &mut Rt<Self>, value: Ref<'_>, _previous: usize) -> R<Obj> { Ok(value.to_owned()) }
+    fn retain_cell_value(_: &mut Rt<Self>, _target: usize, value: Ref<'_>, _previous: usize) -> R<Obj> { Ok(value.to_owned()) }
     /// Whether an already-persistent global constant is pure-immutable (no Promise, unstable Task, or host version handle).
     fn check_global_constant(_: &mut Rt<Self>, _value: Ref<'_>) -> bool { true }
     fn ext_tag(rt: &mut Rt<Self>, o: Ref<'_>) -> R<usize>;
@@ -2790,7 +2790,13 @@ impl<H: Host> Rt<H> {
                 }
                 let native = if !self.trace {
                     let cached = fun.native;
-                    cached.or_else(|| self.resolve_image_native(f).map(|(n, _)| n))
+                    // The entry keeps the native code an earlier call found. An image loaded later can add native
+                    // code for a function prepared as IR, so the lookup repeats until one is found.
+                    let known = match self.entry[f as usize] {
+                        Entry::Native(n) => Some(n),
+                        _ => None,
+                    };
+                    cached.or(known).or_else(|| self.resolve_image_native(f).map(|(n, _)| n))
                 } else {
                     None
                 };
@@ -3016,7 +3022,7 @@ impl<H: Host> Rt<H> {
             // SAFETY: the constant's non-scalar object value, owned until marked persistent below.
             let obj = unsafe { Obj::from_word(v) };
             let obj = if self.host.can_hold_local_handles() && !obj.borrow().is_persistent() {
-                H::retain_cell_value(self, obj.borrow(), bx(0) as usize)?
+                H::retain_cell_value(self, 0, obj.borrow(), bx(0) as usize)?
             } else {
                 obj
             };
@@ -4507,7 +4513,7 @@ mod tests {
             fn ext_proj<'a>(_: &mut Rt<Self>, _: Ref<'a>, _: usize) -> R<Ref<'a>> { unreachable!() }
             fn ext_sproj(_: &mut Rt<Self>, _: Ref<'_>, _: usize, _: usize) -> R<u64> { unreachable!() }
             fn cell_context(_: &Rt<Self>) -> &usize { &7 }
-            fn retain_cell_value(rt: &mut Rt<Self>, value: Ref<'_>, _previous: usize) -> R<Obj> {
+            fn retain_cell_value(rt: &mut Rt<Self>, _target: usize, value: Ref<'_>, _previous: usize) -> R<Obj> {
                 rt.host.calls += 1;
                 if rt.host.fail { return trap("retaining escaped value"); }
                 Ok(value.to_owned())

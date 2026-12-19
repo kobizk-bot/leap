@@ -8,14 +8,16 @@ use crate::core::Core;
 use lean_rt::containers::ByteArray;
 use lean_rt::interp::{R, Rt, Trap};
 use lean_rt::obj::{Any, Obj, Ref};
-use lean_rt::typed::Erased;
-use lean_rt::view::{List, Nat, Opt, Prod, Str};
+use lean_rt::view::{List, Nat, Prod, Str};
+#[cfg(test)]
+use lean_rt::view::Opt;
 use lean_rt::views::{
     self as lean, DataTrie, DataTrieMut, DataTrieView, FirstTokensView, Name,
-    ParserCategory, ParserExtensionEntry, ParserExtensionEntryView, ParserExtensionState, PhmEntry,
-    PhmEntryMut, PhmNode, PhmNodeMut, PrattParsingTables, TreeImpl,
+    ParserCategory, ParserExtensionEntry, ParserExtensionEntryView, ParserExtensionState,
+    ParserOLeanEntry, ParserOLeanEntryView, PhmEntry, PhmEntryMut, PhmNode, PhmNodeMut,
+    PrattParsingTables, TreeImpl, TreeImplView,
 };
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use std::convert::Infallible;
 
@@ -257,93 +259,730 @@ pub(super) fn add_entry_core(
             Ok(Ok(s.into_obj()))
         }
         ParserExtensionEntryView::Parser(p_entry) => {
-            let cat_name = p_entry.cat_name();
-            let h = lean_rt::name::hash(cat_name);
-            let exists = phm::phm_find(state.borrow().categories(), h, |k| {
-                Ok::<_, Infallible>(lean_rt::name::eq(cat_name, k))
-            })
-            .unwrap()
-            .is_some();
-            if !exists {
-                return Ok(Err(state));
-            }
-            let decl_name = p_entry.decl_name();
-            let decl_hash = lean_rt::name::hash(decl_name);
-            let leading = p_entry.leading();
             let parser = p_entry.p();
-            let prio = p_entry.prio();
             let first_tokens = parser.field(0).field(2).downcast::<lean::FirstTokens>().map_err(Trap)?;
-            let mut s = state.into_mut();
-            s = s.try_update_categories(|cats| {
-                phm_update_present(cats, h, cat_name, |cat| {
-                    let mut cat = cat.into_mut();
-                    cat.update_kinds(|kinds| {
-                        phm::phm_insert(
-                            &mut NamePhmKeys,
-                            kinds,
-                            decl_hash,
-                            1,
-                            decl_name.to_owned(),
-                            Obj::scalar(0),
-                        )
-                        .unwrap()
-                    });
-                    let pair = Obj::<Prod<Any, Nat>>::pair(parser.to_owned(), prio.to_owned());
-                    cat = cat.try_update_tables(|tables| {
-                        let mut tables = tables.into_mut();
-                        let token_list = match first_tokens.view() {
-                            FirstTokensView::Tokens(tks) => Some(tks.field0()),
-                            FirstTokensView::OptTokens(tks) => Some(tks.field0()),
-                            FirstTokensView::Epsilon | FirstTokensView::Unknown => None,
-                        };
-                        match token_list {
-                            Some(tks) => {
-                                let mut uniq: SmallVec<[Ref<'_, Str>; 4]> = SmallVec::new();
-                                for tk in tks.iter() {
-                                    let b = tk.bytes();
-                                    if !uniq.iter().any(|u| u.bytes() == b) {
-                                        uniq.push(tk);
-                                    }
-                                }
-                                let n = uniq.len();
-                                if n > 0 {
-                                    let mut pair = Some(pair);
-                                    let update_table = |mut tbl: Obj<TreeImpl<Name, List<Prod<Any, Nat>>>>| -> R<_> {
-                                        for (idx, tk) in uniq.into_iter().enumerate() {
-                                            let key = Obj::<Name>::str(
-                                                Obj::<Name>::anonymous_impl(),
-                                                tk.to_owned(),
-                                            );
-                                            let p = if idx + 1 == n {
-                                                pair.take().unwrap()
-                                            } else {
-                                                pair.as_ref().unwrap().clone()
-                                            };
-                                            tbl = name_tree_prepend(tbl, key, p)?;
-                                        }
-                                        Ok(tbl)
-                                    };
-                                    tables = if leading {
-                                        tables.try_update_leading_table(update_table)?
+            add_parser_direct(
+                state,
+                p_entry.cat_name(),
+                p_entry.decl_name(),
+                p_entry.leading(),
+                parser.to_owned(),
+                first_tokens,
+                p_entry.prio(),
+            )
+        }
+    }
+}
+
+/// Insert a parser entry directly into `state` without allocating an intermediate `Entry.parser`.
+pub(super) fn add_parser_direct(
+    state: Obj<ParserExtensionState>,
+    cat_name: Ref<'_, Name>,
+    decl_name: Ref<'_, Name>,
+    leading: bool,
+    parser: Obj,
+    first_tokens: Ref<'_, lean::FirstTokens>,
+    prio: Ref<'_, Nat>,
+) -> R<Result<Obj<ParserExtensionState>, Obj<ParserExtensionState>>> {
+    let h = lean_rt::name::hash(cat_name);
+    let exists = phm::phm_find(state.borrow().categories(), h, |k| {
+        Ok::<_, Infallible>(lean_rt::name::eq(cat_name, k))
+    })
+    .unwrap()
+    .is_some();
+    if !exists {
+        return Ok(Err(state));
+    }
+    let decl_hash = lean_rt::name::hash(decl_name);
+    let mut s = state.into_mut();
+    s = s.try_update_categories(|cats| {
+        phm_update_present(cats, h, cat_name, |cat| {
+            let mut cat = cat.into_mut();
+            cat.update_kinds(|kinds| {
+                phm::phm_insert(
+                    &mut NamePhmKeys,
+                    kinds,
+                    decl_hash,
+                    1,
+                    decl_name.to_owned(),
+                    Obj::scalar(0),
+                )
+                .unwrap()
+            });
+            let pair = Obj::<Prod<Any, Nat>>::pair(parser, prio.to_owned());
+            cat = cat.try_update_tables(|tables| {
+                let mut tables = tables.into_mut();
+                let token_list = match first_tokens.view() {
+                    FirstTokensView::Tokens(tks) => Some(tks.field0()),
+                    FirstTokensView::OptTokens(tks) => Some(tks.field0()),
+                    FirstTokensView::Epsilon | FirstTokensView::Unknown => None,
+                };
+                match token_list {
+                    Some(tks) => {
+                        let mut uniq: SmallVec<[Ref<'_, Str>; 4]> = SmallVec::new();
+                        for tk in tks.iter() {
+                            let b = tk.bytes();
+                            if !uniq.iter().any(|u| u.bytes() == b) {
+                                uniq.push(tk);
+                            }
+                        }
+                        let n = uniq.len();
+                        if n > 0 {
+                            let mut pair = Some(pair);
+                            let update_table = |mut tbl: Obj<TreeImpl<Name, List<Prod<Any, Nat>>>>| -> R<_> {
+                                for (idx, tk) in uniq.into_iter().enumerate() {
+                                    let key = Obj::<Name>::str(
+                                        Obj::<Name>::anonymous_impl(),
+                                        tk.to_owned(),
+                                    );
+                                    let p = if idx + 1 == n {
+                                        pair.take().unwrap()
                                     } else {
-                                        tables.try_update_trailing_table(update_table)?
+                                        pair.as_ref().unwrap().clone()
                                     };
+                                    tbl = name_tree_prepend(tbl, key, p)?;
+                                }
+                                Ok(tbl)
+                            };
+                            tables = if leading {
+                                tables.try_update_leading_table(update_table)?
+                            } else {
+                                tables.try_update_trailing_table(update_table)?
+                            };
+                        }
+                    }
+                    None => {
+                        if leading {
+                            tables.update_leading_parsers(|ps| Obj::<List<_>>::cons(pair, ps));
+                        } else {
+                            tables.update_trailing_parsers(|ps| Obj::<List<_>>::cons(pair, ps));
+                        }
+                    }
+                }
+                Ok(tables.into_obj())
+            })?;
+            Ok(cat.into_obj())
+        })
+    })?;
+    Ok(Ok(s.into_obj()))
+}
+
+/// Verified function IDs for Lean 4.37's `mkLazyImportedParser` closure family.
+#[derive(Clone, Copy)]
+pub(super) struct LazyParserFns {
+    pub lam0: u32,
+    pub lam1: u32,
+    pub lam2: u32,
+    pub lam3: u32,
+}
+
+impl LazyParserFns {
+    pub(super) fn lookup<C: Core>(rt: &Rt<H<C>>) -> Option<Self> {
+        let lam0 = rt.find_str("_private.Lean.Parser.Extension.0.Lean.Parser.mkLazyImportedParser._lam_0")?;
+        let lam1 = rt.find_str("_private.Lean.Parser.Extension.0.Lean.Parser.mkLazyImportedParser._lam_1._boxed")?;
+        let lam2 = rt.find_str("_private.Lean.Parser.Extension.0.Lean.Parser.mkLazyImportedParser._lam_2._boxed")?;
+        let lam3 = rt.find_str("_private.Lean.Parser.Extension.0.Lean.Parser.mkLazyImportedParser._lam_3._boxed")?;
+        if rt.arity(lam0) != Some(6)
+            || rt.arity(lam1) != Some(2)
+            || rt.arity(lam2) != Some(2)
+            || rt.arity(lam3) != Some(3)
+        {
+            return None;
+        }
+        Some(Self { lam0, lam1, lam2, lam3 })
+    }
+}
+
+/// Construct the exact Lean 4.37 `mkLazyImportedParser` `Parser` object directly in Rust,
+/// placing its `Thunk` in `cell_ctx` (e.g. `ESCAPED_CONTEXT` when all captures are already escaped).
+/// Returns `(parser, thunk_addr)` so callers can track the thunk in `Objects::escaped_cells`.
+#[inline]
+pub(super) fn mk_lazy_imported_parser(
+    fns: LazyParserFns,
+    env: Ref<'_>,
+    opts: Ref<'_>,
+    aliases: Ref<'_>,
+    categories: Ref<'_>,
+    decl_name: Ref<'_>,
+    first_tokens: Ref<'_>,
+    cell_ctx: usize,
+) -> (Obj, usize) {
+    let thunk_fn = Obj::closure_from_fn(fns.lam0, 6, 5, |idx| match idx {
+        0 => env.to_owned(),
+        1 => opts.to_owned(),
+        2 => aliases.to_owned(),
+        3 => categories.to_owned(),
+        _ => decl_name.to_owned(),
+    });
+    let mut thunk = Some(Obj::new_thunk_in(thunk_fn, cell_ctx));
+    let thunk_addr = thunk.as_ref().unwrap().borrow().addr();
+    let c1 = Obj::closure_from_fn(fns.lam1, 2, 1, |_| thunk.as_ref().unwrap().clone());
+    let c2 = Obj::closure_from_fn(fns.lam2, 2, 1, |_| thunk.as_ref().unwrap().clone());
+    let c3 = Obj::closure_from_fn(fns.lam3, 3, 1, |_| thunk.take().unwrap());
+    let info = Obj::ctor(0, [c1, c2, first_tokens.to_owned()], 0);
+    (Obj::ctor(0, [info, c3], 0), thunk_addr)
+}
+
+/// Insert an empty-table `ParserCategory` into a pure category-membership map if `cat_name` is absent.
+pub(super) fn insert_empty_category(
+    cats: Obj<PhmNode<Name, ParserCategory>>,
+    cat_name: Ref<'_, Name>,
+    decl_name: Ref<'_, Name>,
+    behavior: u8,
+) -> (Obj<PhmNode<Name, ParserCategory>>, bool) {
+    let h = lean_rt::name::hash(cat_name);
+    let exists = phm::phm_find(cats.borrow(), h, |k| {
+        Ok::<_, Infallible>(lean_rt::name::eq(cat_name, k))
+    })
+    .unwrap()
+    .is_some();
+    if exists {
+        return (cats, false);
+    }
+    let cat = Obj::<ParserCategory>::new(
+        decl_name.to_owned(),
+        empty_phm(),
+        empty_tables(),
+        behavior,
+    );
+    let next = phm::phm_insert(&mut NamePhmKeys, cats, h, 1, cat_name.to_owned(), cat).unwrap();
+    (next, true)
+}
+
+#[derive(Clone)]
+pub(super) struct ParserSpec {
+    pub decl_name: Obj<Name>,
+    pub first_tokens: Obj<lean::FirstTokens>,
+    pub prio: Obj<Nat>,
+    pub cat_snapshot_idx: u32,
+}
+
+#[derive(Clone)]
+pub(super) struct TokenBucket {
+    pub key: Obj<Name>,
+    pub spec_indices: Vec<u32>,
+    pub builtin_tail: Obj<List<Prod<Any, Nat>>>,
+}
+
+#[derive(Clone)]
+pub(super) struct CategoryParsers {
+    pub cat_name: Obj<Name>,
+    pub cat_hash: u64,
+    pub specs: Vec<ParserSpec>,
+    pub leading_buckets: Vec<TokenBucket>,
+    pub leading_parsers: Vec<u32>,
+    pub builtin_leading_parsers: Obj<List<Prod<Any, Nat>>>,
+    pub trailing_buckets: Vec<TokenBucket>,
+    pub trailing_parsers: Vec<u32>,
+    pub builtin_trailing_parsers: Obj<List<Prod<Any, Nat>>>,
+}
+
+/// Pure, environment-independent summary of folding `Lean.Parser.parserExtension` global entries
+/// from `mkInitial` through a scoped `entry_key`. Contains zero `Thunk`s and captures no
+/// `Environment` or `Options`, so it can be warmed once in the zygote, marked persistent, and
+/// materialized for each module with its real `(ImportM.Context.env, opts, aliases)`.
+#[derive(Clone)]
+pub(super) struct ParserPrefix {
+    pub tokens: Obj<DataTrie<Str>>,
+    pub kinds: Obj<PhmNode<Name, Any>>,
+    /// Categories map with all `cat.kinds` populated through this prefix and only builtin `tables`.
+    pub categories_base: Obj<PhmNode<Name, ParserCategory>>,
+    /// Pure category-membership snapshots (index 0 = `mkInitial.categories`, one appended per new category).
+    pub cat_snapshots: Vec<Obj<PhmNode<Name, ParserCategory>>>,
+    /// Undecoded scoped entries accumulated through this prefix (in reverse order).
+    pub deferred: Obj<List<Any>>,
+    /// Per-category pre-bucketed parser specs for O(n) materialization without tree rotations or PHashMap walks.
+    pub parsers: Vec<CategoryParsers>,
+    /// Whether every object owned by this prefix was constructed purely from certified inputs.
+    pub pure: bool,
+}
+
+impl ParserPrefix {
+    /// Visit every Lean object owned by this prefix (for marking `.lasting()` and publishing in the zygote).
+    pub(super) fn for_each_root(&self, mut f: impl FnMut(Ref<'_>)) {
+        f(self.tokens.borrow().erase());
+        f(self.kinds.borrow().erase());
+        f(self.categories_base.borrow().erase());
+        for snap in &self.cat_snapshots {
+            f(snap.borrow().erase());
+        }
+        f(self.deferred.borrow().erase());
+        for cat in &self.parsers {
+            f(cat.cat_name.borrow().erase());
+            f(cat.builtin_leading_parsers.borrow().erase());
+            f(cat.builtin_trailing_parsers.borrow().erase());
+            for spec in &cat.specs {
+                f(spec.decl_name.borrow().erase());
+                f(spec.first_tokens.borrow().erase());
+                f(spec.prio.borrow().erase());
+            }
+            for b in &cat.leading_buckets {
+                f(b.key.borrow().erase());
+                f(b.builtin_tail.borrow().erase());
+            }
+            for b in &cat.trailing_buckets {
+                f(b.key.borrow().erase());
+                f(b.builtin_tail.borrow().erase());
+            }
+        }
+    }
+
+    /// Materialize this pure prefix into a fresh exclusive `ParserExtensionState` bound to the
+    /// caller's real `(env, opts, aliases)`, returning `(state, latest_cat_view, deferred)`.
+    /// When `on_list_root` is provided, invokes it on each newly built token/fallback `List` root
+    /// so the caller can certify them in `Objects::escaped` (making `TreeImpl` rotations O(1)).
+    pub(super) fn materialize(
+        &self,
+        fns: LazyParserFns,
+        env: Ref<'_>,
+        opts: Ref<'_>,
+        aliases: Ref<'_, TreeImpl<Name, Any>>,
+        cell_ctx: usize,
+        mut on_list_root: impl FnMut(Ref<'_>),
+        mut on_cell: impl FnMut(usize),
+    ) -> R<(Obj<ParserExtensionState>, Obj<PhmNode<Name, ParserCategory>>, Obj<List<Any>>)> {
+        let mut categories = self.categories_base.clone();
+        let aliases_erased = aliases.erase();
+        let mut pairs: Vec<Obj<Prod<Any, Nat>>> = Vec::new();
+        let mut tree_entries: Vec<Option<(Obj<Name>, Obj<List<Prod<Any, Nat>>>)>> = Vec::new();
+        for cat in &self.parsers {
+            pairs.clear();
+            pairs.reserve(cat.specs.len());
+            for spec in &cat.specs {
+                let snap = self.cat_snapshots[spec.cat_snapshot_idx as usize].borrow().erase();
+                let (parser, thunk_addr) = mk_lazy_imported_parser(
+                    fns,
+                    env,
+                    opts,
+                    aliases_erased,
+                    snap,
+                    spec.decl_name.borrow().erase(),
+                    spec.first_tokens.borrow().erase(),
+                    cell_ctx,
+                );
+                on_cell(thunk_addr);
+                pairs.push(Obj::<Prod<Any, Nat>>::pair(parser, spec.prio.clone()));
+            }
+            let leading_table = materialize_token_table(&cat.leading_buckets, &pairs, &mut tree_entries, &mut on_list_root);
+            let trailing_table = materialize_token_table(&cat.trailing_buckets, &pairs, &mut tree_entries, &mut on_list_root);
+            let mut leading_parsers = cat.builtin_leading_parsers.clone();
+            for &idx in &cat.leading_parsers {
+                leading_parsers = Obj::<List<_>>::cons(pairs[idx as usize].clone(), leading_parsers);
+            }
+            if !cat.leading_parsers.is_empty() {
+                on_list_root(leading_parsers.borrow().erase());
+            }
+            let mut trailing_parsers = cat.builtin_trailing_parsers.clone();
+            for &idx in &cat.trailing_parsers {
+                trailing_parsers = Obj::<List<_>>::cons(pairs[idx as usize].clone(), trailing_parsers);
+            }
+            if !cat.trailing_parsers.is_empty() {
+                on_list_root(trailing_parsers.borrow().erase());
+            }
+            let new_tables = Obj::<PrattParsingTables>::new(
+                leading_table,
+                leading_parsers,
+                trailing_table,
+                trailing_parsers,
+            );
+            on_list_root(new_tables.borrow().erase());
+            categories = phm_update_present(categories, cat.cat_hash, cat.cat_name.borrow(), |old_cat| {
+                let mut c = old_cat.into_mut();
+                c.set_tables(new_tables);
+                let updated = c.into_obj();
+                on_list_root(updated.borrow().erase());
+                Ok(updated)
+            })?;
+        }
+        let state = Obj::<ParserExtensionState>::new(
+            self.tokens.clone(),
+            self.kinds.clone(),
+            categories,
+            aliases.to_owned(),
+        );
+        let cat_view = self.cat_snapshots.last().expect("at least initial category snapshot").clone();
+        Ok((state, cat_view, self.deferred.clone()))
+    }
+}
+
+fn materialize_token_table(
+    buckets: &[TokenBucket],
+    pairs: &[Obj<Prod<Any, Nat>>],
+    scratch: &mut Vec<Option<(Obj<Name>, Obj<List<Prod<Any, Nat>>>)>>,
+    on_list_root: &mut impl FnMut(Ref<'_>),
+) -> Obj<TreeImpl<Name, List<Prod<Any, Nat>>>> {
+    if buckets.is_empty() {
+        return Obj::<TreeImpl<Name, List<Prod<Any, Nat>>>>::leaf();
+    }
+    scratch.clear();
+    scratch.reserve(buckets.len());
+    for b in buckets {
+        let mut list = b.builtin_tail.clone();
+        for &idx in &b.spec_indices {
+            list = Obj::<List<_>>::cons(pairs[idx as usize].clone(), list);
+        }
+        if !b.spec_indices.is_empty() {
+            on_list_root(list.borrow().erase());
+        }
+        scratch.push(Some((b.key.clone(), list)));
+    }
+    build_balanced_tree(scratch.as_mut_slice(), on_list_root)
+}
+
+fn build_balanced_tree(
+    entries: &mut [Option<(Obj<Name>, Obj<List<Prod<Any, Nat>>>)>],
+    on_node: &mut impl FnMut(Ref<'_>),
+) -> Obj<TreeImpl<Name, List<Prod<Any, Nat>>>> {
+    let n = entries.len();
+    if n == 0 {
+        return Obj::<TreeImpl<Name, List<Prod<Any, Nat>>>>::leaf();
+    }
+    let mid = n / 2;
+    let (left_slice, right_with_mid) = entries.split_at_mut(mid);
+    let (mid_slot, right_slice) = right_with_mid.split_first_mut().expect("non-empty right half");
+    let (k, v) = mid_slot.take().expect("unconsumed tree entry");
+    let l = build_balanced_tree(left_slice, on_node);
+    let r = build_balanced_tree(right_slice, on_node);
+    let node = Obj::<TreeImpl<Name, List<Prod<Any, Nat>>>>::inner(Obj::small(n), k, v, l, r);
+    on_node(node.borrow().erase());
+    node
+}
+
+fn collect_tree_inorder(
+    tree: Ref<'_, TreeImpl<Name, List<Prod<Any, Nat>>>>,
+    out: &mut Vec<(Obj<Name>, Obj<List<Prod<Any, Nat>>>)>,
+) {
+    match tree.view() {
+        TreeImplView::Leaf => {}
+        TreeImplView::Inner(n) => {
+            collect_tree_inorder(n.l(), out);
+            out.push((n.k().to_owned(), n.v().to_owned()));
+            collect_tree_inorder(n.r(), out);
+        }
+    }
+}
+
+fn merge_token_buckets(
+    builtin_tree: Ref<'_, TreeImpl<Name, List<Prod<Any, Nat>>>>,
+    added_map: &FxHashMap<SmallVec<[u8; 24]>, (Obj<Name>, Vec<u32>)>,
+) -> Vec<TokenBucket> {
+    let mut builtin = Vec::new();
+    collect_tree_inorder(builtin_tree, &mut builtin);
+    let mut added: Vec<(Obj<Name>, Vec<u32>)> = added_map.values().cloned().collect();
+    added.sort_unstable_by(|a, b| a.0.borrow().quick_cmp(b.0.borrow()));
+    let empty_list = Obj::<List<Prod<Any, Nat>>>::list_of(std::iter::empty());
+    let mut out = Vec::with_capacity(builtin.len() + added.len());
+    let (mut bi, mut ai) = (0usize, 0usize);
+    while bi < builtin.len() && ai < added.len() {
+        match builtin[bi].0.borrow().quick_cmp(added[ai].0.borrow()) {
+            std::cmp::Ordering::Less => {
+                let (key, builtin_tail) = builtin[bi].clone();
+                out.push(TokenBucket { key, spec_indices: Vec::new(), builtin_tail });
+                bi += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                let (key, spec_indices) = added[ai].clone();
+                out.push(TokenBucket { key, spec_indices, builtin_tail: empty_list.clone() });
+                ai += 1;
+            }
+            std::cmp::Ordering::Equal => {
+                let (key, builtin_tail) = builtin[bi].clone();
+                let spec_indices = added[ai].1.clone();
+                out.push(TokenBucket { key, spec_indices, builtin_tail });
+                bi += 1;
+                ai += 1;
+            }
+        }
+    }
+    while bi < builtin.len() {
+        let (key, builtin_tail) = builtin[bi].clone();
+        out.push(TokenBucket { key, spec_indices: Vec::new(), builtin_tail });
+        bi += 1;
+    }
+    while ai < added.len() {
+        let (key, spec_indices) = added[ai].clone();
+        out.push(TokenBucket { key, spec_indices, builtin_tail: empty_list.clone() });
+        ai += 1;
+    }
+    out
+}
+
+#[derive(Clone)]
+struct CatParserBuilder {
+    cat_name: Obj<Name>,
+    cat_hash: u64,
+    specs: Vec<ParserSpec>,
+    leading_map: FxHashMap<SmallVec<[u8; 24]>, (Obj<Name>, Vec<u32>)>,
+    leading_parsers: Vec<u32>,
+    trailing_map: FxHashMap<SmallVec<[u8; 24]>, (Obj<Name>, Vec<u32>)>,
+    trailing_parsers: Vec<u32>,
+}
+
+/// Incremental pure builder for [`ParserPrefix`] (used in zygote warming and cross-module checkpoints).
+pub(super) struct ParserPrefixBuilder {
+    tokens: Obj<DataTrie<Str>>,
+    seen_tokens: SeenTokens,
+    kinds: Obj<PhmNode<Name, Any>>,
+    categories_base: Obj<PhmNode<Name, ParserCategory>>,
+    cat_snapshots: Vec<Obj<PhmNode<Name, ParserCategory>>>,
+    deferred: Obj<List<Any>>,
+    cats: Vec<CatParserBuilder>,
+}
+
+impl ParserPrefixBuilder {
+    pub(super) fn from_initial(initial: Ref<'_, ParserExtensionState>) -> Self {
+        let cats = initial.categories().to_owned();
+        Self {
+            tokens: initial.tokens().to_owned(),
+            seen_tokens: SeenTokens::default(),
+            kinds: initial.kinds().to_owned(),
+            categories_base: cats.clone(),
+            cat_snapshots: vec![cats],
+            deferred: Obj::<List<Any>>::list_of(std::iter::empty()),
+            cats: Vec::new(),
+        }
+    }
+
+    pub(super) fn from_prefix(prefix: &ParserPrefix) -> Self {
+        let mut cats = Vec::with_capacity(prefix.parsers.len());
+        for c in &prefix.parsers {
+            let mut leading_map = FxHashMap::default();
+            for b in &c.leading_buckets {
+                if !b.spec_indices.is_empty() {
+                    let lean::NameView::Str(s) = b.key.borrow().view() else { unreachable!("token key is Name.str") };
+                    leading_map.insert(SmallVec::from_slice(s.str().bytes()), (b.key.clone(), b.spec_indices.clone()));
+                }
+            }
+            let mut trailing_map = FxHashMap::default();
+            for b in &c.trailing_buckets {
+                if !b.spec_indices.is_empty() {
+                    let lean::NameView::Str(s) = b.key.borrow().view() else { unreachable!("token key is Name.str") };
+                    trailing_map.insert(SmallVec::from_slice(s.str().bytes()), (b.key.clone(), b.spec_indices.clone()));
+                }
+            }
+            cats.push(CatParserBuilder {
+                cat_name: c.cat_name.clone(),
+                cat_hash: c.cat_hash,
+                specs: c.specs.clone(),
+                leading_map,
+                leading_parsers: c.leading_parsers.clone(),
+                trailing_map,
+                trailing_parsers: c.trailing_parsers.clone(),
+            });
+        }
+        Self {
+            tokens: prefix.tokens.clone(),
+            seen_tokens: SeenTokens::default(),
+            kinds: prefix.kinds.clone(),
+            categories_base: prefix.categories_base.clone(),
+            cat_snapshots: prefix.cat_snapshots.clone(),
+            deferred: prefix.deferred.clone(),
+            cats,
+        }
+    }
+
+    /// Fold one module's `ScopedEntry ParserOLeanEntry` array into this pure builder.
+    /// Returns `Ok(false)` if any entry triggers an error path (empty token, unknown category,
+    /// malformed trie) so the caller can abort pure prefix construction and use exact Lean IR.
+    pub(super) fn push_entries(&mut self, entries: Ref<'_>) -> R<bool> {
+        for k in 0..entries.array_size() {
+            let entry = entries.array_get(k);
+            if entry.obj_tag() != 0 {
+                self.deferred = Obj::<List<Any>>::cons(entry.to_owned(), self.deferred.clone());
+                continue;
+            }
+            let alpha = entry.field(0).downcast::<ParserOLeanEntry>().map_err(Trap)?;
+            match alpha.view() {
+                ParserOLeanEntryView::Token(t) => {
+                    let tk = t.val();
+                    let bytes = tk.bytes();
+                    if bytes.is_empty() {
+                        return Ok(false);
+                    }
+                    if !self.seen_tokens.contains(bytes) {
+                        match trie_contains(self.tokens.borrow(), bytes) {
+                            Some(true) => {
+                                self.seen_tokens.insert(SmallVec::from_slice(bytes));
+                            }
+                            Some(false) => {
+                                let tokens = std::mem::replace(
+                                    &mut self.tokens,
+                                    Obj::<DataTrie<Str>>::leaf(Obj::none()),
+                                );
+                                self.tokens = trie_insert_token(tokens, bytes, tk.to_owned());
+                                self.seen_tokens.insert(SmallVec::from_slice(bytes));
+                            }
+                            None => return Ok(false),
+                        }
+                    }
+                }
+                ParserOLeanEntryView::Kind(k) => {
+                    let kind = k.val();
+                    let h = lean_rt::name::hash(kind);
+                    let kinds = std::mem::replace(&mut self.kinds, empty_phm());
+                    self.kinds = phm::phm_insert(&mut NamePhmKeys, kinds, h, 1, kind.to_owned(), Obj::scalar(0)).unwrap();
+                }
+                ParserOLeanEntryView::Category(c) => {
+                    let cat_name = c.cat_name();
+                    let h = lean_rt::name::hash(cat_name);
+                    let exists = phm::phm_find(self.categories_base.borrow(), h, |k| {
+                        Ok::<_, Infallible>(lean_rt::name::eq(cat_name, k))
+                    })
+                    .unwrap()
+                    .is_some();
+                    if !exists {
+                        let cat = Obj::<ParserCategory>::new(
+                            c.decl_name().to_owned(),
+                            empty_phm(),
+                            empty_tables(),
+                            c.behavior(),
+                        );
+                        let cats_base = std::mem::replace(&mut self.categories_base, empty_phm());
+                        self.categories_base = phm::phm_insert(
+                            &mut NamePhmKeys,
+                            cats_base,
+                            h,
+                            1,
+                            cat_name.to_owned(),
+                            cat,
+                        )
+                        .unwrap();
+                        if self.cats.is_empty() {
+                            self.cat_snapshots.push(self.categories_base.clone());
+                        } else {
+                            let last_snap = self.cat_snapshots.last().expect("initial snapshot").clone();
+                            let (next_snap, _) = insert_empty_category(last_snap, cat_name, c.decl_name(), c.behavior());
+                            self.cat_snapshots.push(next_snap);
+                        }
+                    }
+                }
+                ParserOLeanEntryView::Parser(p) => {
+                    let cat_name = p.cat_name();
+                    let h = lean_rt::name::hash(cat_name);
+                    let exists = phm::phm_find(self.categories_base.borrow(), h, |k| {
+                        Ok::<_, Infallible>(lean_rt::name::eq(cat_name, k))
+                    })
+                    .unwrap()
+                    .is_some();
+                    if !exists {
+                        return Ok(false);
+                    }
+                    let decl_name = p.decl_name();
+                    let decl_hash = lean_rt::name::hash(decl_name);
+                    let cats_base = std::mem::replace(&mut self.categories_base, empty_phm());
+                    self.categories_base = phm_update_present(cats_base, h, cat_name, |cat| {
+                        let mut cat = cat.into_mut();
+                        cat.update_kinds(|kinds| {
+                            phm::phm_insert(
+                                &mut NamePhmKeys,
+                                kinds,
+                                decl_hash,
+                                1,
+                                decl_name.to_owned(),
+                                Obj::scalar(0),
+                            )
+                            .unwrap()
+                        });
+                        Ok(cat.into_obj())
+                    })?;
+                    let cat_idx = match self.cats.iter().position(|c| c.cat_hash == h && lean_rt::name::eq(c.cat_name.borrow(), cat_name)) {
+                        Some(idx) => idx,
+                        None => {
+                            let idx = self.cats.len();
+                            self.cats.push(CatParserBuilder {
+                                cat_name: cat_name.to_owned(),
+                                cat_hash: h,
+                                specs: Vec::new(),
+                                leading_map: FxHashMap::default(),
+                                leading_parsers: Vec::new(),
+                                trailing_map: FxHashMap::default(),
+                                trailing_parsers: Vec::new(),
+                            });
+                            idx
+                        }
+                    };
+                    let cb = &mut self.cats[cat_idx];
+                    let spec_idx = u32::try_from(cb.specs.len()).expect("parser spec count");
+                    let first_tokens = p.first_tokens();
+                    cb.specs.push(ParserSpec {
+                        decl_name: decl_name.to_owned(),
+                        first_tokens: first_tokens.to_owned(),
+                        prio: p.prio().to_owned(),
+                        cat_snapshot_idx: (self.cat_snapshots.len() - 1) as u32,
+                    });
+                    let leading = p.leading();
+                    let token_list = match first_tokens.view() {
+                        FirstTokensView::Tokens(tks) => Some(tks.field0()),
+                        FirstTokensView::OptTokens(tks) => Some(tks.field0()),
+                        FirstTokensView::Epsilon | FirstTokensView::Unknown => None,
+                    };
+                    match token_list {
+                        Some(tks) => {
+                            let mut uniq: SmallVec<[Ref<'_, Str>; 4]> = SmallVec::new();
+                            for tk in tks.iter() {
+                                let b = tk.bytes();
+                                if !uniq.iter().any(|u| u.bytes() == b) {
+                                    uniq.push(tk);
                                 }
                             }
-                            None => {
-                                if leading {
-                                    tables.update_leading_parsers(|ps| Obj::<List<_>>::cons(pair, ps));
+                            let map = if leading { &mut cb.leading_map } else { &mut cb.trailing_map };
+                            for tk in uniq {
+                                let bytes = tk.bytes();
+                                if let Some((_, list)) = map.get_mut(bytes) {
+                                    list.push(spec_idx);
                                 } else {
-                                    tables.update_trailing_parsers(|ps| Obj::<List<_>>::cons(pair, ps));
+                                    let key = Obj::<Name>::str(Obj::<Name>::anonymous_impl(), tk.to_owned());
+                                    map.insert(SmallVec::from_slice(bytes), (key, vec![spec_idx]));
                                 }
                             }
                         }
-                        Ok(tables.into_obj())
-                    })?;
-                    Ok(cat.into_obj())
-                })
-            })?;
-            Ok(Ok(s.into_obj()))
+                        None => {
+                            if leading {
+                                cb.leading_parsers.push(spec_idx);
+                            } else {
+                                cb.trailing_parsers.push(spec_idx);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    pub(super) fn snapshot(&self, pure: bool) -> ParserPrefix {
+        let mut parsers = Vec::with_capacity(self.cats.len());
+        for cb in &self.cats {
+            let (_, builtin_cat) = phm::phm_find(
+                self.categories_base.borrow(),
+                cb.cat_hash,
+                |k| Ok::<_, Infallible>(lean_rt::name::eq(cb.cat_name.borrow(), k)),
+            )
+            .unwrap()
+            .expect("builder category present in categories_base");
+            let tables = builtin_cat.tables();
+            let leading_buckets = merge_token_buckets(tables.leading_table(), &cb.leading_map);
+            let trailing_buckets = merge_token_buckets(tables.trailing_table(), &cb.trailing_map);
+            parsers.push(CategoryParsers {
+                cat_name: cb.cat_name.clone(),
+                cat_hash: cb.cat_hash,
+                specs: cb.specs.clone(),
+                leading_buckets,
+                leading_parsers: cb.leading_parsers.clone(),
+                builtin_leading_parsers: tables.leading_parsers().to_owned(),
+                trailing_buckets,
+                trailing_parsers: cb.trailing_parsers.clone(),
+                builtin_trailing_parsers: tables.trailing_parsers().to_owned(),
+            });
+        }
+        ParserPrefix {
+            tokens: self.tokens.clone(),
+            kinds: self.kinds.clone(),
+            categories_base: self.categories_base.clone(),
+            cat_snapshots: self.cat_snapshots.clone(),
+            deferred: self.deferred.clone(),
+            parsers,
+            pure,
         }
     }
 }
