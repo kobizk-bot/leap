@@ -2205,8 +2205,18 @@ fn kernel_merges_unexposed_unsafe_proof_with_unsafe_axiom() {
 /// Lean exports both members of an unsafe mutual declaration with their bodies.
 #[test]
 fn kernel_preserves_unexposed_mutual_definitions() {
-    check_project(&[
+    let project = check_project(&[
         ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/import_body_mutual.lean")),
         ("CompPoly", include_str!("../fixtures/import_body_mutual_use.lean")),
     ]);
+    let out = project.0.join("out");
+    let hash = leap_elab::artifact::of_hex(&artifacts(&out)["CompPoly.Bivariate.Bytes"]).unwrap();
+    let artifact = leap_elab::artifact::Artifact::open(&out.join("artifacts"), &hash).unwrap();
+    let section = artifact.section(leap_elab::artifact::Section::Module).unwrap();
+    let data: serde_json::Value = serde_json::from_slice(section).unwrap();
+    let axioms = data["visibility"]["axioms"].as_array().unwrap();
+    assert!(axioms.contains(&serde_json::json!(["fixtureSingleton"])));
+    for member in ["fixtureLeft", "fixtureRight"] {
+        assert!(!axioms.contains(&serde_json::json!([member])), "{member} exported as an axiom");
+    }
 }

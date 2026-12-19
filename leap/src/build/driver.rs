@@ -6090,7 +6090,15 @@ mod tests {
             let a = st.names.of("M0.A");
             let dup = st.names.of("Shared.Dup");
             let hidden = st.names.of("M0.hidden");
+            let left = st.names.of("M0.left");
+            let right = st.names.of("M0.right");
+            let mutual = |name| Const {
+                name, lparams: vec![], ty: prop, unsafe_: true,
+                kind: Kind::Def { value: prop, hints: crate::env::Hints::Regular(1),
+                    all: crate::env::Block::Mutual(vec![left, right]), partial: false },
+            };
             let cs = vec![
+                mutual(left), mutual(right),
                 Const { name: hidden, lparams: vec![], ty: prop, unsafe_: false,
                     kind: Kind::Def { value: prop, hints: crate::env::Hints::Regular(1), all: crate::env::Block::Alone, partial: false } },
                 Const { name: a, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false },
@@ -6274,6 +6282,10 @@ mod tests {
             use crate::kernel::worker::Component::Str;
             assert_eq!(defs[&i], crate::kernel::worker::HiddenNames::from(vec![vec![Str(module.into()), Str("hidden".into())]]));
         }
+
+        // The image-load request hides the singleton, neither member of the unsafe mutual block.
+        let sources = crate::kernel::worker::KernelSources::default();
+        assert_eq!(sources.image_hidden(&defs, &[(0, h0)]), vec![(0, defs[&0].clone())]);
 
         // 4. Compare loaded environments and infos.
         let mut me = crate::load_with_artifacts(snap_ext.to_str().unwrap(), &ext_set.dir.join("artifacts"));
