@@ -18,7 +18,7 @@ mod frame;
 mod image_index;
 mod externs;
 mod fun_ind;
-mod reserved;
+pub(super) mod reserved;
 mod lcnf;
 mod lcnf_const_fold;
 mod lcnf_impure;
@@ -314,6 +314,8 @@ pub struct MetaHost<C: Core> {
     /// While a message is being formatted (`formatting_message`): `isReservedName`'s answers
     /// ([`reserved::ReservedInFormat`]).
     reserved_in_format: reserved::ReservedInFormat,
+    /// Cached verification of `Lean.reservedNamePredicatesExt` / `Lean.reservedNamePredicatesRef`.
+    reserved_preds: reserved::BuiltinPredsCache,
     /// Synchronous `addDecl` kernel refusals returned to Lean code during the current command:
     /// each entry keeps the thrown `Exception.error`'s `MessageData` object and its failure text.
     sync_kernel_refusals: Vec<(Obj, String)>,
@@ -1931,13 +1933,20 @@ fn write_startup_pack_if_missing(mut raw: Vec<([u8; 32], std::path::PathBuf, usi
     Some((key, pack_path, idx_path))
 }
 
+/// Whether the bytes of `section` of the artifact at `path` with directory `directory` are in its file: a partial
+/// artifact lacks its cold entries until it is completed (`build::partial`).
+fn section_in_file(path: &std::path::Path, directory: &crate::artifact::Directory, section: crate::artifact::Section) -> bool {
+    section != crate::artifact::Section::ColdEntries
+        || std::fs::metadata(path).is_ok_and(|m| directory.within(section, m.len() as usize))
+}
+
 /// The sections packed together for the entire toolchain.
 fn toolchain_sections(set: &crate::build::deps::DependencySet) -> Vec<([u8; 32], std::path::PathBuf, usize, usize)> {
     let mut raw: Vec<([u8; 32], std::path::PathBuf, usize, usize)> = Vec::new();
     let mut seen_hashes = rustc_hash::FxHashSet::default();
     for m in &set.modules {
         for sec in [crate::artifact::Section::Entries, crate::artifact::Section::ColdEntries, crate::artifact::Section::Ir] {
-            if !m.directory.has_section(sec) { continue; }
+            if !m.directory.has_section(sec) || !section_in_file(&m.path, &m.directory, sec) { continue; }
             if let Ok((off, len, hash)) = m.directory.place(sec)
                 && len >= 96
                 && seen_hashes.insert(hash)
@@ -1997,7 +2006,7 @@ fn prepare_startup_pack(roots: &[String]) -> StartupPackMatch {
     let mut mod_count = 0usize;
     let push_sections = |name: &str, d: &DependencyImage, raw: &mut Vec<([u8; 32], std::path::PathBuf, usize, usize)>, seen_hashes: &mut rustc_hash::FxHashSet<[u8; 32]>| {
         for sec in [crate::artifact::Section::Entries, crate::artifact::Section::ColdEntries, crate::artifact::Section::Ir] {
-            if sec == crate::artifact::Section::ColdEntries && !d.directory.has_section(sec) { continue; }
+            if sec == crate::artifact::Section::ColdEntries && !(d.directory.has_section(sec) && section_in_file(&d.path, &d.directory, sec)) { continue; }
             if sec == crate::artifact::Section::Ir {
                 let want_ir = complete || toolchain.as_ref().is_some_and(|t| t.contains_key(name)) || !toolchain_module(name);
                 if !want_ir || !d.directory.has_section(sec) { continue; }
@@ -2233,6 +2242,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         message_scope: None,
         formatting_message: false,
         reserved_in_format: Default::default(),
+        reserved_preds: Default::default(),
         sync_kernel_refusals: Vec::new(),
         log_at_kernel_refusal: None,
         has_tag_depth: 0,
@@ -5793,6 +5803,47 @@ pub fn set_build_imports(names: &[String], startup: Vec<String>, build_modules: 
     DEPENDENCY_IMAGES.with(|d| *d.borrow_mut() = dependencies.into_iter().collect());
 }
 
+/// A `ModuleData` root over the entries `entries` of the region `reg`: the module's imports `imports`, no constants
+/// (`empty`), and whether it is a module of the module system.
+fn wrap_module_data(reg: lean_rt::region::Region, entries: Ref<'static>, imports: Ref<'static>, empty: Ref<'static>, is_module: bool) -> lean_rt::region::Region {
+    // `ModuleData`: imports, constNames, constants, extraConstNames, entries; isModule.
+    let entries = Persistent::of(entries).expect("a mapped image's entries");
+    let mut data = Obj::ctor(0, [imports.to_owned(), empty.to_owned(), empty.to_owned(), empty.to_owned(), entries.to_obj()], 1);
+    data.set_scalar_field::<u8>(5, 0, is_module as u8);
+    reg.with_root(data.persist())
+}
+
+/// Part `k` of the region `reg` of a module's entries, whose root holds a part per `.olean` level ([`wrap_module_data`]);
+/// `rels` caches each part's place relative to the region.
+fn module_data_part(reg: lean_rt::region::Region, rels: &mut [usize; 4], k: usize, imports: Ref<'static>, empty: Ref<'static>, is_module: bool) -> lean_rt::region::Region {
+    let entries = if reg.begin == reg.base
+        && let Some(ptr) = reg.decode_ref(rels[k])
+    {
+        ptr
+    } else {
+        let ptr = reg.root().field(k);
+        if reg.begin == reg.base
+            && let Some(rel) = reg.encode_ref(ptr)
+        {
+            rels[k] = rel;
+        }
+        ptr
+    };
+    wrap_module_data(reg, entries, imports, empty, is_module)
+}
+
+/// A module's cold `.olean` parts from its mapped `Section::ColdEntries` region `reg` (of hash `hash`, `packed` in the
+/// startup pack or not), whose parts' places `rels` caches.
+fn cold_parts(reg: lean_rt::region::Region, mut rels: [usize; 4], packed: bool, hash: [u8; 32], imports: Ref<'static>, empty: Ref<'static>, is_module: bool) -> [lean_rt::region::Region; 3] {
+    let out = [0, 1, 2].map(|k| module_data_part(reg, &mut rels, k, imports, empty, is_module));
+    if !packed && reg.begin == reg.base
+        && let Some(root_rel) = reg.encode_ref(reg.root())
+    {
+        record_region_header(hash, CachedSectionMeta { base: reg.base, root_rel, parts_rel: rels });
+    }
+    out
+}
+
 /// The image of `module`, a module the build's dependency set built, made from its artifact: each `.olean` part a
 /// `ModuleData` of the module's imports and the entries its artifact holds for that part, its constants the native
 /// environment's, which the `ModuleData` Lean code gets for it makes on first access (`env::artifact_module_data`). Its IR is the artifact's, but for the modules of stock's toolchain, whose IR is the runtime's own
@@ -5834,50 +5885,54 @@ fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
     };
     let imports = Obj::array(d.header.direct.iter().map(|i| env::import_obj(Obj::<lean_rt::views::Name>::of_str(&i.module).erase(), i.all, i.public, i.meta)).collect::<Vec<_>>().into_iter()).persist();
     let empty = Obj::array(std::iter::empty()).persist();
-    let wrap_entries = |reg: lean_rt::region::Region, entries: Ref<'static>| {
-        // `ModuleData`: imports, constNames, constants, extraConstNames, entries; isModule.
-        let entries = Persistent::of(entries).expect("a mapped image's entries");
-        let mut data = Obj::ctor(0, [imports.to_owned(), empty.to_owned(), empty.to_owned(), empty.to_owned(), entries.to_obj()], 1);
-        data.set_scalar_field::<u8>(5, 0, d.is_module as u8);
-        reg.with_root(data.persist())
-    };
-    let part = |reg: lean_rt::region::Region, rels: &mut [usize; 4], k: usize| {
-        let entries = if reg.begin == reg.base
-            && let Some(ptr) = reg.decode_ref(rels[k])
-        {
-            ptr
-        } else {
-            let ptr = reg.root().field(k);
-            if reg.begin == reg.base
-                && let Some(rel) = reg.encode_ref(ptr)
-            {
-                rels[k] = rel;
-            }
-            ptr
-        };
-        wrap_entries(reg, entries)
-    };
+    let wrap_entries = |reg: lean_rt::region::Region, entries: Ref<'static>| wrap_module_data(reg, entries, imports.erase(), empty.erase(), d.is_module);
+    let part = |reg: lean_rt::region::Region, rels: &mut [usize; 4], k: usize| module_data_part(reg, rels, k, imports.erase(), empty.erase(), d.is_module);
     let olean = [part(region, &mut parts_rel, 0), part(region, &mut parts_rel, 1), part(region, &mut parts_rel, 2)];
     let cold_olean = d.directory.has_section(crate::artifact::Section::ColdEntries).then(|| {
         let (_, _, cold_hash) = d.directory.place(crate::artifact::Section::ColdEntries).unwrap_or_else(|e| panic!("{module}: {e}"));
-        let (cold_region, mut cold_parts, cold_packed) = if let Some((reg, prels)) = lookup_startup_pack(&cold_hash) {
-            (reg, prels, true)
-        } else {
-            let (reg, _) = map_region(module, crate::artifact::Section::ColdEntries, &d.path, open_file(&mut file_slot, module, &d.path), &d.directory)
-                .unwrap_or_else(|e| panic!("{e}"));
-            (reg, cached_region_header(&cold_hash).map_or([0; 4], |c| c.parts_rel), false)
-        };
-        let out = [
-            part(cold_region, &mut cold_parts, 0),
-            part(cold_region, &mut cold_parts, 1),
-            part(cold_region, &mut cold_parts, 2),
-        ];
-        if !cold_packed && cold_region.begin == cold_region.base
-            && let Some(root_rel) = cold_region.encode_ref(cold_region.root())
-        {
-            record_region_header(cold_hash, CachedSectionMeta { base: cold_region.base, root_rel, parts_rel: cold_parts });
+        let (imports, empty, is_module) = (imports.erase(), empty.erase(), d.is_module);
+        if let Some((reg, prels)) = lookup_startup_pack(&cold_hash) {
+            return lean_rt::images::ProvidedCold::Mapped(cold_parts(reg, prels, true, cold_hash, imports, empty, is_module));
         }
-        out
+        // A partial artifact lacks its cold entries until it is completed (`build::partial`): they are mapped on first
+        // use, the artifact completed first.
+        // The length of the very file mapped: a completion meanwhile renames the whole over the path, not over it.
+        let file = open_file(&mut file_slot, module, &d.path);
+        let readable = file.metadata().map(|m| m.len() as usize).unwrap_or_else(|e| panic!("{module}: {}: {e}", d.path.display()));
+        if d.directory.within(crate::artifact::Section::ColdEntries, readable) {
+            let (reg, _) = map_region(module, crate::artifact::Section::ColdEntries, &d.path, file, &d.directory)
+                .unwrap_or_else(|e| panic!("{e}"));
+            let rels = cached_region_header(&cold_hash).map_or([0; 4], |c| c.parts_rel);
+            return lean_rt::images::ProvidedCold::Mapped(cold_parts(reg, rels, false, cold_hash, imports, empty, is_module));
+        }
+        let (name, path, hash, directory) = (module.to_string(), d.path.clone(), d.hash, d.directory.clone());
+        let persistent = |o: Ref<'static>| Persistent::of(o).expect("a persistent object");
+        let (imports, empty) = (persistent(imports), persistent(empty));
+        // The partial artifact's record names the extensions its cold entries hold, as its module data does.
+        let exts = crate::build::partial::record(&crate::artifact::user_cache(), &d.hash).unwrap_or_else(|cause| {
+            crate::build::partial::fatal(&crate::build::partial::CacheError { artifact: d.hash, module: Some(module.to_string()), theorem: None, cause })
+        }).and_then(|r| r.cold_exts);
+        lean_rt::images::ProvidedCold::Deferred(lean_rt::images::DeferredCold {
+            fingerprint: *blake3::Hasher::new_derive_key("leap deferred cold entries").update(&cold_hash).finalize().as_bytes(),
+            holds: env::is_cold_entry_ext,
+            exts,
+            map: Box::new(move || {
+                // The artifact completed, on the very file mapped: a record removed meanwhile leaves the prefix, which
+                // has no cold entries to map.
+                let path = crate::build::partial::whole_or_exit(&path, &hash);
+                let fail = |cause: String| -> ! {
+                    crate::build::partial::fatal(&crate::build::partial::CacheError { artifact: hash, module: Some(name.clone()), theorem: None, cause })
+                };
+                let file = std::fs::File::open(&path).unwrap_or_else(|e| fail(format!("{}: {e}", path.display())));
+                let len = file.metadata().unwrap_or_else(|e| fail(format!("{}: {e}", path.display()))).len() as usize;
+                if !directory.within(crate::artifact::Section::ColdEntries, len) {
+                    fail(format!("{}: {len} bytes, without its cold entries, and no record admits it as a prefix", path.display()));
+                }
+                let (reg, _) = map_region(&name, crate::artifact::Section::ColdEntries, &path, &file, &directory).unwrap_or_else(|e| fail(e));
+                let rels = cached_region_header(&cold_hash).map_or([0; 4], |c| c.parts_rel);
+                cold_parts(reg, rels, false, cold_hash, imports.get(), empty.get(), is_module)
+            }),
+        })
     });
     let ir = (complete || artifact_ir(module)).then(|| {
         if d.directory.has_section(crate::artifact::Section::Ir) {

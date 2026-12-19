@@ -113,7 +113,9 @@ fn print_cache_help() {
 Usage: leap [OPTIONS] cache <subcommand>
 
 Subcommands:
-  get                 Download the workspace's dependencies from the leap cache
+  get [--full]        Download the workspace's dependencies from the leap cache (with --full, also the parts of
+                      their artifacts a build fetches when it needs them: theorem proofs, kernel sections, cold
+                      entries)
   status              Show ~/.cache/leap disk usage by category
   clean               Clear cached build data under ~/.cache/leap (keeps toolchains)
   key                 Print the dependency cache archive keys for this workspace
@@ -360,6 +362,11 @@ struct BuildCfg {
 impl BuildCfg {
     fn new(stream: LogStream, opts: &CliOptions) -> Self {
         use std::io::IsTerminal;
+        // No download from the leap cache, by this process or those it starts: a deferred part a build needs is then a
+        // cache failure (`build::partial`).
+        if (opts.no_cache || opts.offline) && std::env::var_os(crate::build::partial::NO_FETCH_VAR).is_none() {
+            leap_sys::process::set_env_var(crate::build::partial::NO_FETCH_VAR, "1");
+        }
         let use_ansi = match opts.ansi {
             AnsiMode::Ansi => true,
             AnsiMode::NoAnsi => false,
@@ -1213,15 +1220,22 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                     }
                     0
                 }
+                [sub, ..] if sub == "get" && (opts.offline || opts.no_cache) => {
+                    fail_usage("`leap cache get` downloads from the leap cache, which --offline and --no-cache forbid")
+                }
                 [sub] if sub == "get" => {
                     let cfg = BuildCfg::new(LogStream::Build, &opts);
-                    workspace_at(&workspace).cache_get(cfg)
+                    workspace_at(&workspace).cache_get(cfg, false)
+                }
+                [sub, full] if sub == "get" && full == "--full" => {
+                    let cfg = BuildCfg::new(LogStream::Build, &opts);
+                    workspace_at(&workspace).cache_get(cfg, true)
                 }
                 [sub, out] if sub == "pack" => {
                     let cfg = BuildCfg::new(LogStream::Build, &opts);
                     workspace_at(&workspace).pack_dependencies(Path::new(out), cfg)
                 }
-                _ => fail_usage("expected `cache <get|status|clean|key|pack DIR>` (run `leap cache --help` for usage)"),
+                _ => fail_usage("expected `cache <get [--full]|status|clean|key|pack DIR>` (run `leap cache --help` for usage)"),
             }
         }
         "lean" => {
@@ -2533,11 +2547,31 @@ fn run_leap_lean(
     defines: &[(String, String)],
     mode: LeanInvocationMode,
 ) -> i32 {
+    let mut raw_max_errors: usize = 100;
     if mode == LeanInvocationMode::RawLean {
         let mut include_end_pos = false;
         for (k, v) in defines {
-            if k == "printMessageEndPos" {
-                include_end_pos = v == "true";
+            match k.as_str() {
+                "printMessageEndPos" => match v.as_str() {
+                    "true" => include_end_pos = true,
+                    "false" => include_end_pos = false,
+                    _ => {
+                        eprintln!(
+                            "error: invalid -D parameter, invalid configuration option '{v}' value, it must be true/false"
+                        );
+                        return 1;
+                    }
+                },
+                "maxErrors" => {
+                    if v.is_empty() || !v.bytes().all(|b| b.is_ascii_digit()) {
+                        eprintln!(
+                            "error: invalid -D parameter, invalid configuration option '{v}' value, it must be a natural number"
+                        );
+                        return 1;
+                    }
+                    raw_max_errors = v.parse::<usize>().unwrap_or(usize::MAX);
+                }
+                _ => {}
             }
         }
         cfg.replay_deps = false;
@@ -2561,14 +2595,73 @@ fn run_leap_lean(
     let is_ad_hoc = mode == LeanInvocationMode::RawLean || !defines.is_empty();
     let update_set = !is_ad_hoc;
 
-    if mode == LeanInvocationMode::RawLean {
-        let source = std::fs::read_to_string(&file_in_ws).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
-        if let Err((pos, msg)) = crate::build::plan::parse_imports(&source) {
-            let (line, col) = byte_pos_to_line_col(&source, pos);
-            println!("{file}:{line}:{col}: error: {msg}");
-            return 1;
+    let raw_header = if mode == LeanInvocationMode::RawLean {
+        let bytes = std::fs::read(&file_in_ws).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
+        let decoded = crate::build::driver::decode_lossy_utf8(&bytes);
+        let stripped = match crate::parse::module::strip_hash_lang(&decoded) {
+            Ok(s) => s,
+            Err(msg) => {
+                eprintln!("{msg}");
+                return 1;
+            }
+        };
+        let source = crate::lsp::file_map::crlf_to_lf(stripped);
+        let parsed = crate::parse::module::parse_raw_header_or_builtin(&source, |src_text| {
+            let base = try_toolchain_set().ok()?;
+            if !crate::build::deps::DependencySet::is_complete(&base) {
+                return None;
+            }
+            let set = crate::build::deps::DependencySet::load(&base);
+            let temp = TempDir::new("leap-raw-header");
+            let snap = temp.path().join("snap");
+            let _lease = crate::build::driver::deps_snapshot(&set, &snap, &base);
+            let mut m = crate::load_with_artifacts(snap.to_str()?, &set.dir.join("artifacts"));
+            let pexport = crate::parse::state::Export::load(
+                set.dir.join(crate::build::deps::BUILTIN_PARSER).to_str()?,
+                &mut m.st.names,
+            );
+            let mut tables = crate::parse::parsers::PlainStore {
+                st: &mut m.st,
+                env: &m.env,
+                ns: &crate::parse::parsers::TopScope,
+            };
+            let mut src_env = crate::parse::parsers::Src::new(&mut tables, None);
+            let ps = crate::parse::parsers::Parsers::new(&mut src_env, &pexport);
+            let mut preds = crate::parse::eval::Preds::new(Default::default());
+            let mut rt = crate::parse::eval::Rt::new(&mut src_env, &ps.k, src_text.into(), &mut preds);
+            Some(crate::parse::module::parse_raw_header_with_parsers(src_text, &ps, &mut rt))
+        });
+        match parsed {
+            Ok(parsed) => Some(parsed),
+            Err(errors) => {
+                let include_end_pos = matches!(cfg.output, OutputMode::RawLean { include_end_pos: true });
+                let fmap = crate::parse::module::LeanFileMap::new(&source);
+                let mut num_errors = 0usize;
+                for (pos, end_pos, msg) in errors {
+                    num_errors += 1;
+                    let max_reached = raw_max_errors != 0 && num_errors > raw_max_errors;
+                    let (line, col) = fmap.to_position(pos);
+                    let end = match (include_end_pos, end_pos) {
+                        (true, Some(ep)) => {
+                            let (el, ec) = fmap.to_position(ep);
+                            format!("-{el}:{ec}")
+                        }
+                        _ => String::new(),
+                    };
+                    if max_reached {
+                        println!(
+                            "{file}:{line}:{col}{end}: error: maximum number of errors ({raw_max_errors}; from option `maxErrors`) reached, exiting"
+                        );
+                        break;
+                    }
+                    println!("{file}:{line}:{col}{end}: error: {msg}");
+                }
+                return 1;
+            }
         }
-    }
+    } else {
+        None
+    };
 
     if has_lakefile(&ws_abs) {
         check_lean_toolchain(&ws_abs);
@@ -2655,18 +2748,18 @@ fn run_leap_lean(
                 }
             }
         }
-        let source = std::fs::read_to_string(&file_in_ws).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
-        let (is_module, imports) = match crate::build::plan::parse_imports(&source) {
-            Ok(parsed) => parsed,
-            Err((pos, msg)) => {
-                let (line, col) = byte_pos_to_line_col(&source, pos);
-                if mode == LeanInvocationMode::RawLean {
-                    println!("{file}:{line}:{col}: error: {msg}");
-                } else {
+        let (is_module, imports) = if let Some(parsed) = raw_header {
+            parsed
+        } else {
+            let source = std::fs::read_to_string(&file_in_ws).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
+            match crate::build::plan::parse_imports(&source) {
+                Ok(parsed) => parsed,
+                Err((pos, msg)) => {
+                    let (line, col) = byte_pos_to_line_col(&source, pos);
                     let shown = file_in_ws.strip_prefix(&ws_abs).unwrap_or(&file_in_ws);
                     eprintln!("error: {}:{line}:{col}: {msg}", shown.display());
+                    return 1;
                 }
-                return 1;
             }
         };
         let ws_imports: Vec<String> = {
@@ -2730,18 +2823,18 @@ fn run_leap_lean(
 
     // Outside a Lake workspace: check standalone file directly over the base toolchain set.
     crate::elab::lean_meta::prepare_script_cache().unwrap_or_else(|e| fail(&e));
-    let source = std::fs::read_to_string(&file_lex).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
-    let (is_module, imports) = match crate::build::plan::parse_imports(&source) {
-        Ok(parsed) => parsed,
-        Err((pos, msg)) => {
-            let (line, col) = byte_pos_to_line_col(&source, pos);
-            if mode == LeanInvocationMode::RawLean {
-                println!("{file}:{line}:{col}: error: {msg}");
-            } else {
+    let (is_module, imports) = if let Some(parsed) = raw_header {
+        parsed
+    } else {
+        let source = std::fs::read_to_string(&file_lex).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
+        match crate::build::plan::parse_imports(&source) {
+            Ok(parsed) => parsed,
+            Err((pos, msg)) => {
+                let (line, col) = byte_pos_to_line_col(&source, pos);
                 let shown = file_lex.strip_prefix(&ws_lex).unwrap_or(&file_lex);
                 eprintln!("error: {}:{line}:{col}: {msg}", shown.display());
+                return 1;
             }
-            return 1;
         }
     };
     let base = toolchain_set();
@@ -4230,24 +4323,12 @@ impl Workspace {
                 release_loaded_sets();
                 return;
             }
-            let mut needed_deps: rustc_hash::FxHashSet<&str> = Default::default();
-            for m in &plan.modules {
-                if dep_names.contains(m.name.as_str()) {
-                    continue;
-                }
-                for imp in &m.imports {
-                    if dep_names.contains(imp.module.as_str()) {
-                        needed_deps.insert(imp.module.as_str());
-                    }
-                }
-            }
-            let dep_roots: Vec<String> = dep_set
-                .modules
-                .iter()
-                .map(|m| m.header.module.as_str())
-                .filter(|name| needed_deps.contains(name))
-                .map(str::to_owned)
-                .collect();
+            // Warm the shared dependency set across all of its maximal modules (not just the current
+            // target's direct imports), because the resulting snapshot and `parsers-base` archive are
+            // keyed solely by `dep_set` and shared with every other target built over this dependency set.
+            let dep_names_list: Vec<&str> = dep_set.modules.iter().map(|m| m.header.module.as_str()).collect();
+            let edges = dep_set.import_edges();
+            let dep_roots = maximal_dep_roots(&dep_names_list, &edges);
             let dep_natives: Vec<crate::build::plan::Natives> = plan
                 .natives
                 .iter()
@@ -5924,11 +6005,57 @@ impl Workspace {
 
     /// `leap cache get`: the workspace's dependency packages from the release server's cache, unless the user's cache
     /// has them: the exit status.
-    fn cache_get(&self, cfg: BuildCfg) -> i32 {
+    fn cache_get(&self, cfg: BuildCfg, full: bool) -> i32 {
+        let status = self.get_dependencies(cfg);
+        if status != 0 || !full { return status; }
+        // The deferred parts of the partial artifacts of the workspace's dependency modules the user's cache has, and of
+        // those the workspace's archives brought (of a dependency the cache does not have whole), each deferred pack
+        // downloaded whole. No set is made of them first: its links would stay the prefixes.
+        let plan = self.plan(&[], cfg);
+        let (rows, verified) = self.available_natives(&plan);
+        let native_keys = plan.native_fingerprints(&rows, &verified);
+        let (mut hashes, _) = self.cached_dependencies(&plan, &native_keys, cfg.no_olean);
+        let cache = crate::elab::lean_meta::cache_dir();
+        for (_, key) in self.package_keys(&plan) {
+            match crate::build::dependency_cache::admitted(&cache, &key) {
+                Ok(admitted) => hashes.extend(admitted),
+                Err(e) => {
+                    log_warn(cfg, &format!("error: {e}"));
+                    return 1;
+                }
+            }
+        }
+        hashes.sort_unstable();
+        hashes.dedup();
+        match crate::build::partial::complete_all(&crate::elab::lean_meta::cache_dir(), &hashes) {
+            Ok(0) => 0,
+            Ok(n) => {
+                log_line(cfg, &format!("completed {n} artifacts from the leap cache's deferred packs"));
+                0
+            }
+            Err(e) => {
+                log_warn(cfg, &format!("error: {e}"));
+                1
+            }
+        }
+    }
+
+    /// The artifacts the user's cache has of the workspace's dependency modules, those whose imports it has too
+    /// (`cached_prefix`), and how many dependency modules the workspace has: without making a dependency set of them.
+    fn cached_dependencies(&self, plan: &Plan, native_keys: &std::collections::HashMap<String, String>, leap_only: bool) -> (Vec<crate::artifact::Hash>, usize) {
+        let dependencies = plan.dependencies();
+        let cache = crate::build::user_cache::UserCache::open();
+        let hits = cached_prefix(&cache, &load_set(&self.base), &dependencies, &plan.settings(), native_keys, &self.dir, leap_only, true, false);
+        (hits.into_iter().map(|(_, _, entry, _)| entry.artifact).collect(), dependencies.len())
+    }
+
+    /// `leap cache get`'s download: the exit status.
+    fn get_dependencies(&self, cfg: BuildCfg) -> i32 {
         let mut plan = self.plan(&[], cfg);
         let (rows, verified) = self.available_natives(&plan);
         let native_keys = plan.native_fingerprints(&rows, &verified);
-        if !plan.dependencies().is_empty() && self.dependency_set(&plan, &native_keys, cfg.no_olean, true).is_some() {
+        let (cached, total) = self.cached_dependencies(&plan, &native_keys, cfg.no_olean);
+        if total > 0 && cached.len() == total {
             log_line(cfg, "the workspace's dependencies are in the local cache");
             return 0;
         }
@@ -6749,6 +6876,7 @@ fn run_build_streaming(
     }
     drain_file(&status_path, &mut status_offset, &mut seen, &mut seen_modules, &mut failed);
 
+    exit_on_cache_failure(status, log_path);
     if !status.success() || !status_path.is_file() {
         fail_with_log(&format!("the build ended with {status}"), log_path);
     }
@@ -7561,7 +7689,7 @@ fn select_or_create_ws_prefix_set_in(
 
     let stand_ins: Vec<bool> = crate::build::par::map(exact_hits, |&(_, entry)| {
         let path = crate::artifact::path(store, &entry.artifact);
-        crate::artifact::Artifact::header(&path)
+        crate::artifact::Artifact::header(&path, &entry.artifact)
             .is_ok_and(|(h, _)| h.origin == crate::artifact::Origin::StandIn)
     });
     if no_olean && stand_ins.iter().any(|&s| s) {
@@ -7717,6 +7845,26 @@ pub(crate) fn lsp_server_set_with_progress(base: &Path, on_progress: &mut dyn Fn
     let r = program_set(base, "lsp-server", "LeapServer", LEAP_SERVER, &[on]);
     crate::build::lsp_env::lsp_phase("server set: program_set");
     r
+}
+
+/// Return every module name in `names` that is not publicly (non-meta) imported by any other module in
+/// `edges`, so warming a shared dependency set covers 100% of its modules regardless of which target
+/// triggered the warm-up.
+fn maximal_dep_roots(names: &[&str], edges: &[Vec<(u32, bool, bool, bool)>]) -> Vec<String> {
+    let mut imported = vec![false; names.len()];
+    for imps in edges {
+        for &(j, public, _all, meta) in imps {
+            if public && !meta && (j as usize) < imported.len() {
+                imported[j as usize] = true;
+            }
+        }
+    }
+    names
+        .iter()
+        .enumerate()
+        .filter(|&(i, _)| !imported[i])
+        .map(|(_, &name)| name.to_owned())
+        .collect()
 }
 
 thread_local! {
@@ -8428,9 +8576,21 @@ fn quiet_build_with_poll(
     if let Some(f) = follow.as_mut() { f.pump(); }
     guard.disarm();
     check_received_signal();
+    exit_on_cache_failure(status, log);
     if !status.success() || !out.join("status.jsonl").is_file() {
         fail_with_log(&format!("the build ended with {status}"), log);
     }
+}
+
+/// End this process as the build of log `log` that ended with `status` did, when it ended on a cache failure
+/// (`build::partial::fatal`): with its message and exit status.
+fn exit_on_cache_failure(status: std::process::ExitStatus, log: &Path) {
+    if status.code() != Some(crate::build::partial::EXIT) { return; }
+    let log = std::fs::read_to_string(log).unwrap_or_default();
+    let message = crate::build::partial::failure_in(&log).unwrap_or("error: the leap cache: an artifact could not be completed");
+    clear_any_transient();
+    eprintln!("{message}");
+    exit_clean(crate::build::partial::EXIT);
 }
 
 /// The modules the build in `out` built, in build order, with their artifacts: those with an artifact, whose imports
@@ -9305,6 +9465,11 @@ fn run_lsp_dep_build(
         if is_verbose() {
             let _ = std::io::Write::write_all(&mut std::io::stderr(), out_buf.as_bytes());
             let _ = std::io::Write::write_all(&mut std::io::stderr(), err_buf.as_bytes());
+        }
+        if status.code() == Some(crate::build::partial::EXIT)
+            && let Some(message) = crate::build::partial::failure_in(&err_buf)
+        {
+            return Err(message.strip_prefix("error: ").unwrap_or(message).to_owned());
         }
         let detail = if !err_buf.trim().is_empty() {
             err_buf.trim().to_owned()
@@ -12341,5 +12506,31 @@ package dep
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn maximal_dep_roots_covers_all_unimported_branches_of_dependency_set() {
+        // DAG: 0 (Init) <-pub- 1 (BranchA), 0 <-pub- 2 (BranchB) <-pub- 3 (TopB),
+        //      4 (PrivOnly) <-priv- 3, 5 (MetaOnly) <-meta- 3, 6 (Isolated)
+        let names = ["Init", "BranchA", "BranchB", "TopB", "PrivOnly", "MetaOnly", "Isolated"];
+        let edges = vec![
+            vec![],
+            vec![(0, true, false, false)],
+            vec![(0, true, false, false)],
+            vec![(2, true, false, false), (4, false, false, false), (5, true, false, true)],
+            vec![],
+            vec![],
+            vec![],
+        ];
+        assert_eq!(
+            super::maximal_dep_roots(&names, &edges),
+            vec![
+                "BranchA".to_owned(),
+                "TopB".to_owned(),
+                "PrivOnly".to_owned(),
+                "MetaOnly".to_owned(),
+                "Isolated".to_owned(),
+            ]
+        );
     }
 }
