@@ -8454,7 +8454,7 @@ mod stand_in_validation_tests {
             lossy_modules: vec![],
             reader_lease: None,
         };
-        let artifacts = super::super::artifacts::Artifacts::new(store.clone(), &set, &layout, vec![]);
+        let artifacts = super::super::artifacts::Artifacts::new(store.clone(), &set, &layout, vec![], Default::default());
         let write_art = |k: usize, manifest: &[(String, crate::artifact::Hash, bool)]| {
             let header = artifacts.header(k, crate::artifact::Origin::Built);
             let m: Vec<crate::artifact::Import> = manifest
