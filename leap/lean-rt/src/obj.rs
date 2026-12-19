@@ -3587,7 +3587,7 @@ mod tests {
         // Unmapped address inside a registered immutable range is skipped without dereferencing.
         let base = 0x7000_0000_0000usize;
         register_immutable_range(base, 4096);
-        let unmapped = Ref::<Any>(base as O, std::marker::PhantomData);
+        let unmapped = Ref::<Any>(std::ptr::without_provenance_mut(base), std::marker::PhantomData);
         unmapped.mark_task_shared();
         unregister_immutable_range(base, 4096);
     }
