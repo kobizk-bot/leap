@@ -1985,14 +1985,31 @@ fn validate_visibility_line(line: &str) -> bool {
     true
 }
 
+/// A module a dependency snapshot is loaded over ([`snapshot_loads`]): its artifact, the file that holds it and the place
+/// of its constants section in it.
+pub(super) struct SnapshotModule {
+    pub artifact: crate::artifact::Hash,
+    pub path: PathBuf,
+    pub constants: (u64, u64),
+}
+
+/// Whether the dependency snapshot in `dir` loads over the set of `modules`, in order, as a build that extends it loads it:
+/// each of its files there, of its form, and of those modules.
+pub(super) fn snapshot_loads(dir: &Path, modules: &[SnapshotModule]) -> bool {
+    load_snapshot(dir, modules).is_some()
+}
+
 fn try_load_base_snapshot(base_dir: &Path, prefix: &[super::deps::Module]) -> Option<LoadedBaseSnapshot> {
-    use crate::artifact::Section;
+    let modules = prefix.iter().map(|m| {
+        let (off, len, _) = m.directory.place(crate::artifact::Section::Constants).ok()?;
+        Some(SnapshotModule { artifact: m.hash, path: m.path.clone(), constants: (off as u64, len as u64) })
+    }).collect::<Option<Vec<_>>>()?;
+    load_snapshot(base_dir, &modules)
+}
+
+fn load_snapshot(base_dir: &Path, prefix: &[SnapshotModule]) -> Option<LoadedBaseSnapshot> {
     use std::os::unix::fs::FileExt;
-    let mut expected_mods = Vec::with_capacity(prefix.len());
-    for m in prefix {
-        let (off, len, _) = m.directory.place(Section::Constants).ok()?;
-        expected_mods.push((m.hash, off as u64, len as u64));
-    }
+    let expected_mods: Vec<_> = prefix.iter().map(|m| (m.artifact, m.constants.0, m.constants.1)).collect();
     let raw = crate::env::try_read_lazy_deps_raw(base_dir, &expected_mods)?;
     // Validate wf/structural equation indices against the 24-byte ConstSection header of only the
     // modules that actually contribute wf or structural entries.

@@ -1334,6 +1334,12 @@ pub(super) struct DepKernelCache {
 }
 
 pub(super) const WS_MANIFEST_FILE: &str = "ws-manifest.bin";
+
+/// The file of a dependency set's kernel image that `leap cache get` downloaded, beside its manifest: the artifacts of the
+/// modules of the package whose manifest named the image, in the set (bincode). A workspace projects the image only when
+/// it holds one of them, so it depends on that package, which it trusts for what the package's build derived: a build
+/// of another package's that the image covers part of takes nothing of it but under the image's own key.
+pub(super) const IMAGE_AUTHORITY_FILE: &str = "authority.bin";
 pub(super) const WS_MANIFEST_VERSION: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -6575,6 +6581,9 @@ fn find_covering_kernel_in(
         if !eligible || matched < min_matches {
             continue;
         }
+        if !authorizes(&dir, &manifest, selected_by_name) {
+            continue;
+        }
         let Ok(sec_bytes) = fs::read(dir.join(super::driver::KERNEL_SECTIONS_FILE)) else { continue };
         let Some(sections) = super::driver::decode_kernel_sections(&sec_bytes) else { continue };
         if !validate_ws_manifest_against_sections(&manifest, &sections, dep_sections) {
@@ -6594,6 +6603,24 @@ fn find_covering_kernel_in(
         }
     }
     best.map(|(_, _, _, pre)| pre)
+}
+
+/// Whether the image in `dir`, of the manifest `manifest`, may serve a workspace that selects `selected_by_name`: one made
+/// here, or one downloaded ([`IMAGE_AUTHORITY_FILE`]) of which the workspace selects a module of the package that named it.
+fn authorizes(
+    dir: &Path,
+    manifest: &WsKernelManifest,
+    selected_by_name: &rustc_hash::FxHashMap<&str, Option<crate::artifact::Hash>>,
+) -> bool {
+    let bytes = match fs::read(dir.join(IMAGE_AUTHORITY_FILE)) {
+        Ok(bytes) => bytes,
+        Err(e) => return e.kind() == std::io::ErrorKind::NotFound,
+    };
+    let Ok(authority) = bincode::deserialize::<Vec<crate::artifact::Hash>>(&bytes) else { return false };
+    let authority: rustc_hash::FxHashSet<crate::artifact::Hash> = authority.into_iter().collect();
+    manifest.modules.iter().any(|m| {
+        authority.contains(&m.artifact) && selected_by_name.get(m.name.as_str()) == Some(&Some(m.artifact))
+    })
 }
 
 /// Select the best cached workspace-prefix kernel image in `cache_source` for an LSP session with
@@ -6837,6 +6864,41 @@ mod tests {
         wanted.insert("Mathlib.A", Some([0xffu8; 32]));
         assert!(find_dep_kernel(&export_src, &tc_sections, &tc_key, &wanted, 2).is_none());
 
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A downloaded image, which names the artifacts of the modules of the package whose manifest named it, serves a
+    /// projection only to a workspace that selects one of them; one whose list does not read serves none.
+    #[test]
+    fn a_downloaded_dep_kernel_projects_for_its_package_alone() {
+        let dir = std::env::temp_dir().join(format!("leap-dep-kernel-authority-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let export_src = dir.join("export");
+        fs::create_dir_all(&export_src).unwrap();
+        let src_img = dir.join("image");
+        fs::write(&src_img, b"fake-kernel-image").unwrap();
+        let tc_sections = vec![(0u32, [0x01u8; 32])];
+        let tc_key = super::super::deps::DependencySet::key_of(&[[0x0au8; 32]]);
+        let all_sections = vec![(0u32, [0x01u8; 32]), (1, [0x22u8; 32]), (2, [0x33u8; 32])];
+        let manifest = build_dep_kernel_manifest(1, &tc_sections, &tc_key, [
+            (1u32, "Base".to_string(), [0xa1u8; 32], [0x22u8; 32]),
+            (2u32, "Dep".to_string(), [0xa2u8; 32], [0x33u8; 32]),
+        ].into_iter());
+        let key = KernelImageKeys::dependencies().key(&[0x0e; 32]);
+        let root = super::super::cache::cache_root(&export_src);
+        publish_kernel_image_file(&export_src, &key, &src_img, &all_sections, Some(&manifest)).unwrap();
+        let wanted = |names: &[(&'static str, u8)]| -> rustc_hash::FxHashMap<&'static str, Option<crate::artifact::Hash>> {
+            names.iter().map(|&(n, a)| (n, Some([a; 32]))).collect()
+        };
+        let base = wanted(&[("Base", 0xa1)]);
+        let both = wanted(&[("Base", 0xa1), ("Dep", 0xa2)]);
+        assert!(find_dep_kernel(&export_src, &tc_sections, &tc_key, &base, 1).is_some(), "an image made here serves any workspace");
+        fs::write(root.join(&key).join(IMAGE_AUTHORITY_FILE), bincode::serialize(&vec![[0xa2u8; 32]]).unwrap()).unwrap();
+        assert!(find_dep_kernel(&export_src, &tc_sections, &tc_key, &base, 1).is_none(), "Dep's image serves no workspace of Base alone");
+        assert!(find_dep_kernel(&export_src, &tc_sections, &tc_key, &both, 2).is_some(), "Dep's image serves a workspace of Dep");
+        fs::write(root.join(&key).join(IMAGE_AUTHORITY_FILE), b"x").unwrap();
+        assert!(find_dep_kernel(&export_src, &tc_sections, &tc_key, &both, 2).is_none());
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&dir);
     }

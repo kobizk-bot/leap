@@ -96,25 +96,58 @@ pub(crate) struct Manifest {
 }
 
 /// What a build derived from its workspace's dependency set, which the top package's manifest names: the set, by its key
-/// (`set`, [`super::deps::DependencySet::key`]) and its modules past the toolchain's in order, name and artifact; and the
-/// packs, by ID, of its kernel image (`kernel.image`, `sections.bin`, `ws-manifest.bin`, named by no key) and of its
-/// dependency snapshot (`snapshots/NAME/`), either absent when the build made none. A consumer takes them only for the
-/// set it reconstructs from the artifacts it admitted itself, under the names it computes for that set.
-#[derive(serde::Serialize, serde::Deserialize, Clone)]
+/// (`set`, [`super::deps::DependencySet::key`]) and its roots, the package's modules the workspace's own import, whose
+/// closure the set is past the toolchain's modules; and the packs, by ID, of its kernel image (`kernel.image`,
+/// `sections.bin`, `ws-manifest.bin`, named by no key) and of its dependency snapshot (`snapshots/NAME/`), either absent
+/// when the build made none. A consumer takes them only for the set it makes itself of the roots' closure, which it
+/// plans from the package's sources, and of the artifacts its cache holds under the keys it computes for those modules,
+/// under the names it computes for that set.
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
 pub(crate) struct DerivedRefs {
     pub set: String,
-    pub modules: Vec<(String, String)>,
+    pub roots: Vec<String>,
     pub image: Option<String>,
     pub snapshot: Option<String>,
 }
 
-/// A dependency set a consumer reconstructed from the artifacts it admitted ([`DerivedRefs`]): its key, the toolchain's
-/// module count and its artifacts' identity, and each module's artifact and kernel section hash, in order.
+/// A dependency set a consumer made itself of the roots its top package's manifest names ([`DerivedRefs`]): its key, the
+/// toolchain's module count and its artifacts' identity, each module in order, and the artifacts of the top package's
+/// modules in it, whose manifest alone vouches for what its build derived from the set.
 pub(crate) struct VerifiedSet {
     pub key: Hash,
     pub toolchain: usize,
     pub toolchain_artifacts: Hash,
-    pub modules: Vec<(String, Hash, Hash)>,
+    pub modules: Vec<SetModule>,
+    pub authority: Vec<Hash>,
+}
+
+/// A module of a [`VerifiedSet`]: its name, its artifact, the file that holds it and the place of its constants section
+/// in it, and its kernel section's hash.
+pub(crate) struct SetModule {
+    pub name: String,
+    pub artifact: Hash,
+    pub path: PathBuf,
+    pub constants: (u64, u64),
+    pub kernel: Hash,
+}
+
+/// A workspace's dependency modules, in its plan's order, each with its imports among them: what tells whether a
+/// dependency set's snapshot is of the workspace's set ([`DependencyGraph::is_closure_of`]).
+#[derive(Clone)]
+pub(crate) struct DependencyGraph(pub Vec<(String, Vec<String>)>);
+
+impl DependencyGraph {
+    /// Whether the modules are `roots` and what they import, transitively, and no other.
+    pub(crate) fn is_closure_of(&self, roots: &[String]) -> bool {
+        let imports: std::collections::HashMap<&str, &[String]> = self.0.iter().map(|(m, i)| (m.as_str(), i.as_slice())).collect();
+        let mut seen = std::collections::HashSet::new();
+        let mut todo: Vec<&str> = roots.iter().map(String::as_str).collect();
+        while let Some(m) = todo.pop() {
+            let Some(is) = imports.get(m) else { return false };
+            if seen.insert(m) { todo.extend(is.iter().map(String::as_str)); }
+        }
+        seen.len() == self.0.len()
+    }
 }
 
 /// The files a pack of a kernel image holds, which its consumer seals under the name it computes.
@@ -149,7 +182,7 @@ pub(crate) enum Got {
 /// downloads nothing. A server without the manifest is asked again only after [`MISSING_FOR`] (`downloads/KEY.missing`).
 /// With `progress`, curl's progress bar on standard error when it is a terminal: for one of the downloads that run at
 /// once, whose bars would overwrite each other.
-pub(crate) fn download(key: &Hash, cache: &Path, derived: Option<&[String]>, progress: bool, downloading: impl FnOnce()) -> Result<Fetched, String> {
+pub(crate) fn download(key: &Hash, cache: &Path, derived: Option<&DependencyGraph>, progress: bool, downloading: impl FnOnce()) -> Result<Fetched, String> {
     download_from(&url(), key, cache, derived, progress, downloading)
 }
 
@@ -181,7 +214,7 @@ pub(crate) struct Staged {
     url: String,
     staging: PathBuf,
     /// The manifest's index entries (`index/KEY` under `staging/files`): none when the user's cache had the manifest's
-    /// packages and this stages its derived pack alone.
+    /// packages and this stages what the build derived alone.
     entries: Vec<PathBuf>,
     artifacts: Vec<StagedArtifact>,
     artifacts_admitted: bool,
@@ -254,17 +287,18 @@ impl Staged {
     }
 
     /// Admit what the build derived from its dependency set into the user's cache `cache`, after the package
-    /// ([`Staged::admit`]) and those it depends on: only for the set `reconstruct` makes of the artifacts the cache
-    /// admitted ([`VerifiedSet`]) when that set's key is the one the manifest names, its kernel image sealed under the name
-    /// this binary computes for that set and checked against its modules, its snapshot only under that set's name. The
-    /// size of what came, or why it did not, which leaves the package's admission as it is; none when it was not asked
-    /// for or the manifest names none.
+    /// ([`Staged::admit`]) and those it depends on: only for the set `reconstruct` makes itself of the roots the manifest
+    /// names ([`VerifiedSet`]) when that set's key is the one the manifest names, its kernel image sealed under the name
+    /// this binary computes for that set, loaded once against the set's modules and marked as the top package's
+    /// ([`super::checkpoint::IMAGE_AUTHORITY_FILE`]), its snapshot only under that set's name and when it loads over the
+    /// set. The size of what came, or why it did not, which leaves the package's admission as it is; none when it was not
+    /// asked for or the manifest names none. Once each part is in the cache, `downloads/KEY.derived` names them.
     pub(crate) fn admit_derived(&mut self, cache: &Path, reconstruct: impl FnOnce(&DerivedRefs) -> Result<VerifiedSet, String>)
         -> Option<Result<u64, String>>
     {
         let (refs, image, snapshot, marker) = match std::mem::replace(&mut self.derived, DerivedDownload::NotAsked) {
             DerivedDownload::NotAsked => return None,
-            DerivedDownload::Absent(marker) => return write_marker(&self.staging, &marker, "").err().map(Err),
+            DerivedDownload::Absent(marker) => return write_marker(&self.staging, &marker, "null").err().map(Err),
             DerivedDownload::Failed(e) => return Some(Err(e)),
             DerivedDownload::Staged(refs, image, snapshot, marker) => (refs, image, snapshot, marker),
         };
@@ -277,24 +311,25 @@ impl Staged {
         }
         let root = cache.join("snapshots");
         let mut bytes = 0;
-        let mut done = true;
         let mut failed = Vec::new();
         if let Some(image) = image {
             match image.and_then(|b| install_image(&self.staging.join("image"), &set, &root).map(|()| b)) {
                 Ok(b) => bytes += b,
-                Err(e) => { failed.push(e); done = false; }
+                Err(e) => failed.push(e),
             }
         }
-        match snapshot {
-            Some(snapshot) => match snapshot.and_then(|b| install_snapshot(&self.staging.join("snapshot"), &set, &root).map(|()| b)) {
+        // A snapshot not staged is in the cache, or of another set than the workspace's: the marker names it, and a later
+        // get of a workspace of its set, which finds it missing, takes it.
+        if let Some(snapshot) = snapshot {
+            match snapshot.and_then(|b| install_snapshot(&self.staging.join("snapshot"), &set, &root).map(|()| b)) {
                 Ok(b) => bytes += b,
-                Err(e) => { failed.push(e); done = false; }
-            },
-            // Of another set than the workspace's: not taken, nor marked as had.
-            None if refs.snapshot.is_some() && !snapshot_present(&root, &set.key) => done = false,
-            None => {}
+                Err(e) => failed.push(e),
+            }
         }
-        if done && let Err(e) = write_marker(&self.staging, &marker, "") { failed.push(e); }
+        if failed.is_empty() {
+            let text = serde_json::to_string(&Some(&refs)).expect("what a build derived");
+            if let Err(e) = write_marker(&self.staging, &marker, &text) { failed.push(e); }
+        }
         match failed.is_empty() {
             true => Some(Ok(bytes)),
             false => Some(Err(format!("{}: {}", self.url, failed.join("; ")))),
@@ -315,8 +350,10 @@ fn snapshot_present(root: &Path, set: &Hash) -> bool {
 }
 
 /// The kernel image staged in `dir` (a pack of [`IMAGE_FILES`]) into the user's snapshot cache `root` as the image of
-/// the set `set`, sealed here under the name this binary computes for it: when its section order replays each of the set's
-/// modules once, by its kernel section, and its manifest, when it has one, is of the set's toolchain and modules.
+/// the set `set`, sealed here under the name this binary computes for it with the artifacts of the top package's modules
+/// in the set ([`super::checkpoint::IMAGE_AUTHORITY_FILE`]), which a workspace that projects it must hold one of: when its
+/// section order replays each of the set's modules once, by its kernel section, the image loads as a replay of those
+/// sections over this binary's toolchain, and its manifest, when it has one, is of the set's toolchain and modules.
 fn install_image(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), String> {
     let what = |e: String| format!("the kernel image: {e}");
     let read = |name: &str| std::fs::read(dir.join(name)).map_err(|e| what(format!("{name}: {e}")));
@@ -325,7 +362,7 @@ fn install_image(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), Strin
     let mut seen = vec![false; set.modules.len()];
     let replays = sections.len() == set.modules.len() && sections.iter().all(|&(slot, hash)| {
         let slot = slot as usize;
-        slot < seen.len() && !std::mem::replace(&mut seen[slot], true) && set.modules[slot].2 == hash
+        slot < seen.len() && !std::mem::replace(&mut seen[slot], true) && set.modules[slot].kernel == hash
     });
     if !replays { return Err(what("its sections are not the set's modules', each once".into())); }
     if dir.join(super::checkpoint::WS_MANIFEST_FILE).exists() {
@@ -334,7 +371,7 @@ fn install_image(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), Strin
         let toolchain = &sections[..set.toolchain.min(sections.len())];
         let modules: Vec<(u32, &str, Hash, Hash)> = manifest.modules.iter().map(|m| (m.index, m.name.as_str(), m.artifact, m.kernel_hash)).collect();
         let expected: Vec<(u32, &str, Hash, Hash)> = set.modules.iter().enumerate().skip(set.toolchain)
-            .map(|(k, (name, artifact, kernel))| (k as u32, name.as_str(), *artifact, *kernel)).collect();
+            .map(|(k, m)| (k as u32, m.name.as_str(), m.artifact, m.kernel)).collect();
         if manifest.version != super::checkpoint::WS_MANIFEST_VERSION
             || manifest.dep_count != set.toolchain
             || toolchain.iter().any(|&(slot, _)| slot as usize >= set.toolchain)
@@ -345,6 +382,13 @@ fn install_image(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), Strin
             return Err(what("its manifest is not of the set".into()));
         }
     }
+    let image = dir.join("kernel.image");
+    let file = std::fs::File::open(&image).map_err(|e| what(format!("kernel.image: {e}")))?;
+    if !file.metadata().is_ok_and(|m| m.is_file() && m.len() > 0) { return Err(what("kernel.image: not a nonempty file".into())); }
+    let map = crate::artifact::map_immutable(&file).map_err(|e| what(format!("kernel.image: {e}")))?;
+    let threads = std::thread::available_parallelism().map_or(std::num::NonZeroUsize::MIN, |n| n.min(std::num::NonZeroUsize::new(4).expect("4")));
+    leap_kernel::snapshot::load_bootstrap_mapped(std::sync::Arc::new(map), &sections, crate::artifact::toolchain(), threads)
+        .map_err(|e| what(format!("kernel.image: {e}")))?;
     let name = super::cache::KernelImageKeys::dependencies().key(&set.key);
     let staged = dir.with_file_name("image-sealed").join(&name);
     std::fs::create_dir_all(&staged).map_err(|e| what(format!("{}: {e}", staged.display())))?;
@@ -353,6 +397,9 @@ fn install_image(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), Strin
             std::fs::rename(dir.join(file), staged.join(file)).map_err(|e| what(format!("{file}: {e}")))?;
         }
     }
+    let authority = bincode::serialize(&set.authority).expect("the top package's artifacts");
+    let to = staged.join(super::checkpoint::IMAGE_AUTHORITY_FILE);
+    std::fs::write(&to, authority).map_err(|e| what(format!("{}: {e}", to.display())))?;
     super::cache::seal(&staged, &name).map_err(|e| what(e.to_string()))?;
     match super::cache::install(root, &staged).map_err(|e| what(e.to_string()))? {
         true => Ok(()),
@@ -361,14 +408,21 @@ fn install_image(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), Strin
 }
 
 /// The dependency snapshot staged in `dir` (a pack of `snapshots/NAME/`) into the user's snapshot cache `root`: when NAME
-/// is the name of the set `set`'s snapshot and the snapshot is complete under it.
+/// is the name of the set `set`'s snapshot, the snapshot is complete under it and it loads over the set's modules as a
+/// build loads one ([`super::driver::snapshot_loads`]).
 fn install_snapshot(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), String> {
     let name = super::cache::dependency_set(&set.key);
     let names: Vec<_> = std::fs::read_dir(dir.join("snapshots")).map_err(|e| format!("the snapshot: {e}"))?.flatten().map(|e| e.file_name()).collect();
     if names.len() != 1 || names[0] != *name {
         return Err("the snapshot: not the set's".into());
     }
-    match super::cache::install(root, &dir.join("snapshots").join(&name)).map_err(|e| format!("the snapshot: {e}"))? {
+    let staged = dir.join("snapshots").join(&name);
+    let modules: Vec<super::driver::SnapshotModule> = set.modules.iter()
+        .map(|m| super::driver::SnapshotModule { artifact: m.artifact, path: m.path.clone(), constants: m.constants }).collect();
+    if !super::driver::snapshot_loads(&staged, &modules) {
+        return Err("the snapshot: it does not load over the set".into());
+    }
+    match super::cache::install(root, &staged).map_err(|e| format!("the snapshot: {e}"))? {
         true => Ok(()),
         false => Err("the snapshot: not complete".into()),
     }
@@ -393,19 +447,33 @@ pub(crate) fn had(key: &Hash, cache: &Path) -> bool {
     cache.join("downloads").join(crate::artifact::hex(key)).exists()
 }
 
-/// Whether `cache` has the manifest of `key` unpacked without the derived pack it may name: one a get took for a workspace
-/// whose top package it was not.
-pub(crate) fn derived_missing(key: &Hash, cache: &Path) -> bool {
-    let marker = cache.join("downloads").join(crate::artifact::hex(key));
-    marker.exists() && !marker.with_extension("derived").exists()
+/// Whether `cache` has the manifest of `key` unpacked without what its build derived from the dependency set that a
+/// workspace of dependency modules `graph` takes: a get took it for a workspace whose top package it was not, the cache
+/// let the derived files go since, or the workspace's set is the one whose snapshot a get skipped.
+pub(crate) fn derived_missing(key: &Hash, cache: &Path, graph: &DependencyGraph) -> bool {
+    had(key, cache) && !derived_had(key, cache, graph)
+}
+
+/// Whether `cache` has what the manifest of `key` names its build derived from the dependency set, as far as a workspace
+/// of dependency modules `graph` takes it: the manifest's names of it, which its admission recorded
+/// (`downloads/KEY.derived`), each in the user's snapshot cache, the snapshot when it is of the workspace's set.
+fn derived_had(key: &Hash, cache: &Path, graph: &DependencyGraph) -> bool {
+    let marker = cache.join("downloads").join(crate::artifact::hex(key)).with_extension("derived");
+    let Ok(text) = std::fs::read(&marker) else { return false };
+    let Ok(refs) = serde_json::from_slice::<Option<DerivedRefs>>(&text) else { return false };
+    let Some(refs) = refs else { return true };
+    let Some(set) = crate::artifact::of_hex(&refs.set).ok() else { return false };
+    let root = cache.join("snapshots");
+    (refs.image.is_none() || image_present(&root, &set))
+        && (refs.snapshot.is_none() || !graph.is_closure_of(&refs.roots) || snapshot_present(&root, &set))
 }
 
 /// [`download`] from the server directory `server`.
-fn download_from(server: &str, key: &Hash, cache: &Path, derived: Option<&[String]>, progress: bool, downloading: impl FnOnce()) -> Result<Fetched, String> {
+fn download_from(server: &str, key: &Hash, cache: &Path, derived: Option<&DependencyGraph>, progress: bool, downloading: impl FnOnce()) -> Result<Fetched, String> {
     let url = format!("{server}/{}", manifest_path(key));
     let marker = cache.join("downloads").join(crate::artifact::hex(key));
-    // The derived pack, asked for, is had apart: a get that took the package for another workspace took none.
-    let derived_marker = derived.is_some().then(|| marker.with_extension("derived")).filter(|m| !m.exists());
+    // What the build derived, asked for, is had apart: a get that took the package for another workspace took none.
+    let derived_marker = derived.filter(|graph| !derived_had(key, cache, graph)).map(|graph| (marker.with_extension("derived"), graph));
     let had = had(key, cache);
     if had && derived_marker.is_none() { return Ok(Fetched::Had); }
     let missing = marker.with_extension("missing");
@@ -463,8 +531,8 @@ fn download_from(server: &str, key: &Hash, cache: &Path, derived: Option<&[Strin
         // cannot be had leaves the package as it is.
         let derived = match (derived_marker, &manifest.derived) {
             (None, _) => DerivedDownload::NotAsked,
-            (Some(marker), None) => DerivedDownload::Absent(marker),
-            (Some(marker), Some(refs)) => match crate::artifact::of_hex(&refs.set).ok().filter(|k| crate::artifact::hex(k) == refs.set) {
+            (Some((marker, _)), None) => DerivedDownload::Absent(marker),
+            (Some((marker, graph)), Some(refs)) => match crate::artifact::of_hex(&refs.set).ok().filter(|k| crate::artifact::hex(k) == refs.set) {
                 None => DerivedDownload::Failed(format!("{url}: a dependency set not named by its key: {}", refs.set)),
                 Some(set) => {
                     let root = cache.join("snapshots");
@@ -474,7 +542,7 @@ fn download_from(server: &str, key: &Hash, cache: &Path, derived: Option<&[Strin
                     };
                     let image = refs.image.as_ref().filter(|_| !image_present(&root, &set)).map(|id| fetch(id, "image", Role::Image));
                     // The snapshot is of one set alone: taken only for a workspace whose dependency modules are the set's.
-                    let applies = derived.is_some_and(|modules| refs.modules.iter().map(|(name, _)| name.as_str()).eq(modules.iter().map(String::as_str)));
+                    let applies = graph.is_closure_of(&refs.roots);
                     let snapshot = refs.snapshot.as_ref().filter(|_| applies && !snapshot_present(&root, &set)).map(|id| fetch(id, "snapshot", Role::Snapshot));
                     DerivedDownload::Staged(refs.clone(), image, snapshot, marker)
                 }
@@ -955,15 +1023,16 @@ pub(super) mod tests {
 
     /// A download from `server` admitted with every module its artifacts are of and every index key it stages.
     fn get_from(server: &str, key: &Hash, cache: &Path, derived: bool, downloading: impl FnOnce()) -> Result<Got, String> {
-        get_with(server, key, cache, derived.then_some(&[]), |_| Err("no set here".into()), downloading)
+        let none = DependencyGraph(Vec::new());
+        get_with(server, key, cache, derived.then_some(&none), |_| Err("no set here".into()), downloading)
     }
 
-    /// [`get_from`] for a workspace of the dependency modules `modules`, whose admission of what the build derived takes
+    /// [`get_from`] for a workspace of the dependency modules `graph`, whose admission of what the build derived takes
     /// the set `reconstruct` makes.
-    fn get_with(server: &str, key: &Hash, cache: &Path, modules: Option<&[String]>,
+    fn get_with(server: &str, key: &Hash, cache: &Path, graph: Option<&DependencyGraph>,
         reconstruct: impl FnOnce(&DerivedRefs) -> Result<VerifiedSet, String>, downloading: impl FnOnce()) -> Result<Got, String>
     {
-        match download_from(server, key, cache, modules, false, downloading)? {
+        match download_from(server, key, cache, graph, false, downloading)? {
             Fetched::Staged(mut staged) => {
                 staged.admit_artifacts(cache, |_| true)?;
                 let keys = staged.index_keys().into_iter().collect();
@@ -1021,7 +1090,7 @@ pub(super) mod tests {
         // A manifest once written stays: another under its key is refused.
         assert!(write_manifest(&key, &Manifest::default(), &out).is_err());
         let server = serve(out.clone());
-        let admitted = |cache: &Path, module: &str, keys: &[[u8; 32]]| match download_from(&server, &key, cache, Some(&[]), false, || {}).unwrap() {
+        let admitted = |cache: &Path, module: &str, keys: &[[u8; 32]]| match download_from(&server, &key, cache, Some(&other_graph()), false, || {}).unwrap() {
             Fetched::Staged(mut staged) => {
                 assert_eq!(staged.modules().collect::<Vec<_>>(), ["P"]);
                 staged.admit_artifacts(cache, |m| m == module)?;
@@ -1050,7 +1119,7 @@ pub(super) mod tests {
             std::fs::create_dir_all(out.join(pack_path(&id)).parent().unwrap()).unwrap();
             std::fs::copy(root.join("out").join(pack_path(&id)), out.join(pack_path(&id))).unwrap();
             let into = root.join("into");
-            assert!(download_from(&serve(out), &[8; 32], &into, Some(&[]), false, || {}).is_err(), "{name}");
+            assert!(download_from(&serve(out), &[8; 32], &into, Some(&other_graph()), false, || {}).is_err(), "{name}");
             assert!(!into.join("index").join(&name).exists(), "{name}");
         }
         let _ = std::fs::remove_dir_all(&root);
@@ -1107,8 +1176,9 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A producer cache with what a build derived from a two-module set (one toolchain module): its kernel image and its
-    /// snapshot, sealed under their names, and a startup cache, which stays. The set as a consumer reconstructs it.
+    /// A producer cache with what a build derived from a two-module set (one toolchain module, `Init`, then `B`): its
+    /// kernel image and its snapshot, sealed under their names, neither of which loads, and a startup cache, which stays.
+    /// The set as a consumer makes it.
     fn derived_fixture(from: &Path) -> VerifiedSet {
         let set = fixture_set();
         let key = set.key;
@@ -1127,22 +1197,41 @@ pub(super) mod tests {
         set
     }
 
-    /// The set of [`derived_fixture`], as a consumer reconstructs it.
+    /// The set of [`derived_fixture`], as a consumer makes it.
     fn fixture_set() -> VerifiedSet {
-        let modules = vec![("Init".to_string(), [1u8; 32], [0x11u8; 32]), ("B".to_string(), [2u8; 32], [0x22u8; 32])];
-        let key = super::super::deps::DependencySet::key_of(modules.iter().map(|(_, a, _)| a));
-        VerifiedSet { key, toolchain: 1, toolchain_artifacts: super::super::deps::DependencySet::key_of(&[[1u8; 32]]), modules }
+        let module = |name: &str, artifact: u8, kernel: u8| SetModule {
+            name: name.into(), artifact: [artifact; 32], path: PathBuf::from("/nonexistent"), constants: (0, 0), kernel: [kernel; 32],
+        };
+        let modules = vec![module("Init", 1, 0x11), module("B", 2, 0x22)];
+        let key = super::super::deps::DependencySet::key_of(modules.iter().map(|m| &m.artifact));
+        VerifiedSet { key, toolchain: 1, toolchain_artifacts: super::super::deps::DependencySet::key_of(&[[1u8; 32]]), modules, authority: vec![[2; 32]] }
     }
 
-    /// The set of `set`'s modules but another's artifacts.
-    fn other_set(set: &VerifiedSet) -> VerifiedSet {
-        VerifiedSet { key: [9; 32], toolchain: set.toolchain, toolchain_artifacts: set.toolchain_artifacts, modules: set.modules.clone() }
+    /// The set of [`fixture_set`]'s modules but another key.
+    fn other_set() -> VerifiedSet {
+        VerifiedSet { key: [9; 32], ..fixture_set() }
     }
 
-    /// What a build derived from a set travels in packs of their own, the startup caches staying: a consumer installs the
-    /// kernel image, sealed under the name it computes, and the snapshot, for the set it reconstructs when that is the set
-    /// the manifest names; the snapshot only for a workspace whose modules are the set's. A set that is not the named
-    /// one, or an image whose sections are not the set's, installs nothing.
+    /// A workspace of the fixture's set, `B` alone, and one of no dependency module.
+    fn set_graph() -> DependencyGraph { DependencyGraph(vec![("B".into(), vec![])]) }
+    fn other_graph() -> DependencyGraph { DependencyGraph(vec![]) }
+
+    /// The closure of roots: the modules they import, transitively, and themselves, and no other.
+    #[test]
+    fn a_graph_is_the_closure_of_its_roots_alone() {
+        let graph = DependencyGraph(vec![("A".into(), vec![]), ("B".into(), vec!["A".into()]), ("C".into(), vec!["B".into()])]);
+        assert!(graph.is_closure_of(&["C".into()]));
+        assert!(graph.is_closure_of(&["B".into(), "C".into()]));
+        assert!(!graph.is_closure_of(&["B".into()]));
+        assert!(!graph.is_closure_of(&["D".into()]));
+        assert!(!graph.is_closure_of(&[]));
+    }
+
+    /// What a build derived from a set travels in packs of their own, the startup caches staying, and enters a consumer's
+    /// cache only for the set it makes itself when that is the set the manifest names, and only when it loads: an image
+    /// without its file, an empty one, one whose sections are not the set's or one that does not load, and a snapshot that
+    /// does not load, each install nothing and leave the marker unwritten. A workspace of other modules than the set's
+    /// does not download the snapshot.
     #[test]
     fn derived_files_install_for_their_set_alone() {
         let root = std::env::temp_dir().join(format!("leap-dependency-cache-derived-{}", std::process::id()));
@@ -1154,38 +1243,52 @@ pub(super) mod tests {
         assert_eq!(files, [PathBuf::from("kernel.image"), PathBuf::from(super::super::driver::KERNEL_SECTIONS_FILE)]);
         let snapshot_files = derived.snapshot.expect("the snapshot");
         assert!(snapshot_files.iter().all(|f| f.starts_with("snapshots")), "{snapshot_files:?}");
-        let image = write_pack(&dir, &files, &out, 2).unwrap().0;
         let snapshot = write_pack(&from, &snapshot_files, &out, 2).unwrap().0;
-        let key = [7; 32];
-        let refs = DerivedRefs { set: crate::artifact::hex(&set.key), modules: vec![("B".into(), crate::artifact::hex(&[2; 32]))], image: Some(image), snapshot: Some(snapshot) };
-        write_manifest(&key, &Manifest { packs: vec![], index: Default::default(), derived: Some(refs) }, &out).unwrap();
-        let server = serve(out.clone());
         let image_name = super::super::cache::KernelImageKeys::dependencies().key(&set.key);
         let snapshot_name = super::super::cache::dependency_set(&set.key);
         let installed = |cache: &Path, name: &str| super::super::cache::snapshot_complete(&cache.join("snapshots").join(name), name);
-        let modules = ["B".to_string()];
-        // Another set than the named one: nothing, and asked again.
-        let other = root.join("other");
-        assert!(get_with(&server, &key, &other, Some(&modules), |_| Ok(other_set(&set)), || {}).is_err());
-        assert!(!installed(&other, &image_name) && !installed(&other, &snapshot_name));
-        assert!(derived_missing(&key, &other));
-        // The named set: both, and had.
-        let to = root.join("to");
-        assert!(get_with(&server, &key, &to, Some(&modules), |_| Ok(fixture_set()), || {}).is_ok());
-        assert!(installed(&to, &image_name) && installed(&to, &snapshot_name));
-        assert!(!derived_missing(&key, &to));
-        assert!(!to.join("startup").exists());
-        // A workspace of other modules: the image alone, and not had, for a workspace of the set's.
-        let fewer = root.join("fewer");
-        assert!(get_with(&server, &key, &fewer, Some(&[]), |_| Ok(fixture_set()), || {}).is_ok());
-        assert!(installed(&fewer, &image_name) && !installed(&fewer, &snapshot_name));
-        assert!(derived_missing(&key, &fewer));
-        // An image whose sections replay a module's other section: refused.
+        // A manifest of key `n` whose image pack holds `files` of `dir`.
+        let publish = |n: u8, dir: &Path, files: &[PathBuf]| {
+            let image = write_pack(dir, files, &out, 2).unwrap().0;
+            let refs = DerivedRefs { set: crate::artifact::hex(&set.key), roots: vec!["B".into()], image: Some(image), snapshot: Some(snapshot.clone()) };
+            write_manifest(&[n; 32], &Manifest { packs: vec![], index: Default::default(), derived: Some(refs) }, &out).unwrap();
+            [n; 32]
+        };
+        let key = publish(7, &dir, &files);
+        let server = serve(out.clone());
+        let refused = |cache: &str, key: &Hash, graph: &DependencyGraph, set: VerifiedSet| -> String {
+            let cache = root.join(cache);
+            let e = get_with(&server, key, &cache, Some(graph), |_| Ok(set), || {}).map(|_| ()).unwrap_err();
+            assert!(!installed(&cache, &image_name) && !installed(&cache, &snapshot_name), "{e}");
+            assert!(derived_missing(key, &cache, graph), "{e}");
+            e
+        };
+        // Another set than the named one.
+        let e = refused("other", &key, &set_graph(), other_set());
+        assert!(e.contains("not the one"), "{e}");
+        // The named set, whose image and snapshot do not load.
+        let e = refused("to", &key, &set_graph(), fixture_set());
+        assert!(e.contains("kernel.image") && e.contains("the snapshot: it does not load"), "{e}");
+        // A workspace of other modules: the image alone.
+        let e = refused("fewer", &key, &other_graph(), fixture_set());
+        assert!(e.contains("kernel.image") && !e.contains("the snapshot"), "{e}");
+        // An image whose sections replay a module's other section.
         let mut wrong = fixture_set();
-        wrong.modules[1].2 = [0x33; 32];
-        let refused = root.join("refused");
-        assert!(get_with(&server, &key, &refused, Some(&modules), |_| Ok(wrong), || {}).is_err());
-        assert!(!installed(&refused, &image_name));
+        wrong.modules[1].kernel = [0x33; 32];
+        let e = refused("wrong", &key, &set_graph(), wrong);
+        assert!(e.contains("its sections are not the set's"), "{e}");
+        // An image of its section order alone, and one whose image is empty.
+        let sections = publish(8, &dir, &files[1..]);
+        let e = refused("sections", &sections, &set_graph(), fixture_set());
+        assert!(e.contains("kernel.image: No such file"), "{e}");
+        let empty = root.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        std::fs::write(empty.join("kernel.image"), b"").unwrap();
+        std::fs::copy(dir.join(&files[1]), empty.join(&files[1])).unwrap();
+        let empty = publish(9, &empty, &files);
+        let e = refused("empty", &empty, &set_graph(), fixture_set());
+        assert!(e.contains("not a nonempty file"), "{e}");
+        assert!(!root.join("to/startup").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1239,9 +1342,10 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// What the build derived is had apart: a manifest taken without it, as a package a top package depends on, brings it
-    /// when asked for as the top package's; one that cannot be had leaves the package admitted and is asked for again,
-    /// and a retry downloads it alone.
+    /// What the build derived is had apart: a manifest taken without it, as a package a top package depends on, is asked
+    /// for it as the top package's. A workspace of other modules than the set's takes no snapshot, and once the manifest's
+    /// derived files are in the cache as far as it takes them, its next get asks the server nothing; a workspace of the
+    /// set's then asks for the snapshot. A part of them the cache lets go is asked for again.
     #[test]
     fn the_derived_pack_is_had_apart() {
         let root = std::env::temp_dir().join(format!("leap-dependency-cache-derived-apart-{}", std::process::id()));
@@ -1250,30 +1354,43 @@ pub(super) mod tests {
         let hash = super::super::partial::tests::artifact(&from.join("artifacts"), b"records");
         let artifact = crate::artifact::path(Path::new("artifacts"), &hash);
         let set = derived_fixture(&from);
-        let (id, pack) = write_pack(&from, std::slice::from_ref(&artifact), &out, 2).unwrap();
+        let (id, _) = write_pack(&from, std::slice::from_ref(&artifact), &out, 2).unwrap();
         let snapshot_files = derived_files(&from, &set.key).unwrap().snapshot.unwrap();
-        let (snapshot_id, snapshot_pack) = write_pack(&from, &snapshot_files, &out, 2).unwrap();
+        let (snapshot_id, _) = write_pack(&from, &snapshot_files, &out, 2).unwrap();
         let key = [7; 32];
         let index = [(crate::artifact::hex(&[1; 32]), entry(&hash))].into();
-        let refs = DerivedRefs { set: crate::artifact::hex(&set.key), modules: vec![("B".into(), crate::artifact::hex(&[2; 32]))], image: None, snapshot: Some(snapshot_id) };
-        write_manifest(&key, &Manifest { packs: vec![id], index, derived: Some(refs) }, &out).unwrap();
+        let refs = DerivedRefs { set: crate::artifact::hex(&set.key), roots: vec!["B".into()], image: None, snapshot: Some(snapshot_id) };
+        write_manifest(&key, &Manifest { packs: vec![id], index, derived: Some(refs.clone()) }, &out).unwrap();
         let server = serve(out.clone());
+        let offline = "http://127.0.0.1:1";
         let cache = root.join("cache");
-        let modules = ["B".to_string()];
         let fixture = || Ok(fixture_set());
         // As a package another depends on: nothing derived.
         assert!(matches!(get_with(&server, &key, &cache, None, |_| fixture(), || {}), Ok(Got::Unpacked { .. })));
-        assert!(derived_missing(&key, &cache));
-        // As the top package, with the snapshot's pack gone from the server: the package stays, the snapshot fails.
-        let held = root.join("held");
-        std::fs::rename(&snapshot_pack, &held).unwrap();
-        assert!(get_with(&server, &key, &cache, Some(&modules), |_| fixture(), || {}).is_err());
-        assert!(had(&key, &cache) && derived_missing(&key, &cache));
-        // Restored, and the ordinary pack gone: the retry downloads the snapshot alone.
-        std::fs::rename(&held, &snapshot_pack).unwrap();
-        std::fs::remove_file(&pack).unwrap();
-        assert!(matches!(get_with(&server, &key, &cache, Some(&modules), |_| fixture(), || {}), Ok(Got::Had)));
-        assert!(!derived_missing(&key, &cache));
+        assert!(derived_missing(&key, &cache, &other_graph()));
+        // As the top package of a workspace of other modules: no snapshot, and had, offline too.
+        assert!(matches!(get_with(&server, &key, &cache, Some(&other_graph()), |_| fixture(), || {}), Ok(Got::Had)));
+        assert!(!derived_missing(&key, &cache, &other_graph()));
+        assert!(matches!(get_with(offline, &key, &cache, Some(&other_graph()), |_| fixture(), || {}), Ok(Got::Had)));
+        // A workspace of the set's asks for its snapshot.
+        assert!(derived_missing(&key, &cache, &set_graph()));
+        assert!(get_with(offline, &key, &cache, Some(&set_graph()), |_| fixture(), || {}).is_err());
+        // The snapshot and an image in the cache, as the marker names them: had; each let go, missing.
+        let refs = DerivedRefs { image: Some("i".into()), ..refs };
+        std::fs::write(cache.join("downloads").join(crate::artifact::hex(&key)).with_extension("derived"), serde_json::to_string(&Some(&refs)).unwrap()).unwrap();
+        let snapshots = cache.join("snapshots");
+        let image_name = super::super::cache::KernelImageKeys::dependencies().key(&set.key);
+        let snapshot_name = super::super::cache::dependency_set(&set.key);
+        for name in [&image_name, &snapshot_name] {
+            std::fs::create_dir_all(snapshots.join(name)).unwrap();
+            std::fs::write(snapshots.join(name).join("data.bin"), b"x").unwrap();
+            super::super::cache::seal(&snapshots.join(name), name).unwrap();
+        }
+        assert!(!derived_missing(&key, &cache, &set_graph()));
+        std::fs::remove_dir_all(snapshots.join(&snapshot_name)).unwrap();
+        assert!(derived_missing(&key, &cache, &set_graph()) && !derived_missing(&key, &cache, &other_graph()));
+        std::fs::remove_dir_all(snapshots.join(&image_name)).unwrap();
+        assert!(derived_missing(&key, &cache, &other_graph()));
         let _ = std::fs::remove_dir_all(&root);
     }
 
