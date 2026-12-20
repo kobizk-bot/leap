@@ -387,7 +387,7 @@ impl Directory {
         self.entries = Vec::new();
     }
 
-    pub(crate) fn encode_flat(&self, out: &mut Vec<u8>) {
+    pub fn encode_flat(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&(self.manifest_at as u64).to_le_bytes());
         out.extend_from_slice(&(self.header_len as u64).to_le_bytes());
         let count = u8::try_from(self.entries.len()).expect("artifact section count fits in u8");
@@ -400,7 +400,7 @@ impl Directory {
         }
     }
 
-    pub(crate) fn decode_flat(cur: &mut &[u8]) -> Option<Self> {
+    pub fn decode_flat(cur: &mut &[u8]) -> Option<Self> {
         fn take<'a>(cur: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
             let (head, tail) = cur.split_at_checked(n)?;
             *cur = tail;

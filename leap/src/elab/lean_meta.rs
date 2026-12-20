@@ -6242,18 +6242,25 @@ impl ArtifactImageCache {
             complete,
         }
     }
+}
 
-    fn import_obj(&mut self, module: &str, all: bool, public: bool, meta: bool) -> Obj {
-        let name = intern_name(&mut self.names, module);
-        let flags = u8::from(all) | (u8::from(public) << 1) | (u8::from(meta) << 2);
-        let key = (name.addr(), flags);
-        if let Some(&cached) = self.imports.get(&key) {
-            return cached.to_owned();
-        }
-        let persisted = env::import_obj(name.to_owned().erase(), all, public, meta).persist();
-        self.imports.insert(key, persisted);
-        persisted.to_owned()
+fn import_obj_cached(
+    names: &mut FxHashMap<String, Ref<'static, lean_rt::views::Name>>,
+    imports: &mut FxHashMap<(usize, u8), Ref<'static>>,
+    module: &str,
+    all: bool,
+    public: bool,
+    meta: bool,
+) -> Obj {
+    let name = intern_name(names, module);
+    let flags = u8::from(all) | (u8::from(public) << 1) | (u8::from(meta) << 2);
+    let key = (name.addr(), flags);
+    if let Some(&cached) = imports.get(&key) {
+        return cached.to_owned();
     }
+    let persisted = env::import_obj(name.to_owned().erase(), all, public, meta).persist();
+    imports.insert(key, persisted);
+    persisted.to_owned()
 }
 
 /// The image of `module`, a module the build's dependency set built, made from its artifact: each `.olean` part a
@@ -6265,8 +6272,9 @@ fn artifact_image_with(
     module: &str,
     cache: &mut ArtifactImageCache,
 ) -> Option<lean_rt::images::Provided> {
-    let built = cache.toolchain.as_ref().and_then(|t| t.get(module));
-    let complete = cache.complete;
+    let ArtifactImageCache { toolchain, complete, names, imports: import_cache } = cache;
+    let built = toolchain.as_ref().and_then(|t| t.get(module));
+    let complete = *complete;
     let is_leap_meta = module == "LeapMeta" || module.starts_with("LeapMeta.");
     DEPENDENCY_IMAGES.with(|deps| {
         let deps = deps.borrow();
@@ -6302,7 +6310,7 @@ fn artifact_image_with(
             (reg, cached_entries.map_or([0; 4], |c| c.parts_rel), false)
         };
         let imports = Obj::array(d.header.direct.iter().map(|i| {
-            cache.import_obj(&i.module, i.all, i.public, i.meta)
+            import_obj_cached(names, import_cache, &i.module, i.all, i.public, i.meta)
         })).persist();
         let empty = Persistent::empty_array().get();
         let wrap_entries = |reg: lean_rt::region::Region, entries: Ref<'static>| wrap_module_data(reg, entries, imports.erase(), empty, d.is_module);
