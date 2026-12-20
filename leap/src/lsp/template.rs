@@ -270,3 +270,31 @@ fn fail(mut stream: UnixStream, error: &str) {
         serde_json::json!({ "message": error }),
     ));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A template is its base's: specifications equal but for their base's identity, as of a dependency set whose base
+    /// changed in place at the same size, are two templates; equal ones, as before and after a change of the set past
+    /// the base, are one.
+    #[test]
+    fn a_template_is_of_its_base_identity() {
+        let template = |key: u8| Template {
+            spec: BaseSpec {
+                set_dir: "/set".into(),
+                base: crate::build::lsp_env::BaseOf::Layer(3),
+                base_key: [key; 32],
+                roots: vec!["A".into()],
+                build_modules: vec![],
+                natives: Default::default(),
+                precompiled: vec![],
+            },
+            toolchain: None,
+            src_search_path: None,
+            watchdog: 1,
+        };
+        assert_eq!(template(1).socket(), template(1).socket());
+        assert_ne!(template(1).socket(), template(2).socket());
+    }
+}

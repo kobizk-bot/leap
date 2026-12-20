@@ -506,6 +506,9 @@ pub(crate) struct LspBase {
 pub(crate) struct BaseSpec {
     pub(crate) set_dir: PathBuf,
     pub(crate) base: BaseOf,
+    /// The base's identity ([`DependencySet::key`]): a base of other artifacts, also of the same size, is another
+    /// template's.
+    pub(crate) base_key: Hash,
     pub(crate) roots: Vec<String>,
     pub(crate) build_modules: Vec<String>,
     pub(crate) natives: std::collections::BTreeMap<String, PathBuf>,
@@ -515,9 +518,12 @@ pub(crate) struct BaseSpec {
 impl LspBase {
     /// Load the base `spec` specifies.
     pub(crate) fn load(spec: BaseSpec, on_progress: &mut dyn FnMut(&str)) -> Result<Self, (usize, String)> {
-        let BaseSpec { set_dir, base: of, mut roots, build_modules, natives, precompiled } = spec;
+        let BaseSpec { set_dir, base: of, base_key: spec_key, mut roots, build_modules, natives, precompiled } = spec;
         let set_reader_lease = super::deps::acquire_reader_lease(&set_dir);
         let (base, _) = base_set(DependencySet::load(&set_dir), &of);
+        if base.key() != spec_key {
+            return Err((0, format!("{}: the dependency set changed while the file opened", set_dir.display())));
+        }
         let work_dir = std::env::temp_dir().join(format!("leap-lsp-base-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&work_dir);
         let work_dir = WorkDir(work_dir);
@@ -937,6 +943,7 @@ impl LspSession {
         Ok(BaseSpec {
             set_dir: config.set_dir.clone(),
             base: of,
+            base_key: base.key(),
             roots,
             build_modules,
             natives: config.natives.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
@@ -956,9 +963,10 @@ impl LspSession {
         let (base_deps, of, extra, _) = partition_dependency_set(set, &config.module_name, &direct_imports).map_err(unknown_imports)?;
         let learned_dir = base.learned_dir();
         let dep_sections = base.kernel_lease.as_ref().map(|k| k.sections.clone());
-        let LspBase { mut cx, base_key: _, of: base_of, work_dir, deps_lease, kernel_lease, set_reader_lease: base_reader_lease } = base;
+        let LspBase { mut cx, base_key, of: base_of, work_dir, deps_lease, kernel_lease, set_reader_lease: base_reader_lease } = base;
         std::mem::forget((work_dir, deps_lease, kernel_lease, base_reader_lease));
-        if of != base_of {
+        // The base the template loaded, whose kernel sections and artifacts the session takes, is the set's base now.
+        if of != base_of || base_deps.key() != base_key {
             return Err((0, format!("{}: the dependency set changed while the file opened", config.set_dir.display())));
         }
         lean_meta::add_build_module(&config.module_name);
@@ -1005,6 +1013,7 @@ impl LspSession {
             if let Some(pre) = checkpoint::select_reusable_ws_kernel_for_lsp(
                 &cache_source,
                 dep_sections,
+                &base_key,
                 &extra,
             ) {
                 let target_in_image = pre.manifest.modules.iter().any(|m| m.name == config.module_name);
