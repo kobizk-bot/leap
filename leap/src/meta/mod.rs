@@ -1195,7 +1195,7 @@ enum Undo {
     Delayed(u32, Option<Box<Delayed>>),
     Kind(u32, MKind),
     UserName(u32, Name),
-    Reassign(u32, Expr, bool),
+    Reassign(u32, Expr, bool, bool),
     LReassign(u32, Level),
     Redeclare(u32, Box<MVarDecl>),
     LRedeclare(u32, u32),
@@ -1228,6 +1228,7 @@ fn empty_infer_memo() -> InferMemo {
 
 pub(super) struct RealizationMemos {
     pub(super) imv_memo: memo::ImvMemo,
+    pub(super) imv_epoch: u64,
     pub(super) assign_epoch: u64,
     pub(super) undo_epoch: u64,
     pub(super) whnf_memo: WhnfMemo,
@@ -1340,7 +1341,7 @@ enum SnapEntry {
     Delayed(u32, Delayed),
     Kind(u32, MKind),
     UserName(u32, Name),
-    Reassign(u32, Expr, bool),
+    Reassign(u32, Expr, bool, bool),
     Redeclare(u32, Box<MVarDecl>),
     LRedeclare(u32, u32),
     Zeta(u64, u32),
@@ -1776,9 +1777,13 @@ pub struct Meta {
     /// Lean's MetavarContext.userNames, including assigned metavariables.
     user_names: MVarNames,
     pub massign: Vec<Option<Expr>>,
+    /// `assign_epoch` when each metavariable received its current direct or delayed assignment (0 if unassigned).
+    pub(super) massign_epoch: Vec<u64>,
     pub dassign: FxHashMap<u32, Delayed>,
     pub lmvars: Vec<LMVarDecl>,
     pub lassign: Vec<Option<Level>>,
+    /// `assign_epoch` when each universe metavariable received its current assignment (0 if unassigned).
+    pub(super) lassign_epoch: Vec<u64>,
     trail: Vec<Undo>,
     diagnostic_versions: diagnostic_state::Versions,
     /// Changes of declaration ownership in the append-only expression metavariable store.
@@ -1888,8 +1893,14 @@ pub struct Meta {
     assign_epoch: u64,
     /// Changes whenever a Pass-2 delayed write-back updates an unresolvable pending goal's assignment.
     pub(super) delayed_wb_epoch: u64,
-    /// Native metavariable IDs whose assignment was updated by a Pass-2 delayed write-back.
-    pub(super) delayed_wb_mvars: FxHashSet<u32>,
+    /// Pre-write-back native expression(s) replaced by Pass-2 delayed write-back for each metavariable
+    /// in the current trail state (stack-ordered per `m` so rollback pops cleanly).
+    pub(super) delayed_wb_prev: FxHashMap<u32, smallvec::SmallVec<[Expr; 2]>>,
+    /// Saved `delayed_wb_prev` entries removed by `Undo::SetAssignment(m, old, true)`, popped on rollback.
+    pub(super) wb_prev_undo: Vec<smallvec::SmallVec<[Expr; 2]>>,
+    /// Pre-compression expressions replaced only by Pass-1/direct path compression (`inst.rs`),
+    /// tagged with `assign_epoch` when the compression ran.
+    pub(super) compressed_from: FxHashMap<u32, smallvec::SmallVec<[(Expr, u64); 2]>>,
     /// Value of `assign_epoch` at the most recent universe-level metavariable change (assign, undo, reset, adopt).
     last_lassign_change: u64,
     /// Identity of the current metavariable state (parallel to `trail`, length `trail.len() + 1`):
@@ -2082,8 +2093,8 @@ impl Meta {
         } else if let Some(mut memos) = memos {
             memos.whnf_memo.clear();
             memos.infer_memo.clear();
-            let (assign_epoch, undo_epoch) = if memos.assign_epoch < u64::MAX - 1 && memos.undo_epoch < u64::MAX - 1 {
-                (memos.assign_epoch + 1, memos.undo_epoch + 1)
+            let (assign_epoch, undo_epoch) = if memos.imv_epoch < u64::MAX - 1 && memos.undo_epoch < u64::MAX - 1 {
+                (memos.imv_epoch.max(memos.assign_epoch) + 1, memos.undo_epoch + 1)
             } else {
                 (1, 1)
             };
@@ -2141,9 +2152,11 @@ impl Meta {
             eval_arena: eval::EvalArena::default(),
             user_names: Default::default(),
             massign: Vec::new(),
+            massign_epoch: Vec::new(),
             dassign: FxHashMap::default(),
             lmvars: Vec::new(),
             lassign: Vec::new(),
+            lassign_epoch: Vec::new(),
             trail: Vec::new(),
             diagnostic_versions: Default::default(),
             tactic_owners: Vec::new(),
@@ -2205,7 +2218,9 @@ impl Meta {
             undone: Default::default(),
             assign_epoch,
             delayed_wb_epoch: 0,
-            delayed_wb_mvars: FxHashSet::default(),
+            delayed_wb_prev: FxHashMap::default(),
+            wb_prev_undo: Vec::new(),
+            compressed_from: FxHashMap::default(),
             last_lassign_change: assign_epoch,
             state_ids: vec![1],
             next_state_id: 1,
@@ -2296,10 +2311,11 @@ impl Meta {
         self.eval_arena.clear();
         self.user_names = Default::default();
         crate::shared::clear_vec(&mut self.massign);
+        crate::shared::clear_vec(&mut self.massign_epoch);
         crate::shared::clear_map(&mut self.dassign);
         crate::shared::clear_vec(&mut self.lmvars);
         crate::shared::clear_vec(&mut self.lassign);
-        self.last_lassign_change = self.assign_epoch + 1;
+        crate::shared::clear_vec(&mut self.lassign_epoch);
         crate::shared::clear_vec(&mut self.trail);
         crate::shared::clear_vec(&mut self.state_ids);
         self.next_state_id += 1;
@@ -2313,7 +2329,10 @@ impl Meta {
         self.snap_path.1.clear();
         self.assign_epoch += 1;
         self.delayed_wb_epoch += 1;
-        self.delayed_wb_mvars.clear();
+        self.last_lassign_change = self.imv_epoch();
+        self.delayed_wb_prev.clear();
+        self.wb_prev_undo.clear();
+        self.compressed_from.clear();
         self.undo_epoch += 1;
         self.undo_floors.clear();
         self.undo_floors.push((self.undo_epoch, 0));
@@ -2332,7 +2351,7 @@ impl Meta {
         // The memos are by term, and the declaration's terms go.
         self.whnf_memo.clear();
         self.infer_memo.clear();
-        self.imv_memo.clear(self.assign_epoch, self.undo_epoch);
+        self.imv_memo.clear(self.imv_epoch(), self.undo_epoch);
         self.view_epoch += 1;
         self.stashed_views = [None, None, None];
         self.zeta_delta = true;
@@ -3447,6 +3466,7 @@ impl Meta {
             self.user_names.insert(user_name, id);
         }
         self.massign.push(None);
+        self.massign_epoch.push(0);
         self.st.mvar(id)
     }
     pub fn find_user_mvar(&self, name: Name) -> Option<u32> {
@@ -3507,6 +3527,7 @@ impl Meta {
         let id = self.lmvars.len() as u32;
         self.lmvars.push(LMVarDecl { depth: u32::MAX, order });
         self.lassign.push(None);
+        self.lassign_epoch.push(0);
         self.st.lv.mvar(id)
     }
     /// A universe metavariable Lean code made, at the current depth.
@@ -3514,12 +3535,14 @@ impl Meta {
         let id = self.lmvars.len() as u32;
         self.lmvars.push(LMVarDecl { depth: self.depth, order });
         self.lassign.push(None);
+        self.lassign_epoch.push(0);
         self.st.lv.mvar(id)
     }
     pub fn new_lmvar(&mut self) -> Level {
         let id = self.lmvars.len() as u32;
         self.lmvars.push(LMVarDecl { depth: self.depth, order: LMVarOrder { created_after: id, lean_name: Name::ANON } });
         self.lassign.push(None);
+        self.lassign_epoch.push(0);
         self.st.lv.mvar(id)
     }
     /// A fresh `Sort ?u`.
@@ -3538,6 +3561,10 @@ impl Meta {
     pub fn assignment(&self, m: u32) -> Option<Expr> {
         self.massign[m as usize]
     }
+    #[inline(always)]
+    pub(super) fn imv_epoch(&self) -> u64 {
+        self.assign_epoch.wrapping_add(self.delayed_wb_epoch)
+    }
     pub(crate) fn assignment_revision(&self) -> u64 {
         self.assign_epoch
     }
@@ -3545,10 +3572,35 @@ impl Meta {
         self.delayed_wb_epoch
     }
     pub(crate) fn has_delayed_writebacks(&self) -> bool {
-        !self.delayed_wb_mvars.is_empty()
+        !self.delayed_wb_prev.is_empty()
     }
     pub(crate) fn is_delayed_written_back(&self, mid: u32) -> bool {
-        self.delayed_wb_mvars.contains(&mid)
+        self.delayed_wb_prev.contains_key(&mid)
+    }
+    /// If `mid`'s current assignment came from Pass-2 delayed write-back and `e` is a pre-write-back
+    /// expression it replaced (directly, or via an active Pass-1 compression into that pre-write-back
+    /// expression), returns the assignment-epoch bound that reachable mvars in `e` must satisfy.
+    pub(crate) fn delayed_wb_ancestor(&self, mid: u32, e: Expr) -> Option<u64> {
+        let prevs = self.delayed_wb_prev.get(&mid)?;
+        if prevs.contains(&e) {
+            return Some(u64::MAX);
+        }
+        self.compressed_from_epoch(mid, e)
+    }
+    /// If `e` is a Pass-1/direct pre-compression predecessor of `mid`, returns the maximum
+    /// `assign_epoch` at which that compression ran.
+    pub(crate) fn compressed_from_epoch(&self, mid: u32, e: Expr) -> Option<u64> {
+        let entries = self.compressed_from.get(&mid)?;
+        entries
+            .iter()
+            .filter_map(|&(prev, ep_as)| (prev == e).then_some(ep_as))
+            .max()
+    }
+    pub(crate) fn assigned_at(&self, mid: u32) -> u64 {
+        self.massign_epoch.get(mid as usize).copied().unwrap_or(0)
+    }
+    pub(crate) fn lassigned_at(&self, u: u32) -> u64 {
+        self.lassign_epoch.get(u as usize).copied().unwrap_or(0)
     }
     pub fn is_assigned(&self, m: u32) -> bool {
         self.massign[m as usize].is_some()
@@ -3580,10 +3632,14 @@ impl Meta {
         debug_assert!(self.massign[m as usize].is_none());
         if self.massign[m as usize].is_some() {
             self.undo_epoch += 1;
+            self.compressed_from.clear();
+        } else {
+            self.compressed_from.remove(&m);
         }
         self.assign_epoch += 1;
-        self.delayed_wb_mvars.remove(&m);
+        self.delayed_wb_prev.remove(&m);
         self.massign[m as usize] = Some(v);
+        self.massign_epoch[m as usize] = self.assign_epoch;
         self.push_trail(Undo::Assign(m), true);
         self.mark_m(m);
     }
@@ -3592,7 +3648,8 @@ impl Meta {
         match self.massign[m as usize] {
             None => self.assign(m, v),
             Some(old) if old == v => {
-                if self.delayed_wb_mvars.remove(&m) {
+                if let Some(prev) = self.delayed_wb_prev.remove(&m) {
+                    self.wb_prev_undo.push(prev);
                     self.assign_epoch += 1;
                     self.undo_epoch += 1;
                     self.push_trail(Undo::SetAssignment(m, old, true), true);
@@ -3600,11 +3657,18 @@ impl Meta {
                 }
             }
             Some(old) => {
-                let old_wb = self.delayed_wb_mvars.remove(&m);
+                let had_wb = if let Some(prev) = self.delayed_wb_prev.remove(&m) {
+                    self.wb_prev_undo.push(prev);
+                    true
+                } else {
+                    false
+                };
                 self.assign_epoch += 1;
                 self.undo_epoch += 1;
+                self.compressed_from.clear();
                 self.massign[m as usize] = Some(v);
-                self.push_trail(Undo::SetAssignment(m, old, old_wb), true);
+                self.massign_epoch[m as usize] = self.assign_epoch;
+                self.push_trail(Undo::SetAssignment(m, old, had_wb), true);
                 self.mark_m(m);
             }
         }
@@ -3632,38 +3696,59 @@ impl Meta {
     }
     /// Replace an assignment by an equivalent one (path compression), preserving delayed write-back state.
     pub fn reassign_pub(&mut self, m: u32, v: Expr) {
-        let cur_wb = self.delayed_wb_mvars.contains(&m);
-        self.reassign_with_wb(m, v, cur_wb);
+        self.reassign_with_wb(m, v, false, false);
     }
-    /// Replace a pending assignment via Pass-2 delayed write-back, marking it across rollback and replay.
+    /// Replace an assignment by its Pass-1/direct path-compressed equivalent (when `fvars_in_context`
+    /// was a no-op), recording `old` as a valid pre-compression ancestor for `compressed_from_epoch`.
+    pub(super) fn reassign_compressed(&mut self, m: u32, v: Expr) {
+        self.reassign_with_wb(m, v, false, true);
+    }
+    /// Replace a pending assignment via Pass-2 delayed write-back, recording `old` across rollback
+    /// and replay and advancing `imv_epoch()` in O(1) (without clearing mvar-free `imv_memo` entries).
     pub(super) fn reassign_delayed_wb(&mut self, m: u32, v: Expr) {
-        self.reassign_with_wb(m, v, true);
+        self.reassign_with_wb(m, v, true, false);
         self.delayed_wb_epoch += 1;
     }
-    fn reassign_with_wb(&mut self, m: u32, v: Expr, new_wb: bool) {
+    fn reassign_with_wb(&mut self, m: u32, v: Expr, push_wb: bool, record_compressed: bool) {
         let old = self.massign[m as usize].unwrap();
-        let old_wb = if new_wb {
-            !self.delayed_wb_mvars.insert(m)
+        if push_wb {
+            self.delayed_wb_prev.entry(m).or_default().push(old);
+        }
+        let pushed_cf = if record_compressed {
+            let entry = self.compressed_from.entry(m).or_default();
+            if entry
+                .iter()
+                .any(|&(e, ep_as)| e == old && ep_as == self.assign_epoch)
+            {
+                false
+            } else {
+                entry.push((old, self.assign_epoch));
+                true
+            }
         } else {
-            self.delayed_wb_mvars.remove(&m)
+            false
         };
         self.massign[m as usize] = Some(v);
-        self.push_trail(Undo::Reassign(m, old, old_wb), false);
+        self.massign_epoch[m as usize] = self.assign_epoch;
+        self.push_trail(Undo::Reassign(m, old, push_wb, pushed_cf), false);
         self.mark_m(m);
     }
     /// Replace a universe assignment by an equivalent one (path compression).
     fn lreassign(&mut self, m: u32, l: Level) {
         let old = self.lassign[m as usize].unwrap();
         self.lassign[m as usize] = Some(l);
+        self.lassign_epoch[m as usize] = self.assign_epoch;
         self.push_trail(Undo::LReassign(m, old), false);
         self.mark_l(m);
     }
     pub fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32) {
         if self.dassign.contains_key(&m) {
             self.undo_epoch += 1;
+            self.compressed_from.clear();
         }
         self.assign_epoch += 1;
         let old = self.dassign.insert(m, Delayed { fvars, pending });
+        self.massign_epoch[m as usize] = self.assign_epoch;
         self.push_trail(Undo::Delayed(m, old.map(Box::new)), true);
         self.mark_m(m);
     }
@@ -3693,7 +3778,7 @@ impl Meta {
         let old = std::mem::replace(&mut self.lmvars[m as usize].depth, depth);
         self.push_trail(Undo::LRedeclare(m, old), true);
         self.assign_epoch += 1;
-        self.last_lassign_change = self.assign_epoch;
+        self.last_lassign_change = self.imv_epoch();
         self.undo_epoch += 1;
         self.mark_l(m);
     }
@@ -3744,10 +3829,14 @@ impl Meta {
     pub fn set_level_assignment(&mut self, m: u32, value: Option<Level>) {
         let old = self.lassign[m as usize];
         if old == value { return; }
-        if old.is_some() { self.undo_epoch += 1; }
+        if old.is_some() {
+            self.undo_epoch += 1;
+            self.compressed_from.clear();
+        }
         self.assign_epoch += 1;
-        self.last_lassign_change = self.assign_epoch;
+        self.last_lassign_change = self.imv_epoch();
         self.lassign[m as usize] = value;
+        self.lassign_epoch[m as usize] = if value.is_some() { self.assign_epoch } else { 0 };
         self.push_trail(Undo::LAssign(m, old), true);
         self.mark_l(m);
     }
@@ -3776,7 +3865,7 @@ impl Meta {
         let floor = self.floor_since(s);
         if self.trail.len() - floor > limit { return None; }
         Some(self.trail[floor..].iter().filter_map(|u| match *u {
-            Undo::Assign(m) | Undo::SetAssignment(m, _, _) | Undo::Reassign(m, _, _) | Undo::Delayed(m, _) => Some(m),
+            Undo::Assign(m) | Undo::SetAssignment(m, _, _) | Undo::Reassign(m, _, _, _) | Undo::Delayed(m, _) => Some(m),
             _ => None,
         }).collect())
     }
@@ -3804,7 +3893,7 @@ impl Meta {
         self.trail[s.trail..].iter().all(|u| match *u {
             Undo::Assign(_) | Undo::Zeta(..) | Undo::Delayed(_, None) | Undo::LAssign(_, None) => true,
             Undo::SetAssignment(m, _, _) | Undo::Delayed(m, Some(_)) | Undo::Kind(m, _) | Undo::UserName(m, _)
-            | Undo::Reassign(m, _, _) | Undo::Redeclare(m, _) => m >= s.mvars,
+            | Undo::Reassign(m, _, _, _) | Undo::Redeclare(m, _) => m >= s.mvars,
             Undo::LAssign(m, Some(_)) | Undo::LReassign(m, _) | Undo::LRedeclare(m, _) => m >= s.lmvars,
         })
     }
@@ -4117,16 +4206,29 @@ impl Meta {
                 }
                 Undo::Assign(m) => {
                     self.massign[m as usize] = None;
-                    self.delayed_wb_mvars.remove(&m);
+                    if !self.dassign.contains_key(&m) {
+                        self.massign_epoch[m as usize] = 0;
+                    }
+                    self.delayed_wb_prev.remove(&m);
+                    self.compressed_from.remove(&m);
                     self.mark_m(m);
                 }
                 Undo::LAssign(m, old) => {
                     self.lassign[m as usize] = old;
-                    self.last_lassign_change = self.assign_epoch;
+                    self.lassign_epoch[m as usize] = if old.is_some() { self.assign_epoch } else { 0 };
+                    self.last_lassign_change = self.imv_epoch();
                     self.mark_l(m);
                 }
                 Undo::Delayed(m, old) => {
-                    if let Some(old) = old { self.dassign.insert(m, *old); } else { self.dassign.remove(&m); }
+                    if let Some(old) = old {
+                        self.dassign.insert(m, *old);
+                        self.massign_epoch[m as usize] = self.assign_epoch;
+                    } else {
+                        self.dassign.remove(&m);
+                        if self.massign[m as usize].is_none() {
+                            self.massign_epoch[m as usize] = 0;
+                        }
+                    }
                     self.mark_m(m);
                 }
                 Undo::UserName(m, name) => {
@@ -4137,18 +4239,42 @@ impl Meta {
                     self.mvars[m as usize].kind = k;
                     self.mark_m(m);
                 }
-                Undo::Reassign(m, v, old_wb) | Undo::SetAssignment(m, v, old_wb) => {
+                Undo::Reassign(m, v, popped_wb, popped_cf) => {
                     self.massign[m as usize] = Some(v);
-                    if old_wb {
-                        self.delayed_wb_mvars.insert(m);
+                    self.massign_epoch[m as usize] = self.assign_epoch;
+                    if popped_wb
+                        && let Some(vec) = self.delayed_wb_prev.get_mut(&m)
+                    {
+                        vec.pop();
+                        if vec.is_empty() {
+                            self.delayed_wb_prev.remove(&m);
+                        }
+                    }
+                    if popped_cf
+                        && let Some(vec) = self.compressed_from.get_mut(&m)
+                    {
+                        vec.pop();
+                        if vec.is_empty() {
+                            self.compressed_from.remove(&m);
+                        }
+                    }
+                    self.mark_m(m);
+                }
+                Undo::SetAssignment(m, v, had_wb) => {
+                    self.massign[m as usize] = Some(v);
+                    self.massign_epoch[m as usize] = self.assign_epoch;
+                    if had_wb {
+                        let prev = self.wb_prev_undo.pop().expect("balanced wb_prev_undo");
+                        self.delayed_wb_prev.insert(m, prev);
                     } else {
-                        self.delayed_wb_mvars.remove(&m);
+                        self.delayed_wb_prev.remove(&m);
                     }
                     self.mark_m(m);
                 }
                 Undo::LReassign(m, l) => {
                     self.lassign[m as usize] = Some(l);
-                    self.last_lassign_change = self.assign_epoch;
+                    self.lassign_epoch[m as usize] = self.assign_epoch;
+                    self.last_lassign_change = self.imv_epoch();
                     self.mark_l(m);
                 }
                 Undo::Redeclare(m, d) => {
@@ -4157,7 +4283,7 @@ impl Meta {
                 }
                 Undo::LRedeclare(m, depth) => {
                     self.lmvars[m as usize].depth = depth;
-                    self.last_lassign_change = self.assign_epoch;
+                    self.last_lassign_change = self.imv_epoch();
                     self.mark_l(m);
                 }
             }
@@ -4226,16 +4352,29 @@ impl Meta {
                 }
                 Undo::Assign(m) => {
                     self.massign[m as usize] = None;
-                    self.delayed_wb_mvars.remove(&m);
+                    if !self.dassign.contains_key(&m) {
+                        self.massign_epoch[m as usize] = 0;
+                    }
+                    self.delayed_wb_prev.remove(&m);
+                    self.compressed_from.remove(&m);
                     self.mark_m(m);
                 }
                 Undo::LAssign(m, old) => {
                     self.lassign[m as usize] = old;
-                    self.last_lassign_change = self.assign_epoch;
+                    self.lassign_epoch[m as usize] = if old.is_some() { self.assign_epoch } else { 0 };
+                    self.last_lassign_change = self.imv_epoch();
                     self.mark_l(m);
                 }
                 Undo::Delayed(m, old) => {
-                    if let Some(old) = old { self.dassign.insert(m, *old); } else { self.dassign.remove(&m); }
+                    if let Some(old) = old {
+                        self.dassign.insert(m, *old);
+                        self.massign_epoch[m as usize] = self.assign_epoch;
+                    } else {
+                        self.dassign.remove(&m);
+                        if self.massign[m as usize].is_none() {
+                            self.massign_epoch[m as usize] = 0;
+                        }
+                    }
                     self.mark_m(m);
                 }
                 Undo::UserName(m, name) => {
@@ -4246,18 +4385,42 @@ impl Meta {
                     self.mvars[m as usize].kind = k;
                     self.mark_m(m);
                 }
-                Undo::Reassign(m, v, old_wb) | Undo::SetAssignment(m, v, old_wb) => {
+                Undo::Reassign(m, v, popped_wb, popped_cf) => {
                     self.massign[m as usize] = Some(v);
-                    if old_wb {
-                        self.delayed_wb_mvars.insert(m);
+                    self.massign_epoch[m as usize] = self.assign_epoch;
+                    if popped_wb
+                        && let Some(vec) = self.delayed_wb_prev.get_mut(&m)
+                    {
+                        vec.pop();
+                        if vec.is_empty() {
+                            self.delayed_wb_prev.remove(&m);
+                        }
+                    }
+                    if popped_cf
+                        && let Some(vec) = self.compressed_from.get_mut(&m)
+                    {
+                        vec.pop();
+                        if vec.is_empty() {
+                            self.compressed_from.remove(&m);
+                        }
+                    }
+                    self.mark_m(m);
+                }
+                Undo::SetAssignment(m, v, had_wb) => {
+                    self.massign[m as usize] = Some(v);
+                    self.massign_epoch[m as usize] = self.assign_epoch;
+                    if had_wb {
+                        let prev = self.wb_prev_undo.pop().expect("balanced wb_prev_undo");
+                        self.delayed_wb_prev.insert(m, prev);
                     } else {
-                        self.delayed_wb_mvars.remove(&m);
+                        self.delayed_wb_prev.remove(&m);
                     }
                     self.mark_m(m);
                 }
                 Undo::LReassign(m, l) => {
                     self.lassign[m as usize] = Some(l);
-                    self.last_lassign_change = self.assign_epoch;
+                    self.lassign_epoch[m as usize] = self.assign_epoch;
+                    self.last_lassign_change = self.imv_epoch();
                     self.mark_l(m);
                 }
                 Undo::Redeclare(m, d) => {
@@ -4266,7 +4429,7 @@ impl Meta {
                 }
                 Undo::LRedeclare(m, depth) => {
                     self.lmvars[m as usize].depth = depth;
-                    self.last_lassign_change = self.assign_epoch;
+                    self.last_lassign_change = self.imv_epoch();
                     self.mark_l(m);
                 }
             }
@@ -4289,7 +4452,6 @@ impl Meta {
         // replay then reproduces every trail entry 1-for-1 instead of dropping no-op writes.
         let mut entries = Vec::with_capacity(self.trail.len() - from);
         let mut cur_m: FxHashMap<u32, Expr> = FxHashMap::default();
-        let mut cur_wb: FxHashMap<u32, bool> = FxHashMap::default();
         let mut cur_l: FxHashMap<u32, Option<Level>> = FxHashMap::default();
         let mut cur_d: FxHashMap<u32, Delayed> = FxHashMap::default();
         let mut cur_decl: FxHashMap<u32, MVarDecl> = FxHashMap::default();
@@ -4300,18 +4462,15 @@ impl Meta {
                     let v = cur_m.get(m).copied().unwrap_or_else(|| self.massign[*m as usize].unwrap());
                     SnapEntry::Assign(*m, v)
                 }
-                Undo::SetAssignment(m, old, old_wb) => {
+                Undo::SetAssignment(m, old, _had_wb) => {
                     let v = cur_m.get(m).copied().unwrap_or_else(|| self.massign[*m as usize].unwrap());
                     cur_m.insert(*m, *old);
-                    cur_wb.insert(*m, *old_wb);
                     SnapEntry::SetAssignment(*m, v)
                 }
-                Undo::Reassign(m, old, old_wb) => {
+                Undo::Reassign(m, old, pushed_wb, pushed_cf) => {
                     let v = cur_m.get(m).copied().unwrap_or_else(|| self.massign[*m as usize].unwrap());
-                    let wb = cur_wb.get(m).copied().unwrap_or_else(|| self.delayed_wb_mvars.contains(m));
                     cur_m.insert(*m, *old);
-                    cur_wb.insert(*m, *old_wb);
-                    SnapEntry::Reassign(*m, v, wb)
+                    SnapEntry::Reassign(*m, v, *pushed_wb, *pushed_cf)
                 }
                 Undo::LAssign(m, old) => {
                     let l = cur_l.get(m).copied().unwrap_or_else(|| self.lassign[*m as usize]);
@@ -4570,11 +4729,11 @@ impl Meta {
             SnapEntry::Delayed(m, d) => self.assign_delayed(*m, d.fvars.clone(), d.pending),
             SnapEntry::UserName(m, name) => self.set_mvar_user_name(*m, *name),
             SnapEntry::Kind(m, k) => self.set_kind(*m, *k),
-            SnapEntry::Reassign(m, v, wb) => {
+            SnapEntry::Reassign(m, v, wb, cf) => {
                 if *wb {
                     self.reassign_delayed_wb(*m, *v);
                 } else {
-                    self.reassign_with_wb(*m, *v, false);
+                    self.reassign_with_wb(*m, *v, false, *cf);
                 }
             }
             SnapEntry::Redeclare(m, d) => self.redeclare_mvar_decl(*m, (**d).clone()),

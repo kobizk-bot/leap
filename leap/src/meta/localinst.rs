@@ -408,11 +408,13 @@ impl Meta {
         self.mvars.truncate(nm);
         self.user_names = user_names;
         self.massign.truncate(nm);
+        self.massign_epoch.truncate(nm);
         self.lmvars.truncate(nl);
         if self.lassign.len() > nl {
             self.lassign.truncate(nl);
+            self.lassign_epoch.truncate(nl);
             self.assign_epoch += 1;
-            self.last_lassign_change = self.assign_epoch;
+            self.last_lassign_change = self.imv_epoch();
         }
         self.freeze_points_undone_m(nm as u32);
         self.freeze_points_undone_l(nl as u32);
