@@ -1756,7 +1756,7 @@ private theorem quot_apply_tail {W : World} {fs : Proof.Core.Functions}
     (hmVs : SpineHandles (EngineRd self1) msp [v0, v1, vRep])
     (hNeuMU : ∀ u ∈ [v0, v1, vRep], UsableBy (G1.handles.val val) (G1.handles.val u))
     (hvRepR : ReadsVal (EngineRd self1) vRep repVal)
-    (hCheckEv : Evidence W G2.locals o (.quotCheck n us c (args.take (quotMajor c)) mc mus [x0, x1, repVal]))
+    (hCheckEv : Evidence W G2.locals o (.quotCheck n us (args.take (quotMajor c)) (.neutral (.const mc mus .QuotMk) [x0, x1, repVal])))
     (h : (do
       let v7 ← nbe.Engine.view self2
       let s4 ← nbe.View.args v7 msp
