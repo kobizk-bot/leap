@@ -1164,6 +1164,57 @@ mod tests {
     use lean_rt::typed::Value;
 
     #[test]
+    fn simp_entries_cache_upgrade_and_invalidation() {
+        let mut entries = Entries::default();
+        let env_k1: SimpEnvCacheKey = (Name(1), 1, 0, 1, 0, false, false);
+        let env_k2: SimpEnvCacheKey = (Name(1), 1, 0, 2, 0, false, false);
+        let decl_k1: SimpDeclCacheKey = (env_k1, 0, 1);
+
+        entries.simp_decl_cache_reset(decl_k1, None);
+        entries.simp_env_cache_reset(env_k1, None);
+
+        let n_big = Obj::<lean::Name>::of_str("BigDef");
+        let n_imp = Obj::<lean::Name>::of_str("ImpTarget");
+
+        // Negative cache `NotInlineNormal` can later be upgraded to `None` or `Code` (in-place replace).
+        entries.simp_decl_cache_insert(n_big.clone(), SimpDeclCacheEntry::NotInlineNormal);
+        assert!(matches!(
+            entries.simp_decl_cache_get(n_big.borrow()),
+            Some(SimpDeclCacheEntry::NotInlineNormal)
+        ));
+        entries.simp_decl_cache_insert(n_big.clone(), SimpDeclCacheEntry::None);
+        assert!(matches!(
+            entries.simp_decl_cache_get(n_big.borrow()),
+            Some(SimpDeclCacheEntry::None)
+        ));
+
+        // `impl_by_cache` stores both `None` and `Some(target)` and clears on env key reset.
+        entries.impl_by_cache_insert(n_big.clone(), Some(n_imp.clone()));
+        assert!(entries
+            .impl_by_cache_get(n_big.borrow())
+            .flatten()
+            .is_some_and(|x| lean_rt::name::eq(x.borrow(), n_imp.borrow())));
+        let n_plain = Obj::<lean::Name>::of_str("PlainDef");
+        entries.impl_by_cache_insert(n_plain.clone(), None);
+        assert!(matches!(entries.impl_by_cache_get(n_plain.borrow()), Some(None)));
+
+        // Switching env key invalidates `impl_by_cache` and `simp_folders_cache`, but keeps `simp_decl_cache`
+        // until its own reset.
+        assert!(entries.simp_env_cache_matches(env_k1).is_some());
+        assert!(entries.simp_env_cache_matches(env_k2).is_none());
+        entries.simp_env_cache_reset(env_k2, None);
+        assert!(entries.impl_by_cache_get(n_big.borrow()).is_none());
+        assert!(entries.impl_by_cache_get(n_plain.borrow()).is_none());
+        assert!(entries.simp_folders_cache_get().is_none());
+
+        // `clear_module_cache` drops all keys and entries.
+        entries.clear_module_cache();
+        assert!(entries.simp_decl_cache_matches(decl_k1).is_none());
+        assert!(entries.simp_env_cache_matches(env_k2).is_none());
+        assert!(entries.simp_decl_cache_get(n_big.borrow()).is_none());
+    }
+
+    #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn a_second_runtime_uses_the_same_imports_and_extension_indices() {
         use std::thread::Builder;
@@ -1437,60 +1488,4 @@ pub(in crate::elab::lean_meta) fn trivial_struct_ext<C: Core>(rt: &mut Rt<H<C>>)
 
 pub(in crate::elab::lean_meta) fn mono_type_ext<C: Core>(rt: &mut Rt<H<C>>) -> R<Ref<'static>> {
     cached_ext(rt, |e| &mut e.mono_type_ext, "Lean.Compiler.LCNF.monoTypeExt")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn simp_entries_cache_upgrade_and_invalidation() {
-        let mut entries = Entries::default();
-        let env_k1: SimpEnvCacheKey = (Name(1), 1, 0, 1, 0, false, false);
-        let env_k2: SimpEnvCacheKey = (Name(1), 1, 0, 2, 0, false, false);
-        let decl_k1: SimpDeclCacheKey = (env_k1, 0, 1);
-
-        entries.simp_decl_cache_reset(decl_k1, None);
-        entries.simp_env_cache_reset(env_k1, None);
-
-        let n_big = Obj::<lean::Name>::of_str("BigDef");
-        let n_imp = Obj::<lean::Name>::of_str("ImpTarget");
-
-        // Negative cache `NotInlineNormal` can later be upgraded to `None` or `Code` (in-place replace).
-        entries.simp_decl_cache_insert(n_big.clone(), SimpDeclCacheEntry::NotInlineNormal);
-        assert!(matches!(
-            entries.simp_decl_cache_get(n_big.borrow()),
-            Some(SimpDeclCacheEntry::NotInlineNormal)
-        ));
-        entries.simp_decl_cache_insert(n_big.clone(), SimpDeclCacheEntry::None);
-        assert!(matches!(
-            entries.simp_decl_cache_get(n_big.borrow()),
-            Some(SimpDeclCacheEntry::None)
-        ));
-
-        // `impl_by_cache` stores both `None` and `Some(target)` and clears on env key reset.
-        entries.impl_by_cache_insert(n_big.clone(), Some(n_imp.clone()));
-        assert!(entries
-            .impl_by_cache_get(n_big.borrow())
-            .flatten()
-            .is_some_and(|x| lean_rt::name::eq(x.borrow(), n_imp.borrow())));
-        let n_plain = Obj::<lean::Name>::of_str("PlainDef");
-        entries.impl_by_cache_insert(n_plain.clone(), None);
-        assert!(matches!(entries.impl_by_cache_get(n_plain.borrow()), Some(None)));
-
-        // Switching env key invalidates `impl_by_cache` and `simp_folders_cache`, but keeps `simp_decl_cache`
-        // until its own reset.
-        assert!(entries.simp_env_cache_matches(env_k1).is_some());
-        assert!(entries.simp_env_cache_matches(env_k2).is_none());
-        entries.simp_env_cache_reset(env_k2, None);
-        assert!(entries.impl_by_cache_get(n_big.borrow()).is_none());
-        assert!(entries.impl_by_cache_get(n_plain.borrow()).is_none());
-        assert!(entries.simp_folders_cache_get().is_none());
-
-        // `clear_module_cache` drops all keys and entries.
-        entries.clear_module_cache();
-        assert!(entries.simp_decl_cache_matches(decl_k1).is_none());
-        assert!(entries.simp_env_cache_matches(env_k2).is_none());
-        assert!(entries.simp_decl_cache_get(n_big.borrow()).is_none());
-    }
 }
