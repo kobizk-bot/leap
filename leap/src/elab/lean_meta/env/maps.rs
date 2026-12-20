@@ -1315,7 +1315,7 @@ mod tests {
         ].into_iter());
         assert!(build_source_map_imported(SourceMapKind::Class, &[bad_entries.borrow()]).is_none());
         let snap_addr = snap.borrow().addr();
-        let err_st = fold_source_map_entries(SourceMapKind::Class, snap.clone(), bad_entries.borrow()).unwrap_err();
+        let err_st = fold_source_map_entries(SourceMapKind::Class, snap.clone(), bad_entries.borrow()).err().unwrap();
         assert_eq!(err_st.borrow().addr(), snap_addr);
         assert_eq!(check_class(&err_st, "Cls.Good"), None);
 
@@ -1323,11 +1323,11 @@ mod tests {
             Obj::ctor(0, [Obj::scalar(7), Obj::scalar(1)], 0),
         ].into_iter());
         assert!(build_source_map_imported(SourceMapKind::Match, &[bad_name_entry.borrow()]).is_none());
-        let err_m = fold_source_map_entries(SourceMapKind::Match, msnap.clone(), bad_name_entry.borrow()).unwrap_err();
+        let err_m = fold_source_map_entries(SourceMapKind::Match, msnap.clone(), bad_name_entry.borrow()).err().unwrap();
         assert_eq!(err_m.borrow().addr(), msnap.borrow().addr());
         // Malformed state object returns `Err(st)` untouched.
         let bad_st = Obj::scalar(42);
-        let err_bad = fold_source_map_entries(SourceMapKind::Match, bad_st, marr2.borrow()).unwrap_err();
+        let err_bad = fold_source_map_entries(SourceMapKind::Match, bad_st, marr2.borrow()).err().unwrap();
         assert_eq!(err_bad.borrow().unbox(), 42);
     }
 
