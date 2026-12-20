@@ -881,10 +881,11 @@ pub(in crate::elab::lean_meta) fn lookup_simp_folders_in_env<C: Core>(
         && !raw_folders.is_scalar()
         && raw_folders.tag() == 0
         && raw_folders.num_objs() == 2
+        && let Some(&stage1_byte) = raw_folders.scalars().first()
         && raw_folders.field(0).same(bf.field1().erase())
         && raw_folders.field(1).same(bf.field2().erase())
     {
-        let stage1 = raw_folders.scalar_field::<bool>(2, 0);
+        let stage1 = stage1_byte != 0;
         let folders = if stage1 == bf.field0() {
             bf.to_owned()
         } else {

@@ -2077,9 +2077,27 @@ impl<'a> SimpRunner<'a> {
         if !self.overlay.reload(rt, self.c_st, self.core_st) {
             return Err(SimpErr::BailToLean);
         }
-        self.env = self.core_st.with_value(rt, |st| st.env().to_owned());
-        let checked_env = Env::resolve(rt, self.env.borrow())?;
-        env::simp_decl_cache_begin(rt, checked_env, self.phase, self.small_threshold)?;
+        let new_env = self.core_st.with_value(rt, |st| st.env().to_owned());
+        let env_changed = !new_env.borrow().same(self.env.borrow());
+        self.env = new_env;
+        if out.is_ok() {
+            let checked_env = Env::resolve(rt, self.env.borrow())?;
+            if env_changed
+                && (!env::elaborates_natively(rt, checked_env) || env::lean_states(checked_env.exts()))
+            {
+                return Err(SimpErr::BailToLean);
+            }
+            env::simp_decl_cache_begin(rt, checked_env, self.phase, self.small_threshold)?;
+            if env_changed {
+                let Some((folders, builtin_only)) =
+                    env::compiler::lookup_simp_folders_in_env(rt, checked_env)?
+                else {
+                    return Err(SimpErr::BailToLean);
+                };
+                self.folders = folders;
+                self.builtin_only_folders = builtin_only;
+            }
+        }
         out
     }
 
@@ -7125,4 +7143,44 @@ lean_rt::prim! {
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     rt.over_sig(lcnf_decl_simp::<C>());
     rt.over_sig(lcnf_code_cse::<C>());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fvar_bloom_and_upsert_overlay_unit() {
+        let mut b1 = FVarBloom::ZERO;
+        assert!(b1.is_zero());
+        let fv1 = Obj::<Name>::of_str("_bloom_a");
+        let fv2 = Obj::<Name>::of_str("_bloom_b");
+        let h1 = lean_rt::name::hash(fv1.borrow());
+        let h2 = lean_rt::name::hash(fv2.borrow());
+        assert!(!b1.may_contain(h1));
+        b1.insert(fv1.borrow());
+        assert!(!b1.is_zero());
+        assert!(b1.may_contain(h1));
+        let mut b2 = FVarBloom::ZERO;
+        b2.insert(fv2.borrow());
+        let u = b1.union(b2);
+        assert!(u.may_contain(h1));
+        assert!(u.may_contain(h2));
+        assert!(FVarBloom::ALL.may_contain(h1));
+        assert!(FVarBloom::ALL.may_contain(h2));
+
+        // `upsert_overlay` preserves `Fresh` state on existing fresh entries and inserts `Updated` otherwise.
+        let mut map: FVarMap<OverlayEntry<Name>> = FVarMap::new();
+        map.insert(fv1.clone(), OverlayEntry::Fresh(Obj::<Name>::of_str("v1")));
+        map.upsert_overlay(fv1.clone(), Obj::<Name>::of_str("v2"));
+        assert!(matches!(map.get(fv1.borrow()), Some(OverlayEntry::Fresh(_))));
+        map.upsert_overlay(fv2.clone(), Obj::<Name>::of_str("v3"));
+        assert!(matches!(map.get(fv2.borrow()), Some(OverlayEntry::Updated(_))));
+        map.erase_overlay(fv1.borrow());
+        assert!(map.get(fv1.borrow()).is_none(), "erasing a Fresh entry removes it from the overlay");
+        map.erase_overlay(fv2.borrow());
+        assert!(matches!(map.get(fv2.borrow()), Some(OverlayEntry::Erased)));
+        map.upsert_overlay(fv2.clone(), Obj::<Name>::of_str("v4"));
+        assert!(matches!(map.get(fv2.borrow()), Some(OverlayEntry::Updated(_))));
+    }
 }
