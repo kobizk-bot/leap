@@ -2180,7 +2180,7 @@ mod tests {
             direct: vec![],
         };
         let hash1 = crate::artifact::store(&store, &h1, &[], &[(Section::Constants, b"c1")]).unwrap();
-        let (_, dir1) = crate::artifact::open(&crate::artifact::path(&store, &hash1)).unwrap();
+        let (_, dir1) = crate::artifact::Artifact::header(&crate::artifact::path(&store, &hash1), &hash1).unwrap();
 
         let h2 = Header {
             module: "App.Main".into(),
@@ -2208,7 +2208,7 @@ mod tests {
             &[(Section::Entries, b"e2"), (Section::ColdEntries, b"cold2")],
         )
         .unwrap();
-        let (_, dir2) = crate::artifact::open(&crate::artifact::path(&store, &hash2)).unwrap();
+        let (_, dir2) = crate::artifact::Artifact::header(&crate::artifact::path(&store, &hash2), &hash2).unwrap();
 
         let idx = SetIndex {
             version: SET_INDEX_VERSION,
