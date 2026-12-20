@@ -4348,7 +4348,7 @@ impl<'a> Zygote<'a> {
             Ok((artifact, meta, defs))
         };
 
-        let mut consume_one = |this: &mut Self, k: usize, hash: crate::artifact::Hash, from_cache: bool, need_verify: bool, loaded: Result<(Artifact, LeafModuleMeta, Vec<crate::kernel::worker::WireName>), String>| -> Result<(), String> {
+        let consume_one = |this: &mut Self, k: usize, hash: crate::artifact::Hash, from_cache: bool, need_verify: bool, loaded: Result<(Artifact, LeafModuleMeta, Vec<crate::kernel::worker::WireName>), String>| -> Result<(), String> {
             let m = &this.layout.names[k];
             let (artifact, meta, defs) = loaded?;
             if need_verify {
