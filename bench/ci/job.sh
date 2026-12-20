@@ -77,7 +77,7 @@ verdict() {
   python3 -B bench/gate/verdict.py "$out"
   case $? in
     0) result success "${names[*]} passed" ;;
-    3) result error "$1: the runner failed" ;;
+    3) result error "${names[*]}: the runner failed" ;;
   esac
   result failure "Failed $(python3 -c 'import json, sys; print(", ".join(f"{f["part"]} {f["item"]}".strip() for f in json.load(open(sys.argv[1]))["failures"]))' "$out/verdict.json")"
 }
