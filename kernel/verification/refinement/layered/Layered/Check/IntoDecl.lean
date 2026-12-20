@@ -167,30 +167,68 @@ theorem has_duplicates_false {ps : Slice U32} (h : parse.has_duplicates ps = Res
         simpa [sliceRest] using (has_duplicates_loop1_unique _ _ scan).1
 
 theorem valid_name_ok {inp : parse.Input} {n : U32} (h : declaration.Input.valid_name inp n = Result.ok (.Ok ())) :
-    ∃ x, arenaCell inp.env.names n.val = some x := by
+    n.val < arenaLen inp.env.names := by
   unfold declaration.Input.valid_name at h
-  simp only [env.Environment.impl.names, lift, bind_ok] at h
-  obtain ⟨o, ho, h1⟩ := bind_eq_ok h
-  cases o with
-  | none =>
-    simp only [core.option.Option.is_none] at h1
-    obtain ⟨_, _, h2⟩ := bind_eq_ok h1
+  simp only [env.Environment.impl.names, verified_arena.Arena.len, storage.Base.impl.len,
+    alloc.sync.Arc.deref, lift, bind_ok] at h
+  split at h
+  · obtain ⟨_, _, h2⟩ := bind_eq_ok h
     cases Result.ok_injective h2
-  | some x => exact ⟨x, by simpa [cast_usize_val] using try_get_cell ho⟩
+  · rename_i hlt
+    have h1 : (UScalar.cast .Usize n).val <
+        (inp.env.names.base.len.wrapping_add (alloc.vec.Vec.len inp.env.names.tail)).val := by
+      simpa using hlt
+    have hcast : (UScalar.cast .Usize n).val = n.val := by
+      rw [UScalar.cast_val_eq]
+      exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le n.hBounds (by
+        simp only [UScalarTy.numBits]
+        cases System.Platform.numBits_eq with
+        | inl h32 => rw [h32]
+        | inr h64 => rw [h64]; decide))
+    have hwrap : (inp.env.names.base.len.wrapping_add (alloc.vec.Vec.len inp.env.names.tail)).val ≤
+        arenaLen inp.env.names := by
+      simp only [Usize.wrapping_add_val_eq, arenaLen, alloc.vec.Vec.len_val]
+      exact Nat.mod_le _ _
+    omega
 
-/-- `Storage::try_view_node` succeeds only on handles with an occupied slot in `s.packed`. -/
+/-- `Storage::try_view_node` succeeds only on handles within `s.packed`. -/
 theorem try_view_node_packed {s : scope_backend.Storage} {e : U32} {nv : scope_backend.NodeView}
     (h : scope_backend.Storage.try_view_node s e = Result.ok (some nv)) :
-    ∃ x, arenaCell s.packed e.val = some x := by
-  unfold scope_backend.Storage.try_view_node at h
+    e.val < arenaLen s.packed := by
+  unfold scope_backend.Storage.try_view_node scope_backend.Storage.try_packed_uncached at h
   simp only [lift, bind_ok] at h
-  obtain ⟨o, ho, h⟩ := bind_eq_ok h
+  obtain ⟨o, ho, hmap⟩ := bind_eq_ok h
   cases o with
-  | none => cases Result.ok_injective h
-  | some x => exact ⟨x, by simpa [cast_usize_val] using try_get_cell ho⟩
+  | none => cases Result.ok_injective hmap
+  | some _ =>
+    obtain ⟨i, hi, ho⟩ := bind_eq_ok ho
+    unfold verified_arena.Arena.len at hi
+    simp only [lift, alloc.sync.Arc.deref, bind_ok] at hi
+    obtain ⟨len0, hlen0, hi⟩ := bind_eq_ok hi
+    unfold storage.Base.impl.len at hlen0
+    cases Result.ok_injective hlen0
+    cases Result.ok_injective hi
+    split at ho
+    · cases Result.ok_injective ho
+    · rename_i hlt
+      have h1 : (UScalar.cast .Usize e).val <
+          (s.packed.base.len.wrapping_add (alloc.vec.Vec.len s.packed.tail)).val := by
+        simpa using hlt
+      have hcast : (UScalar.cast .Usize e).val = e.val := by
+        rw [UScalar.cast_val_eq]
+        exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le e.hBounds (by
+          simp only [UScalarTy.numBits]
+          cases System.Platform.numBits_eq with
+          | inl h32 => rw [h32]
+          | inr h64 => rw [h64]; decide))
+      have hwrap : (s.packed.base.len.wrapping_add (alloc.vec.Vec.len s.packed.tail)).val ≤
+          arenaLen s.packed := by
+        simp only [Usize.wrapping_add_val_eq, arenaLen, alloc.vec.Vec.len_val]
+        exact Nat.mod_le _ _
+      omega
 
 theorem valid_expr_ok {inp : parse.Input} {e : U32} (h : declaration.Input.valid_expr inp e = Result.ok (.Ok ())) :
-    ∃ x, arenaCell inp.t.scope.packed e.val = some x := by
+    e.val < arenaLen inp.t.scope.packed := by
   unfold declaration.Input.valid_expr at h
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
   obtain ⟨o, ho, h1⟩ := bind_eq_ok h
@@ -204,15 +242,15 @@ theorem valid_expr_ok {inp : parse.Input} {e : U32} (h : declaration.Input.valid
 /-- What `Signature::into_decl` (`declaration.rs:167-191`) guarantees of the declaration it builds. -/
 def IntoDeclFacts (inp : parse.Input) (sig : declaration.Signature) (u : Bool) (d : env.Decl) : Prop :=
   d.name = sig.name ∧ d.params = sig.params ∧ d.ty = sig.ty ∧ d.kind = .Axiom ∧ d.unsafe_ = u ∧
-    d.«partial» = false ∧ (∃ x, arenaCell inp.env.names d.name.val = some x) ∧
-    (∀ p ∈ d.params.val, ∃ x, arenaCell inp.env.names p.val = some x) ∧ d.params.val.Nodup ∧
-    ∃ x, arenaCell inp.t.scope.packed d.ty.val = some x
+    d.«partial» = false ∧ d.name.val < arenaLen inp.env.names ∧
+    (∀ p ∈ d.params.val, p.val < arenaLen inp.env.names) ∧ d.params.val.Nodup ∧
+    d.ty.val < arenaLen inp.t.scope.packed
 
 theorem into_decl_loop_ok (s : declaration.Signature) (inp : parse.Input) (u p : Bool) :
     ∀ (iter : core.slice.iter.Iter U32) (nm ty : U32) (u' p' : Bool),
       declaration.Signature.into_decl_loop iter s inp u p = Result.ok (.inr (nm, ty, u', p')) →
-      (∀ q ∈ sliceRest iter, ∃ x, arenaCell inp.env.names q.val = some x) ∧ s.params.val.Nodup ∧
-        (∃ x, arenaCell inp.t.scope.packed s.ty.val = some x) ∧ nm = s.name ∧ ty = s.ty ∧ u' = u ∧ p' = p := by
+      (∀ q ∈ sliceRest iter, q.val < arenaLen inp.env.names) ∧ s.params.val.Nodup ∧
+        s.ty.val < arenaLen inp.t.scope.packed ∧ nm = s.name ∧ ty = s.ty ∧ u' = u ∧ p' = p := by
   partial_induct declaration.Signature.into_decl_loop
   intro loop ih iter nm ty u' p' h
   obtain ⟨⟨o, iter1⟩, hnext, h1⟩ := bind_eq_ok h
@@ -306,9 +344,9 @@ theorem signature_into_decl_ok {inp : parse.Input} {sig : declaration.Signature}
     (h : declaration.Signature.into_decl sig inp k u p = Result.ok (.Ok d)) :
     d.name = sig.name ∧ d.params = sig.params ∧ d.ty = sig.ty ∧
     d.kind = k ∧ d.unsafe_ = u ∧ d.«partial» = p ∧ d.identity = none ∧
-    (∃ x, arenaCell inp.env.names d.name.val = some x) ∧
+    d.name.val < arenaLen inp.env.names ∧
     d.params.val.Nodup ∧
-    (∃ x, arenaCell inp.t.scope.packed d.ty.val = some x) := by
+    d.ty.val < arenaLen inp.t.scope.packed := by
   unfold declaration.Signature.into_decl at h
   obtain ⟨r, hr, h1⟩ := bind_eq_ok h
   cases r with

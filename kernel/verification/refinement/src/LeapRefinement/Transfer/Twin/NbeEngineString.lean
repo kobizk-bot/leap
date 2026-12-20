@@ -3,15 +3,24 @@ module
 public import LeapRefinement.Transfer.Twin.NbeEngineExtra
 public import LeapRefinement.Transfer.Twin.NbeStringSchema
 public import LeapRefinement.Transfer.Twin.NbeStringSchemaClosures
+public import LeapRefinement.Host.Twin.Bodies.L001_2
 public import LeapRefinement.Host.Twin.Bodies.L001_3
-public import LeapRefinement.Host.Twin.Bodies.L003_3
+public import LeapRefinement.Host.Twin.Bodies.L002_2
 public import LeapRefinement.Host.Twin.Bodies.L004_3
 public import LeapRefinement.Host.Twin.Bodies.L004_4
-public import LeapRefinement.Host.Twin.Bodies.L007_2
+public import LeapRefinement.Host.Twin.Bodies.L005_3
+public import LeapRefinement.Host.Twin.Bodies.L005_4
+public import LeapRefinement.Host.Twin.Bodies.L007_3
+public import LeapRefinement.Host.Twin.Bodies.L008_1
+public import LeapRefinement.Host.Twin.Bodies.L008_2
 public import LeapRefinement.Host.Twin.Bodies.L009_0
+public import LeapRefinement.Host.Twin.Bodies.L009_1
 public import LeapRefinement.Host.Twin.Bodies.L010_0
-public import LeapRefinement.Host.Twin.Bodies.L012_0
+public import LeapRefinement.Host.Twin.Bodies.L010_1
+public import LeapRefinement.Host.Twin.Bodies.L011_0
 public import LeapRefinement.Host.Twin.Bodies.L013_0
+public import LeapRefinement.Host.Twin.Bodies.L014_0
+public import LeapRefinement.Host.Twin.Bodies.L003_1
 import LeapRefinement.Transfer.Twin.StringSchemaM4
 
 /-! Pure-run transfers for `nbe.Engine.impl.string_expansion_supported` and `nbe.Engine.string_type`. -/

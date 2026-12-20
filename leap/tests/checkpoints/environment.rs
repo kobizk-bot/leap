@@ -2337,6 +2337,47 @@ fn compile_enospc_shim(shim: &std::path::Path) {
 }
 
 #[test]
+fn disk_full_cleans_up_dependency_sets_and_bundle_outputs() {
+    let project = Project::temporary("Example");
+    let dir = &project.0;
+    let shim = dir.join("enospc.so");
+    compile_enospc_shim(&shim);
+    let temp = dir.join("tmp");
+    std::fs::create_dir(&temp).unwrap();
+    let run = |args: &[&str], target: &str, path: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_leap-elab"));
+        cmd.args(args).current_dir(dir)
+            .env("HOME", dir).env("TMPDIR", &temp).env("LEAP_TOOLCHAIN", toolchain_set())
+            .env_remove("LEAP_RUN_CACHE_DIR").env_remove("LEAP_BUILD_CACHE")
+            .env("LEAP_NATIVE", "off").env("LEAP_NO_INSTR", "1")
+            .env("LD_PRELOAD", &shim).env("FULL_PATH", target);
+        let output = run_fixture_command(&mut cmd);
+        let text = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{target}: {text}");
+        assert_eq!(text.lines().filter(|l| l.starts_with("error:")).count(), 1, "{text}");
+        assert!(text.contains(path) && text.contains("No space left on device") && !text.contains("panicked"), "{text}");
+        assert!(std::fs::read_dir(&temp).unwrap().next().is_none(), "{target}");
+        assert!(!dir.join("programs").exists(), "{target}");
+        if target == "bundle-copy" { assert!(text.contains("/lsp-server/"), "{text}"); }
+    };
+    std::fs::write(dir.join("head"), "").unwrap();
+    std::fs::write(dir.join("parse"), r#"{"builtin":{}}"#).unwrap();
+    run(&["deps-empty", "head", "parse", "empty"], "builtin-parser.jsonl", "builtin-parser.jsonl");
+    assert!(!std::fs::read_dir(dir).unwrap().any(|e| e.unwrap().file_name().as_encoded_bytes().starts_with(b"empty")));
+    let bundle = ["bundle-programs", "programs"];
+    run(&bundle, "StartupSeed.lean", "StartupSeed.lean");
+    std::fs::create_dir(dir.join("existing")).unwrap();
+    let marker = dir.join("existing/keep");
+    std::fs::write(&marker, "keep").unwrap();
+    run(&["bundle-programs", "existing"], "StartupSeed.lean", "StartupSeed.lean");
+    assert_eq!(std::fs::read(marker).unwrap(), b"keep");
+    run(&bundle, "bundle-copy", ".oleap");
+    let cache = dir.join(".cache/leap");
+    assert!(std::fs::read_dir(cache.join("lsp-server")).unwrap().next().is_none());
+    assert!(std::fs::read_dir(cache.join("resolver")).unwrap().any(|e| e.unwrap().path().join("set/modules.txt").is_file()));
+}
+
+#[test]
 fn disk_full_in_raw_header_cleans_up_the_cli_directory() {
     use std::os::unix::process::CommandExt;
 

@@ -400,9 +400,10 @@ theorem dense_lookup_congr (m : Kernel.storage.Map U32 (alloc.sync.Arc Kernel.en
 
 /-- Packed bases on two caches of one family return the same records. -/
 theorem packed_get_okEq {T : Type} {inst : Kernel.storage.PageRecord T}
-    {image : alloc.sync.Arc Kernel.flat.Image} {n : Usize}
+    {image : alloc.sync.Arc Kernel.flat.Image} {n pageLen : Usize}
+    (hpage : inst.PAGE = Result.ok pageLen) (hpos : 0 < pageLen.val)
     (hret : PagesFamilyReturn inst image n) (hreads : PagesFamilyHostReads inst image n)
-    (hn : n.val + 64 ≤ Usize.max)
+    (hn : n.val + pageLen.val ≤ Usize.max)
     {ba bb : Kernel.storage.Base T} {p q : Kernel.storage.page_cache.Pages T}
     (ha : PackedAt ba n p) (hb : PackedAt bb n q)
     (hp : PagesHandle inst image n p) (hq : PagesHandle inst image n q) (i : Usize) :
@@ -410,10 +411,11 @@ theorem packed_get_okEq {T : Type} {inst : Kernel.storage.PageRecord T}
   rw [base_get_packed inst ha, base_get_packed inst hb]
   split
   · rename_i hi
-    have hwrap : i.val / 64 * 64 + 64 ≤ Usize.max := by omega
+    have hmul : i.val / pageLen.val * pageLen.val ≤ i.val := Nat.div_mul_le_self i.val pageLen.val
+    have hwrap : i.val / pageLen.val * pageLen.val + pageLen.val ≤ Usize.max := by omega
     refine OkEq.bind_left (fun v => ?_) _
-    rw [get_eq_ok_iff (hret p hp) (hreads p hp) i hi hwrap,
-      get_eq_ok_iff (hret q hq) (hreads q hq) i hi hwrap]
+    rw [get_eq_ok_iff hpage hpos (hret p hp) (hreads p hp) i hi hwrap,
+      get_eq_ok_iff hpage hpos (hret q hq) (hreads q hq) i hi hwrap]
   · exact OkEq.refl _
 
 /-- A declaration map with no flat base, or with a dense index over a packed base reading through a
@@ -445,8 +447,12 @@ theorem frozen_at_return {img : alloc.sync.Arc Kernel.flat.Image} {n : Usize}
   obtain ⟨q, b', ⟨p1, hp1, hq⟩, hb', hm'⟩ := renew_dense hfa hpk hl hren
   have hq' : PagesHandle DeclInst img n q := .renewed (.share hp hp1) hq
   rw [hm']
+  have hdeclPage : DeclInst.PAGE = Result.ok 4#usize := by
+    change Result.ok Kernel.PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord.PAGE = Result.ok 4#usize
+    simp [Kernel.PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord.PAGE]
+  have h4val : (4#usize : Usize).val = 4 := by decide
   refine ⟨fun k => (observe_congr (dense_lookup_congr _ fa ⟨b', .MappedDense di⟩ hfa hl rfl
-    (packed_get_okEq hret hreads hn hpk hb' hp hq') k)).symm, ?_⟩
+    (packed_get_okEq hdeclPage (by rw [h4val]; omega) hret hreads (by rw [h4val]; omega) hpk hb' hp hq') k)).symm, ?_⟩
   exact .inr ⟨⟨b', .MappedDense di⟩, q, di, rfl, rfl, hb', hq'⟩
 
 /-- A thawed input's declarations are its frozen product's: the same lookups and shape. -/

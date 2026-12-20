@@ -9,8 +9,6 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-derive_same_for LeapRefinement.Host.Twin.Bodies.L000_3 Kernel.inductive.generation_error_loop1
-derive_same_for LeapRefinement.Host.Twin.Bodies.L000_3 Kernel.inductive.generation_error_loop2
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_3 Kernel.inductive.generation_error_loop3
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_3 Kernel.inductive.is_zero
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_3 Kernel.inductive.literal_has_occ_loop
@@ -21,4 +19,6 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L000_3 Kernel.limits.Budget.beat
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_3 Kernel.limits.Budget.fixed
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_3 Kernel.limits.Budget.unlimited
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_3 Kernel.native.boolean
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_3 Kernel.native.spelling_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_3 Kernel.nbe.View.class
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L000_3

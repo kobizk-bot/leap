@@ -4,22 +4,7 @@ module
 public import LeapRefinement.Host.Twin.Bodies.L023_1
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
-public import LeapRefinement.Host.Twin.Same.L000_3
-public import LeapRefinement.Host.Twin.Same.L002_6
-public import LeapRefinement.Host.Twin.Same.L005_1
-public import LeapRefinement.Host.Twin.Same.L005_4
-public import LeapRefinement.Host.Twin.Same.L006_1
-public import LeapRefinement.Host.Twin.Same.L008_0
-public import LeapRefinement.Host.Twin.Same.L012_0
-public import LeapRefinement.Host.Twin.Same.L014_0
-public import LeapRefinement.Host.Twin.Same.L015_0
-public import LeapRefinement.Host.Twin.Same.L015_1
-public import LeapRefinement.Host.Twin.Same.L016_0
 public import LeapRefinement.Host.Twin.Same.L016_1
-public import LeapRefinement.Host.Twin.Same.L017_0
-public import LeapRefinement.Host.Twin.Same.L017_1
-public import LeapRefinement.Host.Twin.Same.L018_1
-public import LeapRefinement.Host.Twin.Same.L018_2
 public import LeapRefinement.Host.Twin.Same.L020_0
 public import LeapRefinement.Host.Twin.Same.L022_0
 public import LeapRefinement.Host.Twin.Same.L022_1
@@ -28,16 +13,8 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.inductive.generate_auxiliary.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
 derive_same_for LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.inductive.package_error
-derive_same_for LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.inductive.param_locals_loop
-derive_same_for LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.inductive.positive_loop
-derive_same_for LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.inductive.restored_types_loop
-derive_same_for LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.native.Verifier.base
-derive_same_for LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.native.Verifier.bits_function_schemas_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.native.Verifier.bits_lam
-derive_same_for LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.native.Verifier.dite_schemas_loop
-derive_same_for LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.native.Verifier.fuel_entry_branch_schemas
-derive_same_for LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.native.Verifier.succ_succ
-derive_same_for LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.native.Verifier.typed
-derive_same_for LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.parse.query.answer
+derive_same_for LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.native.Verifier.holds
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L023_1

@@ -30,11 +30,11 @@ open Leap.Host Leap.Host.Occurrence Leap.Host.Generated Leap.Statement Leap.EndS
 /-! ### 1. Decoded pages and `ReplyOK.pagesGet` -/
 
 /-- Every entry `values[j]` in a decoded page slice equals `k.record.decode img idx` at
-`idx = (page * 64) % Usize.size + j`. -/
+`idx = (page * k.pageLen) % Usize.size + j`. -/
 def DecodedPageOK (k : PageRecordKind) (img : alloc.sync.Arc flat.Image) (page : Nat)
     (values : Slice k.Elem) : Prop :=
   ∀ j x, values.val[j]? = some x →
-    ∃ idx : Usize, idx.val = (page * 64) % UScalar.size UScalarTy.Usize + j ∧
+    ∃ idx : Usize, idx.val = (page * k.pageLen) % UScalar.size UScalarTy.Usize + j ∧
       k.record.decode img idx = ok x
 
 private lemma usize_size_eq : UScalar.size UScalarTy.Usize = Usize.max + 1 := by
@@ -61,11 +61,11 @@ theorem usize_mod_val (x y : Usize) (hy : y.val ≠ 0) :
   | vis _ _ => rw [hr] at hsp; simp at hsp
   | div => rw [hr] at hsp; simp at hsp
 
-/-- Indexing a decoded page for `i / 64` at `i % 64` yields `k.record.decode img i`. -/
+/-- Indexing a decoded page for `i / k.pageLen` at `i % k.pageLen` yields `k.record.decode img i`. -/
 theorem decodedPageOK_get {k : PageRecordKind} {img : alloc.sync.Arc flat.Image}
     {i rem : Usize} {values : Slice k.Elem} {v : k.Elem}
-    (hpage : DecodedPageOK k img (i.val / 64) values)
-    (hrem : rem.val = i.val % 64)
+    (hpage : DecodedPageOK k img (i.val / k.pageLen) values)
+    (hrem : rem.val = i.val % k.pageLen)
     (hidx : Slice.index_usize values rem = ok v) :
     k.record.decode img i = ok v := by
   have hget : values.val[rem.val]? = some v := by
@@ -74,8 +74,11 @@ theorem decodedPageOK_get {k : PageRecordKind} {img : alloc.sync.Arc flat.Image}
   obtain ⟨idx, hidx_val, hdec⟩ := hpage rem.val v hget
   have hs := usize_size_eq
   have hi := usize_val_le_max i
-  have hmul_lt : (i.val / 64) * 64 < UScalar.size UScalarTy.Usize := by omega
+  have hdiv : i.val / k.pageLen * k.pageLen ≤ i.val := Nat.div_mul_le_self i.val k.pageLen
+  have hmul_lt : (i.val / k.pageLen) * k.pageLen < UScalar.size UScalarTy.Usize := by omega
   rw [Nat.mod_eq_of_lt hmul_lt, hrem] at hidx_val
+  have hdm : i.val / k.pageLen * k.pageLen + i.val % k.pageLen = i.val := by
+    rw [Nat.mul_comm]; exact Nat.div_add_mod i.val k.pageLen
   have heq : idx = i := UScalar.eq_of_val_eq (by omega)
   rwa [heq] at hdec
 
