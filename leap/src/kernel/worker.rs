@@ -1453,6 +1453,8 @@ impl BuildKernel {
                 let complete_from = |sections: BootstrapSections, from: usize| {
                     let BootstrapSections { partial_axioms, sections } = sections;
                     let (kept, replayed) = sections.split_at(from.min(sections.len()));
+                    let ats: Vec<SectionAt> = replayed.iter().map(|(_, at)| at.clone()).collect();
+                    crate::build::partial::complete_sections(&ats);
                     // Every section that cannot be completed is a cache failure, all of them recorded together, so that
                     // one run again builds all their modules.
                     let replayed = crate::build::par::map(replayed, |(m, at)| crate::build::partial::try_kernel_section(at).map(|at| (m.clone(), at)));

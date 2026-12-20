@@ -70,7 +70,7 @@ theorem Frame.value (F : Frame P T N) {v item w}
     | const | localHead =>
       cases Result.ok_injective decode
       exact ⟨rfl, F.neutral alloc kept valid⟩
-    | var _ | proj _ =>
+    | var _ | proj _ | stuck _ =>
       obtain ⟨_, _, decode⟩ := bind_eq_ok decode
       cases Result.ok_injective decode
       exact ⟨rfl, F.neutral alloc kept valid⟩

@@ -6,6 +6,7 @@ public import LeapRefinement.Host.ReadsWithin
 public import LeapRefinement.Host.Twin.Reads.L000_11
 public import LeapRefinement.Host.Twin.Reads.L000_12
 public import LeapRefinement.Host.Twin.Reads.L001_6
+public import LeapRefinement.Host.Twin.Reads.L001_7
 public import LeapRefinement.Host.Twin.Reads.L001_8
 public import LeapRefinement.Host.Twin.Reads.L002_6
 public import LeapRefinement.Host.Twin.Reads.L002_7
@@ -15,6 +16,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_8 Kernel.synthetic.known
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_8 Kernel.term.Terms.Insts.CoreDefaultDefault.default
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_8 Kernel.term.Terms.freeze
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_8 Kernel.term.Terms.max
@@ -26,5 +28,4 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_8 Kernel.verified_lev
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_8 Kernel.verified_structural.head_arity_loop
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_8 Kernel.verified_structural.same
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_8 Kernel.verified_structural.spine_loop
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_8 Kernel.verified_universe.equivalent
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L003_8

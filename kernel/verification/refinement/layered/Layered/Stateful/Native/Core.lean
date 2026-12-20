@@ -694,7 +694,7 @@ theorem derives_mono_known {W : Layered.Nbe.World} {knW : nbe.Known}
   | letE h1 _ _ ih1 ih2 => exact .letE h1 ih1 ih2
   | proj h1 _ _ ih1 ih2 => exact .proj h1 ih1 ih2
   | beta _ ih => exact .beta ih
-  | succLit h1 => exact .succLit (hExt.nat_succ.trans h1)
+  | stuckApp h1 => exact .stuckApp h1
   | neutralApp h1 => exact .neutralApp h1
   | applySpineNil => exact .applySpineNil
   | applySpineCons _ _ ih1 ih2 => exact .applySpineCons ih1 ih2
@@ -723,6 +723,8 @@ theorem derives_mono_known {W : Layered.Nbe.World} {knW : nbe.Known}
   | stepProj _ _ _ ih1 ih2 ih3 => exact .stepProj ih1 ih2 ih3
   | stepNative h1 h2 h3 _ _ h6 ih1 ih2 =>
     exact .stepNative h1 h2 h3 ih1 ih2 (nativeResult_mono_known hExt h6)
+  | stepSucc h1 h2 h3 h4 h5 _ ih =>
+    exact .stepSucc (hExt.nat_succ.trans h1) h2 h3 h4 (hExt.nat _ h5) ih
   | stepDelta h1 h2 h3 h4 h5 _ _ ih1 ih2 => exact .stepDelta h1 h2 h3 h4 h5 ih1 ih2
   | stepIota h1 h2 h3 h4 _ _ _ _ h9 h10 h11 h12 h13 _ h15 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 =>
     exact .stepIota h1 h2 h3 h4 ih1 ih2 ih3 ih4 h9 h10 h11 h12 h13 ih5 h15 ih6 ih7
@@ -774,6 +776,7 @@ theorem derives_mono_known {W : Layered.Nbe.World} {knW : nbe.Known}
       ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8
   | convNeutral h1 _ ih => exact .convNeutral (sameHead_mono_known h1) ih
   | convProj _ _ _ ih1 ih2 ih3 => exact .convProj ih1 ih2 ih3
+  | convStuck _ _ _ ih1 ih2 ih3 => exact .convStuck ih1 ih2 ih3
   | convStrEq h1 h2 => exact .convStrEq h1 h2
   | convNatZero h1 h2 => exact .convNatZero (natZeroV_mono_known hExt h1) (natZeroV_mono_known hExt h2)
   | convNatPred h1 h2 _ _ ih1 ih2 =>
@@ -828,6 +831,7 @@ theorem derives_mono_known {W : Layered.Nbe.World} {knW : nbe.Known}
   | headLoc => exact .headLoc
   | headConst h1 h2 h3 _ ih => exact .headConst h1 h2 h3 ih
   | headProj _ _ ih1 ih2 => exact .headProj ih1 ih2
+  | headStuck _ ih => exact .headStuck ih
   | inferBound h1 h2 _ ih => exact .inferBound h1 h2 ih
   | inferFree h1 h2 h3 => exact .inferFree h1 h2 h3
   | inferSort h1 h2 h3 =>
@@ -3900,7 +3904,7 @@ private theorem schema_types_agreeP {W : Layered.Nbe.World} {o : Option Leap.Sta
   obtain ⟨⟨inner, mid⟩, _, convRun, _, run⟩ := body_bind_legal legal run
   obtain ⟨rfl, rfl⟩ := workerVerdict_ok_eqP run
   obtain ⟨G', post, conv⟩ :=
-    Knot.engine_conv_types_soundP W o q legal inv rx ry bx by' axA ayA (bodyAt_of convRun)
+    Knot.engine_conv_entry_soundP W o q legal inv rx ry bx by' axA ayA (bodyAt_of convRun)
   have hjoin : ((G.handles.val x).join (G.handles.val y)).Allows Δ :=
     Layered.Check.LocalOrigin.join_allows axA ayA
   refine ⟨G', post, fun Δ' hf => ?_⟩

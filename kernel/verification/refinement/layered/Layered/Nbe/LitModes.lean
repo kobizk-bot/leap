@@ -60,6 +60,7 @@ def LitHead (W : World) (g : LitGate) (F : Nat → Prop) : CHead → Prop
   | .loc _ idx ty val => F idx ∧ LitVal W g F ty ∧ ∀ e, val = some e → LitTerm W g F e
   | .const .. => True
   | .proj _ _ recv => LitVal W g F recv
+  | .stuck fn => LitVal W g F fn
 
 def LitVal (W : World) (g : LitGate) (F : Nat → Prop) : CVal → Prop
   | .neutral h args => LitHead W g F h ∧ LitSpine W g F args

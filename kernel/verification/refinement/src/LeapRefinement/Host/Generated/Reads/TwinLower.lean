@@ -2,7 +2,7 @@
 module
 
 public import LeapRefinement.Host.Generated.Bodies.TwinLower
-public import LeapRefinement.Host.Generated.Reads
+public import LeapRefinement.Host.Generated.Reads.Sites
 public import LeapRefinement.Host.ReadsWithin
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores

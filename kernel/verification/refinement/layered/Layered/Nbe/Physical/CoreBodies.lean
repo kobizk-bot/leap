@@ -20,7 +20,9 @@ core_component_body Proof.Core.eval_memo_keyed.closure_1.Insts.CoreOpsFunctionFn
 core_component_body Proof.Core.eval_under_args_mut
 core_component_body Proof.Core.eval_under_args
 core_component_body Proof.Core.apply
+core_component_body Proof.Core.try_project
 core_component_body Proof.Core.project
+core_component_body Proof.Core.step_proj
 core_component_body Proof.Core.step
 core_component_body Proof.Core.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once
 core_component_body Proof.Core.whnf

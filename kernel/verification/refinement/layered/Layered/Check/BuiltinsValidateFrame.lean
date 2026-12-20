@@ -1145,6 +1145,7 @@ def InBaseHead (N : Nat) : CHead → Prop
   | .loc _ _ ty v => InBaseVal N ty ∧ ∀ e, v = some e → e.val < N
   | .const _ _ _ => True
   | .proj _ _ recv => InBaseVal N recv
+  | .stuck fn => InBaseVal N fn
 
 def InBaseEnv (N : Nat) : CEnv → Prop
   | .mk _ cs => InBaseOptList N cs
@@ -1246,30 +1247,32 @@ private theorem inBaseTag_tagRel {N : Nat} {P : U32 → nbe.Class → Prop}
   | lamType _ _ ih1 ih2 => intro ⟨ha, hb, hc⟩; exact ⟨ih1 ha, hb, ih2 hc⟩
   | sort | nat | unused | const _ _ | nil | cellsNil => intro _; trivial
   | str => intro h; exact h
-  | rigid _ ih | proj _ ih | env _ ih | none _ ih => intro h; exact ih h
+  | rigid _ ih | proj _ ih | stuck _ ih | env _ ih | none _ ih => intro h; exact ih h
   | loc _ ih => intro ⟨ha, hb⟩; exact ⟨ih ha, hb⟩
   | cons _ _ ih1 ih2 | some _ _ ih1 ih2 => intro ⟨ha, hb⟩; exact ⟨ih1 ha, ih2 hb⟩
 
-private theorem tagRel_imp {P Q : U32 → nbe.Class → Prop} (hPQ : ∀ n c, P n c → Q n c) :
-    ∀ {k : TagKind} {c c' : k.Code}, TagRel P k c c' → TagRel Q k c c'
-  | _, _, _, .neutral h1 h2 => .neutral (tagRel_imp hPQ h1) (tagRel_imp hPQ h2)
-  | _, _, _, .lam h1 => .lam (tagRel_imp hPQ h1)
-  | _, _, _, .pi h1 => .pi (tagRel_imp hPQ h1)
-  | _, _, _, .lamType h1 h2 => .lamType (tagRel_imp hPQ h1) (tagRel_imp hPQ h2)
-  | _, _, _, .sort => .sort
-  | _, _, _, .nat => .nat
-  | _, _, _, .str => .str
-  | _, _, _, .unused => .unused
-  | _, _, _, .rigid h1 => .rigid (tagRel_imp hPQ h1)
-  | _, _, _, .loc h1 => .loc (tagRel_imp hPQ h1)
-  | _, _, _, .const h1 h2 => .const (hPQ _ _ h1) (hPQ _ _ h2)
-  | _, _, _, .proj h1 => .proj (tagRel_imp hPQ h1)
-  | _, _, _, .nil => .nil
-  | _, _, _, .cons h1 h2 => .cons (tagRel_imp hPQ h1) (tagRel_imp hPQ h2)
-  | _, _, _, .env h1 => .env (tagRel_imp hPQ h1)
-  | _, _, _, .cellsNil => .cellsNil
-  | _, _, _, .none h1 => .none (tagRel_imp hPQ h1)
-  | _, _, _, .some h1 h2 => .some (tagRel_imp hPQ h1) (tagRel_imp hPQ h2)
+private theorem tagRel_imp {P Q : U32 → nbe.Class → Prop} (hPQ : ∀ n c, P n c → Q n c)
+    {k : TagKind} {c c' : k.Code} (h : TagRel P k c c') : TagRel Q k c c' := by
+  induction h with
+  | neutral _ _ ih1 ih2 => exact .neutral ih1 ih2
+  | lam _ ih => exact .lam ih
+  | pi _ ih => exact .pi ih
+  | lamType _ _ ih1 ih2 => exact .lamType ih1 ih2
+  | sort => exact .sort
+  | nat => exact .nat
+  | str => exact .str
+  | unused => exact .unused
+  | rigid _ ih => exact .rigid ih
+  | loc _ ih => exact .loc ih
+  | const h1 h2 => exact .const (hPQ _ _ h1) (hPQ _ _ h2)
+  | proj _ ih => exact .proj ih
+  | stuck _ ih => exact .stuck ih
+  | nil => exact .nil
+  | cons _ _ ih1 ih2 => exact .cons ih1 ih2
+  | env _ ih => exact .env ih
+  | cellsNil => exact .cellsNil
+  | none _ ih => exact .none ih
+  | some _ _ ih1 ih2 => exact .some ih1 ih2
 
 private theorem inBaseVal_tagVariant {N : Nat} {P : U32 → nbe.Class → Prop}
     {c c' : CVal} (h : TagVariant P c c') (hc : InBaseVal N c) : InBaseVal N c' :=
@@ -1770,6 +1773,101 @@ private theorem restrict_checkValueLamDiff_arm {W₀ : Nbe.World} {N : Nat}
     (fun h => (ih5 h hLoc ⟨p_d3.2, p_d4.2⟩).1) (fun h => (ih6 h hLoc ⟨p_d4.2, p_d3.2⟩).1)
     h10 h11 (ih7 hLoc ⟨inBaseEnv_push hσ (inBaseVal_rigidVar p_d3.2), hbodyLt, htbLt⟩).1, trivial⟩
 
+private theorem restrict_checkValueLamSame_arm {W₀ : Nbe.World} {N : Nat} {Δ : Ctx}
+    {σ : CEnv} {v t a body tb : U32} {dv : CVal} {k : Nat}
+    (hLoc : LocalsInBase N Δ) (hσ : InBaseEnv N σ)
+    (h10 : W₀.node v = some (.Lam a body)) (h20 : W₀.node t = some (.Pi a tb))
+    (haLt : a.val < N) (hbodyLt : body.val < N) (htbLt : tb.val < N)
+    (ih1 : LocalsInBase N Δ → InBaseEnv N σ ∧ a.val < N →
+      Derives W₀ Δ (.eval σ a dv) ∧ InBaseVal N dv)
+    (h4 : σ.Below k) (h5 : dv.Below k)
+    (ih2 : LocalsInBase N Δ →
+      InBaseEnv N (σ.push (.rigidVar k dv)) ∧ body.val < N ∧ tb.val < N →
+      Derives W₀ Δ (.checkValue true (σ.push (.rigidVar k dv)) body tb) ∧ True) :
+    Derives W₀ Δ (.checkValue true σ v t) ∧ True := by
+  have p_d1 := ih1 hLoc ⟨hσ, haLt⟩
+  exact ⟨.checkValueLamSame h10 h20 p_d1.1 h4 h5
+    (ih2 hLoc ⟨inBaseEnv_push hσ (inBaseVal_rigidVar p_d1.2), hbodyLt, htbLt⟩).1, trivial⟩
+
+private theorem restrict_spineAppFull_arm {W₀ : Nbe.World} {N : Nat} {Δ : Ctx}
+    {cur T a T' D A R res : CVal} {args : List CVal} {dir : Bool}
+    (hLoc : LocalsInBase N Δ) (hc : InBaseVal N cur) (hT : InBaseVal N T)
+    (ha : InBaseVal N a) (hargs : InBaseList N args)
+    (ih1 : LocalsInBase N Δ → InBaseVal N T → Derives W₀ Δ (.whnf T T') ∧ InBaseVal N T')
+    (h2 : IsPi T')
+    (ih2 : LocalsInBase N Δ → InBaseVal N T' → Derives W₀ Δ (.dom T' D) ∧ InBaseVal N D)
+    (ih3 : LocalsInBase N Δ → InBaseVal N a → Derives W₀ Δ (.vtype .full a A) ∧ InBaseVal N A)
+    (ih4 : dir = true → LocalsInBase N Δ → InBaseVal N D ∧ InBaseVal N A → Derives W₀ Δ (.conv D A) ∧ True)
+    (ih5 : dir = false → LocalsInBase N Δ → InBaseVal N A ∧ InBaseVal N D → Derives W₀ Δ (.conv A D) ∧ True)
+    (ih6 : LocalsInBase N Δ → InBaseVal N T' ∧ InBaseVal N a → Derives W₀ Δ (.inst T' a R) ∧ InBaseVal N R)
+    (ih7 : LocalsInBase N Δ → InBaseVal N (cur.snocApp a) ∧ InBaseVal N R ∧ InBaseList N args →
+      Derives W₀ Δ (.spine .full (cur.snocApp a) R args res) ∧ InBaseVal N res) :
+    Derives W₀ Δ (.spine .full cur T (a :: args) res) ∧ InBaseVal N res := by
+  have p_d1 := ih1 hLoc hT
+  have p_d2 := ih2 hLoc p_d1.2
+  have p_d3 := ih3 hLoc ha
+  have p_d6 := ih6 hLoc ⟨p_d1.2, ha⟩
+  have p_d7 := ih7 hLoc ⟨inBaseVal_snocApp hc ha, p_d6.2, hargs⟩
+  exact ⟨.spineAppFull p_d1.1 h2 p_d2.1 p_d3.1
+    (fun ht => (ih4 ht hLoc ⟨p_d2.2, p_d3.2⟩).1)
+    (fun hf => (ih5 hf hLoc ⟨p_d3.2, p_d2.2⟩).1) p_d6.1 p_d7.1, p_d7.2⟩
+
+private theorem restrict_projType_arm {W₀ : Nbe.World} {N : Nat} {Δ : Ctx}
+    {g : Grade} {s st : CVal} {n : U32} {i : Nat} {τ : CVal}
+    {ls : List Lvl} {cs : nbe.Class} {sargs : List CVal}
+    {d : DeclInfo} {params indices : Usize} {ctors : alloc.vec.Vec U32} {rec refl : Bool}
+    {nst : Usize} {all : alloc.vec.Vec U32} {res idx : U32}
+    {ctor : U32} {prop : Bool} {T0 T1 T2 P : CVal}
+    (hLoc : LocalsInBase N Δ) (hs : InBaseVal N s) (hst : InBaseVal N st)
+    (ih1 : LocalsInBase N Δ → InBaseVal N st →
+      Derives W₀ Δ (.whnf st (.neutral (.const n ls cs) sargs)) ∧
+      InBaseHead N (.const n ls cs) ∧ InBaseList N sargs)
+    (h2 : W₀.decl n = some d) (h3 : g = .full → Δ.unsafe_ = false → d.Safe)
+    (h4 : d.kind = .Inductive params indices ctors rec refl nst all res idx)
+    (h5 : ctors.val = [ctor]) (h6 : indices = 0#usize ∧ sargs.length = params.val)
+    (ih2 : LocalsInBase N Δ → InBaseHead N (.const n ls cs) ∧ InBaseList N sargs →
+      Derives W₀ Δ (.projProp g (.neutral (.const n ls cs) sargs) prop) ∧ True)
+    (ih3 : LocalsInBase N Δ → True → Derives W₀ Δ (.constType ctor ls T0) ∧ InBaseVal N T0)
+    (ih4 : LocalsInBase N Δ → InBaseVal N T0 ∧ InBaseList N (sargs.take params.val) →
+      Derives W₀ Δ (.instMany T0 (sargs.take params.val) T1) ∧ InBaseVal N T1)
+    (ih5 : LocalsInBase N Δ → InBaseVal N s ∧ InBaseVal N T1 →
+      Derives W₀ Δ (.projFields s n prop 0 i T1 T2) ∧ InBaseVal N T2)
+    (ih6 : LocalsInBase N Δ → InBaseVal N T2 → Derives W₀ Δ (.whnf T2 P) ∧ InBaseVal N P)
+    (h12 : IsPi P)
+    (ih7 : LocalsInBase N Δ → InBaseVal N P → Derives W₀ Δ (.dom P τ) ∧ InBaseVal N τ)
+    (ih8 : LocalsInBase N Δ → InBaseVal N τ → Derives W₀ Δ (.propGuard prop τ) ∧ True) :
+    Derives W₀ Δ (.projType g s st n i τ) ∧ InBaseVal N τ := by
+  have p_d1 := ih1 hLoc hst
+  have p_d2 := ih2 hLoc p_d1.2
+  have p_d3 := ih3 hLoc trivial
+  have p_d4 := ih4 hLoc ⟨p_d3.2, inBaseList_take _ p_d1.2.2⟩
+  have p_d5 := ih5 hLoc ⟨hs, p_d4.2⟩
+  have p_d6 := ih6 hLoc p_d5.2
+  have p_d7 := ih7 hLoc p_d6.2
+  exact ⟨.projType p_d1.1 h2 h3 h4 h5 h6 p_d2.1 p_d3.1 p_d4.1 p_d5.1 p_d6.1 h12 p_d7.1 (ih8 hLoc p_d7.2).1, p_d7.2⟩
+
+private theorem restrict_projFieldsUses_arm {W₀ : Nbe.World} {N : Nat} {Δ : Ctx}
+    {s : CVal} {n : U32} {prop : Bool} {f i : Nat}
+    {T P D fv T' R : CVal}
+    (hLoc : LocalsInBase N Δ) (hs : InBaseVal N s) (hT : InBaseVal N T)
+    (h1 : f < i)
+    (ih1 : LocalsInBase N Δ → InBaseVal N T → Derives W₀ Δ (.whnf T P) ∧ InBaseVal N P)
+    (h3 : IsPi P)
+    (ih2 : prop = true → LocalsInBase N Δ → InBaseVal N P → Derives W₀ Δ (.dom P D) ∧ InBaseVal N D)
+    (ih3 : prop = true → LocalsInBase N Δ → InBaseVal N D → Derives W₀ Δ (.propGuard prop D) ∧ True)
+    (ih4 : LocalsInBase N Δ → InBaseVal N s → Derives W₀ Δ (.project s n f fv) ∧ InBaseVal N fv)
+    (ih5 : LocalsInBase N Δ → InBaseVal N P ∧ InBaseVal N fv → Derives W₀ Δ (.inst P fv T') ∧ InBaseVal N T')
+    (ih6 : LocalsInBase N Δ → InBaseVal N s ∧ InBaseVal N T' →
+      Derives W₀ Δ (.projFields s n prop (f + 1) i T' R) ∧ InBaseVal N R) :
+    Derives W₀ Δ (.projFields s n prop f i T R) ∧ InBaseVal N R := by
+  have p_d1 := ih1 hLoc hT
+  have p_d4 := ih4 hLoc hs
+  have p_d5 := ih5 hLoc ⟨p_d1.2, p_d4.2⟩
+  have p_d6 := ih6 hLoc ⟨hs, p_d5.2⟩
+  exact ⟨.projFieldsUses h1 p_d1.1 h3
+    (fun hp => (ih2 hp hLoc p_d1.2).1)
+    (fun hp => (ih3 hp hLoc (ih2 hp hLoc p_d1.2).2).1) p_d4.1 p_d5.1 p_d6.1, p_d6.2⟩
+
 private theorem derives_restrict_core {W₁ : Nbe.World}
     {nd₀ : U32 → Option expr_ast.Node}
     {sl₀ : U32 → Option level_ast.Univ}
@@ -1881,7 +1979,9 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     intro hLoc ⟨hf, ha⟩
     have p_d1 := ih hLoc ⟨inBaseEnv_push hf.2.2 ha, hf.2.1⟩
     exact ⟨.beta p_d1.1, p_d1.2⟩
-  | succLit h1 => intro _ _; exact ⟨.succLit h1, trivial⟩
+  | stuckApp h1 =>
+    intro _ ⟨hf, ha⟩
+    exact ⟨.stuckApp h1, ⟨hf, ⟨ha, trivial⟩⟩⟩
   | neutralApp h1 =>
     intro _ ⟨hf, ha⟩
     exact ⟨.neutralApp h1, ⟨hf.1, inBaseList_append hf.2 ⟨ha, trivial⟩⟩⟩
@@ -1961,6 +2061,9 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     have p_d2 := ih2 hLoc p_d1.2
     have p_d3 := ih3 hLoc ⟨p_d2.2, hv.2⟩
     exact ⟨.stepProj p_d1.1 p_d2.1 p_d3.1, p_d3.2⟩
+  | stepSucc h1 h2 h3 h4 h5 _ ih =>
+    intro hLoc hv
+    exact ⟨.stepSucc h1 h2 h3 h4 h5 (ih hLoc hv.2.1).1, trivial⟩
   | stepNative h1 h2 h3 _ _ h6 ih1 ih2 =>
     intro hLoc hv
     have p_d1 := ih1 hLoc hv.2.1
@@ -2158,6 +2261,10 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     intro hLoc ⟨hx, hy⟩
     exact ⟨.convProj (fun ht => (ih1 ht hLoc ⟨hx.1, hy.1⟩).1) (fun hf => (ih2 hf hLoc ⟨hy.1, hx.1⟩).1)
       (ih3 hLoc ⟨hx.1, hx.2, hy.2⟩).1, trivial⟩
+  | convStuck _ _ _ ih1 ih2 ih3 =>
+    intro hLoc ⟨hx, hy⟩
+    exact ⟨.convStuck (fun ht => (ih1 ht hLoc ⟨hx.1, hy.1⟩).1) (fun hf => (ih2 hf hLoc ⟨hy.1, hx.1⟩).1)
+      (ih3 hLoc ⟨hx.1, hx.2, hy.2⟩).1, trivial⟩
   | convStrEq h1 h2 =>
     intro _ ⟨h1lt, h2lt⟩
     exact ⟨.convStrEq (hNodeDown h1lt h1) (hNodeDown h2lt h2), trivial⟩
@@ -2309,6 +2416,10 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     have p_d1 := ih1 hLoc hh
     have p_d2 := ih2 hLoc ⟨hh, p_d1.2⟩
     exact ⟨.headProj p_d1.1 p_d2.1, p_d2.2⟩
+  | headStuck _ ih =>
+    intro hLoc hh
+    have p_d := ih hLoc hh
+    exact ⟨.headStuck p_d.1, p_d.2⟩
   | inferBound h1 h2 _ ih =>
     intro hLoc ⟨hσ, he⟩
     have p_d := ih hLoc (inBaseEnv_cell hσ h2)
@@ -2496,13 +2607,7 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     exact ⟨.spineAppIO p_d1.1 h2 p_d2.1 p_d3.1, p_d3.2⟩
   | spineAppFull _ h2 _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 =>
     intro hLoc ⟨hc, hT, ha, hargs⟩
-    have p_d1 := ih1 hLoc hT
-    have p_d2 := ih2 hLoc p_d1.2
-    have p_d3 := ih3 hLoc ha
-    have p_d6 := ih6 hLoc ⟨p_d1.2, ha⟩
-    have p_d7 := ih7 hLoc ⟨inBaseVal_snocApp hc ha, p_d6.2, hargs⟩
-    exact ⟨.spineAppFull p_d1.1 h2 p_d2.1 p_d3.1
-      (fun ht => (ih4 ht hLoc ⟨p_d2.2, p_d3.2⟩).1) (fun hf => (ih5 hf hLoc ⟨p_d3.2, p_d2.2⟩).1) p_d6.1 p_d7.1, p_d7.2⟩
+    exact restrict_spineAppFull_arm hLoc hc hT ha hargs ih1 h2 ih2 ih3 ih4 ih5 ih6 ih7
   | instPi _ ih =>
     intro hLoc ⟨hp, ha⟩
     have p_d := ih hLoc ⟨inBaseEnv_push hp.2.2 ha, hp.2.1⟩
@@ -2548,24 +2653,11 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
   | projPropCheck h1 _ ih => intro hLoc hst; exact ⟨.projPropCheck (hProjOwnerDown _ _ h1) (ih hLoc hst).1, trivial⟩
   | projType _ h2 h3 h4 h5 h6 _ _ _ _ _ h12 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     intro hLoc ⟨hs, hst⟩
-    have p_d1 := ih1 hLoc hst
-    have p_d2 := ih2 hLoc p_d1.2
-    have p_d3 := ih3 hLoc trivial
-    have p_d4 := ih4 hLoc ⟨p_d3.2, inBaseList_take _ p_d1.2.2⟩
-    have p_d5 := ih5 hLoc ⟨hs, p_d4.2⟩
-    have p_d6 := ih6 hLoc p_d5.2
-    have p_d7 := ih7 hLoc p_d6.2
-    exact ⟨.projType p_d1.1 h2 h3 h4 h5 h6 p_d2.1 p_d3.1 p_d4.1 p_d5.1 p_d6.1 h12 p_d7.1 (ih8 hLoc p_d7.2).1, p_d7.2⟩
+    exact restrict_projType_arm hLoc hs hst ih1 h2 h3 h4 h5 h6 ih2 ih3 ih4 ih5 ih6 h12 ih7 ih8
   | projFieldsDone => intro _ ⟨_, hT⟩; exact ⟨.projFieldsDone, hT⟩
   | projFieldsUses h1 _ h3 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
     intro hLoc ⟨hs, hT⟩
-    have p_d1 := ih1 hLoc hT
-    have p_d4 := ih4 hLoc hs
-    have p_d5 := ih5 hLoc ⟨p_d1.2, p_d4.2⟩
-    have p_d6 := ih6 hLoc ⟨hs, p_d5.2⟩
-    exact ⟨.projFieldsUses h1 p_d1.1 h3
-      (fun hp => (ih2 hp hLoc p_d1.2).1)
-      (fun hp => (ih3 hp hLoc (ih2 hp hLoc p_d1.2).2).1) p_d4.1 p_d5.1 p_d6.1, p_d6.2⟩
+    exact restrict_projFieldsUses_arm hLoc hs hT h1 ih1 h3 ih2 ih3 ih4 ih5 ih6
   | projFieldsAvoids h1 _ h3 h4 _ _ ih1 ih2 ih3 =>
     intro hLoc ⟨hs, hT⟩
     have p_d1 := ih1 hLoc hT
@@ -2583,8 +2675,7 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     have h20 := hNodeDown ht h2
     have hch1 := hChildren h10
     have hch2 := hChildren h20
-    have p_d1 := ih1 hLoc ⟨hσ, hch1.1⟩
-    exact ⟨.checkValueLamSame h10 h20 p_d1.1 h4 h5 (ih2 hLoc ⟨inBaseEnv_push hσ (inBaseVal_rigidVar p_d1.2), hch1.2, hch2.2⟩).1, trivial⟩
+    exact restrict_checkValueLamSame_arm hLoc hσ h10 h20 hch1.1 hch1.2 hch2.2 ih1 h4 h5 ih2
   | checkValueLamDiff h1 h2 h3 _ _ _ _ _ _ h10 h11 _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 =>
     intro hLoc ⟨hσ, hv, ht⟩
     have h10' := hNodeDown hv h1

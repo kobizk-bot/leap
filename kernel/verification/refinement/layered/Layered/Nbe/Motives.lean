@@ -116,6 +116,7 @@ mutual
     | projOwner {owner field recv} : CHeadNames node (.proj owner field recv) owner
     | projRecv {owner field recv c} : CValNames node recv c →
         CHeadNames node (.proj owner field recv) c
+    | stuck {fn c} : CValNames node fn c → CHeadNames node (.stuck fn) c
 
   /-- Declaration names reachable from a `CVal` (`sort`, `nat`, `str`, `unused`, and levels
   contribute no names). -/
@@ -491,6 +492,9 @@ mutual
         CHeadRep W L Γ ρ (.proj owner field recv)
           (Metalean.Checker.Value.canonicalProjTerm L.E η (Head.here.map L.pre.sigs)
             sSort c hi ls v ps_raw fieldIdx recv')
+    | stuck {fn fn'} :
+        RepC W L Γ ρ fn fn' →
+        CHeadRep W L Γ ρ (.stuck fn) fn'
 
   /-- Reading of a `CVal` into `Metalean.Expr L.ζ L.ps.length n` in `L.E[Γ]` under combined
   rigid/local assignment `ρ : VarMap L.ζ L.ps.length n`, matching `Metalean.Checker.Value.Val.Rep`
@@ -639,6 +643,9 @@ mutual
     | proj {owner field recv} :
         ValScoped W L Γ ρ recv →
         HeadScoped W L Γ ρ (.proj owner field recv)
+    | stuck {fn} :
+        ValScoped W L Γ ρ fn →
+        HeadScoped W L Γ ρ (.stuck fn)
 
   /-- Scopedness of a `CVal` in `(W, L, Γ, ρ)` WITHOUT assuming the value or its body syntax is
   typed:
