@@ -971,7 +971,7 @@ impl<C: Core> Elab<C> {
     /// like `withDeprecationContextForSyntax stx`. The rest of the block (`dec`'s continuation) is not part of `stx`,
     /// so it is elaborated with the current deprecation checks.
     fn with_deprecation_context_for_do_elem(&mut self, stx: &Syntax, dec: DoCont<C>, f: impl FnOnce(&mut Self, DoCont<C>) -> R<Expr>) -> R<Expr> {
-        if self.deprecated_syntax_of(stx.kind())?.is_none() {
+        if !self.syntax_is_deprecated(stx.kind())? {
             return f(self, dec);
         }
         let check = self.check_deprecated;

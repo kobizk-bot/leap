@@ -661,9 +661,9 @@ pub struct Elab<C: Core> {
     pub may_postpone: bool,
     pub(super) err_to_sorry: bool,
     pub(super) check_deprecated: DeprecationCheck,
-    /// `deprecatedSyntaxExt` of the module's environment: each deprecated syntax kind with its deprecation text, read
-    /// at the first syntax step after the module begins and after each `deprecated_syntax` command.
-    pub(super) deprecated_syntax: Option<rustc_hash::FxHashMap<Name, Option<std::rc::Rc<str>>>>,
+    /// Keys of the module's `deprecatedSyntaxExt`, read at the first syntax step after the module
+    /// begins and after each `deprecated_syntax` command.
+    pub(super) deprecated_syntax: Option<rustc_hash::FxHashSet<Name>>,
     pub(super) tactic_recover: bool,
     /// The ambient Meta context of the tactic runner. Individual tactics can enter a goal's context.
     tactic_lctx: Option<crate::meta::Ctx>,
@@ -2405,7 +2405,7 @@ impl<C: Core> Elab<C> {
         self.with_macro_scope(scope, |me| {
             // `expandMacroReportingDeprecated?` and `reportDeprecatedSyntax`; the expansion and the elaborators then run
             // in `withDeprecationContextForSyntax`.
-            let deprecated = me.deprecated_syntax_of(stx.kind())?.is_some();
+            let deprecated = me.syntax_is_deprecated(stx.kind())?;
             if deprecated {
                 me.lean_check_deprecated_syntax(stx)?;
             }
