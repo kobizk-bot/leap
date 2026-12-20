@@ -1919,6 +1919,32 @@ private theorem quot_s3 {W : World} {fs : Proof.Core.Functions}
     (hsv2 : (EngineRd self1).slotVal val = some (.Neutral (.Const mc mlevels .QuotMk) msp))
     (hmlvls : (EngineRd self1).LvlsReads mlevels mus)
     (hmspR : Reads (EngineRd self1) .spine msp [x0, x1, repVal])
+    (hs3 : (match s2 with
+      | .inl s4 => do
+          let v7 ← nbe.Engine.view { self1 with s := s4 }
+          let s5 ← nbe.View.args v7 sp
+          let s6 ← core.slice.index.Slice.index
+            (core.slice.index.SliceIndexRangeToUsizeSlice nbe.V) s5 { «end» := major_index }
+          let «prefix» ← smallvec.SmallVec.from_slice (ArrayT8.Insts.SmallvecArray nbe.V)
+            nbe.V.Insts.CoreMarkerCopy s6
+          let s7 ← smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref
+            (ArrayT8.Insts.SmallvecArray nbe.V) «prefix»
+          let (r1, self2) ← Proof.Core.major_premise fs { self1 with s := s4 } n levels s7
+          match r1 with
+          | .Ok val1 => do
+              let (r2, self3) ← Proof.Core.checked_type fs self2 val
+              match r2 with
+              | .Ok val2 => do
+                  let (r3, self4) ← Proof.Core.same_family_instance fs self3 val2 val1
+                  match r3 with
+                  | .Ok val3 => ok (.inl (self4, val3))
+                  | .Err e => ok (.inr (.Err e, self4))
+              | .Err e => ok (.inr (.Err e, self3))
+          | .Err e => ok (.inr (.Err e, self2))
+      | .inr s4 =>
+          match s4 with
+          | .inl p => ok (.inr p)
+          | .inr p => ok (.inl p)) = ok s3)
     (hs2Post :
       (∀ s4, s2 = .inl s4 → s4 = self1.s) ∧
       (∀ res1 enX, s2 = .inr (.inl (res1, enX)) →
@@ -1928,32 +1954,7 @@ private theorem quot_s3 {W : World} {fs : Proof.Core.Functions}
           (inhabits = true →
             Evidence W G2.locals o
               (.quotCheck n us (args.take (quotMajor c))
-                (.neutral (.const mc mus .QuotMk) [x0, x1, repVal])))))
-    (hs3 : (match s2 with
-      | .inl s4 => do
-          let self2 := { self1 with s := s4 }
-          let v3 ← nbe.Engine.view self2
-          let s5 ← nbe.View.args v3 sp
-          let s6 ← core.slice.index.Slice.index
-            (core.slice.index.SliceIndexRangeToUsizeSlice nbe.V) s5 { «end» := major_index }
-          let pre ← smallvec.SmallVec.from_slice (ArrayT8.Insts.SmallvecArray nbe.V)
-            nbe.V.Insts.CoreMarkerCopy s6
-          let s7 ← smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref
-            (ArrayT8.Insts.SmallvecArray nbe.V) pre
-          let (r1, self3) ← Proof.Core.major_premise fs self2 n levels s7
-          match r1 with
-          | .Err e => ok (.inr (.Err e, self3))
-          | .Ok val1 => do
-              let (r2, self4) ← Proof.Core.checked_type fs self3 val
-              match r2 with
-              | .Err e => ok (.inr (.Err e, self4))
-              | .Ok val2 => do
-                  let (r3, self5) ← Proof.Core.same_family_instance fs self4 val2 val1
-                  match r3 with
-                  | .Err e => ok (.inr (.Err e, self5))
-                  | .Ok inh => ok (.inl (self5, inh))
-      | .inr (.inl p) => ok (.inr p)
-      | .inr (.inr p) => ok (.inl p)) = ok s3) :
+                (.neutral (.const mc mus .QuotMk) [x0, x1, repVal]))))) :
     (∀ res1 enX, s3 = .inr (res1, enX) →
       ∃ G2 err, res1 = .Err err ∧ EnginePost W G1 Δ self1 enX G2 ∧ FailureIn W G2 Δ enX err) ∧
     (∀ self2 inhabits, s3 = .inl (self2, inhabits) →
@@ -2181,7 +2182,7 @@ theorem quot_step {W : World} {fs : Proof.Core.Functions}
                         -- Step 3 (`s3`): join `s2` with fallback `major_premise` + `checked_type` + `same_family_instance`
                         obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
                         have hs3Post := quot_s3 ih hp1 hlvls hspH hforVs0 hargsB hoA hvsU
-                          hmajVal hm0Mem hm1Sc hm1U0 hsv2 hmlvls hmspR hs2Post hs3
+                          hmajVal hm0Mem hm1Sc hm1U0 hsv2 hmlvls hmspR hs3 hs2Post
                         -- Step 4: apply `f` to `rep :: args[(major_index + 1)..]`
                         cases s3 with
                         | inr p =>
