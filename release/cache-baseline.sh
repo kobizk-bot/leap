@@ -29,9 +29,18 @@ rel=$(ls -d "$work"/leap-*-linux-x86_64)
 # home DIR: a fresh HOME on RELEASE's toolchain set.
 home() { mkdir -p "$1/.cache/leap/toolchains"; ln -s "$rel/toolchain" "$1/.cache/leap/toolchains/leanprover--lean4---v$lean"; }
 leap() { (exec -a leap "$rel/bin/leap-elab" "$@"); }
-# copy FROM TO: FROM's sources and its packages', with their git directories, without builds (packages that are links
-# copied as their files).
-copy() { mkdir "$2"; tar -C "$1" --exclude=./.lake/build --exclude=./.lake/leap --exclude='./.lake/packages/*/.lake' -chf - . | tar -C "$2" -xf -; }
+# copy FROM TO: FROM's sources and its packages' (.lake/packages/NAME, each a directory or a link to one), with their git
+# directories and the links they track, without any build.
+copy() {
+  mkdir "$2"
+  tar -C "$1" --exclude=./.lake -cf - . | tar -C "$2" -xf -
+  local p
+  for p in "$1"/.lake/packages/*; do
+    [ -d "$p" ] || continue
+    mkdir -p "$2/.lake/packages/${p##*/}"
+    tar -C "$(realpath "$p")" --exclude=./.lake -cf - . | tar -C "$2/.lake/packages/${p##*/}" -xf -
+  done
+}
 export HOME=$work/home
 home "$HOME"
 dir=$work/a
