@@ -53,6 +53,7 @@ theorem CHead.Below.mono {k k' : Nat} (hk : k ≤ k') : ∀ {h : CHead}, h.Below
   | .const .., .const => .const
   | .proj .., .proj hr => .proj (CVal.Below.mono hk hr)
   | .stuck _, .stuck hf => .stuck (CVal.Below.mono hk hf)
+  | .letVal _ _, .letVal hv hty => .letVal (CVal.Below.mono hk hv) (CVal.Below.mono hk hty)
 
 theorem CEnv.Below.mono {k k' : Nat} (hk : k ≤ k') : ∀ {σ : CEnv}, σ.Below k → σ.Below k'
   | .mk _ _, .mk h => .mk (fun a ha => CVal.Below.mono hk (h a ha))

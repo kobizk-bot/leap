@@ -839,21 +839,14 @@ theorem footprintClosed {W : World} {g : GenContextC} (hkm : GenKnownMatch W g) 
           · exact .inr (.inr (.letVal hnd hy)))
       · exact .ofKey (.inr (.inl hx))
     · exact .ofKey (.inr (.inr (.letBody hnd hx)))
-  | letFull (wrapped := wrapped) hnd _ _ _ _ _ _ _ _ _ _ _ ihEvT _ _ ihV ihB =>
+  | letFull hnd _ _ _ _ _ _ _ _ _ _ _ ihEvT _ _ ihV ihB =>
     intro c hc
     refine (ihB c hc).mono ?_
     rintro x (hx | hx | hx)
     · exact .ofKey (.inl hx)
     · rcases CEnvNames.of_push hx with hx | hx
-      · cases wrapped with
-        | false =>
-          exact (ihV x hx).of_sub (fun y hy => by
-            rcases hy with hy | hy | hy
-            · exact .inl hy
-            · exact .inr (.inl hy)
-            · exact .inr (.inr (.letVal hnd hy)))
-        | true =>
-          cases hx with
+      · split at hx
+        · cases hx with
           | neuHead hh =>
             cases hh with
             | letVal hv =>
@@ -869,6 +862,11 @@ theorem footprintClosed {W : World} {g : GenContextC} (hkm : GenKnownMatch W g) 
                 · exact .inr (.inl hy)
                 · exact .inr (.inr (.letTy hnd hy)))
           | neuSpine hm _ => cases hm
+        · exact (ihV x hx).of_sub (fun y hy => by
+            rcases hy with hy | hy | hy
+            · exact .inl hy
+            · exact .inr (.inl hy)
+            · exact .inr (.inr (.letVal hnd hy)))
       · exact .ofKey (.inr (.inl hx))
     · exact .ofKey (.inr (.inr (.letBody hnd hx)))
   | inferProj hnd _ _ _ ihS ihV ihP =>

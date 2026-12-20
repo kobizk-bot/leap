@@ -76,6 +76,7 @@ theorem litTag_tagRel {P : Std.U32 → nbe.Class → Prop} {k : TagKind} {c c' :
   | sort | unused | const _ _ | nil => intro _; trivial
   | nat | str => intro h; exact h
   | rigid _ ih | proj _ ih | stuck _ ih => intro h; exact ih h
+  | letVal _ _ ih1 ih2 => intro ⟨ha, hb⟩; exact ⟨ih1 ha, ih2 hb⟩
   | loc _ ih => intro ⟨hf, ha, hb⟩; exact ⟨hf, ih ha, hb⟩
   | cons _ _ ih1 ih2 => intro ⟨ha, hb⟩; exact ⟨ih1 ha, ih2 hb⟩
   | env _ ih => intro e; exact ⟨fun h => ih _ _ h, fun h => ih _ _ h⟩
@@ -811,7 +812,7 @@ theorem Derives.lit_transport {W : World} {g : LitGate} {F : Nat → Prop} {k' :
     obtain ⟨o4, d4⟩ := ih4 hΔ ⟨litEnvFor_letVal h1 hin.1, lv⟩
     obtain ⟨o5, d5⟩ := ih5 hΔ ⟨litEnvFor_letTy h1 hin.1, lt⟩
     obtain ⟨o8, d8⟩ := ih8 hΔ ⟨litEnvFor_letVal h1 hin.1, lv⟩
-    have ob : LitVal W₂ g F (if wrapped then .neutral (.letVal _ _) [] else _) := by
+    have ob : LitVal W g F (if wrapped then .neutral (.letVal _ _) [] else _) := by
       cases wrapped with
       | false => exact o8
       | true => exact ⟨⟨o8, o5⟩, trivial⟩

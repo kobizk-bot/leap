@@ -698,7 +698,7 @@ theorem mask_below {W₀ : World} {S_new : Std.U32 → Bool} {F_ok : Nat → Pro
       (fun v _ => (maskVal W₀ S_new F_ok v).Below k)
       (fun h _ => (maskHead W₀ S_new F_ok h).Below k)
       (fun σ _ => (maskEnv W₀ S_new F_ok σ).Below k)
-      ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ v hb
+      ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ v hb
     · intro h args _ _ ihh iha
       exact .neutral ihh (fun a ha => by
         rw [maskSpine_eq_map] at ha
@@ -3758,9 +3758,9 @@ private theorem strengthen_letFull
             Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.eval σ v x)))
     (ih8 : ∀ {Δ₀ : Ctx},
       LocalsSubClosed W₀ S_new F_ok Δ₀ Δ →
-        CleanInputs W₀ S_new F_ok (Form.infer Grade.full (σ.push (if wrapped then .neutral (.letVal x tv) [] else x)) b τ) →
-          CleanOutputs W₀ S_new F_ok (Form.infer Grade.full (σ.push (if wrapped then .neutral (.letVal x tv) [] else x)) b τ) ∧
-            Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.infer Grade.full (σ.push (if wrapped then .neutral (.letVal x tv) [] else x)) b τ)))
+        CleanInputs W₀ S_new F_ok (Form.infer Grade.full (σ.push (if wrapped then .neutral (.letVal x tv) List.nil else x)) b τ) →
+          CleanOutputs W₀ S_new F_ok (Form.infer Grade.full (σ.push (if wrapped then .neutral (.letVal x tv) List.nil else x)) b τ) ∧
+            Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.infer Grade.full (σ.push (if wrapped then .neutral (.letVal x tv) List.nil else x)) b τ)))
     {Δ₀ : Ctx}
     (hLoc : LocalsSubClosed W₀ S_new F_ok Δ₀ Δ)
     (hin : CleanInputs W₀ S_new F_ok (Form.infer Grade.full σ e τ)) :
@@ -3781,7 +3781,7 @@ private theorem strengthen_letFull
   obtain ⟨cvt, d3⟩ := ih3 hLoc ⟨cleanEnvFor_letVal h1' hin.1, hv⟩
   obtain ⟨ctv, d4⟩ := ih4 hLoc ⟨cleanEnvFor_letTy h1' hin.1, ht⟩
   obtain ⟨cx, d7⟩ := ih7 hLoc ⟨cleanEnvFor_letVal h1' hin.1, hv⟩
-  have cb : CleanVal W₀ S_new F_ok (if wrapped then .neutral (.letVal x tv) [] else x) := by
+  have cb : CleanVal W₀ S_new F_ok (if wrapped then .neutral (.letVal x tv) List.nil else x) := by
     cases wrapped with
     | false => exact cx
     | true => exact ⟨⟨cx, ctv⟩, trivial⟩
