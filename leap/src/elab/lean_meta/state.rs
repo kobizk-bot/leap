@@ -2845,7 +2845,10 @@ fn base_of<'m, C: Core>(
 ) -> R<Base<'m>> {
     let floor_maps_empty = maps_empty(rt.host.sync.versions[floor].context());
     let mut sibling = false;
-    for &i in rt.host.sync.live_versions.iter().rev() {
+    let mut live_pos = rt.host.sync.live_versions.len();
+    while live_pos > 0 {
+        live_pos -= 1;
+        let i = rt.host.sync.live_versions[live_pos];
         if i > top { continue; }
         if i < floor { break; }
         // Defer a universal match against a map-empty floor when newer versions sit above it,
@@ -3936,7 +3939,7 @@ mod pa_tests {
         let mk_mctx = |d: usize| -> Obj<super::lean::MetavarContext> {
             Obj::<super::lean::MetavarContext>::new(
                 Obj::small(d), Obj::small(0), Obj::small(0), Obj::small(0),
-                empty_map(), empty_map(), empty_map(), empty_map(), empty_map(), empty_map(), empty_map(), Obj::none(),
+                empty_map(), empty_map(), empty_map(), empty_map(), empty_map(), empty_map(), empty_map(),
             )
         };
         let mk_ver = |obj: Obj<super::lean::MetavarContext>| -> Version<std::rc::Rc<crate::meta::Point>> {
@@ -3952,6 +3955,7 @@ mod pa_tests {
                 depth: 0,
                 declared: IdSet::default(),
                 renamed: Default::default(),
+                clamped: false,
             }
         };
 

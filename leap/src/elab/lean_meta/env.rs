@@ -5876,7 +5876,7 @@ lean_rt::prim! {
                         .and_then(|h| h.ir_loaded.get(k).copied())
                         .unwrap_or(false);
                     let in_extra = (ir_loaded || rt.elab().m.st_ref().names.is_private(c))
-                        && (extra_owner(rt, decl_name).is_some() || build_ir_owner(rt, module, decl_name).is_some());
+                        && (extra_owner(rt, decl_name).is_some() || build_ir_owner(rt, module, decl_name, c).is_some());
                     if !in_extra {
                         return Ok(None);
                     }
@@ -6088,7 +6088,10 @@ fn imported_extra_mod_idx<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>) -> R<Option<us
     imported(rt, module)?;
     match extra_owner(rt, n) {
         Some(i) => Ok(rt.host.exts.headers[&module.0].image_pos.get(&i).copied()),
-        None => Ok(build_ir_owner(rt, module, n)),
+        None => {
+            let c = super::syntax::native_name_ref(&mut rt.host, n);
+            Ok(build_ir_owner(rt, module, n, c))
+        }
     }
 }
 

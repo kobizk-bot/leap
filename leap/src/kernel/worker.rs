@@ -9711,9 +9711,9 @@ mod tests {
         let mut k2 = BuildKernel::connect(&s2_name).unwrap();
         let c1 = Const { name: st.names.of("A1"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
         let c2 = Const { name: st.names.of("A2"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
-        k1.begin_module(NativeModule { index: 0, name: "M1".into(), imports: Vec::new(), partial_axioms: Vec::new() }).unwrap();
+        k1.begin_module(NativeModule { index: 0, name: "M1".into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: false, expose_private_of: Vec::new(), unexposed_defs: Vec::new() }).unwrap();
         k1.check(&st, &env, &[&c1]).unwrap();
-        k2.begin_module(NativeModule { index: 1, name: "M2".into(), imports: Vec::new(), partial_axioms: Vec::new() }).unwrap();
+        k2.begin_module(NativeModule { index: 1, name: "M2".into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: false, expose_private_of: Vec::new(), unexposed_defs: Vec::new() }).unwrap();
         k2.check(&st, &env, &[&c2]).unwrap();
         let active_threads = threads_of();
         assert!(active_threads >= baseline_threads + 2, "expected at least two session threads (baseline={baseline_threads}, active={active_threads})");
@@ -9739,7 +9739,7 @@ mod tests {
         assert_eq!(ep3.slot, 1, "re-opened session should reuse dormant slot 1");
         let mut k3 = BuildKernel::connect(&s3_name).unwrap();
         let c3 = Const { name: st.names.of("A3"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
-        k3.begin_module(NativeModule { index: 2, name: "M3".into(), imports: Vec::new(), partial_axioms: Vec::new() }).unwrap();
+        k3.begin_module(NativeModule { index: 2, name: "M3".into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: false, expose_private_of: Vec::new(), unexposed_defs: Vec::new() }).unwrap();
         k3.check(&st, &env, &[&c3]).unwrap();
         drop(k3);
         drop(base);
