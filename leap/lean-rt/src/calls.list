@@ -571,3 +571,6 @@ _private.Lean.Environment.0.Lean.EnvExtension.getStateImpl._redArg as env_ext_st
 Leap.scopeExposes as scope_exposes
 _private.Lean.Meta.Tactic.Simp.Main.0.Lean.Meta.Simp.recordSimpUses as record_simp_uses
 Lean.NameSet.ofArray as name_set_of_array
+Leap.extendLibraryTree as extend_library_tree
+Lean.Meta.LibrarySearch.libSearchFindDecls as library_search_find_decls
+Leap.logLibraryFailures as log_library_failures

@@ -63,18 +63,6 @@ fn escaped(out: &mut String, s: &str) {
     }
 }
 
-/// A level's constructor index.
-fn level_kind(v: LevelView) -> usize {
-    match v {
-        LevelView::Zero => 0,
-        LevelView::Succ(_) => 1,
-        LevelView::Max(_) => 2,
-        LevelView::Imax(_) => 3,
-        LevelView::Param(_) => 4,
-        LevelView::Mvar(_) => 5,
-    }
-}
-
 impl<C: Core> Printer<'_, C> {
     /// The children of `max` or `imax`.
     fn max_args<'l>(&mut self, v: LevelView<'l>) -> R<(Ref<'l, lean::Level>, Ref<'l, lean::Level>)> {
@@ -113,7 +101,7 @@ impl<C: Core> Printer<'_, C> {
                 self.level(l, true)?;
             }
             LevelView::Param(p) => { let n = p.field0(self.rt)?; name(&mut self.out, n, false); }
-            LevelView::Mvar(m) => { self.out.push('?'); let n = m.field0(self.rt)?; name(&mut self.out, n, false); }
+            LevelView::Mvar(m) => { self.out.push('?'); let n = inspect_level_id(self.rt, m)?; name(&mut self.out, n, false); }
             LevelView::Zero => unreachable!("zero prints as its offset"),
         }
         if parens { self.out.push(')'); }

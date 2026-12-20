@@ -46,7 +46,7 @@ impl<C: Core> Meta<C> {
         let floor = el.m.level_floor();
         let (lctx, transparency, depth) = (el.m.lctx(), el.m.transparency(), el.m.mctx_depth());
         let result = self.core_run(core, kind, |m| m.run_tactic(f, tactic, reference, goals));
-        self.rt.host.sync.resume(caller);
+        state::resume(&mut self.rt, caller);
         let el = self.rt.elab();
         el.m.set_mctx_depth(depth);
         el.m.set_level_floor(floor);
