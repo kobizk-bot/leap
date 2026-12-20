@@ -4180,6 +4180,8 @@ mod tests {
 
     #[test]
     fn plan_bin_round_trips_standalone_natives() {
+        use super::{Natives, Plan, StandaloneNativePkg};
+        use std::path::PathBuf;
         let s_empty = StandaloneNativePkg {
             dir: PathBuf::from("/tmp/pkg-a"),
             rel_config_file: "lakefile.lean".into(),
