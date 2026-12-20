@@ -21,12 +21,12 @@
 //! A build reads its list's ranges at its start, in pieces of up to 8 MiB on parallel threads (all joined before
 //! returning, never left running across `fork`), before it maps any of them. Before launching the parallel readers for
 //! a large list, it probes one 4 KiB page from each piece; if every probed page returns within [`WARM_PROBE_LIMIT`]
-//! the working set is already resident in the OS page cache and the redundant `read_at` copies are skipped, while the
-//! first slow page stops probing and starts the full parallel read. When a valid project list is used it is kept as it
-//! is. A list it cannot read whole, or with a listed file that is gone, is no longer a regular file, or has another
-//! size, device or inode (leap replaces its files by renaming a new one into place), it does not use. Reading only
-//! fills the page cache, so a list costs reads and never changes what the build does. A list no build has used for
-//! [`KEEP`] is removed.
+//! the working set is already resident in the OS page cache and the redundant `read_at` copies are skipped. A single
+//! slow probe on a multi-page piece re-checks that piece's tail page, and a slow tail check or second slow probe stops
+//! probing and starts the full parallel read. When a valid project list is used it is kept as it is. A list it cannot
+//! read whole, or with a listed file that is gone, is no longer a regular file, or has another size, device or inode
+//! (leap replaces its files by renaming a new one into place), it does not use. Reading only fills the page cache, so
+//! a list costs reads and never changes what the build does. A list no build has used for [`KEEP`] is removed.
 
 #![forbid(unsafe_code)]
 
@@ -52,7 +52,8 @@ const READ_THREADS: usize = 16;
 const WARM_PROBE_MIN_TOTAL: u64 = 1 << 20;
 
 /// Single-page `read_at` latency bound: warm DRAM page cache reads take ~0.3–5 µs, while cold disk/NVMe
-/// reads take ~100–2,000 µs. Any probe at or above this limit falls back to full parallel prefetch.
+/// reads take ~100–2,000 µs. One probe at or above this limit is re-checked on its piece's tail page, and a
+/// slow tail check or second slow probe falls back to full parallel prefetch.
 const WARM_PROBE_LIMIT: std::time::Duration = std::time::Duration::from_micros(25);
 
 /// Bit 63 of a Linux `/proc/PID/pagemap` entry: the page is present in this process's page tables.
