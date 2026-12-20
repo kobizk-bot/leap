@@ -1383,7 +1383,7 @@ pub(super) struct DepKernelCache {
 }
 
 pub(super) const WS_MANIFEST_FILE: &str = "ws-manifest.bin";
-pub(super) const WS_MANIFEST_VERSION: u32 = 2;
+pub(super) const WS_MANIFEST_VERSION: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct WsKernelManifestEntry {
@@ -1398,6 +1398,9 @@ pub(super) struct WsKernelManifest {
     pub(super) version: u32,
     pub(super) dep_count: usize,
     pub(super) dep_sections_hash: crate::artifact::Hash,
+    /// The base's identity: its modules' artifact hashes in order ([`super::deps::DependencySet::key_of`]), which bind
+    /// what its kernel sections alone do not (module data, import flags, partial axioms).
+    pub(super) base_artifacts: crate::artifact::Hash,
     pub(super) modules: Vec<WsKernelManifestEntry>,
 }
 
@@ -2105,10 +2108,12 @@ impl<'a> Zygote<'a> {
                 .map(|&(k, h, _)| (k, self.layout.names[k].as_str(), h))
                 .collect();
             let dep_secs = fallback_dep.expected_sections();
-            let cache_key = ws_kernel_image_key(dep_secs, &key_items);
+            let base_artifacts = self.base_artifacts(dep_secs.len());
+            let cache_key = base_artifacts.map(|base| ws_kernel_image_key(dep_secs, &base, &key_items));
             let prefix_indices: Vec<usize> = ws_prefix.iter().map(|&(k, _, _)| k).collect();
             let ws_root = super::cache::ws_kernel_root(cache_source);
-            if let Some((dir, lease_file)) = super::cache::try_lease_existing(&ws_root, &cache_key)
+            if let Some(cache_key) = cache_key
+                && let Some((dir, lease_file)) = super::cache::try_lease_existing(&ws_root, &cache_key)
                 && let Ok(sec_bytes) = fs::read(dir.join(super::driver::KERNEL_SECTIONS_FILE))
                 && let Some(ws_sections) = super::driver::decode_kernel_sections(&sec_bytes)
                 && validate_ws_sections_structure(&ws_sections, dep_secs, &prefix_indices)
@@ -2394,11 +2399,22 @@ impl<'a> Zygote<'a> {
         }
     }
 
+    /// The identity of modules `0..n`, the base a kernel image is over ([`base_identity`]).
+    fn base_artifacts(&mut self, n: usize) -> Option<crate::artifact::Hash> {
+        let (deps, set_hashes) = (self.layout.deps, self.cache.as_ref().map(|c| c.set_hashes));
+        base_identity(n, deps, set_hashes, |j| self.built_artifact(j))
+    }
+
     /// The artifact of published module `j`, from its checkpoint: none for one without (a module that failed).
     fn published_artifact(&mut self, j: usize) -> Option<crate::artifact::Hash> {
         if j < self.layout.deps {
             return self.cache.as_ref().map(|c| c.set_hashes[j]);
         }
+        self.built_artifact(j)
+    }
+
+    /// The artifact of module `j`, which this build built (`j` past the set's), from its checkpoint.
+    fn built_artifact(&mut self, j: usize) -> Option<crate::artifact::Hash> {
         if let Some(hash) = self.published[j] { return hash; }
         let row = self.stripe.load(j, false).expect("a published module's checkpoint");
         let hash = row["artifact"].as_str().map(|hex| crate::artifact::of_hex(hex).expect("an artifact hash"));
@@ -4568,10 +4584,12 @@ impl<'a> Zygote<'a> {
         }
         let mut manifest_modules: Vec<WsKernelManifestEntry> = by_idx.into_values().collect();
         manifest_modules.sort_unstable_by_key(|e| e.index);
+        let Some(base_artifacts) = self.base_artifacts(dep_end) else { return };
         let manifest = WsKernelManifest {
             version: WS_MANIFEST_VERSION,
             dep_count: dep_end,
             dep_sections_hash: hash_dep_sections(dep_sections),
+            base_artifacts,
             modules: manifest_modules,
         };
         if !validate_ws_sections_for_capture(&installed, dep_end, &prefix_artifacts, &manifest, &self.cx.artifacts) {
@@ -4581,7 +4599,7 @@ impl<'a> Zygote<'a> {
         let key_items: Vec<(usize, &str, crate::artifact::Hash)> = manifest.modules.iter()
             .map(|e| (e.index as usize, e.name.as_str(), e.artifact))
             .collect();
-        let cache_key = ws_kernel_image_key(dep_sections, &key_items);
+        let cache_key = ws_kernel_image_key(dep_sections, &base_artifacts, &key_items);
         let ws_root = super::cache::ws_kernel_root(&cache_source);
         if super::cache::snapshot_complete(&ws_root.join(&cache_key), &cache_key) {
             return;
@@ -5715,20 +5733,39 @@ fn validate_dep_sections(
     validate_dep_sections_with(sections, dep_end, |i| artifacts.kernel_hash(i))
 }
 
+/// The identity of modules `0..n`, the base a kernel image is over: their artifacts' hashes in order, as
+/// [`super::deps::DependencySet::key_of`] makes it. The first `deps` are the set's, whose hashes `set_hashes` are (the
+/// environment holds no artifact of them); the others this build built, whose artifact `built` gives. None when one has
+/// none.
+fn base_identity(n: usize, deps: usize, set_hashes: Option<&[crate::artifact::Hash]>,
+    mut built: impl FnMut(usize) -> Option<crate::artifact::Hash>) -> Option<crate::artifact::Hash>
+{
+    let mut h = blake3::Hasher::new();
+    for k in 0..n {
+        let artifact = if k < deps { set_hashes?.get(k).copied()? } else { built(k)? };
+        h.update(&artifact);
+    }
+    Some(*h.finalize().as_bytes())
+}
+
 /// Minimum number of cached workspace modules before caching a workspace-prefix kernel image.
 const MIN_WS_KERNEL_IMAGE_MODULES: usize = 16;
 
+/// The key of the workspace kernel image over the base whose kernel sections are `dep_sections` and whose artifacts'
+/// identity is `base_artifacts`, of the workspace modules `prefix` (slot, name, artifact).
 fn ws_kernel_image_key(
     dep_sections: &[(u32, crate::artifact::Hash)],
+    base_artifacts: &crate::artifact::Hash,
     prefix: &[(usize, &str, crate::artifact::Hash)],
 ) -> String {
     let mut h = blake3::Hasher::new();
-    h.update(b"leap-ws-kernel-image-v1\0");
+    h.update(b"leap-ws-kernel-image-v2\0");
     h.update(&(dep_sections.len() as u64).to_le_bytes());
     for &(idx, hash) in dep_sections {
         h.update(&idx.to_le_bytes());
         h.update(&hash);
     }
+    h.update(base_artifacts);
     h.update(&(prefix.len() as u64).to_le_bytes());
     for &(k, name, hash) in prefix {
         h.update(&(k as u32).to_le_bytes());
@@ -6446,6 +6483,7 @@ fn resolve_kernel_baseline_with(
 pub(super) fn select_reusable_ws_kernel(
     cache_source: &Path,
     dep_sections: &[(u32, crate::artifact::Hash)],
+    base_artifacts: &crate::artifact::Hash,
     layout: &Layout,
     selected: &[bool],
     precomputed: &PrecomputedUserCache,
@@ -6471,7 +6509,7 @@ pub(super) fn select_reusable_ws_kernel(
     if !uncached_selected || cached_needed_count < MIN_WS_KERNEL_IMAGE_MODULES {
         return None;
     }
-    find_ws_kernel(cache_source, dep_sections, &selected_by_name, MIN_WS_KERNEL_IMAGE_MODULES)
+    find_ws_kernel(cache_source, dep_sections, base_artifacts, &selected_by_name, MIN_WS_KERNEL_IMAGE_MODULES)
 }
 
 /// A full hit lets the CLI pack a single edit's entire common prefix or
@@ -6485,18 +6523,20 @@ pub(crate) fn covers_workspace_hits(
     let Some(sections) = super::driver::try_read_dep_kernel_sections(base, &source) else { return false };
     let selected = hits.iter().map(|&(name, e)| (name, Some(e.artifact)))
         .chain(misses.iter().map(|&name| (name, None))).collect();
-    find_ws_kernel(&source, &sections, &selected, hits.len()).is_some()
+    find_ws_kernel(&source, &sections, &base.key(), &selected, hits.len()).is_some()
 }
 
 pub(super) fn build_dep_kernel_manifest(
     dep_count: usize,
     dep_sections: &[(u32, crate::artifact::Hash)],
+    base_artifacts: &crate::artifact::Hash,
     modules: impl Iterator<Item = (u32, String, crate::artifact::Hash, crate::artifact::Hash)>,
 ) -> WsKernelManifest {
     WsKernelManifest {
         version: WS_MANIFEST_VERSION,
         dep_count,
         dep_sections_hash: hash_dep_sections(dep_sections),
+        base_artifacts: *base_artifacts,
         modules: modules
             .map(|(index, name, artifact, kernel_hash)| WsKernelManifestEntry { index, name, artifact, kernel_hash })
             .collect(),
@@ -6552,6 +6592,7 @@ fn build_dep_kernel_manifest_with(
     let manifest = build_dep_kernel_manifest(
         toolchain_len,
         &installed[..toolchain_len],
+        &super::deps::DependencySet::key_of(&base_hashes[..toolchain_len]),
         (toolchain_len..dep_end).filter_map(|k| {
             let art_hash = if k < layout_deps { base_hashes[k] } else { dep_hashes[k - layout_deps] };
             let k_hash = kernel_hash(k)?;
@@ -6565,9 +6606,12 @@ fn build_dep_kernel_manifest_with(
         .then_some(manifest)
 }
 
+/// A cached workspace kernel image over the base whose kernel sections are `dep_sections` and whose artifacts' identity is
+/// `base_artifacts` ([`super::deps::DependencySet::key_of`]), covering the selected modules `selected_by_name`.
 pub(super) fn find_ws_kernel(
     cache_source: &Path,
     dep_sections: &[(u32, crate::artifact::Hash)],
+    base_artifacts: &crate::artifact::Hash,
     selected_by_name: &rustc_hash::FxHashMap<&str, Option<crate::artifact::Hash>>,
     min_matches: usize,
 ) -> Option<PreselectedWsKernel> {
@@ -6575,14 +6619,17 @@ pub(super) fn find_ws_kernel(
         &super::cache::ws_kernel_root(cache_source),
         KernelImageKeys::workspace(),
         dep_sections,
+        base_artifacts,
         selected_by_name,
         min_matches,
     )
 }
 
+/// [`find_ws_kernel`] for a dependency set's kernel image over the toolchain.
 pub(super) fn find_dep_kernel(
     cache_source: &Path,
     dep_sections: &[(u32, crate::artifact::Hash)],
+    base_artifacts: &crate::artifact::Hash,
     selected_by_name: &rustc_hash::FxHashMap<&str, Option<crate::artifact::Hash>>,
     min_matches: usize,
 ) -> Option<PreselectedWsKernel> {
@@ -6590,6 +6637,7 @@ pub(super) fn find_dep_kernel(
         &super::cache::cache_root(cache_source),
         KernelImageKeys::dependencies(),
         dep_sections,
+        base_artifacts,
         selected_by_name,
         min_matches,
     )
@@ -6599,6 +6647,7 @@ fn find_covering_kernel_in(
     root: &Path,
     keys: KernelImageKeys,
     dep_sections: &[(u32, crate::artifact::Hash)],
+    base_artifacts: &crate::artifact::Hash,
     selected_by_name: &rustc_hash::FxHashMap<&str, Option<crate::artifact::Hash>>,
     min_matches: usize,
 ) -> Option<PreselectedWsKernel> {
@@ -6618,6 +6667,7 @@ fn find_covering_kernel_in(
         if manifest.version != WS_MANIFEST_VERSION
             || manifest.dep_count != dep_sections.len()
             || manifest.dep_sections_hash != dep_hash
+            || manifest.base_artifacts != *base_artifacts
         {
             continue;
         }
@@ -6666,13 +6716,14 @@ fn find_covering_kernel_in(
 pub(super) fn select_reusable_ws_kernel_for_lsp(
     cache_source: &Path,
     dep_sections: &[(u32, crate::artifact::Hash)],
+    base_artifacts: &crate::artifact::Hash,
     extra: &[super::deps::Module],
 ) -> Option<PreselectedWsKernel> {
     if extra.len() < MIN_WS_KERNEL_IMAGE_MODULES {
         return None;
     }
     let extra_by_name = extra.iter().map(|m| (m.header.module.as_str(), Some(m.hash))).collect();
-    find_ws_kernel(cache_source, dep_sections, &extra_by_name, MIN_WS_KERNEL_IMAGE_MODULES)
+    find_ws_kernel(cache_source, dep_sections, base_artifacts, &extra_by_name, MIN_WS_KERNEL_IMAGE_MODULES)
 }
 
 fn publish_ws_kernel_image_file(
@@ -6828,9 +6879,13 @@ mod tests {
         all_sections.push((4, [0x44u8; 32]));
         all_sections.push((2, [0x22u8; 32]));
         all_sections.push((3, [0x33u8; 32]));
+        // The toolchain's artifacts, whose identity the image binds beside their kernel sections.
+        let tc_artifacts = [[0x0au8; 32], [0x0bu8; 32]];
+        let tc_key = super::super::deps::DependencySet::key_of(&tc_artifacts);
         let manifest = build_dep_kernel_manifest(
             tc_sections.len(),
             &tc_sections,
+            &tc_key,
             [
                 (2u32, "Mathlib.A".to_string(), [0xa2u8; 32], [0x22u8; 32]),
                 (3u32, "Mathlib.B".to_string(), [0xa3u8; 32], [0x33u8; 32]),
@@ -6849,21 +6904,23 @@ mod tests {
         wanted.insert("Mathlib.A", Some([0xa2u8; 32]));
         wanted.insert("Mathlib.C", Some([0xa4u8; 32]));
         wanted.insert("App.Main", None);
-        assert!(find_dep_kernel(&export_src, &tc_sections, &wanted, 2).is_none());
+        assert!(find_dep_kernel(&export_src, &tc_sections, &tc_key, &wanted, 2).is_none());
         publish_kernel_image_file(&export_src, &key, &src_img, &all_sections, Some(&manifest)).unwrap();
-        let found = find_dep_kernel(&export_src, &tc_sections, &wanted, 2)
+        let found = find_dep_kernel(&export_src, &tc_sections, &tc_key, &wanted, 2)
             .expect("covering dependency kernel image must match subset");
+        // A toolchain with the same kernel sections but other artifacts (other module data or import flags) does not.
+        assert!(find_dep_kernel(&export_src, &tc_sections, &[0xeeu8; 32], &wanted, 2).is_none());
         assert_eq!(found.cache_key, key);
         assert_eq!(found.manifest.modules.len(), 3);
 
         // Unbuilt module colliding with an image module name must disqualify the image.
         wanted.insert("Mathlib.B", None);
-        assert!(find_dep_kernel(&export_src, &tc_sections, &wanted, 2).is_none());
+        assert!(find_dep_kernel(&export_src, &tc_sections, &tc_key, &wanted, 2).is_none());
 
         // Mismatched artifact hash must disqualify the image.
         wanted.remove("Mathlib.B");
         wanted.insert("Mathlib.A", Some([0xffu8; 32]));
-        assert!(find_dep_kernel(&export_src, &tc_sections, &wanted, 2).is_none());
+        assert!(find_dep_kernel(&export_src, &tc_sections, &tc_key, &wanted, 2).is_none());
 
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&dir);
@@ -7119,19 +7176,35 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A base's identity is its artifacts' in order: the set's for its slots, which the environment holds none of, and
+    /// the build's for those it built; none when one has no artifact.
+    #[test]
+    fn a_base_is_its_set_and_built_artifacts_in_order() {
+        let set = [[1u8; 32], [2; 32], [3; 32]];
+        let built = |k: usize| match k { 3 => Some([4u8; 32]), 4 => Some([5; 32]), _ => panic!("slot {k} is the set's") };
+        let all = [[1u8; 32], [2; 32], [3; 32], [4; 32], [5; 32]];
+        assert_eq!(base_identity(5, 3, Some(&set), built), Some(super::super::deps::DependencySet::key_of(&all)));
+        assert_eq!(base_identity(3, 3, Some(&set), built), Some(super::super::deps::DependencySet::key_of(&set)));
+        assert_eq!(base_identity(5, 3, Some(&set), |k| (k == 3).then_some([4u8; 32])), None, "a built module without an artifact");
+        assert_eq!(base_identity(2, 3, None, built), None, "no set's hashes");
+    }
+
     #[test]
     fn ws_kernel_image_key_commits_to_deps_indices_names_and_hashes() {
         let d0 = [(0u32, [0x01u8; 32]), (1u32, [0x02u8; 32])];
         let h2 = [0x12u8; 32];
         let h3 = [0x13u8; 32];
-        let k_base = ws_kernel_image_key(&d0, &[(2, "Ws.A", h2), (3, "Ws.B", h3)]);
+        let base = [0x0b; 32];
+        let k_base = ws_kernel_image_key(&d0, &base, &[(2, "Ws.A", h2), (3, "Ws.B", h3)]);
         assert!(KernelImageKeys::workspace().matches(&k_base));
-        assert_eq!(k_base, ws_kernel_image_key(&d0, &[(2, "Ws.A", h2), (3, "Ws.B", h3)]));
+        assert_eq!(k_base, ws_kernel_image_key(&d0, &base, &[(2, "Ws.A", h2), (3, "Ws.B", h3)]));
+        // The same kernel sections over a base of other artifacts.
+        assert_ne!(k_base, ws_kernel_image_key(&d0, &[0x0c; 32], &[(2, "Ws.A", h2), (3, "Ws.B", h3)]));
         // Changing dep hash, module index, module name, or artifact hash changes the key.
-        assert_ne!(k_base, ws_kernel_image_key(&[(0, [0x99; 32]), (1, [0x02; 32])], &[(2, "Ws.A", h2), (3, "Ws.B", h3)]));
-        assert_ne!(k_base, ws_kernel_image_key(&d0, &[(2, "Ws.A", h2), (4, "Ws.B", h3)]));
-        assert_ne!(k_base, ws_kernel_image_key(&d0, &[(2, "Ws.A", h2), (3, "Ws.C", h3)]));
-        assert_ne!(k_base, ws_kernel_image_key(&d0, &[(2, "Ws.A", h2), (3, "Ws.B", [0x99; 32])]));
+        assert_ne!(k_base, ws_kernel_image_key(&[(0, [0x99; 32]), (1, [0x02; 32])], &base, &[(2, "Ws.A", h2), (3, "Ws.B", h3)]));
+        assert_ne!(k_base, ws_kernel_image_key(&d0, &base, &[(2, "Ws.A", h2), (4, "Ws.B", h3)]));
+        assert_ne!(k_base, ws_kernel_image_key(&d0, &base, &[(2, "Ws.A", h2), (3, "Ws.C", h3)]));
+        assert_ne!(k_base, ws_kernel_image_key(&d0, &base, &[(2, "Ws.A", h2), (3, "Ws.B", [0x99; 32])]));
     }
 
     #[test]
@@ -7453,6 +7526,7 @@ mod tests {
             version: WS_MANIFEST_VERSION,
             dep_count: 1,
             dep_sections_hash: hash_dep_sections(&sections[..1]),
+            base_artifacts: [0x01; 32],
             modules: vec![WsKernelManifestEntry {
                 index: 1,
                 name: "Ws.A".into(),
@@ -7460,7 +7534,7 @@ mod tests {
                 kernel_hash: [0x22; 32],
             }],
         };
-        let key = ws_kernel_image_key(&sections[..1], &[(1, "Ws.A", [0xaa; 32])]);
+        let key = ws_kernel_image_key(&sections[..1], &[0x01; 32], &[(1, "Ws.A", [0xaa; 32])]);
         publish_ws_kernel_image_file(&export_src, &key, &src_img, &sections, &manifest).unwrap();
         fs::remove_file(&src_img).unwrap();
         let (snap_dir, _lease) = super::super::cache::try_lease_existing(&ws_root, &key).expect("leased ws kernel image");
@@ -7483,6 +7557,7 @@ mod tests {
         let _ = fs::remove_dir_all(&ws_root);
 
         let dep_sections = vec![(0u32, [0x01u8; 32]), (1u32, [0x02u8; 32])];
+        let base_artifacts = [0x0bu8; 32];
         let n_shared = MIN_WS_KERNEL_IMAGE_MODULES;
         // Build a cached superset image containing: Extra (idx 2), Shared0..Shared15 (idx 3..19), Extra2 (idx 19).
         let mut ws_entries = Vec::new();
@@ -7511,11 +7586,12 @@ mod tests {
             version: WS_MANIFEST_VERSION,
             dep_count: 2,
             dep_sections_hash: hash_dep_sections(&dep_sections),
+            base_artifacts,
             modules: ws_entries.clone(),
         };
         let src_img = dir.join("ws.image");
         fs::write(&src_img, b"fake-img").unwrap();
-        let key = ws_kernel_image_key(&dep_sections, &[]);
+        let key = ws_kernel_image_key(&dep_sections, &base_artifacts, &[]);
         let foreign = other_image_version(&key);
         publish_ws_kernel_image_file(&export_src, &foreign, &src_img, &sections, &manifest).unwrap();
         assert!(!has_ws_kernel_candidates(&export_src));
@@ -7584,11 +7660,13 @@ mod tests {
         };
         // 1. Superset hit succeeds even with non-ascending sections.bin replay order and shifted indices.
         let pre = mk_hits(None);
-        assert!(select_reusable_ws_kernel(&export_src, &dep_sections, &layout, &selected, &pre).is_none());
+        assert!(select_reusable_ws_kernel(&export_src, &dep_sections, &base_artifacts, &layout, &selected, &pre).is_none());
         publish_ws_kernel_image_file(&export_src, &key, &src_img, &sections, &manifest).unwrap();
         assert!(has_ws_kernel_candidates(&export_src));
-        let chosen = select_reusable_ws_kernel(&export_src, &dep_sections, &layout, &selected, &pre)
+        let chosen = select_reusable_ws_kernel(&export_src, &dep_sections, &base_artifacts, &layout, &selected, &pre)
             .expect("sibling should reuse superset ws kernel image");
+        // A base with the same kernel sections but other artifacts does not.
+        assert!(select_reusable_ws_kernel(&export_src, &dep_sections, &[0xee; 32], &layout, &selected, &pre).is_none());
         assert_eq!(chosen.cache_key, key);
         assert_eq!(chosen.manifest.modules.len(), n_shared + 2);
 
@@ -7597,20 +7675,20 @@ mod tests {
         let mut wanted: rustc_hash::FxHashMap<_, _> = layout.names[2..2 + n_shared].iter().enumerate()
             .map(|(i, name)| (name.as_str(), Some(make_hash(0x10 + i as u8)))).collect();
         wanted.insert("SiblingTarget", None);
-        assert!(find_ws_kernel(&export_src, &dep_sections, &wanted, n_shared).is_some());
+        assert!(find_ws_kernel(&export_src, &dep_sections, &base_artifacts, &wanted, n_shared).is_some());
         wanted.insert("AnotherImport", Some(make_hash(0xaa)));
-        assert!(find_ws_kernel(&export_src, &dep_sections, &wanted, n_shared + 1).is_none());
-        assert!(find_ws_kernel(&export_src, &dep_sections, &wanted, n_shared).is_some());
+        assert!(find_ws_kernel(&export_src, &dep_sections, &base_artifacts, &wanted, n_shared + 1).is_none());
+        assert!(find_ws_kernel(&export_src, &dep_sections, &base_artifacts, &wanted, n_shared).is_some());
         wanted.insert("Extra0", None);
-        assert!(find_ws_kernel(&export_src, &dep_sections, &wanted, n_shared).is_none());
+        assert!(find_ws_kernel(&export_src, &dep_sections, &base_artifacts, &wanted, n_shared).is_none());
 
         // 2. Edited shared dependency (uncached) disqualifies image.
         let pre_edited = mk_hits(Some(None));
-        assert!(select_reusable_ws_kernel(&export_src, &dep_sections, &layout, &selected, &pre_edited).is_none());
+        assert!(select_reusable_ws_kernel(&export_src, &dep_sections, &base_artifacts, &layout, &selected, &pre_edited).is_none());
 
         // 3. Shared dependency with different cached artifact hash disqualifies image.
         let pre_stale = mk_hits(Some(Some(make_hash(0xff))));
-        assert!(select_reusable_ws_kernel(&export_src, &dep_sections, &layout, &selected, &pre_stale).is_none());
+        assert!(select_reusable_ws_kernel(&export_src, &dep_sections, &base_artifacts, &layout, &selected, &pre_stale).is_none());
 
         let _ = fs::remove_dir_all(&ws_root);
         let _ = fs::remove_dir_all(&dir);
