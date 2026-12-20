@@ -914,8 +914,10 @@ mod tests {
             mk_wrap("T.strPush", "String.push", &[(false, obj()), (false, u32t())], obj()),
         ];
 
-        let img = (decls[0].borrow().addr(), 64usize, [77u8; 32]);
-        let layout = emit::Layout { profile: false, indirect: Default::default(), exported: Default::default() };
+        let min_addr = decls.iter().map(|d| d.borrow().addr()).min().unwrap();
+        let max_addr = decls.iter().map(|d| d.borrow().addr()).max().unwrap();
+        let img = (min_addr, max_addr - min_addr + 64, [77u8; 32]);
+        let layout = emit::Layout { profile: true, indirect: Default::default(), exported: Default::default() };
         let refs: Vec<Ref<'_, IrDecl>> = decls.iter().map(Obj::borrow).collect();
         let emitted = emit::emit_module(
             Obj::<Name>::of_str("ModIntStr").borrow(),
@@ -1042,6 +1044,8 @@ mod tests {
         rt.track_file_name(tracked.borrow().addr());
         let _ = call(&mut rt, "T.strAppend", vec![vo(Obj::<Str>::string_of("pre:").erase()), vo(tracked.clone().erase())]);
         assert!(rt.clear_file_name(), "inline String.append must observe tracked fileName");
+
+        assert_eq!(rt.native_ran().len(), decls.len(), "every wrapper must execute as native code");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
