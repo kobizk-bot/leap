@@ -77,6 +77,14 @@ impl<T: Clone> From<Vec<T>> for AppendVec<T> {
     }
 }
 impl<T: Clone> AppendVec<T> {
+    pub fn base_ptr_eq(a: &Self, b: &Self) -> bool {
+        Shared::ptr_eq(&a.base, &b.base)
+            && Shared::ptr_eq(&a.chunks, &b.chunks)
+            && Shared::ptr_eq(&a.tail, &b.tail)
+    }
+    pub fn shares_base(a: &Self, b: &Self) -> bool {
+        Shared::ptr_eq(&a.base, &b.base)
+    }
     #[inline]
     pub fn len(&self) -> usize {
         self.base.len() + (self.chunks.len() << APPEND_CHUNK_SHIFT) + self.tail.len()
@@ -108,6 +116,19 @@ impl<T: Clone> AppendVec<T> {
         if self.tail.len() == APPEND_CHUNK_LEN {
             let full = std::mem::take(&mut self.tail);
             self.chunks.push(full);
+        }
+    }
+    /// Append items directly into the flat `base` vector when no snapshot shares it and no chunks exist yet;
+    /// otherwise append into `tail`/`chunks` without copy-on-write cloning `base`.
+    pub fn extend_base(&mut self, iter: impl IntoIterator<Item = T>) {
+        if self.chunks.is_empty() && self.tail.is_empty()
+            && let Some(base) = Rc::get_mut(&mut self.base.0)
+        {
+            base.extend(iter);
+            return;
+        }
+        for value in iter {
+            self.push(value);
         }
     }
     pub fn iter(&self) -> impl Iterator<Item = &T> {
@@ -515,22 +536,28 @@ mod tests {
 
 /// Scratch tables retain ordinary declaration-sized storage; unusually large declarations release theirs
 /// when their entries are discarded. This bounds retained capacity without limiting a live computation.
+/// Maximum retained backing storage per cleared declaration-scratch table (256 KiB).
+const SCRATCH_KEEP_BYTES: usize = 256 << 10;
+
 pub(crate) fn clear_map<K, V>(map: &mut rustc_hash::FxHashMap<K, V>) {
-    if map.capacity() > 1 << 16 { *map = Default::default(); }
+    let entry = std::mem::size_of::<(K, V)>().saturating_add(1);
+    if map.capacity().saturating_mul(entry) > SCRATCH_KEEP_BYTES { *map = Default::default(); }
     else { map.clear(); }
 }
 
 pub(crate) fn clear_name_map<V>(map: &mut lean_rt::name::NameMap<V>) {
-    if map.capacity() > 1 << 16 { *map = Default::default(); }
+    let entry = std::mem::size_of::<(usize, V)>().saturating_add(1);
+    if map.capacity().saturating_mul(entry) > SCRATCH_KEEP_BYTES { *map = Default::default(); }
     else { map.clear(); }
 }
 
 pub(crate) fn clear_vec<T>(values: &mut Vec<T>) {
-    if values.capacity() > 1 << 16 { *values = Vec::new(); }
+    if values.capacity().saturating_mul(std::mem::size_of::<T>()) > SCRATCH_KEEP_BYTES { *values = Vec::new(); }
     else { values.clear(); }
 }
 
 pub(crate) fn clear_set<T>(values: &mut rustc_hash::FxHashSet<T>) {
-    if values.capacity() > 1 << 16 { *values = Default::default(); }
+    let entry = std::mem::size_of::<T>().saturating_add(1);
+    if values.capacity().saturating_mul(entry) > SCRATCH_KEEP_BYTES { *values = Default::default(); }
     else { values.clear(); }
 }
