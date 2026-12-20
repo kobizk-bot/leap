@@ -1016,6 +1016,29 @@ fn realize_const_replays_and_advances_aux_name_idx_after_core_state_rollback() {
         assert_eq!(rt.elab().aux_name_idx, 3);
 
         rt.host.replace_core_state(saved_core);
+
+        // Now simulate the Lean frame finishing with its environment rolled back to `env0`:
+        // `finish_environment` restores `exts.current_epoch` to `epoch0` and holds `key` off the
+        // native branch while `CORE_STATE_ACTIVE` is false.
+        let env0_state = State::of(env0.borrow());
+        let epoch0 = super::Env::of(env0.borrow()).unwrap().epoch();
+        super::super::frame::finish_environment(rt, &env0_state, env0.borrow(), epoch0).unwrap();
+        assert!(rt.elab().command.held_realizations.contains_key(&key));
+        assert!(!rt.elab().contains_on_branch(key));
+        assert!(rt.host.exts.added_at.get(&key.0).is_some_and(|b| !rt.host.exts.sees_epoch(rt.host.exts.current_epoch, b.epoch)));
+
+        // A subsequent native `realize_const` (with `CORE_STATE_ACTIVE == false`) must replay `key`
+        // into `exts.current_epoch`, restore it onto `branch_realized`, and advance `aux_name_idx` (3 -> 4)
+        // without re-running the realization closure.
+        rt.elab().realize_const(owner, key, |_| panic!("held native replay must not re-run closure")).unwrap();
+        assert_eq!(rt.elab().aux_name_idx, 4);
+        assert!(rt.elab().contains_on_branch(key));
+        assert!(rt.host.exts.added_at.get(&key.0).is_some_and(|b| rt.host.exts.sees_epoch(rt.host.exts.current_epoch, b.epoch)));
+
+        // Repeating in native mode does not advance again or re-run the closure.
+        rt.elab().realize_const(owner, key, |_| panic!("post-native-replay must not re-run closure")).unwrap();
+        assert_eq!(rt.elab().aux_name_idx, 4);
+
         drop(meta);
     }).unwrap().join().unwrap();
 }
