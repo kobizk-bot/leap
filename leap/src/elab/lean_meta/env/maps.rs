@@ -337,9 +337,10 @@ pub(super) fn source_map_kind(name: &str) -> Option<SourceMapKind> {
     }
 }
 
+/// `Std.DHashMap.emptyWithCapacity 8`: `(8 * 4 / 3).nextPowerOfTwo = 16` empty buckets.
 #[inline]
 fn empty_hashmap_raw() -> Obj<HashMapRaw<lean::Name, Any>> {
-    let buckets = Obj::array_of((0..8).map(|_| Obj::<AssocList<lean::Name, Any>>::nil()));
+    let buckets = Obj::array_of((0..16).map(|_| Obj::<AssocList<lean::Name, Any>>::nil()));
     Obj::<HashMapRaw<lean::Name, Any>>::new(Obj::small(0), buckets)
 }
 
