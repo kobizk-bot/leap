@@ -50,7 +50,7 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.pars
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.artifact.ResolvedImports.new
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.artifact.arena.Encoder.name
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.artifact.imported_declaration
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.artifact.manifest.read_references_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.check_level_masks_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.checkers.Checkers.pool
@@ -150,7 +150,7 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.pars
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.artifact.Module.resolve_imports
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.artifact.arena.Encoder.declaration
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.artifact.arena.Encoder.level_loop
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.artifact.io.bootstrap.read_module_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.artifact.manifest.read_references
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.check_level_masks
