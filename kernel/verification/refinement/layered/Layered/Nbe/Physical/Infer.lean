@@ -3203,7 +3203,7 @@ private theorem compound_let_branch
                       (evalOrigin W Δ G.handles env1 e) := by
                     intro Δ' hΔ'
                     exact (LocalOrigin.join_allows_refines (huTvO Δ' hΔ') (huVt4 Δ' hΔ')).1
-                  exact .inl ⟨G5, self5, some tvV, rfl, hp15, fun hc0 => nomatch hc0, fun _ =>
+                  exact .inl ⟨G5, self5, some tvV, rfl, hp15, (fun hc0 => nomatch hc0), fun _ =>
                     ⟨tvV, tt, u, vt, tv, rfl, htvR.mono hp5.ext, hscTv,
                       by rw [hp5.ghost.valOrigin htvR]; exact huTvO,
                       scopedEvidence_mono_origin huTyOrig (scopedEv_mono_ghost hg15 hevTt),
@@ -3263,6 +3263,8 @@ private theorem compound_let_branch
       | true =>
         obtain ⟨tvV, tt, u, vt, tv, hletSome, htvR1, hscTv, huTvO1, httEv, hwhTt, hvtEv, hevTv, hconvEv⟩ := hletChk rfl
         subst hletSome
+        obtain ⟨s1, hs1, hcall⟩ := bind_eq_ok hcall
+        cases Result.ok_injective hs1
         obtain ⟨⟨boundV, self2b⟩, hwrap, hcall⟩ := bind_eq_ok hcall
         have huTvO2 : UsableBy (evalOrigin W Δ G.handles env1 e) (G2.handles.val tvV) := by
           rw [hp2.ghost.valOrigin htvR1]; exact huTvO1
@@ -9181,7 +9183,7 @@ private theorem compound_letP_branch
                       (evalOrigin W Δ G.handles env1 e) := by
                     intro Δ' hΔ'
                     exact (LocalOrigin.join_allows_refines (huTvO Δ' hΔ') (huVt4 Δ' hΔ')).1
-                  exact ⟨hqSEq ▸ hqCv, .inl ⟨G5, self5, some tvV, rfl, hp15, fun hc0 => nomatch hc0, fun _ =>
+                  exact ⟨hqSEq ▸ hqCv, .inl ⟨G5, self5, some tvV, rfl, hp15, (fun hc0 => nomatch hc0), fun _ =>
                     ⟨tvV, tt, u, vt, tv, rfl, htvR.mono hp5.ext, hscTv,
                       by rw [hp5.ghost.valOrigin htvR]; exact huTvO,
                       scopedEvidence_mono_origin huTyOrig (scopedEv_mono_ghost hg15 hevTt),
@@ -9246,6 +9248,8 @@ private theorem compound_letP_branch
       | true =>
         obtain ⟨tvV, tt, u, vt, tv, hletSome, htvR1, hscTv, huTvO1, httEv, hwhTt, hvtEv, hevTv, hconvEv⟩ := hletChk rfl
         subst hletSome
+        obtain ⟨s1, hs1, hcall⟩ := bind_lift_ok hcall
+        cases Result.ok_injective hs1
         obtain ⟨⟨boundV, self2b⟩, hwrap, hcall⟩ := bind_lift_ok hcall
         have huTvO2 : UsableBy (evalOrigin W Δ G.handles env1 e) (G2.handles.val tvV) := by
           rw [hp2.ghost.valOrigin htvR1]; exact huTvO1

@@ -1731,7 +1731,7 @@ private theorem quot_apply_tail {W : World} {fs : Proof.Core.Functions}
     {G G1 G2 Δ} {en self1 self2 en' : nbe.Engine}
     {n sp mc msp : U32} {c : nbe.Class} {us mus : List Lvl}
     {args : List CVal} {vs : List nbe.V}
-    {o : LocalOrigin} {major_index : Usize}
+    {o : LocalOrigin} {sp_len major_index : Usize}
     {val v0 v1 vRep : nbe.V} {m0 x0 x1 repVal : CVal}
     {r : core.result.Result (Option nbe.V) nbe.Fail}
     (hspH : SpineHandles (EngineRd en) sp vs)
@@ -1758,26 +1758,27 @@ private theorem quot_apply_tail {W : World} {fs : Proof.Core.Functions}
     (hvRepR : ReadsVal (EngineRd self1) vRep repVal)
     (hCheckEv : Evidence W G2.locals o (.quotCheck n us c (args.take (quotMajor c)) mc mus [x0, x1, repVal]))
     (h : (do
-      let vw3 ← nbe.Engine.view self2
-      let s4 ← nbe.View.args vw3 msp
-      let repV ← Slice.index_usize s4 2#usize
-      let vw4 ← nbe.Engine.view self2
-      let s5 ← nbe.View.args vw4 sp
-      let fV ← Slice.index_usize s5 3#usize
-      let vw5 ← nbe.Engine.view self2
-      let i2 ← nbe.View.spine_len vw5 sp
-      let i3 ← lift (UScalar.cast .Usize i2)
-      let i4 ← lift (Std.Usize.wrapping_sub i3 major_index)
-      let app0 ← smallvec.SmallVec.with_capacity (alloc.array.Array nbe.V 8#usize) i4
-      let app1 ← smallvec.SmallVec.push (alloc.array.Array nbe.V 8#usize) app0 repV
-      let vw6 ← nbe.Engine.view self2
-      let s6 ← nbe.View.args vw6 sp
+      let v7 ← nbe.Engine.view self2
+      let s4 ← nbe.View.args v7 msp
+      let rep ← Slice.index_usize s4 2#usize
+      let v8 ← nbe.Engine.view self2
+      let s5 ← nbe.View.args v8 sp
+      let f ← Slice.index_usize s5 3#usize
+      let i2 ← lift (Std.Usize.wrapping_sub sp_len major_index)
+      let i3 ← lift (Std.Usize.wrapping_sub i2 1#usize)
+      let i4 ← lift (Std.Usize.wrapping_add 1#usize i3)
+      let applied ← smallvec.SmallVec.with_capacity (ArrayT8.Insts.SmallvecArray nbe.V) i4
+      let applied1 ← smallvec.SmallVec.push (ArrayT8.Insts.SmallvecArray nbe.V) applied rep
+      let v9 ← nbe.Engine.view self2
+      let s6 ← nbe.View.args v9 sp
       let i5 ← lift (Std.Usize.wrapping_add major_index 1#usize)
-      let s7 ← Slice.index (core.slice.index.SliceIndexRangeFromUsizeSlice nbe.V) s6 { start := i5 }
-      let app2 ← smallvec.SmallVec.extend_from_slice (alloc.array.Array nbe.V 8#usize) app1 s7
-      let s8 ← smallvec.SmallVec.deref (alloc.array.Array nbe.V 8#usize) app2
-      let (r1, self3) ← Proof.Core.apply_many fs self2 fV s8
-      let r2 ← core.result.Result.map nbe.Engine.quot.closure.Insts.CoreOpsFunctionFnOnceTupleVOptionV r1 ()
+      let s7 ← core.slice.index.Slice.index (core.slice.index.SliceIndexRangeFromUsizeSlice nbe.V) s6 { start := i5 }
+      let applied2 ← smallvec.SmallVec.extend_from_slice (ArrayT8.Insts.SmallvecArray nbe.V)
+        nbe.V.Insts.CoreMarkerCopy applied1 s7
+      let s8 ← smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref (ArrayT8.Insts.SmallvecArray nbe.V) applied2
+      let (r1, self3) ← Proof.Core.apply_many fs self2 f s8
+      let r2 ← core.result.Result.map
+        (core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption nbe.V) r1 ()
       ok (r2, self3)) = ok (r, en')) :
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
