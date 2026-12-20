@@ -318,6 +318,215 @@ fn smap_insert_name(
     map.into_obj()
 }
 
+const PA_INIT_SHIFT: usize = 5;
+const PA_BRANCHING: usize = 1 << PA_INIT_SHIFT;
+const PA_TOO_BIG: usize = 1usize << 61;
+
+fn parray_mk_new_path(shift: usize, a: Obj<Array<Any>>) -> Obj<lean::PersistentArrayNode<Any>> {
+    if shift == 0 {
+        Obj::<lean::PersistentArrayNode<Any>>::leaf(a)
+    } else {
+        let child = parray_mk_new_path(shift - PA_INIT_SHIFT, a);
+        Obj::<lean::PersistentArrayNode<Any>>::node(Obj::array_of([child]))
+    }
+}
+
+fn parray_insert_new_leaf(
+    node: Obj<lean::PersistentArrayNode<Any>>,
+    i: usize,
+    shift: usize,
+    a: Obj<Array<Any>>,
+) -> Obj<lean::PersistentArrayNode<Any>> {
+    match node.into_mut() {
+        lean::PersistentArrayNodeMut::Node(mut n) => {
+            if i < PA_BRANCHING {
+                n.update_cs(|cs| cs.push(Obj::<lean::PersistentArrayNode<Any>>::leaf(a)));
+                n.into_obj()
+            } else {
+                let j = i >> shift;
+                let rem = i & ((1usize << shift) - 1);
+                let next_shift = shift - PA_INIT_SHIFT;
+                let len = match n.get().view() {
+                    lean::PersistentArrayNodeView::Node(v) => v.cs().len(),
+                    lean::PersistentArrayNodeView::Leaf(_) => unreachable!("PersistentArrayNodeMut::Node"),
+                };
+                if j < len {
+                    n.update_cs(|mut cs| {
+                        cs.update(j, |c| parray_insert_new_leaf(c, rem, next_shift, a));
+                        cs
+                    });
+                } else {
+                    n.update_cs(|cs| cs.push(parray_mk_new_path(next_shift, a)));
+                }
+                n.into_obj()
+            }
+        }
+        lean::PersistentArrayNodeMut::Leaf(l) => l.into_obj(),
+    }
+}
+
+#[inline]
+fn parray_singleton(elem: Obj<Any>) -> Obj<lean::PersistentArray<Any>> {
+    Obj::<lean::PersistentArray<Any>>::new(
+        Obj::<lean::PersistentArrayNode<Any>>::node(Obj::empty()),
+        Obj::array_of([elem]),
+        Obj::small(1),
+        PA_INIT_SHIFT,
+        Obj::small(0),
+    )
+}
+
+#[inline]
+fn parray_push_ready(v: Ref<'_>) -> bool {
+    v.downcast::<lean::PersistentArray<Any>>().ok()
+        .and_then(|pa| pa.size().to_machine::<usize>())
+        .and_then(|sz| sz.checked_add(1))
+        .is_some()
+}
+
+/// `Lean.PersistentArray.push`, mutating exclusive arrays and nodes in place.
+/// Caller must verify `parray_push_ready(pa.borrow().erase())`.
+fn parray_push(pa: Obj<lean::PersistentArray<Any>>, elem: Obj<Any>) -> Obj<lean::PersistentArray<Any>> {
+    let old_size = pa.borrow().size().to_machine::<usize>().expect("verified PersistentArray size");
+    let new_size = old_size + 1;
+    let mut pa = pa.into_mut();
+    pa.update_tail(|tail| tail.push(elem));
+    pa.set_size(Obj::small(new_size));
+    if pa.get().tail().len() < PA_BRANCHING || old_size >= PA_TOO_BIG {
+        return pa.into_obj();
+    }
+    let shift = pa.get().shift();
+    let next_shift = shift + PA_INIT_SHIFT;
+    let max_in_root = if next_shift < usize::BITS as usize { 1usize << next_shift } else { usize::MAX };
+    let full_tail = pa.replace_tail(Obj::empty());
+    if new_size <= max_in_root {
+        pa.update_root(|root| parray_insert_new_leaf(root, new_size - 1, shift, full_tail));
+    } else {
+        let old_root = pa.replace_root(Obj::<lean::PersistentArrayNode<Any>>::node(Obj::empty()));
+        let new_branch = parray_mk_new_path(shift, full_tail);
+        let new_root = Obj::<lean::PersistentArrayNode<Any>>::node(Obj::array_of([old_root, new_branch]));
+        pa.set_root(new_root);
+        pa.set_shift(next_shift);
+    }
+    pa.set_tail_off(Obj::small(new_size));
+    pa.into_obj()
+}
+
+fn assoc_push_parray(
+    list: Obj<AssocList<lean::Name, Any>>,
+    key: Obj<lean::Name>,
+    elem: Obj<Any>,
+) -> Obj<AssocList<lean::Name, Any>> {
+    match list.into_mut() {
+        AssocListMut::Nil => Obj::<AssocList<lean::Name, Any>>::nil(),
+        AssocListMut::Cons(mut c) => {
+            let matched = match c.get().view() {
+                AssocListView::Cons(v) => name_eq(v.key(), key.borrow()),
+                AssocListView::Nil => unreachable!("AssocListMut::Cons"),
+            };
+            if matched {
+                c.set_key(key);
+                c.update_value(|old| {
+                    let pa = old.downcast::<lean::PersistentArray<Any>>().expect("verified PersistentArray");
+                    parray_push(pa, elem).erase()
+                });
+            } else {
+                c.update_tail(|tail| assoc_push_parray(tail, key, elem));
+            }
+            c.into_obj()
+        }
+    }
+}
+
+/// Single-pass FBIP `Lean.ScopedEnvExtension.ScopedEntries.insert`: looks up `ns` in the
+/// `SMap Name (PArray β)` and pushes `elem` onto its `PArray` in place when exclusive (creating a
+/// singleton `PArray` when absent). Returns `Err((scoped, ns, elem))` if any shape assumption fails
+/// so the caller can fall back to Lean IR.
+pub(super) fn scoped_entries_insert(
+    scoped: Obj,
+    ns: Obj,
+    elem: Obj,
+) -> Result<Obj, (Obj, Obj, Obj)> {
+    let Ok(ns_typed) = ns.borrow().downcast::<lean::Name>() else {
+        return Err((scoped, ns, elem));
+    };
+    let Ok(map_ref) = scoped.borrow().downcast::<SMap<lean::Name, Any>>() else {
+        return Err((scoped, ns, elem));
+    };
+    let hash = name_hash(ns_typed);
+    if map_ref.field0() {
+        let m1 = map_ref.field1();
+        let Some(old_size) = m1.size().to_machine::<usize>() else {
+            return Err((scoped, ns, elem));
+        };
+        let len = m1.buckets().len();
+        if len == 0 || !len.is_power_of_two() {
+            return Err((scoped, ns, elem));
+        }
+        let idx = bucket_index(hash, len);
+        let mut cur = m1.buckets().get(idx).expect("a bucket");
+        let mut found = false;
+        while let AssocListView::Cons(c) = cur.view() {
+            if name_eq(c.key(), ns_typed) {
+                if !parray_push_ready(c.value()) {
+                    return Err((scoped, ns, elem));
+                }
+                found = true;
+                break;
+            }
+            cur = c.tail();
+        }
+        let key = ns.downcast::<lean::Name>().expect("verified Name");
+        let mut map = scoped.downcast::<SMap<lean::Name, Any>>().expect("verified SMap").into_mut();
+        map.update_field1(|m1| {
+            let mut m1 = m1.into_mut();
+            if found {
+                m1.update_buckets(|mut buckets| {
+                    buckets.update(idx, |bkt| assoc_push_parray(bkt, key, elem));
+                    buckets
+                });
+            } else {
+                let new_size = old_size + 1;
+                m1.set_size(Obj::small(new_size));
+                let pa = parray_singleton(elem).erase();
+                m1.update_buckets(|mut buckets| {
+                    buckets.update(idx, |bkt| Obj::<AssocList<lean::Name, Any>>::cons(key, pa, bkt));
+                    if (new_size * 4) / 3 > len {
+                        hashmap_expand_name(buckets)
+                    } else {
+                        buckets
+                    }
+                });
+            }
+            m1.into_obj()
+        });
+        Ok(map.into_obj().erase())
+    } else {
+        let existing = local(map_ref.field2(), ns.borrow(), hash)
+            .or_else(|| {
+                let m1 = map_ref.field1();
+                if m1.buckets().len() == 0 { None } else { imported(m1, ns.borrow(), hash) }
+            });
+        let next_pa = match existing {
+            Some(v) => {
+                if !parray_push_ready(v) {
+                    return Err((scoped, ns, elem));
+                }
+                let pa = v.to_owned().downcast::<lean::PersistentArray<Any>>().expect("verified PersistentArray");
+                parray_push(pa, elem).erase()
+            }
+            None => parray_singleton(elem).erase(),
+        };
+        let key = ns.downcast::<lean::Name>().expect("verified Name");
+        let mut map = scoped.downcast::<SMap<lean::Name, Any>>().expect("verified SMap").into_mut();
+        map.update_field2(|m2| {
+            let Ok(m2) = super::super::phm::phm_insert(&mut NameKeys, m2, hash, 1, key, next_pa);
+            m2
+        });
+        Ok(map.into_obj().erase())
+    }
+}
+
 /// A typed `SMap.insert` specialization for `Name`-keyed maps.
 trait NameInsert<C: Core>: lean_rt::typed::Signature {
     fn typed() -> lean_rt::typed::Typed<H<C>>;
@@ -634,6 +843,159 @@ mod tests {
                 let b = lookup(ru_s, k.borrow().erase()).map(Ref::unbox);
                 assert_eq!(a, b);
             }
+        }).unwrap().join().unwrap();
+    }
+
+    fn parray_to_vec(pa: Ref<'_, lean::PersistentArray<Any>>) -> Vec<usize> {
+        fn collect_node(n: Ref<'_, lean::PersistentArrayNode<Any>>, out: &mut Vec<usize>) {
+            match n.view() {
+                lean::PersistentArrayNodeView::Node(inner) => {
+                    for c in inner.cs().iter() {
+                        collect_node(c, out);
+                    }
+                }
+                lean::PersistentArrayNodeView::Leaf(leaf) => {
+                    for v in leaf.vs().iter() {
+                        out.push(v.unbox());
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        collect_node(pa.root(), &mut out);
+        for v in pa.tail().iter() {
+            out.push(v.unbox());
+        }
+        assert_eq!(out.len(), pa.size().to_machine::<usize>().unwrap());
+        out
+    }
+
+    #[test]
+    fn scoped_entries_insert_handles_parray_growth_and_rehash() {
+        let buckets = Obj::array_of((0..8).map(|_| Obj::<AssocList<lean::Name, Any>>::nil()));
+        let m1 = Obj::<HashMapRaw<lean::Name, Any>>::new(Obj::small(0), buckets);
+        let entries = Obj::array_of((0..32).map(|_| Obj::<lean::PhmEntry<lean::Name, Any, lean::PhmNode<lean::Name, Any>>>::null()));
+        let m2 = Obj::<lean::PhmNode<lean::Name, Any>>::entries(entries);
+        let mut map = Obj::<SMap<lean::Name, Any>>::new(true, m1, m2).erase();
+
+        // Push 1100 elements into one key (crosses branching=32 and shift 5 -> 10 at 1024 -> 1056),
+        // plus 20 distinct keys to trigger stage-1 bucket expansions (8 -> 16 -> 32).
+        let big = Obj::<lean::Name>::of_str("BigScope");
+        for i in 0..1100usize {
+            let keep = (i == 31 || i == 32 || i == 1023 || i == 1055).then(|| map.clone());
+            map = scoped_entries_insert(map, big.clone().erase(), Obj::scalar(i)).ok().unwrap();
+            drop(keep);
+        }
+        for k in 0..20usize {
+            let name = Obj::<lean::Name>::of_str(&format!("Scope.{k}"));
+            for j in 0..3usize {
+                map = scoped_entries_insert(map, name.clone().erase(), Obj::scalar(k * 10 + j)).ok().unwrap();
+            }
+        }
+        let s = map.borrow().downcast::<SMap<lean::Name, Any>>().unwrap();
+        let big_pa = lookup(s, big.borrow().erase()).unwrap().downcast::<lean::PersistentArray<Any>>().unwrap();
+        assert_eq!(big_pa.shift(), 10);
+        assert_eq!(big_pa.tail_off().to_machine::<usize>(), Some(1088));
+        assert_eq!(parray_to_vec(big_pa), (0..1100).collect::<Vec<_>>());
+        for k in 0..20usize {
+            let name = Obj::<lean::Name>::of_str(&format!("Scope.{k}"));
+            let pa = lookup(s, name.borrow().erase()).unwrap().downcast::<lean::PersistentArray<Any>>().unwrap();
+            assert_eq!(parray_to_vec(pa), vec![k * 10, k * 10 + 1, k * 10 + 2]);
+        }
+        // Switch to stage 2 and append both to an existing stage-1 key and a fresh key.
+        let mut sm = map.downcast::<SMap<lean::Name, Any>>().unwrap().into_mut();
+        sm.set_field0(false);
+        let mut map = sm.into_obj().erase();
+        map = scoped_entries_insert(map, big.clone().erase(), Obj::scalar(1100)).ok().unwrap();
+        let fresh = Obj::<lean::Name>::of_str("Stage2Only");
+        map = scoped_entries_insert(map, fresh.clone().erase(), Obj::scalar(42)).ok().unwrap();
+        let s = map.borrow().downcast::<SMap<lean::Name, Any>>().unwrap();
+        let big_pa = lookup(s, big.borrow().erase()).unwrap().downcast::<lean::PersistentArray<Any>>().unwrap();
+        assert_eq!(parray_to_vec(big_pa), (0..1101).collect::<Vec<_>>());
+        let fresh_pa = lookup(s, fresh.borrow().erase()).unwrap().downcast::<lean::PersistentArray<Any>>().unwrap();
+        assert_eq!(parray_to_vec(fresh_pa), vec![42]);
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn scoped_entries_insert_matches_lean_ir() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
+            let rt = &mut layer.rt;
+            let insert = rt.find_str("Lean.ScopedEnvExtension.ScopedEntries.insert").unwrap();
+            let empty_smap = || -> Obj {
+                let buckets = Obj::array_of((0..8).map(|_| Obj::<AssocList<lean::Name, Any>>::nil()));
+                let m1 = Obj::<HashMapRaw<lean::Name, Any>>::new(Obj::small(0), buckets);
+                let entries = Obj::array_of((0..32).map(|_| Obj::<lean::PhmEntry<lean::Name, Any, lean::PhmNode<lean::Name, Any>>>::null()));
+                let m2 = Obj::<lean::PhmNode<lean::Name, Any>>::entries(entries);
+                Obj::<SMap<lean::Name, Any>>::new(true, m1, m2).erase()
+            };
+            fn same_pa_node(a: Ref<'_, lean::PersistentArrayNode<Any>>, b: Ref<'_, lean::PersistentArrayNode<Any>>) -> bool {
+                match (a.view(), b.view()) {
+                    (lean::PersistentArrayNodeView::Node(x), lean::PersistentArrayNodeView::Node(y)) => {
+                        x.cs().len() == y.cs().len() && x.cs().iter().zip(y.cs().iter()).all(|(u, v)| same_pa_node(u, v))
+                    }
+                    (lean::PersistentArrayNodeView::Leaf(x), lean::PersistentArrayNodeView::Leaf(y)) => {
+                        x.vs().len() == y.vs().len() && x.vs().iter().zip(y.vs().iter()).all(|(u, v)| u.same(v))
+                    }
+                    _ => false,
+                }
+            }
+            fn same_pa(a: Ref<'_, lean::PersistentArray<Any>>, b: Ref<'_, lean::PersistentArray<Any>>) -> bool {
+                a.size().to_machine::<usize>() == b.size().to_machine::<usize>()
+                    && a.shift() == b.shift()
+                    && a.tail_off().to_machine::<usize>() == b.tail_off().to_machine::<usize>()
+                    && a.tail().len() == b.tail().len()
+                    && a.tail().iter().zip(b.tail().iter()).all(|(u, v)| u.same(v))
+                    && same_pa_node(a.root(), b.root())
+            }
+            let mut ir_map = empty_smap();
+            let mut rust_map = empty_smap();
+            let keys: Vec<Obj<lean::Name>> = (0..18).map(|i| Obj::<lean::Name>::of_str(&format!("Scoped.ns{i}"))).collect();
+            // Exercise branching=32, shift 5->10 (>1056), multiple keys/expansions, and shared snapshots.
+            for i in 0..1090usize {
+                let k = &keys[0];
+                let v = Obj::scalar(i);
+                let keep_ir = (i == 32 || i == 1055).then(|| ir_map.clone());
+                let keep_ru = (i == 32 || i == 1055).then(|| rust_map.clone());
+                ir_map = super::helper_obj(rt, insert, [ir_map, k.clone().erase(), v.clone()]).unwrap();
+                rust_map = scoped_entries_insert(rust_map, k.clone().erase(), v).ok().unwrap();
+                drop((keep_ir, keep_ru));
+            }
+            for (idx, k) in keys.iter().enumerate().skip(1) {
+                for j in 0..35usize {
+                    let v = Obj::scalar(idx * 100 + j);
+                    ir_map = super::helper_obj(rt, insert, [ir_map, k.clone().erase(), v.clone()]).unwrap();
+                    rust_map = scoped_entries_insert(rust_map, k.clone().erase(), v).ok().unwrap();
+                }
+            }
+            let check_equal = |ir_m: &Obj, ru_m: &Obj| {
+                let ir_s = ir_m.borrow().downcast::<SMap<lean::Name, Any>>().unwrap();
+                let ru_s = ru_m.borrow().downcast::<SMap<lean::Name, Any>>().unwrap();
+                assert_eq!(ir_s.field1().size().small(), ru_s.field1().size().small());
+                assert_eq!(ir_s.field1().buckets().len(), ru_s.field1().buckets().len());
+                for k in &keys {
+                    let a = lookup(ir_s, k.borrow().erase()).unwrap().downcast::<lean::PersistentArray<Any>>().unwrap();
+                    let b = lookup(ru_s, k.borrow().erase()).unwrap().downcast::<lean::PersistentArray<Any>>().unwrap();
+                    assert!(same_pa(a, b), "PArray structural mismatch");
+                }
+            };
+            check_equal(&ir_map, &rust_map);
+            // Switch to stage 2 and insert into both existing and new namespaces.
+            let switch = |m: Obj| {
+                let mut sm = m.downcast::<SMap<lean::Name, Any>>().unwrap().into_mut();
+                sm.set_field0(false);
+                sm.into_obj().erase()
+            };
+            ir_map = switch(ir_map);
+            rust_map = switch(rust_map);
+            for (k, v) in [(&keys[0], Obj::scalar(9999)), (&keys[5], Obj::scalar(8888))] {
+                ir_map = super::helper_obj(rt, insert, [ir_map, k.clone().erase(), v.clone()]).unwrap();
+                rust_map = scoped_entries_insert(rust_map, k.clone().erase(), v).ok().unwrap();
+            }
+            check_equal(&ir_map, &rust_map);
         }).unwrap().join().unwrap();
     }
 }
