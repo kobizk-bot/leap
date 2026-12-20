@@ -86,6 +86,7 @@ Kernel.Funs	abbrev	Kernel.alloc.string.String.Insts.CoreCmpEq	public
 Kernel.Funs	abbrev	Kernel.alloc.string.String.Insts.CoreCmpPartialEqString	public
 Kernel.Funs	abbrev	Kernel.alloc.string.String.Insts.CoreConvertFromShared0Str	public
 Kernel.Funs	abbrev	Kernel.alloc.string.String.Insts.CoreFmtDebug	public
+Kernel.Funs	abbrev	Kernel.alloc.string.String.Insts.CoreFmtDisplay	public
 Kernel.Funs	abbrev	Kernel.alloc.string.String.Insts.CoreHashHash	public
 Kernel.Funs	abbrev	Kernel.alloc.sync.Arc.Insts.CoreCmpEq	public
 Kernel.Funs	abbrev	Kernel.alloc.sync.Arc.Insts.CoreFmtDisplay	public
@@ -3571,6 +3572,7 @@ Kernel.FunsExternal	axiom	alloc.io.buffered.bufwriter.BufWriter.into_inner	publi
 Kernel.FunsExternal	axiom	alloc.io.buffered.bufwriter.BufWriter.with_capacity	public
 Kernel.FunsExternal	axiom	alloc.string.FromUtf8Error.Insts.CoreFmtDebug.fmt	public
 Kernel.FunsExternal	axiom	alloc.string.String.Insts.CoreFmtDebug.fmt	public
+Kernel.FunsExternal	axiom	alloc.string.String.Insts.CoreFmtDisplay.fmt	public
 Kernel.FunsExternal	axiom	alloc.string.ToString.Blanket.to_string	public
 Kernel.FunsExternal	axiom	alloc.sync.Arc.ptr_eq	public
 Kernel.FunsExternal	axiom	alloc.sync.Arc.strong_count	public
@@ -3963,6 +3965,7 @@ Kernel.Types	constructor	Kernel.error.LocalDeclaration.mk	public
 Kernel.Types	constructor	Kernel.error.Presentation.Application	public
 Kernel.Types	constructor	Kernel.error.Presentation.Text	public
 Kernel.Types	constructor	Kernel.error.Storage.mk	public
+Kernel.Types	constructor	Kernel.error_ast.Error.Internal	public
 Kernel.Types	constructor	Kernel.error_ast.Error.Invalid	public
 Kernel.Types	constructor	Kernel.error_ast.Error.Unsupported	public
 Kernel.Types	constructor	Kernel.expr_ast.Node.App	public
