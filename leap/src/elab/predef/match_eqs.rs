@@ -206,6 +206,7 @@ impl<C: Core> Elab<C> {
         let r = match (r, out) {
             (Ok(()), Some(eqns)) => Ok(eqns),
             (Ok(()), None) => {
+                let suppressed = std::mem::take(&mut self.suppress_tactic_hygiene);
                 let real_exp = self.realization_exporting(m, splitter);
                 let exporting = self.replace_exporting(real_exp);
                 let view = (!real_exp).then(|| self.m.enter_view(false)).flatten();
@@ -218,6 +219,7 @@ impl<C: Core> Elab<C> {
                 self.info.enabled = info_enabled;
                 self.m.leave_view(view);
                 self.set_exporting(exporting);
+                self.suppress_tactic_hygiene = suppressed;
                 r
             }
             (Err(e), _) => Err(e),

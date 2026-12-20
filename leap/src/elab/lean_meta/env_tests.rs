@@ -1027,6 +1027,17 @@ fn realize_const_replays_and_advances_aux_name_idx_after_core_state_rollback() {
         assert!(!rt.elab().contains_on_branch(key));
         assert!(rt.host.exts.added_at.get(&key.0).is_some_and(|b| !rt.host.exts.sees_epoch(rt.host.exts.current_epoch, b.epoch)));
 
+        // Speculative native replay rolled back by `restore_env` must keep `key` held off-branch.
+        let saved_native = rt.elab().save_env();
+        rt.elab().realize_const(owner, key, |_| panic!("speculative held replay must not re-run closure")).unwrap();
+        assert!(rt.elab().contains_on_branch(key));
+        rt.elab().restore_env(&saved_native);
+        assert!(rt.elab().command.held_realizations.contains_key(&key));
+        assert!(!rt.elab().contains_on_branch(key));
+        // Reset `aux_name_idx` back to 3 and roll back `exts.current_epoch` to `epoch0` before the kept replay.
+        rt.elab().aux_name_idx = 3;
+        super::super::frame::finish_environment(rt, &env0_state, env0.borrow(), epoch0).unwrap();
+
         // A subsequent native `realize_const` (with `CORE_STATE_ACTIVE == false`) must replay `key`
         // into `exts.current_epoch`, restore it onto `branch_realized`, and advance `aux_name_idx` (3 -> 4)
         // without re-running the realization closure.
@@ -1037,6 +1048,18 @@ fn realize_const_replays_and_advances_aux_name_idx_after_core_state_rollback() {
 
         // Repeating in native mode does not advance again or re-run the closure.
         rt.elab().realize_const(owner, key, |_| panic!("post-native-replay must not re-run closure")).unwrap();
+        assert_eq!(rt.elab().aux_name_idx, 4);
+
+        // Two-declaration parity check: even when a held entry was empty (no constants re-added to
+        // `effects.consts`), `take_effects` drops held entries that were replayed onto `branch_realized`.
+        // A second declaration (after `branch_realized` clears) must see `key` on-branch and not bump `aux_name_idx`.
+        rt.elab().effects.consts.retain(|c| c.name != key);
+        rt.elab().command.held_realizations.insert(key, Default::default());
+        let _ = rt.elab().take_effects();
+        assert!(!rt.elab().command.held_realizations.contains_key(&key));
+        rt.elab().branch_realized.clear();
+        assert!(rt.elab().contains_on_branch(key));
+        rt.elab().realize_const(owner, key, |_| panic!("second declaration must not re-run or replay")).unwrap();
         assert_eq!(rt.elab().aux_name_idx, 4);
 
         drop(meta);
