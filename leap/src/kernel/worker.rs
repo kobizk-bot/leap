@@ -1816,11 +1816,15 @@ impl BuildKernel {
     }
 
     /// Why the kernel process can no longer be reached, or `None` if it is still alive.
-    /// Captures and caches the worker child's exit status/signal on first observation so restarts log the cause.
+    /// Captures and caches the worker child's exit status/signal on first observation without mutating
+    /// `w.lost` (reserved for pipe/protocol failures) so restarts log the cause cleanly.
     pub fn loss_reason(&mut self) -> Option<String> {
         match self {
             Self::Background(w) => {
                 if let Some(reason) = &w.lost {
+                    return Some(reason.clone());
+                }
+                if let Some(reason) = &w.child_exited {
                     return Some(reason.clone());
                 }
                 if let Some(child) = &mut w.child {
@@ -1828,12 +1832,12 @@ impl BuildKernel {
                         Ok(None) => None,
                         Ok(Some(status)) => {
                             let reason = format!("exited ({status})");
-                            w.lost = Some(reason.clone());
+                            w.child_exited = Some(reason.clone());
                             Some(reason)
                         }
                         Err(e) => {
                             let reason = format!("wait failed: {e}");
-                            w.lost = Some(reason.clone());
+                            w.child_exited = Some(reason.clone());
                             Some(reason)
                         }
                     }
@@ -2288,6 +2292,8 @@ pub struct Worker {
     deferred_failure: Option<(CheckId, String)>,
     /// Why the kernel process can no longer be reached, once a request or an answer failed.
     lost: Option<String>,
+    /// Cached exit status observed via `child.try_wait()`, kept separate from pipe-level `lost`.
+    child_exited: Option<String>,
     kept: Kept,
     /// Names the kernel holds in open layers that the selected branch view does not have. They stay installed until a
     /// request in that view declares one or a term of its mentions one (`Self::settle_absent`): a check that neither
@@ -2717,7 +2723,7 @@ impl Worker {
     /// The worker on these pipes, once it reports that it is ready.
     fn ready(child: Option<Child>, input: Box<dyn Write + Send>, output: Box<dyn Read + Send>, fd: std::os::fd::RawFd) -> Result<BuildKernel, String> {
         let mut worker = Worker {
-            output: BufReader::new(output), input: BufWriter::new(input), fd, endpoint: EndpointId { pid: 0, slot: 0, serial: 0 }, child, pending: VecDeque::new(), submitted: 0, pending_imports: 0, pending_bootstrap: None, import_failure: None, deferred_failure: None, lost: None,
+            output: BufReader::new(output), input: BufWriter::new(input), fd, endpoint: EndpointId { pid: 0, slot: 0, serial: 0 }, child, pending: VecDeque::new(), submitted: 0, pending_imports: 0, pending_bootstrap: None, import_failure: None, deferred_failure: None, lost: None, child_exited: None,
             kept: Kept::default(), absent: FxHashSet::default(), branch: None, revision: None, own_from: 0, report: None, refused: Vec::new(), refused_before: Default::default(), limits: Default::default(),
             installed: Vec::new(), replayed: 0, active_module: None, registered: Vec::new(), retired: Vec::new(),
             trust_log: None, owns_trust_log: false, ended: false,
