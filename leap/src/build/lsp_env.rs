@@ -9,7 +9,7 @@ use super::artifacts::Artifacts;
 use super::checkpoint;
 use super::deps::DependencySet;
 use super::driver::{
-    self, CommandParser, Cx, Lent, SET_DATA, SET_DATA_BIN, SET_PARTIAL_AXIOMS, SET_UNEXPOSED_DEFS, Stages, apply_parser_effects,
+    self, CommandParser, Cx, Lent, SET_DATA, SET_PARTIAL_AXIOMS, SET_UNEXPOSED_DEFS, Stages, apply_parser_effects,
     deps_snapshot_with_progress, enter_module, install_dependencies, lean_exception, message,
     prepare_dependencies, submit_declarations, visible_renames,
 };
@@ -571,7 +571,7 @@ impl LspBase {
             partial_axioms,
             unexposed_defs,
         );
-        let set_data = super::deps::SetModuleData::read_snapshot(&deps_lease.path, SET_DATA, SET_DATA_BIN)
+        let set_data = super::deps::SetModuleData::read_bin(&deps_lease.path.join(SET_DATA))
             .map_err(|e| (0, e))?;
 
         let mut images: Vec<(String, lean_meta::DependencyImage)> = base

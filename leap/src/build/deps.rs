@@ -1505,8 +1505,8 @@ impl SetModuleData {
         out
     }
 
-    /// Decode a [`SET_DATA_BIN_MAGIC`] sidecar back into `Vec<SetModuleData>`. Returns `None` on bad magic,
-    /// truncation, or invalid payload so callers fall back cleanly to `set-data.json`.
+    /// Decode a [`SET_DATA_BIN_MAGIC`] file back into `Vec<SetModuleData>`. Returns `None` on bad magic,
+    /// truncation, or invalid payload.
     pub(crate) fn decode_bin(bytes: &[u8]) -> Option<Vec<Self>> {
         let mut cur = bytes.strip_prefix(SET_DATA_BIN_MAGIC)?;
         fn take<'a>(cur: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
@@ -1567,21 +1567,10 @@ impl SetModuleData {
         Some(out)
     }
 
-    /// Read a snapshot's module data, preferring the sparse binary sidecar `bin_name` and falling back to
-    /// `json_name` (self-upgrading the binary sidecar atomically on best effort when writable).
-    pub(crate) fn read_snapshot(dir: &Path, json_name: &str, bin_name: &str) -> Result<Vec<Self>, String> {
-        let bin_path = dir.join(bin_name);
-        if let Ok(bytes) = std::fs::read(&bin_path)
-            && let Some(data) = Self::decode_bin(&bytes)
-        {
-            return Ok(data);
-        }
-        let json_path = dir.join(json_name);
-        let raw = std::fs::read(&json_path).map_err(|e| format!("{}: {e}", json_path.display()))?;
-        let data: Vec<Self> = crate::json::from_slice_deep(&raw).map_err(|e| format!("{}: {e}", json_path.display()))?;
-        let encoded = Self::encode_bin(&data);
-        let _ = crate::env::replace(&bin_path, &encoded);
-        Ok(data)
+    /// Read a snapshot's binary module data file (`LSDT0001`).
+    pub(crate) fn read_bin(path: &Path) -> Result<Vec<Self>, String> {
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        Self::decode_bin(&bytes).ok_or_else(|| format!("{}: invalid set module data", path.display()))
     }
 }
 
@@ -2003,7 +1992,7 @@ mod tests {
     }
 
     #[test]
-    fn set_data_bin_round_trip_and_fallback() {
+    fn set_data_bin_round_trip_and_invalid_rejection() {
         use super::{SetModuleData, SetVisibility};
         let dir = std::env::temp_dir().join(format!("leap-set-data-bin-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -2027,23 +2016,21 @@ mod tests {
             },
         ];
 
-        // 1. Missing binary sidecar reads JSON and self-upgrades `set-data.bin`.
-        std::fs::write(dir.join("set-data.json"), serde_json::to_vec(&sample).unwrap()).unwrap();
-        let from_json = SetModuleData::read_snapshot(&dir, "set-data.json", "set-data.bin").unwrap();
-        assert!(dir.join("set-data.bin").is_file());
-        assert_eq!(serde_json::to_value(&from_json).unwrap(), serde_json::to_value(&sample).unwrap());
+        let path = dir.join("set-data.bin");
+        let encoded = SetModuleData::encode_bin(&sample);
+        std::fs::write(&path, &encoded).unwrap();
+        let decoded = SetModuleData::read_bin(&path).unwrap();
+        assert_eq!(serde_json::to_value(&decoded).unwrap(), serde_json::to_value(&sample).unwrap());
 
-        // 2. Subsequent reads load directly from `set-data.bin` even if `set-data.json` is absent.
-        std::fs::remove_file(dir.join("set-data.json")).unwrap();
-        let from_bin = SetModuleData::read_snapshot(&dir, "set-data.json", "set-data.bin").unwrap();
-        assert_eq!(serde_json::to_value(&from_bin).unwrap(), serde_json::to_value(&sample).unwrap());
-
-        // 3. Corrupt sidecar falls back cleanly to `set-data.json` and overwrites the bad sidecar.
-        std::fs::write(dir.join("set-data.json"), serde_json::to_vec(&sample).unwrap()).unwrap();
-        std::fs::write(dir.join("set-data.bin"), b"LSDT0001\xff\xff").unwrap();
-        let recovered = SetModuleData::read_snapshot(&dir, "set-data.json", "set-data.bin").unwrap();
-        assert_eq!(serde_json::to_value(&recovered).unwrap(), serde_json::to_value(&sample).unwrap());
-        assert!(SetModuleData::decode_bin(&std::fs::read(dir.join("set-data.bin")).unwrap()).is_some());
+        // Bad magic, truncation, trailing bytes, and missing file are rejected.
+        assert!(SetModuleData::decode_bin(b"BADMAGIC").is_none());
+        assert!(SetModuleData::decode_bin(&encoded[..encoded.len() - 1]).is_none());
+        let mut trailing = encoded.clone();
+        trailing.push(0);
+        assert!(SetModuleData::decode_bin(&trailing).is_none());
+        std::fs::write(&path, b"LSDT0001\xff\xff").unwrap();
+        assert!(SetModuleData::read_bin(&path).is_err());
+        assert!(SetModuleData::read_bin(&dir.join("missing.bin")).is_err());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

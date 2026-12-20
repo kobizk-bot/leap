@@ -2393,12 +2393,12 @@ fn disk_full_in_raw_header_cleans_up_the_cli_directory() {
     cmd.arg0("leap").args(["env", "lean", "Example.lean"]).current_dir(dir)
         .env("HOME", dir).env("TMPDIR", &temp).env("LEAP_TOOLCHAIN", toolchain_set())
         .env("LEAP_BUILD_CACHE", dir.join("snapshots")).env("LEAP_NATIVE", "off")
-        .env("LD_PRELOAD", shim).env("FULL_PATH", ".tmp/set-data.json");
+        .env("LD_PRELOAD", shim).env("FULL_PATH", ".tmp/set-data.bin");
     let output = run_fixture_command(&mut cmd);
     let text = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{text}");
     assert_eq!(text.lines().filter(|l| l.starts_with("error:")).count(), 1, "{text}");
-    assert!(text.contains(".tmp/set-data.json") && text.contains("No space left on device"), "{text}");
+    assert!(text.contains(".tmp/set-data.bin") && text.contains("No space left on device"), "{text}");
     assert!(!std::fs::read_dir(&temp).unwrap().any(|e| e.unwrap().file_name().as_encoded_bytes().starts_with(b"leap-raw-header-")));
 }
 
@@ -2477,7 +2477,7 @@ fn disk_full_skips_cache_writes_and_stops_on_required_output() {
     for (i, (target, code, diagnostic)) in [
         (".tmp/kernel.image", 1, "error: prepare dependency kernel image"),
         (".tmp/sections.bin", 1, "error: prepare dependency kernel image"),
-        (".tmp/set-data.json", 1, "error: prepare dependency snapshot"),
+        (".tmp/set-data.bin", 1, "error: prepare dependency snapshot"),
         ("kernel", 0, "warning: write cache"),
         ("kernel-without-marker", 0, "warning: write cache"),
         ("kernel-then-claim", 1, "error: write module claim"),
