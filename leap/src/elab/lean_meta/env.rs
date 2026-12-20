@@ -10141,7 +10141,7 @@ fn build_indirect_mod_use_state(ordered: Ref<'_>) -> Option<Obj> {
                 }
                 cur = c.tail();
             }
-            let mod_obj = Obj::small(mod_idx);
+            let mod_obj = Obj::small(mod_idx).erase();
             if found {
                 let old = std::mem::replace(&mut buckets[idx], Obj::<lean::AssocList<lean::Name, Any>>::nil());
                 buckets[idx] = assoc_push_mod_idx(old, decl_name.to_owned(), mod_obj);
@@ -10171,13 +10171,13 @@ fn indirect_mod_use_ext_state<C: Core>(
     build: impl FnOnce(&mut Rt<H<C>>) -> Vec<(ModuleId, Ref<'static>)>,
 ) -> R<(Obj, ImportPurity)> {
     let key = (module.0, i);
-    if let Some(st) = rt.host.exts.imported_states.get(&key) {
+    if let Some(st) = rt.host.exts.imported_states.get(&key).cloned() {
         let purity = if !lean_rt::obj::global_has_impure() && realize::is_certified(rt, st.ref_handle()) {
             ImportPurity::Pure
         } else {
             ImportPurity::Unknown
         };
-        return Ok((st.clone().into_obj(), purity));
+        return Ok((st.into_obj(), purity));
     }
     let ordered = lean_entries(
         rt,
