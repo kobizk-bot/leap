@@ -2096,7 +2096,10 @@ impl<H: Host> Rt<H> {
     pub fn install_initialized_constants(&mut self, initialized: InitializedConstants) {
         assert_eq!(self.fns.imported_len(), initialized.imported, "compiler imports differ");
         assert_eq!(self.directory_key, initialized.directory_key, "compiler function directory differs");
-        self.shared_init_roots = initialized.roots.into_iter().map(|root| (root.borrow().addr(), root.clone())).collect();
+        self.shared_init_roots = initialized.roots.into_iter().map(|root| {
+            let addr = root.borrow().addr();
+            (addr, root)
+        }).collect();
         for (id, name, value) in initialized.values {
             assert_eq!(self.fns[id as usize].name_addr(), name, "compiler function numbering differs");
             self.entry[id as usize] = value.entry();
@@ -6449,12 +6452,14 @@ mod tests {
         let g = declaration(&mut reader);
         reader.install_initialized_constants(initialized);
         assert!(matches!(reader.entry[g as usize], Entry::ConstShared(_)));
-        let baseline = ref_word(value_addr).ref_count();
+        assert_eq!(ref_word(value_addr).ref_count(), -2);
         let result = obj_word(reader.call(g, &[]).unwrap());
         assert_eq!(result.borrow().addr() as u64, value_addr);
-        assert_eq!(ref_word(value_addr).ref_count(), baseline - 1);
+        assert_eq!(ref_word(value_addr).ref_count(), -3);
         drop(result);
-        assert_eq!(ref_word(value_addr).ref_count(), baseline);
+        assert_eq!(ref_word(value_addr).ref_count(), -2);
+        drop(reader);
+        assert_eq!(ref_word(value_addr).ref_count(), -1);
     }
 
     #[test]
