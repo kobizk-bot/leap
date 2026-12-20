@@ -983,7 +983,7 @@ theorem Inv.of_same_head {W G Δ} {en en' : nbe.Engine} {x y : nbe.V} {b : Bool}
             cases hy with
             | Var b0 tb =>
               by_cases hab : a = b0
-              · simp only [hab, ↓reduceIte, nbe.V.Insts.CoreCmpPartialEqV.eq, lift] at h
+              · simp only [hab, ↓reduceIte, nbe.V.Insts.CoreCmpPartialEqV.eq, bind_ok] at h
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                 refine ⟨EnginePost.refl hinv, fun ht => ?_⟩
                 subst hab; have htab := of_decide_eq_true ht; subst htab
@@ -1013,7 +1013,7 @@ theorem Inv.of_same_head {W G Δ} {en en' : nbe.Engine} {x y : nbe.V} {b : Bool}
           | Let va ta =>
             cases hy with
             | Let vb tb =>
-              simp only [nbe.V.Insts.CoreCmpPartialEqV.eq, lift] at h
+              simp only [nbe.V.Insts.CoreCmpPartialEqV.eq, bind_ok] at h
               by_cases hv : va = vb
               · simp only [hv, decide_true, ↓reduceIte] at h
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -1035,7 +1035,7 @@ theorem Inv.of_same_head {W G Δ} {en en' : nbe.Engine} {x y : nbe.V} {b : Bool}
               by_cases hna : na = nb
               · simp only [hna, ↓reduceIte] at h
                 by_cases hia : ia = ib
-                · simp only [hia, ↓reduceIte, nbe.V.Insts.CoreCmpPartialEqV.eq, lift] at h
+                · simp only [hia, ↓reduceIte, nbe.V.Insts.CoreCmpPartialEqV.eq, bind_ok] at h
                   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                   refine ⟨EnginePost.refl hinv, fun ht => ?_⟩
                   subst hna; subst hia; have hsab := of_decide_eq_true ht; subst hsab
@@ -1055,7 +1055,7 @@ theorem Inv.of_same_head {W G Δ} {en en' : nbe.Engine} {x y : nbe.V} {b : Bool}
           | Stuck a =>
             cases hy with
             | Stuck b0 =>
-              simp only [nbe.V.Insts.CoreCmpPartialEqV.eq, lift] at h
+              simp only [nbe.V.Insts.CoreCmpPartialEqV.eq, bind_ok] at h
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
               refine ⟨EnginePost.refl hinv, fun ht => ?_⟩
               have hab := of_decide_eq_true ht; subst hab
