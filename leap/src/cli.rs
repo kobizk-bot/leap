@@ -7472,7 +7472,7 @@ fn run_build_streaming(
     }
     drain_file(&status_path, &mut status_offset, &mut seen, &mut seen_modules, &mut failed);
 
-    check_cache_failure(status, log_path).unwrap_or_else(|e| e.exit());
+    check_cache_failure(status.code(), log_path).unwrap_or_else(|e| e.exit());
     if !status.success() || !status_path.is_file() {
         fail_with_log(&format!("the build ended with {status}"), log_path);
     }
@@ -9274,7 +9274,7 @@ fn quiet_build_with_poll(
     guard.disarm();
     check_received_signal();
     report_build_output(&errors)?;
-    check_cache_failure(status, log)?;
+    check_cache_failure(status.code(), log)?;
     Ok(status)
 }
 
@@ -9351,9 +9351,9 @@ fn wait_through_signals(child: &mut std::process::Child) -> std::process::ExitSt
 }
 
 /// A helper can record the failed artifact for eviction instead of printing its error.
-fn check_cache_failure(status: std::process::ExitStatus, log: &Path) -> Result<(), ProgramError> {
+fn check_cache_failure(code: Option<i32>, log: &Path) -> Result<(), ProgramError> {
     use crate::build::partial;
-    if status.code() != Some(partial::EXIT) { return Ok(()); }
+    if code != Some(partial::EXIT) { return Ok(()); }
     let log = std::fs::read_to_string(log).unwrap_or_default();
     let message = partial::failure_in(&log).map(str::to_owned).or_else(|| {
         let file = std::env::var_os(partial::EVICT_VAR)?;
@@ -11947,12 +11947,10 @@ package dep
 
     #[test]
     fn nested_build_preserves_cache_status_and_message() {
-        use std::os::unix::process::ExitStatusExt;
-        let status = |code| std::process::ExitStatus::from_raw(code << 8);
         let log = super::TempPath::new(std::env::temp_dir().join(format!("leap-cache-log-{}", super::unique_suffix())));
         std::fs::write(log.path(), "other output\nerror: the leap cache: missing proof\n").unwrap();
-        assert!(super::check_cache_failure(status(1), log.path()).is_ok());
-        let err = super::check_cache_failure(status(crate::build::partial::EXIT), log.path()).unwrap_err();
+        assert!(super::check_cache_failure(Some(1), log.path()).is_ok());
+        let err = super::check_cache_failure(Some(crate::build::partial::EXIT), log.path()).unwrap_err();
         assert!(matches!(err, super::ProgramError::Cache(message) if message == "the leap cache: missing proof"));
     }
 
