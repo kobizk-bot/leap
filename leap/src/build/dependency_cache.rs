@@ -1021,7 +1021,7 @@ pub(super) mod tests {
         // A manifest once written stays: another under its key is refused.
         assert!(write_manifest(&key, &Manifest::default(), &out).is_err());
         let server = serve(out.clone());
-        let admitted = |cache: &Path, module: &str, keys: &[[u8; 32]]| match download_from(&server, &key, cache, true, false, || {}).unwrap() {
+        let admitted = |cache: &Path, module: &str, keys: &[[u8; 32]]| match download_from(&server, &key, cache, Some(&[]), false, || {}).unwrap() {
             Fetched::Staged(mut staged) => {
                 assert_eq!(staged.modules().collect::<Vec<_>>(), ["P"]);
                 staged.admit_artifacts(cache, |m| m == module)?;
@@ -1050,7 +1050,7 @@ pub(super) mod tests {
             std::fs::create_dir_all(out.join(pack_path(&id)).parent().unwrap()).unwrap();
             std::fs::copy(root.join("out").join(pack_path(&id)), out.join(pack_path(&id))).unwrap();
             let into = root.join("into");
-            assert!(download_from(&serve(out), &[8; 32], &into, true, false, || {}).is_err(), "{name}");
+            assert!(download_from(&serve(out), &[8; 32], &into, Some(&[]), false, || {}).is_err(), "{name}");
             assert!(!into.join("index").join(&name).exists(), "{name}");
         }
         let _ = std::fs::remove_dir_all(&root);
