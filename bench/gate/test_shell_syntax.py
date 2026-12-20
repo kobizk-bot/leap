@@ -60,11 +60,13 @@ class ShellSyntaxTests(unittest.TestCase):
         broken = "if true; then\n"
         rev = self.commit({"tab": "#!/usr/bin/env\tbash\n" + broken, "split": "#!/usr/bin/env -S bash -e\n" + broken,
                            "direct": "#!/bin/bash -e\n" + broken, "env-i": "#!/usr/bin/env -i bash\n" + broken,
+                           "split-env": "#!/usr/bin/env -S LC_ALL=C bash -e\n" + broken,
+                           "split-unset": "#!/usr/bin/env -S -u FOO bash\n" + broken,
                            "python": "#!/usr/bin/env -S python3 -X bash\nprint('ok' if True else (\n",
                            "named": "#!/usr/bin/bashful\n" + broken})
         r = self.check(rev)
         self.assertEqual(r.returncode, 1)
-        for name in ("tab", "split", "direct", "env-i"):
+        for name in ("tab", "split", "direct", "env-i", "split-env", "split-unset"):
             self.assertIn(f"{name} does not parse", r.stderr)
         for name in ("python", "named"):
             self.assertNotIn(f"{name} does not parse", r.stderr)
@@ -82,6 +84,22 @@ class ShellSyntaxTests(unittest.TestCase):
         r = self.check("HEAD")
         self.assertEqual(r.returncode, 1)
         self.assertIn("does not parse", r.stderr)
+
+    def test_a_truncated_object_stream_fails_promptly(self):
+        self.commit({"a.sh": "true\n"})
+        stub = self.repo / "stub"
+        stub.mkdir()
+        real = subprocess.check_output(["sh", "-c", "command -v git"], text=True).strip()
+        # git cat-file that announces a blob of 10000 bytes, sends 5 and exits.
+        (stub / "git").write_text(f"""#!/bin/sh
+if [ "$1" = cat-file ]; then read -r oid; printf '%s blob 10000\\nabcde' "$oid"; exit 1; fi
+exec {real} "$@"
+""")
+        (stub / "git").chmod(0o755)
+        r = subprocess.run([sys.executable, "-B", str(SCRIPT), "HEAD"], cwd=self.repo, capture_output=True, text=True,
+                           env={**os.environ, "PATH": f"{stub}:{os.environ['PATH']}"}, timeout=20)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("ended within a.sh", r.stderr)
 
     def test_reads_the_revision_not_the_work_tree(self):
         bad = self.commit({"a.sh": "if\n"})
