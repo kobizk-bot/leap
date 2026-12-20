@@ -137,11 +137,28 @@ private theorem inv_on_demand {W : Layered.Nbe.World} {G : Ghost} {Δ : Ctx} {en
         exact hinv.world.knownDecl k what n e1 hc he1 }
   reframe hinv using [] with [hw]
 
+/-- Visibility changes unfolding, but the live spelling lookups used in native receipts agree. -/
+theorem liveContext_world (t : term.Terms) (ev : env.Environment) (kn : nbe.Known)
+    (mask : Option (alloc.sync.Arc synthetic.OpaqueMask)) :
+    staticWorld t ev (liveContext mask) kn = staticWorld t ev synthetic.Context.LIVE kn := by
+  have move {ctx ctx' : synthetic.Context}
+      (same : ∀ text, synthetic.resolve ev ctx text = synthetic.resolve ev ctx' text) (n : U32)
+      (h : NativeMatch t ev ctx n) : NativeMatch t ev ctx' n :=
+    .grow (TermArenasExtend.refl _) (.refl _) (.refl _) (.refl _)
+      (fun text _ _ hread => (same text).symm.trans hread)
+      (fun _ d hd => ⟨d, hd, RowKept.refl d⟩) h
+  have eq : NativeMatch t ev (liveContext mask) = NativeMatch t ev synthetic.Context.LIVE := by
+    funext n
+    exact propext ⟨move (ctx := liveContext mask) (ctx' := synthetic.Context.LIVE) (fun _ => rfl) n,
+      move (ctx := synthetic.Context.LIVE) (ctx' := liveContext mask) (fun _ => rfl) n⟩
+  unfold staticWorld
+  rw [eq]
+
 open Layered.Nbe Layered.Nbe.Physical Leap.Refinement.Levels in
 /-- The checker of a query pass starts with the invariants of a fresh checker over the pass's terms, under every store invariant of the store passed to it. -/
 theorem query_checker_ok {rows : U32 → Option env.Decl} {ev : env.Environment} {params : alloc.vec.Vec U32}
     {t : term.Terms} {s : nbe.Store} {ck : check.Checker} {kn : nbe.Known} {G : Ghost}
-    (hq : QueryChecker ev params t s ck)
+    {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)} (hq : QueryChecker mask ev params t s ck)
     (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels) (hinst : InstOK t)
     (hE : EnvOK t ev synthetic.Context.LIVE rows) (hK : nbe.Known.new ev synthetic.Context.LIVE = Result.ok kn)
     (hNat : ∀ m, (staticWorld t ev synthetic.Context.LIVE kn).authorized m →
@@ -150,9 +167,12 @@ theorem query_checker_ok {rows : U32 → Option env.Decl} {ev : env.Environment}
     ∃ G' Δ, Inv (engineWorld ck.en) G' Δ ck.en ∧ OuterOK rows ck.en ∧
       engineWorld ck.en = staticWorld t ev synthetic.Context.LIVE kn ∧
       StoreInv (staticWorld t ev synthetic.Context.LIVE kn) G' ck.en.s ev ∧ ck.en.t = t ∧ ck.en.env = ev ∧
-      ck.en.context = synthetic.Context.LIVE ∧ ck.en.known = kn ∧ ck.en.locals.val = [] ∧
+      ck.en.context = liveContext mask ∧ ck.en.known = kn ∧ ck.en.locals.val = [] ∧
       Δ.params = params.val ∧ Δ.unsafe_ = false ∧ Δ.partial_ = false ∧
       ck.gadgets = none := by
+  have hE : EnvOK t ev (liveContext mask) rows :=
+    { hE with reservedNamed := hE.reservedNamed }
+  have hK : nbe.Known.new ev (liveContext mask) = Result.ok kn := hK
   obtain ⟨_, v, ck0, hv, hck0, rfl⟩ := hq
   unfold check.Checker.new check.Checker.with_safety at hck0
   obtain ⟨store1, hs1, hck0⟩ := bind_eq_ok hck0
@@ -165,13 +185,13 @@ theorem query_checker_ok {rows : U32 → Option env.Decl} {ev : env.Environment}
   have hfresh1 : ∀ lid, G.locals store1.context.val lid = none := fun lid =>
     hstore.localsContextBound _ lid (by omega)
   have hW : engineWorld en = staticWorld t ev synthetic.Context.LIVE kn :=
-    engineWorld_eq_staticWorld het heenv hectx hkn
+    (engineWorld_eq_staticWorld het heenv hectx hkn).trans (liveContext_world _ _ _ _)
   have hWo : engineWorld { en with native := .OnDemand } = staticWorld t ev synthetic.Context.LIVE kn :=
-    engineWorld_eq_staticWorld het heenv hectx hkn
+    (engineWorld_eq_staticWorld het heenv hectx hkn).trans (liveContext_world _ _ _ _)
   have hnb : ∀ e' : nbe.Engine, e'.packed = en.packed → e'.extra = en.extra → e'.t = en.t → NodeOverlayOK e' :=
     fun e' hp hx _ => ⟨fun k x h => (by rw [hp, hpk] at h; cases h), fun k x h => (by rw [hx, hex] at h; cases h)⟩
-  have hKO : KnownOK ev synthetic.Context.LIVE kn :=
-    knownOK_of_context (fun h => by simp [synthetic.Context.LIVE] at h) hK
+  have hKO : KnownOK ev (liveContext mask) kn :=
+    knownOK_of_context (fun h => by simp [liveContext, synthetic.Context.LIVE] at h) hK
   have hw : WorldMatches (engineWorld en) en :=
     engineWorld_matches (rows := rows) (by rw [het]; exact hok) (by rw [het]; exact hlw)
       (hnb en rfl rfl rfl) (engine_new_declMetaAgrees hE.table hE.quotKind hnew)

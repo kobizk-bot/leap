@@ -1962,10 +1962,10 @@ theorem binarySearchAux_total {T : Type} (cmp : T → T → Aeneas.Std.Result Or
         | gt => exact .inr ⟨base, by omega, rfl⟩
 
 def initContext : synthetic.Context :=
-  { generation := 1#u64, names := Array.repeat 25#usize none, known := nbe.Known.NONE, live := false }
+  { generation := 1#u64, names := Array.repeat 25#usize none, known := nbe.Known.NONE, live := false, «opaque» := none }
 
 theorem context_new_init_ok :
-    synthetic.Context.new 1#u64 (Array.repeat 25#usize none) = Result.ok initContext := by
+    synthetic.Context.new 1#u64 (Array.repeat 25#usize none) none = Result.ok initContext := by
   have hcmp : ∀ a b : Str, ∃ o, (Shared0A.Insts.CoreCmpOrd Str.Insts.CoreCmpOrd).cmp a b = Result.ok o := by
     intro a b; exact ⟨_, rfl⟩
   have h25 : 25 < 2 ^ UScalarTy.Usize.numBits := by
@@ -2025,13 +2025,16 @@ def emptyModuleViews : parse.views.ModuleViews :=
     copies := emptyMap U32 (alloc.vec.Vec U32), copy_of := emptyMap U32 U32,
     repeated := emptyBase U32, current := none, «local» := emptyMap U32 U32, minted := emptyMap U32 U32,
     partial_definitions := alloc.vec.Vec.new (alloc.sync.Arc env.Decl),
+    unexposed_owner := alloc.sync.Arc.new (alloc.vec.Vec.new U32),
+    unexposed_undo := alloc.vec.Vec.new U32, unexposed_native := alloc.vec.Vec.new U32,
+    current_opaque := none,
     generation := 0#u64, read_copy_component := false }
 
 theorem moduleViews_default_ok :
     parse.views.ModuleViews.Insts.CoreDefaultDefault.default = Result.ok emptyModuleViews := by
   unfold parse.views.ModuleViews.Insts.CoreDefaultDefault.default
     storage.Base.Insts.CoreDefaultDefault.default storage.Base.new
-  simp only [storageMap_default_ok, ownerMap_default_ok,
+  simp only [storageMap_default_ok, ownerMap_default_ok, alloc.sync.Arc.default,
     alloc.vec.Vec.Insts.CoreDefaultDefault.default, core.option.Option.Insts.CoreDefaultDefault.default,
     core.default.DefaultUsize.default, core.default.DefaultU32.default,
     core.default.DefaultU64.default, core.default.DefaultBool.default, bind_ok]; rfl

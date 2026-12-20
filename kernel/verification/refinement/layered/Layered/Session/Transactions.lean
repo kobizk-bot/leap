@@ -537,6 +537,7 @@ theorem ViewsIdle.begin {inp : parse.Input} {k : Nat} {mark : parse.views.ViewsM
     (hb : parse.views.ModuleViews.begin inp.views = Result.ok (mark, mv)) :
     ViewsIdle { inp with views := mv } (k + 1) := by
   unfold parse.views.ModuleViews.begin at hb
+  simp only [lift, bind_ok] at hb
   obtain ⟨m, -, hb⟩ := bind_eq_ok hb
   obtain ⟨m1, -, hb⟩ := bind_eq_ok hb
   obtain ⟨m2, -, hb⟩ := bind_eq_ok hb

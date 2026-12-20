@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# remote-run bench/gate/shard-core-tests.sh OUT: the CI's Lean core and Lean test parts, on one gate VM in the
+# lane-run bench/gate/shard-core-tests.sh OUT: the CI's Lean core and Lean test parts, on one gate VM in the
 # candidate's checkout, one after the other.
 # OUT/core: select.py's core slice: core-roots.txt's Init and Std modules from source over none (dependencies.py core,
 #   which compares each module's declarations, records and IR with stock's), then lean-roots.txt's Lean and Lake modules

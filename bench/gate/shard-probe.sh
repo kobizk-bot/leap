@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# remote-run bench/gate/shard-probe.sh OUT mathlib WORKSPACE MODULE... | OUT tests TEST... | OUT core MODULE... |
+# lane-run bench/gate/shard-probe.sh OUT mathlib WORKSPACE MODULE... | OUT tests TEST... | OUT core MODULE... |
 # OUT milestone SHAPE REFERENCE: one
 # probe of the nightly's bisection (nightly-bisect.py), on a gate VM in the probed commit's checkout (nightly-bisect.py
 # copies this script into it): a cold build of the MODULEs with their closures in WORKSPACE, compared with stock

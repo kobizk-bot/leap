@@ -4,15 +4,14 @@ module
 public import LeapRefinement.Host.Twin.Bodies.L005_2
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
-public import LeapRefinement.Host.Twin.Same.L000_11
 public import LeapRefinement.Host.Twin.Same.L000_3
-public import LeapRefinement.Host.Twin.Same.L001_1
+public import LeapRefinement.Host.Twin.Same.L001_2
+public import LeapRefinement.Host.Twin.Same.L002_1
 public import LeapRefinement.Host.Twin.Same.L002_6
 public import LeapRefinement.Host.Twin.Same.L003_4
 public import LeapRefinement.Host.Twin.Same.L004_2
 public import LeapRefinement.Host.Twin.Same.L004_3
 public import LeapRefinement.Host.Twin.Same.L004_4
-public import LeapRefinement.Host.Twin.Same.L004_6
 public import LeapRefinement.Host.Twin.Same.L004_7
 public import LeapRefinement.Host.Twin.Same.L004_8
 import all Aeneas.Std.Alloc.Vec.IntoIter
@@ -20,6 +19,7 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_2 Kernel.nbe.Engine.absent_arguments
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_2 Kernel.nbe.Engine.exact_vars
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_2 Kernel.nbe.Engine.level_eq
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_2 Kernel.nbe.Engine.new
@@ -31,5 +31,4 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L005_2 Kernel.nbe.string_schema.
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_2 Kernel.nbe.string_schema.matches_schema.closure_6.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_2 Kernel.nbe.string_schema.of_list_shape
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_2 Kernel.parse.Input.get_node
-derive_same_for LeapRefinement.Host.Twin.Bodies.L005_2 Kernel.parse.Input.insert_decl_arc
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L005_2

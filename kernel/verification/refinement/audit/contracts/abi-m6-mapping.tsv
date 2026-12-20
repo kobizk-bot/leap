@@ -28,6 +28,7 @@ nameNativeModule	parse.views.Input.name_native_module	modeled
 nameText	parse.Input.name_text	modeled
 node	parse.Input.node	modeled
 numName	parse.Input.num_name	modeled
+registerUnexposedDefs	parse.views.Input.register_unexposed_defs	modeled
 releaseCheckingMemory	parse.Input.release_checking_memory	modeled
 repeated	parse.views.Input.repeated	modeled
 rollback	parse.transaction.Input.rollback	modeled
