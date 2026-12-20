@@ -125,29 +125,31 @@ impl Layout {
         // Place non-root dependency modules first in canonical order (matching `Workspace::dependency_set`) when none
         // imports a root module, so the dependency build's kernel image has the exact module indices of the dependency set.
         let remaining: Vec<&super::plan::Module> = plan.modules.iter().filter(|m| !in_set.contains(m.name.as_str())).collect();
-        let (dep_mods, root_mods): (Vec<&super::plan::Module>, Vec<&super::plan::Module>) =
+        let (canonical_deps, ordered): (bool, Vec<&super::plan::Module>) =
             if remaining.iter().any(|m| m.package != plan.root) {
                 let dep_set_names: rustc_hash::FxHashSet<&str> = plan.dependencies().iter().map(|m| m.name.as_str()).collect();
-                let dep_mods = remaining.iter().copied().filter(|m| dep_set_names.contains(m.name.as_str())).collect();
-                let root_mods = remaining.iter().copied().filter(|m| !dep_set_names.contains(m.name.as_str())).collect();
-                (dep_mods, root_mods)
+                let dep_mods: Vec<&super::plan::Module> =
+                    remaining.iter().copied().filter(|m| dep_set_names.contains(m.name.as_str())).collect();
+                let root_mods: Vec<&super::plan::Module> =
+                    remaining.iter().copied().filter(|m| !dep_set_names.contains(m.name.as_str())).collect();
+                let root_names: rustc_hash::FxHashSet<&str> = root_mods.iter().map(|m| m.name.as_str()).collect();
+                let canonical_deps = !dep_mods.is_empty()
+                    && dep_mods.iter().all(|m| m.imports.iter().all(|i| !root_names.contains(i.module.as_str())));
+                if canonical_deps {
+                    let dep_index: rustc_hash::FxHashMap<&str, usize> =
+                        dep_mods.iter().enumerate().map(|(k, m)| (m.name.as_str(), k)).collect();
+                    let order = crate::artifact::canonical_order(
+                        &(0..dep_mods.len()).collect::<Vec<_>>(),
+                        &|k| dep_mods[k].imports.iter().filter_map(|i| dep_index.get(i.module.as_str()).copied()).collect(),
+                        &|k| dep_mods[k].name.clone(),
+                    );
+                    (true, order.into_iter().map(|k| dep_mods[k]).chain(root_mods).collect())
+                } else {
+                    (false, remaining)
+                }
             } else {
-                (Vec::new(), remaining)
+                (false, remaining)
             };
-        let root_names: rustc_hash::FxHashSet<&str> = root_mods.iter().map(|m| m.name.as_str()).collect();
-        let canonical_deps = !dep_mods.is_empty()
-            && dep_mods.iter().all(|m| m.imports.iter().all(|i| !root_names.contains(i.module.as_str())));
-        let ordered: Vec<&super::plan::Module> = if canonical_deps {
-            let dep_index: rustc_hash::FxHashMap<&str, usize> = dep_mods.iter().enumerate().map(|(k, m)| (m.name.as_str(), k)).collect();
-            let order = crate::artifact::canonical_order(
-                &(0..dep_mods.len()).collect::<Vec<_>>(),
-                &|k| dep_mods[k].imports.iter().filter_map(|i| dep_index.get(i.module.as_str()).copied()).collect(),
-                &|k| dep_mods[k].name.clone(),
-            );
-            order.into_iter().map(|k| dep_mods[k]).chain(root_mods).collect()
-        } else {
-            remaining
-        };
         let mut dep_end = deps.modules.len();
         let mut dep_all_buildable = canonical_deps;
         for (pos, m) in ordered.into_iter().enumerate() {
