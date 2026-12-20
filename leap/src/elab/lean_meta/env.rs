@@ -17476,7 +17476,7 @@ mod import_tests {
         }
 
         // Empty case: capacity 0 -> 1 empty bucket, size 0, stage1 = false.
-        let empty_buckets = Obj::array_of(std::iter::once(Obj::<lean::AssocList<lean::Name, Any>>::nil()));
+        let empty_buckets = vec![Obj::<lean::AssocList<lean::Name, Any>>::nil()];
         let empty_smap = finish_namespaces_smap(0, empty_buckets);
         assert!(!empty_smap.borrow().field0());
         assert_eq!(empty_smap.borrow().field1().size().small(), Some(0));
