@@ -5208,17 +5208,20 @@ impl Workspace {
         )>,
         cfg: BuildCfg,
     ) -> TempPath {
-        let (run_plan, kept_native_keys) = if let Some((present, ws_covered, native_keys)) = trim {
-            let modules: Vec<crate::build::plan::Module> = plan
-                .modules
-                .iter()
-                .filter(|m| !present.contains(m.name.as_str()) && !ws_covered.contains(m.name.as_str()))
-                .map(|m| {
-                    let mut m = m.clone();
-                    m.olean = None;
-                    m
-                })
-                .collect();
+        let (run_plan, kept_native_keys, precompiled_deps) = if let Some((present, ws_covered, native_keys)) = trim {
+            let mut modules = Vec::new();
+            let mut precompiled_deps = Vec::new();
+            for m in &plan.modules {
+                if present.contains(m.name.as_str()) || ws_covered.contains(m.name.as_str()) {
+                    if m.precompile {
+                        precompiled_deps.push(m.name.clone());
+                    }
+                    continue;
+                }
+                let mut m = m.clone();
+                m.olean = None;
+                modules.push(m);
+            }
             let kept_keys: std::collections::HashMap<String, String> = modules
                 .iter()
                 .filter_map(|m| native_keys.get(&m.name).map(|v| (m.name.clone(), v.clone())))
@@ -5239,7 +5242,7 @@ impl Workspace {
                 more_global_server_args: plan.more_global_server_args.clone(),
                 root_server_options: plan.root_server_options.clone(),
             };
-            (trimmed, Some(kept_keys))
+            (trimmed, Some(kept_keys), precompiled_deps)
         } else {
             let mut full = plan.clone();
             full.leap_only = cfg.no_olean;
@@ -5248,11 +5251,11 @@ impl Workspace {
             for m in &mut full.modules {
                 m.olean = oleans.get(&m.name).cloned();
             }
-            (full, None)
+            (full, None, Vec::new())
         };
         let path = self.state.join(format!("plan-run-{}.bin", unique_suffix()));
         let guard = TempPath::new(path.clone());
-        let bytes = run_plan.to_run_bin(kept_native_keys.as_ref());
+        let bytes = run_plan.to_run_bin(kept_native_keys.as_ref(), &precompiled_deps);
         std::fs::write(&path, bytes).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
         guard
     }
