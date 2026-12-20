@@ -122,12 +122,25 @@ pub struct CustomTarget {
     pub target: String,
 }
 
+/// Self-contained leaf package configuration for running `LakeOptions pkg-natives`
+/// without loading unrelated workspace packages.
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StandaloneNativePkg {
+    pub dir: PathBuf,
+    pub rel_config_file: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lake_opts: Vec<(String, String)>,
+}
+
 /// A library that takes more than its modules ([`Plan::natives`]), with its planned modules.
 #[derive(Deserialize, Serialize, Clone)]
 pub struct Natives {
     pub package: String,
     pub library: String,
     pub modules: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standalone: Option<StandaloneNativePkg>,
 }
 
 /// A target as Lake's command line resolves its name.
@@ -205,7 +218,22 @@ impl Module {
     }
 }
 
-const PLAN_BIN_MAGIC: &[u8; 8] = b"LPBN0001";
+const PLAN_BIN_MAGIC: &[u8; 8] = b"LPBN0002";
+
+#[derive(Deserialize, Serialize)]
+struct StandaloneNativePkgBin {
+    dir: PathBuf,
+    rel_config_file: String,
+    lake_opts: Vec<(String, String)>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct NativesBin {
+    package: String,
+    library: String,
+    modules: Vec<String>,
+    standalone: Option<StandaloneNativePkgBin>,
+}
 
 #[derive(Deserialize, Serialize)]
 struct NativeFileBin {
@@ -223,7 +251,7 @@ pub(crate) struct PlanBin {
     targets: Vec<Target>,
     modules: Vec<ModuleBin>,
     env: Vec<(String, Option<String>)>,
-    natives: Vec<Natives>,
+    natives: Vec<NativesBin>,
     leap_only: bool,
     olean_only: bool,
     custom_targets: Vec<CustomTarget>,
@@ -284,7 +312,20 @@ impl PlanBin {
                 })
                 .collect(),
             env: plan.env.clone(),
-            natives: plan.natives.clone(),
+            natives: plan
+                .natives
+                .iter()
+                .map(|n| NativesBin {
+                    package: n.package.clone(),
+                    library: n.library.clone(),
+                    modules: n.modules.clone(),
+                    standalone: n.standalone.as_ref().map(|s| StandaloneNativePkgBin {
+                        dir: s.dir.clone(),
+                        rel_config_file: s.rel_config_file.clone(),
+                        lake_opts: s.lake_opts.clone(),
+                    }),
+                })
+                .collect(),
             leap_only: plan.leap_only,
             olean_only: plan.olean_only,
             custom_targets: plan.custom_targets.clone(),
@@ -337,7 +378,20 @@ impl PlanBin {
             targets: self.targets,
             modules,
             env: self.env,
-            natives: self.natives,
+            natives: self
+                .natives
+                .into_iter()
+                .map(|n| Natives {
+                    package: n.package,
+                    library: n.library,
+                    modules: n.modules,
+                    standalone: n.standalone.map(|s| StandaloneNativePkg {
+                        dir: s.dir,
+                        rel_config_file: s.rel_config_file,
+                        lake_opts: s.lake_opts,
+                    }),
+                })
+                .collect(),
             leap_only: self.leap_only,
             olean_only: self.olean_only,
             custom_targets: self.custom_targets,
@@ -617,7 +671,7 @@ impl Plan {
         serde_json::from_slice(&text).unwrap_or_else(|e| panic!("{}: a Lake build plan: {e}", path.display()))
     }
 
-    /// Encode this plan in a compact binary format (`LPBN0001`) for fast internal cache and daemon IPC reads.
+    /// Encode this plan in a compact binary format (`LPBN0002`) for fast internal cache and daemon IPC reads.
     pub fn to_bin(&self) -> Vec<u8> {
         let bin = PlanBin::from_plan(self);
         let body = bincode::serialize(&bin).expect("serialize binary build plan");
@@ -1285,6 +1339,8 @@ pub struct PkgMeta {
     pub default_targets: Vec<String>,
     #[serde(default)]
     pub custom_targets: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standalone: Option<StandaloneNativePkg>,
 }
 
 /// Metadata for a target or root module resolved directly by Lake (`resolveTargets` / `rootModules`), covering both
@@ -1936,16 +1992,23 @@ fn resolve_from_meta_with_kept(
     }
 
     // Group planned modules whose library has native inputs (`hasNatives`).
+    let standalone_by_pkg: FxHashMap<&str, StandaloneNativePkg> = meta
+        .packages
+        .iter()
+        .filter_map(|p| p.standalone.as_ref().map(|s| (p.base_name.as_str(), s.clone())))
+        .collect();
     let mut natives: Vec<Natives> = Vec::new();
     for (row, owner) in rows.iter().zip(row_natives.into_iter()) {
         let Some((package, library)) = owner else { continue };
         if let Some(entry) = natives.iter_mut().find(|n| n.package == package && n.library == library) {
             entry.modules.push(row.name.clone());
         } else {
+            let standalone = standalone_by_pkg.get(package.as_str()).cloned();
             natives.push(Natives {
                 package,
                 library,
                 modules: vec![row.name.clone()],
+                standalone,
             });
         }
     }
@@ -2805,6 +2868,7 @@ mod tests {
                 package: "r".into(),
                 library: "NatLib".into(),
                 modules: vec!["NatLib.Basic".into(), "NatLib".into()],
+                standalone: None,
             }],
             leap_only: false,
             olean_only: true,
@@ -2954,9 +3018,9 @@ mod tests {
             ],
             env: Vec::new(),
             natives: vec![
-                Natives { package: "r".into(), library: "Right".into(), modules: vec!["Right".into()] },
-                Natives { package: "r".into(), library: "Base".into(), modules: vec!["Base".into()] },
-                Natives { package: "r".into(), library: "Left".into(), modules: vec!["Left".into()] },
+                Natives { package: "r".into(), library: "Right".into(), modules: vec!["Right".into()], standalone: None },
+                Natives { package: "r".into(), library: "Base".into(), modules: vec!["Base".into()], standalone: None },
+                Natives { package: "r".into(), library: "Left".into(), modules: vec!["Left".into()], standalone: None },
             ],
             custom_targets: Vec::new(),
             elab_only_targets: Vec::new(),
@@ -3015,7 +3079,7 @@ mod tests {
             targets: Vec::new(),
             modules: big_mods,
             env: Vec::new(),
-            natives: vec![Natives { package: "r".into(), library: "N0".into(), modules: vec!["N0".into()] }],
+            natives: vec![Natives { package: "r".into(), library: "N0".into(), modules: vec!["N0".into()], standalone: None }],
             custom_targets: Vec::new(),
             elab_only_targets: Vec::new(),
             leap_only: false,
@@ -4112,5 +4176,46 @@ mod tests {
             "concurrent dependencies.txt creation between LakeOptions and resolve_from_meta must invalidate"
         );
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn plan_bin_round_trips_standalone_natives() {
+        use super::{Natives, Plan, StandaloneNativePkg};
+        use std::path::PathBuf;
+        let s_empty = StandaloneNativePkg {
+            dir: PathBuf::from("/tmp/pkg-a"),
+            rel_config_file: "lakefile.lean".into(),
+            lake_opts: Vec::new(),
+        };
+        let s_opts = StandaloneNativePkg {
+            dir: PathBuf::from("/tmp/pkg-b"),
+            rel_config_file: "lakefile.lean".into(),
+            lake_opts: vec![("errorOnBuild".into(), "msg".into())],
+        };
+        let plan = Plan {
+            root: Some("ws".into()),
+            targets: Vec::new(),
+            modules: Vec::new(),
+            env: Vec::new(),
+            natives: vec![
+                Natives { package: "a".into(), library: "LA".into(), modules: vec!["A".into()], standalone: None },
+                Natives { package: "b".into(), library: "LB".into(), modules: vec!["B".into()], standalone: Some(s_empty.clone()) },
+                Natives { package: "c".into(), library: "LC".into(), modules: vec!["C".into()], standalone: Some(s_opts.clone()) },
+            ],
+            leap_only: false,
+            olean_only: false,
+            custom_targets: Vec::new(),
+            elab_only_targets: Vec::new(),
+            native_files: None,
+            root_lean_options: None,
+            root_lean_args: Vec::new(),
+            more_global_server_args: Vec::new(),
+            root_server_options: None,
+        };
+        let decoded = Plan::from_bin(&plan.to_bin()).expect("Plan::from_bin must round-trip standalone natives");
+        assert_eq!(decoded.natives.len(), 3);
+        assert_eq!(decoded.natives[0].standalone, None);
+        assert_eq!(decoded.natives[1].standalone, Some(s_empty));
+        assert_eq!(decoded.natives[2].standalone, Some(s_opts));
     }
 }
