@@ -1181,15 +1181,17 @@ mod tests {
     fn mapped_paths_preserve_spaces_deleted_files_and_directory_boundaries() {
         let root = b"/cache/project one/set";
         for line in [
+            b"1000-2000 r--p 00000000 09:02 123 /cache/project one/set".as_slice(),
+            b"1000-2000 r--p 00000000 09:02 123 /cache/project one/set (deleted)".as_slice(),
             b"1000-2000 r--p 00000000 09:02 123 /cache/project one/set/nodes.bin".as_slice(),
             b"1000-2000  r--p\t00000000 09:02   123    /cache/project one/set/nodes.bin (deleted)".as_slice(),
-        ] { assert!(mapped_below(line, root)); }
+        ] { assert!(mapped_matches(line, root)); }
         for line in [
             b"1000-2000 r--p 00000000 09:02 123 /cache/project one/set2/nodes.bin".as_slice(),
             b"1000-2000 r--p 00000000 09:02 123 /other/cache/project one/set/nodes.bin".as_slice(),
             b"1000-2000 rw-p 00000000 00:00 0 [anon:/cache/project one/set/nodes.bin]".as_slice(),
             b"1000-2000 rw-p 00000000 00:00 0".as_slice(),
-        ] { assert!(!mapped_below(line, root)); }
+        ] { assert!(!mapped_matches(line, root)); }
     }
 
     struct Project(PathBuf);
