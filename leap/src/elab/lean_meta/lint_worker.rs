@@ -178,7 +178,7 @@ impl Input {
             drop(values);
             let (log, extra) = e.run_deferred_lint(pending, vec![], false).map_err(|x| e.failure_text(x))?;
             Output::finish(e, log, extra)
-        })?;
+        }).map_err(|reason| format!("linter reader: {reason}"))?;
         Ok(Reply { info, result })
     }
 }

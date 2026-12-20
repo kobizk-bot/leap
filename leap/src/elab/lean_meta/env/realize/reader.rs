@@ -259,6 +259,9 @@ enum Key {
 struct SideTables {
     journal: Vec<(std::sync::Weak<lean_meta::Logged>, ExtensionRoot)>,
     retired: Vec<(std::sync::Weak<()>, [Option<usize>; 2])>,
+    records: Vec<(Arc<lean_meta::Logged>, usize, bool)>,
+    records_revision: usize,
+    discarded: Vec<(u32, Vec<(usize, [Option<usize>; 2])>)>,
     memos: Vec<(Arc<()>, usize)>,
     values: Heap<Handle>,
 }
@@ -327,6 +330,16 @@ impl<C: Core> Writer<'_, C> {
                 memos.push((identity.clone(), roots.add(value.borrow())));
             }
         }
+        let records = exts.retired.iter().map(|record| (
+            record.record.clone(), record.epoch, record.bound_to_layer,
+        )).collect();
+        let records_revision = exts.retired_revision;
+        let discarded = exts.discarded.iter().map(|(&name, versions)| (
+            name,
+            versions.iter().map(|(epoch, forms)| (
+                *epoch, forms.each_ref().map(|form| form.as_ref().map(|state| roots.state(state))),
+            )).collect(),
+        )).collect();
         let entries: Vec<_> = exts.journal_payloads.values.values()
             .filter(|(key, _)| key.strong_count() != 0).cloned().collect();
         let mut journal = Vec::with_capacity(entries.len());
@@ -334,7 +347,7 @@ impl<C: Core> Writer<'_, C> {
             journal.push((key, self.extension(&state, &mut roots)?));
         }
         let values = self.graph(&roots)?;
-        Ok(SideTables { journal, retired, memos, values })
+        Ok(SideTables { journal, retired, records, records_revision, discarded, memos, values })
     }
 
     fn declare(&mut self, map: &State) -> Result<()> {
@@ -641,6 +654,16 @@ impl Reader<'_> {
                 table.keep(&key, RetiredConstant { forms, staged: None });
             }
         }
+        self.rt.host.exts.retired = side.records.into_iter().map(|(record, epoch, bound_to_layer)|
+            Retired { record, epoch, bound_to_layer }).collect();
+        self.rt.host.exts.retired_revision = side.records_revision;
+        self.rt.host.exts.retired_views.clear();
+        self.rt.host.exts.discarded = side.discarded.into_iter().map(|(name, versions)| (
+            name,
+            versions.into_iter().map(|(epoch, forms)| (
+                epoch, forms.map(|slot| slot.map(|i| State::of(values[i].borrow()))),
+            )).collect(),
+        )).collect();
         for (key, root) in side.journal {
             let Some(record) = key.upgrade() else { continue };
             if self.rt.host.exts.journal_payloads.get(&record).is_none() {
@@ -815,9 +838,17 @@ pub(in crate::elab::lean_meta) fn finish(rt: &mut Runtime) {
     rt.host.frozen_mctxs.clear();
     rt.host.info_elaborators.clear();
     rt.host.deprecated_args.clear();
+    rt.host.core_macro_kinds.clear();
     lean_meta::TERM_ELAB_KIND_CACHE.with(|c| c.borrow_mut().clear());
     let exts = &mut rt.host.exts;
     exts.published_declarations.finish();
+    exts.module_idx_memo = None;
+    exts.public_axioms.clear();
+    exts.realizations.imported.clear();
+    let empty = Obj::<RealizationMap>::leaf().erase();
+    for (_, (cell, _)) in exts.realizations.memo_cells.drain() {
+        cell.ref_handle().set_local_ref(empty.clone());
+    }
     exts.realizations.lookups.clear();
     exts.realizations.queries.clear();
     exts.record_entries.clear();
@@ -835,7 +866,9 @@ pub(in crate::elab::lean_meta) fn verify(rt: &Runtime) {
     assert!(host.native_names.keys().all(|k| st.names.is_stable(*host.native_names.get(k).unwrap())));
     assert!(host.persistent_name_memo.iter().all(|&(_, n)| st.names.is_stable(n))
         && host.name_memo.iter().all(|&(_, n)| st.names.is_stable(n)));
-    assert!(host.info_elaborators.is_empty() && host.deprecated_args.is_empty());
+    assert!(host.info_elaborators.is_empty() && host.deprecated_args.is_empty() && host.core_macro_kinds.is_empty());
+    assert!(host.exts.module_idx_memo.is_none() && host.exts.public_axioms.is_empty());
+    assert!(host.exts.realizations.imported.is_empty() && host.exts.realizations.memo_cells.is_empty());
     assert!(host.exts.realizations.lookups.is_empty() && host.exts.realizations.queries.is_empty());
     assert!(host.exts.published_declarations.memos.values.values()
         .all(|(_, cell)| cell.ref_handle().as_any_ref().unwrap().get_owned().borrow()

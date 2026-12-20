@@ -32,6 +32,9 @@ impl CommandRuntime {
         let path = super::runtime_search_path().ok_or("no Lean runtime search path")?;
         let mut meta = Meta::<NativeMeta>::enter(e).ok_or("no Lean meta layer")?;
         let rt = &mut meta.rt;
+        if rt.host.initializer_foreign_extern {
+            return Err("an import initializer used a foreign extern".into());
+        }
         let expected_extensions = env::extension_names(rt).map_err(|Trap(error)| error)?;
         let startup_roots = super::STARTUP_ROOTS.with(|value| value.borrow().clone());
         let mut pending = rt.host.pending_inits.clone();
@@ -69,6 +72,9 @@ impl CommandRuntime {
         let mut meta = Meta::<NativeMeta>::from_replayed_images(
             &self.path, self.images, self.imports_directory, self.replay_imports, self.active_image_scope,
         );
+        if !meta.rt.host.initializer_failures.is_empty() {
+            return Err(format!("command reader initializer failed: {}", meta.rt.host.initializer_failures.join("; ")));
+        }
         meta.rt.host.exts.artifacts = self.artifacts;
         for (image, completed) in self.initialized_images.iter() {
             env::replay_image_initializers(&mut meta.rt, *image, completed)?;
@@ -166,8 +172,8 @@ impl Version {
         frozen: Ref<'_>,
         roots: &env::reader::Roots,
     ) -> Result<Self, String> {
-        let image = env::reader::Image::capture(rt, roots)?;
         let environment = env::reader::publish_environment(rt, frozen)?;
+        let image = env::reader::Image::capture(rt, roots)?;
         Ok(Self { environment, image, observe: rt.io.is_observing_active() })
     }
 }
@@ -210,9 +216,18 @@ impl Lane {
             source: Some(source), text: e.file_text.clone(), lines: e.file_lines.clone(),
             project_options: e.project_options.clone(), setup, kinds: e.k.clone(),
         };
-        CommandWorker::start_native(runtime, move || Reader {
+        {
+            let mut layer = Meta::<NativeMeta>::enter(e).ok_or("no command runtime")?;
+            layer.rt.tasks.set_active(false);
+        }
+        let started = CommandWorker::start_native(runtime, move || Reader {
             file, engine: Default::default(),
-        }).map(Self)
+        });
+        {
+            let mut layer = Meta::<NativeMeta>::enter(e).ok_or("no command runtime")?;
+            layer.rt.tasks.set_active(true);
+        }
+        started.map(Self)
     }
 
     pub(super) fn submit<T: Send + 'static>(
