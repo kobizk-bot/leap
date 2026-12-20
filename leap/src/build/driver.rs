@@ -3869,12 +3869,12 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             parser_entries = entries_back;
             let r = if let Some(compilation) = e.compilation.take() {
                 if lints.trace { eprintln!("compiler worker: {}:{}", m, k); }
-                // Every earlier linter is committed before an owner retry of
-                // this compiler, even when the reader retired during its job.
-                flush_pending_lint!();
                 // The checker consumes the declarations, independently of
                 // the compiler's extension writes and diagnostic snapshot.
                 let check = submit_declarations(&mut e.m, &cx.unloaded, stages);
+                // Every earlier linter is committed before an owner retry of
+                // this compiler, even when the reader retired during its job.
+                flush_pending_lint!();
                 let result = compilation.finish(e);
                 if let Err(reason) = check {
                     flush_pending_lint!();
