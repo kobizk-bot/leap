@@ -1,5 +1,6 @@
 //! The native command scope read by a proof body on a worker.
 use super::{OpenDecl, Scope};
+use std::sync::Arc;
 use crate::branch_terms::{BranchSyntax, BranchTerms, TermRoots};
 use crate::elab::lean_meta::ScopeOp;
 use crate::env::Store;
@@ -134,7 +135,7 @@ impl BranchNativeScope {
         scope: &Scope,
         st: &Store,
         info: &crate::info::Info,
-        source: &Rc<str>,
+        source: &Arc<str>,
     ) -> Result<Self, String> {
         if !scope.local_ext.is_empty()
             || !scope.ext_erasures.is_empty()
@@ -488,7 +489,7 @@ mod tests {
         };
         let source_info = crate::info::Info::default();
         let packet =
-            BranchNativeScope::capture(&scope, &source, &source_info, &Rc::from("")).unwrap();
+            BranchNativeScope::capture(&scope, &source, &source_info, &Arc::from("")).unwrap();
         let mut worker = Store::empty();
         worker.names.of("unrelated");
         let worker_info = crate::info::Info::default();
@@ -516,7 +517,7 @@ mod tests {
             },
             crate::record::MODULE_LAYER,
         );
-        assert!(BranchNativeScope::capture(&scope, &source, &source_info, &Rc::from("")).is_err());
+        assert!(BranchNativeScope::capture(&scope, &source, &source_info, &Arc::from("")).is_err());
 
         let ops = [
             ScopeOp::Push,

@@ -21,7 +21,7 @@ enum StoredExpr {
 
 #[derive(Serialize, Deserialize)]
 enum Value {
-    Nat(u64), Str(Rc<str>), Name(Name), P(u32), Fn(u32), PInfo(u32), Stx(Stx),
+    Nat(u64), Str(std::sync::Arc<str>), Name(Name), P(u32), Fn(u32), PInfo(u32), Stx(Stx),
     Clo(Vec<u32>, StoredExpr), App(Head, Vec<u32>), Erased,
 }
 

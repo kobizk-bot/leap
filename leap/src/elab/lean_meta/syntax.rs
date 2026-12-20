@@ -14,7 +14,6 @@ use lean_rt::obj::*;
 use lean_rt::interp::{R, Rt, Trap};
 use lean_rt::view::{Array, List, Nat, Str};
 use lean_rt::views::{self as lean, PreresolvedView, SourceInfoView, SyntaxView};
-use std::rc::Rc;
 
 const NO_INFO: usize = 2;
 
@@ -247,7 +246,7 @@ pub(super) fn info_of(i: Ref<'_, lean::SourceInfo>) -> R<Info> {
 
 fn syntax_eq(a: &Stx, b: &Stx) -> bool {
     if a.1 != b.1 { return false; }
-    if std::rc::Rc::ptr_eq(&a.0, &b.0) { return true; }
+    if std::sync::Arc::ptr_eq(&a.0, &b.0) { return true; }
     match (&*a.0, &*b.0) {
         (Node::Missing, Node::Missing) => true,
         (Node::Atom(x), Node::Atom(y)) => x == y,

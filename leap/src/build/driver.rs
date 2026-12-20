@@ -3824,7 +3824,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                                         cmd_idx: k,
                                         cmd_line,
                                         kind: kind.clone(),
-                                        from_handler: !std::rc::Rc::ptr_eq(&text, &fe.file.src),
+                                        from_handler: !std::sync::Arc::ptr_eq(&text, &fe.file.src),
                                     });
                                 }
                                 Err(x) => {
@@ -3878,7 +3878,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             }
             if first_error.is_none() && !errors.is_empty() {
                 let mut reason = errors.join("\n");
-                if !std::rc::Rc::ptr_eq(&text, &fe.file.src) {
+                if !std::sync::Arc::ptr_eq(&text, &fe.file.src) {
                     reason = format!("{reason} (in a deriving handler's command)");
                 }
                 first_error = Some(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind: kind.clone(), reason });
@@ -3897,7 +3897,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             cmd_const_names.extend(effects.consts.iter().map(|c| c.name));
             consts.extend(effects.consts);
             e.module_records.extend(effects.entries.into_records());
-            let handler: std::rc::Rc<str> = "".into();
+            let handler: std::sync::Arc<str> = "".into();
             for (at, (c, scope)) in effects.commands.into_iter().enumerate() {
                 todo.insert(at, (c, handler.clone(), Some(scope)));
             }
@@ -3907,7 +3907,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         if crate::tactic_dump::enabled() {
             if crate::tactic_dump::done(fe.file.pos) {
                 let refs: Vec<_> = consts.iter().collect();
-                let bin = super::write::Writer::module_in(&e.m.st, &e.m.env, &refs, &e.m.env.structural);
+                let bin = super::write::Writer::module_in(&e.m.st, &e.m.env, &refs, &e.m.env.tables.structural);
                 std::fs::write(cx.out.join("command.bin"), bin).expect("diagnostic command terms");
                 return Status::Probed;
             }
@@ -4351,10 +4351,10 @@ pub(super) fn forget_since(meta: &mut crate::meta::Meta, start: usize) {
             meta.env.forget(n);
         }
         meta.env.unlist(n, |i| i < start);
-        meta.env.wf.remove(&n);
-        meta.env.structural.remove(&n);
-        meta.env.wf_lazy.remove(&n);
-        meta.env.structural_lazy.remove(&n);
+        meta.env.tables.wf.remove(&n);
+        meta.env.tables.structural.remove(&n);
+        meta.env.tables.wf_lazy.remove(&n);
+        meta.env.tables.structural_lazy.remove(&n);
     }
     meta.kernel_pending.clear();
 }
@@ -5023,12 +5023,12 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, limits: &crate::
     for (n, mut w) in wf {
         w.ty = meta.st.persist(w.ty).expect("the persistent segment is full");
         w.value = meta.st.persist(w.value).expect("the persistent segment is full");
-        prev_wf.push((n, meta.env.wf.insert(n, w)));
+        prev_wf.push((n, meta.env.tables.wf.insert(n, w)));
     }
     for (n, mut s) in structural {
         s.ty = meta.st.persist(s.ty).expect("the persistent segment is full");
         s.value = meta.st.persist(s.value).expect("the persistent segment is full");
-        prev_structural.push((n, meta.env.structural.insert(n, s)));
+        prev_structural.push((n, meta.env.tables.structural.insert(n, s)));
     }
     let attempt = (|| -> Result<(), OleanError> {
         let meta = &mut cx.e.m;
@@ -5217,14 +5217,14 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, limits: &crate::
         let meta = &mut cx.e.m;
         for (n, prev) in prev_wf.into_iter().rev() {
             match prev {
-                Some(old) => { meta.env.wf.insert(n, old); }
-                None => { meta.env.wf.remove(&n); }
+                Some(old) => { meta.env.tables.wf.insert(n, old); }
+                None => { meta.env.tables.wf.remove(&n); }
             }
         }
         for (n, prev) in prev_structural.into_iter().rev() {
             match prev {
-                Some(old) => { meta.env.structural.insert(n, old); }
-                None => { meta.env.structural.remove(&n); }
+                Some(old) => { meta.env.tables.structural.insert(n, old); }
+                None => { meta.env.tables.structural.remove(&n); }
             }
         }
     }
@@ -5241,7 +5241,7 @@ pub(super) struct CommandParser {
     entries: Vec<(Option<Name>, crate::parse::state::Entry)>,
     boot: Option<std::rc::Rc<(crate::expr::Exprs, crate::env::Env)>>,
     aliases: std::rc::Rc<FxHashMap<Name, crate::parse::parsers::AliasInfo>>,
-    text: std::rc::Rc<str>,
+    text: std::sync::Arc<str>,
     journal: Option<ParserJournal>,
 }
 
@@ -5259,7 +5259,7 @@ impl CommandParser {
         entries: Vec<(Option<Name>, crate::parse::state::Entry)>,
         boot: Option<std::rc::Rc<(crate::expr::Exprs, crate::env::Env)>>,
         aliases: std::rc::Rc<FxHashMap<Name, crate::parse::parsers::AliasInfo>>,
-        text: std::rc::Rc<str>,
+        text: std::sync::Arc<str>,
     ) -> Self {
         Self { fe, ps, entries, boot, aliases, text, journal: None }
     }
@@ -5450,7 +5450,7 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
     };
     let jsonl: String = entries.iter().map(|e| format!("{}\n", e.to_json(&cx.e.m.st.names))).collect();
     let i0 = crate::instr::raw();
-    let bin = super::write::Writer::module_in(&cx.e.m.st, &cx.e.m.env, consts, &cx.e.m.env.structural);
+    let bin = super::write::Writer::module_in(&cx.e.m.st, &cx.e.m.env, consts, &cx.e.m.env.tables.structural);
     std::fs::write(cx.out.join(format!("{m}.bin")), &bin).expect("write the module's output");
     std::fs::write(cx.out.join(format!("{m}.jsonl")), &jsonl).expect("write the module's output");
     stages.write += crate::instr::raw() - i0;

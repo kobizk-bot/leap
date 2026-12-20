@@ -551,7 +551,7 @@ pub struct Elab<C: Core> {
     /// The parser state the current command was parsed in, for syntax commands and quotations.
     pub parser_view: Option<syntax_cmds::elab_host::ParserView>,
     /// The source of the file being elaborated (Lean's `FileMap` text), which positions in commands refer to.
-    pub file_text: std::rc::Rc<str>,
+    pub file_text: std::sync::Arc<str>,
     pub file_lines: Vec<u32>,
     /// The deriving clause class a deriving handler runs for: the reference of the commands it makes.
     pub(crate) deriving_ref: Syntax,

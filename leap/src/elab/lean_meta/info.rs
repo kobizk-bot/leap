@@ -791,7 +791,7 @@ impl Conv {
     /// Native syntax as Lean's, a subtree converted once.
     fn syntax<C: Core>(&mut self, rt: &mut Rt<H<C>>, s: &Syntax) -> Obj<lean::Syntax> {
         use crate::syntax::Node;
-        let key = (std::rc::Rc::as_ptr(&s.0) as usize, s.1);
+        let key = (std::sync::Arc::as_ptr(&s.0) as usize, s.1);
         if let Some(o) = self.stxs.get(&key) {
             return o.clone();
         }

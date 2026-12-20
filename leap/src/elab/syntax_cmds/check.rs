@@ -33,7 +33,7 @@ struct Checker<'a> {
     /// The module's own constants of the commands' kinds, hidden until produced.
     hidden: FxHashSet<Name>,
     made: FxHashMap<Name, Const>,
-    src: Rc<str>,
+    src: std::sync::Arc<str>,
     fresh: u64,
     /// The node kinds the file's commands declared so far.
     kinds: FxHashSet<Name>,

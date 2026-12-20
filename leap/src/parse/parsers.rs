@@ -4,6 +4,7 @@
 //! modules it sees. `ParserDescr`s are compiled as `compileParserDescr` does, through the combinators'
 //! definitions.
 use super::engine::{Behavior, Category, Ctx, Graph, Kinds, LeanParser, P, PInfo, Pid, Scope, Scoped, St, Tables};
+use std::sync::Arc;
 use super::eval::{Eval, Head, Memo, NsScope, V};
 use super::flat_parsers::{FlatParsers, PView};
 use super::state::{Entry, Export, Import, name_in};
@@ -347,12 +348,12 @@ enum Descr {
     Unary(Name, Box<Descr>),
     Binary(Name, Box<Descr>, Box<Descr>),
     Node(Name, u64, Box<Descr>),
-    NodeWithAntiquot(Rc<str>, Name, Box<Descr>),
-    SepBy { one: bool, p: Box<Descr>, sep: Rc<str>, psep: Box<Descr>, allow_trailing: bool },
+    NodeWithAntiquot(Arc<str>, Name, Box<Descr>),
+    SepBy { one: bool, p: Box<Descr>, sep: Arc<str>, psep: Box<Descr>, allow_trailing: bool },
     TrailingNode(Name, u64, u64, Box<Descr>),
-    Symbol(Rc<str>),
-    NonReservedSymbol(Rc<str>, bool),
-    UnicodeSymbol(Rc<str>, Rc<str>, bool),
+    Symbol(Arc<str>),
+    NonReservedSymbol(Arc<str>, bool),
+    UnicodeSymbol(Arc<str>, Arc<str>, bool),
     Parser(Name),
     Cat(Name, u64),
 }
@@ -1063,7 +1064,7 @@ impl Parsers {
     pub fn scope_once(&mut self, src: &mut Src, export: &Export, imports: &[Import], is_module: bool) -> Scope {
         let order = export.parser_sources(imports, is_module);
         let mut scope = self.builtin.clone();
-        let mut deferred: FxHashMap<Name, Vec<(Rc<str>, Entry)>> = FxHashMap::default();
+        let mut deferred: FxHashMap<Name, Vec<(Arc<str>, Entry)>> = FxHashMap::default();
         for m in &order {
             self.apply_module_once_deferred(src, export, &mut scope, &mut deferred, m);
         }
@@ -1245,7 +1246,7 @@ impl Parsers {
         src: &mut Src,
         export: &Export,
         scope: &mut Scope,
-        deferred: &mut FxHashMap<Name, Vec<(Rc<str>, Entry)>>,
+        deferred: &mut FxHashMap<Name, Vec<(Arc<str>, Entry)>>,
         module: &str,
     ) {
         if export.module_entries_empty(module) {
@@ -1267,10 +1268,10 @@ impl Parsers {
             return;
         }
         let mut cats: FxHashSet<Name> = scope.cats.keys().copied().collect();
-        let mut mod_rc: Option<Rc<str>> = None;
+        let mut mod_rc: Option<Arc<str>> = None;
         for (ns, e) in export.module_entries(module) {
             if let Some(ns) = ns {
-                let mname = mod_rc.get_or_insert_with(|| Rc::from(module)).clone();
+                let mname = mod_rc.get_or_insert_with(|| Arc::from(module)).clone();
                 deferred.entry(ns).or_default().push((mname, e.to_owned()));
                 continue;
             }

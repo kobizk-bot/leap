@@ -301,7 +301,7 @@ pub(super) struct FlatMeta {
 /// Borrowed slice of strings from either a dynamic `P` node or a flat `FlatParsers` archive.
 #[derive(Clone, Copy)]
 pub enum StrSlice<'a> {
-    Owned(&'a [Rc<str>]),
+    Owned(&'a [std::sync::Arc<str>]),
     Flat(&'a FlatParsers, &'a [FlatStr]),
 }
 
@@ -314,10 +314,10 @@ impl<'a> StrSlice<'a> {
         }
     }
 
-    pub fn to_rc_vec(&self) -> Vec<Rc<str>> {
+    pub fn to_rc_vec(&self) -> Vec<std::sync::Arc<str>> {
         match self {
             Self::Owned(s) => s.to_vec(),
-            Self::Flat(f, s) => s.iter().map(|r| Rc::from(f.str_at(r.off, r.len))).collect(),
+            Self::Flat(f, s) => s.iter().map(|r| std::sync::Arc::from(f.str_at(r.off, r.len))).collect(),
         }
     }
 
@@ -1057,8 +1057,8 @@ impl FlatParsers {
             }
             if s.pid == id {
                 return Some(Written {
-                    sym: Rc::from(self.str_at(s.sym_off, s.sym_len)),
-                    ascii: (s.flags & 1 != 0).then(|| Rc::from(self.str_at(s.ascii_off, s.ascii_len))),
+                    sym: std::sync::Arc::from(self.str_at(s.sym_off, s.sym_len)),
+                    ascii: (s.flags & 1 != 0).then(|| std::sync::Arc::from(self.str_at(s.ascii_off, s.ascii_len))),
                     preserve: s.flags & 2 != 0,
                 });
             }

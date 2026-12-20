@@ -41,6 +41,7 @@ mod lazy_value;
 mod library_search;
 mod lend;
 use lend::Lend;
+use std::sync::Arc;
 mod lsp_server;
 pub(in crate::elab) use kernel_exception::log_refusal as log_kernel_refusal;
 mod meters;
@@ -158,7 +159,7 @@ pub struct MetaHost<C: Core> {
     source: Obj<lean_rt::view::Str>,
     /// A native text found equal to `source` (the parser view's), with the `source` it was compared with: syntax in
     /// expression metadata over the module's text shares these instead of copying the text at each conversion.
-    source_text: Option<(std::rc::Rc<str>, Obj<lean_rt::view::Str>)>,
+    source_text: Option<(Arc<str>, Obj<lean_rt::view::Str>)>,
     /// Extra reference keeping the current module's `fileName` string object alive and unshared while tracked.
     file_name_obj: Option<Obj<lean_rt::view::Str>>,
     /// The current module's package root (`None` when its file path is not `{root}/{module}.lean`): commands are
@@ -8881,7 +8882,7 @@ impl<C: Core> Elab<C> {
 
     pub(super) fn native_decl_term_refusal(&mut self, c: &crate::env::Const) -> R<Option<(String, env::State)>> {
         let st = self.m.st_ref();
-        let Some(term) = std::iter::once(c.ty).chain(c.value_if_ready()).find(|&e| st.ex.has_any_mvar(e)) else { return Ok(None) };
+        let Some(term) = std::iter::once(c.ty).chain(c.eager_value()).find(|&e| st.ex.has_any_mvar(e)) else { return Ok(None) };
         let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("kernel refusal without the meta layer"))?;
         let rt = &mut meta.rt;
         let opts = options::caller(rt).map_err(crate::meta::Ex::trap)?;
@@ -8894,7 +8895,7 @@ impl<C: Core> Elab<C> {
     /// matching stock Lean's `declHasMVars` / `declHasFVars` kernel exceptions.
     pub(super) fn native_decl_open_refusal(&mut self, c: &crate::env::Const) -> R<Option<crate::meta::Ex>> {
         let st = self.m.st_ref();
-        let found = std::iter::once(c.ty).chain(c.value_if_ready()).find_map(|e| {
+        let found = std::iter::once(c.ty).chain(c.eager_value()).find_map(|e| {
             if st.ex.has_any_mvar(e) {
                 Some((3usize, e, "declaration has metavariables"))
             } else if st.ex.has_fvar(e) {

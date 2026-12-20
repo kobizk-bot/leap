@@ -144,7 +144,7 @@ impl<C: Core> crate::elab::Elab<C> {
 }
 
 fn same_syntax(a: &Syntax, b: &Syntax) -> bool {
-    Rc::ptr_eq(&a.0, &b.0) && a.1 == b.1
+    std::sync::Arc::ptr_eq(&a.0, &b.0) && a.1 == b.1
 }
 
 /// The macro stack of a new interpreted frame, owned by the caller.

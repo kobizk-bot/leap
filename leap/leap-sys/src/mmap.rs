@@ -317,12 +317,14 @@ pub struct Slab<T: Copy, const LOCAL_CAP: usize> {
     ptr: *mut T,
     len: usize,
     plen: Cell<usize>,
+    published: Cell<usize>,
     persistent_capacity: usize,
     /// Largest local prefix truncated since unused pages were returned to the OS.
     truncated: usize,
 }
 
 /// A read-only prefix of the entries persisted at the time it was taken.
+#[derive(Clone)]
 pub struct PersistedSlab<T: Copy, const LOCAL_CAP: usize> {
     mapping: Arc<MapAllocation<T>>,
     len: usize,
@@ -340,7 +342,7 @@ impl<T: Copy, const LOCAL_CAP: usize> Slab<T, LOCAL_CAP> {
         let cap = LOCAL_CAP.checked_add(persistent_capacity).expect("slab capacity overflow");
         let mapping = MapAllocation::reserve(cap);
         let ptr = mapping.ptr;
-        Self { mapping, ptr, len: 0, plen: Cell::new(0), persistent_capacity, truncated: 0 }
+        Self { mapping, ptr, len: 0, plen: Cell::new(0), published: Cell::new(0), persistent_capacity, truncated: 0 }
     }
 
     #[inline(always)]
@@ -386,7 +388,16 @@ impl<T: Copy, const LOCAL_CAP: usize> Slab<T, LOCAL_CAP> {
         self.len += 1;
     }
 
+    /// Publish the part of the local segment kept across declarations.
+    /// No later rewind can make these slots writable again.
+    pub fn publish_prefix(&self, len: usize) -> MapPrefix<T> {
+        assert!(len <= self.len);
+        self.published.set(self.published.get().max(len));
+        MapPrefix { mapping: self.mapping.clone(), len }
+    }
+
     pub fn truncate(&mut self, n: usize) {
+        assert!(n >= self.published.get(), "truncating a published slab prefix");
         self.truncated = self.truncated.max(self.len);
         self.len = self.len.min(n);
     }

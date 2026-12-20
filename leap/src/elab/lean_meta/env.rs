@@ -2709,7 +2709,7 @@ fn indexed_info<C: Core>(h: &mut H<C>, i: usize, axiom: bool) -> State {
                     let kind = if matches!(c.kind, Kind::Opaque { .. }) { super::lazy_value::OPAQUE } else { super::lazy_value::DEFINITION };
                     Some(super::lazy_value::make(h, (source.0, node), kind))
                 }
-                None => c.value_if_ready().map(|v| expr(h, v).erase()),
+                None => c.eager_value().map(|v| expr(h, v).erase()),
             };
             encode_constant_terms(h, &c, ty, value)
         }
@@ -2740,7 +2740,7 @@ impl ConstVersion {
 
 fn encode_constant_info<C: Core>(h: &mut H<C>, c: &Const) -> Obj {
     let ty = expr(h, c.ty).erase();
-    let value = c.value_if_ready().map(|v| expr(h, v).erase());
+    let value = c.eager_value().map(|v| expr(h, v).erase());
     encode_constant_terms(h, c, ty, value)
 }
 

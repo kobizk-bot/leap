@@ -351,7 +351,7 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, r: &Record) -> R<
         Record::Tag(Tag::WfRec, name) => {
             // Native declarations register the cleaned definitions in the persistent store before publishing this
             // record; their argument packer stays with the file's recursion information.
-            let (Some(info), Some(eqns)) = (rt.elab().m.env().wf.get(name).cloned(), rt.elab().command.rec_eqn_infos.get(name).cloned()) else {
+            let (Some(info), Some(eqns)) = (rt.elab().m.env().tables.wf.get(name).cloned(), rt.elab().command.rec_eqn_infos.get(name).cloned()) else {
                 return trap(format!("a well-founded recursion record without its definition: {}", rt.elab().m.st_ref().names.display(*name)));
             };
             let crate::elab::predef::fun_ind::RecEqnInfo::Wf { ap, .. } = &*eqns else {
@@ -489,7 +489,7 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, r: &Record) -> R<
         Record::StructuralRec { name, .. } => {
             // Interpreted declarations supply their entry with the record. Native declarations register the
             // complete predefinition in the persistent store before publishing this record.
-            let Some(info) = rt.elab().m.env().structural.get(name).cloned() else {
+            let Some(info) = rt.elab().m.env().tables.structural.get(name).cloned() else {
                 return Ok((none(), false));
             };
             let perms = Obj::array_of(info.perms.iter().map(|perm| opt_nats(perm.iter().map(|x| x.map(|k| k as u64)))));

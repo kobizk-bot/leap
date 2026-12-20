@@ -231,7 +231,7 @@ pub(super) fn set_native<C: Core>(rt: &mut Rt<H<C>>, list: Ref<List<lean::Comman
             let (cached_decls, cached_uids) = h.section_vars.as_ref().expect("checked").0.clone();
             let reuse_elab_vars = scope.var_uids == cached_uids
                 && scope.var_decls.len() == cached_decls.len()
-                && scope.var_decls.iter().zip(&cached_decls).all(|(a, b)| std::rc::Rc::ptr_eq(&a.0, &b.0) && a.1 == b.1);
+                && scope.var_decls.iter().zip(&cached_decls).all(|(a, b)| std::sync::Arc::ptr_eq(&a.0, &b.0) && a.1 == b.1);
             scope.var_decls = cached_decls;
             scope.var_uids = cached_uids;
             if !reuse_elab_vars {

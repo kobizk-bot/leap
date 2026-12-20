@@ -2,6 +2,7 @@
 //! stopped, recovering from errors as stock does; and the [`Frontend`] a driver runs a file with, which keeps
 //! the parser state between commands.
 use super::engine::{Antiquot, Arg, Ctx, Engine, Graph, Interp, Kinds, P, Pid, Scope, St, line_starts};
+use std::sync::Arc;
 use super::eval::{Preds, Rt, V};
 use super::tokens::TokenTable;
 use super::parsers::{Parsers, Src};
@@ -13,7 +14,7 @@ use std::rc::Rc;
 
 /// A file being parsed, and where its next command starts (`ModuleParserState`).
 pub struct File {
-    pub src: Rc<str>,
+    pub src: Arc<str>,
     pub(crate) lines: Vec<u32>,
     pub pos: u32,
     pub recovering: bool,
@@ -939,7 +940,7 @@ pub fn parse_raw_header_with_parsers(
     ps: &Parsers,
     rt: &mut dyn Interp,
 ) -> Result<(bool, Vec<crate::build::plan::Import>), Vec<(usize, Option<usize>, String)>> {
-    let src_rc: Rc<str> = source.into();
+    let src_rc: Arc<str> = source.into();
     let lines = line_starts(source);
     let scope = Rc::new(Scope { tokens: ps.header_tokens.clone(), ..ps.builtin.clone() });
     let c = Parsers::ctx(scope);
@@ -969,7 +970,7 @@ pub fn parse_raw_header_or_builtin(
 ) -> Result<(bool, Vec<crate::build::plan::Import>), Vec<(usize, Option<usize>, String)>> {
     let (res, saw_nested_antiquot) = RAW_HEADER_GRAMMAR.with(|cell| {
         let RawHeaderGrammar { g, k, scope, header, antiquot_expr, names } = &mut *cell.borrow_mut();
-        let src_rc: Rc<str> = source.into();
+        let src_rc: Arc<str> = source.into();
         let lines = line_starts(source);
         let c = Parsers::ctx(scope.clone());
         let mut rt = NullInterp { names, saw_nested_antiquot: false };

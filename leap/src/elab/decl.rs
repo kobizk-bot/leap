@@ -1,5 +1,6 @@
 //! Scope commands and declarations (Lean's `Command.lean`, `MutualDef.lean`).
 use crate::core::Core;
+use std::sync::Arc;
 use super::{Elab, OpenDecl, Postpone};
 use super::predef::ComputeKind;
 use crate::expr::{E, Expr, BI};
@@ -151,7 +152,7 @@ struct BranchModifiers {
 }
 
 impl BranchBodyInputs {
-    fn capture(inputs: DeclBodyInputs, m: &crate::meta::Meta, source: &std::rc::Rc<str>) -> Self {
+    fn capture(inputs: DeclBodyInputs, m: &crate::meta::Meta, source: &Arc<str>) -> Self {
         let DeclBodyInputs {
             kind, decl, val, decl_id, decl_name, unsafe_, header, ty, ty_stx, saved,
             header_ids, bfvars, body_lctx, used_for_thm, var_ids, fun_local, termination,
@@ -263,7 +264,7 @@ mod branch_body_tests {
             modifiers: super::super::predef::Modifiers::default(),
             fork: true,
         };
-        let packet = BranchBodyInputs::capture(inputs, &source, &std::rc::Rc::from(""));
+        let packet = BranchBodyInputs::capture(inputs, &source, &Arc::from(""));
         let mut target = crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
         target.st.names.of("other.first");
         let copied = packet.replay(&mut target);

@@ -1,5 +1,6 @@
 //! An elaborated declaration transported back to the command thread.
 use super::Elab;
+use std::sync::Arc;
 use super::decl::{DeclKind, Elaborated, PreDefGroup, PreDefRealization};
 use crate::branch_terms::{BranchSyntax, BranchTerms, TermRoots};
 use crate::core::Core;
@@ -337,7 +338,7 @@ impl BranchModuleDelta {
 }
 
 impl BranchElaborated {
-    pub(super) fn capture(result: Elaborated, st: &Store, source: &Rc<str>) -> Self {
+    pub(super) fn capture(result: Elaborated, st: &Store, source: &Arc<str>) -> Self {
         let Elaborated {
             all,
             lparams,
@@ -545,7 +546,7 @@ mod tests {
                 compile_end: 2,
             }],
         };
-        let packet = BranchElaborated::capture(result, &source, &Rc::from(""));
+        let packet = BranchElaborated::capture(result, &source, &Arc::from(""));
         let mut target = Store::empty();
         target.names.of("unrelated.name");
         target.mk(E::Nat(1));

@@ -211,8 +211,8 @@ impl Meta {
             Some((k, tables)) if *k == key => tables.clone(),
             _ => {
                 let tables = std::rc::Rc::new(Tables {
-                    info: self.info.clone(), modules: self.modules.clone(), wf: self.env.wf.clone(),
-                    structural: self.env.structural.clone(), trie: self.inst_trie.clone(), local: self.local.environment(),
+                    info: self.info.clone(), modules: self.modules.clone(), wf: self.env.tables.wf.clone(),
+                    structural: self.env.tables.structural.clone(), trie: self.inst_trie.clone(), local: self.local.environment(),
                     xcache: self.xcache.environment(), xcands: self.xcands.environment(self.info.instances.len()),
                 });
                 *memo = Some((key, tables.clone()));
@@ -289,8 +289,8 @@ impl Meta {
             && self.hint_overlay.as_ref().map(std::rc::Rc::as_ptr) == saved.hint_overlay.as_ref().map(std::rc::Rc::as_ptr);
         self.env.select(saved.revision);
         self.exporting = saved.exporting;
-        self.env.wf = saved.tables.wf.clone();
-        self.env.structural = saved.tables.structural.clone();
+        self.env.tables.wf = saved.tables.wf.clone();
+        self.env.tables.structural = saved.tables.structural.clone();
         self.info.restore(saved.tables.info.clone());
         self.modules = saved.tables.modules.clone();
         if let Some(modules) = &mut self.modules { modules.reserve_constants(self.env.len()); }
@@ -365,7 +365,7 @@ impl Meta {
             exporting: self.exporting, revision, constants,
             visible_constants: self.visible_constants.clone(),
             xcache: self.xcache.environment(), xcands, local, info, modules: self.modules.clone(),
-            wf: self.env.wf.clone(), structural: self.env.structural.clone(), rank: self.import_rank.clone(), trie, visible, loaded,
+            wf: self.env.tables.wf.clone(), structural: self.env.tables.structural.clone(), rank: self.import_rank.clone(), trie, visible, loaded,
             hidden: if imported { Vec::new() } else { self.hidden_names().collect() },
             hidden_instances: if imported { Default::default() } else { self.hidden_instances.clone() },
             import_all_modules: self.import_all_modules.clone(),
@@ -403,7 +403,7 @@ impl Meta {
             exporting: false, revision: self.env.revision(), constants: self.env.len(),
             visible_constants: Some(visible.clone()),
             xcache: self.xcache.environment(), xcands, local, info, modules: Some(root_modules),
-            wf: self.env.wf.clone(), structural: self.env.structural.clone(), rank, trie,
+            wf: self.env.tables.wf.clone(), structural: self.env.tables.structural.clone(), rank, trie,
             visible: Some(visible), loaded: Some(loaded),
             hidden: Vec::new(), hidden_instances: Default::default(), import_all_modules,
             aux: super::aux::Snapshot::default(), opts: self.project_opts, active: Vec::new(),
@@ -460,8 +460,8 @@ impl Meta {
         inner.import_rank = env.rank.clone();
         inner.inst_trie = env.trie.clone();
         let walk = inner.env.enter(env.revision);
-        let wf = std::mem::replace(&mut inner.env.wf, env.wf.clone());
-        let structural = std::mem::replace(&mut inner.env.structural, env.structural.clone());
+        let wf = std::mem::replace(&mut inner.env.tables.wf, env.wf.clone());
+        let structural = std::mem::replace(&mut inner.env.tables.structural, env.structural.clone());
         inner.realization_parent = Some(Parent { kernels, walk, wf, structural });
         inner.hb.units = self.hb.units;
         inner.hb.remainder = self.hb.remainder;
@@ -483,8 +483,8 @@ impl Meta {
             inner.kernel = Some(inner.root_kernels.waiting.remove(&from).expect("the caller's kernel waits"));
         }
         inner.env.leave(&walk);
-        inner.env.wf = wf;
-        inner.env.structural = structural;
+        inner.env.tables.wf = wf;
+        inner.env.tables.structural = structural;
         let mut membership = std::mem::take(&mut inner.ctx_membership);
         membership.clear();
         inner.membership_pool.push(membership);
@@ -576,14 +576,14 @@ mod tests {
         assert!(m.exporting);
         m.add_const(Const { name: late, ..c.clone() }, crate::modules::Exported::AsIs);
         crate::core::Core::info_mut(&mut m).red.insert(n, Red::Irreducible);
-        m.env.structural.get_mut(&n).unwrap().num_fixed = 7;
+        m.env.tables.structural.get_mut(&n).unwrap().num_fixed = 7;
         let fvar = m.st.fvar(id);
         let mv = match m.st.get(value) { crate::expr::E::MVar(mv) => mv, _ => unreachable!() };
         m.assign(mv, fvar);
         assert!(m.restore_environment(&saved));
         assert!(m.find(late).is_none());
         assert_eq!(m.info.red(n), Red::Reducible);
-        assert_eq!(m.env.structural[&n].num_fixed, 0);
+        assert_eq!(m.env.tables.structural[&n].num_fixed, 0);
         assert_eq!(m.assignment(mv), Some(fvar));
         m.add_const(Const { name: late, ..c }, crate::modules::Exported::AsIs);
         assert!(m.find(late).is_some());
@@ -638,9 +638,9 @@ mod tests {
         let c = Const { name: n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
         m.env.push(c.clone());
         m.info.red.insert(n, Red::Reducible);
-        m.env.wf.insert(n, crate::env::WfEqnInfo { lparams: vec![], ty: prop, value: prop,
+        m.env.tables.wf.insert(n, crate::env::WfEqnInfo { lparams: vec![], ty: prop, value: prop,
             decl_names: vec![n], non_rec: n, num_fixed: 0, perms: vec![], rev_deps: vec![], module: 0 });
-        m.env.structural.insert(n, crate::env::StructuralEqnInfo { lparams: vec![], ty: prop, value: prop,
+        m.env.tables.structural.insert(n, crate::env::StructuralEqnInfo { lparams: vec![], ty: prop, value: prop,
             decl_names: vec![n], rec_arg_pos: 0, num_fixed: 0, perms: vec![], rev_deps: vec![], module: 0 });
         m.import_rank = vec![3, 1, 2].into();
         m.opts.max_heartbeats = 123;
@@ -656,8 +656,8 @@ mod tests {
         m.env.forget(n);
         m.env.push(Const { name: late, ..c.clone() });
         m.info.red.insert(n, Red::Irreducible);
-        m.env.wf.get_mut(&n).unwrap().num_fixed = 7;
-        m.env.structural.get_mut(&n).unwrap().num_fixed = 7;
+        m.env.tables.wf.get_mut(&n).unwrap().num_fixed = 7;
+        m.env.tables.structural.get_mut(&n).unwrap().num_fixed = 7;
         m.import_rank = vec![2, 1, 3].into();
         m.opts.max_heartbeats = 456;
         let lctx = m.lctx;
@@ -667,8 +667,8 @@ mod tests {
         assert!(inner.find(late).is_none());
         assert_eq!(inner.info.red(n), Red::Reducible);
         assert_eq!(inner.opts.max_heartbeats, 123);
-        assert_eq!(inner.env.wf[&n].num_fixed, 0);
-        assert_eq!(inner.env.structural[&n].num_fixed, 0);
+        assert_eq!(inner.env.tables.wf[&n].num_fixed, 0);
+        assert_eq!(inner.env.tables.structural[&n].num_fixed, 0);
         assert_eq!(&*inner.import_rank, &[3, 1, 2]);
         assert!(inner.hidden_instances.contains(&n));
         assert_eq!(inner.import_all_modules, vec![n]);
@@ -677,16 +677,16 @@ mod tests {
         let fresh = inner.new_mvar(prop, super::super::MKind::Natural);
         assert_ne!(var, fresh);
         inner.info.red.insert(n, Red::Semireducible);
-        inner.env.wf.get_mut(&n).unwrap().num_fixed = 9;
-        inner.env.structural.get_mut(&n).unwrap().num_fixed = 9;
+        inner.env.tables.wf.get_mut(&n).unwrap().num_fixed = 9;
+        inner.env.tables.structural.get_mut(&n).unwrap().num_fixed = 9;
         inner.env.forget(n);
         m.restore_realization(inner);
         assert!(m.find(n).is_none());
         assert!(m.find(late).is_some());
         assert_eq!(m.info.red(n), Red::Irreducible);
         assert_eq!(m.opts.max_heartbeats, 456);
-        assert_eq!(m.env.wf[&n].num_fixed, 7);
-        assert_eq!(m.env.structural[&n].num_fixed, 7);
+        assert_eq!(m.env.tables.wf[&n].num_fixed, 7);
+        assert_eq!(m.env.tables.structural[&n].num_fixed, 7);
         assert_eq!(&*m.import_rank, &[2, 1, 3]);
         assert_eq!(m.lctx, lctx);
         assert!(matches!(m.st.get(local), crate::expr::E::FVar(1)));
@@ -694,8 +694,8 @@ mod tests {
         let mut inner = m.fork_realization(&saved);
         assert!(inner.find(n).is_some());
         assert_eq!(inner.info.red(n), Red::Reducible);
-        assert_eq!(inner.env.wf[&n].num_fixed, 0);
-        assert_eq!(inner.env.structural[&n].num_fixed, 0);
+        assert_eq!(inner.env.tables.wf[&n].num_fixed, 0);
+        assert_eq!(inner.env.tables.structural[&n].num_fixed, 0);
         assert_eq!(&*inner.import_rank, &[3, 1, 2]);
         assert!(inner.realization_stores.is_empty());
         let nested = inner.fork_realization(&saved);
