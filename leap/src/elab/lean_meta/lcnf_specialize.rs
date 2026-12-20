@@ -1983,7 +1983,7 @@ impl<'a> SpecializeRunner<'a> {
 
         // Step 2: look up `key_obj` in `specCacheExt` natively when the overlay wasn't flushed,
         // falling back to Lean `findSpecCache?` if native lookup declines or we already flushed.
-        let cached_name = match self.lookup_spec_cache(rt, key_obj.borrow(), overlay_flushed, true)? {
+        let cached_name = match self.lookup_spec_cache(rt, key_obj.borrow(), overlay_flushed)? {
             Ok(name) => name,
             Err(err) => return Ok(Err(err)),
         };
@@ -2200,10 +2200,8 @@ impl<'a> SpecializeRunner<'a> {
         rt: &mut Rt<H<C>>,
         key_obj: Ref<'_, Expr>,
         mut overlay_flushed: bool,
-        try_native: bool,
     ) -> R<Result<Option<Obj<Name>>, Obj<Any>>> {
-        let cached_name = if try_native
-            && !overlay_flushed
+        let cached_name = if !overlay_flushed
             && let Some(cached) =
                 env::compiler::lookup_spec_cache_in_env(rt, self.env_obj.borrow(), key_obj)?
         {
@@ -3583,7 +3581,7 @@ mod tests {
                         core_ctx: c_ctx.borrow(),
                         core_st: c_st_ref.borrow(),
                         overlay,
-                        env_obj: env_after.clone(),
+                        env_obj: recording_env,
                         processed_decls: Vec::new(),
                         working_decls: Vec::new(),
                         local_spec_param_info: NameMap::new(),
@@ -3600,7 +3598,7 @@ mod tests {
                         .with_value(rt, |st| st.ngen().idx().to_machine::<u64>().unwrap());
                     runner.overlay.advance_fvar_ids(3);
                     let fb_hit = runner
-                        .lookup_spec_cache(rt, nat_key.borrow(), false, false)
+                        .lookup_spec_cache(rt, nat_key.borrow(), false)
                         .unwrap()
                         .ok()
                         .expect("declined lookup fallback must succeed")

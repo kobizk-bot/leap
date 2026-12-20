@@ -388,6 +388,8 @@ impl<'a> AbstractKeys<'a> {
 
 struct AbstractCtx<'a, 'b> {
     need_mask: u64,
+    /// When true, `known_fvars` is empty and `native_lower_bound == u32::MAX`;
+    /// all uses of both sit behind `!ctx.any_fvar_alt`.
     any_fvar_alt: bool,
     keys: &'b AbstractKeys<'a>,
     known_fvars: &'b [u32],
