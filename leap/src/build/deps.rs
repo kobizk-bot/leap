@@ -260,11 +260,12 @@ fn try_read_stand_in_sidecar(
 }
 
 fn encode_set_index(idx: &SetIndex) -> Vec<u8> {
-    let mut intern: rustc_hash::FxHashMap<&str, u32> =
-        rustc_hash::FxHashMap::with_capacity_and_hasher(idx.modules.len(), Default::default());
-    let mut str_blob = Vec::<u8>::with_capacity(idx.modules.len() * 28);
-    let mut str_ends = Vec::<u32>::with_capacity(idx.modules.len());
-    let mut intern_str = |s: &str| -> u32 {
+    fn intern_str<'a>(
+        intern: &mut rustc_hash::FxHashMap<&'a str, u32>,
+        str_blob: &mut Vec<u8>,
+        str_ends: &mut Vec<u32>,
+        s: &'a str,
+    ) -> u32 {
         if let Some(&id) = intern.get(s) {
             return id;
         }
@@ -273,11 +274,15 @@ fn encode_set_index(idx: &SetIndex) -> Vec<u8> {
         str_ends.push(u32::try_from(str_blob.len()).expect("string blob below 4 GiB"));
         intern.insert(s, id);
         id
-    };
+    }
+    let mut intern: rustc_hash::FxHashMap<&str, u32> =
+        rustc_hash::FxHashMap::with_capacity_and_hasher(idx.modules.len(), Default::default());
+    let mut str_blob = Vec::<u8>::with_capacity(idx.modules.len() * 28);
+    let mut str_ends = Vec::<u32>::with_capacity(idx.modules.len());
     for m in &idx.modules {
-        intern_str(&m.header.module);
+        intern_str(&mut intern, &mut str_blob, &mut str_ends, &m.header.module);
         for d in &m.header.direct {
-            intern_str(&d.module);
+            intern_str(&mut intern, &mut str_blob, &mut str_ends, &d.module);
         }
     }
     let total_direct: usize = idx.modules.iter().map(|m| m.header.direct.len()).sum();
