@@ -17686,7 +17686,10 @@ mod import_tests {
             mk_entry("simp", "Ind.d17"),
             mk_entry("grind", "Ind.d18"),
         ].into_iter());
-        let mod4 = Obj::array([mk_entry("simp", "Ind.d3")].into_iter());
+        let mod4 = Obj::array([
+            mk_entry("simp", "Ind.d3"),
+            mk_entry("instance", "Ind.d3"),
+        ].into_iter());
         let ordered = Obj::array([mod0, empty.clone(), mod2, empty, mod4].into_iter());
         let st = build_indirect_mod_use_state(ordered.borrow()).unwrap();
         assert!(st.borrow().field(0).is_scalar() && st.borrow().field(0).unbox() == 0);
@@ -17710,7 +17713,7 @@ mod import_tests {
             None
         };
         assert_eq!(find_mods("Ind.d0"), Some(vec![0]));
-        assert_eq!(find_mods("Ind.d3"), Some(vec![0, 2, 4]));
+        assert_eq!(find_mods("Ind.d3"), Some(vec![0, 2, 4, 4]));
         assert_eq!(find_mods("Ind.d17"), Some(vec![0, 2]));
         assert_eq!(find_mods("Ind.d18"), Some(vec![2]));
         assert_eq!(find_mods("Ind.absent"), None);
@@ -17744,7 +17747,11 @@ mod import_tests {
                 let empty = Persistent::empty_array().to_obj();
                 let m0 = Obj::array((0..22).map(|i| mk_entry("simp", &format!("IRInd.d{i}"))));
                 let m2 = Obj::array((15..26).map(|i| mk_entry("inst", &format!("IRInd.d{i}"))));
-                let m3 = Obj::array([mk_entry("grind", "IRInd.d17"), mk_entry("simp", "IRInd.d0")].into_iter());
+                let m3 = Obj::array([
+                    mk_entry("grind", "IRInd.d17"),
+                    mk_entry("simp", "IRInd.d17"),
+                    mk_entry("simp", "IRInd.d0"),
+                ].into_iter());
                 for ordered in [
                     Obj::array(std::iter::empty()),
                     Obj::array([m0, empty.clone(), m2, m3].into_iter()),
