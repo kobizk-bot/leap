@@ -10,6 +10,7 @@
 - Incremental builds after a leaf edit in a large workspace start and finish faster (#265).
 - Single-file and targeted incremental builds start faster with less fixed overhead across CLI planning, startup prefetch, and module setup (#275).
 - Incremental builds cut CLI planning, cache-prefix lookup, and workspace dependency-set update overhead on large workspaces (#285).
+- Incremental builds cut startup CPU overhead across dependency-set index loading, import image construction, and one-shot module initializers (#299).
 
 ## 4.36-0.12
 
