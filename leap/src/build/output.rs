@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 const DESTINATION: &str = "LEAP_BUILD_ERROR_SOCKET";
 const EXIT: i32 = 74;
 const MAX_MESSAGE: usize = 8192;
-const WARNING: &str = "warning: ";
+pub(crate) const WARNING: &str = "warning: ";
 
 pub(crate) struct Errors {
     socket: UnixDatagram,
@@ -47,14 +47,8 @@ impl Errors {
         }
     }
 
-    pub(crate) fn report(&self) -> Option<String> {
-        let message = self.receive()?;
-        if message.starts_with(WARNING) {
-            let _ = writeln!(io::stderr(), "{}", single_line(&message));
-            None
-        } else {
-            Some(single_line(&message))
-        }
+    pub(crate) fn diagnostic(&self) -> Option<String> {
+        self.receive().map(|message| single_line(&message))
     }
 }
 
@@ -161,6 +155,7 @@ impl<T> Required<T> for io::Result<T> {
 /// supervisor, so it stops scheduling optional writes without changing which modules need to be built.
 pub(crate) fn skip_cache_writes() -> bool { CACHE_FAILURE.get().is_some() }
 
+/// Any failure to produce an optional cache entry, including loss of its writer, disables further writes.
 pub(crate) fn cache_failure(path: &Path, error: impl std::fmt::Display) {
     let message = format!("{WARNING}write cache {}: {error}. Skipping further cache writes", path.display());
     if CACHE_FAILURE.set(message).is_ok() && supervisor().is_none() {
@@ -177,6 +172,6 @@ mod tests {
         let errors = Errors::open().unwrap();
         UnixDatagram::unbound().unwrap().send_to_addr(&[0; MAX_MESSAGE + 1], &errors.socket.local_addr().unwrap()).unwrap();
         send(&errors.name, "write a\n\x1b[2J: disk full").unwrap();
-        assert_eq!(errors.report().as_deref(), Some("write a  [2J: disk full"));
+        assert_eq!(errors.diagnostic().as_deref(), Some("write a  [2J: disk full"));
     }
 }

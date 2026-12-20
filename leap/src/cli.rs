@@ -7271,7 +7271,7 @@ fn run_build_streaming(
     };
     guard.disarm();
     check_received_signal();
-    if let Some(message) = errors.report() { fail(&message); }
+    report_build_output(&errors);
     if progress_path.is_file() {
         drain_file(&progress_path, &mut progress_offset, &mut seen, &mut seen_modules, &mut failed);
     }
@@ -7282,6 +7282,13 @@ fn run_build_streaming(
         fail_with_log(&format!("the build ended with {status}"), log_path);
     }
     failed
+}
+
+fn report_build_output(errors: &crate::build::output::Errors) {
+    let Some(message) = errors.diagnostic() else { return };
+    if !message.starts_with(crate::build::output::WARNING) { fail(&message); }
+    clear_any_transient();
+    eprintln!("{message}");
 }
 
 fn finish_report(failed: &[String], cfg: BuildCfg) -> bool {
@@ -9037,7 +9044,7 @@ fn quiet_build_with_poll(
     if let Some(f) = follow.as_mut() { f.pump(); }
     guard.disarm();
     check_received_signal();
-    if let Some(message) = errors.report() { fail(&message); }
+    report_build_output(&errors);
     exit_on_cache_failure(status, log);
     if !status.success() || !out.join("status.jsonl").is_file() {
         fail_with_log(&format!("the build ended with {status}"), log);

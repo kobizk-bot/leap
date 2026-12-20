@@ -1562,7 +1562,8 @@ fn relative(dir: &Path, path: &Path) -> PathBuf {
 fn link(from: &Path, to: &Path) -> std::io::Result<()> {
     if let Ok(had) = std::fs::metadata(to) {
         // A whole artifact replaces a partial prefix atomically, preserving existing mappings of the prefix.
-        if std::fs::metadata(from)?.len() <= had.len() { return Ok(()); }
+        // The build may already hold the artifact when a concurrent prune removes the cache's copy.
+        if !std::fs::metadata(from).is_ok_and(|m| m.len() > had.len()) { return Ok(()); }
     } else {
         std::fs::create_dir_all(to.parent().expect("a store's directory"))?;
         match std::fs::hard_link(from, to) {
@@ -2842,5 +2843,16 @@ mod tests {
         assert_eq!(cache.lookup_in_prefer(&key, &src_a, &ws_a, false, Some(&standin_a)).unwrap().artifact, built_b);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn fetch_keeps_an_existing_artifact_when_the_cache_copy_is_gone() {
+        let root = std::env::temp_dir().join(format!("leap-pruned-link-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let target = root.join("artifact");
+        std::fs::write(&target, b"present").unwrap();
+        super::link(&root.join("pruned"), &target).unwrap();
+        assert_eq!(std::fs::read(target).unwrap(), b"present");
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
