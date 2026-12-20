@@ -16,6 +16,7 @@
 //! whether its public interface is compatible with stock's (`equiv::compatible`), its artifact, and the user
 //! instructions of each stage. `OUT/deps/roots.txt` lists the dependency modules the project's modules import, one
 //! per line.
+use super::output::{self, Required};
 use super::cache::KernelImageKeys;
 use super::checkpoint::Stripe;
 use super::module_data::ModuleData;
@@ -66,6 +67,17 @@ enum Status {
 /// How a built module compares with stock's build of it.
 struct Compared { compatible: bool, first_difference: Option<String>, ir_compatible: Option<bool>, ir_difference: serde_json::Value }
 
+pub(super) fn write_messages(file: &std::path::Path, messages: &str) {
+    std::fs::write(file, messages).unwrap_or_else(|e| output::fatal(format_args!("write module messages {}", file.display()), e));
+}
+
+fn publish_messages(out: &std::path::Path, top: &std::path::Path, module: &str, messages: &str) {
+    if messages.is_empty() { return; }
+    let file = format!("{module}.messages");
+    write_messages(&out.join(&file), messages);
+    if top != out { write_messages(&top.join(file), messages); }
+}
+
 /// The stages of a module's build, with their user instructions.
 #[derive(Default)]
 pub(super) struct Stages {
@@ -91,6 +103,7 @@ pub(super) struct Stages {
 /// compilation and writing on its main thread and checks on its one kernel worker, the units' serial resources.
 struct Trace {
     file: Option<std::fs::File>,
+    path: std::path::PathBuf,
     striped: bool,
 }
 
@@ -99,11 +112,12 @@ impl Trace {
     /// the lane's. A sequential replay builds every module again.
     fn start(out: &Path, striped: bool, startup: u64, startup_cycles: u64) -> Self {
         if !crate::instr::enabled() {
-            return Trace { file: None, striped };
+            return Trace { file: None, path: Default::default(), striped };
         }
+        let path = out.join("trace.jsonl");
         let file = std::fs::File::options().create(true).write(true).append(striped).truncate(!striped)
-            .open(out.join("trace.jsonl")).expect("trace.jsonl");
-        let mut trace = Trace { file: Some(file), striped };
+            .open(&path).required("open", || path.clone());
+        let mut trace = Trace { file: Some(file), path, striped };
         let mut unit = json!({"unit": "startup", "module": null, "stage": "startup", "instructions": startup, "cycles": startup_cycles,
             "after": [], "resource": null});
         if striped { unit["perModule"] = json!(true); }
@@ -120,7 +134,7 @@ impl Trace {
 
     fn write(&mut self, unit: &serde_json::Value) {
         let Some(file) = &mut self.file else { return };
-        std::io::Write::write_all(file, format!("{unit}\n").as_bytes()).expect("write trace");
+        std::io::Write::write_all(file, format!("{unit}\n").as_bytes()).required("write", || self.path.clone());
     }
 
     /// The units of `module` from its status row's `instructions` and its kernel worker's: elaboration is the rest of
@@ -244,7 +258,7 @@ fn build_with(
     let mut startup_cycles = crate::instr::cycles_with_workers();
     // The lanes' parent starts no thread, kernel worker or memory sampler: each lane starts its own after the fork.
     let mut recovery = if lanes.is_some() { Recovery::default() } else { Recovery::start() };
-    std::fs::create_dir_all(out).expect("create OUT");
+    output::create_dir_all(out);
     let mut memory = lanes.is_none().then(|| super::memory::Tracker::start(out, recovery.replaying()));
     // Bootstrap the kernel before retaining the elaborator's imported environment and parser state.
     let kernel_start = crate::instr::count_with_workers();
@@ -325,7 +339,7 @@ fn build_with(
     let mut selected = layout.closure(only);
     let mut stripe = Stripe::from_env();
     let deps = out.join("deps");
-    std::fs::create_dir_all(&deps).expect("create OUT/deps");
+    output::create_dir_all(&deps);
     let _set_reader_lease = super::deps::acquire_reader_lease(&set.dir);
     let (settings, leap_only, olean_only, skip_precompile, mut native_keys) = match inputs {
         super::Inputs::Stock { project, .. } => {
@@ -489,7 +503,7 @@ fn build_with(
         };
         (roots, fallback, crate::elab::lean_meta::STOCK_STARTUP_ROOTS.map(String::from).to_vec())
     };
-    std::fs::write(deps.join("roots.txt"), roots.iter().map(|n| format!("{n}\n")).collect::<String>()).expect("write roots.txt");
+    output::write(deps.join("roots.txt"), roots.iter().map(|n| format!("{n}\n")).collect::<String>());
     // The meta layer imports the dependencies alone; the project's modules are the build's own.
     startup_phase("input plan", &mut phase);
     let snap = deps.join("snap");
@@ -1118,13 +1132,13 @@ fn build_with(
             if crate::instr::enabled() {
                 let unit = serde_json::json!({"unit": "startup", "module": null, "stage": "startup", "instructions": shared.0,
                     "cycles": shared.1, "after": [], "resource": null});
-                std::fs::write(lanes.root.join("startup.jsonl"), format!("{unit}\n")).expect("write the lanes' startup unit");
+                output::write(lanes.root.join("startup.jsonl"), format!("{unit}\n"));
             }
             cx.ps.layer_for_lane();
             startup = crate::instr::count_with_workers();
             startup_cycles = crate::instr::cycles_with_workers();
             lane_out = lanes.root.join("0");
-            std::fs::create_dir_all(&lane_out).expect("create single lane output dir");
+            output::create_dir_all(&lane_out);
             cx.out = lane_out.clone();
             let s = super::checkpoint::Stripe::lane(lanes.checkpoints.clone(), 0, lanes.count);
             lane = Some(s.forked_batch(&layout, &[only_k], &held.present));
@@ -1256,7 +1270,7 @@ fn build_with(
     };
     // Each line one write, so a build that aborts leaves whole lines.
     let mut status = std::fs::File::options().create(true).write(true).append(stripe.is_some()).truncate(stripe.is_none())
-        .open(out.join("status.jsonl")).expect("status.jsonl");
+        .open(out.join("status.jsonl")).required("open", || out.join("status.jsonl"));
     let mut trace = Trace::start(out, stripe.is_some(), crate::instr::count_with_workers() - startup,
         crate::instr::cycles_with_workers() - startup_cycles);
     // Stand-ins count among the project's own modules: the dependency board counts the set's. A module installed from
@@ -1425,12 +1439,7 @@ fn build_with(
             if let Some(entry) = restored {
                 // A conversion of stock's `.olean` the cache kept: from stock's `.olean`, as converted now.
                 from_olean_module = cache.as_ref().is_some_and(|cache| super::user_cache::stand_in(cache, &entry));
-                if !entry.messages.is_empty() {
-                    std::fs::write(cx.out.join(format!("{m}.messages")), &entry.messages).expect("module messages");
-                    if top_out != cx.out {
-                        let _ = std::fs::write(top_out.join(format!("{m}.messages")), &entry.messages);
-                    }
-                }
+                publish_messages(&cx.out, top_out, m, &entry.messages);
                 from_cache = true;
                 Status::Built { compared: None }
             } else {
@@ -1496,12 +1505,7 @@ fn build_with(
                 if let Some((messages, stock_files)) = stood {
                     // The messages stock's build logged, which Lake replays for the module.
                     from_olean_module = true;
-                    if !messages.is_empty() {
-                        std::fs::write(cx.out.join(format!("{m}.messages")), &messages).expect("module messages");
-                        if top_out != cx.out {
-                            let _ = std::fs::write(top_out.join(format!("{m}.messages")), &messages);
-                        }
-                    }
+                    publish_messages(&cx.out, top_out, m, &messages);
                     if let (Some(cache), Some(module), Some(key)) = (&cache, &module_key, &key) {
                         // Stock `.olean` elaboration was not observed by `lean-rt`: scope conservatively to this
                         // workspace, canonical source, and stock file hashes rather than publishing to `index/<key>`.
@@ -1554,12 +1558,7 @@ fn build_with(
                 // The module's messages (`M.messages`, `line:column: severity: text`), as Lean's build prints them.
                 let msgs = cx.e.take_module_messages();
                 let messages = if msgs.is_empty() { String::new() } else { msgs.join("\n") + "\n" };
-                if !messages.is_empty() {
-                    std::fs::write(cx.out.join(format!("{m}.messages")), &messages).expect("module messages");
-                    if top_out != cx.out {
-                        let _ = std::fs::write(top_out.join(format!("{m}.messages")), &messages);
-                    }
-                }
+                publish_messages(&cx.out, top_out, m, &messages);
                 if let (Some(cache), Some(module), Some(key), Some(reads), Status::Built { .. }) = (&cache, &module_key, &key, &reads, &s)
                     && let Some(scope) = cache_scope(
                         file_name, &cx.artifacts.dir, &cx.artifacts.hash(k), &messages, &layout.files[k], &workspace, m,
@@ -1704,8 +1703,8 @@ fn build_with(
             line["memory"]["meta"] = crate::elab::lean_meta::memory_counts::<crate::meta::Meta>();
         }
         line["elapsedMs"] = json!(wall_start.elapsed().as_millis() as u64);
-        std::io::Write::write_all(&mut status, format!("{line}\n").as_bytes()).expect("write status");
-        status.flush().expect("flush status");
+        std::io::Write::write_all(&mut status, format!("{line}\n").as_bytes()).required("write", || out.join("status.jsonl"));
+        status.flush().required("flush", || out.join("status.jsonl"));
         let imports: Vec<String> = project_imports().map(|j| {
             let restored = installed.get(j).copied().unwrap_or_else(|| held.present[j]);
             format!("{}/{}", layout.names[j], if restored { "restore" } else { "write" })
@@ -1744,12 +1743,16 @@ fn build_with(
         // `LEAP_PROFILE_META`'s profile of the module's interpreted Lean code.
         crate::elab::lean_meta::report_profile::<crate::meta::Meta>();
     }
-    status.flush().expect("write status");
+    status.flush().required("write", || out.join("status.jsonl"));
     drop(status);
     if capture { super::startup_files::record(inputs, &started_list); }
-    if save_lane_learning && recovery::in_lane() && let (Some(stripe), Some(m)) = (&stripe, &built_module) {
-        crate::elab::lean_meta::save_learned(&stripe.learned_dir(), m);
-        super::checkpoint::save_parser_report(&stripe.learned_dir(), m, &cx.ps.report(&cx.e.m.st.names));
+    if save_lane_learning && !output::skip_cache_writes() && recovery::in_lane() && let (Some(stripe), Some(m)) = (&stripe, &built_module) {
+        let dir = stripe.learned_dir();
+        if let Err(e) = crate::elab::lean_meta::save_learned(&dir, m) {
+            output::cache_failure(&dir.join(format!("{m}.bin")), e);
+        } else {
+            super::checkpoint::save_parser_report(&dir, m, &cx.ps.report(&cx.e.m.st.names));
+        }
     }
     crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
     // A compiled program's report: the unverified externs the build's interpreted code reached.
@@ -1771,7 +1774,7 @@ fn build_with(
                 }
             }
             eprintln!("unverified externs reached: {}", externs.as_array().map_or(0, |a| a.len()));
-            std::fs::write(&externs_path, format!("{externs}\n")).expect("write externs.json");
+            output::write(&externs_path, format!("{externs}\n"));
         }
     }
     let teardown = crate::instr::count_with_workers();
@@ -2156,6 +2159,10 @@ pub(crate) fn deps_snapshot_with_progress(
     deps_snapshot_with_hook(set, snap, source, on_phase, &mut |_, _, _| {})
 }
 
+fn write_snapshot_file(path: std::path::PathBuf, data: impl AsRef<[u8]>) -> std::io::Result<()> {
+    std::fs::write(&path, data).map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))
+}
+
 #[allow(clippy::type_complexity)]
 fn deps_snapshot_with_hook(
     set: &super::deps::DependencySet,
@@ -2184,9 +2191,10 @@ fn deps_snapshot_with_hook(
     };
     let key = super::cache::dependency_set(&set_key);
     let mut lease = super::cache::Lease::try_acquire_bundled(&key)
-        .unwrap_or_else(|| super::cache::Lease::acquire(source, &key));
+        .unwrap_or_else(|| super::cache::Lease::try_acquire(source, &key)
+            .required("acquire dependency snapshot", || super::cache::cache_root(source).join(&key)));
     startup_phase("cache retention", &mut phase);
-    lease.prepare_snapshot(|temp| {
+    lease.try_prepare_snapshot(|temp| {
         use crate::artifact::Section;
         on_phase("Preparing startup snapshot (loading dependencies)...");
 
@@ -2276,16 +2284,14 @@ fn deps_snapshot_with_hook(
             }
             let is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
             on_module_data(&partial_axioms, &unexposed_defs, &is_module);
-            std::fs::write(
+            write_snapshot_file(
                 temp.join(SET_PARTIAL_AXIOMS),
                 bincode::serialize(&partial_axioms).expect("the set's partial axiom exports"),
-            )
-            .expect("write the set's partial axiom exports");
-            std::fs::write(
+            )?;
+            write_snapshot_file(
                 temp.join(SET_UNEXPOSED_DEFS),
                 bincode::serialize(&unexposed_defs).expect("the set's unexposed definitions"),
-            )
-            .expect("write the set's unexposed definitions");
+            )?;
             drop(partial_axioms);
             drop(unexposed_defs);
             let mut st = crate::env::Store::empty();
@@ -2335,16 +2341,14 @@ fn deps_snapshot_with_hook(
                 .collect();
             let is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
             on_module_data(&partial_axioms, &unexposed_defs, &is_module);
-            std::fs::write(
+            write_snapshot_file(
                 temp.join(SET_PARTIAL_AXIOMS),
                 bincode::serialize(&partial_axioms).expect("the set's partial axiom exports"),
-            )
-            .expect("write the set's partial axiom exports");
-            std::fs::write(
+            )?;
+            write_snapshot_file(
                 temp.join(SET_UNEXPOSED_DEFS),
                 bincode::serialize(&unexposed_defs).expect("the set's unexposed definitions"),
-            )
-            .expect("write the set's unexposed definitions");
+            )?;
             drop(partial_axioms);
             drop(unexposed_defs);
             drop(raw_partial_axioms);
@@ -2460,37 +2464,36 @@ fn deps_snapshot_with_hook(
                 visibility_jsonl: &visibility_jsonl,
                 export_format: &export_format,
             };
-            crate::env::save_lazy_deps(temp, &st.names, env_names, &spec).expect("save the dependencies' lazy snapshot")
+            crate::env::save_lazy_deps(temp, &st.names, env_names, &spec)?
         };
         drop((lazy_modules, lazy_consts, wf_lazy, structural_lazy, const_index, module_recs, repeated, modules_txt, imports_txt, visibility_jsonl, export_format, st));
-        info.save(temp, stamp).expect("save the dependencies' elaboration data");
+        info.save(temp, stamp)?;
         drop(info);
         if let Some(meta) = &base_prefix_meta {
-            std::fs::write(
+            write_snapshot_file(
                 temp.join(BASE_PREFIX_META),
                 bincode::serialize(meta).expect("serialize base prefix metadata"),
-            )
-            .expect("write base prefix metadata");
+            )?;
         }
         drop(base_lease_guard);
-        std::fs::write(temp.join(SET_DATA), serde_json::to_vec(&set_data).expect("the set's module data")).expect("write the set's module data");
+        write_snapshot_file(temp.join(SET_DATA), serde_json::to_vec(&set_data).expect("the set's module data"))?;
         if !lossy_modules.is_empty() {
-            std::fs::write(temp.join(super::deps::LOSSY_MODULES), lossy_modules.join("\n") + "\n")
-                .expect("write the snapshot's lossy modules");
+            write_snapshot_file(temp.join(super::deps::LOSSY_MODULES), lossy_modules.join("\n") + "\n")?;
         }
         startup_phase("cache snapshot write", &mut phase);
-    }).expect("prepare dependency snapshot");
-    let target = std::fs::canonicalize(&lease.path).expect("dependency cache path");
+        Ok(())
+    }).required("prepare dependency snapshot", || lease.path.clone());
+    let target = std::fs::canonicalize(&lease.path).required("locate dependency snapshot", || lease.path.clone());
     let target = crate::elab::lean_meta::writable_snapshot(&target);
     if snap.is_symlink() && std::fs::read_link(snap).is_ok_and(|p| p == target) {
-        lease.published();
+        lease.try_published().required("publish dependency snapshot", || lease.path.clone());
         return lease;
     }
     let link = snap.with_extension(format!("{}.tmp", std::process::id()));
-    std::os::unix::fs::symlink(target, &link).expect("link dependency snapshot");
-    if snap.is_dir() && !snap.is_symlink() { std::fs::remove_dir_all(snap).expect("replace output's dependency snapshot"); }
-    std::fs::rename(link, snap).expect("publish dependency snapshot link");
-    lease.published();
+    std::os::unix::fs::symlink(target, &link).required("link dependency snapshot", || link.clone());
+    if snap.is_dir() && !snap.is_symlink() { std::fs::remove_dir_all(snap).required("replace dependency snapshot", || snap.to_owned()); }
+    std::fs::rename(link, snap).required("publish dependency snapshot link", || snap.to_owned());
+    lease.try_published().required("publish dependency snapshot", || lease.path.clone());
     lease
 }
 
@@ -2881,6 +2884,8 @@ impl DetachedDepKernelWrite {
         } else {
             Err("kernel worker exited before finishing image restage".into())
         };
+        output::check();
+        if output::skip_cache_writes() { return; }
         match wait_res {
             Ok(()) if self.image.exists() => {
                 if let Err(e) = publish_staged_dep_kernel_image(
@@ -2890,7 +2895,7 @@ impl DetachedDepKernelWrite {
                     &self.sections,
                     self.manifest_meta.as_ref(),
                 ) {
-                    eprintln!("workspace dependency kernel image skipped: {e}");
+                    output::cache_failure(&super::cache::cache_root(&self.source).join(&self.key), e);
                 }
             }
             Ok(()) => {
@@ -3047,32 +3052,61 @@ pub(super) fn build_dep_kernel_image_from_placed(
         Some(len) => artifacts.bootstrap_sections_prefix(placed, modules, len),
         None => artifacts.bootstrap_sections(placed, modules),
     };
-    let mut lease = super::cache::Lease::acquire(source, key);
-    lease.prepare_snapshot(|staging| {
-        let mut kernel = crate::kernel::worker::BuildKernel::start()
-            .unwrap_or_else(|e| panic!("a kernel worker for the dependencies' kernel image: {e}"));
-        let recorded_order = kernel.write_bootstrap_image(&staging.join("kernel.image"), sections, None)
-            .unwrap_or_else(|e| panic!("writing the dependencies' kernel image: {e}"));
-        let section_bytes = encode_kernel_sections_pairs(&recorded_order);
-        std::fs::write(staging.join(KERNEL_SECTIONS_FILE), &section_bytes)
-            .unwrap_or_else(|e| panic!("writing the dependencies' kernel section index: {e}"));
-        if let Some((dep_count, ref entries)) = manifest_meta
-            && recorded_order.len() >= dep_count
-        {
-            let manifest = super::checkpoint::build_dep_kernel_manifest(
-                dep_count,
-                &recorded_order[..dep_count],
-                entries.iter().cloned(),
-            );
-            if let Ok(mb) = bincode::serialize(&manifest) {
-                let _ = std::fs::write(staging.join(super::checkpoint::WS_MANIFEST_FILE), &mb);
+    prepare_dependency_image(source, key, placed, |staging| {
+        write_dependency_image(staging, sections, None, manifest_meta)
+    })
+}
+
+/// The build installs its dependencies from the published image. Let the lease remove any partial
+/// snapshot before reporting a required write failure, including when preparation runs in a thread.
+fn prepare_dependency_image(
+    source: &Path,
+    key: &str,
+    placed: &[crate::kernel::worker::SectionAt],
+    write_image: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> DependencyImage {
+    let mut lease = super::cache::Lease::try_acquire(source, key)
+        .required("acquire dependency kernel image", || super::cache::cache_root(source).join(key));
+    lease.try_prepare_snapshot(write_image).required("prepare dependency kernel image", || lease.path.clone());
+    lease.try_published().required("publish dependency kernel image", || lease.path.clone());
+    let sections = read_kernel_sections(&lease.path, placed, placed.len())
+        .unwrap_or_else(|| placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
+    DependencyImage { lease, sections }
+}
+
+fn write_dependency_image(
+    staging: &Path,
+    sections: crate::kernel::worker::BootstrapSections,
+    base: Option<(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>)>,
+    manifest_meta: Option<DepManifestMeta>,
+) -> std::io::Result<()> {
+    use crate::kernel::worker::{BootstrapImageError, BuildKernel};
+    let mut kernel = BuildKernel::start()
+        .unwrap_or_else(|e| panic!("a kernel worker for the dependencies' kernel image: {e}"));
+    let recorded_order = match kernel.write_bootstrap_image(&staging.join("kernel.image"), sections, base) {
+        Ok(order) => order,
+        Err(BootstrapImageError::Write(e)) => return Err(std::io::Error::other(e)),
+        // Recovery recognises the kernel loss in the worker's panic and restarts it.
+        Err(BootstrapImageError::Kernel(e)) => panic!("writing the dependencies' kernel image: {e}"),
+    };
+    write_snapshot_file(staging.join(KERNEL_SECTIONS_FILE), encode_kernel_sections_pairs(&recorded_order))?;
+    if let Some((dep_count, entries)) = manifest_meta
+        && recorded_order.len() >= dep_count && !output::skip_cache_writes()
+    {
+        let manifest = super::checkpoint::build_dep_kernel_manifest(
+            dep_count,
+            &recorded_order[..dep_count],
+            entries.into_iter(),
+        );
+        if let Ok(mb) = bincode::serialize(&manifest) {
+            let path = staging.join(super::checkpoint::WS_MANIFEST_FILE);
+            if let Err(e) = std::fs::write(&path, mb) {
+                let _ = std::fs::remove_file(&path);
+                output::cache_failure(&path, e);
             }
         }
-    }).expect("prepare the dependencies' kernel image");
-    lease.published();
-    let secs = read_kernel_sections(&lease.path, placed, placed.len())
-        .unwrap_or_else(|| placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
-    DependencyImage { lease, sections: secs }
+    }
+    Ok(())
 }
 
 /// Record live-replayed bootstrap suffix sections in `kernel_replayed` in replay order so
@@ -3137,14 +3171,15 @@ fn finish_live_ws_bootstrap(
     cx.e.m.root_kernels.sources.unexposed_defs = cx.artifacts.unexposed_defs().clone();
     cx.e.m.root_kernels.sources.trust_log = kernel.trust_log_path().map(std::path::Path::to_path_buf);
 
-    if !should_start_live_ws_restage(allow_restage, suffix_len, await_elapsed) {
+    if output::skip_cache_writes() || !should_start_live_ws_restage(allow_restage, suffix_len, await_elapsed) {
         return None;
     }
 
     // Stage outside the pruned `ws-snapshots` root (on the same filesystem) with an exclusive lock
     // so `cache::prune` never touches it and future runs sweep any staging dir left by an aborted build.
     let worker_pid = kernel.worker_pid()?;
-    let staging = super::cache::WsDepStaging::create(&replay.source).ok()?;
+    let staging = super::cache::WsDepStaging::create(&replay.source)
+        .inspect_err(|e| output::cache_failure(&super::cache::cache_root(&replay.source), e)).ok()?;
     let image = staging.dir.join("kernel.image");
     match kernel.start_restage(&image) {
         Ok(snapshot_sections) => Some(DetachedDepKernelWrite {
@@ -3173,8 +3208,8 @@ fn dependency_image_writer(
     source: &Path,
     placed: &[crate::kernel::worker::SectionAt],
     sections: crate::kernel::worker::BootstrapSections,
-) -> impl FnOnce(&Path) + use<> {
-    let manifest_meta: Option<(usize, Vec<(u32, String, crate::artifact::Hash, crate::artifact::Hash)>)> =
+) -> impl FnOnce(&Path) -> std::io::Result<()> + use<> {
+    let manifest_meta: Option<DepManifestMeta> =
         set.layers.filter(|l| l.toolchain > 0 && l.toolchain < set.modules.len()).map(|l| {
             let entries = set.modules[l.toolchain..]
                 .iter()
@@ -3191,29 +3226,8 @@ fn dependency_image_writer(
         None => (None, None),
     };
     move |staging| {
-        let mut kernel = crate::kernel::worker::BuildKernel::start()
-            .unwrap_or_else(|e| panic!("a kernel worker for the dependencies' kernel image: {e}"));
-        let recorded_order = kernel.write_bootstrap_image(
-            &staging.join("kernel.image"),
-            sections,
-            base,
-        ).unwrap_or_else(|e| panic!("writing the dependencies' kernel image: {e}"));
-        drop(base_lease);
-        let section_bytes = encode_kernel_sections_pairs(&recorded_order);
-        std::fs::write(staging.join(KERNEL_SECTIONS_FILE), &section_bytes)
-            .unwrap_or_else(|e| panic!("writing the dependencies' kernel section index: {e}"));
-        if let Some((dep_count, entries)) = manifest_meta
-            && recorded_order.len() >= dep_count
-        {
-            let manifest = super::checkpoint::build_dep_kernel_manifest(
-                dep_count,
-                &recorded_order[..dep_count],
-                entries.into_iter(),
-            );
-            if let Ok(mb) = bincode::serialize(&manifest) {
-                let _ = std::fs::write(staging.join(super::checkpoint::WS_MANIFEST_FILE), &mb);
-            }
-        }
+        let _base_lease = base_lease;
+        write_dependency_image(staging, sections, base, manifest_meta)
     }
 }
 
@@ -3247,14 +3261,7 @@ fn start_prepare_dependencies(
     let sections = artifacts.bootstrap_sections(&placed, modules);
     let write_image = dependency_image_writer(set, source, &placed, sections);
     let source_bg = source.to_path_buf();
-    let bg = std::thread::spawn(move || {
-        let mut lease = super::cache::Lease::acquire(&source_bg, &key);
-        lease.prepare_snapshot(write_image).expect("prepare the dependencies' kernel image");
-        lease.published();
-        let secs = read_kernel_sections(&lease.path, &placed, placed.len())
-            .unwrap_or_else(|| placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
-        DependencyImage { lease, sections: secs }
-    });
+    let bg = std::thread::spawn(move || prepare_dependency_image(&source_bg, &key, &placed, write_image));
     KernelImagePrep::Building(bg)
 }
 
@@ -3268,19 +3275,14 @@ pub(super) fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet
     }
     // The set's identities also bind the import flags and export forms used when checking each section.
     let key = KernelImageKeys::dependencies().key(&set.key());
-    let mut lease = super::cache::Lease::acquire(source, &key);
-    lease.prepare_snapshot(|staging| {
+    prepare_dependency_image(source, &key, &placed, |staging| {
         let modules = cx.e.m.modules.as_ref().expect("the build's modules");
         let sections = cx.artifacts.bootstrap_sections(&placed, modules);
         let write_image = dependency_image_writer(set, source, &placed, sections);
         // Return freed startup allocations before the replay worker starts using memory.
         crate::elab::return_freed_memory();
-        write_image(staging);
-    }).expect("prepare the dependencies' kernel image");
-    lease.published();
-    let sections = read_kernel_sections(&lease.path, &placed, placed.len())
-        .unwrap_or_else(|| placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
-    DependencyImage { lease, sections }
+        write_image(staging)
+    })
 }
 
 /// The dependencies' kernel image in the build cache and the kernel sections it replays.
@@ -5542,8 +5544,8 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
     let jsonl: String = entries.iter().map(|e| format!("{}\n", e.to_json(&cx.e.m.st.names))).collect();
     let i0 = crate::instr::raw();
     let bin = super::write::Writer::module_in(&cx.e.m.st, &cx.e.m.env, consts, &cx.e.m.env.structural);
-    std::fs::write(cx.out.join(format!("{m}.bin")), &bin).expect("write the module's output");
-    std::fs::write(cx.out.join(format!("{m}.jsonl")), &jsonl).expect("write the module's output");
+    output::write(cx.out.join(format!("{m}.bin")), &bin);
+    output::write(cx.out.join(format!("{m}.jsonl")), &jsonl);
     stages.write += crate::instr::raw() - i0;
     let i0 = crate::instr::raw();
     let read = |p: std::path::PathBuf| std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
@@ -5569,7 +5571,7 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
         "stockVisibility": stock_visibility, "visibility": our_visibility, "stockParser": stock_parser, "parser": our_parser});
     if let Some(first_difference) = &incompatibility && !header_references {
         // The module's kernel transaction stays open: the stand-in rolls it back.
-        std::fs::write(cx.out.join(format!("{m}.diff.json")), format!("{}\n", diff(serde_json::Value::Null))).expect("write the module's differences");
+        output::write(cx.out.join(format!("{m}.diff.json")), format!("{}\n", diff(serde_json::Value::Null)));
         return Status::Incompatible { first_difference: first_difference.clone() };
     }
     // The module stays ours: its auxiliary declarations are what importers see in place of stock's.
@@ -5587,7 +5589,7 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
     let i0 = crate::instr::raw();
     // The IR the module exports, which importers' Lean code runs, against stock's `.ir`.
     let (ir_compatible, ir_difference) = compare_ir(&mut cx.e, m, &known);
-    std::fs::write(cx.out.join(format!("{m}.diff.json")), format!("{}\n", diff(ir_difference.clone()))).expect("write the module's differences");
+    output::write(cx.out.join(format!("{m}.diff.json")), format!("{}\n", diff(ir_difference.clone())));
     stages.compare += crate::instr::raw() - i0;
     Status::Built { compared: Some(Compared { compatible: incompatibility.is_none(), first_difference: incompatibility, ir_compatible, ir_difference }) }
 }
@@ -5697,7 +5699,8 @@ fn store_artifact_opt(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, co
         }
         sections.push((Section::Ir, &regions.ir.bytes));
     }
-    let hash = crate::artifact::store_refs(&cx.artifacts.dir, &header, &manifest, &sections).map_err(|e| format!("storing the artifact: {e}"))?;
+    let hash = crate::artifact::store_refs(&cx.artifacts.dir, &header, &manifest, &sections)
+        .unwrap_or_else(|e| output::fatal(format_args!("store artifact for {} in {}", header.module, cx.artifacts.dir.display()), e));
     cx.artifacts.set(k, hash, origin);
     cx.artifacts.set_digests(k, is_module, self_digests);
     if !install_for_next {
