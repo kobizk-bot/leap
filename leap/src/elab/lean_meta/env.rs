@@ -17425,10 +17425,10 @@ mod import_tests {
 
     #[test]
     fn import_built_mru_touches_and_evicts_lru() {
-        let project = crate::shared::Shared::new(Vec::new());
-        let order = crate::shared::Shared::new(Vec::new());
+        let project = crate::shared::Shared::from(Vec::new());
+        let order = crate::shared::Shared::from(Vec::new());
         let mk_view = |layer: usize| ImportView {
-            module: Name::anon(),
+            module: Name::ANON,
             project: project.clone(),
             order: order.clone(),
             visible: None,
