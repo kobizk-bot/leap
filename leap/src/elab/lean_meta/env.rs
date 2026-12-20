@@ -13758,8 +13758,8 @@ lean_rt::prim! {
             })?;
             match res {
                 SingleModule::Entries(Some(s)) => return Ok(s.into_obj()),
-                SingleModule::Entries(None) | SingleModule::OutOfRange => return Ok(empty_array().to_owned()),
-                SingleModule::Fallback => {}
+                SingleModule::Entries(None) => return Ok(empty_array().to_owned()),
+                SingleModule::Fallback | SingleModule::OutOfRange => {}
             }
         }
         // Lean 4.37 marks `EnvExtension.getStateImpl` `@[inline]`, so `getModuleEntries._redArg`
