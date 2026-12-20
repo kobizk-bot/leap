@@ -2848,10 +2848,10 @@ pub(super) struct DetachedDepKernelWrite {
     manifest_meta: Option<DepManifestMeta>,
 }
 
-/// How long a build waits at exit for an in-flight background workspace-prefix kernel image write
-/// to finish before abandoning it. Long enough for a Mathlib-scale (~650 MiB) image write (~0.9 s)
-/// to publish on the first edit instead of timing out after 500 ms and forcing every subsequent
-/// fast leaf edit to replay and abort again, while still bounded on slow disks.
+/// Maximum time a build waits at exit for an in-flight background workspace-prefix kernel image
+/// write to finish and publish before abandoning it. Long enough for a Mathlib-scale (~650 MiB)
+/// image write to complete on the first leaf edit so later edits map it directly, while keeping
+/// exit bounded on slow disks.
 const DETACHED_DEP_WRITE_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl DetachedDepKernelWrite {
