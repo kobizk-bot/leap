@@ -1,6 +1,9 @@
 import Fixture.Dep
 import Lean.Elab.Tactic.BuiltinTactic
 
+deriving instance TypeName for String
+deriving instance TypeName for Bool
+
 def originalPrefix : Nat := 0
 
 def fixtureBase : Nat := 1
@@ -9,7 +12,8 @@ run_meta do
   let env ← Lean.getEnv
   unless env.areRealizationsEnabledForConst `fixtureBase do
     throwError "expected a declaration-time context"
-  let seen := env.realizationEnvContains `fixtureBase `originalPrefix
+  let seen ← Lean.Meta.realizeValue `fixtureBase "prefix" do
+    return (← Lean.getEnv).contains `originalPrefix
   unless seen == env.contains `originalPrefix do
     throwError "realization used the discarded declaration"
 
