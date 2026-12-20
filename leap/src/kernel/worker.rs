@@ -8,6 +8,7 @@ use crate::expr::Expr;
 use crate::name::{Name, Part};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::process::{Child, Command, Stdio};
 
@@ -214,7 +215,10 @@ enum Request {
     /// Commit the entered module and answer its kernel section (BLAKE3, then the bytes).
     CommitModule(Provenance),
     RollbackModule,
+    /// Check a batch. The reply acknowledges completion with an empty body or CHECK_DETAILS.
     Check(#[serde(with = "bytes")] Vec<u8>, Vec<CheckLimit>),
+    /// Retrieve the oldest uncollected refusal or error, after reading the check receipts.
+    CheckDetails,
     /// Check a stand-in module's declarations atomically under one uniform limit, with no fallback axiom
     /// substitution or per-declaration skipping on refusal.
     CheckStrict(#[serde(with = "bytes")] Vec<u8>, CheckLimit),
@@ -1112,10 +1116,39 @@ impl BuildKernel {
         }
     }
 
+    /// All declarations submitted through this command, including checks issued during
+    /// the command by Lean code. Finishing an earlier position leaves later checks in flight.
+    pub(crate) fn submitted(&self) -> CheckId {
+        match self {
+            Self::Background(w) => CheckId(w.submitted),
+            #[cfg(test)]
+            Self::Local(_) => CheckId::default(),
+        }
+    }
+
+    pub(crate) fn completed(&self, through: CheckId) -> bool {
+        match self {
+            Self::Background(w) => w.completed(through),
+            #[cfg(test)]
+            Self::Local(_) => true,
+        }
+    }
+
+    pub(crate) fn finish_through(&mut self, through: CheckId) -> Result<(), String> {
+        match self {
+            Self::Background(w) => w.checks_through(through, true).map(|_| ()).map_err(|error| {
+                if w.lost.is_some() { panic!("{error}"); }
+                error
+            }),
+            #[cfg(test)]
+            Self::Local(_) => Ok(()),
+        }
+    }
+
     /// Whether a submitted batch still awaits the kernel's reply.
     pub fn has_pending_batch(&self) -> bool {
         match self {
-            Self::Background(w) => w.pending.is_some(),
+            Self::Background(w) => !w.pending.is_empty(),
             #[cfg(test)]
             Self::Local(_) => false,
         }
@@ -1173,11 +1206,13 @@ impl BuildKernel {
         }
     }
 
-    /// Settle the pending batch if its response arrives within `timeout_ms` (or nothing is pending).
-    /// Returns `Ok(true)` once no pending batch remains, `Ok(false)` while the worker is still checking.
-    pub fn try_finish(&mut self, timeout_ms: i32) -> Result<bool, String> {
+    /// Incorporate any completed checks. Return true when the entire prefix is ready.
+    pub(crate) fn poll_checks(&mut self) -> Result<bool, String> {
         match self {
-            Self::Background(w) => w.try_finish(timeout_ms),
+            Self::Background(w) => w.checks_through(CheckId(w.submitted), false).map_err(|error| {
+                if w.lost.is_some() { panic!("{error}"); }
+                error
+            }),
             #[cfg(test)]
             Self::Local(_) => Ok(true),
         }
@@ -1492,7 +1527,7 @@ impl BuildKernel {
     pub fn write_image(&mut self, path: &std::path::Path) -> Result<(), String> {
         let Self::Background(w) = self else { unreachable!("file builds use the kernel process") };
         w.finish_pending()?;
-        assert!(w.pending.is_none() && w.deferred_failure.is_none() && w.refused.is_empty() && w.refused_before.is_empty()
+        assert!(w.pending.is_empty() && w.deferred_failure.is_none() && w.refused.is_empty() && w.refused_before.is_empty()
             && w.branch.is_none() && w.revision.is_none(), "writing a kernel image while checking declarations");
         w.request(&Request::WriteImage(path.to_path_buf(), w.installed.clone()));
         w.answer()?.map(|_| ())
@@ -1572,7 +1607,7 @@ impl BuildKernel {
     pub fn start_restage(&mut self, image: &std::path::Path) -> Result<Vec<(u32, crate::artifact::Hash)>, String> {
         let Self::Background(old) = self else { unreachable!("file builds use the kernel process") };
         old.drain_ready()?;
-        assert!(old.pending.is_none() && old.deferred_failure.is_none() && old.refused.is_empty() && old.refused_before.is_empty()
+        assert!(old.pending.is_empty() && old.deferred_failure.is_none() && old.refused.is_empty() && old.refused_before.is_empty()
             && old.branch.is_none() && old.revision.is_none(), "restaging a kernel worker that checks declarations");
         old.finish_bootstrap()?;
         old.drain_imports()?;
@@ -1591,7 +1626,7 @@ impl BuildKernel {
                 if let Some(e) = &w.lost {
                     return Err(format!("{LOST_IDLE}: {e}"));
                 }
-                if w.pending.is_some() {
+                if !w.pending.is_empty() {
                     return Err("kernel worker has an unfinished batch".into());
                 }
                 w.request(&Request::AwaitWriteImage(image.to_path_buf()));
@@ -1890,26 +1925,18 @@ impl BuildKernel {
         }
     }
 
-    /// Current number of committed tentative layers recorded on the client side (excludes any in-flight async batch).
-    pub fn tentative_depth(&self) -> usize {
-        match self {
-            Self::Background(w) => w.kept.tentative.len(),
-            #[cfg(test)]
-            Self::Local(_) => 0,
-        }
-    }
-
-    /// Capture an O(1) checkpoint of the open module's tentative kernel layers and client bookkeeping at a command
-    /// boundary so incremental edits can roll back via `Request::Retract` without re-checking the reused prefix.
-    pub fn command_checkpoint(&mut self, env_len: usize) -> Result<KernelCommandCheckpoint, String> {
+    /// Capture the exact boundary, including the bounded prefix of checks still
+    /// in flight. Rollback drains the stream and validates the prefix before it
+    /// can use this bookkeeping. Refused or replaced layers have different ids.
+    pub fn command_checkpoint(&self, env_len: usize) -> Result<KernelCommandCheckpoint, String> {
         match self {
             Self::Background(w) => {
-                w.finish()?;
                 if w.kept.unresolved.iter().any(|u| u.pending_decide) {
                     return Err("cannot checkpoint command with unconsumed pending decide +kernel layer".into());
                 }
-                let depth = w.kept.tentative.len();
-                let prefix_hash = w.kept.tentative.last().map_or(0, |l| l.prefix_hash);
+                let depth = w.kept.tentative.len() + w.pending.len();
+                let committed = w.kept.tentative.last().map_or(0, |l| l.prefix_hash);
+                let prefix_hash = w.pending.iter().fold(committed, |hash, batch| mix_layer_hash(hash, batch.layer));
                 Ok(KernelCommandCheckpoint {
                     depth,
                     prefix_hash,
@@ -2035,8 +2062,10 @@ pub struct Worker {
     fd: std::os::fd::RawFd,
     /// The endpoint of the kernel process serving this client, which a cancelled check is cancelled at.
     endpoint: EndpointId,
-    /// The submitted batch awaiting its reply: each declaration's name, key and wire name.
-    pending: Option<PendingBatch>,
+    /// Ordered checks on this connection. The number submitted minus the length of this
+    /// queue is the last check incorporated into the client's tentative layers.
+    pending: VecDeque<PendingBatch>,
+    submitted: u64,
     /// Pipelined `Request::ImportSection` / `Request::ImportCachedSection` requests awaiting their `Ok(())` replies.
     pending_imports: usize,
     /// In-flight `Request::LoadBootstrapImage` awaiting its `Ok(())` reply, carrying the sections to record on success.
@@ -2244,7 +2273,24 @@ pub(crate) struct Installation {
     pub(crate) index: usize,
 }
 
+/// One command's position in this kernel connection's check stream.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CheckId(u64);
+
+/// At most four short receipts can be in the return pipe while the driver is writing
+/// the next batch. A refusal can be larger than either pipe, so it travels on demand.
+pub(crate) const CHECK_WINDOW: usize = 4;
+const CHECK_DETAILS: &[u8] = &[1];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Receipt { Pending, Accepted, Details }
+
 struct PendingBatch {
+    receipt: Receipt,
+    /// Reserved before sending so an editor can identify the exact expected prefix.
+    layer: u64,
+    /// The append frontier only exists for a batch of selected installations.
+    end: Option<usize>,
     names: Vec<(Name, Option<Confirmed>, WireName)>,
     /// Term faults detected before the worker checks the declaration's type.
     preliminary: Vec<Refusal>,
@@ -2305,6 +2351,11 @@ impl Worker {
             changed.extend(names.copied().filter(|n| previous.and_then(|v| v.get(n)) != branch.and_then(|v| v.get(n))));
         }
         let selected = Declarations::branch(env, branch, self.own_from);
+        // A selection that hides an in-flight installation must find its tentative
+        // layer before recording absence or retracting a suffix.
+        if !changed.is_empty() && !self.pending.is_empty() {
+            let _ = self.finish();
+        }
         // A name the new selection has again is the kernel's as before.
         self.absent.retain(|&n| selected.index_of(n).is_none());
         changed.retain(|&n| selected.index_of(n).is_none_or(|i| {
@@ -2391,8 +2442,19 @@ impl Worker {
         Ok(())
     }
 
+    /// A later append can be checked against the exact environment the previous check
+    /// leaves, including its fallback axioms. Replaying a layer, changing a selection or
+    /// rechecking the same installation needs the previous answer on this side first.
+    fn appends_to_pending(&self, env: &Env, cs: &[&Const]) -> bool {
+        let Some(end) = self.pending.back().and_then(|b| b.end) else { return false };
+        self.pending.len() < CHECK_WINDOW && self.kept.in_module()
+            && self.branch.is_none() && self.kept.parked.is_empty() && self.absent.is_empty()
+            && self.kept.unresolved.is_empty() && self.refused_before.is_empty()
+            && cs.iter().all(|c| env.index_of(c.name).is_some_and(|i| i >= end))
+    }
+
     fn submit(&mut self, st: &Store, env: &Env, cs: &[&Const]) -> Result<(), String> {
-        self.finish()?;
+        if !self.appends_to_pending(env, cs) { self.finish()?; }
         let branch = self.branch.clone();
         let env_view = Declarations::branch(env, branch.as_ref(), self.own_from);
         self.resolve(st, env_view);
@@ -2426,10 +2488,15 @@ impl Worker {
             return Ok(())
         }
         let (packet, written) = Writer::transport_ordered_in(st, env_view.env, &cs);
-        let batch = written.iter().map(|c| (c.name, self.kept.key(st, env_view, c), name(st, c.name))).collect();
+        let batch: Vec<_> = written.iter().map(|c| (c.name, self.kept.key(st, env_view, c), name(st, c.name))).collect();
         let budgets = self.check_limits(st, env_view, &written);
         self.request(&Request::Check(packet, budgets));
-        self.pending = Some(PendingBatch { names: batch, preliminary });
+        self.submitted += 1;
+        let end = batch.iter().all(|(_, key, _)| matches!(key, Some(Confirmed::At(_) | Confirmed::Held(_))))
+            .then_some(env.len());
+        self.pending.push_back(PendingBatch {
+            names: batch, preliminary, receipt: Receipt::Pending, layer: self.kept.alloc_layer_id(), end,
+        });
         Ok(())
     }
     // A transport failure loses the kernel environment. Panic in the active module or stand-in
@@ -2437,7 +2504,7 @@ impl Worker {
     /// The worker on these pipes, once it reports that it is ready.
     fn ready(child: Option<Child>, input: Box<dyn Write + Send>, output: Box<dyn Read + Send>, fd: std::os::fd::RawFd) -> Result<BuildKernel, String> {
         let mut worker = Worker {
-            output: BufReader::new(output), input: BufWriter::new(input), fd, endpoint: EndpointId { pid: 0, slot: 0, serial: 0 }, child, pending: None, pending_imports: 0, pending_bootstrap: None, import_failure: None, deferred_failure: None, lost: None,
+            output: BufReader::new(output), input: BufWriter::new(input), fd, endpoint: EndpointId { pid: 0, slot: 0, serial: 0 }, child, pending: VecDeque::new(), submitted: 0, pending_imports: 0, pending_bootstrap: None, import_failure: None, deferred_failure: None, lost: None,
             kept: Kept::default(), absent: FxHashSet::default(), branch: None, revision: None, own_from: 0, report: None, refused: Vec::new(), refused_before: Default::default(), limits: Default::default(),
             installed: Vec::new(), replayed: 0, active_module: None, registered: Vec::new(), retired: Vec::new(),
             trust_log: None, owns_trust_log: false, ended: false,
@@ -2592,7 +2659,7 @@ impl Worker {
     /// otherwise be read as the request's, a submitted batch, and a recorded failure.
     fn settle_before_pipelined(&mut self) -> Result<(), String> {
         self.ensure_connected()?;
-        if self.pending_bootstrap.is_some() || self.pending.is_some() || self.deferred_failure.is_some() || self.import_failure.is_some() {
+        if self.pending_bootstrap.is_some() || !self.pending.is_empty() || self.deferred_failure.is_some() || self.import_failure.is_some() {
             self.finish_pending()?;
         }
         Ok(())
@@ -2613,31 +2680,62 @@ impl Worker {
         })
     }
 
-    fn try_finish(&mut self, timeout_ms: i32) -> Result<bool, String> {
-        if (self.pending.is_some() || self.pending_bootstrap.is_some())
-            && self.output.buffer().is_empty()
-            && !leap_sys::process::poll_read(self.fd, timeout_ms).unwrap_or(false)
-        {
-            return Ok(false);
-        }
-        self.finish()?;
-        Ok(true)
+    fn completed(&self, through: CheckId) -> bool {
+        through.0 <= self.submitted - self.pending.len() as u64
     }
 
     /// Settle queued work for callers that handle a lost endpoint themselves.
     fn finish_pending(&mut self) -> Result<(), String> {
         self.finish_bootstrap()?;
         self.drain_imports()?;
-        if let Some(error) = &self.deferred_failure { return Err(error.clone()); }
-        let Some(PendingBatch { names, preliminary }) = self.pending.take() else { return Ok(()) };
-        let bytes = match self.answer()? {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                // Queries can catch this error, but the module that submitted the batch must still fail.
-                if self.kept.in_module() { self.deferred_failure = Some(error.clone()); }
-                return Err(error);
+        self.checks_through(CheckId(self.submitted), true).map(|_| ())
+    }
+
+    fn checks_through(&mut self, through: CheckId, wait: bool) -> Result<bool, String> {
+        debug_assert!(through.0 <= self.submitted);
+        while !self.completed(through) {
+            if !wait && self.pending[0].receipt == Receipt::Pending && self.output.buffer().is_empty()
+                && !leap_sys::process::poll_read(self.fd, 0).unwrap_or(false)
+            {
+                return Ok(false);
             }
+            self.receive_receipt(0)?;
+            let PendingBatch { names, preliminary, receipt, layer, .. } = self.pending.pop_front().unwrap();
+            let bytes = if receipt == Receipt::Details {
+                // The detail reply will follow every receipt already requested on this
+                // stream. Remember those receipts without publishing their layers early.
+                for i in 0..self.pending.len() { self.receive_receipt(i)?; }
+                self.request(&Request::CheckDetails);
+                match self.answer()? {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        // A caught query error must still fail the module. Drain this
+                        // prefix even on failure so a subsequent rollback reads its reply.
+                        if !self.kept.in_module() { return Err(error); }
+                        self.deferred_failure.get_or_insert(error);
+                        continue;
+                    }
+                }
+            } else {
+                Vec::new()
+            };
+            self.incorporate(layer, names, preliminary, bytes)?;
+        }
+        if let Some(error) = &self.deferred_failure { return Err(error.clone()); }
+        Ok(true)
+    }
+
+    fn receive_receipt(&mut self, i: usize) -> Result<(), String> {
+        if self.pending[i].receipt != Receipt::Pending { return Ok(()); }
+        self.pending[i].receipt = match self.answer()? {
+            Ok(b) if b.is_empty() => Receipt::Accepted,
+            Ok(b) if b == CHECK_DETAILS => Receipt::Details,
+            _ => return Err(self.retire("invalid kernel check receipt".into())),
         };
+        Ok(())
+    }
+
+    fn incorporate(&mut self, layer: u64, names: Vec<(Name, Option<Confirmed>, WireName)>, preliminary: Vec<Refusal>, bytes: Vec<u8>) -> Result<(), String> {
         let refused: Vec<Refusal> = if bytes.is_empty() { Vec::new() } else { bincode::deserialize(&bytes).map_err(|e| self.retire(format!("kernel refusals: {e}")))? };
         // The batch is a layer. A refused declaration without a replacement leaves the kernel nothing of its name.
         let mut layer_names = Vec::with_capacity(names.len());
@@ -2656,7 +2754,10 @@ impl Worker {
                 }
             }
         }
-        self.kept.push_layer(layer_names, layer_keys);
+        // A refusal changes the checked environment. An editor snapshot that
+        // predicted a successful check cannot restore the pre-refusal bookkeeping.
+        let id = if refused.is_empty() && preliminary.is_empty() { layer } else { self.kept.alloc_layer_id() };
+        self.kept.push_identified_layer(id, layer_names, layer_keys);
         // Lean checks a definition or theorem's type before inspecting its
         // value. If that times out, the value's term fault was never reached.
         self.refused.extend(preliminary.into_iter().filter(|p| {
@@ -2786,6 +2887,10 @@ impl Kept {
 
     fn push_layer(&mut self, names: Vec<Name>, keys: Vec<Confirmed>) {
         let id = self.alloc_layer_id();
+        self.push_identified_layer(id, names, keys);
+    }
+
+    fn push_identified_layer(&mut self, id: u64, names: Vec<Name>, keys: Vec<Confirmed>) {
         let prev = self.tentative.last().map_or(0, |l| l.prefix_hash);
         let prefix_hash = mix_layer_hash(prev, id);
         self.tentative.push(Layer { id, prefix_hash, names, keys });
@@ -3082,7 +3187,8 @@ impl Drop for Worker {
                     Err(e) => return Err(e),
                 }
             }
-            if self.pending.is_some() {
+            while let Some(batch) = self.pending.pop_front() {
+                if batch.receipt != Receipt::Pending { continue; }
                 match self.read_done() {
                     Ok(Ok(_)) | Ok(Err(_)) => {}
                     Err(e) if is_eof_err(&e) => return Ok(()),
@@ -4307,6 +4413,7 @@ fn requests(
     let mut is_root = false;
     // An import root's view, once entered: the checkpoint it lasts in, never committed.
     let mut root: Option<leap_kernel::parse::Checkpoint> = None;
+    let mut check_details = VecDeque::new();
     loop {
         let Some(request) = receive_next(input)? else {
             return Ok(Stop::Closed);
@@ -4329,6 +4436,7 @@ fn requests(
                 | Request::WriteImage(..)
                 | Request::Quit
         );
+        let check = matches!(request, Request::Check(..));
         let checking = matches!(request, Request::Check(..) | Request::CheckStrict(..) | Request::Tentative(..)
             | Request::Probe(..) | Request::KernelQuery(..) | Request::Inductive(..));
         let mut installed = None;
@@ -4524,6 +4632,11 @@ fn requests(
                 })
             }
             Request::RollbackModule => module.rollback(kernel).map(|()| Vec::new()),
+            Request::CheckDetails => {
+                let (result, report) = check_details.pop_front().ok_or("no outstanding kernel refusal")?;
+                send(output, &endpoint.response(result, report, false))?;
+                continue;
+            }
             Request::Check(bytes, budgets) => {
                 let cs = decode(&mut store, &bytes);
                 drop(bytes);
@@ -4645,7 +4758,14 @@ fn requests(
         if kernel.input.take_large_checking_release() {
             collect_pages();
         }
-        send(output, &endpoint.response(result, report, sample_cpu))?;
+        // A check never installs a module. Only the small receipt is unsolicited,
+        // so sending another full request cannot deadlock with a large diagnostic.
+        if check && !close && !matches!(&result, Ok(data) if data.is_empty()) {
+            check_details.push_back((result, report));
+            send(output, &endpoint.response(Ok(CHECK_DETAILS.to_vec()), None, false))?;
+        } else {
+            send(output, &endpoint.response(result, report, sample_cpu))?;
+        }
         cancel_flag().store(false, std::sync::atomic::Ordering::Relaxed);
         if close { return Ok(Stop::Closed); }
         if retiring { return Ok(Stop::Retire); }
@@ -5920,7 +6040,7 @@ mod tests {
         let after = Const { name: st.names.of("after"), ..first.clone() };
         let declared = |c: &Const| Request::Declared(name(&st, c.name));
         let mut input = Vec::new();
-        for request in [register(1), Request::BeginModule(native(1)), check(Writer::transport(&st, &[&first, &bad_thm, &bad_def, &after])),
+        for request in [register(1), Request::BeginModule(native(1)), check(Writer::transport(&st, &[&first, &bad_thm, &bad_def, &after])), Request::CheckDetails,
             Request::CommitModule(Provenance::Source), declared(&first), declared(&bad_thm), declared(&bad_def), declared(&after), Request::Quit] {
             send(&mut input, &request).unwrap();
         }
@@ -5932,6 +6052,8 @@ mod tests {
             let Response { result, .. } = receive(&mut output).unwrap();
             result.unwrap();
         }
+        let Response { result, .. } = receive(&mut output).unwrap();
+        assert_eq!(result.unwrap(), CHECK_DETAILS);
         let Response { result, .. } = receive(&mut output).unwrap();
         let refused: Vec<Refusal> = bincode::deserialize(&result.unwrap()).unwrap();
         let got: Vec<(Name, Fallback)> = refused.iter().map(|r| (r.name(&mut st), r.fallback)).collect();
@@ -6912,8 +7034,7 @@ mod tests {
         server_thread.join().unwrap();
     }
 
-    #[test]
-    fn command_checkpoint_and_rollback_retracts_layers_without_resubmit() {
+    fn test_command_kernel() -> (BuildKernel, std::thread::JoinHandle<()>) {
         use std::os::unix::net::UnixStream;
         let (client_rw, server_rw) = UnixStream::pair().unwrap();
         let client_r = client_rw.try_clone().unwrap();
@@ -6927,7 +7048,53 @@ mod tests {
             let trust = std::sync::Mutex::new(TrustState::new());
             let _ = requests(&mut test_kernel(), &mut inp, &mut out, &mut ep, &mut None, &trust);
         });
-        let mut bk = Worker::ready(None, Box::new(client_rw), Box::new(client_r), client_fd).unwrap();
+        let bk = Worker::ready(None, Box::new(client_rw), Box::new(client_r), client_fd).unwrap();
+
+        (bk, server_thread)
+    }
+
+    #[test]
+    fn command_check_window_delivers_large_refusals_in_order() {
+        let (mut bk, server_thread) = test_command_kernel();
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let one = st.lv.succ(crate::level::LevelStore::ZERO);
+        let type0 = st.sort(one);
+        bk.register_module(0, "Pipeline").unwrap();
+        bk.begin_module(NativeModule { index: 0, name: "Pipeline".into(), imports: vec![], partial_axioms: vec![] }).unwrap();
+        let mut decls = Vec::new();
+        let mut checks = Vec::new();
+        for i in 0..CHECK_WINDOW {
+            // Both the request and a refusal containing the name exceed a Unix socket's capacity.
+            let name = st.names.of(&format!("Decl{i}{}", "x".repeat(512 << 10)));
+            let c = Const {
+                name, lparams: vec![], ty: prop, unsafe_: false,
+                kind: Kind::Def { value: type0, hints: Hints::Regular(0), all: Block::Alone, partial: false },
+            };
+            decls.push(c);
+            let env = Env::new(decls.clone());
+            bk.submit(&st, &env, &[decls.last().unwrap()]).unwrap();
+            checks.push(bk.submitted());
+        }
+        let BuildKernel::Background(w) = &bk else { unreachable!() };
+        assert_eq!(w.pending.len(), CHECK_WINDOW);
+        assert!(w.kept.tentative.is_empty());
+        for (i, &id) in checks.iter().enumerate() {
+            bk.finish_through(id).unwrap();
+            let refused = bk.take_refusals();
+            assert_eq!(refused.len(), 1);
+            assert!(refused[0].name == name(&st, decls[i].name));
+            assert!(bk.completed(id));
+            if let Some(&next) = checks.get(i + 1) { assert!(!bk.completed(next)); }
+        }
+        bk.rollback_module().unwrap();
+        drop(bk);
+        server_thread.join().unwrap();
+    }
+
+    #[test]
+    fn command_checkpoint_and_rollback_retracts_layers_without_resubmit() {
+        let (mut bk, server_thread) = test_command_kernel();
 
         let mut st = Store::empty();
         let one = st.lv.succ(crate::level::LevelStore::ZERO);
@@ -6961,21 +7128,37 @@ mod tests {
 
         let env1 = Env::new(vec![c_nat.clone()]);
         bk.submit(&st, &env1, &[&c_nat]).unwrap();
-        bk.finish().unwrap();
-        assert!(bk.take_refusals().is_empty());
+        let first = bk.submitted();
         let cp1 = bk.command_checkpoint(env1.len()).unwrap();
 
         let env2 = Env::new(vec![c_nat.clone(), c_zero.clone()]);
         bk.submit(&st, &env2, &[&c_zero]).unwrap();
-        bk.finish().unwrap();
-        assert!(bk.take_refusals().is_empty());
+        let second = bk.submitted();
         let cp2 = bk.command_checkpoint(env2.len()).unwrap();
 
         // Submit an erroneous command after cp2: kernel refuses `c_bad`.
         let env_bad = Env::new(vec![c_nat.clone(), c_zero.clone(), c_bad.clone()]);
         bk.submit(&st, &env_bad, &[&c_bad]).unwrap();
-        bk.finish().unwrap();
+        let third = bk.submitted();
+        let speculative = bk.command_checkpoint(env_bad.len()).unwrap();
+        // This declaration uses the axiom installed by the preceding refusal.
+        let child = Const {
+            name: st.names.of("Cp.child"), ty: st.cnst(val_n, &[]), kind: Kind::Axiom, lparams: vec![], unsafe_: false,
+        };
+        let env_child = Env::new(vec![c_nat.clone(), c_zero.clone(), c_bad.clone(), child.clone()]);
+        bk.submit(&st, &env_child, &[&child]).unwrap();
+        let fourth = bk.submitted();
+        assert!(!bk.completed(first));
+        bk.finish_through(first).unwrap();
+        assert!(bk.completed(first) && !bk.completed(second));
+        assert!(bk.take_refusals().is_empty());
+        bk.finish_through(third).unwrap();
+        assert!(bk.completed(second) && !bk.completed(fourth));
         assert_eq!(bk.take_refusals().len(), 1);
+        bk.finish().unwrap();
+        assert!(bk.take_refusals().is_empty());
+        assert!(bk.declared(&st, child.name));
+        assert!(!bk.rollback_to_command(&speculative).unwrap());
 
         // O(1) rollback to cp2 keeps `CpNat` & `CpNat.zero`, drops `Cp.val` and its fallback/refusal state.
         assert!(bk.rollback_to_command(&cp2).unwrap());
