@@ -2166,73 +2166,57 @@ mod tests {
 
     #[test]
     fn set_index_flat_codec_round_trips_and_rejects_corrupt() {
-        let dir = temp_dir("set_index_flat_codec");
+        use super::*;
+        let dir = std::env::temp_dir().join(format!("leap-set-index-flat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = dir.join("store");
+        std::fs::create_dir_all(&store).unwrap();
         let tc = [0x11u8; 32];
         let mh = [0x22u8; 32];
+        let h1 = Header {
+            module: "Init.Core".into(),
+            origin: crate::artifact::Origin::Bootstrap,
+            base: [0x44u8; 32],
+            direct: vec![],
+        };
+        let hash1 = crate::artifact::store(&store, &h1, &[], &[(Section::Constants, b"c1")]).unwrap();
+        let (_, dir1) = crate::artifact::open(&crate::artifact::path(&store, &hash1)).unwrap();
+
+        let h2 = Header {
+            module: "App.Main".into(),
+            origin: crate::artifact::Origin::StandIn,
+            base: [0x77u8; 32],
+            direct: vec![
+                crate::artifact::DirectImport {
+                    module: "Init.Core".into(),
+                    public: true,
+                    all: false,
+                    meta: true,
+                },
+                crate::artifact::DirectImport {
+                    module: "Init.Prelude".into(),
+                    public: false,
+                    all: true,
+                    meta: false,
+                },
+            ],
+        };
+        let hash2 = crate::artifact::store(
+            &store,
+            &h2,
+            &[],
+            &[(Section::Entries, b"e2"), (Section::ColdEntries, b"cold2")],
+        )
+        .unwrap();
+        let (_, dir2) = crate::artifact::open(&crate::artifact::path(&store, &hash2)).unwrap();
+
         let idx = SetIndex {
             version: SET_INDEX_VERSION,
             toolchain: tc,
             manifest_hash: mh,
             modules: vec![
-                SetIndexEntry {
-                    hash: [0x33u8; 32],
-                    header: Header {
-                        module: "Init.Core".into(),
-                        origin: crate::artifact::Origin::Bootstrap,
-                        base: [0x44u8; 32],
-                        direct: vec![],
-                    },
-                    directory: crate::artifact::Directory {
-                        manifest_at: 128,
-                        header_len: 64,
-                        entries: vec![crate::artifact::Entry {
-                            section: crate::artifact::Section::Constants,
-                            offset: 256,
-                            len: 512,
-                            hash: [0x55u8; 32],
-                        }],
-                    },
-                },
-                SetIndexEntry {
-                    hash: [0x66u8; 32],
-                    header: Header {
-                        module: "App.Main".into(),
-                        origin: crate::artifact::Origin::StandIn,
-                        base: [0x77u8; 32],
-                        direct: vec![
-                            crate::artifact::DirectImport {
-                                module: "Init.Core".into(),
-                                public: true,
-                                all: false,
-                                meta: true,
-                            },
-                            crate::artifact::DirectImport {
-                                module: "Init.Prelude".into(),
-                                public: false,
-                                all: true,
-                                meta: false,
-                            },
-                        ],
-                    },
-                    directory: crate::artifact::Directory {
-                        manifest_at: 4096,
-                        header_len: 1024,
-                        entries: vec![
-                            crate::artifact::Entry {
-                                section: crate::artifact::Section::Entries,
-                                offset: 4096,
-                                len: 8192,
-                                hash: [0x88u8; 32],
-                            },
-                            crate::artifact::Entry {
-                                section: crate::artifact::Section::ColdEntries,
-                                offset: 12288,
-                                len: 4096,
-                                hash: [0x99u8; 32],
-                            },
-                        ],
-                    },
-                },
+                SetIndexEntry { hash: hash1, header: h1, directory: dir1 },
+                SetIndexEntry { hash: hash2, header: h2, directory: dir2 },
             ],
         };
         let bytes = encode_set_index(&idx);
@@ -2250,14 +2234,8 @@ mod tests {
         for (a, b) in decoded.modules.iter().zip(&idx.modules) {
             assert_eq!(a.hash, b.hash);
             assert_eq!(a.header, b.header);
-            assert_eq!(a.directory.manifest_at, b.directory.manifest_at);
-            assert_eq!(a.directory.header_len, b.directory.header_len);
-            assert_eq!(a.directory.entries.len(), b.directory.entries.len());
-            for (ea, eb) in a.directory.entries.iter().zip(&b.directory.entries) {
-                assert_eq!(ea.section, eb.section);
-                assert_eq!(ea.offset, eb.offset);
-                assert_eq!(ea.len, eb.len);
-                assert_eq!(ea.hash, eb.hash);
+            for sec in [Section::Constants, Section::Entries, Section::ColdEntries] {
+                assert_eq!(a.directory.place(sec).ok(), b.directory.place(sec).ok());
             }
         }
 
