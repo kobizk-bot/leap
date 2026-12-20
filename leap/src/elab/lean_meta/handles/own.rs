@@ -225,8 +225,8 @@ impl Published {
 
     /// True when a non-root compound's fields form a linear chain of at most 4 small (`<= 2`-field)
     /// pure constructors terminating at scalars, leaves, or empty compounds (for example `IR.Arg.var`,
-    /// `Name.str`, `Name.num`, `LCNF.Arg.fvar`, `Expr.fvar`). Such nodes are acyclic and immutable and
-    /// cheaper to re-check in place than to probe, pin, and sweep in `Published::nodes`.
+    /// `Name.str`, `Name.num`, `LCNF.Arg.fvar`). Such nodes are acyclic and immutable and cheaper to
+    /// re-check in place than to probe, pin, and sweep in `Published::nodes`.
     #[inline]
     fn is_shallow_pure(mut fields: &[Ref<'_>]) -> bool {
         for _ in 0..4 {
@@ -2078,6 +2078,38 @@ mod tests {
         let impure_chain = Obj::ctor(0, [Obj::ctor(0, [Obj::new_cell(Obj::scalar(0))], 0)], 0);
         let impure_root = Obj::ctor(0, [impure_chain.clone(), impure_chain], 0);
         assert!(!published.immutable::<false>(impure_root.borrow(), Ref::scalar(0), &mut images, &mut persistent));
+
+        // Delta walk (`immutable::<true>`): a shared shallow child is not indexed and succeeds, while
+        // a shallow chain holding a local cell still fails.
+        let delta_shallow = Obj::ctor(1, [Obj::ctor(2, [name_str.clone(), Obj::scalar(99)], 0)], 0);
+        let delta_next = Obj::ctor(0, [root.clone(), delta_shallow.clone()], 0);
+        assert!(published.immutable::<true>(delta_next.borrow(), root.borrow(), &mut images, &mut persistent));
+        assert!(published.nodes.contains(&delta_next.borrow().id()));
+        assert!(!published.nodes.contains(&delta_shallow.borrow().id()));
+        let delta_impure = Obj::ctor(0, [root.clone(), impure_root.borrow().field(0).to_owned()], 0);
+        assert!(!published.immutable::<true>(delta_impure.borrow(), root.borrow(), &mut images, &mut persistent));
+
+        // Iterative walkers (`depth >= 1024`): build chains recursing on field 0 so `depth` crosses 1024.
+        let iter_shallow = Obj::ctor(0, [Obj::ctor(1, [Obj::scalar(0), Obj::string("iter")], 0)], 0);
+        let mut deep_prev = Obj::ctor(0, [Obj::scalar(1), Obj::scalar(0)], 0);
+        let mut deep_fresh = Obj::ctor(0, [iter_shallow.clone(), Obj::scalar(0)], 0);
+        for i in 0..1040usize {
+            deep_prev = Obj::ctor(0, [deep_prev, Obj::scalar(i)], 0);
+            deep_fresh = Obj::ctor(0, [deep_fresh, Obj::scalar(i)], 0);
+        }
+        assert!(published.immutable::<false>(deep_prev.borrow(), Ref::scalar(0), &mut images, &mut persistent));
+        assert!(published.immutable::<false>(deep_fresh.borrow(), Ref::scalar(0), &mut images, &mut persistent));
+        assert!(published.nodes.contains(&deep_fresh.borrow().id()));
+        assert!(!published.nodes.contains(&iter_shallow.borrow().id()));
+
+        let delta_iter_shallow = Obj::ctor(0, [Obj::ctor(1, [Obj::scalar(0), Obj::string("diter")], 0)], 0);
+        let mut deep_delta = Obj::ctor(0, [delta_iter_shallow.clone(), Obj::scalar(0)], 0);
+        for i in 0..1040usize {
+            deep_delta = Obj::ctor(0, [deep_delta, Obj::scalar(i)], 0);
+        }
+        assert!(published.immutable::<true>(deep_delta.borrow(), deep_prev.borrow(), &mut images, &mut persistent));
+        assert!(published.nodes.contains(&deep_delta.borrow().id()));
+        assert!(!published.nodes.contains(&delta_iter_shallow.borrow().id()));
     }
 
     #[test]
