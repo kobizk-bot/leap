@@ -479,6 +479,8 @@ struct ParsedPkgCfg {
     libs: Vec<ParsedLibCfg>,
     exes: Vec<ParsedExeCfg>,
     deps: Vec<ParsedDep>,
+    rel_config_file: String,
+    lake_opts: Vec<(String, String)>,
 }
 
 impl ParsedPkgCfg {
@@ -1006,6 +1008,8 @@ fn parse_pkg_toml(
         libs,
         exes,
         deps,
+        rel_config_file: String::new(),
+        lake_opts: Vec::new(),
     })
 }
 
@@ -1417,6 +1421,8 @@ fn cached_pkg_to_parsed(
         libs,
         exes,
         deps,
+        rel_config_file: String::new(),
+        lake_opts: Vec::new(),
     })
 }
 
@@ -1440,7 +1446,7 @@ pub fn package_config_key(toolchain_key: &str, source_bytes: &[u8], lake_opts: &
 }
 
 /// Whether a `lakefile.lean` only imports standard toolchain modules (`Init`, `Std`, `Lean`, `Lake`).
-fn lakefile_imports_are_toolchain_only(source: &str) -> bool {
+pub(crate) fn lakefile_imports_are_toolchain_only(source: &str) -> bool {
     let Ok((_, imports)) = crate::build::plan::parse_imports(source) else {
         return false;
     };
@@ -1808,16 +1814,30 @@ fn load_pkg_config(
     ws_idx: u64,
     assigned_name: Option<LeanName>,
 ) -> Option<ParsedPkgCfg> {
-    match resolve_config_file(obs, &pkg_dir, rel_config)? {
+    let (path, mut parsed) = match resolve_config_file(obs, &pkg_dir, rel_config)? {
         ConfigFile::Toml(path) => {
             let text = read_observed_file(obs, &path)?;
-            parse_pkg_toml(&text, pkg_dir, ws_idx, assigned_name)
+            let parsed = parse_pkg_toml(&text, pkg_dir.clone(), ws_idx, assigned_name)?;
+            (path, parsed)
         }
         ConfigFile::Lean(path) => {
             let bytes = read_observed_bytes(obs, &path)?;
-            lookup_lean_pkg_config(obs, toolchain_key, pkg_dir, &bytes, lake_opts, ws_idx, assigned_name)
+            let parsed = lookup_lean_pkg_config(obs, toolchain_key, pkg_dir.clone(), &bytes, lake_opts, ws_idx, assigned_name)?;
+            (path, parsed)
         }
-    }
+    };
+    parsed.rel_config_file = path
+        .strip_prefix(&pkg_dir)
+        .unwrap_or(path.as_path())
+        .to_string_lossy()
+        .into_owned();
+    let mut opts: Vec<(String, String)> = lake_opts
+        .iter()
+        .map(|(k, v)| (k.to_string_escaped(), v.clone()))
+        .collect();
+    opts.sort_by(|a, b| a.0.cmp(&b.0));
+    parsed.lake_opts = opts;
+    Some(parsed)
 }
 
 /// Compute `pkgUrlMap` from `LAKE_PKG_URL_MAP` matching `Lake.Env.computePkgUrlMap`.
@@ -2314,11 +2334,19 @@ pub fn resolve_workspace(
         let pkg_dir_str = pkg.dir.to_string_lossy().into_owned();
         let pkg_src_dir = pkg.full_src_dir();
 
+        let standalone = (pkg.deps.is_empty() && pkg.orig_name == pkg.base_name && !pkg.bootstrap).then(|| {
+            crate::build::plan::StandaloneNativePkg {
+                dir: pkg.dir.clone(),
+                rel_config_file: pkg.rel_config_file.clone(),
+                lake_opts: pkg.lake_opts.clone(),
+            }
+        });
         packages_meta.push(PkgMeta {
             base_name: pkg_base_name.clone(),
             key_name: pkg_key_name.clone(),
             default_targets: pkg.default_targets.iter().map(LeanName::to_string_escaped).collect(),
             custom_targets: pkg.custom_targets.clone(),
+            standalone,
         });
 
         for lib in pkg.libs.iter().rev() {

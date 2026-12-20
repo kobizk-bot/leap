@@ -122,12 +122,25 @@ pub struct CustomTarget {
     pub target: String,
 }
 
+/// Self-contained leaf package configuration for running `LakeOptions pkg-natives`
+/// without loading unrelated workspace packages.
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StandaloneNativePkg {
+    pub dir: PathBuf,
+    pub rel_config_file: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lake_opts: Vec<(String, String)>,
+}
+
 /// A library that takes more than its modules ([`Plan::natives`]), with its planned modules.
 #[derive(Deserialize, Serialize, Clone)]
 pub struct Natives {
     pub package: String,
     pub library: String,
     pub modules: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standalone: Option<StandaloneNativePkg>,
 }
 
 /// A target as Lake's command line resolves its name.
@@ -1285,6 +1298,8 @@ pub struct PkgMeta {
     pub default_targets: Vec<String>,
     #[serde(default)]
     pub custom_targets: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub standalone: Option<StandaloneNativePkg>,
 }
 
 /// Metadata for a target or root module resolved directly by Lake (`resolveTargets` / `rootModules`), covering both
@@ -1936,16 +1951,23 @@ fn resolve_from_meta_with_kept(
     }
 
     // Group planned modules whose library has native inputs (`hasNatives`).
+    let standalone_by_pkg: FxHashMap<&str, StandaloneNativePkg> = meta
+        .packages
+        .iter()
+        .filter_map(|p| p.standalone.as_ref().map(|s| (p.base_name.as_str(), s.clone())))
+        .collect();
     let mut natives: Vec<Natives> = Vec::new();
     for (row, owner) in rows.iter().zip(row_natives.into_iter()) {
         let Some((package, library)) = owner else { continue };
         if let Some(entry) = natives.iter_mut().find(|n| n.package == package && n.library == library) {
             entry.modules.push(row.name.clone());
         } else {
+            let standalone = standalone_by_pkg.get(package.as_str()).cloned();
             natives.push(Natives {
                 package,
                 library,
                 modules: vec![row.name.clone()],
+                standalone,
             });
         }
     }
@@ -2805,6 +2827,7 @@ mod tests {
                 package: "r".into(),
                 library: "NatLib".into(),
                 modules: vec!["NatLib.Basic".into(), "NatLib".into()],
+                standalone: None,
             }],
             leap_only: false,
             olean_only: true,
@@ -2954,9 +2977,9 @@ mod tests {
             ],
             env: Vec::new(),
             natives: vec![
-                Natives { package: "r".into(), library: "Right".into(), modules: vec!["Right".into()] },
-                Natives { package: "r".into(), library: "Base".into(), modules: vec!["Base".into()] },
-                Natives { package: "r".into(), library: "Left".into(), modules: vec!["Left".into()] },
+                Natives { package: "r".into(), library: "Right".into(), modules: vec!["Right".into()], standalone: None },
+                Natives { package: "r".into(), library: "Base".into(), modules: vec!["Base".into()], standalone: None },
+                Natives { package: "r".into(), library: "Left".into(), modules: vec!["Left".into()], standalone: None },
             ],
             custom_targets: Vec::new(),
             elab_only_targets: Vec::new(),
@@ -3015,7 +3038,7 @@ mod tests {
             targets: Vec::new(),
             modules: big_mods,
             env: Vec::new(),
-            natives: vec![Natives { package: "r".into(), library: "N0".into(), modules: vec!["N0".into()] }],
+            natives: vec![Natives { package: "r".into(), library: "N0".into(), modules: vec!["N0".into()], standalone: None }],
             custom_targets: Vec::new(),
             elab_only_targets: Vec::new(),
             leap_only: false,
