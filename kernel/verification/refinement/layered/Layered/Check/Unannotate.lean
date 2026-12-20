@@ -66,7 +66,7 @@ private theorem not_contains_option_u32 {s : Slice (Option U32)} {x : Option U32
       · exact ih h hm
 
 private theorem raw_view_shape {s : scope_backend.Storage} {e : U32} {nv : scope_backend.NodeView}
-    {r : RawTerm} (h : scope_backend.Storage.view_node s e = Result.ok nv)
+    {r : RawTerm} (hw : TermStoreWF s) (h : scope_backend.Storage.view_node s e = Result.ok nv)
     (hr : RawTermDenotes (termCell s) e r) :
     (∀ f a, r = .app f a → ∃ x y, nv = .App x y) ∧
     (∀ n us, r = .const n us → ∃ b, nv = .Const n b) := by
@@ -74,12 +74,12 @@ private theorem raw_view_shape {s : scope_backend.Storage} {e : U32} {nv : scope
   · rintro f a rfl
     cases hr with
     | app hc _ _ =>
-      have hv := view_node_cell h hc
+      have hv := view_node_cell hw.packed hw.extra h hc
       cases nv <;> simp_all
   · rintro n us rfl
     cases hr with
     | const hc =>
-      have hv := view_node_cell h hc
+      have hv := view_node_cell hw.packed hw.extra h hc
       cases nv <;> simp_all
       obtain ⟨_, _, _, _, _, he, _⟩ := hv
       exact he.symm
@@ -112,8 +112,8 @@ theorem unannotated_loop_ok :
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
   peel h as ⟨nv, hview⟩
   obtain ⟨n, hc⟩ := rawTermDenotes_cell hr
-  have hv := view_node_cell hview hc
-  have shape := raw_view_shape hview hr
+  have hv := view_node_cell hw.packed hw.extra hview hc
+  have shape := raw_view_shape hw hview hr
   cases nv <;> try (
     simp only [bind_ok] at h
     apply hstop (Result.ok_injective h)
@@ -126,8 +126,8 @@ theorem unannotated_loop_ok :
     simp only [Aeneas.Std.bind_assoc] at h
     peel h as ⟨vf, hviewF⟩
     obtain ⟨nf, hcf⟩ := rawTermDenotes_cell hf
-    have hvf := view_node_cell hviewF hcf
-    have shape := raw_view_shape hviewF hf
+    have hvf := view_node_cell hw.packed hw.extra hviewF hcf
+    have shape := raw_view_shape hw hviewF hf
     cases vf <;> try (
       simp only [bind_ok] at h
       apply hstop (Result.ok_injective h)
@@ -160,8 +160,8 @@ theorem unannotated_loop_ok :
       simp only [Aeneas.Std.bind_assoc] at h
       peel h as ⟨vg, hviewG⟩
       obtain ⟨ng, hcg⟩ := rawTermDenotes_cell hg
-      have hvg := view_node_cell hviewG hcg
-      have shape := raw_view_shape hviewG hg
+      have hvg := view_node_cell hw.packed hw.extra hviewG hcg
+      have shape := raw_view_shape hw hviewG hg
       cases vg <;> try (
         simp only [bind_ok] at h
         apply hstop (Result.ok_injective h)
@@ -220,13 +220,13 @@ theorem unannotated_ok {ck ck' : check.Checker} {ty e : U32} (hw : TermStoreWF c
 
 
 private theorem gadget_view_grow {a b : scope_backend.Storage} {e : U32} {view : scope_backend.NodeView}
+    (hwa : TermStoreWF a) (hwb : TermStoreWF b)
     (grow : TermArenasExtend a b) (read : scope_backend.Storage.view_node a e = .ok view) :
     scope_backend.Storage.view_node b e = .ok view := by
   simp only [scope_backend.Storage.view_node.eq_def, lift, bind_ok] at read ⊢
   obtain ⟨pn, packed, read⟩ := Leap.Refinement.Fixpoint.bind_eq_ok read
-  have packed' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord b.packed (UScalar.cast .Usize e) = .ok pn :=
-    arena_index_of_cell (grow.packed _ _ (arenaCell_of_index packed))
+  have packed' : scope_backend.Storage.packed_uncached b (UScalar.cast .Usize e) = .ok pn :=
+    hwb.packed.packed_uncached_of_arenaCell (grow.packed _ _ (hwa.packed.arenaCell_of_packed_uncached packed))
   rw [packed', bind_ok]
   simp only [scope_backend.Storage.view_packed.eq_def, scope_backend.PackedNode.decode_view.eq_def] at read ⊢
   cases kind : pn.kind <;> rw [kind] at read <;> try exact read
@@ -234,14 +234,14 @@ private theorem gadget_view_grow {a b : scope_backend.Storage} {e : U32} {view :
     simp only [scope_backend.Storage.view_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once,
       lift, bind_ok] at read ⊢
     obtain ⟨data, extra, read⟩ := Leap.Refinement.Fixpoint.bind_eq_ok read
-    have extra' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-        ArrayU322.Insts.Leap_kernelStoragePageRecord b.extra (UScalar.cast .Usize pn.b) = .ok data :=
-      arena_index_of_cell (grow.extra _ _ (arenaCell_of_index extra))
+    have extra' : scope_backend.Storage.extra_uncached b (UScalar.cast .Usize pn.b) = .ok data :=
+      hwb.extra.extra_uncached_of_arenaCell (grow.extra _ _ (hwa.extra.arenaCell_of_extra_uncached extra))
     rw [extra', bind_ok]
     exact read
 
 private theorem gadget_call_grow {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {text : Str} {binary : Bool} {o : Option U32}
+    (hwa : TermStoreWF t.scope) (hwb : TermStoreWF t'.scope)
     (nodes : TermArenasExtend t.scope t'.scope) (levels : ArenaExtends t.u.levels t'.u.levels)
     (read : inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call
       (ev, ctx, t) (text, binary) = .ok o) :
@@ -271,11 +271,11 @@ private theorem gadget_call_grow {t t' : term.Terms} {ev : env.Environment} {ctx
     rename_i no
     rw [ite_eq_right no]
   obtain ⟨v, hv, read⟩ := Leap.Refinement.Fixpoint.bind_eq_ok read
-  rw [gadget_view_grow nodes hv, bind_ok]
+  rw [gadget_view_grow hwa hwb nodes hv, bind_ok]
   cases v <;> try exact read
   dsimp only at read ⊢
   obtain ⟨dom, hdom, read⟩ := Leap.Refinement.Fixpoint.bind_eq_ok read
-  rw [gadget_view_grow nodes hdom, bind_ok]
+  rw [gadget_view_grow hwa hwb nodes hdom, bind_ok]
   cases dom <;> try exact read
   dsimp only at read ⊢
   rename_i l
@@ -290,26 +290,27 @@ private theorem gadget_call_grow {t t' : term.Terms} {ev : env.Environment} {ctx
   · exact read
   cases binary <;> simp only [Bool.false_eq_true, ↓reduceIte, bind_ok] at read ⊢
   · obtain ⟨last, hlast, read⟩ := Leap.Refinement.Fixpoint.bind_eq_ok read
-    rw [gadget_view_grow nodes hlast, bind_ok]
+    rw [gadget_view_grow hwa hwb nodes hlast, bind_ok]
     exact read
   · obtain ⟨body, hb, read⟩ := Leap.Refinement.Fixpoint.bind_eq_ok read
     obtain ⟨middle, hmid, hb⟩ := Leap.Refinement.Fixpoint.bind_eq_ok hb
-    rw [gadget_view_grow nodes hmid, bind_ok, hb, bind_ok]
+    rw [gadget_view_grow hwa hwb nodes hmid, bind_ok, hb, bind_ok]
     cases body <;> try exact read
     dsimp only at read ⊢
     obtain ⟨last, hlast, read⟩ := Leap.Refinement.Fixpoint.bind_eq_ok read
-    rw [gadget_view_grow nodes hlast, bind_ok]
+    rw [gadget_view_grow hwa hwb nodes hlast, bind_ok]
     exact read
 
 theorem gadgets_find_grow {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
-    {g : inductive.Gadgets} (nodes : TermArenasExtend t.scope t'.scope)
+    {g : inductive.Gadgets} (hwa : TermStoreWF t.scope) (hwb : TermStoreWF t'.scope)
+    (nodes : TermArenasExtend t.scope t'.scope)
     (levels : ArenaExtends t.u.levels t'.u.levels)
     (read : inductive.Gadgets.find t ev ctx = .ok g) :
     inductive.Gadgets.find t' ev ctx = .ok g := by
   unfold inductive.Gadgets.find at read ⊢
   iterate 4
     obtain ⟨_, call, read⟩ := Leap.Refinement.Fixpoint.bind_eq_ok read
-    rw [gadget_call_grow nodes levels call, bind_ok]
+    rw [gadget_call_grow hwa hwb nodes levels call, bind_ok]
   exact read
 
 /-- Within a fixed environment and context, a checker keeps its cache or fills an empty
@@ -325,6 +326,7 @@ theorem GadgetsStep.keep {c d : check.Checker} (h : GadgetsStep c d)
   · rw [hn] at hc; cases hc
 
 theorem GadgetsStep.trans {c d e : check.Checker} (h : GadgetsStep c d) (k : GadgetsStep d e)
+    (hwd : TermStoreWF d.en.t.scope) (hwe : TermStoreWF e.en.t.scope)
     (nodes : TermArenasExtend d.en.t.scope e.en.t.scope)
     (levels : ArenaExtends d.en.t.u.levels e.en.t.u.levels)
     (env : e.en.env = d.en.env) (ctx : e.en.context = d.en.context) : GadgetsStep c e := by
@@ -333,12 +335,13 @@ theorem GadgetsStep.trans {c d e : check.Checker} (h : GadgetsStep c d) (k : Gad
     rwa [eq] at k
   · refine .inr ⟨hn, g, k.keep hg, ?_⟩
     rw [env, ctx]
-    exact gadgets_find_grow nodes levels read
+    exact gadgets_find_grow hwd hwe nodes levels read
 
 theorem GadgetsStep.of_call {c d : check.Checker} {g : inductive.Gadgets}
     (hs : ∀ g₀, c.gadgets = some g₀ → g = g₀)
     (hn : c.gadgets = none → inductive.Gadgets.find c.en.t c.en.env c.en.context = .ok g)
     (hd : d.gadgets = some g)
+    (hwc : TermStoreWF c.en.t.scope) (hwd : TermStoreWF d.en.t.scope)
     (nodes : TermArenasExtend c.en.t.scope d.en.t.scope)
     (levels : ArenaExtends c.en.t.u.levels d.en.t.u.levels)
     (env : d.en.env = c.en.env) (ctx : d.en.context = c.en.context) : GadgetsStep c d := by
@@ -347,7 +350,7 @@ theorem GadgetsStep.of_call {c d : check.Checker} {g : inductive.Gadgets}
   | none =>
     refine .inr ⟨hc, g, hd, ?_⟩
     rw [env, ctx]
-    exact gadgets_find_grow nodes levels (hn hc)
+    exact gadgets_find_grow hwc hwd nodes levels (hn hc)
 
 /-- A gadget `n` with Lean's canonical definition over the rows `rows` and the terms `t`: a safe
 definition with one universe parameter `p` whose value is `fun (α : Sort p) => α` or, for a binary
@@ -375,7 +378,8 @@ theorem GadgetOK.mono {t t' : term.Terms} {rows rows' : U32 → Option env.Decl}
 
 /-- One lookup of `Gadgets::find` (`inductive.rs:363-391`): a found gadget has its canonical definition. -/
 theorem gadget_find_call_ok {e : env.Environment} {ctx : synthetic.Context} {t : term.Terms}
-    {rows : U32 → Option env.Decl} {nm : Str} {binary : Bool} {n : U32} (hrows : EnvRows e rows)
+    {rows : U32 → Option env.Decl} {nm : Str} {binary : Bool} {n : U32}
+    (hw : TermStoreWF t.scope) (hrows : EnvRows e rows)
     (h : inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call (e, ctx, t)
       (nm, binary) = Result.ok (some n)) : GadgetOK t rows binary n := by
   delta inductive.Gadgets.find.closure.Insts.CoreOpsFunctionFnPairShared3StrBoolOptionU32.call at h
@@ -415,12 +419,12 @@ theorem gadget_find_call_ok {e : env.Environment} {ctx : synthetic.Context} {t :
         unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at h2
         simp only [bind_ok] at h2
         obtain ⟨nv, hnv, h3⟩ := bind_eq_ok h2
-        have hcv := view_node_spec hnv
+        have hcv := view_node_spec hw.packed hw.extra hnv
         cases nv with
         | Lam sort body =>
           simp only at h3
           obtain ⟨ns, hns, h4⟩ := bind_eq_ok h3
-          have hcs := view_node_scalar_cell hns
+          have hcs := view_node_scalar_cell hw.packed hns
           cases ns with
           | «Sort» l =>
             simp only at h4
@@ -457,7 +461,7 @@ theorem gadget_find_call_ok {e : env.Environment} {ctx : synthetic.Context} {t :
                 subst hs1e
                 simp only at h7
                 obtain ⟨n2, hn2, h8⟩ := bind_eq_ok h7
-                have hc2 := view_node_scalar_cell hn2
+                have hc2 := view_node_scalar_cell hw.packed hn2
                 cases n2 with
                 | Bound i5 =>
                   simp only at h8
@@ -476,7 +480,7 @@ theorem gadget_find_call_ok {e : env.Environment} {ctx : synthetic.Context} {t :
               | true =>
                 simp only [↓reduceIte] at hs1
                 obtain ⟨nb, hnb, hs2⟩ := bind_eq_ok hs1
-                have hcb := view_node_spec hnb
+                have hcb := view_node_spec hw.packed hw.extra hnb
                 cases nb with
                 | Lam a1 b1 =>
                   have hs1e := (Result.ok_injective hs2).symm
@@ -496,7 +500,8 @@ theorem gadget_find_call_ok {e : env.Environment} {ctx : synthetic.Context} {t :
 
 /-- `Gadgets::find` (`inductive.rs:363-395`) finds only gadgets with Lean's canonical definitions. -/
 theorem gadgets_find_ok {e : env.Environment} {ctx : synthetic.Context} {t : term.Terms}
-    {rows : U32 → Option env.Decl} {g : inductive.Gadgets} (hrows : EnvRows e rows)
+    {rows : U32 → Option env.Decl} {g : inductive.Gadgets}
+    (hw : TermStoreWF t.scope) (hrows : EnvRows e rows)
     (h : inductive.Gadgets.find t e ctx = Result.ok g) : GadgetsOK t rows g := by
   unfold inductive.Gadgets.find at h
   obtain ⟨o, ho, h1⟩ := bind_eq_ok h
@@ -507,12 +512,12 @@ theorem gadgets_find_ok {e : env.Environment} {ctx : synthetic.Context} {t : ter
   refine ⟨fun n hn => ?_, fun n hn => ?_⟩
   · have hm : some n = o ∨ some n = o1 := by simpa [Array.make] using hn
     rcases hm with hm | hm
-    · rw [← hm] at ho; exact gadget_find_call_ok hrows ho
-    · rw [← hm] at ho1; exact gadget_find_call_ok hrows ho1
+    · rw [← hm] at ho; exact gadget_find_call_ok hw hrows ho
+    · rw [← hm] at ho1; exact gadget_find_call_ok hw hrows ho1
   · have hm : some n = o2 ∨ some n = o3 := by simpa [Array.make] using hn
     rcases hm with hm | hm
-    · rw [← hm] at ho2; exact gadget_find_call_ok hrows ho2
-    · rw [← hm] at ho3; exact gadget_find_call_ok hrows ho3
+    · rw [← hm] at ho2; exact gadget_find_call_ok hw hrows ho2
+    · rw [← hm] at ho3; exact gadget_find_call_ok hw hrows ho3
 
 
 /-- The gadgets a checker caches have Lean's canonical definitions over the rows `rows` and the terms `t`. -/
@@ -538,14 +543,14 @@ theorem GadgetsInv.of_eq {t t' : term.Terms} {rows : U32 → Option env.Decl} {g
 /-- The gadget set `inductive::unannotated` uses is canonical: the cached one, or the one `Gadgets::find`
 returns over the checker's rows. -/
 theorem gadgets_after {ck : check.Checker} {g : inductive.Gadgets} {rows : U32 → Option env.Decl}
-    (hrows : EnvRows ck.en.env rows)
+    (hw : TermStoreWF ck.en.t.scope) (hrows : EnvRows ck.en.env rows)
     (hg : GadgetsInv ck.en.t rows ck.gadgets)
     (hsome : ∀ g0, ck.gadgets = some g0 → g = g0)
     (hnone : ck.gadgets = none → inductive.Gadgets.find ck.en.t ck.en.env ck.en.context = Result.ok g) :
     GadgetsInv ck.en.t rows (some g) := fun g' hg' => by
   cases Option.some.inj hg'
   cases hgs : ck.gadgets with
-  | none => exact gadgets_find_ok hrows (hnone hgs)
+  | none => exact gadgets_find_ok hw hrows (hnone hgs)
   | some g0 => rw [hsome g0 hgs]; exact hg g0 hgs
 
 /-- `inductive::unannotated` keeps the cached gadgets canonical: a cached gadget set is kept, and a
@@ -560,7 +565,7 @@ theorem unannotated_gadgets {ck ck' : check.Checker} {ty e : U32} {rows : U32 �
         ∃ raw', RawTermDenotes (termCell ck.en.t.scope) e raw' ∧
           Unannotates g.unary.val g.binary.val raw raw' := by
   obtain ⟨g, rfl, hsome, hnone, hun⟩ := unannotated_ok hwn h
-  exact ⟨g, rfl, hsome, gadgets_after hrows hg hsome hnone, hun⟩
+  exact ⟨g, rfl, hsome, gadgets_after hwn hrows hg hsome hnone, hun⟩
 
 
 end Layered.Check

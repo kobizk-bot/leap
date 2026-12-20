@@ -190,13 +190,11 @@ theorem uninterp_loop_inr (params : Slice U32) (scope : Slice (U32 × Usize)) (r
           obtain ⟨a1, -, hs1⟩ := bind_eq_ok hs1
           obtain ⟨i1, -, hs1⟩ := bind_eq_ok hs1
           obtain ⟨o1, -, hs1⟩ := bind_eq_ok hs1
-          cases o1 with
-          | none =>
-            obtain ⟨e1, -, hs1⟩ := bind_eq_ok hs1
+          split at hs1
+          · obtain ⟨e1, -, hs1⟩ := bind_eq_ok hs1
             cases Result.ok_injective hs1
             exact ⟨_, rfl⟩
-          | some x1 =>
-            obtain ⟨it, -, hs1⟩ := bind_eq_ok hs1
+          · obtain ⟨it, -, hs1⟩ := bind_eq_ok hs1
             obtain ⟨⟨o2, it2⟩, -, hs1⟩ := bind_eq_ok hs1
             obtain ⟨c2, hc2, hs1⟩ := bind_eq_ok hs1
             obtain ⟨c3, hc3, hs1⟩ := bind_eq_ok hs1
@@ -240,13 +238,11 @@ theorem uninterp_loop_inr (params : Slice U32) (scope : Slice (U32 × Usize)) (r
           obtain ⟨a1, -, hs1⟩ := bind_eq_ok hs1
           obtain ⟨i1, -, hs1⟩ := bind_eq_ok hs1
           obtain ⟨o1, -, hs1⟩ := bind_eq_ok hs1
-          cases o1 with
-          | none =>
-            obtain ⟨e1, -, hs1⟩ := bind_eq_ok hs1
+          split at hs1
+          · obtain ⟨e1, -, hs1⟩ := bind_eq_ok hs1
             cases Result.ok_injective hs1
             exact ⟨_, rfl⟩
-          | some x1 =>
-            obtain ⟨r0, -, hs1⟩ := bind_eq_ok hs1
+          · obtain ⟨r0, -, hs1⟩ := bind_eq_ok hs1
             obtain ⟨c2, hc2, hs1⟩ := bind_eq_ok hs1
             rcases c2 with r1 | t
             · cases Result.ok_injective hs1
@@ -294,7 +290,7 @@ theorem uninterp_loop_inr (params : Slice U32) (scope : Slice (U32 × Usize)) (r
 root, and the input differs from the start only in its string-package flag, which is set only after the string
 support was checked. -/
 theorem uninterp_loop_ok (inp0 : parse.Input) (params : Slice U32) (scope : Slice (U32 × Usize)) (root : U32)
-    (rej : Bool) (m : scope_backend.Meta) (hnt : NameTablesOK inp0.env) :
+    (rej : Bool) (m : scope_backend.Meta) (hnt : NameTablesOK inp0.env) (hwf : TermStoreWF inp0.t.scope) :
     ∀ (todo : alloc.vec.Vec U32) (self : parse.Input) (seen : USeen)
       (res : _root_.Sum parse.Input (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input)),
       parse.Input.check_uninterpreted_expr_loop0 params scope todo self root rej m seen = Result.ok res →
@@ -384,7 +380,7 @@ theorem uninterp_loop_ok (inp0 : parse.Input) (params : Slice U32) (scope : Slic
           simp only [↓reduceIte] at hs1
           exact close _ ret1 (fin _ _ (Result.ok_injective hs1).symm) ⟨sp0, rfl⟩ hc
             (fun x hx => by
-              have hv := view_node_cell hnv hx; subst hv
+              have hv := view_node_cell hwf.packed hwf.extra hnv hx; subst hv
               exact ⟨⟨fun _ hn => absurd hn List.not_mem_nil, trivial⟩, fun _ hn => absurd hn List.not_mem_nil⟩)
             (fun _ h => h)
         | false =>
@@ -394,14 +390,14 @@ theorem uninterp_loop_ok (inp0 : parse.Input) (params : Slice U32) (scope : Slic
       | Bound k | Free k =>
         exact close _ ret1 (fin _ _ (Result.ok_injective hs1).symm) ⟨sp0, rfl⟩ hc
           (fun x hx => by
-            have hv := view_node_cell hnv hx; subst hv
+            have hv := view_node_cell hwf.packed hwf.extra hnv hx; subst hv
             exact ⟨⟨fun _ hn => absurd hn List.not_mem_nil, trivial⟩, fun _ hn => absurd hn List.not_mem_nil⟩)
           (fun _ h => h)
       | App a b1 | Lam a b1 | Pi a b1 =>
         obtain ⟨todo', hv, hl⟩ := fin2 a b1 (Result.ok_injective hs1).symm
         exact close _ todo' hl ⟨sp0, rfl⟩ hc
           (fun x hx => by
-            have hvc := view_node_cell hnv hx; subst hvc
+            have hvc := view_node_cell hwf.packed hwf.extra hnv hx; subst hvc
             exact ⟨⟨fun _ hn => absurd hn List.not_mem_nil, trivial⟩, fun c h => by rw [hv]; exact List.mem_append_right _ h⟩)
           (fun c h => by rw [hv]; exact List.mem_append_left _ h)
       | Let a b1 c =>
@@ -412,7 +408,7 @@ theorem uninterp_loop_ok (inp0 : parse.Input) (params : Slice U32) (scope : Slic
           rw [vec_push hp4, vec_push hp3, vec_push hp2, List.append_assoc, List.append_assoc]; rfl
         exact close _ r4 (fin _ _ (Result.ok_injective hs1).symm) ⟨sp0, rfl⟩ hc
           (fun x hx => by
-            have hvc := view_node_cell hnv hx; subst hvc
+            have hvc := view_node_cell hwf.packed hwf.extra hnv hx; subst hvc
             exact ⟨⟨fun _ hn => absurd hn List.not_mem_nil, trivial⟩, fun c h => by rw [hv]; exact List.mem_append_right _ h⟩)
           (fun c h => by rw [hv]; exact List.mem_append_left _ h)
       | Nat =>
@@ -425,7 +421,7 @@ theorem uninterp_loop_ok (inp0 : parse.Input) (params : Slice U32) (scope : Slic
           cases u
           exact close _ ret1 (fin _ _ (Result.ok_injective hs1).symm) ⟨sp0, rfl⟩ hc
             (fun x hx => by
-              obtain ⟨k, rfl⟩ := view_node_cell hnv hx
+              obtain ⟨k, rfl⟩ := view_node_cell hwf.packed hwf.extra hnv hx
               exact ⟨⟨fun _ hn => absurd hn List.not_mem_nil, nat_dependencies_spelled (input := { inp0 with string_package := sp0 }) hnt hr⟩,
                 fun _ hn => absurd hn List.not_mem_nil⟩)
             (fun _ h => h)
@@ -440,7 +436,7 @@ theorem uninterp_loop_ok (inp0 : parse.Input) (params : Slice U32) (scope : Slic
           exact close self1 ret1 (fin _ _ (Result.ok_injective hs1).symm) (SPOnly.trans hsp1 ⟨sp0, rfl⟩)
             (fun _ => hsup)
             (fun x hx => by
-              obtain ⟨k, rfl⟩ := view_node_cell hnv hx
+              obtain ⟨k, rfl⟩ := view_node_cell hwf.packed hwf.extra hnv hx
               exact ⟨⟨fun _ hn => absurd hn List.not_mem_nil, hsup⟩, fun _ hn => absurd hn List.not_mem_nil⟩)
             (fun _ h => h)
         | Err e1 => exact (fin_err _ (Result.ok_injective hs1).symm).elim
@@ -469,7 +465,7 @@ theorem uninterp_loop_ok (inp0 : parse.Input) (params : Slice U32) (scope : Slic
               cases Result.ok_injective hs2
               exact close _ t1 (fin _ _ (Result.ok_injective hs1).symm) ⟨sp0, rfl⟩ hc
                 (fun x hx => by
-                  have hvc := view_node_cell hnv hx; subst hvc
+                  have hvc := view_node_cell hwf.packed hwf.extra hnv hx; subst hvc
                   exact ⟨⟨fun n hn => by
                     obtain rfl := List.mem_singleton.mp hn
                     exact .inl (hdecl hr), trivial⟩,
@@ -484,13 +480,11 @@ theorem uninterp_loop_ok (inp0 : parse.Input) (params : Slice U32) (scope : Slic
         obtain ⟨i1, -, hs1⟩ := hs1
         replace hs1 := bind_eq_ok hs1
         obtain ⟨o1, -, hs1⟩ := hs1
-        cases o1 with
-        | none =>
-          replace hs1 := bind_eq_ok hs1
+        split at hs1
+        · replace hs1 := bind_eq_ok hs1
           obtain ⟨e1, -, hs1⟩ := hs1
           exact (fin_err _ (Result.ok_injective hs1).symm).elim
-        | some x1 =>
-          replace hs1 := bind_eq_ok hs1
+        · replace hs1 := bind_eq_ok hs1
           obtain ⟨it, hit, hs1⟩ := hs1
           replace hs1 := bind_eq_ok hs1
           obtain ⟨⟨o2, it2⟩, hfind, hs1⟩ := hs1
@@ -562,7 +556,7 @@ theorem uninterp_loop_ok (inp0 : parse.Input) (params : Slice U32) (scope : Slic
             rcases hs3' with rfl | ⟨r0, t0, rfl⟩
             · exact close _ ret1 (fin _ _ (Result.ok_injective hs1).symm) ⟨sp0, rfl⟩ hc
                 (fun x hx => by
-                  obtain ⟨_, _, us, _, _, _, rfl, _⟩ := view_node_cell hnv hx
+                  obtain ⟨_, _, us, _, _, _, rfl, _⟩ := view_node_cell hwf.packed hwf.extra hnv hx
                   exact ⟨⟨fun n hn => by
                     obtain rfl := List.mem_singleton.mp hn
                     exact hd, trivial⟩, fun _ hn => absurd hn List.not_mem_nil⟩)
@@ -576,7 +570,7 @@ theorem uninterp_loop_ok (inp0 : parse.Input) (params : Slice U32) (scope : Slic
 a member of the scope, every literal below it has its support spelled, and only the string-package flag changes,
 set only after the string support was checked. -/
 theorem uninterp_ok {self self' : parse.Input} {root : U32} {params : Slice U32} {scope : Slice (U32 × Usize)}
-    {rej : Bool} (hnt : NameTablesOK self.env)
+    {rej : Bool} (hnt : NameTablesOK self.env) (hwf : TermStoreWF self.t.scope)
     (hc : self.string_package = true → ∀ nm ∈ strLitNames, Spelled self.env nm)
     (h : parse.Input.check_uninterpreted_expr self root params scope rej = Result.ok (.Ok (), self')) :
     SPOnly self' self ∧ (self'.string_package = true → ∀ nm ∈ strLitNames, Spelled self.env nm) ∧
@@ -609,7 +603,7 @@ theorem uninterp_ok {self self' : parse.Input} {root : U32} {params : Slice U32}
       cases he
     | inl self1 =>
       cases Result.ok_injective h
-      obtain ⟨hsp, hc', seen', hcl, hm⟩ := uninterp_loop_ok self params scope root rej mt hnt _ self s0 _ hres _ rfl
+      obtain ⟨hsp, hc', seen', hcl, hm⟩ := uninterp_loop_ok self params scope root rej mt hnt hwf _ self s0 _ hres _ rfl
         (SPOnly.refl self) hc (fun u hu => absurd hu (hemp u)) (.inr hroot)
       exact ⟨hsp, hc', fun n hr => hcl.reach hr hm, fun nm hl => hcl.literal hm hl⟩
 

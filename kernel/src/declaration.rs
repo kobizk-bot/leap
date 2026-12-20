@@ -193,7 +193,7 @@ impl Signature {
 
 impl Input {
     pub(crate) fn valid_name(&self, name: Name) -> Result<()> {
-        if self.env.names().try_get(name as usize).is_none() {
+        if (name as usize) >= self.env.names().len() {
             return Err("unknown name handle".into());
         }
         Ok(())

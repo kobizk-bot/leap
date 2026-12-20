@@ -43,7 +43,7 @@ theorem short_bound_at_loose {s : scope_backend.Storage} {e : U32} {sb : U16} {t
   obtain ⟨p, hp, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   have hc : arenaCell s.packed e.val = some p := by
-    have := arenaCell_of_index (α := scope_backend.PackedNode) hp
+    have := hok.store.packed.arenaCell_of_packed_uncached hp
     rwa [cast_usize_val] at this
   exact (hok.cells e p t hc he).short
 
@@ -220,7 +220,7 @@ theorem set_arguments_ok {s s' : scope_backend.Storage} {values : alloc.vec.Vec 
     exact ⟨⟨hterms,
       ⟨hok.freeNames.sound, hok.freeNames.complete⟩, hok.abstracts, hok.substs,
       fun _ _ _ hh => absurd hh (cache_clear_empty hc), hv,
-      hok.hints.of_arenas_extend hext le_rfl rfl rfl⟩,
+      hok.hints.of_arenas_extend hok.terms.store hterms.store hext le_rfl rfl rfl⟩,
       hext, rfl⟩
 
 /-- `Storage::many` (`scope_backend.rs`): simultaneous substitution of `values` from depth `0`. -/

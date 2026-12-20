@@ -9,8 +9,6 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-derive_same_for LeapRefinement.Host.Twin.Bodies.L000_6 Kernel.parse.level_mask_of_loop
-derive_same_for LeapRefinement.Host.Twin.Bodies.L000_6 Kernel.parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_mut
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_6 Kernel.parse.views.Input.committed_display_name
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_6 Kernel.parse.views.Input.current_module_is.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_6 Kernel.parse.views.Input.declaration_identity
@@ -21,4 +19,6 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L000_6 Kernel.parse.views.Input.
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_6 Kernel.parse.views.Input.native_module_name
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_6 Kernel.parse.views.Input.register_installed.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_6 Kernel.parse.views.Input.repeated
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_6 Kernel.parse.views.Input.visible_constant
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_6 Kernel.parse.views.ModuleViews.add_module_loop
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L000_6

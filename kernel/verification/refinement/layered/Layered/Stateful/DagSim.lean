@@ -3894,7 +3894,7 @@ private theorem import_err_failed_same {s s' : parse.Input} {rawMod : parse.arti
       s rawMod rawBytes rawHash) used rest (.Err err, s')) :
     s' = s := by
   rw [BodyRun, Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact.eq_body,
-    Leap.Host.Twin.Body.Kernel.parse.artifact.Input.import_hashed_artifact.i3512048904.LeapRefinement.Host.Twin.Bodies.L046_0.eq_body] at hrun
+    Leap.Host.Twin.Body.Kernel.parse.artifact.Input.import_hashed_artifact.i3512048904.LeapRefinement.Host.Twin.Bodies.L047_0.eq_body] at hrun
   obtain ⟨_, _, hrun⟩ := BodyRun.lift_bind hrun
   obtain ⟨b, _, hrun⟩ := BodyRun.lift_bind hrun
   cases b with

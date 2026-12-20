@@ -1,7 +1,9 @@
 import Layered.Stateful.EvalPollSimChecker
 import LeapRefinement.Host.Twin.Bodies.L005_1
+import LeapRefinement.Host.Twin.Bodies.L006_0
 import LeapRefinement.Host.Twin.Bodies.L006_1
-import LeapRefinement.Host.Twin.Bodies.L008_0
+import LeapRefinement.Host.Twin.Bodies.L007_1
+import LeapRefinement.Host.Twin.Bodies.L009_0
 import LeapRefinement.Host.Twin.Bodies.L016_0
 import LeapRefinement.Transfer.Twin.FixedInputReplay
 import LeapRefinement.Transfer.Twin.ProjectionReplay
@@ -744,12 +746,12 @@ private theorem ind_app_any_flat_src
     (ht : TermStoreWF p.1.scope)
     (hnm : NameMapFlatOK p.2.1)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.StdModel.any.i1547155234.LeapRefinement.Host.Twin.Bodies.L008_0 it p).eval
-      (Twin.Body.StdModel.any.i1547155234.LeapRefinement.Host.Twin.Bodies.L008_0 it p).entry q =
+    (run : (Twin.Body.StdModel.any.i1547155234.LeapRefinement.Host.Twin.Bodies.L009_0 it p).eval
+      (Twin.Body.StdModel.any.i1547155234.LeapRefinement.Host.Twin.Bodies.L009_0 it p).entry q =
       Result.ok (r, rest)) :
     core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any
       inductive.ind_app.closure_3.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool it p = Result.ok r := by
-  rw [Twin.Body.StdModel.any.i1547155234.LeapRefinement.Host.Twin.Bodies.L008_0.eq_body] at run
+  rw [Twin.Body.StdModel.any.i1547155234.LeapRefinement.Host.Twin.Bodies.L009_0.eq_body] at run
   unfold core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any
   let spec (_ : Unit) (x : core.slice.iter.Iter U32 × inductive.ind_app.closure_3)
       (start : Cursor pureSignature) (res : Bool × core.slice.iter.Iter U32) (finish : Cursor pureSignature) :=
