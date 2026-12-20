@@ -722,10 +722,19 @@ mod tests {
             vec![mk_imp(3), mk_imp(0)],
         ];
         let rank = dense_canonical_rank(&names, &direct);
-        let mut by_rank = vec![0usize; names.len()];
-        for (k, &r) in rank.iter().enumerate() {
-            by_rank[r] = k;
-        }
+        let packed_direct: Vec<Vec<(usize, u8)>> = direct
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|(j, d)| {
+                        let bits = (u8::from(d.public) * DIRECT_PUBLIC)
+                            | (u8::from(d.all) * DIRECT_ALL)
+                            | (u8::from(d.meta) * DIRECT_META);
+                        (*j, bits)
+                    })
+                    .collect()
+            })
+            .collect();
         let dir = std::env::temp_dir().join(format!("leap-artifacts-manifest-match-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let artifacts = Artifacts {
@@ -736,9 +745,8 @@ mod tests {
             dep_end: 3,
             toolchain: 1,
             dep_artifacts: vec![([0; 32], false), ([1; 32], false), ([2; 32], true)],
-            direct: direct.clone(),
-            rank,
-            by_rank,
+            direct: packed_direct,
+            order: std::cell::RefCell::new(None),
             closure_bits: std::cell::RefCell::new(vec![None; names.len()]),
             present: vec![Some(([0; 32], false)), Some(([1; 32], false)), Some(([2; 32], true)), Some(([3; 32], false)), None],
             kernel: vec![None; names.len()],
@@ -787,8 +795,7 @@ mod tests {
             toolchain: 0,
             dep_artifacts: Vec::new(),
             direct: vec![Vec::new(); n],
-            rank: (0..n).collect(),
-            by_rank: (0..n).collect(),
+            order: std::cell::RefCell::new(None),
             closure_bits: std::cell::RefCell::new(vec![None; n]),
             present: vec![None; n],
             kernel: vec![None; n],

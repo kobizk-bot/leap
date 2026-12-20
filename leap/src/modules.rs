@@ -1084,11 +1084,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
+        let make_base_names = || {
+            let mut n = Names::new();
+            let _ = n.of("A.def0");
+            let _ = n.of("A.ax1");
+            let _ = n.of("B.priv2");
+            let _ = n.of("B.pub3");
+            n
+        };
         let mut st = crate::env::Store::empty();
         let c0 = st.names.of("A.def0");
         let c1 = st.names.of("A.ax1");
         let c2 = st.names.of("B.priv2");
         let c3 = st.names.of("B.pub3");
+        let base_names_len = st.names.len();
         let prop = st.prop();
         let mut env = Env::new(Vec::new());
         for c in [c0, c1, c2, c3] {
@@ -1113,12 +1122,12 @@ mod tests {
         let dups: [[u32; 2]; 1] = [[2, 0]];
         std::fs::write(dir.join("dups.bin"), bytemuck::cast_slice(&dups)).unwrap();
 
-        let mut names_cold = st.names.clone();
+        let mut names_cold = make_base_names();
         let cold = Modules::load_cached(&dir, &mut names_cold, &env);
         let raw_bytes = std::fs::read(dir.join("module-visibility.bin")).unwrap();
         assert!(raw_bytes.starts_with(MODULE_VIS_FLAT_MAGIC));
 
-        let mut names_warm = st.names.clone();
+        let mut names_warm = make_base_names();
         let warm = Modules::load_cached(&dir, &mut names_warm, &env);
         assert_eq!(names_warm.len(), names_cold.len());
         assert_eq!(*warm.names, *cold.names);
@@ -1137,7 +1146,7 @@ mod tests {
 
         // Legacy bincode file decodes cleanly and self-upgrades to flat LMVB0001.
         let legacy = SavedModules {
-            added_names: NameDelta::capture(&names_cold, st.names.len()),
+            added_names: NameDelta::capture(&names_cold, base_names_len),
             names: cold.names.clone(),
             imports: cold.imports.clone(),
             is_module: cold.is_module.clone(),
@@ -1147,7 +1156,7 @@ mod tests {
             adopted: cold.adopted.clone(),
         };
         std::fs::write(dir.join("module-visibility.bin"), bincode::serialize(&legacy).unwrap()).unwrap();
-        let mut names_up = st.names.clone();
+        let mut names_up = make_base_names();
         let upgraded = Modules::load_cached(&dir, &mut names_up, &env);
         assert_eq!(upgraded.by_module.constants(1).collect::<Vec<_>>(), vec![2, 3]);
         assert_eq!(*upgraded.adopted_bits, *cold.adopted_bits);
