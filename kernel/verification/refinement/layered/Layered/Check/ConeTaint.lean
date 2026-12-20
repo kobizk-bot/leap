@@ -260,6 +260,7 @@ def GoodHead (W : World) (K P_proj : U32 → Prop) (AllowNat AllowStr : Prop) (F
   | .const n _ _ => EvalAllowed W K AllowNat n
   | .proj o _ recv => (EvalAllowed W K AllowNat o ∨ P_proj o) ∧ GoodVal W K P_proj AllowNat AllowStr F recv
   | .stuck fn => GoodVal W K P_proj AllowNat AllowStr F fn
+  | .letVal v ty => GoodVal W K P_proj AllowNat AllowStr F v ∧ GoodVal W K P_proj AllowNat AllowStr F ty
 
 /-- Cone taint invariant for a semantic NbE value. -/
 def GoodVal (W : World) (K P_proj : U32 → Prop) (AllowNat AllowStr : Prop) (F : Nat → Prop) : CVal → Prop
@@ -1514,6 +1515,7 @@ theorem derives_goodVal {W : World} {K P_proj : U32 → Prop} {AllowNat AllowStr
   | whnfStep _ _ ihs ihw => exact fun hv => ihw hLoc (ihs hLoc hv)
   | stepLocal _ _ _ ihe ihsp =>
     exact fun hv => (ihsp hLoc).1 ((ihe hLoc).1 (hv.1.2.2 _ rfl) (goodEnvFor_empty W K P_proj AllowNat AllowStr F _)) hv.2
+  | stepLet _ ihsp => exact fun hv => (ihsp hLoc).1 hv.1.1 hv.2
   | stepProj _ _ _ ihw ihp ihsp => exact fun hv => (ihsp hLoc).1 (ihp hLoc hv.1.1 (ihw hLoc hv.1.2)) hv.2
   | stepNative hcls _ hauth _ _ hnat _ _ => exact fun hv => case_stepNative hW hv.1.1 hcls hauth hnat
   | stepSucc hns hcls _ _ _ _ =>

@@ -61,6 +61,7 @@ theorem Derives.with_context {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ
   | whnfRefl => intro c; exact .whnfRefl
   | whnfStep _ _ ih1 ih2 => intro c; exact .whnfStep (ih1 c) (ih2 c)
   | stepLocal _ _ h3 ih1 ih2 => intro c; exact .stepLocal (ih1 c) (ih2 c) h3
+  | stepLet _ ih => intro c; exact .stepLet (ih c)
   | stepProj _ _ _ ih1 ih2 ih3 => intro c; exact .stepProj (ih1 c) (ih2 c) (ih3 c)
   | stepSucc h1 h2 h3 h4 h5 _ ih => intro c; exact .stepSucc h1 h2 h3 h4 h5 (ih c)
   | stepNative h1 h2 h3 _ _ h6 ih1 ih2 => intro c; exact .stepNative h1 h2 h3 (ih1 c) (ih2 c) h6
@@ -185,6 +186,7 @@ theorem Derives.with_context {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ
   | headConst h1 h2 h3 _ ih => intro c; exact .headConst h1 h2 h3 (ih c)
   | headProj _ _ ih1 ih2 => intro c; exact .headProj (ih1 c) (ih2 c)
   | headStuck _ ih => intro c; exact .headStuck (ih c)
+  | headLet => intro _; exact .headLet
   | inferBound h1 h2 _ ih => intro c; exact .inferBound h1 h2 (ih c)
   | inferFree h1 h2 h3 => intro c; exact .inferFree h1 h2 h3
   | inferSort h1 h2 h3 => intro c; exact .inferSort h1 h2 h3

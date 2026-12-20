@@ -1173,6 +1173,35 @@ theorem sound_stepLocal {W : World} {g : GenContextC} {Δ : Ctx}
         have hHeadT := Defeq.applyArgs_head_congr L.hE hΓ hx_h₁ hT
         exact hHeadT.trans (hr'Eq T hHeadT.right)
 
+theorem sound_stepLet {W : World} {g : GenContextC} {Δ : Ctx}
+    {v tv : CVal} {args : List CVal} {r : CVal}
+    (ihSpine : SoundnessMotive W g Δ (.applySpine v args r)) :
+    SoundnessMotive W g Δ (.step (.neutral (.letVal v tv) args) r) := by
+  have hfoot_sp : ∀ x, Form.inputNames W Δ (.applySpine v args r) x →
+      CFootprint W g (Form.inputNames W Δ (.step (.neutral (.letVal v tv) args) r)) x := by
+    intro x hx
+    rcases hx with hx | hx | hx
+    · exact .ofKey (.inl hx)
+    · exact .ofKey (.inr (.neuHead (.letVal hx)))
+    · obtain ⟨a, haM, haN⟩ := hx
+      exact .ofKey (.inr (.neuSpine haM haN))
+  refine ⟨fun x hx => (ihSpine.1 x hx).mono hfoot_sp, ?_⟩
+  intro L hL dep m Γ ρ e hΓ hρ hloc hvB heRep hty
+  cases hvB with
+  | neutral hhB hargsB =>
+    cases hhB with
+    | letVal hvB' _ =>
+      cases heRep with
+      | @neutral _ _ h' args' hhRep hlen hargsRep =>
+        cases hhRep with
+        | letVal hvRep _ _ =>
+          have hLsp : WorldAgreesC W g (Form.inputNames W Δ (.applySpine v args r)) L :=
+            hL.mono hfoot_sp
+          have hfa : List.Forall₂ (RepC W L Γ ρ) args args' := by
+            rw [List.forall₂_iff_get]
+            exact ⟨hlen, fun q hq1 _ => hargsRep q hq1⟩
+          exact ihSpine.2 L hLsp dep Γ ρ h' args' hΓ hρ hloc hvB' hargsB hvRep hfa hty
+
 theorem sound_stepProj {W : World} {g : GenContextC} {Δ : Ctx}
     {owner : Std.U32} {field : Nat} {recv recv' gval r : CVal} {args : List CVal}
     (ihWhnf : SoundnessMotive W g Δ (.whnf recv recv'))

@@ -58,6 +58,7 @@ def retagHead (S_new : Std.U32 → Bool) : CHead → CHead
   | .const n us c => .const n us (retagClass S_new n c)
   | .proj o f r => .proj o f (retagVal S_new r)
   | .stuck fn => .stuck (retagVal S_new fn)
+  | .letVal v ty => .letVal (retagVal S_new v) (retagVal S_new ty)
 
 def retagVal (S_new : Std.U32 → Bool) : CVal → CVal
   | .neutral h args => .neutral (retagHead S_new h) (retagSpine S_new args)
@@ -401,6 +402,7 @@ theorem retagHead_below (S_new : Std.U32 → Bool) (k : Nat) :
   | .const _ _ _, .const => .const
   | .proj _ _ recv, .proj hr => .proj (retagVal_below S_new k recv hr)
   | .stuck fn, .stuck hf => .stuck (retagVal_below S_new k fn hf)
+  | .letVal v ty, .letVal hv hty => .letVal (retagVal_below S_new k v hv) (retagVal_below S_new k ty hty)
 
 theorem retagSpine_below (S_new : Std.U32 → Bool) (k : Nat) :
     ∀ xs : List CVal, (∀ a ∈ xs, a.Below k) → ∀ a ∈ retagSpine S_new xs, a.Below k
@@ -549,6 +551,15 @@ theorem retagHead_names_iff (node : Std.U32 → Option expr_ast.Node) (S_new : S
   | .stuck fn, c =>
       ⟨fun h => by cases h with | stuck h1 => exact .stuck ((retagVal_names_iff node S_new fn c).mp h1),
        fun h => by cases h with | stuck h1 => exact .stuck ((retagVal_names_iff node S_new fn c).mpr h1)⟩
+  | .letVal v ty, c =>
+      ⟨fun h => by
+          cases h with
+          | letVal h1 => exact .letVal ((retagVal_names_iff node S_new v c).mp h1)
+          | letTy h1 => exact .letTy ((retagVal_names_iff node S_new ty c).mp h1),
+       fun h => by
+          cases h with
+          | letVal h1 => exact .letVal ((retagVal_names_iff node S_new v c).mpr h1)
+          | letTy h1 => exact .letTy ((retagVal_names_iff node S_new ty c).mpr h1)⟩
 termination_by structural h => h
 
 theorem retagVal_names_iff (node : Std.U32 → Option expr_ast.Node) (S_new : Std.U32 → Bool) :
@@ -848,6 +859,7 @@ theorem tagRel_retag {W : World} {S_new : Std.U32 → Bool} (hS1 : Stage1World W
   | const hf1 hf2 => exact .const (hS1.classFits_retag hf1) (hS1.classFits_retag hf2)
   | proj _ ih => exact .proj ih
   | stuck _ ih => exact .stuck ih
+  | letVal _ _ ihv iht => exact .letVal ihv iht
   | nil => exact .nil
   | cons _ _ ih1 ih2 => exact .cons ih1 ih2
   | env _ ih => exact .env ih
@@ -988,6 +1000,7 @@ theorem derives_rekind_stage1 {W : World} {S_new : Std.U32 → Bool}
   | whnfStep _ _ ih1 ih2 => exact .whnfStep ih1 ih2
   | stepLocal _ _ h3 ih1 ih2 =>
     exact .stepLocal ih1 ih2 (by simp [retagCtx, retagLocals, h3, retagLocal])
+  | stepLet _ ih => exact .stepLet ih
   | stepProj _ _ _ ih1 ih2 ih3 => exact .stepProj ih1 ih2 ih3
   | stepNative h1 h2 h3 _ _ h6 ih1 ih2 =>
     have hfn := hS1.not_new_of_cls_ne_ind h1 (fun h => by cases h)
@@ -1249,6 +1262,7 @@ theorem derives_rekind_stage1 {W : World} {S_new : Std.U32 → Bool}
       (fun hg => ⟨fun hu => (rekindDecl_safe S_new n d).mpr ((h3 hg).1 hu), (h3 hg).2⟩) ih
   | headProj _ _ ih1 ih2 => exact .headProj ih1 ih2
   | headStuck _ ih => exact .headStuck ih
+  | headLet => exact .headLet
   | inferBound h1 h2 _ ih => exact .inferBound h1 (by simp [retagEnv_cell, h2]) ih
   | @inferFree Δ g σ e i lid l h1 h2 h3 =>
     exact .inferFree (lid := lid) (l := retagLocal S_new l) h1 (by simp [retagCtx, retagLocals, h2]) h3
@@ -1289,8 +1303,9 @@ theorem derives_rekind_stage1 {W : World} {S_new : Std.U32 → Bool}
       (by simpa [RekindMotive, retagForm, retagEnv_push] using ih4) ih5
   | letIO h1 _ _ ih1 ih2 =>
     exact .letIO h1 ih1 (by simpa [RekindMotive, retagForm, retagEnv_push] using ih2)
-  | letFull h1 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    exact .letFull h1 ih1 ih2 ih3 ih4 ih5 ih6 ih7 (by simpa [RekindMotive, retagForm, retagEnv_push] using ih8)
+  | letFull (wrapped := wrapped) h1 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+    exact .letFull (wrapped := wrapped) h1 ih1 ih2 ih3 ih4 ih5 ih6 ih7 (by
+      cases wrapped <;> simpa [RekindMotive, retagForm, retagEnv_push, retagVal, retagHead, retagSpine] using ih8)
   | inferProj h1 _ _ _ ih1 ih2 ih3 => exact .inferProj h1 ih1 ih2 ih3
   | ioOfFull _ ih => exact .ioOfFull ih
   | vSortIO => exact .vSortIO
@@ -1523,23 +1538,24 @@ theorem derives_inferFull_app_inv {W : World} {Δ : Ctx} {σ : CEnv} {e f a : St
 /-- Inversion of `.infer .full σ e τ` on a `Let` node (`W.node e = some (.Let t v b)`). -/
 theorem derives_inferFull_let_inv {W : World} {Δ : Ctx} {σ : CEnv} {e t v b : Std.U32} {τ : CVal}
     (h : Derives W Δ (.infer .full σ e τ)) (hnd : W.node e = some (.Let t v b)) :
-    ∃ σ' tt u vt tv x,
+    ∃ σ' tt u vt tv (wrapped : Bool) x,
       Agree W e σ' σ ∧ σ'.Restricts σ ∧
       Derives W Δ (.infer .full σ' t tt) ∧ Derives W Δ (.whnf tt (.sort u)) ∧
       Derives W Δ (.infer .full σ' v vt) ∧ Derives W Δ (.eval σ' t tv) ∧
       (Derives W Δ (.conv tv vt) ∨ Derives W Δ (.conv vt tv)) ∧
-      Derives W Δ (.eval σ' v x) ∧ Derives W Δ (.infer .full (σ'.push x) b τ) := by
+      Derives W Δ (.eval σ' v x) ∧
+      Derives W Δ (.infer .full (σ'.push (if wrapped then .neutral (.letVal x tv) [] else x)) b τ) := by
   generalize hf : Form.infer .full σ e τ = fm at h
   induction h generalizing σ with
   | inferAgree ha hr _ ih =>
     cases hf
-    obtain ⟨σ', tt, u, vt, tv, x, ha', hr', h1, h2, h3, h4, h5, h6, h7⟩ := ih rfl
-    exact ⟨σ', tt, u, vt, tv, x,
+    obtain ⟨σ', tt, u, vt, tv, wrapped, x, ha', hr', h1, h2, h3, h4, h5, h6, h7⟩ := ih rfl
+    exact ⟨σ', tt, u, vt, tv, wrapped, x,
       ⟨ha'.1.trans ha.1, fun i hna => (ha'.2 i hna).trans (ha.2 i hna)⟩,
       hr'.trans hr, h1, h2, h3, h4, h5, h6, h7⟩
-  | @letFull _ _ _ _ _ _ _ _ _ _ dir _ _ h1 h2 h3 h4 h5 h6 h7 h8 h9 =>
+  | @letFull _ _ _ _ _ _ _ _ _ _ dir wrapped _ _ h1 h2 h3 h4 h5 h6 h7 h8 h9 =>
     cases hf; rw [hnd] at h1; cases h1
-    refine ⟨_, _, _, _, _, _, ⟨rfl, fun _ _ => rfl⟩, .refl _, h2, h3, h4, h5, ?_, h8, h9⟩
+    refine ⟨_, _, _, _, _, wrapped, _, ⟨rfl, fun _ _ => rfl⟩, .refl _, h2, h3, h4, h5, ?_, h8, h9⟩
     cases dir
     · exact .inr (h7 rfl)
     · exact .inl (h6 rfl)

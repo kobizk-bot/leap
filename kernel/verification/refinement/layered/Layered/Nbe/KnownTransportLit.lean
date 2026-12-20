@@ -306,6 +306,10 @@ theorem Derives.lit_transport {W : World} {g : LitGate} {F : Nat → Prop} {k' :
     obtain ⟨o1, d1⟩ := ih1 hΔ ⟨litEnvFor_empty _ _ _ _, (hΔ _ _ h3 hin.1.1).2 _ rfl⟩
     obtain ⟨o2, d2⟩ := ih2 hΔ ⟨o1, hin.2⟩
     exact ⟨o2, .stepLocal d1 d2 h3⟩
+  case stepLet _ ih =>
+    intro hΔ hin
+    obtain ⟨o, d⟩ := ih hΔ ⟨hin.1.1, hin.2⟩
+    exact ⟨o, .stepLet d⟩
   case stepProj _ _ _ ih1 ih2 ih3 =>
     intro hΔ hin
     obtain ⟨o1, d1⟩ := ih1 hΔ hin.1
@@ -696,6 +700,9 @@ theorem Derives.lit_transport {W : World} {g : LitGate} {F : Nat → Prop} {k' :
     intro hΔ hin
     obtain ⟨o, d⟩ := ih hΔ hin
     exact ⟨o, .headStuck d⟩
+  case headLet =>
+    intro _ hin
+    exact ⟨hin.2, .headLet⟩
   case inferBound h1 h2 _ ih =>
     intro hΔ hin
     obtain ⟨o, d⟩ := ih hΔ (litEnvFor_bound h1 h2 hin.1)
@@ -796,7 +803,7 @@ theorem Derives.lit_transport {W : World} {g : LitGate} {F : Nat → Prop} {k' :
     obtain ⟨o2, d2⟩ := ih2 hΔ ⟨litEnvFor_letVal h1 hin.1, lv⟩
     obtain ⟨o3, d3⟩ := ih3 hΔ ⟨litEnvFor_push (litEnvFor_letBody h1 hin.1) o2, lb⟩
     exact ⟨o3, .letIO h1 d2 d3⟩
-  case letFull h1 _ _ _ _ _ _ _ _ ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 =>
+  case letFull wrapped _ _ h1 _ _ _ _ _ _ _ _ ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 =>
     intro hΔ hin
     obtain ⟨lt, lv, lb⟩ := LitTerm.letE h1 hin.2
     obtain ⟨o2, d2⟩ := ih2 hΔ ⟨litEnvFor_letTy h1 hin.1, lt⟩
@@ -804,7 +811,11 @@ theorem Derives.lit_transport {W : World} {g : LitGate} {F : Nat → Prop} {k' :
     obtain ⟨o4, d4⟩ := ih4 hΔ ⟨litEnvFor_letVal h1 hin.1, lv⟩
     obtain ⟨o5, d5⟩ := ih5 hΔ ⟨litEnvFor_letTy h1 hin.1, lt⟩
     obtain ⟨o8, d8⟩ := ih8 hΔ ⟨litEnvFor_letVal h1 hin.1, lv⟩
-    obtain ⟨o9, d9⟩ := ih9 hΔ ⟨litEnvFor_push (litEnvFor_letBody h1 hin.1) o8, lb⟩
+    have ob : LitVal W₂ g F (if wrapped then .neutral (.letVal _ _) [] else _) := by
+      cases wrapped with
+      | false => exact o8
+      | true => exact ⟨⟨o8, o5⟩, trivial⟩
+    obtain ⟨o9, d9⟩ := ih9 hΔ ⟨litEnvFor_push (litEnvFor_letBody h1 hin.1) ob, lb⟩
     exact ⟨o9, .letFull h1 d2 d3 d4 d5 (fun hd => (ih6 hd hΔ ⟨o5, o4⟩).2) (fun hd => (ih7 hd hΔ ⟨o4, o5⟩).2) d8 d9⟩
   case inferProj h1 _ _ _ ih2 ih3 ih4 =>
     intro hΔ hin

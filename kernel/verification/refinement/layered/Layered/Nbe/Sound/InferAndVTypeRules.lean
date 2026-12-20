@@ -44,6 +44,7 @@ private theorem tagRel_symm {fits : Std.U32 → nbe.Class → Prop} {k : TagKind
   | const h1 h2 => exact .const h2 h1
   | proj _ ih => exact .proj ih
   | stuck _ ih => exact .stuck ih
+  | letVal _ _ ih1 ih2 => exact .letVal ih1 ih2
   | nil => exact .nil
   | cons _ _ ih1 ih2 => exact .cons ih1 ih2
   | env _ ih => exact .env ih
@@ -138,6 +139,11 @@ private theorem tagRel_names {node : Std.U32 → Option expr_ast.Node}
     intro c hc
     cases hc with
     | stuck h => exact .stuck (ih c h)
+  | letVal _ _ ihv iht =>
+    intro c hc
+    cases hc with
+    | letVal h => exact .letVal (ihv c h)
+    | letTy h => exact .letTy (iht c h)
   | nil => intro c ⟨_, hm, _⟩; cases hm
   | cons _ _ ih1 ih2 =>
     intro c ⟨a, hm, ha⟩
@@ -188,6 +194,7 @@ private theorem tagRel_below {d : Nat} {fits : Std.U32 → nbe.Class → Prop} {
   | const _ _ => intro _; exact .const
   | proj _ ih => intro hb; cases hb with | proj hr => exact .proj (ih hr)
   | stuck _ ih => intro hb; cases hb with | stuck hf => exact .stuck (ih hf)
+  | letVal _ _ ihv iht => intro hb; cases hb with | letVal hv ht => exact .letVal (ihv hv) (iht ht)
   | nil => intro _ _ hm; cases hm
   | cons _ _ ih1 ih2 =>
     intro hs b hm
@@ -309,6 +316,10 @@ private theorem tagRel_repC {W : World} {L : LogicalWorld} {n : Nat}
     intro e hr
     cases hr with
     | stuck hf => exact .stuck (ih _ hf)
+  | letVal _ _ ihv iht =>
+    intro e hr
+    cases hr with
+    | letVal hv ht heT => exact .letVal (ihv _ hv) (iht _ ht) heT
   | nil => exact ⟨rfl, fun _ hi => by cases hi⟩
   | @cons a a' rest rest' _ _ ih1 ih2 =>
     refine ⟨congrArg Nat.succ ih2.1, fun i hi1 hi2 e hr => ?_⟩
@@ -401,6 +412,10 @@ private theorem tagRel_valScoped {W : World} {L : LogicalWorld} {n : Nat}
   | const _ _ => intro hs; cases hs with | const hu => exact .const hu
   | proj _ ih => intro hs; cases hs with | proj hr => exact .proj (ih hr)
   | stuck _ ih => intro hs; cases hs with | stuck hf => exact .stuck (ih hf)
+  | letVal hv ht _ _ =>
+    intro hs
+    cases hs with
+    | letVal hrv hrt heT => exact .letVal (tagRel_repC hv _ hrv) (tagRel_repC ht _ hrt) heT
   | nil => exact ⟨rfl, fun _ _ hi => by cases hi⟩
   | @cons a a' rest rest' _ _ ih1 ih2 =>
     refine ⟨congrArg Nat.succ ih2.1, fun hs i hi => ?_⟩
@@ -1432,7 +1447,7 @@ theorem sound_letIO {W : World} {g : GenContextC} {Δ : Ctx}
 
 theorem sound_letFull {W : World} {g : GenContextC} {Δ : Ctx}
     {σ : CEnv} {e t v b : Std.U32} {tt : CVal} {u : Lvl} {vt tv : CVal}
-    {dir : Bool} {x τ : CVal}
+    {dir wrapped : Bool} {x τ : CVal}
     (hnd : W.node e = some (.Let t v b))
     (ihT : SoundnessMotive W g Δ (.infer .full σ t tt))
     (ihTW : SoundnessMotive W g Δ (.whnf tt (.sort u)))
@@ -1441,9 +1456,92 @@ theorem sound_letFull {W : World} {g : GenContextC} {Δ : Ctx}
     (ihC1 : dir = true → SoundnessMotive W g Δ (.conv tv vt))
     (ihC2 : dir = false → SoundnessMotive W g Δ (.conv vt tv))
     (ihEvV : SoundnessMotive W g Δ (.eval σ v x))
-    (ihB : SoundnessMotive W g Δ (.infer .full (σ.push x) b τ)) :
+    (ihB : SoundnessMotive W g Δ
+      (.infer .full (σ.push (if wrapped then .neutral (.letVal x tv) [] else x)) b τ)) :
     SoundnessMotive W g Δ (.infer .full σ e τ) := by
-  have hIO : MotiveInferIO W g Δ σ e τ := sound_letIO hnd ihEvV ihB.1
+  have hfootB : ∀ y, Form.inputNames W Δ
+      (.infer .full (σ.push (if wrapped then .neutral (.letVal x tv) [] else x)) b τ) y →
+      CFootprint W g (Form.inputNames W Δ (.infer .full σ e τ)) y := by
+    rintro y (hy | hy | hy)
+    · exact .ofKey (.inl hy)
+    · rcases CEnvNames.of_push hy with hy | hy
+      · cases wrapped with
+        | false =>
+          exact (ihEvV.1 y hy).of_sub (fun z hz => by
+            rcases hz with hz | hz | hz; exact .inl hz; exact .inr (.inl hz); exact .inr (.inr (.letVal hnd hz)))
+        | true =>
+          cases hy with
+          | neuHead hh =>
+            cases hh with
+            | letVal hv =>
+              exact (ihEvV.1 y hv).of_sub (fun z hz => by
+                rcases hz with hz | hz | hz; exact .inl hz; exact .inr (.inl hz); exact .inr (.inr (.letVal hnd hz)))
+            | letTy ht =>
+              exact (ihEvT.1 y ht).of_sub (fun z hz => by
+                rcases hz with hz | hz | hz; exact .inl hz; exact .inr (.inl hz); exact .inr (.inr (.letTy hnd hz)))
+          | neuSpine hm _ => cases hm
+      · exact .ofKey (.inr (.inl hy))
+    · exact .ofKey (.inr (.inr (.letBody hnd hy)))
+  have hIO : MotiveInferIO W g Δ σ e τ := by
+    cases wrapped with
+    | false => exact sound_letIO hnd ihEvV ihB.1
+    | true =>
+      refine ⟨fun c hc => (ihB.1.1 c hc).mono hfootB,
+        fun L hL dep n Γ ρ ps₀ hnd₀ k m Ξ φ ls sub e' hΓ hρ hloc hσB hfm hσ hden hpt hty => ?_⟩
+      have hLnd := hL.nodesAgree e _ hnd
+      cases hden with
+      | @letE _ _ _ _ _ _ _ _ t' v' b' hnd' htDen hvDen hbDen =>
+        rw [hLnd] at hnd'; cases hnd'
+        have ⟨htpt, hvpt, hbpt⟩ :
+            ExprProjTeleOK L.E L.B L.nodes t t' ∧
+            ExprProjTeleOK L.E L.B L.nodes v v' ∧
+            ExprProjTeleOK L.E L.B L.nodes b b' := by
+          cases hpt with
+          | letE hnd2 ht2 hv2 hb2 => rw [hLnd] at hnd2; cases hnd2; exact ⟨ht2, hv2, hb2⟩
+          | _ => simp_all
+        have hLEvT_io := hL.of_sub (K₁ := Form.inputNames W Δ (.eval σ t tv)) (fun z hz => by
+          rcases hz with hz | hz | hz; exact .inl hz; exact .inr (.inl hz); exact .inr (.inr (.letTy hnd hz)))
+        have hLEvV_io := hL.of_sub (K₁ := Form.inputNames W Δ (.eval σ v x)) (fun z hz => by
+          rcases hz with hz | hz | hz; exact .inl hz; exact .inr (.inl hz); exact .inr (.inr (.letVal hnd hz)))
+        have hLB_io := hL.mono (K₁ := Form.inputNames W Δ (.infer .io (σ.push (.neutral (.letVal x tv) [])) b τ))
+          (fun y hy => hfootB y hy)
+        obtain ⟨T₀, hT₀⟩ := hty
+        simp only [Expr.inst_letE, Expr.subst_letE] at hT₀
+        have hzeta := WHRed.zeta_defeq L.hE hΓ hT₀
+        rw [Expr.subst_lift_inst] at hzeta
+        obtain ⟨_, ⟨u₀, htSort⟩, hvTy, _, _⟩ := Defeq.letE_inv hT₀ hΓ
+        have hσT : CEnvRepOn W L Γ ρ σ ps₀ hnd₀ k ls sub (fun i => ¬ Avoids W t i) :=
+          hσ.mono (fun _ hi hav => hi (avoids_let_ty' hnd hav))
+        have hσV : CEnvRepOn W L Γ ρ σ ps₀ hnd₀ k ls sub (fun i => ¬ Avoids W v i) :=
+          hσ.mono (fun _ hi hav => hi (avoids_let_val' hnd hav))
+        obtain ⟨htvB, tv', htvRep, htvEq⟩ :=
+          ihEvT.2 L hLEvT_io dep Γ ρ ps₀ hnd₀ k Ξ φ ls sub t' hΓ hρ hloc hσB hfm hσT htDen htpt ⟨.sort u₀, htSort⟩
+        have htvEq' := htvEq (.sort u₀) htSort
+        obtain ⟨hxB, x', hxRep, hxEq⟩ :=
+          ihEvV.2 L hLEvV_io dep Γ ρ ps₀ hnd₀ k Ξ φ ls sub v' hΓ hρ hloc hσB hfm hσV hvDen hvpt ⟨_, hvTy⟩
+        have hxEq' := hxEq _ hvTy
+        have hxTv : L.E[Γ] ⊢ x' : tv' := Defeq.defeqDF htvEq' hxEq'.right
+        have hletRep : RepC W L Γ ρ (.neutral (.letVal x tv) []) x' := by
+          simpa [applyArgs] using RepC.neutral (args' := []) (.letVal hxRep htvRep hxTv) rfl
+            (fun i hi => by cases hi)
+        have hletB : (CVal.neutral (.letVal x tv) []).Below dep :=
+          .neutral (.letVal hxB htvB) (fun _ hm => by cases hm)
+        have hσB' : CEnvRepOn W L Γ ρ σ ps₀ hnd₀ k ls sub (fun i => ¬ Avoids W b (i + 1)) :=
+          hσ.mono (fun _ hi hav => hi (avoids_let_body' hnd hav))
+        have hpushRep := hσB'.push (sup := fun i => ¬ Avoids W b i) hletRep ⟨_, hxEq'.right⟩
+        have hsubEq : L.E[Γ] ⊢ (b'{ls}).subst (sub.extend ((v'{ls}).subst sub)) ≡
+            (b'{ls}).subst (sub.extend x') : T₀ :=
+          Metalean.Checker.Value.Defeq.subst_congr_or_eq L.hE hΓ (fun w => by
+            cases w using Fin.lastCases with
+            | last => rw [Subst.extend_last, Subst.extend_last]; exact .inr ⟨_, hxEq'⟩
+            | cast w0 => rw [Subst.extend_castSucc, Subst.extend_castSucc]; exact .inl rfl) hzeta.right
+        obtain ⟨hτB, T', hTRep, hbTy⟩ :=
+          ihB.1.2 L hLB_io dep Γ ρ ps₀ hnd₀ (k + 1) (Ξ.snocLet t' v') (Leap.EndStatement.liftFree φ) ls (sub.extend x') b'
+            hΓ hρ hloc (hσB.push hletB) (FreeMapSound.extend x' hfm) hpushRep hbDen hbpt ⟨T₀, hsubEq.right⟩
+        have hT0Eq : L.E[Γ] ⊢ T₀ ≡ T' typ := Defeq.uniqTy L.hE hΓ hsubEq.right hbTy
+        refine ⟨hτB, T', hTRep, ?_⟩
+        simpa [Expr.inst_letE, Expr.subst_letE] using hT0Eq.conv hT₀
+      | _ => simp_all
   refine ⟨hIO, fun hu L hL hps hLu dep n k Γ ρ Ξ φ sub hΓ hctx hsubEq hρ hloc hσB hσid hfm hσ => ?_⟩
   have hLnd := hL.nodesAgree e _ hnd
   have hLT := hL.of_sub (K₁ := Form.inputNames W Δ (.infer .full σ t tt)) (fun y hy => by
@@ -1468,15 +1566,9 @@ theorem sound_letFull {W : World} {g : GenContextC} {Δ : Ctx}
       rcases hy with hy | hy | hy; exact .inl hy; exact .inr (.inl hy); exact .inr (.inr (.letTy hnd hy)))
   have hLEvV := hL.of_sub (K₁ := Form.inputNames W Δ (.eval σ v x)) (fun y hy => by
     rcases hy with hy | hy | hy; exact .inl hy; exact .inr (.inl hy); exact .inr (.inr (.letVal hnd hy)))
-  have hLB : WorldAgreesC W g (Form.inputNames W Δ (.infer .full (σ.push x) b τ)) L := by
-    refine hL.mono ?_
-    rintro y (hy | hy | hy)
-    · exact .ofKey (.inl hy)
-    · rcases CEnvNames.of_push hy with hy | hy
-      · exact (ihEvV.1 y hy).of_sub (fun z hz => by
-          rcases hz with hz | hz | hz; exact .inl hz; exact .inr (.inl hz); exact .inr (.inr (.letVal hnd hz)))
-      · exact .ofKey (.inr (.inl hy))
-    · exact .ofKey (.inr (.inr (.letBody hnd hy)))
+  have hLB : WorldAgreesC W g
+      (Form.inputNames W Δ (.infer .full (σ.push (if wrapped then .neutral (.letVal x tv) [] else x)) b τ)) L :=
+    hL.mono hfootB
   have hσT : CEnvRepOn W L Γ ρ σ L.ps L.hnodup k Level.param sub (fun i => ¬ Avoids W t i) :=
     hσ.mono (fun _ hi hav => hi (avoids_let_ty' hnd hav))
   have hσV : CEnvRepOn W L Γ ρ σ L.ps L.hnodup k Level.param sub (fun i => ¬ Avoids W v i) :=
@@ -1511,9 +1603,20 @@ theorem sound_letFull {W : World} {g : GenContextC} {Δ : Ctx}
     obtain ⟨hxB, x', hxRep, hxEq⟩ :=
       ihEvV.2 L hLEvV dep Γ ρ L.ps L.hnodup k Ξ φ Level.param sub v' hΓ hρ hloc.2 hσB hfm.1 hσV hvDen hvpt ⟨_, hvTyT_instL⟩
     have hxEq' : L.E[Γ] ⊢ v'.subst sub ≡ x' : t'.subst sub := by simpa using hxEq _ hvTyT_instL
+    have hboundRep : RepC W L Γ ρ (if wrapped then .neutral (.letVal x tv) [] else x) x' := by
+      cases wrapped with
+      | false => exact hxRep
+      | true =>
+        have hxTv : L.E[Γ] ⊢ x' : tv' := Defeq.defeqDF htvEq' hxEq'.right
+        simpa [applyArgs] using RepC.neutral (args' := []) (.letVal hxRep htvRep hxTv) rfl
+          (fun i hi => by cases hi)
+    have hboundB : (if wrapped then CVal.neutral (.letVal x tv) [] else x).Below dep := by
+      cases wrapped with
+      | false => exact hxB
+      | true => exact .neutral (.letVal hxB htvB) (fun _ hm => by cases hm)
     have hσB' : CEnvRepOn W L Γ ρ σ L.ps L.hnodup k Level.param sub (fun i => ¬ Avoids W b (i + 1)) :=
       hσ.mono (fun _ hi hav => hi (avoids_let_body' hnd hav))
-    have hpushRep := hσB'.push (sup := fun i => ¬ Avoids W b i) hxRep ⟨_, hxEq'.right⟩
+    have hpushRep := hσB'.push (sup := fun i => ¬ Avoids W b i) hboundRep ⟨_, hxEq'.right⟩
     have hsubEq' : SubstEquiv L.E Γ (sub.extend x') (Ξ.snocLet t' v').letSubst := fun w => by
       cases w using Fin.lastCases with
       | last =>
@@ -1529,7 +1632,7 @@ theorem sound_letFull {W : World} {g : GenContextC} {Δ : Ctx}
         exact hsubEq w0
     obtain ⟨hτB, b', T', hbDen, hbpt, hTRep, hbTy, hbAlt⟩ :=
       ihB.2 hu L hLB hps hLu dep Γ ρ (Ξ.snocLet t' v') (Leap.EndStatement.liftFree φ) (sub.extend x')
-        hΓ hctx hsubEq' hρ hloc (hσB.push hxB) (by simpa using hσid) (FreeMapAgrees.extend x' hfm) hpushRep
+        hΓ hctx hsubEq' hρ hloc (hσB.push hboundB) (by simpa using hσid) (FreeMapAgrees.extend x' hfm) hpushRep
     have hbInstEq : L.E[Γ] ⊢ b'.subst (sub.extend x') ≡ b'.subst (sub.extend (v'.subst sub)) : T' :=
       Metalean.Checker.Value.Defeq.subst_congr_or_eq L.hE hΓ (fun w => by
         cases w using Fin.lastCases with

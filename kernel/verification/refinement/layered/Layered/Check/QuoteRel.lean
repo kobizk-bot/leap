@@ -36,7 +36,11 @@ private inductive Quotes (W : World) (T : LocalTable) (Δ : Ctx) : CVal → U32 
       Quotes W T Δ (.neutral (.proj n i.val recv) List.nil) e
   | stuck {fn e} : StuckHead fn → Quotes W T Δ fn e →
       Quotes W T Δ (.neutral (.stuck fn) List.nil) e
-  | app {h args a e ef ea} : W.node e = some (.App ef ea) →
+  | letVal {v ty args r e} :
+      Replays W T Δ (.applySpine v args r) →
+      Quotes W T Δ r e →
+      Quotes W T Δ (.neutral (.letVal v ty) args) e
+  | app {h args a e ef ea} : (∀ v ty, h ≠ .letVal v ty) → W.node e = some (.App ef ea) →
       Quotes W T Δ (.neutral h args) ef → Quotes W T Δ a ea →
       Quotes W T Δ (.neutral h (args ++ [a])) e
   | lam {d σ b D k r e ed eb} :
@@ -65,15 +69,17 @@ private theorem Quotes.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {v : C
   | const hn => exact .const (hX.node _ _ hn)
   | proj hn _ ih => exact .proj (hX.node _ _ hn) ih
   | stuck hst _ ih => exact .stuck hst ih
-  | app hn _ _ ihf iha => exact .app (hX.node _ _ hn) ihf iha
+  | letVal hap _ ih => exact .letVal (hap.mono hX hT) ih
+  | app hnl hn _ _ ihf iha => exact .app hnl (hX.node _ _ hn) ihf iha
   | lam hd hap hn _ _ ihd ihr =>
     exact .lam (hd.mono hX hT) (hap.mono hX hT) (hX.node _ _ hn) ihd ihr
   | pi hpi hd hin hn _ _ ihd ihr =>
     exact .pi hpi (hd.mono hX hT) (hin.mono hX hT) (hX.node _ _ hn) ihd ihr
 
-/-- No quoted neutral value has a `.Lam` root node. -/
+/-- No quoted neutral value with a non-`letVal` head has a `.Lam` root node. -/
 private theorem quotes_neutral_not_lam {W : World} {T : LocalTable} {Δ : Ctx} {h : CHead} {args : List CVal}
-    {e : U32} (hq : Quotes W T Δ (.neutral h args) e) : ∀ d b, W.node e ≠ some (.Lam d b) := by
+    {e : U32} (hnl : ∀ v ty, h ≠ .letVal v ty) (hq : Quotes W T Δ (.neutral h args) e) :
+    ∀ d b, W.node e ≠ some (.Lam d b) := by
   cases hq with
   | var hn => intro _ _ h; rw [hn] at h; cases h
   | loc hn => intro _ _ h; rw [hn] at h; cases h
@@ -82,8 +88,9 @@ private theorem quotes_neutral_not_lam {W : World} {T : LocalTable} {Δ : Ctx} {
   | stuck hst hqf =>
     cases hqf with
     | sort hn | nat hn | str hn | pi _ _ _ hn _ _ => intro _ _ h; rw [hn] at h; cases h
-    | var _ | loc _ | const _ | proj _ _ | stuck _ _ | app _ _ _ | lam _ _ _ _ _ => cases hst
-  | app hn _ _ => intro _ _ h; rw [hn] at h; cases h
+    | var _ | loc _ | const _ | proj _ _ | stuck _ _ | letVal _ _ | app _ _ _ _ | lam _ _ _ _ _ => cases hst
+  | letVal _ _ => exact absurd rfl (hnl _ _)
+  | app _ hn _ _ => intro _ _ h; rw [hn] at h; cases h
   | pi hpi _ _ _ _ _ => cases hpi
 
 /-- Every term produced by `Quotes` is let-free and beta-normal at `.App` nodes (`NoLet`). -/
@@ -98,7 +105,8 @@ private theorem Quotes.noLet {W : World} {T : LocalTable} {Δ : Ctx} {v : CVal} 
   | const hn => exact .const hn
   | proj hn _ ih => exact .proj hn ih
   | stuck _ _ ih => exact ih
-  | app hn hqf _ ihf iha => exact .app hn (quotes_neutral_not_lam hqf) ihf iha
+  | letVal _ _ ih => exact ih
+  | app hnl hn hqf _ ihf iha => exact .app hn (quotes_neutral_not_lam hnl hqf) ihf iha
   | lam _ _ hn _ _ ihd ihr => exact .lam hn ihd ihr
   | pi _ _ _ hn _ _ ihd ihr => exact .pi hn ihd ihr
 
@@ -110,7 +118,7 @@ private theorem quotes_neutral_const_mem {W : World} {T : LocalTable} {Δ : Ctx}
   generalize hv : CVal.neutral (.const n us c) args = v at hq
   induction hq generalizing args with
   | const hn => cases hv; exact .const hn
-  | app hn _ _ ihf _ =>
+  | app _ hn _ _ ihf _ =>
     cases hv
     exact .appL hn (ihf rfl)
   | pi hpi _ _ _ _ _ => rw [← hv] at hpi; cases hpi
@@ -272,7 +280,9 @@ private theorem quotes_allowed {W : World} {T : LocalTable} {Δ : Ctx} {K P_proj
         | projRecv hn' hc' => rw [hn] at hn'; cases hn'; exact hr.2 c hc'
         | _ => simp_all⟩
   | stuck _ _ ih => exact ih hv.1 hsafe
-  | @app h args a e ef ea hn hqf _ ihf iha =>
+  | letVal hap _ ih =>
+    exact ih ((derives_goodVal hW (Replays.derives_current hap) hLoc).1 hv.1.1 hv.2) hsafe
+  | @app h args a e ef ea hnl hn hqf _ ihf iha =>
     have hfg : GoodVal W K P_proj AllowNat AllowStr F (.neutral h args) ∧ GoodVal W K P_proj AllowNat AllowStr F a := by
       cases h with
       | const n us c =>
@@ -282,6 +292,7 @@ private theorem quotes_allowed {W : World} {T : LocalTable} {Δ : Ctx} {K P_proj
         refine ⟨⟨hv.1, goodRecSpine_iff.mpr fun i x hx _ =>
             hsp' x (List.mem_append_left _ (List.mem_of_getElem? hx))⟩,
           hsp' a (List.mem_append_right _ List.mem_cons_self)⟩
+      | letVal _ _ => exact absurd rfl (hnl _ _)
       | rigid _ _ | loc _ _ _ _ | proj _ _ _ | stuck _ =>
         have hsp' := goodSpine_iff.mp hv.2
         exact ⟨⟨hv.1, goodSpine_iff.mpr fun x hx => hsp' x (List.mem_append_left _ hx)⟩,
