@@ -119,6 +119,8 @@ impl Layout {
         let mut index: rustc_hash::FxHashMap<String, usize> = names.iter().enumerate().map(|(k, n)| (n.clone(), k)).collect();
         let mut unbuildable = rustc_hash::FxHashMap::default();
         let in_set: rustc_hash::FxHashSet<&str> = deps.names().collect();
+        // Trimmed workspace run plans omit modules already in `deps`, leaving their `files[k]` empty;
+        // trimming is disabled whenever stock `.olean` conversions need set-module source paths.
         for m in plan.modules.iter().filter(|m| in_set.contains(m.name.as_str())) {
             files[index[&m.name]] = m.file.clone();
         }

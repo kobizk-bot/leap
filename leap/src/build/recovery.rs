@@ -584,6 +584,7 @@ pub(crate) fn die_with_parent(parent: libc::pid_t) {
 /// share, does not exist.
 pub(crate) fn fork_child(what: &str) -> Forked {
     assert!(!lean_rt::prims::uv::used(), "the event loop exists when forking {what}");
+    super::startup_files::assert_no_background_prefetch(what);
     match leap_sys::process::fork_child_pidfd(what) {
         Err(err) => panic!("fork {what}: {err}"),
         Ok(None) => Forked::Child,

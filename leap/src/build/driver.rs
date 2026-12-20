@@ -983,14 +983,13 @@ fn build_with(
     let mut _ws_kernel_lease: Option<std::fs::File> = None;
     let mut _live_ws_base_lease: Option<std::fs::File> = None;
     startup_phase("dependencies' kernel image", &mut phase);
+    // Join any background startup prefetch before `Zygote::new` or module elaboration so no reader thread
+    // can ever be alive across `restage_simp`, `restage_inst`, `fork_lanes`, or `--run-main` forks.
+    started_list.finish();
     // A lanes build's startup ends when the zygote has warmed what the lanes share, just before it forks them.
     // For release packaging include the lazy reads during helper elaboration.
-    if lanes.is_none() {
-        if !capture && !*startup_only {
-            super::startup_files::record(inputs, &mut started_list);
-        } else {
-            started_list.finish();
-        }
+    if lanes.is_none() && !capture && !*startup_only {
+        super::startup_files::record(inputs, &mut started_list);
     }
     cx.unloaded = match kernel_worker {
         Ok(kernel) => { cx.e.m.kernel = Some(kernel); None }
@@ -5898,6 +5897,7 @@ fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
     // Close any open root kernel workers and join their spawner thread before forking so neither
     // open pipes nor extra threads cross `fork()`.
     cx.e.m.root_kernels.close_workers();
+    super::startup_files::assert_no_background_prefetch("run-main");
     let _ = (std::io::stdout().flush(), std::io::stderr().flush());
     let parent = std::process::id() as libc::pid_t;
     match leap_sys::process::fork_process() {

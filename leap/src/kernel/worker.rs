@@ -2019,6 +2019,7 @@ impl BuildKernel {
     pub fn begin_module(&mut self, module: NativeModule) -> Result<(), RequestError> {
         match self {
             Self::Background(w) => {
+                w.settled_begin_module = None;
                 w.settle_transaction()?;
                 let idx = module.index;
                 w.request(&Request::BeginModule(module));
@@ -2040,6 +2041,7 @@ impl BuildKernel {
     pub fn begin_module_start(&mut self, module: NativeModule) -> Result<(), RequestError> {
         match self {
             Self::Background(w) => {
+                w.settled_begin_module = None;
                 w.settle_transaction()?;
                 let idx = module.index;
                 w.request(&Request::BeginModule(module));
@@ -2052,10 +2054,13 @@ impl BuildKernel {
     }
 
     /// Complete an in-flight [`Self::begin_module_start`] transaction, preserving exact refusal vs irreversible
-    /// error handling.
+    /// error handling even if an intermediate settling request already consumed the wire reply.
     pub fn begin_module_finish(&mut self) -> Result<(), RequestError> {
         match self {
             Self::Background(w) => {
+                if let Some(outcome) = w.settled_begin_module.take() {
+                    return outcome;
+                }
                 let Some(idx) = w.pending_begin_module.take() else { return Ok(()) };
                 w.transaction_reply()?;
                 w.active_module = Some(idx);
@@ -2076,6 +2081,7 @@ impl BuildKernel {
     pub fn begin_module_async(&mut self, module: NativeModule) -> Result<(), String> {
         match self {
             Self::Background(w) => {
+                w.settled_begin_module = None;
                 w.settle_before_pipelined()?;
                 w.drain_ready()?;
                 let idx = module.index;
@@ -2143,6 +2149,11 @@ impl BuildKernel {
     pub fn rollback_module(&mut self) -> Result<(), String> {
         match self {
             Self::Background(w) => {
+                w.settled_begin_module = None;
+                if w.pending_begin_module.is_some() {
+                    let _ = w.finish_begin_module();
+                    w.settled_begin_module = None;
+                }
                 w.ensure_connected()?;
                 if !w.kept.in_module() { return Ok(()) }
                 // A failed asynchronous check is discarded together with this speculative suffix.
@@ -2319,6 +2330,9 @@ pub struct Worker {
     pending_imports: usize,
     /// In-flight `Request::BeginModule` started by [`BuildKernel::begin_module_start`], awaiting its single reply.
     pending_begin_module: Option<u32>,
+    /// Outcome recorded if `finish_pending` settled `pending_begin_module` before [`BuildKernel::begin_module_finish`],
+    /// so a refusal or worker loss is never silently dropped when `begin_module_finish` runs afterwards.
+    settled_begin_module: Option<Result<(), RequestError>>,
     /// In-flight `Request::LoadBootstrapImage` awaiting its `Ok(())` reply, carrying the sections to record on success.
     pending_bootstrap: Option<Vec<(u32, crate::artifact::Hash)>>,
     /// First error returned by a pipelined import reply; never cleared on module rollback so a failed async import
@@ -2760,7 +2774,7 @@ impl Worker {
     /// The worker on these pipes, once it reports that it is ready.
     fn ready(child: Option<Child>, input: Box<dyn Write + Send>, output: Box<dyn Read + Send>, fd: std::os::fd::RawFd) -> Result<BuildKernel, String> {
         let mut worker = Worker {
-            output: BufReader::new(output), input: BufWriter::new(input), fd, endpoint: EndpointId { pid: 0, slot: 0, serial: 0 }, child, pending: VecDeque::new(), submitted: 0, pending_imports: 0, pending_begin_module: None, pending_bootstrap: None, import_failure: None, deferred_failure: None, lost: None, child_exited: None,
+            output: BufReader::new(output), input: BufWriter::new(input), fd, endpoint: EndpointId { pid: 0, slot: 0, serial: 0 }, child, pending: VecDeque::new(), submitted: 0, pending_imports: 0, pending_begin_module: None, settled_begin_module: None, pending_bootstrap: None, import_failure: None, deferred_failure: None, lost: None, child_exited: None,
             kept: Kept::default(), absent: FxHashSet::default(), branch: None, revision: None, own_from: 0, report: None, refused: Vec::new(), refused_before: Default::default(), limits: Default::default(),
             installed: Vec::new(), replayed: 0, active_module: None, registered: Vec::new(), retired: Vec::new(),
             trust_log: None, owns_trust_log: false, ended: false,
@@ -2937,13 +2951,25 @@ impl Worker {
     }
     fn finish_begin_module(&mut self) -> Result<(), String> {
         let Some(idx) = self.pending_begin_module.take() else { return Ok(()) };
-        self.answer()??;
-        self.active_module = Some(idx);
-        self.kept.begin_module();
-        self.absent.clear();
-        self.branch = None;
-        self.revision = None;
-        Ok(())
+        match self.answer() {
+            Ok(Ok(_)) => {
+                self.active_module = Some(idx);
+                self.kept.begin_module();
+                self.absent.clear();
+                self.branch = None;
+                self.revision = None;
+                self.settled_begin_module = Some(Ok(()));
+                Ok(())
+            }
+            Ok(Err(reason)) => {
+                self.settled_begin_module = Some(Err(RequestError::Refused(reason.clone())));
+                Err(reason)
+            }
+            Err(lost) => {
+                self.settled_begin_module = Some(Err(RequestError::Irreversible(lost.clone())));
+                Err(lost)
+            }
+        }
     }
     /// Lean code can catch a refusal, but a worker loss must reach process recovery.
     fn finish(&mut self) -> Result<(), String> {
@@ -9856,7 +9882,13 @@ mod tests {
         // A refused BeginModule (unknown import index) returns RequestError::Refused and keeps the kernel alive.
         let mut bad = native(0);
         bad.imports.push((999, [0u8; 32]));
+        kernel.begin_module_start(bad.clone()).unwrap();
+        assert!(matches!(kernel.begin_module_finish(), Err(RequestError::Refused(_))));
+        assert!(kernel.alive());
+
+        // If an intermediate settling request consumes the BeginModule reply, begin_module_finish still reports Refused.
         kernel.begin_module_start(bad).unwrap();
+        assert!(kernel.register_module(1, "Module1").is_err());
         assert!(matches!(kernel.begin_module_finish(), Err(RequestError::Refused(_))));
         assert!(kernel.alive());
 

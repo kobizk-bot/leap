@@ -66,6 +66,16 @@ pub(crate) const CAPTURE: &str = "LEAP_BUNDLE_STARTUP_CAPTURE";
 /// Maximum worker threads used by background [`spawn_read`], leaving at least one core for the main startup thread.
 const BG_READ_THREADS: usize = 8;
 
+/// Number of live background startup-prefetch coordinator threads in this process.
+/// Checked by every `fork()` site via [`assert_no_background_prefetch`] so no reader thread ever crosses `fork()`.
+static ACTIVE_BACKGROUND_PREFETCH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Panic if any background startup-prefetch thread is still live when forking `what`.
+pub(crate) fn assert_no_background_prefetch(what: &str) {
+    let active = ACTIVE_BACKGROUND_PREFETCH.load(std::sync::atomic::Ordering::Acquire);
+    assert_eq!(active, 0, "background startup prefetch still active ({active}) when forking {what}");
+}
+
 /// An in-flight background prefetch pass. Dropping it (or calling [`Started::finish`]) signals cancellation and
 /// joins the coordinator and all its scoped reader threads so no thread can ever remain running across `fork`.
 struct BackgroundPrefetch {
@@ -78,6 +88,7 @@ impl Drop for BackgroundPrefetch {
         self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
+            ACTIVE_BACKGROUND_PREFETCH.fetch_sub(1, std::sync::atomic::Ordering::Release);
         }
     }
 }
@@ -481,12 +492,19 @@ fn spawn_read(files: Vec<Listed>, pieces: Vec<(usize, u64, u64)>) -> Option<Back
         .map_or(1, |n| n.get())
         .saturating_sub(1)
         .clamp(1, BG_READ_THREADS);
-    let handle = std::thread::Builder::new()
+    ACTIVE_BACKGROUND_PREFETCH.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    let handle = match std::thread::Builder::new()
         .name("startup-prefetch".into())
         .spawn(move || {
             read_with_stop(&files, &pieces, max_workers, Some(&stop_bg));
         })
-        .ok()?;
+    {
+        Ok(h) => h,
+        Err(_) => {
+            ACTIVE_BACKGROUND_PREFETCH.fetch_sub(1, std::sync::atomic::Ordering::Release);
+            return None;
+        }
+    };
     Some(BackgroundPrefetch { stop, handle: Some(handle) })
 }
 
