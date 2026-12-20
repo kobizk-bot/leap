@@ -872,21 +872,25 @@ impl<'a> Collector<'a> {
 const MK_KEY_SYNTH_FVAR_BASE: u32 = 0x8000_0000;
 
 /// Resolve a Lean `FVarId` to its primary native `u32` ID, registering an undeclared FVar if needed.
-fn lean_fvar_to_native_id<C: Core>(rt: &mut Rt<H<C>>, fv: Ref<'_, FVarId>) -> R<u32> {
+/// Returns `Ok(None)` if conversion unexpectedly yields a non-`FVar` expression so the caller falls
+/// back to Lean IR.
+fn lean_fvar_to_native_id<C: Core>(rt: &mut Rt<H<C>>, fv: Ref<'_, FVarId>) -> R<Option<u32>> {
     if let Some(&id) = rt.host.hs.fvar_of.get(&NameRef(fv)) {
-        return Ok(id);
+        return Ok(Some(id));
     }
     let fv_obj = terms::constructors::mk_fvar(fv.to_owned());
     let e = handles::to_expr(&mut rt.host, fv_obj.borrow().erase())?;
     match rt.elab().m.st().get(e) {
-        NativeE::FVar(id) => Ok(id),
-        _ => Err(Trap("expected FVar from mk_fvar conversion".into())),
+        NativeE::FVar(id) => Ok(Some(id)),
+        _ => Ok(None),
     }
 }
 
 /// Primary native `u32` ID plus any alternate IDs (`fvar_alts`) mapped to the same Lean `FVarId`.
-fn lean_fvar_group<C: Core>(rt: &mut Rt<H<C>>, fv: Ref<'_, FVarId>) -> R<SmallVec<[u32; 2]>> {
-    let primary = lean_fvar_to_native_id(rt, fv)?;
+fn lean_fvar_group<C: Core>(rt: &mut Rt<H<C>>, fv: Ref<'_, FVarId>) -> R<Option<SmallVec<[u32; 2]>>> {
+    let Some(primary) = lean_fvar_to_native_id(rt, fv)? else {
+        return Ok(None);
+    };
     let mut group: SmallVec<[u32; 2]> = SmallVec::new();
     group.push(primary);
     if let Some(alts) = rt.host.hs.fvar_alts_of(fv) {
@@ -896,7 +900,7 @@ fn lean_fvar_group<C: Core>(rt: &mut Rt<H<C>>, fv: Ref<'_, FVarId>) -> R<SmallVe
             }
         }
     }
-    Ok(group)
+    Ok(Some(group))
 }
 
 fn lit_value_to_native<C: Core>(rt: &mut Rt<H<C>>, lit: Ref<'_, LcnfLitValue>) -> R<NativeExpr> {
@@ -949,18 +953,20 @@ fn lit_value_to_native<C: Core>(rt: &mut Rt<H<C>>, lit: Ref<'_, LcnfLitValue>) -
     }
 }
 
-fn arg_to_native<C: Core>(rt: &mut Rt<H<C>>, arg: Ref<'_, LcnfArg>) -> R<NativeExpr> {
+fn arg_to_native<C: Core>(rt: &mut Rt<H<C>>, arg: Ref<'_, LcnfArg>) -> R<Option<NativeExpr>> {
     match arg.view() {
         LcnfArgView::Erased => {
             let st = rt.elab().m.st();
             let n = st.names.of("lcErased");
-            Ok(st.cnst(n, &[]))
+            Ok(Some(st.cnst(n, &[])))
         }
         LcnfArgView::Fvar(f) => {
-            let id = lean_fvar_to_native_id(rt, f.fvar_id())?;
-            Ok(rt.elab().m.st().fvar(id))
+            let Some(id) = lean_fvar_to_native_id(rt, f.fvar_id())? else {
+                return Ok(None);
+            };
+            Ok(Some(rt.elab().m.st().fvar(id)))
         }
-        LcnfArgView::Type(t) => handles::to_expr(&mut rt.host, t.expr().erase()),
+        LcnfArgView::Type(t) => Ok(Some(handles::to_expr(&mut rt.host, t.expr().erase())?)),
     }
 }
 
@@ -973,7 +979,9 @@ fn let_value_to_native<C: Core>(rt: &mut Rt<H<C>>, v: Ref<'_, LcnfLetValue>) -> 
             Ok(Some(st.cnst(n, &[])))
         }
         LcnfLetValueView::Proj(p) => {
-            let struct_id = lean_fvar_to_native_id(rt, p.struct_())?;
+            let Some(struct_id) = lean_fvar_to_native_id(rt, p.struct_())? else {
+                return Ok(None);
+            };
             let tn = syntax::native_name_ref(&mut rt.host, p.type_name());
             let idx = if let Some(u) = p.idx().to_machine::<u32>() {
                 crate::expr::ProjIndex::Small(u)
@@ -992,7 +1000,10 @@ fn let_value_to_native<C: Core>(rt: &mut Rt<H<C>>, v: Ref<'_, LcnfLetValue>) -> 
             }
             let mut args: SmallVec<[NativeExpr; 8]> = SmallVec::with_capacity(c.args().len());
             for a in c.args().iter() {
-                args.push(arg_to_native(rt, a)?);
+                let Some(na) = arg_to_native(rt, a)? else {
+                    return Ok(None);
+                };
+                args.push(na);
             }
             let dn = syntax::native_name_ref(&mut rt.host, c.decl_name());
             let st = rt.elab().m.st();
@@ -1000,10 +1011,15 @@ fn let_value_to_native<C: Core>(rt: &mut Rt<H<C>>, v: Ref<'_, LcnfLetValue>) -> 
             Ok(Some(st.apps(head, &args)))
         }
         LcnfLetValueView::Fvar(f) => {
-            let id = lean_fvar_to_native_id(rt, f.fvar_id())?;
+            let Some(id) = lean_fvar_to_native_id(rt, f.fvar_id())? else {
+                return Ok(None);
+            };
             let mut args: SmallVec<[NativeExpr; 8]> = SmallVec::with_capacity(f.args().len());
             for a in f.args().iter() {
-                args.push(arg_to_native(rt, a)?);
+                let Some(na) = arg_to_native(rt, a)? else {
+                    return Ok(None);
+                };
+                args.push(na);
             }
             let st = rt.elab().m.st();
             let head = st.fvar(id);
@@ -1084,12 +1100,14 @@ fn to_expr_register_fvar<C: Core>(
     fv: Ref<'_, FVarId>,
     level: u32,
     level_map: &mut FxHashMap<u32, u32>,
-) -> R<()> {
-    let group = lean_fvar_group(rt, fv)?;
+) -> R<bool> {
+    let Some(group) = lean_fvar_group(rt, fv)? else {
+        return Ok(false);
+    };
     for id in group {
         level_map.insert(id, level);
     }
-    Ok(())
+    Ok(true)
 }
 
 fn to_expr_mk_lambda_params<C: Core>(
@@ -1120,7 +1138,9 @@ fn fun_decl_to_expr_m_native<C: Core>(
     let params = decl.params();
     let mut cur_offset = offset;
     for p in params.iter() {
-        to_expr_register_fvar(rt, p.fvar_id(), cur_offset, level_map)?;
+        if !to_expr_register_fvar(rt, p.fvar_id(), cur_offset, level_map)? {
+            return Ok(None);
+        }
         cur_offset += 1;
     }
     let Some(body) = code_to_expr_m_native(rt, decl.value(), cur_offset, level_map)? else {
@@ -1149,7 +1169,9 @@ fn code_to_expr_m_native<C: Core>(
                 let val = to_expr_abstract_native(st, offset, level_map, val_raw);
                 (ty, val)
             };
-            to_expr_register_fvar(rt, decl.fvar_id(), offset, level_map)?;
+            if !to_expr_register_fvar(rt, decl.fvar_id(), offset, level_map)? {
+                return Ok(None);
+            }
             let Some(body) = code_to_expr_m_native(rt, c.k(), offset + 1, level_map)? else {
                 return Ok(None);
             };
@@ -1163,7 +1185,9 @@ fn code_to_expr_m_native<C: Core>(
             let Some(val) = fun_decl_to_expr_m_native(rt, decl, offset, level_map)? else {
                 return Ok(None);
             };
-            to_expr_register_fvar(rt, decl.fvar_id(), offset, level_map)?;
+            if !to_expr_register_fvar(rt, decl.fvar_id(), offset, level_map)? {
+                return Ok(None);
+            }
             let Some(body) = code_to_expr_m_native(rt, c.k(), offset + 1, level_map)? else {
                 return Ok(None);
             };
@@ -1177,14 +1201,18 @@ fn code_to_expr_m_native<C: Core>(
             let Some(val) = fun_decl_to_expr_m_native(rt, decl, offset, level_map)? else {
                 return Ok(None);
             };
-            to_expr_register_fvar(rt, decl.fvar_id(), offset, level_map)?;
+            if !to_expr_register_fvar(rt, decl.fvar_id(), offset, level_map)? {
+                return Ok(None);
+            }
             let Some(body) = code_to_expr_m_native(rt, c.k(), offset + 1, level_map)? else {
                 return Ok(None);
             };
             Ok(Some(rt.elab().m.st().mk(NativeE::Let(bn, ty, val, body, true))))
         }
         LcnfCodeView::Return(r) => {
-            let id = lean_fvar_to_native_id(rt, r.fvar_id())?;
+            let Some(id) = lean_fvar_to_native_id(rt, r.fvar_id())? else {
+                return Ok(None);
+            };
             let st = rt.elab().m.st();
             Ok(Some(match level_map.get(&id) {
                 Some(&lvl) => st.bvar(offset.saturating_sub(lvl).saturating_sub(1)),
@@ -1192,10 +1220,14 @@ fn code_to_expr_m_native<C: Core>(
             }))
         }
         LcnfCodeView::Jmp(j) => {
-            let id = lean_fvar_to_native_id(rt, j.fvar_id())?;
+            let Some(id) = lean_fvar_to_native_id(rt, j.fvar_id())? else {
+                return Ok(None);
+            };
             let mut args: SmallVec<[NativeExpr; 8]> = SmallVec::with_capacity(j.args().len());
             for a in j.args().iter() {
-                let raw = arg_to_native(rt, a)?;
+                let Some(raw) = arg_to_native(rt, a)? else {
+                    return Ok(None);
+                };
                 args.push(to_expr_abstract_native(rt.elab().m.st(), offset, level_map, raw));
             }
             let st = rt.elab().m.st();
@@ -1215,23 +1247,18 @@ fn code_to_expr_m_native<C: Core>(
         }
         LcnfCodeView::Cases(c) => {
             let cs = c.cases();
-            let discr_id = lean_fvar_to_native_id(rt, cs.discr())?;
-            let mut app_args: SmallVec<[NativeExpr; 8]> = SmallVec::with_capacity(1 + cs.alts().len());
-            let discr_e = {
-                let st = rt.elab().m.st();
-                match level_map.get(&discr_id) {
-                    Some(&lvl) => st.bvar(offset.saturating_sub(lvl).saturating_sub(1)),
-                    None => st.fvar(discr_id),
-                }
-            };
-            app_args.push(discr_e);
+            // Stock evaluates `c.alts.mapM` before `← c.discr.toExprM` (so any state updates from
+            // alternatives precede reading `level_map` for `c.discr`).
+            let mut alt_exprs: SmallVec<[NativeExpr; 8]> = SmallVec::with_capacity(cs.alts().len());
             for alt in cs.alts().iter() {
                 match alt.view() {
                     LcnfAltView::Alt(a) => {
                         let ps = a.params();
                         let mut cur_offset = offset;
                         for p in ps.iter() {
-                            to_expr_register_fvar(rt, p.fvar_id(), cur_offset, level_map)?;
+                            if !to_expr_register_fvar(rt, p.fvar_id(), cur_offset, level_map)? {
+                                return Ok(None);
+                            }
                             cur_offset += 1;
                         }
                         let Some(k_e) = code_to_expr_m_native(rt, a.code(), cur_offset, level_map)? else {
@@ -1241,28 +1268,36 @@ fn code_to_expr_m_native<C: Core>(
                         let cn = syntax::native_name_ref(&mut rt.host, a.ctor_name());
                         let st = rt.elab().m.st();
                         let c_expr = st.cnst(cn, &[]);
-                        app_args.push(st.app(c_expr, body));
+                        alt_exprs.push(st.app(c_expr, body));
                     }
                     LcnfAltView::Default(a) => {
                         let Some(k_e) = code_to_expr_m_native(rt, a.code(), offset, level_map)? else {
                             return Ok(None);
                         };
-                        app_args.push(k_e);
+                        alt_exprs.push(k_e);
                     }
                     LcnfAltView::CtorAlt(_) => return Ok(None),
                 }
             }
+            let Some(discr_id) = lean_fvar_to_native_id(rt, cs.discr())? else {
+                return Ok(None);
+            };
             let st = rt.elab().m.st();
+            let discr_e = match level_map.get(&discr_id) {
+                Some(&lvl) => st.bvar(offset.saturating_sub(lvl).saturating_sub(1)),
+                None => st.fvar(discr_id),
+            };
             let cases_name = st.names.of("cases");
             let head = st.cnst(cases_name, &[]);
-            Ok(Some(st.apps(head, &app_args)))
+            let head = st.app(head, discr_e);
+            Ok(Some(st.apps(head, &alt_exprs)))
         }
         _ => Ok(None),
     }
 }
 
-/// Abstract `xs[0..count]` (matching `Expr.abstractRange`, where first matching index wins),
-/// supporting `fvar_alts` groups when present.
+/// Abstract `xs[0..count]` (matching Lean's `Expr.abstractRange`, which searches from the end so
+/// the last matching index wins), supporting `fvar_alts` groups when present.
 fn abstract_fvar_groups(
     st: &mut Store,
     e: NativeExpr,
@@ -1279,7 +1314,7 @@ fn abstract_fvar_groups(
     let mut level_map: FxHashMap<u32, u32> = FxHashMap::default();
     for (j, grp) in groups.iter().enumerate() {
         for &id in grp {
-            level_map.entry(id).or_insert(j as u32);
+            level_map.insert(id, j as u32);
         }
     }
     to_expr_abstract_native(st, primary.len() as u32, &level_map, e)
@@ -1596,7 +1631,9 @@ fn mk_key_native<C: Core>(
             }
             _ => return Ok(None),
         };
-        let grp = lean_fvar_group(rt, fv)?;
+        let Some(grp) = lean_fvar_group(rt, fv)? else {
+            return Ok(None);
+        };
         if grp.len() > 1 {
             any_alts = true;
         }
@@ -1622,7 +1659,9 @@ fn mk_key_native<C: Core>(
     // 2. `ToExpr.run (ToExpr.withParams params (ToExpr.mkLambdaM params (ToExpr.abstractM body)))`
     let mut param_map: FxHashMap<u32, u32> = FxHashMap::default();
     for (i, p) in params.iter().enumerate() {
-        to_expr_register_fvar(rt, p.fvar_id(), i as u32, &mut param_map)?;
+        if !to_expr_register_fvar(rt, p.fvar_id(), i as u32, &mut param_map)? {
+            return Ok(None);
+        }
     }
     let param_offset = params.len() as u32;
     let abs_body = to_expr_abstract_native(rt.elab().m.st(), param_offset, &param_map, expanded_body);
@@ -1890,7 +1929,7 @@ impl<'a> SpecializeRunner<'a> {
         let us_owned = c.us().to_owned();
         let dn_owned = dn.to_owned();
 
-        // Try native `mkKey` + native `findSpecCache?` without flushing the overlay or crossing into Lean IR.
+        // Step 1: compute `(key_obj, level_params_new)` natively when possible, else via Lean IR.
         let curr_rec_depth = self.core_ctx.curr_rec_depth().to_machine::<u64>();
         let max_rec_depth = self.core_ctx.to_cold().max_rec_depth().to_machine::<u64>();
         let native_key = match (curr_rec_depth, max_rec_depth) {
@@ -1904,132 +1943,59 @@ impl<'a> SpecializeRunner<'a> {
             )?,
             _ => None,
         };
-
-        let (key_obj, level_params_new, us_new) = if let Some((key_obj, level_params_new, ngen_bumps)) = native_key {
-            self.overlay.advance_fvar_ids(ngen_bumps);
-            let mut level_names: SmallVec<[Obj<Name>; 4]> = SmallVec::new();
-            for n in level_params_new.borrow().iter() {
-                level_names.push(n.to_owned());
-            }
-            let us_new = Obj::<List<Level>>::list_of(
-                level_names.into_iter().map(terms::constructors::mk_level_param),
-            );
-            if let Some(cached) =
-                env::compiler::lookup_spec_cache_in_env(rt, self.env_obj.borrow(), key_obj.borrow())?
-            {
-                if let Some(cached_name) = cached {
-                    // Cache hit with zero overlay flush, zero reload, and zero Lean IR calls!
-                    let args_new_arr = Obj::array_of(args_new_vec.into_iter());
-                    return Ok(Ok(Some(Obj::<LcnfLetValue>::const_(
-                        cached_name,
-                        us_new,
-                        args_new_arr,
-                    ))));
-                }
-                // Cache miss: overlay is already live and up to date.
-                (key_obj, level_params_new, us_new)
+        let (key_obj, level_params_new, mut overlay_flushed) =
+            if let Some((key_obj, level_params_new, ngen_bumps)) = native_key {
+                self.overlay.advance_fvar_ids(ngen_bumps);
+                (key_obj, level_params_new, false)
             } else {
-                // Native `specCacheExt` lookup declined; fall back to Lean `findSpecCache?`.
                 self.overlay.flush_for_lean(rt, self.c_st, self.core_st)?;
-                let cache_res = rt.call_values(
-                    self.fns.find_spec_cache,
+                let mk_key_res = rt.call_values(
+                    self.fns.mk_key,
                     vec![
-                        Value::Obj(key_obj.clone().erase()),
+                        Value::Obj(params_arr.clone().erase()),
+                        Value::Obj(decls_arr.clone().erase()),
+                        Value::Obj(key_body.erase()),
+                        Value::Obj(self.c_ctx.to_owned().erase()),
+                        Value::Obj(self.c_st.to_owned().erase()),
                         Value::Obj(self.core_ctx.to_owned().erase()),
                         Value::Obj(self.core_st.to_owned().erase()),
                         Value::Scalar(0),
                     ],
                 )?;
-                if cache_res.borrow().tag() != 0 {
-                    return Ok(Err(cache_res));
+                if mk_key_res.borrow().tag() != 0 {
+                    return Ok(Err(mk_key_res));
                 }
-                let cached_opt = cache_res.borrow().field(0);
-                if !cached_opt.is_scalar() {
-                    let cached_name: Obj<Name> =
-                        cached_opt.field(0).to_owned().downcast().map_err(Trap)?;
-                    if !self.refresh_after_lean(rt) {
-                        return Err(Trap("overlay reload failed after findSpecCache?".into()));
-                    }
-                    let args_new_arr = Obj::array_of(args_new_vec.into_iter());
-                    return Ok(Ok(Some(Obj::<LcnfLetValue>::const_(
-                        cached_name,
-                        us_new,
-                        args_new_arr,
-                    ))));
-                }
-                if !self.refresh_after_lean(rt) {
-                    return Err(Trap("overlay reload failed before mkSpecDecl".into()));
-                }
-                (key_obj, level_params_new, us_new)
-            }
-        } else {
-            // Fallback: flush local overlay before calling Lean `mkKey` and `findSpecCache?`.
-            self.overlay.flush_for_lean(rt, self.c_st, self.core_st)?;
+                let pair = mk_key_res.borrow().field(0);
+                let key_obj: Obj<Expr> = pair.field(0).to_owned().downcast().map_err(Trap)?;
+                let level_params_new: Obj<List<Name>> =
+                    pair.field(1).to_owned().downcast().map_err(Trap)?;
+                (key_obj, level_params_new, true)
+            };
 
-            let mk_key_res = rt.call_values(
-                self.fns.mk_key,
-                vec![
-                    Value::Obj(params_arr.clone().erase()),
-                    Value::Obj(decls_arr.clone().erase()),
-                    Value::Obj(key_body.erase()),
-                    Value::Obj(self.c_ctx.to_owned().erase()),
-                    Value::Obj(self.c_st.to_owned().erase()),
-                    Value::Obj(self.core_ctx.to_owned().erase()),
-                    Value::Obj(self.core_st.to_owned().erase()),
-                    Value::Scalar(0),
-                ],
-            )?;
-            if mk_key_res.borrow().tag() != 0 {
-                return Ok(Err(mk_key_res));
-            }
-            let pair = mk_key_res.borrow().field(0);
-            let key_obj: Obj<Expr> = pair.field(0).to_owned().downcast().map_err(Trap)?;
-            let level_params_new: Obj<List<Name>> =
-                pair.field(1).to_owned().downcast().map_err(Trap)?;
+        // `usNew := levelParamsNew.map mkLevelParam`
+        let mut level_names: SmallVec<[Obj<Name>; 4]> = SmallVec::new();
+        for n in level_params_new.borrow().iter() {
+            level_names.push(n.to_owned());
+        }
+        let us_new = Obj::<List<Level>>::list_of(
+            level_names.into_iter().map(terms::constructors::mk_level_param),
+        );
 
-            // `usNew := levelParamsNew.map mkLevelParam`
-            let mut level_names: SmallVec<[Obj<Name>; 4]> = SmallVec::new();
-            for n in level_params_new.borrow().iter() {
-                level_names.push(n.to_owned());
-            }
-            let us_new = Obj::<List<Level>>::list_of(
-                level_names.into_iter().map(terms::constructors::mk_level_param),
-            );
-
-            let cache_res = rt.call_values(
-                self.fns.find_spec_cache,
-                vec![
-                    Value::Obj(key_obj.clone().erase()),
-                    Value::Obj(self.core_ctx.to_owned().erase()),
-                    Value::Obj(self.core_st.to_owned().erase()),
-                    Value::Scalar(0),
-                ],
-            )?;
-            if cache_res.borrow().tag() != 0 {
-                return Ok(Err(cache_res));
-            }
-            let cached_opt = cache_res.borrow().field(0);
-            if !cached_opt.is_scalar() {
-                // Cache hit!
-                let cached_name: Obj<Name> =
-                    cached_opt.field(0).to_owned().downcast().map_err(Trap)?;
-                if !self.refresh_after_lean(rt) {
-                    return Err(Trap("overlay reload failed after findSpecCache?".into()));
-                }
-                let args_new_arr = Obj::array_of(args_new_vec.into_iter());
-                return Ok(Ok(Some(Obj::<LcnfLetValue>::const_(
-                    cached_name,
-                    us_new,
-                    args_new_arr,
-                ))));
-            }
-
-            // Cache miss: reload overlay briefly to compute `parentMask` & fetch target `decl`.
-            if !self.refresh_after_lean(rt) {
-                return Err(Trap("overlay reload failed before mkSpecDecl".into()));
-            }
-            (key_obj, level_params_new, us_new)
+        // Step 2: look up `key_obj` in `specCacheExt` natively when the overlay wasn't flushed,
+        // falling back to Lean `findSpecCache?` if native lookup declines or we already flushed.
+        let cached_name = match self.lookup_spec_cache(rt, key_obj.borrow(), overlay_flushed, true)? {
+            Ok(name) => name,
+            Err(err) => return Ok(Err(err)),
         };
+        if let Some(cached_name) = cached_name {
+            let args_new_arr = Obj::array_of(args_new_vec.into_iter());
+            return Ok(Ok(Some(Obj::<LcnfLetValue>::const_(
+                cached_name,
+                us_new,
+                args_new_arr,
+            ))));
+        }
+
         let Some(target_opt) =
             env::compiler::lookup_base_decl_in_env(rt, self.env_obj.borrow(), dn_owned.borrow())?
         else {
@@ -2227,6 +2193,49 @@ impl<'a> SpecializeRunner<'a> {
             us_new,
             args_new_arr,
         ))))
+    }
+
+    fn lookup_spec_cache<C: Core>(
+        &mut self,
+        rt: &mut Rt<H<C>>,
+        key_obj: Ref<'_, Expr>,
+        mut overlay_flushed: bool,
+        try_native: bool,
+    ) -> R<Result<Option<Obj<Name>>, Obj<Any>>> {
+        let cached_name = if try_native
+            && !overlay_flushed
+            && let Some(cached) =
+                env::compiler::lookup_spec_cache_in_env(rt, self.env_obj.borrow(), key_obj)?
+        {
+            cached
+        } else {
+            if !overlay_flushed {
+                self.overlay.flush_for_lean(rt, self.c_st, self.core_st)?;
+                overlay_flushed = true;
+            }
+            let cache_res = rt.call_values(
+                self.fns.find_spec_cache,
+                vec![
+                    Value::Obj(key_obj.to_owned().erase()),
+                    Value::Obj(self.core_ctx.to_owned().erase()),
+                    Value::Obj(self.core_st.to_owned().erase()),
+                    Value::Scalar(0),
+                ],
+            )?;
+            if cache_res.borrow().tag() != 0 {
+                return Ok(Err(cache_res));
+            }
+            let cached_opt = cache_res.borrow().field(0);
+            if cached_opt.is_scalar() {
+                None
+            } else {
+                Some(cached_opt.field(0).to_owned().downcast().map_err(Trap)?)
+            }
+        };
+        if overlay_flushed && !self.refresh_after_lean(rt) {
+            return Err(Trap("overlay reload failed after findSpecCache?".into()));
+        }
+        Ok(Ok(cached_name))
     }
 
     fn visit_fun_decl<C: Core>(
@@ -3033,6 +3042,25 @@ mod tests {
             max_rec_depth: 2,
         };
         assert!(tr_tight.visit(root).is_err());
+
+        // 4. `abstract_fvar_groups` with `any_alts = true` and duplicate IDs: last index wins,
+        // matching `Store::abstract_fvars` (`rposition`) and Lean's `Expr.abstractRange`.
+        let fv_old = st.fvar(10);
+        let fv_new = st.fvar(11);
+        let pair_e = st.app(fv_old, fv_new);
+        let groups: Vec<SmallVec<[u32; 2]>> = vec![
+            smallvec::smallvec![11, 10],
+            smallvec::smallvec![20],
+            smallvec::smallvec![11, 10],
+        ];
+        let primary = [11u32, 20, 11];
+        let abs_alts = abstract_fvar_groups(&mut st, pair_e, &groups, &primary, true);
+        // Last matching index is 2 -> offset 3 - 2 - 1 = BVar(0) for both 10 and 11.
+        let exp_pair = st.app(b0, b0);
+        assert_eq!(abs_alts, exp_pair);
+        // Same check on primary-only (`any_alts = false`) for `fv_new`.
+        let abs_prim = abstract_fvar_groups(&mut st, fv_new, &groups, &primary, false);
+        assert_eq!(abs_prim, b0);
     }
 
     #[test]
@@ -3441,6 +3469,145 @@ mod tests {
                     );
                     assert!(nat_lps2.borrow().iter().next().is_none());
                     assert_eq!(nat_bumps2, ngen_after2 - ngen_before2);
+
+                    // Third differential case: `any_alts` (`fvar_alts` populated for a decl FVarId),
+                    // with an external Handle `Expr` referencing the older native ID.
+                    let alt_fv = Obj::<Name>::of_str("_spec_alt_decl");
+                    let old_native_id = 777_001u32;
+                    let new_native_id = 777_002u32;
+                    let alt_key = lean_rt::name::NameKey::from_owned(alt_fv.clone());
+                    rt.host.hs.fvar_name.insert(old_native_id, alt_key.clone());
+                    rt.host.hs.map_fvar(alt_key.clone(), old_native_id);
+                    rt.host.hs.fvar_name.insert(new_native_id, alt_key.clone());
+                    rt.host.hs.map_fvar(alt_key, new_native_id);
+                    assert!(
+                        rt.host.hs.fvar_alts_of(alt_fv.borrow()).is_some_and(|a| a.contains(&old_native_id)),
+                        "fvar_alts must hold the older native ID"
+                    );
+                    let old_fv_handle = {
+                        let e = rt.elab().m.st().fvar(old_native_id);
+                        boundary::lean_expr(&mut rt.host, e)
+                    };
+                    let alt_d0 = Obj::<LcnfLetDecl>::new(
+                        alt_fv.clone(),
+                        Obj::<Name>::of_str("ad0"),
+                        nat_ty.clone(),
+                        Obj::<LcnfLetValue>::lit(Obj::<LcnfLitValue>::nat(Obj::<Nat>::of_u64(42))),
+                    );
+                    let body3 = Obj::<LcnfLetValue>::const_(
+                        Obj::<Name>::of_str("AltTarget"),
+                        Obj::list_of(std::iter::empty()),
+                        Obj::array_of(
+                            [
+                                Obj::<LcnfArg>::type_(old_fv_handle),
+                                Obj::<LcnfArg>::fvar(alt_fv.clone()),
+                            ]
+                            .into_iter(),
+                        ),
+                    );
+                    let empty_params = Obj::array_of(std::iter::empty());
+                    let decls3 = Obj::array_of(std::iter::once(Obj::<LcnfCodeDecl>::let_(alt_d0)));
+                    let lean_res3 = rt
+                        .call_values(
+                            mk_key_fn,
+                            vec![
+                                Value::Obj(empty_params.clone().erase()),
+                                Value::Obj(decls3.clone().erase()),
+                                Value::Obj(body3.clone().erase()),
+                                Value::Obj(comp_ctx_obj.clone().erase()),
+                                Value::Obj(comp_st_ref.clone().erase()),
+                                Value::Obj(c_ctx.clone().erase()),
+                                Value::Obj(c_st_ref.clone().erase()),
+                                Value::Scalar(0),
+                            ],
+                        )
+                        .unwrap();
+                    assert_eq!(lean_res3.borrow().tag(), 0, "Lean mkKey (any_alts) failed");
+                    let lean_key3: Obj<Expr> =
+                        lean_res3.borrow().field(0).field(0).to_owned().downcast().unwrap();
+                    let (nat_key3, _, _) = mk_key_native(
+                        rt,
+                        empty_params.borrow(),
+                        decls3.borrow(),
+                        body3.borrow(),
+                        0,
+                        64,
+                    )
+                    .unwrap()
+                    .expect("mk_key_native (any_alts) must succeed");
+                    assert!(
+                        terms::expr_eq(rt, nat_key3.borrow(), lean_key3.borrow(), true).unwrap(),
+                        "native mkKey (any_alts) must match Lean IR"
+                    );
+
+                    // Fourth case: `ir_key` fallback triggers on recursion depth exhaustion and on unresolved FVar.
+                    assert!(
+                        mk_key_native(rt, params_arr.borrow(), decls_arr.borrow(), body.borrow(), 64, 64)
+                            .unwrap()
+                            .is_none(),
+                        "mk_key_native must decline when curr_rec_depth == max_rec_depth"
+                    );
+                    let free_body = Obj::<LcnfLetValue>::fvar(
+                        Obj::<Name>::of_str("_spec_unbound_fv"),
+                        Obj::array_of(std::iter::empty()),
+                    );
+                    assert!(
+                        mk_key_native(rt, empty_params.borrow(), Obj::array_of(std::iter::empty()).borrow(), free_body.borrow(), 0, 64)
+                            .unwrap()
+                            .is_none(),
+                        "mk_key_native must decline when key still has free variables"
+                    );
+
+                    // Fifth case: native lookup decline guard (`is_recording_deps`) + `SpecializeRunner::lookup_spec_cache`
+                    // fallback path (`native key -> declined lookup -> flush -> Lean findSpecCache? -> reload`).
+                    let mut recording_env = env_after.borrow().copy_ctor();
+                    recording_env.set_scalar_field(13, 1, 1u8);
+                    assert!(
+                        env::compiler::lookup_spec_cache_in_env(
+                            rt,
+                            recording_env.borrow(),
+                            nat_key.borrow(),
+                        )
+                        .unwrap()
+                        .is_none(),
+                        "lookup_spec_cache_in_env must decline when is_recording_deps is set"
+                    );
+                    let spec_fns = SpecializeFns::resolve(rt).expect("resolve SpecializeFns");
+                    let overlay = PureOverlay::from_state(rt, comp_st_ref.borrow(), c_st_ref.borrow())
+                        .expect("PureOverlay::from_state");
+                    let mut runner = SpecializeRunner {
+                        fns: spec_fns,
+                        c_ctx: comp_ctx_obj.borrow(),
+                        c_st: comp_st_ref.borrow(),
+                        core_ctx: c_ctx.borrow(),
+                        core_st: c_st_ref.borrow(),
+                        overlay,
+                        env_obj: env_after.clone(),
+                        processed_decls: Vec::new(),
+                        working_decls: Vec::new(),
+                        local_spec_param_info: NameMap::new(),
+                        parent_masks: NameMap::new(),
+                        spec_state_ref: None,
+                        scope: FVarMap::new(),
+                        ground: FVarMap::new(),
+                        under_applied: FVarMap::new(),
+                        cur_decl_name: Obj::<Name>::anonymous_impl(),
+                        changed: false,
+                    };
+                    let ngen_pre_fb: u64 = c_st_ref
+                        .borrow()
+                        .with_value(rt, |st| st.ngen().idx().to_machine::<u64>().unwrap());
+                    runner.overlay.advance_fvar_ids(3);
+                    let fb_hit = runner
+                        .lookup_spec_cache(rt, nat_key.borrow(), false, false)
+                        .unwrap()
+                        .expect("declined lookup fallback must succeed")
+                        .expect("expected cache hit through Lean findSpecCache? fallback");
+                    assert!(lean_rt::name::eq(fb_hit.borrow(), spec_name.borrow()));
+                    let ngen_post_fb: u64 = c_st_ref
+                        .borrow()
+                        .with_value(rt, |st| st.ngen().idx().to_machine::<u64>().unwrap());
+                    assert_eq!(ngen_post_fb, ngen_pre_fb + 3, "declined lookup fallback must flush ngen");
                 });
             })
             .expect("spawn test thread")
