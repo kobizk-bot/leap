@@ -92,7 +92,9 @@ fi
 trap 'rm -rf "$w"' EXIT
 
 rc=0
-(cd "$repo/leap" && LEAP_FIXTURE_STOCK_REQUESTS="$w/stock-requests.jsonl" TMPDIR="$w" \
+# The stock exports a test found missing (leap/tests/checkpoints.rs's stock_reference), one line each: OUT/stock-requests.jsonl.
+rm -f "$out/stock-requests.jsonl"
+(cd "$repo/leap" && LEAP_FIXTURE_STOCK_REQUESTS="$out/stock-requests.jsonl" TMPDIR="$w" \
   "$bin") > "$out/checkpoints.log" 2>&1 || rc=$?
 
 python3 - "$out/checkpoints.log" "$rc" > "$out/result.json" <<'PY'
