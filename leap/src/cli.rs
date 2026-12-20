@@ -2949,22 +2949,29 @@ fn publish_cached_plan(cached: &Path, path: &Path) -> std::io::Result<()> {
     std::fs::rename(staging.path(), path)
 }
 
-/// Write `bytes` to `path` via a unique sibling temp file and atomic rename.
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+/// Publish a file only after its writer has finished, including a copy across filesystems.
+fn publish_file(path: &Path, write: impl FnOnce(&Path) -> std::io::Result<()>) -> std::io::Result<()> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let tmp = path.with_file_name(format!("{name}.tmp-{}", unique_suffix()));
+    let result = write(&tmp).and_then(|()| std::fs::rename(&tmp, path));
+    if result.is_err() { let _ = std::fs::remove_file(&tmp); }
+    result
+}
+
+pub(crate) fn copy_atomic(from: &Path, to: &Path) -> std::io::Result<()> {
+    publish_file(to, |tmp| std::fs::copy(from, tmp).map(|_| ()))
+}
+
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-    let tmp = path.with_file_name(format!("{name}.tmp-{}", unique_suffix()));
-    if let Err(e) = std::fs::write(&tmp, bytes) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
-    if let Err(e) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
-    Ok(())
+    publish_file(path, |tmp| std::fs::write(tmp, bytes))
+}
+
+/// A required CLI output. Report its destination and run the command's cleanup on failure.
+pub(crate) fn write_output(path: &Path, bytes: impl AsRef<[u8]>) {
+    write_atomic(path, bytes.as_ref()).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
 }
 
 /// Advisory file lock (`LOCK_SH` or `LOCK_EX`), retrying on `EINTR`.
@@ -6150,9 +6157,7 @@ impl Workspace {
             // Preserve default `.lake/leap/dependency-set.json` byte-for-byte under CLI `-D` overrides;
             // still write the keyed memo under `.lake/leap/dep-memos/` when external inputs are unchanged.
             if !has_any_override {
-                let staging = memo.with_extension(format!("tmp-{}", unique_suffix()));
-                std::fs::write(&staging, &bytes).expect("write the dependency set's memo");
-                std::fs::rename(&staging, &memo).expect("write the dependency set's memo");
+                write_output(&memo, &bytes);
                 write_memo_bin(&memo, &m);
             }
             if write_atomic(&keyed_memo, &bytes).is_ok() {
@@ -7071,7 +7076,6 @@ fn pack_canonical_dependency_set_in(
     key.update(crate::build::deps::Layers::over(base).text().as_bytes());
     let dir = sets_root.join(key.finalize().to_hex().as_str());
     if !crate::build::deps::DependencySet::is_complete(&dir) {
-        std::fs::create_dir_all(dir.parent().expect("the sets' directory")).expect("create the sets' directory");
         crate::build::deps::DependencySet::write(
             &dir,
             base,
@@ -8822,7 +8826,16 @@ pub fn cache_identity_command() -> i32 {
 /// tarballs so first-run `leap build` and `lake serve` do not compile them from source.
 pub fn bundle_programs_command(args: &[String]) -> i32 {
     let [out] = args else { fail("expected `bundle-programs DIR`") };
-    let out = std::path::absolute(out).expect("bundle-programs output directory");
+    let out = std::path::absolute(out).unwrap_or_else(|e| fail(&format!("{out}: {e}")));
+    // Remove a partial bundle only when this invocation created the output directory.
+    if let Some(parent) = out.parent() {
+        std::fs::create_dir_all(parent).unwrap_or_else(|e| fail(&format!("{}: {e}", parent.display())));
+    }
+    let cleanup = match std::fs::create_dir(&out) {
+        Ok(()) => Some(TempPath::new(out.clone())),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && out.is_dir() => None,
+        Err(e) => fail(&format!("{}: {e}", out.display())),
+    };
     let base = std::env::var_os("LEAP_TOOLCHAIN").map_or_else(toolchain_set, PathBuf::from);
     use_toolchain(&base);
     let base_set = load_set(&base);
@@ -8853,7 +8866,7 @@ pub fn bundle_programs_command(args: &[String]) -> i32 {
                 std::fs::create_dir_all(parent)
                     .unwrap_or_else(|e| fail(&format!("{}: {e}", parent.display())));
             }
-            std::fs::copy(&m.path, &to)
+            copy_atomic(&m.path, &to)
                 .unwrap_or_else(|e| fail(&format!("{}: {e}", to.display())));
             modules.push((m.header.module.clone(), crate::artifact::hex(&m.hash)));
         }
@@ -8864,11 +8877,7 @@ pub fn bundle_programs_command(args: &[String]) -> i32 {
             modules,
         };
         let manifest_path = dest.join("built.json");
-        std::fs::write(
-            &manifest_path,
-            serde_json::to_vec(&manifest).expect("serialize bundled program manifest"),
-        )
-        .unwrap_or_else(|e| fail(&format!("{}: {e}", manifest_path.display())));
+        write_output(&manifest_path, serde_json::to_vec(&manifest).expect("serialize bundled program manifest"));
         if kind == "resolver" {
             let leap = std::env::current_exe().expect("this executable");
             let cwd = std::env::current_dir().expect("current directory");
@@ -8880,12 +8889,12 @@ pub fn bundle_programs_command(args: &[String]) -> i32 {
             let _: Vec<String> = serde_json::from_slice(&output)
                 .unwrap_or_else(|e| fail(&format!("bundle-programs: invalid frontend-options JSON: {e}")));
             let fe_path = out.join("frontend-options.json");
-            std::fs::write(&fe_path, &output)
-                .unwrap_or_else(|e| fail(&format!("{}: {e}", fe_path.display())));
+            write_output(&fe_path, &output);
             bundle_prebuilt_pkg_configs(&set_dir, &base_set, &out, &on);
         }
     }
     crate::build::startup_files::bundle(&base, &out, base_set.key(), &captures);
+    if let Some(mut guard) = cleanup { guard.disarm(); }
     0
 }
 
@@ -8912,9 +8921,8 @@ fn bundle_prebuilt_pkg_configs(
 
     let eval_one = |name: &str, source_bytes: &[u8], opts: &[(String, String)], tag: &str| {
         let pkg_dir = work.join(format!("{name}-{tag}"));
-        std::fs::create_dir_all(&pkg_dir).expect("create bundled pkg-config dir");
         let lakefile = pkg_dir.join("lakefile.lean");
-        std::fs::write(&lakefile, source_bytes).expect("write bundled lakefile.lean");
+        write_output(&lakefile, source_bytes);
         let out_json = work.join(format!("{name}-{tag}.json"));
         let opts_json = serde_json::to_string(opts).expect("serialize lakeOpts");
         let args = [
@@ -8936,7 +8944,7 @@ fn bundle_prebuilt_pkg_configs(
         let extracted: crate::build::toml_workspace::ExtractedPkgConfig = serde_json::from_slice(&bytes)
             .unwrap_or_else(|e| fail(&format!("bundle-programs: invalid pkg-config JSON for {name}: {e}")));
         crate::build::toml_workspace::write_bundled_pkg_config(&dest_dir, &tc_key, source_bytes, &extracted)
-            .unwrap_or_else(|e| fail(&format!("bundle-programs: write package-config for {name}: {e}")));
+            .unwrap_or_else(|e| fail(&format!("bundle-programs: write package-config for {name} in {}: {e}", dest_dir.display())));
         extracted
     };
 
@@ -8970,7 +8978,7 @@ fn copy_bundled_dir(src: &Path, dst: &Path) {
         if from.is_dir() {
             copy_bundled_dir(&from, &to);
         } else if from.is_file() {
-            std::fs::copy(&from, &to).unwrap_or_else(|e| fail(&format!("{}: {e}", to.display())));
+            copy_atomic(&from, &to).unwrap_or_else(|e| fail(&format!("{}: {e}", to.display())));
         }
     }
 }
@@ -8982,10 +8990,9 @@ fn bundle_toolchain_startup_snapshots(base: &Path, out: &Path) {
     let temp = TempDir::new("leap-bundle-snap");
     let work = temp.path();
     let fake_home = work.join("home");
-    std::fs::create_dir_all(&fake_home).expect("create temp home");
+    std::fs::create_dir_all(&fake_home).unwrap_or_else(|e| fail(&format!("{}: {e}", fake_home.display())));
     let seed_file = work.join("StartupSeed.lean");
-    std::fs::write(&seed_file, "import Init
-").expect("write startup seed");
+    write_output(&seed_file, "import Init\n");
     let imp = |m: &str, meta: bool| serde_json::json!({"module": m, "importAll": false, "isExported": true, "isMeta": meta});
     let plan = serde_json::json!({
         "targets": [],
@@ -9002,7 +9009,7 @@ fn bundle_toolchain_startup_snapshots(base: &Path, out: &Path) {
         }]
     });
     let plan_path = work.join("plan.json");
-    std::fs::write(&plan_path, plan.to_string()).expect("write startup seed plan");
+    write_output(&plan_path, plan.to_string());
     let build_out = work.join("build");
     let mut build = Command::new(std::env::current_exe().expect("this executable"));
     own_build(&mut build);
@@ -9019,14 +9026,8 @@ fn bundle_toolchain_startup_snapshots(base: &Path, out: &Path) {
         .env_remove("LEAP_BUILD_CACHE")
         .env_remove("LEAP_LEAN_PATH");
     let log_path = work.join("startup.log");
-    let log_file = std::fs::File::create(&log_path).unwrap_or_else(|e| fail(&format!("{}: {e}", log_path.display())));
-    let status = build
-        .stdin(Stdio::null())
-        .stdout(log_file.try_clone().expect("startup log"))
-        .stderr(log_file)
-        .env("LEAP_BUILD_LANES", "1")
-        .status()
-        .expect("run startup-only snapshot build");
+    let status = quiet_build_with_poll(build.stdin(Stdio::null()), &log_path, None, |_| {})
+        .unwrap_or_else(|e| e.exit());
     if !status.success() {
         fail_with_log(&format!("bundle-programs: startup snapshot build ended with {status}"), &log_path);
     }
@@ -9577,12 +9578,12 @@ fn run_program_core(
     let dir = temp.path();
     // The program's module, named apart from every workspace's (`Leap` names leap's own).
     let file = dir.join("RunMain.lean");
-    std::fs::write(&file, format!("import {module}\n")).expect("write the run's module");
+    write_output(&file, format!("import {module}\n"));
     // Lean's header of `import MODULE` (`HeaderSyntax.imports`): Init, Init for `meta`, then MODULE.
     let import = |m: &str, meta: bool| serde_json::json!({"module": m, "importAll": false, "isExported": true, "isMeta": meta});
     let plan = serde_json::json!({"targets": [], "env": [], "natives": [], "modules": [{"name": "Leap.RunMain", "file": file, "package": null, "module": false,
         "imports": [import("Init", false), import("Init", true), import(module, false)], "settings": [], "precompile": false}]});
-    std::fs::write(dir.join("plan.json"), plan.to_string()).expect("write the run's plan");
+    write_output(&dir.join("plan.json"), plan.to_string());
     let out = dir.join("build");
     let mut build = Command::new(std::env::current_exe().expect("this executable"));
     own_build(&mut build);
@@ -10956,6 +10957,22 @@ pub(crate) fn resolve_lsp_document_with_progress(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn short_write_never_publishes_a_partial_file() {
+        let dir = super::TempDir::new("leap-short-write");
+        let path = dir.path().join("artifact");
+        for existing in [false, true] {
+            if existing { std::fs::write(&path, "complete").unwrap(); }
+            let error = super::publish_file(&path, |tmp| {
+                std::fs::write(tmp, "partial")?;
+                Err(std::io::Error::from(std::io::ErrorKind::StorageFull))
+            }).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::StorageFull);
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), usize::from(existing));
+            if existing { assert_eq!(std::fs::read(&path).unwrap(), b"complete"); }
+        }
+    }
+
     #[test]
     fn lake_messages() {
         let messages = "8:10-8:18: error(lean.unknownIdentifier): Unknown constant `Foo.test`\n9:0: info: f 10\n  (g 10) : Nat\n\

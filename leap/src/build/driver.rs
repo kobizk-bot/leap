@@ -1935,10 +1935,6 @@ fn profile_command(module: &str, line: usize, k: usize, at: Boundary<'_>, m: &mu
         crate::instr::count(), crate::instr::raw(), lean_rt::obj::addr_uses(), m.opts.elab_async);
 }
 
-/// Hold the published dependency snapshot for the duration of the build.
-/// The dependency set's snapshot in the build cache, keyed by the set, linked at `snap`. It is made from the set's
-/// view ([`super::deps::DependencySet::view`]), written beside it in the cache's staging directory and dropped once
-/// the snapshot holds it.
 /// The dependency snapshot's file of what a build takes of the set's modules' data ([`super::deps::SetModuleData`]),
 /// in the set's order.
 pub(super) const SET_DATA: &str = "set-data.json";
