@@ -29,6 +29,7 @@ pub(super) mod debug;
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig(super::lazy_value::fold_result::<C>());
     rt.over_sig(super::lazy_value::used_constants::<C>());
+    rt.over_sig(super::lazy_value::used_constants_as_set::<C>());
     levels::register(rt);
     constructors::register(rt);
     queries::register(rt);

@@ -3441,6 +3441,12 @@ pub fn record_simp_uses<H: Host>(rt: &mut Rt<H>, s: Ref<'_, MetaSimpState>, a: R
     rt.call_stub(571, (s, a, a2, a3, a4, field5, ))
 }
 
+/// `Lean.NameSet.ofArray : Array Lean.Name → Lean.NameSet`
+#[inline(always)]
+pub fn name_set_of_array<H: Host>(rt: &mut Rt<H>, l: Ref<'_, Array<Name>>) -> R<Obj<TreeImpl<Name, Any>>> {
+    rt.call_stub(572, (l, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -4015,4 +4021,5 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("_private.Lean.Environment.0.Lean.EnvExtension.getStateImpl._redArg", Sig { params: &[<Ref<'static, Any> as Param>::PASS, <Ref<'static, EnvExtension<Any>> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("Leap.scopeExposes", Sig { params: &[<Obj<CommandScope> as Param>::PASS], result: <bool as Param>::PASS }),
     ("_private.Lean.Meta.Tactic.Simp.Main.0.Lean.Meta.Simp.recordSimpUses", Sig { params: &[<Ref<'static, MetaSimpState> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Lean.NameSet.ofArray", Sig { params: &[<Ref<'static, Array<Name>> as Param>::PASS], result: <Obj<TreeImpl<Name, Any>> as Param>::PASS }),
 ];
