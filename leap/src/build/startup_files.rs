@@ -490,21 +490,16 @@ fn read_with_stop(
     }
 }
 
-/// Select one 4 KiB `(file_idx, offset, len)` probe for every non-empty piece (each piece is at most
+/// Select one `(file_idx, offset, len)` entry for every non-empty piece (each piece is at most
 /// [`PIECE`] = 8 MiB), preserving piece order so consecutive pieces of the same file reuse one open fd.
-fn warm_probe_targets(pieces: &[(usize, u64, u64)]) -> Vec<(usize, u64, usize)> {
-    pieces
-        .iter()
-        .filter_map(|&(file_idx, at, n)| {
-            let want = n.min(4096) as usize;
-            (want > 0).then_some((file_idx, at, want))
-        })
-        .collect()
+fn warm_probe_targets(pieces: &[(usize, u64, u64)]) -> Vec<(usize, u64, u64)> {
+    pieces.iter().copied().filter(|&(_, _, n)| n > 0).collect()
 }
 
 /// Probe one 4 KiB page in every piece of `pieces` to detect when the startup working set is already
-/// resident in the OS page cache. Fails fast on the first slow page so cold or partly cold runs
-/// immediately launch the parallel `read_at` workers without measurable delay.
+/// resident in the OS page cache. Fails fast on cold or partly cold runs so parallel `read_at` workers
+/// launch without measurable delay; a single slow probe on a multi-page piece re-checks the piece's
+/// tail page so an isolated scheduler preemption on a warm cache does not trigger a false cold pass.
 fn looks_warm(
     files: &[Listed],
     pieces: &[(usize, u64, u64)],
@@ -522,7 +517,8 @@ fn looks_warm(
     let mut buf = [0u8; 4096];
     let mut current = usize::MAX;
     let mut opened = None;
-    for (file_idx, offset, want) in targets {
+    let mut slow = 0usize;
+    for (file_idx, offset, len) in targets {
         if stopped() {
             return true;
         }
@@ -534,10 +530,25 @@ fn looks_warm(
             }
         }
         let Some(file) = &opened else { return false };
+        let want = len.min(4096) as usize;
         let t0 = std::time::Instant::now();
         let ok = file.read_at(&mut buf[..want], offset).is_ok_and(|k| k > 0);
-        if !ok || t0.elapsed() >= WARM_PROBE_LIMIT {
+        if !ok {
             return false;
+        }
+        if t0.elapsed() >= WARM_PROBE_LIMIT {
+            slow += 1;
+            if slow >= 2 {
+                return false;
+            }
+            if len > 4096 {
+                let tail_at = offset.saturating_add(len - 4096);
+                let t1 = std::time::Instant::now();
+                let tail_ok = file.read_at(&mut buf, tail_at).is_ok_and(|k| k > 0);
+                if !tail_ok || t1.elapsed() >= WARM_PROBE_LIMIT {
+                    return false;
+                }
+            }
         }
     }
     true
@@ -1028,7 +1039,7 @@ mod tests {
         ];
         assert_eq!(
             warm_probe_targets(&pieces),
-            vec![(0, 0, 4096), (0, 1 << 20, 4096), (1, 0, 2048), (2, 4096, 4096)]
+            vec![(0, 0, 1 << 20), (0, 1 << 20, 1 << 20), (1, 0, 2048), (2, 4096, 2 << 20)]
         );
 
         // Many files and pieces are all covered without any cap, so a cold project snapshot after
@@ -1037,7 +1048,7 @@ mod tests {
         many.push((40, 8192, 512));
         let many_targets = warm_probe_targets(&many);
         assert_eq!(many_targets.len(), 41);
-        assert_eq!(many_targets[0], (0, 0, 4096));
+        assert_eq!(many_targets[0], (0, 0, 2 << 20));
         assert_eq!(many_targets[40], (40, 8192, 512));
     }
 }
