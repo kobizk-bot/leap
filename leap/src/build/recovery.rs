@@ -929,16 +929,6 @@ struct LaneProcess {
 /// Whether this process is a lane forked by [`fork_lanes`].
 pub(crate) fn in_lane() -> bool { LANE_WIDTH.load(std::sync::atomic::Ordering::Relaxed) != 0 }
 
-/// A wide frontier already uses the machine for other modules. A narrow
-/// frontier can give a source module a reader if it has enough headroom to
-/// reserve another working set. Standalone builds have the whole cpuset.
-pub(super) fn command_reader_available() -> bool {
-    if std::env::var("LEAP_BUILD_LANES").as_deref() == Ok("1") { return false; }
-    let width = LANE_WIDTH.load(std::sync::atomic::Ordering::Relaxed);
-    let width = if width == 0 { std::thread::available_parallelism().map_or(1, |n| n.get()) } else { width };
-    width > 1 && super::checkpoint::available_memory() >= ADMISSION_MARGIN
-}
-
 /// Fork the lanes from this process, which holds the loaded dependencies they share, and supervise them: a lane's process
 /// builds one module, which `zygote` claims for it after installing the modules it imports, and ends; the lane is forked
 /// again for its next, and afresh to replay without a module it faulted in. The parent stays single-threaded and

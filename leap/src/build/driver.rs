@@ -3803,11 +3803,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     let mut first_error: Option<Status> = None;
     let mut pending_lints = super::completion::CommandQueue::<DriverPendingLint>::default();
     let lint_mode = std::env::var("LEAP_TEST_LINT_MODE");
-    let reader_available = match lint_mode.as_deref() {
-        Ok("worker") => true,
-        Ok("sync" | "defer") => false,
-        _ => super::recovery::command_reader_available(),
-    };
+    let reader_available = matches!(lint_mode.as_deref(), Ok("worker"));
     let mut lints = LintResults::default();
     lints.trace = matches!(lint_mode.as_deref(), Ok("worker"));
     let mut last_prepared = None;
