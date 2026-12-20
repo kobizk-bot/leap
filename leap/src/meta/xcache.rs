@@ -122,6 +122,10 @@ pub struct XCache {
     pub stores: u64,
     /// Answers not read because the declaration that found them looked up the hidden target.
     pub refused: u64,
+    /// Reusable scratch buffers for DAG answer serialization and deserialization (always empty outside those calls).
+    answer_seen: FxHashMap<Expr, u32>,
+    answer_memo: Vec<Expr>,
+    answer_toks: Vec<u32>,
 }
 
 /// A block's tokens, variables, universe metavariables, and how many more tokens it has written as a tree.
@@ -640,21 +644,30 @@ impl Meta {
                 if self.st.has_mvar(c.expr) {
                     return None;
                 }
-                let mut toks = Vec::with_capacity(64);
+                let mut toks = std::mem::take(&mut self.xcache.answer_toks);
+                let mut seen = std::mem::take(&mut self.xcache.answer_seen);
+                toks.clear();
+                seen.clear();
                 let mut vars = k.vars.clone();
                 let mut lvars = k.lvars.clone();
                 let (n, ln) = (vars.len(), lvars.len());
-                let mut seen = FxHashMap::default();
                 let mut next_id = 0u32;
                 // An answer mentioning variables the key does not determine is not reused.
-                if self.ser_answer(c.expr, &mut toks, &mut vars, &mut lvars, MAX_KEY_TOKENS, &mut seen, &mut next_id).is_none()
-                    || vars.len() > n
-                    || lvars.len() > ln
-                {
-                    return None;
+                let ok = self.ser_answer(c.expr, &mut toks, &mut vars, &mut lvars, MAX_KEY_TOKENS, &mut seen, &mut next_id).is_some()
+                    && vars.len() == n
+                    && lvars.len() == ln;
+                let expr = ok.then(|| toks.as_slice().into());
+                if seen.capacity() <= 4096 {
+                    seen.clear();
+                    self.xcache.answer_seen = seen;
                 }
+                if toks.capacity() <= 4096 {
+                    toks.clear();
+                    self.xcache.answer_toks = toks;
+                }
+                let expr = expr?;
                 Some(Some(Rc::new(XAnswer {
-                    expr: toks.into_boxed_slice(),
+                    expr,
                     num_mvars: c.num_mvars,
                     lparams: c.lparams.as_slice().into(),
                     size,
@@ -1181,8 +1194,14 @@ impl Meta {
 
     fn deser_answer(&mut self, t: &[u32], vars: &[(bool, u32)], lvars: &[u32]) -> Expr {
         let mut p = 0;
-        let mut memo = Vec::new();
-        self.deser_answer_go(t, &mut p, vars, lvars, &mut memo)
+        let mut memo = std::mem::take(&mut self.xcache.answer_memo);
+        memo.clear();
+        let e = self.deser_answer_go(t, &mut p, vars, lvars, &mut memo);
+        if memo.capacity() <= 4096 {
+            memo.clear();
+            self.xcache.answer_memo = memo;
+        }
+        e
     }
     fn deser_answer_go(&mut self, t: &[u32], p: &mut usize, vars: &[(bool, u32)], lvars: &[u32], memo: &mut Vec<Expr>) -> Expr {
         let tag = t[*p];
@@ -1257,73 +1276,6 @@ impl Meta {
                 e
             }
             _ => unreachable!("instance cache: bad answer token"),
-        }
-    }
-    #[allow(dead_code)]
-    fn deser(&mut self, t: &[u32], p: &mut usize, vars: &[(bool, u32)], lvars: &[u32]) -> Expr {
-        let tag = t[*p];
-        *p += 1;
-        let next = |p: &mut usize| {
-            let x = t[*p];
-            *p += 1;
-            x
-        };
-        match tag {
-            0 => {
-                let i = next(p);
-                self.st.bvar(i)
-            }
-            1 | 2 => {
-                let (fv, i) = vars[next(p) as usize];
-                if fv { self.st.fvar(i) } else { self.st.mvar(i) }
-            }
-            13 => {
-                let i = next(p);
-                self.st.fvar(i)
-            }
-            14 => Expr(next(p)),
-            3 => {
-                let l = self.deser_level(t, p, lvars);
-                self.st.sort(l)
-            }
-            4 => {
-                let n = Name(next(p));
-                let k = next(p) as usize;
-                let ls: Vec<Level> = (0..k).map(|_| self.deser_level(t, p, lvars)).collect();
-                self.st.cnst(n, &ls)
-            }
-            5 => {
-                let f = self.deser(t, p, vars, lvars);
-                let a = self.deser(t, p, vars, lvars);
-                self.st.app(f, a)
-            }
-            6 | 7 => {
-                let x = Name(next(p));
-                let bi = BI::of_code(next(p) as u8);
-                let ty = self.deser(t, p, vars, lvars);
-                let b = self.deser(t, p, vars, lvars);
-                if tag == 6 { self.st.lam(x, bi, ty, b) } else { self.st.pi(x, bi, ty, b) }
-            }
-            8 => {
-                let x = Name(next(p));
-                let nd = next(p) != 0;
-                let ty = self.deser(t, p, vars, lvars);
-                let v = self.deser(t, p, vars, lvars);
-                let b = self.deser(t, p, vars, lvars);
-                self.st.mk(E::Let(x, ty, v, b, nd))
-            }
-            9 => {
-                let lo = next(p) as u64;
-                let hi = next(p) as u64;
-                self.st.nat_lit(lo | hi << 32)
-            }
-            12 => {
-                let s = Name(next(p));
-                let i = next(p);
-                let x = self.deser(t, p, vars, lvars);
-                self.st.proj(s, i, x)
-            }
-            _ => unreachable!("instance cache: bad token"),
         }
     }
     fn deser_level(&mut self, t: &[u32], p: &mut usize, lvars: &[u32]) -> Level {

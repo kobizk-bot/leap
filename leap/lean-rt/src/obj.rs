@@ -334,7 +334,7 @@ struct Free {
 impl Free {
     const fn new() -> Self {
         Self { heads: [ptr::null_mut(); SMALL / 8 + 1], next: ptr::null_mut(), end: ptr::null_mut(), beats: 0, addr_uses: 0, impure_epoch: 0, reserved: 0, tails: 0,
-            chunks: Vec::new(), chunk_size: 0, owner: 0, reclaim_at: 64 << 20, permanent: Permanent::new() }
+            chunks: Vec::new(), chunk_size: 0, owner: 0, reclaim_at: 16 << 20, permanent: Permanent::new() }
     }
 }
 
@@ -373,7 +373,7 @@ pub fn after_fork() {
         f.chunks = Vec::new();
         f.reserved = 0;
         f.tails = 0;
-        f.reclaim_at = 64 << 20;
+        f.reclaim_at = 16 << 20;
         // Inherited chunks belong to another owner: this thread neither counts nor releases them.
         f.owner = NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         f.permanent = Permanent::new();
@@ -473,7 +473,7 @@ pub fn release_unused_small_objects() -> usize {
     with_free(|f| {
         if f.reserved < f.reclaim_at { return 0; }
         let released = release_empty_chunks(f);
-        f.reclaim_at = (f.reserved * 2).max(64 << 20);
+        f.reclaim_at = (f.reserved + (f.reserved / 2).max(8 << 20)).max(16 << 20);
         released
     })
 }

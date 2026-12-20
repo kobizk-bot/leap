@@ -91,6 +91,18 @@ impl<V: Copy + Default> IdMemo<V> {
             }
         }
     }
+    #[inline(always)]
+    fn needs_grow(&self) -> bool {
+        if self.len >= MAX_ENTRIES {
+            return true;
+        }
+        let cap = self.slots.len();
+        if cap >= 1 << 16 {
+            4 * (self.len + 1) > 3 * cap
+        } else {
+            2 * (self.len + 1) > cap
+        }
+    }
     /// Set `key`'s entry, replacing the one it has.
     #[inline]
     pub(crate) fn put(&mut self, key: u64, v: V) {
@@ -100,7 +112,7 @@ impl<V: Copy + Default> IdMemo<V> {
         let i = self.slot(key);
         let (k, g, _) = self.slots[i];
         if g != self.generation {
-            if 2 * (self.len + 1) > self.slots.len() {
+            if self.needs_grow() {
                 self.make_room_and_put(key, v);
                 return;
             }
@@ -126,7 +138,7 @@ impl<V: Copy + Default> IdMemo<V> {
                 return;
             }
         }
-        if 2 * (self.len + 1) > self.slots.len() {
+        if self.needs_grow() {
             self.make_room_and_put(key, v);
             return;
         }
@@ -310,6 +322,18 @@ impl ImvMemo {
         self.min_ep = 1;
         self.max_ep = 0;
     }
+    #[inline(always)]
+    fn needs_grow(&self) -> bool {
+        if self.len >= MAX_ENTRIES {
+            return true;
+        }
+        let cap = self.slots.len();
+        if cap >= 1 << 16 {
+            4 * (self.len + 1) > 3 * cap
+        } else {
+            2 * (self.len + 1) > cap
+        }
+    }
     #[inline]
     pub(crate) fn put(&mut self, k: u32, v: u32, assign_epoch: u64, undo_epoch: u64, used_delayed: bool) {
         let Some(ep_off) = assign_epoch.checked_sub(self.base_ep) else {
@@ -332,7 +356,7 @@ impl ImvMemo {
         let i = self.slot(k);
         let s = self.slots[i];
         if s.ep < self.min_ep {
-            if 2 * (self.len + 1) > self.slots.len() {
+            if self.needs_grow() {
                 self.make_room_and_put(k, v, ep, uep);
                 return;
             }
@@ -368,7 +392,7 @@ impl ImvMemo {
                 return;
             }
         }
-        if 2 * (self.len + 1) > self.slots.len() {
+        if self.needs_grow() {
             self.make_room_and_put(k, v, ep, uep);
             return;
         }

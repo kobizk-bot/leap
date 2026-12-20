@@ -654,6 +654,14 @@ pub struct EtaSaved {
 pub const UNDECLARED: Ctx = Ctx(u32::MAX);
 
 #[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Default)]
+struct CtxRemapEntry {
+    /// `0` means absent; otherwise `ver - ctx_remap_base_ver + 1`.
+    rel_ver: u32,
+    kid: u32,
+    lo: u32,
+}
+
 struct RemapNode {
     parent: u32,
     root: u32,
@@ -1759,8 +1767,9 @@ pub struct Meta {
     active_remap_kid: u32,
     active_remap_locals: FxHashMap<u32, u32>,
     active_remap_undo: Vec<(u32, Option<u32>)>,
-    /// Per-context cached `(fvar_alias_ver, remap_key_id, lower_bound)` for `fvars_in_context`; `remap_key_id == 0` means no aliased roots in `ctx`.
-    ctx_remap_ids: FxHashMap<u32, (u64, u32, u32)>,
+    /// Per-context cached `(rel_ver, remap_key_id, lower_bound)` indexed densely by `Ctx.0` (`rel_ver == 0` means absent); `remap_key_id == 0` means no aliased roots in `ctx`.
+    ctx_remap_ids: Vec<CtxRemapEntry>,
+    ctx_remap_base_ver: u64,
     ctx_names: FxHashMap<u32, im::HashMap<Name, u32>>,
     /// Binder infos a context node gives its variable other than its declaration's (Lean's `LocalDecl.binderInfo`,
     /// which Lean code changes per context, `setBinderInfosD`), by node.
@@ -2147,7 +2156,8 @@ impl Meta {
             active_remap_kid: 0,
             active_remap_locals: FxHashMap::default(),
             active_remap_undo: Vec::new(),
-            ctx_remap_ids: FxHashMap::default(),
+            ctx_remap_ids: Vec::new(),
+            ctx_remap_base_ver: 0,
             ctx_names: Default::default(),
             ctx_bis: Default::default(),
             custom_inst_ctxs: Default::default(),
@@ -2305,10 +2315,10 @@ impl Meta {
         self.aux.clear();
         self.opts = self.project_opts;
         self.fvars.truncate(1);
-        if self.fvars.capacity() > 1 << 16 { self.fvars.shrink_to_fit(); }
+        if self.fvars.capacity().saturating_mul(std::mem::size_of::<FVarDecl>()) > 128 << 10 { self.fvars.shrink_to_fit(); }
         self.st.clear_fvar_aliases();
         self.ctx_nodes.truncate(1);
-        if self.ctx_nodes.capacity() > 1 << 16 { self.ctx_nodes.shrink_to_fit(); }
+        if self.ctx_nodes.capacity().saturating_mul(std::mem::size_of::<CtxNode>()) > 128 << 10 { self.ctx_nodes.shrink_to_fit(); }
         self.clear_ctx_membership();
         crate::shared::clear_map(&mut self.ctx_names);
         crate::shared::clear_map(&mut self.ctx_bis);
@@ -2994,7 +3004,8 @@ impl Meta {
         self.active_remap_kid = 0;
         crate::shared::clear_map(&mut self.active_remap_locals);
         self.active_remap_undo.clear();
-        crate::shared::clear_map(&mut self.ctx_remap_ids);
+        crate::shared::clear_vec(&mut self.ctx_remap_ids);
+        self.ctx_remap_base_ver = self.st.fvar_alias_ver;
     }
 
     fn ctx_contains_uncached(&self, c: Ctx, x: u32) -> bool {
@@ -3128,16 +3139,36 @@ impl Meta {
 
     /// Read an open term produced in another local context using this context's
     /// declarations for the same Lean free variables. Unrelated variables stay free.
+    #[inline]
+    fn ctx_remap_get(&self, cid: u32) -> Option<(u64, u32, u32)> {
+        let e = *self.ctx_remap_ids.get(cid as usize)?;
+        (e.rel_ver != 0).then(|| (self.ctx_remap_base_ver.wrapping_add((e.rel_ver - 1) as u64), e.kid, e.lo))
+    }
+
+    #[inline]
+    fn ctx_remap_set(&mut self, cid: u32, rel_ver: u32, kid: u32, lo: u32) {
+        let i = cid as usize;
+        if i >= self.ctx_remap_ids.len() {
+            self.ctx_remap_ids.resize(i + 1, CtxRemapEntry::default());
+        }
+        self.ctx_remap_ids[i] = CtxRemapEntry { rel_ver, kid, lo };
+    }
+
     pub(crate) fn fvars_in_context(&mut self, ctx: Ctx, e: Expr) -> Expr {
         if self.st.fvar_alias.is_empty() || !self.st.has_fvar(e) || ctx == UNDECLARED || ctx.0 == 0 {
             return e;
         }
         let alias_ver = self.st.fvar_alias_ver;
-        let (key_id, lower_bound) = if let Some(&(ver, kid, lo)) = self.ctx_remap_ids.get(&ctx.0)
+        if self.ctx_remap_ids.is_empty() || alias_ver.wrapping_sub(self.ctx_remap_base_ver) >= (u32::MAX - 1) as u64 {
+            self.ctx_remap_ids.clear();
+            self.ctx_remap_base_ver = alias_ver;
+        }
+        let rel_ver = (alias_ver.wrapping_sub(self.ctx_remap_base_ver) as u32) + 1;
+        let (key_id, lower_bound) = if let Some((ver, kid, lo)) = self.ctx_remap_get(ctx.0)
             && self.ctx_remap_still_valid(ctx, ver, alias_ver)
         {
             if ver != alias_ver {
-                self.ctx_remap_ids.insert(ctx.0, (alias_ver, kid, lo));
+                self.ctx_remap_ids[ctx.0 as usize].rel_ver = rel_ver;
             }
             (kid, lo)
         } else {
@@ -3147,11 +3178,11 @@ impl Meta {
                 if c.0 == 0 {
                     break (0u32, u32::MAX);
                 }
-                if let Some(&(ver, kid, lo)) = self.ctx_remap_ids.get(&c.0)
+                if let Some((ver, kid, lo)) = self.ctx_remap_get(c.0)
                     && self.ctx_remap_still_valid(c, ver, alias_ver)
                 {
                     if ver != alias_ver {
-                        self.ctx_remap_ids.insert(c.0, (alias_ver, kid, lo));
+                        self.ctx_remap_ids[c.0 as usize].rel_ver = rel_ver;
                     }
                     break (kid, lo);
                 }
@@ -3165,7 +3196,7 @@ impl Meta {
                     lo = lo.min(if node.fvar == root { bounds.aliases } else { bounds.any });
                     kid = self.step_remap_kid(kid, root, node.fvar);
                 }
-                self.ctx_remap_ids.insert(cid, (alias_ver, kid, lo));
+                self.ctx_remap_set(cid, rel_ver, kid, lo);
             }
             (kid, lo)
         };
