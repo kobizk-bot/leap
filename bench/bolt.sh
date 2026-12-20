@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# remote-run bench/bolt.sh OUT plain|pgo: BOLT's profile of leap's measured build (bench/measure-build.sh), plain or
+# bench/bolt.sh OUT plain|pgo: BOLT's profile of leap's measured build (bench/measure-build.sh), plain or
 # with profile-guided optimisation (the shared data's pgo/leap.profdata): the build linked with its relocations
 # (--emit-relocs, which BOLT needs to move functions), trained on Mathlib's slice as a user's dependency (memory-milestone/run.sh
 # leap slice, as bench/pgo.sh trains) under perf's cycle sampling (no branch stacks: Boat's VMs expose no LBR), the
@@ -21,7 +21,7 @@ case $variant in
 esac
 (cd "$repo/leap" && RUSTFLAGS=$flags cargo build --profile measure -q --bin leap-elab --bin leap-launch && cd lean-meta && lake build -q)
 bin=$repo/leap/target/measure/leap-elab
-# run.sh runs from the checkout's top, as remote-run runs it, and copies the binary it measures from target/measure.
+# run.sh runs from the checkout's top and copies the binary it measures from target/measure.
 (cd "$repo" && perf record -q -e cycles:u -F 1999 -o "$out/perf.data" -- bench/memory-milestone/run.sh leap slice "$out/train")
 # run.sh's copy of the binary is gone when perf records its build ids at the end: the samples match by its name.
 /usr/lib/llvm-18/bin/perf2bolt -nl -ignore-build-id -p "$out/perf.data" -o "$out/leap-$variant.fdata" "$bin" > "$out/perf2bolt.log" 2>&1

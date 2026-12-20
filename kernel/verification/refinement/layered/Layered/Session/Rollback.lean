@@ -117,7 +117,8 @@ theorem ViewsIdle.rollback {inp : parse.Input} {k : Nat} {t : term.Terms} {ev : 
   obtain ⟨_, _, hb⟩ := bind_eq_ok hb
   obtain ⟨_, _, hb⟩ := bind_eq_ok hb
   obtain ⟨_, _, hb⟩ := bind_eq_ok hb
-  obtain ⟨⟨v1, v2⟩, hv12, hb⟩ := bind_eq_ok hb
+  obtain ⟨⟨_, _, _⟩, _, hb⟩ := bind_eq_ok hb
+  obtain ⟨⟨v1, v2, _⟩, hv12, hb⟩ := bind_eq_ok hb
   have hpd : v2.val = [] := by
     split at hv12
     · obtain ⟨_, _, hv12⟩ := bind_eq_ok hv12

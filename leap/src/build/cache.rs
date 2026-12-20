@@ -928,7 +928,7 @@ fn sync_tree(dir: &Path) -> io::Result<()> {
 
 /// The snapshot of a dependency set: the set's key, its modules' artifact hashes in build order.
 pub(crate) fn dependency_set(set: &crate::artifact::Hash) -> String {
-    let mut key = Key::new(b"dependency set snapshot with repeated declarations");
+    let mut key = Key::new(b"dependency set snapshot with repeated declarations and packed unexposed defs");
     key.bytes(set);
     key.finish()
 }

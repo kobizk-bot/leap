@@ -16,6 +16,7 @@ public import LeapRefinement.Host.Twin.Recovers.L004_6
 public import LeapRefinement.Host.Twin.Recovers.L004_7
 public import LeapRefinement.Host.Twin.Recovers.L005_4
 public import LeapRefinement.Host.Twin.Recovers.L005_5
+public import LeapRefinement.Host.Twin.Recovers.L005_6
 public import LeapRefinement.Host.Twin.Recovers.L010_0
 public import LeapRefinement.Host.Twin.Recovers.L011_0
 import all Aeneas.Std.Alloc.Vec.IntoIter

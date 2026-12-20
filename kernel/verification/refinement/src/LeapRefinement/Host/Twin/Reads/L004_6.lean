@@ -7,7 +7,7 @@ public import LeapRefinement.Host.Twin.Reads.L000_0
 public import LeapRefinement.Host.Twin.Reads.L000_1
 public import LeapRefinement.Host.Twin.Reads.L000_6
 public import LeapRefinement.Host.Twin.Reads.L001_1
-public import LeapRefinement.Host.Twin.Reads.L001_7
+public import LeapRefinement.Host.Twin.Reads.L001_8
 public import LeapRefinement.Host.Twin.Reads.L002_4
 public import LeapRefinement.Host.Twin.Reads.L002_6
 public import LeapRefinement.Host.Twin.Reads.L003_0
@@ -25,11 +25,11 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_6 Kernel.parse.query.
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_6 Kernel.parse.transaction.Input.checkpoint_after_flush
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_6 Kernel.parse.views.Input.check_quotient_bucket_loop
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_6 Kernel.parse.views.Input.display
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_6 Kernel.parse.views.Input.enter_module_view.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_6 Kernel.parse.views.Input.quotient_member_among_loop
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_6 Kernel.parse.views.Input.refresh_context
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_6 Kernel.parse.views.Input.register_installed_loop0
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_6 Kernel.parse.views.Input.register_installed_loop1
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_6 Kernel.parse.views.Input.reject_copy_name
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_6 Kernel.parse.views.Input.relocate_minted_prefix
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_6 Kernel.parse.views.Input.screen_copy_names_loop
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L004_6

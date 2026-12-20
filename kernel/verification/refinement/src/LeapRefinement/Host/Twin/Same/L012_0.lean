@@ -14,7 +14,7 @@ meta import LeapRefinement.Host.SameCores
 @[expose] public section
 
 derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.check.Checker.local
-derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_1
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_2
 derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.declaration.identical.Input.identical_block
 derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.inductive.copy_levels
 derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.inductive.copy_levels.go
