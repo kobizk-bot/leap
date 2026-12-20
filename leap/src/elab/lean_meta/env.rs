@@ -418,18 +418,29 @@ pub struct PendingModuleColdEntries {
 
 /// Extensions separated into `Section::ColdEntries` so hot meta/tactic reads do not fault
 /// compiler LCNF or LSP/documentation pages.
+///
+/// `SPEC_CACHE_EXT` is intentionally excluded: its entries are small `(Expr, Name)` pairs folded
+/// across all private imports by `specCacheExt.getState`, so storing it in `Section::ColdEntries`
+/// forces every lane that compiles a definition to map hundreds of cold LCNF/docstring sections.
 pub(crate) fn is_cold_entry_ext(name: &str) -> bool {
-    name.starts_with("Lean.Compiler.LCNF.")
-        || name.contains(".Lean.Compiler.LCNF.")
-        || matches!(
-            name,
-            "Lean.Compiler.inlineAttrs"
-                | "Lean.declRangeExt"
-                | "Lean.docStringExt"
-                | "_private.Lean.DocString.Extension.0.Lean.moduleDocExt"
-                | "Lean.versoDocStringExt"
-                | "Lean.Meta.completionBlackListExt"
-        )
+    name != SPEC_CACHE_EXT
+        && (name.starts_with("Lean.Compiler.LCNF.")
+            || name.contains(".Lean.Compiler.LCNF.")
+            || matches!(
+                name,
+                "Lean.Compiler.inlineAttrs"
+                    | "Lean.declRangeExt"
+                    | "Lean.docStringExt"
+                    | "_private.Lean.DocString.Extension.0.Lean.moduleDocExt"
+                    | "Lean.versoDocStringExt"
+                    | "Lean.Meta.completionBlackListExt"
+            ))
+}
+
+/// Extensions that may reside in `Section::ColdEntries` of a newly written or prebuilt/legacy
+/// artifact (including prebuilt artifacts that still placed `SPEC_CACHE_EXT` in `ColdEntries`).
+pub(crate) fn may_be_in_cold_entries(name: &str) -> bool {
+    name == SPEC_CACHE_EXT || is_cold_entry_ext(name)
 }
 
 const SPEC_CACHE_EXT: &str = "_private.Lean.Compiler.LCNF.Specialize.0.Lean.Compiler.LCNF.Specialize.specCacheExt";
@@ -7014,6 +7025,12 @@ fn module_entries_fast<C: Core>(
     {
         return es;
     }
+    if !is_cold
+        && name == SPEC_CACHE_EXT
+        && let Some(es) = module_cold_entries_opt_fast(rt, module, level, name, ext_id)
+    {
+        return es.unwrap_or_else(empty_array);
+    }
     if name == "Lean.IR.declMapExt"
         && let Some(es) = module_ir_entries_by_id(rt, module, name)
     {
@@ -7074,7 +7091,7 @@ fn ensure_project_ext_index<C: Core>(rt: &mut Rt<H<C>>) {
 /// Whether any imported build module in the current view exports non-empty entries for extension `name`.
 fn has_project_entries<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> bool {
     let is_cold = is_cold_entry_ext(name);
-    if !is_cold && name != "Lean.IR.declMapExt" {
+    if !may_be_in_cold_entries(name) && name != "Lean.IR.declMapExt" {
         ensure_project_ext_index(rt);
         let Some(ext_id) = rt.host.exts.ext_names.get(name) else {
             return false;
@@ -7097,7 +7114,7 @@ fn has_project_entries<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> bool {
 /// imported build modules, in import order.
 fn collect_project_entries<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> Vec<(ModuleId, Ref<'static>)> {
     let is_cold = is_cold_entry_ext(name);
-    if !is_cold && name != "Lean.IR.declMapExt" {
+    if !may_be_in_cold_entries(name) && name != "Lean.IR.declMapExt" {
         ensure_project_ext_index(rt);
         let Some(ext_id) = rt.host.exts.ext_names.get(name) else {
             return Vec::new();
@@ -8963,7 +8980,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                         let name = name_text(p.field(1));
                         let is_cold = is_cold_entry_ext(&name);
                         let ext_id = rt.host.exts.ext_names.get(&name);
-                        let sparse = if !is_cold && name != "Lean.IR.declMapExt" {
+                        let sparse = if !may_be_in_cold_entries(&name) && name != "Lean.IR.declMapExt" {
                             ensure_project_ext_index(rt);
                             let eid = ext_id.or_else(|| rt.host.exts.ext_names.get(&name));
                             match eid.and_then(|id| rt.host.exts.project_ext_index.as_ref()?.by_ext.get(id as usize)) {
@@ -12536,6 +12553,11 @@ fn module_private_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, name: &str) 
     {
         return Some(es);
     }
+    if name == SPEC_CACHE_EXT
+        && let Some(es) = module_cold_entries_opt(rt, id, OLeanLevel::Private, name)
+    {
+        return es;
+    }
     if name == "Lean.IR.declMapExt" {
         return module_ir_entries(rt, module, name);
     }
@@ -12703,7 +12725,16 @@ fn ir_state<C: Core>(rt: &mut Rt<H<C>>, module: Name, ext: Ref<'_>) -> R<State> 
         sources.build.iter().filter_map(|(m, source)| {
             let es = match source {
                 BuildIr::Exported => module_entries_fast(rt, *m, false, &name, is_cold, &mut ext_id),
-                BuildIr::Data => module_entries_fast(rt, *m, true, &name, is_cold, &mut ext_id),
+                BuildIr::Data => {
+                    if name.as_ref() == "Lean.IR.declMapExt"
+                        && (rt.host.exts.module_ir_entries.get(m).is_some()
+                            || rt.host.exts.pending_module_ir.get(m).is_some())
+                    {
+                        module_ir_entries_by_id(rt, *m, &name).unwrap_or_else(empty_array)
+                    } else {
+                        module_entries_fast(rt, *m, true, &name, is_cold, &mut ext_id)
+                    }
+                }
                 BuildIr::Ir => module_ir_entries_by_id(rt, *m, &name).unwrap_or_else(empty_array),
             };
             (!es.same(empty_array())).then_some((*m, es))
@@ -12833,8 +12864,8 @@ fn header_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, name: &str, part: im
             Src::Image(i) => {
                 let i = i as usize;
                 if let Some(part) = part {
-                    let cold = if is_cold_entry_ext(&name) {
-                        rt.host.im.cold_olean_for(i, &name)
+                    let cold = if is_cold_entry_ext(name) {
+                        rt.host.im.cold_olean_for(i, name)
                     } else {
                         None
                     };
@@ -12845,16 +12876,28 @@ fn header_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, name: &str, part: im
                     let index = rt.host.exts.server_images.entry(root.addr()).or_insert_with(|| {
                         Images::index_entries(root.field(lean_rt::region::module_data::ENTRIES))
                     });
-                    index.get(name).copied()
+                    index.get(name).copied().or_else(|| {
+                        if name == SPEC_CACHE_EXT
+                            && let Some(cold) = rt.host.im.cold_olean_for(i, name)
+                        {
+                            let root = cold[part as usize].root();
+                            let index = rt.host.exts.server_images.entry(root.addr()).or_insert_with(|| {
+                                Images::index_entries(root.field(lean_rt::region::module_data::ENTRIES))
+                            });
+                            index.get(name).copied()
+                        } else {
+                            None
+                        }
+                    })
                 } else {
-                    ir_entries(rt, i, &name).map(Persistent::get)
+                    ir_entries(rt, i, name).map(Persistent::get)
                 }
             }
             Src::Build(_, id) => {
                 match part {
                     Some(part) => {
-                        if is_cold_entry_ext(&name)
-                            && let Some(es) = module_cold_entries_opt(rt, id, part, &name)
+                        if is_cold_entry_ext(name)
+                            && let Some(es) = module_cold_entries_opt(rt, id, part, name)
                         {
                             es
                         } else {
@@ -12862,10 +12905,11 @@ fn header_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, name: &str, part: im
                             rt.host.exts.ext_names.get(name)
                                 .and_then(|ext_id| rt.host.exts.module_entries.get(&id)
                                     .and_then(|entries| lookup_entry_part(&entries[part as usize], ext_id)))
+                                .or_else(|| (name == SPEC_CACHE_EXT).then(|| module_cold_entries_opt(rt, id, part, name).flatten()).flatten())
                                 .or_else(|| (name == "Lean.IR.declMapExt").then(|| module_ir_entries_by_id(rt, id, name)).flatten())
                         }
                     }
-                    None => module_ir_entries_by_id(rt, id, &name),
+                    None => module_ir_entries_by_id(rt, id, name),
                 }
             }
         };
@@ -12896,7 +12940,6 @@ fn single_module_imported_entries<C: Core>(
     };
     let view = imported(rt, current_mod)?;
     let Some(&(src, data)) = view.srcs.get(module_idx) else {
-        rt.host.exts.compiler_entries_cache.insert((i, module_idx), (None, None));
         return Ok(Some((None, None)));
     };
     let has_data = data.is_some();
@@ -12920,7 +12963,16 @@ fn single_module_imported_entries<C: Core>(
         Src::Build(_, m) => {
             let ir_arr = match sources.build_map.get(&m) {
                 Some(BuildIr::Exported) => Some(module_entries(rt, m, false, &name)),
-                Some(BuildIr::Data) => Some(module_entries(rt, m, true, &name)),
+                Some(BuildIr::Data) => {
+                    if name.as_ref() == "Lean.IR.declMapExt"
+                        && (rt.host.exts.module_ir_entries.get(&m).is_some()
+                            || rt.host.exts.pending_module_ir.get(&m).is_some())
+                    {
+                        module_ir_entries_by_id(rt, m, &name)
+                    } else {
+                        Some(module_entries(rt, m, true, &name))
+                    }
+                }
                 Some(BuildIr::Ir) => module_ir_entries_by_id(rt, m, &name),
                 None => None,
             };
@@ -13043,7 +13095,19 @@ fn single_module_server_entries<C: Core>(
                 let index = rt.host.exts.server_images.entry(root.addr()).or_insert_with(|| {
                     Images::index_entries(root.field(lean_rt::region::module_data::ENTRIES))
                 });
-                index.get(name.as_ref()).copied()
+                index.get(name.as_ref()).copied().or_else(|| {
+                    if name.as_ref() == SPEC_CACHE_EXT
+                        && let Some(cold) = rt.host.im.cold_olean_for(img, &name)
+                    {
+                        let root = cold[part as usize].root();
+                        let index = rt.host.exts.server_images.entry(root.addr()).or_insert_with(|| {
+                            Images::index_entries(root.field(lean_rt::region::module_data::ENTRIES))
+                        });
+                        index.get(name.as_ref()).copied()
+                    } else {
+                        None
+                    }
+                })
             } else {
                 ir_entries(rt, img, &name).map(Persistent::get)
             }
@@ -13059,6 +13123,7 @@ fn single_module_server_entries<C: Core>(
                     rt.host.exts.ext_names.get(&name)
                         .and_then(|ext_id| rt.host.exts.module_entries.get(&id)
                             .and_then(|entries| lookup_entry_part(&entries[part as usize], ext_id)))
+                        .or_else(|| (name.as_ref() == SPEC_CACHE_EXT).then(|| module_cold_entries_opt(rt, id, part, &name).flatten()).flatten())
                         .or_else(|| (name.as_ref() == "Lean.IR.declMapExt").then(|| module_ir_entries_by_id(rt, id, &name)).flatten())
                 }
             }
@@ -13693,8 +13758,8 @@ lean_rt::prim! {
             })?;
             match res {
                 SingleModule::Entries(Some(s)) => return Ok(s.into_obj()),
-                SingleModule::Entries(None) => return Ok(empty_array().to_owned()),
-                SingleModule::Fallback | SingleModule::OutOfRange => {}
+                SingleModule::Entries(None) | SingleModule::OutOfRange => return Ok(empty_array().to_owned()),
+                SingleModule::Fallback => {}
             }
         }
         // Lean 4.37 marks `EnvExtension.getStateImpl` `@[inline]`, so `getModuleEntries._redArg`
@@ -13721,14 +13786,15 @@ lean_rt::prim! {
             return rt.fallback_fn((inst, ext, env, m));
         }
         let _meter = super::meters::enter(super::meters::Kind::Environment);
-        if checked.engine() && m.is_scalar() && super::file_build() && ir_exts.external_word() == Some((K_IR_EXTS, 0)) {
+        if checked.engine()
+            && m.is_scalar()
+            && super::file_build()
+            && ir_exts.external_word() == Some((K_IR_EXTS, checked.scope()))
+        {
             let module_idx = m.unbox();
             let ext_base = ext.field(0);
             let res = realize::with_environment(rt, checked, |rt| -> R<Option<Ref<'static>>> {
                 let current = rt.elab().module;
-                if module_idx >= imported(rt, current)?.srcs.len() {
-                    return Ok(None);
-                }
                 match single_module_imported_entries(rt, current, ext_base, module_idx)? {
                     Some((ir_arr, _)) => Ok(Some(ir_arr.unwrap_or_else(empty_array))),
                     None => Ok(None),
@@ -17585,7 +17651,6 @@ mod import_tests {
             "Lean.Compiler.LCNF.monoExt",
             "Lean.Compiler.LCNF.baseExt",
             "Lean.Compiler.LCNF.impureSigExt",
-            "_private.Lean.Compiler.LCNF.Specialize.0.Lean.Compiler.LCNF.Specialize.specCacheExt",
             "Lean.Compiler.LCNF.UnreachableBranches.functionSummariesExt",
             "_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.ctorLayoutExt",
             "Lean.Compiler.inlineAttrs",
@@ -17606,9 +17671,41 @@ mod import_tests {
             "_private.Lean.Util.CollectAxioms.0.Lean.exportedAxiomsExt",
             "_private.Lean.Compiler.MetaAttr.0.Lean.declMetaExt",
             "Lean.IR.declMapExt",
+            SPEC_CACHE_EXT,
         ] {
             assert!(!is_cold_entry_ext(ext), "expected hot: {ext}");
         }
+        assert!(may_be_in_cold_entries(SPEC_CACHE_EXT), "legacy cold fallback must allow specCacheExt");
+        assert!(may_be_in_cold_entries("Lean.Compiler.LCNF.monoExt"));
+        assert!(!may_be_in_cold_entries("Lean.Meta.simpExtension"));
+
+        // `split_entries` places `SPEC_CACHE_EXT` in `hot` (never `cold` / `cold_exts`), keeps
+        // other LCNF extensions in `cold`, and splits `Lean.IR.declMapExt` only when requested.
+        let mk_pair = |name: &str, payload: usize| {
+            let n = Obj::<lean::Name>::of_str(name).erase();
+            let arr = Obj::array([Obj::scalar(payload)].into_iter());
+            Obj::ctor(0, [n, arr], 0)
+        };
+        let entries = Obj::array([
+            mk_pair(SPEC_CACHE_EXT, 1),
+            mk_pair("Lean.Compiler.LCNF.monoExt", 2),
+            mk_pair("Lean.IR.declMapExt", 3),
+            mk_pair("Lean.Meta.simpExtension", 4),
+        ].into_iter());
+        let names_of = |arr: Ref<'_>| -> Vec<String> {
+            (0..arr.array_size()).map(|i| name_text(arr.array_get(i).field(0))).collect()
+        };
+        let (hot, cold, cold_exts, decl_map) = split_entries(entries.borrow(), true);
+        assert_eq!(names_of(hot.borrow()), vec!["Lean.Meta.simpExtension", SPEC_CACHE_EXT]);
+        assert_eq!(names_of(cold.expect("cold entries").borrow()), vec!["Lean.Compiler.LCNF.monoExt"]);
+        assert_eq!(cold_exts, vec!["Lean.Compiler.LCNF.monoExt"]);
+        assert_eq!(names_of(decl_map.expect("decl map").borrow()), vec!["Lean.IR.declMapExt"]);
+
+        let (hot_mod, cold_mod, cold_exts_mod, decl_map_mod) = split_entries(entries.borrow(), false);
+        assert_eq!(names_of(hot_mod.borrow()), vec!["Lean.IR.declMapExt", "Lean.Meta.simpExtension", SPEC_CACHE_EXT]);
+        assert_eq!(names_of(cold_mod.expect("cold entries").borrow()), vec!["Lean.Compiler.LCNF.monoExt"]);
+        assert_eq!(cold_exts_mod, vec!["Lean.Compiler.LCNF.monoExt"]);
+        assert!(decl_map_mod.is_none());
 
         let mut exts = Exts::default();
         let m1 = exts.intern_module("Test.Cold1");

@@ -6324,7 +6324,7 @@ fn artifact_image_with(
             }).and_then(|r| r.cold_exts);
             lean_rt::images::ProvidedCold::Deferred(lean_rt::images::DeferredCold {
                 fingerprint: *blake3::Hasher::new_derive_key("leap deferred cold entries").update(&cold_hash).finalize().as_bytes(),
-                holds: env::is_cold_entry_ext,
+                holds: env::may_be_in_cold_entries,
                 exts,
                 map: Box::new(move || {
                     // The artifact completed, on the very file mapped: a record removed meanwhile leaves the prefix, which
