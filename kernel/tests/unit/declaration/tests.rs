@@ -997,7 +997,7 @@ fn snapshot_duplicate_comparison_walks_unshared_terms_and_retains_erased_source(
     let path = dir.join("bootstrap.kernelbase");
     let mut i = input();
     i.read(PREFIX.as_bytes(), None).unwrap();
-    let module = Module { index: 1, name: "M", imports: &[], toolchain: TOOLCHAIN, partial_axioms: &[] };
+    let module = Module { index: 1, name: "M", imports: &[], toolchain: TOOLCHAIN, partial_axioms: &[], expose_all: true, expose_private_of: &[] };
     i.name_native_module(1, "M").unwrap();
     let cp = i.begin_module_artifact(&module).unwrap();
     let d_name = i.env.name("D");

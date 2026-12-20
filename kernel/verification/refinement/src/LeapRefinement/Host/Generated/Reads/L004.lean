@@ -86,6 +86,7 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004 Kernel.pars
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004 Kernel.parse.transaction.Input.checkpoint_after_flush
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004 Kernel.parse.views.Input.check_quotient_bucket_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004 Kernel.parse.views.Input.display
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004 Kernel.parse.views.Input.enter_module_view.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004 Kernel.parse.views.Input.quotient_member_among_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004 Kernel.parse.views.Input.refresh_context
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004 Kernel.parse.views.Input.register_installed_loop0
@@ -113,6 +114,7 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004 Kernel.univ
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004 Kernel.verified_structural.head_arity
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004 Kernel.verified_structural.spine
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004 Kernel.check.Checker.consecutive
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004 Kernel.core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_1
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004 Kernel.declaration.identical.Equal.expr
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004 Kernel.declaration.identical.Fingerprints.constant_expr_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004 Kernel.env.Environment.append_after

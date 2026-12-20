@@ -36,7 +36,7 @@ def VerifyTailAny (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Conte
     t.checkpoint = .ok mark ∧ native.HEARTBEATS = .ok hb ∧
     CallRun Twin.Body.Kernel.term.Terms.Insts.CoreDefaultDefault.default
       afterKnown blank beforeEngine ∧
-    CallRun (Twin.Body.Kernel.nbe.Engine.without_native t ev ctx hb native.DEPTH)
+    CallRun (Twin.Body.Kernel.nbe.Engine.without_native t ev { ctx with «opaque» := none } hb native.DEPTH)
       beforeEngine en afterEngine ∧
     CallRun (Twin.Body.Kernel.term.Terms.succ en.t 0#u32) afterEngine (one, built) afterOne ∧
     CallRun (Twin.Body.Kernel.native.boolean ev known) afterOne boolean afterBool ∧
@@ -256,6 +256,8 @@ private theorem native_verify_loop_done {ev : env.Environment} {ctx : synthetic.
       | some succ =>
         rw [hs] at run
         obtain ⟨mark, checkpoint, run⟩ := bind_lift_ok run
+        obtain ⟨unmasked, hmask, run⟩ := bind_lift_ok run
+        obtain rfl := Result.ok_injective hmask
         obtain ⟨⟨input, _⟩, beforeEngine, init, run⟩ := MBody.evalWith_bind_ok run
         obtain ⟨blank, _, blankRun, init⟩ := bind_body_ok init
         obtain ⟨inputEq, sameBefore⟩ := MBody.evalWith_lift_ok init
