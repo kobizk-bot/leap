@@ -1837,7 +1837,9 @@ impl Meta {
             return Ok(r.clone());
         }
         let r = self.dt_key_args_mode_go(e, root, is_match)?;
-        self.caches.dt_key.insert(mk, r.clone());
+        if !self.whnf_aborted() {
+            self.caches.dt_key.insert(mk, r.clone());
+        }
         Ok(r)
     }
     fn dt_key_args_mode_go(&mut self, e: Expr, root: bool, is_match: bool) -> R<(Key, Vec<Expr>)> {
