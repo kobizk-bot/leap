@@ -110,7 +110,6 @@ use rustc_hash::FxHashMap;
 /// Lean core's command elaborators the native elaborator leaves to Lean's code.
 #[derive(Default, Clone, Copy)]
 pub struct HostFns {
-    compile_command: u32,
     deriving_command: u32,
     def_deriving_command: u32,
     aux_lemma_cache: [u32; 2],
@@ -245,7 +244,6 @@ pub struct MetaHost<C: Core> {
     option_diff_cache: Option<(Obj<lean_rt::views::Options>, Obj<lean_rt::views::Options>, std::rc::Rc<[(String, String)]>)>,
     simp_reducible_cfg_cache: Option<(Obj<lean_rt::views::MetaConfigWithKey>, u8, Obj<lean_rt::views::MetaConfigWithKey>)>,
     simp_method_const_cache: FxHashMap<u32, lean_rt::interp::SimpMethodConst>,
-    postponed_cache: Option<(Obj, Vec<crate::meta::Postponed>)>,
     simp_bases_cache: Option<(Obj, Obj, env::BuiltStateStamp, Vec<(usize, Option<usize>)>, std::rc::Rc<Vec<(Obj<lean_rt::views::Name>, Obj<lean_rt::views::MetaSimpTheorems>)>>)>,
     /// Cached `simp::closest(&simp_bases, t)` answers for the current `simp_bases_cache`, keyed by `t.addr()`.
     simp_closest_cache: FxHashMap<usize, (Obj<lean_rt::views::MetaSimpTheorems>, Option<usize>)>,
@@ -2496,7 +2494,6 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         option_diff_cache: None,
         simp_reducible_cfg_cache: None,
         simp_method_const_cache: FxHashMap::default(),
-        postponed_cache: None,
         simp_bases_cache: None,
         simp_closest_cache: FxHashMap::default(),
         simproc_bases_cache: None,
@@ -2827,7 +2824,7 @@ impl<C: Core> Meta<C> {
             hash_mvar: fun(&mut rt, "Lean.instHashableMVarId"),
         };
         rt.host.term_fns = Some(terms::Fns::resolve(&mut rt));
-        rt.host.fns = HostFns { deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), find_ir_decl: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.findInterpDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), options_empty: fun(&mut rt, "Lean.Options.empty"), changed_native_options: fun(&mut rt, "Leap.changedNativeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), compile_decls_in_place: fun(&mut rt, "Leap.compileDeclsInPlace"), realization_state: ["Leap.realizationState", "Leap.endRealizationState", "Leap.realizationSnapshot?", "Leap.replayRealizationSnapshot"].map(|n| fun(&mut rt, n)),
+        rt.host.fns = HostFns { deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), find_ir_decl: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.findInterpDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), options_empty: fun(&mut rt, "Lean.Options.empty"), changed_native_options: fun(&mut rt, "Leap.changedNativeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), compile_decls_in_place: fun(&mut rt, "Leap.compileDeclsInPlace"), realization_state: ["Leap.realizationState", "Leap.endRealizationState", "Leap.realizationSnapshot?", "Leap.replayRealizationSnapshot"].map(|n| fun(&mut rt, n)),
             realization_helpers: ["Leap.realizationContext?", "Leap.emptyRealizationContexts", "Lean.Environment.enableRealizationsForConst", "Leap.insertRealizationContext", "Leap.realizeValueIsolated", "Leap.realizationNativeOptions"].map(|n| fun(&mut rt, n)),
             never_extract_attr: fun(&mut rt, "Lean.neverExtractAttr"),
            
@@ -6655,7 +6652,6 @@ pub fn forget_terms<C: Core>() {
         m.rt.host.smart_unfolding_cache = None;
         m.rt.host.option_diff_cache = None;
         m.rt.host.simp_reducible_cfg_cache = None;
-        m.rt.host.postponed_cache = None;
         m.rt.host.simp_bases_cache = None;
         m.rt.host.simp_closest_cache.clear();
         m.rt.host.simproc_bases_cache = None;
@@ -6894,7 +6890,7 @@ impl<C: Core> Meta<C> {
         }
         // The run's `MetaM` transparency is its own: the engine's is the caller's again.
         self.rt.elab().m.set_transparency(transparency);
-        self.rt.host.sync.resume(outer);
+        state::resume(&mut self.rt, outer);
         if let Some(s) = core_state
             && let Err(t) = frame::give_macro_scope(&mut self.rt, s.borrow())
         {
@@ -7183,6 +7179,12 @@ impl<C: Core> Elab<C> {
     }
 
     fn compile_batch(&mut self, groups: &[super::CompileGroup], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
+        if (groups.is_empty() && inlines.is_empty() && impls.is_empty()) || !file_build() {
+            return Ok(());
+        }
+        // A non-speculative group has passed addDecl. Its metadata is in force
+        // inside compileDecls, even when compilation precedes the end of the command.
+        if !recovering { self.publish_command_entries(); }
         let start = crate::instr::raw();
         let before = run_instructions::<C>();
         // Under `Elab.async`, `compileDecls` compiles in a snapshot task: its messages come after the command's own, and
@@ -7203,24 +7205,28 @@ impl<C: Core> Elab<C> {
     }
 
     fn lean_meta_compile_go(&mut self, groups: &[super::CompileGroup], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
-        if (groups.is_empty() && inlines.is_empty() && impls.is_empty()) || !file_build() {
-            return Ok(());
-        }
         let Some(mut meta) = Meta::enter(self) else { return err("compileDecls without the meta layer") };
         let (inlines, impls, arr) = compile_arguments(&mut meta.rt, groups, inlines, impls);
-        let f = if recovering {
-            fun(&mut meta.rt, "Leap.compileRecoveryCommand._boxed")
-        } else {
-            meta.rt.host.fns.compile_command
-        };
-        let fixed = vec![inlines.erase(), impls.erase(), arr.erase()];
-        let cmd = partial(&meta.rt, f, fixed);
+        let mut threw = false;
         let r = meta.run_lean_command(Obj::<lean_rt::views::Syntax>::missing(), |rt, spec| {
-            lean_rt::calls::run_command(rt, spec, cmd.clone(), Obj::<lean_rt::views::Syntax>::missing(), lean_rt::typed::Erased)
+            let result = lean_rt::calls::run_compile_command(rt, spec, inlines.clone(), impls.clone(), arr.clone(), recovering, lean_rt::typed::Erased)?;
+            let Some(pair) = result.borrow().ok() else { return Ok(result.rethrow()); };
+            threw = pair.fst().unbox() != 0;
+            Ok(Obj::<lean_rt::view::IoResult<CommandOut>>::ok(pair.snd().to_owned()))
         });
         drop(meta);
         match r {
-            Ok(Some(recs)) => self.take_records(recs),
+            Ok(Some(recs)) => {
+                self.take_records(recs)?;
+                if threw {
+                    // runCommand committed the compiler's state and diagnostic. Keep
+                    // its records and the declaration's traces, skipping its continuations.
+                    self.publish_command_entries();
+                    self.retain_meta_traces()?;
+                    return Err(crate::meta::Ex::abort());
+                }
+                Ok(())
+            }
             Ok(None) => err("compileDecls: unsupported syntax"),
             Err(m) => err(m),
         }
@@ -8802,15 +8808,33 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// `cbv`'s attribute data in the current module's environment as Lean code sees it (`Leap.cbvData`), as JSON.
-    pub(crate) fn lean_meta_cbv_data(&mut self) -> R<String> {
+    /// `cbv`'s attribute data in the current module's environment as Lean code sees it (`Leap.cbvData`).
+    pub(crate) fn lean_meta_cbv_data(&mut self) -> R<super::cbv::CbvData> {
         let Some(mut meta) = Meta::enter(self) else { return err("cbv needs the meta layer") };
         let rt = &mut meta.rt;
         let r = (|| {
             let module = rt.elab().module;
             let env = env::environment(rt, module)?;
             let out = lean_rt::calls::cbv_data(rt, env.into_obj())?;
-            Ok::<String, Trap>(out.borrow().as_str().to_owned())
+            let data = out.borrow();
+            let mut d = super::cbv::CbvData::default();
+            for n in data.fst().iter() {
+                d.opaque.insert(syntax::native_name_ref(&mut rt.host, n));
+            }
+            for e in data.snd().fst().iter() {
+                let f = syntax::native_name_ref(&mut rt.host, e.fst());
+                let thms = e.snd().iter().map(|t| syntax::native_name_ref(&mut rt.host, t)).collect();
+                d.eval.insert(f, thms);
+            }
+            for p in data.snd().snd().iter() {
+                let n = syntax::native_name_ref(&mut rt.host, p.fst());
+                let phase = p.snd().fst().to_machine::<usize>().and_then(|i| d.trees.get_mut(i))
+                    .ok_or_else(|| Trap("invalid cbv simproc phase".into()))?;
+                let keys = p.snd().snd().iter().map(|k| simp::cbv_key(rt, k)).collect::<Result<Vec<_>, _>>().map_err(Trap)?;
+                phase.insert(&keys, d.procs.len() as u32);
+                d.procs.push(n);
+            }
+            Ok::<_, Trap>(d)
         })();
         drop(meta);
         r.or_else(|Trap(t)| err(format!("meta layer: cbvData: {t}")))

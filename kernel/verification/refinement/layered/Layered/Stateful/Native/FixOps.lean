@@ -1,6 +1,7 @@
 import Model.ProofParts
 import Layered.Stateful.Native.DecideFuel
 import Layered.Check.VerifierRowReads
+import Layered.Check.VerifierOpFrameP
 
 /-!
 # Native Arithmetic Verifier Bridge — `WellFounded.Nat.fix`, `gcd`, and Bitwise Operations
@@ -65,8 +66,13 @@ structure FixMatch (v : native.Verifier) (S_drop : U32 → Bool) (g : GenContext
   decEqBool : DenotesHead L x.dec_eq_bool 0 Xh.decEqBool
   beq : DenotesHead L x.beq 0 Xh.beq
 
-/-- Coupling of `native.Bits`'s five extra handles to `Model.Native.BitsHeads L.E` (all at level `0`),
-all in `CFootprint` and retained under `S_drop`. -/
+open Layered.Check.VFP (bitwiseProofGet)
+
+private def bitwiseProofArgs (takesM : Bool) (n m h : U32) : Slice U32 :=
+  if takesM then (Array.make 3#usize ([n, m, h])).to_slice else (Array.make 2#usize ([n, h])).to_slice
+
+/-- Couple the five level-zero handles in `native.Bits` to `Model.Native.BitsHeads L.E` and the stored
+proof shape flag to the argument list. All five handles lie in `CFootprint` and survive `S_drop`. -/
 structure BitsMatch (v : native.Verifier) (S_drop : U32 → Bool) (g : GenContextC) (K₀ : U32 → Prop)
     (L : LogicalWorld) (b : native.Bits) (Bh : BitsHeads L.E) : Prop where
   footMod : CFootprint (maskedNatFree v S_drop) g K₀ b.modulo
@@ -84,6 +90,7 @@ structure BitsMatch (v : native.Verifier) (S_drop : U32 → Bool) (g : GenContex
   add : DenotesHead L b.add 0 Bh.add
   decide : DenotesHead L b.decide 0 Bh.decide
   proof : DenotesHead L b.proof 0 Bh.proof
+  proofShape : Bh.proofTakesM = b.proof_takes_m
 
 theorem FixMatch.of_vext {v w : native.Verifier} {S_drop : U32 → Bool}
     {g : GenContextC} {K₀ : U32 → Prop}
@@ -110,7 +117,7 @@ theorem BitsMatch.of_vext {v w : native.Verifier} {S_drop : U32 → Bool}
    cfootprint_of_vext h.footAdd hext, h.keptAdd,
    cfootprint_of_vext h.footDecide hext, h.keptDecide,
    cfootprint_of_vext h.footProof hext, h.keptProof,
-   h.mod, h.div, h.add, h.decide, h.proof⟩
+   h.mod, h.div, h.add, h.decide, h.proof, h.proofShape⟩
 
 /-- Unpack `native.Verifier.fix v c = ok (some x)` into footprint + retention for all 10 fields
 plus the `Nat.beq` closure lookup equation. -/
@@ -2281,6 +2288,45 @@ theorem v_oddP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     (hrP.mono hx5) hrD l5 hcall
   exact ⟨hst6, hx15.trans hx6, by rw [hn6, hn5, hn4, hn3, hn2, hn1], hrRes⟩
 
+/-- The selected argument slice is the only difference between the two extracted branches.
+The slice conversion consumes no replies. -/
+private theorem bitwiseProofBranch {α : Type} (takesM : Bool) (n m h : U32)
+    {k : Slice U32 → Leap.Host.Occurrence.Body pureSignature α}
+    {q rest : Cursor pureSignature} {result : α} :
+    let branch :=
+      if takesM then (Leap.Host.Occurrence.Body.lift (lift (Array.make 3#usize ([n, m, h])).to_slice)).bind k
+      else (Leap.Host.Occurrence.Body.lift (lift (Array.make 2#usize ([n, h])).to_slice)).bind k
+    let selected := k (bitwiseProofArgs takesM n m h)
+    branch.eval branch.entry q = .ok (result, rest) → selected.eval selected.entry q = .ok (result, rest) := by
+  dsimp only
+  cases takesM <;> intro run
+  all_goals
+    obtain ⟨s, hs, hrun⟩ := body_bind_lift_ok run
+    cases Result.ok_injective hs
+    exact hrun
+
+/-- The step and its typing check apply the same proof to the same selection of operands. -/
+private theorem v_bits_proofP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+    {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop} {L : LogicalWorld}
+    {ps : List U32} {Γ : Metalean.Ctx L.ζ 0 0 ps.length}
+    {b : native.Bits} {Bh : BitsHeads L.E}
+    {pc n m h i : U32} {nE mE hE : Expr L.ζ 0 ps.length}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    (hst : VState G Δ v) (hB : BitsMatch v S_drop g K₀ L b Bh)
+    (hpc : VRead L v S_drop g K₀ ps Γ pc (Model.Native.w Bh.proof))
+    (hn : VRead L v S_drop g K₀ ps Γ n nE) (hm : VRead L v S_drop g K₀ ps Γ m mE)
+    (hh : VRead L v S_drop g K₀ ps Γ h hE)
+    (legal : AllReplies (LegalReply pureClosures o) q)
+    (hcall : (Twin.Body.Kernel.native.Verifier.app v pc (bitwiseProofArgs b.proof_takes_m n m h)).eval
+      (Twin.Body.Kernel.native.Verifier.app v pc (bitwiseProofArgs b.proof_takes_m n m h)).entry q = .ok ((i, w), rest)) :
+    VState G Δ w ∧ VExt v w ∧ w.next = v.next ∧
+      VRead L w S_drop g K₀ ps Γ i (Bh.proofApp nE mE hE) := by
+  unfold BitsHeads.proofApp
+  rw [hB.proofShape]
+  cases hs : b.proof_takes_m <;> rw [hs] at hcall
+  · exact v_app2sP (h := rfl) hst hpc hn hh legal hcall
+  · exact v_app3sP (h := rfl) hst hpc hn hm hh legal hcall
+
 theorem v_bits_stepP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
@@ -2316,7 +2362,7 @@ theorem v_bits_stepP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
   obtain ⟨⟨m2, v4⟩, _, hm2, l4, hcall⟩ := body_bind_legal l3 hcall
   obtain ⟨⟨next, v5⟩, _, hnext, l5, hcall⟩ := body_bind_legal l4 hcall
   obtain ⟨⟨pc, v6⟩, _, hpc, l6, hcall⟩ := body_bind_legal l5 hcall
-  obtain ⟨s0, hs0, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs0; cases Result.ok_injective hs0
+  replace hcall := bitwiseProofBranch b.proof_takes_m n m h hcall
   obtain ⟨⟨lem, v7⟩, _, hlem, l7, hcall⟩ := body_bind_legal l6 hcall
   obtain ⟨s1, hs1, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs1; cases Result.ok_injective hs1
   obtain ⟨⟨call, v8⟩, _, hcal, l8, hcall⟩ := body_bind_legal l7 hcall
@@ -2343,7 +2389,8 @@ theorem v_bits_stepP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
   obtain ⟨hst6, hx6, hn6, hrPc⟩ := v_cP hst5 ⟨hps.1, fun q hq => Nat.lt_of_lt_of_le (hps.2 q hq) hx15.nextLe⟩
     (cfootprint_of_vext hB.footProof hx15) hB.keptProof hB.proof l5 hpc
   have hx16 := hx15.trans hx6
-  obtain ⟨hst7, hx7, hn7, hrLem⟩ := v_app2sP hst6 hrPc (hn.mono hx16) (hh.mono hx16) l6 hlem
+  obtain ⟨hst7, hx7, hn7, hrLem⟩ := v_bits_proofP hst6 (hB.of_vext hx16) hrPc
+    (hn.mono hx16) (hm.mono hx16) (hh.mono hx16) l6 hlem
   have hx17 := hx16.trans hx7
   obtain ⟨hst8, hx8, hn8, hrCall⟩ := v_app2sP hst7 (hr.mono hx17) (hrNext.mono (hx6.trans hx7)) hrLem l7 hcal
   have hx18 := hx17.trans hx8
@@ -9248,7 +9295,7 @@ private theorem v_bits_step_rawP {v w : native.Verifier} {G : Ghost} {Δ : Layer
   obtain ⟨⟨m2, v4⟩, _, hm2_, l4, hcall⟩ := body_bind_legal l3 hcall
   obtain ⟨⟨next, v5⟩, _, hnext0, l5, hcall⟩ := body_bind_legal l4 hcall
   obtain ⟨⟨pc, v6⟩, _, hpc, l6, hcall⟩ := body_bind_legal l5 hcall
-  obtain ⟨s0, hs0, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs0; cases Result.ok_injective hs0
+  replace hcall := bitwiseProofBranch b.proof_takes_m n m h hcall
   obtain ⟨⟨lem, v7⟩, _, hlem, l7, hcall⟩ := body_bind_legal l6 hcall
   obtain ⟨s1, hs1, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs1; cases Result.ok_injective hs1
   obtain ⟨⟨call_, v8⟩, _, hcall_, l8, hcall⟩ := body_bind_legal l7 hcall
@@ -9272,9 +9319,14 @@ private theorem v_bits_step_rawP {v w : native.Verifier} {G : Ghost} {Δ : Layer
   obtain ⟨hst6, hx6, hn6, hpcB, hscPrf⟩ := v_c_rawP hst5 l5 hpc
   have hx16 := (hx14.trans hx5).trans hx6
   obtain ⟨hst7, hx7, hn7, hlemB, hscLem⟩ := v_app_rawP hst6 hpcB (fun z hz => by
-    have h1 : z = n ∨ z = h := by simpa [Array.to_slice, Array.make] using hz
-    rcases h1 with rfl | rfl
+    have h1 : z = n ∨ z = m ∨ z = h := by
+      unfold bitwiseProofArgs at hz
+      split at hz
+      · simpa [Array.to_slice, Array.make] using hz
+      · exact (show z = n ∨ z = h by simpa [Array.to_slice, Array.make] using hz).imp_right Or.inr
+    rcases h1 with rfl | rfl | rfl
     · exact termLen_mono_of_vext hst hst6 hx16 hn
+    · exact termLen_mono_of_vext hst hst6 hx16 hm
     · exact termLen_mono_of_vext hst hst6 hx16 hh) l6 hlem
   have hx17 := hx16.trans hx7
   obtain ⟨hst8, hx8, hn8, hcallB, hscCall⟩ := v_app_rawP hst7 (termLen_mono_of_vext hst hst7 hx17 hr) (fun z hz => by
@@ -9659,7 +9711,7 @@ start_proof verifier_bits_schemas_recP {v22 w : native.Verifier} {G22 : Ghost} {
     {b : native.Bits} {Lh : LogicHeads L.E} {Fh : FuelHeads L.E} {Xh : FixHeads L.E} {Bh : BitsHeads L.E}
     {nat zero two : U32}
     {pn3 n3 pm3 m3 ph1 h1 n02 nn02 pc lem n21 m21 next nm lo hi ty1 : U32}
-    {s5 : Slice U32} {s6 : Slice (U32 × U32)}
+    {s6 : Slice (U32 × U32)}
     {v23 v24 v25 v26 v27 v28 v29 v30 v31 v32 v33 v34 v35 v36 : native.Verifier}
     {o : Option InputId}
     {q22 q23 q24 q25 q26 q27 q28 q29 q30 q31 q32 q33 q34 q35 q36 q37 : Cursor pureSignature}
@@ -9682,10 +9734,9 @@ start_proof verifier_bits_schemas_recP {v22 w : native.Verifier} {G22 : Ghost} {
     (hnn02 : (Twin.Body.Kernel.native.Verifier.not v26 b.l n02).eval (Twin.Body.Kernel.native.Verifier.not v26 b.l n02).entry q26 = .ok ((nn02, v27), q27))
     (l27 : AllReplies (LegalReply pureClosures o) q27)
     (hpc : (Twin.Body.Kernel.native.Verifier.c v27 b.proof).eval (Twin.Body.Kernel.native.Verifier.c v27 b.proof).entry q27 = .ok ((pc, v28), q28))
-    (hs5 : s5.val = [n3, h1])
     (l28 : AllReplies (LegalReply pureClosures o) q28)
-    (hlem : (Twin.Body.Kernel.native.Verifier.app v28 pc s5).eval
-      (Twin.Body.Kernel.native.Verifier.app v28 pc s5).entry q28 = .ok ((lem, v29), q29))
+    (hlem : (Twin.Body.Kernel.native.Verifier.app v28 pc (bitwiseProofArgs b.proof_takes_m n3 m3 h1)).eval
+      (Twin.Body.Kernel.native.Verifier.app v28 pc (bitwiseProofArgs b.proof_takes_m n3 m3 h1)).entry q28 = .ok ((lem, v29), q29))
     (l29 : AllReplies (LegalReply pureClosures o) q29)
     (hn21_ : (Twin.Body.Kernel.native.Verifier.app2 v29 b.div n3 two).eval (Twin.Body.Kernel.native.Verifier.app2 v29 b.div n3 two).entry q29 = .ok ((n21, v30), q30))
     (l30 : AllReplies (LegalReply pureClosures o) q30)
@@ -9710,11 +9761,10 @@ start_proof verifier_bits_schemas_recP {v22 w : native.Verifier} {G22 : Ghost} {
           (Xh.mu P (Xh.pair P (ap₂ (Model.Native.w Bh.div) (Model.Native.v 0) (P.L 2))
             (ap₂ (Model.Native.w Bh.div) (Model.Native.v 1) (P.L 2))))
           (Xh.mu P (Xh.pair P (Model.Native.v 0) (Model.Native.v 1))))
-        (ap (Model.Native.w Bh.proof) ([Model.Native.v 0, Model.Native.v 2]))
-        (ap (Model.Native.w Bh.proof) ([Model.Native.v 0, Model.Native.v 2])) := by
-  have hs5Eq : s5 = Array.to_slice (Array.make 2#usize ([n3, h1])) := Slice.ext _ _ hs5
+        (Bh.proofApp (Model.Native.v 0) (Model.Native.v 1) (Model.Native.v 2))
+        (Bh.proofApp (Model.Native.v 0) (Model.Native.v 1) (Model.Native.v 2)) := by
   have hs6Eq : s6 = Array.to_slice (Array.make 3#usize ([(pn3, nat), (pm3, nat), (ph1, nn02)])) := Slice.ext _ _ hs6
-  subst hs5Eq hs6Eq
+  subst hs6Eq
   obtain ⟨hst23, hx23, -, hf1', hn23, hl1', hrN23⟩ :=
     v_holeP (L := L) (S_drop := S_drop) (g := g) (K₀ := K₀) (ps := List.nil) (Γ := .nil) (D := P.N)
       hst22 ⟨List.nodup_nil, by simp⟩ (by omega) l22 hh_n3
@@ -9757,7 +9807,8 @@ resume_proof verifier_bits_schemas_recP := by
   have hrH3_27 : VRead L v27 S_drop g K₀ ([pn3, pm3, ph1]) Γ3 h1 (Model.Native.v (k := 3) 2) := hrH25.mono hx25_27
   obtain ⟨hst28, hx28, hn28, hrPc⟩ := v_cP (ps := [pn3, pm3, ph1]) (Γ := Γ3) hst27
     ⟨hrH3_27.1, hrH3_27.2.1⟩ (cfootprint_of_vext hB.footProof hx22_27) hB.keptProof hB.proof l27 hpc
-  obtain ⟨hst29, hx29, hn29, hrLem⟩ := v_app2sP hst28 hrPc (hrN3_27.mono hx28) (hrH3_27.mono hx28) l28 hlem
+  obtain ⟨hst29, hx29, hn29, hrLem⟩ := v_bits_proofP hst28 (hB.of_vext (hx22_27.trans hx28)) hrPc
+    (hrN3_27.mono hx28) (hrM3_27.mono hx28) (hrH3_27.mono hx28) l28 hlem
   have hx27_29 := hx28.trans hx29
   have hx22_29 := hx22_27.trans hx27_29
   have hr2_29 : VRead L v29 S_drop g K₀ ([pn3, pm3, ph1]) Γ3 two (P.L 2) :=
@@ -9957,8 +10008,8 @@ start_proof verifier_bits_schemas_soundP_parts {v w : native.Verifier} {G : Ghos
           (Xh.mu P (Xh.pair P (ap₂ (Model.Native.w Bh.div) (Model.Native.v 0) (P.L 2))
                               (ap₂ (Model.Native.w Bh.div) (Model.Native.v 1) (P.L 2))))
           (Xh.mu P (Xh.pair P (Model.Native.v 0) (Model.Native.v 1))))
-        (ap (Model.Native.w Bh.proof) ([Model.Native.v 0, Model.Native.v 2]))
-        (ap (Model.Native.w Bh.proof) ([Model.Native.v 0, Model.Native.v 2])) := by
+        (Bh.proofApp (Model.Native.v 0) (Model.Native.v 1) (Model.Native.v 2))
+        (Bh.proofApp (Model.Native.v 0) (Model.Native.v 1) (Model.Native.v 2)) := by
   rw [Twin.Body.Kernel.native.Verifier.bits_schemas.eq_body] at hcall
   -- Preamble + Check 1 (19 holes)
   obtain ⟨⟨nat, v1⟩, _, hnat, l1, hcall⟩ := body_bind_legal legal hcall
@@ -10127,12 +10178,16 @@ resume_proof verifier_bits_schemas_soundP_parts := by
   obtain ⟨⟨n02, v26⟩, _, hn02, l26, hcall4⟩ := body_bind_legal l25 hcall4
   obtain ⟨⟨nn02, v27⟩, _, hnn02, l27, hcall4⟩ := body_bind_legal l26 hcall4
   obtain ⟨⟨pc, v28⟩, _, hpc, l28, hcall4⟩ := body_bind_legal l27 hcall4
-  obtain ⟨s5, hs5, hcall4⟩ := body_bind_lift_ok hcall4; simp only [lift] at hs5
+  obtain ⟨⟨v29, lem⟩, _, hchoice, l29, hcall4⟩ := body_bind_legal l28 hcall4
   revert l22 hcall4 hx2_14 hst22 hx14_22 hOnFalseBeta hx1_22 hn22' hh_n3 l23 hh_m3 l24 hh_h1 l25 hn02 l26
-    hnn02 l27 hpc l28 hs5
+    hnn02 l27 hpc l28 hchoice l29
 
 resume_proof verifier_bits_schemas_soundP_parts := by
-  obtain ⟨⟨lem, v29⟩, _, hlem, l29, hcall4⟩ := body_bind_legal l28 hcall4
+  have picked := bitwiseProofBranch b.proof_takes_m n3 m3 h1 hchoice
+  obtain ⟨⟨lem', v29'⟩, q', hlem, hswap⟩ := body_bind_ok picked
+  obtain ⟨heq, hrest⟩ := body_lift_ok hswap
+  obtain ⟨hv, hl⟩ := Prod.mk.inj (Result.ok_injective heq)
+  subst v29' lem' q'
   obtain ⟨⟨n21, v30⟩, _, hn21_, l30, hcall4⟩ := body_bind_legal l29 hcall4
   obtain ⟨⟨m21, v31⟩, _, hm21_, l31, hcall4⟩ := body_bind_legal l30 hcall4
   obtain ⟨⟨next, v32⟩, _, hnext0, l32, hcall4⟩ := body_bind_legal l31 hcall4
@@ -10155,7 +10210,7 @@ finish_proof verifier_bits_schemas_soundP_parts := by
     hst22 (hst.vworld_mono hW hx1_22) (hL.of_vext hx1_22) (hF.of_vext hx1_22) (hX.of_vext hx1_22) (hB.of_vext hx1_22)
     (hrN.mono (hx2.trans hx2_22)) (hrZ.mono hx2_22) (hr2.mono hx3_22) (by omega)
     l22 hh_n3 l23 hh_m3 l24 hh_h1 l25 hn02 l26 hnn02 l27 hpc
-    (by rw [← Result.ok_injective hs5]; rfl) l28 hlem l29 hn21_ l30 hm21_
+    l28 hlem l29 hn21_ l30 hm21_
     l31 hnext0 l32 hnm l33 hlo l34 hhi l35 hlt1
     (by rw [← Result.ok_injective hs6]; rfl) l36 hty4
   exact ⟨G37, B, rfl, hst37, hx1_22.trans hx22_37, by rw [hn22_37, hn22'],
@@ -10190,8 +10245,8 @@ theorem verifier_bits_schemas_soundP {v w : native.Verifier} {G : Ghost} {Δ : L
           (Xh.mu P (Xh.pair P (ap₂ (Model.Native.w Bh.div) (Model.Native.v 0) (P.L 2))
                               (ap₂ (Model.Native.w Bh.div) (Model.Native.v 1) (P.L 2))))
           (Xh.mu P (Xh.pair P (Model.Native.v 0) (Model.Native.v 1))))
-        (ap (Model.Native.w Bh.proof) ([Model.Native.v 0, Model.Native.v 2]))
-        (ap (Model.Native.w Bh.proof) ([Model.Native.v 0, Model.Native.v 2])) :=
+        (Bh.proofApp (Model.Native.v 0) (Model.Native.v 1) (Model.Native.v 2))
+        (Bh.proofApp (Model.Native.v 0) (Model.Native.v 1) (Model.Native.v 2)) :=
   verifier_bits_schemas_soundP_parts hst hW hL hF hX hB hnext legal hcall
 
 private theorem four_le_usize_max : 4 ≤ Usize.max := by scalar_tac
@@ -10671,20 +10726,21 @@ start_proof verifier_bitwise_soundP_parts {v w : native.Verifier} {G : Ghost} {�
   obtain ⟨o2, hgUn, hcall⟩ := body_bind_lift_ok hcall
   rcases o2 with _ | unary
   · obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
-  obtain ⟨o3, hgMod, hcall⟩ := body_bind_lift_ok hcall
-  rcases o3 with _ | modId
+  obtain ⟨o3, hrec, hcall⟩ := body_bind_lift_ok hcall
+  obtain ⟨s, pick, hcall⟩ := body_bind_lift_ok hcall
+  rcases bitwiseProofGet v1 c pick hrec with rfl | ⟨prfId, takesM, hgPrf, rfl⟩
   · obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
-  obtain ⟨o4, hgDiv, hcall⟩ := body_bind_lift_ok hcall
-  rcases o4 with _ | divId
+  obtain ⟨o4, hgMod, hcall⟩ := body_bind_lift_ok hcall
+  rcases o4 with _ | modId
   · obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
-  obtain ⟨o5, hgAdd, hcall⟩ := body_bind_lift_ok hcall
-  rcases o5 with _ | addId
+  obtain ⟨o5, hgDiv, hcall⟩ := body_bind_lift_ok hcall
+  rcases o5 with _ | divId
   · obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
-  obtain ⟨o6, hgDec, hcall⟩ := body_bind_lift_ok hcall
-  rcases o6 with _ | decId
+  obtain ⟨o6, hgAdd, hcall⟩ := body_bind_lift_ok hcall
+  rcases o6 with _ | addId
   · obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
-  obtain ⟨o7, hgPrf, hcall⟩ := body_bind_lift_ok hcall
-  rcases o7 with _ | prfId
+  obtain ⟨o7, hgDec, hcall⟩ := body_bind_lift_ok hcall
+  rcases o7 with _ | decId
   · obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨o8, q2, hff, l2, hcall⟩ := body_bind_legal l1 hcall
   rcases o8 with _ | pair
@@ -10710,7 +10766,8 @@ start_proof verifier_bitwise_soundP_parts {v w : native.Verifier} {G : Ghost} {�
   -- Run `fix_common`
   obtain ⟨G1, B, Lh, Fh, Xh, hB, hst1, hx1, hn1, hLM1, hFM1, hXM1, hbeqGet,
     hFuelSch, hFixSch, hDecSch, hDiteSch, hDecBoolSch⟩ :=
-    verifier_fix_common_soundP hst hW hclos (by omega) legal hfc
+    verifier_fix_common_soundP hst hW hclos
+      (Nat.lt_of_le_of_lt (Nat.add_le_add_left (by decide : 238 ≤ 338) _) hnext) legal hfc
   subst hB
   revert hFuelSch hFixSch hDecSch hDiteSch hDecBoolSch hfootOp hkeptOp hsafeOp hparamsOp hheadOp hSafeClos l1
     hcall hgUn hgMod hgDiv hgAdd hgDec hgPrf hff l2 hlam l3 hbfn l4 happG l5 hblam l6 hunf l7 hbsch l8 hst1
@@ -10844,26 +10901,34 @@ resume_proof verifier_bitwise_soundP_parts := by
   revert hW2 hfn2 hgvAv hgvNF hgvFoot hgvStr
 
 resume_proof verifier_bitwise_soundP_parts := by
-  obtain ⟨hstR3, hxR3, hnR3, hbodyRB⟩ := v_bits_lam_rawP hst2 hW2 (hfn2.lt hst2) (by rw [hn2, hn1']; omega) l5 hblam
+  dsimp only at hblam hunf hbsch hcall
+  -- Both passes start after the 238 holes of fix_common.
+  have room : ∀ k : Nat, k ≤ 100 → v2.next.val + k < 2 ^ 32 := by
+    intro k hk
+    rw [hn2, hn1', hn1]
+    exact Nat.lt_of_le_of_lt (Nat.add_le_add_left hk _) hnext
+  obtain ⟨hstR3, hxR3, hnR3, hbodyRB⟩ := v_bits_lam_rawP hst2 hW2 (hfn2.lt hst2) (room 9 (by decide)) l5 hblam
   have hx1R3 := hx1_2.trans hxR3
   obtain ⟨GR4, hstR4, hxR4, hnR4⟩ := v_unfolds_to_fix_rawP hstR3 (hst.vworld_mono hW hx1R3)
-    (termLen_mono_of_vext hst2 hstR3 hxR3 hgvB) hbodyRB (by rw [hnR3, hn2, hn1']; omega) l6 hunf
+    (termLen_mono_of_vext hst2 hstR3 hxR3 hgvB) hbodyRB (by rw [hnR3]; exact room (9 + 35) (by decide)) l6 hunf
   have hx1R4 := hx1R3.trans hxR4
   obtain ⟨modH, divH, addH, decH, prfH, hmodH, hdivH, haddH, hdecH, hprfH⟩ :=
     bits_schemas_headsP hstR4 (hst.vworld_mono hW hx1R4)
       (cfootprint_of_vext hfMod hx1R4) hkMod (cfootprint_of_vext hfDiv hx1R4) hkDiv
       (cfootprint_of_vext hfAdd hx1R4) hkAdd (cfootprint_of_vext hfDec hx1R4) hkDec
-      (cfootprint_of_vext hfPrf hx1R4) hkPrf (by rw [hnR4, hnR3, hn2, hn1']; omega) l7 hbsch
-  let Bh : BitsHeads L.E := ⟨modH, divH, addH, decH, prfH⟩
-  have hBM2 : BitsMatch v2 S_drop g K₀ L { l, f, x, modulo := modId, div := divId, add := addId, decide := decId, proof := prfId } Bh :=
+      (cfootprint_of_vext hfPrf hx1R4) hkPrf (by rw [hnR4, hnR3]; exact room (9 + 35 + 19) (by decide)) l7 hbsch
+  let Bh : BitsHeads L.E := ⟨modH, divH, addH, decH, prfH, takesM⟩
+  have hBM2 : BitsMatch v2 S_drop g K₀ L
+      { l, f, x, modulo := modId, div := divId, add := addId, decide := decId, proof := prfId,
+        proof_takes_m := takesM } Bh :=
     ⟨cfootprint_of_vext hfMod hx1_2, hkMod, cfootprint_of_vext hfDiv hx1_2, hkDiv,
      cfootprint_of_vext hfAdd hx1_2, hkAdd, cfootprint_of_vext hfDec hx1_2, hkDec,
-     cfootprint_of_vext hfPrf hx1_2, hkPrf, hmodH, hdivH, haddH, hdecH, hprfH⟩
+     cfootprint_of_vext hfPrf hx1_2, hkPrf, hmodH, hdivH, haddH, hdecH, hprfH, rfl⟩
   -- Pass 2: run `v_bits_lamP`, `verifier_unfolds_to_fix_soundP`, `verifier_bits_schemas_soundP`, `verifier_bits_function_schemas_soundP`
   have hx1_2_from1 := hx1'.trans hx2
   obtain ⟨_, hB2, hst3, hx3, hn3, hrBody3⟩ := v_bits_lamP hst2 hW2
     (hLM1.of_vext hx1_2_from1) (hFM1.of_vext hx1_2_from1) (hXM1.of_vext hx1_2_from1) hBM2
-    hfn2 (by rw [hn2, hn1']; omega) l5 hblam
+    hfn2 (room 9 (by decide)) l5 hblam
   cases Option.some.inj hB2
   have hx1_3 := hx1_2.trans hx3
   have hW3 := hst.vworld_mono hW hx1_3
@@ -10889,18 +10954,17 @@ resume_proof verifier_bitwise_soundP_parts := by
   obtain ⟨G4, hG, hst4, hx4, hn4, hUnfoldSch⟩ :=
     verifier_unfolds_to_fix_soundP hst3 hW3 (hFM1.of_vext hx1_3_from1) (hXM1.of_vext hx1_3_from1)
       (cfootprint_of_vext hfootOp hx1_3) hkeptOp hheadOp hgvAv3 hgvNF3 hgvFoot3 hgvStr3 hrBody3
-      (by rw [hn3, hn2, hn1']; omega) l6 hunf
+      (by rw [hn3]; exact room (9 + 35) (by decide)) l6 hunf
   have hx1_4 := hx1_3.trans hx4
   have hx1_4_from1 := hx1_3_from1.trans hx4
   have hW4 := hst.vworld_mono hW hx1_4
   revert hG hst4 hx4 hn4 hUnfoldSch hx1_4 hx1_4_from1 hW4
 
 resume_proof verifier_bitwise_soundP_parts := by
-  dsimp only at hbsch hcall
   obtain ⟨G5, _, hB3, hst5, hx5, hn5, hBodyBeta, hOnFalseType, hOnFalseBeta, hRecLem⟩ :=
     verifier_bits_schemas_soundP hst4 hW4
       (hLM1.of_vext hx1_4_from1) (hFM1.of_vext hx1_4_from1) (hXM1.of_vext hx1_4_from1)
-      (hBM2.of_vext (hx3.trans hx4)) (by rw [hn4, hn3, hn2, hn1']; omega) l7 hbsch
+      (hBM2.of_vext (hx3.trans hx4)) (by rw [hn4, hn3]; exact room (9 + 35 + 47) (by decide)) l7 hbsch
   cases Option.some.inj hB3
   have hx1_5 := hx1_4.trans hx5
   have hx1_5_from1 := hx1_4_from1.trans hx5
@@ -10912,7 +10976,7 @@ finish_proof verifier_bitwise_soundP_parts := by
   obtain ⟨G6, _, hB4, hst6, hx6, hn6, hFApp, hDecCongr, hDecUnf, hAddCongr, hFType, hFEval⟩ :=
     verifier_bits_function_schemas_soundP hst5 hW5
       (hXM1.of_vext hx1_5_from1) (hBM2.of_vext hx2_5) (hfn2.mono hx2_5)
-      (by rw [hn5, hn4, hn3, hn2, hn1']; omega) l8 hcall
+      (by rw [hn5, hn4, hn3]; exact room 100 (by decide)) l8 hcall
   cases Option.some.inj hB4
   exact ⟨G6, B, Lh, Fh, Xh, Bh, x.beq, modId, divId, addId, fnE, hG,
     rfl, hst6, hx1_5.trans hx6, by rw [hn6, hn5, hn4, hn3, hn2, hn1', hn1],

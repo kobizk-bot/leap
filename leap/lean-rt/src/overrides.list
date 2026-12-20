@@ -387,6 +387,7 @@ Lean.Compiler.LCNF.toposortDecls as LcnfToposortDecls
 _private.Lean.Compiler.LCNF.ExplicitBoxing.0.Lean.Compiler.LCNF.run as LcnfExplicitBoxingRun
 Leap.foldConstsResult._redArg as FoldConstsResult
 Lean.Expr.getUsedConstants as ExprUsedConstants
+Lean.Expr.getUsedConstantsAsSet as ExprUsedConstantsAsSet
 Lean.parseImports' as ParseImports
 _private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.mergeGroup._at_.Lean.Meta.DiscrTree.ofModuleRoots._at_.Lean.Meta.SimpModuleSummary.addImported.spec_8.spec_13._lam_0 as DiscrTreeMergeGroupSimpLam
 _private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.mergeTries._at_._private.Lean.Meta.DiscrTree.Basic.0.Lean.Meta.DiscrTree.mergeGroup._at_.Lean.Meta.DiscrTree.ofModuleRoots._at_.Lean.Meta.SimpModuleSummary.addImported.spec_8.spec_13.spec_14 as DiscrTreeMergeTriesSimp

@@ -1163,6 +1163,7 @@ impl<'a> ConstSection<'a> {
         let mut out = Vec::new();
         let mut stack = vec![root];
         while let Some(i) = stack.pop() {
+            crate::units::unit(crate::units::Path::Traverse);
             if !nodes.insert(i) { continue; }
             let n = match self.expr_node(i).view() {
                 E::Const(n, _) => n,
@@ -1634,7 +1635,13 @@ mod tests {
         let Kind::Thm { value, .. } = sec.decode_const(0, Some(0), &mut sink, &mut memo).kind else { unreachable!() };
         let root = value.source().unwrap().1;
         let before = reader.ex.persisted_len();
-        assert_eq!(sec.used_constants(root, &mut sink, &mut memo), expected);
+        // Six distinct nodes and one hit on the shared projection, on both cold and warm name tables.
+        for _ in 0..2 {
+            let visits = || crate::units::by_path()[crate::units::Path::Traverse as usize];
+            let start = visits();
+            assert_eq!(sec.used_constants(root, &mut sink, &mut memo), expected);
+            assert_eq!(visits() - start, 7);
+        }
         assert_eq!(reader.ex.persisted_len(), before);
     }
 

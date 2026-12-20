@@ -2434,6 +2434,7 @@ impl<H: Host> Rt<H> {
                 self.externs_reached.insert(g);
             }
         }
+        self.project_constant_folds(f, &mut tree);
         let mut inlined = Vec::new();
         if !self.trace {
             crate::inline::inline(&mut tree, &mut |g| {
@@ -2442,18 +2443,6 @@ impl<H: Host> Rt<H> {
                 b
             });
         }
-        crate::ir::project_constant_folds(&mut tree, |g| {
-            let mut name = self.fns[g as usize].name();
-            for component in ["_redArg", "fold", "FoldConstsImpl", "Expr", "Lean"] {
-                let (part, pre) = str_part(name)?;
-                if part != component.as_bytes() { return None; }
-                name = pre;
-            }
-            if !matches!(name.view(), NameView::Anonymous) { return None; }
-            // The helper's own IR is the fallback for ordinary expressions and nonempty states.
-            let result = self.find_str("Leap.foldConstsResult._redArg")?;
-            (f != result && self.fns[result as usize].host).then_some(result)
-        });
         let lits = if self.prepared.is_some() { crate::prepared::literals(&tree) } else { Vec::new() };
         let bi = |g: u32| self.builtin(g);
         let p = flatten(f, tree, &bi);
@@ -2461,6 +2450,17 @@ impl<H: Host> Rt<H> {
             self.record_prepared(f, &p, &decoded, &inlined, &lits);
         }
         p
+    }
+
+    // Recognize a fold in the function that projects its accumulator, before inlining can
+    // expand the fold into a call to visit. The same applies to a body used for inlining.
+    fn project_constant_folds(&self, f: u32, code: &mut Code) {
+        crate::ir::project_constant_folds(code, |g| {
+            if !crate::ir::is_constant_fold(self.fns[g as usize].name()) { return None; }
+            let result = self.find_str(crate::ir::FOLD_RESULT)?;
+            // The helper's own body serves ordinary expressions and nonempty states.
+            (f != result && self.fns[result as usize].host).then_some(result)
+        });
     }
 
     fn cached_code(&mut self, f: u32) -> &'static Prog {
@@ -2651,7 +2651,8 @@ impl<H: Host> Rt<H> {
             }
         }
         let head = self.fns[g as usize].head.as_ref().unwrap().clone();
-        let code = decode_code(&head, &mut Res(self));
+        let mut code = decode_code(&head, &mut Res(self));
+        self.project_constant_folds(g, &mut code);
         if calls(&code.body, g) || code.jps.iter().any(|j| calls(&j.body, g)) {
             return None;
         }
@@ -4552,6 +4553,47 @@ mod tests {
         rt.fns[f as usize].code = Some(p);
         if np > 0 { rt.entry[f as usize] = Entry::Ir(p); }
         f
+    }
+
+    #[test]
+    fn discarded_fold_state_is_recognized_before_inlining() {
+        use crate::ir::{Expr, Instr, FOLD_RESULT};
+        use crate::views::{IrArg, IrDecl, IrDeclInfo, IrExpr, IrFnBody, IrParam, IrType, Name};
+        let mut rt = Rt::new(TestHost);
+        let id = Obj::<crate::view::Nat>::small;
+        let decl = |name, body| {
+            let params = Obj::array_of((0..4).map(|x| Obj::<IrParam>::new(id(x), false, Obj::<IrType>::object())));
+            let info = Obj::<IrDeclInfo>::new(Obj::none(), id(0), id(1));
+            Obj::<IrDecl>::fdecl(Obj::<Name>::of_str(name), params, Obj::<IrType>::object(), body, info)
+        };
+        let call = |name| Obj::<IrExpr>::fap(name, Obj::array_of((0..4).map(|x| Obj::<IrArg>::var(id(x)))));
+        let ret = |x| Obj::<IrFnBody>::ret(Obj::<IrArg>::var(id(x)));
+        let name = "Lean.Expr.FoldConstsImpl.fold._redArg";
+        // An inlineable wrapper around the recursive visit, as in Lean's fold.
+        let fold = decl(name, Obj::<IrFnBody>::vdecl(id(4), Obj::<IrType>::object(),
+            call(Obj::<Name>::of_str("visit")), ret(4)));
+        rt.add_ir_decl(fold.borrow());
+        let project = |f| {
+            let done = Obj::<IrFnBody>::dec(id(4), id(1), true, false, ret(5));
+            let keep = Obj::<IrFnBody>::inc(id(5), id(1), false, false, done);
+            let fst = Obj::<IrFnBody>::vdecl(id(5), Obj::<IrType>::object(), Obj::<IrExpr>::proj(id(0), id(4)), keep);
+            Obj::<IrFnBody>::vdecl(id(4), Obj::<IrType>::object(), call(f), fst)
+        };
+        rt.add_ir_decl(decl("caller", project(Obj::<Name>::of_str(name))).borrow());
+        let caller = rt.find_str("caller").unwrap();
+        let wrapper = rt.find_str(name).unwrap();
+        assert!(rt.inline_body_of(wrapper).is_some());
+        assert_eq!(rt.inline_body_of(caller).unwrap().body.instrs.len(), 4);
+        let result = rt.fun_id_of(Obj::<Name>::of_str(FOLD_RESULT).borrow());
+        rt.fns[result as usize].host = true;
+        let body = rt.inline_body_of(caller).unwrap();
+        assert!(matches!(&body.body.instrs[..], [Instr::VDecl(_, _, Expr::Fap(g, _))] if *g == result));
+        assert!(matches!(rt.code(caller).ops[0], Op::Tail { f, .. } if f == result));
+
+        let other = crate::name::mk_str(Obj::<Name>::anonymous_impl(), name);
+        rt.add_ir_decl(decl("other", project(other)).borrow());
+        let other = rt.find_str("other").unwrap();
+        assert_eq!(rt.inline_body_of(other).unwrap().body.instrs.len(), 4);
     }
 
     #[test]
