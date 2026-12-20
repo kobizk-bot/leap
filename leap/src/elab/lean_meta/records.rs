@@ -206,7 +206,7 @@ const FIXED_NON_DYNAMIC_EXTS: &[&str] = &[
 pub(super) const RECORD_BUCKET_COUNT: usize = 45;
 const DYNAMIC_RECORD_BUCKET: u8 = 44;
 
-/// Map a persistent extension name to its record target bucket (`0..43` for fixed extensions, `43` for dynamic simp/grind).
+/// Map a persistent extension name to its record target bucket (`0..44` for fixed extensions, `44` for dynamic simp/grind).
 pub(super) fn ext_record_bucket(ext: &str) -> u8 {
     match FIXED_NON_DYNAMIC_EXTS.iter().position(|&e| e == ext) {
         Some(idx) => idx as u8,

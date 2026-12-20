@@ -1227,6 +1227,7 @@ impl Clone for Info {
             backward_defeq: self.backward_defeq.clone(),
             wf_rec: self.wf_rec.clone(),
             partial_fixpoint: self.partial_fixpoint.clone(),
+            method_specs: self.method_specs.clone(),
             // The memo of module views belongs to the run, not to a saved environment.
             views: Default::default(),
             in_lane: self.in_lane,

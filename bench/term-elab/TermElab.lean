@@ -968,7 +968,8 @@ def emitConstant (o : MetaOut) (n : Name) : CoreM Unit := do
 /-- The `@[method_specs]` entries of module `i`, from the private `methodSpecsAttr` found by name. -/
 unsafe def methodSpecsEntriesImpl (env : Environment) (i : ModuleIdx) : IO (Array (Name × MethodSpecsAttrData)) := do
   let name := Name.mkNum `_private.Lean.Meta.MethodSpecs 0 ++ `Lean.methodSpecsAttr
-  let some ext := (← persistentEnvExtensionsRef.get).find? (·.name == name) | return #[]
+  let some ext := (← persistentEnvExtensionsRef.get).find? (·.name == name)
+    | throw <| IO.userError s!"no extension {name}"
   return (ext.getModuleEntries env i).map fun e => unsafeCast e
 
 @[implemented_by methodSpecsEntriesImpl]

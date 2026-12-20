@@ -295,7 +295,7 @@ impl<'a> Encoder<'a> {
                 self.body.push(39); self.name(*set); self.name(*fun_cc); self.opt_name(*scope);
             }
             Record::MethodSpecs { name, class, private_specs } => {
-                self.body.push(40); self.name(*name); self.name(*class); self.bool(*private_specs);
+                self.body.push(41); self.name(*name); self.name(*class); self.bool(*private_specs);
             }
         }
     }
@@ -546,11 +546,11 @@ impl<'a> Decoder<'a> {
                 symbols: self.values()?, level_params: self.names()?, scope: self.opt_name()?,
             },
             39 => Record::GrindFunCC { set: self.name()?, fun_cc: self.name()?, scope: self.opt_name()? },
-            40 => Record::MethodSpecs { name: self.name()?, class: self.name()?, private_specs: self.bool()? },
             40 => Record::Instance {
                 name: self.name()?, class: self.opt_name()?, priority: self.instance_priority()?,
                 synth_order: self.u32s()?, scope: self.opt_name()?, keys: self.strings()?,
             },
+            41 => Record::MethodSpecs { name: self.name()?, class: self.name()?, private_specs: self.bool()? },
             k => return Err(format!("unknown binary record kind {k}")),
         })
     }

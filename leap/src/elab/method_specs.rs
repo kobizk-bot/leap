@@ -12,7 +12,7 @@ use crate::expr::{E, Expr};
 use crate::info::MethodSpecsAttr;
 use crate::meta::{Ex, msg_data::MsgData};
 use crate::name::Name;
-use crate::parse::stx::Syntax;
+use crate::syntax::Syntax;
 
 /// `MethodSpecsInfo`: the class, whether the specs are private, each field's implementation function and the
 /// theorems `∀ xs, opImpl xs = Cls.op … (inst xs)` over the instance's universe parameters.
