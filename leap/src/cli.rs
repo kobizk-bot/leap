@@ -4615,7 +4615,7 @@ impl Workspace {
         if hits.len() == unbuilt.len() && !any_required_iface_hit {
             let hits: Vec<(String, crate::build::user_cache::Entry, bool)> =
                 hits.into_iter().map(|(m, _, entry, is_iface)| (m, entry, is_iface)).collect();
-            cached_build(&cache, out, &hits);
+            cached_build(&cache, plan, out, &hits);
             if !is_deps && !unbuilt.is_empty() {
                 let n = unbuilt.len();
                 let noun = if n == 1 { "module" } else { "modules" };
@@ -7861,20 +7861,55 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
 
 /// The build in `out` of modules the user's cache has (`cached_artifacts`): each one's artifact in its store, its
 /// messages and its status row, as the build of a plan writes them for a module it takes from the cache.
-fn cached_build(cache: &crate::build::user_cache::UserCache, out: &Path, hits: &[(String, crate::build::user_cache::Entry, bool)]) {
+fn cached_build(
+    cache: &crate::build::user_cache::UserCache,
+    plan: &crate::build::plan::Plan,
+    out: &Path,
+    hits: &[(String, crate::build::user_cache::Entry, bool)],
+) {
     let store = out.join("artifacts");
     std::fs::create_dir_all(&store).unwrap_or_else(|e| fail(&format!("{}: {e}", store.display())));
+    let stand_ins: Vec<bool> = if hits.len() >= 4 && hits.iter().any(|(_, e, _)| e.stand_in.is_none()) {
+        crate::build::par::map(hits, |(_, entry, _)| crate::build::user_cache::stand_in(cache, entry))
+    } else {
+        hits.iter().map(|(_, entry, _)| crate::build::user_cache::stand_in(cache, entry)).collect()
+    };
+    let has_any_stand_in = stand_ins.iter().any(|&s| s);
+    let plan_imports: rustc_hash::FxHashMap<&str, &[crate::build::plan::Import]> = if has_any_stand_in {
+        plan.modules.iter().map(|m| (m.name.as_str(), m.imports.as_slice())).collect()
+    } else {
+        Default::default()
+    };
+    let mut on_stand_ins: rustc_hash::FxHashSet<&str> = Default::default();
     let mut status = String::new();
-    for (m, entry, is_iface) in hits {
+    for ((m, entry, is_iface), is_stand_in) in hits.iter().zip(stand_ins) {
         cache.fetch(&entry.artifact, &store);
         if !entry.messages.is_empty() {
             let file = out.join(format!("{m}.messages"));
             std::fs::write(&file, &entry.messages).unwrap_or_else(|e| fail(&format!("{}: {e}", file.display())));
         }
-        let mut row = serde_json::json!({"module": m, "status": "built", "artifact": crate::artifact::hex(&entry.artifact),
-            "cached": true, "onStandIns": false});
+        let upstream = has_any_stand_in
+            && plan_imports
+                .get(m.as_str())
+                .is_some_and(|imps| imps.iter().any(|i| on_stand_ins.contains(i.module.as_str())));
+        if is_stand_in || upstream {
+            on_stand_ins.insert(m.as_str());
+        }
+        let mut row = serde_json::json!({
+            "module": m,
+            "status": "built",
+            "artifact": crate::artifact::hex(&entry.artifact),
+            "cached": true,
+            "onStandIns": upstream,
+        });
+        if is_stand_in {
+            row["olean"] = serde_json::json!(true);
+        }
         if *is_iface {
             row["ifaceHit"] = serde_json::json!(true);
+        }
+        if let Some(d) = entry.self_digests {
+            row["selfDigests"] = serde_json::to_value(d).expect("selfDigests json");
         }
         status.push_str(&format!("{row}\n"));
     }
@@ -13167,5 +13202,145 @@ package dep
                 "Isolated".to_owned(),
             ]
         );
+    }
+
+    #[test]
+    fn cached_build_preserves_olean_and_propagates_on_stand_ins() {
+        let dir = std::env::temp_dir().join(format!("leap-cached-build-provenance-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache_dir = dir.join("cache");
+        let out_dir = dir.join("out");
+        let cache = crate::build::user_cache::UserCache::open_in(cache_dir, None);
+
+        let store_art = |name: &str, origin: crate::artifact::Origin, tag: &[u8]| -> crate::artifact::Hash {
+            let hdr = crate::artifact::Header {
+                module: name.into(),
+                origin,
+                base: [0; 32],
+                direct: Vec::new(),
+            };
+            crate::artifact::store(
+                cache.store(),
+                &hdr,
+                &[],
+                &[(crate::artifact::Section::Constants, tag)],
+            )
+            .expect("store test artifact")
+        };
+
+        let mk_mod = |name: &str, imports: &[&str]| crate::build::plan::Module {
+            name: name.into(),
+            file: dir.join(format!("{name}.lean")),
+            package: Some("test".into()),
+            module: false,
+            imports: imports
+                .iter()
+                .map(|m| crate::build::plan::Import {
+                    module: (*m).into(),
+                    import_all: false,
+                    is_exported: true,
+                    is_meta: false,
+                })
+                .collect(),
+            settings: serde_json::value::RawValue::from_string("[]".into()).unwrap(),
+            precompile: false,
+            warnings: Vec::new(),
+            olean: None,
+            lean_args: Vec::new(),
+            weak_lean_args: Vec::new(),
+            server_options: None,
+            skip_stock_olean: false,
+            cli_defines: Vec::new(),
+            raw_lean: false,
+            by_src_owner: false,
+        };
+        let mk_entry = |artifact: crate::artifact::Hash, stand_in: Option<bool>| crate::build::user_cache::Entry {
+            artifact,
+            messages: String::new(),
+            reads: Vec::new(),
+            missing_reads: Vec::new(),
+            stock_files: Vec::new(),
+            path_dependent: false,
+            has_external_abs: false,
+            stand_in,
+            self_digests: Some(crate::build::interface::SelfDigests::opaque(artifact)),
+        };
+
+        // Graph:
+        // - Clean: Origin::Built (no stand-ins)
+        // - StandInRoot: Origin::StandIn (cached with stand_in: None to test artifact header fallback)
+        // - StandInOnStandIn: Origin::StandIn importing StandInRoot
+        // - DirectImporter: Origin::Built importing StandInRoot
+        // - TransitiveIface: Origin::Built (ifaceHit) importing DirectImporter
+        let h_clean = store_art("Clean", crate::artifact::Origin::Built, b"clean");
+        let h_si_root = store_art("StandInRoot", crate::artifact::Origin::StandIn, b"si-root");
+        let h_si_child = store_art("StandInOnStandIn", crate::artifact::Origin::StandIn, b"si-child");
+        let h_direct = store_art("DirectImporter", crate::artifact::Origin::Built, b"direct");
+        let h_trans = store_art("TransitiveIface", crate::artifact::Origin::Built, b"trans");
+
+        let plan = super::Plan {
+            root: Some("test".into()),
+            targets: Vec::new(),
+            modules: vec![
+                mk_mod("Clean", &[]),
+                mk_mod("StandInRoot", &[]),
+                mk_mod("StandInOnStandIn", &["StandInRoot"]),
+                mk_mod("DirectImporter", &["StandInRoot"]),
+                mk_mod("TransitiveIface", &["DirectImporter"]),
+            ],
+            env: Vec::new(),
+            natives: Vec::new(),
+            leap_only: false,
+            olean_only: false,
+            custom_targets: Vec::new(),
+            elab_only_targets: Vec::new(),
+            native_files: None,
+            root_lean_options: None,
+            root_lean_args: Vec::new(),
+            more_global_server_args: Vec::new(),
+            root_server_options: None,
+        };
+        let hits = vec![
+            ("Clean".into(), mk_entry(h_clean, Some(false)), false),
+            ("StandInRoot".into(), mk_entry(h_si_root, None), false),
+            ("StandInOnStandIn".into(), mk_entry(h_si_child, Some(true)), false),
+            ("DirectImporter".into(), mk_entry(h_direct, Some(false)), false),
+            ("TransitiveIface".into(), mk_entry(h_trans, Some(false)), true),
+        ];
+
+        super::cached_build(&cache, &plan, &out_dir, &hits);
+
+        let rows: std::collections::HashMap<String, serde_json::Value> = std::fs::read_to_string(out_dir.join("status.jsonl"))
+            .expect("status.jsonl")
+            .lines()
+            .map(|l| {
+                let v: serde_json::Value = serde_json::from_str(l).expect("status row json");
+                (v["module"].as_str().unwrap().to_owned(), v)
+            })
+            .collect();
+
+        assert_eq!(rows["Clean"]["cached"], true);
+        assert!(rows["Clean"].get("olean").is_none());
+        assert_eq!(rows["Clean"]["onStandIns"], false);
+        assert!(rows["Clean"].get("selfDigests").is_some());
+
+        assert_eq!(rows["StandInRoot"]["cached"], true);
+        assert_eq!(rows["StandInRoot"]["olean"], true);
+        assert_eq!(rows["StandInRoot"]["onStandIns"], false);
+
+        assert_eq!(rows["StandInOnStandIn"]["cached"], true);
+        assert_eq!(rows["StandInOnStandIn"]["olean"], true);
+        assert_eq!(rows["StandInOnStandIn"]["onStandIns"], true);
+
+        assert_eq!(rows["DirectImporter"]["cached"], true);
+        assert!(rows["DirectImporter"].get("olean").is_none());
+        assert_eq!(rows["DirectImporter"]["onStandIns"], true);
+
+        assert_eq!(rows["TransitiveIface"]["cached"], true);
+        assert_eq!(rows["TransitiveIface"]["ifaceHit"], true);
+        assert!(rows["TransitiveIface"].get("olean").is_none());
+        assert_eq!(rows["TransitiveIface"]["onStandIns"], true);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

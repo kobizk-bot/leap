@@ -61,10 +61,19 @@ cp -r "$w/base" "$w/convert"
 build convert "$w/convert"; code=$?
 n=$(converted "$w/convert")
 s=$(date +%s%N); HOME_NAME=convert build convert-again "$w/convert"; again=$?; ms=$(( ($(date +%s%N) - s) / 1000000 ))
+# Fully cached rebuild over stock conversions preserves `olean` and `onStandIns` provenance.
+python3 - "$w/convert/.lake/leap/build/status.jsonl" <<'PY'
+import json, sys
+rows = {r["module"]: r for r in map(json.loads, open(sys.argv[1]))}
+assert rows["Tiny.A"].get("cached") is True and rows["Tiny.A"].get("olean") is True and rows["Tiny.A"].get("onStandIns") is False, rows["Tiny.A"]
+assert rows["Tiny.B"].get("cached") is True and rows["Tiny.B"].get("olean") is True and rows["Tiny.B"].get("onStandIns") is True, rows["Tiny.B"]
+assert rows["Tiny"].get("cached") is True and rows["Tiny"].get("olean") is True and rows["Tiny"].get("onStandIns") is True, rows["Tiny"]
+PY
+conv_prov=$?
 # Lake's log of the stock build is replayed: Tiny.B's `#eval`.
 grep -q "info: Tiny/B.lean:.*55" "$out/convert.log"; replayed=$?
-[ $code = 0 ] && [ "$n" = 3 ] && [ $replayed = 0 ] && [ $again = 0 ] && ! grep -q "Built Tiny" "$out/convert-again.log"
-row convert $(( $? == 0 )) "exit $code, $n of 3 converted, messages $([ $replayed = 0 ] && echo replayed || echo missing); rebuild exit $again in $ms ms"
+[ $code = 0 ] && [ "$n" = 3 ] && [ $replayed = 0 ] && [ $again = 0 ] && [ $conv_prov = 0 ] && ! grep -q "Built Tiny" "$out/convert-again.log"
+row convert $(( $? == 0 )) "exit $code, $n of 3 converted, messages $([ $replayed = 0 ] && echo replayed || echo missing); rebuild exit $again prov $conv_prov in $ms ms"
 # `--no-olean` over the conversions the cache kept (against a snapshot of `home-convert` before `edit`):
 # every module built by leap, none taken from the cache.
 cp -a "$w/home-convert" "$w/home-no-olean"
@@ -78,8 +87,32 @@ rm -rf "$w/home-no-olean"
 echo '-- an edit' >> "$w/convert/Tiny/B.lean"
 s=$(date +%s%N); HOME_NAME=convert build edit "$w/convert"; code=$?; ms=$(( ($(date +%s%N) - s) / 1000000 ))
 b=$(grep -h '"module":"Tiny.B"' "$w/convert"/.lake/leap/*/status.jsonl)
-[ $code = 0 ] && ! grep -q "Converting" "$out/edit.log" && [[ $b == *'"status":"built"'* && $b != *'"olean":true'* ]]
-row edit $(( $? == 0 )) "exit $code in $ms ms; $(grep -c Converting "$out/edit.log") Converting lines; Tiny.B: ${b:0:80}"
+cp "$w/convert/.lake/leap/build/status.jsonl" "$w/convert/edit-status.jsonl"
+# Fully cached rebuild with no edits preserves identical artifacts, `olean` on Tiny.A, and `onStandIns` on Tiny.B/Tiny.
+HOME_NAME=convert build edit-again "$w/convert"; edit_again=$?
+cp "$w/convert/.lake/leap/build/status.jsonl" "$w/convert/edit-again-status.jsonl"
+# Partial rebuild editing only Tiny.lean leaves both Tiny.A (olean) and Tiny.B (source-built importer) cached in Zygote.
+echo '-- root edit' >> "$w/convert/Tiny.lean"
+HOME_NAME=convert build edit-root "$w/convert"; edit_root=$?
+python3 - "$w/convert/edit-status.jsonl" "$w/convert/edit-again-status.jsonl" "$w/convert/.lake/leap/build/status.jsonl" <<'PY'
+import json, sys
+r1 = {r["module"]: r for r in map(json.loads, open(sys.argv[1]))}
+r2 = {r["module"]: r for r in map(json.loads, open(sys.argv[2]))}
+r3 = {r["module"]: r for r in map(json.loads, open(sys.argv[3]))}
+for m in ("Tiny.A", "Tiny.B", "Tiny"):
+    assert r1[m]["artifact"] == r2[m]["artifact"], (m, r1[m], r2[m])
+    assert bool(r1[m].get("olean")) == bool(r2[m].get("olean")), (m, r1[m], r2[m])
+    assert r1[m].get("onStandIns") == r2[m].get("onStandIns"), (m, r1[m], r2[m])
+assert r2["Tiny.A"].get("cached") is True and r2["Tiny.A"].get("olean") is True and r2["Tiny.A"].get("onStandIns") is False, r2["Tiny.A"]
+assert r2["Tiny.B"].get("cached") is True and "olean" not in r2["Tiny.B"] and r2["Tiny.B"].get("onStandIns") is True, r2["Tiny.B"]
+assert r2["Tiny"].get("cached") is True and "olean" not in r2["Tiny"] and r2["Tiny"].get("onStandIns") is True, r2["Tiny"]
+assert r3["Tiny.A"].get("cached") is True and r3["Tiny.A"].get("olean") is True and r3["Tiny.A"].get("onStandIns") is False, r3["Tiny.A"]
+assert r3["Tiny.B"].get("cached") is True and "olean" not in r3["Tiny.B"] and r3["Tiny.B"].get("onStandIns") is True, r3["Tiny.B"]
+assert "olean" not in r3["Tiny"] and r3["Tiny"].get("onStandIns") is True, r3["Tiny"]
+PY
+edit_prov=$?
+[ $code = 0 ] && [ $edit_again = 0 ] && [ $edit_root = 0 ] && [ $edit_prov = 0 ] && ! grep -q "Converting" "$out/edit.log" && [[ $b == *'"status":"built"'* && $b != *'"olean":true'* ]]
+row edit $(( $? == 0 )) "exit $code/$edit_again/$edit_root prov $edit_prov in $ms ms; $(grep -c Converting "$out/edit.log") Converting lines; Tiny.B: ${b:0:80}"
 rm -rf "$w/convert" "$w/home-convert"
 
 # The mixing rule, over an import leap built: bench/gate/stock-olean/mix's Mix.A built by leap alone, then the rest

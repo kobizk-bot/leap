@@ -274,7 +274,7 @@ impl UserCache {
     }
 
     /// The cache in `root`, its entries looked up in `base` instead when a run caches apart from its read-only home cache.
-    pub(super) fn open_in(root: PathBuf, base: Option<PathBuf>) -> UserCache {
+    pub(crate) fn open_in(root: PathBuf, base: Option<PathBuf>) -> UserCache {
         let (store, index, modules, stamps_dir) = (root.join("artifacts"), root.join("index"), root.join("modules"), root.join("file-stamps"));
         for dir in [&store, &index, &modules] {
             std::fs::create_dir_all(dir).unwrap_or_else(|e| super::output::fatal(format_args!("create cache {}", dir.display()), e));
