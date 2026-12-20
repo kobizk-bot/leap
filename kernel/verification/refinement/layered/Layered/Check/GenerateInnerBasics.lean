@@ -289,7 +289,7 @@ private theorem computationTelescopeLoop {α : Type}
   cases nv with
   | Pi a b =>
     obtain ⟨node, cell⟩ := rawTermDenotes_cell hraw
-    have hn : node = .Pi a b := view_node_cell hview cell
+    have hn : node = .Pi a b := view_node_cell outer.store.terms.store.packed outer.store.terms.store.extra hview cell
     subst node
     obtain ⟨_, rawB, rfl, denA, denB⟩ := raw_inv cell hraw
     obtain ⟨⟨dom, t⟩, substRun, run⟩ := bind_eq_ok run
@@ -614,7 +614,7 @@ private theorem computationRulePost {app : inductive.RecursorApp} {rule : env.Ru
           G2 Δ p2.inv p2.outer present (by simp [RuleHandles, alloc.vec.Vec.new])
         have post := (p1.trans p2).trans p3
         obtain ⟨⟨_, retargs⟩, spine, run⟩ := bind_eq_ok run
-        obtain ⟨packed, _, retOK⟩ := terms_spine_spec hcty spine
+        obtain ⟨packed, _, retOK⟩ := terms_spine_spec post.outer.store.terms.store.packed post.outer.store.terms.store.extra hcty spine
         obtain ⟨retSlice, retRead, run⟩ := bind_eq_ok run
         split at run
         · obtain ⟨_, -, run⟩ := bind_eq_ok run
@@ -754,11 +754,11 @@ private theorem computationMajorLevels {t : term.Terms} {head majorName : U32}
   · simp only [Bool.false_eq_true, ↓reduceIte] at hargs
     obtain ⟨raw, den⟩ := present
     obtain ⟨node, cell⟩ := rawTermDenotes_cell den
-    obtain ⟨p, ls, us, packed, constLs, argsOf, rfl, _⟩ := view_node_cell hview cell
+    obtain ⟨p, ls, us, packed, constLs, argsOf, rfl, _⟩ := view_node_cell store.terms.store.packed store.terms.store.extra hview cell
     unfold scope_backend.Storage.const_universe_args at hargs
     simp only [lift, bind_ok] at hargs
     obtain ⟨p', hp', hargs⟩ := bind_eq_ok hargs
-    have read := arenaCell_of_index (α := scope_backend.PackedNode) hp'
+    have read := store.terms.store.packed.arenaCell_of_packed_uncached hp'
     rw [cast_usize_val, packed] at read
     cases Option.some.inj read
     rw [const_universe_args_spec store.terms.store.level_args store.terms.store.levelArgsBound constLs hargs,
@@ -833,7 +833,7 @@ private theorem computationRecursorPost {ck ck' : check.Checker} {d : env.Decl}
         obtain ⟨raw, den⟩ := p4.outer.store.terms.decodes arrow hArrow
         obtain ⟨rawMajor, _, _, denMajor, _⟩ := raw_inv cell den
         obtain ⟨⟨major, args⟩, spine, run⟩ := bind_eq_ok run
-        obtain ⟨argsPacked, majorDen, argsDen⟩ := terms_spine_spec denMajor spine
+        obtain ⟨argsPacked, majorDen, argsDen⟩ := terms_spine_spec post.outer.store.terms.store.packed post.outer.store.terms.store.extra denMajor spine
         simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at run
         obtain ⟨node, view, run⟩ := bind_eq_ok run
         cases node <;> try

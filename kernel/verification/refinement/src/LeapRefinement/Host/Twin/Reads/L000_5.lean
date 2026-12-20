@@ -8,8 +8,6 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_5 Kernel.parse.Input.clique_complete
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_5 Kernel.parse.Input.dispatch_batch.closure_2.Insts.CoreOpsFunctionFnMutTupleUsizeMutexPairUsizeUsize.call_mut
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_5 Kernel.parse.Input.get_level
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_5 Kernel.parse.Input.join_abandoned_loop
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_5 Kernel.parse.Input.name_text
@@ -20,4 +18,6 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_5 Kernel.parse.artifa
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_5 Kernel.parse.artifact.installed_import
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_5 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0_loop1_loop1
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_5 Kernel.parse.checkers.pool
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_5 Kernel.parse.level_mask_of_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_5 Kernel.parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_mut
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L000_5

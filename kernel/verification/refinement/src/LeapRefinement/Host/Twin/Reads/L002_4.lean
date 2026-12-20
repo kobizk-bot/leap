@@ -3,28 +3,27 @@ module
 
 public import LeapRefinement.Host.Twin.Bodies.L002_4
 public import LeapRefinement.Host.ReadsWithin
-public import LeapRefinement.Host.Twin.Reads.L000_1
 public import LeapRefinement.Host.Twin.Reads.L000_6
-public import LeapRefinement.Host.Twin.Reads.L001_1
-public import LeapRefinement.Host.Twin.Reads.L001_3
+public import LeapRefinement.Host.Twin.Reads.L000_7
+public import LeapRefinement.Host.Twin.Reads.L000_8
 public import LeapRefinement.Host.Twin.Reads.L001_4
 public import LeapRefinement.Host.Twin.Reads.L001_5
-public import LeapRefinement.Host.Twin.Reads.L001_8
+public import LeapRefinement.Host.Twin.Reads.L001_6
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_4 Kernel.parse.Input.mutual_definitions.closure_3.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_4 Kernel.parse.artifact.InstalledRows.from_owned
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_4 Kernel.parse.artifact.ResolvedImports.new
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_4 Kernel.parse.artifact.arena.Encoder.name
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_4 Kernel.parse.artifact.imported_declaration
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_4 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_4 Kernel.parse.artifact.manifest.read_references_loop
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_4 Kernel.parse.check_level_masks_loop
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_4 Kernel.parse.ns_lex_order
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_4 Kernel.parse.pages.trim
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_4 Kernel.parse.query.check_levels_loop0_loop0
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_4 Kernel.parse.views.Input.check_dependency_visibility
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_4 Kernel.parse.views.Input.declared
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_4 Kernel.parse.views.Input.resolve_unexposed
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_4 Kernel.parse.views.Input.spelling
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_4 Kernel.parse.views.ModuleViews.opaque_mask
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_4 Kernel.parse.views.ModuleViews.pop_ready
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_4 Kernel.parse.views.ModuleViews.push_ready
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_4 Kernel.parse.views.ModuleViews.restore_partial_definitions
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_4 Kernel.parse.views.ModuleViews.select_partial_axioms
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_4 Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_4 Kernel.parse.views.bootstrap.Input.restore_bootstrap_module
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_4 Kernel.parse.views.has_copy_component
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L002_4 Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.bound
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L002_4

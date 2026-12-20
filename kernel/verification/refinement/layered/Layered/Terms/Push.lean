@@ -1213,7 +1213,9 @@ theorem free_variable_spec {sc : scope_backend.Storage} {var : U32}
               · cases Sum.inr.inj (Result.ok_injective hs2)
                 subst hb
                 have hk := packedKind_eq_true hbk
-                have hcell := arenaCell_of_tryGet (a := sc.packed) ho1
+                have hcell : arenaCell sc.packed (UScalar.cast .Usize idx).val = some pk := by
+                  rw [hwf.packed.try_packed_uncached_eq] at ho1
+                  exact Result.ok_injective ho1
                 rw [cast_usize_val] at hcell
                 refine ⟨hwf, .refl _, ⟨_, ?_, NodeSame.refl _⟩, fun k h1 h2 => by omega⟩
                 rw [termCell_eq, hcell]
@@ -1286,7 +1288,7 @@ theorem same_packed_loop_spec {s : scope_backend.Storage} {pn : scope_backend.Pa
       rw [usize_wrapping_add_val _ _ (by rw [h1]; omega), h1]
     obtain ⟨x, hx, h⟩ := bind_eq_ok h
     obtain ⟨y, hy, h⟩ := bind_eq_ok h
-    have hcx := arenaCell_of_index (a := s.level_args) hx
+    have hcx := hwf.arenaCell_of_level_args_uncached hx
     rw [h2] at hcx
     have hlt' := ArenaWF.some_lt hwf hcx
     have hyv := slice_index_usize_val hy
@@ -1399,8 +1401,7 @@ theorem same_const_pooled {S : scope_backend.Storage} {p : scope_backend.PackedN
     (hwf : TermStoreWF S) (hk : p.kind = .Const) (hpa : p.a = n)
     (hd : scope_backend.PackedNode.decode_const_levels p = ok (.Pooled off))
     (hsl : expr_ast.universe_args.UniverseArgs.as_slice us = ok sl)
-    (hi : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index U32.Insts.Leap_kernelStoragePageRecord
-      S.level_args off = ok i)
+    (hi : scope_backend.Storage.level_args_uncached S off = ok i)
     (hcast : lift (UScalar.cast .Usize i) = ok len) (hne : ¬ (len != sl.len) = true)
     (hloop : scope_backend.Storage.same_packed_loop S p (.Const n us) n us sl off off len 0#usize =
       ok (.inr val)) :
@@ -1409,7 +1410,7 @@ theorem same_const_pooled {S : scope_backend.Storage} {p : scope_backend.PackedN
   have hlen : len = UScalar.cast .Usize i := (Result.ok_injective hcast).symm
   have hlenv : len.val = sl.val.length := by simpa [Slice.len] using hne
   obtain ⟨h0, hw, hoff⟩ := dcl_pooled hd
-  have hci := arenaCell_of_index (a := S.level_args) hi
+  have hci := hwf.level_args.arenaCell_of_level_args_uncached hi
   have hofflt := ArenaWF.some_lt hwf.level_args hci
   have hbnd := hwf.levelArgsBound
   have hb0v : p.b.val ≠ 0 := fun hb => h0 (UScalar.eq_of_val_eq (by simpa using hb))
@@ -1459,7 +1460,7 @@ theorem same_packed_true {sc : scope_backend.Storage} {p : scope_backend.PackedN
       simp only [u32_array_eq, bind_ok] at h
       have heq := of_decide_eq_true (Result.ok_injective h)
       subst ha heq
-      have hx := arenaCell_of_index (a := sc.extra) harr
+      have hx := hwf.extra.arenaCell_of_extra_uncached harr
       rw [cast_usize_val] at hx
       first | exact let_dec hx | exact proj_dec hx
     · simp at h
@@ -1996,7 +1997,9 @@ theorem matches_hint_true {sc : scope_backend.Storage} {id : U32} {node : expr_a
     cases b with
     | false => cases Result.ok_injective h
     | true =>
-      have hcell := arenaCell_of_tryGet (a := sc.packed) ho
+      have hcell : arenaCell sc.packed (UScalar.cast .Usize id).val = some p := by
+        rw [hwf.packed.try_packed_uncached_eq] at ho
+        exact Result.ok_injective ho
       rw [cast_usize_val] at hcell
       obtain ⟨old, hold, hsame⟩ := same_packed_true hwf hb
       exact ⟨old, by rw [termCell_eq, hcell]; exact hold, hsame⟩

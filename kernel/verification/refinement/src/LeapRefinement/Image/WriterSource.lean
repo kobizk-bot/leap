@@ -28,11 +28,13 @@ namespace Leap.Image
 
 open Aeneas Aeneas.Std Result Leap.EndStatement
 
-/-- Record `i` of a cache family is in range, its page decodes, and its page start plus 64 is
+/-- Record `i` of a cache family is in range, its page decodes, and its page start plus `PAGE` is
 representable. -/
 def PageOK {T : Type} (inst : Kernel.storage.PageRecord T) (image : alloc.sync.Arc Kernel.flat.Image)
     (len : Usize) (i : Usize) : Prop :=
-  i.val < len.val ∧ i.val / 64 * 64 + 64 ≤ Usize.max ∧ ∃ vs, pageValues inst image len.val i.val = Result.ok vs
+  ∃ p : Usize, inst.PAGE = Result.ok p ∧ 0 < p.val ∧
+    i.val < len.val ∧ i.val / p.val * p.val + p.val ≤ Usize.max ∧
+    ∃ vs, pageValues inst p.val image len.val i.val = Result.ok vs
 
 /-- The layout an arena's reads agree on: materialized values within the base, the image prefix
 within the sealed part, and the whole arena within `usize` (`Base::get_with_tail` reads the tail

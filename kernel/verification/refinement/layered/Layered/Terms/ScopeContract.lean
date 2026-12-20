@@ -112,7 +112,7 @@ theorem store_bound {s : scope_backend.Storage} {e : U32} {t : RawTerm} {b : U64
   simp only [lift, bind_ok] at h
   obtain ⟨p, hp, h⟩ := bind_eq_ok h
   have hc : arenaCell s.packed e.val = some p := by
-    have := arenaCell_of_index (α := scope_backend.PackedNode) hp
+    have := hok.terms.store.packed.arenaCell_of_packed_uncached hp
     rwa [cast_usize_val] at this
   have hm := hok.terms.cells e p t hc hd
   rw [RawTerm.maxBound_eq_looseBound]
@@ -125,7 +125,7 @@ theorem store_bound {s : scope_backend.Storage} {e : U32} {t : RawTerm} {b : U64
     cases Result.ok_injective hmt
     simp only at h
     obtain ⟨-, w0, hw0, hwv, -⟩ := hm.wideBound hmax
-    have hcw := arenaCell_of_index (a := s.wide_masks) h
+    have hcw := hok.terms.store.wide_masks.arenaCell_of_wide_masks_uncached h
     rw [cast_usize_val, hw0] at hcw
     cases hcw
     omega
@@ -174,8 +174,10 @@ theorem save_subst_ok {s s' : scope_backend.Storage} {e v d r : U32} {te tv : Ra
       (∀ e' v' d' r', CacheHas c e' v' d' r' → CacheHas s.subst_cache e' v' d' r') →
       verified_cache.Cache.insert c (e, v, d) r = ok c1 → StoreOK L { s with subst_cache := c1 } := by
     intro c c1 hc hins
-    refine ⟨hok.terms.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl, ⟨hok.freeNames.sound, hok.freeNames.complete⟩, hok.abstracts, ?_, hok.blocks,
-      hok.values, hok.hints.of_arenas_extend ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩ le_rfl rfl rfl⟩
+    have hterms' : TermStoreOK L { s with subst_cache := c1 } :=
+      hok.terms.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    refine ⟨hterms', ⟨hok.freeNames.sound, hok.freeNames.complete⟩, hok.abstracts, ?_, hok.blocks,
+      hok.values, hok.hints.of_arenas_extend hok.terms.store hterms'.store ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩ le_rfl rfl rfl⟩
     intro e' v' d' r' hh
     rcases cache_insert_has hins hh with ⟨rfl, rfl, rfl, rfl⟩ | hold
     · exact ⟨te, tv, he, hv, hr⟩
@@ -198,8 +200,10 @@ theorem save_block_ok {s s' : scope_backend.Storage} {e d r : U32} {t : RawTerm}
   unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_block at h
   obtain ⟨c, hc, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  refine ⟨⟨hok.terms.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl, ⟨hok.freeNames.sound, hok.freeNames.complete⟩, hok.abstracts, hok.substs, ?_,
-    hok.values, hok.hints.of_arenas_extend ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩ le_rfl rfl rfl⟩, ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩, rfl⟩
+  have hterms' : TermStoreOK L { s with block_cache := c } :=
+    hok.terms.congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  refine ⟨⟨hterms', ⟨hok.freeNames.sound, hok.freeNames.complete⟩, hok.abstracts, hok.substs, ?_,
+    hok.values, hok.hints.of_arenas_extend hok.terms.store hterms'.store ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩ le_rfl rfl rfl⟩, ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩, rfl⟩
   intro e' d' r' hh
   rcases cache_insert_has hc hh with ⟨rfl, -, rfl, rfl⟩ | hold
   · exact ⟨t, args, he, hargs, hr⟩
@@ -227,7 +231,7 @@ def storeContract (L : verified_arena.Arena level_ast.Univ) (args : List RawTerm
   bound_spec hinv hd h := store_bound hinv.store hd h
   shape_spec := by
     intro s e t sh hinv hd h
-    obtain ⟨-, hsh⟩ := shape_at h
+    obtain ⟨-, hsh⟩ := shape_at hinv.store.terms.store.packed hinv.store.terms.store.extra h
     cases sh with
     | Rigid k =>
       obtain ⟨-, p, hp, hk⟩ := hsh

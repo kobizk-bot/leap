@@ -28,7 +28,7 @@ private noncomputable abbrev declMapContains :=
     (core.borrow.Borrow.Blanket U32) PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord
 
 private noncomputable abbrev twinInsertIfAbsent :=
-  Twin.Body.Kernel.storage.Map.insert_if_absent.i3395234245.LeapRefinement.Host.Twin.Bodies.L001_1
+  Twin.Body.Kernel.storage.Map.insert_if_absent.i3395234245.LeapRefinement.Host.Twin.Bodies.L001_0
 
 private theorem decl_map_insert_if_absent_src {m out : DeclMap} {inserted : Bool}
     {key : U32} {d : alloc.sync.Arc env.Decl} {o : Option InputId} {q rest : Cursor pureSignature}
@@ -38,7 +38,7 @@ private theorem decl_map_insert_if_absent_src {m out : DeclMap} {inserted : Bool
       ok ((inserted, out), rest)) :
     declMapInsertIfAbsent m key d = ok (inserted, out) := by
   dsimp only [twinInsertIfAbsent] at run
-  rw [Twin.Body.Kernel.storage.Map.insert_if_absent.i3395234245.LeapRefinement.Host.Twin.Bodies.L001_1.eq_body] at run
+  rw [Twin.Body.Kernel.storage.Map.insert_if_absent.i3395234245.LeapRefinement.Host.Twin.Bodies.L001_0.eq_body] at run
   dsimp only [declMapInsertIfAbsent]
   rw [storage.Map.insert_if_absent.eq_def]
   obtain ⟨step, choose, run⟩ := body_bind_lift_ok run
@@ -506,14 +506,26 @@ theorem synthetic.is_spelling_src {ev : env.Environment} {nm : U32}
     synthetic.is_spelling ev nm = ok out := by
   rw [Twin.Body.Kernel.synthetic.is_spelling.eq_body] at run
   rw [synthetic.is_spelling.eq_def]
-  obtain ⟨arena, arenaRun, run⟩ := body_bind_lift_ok run
-  have arenaEq : arena = ev.names := (Result.ok_injective arenaRun).symm
-  subst arena
   obtain ⟨i, castRun, run⟩ := body_bind_lift_ok run
-  obtain ⟨entry, _, read, run⟩ := body_bind_ok run
-  have sourceRead : verified_arena.Arena.try_get alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord
-      ev.names i = ok entry := arena_try_get_transfer .ArcStr names.base legal read
-  rw [arenaRun, bind_ok, castRun, bind_ok, sourceRead, bind_ok]
-  exact (body_lift_ok run).1
+  rw [castRun, bind_ok]
+  obtain ⟨a, ha, run⟩ := body_bind_lift_ok run
+  rw [ha, bind_ok]
+  obtain ⟨i1, hi1, run⟩ := body_bind_lift_ok run
+  rw [hi1, bind_ok]
+  by_cases hge : i ≥ i1
+  · replace run := (body_dite_pos hge).symm.trans run
+    simp only [hge, ↓reduceIte]
+    exact (body_lift_ok run).1
+  · replace run := (body_dite_neg hge).symm.trans run
+    simp only [hge, ↓reduceIte, bind_ok]
+    obtain ⟨arena, arenaRun, run⟩ := body_bind_lift_ok run
+    have haEq : a = ev.names := (Result.ok_injective ha).symm
+    have arenaEq : arena = ev.names := (Result.ok_injective arenaRun).symm
+    subst haEq; subst arenaEq
+    obtain ⟨er, _, read, run⟩ := body_bind_ok run
+    have sourceRead : storage.producer.Arena.get_uncached alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord
+        ev.names i = ok er := arena_get_uncached_transfer .ArcStr names.base legal read
+    rw [sourceRead, bind_ok]
+    exact (body_lift_ok run).1
 
 end Leap.Host.Transfer
