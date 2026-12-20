@@ -98,7 +98,7 @@ fn check_typed(en: &mut Engine<'_>, d: &Decl, value: Option<Expr>, theorem: bool
         let ok = match en.check_decl_value(value, d.ty) {
             Ok(true) => return Ok(()),
             Ok(false) => false,
-            Err(error @ Error::Unsupported(_)) => return Err(error),
+            Err(error @ (Error::Unsupported(_) | Error::Internal(_))) => return Err(error),
             Err(error) => {
                 // Re-run via standard path for exact structured diagnostic with source binders.
                 let vt = en.infer_term(true, value)?;
@@ -408,15 +408,22 @@ impl<'a> Checker<'a> {
                 let (head, arity) = self.en.t.head_arity(e);
                 match self.en.t.view_node(head) {
                     NodeView::Const(n, _) if arity == 1 && self.en.is_nat_succ(n) => false,
-                    NodeView::Const(n, _) => matches!(
-                        self.en.env.decls().get(&n).map(|d| &d.kind),
-                        Some(
-                            Kind::Inductive { .. }
-                                | Kind::Constructor { .. }
-                                | Kind::Axiom
-                                | Kind::Opaque
+                    NodeView::Const(n, _) => {
+                        // An imported axiom form has no delta step. A fully applied native operation
+                        // can still compute when its operands reduce to numerals.
+                        if self.en.context.is_opaque_def(n) && !(arity == 2 && self.en.context.is_hidden_native(n)) {
+                            return true;
+                        }
+                        matches!(
+                            self.en.env.decls().get(&n).map(|d| &d.kind),
+                            Some(
+                                Kind::Inductive { .. }
+                                    | Kind::Constructor { .. }
+                                    | Kind::Axiom
+                                    | Kind::Opaque
+                            )
                         )
-                    ),
+                    }
                     NodeView::Free(i) => self
                         .en
                         .locals()

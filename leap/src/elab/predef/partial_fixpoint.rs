@@ -512,7 +512,7 @@ impl<C: Core> Elab<C> {
             } else {
                 None
             };
-            let info = std::rc::Rc::new(EqnInfo {
+            let info = std::sync::Arc::new(EqnInfo {
                 decl_names: names.clone(),
                 non_rec: non_rec_name,
                 perms,
@@ -523,7 +523,7 @@ impl<C: Core> Elab<C> {
                 fix_eq,
             });
             for &nm in &names {
-                self.pf_eqn_infos.insert(nm, info.clone());
+                self.command.definitions.pf_eqn_infos.insert(nm, info.clone());
                 self.m.info_mut().partial_fixpoint.insert(nm);
                 self.pend_entry(crate::record::Record::Tag(crate::record::Tag::PartialFixpoint, nm));
             }
@@ -551,17 +551,17 @@ impl<C: Core> Elab<C> {
     /// `PartialFixpoint.eqnInfoExt` entry is the `partialFixpoint` record), read off its definition: one function
     /// whose fixed parameters come first, `fun xs => fix α inst F h` (`lfp_monotone` for a lattice), its value `F`
     /// applied to the function at `xs`.
-    pub(in crate::elab) fn pf_eqn_info(&mut self, c: Name) -> Option<std::rc::Rc<EqnInfo>> {
-        if let Some(info) = self.pf_eqn_infos.get(&c) {
+    pub(in crate::elab) fn pf_eqn_info(&mut self, c: Name) -> Option<std::sync::Arc<EqnInfo>> {
+        if let Some(info) = self.command.definitions.pf_eqn_infos.get(&c) {
             return Some(info.clone());
         }
         if !self.m.info().partial_fixpoint.contains(&c) {
             return None;
         }
         if let Some(info) = crate::elab::lean_meta::partial_fixpoint_eqn_info(self, c) {
-            let info = std::rc::Rc::new(info);
+            let info = std::sync::Arc::new(info);
             for &nm in &info.decl_names {
-                self.pf_eqn_infos.insert(nm, info.clone());
+                self.command.definitions.pf_eqn_infos.insert(nm, info.clone());
             }
             return Some(info);
         }
@@ -615,8 +615,8 @@ impl<C: Core> Elab<C> {
             })
         })();
         self.m.set_lctx(saved);
-        let info = std::rc::Rc::new(r?);
-        self.pf_eqn_infos.insert(c, info.clone());
+        let info = std::sync::Arc::new(r?);
+        self.command.definitions.pf_eqn_infos.insert(c, info.clone());
         Some(info)
     }
 

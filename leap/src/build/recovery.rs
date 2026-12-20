@@ -1,5 +1,6 @@
 //! Restart a file build after a module crashes. Replaying in a fresh process reconstructs the
 //! kernel, parser and elaborator state before installing the failed module's checked stand-in.
+use super::output::{self, Required};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -15,7 +16,8 @@ const RECOVERY: &str = "LEAP_BUILD_RECOVERY";
 /// The environment variables that make a build process a lane of another build (its stripe, the shared checkpoint
 /// store, its recovery directory and its kernel worker), which a lane sets for itself and its Lean code reads, and a
 /// dependency run sets for its build (the checkpoint store).
-pub(crate) const LANE_VARIABLES: [&str; 5] = ["LEAP_BUILD_STRIPE", "LEAP_BUILD_CHECKPOINTS", RECOVERY, "LEAP_BUILD_KERNEL", "LEAP_BUILD_MODULE"];
+pub(crate) const LANE_VARIABLES: [&str; 6] =
+    ["LEAP_BUILD_STRIPE", "LEAP_BUILD_CHECKPOINTS", RECOVERY, "LEAP_BUILD_KERNEL", "LEAP_BUILD_MODULE", super::partial::FAILURE_VAR];
 type Failures = BTreeMap<String, Failure>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +49,7 @@ impl Cause {
 
     pub fn reason(&self) -> String {
         match self {
+            Self::Panic(message) if message.trim().is_empty() => "build worker panicked without recording a diagnostic".into(),
             Self::Panic(message) => message.clone(),
             Self::Signal(sig) => format!("build worker terminated by {}", leap_sys::process::wait_status(*sig)),
             Self::OutOfMemory => "build worker ran out of memory".into(),
@@ -78,8 +81,15 @@ fn remove_if_present(path: &Path) -> std::io::Result<()> {
 }
 
 pub(crate) fn supervise(args: &[String]) -> i32 {
+    output::supervise().unwrap_or_else(|e| output::fatal("open abstract Unix socket for build diagnostics", e));
+    let status = run_build(args);
+    output::finish();
+    status
+}
+
+fn run_build(args: &[String]) -> i32 {
     let out = Path::new(&super::Inputs::parse(args).1[0]);
-    fs::create_dir_all(out).expect("create OUT");
+    output::create_dir_all(out);
     if std::env::var_os("LEAP_BUILD_STRIPE").is_some() {
         return supervise_worker(args, out);
     }
@@ -88,12 +98,30 @@ pub(crate) fn supervise(args: &[String]) -> i32 {
     // dependency run's checkpoint store (`LEAP_BUILD_CHECKPOINTS`) is the lanes' too.
     let (inputs, rest) = super::Inputs::parse(args);
     let targets = super::targets(&rest[1..]);
-    let (set, layout) = inputs.layout();
+    let (set, layout, loaded_plan) = if let super::Inputs::Plan { plan, .. } = &inputs {
+        let (loaded, native_keys) = super::plan::Plan::load_with_native_keys(plan);
+        // A trimmed single-module run plan (`plan.modules.len() <= 1`) can never select more than one module
+        // when `LEAP_BUILD_CHECKPOINTS` is unset, so go straight to `supervise_worker` without loading the full
+        // dependency set index just to count selected modules.
+        if std::env::var_os("LEAP_BUILD_CHECKPOINTS").is_none()
+            && loaded.modules.len() <= 1
+            && (targets.only.is_empty()
+                || targets.only.iter().all(|m| loaded.modules.iter().any(|pm| pm.name == *m)))
+        {
+            drop((loaded, native_keys));
+            return supervise_worker(args, out);
+        }
+        let set = super::deps::DependencySet::load(inputs.deps());
+        let layout = super::layout::Layout::plan(&set, &loaded);
+        (set, layout, Some((loaded, native_keys)))
+    } else {
+        inputs.layout_with_plan()
+    };
     let (lanes, modules) = lanes::plan(&layout, &targets);
     if modules > 1 || std::env::var_os("LEAP_BUILD_CHECKPOINTS").is_some() {
-        lanes::run(inputs, targets, set, layout, out, lanes)
+        lanes::run(inputs, targets, set, layout, loaded_plan, out, lanes)
     } else {
-        drop((set, layout));
+        drop((set, layout, loaded_plan));
         crate::elab::return_freed_memory();
         supervise_worker(args, out)
     }
@@ -102,12 +130,9 @@ pub(crate) fn supervise(args: &[String]) -> i32 {
 /// Build in a worker process the supervisor restarts after a crash.
 fn supervise_worker(args: &[String], out: &Path) -> i32 {
     let work = out.join(format!(".recovery-{}", std::process::id()));
-    fs::create_dir(&work).expect("create build recovery directory");
+    fs::create_dir(&work).required("create", || work.clone());
     let work = WorkDir(work.canonicalize().expect("build recovery directory"));
-    run(args, out, &work.0).unwrap_or_else(|err| {
-        eprintln!("build recovery: {err}");
-        1
-    })
+    run(args, out, &work.0).required("recover build in", || work.0.clone())
 }
 
 struct WorkDir(PathBuf);
@@ -285,11 +310,13 @@ fn run_worker_loop(worker: &mut Command, out: &Path, work: &Path, striped: bool)
     loop {
         remove_if_present(&active_file)?;
         remove_if_present(&panic_file)?;
+        remove_if_present(&work.join(super::partial::FAILURE_FILE))?;
         fs::write(work.join("skips.json"), serde_json::to_vec(&failures)?)?;
         let status_len = striped.then(|| file_len_if_present(&out.join("status.jsonl")));
         let trace_len = striped.then(|| file_len_if_present(&out.join("trace.jsonl")));
         let oom_at_spawn = oom_tracker.as_mut().and_then(|t| { t.sync_idle(); t.snapshot() });
         let result = worker.status()?;
+        output::check();
         let oom_evidence = result.signal() == Some(libc::SIGKILL)
             && oom_tracker.as_mut().is_some_and(|t| t.consume_since(oom_at_spawn));
         if let Some(exit) = replay_after(
@@ -307,7 +334,7 @@ fn run_worker_loop(worker: &mut Command, out: &Path, work: &Path, striped: bool)
 fn run(args: &[String], out: &Path, work: &Path) -> std::io::Result<i32> {
     let active_file = work.join("active.json");
     let mut worker = Command::new(std::env::current_exe()?);
-    worker.arg("build-worker").args(args).env(RECOVERY, work);
+    worker.arg("build-worker").args(args).env(RECOVERY, work).env(super::partial::FAILURE_VAR, work.join(super::partial::FAILURE_FILE));
     // The worker owns a live kernel process, so it must stop when its supervisor dies.
     leap_sys::process::die_with_parent_cmd(&mut worker);
     let striped = std::env::var_os("LEAP_BUILD_STRIPE").is_some();
@@ -352,7 +379,9 @@ fn abandon_lane(
         Some((k, unbuilt_row(module, format!("lane {i} ended for good in this module, {summary}"))))
     });
     eprintln!("lane {i} ended for good {summary}: the other lanes take its modules");
-    stripe.abandon(failed);
+    // A cache failure ends the build without a verdict on the module, which builds again or reports the failure as
+    // the build's (`super::partial::EVICT_VAR`): no failed row for it.
+    stripe.abandon(if code == super::partial::EXIT { None } else { failed });
 }
 
 /// Finalize a lane's terminal nonzero exit on claimed module `module`:
@@ -391,6 +420,11 @@ fn finalize_terminal_lane_exit(
 fn replay_after(result: ExitStatus, oom_evidence: bool, panic_file: &Path, active_file: &Path,
     failures: &mut Failures, outside_kernel_losses: &mut u32, out: &Path) -> std::io::Result<Option<WorkerExit>> {
     let code = result.code().unwrap_or_else(|| 128 + result.signal().unwrap_or(0));
+    // A cache failure ends the build: no verdict on the module, which neither builds again nor stands in.
+    if result.code() == Some(super::partial::EXIT) {
+        let message = fs::read_to_string(panic_file.with_file_name(super::partial::FAILURE_FILE)).ok();
+        return Ok(Some(WorkerExit { code, detail: Some(message.unwrap_or_else(|| "a cache failure".into())) }));
+    }
     // A cancellation or an external kill still terminates the entire build.
     let cause = if oom_evidence { Cause::OutOfMemory } else { match (result.signal(), result.code()) {
         (Some(libc::SIGABRT), _) | (None, Some(101)) if panic_file.exists() => Cause::Panic(fs::read_to_string(panic_file)?),
@@ -517,9 +551,14 @@ pub(super) enum Fork {
 
 /// Lower the calling thread's scheduling priority below the zygote's and its kernel zygote's, once forked as a lane or a
 /// lane's kernel worker, while single-threaded (the threads it starts inherit it): the zygote installs, releases and
-/// forks serially for every lane, and a lane that shares its CPU otherwise holds up every lane waiting to be forked.
+/// forks serially for every lane, and a lane that shares its CPU otherwise holds up every lane waiting to be forked. A
+/// build that runs at a lower priority already (`nice`, a background `leap cache complete`) keeps it: a process may not
+/// raise its own.
 pub(crate) fn yield_to_zygote() {
-    let err = leap_sys::uv::setpriority(0, 10);
+    const LANE: i32 = 10;
+    let now = leap_sys::uv::getpriority(0).unwrap_or_else(|err| panic!("a lane's priority: {}", std::io::Error::from_raw_os_error(-err)));
+    if now >= LANE { return; }
+    let err = leap_sys::uv::setpriority(0, LANE);
     if err != 0 {
         panic!("lower a lane's priority: {}", std::io::Error::from_raw_os_error(-err));
     }
@@ -545,6 +584,7 @@ pub(crate) fn die_with_parent(parent: libc::pid_t) {
 /// share, does not exist.
 pub(crate) fn fork_child(what: &str) -> Forked {
     assert!(!lean_rt::prims::uv::used(), "the event loop exists when forking {what}");
+    super::startup_files::assert_no_background_prefetch(what);
     match leap_sys::process::fork_child_pidfd(what) {
         Err(err) => panic!("fork {what}: {err}"),
         Ok(None) => Forked::Child,
@@ -557,7 +597,8 @@ pub(crate) fn exited(pidfd: &std::os::fd::OwnedFd) -> bool {
     leap_sys::process::pidfd_exited(pidfd)
 }
 
-static IN_LANE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// Zero in the parent. A child inherits the width admitted for its batch.
+static LANE_WIDTH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// In a lane's process: the write end of the pipe on which it tells its parent it is done ([`end_lane`]).
 static LANE_DONE: std::sync::Mutex<Option<std::io::PipeWriter>> = std::sync::Mutex::new(None);
@@ -886,7 +927,7 @@ struct LaneProcess {
 }
 
 /// Whether this process is a lane forked by [`fork_lanes`].
-pub(crate) fn in_lane() -> bool { IN_LANE.load(std::sync::atomic::Ordering::Relaxed) }
+pub(crate) fn in_lane() -> bool { LANE_WIDTH.load(std::sync::atomic::Ordering::Relaxed) != 0 }
 
 /// Fork the lanes from this process, which holds the loaded dependencies they share, and supervise them: a lane's process
 /// builds one module, which `zygote` claims for it after installing the modules it imports, and ends; the lane is forked
@@ -898,7 +939,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
     if crate::instr::enabled() {
         let unit = serde_json::json!({"unit": "startup", "module": null, "stage": "startup", "instructions": startup.0,
             "cycles": startup.1, "after": [], "resource": null});
-        fs::write(lanes.root.join("startup.jsonl"), format!("{unit}\n")).expect("write the lanes' startup unit");
+        output::write(lanes.root.join("startup.jsonl"), format!("{unit}\n"));
     }
     let mut recorder = track_mem.then(|| super::memory::Recorder::new(out, false));
     let mut oom_tracker = OomTracker::new();
@@ -909,8 +950,8 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
     let mut admission = AdmissionController::with_source_cap(lanes.count, lanes.source_cap);
     let works: Vec<PathBuf> = (0..lanes.count).map(|i| {
         let work = lanes.root.join(format!(".recovery-{i}"));
-        fs::create_dir_all(&work).expect("create a lane's recovery directory");
-        fs::create_dir_all(lanes.root.join(i.to_string())).expect("create a lane's output directory");
+        output::create_dir_all(&work);
+        output::create_dir_all(lanes.root.join(i.to_string()));
         work
     }).collect();
     // Module failure state shared across lanes so bounded counters (`kernel_losses`, `olean`, etc.) follow a module
@@ -936,7 +977,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
     let mut lane_externs_len = vec![usize::MAX; lanes.count];
     // In the lane: its index; in the parent: none, with the lane running.
     let fork = |i: usize, modules: Vec<usize>, is_olean: bool, olean_bytes: u64, kernel: Option<(String, crate::kernel::worker::EndpointId)>, mut slot: Option<PoolSlot>, failures: &Failures,
-                dirty: &mut bool, had_skips: &mut bool, externs_stale: bool, solo: bool,
+                dirty: &mut bool, had_skips: &mut bool, externs_stale: bool, solo: bool, width: usize,
                 oom_tracker: &mut OomTracker,
                 running: &mut rustc_hash::FxHashMap<libc::pid_t, LaneProcess>, watch: &mut Watch| -> Option<usize> {
         let work = &works[i];
@@ -944,15 +985,15 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
         let mod_name = &lanes.names[module];
         let mod_failure = failures.get(mod_name);
         if *dirty || mod_failure.is_some() || *had_skips || modules.len() > 1 {
-            for f in ["active.json", "panic.txt", "committed.pos"] { remove_if_present(&work.join(f)).expect("clear a lane's position"); }
+            for f in ["active.json", "panic.txt", "committed.pos", super::partial::FAILURE_FILE] { remove_if_present(&work.join(f)).expect("clear a lane's position"); }
             let skips = work.join("skips.json");
             if let Some(f) = mod_failure {
                 let mut one = BTreeMap::new();
                 one.insert(mod_name.as_str(), f);
-                fs::write(&skips, serde_json::to_vec(&one).expect("serialize skips")).expect("write a lane's skips");
+                output::write(&skips, serde_json::to_vec(&one).expect("serialize skips"));
                 *had_skips = true;
             } else if *had_skips || !skips.exists() {
-                fs::write(&skips, b"{}").expect("write a lane's empty skips");
+                output::write(&skips, b"{}");
                 *had_skips = false;
             }
             *dirty = false;
@@ -967,7 +1008,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
         crate::elab::lean_meta::report_zygote_profile::<crate::meta::Meta>();
         match fork_child("a lane") {
             Forked::Child => {
-                IN_LANE.store(true, std::sync::atomic::Ordering::Relaxed);
+                LANE_WIDTH.store(if solo { 1 } else { width }, std::sync::atomic::Ordering::Relaxed);
                 if externs_stale {
                     crate::elab::lean_meta::mark_externs_stale();
                 }
@@ -978,13 +1019,14 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 yield_to_zygote();
                 // Each lane writes its own log, which the build's log takes whole once the lanes end: lanes writing to
                 // one log interleave within lines.
-                let log = fs::File::options().create(true).append(true).open(lanes.root.join(format!("{i}.log"))).expect("open a lane's log");
+                let log = fs::File::options().create(true).append(true).open(lanes.root.join(format!("{i}.log"))).required("open", || lanes.root.join(format!("{i}.log")));
                 if let Err(e) = leap_sys::process::dup2(std::os::fd::AsRawFd::as_raw_fd(&log), libc::STDERR_FILENO) {
                     panic!("redirect a lane's log: {}", std::io::Error::from_raw_os_error(e));
                 }
                 leap_sys::process::set_env_var("LEAP_BUILD_STRIPE", format!("{i}/{}", lanes.count));
                 leap_sys::process::set_env_var("LEAP_BUILD_CHECKPOINTS", &lanes.checkpoints);
                 leap_sys::process::set_env_var(RECOVERY, work);
+                leap_sys::process::set_env_var(super::partial::FAILURE_VAR, work.join(super::partial::FAILURE_FILE));
                 if let Some((name, _)) = &kernel { leap_sys::process::set_env_var("LEAP_BUILD_KERNEL", name); }
                 leap_sys::process::set_env_var("LEAP_BUILD_MODULE", module.to_string());
                 if modules.len() > 1 {
@@ -1053,8 +1095,8 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
         // pausing immediately whenever an exiting lane is reaped or another finishes.
         zygote.drain();
         zygote.poll_repacks();
-        zygote.poll_restages();
         zygote.emit_progress();
+        zygote.poll_restages();
         zygote.absorb();
         reap_leaving(&mut leaving, &mut idle, &mut oom_tracker, &mut outside_kernel_losses);
         let mut install_paused = false;
@@ -1110,7 +1152,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 lane_externs_len[i] = cur_len;
                 let solo_is_olean = zygote.has_olean(k);
                 let solo_slot = if solo_is_olean { None } else { lane_pool.try_acquire_slot(lane_pool.max_slots) };
-                if let Some(i) = fork(i, vec![k], solo_is_olean, zygote.olean_size(k), kernel, solo_slot, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, true, &mut oom_tracker, &mut running, &mut watch[i]) {
+                if let Some(i) = fork(i, vec![k], solo_is_olean, zygote.olean_size(k), kernel, solo_slot, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, true, threads, &mut oom_tracker, &mut running, &mut watch[i]) {
                     for p in running.values_mut().chain(leaving.values_mut()) {
                         if let Some(s) = p.slot.as_mut() { s.disarm(); }
                     }
@@ -1255,7 +1297,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 let cur_len = crate::elab::lean_meta::externs_reached_len();
                 let externs_stale = lane_externs_len[i] != cur_len;
                 lane_externs_len[i] = cur_len;
-                if let Some(i) = fork(i, batch_modules, is_olean, batch_bytes, kernel, acquired_slot, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, false, &mut oom_tracker, &mut running, &mut watch[i]) {
+                if let Some(i) = fork(i, batch_modules, is_olean, batch_bytes, kernel, acquired_slot, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, false, threads, &mut oom_tracker, &mut running, &mut watch[i]) {
                     for p in running.values_mut().chain(leaving.values_mut()) {
                         if let Some(s) = p.slot.as_mut() { s.disarm(); }
                     }
@@ -1303,6 +1345,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
             .chain(running.values().chain(leaving.values()).map(|p| p.pidfd.as_raw_fd()))
             .chain(zygote.restage_pidfds().into_iter().flatten())
             .chain(zygote.repack_fds())
+            .chain(std::iter::once(output::error_fd()))
             .map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 }).collect();
         let timeout = match wait_action {
             LoopWaitAction::PollNow => 0,
@@ -1316,6 +1359,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
         if let Err(err) = leap_sys::process::poll_fds(&mut fds, timeout) {
             assert_eq!(err.kind(), std::io::ErrorKind::Interrupted, "wait for the lanes: {err}");
         }
+        if fds.last().is_some_and(|fd| fd.revents != 0) { output::check(); }
         // A lane done with its module: the zygote takes what it learned and ends its kernel session now, and the lane
         // forks again once its process is reaped, so that an exiting process's memory never adds to a new one's. A pipe
         // that ends without its byte is a process that ended otherwise, which its exit status tells.
@@ -1366,6 +1410,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 }
             }
             let result = leap_sys::process::wait_status(status);
+            if !result.success() { output::check(); }
             let oom_evidence = result.signal() == Some(libc::SIGKILL)
                 && oom_tracker.consume_since(process.oom_at_fork);
             if unpublished.is_empty() {
@@ -1427,6 +1472,16 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
             ).expect("supervise a lane");
             match replay {
                 Some(WorkerExit { code: NEXT_MODULE, .. }) => { outside_kernel_losses.remove(&k); let _ = zygote.unclaim_all(i); idle.insert(i); }
+                Some(WorkerExit { code: super::partial::EXIT, detail }) => {
+                    let _ = zygote.unclaim_all(i);
+                    let detail = detail.unwrap_or_default();
+                    finalize_terminal_lane_exit(lanes, out, i, k, &works[i].join("active.json"), status_len, trace_len, super::partial::EXIT, Some(&detail))
+                        .expect("finalize terminal lane exit");
+                    eprintln!("{detail}\nthe build stops on the cache failure");
+                    let code = stop_lanes(&format!("stopped by a cache failure in {}: {detail}", lanes.names[k]), super::partial::EXIT, lanes, out, &works, &mut running, &mut leaving, &mut watch);
+                    if let Some(recorder) = &recorder { recorder.save(None); }
+                    return Fork::Parent(code);
+                }
                 Some(WorkerExit { code, detail }) => {
                     outside_kernel_losses.remove(&k);
                     let _ = zygote.unclaim_all(i);
@@ -1465,7 +1520,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                         }
                     };
                     let replay_slot = if is_olean { None } else { process.slot };
-                    if let Some(i) = fork(i, vec![k], is_olean, zygote.olean_size(k), kernel, replay_slot, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, process.solo, &mut oom_tracker, &mut running, &mut watch[i]) {
+                    if let Some(i) = fork(i, vec![k], is_olean, zygote.olean_size(k), kernel, replay_slot, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, process.solo, threads, &mut oom_tracker, &mut running, &mut watch[i]) {
                         for p in running.values_mut().chain(leaving.values_mut()) {
                             if let Some(s) = p.slot.as_mut() { s.disarm(); }
                         }
@@ -1498,6 +1553,16 @@ fn end_without_kernel(why: &str, oom_kills_since_start: Option<u64>, lanes: &Lan
     let oom_note = oom.map_or(String::new(), |n| format!("; cgroup OOM counter recorded {n} kills since the lanes started"));
     let detail = format!("kernel process could not open a kernel session ({why}){oom_note}");
     eprintln!("error: the build's {detail}: the build stops");
+    stop_lanes(&detail, KERNEL_SESSION_LOST, lanes, out, works, running, leaving, watch)
+}
+
+/// End the build with `code`, for `detail`: each running lane's process is killed and reaped, its kernel session
+/// cancelled and its work abandoned, the module it was in failing for `detail`; each lane done with its module is
+/// reaped. No lane checks or publishes anything after.
+#[allow(clippy::too_many_arguments)]
+fn stop_lanes(detail: &str, code: i32, lanes: &Lanes, out: &Path, works: &[PathBuf],
+    running: &mut rustc_hash::FxHashMap<libc::pid_t, LaneProcess>, leaving: &mut rustc_hash::FxHashMap<libc::pid_t, LaneProcess>,
+    watch: &mut [Watch]) -> i32 {
     for (pid, process) in running.drain() {
         std::mem::take(&mut watch[process.lane]).kill_kernel();
         leap_sys::process::kill_and_reap(pid);
@@ -1509,14 +1574,14 @@ fn end_without_kernel(why: &str, oom_kills_since_start: Option<u64>, lanes: &Lan
             &works[process.lane].join("active.json"),
             process.status_len,
             process.trace_len,
-            KERNEL_SESSION_LOST,
-            Some(&detail),
+            code,
+            Some(detail),
         );
     }
     for (pid, _) in leaving.drain() {
         leap_sys::process::kill_and_reap(pid);
     }
-    KERNEL_SESSION_LOST
+    code
 }
 
 pub(super) fn remove_outputs(out: &Path, module: &str) -> std::io::Result<()> {
@@ -1540,7 +1605,9 @@ impl Recovery {
         let panic_file = dir.join("panic.txt");
         let report = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            let _ = fs::write(&panic_file, info.to_string());
+            if let Err(e) = fs::write(&panic_file, info.to_string()) {
+                output::fatal(format_args!("record build worker panic ({info}) in {}", panic_file.display()), e);
+            }
             report(info);
         }));
         Self { dir: Some(dir), failures }
@@ -1558,8 +1625,8 @@ impl Recovery {
         if let Some(dir) = &self.dir {
             remove_if_present(&dir.join("panic.txt")).expect("clear previous panic");
             let tmp = dir.join("next.json");
-            fs::write(&tmp, serde_json::to_vec(&Position { module: module.into(), phase }).unwrap()).expect("record build position");
-            fs::rename(tmp, dir.join("active.json")).expect("publish build position");
+            output::write(&tmp, serde_json::to_vec(&Position { module: module.into(), phase }).unwrap());
+            fs::rename(tmp, dir.join("active.json")).required("publish", || dir.join("active.json"));
         }
     }
 
@@ -1576,8 +1643,8 @@ impl Recovery {
             let s = file_len_if_present(&lane_dir.join("status.jsonl")).unwrap_or(0);
             let t = file_len_if_present(&lane_dir.join("trace.jsonl")).unwrap_or(0);
             let tmp = dir.join("committed.pos.tmp");
-            let _ = fs::write(&tmp, format!("{s} {t}"));
-            let _ = fs::rename(&tmp, dir.join("committed.pos"));
+            output::write(&tmp, format!("{s} {t}"));
+            fs::rename(&tmp, dir.join("committed.pos")).required("publish", || dir.join("committed.pos"));
         }
     }
 }
@@ -1586,6 +1653,7 @@ impl Recovery {
 /// building the modules it claims and restoring the others from the lanes' shared checkpoints (`checkpoint::Lane`).
 /// OUT gets the modules' outputs and their status rows in build order.
 mod lanes {
+    use super::super::output::{self, Required};
     use std::{fs, path::Path};
 
     const MAX_LANES: usize = 8;
@@ -1635,23 +1703,25 @@ mod lanes {
     }
 
     /// Returns the build's exit code.
+    #[allow(clippy::type_complexity)]
     pub(super) fn run(
         inputs: super::super::Inputs,
         targets: super::super::Targets<'_>,
         set: super::super::deps::DependencySet,
         layout: super::super::layout::Layout,
+        loaded_plan: Option<(super::super::plan::Plan, Option<std::collections::HashMap<String, String>>)>,
         out: &Path,
         lanes: usize,
     ) -> i32 {
         let root = out.join("lanes");
         if root.exists() { fs::remove_dir_all(&root).expect("discard earlier lanes"); }
-        fs::create_dir_all(&root).expect("create the lanes' directory");
+        output::create_dir_all(&root);
         let checkpoints = match std::env::var_os("LEAP_BUILD_CHECKPOINTS") {
             // A dependency run's store, which it resumes from: its published modules and their artifacts stay, the
             // claims and retirements of the lanes that left it go.
             Some(dir) => {
                 let dir = std::path::PathBuf::from(dir);
-                fs::create_dir_all(dir.join("artifacts")).expect("create the checkpoints' artifact store");
+                output::create_dir_all(dir.join("artifacts"));
                 for e in fs::read_dir(&dir).expect("the checkpoint store").flatten() {
                     let name = e.file_name();
                     let name = name.to_string_lossy();
@@ -1666,15 +1736,15 @@ mod lanes {
                     _ => {}
                 }
                 if !out.join("artifacts").exists() {
-                    std::os::unix::fs::symlink(dir.join("artifacts"), out.join("artifacts")).expect("link the build's artifact store");
+                    std::os::unix::fs::symlink(dir.join("artifacts"), out.join("artifacts")).required("link", || out.join("artifacts"));
                 }
                 dir
             }
             None => {
                 let checkpoints = root.join("checkpoints");
-                fs::create_dir_all(&checkpoints).expect("create lane checkpoints");
-                fs::create_dir_all(out.join("artifacts")).expect("create the build's artifact store");
-                std::os::unix::fs::symlink("../../artifacts", checkpoints.join("artifacts")).expect("link the lanes' artifact store");
+                output::create_dir_all(&checkpoints);
+                output::create_dir_all(out.join("artifacts"));
+                std::os::unix::fs::symlink("../../artifacts", checkpoints.join("artifacts")).required("link", || checkpoints.join("artifacts"));
                 checkpoints
             }
         };
@@ -1690,7 +1760,7 @@ mod lanes {
             plan_count(cores, available, modules).min(lanes)
         };
         let mut lane_set = super::Lanes { count: lanes, source_cap, root: root.clone(), checkpoints, names: layout.names.clone() };
-        let code = super::super::driver::build_lanes(&inputs, out, &targets, &mut lane_set, &mut selected, (set, layout));
+        let code = super::super::driver::build_lanes(&inputs, out, &targets, &mut lane_set, &mut selected, (set, layout, loaded_plan));
         // A startup-only build forks no lane: there are no rows, outputs or traces to collect.
         if targets.startup_only { return code; }
         let super::Lanes { checkpoints, names, .. } = lane_set;
@@ -1700,17 +1770,26 @@ mod lanes {
         let mut stderr = std::io::stderr().lock();
         for i in 0..lanes {
             let Ok(mut log) = fs::File::open(root.join(format!("{i}.log"))) else { continue };
-            std::io::copy(&mut log, &mut stderr).expect("copy a lane's log");
+            std::io::copy(&mut log, &mut stderr).required("copy", || root.join(format!("{i}.log")));
         }
         drop(stderr);
         // Status rows in build order, from the checkpoints every lane published.
-        let mut rows: Vec<(usize, String)> = fs::read_dir(&checkpoints).expect("lane checkpoints").filter_map(|e| {
+        let mut checkpoint_entries: Vec<(usize, std::path::PathBuf)> = fs::read_dir(&checkpoints).expect("lane checkpoints").filter_map(|e| {
             let e = e.ok()?;
             let k: usize = e.file_name().to_str()?.parse().ok()?;
-            Some((k, fs::read_to_string(e.path().join("status.json")).ok()?))
+            Some((k, e.path().join("status.json")))
         }).collect();
-        rows.sort_by_key(|r| r.0);
-        fs::write(out.join("status.jsonl"), rows.into_iter().map(|r| r.1).collect::<String>()).expect("write status.jsonl");
+        checkpoint_entries.sort_unstable_by_key(|r| r.0);
+        let rows: Vec<Option<String>> = if checkpoint_entries.len() >= 16 {
+            super::super::par::map(&checkpoint_entries, |(_, p)| fs::read_to_string(p).ok())
+        } else {
+            checkpoint_entries.iter().map(|(_, p)| fs::read_to_string(p).ok()).collect()
+        };
+        let mut status_text = String::new();
+        for text in rows.into_iter().flatten() {
+            status_text.push_str(&text);
+        }
+        output::write(out.join("status.jsonl"), status_text);
         // Each module's outputs, from the lane that built it.
         for i in 0..lanes {
             let Ok(dir) = fs::read_dir(root.join(i.to_string())) else { continue };
@@ -1768,7 +1847,7 @@ mod lanes {
             "module": null, "stage": "startup", "instructions": instructions, "cycles": cycles, "after": [], "resource": null,
             "perModule": true}));
         for unit in startup.into_iter().chain(units) { text += &format!("{unit}\n"); }
-        fs::write(out.join("trace.jsonl"), text).expect("write trace.jsonl");
+        output::write(out.join("trace.jsonl"), text);
     }
 }
 
@@ -2080,6 +2159,27 @@ mod tests {
         assert_eq!(plan_oom_retry(false, 0), OomAction::FailPermanent);
         assert_eq!(plan_oom_retry(false, 1), OomAction::FailPermanent);
         assert_eq!(plan_oom_retry(false, 2), OomAction::FailPermanent);
+    }
+
+    /// A build process that ended on a cache failure ends the build: no replay, no stand-in, the failure's message as
+    /// its cause.
+    #[test]
+    fn replay_after_ends_the_build_on_a_cache_failure() {
+        let dir = std::env::temp_dir().join(format!("leap-replay-cache-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (panic_file, active_file, out) = (dir.join("panic.txt"), dir.join("active.json"), dir.join("out"));
+        fs::write(&active_file, serde_json::to_vec(&Position { module: "M".into(), phase: Phase::Build }).unwrap()).unwrap();
+        let message = "error: the leap cache: module M is not complete here and could not be completed: offline";
+        fs::write(dir.join(super::super::partial::FAILURE_FILE), message).unwrap();
+        let (mut failures, mut outside) = (Failures::new(), 0u32);
+        // The status of a process that ended on a cache failure.
+        let exit = std::process::Command::new("sh").arg("-c").arg(format!("exit {}", super::super::partial::EXIT)).status().unwrap();
+        let ended = replay_after(exit, false, &panic_file, &active_file, &mut failures, &mut outside, &out).unwrap().unwrap();
+        assert_eq!(ended.code, super::super::partial::EXIT);
+        assert_eq!(ended.detail.as_deref(), Some(message));
+        assert!(failures.is_empty(), "no fault recorded, so no stand-in");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

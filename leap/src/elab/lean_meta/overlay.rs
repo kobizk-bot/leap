@@ -29,7 +29,7 @@ pub(super) struct Additions {
     defeq_records: Vec<crate::record::Record>,
     synth_records: Vec<crate::record::Record>,
     other_records: Vec<crate::record::Record>,
-    instances: Option<Rc<crate::info::InstanceViewChange>>,
+    instances: Option<std::sync::Arc<crate::info::InstanceViewChange>>,
     hints: Option<crate::info::UnificationHintView>,
     reducibility: Vec<(Name, Red)>,
 }
@@ -225,6 +225,7 @@ fn is_overlay_relevant_ext(name: &str, file_build: bool) -> bool {
         | "_private.Lean.Namespace.0.Lean.namespacesExt"
         | "Lean.protectedExt"
         | "Lean.Meta.congrKindsExt"
+        | "_private.Lean.Meta.MethodSpecs.0.Lean.methodSpecsAttr"
         | "Lean.defeqAttr"
         | "Lean.backwardDefeqAttr"
         | "Lean.Meta.coeExt"
@@ -520,7 +521,7 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: Ref<'_>, checked: sup
         (simp_records, Rc::from(defeq_tags), other_records)
     };
     let instances = if has_instances {
-        super::instances::view_change(rt, env0.ref_handle(), env.ref_handle())?.map(Rc::new)
+        super::instances::view_change(rt, env0.ref_handle(), env.ref_handle())?.map(std::sync::Arc::new)
     } else {
         None
     };
@@ -603,7 +604,7 @@ pub(super) fn take_up_local_simp<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'_>, env:
     let out = super::io_value(rt, out, "Leap.localSimpRecords")?;
     let records = decode_records(rt, out.borrow(), "Leap.localSimpRecords")?;
     let e = rt.elab();
-    let depth = e.scope.simp_depth;
+    let depth = e.command.scope.simp_depth;
     for r in records {
         use crate::record::Record;
         let held = match r {

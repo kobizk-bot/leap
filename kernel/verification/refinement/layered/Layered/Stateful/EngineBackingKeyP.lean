@@ -51,6 +51,7 @@ derive_source_backing Kernel.nbe.Engine.neutral_apply_head
 derive_source_backing Kernel.nbe.Engine.neutral_apply_slice_inner
 derive_source_backing Kernel.nbe.Engine.neutral_apply_slice_scratch
 derive_source_backing Kernel.nbe.Engine.neutral_apply_slice
+derive_source_backing Kernel.nbe.Engine.apply_stuck
 derive_source_backing Kernel.nbe.Engine.fail_depth_limit
 derive_source_backing Kernel.nbe.Engine.take_failure
 derive_source_backing Kernel.nbe.Engine.extend_inner_loop
@@ -171,6 +172,9 @@ derive_body_backing Leap.Host.Twin.Body.Kernel.nbe.Engine.nat_constructor
 derive_body_backing Leap.Host.Twin.Body.Kernel.nbe.Engine.fast_key_env_slow
 derive_body_backing Leap.Host.Twin.Body.Kernel.nbe.Engine.fast_key_env_inline
 derive_body_backing Leap.Host.Twin.Body.Kernel.nbe.Engine.levels_eq
+derive_body_backing Leap.Host.Twin.Body.Kernel.nbe.Engine.check_proj_opaque
+derive_body_backing Leap.Host.Twin.Body.Kernel.nbe.Engine.same_opaque_atom_loop
+derive_body_backing Leap.Host.Twin.Body.Kernel.nbe.Engine.same_opaque_atom
 
 elab "derive_backing_members " membersName:ident specName:ident inputName:ident count:num : command => do
   let group ← liftTermElabM (realizeGlobalConstNoOverloadWithInfo membersName)
@@ -281,6 +285,8 @@ derive_scoped_backing Leap.Host.Twin.Body.Kernel.nbe.Engine.check_telescope_inne
 derive_scoped_backing Leap.Host.Twin.Body.Kernel.nbe.Engine.check_telescope
 derive_scoped_backing Leap.Host.Twin.Body.Kernel.nbe.Engine.check_value_binders
 derive_scoped_backing Leap.Host.Twin.Body.Kernel.nbe.Engine.check_value
+derive_scoped_backing Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_entry_loop
+derive_scoped_backing Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_entry
 derive_scoped_backing Leap.Host.Twin.Body.Kernel.nbe.diagnostic.diagnostic_expr
 derive_scoped_backing Leap.Host.Twin.Body.Kernel.nbe.diagnostic.build_diagnostic
 derive_scoped_backing Leap.Host.Twin.Body.Kernel.nbe.diagnostic.exception_loop0

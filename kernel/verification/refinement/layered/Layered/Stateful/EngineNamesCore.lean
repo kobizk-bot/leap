@@ -355,17 +355,7 @@ def namesCoreAssertFact (parts : Model.ProofParts.ProofParts) (proof : Expr) : T
 admissibility motive. The getter selects the handle premises in both places. -/
 def coreNamesFrameType (getter : Name) (fn : Expr) : MetaM Expr := do
   let arity ← forallTelescope (← inferType fn) fun xs _ => pure xs.size
-  let frame ← nameFrameType getter fn (Array.replicate arity false)
-  let positions := match getter with
-    | `Proof.Core.eval_app_loop1 => [10]
-    | `Proof.Core.eval_app_loop2 | `Proof.Core.eval_app_loop3 | `Proof.Core.eval_app_loop4 => [3]
-    | `Proof.Core.eval_app_loop5_loop0 => [14]
-    | _ => []
-  if positions.isEmpty then return frame
-  forallTelescope frame fun binders goal => do
-    let len := mkApp (mkConst ``NamesFrameContext.count) binders[0]!
-    let body ← positions.foldrM (fun i acc => do mkArrow (← physHandlePrem binders[i + 1]! len) acc) goal
-    mkForallFVars binders body
+  nameFrameType getter fn (Array.replicate arity false)
 
 elab "core_names_type " n:ident : command => liftTermElabM do
   let getter ← realizeGlobalConstNoOverloadWithInfo n

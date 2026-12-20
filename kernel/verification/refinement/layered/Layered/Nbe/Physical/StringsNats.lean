@@ -1,7 +1,7 @@
 import Layered.Nbe.Physical.Contracts
 import Layered.Nbe.Physical.CoreBodiesC1
 import LeapRefinement.Host.PureRun
-import LeapRefinement.Host.Twin.Bodies.L014_0
+import LeapRefinement.Host.Twin.Bodies.L015_0
 
 /-!
 # Batch C1 (`StringsNats`): String Expansion and `as_nat` / `nat_from_whnf`
@@ -886,11 +886,10 @@ theorem as_nat_step {W : World} {fs : Proof.Core.Functions}
       cases opt with
       | none => trivial
       | some bu =>
-        intro hNR
         have hEv1 : Evidence W G2.locals (G.handles.val v) (.whnf a b) :=
           Evidence.mono_locals hp2.ghost.locals hbEv
         have hEv2 : Evidence W G2.locals (G.handles.val v) (.asNat b bu.val) :=
-          evidence_of_usable hbU (hnatPost hNR)
+          evidence_of_usable hbU hnatPost.1
         exact Evidence.asNat_of_whnf hEv1 hEv2
 
 /-- Publishing the scanned successors as stuck needs no evidence. -/
@@ -988,6 +987,23 @@ private theorem nat_succ_shape {W G Δ} {en : nbe.Engine} {v pred : nbe.V} {a : 
   | sort hsv0 | nat hsv0 | str hsv0 | lam hsv0 | pi hsv0 | lamType hsv0 | unused hsv0 =>
     rw [hsv] at hsv0; cases hsv0
 
+/-- A constructor neutral whose name sits in `known.nat_zero` or `known.nat_succ` is reserved-safe. -/
+private theorem reservedSafe_of_ctor_known {W : World} {G Δ} {en : nbe.Engine}
+    {v : nbe.V} {c : U32} {lvls : nbe.List} {sp : U32} {k : Option U32}
+    (hinv : Inv W G Δ en)
+    (hsv : (EngineRd en).slotVal v = some (.Neutral (.Const c lvls .Constructor) sp))
+    (hkind : k = en.known.nat_zero ∨ k = en.known.nat_succ)
+    (hk : k = some c) :
+    W.ReservedSafe k c := by
+  have hfit : W.ClassFits c .Constructor := hinv.valsClass v _ sp c lvls .Constructor hsv rfl
+  have hcls : W.cls c = .Constructor := by
+    rcases hfit with h | h
+    · exact h.symm
+    · cases h
+  cases hd : W.decl c with
+  | none => simp [World.cls, classOf, hd] at hcls
+  | some d => exact hinv.world.reservedPresentSafe k c d hkind hk hd
+
 /-- The conclusion of `NatFromWhnfLoopSpec` for one call. -/
 private abbrev NatLoopOut (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) (v : nbe.V) (succs : U64)
     (a : CVal)
@@ -997,8 +1013,12 @@ private abbrev NatLoopOut (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) (
     ∃ G' err, res = .Err err ∧ EnginePost W G Δ en en' G' ∧ FailureIn W G' Δ en' err) ∧
   (∀ en' v' succs' pending' number, out = .inl (en', v', succs', pending', number) →
     ∃ G', EnginePost W G Δ en en' G' ∧
-      ∀ bu, number = some bu → NatReservedOK W →
-        ∃ k, bu.val = k + succs.val ∧ Evidence W G'.locals (G.handles.val v) (.asNat a k))
+      ∀ bu, number = some bu →
+        ∃ k, bu.val = k + succs.val ∧ Evidence W G'.locals (G.handles.val v) (.asNat a k) ∧
+          (∀ s us aPred, a = .neutral (.const s us .Constructor) [aPred] →
+            W.known.nat_succ = some s →
+            ∃ kPred, k = kPred + 1 ∧
+              Evidence W G'.locals (G.handles.val v) (.asNat aPred kPred)))
 
 /-- A successor scan step that continues at `v1`, the predecessor of the successor `a`. -/
 private theorem nat_from_whnf_loop_rec {W : World}
@@ -1014,7 +1034,7 @@ private theorem nat_from_whnf_loop_rec {W : World}
     (hB1 : a1.Below en1.d.val) (hA1 : (G1.handles.val v1).Allows Δ)
     (hU : UsableBy (G.handles.val v) (G1.handles.val v1))
     (hwh : Evidence W G1.locals (G.handles.val v) (.whnf aPred a1))
-    (ha : a = .neutral (.const c us .Constructor) [aPred]) (hcS : W.known.nat_succ = some c)
+    (ha : a = .neutral (.const c us .Constructor) [aPred]) (hcS : W.ReservedSafe W.known.nat_succ c)
     (hsv : succs1.val = succs.val + 1)
     (hcall : fn en1 v1 succs1 pending1 e' c' = ok out) :
     NatLoopOut W G Δ en v succs a out := by
@@ -1023,16 +1043,18 @@ private theorem nat_from_whnf_loop_rec {W : World}
   · obtain ⟨G2, err, rfl, hp2, hf⟩ := hrecErr res en' h
     exact ⟨G2, err, rfl, hp1.trans hp2, hf⟩
   · obtain ⟨G2, hp2, hnum⟩ := hrecOk en' v' s' p' num h
-    refine ⟨G2, hp1.trans hp2, fun bu hbu hNR => ?_⟩
-    obtain ⟨k, hk, hkEv⟩ := hnum bu hbu hNR
-    refine ⟨k + 1, by omega, ?_⟩
+    refine ⟨G2, hp1.trans hp2, fun bu hbu => ?_⟩
+    obtain ⟨k, hk, hkEv, _⟩ := hnum bu hbu
     have hEvWhnf : Evidence W G2.locals (G.handles.val v) (.whnf aPred a1) :=
       Evidence.mono_locals hp2.ghost.locals hwh
     have hEvAs : Evidence W G2.locals (G.handles.val v) (.asNat a1 k) := evidence_of_usable hU hkEv
     have hEvPred := Evidence.asNat_of_whnf hEvWhnf hEvAs
     subst ha
-    intro Δ' hcur hAl
-    exact .asNatSucc .whnfRefl (hNR.2 c hcS) (hEvPred Δ' hcur hAl)
+    refine ⟨k + 1, by omega, ?_, fun s us' aPred' heq _ => ?_⟩
+    · intro Δ' hcur hAl
+      exact .asNatSucc .whnfRefl hcS (hEvPred Δ' hcur hAl)
+    · cases heq
+      exact ⟨k, rfl, hEvPred⟩
 
 /-- The literal-zero arm of `nat_from_whnf`: it stops at the folded count or refuses an oversized one. -/
 private theorem nat_zero_arm {en : nbe.Engine} {v : nbe.V} {succs : U64} {pending : alloc.vec.Vec nbe.V}
@@ -1110,8 +1132,9 @@ theorem nat_from_whnf_loop_step {W : World} {fs : Proof.Core.Functions}
       cases Result.ok_injective hcall
       refine ⟨fun _ _ h => (by cases h), fun _ _ _ _ _ h => ?_⟩
       cases h
-      exact ⟨G, EnginePost.refl hinv, fun bu hbu _ => by
-        cases hbu; exact ⟨n.val, rfl, fun _ _ _ => .asNatLit .whnfRefl⟩⟩
+      exact ⟨G, EnginePost.refl hinv, fun bu hbu => by
+        cases hbu
+        exact ⟨n.val, rfl, (fun _ _ _ => .asNatLit .whnfRefl), fun _ _ _ heq _ => by cases heq⟩⟩
     split at hs
     · obtain ⟨_, -, hs⟩ := bind_eq_ok hs
       split at hs
@@ -1130,7 +1153,7 @@ theorem nat_from_whnf_loop_step {W : World} {fs : Proof.Core.Functions}
       subst hout
       refine ⟨fun _ _ h => (by cases h), fun _ _ _ _ _ h => ?_⟩
       cases h
-      exact ⟨G', hp, fun _ hbu _ => by cases hbu⟩
+      exact ⟨G', hp, fun _ hbu => by cases hbu⟩
     obtain ⟨_, hview, hs⟩ := bind_eq_ok hs
     obtain ⟨v2, hv2, hs⟩ := bind_eq_ok hs
     obtain ⟨_, _, _, hsv⟩ := view_val_spec hview hv2
@@ -1163,12 +1186,15 @@ theorem nat_from_whnf_loop_step {W : World} {fs : Proof.Core.Functions}
               cases Result.ok_injective hs1
               cases Result.ok_injective hs
               cases Result.ok_injective hcall
+              have hResZero : W.ReservedSafe W.known.nat_zero c :=
+                reservedSafe_of_ctor_known hinv hsv (.inl (by rw [hinv.world.known])) hcZero
               obtain ⟨us, rfl⟩ := nat_zero_shape hinv hRead hsv hsp0
               refine ⟨fun _ _ h => (by cases h), fun _ _ _ _ _ h => ?_⟩
               cases h
-              exact ⟨G, EnginePost.refl hinv, fun bu hbu hNR => by
+              exact ⟨G, EnginePost.refl hinv, fun bu hbu => by
                 cases hbu
-                exact ⟨0, by simp, fun _ _ _ => .asNatZero .whnfRefl (hNR.1 c hcZero)⟩⟩
+                exact ⟨0, by simp, (fun _ _ _ => .asNatZero .whnfRefl hResZero),
+                  fun _ _ _ heq _ => by cases heq⟩⟩
           | inl u =>
             obtain ⟨b1, hb1, hs3⟩ := bind_eq_ok hs3
             obtain ⟨s4, hs4, hs3⟩ := bind_eq_ok hs3
@@ -1186,6 +1212,8 @@ theorem nat_from_whnf_loop_step {W : World} {fs : Proof.Core.Functions}
               simp only [↓reduceIte] at hs4
               have hcSucc : W.known.nat_succ = some c :=
                 hinv.world.known ▸ known_slot_of_eq hb1
+              have hResSucc : W.ReservedSafe W.known.nat_succ c :=
+                reservedSafe_of_ctor_known hinv hsv (.inr (by rw [hinv.world.known])) hcSucc
               obtain ⟨vw3, hvw3, hs4⟩ := bind_eq_ok hs4
               obtain ⟨len1, hlen1, hs4⟩ := bind_eq_ok hs4
               split at hs4
@@ -1248,7 +1276,7 @@ theorem nat_from_whnf_loop_step {W : World} {fs : Proof.Core.Functions}
                       exact nat_from_whnf_loop_rec (pending1 := pending1) (e' := e1) (c' := c1)
                         hc.nat_from_whnf_loop (hpc.trans hp1) hbR (hbSc _ (hp1.sameD ▸ hPredBelc))
                         (hbU Δ hPredAllow) (LocalOrigin.Refines.trans hbU hPredUs)
-                        (evidence_of_usable hPredUs hbEv) haEq hcSucc hsuccs1Val hcall
+                        (evidence_of_usable hPredUs hbEv) haEq hResSucc hsuccs1Val hcall
                   | «Sort» _ | Nat _ | Str _ | Lam _ _ _ | Pi _ _ _ | LamType _ _ _ | Unused =>
                     cases Result.ok_injective hb3
                     simp only [Bool.false_eq_true, ↓reduceIte] at hs4
@@ -1259,7 +1287,7 @@ theorem nat_from_whnf_loop_step {W : World} {fs : Proof.Core.Functions}
                     dsimp only at hcall
                     exact nat_from_whnf_loop_rec (pending1 := pending1) (e' := e1) (c' := c1)
                       hc.nat_from_whnf_loop hpc hPredRc hPredBelc hPredAllow hPredUs
-                      (fun _ _ _ => .whnfRefl) haEq hcSucc hsuccs1Val hcall
+                      (fun _ _ _ => .whnfRefl) haEq hResSucc hsuccs1Val hcall
               · exact hstop4 (Result.ok_injective hs4).symm
         | _ => exact hstop1 (Result.ok_injective hs1).symm
       | _ => exact hstop1 (Result.ok_injective hs1).symm
@@ -1267,7 +1295,7 @@ theorem nat_from_whnf_loop_step {W : World} {fs : Proof.Core.Functions}
 
 theorem nat_from_whnf_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
-    AsNatSpec W (Proof.Core.nat_from_whnf (Proof.Core.body fs)) := by
+    NatFromWhnfSpec W (Proof.Core.nat_from_whnf (Proof.Core.body fs)) := by
   rw [Proof.Core.nat_from_whnf.eq_body]
   intro G Δ en en' v a r hinv hRead hBel hAllow hcall
   core_opaque dsimp only [Proof.Core.nat_from_whnf.body] at hcall
@@ -1282,18 +1310,24 @@ theorem nat_from_whnf_step {W : World} {fs : Proof.Core.Functions}
   | inl t =>
     obtain ⟨e, v', succs', pending', number⟩ := t
     obtain ⟨G1, hp1, hnum⟩ := hOk e v' succs' pending' number rfl
-    obtain ⟨e2, hloop1, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    have hp2 := nat_from_whnf_loop1_spec hp1.inv hloop1
-    refine ⟨G1, hp1.trans hp2, ?_⟩
     cases number with
-    | none => trivial
+    | none =>
+      dsimp only [core.option.Option.is_none] at hcall
+      obtain ⟨e2, hloop1, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      have hp2 := nat_from_whnf_loop1_spec hp1.inv hloop1
+      exact ⟨G1, hp1.trans hp2, trivial⟩
     | some bu =>
-      intro hNR
-      obtain ⟨k, hk, hkEv⟩ := hnum bu rfl hNR
+      dsimp only [core.option.Option.is_none] at hcall
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      refine ⟨G1, hp1, ?_⟩
+      obtain ⟨k, hk, hkEv, hPred⟩ := hnum bu rfl
       have hkEq : bu.val = k := by simpa using hk
+      dsimp only
       rw [hkEq]
-      exact Evidence.mono_locals hp2.ghost.locals hkEv
+      refine ⟨hkEv, fun s us aPred ha hs => ?_⟩
+      obtain ⟨kPred, hkPred, hkPredEv⟩ := hPred s us aPred ha hs
+      exact ⟨kPred, hkPred, hkPredEv⟩
 
 
 /-! ### Twin replay of `string_list_loop`, `as_nat`, `nat_from_whnf_loop`, and `nat_from_whnf` -/
@@ -1447,7 +1481,7 @@ theorem as_nat_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     (hWhnf : ∀ q, AllReplies (LegalReply cl own) q →
       WhnfSpec W (fun en v => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf.index) q (en, v)))
     (hNatFromWhnf : ∀ q, AllReplies (LegalReply cl own) q →
-      AsNatSpec W (fun en v => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.nat_from_whnf.index) q (en, v))) :
+      NatFromWhnfSpec W (fun en v => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.nat_from_whnf.index) q (en, v))) :
     ∀ q, AllReplies (LegalReply cl own) q →
       AsNatSpec W (fun en v =>
         atCursor (fun arg => (asNatMember arg).evalWith cc (asNatMember arg).entry) q (en, v)) := by
@@ -1476,11 +1510,10 @@ theorem as_nat_stepP {W : World} {cl : PureClosures} {own : Option InputId}
       cases opt with
       | none => trivial
       | some bu =>
-        intro hNR
         have hEv1 : Evidence W G2.locals (G.handles.val v) (.whnf a b) :=
           Evidence.mono_locals hp2.ghost.locals hbEv
         have hEv2 : Evidence W G2.locals (G.handles.val v) (.asNat b bu.val) :=
-          evidence_of_usable hbU (hnatPost hNR)
+          evidence_of_usable hbU hnatPost.1
         exact Evidence.asNat_of_whnf hEv1 hEv2
 
 private noncomputable abbrev natFromWhnfLoopMember :=
@@ -1532,7 +1565,7 @@ theorem nat_from_whnf_loop_stepP {W : World} {cl : PureClosures} {own : Option I
     rw [finBreak _ hs]
     refine ⟨fun _ _ h => (by cases h), fun _ _ _ _ _ h => ?_⟩
     cases h
-    exact ⟨G', hp, fun _ hbu _ => by cases hbu⟩
+    exact ⟨G', hp, fun _ hbu => by cases hbu⟩
   cases o with
   | some n =>
     obtain ⟨hs, _⟩ := MBody.evalWith_lift_ok h1
@@ -1546,8 +1579,9 @@ theorem nat_from_whnf_loop_stepP {W : World} {cl : PureClosures} {own : Option I
       rw [finBreak _ hsEq]
       refine ⟨fun _ _ h => (by cases h), fun _ _ _ _ _ h => ?_⟩
       cases h
-      exact ⟨G, EnginePost.refl hinv, fun bu hbu _ => by
-        cases hbu; exact ⟨n.val, rfl, fun _ _ _ => .asNatLit .whnfRefl⟩⟩
+      exact ⟨G, EnginePost.refl hinv, fun bu hbu => by
+        cases hbu
+        exact ⟨n.val, rfl, (fun _ _ _ => .asNatLit .whnfRefl), fun _ _ _ heq _ => by cases heq⟩⟩
     split at hs
     · obtain ⟨_, -, hs⟩ := bind_eq_ok hs
       split at hs
@@ -1592,12 +1626,15 @@ theorem nat_from_whnf_loop_stepP {W : World} {cl : PureClosures} {own : Option I
             · cases Result.ok_injective hs3
               cases Result.ok_injective hs3map
               rw [finBreak _ (Result.ok_injective hs1map).symm]
+              have hResZero : W.ReservedSafe W.known.nat_zero c :=
+                reservedSafe_of_ctor_known hinv hsv (.inl (by rw [hinv.world.known])) hcZero
               obtain ⟨us, rfl⟩ := nat_zero_shape hinv hRead hsv hsp0
               refine ⟨fun _ _ h => (by cases h), fun _ _ _ _ _ h => ?_⟩
               cases h
-              exact ⟨G, EnginePost.refl hinv, fun bu hbu hNR => by
+              exact ⟨G, EnginePost.refl hinv, fun bu hbu => by
                 cases hbu
-                exact ⟨0, by simp, fun _ _ _ => .asNatZero .whnfRefl (hNR.1 c hcZero)⟩⟩
+                exact ⟨0, by simp, (fun _ _ _ => .asNatZero .whnfRefl hResZero),
+                  fun _ _ _ heq _ => by cases heq⟩⟩
           | inl u =>
             obtain ⟨b1, hb1, h3a⟩ := bind_lift_ok h3a
             obtain ⟨s4, mid4, h4a, h4b⟩ := MBody.evalWith_bind_ok h3a
@@ -1615,6 +1652,8 @@ theorem nat_from_whnf_loop_stepP {W : World} {cl : PureClosures} {own : Option I
               rw [evalWith_dite_pos (p := (true = true)) rfl] at h4a
               have hcSucc : W.known.nat_succ = some c :=
                 hinv.world.known ▸ known_slot_of_eq hb1
+              have hResSucc : W.ReservedSafe W.known.nat_succ c :=
+                reservedSafe_of_ctor_known hinv hsv (.inr (by rw [hinv.world.known])) hcSucc
               obtain ⟨vw3, hvw3, h4a⟩ := bind_lift_ok h4a
               obtain ⟨len1, hlen1, h4a⟩ := bind_lift_ok h4a
               by_cases hlenEq1 : len1 = 1#u32
@@ -1680,7 +1719,7 @@ theorem nat_from_whnf_loop_stepP {W : World} {cl : PureClosures} {own : Option I
                       exact nat_from_whnf_loop_rec (pending1 := pending1) (e' := e1) (c' := c1)
                         (hLoop mid hlegMid) (hpc.trans hp1) hbR
                         (hbSc _ (hp1.sameD ▸ hPredBelc)) (hbU Δ hPredAllow) (LocalOrigin.Refines.trans hbU hPredUs)
-                        (evidence_of_usable hPredUs hbEv) haEq hcSucc hsuccs1Val
+                        (evidence_of_usable hPredUs hbEv) haEq hResSucc hsuccs1Val
                         (finRec _ (Result.ok_injective hs1map).symm)
                   | «Sort» _ | Nat _ | Str _ | Lam _ _ _ | Pi _ _ _ | LamType _ _ _ | Unused =>
                     cases Result.ok_injective hb3
@@ -1690,7 +1729,7 @@ theorem nat_from_whnf_loop_stepP {W : World} {cl : PureClosures} {own : Option I
                     cases Result.ok_injective hs3map
                     exact nat_from_whnf_loop_rec (pending1 := pending1) (e' := e1) (c' := c1)
                       (hLoop mid hlegMid) hpc hPredRc hPredBelc hPredAllow hPredUs
-                      (fun _ _ _ => .whnfRefl) haEq hcSucc hsuccs1Val
+                      (fun _ _ _ => .whnfRefl) haEq hResSucc hsuccs1Val
                       (finRec _ (Result.ok_injective hs1map).symm)
               · rw [evalWith_dite_neg (p := (len1 = 1#u32)) hlenEq1] at h4a
                 exact hstop4 (Result.ok_injective (MBody.evalWith_lift_ok h4a).1).symm
@@ -1710,7 +1749,7 @@ theorem nat_from_whnf_stepP {W : World} {cl : PureClosures} {own : Option InputI
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.nat_from_whnf_loop0.index) q
           (en, v, succs, pending, e, c))) :
     ∀ q, AllReplies (LegalReply cl own) q →
-      AsNatSpec W (fun en v =>
+      NatFromWhnfSpec W (fun en v =>
         atCursor (fun arg => (natFromWhnfMember arg).evalWith cc (natFromWhnfMember arg).entry) q (en, v)) := by
   intro q hleg G Δ en en' v a r hinv hRead hBel hAllow hcall0
   obtain ⟨rest, hcall⟩ := of_atCursor hcall0
@@ -1728,17 +1767,23 @@ theorem nat_from_whnf_stepP {W : World} {cl : PureClosures} {own : Option InputI
   | inl t =>
     obtain ⟨e, v', succs', pending', number⟩ := t
     obtain ⟨G1, hp1, hnum⟩ := hOk e v' succs' pending' number rfl
-    obtain ⟨e2, hloop1, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-    have hp2 := nat_from_whnf_loop1_spec hp1.inv hloop1
-    refine ⟨G1, hp1.trans hp2, ?_⟩
     cases number with
-    | none => trivial
+    | none =>
+      dsimp only [core.option.Option.is_none] at hcall
+      obtain ⟨e2, hloop1, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      have hp2 := nat_from_whnf_loop1_spec hp1.inv hloop1
+      exact ⟨G1, hp1.trans hp2, trivial⟩
     | some bu =>
-      intro hNR
-      obtain ⟨k, hk, hkEv⟩ := hnum bu rfl hNR
+      dsimp only [core.option.Option.is_none] at hcall
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      refine ⟨G1, hp1, ?_⟩
+      obtain ⟨k, hk, hkEv, hPred⟩ := hnum bu rfl
       have hkEq : bu.val = k := by simpa using hk
+      dsimp only
       rw [hkEq]
-      exact Evidence.mono_locals hp2.ghost.locals hkEv
+      refine ⟨hkEv, fun s us aPred ha hs => ?_⟩
+      obtain ⟨kPred, hkPred, hkPredEv⟩ := hPred s us aPred ha hs
+      exact ⟨kPred, hkPred, hkPredEv⟩
 
 end Layered.Nbe.Physical

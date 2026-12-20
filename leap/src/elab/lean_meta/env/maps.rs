@@ -291,6 +291,50 @@ fn hashmap_raw_insert_name(
     map.into_obj()
 }
 
+fn assoc_erase(
+    list: Obj<AssocList<lean::Name, Any>>,
+    key: Ref<'_, lean::Name>,
+) -> Obj<AssocList<lean::Name, Any>> {
+    match list.into_mut() {
+        AssocListMut::Nil => Obj::<AssocList<lean::Name, Any>>::nil(),
+        AssocListMut::Cons(mut c) => {
+            let matched = match c.get().view() {
+                AssocListView::Cons(v) => name_eq(v.key(), key),
+                AssocListView::Nil => unreachable!("AssocListMut::Cons"),
+            };
+            if matched {
+                c.replace_tail(Obj::<AssocList<lean::Name, Any>>::nil())
+            } else {
+                c.update_tail(|tail| assoc_erase(tail, key));
+                c.into_obj()
+            }
+        }
+    }
+}
+
+/// `Std.DHashMap.Internal.Raw₀.erase` for `Name` keys, copying only the affected bucket when shared.
+pub(super) fn hashmap_raw_erase_name(
+    map: Obj<HashMapRaw<lean::Name, Any>>,
+    key: Ref<'_, lean::Name>,
+) -> Obj<HashMapRaw<lean::Name, Any>> {
+    let len = map.borrow().buckets().len();
+    if len == 0 {
+        return map;
+    }
+    let idx = bucket_index(name_hash(key), len);
+    if !assoc_contains(map.borrow().buckets().get(idx).expect("a bucket"), key) {
+        return map;
+    }
+    let old_size = map.borrow().size().to_machine::<usize>().expect("HashMapRaw size");
+    let mut map = map.into_mut();
+    map.set_size(Obj::small(old_size.saturating_sub(1)));
+    map.update_buckets(|mut buckets| {
+        buckets.update(idx, |bkt| assoc_erase(bkt, key));
+        buckets
+    });
+    map.into_obj()
+}
+
 struct NameKeys;
 impl super::super::phm::Keys<lean::Name> for NameKeys {
     type Error = std::convert::Infallible;

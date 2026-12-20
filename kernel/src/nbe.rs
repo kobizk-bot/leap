@@ -228,8 +228,10 @@ enum Head {
     /// A local of the term-level interface; an index into `Store::locals`.
     Local(u32),
     /// A stuck projection `s.i` out of structure `n` (whose receiver `s` may be
-    /// a neutral or a string literal).
+    /// a neutral or a non-neutral value).
     Proj(Name, u32, V),
+    /// A non-function value (`Sort`, `Pi`, `Nat`, `Str`) applied to a non-empty spine.
+    Stuck(V),
     Const(Name, List, Class),
 }
 
@@ -295,6 +297,7 @@ fn head_hash(head: Head) -> u64 {
         Head::Local(id) => (pack(2, id), 0),
         Head::Proj(n, i, s) => (pack(3, n), pack(i, s.0)),
         Head::Const(n, l, _) => (pack(4, n), u64::from(l.0)),
+        Head::Stuck(f) => (pack(5, f.0), 0),
     };
     (a.wrapping_mul(K) ^ b).wrapping_mul(K)
 }
@@ -1302,6 +1305,7 @@ fn numeral_bytes(n: &BigUint) -> u64 {
 enum Step {
     Done(bool),
     Next(V, V),
+    Unfolded(V, V),
 }
 
 pub(crate) struct Engine<'a> {
@@ -1605,9 +1609,9 @@ impl<'v, 'a> View<'v, 'a> {
     }
 
     #[inline(always)]
-    fn packed(self, e: Expr) -> &'v PackedNode {
+    fn packed(self, e: Expr) -> PackedNode {
         match self.packed.get(e as usize) {
-            Some(p) => p,
+            Some(&p) => p,
             None => self.t.scope.packed_ref(e),
         }
     }
@@ -1641,7 +1645,7 @@ impl<'v, 'a> View<'v, 'a> {
     /// The universe arguments of constant `e`.
     #[inline]
     fn universe_args(self, e: Expr) -> SmallVec<[Level; 4]> {
-        self.t.const_universe_args_from_packed(*self.packed(e))
+        self.t.const_universe_args_from_packed(self.packed(e))
     }
 
     fn str_literal(self, e: Expr) -> &'v str {
@@ -1660,7 +1664,7 @@ impl<'v, 'a> View<'v, 'a> {
         spill: &'b mut Vec<Expr>,
     ) -> (Expr, PackedNode, &'b [Expr]) {
         loop {
-            let p = *self.packed(e);
+            let p = self.packed(e);
             if p.kind() != PackedKind::App {
                 return (e, p, &buf[..n]);
             }
@@ -1668,7 +1672,7 @@ impl<'v, 'a> View<'v, 'a> {
             if n == SPINE {
                 spill.extend_from_slice(buf);
                 loop {
-                    let p = *self.packed(e);
+                    let p = self.packed(e);
                     if p.kind() != PackedKind::App {
                         return (e, p, spill);
                     }
@@ -1695,14 +1699,16 @@ impl<'v, 'a> View<'v, 'a> {
         matches!(self.val(v), Val::Pi(..) | Val::LamType(..))
     }
 
-    fn reducible(self, mut v: V) -> bool {
+    /// A hidden definition is neutral except for a possible primitive arithmetic step.
+    /// The caller checks the operands before allowing that step.
+    fn reducible(self, context: &crate::synthetic::Context, mut v: V) -> bool {
         loop {
             match self.val(v) {
+                Val::Neutral(Head::Const(n, _, Class::Definition), sp) => {
+                    return !context.is_opaque_def(n) || (self.spine_len(sp) == 2 && context.is_hidden_native(n));
+                }
                 Val::Neutral(Head::Const(_, _, c), _) => {
-                    return matches!(
-                        c,
-                        Class::Definition | Class::Recursor | Class::QuotLift | Class::QuotInd
-                    );
+                    return matches!(c, Class::Recursor | Class::QuotLift | Class::QuotInd);
                 }
                 Val::Neutral(Head::Local(id), _) => {
                     return self.s.locals[id as usize].value.is_some();
@@ -1720,11 +1726,9 @@ impl<'v, 'a> View<'v, 'a> {
         )
     }
 
-    fn is_definition(self, v: V) -> bool {
-        matches!(
-            self.val(v),
-            Val::Neutral(Head::Const(_, _, Class::Definition), _)
-        )
+    fn is_definition(self, context: &crate::synthetic::Context, v: V) -> bool {
+        matches!(self.val(v), Val::Neutral(Head::Const(n, _, Class::Definition), sp)
+            if !context.is_opaque_def(n) || (self.spine_len(sp) == 2 && context.is_hidden_native(n)))
     }
 
     /// Whether `v` is an application of a recursor or a quotient eliminator.
@@ -1740,10 +1744,10 @@ impl<'v, 'a> View<'v, 'a> {
 
     /// Whether `v` is a let-bound local or a projection out of a reducible term,
     /// which reduce before any comparison of heads.
-    fn reduces_first(self, v: V) -> bool {
+    fn reduces_first(self, context: &crate::synthetic::Context, v: V) -> bool {
         match self.val(v) {
-            Val::Neutral(Head::Local(_), _) => self.reducible(v),
-            Val::Neutral(Head::Proj(_, _, s), _) => self.reducible(s),
+            Val::Neutral(Head::Local(_), _) => self.reducible(context, v),
+            Val::Neutral(Head::Proj(_, _, s), _) => self.reducible(context, s),
             _ => false,
         }
     }
@@ -1813,10 +1817,13 @@ impl<'v, 'a> View<'v, 'a> {
     }
 
     #[inline(always)]
-    fn delta_rank(self, v: V) -> (u8, u32) {
+    fn delta_rank(self, context: &crate::synthetic::Context, v: V) -> (u8, u32) {
         let Val::Neutral(Head::Const(n, _, Class::Definition), _) = self.val(v) else {
             return (0, 0);
         };
+        if context.is_opaque_def(n) {
+            return (0, 0);
+        }
         if !self.decl_meta.is_empty() {
             let m = self.decl_meta[n as usize];
             return ((m.flags >> 2) & 3, m.height);
@@ -2463,6 +2470,7 @@ impl<'a> Engine<'a> {
             Head::Var(level, ty) => self.fresh(level, ty),
             Head::Local(id) => self.s.locals[id as usize].head,
             Head::Proj(n, i, s) => self.neutral_proj(s, n, i),
+            Head::Stuck(f) => f,
             Head::Const(n, l, _) => self.constant(n, l),
         }
     }
@@ -3334,7 +3342,7 @@ impl<'a> Engine<'a> {
 
     #[inline(always)]
     fn eval(&mut self, env: EnvId, e: Expr) -> Result<V> {
-        let p = *self.view().packed(e);
+        let p = self.view().packed(e);
         match p.kind() {
             PackedKind::Bound => self.lookup(env, p.unary()),
             PackedKind::App
@@ -3419,7 +3427,7 @@ impl<'a> Engine<'a> {
     #[cold]
     #[inline(never)]
     fn fast_key_env_slow(&mut self, env: EnvId, e: Expr) -> Result<EnvId> {
-        let p = *self.view().packed(e);
+        let p = self.view().packed(e);
         let mask = self.t.scope.mask_from_packed(&p);
         if mask != ALL_VARIABLES {
             return self.masked_key(env, mask);
@@ -3555,7 +3563,7 @@ impl<'a> Engine<'a> {
         body: Expr,
     ) -> Result<V> {
         let k = *n;
-        let bp = *self.view().packed(body);
+        let bp = self.view().packed(body);
         if bp.kind() == PackedKind::Bound {
             let idx = bp.unary() as usize;
             return if idx < k {
@@ -3684,23 +3692,22 @@ impl<'a> Engine<'a> {
         }
     }
 
+    #[cold]
+    #[inline(never)]
+    fn apply_stuck(&mut self, f: V, args: &[V]) -> Result<V> {
+        match self.view().val(f) {
+            Val::Sort(_) | Val::Pi(..) | Val::Nat(_) | Val::Str(_) => {
+                Ok(self.neutral_apply_head(Head::Stuck(f), args))
+            }
+            _ => Err(self.fail_str("application of an internal value")),
+        }
+    }
+
     fn apply(&mut self, f: V, a: V) -> Result<V> {
         match self.view().val(f) {
             Val::Lam(_, env, body) => self.eval_under_args(env, &[a], body),
-            Val::Neutral(Head::Const(n, _, Class::Constructor), 0)
-                if Some(n) == self.known.nat_succ && self.view().nat_value(a).is_some() =>
-            {
-                let n = self.view().nat_value(a).unwrap() + BigUint::one();
-                if numeral_bytes(&n) <= self.config.nat_max_size {
-                    return Ok(self.nat(n));
-                }
-                Ok(self.neutral_apply(f, a))
-            }
             Val::Neutral(head, sp) => Ok(self.neutral_apply_slice(head, sp, &[a])),
-            _ => Err(self.diagnostic(DiagnosticKind::FunExpected {
-                expr: DiagnosticExpr::Application(f, a),
-                error: "application of a non-function".into(),
-            })),
+            _ => self.apply_stuck(f, &[a]),
         }
     }
 
@@ -3734,20 +3741,11 @@ impl<'a> Engine<'a> {
 
     #[inline]
     fn eval_app(&mut self, env: EnvId, first_f: Expr, first_a: Expr) -> Result<V> {
-        let fp = *self.view().packed(first_f);
+        let fp = self.view().packed(first_f);
         if fp.kind() != PackedKind::App {
             if fp.kind() == PackedKind::Const {
                 let h = self.eval_const_head(env, first_f, fp);
                 let a = self.eval(env, first_a)?;
-                if let Head::Const(n, _, Class::Constructor) = h
-                    && Some(n) == self.known.nat_succ
-                    && let Some(num) = self.view().nat_value(a)
-                {
-                    let next = num + BigUint::one();
-                    if numeral_bytes(&next) <= self.config.nat_max_size {
-                        return Ok(self.nat(next));
-                    }
-                }
                 return Ok(self.neutral_apply_head(h, &[a]));
             }
             let f = self.eval(env, first_f)?;
@@ -3761,31 +3759,7 @@ impl<'a> Engine<'a> {
         let (head, hp, args) = self.view().peel_apps_from(f2, 2, &mut buf, &mut spill);
         if hp.kind() == PackedKind::Const {
             let h = self.eval_const_head(env, head, hp);
-            let Head::Const(n, _, class) = h else {
-                unreachable!()
-            };
             let mut i = args.len();
-            if class == Class::Constructor && Some(n) == self.known.nat_succ && i > 0 {
-                i -= 1;
-                let a = self.eval(env, args[i])?;
-                let next_num = self.view().nat_value(a).map(|num| num + BigUint::one());
-                if let Some(next_num) = next_num && numeral_bytes(&next_num) <= self.config.nat_max_size {
-                    let mut f = self.nat(next_num);
-                    while i > 0 {
-                        i -= 1;
-                        let a = self.eval(env, args[i])?;
-                        f = self.apply(f, a)?;
-                    }
-                    return Ok(f);
-                }
-                let mut vals = SmallVec::<[V; SPINE]>::with_capacity(i + 1);
-                vals.push(a);
-                while i > 0 {
-                    i -= 1;
-                    vals.push(self.eval(env, args[i])?);
-                }
-                return Ok(self.neutral_apply_head(h, &vals));
-            }
             if i <= 4 {
                 let mut vals = [UNUSED; 4];
                 let mut k = 0;
@@ -3830,27 +3804,6 @@ impl<'a> Engine<'a> {
                     }
                 }
                 Val::Neutral(h, sp) => {
-                    if sp == 0
-                        && let Head::Const(n, _, Class::Constructor) = h
-                        && Some(n) == self.known.nat_succ
-                    {
-                        i -= 1;
-                        let a = self.eval(env, args[i])?;
-                        if let Some(num) = self.view().nat_value(a) {
-                            let n = num + BigUint::one();
-                            if numeral_bytes(&n) <= self.config.nat_max_size {
-                                f = self.nat(n);
-                                continue;
-                            }
-                        }
-                        let mut vals = SmallVec::<[V; SPINE]>::with_capacity(i + 1);
-                        vals.push(a);
-                        while i > 0 {
-                            i -= 1;
-                            vals.push(self.eval(env, args[i])?);
-                        }
-                        return Ok(self.neutral_apply_head(h, &vals));
-                    }
                     if i <= 4 {
                         let mut vals = [UNUSED; 4];
                         let mut k = 0;
@@ -3929,7 +3882,7 @@ impl<'a> Engine<'a> {
     fn eval_let(&mut self, mut env: EnvId, mut value: Expr, mut body: Expr) -> Result<V> {
         loop {
             let v = self.eval(env, value)?;
-            let p = *self.view().packed(body);
+            let p = self.view().packed(body);
             if p.kind() == PackedKind::Let {
                 let [nv, nb] = self.view().extra(p.extra_index());
                 env = self.extend(env, v);
@@ -3939,6 +3892,7 @@ impl<'a> Engine<'a> {
             }
         }
     }
+    #[inline]
     fn apply_many(&mut self, mut f: V, args: &[V]) -> Result<V> {
         let mut i = 0;
         while i < args.len() {
@@ -3958,24 +3912,9 @@ impl<'a> Engine<'a> {
                     f = self.eval_under_args(env, &args[start..i], cur_body)?;
                 }
                 Val::Neutral(head, sp) => {
-                    if sp == 0
-                        && let Head::Const(n, _, Class::Constructor) = head
-                        && Some(n) == self.known.nat_succ
-                        && self.view().nat_value(args[i]).is_some()
-                    {
-                        let n = self.view().nat_value(args[i]).unwrap() + BigUint::one();
-                        if numeral_bytes(&n) <= self.config.nat_max_size {
-                            f = self.nat(n);
-                            i += 1;
-                            continue;
-                        }
-                    }
                     return Ok(self.neutral_apply_slice(head, sp, &args[i..]));
                 }
-                _ => {
-                    f = self.apply(f, args[i])?;
-                    i += 1;
-                }
+                _ => return self.apply_stuck(f, &args[i..]),
             }
         }
         Ok(f)
@@ -3989,19 +3928,33 @@ impl<'a> Engine<'a> {
         self.apply_many(f, &args)
     }
 
-    fn project(&mut self, s: V, n: Name, i: u32) -> Result<V> {
+    /// Extract field `i` of structure `n` from `s` when `s` is a saturated constructor
+    /// application (or an expandable string literal). Returns `Ok(None)` when no field
+    /// is selected; when `check_opaque` is set (demanded reduction), looks up opaque
+    /// constant heads so undeclared receivers raise `UnknownConstant`.
+    #[inline(always)]
+    fn try_project(&mut self, s: V, n: Name, i: u32, check_opaque: bool) -> Result<Option<V>> {
         let s = match self.view().val(s) {
             Val::Str(_) => {
                 let Some(c) = self.string_constructor(s)? else {
-                    return Ok(self.neutral_proj(s, n, i));
+                    return Ok(None);
                 };
                 self.whnf(c)?
             }
             _ => s,
         };
         let Val::Neutral(head, sp) = self.view().val(s) else {
-            return Err(self.projection_error(s, n, i, "projection of a non-structure value"));
+            return match self.view().val(s) {
+                Val::Unused | Val::LamType(..) => {
+                    Err(self.fail_str("projection of an internal value"))
+                }
+                _ => Ok(None),
+            };
         };
+        if check_opaque && let Head::Const(c, _, Class::Opaque) = head {
+            self.decl(c)?;
+            return Ok(None);
+        }
         if let Head::Const(c, _, Class::Constructor) = head
             && let Kind::Constructor { induct, params, fields } = self.decl(c)?.kind
             && induct == n
@@ -4015,9 +3968,35 @@ impl<'a> Engine<'a> {
                 let ty = self.checked_type(s)?;
                 self.projection_type(s, ty, n, i, true)?;
             }
-            return Ok(self.view().args(sp)[params + i as usize]);
+            return Ok(Some(self.view().args(sp)[params + i as usize]));
         }
-        Ok(self.neutral_proj(s, n, i))
+        Ok(None)
+    }
+
+    #[inline(never)]
+    fn project(&mut self, s: V, n: Name, i: u32) -> Result<V> {
+        match self.try_project(s, n, i, false)? {
+            Some(field) => Ok(field),
+            None => Ok(self.neutral_proj(s, n, i)),
+        }
+    }
+
+    fn step_proj(&mut self, n: Name, i: u32, s: V, sp: u32) -> Result<Option<V>> {
+        let s_red = self.whnf(s)?;
+        if s_red == s {
+            match self.view().val(s_red) {
+                Val::Str(_) => {}
+                Val::Neutral(Head::Const(c, _, Class::Opaque), _) => {
+                    self.decl(c)?;
+                    return Ok(None);
+                }
+                _ => return Ok(None),
+            }
+        }
+        match self.try_project(s_red, n, i, true)? {
+            Some(field) => self.apply_spine(field, sp).map(Some),
+            None => Ok(None),
+        }
     }
 
     /// Whether inductive `n`'s declared result level is positive at every
@@ -4260,12 +4239,14 @@ impl<'a> Engine<'a> {
             }
             break None;
         };
-        // A fitting numeral has fitting suffixes. A stuck tail also leaves
-        // every enclosing successor neutral. Only publish after the scan,
-        // so an error or probe abort cannot skip a later size check.
-        while let Some(node) = pending.pop() {
-            if self.s.vals[node.0 as usize].red == NONE {
-                self.set_red(node, STUCK);
+        // A stuck tail leaves every enclosing successor neutral. Only publish
+        // after the scan, so an error or probe abort cannot skip a later size
+        // check, and a fitting numeral can still reduce to its literal in `step`.
+        if number.is_none() {
+            while let Some(node) = pending.pop() {
+                if self.s.vals[node.0 as usize].red == NONE {
+                    self.set_red(node, STUCK);
+                }
             }
         }
         Ok(number)
@@ -4456,25 +4437,24 @@ impl<'a> Engine<'a> {
                 }
                 None => Ok(None),
             },
-            Head::Proj(n, i, s) => {
-                let s_red = en.whnf(s)?;
-                if s_red == s && !matches!(en.view().val(s_red), Val::Str(_)) {
-                    return Ok(None);
-                }
-                let p = en.project(s_red, n, i)?;
-                if sp == 0 && p == v {
-                    return Ok(None);
-                }
-                let r = en.apply_spine(p, sp)?;
-                Ok((r != v).then_some(r))
-            }
-            // Eager evaluation leaves an oversized successor neutral. Its
-            // size matters only when reduction actually demands the term.
+            Head::Proj(n, i, s) => en.step_proj(n, i, s, sp),
+            // Fold a unary `Nat.succ` over any closed numeral (literal, `Nat.zero`,
+            // or definition/let reducing to one), checking `nat_max_size`, only when
+            // `Nat.succ` is a constructor of the active `Nat` spelling.
             Head::Const(n, _, Class::Constructor)
                 if Some(n) == en.known.nat_succ && en.view().spine_len(sp) == 1 =>
             {
-                en.nat_from_whnf(v)?;
-                Ok(None)
+                if matches!(
+                    en.decl(n)?.kind,
+                    Kind::Constructor { induct, .. } if Some(induct) == en.known.nat
+                ) {
+                    Ok(match en.nat_from_whnf(v)? {
+                        Some(num) => Some(en.nat(num)),
+                        None => None,
+                    })
+                } else {
+                    Ok(None)
+                }
             }
             Head::Const(n, levels, Class::Definition) => en.unfold(n, levels, sp, whnf),
             Head::Const(n, levels, Class::Recursor) => en.iota(n, levels, sp),
@@ -4512,6 +4492,9 @@ impl<'a> Engine<'a> {
 
     /// The value of definition `n` at `levels`, evaluated once per store.
     fn definition(&mut self, n: Name, levels: List) -> Result<Option<V>> {
+        if self.context.is_opaque_def(n) {
+            return Ok(None);
+        }
         if let Some(v) = self.lookup_unfolded(&(n, levels)) {
             return Ok(Some(v));
         }
@@ -4574,7 +4557,7 @@ impl<'a> Engine<'a> {
                 }
                 Val::Neutral(head, sp) => {
                     todo.push((v, true));
-                    if let Head::Proj(_, _, s) = head {
+                    if let Head::Proj(_, _, s) | Head::Stuck(s) = head {
                         todo.push((s, false));
                     }
                     self.view().push_spine_args(sp, &mut todo);
@@ -4850,7 +4833,26 @@ impl<'a> Engine<'a> {
         if !self.view().is_constructor(major) {
             major = self.structure_eta(induct, major, rules.len() == 1)?;
         }
-        major = self.whnf(major)?;
+        // Skip folding a fitting `Nat.succ (Val::Nat(n))` to `Val::Nat(n + 1)` only to
+        // unfold it right back to `Nat.succ (Val::Nat(n))` in `nat_constructor` below.
+        let already_succ_lit = if let Val::Neutral(Head::Const(c, _, Class::Constructor), msp) =
+            self.view().val(major)
+        {
+            if Some(c) == self.known.nat_succ && self.view().spine_len(msp) == 1 {
+                let pred = self.view().args(msp)[0];
+                match self.view().nat_value(pred) {
+                    Some(num) => numeral_bytes(num).saturating_add(8) <= self.config.nat_max_size,
+                    None => false,
+                }
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if !already_succ_lit {
+            major = self.whnf(major)?;
+        }
         let mut string_major = false;
         major = match self.view().val(major) {
             Val::Nat(_) => self.nat_constructor(major)?,
@@ -5298,6 +5300,7 @@ impl<'a> Engine<'a> {
                 let st = self.value_type(s)?;
                 self.projection_type(s, st, n, i, false)
             }
+            Head::Stuck(f) => self.value_type(f),
             Head::Const(n, levels, _) => self.const_type(n, levels),
         }
     }
@@ -5387,6 +5390,7 @@ impl<'a> Engine<'a> {
                 let st = self.checked_type(s)?;
                 return self.projection_type(s, st, n, i, true);
             }
+            Head::Stuck(f) => return self.checked_type(f),
             _ => {}
         }
         self.head_type(h)
@@ -5769,7 +5773,6 @@ impl<'a> Engine<'a> {
             }
             PackedKind::Str => self.string_type(),
             _ => {
-                let p = *p;
                 let meta = p.meta();
                 self.heartbeat()?;
                 let cacheable = !meta.has_free();
@@ -5841,7 +5844,7 @@ impl<'a> Engine<'a> {
                         };
                         head_env = self.extend(head_env, av);
                         head = body;
-                        hp = *self.view().packed(head);
+                        hp = self.view().packed(head);
                         args_len -= 1;
                     }
                     args = &args[..args_len];
@@ -5947,7 +5950,7 @@ impl<'a> Engine<'a> {
                                     let dom_v = self.pi_domain(pi)?;
                                     self.check_argument(e, env, a, dom_v, t, 0)?;
                                 }
-                                let bp = *self.view().packed(body);
+                                let bp = self.view().packed(body);
                                 if bp.meta().short_bound() == 0 {
                                     return self.eval(self.view().root_of(pi_env), body);
                                 }
@@ -6010,7 +6013,7 @@ impl<'a> Engine<'a> {
                                         )));
                                     }
                                 }
-                                let bp = *self.view().packed(body);
+                                let bp = self.view().packed(body);
                                 if bp.meta().short_bound() == 0 {
                                     pi_env = self.view().root_of(pi_env);
                                     n = 0;
@@ -6189,6 +6192,7 @@ impl<'a> Engine<'a> {
         visited: &mut SmallVec<[u64; 4]>,
     ) -> Result<bool> {
         let loop_entry_vals = self.s.vals.len();
+        let mut unfolded = false;
         loop {
             if x == y || self.same_closure(x, y)? {
                 return Ok(true);
@@ -6221,17 +6225,20 @@ impl<'a> Engine<'a> {
             if visited.len() < CONV_VISITED_LIMIT {
                 visited.push(key);
             }
-            match self.guarded(|en| en.conv_step(x, y))? {
+            let (a, b) = match self.guarded(|en| en.conv_step(x, y, unfolded))? {
                 Step::Done(r) => return Ok(r),
-                Step::Next(a, b) => {
-                    (x, y) = (a, b);
-                    if self.s.vals.len() >= self.region_at
-                        && self.region.is_none()
-                        && self.maybe_open_region(loop_entry_vals)
-                    {
-                        *owned = true;
-                    }
+                Step::Next(a, b) => (a, b),
+                Step::Unfolded(a, b) => {
+                    unfolded = true;
+                    (a, b)
                 }
+            };
+            (x, y) = (a, b);
+            if self.s.vals.len() >= self.region_at
+                && self.region.is_none()
+                && self.maybe_open_region(loop_entry_vals)
+            {
+                *owned = true;
             }
         }
     }
@@ -6264,7 +6271,98 @@ impl<'a> Engine<'a> {
         }
     }
 
-    fn conv_step(&mut self, x: V, y: V) -> Result<Step> {
+    /// Match stock `whnf_core(..., cheap_proj = true)`'s lookup of opaque
+    /// constant heads under a demanded projection.
+    #[cold]
+    #[inline(never)]
+    fn check_proj_opaque(&mut self, v: V) -> Result<()> {
+        let Val::Neutral(Head::Proj(_, _, mut s), _) = self.view().val(v) else {
+            return Ok(());
+        };
+        while let Val::Neutral(Head::Proj(_, _, next), _) = self.view().val(s) {
+            s = next;
+        }
+        if let Val::Neutral(Head::Const(c, _, Class::Opaque), _) = self.view().val(s) {
+            self.decl(c)?;
+        }
+        Ok(())
+    }
+
+    /// Whether `x` and `y` are identical unapplied opaque constants (or identical
+    /// projections over them), which `constant()` does not intern when undeclared.
+    fn same_opaque_atom(&mut self, mut x: V, mut y: V) -> bool {
+        loop {
+            if x == y {
+                return true;
+            }
+            match (self.view().val(x), self.view().val(y)) {
+                (Val::Neutral(Head::Proj(nx, ix, sx), 0), Val::Neutral(Head::Proj(ny, iy, sy), 0))
+                    if nx == ny && ix == iy =>
+                {
+                    x = sx;
+                    y = sy;
+                }
+                (
+                    Val::Neutral(Head::Const(_, _, Class::Opaque), 0),
+                    Val::Neutral(Head::Const(_, _, Class::Opaque), 0),
+                ) => return self.same_head(x, y),
+                _ => return false,
+            }
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn infer_for_conv(&mut self, x: V) -> Result<()> {
+        let _ = self.value_type(x)?;
+        Ok(())
+    }
+
+    /// Entry-level checks matching stock `is_def_eq_core_intern` (`quick_is_def_eq`,
+    /// opaque projection head lookup, and one left-side type inference before delta
+    /// reduction), while keeping recursive conversion fast on checked terms.
+    fn conv_entry(&mut self, mut x: V, mut y: V) -> Result<bool> {
+        loop {
+            if x == y || self.same_closure(x, y)? {
+                return Ok(true);
+            }
+            if matches!(self.view().val(x), Val::Neutral(Head::Local(_), _))
+                && self.view().reducible(self.context, x)
+                && let Some(r) = self.step(x, false)?
+            {
+                x = r;
+                continue;
+            }
+            if matches!(self.view().val(y), Val::Neutral(Head::Local(_), _))
+                && self.view().reducible(self.context, y)
+                && let Some(r) = self.step(y, false)?
+            {
+                y = r;
+                continue;
+            }
+            break;
+        }
+        if self.same_opaque_atom(x, y) {
+            return self.conv(x, y);
+        }
+        self.check_proj_opaque(x)?;
+        self.check_proj_opaque(y)?;
+        let cheap = matches!(
+            (self.view().val(x), self.view().val(y)),
+            (Val::Sort(_), Val::Sort(_))
+                | (Val::Nat(_), Val::Nat(_))
+                | (Val::Str(_), Val::Str(_))
+                | (Val::Lam(..), Val::Lam(..))
+        ) || (self.view().is_pi(x) && self.view().is_pi(y))
+            || (self.view().has_nat_predecessor(x) && self.view().has_nat_predecessor(y))
+            || (self.view().nat_zero(x) && self.view().nat_zero(y));
+        if !cheap && !self.view().is_type_or_literal(x) && self.static_proof(x)? != Some(false) {
+            self.infer_for_conv(x)?;
+        }
+        self.conv(x, y)
+    }
+
+    fn conv_step(&mut self, x: V, y: V, unfolded: bool) -> Result<Step> {
         match (self.view().val(x), self.view().val(y)) {
             (Val::Sort(a), Val::Sort(b)) => return Ok(Step::Done(self.level_eq(a, b))),
             (Val::Nat(a), Val::Nat(b)) => {
@@ -6294,7 +6392,10 @@ impl<'a> Engine<'a> {
         }
         let neutrals =
             matches!(self.view().val(x), Val::Neutral(..)) && matches!(self.view().val(y), Val::Neutral(..));
-        if neutrals && !self.view().reducible(x) {
+        if neutrals
+            && !self.view().reducible(self.context, x)
+            && !matches!(self.view().val(x), Val::Neutral(Head::Stuck(_), _))
+        {
             if self.same_head(x, y) && self.conv_spines(x, y)? {
                 return Ok(Step::Done(true));
             }
@@ -6312,10 +6413,10 @@ impl<'a> Engine<'a> {
                 return Ok(Step::Done(true));
             }
         }
-        if self.view().reducible(x) || self.view().reducible(y) {
-            return self.conv_delta(x, y);
+        if self.view().reducible(self.context, x) || self.view().reducible(self.context, y) {
+            return self.conv_delta(x, y, unfolded);
         }
-        self.conv_cold(x, y)
+        self.conv_cold(x, y, unfolded)
     }
 
     /// The predecessor of a value `has_nat_predecessor` holds of.
@@ -6361,6 +6462,7 @@ impl<'a> Engine<'a> {
         true
     }
 
+    #[inline(always)]
     fn same_head(&mut self, x: V, y: V) -> bool {
         let (Val::Neutral(hx, _), Val::Neutral(hy, _)) = (self.view().val(x), self.view().val(y)) else {
             return false;
@@ -6565,18 +6667,40 @@ impl<'a> Engine<'a> {
         Ok(decided)
     }
 
-    fn conv_delta(&mut self, x: V, y: V) -> Result<Step> {
+    /// Cached WHNF of a neutral projection receiver when it is a non-stuck neutral;
+    /// non-neutral values are returned unchanged so `Lam`/`Pi` `whnf_or_domain`
+    /// domain caches are never read as weak-head normal forms.
+    #[inline(always)]
+    fn cached_proj_receiver(&self, s: V) -> V {
+        if matches!(self.view().val(s), Val::Neutral(..)) {
+            match self.get_whnf(s) {
+                Some(w)
+                    if matches!(
+                        self.view().val(w),
+                        Val::Neutral(h, _) if !matches!(h, Head::Stuck(_))
+                    ) =>
+                {
+                    w
+                }
+                _ => s,
+            }
+        } else {
+            s
+        }
+    }
+
+    fn conv_delta(&mut self, x: V, y: V, unfolded: bool) -> Result<Step> {
         // Let-bound locals, and projections out of definitions, reduce
         // before any comparison of heads.
-        if self.view().reduces_first(x)
+        if self.view().reduces_first(self.context, x)
             && let Some(r) = self.step(x, false)?
         {
-            return Ok(Step::Next(r, y));
+            return Ok(Step::Unfolded(r, y));
         }
-        if self.view().reduces_first(y)
+        if self.view().reduces_first(self.context, y)
             && let Some(r) = self.step(y, false)?
         {
-            return Ok(Step::Next(x, r));
+            return Ok(Step::Unfolded(x, r));
         }
         // Equally headed definitions: compare the arguments first, as equal
         // arguments make equal applications. Arguments of the same structure
@@ -6584,7 +6708,7 @@ impl<'a> Engine<'a> {
         // costly to unfold, then have their arguments compared in full, both
         // under a budget.
         let same = self.same_head(x, y);
-        let rank = self.view().delta_rank(x).0;
+        let rank = self.view().delta_rank(self.context, x).0;
         let mut budget = PROBE_BUDGET;
         if same
             && rank > 0
@@ -6598,16 +6722,16 @@ impl<'a> Engine<'a> {
         if self.view().is_eliminator(x)
             && let Some(r) = self.step(x, false)?
         {
-            return Ok(Step::Next(r, y));
+            return Ok(Step::Unfolded(r, y));
         }
         if self.view().is_eliminator(y)
             && let Some(r) = self.step(y, false)?
         {
-            return Ok(Step::Next(x, r));
+            return Ok(Step::Unfolded(x, r));
         }
-        match (self.view().is_definition(x), self.view().is_definition(y)) {
+        match (self.view().is_definition(self.context, x), self.view().is_definition(self.context, y)) {
             (true, true) => {
-                let (rx, ry) = (self.view().delta_rank(x), self.view().delta_rank(y));
+                let (rx, ry) = (self.view().delta_rank(self.context, x), self.view().delta_rank(self.context, y));
                 let (sx, sy) = if self.same_head(x, y) || rx == ry {
                     (self.step(x, false)?, self.step(y, false)?)
                 } else if rx > ry {
@@ -6620,20 +6744,20 @@ impl<'a> Engine<'a> {
                         // The preferred side did not unfold; try the other.
                         let (sx, sy) = (self.step(x, false)?, self.step(y, false)?);
                         if sx.is_some() || sy.is_some() {
-                            return Ok(Step::Next(sx.unwrap_or(x), sy.unwrap_or(y)));
+                            return Ok(Step::Unfolded(sx.unwrap_or(x), sy.unwrap_or(y)));
                         }
                     }
-                    (sx, sy) => return Ok(Step::Next(sx.unwrap_or(x), sy.unwrap_or(y))),
+                    (sx, sy) => return Ok(Step::Unfolded(sx.unwrap_or(x), sy.unwrap_or(y))),
                 }
             }
             (true, false) => {
                 if let Some(r) = self.step(x, false)? {
-                    return Ok(Step::Next(r, y));
+                    return Ok(Step::Unfolded(r, y));
                 }
             }
             (false, true) => {
                 if let Some(r) = self.step(y, false)? {
-                    return Ok(Step::Next(x, r));
+                    return Ok(Step::Unfolded(x, r));
                 }
             }
             (false, false) => {}
@@ -6649,15 +6773,42 @@ impl<'a> Engine<'a> {
             && ix == iy
             && sx != sy
             && self.view().spine_len(spx) == self.view().spine_len(spy)
-            && self.conv(sx, sy)?
+        {
+            let sx_w = self.cached_proj_receiver(sx);
+            let sy_w = self.cached_proj_receiver(sy);
+            let recv_eq = if sx_w == sy_w {
+                true
+            } else if self.same_head(sx, sy) {
+                self.conv(sx, sy)?
+            } else {
+                self.conv(sx_w, sy_w)?
+            };
+            if recv_eq && self.conv_spines(x, y)? {
+                return Ok(Step::Done(true));
+            }
+        }
+        self.conv_cold(x, y, unfolded)
+    }
+
+    fn conv_cold(&mut self, x: V, y: V, unfolded: bool) -> Result<Step> {
+        if matches!(self.view().val(x), Val::Neutral(Head::Proj(..), _)) {
+            self.check_proj_opaque(x)?;
+        }
+        if matches!(self.view().val(y), Val::Neutral(Head::Proj(..), _)) {
+            self.check_proj_opaque(y)?;
+        }
+        if unfolded
+            && let (Val::Neutral(Head::Stuck(fx), spx), Val::Neutral(Head::Stuck(fy), spy)) =
+                (self.view().val(x), self.view().val(y))
+            && self.view().spine_len(spx) == self.view().spine_len(spy)
+            && self.conv(fx, fy)?
             && self.conv_spines(x, y)?
         {
             return Ok(Step::Done(true));
         }
-        self.conv_cold(x, y)
-    }
-
-    fn conv_cold(&mut self, x: V, y: V) -> Result<Step> {
+        if !unfolded && matches!(self.view().val(x), Val::Neutral(Head::Stuck(_), _)) {
+            self.infer_for_conv(x)?;
+        }
         if let Some(r) = self.proof_irrelevant(x, y)? {
             return Ok(Step::Done(r));
         }
@@ -6770,6 +6921,9 @@ impl<'a> Engine<'a> {
     /// them, and the rest of its type after them never mention. The
     /// definition must be one `definition` unfolds.
     fn absent_arguments(&mut self, n: Name) -> u64 {
+        if self.context.is_opaque_def(n) {
+            return 0;
+        }
         let Some(d) = self.view().decl(n) else {
             return 0;
         };
@@ -6930,9 +7084,16 @@ impl<'a> Engine<'a> {
     /// Eta for structures: a constructor application `y` against any `x` of
     /// the same structure type.
     fn conv_structure_eta(&mut self, x: V, y: V) -> Result<bool> {
-        let Val::Neutral(Head::Const(c, _, Class::Constructor), sp) = self.view().val(y) else {
+        let Val::Neutral(Head::Const(c, _, class), sp) = self.view().val(y) else {
             return Ok(false);
         };
+        if class == Class::Opaque {
+            self.decl(c)?;
+            return Ok(false);
+        }
+        if class != Class::Constructor {
+            return Ok(false);
+        }
         if self.view().is_type(x) {
             return Ok(false);
         }
@@ -7038,6 +7199,7 @@ impl<'a> Engine<'a> {
                         let se = en.quote(s)?;
                         en.t.node(Node::Proj(n, i, se))
                     }
+                    Head::Stuck(f) => en.quote(f)?,
                     Head::Const(n, l, _) => {
                         let mut levels = en.view().levels(l).to_vec();
                         for i in 0..levels.len() {
@@ -7266,9 +7428,9 @@ impl<'a> Engine<'a> {
         diagnostic::verdict(self, r)
     }
 
-    /// Whether two types are definitionally equal.
+    /// Whether two types (or arbitrary query values) are definitionally equal.
     pub(crate) fn types_agree(&mut self, x: V, y: V) -> crate::check::Result<bool> {
-        let r = self.conv_types(x, y);
+        let r = self.conv_entry(x, y);
         diagnostic::verdict(self, r)
     }
 

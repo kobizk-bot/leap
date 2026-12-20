@@ -1583,6 +1583,7 @@ start_proof quote_worker_step1 (own : Option InputId) (rows : U32 → Option env
           obtain ⟨⟨eOut, tOut⟩, _, nodeRun, step⟩ := bind_body_ok step
           cases Result.ok_injective (MBody.evalWith_lift_ok step).1
           have legal' := allReplies_suffix (pre' ▸ legal)
+          dsimp only at nodeRun
           have hcall : term.Terms.node en₁.t (.Proj n idx val') = .ok (eOut, tOut) :=
             term.Terms.node_src (WorkerVerdictPost.phys tPost).terms.store.terms.store
               (WorkerVerdictPost.phys tPost).terms.levels.mem
@@ -1602,6 +1603,17 @@ start_proof quote_worker_step1 (own : Option InputId) (rows : U32 → Option env
           have total : WorkerVerdictPost rows en { en₁ with t := tOut } :=
             (WorkerVerdictCorePost.trans (WorkerVerdictPost.core tPost) nCore).toVerdictPost names
           exact ⟨total, nBound⟩
+      | Stuck fn =>
+        obtain ⟨⟨r, en₁⟩, mid, call, step⟩ := bind_call_ok step
+        obtain ⟨_, ihFrame⟩ := ih (0 : Fin 4) (en, fn) q (r, en₁) mid call
+        obtain ⟨tPost, tBound⟩ := ihFrame legal wf hp trivial
+        cases r with
+        | Err _ =>
+          cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+          exact ⟨tPost, fun e he => by cases he⟩
+        | Ok val' =>
+          cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+          exact ⟨tPost, tBound val' rfl⟩
       | Const n ls cls =>
         obtain ⟨view₁, viewEq₁, step⟩ := bind_lift_ok step
         dsimp only at viewEq₁
@@ -1615,6 +1627,7 @@ start_proof quote_worker_step1 (own : Option InputId) (rows : U32 → Option env
         have legal' := allReplies_suffix (pre' ▸ legal)
         obtain ⟨⟨e0, t0⟩, _, constant, step⟩ := bind_body_ok step
         cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+        dsimp only at constant
         have hconst := term.Terms.constant_src
           (WorkerVerdictPost.phys readLevels).terms.store.terms.store
           (WorkerVerdictPost.phys readLevels).terms.levels.mem

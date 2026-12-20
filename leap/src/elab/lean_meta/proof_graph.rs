@@ -105,7 +105,7 @@ impl BranchLeanGraph {
         }
         let terms = BranchTerms::capture(rt.elab().m.st_ref(), &terms);
         let owned: Vec<Obj> = roots.iter().map(|&o| o.to_owned()).collect();
-        let roots = SendObjs::try_new(owned, &rt.host.im).map_err(str::to_string)?;
+        let roots = SendObjs::try_new(owned).map_err(str::to_string)?;
         Ok(Self { roots, image_roots, shared_roots, handles, terms, imported_functions: rt.imported_function_count() })
     }
 

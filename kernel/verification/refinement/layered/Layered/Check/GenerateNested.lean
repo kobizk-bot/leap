@@ -58,7 +58,8 @@ theorem declare_inductives_loop_ok (inds : Slice inductive.Ind) (recursive : Boo
       ∀ rows, EnvOK t inp.env ctx rows → result.val < arenaLen t.u.levels →
       (∀ i ∈ sliceRest iter.fst, DeclFacts t inp.env i.d) →
       inp' = { inp with env := inp'.env, context := inp'.context, generations := inp'.generations } ∧
-      ContextProgress inp' inp ∧ inp'.env.names = inp.env.names ∧
+      (ContextProgress inp' inp ∧ inp'.context.«opaque» = inp.context.«opaque») ∧
+      inp'.env.names = inp.env.names ∧
       inp'.env.name_map = inp.env.name_map ∧ inp'.env.name_keys = inp.env.name_keys ∧
       inp'.env.name_intern = inp.env.name_intern ∧
       ∃ ds, List.Forall₂ (NestedIndRow i0 recursive names.val result)
@@ -81,7 +82,7 @@ theorem declare_inductives_loop_ok (inds : Slice inductive.Ind) (recursive : Boo
     have hz : (sliceRest iter.fst).zip (sliceRest iter.snd) = [] := by
       rcases hemp with he | he <;> rw [he] <;> simp
     rw [hz]
-    exact ⟨rfl, ContextProgress.refl _, rfl, rfl, rfl, rfl, [], .nil, (fun _ _ h => h), hE, fun h _ => h⟩
+    exact ⟨rfl, ⟨ContextProgress.refl _, rfl⟩, rfl, rfl, rfl, rfl, [], .nil, (fun _ _ h => h), hE, fun h _ => h⟩
   · simp only at h1
     obtain ⟨d, hd, h2⟩ := bind_eq_ok h1
     obtain ⟨v, hv, h3⟩ := bind_eq_ok h2
@@ -124,7 +125,7 @@ theorem declare_inductives_loop_ok (inds : Slice inductive.Ind) (recursive : Boo
       (fun i hi => by
         obtain ⟨h1', h2', h3'⟩ := hfs i (List.mem_cons_of_mem _ hi)
         exact ⟨h1', fun text hc ht => h2' text (by rw [← hnames]; exact hc) ht, by rw [hnames]; exact h3'⟩)
-    refine ⟨by rw [hinp, stepRecord], hprogress.trans stepProgress, by rw [hn2]; exact hnames, by rw [hm2]; exact hmap, by rw [hk2]; exact hkeys,
+    refine ⟨by rw [hinp, stepRecord], ⟨hprogress.1.trans stepProgress, hprogress.2.trans (insert_decl_visibility hins)⟩, by rw [hn2]; exact hnames, by rw [hm2]; exact hmap, by rw [hk2]; exact hkeys,
       by rw [hi3]; exact hint, _ :: ds, by rw [hfst, hsnd, List.zip_cons_cons]; exact .cons hrowd hds,
       fun n d hn => ?_, hE2,
       fun hEc hLc => hcontinue (insert_decl_envOK_context hins hrow hEc hLc) (hLc.insert henv hrow)⟩
@@ -143,7 +144,8 @@ theorem declare_inductives_ok {ctx : synthetic.Context} {t : term.Terms} {inp in
     (hE : EnvOK t inp.env ctx rows) (hres : result.val < arenaLen t.u.levels) (hi0 : inds.val[0]? = some i0)
     (hfs : ∀ i ∈ inds.val, DeclFacts t inp.env i.d) :
     inp' = { inp with env := inp'.env, context := inp'.context, generations := inp'.generations } ∧
-      ContextProgress inp' inp ∧ inp'.env.names = inp.env.names ∧
+      (ContextProgress inp' inp ∧ inp'.context.«opaque» = inp.context.«opaque») ∧
+      inp'.env.names = inp.env.names ∧
       inp'.env.name_map = inp.env.name_map ∧ inp'.env.name_keys = inp.env.name_keys ∧
       inp'.env.name_intern = inp.env.name_intern ∧
       ∃ ds, List.Forall₂ (NestedIndRow i0 recursive (inds.val.map (·.d.name)) result)
@@ -210,7 +212,7 @@ private theorem paramLocalsLoopFrame {rows : U32 → Option env.Decl} :
     | Pi a b =>
       obtain ⟨raw, hraw⟩ := hty
       obtain ⟨node, hcell⟩ := rawTermDenotes_cell hraw
-      have hp := view_node_cell hview hcell
+      have hp := view_node_cell ho.store.terms.store.packed ho.store.terms.store.extra hview hcell
       subst node
       obtain ⟨ra, rb, rfl, ha, hb⟩ := raw_inv hcell hraw
       obtain ⟨⟨domain, ckU⟩, hu, h⟩ := bind_eq_ok h
@@ -230,7 +232,7 @@ private theorem paramLocalsLoopFrame {rows : U32 → Option env.Decl} :
           simp
         have hv : VarOK ckL.en.t.scope ckL.en.locals v (x, ra') := ⟨domain, none, hxcell, slot, ha'.mono hxN.cells⟩
         have past (q : U32 × RawTerm) (hq : q ∈ qs) : q.1.val < x.val := by
-          obtain ⟨_, hqv⟩ := forall₂_mem_right hopened.1 hq
+          obtain ⟨_, _, hqv⟩ := List.Forall₂.mem_right hopened.1 _ hq
           rw [hx]
           exact hqv.lt_len
         have opened : OpenedRun ckL.en.t.scope ckL.en.locals p.val (qs ++ [(x, ra')]) := by
@@ -713,7 +715,7 @@ theorem generate_nested_tail_ok {cfg : limits.Config}
         (ctors.val.foldl
           (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow i0.params c)))
           (ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) => Function.update r d.name (some d)) rows))) := by
-  obtain ⟨h5, hp5, hn5, hm5, hk5, hi5, ds, hds, hSub5, hE5, hE5own⟩ :=
+  obtain ⟨h5, ⟨hp5, _⟩, hn5, hm5, hk5, hi5, ds, hds, hSub5, hE5, hE5own⟩ :=
     declare_inductives_ok hdi hE4 hres hi0 hfs
   let rows5 := ds.foldl (fun (r : U32 → Option env.Decl) (d : env.Decl) =>
     Function.update r d.name (some d)) rows
@@ -755,7 +757,7 @@ theorem generate_nested_tail_ok {cfg : limits.Config}
     refine ⟨⟨⟨raw, hr.mono hN7.cells, hz⟩, ?_, ?_⟩, hfields⟩
     · simpa only [hn7] using hsafe
     · simpa only [hn7] using hname
-  obtain ⟨h8, hp8, hn8, hm8, hk8, hi8, hSub8, hE8, hE8own⟩ := declare_constructors_ok hdc hE7 hCtors7
+  obtain ⟨h8, ⟨hp8, _⟩, hn8, hm8, hk8, hi8, hSub8, hE8, hE8own⟩ := declare_constructors_ok hdc hE7 hCtors7
   let rows8 := ctors.val.foldl (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) =>
     Function.update r c.d.name (some (ctorRow i0.params c))) rows5
   have hRows7 : ∀ d ∈ (alloc.vec.Vec.deref restored).val, RowOK input7.t input7.env d := by
@@ -1264,20 +1266,20 @@ theorem check_container_levels_loop_ok (index_levels : Slice U32) (n : inductive
           (hok : StoreOK t.u.levels t.scope) : ∀ l ∈ args.data.val, l.val < arenaLen t.u.levels := by
         cases empty
         · simp only [Bool.false_eq_true, ↓reduceIte] at hargs
+          rw [← scopeEq] at hv hargs
           have viewRead := hv
           unfold scope_backend.Storage.view_node at viewRead
           simp only [lift, bind_ok] at viewRead
           obtain ⟨_, hp, _⟩ := bind_eq_ok viewRead
-          have packed := arenaCell_of_index (α := scope_backend.PackedNode) hp
+          have packed := hok.terms.store.packed.arenaCell_of_packed_uncached hp
           rw [cast_usize_val] at packed
-          rw [← scopeEq] at packed hv hargs
           obtain ⟨raw, hraw⟩ := hok.terms.decodes head (hok.terms.store.packed.some_lt packed)
           obtain ⟨node, cell⟩ := rawTermDenotes_cell hraw
-          obtain ⟨p, ls, us, hpc, hcl, hus, rfl, _⟩ := view_node_cell hv cell
+          obtain ⟨p, ls, us, hpc, hcl, hus, rfl, _⟩ := view_node_cell hok.terms.store.packed hok.terms.store.extra hv cell
           unfold scope_backend.Storage.const_universe_args at hargs
           simp only [lift, bind_ok] at hargs
           obtain ⟨p', hp', hargs⟩ := bind_eq_ok hargs
-          have packed' := arenaCell_of_index (α := scope_backend.PackedNode) hp'
+          have packed' := hok.terms.store.packed.arenaCell_of_packed_uncached hp'
           rw [cast_usize_val, hpc] at packed'
           cases Option.some.inj packed'
           have argsVal := const_universe_args_spec hok.terms.store.level_args hok.terms.store.levelArgsBound hcl hargs

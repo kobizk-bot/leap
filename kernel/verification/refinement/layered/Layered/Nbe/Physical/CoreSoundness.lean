@@ -64,22 +64,21 @@ theorem core_body_step (W : World)
   eval_lam_args_loop := eval_lam_args_loop_step hc
   eval_lam_args := eval_lam_args_step hc
   eval_app := eval_app_step hc
-  eval_app_loop1 := eval_app_loop1_step hc
   eval_app_loop0 := eval_app_loop0_step hc
+  eval_app_loop1 := eval_app_loop1_step hc
   eval_app_loop2 := eval_app_loop2_step hc
   eval_app_loop3 := eval_app_loop3_step hc
-  eval_app_loop4 := eval_app_loop4_step hc
-  eval_app_loop5 := eval_app_loop5_step hc
-  eval_app_loop5_0 := eval_app_loop5_loop0_step hc
-  eval_app_loop5_1 := eval_app_loop5_loop1_step hc
-  eval_app_loop5_2 := eval_app_loop5_loop2_step hc
-  eval_app_loop5_3 := eval_app_loop5_loop3_step hc
+  eval_app_loop3_0 := eval_app_loop3_loop0_step hc
+  eval_app_loop3_1 := eval_app_loop3_loop1_step hc
+  eval_app_loop3_2 := eval_app_loop3_loop2_step hc
   local_ := local_step hc
   apply := apply_step hc
   apply_many_loop := apply_many_loop_step hc
   apply_many := apply_many_step hc
   apply_spine := apply_spine_step hc
+  try_project := try_project_step hc
   project := project_step hc
+  step_proj := step_proj_step hc
   string_constructor := string_constructor_step hc
   checked_type := checked_type_step hc
   projection_type := projection_type_step hc
@@ -188,6 +187,7 @@ theorem core_body_step (W : World)
   conv_structure_eta_loop := conv_structure_eta_loop_step hc
   conv_structure_eta := conv_structure_eta_step hc
   conv_unit := conv_unit_step hc
+  infer_for_conv := infer_for_conv_step hc
   conv_cold := conv_cold_step hc
   conv_delta := conv_delta_step hc
   conv_step := conv_step_step hc
@@ -224,6 +224,333 @@ theorem engine_conv_sound (W : World) :
 theorem engine_conv_types_sound (W : World) :
     ConvTypesSpec W nbe.Engine.conv_types :=
   Proof.Core.conv_types.eq_functions ▸ (core_fixpoint_contract W).conv_types
+
+theorem engine_step_sound (W : World) :
+    StepSpec W nbe.Engine.step :=
+  Proof.Core.step.eq_functions ▸ (core_fixpoint_contract W).step
+
+theorem engine_static_proof_sound (W : World) :
+    StaticProofSpec W nbe.Engine.static_proof :=
+  Proof.Core.static_proof.eq_functions ▸ (core_fixpoint_contract W).static_proof
+
+theorem engine_infer_for_conv_sound (W : World) :
+    InferForConvSpec W nbe.Engine.infer_for_conv :=
+  Proof.Core.infer_for_conv.eq_functions ▸ (core_fixpoint_contract W).infer_for_conv
+
+open Aeneas.Std Aeneas.Std.Result Leap.Refinement.Fixpoint in
+private def ConvEntryPost (W : World) (G : Ghost) (Δ : Ctx) (en' : nbe.Engine) (x y : nbe.V)
+    (ax ay : CVal) (r : core.result.Result Bool nbe.Fail) (G' : Ghost) : Prop :=
+  match r with
+  | .Err f => FailureIn W G' Δ en' f
+  | .Ok b =>
+    b = true → ConversionEvidence W G'.locals ((G.handles.val x).join (G.handles.val y)) ax ay
+
+open Aeneas.Std Aeneas.Std.Result Leap.Refinement.Fixpoint in
+private theorem conv_entry_loop_sound (W : World) :
+    ∀ (self : nbe.Engine) (x y : nbe.V) (e : env.Environment) (c : synthetic.Context)
+      {G Δ} {ax ay : CVal} {res : (core.result.Result Bool nbe.Fail) × nbe.Engine},
+      Inv W G Δ self → ReadsVal (EngineRd self) x ax → ReadsVal (EngineRd self) y ay →
+      ax.Below self.d.val → ay.Below self.d.val →
+      (G.handles.val x).Allows Δ → (G.handles.val y).Allows Δ →
+      nbe.Engine.conv_entry_loop self x y e c = ok res →
+      ∃ G', EnginePost W G Δ self res.2 G' ∧
+        ConvEntryPost W G Δ res.2 x y ax ay res.1 G' := by
+  partial_induct nbe.Engine.conv_entry_loop
+  intro fn ih self x y e c G Δ ax ay res hinv hxR hyR haxB hayB hxA hyA h
+  rcases res with ⟨r, en'⟩
+  dsimp only at h ⊢
+  obtain ⟨bEq, hbEq, h⟩ := bind_eq_ok h
+  cases bEq with
+  | true =>
+    simp only [↓reduceIte] at h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    have hxy : x = y := of_decide_eq_true (Result.ok_injective hbEq)
+    subst hxy
+    have haEq : ax = ay := Reads.functional hxR hyR
+    subst haEq
+    exact ⟨G, EnginePost.refl hinv, fun _ _ _ _ => .inl .convRefl⟩
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨⟨rSc, e1⟩, hsc, h⟩ := bind_eq_ok h
+    obtain ⟨hpSc, hsameSc, herrSc, hscSound⟩ := Inv.of_same_closure hinv hxR hyR hsc
+    cases rSc with
+    | Err f =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨G, hpSc, herrSc f rfl⟩
+    | Ok bSc =>
+      have he1Eq : e1 = self := hsameSc bSc rfl
+      subst e1
+      cases bSc with
+      | true =>
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact ⟨G, EnginePost.refl hinv, fun _ _ _ _ => .inl (.convCong (.congClosure (hscSound rfl)))⟩
+      | false =>
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        obtain ⟨b1, _, h⟩ := bind_eq_ok h
+        obtain ⟨s, hs, h⟩ := bind_eq_ok h
+        have hsSpec :
+            (∀ e2, s = .inl e2 → ∃ G2, EnginePost W G Δ self e2 G2) ∧
+            (∀ e2 x2 y2 e' c', s = .inr (.inl (e2, x2, y2, e', c')) →
+              ∃ G2 ax2, EnginePost W G Δ self e2 G2 ∧
+                y2 = y ∧ ReadsVal (EngineRd e2) x2 ax2 ∧ ax2.Below e2.d.val ∧
+                UsableBy (G.handles.val x) (G2.handles.val x2) ∧
+                Evidence W G2.locals (G.handles.val x) (.step ax ax2)) ∧
+            (∀ r' e2, s = .inr (.inr (r', e2)) →
+              ∃ G2, EnginePost W G Δ self e2 G2 ∧
+                match r' with
+                | .Err f => FailureIn W G2 Δ e2 f
+                | .Ok _ => False) := by
+          cases b1 with
+          | false =>
+            cases Result.ok_injective hs
+            exact ⟨(fun _ hc => by cases hc; exact ⟨G, EnginePost.refl hinv⟩),
+              (fun _ _ _ _ _ hc => by cases hc), (fun _ _ hc => by cases hc)⟩
+          | true =>
+            obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+            obtain ⟨b2, _, hs⟩ := bind_eq_ok hs
+            cases b2 with
+            | false =>
+              cases Result.ok_injective hs
+              exact ⟨(fun _ hc => by cases hc; exact ⟨G, EnginePost.refl hinv⟩),
+                (fun _ _ _ _ _ hc => by cases hc), (fun _ _ hc => by cases hc)⟩
+            | true =>
+              obtain ⟨⟨r1, e2⟩, hst, hs⟩ := bind_eq_ok hs
+              obtain ⟨G2, hp2, hstP⟩ := engine_step_sound W hinv hxR haxB hxA hst
+              cases r1 with
+              | Err f =>
+                cases Result.ok_injective hs
+                exact ⟨(fun _ hc => by cases hc), (fun _ _ _ _ _ hc => by cases hc),
+                  (fun _ _ hc => by cases hc; exact ⟨G2, hp2, hstP⟩)⟩
+              | Ok opt =>
+                cases opt with
+                | none =>
+                  cases Result.ok_injective hs
+                  exact ⟨(fun _ hc => by cases hc; exact ⟨G2, hp2⟩),
+                    (fun _ _ _ _ _ hc => by cases hc), (fun _ _ hc => by cases hc)⟩
+                | some x2 =>
+                  cases Result.ok_injective hs
+                  obtain ⟨ax2, hx2R, hax2Sc, hx2Us, hx2Ev⟩ := hstP
+                  refine ⟨(fun _ hc => by cases hc), ?_, (fun _ _ hc => by cases hc)⟩
+                  intro _ _ _ _ _ hc; cases hc
+                  exact ⟨G2, ax2, hp2, rfl, hx2R, hp2.sameD.symm ▸ hax2Sc self.d.val haxB, hx2Us, hx2Ev⟩
+        cases s with
+        | inr s1 =>
+          cases s1 with
+          | inr p =>
+            rcases p with ⟨r', e2⟩
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            obtain ⟨G2, hp2, hf2⟩ := hsSpec.2.2 r' e2 rfl
+            refine ⟨G2, hp2, ?_⟩
+            cases r' with
+            | Err _ => exact hf2
+            | Ok _ => exact False.elim hf2
+          | inl t =>
+            rcases t with ⟨e2, x2, y2, e', c'⟩
+            obtain ⟨G2, ax2, hp2, hy2Eq, hx2R, hax2B, hx2Us, hx2Ev⟩ := hsSpec.2.1 e2 x2 y2 e' c' rfl
+            subst y2
+            have hG2y : G2.handles.val y = G.handles.val y := hp2.ghost.valOrigin hyR
+            obtain ⟨G', hp', hres⟩ := ih e2 x2 y e' c' hp2.inv hx2R (hyR.mono hp2.ext) hax2B (hp2.sameD.symm ▸ hayB)
+              (hx2Us Δ hxA) (hG2y.symm ▸ hyA) h
+            refine ⟨G', hp2.trans hp', ?_⟩
+            cases r with
+            | Err _ => exact hres
+            | Ok b =>
+              intro hb Δ' hcur hal'
+              have hxA' : (G.handles.val x).Allows Δ' :=
+                (LocalOrigin.join_allows_refines hxA hyA).2.1 Δ' hal'
+              have hyA' : (G.handles.val y).Allows Δ' :=
+                (LocalOrigin.join_allows_refines hxA hyA).2.2 Δ' hal'
+              have hal2' : ((G2.handles.val x2).join (G2.handles.val y)).Allows Δ' :=
+                (LocalOrigin.join_allows_refines (hx2Us Δ' hxA') (hG2y.symm ▸ hyA')).1
+              have hconv := hres hb Δ' hcur hal2'
+              have hs' := (Evidence.mono_locals hp'.ghost.locals hx2Ev) Δ' hcur hxA'
+              rcases hconv with hc | hc
+              · exact .inl (.convStepL (dir := true) hs' (fun _ => hc) (fun hf => by cases hf))
+              · exact .inl (.convStepL (dir := false) hs' (fun hf => by cases hf) (fun _ => hc))
+        | inl e2 =>
+          obtain ⟨G2, hp2⟩ := hsSpec.1 e2 rfl
+          have hG2x : G2.handles.val x = G.handles.val x := hp2.ghost.valOrigin hxR
+          have hG2y : G2.handles.val y = G.handles.val y := hp2.ghost.valOrigin hyR
+          obtain ⟨_, _, h⟩ := bind_eq_ok h
+          obtain ⟨_, _, h⟩ := bind_eq_ok h
+          obtain ⟨b2, _, h⟩ := bind_eq_ok h
+          obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+          have hs1Spec :
+              (∀ e3, s1 = .inl e3 → ∃ G3, EnginePost W G Δ self e3 G3) ∧
+              (∀ e3 x3 y3 e' c', s1 = .inr (.inl (e3, x3, y3, e', c')) →
+                ∃ G3 ay3, EnginePost W G Δ self e3 G3 ∧
+                  x3 = x ∧ ReadsVal (EngineRd e3) y3 ay3 ∧ ay3.Below e3.d.val ∧
+                  UsableBy (G.handles.val y) (G3.handles.val y3) ∧
+                  Evidence W G3.locals (G.handles.val y) (.step ay ay3)) ∧
+              (∀ r' e3, s1 = .inr (.inr (r', e3)) →
+                ∃ G3, EnginePost W G Δ self e3 G3 ∧
+                  match r' with
+                  | .Err f => FailureIn W G3 Δ e3 f
+                  | .Ok _ => False) := by
+            cases b2 with
+            | false =>
+              cases Result.ok_injective hs1
+              exact ⟨(fun _ hc => by cases hc; exact ⟨G2, hp2⟩),
+                (fun _ _ _ _ _ hc => by cases hc), (fun _ _ hc => by cases hc)⟩
+            | true =>
+              obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
+              obtain ⟨b3, _, hs1⟩ := bind_eq_ok hs1
+              cases b3 with
+              | false =>
+                cases Result.ok_injective hs1
+                exact ⟨(fun _ hc => by cases hc; exact ⟨G2, hp2⟩),
+                  (fun _ _ _ _ _ hc => by cases hc), (fun _ _ hc => by cases hc)⟩
+              | true =>
+                obtain ⟨⟨r1, e3⟩, hst, hs1⟩ := bind_eq_ok hs1
+                obtain ⟨G3, hp3, hstP⟩ := engine_step_sound W hp2.inv (hyR.mono hp2.ext)
+                  (hp2.sameD.symm ▸ hayB) (hG2y.symm ▸ hyA) hst
+                have hp23 := hp2.trans hp3
+                cases r1 with
+                | Err f =>
+                  cases Result.ok_injective hs1
+                  exact ⟨(fun _ hc => by cases hc), (fun _ _ _ _ _ hc => by cases hc),
+                    (fun _ _ hc => by cases hc; exact ⟨G3, hp23, hstP⟩)⟩
+                | Ok opt =>
+                  cases opt with
+                  | none =>
+                    cases Result.ok_injective hs1
+                    exact ⟨(fun _ hc => by cases hc; exact ⟨G3, hp23⟩),
+                      (fun _ _ _ _ _ hc => by cases hc), (fun _ _ hc => by cases hc)⟩
+                  | some y3 =>
+                    cases Result.ok_injective hs1
+                    obtain ⟨ay3, hy3R, hay3Sc, hy3Us, hy3Ev⟩ := hstP
+                    rw [hG2y] at hy3Us hy3Ev
+                    refine ⟨(fun _ hc => by cases hc), ?_, (fun _ _ hc => by cases hc)⟩
+                    intro _ _ _ _ _ hc; cases hc
+                    exact ⟨G3, ay3, hp23, rfl, hy3R, hp23.sameD.symm ▸ hay3Sc self.d.val hayB, hy3Us, hy3Ev⟩
+          cases s1 with
+          | inr s2 =>
+            cases s2 with
+            | inr p =>
+              rcases p with ⟨r', e3⟩
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+              obtain ⟨G3, hp3, hf3⟩ := hs1Spec.2.2 r' e3 rfl
+              refine ⟨G3, hp3, ?_⟩
+              cases r' with
+              | Err _ => exact hf3
+              | Ok _ => exact False.elim hf3
+            | inl t =>
+              rcases t with ⟨e3, x3, y3, e', c'⟩
+              obtain ⟨G3, ay3, hp3, hx3Eq, hy3R, hay3B, hy3Us, hy3Ev⟩ := hs1Spec.2.1 e3 x3 y3 e' c' rfl
+              subst x3
+              have hG3x : G3.handles.val x = G.handles.val x := hp3.ghost.valOrigin hxR
+              obtain ⟨G', hp', hres⟩ := ih e3 x y3 e' c' hp3.inv (hxR.mono hp3.ext) hy3R (hp3.sameD.symm ▸ haxB) hay3B
+                (hG3x.symm ▸ hxA) (hy3Us Δ hyA) h
+              refine ⟨G', hp3.trans hp', ?_⟩
+              cases r with
+              | Err _ => exact hres
+              | Ok b =>
+                intro hb Δ' hcur hal'
+                have hxA' : (G.handles.val x).Allows Δ' :=
+                  (LocalOrigin.join_allows_refines hxA hyA).2.1 Δ' hal'
+                have hyA' : (G.handles.val y).Allows Δ' :=
+                  (LocalOrigin.join_allows_refines hxA hyA).2.2 Δ' hal'
+                have hal3' : ((G3.handles.val x).join (G3.handles.val y3)).Allows Δ' :=
+                  (LocalOrigin.join_allows_refines (hG3x.symm ▸ hxA') (hy3Us Δ' hyA')).1
+                have hconv := hres hb Δ' hcur hal3'
+                have hs' := (Evidence.mono_locals hp'.ghost.locals hy3Ev) Δ' hcur hyA'
+                rcases hconv with hc | hc
+                · exact .inl (.convStepR (dir := true) hs' (fun _ => hc) (fun hf => by cases hf))
+                · exact .inl (.convStepR (dir := false) hs' (fun hf => by cases hf) (fun _ => hc))
+          | inl e3 =>
+            obtain ⟨G3, hp3⟩ := hs1Spec.1 e3 rfl
+            have finishConv : ∀ {GCur eCur} (hpCur : EnginePost W G Δ self eCur GCur),
+                nbe.Engine.conv eCur x y = ok (r, en') →
+                ∃ G', EnginePost W G Δ self en' G' ∧
+                  ConvEntryPost W G Δ en' x y ax ay r G' := by
+              intro GCur eCur hpCur hcv
+              have hGx := hpCur.ghost.valOrigin hxR
+              have hGy := hpCur.ghost.valOrigin hyR
+              obtain ⟨G', hp', hP⟩ := engine_conv_sound W hpCur.inv
+                (hxR.mono hpCur.ext) (hyR.mono hpCur.ext)
+                (hpCur.sameD.symm ▸ haxB) (hpCur.sameD.symm ▸ hayB)
+                (hGx.symm ▸ hxA) (hGy.symm ▸ hyA) hcv
+              refine ⟨G', hpCur.trans hp', ?_⟩
+              cases r with
+              | Err _ => exact hP
+              | Ok b => rw [hGx, hGy] at hP; exact hP
+            obtain ⟨⟨b3, e4⟩, hsoa, h⟩ := bind_eq_ok h
+            have hp34 := same_opaque_atom_spec hp3.inv (hxR.mono hp3.ext) (hyR.mono hp3.ext) hsoa
+            have hp4 := hp3.trans hp34
+            cases b3 with
+            | true =>
+              exact finishConv hp4 h
+            | false =>
+              obtain ⟨⟨r1, e5⟩, hcpo1, h⟩ := bind_eq_ok h
+              obtain ⟨hp45, hfail1⟩ := check_proj_opaque_spec hp4.inv hcpo1
+              have hp5 := hp4.trans hp45
+              cases r1 with
+              | Err f =>
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                exact ⟨G3, hp5, hfail1 f rfl⟩
+              | Ok _ =>
+                obtain ⟨⟨r2, e6⟩, hcpo2, h⟩ := bind_eq_ok h
+                obtain ⟨hp56, hfail2⟩ := check_proj_opaque_spec hp5.inv hcpo2
+                have hp6 := hp5.trans hp56
+                cases r2 with
+                | Err f =>
+                  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                  exact ⟨G3, hp6, hfail2 f rfl⟩
+                | Ok _ =>
+                  obtain ⟨_, _, h⟩ := bind_eq_ok h
+                  obtain ⟨_, _, h⟩ := bind_eq_ok h
+                  obtain ⟨_, _, h⟩ := bind_eq_ok h
+                  obtain ⟨_, _, h⟩ := bind_eq_ok h
+                  obtain ⟨_, _, h⟩ := bind_eq_ok h
+                  obtain ⟨_, _, h⟩ := bind_eq_ok h
+                  obtain ⟨_, _, h⟩ := bind_eq_ok h
+                  obtain ⟨cheap, _, h⟩ := bind_eq_ok h
+                  cases cheap with
+                  | true =>
+                    simp only [↓reduceIte] at h
+                    exact finishConv hp6 h
+                  | false =>
+                    simp only [Bool.false_eq_true, ↓reduceIte] at h
+                    obtain ⟨_, _, h⟩ := bind_eq_ok h
+                    obtain ⟨b5, _, h⟩ := bind_eq_ok h
+                    cases b5 with
+                    | true =>
+                      simp only [↓reduceIte] at h
+                      exact finishConv hp6 h
+                    | false =>
+                      simp only [Bool.false_eq_true, ↓reduceIte] at h
+                      obtain ⟨⟨r3, e7⟩, hsp, h⟩ := bind_eq_ok h
+                      obtain ⟨G7, hp67, hspFail⟩ := engine_static_proof_sound W hp6.inv hsp
+                      have hp7 := hp6.trans hp67
+                      cases r3 with
+                      | Err f =>
+                        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                        exact ⟨G7, hp7, hspFail f rfl⟩
+                      | Ok _ =>
+                        obtain ⟨b6, _, h⟩ := bind_eq_ok h
+                        cases b6 with
+                        | false =>
+                          simp only [Bool.false_eq_true, ↓reduceIte] at h
+                          exact finishConv hp7 h
+                        | true =>
+                          simp only [↓reduceIte] at h
+                          have hG7x : G7.handles.val x = G.handles.val x := hp7.ghost.valOrigin hxR
+                          obtain ⟨⟨r4, e8⟩, hifc, h⟩ := bind_eq_ok h
+                          obtain ⟨G8, hp78, hifcP⟩ := engine_infer_for_conv_sound W hp7.inv
+                            (hxR.mono hp7.ext) (hp7.sameD.symm ▸ haxB) (hG7x.symm ▸ hxA) hifc
+                          have hp8 := hp7.trans hp78
+                          cases r4 with
+                          | Err f =>
+                            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                            exact ⟨G8, hp8, hifcP⟩
+                          | Ok _ =>
+                            exact finishConv hp8 h
+
+theorem engine_conv_entry_sound (W : World) :
+    ConvTypesSpec W nbe.Engine.conv_entry := by
+  intro G Δ en en' x y ax ay r hinv hxR hyR haxB hayB hxA hyA h
+  exact conv_entry_loop_sound W en x y en.env en.context hinv hxR hyR haxB hayB hxA hyA h
 
 theorem engine_is_prop_type_sound (W : World) :
     IsPropTypeSpec W nbe.Engine.is_prop_type :=

@@ -1,7 +1,7 @@
 import Layered.Nbe.Physical.Contracts
 import Layered.Nbe.Physical.CoreBodiesC2
 import LeapRefinement.Host.PureRun
-import LeapRefinement.Host.Twin.Bodies.L014_0
+import LeapRefinement.Host.Twin.Bodies.L015_0
 
 /-!
 # Batch C2 Group 2: Iota and Quotient Reduction Step Theorems (`IotaQuot`)
@@ -980,6 +980,207 @@ private theorem iota_after_lit {W : World} {fs : Proof.Core.Functions} (ih : Cor
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨G4, hp04, trivial⟩
 
+private theorem already_succ_lit_unchanged {self2 : nbe.Engine} {vA : nbe.Val}
+    {k1 : nbe.Known} {cfg1 : limits.Config} {alreadySucc : Bool}
+    (halr : (match vA with
+      | nbe.Val.Neutral hd msp =>
+        match hd with
+        | nbe.Head.Const c1 _ c2 =>
+          match c2 with
+          | nbe.Class.Constructor => do
+            let b1 ← core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU32
+              (some c1) self2.known.nat_succ
+            let (cfg3, b2) ←
+              if b1 = true then do
+                let v6 ← nbe.Engine.view self2
+                let i6 ← nbe.View.spine_len v6 msp
+                if i6 = 1#u32 then do
+                  let v7 ← nbe.Engine.view self2
+                  let s4 ← nbe.View.args v7 msp
+                  let pred ← Slice.index_usize s4 0#usize
+                  let v8 ← nbe.Engine.view self2
+                  let opt ← nbe.View.nat_value v8 pred
+                  match opt with
+                  | none => ok (self2.config, false)
+                  | some num => do
+                    let i7 ← nbe.numeral_bytes num
+                    let i8 ← lift (core.num.U64.saturating_add i7 8#u64)
+                    ok (self2.config, decide (i8 ≤ self2.config.nat_max_size))
+                else ok (self2.config, false)
+              else ok (self2.config, false)
+            ok (self2.known, cfg3, b2)
+          | _ => ok (self2.known, self2.config, false)
+        | _ => ok (self2.known, self2.config, false)
+      | _ => ok (self2.known, self2.config, false)) = ok (k1, cfg1, alreadySucc)) :
+    k1 = self2.known ∧ cfg1 = self2.config := by
+  cases vA with
+  | Neutral hd msp =>
+    cases hd with
+    | Const c1 _ c2 =>
+      cases c2 with
+      | Constructor =>
+        obtain ⟨b1, _, halr⟩ := bind_eq_ok halr
+        obtain ⟨⟨cfg3, _⟩, hcfg3, halr⟩ := bind_eq_ok halr
+        have hcfgEq : cfg3 = self2.config := by
+          cases b1 with
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at hcfg3
+            exact (Prod.mk.inj (Result.ok_injective hcfg3)).1.symm
+          | true =>
+            simp only [↓reduceIte] at hcfg3
+            obtain ⟨_, _, hcfg3⟩ := bind_eq_ok hcfg3
+            obtain ⟨i6, _, hcfg3⟩ := bind_eq_ok hcfg3
+            by_cases hi6 : i6 = 1#u32
+            · simp only [hi6, ↓reduceIte] at hcfg3
+              obtain ⟨_, _, hcfg3⟩ := bind_eq_ok hcfg3
+              obtain ⟨_, _, hcfg3⟩ := bind_eq_ok hcfg3
+              obtain ⟨_, _, hcfg3⟩ := bind_eq_ok hcfg3
+              obtain ⟨_, _, hcfg3⟩ := bind_eq_ok hcfg3
+              obtain ⟨opt, _, hcfg3⟩ := bind_eq_ok hcfg3
+              cases opt with
+              | none => exact (Prod.mk.inj (Result.ok_injective hcfg3)).1.symm
+              | some _ =>
+                obtain ⟨_, _, hcfg3⟩ := bind_eq_ok hcfg3
+                obtain ⟨_, _, hcfg3⟩ := bind_eq_ok hcfg3
+                exact (Prod.mk.inj (Result.ok_injective hcfg3)).1.symm
+            · simp only [hi6, ↓reduceIte] at hcfg3
+              exact (Prod.mk.inj (Result.ok_injective hcfg3)).1.symm
+        obtain ⟨rfl, rfl, _⟩ := Prod.mk.inj (Result.ok_injective halr)
+        exact ⟨rfl, hcfgEq⟩
+      | _ =>
+        obtain ⟨rfl, rfl, _⟩ := Prod.mk.inj (Result.ok_injective halr)
+        exact ⟨rfl, rfl⟩
+    | _ =>
+      obtain ⟨rfl, rfl, _⟩ := Prod.mk.inj (Result.ok_injective halr)
+      exact ⟨rfl, rfl⟩
+  | _ =>
+    obtain ⟨rfl, rfl, _⟩ := Prod.mk.inj (Result.ok_injective halr)
+    exact ⟨rfl, rfl⟩
+
+private theorem iota_lit_step {W : World} {fs : Proof.Core.Functions}
+    (ih : CoreContract W fs)
+    {G G3 : Ghost} {Δ : Ctx} {en self3 : nbe.Engine}
+    {o : LocalOrigin} {k : Bool} {v3 : nbe.Val} {major2 : nbe.V}
+    {m0 m3 : CVal}
+    {s4 : (nbe.Engine × Bool × nbe.V) ⊕ (core.result.Result (Option nbe.V) nbe.Fail × nbe.Engine)}
+    (hp3 : EnginePost W G Δ en self3 G3)
+    (hm3R : ReadsVal (EngineRd self3) major2 m3)
+    (hm3Sc0 : ScopedBy m0.Below m3)
+    (hm3U0 : UsableBy o (G3.handles.val major2))
+    (hs4 : (match v3 with
+      | nbe.Val.Nat _ => do
+        let (r2, self4) ← nbe.Engine.nat_constructor self3 major2
+        match r2 with
+        | core.result.Result.Ok val2 => ok (Sum.inl (self4, false, val2))
+        | core.result.Result.Err e => ok (Sum.inr (core.result.Result.Err e, self4))
+      | nbe.Val.Str _ =>
+        if k = true then ok (Sum.inr (core.result.Result.Ok none, self3))
+        else do
+          let (r2, self4) ← Proof.Core.string_constructor fs self3 major2
+          match r2 with
+          | core.result.Result.Ok oC =>
+            match oC with
+            | none => ok (Sum.inr (r2, self4))
+            | some cV => do
+              let (r3, self5) ← Proof.Core.whnf fs self4 cV
+              match r3 with
+              | core.result.Result.Ok val3 => ok (Sum.inl (self5, true, val3))
+              | core.result.Result.Err e => ok (Sum.inr (core.result.Result.Err e, self5))
+          | core.result.Result.Err _ => ok (Sum.inr (r2, self4))
+      | _ => ok (Sum.inl (self3, false, major2))) = ok s4)
+    (hsv3 : (EngineRd self3).slotVal major2 = some v3) :
+    (∀ res1 en4, s4 = .inr (res1, en4) →
+      ∃ G4, EnginePost W G3 Δ self3 en4 G4 ∧ (res1 = .Ok none ∨ ∃ e, res1 = .Err e ∧ FailureIn W G4 Δ en4 e)) ∧
+    (∀ self4 stringMajor major3, s4 = .inl (self4, stringMajor, major3) →
+      ∃ G4 m4, EnginePost W G3 Δ self3 self4 G4 ∧
+        ReadsVal (EngineRd self4) major3 m4 ∧ ScopedBy m0.Below m4 ∧
+        UsableBy o (G4.handles.val major3) ∧
+        stringMajor = isStrVal m3 ∧
+        (k = true → stringMajor = false) ∧
+        Evidence W G4.locals o (.iotaLit m3 m4)) := by
+  cases v3 with
+  | Nat idx =>
+    have hm3Nat : ∃ kNat, m3 = .nat kNat := by
+      cases hm3R with
+      | nat hsv3' _ => rw [hsv3] at hsv3'; cases hsv3'; exact ⟨_, rfl⟩
+      | _ => rename_i hsv3'; rw [hsv3] at hsv3'; cases hsv3'
+    obtain ⟨kNat, hm3Eq⟩ := hm3Nat
+    subst hm3Eq
+    obtain ⟨⟨r2, self4⟩, hnc, hs4⟩ := bind_eq_ok hs4
+    obtain ⟨G4, hp4, hncPost⟩ := Inv.of_nat_constructor hp3.inv hm3R hnc
+    cases r2 with
+    | Err e =>
+      cases Result.ok_injective hs4
+      exact ⟨(fun _ _ hc => by cases hc; exact ⟨G4, hp4, .inr ⟨e, rfl, hncPost⟩⟩),
+        (fun _ _ _ hc => by cases hc)⟩
+    | Ok val2 =>
+      cases Result.ok_injective hs4
+      obtain ⟨cV, hcR, hcCl, hcO, hcNat⟩ := hncPost
+      refine ⟨(fun _ _ hc => by cases hc), fun _ _ _ hc => ?_⟩
+      cases hc
+      exact ⟨G4, cV, hp4, hcR, fun k _ => hcCl k,
+        by rw [hcO]; exact fun _ _ => trivial, rfl, fun _ => rfl,
+        fun _ _ _ => .litNat hcNat⟩
+  | Str eStr =>
+    have hm3Str : m3 = .str eStr := by
+      cases hm3R with
+      | str hsv3' => rw [hsv3] at hsv3'; cases hsv3'; rfl
+      | _ => rename_i hsv3'; rw [hsv3] at hsv3'; cases hsv3'
+    subst hm3Str
+    cases k with
+    | true =>
+      simp only [↓reduceIte] at hs4
+      cases Result.ok_injective hs4
+      exact ⟨(fun _ _ hc => by cases hc; exact ⟨G3, EnginePost.refl hp3.inv, .inl rfl⟩),
+        (fun _ _ _ hc => by cases hc)⟩
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at hs4
+      obtain ⟨⟨r2, self4⟩, hsc, hs4⟩ := bind_eq_ok hs4
+      obtain ⟨G4, hp4, hscPost⟩ := ih.string_constructor hp3.inv hm3R hsc
+      cases r2 with
+      | Err e =>
+        cases Result.ok_injective hs4
+        exact ⟨(fun _ _ hc => by cases hc; exact ⟨G4, hp4, .inr ⟨e, rfl, hscPost⟩⟩),
+          (fun _ _ _ hc => by cases hc)⟩
+      | Ok oC =>
+        cases oC with
+        | none =>
+          cases Result.ok_injective hs4
+          exact ⟨(fun _ _ hc => by cases hc; exact ⟨G4, hp4, .inl rfl⟩),
+            (fun _ _ _ hc => by cases hc)⟩
+        | some cV =>
+          obtain ⟨vc, hvcR, hvcCl, hvcO, hvcEv⟩ := hscPost
+          obtain ⟨⟨r3, self5⟩, hwhC, hs4⟩ := bind_eq_ok hs4
+          obtain ⟨G5, hp5, hwhCPost⟩ := ih.whnf hp4.inv hvcR (hvcCl _)
+            (by rw [hvcO]; exact trivial) hwhC
+          have hp35 := hp4.trans hp5
+          cases r3 with
+          | Err e =>
+            cases Result.ok_injective hs4
+            exact ⟨(fun _ _ hc => by cases hc; exact ⟨G5, hp35, .inr ⟨e, rfl, hwhCPost⟩⟩),
+              (fun _ _ _ hc => by cases hc)⟩
+          | Ok val3 =>
+            cases Result.ok_injective hs4
+            obtain ⟨vc', hvc'R, hvc'Sc, hvc'U, hvc'Ev⟩ := hwhCPost
+            refine ⟨(fun _ _ hc => by cases hc), fun _ _ _ hc => ?_⟩
+            cases hc
+            exact ⟨G5, vc', hp35, hvc'R, fun k _ => hvc'Sc k (hvcCl k),
+              fun Δ' _ => by rw [hvcO] at hvc'U; exact hvc'U Δ' trivial,
+              rfl, (fun hc => by cases hc),
+              fun Δ' hcur _ => .litStr
+                ((hvcEv.mono_locals hp5.ghost.locals) Δ' hcur trivial)
+                (hvc'Ev Δ' hcur (by rw [hvcO]; exact trivial))⟩
+  | «Sort» _ | Neutral _ _ | Lam _ _ _ | Pi _ _ _ | LamType _ _ _ | Unused =>
+    have hm3NotStr : isStrVal m3 = false := by
+      cases hm3R with
+      | str hsv3' => rw [hsv3] at hsv3'; cases hsv3'
+      | _ => rfl
+    cases Result.ok_injective hs4
+    refine ⟨(fun _ _ hc => by cases hc), fun _ _ _ hc => ?_⟩
+    cases hc
+    exact ⟨G3, m3, EnginePost.refl hp3.inv, hm3R, hm3Sc0, hm3U0,
+      hm3NotStr.symm, fun _ => rfl, fun _ _ _ => .litSame⟩
+
 theorem iota_step {W : World} {fs : Proof.Core.Functions}
     (ih : CoreContract W fs) :
     IotaSpec W (Proof.Core.iota (Proof.Core.body fs)) := by
@@ -1175,119 +1376,66 @@ theorem iota_step {W : World} {fs : Proof.Core.Functions}
               unfold IotaC.eta at h
               obtain ⟨G2, m2, hp2, hm2R, hm2Sc, hm2U, hIotaEtaEv⟩ := hs3Post.2 self2 major2 rfl
               have hp02 := hp1.trans hp2
-              -- Step 3: `whnf self2 major2`
-              obtain ⟨⟨rWh, self3⟩, hwh, h⟩ := bind_eq_ok h
-              obtain ⟨G3, hp3, hwhPost⟩ := ih.whnf hp2.inv hm2R
-                (hm2Sc _ (hp02.sameD.symm ▸ hmajB)) (hm2U Δ hoA) hwh
-              have hp03 := hp02.trans hp3
-              cases rWh with
-              | Err e =>
+              -- Step 3 (`s4`): skip `whnf` when `already_succ_lit` holds; otherwise `whnf self2 major2`.
+              obtain ⟨_, _, h⟩ := bind_eq_ok h
+              obtain ⟨vA, _, h⟩ := bind_eq_ok h
+              obtain ⟨⟨k1, cfg1, alreadySucc⟩, halr, h⟩ := bind_eq_ok h
+              obtain ⟨rfl, rfl⟩ := already_succ_lit_unchanged halr
+              have hself2Eq : ({ self2 with known := self2.known, config := self2.config } : nbe.Engine) = self2 := by
+                cases self2; rfl
+              obtain ⟨s4w, hs4w, h⟩ := bind_eq_ok h
+              have hs4wPost :
+                  (∀ res1 en3, s4w = .inr (res1, en3) →
+                    ∃ G3 err, res1 = .Err err ∧ EnginePost W G2 Δ self2 en3 G3 ∧ FailureIn W G3 Δ en3 err) ∧
+                  (∀ self3 val1, s4w = .inl (self3, val1) →
+                    ∃ G3 m3, EnginePost W G2 Δ self2 self3 G3 ∧
+                      ReadsVal (EngineRd self3) val1 m3 ∧ ScopedBy m0.Below m3 ∧
+                      UsableBy o (G3.handles.val val1) ∧
+                      Evidence W G3.locals o (.whnf m2 m3)) := by
+                cases alreadySucc with
+                | true =>
+                  simp only [↓reduceIte] at hs4w
+                  cases Result.ok_injective hs4w
+                  refine ⟨(fun _ _ hc => by cases hc), fun _ _ hc => ?_⟩
+                  cases hc
+                  exact ⟨G2, m2, EnginePost.refl hp2.inv, hm2R, hm2Sc, hm2U, fun _ _ _ => .whnfRefl⟩
+                | false =>
+                  simp only [Bool.false_eq_true, ↓reduceIte] at hs4w
+                  obtain ⟨⟨rWh, self3⟩, hwh, hs4w⟩ := bind_eq_ok hs4w
+                  obtain ⟨G3, hp3, hwhPost⟩ := ih.whnf hp2.inv hm2R
+                    (hm2Sc _ (hp02.sameD.symm ▸ hmajB)) (hm2U Δ hoA) hwh
+                  cases rWh with
+                  | Err e =>
+                    cases Result.ok_injective hs4w
+                    exact ⟨(fun _ _ hc => by cases hc; exact ⟨G3, e, rfl, hp3, hwhPost⟩),
+                      (fun _ _ hc => by cases hc)⟩
+                  | Ok val1 =>
+                    cases Result.ok_injective hs4w
+                    obtain ⟨m3, hm3R, hm3Sc, hm3U, hm3Ev⟩ := hwhPost
+                    refine ⟨(fun _ _ hc => by cases hc), fun _ _ hc => ?_⟩
+                    cases hc
+                    exact ⟨G3, m3, hp3, hm3R, fun k hk => hm3Sc k (hm2Sc k hk),
+                      usableBy_trans_iq hm2U hm3U,
+                      fun Δ' hcur hallow => hm3Ev Δ' hcur (hm2U Δ' hallow)⟩
+              cases s4w with
+              | inr p2 =>
+                rcases p2 with ⟨r0, en0⟩
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                exact ⟨G3, hp03, hwhPost⟩
-              | Ok val1 =>
-                obtain ⟨m3, hm3R, hm3Sc, hm3U, hm3Ev⟩ := hwhPost
-                have hm3U0 : UsableBy o (G3.handles.val val1) := usableBy_trans_iq hm2U hm3U
-                have hm3Sc0 : ScopedBy m0.Below m3 := fun k hk => hm3Sc k (hm2Sc k hk)
-                -- Step 4 (`s4`): `iotaLit` + `string_major`
+                obtain ⟨G3, err, rfl, hp3, hf_hp3⟩ := hs4wPost.1 r0 en0 rfl
+                exact ⟨G3, hp02.trans hp3, hf_hp3⟩
+              | inl p2 =>
+                rcases p2 with ⟨self3, val1⟩
+                obtain ⟨G3, m3, hp3, hm3R, hm3Sc0, hm3U0, hm3Ev0⟩ := hs4wPost.2 self3 val1 rfl
+                have hp03 := hp02.trans hp3
+                -- Step 4 (`s5`): `iotaLit` + `string_major`
                 obtain ⟨vw2, hvw2, h⟩ := bind_eq_ok h
                 obtain ⟨v3, hv3, h⟩ := bind_eq_ok h
                 obtain ⟨_, _, _, hsv3⟩ := view_val_spec hvw2 hv3
                 obtain ⟨s4, hs4, h⟩ := bind_eq_ok h
-                have hs4Post :
-                    (∀ res1 en4, s4 = .inr (res1, en4) →
-                      ∃ G4, EnginePost W G3 Δ self3 en4 G4 ∧ (res1 = .Ok none ∨ ∃ e, res1 = .Err e ∧ FailureIn W G4 Δ en4 e)) ∧
-                    (∀ self4 stringMajor major3, s4 = .inl (self4, stringMajor, major3) →
-                      ∃ G4 m4, EnginePost W G3 Δ self3 self4 G4 ∧
-                        ReadsVal (EngineRd self4) major3 m4 ∧ ScopedBy m0.Below m4 ∧
-                        UsableBy o (G4.handles.val major3) ∧
-                        stringMajor = isStrVal m3 ∧
-                        (k = true → stringMajor = false) ∧
-                        Evidence W G4.locals o (.iotaLit m3 m4)) := by
-                  cases v3 with
-                  | Nat idx =>
-                    have hm3Nat : ∃ kNat, m3 = .nat kNat := by
-                      cases hm3R with
-                      | nat hsv3' _ => rw [hsv3] at hsv3'; cases hsv3'; exact ⟨_, rfl⟩
-                      | _ => rename_i hsv3'; rw [hsv3] at hsv3'; cases hsv3'
-                    obtain ⟨kNat, hm3Eq⟩ := hm3Nat
-                    subst hm3Eq
-                    obtain ⟨⟨r2, self4⟩, hnc, hs4⟩ := bind_eq_ok hs4
-                    obtain ⟨G4, hp4, hncPost⟩ := Inv.of_nat_constructor hp3.inv hm3R hnc
-                    cases r2 with
-                    | Err e =>
-                      cases Result.ok_injective hs4
-                      exact ⟨(fun _ _ hc => by cases hc; exact ⟨G4, hp4, .inr ⟨e, rfl, hncPost⟩⟩),
-                        (fun _ _ _ hc => by cases hc)⟩
-                    | Ok val2 =>
-                      cases Result.ok_injective hs4
-                      obtain ⟨cV, hcR, hcCl, hcO, hcNat⟩ := hncPost
-                      refine ⟨(fun _ _ hc => by cases hc), fun _ _ _ hc => ?_⟩
-                      cases hc
-                      exact ⟨G4, cV, hp4, hcR, fun k _ => hcCl k,
-                        by rw [hcO]; exact fun _ _ => trivial, rfl, fun _ => rfl,
-                        fun _ _ _ => .litNat hcNat⟩
-                  | Str eStr =>
-                    have hm3Str : m3 = .str eStr := by
-                      cases hm3R with
-                      | str hsv3' => rw [hsv3] at hsv3'; cases hsv3'; rfl
-                      | _ => rename_i hsv3'; rw [hsv3] at hsv3'; cases hsv3'
-                    subst hm3Str
-                    cases k with
-                    | true =>
-                      simp only [↓reduceIte] at hs4
-                      cases Result.ok_injective hs4
-                      exact ⟨(fun _ _ hc => by cases hc; exact ⟨G3, EnginePost.refl hp3.inv, .inl rfl⟩),
-                        (fun _ _ _ hc => by cases hc)⟩
-                    | false =>
-                      simp only [Bool.false_eq_true, ↓reduceIte] at hs4
-                      obtain ⟨⟨r2, self4⟩, hsc, hs4⟩ := bind_eq_ok hs4
-                      obtain ⟨G4, hp4, hscPost⟩ := ih.string_constructor hp3.inv hm3R hsc
-                      cases r2 with
-                      | Err e =>
-                        cases Result.ok_injective hs4
-                        exact ⟨(fun _ _ hc => by cases hc; exact ⟨G4, hp4, .inr ⟨e, rfl, hscPost⟩⟩),
-                          (fun _ _ _ hc => by cases hc)⟩
-                      | Ok oC =>
-                        cases oC with
-                        | none =>
-                          cases Result.ok_injective hs4
-                          exact ⟨(fun _ _ hc => by cases hc; exact ⟨G4, hp4, .inl rfl⟩),
-                            (fun _ _ _ hc => by cases hc)⟩
-                        | some cV =>
-                          obtain ⟨vc, hvcR, hvcCl, hvcO, hvcEv⟩ := hscPost
-                          obtain ⟨⟨r3, self5⟩, hwhC, hs4⟩ := bind_eq_ok hs4
-                          obtain ⟨G5, hp5, hwhCPost⟩ := ih.whnf hp4.inv hvcR (hvcCl _)
-                            (by rw [hvcO]; exact trivial) hwhC
-                          have hp35 := hp4.trans hp5
-                          cases r3 with
-                          | Err e =>
-                            cases Result.ok_injective hs4
-                            exact ⟨(fun _ _ hc => by cases hc; exact ⟨G5, hp35, .inr ⟨e, rfl, hwhCPost⟩⟩),
-                              (fun _ _ _ hc => by cases hc)⟩
-                          | Ok val3 =>
-                            cases Result.ok_injective hs4
-                            obtain ⟨vc', hvc'R, hvc'Sc, hvc'U, hvc'Ev⟩ := hwhCPost
-                            refine ⟨(fun _ _ hc => by cases hc), fun _ _ _ hc => ?_⟩
-                            cases hc
-                            exact ⟨G5, vc', hp35, hvc'R, fun k _ => hvc'Sc k (hvcCl k),
-                              fun Δ' _ => by rw [hvcO] at hvc'U; exact hvc'U Δ' trivial,
-                              rfl, (fun hc => by cases hc),
-                              fun Δ' hcur _ => .litStr
-                                ((hvcEv.mono_locals hp5.ghost.locals) Δ' hcur trivial)
-                                (hvc'Ev Δ' hcur (by rw [hvcO]; exact trivial))⟩
-                  | «Sort» _ | Neutral _ _ | Lam _ _ _ | Pi _ _ _ | LamType _ _ _ | Unused =>
-                    have hm3NotStr : isStrVal m3 = false := by
-                      cases hm3R with
-                      | str hsv3' => rw [hsv3] at hsv3'; cases hsv3'
-                      | _ => rfl
-                    cases Result.ok_injective hs4
-                    refine ⟨(fun _ _ hc => by cases hc), fun _ _ _ hc => ?_⟩
-                    cases hc
-                    exact ⟨G3, m3, EnginePost.refl hp3.inv, hm3R, hm3Sc0, hm3U0,
-                      hm3NotStr.symm, fun _ => rfl, fun _ _ _ => .litSame⟩
+                have hs4Post := iota_lit_step ih hp03 hm3R hm3Sc0 hm3U0 hs4 hsv3
                 cases s4 with
-                | inr p2 =>
-                  rcases p2 with ⟨r0, en0⟩
+                | inr p3 =>
+                  rcases p3 with ⟨r0, en0⟩
                   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                   obtain ⟨G4, hp4, rfl | ⟨e, rfl, hfe⟩⟩ := hs4Post.1 r0 en0 rfl
                   · exact ⟨G4, hp03.trans hp4, trivial⟩
@@ -1299,8 +1447,8 @@ theorem iota_step {W : World} {fs : Proof.Core.Functions}
                   have hp04 := hp03.trans hp4
                   have hIotaK4 := hIotaKEv.mono_locals (hp2.trans (hp3.trans hp4)).ghost.locals
                   have hIotaEta4 := hIotaEtaEv.mono_locals (hp3.trans hp4).ghost.locals
-                  have hWhnf4 : Evidence W G4.locals o (.whnf m2 m3) := fun Δ' hcur hallow =>
-                    (hm3Ev.mono_locals hp4.ghost.locals) Δ' hcur (hm2U Δ' hallow)
+                  have hWhnf4 : Evidence W G4.locals o (.whnf m2 m3) :=
+                    hm3Ev0.mono_locals hp4.ghost.locals
                   exact iota_after_lit ih hp04 hlvls hspH hforVs0 hargsB hvsA hoA hvsU hdi hdiKind hlenUs hmajVal
                     hm0At hm0Mem hmajB hm4R hm4Sc hm4U hStrEq hkNotStr hIotaK4 hIotaEta4 hWhnf4 hIotaLitEv h
     | _ =>
@@ -2154,11 +2302,11 @@ private noncomputable abbrev iotaMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.iota.member
 
 #decompose Leap.Host.Twin.Body.Kernel.nbe.Engine.iota.member IotaT.split
-  argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 2 (lam 2 (argArg 5 (lam 3 (argArg 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 6 (lam 3 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 3 (full)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) => IotaT.eval
-  argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 2 (lam 2 (argArg 5 (lam 3 (argArg 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 6 (lam 3 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 6 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 6 (full))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) => IotaT.s12
-  argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 2 (lam 2 (argArg 5 (lam 3 (argArg 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 6 (lam 3 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 6 (full)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) => IotaT.check
-  argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (full)))))))))))))))))))))))))))))))))))))))))))))))))))))))) => IotaT.lit
-  argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (full)))))))))))))))))))))))))))))))))))))))))))))))) => IotaT.wh
+  argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 2 (lam 2 (argArg 6 (lam 3 (argArg 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 6 (lam 3 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 3 (full)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) => IotaT.eval
+  argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 2 (lam 2 (argArg 6 (lam 3 (argArg 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 6 (lam 3 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 6 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 6 (full))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) => IotaT.s12
+  argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 2 (lam 2 (argArg 6 (lam 3 (argArg 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 6 (lam 3 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 6 (full)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) => IotaT.check
+  argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (full)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) => IotaT.lit
+  argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (full)))))))))))))))))))))))))))))))))))))))))))))))))))))) => IotaT.wh
   argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (full)))))))))))))))))))))))))))))))))))))))))))) => IotaT.eta
   argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 7 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (full)))))))))))))))))))))))))))))))))))) => IotaT.k
 
@@ -3077,24 +3225,68 @@ private theorem iota_after_etaP {W : World} {cl : PureClosures} {own : Option In
   let o := LocalOrigin.joinList (vs.map G.handles.val)
   unfold IotaT.eta at h_after_s3
   dsimp only at h_after_s3
-  -- Step 3: `whnf self2 major2`
-  obtain ⟨⟨rWh, self3⟩, qWh, hwh, h_after_wh⟩ := bind_call_ok h_after_s3
-  have hqWh : AllReplies (LegalReply cl own) qWh := by
-    obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hwh; exact allReplies_suffix hqS3
-  obtain ⟨G3, hp3, hwhPost⟩ := hWhnf qS3 hqS3 hp02.inv hm2R
-    (hm2Sc _ (hp02.sameD.symm ▸ hmajB)) (hm2U Δ hoA) (atCursor_of hwh)
-  have hp03 := hp02.trans hp3
-  cases rWh with
-  | Err e =>
+  -- Step 3 (`s4`): skip `whnf` when `already_succ_lit` holds; otherwise `whnf self2 major2`.
+  obtain ⟨_, _, h_after_s3⟩ := bind_lift_ok h_after_s3
+  obtain ⟨vA, _, h_after_s3⟩ := bind_lift_ok h_after_s3
+  obtain ⟨⟨k1, cfg1, alreadySucc⟩, halr, h_after_s3⟩ := bind_lift_ok h_after_s3
+  obtain ⟨rfl, rfl⟩ := already_succ_lit_unchanged halr
+  have hself2Eq : ({ self2 with known := self2.known, config := self2.config } : nbe.Engine) = self2 := by
+    cases self2; rfl
+  obtain ⟨s4w, qWh, hs4w, h_after_wh⟩ := MBody.evalWith_bind_ok h_after_s3
+  have hs4wPost :
+      AllReplies (LegalReply cl own) qWh ∧
+      (∀ res1 en3, s4w = .inr (res1, en3) →
+        ∃ G3 err, res1 = .Err err ∧ EnginePost W G2 Δ self2 en3 G3 ∧ FailureIn W G3 Δ en3 err) ∧
+      (∀ self3 val1, s4w = .inl (self3, val1) →
+        ∃ G3 m3, EnginePost W G2 Δ self2 self3 G3 ∧
+          ReadsVal (EngineRd self3) val1 m3 ∧ ScopedBy m0.Below m3 ∧
+          UsableBy o (G3.handles.val val1) ∧
+          Evidence W G3.locals o (.whnf m2 m3)) := by
+    cases alreadySucc with
+    | true =>
+      replace hs4w := (evalWith_dite_pos (rfl : true = true)).symm.trans hs4w
+      obtain ⟨hs4w', hqWhEq⟩ := MBody.evalWith_lift_ok hs4w
+      rw [hself2Eq] at hs4w'
+      cases Result.ok_injective hs4w'
+      refine ⟨hqWhEq ▸ hqS3, (fun _ _ hc => by cases hc), fun _ _ hc => ?_⟩
+      cases hc
+      exact ⟨G2, m2, EnginePost.refl hp02.inv, hm2R, hm2Sc, hm2U, fun _ _ _ => .whnfRefl⟩
+    | false =>
+      replace hs4w := (evalWith_dite_neg (by decide : ¬ (false = true))).symm.trans hs4w
+      rw [hself2Eq] at hs4w
+      obtain ⟨⟨rWh, self3⟩, qWh1, hwh, hs4w⟩ := bind_call_ok hs4w
+      have hqWh1 : AllReplies (LegalReply cl own) qWh1 := by
+        obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hwh; exact allReplies_suffix hqS3
+      obtain ⟨G3, hp3, hwhPost⟩ := hWhnf qS3 hqS3 hp02.inv hm2R
+        (hm2Sc _ (hp02.sameD.symm ▸ hmajB)) (hm2U Δ hoA) (atCursor_of hwh)
+      obtain ⟨hs4w', hqWhEq⟩ := MBody.evalWith_lift_ok hs4w
+      cases rWh with
+      | Err e =>
+        cases Result.ok_injective hs4w'
+        exact ⟨hqWhEq ▸ hqWh1, (fun _ _ hc => by cases hc; exact ⟨G3, e, rfl, hp3, hwhPost⟩),
+          (fun _ _ hc => by cases hc)⟩
+      | Ok val1 =>
+        cases Result.ok_injective hs4w'
+        obtain ⟨m3, hm3R, hm3Sc, hm3U, hm3Ev⟩ := hwhPost
+        refine ⟨hqWhEq ▸ hqWh1, (fun _ _ hc => by cases hc), fun _ _ hc => ?_⟩
+        cases hc
+        exact ⟨G3, m3, hp3, hm3R, fun k hk => hm3Sc k (hm2Sc k hk),
+          usableBy_trans_iq hm2U hm3U,
+          fun Δ' hcur hallow => hm3Ev Δ' hcur (hm2U Δ' hallow)⟩
+  obtain ⟨hqWh, hs4wPost1, hs4wPost2⟩ := hs4wPost
+  cases s4w with
+  | inr p2 =>
+    rcases p2 with ⟨r0, en0⟩
     obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h_after_wh
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-    exact ⟨G3, hp03, hwhPost⟩
-  | Ok val1 =>
+    obtain ⟨G3, err, rfl, hp3, hf_hp3⟩ := hs4wPost1 r0 en0 rfl
+    exact ⟨G3, hp02.trans hp3, hf_hp3⟩
+  | inl p2 =>
+    rcases p2 with ⟨self3, val1⟩
     unfold IotaT.wh at h_after_wh
-    obtain ⟨m3, hm3R, hm3Sc, hm3U, hm3Ev⟩ := hwhPost
-    have hm3U0 : UsableBy o (G3.handles.val val1) := usableBy_trans_iq hm2U hm3U
-    have hm3Sc0 : ScopedBy m0.Below m3 := fun k hk => hm3Sc k (hm2Sc k hk)
-    -- Step 4 (`s4`): `iotaLit` + `string_major`
+    obtain ⟨G3, m3, hp3, hm3R, hm3Sc0, hm3U0, hm3Ev0⟩ := hs4wPost2 self3 val1 rfl
+    have hp03 := hp02.trans hp3
+    -- Step 4 (`s5`): `iotaLit` + `string_major`
     obtain ⟨vw2, hvw2, h_after_wh⟩ := bind_lift_ok h_after_wh
     obtain ⟨v3, hv3, h_after_wh⟩ := bind_lift_ok h_after_wh
     obtain ⟨_, _, _, hsv3⟩ := view_val_spec hvw2 hv3
@@ -3221,8 +3413,8 @@ private theorem iota_after_etaP {W : World} {cl : PureClosures} {own : Option In
       have hp04 := hp03.trans hp4
       have hIotaK4 := hIotaK2.mono_locals (hp3.trans hp4).ghost.locals
       have hIotaEta4 := hIotaEtaEv.mono_locals (hp3.trans hp4).ghost.locals
-      have hWhnf4 : Evidence W G4.locals o (.whnf m2 m3) := fun Δ' hcur hallow =>
-        (hm3Ev.mono_locals hp4.ghost.locals) Δ' hcur (hm2U Δ' hallow)
+      have hWhnf4 : Evidence W G4.locals o (.whnf m2 m3) :=
+        hm3Ev0.mono_locals hp4.ghost.locals
       exact iota_after_litP hpre hDeclSrc hPosSrc hSubstRootSrc hMajPrem hValType hValSortLvl
         hCtorOfFam hCheckedType hSameFam hEval hApplyMany
         hqS4 hp04 hlvls hspH hforVs0 hargsB hvsA hoA hvsU hdi hdiKind hlenUs
@@ -3527,10 +3719,10 @@ private noncomputable abbrev quotMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.quot.member
 
 #decompose Leap.Host.Twin.Body.Kernel.nbe.Engine.quot.member QuotT.split
-  argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 2 (lam 2 (argArg 5 (lam 3 (argArg 6 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 6 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 3 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 6 (full))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) => QuotT.s4
-  argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 2 (lam 2 (argArg 5 (lam 3 (argArg 6 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 6 (full)))))))))))))))))))))))))))))))))))))))))))))))) => QuotT.s2
-  argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 2 (lam 2 (argArg 5 (lam 3 (argArg 6 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (full))))))))))))))))))))))))))))))))))))))))))))))))) => QuotT.rest
-  argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 2 (lam 2 (argArg 5 (lam 3 (argArg 6 (full))))))))))))))))))))))))))))))))) => QuotT.mk
+  argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 2 (lam 2 (argArg 6 (lam 3 (argArg 6 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 6 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 3 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 6 (full))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) => QuotT.s4
+  argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 2 (lam 2 (argArg 6 (lam 3 (argArg 6 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 6 (full)))))))))))))))))))))))))))))))))))))))))))))))) => QuotT.s2
+  argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 2 (lam 2 (argArg 6 (lam 3 (argArg 6 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (full))))))))))))))))))))))))))))))))))))))))))))))))) => QuotT.rest
+  argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 4 (lam 1 (argArg 7 (lam 1 (argArg 7 (lam 1 (argArg 2 (lam 2 (argArg 6 (lam 3 (argArg 6 (full))))))))))))))))))))))))))))))))) => QuotT.mk
 
 /-- The twin conversion of the quotient constructor's type and relation in `quot`'s fast path. -/
 private theorem quot_convP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}

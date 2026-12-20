@@ -58,13 +58,13 @@ impl Host for Elab<Meta> {
             private_modules.extend(self.m.import_all_modules.iter().copied());
         }
         let opens = if opened.is_empty() {
-            self.scope.opens.clone()
+            self.command.scope.opens.clone()
         } else {
-            let mut opens = (*self.scope.opens).clone();
+            let mut opens = (*self.command.scope.opens).clone();
             opens.extend(opened.iter().map(|&ns| crate::elab::OpenDecl::Simple(ns, Vec::new())));
-            std::rc::Rc::new(opens)
+            std::sync::Arc::new(opens)
         };
-        let ns = self.scope.ns;
+        let ns = self.command.scope.ns;
         let mut g = crate::elab::resolve::EnvNames { names: &mut self.m.st.names, env: &self.m.env, info: Some(&self.m.info), private_modules, opens };
         crate::elab::resolve::resolve_global_name(&mut g, ns, id)
     }

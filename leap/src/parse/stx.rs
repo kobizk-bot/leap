@@ -33,7 +33,7 @@ impl Info {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub enum Stx {
     Missing,
-    Atom(Info, Rc<str>),
+    Atom(Info, std::sync::Arc<str>),
     /// An identifier: its source span `raw`, its value, and its preresolved names (Lean's `Syntax.Preresolved`:
     /// namespaces, and declarations with fields; only macro expansions and quotations make any).
     Ident(Info, (u32, u32), Name, Vec<crate::syntax::Pre>),

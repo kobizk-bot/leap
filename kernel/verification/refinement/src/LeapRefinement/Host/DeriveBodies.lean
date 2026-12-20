@@ -9,9 +9,9 @@ public meta import LeapRefinement.Fixpoint
 
 `derive_host_bodies I [refused] f₁ … fₙ` declares, for each monomorphic source function `fᵢ` and every instance it
 reaches, a core `Leap.Host.I.Body.fᵢ : ∀ args, Body α` of the host instance `I` (`Generated`, the fine host, or
-`Pure`) that names no source function. A generic function
-applied to its type and dictionary arguments (the binders that are types, or whose names end in `Inst`) gets one core
-per instance, `Body.g.i<hash>.<module>`, which later commands of the same host instance reuse.
+`Twin`) that names no source function. The fine host derives one core `Body.g.i<hash>` per generic function
+applied to its type and dictionary arguments. Its layers form an import chain. Parallel Twin modules can each
+derive the same specialization, so Twin names include the declaring module.
 `derive_host_recovers I [refused] f₁ … fₙ`, in a
 module of its own, declares `Body.fᵢ.recovers : ∀ args, Recovers sourceCall (fᵢ args) ((Body.fᵢ args).eval …)` for
 the same cores. A mutual block also gets its argument and result families `In`, `Out` and its members' family as cores,
@@ -325,7 +325,7 @@ def nameScore (inst : Expr) (args : Array Expr) : MetaM (Option Nat) := do
         return none
     return some score
 
-/-- A dictionary type: a non-empty structure whose fields are all functions or dictionaries. -/
+/-- A dictionary type: a non-empty structure whose fields are all functions, `Result`-valued associated constants, or dictionaries. -/
 partial def isDictionary (type : Expr) : MetaM Bool := do
   let type ← whnf type
   let some n := type.getAppFn.constName? | return false
@@ -335,8 +335,8 @@ partial def isDictionary (type : Expr) : MetaM Bool := do
   forallTelescope (← instantiateForall ctor.type type.getAppArgs) fun fields _ => do
     if fields.size != info.fieldNames.size then return false
     fields.allM fun x => do
-      let t ← inferType x
-      pure (← whnf t).isForall <||> isDictionary t
+      let t ← whnf (← inferType x)
+      pure (t.isForall || t.getAppFn.isConstOf ``Aeneas.Std.Result) <||> isDictionary t
 
 /-- The type and dictionary arguments that select a generic function's instance: a prefix of its binders, which are
 types, or dictionaries (named `…Inst`, or wildcarded `_` of dictionary type, in generated code; in a library function,
@@ -1263,8 +1263,9 @@ partial def ensureCore (cx : Context) (f : Name) (us : List Level) (static : Arr
   let outer ← cx.owner.get
   cx.owner.set f
   let module ← getMainModule
+  let suffix := if cx.inst == `Generated then Name.anonymous else module
   let nm := known.getD (if static.isEmpty then bodyNs cx.inst ++ f
-    else bodyNs cx.inst ++ f ++ .mkSimple s!"i{hash key}" ++ module)
+    else bodyNs cx.inst ++ f ++ .mkSimple s!"i{hash key}" ++ suffix)
   let info ← getConstInfo f
   let group ← mutualGroupOf f
   if group.size > 1 then

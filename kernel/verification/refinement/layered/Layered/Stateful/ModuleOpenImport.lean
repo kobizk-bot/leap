@@ -414,6 +414,8 @@ private theorem checkpoint_commit_quiet
     exact (Result.ok_injective checkAt).symm
   subst checkOK
   obtain ⟨closes, closesAt, run⟩ := BodyRun.lift_bind run
+  obtain ⟨⟨_, _⟩, vis, run⟩ := BodyRun.lift_bind run
+  cases commitVisibility vis
   obtain ⟨selection, _, _, _, guard, run⟩ := BodyRun.bind run
   cases selection with
   | inr refused =>
@@ -704,7 +706,7 @@ private theorem import_success_run
       s arg bytes hash) used rest (.Ok tag, out)) :
     Nonempty (ImportSuccessRun s out arg bytes hash tag iid rs) := by
   rw [Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact.eq_body,
-    Leap.Host.Twin.Body.Kernel.parse.artifact.Input.import_hashed_artifact.i3512048904.LeapRefinement.Host.Twin.Bodies.L046_0.eq_body] at ran
+    Leap.Host.Twin.Body.Kernel.parse.artifact.Input.import_hashed_artifact.i3512048904.LeapRefinement.Host.Twin.Bodies.L047_0.eq_body] at ran
   obtain ⟨actual, hashAt, hashing⟩ := BodyRun.lift_bind ran
   obtain ⟨marked, compared, checked⟩ := BodyRun.lift_bind hashing
   by_cases differs : marked = true
@@ -2997,7 +2999,7 @@ private theorem import_failure_run {s out : parse.Input} {arg : parse.artifact.M
     (ran : BodyRun (Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact s arg bytes hash)
       used rest (.Err err, out)) : ImportFailureRun s out arg bytes hash iid rs rs' := by
   rw [Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact.eq_body,
-    Twin.Body.Kernel.parse.artifact.Input.import_hashed_artifact.i3512048904.LeapRefinement.Host.Twin.Bodies.L046_0.eq_body] at ran
+    Twin.Body.Kernel.parse.artifact.Input.import_hashed_artifact.i3512048904.LeapRefinement.Host.Twin.Bodies.L047_0.eq_body] at ran
   obtain ⟨actual, hashAt, hashing⟩ := BodyRun.lift_bind ran
   obtain ⟨marked, compared, checked⟩ := BodyRun.lift_bind hashing
   by_cases differs : marked = true

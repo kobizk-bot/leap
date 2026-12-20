@@ -3097,7 +3097,7 @@ theorem refresh_context_shape {self r : Kernel.parse.Input}
   iterate 6 (obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h)
   split at h
   · cases Result.ok_injective h; exact ⟨_, _, rfl⟩
-  · iterate 4 (obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h)
+  · iterate 6 (obtain ⟨_, _, h⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h)
     cases Result.ok_injective h; exact ⟨_, _, rfl⟩
 
 theorem refresh_context_env {self r : Kernel.parse.Input}

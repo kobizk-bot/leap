@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # leap-seed.sh OUT LEAN: a complete artifact toolchain set (deps/leap) over a Lean core this checkout built, inside a
-# remote-run job: the first set of an artifact format, where no set of the format exists to refresh from
+# lane-run job: the first set of an artifact format, where no set of the format exists to refresh from
 # (leap-refresh.sh), and the dependency lane's leap part, which makes main's set over main's own Lean core. LEAN is that
 # Lean core's set (the dependency lane's lean part, over its core part); on it (LEAP_TOOLCHAIN), this checkout's LeapMeta
 # is built over it (dependencies.py's leapmeta part), then this checkout's leap-elab builds its native library from the

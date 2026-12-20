@@ -9,6 +9,8 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L010_1 Kernel.scope_backend.Storage.construct_artifact
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L010_1 Kernel.scope_backend.Storage.intern_binary
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L010_1 Kernel.scope_backend.Storage.intern_bound
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L010_1 Kernel.snapshot.load_bootstrap_mapped_root
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L010_1

@@ -1,4 +1,5 @@
 import Layered.Check.Declarations
+import SessionTheory.ListLemmas
 
 /-!
 # The Recursors of a Block (`inductive.rs`: `recursor_declarations`)
@@ -213,12 +214,6 @@ theorem forall₂_append_left_inv {α β : Type} {R : α → β → Prop} :
     obtain ⟨q1, q2, rfl, h1, h2⟩ := forall₂_append_left_inv hrest
     exact ⟨_ :: q1, q2, rfl, .cons hr h1, h2⟩
 
-theorem forall₂_imp_mem {α β : Type} {R S : α → β → Prop} :
-    ∀ {l1 : List α} {l2 : List β}, List.Forall₂ R l1 l2 → (∀ a b, R a b → b ∈ l2 → S a b) → List.Forall₂ S l1 l2
-  | _, _, .nil, _ => .nil
-  | _, _, .cons hr hrest, h =>
-    .cons (h _ _ hr List.mem_cons_self) (forall₂_imp_mem hrest fun a b hab hb => h a b hab (List.mem_cons_of_mem _ hb))
-
 theorem InfoIn.grow {a b : scope_backend.Storage} {L L' : alloc.vec.Vec (U32 × Option U32)}
     {info : inductive.Info} {iq : List (U32 × RawTerm) × (U32 × RawTerm) × (U32 × RawTerm)} (h : InfoIn a L info iq)
     (hx : TermArenasExtend a b) (hl : ∃ added, L'.val = L.val ++ added) : InfoIn b L' info iq :=
@@ -303,7 +298,7 @@ theorem MinorCert.ruleIn {self : inductive.Recursors} {N : scope_backend.Storage
   · rw [hrun.1.length_eq]
     exact length_lt_of_pairwise_pos hrun.2 (fun q hq => lt_of_lt_of_le hn0 (hfr q hq))
   · rw [List.forall₂_map_right_iff]
-    refine forall₂_imp_mem hrec fun e r he hr => ?_
+    refine hrec.imp_of_mem fun e _ r hr he => ?_
     obtain ⟨hvf, hidx, his, hxs⟩ := he
     obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hr
     obtain ⟨ind', hind'⟩ := MinorWalk.idx hw x hx
@@ -364,7 +359,7 @@ theorem recursor_params_small
     (by
       intro n hn
       obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hn
-      obtain ⟨_, found⟩ := forall₂_mem_right decoded hq
+      obtain ⟨_, _, found⟩ := List.Forall₂.mem_right decoded _ hq
       exact found.lt_len)
   rw [List.length_map] at count
   exact (count.trans beforeMotive).trans_lt limit.hBounds
@@ -458,7 +453,7 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
     lt_of_lt_of_le (htys i hi) (arenaLen_le_of_extends ho.store.terms.store.packed hq1.outer.store.terms.store.packed hq01.xN.packed)
   have hdp : (alloc.vec.Vec.deref params).val = params.val := by simp [alloc.vec.Vec.deref]
   obtain ⟨G2, qsM, hq2, hgI2, hst2, hcertsM, hrunM, hfrM, hrep2⟩ := motive_infos_ok hmi hq1.inv hq1.outer htys1
-    (by rw [hdp]; exact hrunP.1) (fun q hq => by obtain ⟨v, hv⟩ := forall₂_mem_right hrunP.1 hq; exact hv.lt_len)
+    (by rw [hdp]; exact hrunP.1) (fun q hq => by obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hrunP.1 _ hq; exact hv.lt_len)
     hLP (fun i hi => (hclsT i hi).mono hq1.xN fun _ h => h) hgI1
   have hq02 := hq01.trans hq2
   -- the motives
@@ -487,7 +482,7 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
       rw [this] at hi0v
       simp at hi0v
     | cons iq _ => exact ⟨iq, List.mem_cons_self⟩
-  obtain ⟨info0, hI0⟩ := forall₂_mem_right hIs hiq0
+  obtain ⟨info0, _, hI0⟩ := List.Forall₂.mem_right hIs _ hiq0
   have hvmo0 : VarOK ck2.en.t.scope ck2.en.locals info0.motive iq0.2.2 := hI0.2.2.2
   have hne2 : ck2.en.locals.val ≠ [] := by
     intro hnil
@@ -550,19 +545,19 @@ theorem recursor_declarations_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker}
   have hg43 : ck4.gadgets = ck3.gadgets := by rw [hck4]
   have hst34 : ∀ g, ck3.gadgets = some g → ck4.gadgets = some g := fun g hg => by rw [hg43]; exact hg
   have hq3' := hq3.trans hq4'
-  have hst24S : GadgetsStep ck2 ck4 := hst3.trans (.inl hg43) hq4'.xN hq4'.xL hq4'.env hq4'.context
+  have hst24S : GadgetsStep ck2 ck4 := hst3.trans (.inl hg43) hq3.outer.store.terms.store hq4'.outer.store.terms.store hq4'.xN hq4'.xL hq4'.env hq4'.context
   have hst24 : ∀ g, ck2.gadgets = some g → ck4.gadgets = some g := fun _ hg => hst24S.keep hg
   have hst04 : GadgetsStep ck ck4 :=
-    ((show GadgetsStep ck ck1 from hst1).trans hst2 hq2.xN hq2.xL hq2.env hq2.context).trans
-      hst24S hq3'.xN hq3'.xL hq3'.env hq3'.context
+    ((show GadgetsStep ck ck1 from hst1).trans hst2 hq1.outer.store.terms.store hq2.outer.store.terms.store hq2.xN hq2.xL hq2.env hq2.context).trans
+      hst24S hq2.outer.store.terms.store hq4'.outer.store.terms.store hq3'.xN hq3'.xL hq3'.env hq3'.context
   have hq13' := hq2.trans hq3'
   have hqT' := (hq1.trans hq13')
   have hlv := terms_param_levels_cells hpl ho.levels
   -- the order of the opened locals
   have hP1 : ∀ q ∈ pqs, q.1.val < ck1.en.locals.val.length := fun q hq => by
-    obtain ⟨v, hv⟩ := forall₂_mem_right hrunP.1 hq; exact hv.lt_len
+    obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hrunP.1 _ hq; exact hv.lt_len
   have hM2 : ∀ q ∈ qsM, q.1.val < ck2.en.locals.val.length := fun q hq => by
-    obtain ⟨v, hv⟩ := forall₂_mem_right hrunM.1 hq; exact hv.lt_len
+    obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hrunM.1 _ hq; exact hv.lt_len
   have hl12 : ck1.en.locals.val.length ≤ ck2.en.locals.val.length := by
     obtain ⟨ad, had⟩ := hq2.locals; rw [had]; simp
   have hpw : (pqs ++ qsM ++ opens.flatten).Pairwise (fun a b => a.1.val < b.1.val) := by

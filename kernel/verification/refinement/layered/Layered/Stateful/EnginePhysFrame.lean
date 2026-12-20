@@ -97,7 +97,7 @@ def LocalsIn (locals : alloc.vec.Vec (U32 × Option U32))
 /-- Extract the optional `error.Storage` attached to an `error_ast.Error error.Diagnostic`. -/
 def errorStorage (err : error_ast.Error error.Diagnostic) : Option error.Storage :=
   match err with
-  | .Invalid d | .Unsupported d => d.storage
+  | .Invalid d | .Unsupported d | .Internal d => d.storage
 
 /-- Every error whose `Diagnostic.storage` was attached carries well-formed, name-bounded terms. -/
 def ErrorPhysOK (err : error_ast.Error error.Diagnostic)
@@ -383,7 +383,7 @@ theorem view_packed_cell {t : term.Terms} {v : nbe.View} {e : U32} {p : scope_ba
     rw [hvt] at h
     unfold scope_backend.Storage.packed_ref at h
     simp only [lift, bind_ok] at h
-    have := arenaCell_of_index h
+    have := hwf.arenaCell_of_packed_uncached h
     rwa [cast_usize_val] at this
   | some q =>
     cases Result.ok_injective h
@@ -1578,6 +1578,10 @@ derive_phys_frame Kernel.nbe.Engine.literal
 derive_phys_frame Kernel.nbe.Engine.infer_compound_loop1_loop2_loop0
 derive_phys_frame Kernel.nbe.Engine.infer_compound_loop1_loop2_loop1
 derive_phys_frame Kernel.nbe.Engine.same_closure
+derive_phys_frame Kernel.nbe.Engine.apply_stuck
+derive_phys_frame Kernel.nbe.Engine.check_proj_opaque
+derive_phys_frame Kernel.nbe.Engine.same_opaque_atom_loop
+derive_phys_frame Kernel.nbe.Engine.same_opaque_atom
 derive_phys_frame Kernel.nbe.Engine.value_type_expected
 derive_phys_frame Kernel.nbe.Engine.subst_root
 derive_phys_frame Kernel.nbe.Engine.infer_compound_loop1_loop1_loop0

@@ -26,7 +26,8 @@ import LeapRefinement.Transfer.Twin.ReadOnlyLoopReplay
 import LeapRefinement.Transfer.Twin.ScopeBackend
 import LeapRefinement.Transfer.Twin.TermLevels
 import LeapRefinement.Transfer.Twin.Universe
-import LeapRefinement.Host.Twin.Bodies.L039_0
+import LeapRefinement.Host.Twin.Bodies.L022_0
+import LeapRefinement.Host.Twin.Bodies.L040_0
 import Layered.Stateful.DeclareSignatureP
 import Layered.Stateful.InductiveHeaderP
 
@@ -4397,6 +4398,32 @@ theorem checker_instantiate_levels_rel {own : Option InputId} {ck : check.Checke
     terms_instantiate_levels_flat_src (TermsFlatWF.of_evalTransferWF hwf) hwf.termLevelMapFlat legal run
   exact ⟨r, src, rfl, evalTransferWF_withTerms_levels hwf ht hlm, ⟨rfl, rfl, hp⟩, fun h => h⟩
 
+private theorem arena_index_arc_str_l000_5_eq (a : verified_arena.Arena (alloc.sync.Arc Str)) (i : Usize) :
+    Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i1832015985.LeapRefinement.Host.Twin.Bodies.L000_5 a i =
+    Leap.Host.Accessors.twinArenaIndex .ArcStr a i := by
+  simp only [Leap.Host.Accessors.twinArenaIndex]
+  rw [Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i1832015985.LeapRefinement.Host.Twin.Bodies.L000_5.eq_body,
+      Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.Arc_Str_ArcStr.eq_body,
+      Twin.Body.Kernel.verified_arena.Arena.get.i1370184920.LeapRefinement.Host.Twin.Bodies.L000_5.eq_body,
+      Twin.Body.Kernel.verified_arena.Arena.get.i1370184920.LeapRefinement.Host.Twin.Bodies.L000_9.eq_body]
+  congr 1
+
+private theorem check_rule_err_str {own : Option InputId} (tok₀ : limits.CancelToken) {ck : check.Checker}
+    (hwf : EvalTransferWF ck.en) (msg : Str) :
+    BodySim own
+      (Body.lift do
+        let e ← core.convert.IntoFrom.into error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str msg
+        Result.ok ((core.result.Result.Err e : core.result.Result Unit (error_ast.Error error.Diagnostic)), ck))
+      (do
+        let e ← core.convert.IntoFrom.into error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str msg
+        Result.ok ((core.result.Result.Err e : core.result.Result Unit (error_ast.Error error.Diagnostic)),
+          withTokenChecker tok₀ ck))
+      (TokRel tok₀ ck Prod.snd) := by
+  refine BodySim.lift fun x hx => ?_
+  obtain ⟨e2, he2, hx⟩ := bind_eq_ok hx
+  cases Result.ok_injective hx
+  exact ⟨_, bind_ok_of he2 rfl, rfl, CheckerStepPost.refl hwf⟩
+
 /-- A shared lifted computation supplies the same value to both continuations. -/
 private theorem BodySim.bind_lift_same {own : Option InputId} {α β γ : Type} {v : Result α}
     {g : α → Body pureSignature β} {k : α → Result γ} {R : β → γ → Prop}
@@ -4531,8 +4558,8 @@ theorem inductive_check_rule_false_poll_sim {own : Option InputId} (tok₀ : lim
                           obtain ⟨rfl, rfl⟩ := ha
                           refine BodySim.bind_lift_same fun i => ?_
                           refine BodySim.bind (R := Eq) (fun q args rest ixRun legal _ =>
-                            ⟨args, Leap.Host.Accessors.arena_index_transfer .ArcStr post12.1.namesWF.base legal ixRun,
-                              rfl⟩) fun args args' hargs => ?_
+                            ⟨args, Leap.Host.Accessors.arena_index_transfer .ArcStr post12.1.namesWF.base legal
+                              (arena_index_arc_str_l000_5_eq _ _ ▸ ixRun), rfl⟩) fun args args' hargs => ?_
                           subst hargs
                           refine BodySim.lift fun x hx => ?_
                           obtain ⟨a1, ha1, hx⟩ := bind_eq_ok hx
@@ -4558,11 +4585,7 @@ theorem inductive_check_rule_false_poll_sim {own : Option InputId} (tok₀ : lim
           · refine BodySim.lift fun x hx => ?_
             cases Result.ok_injective hx
             exact ⟨_, rfl, rfl, post2⟩
-    | _ =>
-      refine BodySim.lift fun x hx => ?_
-      obtain ⟨e2, he2, hx⟩ := bind_eq_ok hx
-      cases Result.ok_injective hx
-      exact ⟨_, bind_ok_of he2 rfl, rfl, CheckerStepPost.refl hwf⟩
+    | _ => exact check_rule_err_str tok₀ hwf _
   · refine BodySim.lift fun x hx => ?_
     cases Result.ok_injective hx
     exact ⟨_, rfl, rfl, CheckerStepPost.refl hwf⟩

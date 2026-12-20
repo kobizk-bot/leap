@@ -1,15 +1,15 @@
 //! Scoped entries and native macros in the layers of the environments that contain them. The projected
 //! entries stay shared with the engine, and the journal keeps entries when another environment is selected.
 use crate::record::{MODULE_LAYER, RecordLayer};
-use std::rc::Rc;
+use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub struct LocalEntries<T> {
-    items: Rc<Vec<T>>,
+    items: Arc<Vec<T>>,
     /// The layer of each item, empty while every item is the module's.
-    layers: Rc<Vec<RecordLayer>>,
+    layers: Arc<Vec<RecordLayer>>,
     /// Insertion order while earlier environments can still restore entries that were taken out of `items`.
-    journal: Option<Rc<Vec<LocalEntry<T>>>>,
+    journal: Option<Arc<Vec<LocalEntry<T>>>>,
 }
 
 #[derive(Clone, Debug)]
@@ -21,7 +21,7 @@ struct LocalEntry<T> {
 
 impl<T> Default for LocalEntries<T> {
     fn default() -> Self {
-        LocalEntries { items: Rc::new(Vec::new()), layers: Rc::new(Vec::new()), journal: None }
+        LocalEntries { items: Arc::new(Vec::new()), layers: Arc::new(Vec::new()), journal: None }
     }
 }
 
@@ -35,11 +35,21 @@ impl<T> std::ops::Deref for LocalEntries<T> {
 impl<T: Clone> LocalEntries<T> {
     /// The module's entries `items`.
     pub fn of_module(items: Vec<T>) -> Self {
-        LocalEntries { items: Rc::new(items), layers: Rc::new(Vec::new()), journal: None }
+        LocalEntries { items: Arc::new(items), layers: Arc::new(Vec::new()), journal: None }
+    }
+
+    /// Whether both snapshots retain exactly the same entries, visibility and journal.
+    pub(super) fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.items, &other.items) && Arc::ptr_eq(&self.layers, &other.layers)
+            && match (&self.journal, &other.journal) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
     }
 
     /// The entries as one shared vector.
-    pub fn shared(&self) -> &Rc<Vec<T>> {
+    pub fn shared(&self) -> &Arc<Vec<T>> {
         &self.items
     }
 
@@ -49,21 +59,21 @@ impl<T: Clone> LocalEntries<T> {
 
     fn push_in_view(&mut self, item: T, layer: RecordLayer, visible: bool) {
         if self.journal.is_none() && !visible {
-            self.journal = Some(Rc::new(self.entries().collect()));
+            self.journal = Some(Arc::new(self.entries().collect()));
         }
         if let Some(journal) = &mut self.journal {
-            Rc::make_mut(journal).push(LocalEntry { layer, item: item.clone(), visible });
+            Arc::make_mut(journal).push(LocalEntry { layer, item: item.clone(), visible });
         }
         if !visible {
             return;
         }
         if layer != MODULE_LAYER || !self.layers.is_empty() {
             if self.layers.is_empty() {
-                self.layers = Rc::new(vec![MODULE_LAYER; self.items.len()]);
+                self.layers = Arc::new(vec![MODULE_LAYER; self.items.len()]);
             }
-            Rc::make_mut(&mut self.layers).push(layer);
+            Arc::make_mut(&mut self.layers).push(layer);
         }
-        Rc::make_mut(&mut self.items).push(item);
+        Arc::make_mut(&mut self.items).push(item);
     }
 
     fn entries(&self) -> impl Iterator<Item = LocalEntry<T>> + '_ {
@@ -111,15 +121,15 @@ impl<T: Clone> LocalEntries<T> {
             None => self.layers.iter().any(|&layer| visibility(layer) == Some(false)),
         };
         if !changed { return; }
-        let mut journal = self.journal.take().unwrap_or_else(|| Rc::new(self.entries().collect()));
-        for entry in Rc::make_mut(&mut journal) {
+        let mut journal = self.journal.take().unwrap_or_else(|| Arc::new(self.entries().collect()));
+        for entry in Arc::make_mut(&mut journal) {
             if let Some(visible) = visibility(entry.layer) { entry.visible = visible; }
         }
         let (items, layers): (Vec<T>, Vec<RecordLayer>) = journal.iter().filter(|x| x.visible).map(|x| (x.item.clone(), x.layer)).unzip();
         let layers = if layers.iter().all(|&l| l == MODULE_LAYER) { Vec::new() } else { layers };
         self.journal = (items.len() < journal.len()).then_some(journal);
-        self.items = Rc::new(items);
-        self.layers = Rc::new(layers);
+        self.items = Arc::new(items);
+        self.layers = Arc::new(layers);
     }
 
     pub(super) fn settle_layers(&mut self) { self.journal = None; }
@@ -129,43 +139,43 @@ impl<C: crate::core::Core> super::Elab<C> {
     /// Activate namespace `ns` in the scope, in the current environment layer.
     pub(crate) fn scope_open(&mut self, ns: crate::name::Name) {
         let layer = self.m.local_entry_layer();
-        self.scope.open_namespace(ns, self.m.info(), layer);
-        self.m.set_reducibility_scope(self.scope.red_scope.shared());
+        self.command.scope.open_namespace(ns, self.m.info(), layer);
+        self.m.set_reducibility_scope(self.command.scope.red_scope.shared());
     }
 
     pub(super) fn scope_reducibility(&mut self, name: crate::name::Name, status: crate::info::Red) {
         let entry = crate::info::RedScopeEvent {
             after: self.m.info().red.extra_len(), change: crate::info::RedScopeChange::Local(name, status),
         };
-        self.scope.red_scope.push(entry, self.m.local_entry_layer());
-        self.m.set_reducibility_scope(self.scope.red_scope.shared());
+        self.command.scope.red_scope.push(entry, self.m.local_entry_layer());
+        self.m.set_reducibility_scope(self.command.scope.red_scope.shared());
     }
 
     /// An operation on the scope's active instances, in the current environment layer.
     pub(crate) fn scope_instance_event(&mut self, action: crate::info::InstanceScopeAction) {
         let layer = self.m.local_entry_layer();
-        self.scope.instance_event(self.m.info(), action, layer);
+        self.command.scope.instance_event(self.m.info(), action, layer);
     }
 
     /// Restore the scoped entries of the selected environment at every open scope.
     pub(crate) fn select_scope_layers(&mut self, visibility: &dyn Fn(RecordLayer) -> Option<bool>) {
-        self.scope.select_layers(visibility);
-        for outer in &mut self.scopes {
+        self.command.scope.select_layers(visibility);
+        for outer in &mut self.command.scopes {
             outer.saved.select_layers(visibility);
         }
-        self.m.set_reducibility_scope(self.scope.red_scope.shared());
+        self.m.set_reducibility_scope(self.command.scope.red_scope.shared());
     }
 
     /// Keep the scoped entries and native macros the module's environment selected.
     pub(super) fn settle_scope_layers(&mut self) {
-        self.scope.settle_layers();
-        for outer in &mut self.scopes { outer.saved.settle_layers(); }
-        self.module_macros.settle_layers();
+        self.command.scope.settle_layers();
+        for outer in &mut self.command.scopes { outer.saved.settle_layers(); }
+        self.command.module_macros.settle_layers();
     }
 
     /// Restore the syntax the selected environment contains, including the parser state.
     pub(crate) fn select_syntax_layers(&mut self, visibility: &dyn Fn(RecordLayer) -> Option<bool>) -> Result<(), String> {
-        self.module_macros.select_layers(visibility);
+        self.command.module_macros.select_layers(visibility);
         self.effects.parser.retain(|p| visibility(p.layer()) != Some(false));
         let Some(mut frontend) = self.parser_frontend.take() else { return Ok(()) };
         let r = frontend.select_layers(self, visibility);

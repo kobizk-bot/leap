@@ -21,7 +21,7 @@ theorem whnf_inner {loop} (spec : WhnfWalkLoop0Spec W loop) :
 theorem conv_inner {loop} (spec : ConvLoop0Spec W loop) :
     ConvInnerSpec W (nbe.Engine.conv_inner_open loop) := by
   intro G Δ en x y eager visited a b result inv left right lo hi useX useY seen call
-  exact spec (initial := G) (start := en) (owned := false) (.refl inv : EnginePost W G Δ en en G)
+  exact spec (initial := G) (start := en) (owned := false) (unfolded := false) (.refl inv : EnginePost W G Δ en en G)
     left right lo hi useX useY seen (entry := alloc.vec.Vec.len en.s.vals) (e := en.env)
     (c := en.context) (eager := eager) call
 

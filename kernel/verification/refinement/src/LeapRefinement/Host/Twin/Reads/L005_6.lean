@@ -3,11 +3,30 @@ module
 
 public import LeapRefinement.Host.Twin.Bodies.L005_6
 public import LeapRefinement.Host.ReadsWithin
-public import LeapRefinement.Host.Twin.Reads.L004_8
+public import LeapRefinement.Host.Twin.Reads.L000_7
+public import LeapRefinement.Host.Twin.Reads.L000_8
+public import LeapRefinement.Host.Twin.Reads.L002_0
+public import LeapRefinement.Host.Twin.Reads.L002_4
+public import LeapRefinement.Host.Twin.Reads.L003_5
+public import LeapRefinement.Host.Twin.Reads.L003_6
+public import LeapRefinement.Host.Twin.Reads.L004_5
+public import LeapRefinement.Host.Twin.Reads.L004_6
+public import LeapRefinement.Host.Twin.Reads.L004_7
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_6 Kernel.universe.Terms.level_eq
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_6 Kernel.parse.views.Input.display_name
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_6 Kernel.parse.views.Input.minted_prefix
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_6 Kernel.parse.views.Input.quotient_member_among_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_6 Kernel.parse.views.Input.register_artifact_declaration
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_6 Kernel.parse.views.Input.screen_copy_names
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_6 Kernel.parse.views.ModuleViews.canonical_ranks_loop1
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_6 Kernel.parse.views.bootstrap.Input.finish_bootstrap_declarations
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_6 Kernel.parse.views.prop_cheap
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_6 Kernel.scope_backend.Storage.find_hinted_loop0
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_6 Kernel.scope_backend.Storage.meta_at
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_6 Kernel.scope_backend.Storage.try_meta_at.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeMeta.call_once
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_6 Kernel.scope_backend.Storage.unpack
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L005_6

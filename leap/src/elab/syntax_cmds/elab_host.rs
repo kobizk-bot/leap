@@ -1,5 +1,6 @@
 //! The syntax commands and quotations inside `elab_command`: the [`Host`] over the elaborator and the parser
 //! state the driver gives it, and a command's [`Out`] turned into the command's effects.
+use std::sync::Arc;
 use super::{Host, Out, R};
 use crate::core::Core;
 use crate::elab::Elab;
@@ -12,7 +13,6 @@ use crate::parse::parsers::AliasInfo;
 use crate::parse::stx::Stx;
 use crate::syntax::Syntax;
 use rustc_hash::FxHashMap;
-use std::rc::Rc;
 
 /// The declaration ranges of the definitions a syntax command makes, as Lean's elaboration of the `def`s its
 /// expansion makes gives them (the syntax's reference positions): the parser definitions', the category
@@ -28,9 +28,9 @@ pub struct SyntaxRanges {
 /// parsed in, the parser aliases, and the file's text. The driver sets it before each command.
 #[derive(Clone)]
 pub struct ParserView {
-    pub scope: Rc<Scope>,
-    pub aliases: Rc<FxHashMap<Name, AliasInfo>>,
-    pub src: Rc<str>,
+    pub scope: Arc<Scope>,
+    pub aliases: Arc<FxHashMap<Name, AliasInfo>>,
+    pub src: std::sync::Arc<str>,
 }
 
 struct ElabHost<'a, C: Core> {
@@ -72,7 +72,7 @@ impl<C: Core> Host for ElabHost<'_, C> {
     fn finish_syntax(&mut self, out: &mut Out) -> R<()> {
         for (entry, _) in &out.parser {
             if let crate::parse::state::Entry::Kind(k) = entry {
-                Rc::make_mut(&mut self.view.scope).kinds.insert(*k);
+                Arc::make_mut(&mut self.view.scope).kinds.insert(*k);
             }
         }
         self.e.apply_out(std::mem::take(out)).and_then(|()| self.e.finish_command()).map_err(|e| match e.report_message() {
@@ -81,7 +81,7 @@ impl<C: Core> Host for ElabHost<'_, C> {
         })
     }
     fn namespace(&self) -> Name {
-        self.e.scope.ns
+        self.e.command.scope.ns
     }
     fn module(&self) -> Name {
         self.e.module
@@ -97,7 +97,7 @@ impl<C: Core> Host for ElabHost<'_, C> {
         self.e.resolve_namespace(id).unwrap_or_default()
     }
     fn section_var_uid(&self, id: Name) -> Option<Name> {
-        self.e.scope.vars.iter().rev().find(|v| v.name == id).map(|v| v.uid)
+        self.e.command.scope.vars.iter().rev().find(|v| v.name == id).map(|v| v.uid)
     }
     fn source(&self) -> &str {
         &self.view.src
@@ -164,7 +164,7 @@ impl<C: Core> Host for ElabHost<'_, C> {
         old
     }
     fn scope_public(&self) -> bool {
-        self.e.scope.public
+        self.e.command.scope.public
     }
     fn record_extra_mod_use_from_decl(&mut self, decl: Name, is_meta: bool) -> R<()> {
         self.e.record_extra_mod_use_from_decl(decl, is_meta).map_err(super::Error::from)
@@ -178,14 +178,14 @@ impl<C: Core> Elab<C> {
     /// `runTermElabM`'s elaboration of the section variables, the elaboration's state left as it was: only the scopes
     /// it takes stay taken.
     fn take_section_variable_scopes(&mut self) {
-        if self.scope.vars.is_empty() {
+        if self.command.scope.vars.is_empty() {
             return;
         }
         let saved = self.save_elab();
         let lctx = self.m.lctx();
         let errors = std::mem::take(&mut self.errors);
-        let univs = std::mem::replace(&mut self.level_names, self.scope.univs.clone());
-        let vars = self.scope.vars.clone();
+        let univs = std::mem::replace(&mut self.level_names, self.command.scope.univs.clone());
+        let vars = self.command.scope.vars.clone();
         let messages = self.messages.clone();
         let _ = self.elab_section_vars(&vars, vars.len());
         self.messages = messages;
@@ -205,7 +205,7 @@ impl<C: Core> Elab<C> {
 
     fn syntax_value_inner(&mut self, value: &crate::syntax::Syntax, ty: Name, decl: Name, attrs: &Stx) -> R<super::Definition> {
         self.reset();
-        self.scope.sync(&mut self.m);
+        self.command.scope.sync(&mut self.m);
         // `elabMutualDef`'s context: the declaration name for auxiliary names, exported unless private or the body
         // is not exposed (a generated `meta def` outside an `@[expose] meta section`).
         self.decl_name = decl;
@@ -329,7 +329,7 @@ impl<C: Core> Elab<C> {
         let attrs = attrs.to_syntax();
         let attrs = attrs.arg(0).arg(1);
         let has = |name: &str| attrs.args().iter().any(|a| self.attr_named(a, name));
-        if has("no_expose") { false } else if has("expose") { true } else { self.scope.expose && self.scope.meta }
+        if has("no_expose") { false } else if has("expose") { true } else { self.command.scope.expose && self.command.scope.meta }
     }
 
     pub(super) fn syntax_export(&self, c: &Const, attrs: &Stx) -> crate::modules::Exported {
@@ -663,19 +663,20 @@ impl<C: Core> Elab<C> {
 
     /// A native macro the module declared (`native_macro`), in force as `kind` says.
     fn add_native_macro(&mut self, kind: Kind, m: super::native_macro::NativeMacro) {
-        self.macro_seq += 1;
-        let m = std::rc::Rc::new(m);
+        let command = &mut *self.command;
+        command.macro_seq += 1;
+        let m = std::sync::Arc::new(m);
         match kind {
-            Kind::Local => self.scope.local_macros.push((self.macro_seq, m), self.m.local_entry_layer()),
-            Kind::Scoped(ns) => self.module_macros.push((self.macro_seq, Some(ns), m), self.m.local_entry_layer()),
-            Kind::Global => self.module_macros.push((self.macro_seq, None, m), self.m.local_entry_layer()),
+            Kind::Local => command.scope.local_macros.push((command.macro_seq, m), self.m.local_entry_layer()),
+            Kind::Scoped(ns) => command.module_macros.push((command.macro_seq, Some(ns), m), self.m.local_entry_layer()),
+            Kind::Global => command.module_macros.push((command.macro_seq, None, m), self.m.local_entry_layer()),
         }
     }
 
-    pub(in crate::elab) fn module_macros_for(&self, k: Name) -> Vec<std::rc::Rc<super::native_macro::NativeMacro>> {
-        let mut ms: Vec<_> = self.scope.local_macros.iter().filter(|(_, m)| m.kind == k).cloned().collect();
-        let active = &self.scope.active;
-        ms.extend(self.module_macros.iter().filter(|(_, ns, m)| m.kind == k && ns.is_none_or(|ns| active.contains(&ns))).map(|(s, _, m)| (*s, m.clone())));
+    pub(in crate::elab) fn module_macros_for(&self, k: Name) -> Vec<std::sync::Arc<super::native_macro::NativeMacro>> {
+        let mut ms: Vec<_> = self.command.scope.local_macros.iter().filter(|(_, m)| m.kind == k).cloned().collect();
+        let active = &self.command.scope.active;
+        ms.extend(self.command.module_macros.iter().filter(|(_, ns, m)| m.kind == k && ns.is_none_or(|ns| active.contains(&ns))).map(|(s, _, m)| (*s, m.clone())));
         ms.sort_by_key(|(seq, _)| std::cmp::Reverse(*seq));
         ms.into_iter().map(|(_, m)| m).collect()
     }

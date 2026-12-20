@@ -82,18 +82,23 @@ inductive NoLet (node : U32 → Option expr_ast.Node) : U32 → Prop where
   | pi {e d b} : node e = some (.Pi d b) → NoLet node d → NoLet node b → NoLet node e
   | proj {e o idx r} : node e = some (.Proj o idx r) → NoLet node r → NoLet node e
 
-/-- Term DAG `e` mentions only `SafeAllowed` constants (at `.Const` nodes), only `F`-allowed free
+/-- Constant `c` is allowed in an evaluation position: `SafeAllowed W K c`, and if `c` is the
+reserved `Nat.succ` constructor, natural literals must be allowed (`AllowNat`). -/
+def EvalAllowed (W : World) (K : U32 → Prop) (AllowNat : Prop) (c : U32) : Prop :=
+  SafeAllowed W K c ∧ (W.known.nat_succ = some c → W.ClassIs c .Constructor → AllowNat)
+
+/-- Term DAG `e` mentions only `EvalAllowed` constants (at `.Const` nodes), only `F`-allowed free
 locals, `.Nat` only when `AllowNat` holds, and `.Str` only when `AllowStr` holds. -/
 def ConstAllowed (W : World) (K : U32 → Prop) (AllowNat AllowStr : Prop) (F : Nat → Prop) (e : U32) : Prop :=
-  (∀ c, CTermConsts W.node e c → SafeAllowed W K c) ∧
+  (∀ c, CTermConsts W.node e c → EvalAllowed W K AllowNat c) ∧
   (∀ i, CTermFrees W.node e i → F i) ∧
   (TermHasLit W.node ⟨true, false⟩ e → AllowNat) ∧
   (CTermHasStr W.node e → AllowStr)
 
-/-- Term DAG `e` mentions only `SafeAllowed` constants (including `.Proj` owners), only `F`-allowed
+/-- Term DAG `e` mentions only `EvalAllowed` constants (including `.Proj` owners), only `F`-allowed
 free locals, `.Nat` only when `AllowNat` holds, and `.Str` only when `AllowStr` holds. -/
 def TermAllowed (W : World) (K : U32 → Prop) (AllowNat AllowStr : Prop) (F : Nat → Prop) (e : U32) : Prop :=
-  (∀ c, CTermNames W.node e c → SafeAllowed W K c) ∧
+  (∀ c, CTermNames W.node e c → EvalAllowed W K AllowNat c) ∧
   (∀ i, CTermFrees W.node e i → F i) ∧
   (TermHasLit W.node ⟨true, false⟩ e → AllowNat) ∧
   (CTermHasStr W.node e → AllowStr)
@@ -103,11 +108,11 @@ theorem termAllowed_to_constAllowed {W : World} {K : U32 → Prop} {AllowNat All
     {e : U32} (h : TermAllowed W K AllowNat AllowStr F e) : ConstAllowed W K AllowNat AllowStr F e :=
   ⟨fun c hc => h.1 c (cTermConsts_to_names hc), h.2.1, h.2.2.1, h.2.2.2⟩
 
-/-- Parameterized term allowance: `ConstAllowed` together with `SafeAllowed W K c ∨ P_proj c` on
+/-- Parameterized term allowance: `ConstAllowed` together with `EvalAllowed W K AllowNat c ∨ P_proj c` on
 every name occurrence (including `.Proj` owners). Specializes to `ConstAllowed` at `P_proj := fun _ => True`
-and to `TermAllowed` at `P_proj := SafeAllowed W K`. -/
+and to `TermAllowed` at `P_proj := EvalAllowed W K AllowNat`. -/
 def Allowed (W : World) (K P_proj : U32 → Prop) (AllowNat AllowStr : Prop) (F : Nat → Prop) (e : U32) : Prop :=
-  ConstAllowed W K AllowNat AllowStr F e ∧ ∀ c, CTermNames W.node e c → SafeAllowed W K c ∨ P_proj c
+  ConstAllowed W K AllowNat AllowStr F e ∧ ∀ c, CTermNames W.node e c → EvalAllowed W K AllowNat c ∨ P_proj c
 
 /-- Lift `ConstAllowed` to `Allowed` at `P_proj := fun _ => True`. -/
 theorem Allowed.of_constAllowed {W : World} {K : U32 → Prop} {AllowNat AllowStr : Prop} {F : Nat → Prop} {e : U32}
@@ -119,9 +124,9 @@ theorem Allowed.of_termAllowed {W : World} {K P_proj : U32 → Prop} {AllowNat A
     (h : TermAllowed W K AllowNat AllowStr F e) : Allowed W K P_proj AllowNat AllowStr F e :=
   ⟨termAllowed_to_constAllowed h, fun c hc => .inl (h.1 c hc)⟩
 
-/-- Extract `TermAllowed` from `Allowed` at `P_proj := SafeAllowed W K`. -/
+/-- Extract `TermAllowed` from `Allowed` at `P_proj := EvalAllowed W K AllowNat`. -/
 theorem Allowed.to_termAllowed {W : World} {K : U32 → Prop} {AllowNat AllowStr : Prop} {F : Nat → Prop} {e : U32}
-    (h : Allowed W K (SafeAllowed W K) AllowNat AllowStr F e) : TermAllowed W K AllowNat AllowStr F e :=
+    (h : Allowed W K (EvalAllowed W K AllowNat) AllowNat AllowStr F e) : TermAllowed W K AllowNat AllowStr F e :=
   ⟨fun c hc => (h.2 c hc).elim id id, h.1.2.1, h.1.2.2.1, h.1.2.2.2⟩
 
 /-- Left-nested application spine `e = f a₁ ... aₙ` in a term-node table. -/
@@ -219,10 +224,11 @@ structure ConeEvalWorld (W : World) (K P_proj : U32 → Prop) (AllowNat AllowStr
       (∀ n, W.known.list_cons = some n → SafeAllowed W K n)
   strToNat : AllowStr → AllowNat
   nativeToNat : ∀ n, SafeAllowed W K n → W.ClassIs n .Definition → W.authorized n → AllowNat
-  natSuccZero : AllowNat ∨
-      ∀ ctor cd cparent cparamsU fields,
-        W.known.nat_succ = some ctor → W.decl ctor = some cd →
-        cd.kind = .Constructor cparent cparamsU fields → fields.val ≠ 0
+  natSuccNotSingleCtor : AllowNat ∨
+      ∀ ind d np ni ctors rec refl nst all res idx ctor,
+        W.decl ind = some d →
+        d.kind = .Inductive np ni ctors rec refl nst all res idx →
+        ctors.val.length = 1 → ctors.val[0]? = some ctor → W.known.nat_succ ≠ some ctor
 
 /-- Full world closure invariant for two-colored cone taint, extending `ConeEvalWorld` at
 `P_proj := fun _ => True` with declaration-type closure for `infer .full`. -/
@@ -251,8 +257,9 @@ mutual
 def GoodHead (W : World) (K P_proj : U32 → Prop) (AllowNat AllowStr : Prop) (F : Nat → Prop) : CHead → Prop
   | .rigid _ ty => GoodVal W K P_proj AllowNat AllowStr F ty
   | .loc _ idx ty val => F idx ∧ GoodVal W K P_proj AllowNat AllowStr F ty ∧ ∀ e, val = some e → Allowed W K P_proj AllowNat AllowStr F e
-  | .const n _ _ => SafeAllowed W K n
-  | .proj o _ recv => (SafeAllowed W K o ∨ P_proj o) ∧ GoodVal W K P_proj AllowNat AllowStr F recv
+  | .const n _ _ => EvalAllowed W K AllowNat n
+  | .proj o _ recv => (EvalAllowed W K AllowNat o ∨ P_proj o) ∧ GoodVal W K P_proj AllowNat AllowStr F recv
+  | .stuck fn => GoodVal W K P_proj AllowNat AllowStr F fn
 
 /-- Cone taint invariant for a semantic NbE value. -/
 def GoodVal (W : World) (K P_proj : U32 → Prop) (AllowNat AllowStr : Prop) (F : Nat → Prop) : CVal → Prop
@@ -529,7 +536,7 @@ private theorem goodVal_of_classIs_nonRec {W : World} {K P_proj : U32 → Prop} 
     exact hne hcl.symm
 
 private theorem goodVal_named {W : World} {K P_proj : U32 → Prop} {AllowNat AllowStr : Prop} {F : Nat → Prop}
-    {n : U32} {us : List Lvl} {v : CVal} (hn : W.Named n us v) (ha : SafeAllowed W K n) :
+    {n : U32} {us : List Lvl} {v : CVal} (hn : W.Named n us v) (ha : EvalAllowed W K AllowNat n) :
     GoodVal W K P_proj AllowNat AllowStr F v := by
   obtain ⟨cls, _, rfl⟩ := hn
   exact ⟨ha, trivial⟩
@@ -752,7 +759,7 @@ private theorem allowed_let {W : World} {K P_proj : U32 → Prop} {AllowNat Allo
 
 private theorem allowed_proj {W : World} {K P_proj : U32 → Prop} {AllowNat AllowStr : Prop} {F : Nat → Prop}
     {e o idx r : U32} (hn : W.node e = some (.Proj o idx r)) (h : Allowed W K P_proj AllowNat AllowStr F e) :
-    (SafeAllowed W K o ∨ P_proj o) ∧ Allowed W K P_proj AllowNat AllowStr F r :=
+    (EvalAllowed W K AllowNat o ∨ P_proj o) ∧ Allowed W K P_proj AllowNat AllowStr F r :=
   ⟨h.2 o (.projOwner hn), ⟨constAllowed_proj hn h.1, fun c hc => h.2 c (.projRecv hn hc)⟩⟩
 
 private theorem goodEnvFor_appL {W : World} {K P_proj : U32 → Prop} {AllowNat AllowStr : Prop} {F : Nat → Prop}
@@ -815,12 +822,16 @@ private theorem derives_whnf_ctor_or_opaque_eq {W : World} {Δ : Ctx} {c : U32} 
     {cls : nbe.Class} {args : List CVal} {r : CVal}
     (hcls : cls = .Constructor ∨ cls = .Opaque)
     (h : Derives W Δ (.whnf (.neutral (.const c us cls) args) r)) :
-    r = .neutral (.const c us cls) args := by
+    r = .neutral (.const c us cls) args ∨ (∃ k, r = .nat k ∧ W.known.nat_succ = some c) := by
   cases h with
-  | whnfRefl => rfl
-  | whnfStep hst _ =>
+  | whnfRefl => exact .inl rfl
+  | whnfStep hst hw =>
     cases hst with
     | stepNative _ _ _ _ _ _ => rcases hcls with h | h <;> cases h
+    | stepSucc hns _ _ _ _ =>
+      cases hw with
+      | whnfRefl => exact .inr ⟨_, rfl, hns⟩
+      | whnfStep hst2 _ => cases hst2
     | stepDelta _ _ _ _ _ _ _ => rcases hcls with h | h <;> cases h
     | stepIota _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => rcases hcls with h | h <;> cases h
     | stepQuot hc _ _ _ _ _ _ _ _ => rcases hcls with h | h <;> rcases hc with hc | hc <;> cases h.symm.trans hc
@@ -828,23 +839,18 @@ private theorem derives_whnf_ctor_or_opaque_eq {W : World} {Δ : Ctx} {c : U32} 
 private theorem derives_applySpine_const_noNat {W : World} {Δ : Ctx} {c : U32} {us : List Lvl} {cls : nbe.Class}
     {base args : List CVal} {r : CVal}
     (h : Derives W Δ (.applySpine (.neutral (.const c us cls) base) args r)) :
-    (∃ k, r = .nat k ∧ W.known.nat_succ = some c ∧ args ≠ []) ∨ r = .neutral (.const c us cls) (base ++ args) := by
+    r = .neutral (.const c us cls) (base ++ args) := by
   induction args generalizing base with
   | nil =>
     cases h
-    exact .inr (by simp)
+    simp
   | cons a rest ih =>
     cases h with
     | applySpineCons hap hrest =>
       cases hap with
-      | succLit hns =>
-        cases rest with
-        | nil => cases hrest; exact .inl ⟨_, rfl, hns, List.cons_ne_nil _ _⟩
-        | cons _ _ => cases hrest with | applySpineCons hap2 _ => cases hap2
+      | stuckApp hst => cases hst
       | neutralApp _ =>
-        rcases ih hrest with ⟨k, hr, hns, _⟩ | heq
-        · exact .inl ⟨k, hr, hns, List.cons_ne_nil _ _⟩
-        · exact .inr (by simpa [List.append_assoc] using heq)
+        simpa [List.append_assoc] using ih hrest
 
 private theorem derives_eval_physApps_rec {W : World} {Δ : Ctx} {σ : CEnv}
     {hd : U32} {target : U32} {us}
@@ -868,11 +874,7 @@ private theorem derives_eval_physApps_rec {W : World} {Δ : Ctx} {σ : CEnv}
       rw [happ] at hn; cases hn
       obtain ⟨ls, cls, vals, rfl, hfit, hfor⟩ := derives_eval_physApps_rec hnode hdecl hkind hp hevf
       cases hap with
-      | succLit _ =>
-        exfalso
-        rcases hfit with hcl | hop
-        · simp only [World.cls, classOf, hdecl, hkind] at hcl; cases hcl
-        · cases hop
+      | stuckApp hst => cases hst
       | neutralApp _ =>
         have hsnoc : ∀ {xs : List U32} {ys : List CVal} {x y},
             List.Forall₂ (fun a v => Derives W Δ (.eval σ a v)) xs ys →
@@ -934,30 +936,32 @@ private def GoodForm (W : World) (K P_proj : U32 → Prop) (AllowNat AllowStr : 
       (GoodVal W K P_proj AllowNat AllowStr F f → GoodSpine W K P_proj AllowNat AllowStr F args → GoodVal W K P_proj AllowNat AllowStr F r) ∧
       (∀ d σ b k, f = .lam d σ b → k + 1 ≤ args.length → RuleLamReady W K P_proj AllowNat AllowStr F σ b k →
         GoodSpine W K P_proj AllowNat AllowStr F args → GoodVal W K P_proj AllowNat AllowStr F r)
-  | .project s o _ r => (SafeAllowed W K o ∨ P_proj o) → GoodVal W K P_proj AllowNat AllowStr F s → GoodVal W K P_proj AllowNat AllowStr F r
+  | .project s o _ r => (EvalAllowed W K AllowNat o ∨ P_proj o) → GoodVal W K P_proj AllowNat AllowStr F s → GoodVal W K P_proj AllowNat AllowStr F r
   | .strList _ _ r => AllowStr → GoodVal W K P_proj AllowNat AllowStr F r
   | .strCtor s r => GoodVal W K P_proj AllowNat AllowStr F s → GoodVal W K P_proj AllowNat AllowStr F r
   | .stringType _ _ τ => AllowStr → GoodVal W K P_proj AllowNat AllowStr F τ
   | .whnf v r => GoodVal W K P_proj AllowNat AllowStr F v → GoodVal W K P_proj AllowNat AllowStr F r
   | .step v r => GoodVal W K P_proj AllowNat AllowStr F v → GoodVal W K P_proj AllowNat AllowStr F r
   | .iotaK k _ _ m m' => GoodVal W K P_proj AllowNat AllowStr F m → k = false → GoodVal W K P_proj AllowNat AllowStr F m'
-  | .iotaEta ind m m' => (SafeAllowed W K ind ∨ P_proj ind) → GoodVal W K P_proj AllowNat AllowStr F m →
+  | .iotaEta ind m m' => (EvalAllowed W K AllowNat ind ∨ P_proj ind) → GoodVal W K P_proj AllowNat AllowStr F m →
       GoodVal W K P_proj AllowNat AllowStr F m' ∨
       ∃ ctor ls cls ps0 ps, (cls = .Constructor ∨ cls = .Opaque) ∧
+        (AllowNat ∨ W.known.nat_succ ≠ some ctor) ∧
         m' = .neutral (.const ctor ls cls) (ps0 ++ ps) ∧
         GoodSpine W K P_proj AllowNat AllowStr F ps ∧
         ∀ cd cp cparams cf, W.decl ctor = some cd → cd.kind = .Constructor cp cparams cf →
           ps.length = cf.val
   | .iotaLit m m' => GoodVal W K P_proj AllowNat AllowStr F m → GoodVal W K P_proj AllowNat AllowStr F m'
-  | .structEta ind m r => (SafeAllowed W K ind ∨ P_proj ind) → GoodVal W K P_proj AllowNat AllowStr F m →
+  | .structEta ind m r => (EvalAllowed W K AllowNat ind ∨ P_proj ind) → GoodVal W K P_proj AllowNat AllowStr F m →
       GoodVal W K P_proj AllowNat AllowStr F r ∨
       ∃ ctor ls cls ps0 ps, (cls = .Constructor ∨ cls = .Opaque) ∧
+        (AllowNat ∨ W.known.nat_succ ≠ some ctor) ∧
         r = .neutral (.const ctor ls cls) (ps0 ++ ps) ∧
         GoodSpine W K P_proj AllowNat AllowStr F ps ∧
         ∀ cd cp cparams cf, W.decl ctor = some cd → cd.kind = .Constructor cp cparams cf →
           ps.length = cf.val
   | .etaFields m ind f fields acc r =>
-      (SafeAllowed W K ind ∨ P_proj ind) → GoodVal W K P_proj AllowNat AllowStr F m →
+      (EvalAllowed W K AllowNat ind ∨ P_proj ind) → GoodVal W K P_proj AllowNat AllowStr F m →
       ∀ ctor ls cls ps0 ps, acc = .neutral (.const ctor ls cls) (ps0 ++ ps) →
         GoodSpine W K P_proj AllowNat AllowStr F ps →
         GoodVal W K P_proj AllowNat AllowStr F r ∨
@@ -1151,7 +1155,8 @@ private theorem case_app {W : World} {K P_proj : U32 → Prop} {AllowNat AllowSt
           exact (goodCellsFor_cell_iff.mp hσ) j.val v hc
             (.inl ⟨outerArgs[i]'hiOuter, List.getElem_mem hiOuter, j, hj, Nat.zero_le _, by simp⟩)
         | _ => simp_all
-      exact ihap.1 ⟨fun hs => absurd hs hns, hrecSpine⟩ hfa
+      exact ihap.1 ⟨⟨fun hs => absurd hs hns,
+        fun _ hcl => by have h1 := hcl.1; simp only [World.cls, classOf, hdec, hkd] at h1; cases h1⟩, hrecSpine⟩ hfa
   · obtain ⟨mvar, xs, hp, hmvar, hargs⟩ := hrp
     cases hp with
     | nil => obtain ⟨mj, hmj, _⟩ := hmvar; rw [hn] at hmj; cases hmj
@@ -1181,6 +1186,7 @@ private theorem case_applySpineCons {W : World} {K P_proj : U32 → Prop} {Allow
     exact ihrest.1 (ihap.2 d σ b rfl (ruleLamReady_push_zero hr hsp.1)) hsp.2
   | succ k' =>
     cases hap with
+    | stuckApp hs => cases hs
     | beta hev =>
       have ⟨body, mvar, fvars, ihs, hl, _⟩ := hr
       cases hl with
@@ -1199,16 +1205,17 @@ private theorem case_stepNative {W : World} {K P_proj : U32 → Prop} {AllowNat 
     (hcls : W.ClassIs n .Definition) (hauth : W.authorized n) (hnat : NativeResult W op x y r) :
     GoodVal W K P_proj AllowNat AllowStr F r := by
   obtain ⟨_, _, _, hbt, hbf⟩ := hW.knownAllowed
+  have hAllow : AllowNat := hW.nativeToNat n hnAl hcls hauth
   cases op <;> simp only [NativeResult] at hnat
   case Beq =>
     split at hnat
-    · obtain ⟨b, hres, hnam⟩ := hnat; exact goodVal_named hnam (hbt b hres.1)
-    · obtain ⟨b, hres, hnam⟩ := hnat; exact goodVal_named hnam (hbf b hres.1)
+    · obtain ⟨b, hres, hnam⟩ := hnat; exact goodVal_named hnam ⟨hbt b hres.1, fun _ _ => hAllow⟩
+    · obtain ⟨b, hres, hnam⟩ := hnat; exact goodVal_named hnam ⟨hbf b hres.1, fun _ _ => hAllow⟩
   case Ble =>
     split at hnat
-    · obtain ⟨b, hres, hnam⟩ := hnat; exact goodVal_named hnam (hbt b hres.1)
-    · obtain ⟨b, hres, hnam⟩ := hnat; exact goodVal_named hnam (hbf b hres.1)
-  all_goals (subst hnat; exact hW.nativeToNat n hnAl hcls hauth)
+    · obtain ⟨b, hres, hnam⟩ := hnat; exact goodVal_named hnam ⟨hbt b hres.1, fun _ _ => hAllow⟩
+    · obtain ⟨b, hres, hnam⟩ := hnat; exact goodVal_named hnam ⟨hbf b hres.1, fun _ _ => hAllow⟩
+  all_goals (subst hnat; exact hAllow)
 
 private theorem case_litNat {W : World} {K P_proj : U32 → Prop} {AllowNat AllowStr : Prop} {F : Nat → Prop}
     {k : Nat} {c : CVal} (hW : ConeEvalWorld W K P_proj AllowNat AllowStr) (hnc : NatCtor W k c)
@@ -1218,47 +1225,46 @@ private theorem case_litNat {W : World} {K P_proj : U32 → Prop} {AllowNat Allo
   cases k with
   | zero =>
     obtain ⟨z, hres, hnam⟩ := hnc
-    exact goodVal_named hnam (hz z hres.1)
+    exact goodVal_named hnam ⟨hz z hres.1, fun _ _ => hAllow⟩
   | succ k' =>
     obtain ⟨s, hres, cls, _, rfl⟩ := hnc
-    exact ⟨hs s hres.1, ⟨fun _ => hAllow, trivial⟩⟩
+    exact ⟨⟨hs s hres.1, fun _ _ => hAllow⟩, ⟨fun _ => hAllow, trivial⟩⟩
 
 private theorem case_structEta {W : World} {K P_proj : U32 → Prop} {AllowNat AllowStr : Prop} {F : Nat → Prop}
     {Δ : Ctx} {induct : U32} {m r0 r : CVal} {ls : List Lvl} {targs : List CVal}
-    {params fields : Usize} {ctor : U32} {cd : DeclInfo} {cparent : U32} {cparamsU : Usize} {cc : CVal}
+    {d : DeclInfo} {params ni : Usize} {ctors} {rec refl : Bool} {nst : Usize} {all} {res idx : U32}
+    {fields : Usize} {ctor : U32} {cd : DeclInfo} {cparent : U32} {cparamsU : Usize} {cc : CVal}
     (hW : ConeEvalWorld W K P_proj AllowNat AllowStr)
+    (hns : NonrecStructure W induct)
+    (hd : W.decl induct = some d) (hk : d.kind = .Inductive params ni ctors rec refl nst all res idx)
+    (hctor : ctors.val[0]? = some ctor)
     (hcd : W.decl ctor = some cd) (hck : cd.kind = .Constructor cparent cparamsU fields)
     (hcc : W.Named ctor ls cc)
     (hap : Derives W Δ (.applySpine cc (targs.take params.val) r0))
-    (hef : Derives W Δ (.etaFields m induct 0 fields.val r0 r))
+    (_hef : Derives W Δ (.etaFields m induct 0 fields.val r0 r))
     (ihef : GoodForm W K P_proj AllowNat AllowStr F (.etaFields m induct 0 fields.val r0 r)) :
     GoodForm W K P_proj AllowNat AllowStr F (.structEta induct m r) := by
   intro hind hm
+  obtain ⟨d0, p0, cs0, rf0, ns0, all0, r0u, idx0, hd0, hk0, hclen0⟩ := hns
+  rw [hd] at hd0; cases hd0
+  rw [hk] at hk0; cases hk0
   obtain ⟨cls, hfit, rfl⟩ := hcc
   have hcls : cls = .Constructor ∨ cls = .Opaque := by
     rcases hfit with hcl | hop
     · left; simp only [World.cls, classOf, hcd, hck] at hcl; exact hcl
     · exact .inr hop
-  rcases derives_applySpine_const_noNat hap with ⟨k, hr0, hns, hne⟩ | hr0
-  · generalize hf0 : (0 : Nat) = f0 at hef
-    generalize haccEq : r0 = acc0 at hef
-    rw [hr0] at haccEq
-    cases hef with
-    | etaFieldsDone =>
-      subst haccEq
-      rcases hW.natSuccZero with hallow | hzero
-      · exact .inl hallow
-      · exact (hzero ctor cd cparent cparamsU fields hns hcd hck hf0.symm).elim
-    | etaFieldsNext _ _ hap2 _ => rw [← haccEq] at hap2; cases hap2
-  · simp only [List.nil_append] at hr0
-    have hr0' : r0 = CVal.neutral (.const ctor ls cls) (targs.take params.val ++ List.nil) := by
-      simpa using hr0
-    rcases ihef hind hm ctor ls cls (targs.take params.val) List.nil hr0' trivial with hg | ⟨ps', hr', hlen', hps'⟩
-    · exact .inl hg
-    · refine .inr ⟨ctor, ls, cls, targs.take params.val, ps', hcls, by simpa using hr', hps',
-        fun cd' cp' cparams' cf' hcd' hck' => ?_⟩
-      rw [hcd] at hcd'; cases hcd'; rw [hck] at hck'; cases hck'
-      simpa using hlen'
+  have hNotSucc : AllowNat ∨ W.known.nat_succ ≠ some ctor :=
+    hW.natSuccNotSingleCtor.imp id fun h => h induct d params 0#usize ctors false refl nst all res idx ctor hd hk hclen0 hctor
+  have hr0 := derives_applySpine_const_noNat hap
+  simp only [List.nil_append] at hr0
+  have hr0' : r0 = CVal.neutral (.const ctor ls cls) (targs.take params.val ++ List.nil) := by
+    simpa using hr0
+  rcases ihef hind hm ctor ls cls (targs.take params.val) List.nil hr0' trivial with hg | ⟨ps', hr', hlen', hps'⟩
+  · exact .inl hg
+  · refine .inr ⟨ctor, ls, cls, targs.take params.val, ps', hcls, hNotSucc, by simpa using hr', hps',
+      fun cd' cp' cparams' cf' hcd' hck' => ?_⟩
+    rw [hcd] at hcd'; cases hcd'; rw [hck] at hck'; cases hck'
+    simpa using hlen'
 
 private theorem case_etaFieldsNext {W : World} {K P_proj : U32 → Prop} {AllowNat AllowStr : Prop} {F : Nat → Prop}
     {Δ : Ctx} {m : CVal} {induct : U32} {f fields : Nat} {acc p acc' r : CVal}
@@ -1272,10 +1278,7 @@ private theorem case_etaFieldsNext {W : World} {K P_proj : U32 → Prop} {AllowN
   have hpG := ihp hind hm
   cases hap with
   | beta _ => cases hacc
-  | succLit _ =>
-    cases hef with
-    | etaFieldsDone => exact .inl hpG
-    | etaFieldsNext _ _ hap2 _ => cases hap2
+  | stuckApp hst => cases hacc; cases hst
   | neutralApp _ =>
     cases hacc
     have hacc' : CVal.neutral (.const ctor ls cls) (ps0 ++ ps ++ [p]) =
@@ -1345,22 +1348,23 @@ private theorem case_stepIota {W : World} {K P_proj : U32 → Prop} {AllowNat Al
     | false =>
       subst hkB
       have hm1G : GoodVal W K P_proj AllowNat AllowStr F m1 := ihK hm0G rfl
-      rcases ihEta (.inr (hW.recOwner n d np ni nm nmin rules false induct hd hk)) hm1G with hm2G | ⟨ctor, ls, cls, ps0, ps, hcls, rfl, hpsG, hpsLen⟩
+      rcases ihEta (.inr (hW.recOwner n d np ni nm nmin rules false induct hd hk)) hm1G with hm2G | ⟨ctor, ls, cls, ps0, ps, hcls, hNotSucc, rfl, hpsG, hpsLen⟩
       · have hcG := ihLit (ihW hm2G)
         exact goodSpine_drop (goodVal_of_ctor_const hcG hcd hck) _
-      · have hm3eq := derives_whnf_ctor_or_opaque_eq hcls hw23
-        subst hm3eq
-        cases hlit with
-        | litSame =>
-          have hlen := hpsLen cd cparent cparams fields hcd hck
-          rw [← hfeq, List.length_append, hlen, Nat.add_sub_cancel, List.drop_left]
-          exact hpsG
+      · rcases derives_whnf_ctor_or_opaque_eq hcls hw23 with rfl | ⟨k', rfl, hns⟩
+        · cases hlit with
+          | litSame =>
+            have hlen := hpsLen cd cparent cparams fields hcd hck
+            rw [← hfeq, List.length_append, hlen, Nat.add_sub_cancel, List.drop_left]
+            exact hpsG
+        · have hAllow : AllowNat := hNotSucc.resolve_right (fun hne => hne hns)
+          exact goodSpine_drop (goodVal_of_ctor_const (ihLit hAllow) hcd hck) _
   have hallG : GoodSpine W K P_proj AllowNat AllowStr F (args.take (np.val + nm.val + nmin.val) ++
       cargs.drop (cargs.length - rule.nfields.val) ++
       args.drop (np.val + nm.val + nmin.val + ni.val + 1)) :=
     goodSpine_append (goodSpine_append hpreG hfieldsG) hextraG
   by_cases hsafe : d.Safe
-  · have hK : K n := hv.1 ⟨d, hd, hsafe⟩
+  · have hK : K n := hv.1.1 ⟨d, hd, hsafe⟩
     have hrhsT := hW.recSafeRhs n d np ni nm nmin rules k induct rule hd hsafe hK hk hruleMem
     exact ihsp.1 (ihe.1 (allowed_mono_free (fun _ h => h.elim) hrhsT) (goodEnvFor_of_isRoot hroot)) hallG
   · obtain ⟨body, mvar, fvars, ihs, mj, hl, hp, hmj, hmjLt, hfvars, hihs⟩ :=
@@ -1476,12 +1480,12 @@ theorem derives_goodVal {W : World} {K P_proj : U32 → Prop} {AllowNat AllowStr
     rcases hf with ⟨_, hb, _, hσ⟩ | ⟨k, oa, fv, xa, ht, _, _, hσ⟩
     · exact (ihb hLoc).1 hb (goodEnvFor_push hσ ha)
     · exact (ihb hLoc).2.1 k oa fv xa ht (taintedCells_push hσ ha)
-  | succLit _ => exact ⟨fun _ ha => ha, fun _ _ _ heq _ => by cases heq⟩
+  | stuckApp hs => exact ⟨fun hf ha => ⟨hf, ⟨ha, trivial⟩⟩, fun _ _ _ heq _ => by subst heq; cases hs⟩
   | @neutralApp _ h args a _ =>
     refine ⟨fun hf ha => ?_, fun _ _ _ heq _ => by cases heq⟩
     cases h with
     | const _ _ _ => exact ⟨hf.1, goodRecSpine_snoc hf.2 ha⟩
-    | rigid _ _ | loc _ _ _ _ | proj _ _ _ => exact ⟨hf.1, goodSpine_append hf.2 ⟨ha, trivial⟩⟩
+    | rigid _ _ | loc _ _ _ _ | proj _ _ _ | stuck _ => exact ⟨hf.1, goodSpine_append hf.2 ⟨ha, trivial⟩⟩
   | applySpineNil => exact ⟨fun hf _ => hf, fun _ _ _ _ _ hle => by simp at hle⟩
   | applySpineCons hap _ ihap ihrest => exact case_applySpineCons hap (ihap hLoc) (ihrest hLoc)
   | ctorProjNever hd hk _ hget _ =>
@@ -1493,25 +1497,31 @@ theorem derives_goodVal {W : World} {K P_proj : U32 → Prop} {AllowNat AllowStr
   | strNil hchK hniK _ _ _ hch hni _ _ ihap _ =>
     intro hstr
     obtain ⟨_, _, hchar, _, hnil, _⟩ := hW.strAllowed hstr
-    exact (ihap hLoc).1 (goodVal_named hni (hnil _ hniK.1)) (goodVal_named hch (hchar _ hchK.1))
+    have hAllow := hW.strToNat hstr
+    exact (ihap hLoc).1 (goodVal_named hni ⟨hnil _ hniK.1, fun _ _ => hAllow⟩) (goodVal_named hch ⟨hchar _ hchK.1, fun _ _ => hAllow⟩)
   | strCons _ hchK hcoK hcnK hch hco hcn _ _ _ _ _ ihL ih1 ih2 ih3 ih4 _ =>
     intro hstr
     obtain ⟨_, _, hchar, hcnA, _, hcons⟩ := hW.strAllowed hstr
-    exact (ih4 hLoc).1 ((ih3 hLoc).1 ((ih1 hLoc).1 (goodVal_named hco (hcons _ hcoK.1)) (goodVal_named hch (hchar _ hchK.1)))
-      ((ih2 hLoc).1 (goodVal_named hcn (hcnA _ hcnK.1)) (hW.strToNat hstr))) (ihL hLoc hstr)
+    have hAllow := hW.strToNat hstr
+    exact (ih4 hLoc).1 ((ih3 hLoc).1 ((ih1 hLoc).1 (goodVal_named hco ⟨hcons _ hcoK.1, fun _ _ => hAllow⟩) (goodVal_named hch ⟨hchar _ hchK.1, fun _ _ => hAllow⟩))
+      ((ih2 hLoc).1 (goodVal_named hcn ⟨hcnA _ hcnK.1, fun _ _ => hAllow⟩) hAllow)) (ihL hLoc hstr)
   | strCtor _ _ hwr hol _ ihL ihap =>
     intro hstr
     obtain ⟨_, holA, _, _, _, _⟩ := hW.strAllowed hstr
-    exact (ihap hLoc).1 (goodVal_named hol (holA _ hwr.1)) (ihL hLoc hstr)
+    have hAllow := hW.strToNat hstr
+    exact (ihap hLoc).1 (goodVal_named hol ⟨holA _ hwr.1, fun _ _ => hAllow⟩) (ihL hLoc hstr)
   | whnfRefl => exact fun hv => hv
   | whnfStep _ _ ihs ihw => exact fun hv => ihw hLoc (ihs hLoc hv)
   | stepLocal _ _ _ ihe ihsp =>
     exact fun hv => (ihsp hLoc).1 ((ihe hLoc).1 (hv.1.2.2 _ rfl) (goodEnvFor_empty W K P_proj AllowNat AllowStr F _)) hv.2
   | stepProj _ _ _ ihw ihp ihsp => exact fun hv => (ihsp hLoc).1 (ihp hLoc hv.1.1 (ihw hLoc hv.1.2)) hv.2
-  | stepNative hcls _ hauth _ _ hnat _ _ => exact fun hv => case_stepNative hW hv.1 hcls hauth hnat
+  | stepNative hcls _ hauth _ _ hnat _ _ => exact fun hv => case_stepNative hW hv.1.1 hcls hauth hnat
+  | stepSucc hns hcls _ _ _ _ =>
+    intro hv
+    exact hv.1.2 hns hcls
   | stepDelta hd hk hsafe _ hroot _ _ ihe ihsp =>
     intro hv
-    exact (ihsp hLoc).1 ((ihe hLoc).1 (allowed_mono_free (fun _ h => h.elim) (hW.defVal _ _ _ _ hd hsafe (hv.1 ⟨_, hd, hsafe⟩) hk))
+    exact (ihsp hLoc).1 ((ihe hLoc).1 (allowed_mono_free (fun _ h => h.elim) (hW.defVal _ _ _ _ hd hsafe (hv.1.1 ⟨_, hd, hsafe⟩) hk))
       (goodEnvFor_of_isRoot hroot)) (goodVal_of_safe_const hv ⟨_, hd, hsafe⟩)
   | stepIota hd hk _ hmaj _ _ hw23 hlit hfind hcd hck hfeq hclen _ hroot hev _ ihK ihEta ihW ihLit _ ihe ihsp =>
     exact case_stepIota hW hd hk hmaj hw23 hlit hfind hcd hck hfeq hclen hroot hev (ihK hLoc) (ihEta hLoc)
@@ -1530,8 +1540,8 @@ theorem derives_goodVal {W : World} {K P_proj : U32 → Prop} {AllowNat AllowStr
   | litSame => exact fun hm => hm
   | litNat hnc => exact fun hallow => case_litNat hW hnc hallow
   | litStr _ _ ihc ihw => exact fun hm => ihw hLoc (ihc hLoc hm)
-  | structEta _ _ _ _ _ _ _ _ _ hcd hck _ hcc hap hef _ _ _ _ ihef =>
-    exact case_structEta hW hcd hck hcc hap hef (ihef hLoc)
+  | structEta hns _ _ _ _ hd hk _ hctor hcd hck _ hcc hap hef _ _ _ _ ihef =>
+    exact case_structEta hW hns hd hk hctor hcd hck hcc hap hef (ihef hLoc)
   | etaFieldsDone => exact fun _ _ _ _ _ _ _ hacc _ => .inr ⟨[], by simpa using hacc, by simp, trivial⟩
   | etaFieldsNext hlt _ hap hef ihp _ ihef => exact case_etaFieldsNext hlt hap hef (ihp hLoc) (ihef hLoc)
   | @domLam _ d σ b D _ ihe =>
@@ -1545,10 +1555,10 @@ theorem derives_goodVal {W : World} {K P_proj : U32 → Prop} {AllowNat AllowStr
     exact fun hv _ => (ihe hLoc).1 hv.1 hv.2.2.1
   | stringIO hkn hnam _ =>
     intro hstr
-    exact goodVal_named hnam ((hW.strAllowed hstr).1 _ hkn.1)
+    exact goodVal_named hnam ⟨(hW.strAllowed hstr).1 _ hkn.1, fun _ _ => hW.strToNat hstr⟩
   | stringFullSchema hkn hnam _ =>
     intro hstr
-    exact goodVal_named hnam ((hW.strAllowed hstr).1 _ hkn.1)
+    exact goodVal_named hnam ⟨(hW.strAllowed hstr).1 _ hkn.1, fun _ _ => hW.strToNat hstr⟩
   | domLamType => exact fun hv _ => hv.elim
   | @instPi _ d σ b a τ _ ihe =>
     cases σ with | mk sub cs =>
@@ -1624,19 +1634,20 @@ private theorem derives_projType_goodVal {W : World} {K : U32 → Prop} {AllowNa
       GoodVal W K (fun _ => True) AllowNat AllowStr F l.ty ∧ ∀ e, l.value = some e → Allowed W K (fun _ => True) AllowNat AllowStr F e)
     (hs : GoodVal W K (fun _ => True) AllowNat AllowStr F s) (hst : GoodVal W K (fun _ => True) AllowNat AllowStr F st)
     (hsafe : ∀ d, W.decl n = some d → d.Safe) :
-    K n ∧ GoodVal W K (fun _ => True) AllowNat AllowStr F τ := by
+    EvalAllowed W K AllowNat n ∧ GoodVal W K (fun _ => True) AllowNat AllowStr F τ := by
   cases h with
   | projType hw hd _ hk hctors _ _ hct him hpf hw2 hpi hd2 _ =>
     have hds := hsafe _ hd
     have hnw := derives_goodVal hW.toConeEvalWorld hw hLoc hst
-    have hKn : K n := hnw.1 ⟨_, hd, hds⟩
+    have hKn : K n := hnw.1.1 ⟨_, hd, hds⟩
     obtain ⟨hCtorS, hCtorK⟩ := hW.indCtorAllowed _ _ _ _ _ _ _ _ _ _ _ _ hd hds hKn hk hctors
     have hT0 := derives_constType_goodVal hW hct hLoc hCtorS hCtorK
     have hsargs : GoodSpine W K (fun _ => True) AllowNat AllowStr F _ := goodVal_of_safe_const hnw ⟨_, hd, hds⟩
     have hT1 := derives_instMany_goodVal hW hLoc him hT0 (goodSpine_take hsargs _)
     have hT2 := derives_projFields_goodVal hW hLoc hpf hs hT1
     have hP := derives_goodVal hW.toConeEvalWorld hw2 hLoc hT2
-    exact ⟨hKn, derives_goodVal hW.toConeEvalWorld hd2 hLoc hP (fun _ _ _ heq => by rw [heq] at hpi; cases hpi)⟩
+    exact ⟨⟨fun _ => hKn, fun _ hcl => by have h1 := hcl.1; simp only [World.cls, classOf, hd, hk] at h1; cases h1⟩,
+      derives_goodVal hW.toConeEvalWorld hd2 hLoc hP (fun _ _ _ heq => by rw [heq] at hpi; cases hpi)⟩
 
 private theorem rigidGoodEnv_to_goodEnvFor {W : World} {K : U32 → Prop} {AllowNat AllowStr : Prop} {F : Nat → Prop}
     {σ : CEnv} (hσ : RigidGoodEnv W K AllowNat AllowStr F σ) (e : U32) : GoodEnvFor W K (fun _ => True) AllowNat AllowStr F e σ :=
@@ -1760,7 +1771,7 @@ theorem derives_infer_full_termAllowed {W : World} {K : U32 → Prop} {AllowNat 
     cases hf
     intro hu hLoc _ hca _
     have hds := (hfull rfl).1 hu
-    have hKn : K _ := hca.1 _ (.const hn) ⟨_, hd, hds⟩
+    have hKn : K _ := (hca.1 _ (.const hn)).1 ⟨_, hd, hds⟩
     have hT := derives_constType_goodVal hW hct hLoc ⟨_, hd, hds⟩ hKn
     refine ⟨fun _ => hT, ⟨fun c hc => ?_, hca.2.1, hca.2.2⟩⟩
     cases hc with
@@ -1769,7 +1780,7 @@ theorem derives_infer_full_termAllowed {W : World} {K : U32 → Prop} {AllowNat 
   | inferNat hn hres hnam =>
     cases hf
     intro _ _ _ hca _
-    exact ⟨fun _ => goodVal_named hnam (hW.knownAllowed.1 _ hres.1),
+    exact ⟨fun _ => goodVal_named hnam ⟨hW.knownAllowed.1 _ hres.1, fun _ _ => hca.2.2.1 (.nat rfl hn)⟩,
       ⟨fun c hc => by cases hc <;> simp_all, hca.2.1, hca.2.2⟩⟩
   | inferStr hn hst =>
     cases hf
@@ -1864,10 +1875,10 @@ theorem derives_infer_full_termAllowed {W : World} {K : U32 → Prop} {AllowNat 
       cases hpt with
       | projType _ hd hs _ _ _ _ _ _ _ _ _ _ _ =>
         intro d' hd'; rw [hd] at hd'; cases hd'; exact hs rfl hu
-    obtain ⟨hKn, hτ⟩ := derives_projType_goodVal hW hpt hLoc hsv hst hsafeOwner
+    obtain ⟨hEvalN, hτ⟩ := derives_projType_goodVal hW hpt hLoc hsv hst hsafeOwner
     refine ⟨fun _ => hτ, ⟨fun c hc => ?_, hca.2.1, hca.2.2⟩⟩
     cases hc with
-    | projOwner hn'' => rw [hn] at hn''; cases hn''; exact fun _ => hKn
+    | projOwner hn'' => rw [hn] at hn''; cases hn''; exact hEvalN
     | projRecv hn'' hc' => rw [hn] at hn''; cases hn''; exact htas.1 c hc'
     | _ => simp_all
   | _ => cases hf

@@ -159,7 +159,7 @@ theorem recursive_argument_loop_ok (rows : U32 → Option env.Decl)
     simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hs
     obtain ⟨nv, hview, hs⟩ := bind_eq_ok hs
     obtain ⟨n, hcell⟩ := rawTermDenotes_cell hrv
-    have hnv := view_node_cell hview hcell
+    have hnv := view_node_cell hwf1.packed hwf1.extra hview hcell
     cases nv with
     | Pi a b =>
       subst n
@@ -220,11 +220,11 @@ theorem recursive_argument_loop_ok (rows : U32 → Option env.Decl)
         have hxf : TermArenasExtend ck2.en.t.scope ck'.en.t.scope := hx3.trans hqR.xN
         refine ⟨⟨GR, hq1.trans (hq2.trans (hinv3.2.2.trans hqR))⟩, fun hg => hgR ?_,
           GadgetsStep.trans (.inl hgad1)
-            (GadgetsStep.of_call hsomeg hnoneg (cache.keep hgad2) (hx13.trans hqR.xN) (hl13.trans hqR.xL)
+            (GadgetsStep.of_call hsomeg hnoneg (cache.keep hgad2) hwf1 hqR.outer.store.terms.store (hx13.trans hqR.xN) (hl13.trans hqR.xL)
               (hqR.env.trans henv2) (hqR.context.trans hctx2))
-            (hx13.trans hqR.xN) (hl13.trans hqR.xL) (hqR.env.trans henv2) (hqR.context.trans hctx2),
+            hwf1 hqR.outer.store.terms.store (hx13.trans hqR.xN) (hl13.trans hqR.xL) (hqR.env.trans henv2) (hqR.context.trans hctx2),
           (x, A1) :: ps, ?_, fun p hp => ?_, fun e' xs' hs' => ?_⟩
-        · exact (gadgets_after hq1.outer.env.table
+        · exact (gadgets_after hwf1 hq1.outer.env.table
             (hg.of_eq hgad1 hq1.xN hq1.xL) hsomeg hnoneg).of_eq hgad2 hx13 hl13
         · simp only [List.map_cons]
           refine List.pairwise_cons.mpr ⟨fun b hb => ?_, hpwR⟩
@@ -320,7 +320,7 @@ theorem localsScoped_of_opened {nodes : scope_backend.Storage} {locals : alloc.v
   intro k ty val hk hFk
   rcases hFk with hf | ⟨q, hq, hqk⟩
   · exact hf.elim
-  obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 hq
+  obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hopen.1 _ hq
   obtain ⟨ty', val', -, hloc, hden⟩ := hv
   have hvn := hvf q hq ty' val' hloc
   have hsame : some (ty', val') = some (ty, val) := hloc.symm.trans (by rw [hqk]; exact hk)
@@ -370,7 +370,7 @@ theorem recursive_argument_loop_scope (rows : U32 → Option env.Decl)
     simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hs
     obtain ⟨nv, hview, hs⟩ := bind_eq_ok hs
     obtain ⟨n, hcell⟩ := rawTermDenotes_cell hrv
-    have hnv := view_node_cell hview hcell
+    have hnv := view_node_cell hwf1.packed hwf1.extra hview hcell
     cases nv with
     | Pi a b =>
       subst n
@@ -512,7 +512,7 @@ theorem recursive_argument_scope {rows : U32 → Option env.Decl}
   have hFlt : ∀ i, addQs (fun _ => False) qs i → i < ck.en.locals.val.length := fun i hi => by
     rcases hi with hi | ⟨q, hq, rfl⟩
     · exact hi.elim
-    · obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 hq
+    · obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hopen.1 _ hq
       exact hv.lt_len
   obtain ⟨ps', raw', -, hvar, hden, hT', hR⟩ := (recursive_argument_loop_scope rows inds params levels _ _ _ _ _ _ _
     h o hro G Δ hinv ho he _ hFlt (localsScoped_of_opened hopen hvf hT) ⟨raw, hr, hra⟩).2.2 fam xs' hpo

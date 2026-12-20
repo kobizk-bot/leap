@@ -1,5 +1,6 @@
 //! An elaborated declaration transported back to the command thread.
 use super::Elab;
+use std::sync::Arc;
 use super::decl::{DeclKind, Elaborated, PreDefGroup, PreDefRealization};
 use crate::branch_terms::{BranchSyntax, BranchTerms, TermRoots};
 use crate::core::Core;
@@ -8,7 +9,6 @@ use crate::modules::Exported;
 use crate::name::Name;
 use crate::record::{Record, RecordLayer};
 use crate::syntax::Syntax;
-use std::rc::Rc;
 
 /// The native realization memo a proof reads at its signature. Names and records are rebuilt in the worker store;
 /// no command-thread name index or `Rc` allocation crosses the thread boundary. Held realizations and owner-indexed
@@ -31,7 +31,7 @@ pub(super) struct BranchRealizationMemo {
 
 impl BranchRealizationMemo {
     pub(super) fn capture(e: &Elab<crate::meta::Meta>) -> Result<Self, String> {
-        if !e.held_realizations.is_empty() || !e.realized_for.is_empty() || !e.realizations_of.is_empty()
+        if !e.command.held_realizations.is_empty() || !e.command.realized_for.is_empty() || !e.command.realizations_of.is_empty()
             || !e.realized_undo.is_empty() || !e.realizing.is_empty() {
             return Err("proof signature has native realization state outside the memo packet".into());
         }
@@ -41,7 +41,10 @@ impl BranchRealizationMemo {
             roots.names.push(n);
             index
         };
-        let entries = e.realized_by.iter().map(|(&key, realization)| {
+        let entries = e.command.realized_by.iter().map(|(&key, realization)| {
+            if e.command.realized_by.snapshot(&key).is_some() {
+                return Err("realization has a runtime-local snapshot task".to_string());
+            }
             let records = realization.records.iter().map(|entry| {
                 let (installed, record) = match entry {
                     super::RealizationRecord::Installed(record) => (true, record),
@@ -49,19 +52,19 @@ impl BranchRealizationMemo {
                 };
                 (installed, record.to_json(&e.m.st.names))
             }).collect();
-            (name(key), realization.consts.iter().copied().map(&mut name).collect(), records)
-        }).collect();
-        let realized = e.realized_consts.iter().copied().map(&mut name).collect();
-        let async_realized = e.async_realized.iter().copied().map(&mut name).collect();
+            Ok((name(key), realization.consts.iter().copied().map(&mut name).collect(), records))
+        }).collect::<Result<Vec<_>, _>>()?;
+        let realized = e.command.realized_consts.iter().copied().map(&mut name).collect();
+        let async_realized = e.command.async_realized.iter().copied().map(&mut name).collect();
         let branch_realized = e.branch_realized.iter().copied().map(&mut name).collect();
-        let dropped = e.dropped_realized.iter().copied().map(&mut name).collect();
-        let branch_only = e.branch_only_realized.iter().copied().map(&mut name).collect();
-        let private = e.private_realizations.iter().copied().map(&mut name).collect();
+        let dropped = e.command.dropped_realized.iter().copied().map(&mut name).collect();
+        let branch_only = e.command.branch_only_realized.iter().copied().map(&mut name).collect();
+        let private = e.command.private_realizations.iter().copied().map(&mut name).collect();
         let branch_decls = e.branch_decls.iter().copied().map(&mut name).collect();
         let superseded = e.superseded.iter().copied().map(&mut name).collect();
-        let unsafe_cliques = e.unsafe_cliques.iter().copied().map(&mut name).collect();
+        let unsafe_cliques = e.command.unsafe_cliques.iter().copied().map(&mut name).collect();
         let replayed = e.replayed.iter().copied().map(&mut name).collect();
-        let proof_branches = e.proof_branches.iter().map(|(&key, made)|
+        let proof_branches = e.command.proof_branches.iter().map(|(&key, made)|
             (name(key), made.iter().copied().map(&mut name).collect())).collect();
         Ok(Self {
             names: BranchTerms::capture(&e.m.st, &roots), entries, realized,
@@ -71,7 +74,7 @@ impl BranchRealizationMemo {
     }
 
     pub(super) fn install(self, e: &mut Elab<crate::meta::Meta>) -> Result<(), String> {
-        assert!(e.realized_by.is_empty() && e.realized_consts.is_empty(), "proof worker needs a fresh realization memo");
+        assert!(e.command.realized_by.is_empty() && e.command.realized_consts.is_empty(), "proof worker needs a fresh realization memo");
         let names = self.names.replay(&mut e.m.st).names;
         let at = |i: u32| names[i as usize];
         for (key, consts, records) in self.entries {
@@ -81,22 +84,22 @@ impl BranchRealizationMemo {
                     else { super::RealizationRecord::Pending(record) }
                 })
             }).collect::<Result<Vec<_>, _>>()?;
-            e.realized_by.insert(at(key), super::Realization {
+            e.command.realized_by.insert(at(key), super::Realization {
                 consts: consts.into_iter().map(at).collect(), records: records.into(),
-            });
+            }, None);
         }
-        e.realized_consts.extend(self.realized.into_iter().map(at));
-        e.async_realized.extend(self.async_realized.into_iter().map(at));
+        e.command.realized_consts.extend(self.realized.into_iter().map(at));
+        e.command.async_realized.extend(self.async_realized.into_iter().map(at));
         e.branch_realized.extend(self.branch_realized.into_iter().map(at));
-        e.dropped_realized.extend(self.dropped.into_iter().map(at));
-        e.branch_only_realized.extend(self.branch_only.into_iter().map(at));
-        e.private_realizations.extend(self.private.into_iter().map(at));
+        e.command.dropped_realized.extend(self.dropped.into_iter().map(at));
+        e.command.branch_only_realized.extend(self.branch_only.into_iter().map(at));
+        e.command.private_realizations.extend(self.private.into_iter().map(at));
         e.branch_decls.extend(self.branch_decls.into_iter().map(at));
         e.superseded.extend(self.superseded.into_iter().map(at));
-        e.unsafe_cliques.extend(self.unsafe_cliques.into_iter().map(at));
+        e.command.unsafe_cliques.extend(self.unsafe_cliques.into_iter().map(at));
         e.replayed.extend(self.replayed.into_iter().map(at));
-        e.proof_branches.extend(self.proof_branches.into_iter().map(|(key, made)|
-            (at(key), made.into_iter().map(at).collect::<Rc<[Name]>>())));
+        e.command.proof_branches.extend(self.proof_branches.into_iter().map(|(key, made)|
+            (at(key), made.into_iter().map(at).collect::<Arc<[Name]>>())));
         Ok(())
     }
 }
@@ -159,7 +162,7 @@ enum BranchMatcherKind {
 
 impl BranchNativeLists {
     fn capture(st: &Store, matchers: &[super::matcher::ModuleMatcher], aux: &[super::AuxLemma],
-        eqn_thm_owner: &im::HashMap<Name, Name>) -> Self {
+        eqn_thm_owner: &super::PersistentMap<Name, Name>) -> Self {
         use super::matcher::ModuleMatcherKind;
         let roots = TermRoots {
             names: matchers.iter().map(|entry| entry.name)
@@ -207,11 +210,11 @@ impl BranchNativeLists {
                 private, defeq,
             });
         }
-        assert!(e.eqn_thm_owner.is_empty(), "proof worker needs fresh equation owners");
+        assert!(e.command.eqn_thm_owner.is_empty(), "proof worker needs fresh equation owners");
         for _ in 0..self.eqn_owners {
             let theorem = names.next().expect("equation theorem name");
             let owner = names.next().expect("equation owner name");
-            e.eqn_thm_owner.insert(theorem, owner);
+            e.command.eqn_thm_owner.insert(theorem, owner);
         }
         assert!(names.next().is_none() && keys.next().is_none(), "module list packet has no unused roots");
     }
@@ -237,7 +240,7 @@ impl BranchModuleDelta {
             .collect::<Vec<_>>();
         let aux = m.aux.entries().map(|(c, export)| (c.clone(), export)).collect::<Vec<_>>();
         let mut delta = Self::capture_with_aux(&m.st, &constants, &aux, &records,
-            &e.module_matchers, &e.module_aux_lemmas, &e.eqn_thm_owner);
+            &e.module_matchers, &e.module_aux_lemmas, &e.command.eqn_thm_owner);
         delta.recursion = e.recursion_json(m.env().imported_len());
         delta
     }
@@ -271,7 +274,7 @@ impl BranchModuleDelta {
         constants: &[(crate::env::Const, Exported)],
         records: &[(RecordLayer, Record)],
     ) -> Self {
-        Self::capture_with_aux(st, constants, &[], records, &[], &[], &im::HashMap::new())
+        Self::capture_with_aux(st, constants, &[], records, &[], &[], &Default::default())
     }
 
     fn capture_with_aux(
@@ -281,7 +284,7 @@ impl BranchModuleDelta {
         records: &[(RecordLayer, Record)],
         matchers: &[super::matcher::ModuleMatcher],
         aux_lemmas: &[super::AuxLemma],
-        eqn_thm_owner: &im::HashMap<Name, Name>,
+        eqn_thm_owner: &super::PersistentMap<Name, Name>,
     ) -> Self {
         let wire = crate::build::write::Writer::transport(
             st,
@@ -333,7 +336,7 @@ impl BranchModuleDelta {
 }
 
 impl BranchElaborated {
-    pub(super) fn capture(result: Elaborated, st: &Store, source: &Rc<str>) -> Self {
+    pub(super) fn capture(result: Elaborated, st: &Store, source: &Arc<str>) -> Self {
         let Elaborated {
             all,
             lparams,
@@ -480,33 +483,33 @@ mod tests {
 
     #[test]
     fn realization_memo_crosses_a_worker_store() {
-        use crate::elab::proof_worker::ProofWorker;
+        use crate::elab::command_worker::CommandWorker;
         fn assert_send<T: Send>() {}
         assert_send::<BranchRealizationMemo>();
         let mut main = Elab::new(crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Info::default()));
         let key = main.m.st.names.of("Proof.memo");
         let made = main.m.st.names.of("Proof.memo.eq_1");
-        main.realized_by.insert(key, super::super::Realization {
+        main.command.realized_by.insert(key, super::super::Realization {
             consts: vec![made].into(),
             records: vec![super::super::RealizationRecord::Installed(Record::Tag(Tag::Protected, made)),
                 super::super::RealizationRecord::Pending(Record::Tag(Tag::Defeq, made))].into(),
-        });
-        main.realized_consts.insert(made);
-        main.async_realized.insert(made);
+        }, None);
+        main.command.realized_consts.insert(made);
+        main.command.async_realized.insert(made);
         let packet = BranchRealizationMemo::capture(&main).unwrap();
-        let worker = ProofWorker::start(|| Ok((Elab::new(crate::meta::Meta::new(
+        let worker = CommandWorker::start(|| Ok((Elab::new(crate::meta::Meta::new(
             Store::empty(), Env::new(Vec::new()), Info::default())), ()))).unwrap();
         worker.submit(move |e| {
             packet.install(e).unwrap();
             let key = e.m.st.names.of("Proof.memo");
             let made = e.m.st.names.of("Proof.memo.eq_1");
-            let memo = &e.realized_by[&key];
+            let memo = &e.command.realized_by[&key];
             assert_eq!(&*memo.consts, &[made]);
             assert_eq!(memo.records.len(), 2);
             assert!(matches!(&memo.records[0], super::super::RealizationRecord::Installed(Record::Tag(Tag::Protected, n)) if *n == made));
             assert!(matches!(&memo.records[1], super::super::RealizationRecord::Pending(Record::Tag(Tag::Defeq, n)) if *n == made));
-            assert!(e.realized_consts.contains(&made) && e.async_realized.contains(&made));
-        }).unwrap().recv().unwrap();
+            assert!(e.command.realized_consts.contains(&made) && e.command.async_realized.contains(&made));
+        }).unwrap().wait().unwrap();
     }
 
     #[test]
@@ -540,7 +543,7 @@ mod tests {
                 compile_end: 2,
             }],
         };
-        let packet = BranchElaborated::capture(result, &source, &Rc::from(""));
+        let packet = BranchElaborated::capture(result, &source, &Arc::from(""));
         let mut target = Store::empty();
         target.names.of("unrelated.name");
         target.mk(E::Nat(1));
@@ -596,7 +599,7 @@ mod tests {
     #[test]
     #[ignore = "requires LEAP_PROOF_SNAPSHOT"]
     fn signature_view_reaches_a_separate_worker_store() {
-        use crate::elab::proof_worker::ProofWorker;
+        use crate::elab::command_worker::CommandWorker;
         use crate::record::Tag;
 
         let snapshot = std::env::var("LEAP_PROOF_SNAPSHOT").unwrap();
@@ -631,7 +634,7 @@ mod tests {
         main.module_aux_lemmas.push(super::super::AuxLemma {
             name: aux_name, ty, private: true, defeq: false,
         });
-        main.eqn_thm_owner.insert(aux_name, name);
+        main.command.eqn_thm_owner.insert(aux_name, name);
         let committed = Record::Tag(Tag::Protected, name);
         main.m.add_entry(&committed);
         main.module_records.push(committed);
@@ -643,7 +646,7 @@ mod tests {
         main.effects.entries.set_layer_visibility(7, false);
 
         let packet = BranchModuleDelta::at_signature(&main);
-        let worker = ProofWorker::start(move || {
+        let worker = CommandWorker::start(move || {
             let mut e = open(&snapshot);
             let module = e.m.st.names.of(&module_name);
             e.m.enter_module(module);
@@ -663,10 +666,10 @@ mod tests {
             assert_eq!(e.module_aux_lemmas[0].name, aux);
             assert!(e.module_aux_lemmas[0].private);
             assert!(!e.module_aux_lemmas[0].defeq);
-            assert_eq!(e.eqn_thm_owner.get(&aux), Some(&n));
+            assert_eq!(e.command.eqn_thm_owner.get(&aux), Some(&n));
             assert!(!e.m.info.defeq.contains(&n));
             (e.m.info.protected.contains(&n), e.module_records.len(), e.effects.entries.len(), e.m.aux.len())
-        }).unwrap().recv().unwrap();
+        }).unwrap().wait().unwrap();
         assert_eq!(found, (true, 2, 0, 1));
     }
 }

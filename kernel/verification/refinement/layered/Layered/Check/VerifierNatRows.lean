@@ -741,7 +741,7 @@ private theorem holds_schema_ty_rowP {rows Δ v out ctx ty lhs rhs n} {o : Optio
   obtain ⟨⟨rt, ent⟩, _, telRun, verdictRun⟩ := body_bind_ok typedRun
   obtain ⟨G₁, hp1, htelOut, -⟩ := Layered.Stateful.workerTelescope_soundP st.inv legalWrap telRun
   have hrt : rt = .Ok level := by
-    rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i1271201899.LeapRefinement.Host.Twin.Bodies.L021_0.eq_body] at verdictRun
+    rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i1271201899.LeapRefinement.Host.Twin.Bodies.L022_0.eq_body] at verdictRun
     cases rt with
     | Ok b =>
       obtain ⟨finish, _⟩ := body_lift_ok verdictRun
@@ -808,7 +808,7 @@ private theorem holds_schema_rowP {rows Δ v out ctx ty lhs rhs n} {o : Option I
   obtain ⟨⟨rt, ent⟩, _, telRun, verdictRun⟩ := body_bind_ok typedRun
   obtain ⟨G₁, hp1, -, -⟩ := Layered.Stateful.workerTelescope_soundP st.inv legalWrap telRun
   have hrt : rt = .Ok level ∧ checkedType = ent := by
-    rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i1271201899.LeapRefinement.Host.Twin.Bodies.L021_0.eq_body] at verdictRun
+    rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i1271201899.LeapRefinement.Host.Twin.Bodies.L022_0.eq_body] at verdictRun
     cases rt with
     | Ok b =>
       obtain ⟨finish, _⟩ := body_lift_ok verdictRun
@@ -841,7 +841,7 @@ private theorem holds_schema_rowP {rows Δ v out ctx ty lhs rhs n} {o : Option I
   obtain ⟨⟨rv, env3⟩, _, cvRun, valVerdict⟩ := body_bind_ok lhsRun
   obtain ⟨G₂, hp2, hcvOut, -⟩ := Layered.Stateful.workerCheckValue_soundP hp1.inv legalTy cvRun
   have hrv : rv = .Ok true ∧ checkedLhs = env3 := by
-    rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i1581052555.LeapRefinement.Host.Twin.Bodies.L021_0.eq_body] at valVerdict
+    rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i1581052555.LeapRefinement.Host.Twin.Bodies.L022_0.eq_body] at valVerdict
     cases rv with
     | Ok b =>
       obtain ⟨finish, _⟩ := body_lift_ok valVerdict
@@ -1595,6 +1595,8 @@ private theorem natRowsSpec_arm2_base {ev : env.Environment} {ctx : synthetic.Co
       | some succ =>
         rw [hs] at run
         obtain ⟨mark, _, run⟩ := bind_lift_ok run
+        obtain ⟨unmasked, hmask, run⟩ := bind_lift_ok run
+        obtain rfl := Result.ok_injective hmask
         obtain ⟨⟨input, _⟩, beforeEngine, init, run⟩ := MBody.evalWith_bind_ok run
         obtain ⟨blank, _, blankRun, init⟩ := bind_body_ok init
         obtain ⟨inputEq, sameBefore⟩ := MBody.evalWith_lift_ok init

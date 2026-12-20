@@ -10,6 +10,7 @@ mod checkpoint;
 pub(crate) use checkpoint::covers_workspace_hits;
 pub(crate) mod compare_artifacts;
 pub(crate) mod const_section;
+mod completion;
 pub mod driver;
 pub mod equiv;
 pub(crate) mod export;
@@ -21,9 +22,11 @@ pub(crate) mod lsp_env;
 pub(crate) mod module_data;
 pub(crate) mod memory;
 mod options;
+pub(crate) mod output;
 pub(crate) mod startup_files;
 pub(crate) mod plan;
 pub(crate) mod par;
+pub(crate) mod partial;
 pub(crate) mod plan_cache;
 pub(crate) mod recovery;
 pub(crate) mod toml_parse;
@@ -78,17 +81,28 @@ impl Inputs {
 
     /// The build's dependency set, the modules of DEPS the build imports, and its layout over them.
     pub fn layout(&self) -> (deps::DependencySet, layout::Layout) {
+        let (set, layout, _) = self.layout_with_plan();
+        (set, layout)
+    }
+
+    /// Like [`Inputs::layout`], also returning the loaded [`plan::Plan`] and any precomputed native
+    /// fingerprints for `Inputs::Plan` so callers do not read and deserialize the plan file twice.
+    #[allow(clippy::type_complexity)]
+    pub fn layout_with_plan(
+        &self,
+    ) -> (deps::DependencySet, layout::Layout, Option<(plan::Plan, Option<std::collections::HashMap<String, String>>)>) {
         let set = deps::DependencySet::load(self.deps());
         match self {
             Inputs::Stock { project, export, .. } => {
                 let set = set.within(export);
                 let layout = layout::Layout::new(&set, export, project);
-                (set, layout)
+                (set, layout, None)
             }
             // The set is the toolchain's, whose frontend's builtin initializers the parser runs whatever a module imports.
             Inputs::Plan { plan, .. } => {
-                let layout = layout::Layout::plan(&set, &plan::Plan::load(plan));
-                (set, layout)
+                let (loaded, native_keys) = plan::Plan::load_with_native_keys(plan);
+                let layout = layout::Layout::plan(&set, &loaded);
+                (set, layout, Some((loaded, native_keys)))
             }
         }
     }

@@ -1,0 +1,516 @@
+//! A command worker's Lean runtime over the command thread's import images.
+#![forbid(unsafe_code)]
+use super::{IMPORTS, Meta, MetaHost, env, lend};
+use crate::elab::Elab;
+use crate::meta::Meta as NativeMeta;
+use lean_rt::images::Images;
+use lean_rt::interp::Trap;
+use rustc_hash::FxHashMap;
+
+pub(in crate::elab) struct CommandRuntime {
+    path: String,
+    images: Images,
+    artifacts: env::BuildImports,
+    build_modules: crate::shared::Shared<rustc_hash::FxHashSet<String>>,
+    dependencies: crate::shared::Shared<FxHashMap<String, super::DependencyImage>>,
+    expected_extensions: FxHashMap<usize, String>,
+    initialized_images: std::sync::Arc<Vec<(usize, Vec<u32>)>>,
+    startup_roots: Option<Vec<String>>,
+    imports_directory: lean_rt::interp::SharedImports<MetaHost<NativeMeta>>,
+    replay_imports: super::ReplayImports,
+    shared_refs: std::sync::Arc<lean_rt::interp::SharedRefState>,
+    active_image_scope: Option<std::sync::Arc<[bool]>>,
+    imports: Option<Vec<String>>,
+}
+
+impl CommandRuntime {
+    pub(in crate::elab) fn shared_refs(&self) -> std::sync::Arc<lean_rt::interp::SharedRefState> {
+        std::sync::Arc::clone(&self.shared_refs)
+    }
+
+    /// Capture the import images and completed import initializer sequence at a command boundary.
+    pub(in crate::elab) fn capture(e: &mut Elab<NativeMeta>) -> Result<Self, String> {
+        let path = super::runtime_search_path().ok_or("no Lean runtime search path")?;
+        let mut meta = Meta::<NativeMeta>::enter(e).ok_or("no Lean meta layer")?;
+        let rt = &mut meta.rt;
+        let expected_extensions = env::extension_names(rt).map_err(|Trap(error)| error)?;
+        let startup_roots = super::STARTUP_ROOTS.with(|value| value.borrow().clone());
+        let pending = rt.host.pending_inits.clone();
+        let private: Vec<u32> = super::frontend_cells().filter_map(|name| rt.find_str(name)).collect();
+        let values = rt.initialized_constants(&private);
+        let cells = rt.initialized_ref_cells(&values)?;
+        let shared_refs = lean_rt::interp::SharedRefState::new(cells, rt.host.initialized_images.len());
+        let replay_imports = super::ReplayImports {
+            shared_refs: std::sync::Arc::clone(&shared_refs), private, values,
+            startup: rt.initialized_startup.clone(),
+            pending,
+            regular: rt.host.imported_regular_inits.clone(),
+            imported_fns_len: rt.host.imported_fns_len,
+            pending_at_start: rt.host.pending_at_start,
+        };
+        Ok(Self {
+            path,
+            images: rt.host.im.clone(),
+            artifacts: rt.host.exts.artifacts.clone(),
+            build_modules: super::BUILD_MODULES.with(|b| b.borrow().clone()),
+            dependencies: super::DEPENDENCY_IMAGES.with(|d| d.borrow().clone()),
+            expected_extensions,
+            initialized_images: rt.host.initialized_images.clone(),
+            startup_roots,
+            imports_directory: rt.shared_imports(),
+            replay_imports, shared_refs,
+            active_image_scope: rt.host.active_image_scope.clone(),
+            imports: IMPORTS.with(|imports| imports.borrow().clone()),
+        })
+    }
+
+    /// Install one runtime on the reader thread before constructing its elaborator.
+    pub(in crate::elab) fn install(self) -> Result<lend::WorkerRuntimeLifetime, String> {
+        super::BUILD_MODULES.set(self.build_modules);
+        super::DEPENDENCY_IMAGES.set(self.dependencies);
+        IMPORTS.with(|value| value.replace(self.imports));
+        super::STARTUP_ROOTS.with(|value| *value.borrow_mut() = self.startup_roots);
+        super::DIRECT_IMPORTS.with(|value| *value.borrow_mut() = None);
+        let mut meta = Meta::<NativeMeta>::from_replayed_images(
+            &self.path, self.images, self.imports_directory, self.replay_imports, self.active_image_scope,
+        );
+        if !meta.rt.host.initializer_failures.is_empty() {
+            return Err(format!("command reader initializer failed: {}", meta.rt.host.initializer_failures.join("; ")));
+        }
+        meta.rt.host.exts.artifacts = self.artifacts;
+        meta.rt.host.initialized_images = self.initialized_images;
+        let actual = env::extension_names(&mut meta.rt).map_err(|Trap(error)| error)?;
+        // Import initializers can append registrations during startup.
+        // Every slot the owner published must retain the same meaning.
+        for (index, name) in self.expected_extensions {
+            if actual.get(&index) != Some(&name) {
+                return Err(format!("command reader expected extension {name} at index {index}, found {:?}", actual.get(&index)));
+            }
+        }
+        meta.rt.tasks.set_active(false);
+        Ok(lend::install_worker_runtime(meta))
+    }
+}
+
+/// The same Lean strings appear both in info contexts and in the active
+/// frontend. File name observations are keyed by identity, not contents.
+pub(super) struct Source(lean_rt::containers::SendObjs);
+
+impl Source {
+    pub(super) fn capture(rt: &lean_rt::interp::Rt<MetaHost<NativeMeta>>) -> Result<Self, String> {
+        let file = rt.host.file_name_obj.as_ref().ok_or("command has no source file")?;
+        let values = vec![file.clone().erase(), rt.host.source.clone().erase()];
+        lean_rt::containers::SendObjs::try_new(values).map(Self).map_err(str::to_owned)
+    }
+
+    pub(super) fn install(self, rt: &mut lean_rt::interp::Rt<MetaHost<NativeMeta>>) -> Result<(), String> {
+        let values = self.0.as_slice();
+        super::install_source_file(rt, values[0].clone().downcast()?, values[1].clone().downcast()?)
+            .map_err(|Trap(t)| t)
+    }
+}
+
+/// Effects recorded outside the elaborator. Each worker returns the
+/// operations it observed, including from tasks forced by the reader.
+#[derive(Default)]
+pub(super) struct Observations {
+    io: Option<Box<lean_rt::prims::io::Observed>>,
+    file_name: bool,
+    file_log: super::FileNameLog,
+    externs: Vec<u32>,
+}
+
+impl Observations {
+    pub(super) fn take(rt: &mut lean_rt::interp::Rt<MetaHost<NativeMeta>>) -> Self {
+        let io = rt.io.take_observed().filter(|o| !o.is_empty()).map(Box::new);
+        let file_name = rt.file_name_observed();
+        if file_name { rt.set_file_name_observed(false); }
+        let file_log = std::mem::take(&mut rt.host.file_name_log);
+        Self { io, file_name, file_log, externs: rt.externs_reached.drain().collect() }
+    }
+
+    pub(super) fn merge(self, rt: &mut lean_rt::interp::Rt<MetaHost<NativeMeta>>) {
+        if let Some(io) = self.io && let Some(module) = rt.io.observed.as_mut() {
+            module.extend_from(*io);
+        }
+        rt.host.file_name_log.extend(self.file_log);
+        if self.file_name { rt.set_file_name_observed(true); }
+        // Shared imports give externs the same function numbers.
+        rt.externs_reached.extend(self.externs);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CommandRuntime;
+
+    #[test]
+    fn command_runtime_packet_crosses_threads() {
+        fn assert_send<T: Send>() {}
+        assert_send::<CommandRuntime>();
+    }
+
+    #[test]
+    #[ignore = "requires a matching LeapMeta toolchain image"]
+    fn command_runtimes_share_imports_and_own_their_frontend_cells() {
+        std::thread::Builder::new()
+            .stack_size(crate::stack::STACK_BYTES)
+            .spawn(|| {
+                use crate::elab::{Elab, command_worker::CommandWorker};
+                use crate::env::{Env, Store};
+                use crate::info::Info;
+                use crate::meta::Meta as NativeMeta;
+
+                super::super::set_imports(&["Lean".into()]);
+                let fresh = || {
+                    Elab::new(NativeMeta::new(
+                        Store::empty(),
+                        Env::new(Vec::new()),
+                        Info::default(),
+                    ))
+                };
+                let mut main = fresh();
+                fn cells(e: &mut Elab<NativeMeta>) -> Vec<usize> {
+                    let mut layer = super::super::Meta::<NativeMeta>::enter(e).unwrap();
+                    let rt = &mut layer.rt;
+                    super::super::frontend_cells().map(|name| {
+                        let f = rt.find_str(name).expect(name);
+                        let value = rt.call_objs(f, Vec::new()).unwrap();
+                        value.borrow().as_any_ref().expect(name).addr()
+                    }).collect()
+                }
+                let owner_cells = cells(&mut main);
+                let runtime = CommandRuntime::capture(&mut main).unwrap();
+                let imports = {
+                    let layer = super::super::Meta::<NativeMeta>::enter(&mut main).unwrap();
+                    layer.rt.host.im.modules().as_ptr() as usize
+                };
+                let worker = CommandWorker::start_native(runtime, fresh).unwrap();
+                let result = worker
+                    .submit(move |e| {
+                        for ((name, owner), local) in super::super::frontend_cells().zip(owner_cells).zip(cells(e)) {
+                            assert_ne!(owner, local, "shared frontend reference {name}");
+                        }
+                        let mut layer = super::super::Meta::<NativeMeta>::enter(e).unwrap();
+                        assert_eq!(layer.rt.host.im.modules().as_ptr() as usize, imports);
+                        super::env::extension_names(&mut layer.rt).unwrap().len()
+                    })
+                    .unwrap();
+                assert_ne!(result.wait().unwrap(), 0);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    /// Lazy value roots ([`super::super::lazy_value`]) are read the same in the runtime that made them and in another:
+    /// natively (`to_expr`) and by Lean's observation (`case`, `proj`, `Expr.data`), one root first read where it was
+    /// made, another first read by the receiver. They cross under a persistent parent: a shared task's persistent result
+    /// crosses without a walk at all, and its roots are read by the same paths, which no harness here runs with two
+    /// runtimes sharing a task. A third root is frozen as an info tree holds it (`Conv::lean_expr`). The receiver maps the
+    /// root's artifact at an index of its own, behind a decoy section at the producer's index whose node there holds
+    /// another term.
+    #[test]
+    #[ignore = "requires LEAP_PROOF_SNAPSHOT and a matching LeapMeta toolchain image"]
+    fn lazy_value_roots_read_natively_and_by_lean_and_cross_to_the_command_worker() {
+        std::thread::Builder::new()
+            .stack_size(crate::stack::STACK_BYTES)
+            .spawn(|| {
+                use crate::elab::{Elab, command_worker::CommandWorker};
+                use crate::expr::E;
+                use crate::meta::Meta as NativeMeta;
+                use super::super::{handles, lazy_value, proof_graph::BranchLeanGraph};
+                use super::super::lend::Lend as _;
+
+                let snapshot = std::env::var("LEAP_PROOF_SNAPSHOT").unwrap();
+                super::super::set_imports(&["Lean".into()]);
+                let mut main = Elab::new(crate::load(&snapshot));
+                // Constants sections of one definition each, `T.v : Nat := Nat.succ Nat.zero` and, as a decoy of the same
+                // shape, `T.v : Nat := Nat.pred Nat.zero`.
+                let section = |main: &mut Elab<NativeMeta>, head: &str| {
+                    let (nat, f, zero, v) = (main.m.st.names.of("Nat"), main.m.st.names.of(head),
+                        main.m.st.names.of("Nat.zero"), main.m.st.names.of("T.v"));
+                    let ty = main.m.st.cnst(nat, &[]);
+                    let (f, a) = (main.m.st.cnst(f, &[]), main.m.st.cnst(zero, &[]));
+                    let value = main.m.st.app(f, a);
+                    let c = crate::env::Const { name: v, lparams: vec![], ty, unsafe_: false, kind: crate::env::Kind::Def {
+                        value, hints: crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false } };
+                    (crate::build::const_section::write(&main.m.st, &[&c], &crate::env::Env::new(Vec::new())), f, a)
+                };
+                let (bytes, f, a) = section(&mut main, "Nat.succ");
+                let (decoy, _, _) = section(&mut main, "Nat.pred");
+                let dir = std::env::temp_dir().join(format!("lazy-value-test-{}", std::process::id()));
+                std::fs::create_dir_all(&dir).unwrap();
+                let (path, decoy_path) = (dir.join("value.section"), dir.join("decoy.section"));
+                std::fs::write(&path, &bytes).unwrap();
+                std::fs::write(&decoy_path, &decoy).unwrap();
+                let (hash, len, decoy_len) = ([42u8; 32], bytes.len(), decoy.len());
+                let m = main.m.env.add_mapped_module(crate::env::MappedModule::deferred(path.clone(), 0, len, hash));
+                let node = main.m.env.decode_shell(&main.m.st, (m, 0)).1.expect("a definition's value node");
+                let graph = {
+                    let mut layer = super::super::Meta::<NativeMeta>::enter(&mut main).unwrap();
+                    let root = lazy_value::make(&mut layer.rt.host, (m, node), lazy_value::DEFINITION);
+                    let untouched = lazy_value::make(&mut layer.rt.host, (m, node), lazy_value::DEFINITION);
+                    // Native use: the decoded term.
+                    let e = handles::to_expr(&mut layer.rt.host, root.borrow()).unwrap();
+                    assert_eq!(layer.rt.elab().m.st.get(e), E::App(f, a));
+                    // Lean's observation: the genuine `Expr`, its fields the term's and its data a handle's of it.
+                    assert_eq!(handles::case_tag(&mut layer.rt, root.borrow()).unwrap(), handles::tags::APP);
+                    let fun = handles::proj(&mut layer.rt, root.borrow(), 0).unwrap();
+                    assert_eq!(handles::to_expr(&mut layer.rt.host, fun).unwrap(), f);
+                    let handle = handles::expr(&mut layer.rt.host, e);
+                    assert_eq!(handles::expr_data(&mut layer.rt, root.borrow()).unwrap(),
+                        handles::expr_data(&mut layer.rt, handle.borrow()).unwrap());
+                    // Freezing an imported term keeps its root without decoding
+                    // the value. Lean and native code observe the same application.
+                    let fresh = lazy_value::make(&mut layer.rt.host, (m, node), lazy_value::DEFINITION);
+                    let fresh = fresh.borrow().downcast::<lean_rt::views::Expr>().unwrap().to_owned();
+                    let before = layer.rt.host.exts.lazy_values.decoded;
+                    let frozen = super::super::info::frozen_term(&mut layer.rt, fresh.clone()).unwrap().erase();
+                    assert!(frozen.borrow().same(fresh.borrow().erase()));
+                    assert_eq!(layer.rt.host.exts.lazy_values.decoded, before);
+                    assert_eq!(handles::case_tag(&mut layer.rt, frozen.borrow()).unwrap(), handles::tags::APP);
+                    for (i, term) in [f, a].into_iter().enumerate() {
+                        let child = handles::proj(&mut layer.rt, frozen.borrow(), i).unwrap();
+                        assert_eq!(handles::to_expr(&mut layer.rt.host, child).unwrap(), term);
+                    }
+                    // Under a persistent parent, as a value the command worker receives.
+                    let parent = lean_rt::obj::Obj::ctor(0, [root.clone(), untouched.clone()], 0);
+                    parent.mark_persistent();
+                    BranchLeanGraph::capture(&mut layer.rt, &[parent.borrow()], &rustc_hash::FxHashSet::default()).unwrap()
+                };
+                let runtime = CommandRuntime::capture(&mut main).unwrap();
+                let worker = CommandWorker::start_native(runtime, move || Elab::new(crate::load(&snapshot))).unwrap();
+                let received = worker
+                    .submit(move |e| {
+                        // The decoy at the producer's index, whose node there is `Nat.pred Nat.zero`; the root's artifact
+                        // after it.
+                        let d = e.m.env.add_mapped_module(crate::env::MappedModule::deferred(decoy_path, 0, decoy_len, [7u8; 32]));
+                        assert_eq!(d, m);
+                        assert_eq!(e.m.env.decode_shell(&e.m.st, (d, 0)).1, Some(node));
+                        let there = e.m.env.add_mapped_module(crate::env::MappedModule::deferred(path, 0, len, hash));
+                        assert_ne!(there, m);
+                        let mut layer = super::super::Meta::<NativeMeta>::enter(e).unwrap();
+                        let copied = graph.replay(&mut layer.rt, &rustc_hash::FxHashMap::default());
+                        let parent = copied[0].borrow();
+                        // The untouched root: first Lean's observation, then native use.
+                        let untouched = parent.field(1);
+                        let tag = handles::case_tag(&mut layer.rt, untouched).unwrap();
+                        let fun = handles::proj(&mut layer.rt, untouched, 0).unwrap();
+                        let fun = handles::to_expr(&mut layer.rt.host, fun).unwrap();
+                        let t1 = handles::to_expr(&mut layer.rt.host, untouched).unwrap();
+                        // The root read in the producer: native use, then Lean's observation.
+                        let t0 = handles::to_expr(&mut layer.rt.host, parent.field(0)).unwrap();
+                        let fun0 = handles::proj(&mut layer.rt, parent.field(0), 0).unwrap();
+                        let fun0 = handles::to_expr(&mut layer.rt.host, fun0).unwrap();
+                        drop(layer);
+                        let name = |x| match e.m.st.get(x) { E::Const(n, _) => e.m.st.names.display(n), n => format!("{n:?}") };
+                        let app = |t| match e.m.st.get(t) { E::App(f, a) => (name(f), name(a)), n => panic!("an application, not {n:?}") };
+                        (tag, name(fun), app(t1), app(t0), name(fun0))
+                    })
+                    .unwrap()
+                    .wait()
+                    .unwrap();
+                let succ_zero = ("Nat.succ".to_string(), "Nat.zero".to_string());
+                assert_eq!(received, (super::super::handles::tags::APP, "Nat.succ".to_string(), succ_zero.clone(), succ_zero,
+                    "Nat.succ".to_string()));
+                std::fs::remove_dir_all(&dir).unwrap();
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    /// A lazy value read inside a declaration that already made the same closed term, one neither the image nor the
+    /// dependency set has, is the declaration's term: the same id, not a second one that `==` tells apart (omega's atoms
+    /// of a goal's term and of a lemma's statement over an unfolded value). Read again, and after the declaration's
+    /// terms are dropped, it is the value's term.
+    #[test]
+    #[ignore = "requires LEAP_PROOF_SNAPSHOT and a matching LeapMeta toolchain image"]
+    fn a_lazy_value_read_in_a_declaration_is_its_own_term() {
+        std::thread::Builder::new()
+            .stack_size(crate::stack::STACK_BYTES)
+            .spawn(|| {
+                use crate::elab::Elab;
+                use crate::meta::Meta as NativeMeta;
+                use super::super::{handles, lazy_value};
+                use super::super::lend::Lend as _;
+
+                let snapshot = std::env::var("LEAP_PROOF_SNAPSHOT").unwrap();
+                super::super::set_imports(&["Lean".into()]);
+                let mut main = Elab::new(crate::load(&snapshot));
+                // `T.w : Nat := Nat.pred (Nat.succ (Nat.pred Nat.zero))`, its value a term of the declaration.
+                let st = &mut main.m.st;
+                let (nat, succ, pred, zero, w) = (st.names.of("Nat"), st.names.of("Nat.succ"), st.names.of("Nat.pred"),
+                    st.names.of("Nat.zero"), st.names.of("T.w"));
+                let ty = st.cnst(nat, &[]);
+                let (succ, pred, zero) = (st.cnst(succ, &[]), st.cnst(pred, &[]), st.cnst(zero, &[]));
+                let inner = st.app(pred, zero);
+                let inner = st.app(succ, inner);
+                let value = st.app(pred, inner);
+                let c = crate::env::Const { name: w, lparams: vec![], ty, unsafe_: false, kind: crate::env::Kind::Def {
+                    value, hints: crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false } };
+                let bytes = crate::build::const_section::write(&main.m.st, &[&c], &crate::env::Env::new(Vec::new()));
+                let dir = std::env::temp_dir().join(format!("lazy-value-local-{}", std::process::id()));
+                std::fs::create_dir_all(&dir).unwrap();
+                let path = dir.join("value.section");
+                std::fs::write(&path, &bytes).unwrap();
+                let m = main.m.env.add_mapped_module(crate::env::MappedModule::deferred(path, 0, bytes.len(), [43u8; 32]));
+                let node = main.m.env.decode_shell(&main.m.st, (m, 0)).1.expect("a definition's value node");
+                let root = {
+                    let mut layer = super::super::Meta::<NativeMeta>::enter(&mut main).unwrap();
+                    let root = lazy_value::make(&mut layer.rt.host, (m, node), lazy_value::DEFINITION);
+                    let e = handles::to_expr(&mut layer.rt.host, root.borrow()).unwrap();
+                    assert_eq!(e, value, "the declaration's own term, not a second id of it");
+                    assert_eq!(handles::to_expr(&mut layer.rt.host, root.borrow()).unwrap(), value);
+                    root
+                };
+                // The declaration's terms dropped: the root's term is decoded again, not the dropped one.
+                main.m.st.ex.rewind();
+                {
+                    let mut layer = super::super::Meta::<NativeMeta>::enter(&mut main).unwrap();
+                    let e = handles::to_expr(&mut layer.rt.host, root.borrow()).unwrap();
+                    let st = &layer.rt.elab().m.st;
+                    let head = |t| match st.get(t) { crate::expr::E::App(f, _) => match st.get(f) {
+                        crate::expr::E::Const(n, _) => st.names.display(n), n => format!("{n:?}") }, n => format!("{n:?}") };
+                    assert_eq!(head(e), "Nat.pred");
+                }
+                std::fs::remove_dir_all(&dir).unwrap();
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_PROOF_SNAPSHOT and a matching LeapMeta toolchain image"]
+    fn local_context_round_trip_over_mapped_imports() {
+        std::thread::Builder::new()
+            .stack_size(crate::stack::STACK_BYTES)
+            .spawn(|| {
+                use crate::branch_terms::{BranchTerms, TermRoots};
+                use crate::core::Core;
+                use crate::elab::{Elab, command_worker::CommandWorker};
+                use crate::expr::{BI, E};
+                use crate::meta::{MKind, Meta as NativeMeta, branch::BranchContext};
+
+                let snapshot = std::env::var("LEAP_PROOF_SNAPSHOT").unwrap();
+                super::super::set_imports(&["Lean".into()]);
+                let mut main = Elab::new(crate::load(&snapshot));
+                let imported = main.m.env.len();
+                assert_ne!(imported, 0);
+                let name = main.m.st.names.of("proof.worker.local");
+                let nat = main.m.st.names.of("Nat");
+                let ty = main.m.st.cnst(nat, &[]);
+                let local = main.m.push_local(name, ty, None, BI::Default, false);
+                let fvar_id = main.m.fvar_id(local);
+                let goal = main.m.new_mvar_in(ty, main.m.lctx(), MKind::Natural, name);
+                let E::MVar(goal_id) = main.m.st.get(goal) else {
+                    unreachable!()
+                };
+                main.m.assign(goal_id, local);
+                let packet = BranchContext::capture(
+                    &main.m,
+                    TermRoots {
+                        names: vec![name],
+                        levels: Vec::new(),
+                        exprs: vec![goal],
+                    },
+                );
+                let graph = {
+                    let mut layer = super::super::Meta::<NativeMeta>::enter(&mut main).unwrap();
+                    let handle = super::super::handles::expr(&mut layer.rt.host, goal);
+                    let pure = lean_rt::obj::Obj::ctor(0, [lean_rt::obj::Obj::scalar(12)], 0);
+                    pure.mark_persistent();
+                    let root = lean_rt::obj::Obj::ctor(0, [handle, pure.clone()], 0);
+                    let address = root.borrow().field(0).addr();
+                    let packet = super::super::proof_graph::BranchLeanGraph::capture(
+                        &mut layer.rt, &[root.borrow()], &rustc_hash::FxHashSet::default(),
+                    ).unwrap();
+                    let repeated = super::super::proof_graph::BranchLeanGraph::capture(
+                        &mut layer.rt, &[root.borrow()], &rustc_hash::FxHashSet::default(),
+                    ).unwrap();
+                    assert!(repeated.reuses(pure.borrow()));
+                    let lasting_handle = super::super::handles::expr(&mut layer.rt.host, ty);
+                    let lasting = lean_rt::obj::Obj::ctor(0, [lasting_handle], 0);
+                    lasting.mark_persistent();
+                    let lasting_address = lasting.borrow().field(0).addr();
+                    let lasting_packet = super::super::proof_graph::BranchLeanGraph::capture(
+                        &mut layer.rt, &[lasting.borrow()], &rustc_hash::FxHashSet::default(),
+                    ).unwrap();
+                    (packet, repeated, address, pure.borrow().addr(), lasting_packet, lasting_address)
+                };
+                let runtime = CommandRuntime::capture(&mut main).unwrap();
+                let worker =
+                    CommandWorker::start_native(runtime, move || Elab::new(crate::load(&snapshot)))
+                        .unwrap();
+                let result = worker
+                    .submit(move |e| {
+                        assert_eq!(e.m.env.len(), imported);
+                        let roots = packet.replay(&mut e.m);
+                        assert_eq!(e.m.st.names.display(roots.names[0]), "proof.worker.local");
+                        assert_eq!(e.m.massign[goal_id as usize], Some(e.m.st.fvar(fvar_id)));
+                        let (graph, repeated_graph, source_handle, pure, lasting_graph, lasting_handle) = graph;
+                        let mut layer = super::super::Meta::<NativeMeta>::enter(e).unwrap();
+                        let copied = graph.replay(&mut layer.rt, &rustc_hash::FxHashMap::default());
+                        let child = copied[0].borrow().field(0);
+                        assert_ne!(child.addr(), source_handle);
+                        let repeated = repeated_graph.replay(&mut layer.rt, &rustc_hash::FxHashMap::default());
+                        assert_eq!(repeated[0].borrow().field(1).addr(), pure);
+                        assert_ne!(repeated[0].borrow().field(0).addr(), source_handle);
+                        let (_, copied_id) = super::super::handles::handle_id(child).unwrap();
+                        let lasting = lasting_graph.replay(&mut layer.rt, &rustc_hash::FxHashMap::default());
+                        let lasting_child = lasting[0].borrow().field(0);
+                        assert_ne!(lasting_child.addr(), lasting_handle);
+                        let (_, lasting_id) = super::super::handles::handle_id(lasting_child).unwrap();
+                        drop(layer);
+                        assert_eq!(e.m.st.get(crate::expr::Expr(copied_id)), E::MVar(goal_id));
+                        assert!(matches!(e.m.st.get(crate::expr::Expr(lasting_id)), E::Const(_, _)));
+                        BranchTerms::capture(&e.m.st, &roots)
+                    })
+                    .unwrap()
+                    .wait()
+                    .unwrap();
+                let roots = result.replay(&mut main.m.st);
+                assert_eq!(
+                    main.m.st.names.display(roots.names[0]),
+                    "proof.worker.local"
+                );
+                assert_eq!(main.m.st.get(roots.exprs[0]), E::MVar(goal_id));
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_PROOF_SNAPSHOT and a matching LeapMeta toolchain image"]
+    fn extension_states_install_with_a_checked_environment() {
+        std::thread::Builder::new()
+            .stack_size(crate::stack::STACK_BYTES)
+            .spawn(|| {
+                use crate::elab::{Elab, command_worker::CommandWorker};
+                use crate::meta::Meta as NativeMeta;
+                use crate::name::Name;
+
+                let snapshot = std::env::var("LEAP_PROOF_SNAPSHOT").unwrap();
+                super::super::set_imports(&["Lean".into()]);
+                let mut main = Elab::new(crate::load(&snapshot));
+                let states = {
+                    let mut layer = super::super::Meta::<NativeMeta>::enter(&mut main).unwrap();
+                    super::env::BranchExtensionStates::capture(&mut layer.rt).unwrap()
+                };
+                let runtime = CommandRuntime::capture(&mut main).unwrap();
+                let worker = CommandWorker::start_native(runtime, move || Elab::new(crate::load(&snapshot))).unwrap();
+                worker.submit(move |e| {
+                    let mut layer = super::super::Meta::<NativeMeta>::enter(e).unwrap();
+                    states.install(&mut layer.rt).unwrap();
+                    let environment = super::env::environment(&mut layer.rt, Name::ANON).unwrap();
+                    assert!(environment.ref_handle().field(2).task_result_owned().is_some());
+                }).unwrap().wait().unwrap();
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+}

@@ -3,10 +3,14 @@ module
 
 public import LeapRefinement.Host.Twin.Bodies.L015_1
 public import LeapRefinement.Host.ReadsWithin
-public import LeapRefinement.Host.Twin.Reads.L003_3
-public import LeapRefinement.Host.Twin.Reads.L005_5
-public import LeapRefinement.Host.Twin.Reads.L011_0
-public import LeapRefinement.Host.Twin.Reads.L012_1
+public import LeapRefinement.Host.Twin.Reads.L000_2
+public import LeapRefinement.Host.Twin.Reads.L001_1
+public import LeapRefinement.Host.Twin.Reads.L001_8
+public import LeapRefinement.Host.Twin.Reads.L002_2
+public import LeapRefinement.Host.Twin.Reads.L003_4
+public import LeapRefinement.Host.Twin.Reads.L003_6
+public import LeapRefinement.Host.Twin.Reads.L004_6
+public import LeapRefinement.Host.Twin.Reads.L005_4
 public import LeapRefinement.Host.Twin.Reads.L014_0
 public import LeapRefinement.Host.Twin.Reads.L014_1
 import all Aeneas.Std.Alloc.Vec.IntoIter
@@ -14,18 +18,9 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_mutual_sites Twin Kernel.nbe.Engine.quote
-derive_reads_mutual_member Twin Kernel.nbe.Engine.quote 0
-derive_reads_mutual_member Twin Kernel.nbe.Engine.quote 1
-derive_reads_mutual_member Twin Kernel.nbe.Engine.quote 2
-derive_reads_mutual_member Twin Kernel.nbe.Engine.quote 3
-derive_reads_mutual_finish Twin Kernel.nbe.Engine.quote
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.nbe.Engine.quote Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop1 Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once Kernel.nbe.Engine.quote_body
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.parse.Input.check_dependencies_loop
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.parse.Input.check_dependencies_monotonic_loop
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.parse.Input.check_string_literals
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.parse.Input.check_uninterpreted_expr
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.parse.Input.check_dependencies_monotonic_loop_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.parse.Input.check_string_literals_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.parse.Input.check_uninterpreted_expr_loop0
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.term.Terms.subst
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L015_1 Kernel.term.Terms.subst_many
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L015_1

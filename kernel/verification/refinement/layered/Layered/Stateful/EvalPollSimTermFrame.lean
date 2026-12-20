@@ -549,6 +549,17 @@ resume_proof quote_step := by
         cases Result.ok_injective (MBody.evalWith_lift_ok step).1
         exact readTarget.trans laws
           (term_node_run_post laws readTarget.wf readTarget.mode (allReplies_suffix (pre ▸ legal)) node)
+    | Stuck fn =>
+      obtain ⟨⟨r, en₁⟩, mid, call, step⟩ := bind_call_ok step
+      obtain ⟨_, post⟩ := ih (0 : Fin 4) (en, fn) q (r, en₁) mid call
+      have readFn := post legal wf mode hints
+      cases r with
+      | Err _ =>
+        cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+        exact readFn
+      | Ok _ =>
+        cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+        exact readFn
     | Const _ _ _ =>
       obtain ⟨view₁, viewEq₁, step⟩ := bind_lift_ok step
       cases Result.ok_injective (viewEq.symm.trans viewEq₁)
@@ -1364,7 +1375,7 @@ private theorem infer_term_run_post
   have post := l014_infer_term_frame_run laws wf mode legal step
   exact post.trans laws (verdict_run_post laws post.wf post.mode (post.backing.hintBasesUnpacked hints)
     (allReplies_suffix (pre ▸ legal)) _
-    (Twin.Body.Kernel.nbe.diagnostic.verdict.i596844599.LeapRefinement.Host.Twin.Bodies.L021_1.eq_body en₁ inferred) run)
+    (Twin.Body.Kernel.nbe.diagnostic.verdict.i596844599.LeapRefinement.Host.Twin.Bodies.L022_0.eq_body en₁ inferred) run)
 
 private theorem level_of_sort_run_post
     {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
@@ -1382,7 +1393,7 @@ private theorem level_of_sort_run_post
   have post := l014_sort_level_term_frame_run laws wf mode legal step
   exact post.trans laws (verdict_run_post laws post.wf post.mode (post.backing.hintBasesUnpacked hints)
     (allReplies_suffix (pre ▸ legal)) _
-    (Twin.Body.Kernel.nbe.diagnostic.verdict.i1271201899.LeapRefinement.Host.Twin.Bodies.L021_1.eq_body en₁ inferred) run)
+    (Twin.Body.Kernel.nbe.diagnostic.verdict.i1271201899.LeapRefinement.Host.Twin.Bodies.L022_1.eq_body en₁ inferred) run)
 
 /-- Inference and diagnostic readback in recorded mode preserve each relation
 closed under checker term writes, including on cancellation. -/

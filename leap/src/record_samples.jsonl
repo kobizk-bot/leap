@@ -56,3 +56,4 @@
 {"grind":["grind"],"ematch":["Int","min_def"],"proof":["Int","min_def"],"kind":"","minIndexable":false,"numParams":2,"patterns":[{"app":[{"app":[{"app":[{"app":[{"const":["Min","min"],"us":["zero"]},{"data":[[["grind","ground_pat"],{"bool":true}]],"mdata":{"const":["Int"],"us":[]}}]},{"data":[[["grind","ground_pat"],{"bool":true}]],"mdata":{"const":["Int","instMin"],"us":[]}}]},{"bvar":1}]},{"bvar":0}]}],"symbols":[{"const":["Min","min"]}],"levelParams":[],"cnstrs":[],"scope":["Lean","Meta","Grind","Lia"]}
 {"simproc":["reduceDIte"],"set":["simp"],"builtin":true,"post":false,"keys":["const:dite:5","*","*","*","*","*"],"scope":null}
 {"auxParentProjection":["E","toD"],"nparams":1,"fromClass":true}
+{"methodSpecs":["instBEqBranchTag"],"class":["BEq"],"privateSpecs":false}

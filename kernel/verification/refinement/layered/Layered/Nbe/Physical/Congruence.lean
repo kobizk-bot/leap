@@ -1,7 +1,7 @@
 import Layered.Nbe.Physical.SlotShapes
 import Layered.Nbe.Physical.Contracts
 import LeapRefinement.Host.PureRun
-import LeapRefinement.Host.Twin.Bodies.L014_0
+import LeapRefinement.Host.Twin.Bodies.L015_0
 import Layered.Nbe.Physical.CoreBodiesE
 import Layered.Nbe.Physical.InvBatchE
 
@@ -1496,11 +1496,11 @@ private noncomputable def projection_match (en : nbe.Engine) (budget : U32) (hx 
              | .Ok b => if b = true then ok (.inr (.inr (self1, budget1)))
                         else ok (.inr (.inl (r, self1, budget1)))
              | .Err _ => ok (.inr (.inl (r, self1, budget1))))
-      ) (fun _ _ _ => MBody.lift (ok (.inl ())))) fun a => MBody.lift
+      ) (fun _ => MBody.lift (ok (.inl ()))) (fun _ _ _ => MBody.lift (ok (.inl ())))) fun a => MBody.lift
         (match a with
          | .inl _ => ok (.inl ())
          | .inr _ => ok a))
-    (fun _ _ _ => MBody.lift (ok (.inl ())))
+    (fun _ => MBody.lift (ok (.inl ()))) (fun _ _ _ => MBody.lift (ok (.inl ())))
 
 include hCongruent in
 private theorem projection_match_spec

@@ -444,7 +444,7 @@ theorem minor_premise_loop_ok (inds : Slice inductive.Ind) (params levels motive
       have hop1v := Layered.Nbe.vec_push hop1
       have h02 := (hq1.trans hxT).trans hqB
       have hih3 := (hih.grow h03.xN h03.locals).push hvx2 (fun p hp => by
-        obtain ⟨v, hv⟩ := forall₂_mem_right (hih.grow h02.xN h02.locals).1 hp
+        obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right (hih.grow h02.xN h02.locals).1 _ hp
         have := hv.lt_len
         change p.1.val < x2.val
         rw [hx2len]
@@ -476,9 +476,9 @@ theorem minor_premise_loop_ok (inds : Slice inductive.Ind) (params levels motive
       have hrep03 : NewLocalsReplayed c.en ck3.en G3 Δ :=
         ((hrep1.trans (hxT.trans hqB) (.of_same_locals hlocTB)).trans hq3 (.of_push hloc3 hrep3))
       have hst03 : GadgetsStep c ck3 :=
-        hstT.trans (.inl hg3eq) hT3.xN hT3.xL hT3.env hT3.context
+        hstT.trans (.inl hg3eq) hq1.outer.store.terms.store hq3.outer.store.terms.store hT3.xN hT3.xL hT3.env hT3.context
       refine ⟨G', ((fq, idx1.val, _, xq), (x2, _)) :: w, zq, (f, idx1, is1, xs) :: new, h03.trans hq',
-        hgR, hst03.trans hstR hq'.xN hq'.xL hq'.env hq'.context,
+        hgR, hst03.trans hstR hq3.outer.store.terms.store hq'.outer.store.terms.store hq'.xN hq'.xL hq'.env hq'.context,
         .recur ⟨rfl, rbM, rbF, ind, mq, by simpa [hlo] using hpeel,
           hfp.gadgets_mono fun _ hg => hstR.keep (by rw [hg3eq]; exact hg), by rw [← hrun.1.length_eq, hwsl, hn0],
           hind, hmqi, hhead, hlenS, forall₂_rtd_functional hpS
@@ -490,7 +490,7 @@ theorem minor_premise_loop_ok (inds : Slice inductive.Ind) (params levels motive
         hrep03.trans hq' hrep'⟩
       · have hxq_lt : ∀ q ∈ xq, q.1.val < x2.val := by
           intro q hq
-          obtain ⟨v, hv⟩ := forall₂_mem_right hrun.1 hq
+          obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hrun.1 _ hq
           have h1 := hv.lt_len
           obtain ⟨ad, had⟩ := (hxT.trans hqB).locals
           have : ckT.en.locals.val.length ≤ ck2.en.locals.val.length := by rw [had]; simp
@@ -703,12 +703,12 @@ theorem minor_premise_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {c : in
   have hT := hx1.trans hq'
   have hfr1 : ∀ q ∈ recOpened w ++ [zq], ck1.en.locals.val.length ≤ q.1.val := hfr
   have hlt1 : ∀ q ∈ fqs, q.1.val < ck1.en.locals.val.length := fun q hq => by
-    obtain ⟨v, hv⟩ := forall₂_mem_right hrun.1 hq
+    obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hrun.1 _ hq
     exact hv.lt_len
   have hl01 : ck.en.locals.val.length ≤ ck1.en.locals.val.length := by
     obtain ⟨ad, had⟩ := hq1.locals; rw [had]; simp
   refine ⟨G', rbP, fqs, rbF, w, zq, idx.val, ind, mq, h04.trans hq', hgR,
-    hst1.trans (show GadgetsStep ck1 ck' from hstR) hT.xN hT.xL hT.env hT.context,
+    hst1.trans (show GadgetsStep ck1 ck' from hstR) hq1.outer.store.terms.store hq'.outer.store.terms.store hT.xN hT.xL hT.env hT.context,
     hpeel, ⟨hP, hhP.mono hT.xN.cells⟩, hrun.grow hT.xN hT.locals, hfresh, hfp.gadgets_mono fun _ hg => hstR.keep hg, hind, hmqi, hhead, hlenS, forall₂_rtd_functional hpS (varOK_args hps1), hw, ?_, hz,
     by rw [hzq]; simp, by simpa using hhs, ⟨_, hret.mono hT.xN.cells⟩, ⟨_, hrA.mono hq'.xN.cells⟩, ?_, ?_,
     (hrep1.trans hx1 (.of_same_locals rfl)).trans hq' hrep'⟩
@@ -857,7 +857,7 @@ theorem minor_premises_loop_ok (inds : Slice inductive.Ind) (params levels motiv
       obtain ⟨ad, had⟩ := hq1.locals; rw [had]; simp
     have hzlt : zq.1.val < ck1.en.locals.val.length := hz.lt_len
     refine ⟨G', minor :: newM, (fields, recursive) :: newA, hq1.trans hq', hgR,
-      hst1.trans hstR hq'.xN hq'.xL hq'.env hq'.context,
+      hst1.trans hstR hq1.outer.store.terms.store hq'.outer.store.terms.store hq'.xN hq'.xL hq'.env hq'.context,
       by rw [hms, Layered.Nbe.vec_push hm1v]; simp, by rw [has, Layered.Nbe.vec_push ha1v]; simp,
       by simp [hlMA], minorOpened fqs w zq :: opens, by simp [hlo],
       .cons ?_ (hcerts.imp fun _ _ hc => hc.mono (TermArenasExtend.refl _) ⟨[], by simp⟩ hl01 fun _ h => h), ?_, ?_,

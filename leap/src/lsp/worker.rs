@@ -141,7 +141,7 @@ fn dispatch_worker_request(
         return io_out.write_msg(&Message::error(
             id,
             ErrorCode::InternalError,
-            "File session unavailable (header error).",
+            "File session unavailable.",
         ));
     };
     let raw = sess.dispatch_request(method, params_json);
@@ -411,6 +411,10 @@ pub(super) struct HandoffDrain {
 /// version it opens, and the events read meanwhile.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Handoff {
+    /// Where this worker leaves the message of a cache failure it ends on, for the watchdog (`build::partial::fatal`).
+    pub(super) cache_failure: std::path::PathBuf,
+    /// Where it records the artifact of that failure, which the watchdog evicts before it starts the file's worker again.
+    pub(super) cache_evict: std::path::PathBuf,
     pub(super) init: WorkerInitParams,
     pub(super) config: SessionConfig,
     pub(super) module_name: String,
@@ -595,7 +599,9 @@ pub(crate) fn run_forked(base: crate::build::lsp_env::LspBase, stream: UnixStrea
         },
         _ => return 1,
     };
-    let Handoff { init, config, module_name, latest_version, pending, emitted_setup_progress } = handoff;
+    let Handoff { cache_failure, cache_evict, init, config, module_name, latest_version, pending, emitted_setup_progress } = handoff;
+    // This worker's, which the template forked it from does not share.
+    crate::build::partial::report_failures_to(cache_failure, cache_evict);
     let protocol_out: Out = Arc::new(Mutex::new(BufWriter::new(Box::new(stream) as Box<dyn io::Write + Send>)));
     let latest_version = Arc::new(AtomicI64::new(latest_version));
     let exiting = Arc::new(AtomicBool::new(false));
@@ -795,6 +801,11 @@ fn serve(l: Loop, mut session: Option<LspSession>) -> i32 {
                 ElaborateOutcome::HeaderChanged
             };
 
+            // An import or BeginModule failure can leave the endpoint without a usable
+            // module transaction. A fresh session on the next edit rebuilds the entire prefix.
+            if session.as_ref().is_some_and(|s| s.kernel_failure().is_some()) {
+                session = None;
+            }
             let was_initial = is_initial;
             is_initial = false;
             need_elaborate = false;
@@ -854,7 +865,7 @@ fn serve(l: Loop, mut session: Option<LspSession>) -> i32 {
                         crate::elab::return_freed_memory();
                     }
                 }
-                ElaborateOutcome::FatalHeader => {
+                ElaborateOutcome::Fatal => {
                     let _ = io_out.emit_module_refs_failure(version, &module_name);
                     processed_version = version;
                     if flush_waiters(&io_out, &mut waiters, processed_version).is_err() {

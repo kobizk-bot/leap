@@ -463,13 +463,13 @@ fn forwarding_an_installation_keeps_the_inner_snapshot_and_reuse_gets_a_new_bind
     let outer_epoch = exts.enter_constants_epoch(Name(2), 0, &[(name, None)]);
     let outer = State::from(constants_object(&exts, outer_epoch, &exts.added_at));
     let outer_binding = exts.added_at.remove(name.0).unwrap();
-    assert!(std::rc::Rc::ptr_eq(&inner_binding.retired, &outer_binding.retired));
+    assert!(std::sync::Arc::ptr_eq(&inner_binding.identity, &outer_binding.identity));
     let reused = exts.enter_constants_epoch(Name(2), 0, &[(name, None)]);
     assert!(exts.hidden_at(root.ref_handle(), name));
     assert!(!exts.hidden_at(inner.ref_handle(), name));
     assert!(!exts.hidden_at(outer.ref_handle(), name));
     assert!(!exts.sees_epoch(reused, outer_epoch));
-    assert!(!std::rc::Rc::ptr_eq(&inner_binding.retired, &exts.added_at[&name.0].retired));
+    assert!(!std::sync::Arc::ptr_eq(&inner_binding.identity, &exts.added_at[&name.0].identity));
 }
 
 /// A realization an earlier module of the process bound on a branch its last environment does not see (an asynchronous
@@ -551,7 +551,7 @@ fn retracting_unseen_bindings_matches_a_full_scan() {
             exts.retract_unseen(epoch0, seen, restored, module, &|_| false);
             for (n, b) in before.iter().filter(|(n, _)| !unseen.contains(n)) {
                 let now = &exts.added_at[n];
-                assert!(now.epoch == b.epoch && std::rc::Rc::ptr_eq(&now.retired, &b.retired));
+                assert!(now.epoch == b.epoch && std::sync::Arc::ptr_eq(&now.identity, &b.identity));
             }
             assert!(exts.added_at.iter().all(|(_, b)| b.epoch <= epoch0 || exts.sees_epoch(seen, b.epoch)));
         } else {
@@ -823,4 +823,245 @@ fn constants_extra_overlay_is_persistent_and_retires_on_drop() {
     assert_eq!(exts.retired_objects.borrow().iter().map(|o| o.ref_handle().addr()).collect::<Vec<_>>(), [a2, a1]);
     drop(base);
     drop(exts);
+}
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn contains_imported_fast_path_respects_exporting_extra_and_async_realized() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+        let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        let nat_id = elab.m.st().names.of("Nat");
+        let u1 = elab.m.st().lv.succ(crate::level::Level(0));
+        let nat_ty = elab.m.st().sort(u1);
+        elab.m.env.push(crate::env::Const {
+            name: nat_id,
+            lparams: Vec::new(),
+            ty: nat_ty,
+            kind: crate::env::Kind::Axiom,
+            unsafe_: false,
+        });
+        let dir = std::env::temp_dir().join(format!("leap-contains-fast-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("modules.txt"), "ImportedMod\nCurrentMod\n").unwrap();
+        std::fs::write(dir.join("imports.txt"), "\n0pa\n").unwrap();
+        let records = [1u32, 1u32].map(|n| crate::env::ModuleRec { hash: 0, bounds: [0, 0, 0, 0, 0, 0, 0, n] });
+        std::fs::write(dir.join("modules.bin"), bytemuck::cast_slice(&records)).unwrap();
+        std::fs::write(dir.join("dups.bin"), []).unwrap();
+        std::fs::write(dir.join("visibility.jsonl"), "{\"module\":true}\n{\"module\":true}\n").unwrap();
+        elab.m.modules = Some(crate::modules::Modules::load(&dir, &mut elab.m.st.names, &elab.m.env));
+        elab.m.modules.as_mut().unwrap().reserve_constants(elab.m.env.len());
+        elab.module = elab.m.n("CurrentMod");
+        elab.module_file = true;
+        elab.m.enter_module(elab.module);
+        let local_id = elab.m.st().names.of("ContainsTest.localOnly");
+        elab.m.add_const(crate::env::Const {
+            name: local_id,
+            lparams: Vec::new(),
+            ty: nat_ty,
+            kind: crate::env::Kind::Axiom,
+            unsafe_: false,
+        }, crate::modules::Exported::AsIs);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        layer.rt.with_test_elab(&mut elab, |rt| {
+            let module = rt.elab().module;
+            let env_root = environment(rt, module).unwrap();
+            let env_priv = env_root.ref_handle().to_owned();
+            let mut env_pub = env_priv.borrow().copy_ctor();
+            env_pub.set_scalar_field::<u8>(13, 0, 1);
+
+            let contains_id = super::super::fun(rt, "Lean.Environment.contains");
+            let contains_fn: lean_rt::typed::Fun<(Obj, Obj, u8), u8> = rt.typed_fn(contains_id);
+            let call_contains = |rt: &mut Rt<H<Native>>, env_obj: &Obj, nm: &Obj, skip: u8| -> u8 {
+                rt.call_fn(contains_fn, (env_obj.clone(), nm.clone(), skip)).unwrap()
+            };
+
+            let nat_name = Obj::<lean::Name>::of_str("Nat").erase();
+            let local_name = Obj::<lean::Name>::of_str("ContainsTest.localOnly").erase();
+            let missing_name = Obj::<lean::Name>::of_str("ContainsTest.missing").erase();
+
+            // Populate `found_imported` (non-exporting) and `found_imported_public` (exporting).
+            assert_eq!(call_contains(rt, &env_priv, &nat_name, 1), 1);
+            assert!(rt.host.exts.found_imported.contains(nat_name.borrow()));
+            assert_eq!(call_contains(rt, &env_pub, &nat_name, 1), 1);
+            assert!(rt.host.exts.found_imported_public.contains(nat_name.borrow()));
+            assert_eq!(call_contains(rt, &env_priv, &missing_name, 1), 0);
+
+            // Imported constants stay fast hits even when `async_realized` is non-empty and `skipRealize = true`.
+            rt.elab().command.async_realized.insert(local_id);
+            assert_eq!(call_contains(rt, &env_priv, &nat_name, 1), 1);
+            assert_eq!(call_contains(rt, &env_pub, &nat_name, 1), 1);
+            // Non-imported constant in `async_realized` (not in `branch_realized`) must return 0 when `skipRealize = true`.
+            assert_eq!(call_contains(rt, &env_priv, &local_name, 1), 0);
+            assert_eq!(call_contains(rt, &env_priv, &local_name, 0), 1);
+
+            // An environment with `extra` erasing `Nat` must bypass `found_imported` / `found_imported_public`.
+            let mut extra = ExtraConsts::default();
+            extra.insert(nat_id.0, std::rc::Rc::new(ExtraConst(None, rt.host.exts.retired_objects.clone())));
+            let erased_consts = constants_object_with_extra(&rt.host.exts, 0, &rt.host.exts.added_at, Some(extra));
+            let env_erased_priv = with_env_constants(&mut rt.host.exts, rt.tasks.owner_id(), env_priv.borrow(), erased_consts);
+            let mut env_erased_pub = env_erased_priv.borrow().copy_ctor();
+            env_erased_pub.set_scalar_field::<u8>(13, 0, 1);
+            assert_eq!(call_contains(rt, &env_erased_priv, &nat_name, 1), 0);
+            assert_eq!(call_contains(rt, &env_erased_pub, &nat_name, 1), 0);
+            // Original environments still hit cleanly.
+            assert_eq!(call_contains(rt, &env_priv, &nat_name, 1), 1);
+            assert_eq!(call_contains(rt, &env_pub, &nat_name, 1), 1);
+
+            // Real Lean `asyncConstsMap` (`has_lean_async(env) == true` via `Lean.Environment.addConstAsync`):
+            // imported hits stay fast, Lean-only async constants are found, misses stay false,
+            // repeated lookups against the same environment (hitting `checked_env` with `no_lean_async = false`)
+            // remain exact, and an `extra` overlay erasing `Nat` still returns 0 while keeping async hits.
+            let lean_async_name = Obj::<lean::Name>::of_str("ContainsTest.leanAsyncOnly").erase();
+            let add_async_id = super::super::fun(rt, "Lean.Environment.addConstAsync");
+            let add_async_fn: lean_rt::typed::Fun<(Obj, Obj, u8, Obj, u8, u8, lean_rt::typed::Erased), Obj> =
+                rt.typed_fn(add_async_id);
+            let async_io = rt.call_fn(
+                add_async_fn,
+                (env_priv.clone(), lean_async_name.clone(), 1, some_obj(Obj::scalar(1)), 1, 0, lean_rt::typed::Erased),
+            ).unwrap();
+            assert_eq!(async_io.borrow().obj_tag(), 0, "Lean.Environment.addConstAsync must succeed");
+            let env_async_priv = async_io.borrow().field(0).field(0).to_owned();
+            let mut env_async_pub = env_async_priv.borrow().copy_ctor();
+            env_async_pub.set_scalar_field::<u8>(13, 0, 1);
+            assert!(has_lean_async(super::Env::of(env_async_priv.borrow()).unwrap()),
+                "addConstAsync mainEnv must report has_lean_async == true");
+            assert!(has_lean_async(super::Env::of(env_async_pub.borrow()).unwrap()),
+                "exporting view of addConstAsync mainEnv must report has_lean_async == true");
+
+            for env_async in [&env_async_priv, &env_async_pub] {
+                // Repeat twice on the same environment so the second call uses `checked_env` (`no_lean_async == false`).
+                for _ in 0..2 {
+                    assert_eq!(call_contains(rt, env_async, &nat_name, 1), 1);
+                    assert_eq!(call_contains(rt, env_async, &lean_async_name, 1), 1);
+                    assert_eq!(call_contains(rt, env_async, &missing_name, 1), 0);
+                }
+            }
+
+            // Erased `extra` overlay on top of the Lean `asyncConstsMap` environment.
+            let mut extra_async = ExtraConsts::default();
+            extra_async.insert(nat_id.0, std::rc::Rc::new(ExtraConst(None, rt.host.exts.retired_objects.clone())));
+            let erased_async_consts = constants_object_with_extra(&rt.host.exts, 0, &rt.host.exts.added_at, Some(extra_async));
+            let env_async_erased_priv = with_env_constants(
+                &mut rt.host.exts, rt.tasks.owner_id(), env_async_priv.borrow(), erased_async_consts,
+            );
+            let mut env_async_erased_pub = env_async_erased_priv.borrow().copy_ctor();
+            env_async_erased_pub.set_scalar_field::<u8>(13, 0, 1);
+            assert!(has_lean_async(super::Env::of(env_async_erased_priv.borrow()).unwrap()));
+            for env_erased in [&env_async_erased_priv, &env_async_erased_pub] {
+                for _ in 0..2 {
+                    assert_eq!(call_contains(rt, env_erased, &nat_name, 1), 0);
+                    assert_eq!(call_contains(rt, env_erased, &lean_async_name, 1), 1);
+                    assert_eq!(call_contains(rt, env_erased, &missing_name, 1), 0);
+                }
+            }
+        });
+    }).unwrap().join().unwrap();
+}
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn realize_const_replays_and_advances_aux_name_idx_after_core_state_rollback() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        super::super::set_imports(&["Init".into()]);
+        let mut st = Store::empty();
+        let owner = st.names.of("RollbackTest.f");
+        let key = st.names.of("RollbackTest.f.splitter");
+        let prop = st.prop();
+        let mut env = Env::new(vec![]);
+        env.push(Const { name: owner, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false });
+        let mut elab = Elab::new(crate::meta::Meta::new(st, env, Info::default()));
+        elab.in_file = true;
+        elab.enable_realizations(owner);
+        elab.aux_name_idx = 1;
+        let mut meta = super::super::Meta::enter(&mut elab).expect("meta layer");
+        let rt = &mut meta.rt;
+        let module = rt.elab().module;
+        let env0 = environment(rt, module).unwrap().ref_handle().to_owned();
+        let core_ref = super::super::metam::testing::core_state(rt, env0.clone());
+        let saved_core = rt.host.replace_core_state(Some(core_ref.clone()));
+
+        // First realization adds `key` at epoch E1 and bumps `aux_name_idx` from 1 -> 2.
+        rt.elab().realize_const(owner, key, |me| {
+            let ty = me.m.st().prop();
+            let c = Const { name: key, lparams: vec![], ty, kind: crate::env::Kind::Thm { value: ty.into(), all: crate::env::Block::Alone }, unsafe_: false };
+            me.add_realized_const(owner, c)
+        }).unwrap();
+        assert_eq!(rt.elab().aux_name_idx, 2);
+        assert!(!core_ref.borrow().with_value(rt, |st| hidden(rt, super::Env::lean(st.env()), key)));
+
+        // Calling again without rollback does not advance `aux_name_idx` or re-run the closure.
+        rt.elab().realize_const(owner, key, |_| panic!("on-branch realization must not re-run closure")).unwrap();
+        assert_eq!(rt.elab().aux_name_idx, 2);
+
+        // Roll back `Core.State.env` to `env0` (as `SavedState.restore` does inside `try`), hiding `key`
+        // in Lean's environment while `hidden_constants` keeps it visible in `self.m`.
+        update_state_environment(rt, core_ref.borrow(), |_, _| env0.clone()).unwrap();
+        assert!(core_ref.borrow().with_value(rt, |st| hidden(rt, super::Env::lean(st.env()), key)));
+        assert!(!rt.elab().contains_on_branch(key));
+
+        // Second realization after rollback must replay `key` into `core_ref` AND advance `aux_name_idx` (2 -> 3)
+        // without re-running the realization closure.
+        rt.elab().realize_const(owner, key, |_| panic!("rolled-back realization replay must not re-run closure")).unwrap();
+        assert_eq!(rt.elab().aux_name_idx, 3);
+        assert!(!core_ref.borrow().with_value(rt, |st| hidden(rt, super::Env::lean(st.env()), key)));
+        assert!(rt.elab().contains_on_branch(key));
+        assert_eq!(rt.elab().memoized_realization(key).map(|r| r.consts.as_ref()), Some(&[key][..]));
+
+        // A repeat at the new epoch does not advance again or re-run the closure.
+        rt.elab().realize_const(owner, key, |_| panic!("post-replay realization must not re-run closure")).unwrap();
+        assert_eq!(rt.elab().aux_name_idx, 3);
+
+        rt.host.replace_core_state(saved_core);
+
+        // Now simulate the Lean frame finishing with its environment rolled back to `env0`:
+        // `finish_environment` restores `exts.current_epoch` to `epoch0` and holds `key` off the
+        // native branch while `CORE_STATE_ACTIVE` is false.
+        let env0_state = State::of(env0.borrow());
+        let epoch0 = super::Env::of(env0.borrow()).unwrap().epoch();
+        super::super::frame::finish_environment(rt, &env0_state, env0.borrow(), epoch0).unwrap();
+        assert!(rt.elab().command.held_realizations.contains_key(&key));
+        assert!(!rt.elab().contains_on_branch(key));
+        assert!(rt.host.exts.added_at.get(&key.0).is_some_and(|b| !rt.host.exts.sees_epoch(rt.host.exts.current_epoch, b.epoch)));
+
+        // Speculative native replay rolled back by `restore_env` must keep `key` held off-branch.
+        let saved_native = rt.elab().save_env();
+        rt.elab().realize_const(owner, key, |_| panic!("speculative held replay must not re-run closure")).unwrap();
+        assert!(rt.elab().contains_on_branch(key));
+        rt.elab().restore_env(&saved_native);
+        assert!(rt.elab().command.held_realizations.contains_key(&key));
+        assert!(!rt.elab().contains_on_branch(key));
+        // Reset `aux_name_idx` back to 3 and roll back `exts.current_epoch` to `epoch0` before the kept replay.
+        rt.elab().aux_name_idx = 3;
+        super::super::frame::finish_environment(rt, &env0_state, env0.borrow(), epoch0).unwrap();
+
+        // A subsequent native `realize_const` (with `CORE_STATE_ACTIVE == false`) must replay `key`
+        // into `exts.current_epoch`, restore it onto `branch_realized`, and advance `aux_name_idx` (3 -> 4)
+        // without re-running the realization closure.
+        rt.elab().realize_const(owner, key, |_| panic!("held native replay must not re-run closure")).unwrap();
+        assert_eq!(rt.elab().aux_name_idx, 4);
+        assert!(rt.elab().contains_on_branch(key));
+        assert!(rt.host.exts.added_at.get(&key.0).is_some_and(|b| rt.host.exts.sees_epoch(rt.host.exts.current_epoch, b.epoch)));
+
+        // Repeating in native mode does not advance again or re-run the closure.
+        rt.elab().realize_const(owner, key, |_| panic!("post-native-replay must not re-run closure")).unwrap();
+        assert_eq!(rt.elab().aux_name_idx, 4);
+
+        // Two-declaration parity check: even when a held entry was empty (no constants re-added to
+        // `effects.consts`), `take_effects` drops held entries that were replayed onto `branch_realized`.
+        // A second declaration (after `branch_realized` clears) must see `key` on-branch and not bump `aux_name_idx`.
+        rt.elab().effects.consts.retain(|c| c.name != key);
+        rt.elab().command.held_realizations.insert(key, Default::default());
+        let _ = rt.elab().take_effects();
+        assert!(!rt.elab().command.held_realizations.contains_key(&key));
+        rt.elab().branch_realized.clear();
+        assert!(rt.elab().contains_on_branch(key));
+        rt.elab().realize_const(owner, key, |_| panic!("second declaration must not re-run or replay")).unwrap();
+        assert_eq!(rt.elab().aux_name_idx, 4);
+
+        drop(meta);
+    }).unwrap().join().unwrap();
 }

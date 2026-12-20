@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# remote-run bench/gate/shard-checks.sh OUT: the CI's checks of the candidate's build beside Lean core and the tests
+# lane-run bench/gate/shard-checks.sh OUT: the CI's checks of the candidate's build beside Lean core and the tests
 # (shard-core-tests.sh's), on one gate VM in the candidate's checkout:
 # OUT/checkpoints: the elaborator's checkpoints test binary (bench/gate/checkpoints.sh), built with its native library
 #   first so cargo never relinks target/release/leap-elab while stock-olean.sh runs it, then run to completion so the CI

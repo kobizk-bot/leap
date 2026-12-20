@@ -8,12 +8,23 @@ derive_l014_rec Engine.conv_types
 derive_l014_rec Engine.conv
 derive_l014_rec Engine.conv_inner
 derive_l014_rec Engine.conv_inner_loop0
-derive_l014_rec Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once
+derive_l014_rec Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once
+derive_l014_rec Engine.infer_for_conv
 split_l014_rec Engine.conv_step 176
 split_l014_rec Engine.conv_step 72
 split_l014_rec Engine.conv_step 56
 derive_l014_rec Engine.conv_step
 split_l014_rec Engine.conv_cold 48
+split_l014_rec Engine.conv_cold 24
+split_l014_rec Engine.conv_cold 16
+split_l014_rec Engine.conv_cold 16
+split_l014_rec Engine.conv_cold 16
+split_l014_rec Engine.conv_cold 16
+split_l014_rec Engine.conv_cold 16
+split_l014_rec Engine.conv_cold 16
+split_l014_rec Engine.conv_cold 16
+split_l014_rec Engine.conv_cold 16
+split_l014_rec Engine.conv_cold 16
 derive_l014_rec Engine.conv_cold
 split_l014_rec Engine.conv_unit 64
 split_l014_rec Engine.conv_unit 48

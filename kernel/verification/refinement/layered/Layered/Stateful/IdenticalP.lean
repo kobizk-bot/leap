@@ -17,10 +17,10 @@ private noncomputable abbrev mutualPredicate :=
   declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool
 
 private noncomputable abbrev mutualFilterNext :=
-  Twin.Body.StdModel.filterNext.i4070090644.LeapRefinement.Host.Twin.Bodies.L013_0
+  Twin.Body.StdModel.filterNext.i4070090644.LeapRefinement.Host.Twin.Bodies.L014_0
 
 private noncomputable abbrev mutualCountLoop :=
-  Twin.Body.StdModel.countLoop.i3493770277.LeapRefinement.Host.Twin.Bodies.L013_0
+  Twin.Body.StdModel.countLoop.i3493770277.LeapRefinement.Host.Twin.Bodies.L014_0
 
 private noncomputable abbrev mutualPredicateBody :=
   Twin.Body.Kernel.declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut
@@ -53,7 +53,7 @@ private theorem mutual_filter_next_src {o : Option InputId} {self : MutualFilter
     StdModel.filterNext (core.iter.traits.iterator.IteratorSliceIter _) mutualPredicate self = .ok out ∧
       out.2.predicate = self.predicate := by
   dsimp only [mutualFilterNext] at h
-  rw [Twin.Body.StdModel.filterNext.i4070090644.LeapRefinement.Host.Twin.Bodies.L013_0.eq_body] at h
+  rw [Twin.Body.StdModel.filterNext.i4070090644.LeapRefinement.Host.Twin.Bodies.L014_0.eq_body] at h
   refine Body.mutual_spec
     (spec := fun (_ : Unit) (self : MutualFilter) q
       (out : Option declaration.MutualDefinition × MutualFilter) (_ : Cursor pureSignature) =>
@@ -104,7 +104,7 @@ private theorem mutual_count_loop_src {o : Option InputId} {self : MutualFilter}
     StdModel.countLoop (StdModel.filterIterator (core.iter.traits.iterator.IteratorSliceIter _) mutualPredicate)
       self acc = .ok out := by
   dsimp only [mutualCountLoop] at h
-  rw [Twin.Body.StdModel.countLoop.i3493770277.LeapRefinement.Host.Twin.Bodies.L013_0.eq_body] at h
+  rw [Twin.Body.StdModel.countLoop.i3493770277.LeapRefinement.Host.Twin.Bodies.L014_0.eq_body] at h
   refine Body.mutual_spec
     (spec := fun (_ : Unit) (p : MutualFilter × Usize) q (out : Usize) (_ : Cursor pureSignature) =>
         (∀ fm, p.1.predicate.env.decls.flat = some fm →
@@ -404,13 +404,19 @@ private theorem identical_redeclaration_roundP {o : Option InputId} {s : parse.I
       have legalMid : AllReplies (LegalReply pureSessionProgram.closures o) mid := by
         obtain ⟨_, rfl⟩ := body_prefix _ _ getRun
         exact allReplies_suffix legal
+      obtain ⟨hidden, hide, afterGet⟩ := bind_lift_ok afterGet
+      dsimp only
+      rw [hide, bind_ok]
+      cases hidden
+      case true => exact (MBody.evalWith_lift_ok ((evalWith_dite_pos (show true = true from rfl)).symm.trans afterGet)).1
+      replace afterGet := (evalWith_dite_neg Bool.false_ne_true).symm.trans afterGet
+      rw [ite_eq_right Bool.false_ne_true]
       obtain ⟨_, newEq, afterDefault⟩ := bind_lift_ok afterGet
       obtain ⟨old, derefRun, afterDeref⟩ := bind_lift_ok afterDefault
       obtain ⟨⟨same, eq⟩, afterSignature, sigRun, compare⟩ := bind_body_ok afterDeref
       have legalSig : AllReplies (LegalReply pureSessionProgram.closures o) afterSignature := by
         obtain ⟨_, rfl⟩ := body_prefix _ _ sigRun
         exact allReplies_suffix legalMid
-      dsimp only
       rw [newEq, bind_ok, derefRun, bind_ok,
         declaration.identical.Equal.signature_src scope.packed.base scope.extra.base
           scope.level_args.base scope.nats.base scope.strs.base levels.base legalMid sigRun, bind_ok]

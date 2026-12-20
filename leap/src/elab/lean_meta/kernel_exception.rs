@@ -298,6 +298,8 @@ fn lean_error<C: Core>(rt: &mut Rt<H<C>>, ex: Obj, opts: Ref<'_, lean_rt::views:
 /// The Lean `Kernel.Exception` of `rep` (`Leap.kernelException`), or of the kernel's message `text` when it has no
 /// structured exception (`Kernel.Exception.other`).
 pub(super) fn exception_object<C: Core>(rt: &mut Rt<H<C>>, rep: Option<&Report>, text: &str) -> R<Obj> {
+    // An internal failure cannot be caught as a declaration or query refusal.
+    if let Some(reason) = rt.elab().m.kernel_internal_failure() { return lean_rt::interp::trap(reason); }
     // The kernel's view of the environment, as stock's exception carries `Environment.checked`.
     let env_root = env::checked_environment(rt)?;
     let Some(rep) = rep else {
@@ -410,8 +412,10 @@ pub(in crate::elab) fn log_refusal<C: Core>(e: &mut crate::elab::Elab<C>, refere
             let names: Vec<_> = r.name.into_iter().map(|n| syntax::lean_name_owned(&mut rt.host, n)).collect();
             let (exprs, names) = (Obj::array_of(exprs.into_iter()), Obj::array_of(names.into_iter()));
             let (msg, kind) = (Obj::string_of(&r.msg), Obj::<lean_rt::view::Nat>::small(r.kind));
-            super::messages::run_frame(rt, reference, lctx_native, &r.exprs, |rt, spec| {
-                lean_rt::calls::native_kernel_message(rt, spec, env_root.into_obj(), lctx, kind, names, exprs, msg, lean_rt::typed::Erased)
+            super::with_diagnostic_run(rt, |rt| {
+                super::messages::run_frame(rt, reference, lctx_native, &r.exprs, |rt, spec| {
+                    lean_rt::calls::native_kernel_message(rt, spec, env_root.into_obj(), lctx, kind, names, exprs, msg, lean_rt::typed::Erased)
+                })
             }).map(drop)
         })();
         release(rt, r);

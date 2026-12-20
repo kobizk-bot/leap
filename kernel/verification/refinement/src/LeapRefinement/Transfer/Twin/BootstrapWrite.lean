@@ -7,7 +7,7 @@ public import LeapRefinement.Host.Twin.Bodies.L003_5
 public import LeapRefinement.Host.Twin.Bodies.L003_7
 public import LeapRefinement.Host.Twin.Bodies.L006_4
 public import LeapRefinement.Host.Twin.Recovers.L000_5
-public import LeapRefinement.Host.Twin.Recovers.L000_11
+public import LeapRefinement.Host.Twin.Recovers.L000_9
 public import LeapRefinement.Host.Twin.Recovers.L001_4
 public import LeapRefinement.Host.Twin.Recovers.L001_6
 public import LeapRefinement.Host.Twin.Recovers.L001_7
@@ -107,9 +107,9 @@ private theorem mapIndex_L000_5_PairU32ArcInstalled {own : Option InputId}
 private theorem bootstrap_writable_all0_agree {own : Option InputId}
     {it : core.slice.iter.Iter (U32 × Array U8 32#usize)} {inp : parse.Input} :
     PureReplyAgreement own
-      ((Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_5 it inp).eval
-        (Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_5 it inp).entry) := by
-  rw [Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_5.eq_body]
+      ((Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_4 it inp).eval
+        (Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_4 it inp).entry) := by
+  rw [Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_4.eq_body]
   refine PrefixAgreement.mutual (fun _ _ => True) ?_ trivial
   intro i st; cases i; intro calls oracle
   refine MemberAgreement.introCore fun _ => ?_
@@ -134,9 +134,9 @@ private theorem bootstrap_writable_all1_agree {own : Option InputId}
     {it : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter (U32 × Array U8 32#usize))}
     {inp : parse.Input} :
     PureReplyAgreement own
-      ((Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_5 it inp).eval
-        (Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_5 it inp).entry) := by
-  rw [Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_5.eq_body]
+      ((Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_4 it inp).eval
+        (Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_4 it inp).entry) := by
+  rw [Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_4.eq_body]
   refine PrefixAgreement.mutual (fun _ _ => True) ?_ trivial
   intro i st; cases i; intro calls oracle
   refine MemberAgreement.introCore fun _ => ?_
@@ -369,22 +369,6 @@ theorem parse.artifact.io.bootstrap.encode_bootstrap_registry_src {own : Option 
 
 /-! ### 2. Pure and uncached read transfers for `snapshot.encode.encode` -/
 
-derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.packed_uncached_src
-  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.packed_uncached
-  with "0.0.0"
-
-derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.extra_uncached_src
-  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.extra_uncached
-  with "0.1.0"
-
-derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.level_args_uncached_src
-  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.level_args_uncached
-  with "0.2.0"
-
-derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.wide_masks_uncached_src
-  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.wide_masks_uncached
-  with "0.3.0"
-
 derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.nat_uncached_src
   from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.nat_uncached
   with "0.4.0"
@@ -402,7 +386,7 @@ derive_transfer_source Leap.Host.Transfer.private_unpack_uncached_loop_src
   with "0.2.0"
 
 derive_transfer_source Leap.Host.Transfer.private_arena_get_uncached_packed_src
-  from Leap.Host.Twin.Body.Kernel.storage.producer.Arena.get_uncached.i547887043.LeapRefinement.Host.Twin.Bodies.L000_10
+  from Leap.Host.Twin.Body.Kernel.storage.producer.Arena.get_uncached.i547887043.LeapRefinement.Host.Twin.Bodies.L000_8
   with "0.0"
 
 derive_transfer_source Leap.Host.Transfer.private_arena_get_uncached_level_args_src
@@ -410,15 +394,15 @@ derive_transfer_source Leap.Host.Transfer.private_arena_get_uncached_level_args_
   with "0.0"
 
 derive_transfer_source Leap.Host.Transfer.private_arena_get_uncached_nats_src
-  from Leap.Host.Twin.Body.Kernel.storage.producer.Arena.get_uncached.i3551584243.LeapRefinement.Host.Twin.Bodies.L000_9
+  from Leap.Host.Twin.Body.Kernel.storage.producer.Arena.get_uncached.i3551584243.LeapRefinement.Host.Twin.Bodies.L000_8
   with "0.0"
 
 derive_transfer_source Leap.Host.Transfer.private_arena_get_uncached_strs_src
-  from Leap.Host.Twin.Body.Kernel.storage.producer.Arena.get_uncached.i1761229317.LeapRefinement.Host.Twin.Bodies.L000_10
+  from Leap.Host.Twin.Body.Kernel.storage.producer.Arena.get_uncached.i1761229317.LeapRefinement.Host.Twin.Bodies.L000_8
   with "0.0"
 
 derive_transfer_source Leap.Host.Transfer.private_decode_view_unpack_uncached_src
-  from Leap.Host.Twin.Body.Kernel.scope_backend.PackedNode.decode_view.i2488295784.LeapRefinement.Host.Twin.Bodies.L001_6
+  from Leap.Host.Twin.Body.Kernel.scope_backend.PackedNode.decode_view.i2488295784.LeapRefinement.Host.Twin.Bodies.L001_7
   with "1.1.0"
 
 private theorem unpack_uncached_agree {own : Option InputId}
@@ -474,7 +458,7 @@ theorem scope_backend.Storage.unpack_uncached_src
     (unpack_uncached_agree hp he hla hwm hn hs) hrun hq
 
 derive_transfer_source Leap.Host.Transfer.storage.producer.Arena.get_uncached_names_src
-  from Leap.Host.Twin.Body.Kernel.storage.producer.Arena.get_uncached.i1531538340.LeapRefinement.Host.Twin.Bodies.L006_4
+  from Leap.Host.Twin.Body.Kernel.storage.producer.Arena.get_uncached.i1531538340.LeapRefinement.Host.Twin.Bodies.L000_9
   with "0.0"
 
 derive_transfer_source Leap.Host.Transfer.storage.producer.Arena.get_uncached_name_keys_src
@@ -540,9 +524,9 @@ theorem storage.producer.Map.get_sorted_value_uncached_decls_src
 private theorem interner_get_U32_agree {own : Option InputId}
     {self : verified_interner.Interner U32 U32} {key : U32} :
     PureReplyAgreement own
-      ((Twin.Body.Kernel.verified_interner.Interner.get.i2660750862.LeapRefinement.Host.Twin.Bodies.L000_11 self key).eval
-        (Twin.Body.Kernel.verified_interner.Interner.get.i2660750862.LeapRefinement.Host.Twin.Bodies.L000_11 self key).entry) := by
-  rw [Twin.Body.Kernel.verified_interner.Interner.get.i2660750862.LeapRefinement.Host.Twin.Bodies.L000_11.eq_body]
+      ((Twin.Body.Kernel.verified_interner.Interner.get.i2660750862.LeapRefinement.Host.Twin.Bodies.L000_9 self key).eval
+        (Twin.Body.Kernel.verified_interner.Interner.get.i2660750862.LeapRefinement.Host.Twin.Bodies.L000_9 self key).entry) := by
+  rw [Twin.Body.Kernel.verified_interner.Interner.get.i2660750862.LeapRefinement.Host.Twin.Bodies.L000_9.eq_body]
   refine PrefixAgreement.bind PrefixAgreement.lift fun o _ _ _ => ?_
   cases o with
   | some _ => exact PrefixAgreement.lift

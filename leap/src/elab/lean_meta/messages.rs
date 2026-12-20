@@ -48,7 +48,7 @@ struct Deferred {
     environment: env::DiagnosticEnvironmentInput,
     options: options::ScopeOptions,
     inherited: options::SavedOptions,
-    opens: Rc<Vec<crate::elab::OpenDecl>>,
+    opens: std::sync::Arc<Vec<crate::elab::OpenDecl>>,
     recursive_locals: Rc<Vec<(u32, crate::name::Name)>>,
     namespace: crate::name::Name,
     module: crate::name::Name,
@@ -293,9 +293,9 @@ impl StructuredMessage {
     ) -> RuntimeResult<Deferred> {
         let e = rt.elab();
         let module = e.module;
-        let (namespace, exporting) = (e.scope.ns, e.exporting());
-        let options = e.scope.options.clone();
-        let opens = e.scope.opens.clone();
+        let (namespace, exporting) = (e.command.scope.ns, e.exporting());
+        let options = e.command.scope.options.clone();
+        let opens = e.command.scope.opens.clone();
         let recursive_locals = e.aux_rec_decls.clone();
         let inherited = options::SavedOptions::capture();
         let environment = env::capture_diagnostic_environment(rt, module)?;
@@ -1532,7 +1532,7 @@ mod tests {
             use crate::expr::{BI, E};
             set_imports(&["Lean".into()]);
             let mut el = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Default::default()));
-            el.scope.options.push(("pp.raw".into(), "true".into()));
+            el.command.scope.options.push(("pp.raw".into(), "true".into()));
             diagnostic_file(&mut el, "Projection.lean", "example").unwrap();
             let ty = el.m.new_type_mvar();
             let E::MVar(id) = el.m.st.get(ty) else { unreachable!() };
@@ -1577,7 +1577,7 @@ mod tests {
             set_imports(&["Lean".into()]);
             let mut el = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Default::default()));
             // The fixture has an empty environment; raw printing needs only the captured expressions.
-            el.scope.options.push(("pp.raw".into(), "true".into()));
+            el.command.scope.options.push(("pp.raw".into(), "true".into()));
             diagnostic_file(&mut el, "Capture.lean", "test").unwrap();
             let prop = el.m.st.prop();
             let u = el.m.new_lmvar();
@@ -1639,7 +1639,7 @@ mod tests {
             diagnostic_file(&mut el, "Diagnostic.lean", "α\nβγz").unwrap();
             let r = Syntax::with_info(Node::Atom("z".into()), Info::Synth { pos: 7, end: 8, canonical: true });
             let err = el.with_ref(&r, |_| crate::meta::err::<()>("term failed")).unwrap_err();
-            el.scope.options.push(("warningAsError".into(), "true".into()));
+            el.command.scope.options.push(("warningAsError".into(), "true".into()));
             el.with_ref(&r, |el| el.log_at(&Syntax::missing(), Severity::Warning, "warning".into())).unwrap();
 
             let mut meta = Meta::enter(&mut el).unwrap();
@@ -1690,7 +1690,7 @@ mod tests {
             type Native = crate::meta::Meta;
             set_imports(&["Lean".into()]);
             let mut el = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Default::default()));
-            el.scope.options.push(("pp.raw".into(), "true".into()));
+            el.command.scope.options.push(("pp.raw".into(), "true".into()));
             diagnostic_file(&mut el, "Thrown.lean", "test").unwrap();
 
             let prop = el.m.st.prop();

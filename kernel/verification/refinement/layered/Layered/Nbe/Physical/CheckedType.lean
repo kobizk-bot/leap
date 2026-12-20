@@ -1,4 +1,4 @@
-import LeapRefinement.Host.Twin.Bodies.L014_0
+import LeapRefinement.Host.Twin.Bodies.L015_0
 import LeapRefinement.Host.PureRun
 import Layered.Nbe.Physical.PureHelpers
 import Layered.Nbe.Physical.Contracts
@@ -123,6 +123,24 @@ theorem checked_head_type_step {W : World} {fs : Proof.Core.Functions}
           have hsk : vs.Below k := by
             cases hk with | neutral h1 _ => cases h1 with | proj h2 => exact h2
           exact hscτ k ⟨hsk, hscSt k hsk⟩
+  | Stuck f =>
+    cases hh with
+    | stuck hfR _ =>
+      rename_i vf _
+      have hfBel : vf.Below en.d.val := by
+        cases hbel with | neutral h1 _ => cases h1 with | stuck h2 => exact h2
+      obtain ⟨G1, hp1, hctOut⟩ := hc.checked_type hinv hfR hfBel hallow hcall
+      refine ⟨G1, hp1, ?_⟩
+      cases r with
+      | Err _ => exact hctOut
+      | Ok t =>
+        obtain ⟨τ, htR, hscτ, huτ, info, hinfo, hder⟩ := hctOut
+        refine ⟨τ, htR, ?_, huτ, info, hinfo, fun Δ' hcur hp' hsc' hu' hpa' hΔ' =>
+          .headStuck (hder Δ' hcur hp' hsc' hu' hpa' hΔ')⟩
+        intro k hk
+        have hfk : vf.Below k := by
+          cases hk with | neutral h1 _ => cases h1 with | stuck h2 => exact h2
+        exact hscτ k hfk
   | Const n levels cls =>
     cases hh with
     | const hl =>
@@ -956,6 +974,24 @@ theorem checked_head_type_stepP {W : World} {cl : PureClosures} {own : Option In
           have hsk : vs.Below k := by
             cases hk with | neutral h1 _ => cases h1 with | proj h2 => exact h2
           exact hscτ k ⟨hsk, hscSt k hsk⟩
+  | Stuck f =>
+    cases hh with
+    | stuck hfR _ =>
+      rename_i vf _
+      have hfBel : vf.Below en.d.val := by
+        cases hbel with | neutral h1 _ => cases h1 with | stuck h2 => exact h2
+      obtain ⟨G1, hp1, hctOut⟩ := hCheckedType q hleg hinv hfR hfBel hallow (atCursor_of (MBody.evalWith_call_ok hcall))
+      refine ⟨G1, hp1, ?_⟩
+      cases r with
+      | Err _ => exact hctOut
+      | Ok t =>
+        obtain ⟨τ, htR, hscτ, huτ, info, hinfo, hder⟩ := hctOut
+        refine ⟨τ, htR, ?_, huτ, info, hinfo, fun Δ' hcur hp' hsc' hu' hpa' hΔ' =>
+          .headStuck (hder Δ' hcur hp' hsc' hu' hpa' hΔ')⟩
+        intro k hk
+        have hfk : vf.Below k := by
+          cases hk with | neutral h1 _ => cases h1 with | stuck h2 => exact h2
+        exact hscτ k hfk
   | Const n levels cls =>
     cases hh with
     | const hl =>

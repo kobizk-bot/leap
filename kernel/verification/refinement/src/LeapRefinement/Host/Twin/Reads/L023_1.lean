@@ -3,22 +3,7 @@ module
 
 public import LeapRefinement.Host.Twin.Bodies.L023_1
 public import LeapRefinement.Host.ReadsWithin
-public import LeapRefinement.Host.Twin.Reads.L000_3
-public import LeapRefinement.Host.Twin.Reads.L002_6
-public import LeapRefinement.Host.Twin.Reads.L005_1
-public import LeapRefinement.Host.Twin.Reads.L005_4
-public import LeapRefinement.Host.Twin.Reads.L006_1
-public import LeapRefinement.Host.Twin.Reads.L008_0
-public import LeapRefinement.Host.Twin.Reads.L012_0
-public import LeapRefinement.Host.Twin.Reads.L014_0
-public import LeapRefinement.Host.Twin.Reads.L015_0
-public import LeapRefinement.Host.Twin.Reads.L015_1
-public import LeapRefinement.Host.Twin.Reads.L016_0
 public import LeapRefinement.Host.Twin.Reads.L016_1
-public import LeapRefinement.Host.Twin.Reads.L017_0
-public import LeapRefinement.Host.Twin.Reads.L017_1
-public import LeapRefinement.Host.Twin.Reads.L018_1
-public import LeapRefinement.Host.Twin.Reads.L018_2
 public import LeapRefinement.Host.Twin.Reads.L020_0
 public import LeapRefinement.Host.Twin.Reads.L022_0
 public import LeapRefinement.Host.Twin.Reads.L022_1
@@ -27,16 +12,8 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.inductive.generate_auxiliary.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticErrorDiagnostic.call_once
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.inductive.package_error
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.inductive.param_locals_loop
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.inductive.positive_loop
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.inductive.restored_types_loop
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.native.Verifier.base
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.native.Verifier.bits_function_schemas_loop
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.native.Verifier.bits_lam
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.native.Verifier.dite_schemas_loop
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.native.Verifier.fuel_entry_branch_schemas
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.native.Verifier.succ_succ
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.native.Verifier.typed
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.parse.query.answer
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L023_1 Kernel.native.Verifier.holds
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L023_1

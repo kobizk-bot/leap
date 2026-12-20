@@ -57,7 +57,8 @@ pub(crate) fn compare(set_dir: &Path, status: &Path, export: &Path, records: &Pa
     let (importer, (_lease, mut meta, stock_parsers, base, base_json, dag)) = std::thread::scope(|s| {
         let importer_handle = s.spawn(|| importer_records(set_dir, &set, &indices, &importer_dir, meta_jobs));
 
-        let lease = deps_snapshot(&set, &snap, &set.dir);
+        let lease = deps_snapshot(&set, &snap, &set.dir)
+            .unwrap_or_else(|e| crate::cli::fail(&format!("prepare dependency snapshot: {e}")));
         let mut meta = crate::load(snap.to_str().expect("snapshot path"));
         let modules = Modules::load_cached(&snap, &mut meta.st.names, &meta.env);
         meta.info.cache_views(&views_root.join("0"));
@@ -184,7 +185,7 @@ fn compare_one(
     let stock_records = read(&records_dir.join(format!("{stock}.jsonl")));
     let stock_visibility: Value = serde_json::from_str(stock_visibility[stock]).expect("stock visibility");
 
-    let artifact = module.open();
+    let artifact = module.open_whole();
     let section = |kind| artifact.section(kind).unwrap_or_else(|e| panic!("{name}: {e}"));
     let constants = section(Section::Constants);
     let data: ModuleData = crate::json::from_slice_deep(section(Section::Module)).expect("artifact module data");

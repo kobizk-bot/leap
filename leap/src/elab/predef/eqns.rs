@@ -7,28 +7,31 @@ use crate::expr::{E, Expr};
 use crate::meta::msg_data::MsgData;
 use crate::meta::{R, Transparency, err};
 use crate::name::Name;
+use std::sync::Arc;
 
 /// Reducibility when each definition enabled realizations. Imported declarations share the
 /// import environment. Consecutive declarations with the same view share its persistent roots.
 #[derive(Clone, Default)]
 pub(in crate::elab) struct EquationViews {
-    views: Vec<crate::info::Reducibility>,
-    definitions: rustc_hash::FxHashMap<Name, usize>,
+    imported: Option<Arc<crate::info::Reducibility>>,
+    latest: Option<Arc<crate::info::Reducibility>>,
+    definitions: crate::elab::PersistentMap<Name, Arc<crate::info::Reducibility>>,
 }
 
 impl EquationViews {
     pub(in crate::elab) fn new_file(&mut self, red: &crate::info::Reducibility) {
-        self.views.clear();
         self.definitions.clear();
-        self.views.push(red.clone());
+        self.imported = Some(Arc::new(red.clone()));
+        self.latest = self.imported.clone();
     }
 
     pub(in crate::elab) fn enable(&mut self, name: Name, red: &crate::info::Reducibility) {
         if self.definitions.contains_key(&name) { return; }
-        if self.views.last().is_none_or(|v| !v.same_view(red)) {
-            self.views.push(red.clone());
+        let latest = self.latest.get_or_insert_with(|| Arc::new(red.clone()));
+        if !latest.same_view(red) {
+            *latest = Arc::new(red.clone());
         }
-        self.definitions.insert(name, self.views.len() - 1);
+        self.definitions.insert(name, latest.clone());
     }
 }
 
@@ -38,9 +41,9 @@ impl<C: Core> Elab<C> {
     /// made (a splitter's sparse `casesOn`), still registered when `f` ends, carries over to the outer view. The caches
     /// track the reducibility version.
     fn in_equation_view<T>(&mut self, owner: Name, f: impl FnOnce(&mut Self) -> T) -> T {
-        let view = self.equation_views.definitions.get(&owner).copied().or_else(|| {
-            self.m.module_of(owner).filter(|&m| m != self.module).map(|_| 0)
-        }).and_then(|i| self.equation_views.views.get(i));
+        let view = self.command.equation_views.definitions.get(&owner).or_else(|| {
+            self.m.module_of(owner).filter(|&m| m != self.module).and(self.command.equation_views.imported.as_ref())
+        }).map(Arc::as_ref);
         if let Some(red) = view.filter(|red| !red.same_view(&self.m.info().red)) {
             let mark = self.aux_restore.len();
             let saved_xcache = self.m.stash_xcache();
@@ -189,6 +192,10 @@ impl<C: Core> Elab<C> {
         if self.unfold_eqn_for(c, true)?.is_none() { return Ok(None); }
         let name = self.eq_like_name(c, "eq_unfold");
         if self.realizes(name) {
+            if self.m.find(name).is_some() {
+                self.replay_found_realization(name);
+                return Ok(Some(name));
+            }
             self.realize_const(c, name, |me| me.with_equation_options(c, |me| {
                 let pointwise = me.unfold_eqn_for(c, true)?.expect("unfolding equation in its realization context");
                 let info = me.m.find(pointwise).cloned().ok_or_else(|| crate::meta::Ex::error("missing unfolding equation"))?;
@@ -242,8 +249,8 @@ impl<C: Core> Elab<C> {
     /// Lean's `realizeConst` of `n`, begun at `start`, done: memoized, on the branch, and the caller's generator moves
     /// past a child (`wrapAsyncAsSnapshot`).
     pub(in crate::elab) fn realized_on_branch(&mut self, n: Name, start: crate::elab::RealizationStart) {
-        self.memoize_realization(n, start);
-        let made = self.realized_by[&n].consts.clone();
+        self.memoize_realization(n, start, None);
+        let made = self.command.realized_by[&n].consts.clone();
         self.bind_native_realization(&made);
         self.merge_realized(n, &made);
         self.aux_name_idx += 1;
@@ -521,9 +528,9 @@ impl<C: Core> Elab<C> {
     fn unfold_thm_type_only(&mut self, c: Name) -> R<Option<Expr>> {
         self.in_empty_lctx(|me| me.with_exporting(false, |me| me.without_tactic_hygiene(|me| {
             let name = me.eq_like_name(c, "eq_def");
-            if let Some(k) = me.m.find(name) {
+            if let Some(ty) = me.m.find(name).map(|k| k.ty) {
                 if me.contains_on_branch(name) || me.is_recursive_definition(c) {
-                    return Ok(Some(k.ty));
+                    return Ok(Some(ty));
                 }
                 return Ok(None);
             }
@@ -658,6 +665,7 @@ impl<C: Core> Elab<C> {
                 self.info.enabled = info_enabled;
                 r?;
                 for &eq in &eqs {
+                    self.replay_realization_of(eq);
                     if let Some(made) = self.realization_of(eq) {
                         for &n in made.iter() {
                             if !self.branch_realized.contains(&n) && let Some(c) = self.m.find(n).cloned() {
@@ -673,7 +681,7 @@ impl<C: Core> Elab<C> {
             } else {
                 for &eq in &eqs {
                     // Each numbered equation has its own memo, including any nested realizations.
-                    if eq != eq1 && !self.held_realizations.is_empty() {
+                    if eq != eq1 && !self.command.held_realizations.is_empty() {
                         self.replay_realization_of(eq);
                     }
                     self.note_replay(eq);

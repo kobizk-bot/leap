@@ -92,7 +92,7 @@ STOCK_OLEAN_CASES = ['convert', 'edit', 'no-olean', 'mix-taken', 'mix-run', 'mix
                      'fault-install', 'mathlib', 'lsp-never', 'lsp-always', 'path-olean', 'path-source', 'path-symlink',
                      'native-olean-only', 'lsp-native-never-always', 'concurrent-plans', 'lean-dash-d', 'lake-lean-args',
                      'lake-config-coexistence', 'dep-warning-replay', 'metadata-cache-invalidation', 'lake-target-facets',
-                     'single-file-plan-isolation', 'olean-limits', 'legacy-private-parser-import', 'delayed-mvar-let-preserve', 'olean-adoption', 'sibling-catalog-parity', 'staged-query-shim-replay', 'stock-dep-subset-lean-parser']
+                     'single-file-plan-isolation', 'olean-limits', 'legacy-private-parser-import', 'delayed-mvar-let-preserve', 'olean-adoption', 'sibling-catalog-parity', 'staged-query-shim-replay', 'stock-dep-subset-lean-parser', 'canonical-dep-startup-roots', 'mixed-cache-stability']
 
 
 def stock_olean(out, failures):
@@ -539,7 +539,7 @@ PART_EXTRA = {'projects': ('deps/by-core',), 'ignored': ('snap/comppoly', 'verif
 
 
 def shared_paths(part):
-    """The shared data PART reads, as a remote-run job declares it (REMOTE_SHARED): its profiles' inputs.txt paths,
+    """The shared data PART reads, as a lane-run job declares it (REMOTE_SHARED): its profiles' inputs.txt paths,
     each cut before its first placeholder (a mathlib part's workspace, {root}, is a project's checkout, Aeneas's or
     Mathlib's), and its extra paths."""
     mathlib = part.startswith('mathlib')
@@ -563,8 +563,8 @@ def rerun_parts():
 
 def reruns(failures):
     """The commands that run the failures' items again (rerun.sh PART [ITEM...]), a part's items, or the whole
-    part when a failure of it names no item (a shard that did not complete), each with the shared data it reads
-    (REMOTE_SHARED, for a remote-run job); none for the gate's own failures."""
+    part when a failure of it names no item (a shard that did not complete), each with the shared data it reads; none
+    for the gate's own failures."""
     parts = {}
     for part, item, _ in failures:
         if part == 'gate':
@@ -573,8 +573,8 @@ def reruns(failures):
         parts.setdefault(part, set())
         parts[part] = None if whole or parts[part] is None else parts[part] | {item}
     runnable = [p for p in rerun_parts() if p != '*']
-    return [' '.join([f'REMOTE_SHARED={shlex.quote(" ".join(shared_paths(part)))}', 'REMOTE_TYPE=xlarge', 'remote-run',
-                      'bench/gate/rerun.sh', part] + [shlex.quote(i) for i in sorted(items or [])])
+    return [' '.join(['bench/gate/rerun.sh', part] + [shlex.quote(i) for i in sorted(items or [])]) +
+            f'  # shared data: {" ".join(shared_paths(part))}'
             if any(fnmatch.fnmatchcase(part, p) for p in runnable) else
             f'{part}: no rerun.sh part; the next nightly runs it again (see {part}.log)'
             for part, items in parts.items()]
@@ -590,7 +590,6 @@ def rerun(out, part, items):
     elif part == 'core-tests':
         core(out, failures)
         tests(out, failures)
-        unit(out, failures)
     elif part == 'checks':
         for check in (stock_olean, checkpoints, lsp):
             check(out, failures)
@@ -607,7 +606,7 @@ def rerun(out, part, items):
 # its VM, the checkout's sync, the data pull, the native link, a connection dropped under the command, the copy-back.
 RUNNER_PHASES = {'vm', 'sync', 'data', 'native', 'command-connection', 'copy-back'}
 # The verdict's parts each shard's results make: a shard that failed through the runner takes its parts' failures along.
-SHARD_PARTS = {'core-tests': {'core', 'tests', 'unit'}, 'checks': {'stock-olean', 'checkpoints', 'lsp'}}
+SHARD_PARTS = {'core-tests': {'core', 'tests'}, 'unit': {'unit'}, 'checks': {'stock-olean', 'checkpoints', 'lsp'}}
 
 
 def runner_shards(out, shards):
@@ -658,6 +657,7 @@ def main():
     if any(name == 'core-tests' for name, *_ in shards):
         core(out, failures)
         tests(out, failures)
+    if any(name == 'unit' for name, *_ in shards):
         unit(out, failures)
     if any(name == 'projects' for name, *_ in shards):
         projects(out, failures)
@@ -684,7 +684,7 @@ def main():
     lines += [f'measurement {name} exited {status} (see {name}.log); not part of the verdict' for name, status in measured]
     commands = reruns(failures)
     if commands:
-        lines += ['To run the failing items again on a gate VM, each line (remote-run syncs the shared data REMOTE_SHARED names); on your VM, in a built checkout, its bench/gate/rerun.sh command:']
+        lines += ['To run the failing items again on an xlarge VM, in a built checkout with the shared data each line names synced, each line:']
         lines += [f'  {c}' for c in commands]
     (out / 'verdict.txt').write_text('\n'.join(lines) + '\n')
     print('\n'.join(lines[:60]))

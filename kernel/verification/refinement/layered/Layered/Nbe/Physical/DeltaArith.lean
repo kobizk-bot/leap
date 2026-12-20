@@ -1,7 +1,7 @@
 import Layered.Nbe.Physical.RegionLookup
 import Layered.Nbe.Physical.Contracts
 import LeapRefinement.Host.PureRun
-import LeapRefinement.Host.Twin.Bodies.L014_0
+import LeapRefinement.Host.Twin.Bodies.L015_0
 import Layered.Nbe.Physical.CoreBodiesC1
 import Layered.Nbe.Physical.InvBatchE
 
@@ -212,6 +212,12 @@ theorem definition_step {W : World} {fs : Proof.Core.Functions}
   rw [Proof.Core.definition.eq_body]
   intro G Δ en en' n lvls us r hinv hlvls hcall
   core_opaque dsimp only [Proof.Core.definition.body] at hcall
+  obtain ⟨hidden, _, hcall⟩ := bind_eq_ok hcall
+  by_cases hide : hidden = true
+  · rw [ite_eq_left_of_eq_true _ _ (eq_true hide)] at hcall
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    exact ⟨G, EnginePost.refl hinv, trivial⟩
+  rw [ite_eq_right_of_eq_false _ _ (eq_false hide)] at hcall
   obtain ⟨o, ho, hcall⟩ := bind_eq_ok hcall
   cases o with
   | some v =>
@@ -1116,7 +1122,7 @@ private theorem inc_number {W : World} {fs : Proof.Core.Functions} (hc : CoreCon
     {s : (nbe.Engine × Option num_bigint.biguint.BigUint × Option num_bigint.biguint.BigUint) ⊕
       (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail × nbe.Engine)}
     (hinv : Inv W G Δ en) (hOneR : ReadsVal (EngineRd en) one vOne) (hOneBel : vOne.Below en.d.val)
-    (hOneAllow : (G.handles.val one).Allows Δ) (hNatRes : NatReservedOK W)
+    (hOneAllow : (G.handles.val one).Allows Δ) (_hNatRes : NatReservedOK W)
     (hs : IncLoop.number fs one pending en val = ok s) :
     IncNumber W G Δ en one vOne val s := by
   unfold IncLoop.number at hs
@@ -1160,7 +1166,7 @@ private theorem inc_number {W : World} {fs : Proof.Core.Functions} (hc : CoreCon
           · cases Result.ok_injective hs5
             cases Result.ok_injective hs4
             cases Result.ok_injective hs
-            exact Or.inl ⟨self3, G3, some b1, rfl, hp3, fun _ h => by cases h; exact hpost hNatRes⟩
+            exact Or.inl ⟨self3, G3, some b1, rfl, hp3, fun _ h => by cases h; exact hpost⟩
 
 /-- Publishing the tail: the root stamp, then a numeral for an empty chain, the completed chain,
 or the next pending application. -/
@@ -1311,7 +1317,7 @@ private theorem inc_found {W : World} {fs : Proof.Core.Functions} (hc : CoreCont
         · exact inc_publish hc hClsAdd hOpAdd hAuthAdd hOneR hOneBel hOneAllow hOrigR hOrigBel
             hOrigAllow hRootNeu hRootR hRootBel hRootAllow hChain hp01 (hp12.trans hp23) hCur1R
             hScRC1 hURC1 hWhnfRC1
-            (fun bu hbu => by subst hbu; exact Evidence.mono_locals hp23.ghost.locals (hnatPost hNatRes))
+            (fun bu hbu => by subst hbu; exact Evidence.mono_locals hp23.ghost.locals hnatPost.1)
             (fun b hb => hOneO2 ▸ hinc b hb) hs4
         · cases Result.ok_injective hs4
           exact Or.inl ⟨_, _, rfl, G3, hp02.trans hp23, hf⟩
@@ -1602,7 +1608,7 @@ theorem native_operands_step {W : World} {fs : Proof.Core.Functions}
         cases Result.ok_injective hs1
         refine .inr ⟨en2, G2, opt, rfl, hp02, fun x hx => ?_⟩
         subst hx
-        exact fun Δ' hlocals hallow => hl hreserved Δ' hlocals (origin_join_refines_left _ _ Δ' hallow)
+        exact fun Δ' hlocals hallow => hl Δ' hlocals (origin_join_refines_left _ _ Δ' hallow)
     · cases Result.ok_injective hs1
       exact .inl ⟨en2, G2, err, rfl, hp, hfl⟩
     · cases Result.ok_injective hs1
@@ -1640,7 +1646,7 @@ theorem native_operands_step {W : World} {fs : Proof.Core.Functions}
           cases Result.ok_injective hpair
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           exact ⟨G3, hp02.trans hp23, Evidence.mono_locals hp23.ghost.locals (hl x rfl),
-            horigin1 ▸ rightPost hreserved⟩
+            horigin1 ▸ rightPost⟩
 
 #decompose Proof.Core.native_arithmetic.body NatArith.split
   letAt 1 (branch 1 (letAt 2 (branch 1 (letAt 3 (branch 1 (letAt 1 (branch 1 (branch 0 (letAt 9
@@ -2156,6 +2162,12 @@ theorem definition_stepP {W : World} {cl : PureClosures} {own : Option InputId} 
   dsimp only [definitionMember] at hcall
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.definition.member.eq_body] at hcall
   dsimp only at hcall
+  obtain ⟨hidden, _, hcall⟩ := bind_lift_ok hcall
+  by_cases hide : hidden = true
+  · obtain ⟨ret, _⟩ := MBody.evalWith_lift_ok ((evalWith_dite_pos hide).symm.trans hcall)
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective ret)
+    exact ⟨G, EnginePost.refl hinv, trivial⟩
+  replace hcall := (evalWith_dite_neg hide).symm.trans hcall
   obtain ⟨o, ho, hcall⟩ := bind_lift_ok hcall
   cases o with
   | some v =>
@@ -2502,7 +2514,7 @@ private theorem inc_numberP {W : World} {cl : PureClosures} {own : Option InputI
       (core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail × nbe.Engine)}
     (hleg : AllReplies (LegalReply cl own) q)
     (hinv : Inv W G Δ en) (hOneR : ReadsVal (EngineRd en) one vOne) (hOneBel : vOne.Below en.d.val)
-    (hOneAllow : (G.handles.val one).Allows Δ) (hNatRes : NatReservedOK W)
+    (hOneAllow : (G.handles.val one).Allows Δ) (_hNatRes : NatReservedOK W)
     (hs : (IncLoopT.number (en0, root, add, one, cur, pending, stamp_root, e1, c1) (r0, en) val).evalWith cc
       (IncLoopT.number (en0, root, add, one, cur, pending, stamp_root, e1, c1) (r0, en) val).entry q =
         ok (s, qn)) :
@@ -2556,7 +2568,7 @@ private theorem inc_numberP {W : World} {cl : PureClosures} {own : Option InputI
           · cases Result.ok_injective hs5
             cases Result.ok_injective hs4
             cases Result.ok_injective hs
-            exact Or.inl ⟨self3, G3, some b1, rfl, hp3, fun _ h => by cases h; exact hpost hNatRes⟩
+            exact Or.inl ⟨self3, G3, some b1, rfl, hp3, fun _ h => by cases h; exact hpost⟩
 
 /-- The twin publish step (`inc_publish`). -/
 private theorem inc_publishP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
@@ -2710,7 +2722,7 @@ private theorem inc_publishP {W : World} {cl : PureClosures} {own : Option Input
 private theorem inc_foundP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
     (hNatFromWhnf : ∀ q, AllReplies (LegalReply cl own) q →
-      AsNatSpec W (fun en v =>
+      NatFromWhnfSpec W (fun en v =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.nat_from_whnf.index) q (en, v)))
     (hAsNat : ∀ q, AllReplies (LegalReply cl own) q →
       AsNatSpec W (fun en v =>
@@ -2778,7 +2790,7 @@ private theorem inc_foundP {W : World} {cl : PureClosures} {own : Option InputId
         · exact inc_publishP hpre hUnfoldBody hq3 hClsAdd hOpAdd hAuthAdd hOneR hOneBel hOneAllow
             hOrigR hOrigBel hOrigAllow hRootNeu hRootR hRootBel hRootAllow hChain hp01 (hp12.trans hp23)
             hCur1R hScRC1 hURC1 hWhnfRC1
-            (fun bu hbu => by subst hbu; exact Evidence.mono_locals hp23.ghost.locals (hnatPost hNatRes))
+            (fun bu hbu => by subst hbu; exact Evidence.mono_locals hp23.ghost.locals hnatPost.1)
             (fun b hb => hOneO2 ▸ hinc b hb) hs4
         · obtain ⟨hs4v, hq4⟩ := MBody.evalWith_lift_ok hs4
           cases Result.ok_injective hs4v
@@ -2797,7 +2809,7 @@ theorem increment_operand_loop_stepP {W : World} {cl : PureClosures} {own : Opti
       StepSpec W (fun en v wf =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.step.index) q (en, v, wf)))
     (hNatFromWhnf : ∀ q, AllReplies (LegalReply cl own) q →
-      AsNatSpec W (fun en v =>
+      NatFromWhnfSpec W (fun en v =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.nat_from_whnf.index) q (en, v)))
     (hAsNat : ∀ q, AllReplies (LegalReply cl own) q →
       AsNatSpec W (fun en v =>
@@ -3003,7 +3015,7 @@ theorem native_operands_stepP {W : World} {cl : PureClosures} {own : Option Inpu
         cases Result.ok_injective hs1
         refine .inr ⟨en2, G2, opt, rfl, hp02, fun x hx => ?_⟩
         subst hx
-        exact fun Δ' hlocals hallow => hl hreserved Δ' hlocals (origin_join_refines_left _ _ Δ' hallow)
+        exact fun Δ' hlocals hallow => hl Δ' hlocals (origin_join_refines_left _ _ Δ' hallow)
     · obtain ⟨hs1, hq⟩ := MBody.evalWith_lift_ok hs1
       cases Result.ok_injective hs1
       exact ⟨hq ▸ hqCh, .inl ⟨en2, G2, err, rfl, hp, hfl⟩⟩
@@ -3047,7 +3059,7 @@ theorem native_operands_stepP {W : World} {cl : PureClosures} {own : Option Inpu
           cases Result.ok_injective hpair
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
           exact ⟨G3, hp02.trans hp23, Evidence.mono_locals hp23.ghost.locals (hl x rfl),
-            horigin1 ▸ rightPost hreserved⟩
+            horigin1 ▸ rightPost⟩
 
 private theorem native_finish_boolP {W G0 G2 Δ} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     {en en2 en' : nbe.Engine}

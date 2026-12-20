@@ -258,6 +258,8 @@ pub trait Core: 'static {
     fn kernel_omit(&mut self, name: Name);
     /// See `Meta::abandon_commit`.
     fn abandon_commit(&mut self, name: Name);
+    /// A host failure precludes declaration recovery, even when Lean catches the error.
+    fn kernel_internal_failure(&self) -> Option<&str>;
     /// The structured exception of the last declaration the kernel refused, once.
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report>;
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
@@ -316,7 +318,7 @@ pub trait Core: 'static {
     /// views, until `exit_entries` brings the engine's back.
     fn enter_entries(&mut self, simp: &std::rc::Rc<[crate::record::Record]>, defeq_tags: &std::rc::Rc<[(bool, Name)]>,
         other: &[crate::record::Record],
-        instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
+        instances: Option<&std::sync::Arc<crate::info::InstanceViewChange>>,
         hints: Option<&crate::info::UnificationHintView>, reducibility: &[(Name, crate::info::Red)],
     ) -> EntriesSaved;
     /// Bring the engine's entries back, with the records the native run added since `enter_entries`.
@@ -477,6 +479,10 @@ pub trait Core: 'static {
     fn delayed_wb_epoch(&self) -> u64;
     fn has_delayed_writebacks(&self) -> bool;
     fn is_delayed_written_back(&self, mid: u32) -> bool;
+    fn delayed_wb_ancestor(&self, mid: u32, e: Expr) -> Option<u64>;
+    fn compressed_from_epoch(&self, mid: u32, e: Expr) -> Option<u64>;
+    fn assigned_at(&self, mid: u32) -> u64;
+    fn lassigned_at(&self, u: u32) -> u64;
     /// Unique identifier for the current trail state (invariant under path compression).
     fn state_id(&self) -> u64;
     /// Monotonic counter incremented whenever assignments or declarations are undone or overwritten.
@@ -803,7 +809,7 @@ pub struct ImportRoot {
 pub enum EntriesSaved {
     Full {
         entries: crate::meta::localinst::EntriesSnapshot,
-        hints: Option<std::rc::Rc<crate::meta::unification_hint::Overlay>>,
+        hints: Option<std::sync::Arc<crate::meta::unification_hint::Overlay>>,
         xcache: Option<crate::meta::xcache::XCache>,
     },
     SimpOnly,
@@ -840,7 +846,7 @@ impl Core for Meta {
         if let Some((_, sections)) = &self.root_kernels.sources.image
             && let Some(&(i, ..)) = imports.iter().find(|&&(i, ..)| {
                 !sections.iter().any(|&(k, _)| k == self.root_kernels.sources.image_index(i))
-                    && !self.root_kernels.sources.imported.iter().any(|(m, _)| m.index == i)
+                    && !self.root_kernels.sources.imported.iter().any(|(m, _, _)| m.index == i)
             })
         {
             return Err(ImportRootError::NotLoaded(modules.name(i)));
@@ -852,12 +858,13 @@ impl Core for Meta {
         let sources = &self.root_kernels.sources;
         let partial_axioms = crate::build::artifacts::seen_as_axioms(&sources.partial_axioms, modules, &visible);
         let imports: Vec<u32> = imports.iter().map(|&(i, ..)| i).collect();
-        let sections = sources.closure(&imports).into_iter().map(|(module, at)| {
+        let sections = sources.closure(&imports).into_iter().map(|(module, at, from_user_cache)| {
             let partial_axioms = crate::build::artifacts::module_partial_axioms(&sources.partial_axioms, modules, module.index);
-            (crate::kernel::worker::NativeModule { partial_axioms, ..module.clone() }, at.clone())
+            (crate::kernel::worker::NativeModule { partial_axioms, ..module.clone() }, at.clone(), *from_user_cache)
         }).collect();
+        let (expose_all, expose_private_of) = modules.body_visibility(r);
         self.root_kernels.add_root(r, crate::meta::realize::Root {
-            name: self.st.names.display(root), imports, partial_axioms, sections, own_from: self.env.len(),
+            name: self.st.names.display(root), imports, partial_axioms, expose_all, expose_private_of, sections, own_from: self.env.len(),
         });
         Ok(ImportRoot { environment: self.import_root_environment(root), view, order })
     }
@@ -1064,7 +1071,7 @@ impl Core for Meta {
         info.ty = self.st.persist(info.ty).expect("persistent structural type");
         info.value = self.st.persist(info.value).expect("persistent structural value");
         info.module = self.modules.as_ref().and_then(|modules| modules.current).unwrap_or(u32::MAX);
-        self.env.structural.insert(name, info);
+        self.env.tables.structural.insert(name, info);
         self.environment_generation += 1;
     }
     fn register_wf_eqn(&mut self, name: Name, mut info: crate::env::WfEqnInfo) {
@@ -1073,7 +1080,7 @@ impl Core for Meta {
         info.ty = self.st.persist(info.ty).expect("persistent well-founded recursion type");
         info.value = self.st.persist(info.value).expect("persistent well-founded recursion value");
         info.module = self.modules.as_ref().and_then(|modules| modules.current).unwrap_or(u32::MAX);
-        self.env.wf.insert(name, info);
+        self.env.tables.wf.insert(name, info);
         self.environment_generation += 1;
     }
     fn add_const(&mut self, c: Const, export: crate::modules::Exported) {
@@ -1119,7 +1126,7 @@ impl Core for Meta {
                 self.environment_generation += 1;
                 continue;
             }
-            if !self.kernel_pending.contains(&n) && self.kernel.as_mut().is_some_and(|k| k.declared(&self.st, n)) {
+            if !self.kernel_pending.contains(&n) && let Some(kernel) = self.kernel.as_mut() && kernel.try_declared(&self.st, n)? {
                 return Err(format!("{} was dropped with its environment after the kernel declared it", self.st.names.display(n)));
             }
             self.kernel_pending.retain(|&x| x != n);
@@ -1256,6 +1263,9 @@ impl Core for Meta {
         }).collect::<R<Vec<_>>>()?;
         kernel.probe_declarations(&mut self.st, &self.env, &pending, prefix, cs, mutual, limits).map(|_| ()).map_err(crate::meta::Ex::error)
     }
+    fn kernel_internal_failure(&self) -> Option<&str> {
+        self.kernel.as_ref().and_then(|k| k.internal_failure())
+    }
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report> {
         self.kernel.as_mut().and_then(|k| k.take_report())
     }
@@ -1370,7 +1380,7 @@ impl Core for Meta {
     }
     fn enter_entries(&mut self, simp: &std::rc::Rc<[crate::record::Record]>, defeq_tags: &std::rc::Rc<[(bool, Name)]>,
         other: &[crate::record::Record],
-        instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
+        instances: Option<&std::sync::Arc<crate::info::InstanceViewChange>>,
         hints: Option<&crate::info::UnificationHintView>, reducibility: &[(Name, crate::info::Red)],
     ) -> EntriesSaved {
         if self.overlay_entries.is_empty() && self.entry_journals.is_empty()
@@ -1745,6 +1755,18 @@ impl Core for Meta {
     }
     fn is_delayed_written_back(&self, mid: u32) -> bool {
         Meta::is_delayed_written_back(self, mid)
+    }
+    fn delayed_wb_ancestor(&self, mid: u32, e: Expr) -> Option<u64> {
+        Meta::delayed_wb_ancestor(self, mid, e)
+    }
+    fn compressed_from_epoch(&self, mid: u32, e: Expr) -> Option<u64> {
+        Meta::compressed_from_epoch(self, mid, e)
+    }
+    fn assigned_at(&self, mid: u32) -> u64 {
+        Meta::assigned_at(self, mid)
+    }
+    fn lassigned_at(&self, u: u32) -> u64 {
+        Meta::lassigned_at(self, u)
     }
     fn state_id(&self) -> u64 {
         Meta::state_id(self)

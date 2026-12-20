@@ -9,17 +9,22 @@ public import LeapRefinement.Transfer.Twin.NbeViewNode
 public import LeapRefinement.Transfer.Twin.UniverseSubstitute
 public import LeapRefinement.Transfer.Twin.Error
 public import LeapRefinement.Transfer.Twin.LevelStoreWF
+public import LeapRefinement.Host.Twin.Bodies.L000_3
 public import LeapRefinement.Host.Twin.Bodies.L000_4
-public import LeapRefinement.Host.Twin.Bodies.L000_9
+public import LeapRefinement.Host.Twin.Bodies.L001_6
 public import LeapRefinement.Host.Twin.Bodies.L002_1
 public import LeapRefinement.Host.Twin.Bodies.L002_2
-public import LeapRefinement.Host.Twin.Bodies.L003_4
+public import LeapRefinement.Host.Twin.Bodies.L003_1
 public import LeapRefinement.Host.Twin.Bodies.L004_2
-public import LeapRefinement.Host.Twin.Bodies.L005_1
+public import LeapRefinement.Host.Twin.Bodies.L004_3
+public import LeapRefinement.Host.Twin.Bodies.L004_4
 public import LeapRefinement.Host.Twin.Bodies.L005_2
+public import LeapRefinement.Host.Twin.Bodies.L005_3
+public import LeapRefinement.Host.Twin.Bodies.L006_1
 public import LeapRefinement.Host.Twin.Bodies.L006_2
-public import LeapRefinement.Host.Twin.Bodies.L007_1
+public import LeapRefinement.Host.Twin.Bodies.L007_2
 public import LeapRefinement.Host.Twin.Bodies.L008_1
+public import LeapRefinement.Host.Twin.Bodies.L009_0
 
 /-! Additional `nbe.Engine` and `nbe.View` pure-run transfers consumed by the evaluator mutual block. -/
 
@@ -945,6 +950,13 @@ theorem nbe.Engine.absent_arguments_src {self : nbe.Engine} {n : U32} {own : Opt
     nbe.Engine.absent_arguments self n = ok r := by
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.absent_arguments.eq_body] at h
   unfold nbe.Engine.absent_arguments
+  obtain ⟨hidden, hh, h⟩ := body_bind_lift_ok h
+  rw [hh, bind_ok]
+  by_cases hide : hidden = true
+  · simp only [hide, ↓reduceIte]
+    exact (body_lift_ok ((body_dite_pos hide).symm.trans h)).1
+  replace h := (body_dite_neg hide).symm.trans h
+  simp only [hide]
   obtain ⟨v, hv, h⟩ := body_bind_lift_ok h; rw [hv, bind_ok]
   have hvF := engine_view_fields hv
   obtain ⟨o, mid1, hd, h⟩ := body_bind_ok h

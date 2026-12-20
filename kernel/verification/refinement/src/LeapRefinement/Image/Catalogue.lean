@@ -10,8 +10,8 @@ A catalogue description is either
 the materialized list of installed entries (every session and module history) or an acquired
 mapped base with its ordered local updates. The mapped base's declaration lookup is the
 independent evaluator of `Lookup.lean`, read as kernel declarations; local updates are composed by
-the most recent retained update per key. `CatalogueEqAt` and `CatalogueSubAt` replace
-`PhysicalCatalogueEq` and `PhysicalCatalogueSub`, which they are on a materialized description.
+the most recent retained update per key. `CatalogueEqAt` generalizes `PhysicalCatalogueEq`,
+which it reduces to on a materialized description.
 -/
 
 @[expose] public section
@@ -133,13 +133,6 @@ noncomputable def CatalogueEqAt (inp : Kernel.parse.Input) : CatalogueDesc → P
     validOverlayAddresses (mappedBase bytes dir) overlay ∧ ∀ k,
       observe (lookupDeclInMap inp.env.decls k) = evalOverlay (mappedBase bytes dir) overlay k
 
-noncomputable def CatalogueSubAt (inp : Kernel.parse.Input) : CatalogueDesc → Prop
-  | .materialized entries => PhysicalCatalogueSub inp entries
-  | .mapped bytes dir overlay =>
-    validOverlayAddresses (mappedBase bytes dir) overlay ∧ ∀ k,
-      evalOverlay (mappedBase bytes dir) overlay k ≠ .absent →
-      observe (lookupDeclInMap inp.env.decls k) = evalOverlay (mappedBase bytes dir) overlay k
-
 /-! ### Total readback -/
 
 theorem observe_present {α : Type} {r : Result (Option α)} {v : α} :
@@ -163,19 +156,5 @@ theorem observe_absent {α : Type} {r : Result (Option α)} :
     · rename_i hm; exact Result.match.isOk.mp hm
     · cases h
   · intro h; subst h; simp [Result.match.ok]
-
-/-- A mapped description whose overlay view is the materialized list `entries` gives back the
-signed catalogue equation on `entries`. -/
-theorem physicalCatalogueEq_of_mapped {inp : Kernel.parse.Input} {bytes : ByteArray}
-    {dir : Directory} {overlay : List (Update Kernel.env.Decl)} {entries : List InstalledEntry}
-    (h : CatalogueEqAt inp (.mapped bytes dir overlay))
-    (hnd : (entries.map InstalledEntry.key).Nodup)
-    (hview : ∀ k d, evalOverlay (mappedBase bytes dir) overlay k = .present d ↔
-      ∃ e ∈ entries, e.key = k ∧ e.decl = d) :
-    PhysicalCatalogueEq inp entries := by
-  obtain ⟨-, hobs⟩ := h
-  refine ⟨hnd, fun e he => ?_, fun k d hk => ?_⟩
-  · exact observe_present.mp ((hobs e.key).trans ((hview e.key e.decl).mpr ⟨e, he, rfl, rfl⟩))
-  · exact (hview k d).mp ((hobs k).symm.trans (observe_present.mpr hk))
 
 end Leap.Image

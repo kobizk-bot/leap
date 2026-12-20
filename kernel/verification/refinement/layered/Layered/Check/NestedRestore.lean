@@ -546,7 +546,7 @@ private theorem restore_dispatch_node_ok {gL : LitGate}
   have hn' : NestedRestoreAtLit t.scope gL nst pqs := hn.mono hg.2.1
   cases n3 with
   | App a b =>
-    have shape := view_node_cell hview hcell
+    have shape := view_node_cell hg.1.terms.store.packed hg.1.terms.store.extra hview hcell
     subst node
     obtain ⟨ra, rb, rfl, hra, hrb⟩ := raw_inv hcell hre'
     obtain ⟨hst, hv⟩ := restore_pair (inp := { inp with t }) hr .App .app (fun _ _ _ _ _ hx hy => ⟨_, _, rfl, hx, hy⟩)
@@ -555,7 +555,7 @@ private theorem restore_dispatch_node_ok {gL : LitGate}
       ⟨rb, hrb, fun i hi => hfe i (.inr hi), fun hl => hnl (.inr hl)⟩ h
     exact ⟨hst0.trans hst, hv⟩
   | Lam a b =>
-    have shape := view_node_cell hview hcell
+    have shape := view_node_cell hg.1.terms.store.packed hg.1.terms.store.extra hview hcell
     subst node
     obtain ⟨ra, rb, rfl, hra, hrb⟩ := raw_inv hcell hre'
     obtain ⟨hst, hv⟩ := restore_pair (inp := { inp with t }) hr .Lam .lam (fun _ _ _ _ _ hx hy => ⟨_, _, rfl, hx, hy⟩)
@@ -564,7 +564,7 @@ private theorem restore_dispatch_node_ok {gL : LitGate}
       ⟨rb, hrb, fun i hi => hfe i (.inr hi), fun hl => hnl (.inr hl)⟩ h
     exact ⟨hst0.trans hst, hv⟩
   | Pi a b =>
-    have shape := view_node_cell hview hcell
+    have shape := view_node_cell hg.1.terms.store.packed hg.1.terms.store.extra hview hcell
     subst node
     obtain ⟨ra, rb, rfl, hra, hrb⟩ := raw_inv hcell hre'
     obtain ⟨hst, hv⟩ := restore_pair (inp := { inp with t }) hr .Pi .pi (fun _ _ _ _ _ hx hy => ⟨_, _, rfl, hx, hy⟩)
@@ -573,12 +573,12 @@ private theorem restore_dispatch_node_ok {gL : LitGate}
       ⟨rb, hrb, fun i hi => hfe i (.inr hi), fun hl => hnl (.inr hl)⟩ h
     exact ⟨hst0.trans hst, hv⟩
   | Let a b c =>
-    have shape := view_node_cell hview hcell
+    have shape := view_node_cell hg.1.terms.store.packed hg.1.terms.store.extra hview hcell
     subst node
     obtain ⟨ra, rb, rc, rfl, hra, hrb, hrc⟩ := raw_inv hcell hre'
     exact restore_let_ok hr hg hn' hra hrb hrc hfe hnl h
   | Proj nm idx a =>
-    have shape := view_node_cell hview hcell
+    have shape := view_node_cell hg.1.terms.store.packed hg.1.terms.store.extra hview hcell
     subst node
     obtain ⟨ra, rfl, hra⟩ := raw_inv hcell hre'
     obtain ⟨⟨r1, inp1⟩, hr1, h⟩ := bind_eq_ok h
@@ -598,6 +598,54 @@ private theorem restore_dispatch_node_ok {gL : LitGate}
       cases hv
       exact ⟨_, hraw2, hfv, hnlv⟩
   | _ => exact restore_dispatch_other_ok hg hre' hfe hnl h
+
+private theorem restore_loop_lam_val_ok {gL : LitGate}
+    {restore : inductive.Nested → parse.Input → U32 →
+      Result (core.result.Result U32 (error_ast.Error error.Diagnostic) × parse.Input)}
+    {restore_loop : inductive.Nested → parse.Input → U32 → U32 →
+      small_args.Arguments → U32 → Bool → U32 → Bool → U32 → U32 → U32 → U32 →
+      Slice U32 → Slice U32 → core.slice.iter.Iter U32 →
+      Result (core.result.Result U32 (error_ast.Error error.Diagnostic) × parse.Input)}
+    (hr : RestoreSpec gL restore) (hl : RestoreLoopSpec gL restore_loop)
+    {n : inductive.Nested} {inp inp1 inp' : parse.Input} {t : term.Terms} {e f : U32}
+    {args : small_args.Arguments}
+    {n1 : U32} {empty : Bool} {n2 : U32} {empty1 : Bool} {aux nf template template1 nf1 : U32}
+    {s s1 : Slice U32} {iter iter1 : core.slice.iter.Iter U32} {a x body val : U32}
+    {r : core.result.Result U32 (error_ast.Error error.Diagnostic)} {pqs : List (U32 × RawTerm)}
+    (hok : StoreOK inp.t.u.levels inp.t.scope) (hn : NestedRestoreAtLit inp.t.scope gL n pqs)
+    (hargs : ArgsOK args)
+    (harg : ∀ y ∈ argsVal args, RawScopedLit inp.t.scope gL y (paramsF pqs))
+    (hit : ∀ y ∈ sliceRest iter, RawScopedLit inp.t.scope gL y (paramsF pqs))
+    (htm : RawScopedLit inp.t.scope gL template1 (paramsF pqs))
+    (ha : a ∈ sliceRest iter) (hrest : sliceRest iter1 = (sliceRest iter).tail)
+    (hview : scope_backend.Storage.view_node inp.t.scope template1 = Result.ok (.Lam x body))
+    (hr1 : restore n inp a = Result.ok (.Ok val, inp1))
+    (hsub : term.Terms.subst inp1.t body val = Result.ok (nf1, t))
+    (h : restore_loop n { inp1 with t } e f args n1 empty n2 empty1 aux nf template nf1 s s1 iter1 =
+      Result.ok (r, inp')) :
+    RestoreStep inp inp' ∧ ∀ v, r = .Ok v → RawScopedLit inp'.t.scope gL v (paramsF pqs) := by
+  obtain ⟨hst1, hv1⟩ := hr hr1 hok hn (hit a ha)
+  obtain ⟨hok1, hx1, -⟩ := hst1.grow
+  obtain ⟨rt, hrt, hft, hnlt⟩ := htm
+  obtain ⟨node, hcell⟩ := rawTermDenotes_cell hrt
+  have shape := view_node_cell hok.terms.store.packed hok.terms.store.extra hview hcell
+  subst node
+  obtain ⟨rx, ry, rfl, -, hry⟩ := raw_inv hcell hrt
+  obtain ⟨rv, hrv, hfv, hnlv⟩ := hv1 val rfl
+  obtain ⟨hst, hok2, hx2, hraw⟩ := terms_subst_ok hok1 (hry.mono hx1.cells) hrv hsub
+  have hx12 := hx1.trans hx2
+  obtain ⟨hst3, hv3⟩ := hl h hok2 (hn.mono hx12) hargs
+    (fun y hy => (harg y hy).mono hx12 fun _ h => h)
+    (fun y hy => (hit y (sliceRest_tail_mem hrest hy)).mono hx12 fun _ h => h)
+    ⟨_, hraw, fun i hi => by
+      rcases freeIn_substBlock hi with hi | ⟨w, hw, hi⟩
+      · exact hft i (Or.inr hi)
+      · rw [List.mem_singleton.mp hw] at hi; exact hfv i hi,
+    fun hl => by
+      rcases rawHasLit_substBlock hl with hl | ⟨w, hw, hl⟩
+      · exact hnlt (.inr hl)
+      · rw [List.mem_singleton.mp hw] at hl; exact hnlv hl⟩
+  exact ⟨(hst1.trans (RestoreStep.terms ⟨hok2, hx2, hst⟩)).trans hst3, hv3⟩
 
 private theorem restore_ok_lit (gL : LitGate) (recmap : Slice (U32 × U32)) :
     RestoreSpec gL fun nst inp e => inductive.Nested.restore nst inp e recmap := by
@@ -636,7 +684,7 @@ private theorem restore_ok_lit (gL : LitGate) (recmap : Slice (U32 × U32)) :
     dsimp only at h
     obtain ⟨⟨f, args⟩, hsp, h⟩ := bind_eq_ok h
     obtain ⟨re, hre, hfe, hnl⟩ := he
-    obtain ⟨hargs, -, hargsR⟩ := terms_spine_spec hre hsp
+    obtain ⟨hargs, -, hargsR⟩ := terms_spine_spec hok.terms.store.packed hok.terms.store.extra hre hsp
     have hargS : ∀ x ∈ argsVal args, RawScopedLit inp.t.scope gL x (paramsF pqs) := fun x hx => by
       obtain ⟨y, hy, hxy⟩ := List.Forall₂.mem_left hargsR hx
       exact ⟨y, hxy, fun i hi => hfe i (freeIn_spine_arg hy hi), fun hl => hnl (rawHasLit_spine_arg hy hl)⟩
@@ -697,7 +745,7 @@ private theorem restore_ok_lit (gL : LitGate) (recmap : Slice (U32 × U32)) :
                     rwa [slice_iter_rest hi4] at this
                   obtain ⟨rb, hrb, hfb, hnlb⟩ := hn.2.2.2.2 _ hmem
                   obtain ⟨⟨f1, args1⟩, hsp1, hs3⟩ := bind_eq_ok hs3
-                  obtain ⟨hargs1, -, hargsR1⟩ := terms_spine_spec hrb hsp1
+                  obtain ⟨hargs1, -, hargsR1⟩ := terms_spine_spec hok.terms.store.packed hok.terms.store.extra hrb hsp1
                   obtain ⟨_, -, hs3⟩ := bind_eq_ok hs3
                   obtain ⟨n3, -, hs3⟩ := bind_eq_ok hs3
                   cases n3 with
@@ -799,46 +847,29 @@ private theorem restore_ok_lit (gL : LitGate) (recmap : Slice (U32 × U32)) :
       cases Result.ok_injective hs3
       obtain ⟨n3, hview, hs2⟩ := bind_eq_ok hs2
       obtain ⟨s4, hs4, hs2⟩ := bind_eq_ok hs2
+      have hs42 : s4 = s2 := by cases s4 <;> exact Result.ok_injective hs2
+      subst hs42
       cases n3 with
       | Lam x body =>
         obtain ⟨⟨r1, inp1⟩, hr1, hs4⟩ := bind_eq_ok hs4
-        obtain ⟨hst1, hv1⟩ := hr hr1 hok hn (hit a ha)
-        obtain ⟨hok1, hx1, -⟩ := hst1.grow
         cases r1 with
         | Ok val =>
           obtain ⟨⟨nf1, t⟩, hsub, hs4⟩ := bind_eq_ok hs4
-          cases Result.ok_injective hs4
-          cases Result.ok_injective hs2
+          rw [← Result.ok_injective hs4] at h
           dsimp only at h
-          obtain ⟨rt, hrt, hft, hnlt⟩ := htm
-          obtain ⟨node, hcell⟩ := rawTermDenotes_cell hrt
-          have shape := view_node_cell hview hcell
-          subst node
-          obtain ⟨rx, ry, rfl, -, hry⟩ := raw_inv hcell hrt
-          obtain ⟨rv, hrv, hfv, hnlv⟩ := hv1 val rfl
-          obtain ⟨hst, hok2, hx2, hraw⟩ := terms_subst_ok hok1 (hry.mono hx1.cells) hrv hsub
-          have hx12 := hx1.trans hx2
-          obtain ⟨hst3, hv3⟩ := hl h hok2 (hn.mono hx12) hargs
-            (fun y hy => (harg y hy).mono hx12 fun _ h => h)
-            (fun y hy => (hit y (sliceRest_tail_mem hrest hy)).mono hx12 fun _ h => h)
-            ⟨_, hraw, fun i hi => by
-              rcases freeIn_substBlock hi with hi | ⟨w, hw, hi⟩
-              · exact hft i (Or.inr hi)
-              · rw [List.mem_singleton.mp hw] at hi; exact hfv i hi,
-            fun hl => by
-              rcases rawHasLit_substBlock hl with hl | ⟨w, hw, hl⟩
-              · exact hnlt (.inr hl)
-              · rw [List.mem_singleton.mp hw] at hl; exact hnlv hl⟩
-          exact ⟨(hst1.trans (RestoreStep.terms ⟨hok2, hx2, hst⟩)).trans hst3, hv3⟩
+          exact restore_loop_lam_val_ok (e := e) (f := f) (n1 := n1) (empty := empty)
+            (n2 := n2) (empty1 := empty1) (aux := aux) (nf := nf) (template := template) (s := s) (s1 := s1)
+            hr hl hok hn hargs harg hit htm ha hrest hview hr1 hsub h
         | Err e1 =>
-          cases Result.ok_injective hs4
-          cases Result.ok_injective hs2
+          obtain ⟨hst1, _⟩ := hr hr1 hok hn (hit a ha)
+          rw [← Result.ok_injective hs4] at h
+          dsimp only at h
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           exact ⟨hst1, fun v hv => by cases hv⟩
       | _ =>
         obtain ⟨e1, -, hs4⟩ := bind_eq_ok hs4
-        cases Result.ok_injective hs4
-        cases Result.ok_injective hs2
+        rw [← Result.ok_injective hs4] at h
+        dsimp only at h
         exact restore_loop_inr_ok hok h
 
 /-! ### Restoring the recursors -/
@@ -929,12 +960,12 @@ private theorem restore_binders_loop_lit (gL : LitGate) (recmap : Slice (U32 × 
       exact ⟨(RestoreStep.terms ⟨hok1, hx1, hst⟩).trans hst2, hv2⟩
     cases n1 with
     | Lam x b =>
-      have hshape := view_node_cell hview hcell
+      have hshape := view_node_cell hok.terms.store.packed hok.terms.store.extra hview hcell
       subst node
       obtain ⟨rx, rb, rfl, -, hrb⟩ := raw_inv hcell hre
       exact step b rb (Result.ok_injective hs1).symm hrb (fun j hj => hfe j (.inr hj)) (fun hl => hnl (.inr hl))
     | Pi x b =>
-      have hshape := view_node_cell hview hcell
+      have hshape := view_node_cell hok.terms.store.packed hok.terms.store.extra hview hcell
       subst node
       obtain ⟨rx, rb, rfl, -, hrb⟩ := raw_inv hcell hre
       exact step b rb (Result.ok_injective hs1).symm hrb (fun j hj => hfe j (.inr hj)) (fun hl => hnl (.inr hl))

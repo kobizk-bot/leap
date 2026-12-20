@@ -1,5 +1,6 @@
 //! Scope commands and declarations (Lean's `Command.lean`, `MutualDef.lean`).
 use crate::core::Core;
+use std::sync::Arc;
 use super::{Elab, OpenDecl, Postpone};
 use super::predef::ComputeKind;
 use crate::expr::{E, Expr, BI};
@@ -151,7 +152,7 @@ struct BranchModifiers {
 }
 
 impl BranchBodyInputs {
-    fn capture(inputs: DeclBodyInputs, m: &crate::meta::Meta, source: &std::rc::Rc<str>) -> Self {
+    fn capture(inputs: DeclBodyInputs, m: &crate::meta::Meta, source: &Arc<str>) -> Self {
         let DeclBodyInputs {
             kind, decl, val, decl_id, decl_name, unsafe_, header, ty, ty_stx, saved,
             header_ids, bfvars, body_lctx, used_for_thm, var_ids, fun_local, termination,
@@ -263,7 +264,7 @@ mod branch_body_tests {
             modifiers: super::super::predef::Modifiers::default(),
             fork: true,
         };
-        let packet = BranchBodyInputs::capture(inputs, &source, &std::rc::Rc::from(""));
+        let packet = BranchBodyInputs::capture(inputs, &source, &Arc::from(""));
         let mut target = crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
         target.st.names.of("other.first");
         let copied = packet.replay(&mut target);
@@ -402,7 +403,7 @@ impl<C: Core> Elab<C> {
         let ns = if rooted {
             let prefix = self.m.st_ref().names.prefix(base);
             self.m.st().names.strip_prefix(root, prefix).expect("root-qualified declaration")
-        } else { self.scope.ns };
+        } else { self.command.scope.ns };
         if let Some(s) = self.m.st_ref().names.last_str(ns).map(str::to_owned) {
             let q = self.m.n(&s);
             Ok(self.m.st().names.append(q, short))
@@ -424,7 +425,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `finishElab` disables private exports after elaborating theorem headers.
     pub(super) fn disable_private_decl_exports(&mut self) {
         if self.m.opts().private_in_public {
-            self.scope.options.push(("backward.privateInPublic".into(), "false".into()));
+            self.command.scope.options.push(("backward.privateInPublic".into(), "false".into()));
             self.m.opts_mut().private_in_public = false;
         }
     }
@@ -577,12 +578,27 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// Lean's `realizeConst` keyed on `key`: `realize` runs with a declaration name generator of its own under `key`,
-    /// re-privatized under this module when private (`withDeclNameForAuxNaming`) and the context's options; unless the branch has `key` already (`realizes`), it
-    /// runs on a branch (`wrapAsyncAsSnapshot`), which forks the caller's generator (`mkChild`), its index moving past
-    /// one. What it logs is reported in a snapshot task of the command's (`realizeAndReport`).
-    pub(in crate::elab) fn realize_const<T>(&mut self, owner: Name, key: Name, realize: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
-        let fresh = self.realizes(key);
+    /// Lean's `realizeConst` keyed on `key`: if `key` is already on this branch (`!realizes`), returns without running
+    /// `realize` (recording any memoized realization as replayed and restoring held entries); if `key` is off-branch or
+    /// hidden in a rolled-back Lean `Core.State` but already memoized, replays the memoized realization and advances
+    /// `aux_name_idx` without re-running `realize`; otherwise runs `realize` on a branch (`wrapAsyncAsSnapshot`) with
+    /// its own declaration name generator under `key`, re-privatized under this module when private
+    /// (`withDeclNameForAuxNaming`) and the context's options, advancing the caller's generator index by one. What it
+    /// logs is reported in a snapshot task of the command's (`realizeAndReport`).
+    pub(in crate::elab) fn realize_const(&mut self, owner: Name, key: Name, realize: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
+        if !self.realizes(key) {
+            if let Some(made) = self.memoized_realization(key).map(|r| r.consts.clone()) {
+                self.replayed.extend(made.iter().copied());
+                for &n in made.iter() {
+                    self.restore_held_realization(n);
+                }
+            }
+            return Ok(());
+        }
+        if self.m.find(key).is_some() && self.memoized_realization(key).is_some() {
+            self.replay_found_realization(key);
+            return Ok(());
+        }
         // A realization starts outside the enclosing equation generator's local override.
         let suppressed = std::mem::take(&mut self.suppress_tactic_hygiene);
         // Its environment is the one the declaration enabled realizations in (`enableRealizationsForConst`), public
@@ -605,7 +621,7 @@ impl<C: Core> Elab<C> {
         let (mcap, acap) = if imported_owner {
             (0, 0)
         } else {
-            self.realization_snap.get(&owner).map_or((matchers, aux_lemmas), |&(m, a)| (m.min(matchers), a.min(aux_lemmas)))
+            self.command.realization_offsets.get(&owner).map_or((matchers, aux_lemmas), |&(m, a)| (m.min(matchers), a.min(aux_lemmas)))
         };
         let prev_mskip = std::mem::replace(&mut self.realization_matcher_skip, (mcap, matchers));
         let prev_askip = std::mem::replace(&mut self.realization_aux_lemma_skip, (acap, aux_lemmas));
@@ -626,7 +642,7 @@ impl<C: Core> Elab<C> {
         if imported_owner {
             self.realization_local_consts = prev_local;
         }
-        if fresh && r.is_ok()
+        if r.is_ok()
             && let Err(x) = self.commit_realization_aux(&start)
         {
             r = Err(x);
@@ -634,32 +650,21 @@ impl<C: Core> Elab<C> {
         self.branch_realized = saved_branch;
         self.realization_matcher_skip = prev_mskip;
         self.realization_aux_lemma_skip = prev_askip;
-        let fresh_made = if fresh && r.is_ok() {
-            self.memoize_realization(key, start);
-            let made = self.realized_by[&key].consts.clone();
+        let fresh_made = if r.is_ok() {
+            self.memoize_realization(key, start, None);
+            let made = self.command.realized_by[&key].consts.clone();
             for &n in made.iter() { self.note_realization_owner(n, owner); }
             self.bind_native_realization(&made);
             Some(made)
         } else {
             None
         };
-        let replayed = if fresh { None } else { self.realized_by.get(&key).map(|r| r.consts.clone()) };
-        if let Some(made) = &replayed {
-            self.replayed.extend(made.iter().copied());
-        }
         self.truncate_module_lists(self.aux_decls.len(), aux_lemmas, matchers);
         self.suppress_tactic_hygiene = suppressed;
         self.m.leave_view(view);
         self.set_exporting(exporting);
-        if fresh {
-            self.merge_realized(key, fresh_made.as_deref().unwrap_or_default());
-            self.aux_name_idx += 1;
-        }
-        // The memoized realization replayed here: one a branch the environment left made is the module's again,
-        // whether a Lean caller or the native elaborator asked.
-        for &n in replayed.iter().flat_map(|made| made.iter()) {
-            self.restore_held_realization(n);
-        }
+        self.merge_realized(key, fresh_made.as_deref().unwrap_or_default());
+        self.aux_name_idx += 1;
         r
     }
 
@@ -832,7 +837,9 @@ impl<C: Core> Elab<C> {
     ) -> Option<crate::env::Const> {
         use crate::env::{Const, Kind};
         let mut try_axiom = |me: &mut Self, a: &Const| {
+            if me.m.kernel_internal_failure().is_some() { return None }
             if check(me, a).is_ok() { return Some(true) }
+            if me.m.kernel_internal_failure().is_some() { return None }
             (!me.m.take_kernel_report().is_some_and(|r| r.exhausted())).then_some(false)
         };
         if let Some(a) = at_type && try_axiom(self, &a)? {
@@ -881,6 +888,7 @@ impl<C: Core> Elab<C> {
         };
         let axiom = if exhausted { None } else { self.add_as_axiom(&names, at_type, limits) };
         let Some(axiom) = axiom else {
+            if let Some(reason) = self.m.kernel_internal_failure() { return Err(crate::meta::Ex::error(reason)); }
             // addConstAsync commits preliminary information before checking.
             // Nothing from a failed recovery belongs in the module artifact.
             let (c, export) = decls.into_iter().next().expect("singleton declaration");
@@ -921,7 +929,7 @@ impl<C: Core> Elab<C> {
         Ok(match kind {
             DeclKind::Abbrev => true,
             DeclKind::Instance => !self.m.is_prop(ty)?,
-            DeclKind::Def => self.scope.expose && (modifiers.compute_kind != ComputeKind::Meta || self.scope.meta),
+            DeclKind::Def => self.command.scope.expose && (modifiers.compute_kind != ComputeKind::Meta || self.command.scope.meta),
             DeclKind::Theorem | DeclKind::Opaque => false,
         })
     }
@@ -1022,13 +1030,16 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             match self.m.st_ref().get(e) {
-                // A height override first (`defHeightOverrideExt`).
-                E::Const(c, _) if self.height_overrides.contains_key(&c) => h = h.max(self.height_overrides[&c]),
-                E::Const(c, _) if self.target_height.is_some_and(|(t, _)| t == c) => h = h.max(self.target_height.unwrap().1),
-                // `getMaxHeight` reads the environment as the declaration's context sees it: when exporting, a
-                // definition whose body is not exposed is an axiom.
-                E::Const(c, _) if !self.exporting() || self.has_exposed_body(c) => {
-                    if let Some(crate::env::Kind::Def { hints: crate::env::Hints::Regular(k), .. }) = self.m.const_kind(c) {
+                E::Const(c, _) => {
+                    // A height override takes precedence over the current target and
+                    // the definition visible in the declaration's exporting context.
+                    if let Some(&height) = self.command.definitions.height_overrides.get(&c) {
+                        h = h.max(height);
+                    } else if let Some((_, height)) = self.target_height.filter(|&(t, _)| t == c) {
+                        h = h.max(height);
+                    } else if (!self.exporting() || self.has_exposed_body(c))
+                        && let Some(crate::env::Kind::Def { hints: crate::env::Hints::Regular(k), .. }) = self.m.const_kind(c)
+                    {
                         h = h.max(*k);
                     }
                 }
@@ -1053,7 +1064,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn lint_open_namespace(&mut self, id: &Syntax, resolved: &[Name]) -> R<()> {
-        if !super::lean_meta::in_file_build() || self.scope.ns.is_anon()
+        if !super::lean_meta::in_file_build() || self.command.scope.ns.is_anon()
             || !matches!(id.head_info(), Some(crate::syntax::Info::Orig { .. }))
         {
             return Ok(());
@@ -1070,7 +1081,7 @@ impl<C: Core> Elab<C> {
                 let resolved = self.resolve_namespace_id(id)?;
                 self.lint_open_namespace(id, &resolved)?;
                 for ns in resolved {
-                    std::rc::Rc::make_mut(&mut self.scope.opens).push(OpenDecl::Simple(ns, Vec::new()));
+                    std::sync::Arc::make_mut(&mut self.command.scope.opens).push(OpenDecl::Simple(ns, Vec::new()));
                     self.scope_open(ns);
                 }
             }
@@ -1089,7 +1100,7 @@ impl<C: Core> Elab<C> {
             for id in o.arg(2).args() {
                 if let Some(x) = id.ident_name() {
                     let full = self.resolve_name_using_namespaces(&nss, id)?;
-                    std::rc::Rc::make_mut(&mut self.scope.opens).push(OpenDecl::Explicit(x, full));
+                    std::sync::Arc::make_mut(&mut self.command.scope.opens).push(OpenDecl::Explicit(x, full));
                 }
             }
         } else if k == self.k.open_hiding {
@@ -1103,7 +1114,7 @@ impl<C: Core> Elab<C> {
                 }
             }
             let hidden: Vec<Name> = o.arg(2).args().iter().filter_map(|i| i.ident_name()).collect();
-            std::rc::Rc::make_mut(&mut self.scope.opens).push(OpenDecl::Simple(ns, hidden));
+            std::sync::Arc::make_mut(&mut self.command.scope.opens).push(OpenDecl::Simple(ns, hidden));
             self.scope_open(ns);
         } else if k == self.k.open_renaming {
             let id = o.arg(0);
@@ -1114,7 +1125,7 @@ impl<C: Core> Elab<C> {
                     // `resolveId`: the declaration `ns ++ from`, or what it resolves to (an alias).
                     let to = item.arg(2).ident_name().unwrap_or(Name::ANON);
                     let full = self.resolve_name_using_namespaces(&[ns], &item.arg(0))?;
-                    std::rc::Rc::make_mut(&mut self.scope.opens).push(OpenDecl::Explicit(to, full));
+                    std::sync::Arc::make_mut(&mut self.command.scope.opens).push(OpenDecl::Explicit(to, full));
                 }
             }
         }
@@ -1273,10 +1284,10 @@ impl<C: Core> Elab<C> {
                     if self.in_file {
                         self.with_ref(ident, |me| me.lean_meta_erase_attribute(decl, attr, ident))?;
                     } else {
-                        self.scope.simproc_erasures.push((decl, true), self.m.local_entry_layer());
+                        self.command.scope.simproc_erasures.push((decl, true), self.m.local_entry_layer());
                     }
                 } else {
-                    let (simp, depth) = (self.m.n("simp"), self.scopes.len());
+                    let (simp, depth) = (self.m.n("simp"), self.command.scopes.len());
                     let origins = self.with_simp_scope(|scope| self.m.simp_set(simp).and_then(|s| s.erase_origins(decl, scope)));
                     if let Some(origins) = origins {
                         self.m.erase_simp(simp, origins, depth);
@@ -1377,7 +1388,7 @@ impl<C: Core> Elab<C> {
         let Some((mut binder_ids, bi)) = self.typeless_binder(binder) else { return Ok(vec![binder.clone()]) };
         let contains = |ids: &[Syntax], id: &Syntax| id.is_ident() && ids.iter().any(|i| i.ident_name() == id.ident_name());
         let initial = binder_ids.len();
-        let decls = self.scope.var_decls.clone();
+        let decls = self.command.scope.var_decls.clone();
         let mut new_rev: Vec<Syntax> = Vec::new();
         let mut modified = false;
         // In reverse, to respect shadowing.
@@ -1425,7 +1436,7 @@ impl<C: Core> Elab<C> {
                                 };
                                 // The new binder elaborated, to make sure it is valid as instance implicit.
                                 let b = self.single_binder(id, bi, Some(t));
-                                let mut vars = self.scope.vars.clone();
+                                let mut vars = self.command.scope.vars.clone();
                                 self.add_variable(&mut vars, &b)?;
                                 let saved = self.save_elab();
                                 let before = self.aux_decls.len();
@@ -1452,7 +1463,7 @@ impl<C: Core> Elab<C> {
         }
         if modified {
             new_rev.reverse();
-            self.scope.var_decls = new_rev;
+            self.command.scope.var_decls = new_rev;
         }
         if binder_ids.len() == initial {
             return Ok(vec![binder.clone()]);
@@ -1609,14 +1620,14 @@ impl<C: Core> Elab<C> {
         };
         let header_ref = self.header_ref(&d);
         self.check_not_section_var(&header_ref, self.decl_short)?;
-        self.level_names = self.scope.univs.clone();
+        self.level_names = self.command.scope.univs.clone();
 
         let mods = stx.arg(0);
         let mut attrs = self.elab_attr_instances(mods.arg(1).arg(0).arg(1).args())?;
         if !self.in_example {
             self.mark_defeq_syntax(&val, &mut attrs);
         }
-        self.m.set_reducibility_scope(self.scope.red_scope.shared());
+        self.m.set_reducibility_scope(self.command.scope.red_scope.shared());
         let termination = self.termination_hints(&val)?;
         let modifiers = super::predef::Modifiers {
             compute_kind: self.decl_compute_kind(&mods, kind),
@@ -1629,10 +1640,10 @@ impl<C: Core> Elab<C> {
         // Lean's `elabMutualDef` tags a `meta` or `noncomputable` definition before elaborating it.
         self.mark_compute_kind(self.decl_name, modifiers.compute_kind);
         let abbrev = matches!(kind, DeclKind::Abbrev);
-        let private_exports = (kind == DeclKind::Theorem && self.m.opts().private_in_public).then(|| self.scope.options.clone());
+        let private_exports = (kind == DeclKind::Theorem && self.m.opts().private_in_public).then(|| self.command.scope.options.clone());
         let r = self.elab_decl_core(kind, &d, &sig, &val, unsafe_, vars, &decl_id, termination, modifiers);
         if let Some(options) = private_exports {
-            self.scope.options = options;
+            self.command.scope.options = options;
             self.m.opts_mut().private_in_public = true;
         }
         // `mkDefViewOfAbbrev`'s `@[inline]`, an attribute after the declaration's own.
@@ -1755,7 +1766,7 @@ impl<C: Core> Elab<C> {
 
     /// `Term.expandDeclId` under `reference`: no section variable has the declaration's short name `short`.
     pub(super) fn check_not_section_var(&mut self, reference: &Syntax, short: Name) -> R<()> {
-        if !self.scope.vars.iter().any(|v| v.name == short) {
+        if !self.command.scope.vars.iter().any(|v| v.name == short) {
             return Ok(());
         }
         let msg = format!("invalid declaration name `{}`, there is a section variable with the same name", self.m.st_ref().names.display(short));
@@ -1869,7 +1880,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn with_section_vars<T>(&mut self, vars: &[Var], f: impl FnOnce(&mut Self, Vec<Expr>) -> R<T>) -> R<T> {
         let auto_implicit = self.m.opts().auto_implicit;
         // Under `elabDeclaration`'s `withExporting (isExporting := scope.isPublic)`, before the declaration's own view.
-        let (var_fvars, var_autos) = self.with_exporting(self.scope.public, |me| me.elab_section_vars(vars, vars.len()))?;
+        let (var_fvars, var_autos) = self.with_exporting(self.command.scope.public, |me| me.elab_section_vars(vars, vars.len()))?;
         let depth = if auto_implicit { var_autos.len() + 1 } else { 0 };
         self.with_section_depth(depth, |me| {
             let var_fvars = me.add_auto_bound_inferring_names(var_autos, var_fvars, &mut [])?;
@@ -2401,7 +2412,7 @@ impl<C: Core> Elab<C> {
         let stx = modifiers.arg(4);
         if stx.has_atom("noncomputable") {
             ComputeKind::Noncomputable
-        } else if stx.has_atom("meta") || self.scope.meta && kind != DeclKind::Theorem && !self.in_example {
+        } else if stx.has_atom("meta") || self.command.scope.meta && kind != DeclKind::Theorem && !self.in_example {
             ComputeKind::Meta
         } else {
             ComputeKind::Regular
@@ -2423,7 +2434,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `markMeta`: `n` is a `meta` declaration from now on (the compiler sees it), recorded for its importers.
     pub(in crate::elab) fn mark_meta(&mut self, n: Name) {
-        if self.marked_meta.insert(n) {
+        if self.command.marked_meta.insert(n) {
             let rec = crate::record::Record::Tag(crate::record::Tag::Meta, n);
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
@@ -2455,7 +2466,7 @@ impl<C: Core> Elab<C> {
 
     /// `PreDefinition.compileDecl` reports failures in a noncomputable section only for meta declarations.
     pub(super) fn compile_predefinition(&mut self, names: &[Name]) {
-        let errors = if self.scope.noncomputable { super::CompileErrors::MetaOnly } else { super::CompileErrors::Report };
+        let errors = if self.command.scope.noncomputable { super::CompileErrors::MetaOnly } else { super::CompileErrors::Report };
         self.queue_compile(names.to_vec(), errors);
     }
 
@@ -2734,7 +2745,7 @@ impl<C: Core> Elab<C> {
         for &id in vars.iter().filter(|id| included.contains(id)) {
             let decl = self.m.fdecl(id);
             let ty = decl.ty;
-            if self.scope.includes.contains(&decl.name) { used.push(id); }
+            if self.command.scope.includes.contains(&decl.name) { used.push(id); }
             used.extend(self.fvars_of(ty));
         }
         let mut unused = Vec::new();
@@ -2766,12 +2777,12 @@ impl<C: Core> Elab<C> {
         let mut used = self.fvars_of(header);
         let names: rustc_hash::FxHashMap<_, _> = self.section_fvars.iter().map(|&(uid, e)| (self.m.fvar_id(e), uid)).collect();
         for &id in var_ids {
-            if names.get(&id).is_some_and(|uid| self.scope.includes.contains(uid)) && !used.contains(&id) {
+            if names.get(&id).is_some_and(|uid| self.command.scope.includes.contains(uid)) && !used.contains(&id) {
                 used.push(id);
             }
         }
         self.add_dependencies(&mut used);
-        let is_omitted = |me: &Self, id: u32| names.get(&id).is_some_and(|uid| me.scope.omits.contains(uid));
+        let is_omitted = |me: &Self, id: u32| names.get(&id).is_some_and(|uid| me.command.scope.omits.contains(uid));
         for &id in &used {
             if is_omitted(self, id) {
                 let var = self.m.st().fvar(id);
@@ -2959,4 +2970,61 @@ fn auto_bound_suffix_ok(s: &str) -> bool {
     s.chars().skip(1).all(|c| {
         c.is_ascii_digit() || ('₀'..='₉').contains(&c) || (('ₐ'..='ₜ').contains(&c) && c != 'ₔ') || ('ᵢ'..='ᵪ').contains(&c) || c == '_' || c == '\''
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::{Block, Const, Env, Kind, Store};
+    use crate::meta::Meta;
+
+    #[test]
+    fn realize_const_replay_preserves_memo_and_advances_aux_name_idx() {
+        let mut st = Store::empty();
+        let owner = st.names.of("M.f");
+        let key = st.names.of("M.f.splitter");
+        let prop = st.prop();
+        let mut env = Env::new(vec![]);
+        env.push(Const { name: owner, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false });
+        let mut e = Elab::new(Meta::new(st, env, Default::default()));
+        e.in_file = true;
+        e.enable_realizations(owner);
+        e.async_branch = true;
+        e.async_proof = true;
+        e.aux_name_idx = 1;
+
+        // First realization creates `key`, memoizes it, and advances `aux_name_idx` from 1 -> 2.
+        e.realize_const(owner, key, |me| {
+            let ty = me.m.st().prop();
+            let c = Const { name: key, lparams: vec![], ty, kind: Kind::Thm { value: ty.into(), all: Block::Alone }, unsafe_: false };
+            me.add_realized_const(owner, c)
+        }).unwrap();
+        assert_eq!(e.aux_name_idx, 2);
+        assert_eq!(e.memoized_realization(key).map(|r| r.consts.as_ref()), Some(&[key][..]));
+
+        // Simulate switching to another branch where `key` is still in `m` (async-realized off-branch).
+        e.branch_realized.clear();
+        assert!(e.m.find(key).is_some());
+        assert!(!e.contains_on_branch(key));
+
+        // Replaying via `realize_const` must advance `aux_name_idx` (2 -> 3), preserve `realized_by[key]`,
+        // skip re-executing the closure, and not advance again once `key` is on-branch.
+        e.realize_const(owner, key, |_| panic!("memoized realization replay must not re-run closure")).unwrap();
+        assert_eq!(e.aux_name_idx, 3);
+        assert_eq!(e.memoized_realization(key).map(|r| r.consts.as_ref()), Some(&[key][..]));
+        assert!(e.contains_on_branch(key));
+
+        e.realize_const(owner, key, |_| panic!("on-branch realization must not re-run closure")).unwrap();
+        assert_eq!(e.aux_name_idx, 3);
+
+        // Speculative `save_env`/`restore_env` (e.g. `realize_eqn_types` via `without_modifying_env`)
+        // must not leak replayed realizations into `self.replayed`.
+        e.replayed.clear();
+        let saved = e.save_env();
+        e.branch_realized.clear();
+        e.realize_const(owner, key, |_| panic!("speculative replay must not re-run closure")).unwrap();
+        assert_eq!(e.replayed, vec![key]);
+        e.restore_env(&saved);
+        assert!(e.replayed.is_empty());
+    }
 }

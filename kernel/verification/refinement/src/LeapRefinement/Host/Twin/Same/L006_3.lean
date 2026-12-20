@@ -4,31 +4,30 @@ module
 public import LeapRefinement.Host.Twin.Bodies.L006_3
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
+public import LeapRefinement.Host.Twin.Same.L000_5
 public import LeapRefinement.Host.Twin.Same.L000_7
-public import LeapRefinement.Host.Twin.Same.L002_5
+public import LeapRefinement.Host.Twin.Same.L002_4
 public import LeapRefinement.Host.Twin.Same.L003_5
-public import LeapRefinement.Host.Twin.Same.L003_6
 public import LeapRefinement.Host.Twin.Same.L004_5
-public import LeapRefinement.Host.Twin.Same.L004_6
-public import LeapRefinement.Host.Twin.Same.L005_2
-public import LeapRefinement.Host.Twin.Same.L005_3
 public import LeapRefinement.Host.Twin.Same.L005_4
 public import LeapRefinement.Host.Twin.Same.L005_5
+public import LeapRefinement.Host.Twin.Same.L005_6
+public import LeapRefinement.Host.Twin.Same.L005_7
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.Input.new_root
-derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.Input.release_checking_memory
-derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.artifact.arena.Encoder.address_literal_support
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.artifact.arena.Encoder.term_key
 derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.artifact.decls.BlockReader.read_block_loop0_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.artifact.decls.BlockReader.term
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.artifact.decls.valid_universes
 derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.artifact.decls.validate_rules
 derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.artifact.io.bootstrap.decode_bootstrap_registry_loop0_loop0
-derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.reorder_jobs_loop1
-derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.views.Input.check_quotient_members_loop
-derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.views.Input.quotient_member
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.query.check_levels
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.reorder_jobs_loop1_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.views.Input.check_quotient_bucket
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.views.Input.quotient_member_among
 derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.views.Input.register_installed_loop2
 derive_same_for LeapRefinement.Host.Twin.Bodies.L006_3 Kernel.parse.views.Input.restore_partial_definitions
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L006_3

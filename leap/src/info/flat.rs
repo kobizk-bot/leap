@@ -3,7 +3,6 @@
 
 use std::io::Write;
 use std::path::Path;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use rustc_hash::{FxBuildHasher, FxHashMap};
@@ -383,6 +382,7 @@ struct InfoTail {
     monotone_lemmas: im::Vector<(Name, Vec<Key>, u32)>,
     unification_hints: UnificationHints,
     congr_thms: SharedMap<Name, Vec<(CongrThm, u32)>>,
+    method_specs: SharedMap<Name, super::MethodSpecsAttr>,
 }
 
 #[inline(always)]
@@ -1371,7 +1371,7 @@ struct ZygoteNameSet {
 #[derive(Clone, Default)]
 pub struct InfoNameSet {
     mapped: Option<(FlatInfo, usize)>,
-    zygote: Option<Rc<ZygoteNameSet>>,
+    zygote: Option<Arc<ZygoteNameSet>>,
     zygote_ver: u64,
     changes: im::HashMap<Name, bool, FxBuildHasher>,
     bloom: u64,
@@ -1381,7 +1381,7 @@ pub struct InfoNameSet {
 
 pub struct InfoNameSetIdentity {
     mapped_base: Option<(std::sync::Weak<FlatInfoInner>, usize)>,
-    zygote_base: Option<std::rc::Weak<ZygoteNameSet>>,
+    zygote_base: Option<std::sync::Weak<ZygoteNameSet>>,
     zygote_ver: u64,
     changes: im::HashMap<Name, bool, FxBuildHasher>,
     len: usize,
@@ -1408,7 +1408,7 @@ impl InfoNameSet {
     pub fn identity(&self) -> InfoNameSetIdentity {
         InfoNameSetIdentity {
             mapped_base: self.mapped.as_ref().map(|(flat, idx)| (Arc::downgrade(&flat.0), *idx)),
-            zygote_base: self.zygote.as_ref().map(Rc::downgrade),
+            zygote_base: self.zygote.as_ref().map(Arc::downgrade),
             zygote_ver: self.zygote_ver,
             changes: self.changes.clone(),
             len: self.len,
@@ -1429,7 +1429,7 @@ impl InfoNameSet {
         }
         match (&self.zygote, &id.zygote_base) {
             (None, None) => true,
-            (Some(rc), Some(w)) => w.ptr_eq(&Rc::downgrade(rc)),
+            (Some(rc), Some(w)) => w.ptr_eq(&Arc::downgrade(rc)),
             _ => false,
         }
     }
@@ -1468,7 +1468,7 @@ impl InfoNameSet {
             && self.changes.is_empty()
             && match &mut self.zygote {
                 None => true,
-                Some(rc) => Rc::get_mut(rc).is_some(),
+                Some(rc) => Arc::get_mut(rc).is_some(),
             }
     }
 
@@ -1478,7 +1478,7 @@ impl InfoNameSet {
                 return false;
             }
             let in_mapped = self.mapped_contains(key);
-            let z = Rc::get_mut(self.zygote.get_or_insert_with(|| Rc::new(ZygoteNameSet::default()))).unwrap();
+            let z = Arc::get_mut(self.zygote.get_or_insert_with(|| Arc::new(ZygoteNameSet::default()))).unwrap();
             if in_mapped {
                 z.entries.remove(&key);
             } else {
@@ -1508,7 +1508,7 @@ impl InfoNameSet {
                 return false;
             }
             let in_mapped = self.mapped_contains(*key);
-            let z = Rc::get_mut(self.zygote.get_or_insert_with(|| Rc::new(ZygoteNameSet::default()))).unwrap();
+            let z = Arc::get_mut(self.zygote.get_or_insert_with(|| Arc::new(ZygoteNameSet::default()))).unwrap();
             if in_mapped {
                 z.bits.insert(*key);
                 z.entries.insert(*key, false);
@@ -1617,8 +1617,8 @@ impl<K, V> Default for ZygoteMap<K, V> {
 #[derive(Clone)]
 struct OverlayMap<K, V> {
     mapped: Option<FlatInfo>,
-    zygote: Option<Rc<ZygoteMap<K, V>>>,
-    changes: im::HashMap<K, Option<Rc<V>>, FxBuildHasher>,
+    zygote: Option<Arc<ZygoteMap<K, V>>>,
+    changes: im::HashMap<K, Option<Arc<V>>, FxBuildHasher>,
     bloom: u64,
     len: usize,
     frozen: bool,
@@ -1670,7 +1670,7 @@ impl<K: Clone + Eq + std::hash::Hash + HasName, V: Clone> OverlayMap<K, V> {
             && self.changes.is_empty()
             && match &mut self.zygote {
                 None => true,
-                Some(rc) => Rc::get_mut(rc).is_some(),
+                Some(rc) => Arc::get_mut(rc).is_some(),
             }
     }
 
@@ -1711,7 +1711,7 @@ impl<K: Clone + Eq + std::hash::Hash + HasName, V: Clone> OverlayMap<K, V> {
 
     fn insert_with(&mut self, key: K, value: V, mask: u64, base_get: impl FnOnce(&FlatInfo, &K) -> Option<V>) -> Option<V> {
         if self.can_mut_zygote() {
-            let z = Rc::get_mut(self.zygote.get_or_insert_with(|| Rc::new(ZygoteMap::default()))).unwrap();
+            let z = Arc::get_mut(self.zygote.get_or_insert_with(|| Arc::new(ZygoteMap::default()))).unwrap();
             let old = match z.entries.get_mut(&key) {
                 Some(slot) => slot.replace(value),
                 None => {
@@ -1733,7 +1733,7 @@ impl<K: Clone + Eq + std::hash::Hash + HasName, V: Clone> OverlayMap<K, V> {
         };
         self.len += usize::from(old.is_none());
         self.bloom |= mask;
-        self.changes.insert(key, Some(Rc::new(value)));
+        self.changes.insert(key, Some(Arc::new(value)));
         old
     }
 
@@ -1741,7 +1741,7 @@ impl<K: Clone + Eq + std::hash::Hash + HasName, V: Clone> OverlayMap<K, V> {
         if self.can_mut_zygote() {
             let in_mapped = self.mapped.as_ref().and_then(|f| base_get(f, key));
             if let Some(rc) = &mut self.zygote {
-                let z = Rc::get_mut(rc).unwrap();
+                let z = Arc::get_mut(rc).unwrap();
                 match z.entries.get_mut(key) {
                     Some(None) => return None,
                     Some(slot) => {
@@ -1756,7 +1756,7 @@ impl<K: Clone + Eq + std::hash::Hash + HasName, V: Clone> OverlayMap<K, V> {
                 }
             }
             let old = in_mapped?;
-            let z = Rc::get_mut(self.zygote.get_or_insert_with(|| Rc::new(ZygoteMap::default()))).unwrap();
+            let z = Arc::get_mut(self.zygote.get_or_insert_with(|| Arc::new(ZygoteMap::default()))).unwrap();
             z.bits.insert(key.name_key());
             z.entries.insert(key.clone(), None);
             self.len -= 1;
@@ -2817,6 +2817,7 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
             monotone_lemmas: info.monotone_lemmas.clone(),
             unification_hints: info.unification_hints.clone(),
             congr_thms: info.congr_thms.clone(),
+            method_specs: info.method_specs.clone(),
         };
         let tail_bytes = bincode::serialize(&tail).map_err(std::io::Error::other)?;
         drop(tail);
@@ -3382,7 +3383,6 @@ pub(super) fn try_read_elab(dir: &Path, stamp: u64, schema: u64, validate_conten
         simp_sets: simp_sets.into(),
         simp_data: Default::default(),
         saved_simp: Default::default(),
-        simp_entries: Default::default(),
         simp_restage_delta: None,
         inst_restage_delta: None,
         simprocs: tail.simprocs,
@@ -3435,6 +3435,7 @@ pub(super) fn try_read_elab(dir: &Path, stamp: u64, schema: u64, validate_conten
         backward_defeq: InfoNameSet::from_mapped(flat.clone(), SET_BACKWARD_DEFEQ),
         wf_rec: InfoNameSet::from_mapped(flat.clone(), SET_WF_REC),
         partial_fixpoint: InfoNameSet::from_mapped(flat.clone(), SET_PARTIAL_FIXPOINT),
+        method_specs: tail.method_specs,
         views: super::Views::from_flat(flat, inst_indexed).into(),
         in_lane: false,
     })
@@ -3520,6 +3521,9 @@ mod tests {
         };
         info.apply_record(&mut names, &rec_i0, 1, None, false);
         info.apply_record(&mut names, &rec_i1, 2, None, false);
+        info.apply_record(&mut names, &crate::record::Record::MethodSpecs {
+            name: inst0, class: Name(100), private_specs: true,
+        }, 1, None, false);
 
         info.added.push((1, Added::Red(Name(300), Red::Reducible)));
         info.added.push((2, Added::Red(Name(300), Red::Irreducible)));
@@ -3595,6 +3599,10 @@ mod tests {
         assert_eq!(r1.aux_parent_projections.get(&Name(117)), Some((3, true)));
         assert_eq!(r1.no_index_keys.get(&(Name(118), true)).unwrap(), vec![vec![Key::Const(Name(119), 1), Key::Star]]);
         assert!(r1.no_index_keys.get(&(Name(118), false)).is_none());
+        assert_eq!(
+            r1.method_specs.get(&inst0).copied(),
+            Some(crate::info::MethodSpecsAttr { class: Name(100), private_specs: true })
+        );
 
         // Verify instances, RedIndex, and NamespaceIndex.
         assert_eq!(r1.instances.len(), 2);

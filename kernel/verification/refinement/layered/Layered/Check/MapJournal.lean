@@ -1,4 +1,5 @@
 import Layered.Check.MapSpec
+import SessionTheory.ListLemmas
 
 /-!
 # Map Transactions (`storage.rs:482-548`)
@@ -493,13 +494,6 @@ theorem forall₂_left {α β : Type} {R : α → β → Prop} {P : α → Prop}
     · exact hR _ _ h
     · exact ih a ha
 
-theorem forall₂_imp_left_mem {α β : Type} {R S : α → β → Prop} {l : List α} {bs : List β}
-    (h : List.Forall₂ R l bs) (hS : ∀ a ∈ l, ∀ b, R a b → S a b) : List.Forall₂ S l bs := by
-  induction h with
-  | nil => exact .nil
-  | cons h _ ih =>
-    exact .cons (hS _ List.mem_cons_self _ h) (ih fun a ha => hS a (List.mem_cons_of_mem _ ha))
-
 omit [DecidableEq K] in
 theorem levels_snoc_nil {u : storage.MapUndo K V} {l' : List (Usize × Usize)} {a : Usize × Usize}
     (hla : levels u = l' ++ [a]) (hc : u.checkpoints.val = []) : l' = [] := by
@@ -625,7 +619,7 @@ theorem journaled_rollback (hK : LawfulKey E C) {m m' : storage.Map K V} {snaps 
       rw [hla] at hp
       obtain ⟨hp', -, hlast⟩ := List.pairwise_append.mp hp
       rw [journaled_some hu', hl']
-      refine ⟨hp', forall₂_imp_left_mem hF' fun b hb s' hr => ⟨?_, ?_⟩⟩
+      refine ⟨hp', hF'.imp_of_mem fun b hb s' _ hr => ⟨?_, ?_⟩⟩
       · have := hlast b hb a (List.mem_singleton_self a)
         change b.2.val ≤ es.val.length
         rw [hes, List.length_take]

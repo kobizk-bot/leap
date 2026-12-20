@@ -97,7 +97,58 @@ struct Published {
     nodes: FxHashSet<Root>,
     live_after_sweep: usize,
     path: SmallPath,
+    /// Negative results are valid only during this immutable walk. Captured
+    /// environments share earlier context maps, including their mutable memo cells.
+    unstable: FxHashSet<usize>,
+    declarations: Option<std::rc::Rc<Frontier>>,
     open: Vec<bool>,
+}
+
+/// The immutable edges of a saved declaration map lead to a small set of
+/// mutable objects. Retain the root to prevent exclusive updates. Edges
+/// *out* of a cell, promise or unfinished task must be read on every visit.
+struct Frontier {
+    root: Root,
+    mutable: std::cell::OnceCell<Option<Vec<Root>>>,
+}
+
+impl Frontier {
+    /// A captured error may be discarded without forcing its message.
+    /// Index the map only when a consumer actually reaches it.
+    fn edges(&self, objects: &Objects, images: &mut super::ImageRanges) -> Option<&[Root]> {
+        self.mutable.get_or_init(|| self.scan(objects, images)).as_deref()
+    }
+
+    fn scan(&self, objects: &Objects, images: &mut super::ImageRanges) -> Option<Vec<Root>> {
+        use lean_rt::obj::GraphNode::*;
+        let results = lean_rt::obj::Holder::default();
+        let mut todo = vec![self.root.ref_handle()];
+        let mut seen = FxHashSet::default();
+        let mut mutable = Vec::new();
+        while let Some(o) = todo.pop() {
+            if o.is_scalar() || !seen.insert(o.id()) { continue; }
+            if o.ref_count() == 0 && (images.contains(o.addr()) || objects.persistent.contains(o.addr())) { continue; }
+            if objects.published.contains(o) { continue; }
+            match o.graph_node() {
+                Compound(children) => todo.extend(children.iter().rev().copied()),
+                Leaf => {}
+                External if local_handle(o) => return None,
+                External if !extensions(o) || super::super::env::published_extension(o) => {}
+                Ref | Thunk if o.is_shared_cell() => {}
+                Task => {
+                    let state = o.task_state();
+                    if !state.converted {
+                        mutable.push(Root::of(o));
+                    } else if !state.stable {
+                        // Only the conversion can replace a task's result.
+                        todo.push(results.keep(o.task_result_owned().expect("converted task")));
+                    }
+                }
+                External | Promise | Ref | Thunk => mutable.push(Root::of(o)),
+            }
+        }
+        Some(mutable)
+    }
 }
 
 /// Whether `o` is a handle of the declaration's terms.
@@ -121,6 +172,7 @@ impl Published {
 
     fn shrink_scratch(&mut self) {
         self.path.shrink();
+        if self.unstable.capacity() > 256 { self.unstable = FxHashSet::default(); }
         if self.open.capacity() > 256 {
             self.open.clear();
             self.open.shrink_to(256);
@@ -155,6 +207,8 @@ impl Published {
     /// edge, so it needs no path entry and its parent keeps it alive. A cycle reachable from the
     /// root has a node with an incoming edge from within and from outside the cycle.
     fn immutable<const DELTA: bool>(&mut self, root: Ref<'_>, previous: Ref<'_>, images: &mut super::ImageRanges, persistent: &mut super::persistent::Persistent) -> bool {
+        self.unstable.clear();
+        if let Some(frontier) = &self.declarations { self.unstable.insert(frontier.root.addr()); }
         if DELTA {
             self.immutable_delta(root, previous, images, persistent)
         } else {
@@ -177,7 +231,7 @@ impl Published {
         };
         if !kind_needs { return false; }
         let frc = field.ref_count();
-        if frc != 1 {
+        if frc.unsigned_abs() != 1 {
             if frc == 0 {
                 let fa = field.addr();
                 if images.contains(fa) || persistent.contains(fa) { return false; }
@@ -224,15 +278,16 @@ impl Published {
         };
         let addr = o.addr();
         let rc = o.ref_count();
-        if rc != 1 {
+        if rc.unsigned_abs() != 1 {
             if rc == 0 && (images.contains(addr) || persistent.contains(addr)) { return Some(true); }
             if self.contains_id(o.id()) { return Some(true); }
+            if self.unstable.contains(&addr) { return Some(false); }
         }
         if depth >= 1024 {
             // Preserve any active ancestor path while completing this deep subtree iteratively.
             return Some(self.immutable_fresh_iter(o, is_root, images, persistent));
         }
-        let track = is_root || rc != 1;
+        let track = is_root || rc.unsigned_abs() != 1;
         if track && !self.path.push(addr) {
             return None;
         }
@@ -256,6 +311,8 @@ impl Published {
                 } else {
                     self.nodes.insert(Root::of(o));
                 }
+            } else if rc.unsigned_abs() != 1 {
+                self.unstable.insert(addr);
             }
         }
         Some(all_ok)
@@ -280,10 +337,9 @@ impl Published {
                     } else {
                         self.nodes.insert(Root::of(closing));
                     }
-                } else if let Some(top) = self.open.last_mut() {
-                    *top = false;
                 } else {
-                    root_ok = false;
+                    if !closing.is_sole_reference() { self.unstable.insert(closing.addr()); }
+                    if let Some(top) = self.open.last_mut() { *top = false; } else { root_ok = false; }
                 }
                 continue;
             }
@@ -319,11 +375,15 @@ impl Published {
             };
             let addr = o.addr();
             let rc = o.ref_count();
-            if rc != 1 {
+            if rc.unsigned_abs() != 1 {
                 if rc == 0 && (images.contains(addr) || persistent.contains(addr)) { continue; }
                 if self.contains_id(o.id()) { continue; }
+                if self.unstable.contains(&addr) {
+                    if let Some(top) = self.open.last_mut() { *top = false; } else { root_ok = false; }
+                    continue;
+                }
             }
-            let track = o.same(root) || rc != 1;
+            let track = o.same(root) || rc.unsigned_abs() != 1;
             let mark = pending.len();
             if track {
                 pending.push(o);
@@ -391,9 +451,10 @@ impl Published {
         };
         let addr = o.addr();
         let rc = o.ref_count();
-        if rc != 1 {
+        if rc.unsigned_abs() != 1 {
             if rc == 0 && (images.contains(addr) || persistent.contains(addr)) { return Some(true); }
             if self.contains_id(o.id()) { return Some(true); }
+            if self.unstable.contains(&addr) { return Some(false); }
         }
         let prior_fields = prior.children_slice();
         if !is_root && prior_fields.len() <= 4 && prior_fields.iter().any(|&pf| o.same(pf)) {
@@ -402,7 +463,7 @@ impl Published {
         if depth >= 1024 {
             return Some(self.immutable_delta_iter(o, prior, is_root, images, persistent));
         }
-        let track = is_root || rc != 1;
+        let track = is_root || rc.unsigned_abs() != 1;
         let mut pushed = false;
         let same_tag = o.tag() == prior.tag();
         let mut all_ok = true;
@@ -444,6 +505,8 @@ impl Published {
                 } else {
                     self.nodes.insert(Root::of(o));
                 }
+            } else if rc.unsigned_abs() != 1 {
+                self.unstable.insert(addr);
             }
         }
         Some(all_ok)
@@ -469,17 +532,20 @@ impl Published {
                     } else {
                         self.nodes.insert(Root::of(closing));
                     }
-                } else if let Some(top) = self.open.last_mut() {
-                    *top = false;
                 } else {
-                    root_ok = false;
+                    if !closing.is_sole_reference() { self.unstable.insert(closing.addr()); }
+                    if let Some(top) = self.open.last_mut() { *top = false; } else { root_ok = false; }
                 }
                 continue;
             }
             let addr = o.addr();
             let rc = o.ref_count();
             if rc == 0 && persistent.contains(addr) { continue; }
-            if rc != 1 && self.contains_id(o.id()) { continue; }
+            if rc.unsigned_abs() != 1 && self.contains_id(o.id()) { continue; }
+            if rc.unsigned_abs() != 1 && self.unstable.contains(&addr) {
+                if let Some(top) = self.open.last_mut() { *top = false; } else { root_ok = false; }
+                continue;
+            }
             let fields = match o.graph_node() {
                 lean_rt::obj::GraphNode::Compound(fields) => fields,
                 lean_rt::obj::GraphNode::Ref | lean_rt::obj::GraphNode::Thunk if rc <= 0 => continue,
@@ -502,7 +568,7 @@ impl Published {
             };
             if fields.is_empty() { continue; }
             if prior.is_scalar() {
-                let track = o.same(root) || rc != 1;
+                let track = o.same(root) || rc.unsigned_abs() != 1;
                 let mark = pending.len();
                 if track {
                     pending.push((Ref::scalar(0), o));
@@ -532,7 +598,7 @@ impl Published {
             if !o.same(root) && prior_fields.len() <= 4 && prior_fields.iter().any(|&pf| o.same(pf)) {
                 continue;
             }
-            let track = o.same(root) || rc != 1;
+            let track = o.same(root) || rc.unsigned_abs() != 1;
             let mark = pending.len();
             if track {
                 pending.push((Ref::scalar(0), o));
@@ -593,6 +659,12 @@ impl Published {
             if rc == 1 || rc == -1 { dead.push(node.id()); }
             true
         });
+        self.release(dead);
+        self.live_after_sweep = self.nodes.len();
+    }
+
+    /// Dropping an indexed root can leave its children with no other owner.
+    fn release(&mut self, mut dead: Vec<ObjId>) {
         let mut children: Vec<ObjId> = Vec::new();
         while let Some(id) = dead.pop() {
             if let Some(root) = self.nodes.take(&id) {
@@ -608,7 +680,6 @@ impl Published {
                 dead.extend(children.iter().copied().filter(|cid| self.nodes.get(cid).is_some_and(|n| n.ref_handle().is_sole_reference())));
             }
         }
-        self.live_after_sweep = self.nodes.len();
     }
 }
 
@@ -667,6 +738,22 @@ fn out_obj(o: Ref<'_>, values: &FxHashMap<usize, Out>) -> Obj {
 }
 
 impl Objects {
+    /// An object can be indexed both for its immutable edges and for its
+    /// interpretation by the host. Neither index is a user. Drop the
+    /// host's entry first, then retire our certificate and its children.
+    pub(crate) fn sweep_with(&mut self, sweep: impl FnOnce(&mut dyn FnMut(Ref<'_>) -> bool)) {
+        let mut dead = Vec::new();
+        sweep(&mut |o| match o.ref_count().unsigned_abs() {
+            1 => true,
+            2 if self.published.nodes.contains(&o.id()) => {
+                dead.push(o.id());
+                true
+            }
+            _ => false,
+        });
+        self.published.release(dead);
+    }
+
     fn clear_memo(&mut self) {
         for (_, (_, output)) in self.stable.drain() {
             let output = output.borrow();
@@ -681,6 +768,7 @@ impl Objects {
     }
 
     pub(crate) fn end_declaration(&mut self) {
+        self.published.declarations = None;
         self.owned_states.clear();
         self.owned_versions.clear();
         self.clear_memo();
@@ -723,6 +811,15 @@ impl Objects {
     /// [`Objects::copy_immutable`]'s value, of `root`'s type.
     pub(crate) fn copy<C: Core, T: lean_rt::verified::Shape>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref<'_, T>) -> R<Obj<T>> {
         self.copy_immutable(rt, root.erase())?.0.downcast().or_else(trap)
+    }
+
+    pub(crate) fn track_declarations(&mut self, map: Ref<'_>) {
+        if map.is_scalar() || self.published.contains(map) {
+            self.published.declarations = None;
+        } else if self.published.declarations.as_ref().is_none_or(|f| f.root.addr() != map.addr()) {
+            let frontier = Frontier { root: Root::of(map), mutable: Default::default() };
+            self.published.declarations = Some(std::rc::Rc::new(frontier));
+        }
     }
 
     /// The converted value, and whether no mutable cell or extension version can introduce local handles.
@@ -849,7 +946,7 @@ impl Objects {
         rt.host.hs.images.update(&rt.host.im);
         let key = root.addr();
         let root_rc = root.ref_count();
-        if root_rc != 1 {
+        if root_rc.unsigned_abs() != 1 {
             if (root_rc == 0 && (rt.host.hs.images.contains(key) || self.persistent.contains(key))) || self.published.contains(root) {
                 return Ok((root.to_owned(), true));
             }
@@ -874,6 +971,7 @@ impl Objects {
         }
         // Replacing a cell or an extension state can drop its old graph during this walk. The holder keeps
         // values extracted from mutable cells/tasks/promises alive while their addresses identify the conversion.
+        let frontier = self.published.declarations.clone();
         let holder = lean_rt::obj::Holder::default();
         let mut values: FxHashMap<usize, Out> = FxHashMap::default();
         let mut pending: Vec<(usize, Node)> = Vec::new();
@@ -888,7 +986,7 @@ impl Objects {
                     if rc == 0 && self.persistent.contains(key) {
                         continue;
                     }
-                    if rc != 1 {
+                    if rc.unsigned_abs() != 1 {
                         if let Some(out) = values.get_mut(&key) {
                             // A pending conversion is an ancestor whose immutable shell a cycle needs.
                             if matches!(out, Out::Pending) { *out = Out::Shell(lean_rt::obj::Shell::of(o)); }
@@ -906,7 +1004,14 @@ impl Objects {
                             continue;
                         }
                     }
-                    if rc != 1 && let Some((_, output)) = self.stable.get(&key) {
+                    if let Some(f) = &frontier && key == f.root.addr()
+                        && let Some(edges) = f.edges(self, &mut rt.host.hs.images)
+                    {
+                        values.insert(key, Out::UnchangedUnstable);
+                        stack.extend(edges.iter().rev().map(|leaf| (leaf.ref_handle(), Ref::scalar(0))));
+                        continue;
+                    }
+                    if rc.unsigned_abs() != 1 && let Some((_, output)) = self.stable.get(&key) {
                         values.insert(key, Out::DoneStable(output.clone()));
                         continue;
                     }
@@ -922,16 +1027,22 @@ impl Objects {
                                 !st.ex.has_fvar(Expr(id)) && !st.ex.has_any_mvar(Expr(id))
                             } else { !st.lv.has_mvar(Level(id)) };
                             if closed {
-                                // Publication owns a persistent handle. The live handle keeps its slot and projected fields.
-                                let output = if kind == K_EXPR {
+                                // A reader's own persistent segment also expires at job end.
+                                // Preserve handles only for the published prefix. Represent a
+                                // private term by Lean constructors, just like an open term.
+                                let stable = if kind == K_EXPR {
                                     let e = st.persist(Expr(id)).expect("a closed expression");
-                                    expr(&mut rt.host, e)
+                                    st.ex.is_stable(e).then_some(e.0)
                                 } else {
                                     let l = st.lv.persist(Level(id)).expect("a closed level");
-                                    level(&mut rt.host, l).erase()
+                                    st.lv.is_stable(l).then_some(l.0)
                                 };
-                                values.insert(key, Out::DoneStable(output));
-                                continue;
+                                if let Some(id) = stable {
+                                    let output = if kind == K_EXPR { expr(&mut rt.host, Expr(id)) }
+                                        else { level(&mut rt.host, Level(id)).erase() };
+                                    values.insert(key, Out::DoneStable(output));
+                                    continue;
+                                }
                             }
                             let t = case_tag(rt, o)?;
                             let n = if kind == K_EXPR { [1, 1, 1, 1, 2, 2, 3, 3, 4, 1, 2, 3][t] }
@@ -993,7 +1104,7 @@ impl Objects {
                     if matches!(shape, Shape::Plain) {
                         continue;
                     }
-                    let tracked = !(rc == 1 && matches!(shape, Shape::Compound));
+                    let tracked = !(rc.unsigned_abs() == 1 && matches!(shape, Shape::Compound));
                     if tracked {
                         values.entry(key).or_insert(Out::Pending);
                     }
@@ -1010,7 +1121,7 @@ impl Objects {
                             _ => {}
                         }
                         let crc = child.ref_count();
-                        if crc != 1 {
+                        if crc.unsigned_abs() != 1 {
                             if crc == 0 {
                                 let ca = child.addr();
                                 if images.contains(ca) || self.persistent.contains(ca) { continue; }
@@ -1072,7 +1183,7 @@ impl Objects {
                             self.persistent.insert(key);
                             if node.tracked { values.remove(&key); }
                         } else if PUBLISH {
-                            let shared = rc > 1 || rc < 0;
+                            let shared = rc.unsigned_abs() > 1;
                             if o.same(root) || shared {
                                 self.published.retain(o);
                                 if node.tracked { values.remove(&key); }
@@ -1167,7 +1278,7 @@ impl Objects {
                 if stable && o.same(out) && rc == 0 {
                     self.persistent.insert(key);
                 } else if stable && PUBLISH && compound {
-                    let shared = if o.same(out) { rc > 2 || rc < 0 } else { rc > 1 || rc < 0 };
+                    let shared = rc.unsigned_abs() > if o.same(out) { 2 } else { 1 };
                     if o.same(root) || shared {
                         self.published.retain(out);
                     }
@@ -1196,6 +1307,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_declaration_map_revisits_each_mutable_edge_once() {
+        let cell = Obj::new_cell(Obj::scalar(0));
+        let owner = 1;
+        let pending = Obj::pending_task(Obj::scalar(0), owner);
+        let done = Obj::completed_task(cell.clone(), owner);
+        done.borrow().task_mark_result_converted();
+        let mut map = Obj::ctor(0, [done, pending.clone()], 0);
+        for _ in 0..64 {
+            map = Obj::ctor(0, [map.clone(), map, cell.clone()], 0);
+        }
+        let mut objects = Objects::default();
+        objects.track_declarations(map.borrow());
+        let frontier = objects.published.declarations.as_ref().unwrap();
+        assert!(frontier.mutable.get().is_none());
+        let edges = frontier.edges(&objects, &mut Default::default()).unwrap();
+        assert_eq!(edges.len(), 2);
+        assert!(edges.iter().any(|o| o.id() == cell.borrow().id()));
+        assert!(edges.iter().any(|o| o.id() == pending.borrow().id()));
+        assert!(!objects.published.contains(map.borrow()));
+        assert!(!map.is_exclusive());
+        objects.end_declaration();
+        assert!(map.is_exclusive());
+    }
+
+    #[test]
+    fn publication_visits_each_unstable_shared_subtree_once_per_walk() {
+        let mut published = Published::default();
+        let mut images = super::super::ImageRanges::default();
+        let mut persistent = super::super::persistent::Persistent::default();
+        let mut value = Obj::new_cell(Obj::scalar(0));
+        for _ in 0..48 { value = Obj::ctor(0, [value.clone(), value], 0); }
+        assert!(!published.immutable::<false>(value.borrow(), Ref::scalar(0), &mut images, &mut persistent));
+        assert_eq!(published.unstable.len(), 47);
+        assert!(published.nodes.is_empty());
+        let prior = Obj::ctor(0, [Obj::scalar(0), Obj::scalar(1)], 0);
+        assert!(!published.immutable::<true>(value.borrow(), prior.borrow(), &mut images, &mut persistent));
+        assert!(published.immutable::<false>(prior.borrow(), Ref::scalar(0), &mut images, &mut persistent));
+        assert!(published.unstable.is_empty());
+    }
+
+    #[test]
     fn publication_indexes_roots_and_shared_subtrees() {
         let mut published = Published::default();
         let mut images = super::super::ImageRanges::default();
@@ -1219,11 +1371,16 @@ mod tests {
         let sibling = Obj::ctor(0, [Obj::scalar(0)], 0);
         sibling.mark_mt();
         let sibling_id = sibling.borrow().id();
-        let mutable = Obj::ctor(0, [Obj::new_cell(Obj::scalar(0)), sibling], 0);
+        let single = Obj::ctor(0, [Obj::scalar(1)], 0);
+        single.mark_mt();
+        let single_id = single.borrow().id();
+        let mutable = Obj::ctor(0, [Obj::new_cell(Obj::scalar(0)), sibling.clone(), single], 0);
         assert!(!published.immutable::<false>(mutable.borrow(), Ref::scalar(0), &mut images, &mut persistent));
         assert!(!published.nodes.contains(&mutable.borrow().id()));
+        // Atomic counting alone does not give a subtree another owner.
         assert!(published.nodes.contains(&sibling_id));
-        drop((mutable, root, shared));
+        assert!(!published.nodes.contains(&single_id));
+        drop((mutable, sibling, root, shared));
         published.collect(&mut persistent);
         assert!(published.nodes.is_empty());
     }
@@ -1328,7 +1485,29 @@ mod tests {
                 assert_eq!(cell.borrow().cell_context(), ESCAPED_CONTEXT);
                 let value = cell.borrow().cell_contents().unwrap().0.unwrap();
                 assert_eq!(kind_of(value.borrow()).map(|(k, _)| k), Some(K_EXPR));
-                drop((value, third, second, first, graph, cell));
+                drop((value, third, second, first, graph));
+
+                // An unfinished task can acquire a local term after the map
+                // was captured. A ref can also point back into the map.
+                let task = Obj::pending_task(Obj::scalar(0), rt.tasks.owner_id());
+                let map = Obj::ctor(0, [cell.clone(), task.clone()], 0);
+                objects.track_declarations(map.borrow());
+                let ty = rt.elab().m.st().prop();
+                let mvar = rt.elab().m.new_mvar(ty, crate::meta::MKind::Natural);
+                let local = expr(&mut rt.host, mvar);
+                assert!(matches!(task.borrow().task_try_publish_local(local.clone()), lean_rt::obj::TaskLocalPublish::Published));
+                cell.borrow().set_cell(Obj::ctor(0, [map.clone(), local], 0));
+                let wrapped = Obj::ctor(0, [map.clone(), map.clone()], 0);
+                let (kept, immutable) = objects.copy_immutable_indexed(rt, wrapped.borrow()).unwrap();
+                assert!(!immutable);
+                assert!(kept.borrow().same(wrapped.borrow()));
+                let contents = cell.borrow().cell_contents().unwrap().0.unwrap();
+                assert!(contents.borrow().field(0).same(map.borrow()));
+                assert_eq!(contents.borrow().field(1).tag(), tags::MVAR as u8);
+                assert!(task.borrow().task_state().converted);
+                assert_eq!(task.borrow().task_result_owned().unwrap().borrow().tag(), tags::MVAR as u8);
+                cell.borrow().set_cell(Obj::scalar(0));
+                objects.end_declaration();
             });
         }).unwrap().join().unwrap();
     }

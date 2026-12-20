@@ -372,6 +372,12 @@ impl Input {
         let Some(old) = self.env.decls().get(&signature.name) else {
             return Ok(false);
         };
+        if self.is_opaque_def(signature.name) {
+            return Err(crate::error::Error::structured(
+                crate::error::KernelException::AlreadyDeclared { name: signature.name },
+                "conflicting duplicate declaration",
+            ));
+        }
         let mut eq = Equal::default();
         let same = eq.signature(self, signature, old)
             && match new {

@@ -103,7 +103,7 @@ impl<C: Core> Elab<C> {
     /// declaration.
     pub(super) fn run_tactic(&mut self, mvar: u32, by: &Syntax, kind: TacticKind, report: bool) -> R<()> {
         let auto_bound = self.auto_bound.take();
-        let incremental = self.incremental_by.as_ref().is_some_and(|b| std::rc::Rc::ptr_eq(&b.0, &by.0));
+        let incremental = self.incremental_by.as_ref().is_some_and(|b| std::sync::Arc::ptr_eq(&b.0, &by.0));
         let saved = std::mem::replace(&mut self.tac_incremental, incremental);
         let r = self.run_tactic_core(mvar, by, kind, report);
         self.tac_incremental = saved;
@@ -1161,19 +1161,19 @@ impl<C: Core> Elab<C> {
     /// `popScope`), which Lean code reads.
     pub(super) fn with_open<T>(&mut self, decl: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         use super::lean_meta::ScopeOp;
-        let saved = self.scope.clone();
-        let before = self.scope.active.len();
+        let saved = self.command.scope.clone();
+        let before = self.command.scope.active.len();
         self.lean_meta_scope(ScopeOp::Push);
         let r = self.process_open(decl).and_then(|()| {
-            for i in before..self.scope.active.len() {
-                self.lean_meta_scope(ScopeOp::Activate(self.scope.active[i]));
+            for i in before..self.command.scope.active.len() {
+                self.lean_meta_scope(ScopeOp::Activate(self.command.scope.active[i]));
             }
-            self.scope.sync(&mut self.m);
+            self.command.scope.sync(&mut self.m);
             f(self)
         });
         self.lean_meta_scope(ScopeOp::Pop);
-        self.scope = saved;
-        self.scope.sync(&mut self.m);
+        self.command.scope = saved;
+        self.command.scope.sync(&mut self.m);
         r
     }
 

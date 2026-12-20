@@ -36,6 +36,8 @@ structure ModuleArg where
   toolchain : Digest
   imports : List (ModIdx × Digest)
   partialAxioms : List (ModIdx × Name)
+  exposeAll : Bool
+  exposePrivateOf : List ModIdx
   deriving DecidableEq
 
 /-- An installed module artifact record (`artifact/mod.rs:58-65`). -/

@@ -1,127 +1,134 @@
 #!/usr/bin/env python3
-"""session.py OUT: a language-server session on this checkout's leap, the CI's check that the server survives an edit.
+"""Compare edited Leap documents with clean elaborations of the same text.
 
-In a copy of the fixture project (bench/lsp/fixture: Fixture.lean, which imports the project's Fixture/Dep.lean), it runs
-leap's server as vscode-lean4 runs `lake serve` (leap/target/release/leap-elab under the name `lake`, in the environment
-it is given: LEAP_TOOLCHAIN or the installed toolchain set), opens Fixture.lean and waits until it is processed, then
-edits its first definition, which rolls the session back to before it and elaborates the rest again, and waits until
-the new version is processed, then opens Fixture/Dep.lean, a module of the open file's closure, and waits until it is
-processed, then closes the files and shuts the server down. Fixture.lean is opened without a `dependencyBuildMode`, which
-the server takes as stock's does (always: it builds Fixture.Dep, which Fixture.lean imports, before elaborating it), and
-Fixture/Dep.lean with `once`, as vscode-lean4 asks when it builds dependencies. It writes OUT/lsp.json, `{"pass": bool, "detail": "..."}`, and exits 1
-when the session fails: the server exits or panics, a version is not processed within the limit, the first version has
-an error, the edited one lacks the error its changed definition causes (the example after it no longer holds), or the
-module of its closure has an error."""
-import json, os, queue, shutil, subprocess, sys, tempfile, threading, time
+Run as session.py OUT on a copy of the fixture, using the release binary under
+the name lake. The initial open exercises the editor's default dependency
+build mode and the open of the dependency exercises once. OUT contains the
+server log and the gate's lsp.json verdict.
+"""
+
+import json
 from pathlib import Path
+import random
+import re
+import shutil
+import sys
+import tempfile
+import time
+
+from diff import LspClient, check_progress_invariants, utf16_len
 
 HERE = Path(__file__).resolve().parent
 BIN = HERE.parent.parent / 'leap/target/release/leap-elab'
-LIMIT = 240
+
+
+def versions(text: str) -> list[str]:
+    """Move and replace declarations above a proof, edit the proof, and undo."""
+    edited = text.replace('def originalPrefix', 'def editedPrefix', 1)
+    edited = edited.replace('def fixtureBase : Nat := 1', 'def fixtureBase : Nat := 2', 1)
+    variants = [
+        text.replace('def fixtureNext', 'def newPrefix := fixtureBase\n\ndef fixtureNext', 1),
+        text.replace('  simp [', '  change 0 < n + fixtureBase\n  simp [', 1),
+        text.replace('example (unused', 'example (other', 1),
+    ]
+    random.Random(42).shuffle(variants)
+    moved_header = '-- Editor fixture λ\n\n' + text
+    return [text, edited, text, *variants, text, moved_header, text]
+
+
+def observe(client: LspClient, uri: str, version: int, text: str) -> dict:
+    client.wait_for_diagnostics(uri, version)
+    check_progress_invariants(client.progress_events, uri, version, 'fixture')
+    wait = client.request('$/lean/waitForILeans', {'uri': uri, 'version': version})
+    if 'error' in wait:
+        raise RuntimeError(f'v{version} references failed: {wait}')
+
+    def query(method: str, token: str, **params):
+        before = text[:text.index(token)]
+        pos = {'line': before.count('\n'), 'character': utf16_len(before.split('\n')[-1])}
+        response = client.request(method, {'textDocument': {'uri': uri}, 'position': pos, **params})
+        if not response.get('result'):
+            raise RuntimeError(f'v{version} empty {method} at {pos}: {response}')
+        return response['result']
+
+    return {
+        'diagnostics': client.diagnostics.get(uri),
+        'goals': query('$/lean/plainGoal', 'simp ['),
+        'hover': query('textDocument/hover', 'fixtureBase]'),
+        'import': query('textDocument/definition', 'Fixture.Dep'),
+        'definition': query('textDocument/definition', 'fixtureBase]'),
+        'references': query('textDocument/references', 'fixtureBase]', context={'includeDeclaration': True}),
+    }
+
+
+def exercise(client: LspClient, work: Path) -> tuple[list[str], int]:
+    fixture = work / 'Fixture.lean'
+    dep = work / 'Fixture/Dep.lean'
+    uri = fixture.as_uri()
+    texts = versions(fixture.read_text())
+    client.initialize()
+    client.notify('textDocument/didOpen', {
+        'textDocument': {'uri': uri, 'languageId': 'lean4', 'version': 1, 'text': texts[0]},
+    })
+    observed = {}
+    for version, text in enumerate(texts, 1):
+        if version > 1:
+            client.did_change(uri, version, [{'text': text}])
+        result = observe(client, uri, version, text)
+        errors = [d for d in result['diagnostics'] if d.get('severity') == 1]
+        example = next(i for i, line in enumerate(text.splitlines()) if line.startswith('example '))
+        expected = [example] if version == 2 else []
+        if [d['range']['start']['line'] for d in errors] != expected:
+            raise RuntimeError(f'v{version} expected errors on lines {expected}, got {errors}')
+        if text in observed and result != observed[text]:
+            raise RuntimeError(f'v{version} revert changed the document: {result} vs {observed[text]}')
+        observed[text] = result
+
+    # A new worker for the same URI has no command history. Keep the numbers
+    # distinct so an old diagnostic or a cached reference cannot pass the test.
+    for version, (text, edited) in enumerate(observed.items(), len(texts) + 1):
+        client.did_close(uri)
+        client.did_open(uri, text, version, 'once')
+        fresh = observe(client, uri, version, text)
+        for key in fresh:
+            if edited[key] != fresh[key]:
+                raise RuntimeError(f'v{version} {key} differ after editing: {edited[key]} vs clean {fresh[key]}')
+
+    client.did_open(dep.as_uri(), dep.read_text(), dependency_build_mode='once')
+    client.wait_for_diagnostics(dep.as_uri(), 1)
+    errors = [d for d in client.diagnostics.get(dep.as_uri()) if d.get('severity') == 1]
+    if errors:
+        raise RuntimeError(f'dependency has errors: {errors}')
+    client.did_close(dep.as_uri())
+    client.did_close(uri)
+    if client.shutdown_and_exit():
+        raise RuntimeError('server exited with an error')
+    return texts, len(observed)
 
 
 def session(work: Path, stderr: Path) -> str | None:
-    """The session's failure, or None."""
-    text = (work / 'Fixture.lean').read_text()
-    uri = (work / 'Fixture.lean').as_uri()
-    dep_text = (work / 'Fixture/Dep.lean').read_text()
-    dep_uri = (work / 'Fixture/Dep.lean').as_uri()
-    with open(stderr, 'wb') as err:
-        p = subprocess.Popen(['bash', '-c', f'exec -a lake {BIN} serve'], cwd=work, stdin=subprocess.PIPE,
-                             stdout=subprocess.PIPE, stderr=err)
-    q: queue.Queue = queue.Queue()
-
-    def read():
-        while True:
-            n = None
-            while True:
-                line = p.stdout.readline()
-                if not line:
-                    q.put(None)
-                    return
-                line = line.strip()
-                if not line:
-                    break
-                if line.lower().startswith(b'content-length:'):
-                    n = int(line.split(b':')[1])
-            q.put(json.loads(p.stdout.read(n)))
-    threading.Thread(target=read, daemon=True).start()
-
-    def send(msg):
-        body = json.dumps(msg).encode()
-        p.stdin.write(b'Content-Length: %d\r\n\r\n' % len(body) + body)
-        p.stdin.flush()
-
-    diagnostics: dict[tuple[str, int], list] = {}
-
-    def wait(pred, what):
-        end = time.time() + LIMIT
-        while True:
-            try:
-                m = q.get(timeout=1)
-            except queue.Empty:
-                # A worker that panics leaves the watchdog running: its stderr says so at once.
-                log = stderr.read_text(errors='replace')
-                if 'panicked' in log:
-                    raise RuntimeError('the server panicked: ' + log[log.index('panicked'):][:500])
-                if time.time() > end:
-                    raise RuntimeError(f'no {what} within {LIMIT} s')
-                continue
-            if m is None:
-                raise RuntimeError(f'the server exited (status {p.wait()}) before {what}')
-            if m.get('method') == 'textDocument/publishDiagnostics':
-                # An incremental report adds to the version's diagnostics; another replaces them.
-                key = (m['params']['uri'], m['params'].get('version'))
-                if m['params'].get('isIncremental'):
-                    diagnostics.setdefault(key, []).extend(m['params']['diagnostics'])
-                else:
-                    diagnostics[key] = m['params']['diagnostics']
-            if pred(m):
-                return m
-
-    def processed(version, file=uri):
-        return lambda m: (m.get('method') == '$/lean/fileProgress' and m['params']['textDocument']['uri'] == file
-                          and m['params']['textDocument'].get('version') == version and not m['params']['processing'])
-
-    def errors(version, file=uri):
-        return [d for d in diagnostics.get((file, version), []) if d.get('severity') == 1]
-
+    client = LspClient(['bash', '-c', 'exec -a lake "$1" serve', 'lake', str(BIN)], work,
+                       env={'LEAP_LSP_STATS': '1'}, timeout=240)
+    client.start()
     try:
-        send({'jsonrpc': '2.0', 'id': 0, 'method': 'initialize', 'params': {
-            'processId': os.getpid(), 'rootUri': work.as_uri(), 'initializationOptions': {'hasWidgets': True},
-            'capabilities': {'lean': {'incrementalDiagnosticSupport': True, 'silentDiagnosticSupport': True}}}})
-        wait(lambda m: m.get('id') == 0, 'initialize response')
-        send({'jsonrpc': '2.0', 'method': 'initialized', 'params': {}})
-        send({'jsonrpc': '2.0', 'method': 'textDocument/didOpen',
-              'params': {'textDocument': {'uri': uri, 'languageId': 'lean4', 'version': 1, 'text': text}}})
-        wait(processed(1), 'processing of the opened file')
-        if errors(1):
-            return f'the opened file has errors: {errors(1)}'
-        edited = text.replace('def fixtureBase : Nat := 1', 'def fixtureBase : Nat := 2', 1)
-        send({'jsonrpc': '2.0', 'method': 'textDocument/didChange',
-              'params': {'textDocument': {'uri': uri, 'version': 2}, 'contentChanges': [{'text': edited}]}})
-        wait(processed(2), 'processing of the edit')
-        if not errors(2):
-            return f'the edited file lacks the error of its changed definition: {diagnostics.get((uri, 2))}'
-        send({'jsonrpc': '2.0', 'method': 'textDocument/didOpen',
-              'params': {'textDocument': {'uri': dep_uri, 'languageId': 'lean4', 'version': 1, 'text': dep_text},
-                         'dependencyBuildMode': 'once'}})
-        wait(processed(1, dep_uri), 'processing of the module of its closure')
-        if errors(1, dep_uri):
-            return f'the module of its closure has errors: {errors(1, dep_uri)}'
-        send({'jsonrpc': '2.0', 'method': 'textDocument/didClose', 'params': {'textDocument': {'uri': dep_uri}}})
-        send({'jsonrpc': '2.0', 'method': 'textDocument/didClose', 'params': {'textDocument': {'uri': uri}}})
-        send({'jsonrpc': '2.0', 'id': 1, 'method': 'shutdown', 'params': None})
-        wait(lambda m: m.get('id') == 1, 'shutdown response')
-        send({'jsonrpc': '2.0', 'method': 'exit', 'params': None})
-        p.wait(timeout=30)
-        return None
-    except (RuntimeError, BrokenPipeError, subprocess.TimeoutExpired) as e:
+        texts, fresh_count = exercise(client, work)
+    except (RuntimeError, AssertionError, BrokenPipeError, TimeoutError) as e:
         return str(e)
     finally:
-        if p.poll() is None:
-            p.kill()
-            p.wait()
+        client.close()
+        stderr.write_text('\n'.join(client.stderr_lines) + '\n')
+
+    pattern = r'leap-lsp-stats: uri=\S+/Fixture\.lean version=(\d+) reused=(\d+) elaborated=(\d+)'
+    stats = [(int(v), int(r), int(n)) for v, r, n in re.findall(pattern, stderr.read_text())]
+    if sorted(v for v, _, _ in stats) != list(range(1, len(texts) + fresh_count + 1)):
+        return f'expected one elaboration for every document version, got {stats}'
+    for version, reused, elaborated in stats:
+        # The post-import snapshot is index zero. A header edit drops all declarations.
+        should_reuse = (1 < version <= len(texts)
+                        and texts[version - 2].split('deriving', 1)[0] == texts[version - 1].split('deriving', 1)[0])
+        if not elaborated or bool(reused) != should_reuse:
+            return f'unexpected command reuse for version {version} in {stats}'
+    return None
 
 
 def main():

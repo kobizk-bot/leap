@@ -4,6 +4,7 @@
 //! stock's elaboration of the command made, and the file's constants of these kinds that no command produced.
 //! The file is parsed by leap's parser with the stock-state scaffold (`parse-diff`'s), and the module's own
 //! constants of these kinds are hidden until a command produces them.
+use std::sync::Arc;
 use super::{Host, Out, R};
 use crate::elab::Elab;
 use crate::elab::syntax_cmds::elab_host::ParserView;
@@ -18,7 +19,6 @@ use crate::parse::state::{Entry, Export};
 use crate::parse::stx::Stx;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
-use std::rc::Rc;
 
 /// The command kinds this module elaborates, as the census names them.
 const KINDS: [&str; 7] = ["syntax", "syntaxAbbrev", "syntaxCat", "notation", "mixfix", "macro", "macro_rules"];
@@ -28,12 +28,12 @@ const TYPES: [&str; 5] = ["Lean.ParserDescr", "Lean.TrailingParserDescr", "Lean.
 
 struct Checker<'a> {
     e: &'a mut Elab<crate::meta::Meta>,
-    scope: Rc<Scope>,
+    scope: Arc<Scope>,
     aliases: &'a FxHashMap<Name, AliasInfo>,
     /// The module's own constants of the commands' kinds, hidden until produced.
     hidden: FxHashSet<Name>,
     made: FxHashMap<Name, Const>,
-    src: Rc<str>,
+    src: std::sync::Arc<str>,
     fresh: u64,
     /// The node kinds the file's commands declared so far.
     kinds: FxHashSet<Name>,
@@ -79,7 +79,7 @@ impl Host for Checker<'_> {
         Ok(())
     }
     fn namespace(&self) -> Name {
-        self.e.scope.ns
+        self.e.command.scope.ns
     }
     fn module(&self) -> Name {
         self.e.module
@@ -95,7 +95,7 @@ impl Host for Checker<'_> {
         self.e.resolve_namespace(id).unwrap_or_default()
     }
     fn section_var_uid(&self, id: Name) -> Option<Name> {
-        self.e.scope.vars.iter().rev().find(|v| v.name == id).map(|v| v.uid)
+        self.e.command.scope.vars.iter().rev().find(|v| v.name == id).map(|v| v.uid)
     }
     fn source(&self) -> &str {
         &self.src
@@ -152,7 +152,7 @@ impl Host for Checker<'_> {
         old
     }
     fn scope_public(&self) -> bool {
-        self.e.scope.public
+        self.e.command.scope.public
     }
     fn record_extra_mod_use_from_decl(&mut self, decl: Name, is_meta: bool) -> R<()> {
         self.e.record_extra_mod_use_from_decl(decl, is_meta).map_err(super::Error::from)
@@ -455,7 +455,7 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
         ns.update(&mut e.m.st.names, &got);
         // The elaborator's scope: its scope commands elaborated, `cmd` of `cmd in cmd'` until the command's end.
         let k = got.node_kind().map(|k| e.m.st.names.display(k)).unwrap_or_default();
-        let saved = (k == "Lean.Parser.Command.in").then(|| e.scope.clone());
+        let saved = (k == "Lean.Parser.Command.in").then(|| e.command.scope.clone());
         let scope_cmd = if saved.is_some() { got.args()[0].clone() } else { got.clone() };
         if SCOPE_KINDS.contains(&kind_of_stx(e, &scope_cmd).as_str()) {
             e.set_parser_view(ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: fe.file.src.clone() });
@@ -531,14 +531,14 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
             }
         }
         if let Some(sc) = saved {
-            e.scope = sc;
+            e.command.scope = sc;
         }
         // What the commands so far made is in the environment for the later ones.
         let still: Vec<Name> = hidden.iter().copied().filter(|n| !made.contains_key(n)).collect();
         crate::core::Core::set_hidden(&mut e.m, &still);
         if let Some(s) = v.get("state") {
             let mut tables = crate::parse::parsers::PlainStore { st: &mut e.m.st, env: &e.m.env, ns: &ns };
-            apply_stock_state(ps, &mut Src::new(&mut tables, None), Rc::make_mut(fe.scopes.last_mut().unwrap()), s);
+            apply_stock_state(ps, &mut Src::new(&mut tables, None), Arc::make_mut(fe.scopes.last_mut().unwrap()), s);
         }
     }
     for n in &hidden {

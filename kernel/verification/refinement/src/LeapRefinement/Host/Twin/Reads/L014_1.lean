@@ -3,26 +3,15 @@ module
 
 public import LeapRefinement.Host.Twin.Bodies.L014_1
 public import LeapRefinement.Host.ReadsWithin
-public import LeapRefinement.Host.Twin.Reads.L000_2
 public import LeapRefinement.Host.Twin.Reads.L000_6
-public import LeapRefinement.Host.Twin.Reads.L001_1
-public import LeapRefinement.Host.Twin.Reads.L001_7
 public import LeapRefinement.Host.Twin.Reads.L002_0
-public import LeapRefinement.Host.Twin.Reads.L002_3
-public import LeapRefinement.Host.Twin.Reads.L002_6
-public import LeapRefinement.Host.Twin.Reads.L003_5
-public import LeapRefinement.Host.Twin.Reads.L003_7
 public import LeapRefinement.Host.Twin.Reads.L004_7
-public import LeapRefinement.Host.Twin.Reads.L005_3
-public import LeapRefinement.Host.Twin.Reads.L013_0
 public import LeapRefinement.Host.Twin.Reads.L013_1
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L014_1 Kernel.parse.Input.check_string_literals_loop
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L014_1 Kernel.parse.Input.check_uninterpreted_expr_loop0
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L014_1 Kernel.parse.artifact.decls.write_block
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L014_1 Kernel.parse.views.Input.enter_root_view
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L014_1 Kernel.term.Terms.abstract_free

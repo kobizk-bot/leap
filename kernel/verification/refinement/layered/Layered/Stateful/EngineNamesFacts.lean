@@ -152,7 +152,7 @@ theorem view_names_packed_cell {c : NamesFrameContext} {v : nbe.View} {e : U32}
     rw [hvt] at h
     unfold scope_backend.Storage.packed_ref at h
     simp only [lift, bind_ok] at h
-    have := arenaCell_of_index h
+    have := ht.store.terms.store.packed.arenaCell_of_packed_uncached h
     rwa [cast_usize_val] at this
   | some q =>
     cases Result.ok_injective h
@@ -180,7 +180,7 @@ theorem view_names_extra_cell {c : NamesFrameContext} {v : nbe.View} {e : U32}
     rw [hvt] at h
     unfold scope_backend.Storage.extra_pair at h
     simp only [lift, bind_ok] at h
-    have := arenaCell_of_index h
+    have := ht.store.terms.store.extra.arenaCell_of_extra_uncached h
     rwa [cast_usize_val] at this
   | some q =>
     cases Result.ok_injective h

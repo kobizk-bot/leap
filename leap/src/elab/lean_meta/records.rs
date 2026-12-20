@@ -199,13 +199,14 @@ const FIXED_NON_DYNAMIC_EXTS: &[&str] = &[
     "recExt",
     "Lean.Meta.coeDeclAttr",
     "Lean.Meta.completionBlackListExt",
+    "_private.Lean.Meta.MethodSpecs.0.Lean.methodSpecsAttr",
 ];
 
 /// Number of record target buckets: one per `FIXED_NON_DYNAMIC_EXTS` entry plus one dynamic simp/grind bucket.
-pub(super) const RECORD_BUCKET_COUNT: usize = 44;
-const DYNAMIC_RECORD_BUCKET: u8 = 43;
+pub(super) const RECORD_BUCKET_COUNT: usize = 45;
+const DYNAMIC_RECORD_BUCKET: u8 = 44;
 
-/// Map a persistent extension name to its record target bucket (`0..43` for fixed extensions, `43` for dynamic simp/grind).
+/// Map a persistent extension name to its record target bucket (`0..44` for fixed extensions, `44` for dynamic simp/grind).
 pub(super) fn ext_record_bucket(ext: &str) -> u8 {
     match FIXED_NON_DYNAMIC_EXTS.iter().position(|&e| e == ext) {
         Some(idx) => idx as u8,
@@ -230,6 +231,7 @@ pub(super) fn record_bucket_mask(r: &Record) -> u64 {
         Record::ExtraModUse { .. } => 1u64 << 12,
         Record::IndirectModUse { .. } => 1u64 << 13,
         Record::StructuralRec { .. } => 1u64 << 14,
+        Record::MethodSpecs { .. } => 1u64 << 43,
         Record::CustomEliminator { .. } => 1u64 << 17,
         Record::UnificationHint { .. } => 1u64 << 18,
         Record::NoConfusion { .. } => 1u64 << 19,
@@ -334,7 +336,7 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, r: &Record) -> R<
         Record::Tag(Tag::PartialFixpoint, name) => {
             // The clique's cleaned definitions, which native declarations keep in the file's fixpoint information
             // before publishing this record.
-            let Some(info) = rt.elab().pf_eqn_infos.get(name).cloned() else {
+            let Some(info) = rt.elab().command.definitions.pf_eqn_infos.get(name).cloned() else {
                 return trap(format!("a partial fixpoint record without its definition: {}", rt.elab().m.st_ref().names.display(*name)));
             };
             let i = info.decl_names.iter().position(|n| n == name).expect("a function of its clique");
@@ -351,7 +353,7 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, r: &Record) -> R<
         Record::Tag(Tag::WfRec, name) => {
             // Native declarations register the cleaned definitions in the persistent store before publishing this
             // record; their argument packer stays with the file's recursion information.
-            let (Some(info), Some(eqns)) = (rt.elab().m.env().wf.get(name).cloned(), rt.elab().rec_eqn_infos.get(name).cloned()) else {
+            let (Some(info), Some(eqns)) = (rt.elab().m.env().tables.wf.get(name).cloned(), rt.elab().command.definitions.rec_eqn_infos.get(name).cloned()) else {
                 return trap(format!("a well-founded recursion record without its definition: {}", rt.elab().m.st_ref().names.display(*name)));
             };
             let crate::elab::predef::fun_ind::RecEqnInfo::Wf { ap, .. } = &*eqns else {
@@ -489,7 +491,7 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, r: &Record) -> R<
         Record::StructuralRec { name, .. } => {
             // Interpreted declarations supply their entry with the record. Native declarations register the
             // complete predefinition in the persistent store before publishing this record.
-            let Some(info) = rt.elab().m.env().structural.get(name).cloned() else {
+            let Some(info) = rt.elab().m.env().tables.structural.get(name).cloned() else {
                 return Ok((none(), false));
             };
             let perms = Obj::array_of(info.perms.iter().map(|perm| opt_nats(perm.iter().map(|x| x.map(|k| k as u64)))));
@@ -498,6 +500,11 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, r: &Record) -> R<
             let decl_names = names(rt, &info.decl_names);
             let out = calls::structural_eqn_entries(rt, n, lparams, ty, value, nat(info.rec_arg_pos), decl_names, nat(info.num_fixed), perms, rev_deps, Erased);
             entries(rt, out, "Leap.structuralEqnEntries")?
+        }
+        Record::MethodSpecs { name, class, private_specs } => {
+            let (name, class) = (nm(rt, *name), nm(rt, *class));
+            let out = calls::method_specs_entries(rt, name, class, *private_specs, Erased);
+            entries(rt, out, "Leap.methodSpecsEntries")?
         }
         Record::ExtraModUse { module, exported, meta } => {
             let module = nm(rt, *module);
