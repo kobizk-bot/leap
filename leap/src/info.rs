@@ -569,7 +569,7 @@ pub struct SimpThm {
 pub(crate) enum SimpDelta {
     Thm(Name, SimpThm),
     Unfold(Name, UnfoldEntry),
-    UnfoldThms(Name, Name, Vec<Name>, u32),
+    UnfoldThms(Name, Name, Vec<Name>, UnfoldSource),
 }
 
 #[derive(Clone)]
@@ -681,9 +681,8 @@ pub struct SimpSet {
     erase_events: u32,
     /// The declarations to unfold added and erased, in load order.
     unfold: im::Vector<UnfoldEntry>,
-    /// The equation lemmas registered for definitions of the set (`toUnfoldThms`), in load order, with the module
-    /// that registered them.
-    pub(crate) unfold_thms: im::HashMap<Name, Vec<(Vec<Name>, u32)>, rustc_hash::FxBuildHasher>,
+    /// The equation lemmas registered for definitions of the set (`toUnfoldThms`), in load order.
+    pub(crate) unfold_thms: im::HashMap<Name, Vec<(Vec<Name>, UnfoldSource)>, rustc_hash::FxBuildHasher>,
 }
 
 impl SimpSet {
@@ -762,15 +761,29 @@ struct SetRec {
     events: [u32; 2],
 }
 
-/// An equation lemma registration of a definition in `simp.bin` (`toUnfoldThms`): a range of its names, and the
-/// module that registered them.
+/// The module and optional namespace of an equation lemma registration. As in `UnfoldRec`,
+/// `u32::MAX` indicates an entry independent of the active namespaces.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct UnfoldSource {
+    module: u32,
+    scope: u32,
+}
+
+impl UnfoldSource {
+    fn new(module: u32, scope: Option<Name>) -> Self {
+        Self { module, scope: scope.map_or(u32::MAX, |ns| ns.0) }
+    }
+}
+
+/// An equation lemma registration of a definition in `simp.bin` (`toUnfoldThms`).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct UnfoldThms {
     name: Name,
     start: u32,
     len: u32,
-    module: u32,
+    source: UnfoldSource,
 }
 
 /// A declaration a simp set unfolds in `simp.bin`: the namespace that scopes it (`u32::MAX` for none) and the
@@ -931,11 +944,11 @@ impl<'a> FlatSet<'a> {
         self.keys[t.keys_start as usize..(t.keys_start + t.keys_len) as usize].iter().map(|&k| Key::of_rec(k)).collect()
     }
     /// The equation lemma registrations of definition `c`, in load order.
-    fn unfold_thms(self, c: Name) -> impl DoubleEndedIterator<Item = (&'a [Name], u32)> + 'a {
+    fn unfold_thms(self, c: Name) -> impl DoubleEndedIterator<Item = (&'a [Name], UnfoldSource)> + 'a {
         let (u, names) = (self.unfold_thms, self.unfold_names);
         let start = u.partition_point(|x| x.name < c);
         let end = start + u[start..].partition_point(|x| x.name == c);
-        u[start..end].iter().map(move |x| (&names[x.start as usize..(x.start + x.len) as usize], x.module))
+        u[start..end].iter().map(move |x| (&names[x.start as usize..(x.start + x.len) as usize], x.source))
     }
 }
 
@@ -1116,24 +1129,26 @@ impl<'a> SimpSetView<'a> {
         let added = added.into_iter().flatten().enumerate().filter(|(_, u)| !u.erase).map(|(p, u)| (Some(p), u.name, u.scope, u.module));
         flat.chain(added).filter(move |&(p, n, _, m)| sees.sees_entry(m, n) && !erased_after(p, n)).map(|(_, n, s, _)| (n, s))
     }
-    /// Lean's `isDeclToUnfold`, the namespaces that scope a declaration aside.
-    pub fn unfolds(&self, decl: Name) -> bool {
-        self.unfold().any(|(n, _)| n == decl)
+    /// Lean's `isDeclToUnfold` in the active scope.
+    pub fn unfolds(&self, decl: Name, scope: &SimpScope) -> bool {
+        self.unfold().any(|(n, ns)| n == decl && ns.is_none_or(scope.active))
     }
-    /// Lean's `toUnfoldThms` of definition `c`: the equation lemmas its last visible registration gives.
-    pub fn unfold_thms(&self, c: Name) -> Option<&'a [Name]> {
-        let sees = self.sees;
-        let added = self.added.and_then(|a| a.unfold_thms.get(&c)).and_then(|rs| rs.iter().rev().find(|r| sees.sees_entry(r.1, c)));
-        if let Some((ns, _)) = added {
-            return Some(ns.as_slice());
+    /// Lean's `toUnfoldThms` of definition `c`: the equation lemmas of its last visible registration.
+    pub fn unfold_thms(&self, c: Name, scope: &SimpScope) -> Option<&'a [Name]> {
+        let visible = |src: UnfoldSource| self.sees.sees_entry(src.module, c)
+            && (src.scope == u32::MAX || (scope.active)(Name(src.scope)));
+        if let Some(rs) = self.added.and_then(|a| a.unfold_thms.get(&c))
+            && let Some((ns, _)) = rs.iter().rev().find(|r| visible(r.1))
+        {
+            return Some(ns);
         }
-        self.flat.and_then(|f| f.unfold_thms(c).rev().find(|r| sees.sees_entry(r.1, c))).map(|r| r.0)
+        self.flat.and_then(|f| f.unfold_thms(c).rev().find(|r| visible(r.1))).map(|r| r.0)
     }
     /// Lean's `SimpTheorems.erase` of declaration `decl` (`attribute [-simp] decl`): the declarations and directions
     /// `eraseCore` erases, its own or failing those its converse's, with the equation lemmas of a definition; none if
     /// there is nothing to erase.
     pub fn erase_origins(&self, decl: Name, scope: &SimpScope) -> Option<Vec<(Name, bool)>> {
-        let o = if self.has_lemma(decl, false, scope) || self.unfolds(decl) || self.unfold_thms(decl).is_some() {
+        let o = if self.has_lemma(decl, false, scope) || self.unfolds(decl, scope) || self.unfold_thms(decl, scope).is_some() {
             (decl, false)
         } else if self.has_lemma(decl, true, scope) {
             (decl, true)
@@ -1141,17 +1156,17 @@ impl<'a> SimpSetView<'a> {
             return None;
         };
         let mut out = Vec::new();
-        self.erase_core_origins(o, &mut out);
+        self.erase_core_origins(o, scope, &mut out);
         Some(out)
     }
     /// `eraseCore`'s recursion through `toUnfoldThms`, each declaration once.
-    fn erase_core_origins(&self, o: (Name, bool), out: &mut Vec<(Name, bool)>) {
+    fn erase_core_origins(&self, o: (Name, bool), scope: &SimpScope, out: &mut Vec<(Name, bool)>) {
         if out.contains(&o) {
             return;
         }
         out.push(o);
-        for &t in self.unfold_thms(o.0).into_iter().flatten() {
-            self.erase_core_origins((t, false), out);
+        for &t in self.unfold_thms(o.0, scope).into_iter().flatten() {
+            self.erase_core_origins((t, false), scope, out);
         }
     }
 }
@@ -1237,8 +1252,8 @@ impl SimpSets {
         fn for_each_merged_unfold_thms<'a>(
             flat: Option<FlatSet<'a>>,
             added: Option<&'a SimpSet>,
-            added_ut: &mut Vec<(Name, &'a [(Vec<Name>, u32)])>,
-            mut f: impl FnMut(Name, &[Name], u32) -> std::io::Result<()>,
+            added_ut: &mut Vec<(Name, &'a [(Vec<Name>, UnfoldSource)])>,
+            mut f: impl FnMut(Name, &[Name], UnfoldSource) -> std::io::Result<()>,
         ) -> std::io::Result<()> {
             added_ut.clear();
             if let Some(s) = added {
@@ -1253,19 +1268,19 @@ impl SimpSets {
                     let n = f_ut[fi].name;
                     while fi < f_ut.len() && f_ut[fi].name == n {
                         let x = &f_ut[fi];
-                        f(n, &f_names[x.start as usize..(x.start + x.len) as usize], x.module)?;
+                        f(n, &f_names[x.start as usize..(x.start + x.len) as usize], x.source)?;
                         fi += 1;
                     }
                     if ai < added_ut.len() && added_ut[ai].0 == n {
-                        for (ns, module) in added_ut[ai].1 {
-                            f(n, ns, *module)?;
+                        for (ns, source) in added_ut[ai].1 {
+                            f(n, ns, *source)?;
                         }
                         ai += 1;
                     }
                 } else {
                     let (n, regs) = added_ut[ai];
-                    for (ns, module) in regs {
-                        f(n, ns, *module)?;
+                    for (ns, source) in regs {
+                        f(n, ns, *source)?;
                     }
                     ai += 1;
                 }
@@ -1502,8 +1517,8 @@ impl SimpSets {
                 let flat = base.and_then(|b| b.get(&name));
                 let added = sets.get(&name).map(|s| &**s);
                 let ut_start = ut_count;
-                for_each_merged_unfold_thms(flat, added, &mut ut_scratch, |n, ns, module| {
-                    let rec = UnfoldThms { name: n, start: ut_names_cursor, len: ns.len() as u32, module };
+                for_each_merged_unfold_thms(flat, added, &mut ut_scratch, |n, ns, source| {
+                    let rec = UnfoldThms { name: n, start: ut_names_cursor, len: ns.len() as u32, source };
                     w.write_all(bytemuck::bytes_of(&rec))?;
                     ut_names_cursor = ut_names_cursor.checked_add(ns.len() as u32).expect("simp unfold_names fit in u32");
                     ut_count = ut_count.checked_add(1).expect("simp unfold_thms fit in u32");
@@ -1519,7 +1534,7 @@ impl SimpSets {
             for &name in &all_names {
                 let flat = base.and_then(|b| b.get(&name));
                 let added = sets.get(&name).map(|s| &**s);
-                for_each_merged_unfold_thms(flat, added, &mut ut_scratch, |_n, ns, _module| {
+                for_each_merged_unfold_thms(flat, added, &mut ut_scratch, |_n, ns, _source| {
                     w.write_all(bytemuck::cast_slice(ns))?;
                     ut_names_count = ut_names_count.checked_add(ns.len() as u32).expect("simp unfold_names fit in u32");
                     Ok(())
@@ -2606,8 +2621,8 @@ impl Info {
                 SimpDelta::Unfold(set, entry) => {
                     self.simp_data.entry(set).or_default().unfold.push_back(entry);
                 }
-                SimpDelta::UnfoldThms(set, unfold, thms, module) => {
-                    self.simp_data.entry(set).or_default().unfold_thms.entry(unfold).or_default().push((thms, module));
+                SimpDelta::UnfoldThms(set, unfold, thms, source) => {
+                    self.simp_data.entry(set).or_default().unfold_thms.entry(unfold).or_default().push((thms, source));
                 }
             }
         }

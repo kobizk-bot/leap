@@ -744,3 +744,12 @@ fn simp_set_with_custom_attribute_syntax() {
 fn simp_local_proof_arguments_are_wildcards() {
     check_project(&[("CompPoly", include_str!("../fixtures/simp_local_proof_args.lean"))]);
 }
+
+/// Erasing a custom simp rule updates its own set in native tactics and in Lean for the current scope.
+#[test]
+fn simp_erase_uses_the_registered_set() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/simp_erase_sets.lean")),
+        ("CompPoly", include_str!("../fixtures/simp_erase_set_use.lean")),
+    ]);
+}
