@@ -6617,6 +6617,7 @@ fn authorizes(
     selected_by_name: &rustc_hash::FxHashMap<&str, Option<crate::artifact::Hash>>,
     downloaded: &[super::dependency_cache::DownloadedSet],
 ) -> bool {
+    if downloaded.is_empty() { return true; }
     // The manifest's modules are in slot order ([`validate_ws_manifest_against_sections`]).
     let selected: rustc_hash::FxHashSet<crate::artifact::Hash> = manifest.modules.iter()
         .filter(|m| selected_by_name.get(m.name.as_str()) == Some(&Some(m.artifact)))
