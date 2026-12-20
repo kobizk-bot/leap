@@ -1203,10 +1203,10 @@ pub fn deprecated_args_of<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, decl_name:
     rt.call_stub(198, (s, decl_name, field2, ))
 }
 
-/// `Leap.deprecatedSyntaxEntries : Leap.FrameSpec → IO (Leap.Out (Array (Prod Lean.Name (Option String))))`
+/// `Leap.deprecatedSyntaxKinds : Lean.Environment → Array Lean.Name`
 #[inline(always)]
-pub fn deprecated_syntax_entries<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, field1: Erased) -> R<Obj<EstOut<Any, Any, FrameOut<Array<Prod<Name, Opt<Str>>>>>>> {
-    rt.call_stub(199, (s, field1, ))
+pub fn deprecated_syntax_kinds<H: Host>(rt: &mut Rt<H>, env: Obj<Any>) -> R<Obj<Array<Name>>> {
+    rt.call_stub(199, (env, ))
 }
 
 /// `Leap.queryEqns : Leap.FrameSpec → Lean.Name → IO (Leap.Out (Option (Array Lean.Name)))`
@@ -1833,10 +1833,10 @@ pub fn mk_scope<H: Host>(rt: &mut Rt<H>, header: Obj<Str>, opts: Obj<Options>, c
     rt.call_stub(303, (header, opts, curr_namespace, open_decls, level_names, var_decls, var_u_ids, included_vars, omitted_vars, is_noncomputable, is_public, is_meta, expose, ))
 }
 
-/// `Leap.scopeParts : Lean.Options → Lean.Elab.Command.Scope → IO Leap.ScopeParts`
+/// `Leap.scopeOptionChanges : Lean.Options → Lean.Options → IO (Array (Prod String String))`
 #[inline(always)]
-pub fn scope_parts<H: Host>(rt: &mut Rt<H>, base: Obj<Options>, s: Obj<CommandScope>, field2: Erased) -> R<Obj<EstOut<Any, Any, ScopeParts>>> {
-    rt.call_stub(304, (base, s, field2, ))
+pub fn scope_option_changes<H: Host>(rt: &mut Rt<H>, base: Obj<Options>, opts: Obj<Options>, field2: Erased) -> R<Obj<EstOut<Any, Any, Array<Prod<Str, Str>>>>> {
+    rt.call_stub(304, (base, opts, field2, ))
 }
 
 /// `Lean.isMarkedMeta : Lean.Environment → Lean.Name → Bool`
@@ -3429,6 +3429,12 @@ pub fn env_ext_state_impl<H: Host>(rt: &mut Rt<H>, field0: Ref<'_, Any>, ext: Re
     rt.call_stub(569, (field0, ext, exts, ))
 }
 
+/// `Leap.scopeExposes : Lean.Elab.Command.Scope → Bool`
+#[inline(always)]
+pub fn scope_exposes<H: Host>(rt: &mut Rt<H>, s: Obj<CommandScope>) -> R<bool> {
+    rt.call_stub(570, (s, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -3630,7 +3636,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.flushNativeTraces", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Array<TraceElem>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
     ("Leap.matchingReflLemmas", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Array<Name>>>> as Param>::PASS }),
     ("Leap.deprecatedArgsOf", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Array<Prod<Name, Opt<Name>>>>>> as Param>::PASS }),
-    ("Leap.deprecatedSyntaxEntries", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Array<Prod<Name, Opt<Str>>>>>> as Param>::PASS }),
+    ("Leap.deprecatedSyntaxKinds", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Array<Name>> as Param>::PASS }),
     ("Leap.queryEqns", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Opt<Array<Name>>>>> as Param>::PASS }),
     ("Leap.elabSimpConfig", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <u8 as Param>::PASS, <bool as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Prod<MetaSimpConfig, Options>>>> as Param>::PASS }),
     ("Leap.elabNormCastConfig", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <bool as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<MetaSimpConfig>>> as Param>::PASS }),
@@ -3735,7 +3741,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Lean.Meta.Grind.Goal.getENode", Sig { params: &[<Ref<'static, GrindGoal> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, GrindENode>> as Param>::PASS }),
     ("Leap.runCbvSimproc", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Prod<Opt<Prod<Expr, Expr>>, Prod<Any, Any>>>>> as Param>::PASS }),
     ("Leap.mkScope", Sig { params: &[<Obj<Str> as Param>::PASS, <Obj<Options> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<List<OpenDecl>> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <Obj<Array<Syntax>> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS], result: <Obj<CommandScope> as Param>::PASS }),
-    ("Leap.scopeParts", Sig { params: &[<Obj<Options> as Param>::PASS, <Obj<CommandScope> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, ScopeParts>> as Param>::PASS }),
+    ("Leap.scopeOptionChanges", Sig { params: &[<Obj<Options> as Param>::PASS, <Obj<Options> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Prod<Str, Str>>>> as Param>::PASS }),
     ("Lean.isMarkedMeta", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <bool as Param>::PASS }),
     ("Leap.isNoncomputableDecl", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <bool as Param>::PASS }),
     ("Leap.equationOptions", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Array<Prod<Str, Str>>> as Param>::PASS }),
@@ -4001,4 +4007,5 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("_private.Lean.Environment.0.Lean.AsyncConsts.findRecAndParent?", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Opt<Prod<Any, Opt<Any>>>> as Param>::PASS }),
     ("Std.DTreeMap.Internal.Impl.Const.get?._at_.Lean.NameMap.find?.spec_0._redArg", Sig { params: &[<Ref<'static, TreeImpl<Name, Any>> as Param>::PASS, <Ref<'static, Name> as Param>::PASS], result: <Obj<Opt<Any>> as Param>::PASS }),
     ("_private.Lean.Environment.0.Lean.EnvExtension.getStateImpl._redArg", Sig { params: &[<Ref<'static, Any> as Param>::PASS, <Ref<'static, EnvExtension<Any>> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.scopeExposes", Sig { params: &[<Obj<CommandScope> as Param>::PASS], result: <bool as Param>::PASS }),
 ];
