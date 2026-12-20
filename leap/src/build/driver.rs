@@ -808,9 +808,11 @@ fn build_with(
             let mut src = crate::parse::parsers::Src::new(&mut tables, None);
             let mut ps = crate::parse::parsers::Parsers::new(&mut src, &pexport);
             ps.dependencies(&pexport);
-            if *startup_only {
-                // Package the dependency graph in the mapped parser base. Use the same
-                // runtime as the zygote for Lean-written parsers and parser aliases.
+            if *startup_only || is_ws_set {
+                // Package the dependency graph in the mapped parser base so later edits over the
+                // same dependency or workspace-prefix set skip recompiling every imported parser
+                // entry in `scope_once`. Use the same runtime as the zygote for Lean-written
+                // parsers and parser aliases.
                 m.modules = Some(modules);
                 let mut e = crate::elab::Elab::new(m);
                 let aliases = crate::elab::lean_meta::parser::registered_aliases(&mut e).expect("read startup parser aliases");
@@ -1943,7 +1945,17 @@ pub(super) const SET_PARTIAL_AXIOMS: &str = "partial-axioms.bin";
 /// Non-partial definitions exported as axioms from the dependency set, grouped by module index.
 pub(super) const SET_UNEXPOSED_DEFS: &str = "unexposed-defs.bin";
 /// Metadata recorded when a snapshot was extended directly from an earlier published base prefix snapshot.
-const BASE_PREFIX_META: &str = "base-prefix.bin";
+pub(super) const BASE_PREFIX_META: &str = "base-prefix.bin";
+
+/// The files of a dependency snapshot as a build writes and seals it ([`deps_snapshot_with_hook`]), but for
+/// [`BASE_PREFIX_META`], which one extending a snapshot of a prefix of its set has: what a downloaded snapshot holds alone
+/// (`super::dependency_cache`). The caches a process adds to a snapshot after its seal are not of it.
+pub(super) const SNAPSHOT_FILES: [&str; 27] = [
+    "const_index.bin", "dups.bin", "elab.bin", "env.bin", "export-format", "imports.txt", "info.bin", "inst.bin",
+    "lazy_deps.bin", "modules.bin", "modules.txt", "name_depth.bin", "name_nodes.bin", "name_table.bin", "nodes.bin",
+    SET_PARTIAL_AXIOMS, SET_DATA, "simp.bin", "stamp.bin", "structural.bin", "sym_bytes.bin", "sym_end.bin",
+    "sym_table.bin", "table.bin", SET_UNEXPOSED_DEFS, "visibility.jsonl", "wf.bin",
+];
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct BasePrefixMeta {
@@ -2004,14 +2016,42 @@ fn validate_visibility_line(line: &str) -> bool {
     true
 }
 
+/// A module a dependency snapshot is loaded over ([`snapshot_loads`]): its artifact, the file that holds it and the place
+/// of its constants section in it.
+pub(super) struct SnapshotModule {
+    pub artifact: crate::artifact::Hash,
+    pub path: std::path::PathBuf,
+    pub constants: (u64, u64),
+}
+
+/// Whether the dependency snapshot in `dir` is the one a build writes of the set of `modules`, in order, whose names and
+/// imports are `names` and `imports` (`modules.txt` and `imports.txt`), and loads as a build loads it: each of its files
+/// there, of its form, and of those modules. A dependency snapshot holds no terms of its own (`save_lazy_deps`).
+pub(super) fn snapshot_loads(dir: &Path, modules: &[SnapshotModule], names: &str, imports: &str) -> bool {
+    let read = |name: &str| std::fs::read(dir.join(name)).ok();
+    let empty = |name: &str| std::fs::symlink_metadata(dir.join(name)).is_ok_and(|m| m.is_file() && m.len() == 0);
+    let export_format = format!("leap-artifact-{}\n", crate::artifact::hex(&crate::artifact::toolchain()));
+    read("env.bin").is_some_and(|env| env.len() == 24 && env[4..].iter().all(|&b| b == 0))
+        && ["nodes.bin", "info.bin", "table.bin", "dups.bin"].into_iter().all(empty)
+        && ["wf.bin", "structural.bin"].into_iter().all(|name| read(name).is_some_and(|b| b == [0; 4]))
+        && read("modules.txt").is_some_and(|b| b == names.as_bytes())
+        && read("imports.txt").is_some_and(|b| b == imports.as_bytes())
+        && read("export-format").is_some_and(|b| b == export_format.as_bytes())
+        && !dir.join(super::deps::LOSSY_MODULES).exists()
+        && load_snapshot(dir, modules).is_some()
+}
+
 fn try_load_base_snapshot(base_dir: &Path, prefix: &[super::deps::Module]) -> Option<LoadedBaseSnapshot> {
-    use crate::artifact::Section;
+    let modules = prefix.iter().map(|m| {
+        let (off, len, _) = m.directory.place(crate::artifact::Section::Constants).ok()?;
+        Some(SnapshotModule { artifact: m.hash, path: m.path.clone(), constants: (off as u64, len as u64) })
+    }).collect::<Option<Vec<_>>>()?;
+    load_snapshot(base_dir, &modules)
+}
+
+fn load_snapshot(base_dir: &Path, prefix: &[SnapshotModule]) -> Option<LoadedBaseSnapshot> {
     use std::os::unix::fs::FileExt;
-    let mut expected_mods = Vec::with_capacity(prefix.len());
-    for m in prefix {
-        let (off, len, _) = m.directory.place(Section::Constants).ok()?;
-        expected_mods.push((m.hash, off as u64, len as u64));
-    }
+    let expected_mods: Vec<_> = prefix.iter().map(|m| (m.artifact, m.constants.0, m.constants.1)).collect();
     let raw = crate::env::try_read_lazy_deps_raw(base_dir, &expected_mods)?;
     // Validate wf/structural equation indices against the 24-byte ConstSection header of only the
     // modules that actually contribute wf or structural entries.
@@ -2111,7 +2151,8 @@ fn try_extend_parser_export(
     if actual_base_key != meta.base_set_key {
         return None;
     }
-    let base_lease = try_acquire_base_snapshot_lease(cache_source, &meta.base_snap_key)?;
+    // The base snapshot's name of its set's key, checked above, rather than the one the metadata gives.
+    let base_lease = try_acquire_base_snapshot_lease(cache_source, &super::cache::dependency_set(&meta.base_set_key))?;
     let base_dir = &base_lease.path;
     let stamp_bytes = std::fs::read(base_dir.join("stamp.bin")).ok()?;
     let stamp = u64::from_le_bytes(stamp_bytes.try_into().ok()?);
@@ -2750,7 +2791,15 @@ fn packed_kernel_image_plan(
         let pre = super::checkpoint::find_ws_kernel(&source, &sections[..base], &base_artifacts, &wanted, suffix.len())?;
         (super::cache::ws_kernel_root(&source), pre)
     } else {
-        let pre = super::checkpoint::find_dep_kernel(cache_source, &sections[..base], &base_artifacts, &wanted, suffix.len())?;
+        // The sets whose derived files a get took, in this run's cache and the home cache it reads.
+        let downloaded = || {
+            let mut sets = super::dependency_cache::downloaded_sets(&crate::elab::lean_meta::cache_dir())?;
+            if let Some(home) = crate::elab::lean_meta::cache_base_dir() {
+                sets.extend(super::dependency_cache::downloaded_sets(&home)?);
+            }
+            Ok(sets)
+        };
+        let pre = super::checkpoint::find_dep_kernel(cache_source, &sections[..base], &base_artifacts, &wanted, suffix.len(), &downloaded)?;
         (super::cache::cache_root(cache_source), pre)
     };
     let by_name: FxHashMap<_, _> = pre.manifest.modules.iter().map(|m| (m.name.as_str(), m)).collect();
@@ -2846,7 +2895,11 @@ pub(super) struct DetachedDepKernelWrite {
     manifest_meta: Option<DepManifestMeta>,
 }
 
-const DETACHED_DEP_WRITE_EXIT_GRACE: std::time::Duration = std::time::Duration::from_millis(500);
+/// Maximum time a build waits at exit for an in-flight background workspace-prefix kernel image
+/// write to finish and publish before abandoning it. Long enough for a Mathlib-scale (~650 MiB)
+/// image write to complete on the first leaf edit so later edits map it directly, while keeping
+/// exit bounded on slow disks.
+const DETACHED_DEP_WRITE_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl DetachedDepKernelWrite {
     fn is_done_with_alive(&self, alive: bool) -> bool {
@@ -6824,5 +6877,53 @@ mod tests {
             let _ = std::fs::remove_dir_all(&cache_root);
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn compiled_parsers_base_persists_compiled_module_for_scope_once_reuse() {
+        let dir = std::env::temp_dir().join(format!("leap-compiled-parsers-base-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut st = crate::env::Store::empty();
+        let env = crate::env::Env::new(Vec::new());
+        let mut export = crate::parse::state::Export::default();
+        let mut m = crate::parse::state::Module::default();
+        m.entries.push((None, crate::parse::state::Entry::Token("my_ws_tok".into())));
+        export.add("WsMod".into(), m);
+        export.omit_empty_dependencies(&["WsMod".to_owned()]);
+
+        let first_name = st.names.len();
+        let path = dir.join("parsers-base-test.bin");
+        {
+            let mut tables = crate::parse::parsers::PlainStore {
+                st: &mut st,
+                env: &env,
+                ns: &crate::parse::parsers::TopScope,
+            };
+            let mut src = crate::parse::parsers::Src::new(&mut tables, None);
+            let mut ps = crate::parse::parsers::Parsers::empty(src.names_mut());
+            ps.dependencies(&export);
+            ps.compile_modules(&mut src, &export);
+            assert!(ps.has_compiled_module("WsMod"));
+            let saved = crate::parse::cache::save(&path, &st, first_name, ps);
+            assert!(saved.has_compiled_module("WsMod"));
+        }
+
+        let mut fresh_st = crate::env::Store::empty();
+        let mut loaded = crate::parse::cache::load(&path, &mut fresh_st).expect("load compiled parsers-base");
+        assert!(loaded.has_compiled_module("WsMod"), "reloaded parsers-base must retain compiled modules");
+
+        let mut tables = crate::parse::parsers::PlainStore {
+            st: &mut fresh_st,
+            env: &env,
+            ns: &crate::parse::parsers::TopScope,
+        };
+        let mut src = crate::parse::parsers::Src::new(&mut tables, None);
+        let imports = [crate::parse::state::Import { module: "WsMod".into(), exported: true, all: false }];
+        let scope = loaded.scope_once(&mut src, &export, &imports, false);
+        assert!(scope.tokens.contains("my_ws_tok"), "scope_once must apply precompiled flat module entries");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
