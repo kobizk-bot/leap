@@ -383,7 +383,7 @@ theorem view_packed_cell {t : term.Terms} {v : nbe.View} {e : U32} {p : scope_ba
     rw [hvt] at h
     unfold scope_backend.Storage.packed_ref at h
     simp only [lift, bind_ok] at h
-    have := arenaCell_of_index h
+    have := hwf.arenaCell_of_packed_uncached h
     rwa [cast_usize_val] at this
   | some q =>
     cases Result.ok_injective h

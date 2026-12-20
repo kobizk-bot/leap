@@ -421,8 +421,9 @@ mod tests {
                         assert_eq!(store.meta_at(id), expected, "meta mismatch for {n:?}");
                         assert_eq!(store.unpack(id), n);
                         assert_eq!(store.view_node(id), expected_view(&n));
-                        assert_eq!(store.mask_from_packed(store.packed_ref(id)), expected.mask());
-                        assert_eq!(store.loose_from_packed(store.packed_ref(id)), expected.loose());
+                        let p = store.packed_ref(id);
+                        assert_eq!(store.mask_from_packed(&p), expected.mask());
+                        assert_eq!(store.loose_from_packed(&p), expected.loose());
                     }
                 }
             }

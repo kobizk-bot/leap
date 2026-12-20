@@ -25,9 +25,8 @@ theorem scope_backend.Storage.try_view_node_src {own : Option InputId} {self : s
   obtain ⟨i, castRun, run⟩ := body_bind_lift_ok h
   rw [castRun, bind_ok]
   obtain ⟨node, mid, read, run⟩ := body_bind_ok run
-  have sourceRead : verified_arena.Arena.try_get
-      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord self.packed i = ok node :=
-    arena_try_get_transfer .PackedNode packedWF.base hq read
+  have sourceRead : scope_backend.Storage.try_packed_uncached self i = ok node :=
+    scope_backend.Storage.try_packed_uncached_src packedWF.base hq read
   have legalMid : AllReplies (LegalReply pureSessionProgram.closures own) mid := by
     obtain ⟨_, rfl⟩ := body_prefix _ _ read
     exact allReplies_suffix hq
@@ -37,12 +36,12 @@ theorem scope_backend.Storage.try_view_node_src {own : Option InputId} {self : s
   | some packed =>
     obtain ⟨view, _, viewRun, run⟩ := body_bind_ok run
     have sourceView :
-        scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once
+        scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeNodeView.call_once
           self packed = ok view :=
-      scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once_src
+      scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeNodeView.call_once_src
         extraWF legalMid viewRun
     change (do
-      let v ← scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once
+      let v ← scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeNodeView.call_once
         self packed
       ok (some v)) = ok r
     rw [sourceView, bind_ok]
@@ -60,9 +59,8 @@ theorem scope_backend.Storage.nat_literal_src {own : Option InputId} {self : sco
   unfold scope_backend.Storage.nat_literal
   obtain ⟨i, castNode, run⟩ := body_bind_lift_ok h
   obtain ⟨packed, mid, readNode, run⟩ := body_bind_ok run
-  have sourceNode : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord self.packed i = ok packed :=
-    arena_index_transfer .PackedNode packedWF.base hq readNode
+  have sourceNode : scope_backend.Storage.packed_uncached self i = ok packed :=
+    scope_backend.Storage.packed_uncached_src packedWF.base hq readNode
   have legalMid : AllReplies (LegalReply pureSessionProgram.closures own) mid := by
     obtain ⟨_, rfl⟩ := body_prefix _ _ readNode
     exact allReplies_suffix hq
@@ -86,9 +84,8 @@ theorem scope_backend.Storage.str_literal_src {own : Option InputId} {self : sco
   unfold scope_backend.Storage.str_literal
   obtain ⟨i, castNode, run⟩ := body_bind_lift_ok h
   obtain ⟨packed, mid, readNode, run⟩ := body_bind_ok run
-  have sourceNode : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord self.packed i = ok packed :=
-    arena_index_transfer .PackedNode packedWF.base hq readNode
+  have sourceNode : scope_backend.Storage.packed_uncached self i = ok packed :=
+    scope_backend.Storage.packed_uncached_src packedWF.base hq readNode
   have legalMid : AllReplies (LegalReply pureSessionProgram.closures own) mid := by
     obtain ⟨_, rfl⟩ := body_prefix _ _ readNode
     exact allReplies_suffix hq

@@ -52,12 +52,12 @@ theorem idxAfter_length {α : Type} : ∀ (es : List (U32 × α)) (l : List Nat)
   | e :: es, l, w => by simp only [idxAfter]; rw [idxAfter_length]; simp
 
 /-- `Pages::get` of a record of a sequence all of whose records decode. -/
-theorem pageGet_of_all {α : Type} {decode : Nat → Option α} {len i : Nat} (hi : i < len)
-    (hall : ∀ j, j < len → (decode j).isSome) : pageGet decode len i = decode i := by
+theorem pageGet_of_all {α : Type} {pageLen : Nat} {decode : Nat → Option α} {len i : Nat} (hi : i < len)
+    (hall : ∀ j, j < len → (decode j).isSome) : pageGet pageLen decode len i = decode i := by
   unfold pageGet
   rw [ite_eq_left hi]
-  have : (List.range (min len (i / pageSize * pageSize + pageSize) - i / pageSize * pageSize)).all
-      (fun k => (decode (i / pageSize * pageSize + k)).isSome) = true := by
+  have : (List.range (min len (i / pageLen * pageLen + pageLen) - i / pageLen * pageLen)).all
+      (fun k => (decode (i / pageLen * pageLen + k)).isSome) = true := by
     rw [List.all_eq_true]
     intro k hk
     simp only [List.mem_range] at hk

@@ -135,7 +135,7 @@ private theorem uniform_loop_ok {t : term.Terms} {ev : env.Environment}
     {seen : std.collections.hash.set.HashSet (U32 × U32) rustc_hash.FxBuildHasher alloc.alloc.Global}
     {f : U32} {args : small_args.Arguments} {n : U32} {empty : Bool}
     {s : scope_backend.Storage} {n1 : U32} {empty1 levelsMatch : Bool} {sl : Slice U32}
-    (hlen : sl.val.length < 2 ^ 32) (hdepth : sl.val.length ≤ depth.val) :
+    (hw : ArenaWF t.scope.packed) (hlen : sl.val.length < 2 ^ 32) (hdepth : sl.val.length ≤ depth.val) :
     ∀ (it : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter U32))
       (r : core.result.Result Unit (error_ast.Error error.Diagnostic)),
       inductive.uniform_loop it t ev e np depth seen f args n empty s n1 empty1 levelsMatch sl = Result.ok r → r = .Ok () →
@@ -184,7 +184,7 @@ private theorem uniform_loop_ok {t : term.Terms} {ev : env.Environment}
       · have hji : j = it.iter.i := by omega
         subst hji
         rw [hnode] at hn1
-        have hcell := view_node_scalar_cell hn1
+        have hcell := view_node_scalar_cell hw hn1
         let pred := depth.wrapping_sub 1#u32
         have hpred : pred.val = depth.val - 1 :=
           Leap.Refinement.Models.uscalar_wrapping_sub_val depth 1#u32 (by change 1 ≤ depth.val; omega)
@@ -296,7 +296,7 @@ private theorem uniform_head {t : term.Terms} {ev : env.Environment} {names leve
         (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok false)
         depth.val raw)) ∨
     (s1 = Sum.inl seen1 ∧ NotHit names.val np.val raw) := by
-  have hView := view_node_cell hnf hcf
+  have hView := view_node_cell hw.packed hw.extra hnf hcf
   unfold UniC.head at hs1
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift, bind_ok] at hs1
   have hlen : (argsVal args).length = (RawTerm.spine raw).2.length := hfargs.length_eq
@@ -372,7 +372,7 @@ private theorem uniform_head {t : term.Terms} {ev : env.Environment} {names leve
               have hslen : s4.val.length < 2 ^ 32 := by rw [hs4v, hlen, hlenEq']; exact hnp
               refine Uniform.hit hsh hn1 hlenEq' hlv hdep' (fun i hi => ?_)
               have hi' : i < s4.val.length := by rw [hs4v, hlen, hlenEq']; exact hi
-              obtain ⟨-, bv, hbv, hcell⟩ := uniform_loop_ok hslen (by rw [hs4v, hlen, hlenEq']; exact hdep') _ _ hloop rfl hiter'.1
+              obtain ⟨-, bv, hbv, hcell⟩ := uniform_loop_ok hw.packed hslen (by rw [hs4v, hlen, hlenEq']; exact hdep') _ _ hloop rfl hiter'.1
                 (by rw [hiter'.2.1, hiter'.2.2]) i hi' (by rw [hiter'.2.2]; omega)
               have hx : (argsVal args)[i]? = some (s4.val[i]'hi') := by
                 rw [← hs4v]; exact List.getElem?_eq_getElem hi'
@@ -452,7 +452,7 @@ theorem uniform_sound {t : term.Terms} {ev : env.Environment}
         (inductive.literal_has_occ ev (Array.to_slice term.STRING_LITERAL_NAMES) names = ok false))
         seen1 ((e, depth) :: S) := seenOK_insert hseen hmem
     obtain ⟨⟨f, args⟩, hsp, h⟩ := bind_eq_ok h
-    obtain ⟨hargsOK, hfh, hfargs⟩ := terms_spine_spec hr hsp
+    obtain ⟨hargsOK, hfh, hfargs⟩ := terms_spine_spec hw.packed hw.extra hr hsp
     simp only [Aeneas.Std.uncurry_apply_pair] at h
     obtain ⟨scope, hscope, h⟩ := bind_eq_ok h
     cases Result.ok_injective hscope
@@ -474,7 +474,7 @@ theorem uniform_sound {t : term.Terms} {ev : env.Environment}
     obtain ⟨ne, hne, h⟩ := bind_eq_ok h
     obtain ⟨cell, hc⟩ : ∃ cell, termCell t.scope e.val = some cell := by
       cases hr <;> exact ⟨_, ‹_›⟩
-    have hView := view_node_cell hne hc
+    have hView := view_node_cell hw.packed hw.extra hne hc
     obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
     cases ne with
     | App a b1 =>

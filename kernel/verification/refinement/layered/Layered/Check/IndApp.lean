@@ -56,12 +56,12 @@ theorem ind_app_some {ck ck' : check.Checker} {e : U32} {inds : Slice inductive.
               = Result.ok true) r := by
   unfold inductive.ind_app at h
   obtain ⟨⟨f, args⟩, hsp, h⟩ := bind_eq_ok h
-  obtain ⟨hargsOK, hfh, hfargs⟩ := terms_spine_spec hr hsp
+  obtain ⟨hargsOK, hfh, hfargs⟩ := terms_spine_spec hw.packed hw.extra hr hsp
   simp only [Aeneas.Std.uncurry_apply_pair, term.Terms.Insts.CoreOpsDerefDerefStorage.deref, lift,
     bind_ok] at h
   obtain ⟨nv, hn, h⟩ := bind_eq_ok h
   obtain ⟨n, hcf⟩ := rawTermDenotes_cell hfh
-  have hnv := view_node_cell hn hcf
+  have hnv := view_node_cell hw.packed hw.extra hn hcf
   cases nv with
   | Const n1 empty =>
     obtain ⟨packed, ls, us, hp, hls, hus, rfl, hemp⟩ := hnv
@@ -196,7 +196,7 @@ theorem ind_app_some {ck ck' : check.Checker} {e : U32} {inds : Slice inductive.
     · have hd := List.forall₂_drop params.val.length hfargs
       obtain ⟨x, hx, hrx⟩ := forall2_mem_right hd hr'
       have hx' : x ∈ s4.val := by rw [hs4v, hs2v]; exact hx
-      exact has_occ_false hrx (hocc x hx')
+      exact has_occ_false hw hrx (hocc x hx')
   | _ => dsimp only at h; cases (Prod.mk.inj (Result.ok_injective h)).1
 
 

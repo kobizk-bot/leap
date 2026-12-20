@@ -23,7 +23,7 @@ theorem free_at_freeBound {L : verified_arena.Arena level_ast.Univ} {s : scope_b
   simp only [lift, bind_ok] at h
   obtain ⟨p, hp, h⟩ := bind_eq_ok h
   have hc : arenaCell s.packed e.val = some p := by
-    have := arenaCell_of_index (α := scope_backend.PackedNode) hp
+    have := hok.store.packed.arenaCell_of_packed_uncached hp
     rwa [cast_usize_val] at this
   have hm := hok.cells e p raw hc hraw
   unfold scope_backend.Storage.free_from_packed at h

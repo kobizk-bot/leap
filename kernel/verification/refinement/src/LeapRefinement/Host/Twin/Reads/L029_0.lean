@@ -3,20 +3,20 @@ module
 
 public import LeapRefinement.Host.Twin.Bodies.L029_0
 public import LeapRefinement.Host.ReadsWithin
-public import LeapRefinement.Host.Twin.Reads.L002_0
-public import LeapRefinement.Host.Twin.Reads.L002_6
-public import LeapRefinement.Host.Twin.Reads.L003_7
-public import LeapRefinement.Host.Twin.Reads.L004_8
-public import LeapRefinement.Host.Twin.Reads.L005_0
-public import LeapRefinement.Host.Twin.Reads.L005_5
+public import LeapRefinement.Host.Twin.Reads.L004_2
+public import LeapRefinement.Host.Twin.Reads.L005_1
+public import LeapRefinement.Host.Twin.Reads.L007_2
 public import LeapRefinement.Host.Twin.Reads.L011_0
-public import LeapRefinement.Host.Twin.Reads.L013_0
-public import LeapRefinement.Host.Twin.Reads.L014_0
-public import LeapRefinement.Host.Twin.Reads.L015_1
-public import LeapRefinement.Host.Twin.Reads.L022_0
+public import LeapRefinement.Host.Twin.Reads.L012_1
+public import LeapRefinement.Host.Twin.Reads.L014_1
+public import LeapRefinement.Host.Twin.Reads.L015_0
+public import LeapRefinement.Host.Twin.Reads.L016_0
+public import LeapRefinement.Host.Twin.Reads.L021_0
+public import LeapRefinement.Host.Twin.Reads.L023_0
+public import LeapRefinement.Host.Twin.Reads.L023_1
 public import LeapRefinement.Host.Twin.Reads.L025_0
 public import LeapRefinement.Host.Twin.Reads.L025_1
-public import LeapRefinement.Host.Twin.Reads.L026_0
+public import LeapRefinement.Host.Twin.Reads.L025_2
 public import LeapRefinement.Host.Twin.Reads.L026_1
 public import LeapRefinement.Host.Twin.Reads.L027_0
 public import LeapRefinement.Host.Twin.Reads.L028_0
@@ -25,11 +25,13 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.Nested.check_zero_rank_inner_loop1
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.check_ctors
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.check_formers_and_domains
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.motive_infos_loop
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.recursor_rules_preserve_types
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.native.Verifier.op
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.parse.artifact.decls.read_blocks
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.Nested.zero_rank_nested_family
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.check_ctors_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.check_type_formers
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.minor_premises
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.motive_info
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.recursor_rules_preserve_types_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.native.Verifier.bitwise
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.native.Verifier.gcd
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.parse.artifact.decls.read_blocks_loop
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L029_0
