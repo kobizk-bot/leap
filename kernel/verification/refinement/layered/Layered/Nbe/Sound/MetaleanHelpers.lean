@@ -386,7 +386,7 @@ theorem CHead_and_CVal_Below_mono {d₁ d₂ : Nat} (hle : d₁ ≤ d₂) :
       (fun v _ => v.Below d₂)
       (fun h _ => h.Below d₂)
       (fun σ _ => σ.Below d₂)
-      ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ v hb
+      ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ v hb
     · intro h args _ _ ihh iha; exact .neutral ihh (fun a ha => iha a ha)
     · intro dom σ body _ ih; exact .lam ih
     · intro dom σ body _ ih; exact .pi ih

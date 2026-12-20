@@ -2149,7 +2149,7 @@ theorem Inv.of_constant {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe.L
           have hnil : vs = [] := hsp.functional (SpineHandles.zero (hx.spines _ _ hinv.cache.spines0))
           subst hnil
           exact ⟨by simpa [headOrigin, LocalOrigin.joinList, LocalOrigin.join] using hGv,
-            fun _ hm => nomatch hm, trivial⟩)
+            (fun _ hm => nomatch hm), trivial⟩)
         localHead := localHead_mono hinv.localHead hx hg (by rw [heq])
         frame := frame_mono hinv.frame hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
         localEval := localEval_mono hinv.localEval hx hg (by rw [heq])

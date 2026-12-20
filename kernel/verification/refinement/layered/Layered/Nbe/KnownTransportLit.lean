@@ -812,11 +812,10 @@ theorem Derives.lit_transport {W : World} {g : LitGate} {F : Nat → Prop} {k' :
     obtain ⟨o4, d4⟩ := ih4 hΔ ⟨litEnvFor_letVal h1 hin.1, lv⟩
     obtain ⟨o5, d5⟩ := ih5 hΔ ⟨litEnvFor_letTy h1 hin.1, lt⟩
     obtain ⟨o8, d8⟩ := ih8 hΔ ⟨litEnvFor_letVal h1 hin.1, lv⟩
-    have ob : LitVal W g F (if wrapped then .neutral (.letVal _ _) [] else _) := by
+    obtain ⟨o9, d9⟩ := ih9 hΔ ⟨litEnvFor_push (litEnvFor_letBody h1 hin.1) (by
       cases wrapped with
       | false => exact o8
-      | true => exact ⟨⟨o8, o5⟩, trivial⟩
-    obtain ⟨o9, d9⟩ := ih9 hΔ ⟨litEnvFor_push (litEnvFor_letBody h1 hin.1) ob, lb⟩
+      | true => exact ⟨⟨o8, o5⟩, trivial⟩), lb⟩
     exact ⟨o9, .letFull h1 d2 d3 d4 d5 (fun hd => (ih6 hd hΔ ⟨o5, o4⟩).2) (fun hd => (ih7 hd hΔ ⟨o4, o5⟩).2) d8 d9⟩
   case inferProj h1 _ _ _ ih2 ih3 ih4 =>
     intro hΔ hin
