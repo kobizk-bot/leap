@@ -69,6 +69,8 @@ pub struct Conv {
     /// are held too, so that their addresses are not reused while the conversion runs.
     lean_levels: FxHashMap<usize, (Obj<lean::Level>, Obj<lean::Level>)>,
     lean_exprs: FxHashMap<usize, (Obj<lean::Expr>, Obj<lean::Expr>)>,
+    lean_recorded_levels: FxHashMap<usize, (Obj<lean::Level>, Obj<lean::Level>)>,
+    lean_recorded_exprs: FxHashMap<usize, (Obj<lean::Expr>, Obj<lean::Expr>)>,
     lean_mctxs: FxHashMap<usize, (Obj<MetavarContext>, Obj<MetavarContext>)>,
     lean_lctxs: FxHashMap<(usize, usize), (Option<Obj<MetavarContext>>, Obj<lean::LocalContext>, Obj<lean::LocalContext>)>,
     /// The engine's metavariables and universe metavariables the conversion's objects mention, which its
@@ -308,7 +310,7 @@ impl Conv {
             raw_lctxs: Default::default(), tactic_history: History::default(),
             tactic_contexts: Default::default(), pending_contexts: Vec::new(), pending_frozen: Vec::new(), last_projection: None,
             tactic_roots: None,
-            stxs: Default::default(), elaborators: Default::default(), lean_levels: Default::default(), lean_exprs: Default::default(), lean_mctxs: Default::default(), lean_lctxs: Default::default(),
+            stxs: Default::default(), elaborators: Default::default(), lean_levels: Default::default(), lean_exprs: Default::default(), lean_recorded_levels: Default::default(), lean_recorded_exprs: Default::default(), lean_mctxs: Default::default(), lean_lctxs: Default::default(),
             mvars: Vec::new(), mvars_seen: Default::default(), lmvars: Vec::new(), lmvars_seen: Default::default(),
             tactic_unrecorded: Default::default(), recorded_levels: Default::default(),
             recorded_todo: Vec::new(), recorded_level_todo: Vec::new(),
@@ -1510,12 +1512,14 @@ impl Conv {
         Ok(())
     }
 
-    /// A universe level of Lean code's trees, materialized.
-    fn lean_level<C: Core>(&mut self, rt: &mut Rt<H<C>>, o: Ref<'_, lean::Level>) -> R<Obj<lean::Level>> {
+    /// A universe level of Lean code's trees, materialized. When `RECORDED` is true, engine and bound
+    /// universe metavariables are kept uninstantiated (recorded for `trees_mctx`) rather than instantiated.
+    fn lean_level_mode<const RECORDED: bool, C: Core>(&mut self, rt: &mut Rt<H<C>>, o: Ref<'_, lean::Level>) -> R<Obj<lean::Level>> {
         if o.is_scalar() {
             return Ok(o.to_owned());
         }
-        if let Some((_, r)) = self.lean_levels.get(&o.addr()) {
+        let cache = if RECORDED { &self.lean_recorded_levels } else { &self.lean_levels };
+        if let Some((_, r)) = cache.get(&o.addr()) {
             return Ok(r.clone());
         }
         use lean::LevelView as V;
@@ -1525,29 +1529,37 @@ impl Conv {
             if k != handles::K_LEVEL {
                 return Err(Trap(format!("an external object of kind {k} as a level")));
             }
-            let l = rt.elab().m.instantiate_level(Level(l));
+            let l = if RECORDED {
+                Level(l)
+            } else {
+                rt.elab().m.instantiate_level(Level(l))
+            };
             self.command_level(rt, l)?
         } else {
             match o.view(rt)? {
                 V::Succ(x) => {
                     let u = x.field0(rt)?;
-                    let nu = self.lean_level(rt, u)?;
+                    let nu = self.lean_level_mode::<RECORDED, C>(rt, u)?;
                     if nu.borrow().same(u) { o.to_owned() } else { mk_level_succ(rt, nu)? }
                 }
                 V::Max(x) => {
                     let (u, v) = (x.field0(rt)?, x.field1(rt)?);
-                    let (nu, nv) = (self.lean_level(rt, u)?, self.lean_level(rt, v)?);
+                    let (nu, nv) = (self.lean_level_mode::<RECORDED, C>(rt, u)?, self.lean_level_mode::<RECORDED, C>(rt, v)?);
                     if nu.borrow().same(u) && nv.borrow().same(v) { o.to_owned() } else { mk_level_max(rt, false, nu, nv)? }
                 }
                 V::Imax(x) => {
                     let (u, v) = (x.field0(rt)?, x.field1(rt)?);
-                    let (nu, nv) = (self.lean_level(rt, u)?, self.lean_level(rt, v)?);
+                    let (nu, nv) = (self.lean_level_mode::<RECORDED, C>(rt, u)?, self.lean_level_mode::<RECORDED, C>(rt, v)?);
                     if nu.borrow().same(u) && nv.borrow().same(v) { o.to_owned() } else { mk_level_max(rt, true, nu, nv)? }
                 }
                 V::Mvar(x) => match { let id = x.field0(rt)?; rt.host.hs.lmvar_bindings().get(&NameRef(id)).copied() } {
                     Some(m) => {
                         let l = rt.elab().m.st().lv.mvar(m);
-                        let l = rt.elab().m.instantiate_level(l);
+                        let l = if RECORDED {
+                            l
+                        } else {
+                            rt.elab().m.instantiate_level(l)
+                        };
                         self.command_level(rt, l)?
                     }
                     None => o.to_owned(),
@@ -1555,7 +1567,8 @@ impl Conv {
                 V::Zero | V::Param(_) => o.to_owned(),
             }
         };
-        self.lean_levels.insert(o.addr(), (o.to_owned(), r.clone()));
+        let cache = if RECORDED { &mut self.lean_recorded_levels } else { &mut self.lean_levels };
+        cache.insert(o.addr(), (o.to_owned(), r.clone()));
         Ok(r)
     }
 
@@ -1572,6 +1585,16 @@ impl Conv {
     /// A term of Lean code's trees, materialized: an engine term instantiated as the native trees' are, Lean's own
     /// terms rebuilt around the engine terms and variables they contain.
     fn lean_expr<C: Core>(&mut self, rt: &mut Rt<H<C>>, o: Ref<'_, lean::Expr>) -> R<Obj<lean::Expr>> {
+        self.lean_expr_mode::<false, C>(rt, o)
+    }
+
+    /// A recorded term of Lean code's trees, materialized without instantiating engine or bound metavariables
+    /// (matching [`Conv::recorded_term`] for `CompletionInfo.id` / `CompletionInfo.dot` expected types).
+    fn lean_expr_recorded<C: Core>(&mut self, rt: &mut Rt<H<C>>, o: Ref<'_, lean::Expr>) -> R<Obj<lean::Expr>> {
+        self.lean_expr_mode::<true, C>(rt, o)
+    }
+
+    fn lean_expr_mode<const RECORDED: bool, C: Core>(&mut self, rt: &mut Rt<H<C>>, o: Ref<'_, lean::Expr>) -> R<Obj<lean::Expr>> {
         if o.is_scalar() {
             return Ok(o.to_owned());
         }
@@ -1582,7 +1605,8 @@ impl Conv {
         {
             return Ok(o.to_owned());
         }
-        if let Some((_, r)) = self.lean_exprs.get(&o.addr()) {
+        let cache = if RECORDED { &self.lean_recorded_exprs } else { &self.lean_exprs };
+        if let Some((_, r)) = cache.get(&o.addr()) {
             return Ok(r.clone());
         }
         use lean::ExprView as V;
@@ -1600,7 +1624,7 @@ impl Conv {
                     Expr(e)
                 }
             };
-            self.term(rt, e)?
+            if RECORDED { self.recorded_term(rt, e)? } else { self.term(rt, e)? }
         } else {
             match o.view(rt)? {
                 V::Fvar(x) => {
@@ -1611,13 +1635,13 @@ impl Conv {
                 V::Mvar(x) => match { let id = x.mvar_id(rt)?; rt.host.hs.mvar_bindings().get(&NameRef(id)).copied() } {
                     Some(m) => {
                         let e = rt.elab().m.st().mvar(m);
-                        self.term(rt, e)?
+                        if RECORDED { self.recorded_term(rt, e)? } else { self.term(rt, e)? }
                     }
                     None => o.to_owned(),
                 },
                 V::Sort(x) => {
                     let u = x.u(rt)?;
-                    let l = self.lean_level(rt, u)?;
+                    let l = self.lean_level_mode::<RECORDED, C>(rt, u)?;
                     if l.borrow().same(u) { o.to_owned() } else { mk_sort(rt, l)? }
                 }
                 V::Const(x) => {
@@ -1628,7 +1652,7 @@ impl Conv {
                         let mut changed = false;
                         let mut out = smallvec::SmallVec::<[Obj<lean::Level>; 4]>::new();
                         for u in us.iter() {
-                            let nu = self.lean_level(rt, u)?;
+                            let nu = self.lean_level_mode::<RECORDED, C>(rt, u)?;
                             if !nu.borrow().same(u) { changed = true; }
                             out.push(nu);
                         }
@@ -1637,22 +1661,26 @@ impl Conv {
                 }
                 V::App(x) => {
                     let (f, a) = (x.fn_(rt)?, x.arg(rt)?);
-                    let (nf, na) = (self.lean_expr(rt, f)?, self.lean_expr(rt, a)?);
+                    let (nf, na) = (self.lean_expr_mode::<RECORDED, C>(rt, f)?, self.lean_expr_mode::<RECORDED, C>(rt, a)?);
                     if nf.borrow().same(f) && na.borrow().same(a) { o.to_owned() } else { mk_app(rt, nf, na)? }
                 }
                 V::Lam(x) => {
                     let (y, t, b, bi) = (x.binder_name(rt)?, x.binder_type(rt)?, x.body(rt)?, x.binder_info(rt)?);
-                    let (nt, nb) = (self.lean_expr(rt, t)?, self.lean_expr(rt, b)?);
+                    let (nt, nb) = (self.lean_expr_mode::<RECORDED, C>(rt, t)?, self.lean_expr_mode::<RECORDED, C>(rt, b)?);
                     if nt.borrow().same(t) && nb.borrow().same(b) { o.to_owned() } else { mk_binding(rt, 6, y.to_owned(), nt, nb, bi)? }
                 }
                 V::ForallE(x) => {
                     let (y, t, b, bi) = (x.binder_name(rt)?, x.binder_type(rt)?, x.body(rt)?, x.binder_info(rt)?);
-                    let (nt, nb) = (self.lean_expr(rt, t)?, self.lean_expr(rt, b)?);
+                    let (nt, nb) = (self.lean_expr_mode::<RECORDED, C>(rt, t)?, self.lean_expr_mode::<RECORDED, C>(rt, b)?);
                     if nt.borrow().same(t) && nb.borrow().same(b) { o.to_owned() } else { mk_binding(rt, 7, y.to_owned(), nt, nb, bi)? }
                 }
                 V::LetE(x) => {
                     let (y, t, v, b, nondep) = (x.decl_name(rt)?, x.type_(rt)?, x.value(rt)?, x.body(rt)?, x.nondep(rt)?);
-                    let (nt, nv, nb) = (self.lean_expr(rt, t)?, self.lean_expr(rt, v)?, self.lean_expr(rt, b)?);
+                    let (nt, nv, nb) = (
+                        self.lean_expr_mode::<RECORDED, C>(rt, t)?,
+                        self.lean_expr_mode::<RECORDED, C>(rt, v)?,
+                        self.lean_expr_mode::<RECORDED, C>(rt, b)?,
+                    );
                     if nt.borrow().same(t) && nv.borrow().same(v) && nb.borrow().same(b) {
                         o.to_owned()
                     } else {
@@ -1661,18 +1689,19 @@ impl Conv {
                 }
                 V::Mdata(x) => {
                     let (kv, y) = (x.data(rt)?, x.expr(rt)?);
-                    let ny = self.lean_expr(rt, y)?;
+                    let ny = self.lean_expr_mode::<RECORDED, C>(rt, y)?;
                     if ny.borrow().same(y) { o.to_owned() } else { mk_mdata(rt, kv.to_owned(), ny)? }
                 }
                 V::Proj(x) => {
                     let (s, i, y) = (x.type_name(rt)?, x.idx(rt)?, x.struct_(rt)?);
-                    let ny = self.lean_expr(rt, y)?;
+                    let ny = self.lean_expr_mode::<RECORDED, C>(rt, y)?;
                     if ny.borrow().same(y) { o.to_owned() } else { mk_proj(rt, s.to_owned(), i.to_owned(), ny)? }
                 }
                 V::Bvar(_) | V::Lit(_) => o.to_owned(),
             }
         };
-        self.lean_exprs.insert(o.addr(), (o.to_owned(), r.clone()));
+        let cache = if RECORDED { &mut self.lean_recorded_exprs } else { &mut self.lean_exprs };
+        cache.insert(o.addr(), (o.to_owned(), r.clone()));
         Ok(r)
     }
 }
@@ -1860,6 +1889,9 @@ fn convert_keeping<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignme
     let mctx = shell.object().downcast::<MetavarContext>().expect("MetavarContext shell");
     drop(empty);
     let r = convert_with(rt, ts, holes, mctx, Some(shell), false, lazy);
+    // Drop any live instantiation cache populated while freezing Lean info trees so its
+    // cached terms and `MetavarContext` maps do not outlive the conversion.
+    rt.host.live_inst_cache = None;
     rt.elab().m.import_work_end(mark);
     r
 }
@@ -2030,6 +2062,23 @@ fn freeze_expr_in<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>) -> R<Obj<l
         return Ok(e.to_owned());
     }
     with_conv(rt, |c, rt| c.lean_expr(rt, e))
+}
+
+fn freeze_expr_recorded<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>) -> R<Obj<lean::Expr>> {
+    if rt.host.info_conv.is_none() {
+        return Ok(e.to_owned());
+    }
+    with_conv(rt, |c, rt| c.lean_expr_recorded(rt, e))
+}
+
+fn freeze_opt_expr_recorded<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, Opt<lean::Expr>>) -> R<Obj<Opt<lean::Expr>>> {
+    match e.get() {
+        Some(inner) => {
+            let new_inner = freeze_expr_recorded(rt, inner)?;
+            if new_inner.borrow().same(inner) { Ok(e.to_owned()) } else { Ok(Obj::some(new_inner)) }
+        }
+        None => Ok(e.to_owned()),
+    }
 }
 
 fn freeze_expr_in_mctx<C: Core>(rt: &mut Rt<H<C>>, mctx: Option<Ref<'_, MetavarContext>>, e: Ref<'_, lean::Expr>) -> R<Obj<lean::Expr>> {
@@ -2269,7 +2318,9 @@ fn freeze_info_in<C: Core>(rt: &mut Rt<H<C>>, mctx: Option<Ref<'_, MetavarContex
             let new_c = match c.view() {
                 CV::Dot(d) => {
                     let ti = freeze_term_info_in(rt, mctx, d.term_info())?;
-                    let exp = freeze_opt_expr_in_mctx(rt, mctx, d.expected_type())?;
+                    // Stock `CompletionInfo.format` prints `.dot`'s `expectedType?` raw without
+                    // instantiating `ctx.mctx`, and LSP `dotCompletion` ignores it.
+                    let exp = freeze_opt_expr_recorded(rt, d.expected_type())?;
                     if ti.borrow().same(d.term_info()) && exp.borrow().same(d.expected_type()) {
                         return Ok(info.to_owned());
                     }
@@ -2277,7 +2328,9 @@ fn freeze_info_in<C: Core>(rt: &mut Rt<H<C>>, mctx: Option<Ref<'_, MetavarContex
                 }
                 CV::Id(d) => {
                     let lctx = freeze_lctx_in_mctx(rt, mctx, d.lctx())?;
-                    let exp = freeze_opt_expr_in_mctx(rt, mctx, d.expected_type())?;
+                    // Stock `CompletionInfo.format` prints `.id`'s `expectedType?` raw without
+                    // instantiating `ctx.mctx`, and LSP `idCompletion` ignores it.
+                    let exp = freeze_opt_expr_recorded(rt, d.expected_type())?;
                     if lctx.borrow().same(d.lctx()) && exp.borrow().same(d.expected_type()) {
                         return Ok(info.to_owned());
                     }
@@ -2847,6 +2900,154 @@ mod tests {
                 assert_eq!(conv3.lmvars.len(), 2, "cached level mvars missed by recorded_term");
                 conv3.declare(rt).unwrap();
                 assert_eq!(conv3.lmvars, vec![0, 1], "level mvars must be declared in creation order");
+            });
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn freeze_completion_expected_type_preserves_recorded_mvars() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            super::super::set_imports(&["Lean".into()]);
+            let mut meta = super::super::Meta::<crate::meta::Meta>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(crate::meta::Meta::new(
+                crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default(),
+            ));
+            use crate::elab::lean_meta::lend::Lend as _;
+            use super::super::terms::constructors::{mk_level_mvar, mk_level_succ, mk_sort};
+            meta.rt.with_test_elab(&mut elab, |rt| {
+                let empty_m = empty_mctx_obj(rt).unwrap();
+                let stx = Obj::<lean::Syntax>::missing();
+                let lctx = state::lctx_empty_obj();
+                let n_elab = name_of_parts(&["Test", "elab"]);
+                let id_name = name_of_parts(&["Nat"]);
+
+                // 1. Live Lean MetavarContext assigning a Lean-only level mvar `?u_lean := 1`.
+                let u_lean_name = lean_rt::name::mk_num(name_of_parts(&["_uniq"]), 42);
+                let l_one = mk_level_succ(rt, Obj::<lean::Level>::zero_impl()).unwrap();
+                let live_mctx = state::assign_level(empty_m.clone(), u_lean_name.borrow(), l_one.clone());
+                let sort_u_lean = mk_sort(rt, mk_level_mvar(u_lean_name.clone())).unwrap();
+                let sort_one = mk_sort(rt, l_one).unwrap();
+
+                // 2. Engine level mvar `?eng_u := 1`, tested both as an external `K_EXPR` handle
+                //    `Sort ?eng_u` and as a Lean `Sort (Level.mvar id)` bound in `lmvar_bindings`.
+                let eng_u = rt.elab().m.new_lmvar();
+                let crate::level::LNode::MVar(eng_u_id) = rt.elab().m.st_ref().lv.get(eng_u) else { unreachable!() };
+                let eng_one = rt.elab().m.st().lv.succ(crate::level::LevelStore::ZERO);
+                rt.elab().m.set_level_assignment(eng_u_id, Some(eng_one));
+                let eng_sort = rt.elab().m.st().sort(eng_u);
+                let eng_sort_handle = boundary::lean_expr(&mut rt.host, eng_sort);
+                let bound_u_name = handles::lmvar_name(&mut rt.host, eng_u_id);
+                let bound_sort = mk_sort(rt, mk_level_mvar(bound_u_name)).unwrap();
+
+                let id_lean = Obj::<lean::Info>::of_completion_info(Obj::<lean::CompletionInfo>::id_(
+                    stx.clone(), id_name.clone(), false, lctx.clone(), Obj::some(sort_u_lean.clone()),
+                ));
+                let id_eng = Obj::<lean::Info>::of_completion_info(Obj::<lean::CompletionInfo>::id_(
+                    stx.clone(), id_name.clone(), false, lctx.clone(), Obj::some(eng_sort_handle),
+                ));
+                let id_bound = Obj::<lean::Info>::of_completion_info(Obj::<lean::CompletionInfo>::id_(
+                    stx.clone(), id_name.clone(), false, lctx.clone(), Obj::some(bound_sort),
+                ));
+                let dot_ti = Obj::<lean::TermInfo>::new(
+                    Obj::<lean::ElabInfo>::new(n_elab.clone(), stx.clone()),
+                    lctx.clone(), Obj::none(), sort_u_lean.clone(), false, true,
+                );
+                let dot_info = Obj::<lean::Info>::of_completion_info(Obj::<lean::CompletionInfo>::dot(
+                    dot_ti, Obj::some(sort_u_lean.clone()),
+                ));
+                let dot_id_info = Obj::<lean::Info>::of_completion_info(Obj::<lean::CompletionInfo>::dot_id(
+                    stx.clone(), id_name.clone(), lctx.clone(), Obj::some(sort_u_lean.clone()),
+                ));
+                let term_info = Obj::<lean::Info>::of_term_info(Obj::<lean::TermInfo>::new(
+                    Obj::<lean::ElabInfo>::new(n_elab, stx),
+                    lctx, Obj::some(sort_u_lean.clone()), sort_u_lean.clone(), false, true,
+                ));
+
+                let empty_pa = state::pa_from_vec(Vec::new());
+                let kids = state::pa_from_vec(vec![
+                    Obj::<lean::InfoTree>::node(id_lean, empty_pa.clone()),
+                    Obj::<lean::InfoTree>::node(id_eng, empty_pa.clone()),
+                    Obj::<lean::InfoTree>::node(id_bound, empty_pa.clone()),
+                    Obj::<lean::InfoTree>::node(dot_info, empty_pa.clone()),
+                    Obj::<lean::InfoTree>::node(dot_id_info, empty_pa.clone()),
+                    Obj::<lean::InfoTree>::node(term_info, empty_pa),
+                ]);
+                let dummy_root = Obj::<lean::Info>::of_command_info(Obj::<lean::ElabInfo>::new(
+                    Obj::<lean::Name>::anonymous_impl(), Obj::<lean::Syntax>::missing(),
+                ));
+                let inner_tree = Obj::<lean::InfoTree>::node(dummy_root, kids);
+                let opts = super::super::options::caller(rt).unwrap();
+                let file_map = file_map_obj(rt).unwrap();
+                let ngen = Obj::<lean::NameGenerator>::new(Obj::<lean::Name>::of_str("_test"), Obj::small(1));
+                let cmd_ctx = Obj::<lean::PartialContextInfo>::command_ctx(Obj::<lean::CommandContextInfo>::new(
+                    Obj::scalar(0), Obj::none(), file_map, live_mctx,
+                    opts, Obj::<lean::Name>::anonymous_impl(), Obj::list_of(std::iter::empty()), ngen,
+                ));
+                let tree = Obj::<lean::InfoTree>::context(cmd_ctx, inner_tree);
+
+                let uniq = Obj::<lean::Name>::of_str("_uniq");
+                let conv = Box::new(Conv::new(
+                    [uniq.clone(), uniq.clone(), uniq.clone(), Obj::<lean::Name>::of_str("_ngen")],
+                    [1000, 2000, 3000], Obj::scalar(0), Some(empty_m), None, false, false,
+                ));
+                rt.host.info_conv = Some(conv);
+                let frozen = freeze_info_tree_in(rt, None, tree.borrow()).unwrap();
+                let conv = rt.host.info_conv.take().unwrap();
+
+                let lean::InfoTreeView::Context(ctx_v) = frozen.borrow().view() else { panic!("expected Context") };
+                let lean::InfoTreeView::Node(root_v) = ctx_v.t().view() else { panic!("expected Node") };
+                let mut child_trees = Vec::new();
+                state::pa_elems(root_v.children(), &mut child_trees);
+                assert_eq!(child_trees.len(), 6);
+
+                // Child 0: CompletionInfo.id keeps Lean-only Sort.{?_uniq.42} uninstantiated.
+                let lean::InfoTreeView::Node(n0) = child_trees[0].view() else { panic!() };
+                let lean::InfoView::OfCompletionInfo(c0) = n0.i().view() else { panic!() };
+                let lean::CompletionInfoView::Id(id0) = c0.i().view() else { panic!() };
+                let exp0 = id0.expected_type().get().expect("id expectedType?");
+                assert!(obj_eq(exp0.erase(), sort_u_lean.borrow().erase()),
+                    "CompletionInfo.id expectedType? must stay uninstantiated");
+
+                // Child 1 & 2: CompletionInfo.id materializes external K_EXPR and bound LMVar without instantiating.
+                let expected_eng_name = lean_rt::name::mk_num(uniq, 3000);
+                let expected_eng_sort = mk_sort(rt, mk_level_mvar(expected_eng_name)).unwrap();
+                for idx in [1usize, 2usize] {
+                    let lean::InfoTreeView::Node(n) = child_trees[idx].view() else { panic!() };
+                    let lean::InfoView::OfCompletionInfo(c) = n.i().view() else { panic!() };
+                    let lean::CompletionInfoView::Id(id) = c.i().view() else { panic!() };
+                    let exp = id.expected_type().get().expect("id eng/bound expectedType?");
+                    assert!(obj_eq(exp.erase(), expected_eng_sort.borrow().erase()),
+                        "CompletionInfo.id child {idx} must keep its recorded level mvar");
+                }
+                assert_eq!(conv.lmvars, vec![0], "engine level mvar must be recorded for trees_mctx");
+
+                // Child 3: CompletionInfo.dot instantiates termInfo.expr, keeps .dot expectedType? raw.
+                let lean::InfoTreeView::Node(n3) = child_trees[3].view() else { panic!() };
+                let lean::InfoView::OfCompletionInfo(c3) = n3.i().view() else { panic!() };
+                let lean::CompletionInfoView::Dot(d3) = c3.i().view() else { panic!() };
+                assert!(obj_eq(d3.term_info().expr().erase(), sort_one.borrow().erase()),
+                    "CompletionInfo.dot termInfo.expr must still instantiate mctx");
+                let exp3 = d3.expected_type().get().expect("dot expectedType?");
+                assert!(obj_eq(exp3.erase(), sort_u_lean.borrow().erase()),
+                    "CompletionInfo.dot expectedType? must stay uninstantiated");
+
+                // Child 4: CompletionInfo.dotId still instantiates expectedType? for LSP dot-id completion.
+                let lean::InfoTreeView::Node(n4) = child_trees[4].view() else { panic!() };
+                let lean::InfoView::OfCompletionInfo(c4) = n4.i().view() else { panic!() };
+                let lean::CompletionInfoView::DotId(d4) = c4.i().view() else { panic!() };
+                let exp4 = d4.expected_type().get().expect("dotId expectedType?");
+                assert!(obj_eq(exp4.erase(), sort_one.borrow().erase()),
+                    "CompletionInfo.dotId expectedType? must instantiate mctx");
+
+                // Child 5: TermInfo still instantiates both expr and expectedType? for formatting/synthetic completion.
+                let lean::InfoTreeView::Node(n5) = child_trees[5].view() else { panic!() };
+                let lean::InfoView::OfTermInfo(t5) = n5.i().view() else { panic!() };
+                assert!(obj_eq(t5.i().expr().erase(), sort_one.borrow().erase()),
+                    "TermInfo.expr must instantiate mctx");
+                let exp5 = t5.i().expected_type().get().expect("TermInfo expectedType?");
+                assert!(obj_eq(exp5.erase(), sort_one.borrow().erase()),
+                    "TermInfo.expectedType? must instantiate mctx");
             });
         }).unwrap().join().unwrap();
     }
