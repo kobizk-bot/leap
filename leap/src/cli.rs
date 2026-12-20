@@ -4066,6 +4066,7 @@ impl Workspace {
                                 let cache = crate::build::user_cache::UserCache::open();
                                 let settings = plan.settings();
                                 let preferred_stand_ins = self.prior_stand_ins(true);
+                                let prior_set = self.set();
                                 let cached_hits = cached_prefix(
                                     &cache,
                                     &base_set,
@@ -4073,6 +4074,7 @@ impl Workspace {
                                     &settings,
                                     &known_native_keys,
                                     &self.dir,
+                                    Some(&prior_set),
                                     false,
                                     true,
                                     false,
@@ -4840,7 +4842,8 @@ impl Workspace {
         } else {
             self.prior_stand_ins(is_deps)
         };
-        let hits = cached_prefix(&cache, &base_set, &unbuilt, &settings, native_keys, &self.dir, cfg.no_olean, true, !is_deps, &preferred_stand_ins);
+        let prior_set = (!is_deps).then(|| self.set());
+        let hits = cached_prefix(&cache, &base_set, &unbuilt, &settings, native_keys, &self.dir, prior_set.as_deref(), cfg.no_olean, true, !is_deps, &preferred_stand_ins);
         let any_required_iface_hit = match exact_set {
             ExactSet::None => false,
             ExactSet::All => hits.iter().any(|(_, _, _, is_iface)| *is_iface),
@@ -6085,31 +6088,14 @@ impl Workspace {
         if earlier.modules.len() < n || earlier.modules[..n].iter().zip(&base.modules).any(|(a, b)| a.hash != b.hash) {
             return built;
         }
-        let key = base.toolchain_key();
-        let mut hashes: rustc_hash::FxHashMap<String, crate::artifact::Hash> =
-            base.modules.iter().map(|m| (m.header.module.clone(), m.hash)).chain(built.iter().cloned()).collect();
-        let earlier_hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
-            earlier.modules[n..].iter().map(|m| (m.header.module.as_str(), m.hash)).collect();
-        // Modules whose hash in `hashes` matches `earlier`: by induction in `earlier`'s topological import order,
-        // an earlier module whose direct imports all lie in `same_as_earlier` has every transitive import unchanged
-        // in `hashes`, so it stays valid without re-reading its `Section::Manifest` or re-linking into `out/artifacts`.
-        let mut same_as_earlier: rustc_hash::FxHashSet<String> =
-            base.modules.iter().map(|m| m.header.module.clone()).collect();
-        for (name, hash) in &built {
-            if earlier_hashes.get(name.as_str()) == Some(hash) {
-                same_as_earlier.insert(name.clone());
-            }
-        }
-        let mut modules = built;
-        // In the earlier set's build order, an import order: a module's imports are decided before it.
-        for m in &earlier.modules[n..] {
-            if m.header.base != key || hashes.contains_key(&m.header.module) { continue; }
-            if !m.header.direct.iter().all(|i| same_as_earlier.contains(&i.module)) { continue; }
-            hashes.insert(m.header.module.clone(), m.hash);
-            same_as_earlier.insert(m.header.module.clone());
-            modules.push((m.header.module.clone(), m.hash));
-        }
-        modules
+        let earlier_ws: Vec<(&crate::artifact::Header, crate::artifact::Hash)> =
+            earlier.modules[n..].iter().map(|m| (&m.header, m.hash)).collect();
+        crate::build::deps::DependencySet::carry_forward_workspace_modules(
+            base.modules.iter().map(|m| m.header.module.as_str()),
+            base.toolchain_key(),
+            &earlier_ws,
+            built,
+        )
     }
 
     /// `.lake/leap/dependencies.txt`: the modules of other packages the workspace's last plan took, a name a line, which
@@ -6341,7 +6327,7 @@ impl Workspace {
         } else {
             self.prior_dep_stand_ins()
         };
-        let hits = cached_prefix(&cache, &base, &dependencies, &settings, native_keys, &self.dir, leap_only, check_stock_oleans, false, &preferred_stand_ins);
+        let hits = cached_prefix(&cache, &base, &dependencies, &settings, native_keys, &self.dir, None, leap_only, check_stock_oleans, false, &preferred_stand_ins);
         if hits.len() < dependencies.len() {
             if !allow_partial || hits.len() < WS_PREFIX_MIN_MODULES {
                 return DependencySetMatch::None;
@@ -6593,7 +6579,7 @@ impl Workspace {
         }
         let toolchain = load_set(&self.base);
         let user = crate::build::user_cache::UserCache::open();
-        let hits = cached_prefix(&user, &toolchain, &closure, &plan.settings(), native_keys, &self.dir, true, true, false, &Default::default());
+        let hits = cached_prefix(&user, &toolchain, &closure, &plan.settings(), native_keys, &self.dir, None, true, true, false, &Default::default());
         if !hits.iter().map(|(name, ..)| name.as_str()).eq(closure.iter().map(|m| m.name.as_str())) {
             return Err(format!("{} of the set's {} modules are not in the user's cache", closure.len() - hits.len(), closure.len()));
         }
@@ -6651,7 +6637,7 @@ impl Workspace {
                 modules.iter().filter(|m| m.package.as_deref() == Some(package)).map(|m| m.name.as_str()).collect();
             let cache = crate::build::user_cache::UserCache::with_staged(staged.index());
             let no_stand_ins = rustc_hash::FxHashMap::default();
-            cached_prefix(&cache, &load_set(&self.base), &modules, &plan.settings(), native_keys, &self.dir, true, true, false, &no_stand_ins)
+            cached_prefix(&cache, &load_set(&self.base), &modules, &plan.settings(), native_keys, &self.dir, None, true, true, false, &no_stand_ins)
                 .into_iter().filter(|(name, ..)| own.contains(name.as_str())).map(|(_, key, _, _)| key).collect()
         };
         let mut keys = keys_of(plan, native_keys);
@@ -7342,7 +7328,7 @@ impl Workspace {
         } else {
             self.prior_dep_stand_ins()
         };
-        let hits = cached_prefix(&cache, &load_set(&self.base), &dependencies, &plan.settings(), native_keys, &self.dir, leap_only, true, false, &preferred_stand_ins);
+        let hits = cached_prefix(&cache, &load_set(&self.base), &dependencies, &plan.settings(), native_keys, &self.dir, None, leap_only, true, false, &preferred_stand_ins);
         (hits.into_iter().map(|(_, _, entry, _)| entry.artifact).collect(), dependencies.len())
     }
 
@@ -8676,7 +8662,7 @@ fn cached_entries(cache: &crate::build::user_cache::UserCache, base: &crate::bui
     workspace: &Path, leap_only: bool, check_stock_oleans: bool,
     preferred_stand_ins: &rustc_hash::FxHashMap<String, crate::artifact::Hash>) -> Option<Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry)>>
 {
-    let entries = cached_prefix(cache, base, modules, settings, native_keys, workspace, leap_only, check_stock_oleans, false, preferred_stand_ins);
+    let entries = cached_prefix(cache, base, modules, settings, native_keys, workspace, None, leap_only, check_stock_oleans, false, preferred_stand_ins);
     (entries.len() == modules.len()).then(|| entries.into_iter().map(|(m, k, e, _)| (m, k, e)).collect())
 }
 
@@ -8724,7 +8710,7 @@ fn optimistic_native_fingerprints(
 fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::build::deps::DependencySet,
     modules: &[&crate::build::plan::Module], settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
     native_keys: &std::collections::HashMap<String, String>,
-    workspace: &Path, leap_only: bool, check_stock_oleans: bool, allow_interface: bool,
+    workspace: &Path, prior_set: Option<&Path>, leap_only: bool, check_stock_oleans: bool, allow_interface: bool,
     preferred_stand_ins: &rustc_hash::FxHashMap<String, crate::artifact::Hash>)
     -> Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry, bool)>
 {
@@ -8737,13 +8723,15 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
 
     // Phase 1: read & hash each `.lean` source and canonicalize its path in parallel (dropping source bytes immediately).
     // For larger prefixes (>= 16 modules), also speculatively read exact-key UserCache candidates in parallel using
-    // prior artifact hashes from `.lake/leap/set/modules.txt`; Phase 2 verifies exact keys before accepting any hit.
+    // prior artifact hashes from `prior_set/modules.txt`; Phase 2 verifies exact keys before accepting any hit.
     let raw_paths: Vec<&Path> = modules.iter().map(|m| m.file.as_path()).collect();
     let canon_paths = crate::build::user_cache::canonicalize_sources(&raw_paths);
     let base_hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
         base.modules.iter().map(|m| (m.header.module.as_str(), m.hash)).collect();
-    let prior_ws_hashes: rustc_hash::FxHashMap<String, crate::artifact::Hash> = if modules.len() >= 16 {
-        std::fs::read_to_string(workspace.join(".lake/leap/set/modules.txt"))
+    let prior_ws_hashes: rustc_hash::FxHashMap<String, crate::artifact::Hash> = if modules.len() >= 16
+        && let Some(set_dir) = prior_set
+    {
+        std::fs::read_to_string(set_dir.join("modules.txt"))
             .ok()
             .map(|text| {
                 text.lines()

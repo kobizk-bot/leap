@@ -790,12 +790,12 @@ impl Plan {
     /// Compute a single module's Lake settings JSON row (matching [`Self::settings`]), memoized by its
     /// effective settings tuple in `memo` so workspaces with thousands of modules sharing package defaults
     /// build each distinct JSON row once.
-    pub(crate) fn module_settings_str<'a>(
+    fn module_settings_raw<'a, 'b>(
         &'a self,
         m: &'a Module,
         sync: bool,
-        memo: &mut rustc_hash::FxHashMap<SettingsMemoKey<'a>, Box<RawValue>>,
-    ) -> Box<RawValue> {
+        memo: &'b mut rustc_hash::FxHashMap<SettingsMemoKey<'a>, Box<RawValue>>,
+    ) -> &'b RawValue {
         let sync_root = sync && !m.raw_lean && m.package == self.root;
         let key = SettingsMemoKey {
             raw_lean: m.raw_lean,
@@ -807,44 +807,41 @@ impl Plan {
             lean_args: m.lean_args.as_slice(),
             cli_defines: m.cli_defines.as_slice(),
         };
-        if let Some(cached) = memo.get(&key) {
-            return cached.clone();
-        }
-        let row = if m.raw_lean {
-            let val = if m.cli_defines.is_empty() {
-                serde_json::json!({
-                    "settings": [],
-                    "package": serde_json::Value::Null,
-                    "precompile": false,
-                    "rawLean": true,
-                })
+        memo.entry(key).or_insert_with(|| {
+            let row = if m.raw_lean {
+                let val = if m.cli_defines.is_empty() {
+                    serde_json::json!({
+                        "settings": [],
+                        "package": serde_json::Value::Null,
+                        "precompile": false,
+                        "rawLean": true,
+                    })
+                } else {
+                    serde_json::json!({
+                        "settings": [],
+                        "package": serde_json::Value::Null,
+                        "precompile": false,
+                        "rawLean": true,
+                        "cliDefines": &m.cli_defines,
+                    })
+                };
+                RawValue::from_string(val.to_string()).expect("a module's settings")
             } else {
-                serde_json::json!({
-                    "settings": [],
-                    "package": serde_json::Value::Null,
-                    "precompile": false,
-                    "rawLean": true,
-                    "cliDefines": &m.cli_defines,
-                })
+                let defines = if m.weak_lean_args.is_empty() && m.lean_args.is_empty() {
+                    Ok(m.cli_defines.clone())
+                } else {
+                    let mut combined = Vec::with_capacity(m.weak_lean_args.len() + m.lean_args.len());
+                    combined.extend_from_slice(&m.weak_lean_args);
+                    combined.extend_from_slice(&m.lean_args);
+                    extract_lean_arg_defines(&combined, true).map(|mut defs| {
+                        defs.extend(m.cli_defines.iter().cloned());
+                        defs
+                    })
+                };
+                settings_row_json(&m.settings, m.package.as_deref(), m.precompile, defines)
             };
-            RawValue::from_string(val.to_string()).expect("a module's settings")
-        } else {
-            let defines = if m.weak_lean_args.is_empty() && m.lean_args.is_empty() {
-                Ok(m.cli_defines.clone())
-            } else {
-                let mut combined = Vec::with_capacity(m.weak_lean_args.len() + m.lean_args.len());
-                combined.extend_from_slice(&m.weak_lean_args);
-                combined.extend_from_slice(&m.lean_args);
-                extract_lean_arg_defines(&combined, true).map(|mut defs| {
-                    defs.extend(m.cli_defines.iter().cloned());
-                    defs
-                })
-            };
-            settings_row_json(&m.settings, m.package.as_deref(), m.precompile, defines)
-        };
-        let row = if sync_root { synchronous(Some(&row)) } else { row };
-        memo.insert(key, row.clone());
-        row
+            if sync_root { synchronous(Some(&row)) } else { row }
+        })
     }
 
     /// Visit each module in `modules` with its computed Lake settings JSON string without building a
@@ -853,23 +850,8 @@ impl Plan {
         let sync = synchronous_pass();
         let mut memo: rustc_hash::FxHashMap<SettingsMemoKey<'a>, Box<RawValue>> = Default::default();
         for &m in modules {
-            let sync_root = sync && !m.raw_lean && m.package == self.root;
-            let key = SettingsMemoKey {
-                raw_lean: m.raw_lean,
-                precompile: m.precompile,
-                sync_root,
-                package: m.package.as_deref(),
-                settings: m.settings.get(),
-                weak_lean_args: m.weak_lean_args.as_slice(),
-                lean_args: m.lean_args.as_slice(),
-                cli_defines: m.cli_defines.as_slice(),
-            };
-            if let Some(cached) = memo.get(&key) {
-                visit(m, cached.get());
-            } else {
-                let row = self.module_settings_str(m, sync, &mut memo);
-                visit(m, row.get());
-            }
+            let row = self.module_settings_raw(m, sync, &mut memo);
+            visit(m, row.get());
         }
     }
 
@@ -891,7 +873,7 @@ impl Plan {
         let sync = synchronous_pass();
         let mut memo: rustc_hash::FxHashMap<SettingsMemoKey<'_>, Box<RawValue>> = Default::default();
         self.modules.iter().filter(|m| keep(m)).map(|m| {
-            let row = self.module_settings_str(m, sync, &mut memo);
+            let row = self.module_settings_raw(m, sync, &mut memo).to_owned();
             (m.name.clone(), row)
         }).collect()
     }

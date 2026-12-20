@@ -917,13 +917,51 @@ impl DependencySet {
         }
     }
 
+    /// Carry forward earlier workspace modules over the same base set whose direct imports all kept their
+    /// earlier hashes (so by induction in topological import order every transitive import stayed unchanged).
+    /// Shared by [`Self::try_update_incremental`] and [`crate::cli::Workspace::with_earlier`].
+    pub(crate) fn carry_forward_workspace_modules<'a>(
+        base_names: impl IntoIterator<Item = &'a str>,
+        base_key: Hash,
+        earlier_ws: &[(&'a Header, Hash)],
+        built: Vec<(String, Hash)>,
+    ) -> Vec<(String, Hash)> {
+        let mut seen: rustc_hash::FxHashSet<String> = base_names.into_iter().map(str::to_owned).collect();
+        let mut same_as_earlier = seen.clone();
+        for (name, _) in &built {
+            seen.insert(name.clone());
+        }
+        let earlier_ws_hashes: rustc_hash::FxHashMap<&str, Hash> =
+            earlier_ws.iter().map(|(h, hash)| (h.module.as_str(), *hash)).collect();
+        for (name, hash) in &built {
+            if earlier_ws_hashes.get(name.as_str()) == Some(hash) {
+                same_as_earlier.insert(name.clone());
+            }
+        }
+        let mut made = built;
+        // In the earlier set's build order, an import order: a module's imports are decided before it.
+        for &(header, hash) in earlier_ws {
+            if header.base != base_key || seen.contains(&header.module) {
+                continue;
+            }
+            if !header.direct.iter().all(|i| same_as_earlier.contains(&i.module)) {
+                continue;
+            }
+            seen.insert(header.module.clone());
+            same_as_earlier.insert(header.module.clone());
+            made.push((header.module.clone(), hash));
+        }
+        made
+    }
+
     /// Incremental fast path for [`Self::update`] + carry-forward when `dir` is already complete over the
     /// exact same `base_dir` prefix (`modules.txt` starts with `base_dir/modules.txt`).
     ///
     /// Avoids loading `base_dir/set-index.bin`, avoids decoding `dir/set-index.bin` twice, moves unchanged
     /// base/workspace index entries without cloning, and skips scanning `artifacts/` when no prior update
-    /// deferred pruning (`.unpruned`). Returns `false` if any precondition is not met so the caller falls
-    /// back to loading `base_dir` and calling [`Self::update`].
+    /// deferred pruning (`.unpruned`) — note that any pre-existing stale artifact left without a `.unpruned`
+    /// marker by an older binary stays until a full [`Self::update`] or contended sweep runs. Returns `false`
+    /// if any precondition is not met so the caller falls back to loading `base_dir` and calling [`Self::update`].
     pub fn try_update_incremental(
         dir: &Path,
         base_dir: &Path,
@@ -931,13 +969,24 @@ impl DependencySet {
         built_raw: &[(String, Hash)],
         head: &Path,
     ) -> bool {
-        if !Self::is_complete(dir) || !Self::is_complete(base_dir) {
+        if dir == base_dir || !Self::is_complete(dir) || !Self::is_complete(base_dir) {
             return false;
         }
-        let _update_guard = lock_update(dir, true);
-        let Ok(base_manifest) = std::fs::read_to_string(base_dir.join("modules.txt")) else {
-            return false;
+        // Read `base_dir`'s metadata under its shared update lock (matching `DependencySet::load`) before
+        // taking `dir`'s exclusive update lock so no two set locks are ever held simultaneously.
+        let (base_manifest, bp_bytes, base_layers, base_lossy_raw) = {
+            let _base_guard = lock_update(base_dir, false);
+            let Ok(base_manifest) = std::fs::read_to_string(base_dir.join("modules.txt")) else {
+                return false;
+            };
+            let Ok(bp_bytes) = std::fs::read(base_dir.join(BUILTIN_PARSER)) else {
+                return false;
+            };
+            let base_layers = Layers::read(base_dir);
+            let base_lossy_raw = std::fs::read_to_string(base_dir.join(LOSSY_MODULES)).ok();
+            (base_manifest, bp_bytes, base_layers, base_lossy_raw)
         };
+        let _update_guard = lock_update(dir, true);
         let Ok(prev_manifest) = std::fs::read_to_string(dir.join("modules.txt")) else {
             return false;
         };
@@ -948,7 +997,6 @@ impl DependencySet {
             return false;
         }
         let Ok(head_bytes) = std::fs::read(head) else { return false };
-        let Ok(bp_bytes) = std::fs::read(base_dir.join(BUILTIN_PARSER)) else { return false };
 
         let mut base_names = rustc_hash::FxHashSet::default();
         let mut base_first_hash: Option<Hash> = None;
@@ -967,24 +1015,25 @@ impl DependencySet {
             base_names.insert(name);
             base_len += 1;
         }
-        let base_toolchain = Layers::read(base_dir).map_or(base_len, |l| l.toolchain);
+        let base_toolchain = base_layers.map_or(base_len, |l| l.toolchain);
         if base_toolchain > base_len {
             return false;
         }
         let layers_text = Layers { toolchain: base_toolchain, base: base_len }.text();
         let format = format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()));
         let toolchain = crate::artifact::toolchain();
-        let lossy_text: Option<String> = std::fs::read_to_string(base_dir.join(LOSSY_MODULES))
-            .ok()
-            .and_then(|raw| {
-                let mut lossy: Vec<&str> = raw.lines().filter(|l| !l.is_empty()).collect();
-                if lossy.is_empty() {
-                    return None;
-                }
-                lossy.sort_unstable();
-                lossy.dedup();
-                Some(lossy.join("\n") + "\n")
-            });
+        let lossy_text: Option<String> = base_lossy_raw.as_deref().and_then(|raw| {
+            let mut lossy: Vec<&str> = raw
+                .lines()
+                .filter(|l| !l.is_empty() && base_names.contains(l))
+                .collect();
+            if lossy.is_empty() {
+                return None;
+            }
+            lossy.sort_unstable();
+            lossy.dedup();
+            Some(lossy.join("\n") + "\n")
+        });
 
         let built: Vec<(String, Hash)> = built_raw
             .iter()
@@ -1042,36 +1091,16 @@ impl DependencySet {
         }
 
         let base_key = Self::key_of(prev_idx.modules[..base_toolchain].iter().map(|m| &m.hash));
-        let mut hashes: rustc_hash::FxHashMap<String, Hash> = prev_idx.modules[..base_len]
+        let earlier_ws: Vec<(&Header, Hash)> = prev_idx.modules[base_len..]
             .iter()
-            .map(|m| (m.header.module.clone(), m.hash))
-            .chain(built.iter().cloned())
+            .map(|m| (&m.header, m.hash))
             .collect();
-        let earlier_ws_hashes: rustc_hash::FxHashMap<&str, Hash> = prev_idx.modules[base_len..]
-            .iter()
-            .map(|m| (m.header.module.as_str(), m.hash))
-            .collect();
-        let mut same_as_earlier: rustc_hash::FxHashSet<String> = prev_idx.modules[..base_len]
-            .iter()
-            .map(|m| m.header.module.clone())
-            .collect();
-        for (name, hash) in &built {
-            if earlier_ws_hashes.get(name.as_str()) == Some(hash) {
-                same_as_earlier.insert(name.clone());
-            }
-        }
-        let mut made = built;
-        for m in &prev_idx.modules[base_len..] {
-            if m.header.base != base_key || hashes.contains_key(&m.header.module) {
-                continue;
-            }
-            if !m.header.direct.iter().all(|i| same_as_earlier.contains(&i.module)) {
-                continue;
-            }
-            hashes.insert(m.header.module.clone(), m.hash);
-            same_as_earlier.insert(m.header.module.clone());
-            made.push((m.header.module.clone(), m.hash));
-        }
+        let made = Self::carry_forward_workspace_modules(
+            prev_idx.modules[..base_len].iter().map(|m| m.header.module.as_str()),
+            base_key,
+            &earlier_ws,
+            built,
+        );
 
         let total = base_len + made.len();
         let mut manifest = String::with_capacity(base_manifest.len() + made.len() * 80);
@@ -1892,37 +1921,69 @@ mod tests {
             base_mods.push((name, h));
         }
         DependencySet::update(&base_dir, &tc, &[&store], &base_mods, &head);
+        // Seed base lossy-modules with one real base module and one unknown name to verify filtering matches `load`.
+        std::fs::write(base_dir.join(LOSSY_MODULES), "Ghost.Missing\nBase.M0\n").unwrap();
         let base = DependencySet::load(&base_dir);
         let base_key = base.toolchain_key();
 
         let ws_a = make_art("Ws.A", base_key, vec!["Base.M0"], b"a-v1");
+        let ws_a2 = make_art("Ws.A", base_key, vec!["Base.M0"], b"a-v2");
         let ws_b1 = make_art("Ws.B", base_key, vec!["Ws.A"], b"b-v1");
         let ws_b2 = make_art("Ws.B", base_key, vec!["Ws.A"], b"b-v2");
         let ws_b3 = make_art("Ws.B", base_key, vec!["Ws.A"], b"b-v3");
 
         let set_dir = dir.join("set");
-        DependencySet::update(&set_dir, &base, &[&store], &[("Ws.A".into(), ws_a), ("Ws.B".into(), ws_b1)], &head);
+        let slow_dir = dir.join("set-slow");
+        let initial_ws = vec![("Ws.A".into(), ws_a), ("Ws.B".into(), ws_b1)];
+        DependencySet::update(&set_dir, &base, &[&store], &initial_ws, &head);
+        DependencySet::update(&slow_dir, &base, &[&store], &initial_ws, &head);
         let idx_path = set_dir.join(SET_INDEX);
         let ino1 = std::fs::metadata(&idx_path).unwrap().ino();
+
+        let assert_matches_slow = |fast_dir: &Path, slow_dir: &Path, built: &[(String, Hash)]| {
+            let earlier = DependencySet::load(slow_dir);
+            let n = base.modules.len();
+            let earlier_ws: Vec<(&Header, Hash)> =
+                earlier.modules[n..].iter().map(|m| (&m.header, m.hash)).collect();
+            let made = DependencySet::carry_forward_workspace_modules(
+                base.modules.iter().map(|m| m.header.module.as_str()),
+                base.toolchain_key(),
+                &earlier_ws,
+                built.to_vec(),
+            );
+            drop(earlier);
+            DependencySet::update(slow_dir, &base, &[&store], &made, &head);
+            for file in ["modules.txt", LAYERS, STAND_IN_MODULES, LOSSY_MODULES] {
+                assert_eq!(
+                    std::fs::read(fast_dir.join(file)).ok(),
+                    std::fs::read(slow_dir.join(file)).ok(),
+                    "fast vs slow mismatch on {file}"
+                );
+            }
+        };
 
         // 1. Unchanged full build hits zero-decode fast path and does not rewrite set-index.bin.
         assert!(DependencySet::try_update_incremental(
             &set_dir,
             &base_dir,
             &[&store],
-            &[("Ws.A".into(), ws_a), ("Ws.B".into(), ws_b1)],
+            &initial_ws,
             &head,
         ));
         assert_eq!(std::fs::metadata(&idx_path).unwrap().ino(), ino1);
 
-        // 2. Single-file leaf update carries forward Ws.A and prunes ws_b1 when uncontended.
+        // 2. Single-file leaf update carries forward Ws.A, filters lossy-modules, prunes ws_b1,
+        // and produces the exact same metadata files as the slow path.
+        let step2_built = vec![("Ws.B".into(), ws_b2)];
         assert!(DependencySet::try_update_incremental(
             &set_dir,
             &base_dir,
             &[&store],
-            &[("Ws.B".into(), ws_b2)],
+            &step2_built,
             &head,
         ));
+        assert_matches_slow(&set_dir, &slow_dir, &step2_built);
+        assert_eq!(std::fs::read_to_string(set_dir.join(LOSSY_MODULES)).unwrap(), "Base.M0\n");
         let loaded = DependencySet::load(&set_dir);
         assert_eq!(loaded.modules.len(), 18);
         assert!(loaded.modules.iter().any(|m| m.header.module == "Ws.A" && m.hash == ws_a));
@@ -1930,14 +1991,17 @@ mod tests {
         assert!(!crate::artifact::path(&set_dir.join("artifacts"), &ws_b1).exists());
 
         // 3. While `loaded` holds a reader lease, ws_b2 stays on disk and `.unpruned` is recorded;
-        // once `loaded` drops, the next incremental update sweeps ws_b2 and clears `.unpruned`.
+        // after `loaded` drops, an unchanged update leaves `.unpruned` via the fast path, and the
+        // next changing update sweeps both ws_b2 and ws_b3 and clears `.unpruned`.
+        let step3_built = vec![("Ws.B".into(), ws_b3)];
         assert!(DependencySet::try_update_incremental(
             &set_dir,
             &base_dir,
             &[&store],
-            &[("Ws.B".into(), ws_b3)],
+            &step3_built,
             &head,
         ));
+        assert_matches_slow(&set_dir, &slow_dir, &step3_built);
         assert!(crate::artifact::path(&set_dir.join("artifacts"), &ws_b2).is_file());
         assert!(set_dir.join(UNPRUNED_MARKER).is_file());
 
@@ -1949,19 +2013,35 @@ mod tests {
             &[("Ws.B".into(), ws_b3), ("Ws.A".into(), ws_a)],
             &head,
         ));
-        // Even on an unchanged manifest with `.unpruned` still present? Wait: zero-decode fast path skipped sweep;
-        // updating to a new hash or forcing sweep on `.unpruned` must prune ws_b2.
         let ws_b4 = make_art("Ws.B", base_key, vec!["Ws.A"], b"b-v4");
+        let step4_built = vec![("Ws.B".into(), ws_b4)];
         assert!(DependencySet::try_update_incremental(
             &set_dir,
             &base_dir,
             &[&store],
-            &[("Ws.B".into(), ws_b4)],
+            &step4_built,
             &head,
         ));
+        assert_matches_slow(&set_dir, &slow_dir, &step4_built);
         assert!(!crate::artifact::path(&set_dir.join("artifacts"), &ws_b2).exists());
         assert!(!crate::artifact::path(&set_dir.join("artifacts"), &ws_b3).exists());
         assert!(!set_dir.join(UNPRUNED_MARKER).exists());
+
+        // 4. Exclusion case: changing Ws.A alone drops Ws.B (which imports Ws.A) and matches the slow path.
+        let step5_built = vec![("Ws.A".into(), ws_a2)];
+        assert!(DependencySet::try_update_incremental(
+            &set_dir,
+            &base_dir,
+            &[&store],
+            &step5_built,
+            &head,
+        ));
+        assert_matches_slow(&set_dir, &slow_dir, &step5_built);
+        let after_drop = DependencySet::load(&set_dir);
+        assert_eq!(after_drop.modules.len(), 17);
+        assert!(after_drop.modules.iter().any(|m| m.header.module == "Ws.A" && m.hash == ws_a2));
+        assert!(!after_drop.modules.iter().any(|m| m.header.module == "Ws.B"));
+        assert!(!crate::artifact::path(&set_dir.join("artifacts"), &ws_b4).exists());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
