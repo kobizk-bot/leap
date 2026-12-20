@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- The leap cache holds a package's build by a binary as a manifest of its index entries, which names the packs of its artifacts and of what its build derived from the dependency set; packs are named by their content, so that a release whose build makes the same artifacts as an earlier one's publishes no packs of them again. A get takes the derived pack of the workspace's top package apart, also after a get for another workspace took the package.
+- Incremental builds reusing a cached workspace kernel image no longer abort with `module … is entered already` when the target set changes and a selected module already in the image falls outside the initial workspace prefix.
+- Fully cached and partial cached builds preserve `olean` and transitive `onStandIns` provenance in `status.jsonl` consistently with fresh builds, so a fully cached mixed build also reports the count of modules from stock `.olean` files.
+- A build reclaims the kernel staging files and build directories an interrupted build left under `~/.cache/leap/ws-kernels` and `.lake/leap`, leaving running builds' files alone.
+- When the disk fills during a build, Leap warns once and skips further optional cache writes. A required write failure stops the build and names the affected path (#197).
+- The CLI and language server clean up temporary directories when a dependency snapshot fails to load or save. `leap cache get` reports snapshot installation failures without panicking.
+- The language server reports startup failures to the editor when a kernel worker dies, a cached module is incomplete, or the server cannot save its dependency set.
+- `inst.op_spec` theorems and `reduceBEq`/`reduceOrd` work for `deriving BEq`/`Ord` instances of imported modules.
+
+## 4.36-0.11
+
 - Builds no longer elaborate a second time the commands that read the file name, such as Mathlib's header linter: a module whose elaboration reads its path is reused in another checkout once its commands up to the last that read it give the same result there, and its cache entry serves every checkout once two checkouts of path lengths of opposite parity agree.
 - Builds work where `~/.cache/leap` is read-only, as in a verifier's sandbox: a command that opens a workspace removes its `.lake/leap` first and caches in `.lake/leap/run-cache`, and takes cached modules, snapshots and precompiled module libraries from `~/.cache/leap` alone. `lake env` sets `LEAN_SYSROOT`, and an artifact another user owns is copied where the system refuses a hard link to it.
 - `leap cache get` downloads about half as much for Mathlib, and a first build from it is faster: artifacts arrive without their theorem proofs, kernel declarations and cold entries, which a build fetches by range from the release server when it needs them. `leap cache get --full` downloads every artifact whole.
@@ -11,11 +22,16 @@
 - `leap cache get`, and a build that fetches the deferred parts of artifacts, hold about 120 MB less memory: the leap cache's archives and deferred packs are compressed in a zstd window of 8 MiB, at 2.8% more size for Mathlib's.
 - A first build over dependencies whose cache has no kernel image (`leap cache get` brought none) downloads the deferred parts it needs together, each deferred frame once, rather than one artifact at a time; `leap cache get --full` and `leap cache complete` download only the frames their artifacts need.
 - A mixed workspace that converted modules from stock `.olean` files (its own or dependencies) keeps using those still-valid conversions even after Leap-built versions enter `~/.cache/leap` from another workspace or `leap cache get`, avoiding mass downstream rebuilds until `--no-olean` is passed or the stock `.olean` changes.
-- The leap cache holds a package's build by a binary as a manifest of its index entries, which names the packs of its artifacts and of what its build derived from the dependency set; packs are named by their content, so that a release whose build makes the same artifacts as an earlier one's publishes no packs of them again. A get takes the derived pack of the workspace's top package apart, also after a get for another workspace took the package.
-- Incremental builds reusing a cached workspace kernel image no longer abort with `module … is entered already` when the target set changes and a selected module already in the image falls outside the initial workspace prefix.
-- Fully cached and partial cached builds preserve `olean` and transitive `onStandIns` provenance in `status.jsonl` consistently with fresh builds, so a fully cached mixed build also reports the count of modules from stock `.olean` files.
-- A build reclaims the kernel staging files and build directories an interrupted build left under `~/.cache/leap/ws-kernels` and `.lake/leap`, leaving running builds' files alone.
-- `inst.op_spec` theorems and `reduceBEq`/`reduceOrd` work for `deriving BEq`/`Ord` instances of imported modules.
+- Builds are faster: a build starts with fewer kernel images loaded, plan-cache and dependency-set checks are quicker, cached module checkpoints publish in parallel, and `grind` runs its E-matching assignment, its builtin simprocs and `Sym.unfoldReducible` natively.
+- Compatibility fixes, each matching stock Lean's behaviour:
+  - A file's header parse errors are reported as stock Lean's header parser reports them.
+  - Completion entries of a frozen info tree keep their expected types as elaborated.
+  - The kernel's queries reduce stuck applications and compare terms as stock Lean's kernel does.
+  - Linters and diagnostics run apart from the elaboration they report on, so a deferred linter gives the same result wherever the module is built.
+
+## 4.35-0.11
+
+- The changes of 4.36-0.11 for Lean 4.35.0.
 
 ## 4.36-0.10
 

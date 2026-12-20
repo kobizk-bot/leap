@@ -595,7 +595,8 @@ fn admit_entries(files: &[PathBuf], what: &str, staging: &Path, cache: &Path, de
     for dir in dirs {
         let staged = staging.join(&dir);
         if dir.starts_with("snapshots") {
-            let installed = super::cache::install(&cache.join("snapshots"), &staged).map_err(|e| format!("{}: {e}", staged.display()))?;
+            let installed = super::cache::install(&cache.join("snapshots"), &staged)
+                .map_err(|e| format!("install snapshot {}: {e}", cache.join(&dir).display()))?;
             if !installed { return Err(format!("{what}: {} is not a complete snapshot", dir.display())); }
         } else {
             let to = cache.join(&dir);
@@ -1028,6 +1029,13 @@ pub(super) mod tests {
         let what = pack.display().to_string();
         let extracted = extract(std::fs::File::open(&pack).unwrap(), &what, &staging, Role::Derived).unwrap();
         admit_artifacts(&extracted, &what, &staging, &to).unwrap();
+        // A failure to acquire the destination lease leaves the staged archive available to retry.
+        let first = names.iter().min().unwrap();
+        let blocked = to.join("snapshots").join(format!("{first}.build"));
+        std::fs::create_dir_all(&blocked).unwrap();
+        let error = admit_entries(&extracted, &what, &staging, &to, true).unwrap_err();
+        assert!(error.contains(to.join("snapshots").join(first).to_str().unwrap()), "{error}");
+        std::fs::remove_dir(blocked).unwrap();
         admit_entries(&extracted, &what, &staging, &to, true).unwrap();
         for name in &names {
             let dir = to.join("snapshots").join(name);

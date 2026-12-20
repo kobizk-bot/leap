@@ -959,14 +959,18 @@ fn extract_log_tail(text: &str, max_lines: usize) -> String {
 }
 
 fn fail_with_log(summary: &str, log: &Path) -> ! {
+    fail(&error_with_log(summary, log))
+}
+
+fn error_with_log(summary: &str, log: &Path) -> String {
     let tail = std::fs::read_to_string(log)
         .ok()
         .map(|s| extract_log_tail(&s, 20))
         .unwrap_or_default();
     if tail.is_empty() {
-        fail(&format!("{summary} (see {})", log.display()));
+        format!("{summary} (see {})", log.display())
     } else {
-        fail(&format!("{summary} (log: {}):\n{tail}", log.display()));
+        format!("{summary} (log: {}):\n{tail}", log.display())
     }
 }
 
@@ -2293,7 +2297,7 @@ fn run_exe(ws: &Workspace, name: &str, rest: &[String], cfg: BuildCfg) -> i32 {
     crate::launch::run_program_with_env(&ws.exe_path(&exe), rest, &plan.env)
 }
 
-fn fail(message: &str) -> ! {
+pub(crate) fn fail(message: &str) -> ! {
     clear_any_transient();
     eprintln!("error: {message}");
     exit_clean(1)
@@ -2635,7 +2639,8 @@ fn run_leap_lean(
             let set = crate::build::deps::DependencySet::load(&base);
             let temp = TempDir::new("leap-raw-header");
             let snap = temp.path().join("snap");
-            let _lease = crate::build::driver::deps_snapshot(&set, &snap, &base);
+            let _lease = crate::build::driver::deps_snapshot(&set, &snap, &base)
+                .unwrap_or_else(|e| fail(&format!("prepare dependency snapshot: {e}")));
             let mut m = crate::load_with_artifacts(snap.to_str()?, &set.dir.join("artifacts"));
             let pexport = crate::parse::state::Export::load(
                 set.dir.join(crate::build::deps::BUILTIN_PARSER).to_str()?,
@@ -2903,14 +2908,14 @@ static TEMP_PATHS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::n
 
 /// Remove a per-invocation temporary file or directory when dropped unless disarmed, or when the process ends by
 /// [`exit_clean`].
-struct TempPath(Option<PathBuf>);
+pub(crate) struct TempPath(Option<PathBuf>);
 
 impl TempPath {
-    fn new(path: PathBuf) -> Self {
+    pub(crate) fn new(path: PathBuf) -> Self {
         TEMP_PATHS.lock().unwrap_or_else(|e| e.into_inner()).push(path.clone());
         Self(Some(path))
     }
-    fn path(&self) -> &Path { self.0.as_deref().expect("active TempPath") }
+    pub(crate) fn path(&self) -> &Path { self.0.as_deref().expect("active TempPath") }
     fn disarm(&mut self) {
         if let Some(p) = self.0.take() { TEMP_PATHS.lock().unwrap_or_else(|e| e.into_inner()).retain(|q| q != &p); }
     }
@@ -6968,7 +6973,7 @@ fn pack_canonical_dependency_set_in(
             &modules,
             head,
             Some(crate::build::deps::Layers::over(base)),
-        );
+        ).unwrap_or_else(|e| fail(&e));
     }
     PackedDeps { dir, messages }
 }
@@ -7394,6 +7399,7 @@ fn run_build_streaming(
     check_received_signal();
     prepare_managed_child(build);
     let log_file = std::fs::File::create(log_path).unwrap_or_else(|e| fail(&format!("{}: {e}", log_path.display())));
+    let errors = crate::build::output::Errors::for_build(build).unwrap_or_else(|e| fail(&format!("open abstract Unix socket for build diagnostics: {e}")));
     let mut child = build
         .stdout(log_file.try_clone().expect("the build's log"))
         .stderr(log_file)
@@ -7460,16 +7466,25 @@ fn run_build_streaming(
     };
     guard.disarm();
     check_received_signal();
+    report_build_output(&errors).unwrap_or_else(|e| fail(&e));
     if progress_path.is_file() {
         drain_file(&progress_path, &mut progress_offset, &mut seen, &mut seen_modules, &mut failed);
     }
     drain_file(&status_path, &mut status_offset, &mut seen, &mut seen_modules, &mut failed);
 
-    exit_on_cache_failure(status, log_path);
+    check_cache_failure(status.code(), log_path).unwrap_or_else(|e| e.exit());
     if !status.success() || !status_path.is_file() {
         fail_with_log(&format!("the build ended with {status}"), log_path);
     }
     failed
+}
+
+fn report_build_output(errors: &crate::build::output::Errors) -> Result<(), String> {
+    let Some(message) = errors.diagnostic() else { return Ok(()) };
+    if !message.starts_with(crate::build::output::WARNING) { return Err(message); }
+    clear_any_transient();
+    eprintln!("{message}");
+    Ok(())
 }
 
 fn finish_report(failed: &[String], cfg: BuildCfg) -> bool {
@@ -8358,7 +8373,7 @@ fn select_or_create_ws_prefix_set_in(
         &pairs,
         &base_set.dir.join("head.jsonl"),
         Some(crate::build::deps::Layers::over(base_set)),
-    );
+    ).ok()?;
     let meta = crate::build::deps::WsSetMeta { base_key, workspace, modules: meta_modules };
     if crate::build::deps::WsSetMeta::write_atomic(&dir, &meta).is_err() {
         return None;
@@ -8479,7 +8494,7 @@ pub(crate) fn lsp_workspace_modules(file: &Path, workspace_dir: &Path, lake_mode
 
 /// The cached dependency set of `LeapServer` built once over `base` (`~/.cache/leap/lsp-server/KEY`),
 /// emitting a progress line when the one-time build is needed.
-pub(crate) fn lsp_server_set_with_progress(base: &Path, on_progress: &mut dyn FnMut(&str)) -> PathBuf {
+pub(crate) fn lsp_server_set_with_progress(base: &Path, on_progress: &mut dyn FnMut(&str)) -> Result<PathBuf, String> {
     let cached = program_set_cached(base, "lsp-server", "LeapServer", LEAP_SERVER);
     crate::build::lsp_env::lsp_phase(if cached { "server set: cached check (hit)" } else { "server set: cached check (miss)" });
     if !cached {
@@ -8488,7 +8503,7 @@ pub(crate) fn lsp_server_set_with_progress(base: &Path, on_progress: &mut dyn Fn
     let on = ("LEAP_TOOLCHAIN", base.display().to_string());
     let r = program_set(base, "lsp-server", "LeapServer", LEAP_SERVER, &[on]);
     crate::build::lsp_env::lsp_phase("server set: program_set");
-    r
+    r.map_err(ProgramError::message)
 }
 
 /// Return every module name in `names` that is not publicly (non-meta) imported by any other module in
@@ -8567,7 +8582,7 @@ fn load_frontend_options(resolver: &Path) -> Option<rustc_hash::FxHashSet<String
 /// `LEAP_TOOLCHAIN` set to `base` so callers that have not set it in-process, such as `leap serve`, still succeed).
 fn resolver(base: &Path) -> PathBuf {
     let on = ("LEAP_TOOLCHAIN", base.display().to_string());
-    program_set(base, "resolver", "LakeOptions", LAKE_OPTIONS, &[on])
+    program_set(base, "resolver", "LakeOptions", LAKE_OPTIONS, &[on]).unwrap_or_else(|e| e.exit())
 }
 
 /// The githash the resolver of the set `resolver` runs with (`LEAN_GITHASH`): `leap-KEY`, KEY the resolver's key. Lake's
@@ -8717,7 +8732,7 @@ pub fn bundle_programs_command(args: &[String]) -> i32 {
     for (kind, module, source) in programs {
         let capture = work.path().join(kind);
         let env = [on.clone(), (crate::build::startup_files::CAPTURE, capture.display().to_string())];
-        let set_dir = program_set(&base, kind, module, source, &env);
+        let set_dir = program_set(&base, kind, module, source, &env).unwrap_or_else(|e| e.exit());
         captures.push(capture);
         let built_set = crate::build::deps::DependencySet::load(&set_dir);
         let key = program_set_key(&base_set, module, source);
@@ -8949,7 +8964,7 @@ fn meta_export_program(set: &Path) -> PathBuf {
     if set != tc_canon {
         let tc_set = load_set(&tc_canon);
         if base_set.toolchain_key() == tc_set.key() {
-            let tc_program = program_set(&tc_canon, "term-elab", "Leap.TermElab", TERM_ELAB, &[]);
+            let tc_program = program_set(&tc_canon, "term-elab", "Leap.TermElab", TERM_ELAB, &[]).unwrap_or_else(|e| e.exit());
             let tc_prog_set = load_set(&tc_program);
             let built: Vec<(String, crate::artifact::Hash)> = tc_prog_set.modules[tc_set.modules.len()..]
                 .iter()
@@ -8957,7 +8972,7 @@ fn meta_export_program(set: &Path) -> PathBuf {
                 .collect();
             if !built.is_empty() {
                 let work = crate::build::deps::sibling_temp(&dir, "tmp");
-                std::fs::create_dir_all(&work).unwrap_or_else(|e| fail(&format!("{}: {e}", work.display())));
+                let _cleanup = TempPath::new(work.clone());
                 crate::build::deps::DependencySet::write(
                     &work.join("set"),
                     &base_set,
@@ -8965,14 +8980,13 @@ fn meta_export_program(set: &Path) -> PathBuf {
                     &built,
                     &set.join("head.jsonl"),
                     Some(crate::build::deps::Layers::over(&base_set)),
-                );
-                if publish_program_dir(&work, &dir) {
-                    return dir.join("set");
-                }
+                ).unwrap_or_else(|e| fail(&e));
+                publish_program_dir(&work, &dir).unwrap_or_else(|e| fail(&e));
+                return dir.join("set");
             }
         }
     }
-    program_set(set, "term-elab", "Leap.TermElab", TERM_ELAB, &[])
+    program_set(set, "term-elab", "Leap.TermElab", TERM_ELAB, &[]).unwrap_or_else(|e| e.exit())
 }
 
 pub fn meta_export(args: &[String]) -> i32 {
@@ -8982,7 +8996,8 @@ pub fn meta_export(args: &[String]) -> i32 {
         let prog_set = load_set(&program);
         let temp = TempDir::new("leap-meta-snap");
         let cache = crate::elab::lean_meta::cache_dir();
-        let _lease = crate::build::driver::deps_snapshot(&prog_set, &temp.path().join("snap"), &cache);
+        let _lease = crate::build::driver::deps_snapshot(&prog_set, &temp.path().join("snap"), &cache)
+            .unwrap_or_else(|e| fail(&format!("prepare dependency snapshot: {e}")));
         return 0;
     }
     let [set, out, rest @ ..] = args else { fail("expected `meta-export SET OUT MODULE... [-- MODULE...]`") };
@@ -9067,14 +9082,12 @@ fn materialize_bundled_program(
     base_set: &crate::build::deps::DependencySet,
     expected_module: &str,
     dir: &Path,
-) -> bool {
+) -> Result<bool, String> {
     let Some(built) = bundled_program_built(bundled, expected_module) else {
-        return false;
+        return Ok(false);
     };
     let work = crate::build::deps::sibling_temp(dir, "tmp");
-    if std::fs::create_dir_all(&work).is_err() {
-        return false;
-    }
+    let _cleanup = TempPath::new(work.clone());
     crate::build::deps::DependencySet::write(
         &work.join("set"),
         base_set,
@@ -9082,15 +9095,19 @@ fn materialize_bundled_program(
         &built,
         &base.join("head.jsonl"),
         Some(crate::build::deps::Layers::over(base_set)),
-    );
-    publish_program_dir(&work, dir)
+    )?;
+    publish_program_dir(&work, dir)?;
+    Ok(true)
 }
 
 /// Atomically publish a staged program cache directory `work` (holding a complete `set/`) at `dir`, retiring any
 /// incomplete leftover at `dir` first.
-fn publish_program_dir(work: &Path, dir: &Path) -> bool {
-    crate::build::deps::publish_complete_dir(work, dir, |d| crate::build::deps::DependencySet::is_complete(&d.join("set"))).is_ok()
-        && crate::build::deps::DependencySet::is_complete(&dir.join("set"))
+fn publish_program_dir(work: &Path, dir: &Path) -> Result<(), String> {
+    let complete = |d: &Path| crate::build::deps::DependencySet::is_complete(&d.join("set"));
+    crate::build::deps::publish_complete_dir(work, dir, complete)
+        .map_err(|e| format!("publish program set at {}: {e}", dir.display()))?;
+    if !complete(dir) { return Err(format!("incomplete program set at {}", dir.display())); }
+    Ok(())
 }
 
 fn program_set_cached(base: &Path, kind: &str, module: &str, source: &str) -> bool {
@@ -9104,56 +9121,91 @@ fn program_set_cached(base: &Path, kind: &str, module: &str, source: &str) -> bo
         .is_some_and(|bundled| bundled_program_built(&bundled, module).is_some())
 }
 
+/// Keep a nested cache failure distinct until the caller can decide how to recover.
+/// The CLI propagates the status to its retry loop. The template notifies the watchdog.
+enum ProgramError {
+    Cache(String),
+    Other(String),
+}
+
+impl From<String> for ProgramError {
+    fn from(message: String) -> Self { Self::Other(message) }
+}
+
+impl ProgramError {
+    fn message(self) -> String {
+        match self { Self::Cache(message) | Self::Other(message) => message }
+    }
+
+    fn exit(self) -> ! {
+        match self {
+            Self::Other(message) => fail(&message),
+            Self::Cache(message) => {
+                if std::env::var_os(crate::build::partial::EVICT_VAR).is_none() {
+                    clear_any_transient();
+                    eprintln!("error: {message}");
+                }
+                exit_clean(crate::build::partial::EXIT)
+            }
+        }
+    }
+}
+
 /// The set of the base set `base` and leap's build of the program module `module`, of source `source`, over it, with the
 /// environment variables `env` and no stock file (`LEAP_LEAN_PATH`): made once per build identity, base set, module
 /// name, and source, in `~/.cache/leap/KIND/KEY`. When a release bundles the pre-built module artifact under
 /// `<root>/programs/KIND/KEY`, materializes the set directly without elaborating from source.
-fn program_set(base: &Path, kind: &str, module: &str, source: &str, env: &[(&str, String)]) -> PathBuf {
+fn program_set(base: &Path, kind: &str, module: &str, source: &str, env: &[(&str, String)]) -> Result<PathBuf, ProgramError> {
     let (base_set, dir) = program_set_dir(base, kind, module, source);
-    if crate::build::deps::DependencySet::is_complete(&dir.join("set")) { return dir.join("set"); }
+    if crate::build::deps::DependencySet::is_complete(&dir.join("set")) { return Ok(dir.join("set")); }
     let key = program_set_key(&base_set, module, source);
     if let Some(root) = exe_root() {
         let bundled = root.join("programs").join(kind).join(key);
-        if materialize_bundled_program(&bundled, base, &base_set, module, &dir) {
-            return dir.join("set");
+        if materialize_bundled_program(&bundled, base, &base_set, module, &dir)? {
+            return Ok(dir.join("set"));
         }
     }
     // Built in a unique staging directory beside its place and published atomically so a program's set exists only complete.
     let work = crate::build::deps::sibling_temp(&dir, "tmp");
-    std::fs::create_dir_all(&work).unwrap_or_else(|e| fail(&format!("{}: {e}", work.display())));
+    let mut cleanup = TempPath::new(work.clone());
+    std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
     let file = work.join(format!("{module}.lean"));
-    std::fs::write(&file, source).expect("write the program's source");
+    std::fs::write(&file, source).map_err(|e| format!("{}: {e}", file.display()))?;
     let (is_module, imports) = crate::build::plan::parse_imports(source)
-        .unwrap_or_else(|(_, e)| fail(&format!("{module}'s header: {e}")));
+        .map_err(|(_, e)| format!("{module}'s header: {e}"))?;
     let imports: Vec<serde_json::Value> = imports.iter().map(|i| serde_json::json!({"module": i.module, "importAll": i.import_all,
         "isExported": i.is_exported, "isMeta": i.is_meta})).collect();
     let plan = serde_json::json!({"targets": [], "env": [], "natives": [], "modules": [{"name": module, "file": file, "package": null, "module": is_module,
         "imports": imports, "settings": [], "precompile": false}]});
-    std::fs::write(work.join("plan.json"), plan.to_string()).expect("write the program's plan");
+    let plan_path = work.join("plan.json");
+    std::fs::write(&plan_path, plan.to_string()).map_err(|e| format!("{}: {e}", plan_path.display()))?;
     let out = work.join("build");
     let mut build = Command::new(std::env::current_exe().expect("this executable"));
     own_build(&mut build);
-    build.arg("build").arg("--plan").arg(work.join("plan.json")).arg(base).arg(&out).arg(module).envs(env.iter().map(|(k, v)| (k, v))).env_remove("LEAP_LEAN_PATH");
-    quiet_build(build.stdin(Stdio::null()), &out, &work.join("build.log"), None);
+    build.arg("build").arg("--plan").arg(plan_path).arg(base).arg(&out).arg(module).envs(env.iter().map(|(k, v)| (k, v))).env_remove("LEAP_LEAN_PATH");
+    let log = work.join("build.log");
+    let status = quiet_build_with_poll(build.stdin(Stdio::null()), &log, None, |_| {})?;
+    if !status.success() || !out.join("status.jsonl").is_file() {
+        cleanup.disarm();
+        return Err(error_with_log(&format!("the build ended with {status}"), &log).into());
+    }
     let built = built_modules(&out);
     if built.is_empty() {
+        // Keep the build log named in the diagnostic for a module that failed to elaborate.
+        cleanup.disarm();
         let messages = std::fs::read_to_string(out.join(format!("{module}.messages"))).unwrap_or_default();
         if !messages.trim().is_empty() {
-            fail(&format!("leap's build of {module} failed (log: {}):\n{}", work.join("build.log").display(), messages.trim()));
+            return Err(format!("leap's build of {module} failed (log: {}):\n{}", log.display(), messages.trim()).into());
         }
-        fail_with_log(&format!("leap's build of {module} failed"), &work.join("build.log"));
+        return Err(error_with_log(&format!("leap's build of {module} failed"), &log).into());
     }
     crate::build::deps::DependencySet::write(&work.join("set"), &base_set, &out.join("artifacts"), &built, &base.join("head.jsonl"),
-        Some(crate::build::deps::Layers::over(&base_set)));
-    if !publish_program_dir(&work, &dir) {
-        fail(&format!("failed to publish {module} cache entry at {}", dir.display()));
-    }
-    dir.join("set")
+        Some(crate::build::deps::Layers::over(&base_set)))?;
+    publish_program_dir(&work, &dir)?;
+    Ok(dir.join("set"))
 }
 
-/// The build in `out` of the command `build` (`leap-elab build`), its output in `log`; it fails when the build did not
-/// end (a module's failure is the build's status row, not its exit status).
-/// The new bytes of a file another process writes, copied to standard output as they come ([`quiet_build`]).
+/// The new bytes of a file another process writes, copied to standard output as they come ([`quiet_build_with_poll`]).
 struct Follow {
     path: PathBuf,
     offset: u64,
@@ -9174,17 +9226,13 @@ impl Follow {
     }
 }
 
-fn quiet_build(build: &mut Command, out: &Path, log: &Path, follow: Option<Follow>) {
-    quiet_build_with_poll(build, out, log, follow, |_| {});
-}
-
+/// Run a helper build, returning its output failures to the CLI or the language server that requested it.
 fn quiet_build_with_poll(
     build: &mut Command,
-    out: &Path,
     log: &Path,
     mut follow: Option<Follow>,
     mut on_poll: impl FnMut(&mut Option<std::process::ChildStdin>),
-) {
+) -> Result<std::process::ExitStatus, ProgramError> {
     check_received_signal();
     prepare_managed_child(build);
     // An internal helper build (`program_set`, `run_main`) can be invoked from inside an outer build
@@ -9192,12 +9240,13 @@ fn quiet_build_with_poll(
     // from any outer build's lane/checkpoint/recovery variables so it never joins the outer build's store.
     for v in crate::build::recovery::LANE_VARIABLES { build.env_remove(v); }
     build.env("LEAP_BUILD_LANES", "1");
-    let log_file = std::fs::File::create(log).unwrap_or_else(|e| fail(&format!("{}: {e}", log.display())));
+    let log_file = std::fs::File::create(log).map_err(|e| format!("{}: {e}", log.display()))?;
+    let errors = crate::build::output::Errors::for_build(build).map_err(|e| format!("open abstract Unix socket for build diagnostics: {e}"))?;
     let mut child = build
-        .stdout(log_file.try_clone().expect("the build's log"))
+        .stdout(log_file.try_clone().map_err(|e| format!("{}: {e}", log.display()))?)
         .stderr(log_file)
         .spawn()
-        .expect("run the build");
+        .map_err(|e| format!("run the build: {e}"))?;
     let mut stdin = child.stdin.take();
     let mut guard = ActiveChildGuard::arm(child.id());
     let status = loop {
@@ -9224,10 +9273,9 @@ fn quiet_build_with_poll(
     if let Some(f) = follow.as_mut() { f.pump(); }
     guard.disarm();
     check_received_signal();
-    exit_on_cache_failure(status, log);
-    if !status.success() || !out.join("status.jsonl").is_file() {
-        fail_with_log(&format!("the build ended with {status}"), log);
-    }
+    report_build_output(&errors)?;
+    check_cache_failure(status.code(), log)?;
+    Ok(status)
 }
 
 /// Run this command again in a process of its own, which records the artifacts it could not complete
@@ -9302,17 +9350,16 @@ fn wait_through_signals(child: &mut std::process::Child) -> std::process::ExitSt
     }
 }
 
-/// End this process as the build of log `log` that ended with `status` did, when it ended on a cache failure
-/// (`build::partial::fatal`): with its exit status, and its message unless the command that runs this one evicts the
-/// failure's artifact and says why ([`rerun_past_cache_misses`]).
-fn exit_on_cache_failure(status: std::process::ExitStatus, log: &Path) {
-    if status.code() != Some(crate::build::partial::EXIT) { return; }
-    if std::env::var_os(crate::build::partial::EVICT_VAR).is_some() { exit_clean(crate::build::partial::EXIT); }
+/// A helper can record the failed artifact for eviction instead of printing its error.
+fn check_cache_failure(code: Option<i32>, log: &Path) -> Result<(), ProgramError> {
+    use crate::build::partial;
+    if code != Some(partial::EXIT) { return Ok(()); }
     let log = std::fs::read_to_string(log).unwrap_or_default();
-    let message = crate::build::partial::failure_in(&log).unwrap_or("error: the leap cache: an artifact could not be completed");
-    clear_any_transient();
-    eprintln!("{message}");
-    exit_clean(crate::build::partial::EXIT);
+    let message = partial::failure_in(&log).map(str::to_owned).or_else(|| {
+        let file = std::env::var_os(partial::EVICT_VAR)?;
+        partial::read_failures(Path::new(&file), false).ok()?.pop().map(|f| f.message)
+    }).unwrap_or_else(|| "the leap cache: an artifact could not be completed".into());
+    Err(ProgramError::Cache(message.trim_start_matches("error: ").to_owned()))
 }
 
 /// The modules the build in `out` built, in build order, with their artifacts: those with an artifact, whose imports
@@ -9466,7 +9513,12 @@ fn run_program_core(
     }
     let follow = live.then(|| Follow { path: out.join("Leap.RunMain.run"), offset: 0 });
     let stdin = if pipe_stdin { Stdio::piped() } else if live { Stdio::inherit() } else { Stdio::null() };
-    quiet_build_with_poll(build.current_dir(cwd).stdin(stdin), &out, &dir.join("build.log"), follow, on_poll);
+    let log = dir.join("build.log");
+    let status = quiet_build_with_poll(build.current_dir(cwd).stdin(stdin), &log, follow, on_poll)
+        .unwrap_or_else(|e| e.exit());
+    if !status.success() || !out.join("status.jsonl").is_file() {
+        fail_with_log(&format!("the build ended with {status}"), &log);
+    }
     let row: serde_json::Value = serde_json::from_str(std::fs::read_to_string(out.join("status.jsonl")).expect("the run's status").trim())
         .expect("the run's status row");
     if row["status"] != "built" {
@@ -9688,7 +9740,7 @@ fn run_lean_script(workspace_set: Option<&Path>, file: &str, rest: &[String]) ->
     let toolchain = toolchain_set();
     use_toolchain(&toolchain);
     let base = workspace_set.unwrap_or(&toolchain);
-    let set = program_set(base, "lean-run", &module, &source, &[]);
+    let set = program_set(base, "lean-run", &module, &source, &[]).unwrap_or_else(|e| e.exit());
     let leap = std::env::current_exe().expect("this executable");
     run_main_live(&set, &module, rest, &leap, &std::env::current_dir().expect("the current directory"), &[])
 }
@@ -11736,11 +11788,11 @@ package dep
         std::fs::write(bundled.join("built.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
 
         let dst_wrong_mod = tmp.path().join("dst-wrong-mod");
-        assert!(!super::materialize_bundled_program(&bundled, &base_dir, &base_set, "LeapServer", &dst_wrong_mod));
+        assert!(!super::materialize_bundled_program(&bundled, &base_dir, &base_set, "LeapServer", &dst_wrong_mod).unwrap());
         assert!(!crate::build::deps::DependencySet::is_complete(&dst_wrong_mod.join("set")));
 
         let dst_ok = tmp.path().join("dst-ok");
-        assert!(super::materialize_bundled_program(&bundled, &base_dir, &base_set, "LakeOptions", &dst_ok));
+        assert!(super::materialize_bundled_program(&bundled, &base_dir, &base_set, "LakeOptions", &dst_ok).unwrap());
         assert!(crate::build::deps::DependencySet::is_complete(&dst_ok.join("set")));
         let manifest_txt = std::fs::read_to_string(dst_ok.join("set/modules.txt")).unwrap();
         assert!(manifest_txt.contains(&format!("LakeOptions {hex}")), "{manifest_txt}");
@@ -11753,7 +11805,7 @@ package dep
         };
         std::fs::write(bundled.join("built.json"), serde_json::to_vec(&old_manifest).unwrap()).unwrap();
         let dst_old = tmp.path().join("dst-old");
-        assert!(!super::materialize_bundled_program(&bundled, &base_dir, &base_set, "LakeOptions", &dst_old));
+        assert!(!super::materialize_bundled_program(&bundled, &base_dir, &base_set, "LakeOptions", &dst_old).unwrap());
         assert!(!crate::build::deps::DependencySet::is_complete(&dst_old.join("set")));
     }
 
@@ -11894,6 +11946,15 @@ package dep
     }
 
     #[test]
+    fn nested_build_preserves_cache_status_and_message() {
+        let log = super::TempPath::new(std::env::temp_dir().join(format!("leap-cache-log-{}", super::unique_suffix())));
+        std::fs::write(log.path(), "other output\nerror: the leap cache: missing proof\n").unwrap();
+        assert!(super::check_cache_failure(Some(1), log.path()).is_ok());
+        let err = super::check_cache_failure(Some(crate::build::partial::EXIT), log.path()).unwrap_err();
+        assert!(matches!(err, super::ProgramError::Cache(message) if message == "the leap cache: missing proof"));
+    }
+
+    #[test]
     fn publish_program_dir_replaces_incomplete_resolver_entry() {
         let root = std::env::temp_dir().join(format!("leap-resolver-publish-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -11913,7 +11974,7 @@ package dep
         let work = crate::build::deps::sibling_temp(&dir, "tmp");
         std::fs::create_dir_all(&work).unwrap();
         crate::build::deps::empty(&head, &parse, &work.join("set"));
-        assert!(super::publish_program_dir(&work, &dir));
+        super::publish_program_dir(&work, &dir).unwrap();
         assert!(!work.exists());
         assert!(crate::build::deps::DependencySet::is_complete(&dir.join("set")));
         let loaded = crate::build::deps::DependencySet::load(&dir.join("set"));
