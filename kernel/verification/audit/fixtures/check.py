@@ -834,3 +834,41 @@ run_lean_aux_prov(
     prov_table,
     expect_fail=True,
 )
+
+
+# The first owner of a shared theorem name is outside the audited roots. Its
+# clean proof must not mask a different proof in a refinement library.
+with tempfile.TemporaryDirectory() as work:
+    root = Path(work)
+    (root / "TransferProofs").mkdir()
+    env = dict(os.environ, LEAN_PATH=work + os.pathsep + os.environ["LEAN_PATH"])
+    lean = ["lean", "-DmaxHeartbeats=20000", f"--root={root}"]
+    for module, source in {
+        "Outside": "theorem sharedProof : True := trivial",
+        "TransferProofs/Inside": """axiom forbiddenProof : True
+theorem sharedProof : True := forbiddenProof
+private theorem privateProof : True := forbiddenProof
+""",
+    }.items():
+        file = root / f"{module}.lean"
+        file.write_text(source)
+        subprocess.run([*lean, "-o", file.with_suffix(".olean"), file], env=env, check=True)
+    file = root / "Check.lean"
+    file.write_text("""import KernelModel
+import Kernel
+import SessionTheory
+import Outside
+import TransferProofs.Inside
+import ReleaseAudit.Check
+
+#audit_library_axioms
+""")
+    result = subprocess.run([*lean, file], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    (logs / "library-axioms.log").write_text(result.stdout)
+    if result.returncode != 1 or result.stdout.count(": error:") != 1:
+        raise SystemExit("library-axioms: expected a single library axiom violation report")
+    for diagnostic in ["axiom introduced in proof module TransferProofs.Inside: forbiddenProof",
+                       "sharedProof uses an unlisted axiom: forbiddenProof",
+                       "privateProof uses an unlisted axiom: forbiddenProof"]:
+        if diagnostic not in result.stdout:
+            raise SystemExit(f"library-axioms: missing expected diagnostic '{diagnostic}'")
