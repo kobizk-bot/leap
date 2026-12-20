@@ -12,7 +12,7 @@ use crate::expr::Exprs;
 use crate::name::{Name, Names, Part};
 use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// One JSON line: syntax trees nest deeper than serde_json's default limit.
 pub(crate) fn parse_json(line: &str) -> Value {
@@ -326,7 +326,7 @@ pub fn diff_file(ps: &mut Parsers, names: &mut Names, ex: &Exprs, env: &Env, nam
             }
         }
         if scaffold && let Some(s) = v.get("state") {
-            apply_stock_state(ps, &mut Src::new(&mut Plain { names: &mut *names, ex, env, ns: &ns }, None), Rc::make_mut(fe.scopes.last_mut().unwrap()), s);
+            apply_stock_state(ps, &mut Src::new(&mut Plain { names: &mut *names, ex, env, ns: &ns }, None), Arc::make_mut(fe.scopes.last_mut().unwrap()), s);
         }
     }
     if let Some(fe) = &mut fe {

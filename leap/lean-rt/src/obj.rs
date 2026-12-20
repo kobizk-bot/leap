@@ -2170,6 +2170,21 @@ impl<'a> Ref<'a> {
             Some((ch, args))
         }
     }
+    /// Promote a pure node in postorder. Its immediate children have already
+    /// been promoted. A positive count means this thread owns all references.
+    #[inline]
+    pub(crate) fn share_after_children(self) {
+        let Some(h) = self.header() else { return };
+        let rc = h.rc.load(Ordering::Relaxed);
+        if rc <= 0 { return; }
+        match self.graph_node() {
+            GraphNode::Compound(cs) if cs.iter().all(|c| c.is_scalar() || c.ref_count() <= 0) => {}
+            GraphNode::Leaf => {}
+            _ => return self.mark_mt(),
+        }
+        h.rc.store(-rc, Ordering::Relaxed);
+    }
+
     /// What the value is in a single tag dispatch, returning a compound's child slice directly.
     #[inline(always)]
     pub fn graph_node(self) -> GraphNode<'a> {
@@ -2666,7 +2681,7 @@ pub fn unregister_immutable_range(begin: usize, size: usize) {
 
 /// Per-traversal immutable-range membership checker backed by a 4-entry TLS span cache, avoiding
 /// `IMMUTABLE_RANGES` lock acquisition and binary search on consecutive heap/region lookups.
-struct SpanLookup<'a> {
+pub(crate) struct SpanLookup<'a> {
     min: usize,
     max: usize,
     epoch: u64,
@@ -2678,7 +2693,7 @@ struct SpanLookup<'a> {
 
 impl SpanLookup<'_> {
     #[inline(always)]
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let max = IMMUTABLE_MAX.load(Ordering::Acquire);
         let min = if max != 0 { IMMUTABLE_MIN.load(Ordering::Acquire) } else { usize::MAX };
         let epoch = if max != 0 { IMMUTABLE_EPOCH.load(Ordering::Acquire) } else { 0 };
@@ -2686,7 +2701,7 @@ impl SpanLookup<'_> {
     }
 
     #[inline(always)]
-    fn is_immutable(&mut self, addr: usize) -> bool {
+    pub(crate) fn is_immutable(&mut self, addr: usize) -> bool {
         if self.max == 0 || addr < self.min || addr >= self.max {
             return false;
         }

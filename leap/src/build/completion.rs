@@ -24,6 +24,10 @@ impl<T> CommandQueue<T> {
 
     pub(super) fn front(&self) -> Option<&T> { self.pending.front().map(|p| &p.command) }
 
+    /// The new command has been parsed, so its overlap requirements are
+    /// known while its predecessor is still the live command version.
+    pub(super) fn last_mut(&mut self) -> Option<&mut T> { self.pending.back_mut().map(|p| &mut p.command) }
+
     pub(super) fn clear(&mut self) { self.pending.clear(); }
 
     pub(super) fn push(&mut self, kernel: Option<&BuildKernel>, heap_start: usize, command: T) {

@@ -1,0 +1,488 @@
+//! Share immutable Lean values between interpreters. Only the paths to
+//! host resources, tasks and thunks need new object identities. The same
+//! traversal checks the part that crosses the thread boundary and records
+//! how the receiving runtime can bind the other part.
+#![forbid(unsafe_code)]
+
+use super::SendObjs;
+use crate::obj::{GraphNode, Obj, ObjKind, Ref, SpanLookup};
+use rustc_hash::FxHashMap;
+
+/// What a particular host knows about a node, in addition to the heap shape.
+/// Strings, numbers and other plain leaves have no bindings.
+pub enum Access<'a, H> {
+    /// Descend into constructors, arrays, closures and completed tasks.
+    Inspect,
+    /// An image object or a thread-safe external, checked by the runtime.
+    Shared,
+    /// A native resource whose stable identifier is meaningful in this version.
+    Handle(H),
+    /// Runtime-specific data can also refer to ordinary values in the graph.
+    Project(H, Vec<Ref<'a>>),
+}
+
+pub struct Heap<H> {
+    shared: SendObjs,
+    handles: Vec<H>,
+    bindings: Vec<Binding>,
+    fields: Vec<Value>,
+    roots: Vec<Value>,
+}
+
+/// Slots alternate between the shared and the rebound vectors. Both
+/// vectors have nonzero-sized elements so their indices fit in 63 bits.
+#[derive(Clone, Copy)]
+struct Value(usize);
+
+impl Value {
+    // Slot numbers in Vec<Obj> and Vec<Binding> are bounded by isize::MAX / 8.
+    const VISITING: Self = Self(usize::MAX);
+    const VERIFIED: Self = Self(usize::MAX - 1);
+
+    fn shared(i: usize) -> Self { Self(i * 2) }
+    fn bound(i: usize) -> Self { Self(i * 2 + 1) }
+    fn is_bound(self) -> bool { self.0 & 1 != 0 }
+    fn read(self, shared: &[Obj], bound: &[Obj]) -> Obj {
+        (if self.is_bound() { bound } else { shared })[self.0 / 2].clone()
+    }
+}
+
+enum Binding {
+    Handle(usize, std::ops::Range<usize>),
+    Task(Value),
+    ThunkValue(Value),
+    ThunkClosure(Value),
+    Ctor(usize, std::ops::Range<usize>),
+    Array(std::ops::Range<usize>),
+    Closure(u32, usize, std::ops::Range<usize>),
+}
+
+enum Finish<'a> {
+    Compound { edges: usize, visited: usize },
+    Task,
+    Thunk(Ref<'a>, bool),
+    Project(usize, Vec<Ref<'a>>),
+}
+
+/// A traversal holds references to unforced closures independently of
+/// their cells. The host can inspect other values while a cell is pending.
+#[derive(Default)]
+struct Captures(std::cell::OnceCell<(Obj, Box<Captures>)>);
+
+impl Drop for Captures {
+    fn drop(&mut self) {
+        let mut rest = self.0.take();
+        while let Some((_, mut next)) = rest {
+            rest = next.0.take();
+        }
+    }
+}
+
+#[derive(Default)]
+struct Values {
+    /// Only nodes whose identities matter get slots. Plain subtrees with
+    /// a single owner require neither a lookup nor an insertion.
+    indexed: FxHashMap<usize, Value>,
+    shared: Vec<Obj>,
+}
+
+impl Values {
+    fn index(&mut self, o: Ref<'_>) -> Value {
+        let slot = self.indexed.entry(o.addr()).or_insert(Value::VERIFIED);
+        assert!(slot.0 != Value::VISITING.0);
+        if slot.0 == Value::VERIFIED.0 {
+            *slot = Value::shared(self.shared.len());
+            self.shared.push(o.to_owned());
+        }
+        *slot
+    }
+}
+
+impl<H> Heap<H> {
+    /// Postorder traversal of all roots in one pass. Each parent records
+    /// the number of bound edges before its children, so an unchanged
+    /// subtree never needs a second scan or a copy of the object.
+    pub fn publish(
+        roots: &[Ref<'_>],
+        access: impl for<'a> FnMut(Ref<'a>) -> Result<Access<'a, H>, String>,
+    ) -> Result<Self, String> {
+        Ok(Self::build::<false>(roots, access, |_, _| {})?.0)
+    }
+
+    /// Keep a host index in sync with this graph. Only objects encountered
+    /// during the walk are selected. Their slots identify the actual target
+    /// objects even when a path had to be rebuilt in the receiving runtime.
+    pub fn publish_indexed<K>(
+        roots: &[Ref<'_>],
+        access: impl for<'a> FnMut(Ref<'a>) -> Result<Access<'a, H>, String>,
+        index: Vec<(K, Obj)>,
+    ) -> Result<(Self, Vec<(K, usize)>), String> {
+        let mut selected = Vec::new();
+        let (heap, _) = Self::build::<false>(roots, access, |values, slots| {
+            for (key, node) in index {
+                if values.indexed.contains_key(&node.borrow().addr()) {
+                    selected.push((key, slots.len()));
+                    slots.push(values.index(node.borrow()));
+                }
+            }
+        })?;
+        Ok((heap, selected))
+    }
+
+    /// An evolving persistent value can reuse intermediate nodes from older
+    /// versions. Each returned anchor corresponds to an extra root after
+    /// `root`, in order. Holding it prevents exclusive mutation or address
+    /// reuse while later versions refer to the slot.
+    pub fn publish_version(
+        root: Ref<'_>,
+        access: impl for<'a> FnMut(Ref<'a>) -> Result<Access<'a, H>, String>,
+    ) -> Result<(Self, Vec<Obj>), String> {
+        Self::build::<true>(&[root], access, |_, _| {})
+    }
+
+    fn build<const VERSION: bool>(
+        roots: &[Ref<'_>],
+        mut access: impl for<'a> FnMut(Ref<'a>) -> Result<Access<'a, H>, String>,
+        select: impl FnOnce(&mut Values, &mut Vec<Value>),
+    ) -> Result<(Self, Vec<Obj>), String> {
+        let mut parts = Vec::new();
+        let mut values = Values::default();
+        let mut fields = Vec::new();
+        let mut handles = Vec::new();
+        let mut bindings = Vec::new();
+        let captures = Captures::default();
+        let mut tail = &captures;
+        let mut edges = 0usize;
+        let mut visited = 0usize;
+        let mut indexed_through = 0usize;
+        let mut todo: Vec<Ref<'_>> = roots.iter().copied().rev().collect();
+        let mut pending: Vec<(usize, Ref<'_>, Finish<'_>, bool)> = Vec::new();
+        // Projected edges and roots may borrow the same node twice even
+        // when there is only one owning edge. Hold each private binding
+        // through this walk so any such revisit takes the indexed path.
+        let mut held = Vec::new();
+        loop {
+            let o;
+            let binding = if pending.last().is_some_and(|p| p.0 == todo.len()) {
+                let (_, parent, action, tracked) = pending.pop().expect("started value");
+                o = parent;
+                let addr = o.addr();
+                match action {
+                    Finish::Project(i, children) => {
+                        let start = fields.len();
+                        fields.extend(children.into_iter().map(|c| values.index(c)));
+                        Binding::Handle(i, start..fields.len())
+                    }
+                    Finish::Thunk(payload, evaluated) => {
+                        if evaluated { Binding::ThunkValue(values.index(payload)) }
+                        else { Binding::ThunkClosure(values.index(payload)) }
+                    }
+                    Finish::Task => Binding::Task(values.index(o.task_result().expect("completed task"))),
+                    Finish::Compound { edges: before, visited: start } if edges == before => {
+                        if tracked { values.indexed.insert(addr, Value::VERIFIED); }
+                        o.share_after_children();
+                        // Small immutable siblings are already shared verbatim.
+                        // A large subtree is worth indexing to skip its validation.
+                        if VERSION && visited - indexed_through.max(start) >= 64 && !o.same(roots[0]) {
+                            indexed_through = visited;
+                            parts.push(o.to_owned());
+                        }
+                        continue;
+                    }
+                    Finish::Compound { .. } => {
+                        let start = fields.len();
+                        fields.extend(o.children().map(|c| values.index(c)));
+                        let slots = start..fields.len();
+                        match o.object_kind() {
+                            ObjKind::Ctor(_) => {
+                                // Keep the tag and scalar area, including any alignment padding.
+                                let mut shape = o.copy_ctor();
+                                for i in 0..slots.len() { shape.set(i, Obj::scalar(0)); }
+                                let at = values.shared.len();
+                                values.shared.push(shape);
+                                Binding::Ctor(at, slots)
+                            }
+                            ObjKind::Array => Binding::Array(slots),
+                            ObjKind::Closure => {
+                                let closure = o.closure().expect("closure");
+                                Binding::Closure(closure.fun_id(), closure.arity(), slots)
+                            }
+                            _ => unreachable!("only a compound value can have a bound child"),
+                        }
+                    }
+                }
+            } else {
+                let Some(next) = todo.pop() else { break };
+                o = next;
+                if o.is_scalar() { continue; }
+                if matches!(o.graph_node(), GraphNode::Leaf) {
+                    o.share_after_children();
+                    continue;
+                }
+                let addr = o.addr();
+                let shared = o.is_shared();
+                if shared && let Some(slot) = values.indexed.get(&addr) {
+                    if slot.0 == Value::VISITING.0 { return Err("cyclic Lean value".into()); }
+                    if slot.is_bound() { edges += 1; }
+                    continue;
+                }
+                visited += 1;
+                let how = access(o)?;
+                match how {
+                    Access::Handle(h) => {
+                        let i = handles.len();
+                        handles.push(h);
+                        Binding::Handle(i, 0..0)
+                    }
+                    Access::Shared => {
+                        // A host hint alone cannot make a cell safe to send.
+                        if o.is_sendable_external() {
+                            o.mark_mt();
+                        } else if !SpanLookup::new().is_immutable(addr) {
+                            return Err("unverified shared Lean object".into());
+                        }
+                        continue;
+                    }
+                    _ => {
+                        let action = match how {
+                            Access::Project(h, children) => {
+                                let i = handles.len();
+                                handles.push(h);
+                                Finish::Project(i, children)
+                            }
+                            _ => match o.object_kind() {
+                                ObjKind::Ctor(_) | ObjKind::Array | ObjKind::Closure => {
+                                    if o.children_slice().is_empty() { o.share_after_children(); continue; }
+                                    else { Finish::Compound { edges, visited } }
+                                }
+                                ObjKind::Task => {
+                                    if o.task_result().is_none() { return Err("unfinished Lean task".into()); }
+                                    Finish::Task
+                                }
+                                ObjKind::Thunk => {
+                                    if let Some(value) = o.thunk_value_ref() {
+                                        Finish::Thunk(value, true)
+                                    } else {
+                                        let Some((None, Some(fun))) = o.cell_contents() else {
+                                            return Err("a shared thunk is still evaluating".into());
+                                        };
+                                        if fun.borrow().closure().is_none() { return Err("a thunk is being forced".into()); }
+                                        let (fun, next) = tail.0.get_or_init(|| (fun, Box::default()));
+                                        tail = next;
+                                        Finish::Thunk(fun.borrow(), false)
+                                    }
+                                }
+                                ObjKind::Ref | ObjKind::Promise => return Err(format!("runtime-local {:?}", o.object_kind())),
+                                ObjKind::External => return Err("unbound external object".into()),
+                                ObjKind::Scalar | ObjKind::ScalarArray | ObjKind::StructArray | ObjKind::String | ObjKind::BigNum => {
+                                    o.share_after_children();
+                                    continue;
+                                }
+                            }
+                        };
+                        let tracked = shared || matches!(action, Finish::Project(..));
+                        if tracked {
+                            if !shared { held.push(o.to_owned()); }
+                            values.indexed.insert(addr, Value::VISITING);
+                        }
+                        let end = todo.len();
+                        match &action {
+                            Finish::Compound { .. } => {
+                                // Pure leaves have no host binding or outgoing
+                                // edge. Finish them while scanning siblings.
+                                for c in o.children().rev() {
+                                    if c.is_scalar() { continue; }
+                                    if matches!(c.graph_node(), GraphNode::Leaf) {
+                                        c.share_after_children();
+                                        visited += 1;
+                                    } else {
+                                        todo.push(c);
+                                    }
+                                }
+                            }
+                            Finish::Project(_, cs) => todo.extend(cs.iter().rev().copied()),
+                            Finish::Task => todo.push(o.task_result().expect("completed task")),
+                            Finish::Thunk(v, _) => todo.push(*v),
+                        }
+                        pending.push((end, o, action, tracked));
+                        continue;
+                    }
+                }
+            };
+            if VERSION && !o.same(roots[0]) && (matches!(binding, Binding::Ctor(..) | Binding::Array(..))
+                || matches!(&binding, Binding::Handle(_, fields) if !fields.is_empty())) {
+                parts.push(o.to_owned());
+            }
+            edges += 1;
+            if !o.is_shared() { held.push(o.to_owned()); }
+            values.indexed.insert(o.addr(), Value::bound(bindings.len()));
+            bindings.push(binding);
+        }
+        let mut roots = roots.iter().copied().chain(parts.iter().map(Obj::borrow)).map(|o| values.index(o)).collect();
+        select(&mut values, &mut roots);
+        // All shared roots are scalars, immutable image objects, checked externals,
+        // new constructor shapes with scalar fields, or compounds whose children
+        // were all verified. Every path to a runtime-owned leaf is a binding.
+        for value in &values.shared { if value.borrow().ref_count() > 0 { value.mark_mt(); } }
+        Ok((Self { shared: SendObjs(values.shared), handles, bindings, fields, roots }, parts))
+    }
+
+    pub fn handles(&self) -> &[H] { &self.handles }
+
+    /// A version installed once per linked runtime cannot depend on current
+    /// tasks, unforced thunks or any command-specific host binding.
+    pub fn reusable(&self, independent: impl Fn(&H) -> bool) -> bool {
+        self.handles.iter().all(independent) && self.bindings.iter().all(|b| match b {
+            Binding::Handle(..) | Binding::Array(_) | Binding::Ctor(..) => true,
+            Binding::Closure(..) | Binding::ThunkValue(_) => true,
+            Binding::Task(_) | Binding::ThunkClosure(_) => false,
+        })
+    }
+
+    /// Open with the same function directory. The receiver reconstructs a
+    /// closure only if one of its captures has a runtime-specific identity.
+    pub fn open(
+        &self, owner: usize, mut bind: impl FnMut(&H, Vec<Obj>) -> Result<Obj, String>,
+    ) -> Result<Vec<Obj>, String> {
+        let shared = self.shared.as_slice();
+        let mut local = Vec::<Obj>::with_capacity(self.bindings.len());
+        for b in &self.bindings {
+            let at = |v: Value| v.read(shared, &local);
+            let args = |range: &std::ops::Range<usize>| self.fields[range.clone()].iter().copied().map(at);
+            let value = match b {
+                Binding::Handle(i, slots) => bind(&self.handles[*i], args(slots).collect())?,
+                Binding::Task(v) => Obj::completed_task(at(*v), owner),
+                Binding::ThunkValue(v) => crate::prims::sys::pure_thunk(at(*v)),
+                Binding::ThunkClosure(f) => Obj::new_thunk_in(at(*f), 0),
+                Binding::Ctor(shape, slots) => {
+                    let mut o = shared[*shape].borrow().copy_ctor();
+                    for (i, c) in args(slots).enumerate() { o.set(i, c); }
+                    o
+                }
+                Binding::Array(slots) => Obj::array(args(slots)),
+                Binding::Closure(f, arity, slots) => Obj::closure_of(*f, *arity, args(slots).collect()),
+            };
+            local.push(value);
+        }
+        Ok(self.roots.iter().map(|&v| v.read(shared, &local)).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_rebinding_per_identity_and_shared_immutable_siblings() {
+        let symbol = Obj::external_word(120, 0);
+        let shared = Obj::ctor(1, [Obj::string("payload").erase()], 0);
+        let mut parent = Obj::ctor(3, [symbol.clone(), shared.clone()], 8);
+        parent.set_scalar_field(2, 0, 0x1234_5678u64);
+        let task = Obj::completed_task(parent.clone(), 42);
+        let array = Obj::array([task.clone(), parent.clone(), task.clone()].into_iter());
+        let shared_addr = shared.borrow().addr();
+        let heap = Heap::publish(&[array.borrow(), parent.borrow()], |o| Ok(
+            if o.same(symbol.borrow()) { Access::Handle(7) } else { Access::Inspect }
+        )).unwrap();
+        drop((array, parent, task, symbol));
+        std::thread::spawn(move || {
+            let mut visits = 0;
+            let out = heap.open(91, |&n, _| { visits += 1; Ok(Obj::scalar(n)) }).unwrap();
+            assert_eq!(visits, 1);
+            let a = out[0].borrow();
+            let p = out[1].borrow();
+            let t = a.array_get(0);
+            assert!(t.same(a.array_get(2)));
+            assert_eq!(t.task_owner(), 91);
+            assert!(t.task_result().unwrap().same(p) && p.same(a.array_get(1)));
+            assert!(p.field(0).same(Ref::scalar(7)));
+            assert_eq!(p.field(1).addr(), shared_addr);
+            assert_eq!(p.tag(), 3);
+            assert_eq!(p.scalar_field::<u64>(2, 0), 0x1234_5678);
+        }).join().unwrap();
+    }
+
+    #[test]
+    fn a_local_closure_is_bound_after_its_arguments() {
+        let closure = Obj::closure_of(42, 2, vec![Obj::external_word(120, 0)]);
+        let heap = Heap::publish(&[closure.borrow()], |o| {
+            Ok(if o.external_word().is_some() { Access::Handle(7) } else { Access::Inspect })
+        }).unwrap();
+        let values = heap.open(0, |&n, _| Ok(Obj::scalar(n))).unwrap();
+        let c = values[0].borrow().closure().unwrap();
+        assert_eq!((c.fun_id(), c.arity()), (42, 2));
+        assert!(values[0].borrow().children().next().unwrap().same(Ref::scalar(7)));
+    }
+
+    #[test]
+    fn native_resources_can_depend_on_shared_and_local_values() {
+        let child = Obj::string("shared").erase();
+        let symbol = Obj::external_word(120, 0);
+        let resource = Obj::ctor(0, [child.clone(), symbol.clone()], 0);
+        let heap = Heap::publish(&[resource.borrow(), child.borrow()], |o| {
+            Ok(if o.same(resource.borrow()) { Access::Project(9, vec![o.field(0), o.field(1)]) }
+                else if o.same(symbol.borrow()) { Access::Handle(7) } else { Access::Inspect })
+        }).unwrap();
+        let values = heap.open(0, |&n, args| {
+            if n == 7 { Ok(Obj::scalar(7)) } else { Ok(Obj::array(args.into_iter())) }
+        }).unwrap();
+        assert!(values[0].borrow().array_get(0).same(values[1].borrow()));
+        assert!(values[0].borrow().array_get(1).same(Ref::scalar(7)));
+    }
+
+    #[test]
+    fn a_thunk_keeps_its_state_and_identity_within_each_reader() {
+        let fun = Obj::closure_of(42, 2, vec![Obj::scalar(7)]);
+        let lazy = Obj::new_thunk_in(fun, 18);
+        let done = crate::prims::sys::pure_thunk(lazy.clone());
+        let heap = Heap::<()>::publish(&[lazy.borrow(), done.borrow()], |_| Ok(Access::Inspect)).unwrap();
+        assert!(!heap.reusable(|_| true));
+        let values = heap.open(91, |_, _| unreachable!()).unwrap();
+        let local = values[0].borrow();
+        assert!(!local.same(lazy.borrow()));
+        assert!(local.thunk_value_ref().is_none());
+        assert!(values[1].borrow().thunk_value_ref().unwrap().same(local));
+        let (_, Some(f)) = local.cell_contents().unwrap() else { panic!("missing thunk closure") };
+        assert_eq!(f.borrow().closure().unwrap().fun_id(), 42);
+        assert!(lazy.borrow().thunk_value_ref().is_none());
+    }
+
+    #[test]
+    fn repeated_borrows_share_rebound_nodes_and_cyclic_projections_are_rejected() {
+        let o = Obj::ctor(0, [Obj::external_word(120, 0)], 0);
+        let roots = [o.borrow(), o.borrow()];
+        let heap = Heap::publish(&roots, |o| Ok(
+            if o.external_word().is_some() { Access::Handle(7) } else { Access::Inspect }
+        )).unwrap();
+        let values = heap.open(0, |&n, _| Ok(Obj::scalar(n))).unwrap();
+        assert!(values[0].borrow().same(values[1].borrow()));
+        assert!(Heap::publish(&roots, |o| Ok(Access::Project(1, vec![o]))).is_err());
+    }
+
+    #[test]
+    fn marks_follow_rebound_nodes_and_omit_other_commands() {
+        let c = Obj::ctor(0, [Obj::external_word(120, 0)], 0);
+        let other = Obj::ctor(0, [Obj::scalar(1)], 0);
+        let root = Obj::ctor(0, [c.clone()], 0);
+        let (heap, marks) = Heap::publish_indexed(&[root.borrow()], |o| Ok(
+            if o.external_word().is_some() { Access::Handle(7) } else { Access::Inspect }
+        ), vec![(3, c.clone()), (4, other)]).unwrap();
+        let values = heap.open(0, |&n, _| Ok(Obj::scalar(n))).unwrap();
+        assert_eq!(marks, [(3, 1)]);
+        assert!(values[0].borrow().field(0).same(values[1].borrow()));
+        assert!(!values[1].borrow().same(c.borrow()));
+    }
+
+    #[test]
+    fn a_private_reference_must_have_a_binding() {
+        let cell = Obj::<crate::view::StRef<crate::obj::Any>>::unattached(Obj::scalar(1));
+        let root = Obj::ctor(0, [cell.erase()], 0);
+        assert!(Heap::<()>::publish(&[root.borrow()], |_| Ok(Access::Inspect)).is_err());
+    }
+
+    #[test]
+    fn shared_claim_cannot_bypass_runtime_verification() {
+        let task = Obj::completed_task(Obj::scalar(4), 42);
+        assert!(Heap::<()>::publish(&[task.borrow()], |_| Ok(Access::Shared)).is_err());
+    }
+}

@@ -196,6 +196,13 @@ struct Entries {
     errors: usize,
 }
 
+/// Diagnostics rendered at the command boundary. Their positions in the
+/// module are assigned in order, independently of the executing runtime.
+pub(crate) struct RenderedLog {
+    lines: Vec<String>,
+    errors: Vec<String>,
+}
+
 impl MessageLog {
     pub fn len(&self) -> usize { self.entries.as_ref().map_or(0, |log| log.items.len()) }
     pub(crate) fn own_errors(&self) -> usize { self.entries.as_ref().map_or(0, |log| log.errors) }
@@ -542,30 +549,26 @@ impl<C: Core> Elab<C> {
     /// command's snapshot tree in that order), all of them the module's; its errors.
     pub(crate) fn command_logged_errors(&mut self) -> Vec<String> {
         let (messages, extra_errors) = self.finish_command_log();
+        let log = Self::render_log(messages, extra_errors);
+        for line in log.lines {
+            self.module_messages.push(line);
+        }
+        log.errors
+    }
+
+    pub(crate) fn render_log(messages: MessageLog, extra_errors: Vec<String>) -> RenderedLog {
         let mut errors = messages.unreported_errors_since(0);
         errors.extend(extra_errors);
         if errors.is_empty() {
             errors.extend(messages.suppressed_kernel_refusals.iter().cloned());
         }
-        for line in Self::module_lines(&messages) {
-            self.module_messages.push(line);
-        }
-        errors
+        RenderedLog { lines: Self::module_lines(&messages), errors }
     }
 
     /// Publish the earliest unfinished command's messages at its reserved position.
-    pub(crate) fn record_deferred_command_messages(
-        &mut self,
-        messages: MessageLog,
-        extra_errors: Vec<String>,
-    ) -> Vec<String> {
-        let mut errors = messages.unreported_errors_since(0);
-        errors.extend(extra_errors);
-        if errors.is_empty() {
-            errors.extend(messages.suppressed_kernel_refusals.iter().cloned());
-        }
-        self.module_messages.finish_command(Self::module_lines(&messages));
-        errors
+    pub(crate) fn record_deferred_command_messages(&mut self, log: RenderedLog) -> Vec<String> {
+        self.module_messages.finish_command(log.lines);
+        log.errors
     }
 
     pub(crate) fn reserve_deferred_messages(&mut self) {

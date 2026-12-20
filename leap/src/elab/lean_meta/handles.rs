@@ -1106,6 +1106,11 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: Ref, previous: Ref) -> R
         };
         h.hs.applications.clear();
         h.hs.term_front.clear();
+        // A reader's private persisted ID remains valid for this job only.
+        let st = h.elab_held().m.st_ref();
+        if !(if k == K_EXPR { st.ex.is_stable(Expr(id)) } else { st.lv.is_stable(Level(id)) }) {
+            continue;
+        }
         // The handle's entry moves to a lasting slot, with the fields it lent; the local id finds it there.
         let word = handle_word(k, h.hs.owner, t, id);
         let slot = h.hs.new_slot(true, id, t as usize,
@@ -1218,7 +1223,7 @@ pub fn term<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Obj<lean_rt::views::Expr> 
         }
         return h.hs.entries[d].as_ref().expect("a live handle's slot").object_as::<lean_rt::views::Expr>().to_owned();
     }
-    let lasting = h.elab_held().m.st_ref().ex.is_lasting(e);
+    let lasting = h.elab_held().m.st_ref().ex.is_stable(e);
     if lasting {
         let d = match h.hs.lasting.get(&e.0) {
             Some(&d) => { h.hs.term_front.put(e.0, d); d }
@@ -1246,7 +1251,7 @@ fn term_slot<C: Core>(h: &mut MetaHost<C>, e: Expr) -> usize {
         if d & LOCAL != 0 { lean_rt::obj::mark_impure(); }
         return d;
     }
-    let lasting = h.elab_held().m.st_ref().ex.is_lasting(e);
+    let lasting = h.elab_held().m.st_ref().ex.is_stable(e);
     if !lasting { lean_rt::obj::mark_impure(); }
     let map = if lasting { &h.hs.lasting } else { &h.hs.local };
     match map.get(&e.0) {
@@ -1291,7 +1296,7 @@ pub fn level<C: Core>(h: &mut MetaHost<C>, l: Level) -> Obj<lean_rt::views::Leve
     // Lean IR can copy a known nullary constructor without retaining it.
     if l == crate::level::LevelStore::ZERO { return Obj::<lean_rt::views::Level>::zero_impl(); }
     let _meter = super::meters::enter(super::meters::Kind::Terms);
-    let lasting = h.elab_held().m.st_ref().lv.is_lasting(l);
+    let lasting = h.elab_held().m.st_ref().lv.is_stable(l);
     let map = if lasting { &h.hs.lasting_lv } else { &h.hs.local_lv };
     let d = match map.get(&l.0) {
         Some(&d) => d,
@@ -1321,7 +1326,7 @@ fn levels<C: Core>(h: &mut MetaHost<C>, ls: Levels) -> Obj {
         let u = level(h, u).erase();
         l = uncounted(|| Obj::ctor(1, [u, l], 0));
     }
-    if h.elab_held().m.st_ref().lv.list_is_lasting(ls) {
+    if h.elab_held().m.st_ref().lv.list_is_stable(ls) {
         h.hs.lists.insert(ls.0, l.clone());
     }
     l
@@ -1671,7 +1676,7 @@ pub(super) fn literal<C: Core>(h: &mut MetaHost<C>, e: Expr, n: E) -> Obj {
             E::Str(i) => (1, Obj::string(&st.ex.strs[i as usize])),
             _ => unreachable!(),
         };
-        (Obj::ctor(t, [v], 0), st.ex.is_lasting(e))
+        (Obj::ctor(t, [v], 0), st.ex.is_stable(e))
     });
     if lasting {
         h.hs.lits.insert(e.0, o.clone());
@@ -2594,9 +2599,9 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
         }
         return trap(format!("an external object of kind {k} as a term"));
     }
-    // Only shared nodes need a DAG memo. Retaining a unique node would keep a temporary
-    // expression alive and prevent Lean's interpreter from updating it in place.
-    let shared = o.is_shared();
+    // Count incoming edges, independently of whether reference counts are
+    // atomic. A subtree owned only by its parent needs no DAG memo.
+    let shared = !o.is_sole_reference();
     if shared && let Some(&(e, deps)) = h.hs.conv.get(&o.addr()) {
         h.hs.conv_deps |= deps;
         return Ok(e);
@@ -3096,6 +3101,64 @@ mod tests {
         }
         assert_eq!(value.borrow().ref_count(), 1);
         assert_eq!(value.borrow().field(0).unbox(), 42);
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn command_readers_retire_private_ids_before_the_next_publication() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            use crate::elab::Elab;
+            use crate::env::{Env, Store};
+            use crate::meta::{Meta as Native, realize::EnvironmentReader};
+            use super::super::{Meta as Layer, syntax};
+
+            super::super::set_imports(&["Lean".into()]);
+            let mut owner = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+            owner.m.st.set_checkpoint();
+            let mut reader = EnvironmentReader::default();
+            let publish = |m: &mut Native| {
+                let state = m.realization_environment(false).into();
+                m.publish_environment(state)
+            };
+            let mut first = Elab::new(reader.enter(publish(&mut owner.m)));
+            let private = first.m.st.names.of("ReaderUniverse");
+            let u = first.m.st.lv.param(private);
+            let us = first.m.st.lv.list(&[u]);
+            let x = first.m.st.cnst(private, &[u]);
+            assert!(first.m.st.ex.is_lasting(x));
+            assert!(!first.m.st.ex.is_stable(x));
+            let spelling = {
+                let mut layer = Layer::<Native>::enter(&mut first).unwrap();
+                let h = &mut layer.rt.host;
+                let spelling = syntax::lean_name_ref(h, private);
+                assert_eq!(syntax::native_name_ref(h, spelling), private);
+                let obj = expr(h, x);
+                assert_eq!(handle_tag(obj.borrow().external_word().unwrap().0), tags::CONST);
+                drop(levels(h, us));
+                spelling
+            };
+            super::super::forget_terms::<Native>();
+            reader.release(first.m);
+
+            // The producer appends different data at the same four indices.
+            let name = owner.m.st.names.of("OwnerUniverse");
+            let v = owner.m.st.lv.succ(Level(0));
+            let vs = owner.m.st.lv.list(&[v]);
+            let y = owner.m.st.nat_lit(671);
+            assert_eq!((name, v, vs, y), (private, u, us, x));
+            let mut second = Elab::new(reader.enter(publish(&mut owner.m)));
+            let mut layer = Layer::<Native>::enter(&mut second).unwrap();
+            let h = &mut layer.rt.host;
+            assert_ne!(syntax::native_name_ref(h, spelling), name);
+            assert!(syntax::same_name(&h.elab_held().m.st_ref().names, name,
+                Obj::<Name>::of_str("OwnerUniverse").borrow().erase()));
+            assert!(!syntax::lean_name_ref(h, name).same(spelling));
+            let obj = expr(h, y);
+            assert_eq!(handle_tag(obj.borrow().external_word().unwrap().0), tags::LIT);
+            let list = levels(h, vs);
+            assert!(list.borrow().field(0).same(level(h, v).borrow().erase()));
+            assert_eq!(handle_tag(list.borrow().field(0).external_word().unwrap().0), level_tag(LNode::Succ(Level(0))));
+        }).unwrap().join().unwrap();
     }
 
     #[test]

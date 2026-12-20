@@ -330,6 +330,19 @@ impl LevelStore {
         self.invalidate_front();
         Some(p)
     }
+    /// Only the published prefix has stable IDs between reads on the same worker.
+    #[inline]
+    pub(crate) fn is_stable(&self, l: Level) -> bool {
+        if self.prefix.is_none() { return self.is_lasting(l); }
+        (l.0 as usize) < self.first.0 || (l.0.wrapping_sub(PERSIST_BASE) as usize) < self.pfirst.0
+    }
+
+    #[inline]
+    pub(crate) fn list_is_stable(&self, ls: Levels) -> bool {
+        if self.prefix.is_none() { return self.list_is_lasting(ls); }
+        (ls.0 as usize) < self.first.1 || (ls.0.wrapping_sub(PERSIST_BASE) as usize) < self.pfirst.1
+    }
+
     /// Whether `ls` outlives the declaration, as `is_lasting`.
     pub fn list_is_lasting(&self, ls: Levels) -> bool {
         (ls.0 as usize) < self.first.1 + self.base.1 || ls.0 >= PERSIST_BASE

@@ -537,7 +537,7 @@ mod tests {
             let mut interp = MockInterp { names: Names::new(), ran_handles: Vec::new() };
             let mut eng = Engine::new(&ps.g, &mut interp, &ps.k, input, &[0], ps.antiquot_expr);
             let ctx = Ctx {
-                scope: Rc::new(ps.builtin.clone()),
+                scope: std::sync::Arc::new(ps.builtin.clone()),
                 prec: 0,
                 forbidden: Rc::new(Vec::new()),
                 quot_depth: 0,
@@ -679,7 +679,7 @@ mod tests {
             let mut interp = RecordingInterp { names, ran_handles: Vec::new() };
             let mut eng = Engine::new(&ps.g, &mut interp, &ps.k, "", &[0], ps.antiquot_expr);
             let ctx = Ctx {
-                scope: Rc::new(ps.builtin.clone()),
+                scope: std::sync::Arc::new(ps.builtin.clone()),
                 prec: 0,
                 forbidden: Rc::new(Vec::new()),
                 quot_depth: 0,

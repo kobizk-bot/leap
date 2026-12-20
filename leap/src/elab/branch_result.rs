@@ -483,7 +483,7 @@ mod tests {
 
     #[test]
     fn realization_memo_crosses_a_worker_store() {
-        use crate::elab::proof_worker::ProofWorker;
+        use crate::elab::command_worker::CommandWorker;
         fn assert_send<T: Send>() {}
         assert_send::<BranchRealizationMemo>();
         let mut main = Elab::new(crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Info::default()));
@@ -497,7 +497,7 @@ mod tests {
         main.command.realized_consts.insert(made);
         main.command.async_realized.insert(made);
         let packet = BranchRealizationMemo::capture(&main).unwrap();
-        let worker = ProofWorker::start(|| Ok((Elab::new(crate::meta::Meta::new(
+        let worker = CommandWorker::start(|| Ok((Elab::new(crate::meta::Meta::new(
             Store::empty(), Env::new(Vec::new()), Info::default())), ()))).unwrap();
         worker.submit(move |e| {
             packet.install(e).unwrap();
@@ -509,7 +509,7 @@ mod tests {
             assert!(matches!(&memo.records[0], super::super::RealizationRecord::Installed(Record::Tag(Tag::Protected, n)) if *n == made));
             assert!(matches!(&memo.records[1], super::super::RealizationRecord::Pending(Record::Tag(Tag::Defeq, n)) if *n == made));
             assert!(e.command.realized_consts.contains(&made) && e.command.async_realized.contains(&made));
-        }).unwrap().recv().unwrap();
+        }).unwrap().wait().unwrap();
     }
 
     #[test]
@@ -599,7 +599,7 @@ mod tests {
     #[test]
     #[ignore = "requires LEAP_PROOF_SNAPSHOT"]
     fn signature_view_reaches_a_separate_worker_store() {
-        use crate::elab::proof_worker::ProofWorker;
+        use crate::elab::command_worker::CommandWorker;
         use crate::record::Tag;
 
         let snapshot = std::env::var("LEAP_PROOF_SNAPSHOT").unwrap();
@@ -646,7 +646,7 @@ mod tests {
         main.effects.entries.set_layer_visibility(7, false);
 
         let packet = BranchModuleDelta::at_signature(&main);
-        let worker = ProofWorker::start(move || {
+        let worker = CommandWorker::start(move || {
             let mut e = open(&snapshot);
             let module = e.m.st.names.of(&module_name);
             e.m.enter_module(module);
@@ -669,7 +669,7 @@ mod tests {
             assert_eq!(e.command.eqn_thm_owner.get(&aux), Some(&n));
             assert!(!e.m.info.defeq.contains(&n));
             (e.m.info.protected.contains(&n), e.module_records.len(), e.effects.entries.len(), e.m.aux.len())
-        }).unwrap().recv().unwrap();
+        }).unwrap().wait().unwrap();
         assert_eq!(found, (true, 2, 0, 1));
     }
 }

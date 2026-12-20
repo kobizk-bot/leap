@@ -20,7 +20,7 @@ impl<C: Core> CompilerWorker<C> {
         let path = super::runtime_search_path().ok_or_else(|| Trap("no Lean runtime search path".into()))?;
         let images = rt.host.im.clone();
         let expected = env::extension_names(rt)?;
-        let initialized = rt.initialized_constants();
+        let initialized = super::reader_constants(rt);
         let imports_directory = rt.shared_imports();
         let active_image_scope = rt.host.active_image_scope.clone();
         let imports = super::IMPORTS.with(|imports| imports.borrow().clone());

@@ -1293,9 +1293,9 @@ pub enum Behavior {
 #[derive(Clone, Default)]
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Tables {
-    pub leading_table: im::HashMap<TokenStr, Rc<[(Pid, u32)]>>,
+    pub leading_table: im::HashMap<TokenStr, Arc<[(Pid, u32)]>>,
     pub leading_parsers: Vec<(Pid, u32)>,
-    pub trailing_table: im::HashMap<TokenStr, Rc<[(Pid, u32)]>>,
+    pub trailing_table: im::HashMap<TokenStr, Arc<[(Pid, u32)]>>,
     pub trailing_parsers: Vec<(Pid, u32)>,
     /// Monotonic registration sequence per category table so reindexing an unindexed parser preserves exact
     /// registration order relative to token-indexed candidates.
@@ -1338,7 +1338,7 @@ pub struct Scope {
     /// The scoped entries of the visible modules by namespace, and the namespaces whose entries are active.
     pub scoped: im::HashMap<Name, im::Vector<Scoped>>,
     /// Uncompiled scoped entries deferred until their namespace is activated in single-module builds.
-    pub deferred_scoped: im::HashMap<Name, Rc<Vec<(Arc<str>, crate::parse::state::Entry)>>>,
+    pub deferred_scoped: im::HashMap<Name, Arc<Vec<(Arc<str>, crate::parse::state::Entry)>>>,
     pub active: FxHashSet<Name>,
     /// The syntax node kinds (`isValidSyntaxNodeKind`).
     pub kinds: crate::name::NameSet,
@@ -1532,7 +1532,7 @@ impl Category {
                 let table = if leading { &mut self.tables.leading_table } else { &mut self.tables.trailing_table };
                 let indexed_reg = &mut self.tables.indexed_reg;
                 for &tk in &uniq_tks {
-                    let previous = table.get(&tk).map_or(&[][..], Rc::as_ref);
+                    let previous = table.get(&tk).map_or(&[][..], Arc::as_ref);
                     let mut seen_counts: smallvec::SmallVec<[((Pid, u32), usize); 8]> = smallvec::SmallVec::new();
                     let mut insert_at = previous.len();
                     for (idx, &(q, q_prio)) in previous.iter().enumerate() {
@@ -1560,7 +1560,7 @@ impl Category {
                     next.extend_from_slice(&previous[..insert_at]);
                     next.push((p, prio));
                     next.extend_from_slice(&previous[insert_at..]);
-                    table.insert(tk, Rc::from(next));
+                    table.insert(tk, Arc::from(next));
                 }
                 let mut entry_seqs = indexed_reg.get(&(leading, p, prio)).cloned().unwrap_or_default();
                 let pos = entry_seqs.iter().position(|&s| seq >= s).unwrap_or(entry_seqs.len());
@@ -1619,7 +1619,7 @@ impl Category {
         for tk in tks {
             if !seen.contains(&tk) {
                 seen.push(tk);
-                let previous = table.get(tk).map_or(&[][..], Rc::as_ref);
+                let previous = table.get(tk).map_or(&[][..], Arc::as_ref);
                 let candidates = std::iter::once((p, prio)).chain(previous.iter().copied()).collect();
                 table.insert(TokenStr::new(tk), candidates);
             }
@@ -1728,7 +1728,7 @@ pub struct Ctx {
     pub suppress_inside_quot: bool,
     pub saved_pos: Option<u32>,
     pub forbidden: Rc<Vec<Arc<str>>>,
-    pub scope: Rc<Scope>,
+    pub scope: Arc<Scope>,
     /// Namespaces opened by an enclosing `open … in` in the command being parsed.
     pub opened: Rc<Vec<Name>>,
     /// The options `doc.verso` and `doc.verso.module`.
@@ -2491,7 +2491,7 @@ impl<'a> Engine<'a> {
                             // the parser cache.
                             let mut scope = (*c.scope).clone();
                             self.g.for_each_info_cached_token(p, |tk| scope.tokens.insert(tk));
-                            let c2 = Ctx { scope: Rc::new(scope), ..c.clone() };
+                            let c2 = Ctx { scope: Arc::new(scope), ..c.clone() };
                             let drop = std::mem::replace(&mut s.drop, 0);
                             let cache = std::mem::take(&mut s.cache);
                             self.run(p, &c2, s);
@@ -2538,7 +2538,7 @@ impl<'a> Engine<'a> {
                         }
                     }
                 }
-                let c2 = Ctx { scope: Rc::new(scope), opened: Rc::new(opened), ..c.clone() };
+                let c2 = Ctx { scope: Arc::new(scope), opened: Rc::new(opened), ..c.clone() };
                 let drop = std::mem::replace(&mut s.drop, 0);
                 let cache = std::mem::take(&mut s.cache);
                 self.run(p, &c2, s);
@@ -2983,7 +2983,7 @@ impl<'a> Engine<'a> {
 
     /// `indexed`: the parsers for the next token, or `None` with the error state when there is no token.
     /// Borrow the table's runs in parser order. Only `Both` can add a second run.
-    fn indexed<'t>(&mut self, map: &'t im::HashMap<TokenStr, Rc<[(Pid, u32)]>>, b: Behavior, c: &Ctx, s: &mut St) -> Option<[&'t [(Pid, u32)]; 2]> {
+    fn indexed<'t>(&mut self, map: &'t im::HashMap<TokenStr, Arc<[(Pid, u32)]>>, b: Behavior, c: &Ctx, s: &mut St) -> Option<[&'t [(Pid, u32)]; 2]> {
         if s.tk_cache.start != s.pos {
             let (ini, pos) = (s.size(), s.pos);
             self.token(Vec::new(), c, s);

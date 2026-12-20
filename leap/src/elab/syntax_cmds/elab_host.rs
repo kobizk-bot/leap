@@ -1,5 +1,6 @@
 //! The syntax commands and quotations inside `elab_command`: the [`Host`] over the elaborator and the parser
 //! state the driver gives it, and a command's [`Out`] turned into the command's effects.
+use std::sync::Arc;
 use super::{Host, Out, R};
 use crate::core::Core;
 use crate::elab::Elab;
@@ -12,7 +13,6 @@ use crate::parse::parsers::AliasInfo;
 use crate::parse::stx::Stx;
 use crate::syntax::Syntax;
 use rustc_hash::FxHashMap;
-use std::rc::Rc;
 
 /// The declaration ranges of the definitions a syntax command makes, as Lean's elaboration of the `def`s its
 /// expansion makes gives them (the syntax's reference positions): the parser definitions', the category
@@ -28,8 +28,8 @@ pub struct SyntaxRanges {
 /// parsed in, the parser aliases, and the file's text. The driver sets it before each command.
 #[derive(Clone)]
 pub struct ParserView {
-    pub scope: Rc<Scope>,
-    pub aliases: Rc<FxHashMap<Name, AliasInfo>>,
+    pub scope: Arc<Scope>,
+    pub aliases: Arc<FxHashMap<Name, AliasInfo>>,
     pub src: std::sync::Arc<str>,
 }
 
@@ -72,7 +72,7 @@ impl<C: Core> Host for ElabHost<'_, C> {
     fn finish_syntax(&mut self, out: &mut Out) -> R<()> {
         for (entry, _) in &out.parser {
             if let crate::parse::state::Entry::Kind(k) = entry {
-                Rc::make_mut(&mut self.view.scope).kinds.insert(*k);
+                Arc::make_mut(&mut self.view.scope).kinds.insert(*k);
             }
         }
         self.e.apply_out(std::mem::take(out)).and_then(|()| self.e.finish_command()).map_err(|e| match e.report_message() {

@@ -453,9 +453,9 @@ mod branch_tests {
 
     #[test]
     #[ignore = "requires a matching LeapMeta toolchain image"]
-    fn options_snapshot_reaches_proof_runtime() {
+    fn options_snapshot_reaches_command_runtime() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
-            use crate::elab::{Elab, proof_worker::ProofWorker};
+            use crate::elab::{Elab, command_worker::CommandWorker};
             use crate::env::{Env, Store};
             use crate::info::Info;
             use crate::meta::Meta as NativeMeta;
@@ -480,8 +480,8 @@ mod branch_tests {
                 }).unwrap();
                 (plain, inherited)
             };
-            let runtime = super::super::ProofRuntime::capture(&mut main).unwrap();
-            let worker = ProofWorker::start_native(runtime, fresh).unwrap();
+            let runtime = super::super::CommandRuntime::capture(&mut main).unwrap();
+            let worker = CommandWorker::start_native(runtime, fresh).unwrap();
             for (packet, expected) in [(plain, 0), (inherited, 1)] {
                 let scope = main.command.scope.options.clone();
                 worker.submit(move |e| {
@@ -496,7 +496,7 @@ mod branch_tests {
                         assert_eq!(bool_in(value.borrow(), key.borrow(), true), expected != 0);
                         assert_eq!(scope.iter().count(), 1);
                     });
-                }).unwrap().recv().unwrap();
+                }).unwrap().wait().unwrap();
             }
         }).unwrap().join().unwrap();
     }

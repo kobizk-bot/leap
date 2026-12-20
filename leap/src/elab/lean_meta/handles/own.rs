@@ -182,7 +182,7 @@ impl Published {
         };
         if !kind_needs { return false; }
         let frc = field.ref_count();
-        if frc != 1 {
+        if frc.unsigned_abs() != 1 {
             if frc == 0 {
                 let fa = field.addr();
                 if images.contains(fa) || persistent.contains(fa) { return false; }
@@ -229,7 +229,7 @@ impl Published {
         };
         let addr = o.addr();
         let rc = o.ref_count();
-        if rc != 1 {
+        if rc.unsigned_abs() != 1 {
             if rc == 0 && (images.contains(addr) || persistent.contains(addr)) { return Some(true); }
             if self.contains_id(o.id()) { return Some(true); }
             if self.unstable.contains(&addr) { return Some(false); }
@@ -238,7 +238,7 @@ impl Published {
             // Preserve any active ancestor path while completing this deep subtree iteratively.
             return Some(self.immutable_fresh_iter(o, is_root, images, persistent));
         }
-        let track = is_root || rc != 1;
+        let track = is_root || rc.unsigned_abs() != 1;
         if track && !self.path.push(addr) {
             return None;
         }
@@ -262,7 +262,7 @@ impl Published {
                 } else {
                     self.nodes.insert(Root::of(o));
                 }
-            } else if rc != 1 {
+            } else if rc.unsigned_abs() != 1 {
                 self.unstable.insert(addr);
             }
         }
@@ -289,7 +289,7 @@ impl Published {
                         self.nodes.insert(Root::of(closing));
                     }
                 } else {
-                    if closing.ref_count() != 1 { self.unstable.insert(closing.addr()); }
+                    if !closing.is_sole_reference() { self.unstable.insert(closing.addr()); }
                     if let Some(top) = self.open.last_mut() { *top = false; } else { root_ok = false; }
                 }
                 continue;
@@ -326,7 +326,7 @@ impl Published {
             };
             let addr = o.addr();
             let rc = o.ref_count();
-            if rc != 1 {
+            if rc.unsigned_abs() != 1 {
                 if rc == 0 && (images.contains(addr) || persistent.contains(addr)) { continue; }
                 if self.contains_id(o.id()) { continue; }
                 if self.unstable.contains(&addr) {
@@ -334,7 +334,7 @@ impl Published {
                     continue;
                 }
             }
-            let track = o.same(root) || rc != 1;
+            let track = o.same(root) || rc.unsigned_abs() != 1;
             let mark = pending.len();
             if track {
                 pending.push(o);
@@ -402,7 +402,7 @@ impl Published {
         };
         let addr = o.addr();
         let rc = o.ref_count();
-        if rc != 1 {
+        if rc.unsigned_abs() != 1 {
             if rc == 0 && (images.contains(addr) || persistent.contains(addr)) { return Some(true); }
             if self.contains_id(o.id()) { return Some(true); }
             if self.unstable.contains(&addr) { return Some(false); }
@@ -414,7 +414,7 @@ impl Published {
         if depth >= 1024 {
             return Some(self.immutable_delta_iter(o, prior, is_root, images, persistent));
         }
-        let track = is_root || rc != 1;
+        let track = is_root || rc.unsigned_abs() != 1;
         let mut pushed = false;
         let same_tag = o.tag() == prior.tag();
         let mut all_ok = true;
@@ -456,7 +456,7 @@ impl Published {
                 } else {
                     self.nodes.insert(Root::of(o));
                 }
-            } else if rc != 1 {
+            } else if rc.unsigned_abs() != 1 {
                 self.unstable.insert(addr);
             }
         }
@@ -484,7 +484,7 @@ impl Published {
                         self.nodes.insert(Root::of(closing));
                     }
                 } else {
-                    if closing.ref_count() != 1 { self.unstable.insert(closing.addr()); }
+                    if !closing.is_sole_reference() { self.unstable.insert(closing.addr()); }
                     if let Some(top) = self.open.last_mut() { *top = false; } else { root_ok = false; }
                 }
                 continue;
@@ -492,8 +492,8 @@ impl Published {
             let addr = o.addr();
             let rc = o.ref_count();
             if rc == 0 && persistent.contains(addr) { continue; }
-            if rc != 1 && self.contains_id(o.id()) { continue; }
-            if rc != 1 && self.unstable.contains(&addr) {
+            if rc.unsigned_abs() != 1 && self.contains_id(o.id()) { continue; }
+            if rc.unsigned_abs() != 1 && self.unstable.contains(&addr) {
                 if let Some(top) = self.open.last_mut() { *top = false; } else { root_ok = false; }
                 continue;
             }
@@ -519,7 +519,7 @@ impl Published {
             };
             if fields.is_empty() { continue; }
             if prior.is_scalar() {
-                let track = o.same(root) || rc != 1;
+                let track = o.same(root) || rc.unsigned_abs() != 1;
                 let mark = pending.len();
                 if track {
                     pending.push((Ref::scalar(0), o));
@@ -549,7 +549,7 @@ impl Published {
             if !o.same(root) && prior_fields.len() <= 4 && prior_fields.iter().any(|&pf| o.same(pf)) {
                 continue;
             }
-            let track = o.same(root) || rc != 1;
+            let track = o.same(root) || rc.unsigned_abs() != 1;
             let mark = pending.len();
             if track {
                 pending.push((Ref::scalar(0), o));
@@ -866,7 +866,7 @@ impl Objects {
         rt.host.hs.images.update(&rt.host.im);
         let key = root.addr();
         let root_rc = root.ref_count();
-        if root_rc != 1 {
+        if root_rc.unsigned_abs() != 1 {
             if (root_rc == 0 && (rt.host.hs.images.contains(key) || self.persistent.contains(key))) || self.published.contains(root) {
                 return Ok((root.to_owned(), true));
             }
@@ -905,7 +905,7 @@ impl Objects {
                     if rc == 0 && self.persistent.contains(key) {
                         continue;
                     }
-                    if rc != 1 {
+                    if rc.unsigned_abs() != 1 {
                         if let Some(out) = values.get_mut(&key) {
                             // A pending conversion is an ancestor whose immutable shell a cycle needs.
                             if matches!(out, Out::Pending) { *out = Out::Shell(lean_rt::obj::Shell::of(o)); }
@@ -923,7 +923,7 @@ impl Objects {
                             continue;
                         }
                     }
-                    if rc != 1 && let Some((_, output)) = self.stable.get(&key) {
+                    if rc.unsigned_abs() != 1 && let Some((_, output)) = self.stable.get(&key) {
                         values.insert(key, Out::DoneStable(output.clone()));
                         continue;
                     }
@@ -1010,7 +1010,7 @@ impl Objects {
                     if matches!(shape, Shape::Plain) {
                         continue;
                     }
-                    let tracked = !(rc == 1 && matches!(shape, Shape::Compound));
+                    let tracked = !(rc.unsigned_abs() == 1 && matches!(shape, Shape::Compound));
                     if tracked {
                         values.entry(key).or_insert(Out::Pending);
                     }
@@ -1027,7 +1027,7 @@ impl Objects {
                             _ => {}
                         }
                         let crc = child.ref_count();
-                        if crc != 1 {
+                        if crc.unsigned_abs() != 1 {
                             if crc == 0 {
                                 let ca = child.addr();
                                 if images.contains(ca) || self.persistent.contains(ca) { continue; }
@@ -1089,7 +1089,7 @@ impl Objects {
                             self.persistent.insert(key);
                             if node.tracked { values.remove(&key); }
                         } else if PUBLISH {
-                            let shared = rc > 1 || rc < 0;
+                            let shared = rc.unsigned_abs() > 1;
                             if o.same(root) || shared {
                                 self.published.retain(o);
                                 if node.tracked { values.remove(&key); }
@@ -1184,7 +1184,7 @@ impl Objects {
                 if stable && o.same(out) && rc == 0 {
                     self.persistent.insert(key);
                 } else if stable && PUBLISH && compound {
-                    let shared = if o.same(out) { rc > 2 || rc < 0 } else { rc > 1 || rc < 0 };
+                    let shared = rc.unsigned_abs() > if o.same(out) { 2 } else { 1 };
                     if o.same(root) || shared {
                         self.published.retain(out);
                     }

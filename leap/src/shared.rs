@@ -196,9 +196,10 @@ impl<'de, T: Clone + serde::Deserialize<'de>> serde::Deserialize<'de> for Append
 
 /// A map that a lane forked from the zygote holds in two layers: the entries the zygote had at the fork, read and never
 /// written, so the lane does not copy their pages, and its own, which it inserts into. Outside a lane, one layer.
+#[derive(Clone)]
 pub struct LaneMap<K, V> {
-    zygote: rustc_hash::FxHashMap<K, V>,
-    own: rustc_hash::FxHashMap<K, V>,
+    zygote: Shared<rustc_hash::FxHashMap<K, V>>,
+    own: Shared<rustc_hash::FxHashMap<K, V>>,
     /// True once `own` has inserted a key that also exists in `zygote`, so `get` must check `own` first.
     /// Otherwise `zygote` is checked first (one hash lookup instead of two on the common zygote hit).
     shadowed: bool,
@@ -208,7 +209,7 @@ impl<K, V> Default for LaneMap<K, V> {
     fn default() -> Self { Self { zygote: Default::default(), own: Default::default(), shadowed: false } }
 }
 
-impl<K: Eq + std::hash::Hash, V> LaneMap<K, V> {
+impl<K: Clone + Eq + std::hash::Hash, V: Clone> LaneMap<K, V> {
     #[inline]
     pub fn get<Q: Eq + std::hash::Hash + ?Sized>(&self, key: &Q) -> Option<&V>
     where

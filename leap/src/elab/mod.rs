@@ -27,7 +27,7 @@ pub mod conv;
 pub mod decl;
 mod branch_result;
 mod branch_scope;
-mod proof_worker;
+mod command_worker;
 pub mod deriving;
 mod deprecated_syntax;
 mod deriving_stx;
@@ -615,9 +615,9 @@ pub struct Elab<C: Core> {
     /// The constants Lean has not enabled realizations for (`enableRealizationsForConst`) when it applies an
     /// attribute this elaborator runs as a command of its own after the one that makes it, by the declaration the
     /// attribute applies to: an inductive command's constants while its `sizeOf_spec` theorems get `grind =`.
-    pub realizations_off: rustc_hash::FxHashMap<Name, std::rc::Rc<Vec<Name>>>,
+    pub realizations_off: rustc_hash::FxHashMap<Name, std::sync::Arc<Vec<Name>>>,
     /// Owners without a realization context in any active declaration-attribute frame.
-    realization_barriers: Vec<std::rc::Rc<Vec<Name>>>,
+    realization_barriers: Vec<std::sync::Arc<Vec<Name>>>,
     /// Whether the synthesis step runs tactic blocks.
     run_tactics: bool,
     pub trace_simp: bool,

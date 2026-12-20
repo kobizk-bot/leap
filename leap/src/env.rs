@@ -1869,6 +1869,13 @@ impl Env {
     pub fn get(&self, st: &Store, n: Name) -> Option<&Const> {
         self.get_indexed(st, n).map(|(_, c)| c)
     }
+    /// Entries decoded or added privately by a reader use that read's term IDs.
+    pub(crate) fn stable_slot(&self, i: usize) -> bool {
+        self.revisions.prefix.is_none() ||
+            (i < self.tables.imported.len() + self.consts.inherited.len &&
+                !self.lane_decoded.as_ref().is_some_and(|lane| lane.get(i).is_some()))
+    }
+
     /// The mapped `(module, row)` of constant `i`'s artifact record while it is not decoded, where reading it decodes
     /// nothing this environment keeps; `None` once it is decoded, and for a constant without an artifact record.
     pub(crate) fn unmaterialized_source(&self, i: usize) -> Option<(u32, u32)> {

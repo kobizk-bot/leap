@@ -1307,7 +1307,7 @@ impl FlatParsers {
             let mut leading_table = im::HashMap::default();
             for row in &rows[fc.lead_tbl_start as usize..fc.lead_tbl_start as usize + fc.lead_tbl_len as usize] {
                 let tk = TokenStr::new(self.str_at(row.tok_off, row.tok_len));
-                let slice: Rc<[(Pid, u32)]> = cands[row.cand_start as usize..row.cand_start as usize + row.cand_len as usize]
+                let slice: Arc<[(Pid, u32)]> = cands[row.cand_start as usize..row.cand_start as usize + row.cand_len as usize]
                     .iter()
                     .map(|kv| (kv.key, kv.val))
                     .collect();
@@ -1320,7 +1320,7 @@ impl FlatParsers {
             let mut trailing_table = im::HashMap::default();
             for row in &rows[fc.trail_tbl_start as usize..fc.trail_tbl_start as usize + fc.trail_tbl_len as usize] {
                 let tk = TokenStr::new(self.str_at(row.tok_off, row.tok_len));
-                let slice: Rc<[(Pid, u32)]> = cands[row.cand_start as usize..row.cand_start as usize + row.cand_len as usize]
+                let slice: Arc<[(Pid, u32)]> = cands[row.cand_start as usize..row.cand_start as usize + row.cand_len as usize]
                     .iter()
                     .map(|kv| (kv.key, kv.val))
                     .collect();
@@ -1403,7 +1403,7 @@ impl FlatParsers {
             meta.k,
             meta.c,
             builtin,
-            Rc::new(meta.alias_info),
+            Arc::new(meta.alias_info),
             antiquot_expr,
             header,
             header_tokens,

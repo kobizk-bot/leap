@@ -64,9 +64,10 @@ pub use options::ScopeOptions;
 mod overlay;
 pub mod parser;
 mod phm;
-mod proof_runtime;
+mod command_runtime;
 mod proof_graph;
-pub(super) use proof_runtime::ProofRuntime;
+pub(crate) mod lint_worker;
+pub(super) use command_runtime::CommandRuntime;
 mod postponed;
 pub mod precompiled;
 mod records;
@@ -805,7 +806,6 @@ pub(crate) struct Logged {
     layer: crate::record::RecordLayer,
     /// The constants epoch the meta layer was at when the record was taken (`env::Exts::set_epoch`).
     epoch: usize,
-    pub(super) lean_entries: std::cell::OnceCell<env::State>,
 }
 /// A module's records in the order they were logged (by increasing id), with the id of the latest, or 0.
 #[derive(Clone)]
@@ -813,7 +813,7 @@ struct RecordLog {
     key: RecordKey,
     last: usize,
     last_by_bucket: [usize; records::RECORD_BUCKET_COUNT],
-    entries: im::Vector<std::rc::Rc<Logged>>,
+    entries: im::Vector<std::sync::Arc<Logged>>,
 }
 
 impl Default for RecordLog {
@@ -909,7 +909,7 @@ pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoin
         if current { return; }
     }
     // The records logged since the checkpoint leave the log: those after the latest one it kept, of each module.
-    let removed: Vec<std::rc::Rc<Logged>> = RECORDS.with(|r| {
+    let removed: Vec<std::sync::Arc<Logged>> = RECORDS.with(|r| {
         let current = r.borrow();
         current.iter().flat_map(|(module, log)| {
             let kept = saved.records.get(module).and_then(|l| l.entries.last()).map_or(0, |l| l.id);
@@ -951,7 +951,7 @@ thread_local! {
     /// Whether this process runs a program (`--run-main`).
     static RUNNING_PROGRAM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The file build's own modules, excluded from stock image extension entries even when loaded by `LeapMeta`.
-    static BUILD_MODULES: std::cell::RefCell<rustc_hash::FxHashSet<String>> = std::cell::RefCell::new(Default::default());
+    static BUILD_MODULES: std::cell::RefCell<crate::shared::Shared<rustc_hash::FxHashSet<String>>> = std::cell::RefCell::new(Default::default());
     /// The toolchain our stack built ([`toolchain_set`]), once read.
     static TOOLCHAIN: std::cell::OnceCell<Option<std::rc::Rc<FxHashMap<String, DependencyImage>>>> = const { std::cell::OnceCell::new() };
     /// Its modules' renames of stock's auxiliary declarations to their own ([`toolchain_set`]): the module, stock's
@@ -959,7 +959,7 @@ thread_local! {
     static TOOLCHAIN_RENAMES: std::cell::RefCell<Vec<(String, serde_json::Value, serde_json::Value)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The modules the build's dependency set built, by module, whose images are made from their artifacts
     /// ([`artifact_image_with`]).
-    static DEPENDENCY_IMAGES: std::cell::RefCell<rustc_hash::FxHashMap<String, DependencyImage>> = std::cell::RefCell::new(Default::default());
+    static DEPENDENCY_IMAGES: std::cell::RefCell<crate::shared::Shared<rustc_hash::FxHashMap<String, DependencyImage>>> = std::cell::RefCell::new(Default::default());
     /// The records of a file build's own modules whose entries the module states of extensions take (simp sets,
     /// `grind`, `ext`, …), by module, in the order the modules added them.
     static RECORD_REVISION: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -1002,14 +1002,14 @@ pub fn log_record(module: impl FnOnce() -> String, r: &crate::record::Record, la
 }
 
 /// Log record `rec` of `module`, taken in `layer`.
-fn push_record(module: String, rec: &crate::record::Record, layer: crate::record::RecordLayer) -> std::rc::Rc<Logged> {
+fn push_record(module: String, rec: &crate::record::Record, layer: crate::record::RecordLayer) -> std::sync::Arc<Logged> {
     RECORDS.with(|r| {
         let mut records = r.borrow_mut();
         let log = records.entry(module).or_default();
         let revision = RECORD_REVISION.get() + 1;
         RECORD_REVISION.set(revision);
-        let entry = std::rc::Rc::new(Logged {
-            id: revision as u64, record: rec.clone(), layer, epoch: LOG_EPOCH.get(), lean_entries: Default::default(),
+        let entry = std::sync::Arc::new(Logged {
+            id: revision as u64, record: rec.clone(), layer, epoch: LOG_EPOCH.get(),
         });
         log.entries.push_back(entry.clone());
         log.key = RecordKey { count: log.entries.len(), revision };
@@ -1020,7 +1020,7 @@ fn push_record(module: String, rec: &crate::record::Record, layer: crate::record
 }
 
 /// Forget the records of module `module` taken in the layers `dropped`: those removed.
-fn drop_logged(module: &str, dropped: &impl Fn(crate::record::RecordLayer) -> bool) -> Vec<std::rc::Rc<Logged>> {
+fn drop_logged(module: &str, dropped: &impl Fn(crate::record::RecordLayer) -> bool) -> Vec<std::sync::Arc<Logged>> {
     RECORDS.with(|r| {
         let mut records = r.borrow_mut();
         let Some(log) = records.get_mut(module).filter(|log| log.entries.iter().any(|l| dropped(l.layer))) else { return Vec::new() };
@@ -1045,7 +1045,7 @@ fn drop_logged(module: &str, dropped: &impl Fn(crate::record::RecordLayer) -> bo
 }
 
 /// Restore the logged records of the layers the selected environment sees again.
-fn resume_logged(module: &str, restored: &[std::rc::Rc<Logged>]) {
+fn resume_logged(module: &str, restored: &[std::sync::Arc<Logged>]) {
     if restored.is_empty() { return; }
     RECORDS.with(|r| {
         let mut records = r.borrow_mut();
@@ -1347,7 +1347,7 @@ fn last_record_for_bucket(module: &str, bucket: u8) -> usize {
 
 /// The records of `module` logged after revision `revision` that its log still holds, in order: a slice sharing the
 /// log's nodes.
-fn records_after(module: &str, revision: usize) -> im::Vector<std::rc::Rc<Logged>> {
+fn records_after(module: &str, revision: usize) -> im::Vector<std::sync::Arc<Logged>> {
     RECORDS.with(|r| r.borrow().get(module).filter(|log| log.last > revision).map(|log| {
         let from = log.entries.binary_search_by(|l| (l.id as usize).cmp(&revision)).map_or_else(|k| k, |k| k + 1);
         log.entries.skip(from)
@@ -1355,7 +1355,7 @@ fn records_after(module: &str, revision: usize) -> im::Vector<std::rc::Rc<Logged
 }
 
 /// The records `log_record` kept of `module`, from the `from`-th on: a slice sharing the log's nodes.
-fn records_of(module: &str, from: usize) -> im::Vector<std::rc::Rc<Logged>> {
+fn records_of(module: &str, from: usize) -> im::Vector<std::sync::Arc<Logged>> {
     RECORDS.with(|r| r.borrow().get(module).filter(|v| from < v.entries.len()).map(|v| v.entries.skip(from)).unwrap_or_default())
 }
 
@@ -2670,12 +2670,16 @@ impl<C: Core> Meta<C> {
                 active_scope = Some(scope);
             }
         }
-        release_dependency_images();
-        crate::build::startup_files::snapshot_before_release();
-        let pack_span = startup_pack_span();
-        image_index::release_ir_pages_outside(&im, pack_span);
-        if pack_span.is_some() {
-            release_startup_pack_pages();
+        // The owner manages the mappings. A reader must not evict its
+        // directory pages while the next command is using them.
+        if run_initializers {
+            release_dependency_images();
+            crate::build::startup_files::snapshot_before_release();
+            let pack_span = startup_pack_span();
+            image_index::release_ir_pages_outside(&im, pack_span);
+            if pack_span.is_some() {
+                release_startup_pack_pages();
+            }
         }
         alias_stock_names(&mut rt, path);
         crate::elab::return_freed_memory();
@@ -4142,14 +4146,20 @@ fn persistent_source(text: &str) -> Obj<lean_rt::view::Str> {
 }
 
 fn set_source_file<C: Core>(rt: &mut Rt<MetaHost<C>>, file: &str, source: Obj<lean_rt::view::Str>) -> lean_rt::interp::R<()> {
-    let file_obj = Obj::<lean_rt::view::Str>::string_of(file);
-    rt.track_file_name(file_obj.borrow().addr());
-    rt.host.file_name_obj = Some(file_obj.clone());
+    install_source_file(rt, Obj::<lean_rt::view::Str>::string_of(file), source)
+}
+
+fn install_source_file<C: Core>(
+    rt: &mut Rt<MetaHost<C>>, file: Obj<lean_rt::view::Str>, source: Obj<lean_rt::view::Str>,
+) -> lean_rt::interp::R<()> {
+    rt.track_file_name(file.borrow().addr());
+    rt.host.file_name_obj = Some(file.clone());
+    rt.host.source = source.clone();
     let module = rt.elab().module;
     let module_name = rt.elab().m.st_ref().names.display(module);
-    rt.host.pkg_root = package_root(file, &module_name);
+    rt.host.pkg_root = package_root(file.borrow().as_str(), &module_name);
     rt.host.file_name_log = FileNameLog::default();
-    let out = lean_rt::calls::set_file(rt, file_obj, source, lean_rt::typed::Erased)?;
+    let out = lean_rt::calls::set_file(rt, file, source, lean_rt::typed::Erased)?;
     rt.host.diagnostic_file = Some(io_value(rt, out, "the source file")?);
     Ok(())
 }
@@ -4166,6 +4176,25 @@ const FRONTEND_LINTER_REFS: [&str; 3] = [
     "_private.LeapMeta.0.Leap.frontendLinterStates",
     "_private.LeapMeta.0.Leap.frontendCodeQualityEntryTasks",
 ];
+
+fn frontend_cells() -> impl Iterator<Item = &'static str> {
+    FRONTEND_LINTER_REFS.into_iter().chain([
+        "Leap.fileRef",
+        "_private.LeapMeta.0.Leap.commandPosRef",
+        "_private.LeapMeta.0.Leap.frontendProfile",
+        "_private.LeapMeta.0.Leap.forwardedLazyInfo",
+        "Leap.closedTermsBefore",
+        "Leap.compileNGenCounts",
+    ])
+}
+
+/// Import registrations have process-wide identity. Mutable frontend state
+/// belongs to the runtime executing the command, including temporary values
+/// passed between a command and the next call into LeapMeta.
+fn reader_constants<C: Core>(rt: &mut Rt<MetaHost<C>>) -> lean_rt::interp::InitializedConstants {
+    let private: Vec<_> = frontend_cells().map(|name| rt.find_str(name).expect("LeapMeta frontend cell")).collect();
+    rt.initialized_constants(&private)
+}
 
 /// Save `LeapMeta`'s cross-command frontend linter state directly on an active runtime.
 fn save_frontend_linter_refs_rt<C: Core>(rt: &mut Rt<MetaHost<C>>) -> FrontendLinterCheckpoint {
@@ -4668,7 +4697,6 @@ pub fn diagnostic_file<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Resu
     let Some(mut meta) = Meta::enter(e) else { return Ok(()) };
     let rt = &mut meta.rt;
     let source = persistent_source(text);
-    rt.host.source = source.clone();
     set_source_file(rt, file, source).map_err(|Trap(t)| t)
 }
 
@@ -4725,7 +4753,6 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     rt.host.outer_scopes.clear();
     rt.host.last_cmd_stx = None;
     let source = persistent_source(text);
-    rt.host.source = source.clone();
     set_source_file(rt, file, source)
         .and_then(|()| options::prepare_import(rt, settings))
         .map(|()| {
@@ -4787,7 +4814,6 @@ pub fn begin_stand_in_module<C: Core>(
     rt.host.outer_scopes.clear();
     rt.host.last_cmd_stx = None;
     let source = persistent_source(text);
-    rt.host.source = source.clone();
     let private_data = images.olean.root(images.parts - 1)
         .downcast::<lean_rt::views::ModuleData>()
         .expect("a part `stock::read` checked");
@@ -6919,15 +6945,21 @@ pub(crate) struct PendingCommandLint {
     command: super::CommandState,
     frozen_env: Obj,
     pub(crate) info: CommandInfo,
+    saved_options: options::SavedOptions,
+    messages: super::log::MessageLog,
+    task_logs: Vec<super::TaskLog>,
+    decl_kernel: rustc_hash::FxHashMap<Name, super::DeclKernelPos>,
+    pub(crate) frame: LintFrame,
+}
+
+/// The native command inputs move into whichever runtime runs the linters.
+/// The diagnostic handlers and task roots belong to that runtime.
+pub(crate) struct LintFrame {
     pub(crate) top_ref: crate::syntax::Syntax,
     command_pos: u32,
     command_scope: u64,
     quot: super::hygiene::SavedQuotScope,
-    saved_options: options::SavedOptions,
     suppress_elab_errors: bool,
-    messages: super::log::MessageLog,
-    task_logs: Vec<super::TaskLog>,
-    decl_kernel: rustc_hash::FxHashMap<Name, super::DeclKernelPos>,
     output: Option<super::log::CommandOutput>,
     refused_exponents: Vec<num_bigint::BigUint>,
     linter_realized: rustc_hash::FxHashSet<Name>,
@@ -7378,12 +7410,7 @@ impl<C: Core> Elab<C> {
             command: self.command.clone(),
             frozen_env,
             info,
-            top_ref: top_ref.clone(),
-            command_pos: self.command_pos,
-            command_scope: self.command_scope,
-            quot: super::hygiene::save_quot_scope(),
             saved_options: options::SavedOptions::capture(),
-            suppress_elab_errors: self.suppress_elab_errors,
             messages: std::mem::take(&mut self.messages),
             task_logs: std::mem::take(&mut self.task_logs),
             decl_kernel: {
@@ -7391,13 +7418,20 @@ impl<C: Core> Elab<C> {
                 self.task_had_err_or_sorry = false;
                 std::mem::take(&mut self.decl_kernel)
             },
-            output: self.take_command_output(),
-            refused_exponents: self.m.take_refused_exponents(),
-            linter_realized: self.take_lint_realized(),
-            branch_realized: self.branch_realized.clone(),
-            command_aux_name_idx,
-            all,
-            parser_view: self.parser_view.clone(),
+            frame: LintFrame {
+                top_ref: top_ref.clone(),
+                command_pos: self.command_pos,
+                command_scope: self.command_scope,
+                quot: super::hygiene::save_quot_scope(),
+                suppress_elab_errors: self.suppress_elab_errors,
+                output: self.take_command_output(),
+                refused_exponents: self.m.take_refused_exponents(),
+                linter_realized: self.take_lint_realized(),
+                branch_realized: self.branch_realized.clone(),
+                command_aux_name_idx,
+                all,
+                parser_view: self.parser_view.clone(),
+            },
         };
         Ok(pending)
     }
@@ -7411,9 +7445,11 @@ impl<C: Core> Elab<C> {
         log_lint_error: bool,
     ) -> R<(super::log::MessageLog, Vec<String>)> {
         let PendingCommandLint {
-            command, frozen_env, info, top_ref, command_pos, command_scope, quot, saved_options,
-            suppress_elab_errors, messages, task_logs, decl_kernel, output, refused_exponents, linter_realized,
-            branch_realized, command_aux_name_idx, all: _, parser_view,
+            command, frozen_env, info, saved_options, messages, task_logs, decl_kernel,
+            frame: LintFrame {
+                top_ref, command_pos, command_scope, quot, suppress_elab_errors, output, refused_exponents,
+                linter_realized, branch_realized, command_aux_name_idx, all: _, parser_view,
+            },
         } = pending;
         let hb = self.m.enter_realization_heartbeats();
         let res = (|| -> R<(super::log::MessageLog, Vec<String>)> {
@@ -8030,7 +8066,7 @@ impl<C: Core> Elab<C> {
     /// Take up record `r` of Lean code with its `RecordEntry`s `entries`: in force natively, and logged for the module
     /// states of the extensions that take the module's records (`env::catch_up`). The caller retains the
     /// payload on the returned journal entry. Other entries are already in the carried Lean state.
-    pub(in crate::elab::lean_meta) fn take_lean_record(&mut self, r: crate::record::Record, entries: &Obj<lean_rt::view::Array<Any>>) -> Option<std::rc::Rc<Logged>> {
+    pub(in crate::elab::lean_meta) fn take_lean_record(&mut self, r: crate::record::Record, entries: &Obj<lean_rt::view::Array<Any>>) -> Option<std::sync::Arc<Logged>> {
         let logged = (file_build() && !entries.borrow().is_empty())
             .then(|| push_record(self.m.st_ref().names.display(self.module).to_string(), &r, self.effects.entries.layer));
         self.m.add_held_entry(&r);

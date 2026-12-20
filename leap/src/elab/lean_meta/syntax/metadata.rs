@@ -178,7 +178,7 @@ mod tests {
             let mut el = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Default::default()));
             let first: Arc<str> = "def f := g".into();
             let second: Arc<str> = "abc d := e".into();
-            let scope = std::rc::Rc::new(crate::parse::engine::Scope {
+            let scope = std::sync::Arc::new(crate::parse::engine::Scope {
                 tokens: Default::default(), cats: Default::default(), scoped: Default::default(), deferred_scoped: Default::default(), active: Default::default(), kinds: Default::default(),
             });
             let current = |el: &mut Elab<Native>, file: &str, text: &Arc<str>| {

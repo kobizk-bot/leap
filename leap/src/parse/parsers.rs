@@ -117,7 +117,7 @@ pub struct Parsers {
     pub builtin: Scope,
     pub(super) aliases: FxHashMap<Name, V>,
     /// Each alias's `ParserAliasInfo` and arity (`registerAlias`).
-    pub alias_info: Rc<FxHashMap<Name, AliasInfo>>,
+    pub alias_info: Arc<FxHashMap<Name, AliasInfo>>,
     /// Parser declarations compiled so far, with whether they are leading.
     decls: FxHashMap<Name, (bool, Pid)>,
     removed_decls: FxHashSet<Name>,
@@ -392,7 +392,7 @@ impl Parsers {
             memo: Memo::default(),
             builtin: Scope { tokens: TokenTable::default(), cats: Default::default(), scoped: Default::default(), deferred_scoped: Default::default(), active: Default::default(), kinds: Default::default() },
             aliases: FxHashMap::default(),
-            alias_info: Rc::default(),
+            alias_info: Arc::default(),
             decls: FxHashMap::default(),
             removed_decls: FxHashSet::default(),
             modules: FxHashMap::default(),
@@ -422,7 +422,7 @@ impl Parsers {
         k: Kinds,
         c: Consts,
         builtin: Scope,
-        alias_info: Rc<FxHashMap<Name, AliasInfo>>,
+        alias_info: Arc<FxHashMap<Name, AliasInfo>>,
         antiquot_expr: Pid,
         header: Pid,
         header_tokens: TokenTable,
@@ -717,7 +717,7 @@ impl Parsers {
             if let V::App(Head::Ctor(ac), _) = &v {
                 info.arity = *self.c.alias_ctors.get(ac).ok_or("parser alias value")?;
             }
-            Rc::make_mut(&mut self.alias_info).insert(n, info);
+            Arc::make_mut(&mut self.alias_info).insert(n, info);
             // A parser alias (`AliasValue.const`) is also a parser `parserOfStack` may name.
             let parser = if let V::App(Head::Ctor(ac), args) = &v
                 && self.c.alias_ctors.get(ac) == Some(&0)
@@ -760,7 +760,7 @@ impl Parsers {
     /// Import the metadata used by syntax declarations that apply the runtime's aliases.
     pub fn import_aliases(&mut self, aliases: Vec<(Name, AliasInfo)>) {
         if aliases.iter().any(|(name, _)| !self.alias_info.contains_key(name)) {
-            let infos = Rc::make_mut(&mut self.alias_info);
+            let infos = Arc::make_mut(&mut self.alias_info);
             for (name, info) in aliases {
                 infos.entry(name).or_insert(info);
             }
@@ -1069,7 +1069,7 @@ impl Parsers {
             self.apply_module_once_deferred(src, export, &mut scope, &mut deferred, m);
         }
         for (ns, list) in deferred {
-            scope.deferred_scoped.insert(ns, Rc::new(list));
+            scope.deferred_scoped.insert(ns, Arc::new(list));
         }
         self.apply_upgraded_first(&mut scope);
         scope
@@ -1583,7 +1583,7 @@ impl Parsers {
     }
 
     /// The context a command is parsed in.
-    pub fn ctx(scope: Rc<Scope>) -> Ctx {
+    pub fn ctx(scope: Arc<Scope>) -> Ctx {
         Ctx { prec: 0, quot_depth: 0, suppress_inside_quot: false, saved_pos: None, forbidden: Rc::new(Vec::new()), scope, opened: Rc::new(Vec::new()), verso: false, verso_module: None }
     }
 }

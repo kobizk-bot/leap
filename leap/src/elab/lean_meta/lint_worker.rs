@@ -1,0 +1,259 @@
+//! A reader for the frontend's asynchronous command linters.
+//!
+//! The input is published at the command boundary. Dispatch follows the
+//! kernel receipt, since a refusal contributes to the input message log.
+//! The command thread owns the module syntax and code-quality log. Results
+//! are appended in source order before an in-place or module linter runs.
+#![forbid(unsafe_code)]
+use super::{CommandRuntime, Elab, LintFrame, Meta, MetaHost, PendingCommandLint, env, info, options};
+use super::command_runtime::{Observations, Source};
+use crate::elab::{
+    command_state::PublishedCommand, command_worker::CommandWorker, log::{MessageLog, RenderedLog},
+    lean_meta::{LeanMessageLog, LeanSnapshotTasks},
+};
+use crate::meta::{Meta as Native, realize::{EnvironmentReader, PublishedEnvironment}};
+use crate::name::Name;
+use lean_rt::containers::SendObjs;
+use lean_rt::interp::{Rt, Trap};
+use lean_rt::obj::{Any, Obj};
+use lean_rt::view::{Array, StRef};
+use std::sync::Arc;
+use crate::elab::command_worker::Ticket;
+
+type Runtime = Rt<MetaHost<Native>>;
+type Result<T> = std::result::Result<T, String>;
+type Cell = Obj<StRef<Any>>;
+
+struct File {
+    module: Name,
+    module_file: bool,
+    source: Option<Source>,
+    text: Arc<str>,
+    lines: Vec<u32>,
+    project_options: Vec<(String, String)>,
+    setup: Option<String>,
+    kinds: crate::elab::Kinds,
+}
+
+struct Reader {
+    file: File,
+    engine: EnvironmentReader,
+}
+
+pub(crate) struct Lane(CommandWorker<Reader>);
+
+/// The worker needs the current message log and the snapshot tasks before
+/// the linter adds its own tasks. A pending kernel failure stays with the
+/// owner, whose declaration slots determine where its messages go.
+struct LogRoots {
+    messages: Option<usize>,
+    tasks: Option<usize>,
+    reported_errors: bool,
+}
+
+impl LogRoots {
+    fn capture(log: &MessageLog, roots: &mut env::reader::Roots) -> Result<Self> {
+        if log.len() != 0 || !log.pending_kernel_markers.is_empty() || !log.suppressed_kernel_refusals.is_empty() {
+            return Err("diagnostic input needs the command runtime".into());
+        }
+        Ok(Self {
+            messages: log.lean.as_ref().map(|l| roots.add(l.0.borrow().erase())),
+            tasks: log.snapshot_tasks.as_ref().map(|t| roots.tasks(t.0.borrow())),
+            reported_errors: log.reported_errors,
+        })
+    }
+
+    fn read(self, values: &[Obj]) -> Result<MessageLog> {
+        let mut log = MessageLog::default();
+        if let Some(i) = self.messages {
+            log.lean = Some(LeanMessageLog(values[i].clone().downcast()?));
+        }
+        if let Some(i) = self.tasks {
+            log.snapshot_tasks = Some(LeanSnapshotTasks(values[i].clone().downcast()?));
+        }
+        log.reported_errors = self.reported_errors;
+        Ok(log)
+    }
+}
+
+pub(crate) struct Input {
+    environment: PublishedEnvironment,
+    command: PublishedCommand,
+    options: options::PublishedOptions,
+    image: env::reader::Image,
+    info: info::InfoRoots,
+    frozen: usize,
+    messages: LogRoots,
+    task_logs: Vec<(usize, LogRoots)>,
+    observe: bool,
+}
+
+impl Input {
+    pub(crate) fn capture(e: &mut Elab<Native>, lint: &PendingCommandLint) -> Result<Self> {
+        let Some(command) = lint.command.publish() else {
+            return Err("pending realization diagnostics".into());
+        };
+        let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
+        let rt = &mut layer.rt;
+        if super::has_stateful_linters(rt) {
+            return Err("stateful linters need the preceding command".into());
+        }
+        let mut roots = env::reader::Roots::default();
+        let frozen = roots.add(lint.frozen_env.borrow());
+        let info = lint.info.roots(&mut roots);
+        let messages = LogRoots::capture(&lint.messages, &mut roots)?;
+        let task_logs = lint.task_logs.iter().map(|t| {
+            Ok((t.lean_before, LogRoots::capture(&t.log, &mut roots)?))
+        }).collect::<Result<_>>()?;
+        let options = lint.saved_options.publish(rt).map_err(|Trap(t)| t)?;
+        let image = env::reader::Image::capture(rt, &roots)?;
+        let environment = env::reader::publish_environment(rt, lint.frozen_env.borrow())?;
+        let observe = rt.io.is_observing_active();
+        Ok(Self { environment, command, options, image, info, frozen, messages, task_logs, observe })
+    }
+}
+
+fn cell(rt: &mut Runtime, i: usize) -> Result<Cell> {
+    let name = super::FRONTEND_LINTER_REFS[i];
+    let f = rt.find_str(name).ok_or_else(|| format!("unknown frontend reference {name}"))?;
+    let value = rt.call_objs(f, Vec::new()).map_err(|Trap(t)| t)?;
+    Ok(value.borrow().as_any_ref().ok_or_else(|| format!("bad frontend reference {name}"))?.to_owned())
+}
+
+fn append(rt: &mut Runtime, cell: &Cell, values: impl Iterator<Item=Obj>) -> Result<()> {
+    cell.borrow().modify(rt, |array| {
+        let array = array.downcast::<Array<Any>>().expect("frontend array");
+        (values.fold(array, |a, v| a.push(v)).erase(), ())
+    }).map_err(|Trap(t)| t)
+}
+
+struct Output {
+    log: RenderedLog,
+    quality: SendObjs,
+}
+
+impl Output {
+    fn finish(e: &mut Elab<Native>, log: RenderedLog) -> Result<Self> {
+        let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
+        let rt = &mut layer.rt;
+        let empty = || Obj::<Array<Any>>::empty().erase();
+        cell(rt, 0)?.borrow().swap(rt, empty()).map_err(|Trap(t)| t)?;
+        let tasks = cell(rt, 2)?.borrow().swap(rt, empty()).map_err(|Trap(t)| t)?;
+        let mut entries = Vec::new();
+        for t in tasks.borrow().as_array().expect("code quality tasks").iter() {
+            let value = lean_rt::calls::task_get(rt, lean_rt::typed::Erased, t.to_owned()).map_err(|Trap(t)| t)?;
+            entries.push(value);
+        }
+        let quality = SendObjs::try_new(entries).map_err(str::to_owned)?;
+        Ok(Self { log, quality })
+    }
+}
+
+pub(crate) struct Reply {
+    // The last release returns the info tree cells to the allocator that
+    // created them. Reader threads only borrow these immutable subtrees.
+    info: info::CommandInfo,
+    result: Ticket<(Observations, Result<Output>)>,
+}
+
+impl Reply {
+    pub(crate) fn ready(&mut self) -> bool { self.result.ready() }
+
+    pub(crate) fn finish(self, e: &mut Elab<Native>) -> Result<RenderedLog> {
+        let (observations, output) = self.result.wait()?;
+        let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
+        let rt = &mut layer.rt;
+        observations.merge(rt);
+        let output = output?;
+        let commands = cell(rt, 0)?;
+        let quality = cell(rt, 2)?;
+        let owner = rt.tasks.owner_id();
+        append(rt, &commands, std::iter::once(self.info.stx.erase()))?;
+        append(rt, &quality, output.quality.as_slice().iter().map(|v| Obj::completed_task(v.clone(), owner)))?;
+        Ok(output.log)
+    }
+}
+
+impl Lane {
+    pub(crate) fn start(e: &mut Elab<Native>) -> Result<Self> {
+        let runtime = CommandRuntime::capture(e)?;
+        let (source, setup) = {
+            let layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
+            (Source::capture(&layer.rt)?, layer.rt.host.file_setup.as_ref().map(|(s, _)| s.clone()))
+        };
+        let file = File {
+            module: e.module, module_file: e.module_file,
+            source: Some(source), text: e.file_text.clone(), lines: e.file_lines.clone(),
+            project_options: e.project_options.clone(), setup, kinds: e.k.clone(),
+        };
+        CommandWorker::start_native(runtime, move || Reader {
+            file, engine: Default::default(),
+        }).map(Self)
+    }
+
+    pub(crate) fn submit(&self, input: Input, pending: PendingCommandLint) -> Result<Reply> {
+        let info = pending.info;
+        let frame = pending.frame;
+        let result = self.0.submit(move |reader| reader.run(input, frame))?;
+        Ok(Reply { info, result })
+    }
+}
+
+impl Reader {
+    fn run(&mut self, input: Input, frame: LintFrame) -> (Observations, Result<Output>) {
+        let mut e = Elab::with_kinds(self.engine.enter(input.environment), self.file.kinds.clone());
+        let f = &mut self.file;
+        e.module = f.module;
+        e.module_file = f.module_file;
+        e.in_file = true;
+        e.file_text = f.text.clone();
+        std::mem::swap(&mut e.file_lines, &mut f.lines);
+        std::mem::swap(&mut e.project_options, &mut f.project_options);
+        let run = || -> Result<Output> {
+            let values = {
+                let mut layer = Meta::<Native>::enter(&mut e).ok_or("no command runtime")?;
+                if let Some(source) = f.source.take() {
+                    source.install(&mut layer.rt)?;
+                    if let Some(s) = &f.setup {
+                        options::prepare_import(&mut layer.rt, s).map_err(|Trap(t)| t)?;
+                    }
+                }
+                if input.observe { layer.rt.io.start_observing(None); }
+                input.image.install(&mut layer.rt)?
+            };
+            let task_logs = input.task_logs.into_iter().map(|(lean_before, log)| {
+                Ok(crate::elab::TaskLog { lean_before, log: log.read(&values)? })
+            }).collect::<Result<_>>()?;
+            let pending = PendingCommandLint {
+                command: input.command.into_local(),
+                frozen_env: values[input.frozen].clone(),
+                info: input.info.read(&values)?,
+                frame,
+                saved_options: input.options.install(),
+                messages: input.messages.read(&values)?,
+                task_logs,
+                decl_kernel: Default::default(),
+            };
+            drop(values);
+            let (log, extra) = e.run_deferred_lint(pending, vec![], false).map_err(|x| e.failure_text(x))?;
+            // A failed snapshot can leave the quality task waiting for
+            // a result the linter will never produce. Report the cause.
+            if !extra.is_empty() { return Err(extra.join("\n")); }
+            let output = Output::finish(&mut e, Elab::<Native>::render_log(log, extra));
+            output
+        };
+        let output = run();
+        let observations = {
+            let mut layer = Meta::<Native>::enter(&mut e).expect("reader runtime");
+            // The producer can still own the same trees. A sweep on each
+            // side would see the other runtime holding the final reference.
+            layer.rt.host.frozen_mctxs.clear();
+            Observations::take(&mut layer.rt)
+        };
+        std::mem::swap(&mut e.file_lines, &mut f.lines);
+        std::mem::swap(&mut e.project_options, &mut f.project_options);
+        super::forget_terms::<Native>();
+        self.engine.release(e.m);
+        (observations, output)
+    }
+}
