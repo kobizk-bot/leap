@@ -62,10 +62,35 @@ enum Binding {
 }
 
 enum Finish<'a> {
-    Compound { edges: usize, visited: usize },
+    Compound { fields: &'a [Ref<'a>], edges: usize, visited: usize },
     Task(Ref<'a>),
     Thunk(Ref<'a>, bool),
     Project(usize, Vec<Ref<'a>>),
+}
+
+/// Walk compound fields in their existing storage. The stack stays
+/// proportional to nesting depth even for large arrays.
+struct Frame<'a> {
+    parent: Ref<'a>,
+    finish: Finish<'a>,
+    position: usize,
+    tracked: bool,
+}
+
+impl<'a> Frame<'a> {
+    #[inline(always)]
+    fn child(&mut self) -> Option<Ref<'a>> {
+        let fields = match &self.finish {
+            Finish::Compound { fields, .. } => *fields,
+            Finish::Task(v) | Finish::Thunk(v, _) => std::slice::from_ref(v),
+            Finish::Project(_, cs) => cs.as_slice(),
+        };
+        while let Some(&v) = fields.get(self.position) {
+            self.position += 1;
+            if !v.is_scalar() { return Some(v); }
+        }
+        None
+    }
 }
 
 /// A traversal holds references to unforced closures independently of
@@ -158,65 +183,25 @@ impl<H> Heap<H> {
         let mut edges = 0usize;
         let mut visited = 0usize;
         let mut indexed_through = 0usize;
-        let mut todo: Vec<Ref<'_>> = roots.iter().copied().rev().collect();
-        let mut pending: Vec<(usize, Ref<'_>, Finish<'_>, bool)> = Vec::new();
+        let mut remaining = roots.iter().copied();
+        let mut pending = Vec::<Frame<'_>>::new();
         // Projected edges and roots may borrow the same node twice even
         // when there is only one owning edge. Hold each private binding
         // through this walk so any such revisit takes the indexed path.
         let mut held = Vec::new();
         loop {
+            let next = match pending.last_mut() {
+                Some(frame) => frame.child(),
+                None => match remaining.next() { Some(root) => Some(root), None => break },
+            };
             let o;
-            let binding = if pending.last().is_some_and(|p| p.0 == todo.len()) {
-                let (_, parent, action, tracked) = pending.pop().expect("started value");
-                o = parent;
-                let addr = o.addr();
-                match action {
-                    Finish::Project(i, children) => {
-                        let count = children.len();
-                        fields.extend(children.into_iter().map(|c| values.index(c)));
-                        Binding::Handle(i, count)
-                    }
-                    Finish::Thunk(payload, evaluated) => {
-                        if evaluated { Binding::ThunkValue(values.index(payload)) }
-                        else { Binding::ThunkClosure(values.index(payload)) }
-                    }
-                    Finish::Task(value) => Binding::Task(values.index(value)),
-                    Finish::Compound { edges: before, visited: start } if edges == before => {
-                        if tracked { values.indexed.insert(addr, Value::VERIFIED); }
-                        o.share_after_children();
-                        // Small immutable siblings are already shared verbatim.
-                        // A large subtree is worth indexing to skip its validation.
-                        if VERSION && visited - indexed_through.max(start) >= 64 && !o.same(roots[0]) {
-                            indexed_through = visited;
-                            parts.push(o.to_owned());
-                        }
-                        continue;
-                    }
-                    Finish::Compound { .. } => {
-                        let children = o.children_slice();
-                        fields.extend(children.iter().map(|&c| values.index(c)));
-                        match o.object_kind() {
-                            ObjKind::Ctor(tag) => {
-                                // The constructor header stores these lengths in u8 and u16.
-                                let bytes = o.ctor_scalars();
-                                scalars.extend_from_slice(bytes);
-                                Binding::Ctor { tag, fields: children.len() as u8, bytes: bytes.len() as u16 }
-                            }
-                            ObjKind::Array => Binding::Array(children.len()),
-                            ObjKind::Closure => {
-                                let closure = o.closure().expect("closure");
-                                Binding::Closure(closure.fun_id(), closure.arity(), children.len())
-                            }
-                            _ => unreachable!("only a compound value can have a bound child"),
-                        }
-                    }
-                }
-            } else {
-                let Some(next) = todo.pop() else { break };
-                o = next;
+            let binding = if let Some(value) = next {
+                o = value;
                 if o.is_scalar() { continue; }
-                if matches!(o.graph_node(), GraphNode::Leaf) {
+                let graph = o.graph_node();
+                if matches!(graph, GraphNode::Leaf) {
                     o.share_after_children();
+                    visited += 1;
                     continue;
                 }
                 let addr = o.addr();
@@ -251,17 +236,17 @@ impl<H> Heap<H> {
                                 handles.push(h);
                                 Finish::Project(i, children)
                             }
-                            _ => match o.object_kind() {
-                                ObjKind::Ctor(_) | ObjKind::Array | ObjKind::Closure => {
-                                    if o.children_slice().is_empty() { o.share_after_children(); continue; }
-                                    else { Finish::Compound { edges, visited } }
+                            _ => match graph {
+                                GraphNode::Compound(fields) => {
+                                    if fields.is_empty() { o.share_after_children(); continue; }
+                                    Finish::Compound { fields, edges, visited }
                                 }
-                                ObjKind::Task => {
+                                GraphNode::Task => {
                                     let value = crate::tasks::try_result(o).map_err(|t| t.0)?
                                         .ok_or("unfinished Lean task")?;
                                     Finish::Task(value)
                                 }
-                                ObjKind::Thunk => {
+                                GraphNode::Thunk => {
                                     if let Some(value) = o.thunk_value_ref() {
                                         Finish::Thunk(value, true)
                                     } else {
@@ -274,12 +259,9 @@ impl<H> Heap<H> {
                                         Finish::Thunk(fun.borrow(), false)
                                     }
                                 }
-                                ObjKind::Ref | ObjKind::Promise => return Err(format!("runtime-local {:?}", o.object_kind())),
-                                ObjKind::External => return Err("unbound external object".into()),
-                                ObjKind::Scalar | ObjKind::ScalarArray | ObjKind::StructArray | ObjKind::String | ObjKind::BigNum => {
-                                    o.share_after_children();
-                                    continue;
-                                }
+                                GraphNode::Ref | GraphNode::Promise => return Err(format!("runtime-local {:?}", o.object_kind())),
+                                GraphNode::External => return Err("unbound external object".into()),
+                                GraphNode::Leaf => unreachable!(),
                             }
                         };
                         let tracked = shared || matches!(action, Finish::Project(..));
@@ -287,26 +269,52 @@ impl<H> Heap<H> {
                             if !shared { held.push(o.to_owned()); }
                             values.indexed.insert(addr, Value::VISITING);
                         }
-                        let end = todo.len();
-                        match &action {
-                            Finish::Compound { .. } => {
-                                // Pure leaves have no host binding or outgoing
-                                // edge. Finish them while scanning siblings.
-                                for c in o.children().rev() {
-                                    if c.is_scalar() { continue; }
-                                    if matches!(c.graph_node(), GraphNode::Leaf) {
-                                        c.share_after_children();
-                                        visited += 1;
-                                    } else {
-                                        todo.push(c);
-                                    }
-                                }
-                            }
-                            Finish::Project(_, cs) => todo.extend(cs.iter().rev().copied()),
-                            Finish::Task(v) | Finish::Thunk(v, _) => todo.push(*v),
-                        }
-                        pending.push((end, o, action, tracked));
+                        pending.push(Frame { parent: o, finish: action, position: 0, tracked });
                         continue;
+                    }
+                }
+            } else {
+                let Frame { parent, finish: action, tracked, .. } = pending.pop().expect("started value");
+                o = parent;
+                let addr = o.addr();
+                match action {
+                    Finish::Project(i, children) => {
+                        let count = children.len();
+                        fields.extend(children.into_iter().map(|c| values.index(c)));
+                        Binding::Handle(i, count)
+                    }
+                    Finish::Thunk(payload, evaluated) => {
+                        if evaluated { Binding::ThunkValue(values.index(payload)) }
+                        else { Binding::ThunkClosure(values.index(payload)) }
+                    }
+                    Finish::Task(value) => Binding::Task(values.index(value)),
+                    Finish::Compound { edges: before, visited: start, .. } if edges == before => {
+                        if tracked { values.indexed.insert(addr, Value::VERIFIED); }
+                        o.share_after_children();
+                        // Small immutable siblings are already shared verbatim.
+                        // A large subtree is worth indexing to skip its validation.
+                        if VERSION && visited - indexed_through.max(start) >= 64 && !o.same(roots[0]) {
+                            indexed_through = visited;
+                            parts.push(o.to_owned());
+                        }
+                        continue;
+                    }
+                    Finish::Compound { fields: children, .. } => {
+                        fields.extend(children.iter().map(|&c| values.index(c)));
+                        match o.object_kind() {
+                            ObjKind::Ctor(tag) => {
+                                // The constructor header stores these lengths in u8 and u16.
+                                let bytes = o.ctor_scalars();
+                                scalars.extend_from_slice(bytes);
+                                Binding::Ctor { tag, fields: children.len() as u8, bytes: bytes.len() as u16 }
+                            }
+                            ObjKind::Array => Binding::Array(children.len()),
+                            ObjKind::Closure => {
+                                let closure = o.closure().expect("closure");
+                                Binding::Closure(closure.fun_id(), closure.arity(), children.len())
+                            }
+                            _ => unreachable!("only a compound value can have a bound child"),
+                        }
                     }
                 }
             };
@@ -450,6 +458,29 @@ mod tests {
         let c = values[0].borrow().closure().unwrap();
         assert_eq!((c.fun_id(), c.arity()), (42, 2));
         assert!(values[0].borrow().children().next().unwrap().same(Ref::scalar(7)));
+    }
+
+    #[test]
+    fn wide_arrays_resume_after_each_nested_binding_in_source_order() {
+        let handle = Obj::external_word(120, 0);
+        let values = Obj::array((0..65537).map(|i| match i % 3 {
+            0 => Obj::scalar(i),
+            1 => Obj::ctor(1, [handle.clone(), Obj::scalar(i)], 0),
+            _ => Obj::ctor(2, [Obj::scalar(i)], 0),
+        }));
+        let heap = Heap::publish(&[values.borrow()], |o| Ok(
+            if o.same(handle.borrow()) { Access::Handle(42) } else { Access::Inspect }
+        )).unwrap();
+        drop((values, handle));
+        let out = heap.open(0, |&k, _| Ok(Obj::scalar(k))).unwrap();
+        for i in 0..65537 {
+            let item = out[0].borrow().array_get(i);
+            match i % 3 {
+                0 => assert_eq!(item.unbox(), i),
+                1 => assert_eq!((item.field(0).unbox(), item.field(1).unbox()), (42, i)),
+                _ => assert_eq!(item.field(0).unbox(), i),
+            }
+        }
     }
 
     #[test]
