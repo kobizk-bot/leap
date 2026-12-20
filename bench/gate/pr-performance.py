@@ -17,6 +17,10 @@ MIB = 1024 * 1024
 ROUNDS = 4
 # Use a noise floor for elapsed time and validation’s limits for memory.
 BOUNDS = {"wall": (10, 50), "memory": LIMITS["memory"]}
+# The most one arm's four values of a metric may vary (largest over smallest) on a steady runner, beyond the metric's
+# floor (BOUNDS). A runner that varies more (one run several times slower than the others) measures again once, and
+# when it varies more again the comparison is inconclusive: a runner's fault, not the change's.
+SPREAD = {"wall": 1.5, "memory": 1.25}
 
 
 def check_modules(rows, edit):
@@ -31,34 +35,34 @@ def check_modules(rows, edit):
             raise ValueError(f"The unchanged build rebuilt {name}")
 
 
-def measure(binary, stat, edit):
+def measure(binary, cgroup, edit):
+    # The build runs in a cgroup of its own, so that its memory.peak, the kernel's high-water mark of the memory charged
+    # to it (anonymous and shared memory and the file pages it writes), misses no short peak of any of its processes.
+    cgroup.mkdir()
     start = time.monotonic_ns()
-    peak = 0
-    with subprocess.Popen([binary, "build"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
-        while True:
-            counters = dict(line.split() for line in stat.read_text().splitlines())
-            peak = max(peak, int(counters["anon"]) + int(counters["shmem"]))
-            try:
-                output = proc.communicate(timeout=0.01)[0].decode(errors="replace")
-                break
-            except subprocess.TimeoutExpired:
-                continue
+    with subprocess.Popen([binary, "build"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          preexec_fn=lambda: (cgroup / "cgroup.procs").write_text(str(os.getpid()))) as proc:
+        output = proc.communicate()[0].decode(errors="replace")
     wall = (time.monotonic_ns() - start) / 1e6
+    peak = int((cgroup / "memory.peak").read_text())
     print(output, end="")
     if proc.returncode:
         raise SystemExit(proc.returncode)
     rows = (json.loads(line) for line in Path(".lake/leap/build/status.jsonl").read_text().splitlines())
     check_modules(list(rows), edit)
     if not peak:
-        raise SystemExit("No memory samples for this build")
+        raise SystemExit("No memory charged to this build")
     return {"wall": wall, "memory": peak}
 
 
 def trial(binary, number, result):
-    # A dedicated service includes the kernel, forked workers and any resident
-    # daemon. Stopping the service clears that process tree between trials.
-    group = Path("/proc/self/cgroup").read_text().strip().removeprefix("0::/")
-    stat = Path("/sys/fs/cgroup") / group / "memory.stat"
+    # A dedicated service (its cgroup delegated) includes the kernel, forked workers and any resident daemon. Stopping
+    # the service clears that process tree between trials. This process moves to a leaf of its own, so that the
+    # service's cgroup can hand the memory controller to each measured build's.
+    group = Path("/sys/fs/cgroup") / Path("/proc/self/cgroup").read_text().strip().removeprefix("0::/")
+    (group / "trial").mkdir()
+    (group / "trial" / "cgroup.procs").write_text(str(os.getpid()))
+    (group / "cgroup.subtree_control").write_text("+memory")
     subprocess.run([binary, "build"], check=True)
     root = Path("Root.lean")
     original = root.read_text()
@@ -67,7 +71,7 @@ def trial(binary, number, result):
         raise SystemExit("Root.lean does not contain the expected edit site")
     root.write_text(edited)
     try:
-        samples = {"edit": measure(binary, stat, True), "warm": measure(binary, stat, False)}
+        samples = {"edit": measure(binary, group / "edit", True), "warm": measure(binary, group / "warm", False)}
         result.write_text(json.dumps(samples))
     finally:
         root.write_text(original)
@@ -85,12 +89,27 @@ def compare(pairs, metric):
     return base, pr, hits, hits >= 3 and exceeds(base, pr)
 
 
+def unsteady(samples):
+    """Each metric of each case whose arm varies more than SPREAD over the rounds, with that arm's range."""
+    for case in ("edit", "warm"):
+        for metric in SPREAD:
+            for arm in ("base", "merge"):
+                values = [r[arm][case][metric] for r in samples]
+                if max(values) > SPREAD[metric] * min(values) and max(values) - min(values) > BOUNDS[metric][1]:
+                    yield case, metric, arm, min(values), max(values)
+
+
 def metrics(samples):
     for case in ("edit", "warm"):
         for metric in BOUNDS:
             pairs = [(r["base"][case][metric], r["merge"][case][metric]) for r in samples]
             a, b, hits, failed = compare(pairs, metric)
             yield case, metric, a, b, hits, failed
+
+
+def describe(case, metric, arm, low, high):
+    unit, scale = ("ms", 1) if metric == "wall" else ("MiB", MIB)
+    return f"{case} {metric} of {arm} varied {low/scale:.0f}–{high/scale:.0f} {unit} ({high / low:.1f}×)"
 
 
 def report(samples, base, merge):
@@ -109,7 +128,11 @@ def report(samples, base, merge):
             errors.append(f"{case} {metric} grew from {a/scale:.1f} to {b/scale:.1f} {unit} ({delta}). "
                           f"Exceeded both {percent}% and {floor/scale:g} {unit} in {hits} pairs.")
     lines += ["", "An edit changes Root.lean and rebuilds the executable. Warm repeats the same command unchanged.",
-              "", "Memory is peak anonymous and shared memory in the trial cgroup, sampled every 10 ms.",
+              "", "Memory is the peak memory charged to the build's own cgroup (memory.peak): anonymous and shared memory "
+              "and the file pages it writes, exact.",
+              "", f"An arm whose values of a metric vary more than {SPREAD['wall']}× (wall) or {SPREAD['memory']}× "
+              "(memory) over its rounds, and by more than the metric's floor, measures again once; varying that much "
+              "again, the comparison is inconclusive.",
               "", "A regression must exceed both limits in the medians and at least three pairs. "
               f"Wall time uses {BOUNDS['wall'][0]}% and {BOUNDS['wall'][1]} ms. "
               f"Memory uses {BOUNDS['memory'][0]}% and {BOUNDS['memory'][1] / MIB:g} MiB.",
@@ -121,6 +144,10 @@ def report(samples, base, merge):
 def judge(out, base, merge):
     samples = json.loads((out / "samples.json").read_text())
     summary, errors = report(samples, base, merge)
+    unstable = list(unsteady(samples))
+    if unstable:
+        summary += "\n\nInconclusive, measured twice on a runner that varied too much: " + "; ".join(
+            describe(*u) for u in unstable) + "."
     (out / "summary.md").write_text(summary)
     print(summary, flush=True)
     smoke = (out / "smoke-passed").is_file()
@@ -128,19 +155,37 @@ def judge(out, base, merge):
     for case, metric, a, b, _, failed in metrics(samples):
         if failed or not errors:
             detail += f" · {case} {metric} {(b / a - 1) * 100:+.1f}%"
-    state = "success" if smoke and not errors else "failure"
+    if not smoke:
+        state = "failure"
+    elif unstable:
+        # The runner's fault: the comparison says nothing about the change.
+        state, detail = "error", f"{detail} · inconclusive: {describe(*unstable[0])}, twice"
+    else:
+        state = "failure" if errors else "success"
     (out / "status.json").write_text(json.dumps({"state": state, "description": detail}))
 
 
 def run(tmp, out):
     trees = {"base": tmp / "base", "merge": Path.cwd()}
-    results = []
     for arm in trees:
         work = tmp / f"trial-{arm}"
         for package in ("root", "dep"):
             shutil.copytree(trees["base"] / "bench/leap-build" / package, work / package)
         (work / "home").mkdir()
-    for number in range(ROUNDS):
+    results = rounds(tmp, trees, 0)
+    unstable = list(unsteady(results))
+    if unstable:
+        print("Measuring again, the runner varied too much: " + "; ".join(describe(*u) for u in unstable), flush=True)
+        (out / "discarded.json").write_text(json.dumps(results))
+        results = rounds(tmp, trees, ROUNDS)
+    (out / "samples.json").write_text(json.dumps(results))
+    return 0
+
+
+def rounds(tmp, trees, first):
+    """ROUNDS alternating pairs of trials, numbered from FIRST (each trial's edit differs from the others')."""
+    results = []
+    for number in range(first, first + ROUNDS):
         row = {}
         for arm in (("base", "merge") if number % 2 == 0 else ("merge", "base")):
             print(f"Round {number + 1}, {arm}", flush=True)
@@ -149,7 +194,7 @@ def run(tmp, out):
             # Use a new cgroup for each trial, including any daemon it starts.
             subprocess.run([
                 "systemd-run", "--user", "--quiet", "--wait", "--pipe", "--collect",
-                "--property=MemoryAccounting=yes", f"--working-directory={work}/root",
+                "--property=MemoryAccounting=yes", "--property=Delegate=yes", f"--working-directory={work}/root",
                 "/usr/bin/env", f"HOME={work}/home", f"ELAN_HOME={Path.home()}/.elan",
                 f"RUSTUP_HOME={Path.home()}/.rustup", f"CARGO_HOME={Path.home()}/.cargo",
                 *(f"{k}={os.environ[k]}" for k in ("PATH", "RUSTUP_TOOLCHAIN", "LEAP_TOOLCHAIN")),
@@ -159,8 +204,7 @@ def run(tmp, out):
             ], check=True)
             row[arm] = json.loads(result.read_text())
         results.append(row)
-    (out / "samples.json").write_text(json.dumps(results))
-    return 0
+    return results
 
 
 if __name__ == "__main__":
