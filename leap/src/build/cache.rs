@@ -230,11 +230,6 @@ impl Lease {
         None
     }
 
-    pub fn acquire(source: &Path, key: &str) -> Self {
-        let (root, retention) = project_cache(source);
-        Self::in_project(&root, key, retention)
-    }
-
     /// Acquire a writer lease, returning filesystem errors to the caller.
     pub fn try_acquire(source: &Path, key: &str) -> io::Result<Self> {
         let (root, retention) = project_cache(source);

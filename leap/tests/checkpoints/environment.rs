@@ -2396,6 +2396,8 @@ fn disk_full_skips_cache_writes_and_stops_on_required_output() {
                 let path = entry.unwrap().path();
                 assert!(!path.extension().is_some_and(|e| e == "tmp"), "partial snapshot: {path:?}");
             }
+            // The snapshot can be complete even when writing its kernel image failed.
+            std::fs::remove_dir_all(&snapshots).unwrap();
         }
         if target.starts_with("kernel") {
             if code == 0 { assert!(messages[0].contains("/lanes/kernel-"), "{text}"); }
