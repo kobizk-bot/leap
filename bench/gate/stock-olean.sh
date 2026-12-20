@@ -277,7 +277,8 @@ lsp_open() {
   local name=$1 dir=$2 mode=$3 rel=${4:-Tiny/B.lean} home=$w/home-${HOME_NAME:-$1}
   mkdir -p "$home/.cache/leap/toolchains"
   ln -sfn "$set" "$home/.cache/leap/toolchains/$LEAN_ELAN"
-  HOME="$home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+  env -u LEAP_TOOLCHAIN -u LEAP_LEAN_PATH \
+    HOME="$home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
     python3 - "$BIN" "$dir" "$mode" "$rel" > "$out/$name.log" 2>&1 <<'PY'
 import json, os, pathlib, select, subprocess, sys, time
 
@@ -6028,3 +6029,152 @@ LEAN
 cdsr_rc=$?
 row canonical-dep-startup-roots $(( cdsr_rc == 0 )) "$cdsr_detail"
 rm -rf "$cdsr_dir" "$cdsr_home"
+
+# Mixed-build cache stability (#177): a source build of a module in another workspace sharing HOME must not
+# invalidate a warm mixed workspace's still-valid stock `.olean` stand-in and its downstream dependents, while
+# `--no-olean` explicitly switches to the source build (and stays there), LSP `never` sees no false staleness,
+# and deleting the stock `.olean` falls back cleanly to the cached portable source build.
+mcs_dir="$w/mixed-cache-stability"
+mcs_home="$w/home-mixed-cache-stability"
+mcs_home_stale="$w/home-mixed-cache-stability-stale"
+rm -rf "$mcs_dir" "$mcs_home" "$mcs_home_stale"
+mkdir -p "$mcs_dir/src/MixStab" "$mcs_home/.cache/leap/toolchains" "$mcs_home_stale/.cache/leap/toolchains"
+ln -sfn "$set" "$mcs_home/.cache/leap/toolchains/$LEAN_ELAN"
+ln -sfn "$set" "$mcs_home_stale/.cache/leap/toolchains/$LEAN_ELAN"
+mcs_detail=$(
+  set -e
+  cat > "$mcs_dir/src/lean-toolchain" <<EOF
+$LEAN_TOOLCHAIN
+EOF
+  cat > "$mcs_dir/src/lakefile.toml" <<'TOML'
+name = "mixstab"
+defaultTargets = ["MixStab"]
+[[lean_lib]]
+name = "MixStab"
+TOML
+  cat > "$mcs_dir/src/MixStab/A.lean" <<'LEAN'
+def baseVal (n : Nat) : Nat := n + 10
+LEAN
+  cat > "$mcs_dir/src/MixStab/B.lean" <<'LEAN'
+import MixStab.A
+def midVal (n : Nat) : Nat := baseVal n * 2
+LEAN
+  cat > "$mcs_dir/src/MixStab/C.lean" <<'LEAN'
+import MixStab.B
+def topVal : Nat := midVal 5
+LEAN
+  cat > "$mcs_dir/src/MixStab.lean" <<'LEAN'
+import MixStab.C
+LEAN
+
+  cp -r "$mcs_dir/src" "$mcs_dir/ws_a"
+  cp -r "$mcs_dir/src" "$mcs_dir/ws_b"
+
+  # 1. Workspace A has stock `.olean` for MixStab.A only; Leap converts A and builds B, C, MixStab over it.
+  (cd "$mcs_dir/ws_a" && "$TC/lake" build MixStab.A) > "$mcs_dir/lake-a.log" 2>&1 || {
+    echo "lake build MixStab.A failed:"; cat "$mcs_dir/lake-a.log"; exit 1;
+  }
+  (cd "$mcs_dir/ws_a" && HOME="$mcs_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build) > "$mcs_dir/leap-a1.log" 2>&1 || {
+    echo "initial leap build in ws_a failed:"; cat "$mcs_dir/leap-a1.log"; exit 1;
+  }
+
+  set_hash() { awk -v m="$2" '$1 == m { print $2; exit }' "$1/.lake/leap/set/modules.txt"; }
+  status_row() { grep -h "\"module\":\"$2\"" "$1/.lake/leap/build/status.jsonl" | tail -1; }
+
+  art_a_si=$(set_hash "$mcs_dir/ws_a" MixStab.A)
+  art_b_on_si=$(set_hash "$mcs_dir/ws_a" MixStab.B)
+  [ -n "$art_a_si" ] && [ -n "$art_b_on_si" ] || { echo "missing initial set hashes in ws_a"; exit 1; }
+  [[ $(status_row "$mcs_dir/ws_a" MixStab.A) == *'"olean":true'* ]] || { echo "MixStab.A did not convert from stock .olean"; exit 1; }
+  grep -q "^MixStab\.A $art_a_si$" "$mcs_dir/ws_a/.lake/leap/set/stand-in-modules.txt" || {
+    echo "stand-in-modules.txt missing MixStab.A stand-in"; exit 1;
+  }
+
+  # 2. Workspace B (no stock `.olean`, same HOME) builds MixStab.A from source into the shared user cache.
+  (cd "$mcs_dir/ws_b" && HOME="$mcs_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build MixStab.A) > "$mcs_dir/leap-b1.log" 2>&1 || {
+    echo "leap build MixStab.A in ws_b failed:"; cat "$mcs_dir/leap-b1.log"; exit 1;
+  }
+  art_a_src=$(set_hash "$mcs_dir/ws_b" MixStab.A)
+  [ -n "$art_a_src" ] && [ "$art_a_src" != "$art_a_si" ] || {
+    echo "expected distinct source-built artifact in ws_b (si=$art_a_si src=$art_a_src)"; exit 1;
+  }
+
+  # 3. Edit MixStab/C.lean in Workspace A and run default mixed `leap build`:
+  # MixStab.A must stay on its stand-in and MixStab.B must hit the cache instead of rebuilding.
+  printf '\ndef topVal2 : Nat := midVal 6\n' >> "$mcs_dir/ws_a/MixStab/C.lean"
+  (cd "$mcs_dir/ws_a" && HOME="$mcs_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build) > "$mcs_dir/leap-a2.log" 2>&1 || {
+    echo "incremental leap build in ws_a failed:"; cat "$mcs_dir/leap-a2.log"; exit 1;
+  }
+  art_a_after=$(set_hash "$mcs_dir/ws_a" MixStab.A)
+  art_b_after=$(set_hash "$mcs_dir/ws_a" MixStab.B)
+  row_b_after=$(status_row "$mcs_dir/ws_a" MixStab.B)
+  [ "$art_a_after" = "$art_a_si" ] || { echo "MixStab.A flipped from $art_a_si to $art_a_after"; exit 1; }
+  [ "$art_b_after" = "$art_b_on_si" ] || { echo "MixStab.B hash changed from $art_b_on_si to $art_b_after"; exit 1; }
+  [[ "$row_b_after" == *'"cached":true'* ]] || { echo "MixStab.B was rebuilt instead of cached: $row_b_after"; exit 1; }
+
+  # 4. LSP `never` in Workspace A must still see `.lake/leap/set` as up to date with zero errors.
+  HOME_NAME=mixed-cache-stability lsp_open mcs-lsp-never "$mcs_dir/ws_a" never MixStab/C.lean || {
+    echo "LSP never failed after ws_b source build:"; cat "$out/mcs-lsp-never.log"; exit 1;
+  }
+  python3 - "$out/mcs-lsp-never.log" <<'PY'
+import json, sys
+data = json.loads(open(sys.argv[1]).read().splitlines()[-1])
+if not data.get("done") or data.get("panicked") or data.get("errors", 1) != 0 or data.get("sawDepBuild"):
+    raise SystemExit(f"unexpected LSP result: {data}")
+PY
+
+  # 5. Explicit `--no-olean` in Workspace A switches to B's cached portable source build, and a subsequent
+  # normal `leap build` stays on the source build (does not flip back to stock `.olean`).
+  (cd "$mcs_dir/ws_a" && HOME="$mcs_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build --no-olean) > "$mcs_dir/leap-a3-no-olean.log" 2>&1 || {
+    echo "--no-olean build in ws_a failed:"; cat "$mcs_dir/leap-a3-no-olean.log"; exit 1;
+  }
+  art_a_no_olean=$(set_hash "$mcs_dir/ws_a" MixStab.A)
+  row_a_no_olean=$(status_row "$mcs_dir/ws_a" MixStab.A)
+  [ "$art_a_no_olean" = "$art_a_src" ] || { echo "--no-olean did not switch MixStab.A to $art_a_src (got $art_a_no_olean)"; exit 1; }
+  [[ "$row_a_no_olean" == *'"cached":true'* ]] || { echo "--no-olean did not reuse B's cached MixStab.A: $row_a_no_olean"; exit 1; }
+  if grep -q '^MixStab\.A ' "$mcs_dir/ws_a/.lake/leap/set/stand-in-modules.txt"; then
+    echo "stand-in-modules.txt still listed MixStab.A after --no-olean"; exit 1
+  fi
+  (cd "$mcs_dir/ws_a" && HOME="$mcs_home" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build) > "$mcs_dir/leap-a4-sticky.log" 2>&1 || {
+    echo "sticky normal build in ws_a failed:"; cat "$mcs_dir/leap-a4-sticky.log"; exit 1;
+  }
+  art_a_sticky=$(set_hash "$mcs_dir/ws_a" MixStab.A)
+  [ "$art_a_sticky" = "$art_a_src" ] || { echo "normal build flipped MixStab.A back from $art_a_src to $art_a_sticky"; exit 1; }
+  grep -q 'Workspace modules up to date' "$mcs_dir/leap-a4-sticky.log" || {
+    echo "expected fully cached build after --no-olean stickiness"; cat "$mcs_dir/leap-a4-sticky.log"; exit 1;
+  }
+
+  # 6. Deleting Workspace C's stock `.olean` while B's portable source build exists falls back cleanly to B's cached artifact.
+  cp -r "$mcs_dir/src" "$mcs_dir/ws_c"
+  cp -r "$mcs_dir/src" "$mcs_dir/ws_d"
+  (cd "$mcs_dir/ws_c" && "$TC/lake" build MixStab.A) > "$mcs_dir/lake-c.log" 2>&1 || {
+    echo "lake build MixStab.A in ws_c failed:"; cat "$mcs_dir/lake-c.log"; exit 1;
+  }
+  (cd "$mcs_dir/ws_c" && HOME="$mcs_home_stale" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build) > "$mcs_dir/leap-c1.log" 2>&1 || {
+    echo "initial leap build in ws_c failed:"; cat "$mcs_dir/leap-c1.log"; exit 1;
+  }
+  art_c_si=$(set_hash "$mcs_dir/ws_c" MixStab.A)
+  (cd "$mcs_dir/ws_d" && HOME="$mcs_home_stale" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build MixStab.A) > "$mcs_dir/leap-d1.log" 2>&1 || {
+    echo "leap build MixStab.A in ws_d failed:"; cat "$mcs_dir/leap-d1.log"; exit 1;
+  }
+  art_c_src=$(set_hash "$mcs_dir/ws_d" MixStab.A)
+  rm -f "$mcs_dir/ws_c/.lake/build/lib/lean/MixStab/A.olean"
+  (cd "$mcs_dir/ws_c" && HOME="$mcs_home_stale" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"' "$BIN" build) > "$mcs_dir/leap-c2.log" 2>&1 || {
+    echo "fallback leap build in ws_c failed:"; cat "$mcs_dir/leap-c2.log"; exit 1;
+  }
+  art_c_fallback=$(set_hash "$mcs_dir/ws_c" MixStab.A)
+  row_c_fallback=$(status_row "$mcs_dir/ws_c" MixStab.A)
+  [ "$art_c_fallback" = "$art_c_src" ] || { echo "deleted stock .olean did not fall back to $art_c_src (got $art_c_fallback)"; exit 1; }
+  [[ "$row_c_fallback" == *'"cached":true'* ]] || { echo "deleted stock .olean fallback did not hit cached portable artifact: $row_c_fallback"; exit 1; }
+  echo "ok"
+) 2>&1
+mcs_rc=$?
+row mixed-cache-stability $(( mcs_rc == 0 )) "$mcs_detail"
+rm -rf "$mcs_dir" "$mcs_home" "$mcs_home_stale"
