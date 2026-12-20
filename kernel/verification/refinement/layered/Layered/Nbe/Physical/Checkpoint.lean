@@ -530,7 +530,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
           frame_values := vFv, frame_ids := eiFids, pruned_cache := pc, exact_vars := cp.exact_vars,
           sparse_envs := cp.sparse_envs, sparse_keys := cp.sparse_keys,
           complete_envs := cp.complete_envs, sparse_bytes := cp.sparse_bytes,
-          nats := vNats, nat_ids := cp.nat_ids, substs := vSubsts, locals := vLocals,
+          nats := vNats, nats_bytes := cp.nats_bytes, nat_ids := cp.nat_ids, substs := vSubsts, locals := vLocals,
           neus := ni, heads := cp.heads, vars := cp.vars, insts := lInsts, sorts := cp.sorts,
           prop_val := nbe.UNUSED, extended := eiExt, subst_ids := cp.subst_ids,
           local_ids := cp.local_ids, literals := cp.literals, subst_levels := cp.subst_levels,

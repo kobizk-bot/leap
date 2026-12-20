@@ -490,10 +490,10 @@ Kernel.Funs	abbrev	Kernel.nbe.Slot.Insts.CoreMarkerCopy	public
 Kernel.Funs	abbrev	Kernel.nbe.Step.Done.Insts.CoreOpsFunctionFnOnceTupleBoolStep	public
 Kernel.Funs	abbrev	Kernel.nbe.Store.Insts.CoreDefaultDefault	public
 Kernel.Funs	abbrev	Kernel.nbe.Store.for_context.closure.Insts.CoreOpsFunctionFnOnceTupleU64Bool	public
-Kernel.Funs	abbrev	Kernel.nbe.Store.live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize	public
-Kernel.Funs	abbrev	Kernel.nbe.Store.live_size.table.Insts.CoreOpsFunctionFnOnceTupleShared0TableUsize	public
 Kernel.Funs	abbrev	Kernel.nbe.Store.size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize	public
 Kernel.Funs	abbrev	Kernel.nbe.Store.size.table.Insts.CoreOpsFunctionFnOnceTupleShared0TableUsize	public
+Kernel.Funs	abbrev	Kernel.nbe.Store.table_live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize	public
+Kernel.Funs	abbrev	Kernel.nbe.Store.table_live_size.table.Insts.CoreOpsFunctionFnOnceTupleShared0TableUsize	public
 Kernel.Funs	abbrev	Kernel.nbe.Ty.Value.Insts.CoreOpsFunctionFnOnceTupleVTy	public
 Kernel.Funs	abbrev	Kernel.nbe.V.Insts.CoreCloneClone	public
 Kernel.Funs	abbrev	Kernel.nbe.V.Insts.CoreCmpEq	public
@@ -2414,11 +2414,6 @@ Kernel.Funs	def	Kernel.nbe.Store.init	public
 Kernel.Funs	def	Kernel.nbe.Store.into_verdicts	public
 Kernel.Funs	def	Kernel.nbe.Store.keep_verdicts_for	public
 Kernel.Funs	def	Kernel.nbe.Store.live_size	public
-Kernel.Funs	def	Kernel.nbe.Store.live_size.map	public
-Kernel.Funs	def	Kernel.nbe.Store.live_size.table	public
-Kernel.Funs	def	Kernel.nbe.Store.live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize.call_mut	public
-Kernel.Funs	def	Kernel.nbe.Store.live_size.table.Insts.CoreOpsFunctionFnOnceTupleShared0TableUsize.call_once	public
-Kernel.Funs	def	Kernel.nbe.Store.live_size.vec	public
 Kernel.Funs	def	Kernel.nbe.Store.new_local_context	public
 Kernel.Funs	def	Kernel.nbe.Store.record_congruence	public
 Kernel.Funs	def	Kernel.nbe.Store.recorded_verdicts	public
@@ -2432,6 +2427,12 @@ Kernel.Funs	def	Kernel.nbe.Store.size.table	public
 Kernel.Funs	def	Kernel.nbe.Store.size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize.call_mut	public
 Kernel.Funs	def	Kernel.nbe.Store.size.table.Insts.CoreOpsFunctionFnOnceTupleShared0TableUsize.call_once	public
 Kernel.Funs	def	Kernel.nbe.Store.size.vec	public
+Kernel.Funs	def	Kernel.nbe.Store.table_live_size	public
+Kernel.Funs	def	Kernel.nbe.Store.table_live_size.map	public
+Kernel.Funs	def	Kernel.nbe.Store.table_live_size.table	public
+Kernel.Funs	def	Kernel.nbe.Store.table_live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize.call_mut	public
+Kernel.Funs	def	Kernel.nbe.Store.table_live_size.table.Insts.CoreOpsFunctionFnOnceTupleShared0TableUsize.call_once	public
+Kernel.Funs	def	Kernel.nbe.Store.table_live_size.vec	public
 Kernel.Funs	def	Kernel.nbe.Store.verdicts	public
 Kernel.Funs	def	Kernel.nbe.Store.with_verdicts	public
 Kernel.Funs	def	Kernel.nbe.Ty.Value.Insts.CoreOpsFunctionFnOnceTupleVTy.call_once	public
@@ -2563,6 +2564,7 @@ Kernel.Funs	def	Kernel.nbe.id	public
 Kernel.Funs	def	Kernel.nbe.literal_dependency_names	public
 Kernel.Funs	def	Kernel.nbe.mask_slow	public
 Kernel.Funs	def	Kernel.nbe.named_reduction	public
+Kernel.Funs	def	Kernel.nbe.nat_limb_bytes	public
 Kernel.Funs	def	Kernel.nbe.neu_hash_args	public
 Kernel.Funs	def	Kernel.nbe.neu_hash_args.K	public
 Kernel.Funs	def	Kernel.nbe.neu_hash_args_loop	public
@@ -5515,6 +5517,7 @@ Kernel.Types	field	Kernel.nbe.Store.locals	public
 Kernel.Types	field	Kernel.nbe.Store.nat_ids	public
 Kernel.Types	field	Kernel.nbe.Store.native	public
 Kernel.Types	field	Kernel.nbe.Store.nats	public
+Kernel.Types	field	Kernel.nbe.Store.nats_bytes	public
 Kernel.Types	field	Kernel.nbe.Store.neus	public
 Kernel.Types	field	Kernel.nbe.Store.prop_val	public
 Kernel.Types	field	Kernel.nbe.Store.props	public
@@ -5594,6 +5597,7 @@ Kernel.Types	field	Kernel.nbe.reduction.ReductionCheckpoint.local_values	public
 Kernel.Types	field	Kernel.nbe.reduction.ReductionCheckpoint.locals	public
 Kernel.Types	field	Kernel.nbe.reduction.ReductionCheckpoint.nat_ids	public
 Kernel.Types	field	Kernel.nbe.reduction.ReductionCheckpoint.nats	public
+Kernel.Types	field	Kernel.nbe.reduction.ReductionCheckpoint.nats_bytes	public
 Kernel.Types	field	Kernel.nbe.reduction.ReductionCheckpoint.neus	public
 Kernel.Types	field	Kernel.nbe.reduction.ReductionCheckpoint.props	public
 Kernel.Types	field	Kernel.nbe.reduction.ReductionCheckpoint.rules	public
@@ -5620,6 +5624,7 @@ Kernel.Types	field	Kernel.nbe.region.EvacPlan.whnf_stamps	public
 Kernel.Types	field	Kernel.nbe.region.RegionFrame.envs_mark	public
 Kernel.Types	field	Kernel.nbe.region.RegionFrame.frame_values_mark	public
 Kernel.Types	field	Kernel.nbe.region.RegionFrame.locals_mark	public
+Kernel.Types	field	Kernel.nbe.region.RegionFrame.nats_bytes_mark	public
 Kernel.Types	field	Kernel.nbe.region.RegionFrame.nats_mark	public
 Kernel.Types	field	Kernel.nbe.region.RegionFrame.next_ckpt	public
 Kernel.Types	field	Kernel.nbe.region.RegionFrame.reclaimed	public
