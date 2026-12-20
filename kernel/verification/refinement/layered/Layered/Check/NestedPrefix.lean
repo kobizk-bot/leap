@@ -2081,11 +2081,12 @@ private theorem RawScopedBad.of_scoped_noBad {nodes : scope_backend.Storage} {g 
 
 private theorem rawScopedBad_const_allow {nodes : scope_backend.Storage} {g : LitGate}
     {Allow : U32 → Prop} {f n : U32} {empty : Bool} {F : Nat → Prop}
+    (hwf : TermStoreWF nodes)
     (hs : RawScopedBad nodes g Allow f F)
     (hv : scope_backend.Storage.view_node nodes f = .ok (.Const n empty)) : Allow n := by
   obtain ⟨r, hr, _, hnb⟩ := hs
   obtain ⟨cell, hcell⟩ := rawTermDenotes_cell hr
-  obtain ⟨p, ls, native, _, _, _, rfl, _⟩ := view_node_cell hv hcell
+  obtain ⟨p, ls, native, _, _, _, rfl, _⟩ := view_node_cell hwf.packed hwf.extra hv hcell
   obtain ⟨_, rfl⟩ := raw_inv hcell hr
   exact (not_rawBad_iff.mp hnb).2 n rfl
 
@@ -2157,12 +2158,12 @@ theorem paramLocalsScopedFrame {rows : U32 → Option env.Decl} :
     | Pi a b =>
       obtain ⟨raw, hraw, hf⟩ := hty
       obtain ⟨node, hcell⟩ := rawTermDenotes_cell hraw
-      have hp := view_node_cell hview hcell
+      have hp := view_node_cell ho.store.terms.store.packed ho.store.terms.store.extra hview hcell
       subst node
       obtain ⟨ra, rb, rfl, ha, hb⟩ := raw_inv hcell hraw
       obtain ⟨⟨domain, ckU⟩, hu, h⟩ := bind_eq_ok h
       obtain ⟨g, rfl, hs, hn, hstrip⟩ := unannotated_ok ho.store.terms.store hu
-      have hgU := gadgets_after ho.env.table hg hs hn
+      have hgU := gadgets_after ho.store.terms.store ho.env.table hg hs hn
       obtain ⟨ra', ha', hun⟩ := hstrip ra ha
       obtain ⟨⟨r, ckL⟩, hl, h⟩ := bind_eq_ok h
       cases r with
@@ -2213,7 +2214,7 @@ theorem paramLocalsScopedFrame {rows : U32 → Option env.Decl} :
         have cache : ck'.gadgets = some g := step.keep hgL
         refine ⟨G', qs', final, hg', hop', hfree', tele',
           base'.trans ((terms_subst_base_len hsubst).trans (checkedLocalBase (a := { ck with gadgets := some g }) hi hl)),
-          .of_call hs hn cache final.xN final.xL final.env final.context,
+          .of_call hs hn cache ho.store.terms.store final.outer.store.terms.store final.xN final.xL final.env final.context,
           (x, ra') :: tail, by rw [eq, List.append_assoc]; rfl, ?_, ?_, ?_⟩
         · rcases range with ⟨_, bad, _⟩ | ⟨lt, _, start, last⟩
           · cases bad
@@ -2587,7 +2588,7 @@ private theorem nestedInstantiateScopedLit {gL : LitGate} {Allow : U32 → Prop}
       | Pi a b =>
         obtain ⟨raw, hraw, hfree, hnl⟩ := scopedInput
         obtain ⟨n, cell⟩ := rawTermDenotes_cell hraw
-        cases view_node_cell read cell
+        cases view_node_cell hok.terms.store.packed hok.terms.store.extra read cell
         obtain ⟨ra, rb, rfl, ha, hb⟩ := raw_inv cell hraw
         obtain ⟨⟨e1, t⟩, substCall, h⟩ := bind_eq_ok h
         obtain ⟨rp, readParam, freeParam, hnlp⟩ := scopedParams p mem
@@ -3183,10 +3184,10 @@ private theorem copyExprScoped (gL : LitGate) (Allow : U32 → Prop) (F : Nat �
       | Const c empty =>
         obtain ⟨⟨t1, copy1, args⟩, levels, select⟩ := bind_eq_ok select
         cases Result.ok_injective select
-        have hAlC : Allow c := rawScopedBad_const_allow ⟨raw, decoded, freeness, hnl⟩ read
+        have hAlC : Allow c := rawScopedBad_const_allow hok.terms.store ⟨raw, decoded, freeness, hnl⟩ read
         exact copyExprConstReady (e := e) (c := c) (empty := empty) hok hw hi tracked memoOK hAlC levels
       | App a b | Lam a b | Pi a b =>
-        cases view_node_cell read readCell
+        cases view_node_cell hok.terms.store.packed hok.terms.store.extra read readCell
         obtain ⟨ra, rb, rfl, hA, hB⟩ := raw_inv readCell decoded
         have ha : RawScopedBad t.scope gL Allow a F := ⟨_, hA, fun j occurs => freeness j (.inl occurs), fun hl => hnl (.inl hl)⟩
         have hb : RawScopedBad t.scope gL Allow b F := ⟨_, hB, fun j occurs => freeness j (.inr occurs), fun hl => hnl (.inr hl)⟩
@@ -3201,7 +3202,7 @@ private theorem copyExprScoped (gL : LitGate) (Allow : U32 → Prop) (F : Nat �
             (fun _ _ _ h => h) (fun _ _ h => h) ?_ hok hw hi tracked memoOK ha hb
           exact select
       | Let a b c =>
-        cases view_node_cell read readCell
+        cases view_node_cell hok.terms.store.packed hok.terms.store.extra read readCell
         obtain ⟨ra, rb, rc, rfl, hA, hB, hC⟩ := raw_inv readCell decoded
         have ha : RawScopedBad t.scope gL Allow a F := ⟨_, hA, fun j occurs => freeness j (.inl occurs), fun hl => hnl (.inl hl)⟩
         have hb : RawScopedBad t.scope gL Allow b F := ⟨_, hB, fun j occurs => freeness j (.inr (.inl occurs)), fun hl => hnl (.inr (.inl hl))⟩
@@ -3226,7 +3227,7 @@ private theorem copyExprScoped (gL : LitGate) (Allow : U32 → Prop) (F : Nat �
           fun j occ => occ.elim (fa1 j) (fun sum => sum.elim (fb1 j) (fc1 j)),
           fun hl => hl.elim hnla1 (fun sum => sum.elim hnlb1 hnlc1)⟩
       | Proj n i a =>
-        cases view_node_cell read readCell
+        cases view_node_cell hok.terms.store.packed hok.terms.store.extra read readCell
         obtain ⟨ra, rfl, ha⟩ := raw_inv readCell decoded
         obtain ⟨⟨a1, t1, copy1, memo1⟩, call, select⟩ := bind_eq_ok select
         cases Result.ok_injective select
@@ -3304,7 +3305,7 @@ theorem copyLevelsScoped {t t' : term.Terms} {e r : U32} {ps ls : Slice U32} {F 
   ⟨hg, hr.toLit.toScoped⟩
 
 
-private theorem piArityLoopBound (t : term.Terms) :
+private theorem piArityLoopBound (t : term.Terms) (hwf : TermStoreWF t.scope) :
     ∀ e arity result, inductive.pi_arity_loop t e arity = .ok result →
       ∀ raw, RawTermDenotes (termCell t.scope) e raw →
       ∃ path : List U32, path.Nodup ∧
@@ -3317,7 +3318,7 @@ private theorem piArityLoopBound (t : term.Terms) :
   cases view with
   | Pi a b =>
     obtain ⟨n, cell⟩ := rawTermDenotes_cell denotes
-    cases view_node_cell read cell
+    cases view_node_cell hwf.packed hwf.extra read cell
     obtain ⟨ra, rb, rfl, readA, readB⟩ := raw_inv cell denotes
     simp only [lift, bind_ok] at run
     obtain ⟨path, nodup, readings, count⟩ := ih _ _ _ run _ readB
@@ -3346,7 +3347,7 @@ private theorem piArityBound {t : term.Terms} {e : U32} {arity : Usize} {F : Nat
     (hok : StoreOK t.u.levels t.scope) (source : RawScoped t.scope e F)
     (h : inductive.pi_arity t e = .ok arity) : arity.val ≤ U32.max := by
   obtain ⟨raw, read, _⟩ := source
-  obtain ⟨path, nodup, readings, count⟩ := piArityLoopBound t _ _ _ h _ read
+  obtain ⟨path, nodup, readings, count⟩ := piArityLoopBound t hok.terms.store _ _ _ h _ read
   have mapped : (path.map UScalar.val).Nodup := nodup.map (fun _ _ h => UScalar.eq_of_val_eq h)
   have short : (path.map UScalar.val).length ≤ (List.range (termLen t.scope)).length := by
     apply List.Nodup.length_le_of_subset mapped
@@ -3896,6 +3897,7 @@ private theorem nestedHitScopedLit {gL : LitGate} {Allow : U32 → Prop} {T : Ty
     {t : term.Terms} {ev : env.Environment} {e f n : U32}
     {d : alloc.sync.Arc env.Decl} {empty : Bool} {np : Usize} {args : small_args.Arguments}
     {skip : Slice U32} {mentions : T} {F : Nat → Prop}
+    (hwf : TermStoreWF t.scope)
     (source : RawScopedBad t.scope gL Allow e F)
     (h : inductive.nested_container_hit check t ev e skip mentions = .ok (some (f, n, empty, d, np, args))) :
     RawScopedBad t.scope gL Allow f F ∧ scope_backend.Storage.view_node t.scope f = .ok (.Const n empty) ∧
@@ -3922,7 +3924,7 @@ private theorem nestedHitScopedLit {gL : LitGate} {Allow : U32 → Prop} {T : Ty
         unwind h
         all_goals cases Result.ok_injective h
         obtain ⟨raw, readTerm, free, hnl⟩ := source
-        obtain ⟨argsOK, readHead, readArgs⟩ := terms_spine_spec readTerm spine
+        obtain ⟨argsOK, readHead, readArgs⟩ := terms_spine_spec hwf.packed hwf.extra readTerm spine
         refine ⟨⟨_, readHead, fun j occ => free j (freeIn_spine_head occ), fun hl => hnl (rawBad_spine_head hl)⟩,
           read, ho, argsOK, ?_⟩
         intro p mem
@@ -3941,12 +3943,13 @@ private theorem nestedHitScoped {T : Type} {check : core.ops.function.FnOnce T (
     {t : term.Terms} {ev : env.Environment} {e f n : U32}
     {d : alloc.sync.Arc env.Decl} {empty : Bool} {np : Usize} {args : small_args.Arguments}
     {skip : Slice U32} {mentions : T} {F : Nat → Prop}
+    (hwf : TermStoreWF t.scope)
     (source : RawScoped t.scope e F)
     (h : inductive.nested_container_hit check t ev e skip mentions = .ok (some (f, n, empty, d, np, args))) :
     RawScoped t.scope f F ∧ scope_backend.Storage.view_node t.scope f = .ok (.Const n empty) ∧
       ArgsOK args ∧ (∀ p ∈ argsVal args, RawScoped t.scope p F) :=
   let ⟨hf, hr, _, ha, hargs⟩ := nestedHitScopedLit (gL := ⟨false, false⟩) (Allow := fun _ => True)
-    (RawScopedBad.of_off source) h
+    hwf (RawScopedBad.of_off source) h
   ⟨hf.toLit.toScoped, hr, ha, fun p hp => (hargs p hp).toLit.toScoped⟩
 
 private theorem NestedRestoreAt.paramsScoped {nodes : scope_backend.Storage} {self : inductive.Nested}
@@ -4007,15 +4010,15 @@ theorem nestedLevelsBound {t : term.Terms} {head n : U32} {empty : Bool}
     unfold scope_backend.Storage.view_node at read
     simp only [lift, bind_ok] at read
     obtain ⟨_, hp, _⟩ := bind_eq_ok read
-    have packed := arenaCell_of_index (α := scope_backend.PackedNode) hp
+    have packed := hok.terms.store.packed.arenaCell_of_packed_uncached hp
     rw [cast_usize_val] at packed
     obtain ⟨raw, hraw⟩ := hok.terms.decodes head (hok.terms.store.packed.some_lt packed)
     obtain ⟨node, cell⟩ := rawTermDenotes_cell hraw
-    obtain ⟨p, ls, native, hpc, hcl, hus, rfl, _⟩ := view_node_cell hv cell
+    obtain ⟨p, ls, native, hpc, hcl, hus, rfl, _⟩ := view_node_cell hok.terms.store.packed hok.terms.store.extra hv cell
     unfold scope_backend.Storage.const_universe_args at hargs
     simp only [lift, bind_ok] at hargs
     obtain ⟨p', hp', hargs⟩ := bind_eq_ok hargs
-    have packed' := arenaCell_of_index (α := scope_backend.PackedNode) hp'
+    have packed' := hok.terms.store.packed.arenaCell_of_packed_uncached hp'
     rw [cast_usize_val, hpc] at packed'
     cases Option.some.inj packed'
     have argsVal := const_universe_args_spec hok.terms.store.level_args hok.terms.store.levelArgsBound hcl hargs
@@ -4294,7 +4297,7 @@ private theorem nestedReplacePrepared {u : Bool} (gL : LitGate) (Allow : U32 →
       | App a b | Lam a b | Pi a b =>
         obtain ⟨raw, decoded, freeness, hnl⟩ := source
         obtain ⟨cell, readCell⟩ := rawTermDenotes_cell decoded
-        cases view_node_cell read readCell
+        cases view_node_cell prior.store.terms.store.packed prior.store.terms.store.extra read readCell
         obtain ⟨ra, rb, rfl, hA, hB⟩ := raw_inv readCell decoded
         have ha : RawScopedBad inp.t.scope gL Allow a (paramsF pqs) := ⟨_, hA, fun j occ => freeness j (.inl occ), fun hl => hnl (.inl hl)⟩
         have hb : RawScopedBad inp.t.scope gL Allow b (paramsF pqs) := ⟨_, hB, fun j occ => freeness j (.inr occ), fun hl => hnl (.inr hl)⟩
@@ -4311,7 +4314,7 @@ private theorem nestedReplacePrepared {u : Bool} (gL : LitGate) (Allow : U32 →
       | Proj n i a =>
         obtain ⟨raw, decoded, freeness, hnl⟩ := source
         obtain ⟨cell, readCell⟩ := rawTermDenotes_cell decoded
-        cases view_node_cell read readCell
+        cases view_node_cell prior.store.terms.store.packed prior.store.terms.store.extra read readCell
         obtain ⟨ra, rfl, ha⟩ := raw_inv readCell decoded
         obtain ⟨⟨r, _, _⟩, step, run⟩ := bind_eq_ok run
         cases r with
@@ -4328,7 +4331,7 @@ private theorem nestedReplacePrepared {u : Bool} (gL : LitGate) (Allow : U32 →
       | Let a b c =>
         obtain ⟨raw, decoded, freeness, hnl⟩ := source
         obtain ⟨cell, readCell⟩ := rawTermDenotes_cell decoded
-        cases view_node_cell read readCell
+        cases view_node_cell prior.store.terms.store.packed prior.store.terms.store.extra read readCell
         obtain ⟨ra, rb, rc, rfl, hA, hB, hC⟩ := raw_inv readCell decoded
         have ha : RawScopedBad inp.t.scope gL Allow a (paramsF pqs) := ⟨_, hA, fun j occ => freeness j (.inl occ), fun hl => hnl (.inl hl)⟩
         have hb : RawScopedBad inp.t.scope gL Allow b (paramsF pqs) := ⟨_, hB, fun j occ => freeness j (.inr (.inl occ)), fun hl => hnl (.inr (.inl hl))⟩
@@ -4375,8 +4378,8 @@ private theorem nestedReplacePrepared {u : Bool} (gL : LitGate) (Allow : U32 →
         exact prior.node (raw_inv (termCell_of_unpack_wf prior.store.terms.store unpack) decoded) freeness hnl build
     | some hit =>
       obtain ⟨f, n, empty, d, np, args⟩ := hit
-      obtain ⟨headScope, headRead, hLookupN, argsOK, scopedArgs⟩ := nestedHitScopedLit source hhit
-      have hAllowN : Allow n := rawScopedBad_const_allow headScope headRead
+      obtain ⟨headScope, headRead, hLookupN, argsOK, scopedArgs⟩ := nestedHitScopedLit prior.store.terms.store source hhit
+      have hAllowN : Allow n := rawScopedBad_const_allow prior.store.terms.store headScope headRead
       have hRowN : rows n = some (alloc.sync.Arc.deref d) :=
         Result.ok_injective ((prior.env.table.map n).symm.trans hLookupN)
       simp only [lift, alloc.sync.Arc.clone, alloc.sync.Arc.deref, bind_ok, Aeneas.Std.uncurry_apply_pair] at run
@@ -4526,6 +4529,7 @@ private inductive CtorWalk (rows : U32 → Option env.Decl) (np : Nat) :
       CtorWalk rows np k a s a s
   | step {a b d : inductive.Nested} {s t u : parse.Input} {k : Nat}
       (c : inductive.Ctor) (arity : Usize) (ty : U32) (cs : alloc.vec.Vec inductive.Ctor)
+      (wf : TermStoreWF s.t.scope)
       (slot : a.ctors.val[k]? = some c)
       (read : inductive.pi_arity s.t c.d.ty = .ok arity) (enough : np ≤ arity.val)
       (body : ReplaceSteps rows a s b t)
@@ -4544,7 +4548,7 @@ private theorem CtorWalk.fixed {rows np k a s b t} (h : CtorWalk rows np k a s b
     savedContext b = savedContext a := by
   induction h with
   | done => rfl
-  | step _ _ _ _ _ _ _ body _ _ _ ih => exact ih.trans body.fixed
+  | step _ _ _ _ _ _ _ _ body _ _ _ ih => exact ih.trans body.fixed
 
 private theorem ReplaceSteps.ctorPrefix {rows a s b t} (h : ReplaceSteps rows a s b t) :
     a.ctors.val <+: b.ctors.val := by
@@ -4590,7 +4594,7 @@ private theorem CtorWalk.preserve {rows np k a s b t} (h : CtorWalk rows np k a 
   clear h start
   induction walk with
   | done => exact fun _ init => init
-  | step c _ ty cs slot _ _ body changeCs _ _ ih =>
+  | step c _ ty cs _ slot _ _ body changeCs _ _ ih =>
     intro ps hx
     apply ih ((congrArg Prod.fst body.fixed).trans ps)
     dsimp only
@@ -4622,25 +4626,25 @@ private theorem CtorWalk.spines {rows np k a s b t} (h : CtorWalk rows np k a s 
     (old : ∀ p ∈ a.mapping.val, SavedSpine s.t p.2) : ∀ p ∈ b.mapping.val, SavedSpine t.t p.2 := by
   induction h with
   | done => exact old
-  | step _ _ _ _ _ _ _ body _ _ _ ih => exact ih (body.spines old)
+  | step _ _ _ _ _ _ _ _ body _ _ _ ih => exact ih (body.spines old)
 
 private theorem CtorWalk.arity {rows np k a s b t} (h : CtorWalk rows np k a s b t)
     {j : Nat} {c : inductive.Ctor} (le : k ≤ j) (slot : a.ctors.val[j]? = some c) :
     ∃ (mid : term.Terms) (arity : Usize), TermArenasExtend s.t.scope mid.scope ∧
-      inductive.pi_arity mid c.d.ty = .ok arity ∧ np ≤ arity.val := by
+      TermStoreWF mid.scope ∧ inductive.pi_arity mid c.d.ty = .ok arity ∧ np ≤ arity.val := by
   induction h with
   | done stop =>
     have lt := (List.getElem?_eq_some_iff.mp slot).choose
     omega
-  | @step a b d s t u k current arity ty cs found read enough body write first later ih =>
+  | @step a b d s t u k current arity ty cs wf found read enough body write first later ih =>
     rcases le.eq_or_lt with rfl | lt
     · cases Option.some.inj (slot.symm.trans found)
-      exact ⟨_, arity, .refl _, read, enough⟩
+      exact ⟨_, arity, .refl _, wf, read, enough⟩
     · have kept : cs.val[j]? = some c := by
         rw [write, List.getElem?_set_ne (Nat.ne_of_lt lt)]
         exact body.slot slot
-      obtain ⟨mid, ar, ext, run, bound⟩ := ih lt kept
-      exact ⟨mid, ar, body.arena.trans ext, run, bound⟩
+      obtain ⟨mid, ar, ext, wfMid, run, bound⟩ := ih lt kept
+      exact ⟨mid, ar, body.arena.trans ext, wfMid, run, bound⟩
 
 private theorem ReplaceSteps.noAdd {rows a s b t} (h : ReplaceSteps rows a s b t)
     (empty : b.mapping.val = []) : b.ctors = a.ctors := by
@@ -4657,7 +4661,7 @@ private theorem CtorWalk.keepHit {rows np k a s b t} (h : CtorWalk rows np k a s
     (hit : MappedHead a s.t c.d.ty) : b.ctors.val[j]? = some c ∧ MappedHead b t.t c.d.ty := by
   induction h with
   | done => exact ⟨slot, hit⟩
-  | @step a b d s t u k current arity ty cs found read enough body write first later ih =>
+  | @step a b d s t u k current arity ty cs _ found read enough body write first later ih =>
     obtain ⟨p, mem, named⟩ := hit
     have kept : cs.val[j]? = some c := by
       rw [write, List.getElem?_set_ne (Nat.ne_of_gt lt)]
@@ -4670,7 +4674,7 @@ private theorem CtorWalk.firstHit {rows np k a s b t} (h : CtorWalk rows np k a 
       c'.induct = c.induct ∧ MappedHead b t.t c'.d.ty := by
   induction h with
   | done => exact (full empty).elim
-  | @step a b d s t u k current arity ty cs found read enough body write first later ih =>
+  | @step a b d s t u k current arity ty cs _ found read enough body write first later ih =>
     by_cases nil : b.mapping.val = []
     · obtain ⟨j, hj, c, c', orig, final, same, hit⟩ := ih nil full
       change cs.val[j]? = some c at orig
@@ -4895,7 +4899,7 @@ private theorem replaceCtorsPrepared {u gL Allow PartC rows self next inp out pq
               exact ⟨p, mem, _, boundRead, constIn_bindRaw.mpr (.inr hit)⟩
             exact ⟨((grow1.trans post.growth).trans grow3).trans grow4,
               ((names1.trans post.names).trans names3).trans names4, next,
-              .step c arity bound _ slot readArity size body ((vec_index_mut_val indexMut).2 _) first later⟩
+              .step c arity bound _ prior.store.terms.store slot readArity size body ((vec_index_mut_val indexMut).2 _) first later⟩
     · cases Result.ok_injective h
       rename_i stop
       refine ⟨.refl _, .onlyTerms prior.tables prior.compact rfl, prior, .done ?_⟩
@@ -4957,7 +4961,7 @@ theorem nested_replace_ctors_scoped {u : Bool} {rows : U32 → Option env.Decl} 
     (next.mapping.val ≠ [] → ∃ orig ∈ nst.ctors.val, ∃ c ∈ next.ctors.val,
       c.induct = orig.induct ∧ ∃ p ∈ next.mapping.val, Layered.Sim.MentionsName out.t c.d.ty p.1) ∧
     (∀ c ∈ nst.ctors.val, ∃ (mid : term.Terms) (arity : Usize), TermArenasExtend inp.t.scope mid.scope ∧
-      inductive.pi_arity mid c.d.ty = .ok arity ∧ pqs.length ≤ arity.val) ∧
+      TermStoreWF mid.scope ∧ inductive.pi_arity mid c.d.ty = .ok arity ∧ pqs.length ≤ arity.val) ∧
     (next.ps = nst.ps ∧ next.np = nst.np ∧ next.levels = nst.levels ∧ next.params = nst.params ∧ next.locals = nst.locals) ∧
     (nst.ctors.val.map (·.d.name) <+: next.ctors.val.map (·.d.name)) ∧
     (∃ extra, next.inds.val = nst.inds.val ++ extra ∧
@@ -6216,7 +6220,7 @@ private theorem nestedReplaceTemplatePrepared (rows : U32 → Option env.Decl) (
       | App a b | Lam a b | Pi a b =>
         obtain ⟨raw, decoded, freeness⟩ := source
         obtain ⟨cell, readCell⟩ := rawTermDenotes_cell decoded
-        cases view_node_cell read readCell
+        cases view_node_cell prior.store.terms.store.packed prior.store.terms.store.extra read readCell
         obtain ⟨ra, rb, rfl, hA, hB⟩ := raw_inv readCell decoded
         have ha : RawScoped inp.t.scope a (paramsF pqs) := ⟨_, hA, fun j occ => freeness j (.inl occ)⟩
         have hb : RawScoped inp.t.scope b (paramsF pqs) := ⟨_, hB, fun j occ => freeness j (.inr occ)⟩
@@ -6233,7 +6237,7 @@ private theorem nestedReplaceTemplatePrepared (rows : U32 → Option env.Decl) (
       | Proj n i a =>
         obtain ⟨raw, decoded, freeness⟩ := source
         obtain ⟨cell, readCell⟩ := rawTermDenotes_cell decoded
-        cases view_node_cell read readCell
+        cases view_node_cell prior.store.terms.store.packed prior.store.terms.store.extra read readCell
         obtain ⟨ra, rfl, ha⟩ := raw_inv readCell decoded
         obtain ⟨⟨r, _, _⟩, step, run⟩ := bind_eq_ok run
         cases r with
@@ -6248,7 +6252,7 @@ private theorem nestedReplaceTemplatePrepared (rows : U32 → Option env.Decl) (
       | Let a b c =>
         obtain ⟨raw, decoded, freeness⟩ := source
         obtain ⟨cell, readCell⟩ := rawTermDenotes_cell decoded
-        cases view_node_cell read readCell
+        cases view_node_cell prior.store.terms.store.packed prior.store.terms.store.extra read readCell
         obtain ⟨ra, rb, rc, rfl, hA, hB, hC⟩ := raw_inv readCell decoded
         have ha : RawScoped inp.t.scope a (paramsF pqs) := ⟨_, hA, fun j occ => freeness j (.inl occ)⟩
         have hb : RawScoped inp.t.scope b (paramsF pqs) := ⟨_, hB, fun j occ => freeness j (.inr (.inl occ))⟩
@@ -6290,7 +6294,7 @@ private theorem nestedReplaceTemplatePrepared (rows : U32 → Option env.Decl) (
         exact prior.node (raw_inv (termCell_of_unpack_wf prior.store.terms.store unpack) decoded) freeness build
     | some hit =>
       obtain ⟨f, n, empty, d, np, args⟩ := hit
-      obtain ⟨headScope, headRead, argsOK, scopedArgs⟩ := nestedHitScoped source hhit
+      obtain ⟨headScope, headRead, argsOK, scopedArgs⟩ := nestedHitScoped prior.store.terms.store source hhit
       simp only [lift, alloc.sync.Arc.clone, alloc.sync.Arc.deref, bind_ok, Aeneas.Std.uncurry_apply_pair] at run
       split at run
       · obtain ⟨view, argRead, run⟩ := bind_eq_ok run
@@ -6836,6 +6840,7 @@ private theorem ZeroRankEntry.advance {n : inductive.Nested} {a b : parse.Input}
 private theorem zeroRankArguments {n : inductive.Nested} {inp : parse.Input} {pqs : List (U32 × RawTerm)}
     {head occ aux : U32} {index : Usize} {buffer : small_args.Arguments}
     {slice : Slice U32} {vec : alloc.vec.Vec U32}
+    (hwf : TermStoreWF inp.t.scope)
     (restore : NestedRestoreAt inp.t.scope n pqs)
     (pick : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (U32 × U32)) n.mapping index =
       .ok (aux, occ))
@@ -6846,7 +6851,7 @@ private theorem zeroRankArguments {n : inductive.Nested} {inp : parse.Input} {pq
   have mem : (aux, occ) ∈ n.mapping.val := List.mem_of_getElem?
     (Layered.Nbe.vec_index (by rwa [alloc.vec.Vec.index_slice_index] at pick))
   obtain ⟨raw, decoded, inScope⟩ := restore.2.2.2 _ mem
-  obtain ⟨okArgs, _, decodedArgs⟩ := terms_spine_spec decoded spine
+  obtain ⟨okArgs, _, decodedArgs⟩ := terms_spine_spec hwf.packed hwf.extra decoded spine
   have defs := sliceCloneFromEq (inst := core.clone.CloneU32) (fun _ _ h => (Result.ok_injective h).symm) copy
   rw [vec_deref_val, defs, args_deref okArgs read]
   intro p member
@@ -6952,7 +6957,7 @@ private theorem zeroRankInnerGrowth {n : inductive.Nested} {a b : parse.Input} {
                 cases Result.ok_injective dispatch
                 exact ⟨_, _, _, rfl, zeroRankFamilyGrowth prior
                   (zeroRankLevels prior.store readHead readLevels)
-                  (zeroRankArguments prior.restore pick spine asSlice copyArgs) call⟩
+                  (zeroRankArguments prior.store.terms.store prior.restore pick spine asSlice copyArgs) call⟩
           obtain ⟨current, targetMap, value, rfl, step⟩ := produced
           obtain ⟨⟨checked, nextEdges⟩, _, h⟩ := bind_eq_ok h
           cases checked with

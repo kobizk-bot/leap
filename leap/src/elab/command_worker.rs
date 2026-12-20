@@ -9,10 +9,10 @@ use crate::meta::Meta;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::thread::{Builder, JoinHandle};
 
-type Job<S> = Box<dyn FnOnce(Result<&mut S, &str>) + Send>;
+type Job<S> = Box<dyn FnOnce(&mut S) + Send>;
 
 /// The owner can release a finished result at a command boundary without
-/// blocking. Bootstrap errors belong to the jobs that require the runtime.
+/// blocking. A dropped worker fails its outstanding tickets.
 pub(super) struct Ticket<T> {
     rx: Receiver<Result<T, String>>,
     received: Option<Result<T, String>>,
@@ -23,7 +23,7 @@ impl<T> Ticket<T> {
         if self.received.is_none() {
             self.received = Some(match self.rx.try_recv() {
                 Ok(value) => value,
-                Err(TryRecvError::Disconnected) => Err("the command worker stopped".into()),
+                Err(TryRecvError::Disconnected) => Err("the command reader stopped".into()),
                 Err(TryRecvError::Empty) => return false,
             });
         }
@@ -31,7 +31,7 @@ impl<T> Ticket<T> {
     }
 
     pub(super) fn wait(self) -> Result<T, String> {
-        self.received.unwrap_or_else(|| self.rx.recv().unwrap_or_else(|_| Err("the command worker stopped".into())))
+        self.received.unwrap_or_else(|| self.rx.recv().unwrap_or_else(|_| Err("the command reader stopped".into())))
     }
 }
 
@@ -45,18 +45,25 @@ impl<S: 'static> CommandWorker<S> {
         bootstrap: impl FnOnce() -> Result<(S, D), String> + Send + 'static,
     ) -> Result<Self, String> {
         let (jobs, requests) = channel::<Job<S>>();
+        let (ready, started) = channel();
         let thread = Builder::new()
             .name("Lean command".into())
             .stack_size(crate::stack::STACK_BYTES)
             .spawn(move || {
-                // Keep the installed runtime alive through the state's drop.
-                // The next command can advance while initialization runs.
-                let mut worker = bootstrap();
-                for job in requests {
-                    job(worker.as_mut().map(|(state, _)| state).map_err(|why| why.as_str()));
-                }
+                // No work can have run on a failed bootstrap. Keep the
+                // installed runtime alive through the state's drop.
+                let mut worker = match bootstrap() {
+                    Ok(worker) => worker,
+                    Err(reason) => { let _ = ready.send(Err(reason)); return; }
+                };
+                if ready.send(Ok(())).is_err() { return; }
+                for job in requests { job(&mut worker.0); }
             })
-            .map_err(|error| format!("starting a command worker: {error}"))?;
+            .map_err(|error| format!("starting a command reader: {error}"))?;
+        if let Err(reason) = started.recv().unwrap_or_else(|_| Err("reader stopped during setup".into())) {
+            let _ = thread.join();
+            return Err(reason);
+        }
         Ok(Self {
             jobs: Some(jobs),
             thread: Some(thread),
@@ -82,9 +89,9 @@ impl<S: 'static> CommandWorker<S> {
             .as_ref()
             .expect("a live command worker")
             .send(Box::new(move |state| {
-                let _ = result.send(state.map(work).map_err(str::to_owned));
+                let _ = result.send(Ok(work(state)));
             }))
-            .map_err(|_| "the command worker stopped".to_string())?;
+            .map_err(|_| "the command reader stopped".to_string())?;
         Ok(Ticket { rx: reply, received: None })
     }
 }
@@ -108,19 +115,9 @@ mod tests {
     use crate::modules::Exported;
 
     #[test]
-    fn startup_errors_reach_every_waiter() {
-        let (release, wait) = channel();
-        let worker = CommandWorker::<()>::start::<()>(move || {
-            wait.recv().unwrap();
-            Err("invalid import".into())
-        }).unwrap();
-        let mut first = worker.submit(|_| ()).unwrap();
-        let second = worker.submit(|_| ()).unwrap();
-        assert!(!first.ready());
-        release.send(()).unwrap();
-        assert_eq!(second.wait(), Err("invalid import".into()));
-        assert!(first.ready());
-        assert_eq!(first.wait(), Err("invalid import".into()));
+    fn startup_errors_refuse_the_reader_before_submission() {
+        let start = CommandWorker::<()>::start::<()>(|| Err("invalid import".into()));
+        assert_eq!(start.err().as_deref(), Some("invalid import"));
     }
 
     #[test]

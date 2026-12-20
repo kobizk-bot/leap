@@ -1416,9 +1416,7 @@ private noncomputable def chooseWideBinaryInlineWrite (self : scope_backend.Stor
           let i8 ← lift (~~~ i7)
           let i9 ← lift (pa.u &&& i8)
           let i10 ← lift (UScalar.cast .Usize i9)
-          verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-            U64.Insts.Leap_kernelStoragePageRecord self.wide_masks
-            i10
+          scope_backend.Storage.wide_masks_uncached self i10
       let i7 ← scope_backend.WIDE_BIT
       let i8 ← lift (pb.u &&& i7)
       let mb ←
@@ -1430,9 +1428,7 @@ private noncomputable def chooseWideBinaryInlineWrite (self : scope_backend.Stor
           let i10 ← lift (~~~ i9)
           let i11 ← lift (pb.u &&& i10)
           let i12 ← lift (UScalar.cast .Usize i11)
-          verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-            U64.Insts.Leap_kernelStoragePageRecord self.wide_masks
-            i12
+          scope_backend.Storage.wide_masks_uncached self i12
       let mb1 ←
         if binder
         then Result.ok (Std.UScalar.wrapping_shr_IScalar mb 1#i32)
@@ -1796,20 +1792,11 @@ private noncomputable def finishInlineLetWrite (self : scope_backend.Storage) (t
 
 private noncomputable def prepareInlineLet (self : scope_backend.Storage) (t v b : U32) : Result InlineNodeStep := do
   let i ← lift (UScalar.cast .Usize t)
-  let pt ←
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord
-      self.packed i
+  let pt ← scope_backend.Storage.packed_uncached self i
   let i1 ← lift (UScalar.cast .Usize v)
-  let pv ←
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord
-      self.packed i1
+  let pv ← scope_backend.Storage.packed_uncached self i1
   let i2 ← lift (UScalar.cast .Usize b)
-  let pb ←
-    verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord
-      self.packed i2
+  let pb ← scope_backend.Storage.packed_uncached self i2
   let i3 ← lift (pt.u ||| pv.u)
   let i4 ← lift (i3 ||| pb.u)
   let i5 ← scope_backend.WIDE_BIT
@@ -1969,10 +1956,7 @@ private noncomputable def prepareInlineNode (self : scope_backend.Storage) (node
   | expr_ast.Node.Proj n i s1 =>
     do
     let i1 ← lift (UScalar.cast .Usize s1)
-    let ps ←
-      verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-        scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord
-        self.packed i1
+    let ps ← scope_backend.Storage.packed_uncached self i1
     if ps.rng = core.num.U16.MAX
     then Result.ok (Sum.inr (none, self))
     else

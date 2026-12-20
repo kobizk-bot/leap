@@ -8,8 +8,6 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_4 Kernel.native.spelling_loop0
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_4 Kernel.nbe.View.class
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_4 Kernel.nbe.View.delta_rank
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_4 Kernel.nbe.View.identity_levels_loop
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_4 Kernel.nbe.View.name
@@ -20,4 +18,6 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_4 Kernel.nbe.string_s
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_4 Kernel.nbe.string_schema.matches_schema.closure_5.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_4 Kernel.nbe.string_schema.supported.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleU32OptionShared0ArcDecl.call_once
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_4 Kernel.nested_key.same_level
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_4 Kernel.parse.Input.clique_complete
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_4 Kernel.parse.Input.dispatch_batch.closure_2.Insts.CoreOpsFunctionFnMutTupleUsizeMutexPairUsizeUsize.call_mut
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L000_4

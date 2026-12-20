@@ -29,7 +29,7 @@ pub(super) struct Scopes {
     imported: FxHashMap<u32, State>,
     /// Only `RealizationContext.realizeMapRef` cells can be read as a
     /// memo table. Keep their identities valid until their contexts retire.
-    memo_cells: FxHashMap<usize, State>,
+    memo_cells: FxHashMap<usize, (State, std::sync::Arc<()>)>,
     /// The import roots programs' `importModules` made, by their imports ([`ImportKey`]): kept for the process.
     import_roots: FxHashMap<ImportKey, Rc<Context>>,
     /// Lean's persistent `localRealizationCtxMap`, shared by every consumer of this environment.
@@ -95,6 +95,8 @@ impl Context {
 
 struct ContextSlot {
     id: usize,
+    /// The numeric slot can be reused after a rollback.
+    identity: std::sync::Arc<()>,
     expired: Rc<std::cell::RefCell<Vec<usize>>>,
 }
 
@@ -407,7 +409,7 @@ impl Scopes {
     pub(super) fn finish_initializers(&mut self, module: Name) { self.imported.remove(&module.0); }
     pub(super) fn end_module(&mut self) {
         self.objects.end_module();
-        self.memo_cells.retain(|_, v| v.ref_handle().ref_count() != 1);
+        self.memo_cells.retain(|_, (v, _)| v.ref_handle().ref_count() != 1);
         self.declared = None;
     }
     pub(super) fn forget_imported(&mut self) {
@@ -421,7 +423,7 @@ impl Scopes {
             let expired = std::mem::take(&mut *self.expired.borrow_mut());
             let any_expired = !expired.is_empty();
             if any_expired {
-                self.memo_cells.retain(|_, v| v.ref_handle().ref_count() != 1);
+                self.memo_cells.retain(|_, (v, _)| v.ref_handle().ref_count() != 1);
             }
             for &id in &expired {
                 self.lookups.retain(|k, _| k.0 != id);
@@ -707,7 +709,7 @@ fn freeze_context<C: Core>(rt: &mut Rt<H<C>>, env: super::Env<'_>, imported: boo
 fn register_context<C: Core>(rt: &mut Rt<H<C>>, context: impl FnOnce(ContextSlot) -> Context) -> Rc<Context> {
     let scopes = &mut rt.host.exts.realizations;
     let id = scopes.free_contexts.pop().unwrap_or(scopes.contexts.len() + 1);
-    let context = Rc::new(context(ContextSlot { id, expired: scopes.expired.clone() }));
+    let context = Rc::new(context(ContextSlot { id, identity: Default::default(), expired: scopes.expired.clone() }));
     if id <= scopes.contexts.len() {
         scopes.contexts[id - 1] = Rc::downgrade(&context);
     } else {
@@ -801,7 +803,7 @@ fn root_environment<C: Core>(rt: &mut Rt<H<C>>, context: &Rc<Context>, opts: Ref
     let is_module = super::header(rt, context.module)?.ref_handle().scalar_field::<u8>(8, 4) != 0;
     let saved = super::at_import_level(rt, context.module, is_module, State::from(saved))?.into_obj();
     let cell = Obj::<lean_rt::view::StRef<Any>>::unattached(map.clone()).erase();
-    rt.host.exts.realizations.memo_cells.insert(cell.borrow().addr(), State::of(cell.borrow()));
+    rt.host.exts.realizations.memo_cells.entry(cell.borrow().addr()).or_insert_with(|| (State::of(cell.borrow()), Default::default()));
     let realization = Obj::ctor(0, [saved, opts.to_owned(), cell], 0);
     let mut env = frozen_environment(rt, id, context.template.ref_handle(), epoch);
     env.set(5, some_obj(realization));
@@ -1349,7 +1351,7 @@ pub(super) fn initialize<C: Core>(rt: &mut Rt<H<C>>, module: Name, env: Ref<'_>)
         let saved = freeze(rt, super::Env::of(env.borrow())?, true)?;
         let opts = super::super::options::imported(rt)?.erase();
         let ref_ = Obj::<lean_rt::view::StRef<Any>>::unattached(map).erase();
-        rt.host.exts.realizations.memo_cells.insert(ref_.borrow().addr(), State::of(ref_.borrow()));
+        rt.host.exts.realizations.memo_cells.entry(ref_.borrow().addr()).or_insert_with(|| (State::of(ref_.borrow()), Default::default()));
         let ctx = State::from(Obj::ctor(0, [saved, opts, ref_], 0));
         rt.host.exts.realizations.imported.insert(module.0, ctx.clone());
         ctx
@@ -1407,7 +1409,7 @@ fn enable_after<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: Ref<'_>, result:
     let mut context = out.borrow().field(0).copy_ctor();
     context.set(0, saved);
     let cell = context.borrow().field(2);
-    rt.host.exts.realizations.memo_cells.insert(cell.addr(), State::of(cell));
+    rt.host.exts.realizations.memo_cells.entry(cell.addr()).or_insert_with(|| (State::of(cell), Default::default()));
     drop(out);
     let f = rt.host.fns.realization_helpers[3];
     let map = helper_obj(rt, f, [after.to_owned(), name.to_owned(), context])?;

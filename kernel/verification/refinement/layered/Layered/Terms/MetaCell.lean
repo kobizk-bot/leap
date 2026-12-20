@@ -188,6 +188,7 @@ structure CellMetaOK (L : verified_arena.Arena level_ast.Univ) (s : scope_backen
 
 /-- The saturated free-bound read of `Storage::meta_slow` is `Storage::free_slow`. -/
 theorem free_bound_lookup_expect {s : scope_backend.Storage} {e : U32} {p : scope_backend.PackedNode}
+    (hpwf : ArenaWF s.packed)
     (hc : arenaCell s.packed e.val = some p)
     (hsat : ¬ inlineFree p < scope_backend.FREE_SAT) :
     (do
@@ -196,9 +197,7 @@ theorem free_bound_lookup_expect {s : scope_backend.Storage} {e : U32} {p : scop
       scope_backend.Storage.free_slow s e := by
   unfold scope_backend.Storage.free_bound_lookup scope_backend.Storage.free_slow
   simp only [lift, bind_ok]
-  rw [show verified_arena.Arena.try_get scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord
-      s.packed (UScalar.cast .Usize e) = ok (some p) from
-    tryGet_of_arenaCell (by rw [cast_usize_val]; exact hc)]
+  rw [hpwf.try_packed_uncached_eq (UScalar.cast .Usize e), cast_usize_val, hc]
   simp only [bind_ok, inline_free_eq, hsat, ↓reduceIte]
   split
   · rfl
@@ -214,6 +213,7 @@ theorem free_bound_lookup_expect {s : scope_backend.Storage} {e : U32} {p : scop
 /-- `Storage::meta_slow` reads exact metadata from a cell whose fields encode it. -/
 theorem meta_slow_exact {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
     {e : U32} {p : scope_backend.PackedNode} {raw : RawTerm} {m : scope_backend.Meta}
+    (hpwf : ArenaWF s.packed) (hwwf : ArenaWF s.wide_masks)
     (hc : arenaCell s.packed e.val = some p)
     (hm : CellMetaOK L s e p raw) (h : scope_backend.Storage.meta_slow s e p = ok m) :
     MetaExact m raw ∧ (m.polymorphic = false → raw.LevelsOK (LevelClosedA (arenaCell L))) := by
@@ -227,7 +227,7 @@ theorem meta_slow_exact {L : verified_arena.Arena level_ast.Univ} {s : scope_bac
       rw [core.convert.num.FromU32U8.from_val_eq]
       exact hm.freeInline hlt
     · rename_i hsat
-      rw [free_bound_lookup_expect hc hsat] at hf
+      rw [free_bound_lookup_expect hpwf hc hsat] at hf
       obtain ⟨f', hf', hv, -⟩ := hm.freeSat hsat
       rw [hf'] at hf
       cases Result.ok_injective hf
@@ -247,7 +247,7 @@ theorem meta_slow_exact {L : verified_arena.Arena level_ast.Univ} {s : scope_bac
     simp only at h
     obtain ⟨w, hw', h⟩ := bind_eq_ok h
     obtain ⟨-, w0, hw0, hwv, -⟩ := hm.wideBound hmax
-    have hcw := arenaCell_of_index (a := s.wide_masks) hw'
+    have hcw := hwwf.arenaCell_of_wide_masks_uncached hw'
     rw [cast_usize_val, hw0] at hcw
     cases hcw
     exact ⟨meta_new_exact h hwv (MaskP.all _) hfv, hpoly true m (meta_new_poly h)⟩
@@ -273,7 +273,7 @@ theorem meta_slow_exact {L : verified_arena.Arena level_ast.Univ} {s : scope_bac
         cases Result.ok_injective hmt
         simp only [lift, bind_ok] at h
         obtain ⟨w, hw', h⟩ := bind_eq_ok h
-        have hcw := arenaCell_of_index (a := s.wide_masks) hw'
+        have hcw := hwwf.arenaCell_of_wide_masks_uncached hw'
         rw [cast_usize_val] at hcw
         refine ⟨meta_new_exact h ?_ ?_ hfv, hpoly true m (meta_new_poly h)⟩
         · rw [u16_to_u64_val]; exact hm.short hmax
@@ -286,12 +286,13 @@ theorem meta_slow_exact {L : verified_arena.Arena level_ast.Univ} {s : scope_bac
 theorem CellMetaOK.meta_at {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
     {e : U32} {p : scope_backend.PackedNode} {raw : RawTerm} {m : scope_backend.Meta}
     (hm : CellMetaOK L s e p raw)
+    (hpwf : ArenaWF s.packed) (hwwf : ArenaWF s.wide_masks)
     (hc : arenaCell s.packed e.val = some p) (h : scope_backend.Storage.meta_at s e = ok m) :
     MetaExact m raw ∧ (m.polymorphic = false → raw.LevelsOK (LevelClosedA (arenaCell L))) := by
   unfold scope_backend.Storage.meta_at at h
   simp only [lift, bind_ok] at h
   obtain ⟨p', hp', h⟩ := bind_eq_ok h
-  have hc' := arenaCell_of_index (a := s.packed) hp'
+  have hc' := hpwf.arenaCell_of_packed_uncached hp'
   rw [cast_usize_val, hc] at hc'
   cases hc'
   unfold scope_backend.Storage.meta_from_packed at h
@@ -312,8 +313,8 @@ theorem CellMetaOK.meta_at {L : verified_arena.Arena level_ast.Univ} {s : scope_
         · rw [hu] at hz; exact absurd hz u_all_wide
         · exact hmk'
         · exact absurd hz hnz
-    · exact meta_slow_exact hc hm h
-  · exact meta_slow_exact hc hm h
+    · exact meta_slow_exact hpwf hwwf hc hm h
+  · exact meta_slow_exact hpwf hwwf hc hm h
 
 
 /-! ### The saturated free-bound tail -/
@@ -818,7 +819,7 @@ theorem TermStoreOK.meta {L : verified_arena.Arena level_ast.Univ} {s : scope_ba
     MetaExact m raw ∧ (m.polymorphic = false → raw.LevelsOK (LevelClosedA (arenaCell L))) := by
   obtain ⟨x, hx⟩ := rawTermDenotes_cell hr
   obtain ⟨p, hp⟩ := termCell_packed hx
-  exact (h.cells e p raw hp hr).meta_at hp hm
+  exact (h.cells e p raw hp hr).meta_at h.store.packed h.store.wide_masks hp hm
 
 theorem TermStoreOK.exact {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
     (h : TermStoreOK L s) {e : U32} {m : scope_backend.Meta} {raw : RawTerm}

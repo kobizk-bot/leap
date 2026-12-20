@@ -4,20 +4,20 @@ module
 public import LeapRefinement.Host.Twin.Bodies.L029_0
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
-public import LeapRefinement.Host.Twin.Same.L002_0
-public import LeapRefinement.Host.Twin.Same.L002_6
-public import LeapRefinement.Host.Twin.Same.L003_7
-public import LeapRefinement.Host.Twin.Same.L004_8
-public import LeapRefinement.Host.Twin.Same.L005_0
-public import LeapRefinement.Host.Twin.Same.L005_5
+public import LeapRefinement.Host.Twin.Same.L004_2
+public import LeapRefinement.Host.Twin.Same.L005_1
+public import LeapRefinement.Host.Twin.Same.L007_2
 public import LeapRefinement.Host.Twin.Same.L011_0
-public import LeapRefinement.Host.Twin.Same.L013_0
-public import LeapRefinement.Host.Twin.Same.L014_0
-public import LeapRefinement.Host.Twin.Same.L015_1
-public import LeapRefinement.Host.Twin.Same.L022_0
+public import LeapRefinement.Host.Twin.Same.L012_1
+public import LeapRefinement.Host.Twin.Same.L014_1
+public import LeapRefinement.Host.Twin.Same.L015_0
+public import LeapRefinement.Host.Twin.Same.L016_0
+public import LeapRefinement.Host.Twin.Same.L021_0
+public import LeapRefinement.Host.Twin.Same.L023_0
+public import LeapRefinement.Host.Twin.Same.L023_1
 public import LeapRefinement.Host.Twin.Same.L025_0
 public import LeapRefinement.Host.Twin.Same.L025_1
-public import LeapRefinement.Host.Twin.Same.L026_0
+public import LeapRefinement.Host.Twin.Same.L025_2
 public import LeapRefinement.Host.Twin.Same.L026_1
 public import LeapRefinement.Host.Twin.Same.L027_0
 public import LeapRefinement.Host.Twin.Same.L028_0
@@ -26,11 +26,13 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-derive_same_for LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.Nested.check_zero_rank_inner_loop1
-derive_same_for LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.check_ctors
-derive_same_for LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.check_formers_and_domains
-derive_same_for LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.motive_infos_loop
-derive_same_for LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.recursor_rules_preserve_types
-derive_same_for LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.native.Verifier.op
-derive_same_for LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.parse.artifact.decls.read_blocks
+derive_same_for LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.Nested.zero_rank_nested_family
+derive_same_for LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.check_ctors_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.check_type_formers
+derive_same_for LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.minor_premises
+derive_same_for LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.motive_info
+derive_same_for LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.inductive.recursor_rules_preserve_types_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.native.Verifier.bitwise
+derive_same_for LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.native.Verifier.gcd
+derive_same_for LeapRefinement.Host.Twin.Bodies.L029_0 Kernel.parse.artifact.decls.read_blocks_loop
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L029_0

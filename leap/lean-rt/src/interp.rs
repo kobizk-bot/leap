@@ -1360,6 +1360,8 @@ pub struct Rt<H: Host> {
     /// The declarations with initializers (`IO Unit` ones and those giving a declaration's value), in the order stock
     /// Lean runs them.
     pub init_order: Vec<u32>,
+    /// Startup initializers completed in source order for another runtime using this function directory.
+    pub initialized_startup: Vec<u32>,
     /// Where each of the imported initializers [`crate::load::load`] listed in `init_order` comes from, in its order:
     /// its image's index and whether it is a regular `[init]` (not `[builtin_init]`). The host takes it with the
     /// order, to run the initializers of the images a program imports and keep the others for an import at run time.
@@ -1435,7 +1437,7 @@ pub(crate) fn observe_str_capi(addr: usize) {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { linked: Default::default(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), export_symbols: std::sync::Arc::new(FxHashMap::default()), inits: FxHashMap::default(), ir_dup_collisions: Vec::new(), extern_links: Vec::new(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Entries::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, fallback_native: FxHashMap::default(), prepared: None, taken: Default::default(), learning: None, directory_key: None, file_name_ptr: 0, file_name_observed: false, ref_undo_active: false, ref_undo_local_context: None, ref_undo: None, ref_undo_stack: Vec::new() }
+        Rt { linked: Default::default(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), export_symbols: std::sync::Arc::new(FxHashMap::default()), inits: FxHashMap::default(), ir_dup_collisions: Vec::new(), extern_links: Vec::new(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Entries::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), initialized_startup: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, fallback_native: FxHashMap::default(), prepared: None, taken: Default::default(), learning: None, directory_key: None, file_name_ptr: 0, file_name_observed: false, ref_undo_active: false, ref_undo_local_context: None, ref_undo: None, ref_undo_stack: Vec::new() }
     }
 
     /// Hide imported IR declarations and `@[export]` symbols belonging to images outside `in_scope`
@@ -1814,9 +1816,12 @@ impl<H: Host> Rt<H> {
     pub fn initialized_constants(&self, private: &[u32]) -> InitializedConstants {
         let imported = self.fns.imported_len();
         let values = self.entry.iter_non_slow(imported).filter_map(|(id, entry)| {
-            if private.contains(&(id as u32)) { return None; }
+            let f = id as u32;
+            if private.contains(&f) { return None; }
+            // A computed nullary declaration can cache this runtime's native handles.
+            if self.host.can_hold_local_handles() && !self.inits.contains_key(&f) { return None; }
             let value = self.initialized_value(id, entry)?;
-            Some((id as u32, self.fns[id].name_addr(), value))
+            Some((f, self.fns[id].name_addr(), value))
         }).collect();
         InitializedConstants { imported, directory_key: self.directory_key.clone(), values }
     }
@@ -3097,7 +3102,7 @@ impl<H: Host> Rt<H> {
         let mut failed = Vec::new();
         for f in std::mem::take(&mut self.init_order) {
             match self.run_init(f) {
-                Ok(Ok(())) => {}
+                Ok(Ok(())) => self.initialized_startup.push(f),
                 Ok(Err(e)) => failed.push(format!("{}: {}", self.name_of(f), Self::io_error_text(e.borrow()))),
                 Err(Trap(t)) => {
                     self.trapped_frames.clear();

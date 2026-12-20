@@ -9,9 +9,11 @@ public import LeapRefinement.Transfer.Twin.FixedInputReplay
 public import LeapRefinement.Transfer.Twin.ReadOnlyLoopReplay
 public import LeapRefinement.Transfer.Twin.NestedKeyReplay
 public import LeapRefinement.Host.Twin.Bodies.L000_0
-public import LeapRefinement.Host.Twin.Bodies.L007_3
+public import LeapRefinement.Host.Twin.Bodies.L000_6
+public import LeapRefinement.Host.Twin.Bodies.L007_4
 public import LeapRefinement.Host.Twin.Bodies.L008_1
-public import LeapRefinement.Host.Twin.Bodies.L009_0
+public import LeapRefinement.Host.Twin.Bodies.L008_2
+public import LeapRefinement.Host.Twin.Bodies.L009_1
 public import LeapRefinement.Host.Twin.Bodies.L010_0
 public import LeapRefinement.Host.Twin.Bodies.L011_0
 meta import LeapRefinement.Transfer.Derive
@@ -1596,10 +1598,10 @@ private theorem replay_directory_contains_src {owner : Option InputId}
     (backing : ∀ fm, m.flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
     DirTransfer owner
-      (Twin.Body.Kernel.storage.Map.contains_key.i2632023131.LeapRefinement.Host.Twin.Bodies.L000_0 m key)
+      (Twin.Body.Kernel.storage.Map.contains_key.i2632023131.LeapRefinement.Host.Twin.Bodies.L000_6 m key)
       (directoryContains m key) := by
   intro q rest out legal ran
-  rw [Twin.Body.Kernel.storage.Map.contains_key.i2632023131.LeapRefinement.Host.Twin.Bodies.L000_0.eq_body] at ran
+  rw [Twin.Body.Kernel.storage.Map.contains_key.i2632023131.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body] at ran
   unfold directoryContains storage.Map.contains_key
   obtain ⟨_, _, lookup, finish⟩ := body_bind_ok ran
   exact (Accessors.bind_ok_of (mapGet_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl backing legal lookup)).trans
@@ -1997,7 +1999,7 @@ private noncomputable def placeDirectoryNameBody {Arg Out : Unit → Type}
       (motive := Function.const _ (MBody pureSignature Unit Arg Out (DirectoryStop ⊕ DirectoryNext))) status
       (Function.const Unit ((MBody.lift (env.Environment.impl.decls s.env)).bind fun decls =>
         (MBody.ofBody
-          (Twin.Body.Kernel.storage.Map.contains_key.i2632023131.LeapRefinement.Host.Twin.Bodies.L000_0
+          (Twin.Body.Kernel.storage.Map.contains_key.i2632023131.LeapRefinement.Host.Twin.Bodies.L000_6
             decls actual)).bind fun present =>
           MBody.lift (recordDirectoryMember dir s reader rows reserved block tag group size address start index
             g available payload display actual generated present)))
@@ -2009,7 +2011,7 @@ private theorem place_directory_name_src {owner : Option InputId} {P : parse.Inp
       (Twin.Body.Kernel.parse.artifact.decls.check_relocation s display key)
       (parse.artifact.decls.check_relocation s display key))
     (contains : ∀ (s : parse.Input) key, P s → DirTransfer owner
-      (Twin.Body.Kernel.storage.Map.contains_key.i2632023131.LeapRefinement.Host.Twin.Bodies.L000_0
+      (Twin.Body.Kernel.storage.Map.contains_key.i2632023131.LeapRefinement.Host.Twin.Bodies.L000_6
         s.env.decls.deref key) (directoryContains s.env.decls.deref key))
     {Arg Out : Unit → Type} {calls : (c : Unit) → Arg c → Core pureSignature (Out c)}
     {dir : parse.artifact.decls.Directory} {s : parse.Input} {reader : parse.artifact.wire.Reader}
@@ -2105,7 +2107,7 @@ private theorem select_directory_member_src {owner : Option InputId} {P : parse.
       (Twin.Body.Kernel.parse.artifact.decls.check_relocation s display key)
       (parse.artifact.decls.check_relocation s display key))
     (contains : ∀ (s : parse.Input) key, P s → DirTransfer owner
-      (Twin.Body.Kernel.storage.Map.contains_key.i2632023131.LeapRefinement.Host.Twin.Bodies.L000_0
+      (Twin.Body.Kernel.storage.Map.contains_key.i2632023131.LeapRefinement.Host.Twin.Bodies.L000_6
         s.env.decls.deref key) (directoryContains s.env.decls.deref key))
     {Arg Out : Unit → Type} {calls : (c : Unit) → Arg c → Core pureSignature (Out c)}
     (prefixOf : ∀ c a q value rest, calls c a q = Result.ok (value, rest) → ∃ used, q = used ++ rest)
@@ -2210,7 +2212,7 @@ private theorem replay_directory_members_src {owner : Option InputId}
       (Twin.Body.Kernel.parse.artifact.decls.check_relocation s display key)
       (parse.artifact.decls.check_relocation s display key))
     (contains : ∀ (s : parse.Input) key, P s → DirTransfer owner
-      (Twin.Body.Kernel.storage.Map.contains_key.i2632023131.LeapRefinement.Host.Twin.Bodies.L000_0
+      (Twin.Body.Kernel.storage.Map.contains_key.i2632023131.LeapRefinement.Host.Twin.Bodies.L000_6
         s.env.decls.deref key) (directoryContains s.env.decls.deref key))
     {imports : Slice parse.artifact.InstalledRows} {dir : parse.artifact.decls.Directory}
     {input : parse.Input} {reader : parse.artifact.wire.Reader} {rows : parse.artifact.arena.Rows}

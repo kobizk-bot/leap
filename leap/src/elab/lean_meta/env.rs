@@ -3571,6 +3571,22 @@ fn supersede_staged<C: Core>(rt: &mut Rt<H<C>>, n: Name) -> R<()> {
     retire_binding(rt, n, &binding, Some(Box::new((index, d))))
 }
 
+/// Only the owner can promote handles into a permanent slot in place.
+fn retain_forms<C: Core>(rt: &mut Rt<H<C>>, mut forms: [Option<State>; 2]) -> R<[Option<State>; 2]> {
+    if rt.elab().m.st_ref().names.is_reader() {
+        for value in forms.iter_mut().flatten() {
+            *value = State::from(realize::owned(rt, value.ref_handle())?);
+        }
+    } else {
+        let mut previous = Ref::scalar(0);
+        for value in forms.iter().flatten() {
+            super::handles::make_lasting(&mut rt.host, value.ref_handle(), previous)?;
+            previous = value.ref_handle();
+        }
+    }
+    Ok(forms)
+}
+
 /// The installation of `n`, whose binding `binding` left: the environments that hold the binding keep its constant.
 fn retire_binding<C: Core>(
     rt: &mut Rt<H<C>>, n: Name, binding: &Binding, staged: Option<Box<(usize, crate::elab::decl::AuxDecl)>>,
@@ -3580,8 +3596,7 @@ fn retire_binding<C: Core>(
             Some(i) => retain_installed_constant(rt, i as usize),
             None => [constant_info(&mut rt.host, n), public_constant(&mut rt.host, n)],
         };
-        if let Some(ci) = &private { super::handles::make_lasting(&mut rt.host, ci.ref_handle(), Ref::scalar(0))?; }
-        if let Some(ci) = &public { super::handles::make_lasting(&mut rt.host, ci.ref_handle(), private.as_ref().map_or(Ref::scalar(0), State::ref_handle))?; }
+        let [private, public] = retain_forms(rt, [private, public])?;
         rt.host.exts.retired_bindings.keep(&binding.identity, RetiredConstant { forms: [private, public], staged });
     }
     rt.host.exts.public_axioms.remove(&n.0);
@@ -4149,8 +4164,7 @@ pub(super) fn retire_discarded<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], epoch
     for &n in names {
         let private = constant_info_in::<C, true>(&mut rt.host, n);
         let public = public_constant(&mut rt.host, n);
-        if let Some(ci) = &private { super::handles::make_lasting(&mut rt.host, ci.ref_handle(), Ref::scalar(0))?; }
-        if let Some(ci) = &public { super::handles::make_lasting(&mut rt.host, ci.ref_handle(), private.as_ref().map_or(Ref::scalar(0), State::ref_handle))?; }
+        let [private, public] = retain_forms(rt, [private, public])?;
         if private.is_some() || public.is_some() {
             rt.host.exts.discarded.entry(n.0).or_default().push((epoch, [private, public]));
         }
@@ -12546,13 +12560,39 @@ fn run_image_initializers<C: Core>(rt: &mut Rt<H<C>>, image: usize, env: Ref<'_>
     est_value_obj(rt, out.erase(), "the imported modules' initializers")?;
     let decls = Obj::<lean_rt::view::Array<lean::Name>>::array_of(inits.iter().map(|&f| rt.fns[f as usize].name().to_owned()));
     let runs = lean_rt::calls::inits_to_run(rt, env.to_owned(), opts, import, decls)?;
+    let mut completed = Vec::new();
     for (k, f) in inits.into_iter().enumerate() {
         if runs.borrow().get(k).is_none_or(|r| r.unbox() == 0) { continue; }
         if let Err(e) = rt.run_pending_init(f)? {
             return Ok(Err(e.into_raw()));
         }
+        completed.push(f);
     }
+    std::sync::Arc::make_mut(&mut rt.host.initialized_images).push((image, completed));
     Ok(Ok(()))
+}
+
+/// Recreate the imported initializer effects an owner runtime has already observed.
+/// The image and function IDs refer to the identical ordered import directory.
+pub(in crate::elab::lean_meta) fn replay_image_initializers<C: Core>(rt: &mut Rt<H<C>>, image: usize, completed: &[u32]) -> Result<(), String> {
+    let inits = rt.host.pending_inits.remove(&image)
+        .ok_or_else(|| format!("command reader has no pending initializers for image {image}"))?;
+    if completed.iter().any(|f| !inits.contains(f)) {
+        return Err(format!("command reader has different initializers for image {image}"));
+    }
+    let name = rt.host.im.module_name(image);
+    let names = Obj::<lean_rt::view::Array<lean::Name>>::array_of(std::iter::once(name.to_owned()));
+    let out = lean_rt::calls::mark_mod_inits_run(rt, names.borrow(), Erased).map_err(|Trap(t)| t)?;
+    est_value_obj(rt, out.erase(), "the imported modules' initializers").map_err(|Trap(t)| t)?;
+    for &f in completed {
+        match rt.run_pending_init(f) {
+            Ok(Ok(())) => {}
+            Ok(Err(_)) => return Err(format!("command reader initializer {} returned an IO error", rt.name_of(f))),
+            Err(Trap(t)) => return Err(format!("command reader initializer {} failed: {t}", rt.name_of(f))),
+        }
+    }
+    std::sync::Arc::make_mut(&mut rt.host.initialized_images).push((image, completed.to_vec()));
+    Ok(())
 }
 
 /// Whether `n` has a regular `[init]` initializer in `env` (borrowed): `getRegularInitFnNameFor?`.

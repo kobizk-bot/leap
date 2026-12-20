@@ -1027,16 +1027,22 @@ impl Objects {
                                 !st.ex.has_fvar(Expr(id)) && !st.ex.has_any_mvar(Expr(id))
                             } else { !st.lv.has_mvar(Level(id)) };
                             if closed {
-                                // Publication owns a persistent handle. The live handle keeps its slot and projected fields.
-                                let output = if kind == K_EXPR {
+                                // A reader's own persistent segment also expires at job end.
+                                // Preserve handles only for the published prefix. Represent a
+                                // private term by Lean constructors, just like an open term.
+                                let stable = if kind == K_EXPR {
                                     let e = st.persist(Expr(id)).expect("a closed expression");
-                                    expr(&mut rt.host, e)
+                                    st.ex.is_stable(e).then_some(e.0)
                                 } else {
                                     let l = st.lv.persist(Level(id)).expect("a closed level");
-                                    level(&mut rt.host, l).erase()
+                                    st.lv.is_stable(l).then_some(l.0)
                                 };
-                                values.insert(key, Out::DoneStable(output));
-                                continue;
+                                if let Some(id) = stable {
+                                    let output = if kind == K_EXPR { expr(&mut rt.host, Expr(id)) }
+                                        else { level(&mut rt.host, Level(id)).erase() };
+                                    values.insert(key, Out::DoneStable(output));
+                                    continue;
+                                }
                             }
                             let t = case_tag(rt, o)?;
                             let n = if kind == K_EXPR { [1, 1, 1, 1, 2, 2, 3, 3, 4, 1, 2, 3][t] }

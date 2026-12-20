@@ -13,10 +13,8 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, OnceLock},
 };
 
-// Isolated lookups should decode only a small run of neighboring records.
-const PAGE: usize = 64;
-// Group page slots into lazily allocated super-blocks (4,096 records each) so
-// large mapped bases do not allocate an eager flat OnceLock array per 64 records.
+// Group page slots into lazily allocated super-blocks (64 pages each) so
+// large mapped bases do not allocate an eager flat OnceLock array for every page.
 const SUPER_PAGES: usize = 64;
 struct Residents<T> {
     bytes: usize,
@@ -56,6 +54,7 @@ impl<T> Pages<T> {
         self.cache.get(i)
     }
     /// Decode record `i` directly from the image without populating the page cache.
+    #[inline(always)]
     pub(crate) fn decode_uncached(&self, i: usize) -> T
     where
         T: PageRecord,
@@ -76,7 +75,7 @@ impl<T> Pages<T> {
     /// The same sequence over a decode cache of its own, empty.
     pub(crate) fn renewed(&self) -> Self {
         let c = &self.cache;
-        Self { cache: Arc::new(Cache::new(Arc::clone(&c.image), c.len)) }
+        Self { cache: Arc::new(Cache::new_empty(Arc::clone(&c.image), c.len, c.num_pages)) }
     }
     /// Whether another handle reads through this decode cache.
     pub(crate) fn is_shared(&self) -> bool {
@@ -92,8 +91,14 @@ impl<T> Pages<T> {
 }
 
 impl<T> Cache<T> {
-    fn new(image: Arc<Image>, len: usize) -> Self {
-        let num_pages = len.div_ceil(PAGE);
+    fn new(image: Arc<Image>, len: usize) -> Self
+    where
+        T: PageRecord,
+    {
+        let num_pages = len.div_ceil(T::PAGE);
+        Self::new_empty(image, len, num_pages)
+    }
+    fn new_empty(image: Arc<Image>, len: usize, num_pages: usize) -> Self {
         let num_super = num_pages.div_ceil(SUPER_PAGES);
         Self {
             image,
@@ -114,7 +119,7 @@ impl<T> Cache<T> {
     where
         T: PageRecord,
     {
-        let page = i / PAGE;
+        let page = i / T::PAGE;
         let super_idx = page / SUPER_PAGES;
         let sub_idx = page % SUPER_PAGES;
         let sub = self.cache[super_idx].get_or_init(|| {
@@ -123,8 +128,9 @@ impl<T> Cache<T> {
             (0..count).map(|_| OnceLock::new()).collect()
         });
         let values = sub[sub_idx].get_or_init(|| self.decode_page(page));
-        &values[i % PAGE]
+        &values[i % T::PAGE]
     }
+    #[inline(always)]
     fn decode_uncached(&self, i: usize) -> T
     where
         T: PageRecord,
@@ -143,8 +149,8 @@ impl<T> Cache<T> {
         if let Some(values) = parked {
             return values;
         }
-        let start = page * PAGE;
-        let end = (start + PAGE).min(self.len);
+        let start = page * T::PAGE;
+        let end = (start + T::PAGE).min(self.len);
         let mut values = Vec::with_capacity(end - start);
         for i in start..end {
             values.push(T::decode(&self.image, i));

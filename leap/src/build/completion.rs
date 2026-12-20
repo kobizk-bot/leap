@@ -53,29 +53,28 @@ impl<T> CommandQueue<T> {
 
 /// Opening a reader links the module's imports and publishes their first
 /// extension versions. A small or mostly serial file rarely recovers that
-/// cost. Count only lints with a successor they could have overlapped.
-/// Once admitted, the same reader serves the rest of the module.
+/// cost. Estimate work from the source span of commands whose linters
+/// could overlap their successor. A kernel reply arriving during info
+/// conversion must not affect the decision.
 #[derive(Default)]
 pub(super) struct LintAdmission {
-    local: std::time::Duration,
+    local: usize,
     admitted: bool,
     retry: usize,
     skipped: usize,
 }
 
 impl LintAdmission {
-    pub(super) fn observe(&mut self, work: std::time::Duration) {
+    pub(super) fn observe(&mut self, work: usize) {
         self.local += work;
     }
 
     pub(super) fn admit(&mut self, consumed: usize, total: usize) -> bool {
-        // Allow a tenth of the eligible work for startup (about 100 ms
-        // over a large import set). Require both an observed sample and
-        // that much work left, extrapolating by source bytes.
-        const WORK: std::time::Duration = std::time::Duration::from_secs(1);
+        // Require a substantial eligible prefix and at least as much
+        // projected work in the rest of the module.
+        const WORK: usize = 32 << 10;
         if !self.admitted && self.local >= WORK && consumed != 0
-            && self.local.as_micros() * total.saturating_sub(consumed) as u128
-                >= WORK.as_micros() * consumed as u128
+            && self.local as u128 * total.saturating_sub(consumed) as u128 >= WORK as u128 * consumed as u128
         {
             self.admitted = true;
         }
@@ -99,19 +98,18 @@ impl LintAdmission {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     #[test]
     fn opening_a_reader_needs_work_on_both_sides_of_the_boundary() {
         let mut admission = LintAdmission::default();
-        admission.observe(Duration::from_millis(10));
-        assert!(!admission.admit(1, 1000));
-        admission.observe(Duration::from_secs(1));
-        assert!(!admission.admit(990, 1000));
+        admission.observe(1024);
+        assert!(!admission.admit(1024, 1 << 20));
+        admission.observe(32 << 10);
+        assert!(!admission.admit(100_000, 101_000));
         let mut long = LintAdmission::default();
-        long.observe(Duration::from_secs(2));
-        assert!(long.admit(300, 1000));
-        assert!(long.admit(999, 1000));
+        long.observe(64 << 10);
+        assert!(long.admit(80_000, 200_000));
+        assert!(long.admit(199_999, 200_000));
     }
 
     #[test]
