@@ -569,19 +569,7 @@ fn download_from(server: &str, key: &Hash, cache: &Path, derived: Option<&Depend
         let mut entries = Vec::new();
         let mut bytes = 0;
         if !had {
-            // Each pack in a directory of its own, and no artifact in two of them.
-            let mut seen = std::collections::HashSet::new();
-            for (i, id) in manifest.packs.iter().enumerate() {
-                if !is_sha256(id) { return Err(format!("{url}: a pack not named by a SHA-256: {id}")); }
-                let pack_url = format!("{server}/{}", pack_path(id));
-                let root = staging.join(format!("pack-{i}"));
-                let (files, pack_bytes) = stream_pack(&pack_url, id, &staging, &root, Role::Artifacts, progress)?;
-                for a in stage_pack(files, &pack_url, &root, server)? {
-                    if !seen.insert(a.hash) { return Err(format!("{url}: artifact {} in two packs", crate::artifact::hex(&a.hash))); }
-                    artifacts.push(a);
-                }
-                bytes += pack_bytes;
-            }
+            (artifacts, bytes) = stage_packs(server, &url, &manifest, &staging, progress)?;
             // The index entries, which the manifest holds, each of an entry's form, under its key.
             let index = staging.join("files/index");
             std::fs::create_dir_all(&index).map_err(|e| format!("{}: {e}", index.display()))?;
@@ -634,6 +622,155 @@ fn download_from(server: &str, key: &Hash, cache: &Path, derived: Option<&Depend
             Err(e)
         }
     }
+}
+
+/// The packs of the manifest `manifest` (at `url` on the server directory `server`) staged in `staging`, each in a
+/// directory of its own and checked against its SHA-256, no artifact in two of them: their artifacts and size.
+fn stage_packs(server: &str, url: &str, manifest: &Manifest, staging: &Path, progress: bool) -> Result<(Vec<StagedArtifact>, u64), String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut artifacts = Vec::new();
+    let mut bytes = 0;
+    for (i, id) in manifest.packs.iter().enumerate() {
+        if !is_sha256(id) { return Err(format!("{url}: a pack not named by a SHA-256: {id}")); }
+        let pack_url = format!("{server}/{}", pack_path(id));
+        let root = staging.join(format!("pack-{i}"));
+        let (files, pack_bytes) = stream_pack(&pack_url, id, staging, &root, Role::Artifacts, progress)?;
+        for a in stage_pack(files, &pack_url, &root, server)? {
+            if !seen.insert(a.hash) { return Err(format!("{url}: artifact {} in two packs", crate::artifact::hex(&a.hash))); }
+            artifacts.push(a);
+        }
+        bytes += pack_bytes;
+    }
+    Ok((artifacts, bytes))
+}
+
+/// A published build of a binary that `leap cache get --baseline=ID` takes the dependencies of
+/// (`FORMAT/producers/ID.json` on the server, written with each release and nightly build of main): its build identity,
+/// which ID is, its toolchain set's key and its Lean core (`leap-elab cache-identity`). Its baseline manifests are under
+/// [`baseline_key`]s, apart from the manifests a binary takes under its own keys.
+#[derive(serde::Deserialize)]
+pub(crate) struct Producer {
+    #[serde(rename = "buildId")]
+    pub build_id: String,
+    #[serde(rename = "baseKey")]
+    pub base_key: String,
+    #[serde(rename = "coreId")]
+    pub core_id: String,
+}
+
+impl Producer {
+    /// The key of the producer's baseline manifest of package `package` ([`baseline_key`]) for a workspace pinning
+    /// `pins`, of its modules `modules`.
+    pub(crate) fn key(&self, pins: &[(String, String)], package: &str, rev: &str, modules: &[BaselineModule]) -> Result<Hash, String> {
+        let base = crate::artifact::of_hex(&self.base_key).ok().filter(|b| crate::artifact::hex(b) == self.base_key)
+            .ok_or_else(|| format!("producer {}: a base key not in hex: {}", self.build_id, self.base_key))?;
+        Ok(baseline_key(&self.build_id, &base, pins, package, rev, modules))
+    }
+}
+
+/// A module of a baseline's package ([`baseline_key`]): its name, its Lake settings as the plan has them, and the
+/// fingerprint of the native libraries it takes (empty when it takes none).
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
+pub(crate) struct BaselineModule {
+    pub name: String,
+    pub settings: String,
+    pub native: String,
+}
+
+/// The key of a baseline manifest (`FORMAT/baselines/KEY.json.zst`, [`baseline_path`]): of the producer of build
+/// identity `build_id` over the toolchain set `base`, a workspace pinning the git packages `pins` (name and revision:
+/// those it overrides too), and package `package` at revision `rev` with its modules of the workspace's plan `modules`,
+/// each with its settings and native fingerprint. Each field is length-prefixed and each list counted, pins and
+/// modules sorted, so that equal keys are of equal inputs (release/cache-key.py `--baseline` computes it too).
+pub(crate) fn baseline_key(build_id: &str, base: &Hash, pins: &[(String, String)], package: &str, rev: &str, modules: &[BaselineModule]) -> Hash {
+    let mut h = blake3::Hasher::new_derive_key("leap dependency baseline v1");
+    let field = |h: &mut blake3::Hasher, bytes: &[u8]| { h.update(&(bytes.len() as u64).to_le_bytes()); h.update(bytes); };
+    field(&mut h, build_id.as_bytes());
+    h.update(base);
+    let mut pins = pins.to_vec();
+    pins.sort();
+    h.update(&(pins.len() as u64).to_le_bytes());
+    for (name, rev) in &pins { field(&mut h, name.as_bytes()); field(&mut h, rev.as_bytes()); }
+    field(&mut h, package.as_bytes());
+    field(&mut h, rev.as_bytes());
+    let mut modules: Vec<&BaselineModule> = modules.iter().collect();
+    modules.sort_by(|a, b| a.name.cmp(&b.name));
+    h.update(&(modules.len() as u64).to_le_bytes());
+    for m in modules {
+        field(&mut h, m.name.as_bytes());
+        field(&mut h, m.settings.as_bytes());
+        field(&mut h, m.native.as_bytes());
+    }
+    *h.finalize().as_bytes()
+}
+
+/// The path on the server of the baseline manifest of `key`: `FORMAT/baselines/KEY.json.zst`, apart from the manifests
+/// a binary takes under its own keys.
+pub(crate) fn baseline_path(key: &Hash) -> String {
+    format!("{}/baselines/{}.json.zst", crate::artifact::hex(&crate::artifact::toolchain()), crate::artifact::hex(key))
+}
+
+/// The baseline manifest `manifest` of `key` into `out` (`OUT/FORMAT/baselines/KEY.json.zst`): its packs alone, no index
+/// entry and nothing derived. Refused when `out` has one.
+pub(crate) fn write_baseline(key: &Hash, packs: Vec<String>, out: &Path) -> Result<PathBuf, String> {
+    let path = out.join(baseline_path(key));
+    let dir = path.parent().expect("the baselines' directory");
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let manifest = Manifest { packs, index: Default::default(), derived: None };
+    let staging = path.with_extension(format!("zst.{}.tmp", std::process::id()));
+    let bytes = zstd::encode_all(&serde_json::to_vec(&manifest).expect("a manifest")[..], 19).map_err(|e| format!("{}: {e}", staging.display()))?;
+    std::fs::write(&staging, bytes).map_err(|e| format!("{}: {e}", staging.display()))?;
+    if !put(&staging, &path)? { return Err(format!("{}: packed already", path.display())); }
+    Ok(path)
+}
+
+/// The producer `id` on the server ([`Producer`]), its metadata staged beside the user's cache `cache`.
+pub(crate) fn producer(id: &str, cache: &Path) -> Result<Producer, String> {
+    let named = !id.is_empty() && !id.starts_with('.') && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
+    if !named { return Err(format!("a producer not named by a build identity: {id}")); }
+    let url = format!("{}/{}/producers/{id}.json", url(), crate::artifact::hex(&crate::artifact::toolchain()));
+    let staging = tempdir(cache, "producer")?;
+    let path = staging.join("producer.json");
+    let result = match fetch(&url, &path, false) {
+        Ok(true) => std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
+            .and_then(|bytes| serde_json::from_slice::<Producer>(&bytes).map_err(|e| format!("{url}: {e}"))),
+        Ok(false) => Err(format!("{url}: the server has no producer {id} of this binary's artifact format")),
+        Err(e) => Err(e),
+    };
+    let _ = std::fs::remove_dir_all(&staging);
+    let producer = result?;
+    if producer.build_id != id { return Err(format!("{url}: the metadata of producer {}", producer.build_id)); }
+    Ok(producer)
+}
+
+/// The artifacts of the server's baseline manifest of `key` ([`baseline_path`]) of the modules `select` takes, checked against their hashes and moved
+/// into the user's cache `cache` (`store`, content-addressed, with the records of partial ones), each with the module
+/// its header names: none when the server has no manifest of the key. Refused when it holds two artifacts of a module
+/// taken. Its index entries, of the binary that built it, and its other artifacts are not taken.
+pub(crate) fn fetch_artifacts(key: &Hash, cache: &Path, select: impl Fn(&str) -> bool, progress: bool) -> Result<Option<Vec<(String, Hash)>>, String> {
+    let server = url();
+    let url = format!("{server}/{}", baseline_path(key));
+    remove_abandoned_downloads(cache);
+    let staging = tempdir(cache, "download")?;
+    leap_sys::process::remove_dir_at_exit(staging.clone());
+    let result = (|| {
+        let compressed = staging.join("manifest.json.zst");
+        if !fetch(&url, &compressed, false)? { return Ok(None); }
+        let file = std::fs::File::open(&compressed).map_err(|e| format!("{}: {e}", compressed.display()))?;
+        let decoder = zstd::stream::read::Decoder::new(file).map_err(|e| format!("{url}: {e}"))?;
+        let manifest: Manifest = serde_json::from_reader(std::io::BufReader::new(decoder)).map_err(|e| format!("{url}: {e}"))?;
+        if !manifest.index.is_empty() || manifest.derived.is_some() { return Err(format!("{url}: not a baseline manifest of packs alone")); }
+        let (artifacts, _) = stage_packs(&server, &url, &manifest, &staging, progress)?;
+        let selected: Vec<StagedArtifact> = artifacts.into_iter().filter(|a| select(&a.module)).collect();
+        let mut modules = std::collections::HashSet::new();
+        if let Some(a) = selected.iter().find(|a| !modules.insert(a.module.as_str())) {
+            return Err(format!("{url}: two artifacts of module {}", a.module));
+        }
+        move_artifacts(&selected, &url, cache)?;
+        Ok(Some(selected.into_iter().map(|a| (a.module, a.hash)).collect()))
+    })();
+    let _ = std::fs::remove_dir_all(&staging);
+    result
 }
 
 /// Whether `name` is a SHA-256 in lowercase hex, as packs are named.
@@ -1074,6 +1211,9 @@ fn tempdir(dir: &Path, what: &str) -> Result<PathBuf, String> {
 pub(super) mod tests {
     use super::*;
 
+    /// [`baseline_key`] of `a_baseline_key_is_of_its_inputs`'s inputs.
+    const BASELINE_KEY_VECTOR: &str = "675836fe22c37b19d45bad1e8d5700941a7b4c5c3eaeb93127a446fe98694ec3";
+
     /// A download from `server` admitted with every module its artifacts are of and every index key it stages.
     fn get_from(server: &str, key: &Hash, cache: &Path, derived: bool, downloading: impl FnOnce()) -> Result<Got, String> {
         let none = DependencyGraph(Vec::new());
@@ -1268,6 +1408,20 @@ pub(super) mod tests {
     /// A workspace of the fixture's set, `B` alone, and one of no dependency module.
     fn set_graph() -> DependencyGraph { DependencyGraph(vec![("B".into(), vec![])]) }
     fn other_graph() -> DependencyGraph { DependencyGraph(vec![]) }
+
+    /// A baseline key of fixed inputs: release/cache-key.py `--baseline` computes the same (deferred-tier.sh checks it).
+    #[test]
+    fn a_baseline_key_is_of_its_inputs() {
+        let modules = [BaselineModule { name: "B".into(), settings: "[]".into(), native: String::new() },
+            BaselineModule { name: "A".into(), settings: "{}".into(), native: "n".into() }];
+        let pins = [("dep".to_string(), "2".repeat(40)), ("base".to_string(), "1".repeat(40))];
+        let key = baseline_key("build", &[7; 32], &pins, "dep", &"2".repeat(40), &modules);
+        assert_eq!(crate::artifact::hex(&key), BASELINE_KEY_VECTOR);
+        let reordered = [modules[1].clone(), modules[0].clone()];
+        assert_eq!(baseline_key("build", &[7; 32], &[pins[1].clone(), pins[0].clone()], "dep", &"2".repeat(40), &reordered), key);
+        assert_ne!(baseline_key("build", &[7; 32], &pins, "dep", &"2".repeat(40), &modules[..1]), key);
+        assert_ne!(baseline_key("build", &[7; 32], &pins[..1], "dep", &"2".repeat(40), &modules), key);
+    }
 
     /// The closure of roots: the modules they import, transitively, and themselves, and no other.
     #[test]
