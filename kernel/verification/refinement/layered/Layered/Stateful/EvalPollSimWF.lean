@@ -355,10 +355,18 @@ private meta partial def proveTEUCWith (hypsRef : IO.Ref (Option (Array (Expr ×
       if let some (_, hlN, hrN) := tyN.eq? then
         if hlN == lN && hrN == rN then return some e
         if hlN == rN && hrN == lN then return some (← mkEqSymm e)
+  -- An equation between values of another type, such as a run hypothesis `MBody.evalWith … = ok …`, cannot prove
+  -- an equation goal; comparing its sides with the goal's would only fail, at the size of the run.
+  let sameType (ty : Expr) : MetaM Bool := do
+    match goal.eq?, ty.eq? with
+    | some (α, _, _), some (hα, _, _) => withReducible (isDefEq hα α)
+    | _, _ => return true
   for (e, ty, _) in hyps do
+    unless ← sameType ty do continue
     if ← withReducible (isDefEq ty goal) then return some e
   if let some (_, l, r) := goal.eq? then
     for (e, ty, _) in hyps do
+      unless ← sameType ty do continue
       if let some (_, hl, hr) := ty.eq? then
         if (← withReducible (isDefEq hl l)) && (← withReducible (isDefEq hr r)) then
           return some e
