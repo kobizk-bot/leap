@@ -1679,6 +1679,83 @@ mod tests {
         m.xcache_put_relevant(goal, &[], &Some(Cached { expr: dag, num_mvars: 0, lparams: vec![] }), 1, 0, &deps).unwrap();
         assert_eq!(m.xcache_get_relevant(goal, &[]).unwrap().flatten().unwrap().expr, dag);
     }
+
+    #[test]
+    fn dag_answer_roundtrip_covers_all_compound_kinds_and_vars() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let (fn_f, fn_s, fn_goal, n_x, n_y, n_z) = (m.n("f"), m.n("S"), m.n("Goal"), m.n("x"), m.n("y"), m.n("z"));
+        let u = m.new_lmvar();
+        let u2 = m.new_lmvar();
+        let sort_u = m.st.sort(u);
+        let sort_u2 = m.st.sort(u2);
+        let e_fv1 = m.push_local(n_x, sort_u, None, BI::Default, false);
+        let e_fv2 = m.push_local(n_x, sort_u2, None, BI::Default, false);
+
+        let build = |m: &mut Meta, fv: Expr, lv: Level| {
+            let f = m.st.cnst(fn_f, &[lv]);
+            let sort_l = m.st.sort(lv);
+            let nat = m.st.nat_lit(42);
+            let b0 = m.st.bvar(0);
+            let shared_app = m.st.app(f, fv);
+            let shared_proj = m.st.proj(fn_s, 1, shared_app);
+            let lam_body = m.st.app(shared_proj, b0);
+            let shared_lam = m.st.lam(n_y, BI::Implicit, sort_l, lam_body);
+            let pi_body = m.st.app(shared_lam, b0);
+            let shared_pi = m.st.pi(n_z, BI::Inst, shared_proj, pi_body);
+            let let_body = m.st.app(shared_lam, nat);
+            let shared_let = m.st.mk(E::Let(n_y, shared_pi, shared_app, let_body, true));
+            // Share all five compound kinds in a diamond past TREE_ANSWER_BUDGET.
+            let mut acc = shared_let;
+            for _ in 0..8 {
+                let p = m.st.proj(fn_s, 0, acc);
+                let pa = m.st.app(p, acc);
+                let l = m.st.lam(n_y, BI::Default, shared_pi, pa);
+                let ab = m.st.app(acc, b0);
+                acc = m.st.mk(E::Let(n_z, shared_pi, l, ab, false));
+            }
+            acc
+        };
+
+        let g1 = m.st.cnst(fn_goal, &[u]);
+        let g2 = m.st.cnst(fn_goal, &[u2]);
+        let goal1 = m.st.app(g1, e_fv1);
+        let goal2 = m.st.app(g2, e_fv2);
+        let key1 = m.xkey(goal1, &[], false).unwrap();
+        let key2 = m.xkey(goal2, &[], false).unwrap();
+        let ans_expr1 = build(&mut m, e_fv1, u);
+        let ans_expr2 = build(&mut m, e_fv2, u2);
+        let ans = m.serialize_answer(&key1, &Some(Cached { expr: ans_expr1, num_mvars: 0, lparams: vec![] }), 1)
+            .expect("compound DAG answer should serialize")
+            .expect("Some answer");
+        assert!(ans.dag, "shared compound DAG should exceed TREE_ANSWER_BUDGET and use DAG encoding");
+        assert!(ans.expr.contains(&ANSWER_REF), "DAG encoding should emit ANSWER_REF back-references");
+        assert_eq!(m.deser_xanswer(&ans, &key1.vars, &key1.lvars), ans_expr1);
+        assert_eq!(m.deser_xanswer(&ans, &key2.vars, &key2.lvars), ans_expr2);
+        m.xcache_put(key1, &Some(Cached { expr: ans_expr1, num_mvars: 0, lparams: vec![] }));
+        assert_eq!(m.xcache_get(&key2).flatten().unwrap().expr, ans_expr2);
+
+        // Verify `ser` and `ser_answer` emit identical tokens for a tree without sharing across all supported kinds.
+        let tree = {
+            let f1 = m.st.cnst(fn_f, &[u]);
+            let f2 = m.st.cnst(fn_s, &[]);
+            let b0 = m.st.bvar(0);
+            let n7 = m.st.nat_lit(7);
+            let a = m.st.app(f1, e_fv1);
+            let p = m.st.proj(fn_s, 2, f2);
+            let l = m.st.lam(n_y, BI::Default, sort_u, b0);
+            let pi = m.st.pi(n_z, BI::StrictImplicit, n7, b0);
+            let la = m.st.app(l, a);
+            m.st.mk(E::Let(n_y, pi, p, la, false))
+        };
+        let (mut t1, mut v1, mut lv1) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut t2, mut v2, mut lv2) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut seen, mut next_id) = (FxHashMap::default(), 0u32);
+        assert!(m.ser(tree, &mut t1, &mut v1, &mut lv1, MAX_KEY_TOKENS).is_some());
+        assert!(m.ser_answer(tree, &mut t2, &mut v2, &mut lv2, MAX_KEY_TOKENS, &mut seen, &mut next_id).is_some());
+        assert_eq!(t1, t2);
+        assert_eq!(v1, v2);
+        assert_eq!(lv1, lv2);
+    }
 }
 
 #[cfg(test)]
