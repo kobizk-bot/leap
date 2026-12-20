@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- What a top package's build derived from its dependency set travels as a pack of the kernel image and one of the snapshot, without the startup caches, and enters a user's cache only for the dependency set the user's own workspace makes of the package's modules, from their sources and the artifacts it took under its own keys, and only when it loads over that set: a kernel image made over it serves a workspace of part of the set only when that workspace imports one of the package's modules.
+- On a full disk, `bundle-programs` and dependency-set writes report the failed path and clean up incomplete copies and temporary sets (#232).
+- A warm incremental build no longer aborts with `refusing to import uncommitted kernel section` when the kernel process is restarted after elaboration has begun (#242).
+- Large incremental builds restore cached modules faster (eliminating repeated `.oleap` verification, redundant kernel freezes, and quadratic visibility/instance scans) and report throttled progress during long restore and dependency-kernel replay phases (#229).
+- Incremental builds after a leaf edit in a large workspace start and finish faster (#265).
+
+## 4.36-0.12
+
 - The leap cache holds a package's build by a binary as a manifest of its index entries, which names the packs of its artifacts and of what its build derived from the dependency set; packs are named by their content, so that a release whose build makes the same artifacts as an earlier one's publishes no packs of them again. A get takes the derived pack of the workspace's top package apart, also after a get for another workspace took the package.
 - Incremental builds reusing a cached workspace kernel image no longer abort with `module … is entered already` when the target set changes and a selected module already in the image falls outside the initial workspace prefix.
 - Fully cached and partial cached builds preserve `olean` and transitive `onStandIns` provenance in `status.jsonl` consistently with fresh builds, so a fully cached mixed build also reports the count of modules from stock `.olean` files.
@@ -11,7 +19,6 @@
 - The language server reports startup failures to the editor when a kernel worker dies, a cached module is incomplete, or the server cannot save its dependency set.
 - A kernel image of dependencies is taken only as its own binary made it and only over the dependency set it replays, its modules' artifacts as well as their kernel sections: one of another binary, or of a set whose modules' data or import flags differ, is made again rather than reused, also by the language server.
 - `inst.op_spec` theorems and `reduceBEq`/`reduceOrd` work for `deriving BEq`/`Ord` instances of imported modules.
-- On a full disk, `bundle-programs` and dependency-set writes report the failed path and clean up incomplete copies and temporary sets (#232).
 
 ## 4.36-0.11
 
