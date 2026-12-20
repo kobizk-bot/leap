@@ -101,10 +101,28 @@ pub(crate) enum NameComponent<'a> {
     Num(u64),
 }
 
+/// Only the empty reservations survive a reader's job. All indices,
+/// including cached name hashes, are relative to one published prefix.
+#[derive(Default)]
+pub(crate) struct NameBuffers {
+    nodes: MapVec<BNode>,
+    depth: MapVec<u32>,
+    syms: StrTable,
+}
+
+impl Names {
+    pub(crate) fn into_buffers(mut self) -> NameBuffers {
+        self.nodes.truncate(0);
+        self.depth.truncate(0);
+        self.syms.truncate(0);
+        NameBuffers { nodes: self.nodes, depth: self.depth, syms: self.syms }
+    }
+}
+
 impl PublishedNames {
     /// All ids up to this boundary are identical in both runtimes. Later
     /// interning happens in a private suffix, even if the owner kept growing.
-    pub(crate) fn branch(self) -> Names {
+    pub(crate) fn branch(self, buffers: NameBuffers) -> Names {
         Names {
             base: self.base.clone(),
             zygote_map: self.zygote_map.clone(),
@@ -112,7 +130,14 @@ impl PublishedNames {
             first_name: self.nodes.as_slice().len(),
             first_symbol: self.symbols,
             prefix: Some(Box::new(self)),
-            ..Names::default()
+            nodes: buffers.nodes,
+            depth: buffers.depth,
+            syms: buffers.syms,
+            map: Default::default(),
+            str_map: Default::default(),
+            of_map: Default::default(),
+            zygote_lean_hashes: Default::default(),
+            lean_hashes: Default::default(),
         }
     }
 
@@ -1214,7 +1239,7 @@ mod publication_tests {
         let second = names.of("Second.later");
         let later = names.publish();
         let work = std::thread::spawn(move || {
-            let mut reader = shared.branch();
+            let mut reader = shared.branch(Default::default());
             assert_eq!(reader.prefix_fingerprint(reader.len()), expected);
             assert_eq!(reader.of("Base.Name"), base);
             assert_eq!(reader.find_str(reader.prefix(first), "item"), Some(first));
@@ -1229,7 +1254,7 @@ mod publication_tests {
             assert_eq!(reader.num(first, 9), nested);
             for i in 0..8000 { reader.num(private, i); }
             assert_eq!(reader.find_str(Name::ANON, "Second"), None);
-            assert_eq!(later.branch().of("Second.later"), second);
+            assert_eq!(later.branch(Default::default()).of("Second.later"), second);
         });
         for i in 0..8000 { names.num(second, i); }
         assert_eq!(names.find_sym("scratch"), None);

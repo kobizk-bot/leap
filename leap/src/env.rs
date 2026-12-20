@@ -237,9 +237,28 @@ pub(crate) struct PublishedStore {
     expressions: crate::expr::PublishedExpressions,
 }
 
+/// Reserved space for one reader's private suffix, independent of any prefix.
+#[derive(Default)]
+pub(crate) struct ReaderBuffers {
+    names: crate::name::NameBuffers,
+    levels: crate::level::LevelBuffers,
+    expressions: crate::expr::ExprBuffers,
+}
+
 impl PublishedStore {
-    pub(crate) fn branch(self) -> Store {
-        Store::from_parts(self.names.branch(), self.levels.branch(), self.expressions.branch())
+    pub(crate) fn branch(self, buffers: ReaderBuffers) -> Store {
+        Store::from_parts(self.names.branch(buffers.names), self.levels.branch(buffers.levels),
+            self.expressions.branch(buffers.expressions))
+    }
+}
+
+impl Store {
+    pub(crate) fn into_buffers(self) -> ReaderBuffers {
+        ReaderBuffers {
+            names: self.names.into_buffers(),
+            levels: self.lv.into_buffers(),
+            expressions: self.ex.into_buffers(),
+        }
     }
 }
 
@@ -3002,6 +3021,32 @@ mod structural_source_tests {
     use super::*;
 
     #[test]
+    fn recycled_reader_has_no_answers_for_reassigned_private_ids() {
+        let mut owner = Store::empty();
+        let base = owner.names.of("base");
+        owner.set_checkpoint();
+        let mut first = owner.publish().branch(Default::default());
+        let name = first.names.of("private");
+        let u = first.lv.param(name);
+        let levels = first.lv.list(&[u]);
+        let term = first.cnst_l(name, levels);
+        let buffers = first.into_buffers();
+
+        assert_eq!(owner.names.of("published"), name);
+        assert_eq!(owner.lv.param(base), u);
+        assert_eq!(owner.lv.list(&[u, u]), levels);
+        assert_eq!(owner.sort(u), term);
+        let mut next = owner.publish().branch(buffers);
+        assert_eq!(next.names.display(name), "published");
+        assert_ne!(next.names.of("private"), name);
+        assert_ne!(next.lv.param(name), u);
+        assert_eq!(next.lv.list_get(levels), &[u, u]);
+        assert_ne!(next.lv.list(&[u]), levels);
+        assert_eq!(next.get(term), expr::E::Sort(u));
+        assert_ne!(next.cnst_l(name, levels), term);
+    }
+
+    #[test]
     fn published_constant_index_switches_between_branches() {
         let declaration = |id| Const {
             name: Name(id), lparams: Vec::new(), ty: Expr(0), kind: Kind::Axiom, unsafe_: false,
@@ -3307,7 +3352,7 @@ mod structural_source_tests {
         let c_thm = env2.get(&st2, thm_name).unwrap();
         let materialized = env2.value(&st2, c_thm).unwrap();
         std::thread::spawn(move || {
-            let mut st = store.branch();
+            let mut st = store.branch(Default::default());
             let reader = constants.branch(&mut None);
             let c = reader.get(&st, thm_name).unwrap();
             assert_eq!(c as *const Const as usize, shell);

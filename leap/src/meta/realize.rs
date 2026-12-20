@@ -136,13 +136,15 @@ pub(crate) struct PublishedEnvironment {
 #[derive(Default)]
 pub(crate) struct EnvironmentReader {
     index: Option<crate::env::ConstantReader>,
+    buffers: Option<crate::env::ReaderBuffers>,
     memos: Option<super::RealizationMemos>,
 }
 
 impl EnvironmentReader {
     pub(crate) fn enter(&mut self, view: PublishedEnvironment) -> Meta {
         let constants = view.constants.branch(&mut self.index);
-        let mut inner = Meta::with_known_memos(view.store.branch(), constants, view.state.info.clone(),
+        let store = view.store.branch(self.buffers.take().unwrap_or_default());
+        let mut inner = Meta::with_known_memos(store, constants, view.state.info.clone(),
             view.known, self.memos.take(), false);
         inner.import_revision = view.import_revision;
         inner.data_names = view.data_names;
@@ -151,6 +153,7 @@ impl EnvironmentReader {
     }
 
     pub(crate) fn release(&mut self, inner: Meta) {
+        self.buffers = Some(inner.st.into_buffers());
         self.index = Some(inner.env.into_reader());
         self.memos = Some(super::RealizationMemos {
             imv_memo: inner.imv_memo,
