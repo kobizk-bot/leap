@@ -1005,6 +1005,200 @@ fn callback_frames_continue_while_the_engine_grew() {
     }).unwrap().join().unwrap();
 }
 
+/// While a `simp` callback runs, its entry version stays pinned across `collect_versions()` even if Lean
+/// immediately derives a newer `MetavarContext` (dropping the entry object), saves that derived context,
+/// advances further, and later restores it; both non-empty and empty callback entry contexts preserve
+/// unprojected native metavariable assignments, and the entry version becomes collectible once the callback ends.
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn callback_checkpoint_pins_unprojected_state_across_version_collection() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
+        let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        let prop = elab.m.st.prop();
+        let one = elab.m.st.lv.succ(crate::level::Level(0));
+        let ty = elab.m.st.sort(one);
+        let id_of = |el: &Elab<Native>, e: Expr| match el.m.st.get(e) { E::MVar(i) => i, _ => unreachable!() };
+        layer.rt.with_test_elab(&mut elab, |rt| {
+            let add_lean_mvar = |rt: &mut Rt<MetaHost<Native>>, m: Obj<lean::MetavarContext>, name_str: &str, idx: usize| {
+                let lctx = lean_lctx(rt, Ctx(0)).unwrap();
+                let insts = lean_insts(rt, Ctx(0)).unwrap();
+                let lean_ty = super::super::boundary::lean_expr(&mut rt.host, ty);
+                let name = Obj::<lean::Name>::of_str(name_str);
+                let anon = super::super::syntax::lean_name_owned(&mut rt.host, crate::name::Name::ANON);
+                let decl = expr_decl(anon, lctx, insts, lean_ty, 0, 0, 1, idx);
+                let m = add_expr_decl(m, name.borrow(), decl);
+                with_counters(m, idx + 1, 0)
+            };
+
+            // Case 1: non-empty callback entry context (`projected` written back, `unprojected` purely native).
+            let outer_mv = rt.elab().m.new_mvar(ty, MKind::Natural);
+            let _entry = initial(rt, &[outer_mv]).unwrap();
+            run_entered(rt, 10);
+            let scope = rt.elab().m.enter_depth_scope();
+            let unprojected = rt.elab().m.new_mvar(ty, MKind::Natural);
+            let projected = rt.elab().m.new_mvar(ty, MKind::Natural);
+            let unprojected_id = id_of(rt.elab(), unprojected);
+            let projected_id = id_of(rt.elab(), projected);
+            rt.elab().m.assign(unprojected_id, prop);
+            rt.elab().m.assign(projected_id, prop);
+            let (cb_ctx, checkpoint) = run_callback_context(rt, 10, &[projected]).unwrap();
+            let cb_idx = rt.host.sync.versions.len() - 1;
+            // Lean derives `saved` and `later` from `cb_ctx` and drops `cb_ctx`.
+            let saved = add_lean_mvar(rt, cb_ctx, "_uniq.9001", 100);
+            let later = add_lean_mvar(rt, saved.clone(), "_uniq.9002", 101);
+            sync(rt, later.borrow()).unwrap();
+            rt.host.sync.collect_versions();
+            assert!(rt.host.sync.versions[cb_idx].obj.is_some(), "active callback entry must survive version collection");
+            // Lean restores `saved` (e.g., exiting `withoutModifyingElabMetaStateWithInfo`).
+            sync(rt, saved.borrow()).unwrap();
+            assert_eq!(rt.elab().m.assignment(unprojected_id), Some(prop), "unprojected native assignment must survive callback restore");
+            assert_eq!(rt.elab().m.assignment(projected_id), Some(prop));
+            run_callback_left(rt, 10, checkpoint, true);
+            drop((saved, later));
+            // Once the callback ends, its entry version is no longer pinned by the checkpoint.
+            let after = rt.elab().m.new_mvar(ty, MKind::Natural);
+            let _next = hand_over(rt, rt.host.sync.versions.last().unwrap().context().to_owned(), &[after]).unwrap();
+            rt.host.sync.collect_versions();
+            assert!(rt.host.sync.versions[cb_idx].obj.is_none(), "callback entry becomes collectible after run_callback_left");
+            drop(run_left(rt, 10));
+            rt.elab().m.exit_depth_scope(scope);
+            rt.host.sync.end_declaration();
+            rt.host.hs.end_declaration();
+
+            // Case 2: empty-map callback entry (`initial(rt, &[])`, `roots = &[]`) with unprojected native assignment.
+            let _empty_entry = initial(rt, &[]).unwrap();
+            run_entered(rt, 11);
+            let scope2 = rt.elab().m.enter_depth_scope();
+            let unproj2 = rt.elab().m.new_mvar(ty, MKind::Natural);
+            let unproj2_id = id_of(rt.elab(), unproj2);
+            rt.elab().m.assign(unproj2_id, prop);
+            let (cb_empty, checkpoint2) = run_callback_context(rt, 11, &[]).unwrap();
+            let cb_empty_idx = rt.host.sync.versions.len() - 1;
+            let saved2 = add_lean_mvar(rt, cb_empty, "_uniq.9101", 200);
+            let later2 = add_lean_mvar(rt, saved2.clone(), "_uniq.9102", 201);
+            sync(rt, later2.borrow()).unwrap();
+            rt.host.sync.collect_versions();
+            assert!(rt.host.sync.versions[cb_empty_idx].obj.is_some(), "empty-map callback entry must survive version collection");
+            sync(rt, saved2.borrow()).unwrap();
+            assert_eq!(rt.elab().m.assignment(unproj2_id), Some(prop), "unprojected native assignment must survive empty-map restore");
+            run_callback_left(rt, 11, checkpoint2, true);
+            drop((saved2, later2, run_left(rt, 11)));
+            rt.elab().m.exit_depth_scope(scope2);
+            rt.host.sync.end_declaration();
+            rt.host.hs.end_declaration();
+        });
+    }).unwrap().join().unwrap();
+}
+
+/// A simp callback can inspect local types and let values even if its argument contains only a free variable.
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn simp_callbacks_project_local_types_and_values() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        use super::super::phm::id_value;
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
+        let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        let prop = elab.m.st.prop();
+        let one = elab.m.st.lv.succ(crate::level::Level(0));
+        let ty = elab.m.st.sort(one);
+        let mut hole = || {
+            let e = elab.m.new_mvar(ty, MKind::Natural);
+            let E::MVar(i) = elab.m.st.get(e) else { unreachable!() };
+            (e, i)
+        };
+        let (a, i) = hole();
+        let (b, j) = hole();
+        let (extra, k) = hole();
+        let (open, h) = hole();
+        elab.m.assign(i, prop);
+        layer.rt.with_test_elab(&mut elab, |rt| {
+            let state = super::super::metam::testing::meta_state(rt, &[open]);
+            let entry = state.borrow().with_value(rt, |st| st.mctx().to_owned());
+            let outer = rt.elab().m.lctx();
+            run_entered(rt, 1);
+            let x = rt.elab().m.n("x");
+            let local = rt.elab().m.push_local(x, a, None, crate::expr::BI::Default, false);
+            let y = rt.elab().m.n("y");
+            let binding = rt.elab().m.push_local(y, ty, Some(b), crate::expr::BI::Default, false);
+            let names = [i, j, k].map(|idx| mvar_name(&mut rt.host, idx));
+            let saved = rt.elab().m.save();
+            rt.elab().m.assign(j, prop);
+            let mut projected = None;
+            for arg in [extra, local, local] {
+                let (context, checkpoint) = run_callback_context(rt, 1, &[arg]).unwrap();
+                for name in &names[..2] {
+                    assert!(id_value(context.borrow().decls(), name.borrow()).is_some());
+                    let value = id_value(context.borrow().e_assignment(), name.borrow()).unwrap();
+                    assert_eq!(to_expr(&mut rt.host, value.erase()).unwrap(), prop);
+                }
+                assert_eq!(id_value(context.borrow().decls(), names[2].borrow()).is_some(), arg == extra);
+                if arg == local {
+                    let held = projected.get_or_insert_with(|| context.clone());
+                    assert!(context.borrow().same(held.borrow()));
+                }
+                sync(rt, context.borrow()).unwrap();
+                run_callback_left(rt, 1, checkpoint, true);
+                rt.host.sync.collect_versions();
+            }
+            let previous = projected.as_ref().unwrap().borrow().addr();
+            drop(projected);
+            rt.elab().m.restore(saved);
+            let (context, checkpoint) = run_callback_context(rt, 1, &[local]).unwrap();
+            assert!(!rt.host.sync.held.contains_key(&previous), "a replaced projection retires with its last reader");
+            assert!(id_value(context.borrow().decls(), names[1].borrow()).is_some());
+            assert!(id_value(context.borrow().e_assignment(), names[1].borrow()).is_none());
+            assert!(id_value(context.borrow().e_assignment(), names[0].borrow()).is_some());
+            run_callback_left(rt, 1, checkpoint, true);
+            let E::FVar(y) = rt.elab().m.st.get(binding) else { unreachable!() };
+            rt.elab().m.set_local_type_value(y, ty, Some(extra));
+            let (changed, checkpoint) = run_callback_context(rt, 1, &[local]).unwrap();
+            assert!(id_value(changed.borrow().decls(), names[2].borrow()).is_some());
+            assert!(id_value(changed.borrow().decls(), names[1].borrow()).is_none());
+            let retained = context.borrow().addr();
+            assert!(rt.host.sync.held.contains_key(&retained), "a caller can still restore the old context");
+            drop(context);
+            rt.host.sync.release_held(retained);
+            assert!(!rt.host.sync.held.contains_key(&retained));
+            run_callback_left(rt, 1, checkpoint, true);
+            rt.elab().m.assign(h, prop);
+            let name = mvar_name(&mut rt.host, h);
+            let scope = rt.elab().m.enter_depth_scope();
+            let (inner, checkpoint) = run_callback_context(rt, 1, &[local]).unwrap();
+            assert_eq!(inner.borrow().depth().small(), Some(1));
+            assert_eq!(inner.borrow().level_assign_depth().small(), Some(1));
+            assert!(id_value(inner.borrow().decls(), names[2].borrow()).is_some());
+            assert!(id_value(inner.borrow().e_assignment(), name.borrow()).is_some(), "an outer assignment reaches the inner callback");
+            run_callback_left(rt, 1, checkpoint, true);
+            assert_eq!(rt.host.sync.depth, 0);
+            let (again, checkpoint) = run_callback_context(rt, 1, &[local]).unwrap();
+            assert!(inner.borrow().same(again.borrow()), "callbacks at the same depth reuse the projection");
+            assert_eq!(rt.host.sync.depth, 1);
+            run_callback_left(rt, 1, checkpoint, true);
+            let addr = inner.borrow().addr();
+            publish_context(rt, state.borrow(), again).unwrap();
+            drop(inner);
+            rt.elab().m.exit_depth_scope(scope);
+            let resumed = run_left(rt, 1);
+            assert!(resumed.borrow().same(entry.borrow()));
+            assert!(rt.host.sync.held.contains_key(&addr), "the state cell still holds the last callback context");
+            publish_context(rt, state.borrow(), resumed).unwrap();
+            assert!(!rt.host.sync.held.contains_key(&addr), "publishing the caller's context releases the projection");
+            run_entered(rt, 1);
+            rt.elab().m.set_lctx(outer);
+            let (context, checkpoint) = run_callback_context(rt, 1, &[prop]).unwrap();
+            assert!(names.iter().all(|n| id_value(context.borrow().decls(), n.borrow()).is_none()));
+            run_callback_left(rt, 1, checkpoint, true);
+            assert!(run_left(rt, 1).borrow().same(entry.borrow()));
+            rt.host.sync.end_declaration();
+        });
+    }).unwrap().join().unwrap();
+}
+
 /// An isolated context reads its caller's indices and numbers only the declarations past them, in an overlay of its
 /// own: the caller numbers its declarations afterwards as if the isolated context had not run.
 #[test]

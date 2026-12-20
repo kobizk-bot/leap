@@ -205,20 +205,25 @@ impl Meta {
         r
     }
 
+    /// Follow a local definition and record the inputs to both reduction and type inference.
+    pub(super) fn unfold_let_value(&mut self, x: u32) -> Option<Expr> {
+        let v = self.fvar_let_val(x)?;
+        if !self.unfolds_let(x) { return None; }
+        let has_mvar = self.st.has_mvar(v);
+        self.whnf_let_mvar |= has_mvar;
+        self.infer_dep_mvar |= has_mvar;
+        if !self.st.aliased_roots.is_empty() && self.st.aliased_roots.contains_key(&self.st.fvar_root(x)) {
+            self.infer_dep_alias = true;
+        }
+        Some(v)
+    }
+
     pub fn whnf_core(&mut self, e: Expr) -> R<Expr> {
         match self.st.get(e) {
             E::Pi(..) | E::Lam(..) | E::Sort(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) | E::BVar(_) | E::Const(..) => Ok(e),
-            E::FVar(x) => match self.fvar_let_val(x) {
-                Some(v) if self.unfolds_let(x) => {
-                    let has_m = self.st.has_mvar(v);
-                    self.whnf_let_mvar |= has_m;
-                    self.infer_dep_mvar |= has_m;
-                    if !self.st.aliased_roots.is_empty() && self.st.aliased_roots.contains_key(&self.st.fvar_root(x)) {
-                        self.infer_dep_alias = true;
-                    }
-                    self.whnf_core(v)
-                }
-                _ => Ok(e),
+            E::FVar(x) => match self.unfold_let_value(x) {
+                Some(v) => self.whnf_core(v),
+                None => Ok(e),
             },
             E::MVar(m) => match self.assignment(m) {
                 Some(v) => self.whnf_core(v),
@@ -853,13 +858,14 @@ impl Meta {
             Some(r) => r,
             None => self.matcher_alt_of(head, c, us, &args, prefix, nalts)?,
         };
+        let cache = plain && self.reduction_complete();
         Ok(match res {
             Ok((j, rargs, local)) => {
-                if plain && !local { self.caches.matcher.insert(key, Ok((j, &rargs))); }
+                if cache && !local { self.caches.matcher.insert(key, Ok((j, &rargs))); }
                 self.matcher_alt(&args, prefix, nalts, j, &rargs)
             }
             Err(stuck) => {
-                if plain && let Some(r) = stuck && !self.st.ex.has_any_mvar(r) {
+                if cache && let Some(r) = stuck && !self.st.ex.has_any_mvar(r) {
                     self.caches.matcher.insert(key, Err(r));
                 }
                 Matcher::Stuck(stuck)
@@ -1400,7 +1406,9 @@ impl Meta {
             return Ok(r);
         }
         let r = self.unfold_definition_core(e, false)?;
-        self.caches.unfold.insert(key, r);
+        if self.reduction_complete() {
+            self.caches.unfold.insert(key, r);
+        }
         Ok(r)
     }
 
@@ -1844,34 +1852,40 @@ impl Meta {
         Ok(Some(self.mk_nat_big(r)))
     }
 
-    pub fn whnf(&mut self, e: Expr) -> R<Expr> {
-        match self.st.get(e) {
-            E::Pi(..) | E::Lam(..) | E::Sort(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) | E::BVar(_) => return Ok(e),
-            E::FVar(x) => match self.fvar_let_val(x) {
-                Some(v) if self.unfolds_let(x) => {
-                    self.whnf_let_mvar |= self.st.has_mvar(v);
-                    return self.whnf(v);
-                }
-                _ => return Ok(e),
-            },
-            E::MVar(m) => match self.assignment(m) {
-                Some(v) => return self.whnf(v),
-                None => return Ok(e),
-            },
-            _ => {}
-        }
+    pub fn whnf(&mut self, mut e: Expr) -> R<Expr> {
         if self.hb.timeout == Some(super::Timeout::RecDepth) {
             return Ok(e);
         }
-        // `whnfImp`'s `withIncRecDepth`, counted once per call that gets past the easy cases.
+        // `whnfImp` enters once before `whnfEasyCases`, including for values.
         if !self.recursion_depth.try_enter(self.opts.max_rec_depth) {
             self.hb.timeout = Some(super::Timeout::RecDepth);
             return Ok(e);
         }
-        let r = self.whnf_main(e);
+        let r = loop {
+            e = match self.st.get(e) {
+                E::Pi(..) | E::Lam(..) | E::Sort(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) | E::BVar(_) => break Ok(e),
+                E::MData(_, body) => body,
+                E::FVar(x) => match self.unfold_let_value(x) {
+                    Some(v) => v,
+                    None => break Ok(e),
+                },
+                E::MVar(m) => match self.assignment(m) {
+                    Some(v) => v,
+                    None => break Ok(e),
+                },
+                _ => break self.whnf_main(e),
+            };
+        };
         self.recursion_depth.current -= 1;
         r
     }
+    /// A stopped reduction can return its input to let its caller raise the limit.
+    /// Keep such partial results out of every cache that depends on the reduction.
+    #[inline]
+    pub(super) fn reduction_complete(&self) -> bool {
+        self.hb.timeout.is_none() && !super::has_pending() && !crate::stack::exceeded() && !crate::lsp::is_cancelled()
+    }
+
     /// Check the heartbeat budget and stack at `whnf` entry: throws a spent budget, returns `Ok(false)` at stack/cancel.
     pub(super) fn check_whnf_budget(&mut self) -> R<bool> {
         if !self.tick() {
@@ -1954,6 +1968,9 @@ impl Meta {
         self.whnf_let_mvar |= outer;
         self.infer_dep_mvar |= let_mvar;
         let r = r?;
+        if !self.reduction_complete() {
+            return Ok(r);
+        }
         if use_cache && !let_mvar {
             if let Some(key) = diagnostic {
                 self.caches.diagnostic_whnf.insert(key, r);
@@ -2315,6 +2332,171 @@ mod tests {
         let name = m.n(key);
         let kv = m.st.kv(&[(name, crate::expr::KVal::Bool(true))]);
         m.st.mdata(kv, e)
+    }
+
+    #[test]
+    fn whnf_checks_depth_before_following_assignments_and_let_values() {
+        let (mut m, var) = nat_variable();
+        m.zeta_delta = true;
+        let ty = m.st.cnst(m.k.nat, &[]);
+        let value = m.st.nat_lit(5);
+        let x = m.n("x");
+        let local = m.push_local(x, ty, Some(value), BI::Default, false);
+        let id = m.fvar_id(local);
+        let tagged = mark(&mut m, "tag", local);
+        let hole = m.new_mvar(ty, crate::meta::MKind::Natural);
+        let E::MVar(mvar) = m.st.get(hole) else { unreachable!() };
+        m.assign(mvar, tagged);
+        let tracking = m.enter_zeta_tracking();
+        m.recursion_depth.limit = Some(2);
+        m.recursion_depth.current = 2;
+        for term in [value, var, local, hole] {
+            assert_eq!(m.whnf(term).unwrap(), term);
+            assert!(crate::core::Core::take_rec_depth_exceeded(&mut m), "whnf missed the limit on {term:?}");
+            assert_eq!(m.recursion_depth.current, 2);
+            assert!(!m.zeta_tracked_contains(id));
+        }
+        // The entire chain of easy cases takes one level, with no check between links.
+        for (limit, depth) in [(2, 1), (2, 3), (0, 0)] {
+            m.recursion_depth.limit = Some(limit);
+            m.recursion_depth.current = depth;
+            assert_eq!(m.whnf(hole).unwrap(), value);
+            assert_eq!(m.recursion_depth.current, depth);
+            assert!(!crate::core::Core::take_rec_depth_exceeded(&mut m));
+            assert!(m.zeta_tracked_contains(id));
+        }
+        m.exit_zeta_tracking(tracking);
+    }
+
+    fn abbreviation(m: &mut Meta, name: Name, ty: Expr, value: Expr) -> Expr {
+        m.env.push(crate::env::Const {
+            name, ty, lparams: vec![], unsafe_: false,
+            kind: Kind::Def { value, hints: Hints::Abbrev, all: crate::env::Block::Alone, partial: false },
+        });
+        m.st.cnst(name, &[])
+    }
+
+    #[test]
+    fn whnf_retries_an_interrupted_structural_argument() {
+        let (mut m, _) = nat_variable();
+        m.smart_unfolding = true;
+        let f = m.n("test");
+        let aux = m.st.names.str(f, "_sunfold");
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let ty = m.st.pi(Name::ANON, BI::Default, nat, nat);
+        let value = m.st.nat_lit(7);
+        let body = m.st.lam(Name::ANON, BI::Default, nat, value);
+        let fun = abbreviation(&mut m, f, ty, body);
+        abbreviation(&mut m, aux, ty, body);
+        m.info.structural_rec.insert(f, 0);
+        let name = m.n("arg");
+        let arg = abbreviation(&mut m, name, nat, value);
+        let app = m.st.app(fun, arg);
+        m.recursion_depth.limit = Some(1);
+        m.unfold_definition(app).unwrap();
+        assert!(crate::core::Core::take_rec_depth_exceeded(&mut m));
+        m.recursion_depth.limit = Some(2);
+        assert_eq!(m.unfold_definition(app).unwrap(), Some(value));
+        assert!(!crate::core::Core::take_rec_depth_exceeded(&mut m));
+    }
+
+    #[test]
+    fn whnf_retries_an_interrupted_matcher() {
+        let (mut m, x) = nat_variable();
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let ty = m.st.pi(Name::ANON, BI::Default, nat, nat);
+        let arg = m.st.bvar(0);
+        let id = m.st.lam(Name::ANON, BI::Default, nat, arg);
+        let name = m.n("pass");
+        let pass = abbreviation(&mut m, name, ty, id);
+        // The alternative is selected only after reducing an auxiliary definition.
+        let matcher = m.n("test.match_1");
+        let mut ty = ty;
+        let mut body = m.st.app(pass, arg);
+        for i in 0..3 {
+            if i != 0 { ty = m.st.pi(Name::ANON, BI::Default, nat, ty); }
+            body = m.st.lam(Name::ANON, BI::Default, nat, body);
+        }
+        let fun = abbreviation(&mut m, matcher, ty, body);
+        m.info.matchers.insert(matcher, crate::info::MatcherInfo {
+            num_params: 0, num_discrs: 1, alt_num_params: vec![0], alt_infos: vec![],
+            uelim_pos: None, discr_hnames: vec![None], overlaps: vec![],
+        });
+        let prefix = m.st.apps(fun, &[x, x]);
+        let app = m.st.app(prefix, x);
+        m.infer(prefix).unwrap();
+        m.recursion_depth.limit = Some(1);
+        m.reduce_matcher(app).unwrap();
+        assert!(crate::core::Core::take_rec_depth_exceeded(&mut m));
+        assert!(m.caches.matcher.get(&(prefix, m.transparency, m.whnf_cache_bits())).is_none());
+        m.recursion_depth.limit = Some(3);
+        assert!(matches!(m.reduce_matcher(app).unwrap(), Matcher::Reduced(r) if r == x));
+        assert!(!crate::core::Core::take_rec_depth_exceeded(&mut m));
+    }
+
+    #[test]
+    fn whnf_retries_an_interrupted_class_test() {
+        let (mut m, _) = nat_variable();
+        let class = m.n("C");
+        let ty = m.st.prop();
+        m.env.push(crate::env::Const { name: class, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
+        m.info.classes.insert(class, Default::default());
+        let name = m.n("Alias");
+        let value = m.st.cnst(class, &[]);
+        let term = abbreviation(&mut m, name, ty, value);
+        m.info.red.insert(name, crate::info::Red::Reducible);
+        m.recursion_depth.current = 1;
+        m.recursion_depth.limit = Some(1);
+        m.is_class(term).unwrap();
+        assert!(crate::core::Core::take_rec_depth_exceeded(&mut m));
+        m.recursion_depth.limit = Some(3);
+        assert_eq!(m.is_class(term).unwrap(), Some(class));
+        assert!(!crate::core::Core::take_rec_depth_exceeded(&mut m));
+    }
+
+    #[test]
+    fn whnf_tracks_the_assignments_and_aliases_read_by_easy_lets() {
+        let (mut m, _) = nat_variable();
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let name = m.n("v");
+        let hole = m.new_mvar(nat, super::super::MKind::Natural);
+        let E::MVar(id) = m.st.get(hole) else { unreachable!() };
+        let local = m.push_local(name, nat, Some(hole), BI::Default, false);
+        let index = m.fvar_id(local);
+        let ctx = m.lctx;
+        let value = m.st.nat_lit(19);
+        m.assign(id, value);
+        m.zeta_delta = true;
+        let alias = m.push_local_alias(ctx, index, nat, Some(hole), false);
+        m.infer_dep_mvar = false;
+        m.infer_dep_alias = false;
+        assert_eq!(m.whnf(alias).unwrap(), value);
+        assert!(m.whnf_let_mvar);
+        assert!(m.infer_dep_mvar);
+        assert!(m.infer_dep_alias);
+    }
+
+    #[test]
+    fn whnf_retries_an_interrupted_unfolding() {
+        for diagnostics in [false, true] {
+            let (mut m, _) = nat_variable();
+            m.opts.diagnostics = diagnostics;
+            let name = m.n("num");
+            let ty = m.st.cnst(m.k.nat, &[]);
+            let value = m.st.nat_lit(19);
+            m.env.push(crate::env::Const {
+                name, ty, lparams: vec![], unsafe_: false,
+                kind: Kind::Def { value, hints: Hints::Abbrev, all: crate::env::Block::Alone, partial: false },
+            });
+            let term = m.st.cnst(name, &[]);
+            m.recursion_depth.limit = Some(1);
+            m.whnf(term).unwrap();
+            assert!(crate::core::Core::take_rec_depth_exceeded(&mut m));
+            assert_eq!(m.recursion_depth.current, 0);
+            m.recursion_depth.limit = Some(2);
+            assert_eq!(m.whnf(term).unwrap(), value, "an interrupted reduction is not a cache entry");
+            assert!(!crate::core::Core::take_rec_depth_exceeded(&mut m));
+        }
     }
 
     #[test]

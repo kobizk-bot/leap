@@ -4,7 +4,8 @@ set_option autoImplicit false
 
 derive_l014_teuc reduction.Engine.scoped_whnf
 derive_l014_teuc Engine.whnf_walk
-derive_l014_teuc Engine.whnf_walk_loop0
+derive_l014_teuc Engine.whnf_walk_inner
+derive_l014_teuc Engine.whnf_walk_inner_loop0
 derive_l014_teuc Engine.step
 derive_l014_teuc Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once
 split_l014_teuc Engine.quot 12
@@ -28,6 +29,7 @@ derive_l014_teuc Engine.eval_under_args_mut
 derive_l014_teuc Engine.eval_memo
 derive_l014_teuc Engine.eval_memo_keyed
 derive_l014_teuc Engine.eval_memo_keyed.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
+derive_l014_teuc Engine.eval_memo_keyed.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
 derive_l014_teuc Engine.eval_compound
 split_l014_teuc Engine.project 12
 split_l014_teuc Engine.project 12

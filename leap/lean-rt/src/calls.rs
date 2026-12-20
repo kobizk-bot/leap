@@ -117,9 +117,9 @@ pub fn export_ir_entries<H: Host>(rt: &mut Rt<H>, env: Obj<Any>) -> R<Obj<Array<
     rt.call_stub(17, (env, ))
 }
 
-/// `Leap.attributeKind : Lean.Environment → Lean.Name → IO Nat`
+/// `Leap.attributeHandlers : Lean.Environment → Lean.Name → IO (Option (Option (Prod Lean.Meta.SimpExtension (Prod Leap.AttributeAdd Leap.AttributeAdd))))`
 #[inline(always)]
-pub fn attribute_kind<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, n: Ref<'_, Name>, field2: Erased) -> R<Obj<EstOut<Any, Any, Nat>>> {
+pub fn attribute_handlers<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, n: Obj<Name>, field2: Erased) -> R<Obj<EstOut<Any, Any, Opt<Opt<Prod<ScopedEnvExtension<MetaSimpEntry, MetaSimpEntry, MetaSimpTheorems>, Prod<Any, Any>>>>>>> {
     rt.call_stub(18, (env, n, field2, ))
 }
 
@@ -2607,10 +2607,10 @@ pub fn add_cached_aux_lemma<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, name: Obj<Na
     rt.call_stub(432, (env, name, level_params, type_, is_private, defeq, ))
 }
 
-/// `Leap.addDeclWarnIfUsesSorry : Lean.Declaration → Lean.Core.CoreM Unit`
+/// `Leap.addDeclWarnIfUsesSorry : Nat → Lean.Declaration → Lean.Core.CoreM Bool`
 #[inline(always)]
-pub fn add_decl_warn_if_uses_sorry<H: Host>(rt: &mut Rt<H>, decl: Obj<Any>, a: Ref<'_, CoreContext>, a2: Ref<'_, StRef<CoreState>>, field3: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
-    rt.call_stub(433, (decl, a, a2, field3, ))
+pub fn add_decl_warn_if_uses_sorry<H: Host>(rt: &mut Rt<H>, marker_id: Obj<Nat>, decl: Obj<Any>, a: Ref<'_, CoreContext>, a3: Ref<'_, StRef<CoreState>>, field4: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(433, (marker_id, decl, a, a3, field4, ))
 }
 
 /// `Leap.addDiagnosticMatcher : Lean.Environment → Lean.Name → Lean.Meta.Match.MatcherInfo → Lean.Environment`
@@ -3339,16 +3339,64 @@ pub fn check_attribute_command_automation_attr<H: Host>(rt: &mut Rt<H>, s: Obj<F
     rt.call_stub(554, (s, stx, k, decl_name, attr_name, attr_stx, field6, ))
 }
 
+/// `Leap.makeNativeSnapshotTask : Lean.MessageLog → Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → BaseIO (Lean.Language.SnapshotTask Lean.Language.SnapshotTree)`
+#[inline(always)]
+pub fn make_native_snapshot_task<H: Host>(rt: &mut Rt<H>, messages: Obj<MessageLog>, children: Obj<Array<Any>>, field2: Erased) -> R<Obj<Any>> {
+    rt.call_stub(555, (messages, children, field2, ))
+}
+
+/// `Leap.newKernelCheckMarker : Nat → Lean.Language.SnapshotTask Lean.Language.SnapshotTree`
+#[inline(always)]
+pub fn new_kernel_check_marker<H: Host>(rt: &mut Rt<H>, id_: Obj<Nat>) -> R<Obj<Any>> {
+    rt.call_stub(556, (id_, ))
+}
+
+/// `Leap.pushCoreKernelCheckMarker : Nat → Lean.Core.State → Lean.Core.State`
+#[inline(always)]
+pub fn push_core_kernel_check_marker<H: Host>(rt: &mut Rt<H>, id_: Obj<Nat>, s: Obj<CoreState>) -> R<Obj<CoreState>> {
+    rt.call_stub(557, (id_, s, ))
+}
+
+/// `Leap.pushSnapshotTask : Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → Lean.Language.SnapshotTask Lean.Language.SnapshotTree → Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree)`
+#[inline(always)]
+pub fn push_snapshot_task<H: Host>(rt: &mut Rt<H>, tasks: Obj<Array<Any>>, task: Obj<Any>) -> R<Obj<Array<Any>>> {
+    rt.call_stub(558, (tasks, task, ))
+}
+
+/// `Leap.appendSnapshotTasks : Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree)`
+#[inline(always)]
+pub fn append_snapshot_tasks<H: Host>(rt: &mut Rt<H>, tasks: Obj<Array<Any>>, children: Ref<'_, Array<Any>>) -> R<Obj<Array<Any>>> {
+    rt.call_stub(559, (tasks, children, ))
+}
+
+/// `Leap.appendMarkedSnapshotTask : Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → String → Lean.MessageLog → Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → BaseIO (Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree))`
+#[inline(always)]
+pub fn append_marked_snapshot_task<H: Host>(rt: &mut Rt<H>, tasks: Obj<Array<Any>>, desc: Obj<Str>, messages: Obj<MessageLog>, children: Obj<Array<Any>>, field4: Erased) -> R<Obj<Array<Any>>> {
+    rt.call_stub(560, (tasks, desc, messages, children, field4, ))
+}
+
+/// `Leap.replaceSnapshotTasks : Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree) → Array Nat → Array Lean.MessageLog → BaseIO (Prod (Array (Lean.Language.SnapshotTask Lean.Language.SnapshotTree)) (IO.Ref (Std.HashSet Nat)))`
+#[inline(always)]
+pub fn replace_snapshot_tasks<H: Host>(rt: &mut Rt<H>, tasks: Obj<Array<Any>>, ids: Ref<'_, Array<Nat>>, replacements: Ref<'_, Array<MessageLog>>, field3: Erased) -> R<Obj<Prod<Array<Any>, Any>>> {
+    rt.call_stub(561, (tasks, ids, replacements, field3, ))
+}
+
+/// `Leap.unmatchedMarkerIds : IO.Ref (Std.HashSet Nat) → Array Nat → BaseIO (Array Nat)`
+#[inline(always)]
+pub fn unmatched_marker_ids<H: Host>(rt: &mut Rt<H>, matched_ref: Ref<'_, StRef<HashMapRaw<Nat, Any>>>, ids: Ref<'_, Array<Nat>>, field2: Erased) -> R<Obj<Array<Nat>>> {
+    rt.call_stub(562, (matched_ref, ids, field2, ))
+}
+
 /// `Lean.Core.instantiateValueLevelParams : Lean.ConstantInfo → List Lean.Level → optParam Bool Bool.false → Lean.Core.CoreM Lean.Expr`
 #[inline(always)]
 pub fn core_instantiate_value_level_params<H: Host>(rt: &mut Rt<H>, c: Ref<'_, ConstantInfo>, us: Obj<List<Level>>, allow_opaque: bool, a: Ref<'_, CoreContext>, a4: Ref<'_, StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, Expr>>> {
-    rt.call_stub(555, (c, us, allow_opaque, a, a4, field5, ))
+    rt.call_stub(563, (c, us, allow_opaque, a, a4, field5, ))
 }
 
 /// `Lean.Expr.betaRev : Lean.Expr → Array Lean.Expr → optParam Bool Bool.false → optParam Bool Bool.false → Lean.Expr`
 #[inline(always)]
 pub fn expr_beta_rev<H: Host>(rt: &mut Rt<H>, f: Obj<Expr>, rev_args: Ref<'_, Array<Expr>>, use_zeta: bool, preserve_m_data: bool) -> R<Obj<Expr>> {
-    rt.call_stub(556, (f, rev_args, use_zeta, preserve_m_data, ))
+    rt.call_stub(564, (f, rev_args, use_zeta, preserve_m_data, ))
 }
 
 /// Each function's name and signature, by its index.
@@ -3371,7 +3419,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.findInterpDecl", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Opt<IrDecl>> as Param>::PASS }),
     ("Leap.irUses", Sig { params: &[<Ref<'static, Any> as Param>::PASS, <Obj<IrDecl> as Param>::PASS], result: <Obj<Array<Name>> as Param>::PASS }),
     ("_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Array<Prod<Name, Array<Any>>>> as Param>::PASS }),
-    ("Leap.attributeKind", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Nat>> as Param>::PASS }),
+    ("Leap.attributeHandlers", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<Opt<Prod<ScopedEnvExtension<MetaSimpEntry, MetaSimpEntry, MetaSimpTheorems>, Prod<Any, Any>>>>>> as Param>::PASS }),
     ("Leap.attributeRef", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<Name>>> as Param>::PASS }),
     ("Leap.runAttribute", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <u8 as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<List<Nat>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<Prod<Any, Prod<Nat, Prod<Array<InfoTree>, Opt<List<CommandScope>>>>>>>> as Param>::PASS }),
     ("Leap.runEraseAttribute", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Opt<Prod<Any, Prod<Nat, Prod<Array<InfoTree>, Opt<List<CommandScope>>>>>>>> as Param>::PASS }),
@@ -3786,7 +3834,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Lean.ScopedEnvExtension.mkInitial", Sig { params: &[<Erased as Param>::PASS, <Erased as Param>::PASS, <Erased as Param>::PASS, <Obj<Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, ScopedStateStack<Any, Any, Any>>> as Param>::PASS }),
     ("Lean.ScopedEnvExtension.ScopedEntries.insert", Sig { params: &[<Erased as Param>::PASS, <Obj<SMap<Name, PersistentArray<Any>>> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<SMap<Name, PersistentArray<Any>>> as Param>::PASS }),
     ("Leap.addCachedAuxLemma", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <Obj<Expr> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
-    ("Leap.addDeclWarnIfUsesSorry", Sig { params: &[<Obj<Any> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.addDeclWarnIfUsesSorry", Sig { params: &[<Obj<Nat> as Param>::PASS, <Obj<Any> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Leap.addDiagnosticMatcher", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<MatcherInfo> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("Leap.canonIRClosures", Sig { params: &[<Obj<Array<IrDecl>> as Param>::PASS, <Ref<'static, Array<Name>> as Param>::PASS], result: <Obj<Array<IrDecl>> as Param>::PASS }),
     ("Leap.canonIRDecl", Sig { params: &[<Obj<IrDecl> as Param>::PASS], result: <Obj<IrDecl> as Param>::PASS }),
@@ -3908,6 +3956,14 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.checkDeclAutomationAttr", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
     ("Leap.checkAttributeTargetDeprecated", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
     ("Leap.checkAttributeCommandAutomationAttr", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Obj<Nat> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, FrameOut<Any>>> as Param>::PASS }),
+    ("Leap.makeNativeSnapshotTask", Sig { params: &[<Obj<MessageLog> as Param>::PASS, <Obj<Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.newKernelCheckMarker", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
+    ("Leap.pushCoreKernelCheckMarker", Sig { params: &[<Obj<Nat> as Param>::PASS, <Obj<CoreState> as Param>::PASS], result: <Obj<CoreState> as Param>::PASS }),
+    ("Leap.pushSnapshotTask", Sig { params: &[<Obj<Array<Any>> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<Array<Any>> as Param>::PASS }),
+    ("Leap.appendSnapshotTasks", Sig { params: &[<Obj<Array<Any>> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS], result: <Obj<Array<Any>> as Param>::PASS }),
+    ("Leap.appendMarkedSnapshotTask", Sig { params: &[<Obj<Array<Any>> as Param>::PASS, <Obj<Str> as Param>::PASS, <Obj<MessageLog> as Param>::PASS, <Obj<Array<Any>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Array<Any>> as Param>::PASS }),
+    ("Leap.replaceSnapshotTasks", Sig { params: &[<Obj<Array<Any>> as Param>::PASS, <Ref<'static, Array<Nat>> as Param>::PASS, <Ref<'static, Array<MessageLog>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Prod<Array<Any>, Any>> as Param>::PASS }),
+    ("Leap.unmatchedMarkerIds", Sig { params: &[<Ref<'static, StRef<HashMapRaw<Nat, Any>>> as Param>::PASS, <Ref<'static, Array<Nat>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Array<Nat>> as Param>::PASS }),
     ("Lean.Core.instantiateValueLevelParams", Sig { params: &[<Ref<'static, ConstantInfo> as Param>::PASS, <Obj<List<Level>> as Param>::PASS, <bool as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Param>::PASS }),
     ("Lean.Expr.betaRev", Sig { params: &[<Obj<Expr> as Param>::PASS, <Ref<'static, Array<Expr>> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS], result: <Obj<Expr> as Param>::PASS }),
 ];

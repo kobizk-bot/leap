@@ -113,9 +113,12 @@ theorem engine_new_sim {cfg : limits.Config} {t : term.Terms} {frozen : Option t
   have ⟨hleft, hreach⟩ := budget_unlimited_run hb
   erw [sourceBudget_eq]
   have finish := (body_lift_ok run).1
+  obtain ⟨_, hm, finish⟩ := bind_eq_ok finish
+  obtain ⟨_, keys, finish⟩ := bind_eq_ok finish
+  obtain ⟨_, closures, finish⟩ := bind_eq_ok finish
   cases Result.ok_injective finish
   refine ⟨?_, ?_, ?_, rfl, rfl, rfl⟩
-  · erw [bind_ok, bind_ok]
+  · erw [bind_ok, bind_ok, hm, bind_ok, keys, bind_ok, closures, bind_ok]
   · unfold EngineEqModToken sourceBudget
     cases b
     simp only at hleft hreach

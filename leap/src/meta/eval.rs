@@ -16,7 +16,7 @@ use smallvec::SmallVec;
 pub(super) enum WhnfKind {
     Core,
     Nat,
-    Unfolded(u32),
+    Unfolded(u64),
 }
 
 /// Slice into `EvalArena::bvars` (de Bruijn order: last element is `BVar(0)`).
@@ -471,7 +471,7 @@ impl Meta {
         mut orig: Option<Expr>,
         unfold: bool,
     ) -> R<EvalOut> {
-        let mut unfolds: u32 = 0;
+        let mut unfolds: u64 = 0;
         let mut head_reduced = false;
         let res = (|| -> R<EvalOut> {
             loop {
@@ -508,22 +508,10 @@ impl Meta {
                         }
                     }
                     E::FVar(x) => {
-                        match self.fvar_let_val(x) {
-                            Some(v) if self.unfolds_let(x) => {
-                                let has_m = self.st.has_mvar(v);
-                                self.whnf_let_mvar |= has_m;
-                                self.infer_dep_mvar |= has_m;
-                                if !self.st.aliased_roots.is_empty()
-                                    && self.st.aliased_roots.contains_key(&self.st.fvar_root(x))
-                                {
-                                    self.infer_dep_alias = true;
-                                }
-                                orig = None;
-                                head_reduced = true;
-                                val = Val::closed(v);
-                            }
-                            _ => break,
-                        }
+                        let Some(v) = self.unfold_let_value(x) else { break };
+                        orig = None;
+                        head_reduced = true;
+                        val = Val::closed(v);
                     }
                     E::MVar(m) => {
                         if let Some(v) = self.assignment(m) {

@@ -825,3 +825,16 @@ fn in_place_linters_see_async_proofs_as_holes() {
     let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
     assert_eq!(messages, include_str!("../fixtures/async_option_linters.messages"));
 }
+
+/// `set_option trace.Elab.do true` (and `trace.Elab.do.step`, `trace.Elab.do.match`) emits the same traces as stock.
+#[test]
+fn do_elaborator_traces_match_stock() {
+    check_project(&[("CompPoly", include_str!("../fixtures/do_trace.lean"))]);
+}
+
+/// List and array literals of 64+ elements-and-separators expand to `listTreeLit` (`%[ ... ]`) and elaborate to
+/// Lean 4.37's balanced `let x : List α := ...` tree, matching stock on definitions and `.eq_1` equation lemmas.
+#[test]
+fn list_tree_lit_matches_stock_let_tree() {
+    check_project(&[("CompPoly", include_str!("../fixtures/list_tree_lit.lean"))]);
+}

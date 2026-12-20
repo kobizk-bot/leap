@@ -23,7 +23,7 @@ use std::{cell::RefCell, rc::Rc};
 use lean_rt::interp::{R, Rt, Trap, trap};
 use lean_rt::name::{NameKey, NameRef, NameSet};
 use lean_rt::obj::*;
-use lean_rt::view::{Array, Nat, Opt};
+use lean_rt::view::{Array, Nat, Opt, StRef};
 use lean_rt::views::{LocalDeclView, PersistentArray, PersistentArrayNode, PersistentArrayNodeMut, PersistentArrayNodeView, PhmNode};
 use lean_rt::views as lean;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -264,12 +264,30 @@ struct RunContext<P> {
     base: usize,
     entry: Obj<lean::MetavarContext>,
     chain: Chain<P>,
+    locals: Option<CallbackLocals>,
+}
+
+/// Only the local declarations are shared by callbacks. The argument and any
+/// metavariables it exposes still belong to the individual call.
+struct CallbackLocals {
+    ctx: Ctx,
+    revision: u64,
+    source: u64,
+    scope: Option<u64>,
+    depth: u32,
+    level_floor: u32,
+    /// Keeps the projected version live in Sync. None if no local type or value mentions a metavariable.
+    projection: Option<Obj<lean::MetavarContext>>,
 }
 
 /// The enclosing native depth and the context handed to the Lean callback.
 pub(super) struct CallbackCheckpoint {
     depth: usize,
     seq: u64,
+    /// Pin the callback's entry context while the callback runs so `collect_versions`
+    /// keeps its version and native save point even if Lean immediately derives a new
+    /// context (dropping the entry object), triggers collection, and later restores it.
+    _entry: Obj<lean::MetavarContext>,
 }
 
 /// The synchronized contexts of a suspended Lean caller.
@@ -749,6 +767,23 @@ impl<C: Core> Sync<C> {
             } else {
                 self.level_extensions.remove(&v.seq);
             }
+        }
+    }
+
+    /// A callback's cache and its Lean state cell may each be the last reader of
+    /// a retired projection. Release its save point as soon as both let go.
+    fn release_held(&mut self, addr: usize) {
+        if let Some(v) = self.held.get(&addr) && !held(v.context().erase()) {
+            self.level_extensions.remove(&v.seq);
+            self.held.remove(&addr);
+        }
+    }
+
+    fn release_projection(&mut self, i: usize) {
+        if let Some(p) = self.runs[i].locals.take().and_then(|l| l.projection) {
+            let addr = p.borrow().addr();
+            drop(p);
+            self.release_held(addr);
         }
     }
 
@@ -1469,14 +1504,17 @@ fn slot_decls<'a>(slots: &[Ref<'a, Opt<lean::LocalDecl>>]) -> Vec<Ref<'a, lean::
 /// The engine context of Lean's local declarations `decls` of local context `l`, converted from none.
 fn convert_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>, decls: &[Ref<'_, lean::LocalDecl>]) -> R<Ctx> {
     let mut known = Vec::new();
-    let mut i = 0;
-    while i < decls.len() {
-        match known_decl(rt, l, decls[i])? {
-            Some(x) => known.push(x),
-            None => break,
+    for &d in decls {
+        let Some(x) = known_decl(rt, l, Ctx(0), d)? else { break };
+        known.push(x);
+        // After the first ID with multiple declarations, its dependents
+        // need the resolved prefix to determine which declaration they use.
+        let st = rt.host.elab_ref().m.st_ref();
+        if !st.aliased_roots.is_empty() && st.aliased_roots.contains_key(&st.fvar_root(x)) {
+            break;
         }
-        i += 1;
     }
+    let i = known.len();
     // Lean's user names of the known variables in this context (`LocalDecl.userName`; `MVarId.rename` changes one
     // context's).
     let names: Vec<crate::name::Name> = decls[..i].iter()
@@ -1529,7 +1567,7 @@ fn extend_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>,
     for &d in decls {
         let parts = decl_parts(d);
         let id = parts.id;
-        if let Some(x) = known_decl(rt, l, d)? {
+        if let Some(x) = known_decl(rt, l, c, d)? {
             let n = native_name_ref(&mut rt.host, parts.user_name);
             let bi = parts.bi;
             let m = &mut rt.elab().m;
@@ -1543,10 +1581,10 @@ fn extend_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>,
         }
         rt.elab().m.set_lctx(c);
         let un = native_name_ref(&mut rt.host, parts.user_name);
-        let ty = to_expr(&mut rt.host, parts.ty.erase())?;
+        let ty = to_expr_in(rt, c, parts.ty.erase())?;
         let (bi, nondep) = (parts.bi, parts.nondep);
         let val = match parts.val {
-            Some(v) => Some(to_expr(&mut rt.host, v.erase())?),
+            Some(v) => Some(to_expr_in(rt, c, v.erase())?),
             None => None,
         };
         // A variable Lean's terms mentioned before a context declared it gets its declaration here.
@@ -1579,19 +1617,21 @@ fn extend_ctx<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>,
 }
 
 /// The engine's free variable for Lean's local declaration `d` of local context `l`: one of its ID with the same
-/// kind, type and value, which the ID names from now on.
-fn known_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>, d: Ref<'_, lean::LocalDecl>) -> R<Option<u32>> {
+/// kind, let opacity, type and value, which the ID names from now on.
+fn known_decl<C: Core>(
+    rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>, c: Ctx, d: Ref<'_, lean::LocalDecl>,
+) -> R<Option<u32>> {
     let id = decl_parts(d).id;
     let key = NameRef(id);
     let Some(&x) = rt.host.hs.fvar_of.get(&key) else { return Ok(None) };
-    if same_decl(rt, l, x, d)? {
+    if same_decl(rt, l, c, x, d)? {
         return Ok(Some(x));
     }
     // Check alternative declarations for the same ID newest first. Conversions only append to them.
     let n = rt.host.hs.fvar_alts().get(&key).map_or(0, |xs| xs.len());
     for i in 1..=n {
         let y = rt.host.hs.fvar_alts()[&key][n - i];
-        if y != x && same_decl(rt, l, y, d)? {
+        if y != x && same_decl(rt, l, c, y, d)? {
             rt.host.hs.map_fvar(NameKey::of(id), y);
             return Ok(Some(y));
         }
@@ -1599,19 +1639,26 @@ fn known_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>,
     Ok(None)
 }
 
-/// Whether the engine's free variable `x` has the kind, type and value of Lean's local declaration `d` of local
+/// Whether the engine's free variable `x` has the kind, let opacity, type and value of Lean's local declaration `d` of local
 /// context `l`.
-fn same_decl<C: Core>(rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>, x: u32, d: Ref<'_, lean::LocalDecl>) -> R<bool> {
+fn same_decl<C: Core>(
+    rt: &mut Rt<MetaHost<C>>, l: Ref<'_, lean::LocalContext>, c: Ctx, x: u32, d: Ref<'_, lean::LocalDecl>,
+) -> R<bool> {
     if rt.host.sync.locals.matched.get(&x).is_some_and(|o| o.borrow().same(d)) {
-        return Ok(true);
+        // A shared Lean declaration can mention an earlier FVarId whose type,
+        // value or let opacity differs between the two contexts.
+        let m = &mut rt.elab().m;
+        if c.0 == 0 || m.st_ref().fvar_alias.is_empty() { return Ok(true); }
+        let (ty, val) = (m.fdecl(x).ty, m.fdecl(x).val);
+        return Ok(m.fvars_in_context(c, ty) == ty && val.is_none_or(|v| m.fvars_in_context(c, v) == v));
     }
     let parts = decl_parts(d);
-    let ty = to_expr(&mut rt.host, parts.ty.erase())?;
-    let val = match parts.val { None => None, Some(v) => Some(to_expr(&mut rt.host, v.erase())?) };
+    let ty = to_expr_in(rt, c, parts.ty.erase())?;
+    let val = match parts.val { None => None, Some(v) => Some(to_expr_in(rt, c, v.erase())?) };
     let kind = local_kind(rt, l, &parts)?;
     let m = &mut rt.elab().m;
     let native = m.fdecl(x).clone();
-    let same = native.kind == kind && m.instantiate_mvars(native.ty) == m.instantiate_mvars(ty)
+    let same = native.kind == kind && native.nondep == parts.nondep && m.instantiate_mvars(native.ty) == m.instantiate_mvars(ty)
         && native.val.map(|v| m.instantiate_mvars(v)) == val.map(|v| m.instantiate_mvars(v));
     if same { rt.host.sync.locals.matched.insert(x, d.to_owned()); }
     Ok(same)
@@ -1848,7 +1895,7 @@ pub(super) fn run_entered<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize) {
     let sync = &mut rt.host.sync;
     let base = sync.versions.len();
     let entry = sync.versions.last().expect("the simp run's entry context").context().to_owned();
-    sync.runs.push(RunContext { env, base, entry, chain: Chain::default() });
+    sync.runs.push(RunContext { env, base, entry, chain: Chain::default(), locals: None });
 }
 
 fn run_index<C: Core>(rt: &Rt<MetaHost<C>>, env: usize) -> usize {
@@ -1858,8 +1905,7 @@ fn run_index<C: Core>(rt: &Rt<MetaHost<C>>, env: usize) -> usize {
 /// The context run `env` goes on from, its frame cut back to the versions its callbacks start above (owned): the
 /// newest a callback left that the engine still extends at a depth no deeper than its own (`Chain::newest`), a version
 /// of the frame again (Lean code may restore it); else the context the callbacks start above.
-fn run_continued<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize) -> Obj<lean::MetavarContext> {
-    let i = run_index(rt, env);
+fn run_continued<C: Core>(rt: &mut Rt<MetaHost<C>>, i: usize) -> Obj<lean::MetavarContext> {
     let base = rt.host.sync.runs[i].base;
     truncate(rt, base);
     let (el, sync) = rt.host.elab_and_sync();
@@ -1874,38 +1920,79 @@ fn run_continued<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize) -> Obj<lean::Met
     }
 }
 
-/// The metavariable context a callback of run `env` runs in: the context the run goes on from (`run_continued`) with
-/// what the engine added since that `roots` reach, at the engine's depth (`at_engine_depth`); and the synchronized
-/// depth to go back to when it ends (`run_callback_left`).
-pub(super) fn run_callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize, roots: &[Expr]) -> R<(Obj<lean::MetavarContext>, CallbackCheckpoint)> {
-    let m = run_continued(rt, env);
-    let n0 = rt.host.sync.versions.len();
-    let r = write_back(rt, m, roots)?;
-    if rt.host.sync.versions.len() == n0 {
-        // When write_back added nothing and the engine is still at the top version's exact save point,
-        // the top version already captures this state — no need to clone its IdSets via `record_now`.
-        let reuse = {
-            let (el, sync) = rt.host.elab_and_sync();
-            sync.versions.last().and_then(|top| {
-                let same_obj = top.obj.as_ref().is_some_and(|o| o.borrow().addr() == r.borrow().addr());
-                let same_pt = top.point.as_ref().is_some_and(|p| el.m.at_point(p));
-                (same_obj && same_pt && top.depth == el.m.mctx_depth() as usize).then_some((top.seq, sync.depth))
-            })
-        };
-        if let Some((seq, prev_depth)) = reuse {
-            rt.host.sync.depth = rt.elab().m.mctx_depth() as usize;
-            return Ok((r, CallbackCheckpoint { depth: prev_depth, seq }));
+/// A Lean reader can inspect any local type or let value, including ones
+/// its argument reaches only through a free variable.
+pub(super) fn local_roots(m: &impl Core, mut c: Ctx, mut add: impl FnMut(Expr)) {
+    while let Some((prev, x)) = m.ctx_tail(c) {
+        let d = m.fdecl(x);
+        for term in std::iter::once(d.ty).chain(d.val) {
+            if m.st_ref().ex.has_any_mvar(term) { add(term); }
         }
-        let c = r.borrow().copy_ctor();
-        drop(r);
-        record_now(rt, c.borrow())?;
-        let (c, depth) = at_engine_depth(rt, c)?;
-        let seq = rt.host.sync.versions.last().expect("the callback's entry context").seq;
-        return Ok((c, CallbackCheckpoint { depth, seq }));
+        c = prev;
     }
-    let (r, depth) = at_engine_depth(rt, r)?;
-    let seq = rt.host.sync.versions.last().expect("the callback's entry context").seq;
-    Ok((r, CallbackCheckpoint { depth, seq }))
+}
+
+/// Project the local context separately from the callback argument so that
+/// following the same declarations need not rebuild their assignments. A
+/// projection belongs to this run's source version and exact engine state.
+fn callback_locals<C: Core>(rt: &mut Rt<MetaHost<C>>, i: usize, m: Obj<lean::MetavarContext>) -> R<Obj<lean::MetavarContext>> {
+    let rebound = rt.host.hs.has_rebound_names();
+    let (el, sync) = rt.host.elab_and_sync();
+    let ctx = el.m.lctx();
+    let depth = el.m.mctx_depth();
+    let level_floor = el.m.level_floor();
+    if ctx.0 == 0 {
+        sync.release_projection(i);
+        return Ok(with_depth(m, depth, level_floor));
+    }
+    let revision = el.m.st_ref().fvar_alias_ver;
+    let top = sync.versions.last().expect("the callback's source");
+    let source = top.seq;
+    let scope = el.m.native_mctx_scope();
+    if let Some(last) = &sync.runs[i].locals && last.ctx == ctx && last.revision == revision {
+        let Some(p) = &last.projection else { return Ok(with_depth(m, depth, level_floor)) };
+        if !rebound && last.source == source && last.scope == scope && last.depth == depth && last.level_floor == level_floor {
+            // run_continued left the projection either on top or in the held versions.
+            // Move it back without copying the sets of declared and assigned variables.
+            let addr = p.borrow().addr();
+            let current = addr == top.addr();
+            let v = if current { Some(top) } else { sync.held.get(&addr) };
+            if v.and_then(|v| v.point.as_ref()).is_some_and(|point| el.m.at_point(point)) {
+                if current { return Ok(m); }
+                let v = sync.held.remove(&addr).expect("a held projection");
+                let r = v.context().to_owned();
+                sync.versions.push(v);
+                sync.scanned_revision = None;
+                return Ok(r);
+            }
+        }
+    }
+    sync.release_projection(i);
+    let mut terms = Vec::new();
+    local_roots(&el.m, ctx, |term| terms.push(term));
+    // Raise the object before writing, but keep the source's save point until
+    // write_back has found assignments made since the run's entry.
+    let m = with_depth(m, depth, level_floor);
+    let r = if terms.is_empty() { m } else { write_back(rt, m, &terms)? };
+    if terms.is_empty() || !rebound {
+        let projection = (!terms.is_empty()).then(|| r.clone());
+        rt.host.sync.runs[i].locals = Some(CallbackLocals { ctx, revision, source, scope, depth, level_floor, projection });
+    }
+    Ok(r)
+}
+
+/// Write the callback argument on top of the local declarations at the engine's
+/// depth. Only synchronize the depth for the duration of this callback.
+pub(super) fn run_callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize, roots: &[Expr]) -> R<(Obj<lean::MetavarContext>, CallbackCheckpoint)> {
+    let i = run_index(rt, env);
+    let m = run_continued(rt, i);
+    let m = callback_locals(rt, i, m)?;
+    let r = write_back(rt, m, roots)?;
+    let top = rt.host.sync.versions.last().expect("the callback's entry context");
+    debug_assert_eq!(top.addr(), r.borrow().addr());
+    let entry = CallbackCheckpoint { depth: rt.host.sync.depth, seq: top.seq, _entry: r.clone() };
+    rt.host.sync.depth = top.depth;
+    Ok((r, entry))
 }
 
 /// Resume the enclosing depth and retain changes to the callback's Lean context for later callbacks.
@@ -1922,15 +2009,19 @@ pub(super) fn run_callback_left<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize, e
 
 /// Run `env` ends: the context its caller's write-back adds to (owned), as `run_continued`.
 pub(super) fn run_left<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize) -> Obj<lean::MetavarContext> {
-    let m = run_continued(rt, env);
-    run_dropped(rt, env);
+    let i = run_index(rt, env);
+    rt.host.sync.release_projection(i);
+    let m = run_continued(rt, i);
+    rt.host.sync.runs.remove(i);
     m
 }
 
 /// A callback frame of its own ends with run `env` (a native simp tactic's callback, `native_callback`), which
 /// `stash_callback` continues.
 pub(super) fn run_dropped<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize) {
-    rt.host.sync.runs.remove(run_index(rt, env));
+    let i = run_index(rt, env);
+    rt.host.sync.release_projection(i);
+    rt.host.sync.runs.remove(i);
 }
 
 /// The engine's metavariable state as a Lean `MetavarContext`, made the first version.
@@ -2245,11 +2336,16 @@ fn retyped<C: Core>(rt: &mut Rt<MetaHost<C>>, j: u32, old: Ref<'_, lean::Metavar
     Ok(a != b)
 }
 
+/// Both Lean constructors and native term handles use the declarations of `ctx`.
+fn to_expr_in<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: Ctx, o: Ref<'_>) -> R<Expr> {
+    let e = to_expr(&mut rt.host, o)?;
+    Ok(rt.elab().m.fvars_in_context(ctx, e))
+}
+
 /// The store term of `o` with the metavariables `moved` maps replaced: terms made through a name before this
 /// synchronization gave it a metavariable of its own.
 fn to_expr_moved<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: Ctx, o: Ref<'_>, moved: &FxHashMap<Expr, Expr>) -> R<Expr> {
-    let e = to_expr(&mut rt.host, o)?;
-    let e = rt.elab().m.fvars_in_context(ctx, e);
+    let e = to_expr_in(rt, ctx, o)?;
     if moved.is_empty() {
         return Ok(e);
     }
@@ -2768,6 +2864,20 @@ pub(super) fn with_counters(m: Obj<lean::MetavarContext>, exprs: usize, levels: 
     m.into_obj()
 }
 
+/// Install the context for a callback or its caller. The cell may be the last
+/// reader of a callback context the run has already left.
+pub(super) fn publish_context<C: Core>(rt: &mut Rt<MetaHost<C>>, state: Ref<'_, StRef<lean::MetaState>>, m: Obj<lean::MetavarContext>) -> R<()> {
+    let previous = state.with_value(rt, |st| st.mctx().addr());
+    if previous == m.borrow().addr() { return Ok(()); }
+    state.modify(rt, |st| {
+        let mut st = st.into_mut();
+        st.set_mctx(m);
+        (st.into_obj(), ())
+    })?;
+    rt.host.sync.release_held(previous);
+    Ok(())
+}
+
 /// After an engine call, add what the caller reaches while retaining each declaration's index.
 pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>, roots: &[Expr]) -> R<Obj<lean::MetavarContext>> {
     let t = rt.profile.is_some().then(crate::instr::count);
@@ -2940,7 +3050,8 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>
         rt.host.sync.level_extensions.insert(seq, x);
     }
     let m = with_counters(m, counter, lcounter);
-    let depth = rt.host.sync.versions[top].depth;
+    // A native callback can write into a deeper scope than the source version.
+    let depth = meta_depth(m.borrow().depth())? as usize;
     let point = rt.elab().m.point();
     let retained = m.clone();
     let renamed = rt.host.hs.renames();

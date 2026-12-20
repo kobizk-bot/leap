@@ -6,7 +6,7 @@ use super::Elab;
 use super::lean_meta::traces::Part;
 use crate::core::Core;
 use crate::env::{Block, Const, Hints, Kind};
-use crate::expr::{E, Expr};
+use crate::expr::{E, Expr, VisitedExprs};
 use crate::meta::{Ctx, R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
@@ -672,6 +672,7 @@ impl<C: Core> Elab<C> {
 
     /// Install the command's main declaration for later cliques and keep its place in the command's output.
     pub(super) fn stage_target_predefinition(&mut self, decl: AuxDecl, kind: DeclKind) -> Elaborated {
+        self.note_decl_kernel(decl.name);
         self.add_preliminary_aux(decl.constant(), decl.exported, crate::meta::aux::Check::Ordinary);
         let hints = match decl.kind {
             AuxKind::Def(hints) => {
@@ -823,7 +824,7 @@ impl<C: Core> Elab<C> {
 
     fn contains_expr(&self, e: Expr, mut p: impl FnMut(E) -> bool) -> bool {
         let st = self.m.st_ref();
-        let mut seen = rustc_hash::FxHashSet::default();
+        let mut seen = VisitedExprs::default();
         let mut stack = vec![e];
         while let Some(e) = stack.pop() {
             if !seen.insert(e) {
@@ -846,7 +847,7 @@ impl<C: Core> Elab<C> {
     /// binder domains before bodies, functions before arguments).
     fn used_among(&self, e: Expr, names: &[Name]) -> Vec<Name> {
         let st = self.m.st_ref();
-        let mut seen = rustc_hash::FxHashSet::default();
+        let mut seen = VisitedExprs::default();
         let mut out: Vec<Name> = Vec::new();
         let mut stack = vec![e];
         while let Some(e) = stack.pop() {

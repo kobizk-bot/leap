@@ -41,6 +41,14 @@ pub enum SimpArgResult {
     None,
 }
 
+/// Ordered simproc-table operation emitted by `elabSimpArgs` (`Elab/Tactic/Simp.lean:444–471`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SimprocArg {
+    Add { name: Name, post: bool },
+    Erase(Name),
+    Ext(Name),
+}
+
 /// Lean's `MkSimpContextResult`: the call's context and its arguments with what each gives.
 pub struct MkSimpContextResult {
     pub ctx: SimpCtx,
@@ -58,10 +66,10 @@ enum ResolveSimpId {
 impl<C: Core> Elab<C> {
     /// Lean's `elabSimpArgs`: the arguments `items` (`simpStar`, `simpErase`, `simpLemma` syntax) elaborated in
     /// order, a `*` enabling the erasure of hypotheses after it (`eraseLocal` from the start), then applied to `ctx`;
-    /// unless `ignore_star`, a `*` adds the propositional hypotheses not erased (`applyStarArg`). The Lean simp and
-    /// simproc sets the arguments name are pushed on `lean_sets`, their simprocs on `lean_listed`.
+    /// unless `ignore_star`, a `*` adds the propositional hypotheses not erased (`applyStarArg`). The ordered simproc
+    /// additions, erasures, and extension pushes are recorded in `simproc_args`.
     pub(crate) fn elab_simp_args(&mut self, ctx: &mut SimpCtx, items: &[Syntax], erase_local: bool, kind: SimpKind, ignore_star: bool,
-        lean_sets: &mut Vec<Name>, lean_listed: &mut Vec<(Name, bool)>) -> R<Vec<(Syntax, SimpArgResult)>> {
+        simproc_args: &mut Vec<SimprocArg>) -> R<Vec<(Syntax, SimpArgResult)>> {
         // `toZetaDeltaSet`: without `zetaDelta`, the let-variables given as plain arguments, which the arguments'
         // theorems are indexed through (`withTrackingZetaDeltaSet`).
         if !ctx.cfg.zeta_delta {
@@ -87,7 +95,7 @@ impl<C: Core> Elab<C> {
             let delta = self.m.enter_zeta_delta(on, ctx.index_zeta_set.clone());
             Some((tracking, delta))
         };
-        let result = self.elab_simp_args_core(ctx, items, erase_local, kind, ignore_star, lean_sets, lean_listed);
+        let result = self.elab_simp_args_core(ctx, items, erase_local, kind, ignore_star, simproc_args);
         if let Some((tracking, delta)) = zeta {
             self.m.exit_zeta_delta(delta);
             self.m.exit_zeta_tracking(tracking);
@@ -96,7 +104,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn elab_simp_args_core(&mut self, ctx: &mut SimpCtx, items: &[Syntax], erase_local: bool, kind: SimpKind, ignore_star: bool,
-        lean_sets: &mut Vec<Name>, lean_listed: &mut Vec<(Name, bool)>) -> R<Vec<(Syntax, SimpArgResult)>> {
+        simproc_args: &mut Vec<SimprocArg>) -> R<Vec<(Syntax, SimpArgResult)>> {
         let mut star = false;
         let mut args = Vec::with_capacity(items.len());
         for it in items {
@@ -139,7 +147,7 @@ impl<C: Core> Elab<C> {
                     ctx.erased_simprocs.remove(&name);
                     ctx.listed_simprocs.insert(name);
                     ctx.native_phases.insert((name, post));
-                    lean_listed.push((name, post));
+                    simproc_args.push(SimprocArg::Add { name, post });
                 }
                 SimpArgResult::Erase(o) => {
                     // A hypothesis is erased without a check (its theorem is added later, by `*`), and so is
@@ -152,13 +160,14 @@ impl<C: Core> Elab<C> {
                 }
                 &SimpArgResult::EraseSimproc(n) => {
                     ctx.erased_simprocs.insert(n);
+                    simproc_args.push(SimprocArg::Erase(n));
                 }
                 &SimpArgResult::Ext(n) => {
                     if self.m.simp_set(n).is_some() {
                         ctx.sets.push(n);
                         self.add_set_state(ctx, n);
                     }
-                    lean_sets.push(n);
+                    simproc_args.push(SimprocArg::Ext(n));
                 }
                 SimpArgResult::Star | SimpArgResult::None => {}
             }
@@ -191,16 +200,17 @@ impl<C: Core> Elab<C> {
             {
                 return Ok(SimpArgResult::Erase(Origin::Fvar(self.m.fvar_id(x))));
             }
-            // `realizeGlobalConstNoOverloadWithInfo`.
-            let cs = self.with_ref(&id, |me| me.resolve_global_logged(me.scope.ns, n))?;
-            if let [(c, fs)] = cs.as_slice()
-                && fs.is_empty()
-            {
-                let c = *c;
-                return Ok(if self.is_simproc_decl(c)? { SimpArgResult::EraseSimproc(c) } else { SimpArgResult::Erase(Origin::decl(c)) });
+            // `observing (realizeGlobalConstNoOverloadWithInfo id)`.
+            let msg_len = self.messages.len();
+            match self.realize_global_const_no_overload_with_info(&id) {
+                Ok(c) => {
+                    return Ok(if self.is_simproc_decl(c)? { SimpArgResult::EraseSimproc(c) } else { SimpArgResult::Erase(Origin::decl(c)) });
+                }
+                Err(ex) if !ex.is_error() => return Err(ex),
+                Err(_) => self.messages.truncate(msg_len),
             }
             let name = self.m.st_ref().names.erase_macro_scopes(n);
-            if self.is_simproc_decl(name)? {
+            if self.is_builtin_simproc_decl(name) {
                 return Ok(SimpArgResult::EraseSimproc(name));
             }
             // `throwUnknownConstantAt id name`.
@@ -304,6 +314,12 @@ impl<C: Core> Elab<C> {
             return Ok(ResolveSimpId::Ext(plain));
         }
         Ok(ResolveSimpId::None)
+    }
+
+    /// Lean's `Simp.isBuiltinSimproc`: a builtin simproc declaration.
+    pub(super) fn is_builtin_simproc_decl(&mut self, c: Name) -> bool {
+        super::method_specs::BUILTIN_SIMPROC_DECLS.contains(&self.m.st_ref().names.display(c).as_str())
+            || self.lean_builtin_simproc(c)
     }
 
     /// Lean's `Simp.isSimproc`: a simproc declaration, native or Lean's, builtin ones included.

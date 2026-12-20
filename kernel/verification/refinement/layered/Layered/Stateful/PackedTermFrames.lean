@@ -393,7 +393,7 @@ theorem BlockPackedFrame.of_terms_growth {s : parse.Input} {t : term.Terms}
   have hints := terms.store.hints
   refine ⟨backing, bases, (BlockPackedFrame.refl _).envBases, utf8, id, ?_,
     fun _ => ⟨hints.headsIn, hints.prevDown, hints.prevKeysIn, hints.prevInj, hints.headNotPrev,
-      hints.headsInj, hints.headsListed⟩, ?_⟩
+      hints.headsInj⟩, ?_⟩
   · intro valid hi hit
     rw [packed] at hit
     obtain ⟨nodesIn, namesIn, sections⟩ := valid hi hit

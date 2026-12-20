@@ -31,6 +31,14 @@ projects aeneas-lib/backends/lean
 checks fixture-stock
 checks ml-check
 checks deps/leap/{lmkey}
+checks verif-elab/comppoly-env
+checks verif-elab/aeneas-env
+checks parse/stock/comppoly/export.jsonl
+checks parse/stock/aeneas/export.jsonl
+checks deps/comppoly
+checks deps/aeneas
+checks projects/CompPoly
+checks aeneas-lib/backends/lean
 mathlib {root}
 mathlib projects/CompPoly/.lake/packages
 mathlib verif-elab/comppoly-env/lean-path.txt

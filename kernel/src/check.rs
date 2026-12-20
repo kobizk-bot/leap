@@ -41,7 +41,7 @@ pub(crate) fn check_declaration(
         );
         en.native_on_demand();
         en.limit_recursion(limits.max_rec_depth());
-        en.budget = crate::limits::Budget::from(limits);
+        en.start_attempt(crate::limits::Budget::from(limits));
         let r = check_typed(&mut en, d, value, theorem);
         let r = en.budget.finish(r);
         let wanted = en.wanted();
