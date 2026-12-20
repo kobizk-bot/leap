@@ -6955,22 +6955,23 @@ impl Workspace {
         // it is. A workspace that imports no dependency module (one that only requires the package, to build `@PACKAGE`)
         // has no set to derive from: its manifest names the package's modules alone.
         let mut with = "";
-        if top && !plan.dependencies().is_empty() {
+        // The set's roots: the dependency modules the workspace's own import, whose closure the set is, which a consumer
+        // plans itself. A set of roots of other packages besides (a project's own workspace, packed for a baseline) is
+        // no one package's: its manifest names nothing derived.
+        let dependencies: std::collections::HashSet<&str> = plan.dependencies().into_iter().map(|m| m.name.as_str()).collect();
+        let mut roots: Vec<String> = plan.modules.iter().filter(|m| m.package == plan.root)
+            .flat_map(|m| m.imports.iter().map(|i| i.module.clone())).filter(|i| dependencies.contains(i.as_str())).collect();
+        roots.sort();
+        roots.dedup();
+        let foreign = plan.closure(&roots).expect("the roots, dependency modules").into_iter()
+            .find(|m| roots.contains(&m.name) && m.package.as_deref() != Some(package))
+            .map(|m| format!(", without what the build derived: the workspace imports {} of {}", m.name, m.package.as_deref().unwrap_or("no package")));
+        if top && !plan.dependencies().is_empty() && foreign.is_none() {
             let (rows, verified) = self.available_natives(&plan);
             let set = self.dependency_set(&plan, &plan.native_fingerprints(&rows, &verified), cfg.no_olean, true)
                 .unwrap_or_else(|| fail("the user's cache lacks the workspace's dependency set: build the workspace (`leap build`) first"));
             let set = load_set(&set.dir);
-            // The set's roots: the dependency modules the workspace's own import, each the package's, whose closure the set
-            // is, which a consumer plans itself.
-            let dependencies: std::collections::HashSet<&str> = plan.dependencies().into_iter().map(|m| m.name.as_str()).collect();
-            let mut roots: Vec<String> = plan.modules.iter().filter(|m| m.package == plan.root)
-                .flat_map(|m| m.imports.iter().map(|i| i.module.clone())).filter(|i| dependencies.contains(i.as_str())).collect();
-            roots.sort();
-            roots.dedup();
             let closure = plan.closure(&roots).expect("the roots, dependency modules");
-            if let Some(m) = closure.iter().find(|m| roots.contains(&m.name) && m.package.as_deref() != Some(package)) {
-                fail(&format!("the workspace imports {} of {}, not of `{package}`: its dependency set is not of `{package}`'s modules", m.name, m.package.as_deref().unwrap_or("no package")));
-            }
             if !closure.iter().map(|m| m.name.as_str()).eq(set.modules[set.toolchain_len()..].iter().map(|m| m.header.module.as_str())) {
                 fail("the workspace's dependency set is not the closure of the dependency modules its modules import");
             }
@@ -6989,6 +6990,8 @@ impl Workspace {
                 (false, false) => "",
             };
             manifest.derived = Some(crate::build::dependency_cache::DerivedRefs { set: crate::artifact::hex(&set.key()), roots, image, snapshot });
+        } else if top && let Some(foreign) = &foreign {
+            with = foreign.as_str();
         }
         let path = crate::build::dependency_cache::write_manifest(&key, &manifest, out).unwrap_or_else(|e| fail(&e));
         if omitted == 0 {
