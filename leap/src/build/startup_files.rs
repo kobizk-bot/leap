@@ -36,8 +36,11 @@ const KEEP: std::time::Duration = std::time::Duration::from_secs(14 * 24 * 3600)
 /// The pieces the list's ranges are read in.
 const PIECE: u64 = 8 << 20;
 
-/// Small gaps between recorded ranges merged into one prefetch piece to avoid excessive tiny random hints.
+/// Small gaps between recorded ranges merged into one read piece to avoid excessive tiny random reads.
 const GAP_COALESCE: u64 = 16 << 10;
+
+/// Per-thread read buffer size during parallel prefetch (kept small so transient heap stays minimal).
+const READ_BUF: usize = 256 << 10;
 
 /// Maximum worker threads used by [`read`], all joined inside `std::thread::scope` before returning.
 const READ_THREADS: usize = 16;
@@ -430,6 +433,7 @@ fn read_with_stop(
     let next = std::sync::atomic::AtomicUsize::new(0);
     let stopped = || stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed));
     let run_worker = || {
+        let mut buf = Vec::new();
         let mut current = usize::MAX;
         let mut opened = None;
         loop {
@@ -441,9 +445,26 @@ fn read_with_stop(
             if i != current {
                 current = i;
                 opened = std::fs::File::open(&files[i].path).ok();
+                if let Some(file) = &opened {
+                    lean_rt::region::advise_random(file, 0, 0);
+                }
             }
             let Some(file) = &opened else { continue };
-            lean_rt::region::advise_willneed(file, at, n);
+            let need = (n as usize).min(READ_BUF);
+            if buf.len() < need {
+                buf.resize(need, 0);
+            }
+            let mut pos = at;
+            while pos < at + n {
+                if stopped() {
+                    return;
+                }
+                let want = ((at + n - pos) as usize).min(buf.len());
+                match file.read_at(&mut buf[..want], pos) {
+                    Ok(0) | Err(_) => break,
+                    Ok(k) => pos += k as u64,
+                }
+            }
         }
     };
     if workers <= 1 {

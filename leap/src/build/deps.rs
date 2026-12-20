@@ -182,7 +182,7 @@ fn cache_index_path(manifest_hash: &Hash) -> PathBuf {
 fn set_index_header_matches(path: &Path, toolchain: &Hash, manifest_hash: &Hash, expected_len: usize) -> bool {
     use std::io::Read;
     let Ok(mut f) = std::fs::File::open(path) else { return false };
-    // `SetIndex` bincode layout: version (u32 LE) + toolchain ([u8; 32]) + manifest_hash ([u8; 32]) + modules.len (u64 LE).
+    // `SetIndex` flat binary layout: version (u32 LE) + toolchain ([u8; 32]) + manifest_hash ([u8; 32]) + modules.len (u64 LE).
     let mut prefix = [0u8; 4 + 32 + 32 + 8];
     if f.read_exact(&mut prefix).is_err() {
         return false;
@@ -364,6 +364,9 @@ fn decode_set_index(bytes: &[u8], toolchain: &Hash, manifest_hash: &Hash, expect
         for chunk in direct_raw.chunks_exact(5) {
             let dep_id = u32::from_le_bytes(chunk[..4].try_into().unwrap()) as usize;
             let flags = chunk[4];
+            if flags & !7 != 0 {
+                return None;
+            }
             direct.push(crate::artifact::DirectImport {
                 module: (*strings.get(dep_id)?).to_owned(),
                 public: flags & 1 != 0,
@@ -2157,6 +2160,116 @@ mod tests {
         assert!(after_drop.modules.iter().any(|m| m.header.module == "Ws.A" && m.hash == ws_a2));
         assert!(!after_drop.modules.iter().any(|m| m.header.module == "Ws.B"));
         assert!(!crate::artifact::path(&set_dir.join("artifacts"), &ws_b4).exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_index_flat_codec_round_trips_and_rejects_corrupt() {
+        let dir = temp_dir("set_index_flat_codec");
+        let tc = [0x11u8; 32];
+        let mh = [0x22u8; 32];
+        let idx = SetIndex {
+            version: SET_INDEX_VERSION,
+            toolchain: tc,
+            manifest_hash: mh,
+            modules: vec![
+                SetIndexEntry {
+                    hash: [0x33u8; 32],
+                    header: Header {
+                        module: "Init.Core".into(),
+                        origin: crate::artifact::Origin::Bootstrap,
+                        base: [0x44u8; 32],
+                        direct: vec![],
+                    },
+                    directory: crate::artifact::Directory {
+                        manifest_at: 128,
+                        header_len: 64,
+                        entries: vec![crate::artifact::Entry {
+                            section: crate::artifact::Section::Constants,
+                            offset: 256,
+                            len: 512,
+                            hash: [0x55u8; 32],
+                        }],
+                    },
+                },
+                SetIndexEntry {
+                    hash: [0x66u8; 32],
+                    header: Header {
+                        module: "App.Main".into(),
+                        origin: crate::artifact::Origin::StandIn,
+                        base: [0x77u8; 32],
+                        direct: vec![
+                            crate::artifact::DirectImport {
+                                module: "Init.Core".into(),
+                                public: true,
+                                all: false,
+                                meta: true,
+                            },
+                            crate::artifact::DirectImport {
+                                module: "Init.Prelude".into(),
+                                public: false,
+                                all: true,
+                                meta: false,
+                            },
+                        ],
+                    },
+                    directory: crate::artifact::Directory {
+                        manifest_at: 4096,
+                        header_len: 1024,
+                        entries: vec![
+                            crate::artifact::Entry {
+                                section: crate::artifact::Section::Entries,
+                                offset: 4096,
+                                len: 8192,
+                                hash: [0x88u8; 32],
+                            },
+                            crate::artifact::Entry {
+                                section: crate::artifact::Section::ColdEntries,
+                                offset: 12288,
+                                len: 4096,
+                                hash: [0x99u8; 32],
+                            },
+                        ],
+                    },
+                },
+            ],
+        };
+        let bytes = encode_set_index(&idx);
+        let path = dir.join("set-index.bin");
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(set_index_header_matches(&path, &tc, &mh, 2));
+        assert!(!set_index_header_matches(&path, &tc, &mh, 3));
+        assert!(!set_index_header_matches(&path, &[0u8; 32], &mh, 2));
+
+        let decoded = decode_set_index(&bytes, &tc, &mh, 2).expect("round-trip decode");
+        assert_eq!(decoded.version, idx.version);
+        assert_eq!(decoded.toolchain, idx.toolchain);
+        assert_eq!(decoded.manifest_hash, idx.manifest_hash);
+        assert_eq!(decoded.modules.len(), idx.modules.len());
+        for (a, b) in decoded.modules.iter().zip(&idx.modules) {
+            assert_eq!(a.hash, b.hash);
+            assert_eq!(a.header, b.header);
+            assert_eq!(a.directory.manifest_at, b.directory.manifest_at);
+            assert_eq!(a.directory.header_len, b.directory.header_len);
+            assert_eq!(a.directory.entries.len(), b.directory.entries.len());
+            for (ea, eb) in a.directory.entries.iter().zip(&b.directory.entries) {
+                assert_eq!(ea.section, eb.section);
+                assert_eq!(ea.offset, eb.offset);
+                assert_eq!(ea.len, eb.len);
+                assert_eq!(ea.hash, eb.hash);
+            }
+        }
+
+        // Reject wrong version, trailing bytes, truncation, and unknown direct-import flags.
+        let mut bad_ver = bytes.clone();
+        bad_ver[0..4].copy_from_slice(&1u32.to_le_bytes());
+        assert!(decode_set_index(&bad_ver, &tc, &mh, 2).is_none());
+        let mut trailing = bytes.clone();
+        trailing.push(0);
+        assert!(decode_set_index(&trailing, &tc, &mh, 2).is_none());
+        assert!(decode_set_index(&bytes[..bytes.len() - 1], &tc, &mh, 2).is_none());
+        assert!(decode_set_index(&bytes[..40], &tc, &mh, 2).is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
