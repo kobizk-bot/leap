@@ -187,6 +187,7 @@ fn child_hash<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<u64> {
 
 /// Components of a composite `Expr` needed to hash and alpha-compare against `state.set`
 /// before allocating a rebuilt node.
+#[derive(Clone, Copy)]
 enum CompositeKey<'a> {
     App(E<'a>, E<'a>),
     Lam(E<'a>, E<'a>),
@@ -227,7 +228,8 @@ fn composite_matches<C: Core>(rt: &mut Rt<H<C>>, other: E, key: &CompositeKey<'_
             CompositeKey::Mdata(data, body) => {
                 if tag != MDATA || !r.field(1).same(body.erase()) { return Ok(false); }
                 let ExprView::Mdata(b) = other.view(rt)? else { unreachable!("tag 10 is Expr.mdata") };
-                lean_rt::calls::kvmap_eqv(rt, data, b.data(rt)?)
+                let other_data = b.data(rt)?;
+                lean_rt::calls::kvmap_eqv(rt, data, other_data)
             }
             CompositeKey::Proj(type_name, idx, body) => {
                 if tag != PROJ || !r.field(2).same(body.erase()) { return Ok(false); }
@@ -256,7 +258,8 @@ fn composite_matches<C: Core>(rt: &mut Rt<H<C>>, other: E, key: &CompositeKey<'_
         (CompositeKey::LetE(val, body, nd), ExprView::LetE(b)) => Ok(b.nondep(rt)? == nd && b.value(rt)?.same(val) && b.body(rt)?.same(body)),
         (CompositeKey::Mdata(data, body), ExprView::Mdata(b)) => {
             if !b.expr(rt)?.same(body) { return Ok(false); }
-            lean_rt::calls::kvmap_eqv(rt, data, b.data(rt)?)
+            let other_data = b.data(rt)?;
+            lean_rt::calls::kvmap_eqv(rt, data, other_data)
         }
         (CompositeKey::Proj(type_name, idx, body), ExprView::Proj(b)) => {
             Ok(b.struct_(rt)?.same(body) && lean_rt::name::eq(type_name, b.type_name(rt)?) && idx.eq(b.idx(rt)?))
@@ -1249,14 +1252,14 @@ mod tests {
                     let name_y = Obj::<lean::Name>::of_str("y");
                     let name_s = Obj::<lean::Name>::of_str("S");
                     let name_t = Obj::<lean::Name>::of_str("T");
-                    let kv_empty: Obj<lean::KVMap> = Obj::list_of(std::iter::empty::<Obj<Prod<lean::Name, lean::DataValue>>>());
-                    let kv_one: Obj<lean::KVMap> = Obj::list_of([Obj::pair(name.clone(), Obj::<lean::DataValue>::of_bool(true))]);
+                    let kv_empty: Obj<lean::KVMap> = Obj::list_of(std::iter::empty::<Obj<lean_rt::view::Prod<lean::Name, lean::DataValue>>>());
+                    let kv_one: Obj<lean::KVMap> = Obj::list_of([Obj::pair(name.clone(), Obj::<lean::DataValue>::of_bool(true))].into_iter());
 
                     let prop_nat = rt.elab().m.st().sort(crate::level::Level(0));
                     let b0_nat = rt.elab().m.st().bvar(0);
                     let app_nat = rt.elab().m.st().app(prop_nat, b0_nat);
-                    let lam_nat = rt.elab().m.st().mk(crate::expr::E::Lam(n_x, crate::expr::Binder::Default, prop_nat, b0_nat));
-                    let pi_nat = rt.elab().m.st().mk(crate::expr::E::Pi(n_x, crate::expr::Binder::Default, prop_nat, b0_nat));
+                    let lam_nat = rt.elab().m.st().mk(crate::expr::E::Lam(n_x, crate::expr::BI::Default, prop_nat, b0_nat));
+                    let pi_nat = rt.elab().m.st().mk(crate::expr::E::Pi(n_x, crate::expr::BI::Default, prop_nat, b0_nat));
                     let let_nat = rt.elab().m.st().mk(crate::expr::E::Let(n_x, prop_nat, prop_nat, b0_nat, false));
                     let let_nd_nat = rt.elab().m.st().mk(crate::expr::E::Let(n_y, prop_nat, prop_nat, b0_nat, true));
                     let proj0_nat = rt.elab().m.st().mk(crate::expr::E::Proj(n_s, crate::expr::ProjIndex::Small(0), app_nat));
