@@ -2020,9 +2020,19 @@ pub struct Info {
     /// `coinductive_fixpoint` (Lean's `WF` and `PartialFixpoint` `eqnInfoExt`).
     pub wf_rec: InfoNameSet,
     pub partial_fixpoint: InfoNameSet,
+    /// Instances with `@[method_specs]` (`Lean.Meta.MethodSpecs.methodSpecsAttr`).
+    pub method_specs: SharedMap<Name, MethodSpecsAttr>,
     views: crate::shared::Shared<Views>,
     /// True in a single-module forked lane: inherited view caches stay read-only and are never retired.
     in_lane: bool,
+}
+
+/// The data `@[method_specs]` keeps for an instance (`MethodSpecsAttrData`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MethodSpecsAttr {
+    pub class: Name,
+    /// Whether the spec theorems are private.
+    pub private_specs: bool,
 }
 
 /// A user congruence theorem: its name, the positions of its hypotheses, its priority.

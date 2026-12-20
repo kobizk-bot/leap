@@ -3,7 +3,7 @@
 
 use super::{
     HeldRealization, LocalEntries, MarkedMeta, PersistentMap, PersistentSet, Realization,
-    RealizationOwner, Scope, command, method_specs, predef, syntax_cmds,
+    RealizationOwner, Scope, command, predef, syntax_cmds,
 };
 use crate::{name::Name, shared::Shared, syntax::Syntax};
 
@@ -117,8 +117,6 @@ pub(super) struct DefinitionMetadata {
     pub(super) pf_eqn_infos: PersistentMap<Name, std::sync::Arc<predef::partial_fixpoint::EqnInfo>>,
     /// The argument correspondences of native functional principles.
     pub(super) fun_ind_infos: PersistentMap<Name, predef::fun_ind::FunIndInfo>,
-    /// The instances of the run with `@[method_specs]`.
-    pub(super) method_specs: PersistentMap<Name, method_specs::MethodSpecsAttr>,
 }
 
 /// Lean replays a realization's snapshot task with its constants. The entries are

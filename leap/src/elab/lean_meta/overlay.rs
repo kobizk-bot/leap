@@ -225,6 +225,7 @@ fn is_overlay_relevant_ext(name: &str, file_build: bool) -> bool {
         | "_private.Lean.Namespace.0.Lean.namespacesExt"
         | "Lean.protectedExt"
         | "Lean.Meta.congrKindsExt"
+        | "_private.Lean.Meta.MethodSpecs.0.Lean.methodSpecsAttr"
         | "Lean.defeqAttr"
         | "Lean.backwardDefeqAttr"
         | "Lean.Meta.coeExt"
