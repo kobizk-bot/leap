@@ -581,6 +581,43 @@ pub(super) fn id_value<'a, V>(map: Ref<'a, PhmNode<lean_rt::views::Name, V>>, id
     entry.map(|(_, v)| v)
 }
 
+/// Hash of `Name.str .anonymous prefix` matching `lean_rt::name::mk_str(anonymous, prefix)`.
+#[inline]
+pub(super) fn generated_prefix_hash(prefix: &str) -> u64 {
+    lean_rt::name::mix_hash(
+        lean_rt::name::hash(lean_rt::name::anonymous()),
+        lean_rt::name::string_hash(prefix.as_bytes()),
+    )
+}
+
+/// Zero-allocation lookup of the generated name `Name.num (Name.str .anonymous prefix) idx`
+/// in `map` without allocating or registering the `Name` in `Handles`.
+pub(super) fn id_value_generated<'a, V>(
+    map: Ref<'a, PhmNode<lean_rt::views::Name, V>>,
+    prefix: &str,
+    prefix_hash: u64,
+    idx: u32,
+) -> Option<Ref<'a, V>> {
+    let name_hash = lean_rt::name::mix_hash(prefix_hash, idx as u64);
+    let hash = lean_rt::name::mix_hash(0, name_hash);
+    let found: Result<_, std::convert::Infallible> = phm_find(map, hash, |other| {
+        Ok(match other.view() {
+            lean_rt::views::NameView::Num(n) => {
+                n.i().to_machine::<u64>() == Some(idx as u64)
+                    && match n.pre().view() {
+                        lean_rt::views::NameView::Str(s) => {
+                            s.pre().is_scalar() && s.str().bytes() == prefix.as_bytes()
+                        }
+                        _ => false,
+                    }
+            }
+            _ => false,
+        })
+    });
+    let Ok(entry) = found;
+    entry.map(|(_, v)| v)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -642,5 +679,55 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn id_value_generated_matches_id_value() {
+        struct NameIdKeys;
+        impl Keys<lean_rt::views::Name> for NameIdKeys {
+            type Error = std::convert::Infallible;
+            fn hash(&mut self, key: Ref<lean_rt::views::Name>) -> Result<u64, Self::Error> {
+                Ok(lean_rt::name::mix_hash(0, key.hash()))
+            }
+            fn equal(&mut self, a: Ref<lean_rt::views::Name>, b: Ref<lean_rt::views::Name>) -> Result<bool, Self::Error> {
+                Ok(a.eq(b))
+            }
+        }
+        let mut root = Obj::<PhmNode<lean_rt::views::Name, Any>>::entries(
+            Obj::array_of((0..32).map(|_| null())),
+        );
+        let mvar_pfx = Obj::<lean_rt::views::Name>::of_str("_leap_mvar");
+        let lmvar_pfx = Obj::<lean_rt::views::Name>::of_str("_leap_lmvar");
+        let other_pfx = Obj::<lean_rt::views::Name>::of_str("other");
+        let mvar_h = generated_prefix_hash("_leap_mvar");
+        let lmvar_h = generated_prefix_hash("_leap_lmvar");
+        for &id in &[0u32, 1, 7, 42, 1024, 999_999] {
+            let k1 = lean_rt::name::mk_num(mvar_pfx.clone(), id as u64);
+            let h1 = lean_rt::name::mix_hash(0, k1.borrow().hash());
+            root = phm_insert(&mut NameIdKeys, root, h1, 1, k1, Obj::scalar(id as usize + 100)).unwrap();
+            let k2 = lean_rt::name::mk_num(lmvar_pfx.clone(), id as u64);
+            let h2 = lean_rt::name::mix_hash(0, k2.borrow().hash());
+            root = phm_insert(&mut NameIdKeys, root, h2, 1, k2, Obj::scalar(id as usize + 200)).unwrap();
+            let k3 = lean_rt::name::mk_num(other_pfx.clone(), id as u64);
+            let h3 = lean_rt::name::mix_hash(0, k3.borrow().hash());
+            root = phm_insert(&mut NameIdKeys, root, h3, 1, k3, Obj::scalar(id as usize + 300)).unwrap();
+        }
+        for &id in &[0u32, 1, 7, 42, 1024, 999_999] {
+            let k1 = lean_rt::name::mk_num(mvar_pfx.clone(), id as u64);
+            assert_eq!(
+                id_value_generated(root.borrow(), "_leap_mvar", mvar_h, id).map(|v| v.unbox()),
+                id_value(root.borrow(), k1.borrow()).map(|v| v.unbox()),
+            );
+            assert_eq!(
+                id_value_generated(root.borrow(), "_leap_mvar", mvar_h, id).map(|v| v.unbox()),
+                Some(id as usize + 100),
+            );
+            assert_eq!(
+                id_value_generated(root.borrow(), "_leap_lmvar", lmvar_h, id).map(|v| v.unbox()),
+                Some(id as usize + 200),
+            );
+        }
+        assert!(id_value_generated(root.borrow(), "_leap_mvar", mvar_h, 2).is_none());
+        assert!(id_value_generated(root.borrow(), "_leap_lmvar", lmvar_h, 2).is_none());
     }
 }
