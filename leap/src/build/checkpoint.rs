@@ -2459,7 +2459,7 @@ impl<'a> Zygote<'a> {
         let imports = &self.layout.imports;
         let dep_on_stand_ins = &self.held.on_stand_ins;
         let published_rows = &self.published_rows;
-        let stripe = self.stripe;
+        let stripe = &self.stripe;
         module_on_stand_ins_with(deps, imports, dep_on_stand_ins, &mut self.published_on_stand_ins, j, &mut |idx| {
             published_rows[idx].clone().or_else(|| stripe.load(idx, false))
         })

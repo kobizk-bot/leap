@@ -7867,12 +7867,16 @@ fn cached_build(
 ) {
     let store = out.join("artifacts");
     std::fs::create_dir_all(&store).unwrap_or_else(|e| fail(&format!("{}: {e}", store.display())));
-    let plan_imports: rustc_hash::FxHashMap<&str, &[crate::build::plan::Import]> =
-        plan.modules.iter().map(|m| (m.name.as_str(), m.imports.as_slice())).collect();
     let stand_ins: Vec<bool> = if hits.len() >= 4 && hits.iter().any(|(_, e, _)| e.stand_in.is_none()) {
         crate::build::par::map(hits, |(_, entry, _)| crate::build::user_cache::stand_in(cache, entry))
     } else {
         hits.iter().map(|(_, entry, _)| crate::build::user_cache::stand_in(cache, entry)).collect()
+    };
+    let has_any_stand_in = stand_ins.iter().any(|&s| s);
+    let plan_imports: rustc_hash::FxHashMap<&str, &[crate::build::plan::Import]> = if has_any_stand_in {
+        plan.modules.iter().map(|m| (m.name.as_str(), m.imports.as_slice())).collect()
+    } else {
+        Default::default()
     };
     let mut on_stand_ins: rustc_hash::FxHashSet<&str> = Default::default();
     let mut status = String::new();
@@ -7882,9 +7886,10 @@ fn cached_build(
             let file = out.join(format!("{m}.messages"));
             std::fs::write(&file, &entry.messages).unwrap_or_else(|e| fail(&format!("{}: {e}", file.display())));
         }
-        let upstream = plan_imports
-            .get(m.as_str())
-            .is_some_and(|imps| imps.iter().any(|i| on_stand_ins.contains(i.module.as_str())));
+        let upstream = has_any_stand_in
+            && plan_imports
+                .get(m.as_str())
+                .is_some_and(|imps| imps.iter().any(|i| on_stand_ins.contains(i.module.as_str())));
         if is_stand_in || upstream {
             on_stand_ins.insert(m.as_str());
         }
