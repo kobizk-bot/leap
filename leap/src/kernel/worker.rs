@@ -9855,7 +9855,7 @@ mod tests {
 
         // A refused BeginModule (unknown import index) returns RequestError::Refused and keeps the kernel alive.
         let mut bad = native(0);
-        bad.imports.push(999);
+        bad.imports.push((999, [0u8; 32]));
         kernel.begin_module_start(bad).unwrap();
         assert!(matches!(kernel.begin_module_finish(), Err(RequestError::Refused(_))));
         assert!(kernel.alive());
