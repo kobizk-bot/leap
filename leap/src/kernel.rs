@@ -25,6 +25,10 @@ enum Diagnostic {
     Internal,
 }
 
+fn internal_message(e: &leap_kernel::error::Error) -> Option<String> {
+    matches!(e, leap_kernel::error::Error::Internal(_)).then(|| format!("unexpected internal error: kernel: {e}"))
+}
+
 /// A lasting memo entry, logged for rollback.
 enum Logged {
     Name(Name),
@@ -612,9 +616,9 @@ impl ToKernel {
     /// An internal failure gives no verdict on the input. Preserve that distinction
     /// before extracting the exception, which can be Other in either case.
     fn input_error(&mut self, e: leap_kernel::error::Error) -> String {
-        if matches!(e, leap_kernel::error::Error::Internal(_)) {
+        if let Some(message) = internal_message(&e) {
             self.diagnostic = Some(Diagnostic::Internal);
-            format!("unexpected internal error: kernel: {e}")
+            message
         } else {
             e.to_string()
         }

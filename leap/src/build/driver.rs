@@ -3162,13 +3162,13 @@ fn prepare_dependency_image(
     Ok(DependencyImage { lease, sections })
 }
 
-/// A build's recovery loop recognises a lost kernel worker in the panic and restarts it.
-/// The language server has no such loop and reports both kinds of failure to its clients.
+/// A build restarts a lost worker. A reported internal failure or write error must reach
+/// the caller after the snapshot lease cleans up. The editor reports all three errors.
 fn build_image_error(error: crate::kernel::worker::BootstrapImageError) -> std::io::Error {
     use crate::kernel::worker::BootstrapImageError;
     match error {
         BootstrapImageError::Kernel(e) => panic!("writing the dependencies' kernel image: {e}"),
-        BootstrapImageError::Write(e) => std::io::Error::other(e),
+        BootstrapImageError::Internal(e) | BootstrapImageError::Write(e) => std::io::Error::other(e),
     }
 }
 
@@ -3370,7 +3370,7 @@ pub(super) fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet
         use crate::kernel::worker::BootstrapImageError;
         write_image(staging).map_err(|e| match e {
             BootstrapImageError::Kernel(e) => std::io::Error::other(format!("kernel worker: {e}")),
-            BootstrapImageError::Write(e) => std::io::Error::other(e),
+            BootstrapImageError::Internal(e) | BootstrapImageError::Write(e) => std::io::Error::other(e),
         })
     })
 }
