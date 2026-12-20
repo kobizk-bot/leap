@@ -52,12 +52,13 @@ fn lock_dir(dir: &Path, exclusive: bool) -> std::io::Result<File> {
     }
 }
 
-/// Whether `path`'s final component is a finalized cache entry key (32 lowercase hex digits),
-/// never matching `.lock` or any concurrent writer's `*.tmp-*` staging directory.
+fn is_entry_key(name: &str) -> bool {
+    name.len() == 32 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Finalized entries exclude `.lock` and concurrent writers' `*.tmp-*` staging directories.
 fn is_entry_name(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.len() == 32 && n.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+    path.file_name().and_then(|n| n.to_str()).is_some_and(is_entry_key)
 }
 
 /// The target-independent portion of [`key`]: identifies the build, resolver, binary, workspace, and toolchain.
@@ -2206,16 +2207,28 @@ pub(crate) fn lookup_value_with_snapshot(entry: &Path, given: &[(&str, String)])
 
 fn evict_entry_dirs(dir: &Path, keep_entry: &Path) {
     if let Ok(read_dir) = std::fs::read_dir(dir) {
-        let mut others: Vec<(std::time::SystemTime, PathBuf)> = read_dir
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| {
-                p != keep_entry
-                    && is_entry_name(p)
-                    && (p.join("snapshot.json").is_file() || p.join("table.json").is_file())
-            })
-            .map(|p| (std::fs::metadata(&p).and_then(|m| m.modified()).unwrap_or(std::time::SystemTime::UNIX_EPOCH), p))
-            .collect();
+        let native_checks = dir.ends_with("natives-check");
+        let mut others = Vec::new();
+        for entry in read_dir.flatten() {
+            let path = entry.path();
+            if path == keep_entry {
+                continue;
+            }
+            if is_entry_name(&path) {
+                if path.join("snapshot.json").is_file() || path.join("table.json").is_file() {
+                    let modified = std::fs::metadata(&path).and_then(|m| m.modified()).unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+                    others.push((modified, path));
+                }
+            } else if native_checks
+                && let Some((context, package)) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.split_once("-pkg-"))
+                && is_entry_key(context) && is_entry_key(package)
+                && entry.file_type().is_ok_and(|t| t.is_dir())
+                && path.join("table.json").is_file()
+            {
+                // Suffixed package tables are unreachable. Drop them under the same lock as normal eviction.
+                let _ = std::fs::remove_dir_all(path);
+            }
+        }
         others.sort_by(|a, b| b.0.cmp(&a.0));
         for (_, old) in others.into_iter().skip(KEEP.saturating_sub(1)) {
             let _ = std::fs::remove_dir_all(old);
@@ -2948,6 +2961,46 @@ mod tests {
         std::os::unix::fs::symlink(&t2, &link).unwrap();
         assert!(t1.is_file(), "old target stays present on disk");
         assert!(lookup(&entry, &[]).is_none(), "retargeting symlinked source must miss plan cache");
+    }
+
+    #[test]
+    fn native_check_write_removes_only_obsolete_package_tables() {
+        let dir = Dir::new("obsolete-native-tables");
+        let cache = dir.path().join("natives-check");
+        let key = "0123456789abcdef0123456789abcdef";
+        let old = format!("{key}-pkg-{key}");
+        let table = |path: &Path| {
+            std::fs::create_dir_all(path).unwrap();
+            std::fs::write(path.join("table.json"), "{}").unwrap();
+        };
+        for i in 0..12 {
+            table(&cache.join(format!("{i:032x}-pkg-{key}")));
+        }
+        let untouched = [
+            cache.join(format!("{old}.tmp-123-4")),
+            cache.join(format!("{key}-pkg-short")),
+            cache.join(format!("{}-pkg-{key}", key.to_uppercase())),
+            dir.path().join("catalog").join(&old),
+        ];
+        for path in &untouched {
+            table(path);
+        }
+        let unrelated = cache.join(&old);
+        std::fs::create_dir(&unrelated).unwrap();
+        let link = cache.join(format!("{key}-pkg-{:032x}", 42));
+        std::os::unix::fs::symlink(&untouched[0], &link).unwrap();
+
+        let obs = Observed::default();
+        for root in [&cache, &dir.path().join("catalog")] {
+            let entry = root.join(key);
+            assert!(store_keyed_values(&entry, &obs, &[("lib", b"value", &obs)], &[]));
+            assert_eq!(lookup_keyed_values(&entry, &["lib"], &[]).len(), 1);
+        }
+        for i in 0..12 {
+            assert!(!cache.join(format!("{i:032x}-pkg-{key}")).exists());
+        }
+        assert!(untouched.iter().all(|p| p.join("table.json").is_file()));
+        assert!(unrelated.is_dir() && link.is_symlink() && cache.join(".lock").is_file());
     }
 
     #[test]
