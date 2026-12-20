@@ -239,25 +239,22 @@ impl<C: Core> Elab<C> {
         Ok(entries)
     }
 
-    /// `deprecatedSyntaxExt`'s entry for syntax kind `kind`: `None` when `kind` is not deprecated, else its deprecation
-    /// text; without the meta layer no syntax is deprecated.
-    pub(in crate::elab) fn deprecated_syntax_of(&mut self, kind: Name) -> R<Option<Option<Rc<str>>>> {
+    /// `isDeprecatedSyntax` tests just the kind. The warning itself reads the entry from Lean.
+    pub(in crate::elab) fn syntax_is_deprecated(&mut self, kind: Name) -> R<bool> {
         if self.deprecated_syntax.is_none() {
-            let entries = self.deprecated_syntax_entries()?;
-            self.deprecated_syntax = Some(entries);
+            let kinds = self.deprecated_syntax_kinds()?;
+            self.deprecated_syntax = Some(kinds);
         }
-        Ok(self.deprecated_syntax.as_ref().and_then(|m| m.get(&kind)).cloned())
+        Ok(self.deprecated_syntax.as_ref().is_some_and(|kinds| kinds.contains(&kind)))
     }
 
-    fn deprecated_syntax_entries(&mut self) -> R<rustc_hash::FxHashMap<Name, Option<Rc<str>>>> {
-        let (reference, lctx) = (self.get_ref().clone(), self.m.lctx());
+    fn deprecated_syntax_kinds(&mut self) -> R<rustc_hash::FxHashSet<Name>> {
+        let module = self.module;
         let Some(mut meta) = Meta::enter(self) else { return Ok(Default::default()) };
         let rt = &mut meta.rt;
-        let out = messages::run_frame(rt, &reference, lctx, &[], |rt, spec| lean_rt::calls::deprecated_syntax_entries(rt, spec, lean_rt::typed::Erased))?;
-        Ok(out.borrow().iter().map(|pair| {
-            let text = pair.snd().get().map(|t| Rc::from(t.as_str()));
-            (syntax::native_name_ref(&mut rt.host, pair.fst()), text)
-        }).collect())
+        let env = env::environment(rt, module).map_err(Ex::trap)?;
+        let kinds = lean_rt::calls::deprecated_syntax_kinds(rt, env.into_obj()).map_err(Ex::trap)?;
+        Ok(kinds.borrow().iter().map(|kind| syntax::native_name_ref(&mut rt.host, kind)).collect())
     }
 
     /// The module's `deprecated_syntax` entries change.

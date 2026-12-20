@@ -735,6 +735,7 @@ fn r1_cases() {
         let copy = input.clone();
         Box::new(move || assert!(crate::build::plan::same_header_input(&input, &copy, input.len())))
     });
+    measure(Path::SyntaxVisit, [512, 4_096], &mut crate::elab::lean_meta::syntax_visit_case);
     for p in crate::units::PATHS {
         if let Some(c) = cost[p as usize] {
             println!("r1 cost {:8} {c:9.1}", p.name());

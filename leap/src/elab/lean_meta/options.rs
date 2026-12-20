@@ -16,7 +16,7 @@ thread_local! {
     // outside the borrowed runtime so its installation remains observable across native calls.
     // With the count of Lean snapshots made when it was installed: a scope's snapshot made later already has it.
     static INHERITED: RefCell<Option<(Obj<lean::Options>, usize, u64)>> = const { RefCell::new(None) };
-    // How many scope snapshots Lean's commands gave back (`ScopeOptions::forwarded`).
+    // How many scope snapshots Lean's commands gave back (`ScopeOptions::forward`).
     static SNAPSHOTS: Cell<u64> = const { Cell::new(0) };
     static SMART_UNFOLDING: Obj<lean::Name> = Obj::<lean::Name>::of_str("smartUnfolding");
     static IGNORE_BORROW_ANNOTATION: Obj<lean::Name> = Obj::<lean::Name>::str(Obj::<lean::Name>::of_str("compiler"), Obj::string_of("ignoreBorrowAnnotation"));
@@ -82,18 +82,32 @@ impl SavedOptions {
     }
 }
 
+/// The first `prefix` entries of the native scope project `value` relative to `project`.
+#[derive(Clone)]
+struct Forwarded<V> {
+    project: V,
+    value: V,
+    prefix: usize,
+    seq: u64,
+}
+
+fn next_snapshot() -> u64 {
+    let seq = SNAPSHOTS.get() + 1;
+    SNAPSHOTS.set(seq);
+    seq
+}
+
 /// A command scope's native settings and the immutable Lean Options they project.
 #[derive(Clone, Default)]
 pub struct ScopeOptions {
     entries: Rc<Vec<(String, String)>>,
-    /// The Lean options the scope's first entries project, with how many, and their place among the snapshots.
-    snapshot: Option<(Obj<lean::Options>, usize, u64)>,
+    snapshot: Option<Forwarded<Obj<lean::Options>>>,
 }
 
 /// A command scope's options with its Lean snapshot published for a proof runtime.
 pub(in crate::elab) struct BranchScopeOptions {
     entries: Vec<(String, String)>,
-    snapshot: Option<(PublishedObj<lean_rt::views::Options>, usize, u64)>,
+    snapshot: Option<Forwarded<PublishedObj<lean::Options>>>,
     inherited: Option<(PublishedObj<lean_rt::views::Options>, usize, u64)>,
 }
 
@@ -106,8 +120,8 @@ impl BranchScopeOptions {
             let lasting = lasting.downcast::<lean_rt::views::Options>().map_err(lean_rt::interp::Trap)?;
             PublishedObj::pure(lasting).map_err(lean_rt::interp::Trap)
         };
-        let snapshot = scope.snapshot.as_ref().map(|(value, prefix, seq)| {
-            publish(value.borrow()).map(|shared| (shared, *prefix, *seq))
+        let snapshot = scope.snapshot.as_ref().map(|s| -> R<_> {
+            Ok(Forwarded { project: publish(s.project.borrow())?, value: publish(s.value.borrow())?, prefix: s.prefix, seq: s.seq })
         }).transpose()?;
         let inherited = inherited().map(|(value, from, seq)| {
             publish(value.borrow()).map(|shared| (shared, from, seq))
@@ -116,7 +130,7 @@ impl BranchScopeOptions {
     }
 
     pub(in crate::elab) fn install(self) -> (ScopeOptions, SavedOptions) {
-        let scope_seq = self.snapshot.as_ref().map(|(_, _, seq)| *seq);
+        let scope_seq = self.snapshot.as_ref().map(|s| s.seq);
         let inherited_seq = self.inherited.as_ref().map(|(_, _, seq)| *seq);
         let first = SNAPSHOTS.get() + 1;
         // `with_snapshot` ties with the last forwarded scope and wins that tie in `caller_scope`.
@@ -125,7 +139,9 @@ impl BranchScopeOptions {
         if scope_seq.is_some() || inherited_seq.is_some() {
             SNAPSHOTS.set(scope_next.max(inherited_next));
         }
-        let snapshot = self.snapshot.map(|(value, prefix, _)| (value.into_obj(), prefix, scope_next));
+        let snapshot = self.snapshot.map(|s| Forwarded {
+            project: s.project.into_obj(), value: s.value.into_obj(), prefix: s.prefix, seq: scope_next,
+        });
         let inherited = self.inherited.map(|(value, from, _)| (value.into_obj(), from, inherited_next));
         (ScopeOptions { entries: Rc::new(self.entries), snapshot }, SavedOptions(inherited))
     }
@@ -138,15 +154,37 @@ impl std::fmt::Debug for ScopeOptions {
 }
 
 impl ScopeOptions {
-    pub(super) fn forwarded(options: Ref<'_, lean_rt::views::Options>, entries: Vec<(String, String)>) -> Self {
-        let seq = SNAPSHOTS.get() + 1;
-        SNAPSHOTS.set(seq);
-        let snapshot = Some((options.to_owned(), entries.len(), seq));
-        Self { entries: Rc::new(entries), snapshot }
+    /// Accept Lean's options as a new snapshot even when only the rest of the scope changed.
+    /// The native literals are a projection of two immutable values, the project and the scope.
+    pub(super) fn forward<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, project: Ref<lean::Options>, value: Ref<lean::Options>) -> R<()> {
+        if let Some(s) = &mut self.snapshot
+            && s.prefix == self.entries.len() && s.project.borrow().same(project) && s.value.borrow().same(value)
+        {
+            s.seq = next_snapshot();
+            return Ok(());
+        }
+        let entries = if value.same(project) {
+            Vec::new()
+        } else {
+            let out = lean_rt::calls::scope_option_changes(rt, project.to_owned(), value.to_owned(), Erased)?;
+            let pairs = match out.into_result() {
+                Ok(pairs) => pairs,
+                Err(error) => {
+                    let message = lean_rt::calls::io_error_to_string(rt, error)?;
+                    return lean_rt::interp::trap(format!("building command scope failed: {}", message.borrow().as_str()));
+                }
+            };
+            pairs.borrow().iter().map(|kv| (kv.fst().as_str().to_owned(), kv.snd().as_str().to_owned())).collect()
+        };
+        self.snapshot = Some(Forwarded {
+            project: project.to_owned(), value: value.to_owned(), prefix: entries.len(), seq: next_snapshot(),
+        });
+        self.entries = Rc::new(entries);
+        Ok(())
     }
 
     fn source(&self) -> &[(String, String)] {
-        let start = self.snapshot.as_ref().map_or(0, |(_, prefix, _)| *prefix);
+        let start = self.snapshot.as_ref().map_or(0, |s| s.prefix);
         &self.entries[start..]
     }
 
@@ -437,7 +475,7 @@ pub(super) fn caller<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<Obj<lean::Options>>
 pub(super) fn caller_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: &ScopeOptions) -> R<Obj<lean::Options>> {
     // The caller's options and the settings added since, unless a Lean command gave the scope its options since then
     // (the command ran in them).
-    let Some((base, from, _)) = inherited().filter(|&(_, _, seq)| !scope.snapshot.as_ref().is_some_and(|s| s.2 > seq)) else {
+    let Some((base, from, _)) = inherited().filter(|&(_, _, seq)| !scope.snapshot.as_ref().is_some_and(|s| s.seq > seq)) else {
         return of_scope(rt, scope);
     };
     let entries: Vec<_> = scope.source().iter().skip(from).cloned().collect();
@@ -446,8 +484,8 @@ pub(super) fn caller_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: &ScopeOptio
 
 /// Extend the typed caller scope or the project setup with its subsequent source settings.
 pub(super) fn of_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: &ScopeOptions) -> R<Obj<lean::Options>> {
-    if let Some((base, _, _)) = &scope.snapshot {
-        extend(rt, base.clone(), scope.source())
+    if let Some(s) = &scope.snapshot {
+        extend(rt, s.value.clone(), scope.source())
     } else {
         memoized(rt, scope.entries.as_ref().clone())
     }
@@ -490,7 +528,9 @@ mod branch_tests {
                 let rt = &mut meta.rt;
                 let scope = rt.elab().scope.options.clone();
                 let value = of_scope(rt, &scope).unwrap();
-                let scope = ScopeOptions::forwarded(value.borrow(), vec![("Elab.async".into(), "false".into())]);
+                let project = of_scope(rt, &ScopeOptions::default()).unwrap();
+                let mut scope = ScopeOptions::default();
+                scope.forward(rt, project.borrow(), value.borrow()).unwrap();
                 rt.elab().scope.options = scope;
                 let plain = BranchScopeOptions::capture(rt).unwrap();
                 let mut override_scope = ScopeOptions::default();
@@ -827,9 +867,17 @@ mod tests {
                 let set_bool: lean_rt::typed::Fun<(Obj<lean::Options>, Obj<lean::Name>, u8), Obj<lean::Options>> = rt.typed_fn(set_bool);
                 let empty = lean_rt::calls::options_empty(rt).unwrap();
                 let options = rt.call_fn(set_bool, (empty, name.clone(), 1)).unwrap();
-                rt.elab().scope.options = ScopeOptions::forwarded(options.borrow(), Vec::new());
+                let project = of_scope(rt, &ScopeOptions::default()).unwrap();
+                let mut scope = ScopeOptions::default();
+                scope.forward(rt, project.borrow(), options.borrow()).unwrap();
+                let entries = scope.entries.clone();
+                let seq = scope.snapshot.as_ref().unwrap().seq;
+                rt.elab().scope.options = scope;
                 let scopes = super::super::scopes::all(rt).unwrap();
                 super::super::scopes::set_native(rt, scopes.borrow()).unwrap().unwrap();
+                let scope = rt.elab().scope.options.clone();
+                assert!(Rc::ptr_eq(&entries, &scope.entries));
+                assert!(scope.snapshot.as_ref().unwrap().seq > seq);
                 let roundtrip = caller(rt).unwrap();
                 assert_eq!(roundtrip.borrow().addr(), options.borrow().addr());
                 let mut native = crate::meta::Opts::default();
@@ -841,6 +889,16 @@ mod tests {
                 assert!(bool_in(extended.borrow(), name.borrow(), false));
                 let auto = Obj::<lean::Name>::of_str("autoImplicit");
                 assert!(!bool_in(extended.borrow(), auto.borrow(), true));
+
+                // A source suffix is absent from Lean's returned snapshot. A different project
+                // also needs its own projection even when the scope options are identical.
+                let mut scope = rt.elab().scope.options.clone();
+                scope.forward(rt, project.borrow(), options.borrow()).unwrap();
+                assert_eq!(scope.entries, entries);
+                let empty = lean_rt::calls::options_empty(rt).unwrap();
+                scope.forward(rt, empty.borrow(), options.borrow()).unwrap();
+                assert!(!scope.iter().any(|(key, _)| key == "maxSynthPendingDepth"));
+                assert!(scope.iter().any(|(key, value)| key == "elaboratingComputedFields" && value == "true"));
             });
         }).unwrap().join().unwrap();
     }
