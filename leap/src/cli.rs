@@ -6617,9 +6617,13 @@ impl Workspace {
         if crate::elab::lean_meta::cache_base_dir().is_some() {
             fail("a baseline needs ~/.cache/leap writable: this run caches apart from a read-only one, and keeps nothing in the workspace for a later command");
         }
-        let plan = self.plan(&[], cfg);
+        let mut plan = self.plan(&[], cfg);
+        if plan.dependencies().is_empty() { fail("the workspace imports no dependency module: a baseline has none to bring"); }
+        // The dependency packages' native libraries, built as a build links them: their modules' keys take them.
+        let dependency_modules: rustc_hash::FxHashSet<String> = plan.dependencies().into_iter().map(|m| m.name.clone()).collect();
+        plan.natives.retain(|n| n.modules.iter().any(|m| dependency_modules.contains(m)));
+        self.natives(&plan, cfg);
         let dependencies = plan.dependencies();
-        if dependencies.is_empty() { fail("the workspace imports no dependency module: a baseline has none to bring"); }
         let cache = crate::elab::lean_meta::cache_dir();
         let producer = dc::producer(id, &cache).unwrap_or_else(|e| fail(&e));
         let core = crate::build::deps::core_id(&self.base);

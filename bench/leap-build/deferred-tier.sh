@@ -76,7 +76,8 @@ git -C "$work/extra" add -A
 git -C "$work/extra" -c user.name=t -c user.email=t@t commit -qm extra
 # The dependency, a git package on Base: a theorem whose proof only reading its value needs, and a definition.
 mkdir -p "$work/dep/Dep"
-printf 'import Lake\nopen Lake DSL\n\npackage dep\n\nrequire base from git "%s" @ "main"\nrequire extra from git "%s" @ "main"\n\nlean_lib Dep\n' "$work/base" "$work/extra" > "$work/dep/lakefile.lean"
+# Dep's modules take a native library, an empty archive as a stub extern_lib makes: their keys take its fingerprint.
+printf 'import Lake\nopen Lake DSL\n\npackage dep\n\nrequire base from git "%s" @ "main"\nrequire extra from git "%s" @ "main"\n\nlean_lib Dep\n\nextern_lib depnative pkg :=\n  buildStaticLib (pkg.staticLibDir / nameToStaticLib "depnative") #[]\n' "$work/base" "$work/extra" > "$work/dep/lakefile.lean"
 printf 'import Base\n\ndef Dep.val : Nat := 40 + Base.one\n\ntheorem Dep.val_pos : 0 < Dep.val := by decide\n' > "$work/dep/Dep/Basic.lean"
 printf 'import Dep.Basic\n\ntheorem Dep.thm : Dep.val + 1 = 42 := by decide\n' > "$work/dep/Dep.lean"
 cp "$repo/bench/leap-build/root/lean-toolchain" "$work/dep/"
@@ -448,6 +449,8 @@ for p in base dep; do
   cp -al --update=none "$work/baseline-out/$p"/*/"$(basename "$format")"/. "$format/"
 done
 ! find "$work/baseline-out" -path '*/manifests/*' | grep -q . || fail "baseline: the producer's baseline wrote ordinary manifests"
+python3 -c 'import json, sys; sys.exit(not any(m["native"] for m in json.load(open(sys.argv[1]))["modules"]))' "$work/baseline-out/dep.baseline.json" ||
+  fail "baseline: the key of dep's baseline takes no native fingerprint of its modules"
 export HOME=$work/baseline
 home "$HOME"
 mkdir "$work/baseline-ws"
