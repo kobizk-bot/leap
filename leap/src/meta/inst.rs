@@ -157,7 +157,7 @@ impl Meta {
         // A new assignment can expose a lambda at a substitution boundary. Restart from the original
         // expression: instantiating an earlier result may contract a redex that Lean retains.
         if let Some((v, ep, uep, _)) = self.imv_memo.get(e.0)
-            && ((uep == self.undo_epoch && (ep == self.assign_epoch || !self.st.ex.has_any_mvar(Expr(v))))
+            && ((uep == self.undo_epoch && (ep == self.imv_epoch() || !self.st.ex.has_any_mvar(Expr(v))))
                 || (ep >= self.last_lassign_change && !self.st.ex.has_mvar(e)))
         {
             return Expr(v);
@@ -178,8 +178,11 @@ impl Meta {
         if !has_updateable_delayed {
             return e1;
         }
+        let wb_before = self.delayed_wb_epoch;
         let e2 = self.instantiate_delayed_pass2(e1);
-        self.imv_memo.put(e.0, e2.0, self.assign_epoch, self.undo_epoch, true);
+        if self.delayed_wb_epoch == wb_before {
+            self.imv_memo.put(e.0, e2.0, self.imv_epoch(), self.undo_epoch, true);
+        }
         e2
     }
     #[inline]
@@ -191,7 +194,7 @@ impl Meta {
             return e;
         }
         if let Some((v, epoch, undo, false)) = self.imv_memo.get(e.0)
-            && ((undo == self.undo_epoch && (epoch == self.assign_epoch || !self.st.ex.has_any_mvar(Expr(v))))
+            && ((undo == self.undo_epoch && (epoch == self.imv_epoch() || !self.st.ex.has_any_mvar(Expr(v))))
                 || (epoch >= self.last_lassign_change && !self.st.ex.has_mvar(e)))
         {
             return Expr(v);
@@ -208,9 +211,13 @@ impl Meta {
     fn instantiate_assignment_direct(&mut self, m: u32, v: Expr) -> Expr {
         let value = self.imv_direct(v);
         if value == v { return v; }
-        let value = self.fvars_in_context(self.mdecl(m).lctx, value);
-        self.reassign_pub(m, value);
-        value
+        let mapped = self.fvars_in_context(self.mdecl(m).lctx, value);
+        if mapped == value {
+            self.reassign_compressed(m, mapped);
+        } else {
+            self.reassign_pub(m, mapped);
+        }
+        mapped
     }
     /// Fast pass-1 traversal when `self.dassign.is_empty()` (no delayed assignments exist).
     fn imv_direct_uncached_in<const NON_MVAR_HEAD: bool>(&mut self, e: Expr) -> Expr {
@@ -290,9 +297,10 @@ impl Meta {
             }
             _ => e,
         };
-        self.imv_memo.put(e.0, r.0, self.assign_epoch, self.undo_epoch, false);
+        let ep = self.imv_epoch();
+        self.imv_memo.put(e.0, r.0, ep, self.undo_epoch, false);
         if r != e && self.st.ex.has_any_mvar(r) {
-            self.imv_memo.put(r.0, r.0, self.assign_epoch, self.undo_epoch, false);
+            self.imv_memo.put(r.0, r.0, ep, self.undo_epoch, false);
         }
         r
     }
@@ -314,9 +322,13 @@ impl Meta {
         already_norm.insert(m, (v, false));
         let (a_new, has_del) = self.imv_pass1(v, cache, already_norm);
         let a_new = if a_new != v {
-            let a_new = self.fvars_in_context(self.mdecl(m).lctx, a_new);
-            self.reassign_pub(m, a_new);
-            a_new
+            let mapped = self.fvars_in_context(self.mdecl(m).lctx, a_new);
+            if mapped == a_new {
+                self.reassign_compressed(m, mapped);
+            } else {
+                self.reassign_pub(m, mapped);
+            }
+            mapped
         } else {
             v
         };
@@ -372,7 +384,7 @@ impl Meta {
         }
         // Only reuse epoch-memo entries that had no updateable delayed assignments (pass 1 == pass 1+2).
         if let Some((v, epoch, undo, false)) = self.imv_memo.get(e.0)
-            && ((undo == self.undo_epoch && (epoch == self.assign_epoch || !self.st.ex.has_any_mvar(Expr(v))))
+            && ((undo == self.undo_epoch && (epoch == self.imv_epoch() || !self.st.ex.has_any_mvar(Expr(v))))
                 || (epoch >= self.last_lassign_change && !self.st.ex.has_mvar(e)))
         {
             let r = Expr(v);
@@ -508,10 +520,11 @@ impl Meta {
             _ => (e, false),
         };
         if !has_del {
-            self.imv_memo.put(e.0, r.0, self.assign_epoch, self.undo_epoch, false);
+            let ep = self.imv_epoch();
+            self.imv_memo.put(e.0, r.0, ep, self.undo_epoch, false);
             // `r` is instantiated as of this epoch, and so is every subterm of it later put to `instantiate_mvars`.
             if r != e && self.st.ex.has_any_mvar(r) {
-                self.imv_memo.put(r.0, r.0, self.assign_epoch, self.undo_epoch, false);
+                self.imv_memo.put(r.0, r.0, ep, self.undo_epoch, false);
             }
         }
         (r, has_del)
@@ -1974,6 +1987,8 @@ impl Pass2Buffers {
 struct DelayedPass2<'a> {
     m: &'a mut Meta,
     buf: &'a mut Pass2Buffers,
+    /// `m.delayed_wb_epoch` at Pass-2 entry; skip populating `imv_memo` if a write-back occurred.
+    wb_start: u64,
     /// Number of active `fvar_subst` entries whose replacement value contains loose bound variables (`lbr > 0`).
     /// When `0`, `lookup_fvar` never lifts, so inner-mode results are independent of `self.depth`.
     open_subst_count: u32,
@@ -1985,9 +2000,11 @@ struct DelayedPass2<'a> {
 
 impl<'a> DelayedPass2<'a> {
     fn new(m: &'a mut Meta, buf: &'a mut Pass2Buffers) -> Self {
+        let wb_start = m.delayed_wb_epoch;
         DelayedPass2 {
             m,
             buf,
+            wb_start,
             open_subst_count: 0,
             min_fvar_bound: u32::MAX,
             depth: 0,
@@ -2216,7 +2233,7 @@ impl<'a> DelayedPass2<'a> {
             }
             if let Some((v, ep, uep, _)) = self.m.imv_memo.get(e.0)
                 && uep == self.m.undo_epoch
-                && (ep == self.m.assign_epoch || !self.m.st.ex.has_any_mvar(Expr(v)))
+                && (ep == self.m.imv_epoch() || !self.m.st.ex.has_any_mvar(Expr(v)))
             {
                 let r = Expr(v);
                 self.buf.outer_cache.insert(e, r);
@@ -2226,7 +2243,7 @@ impl<'a> DelayedPass2<'a> {
             if self.m.st.ex.has_mvar(e)
                 && let Some((v, ep, uep, _)) = self.m.imv_memo.get(e.0)
                 && uep == self.m.undo_epoch
-                && (ep == self.m.assign_epoch || !self.m.st.ex.has_any_mvar(Expr(v)))
+                && (ep == self.m.imv_epoch() || !self.m.st.ex.has_any_mvar(Expr(v)))
                 && !self.m.st.ex.has_mvar(Expr(v))
             {
                 return self.visit_in::<false>(Expr(v));
@@ -2294,13 +2311,17 @@ impl<'a> DelayedPass2<'a> {
         };
         if outer {
             self.buf.outer_cache.insert(e, r);
-            self.m.imv_memo.put(e.0, r.0, self.m.assign_epoch, self.m.undo_epoch, true);
+            if self.m.delayed_wb_epoch == self.wb_start {
+                self.m.imv_memo.put(e.0, r.0, self.m.imv_epoch(), self.m.undo_epoch, true);
+            }
             self.result_scope = saved_result_scope;
             r
         } else {
             if self.result_scope == 0 && self.m.st.ex.has_mvar(e) {
                 self.buf.outer_cache.insert(e, r);
-                self.m.imv_memo.put(e.0, r.0, self.m.assign_epoch, self.m.undo_epoch, true);
+                if self.m.delayed_wb_epoch == self.wb_start {
+                    self.m.imv_memo.put(e.0, r.0, self.m.imv_epoch(), self.m.undo_epoch, true);
+                }
             }
             let r = self.buf.cache.insert((e, cache_depth), r, self.result_scope);
             self.result_scope = saved_result_scope.max(self.result_scope);
