@@ -2460,6 +2460,12 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
     let mut h = Obj::ctor(0, [main, array(imports), array(Vec::new()), array(modules), array(module_names), opaque(1).to_owned(), array(all), array(data)], 5);
     h.set_scalar_field::<u32>(8, 0, 1);
     h.set_scalar_field::<u8>(8, 4, is_module as u8);
+    // `EnvironmentHeader` holds only pure names, imports, persistent `ImportedModule`s, and external
+    // `ModuleData` handles; certifying it here keeps `copy_graph` over `Environment` O(1).
+    realize::certify_pure_root(rt, h.borrow());
+    for field_idx in [3, 4, 6, 7] {
+        realize::certify_pure_root(rt, h.borrow().field(field_idx));
+    }
     Ok(Imported { header: State::from(h), from_modules: known.is_some(), srcs, ir_loaded, image_pos, build_pos, images_without_data, builds_without_data, by_native_module, ir_unknown_checked_len: 0 })
 }
 
@@ -9015,7 +9021,10 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 };
                 if let Some(beta) = ready {
                     if pure && !identity && !realize::is_certified(rt, beta.borrow()) { pure = false; }
-                    scoped = helper_obj(rt, insert, [scoped, entry.field(0).to_owned(), beta])?;
+                    scoped = match maps::scoped_entries_insert(scoped, entry.field(0).to_owned(), beta) {
+                        Ok(next) => next,
+                        Err((s, ns, b)) => helper_obj(rt, insert, [s, ns, b])?,
+                    };
                 } else {
                     deferred = Obj::<lean_rt::view::List<Any>>::cons(entry.to_owned(), deferred);
                 }
@@ -9150,7 +9159,10 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
             }
             decoded
         };
-        scoped = helper_obj(rt, insert, [scoped, entry.field(0).to_owned(), beta])?;
+        scoped = match maps::scoped_entries_insert(scoped, entry.field(0).to_owned(), beta) {
+            Ok(next) => next,
+            Err((s, ns, b)) => helper_obj(rt, insert, [s, ns, b])?,
+        };
     }
     let finalize = descr.field(6).to_owned();
     let active = template.ref_handle().field(0).field(0).field(1).downcast::<lean::TreeImpl<lean::Name, Any>>().map_err(Trap)?.to_owned();
@@ -9242,7 +9254,7 @@ fn scoped_parser_state<C: Core>(
     let mut all_pure = !lean_rt::obj::global_has_impure() && pure_closures;
     let mut escaped_safe = all_pure && ctx_ok;
     let mut has_thunks = false;
-    let mut escaped_list_roots: Vec<Obj> = Vec::new();
+    let mut escaped_deferred_parsers: Vec<Obj> = Vec::new();
     let mut escaped_thunk_addrs: Vec<usize> = Vec::new();
 
     let use_builder = !pending.is_empty() && !single_use;
@@ -9311,7 +9323,6 @@ fn scoped_parser_state<C: Core>(
             opts_pub,
             aliases.borrow(),
             cell_ctx,
-            |r| { if collect { escaped_list_roots.push(r.to_owned()); } },
             |addr| { if collect { escaped_thunk_addrs.push(addr); } },
         )?
     } else if let Some(materialized) = rt.host.exts.scoped_imports[&i].parser_prefixes.get(&prefix).map(|saved_prefix| {
@@ -9328,7 +9339,6 @@ fn scoped_parser_state<C: Core>(
             opts_pub,
             aliases.borrow(),
             cell_ctx,
-            |r| { if collect { escaped_list_roots.push(r.to_owned()); } },
             |addr| { if collect { escaped_thunk_addrs.push(addr); } },
         )
     }) {
@@ -9519,7 +9529,7 @@ fn scoped_parser_state<C: Core>(
             has_thunks = true;
             if escaped_safe {
                 escaped_thunk_addrs.push(thunk_addr);
-                escaped_list_roots.push(parser.clone());
+                escaped_deferred_parsers.push(parser.clone());
             }
             Obj::<lean::ParserExtensionEntry>::parser(
                 pe.cat_name().to_owned(),
@@ -9530,7 +9540,10 @@ fn scoped_parser_state<C: Core>(
             ).erase()
         };
         let ep = lean_rt::obj::impure_epoch();
-        scoped = helper_obj(rt, insert, [scoped, entry.field(0).to_owned(), beta])?;
+        scoped = match maps::scoped_entries_insert(scoped, entry.field(0).to_owned(), beta) {
+            Ok(next) => next,
+            Err((s, ns, b)) => helper_obj(rt, insert, [s, ns, b])?,
+        };
         if lean_rt::obj::impure_epoch() != ep {
             all_pure = false;
             escaped_safe = false;
@@ -9557,24 +9570,42 @@ fn scoped_parser_state<C: Core>(
         // Track every created thunk cell address before certifying roots into `Objects::escaped` /
         // `Objects::escaped_with_refs` so `copy_cell` invalidates the appropriate escaped set if any
         // tracked cell ever receives a non-escaped-safe write.
+        let finalized_cats = finalized.borrow().downcast::<lean::ParserExtensionState>().ok().map(|s| s.categories());
+        let mut verify_roots: Vec<Ref<'_>> = Vec::new();
+        if realize::verify_pure_publish() {
+            if let Some(cats) = finalized_cats {
+                verify_roots.push(cats.erase());
+            }
+            verify_roots.extend(escaped_deferred_parsers.iter().map(Obj::borrow));
+        }
         if ctx_has_refs {
             for addr in escaped_thunk_addrs {
                 realize::note_escaped_ref_cell(rt, addr);
             }
-            for root in escaped_list_roots {
-                realize::certify_escaped_with_refs(rt, root.borrow());
-            }
+            realize::certify_escaped_batch::<C, true>(rt, &verify_roots, |on_node| {
+                if let Some(cats) = finalized_cats {
+                    super::parser_ext::for_each_fresh_table_root(cats, on_node);
+                }
+                for root in &escaped_deferred_parsers {
+                    let _ = on_node(root.borrow());
+                }
+            });
             ImportPurity::EscapedWithRefs
         } else {
             for addr in escaped_thunk_addrs {
                 realize::note_escaped_cell(rt, addr);
             }
-            // Certify materialized token/fallback parser `List`s, `TreeImpl.inner` nodes, `PrattParsingTables`,
-            // `ParserCategory`, and scoped `Entry.parser`s into `Objects::escaped` so subsequent
-            // `open scoped` `TreeImpl` rotations stop in O(1).
-            for root in escaped_list_roots {
-                realize::certify_escaped(rt, root.borrow());
-            }
+            // Certify live materialized/pending `ParserCategory`, `PrattParsingTables`, `TreeImpl.inner`,
+            // token/fallback `List` heads, and scoped `Entry.parser`s into `Objects::escaped` so
+            // subsequent `open scoped` `TreeImpl` rotations stop in O(1).
+            realize::certify_escaped_batch::<C, false>(rt, &verify_roots, |on_node| {
+                if let Some(cats) = finalized_cats {
+                    super::parser_ext::for_each_fresh_table_root(cats, on_node);
+                }
+                for root in &escaped_deferred_parsers {
+                    let _ = on_node(root.borrow());
+                }
+            });
             ImportPurity::Escaped
         }
     } else {

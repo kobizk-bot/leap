@@ -19,7 +19,7 @@ mod images;
 mod persistent;
 use images::ImageRanges;
 pub(crate) use own::Objects;
-pub(in crate::elab::lean_meta) use own::EscapedKind;
+pub(in crate::elab::lean_meta) use own::{EscapedKind, verify_pure_publish};
 use super::syntax::{lean_name_owned, native_name_ref};
 use crate::core::Core;
 use crate::expr::{BI, E, Expr, KV, KVal, ProjIndex};
