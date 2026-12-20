@@ -3828,22 +3828,24 @@ pub fn begin_learning() {
 }
 
 /// Leave what this forked process learned, building `module`, in `dir` for its zygote ([`absorb_learned`]).
-pub fn save_learned(dir: &std::path::Path, module: &str) {
-    let Some(meta) = Meta::<crate::meta::Meta>::enter_alone() else { return };
+pub fn save_learned(dir: &std::path::Path, module: &str) -> std::io::Result<()> {
+    let Some(meta) = Meta::<crate::meta::Meta>::enter_alone() else { return Ok(()) };
     let raw_learned = meta.rt.learned();
     let slots = meta.rt.learned_slots();
     let tables = meta.rt.learned_tables();
-    if raw_learned.is_empty() && slots.is_empty() && tables.is_empty() { return; }
+    if raw_learned.is_empty() && slots.is_empty() && tables.is_empty() { return Ok(()); }
     // Only a declaration in an image or build region present at the fork is the zygote's object at the same address.
     let (images, regions) = INHERITED.get();
     let region_bounds: Vec<(usize, usize)> = meta.rt.host.exts.mapped_build_regions()[..regions].iter().map(|r| (r.begin, r.size)).collect();
     let ranges = inherited_ranges(&meta.rt.host.im.modules()[..images], &region_bounds);
     let learned: Vec<_> = raw_learned.into_iter().map(|(n, a, c)| (n, inherited_address(&ranges, a), c)).collect();
     let bytes = bincode::serialize(&(learned, slots, tables)).expect("encode what a process learned");
-    std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+    std::fs::create_dir_all(dir)?;
     let path = dir.join(format!("{module}.bin"));
     let tmp = dir.join(format!("{module}.tmp"));
-    std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, &path)).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let result = std::fs::write(&tmp, bytes).and_then(|_| std::fs::rename(&tmp, &path));
+    if result.is_err() { let _ = std::fs::remove_file(tmp); }
+    result
 }
 
 /// What a forked process learned ([`save_learned`]): its functions, the native slots it resolved,
@@ -5653,18 +5655,18 @@ fn make_run_cache(base: &std::path::Path, workspace: &std::path::Path) -> std::i
 /// caches apart from its read-only home cache, for a snapshot outside the run's own cache (the home cache's, or one
 /// bundled with the installation), its mirror in the run's own cache ([`link_tree`]), whose files are the snapshot's
 /// and whose additions are the run's. The kernel image and the snapshot's own data are read from the snapshot itself.
-pub(crate) fn writable_snapshot(snapshot: &std::path::Path) -> std::path::PathBuf {
+pub(crate) fn writable_snapshot(snapshot: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
     if cache_base_dir().is_none() {
-        return snapshot.to_path_buf();
+        return Ok(snapshot.to_path_buf());
     }
     let own = cache_dir();
     if snapshot.starts_with(std::fs::canonicalize(&own).unwrap_or(own)) {
-        return snapshot.to_path_buf();
+        return Ok(snapshot.to_path_buf());
     }
     let key = blake3::hash(snapshot.as_os_str().as_encoded_bytes()).to_hex();
     let mirror = cache_dir().join("snapshot-mirrors").join(&key[..32]);
     if mirror.is_dir() {
-        return mirror;
+        return Ok(mirror);
     }
     // Made beside its place and renamed into it; a concurrent process of the run may have made it first.
     let staging = mirror.with_extension(format!("tmp-{}-{}", std::process::id(), unique_suffix()));
@@ -5674,8 +5676,11 @@ pub(crate) fn writable_snapshot(snapshot: &std::path::Path) -> std::path::PathBu
             Err(_) if mirror.is_dir() => std::fs::remove_dir_all(&staging),
             done => done,
         });
-    made.unwrap_or_else(|e| panic!("mirroring {} in {}: {e}", snapshot.display(), mirror.display()));
-    mirror
+    made.map_err(|e| {
+        let _ = std::fs::remove_dir_all(&staging);
+        std::io::Error::new(e.kind(), format!("mirroring {} in {}: {e}", snapshot.display(), mirror.display()))
+    })?;
+    Ok(mirror)
 }
 
 /// `from` at `to`: a directory made with its entries linked in turn, a file linked, a link copied, and a lock, lease or

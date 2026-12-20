@@ -716,8 +716,8 @@ impl DependencySet {
     /// filesystem, a copy across filesystems (a set built in a job's scratch over one in the shared data). `store`'s
     /// artifacts were checked against their hashes as they entered it (a build writes each under its content's hash, a
     /// download's are checked as it unpacks them), so the set takes them as they are.
-    pub fn write(dir: &Path, base: &DependencySet, store: &Path, modules: &[(String, Hash)], head: &Path, layers: Option<Layers>) {
-        Self::write_from_stores(dir, base, &[store], modules, head, layers);
+    pub fn write(dir: &Path, base: &DependencySet, store: &Path, modules: &[(String, Hash)], head: &Path, layers: Option<Layers>) -> Result<(), String> {
+        Self::write_from_stores(dir, base, &[store], modules, head, layers)
     }
 
     pub(crate) fn write_from_stores(
@@ -727,8 +727,8 @@ impl DependencySet {
         modules: &[(String, Hash)],
         head: &Path,
         layers: Option<Layers>,
-    ) {
-        Self::write_from_stores_with_lossy(dir, base, stores, modules, &[], head, layers);
+    ) -> Result<(), String> {
+        Self::write_from_stores_with_lossy(dir, base, stores, modules, &[], head, layers)
     }
 
     pub(crate) fn write_from_stores_with_lossy(
@@ -739,11 +739,12 @@ impl DependencySet {
         extra_lossy: &[String],
         head: &Path,
         layers: Option<Layers>,
-    ) {
+    ) -> Result<(), String> {
         // Written in a unique sibling staging directory and renamed into place, so a set exists only complete.
-        let staging = sibling_temp(dir, "tmp");
+        let cleanup = crate::cli::TempPath::new(sibling_temp(dir, "tmp"));
+        let staging = cleanup.path();
         let artifacts = staging.join("artifacts");
-        std::fs::create_dir_all(&artifacts).expect("create the dependency set");
+        std::fs::create_dir_all(&artifacts).map_err(|e| format!("{}: {e}", artifacts.display()))?;
         let mut manifest = String::new();
         let mut links: Vec<(PathBuf, Hash)> = Vec::with_capacity(base.modules.len() + modules.len());
         for a in &base.modules {
@@ -757,18 +758,30 @@ impl DependencySet {
         // A set names an artifact once: the store's entry of a hash that recurs is its first link.
         let mut seen = rustc_hash::FxHashSet::default();
         links.retain(|(_, hash)| seen.insert(*hash));
-        super::par::map(&links, |(from, hash)| link_artifact(from, &crate::artifact::path(&artifacts, hash)));
-        std::fs::copy(head, staging.join("head.jsonl")).expect("copy head.jsonl");
-        std::fs::copy(base.dir.join(BUILTIN_PARSER), staging.join(BUILTIN_PARSER)).expect("copy the builtin parser state");
-        std::fs::write(staging.join("format"), format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()))).expect("write the dependency set's format");
+        link_artifacts(links.len(), |i| {
+            let (from, hash) = &links[i];
+            link_artifact(from, &crate::artifact::path(&artifacts, hash))
+        })?;
+
+        let copy = |from: &Path, name: &str| {
+            let to = staging.join(name);
+            std::fs::copy(from, &to).map_err(|e| format!("copy {} to {}: {e}", from.display(), to.display()))
+        };
+        let write = |name: &str, data: String| {
+            let path = staging.join(name);
+            std::fs::write(&path, data).map_err(|e| format!("{}: {e}", path.display()))
+        };
+        copy(head, "head.jsonl")?;
+        copy(&base.dir.join(BUILTIN_PARSER), BUILTIN_PARSER)?;
+        write("format", format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain())))?;
         if let Some(layers) = layers {
-            std::fs::write(staging.join(LAYERS), layers.text()).expect("write the dependency set's layers");
+            write(LAYERS, layers.text())?;
         }
         if let Some(lossy_text) = format_lossy_modules(base, extra_lossy) {
-            std::fs::write(staging.join(LOSSY_MODULES), lossy_text).expect("write the dependency set's lossy modules");
+            write(LOSSY_MODULES, lossy_text)?;
         }
         let manifest_hash = *blake3::hash(manifest.as_bytes()).as_bytes();
-        std::fs::write(staging.join("modules.txt"), manifest).expect("write the dependency set's modules.txt");
+        write("modules.txt", manifest)?;
         // Validate newly added module artifacts and write the set index directly using `base.modules`,
         // avoiding re-reading thousands of already-validated base artifact headers from disk.
         let added = super::par::map(modules, |(module, hash)| {
@@ -784,8 +797,7 @@ impl DependencySet {
                 .map(|m| (m.header.module.as_str(), &m.hash, m.header.origin))
                 .chain(added.iter().map(|e| (e.header.module.as_str(), &e.hash, e.header.origin))),
         );
-        std::fs::write(staging.join(STAND_IN_MODULES), stand_in_text)
-            .expect("write the dependency set's stand-in modules");
+        write(STAND_IN_MODULES, stand_in_text)?;
         if base.modules.len() + added.len() >= 16 {
             let mut entries = Vec::with_capacity(base.modules.len() + added.len());
             for m in &base.modules {
@@ -800,7 +812,7 @@ impl DependencySet {
             };
             let _ = try_write_set_index(&staging.join(SET_INDEX), &idx);
         }
-        publish_complete_dir(&staging, dir, Self::is_complete).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+        publish_complete_dir(staging, dir, Self::is_complete).map_err(|e| format!("{}: {e}", dir.display()))
     }
 
     /// Make the dependency set `dir` the one [`DependencySet::write`] would write, from the set already there: the
@@ -812,7 +824,8 @@ impl DependencySet {
         let format = format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()));
         if !Self::is_complete(dir) {
             if dir.exists() { retire_dir(dir); }
-            return Self::write_from_stores(dir, base, stores, modules, head, Some(Layers::over(base)));
+            return Self::write_from_stores(dir, base, stores, modules, head, Some(Layers::over(base)))
+                .unwrap_or_else(|e| crate::cli::fail(&e));
         }
         let _update_guard = lock_update(dir, true);
         let artifacts = dir.join("artifacts");
@@ -860,7 +873,8 @@ impl DependencySet {
                 links.push((resolve_artifact_path(stores, hash), to));
             }
         }
-        super::par::map(&links, |(from, to)| link_artifact(from, to));
+        link_artifacts(links.len(), |i| link_artifact(&links[i].0, &links[i].1))
+            .unwrap_or_else(|e| crate::cli::fail(&e));
         let replace = |name: &str, bytes: &[u8]| {
             let dest = dir.join(name);
             if std::fs::read(&dest).ok().as_deref() == Some(bytes) {
@@ -974,18 +988,31 @@ fn resolve_artifact_path(stores: &[&Path], hash: &Hash) -> PathBuf {
     crate::artifact::path(stores[0], hash)
 }
 
+/// Stop placing artifacts on the first failure. Join all the writers before removing the staging directory.
+fn link_artifacts(count: usize, place: impl Fn(usize) -> Result<(), String> + Sync) -> Result<(), String> {
+    let failure = std::sync::OnceLock::new();
+    super::par::all_indexed(count, |i| match place(i) {
+        Ok(()) => true,
+        Err(e) => {
+            let _ = failure.set(e);
+            false
+        }
+    });
+    failure.into_inner().map_or(Ok(()), Err)
+}
+
 /// The artifact `from` at `to` in a set's store: a hard link on the same filesystem, a copy across filesystems (a set
 /// built in a job's scratch over one in the shared data) or where the link is refused (`fs.protected_hardlinks`, when
 /// another user owns `from`: a toolchain a verifier's image installs as root).
-fn link_artifact(from: &Path, to: &Path) {
+fn link_artifact(from: &Path, to: &Path) -> Result<(), String> {
     match std::fs::hard_link(from, to) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && to.is_file() => {}
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && to.is_file() => Ok(()),
         Err(e) if matches!(e.kind(), std::io::ErrorKind::CrossesDevices | std::io::ErrorKind::PermissionDenied) => {
-            std::fs::copy(from, to).unwrap_or_else(|e| panic!("{}: {e}", to.display()));
+            std::fs::copy(from, to).map(|_| ())
         }
-        Err(e) => panic!("{}: {e}", to.display()),
-    }
+        Err(e) => Err(e),
+    }.map_err(|e| format!("place {} at {}: {e}", from.display(), to.display()))
 }
 
 /// Check that `bv_decide` can find `bin/cadical` beside the runtime's `IO.appPath` (`bin/lean`).
@@ -1058,7 +1085,8 @@ pub fn from_build(out: &Path, base: &Path, set: &Path) {
     for (_, hash) in &modules {
         super::partial::whole_or_exit(&resolve_artifact_path(&[out_store.as_path(), user_store.as_path()], hash), hash);
     }
-    DependencySet::write_from_stores_with_lossy(set, &base, &[out_store.as_path(), user_store.as_path()], &modules, &lossy, &base.dir.join("head.jsonl"), None);
+    DependencySet::write_from_stores_with_lossy(set, &base, &[out_store.as_path(), user_store.as_path()], &modules, &lossy, &base.dir.join("head.jsonl"), None)
+        .unwrap_or_else(|e| crate::cli::fail(&e));
 }
 
 fn parse_lossy_modules(raw: Option<&str>, modules: &[Module]) -> Vec<String> {
@@ -1256,7 +1284,7 @@ mod tests {
         assert!(!DependencySet::is_complete(&target), "set missing format must not be treated as complete");
 
         // Writing over an incomplete target replaces it cleanly and yields a loadable set.
-        DependencySet::write(&target, &base, &base_dir.join("artifacts"), &[], &head, None);
+        DependencySet::write(&target, &base, &base_dir.join("artifacts"), &[], &head, None).unwrap();
         assert!(DependencySet::is_complete(&target));
         let loaded = DependencySet::load(&target);
         assert!(loaded.modules.is_empty());
@@ -1386,8 +1414,21 @@ mod tests {
     fn a_forked_child_neither_keeps_nor_releases_its_parents_set_locks() {
         use super::{acquire_reader_lease, try_lock_set_exclusive};
         use std::io::{Read, Write};
+        struct CleanDir(std::path::PathBuf);
+        impl Drop for CleanDir {
+            fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+        }
+        struct ChildGuard(Option<i32>);
+        impl Drop for ChildGuard {
+            fn drop(&mut self) {
+                if let Some(pid) = self.0.take() {
+                    leap_sys::process::kill_and_reap(pid);
+                }
+            }
+        }
         let dir = std::env::temp_dir().join(format!("leap-set-lock-fork-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
+        let clean = CleanDir(dir.clone());
         let (released, held) = (dir.join("released"), dir.join("held"));
         std::fs::create_dir_all(&released).unwrap();
         std::fs::create_dir_all(&held).unwrap();
@@ -1395,8 +1436,16 @@ mod tests {
         let held_lease = acquire_reader_lease(&held).unwrap();
         let (mut ready_rx, mut ready_tx) = std::io::pipe().unwrap();
         let (mut exit_rx, mut exit_tx) = std::io::pipe().unwrap();
+        let parent = std::process::id() as libc::pid_t;
         match leap_sys::process::fork_process().unwrap() {
             None => {
+                std::mem::forget(clean);
+                if !leap_sys::process::set_pdeathsig_kill(parent) {
+                    leap_sys::process::exit_now(0);
+                }
+                // Close unused pipe ends so the child unblocks with EOF if the parent exits or panics.
+                drop(ready_rx);
+                drop(exit_tx);
                 // The child keeps its copy of `released_lease` open and drops its copy of `held_lease`.
                 drop(held_lease);
                 let _ = ready_tx.write_all(b"r");
@@ -1406,6 +1455,9 @@ mod tests {
                 leap_sys::process::exit_now(0);
             }
             Some(pid) => {
+                let mut child = ChildGuard(Some(pid));
+                drop(ready_tx);
+                drop(exit_rx);
                 let mut byte = [0u8];
                 ready_rx.read_exact(&mut byte).unwrap();
                 assert!(try_lock_set_exclusive(&held).is_none(), "the child's drop must leave the parent's lease");
@@ -1414,10 +1466,10 @@ mod tests {
                 drop(held_lease);
                 assert!(try_lock_set_exclusive(&held).is_some());
                 exit_tx.write_all(b"x").unwrap();
+                let pid = child.0.take().unwrap();
                 assert_eq!(leap_sys::process::wait(pid).map(|s| leap_sys::process::wait_status(s).code()), Ok(Some(0)));
             }
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

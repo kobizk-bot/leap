@@ -416,6 +416,8 @@ impl Meta {
             self.assign_epoch += 1;
             self.last_lassign_change = self.imv_epoch();
         }
+        self.freeze_points_undone_m(nm as u32);
+        self.freeze_points_undone_l(nl as u32);
         self.undone.0.forget_from(nm as u32);
         self.undone.1.forget_from(nl as u32);
         self.bump_epoch();
