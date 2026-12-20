@@ -193,6 +193,13 @@ local elab "member_entry " h:ident : tactic => withMainContext do
   let ty ← reduceMemberTable (← instantiateMVars (← fv.getType))
   replaceMainGoal [← (← getMainGoal).replaceLocalDeclDefEq fv ty]
 
+open Lean Elab Tactic Meta in
+/-- The goal, a member-table predicate at a literal member index, replaced by the table's entry at that index, read off
+the table rather than found by unfolding it through `isDefEq` (the kernel checks the finished proof). -/
+local elab "member_entry_goal" : tactic => withMainContext do
+  let goal ← getMainGoal
+  replaceMainGoal [← goal.replaceTargetDefEq (← reduceMemberTable (← instantiateMVars (← goal.getType)))]
+
 local macro "return_worker " ih:ident legal:ident ready:ident run:ident : tactic =>
   `(tactic| (
     have child := ($ih _ _ _ _ _ (MBody.evalWith_call_ok $run)).2 $legal
@@ -4370,7 +4377,7 @@ set_option hygiene false in
 local macro "worker_frame_child " stop:tactic : tactic => `(tactic| (
   obtain ⟨⟨r, next⟩, _, call, run⟩ := bind_call_ok run
   have step := ih _ _ _ _ _ call
-  have post := step.2 legal (by repeat' first | exact fixed | exact trivial | constructor)
+  have post := step.2 legal (by member_entry_goal; repeat' first | exact fixed | exact trivial | constructor)
   have kept : WorkerKept en next := kept.trans
     ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
       (post.2.2.2 _ rfl).2⟩
