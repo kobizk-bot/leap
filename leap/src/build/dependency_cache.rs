@@ -686,10 +686,11 @@ pub(crate) fn producer(id: &str, cache: &Path) -> Result<Producer, String> {
     Ok(producer)
 }
 
-/// The artifacts of the server's manifest of `key`, checked against their hashes and moved into the user's cache
-/// `cache` (`store`, content-addressed, with the records of partial ones), each with the module its header names: none
-/// when the server has no manifest of the key. Its index entries, of the binary that built it, are not taken.
-pub(crate) fn fetch_artifacts(key: &Hash, cache: &Path, progress: bool) -> Result<Option<Vec<(String, Hash)>>, String> {
+/// The artifacts of the server's manifest of `key` of the modules `select` takes, checked against their hashes and moved
+/// into the user's cache `cache` (`store`, content-addressed, with the records of partial ones), each with the module
+/// its header names: none when the server has no manifest of the key. Refused when it holds two artifacts of a module
+/// taken. Its index entries, of the binary that built it, and its other artifacts are not taken.
+pub(crate) fn fetch_artifacts(key: &Hash, cache: &Path, select: impl Fn(&str) -> bool, progress: bool) -> Result<Option<Vec<(String, Hash)>>, String> {
     let server = url();
     let url = format!("{server}/{}", manifest_path(key));
     remove_abandoned_downloads(cache);
@@ -702,8 +703,13 @@ pub(crate) fn fetch_artifacts(key: &Hash, cache: &Path, progress: bool) -> Resul
         let decoder = zstd::stream::read::Decoder::new(file).map_err(|e| format!("{url}: {e}"))?;
         let manifest: Manifest = serde_json::from_reader(std::io::BufReader::new(decoder)).map_err(|e| format!("{url}: {e}"))?;
         let (artifacts, _) = stage_packs(&server, &url, &manifest, &staging, progress)?;
-        move_artifacts(&artifacts, &url, cache)?;
-        Ok(Some(artifacts.into_iter().map(|a| (a.module, a.hash)).collect()))
+        let selected: Vec<StagedArtifact> = artifacts.into_iter().filter(|a| select(&a.module)).collect();
+        let mut modules = std::collections::HashSet::new();
+        if let Some(a) = selected.iter().find(|a| !modules.insert(a.module.as_str())) {
+            return Err(format!("{url}: two artifacts of module {}", a.module));
+        }
+        move_artifacts(&selected, &url, cache)?;
+        Ok(Some(selected.into_iter().map(|a| (a.module, a.hash)).collect()))
     })();
     let _ = std::fs::remove_dir_all(&staging);
     result

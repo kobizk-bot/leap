@@ -20,7 +20,7 @@
 #   set without its kernel image;
 # - a build that succeeds online, whose background completion (`leap cache complete`) completes the artifacts after it.
 # - a baseline (`leap cache get --baseline=ID`): the dependencies as a published producer built them, the workspace's
-#   dependency set as it is, refused of another Lean core.
+#   dependency set as it is, offline too, refused when it or the workspace's inputs are not those it is of.
 # It passes when each does.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -425,8 +425,12 @@ leap build --offline Proof > "$work/background-offline.log" 2>&1 || { cat "$work
 no_cache_failure "$work/background-offline.log"
 ! grep -q "building it from source" "$work/background-offline.log" || { cat "$work/background-offline.log" >&2; fail "background: the offline build evicted an artifact"; }
 # 9. A baseline: the workspace's dependencies as a published producer built them (here this binary, whose metadata the
-# server serves as a producer's), taken as the workspace's dependency set without any index entry of theirs, which
-# builds then use as it is; one of another Lean core is refused, and a plain get returns the workspace to its own.
+# server serves as producer ID's and, with its manifests copied under the keys of another build identity, as
+# ID-copy's), taken whole as the workspace's dependency set without any index entry of theirs, which builds then use as
+# it is, offline too. Refused: a producer of another Lean core, one of another toolchain set than its artifacts', and a
+# dirty dependency checkout; once taken, a build refuses the selection when a dependency's revision, the artifact
+# format or the toolchain set is not the one it was taken for (each as its selection records it), or when it does not
+# read. A plain get deselects it.
 settle
 export HOME=$work/baseline
 home "$HOME"
@@ -434,28 +438,74 @@ mkdir "$work/baseline-ws"
 tar -C "$work/producer-ws" --exclude=./.lake/leap --exclude=./.lake/build -cf - . | tar -C "$work/baseline-ws" -xf -
 cd "$work/baseline-ws"
 serve
-producers=$(dirname "$(find "$work/served" -type d -name manifests | head -1)")/producers
-mkdir -p "$producers"
-id=$("$leap" cache-identity | python3 -c 'import json, sys; print(json.load(sys.stdin)["buildId"])')
-"$leap" cache-identity > "$producers/$id.json"
-python3 -c 'import json, sys; m = json.load(open(sys.argv[1])); m["buildId"] += "-other"; m["coreId"] = "0" * 64; print(json.dumps(m))' "$producers/$id.json" > "$producers/$id-other.json"
-! leap cache get --baseline="$id-other" > "$work/baseline-other.log" 2>&1 || { cat "$work/baseline-other.log" >&2; fail "baseline: a baseline of another Lean core was taken"; }
-grep -q "Lean core" "$work/baseline-other.log" || { cat "$work/baseline-other.log" >&2; fail "baseline: the refusal of another Lean core does not say so"; }
-leap cache get --baseline="$id" > "$work/baseline-get.log" 2>&1 || { cat "$work/baseline-get.log" >&2; fail "baseline: leap cache get --baseline failed"; }
-grep -q "^took the baseline $id: 3 dependency modules of 2 packages" "$work/baseline-get.log" || { cat "$work/baseline-get.log" >&2; fail "baseline: the get took no baseline set of the workspace's 3 dependency modules"; }
-python3 - "$HOME/.cache/leap" .lake/leap/baseline <<'PY' || fail "baseline: the user's cache took index entries of the baseline"
+format=$(dirname "$(find "$work/served" -type d -name manifests | head -1)")
+mkdir -p "$format/producers"
+"$leap" cache-identity > "$work/identity.json"
+id=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["buildId"])' "$work/identity.json")
+# producer NAME [KEY=VALUE...]: producer NAME's metadata, this binary's but for KEY=VALUE, with each package's manifest
+# of this binary copied under the key NAME's metadata gives it (release/cache-key.py).
+producer() {
+  local name=$1; shift
+  python3 -c 'import json, sys
+m = json.load(open(sys.argv[1])); m["buildId"] = sys.argv[2]
+for kv in sys.argv[3:]: k, v = kv.split("=", 1); m[k] = v
+print(json.dumps(m))' "$work/identity.json" "$name" "$@" > "$format/producers/$name.json"
+  for p in base dep; do
+    local rev own=.lake/packages/$p/lake-manifest.json
+    rev=$(python3 -c 'import json, sys; print(next(p["rev"] for p in json.load(open("lake-manifest.json"))["packages"] if p["name"] == sys.argv[1]))' "$p")
+    [ -f "$own" ] || own=/dev/null
+    cp "$format/manifests/$(python3 -I "$repo/release/cache-key.py" "$work/identity.json" "$p" "$rev" "$own").json.zst" \
+      "$format/manifests/$(python3 -I "$repo/release/cache-key.py" "$format/producers/$name.json" "$p" "$rev" "$own").json.zst"
+  done
+}
+producer "$id-copy"
+producer "$id-core" coreId="$(printf '0%.0s' $(seq 64))"
+producer "$id-base" baseKey="$(printf '1%.0s' $(seq 64))"
+refused() { # refused LOG WHAT: the command before failed, and LOG says WHAT.
+  grep -q -- "$2" "$1" || { cat "$1" >&2; fail "baseline: $1 does not refuse with \`$2\`"; }
+}
+! leap cache get --baseline="$id-core" > "$work/baseline-core.log" 2>&1 || fail "baseline: a baseline of another Lean core was taken"
+refused "$work/baseline-core.log" "Lean core"
+! leap cache get --baseline="$id-base" > "$work/baseline-base.log" 2>&1 || fail "baseline: a baseline of another toolchain set than its artifacts' was taken"
+refused "$work/baseline-base.log" "another toolchain set than the producer's"
+echo "-- edited" >> .lake/packages/dep/Dep.lean
+! leap cache get --baseline="$id-copy" > "$work/baseline-dirty.log" 2>&1 || fail "baseline: a baseline over a dirty checkout was taken"
+refused "$work/baseline-dirty.log" "not a clean checkout"
+git -C .lake/packages/dep checkout -q -- Dep.lean
+leap cache get --baseline="$id-copy" > "$work/baseline-get.log" 2>&1 || { cat "$work/baseline-get.log" >&2; fail "baseline: leap cache get --baseline failed"; }
+grep -q "^took the baseline $id-copy: 3 dependency modules of 2 packages" "$work/baseline-get.log" || { cat "$work/baseline-get.log" >&2; fail "baseline: the get took no baseline set of the workspace's 3 dependency modules"; }
+python3 - "$HOME/.cache/leap" .lake/leap <<'PY' || fail "baseline: the user's cache took index entries of the baseline"
 import json, os, sys
-cache, baseline = sys.argv[1], sys.argv[2]
-toolchain = int(next(l.split()[1] for l in open(os.path.join(baseline, 'layers')) if l.startswith('base ')))
-modules = {l.split()[1] for l in list(open(os.path.join(baseline, 'modules.txt')))[toolchain:]}
+cache, state = sys.argv[1], sys.argv[2]
+selection = json.load(open(os.path.join(state, 'baseline.json')))
+modules = {l.split()[1] for l in open(os.path.join(state, 'baselines', selection['set'], 'modules.txt'))} - {l.split()[1] for l in open(os.path.join(os.environ['HOME'], '.cache/leap/toolchains', os.listdir(os.path.join(os.environ['HOME'], '.cache/leap/toolchains'))[0], 'modules.txt'))}
 index = os.path.join(cache, 'index')
 entries = [json.load(open(os.path.join(index, f))) for f in os.listdir(index)] if os.path.isdir(index) else []
-sys.exit(1 if any(e.get('artifact') in modules for e in entries) else 0)
+sys.exit(1 if not modules or any(e.get('artifact') in modules for e in entries) else 0)
 PY
-leap build Root > "$work/baseline-build.log" 2>&1 || { cat "$work/baseline-build.log" >&2; fail "baseline: the build over the baseline set failed"; }
+stop
+leap build --offline Root Proof > "$work/baseline-build.log" 2>&1 || { cat "$work/baseline-build.log" >&2; fail "baseline: the offline build over the baseline set failed"; }
 ! grep -q "Built \(Dep\|Base\)" "$work/baseline-build.log" || { cat "$work/baseline-build.log" >&2; fail "baseline: the build built a dependency module the baseline holds"; }
 no_cache_failure "$work/baseline-build.log"
+# with_selection PY WHAT: a build after PY changed the selection (`s`, its JSON) refuses with WHAT; the selection restored.
+with_selection() {
+  cp .lake/leap/baseline.json "$work/selection.json"
+  python3 -c "import json; s = json.load(open('.lake/leap/baseline.json')); $1; json.dump(s, open('.lake/leap/baseline.json', 'w'))"
+  ! leap build --offline Root > "$work/baseline-changed.log" 2>&1 || fail "baseline: a build took a selection changed by $1"
+  refused "$work/baseline-changed.log" "$2"
+  cp "$work/selection.json" .lake/leap/baseline.json
+}
+with_selection 's["format"] = "0" * 64' "another artifact format"
+with_selection 's["toolchain"] = "0" * 64' "over another toolchain set"
+# A selection of another revision of dep: the key of the producer's manifest of it, which the revision is of.
+with_selection 's["packages"] = [[p, "0" * 64 if p == "dep" else k] for p, k in s["packages"]]' "other revisions"
+cp .lake/leap/baseline.json "$work/selection.json"
+echo garbage > .lake/leap/baseline.json
+! leap build --offline Root > "$work/baseline-garbage.log" 2>&1 || fail "baseline: a build took a selection that does not read"
+refused "$work/baseline-garbage.log" "not a baseline selection"
+cp "$work/selection.json" .lake/leap/baseline.json
+serve
 leap cache get > "$work/baseline-plain.log" 2>&1 || { cat "$work/baseline-plain.log" >&2; fail "baseline: a plain get after the baseline failed"; }
-[ ! -e .lake/leap/baseline ] || fail "baseline: a plain get left the baseline set"
+[ ! -e .lake/leap/baseline.json ] || fail "baseline: a plain get left the baseline selected"
 settle
 echo "deferred-tier: pass"
