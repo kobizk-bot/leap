@@ -562,7 +562,7 @@ structure storage.packed.MappedArtifactRows where
   term_bound : Std.Usize
 
 /-- [leap_kernel::parse::artifact::InstalledRows]
-    Source: 'src/artifact/mod.rs', lines 78:0-78:63 -/
+    Source: 'src/artifact/mod.rs', lines 82:0-82:63 -/
 @[reducible]
 def parse.artifact.InstalledRows := storage.packed.MappedArtifactRows
 
@@ -576,7 +576,7 @@ inductive parse.artifact.manifest.Provenance where
 | StockBootstrap : parse.artifact.manifest.Provenance
 
 /-- [leap_kernel::parse::artifact::Installed]
-    Source: 'src/artifact/mod.rs', lines 59:0-66:1 -/
+    Source: 'src/artifact/mod.rs', lines 63:0-70:1 -/
 structure parse.artifact.Installed where
   «name» : alloc.sync.Arc Str
   hash : Array Std.U8 32#usize
@@ -1288,13 +1288,13 @@ def parse.Input.params_within_fast.closure_1 :=
   node_memo.NodeMemo (Option Std.U128) × Std.U128
 
 /-- [leap_kernel::snapshot::encode::write_hints_extending::{closure#1}]
-    Source: 'src/snapshot/encode.rs', lines 650:55-660:5 -/
+    Source: 'src/snapshot/encode.rs', lines 658:55-668:5 -/
 def snapshot.encode.write_hints_extending.closure_1 (_ : Type _) :=
   Std.U32 × Std.U32 × Std.U32 × Std.U32 × Slice Std.U32 × Std.Usize ×
   alloc.vec.Vec (Std.U32 × Std.U32)
 
 /-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure#3}]
-    Source: 'src/snapshot/encode.rs', lines 762:55-768:5 -/
+    Source: 'src/snapshot/encode.rs', lines 770:55-776:5 -/
 def snapshot.encode.write_hints_fresh.closure_3 (_ : Type _) :=
   Std.Usize × alloc.vec.Vec (Std.U32 × Std.U64 × Std.U32)
 
@@ -3716,7 +3716,7 @@ structure parse.artifact.arena.Encoder where
 def parse.artifact.wire.index32.closure := Unit
 
 /-- [leap_kernel::parse::artifact::{leap_kernel::parse::artifact::InstalledRows}::get::{closure}]
-    Source: 'src/artifact/mod.rs', lines 105:53-105:71 -/
+    Source: 'src/artifact/mod.rs', lines 109:53-109:71 -/
 @[reducible]
 def parse.artifact.InstalledRows.get.closure := Unit
 
@@ -3844,13 +3844,20 @@ def parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1 :=
 def parse.views.bootstrap.Input.bootstrap_layout_writable.closure :=
   parse.Input
 
-/-- [leap_kernel::parse::artifact::io::bootstrap::encode_bootstrap_registry::{closure}]
+/-- [leap_kernel::parse::artifact::io::bootstrap::encode_bootstrap_registry_head::{closure}]
     Source: 'src/artifact/io/bootstrap.rs', lines 60:32-60:52 -/
 @[reducible]
-def parse.artifact.io.bootstrap.encode_bootstrap_registry.closure := Unit
+def parse.artifact.io.bootstrap.encode_bootstrap_registry_head.closure := Unit
+
+/-- [leap_kernel::flat::writer::Writer]
+    Source: 'src/flat/writer.rs', lines 6:0-11:1 -/
+structure flat.writer.Writer (W : Type _) where
+  w : W
+  current : Std.Usize
+  lens : Array Std.U64 20#usize
 
 /-- [leap_kernel::parse::artifact::io::bootstrap::is_seen::{closure}]
-    Source: 'src/artifact/io/bootstrap.rs', lines 100:38-100:75 -/
+    Source: 'src/artifact/io/bootstrap.rs', lines 178:38-178:75 -/
 @[reducible]
 def parse.artifact.io.bootstrap.is_seen.closure := Std.Usize
 
@@ -3860,32 +3867,32 @@ def parse.artifact.io.bootstrap.is_seen.closure := Std.Usize
 def parse.views.ModuleViews.add_module.closure := Unit
 
 /-- [leap_kernel::parse::artifact::io::bootstrap::read_module::{closure#1}]
-    Source: 'src/artifact/io/bootstrap.rs', lines 239:25-239:54 -/
+    Source: 'src/artifact/io/bootstrap.rs', lines 317:25-317:54 -/
 @[reducible]
 def parse.artifact.io.bootstrap.read_module.closure_1 := Slice Std.U64
 
 /-- [leap_kernel::parse::artifact::io::bootstrap::read_module::{closure}]
-    Source: 'src/artifact/io/bootstrap.rs', lines 238:22-238:42 -/
+    Source: 'src/artifact/io/bootstrap.rs', lines 316:22-316:42 -/
 @[reducible]
 def parse.artifact.io.bootstrap.read_module.closure := Unit
 
 /-- [leap_kernel::parse::artifact::io::bootstrap::decode_bootstrap_registry::{closure#1}]
-    Source: 'src/artifact/io/bootstrap.rs', lines 139:51-141:9 -/
+    Source: 'src/artifact/io/bootstrap.rs', lines 217:51-219:9 -/
 def parse.artifact.io.bootstrap.decode_bootstrap_registry.closure_1 :=
   Std.U32 × Std.Usize
 
 /-- [leap_kernel::parse::artifact::io::bootstrap::decode_bootstrap_registry::{closure}]
-    Source: 'src/artifact/io/bootstrap.rs', lines 121:37-121:48 -/
+    Source: 'src/artifact/io/bootstrap.rs', lines 199:37-199:48 -/
 @[reducible]
 def parse.artifact.io.bootstrap.decode_bootstrap_registry.closure := Unit
 
 /-- [leap_kernel::parse::artifact::io::Blake3]
-    Source: 'src/artifact/io.rs', lines 9:0-9:14 -/
+    Source: 'src/artifact/io.rs', lines 13:0-13:14 -/
 @[reducible]
 def parse.artifact.io.Blake3 := Unit
 
 /-- Trait declaration: [leap_kernel::parse::artifact::SectionHasher]
-    Source: 'src/artifact/mod.rs', lines 21:0-23:1 -/
+    Source: 'src/artifact/mod.rs', lines 25:0-27:1 -/
 structure parse.artifact.SectionHasher (Self : Type _) where
   hash : Self → Slice Std.U8 → Result (Array Std.U8 32#usize)
 
@@ -3924,7 +3931,7 @@ structure parse.artifact.manifest.Import where
   hash : Array Std.U8 32#usize
 
 /-- [leap_kernel::parse::artifact::Module]
-    Source: 'src/artifact/mod.rs', lines 26:0-38:1
+    Source: 'src/artifact/mod.rs', lines 30:0-42:1
     Visibility: public -/
 structure parse.artifact.Module where
   index : Std.U32
@@ -3936,13 +3943,13 @@ structure parse.artifact.Module where
   expose_private_of : Slice Std.U32
 
 /-- [leap_kernel::parse::artifact::ResolvedImports]
-    Source: 'src/artifact/mod.rs', lines 121:0-124:1 -/
+    Source: 'src/artifact/mod.rs', lines 125:0-128:1 -/
 structure parse.artifact.ResolvedImports where
   modules : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed)
   direct : alloc.vec.Vec Std.U32
 
 /-- [leap_kernel::parse::artifact::Section]
-    Source: 'src/artifact/mod.rs', lines 47:0-50:1
+    Source: 'src/artifact/mod.rs', lines 51:0-54:1
     Visibility: public -/
 structure parse.artifact.Section where
   bytes : alloc.vec.Vec Std.U8
@@ -4170,7 +4177,7 @@ def parse.Input.flush_with_order.closure := parse.Input
 def parse.Input.in_root_view.closure := parse.Input
 
 /-- [leap_kernel::parse::artifact::ModuleCheckpoint]
-    Source: 'src/artifact/mod.rs', lines 53:0-57:1
+    Source: 'src/artifact/mod.rs', lines 57:0-61:1
     Visibility: public -/
 structure parse.artifact.ModuleCheckpoint where
   module : parse.transaction.Checkpoint
@@ -4255,13 +4262,6 @@ def storage.Base.seal.closure (_ : Type _) := Unit
 /-- [leap_kernel::error::{leap_kernel::error::Storage}::show::{closure}]
     Source: 'src/error.rs', lines 450:18-450:45 -/
 def error.Storage.show.closure := error.Storage × Std.Usize
-
-/-- [leap_kernel::flat::writer::Writer]
-    Source: 'src/flat/writer.rs', lines 6:0-11:1 -/
-structure flat.writer.Writer (W : Type _) where
-  w : W
-  current : Std.Usize
-  lens : Array Std.U64 20#usize
 
 /-- [leap_kernel::flat::Layout]
     Source: 'src/flat.rs', lines 108:0-112:1 -/
@@ -4701,32 +4701,32 @@ structure verified_interner.LocalEntries (K : Type _) (V : Type _) where
   remaining : std.collections.hash.map.Iter K V
 
 /-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure#2}]
-    Source: 'src/snapshot/encode.rs', lines 747:33-747:99 -/
+    Source: 'src/snapshot/encode.rs', lines 755:33-755:99 -/
 @[reducible]
 def snapshot.encode.write_hints_fresh.closure_2 (_ : Type _) := Unit
 
 /-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure#1}]
-    Source: 'src/snapshot/encode.rs', lines 742:64-746:5 -/
+    Source: 'src/snapshot/encode.rs', lines 750:64-754:5 -/
 def snapshot.encode.write_hints_fresh.closure_1 (_ : Type _) :=
   parse.Input × Std.U32 × Std.U32
 
 /-- [leap_kernel::snapshot::encode::write_hints_fresh::{closure}]
-    Source: 'src/snapshot/encode.rs', lines 733:80-733:111 -/
+    Source: 'src/snapshot/encode.rs', lines 741:80-741:111 -/
 @[reducible]
 def snapshot.encode.write_hints_fresh.closure (_ : Type _) := Unit
 
 /-- [leap_kernel::snapshot::encode::write_hints_extending::{closure}]
-    Source: 'src/snapshot/encode.rs', lines 625:37-625:52 -/
+    Source: 'src/snapshot/encode.rs', lines 633:37-633:52 -/
 @[reducible]
 def snapshot.encode.write_hints_extending.closure (_ : Type _) := Unit
 
 /-- [leap_kernel::snapshot::encode::order_hint_bucket::{closure#1}]
-    Source: 'src/snapshot/encode.rs', lines 595:39-595:93 -/
+    Source: 'src/snapshot/encode.rs', lines 603:39-603:93 -/
 @[reducible]
 def snapshot.encode.order_hint_bucket.closure_1 := Unit
 
 /-- [leap_kernel::snapshot::encode::order_hint_bucket::{closure}]
-    Source: 'src/snapshot/encode.rs', lines 578:33-578:48 -/
+    Source: 'src/snapshot/encode.rs', lines 586:33-586:48 -/
 @[reducible]
 def snapshot.encode.order_hint_bucket.closure := Unit
 
@@ -4774,7 +4774,7 @@ structure snapshot.thaw.Frozen where
 def storage.Map.shared_page_bytes.closure (_ : Type _) (_ : Type _) := Unit
 
 /-- [leap_kernel::snapshot::Staged]
-    Source: 'src/snapshot.rs', lines 69:0-73:1 -/
+    Source: 'src/snapshot.rs', lines 78:0-82:1 -/
 structure snapshot.Staged where
   path : std.path.PathBuf
   settled : Bool
