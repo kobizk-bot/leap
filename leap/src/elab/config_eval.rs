@@ -346,7 +346,7 @@ impl<C: Core> Elab<C> {
             cmd = cmd.with_ref_info(crate::parse::stx::Info::Synth { pos, end, canonical });
         }
         self.elab_command(&cmd)?;
-        let scope = self.scope.clone();
+        let scope = self.command.scope.clone();
         scope.sync(&mut self.m);
         Ok(())
     }

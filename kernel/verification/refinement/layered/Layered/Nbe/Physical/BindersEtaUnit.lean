@@ -1834,6 +1834,46 @@ theorem conv_structure_eta_closure_step {W : World} {fs : Proof.Core.Functions}
 
 /-! ### 14. `conv_structure_eta` -/
 
+private theorem class_eq_opaque_true {b : Bool}
+    (h : nbe.Class.Insts.CoreCmpPartialEqClass.eq .Opaque .Opaque = ok b) : b = true := by
+  unfold nbe.Class.Insts.CoreCmpPartialEqClass.eq nbe.Class.read_discriminant at h
+  exact (Result.ok_injective h).symm.trans (by simp)
+
+private theorem class_eq_opaque_false {c : nbe.Class} {b : Bool} (hc : c ≠ .Opaque)
+    (h : nbe.Class.Insts.CoreCmpPartialEqClass.eq c .Opaque = ok b) : b = false := by
+  unfold nbe.Class.Insts.CoreCmpPartialEqClass.eq at h
+  have hb := (Result.ok_injective h).symm
+  rw [hb, decide_eq_false_iff_not]
+  intro heq
+  have hv := congrArg IScalar.val heq
+  cases c <;> simp [nbe.Class.read_discriminant] at hv hc
+
+private theorem class_ne_ctor_false {b : Bool}
+    (h : core.cmp.PartialEq.ne.trait_default nbe.Class.Insts.CoreCmpPartialEqClass .Constructor .Constructor = ok b) :
+    b = false := by
+  unfold core.cmp.PartialEq.ne.trait_default core.cmp.PartialEq.ne.default
+    nbe.Class.Insts.CoreCmpPartialEqClass nbe.Class.Insts.CoreCmpPartialEqClass.eq
+    nbe.Class.read_discriminant at h
+  obtain ⟨b0, hb0, h⟩ := bind_eq_ok h
+  have hb0T : b0 = true := (Result.ok_injective hb0).symm.trans (by simp)
+  subst hb0T
+  exact (Result.ok_injective h).symm
+
+private theorem class_ne_ctor_true {c : nbe.Class} {b : Bool} (hc : c ≠ .Constructor)
+    (h : core.cmp.PartialEq.ne.trait_default nbe.Class.Insts.CoreCmpPartialEqClass c .Constructor = ok b) :
+    b = true := by
+  unfold core.cmp.PartialEq.ne.trait_default core.cmp.PartialEq.ne.default
+    nbe.Class.Insts.CoreCmpPartialEqClass nbe.Class.Insts.CoreCmpPartialEqClass.eq at h
+  obtain ⟨b0, hb0, h⟩ := bind_eq_ok h
+  have hb0F : b0 = false := by
+    have hb := (Result.ok_injective hb0).symm
+    rw [hb, decide_eq_false_iff_not]
+    intro heq
+    have hv := congrArg IScalar.val heq
+    cases c <;> simp [nbe.Class.read_discriminant] at hv hc
+  subst hb0F
+  exact (Result.ok_injective h).symm
+
 theorem conv_structure_eta_step {W : World} {fs : Proof.Core.Functions}
     (ih : CoreContract W fs) :
     ConvTypesSpec W (Proof.Core.conv_structure_eta (Proof.Core.body fs)) := by
@@ -1849,8 +1889,29 @@ theorem conv_structure_eta_step {W : World} {fs : Proof.Core.Functions}
   | Neutral hd sp =>
     cases hd with
     | Const c lvls cls =>
+      obtain ⟨bOp, hbOp, h⟩ := bind_eq_ok h
       cases cls with
+      | Opaque =>
+        have hbOpT : bOp = true := class_eq_opaque_true hbOp
+        subst hbOpT
+        simp only [↓reduceIte] at h
+        obtain ⟨⟨rDecl, enD⟩, hrDecl, h⟩ := bind_eq_ok h
+        obtain ⟨hpD, _⟩ := hinv.of_decl hrDecl
+        cases rDecl with
+        | Ok _ =>
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact ⟨G, hpD, fun hc => by cases hc⟩
+        | Err _ =>
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact ⟨G, hpD, FailureIn.of_plain (engine_decl_err hrDecl)⟩
       | Constructor =>
+        have hbOpF : bOp = false := class_eq_opaque_false (by intro h; cases h) hbOp
+        subst hbOpF
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨bNotCtor, hbNotCtor, h⟩ := bind_eq_ok h
+        have hbNotCtorF : bNotCtor = false := class_ne_ctor_false hbNotCtor
+        subst hbNotCtorF
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
         obtain ⟨bTy, hbTy, h⟩ := bind_eq_ok h
         cases bTy with
         | true =>
@@ -1988,6 +2049,13 @@ theorem conv_structure_eta_step {W : World} {fs : Proof.Core.Functions}
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
               exact ⟨G, EnginePost.refl hinv, fun hc => by cases hc⟩
       | _ =>
+        have hbOpF : bOp = false := class_eq_opaque_false (by intro h; cases h) hbOp
+        subst hbOpF
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        obtain ⟨bNotCtor, hbNotCtor, h⟩ := bind_eq_ok h
+        have hbNotCtorT : bNotCtor = true := class_ne_ctor_true (by intro h; cases h) hbNotCtor
+        subst hbNotCtorT
+        simp only [↓reduceIte] at h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         exact ⟨G, EnginePost.refl hinv, fun hc => by cases hc⟩
     | _ =>
@@ -4289,8 +4357,31 @@ theorem conv_structure_eta_stepP {W : World} {cl : PureClosures} {own : Option I
   | Neutral hd sp =>
     cases hd with
     | Const c lvls cls =>
+      obtain ⟨bOp, hbOp, h⟩ := bind_lift_ok h
       cases cls with
+      | Opaque =>
+        have hbOpT : bOp = true := class_eq_opaque_true hbOp
+        subst hbOpT
+        replace h := (evalWith_dite_pos (rfl : true = true)).symm.trans h
+        obtain ⟨⟨rDecl, enD⟩, _, hrDeclB, h⟩ := bind_body_ok h
+        have hrDecl := hDeclSrc q en c hinv hleg _ _ hrDeclB
+        obtain ⟨hpD, _⟩ := hinv.of_decl hrDecl
+        obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
+        cases rDecl with
+        | Ok _ =>
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+          exact ⟨G, hpD, fun hc => by cases hc⟩
+        | Err _ =>
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+          exact ⟨G, hpD, FailureIn.of_plain (engine_decl_err hrDecl)⟩
       | Constructor =>
+        have hbOpF : bOp = false := class_eq_opaque_false (by intro h; cases h) hbOp
+        subst hbOpF
+        replace h := (evalWith_dite_neg (by decide : ¬ (false = true))).symm.trans h
+        obtain ⟨bNotCtor, hbNotCtor, h⟩ := bind_lift_ok h
+        have hbNotCtorF : bNotCtor = false := class_ne_ctor_false hbNotCtor
+        subst hbNotCtorF
+        replace h := (evalWith_dite_neg (by decide : ¬ (false = true))).symm.trans h
         obtain ⟨vw1, hvw1, h⟩ := bind_lift_ok h
         have hvw1Eq : vw1 = vw := Result.ok_injective (hvw1.symm.trans hvw)
         subst vw1
@@ -4456,6 +4547,13 @@ theorem conv_structure_eta_stepP {W : World} {cl : PureClosures} {own : Option I
             | _ =>
               exact comparison_false_post (EnginePost.refl hinv) (MBody.evalWith_lift_ok h).1
       | _ =>
+        have hbOpF : bOp = false := class_eq_opaque_false (by intro h; cases h) hbOp
+        subst hbOpF
+        replace h := (evalWith_dite_neg (by decide : ¬ (false = true))).symm.trans h
+        obtain ⟨bNotCtor, hbNotCtor, h⟩ := bind_lift_ok h
+        have hbNotCtorT : bNotCtor = true := class_ne_ctor_true (by intro h; cases h) hbNotCtor
+        subst hbNotCtorT
+        replace h := (evalWith_dite_pos (rfl : true = true)).symm.trans h
         exact comparison_false_post (EnginePost.refl hinv) (MBody.evalWith_lift_ok h).1
     | _ =>
       exact comparison_false_post (EnginePost.refl hinv) (MBody.evalWith_lift_ok h).1

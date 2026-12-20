@@ -549,6 +549,17 @@ resume_proof quote_step := by
         cases Result.ok_injective (MBody.evalWith_lift_ok step).1
         exact readTarget.trans laws
           (term_node_run_post laws readTarget.wf readTarget.mode (allReplies_suffix (pre ▸ legal)) node)
+    | Stuck fn =>
+      obtain ⟨⟨r, en₁⟩, mid, call, step⟩ := bind_call_ok step
+      obtain ⟨_, post⟩ := ih (0 : Fin 4) (en, fn) q (r, en₁) mid call
+      have readFn := post legal wf mode hints
+      cases r with
+      | Err _ =>
+        cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+        exact readFn
+      | Ok _ =>
+        cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+        exact readFn
     | Const _ _ _ =>
       obtain ⟨view₁, viewEq₁, step⟩ := bind_lift_ok step
       cases Result.ok_injective (viewEq.symm.trans viewEq₁)

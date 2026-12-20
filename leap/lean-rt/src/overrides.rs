@@ -6247,3 +6247,16 @@ impl Signature for FormatPretty {
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), ) }
 }
 
+/// `Lean.Elab.InfoTree.substitute : Lean.Elab.InfoTree → Lean.PersistentHashMap Lean.MVarId Lean.Elab.InfoTree → Lean.Elab.InfoTree`
+pub enum InfoTreeSubstitute {}
+
+impl ParamAt<0> for InfoTreeSubstitute { type T = InfoTree; }
+impl ParamAt<1> for InfoTreeSubstitute { type T = PhmNode<Name, InfoTree>; }
+impl Signature for InfoTreeSubstitute {
+    const NAME: &'static str = "Lean.Elab.InfoTree.substitute";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<InfoTree> as Param>::PASS, <Ref<'static, PhmNode<Name, InfoTree>> as Param>::PASS], result: <Obj<InfoTree> as Give>::PASS };
+    type Params<'a> = (Obj<InfoTree>, Ref<'a, PhmNode<Name, InfoTree>>, );
+    type Result = Obj<InfoTree>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}

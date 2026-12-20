@@ -4,7 +4,6 @@
 use super::lend::Lend as _;
 use super::{MetaHost, env, fun, syntax};
 use crate::core::Core;
-use crate::elab::info_tree::LeanTree;
 use crate::name::Name;
 use lean_rt::interp::{Rt, Trap};
 use lean_rt::obj::{Obj, Ref};
@@ -105,13 +104,12 @@ pub(crate) fn msg_to_interactive_diag<C: Core>(
 
 pub(crate) fn mk_snap_input<C: Core>(
     rt: &mut Rt<H<C>>,
-    stx: Ref<'_>,
+    stx: Ref<'_, lean::Syntax>,
     end_pos: usize,
     env_obj: Ref<'_>,
-    trees: &[LeanTree],
+    trees: Obj<Array<lean::InfoTree>>,
 ) -> Result<Obj, String> {
-    let trees: Vec<_> = trees.iter().map(|t| t.0.borrow().erase()).collect();
-    call_pure(rt, "LeapServer.mkSnapInput", vec![held(stx), nat(end_pos), held(env_obj), array(&trees)])
+    call_pure(rt, "LeapServer.mkSnapInput", vec![held(stx.erase()), nat(end_pos), held(env_obj), Value::Obj(trees.erase())])
 }
 
 pub(crate) fn mk_sticky_diag<C: Core>(rt: &mut Rt<H<C>>, file_map: Ref<'_>, msg: &str) -> Result<Obj, String> {

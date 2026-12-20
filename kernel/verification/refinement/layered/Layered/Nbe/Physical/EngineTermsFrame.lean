@@ -497,6 +497,10 @@ derive_terms_frame Kernel.nbe.Engine.nat_predecessor
 derive_terms_frame Kernel.nbe.Engine.levels_eq_loop
 derive_terms_frame Kernel.nbe.Engine.levels_eq
 derive_terms_frame Kernel.nbe.Engine.same_head
+derive_terms_frame Kernel.nbe.Engine.apply_stuck
+derive_terms_frame Kernel.nbe.Engine.check_proj_opaque
+derive_terms_frame Kernel.nbe.Engine.same_opaque_atom_loop
+derive_terms_frame Kernel.nbe.Engine.same_opaque_atom
 derive_terms_frame Kernel.nbe.Engine.neutral_apply
 derive_terms_frame Kernel.nbe.Engine.nat_constructor
 derive_terms_frame Kernel.nbe.Engine.value_type_expected

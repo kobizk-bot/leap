@@ -2058,10 +2058,12 @@ impl<H: Host> Rt<H> {
         self.entry[f as usize] = Entry::Native(n);
     }
 
-    /// Clear cached fast dispatch and inlining state for `f` so a subsequent call re-dispatches from `self.fns[f]`.
+    /// Clear cached fast dispatch, inlining, and native call-slot state for `f` so a subsequent call
+    /// re-dispatches from `self.fns[f]`.
     pub fn reset_entry(&mut self, f: u32) {
         self.entry.set_slow(f as usize);
         self.inline_bodies.remove(&f);
+        self.relink_native_for(f);
     }
 
     /// Record compiled native code `n` for `f`'s original Lean IR when `f` is replaced by a host override
@@ -4012,6 +4014,42 @@ mod tests {
     fn obj_word(w: u64) -> Obj {
         // SAFETY: test helper wrapping an owned Lean value word returned by `Rt::call`.
         unsafe { Obj::from_word(w) }
+    }
+
+    #[test]
+    fn learned_flags_follow_names_into_the_runtime_directory() {
+        let mut rt = Rt::new(TestHost);
+        let mut set = crate::learned::LearnedSet::default();
+        let name = |s| Obj::<crate::views::Name>::of_str(s).persist();
+        let [f, g, h, imported] = ["Test.f", "Test.g", "Test.h", "Test.imported"].map(name);
+        rt.fun_id_of(name("Test.unreported"));
+        rt.fun_id_of(imported);
+        rt.finish_imports();
+        rt.compact_imported_index();
+        let [f_bytes, g_bytes, h_bytes, imported] = [f, g, h, imported].map(crate::native::encode_name);
+        let mut first = vec![
+            (f_bytes.clone(), 0, true), (f_bytes.clone(), 0, false), (g_bytes.clone(), 0, false),
+            (h_bytes.clone(), 1, false), (imported.clone(), 0, true),
+        ];
+        set.retain_new(&rt, &mut first);
+        assert_eq!(first, [
+            (f_bytes.clone(), 0, true), (g_bytes.clone(), 0, false),
+            (h_bytes.clone(), 1, false), (imported.clone(), 0, true),
+        ]);
+        rt.fun_id_of(f);
+        rt.fun_id_of(h);
+        let mut next = vec![
+            (f_bytes.clone(), 0, false), (f_bytes.clone(), 1, false), (f_bytes.clone(), 1, true),
+            (imported.clone(), 0, false),
+        ];
+        set.retain_new(&rt, &mut next);
+        assert_eq!(next, [(f_bytes.clone(), 1, true)]);
+        assert_eq!(set.unresolved_len(), 1, "only Test.g is still unknown");
+        let mut saved = set.persisted(&rt);
+        saved.sort();
+        let mut expected = [(f_bytes, true), (g_bytes, false), (h_bytes, false), (imported, true)];
+        expected.sort();
+        assert_eq!(saved, expected);
     }
 
     #[test]

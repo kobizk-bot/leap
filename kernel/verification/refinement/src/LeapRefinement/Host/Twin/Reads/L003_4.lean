@@ -8,7 +8,6 @@ public import LeapRefinement.Host.Twin.Reads.L001_3
 public import LeapRefinement.Host.Twin.Reads.L002_0
 public import LeapRefinement.Host.Twin.Reads.L002_2
 public import LeapRefinement.Host.Twin.Reads.L002_3
-public import LeapRefinement.Host.Twin.Reads.L002_5
 public import LeapRefinement.Host.Twin.Reads.L002_6
 public import LeapRefinement.Host.Twin.Reads.L002_7
 import all Aeneas.Std.Alloc.Vec.IntoIter
@@ -16,6 +15,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.nbe.Store.clear
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.nbe.View.mask
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.nbe.View.peel_apps_from_loop0
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.nbe.View.quot_family
@@ -27,5 +27,4 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.nbe.string_s
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.nbe.string_schema.of_list_shape_loop
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.parse.Input.get_decl
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.parse.Input.in_root_view
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.parse.Input.level
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L003_4

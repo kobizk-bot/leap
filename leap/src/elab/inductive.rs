@@ -260,7 +260,7 @@ impl<C: Core> Elab<C> {
         self.section_fvars.clear();
         // The universe names: the scope's, those the section variables auto-bind, then the declaration's own
         // (`expandDeclId` inside `runTermElabM`), the same for every type.
-        self.level_names = self.scope.univs.clone();
+        self.level_names = self.command.scope.univs.clone();
         // Section variables (Lean's `runTermElabM`), auto-bound implicits first.
         let (var_fvars, var_autos) = self.with_auto_bound(|me| {
             let mut xs = Vec::new();

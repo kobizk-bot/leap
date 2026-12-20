@@ -122,6 +122,26 @@ mod tests {
     }
 
     #[test]
+    fn body_visibility_agrees_with_private_imports() {
+        let edges = vec![
+            vec![],
+            vec![(0, true, true, false)],
+            vec![(1, true, false, false)],
+            vec![(2, false, true, false), (1, false, true, false)],
+            vec![(3, false, false, false)],
+        ];
+        let modules = Modules::from_import_graph(&edges, &[true, true, true, true, false]);
+        for m in 0..edges.len() as u32 {
+            let (all, owners) = modules.body_visibility(m);
+            let visible = modules.visible(m);
+            for n in 0..m {
+                assert_eq!(all || owners.contains(&n), visible.private(n), "module {m}, owner {n}");
+            }
+        }
+        assert_eq!(modules.body_visibility(4), (true, vec![]));
+    }
+
+    #[test]
     fn imported_realization_scope_matches_its_module_instance_view() {
         use crate::{info::Info, meta::Meta};
         let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
@@ -2361,6 +2381,26 @@ impl Modules {
         let access = if self.is_module(m) { ImportAccess::All } else { ImportAccess::Legacy };
         self.import_closure(m, access, true)
     }
+    /// Legacy files import every private part. In a module, only paths of `import all`
+    /// edges expose bodies. Visit just those edges, including upgrades along a second path.
+    pub(crate) fn body_visibility(&self, root: u32) -> (bool, Vec<u32>) {
+        if !self.is_module(root) { return (true, Vec::new()); }
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut stack = vec![root];
+        let mut private = Vec::new();
+        while let Some(m) = stack.pop() {
+            for edge in &self.imports[m as usize] {
+                if ImportAccess::All.through(edge) == Some(ImportAccess::All)
+                    && edge.module != root && seen.insert(edge.module)
+                {
+                    private.push(edge.module);
+                    stack.push(edge.module);
+                }
+            }
+        }
+        (false, private)
+    }
+
     /// Like [`Modules::visible`], without retaining the result in `self.closures` (used during startup planning).
     pub fn visible_uncached(&self, m: u32) -> ModuleSet {
         let access = if self.is_module(m) { ImportAccess::All } else { ImportAccess::Legacy };

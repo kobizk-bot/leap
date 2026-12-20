@@ -308,12 +308,12 @@ private theorem refresh_context_env_eq {a b : parse.Input} {force : Bool}
   unfold parse.views.Input.refresh_context at h
   iterate 4 obtain ⟨_, -, h⟩ := bind_eq_ok h
   split at h
-  · iterate 4 obtain ⟨_, -, h⟩ := bind_eq_ok h
+  · iterate 6 obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h; rfl
-  · iterate 2 obtain ⟨_, -, h⟩ := bind_eq_ok h
+  · iterate 2 obtain ⟨_, _, h⟩ := bind_eq_ok h
     split at h
     · cases Result.ok_injective h; rfl
-    · iterate 4 obtain ⟨_, -, h⟩ := bind_eq_ok h
+    · iterate 6 obtain ⟨_, _, h⟩ := bind_eq_ok h
       cases Result.ok_injective h; rfl
 
 private theorem register_artifact_decl_env_eq {a b : parse.Input} {n d : U32}

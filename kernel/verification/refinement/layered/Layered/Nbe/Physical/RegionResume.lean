@@ -79,7 +79,7 @@ theorem resume_whnf {arg scan entry power steps e c} {trail kept : WhnfTrail}
       exact ⟨H, ⟨now, grows, depth, l, r⟩, prior.checkpoint l
         (fun n m => ⟨(mem n m).1, keep n (mem n m).2⟩) grows⟩
 
-theorem resume_conv {eager entry e c s s1 s2 e2 c1 s3 s4 s5 e3 c2} {visited kept : ConvTrail}
+theorem resume_conv {eager entry unfolded e c s s1 s2 e2 c1 s3 s4 s5 e3 c2} {visited kept : ConvTrail}
     (state : WalkState W Δ start initial owned en G)
     (left : ReadsVal (EngineRd en) x a) (right : ReadsVal (EngineRd en) y b)
     (prior : ∀ k ∈ visited.data.val, VisitedPair W (EngineRd en) G x y a b k)
@@ -90,7 +90,7 @@ theorem resume_conv {eager entry e c s s1 s2 e2 c1 s3 s4 s5 e3 c2} {visited kept
         let acc ← smallvec.SmallVec.new (ArrayT4.Insts.SmallvecArray U64)
         let iter ← SharedASmallVec.Insts.CoreIterTraitsCollectIntoIteratorSharedAClause0_ItemIter.into_iter
           (ArrayT4.Insts.SmallvecArray U64) visited
-        let (mid, pairs) ← nbe.Engine.conv_inner_loop0_loop0 iter en x y eager owned visited entry
+        let (mid, pairs) ← nbe.Engine.conv_inner_loop0_loop0 iter en x y eager owned visited entry unfolded
           mark acc e c s s1 s2 e2 c1 s3 s4 s5 e3 c2
         let roots ← lift (Array.to_slice (Array.make 2#usize [x, y]))
         let (moved, dst) ← nbe.region.Engine.checkpoint_region mid roots

@@ -133,6 +133,9 @@ struct Published {
     nodes: FxHashSet<Root>,
     live_after_sweep: usize,
     path: SmallPath,
+    /// Negative results are valid only during this immutable walk. Captured
+    /// environments share earlier context maps, including their mutable memo cells.
+    unstable: FxHashSet<usize>,
     open: Vec<bool>,
 }
 
@@ -157,6 +160,7 @@ impl Published {
 
     fn shrink_scratch(&mut self) {
         self.path.shrink();
+        if self.unstable.capacity() > 256 { self.unstable = FxHashSet::default(); }
         if self.open.capacity() > 256 {
             self.open.clear();
             self.open.shrink_to(256);
@@ -191,6 +195,7 @@ impl Published {
     /// edge, so it needs no path entry and its parent keeps it alive. A cycle reachable from the
     /// root has a node with an incoming edge from within and from outside the cycle.
     fn immutable<const DELTA: bool>(&mut self, root: Ref<'_>, previous: Ref<'_>, images: &mut super::ImageRanges, persistent: &mut super::persistent::Persistent) -> bool {
+        self.unstable.clear();
         if DELTA {
             self.immutable_delta(root, previous, images, persistent)
         } else {
@@ -263,6 +268,7 @@ impl Published {
         if rc != 1 {
             if rc == 0 && (images.contains(addr) || persistent.contains(addr)) { return Some(true); }
             if self.contains_id(o.id()) { return Some(true); }
+            if self.unstable.contains(&addr) { return Some(false); }
         }
         if depth >= 1024 {
             // Preserve any active ancestor path while completing this deep subtree iteratively.
@@ -292,6 +298,8 @@ impl Published {
                 } else {
                     self.nodes.insert(Root::of(o));
                 }
+            } else if rc != 1 {
+                self.unstable.insert(addr);
             }
         }
         Some(all_ok)
@@ -316,10 +324,9 @@ impl Published {
                     } else {
                         self.nodes.insert(Root::of(closing));
                     }
-                } else if let Some(top) = self.open.last_mut() {
-                    *top = false;
                 } else {
-                    root_ok = false;
+                    if closing.ref_count() != 1 { self.unstable.insert(closing.addr()); }
+                    if let Some(top) = self.open.last_mut() { *top = false; } else { root_ok = false; }
                 }
                 continue;
             }
@@ -358,6 +365,10 @@ impl Published {
             if rc != 1 {
                 if rc == 0 && (images.contains(addr) || persistent.contains(addr)) { continue; }
                 if self.contains_id(o.id()) { continue; }
+                if self.unstable.contains(&addr) {
+                    if let Some(top) = self.open.last_mut() { *top = false; } else { root_ok = false; }
+                    continue;
+                }
             }
             let track = o.same(root) || rc != 1;
             let mark = pending.len();
@@ -451,6 +462,7 @@ impl Published {
         if rc != 1 {
             if rc == 0 && (images.contains(addr) || persistent.contains(addr)) { return Some(true); }
             if self.contains_id(o.id()) { return Some(true); }
+            if self.unstable.contains(&addr) { return Some(false); }
         }
         let prior_fields = prior.children_slice();
         if !is_root && prior_fields.len() <= 5 && prior_fields.iter().any(|&pf| o.same(pf)) {
@@ -501,6 +513,8 @@ impl Published {
                 } else {
                     self.nodes.insert(Root::of(o));
                 }
+            } else if rc != 1 {
+                self.unstable.insert(addr);
             }
         }
         Some(all_ok)
@@ -526,10 +540,9 @@ impl Published {
                     } else {
                         self.nodes.insert(Root::of(closing));
                     }
-                } else if let Some(top) = self.open.last_mut() {
-                    *top = false;
                 } else {
-                    root_ok = false;
+                    if closing.ref_count() != 1 { self.unstable.insert(closing.addr()); }
+                    if let Some(top) = self.open.last_mut() { *top = false; } else { root_ok = false; }
                 }
                 continue;
             }
@@ -537,6 +550,10 @@ impl Published {
             let rc = o.ref_count();
             if rc == 0 && persistent.contains(addr) { continue; }
             if rc != 1 && self.contains_id(o.id()) { continue; }
+            if rc != 1 && self.unstable.contains(&addr) {
+                if let Some(top) = self.open.last_mut() { *top = false; } else { root_ok = false; }
+                continue;
+            }
             let fields = match o.graph_node() {
                 lean_rt::obj::GraphNode::Compound(fields) => fields,
                 lean_rt::obj::GraphNode::Ref | lean_rt::obj::GraphNode::Thunk if rc <= 0 => continue,
@@ -1903,6 +1920,22 @@ impl Objects {
 mod tests {
     use crate::elab::lean_meta::lend::Lend as _;
     use super::*;
+
+    #[test]
+    fn publication_visits_each_unstable_shared_subtree_once_per_walk() {
+        let mut published = Published::default();
+        let mut images = super::super::ImageRanges::default();
+        let mut persistent = super::super::persistent::Persistent::default();
+        let mut value = Obj::new_cell(Obj::scalar(0));
+        for _ in 0..48 { value = Obj::ctor(0, [value.clone(), value], 0); }
+        assert!(!published.immutable::<false>(value.borrow(), Ref::scalar(0), &mut images, &mut persistent));
+        assert_eq!(published.unstable.len(), 47);
+        assert!(published.nodes.is_empty());
+        let prior = Obj::ctor(0, [Obj::scalar(0), Obj::scalar(1)], 0);
+        assert!(!published.immutable::<true>(value.borrow(), prior.borrow(), &mut images, &mut persistent));
+        assert!(published.immutable::<false>(prior.borrow(), Ref::scalar(0), &mut images, &mut persistent));
+        assert!(published.unstable.is_empty());
+    }
 
     #[test]
     fn publication_indexes_roots_and_shared_subtrees() {

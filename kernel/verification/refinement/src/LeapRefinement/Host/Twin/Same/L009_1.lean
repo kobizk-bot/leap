@@ -8,6 +8,7 @@ public import LeapRefinement.Host.Twin.Same.L000_11
 public import LeapRefinement.Host.Twin.Same.L000_8
 public import LeapRefinement.Host.Twin.Same.L000_9
 public import LeapRefinement.Host.Twin.Same.L002_0
+public import LeapRefinement.Host.Twin.Same.L003_7
 public import LeapRefinement.Host.Twin.Same.L004_7
 public import LeapRefinement.Host.Twin.Same.L005_5
 public import LeapRefinement.Host.Twin.Same.L006_4
@@ -19,6 +20,7 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L009_1 Kernel.scope_backend.Storage.intern_binary_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L009_1 Kernel.scope_backend.Storage.intern_bound_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L009_1 Kernel.scope_backend.Storage.node
 derive_same_for LeapRefinement.Host.Twin.Bodies.L009_1 Kernel.snapshot.load_bootstrap_mapped

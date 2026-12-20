@@ -605,6 +605,155 @@ derive_rec_mode Kernel.nbe.Engine.never_zero
 derive_rec_mode Kernel.nbe.Engine.pi_uses_binder
 derive_rec_mode Kernel.nbe.Engine.same_closure
 derive_rec_mode Kernel.nbe.Engine.same_head
+derive_rec_mode Kernel.nbe.Engine.apply_stuck
+derive_rec_mode Kernel.nbe.Engine.check_proj_opaque
+private noncomputable def sameOpaqueRecBody (en0 : nbe.Engine) (x y : nbe.V)
+    (recCall : nbe.V → nbe.V → Result (Bool × nbe.Engine)) (v6 v8 : nbe.Val) :
+    Result (Bool × nbe.Engine) :=
+  match v6 with
+  | nbe.Val.Neutral hdx i6 =>
+    match v8 with
+    | nbe.Val.Neutral hdy i7 =>
+      match hdx with
+      | nbe.Head.Proj nx ix sx =>
+        match i6 with
+        | 0#uscalar =>
+          match hdy with
+          | nbe.Head.Proj ny iy sy =>
+            match i7 with
+            | 0#uscalar =>
+              if nx = ny then if ix = iy then recCall sx sy else Result.ok (false, en0)
+              else Result.ok (false, en0)
+            | _ => Result.ok (false, en0)
+          | _ => Result.ok (false, en0)
+        | _ => Result.ok (false, en0)
+      | nbe.Head.Const _ _ cx =>
+        match i6 with
+        | 0#uscalar =>
+          match hdy with
+          | nbe.Head.Const _ _ cy =>
+            match i7 with
+            | 0#uscalar =>
+              match cx with
+              | nbe.Class.Opaque =>
+                match cy with
+                | nbe.Class.Opaque => nbe.Engine.same_head en0 x y
+                | _ => Result.ok (false, en0)
+              | _ => Result.ok (false, en0)
+            | _ => Result.ok (false, en0)
+          | _ => Result.ok (false, en0)
+        | _ => Result.ok (false, en0)
+      | _ => Result.ok (false, en0)
+    | _ => Result.ok (false, en0)
+  | _ => Result.ok (false, en0)
+
+private theorem same_opaque_rec_body_holds
+    (nv₀ : nbe.Native) (wn₀ : Option U32) (ab₀ : Bool) (pr₀ : Option U32)
+    (en0 : nbe.Engine) (x y : nbe.V)
+    (recCall : nbe.V → nbe.V → Result (Bool × nbe.Engine)) (v6 v8 : nbe.Val) (r : Bool × nbe.Engine)
+    (hen0 : RecModeFrame.holds nv₀ wn₀ ab₀ pr₀ en0)
+    (hrec : ∀ sx sy, recCall sx sy = Result.ok r → RecModeFrame.holds nv₀ wn₀ ab₀ pr₀ r)
+    (h : sameOpaqueRecBody en0 x y recCall v6 v8 = Result.ok r) :
+    RecModeFrame.holds nv₀ wn₀ ab₀ pr₀ r := by
+  unfold sameOpaqueRecBody at h
+  cases v6 with
+  | Neutral hdx i6 =>
+    cases v8 with
+    | Neutral hdy i7 =>
+      cases hdx with
+      | Proj nx ix sx =>
+        dsimp only at h
+        split at h
+        · cases hdy with
+          | Proj ny iy sy =>
+            dsimp only at h
+            split at h
+            · split at h
+              · split at h
+                · exact hrec sx sy h
+                · cases Result.ok_injective h; exact ⟨trivial, hen0⟩
+              · cases Result.ok_injective h; exact ⟨trivial, hen0⟩
+            · cases Result.ok_injective h; exact ⟨trivial, hen0⟩
+          | _ => cases Result.ok_injective h; exact ⟨trivial, hen0⟩
+        · cases Result.ok_injective h; exact ⟨trivial, hen0⟩
+      | Const _ _ cx =>
+        dsimp only at h
+        split at h
+        · cases hdy with
+          | Const _ _ cy =>
+            dsimp only at h
+            split at h
+            · cases cx with
+              | Opaque =>
+                cases cy with
+                | Opaque => exact nbe.Engine.same_head.rec_mode nv₀ wn₀ ab₀ pr₀ en0 x y r hen0 h
+                | _ => cases Result.ok_injective h; exact ⟨trivial, hen0⟩
+              | _ => cases Result.ok_injective h; exact ⟨trivial, hen0⟩
+            · cases Result.ok_injective h; exact ⟨trivial, hen0⟩
+          | _ => cases Result.ok_injective h; exact ⟨trivial, hen0⟩
+        · cases Result.ok_injective h; exact ⟨trivial, hen0⟩
+      | _ => cases Result.ok_injective h; exact ⟨trivial, hen0⟩
+    | _ => cases Result.ok_injective h; exact ⟨trivial, hen0⟩
+  | _ => cases Result.ok_injective h; exact ⟨trivial, hen0⟩
+
+private theorem same_opaque_atom_loop_rec_mode
+    (nv₀ : nbe.Native) (wn₀ : Option U32) (ab₀ : Bool) (pr₀ : Option U32)
+    (self : nbe.Engine) (t : term.Terms) (e : env.Environment) (c : synthetic.Context)
+    (s : nbe.Store) (v : alloc.vec.Vec U32) (v1 : alloc.vec.Vec (U32 × Option U32))
+    (v2 : alloc.vec.Vec (U32 × U32)) (t1 t2 : table.Table nbe.V)
+    (v3 : alloc.vec.Vec (Option nbe.V)) (i : U32) (b : Bool) (k : nbe.Known)
+    (c1 : limits.Config) (o : Option Bool) (b1 : Bool) (n : nbe.Native)
+    (o1 : Option U32) (i1 i2 i3 : U32) (b2 : limits.Budget) (a : nbe.reduction.Admission)
+    (b3 : Bool) (i4 : U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (i5 : Usize)
+    (o2 : Option nbe.region.RegionFrame)
+    (hm : std.collections.hash.map.HashMap U64 Unit rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (hm1 : std.collections.hash.map.HashMap U32 U64 rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (hm2 : std.collections.hash.map.HashMap (Bool × U32 × nbe.EnvId × U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global)
+    (o3 : Option U32) (b4 : Bool) (o4 : Option nbe.Failure) :
+    ∀ (x y : nbe.V) (r : Bool × nbe.Engine),
+      n = nv₀ → o1 = wn₀ → b4 = ab₀ → o3 = pr₀ →
+      nbe.Engine.same_opaque_atom_loop self t e c s v v1 v2 t1 t2 v3 i b k c1 o b1 n o1 i1 i2 i3
+        b2 a b3 i4 v4 i5 o2 hm hm1 hm2 o3 b4 o4 x y = Result.ok r →
+      RecModeFrame.holds nv₀ wn₀ ab₀ pr₀ r := by
+  partial_induct nbe.Engine.same_opaque_atom_loop
+  intro fn ih x y r hn hw hab hpr h
+  have hen0 : RecModeFrame.holds nv₀ wn₀ ab₀ pr₀
+      { self with
+        t := t, env := e, context := c, s := s, params := v, locals := v1,
+        local_binders := v2, local_infer := t1, local_eval := t2, local_values := v3, scope := i,
+        unsafe_ := b, known := k, config := c1, string_expansion_supported := o, eager := b1,
+        native := n, wanted := o1, d := i1, depth := i2, depth_limit := i3, budget := b2,
+        admission := a, in_whnf := b3, first_trial_env := i4, trial_evals := v4, region_at := i5,
+        region := o2, dropped_whnf_fps := hm, region_subst_keys := hm1, closures := hm2,
+        probe := o3, aborted := b4, failure := o4 } := ⟨hn, hw, hab, hpr⟩
+  obtain ⟨b5, -, h0⟩ := bind_eq_ok h
+  cases b5 with
+  | true =>
+    simp only [↓reduceIte] at h0
+    cases Result.ok_injective h0
+    exact ⟨trivial, hen0⟩
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h0
+    obtain ⟨vw1, -, h1⟩ := bind_eq_ok h0
+    obtain ⟨v6, -, h2⟩ := bind_eq_ok h1
+    obtain ⟨vw2, -, h3⟩ := bind_eq_ok h2
+    obtain ⟨v8, -, h4⟩ := bind_eq_ok h3
+    exact same_opaque_rec_body_holds nv₀ wn₀ ab₀ pr₀ _ x y fn v6 v8 r hen0
+      (fun sx sy hr => ih sx sy r hn hw hab hpr hr) h4
+
+theorem nbe.Engine.same_opaque_atom.rec_mode
+    (nv₀ : nbe.Native) (wn₀ : Option U32) (ab₀ : Bool) (pr₀ : Option U32)
+    (self : nbe.Engine) (x y : nbe.V) (r : Bool × nbe.Engine)
+    (hself : RecModeFrame.holds nv₀ wn₀ ab₀ pr₀ self)
+    (h : nbe.Engine.same_opaque_atom self x y = Result.ok r) :
+    RecModeFrame.holds nv₀ wn₀ ab₀ pr₀ r :=
+  same_opaque_atom_loop_rec_mode nv₀ wn₀ ab₀ pr₀ self self.t self.env self.context self.s
+    self.params self.locals self.local_binders self.local_infer self.local_eval self.local_values
+    self.scope self.unsafe_ self.known self.config self.string_expansion_supported self.eager
+    self.native self.wanted self.d self.depth self.depth_limit self.budget self.admission
+    self.in_whnf self.first_trial_env self.trial_evals self.region_at self.region
+    self.dropped_whnf_fps self.region_subst_keys self.closures self.probe self.aborted self.failure
+    x y r hself.1 hself.2.1 hself.2.2.1 hself.2.2.2 h
 derive_rec_mode Kernel.nbe.Engine.string_parts
 derive_rec_mode Kernel.nbe.Engine.string_type
 derive_rec_mode Kernel.nbe.Engine.subst_root

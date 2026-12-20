@@ -55,6 +55,8 @@ impl Message {
 #[derive(Default)]
 pub(super) struct ModuleMessages {
     lines: Vec<String>,
+    /// Unfinished commands in source order. Several can start at the same line.
+    deferred: std::collections::VecDeque<usize>,
     /// The number of lines when the last batch of declarations went to the kernel: its refusals' messages go there,
     /// after the messages of the command that added them.
     kernel_mark: usize,
@@ -81,23 +83,30 @@ impl ModuleMessages {
         self.open = false;
     }
 
-    /// Insert `lines` at `at`, shifting `kernel_mark` only when it lies strictly after `at`
-    /// (so an earlier batch's `kernel_mark == at` remains before the spliced lines).
-    fn insert_at(&mut self, at: usize, lines: Vec<String>) {
-        if lines.is_empty() { return; }
-        let at = at.min(self.lines.len());
-        let n = lines.len();
-        self.lines.splice(at..at, lines);
-        if self.kernel_mark > at {
-            self.kernel_mark += n;
-        }
+    fn reserve(&mut self) {
+        self.deferred.push_back(self.lines.len());
     }
 
-    /// Insert `lines` at the kernel mark, which moves past them.
+    /// The queued positions are all later in source order, even when their
+    /// offsets tie. The previous kernel batch, in contrast, precedes a tie.
+    fn finish_command(&mut self, lines: Vec<String>) {
+        let at = self.deferred.pop_front().expect("a queued command");
+        if self.kernel_mark > at { self.kernel_mark += lines.len(); }
+        self.insert_before_pending(at, lines);
+    }
+
     fn insert_at_kernel_mark(&mut self, lines: Vec<String>) {
-        let n = lines.len();
-        self.lines.splice(self.kernel_mark..self.kernel_mark, lines);
-        self.kernel_mark += n;
+        let at = self.kernel_mark;
+        self.kernel_mark += lines.len();
+        self.insert_before_pending(at, lines);
+    }
+
+    fn insert_before_pending(&mut self, at: usize, lines: Vec<String>) {
+        if lines.is_empty() { return; }
+        for pos in &mut self.deferred {
+            if *pos >= at { *pos += lines.len(); }
+        }
+        self.lines.splice(at..at, lines);
     }
 
     fn take(&mut self) -> Vec<String> {
@@ -108,8 +117,6 @@ impl ModuleMessages {
         ModuleMessagesMark {
             lines_len: self.lines.len(),
             last_len: self.lines.last().map_or(0, String::len),
-            kernel_mark: self.kernel_mark,
-            open: self.open,
         }
     }
 
@@ -133,36 +140,12 @@ impl ModuleMessages {
         }
     }
 
-    pub(super) fn restore(&mut self, mark: ModuleMessagesMark) {
-        self.lines.truncate(mark.lines_len);
-        if mark.lines_len > 0
-            && let Some(last) = self.lines.last_mut()
-        {
-            last.truncate(mark.last_len);
-        }
-        self.kernel_mark = mark.kernel_mark;
-        self.open = mark.open;
-    }
-
-    pub(super) fn apply_diff(&mut self, mark: ModuleMessagesMark, diff: &ModuleMessagesDiff) {
-        self.restore(mark);
-        if !diff.appended_prefix.is_empty()
-            && mark.lines_len > 0
-            && let Some(last) = self.lines.last_mut()
-        {
-            last.push_str(&diff.appended_prefix);
-        }
-        self.lines.extend(diff.extra_lines.iter().cloned());
-        self.open = diff.open;
-    }
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct ModuleMessagesMark {
     lines_len: usize,
     last_len: usize,
-    kernel_mark: usize,
-    open: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -532,7 +515,7 @@ impl<C: Core> Elab<C> {
         let mut out = Vec::new();
         for r in refusals {
             let name = r.name(self.m.st());
-            let suppressed = self.suppressed_decls.contains(&name);
+            let suppressed = self.command.suppressed_decls.contains(&name);
             if suppressed {
                 if let Some(&gid) = self.realized_kernel_group_of.get(&name) {
                     let group = self.realized_kernel_groups[gid].consts.clone();
@@ -542,7 +525,7 @@ impl<C: Core> Elab<C> {
                 }
                 continue;
             }
-            let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
+            let reference = self.command.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
             let outer = std::mem::take(&mut self.messages);
             let logged = match &r.report {
                 Some(rep) => super::lean_meta::log_kernel_refusal(self, &reference, rep),
@@ -582,10 +565,9 @@ impl<C: Core> Elab<C> {
         errors
     }
 
-    /// Splice a deferred command's finished messages into the module's message list at `slot`, returning its errors.
+    /// Publish the earliest unfinished command's messages at its reserved position.
     pub(crate) fn record_deferred_command_messages(
         &mut self,
-        slot: usize,
         messages: MessageLog,
         extra_errors: Vec<String>,
     ) -> Vec<String> {
@@ -594,13 +576,12 @@ impl<C: Core> Elab<C> {
         if errors.is_empty() {
             errors.extend(messages.suppressed_kernel_refusals.iter().cloned());
         }
-        self.module_messages.insert_at(slot, Self::module_lines(&messages));
+        self.module_messages.finish_command(Self::module_lines(&messages));
         errors
     }
 
-    /// Current length of the module's message list, to reserve a slot for a deferred command's messages.
-    pub(crate) fn module_messages_len(&self) -> usize {
-        self.module_messages.lines.len()
+    pub(crate) fn reserve_deferred_messages(&mut self) {
+        self.module_messages.reserve();
     }
 
     pub(in crate::elab) fn take_command_output(&mut self) -> Option<CommandOutput> {
@@ -658,8 +639,8 @@ impl<C: Core> Elab<C> {
             let name = r.name(self.m.st());
             let before_errors = self.messages.own_errors();
             let had_own_error = before_errors > 0 || (self.in_example && prior_example_error);
-            if !self.suppressed_decls.contains(&name) {
-                let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
+            if !self.command.suppressed_decls.contains(&name) {
+                let reference = self.command.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
                 let logged = match &r.report {
                     Some(rep) => match super::lean_meta::log_kernel_refusal(self, &reference, rep) {
                         Ok(()) => Ok(()),
@@ -761,7 +742,7 @@ impl<C: Core> Elab<C> {
             // suppression, caller-set `suppressElabErrors`, or `Lean.logAt` synthetic-sorry
             // suppression), so a refusal reported here never ends in exit 0 or a published artifact.
             messages.push(format!("{}: (kernel) {}", self.m.st_ref().names.display(name), r.message));
-            let suppressed = self.suppressed_decls.contains(&name);
+            let suppressed = self.command.suppressed_decls.contains(&name);
             if suppressed {
                 // Lean's kernel error went to a log that discards it; the declaration still falls back.
                 if let Some(&gid) = self.realized_kernel_group_of.get(&name) {
@@ -772,7 +753,7 @@ impl<C: Core> Elab<C> {
                 }
                 continue;
             }
-            let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
+            let reference = self.command.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
             let outer = std::mem::take(&mut self.messages);
             let logged = match &r.report {
                 Some(rep) => super::lean_meta::log_kernel_refusal(self, &reference, rep),
@@ -936,12 +917,12 @@ impl<C: Core> Elab<C> {
     /// Where `addDecl` added the declaration `n`: the current reference.
     pub(super) fn note_added(&mut self, n: crate::name::Name) {
         let reference = self.get_ref().clone();
-        self.decl_refs.insert(n, reference);
+        self.command.decl_refs.insert(n, reference);
         if !self.decl_kernel.contains_key(&n) {
             self.note_decl_kernel(n);
         }
         if self.suppress_elab_errors {
-            self.suppressed_decls.insert(n);
+            self.command.suppressed_decls.insert(n);
         }
     }
 
@@ -1046,6 +1027,22 @@ mod tests {
     }
 
     #[test]
+    fn pending_commands_keep_source_order_across_empty_commands_and_kernel_diagnostics() {
+        let mut messages = super::ModuleMessages::default();
+        messages.reserve();
+        messages.reserve();
+        messages.reserve();
+        messages.push("immediate".into());
+        messages.reserve();
+        messages.insert_at_kernel_mark(vec!["kernel".into()]);
+        messages.finish_command(vec!["a".into(), "b".into()]);
+        messages.finish_command(vec![]);
+        messages.finish_command(vec!["c".into()]);
+        messages.finish_command(vec!["d".into()]);
+        assert_eq!(messages.take(), ["kernel", "a", "b", "c", "immediate", "d"]);
+    }
+
+    #[test]
     fn the_kernel_mark_ends_with_the_module_messages() {
         let mut el = elab();
         let r = Syntax::missing();
@@ -1076,10 +1073,10 @@ mod tests {
             el.suppress_elab_errors = false;
             el.install_const(axiom(loud), crate::modules::Exported::AsIs)
         }).unwrap();
-        assert!(el.suppressed_decls.contains(&quiet));
-        assert!(!el.suppressed_decls.contains(&loud));
-        assert_eq!(el.decl_refs[&quiet].head_pos(), Some(1));
-        assert_eq!(el.decl_refs[&loud].head_pos(), Some(1));
+        assert!(el.command.suppressed_decls.contains(&quiet));
+        assert!(!el.command.suppressed_decls.contains(&loud));
+        assert_eq!(el.command.decl_refs[&quiet].head_pos(), Some(1));
+        assert_eq!(el.command.decl_refs[&loud].head_pos(), Some(1));
     }
 
     #[test]
@@ -1091,8 +1088,8 @@ mod tests {
         let at = Syntax::with_info(Node::Atom("theorem".into()), Info::Synth { pos: 4, end: 11, canonical: true });
         let first = el.m.st.names.of("bad1");
         let second = el.m.st.names.of("bad2");
-        el.decl_refs.insert(first, at.clone());
-        el.decl_refs.insert(second, at);
+        el.command.decl_refs.insert(first, at.clone());
+        el.command.decl_refs.insert(second, at);
         let mut consts = vec![
             crate::env::Const { name: first, lparams: Vec::new(), ty: prop, kind: crate::env::Kind::Axiom, unsafe_: false },
             crate::env::Const { name: second, lparams: Vec::new(), ty: prop, kind: crate::env::Kind::Axiom, unsafe_: false },
@@ -1136,8 +1133,8 @@ mod tests {
         let prop = el.m.st.prop();
         let a = el.m.st.names.of("suppressed_at_type");
         let b = el.m.st.names.of("suppressed_sorry");
-        el.suppressed_decls.insert(a);
-        el.suppressed_decls.insert(b);
+        el.command.suppressed_decls.insert(a);
+        el.command.suppressed_decls.insert(b);
         let mut consts = vec![
             crate::env::Const { name: a, lparams: Vec::new(), ty: prop, kind: crate::env::Kind::Thm { value: prop.into(), all: crate::env::Block::Alone }, unsafe_: false },
             crate::env::Const { name: b, lparams: Vec::new(), ty: prop, kind: crate::env::Kind::Thm { value: prop.into(), all: crate::env::Block::Alone }, unsafe_: false },
@@ -1163,7 +1160,7 @@ mod tests {
         let prop = el.m.st.prop();
         let at = Syntax::with_info(Node::Atom("theorem".into()), Info::Synth { pos: 2, end: 9, canonical: true });
         let n = el.m.st.names.of("cmd_bad");
-        el.decl_refs.insert(n, at);
+        el.command.decl_refs.insert(n, at);
         el.effects.consts.push(crate::env::Const { name: n, lparams: Vec::new(), ty: prop, kind: crate::env::Kind::Thm { value: prop.into(), all: crate::env::Block::Alone }, unsafe_: false });
         // Inherited `reported_errors` from an outer task must not hide a refusal in this command's own log.
         el.messages.reported_errors = true;
@@ -1198,7 +1195,7 @@ mod tests {
         let at = Syntax::with_info(Node::Atom("example".into()), Info::Synth { pos: 2, end: 9, canonical: true });
         let n = el.m.st.names.of("_example");
         el.in_example = true;
-        el.decl_refs.insert(n, at);
+        el.command.decl_refs.insert(n, at);
         el.effects.consts.push(crate::env::Const { name: n, lparams: Vec::new(), ty: prop, kind: crate::env::Kind::Thm { value: prop.into(), all: crate::env::Block::Alone }, unsafe_: false });
         // Simulate an isolated async task log (`own_errors() == 0`) where `log_at` suppressed the refusal.
         el.suppress_elab_errors = true;
@@ -1232,7 +1229,7 @@ mod tests {
             let good = el.m.st.names.of("Realized.good");
             let keep = el.m.st.names.of("Realized.unrelated");
             for n in [bad1, bad2, good, keep] {
-                el.decl_refs.insert(n, at.clone());
+                el.command.decl_refs.insert(n, at.clone());
                 assert_eq!(el.declared_async(n), elab_async);
             }
             let mk_const = |name| crate::env::Const {

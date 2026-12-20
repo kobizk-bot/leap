@@ -8,7 +8,8 @@ derive_l014_step Engine.conv_types
 derive_l014_step Engine.conv
 derive_l014_step Engine.conv_inner
 derive_l014_step Engine.conv_inner_loop0
-derive_l014_step Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once
+derive_l014_step Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once
+derive_l014_step Engine.infer_for_conv
 split_l014_step Engine.conv_step 16
 split_l014_step Engine.conv_step 8
 split_l014_step Engine.conv_step 16
@@ -30,6 +31,10 @@ split_l014_step Engine.conv_cold 8
 split_l014_step Engine.conv_cold 16
 split_l014_step Engine.conv_cold 8
 split_l014_step Engine.conv_cold 16
+split_l014_step Engine.conv_cold 8
+split_l014_step Engine.conv_cold 16 including_lifts
+split_l014_step Engine.conv_cold 24 including_lifts
+split_l014_step Engine.conv_cold 32 including_lifts
 derive_l014_step Engine.conv_cold
 split_l014_step Engine.conv_unit 16
 split_l014_step Engine.conv_unit 8

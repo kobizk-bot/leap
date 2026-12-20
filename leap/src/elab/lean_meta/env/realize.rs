@@ -26,10 +26,8 @@ pub(super) struct Scopes {
     imported: FxHashMap<u32, State>,
     /// The import roots programs' `importModules` made, by their imports ([`ImportKey`]): kept for the process.
     import_roots: FxHashMap<ImportKey, Rc<Context>>,
-    /// The realization contexts `enableRealizationsForConst` made for the module's constants when they were declared, by
-    /// constant, kept with their memo for the rest of the module: the environments the native elaborator gives Lean
-    /// code later do not carry them.
-    declared: FxHashMap<u32, State>,
+    /// Lean's persistent `localRealizationCtxMap`, shared by every consumer of this environment.
+    declared: Option<State>,
     pub(super) active: usize,
     invocation: usize,
     next_invocation: usize,
@@ -137,6 +135,7 @@ pub(in crate::elab::lean_meta) type Applied = FxHashMap<usize, (State, usize)>;
 /// either changes.
 #[derive(Default)]
 pub(super) struct View {
+    declared: Option<State>,
     base: ExtensionStates,
     envs: FxHashMap<u32, State>,
     current_epoch: usize,
@@ -173,6 +172,7 @@ pub(super) struct View {
 impl Clone for View {
     fn clone(&self) -> Self {
         let out = Self {
+            declared: self.declared.clone(),
             base: self.base.clone(), envs: self.envs.clone(), current_epoch: self.current_epoch, frames_epoch: self.frames_epoch, forwarded_prefix: self.forwarded_prefix, forwarded_exts: self.forwarded_exts.clone(), added_at: self.added_at.clone(),
             consts: self.consts.clone(), dependency_layer: self.dependency_layer, layers_ready: self.layers_ready,
             main_module: self.main_module, order: self.order.clone(), scoped_dependency_layer: self.scoped_dependency_layer,
@@ -197,6 +197,9 @@ impl View {
         view
     }
     pub(super) fn swap(&mut self, exts: &mut Exts) {
+        // Realization counts and environment revisions are local to the selected frame.
+        exts.realized_view = None;
+        std::mem::swap(&mut self.declared, &mut exts.realizations.declared);
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut exts.$f);)* } }
         fields!(base, envs, current_epoch, frames_epoch, forwarded_prefix, forwarded_exts, added_at, consts, dependency_layer, layers_ready,
             main_module, order, scoped_dependency_layer, scoped_entries_layer, scope_log, scope_seen, initial,
@@ -208,6 +211,7 @@ impl View {
     /// restored view, and the caller keeps its warmed caches.
     pub(super) fn capture(exts: &Exts) -> Self {
         Self {
+            declared: exts.realizations.declared.clone(),
             base: exts.base.clone(), envs: Default::default(), current_epoch: exts.current_epoch, frames_epoch: exts.frames_epoch, forwarded_prefix: exts.forwarded_prefix, forwarded_exts: exts.forwarded_exts.clone(), added_at: exts.added_at.clone(),
             consts: Default::default(), dependency_layer: exts.dependency_layer, layers_ready: exts.layers_ready,
             main_module: exts.main_module, order: exts.order.clone(), scoped_dependency_layer: exts.scoped_dependency_layer,
@@ -221,6 +225,16 @@ impl View {
             record_layers: exts.record_layers.clone(), layered_bases: exts.layered_bases.clone(),
         }
     }
+    /// A realization starts its own record layer. Its caller supplies the
+    /// declaration map of the environment being frozen, absent at import.
+    fn for_context(exts: &Exts, declared: Option<State>) -> Self {
+        Self {
+            declared, forwarded_prefix: None, forwarded_exts: None,
+            record_layers: Default::default(), layered_bases: Default::default(),
+            ..Self::capture(exts)
+        }
+    }
+
     /// Make this view's extension states the current ones and keep the current ones here: the extension states and
     /// scope changes, the record bookkeeping, the import view they are of, and the environment objects made from them.
     /// The constants view (the epochs, the bindings and the lookups made of them) stays: an environment object's
@@ -255,7 +269,7 @@ impl View {
             (Some(a), Some(b)) => Shared::ptr_eq(a, b),
             (a, b) => a.is_none() && b.is_none(),
         };
-        self.base.ptr_eq(&exts.base) && self.current_epoch == exts.current_epoch && self.frames_epoch == exts.frames_epoch && self.forwarded_prefix == exts.forwarded_prefix && self.forwarded_exts == exts.forwarded_exts && self.added_at.ptr_eq(&exts.added_at)
+        self.declared == exts.realizations.declared && self.base.ptr_eq(&exts.base) && self.current_epoch == exts.current_epoch && self.frames_epoch == exts.frames_epoch && self.forwarded_prefix == exts.forwarded_prefix && self.forwarded_exts == exts.forwarded_exts && self.added_at.ptr_eq(&exts.added_at)
             && self.dependency_layer == exts.dependency_layer && self.layers_ready == exts.layers_ready
             && self.main_module == exts.main_module && Shared::ptr_eq(&self.order, &exts.order) && self.scoped_dependency_layer == exts.scoped_dependency_layer
             && self.scoped_entries_layer == exts.scoped_entries_layer && Shared::ptr_eq(&self.scope_log, &exts.scope_log)
@@ -407,17 +421,14 @@ impl Scopes {
         self.import_roots.values().any(|c| c.module == module)
     }
     pub(super) fn finish_initializers(&mut self, module: Name) { self.imported.remove(&module.0); }
-    pub(super) fn retain_declared(&mut self, mut keep: impl FnMut(u32) -> bool) {
-        self.declared.retain(|&n, _| keep(n));
-    }
     pub(super) fn end_module(&mut self) {
         self.objects.end_module();
-        self.declared.clear();
+        self.declared = None;
     }
     pub(super) fn forget_imported(&mut self) {
         self.objects.end_declaration();
         self.imported.clear();
-        self.declared.clear();
+        self.declared = None;
     }
     pub(super) fn collect(&mut self) -> bool {
         let mut collected = false;
@@ -601,12 +612,16 @@ fn freeze_context<C: Core>(rt: &mut Rt<H<C>>, env: super::Env<'_>, imported: boo
     let module = rt.elab().module;
     let native = rt.elab().m.realization_environment(imported);
     let module_file = rt.elab().module_file;
-    let mut view = View::capture(&mut rt.host.exts);
-    view.forwarded_prefix = None;
-    view.forwarded_exts = None;
-    // A realization's records are the realized declarations', whatever layer it runs in.
-    view.record_layers = Default::default();
-    view.layered_bases = Default::default();
+    let declared = if imported {
+        None
+    } else if env.full() {
+        Some(State::of(env.get().field(6)))
+    } else {
+        // Kernel.Environment has no localRealizationCtxMap. Its enclosing
+        // realization scope supplies the map for native declarations.
+        rt.host.exts.realizations.declared.clone()
+    };
+    let mut view = View::for_context(&rt.host.exts, declared);
     let version = exts_version(env.exts())?;
     sync_version(rt, version)?;
     if version > 0 && version & FROZEN == 0 {
@@ -693,7 +708,7 @@ fn freeze_context<C: Core>(rt: &mut Rt<H<C>>, env: super::Env<'_>, imported: boo
         }
     }
     let epoch = env.epoch();
-    let realizations_enabled = if imported { crate::elab::PersistentMap::default() } else { rt.elab().realizations_enabled.clone() };
+    let realizations_enabled = if imported { crate::elab::PersistentMap::default() } else { rt.elab().command.realizations_enabled.clone() };
     let realization_barriers = if imported { Vec::new() } else { rt.elab().realization_barriers.clone() };
     let body = std::cell::RefCell::new(Some(ContextBody { native, records, realizations_enabled, realization_barriers, view, epoch }));
     Ok(register_context(rt, |_slot| Context { module, module_file, body,
@@ -733,11 +748,7 @@ pub(super) fn import_root_environment<C: Core>(rt: &mut Rt<H<C>>, root: Name, na
     let exts = rt.host.exts.version_object(0);
     let fresh = State::from(new_environment(rt, consts, exts, header)?);
     let template = environment_template(fresh.ref_handle());
-    let mut root_view = View::capture(&rt.host.exts);
-    root_view.forwarded_prefix = None;
-    root_view.forwarded_exts = None;
-    root_view.record_layers = Default::default();
-    root_view.layered_bases = Default::default();
+    let mut root_view = View::for_context(&rt.host.exts, None);
     let (visible, project, missing) = view_modules(rt, view);
     let order: Vec<(ModuleId, bool)> = order.iter().map(|(m, private)| (rt.host.exts.intern_module(m), *private)).collect();
     let project = super::project_imports(project, &order, &rt.host.exts.module_names.names);
@@ -895,13 +906,9 @@ fn suspend_live_scope<C: Core>(rt: &mut Rt<H<C>>) -> Option<Rc<Context>> {
     if ctx.body.borrow().is_some() { return None; }
     ensure_import_layers(rt);
     let native = rt.elab().m.realization_environment(false);
-    let mut view = View::capture(&rt.host.exts);
-    view.forwarded_prefix = None;
-    view.forwarded_exts = None;
-    view.record_layers = Default::default();
-    view.layered_bases = Default::default();
+    let view = View::for_context(&rt.host.exts, rt.host.exts.realizations.declared.clone());
     let records = super::super::RECORDS.with(|r| r.borrow().clone());
-    let realizations_enabled = rt.elab().realizations_enabled.clone();
+    let realizations_enabled = rt.elab().command.realizations_enabled.clone();
     let realization_barriers = rt.elab().realization_barriers.clone();
     let epoch = rt.host.exts.current_epoch;
     *ctx.body.borrow_mut() = Some(ContextBody {
@@ -926,7 +933,7 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, query: bool, f: impl
     let mut elab = crate::elab::Elab::with_kinds(core, kinds);
     elab.module = ctx.module;
     elab.module_file = ctx.module_file;
-    elab.realizations_enabled = enabled;
+    elab.command.realizations_enabled = enabled;
     elab.realization_barriers = barriers;
     // The realization's work is a command of its own: the records logged from now on are its.
     elab.begin_command_records();
@@ -1016,18 +1023,19 @@ pub(in crate::elab::lean_meta) fn with_lint_scope<C: Core, T>(
     let id = super::Env::of(frozen_env)?.scope();
     let suspended = suspend_live_scope(rt);
     let ctx = rt.host.exts.realizations.context(id);
-    let (core, enabled, barriers, initial_view, initial_records) = {
+    let (core, barriers, initial_view, initial_records) = {
         let body = ctx.body();
         let core = rt.elab().m.fork_realization(&body.native);
-        (core, body.realizations_enabled.clone(), body.realization_barriers.clone(), body.view.clone(), body.records.clone())
+        (core, body.realization_barriers.clone(), body.view.clone(), body.records.clone())
     };
     let kinds = rt.elab().k.clone();
     let mut elab = crate::elab::Elab::with_kinds(core, kinds);
     elab.module = ctx.module;
     elab.module_file = ctx.module_file;
-    elab.realizations_enabled = enabled;
     elab.realization_barriers = barriers;
     elab.begin_command_records();
+    // The setup installs the command state captured with this environment, including
+    // declaration-time realization visibility.
     setup(&mut elab, rt.elab());
     let result = rt.with_replaced_elab(&mut elab, |rt| {
         let mut view = initial_view;
@@ -1205,7 +1213,7 @@ pub(super) fn run_in_command_scope<C: Core>(
     let mut elab = crate::elab::Elab::with_kinds(core, kinds);
     elab.module = src_ctx.module;
     elab.module_file = src_ctx.module_file;
-    elab.realizations_enabled = enabled;
+    elab.command.realizations_enabled = enabled;
     elab.realization_barriers = barriers;
     elab.begin_command_records();
     let result = rt.with_replaced_elab(&mut elab, |rt| {
@@ -1220,7 +1228,6 @@ pub(super) fn run_in_command_scope<C: Core>(
         view.swap(&mut rt.host.exts);
         let records = super::super::RECORDS.with(|r| r.replace(initial_records));
         let active = std::mem::replace(&mut rt.host.exts.realizations.active, run_id);
-        let declared = std::mem::take(&mut rt.host.exts.realizations.declared);
         let scopes = &mut rt.host.exts.realizations;
         scopes.next_invocation = scopes.next_invocation.checked_add(1).expect("realization context identities");
         assert!(scopes.next_invocation < BOOTSTRAP_CONTEXT);
@@ -1247,13 +1254,9 @@ pub(super) fn run_in_command_scope<C: Core>(
         super::super::messages::freeze(rt);
         ensure_import_layers(rt);
         let final_native = rt.elab().m.realization_environment(false);
-        let mut final_view = View::capture(&rt.host.exts);
-        final_view.forwarded_prefix = None;
-        final_view.forwarded_exts = None;
-        final_view.record_layers = Default::default();
-        final_view.layered_bases = Default::default();
+        let final_view = View::for_context(&rt.host.exts, rt.host.exts.realizations.declared.clone());
         let final_records = super::super::RECORDS.with(|r| r.borrow().clone());
-        let final_enabled = rt.elab().realizations_enabled.clone();
+        let final_enabled = rt.elab().command.realizations_enabled.clone();
         let final_barriers = rt.elab().realization_barriers.clone();
         let final_epoch = rt.host.exts.current_epoch;
         *run_ctx.body.borrow_mut() = Some(ContextBody {
@@ -1275,7 +1278,6 @@ pub(super) fn run_in_command_scope<C: Core>(
         rt.host.sync = sync;
         rt.host.hs.swap_context(&mut names);
         names.end_declaration();
-        rt.host.exts.realizations.declared = declared;
         rt.host.exts.realizations.active = active;
         rt.host.exts.realizations.invocation = invocation;
         super::super::RECORDS.with(|r| r.replace(records));
@@ -1371,24 +1373,13 @@ pub(super) fn initialize<C: Core>(rt: &mut Rt<H<C>>, module: Name, env: Ref<'_>)
     Ok(replace_field(env.borrow(), 5, some_obj(context.into_obj())))
 }
 
-lean_rt::prim! {
-    /// `areRealizationsEnabledForConst (env : @&) (c : @&)`.
-    pub(super) fn enabled[C: Core](rt: H<C>, env: Ref, name: Ref) -> u8 {
-        if with_environment(rt, super::Env::of(env)?, |rt| lean_module_idx(rt, name))?.is_some() { return Ok(1); }
-        let enabled = !context_lookup(rt, env.field(6), name)?.borrow().is_scalar();
-        Ok((enabled || declared_realizes(rt, name)) as u8)
+/// Install the declaration-time root when reconstructing the module's active
+/// environment. An existing environment value always carries its own root.
+pub(super) fn with_declarations(scopes: &Scopes, env: State) -> State {
+    if let Some(map) = &scopes.declared && !env.ref_handle().field(6).same(map.ref_handle()) {
+        return State::from(replace_field(env.ref_handle(), 6, map.clone().into_obj()));
     }
-}
-
-lean_rt::prim! {
-    /// `realizationEnvContains (env) (forConst : @&) (c)`.
-    pub(super) fn env_contains[C: Core](rt: H<C>, env: Obj, for_const: Ref, c: Obj) -> u8 {
-        let env = match with_declared_context(rt, env.borrow(), for_const)? {
-            Some(copy) => copy,
-            None => env,
-        };
-        rt.fallback_fn((env, for_const, c))
-    }
+    env
 }
 
 lean_rt::prim! {
@@ -1432,9 +1423,13 @@ fn enable_after<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: Ref<'_>, result:
     let mut context = out.borrow().field(0).copy_ctor();
     context.set(0, saved);
     drop(out);
-    rt.host.exts.realizations.declared.insert(n.0, State::from(context.clone()));
     let f = rt.host.fns.realization_helpers[3];
     let map = helper_obj(rt, f, [after.to_owned(), name.to_owned(), context])?;
+    // Publish only after freezing the declaration's environment. Its memo must
+    // never acquire a strong reference to itself through the context map.
+    if env_checked.scope() == 0 || env_checked.scope() == rt.host.exts.realizations.active {
+        rt.host.exts.realizations.declared = Some(State::from(map.clone()));
+    }
     let mut copy = result.borrow().copy_ctor();
     copy.set(6, map);
     Ok(copy)
@@ -1471,38 +1466,16 @@ pub(super) fn modules_scope(map: Ref<'_>) -> usize {
     map.external::<Root>().expect("a module handle").get().id
 }
 
-/// Whether `enableRealizationsForConst` made a realization context for the module's constant `name`.
-fn declared_realizes<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_>) -> bool {
-    let n = super::super::syntax::native_name_ref(&mut rt.host, name);
-    rt.host.exts.realizations.declared.contains_key(&n.0)
-}
-
-/// `env` with the realization context `enableRealizationsForConst` made for the module's constant `name` when `env`'s
-/// context map lacks it, else none: the declaration's frozen environment and options, and its memo, which every later
-/// `realizeValue` for `name` shares.
-fn with_declared_context<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: Ref<'_>) -> R<Option<Obj>> {
-    if with_environment(rt, super::Env::of(env)?, |rt| lean_module_idx(rt, name))?.is_some() { return Ok(None); }
-    let map = env.field(6);
-    if !context_lookup(rt, map, name)?.borrow().is_scalar() { return Ok(None); }
-    let n = super::super::syntax::native_name_ref(&mut rt.host, name);
-    let Some(context) = rt.host.exts.realizations.declared.get(&n.0).cloned() else { return Ok(None) };
-    let f = rt.host.fns.realization_helpers[3];
-    let map = helper_obj(rt, f, [map.to_owned(), name.to_owned(), context.into_obj()])?;
-    let mut copy = env.copy_ctor();
-    copy.set(6, map);
-    Ok(Some(copy))
-}
-
 pub(super) fn value<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     // Specialization can remove dictionaries; the environment, constant, key, action and world remain.
     // Closed values and internal lambdas share the specialization prefix, but are not cache calls.
     let n = a.len();
     if n < 5 { return rt.fallback(a); }
-    let Some(env) = rt.object_arg(a, n - 5).filter(|env| env.object_kind() == ObjKind::Ctor(0) && env.num_objs() == 13) else {
+    let Some(_) = rt.object_arg(a, n - 5).filter(|env| env.object_kind() == ObjKind::Ctor(0) && env.num_objs() == 13) else {
         return rt.fallback(a);
     };
     let (key_index, action_index) = (n - 3, n - 2);
-    let (Some(name), Some(key), Some(action)) = (rt.object_arg(a, n - 4), rt.object_arg(a, key_index), rt.object_arg(a, action_index)) else {
+    let (Some(_), Some(key), Some(action)) = (rt.object_arg(a, n - 4), rt.object_arg(a, key_index), rt.object_arg(a, action_index)) else {
         return rt.fallback(a);
     };
     let key = owned(rt, key)?;
@@ -1511,8 +1484,6 @@ pub(super) fn value<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let mut args = a.to_vec();
     args[key_index] = key.borrow().word();
     args[action_index] = closure.borrow().word();
-    let declared = with_declared_context(rt, env, name)?;
-    if let Some(env) = &declared { args[n - 5] = env.borrow().word(); }
     // Lean selects the declaration-time context, owns the promise map, and resets the heartbeat count.
     rt.fallback(&args)
 }
@@ -1619,6 +1590,11 @@ mod tests {
         });
         let dependency = exts.intern_module("Dependency");
         exts.order = vec![(dependency, true)].into();
+        let declarations = Obj::string("module declaration contexts");
+        exts.realizations.declared = Some(State::of(declarations.borrow()));
+        let root = View::for_context(&exts, None);
+        assert!(root.declared.is_none());
+        assert_eq!(declarations.borrow().ref_count(), 2);
         let captured = View::capture(&mut exts);
         assert_eq!(captured.current_epoch, 7);
         assert_eq!(captured.added_at.get(&10).map(|b| b.epoch), Some(3));
@@ -1807,9 +1783,9 @@ mod tests {
                 assert_eq!(native_options(rt, opts.borrow()).unwrap().max_synth_pending_depth, original.max_synth_pending_depth);
                 assert_eq!(rt.profile.as_ref().unwrap().calls, calls);
                 rt.profile = profile;
-                rt.elab().scope.options.push(("maxSynthPendingDepth".into(), "9".into()));
+                rt.elab().command.scope.options.push(("maxSynthPendingDepth".into(), "9".into()));
                 let changed = super::super::super::options::caller(rt).unwrap().erase();
-                rt.elab().scope.options.pop();
+                rt.elab().command.scope.options.pop();
                 assert_eq!(native_options(rt, changed.borrow()).unwrap().max_synth_pending_depth, 9);
                 assert_eq!(native_options(rt, opts.borrow()).unwrap().max_synth_pending_depth, original.max_synth_pending_depth);
                 drop((changed, opts));
@@ -1875,7 +1851,29 @@ mod tests {
                 let cached = Obj::string("captured extension state");
                 let cached_at = cached.borrow().addr();
                 rt.host.exts.base.insert(cached_index, State::from(cached));
+                // An older environment carries its own declaration root. A
+                // command can advance that root before the first cache read.
+                let current = rt.host.exts.realizations.declared.take();
+                let insert = rt.host.fns.realization_helpers[3];
+                let next_name = Obj::<lean::Name>::of_str("nextContext").erase();
+                let next = State::from(helper_obj(rt, insert, [
+                    env.field(6).to_owned(), next_name, env.field(5).field(0).to_owned(),
+                ]).unwrap());
+                rt.host.exts.realizations.declared = Some(next.clone());
                 let frozen = freeze(rt, super::Env::lean(env), false).unwrap();
+                let frozen_id = super::Env::lean(frozen.borrow()).scope();
+                with_scope(rt, frozen_id, |rt| {
+                    let saved = rt.host.exts.realizations.declared.as_ref().unwrap();
+                    assert!(saved.ref_handle().same(env.field(6)));
+                    rt.host.exts.realizations.declared = Some(next.clone());
+                    let first = environment(rt, Name::ANON)?;
+                    let second = environment(rt, Name::ANON)?;
+                    assert!(first.ref_handle().field(6).same(next.ref_handle()));
+                    assert!(second.ref_handle().same(first.ref_handle()));
+                    Ok(())
+                }).unwrap();
+                rt.host.exts.realizations.declared = current;
+                drop(next);
                 let ext = Obj::ctor(0, [Obj::scalar(cached_index)], 0);
                 let invocation = rt.host.exts.realizations.next_invocation;
                 let version = exts_version(super::Env::of(frozen.borrow()).map(|e| e.exts()).unwrap()).unwrap();

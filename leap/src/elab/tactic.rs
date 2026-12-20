@@ -1161,19 +1161,19 @@ impl<C: Core> Elab<C> {
     /// `popScope`), which Lean code reads.
     pub(super) fn with_open<T>(&mut self, decl: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         use super::lean_meta::ScopeOp;
-        let saved = self.scope.clone();
-        let before = self.scope.active.len();
+        let saved = self.command.scope.clone();
+        let before = self.command.scope.active.len();
         self.lean_meta_scope(ScopeOp::Push);
         let r = self.process_open(decl).and_then(|()| {
-            for i in before..self.scope.active.len() {
-                self.lean_meta_scope(ScopeOp::Activate(self.scope.active[i]));
+            for i in before..self.command.scope.active.len() {
+                self.lean_meta_scope(ScopeOp::Activate(self.command.scope.active[i]));
             }
-            self.scope.sync(&mut self.m);
+            self.command.scope.sync(&mut self.m);
             f(self)
         });
         self.lean_meta_scope(ScopeOp::Pop);
-        self.scope = saved;
-        self.scope.sync(&mut self.m);
+        self.command.scope = saved;
+        self.command.scope.sync(&mut self.m);
         r
     }
 

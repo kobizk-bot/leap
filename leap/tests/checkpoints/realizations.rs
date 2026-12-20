@@ -506,3 +506,13 @@ fn exported_axioms_use_the_visible_realization() {
         assert!(messages.contains("axiomProbe") && !messages.contains("congr_simp"), "{messages}");
     }
 }
+
+/// An importer can realize both forms of induction using the recursion metadata
+/// of definitions restored before the importing file begins.
+#[test]
+fn imported_recursion_keeps_induction_principles() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/imported_induct_source.lean")),
+        ("CompPoly", include_str!("../fixtures/imported_induct_use.lean")),
+    ]);
+}

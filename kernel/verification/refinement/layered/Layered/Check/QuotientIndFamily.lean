@@ -30,10 +30,13 @@ private theorem isProp_sort_false {W : World} {Δ : Ctx} {u : Lvl}
   | propYes hw _ _ _ => cases whnf_sort_eq hw
 
 private theorem quotient_type_stuck {W : World} {Δ : Ctx} {n : U32}
-    {us : List Lvl} {args : List CVal} {out : CVal}
+    {us : List Lvl} {args : List CVal} {out : CVal} {row : DeclInfo}
+    (hrow : W.decl n = some row) (hkind : row.kind = .Quot "type")
     (step : Derives W Δ (.step (.neutral (.const n us .Opaque) args) out)) : False := by
-  cases step
-  case stepQuot => simp_all
+  cases step with
+  | stepQuot _ => simp_all
+  | stepSucc _ _ hd hk _ _ =>
+    rw [hrow] at hd; cases hd; rw [hkind] at hk; cases hk
 
 private def QuotientNeutralType (W : World) (Δ : Ctx) (x : CVal) (key : U32) : Prop :=
   ∃ ls args row, x = .neutral (.const key ls .Opaque) args ∧
@@ -43,8 +46,8 @@ private def QuotientNeutralType (W : World) (Δ : Ctx) (x : CVal) (key : U32) : 
 private theorem QuotientNeutralType.stuck {W : World} {Δ : Ctx} {x : CVal} {key : U32}
     (value : QuotientNeutralType W Δ x key) (out : CVal) :
     ¬ Derives W Δ (.step x out) := by
-  obtain ⟨_, _, _, rfl, _, _, _⟩ := value
-  exact quotient_type_stuck
+  obtain ⟨_, _, _, rfl, hrow, hkind, _⟩ := value
+  exact quotient_type_stuck hrow hkind
 
 private theorem QuotientNeutralType.name_injective {W : World} {Δ : Ctx} {x : CVal} {a b : U32}
     (left : QuotientNeutralType W Δ x a) (right : QuotientNeutralType W Δ x b) : a = b := by
@@ -283,6 +286,7 @@ private theorem raw_eval_opaque_application {W : World} {Δ : Ctx} {nodes : Nat 
       obtain ⟨levels, args, count, rfl⟩ := ih fnRead fnEval
       cases applyEval with
       | neutralApp _ => exact ⟨_, _, by simp [count], rfl⟩
+      | stuckApp hs => cases hs
     all_goals simp_all
 
 private theorem quotient_family_application {W : World} {Δ : Ctx} {nodes : Nat → Option expr_ast.Node}

@@ -155,6 +155,10 @@ theorem CValNames.of_tagRel {node : Std.U32 → Option expr_ast.Node} {fits}
     cases hc with
     | projOwner => exact .projOwner
     | projRecv h => exact .projRecv (ihr c h)
+  | stuck _ ihf =>
+    intro c hc
+    cases hc with
+    | stuck h => exact .stuck (ihf c h)
   | nil => intro _ ⟨_, hm, _⟩; cases hm
   | cons _ _ iha ihr =>
     intro c ⟨v, hmem, hv⟩
@@ -197,6 +201,7 @@ theorem TagRel.symm {fits} :
   | _, _, _, .loc ht => .loc (TagRel.symm ht)
   | _, _, _, .const h₁ h₂ => .const h₂ h₁
   | _, _, _, .proj hr => .proj (TagRel.symm hr)
+  | _, _, _, .stuck hf => .stuck (TagRel.symm hf)
   | _, _, _, .nil => .nil
   | _, _, _, .cons ha hr => .cons (TagRel.symm ha) (TagRel.symm hr)
   | _, _, _, .env hcs => .env (TagRel.symm hcs)
@@ -343,7 +348,11 @@ theorem footprintClosed {W : World} {g : GenContextC} (hkm : GenKnownMatch W g) 
       · exact .ofKey (.inr (.inr hx))
       · exact .ofKey (.inr (.inl (.lamEnv hx)))
     · exact .ofKey (.inr (.inl (.lamBody hx)))
-  | succLit _ => intro c hc; cases hc
+  | stuckApp _ =>
+    intro c hc
+    cases hc with
+    | neuHead hh => cases hh with | stuck hf => exact .ofKey (.inr (.inl hf))
+    | neuSpine hmem hv => cases List.mem_singleton.mp hmem; exact .ofKey (.inr (.inr hv))
   | neutralApp _ =>
     intro c hc
     cases hc with
@@ -472,6 +481,7 @@ theorem footprintClosed {W : World} {g : GenContextC} (hkm : GenKnownMatch W g) 
   | stepNative _ _ _ _ _ hnat _ _ =>
     intro c hc
     exact .ofSpelling (CValNames_of_nativeResult hkm hnat hc)
+  | stepSucc _ _ _ _ _ _ _ => intro c hc; cases hc
   | stepDelta hdecl hkind hsafe _ hroot _ _ ihE ihS =>
     intro c hc
     refine (ihS c hc).mono ?_
@@ -668,6 +678,10 @@ theorem footprintClosed {W : World} {g : GenContextC} (hkm : GenKnownMatch W g) 
     · exact (ihV x hx).of_sub (fun y hy => by
         rcases hy with hy | hy; exact .inl hy; exact .inr (.projRecv hy))
     · exact .ofKey (.inr .projOwner)
+  | headStuck _ ihV =>
+    intro c hc
+    exact (ihV c hc).of_sub (fun x hx => by
+      rcases hx with hx | hx; exact .inl hx; exact .inr (.stuck hx))
   | inferBound _ hcell _ ih =>
     intro c hc
     exact (ih c hc).of_sub (fun x hx => by
@@ -1017,7 +1031,7 @@ theorem CHeadRep_frame_and_RepC_frame {W : World} {L : LogicalWorld} {d : Nat} {
       refine @CHeadRep.rec W L n Γ ρ₁
         (fun h e _ => h.Below d → CHeadRep W L Γ ρ₂ h e)
         (fun v e _ => v.Below d → RepC W L Γ ρ₂ v e)
-        ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h e hr hb
+        ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h e hr hb
       · intro lvl ty x hβ _ ih hb
         cases hb with
         | rigid hlt hty => exact .rigid (hagree lvl hlt ▸ hβ) (ih hty)
@@ -1029,6 +1043,8 @@ theorem CHeadRep_frame_and_RepC_frame {W : World} {L : LogicalWorld} {d : Nat} {
       · intro ι η owner field recv recv' occ sSort c hi ls v ps_raw fieldIdx dec
           h1 h2 h3 h4 hlt h5 _ h6 h7 h8 h9 ih hb
         cases hb with | proj hrb => exact .proj h1 h2 h3 h4 hlt h5 (ih hrb) h6 h7 h8 h9
+      · intro fn e _ ih hb
+        cases hb with | stuck hfb => exact .stuck (ih hfb)
       · intro u lv h1 _; exact .sort h1
       · intro k t h1 _; exact .nat h1
       · intro e s t h1 h2 _; exact .str h1 h2
@@ -1080,7 +1096,7 @@ theorem CHeadRep_frame_and_RepC_frame {W : World} {L : LogicalWorld} {d : Nat} {
   refine @RepC.rec W L n Γ ρ₁
     (fun h e _ => h.Below d → CHeadRep W L Γ ρ₂ h e)
     (fun v e _ => v.Below d → RepC W L Γ ρ₂ v e)
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ v e hr hb
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ v e hr hb
   · intro lvl ty x hβ _ ih hb
     cases hb with
     | rigid hlt hty => exact .rigid (hagree lvl hlt ▸ hβ) (ih hty)
@@ -1092,6 +1108,8 @@ theorem CHeadRep_frame_and_RepC_frame {W : World} {L : LogicalWorld} {d : Nat} {
   · intro ι η owner field recv recv' occ sSort c hi ls v ps_raw fieldIdx dec
       h1 h2 h3 h4 hlt h5 _ h6 h7 h8 h9 ih hb
     cases hb with | proj hrb => exact .proj h1 h2 h3 h4 hlt h5 (ih hrb) h6 h7 h8 h9
+  · intro fn e _ ih hb
+    cases hb with | stuck hfb => exact .stuck (ih hfb)
   · intro u lv h1 _; exact .sort h1
   · intro k t h1 _; exact .nat h1
   · intro e s t h1 h2 _; exact .str h1 h2
@@ -1203,7 +1221,7 @@ theorem repC_wk {W : World} : RepCWkProp W := by
   refine @RepC.rec W L n Γ ρ
     (fun h e _ => CHeadRep W L (Γ.snoc D) ρ.wk h e.wk)
     (fun v e _ => RepC W L (Γ.snoc D) ρ.wk v e.wk)
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ v e hr
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ v e hr
   · intro lvl ty x hβ _ ih
     have hren : Ren.wkFrom n x = x.castSucc := by
       ext; simp [Ren.wkFrom, show x.val < n by omega]
@@ -1225,6 +1243,7 @@ theorem repC_wk {W : World} : RepCWkProp W := by
         funext fun i => hi.elim i
       simpa [Expr.wk, Expr.wkFrom_ind, hind] using hw
     exact .proj h1 h2 h3 h4 hlt h5 ih h6' h7 h8 h9
+  · intro _ _ _ ih; exact .stuck ih
   · intro u lv h1; exact .sort h1
   · intro k t h1; exact RepC.nat h1
   · intro e s t h1 h2; exact RepC.str h1 h2
@@ -1265,12 +1284,13 @@ theorem CHeadRep_mono_loc_and_RepC_mono_loc {W : World} {L : LogicalWorld} {n : 
     refine @CHeadRep.rec W L n Γ ρ₁
       (fun h e _ => CHeadRep W L Γ ρ₂ h e)
       (fun v e _ => RepC W L Γ ρ₂ v e)
-      ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h e hr
+      ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h e hr
     · intro lvl ty x hβ _ ih; exact .rigid (hrigid ▸ hβ) ih
     · intro lid idx ty val e₀ T₀ hγ _ heT ih; exact .loc (hloc idx e₀ hγ) ih heT
     · intro _ _ _ _ _ _ _ h1 h2 h3 h4; exact .const h1 h2 h3 h4
     · intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 hlt h5 _ h6 h7 h8 h9 ih
       exact .proj h1 h2 h3 h4 hlt h5 ih h6 h7 h8 h9
+    · intro _ _ _ ih; exact .stuck ih
     · intro _ _ h1; exact .sort h1
     · intro _ _ h1; exact .nat h1
     · intro _ _ _ h1 h2; exact .str h1 h2
@@ -1285,12 +1305,13 @@ theorem CHeadRep_mono_loc_and_RepC_mono_loc {W : World} {L : LogicalWorld} {n : 
     refine @RepC.rec W L n Γ ρ₁
       (fun h e _ => CHeadRep W L Γ ρ₂ h e)
       (fun v e _ => RepC W L Γ ρ₂ v e)
-      ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ v e hr
+      ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ v e hr
     · intro lvl ty x hβ _ ih; exact .rigid (hrigid ▸ hβ) ih
     · intro lid idx ty val e₀ T₀ hγ _ heT ih; exact .loc (hloc idx e₀ hγ) ih heT
     · intro _ _ _ _ _ _ _ h1 h2 h3 h4; exact .const h1 h2 h3 h4
     · intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 hlt h5 _ h6 h7 h8 h9 ih
       exact .proj h1 h2 h3 h4 hlt h5 ih h6 h7 h8 h9
+    · intro _ _ _ ih; exact .stuck ih
     · intro _ _ h1; exact .sort h1
     · intro _ _ h1; exact .nat h1
     · intro _ _ _ h1 h2; exact .str h1 h2
