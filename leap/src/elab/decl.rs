@@ -9,7 +9,7 @@ use crate::level::{LNode, Level};
 use crate::meta::{Ex, R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
-use crate::branch_terms::{BranchSyntax, TermRoots};
+use crate::branch_terms::{BranchSyntax, BranchTerms, TermRoots};
 use crate::meta::branch::BranchContext;
 
 /// A section variable: one bound name with its binder syntax.
@@ -275,6 +275,34 @@ mod branch_body_tests {
         assert_eq!(target.st.names.display(copied_nat), "Nat");
         assert!(copied.fork);
     }
+
+    #[test]
+    fn async_proof_commit_crosses_store_and_thread_boundary() {
+        fn assert_send<T: Send>() {}
+        assert_send::<BranchAsyncProofCommit>();
+        let mut source = crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let name = source.st.names.of("Proof.body");
+        let u = source.st.names.of("u");
+        let nat = source.st.names.of("Nat");
+        let ty = source.st.cnst(nat, &[]);
+        let commit = AsyncProofCommit {
+            lparams: vec![u], ty, decl_name: name,
+            decl: Syntax::ident(name), decl_id: Syntax::ident(name),
+            fun_local: Some(5), fun_lctx: crate::meta::Ctx(0), info_enabled: true,
+        };
+        let packet = BranchAsyncProofCommit::capture(&commit, &source, &Arc::from(""));
+        let mut target = crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        target.st.names.of("other.first");
+        let copied = packet.replay(&mut target);
+        assert_eq!(target.st.names.display(copied.decl_name), "Proof.body");
+        assert_eq!(target.st.names.display(copied.lparams[0]), "u");
+        assert_eq!(copied.decl.ident_name(), Some(copied.decl_name));
+        assert_eq!(copied.decl_id.ident_name(), Some(copied.decl_name));
+        let crate::expr::E::Const(copied_nat, _) = target.st.get(copied.ty) else { panic!("commit type") };
+        assert_eq!(target.st.names.display(copied_nat), "Nat");
+        assert_eq!(copied.fun_local, Some(5));
+        assert!(copied.info_enabled);
+    }
 }
 
 /// The command branch's data for checking and recording an asynchronous proof result.
@@ -287,6 +315,48 @@ struct AsyncProofCommit {
     fun_local: Option<u32>,
     fun_lctx: crate::meta::Ctx,
     info_enabled: bool,
+}
+
+/// The committed theorem signature and source references in an independent worker store.
+struct BranchAsyncProofCommit {
+    terms: BranchTerms,
+    lparam_count: usize,
+    decl: BranchSyntax,
+    decl_id: BranchSyntax,
+    fun_local: Option<u32>,
+    fun_lctx: crate::meta::Ctx,
+    info_enabled: bool,
+}
+
+impl BranchAsyncProofCommit {
+    fn capture(commit: &AsyncProofCommit, m: &crate::meta::Meta, source: &Arc<str>) -> Self {
+        let mut names = commit.lparams.clone();
+        let lparam_count = names.len();
+        names.push(commit.decl_name);
+        Self {
+            terms: BranchTerms::capture(&m.st, &TermRoots { names, levels: Vec::new(), exprs: vec![commit.ty] }),
+            lparam_count,
+            decl: BranchSyntax::capture(&commit.decl, &m.st, source),
+            decl_id: BranchSyntax::capture(&commit.decl_id, &m.st, source),
+            fun_local: commit.fun_local,
+            fun_lctx: commit.fun_lctx,
+            info_enabled: commit.info_enabled,
+        }
+    }
+
+    fn replay(self, m: &mut crate::meta::Meta) -> AsyncProofCommit {
+        let roots = self.terms.replay(&mut m.st);
+        let lparams = roots.names[..self.lparam_count].to_vec();
+        let decl_name = roots.names[self.lparam_count];
+        AsyncProofCommit {
+            lparams, ty: roots.exprs[0], decl_name,
+            decl: self.decl.replay(&mut m.st),
+            decl_id: self.decl_id.replay(&mut m.st),
+            fun_local: self.fun_local,
+            fun_lctx: self.fun_lctx,
+            info_enabled: self.info_enabled,
+        }
+    }
 }
 
 #[derive(Default)]
