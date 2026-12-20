@@ -72,7 +72,9 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.pars
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.query.check_levels_loop0_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.views.Input.check_dependency_visibility
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.views.Input.declared
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.views.Input.resolve_unexposed
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.views.Input.spelling
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.views.ModuleViews.opaque_mask
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.views.ModuleViews.pop_ready
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.views.ModuleViews.push_ready
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.views.ModuleViews.restore_partial_definitions
@@ -186,9 +188,11 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.pars
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.views.Input.artifact_has_copy_component
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.views.Input.get_dependency
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.views.Input.refresh_context_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.views.Input.register_unexposed_defs
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.views.Input.screen_copy_name
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.views.ModuleViews.canonical_ranks_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.views.ModuleViews.release_dependents_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.views.ModuleViews.select_opaque_mask
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.views.bootstrap.Input.bootstrap_layout_matches
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.views.prop_cheap_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L002 Kernel.parse.views.prop_cheap_loop1

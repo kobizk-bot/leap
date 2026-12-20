@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # run.sh P [LANES]: the memory census of P's full file build in LANES lanes (default 8) with this checkout's elaborator
-# (the measured build, leap/target/measure/leap-elab: REMOTE_BUILD=measure remote-run): a focused warm-up build first (the dependency set's caches
+# (the measured build, leap/target/measure/leap-elab, `cargo build --profile measure`): a focused warm-up build first (the dependency set's caches
 # and kernel image), then the full build with census.py sampling its process tree. Writes
 # ~/code/leap-scratch/memory-census/P-REV/: census.jsonl, cow.jsonl (cow.py), build.log (the startup phases' resident memory among it),
 # status.jsonl, memory.json and trace.jsonl of the build, and summary.txt (summary.py).

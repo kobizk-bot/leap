@@ -303,7 +303,7 @@ private theorem former_redex {ck ck' : check.Checker} {e w : U32}
     obtain ⟨_, _, _, _, _, _, rfl, -⟩ := eq
     trivial
   | App | Let | Proj => subst n; trivial
-  | _ => simp only [bind_ok] at call; cases Result.ok_injective call
+  | _ => cases Result.ok_injective call
 
 private theorem former_ensure_sort {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U32}
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)

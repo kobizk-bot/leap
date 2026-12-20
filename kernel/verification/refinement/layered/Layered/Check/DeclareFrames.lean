@@ -1904,7 +1904,12 @@ private theorem redeclaration_occupancy {i : parse.Input} {d : declaration.Decla
       cases Result.ok_injective h
       simp
     next =>
-      dsimp only at h
+      obtain ⟨hidden, _, h⟩ := bind_eq_ok h
+      cases hidden
+      case true =>
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+      rw [ite_eq_right Bool.false_ne_true] at h
       obtain ⟨_, _, h⟩ := bind_eq_ok h
       obtain ⟨_, _, h⟩ := bind_eq_ok h
       obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h

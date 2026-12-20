@@ -35,6 +35,10 @@ pub struct Module<'a> {
     pub imports: &'a [Import],
     /// Imported partial definitions seen as unsafe axioms, by owner and structural display name.
     pub partial_axioms: &'a [(u32, Name)],
+    /// Whether this view exposes all imported unexposed definitions (non-`module` files).
+    pub expose_all: bool,
+    /// Imported module indices whose unexposed definitions this view exposes (`import all`).
+    pub expose_private_of: &'a [u32],
 }
 
 impl Module<'_> {
@@ -214,7 +218,14 @@ impl Input {
             publication,
             toolchain: module.toolchain,
         };
-        if let Err(error) = self.enter_module_view(module.index, module.name, &imports.direct, module.partial_axioms) {
+        if let Err(error) = self.enter_module_view(
+            module.index,
+            module.name,
+            &imports.direct,
+            module.partial_axioms,
+            module.expose_all,
+            module.expose_private_of,
+        ) {
             self.rollback_module_artifact(checkpoint)?;
             return Err(error);
         }

@@ -73,8 +73,8 @@ structure KernelImage where
 
 /-- The kernel image `Kernel.Funs` is extracted from (`generated/Kernel/Generated.stamp`). -/
 def extractedImage : KernelImage where
-  sourceDigest := "c5f2ce242033378f820a00ee657fa41d9f0adc02db42008440f27c44ec5f9844"
-  generatedDigest := "3a279d93f5b7d03508c5bcc13d4fc4d601497f56d575364234efe43895a2af39"
+  sourceDigest := "0f4e5636afd6deed36671a83008411d02c44b220248d6993ec7d37ecd3bf63cc"
+  generatedDigest := "d903f20b30d1651d7cd8c9b1d535b3ca700abff7136357c361f8c25a4ddfc748"
   charon := "0.1.308 (90d3f8dc4cce1bfc0be93af508ead6afee833492)"
   aeneas := "9197b3f6"
   lean := "leanprover/lean4:v4.36.0"
@@ -114,6 +114,7 @@ inductive AbiEntry where
   | getDecl | nameKey | nameText | nameCount | getLevel | getNode | termCounts | count
   | releaseCheckingMemory | takeLargeCheckingRelease
   | checkerPool | checkersClone | bindCheckers
+  | registerUnexposedDefs
   deriving DecidableEq
 
 /-- One consumer of a build in one `argv[0]` mode: its executable and the kernel ABI entries the

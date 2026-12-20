@@ -9,6 +9,7 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_12 Kernel.verified_cache.Cache.release
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_12 Kernel.verified_level_scope.allowed
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_12 Kernel.verified_level_store.intern
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_12 Kernel.verified_level_store.rewind_loop
