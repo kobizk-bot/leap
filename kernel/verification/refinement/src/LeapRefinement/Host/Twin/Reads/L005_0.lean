@@ -11,13 +11,16 @@ public import LeapRefinement.Host.Twin.Reads.L002_7
 public import LeapRefinement.Host.Twin.Reads.L003_0
 public import LeapRefinement.Host.Twin.Reads.L004_0
 public import LeapRefinement.Host.Twin.Reads.L004_1
+public import LeapRefinement.Host.Twin.Reads.L004_6
 public import LeapRefinement.Host.Twin.Reads.L004_7
+public import LeapRefinement.Host.Twin.Reads.L004_8
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_0 Kernel.check.Checker.consecutive
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_0 Kernel.core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_1
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_0 Kernel.declaration.identical.Equal.expr
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_0 Kernel.declaration.identical.Fingerprints.constant_expr_loop
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_0 Kernel.env.Environment.append_after
@@ -28,5 +31,4 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_0 Kernel.inductive.Ne
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_0 Kernel.inductive.Nested.zero_rank_ordinary_family
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_0 Kernel.inductive.block_header
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_0 Kernel.inductive.dependencies.check_loop8
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_0 Kernel.inductive.generation_error_loop0
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L005_0

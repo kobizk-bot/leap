@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# remote-run bench/memory-milestone/run.sh leap|stock root|user|slice OUT: the memory milestone's measurement (WORKER-RULES:
+# bench/memory-milestone/run.sh leap|stock root|user|slice OUT: the memory milestone's measurement (WORKER-RULES:
 # peak memory below stock's), on a whole xlarge: a cold build of all of Mathlib at the shared Mathlib pin (ml-check's),
 # from empty caches and a dropped page cache, on 8 cores, by leap (this checkout's measured build, REMOTE_BUILD=measure,
 # in as many lanes as it picks itself, or BENCH_LANES=N forced as `-j N` for diagnostics, over the artifact toolchain set its LeapMeta reads, with the helper programs a release bundles) or by stock's `lake build`. Shape root builds Mathlib

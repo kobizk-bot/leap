@@ -8,6 +8,7 @@ public import LeapRefinement.Host.Twin.Same.L001_1
 public import LeapRefinement.Host.Twin.Same.L001_7
 public import LeapRefinement.Host.Twin.Same.L002_0
 public import LeapRefinement.Host.Twin.Same.L002_6
+public import LeapRefinement.Host.Twin.Same.L002_7
 public import LeapRefinement.Host.Twin.Same.L003_0
 public import LeapRefinement.Host.Twin.Same.L003_6
 public import LeapRefinement.Host.Twin.Same.L003_7
@@ -17,6 +18,7 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L004_7 Kernel.parse.views.Input.screen_copy_names_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_7 Kernel.parse.views.Input.view_declaration_name_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_7 Kernel.parse.views.ModuleViews.release_dependents
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_7 Kernel.parse.views.prop_cheap
@@ -28,5 +30,4 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L004_7 Kernel.scope_backend.Stor
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_7 Kernel.scope_backend.StorageView.view_node
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_7 Kernel.snapshot.encode.order_hint_bucket
 derive_same_for LeapRefinement.Host.Twin.Bodies.L004_7 Kernel.term.Terms.new
-derive_same_for LeapRefinement.Host.Twin.Bodies.L004_7 Kernel.term.Terms.param_levels
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L004_7
