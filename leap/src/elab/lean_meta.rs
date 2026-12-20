@@ -6658,7 +6658,8 @@ pub fn forget_terms<C: Core>() {
             m.rt.host.exts.forget_terms();
         }
         m.rt.host.sync.end_declaration();
-        m.rt.host.frozen_mctxs.forget_tactics();
+        let host = &mut m.rt.host;
+        host.exts.forget_tactics(&mut host.frozen_mctxs);
         m.rt.host.reducible_target_cache = None;
         m.rt.host.unfold_reducible_caches.clear();
         m.rt.host.live_inst_cache = None;
@@ -7333,7 +7334,8 @@ impl<C: Core> Elab<C> {
         self.info.assignment.clear();
         self.info.lazy.clear();
         if let Some(mut m) = Meta::<C>::enter_alone() {
-            m.rt.host.frozen_mctxs.forget_tactics();
+            let host = &mut m.rt.host;
+            host.exts.forget_tactics(&mut host.frozen_mctxs);
             m.rt.host.live_inst_cache = None;
             m.rt.host.find_neg_cache.clear();
         }

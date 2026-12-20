@@ -131,11 +131,12 @@ enum ContextStorage {
 pub(super) enum FrozenKind { Context, Tree }
 
 impl FrozenContexts {
-    pub(super) fn index(&self) -> Vec<(FrozenKind, Obj)> {
-        let contexts = self.owned.values().filter_map(|(o, storage)| {
-            matches!(storage, ContextStorage::Frozen).then(|| (FrozenKind::Context, o.clone().erase()))
-        });
-        contexts.chain(self.frozen_trees.values().map(|t| (FrozenKind::Tree, t.clone().erase()))).collect()
+    /// Each indexed root owns a reference in addition to the incoming
+    /// edge in the command. Interior nodes with a sole owner need no probe.
+    pub(super) fn mark(&self, node: Ref<'_>) -> Option<FrozenKind> {
+        if node.is_sole_reference() || !matches!(node.object_kind(), lean_rt::obj::ObjKind::Ctor(_)) { return None; }
+        if self.frozen_trees.contains_key(&node.addr()) { return Some(FrozenKind::Tree); }
+        matches!(self.owned.get(&node.addr()), Some((_, ContextStorage::Frozen))).then_some(FrozenKind::Context)
     }
 
     pub(super) fn install(&mut self, index: Vec<(FrozenKind, usize)>, values: &[Obj]) -> std::result::Result<(), String> {
@@ -159,10 +160,10 @@ impl FrozenContexts {
         self.frozen_trees.contains_key(&t.addr())
     }
 
-    fn sweep_frozen_trees(&mut self) {
+    fn sweep_frozen_trees(&mut self, mut unused: impl FnMut(Ref<'_>) -> bool) {
         loop {
             let before = self.frozen_trees.len();
-            self.frozen_trees.retain(|_, o| !o.borrow().erase().is_sole_reference());
+            self.frozen_trees.retain(|_, o| !unused(o.borrow().erase()));
             if self.frozen_trees.len() == before {
                 break;
             }
@@ -173,7 +174,7 @@ impl FrozenContexts {
     /// Record `t` as a frozen top-level `InfoTree` while any external reader holds it.
     pub(super) fn insert_frozen_tree(&mut self, t: Ref<'_, lean::InfoTree>) {
         if self.frozen_trees.len() >= self.trees_after_sweep.saturating_mul(2).max(64) {
-            self.sweep_frozen_trees();
+            self.sweep_frozen_trees(|o| o.is_sole_reference());
         }
         self.frozen_trees.entry(t.addr()).or_insert_with(|| t.to_owned());
     }
@@ -225,7 +226,7 @@ impl FrozenContexts {
         // Readers, including deferred linters, can hold a context after its command returns. Release
         // contexts only this set holds once the set doubles (a persistent context is not exclusive).
         if self.owned.len() >= self.live_after_sweep.saturating_mul(2).max(64) {
-            self.sweep_frozen_trees();
+            self.sweep_frozen_trees(|o| o.is_sole_reference());
             self.owned.retain(|_, (o, _)| !o.borrow().erase().is_sole_reference());
             self.live_after_sweep = self.owned.len();
             let owned = &self.owned;
@@ -245,12 +246,13 @@ impl FrozenContexts {
         }
     }
 
-    pub(super) fn forget_tactics(&mut self) {
-        // A large declaration can leave the insertion sweep threshold above the rest
-        // of the module's context count. Sweep frozen trees first so their dropped
-        // references release any MetavarContexts only they held.
-        self.sweep_frozen_trees();
-        self.owned.retain(|_, (m, storage)| matches!(storage, ContextStorage::Frozen) && !m.borrow().erase().is_sole_reference());
+    pub(super) fn forget_tactics(&mut self, objects: &mut super::handles::Objects) {
+        // Release tree roots and their certificates before looking for
+        // contexts that only those trees held.
+        objects.sweep_with(|unused| self.sweep_frozen_trees(unused));
+        objects.sweep_with(|unused| {
+            self.owned.retain(|_, (m, storage)| matches!(storage, ContextStorage::Frozen) && !unused(m.borrow().erase()));
+        });
         self.live_after_sweep = self.owned.len();
         self.inst_caches.clear();
         self.inst_entries = 0;
@@ -2840,7 +2842,9 @@ mod tests {
         {
             use lean_rt::containers::transfer::{Access, Heap};
             let roots = [saved.borrow().erase(), tree.borrow().erase()];
-            let (heap, selected) = Heap::<()>::publish_indexed(&roots, |_| Ok(Access::Inspect), contexts.index()).unwrap();
+            let (heap, selected) = Heap::<()>::publish_indexed(
+                &roots, &mut contexts, |_, _| Ok(Access::Inspect), FrozenContexts::mark,
+            ).unwrap();
             let copies = heap.open(1, |_, _| unreachable!()).unwrap();
             let mut reader = FrozenContexts::default();
             reader.install(selected, &copies).unwrap();
@@ -2849,13 +2853,17 @@ mod tests {
             assert_eq!(reader.owned.len(), 1);
             assert!(!reader.is_frozen(others[0].borrow()));
         }
+        let mut objects = super::super::handles::Objects::default();
+        objects.certify_published(saved.borrow().erase());
+        objects.certify_published(tree.borrow().erase());
+        for m in &others { objects.certify_published(m.borrow().erase()); }
         drop(others);
-        contexts.forget_tactics();
+        contexts.forget_tactics(&mut objects);
         assert!(contexts.is_frozen(saved.borrow()));
         assert_eq!(contexts.owned.len(), 1);
         assert!(contexts.is_frozen_tree(tree.borrow()));
         drop((saved, tree));
-        contexts.forget_tactics();
+        contexts.forget_tactics(&mut objects);
         assert!(contexts.owned.is_empty());
         assert!(contexts.frozen_trees.is_empty());
     }
@@ -3069,7 +3077,7 @@ mod tests {
                 drop(rust_frozen);
                 drop(lean_frozen);
                 drop(tree_orig);
-                rt.host.frozen_mctxs.forget_tactics();
+                rt.host.exts.forget_tactics(&mut rt.host.frozen_mctxs);
                 assert!(!rt.host.frozen_mctxs.frozen_trees.contains_key(&frozen_addr), "unreferenced frozen tree should be swept");
 
                 // 6. Tactic-to-recorded cache reuse records both expr and level mvars, and finish_mctx declares level mvars in creation order.

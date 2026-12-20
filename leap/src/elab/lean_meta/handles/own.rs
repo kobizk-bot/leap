@@ -610,6 +610,12 @@ impl Published {
             if rc == 1 || rc == -1 { dead.push(node.id()); }
             true
         });
+        self.release(dead);
+        self.live_after_sweep = self.nodes.len();
+    }
+
+    /// Dropping an indexed root can leave its children with no other owner.
+    fn release(&mut self, mut dead: Vec<ObjId>) {
         let mut children: Vec<ObjId> = Vec::new();
         while let Some(id) = dead.pop() {
             if let Some(root) = self.nodes.take(&id) {
@@ -625,7 +631,6 @@ impl Published {
                 dead.extend(children.iter().copied().filter(|cid| self.nodes.get(cid).is_some_and(|n| n.ref_handle().is_sole_reference())));
             }
         }
-        self.live_after_sweep = self.nodes.len();
     }
 }
 
@@ -684,6 +689,22 @@ fn out_obj(o: Ref<'_>, values: &FxHashMap<usize, Out>) -> Obj {
 }
 
 impl Objects {
+    /// An object can be indexed both for its immutable edges and for its
+    /// interpretation by the host. Neither index is a user. Drop the
+    /// host's entry first, then retire our certificate and its children.
+    pub(crate) fn sweep_with(&mut self, sweep: impl FnOnce(&mut dyn FnMut(Ref<'_>) -> bool)) {
+        let mut dead = Vec::new();
+        sweep(&mut |o| match o.ref_count().unsigned_abs() {
+            1 => true,
+            2 if self.published.nodes.contains(&o.id()) => {
+                dead.push(o.id());
+                true
+            }
+            _ => false,
+        });
+        self.published.release(dead);
+    }
+
     fn clear_memo(&mut self) {
         for (_, (_, output)) in self.stable.drain() {
             let output = output.borrow();
@@ -1252,11 +1273,16 @@ mod tests {
         let sibling = Obj::ctor(0, [Obj::scalar(0)], 0);
         sibling.mark_mt();
         let sibling_id = sibling.borrow().id();
-        let mutable = Obj::ctor(0, [Obj::new_cell(Obj::scalar(0)), sibling], 0);
+        let single = Obj::ctor(0, [Obj::scalar(1)], 0);
+        single.mark_mt();
+        let single_id = single.borrow().id();
+        let mutable = Obj::ctor(0, [Obj::new_cell(Obj::scalar(0)), sibling.clone(), single], 0);
         assert!(!published.immutable::<false>(mutable.borrow(), Ref::scalar(0), &mut images, &mut persistent));
         assert!(!published.nodes.contains(&mutable.borrow().id()));
+        // Atomic counting alone does not give a subtree another owner.
         assert!(published.nodes.contains(&sibling_id));
-        drop((mutable, root, shared));
+        assert!(!published.nodes.contains(&single_id));
+        drop((mutable, sibling, root, shared));
         published.collect(&mut persistent);
         assert!(published.nodes.is_empty());
     }

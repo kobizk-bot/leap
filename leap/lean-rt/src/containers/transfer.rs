@@ -104,27 +104,23 @@ impl<H> Heap<H> {
     /// subtree never needs a second scan or a copy of the object.
     pub fn publish(
         roots: &[Ref<'_>],
-        access: impl for<'a> FnMut(Ref<'a>) -> Result<Access<'a, H>, String>,
+        mut access: impl for<'a> FnMut(Ref<'a>) -> Result<Access<'a, H>, String>,
     ) -> Result<Self, String> {
-        Ok(Self::build::<false>(roots, access, |_, _| {})?.0)
+        Ok(Self::build::<false, std::convert::Infallible>(roots, |o| Ok((access(o)?, None)))?.0)
     }
 
-    /// Keep a host index in sync with this graph. Only objects encountered
-    /// during the walk are selected. Their slots identify the actual target
-    /// objects even when a path had to be rebuilt in the receiving runtime.
-    pub fn publish_indexed<K>(
+    /// Keep a host index in sync with this graph. Ask for marks only on
+    /// reachable nodes. A mark refers to the target slot, even if a path
+    /// had to be rebuilt in the receiving runtime.
+    pub fn publish_indexed<T, K>(
         roots: &[Ref<'_>],
-        access: impl for<'a> FnMut(Ref<'a>) -> Result<Access<'a, H>, String>,
-        index: Vec<(K, Obj)>,
+        host: &mut T,
+        mut access: impl for<'a> FnMut(&mut T, Ref<'a>) -> Result<Access<'a, H>, String>,
+        mark: impl Fn(&T, Ref<'_>) -> Option<K>,
     ) -> Result<(Self, Vec<(K, usize)>), String> {
-        let mut selected = Vec::new();
-        let (heap, _) = Self::build::<false>(roots, access, |values, slots| {
-            for (key, node) in index {
-                if values.indexed.contains_key(&node.borrow().addr()) {
-                    selected.push((key, slots.len()));
-                    slots.push(values.index(node.borrow()));
-                }
-            }
+        let (heap, _, selected) = Self::build::<false, K>(roots, |o| {
+            let how = access(host, o)?;
+            Ok((how, mark(host, o)))
         })?;
         Ok((heap, selected))
     }
@@ -135,16 +131,17 @@ impl<H> Heap<H> {
     /// reuse while later versions refer to the slot.
     pub fn publish_version(
         root: Ref<'_>,
-        access: impl for<'a> FnMut(Ref<'a>) -> Result<Access<'a, H>, String>,
+        mut access: impl for<'a> FnMut(Ref<'a>) -> Result<Access<'a, H>, String>,
     ) -> Result<(Self, Vec<Obj>), String> {
-        Self::build::<true>(&[root], access, |_, _| {})
+        let (heap, parts, _) = Self::build::<true, std::convert::Infallible>(&[root], |o| Ok((access(o)?, None)))?;
+        Ok((heap, parts))
     }
 
-    fn build<const VERSION: bool>(
+    fn build<const VERSION: bool, K>(
         roots: &[Ref<'_>],
-        mut access: impl for<'a> FnMut(Ref<'a>) -> Result<Access<'a, H>, String>,
-        select: impl FnOnce(&mut Values, &mut Vec<Value>),
-    ) -> Result<(Self, Vec<Obj>), String> {
+        mut access: impl for<'a> FnMut(Ref<'a>) -> Result<(Access<'a, H>, Option<K>), String>,
+    ) -> Result<(Self, Vec<Obj>, Vec<(K, usize)>), String> {
+        let mut marked = Vec::new();
         let mut parts = Vec::new();
         let mut values = Values::default();
         let mut fields = Vec::new();
@@ -220,14 +217,15 @@ impl<H> Heap<H> {
                     continue;
                 }
                 let addr = o.addr();
-                let shared = o.is_shared();
+                let shared = !o.is_sole_reference();
                 if shared && let Some(slot) = values.indexed.get(&addr) {
                     if slot.0 == Value::VISITING.0 { return Err("cyclic Lean value".into()); }
                     if slot.is_bound() { edges += 1; }
                     continue;
                 }
                 visited += 1;
-                let how = access(o)?;
+                let (how, mark) = access(o)?;
+                if let Some(key) = mark { marked.push((key, o.to_owned())); }
                 match how {
                     Access::Handle(h) => {
                         let i = handles.len();
@@ -314,17 +312,21 @@ impl<H> Heap<H> {
                 parts.push(o.to_owned());
             }
             edges += 1;
-            if !o.is_shared() { held.push(o.to_owned()); }
+            if o.is_sole_reference() { held.push(o.to_owned()); }
             values.indexed.insert(o.addr(), Value::bound(bindings.len()));
             bindings.push(binding);
         }
-        let mut roots = roots.iter().copied().chain(parts.iter().map(Obj::borrow)).map(|o| values.index(o)).collect();
-        select(&mut values, &mut roots);
+        let mut roots: Vec<_> = roots.iter().copied().chain(parts.iter().map(Obj::borrow)).map(|o| values.index(o)).collect();
+        let mut selected = Vec::with_capacity(marked.len());
+        for (key, node) in marked {
+            selected.push((key, roots.len()));
+            roots.push(values.index(node.borrow()));
+        }
         // All shared roots are scalars, immutable image objects, checked externals,
         // new constructor shapes with scalar fields, or compounds whose children
         // were all verified. Every path to a runtime-owned leaf is a binding.
         for value in &values.shared { if value.borrow().ref_count() > 0 { value.mark_mt(); } }
-        Ok((Self { shared: SendObjs(values.shared), handles, bindings, fields, roots }, parts))
+        Ok((Self { shared: SendObjs(values.shared), handles, bindings, fields, roots }, parts, selected))
     }
 
     pub fn handles(&self) -> &[H] { &self.handles }
@@ -464,9 +466,11 @@ mod tests {
         let c = Obj::ctor(0, [Obj::external_word(120, 0)], 0);
         let other = Obj::ctor(0, [Obj::scalar(1)], 0);
         let root = Obj::ctor(0, [c.clone()], 0);
-        let (heap, marks) = Heap::publish_indexed(&[root.borrow()], |o| Ok(
-            if o.external_word().is_some() { Access::Handle(7) } else { Access::Inspect }
-        ), vec![(3, c.clone()), (4, other)]).unwrap();
+        let (heap, marks) = Heap::publish_indexed(
+            &[root.borrow()], &mut [(3, c.clone()), (4, other)],
+            |_, o| Ok(if o.external_word().is_some() { Access::Handle(7) } else { Access::Inspect }),
+            |index, o| index.iter().find_map(|(k, v)| v.borrow().same(o).then_some(*k)),
+        ).unwrap();
         let values = heap.open(0, |&n, _| Ok(Obj::scalar(n))).unwrap();
         assert_eq!(marks, [(3, 1)]);
         assert!(values[0].borrow().field(0).same(values[1].borrow()));

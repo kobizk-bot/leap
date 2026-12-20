@@ -341,7 +341,7 @@ impl Writer<'_> {
         // The host retains every identity used as a key. An exclusive
         // constructor inside an input cannot also be one of those roots.
         match o.object_kind() {
-            ObjKind::Ctor(_) | ObjKind::Array if !o.is_shared() => Ok(Access::Inspect),
+            ObjKind::Ctor(_) | ObjKind::Array if o.is_sole_reference() => Ok(Access::Inspect),
             ObjKind::ScalarArray | ObjKind::String | ObjKind::BigNum | ObjKind::StructArray => Ok(Access::Inspect),
             _ => self.resource_access(o),
         }
@@ -646,9 +646,10 @@ impl Image {
             initial.state(imported);
             writer.fragment(&initial)?;
         }
-        let index = writer.rt.host.frozen_mctxs.index();
         let refs: Vec<_> = roots.values.iter().map(State::ref_handle).collect();
-        let (values, frozen) = Heap::publish_indexed(&refs, |o| writer.access(o), index)?;
+        let (values, frozen) = Heap::publish_indexed(
+            &refs, &mut writer, Writer::access, |writer, o| writer.rt.host.frozen_mctxs.mark(o),
+        )?;
         let exts = &mut writer.rt.host.exts;
         exts.published_extensions.retain(&writer.seen_extensions);
         Ok(Self {

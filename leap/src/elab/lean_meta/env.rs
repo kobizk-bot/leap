@@ -1761,6 +1761,10 @@ impl Exts {
         }
     }
 
+    pub(super) fn forget_tactics(&mut self, contexts: &mut super::info::FrozenContexts) {
+        contexts.forget_tactics(self.realizations.objects_mut());
+    }
+
     /// File commands keep their extension states and release their term-conversion roots.
     pub fn forget_file_terms(&mut self) {
         self.realizations.end_declaration();
