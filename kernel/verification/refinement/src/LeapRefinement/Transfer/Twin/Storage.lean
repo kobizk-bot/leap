@@ -344,13 +344,13 @@ theorem storage.Map.remove.i3869475355_src
     (hfm : ∀ fm, m.flat = some fm →
       FlatBaseOK PairUnivU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Leap.Host.Twin.Body.Kernel.storage.Map.remove.i3869475355.LeapRefinement.Host.Twin.Bodies.L000_12 m key).eval
-      (Leap.Host.Twin.Body.Kernel.storage.Map.remove.i3869475355.LeapRefinement.Host.Twin.Bodies.L000_12 m key).entry q =
+    (h : (Leap.Host.Twin.Body.Kernel.storage.Map.remove.i3869475355.LeapRefinement.Host.Twin.Bodies.L000_10 m key).eval
+      (Leap.Host.Twin.Body.Kernel.storage.Map.remove.i3869475355.LeapRefinement.Host.Twin.Bodies.L000_10 m key).entry q =
         ok (r, rest)) :
     storage.Map.remove level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq
       level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreCloneClone
       PairUnivU32.Insts.Leap_kernelStoragePageRecord m key = ok r := by
-  rw [Leap.Host.Twin.Body.Kernel.storage.Map.remove.i3869475355.LeapRefinement.Host.Twin.Bodies.L000_12.eq_body] at h
+  rw [Leap.Host.Twin.Body.Kernel.storage.Map.remove.i3869475355.LeapRefinement.Host.Twin.Bodies.L000_10.eq_body] at h
   unfold storage.Map.remove
   dsimp only
   obtain ⟨s, hs, h⟩ := body_bind_lift_ok h
@@ -380,13 +380,13 @@ theorem storage.Map.remove.i457470440_src
     {own : Option InputId} {q rest : Cursor pureSignature}
     {r : Bool × storage.Map U32 U32}
     (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Leap.Host.Twin.Body.Kernel.storage.Map.remove.i457470440.LeapRefinement.Host.Twin.Bodies.L000_11 m key).eval
-      (Leap.Host.Twin.Body.Kernel.storage.Map.remove.i457470440.LeapRefinement.Host.Twin.Bodies.L000_11 m key).entry q =
+    (h : (Leap.Host.Twin.Body.Kernel.storage.Map.remove.i457470440.LeapRefinement.Host.Twin.Bodies.L000_9 m key).eval
+      (Leap.Host.Twin.Body.Kernel.storage.Map.remove.i457470440.LeapRefinement.Host.Twin.Bodies.L000_9 m key).entry q =
         ok (r, rest)) :
     storage.Map.remove U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32
       PairU32U32.Insts.Leap_kernelStoragePageRecord m key = ok r := by
-  rw [Leap.Host.Twin.Body.Kernel.storage.Map.remove.i457470440.LeapRefinement.Host.Twin.Bodies.L000_11.eq_body] at h
+  rw [Leap.Host.Twin.Body.Kernel.storage.Map.remove.i457470440.LeapRefinement.Host.Twin.Bodies.L000_9.eq_body] at h
   unfold storage.Map.remove
   dsimp only
   obtain ⟨s, hs, h⟩ := body_bind_lift_ok h

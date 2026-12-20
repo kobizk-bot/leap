@@ -88,7 +88,7 @@ theorem expose_head_ok {ck ck' : check.Checker} {e : U32} {o : Option U32} {raw 
   unfold inductive.expose_head at h
   obtain ⟨⟨f, args⟩, hsp, h⟩ := bind_eq_ok h
   simp only [Aeneas.Std.uncurry_apply_pair] at h
-  obtain ⟨hargsOK, hf, hargs⟩ := terms_spine_spec hr hsp
+  obtain ⟨hargsOK, hf, hargs⟩ := terms_spine_spec hok.terms.store.packed hok.terms.store.extra hr hsp
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
   unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
   cases Result.ok_injective hs
@@ -99,7 +99,7 @@ theorem expose_head_ok {ck ck' : check.Checker} {e : U32} {o : Option U32} {raw 
   dsimp only at hf hargs
   obtain ⟨n, hCell⟩ : ∃ n, termCell ck.en.t.scope f.val = some n := by
     cases hf <;> exact ⟨_, ‹_›⟩
-  have hfields := view_node_cell hView hCell
+  have hfields := view_node_cell hok.terms.store.packed hok.terms.store.extra hView hCell
   cases view <;> dsimp only at hfields h
   all_goals try exact hnone (Result.ok_injective h)
   case Const n2 empty =>
@@ -133,7 +133,7 @@ theorem expose_head_ok {ck ck' : check.Checker} {e : U32} {o : Option U32} {raw 
             unfold scope_backend.Storage.const_universe_args at hArgsL
             simp only [lift, bind_ok] at hArgsL
             obtain ⟨packed', hPacked', hArgsL⟩ := bind_eq_ok hArgsL
-            have hRead := arenaCell_of_index (α := scope_backend.PackedNode) hPacked'
+            have hRead := hok.terms.store.packed.arenaCell_of_packed_uncached hPacked'
             rw [cast_usize_val, hPacked] at hRead
             cases hRead
             exact const_universe_args_spec hok.terms.store.level_args hok.terms.store.levelArgsBound hLevels hArgsL

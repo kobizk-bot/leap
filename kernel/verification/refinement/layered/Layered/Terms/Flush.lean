@@ -82,7 +82,7 @@ bound is appended to the base table as `[handle, bound]`, in increasing handle o
 theorem flush_loop_spec (start stop : Usize) :
     ∀ (s : scope_backend.Storage) (j : Usize) (s' : scope_backend.Storage),
       scope_backend.Storage.flush_free_tail_loop s start stop j = ok s' →
-      ArenaWF s.free_bounds → start.val ≤ j.val → stop.val ≤ U32.max →
+      ArenaWF s.free_bounds → ArenaWF s.packed → start.val ≤ j.val → stop.val ≤ U32.max →
       arenaLen s.free_bounds ≤ j.val →
       (∃ fb, s' = { s with free_bounds := fb }) ∧ ArenaWF s'.free_bounds ∧
       ArenaExtends s.free_bounds s'.free_bounds ∧
@@ -98,13 +98,13 @@ theorem flush_loop_spec (start stop : Usize) :
   have hU : U32.max = 4294967295 := by simp [U32.max, U32.numBits]
   have hUU := u32_max_le_usize_max
   partial_induct scope_backend.Storage.flush_free_tail_loop
-  intro loop ih s j s' h hw hj hstop hlen
+  intro loop ih s j s' h hw hwp hj hstop hlen
   dsimp only at h
   split at h
   · rename_i hlt
     have hltv : j.val < stop.val := (UScalar.lt_equiv _ _).mp hlt
     obtain ⟨pn, hpn, h⟩ := bind_eq_ok h
-    have hcellj : arenaCell s.packed j.val = some pn := arenaCell_of_index hpn
+    have hcellj : arenaCell s.packed j.val = some pn := hwp.arenaCell_of_packed_uncached hpn
     obtain ⟨fi, hfi, h⟩ := bind_eq_ok h
     have hfi' : fi = inlineFree pn := Result.ok_injective (hfi.symm.trans (inline_free_eq pn))
     subst hfi'
@@ -145,7 +145,7 @@ theorem flush_loop_spec (start stop : Usize) :
     have hlena : arenaLen a ≤ j.val + 1 := by
       rcases hstep with ⟨rfl, -⟩ | ⟨-, -, -, hl, -⟩ <;> omega
     obtain ⟨⟨fb, hfb⟩, hw2, hx2, hnew2, hsort2, hcomp2⟩ :=
-      ih { s with free_bounds := a } i1 s' h hwa (by rw [hi1v]; omega) hstop (by rw [hi1v]; exact hlena)
+      ih { s with free_bounds := a } i1 s' h hwa hwp (by rw [hi1v]; omega) hstop (by rw [hi1v]; exact hlena)
     simp only at hnew2 hsort2 hcomp2 hx2
     refine ⟨⟨fb, by rw [hfb]⟩, hw2, ?_, fun i e hi he => ?_, fun i i' e b hi hii he hb => ?_,
       fun k p hk hks hp hsat => ?_⟩
@@ -276,7 +276,7 @@ theorem flush_free_tail_spec {L : verified_arena.Arena level_ast.Univ} {s s1 : s
   have hpb : termLen s ≤ U32.max := hwf.packedBound
   have hfl := bounds_len_le hwf.free_bounds hfb.sorted (fun i a ha => hfb.belowTail hne i a ha)
   obtain ⟨⟨fb, rfl⟩, hfw, hfx, hnew, hnsort, hcomp⟩ :=
-    flush_loop_spec _ _ s _ s' hs' hwf.free_bounds (le_refl _) (by rw [hstopv]; omega) hfl
+    flush_loop_spec _ _ s _ s' hs' hwf.free_bounds hwf.packed (le_refl _) (by rw [hstopv]; omega) hfl
   dsimp only at hfw hfx hnew hnsort hcomp
   rw [hstopv] at hnew hcomp
   have hold : ∀ i a, i < arenaLen s.free_bounds → arenaCell fb i = some a →
@@ -374,7 +374,7 @@ theorem flush_free_tail_columns {L : verified_arena.Arena level_ast.Univ}
       rw [usize_min_val_fl, size]
       exact (Nat.min_le_left _ _).trans store.store.packedBound
     obtain ⟨_, _, extends_, new, _, _⟩ :=
-      flush_loop_spec _ _ _ _ _ loop store.store.free_bounds (Nat.le_refl _) cap within
+      flush_loop_spec _ _ _ _ _ loop store.store.free_bounds store.store.packed (Nat.le_refl _) cap within
     exact ⟨extends_, fun i row past read => (new i row past read).2.2.2⟩
 
 private theorem freeBoundsRowEq {a b : Array U32 2#usize} (key : boundId a = boundId b)
@@ -537,9 +537,8 @@ private theorem freezeFlushLoopReturns (s : scope_backend.Storage) (first stop i
   by_cases before : i < stop
   · have before' : i.val < stop.val := before
     obtain ⟨p, found⟩ := packed.cells i.val (by change stop.val ≤ arenaLen s.packed at hiPacked; omega)
-    have read : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-        scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.packed i = .ok p :=
-      arena_index_of_cell found
+    have read : scope_backend.Storage.packed_uncached s i = .ok p :=
+      packed.packed_uncached_of_arenaCell found
     rw [scope_backend.Storage.flush_free_tail_loop.eq_def, ite_eq_left before, read]
     simp only [bind_ok, inline_free_eq]
     let next := Usize.wrapping_add i 1#usize

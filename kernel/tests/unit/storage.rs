@@ -33,6 +33,7 @@ mod tests {
         }
     }
     impl PageRecord for (Key, i32) {
+        const PAGE: usize = 64;
         fn decode(_: &crate::flat::Image, _: usize) -> Self {
             unreachable!("imageless test map has no packed pages")
         }
@@ -158,6 +159,7 @@ mod tests {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         struct Ordinal(u64);
         impl PageRecord for Ordinal {
+            const PAGE: usize = 64;
             fn decode(_: &Image, i: usize) -> Self {
                 Self(i as u64)
             }

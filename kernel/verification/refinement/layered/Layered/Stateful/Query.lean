@@ -536,12 +536,12 @@ private theorem check_string_walk_clean {s : parse.Input} {out : parse.Input}
         unfold scope_backend.Storage.view_node at hv
         simp only [lift, bind_ok] at hv
         obtain ⟨p, hp, _⟩ := bind_eq_ok hv
-        have hcell := arenaCell_of_index (α := scope_backend.PackedNode) hp
+        have hcell := hw.store.packed.arenaCell_of_packed_uncached hp
         rw [Layered.Terms.cast_usize_val] at hcell
         obtain ⟨raw, hraw⟩ := hw.decodes expr (hw.store.packed.some_lt hcell)
         exact rawTermDenotes_cell hraw
       obtain ⟨nd, hcell⟩ := hex
-      have viewOK := view_node_cell hv hcell
+      have viewOK := view_node_cell hw.store.packed hw.store.extra hv hcell
       have visit {next : alloc.vec.Vec U32} (clean : NodeClean [] True False nd)
           (hnext : next.val = rest.val ++ nodeChildren nd)
           (step : loop next seen1 = .ok (.inl out)) :=
@@ -676,6 +676,7 @@ end
 /-- `scope_backend.Storage.has_free_at` is preserved across any `TermArenasExtend` onto a
 well-formed packed arena (transports the original-operand no-free guard across query retries). -/
 theorem has_free_at_of_extends {s₁ s₂ : scope_backend.Storage} {e : U32} {b : Bool}
+    (hw1 : ArenaWF s₁.packed) (hw2 : ArenaWF s₂.packed)
     (hx : TermArenasExtend s₁ s₂)
     (h : scope_backend.Storage.has_free_at s₁ e = .ok b) :
     scope_backend.Storage.has_free_at s₂ e = .ok b := by
@@ -683,10 +684,8 @@ theorem has_free_at_of_extends {s₁ s₂ : scope_backend.Storage} {e : U32} {b 
   simp only [lift, bind_ok] at h ⊢
   obtain ⟨pn, hpn, hf⟩ := Leap.Refinement.Fixpoint.bind_eq_ok h
   have hcell : arenaCell s₂.packed (UScalar.cast .Usize e).val = some pn :=
-    hx.packed _ _ (arenaCell_of_index hpn)
-  rw [show verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-        scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s₂.packed (UScalar.cast UScalarTy.Usize e) = .ok pn
-      from Layered.Terms.arena_index_of_cell hcell, bind_ok]
+    hx.packed _ _ (hw1.arenaCell_of_packed_uncached hpn)
+  rw [hw2.packed_uncached_of_arenaCell hcell, bind_ok]
   exact hf
 
 /-- `live_known` and `pooled_verdicts` produce a `Store` satisfying `StorePhysOK`, `HolderOK`,
@@ -840,7 +839,7 @@ start_proof query_open_inner_frame {rows : U32 → Option env.Decl} (n q : Usize
           have hi_lt : i.val < n.val := hlt
           omega
         · simp [hq]
-  have viewOK := view_node_spec hv
+  have viewOK := view_node_spec hp.terms.terms.store.terms.store.packed hp.terms.terms.store.terms.store.extra hv
   have childBound {nd : expr_ast.Node} (hc : termCell ck.en.t.scope e.val = some nd)
       {child : U32} (hm : child ∈ nodeChildren nd) : child.val < termLen ck.en.t.scope :=
     query_view_child_bound hp.terms.terms.store.terms he hc hm
@@ -2201,7 +2200,7 @@ private theorem queryGuardNoFree {s : scope_backend.Storage} {L : verified_arena
   unfold scope_backend.Storage.has_free_at at guard
   simp only [lift, bind_ok] at guard
   obtain ⟨p, readP, noFree⟩ := bind_eq_ok guard
-  have cell := arenaCell_of_index readP
+  have cell := store.store.packed.arenaCell_of_packed_uncached readP
   rw [cast_usize_val] at cell
   simp only [scope_backend.PackedNode.has_free, lift, bind_ok] at noFree
   change Result.ok (inlineFree p != 0#u8) = Result.ok false at noFree
@@ -3266,7 +3265,7 @@ theorem query_answer_infer_pos_of_sem {s : parse.Input} {k : Model.K} {g : RepGh
   have wfH : LocalContextWF P.E ΞH := queryTeleWF eq.symm wf
   have noFree : ∀ raw, RawTermDenotes L.nodes rawBody raw → ∀ i, ¬ FreeIn i raw := by
     obtain ⟨root, readRoot⟩ := store.terms.decodes e (queryOperandBound store grow.2.2.1 hdenE)
-    have guard := has_free_at_of_extends grow.2.2.1 hnoFree
+    have guard := has_free_at_of_extends store0.terms.store.packed store.terms.store.packed grow.2.2.1 hnoFree
     have zero := queryGuardNoFree store.terms guard readRoot
     intro raw readRaw i hi
     have r : CTermFrees (fun u => L.nodes u.val) rawBody i.val := cTermFrees_of_freeIn (fun _ => rfl) readRaw hi
@@ -7101,7 +7100,7 @@ private theorem query_unpack_cell {sc : scope_backend.Storage} {e : U32}
   simp only [lift, bind_ok] at h
   obtain ⟨p, hp, h⟩ := bind_eq_ok h
   have hcell : arenaCell sc.packed e.val = some p := by
-    have := arenaCell_of_index (α := scope_backend.PackedNode) hp
+    have := hw.store.packed.arenaCell_of_packed_uncached hp
     rwa [Layered.Terms.cast_usize_val] at this
   obtain ⟨raw, hraw⟩ := hw.decodes e (hw.store.packed.some_lt hcell)
   obtain ⟨nd, hnd⟩ := rawTermDenotes_cell hraw
@@ -7139,7 +7138,7 @@ private theorem query_unpack_cell {sc : scope_backend.Storage} {e : U32}
     cases Result.ok_injective h
     unfold scope_backend.Storage.unpack_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once at ha
     simp only [lift, bind_ok] at ha
-    have hx := arenaCell_of_index (a := sc.extra) ha
+    have hx := hw.store.extra.arenaCell_of_extra_uncached ha
     rw [Layered.Terms.cast_usize_val] at hx
     have h0 := getElem?_of_index_usize hv
     have h1 := getElem?_of_index_usize hb

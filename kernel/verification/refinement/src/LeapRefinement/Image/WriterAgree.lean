@@ -45,7 +45,10 @@ theorem pagesHandle_image {T : Type} {inst : Kernel.storage.PageRecord T}
     simp only [lift, Std.bind_ok] at hp
     cases Result.ok_injective hp
     unfold Kernel.storage.page_cache.Cache.new at hc
-    iterate 8 obtain ⟨_, -, hc⟩ := bind_eq_ok hc
+    obtain ⟨_, -, hc⟩ := bind_eq_ok hc
+    obtain ⟨_, -, hc⟩ := bind_eq_ok hc
+    unfold Kernel.storage.page_cache.Cache.new_empty at hc
+    iterate 7 obtain ⟨_, -, hc⟩ := bind_eq_ok hc
     cases Result.ok_injective hc
     rfl
   | share _ hq ih =>
@@ -59,8 +62,8 @@ theorem pagesHandle_image {T : Type} {inst : Kernel.storage.PageRecord T}
     simp only [lift, alloc.sync.Arc.clone, Std.bind_ok] at hq
     obtain ⟨c2, hc2, hq⟩ := bind_eq_ok hq
     cases Result.ok_injective hq
-    unfold Kernel.storage.page_cache.Cache.new at hc2
-    iterate 8 obtain ⟨_, -, hc2⟩ := bind_eq_ok hc2
+    unfold Kernel.storage.page_cache.Cache.new_empty at hc2
+    iterate 7 obtain ⟨_, -, hc2⟩ := bind_eq_ok hc2
     cases Result.ok_injective hc2
     exact ih
   | trim _ hq ih =>
@@ -147,10 +150,10 @@ theorem uncached_agrees : UncachedAgrees := by
               rw [ge_iff_le, UScalar.le_equiv] at this
               omega
             have hsl := hwf.sealed fl hfl
-            obtain ⟨hil, hw64, vs, hvs⟩ := hpage fl hfl hpl
+            obtain ⟨pageLen, hpageLen, hpos, hil, hw, vs, hvs⟩ := hpage fl hfl hpl
             have hh := hprov fl p hfl hpg
             rw [decode_uncached_eq hh] at ht
-            have hget := (get_eq_ok_iff (hret p hh) (hreads p hh) i hil hw64 _).mpr ⟨⟨vs, hvs⟩, ht⟩
+            have hget := (get_eq_ok_iff hpageLen hpos (hret p hh) (hreads p hh) i hil hw _).mpr ⟨⟨vs, hvs⟩, ht⟩
             unfold Kernel.storage.Base.get_packed
             simp only [core.option.Option.as_ref, hfl, Std.bind_ok]
             have hns : ¬ i ≥ fl.sealed_len := by

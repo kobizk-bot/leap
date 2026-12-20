@@ -4,11 +4,11 @@ module
 public import LeapRefinement.Host.Twin.Bodies.L016_0
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
-public import LeapRefinement.Host.Twin.Same.L002_6
-public import LeapRefinement.Host.Twin.Same.L003_0
-public import LeapRefinement.Host.Twin.Same.L003_7
-public import LeapRefinement.Host.Twin.Same.L005_0
-public import LeapRefinement.Host.Twin.Same.L005_5
+public import LeapRefinement.Host.Twin.Same.L003_6
+public import LeapRefinement.Host.Twin.Same.L004_0
+public import LeapRefinement.Host.Twin.Same.L004_6
+public import LeapRefinement.Host.Twin.Same.L006_0
+public import LeapRefinement.Host.Twin.Same.L006_5
 public import LeapRefinement.Host.Twin.Same.L012_1
 public import LeapRefinement.Host.Twin.Same.L013_0
 public import LeapRefinement.Host.Twin.Same.L014_0
@@ -24,12 +24,12 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.check.Checker.bind
 derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.error.LocalContext.import_exprs_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.error.LocalContext.import_exprs_loop1
 derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.inductive.Nested.instantiate_params_loop
-derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.inductive.check_block_literals_loop0
-derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.inductive.check_block_literals_loop1_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.inductive.expose_head
 derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.inductive.verify_recs_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.native.Verifier.app2
 derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.native.Verifier.decidable
 derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.native.Verifier.dite
 derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.native.Verifier.eager
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.native.Verifier.eq
+derive_same_for LeapRefinement.Host.Twin.Bodies.L016_0 Kernel.native.Verifier.fuel_lemma
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L016_0

@@ -6,11 +6,11 @@ import LeapRefinement.Host.Twin.Bodies.L006_0
 import LeapRefinement.Host.Twin.Bodies.L007_0
 import LeapRefinement.Host.Twin.Bodies.L012_0
 import LeapRefinement.Host.Twin.Bodies.L016_0
-import LeapRefinement.Host.Twin.Bodies.L022_0
 import LeapRefinement.Host.Twin.Bodies.L023_0
 import LeapRefinement.Host.Twin.Bodies.L024_0
 import LeapRefinement.Host.Twin.Bodies.L025_0
-import LeapRefinement.Host.Twin.Bodies.L027_0
+import LeapRefinement.Host.Twin.Bodies.L026_0
+import LeapRefinement.Host.Twin.Bodies.L028_0
 
 /-!
 # Shared Evaluator False-Poll Simulation, Cancellation, Physical Frame, and Name Preservation Interface (`EvalPollSim`)
@@ -829,8 +829,8 @@ def CheckerTelescopeCtorFieldsFalsePollSimSpec : Prop :=
     {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)},
     EvalTransferWF ck.en → CheckerEqModToken ck ck₀ →
     AllReplies (LegalReply pureClosures own) used →
-    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).entry used =
+    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L026_0 ck e cl).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L026_0 ck e cl).entry used =
       .ok ((res, ck'), []) →
     AllFalsePolls used →
     CheckerFalsePollPost ck ck' res
@@ -845,8 +845,8 @@ def CheckerTelescopeParamDomainsFalsePollSimSpec : Prop :=
     {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)},
     EvalTransferWF ck.en → CheckerEqModToken ck ck₀ →
     AllReplies (LegalReply pureClosures own) used →
-    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).entry used =
+    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L026_0 ck e cl).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L026_0 ck e cl).entry used =
       .ok ((res, ck'), []) →
     AllFalsePolls used →
     CheckerFalsePollPost ck ck' res
@@ -861,8 +861,8 @@ def CheckerTelescopeMinorPremiseFalsePollSimSpec : Prop :=
     {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)},
     EvalTransferWF ck.en → CheckerEqModToken ck ck₀ →
     AllReplies (LegalReply pureClosures own) used →
-    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L025_0 ck e opened).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L025_0 ck e opened).entry used =
+    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L026_0 ck e opened).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L026_0 ck e opened).entry used =
       .ok ((res, ck'), []) →
     AllFalsePolls used →
     CheckerFalsePollPost ck ck' res
@@ -1030,8 +1030,8 @@ def CheckerTelescopeCtorFieldsPhysRunSpec : Prop :=
     {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)},
     EvalTransferWF ck.en → EngineTermsPhysOK ck.en → e.val < termLen ck.en.t.scope →
     AllReplies (LegalReply pureClosures own) used →
-    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).entry used =
+    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L026_0 ck e cl).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L026_0 ck e cl).entry used =
       .ok ((res, ck'), []) →
     CheckerPhysRunPost rows ck ck' res ∧
       (∀ values rest, res = .Ok (values, rest) →
@@ -1046,8 +1046,8 @@ def CheckerTelescopeParamDomainsPhysRunSpec : Prop :=
     e.val < termLen ck.en.t.scope →
     (∀ p ∈ cl.2.1.val, p.val < termLen ck.en.t.scope) →
     AllReplies (LegalReply pureClosures own) used →
-    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).entry used =
+    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L026_0 ck e cl).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L026_0 ck e cl).entry used =
       .ok ((res, ck'), []) →
     CheckerPhysRunPost rows ck ck' res ∧
       (∀ values rest, res = .Ok (values, rest) →
@@ -1062,8 +1062,8 @@ def CheckerTelescopeMinorPremisePhysRunSpec : Prop :=
     e.val < termLen ck.en.t.scope →
     (∀ x ∈ opened.val, x.val < termLen ck.en.t.scope) →
     AllReplies (LegalReply pureClosures own) used →
-    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L025_0 ck e opened).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L025_0 ck e opened).entry used =
+    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L026_0 ck e opened).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L026_0 ck e opened).entry used =
       .ok ((res, ck'), []) →
     CheckerPhysRunPost rows ck ck' res ∧
       (∀ values rest, res = .Ok (values, rest) →
@@ -1299,8 +1299,8 @@ def CheckerTelescopeCtorFieldsNamesRunSpec : Prop :=
     e.val < termLen ck.en.t.scope → TermNamesPred ck.en.t P e →
     EngineNamesPred rows P ck.en → StoreNamesPred ck.en.t P ck.en.s →
     AllReplies (LegalReply pureClosures own) used →
-    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).entry used =
+    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L026_0 ck e cl).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L026_0 ck e cl).entry used =
       .ok ((res, ck'), []) →
     EngineNamesRunPost rows P ck.en ck'.en ∧
       (∀ values rest, res = .Ok (values, rest) →
@@ -1320,8 +1320,8 @@ def CheckerTelescopeParamDomainsNamesRunSpec : Prop :=
     (∀ p ∈ cl.2.1.val, p.val < termLen ck.en.t.scope ∧ TermNamesPred ck.en.t P p) →
     EngineNamesPred rows P ck.en → StoreNamesPred ck.en.t P ck.en.s →
     AllReplies (LegalReply pureClosures own) used →
-    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).entry used =
+    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L026_0 ck e cl).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L026_0 ck e cl).entry used =
       .ok ((res, ck'), []) →
     EngineNamesRunPost rows P ck.en ck'.en ∧
       (∀ values rest, res = .Ok (values, rest) →
@@ -1340,8 +1340,8 @@ def CheckerTelescopeMinorPremiseNamesRunSpec : Prop :=
     (∀ x ∈ opened.val, x.val < termLen ck.en.t.scope ∧ TermNamesPred ck.en.t P x) →
     EngineNamesPred rows P ck.en → StoreNamesPred ck.en.t P ck.en.s →
     AllReplies (LegalReply pureClosures own) used →
-    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L025_0 ck e opened).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L025_0 ck e opened).entry used =
+    (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L026_0 ck e opened).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L026_0 ck e opened).entry used =
       .ok ((res, ck'), []) →
     EngineNamesRunPost rows P ck.en ck'.en ∧
       (∀ values rest, res = .Ok (values, rest) →

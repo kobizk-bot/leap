@@ -19,7 +19,7 @@ This file proves, with zero sorries and zero assumptions on the host cells:
 - `pages_get_eq_decode`: whenever `Pages.get` returns `ok v` on a cache with empty `parked` map,
   `PageRecord.decode` on the backing `flat.Image` returns `ok v` (unconditionally, with no
   assumption on `decoded_bytes`).
-- `pages_get_of_decode`: conversely, when `CacheLayoutOK` holds, `i < len`, `page_start + 64` is
+- `pages_get_of_decode`: conversely, when `CacheLayoutOK` holds, `i < len`, `page_start + pageLen` is
   representable, every entry of `i`'s page decodes, and `PageRecord.decoded_bytes` returns on
   slices of decoded elements, `Pages.get` returns `ok (f i.val)`.
 - `arenaCell_packed_eq_of_some` and `arenaCell_packed_eq_decode`: the corresponding soundness and
@@ -104,34 +104,53 @@ private lemma usize_min_val (x y : Usize) :
     have : x.val ≤ y.val := Nat.le_of_not_lt hlt
     omega
 
-private lemma page_val : storage.page_cache.PAGE.val = 64 := by
-  unfold storage.page_cache.PAGE; decide
-
 private lemma super_pages_val : storage.page_cache.SUPER_PAGES.val = 64 := by
   unfold storage.page_cache.SUPER_PAGES; decide
 
-private lemma div_ceil_64_val {x q : Usize}
-    (h : core.num.Usize.div_ceil x 64#usize = ok q) :
-    q.val = (x.val + 63) / 64 := by
+private lemma usize_div_ne_zero {x d q : Usize} (h : x / d = ok q) : d.val ≠ 0 := by
+  intro hz
+  have h0 : d = 0#usize := UScalar.eq_of_val_eq (by simpa using hz)
+  rw [h0] at h
+  simp [HDiv.hDiv, UScalar.div] at h
+
+private lemma div_ceil_val {x d q : Usize}
+    (h : core.num.Usize.div_ceil x d = ok q) :
+    0 < d.val ∧ q.val = (x.val + d.val - 1) / d.val := by
   unfold core.num.Usize.div_ceil at h
   obtain ⟨quot, hquot, h⟩ := bind_eq_ok h
   obtain ⟨rem, hrem, h⟩ := bind_eq_ok h
-  obtain ⟨q', hq', hqval⟩ := usize_div_val x 64#usize (by decide)
-  obtain ⟨r', hr', hrval⟩ := usize_mod_val x 64#usize (by decide)
+  have hdnz : d.val ≠ 0 := usize_div_ne_zero hquot
+  have hdpos : 0 < d.val := Nat.pos_of_ne_zero hdnz
+  obtain ⟨q', hq', hqval⟩ := usize_div_val x d hdnz
+  obtain ⟨r', hr', hrval⟩ := usize_mod_val x d hdnz
   rw [hquot] at hq'; cases Result.ok_injective hq'
   rw [hrem] at hr'; cases Result.ok_injective hr'
-  have h64 : (64#usize : Usize).val = 64 := by decide
-  rw [h64] at hqval hrval
+  have hdm := Nat.div_add_mod x.val d.val
+  have hrmlt : x.val % d.val < d.val := Nat.mod_lt x.val hdpos
   by_cases hz : rem = 0#usize
   · rw [ite_eq_left hz] at h
     cases Result.ok_injective h
-    have hrv : rem.val = 0 := by rw [hz]; decide
-    omega
+    have hrv : x.val % d.val = 0 := by rw [← hrval, hz]; decide
+    have hx : x.val + d.val - 1 = (d.val - 1) + d.val * (x.val / d.val) := by omega
+    rw [hx, Nat.add_mul_div_left _ _ hdpos, Nat.div_eq_of_lt (by omega)]
+    exact ⟨hdpos, by omega⟩
   · rw [ite_eq_right hz] at h
-    have h64le : 64 ≤ Usize.max := by
+    have hrv : x.val % d.val ≠ 0 := by
+      intro h0
+      apply hz
+      apply UScalar.eq_of_val_eq
+      have : (0#usize : Usize).val = 0 := by decide
+      omega
+    have hdge2 : 2 ≤ d.val := by
+      by_contra hlt
+      have : d.val = 1 := by omega
+      rw [this, Nat.mod_one] at hrv
+      exact hrv rfl
+    have h2le : 2 ≤ Usize.max := by
       simp only [Usize.max, Usize.numBits]
       cases System.Platform.numBits_eq <;> simp_all
     have hxb := usize_val_le_max x
+    have hqle : x.val / d.val ≤ x.val / 2 := Nat.div_le_div_left hdge2 (by omega)
     have h1v : (1#usize : Usize).val = 1 := by decide
     have hmax_eq : UScalar.max UScalarTy.Usize = Usize.max := by
       simp only [UScalar.max, Usize.max, UScalarTy.numBits, Usize.numBits]
@@ -139,13 +158,19 @@ private lemma div_ceil_64_val {x q : Usize}
       rw [hmax_eq, hqval, h1v]; omega
     have hsp := UScalar.add_spec (x := quot) (y := 1#usize) hsum
     rw [h, WP.spec_ok] at hsp
-    have hrv : rem.val ≠ 0 := by
-      intro h0
-      apply hz
-      apply UScalar.eq_of_val_eq
-      have : (0#usize : Usize).val = 0 := by decide
+    have hx : x.val + d.val - 1 = (x.val % d.val - 1) + d.val * (x.val / d.val + 1) := by
+      have : d.val * (x.val / d.val + 1) = d.val * (x.val / d.val) + d.val := Nat.mul_succ _ _
       omega
-    omega
+    rw [hx, Nat.add_mul_div_left _ _ hdpos, Nat.div_eq_of_lt (by omega)]
+    exact ⟨hdpos, by omega⟩
+
+private lemma div_ceil_64_val {x q : Usize}
+    (h : core.num.Usize.div_ceil x 64#usize = ok q) :
+    q.val = (x.val + 63) / 64 := by
+  have h64 : (64#usize : Usize).val = 64 := by decide
+  have ⟨_, hq⟩ := div_ceil_val h
+  rw [h64] at hq
+  omega
 
 private lemma range_next_usize_exists (iter : core.ops.range.Range Usize) :
     ∃ p, core.iter.range.IteratorRange.next core.iter.range.StepUsize iter = ok p := by
@@ -250,13 +275,13 @@ private lemma extendLoop_map_range_len_eq {F B : Type}
   cases Result.ok_injective hres'
   exact hlen
 
-/-- `Cache.new` establishes `CacheLayoutOK` (empty `parked` map and exact `div_ceil` counts). -/
-theorem cache_new_layoutOK {T : Type} {image : alloc.sync.Arc flat.Image} {len : Usize}
+/-- `Cache.new_empty` establishes empty `parked` and super-block count over `num_pages`. -/
+theorem cache_new_empty_layoutOK {T : Type} {image : alloc.sync.Arc flat.Image} {len num_pages : Usize}
     {c : storage.page_cache.Cache T}
-    (h : storage.page_cache.Cache.new T image len = ok c) :
-    CacheLayoutOK c := by
-  unfold storage.page_cache.Cache.new at h
-  obtain ⟨num_pages, hnp, h⟩ := bind_eq_ok h
+    (h : storage.page_cache.Cache.new_empty T image len num_pages = ok c) :
+    CacheEmptyParked c ∧ c.image = image ∧ c.len = len ∧ c.num_pages = num_pages ∧
+      c.cache.val.length = (num_pages.val + 63) / 64 := by
+  unfold storage.page_cache.Cache.new_empty at h
   obtain ⟨num_super, hns, h⟩ := bind_eq_ok h
   obtain ⟨vd, _, h⟩ := bind_eq_ok h
   obtain ⟨vd1, _, h⟩ := bind_eq_ok h
@@ -265,9 +290,6 @@ theorem cache_new_layoutOK {T : Type} {image : alloc.sync.Arc flat.Image} {len :
   obtain ⟨m1, hm1, h⟩ := bind_eq_ok h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  have hnp_val : num_pages.val = (len.val + 63) / 64 := by
-    unfold storage.page_cache.PAGE at hnp
-    exact div_ceil_64_val hnp
   have hns_val : num_super.val = (num_pages.val + 63) / 64 := by
     unfold storage.page_cache.SUPER_PAGES at hns
     exact div_ceil_64_val hns
@@ -291,9 +313,9 @@ theorem cache_new_layoutOK {T : Type} {image : alloc.sync.Arc flat.Image} {len :
     have hnew : (alloc.vec.Vec.new
       (std.sync.once_lock.OnceLock (Slice (std.sync.once_lock.OnceLock (Slice T))))).val.length = 0 := rfl
     have hv_len := extendLoop_map_range_len_eq
-      (storage.page_cache.Cache.new.closure.Insts.CoreOpsFunctionFnMutTupleUsizeOnceLockBoxSliceOnceLockBoxSlice T)
+      (storage.page_cache.Cache.new_empty.closure.Insts.CoreOpsFunctionFnMutTupleUsizeOnceLockBoxSliceOnceLockBoxSlice T)
       (fun _ _ => ⟨⟨0⟩, (), by
-        simp [storage.page_cache.Cache.new.closure.Insts.CoreOpsFunctionFnMutTupleUsizeOnceLockBoxSliceOnceLockBoxSlice.call_mut,
+        simp [storage.page_cache.Cache.new_empty.closure.Insts.CoreOpsFunctionFnMutTupleUsizeOnceLockBoxSliceOnceLockBoxSlice.call_mut,
           std.sync.once_lock.OnceLock.new.eq_source, std.sync.once_lock.OnceLock.new.source]⟩)
       { start := 0#usize, «end» := num_super } () (.new _) v
       (by
@@ -303,19 +325,32 @@ theorem cache_new_layoutOK {T : Type} {image : alloc.sync.Arc flat.Image} {len :
     rw [hv_len]
     change (alloc.vec.Vec.new _).val.length + (num_super.val - (0#usize : Usize).val) = num_super.val
     rw [hnew, h0]; omega
-  exact ⟨hm_parked, hnp_val, by rw [hs_len, hns_val]⟩
+  exact ⟨hm_parked, rfl, rfl, rfl, by rw [hs_len, hns_val]⟩
 
-/-- `Pages.new` establishes `CacheLayoutOK` on its underlying `Cache`. -/
+/-- `Cache.new` establishes `CacheLayoutOK` (empty `parked` map and exact `div_ceil` counts) at `inst.PAGE`. -/
+theorem cache_new_layoutOK {T : Type} (inst : storage.PageRecord T)
+    {image : alloc.sync.Arc flat.Image} {len : Usize}
+    {c : storage.page_cache.Cache T}
+    (h : storage.page_cache.Cache.new inst image len = ok c) :
+    ∃ pageLen : Usize, inst.PAGE = ok pageLen ∧ 0 < pageLen.val ∧ CacheLayoutOK pageLen.val c := by
+  unfold storage.page_cache.Cache.new at h
+  obtain ⟨pageLen, hpage, h⟩ := bind_eq_ok h
+  obtain ⟨num_pages, hnp, h⟩ := bind_eq_ok h
+  obtain ⟨hpos, hnp_val⟩ := div_ceil_val hnp
+  obtain ⟨hpark, _, hlen, hnp_eq, hsup⟩ := cache_new_empty_layoutOK h
+  exact ⟨pageLen, hpage, hpos, ⟨hpark, by rw [hnp_eq, hlen, hnp_val], by rw [hnp_eq, hsup]⟩⟩
+
+/-- `Pages.new` establishes `CacheLayoutOK` on its underlying `Cache` at `inst.PAGE`. -/
 theorem pages_new_layoutOK {T : Type} (inst : storage.PageRecord T)
     {image : alloc.sync.Arc flat.Image} {len : Usize}
     {p : storage.page_cache.Pages T}
     (h : storage.page_cache.Pages.new inst image len = ok p) :
-    CacheLayoutOK p.cache := by
+    ∃ pageLen : Usize, inst.PAGE = ok pageLen ∧ 0 < pageLen.val ∧ CacheLayoutOK pageLen.val p.cache := by
   unfold storage.page_cache.Pages.new at h
   obtain ⟨c, hc, h⟩ := bind_eq_ok h
   simp only [lift, alloc.sync.Arc.new, bind_ok] at h
   cases Result.ok_injective h
-  exact cache_new_layoutOK hc
+  exact cache_new_layoutOK inst hc
 
 /-- Soundness of `Cache.decode_page_loop`: every entry appended beyond `acc` was produced by
 `PageRecord.decode` on the corresponding range index. -/
@@ -460,11 +495,12 @@ private lemma vec_with_capacity_val {T : Type} (n : Usize) :
 /-- Soundness of `Cache.decode_page` under an empty initial `parked` map: every element in the
 returned page slice comes from `PageRecord.decode` on the backing image. -/
 theorem cache_decode_page_sound {T : Type} (inst : storage.PageRecord T)
-    {c : storage.page_cache.Cache T} {page : Usize} {values : Slice T}
+    {c : storage.page_cache.Cache T} {page pageLen : Usize} {values : Slice T}
+    (hpage : inst.PAGE = ok pageLen)
     (hparked : CacheEmptyParked c)
     (h : storage.page_cache.Cache.decode_page inst c page = ok values) :
     ∀ k x, values.val[k]? = some x →
-      ∃ idx : Usize, idx.val = (Usize.wrapping_mul page storage.page_cache.PAGE).val + k ∧
+      ∃ idx : Usize, idx.val = (Usize.wrapping_mul page pageLen).val + k ∧
         inst.decode c.image idx = ok x := by
   unfold storage.page_cache.Cache.decode_page at h
   obtain ⟨r, hr, h⟩ := bind_eq_ok h
@@ -477,7 +513,8 @@ theorem cache_decode_page_sound {T : Type} (inst : storage.PageRecord T)
   obtain ⟨⟨parked, hm⟩, hrem, h⟩ := bind_eq_ok h
   rw [hashmap_remove_empty _ _ _ _ _ _ _ _ hparked] at hrem
   cases Result.ok_injective hrem
-  simp only [storage.page_cache.unlock.eq_source, storage.page_cache.unlock.source, core.mem.drop, bind_ok, lift] at h
+  simp only [storage.page_cache.unlock.eq_source, storage.page_cache.unlock.source, core.mem.drop, bind_ok, lift,
+    hpage] at h
   obtain ⟨values1, hloop, h⟩ := bind_eq_ok h
   simp only [alloc.vec.Vec.into_boxed_slice, bind_ok] at h
   obtain ⟨bytes, _, h⟩ := bind_eq_ok h
@@ -493,38 +530,36 @@ theorem cache_decode_page_sound {T : Type} (inst : storage.PageRecord T)
 
 /-- Completeness of `Cache.decode_page` under an empty initial `parked` map. -/
 theorem cache_decode_page_complete {T : Type} (inst : storage.PageRecord T)
-    {c : storage.page_cache.Cache T} {page : Usize} {f : Nat → T}
+    {c : storage.page_cache.Cache T} {page pageLen : Usize} {f : Nat → T}
+    (hpage : inst.PAGE = ok pageLen)
     (hparked : CacheEmptyParked c)
-    (hrep : page.val * 64 + 64 ≤ Usize.max)
-    (hdec : ∀ idx : Usize, page.val * 64 ≤ idx.val →
-      idx.val < min (page.val * 64 + 64) c.len.val →
+    (hrep : page.val * pageLen.val + pageLen.val ≤ Usize.max)
+    (hdec : ∀ idx : Usize, page.val * pageLen.val ≤ idx.val →
+      idx.val < min (page.val * pageLen.val + pageLen.val) c.len.val →
       inst.decode c.image idx = ok (f idx.val))
     (hbytes : ∀ s : Slice T, (∀ x ∈ s.val, ∃ idx, inst.decode c.image idx = ok x) →
       ∃ b, inst.decoded_bytes s = ok b) :
     ∃ values, storage.page_cache.Cache.decode_page inst c page = ok values ∧
-      values.val = (List.range (min (page.val * 64 + 64) c.len.val - page.val * 64)).map
-        (fun j => f (page.val * 64 + j)) := by
-  have hpage_val : storage.page_cache.PAGE.val = 64 := page_val
-  have hstart : (Usize.wrapping_mul page storage.page_cache.PAGE).val = page.val * 64 := by
-    rw [usize_wrapping_mul_val page storage.page_cache.PAGE (by rw [hpage_val]; omega), hpage_val]
-  have hadd : (Usize.wrapping_add (Usize.wrapping_mul page storage.page_cache.PAGE)
-      storage.page_cache.PAGE).val = page.val * 64 + 64 := by
-    rw [usize_wrapping_add_val _ _ (by rw [hstart, hpage_val]; omega), hstart, hpage_val]
+      values.val = (List.range (min (page.val * pageLen.val + pageLen.val) c.len.val - page.val * pageLen.val)).map
+        (fun j => f (page.val * pageLen.val + j)) := by
+  have hstart : (Usize.wrapping_mul page pageLen).val = page.val * pageLen.val :=
+    usize_wrapping_mul_val page pageLen (by omega)
+  have hadd : (Usize.wrapping_add (Usize.wrapping_mul page pageLen) pageLen).val =
+      page.val * pageLen.val + pageLen.val := by
+    rw [usize_wrapping_add_val _ _ (by rw [hstart]; omega), hstart]
   have hend : (core.cmp.impls.OrdUsize.min
-      (Usize.wrapping_add (Usize.wrapping_mul page storage.page_cache.PAGE)
-        storage.page_cache.PAGE) c.len).val = min (page.val * 64 + 64) c.len.val := by
+      (Usize.wrapping_add (Usize.wrapping_mul page pageLen) pageLen) c.len).val =
+      min (page.val * pageLen.val + pageLen.val) c.len.val := by
     rw [usize_min_val, hadd]
   let capArg := Usize.wrapping_sub
     (core.cmp.impls.OrdUsize.min
-      (Usize.wrapping_add (Usize.wrapping_mul page storage.page_cache.PAGE)
-        storage.page_cache.PAGE) c.len)
-    (Usize.wrapping_mul page storage.page_cache.PAGE)
+      (Usize.wrapping_add (Usize.wrapping_mul page pageLen) pageLen) c.len)
+    (Usize.wrapping_mul page pageLen)
   have hcap0 : (alloc.vec.Vec.with_capacity T capArg).val = [] := vec_with_capacity_val capArg
   obtain ⟨values1, hloop, hval⟩ := decode_page_loop_complete inst
-    { start := Usize.wrapping_mul page storage.page_cache.PAGE,
+    { start := Usize.wrapping_mul page pageLen,
       «end» := core.cmp.impls.OrdUsize.min
-        (Usize.wrapping_add (Usize.wrapping_mul page storage.page_cache.PAGE)
-          storage.page_cache.PAGE) c.len }
+        (Usize.wrapping_add (Usize.wrapping_mul page pageLen) pageLen) c.len }
     c (alloc.vec.Vec.with_capacity T capArg) f
     (by
       have hlen0 : (alloc.vec.Vec.with_capacity T capArg).val.length = 0 := by
@@ -532,8 +567,8 @@ theorem cache_decode_page_complete {T : Type} (inst : storage.PageRecord T)
       change (alloc.vec.Vec.with_capacity T capArg).val.length + (_ - _) ≤ Usize.max
       rw [hlen0, hstart, hend]; omega)
     (fun idx hlo hhi => hdec idx (by rw [← hstart]; exact hlo) (by rw [← hend]; exact hhi))
-  have hvals : values1.val = (List.range (min (page.val * 64 + 64) c.len.val - page.val * 64)).map
-      (fun j => f (page.val * 64 + j)) := by
+  have hvals : values1.val = (List.range (min (page.val * pageLen.val + pageLen.val) c.len.val - page.val * pageLen.val)).map
+      (fun j => f (page.val * pageLen.val + j)) := by
     rw [hval, hcap0, List.nil_append, hstart, hend]
   obtain ⟨bytes, hbytes_eq⟩ := hbytes values1.slice (by
     intro x hx
@@ -541,9 +576,9 @@ theorem cache_decode_page_complete {T : Type} (inst : storage.PageRecord T)
     rw [hvals, List.mem_map] at hx'
     obtain ⟨j, hj, rfl⟩ := hx'
     rw [List.mem_range] at hj
-    have hb : page.val * 64 + j ≤ Usize.max := by omega
-    refine ⟨Usize.ofNatCore (page.val * 64 + j) (Nat.lt_of_le_of_lt hb usize_max_lt_pow), ?_⟩
-    have := hdec (Usize.ofNatCore (page.val * 64 + j) (Nat.lt_of_le_of_lt hb usize_max_lt_pow))
+    have hb : page.val * pageLen.val + j ≤ Usize.max := by omega
+    refine ⟨Usize.ofNatCore (page.val * pageLen.val + j) (Nat.lt_of_le_of_lt hb usize_max_lt_pow), ?_⟩
+    have := hdec (Usize.ofNatCore (page.val * pageLen.val + j) (Nat.lt_of_le_of_lt hb usize_max_lt_pow))
       (by simp) (by simp; omega)
     simpa using this)
   refine ⟨values1.slice, ?_, ?_⟩
@@ -556,7 +591,7 @@ theorem cache_decode_page_complete {T : Type} (inst : storage.PageRecord T)
       std.sync.poison.mutex.MutexGuard.Insts.CoreOpsDerefDerefMut.deref_mut,
       storage.page_cache.unlock.eq_source, storage.page_cache.unlock.source, core.mem.drop, lift,
       alloc.vec.Vec.into_boxed_slice, alloc.collections.vec_deque.VecDeque.push_back,
-      hrem]
+      hrem, hpage]
     dsimp only [capArg] at hloop
     rw [hloop, bind_ok, hbytes_eq, bind_ok]
   · exact hvals
@@ -571,6 +606,7 @@ theorem pages_get_eq_decode {T : Type} (inst : storage.PageRecord T)
     inst.decode p.cache.image i = ok v := by
   unfold storage.page_cache.Pages.get storage.page_cache.Cache.get at hget
   simp only [lift, alloc.sync.Arc.deref, bind_ok] at hget
+  obtain ⟨pageLen, hpageLen, hget⟩ := bind_eq_ok hget
   obtain ⟨page, hpage, hget⟩ := bind_eq_ok hget
   obtain ⟨super_idx, _, hget⟩ := bind_eq_ok hget
   obtain ⟨sub_idx, _, hget⟩ := bind_eq_ok hget
@@ -578,57 +614,66 @@ theorem pages_get_eq_decode {T : Type} (inst : storage.PageRecord T)
   obtain ⟨sub, _, hget⟩ := bind_eq_ok hget
   obtain ⟨ol1, _, hget⟩ := bind_eq_ok hget
   obtain ⟨values, hvalues, hget⟩ := bind_eq_ok hget
+  obtain ⟨pageLen2, hpageLen2, hget⟩ := bind_eq_ok hget
+  rw [hpageLen] at hpageLen2; cases Result.ok_injective hpageLen2
   obtain ⟨rem, hrem, hget⟩ := bind_eq_ok hget
   simp only [std.sync.once_lock.OnceLock.get_or_init.eq_source, std.sync.once_lock.OnceLock.get_or_init.source,
     storage.page_cache.Cache.get.closure_1.Insts.CoreOpsFunctionFnOnceTupleBoxSlice.call_once] at hvalues
-  have hpage_c : storage.page_cache.PAGE.val = 64 := page_val
-  obtain ⟨q, hq, hqval⟩ := usize_div_val i storage.page_cache.PAGE (by rw [hpage_c]; omega)
-  obtain ⟨r, hr, hrval⟩ := usize_mod_val i storage.page_cache.PAGE (by rw [hpage_c]; omega)
+  have hdnz : pageLen.val ≠ 0 := usize_div_ne_zero hpage
+  obtain ⟨q, hq, hqval⟩ := usize_div_val i pageLen hdnz
+  obtain ⟨r, hr, hrval⟩ := usize_mod_val i pageLen hdnz
   rw [hpage] at hq; cases Result.ok_injective hq
   rw [hrem] at hr; cases Result.ok_injective hr
-  rw [hpage_c] at hqval hrval
   have hidx_get : values.val[rem.val]? = some v := by
     obtain ⟨hlt, hv⟩ := slice_index_val hget
     rw [List.getElem?_eq_getElem hlt, hv]
-  obtain ⟨idx, hidx_val, hidx_dec⟩ := cache_decode_page_sound inst hparked hvalues rem.val v hidx_get
-  have hstart : (Usize.wrapping_mul page storage.page_cache.PAGE).val = page.val * 64 := by
-    rw [usize_wrapping_mul_val page storage.page_cache.PAGE (by
-      rw [hpage_c, hqval]
-      have hib := usize_val_le_max i
-      omega), hpage_c]
+  obtain ⟨idx, hidx_val, hidx_dec⟩ := cache_decode_page_sound inst hpageLen hparked hvalues rem.val v hidx_get
+  have hstart : (Usize.wrapping_mul page pageLen).val = page.val * pageLen.val := by
+    apply usize_wrapping_mul_val
+    have hib := usize_val_le_max i
+    have hmul : i.val / pageLen.val * pageLen.val ≤ i.val := Nat.div_mul_le_self i.val pageLen.val
+    rw [hqval]; omega
   have hidx_eq : idx = i := by
     apply UScalar.eq_of_val_eq
     rw [hidx_val, hstart, hqval, hrval]
+    have := Nat.div_add_mod i.val pageLen.val
+    have : i.val / pageLen.val * pageLen.val = pageLen.val * (i.val / pageLen.val) := Nat.mul_comm _ _
     omega
   rwa [hidx_eq] at hidx_dec
 
-/-- Completeness of `Pages.get` matching `PagesHostReads`: when `CacheLayoutOK` holds, `i < len`,
-`page_start + 64` is representable, every index on `i`'s page decodes via `f`, and
+/-- Completeness of `Pages.get` matching `PagesHostReads`: when `CacheLayoutOK` holds at `pageLen`, `i < len`,
+`page_start + pageLen` is representable, every index on `i`'s page decodes via `f`, and
 `PageRecord.decoded_bytes` returns on slices of decoded elements (`decodedBytes_of_decoded`), `Pages.get` returns
 `ok (f i.val)`. -/
 theorem pages_get_of_decode {T : Type} (inst : storage.PageRecord T)
-    {p : storage.page_cache.Pages T} {i : Usize} {f : Nat → T}
-    (hlay : CacheLayoutOK p.cache)
+    {p : storage.page_cache.Pages T} {i pageLen : Usize} {f : Nat → T}
+    (hpageLen : inst.PAGE = ok pageLen)
+    (hpos : 0 < pageLen.val)
+    (hlay : CacheLayoutOK pageLen.val p.cache)
     (hi : i.val < p.cache.len.val)
-    (hrep : (i.val / 64) * 64 + 64 ≤ Usize.max)
-    (hdec : ∀ idx : Usize, (i.val / 64) * 64 ≤ idx.val →
-      idx.val < min ((i.val / 64) * 64 + 64) p.cache.len.val →
+    (hrep : (i.val / pageLen.val) * pageLen.val + pageLen.val ≤ Usize.max)
+    (hdec : ∀ idx : Usize, (i.val / pageLen.val) * pageLen.val ≤ idx.val →
+      idx.val < min ((i.val / pageLen.val) * pageLen.val + pageLen.val) p.cache.len.val →
       inst.decode p.cache.image idx = ok (f idx.val))
     (hbytes : ∀ s : Slice T, (∀ x ∈ s.val, ∃ idx, inst.decode p.cache.image idx = ok x) →
       ∃ b, inst.decoded_bytes s = ok b) :
     storage.page_cache.Pages.get inst p i = ok (f i.val) := by
-  have hpage_c : storage.page_cache.PAGE.val = 64 := page_val
   have hsuper_c : storage.page_cache.SUPER_PAGES.val = 64 := super_pages_val
-  obtain ⟨page, hpage, hpage_val⟩ := usize_div_val i storage.page_cache.PAGE (by rw [hpage_c]; omega)
+  obtain ⟨page, hpage, hpage_val⟩ := usize_div_val i pageLen (by omega)
   obtain ⟨super_idx, hsuper, hsuper_val⟩ :=
     usize_div_val page storage.page_cache.SUPER_PAGES (by rw [hsuper_c]; omega)
   obtain ⟨sub_idx, hsub_idx, hsub_idx_val⟩ :=
     usize_mod_val page storage.page_cache.SUPER_PAGES (by rw [hsuper_c]; omega)
-  obtain ⟨rem, hrem, hrem_val⟩ := usize_mod_val i storage.page_cache.PAGE (by rw [hpage_c]; omega)
-  rw [hpage_c] at hpage_val hrem_val
+  obtain ⟨rem, hrem, hrem_val⟩ := usize_mod_val i pageLen (by omega)
   rw [hsuper_c] at hsuper_val hsub_idx_val
   have hpage_lt : page.val < p.cache.num_pages.val := by
-    rw [hlay.numPages, hpage_val]; omega
+    rw [hlay.numPages, hpage_val]
+    have hdiv : i.val / pageLen.val * pageLen.val ≤ i.val := Nat.div_mul_le_self i.val pageLen.val
+    have hle : (i.val / pageLen.val + 1) * pageLen.val ≤ p.cache.len.val + pageLen.val - 1 := by
+      rw [Nat.succ_mul]; omega
+    have hlt := Nat.div_le_div_right (c := pageLen.val) hle
+    rw [Nat.mul_div_cancel _ hpos] at hlt
+    omega
   have hsuper_lt : super_idx.val < p.cache.cache.val.length := by
     rw [hlay.numSuper, hsuper_val]; omega
   have hol_ok : Slice.index_usize p.cache.cache super_idx =
@@ -677,10 +722,13 @@ theorem pages_get_of_decode {T : Type} (inst : storage.PageRecord T)
   have hol1_ok : Slice.index_usize sub_vec.slice sub_idx =
       ok (sub_vec.slice.val[sub_idx.val]'hsub_idx_lt) := by
     simp [Slice.index_usize, List.getElem?_eq_getElem hsub_idx_lt]
-  obtain ⟨values, hdecode, hvalues_val⟩ := cache_decode_page_complete inst hlay.emptyParked
+  obtain ⟨values, hdecode, hvalues_val⟩ := cache_decode_page_complete inst hpageLen hlay.emptyParked
     (by rw [hpage_val]; exact hrep)
     (fun idx hlo hhi => hdec idx (by rw [← hpage_val]; exact hlo) (by rw [← hpage_val]; exact hhi))
     hbytes
+  have hdm : i.val / pageLen.val * pageLen.val + i.val % pageLen.val = i.val := by
+    rw [Nat.mul_comm]; exact Nat.div_add_mod i.val pageLen.val
+  have hrmlt : i.val % pageLen.val < pageLen.val := Nat.mod_lt i.val hpos
   have hrem_lt : rem.val < values.val.length := by
     rw [hvalues_val, List.length_map, List.length_range, hpage_val, hrem_val]
     omega
@@ -697,7 +745,7 @@ theorem pages_get_of_decode {T : Type} (inst : storage.PageRecord T)
     rw [hget'] at hget
     exact Option.some.inj hget
   unfold storage.page_cache.Pages.get storage.page_cache.Cache.get
-  simp only [lift, alloc.sync.Arc.deref, bind_ok, hpage, hsuper, hsub_idx, hol_ok,
+  simp only [lift, alloc.sync.Arc.deref, bind_ok, hpageLen, hpage, hsuper, hsub_idx, hol_ok,
     std.sync.once_lock.OnceLock.get_or_init.eq_source, std.sync.once_lock.OnceLock.get_or_init.source,
     storage.page_cache.Cache.get.closure.Insts.CoreOpsFunctionFnOnceTupleBoxSliceOnceLockBoxSlice.call_once,
     core.iter.traits.iterator.Iterator.map.default,
@@ -715,8 +763,8 @@ theorem pages_get_of_decode {T : Type} (inst : storage.PageRecord T)
       ok v.slice)
     let ol1 ← Slice.index_usize sub sub_idx
     let values ← storage.page_cache.Cache.decode_page inst p.cache page
-    let i1 ← i % storage.page_cache.PAGE
-    Slice.index_usize values i1) = ok (f i.val)
+    let i3 ← i % pageLen
+    Slice.index_usize values i3) = ok (f i.val)
   rw [hsub_vec]
   simp only [bind_ok, hol1_ok, hdecode, hrem]
   simp [Slice.index_usize, List.getElem?_eq_getElem hrem_lt, hval_at]
@@ -725,12 +773,15 @@ theorem pages_get_of_decode {T : Type} (inst : storage.PageRecord T)
 end is representable, whose page decodes and whose decoded slices have a `decoded_bytes`, returns the record decoded
 at its index. -/
 theorem pages_get_of_decoded {T : Type} (inst : storage.PageRecord T) {p : storage.page_cache.Pages T}
-    {i : Usize} {r : T}
+    {i pageLen : Usize} {r : T}
+    (hpageLen : inst.PAGE = ok pageLen)
+    (hpos : 0 < pageLen.val)
     (hr : inst.decode p.cache.image i = ok r)
-    (hlay : CacheLayoutOK p.cache)
+    (hlay : CacheLayoutOK pageLen.val p.cache)
     (hi : i.val < p.cache.len.val)
-    (hrep : (i.val / 64) * 64 + 64 ≤ Usize.max)
-    (hpage : ∀ idx : Usize, (i.val / 64) * 64 ≤ idx.val → idx.val < min ((i.val / 64) * 64 + 64) p.cache.len.val →
+    (hrep : (i.val / pageLen.val) * pageLen.val + pageLen.val ≤ Usize.max)
+    (hpage : ∀ idx : Usize, (i.val / pageLen.val) * pageLen.val ≤ idx.val →
+      idx.val < min ((i.val / pageLen.val) * pageLen.val + pageLen.val) p.cache.len.val →
       ∃ v, inst.decode p.cache.image idx = ok v)
     (hbytes : ∀ s : Slice T, (∀ x ∈ s.val, ∃ idx, inst.decode p.cache.image idx = ok x) →
       ∃ b, inst.decoded_bytes s = ok b) :
@@ -748,7 +799,7 @@ theorem pages_get_of_decoded {T : Type} (inst : storage.PageRecord T) {p : stora
     obtain ⟨idx', hval, hdec'⟩ := Classical.choose_spec hex
     obtain rfl : idx' = idx := UScalar.eq_of_val_eq hval
     exact hdec'
-  have hget := pages_get_of_decode inst hlay hi hrep (fun idx h1 h2 => hf idx (hpage idx h1 h2)) hbytes
+  have hget := pages_get_of_decode inst hpageLen hpos hlay hi hrep (fun idx h1 h2 => hf idx (hpage idx h1 h2)) hbytes
   have hfi : f i.val = r := Result.ok_injective ((hf i ⟨r, hr⟩).symm.trans hr)
   rw [hfi] at hget
   exact hget
@@ -821,24 +872,26 @@ theorem arenaCell_packed_eq_of_some {α : Type} [ArenaRecord α]
 
 /-- Pinning lemma for `arenaCell` on a packed `verified_arena.Arena` prefix:
 when `p.cache` satisfies `CacheLayoutOK` (in particular, empty initial `parked` map as produced by
-`Cache.new`), `i` lies in the packed prefix with `page_start + 64 ≤ Usize.max`, every entry on
+`Cache.new`), `i` lies in the packed prefix with `page_start + pageLen.val ≤ Usize.max`, every entry on
 `i`'s page decodes via `f`, and `ArenaRecord.record.decoded_bytes` returns on slices of decoded elements, `arenaCell a i`
 is pinned to `some (f i)`. -/
 theorem arenaCell_packed_eq_decode {α : Type} [ArenaRecord α]
     {a : verified_arena.Arena α} {fl : storage.Flat α} {p : storage.page_cache.Pages α}
-    {i : Nat} {f : Nat → α}
+    {i : Nat} {pageLen : Usize} {f : Nat → α}
+    (hpageLen : (ArenaRecord.record (α := α)).PAGE = ok pageLen)
+    (hpos : 0 < pageLen.val)
     (hvals : a.base.values.val = [])
     (hflat : a.base.flat = some fl)
     (hpages : fl.pages = some p)
-    (hlay : CacheLayoutOK p.cache)
+    (hlay : CacheLayoutOK pageLen.val p.cache)
     (hlen : a.base.len.val + a.tail.val.length ≤ Usize.max)
     (hi_base : i < a.base.len.val)
     (hi_sealed : i < fl.sealed_len.val)
     (hi_prefix : i < fl.prefix_len.val)
     (hi_cache : i < p.cache.len.val)
-    (hrep : (i / 64) * 64 + 64 ≤ Usize.max)
-    (hdec : ∀ idx : Usize, (i / 64) * 64 ≤ idx.val →
-      idx.val < min ((i / 64) * 64 + 64) p.cache.len.val →
+    (hrep : (i / pageLen.val) * pageLen.val + pageLen.val ≤ Usize.max)
+    (hdec : ∀ idx : Usize, (i / pageLen.val) * pageLen.val ≤ idx.val →
+      idx.val < min ((i / pageLen.val) * pageLen.val + pageLen.val) p.cache.len.val →
       ArenaRecord.record.decode p.cache.image idx = ok (f idx.val))
     (hbytes : ∀ s : Slice α, (∀ x ∈ s.val, ∃ idx, ArenaRecord.record.decode p.cache.image idx = ok x) →
       ∃ b, ArenaRecord.record.decoded_bytes s = ok b) :
@@ -850,7 +903,7 @@ theorem arenaCell_packed_eq_decode {α : Type} [ArenaRecord α]
       (idx := idx) (by simpa [idx] using hi_base) (by simpa [idx] using hi_sealed)
       (by simpa [idx] using hi_prefix)]
     have hpg := pages_get_of_decode ArenaRecord.record (p := p) (i := idx) (f := f)
-      hlay (by simpa [idx] using hi_cache) (by simpa [idx] using hrep)
+      hpageLen hpos hlay (by simpa [idx] using hi_cache) (by simpa [idx] using hrep)
       (by simpa [idx] using hdec) hbytes
     simp [hpg, idx]
   unfold arenaCell

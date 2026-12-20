@@ -826,16 +826,21 @@ private theorem fp_try_view {s : scope_backend.Storage} {e : U32} {nv : scope_ba
   | none => cases Result.ok_injective h
   | some p =>
     simp only [core.option.Option.map,
-      scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once] at h
+      scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeNodeView.call_once] at h
     obtain ⟨view, hv, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    unfold scope_backend.Storage.view_node verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-      verified_arena.Arena.get
-    unfold verified_arena.Arena.try_get at read
-    simp only [lift, bind_ok] at read ⊢
-    simpa only [read, bind_ok, core.option.Option.expect, ofOption] using hv
+    unfold scope_backend.Storage.try_packed_uncached at read
+    obtain ⟨_, _, read⟩ := bind_eq_ok read
+    split at read
+    · cases Result.ok_injective read
+    · obtain ⟨er, her, read⟩ := bind_eq_ok read
+      obtain ⟨pn, hpn, read⟩ := bind_eq_ok read
+      cases Option.some.inj (Result.ok_injective read)
+      unfold scope_backend.Storage.view_node scope_backend.Storage.packed_uncached
+      simpa only [lift, bind_ok, her, hpn] using hv
 
 private theorem fp_nat_view {s : scope_backend.Storage} {e : U32}
+    (hpwf : ArenaWF s.packed)
     (h : scope_backend.Storage.view_node s e = .ok .Nat)
     {v : num_bigint.biguint.BigUint} (read : scope_backend.Storage.nat_literal s e = .ok v) :
     termCell s e.val = some (.Nat v) := by
@@ -848,7 +853,7 @@ private theorem fp_nat_view {s : scope_backend.Storage} {e : U32}
   obtain ⟨n, hn, read⟩ := bind_eq_ok read
   cases Result.ok_injective read
   have packed : arenaCell s.packed e.val = some p := by
-    simpa only [cast_usize_val] using arenaCell_of_index (a := s.packed) hp
+    simpa only [cast_usize_val] using hpwf.arenaCell_of_packed_uncached hp
   have value : arenaCell s.nats p.a.val = some n := by
     simpa only [cast_usize_val] using arenaCell_of_index (a := s.nats) hn
   cases kind : p.kind <;> simp only [kind] at h
@@ -856,6 +861,7 @@ private theorem fp_nat_view {s : scope_backend.Storage} {e : U32}
   all_goals unwind h; cases Result.ok_injective h
 
 private theorem fp_str_view {s : scope_backend.Storage} {e : U32}
+    (hpwf : ArenaWF s.packed)
     (h : scope_backend.Storage.view_node s e = .ok .Str)
     {v : Str} (read : scope_backend.Storage.str_literal s e = .ok v) :
     ∃ text, termCell s e.val = some (.Str text) ∧
@@ -868,7 +874,7 @@ private theorem fp_str_view {s : scope_backend.Storage} {e : U32}
   rw [hp, bind_ok] at read
   obtain ⟨text, htext, read⟩ := bind_eq_ok read
   have packed : arenaCell s.packed e.val = some p := by
-    simpa only [cast_usize_val] using arenaCell_of_index (a := s.packed) hp
+    simpa only [cast_usize_val] using hpwf.arenaCell_of_packed_uncached hp
   have value : arenaCell s.strs p.a.val = some text := by
     simpa only [cast_usize_val] using arenaCell_of_index (a := s.strs) htext
   cases kind : p.kind <;> simp only [kind] at h
@@ -986,7 +992,7 @@ theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t
             peel call as ⟨seed, hs⟩
             peel call as ⟨value, hv⟩
             have sound : ExprFp inp e value :=
-              .bound (view_node_scalar_cell cellView) (by simp only [hs, hv, lift, bind_ok])
+              .bound (view_node_scalar_cell wf.packed cellView) (by simp only [hs, hv, lift, bind_ok])
             unwind call
             exact finish inv sound (by assumption) call
           | Free idx =>
@@ -994,7 +1000,7 @@ theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t
             peel call as ⟨seed, hs⟩
             peel call as ⟨value, hv⟩
             have sound : ExprFp inp e value :=
-              .free (view_node_scalar_cell cellView) (by simp only [hs, hv, lift, bind_ok])
+              .free (view_node_scalar_cell wf.packed cellView) (by simp only [hs, hv, lift, bind_ok])
             unwind call
             exact finish inv sound (by assumption) call
           | «Sort» level =>
@@ -1005,7 +1011,7 @@ theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t
             obtain ⟨okFm, soundL⟩ := fingerprints_level_sound inv hl
             peel call as ⟨value, hv⟩
             have sound : ExprFp inp e value :=
-              .sort (view_node_scalar_cell cellView) soundL (by simp only [hs, hv, bind_ok])
+              .sort (view_node_scalar_cell wf.packed cellView) soundL (by simp only [hs, hv, bind_ok])
             unwind call
             exact finish okFm sound (by assumption) call
           | Const nm empty =>
@@ -1024,7 +1030,7 @@ theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t
               | Ok value =>
                 obtain ⟨ch, init, fpHead, hash, fpArgs⟩ := soundC value rfl
                 have sound : ExprFp inp e value :=
-                  .const (const_view_empty cellView) rfl fpHead hash fpArgs
+                  .const (const_view_empty wf.packed cellView) rfl fpHead hash fpArgs
                 unwind call
                 exact finish okFm sound (by assumption) call
             | false =>
@@ -1056,7 +1062,7 @@ theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t
             peel call as ⟨mid, hm⟩
             peel call as ⟨fb, hb⟩
             peel call as ⟨value, hv⟩
-            have sound : ExprFp inp e value := .app (view_node_spec cellView)
+            have sound : ExprFp inp e value := .app (view_node_spec wf.packed wf.extra cellView)
               (inv.elim_expr (fx_index_some ha)) (inv.elim_expr (fx_index_some hb))
               (by simp only [hs, hm, hv, bind_ok])
             unwind call
@@ -1068,7 +1074,7 @@ theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t
             peel call as ⟨mid, hm⟩
             peel call as ⟨fb, hb⟩
             peel call as ⟨value, hv⟩
-            have sound : ExprFp inp e value := .lam (view_node_spec cellView)
+            have sound : ExprFp inp e value := .lam (view_node_spec wf.packed wf.extra cellView)
               (inv.elim_expr (fx_index_some ha)) (inv.elim_expr (fx_index_some hb))
               (by simp only [hs, hm, hv, bind_ok])
             unwind call
@@ -1080,7 +1086,7 @@ theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t
             peel call as ⟨mid, hm⟩
             peel call as ⟨fb, hb⟩
             peel call as ⟨value, hv⟩
-            have sound : ExprFp inp e value := .pi (view_node_spec cellView)
+            have sound : ExprFp inp e value := .pi (view_node_spec wf.packed wf.extra cellView)
               (inv.elim_expr (fx_index_some ha)) (inv.elim_expr (fx_index_some hb))
               (by simp only [hs, hm, hv, bind_ok])
             unwind call
@@ -1094,7 +1100,7 @@ theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t
             peel call as ⟨mid₂, hm₂⟩
             peel call as ⟨fc, hc⟩
             peel call as ⟨value, hv⟩
-            have sound : ExprFp inp e value := .letE (view_node_spec cellView)
+            have sound : ExprFp inp e value := .letE (view_node_spec wf.packed wf.extra cellView)
               (inv.elim_expr (fx_index_some ha)) (inv.elim_expr (fx_index_some hb))
               (inv.elim_expr (fx_index_some hc)) (by simp only [hs, hm, hm₂, hv, bind_ok])
             unwind call
@@ -1116,7 +1122,7 @@ theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t
               peel call as ⟨fa, ha⟩
               peel call as ⟨value, hv⟩
               have sound : ExprFp inp e value :=
-                .proj (view_node_spec cellView) (soundC ch rfl)
+                .proj (view_node_spec wf.packed wf.extra cellView) (soundC ch rfl)
                   (okFm.elim_expr (fx_index_some ha)) (by simp only [hs, hm, hi, hv, lift, bind_ok])
               unwind call
               exact finish okFm sound (by assumption) call
@@ -1126,7 +1132,7 @@ theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t
             peel call as ⟨n, hn⟩
             peel call as ⟨value, hv⟩
             have sound : ExprFp inp e value :=
-              .nat (fp_nat_view cellView hn) (by simp only [hs, hv, lift, bind_ok, alloc.sync.Arc.deref])
+              .nat (fp_nat_view wf.packed cellView hn) (by simp only [hs, hv, lift, bind_ok, alloc.sync.Arc.deref])
             unwind call
             exact finish inv sound (by assumption) call
           | Str =>
@@ -1135,7 +1141,7 @@ theorem fingerprints_expr_loop_sound {inp : parse.Input} (wf : TermStoreWF inp.t
             peel call as ⟨s, hstr⟩
             peel call as ⟨bytes, hb⟩
             peel call as ⟨value, hv⟩
-            obtain ⟨str, hcell, deref⟩ := fp_str_view cellView hstr
+            obtain ⟨str, hcell, deref⟩ := fp_str_view wf.packed cellView hstr
             have asStr : alloc.string.String.as_str (alloc.sync.Arc.deref str) = .ok s := deref
             have sound : ExprFp inp e value :=
               .str hcell (by simp only [hs, asStr, hb, hv, lift, bind_ok])
