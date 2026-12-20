@@ -6,8 +6,8 @@
 # a path one character longer, its module changed and built again there over the dependency set (as a user's next build
 # does, which derives the set's snapshot and startup caches), and NAME's modules packed (`leap cache pack OUT/LEAN
 # NAME`): FORMAT/manifests/KEY.json.zst and the packs it names under FORMAT/packs/, KEY the key `leap cache key` names
-# for NAME. NAME's manifest is the workspace's top one, which names a pack of what the build derived from the
-# dependency set. OUT/dependencies.tsv lists the other packages the workspace's dependencies are (NAME GIT-URL REV SUBDIR, from the
+# for NAME. NAME's manifest is the workspace's top one, which names what the build derived from the dependency set:
+# the set, and a pack of its kernel image and one of its snapshot. OUT/dependencies.tsv lists the other packages the workspace's dependencies are (NAME GIT-URL REV SUBDIR, from the
 # workspace's manifest), whose archives release/cache-dependency.sh makes, each from a build of its own: this build runs
 # NAME's code, which is trusted for NAME's archive alone. When the server has NAME's archive already, nothing is built
 # and OUT gets the log and dependencies.tsv. A workspace that does not build or pack, whose archive lacks the set's
