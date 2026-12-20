@@ -7054,12 +7054,13 @@ impl<C: Core> Elab<C> {
     /// Whether the Lean caller's current `Core.State` environment hides `n` (for example, after `SavedState.restore`
     /// rolled the caller's environment back past a realization that `hidden_constants` keeps visible in `self.m`).
     pub(in crate::elab) fn core_env_hides(&mut self, n: crate::name::Name) -> bool {
-        if !CORE_STATE_ACTIVE.with(std::cell::Cell::get) || !Meta::<C>::loaded() {
+        if !CORE_STATE_ACTIVE.with(std::cell::Cell::get) || self.is_imported_const(n) || !Meta::<C>::loaded() {
             return false;
         }
         let Some(meta) = Meta::enter(self) else { return false };
         let rt = &meta.rt;
-        let Some(state) = rt.host.core_state() else { return false };
+        let state = rt.host.core_state.borrow();
+        let Some(state) = state.as_ref() else { return false };
         state.borrow().with_value(rt, |st| env::hidden(rt, env::Env::lean(st.env()), n))
     }
 

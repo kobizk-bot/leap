@@ -195,36 +195,32 @@ impl<C: Core> Elab<C> {
         // `realizeConst` keyed on the splitter makes the equations and the splitter.
         let base = self.mk_private_name(m);
         let splitter = self.m.st().names.str(base, "splitter");
-        let r = if self.m.find(splitter).is_some() {
-            if !self.contains_on_branch(splitter) {
-                self.replay_found_realization(splitter);
-            } else if let Some(made) = self.memoized_realization(splitter).map(|r| r.consts.clone()) {
-                self.replayed.extend(made.iter().copied());
-                for &n in made.iter() {
-                    self.restore_held_realization(n);
-                }
+        let mut out = None;
+        let r = self.realize_const(m, splitter, |me| {
+            let eta = me.m.enter_eta_struct(false);
+            let r = me.match_eqns_core(m);
+            me.m.exit_eta_struct(eta);
+            out = Some(r?);
+            Ok(())
+        });
+        let r = match (r, out) {
+            (Ok(()), Some(eqns)) => Ok(eqns),
+            (Ok(()), None) => {
+                let real_exp = self.realization_exporting(m, splitter);
+                let exporting = self.replace_exporting(real_exp);
+                let view = (!real_exp).then(|| self.m.enter_view(false)).flatten();
+                let info_enabled = std::mem::replace(&mut self.info.enabled, false);
+                let hb = self.m.enter_realization_heartbeats();
+                let eta = self.m.enter_eta_struct(false);
+                let r = self.as_realization_of(m, |me| me.with_realization_quot_context(|me| me.match_eqns_existing(m, base, splitter)));
+                self.m.exit_eta_struct(eta);
+                self.m.leave_realization_heartbeats(hb);
+                self.info.enabled = info_enabled;
+                self.m.leave_view(view);
+                self.set_exporting(exporting);
+                r
             }
-            let real_exp = self.realization_exporting(m, splitter);
-            let exporting = self.replace_exporting(real_exp);
-            let view = (!real_exp).then(|| self.m.enter_view(false)).flatten();
-            let info_enabled = std::mem::replace(&mut self.info.enabled, false);
-            let eta = self.m.enter_eta_struct(false);
-            let r = self.as_realization_of(m, |me| me.with_realization_quot_context(|me| me.match_eqns_existing(m, base, splitter)));
-            self.m.exit_eta_struct(eta);
-            self.info.enabled = info_enabled;
-            self.m.leave_view(view);
-            self.set_exporting(exporting);
-            r
-        } else {
-            let mut out = None;
-            self.realize_const(m, splitter, |me| {
-                let eta = me.m.enter_eta_struct(false);
-                let r = me.match_eqns_core(m);
-                me.m.exit_eta_struct(eta);
-                out = Some(r?);
-                Ok(())
-            })?;
-            Ok(out.expect("match_eqns_core produced MatchEqns"))
+            (Err(e), _) => Err(e),
         };
         self.m.set_transparency(old);
         r
@@ -236,9 +232,16 @@ impl<C: Core> Elab<C> {
         let Some(mi) = self.m.info().matchers.get(&m).map(|m| m.to_owned()) else { return err("not a matcher") };
         let n_alts = mi.alt_num_params.len();
         let eqn_names: Vec<Name> = (1..=n_alts).map(|i| self.m.st().names.str(base, &format!("eq_{i}"))).collect();
+        let Some(c) = self.m.find(m).cloned() else { return err("unknown matcher") };
         let (_, alt_infos) = self.match_eqns_types_and_infos(m, &mi)?;
-        let splitter_info = MatcherInfo { alt_infos, ..mi };
-        let Some(splitter_type) = self.m.find(splitter).map(|k| k.ty) else { return err("the splitter was not made") };
+        let splitter_info = MatcherInfo { alt_infos, ..mi.clone() };
+        let np = self.m.n("namedPattern");
+        let splitter_type = if !mi.overlaps.is_empty() || self.mentions_any(c.ty, &[np]) {
+            let Some(ty) = self.m.find(splitter).map(|k| k.ty) else { return err("the splitter was not made") };
+            ty
+        } else {
+            c.ty
+        };
         Ok(MatchEqns { eqn_names, splitter, splitter_info, splitter_type })
     }
 

@@ -577,10 +577,13 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// Lean's `realizeConst` keyed on `key`: `realize` runs with a declaration name generator of its own under `key`,
-    /// re-privatized under this module when private (`withDeclNameForAuxNaming`) and the context's options; unless the branch has `key` already (`realizes`), it
-    /// runs on a branch (`wrapAsyncAsSnapshot`), which forks the caller's generator (`mkChild`), its index moving past
-    /// one. What it logs is reported in a snapshot task of the command's (`realizeAndReport`).
+    /// Lean's `realizeConst` keyed on `key`: if `key` is already on this branch (`!realizes`), returns without running
+    /// `realize` (recording any memoized realization as replayed and restoring held entries); if `key` is off-branch or
+    /// hidden in a rolled-back Lean `Core.State` but already memoized, replays the memoized realization and advances
+    /// `aux_name_idx` without re-running `realize`; otherwise runs `realize` on a branch (`wrapAsyncAsSnapshot`) with
+    /// its own declaration name generator under `key`, re-privatized under this module when private
+    /// (`withDeclNameForAuxNaming`) and the context's options, advancing the caller's generator index by one. What it
+    /// logs is reported in a snapshot task of the command's (`realizeAndReport`).
     pub(in crate::elab) fn realize_const(&mut self, owner: Name, key: Name, realize: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
         if !self.realizes(key) {
             if let Some(made) = self.memoized_realization(key).map(|r| r.consts.clone()) {
