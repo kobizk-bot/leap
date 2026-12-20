@@ -157,8 +157,10 @@ def judge(out, base, merge):
     (out / "summary.md").write_text(summary)
     print(summary, flush=True)
     smoke = (out / "smoke-passed").is_file()
-    changes = "".join(f" · {case} {metric} {(b / a - 1) * 100:+.1f}%"
-                      for case, metric, a, b, _, failed in metrics(samples) if failed or not errors)
+    unstable = {(case, metric) for case, metric, *_ in unsteady(samples)}
+    # With a regression, the steady regressions alone; otherwise every metric.
+    changes = "".join(f" · {case} {metric} {(b / a - 1) * 100:+.1f}%" for case, metric, a, b, _, failed in metrics(samples)
+                      if not errors or (failed and (case, metric) not in unstable))
     # A failed smoke or a steady regression fails; what remains uncertain is the runner's (error); the reason first,
     # as a status keeps only its first 140 characters.
     if not smoke:

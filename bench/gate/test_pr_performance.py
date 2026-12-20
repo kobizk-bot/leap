@@ -102,6 +102,15 @@ class Steadiness(unittest.TestCase):
         self.assertIn("| Inconclusive", summary)
         self.assertEqual(self.judged(samples)["state"], "failure")
 
+    def test_a_failure_names_only_its_steady_regressions(self):
+        samples = rows([700] * 4, [1900, 900, 900, 900])
+        for r in samples:
+            r["merge"]["warm"]["memory"] = 250 * MIB
+        status = self.judged(samples)
+        self.assertEqual(status["state"], "failure")
+        self.assertIn("warm memory", status["description"])
+        self.assertNotIn("edit wall", status["description"])
+
     def test_a_steady_pass_passes(self):
         status = self.judged(rows([700, 710, 690, 705]))
         self.assertEqual(status["state"], "success")
