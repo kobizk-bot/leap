@@ -650,7 +650,7 @@ fn freeze_context<C: Core>(rt: &mut Rt<H<C>>, env: super::Env<'_>, imported: boo
         let current_id = rt.host.exts.module_names.ids.get(current.as_str()).copied();
         let mut changed_project = false;
         if let Some(cid) = current_id {
-            if view.project.iter().any(|(m, _)| *m == cid) {
+            if Some(cid) != view.main_module && view.project.iter().any(|(m, _)| *m == cid) {
                 view.project.retain(|(m, _)| *m != cid);
                 changed_project = true;
             }
@@ -738,9 +738,9 @@ pub(super) fn import_root_environment<C: Core>(rt: &mut Rt<H<C>>, root: Name, na
     root_view.forwarded_exts = None;
     root_view.record_layers = Default::default();
     root_view.layered_bases = Default::default();
-    let (visible, mut project, missing) = view_modules(rt, view);
+    let (visible, project, missing) = view_modules(rt, view);
     let order: Vec<(ModuleId, bool)> = order.iter().map(|(m, private)| (rt.host.exts.intern_module(m), *private)).collect();
-    super::sort_project_by_order(&mut project, &order, &rt.host.exts.module_names.names);
+    let project = super::project_imports(project, &order, &rt.host.exts.module_names.names);
     root_view.visible = Some(visible.into());
     root_view.project = project.into();
     root_view.module_error = missing;
