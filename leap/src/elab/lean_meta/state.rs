@@ -930,7 +930,7 @@ impl<C: Core> Sync<C> {
     /// Forget everything of the declaration.
     pub fn end_declaration(&mut self) {
         debug_assert!(self.runs.is_empty(), "a native simp run's callback context outlives its run");
-        assert!(self.floors.is_empty(), "an active callback floor outlives its declaration");
+        debug_assert!(self.floors.is_empty(), "an active callback floor outlives its declaration");
         self.expr_indices = Default::default();
         self.level_indices = Default::default();
         self.scanned_revision = None;
