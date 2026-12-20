@@ -2639,7 +2639,10 @@ mod redeclaration_tests {
         });
         t.freeze();
         let base = t.checkpoint();
-        let ctx = std::sync::Arc::new(crate::synthetic::Context::LIVE);
+        let mut names: crate::synthetic::Resolutions = [None; crate::synthetic::SPELLINGS.len()];
+        let nat_slot = crate::synthetic::SPELLINGS.iter().position(|&s| s == "Nat").unwrap();
+        names[nat_slot] = Some(nat);
+        let ctx = std::sync::Arc::new(crate::synthetic::Context::new(1, names, None));
         let big_job = Job {
             decl: big_decl,
             value: Some(big_val),

@@ -3531,7 +3531,7 @@ mod tests {
             false,
             false,
         );
-        let base_live = en.s.live_size();
+        let base_live = Store::default().live_size();
         assert_eq!(en.s.nats_bytes, 0);
         assert_eq!(en.s.expected_nats_bytes(), 0);
         assert_eq!(en.s.live_size(), en.s.table_live_size());
