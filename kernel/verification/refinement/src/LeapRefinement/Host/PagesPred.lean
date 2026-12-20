@@ -641,6 +641,7 @@ def CoreResultOK.{u, v} {α : Type u} {ε : Type v} (Q₁ : α → Prop) (Q₂ :
 def ErrorAstOK.{u} {E : Type u} (Q : E → Prop) : error_ast.Error E → Prop
   | .Invalid e => Q e
   | .Unsupported e => Q e
+  | .Internal e => Q e
 
 def FunOK.{u, v} {α : Type u} {β : Type v} (Q₁ : α → Prop) (Q₂ : β → Prop) (f : α → β) : Prop :=
   ∀ a, Q₁ a → Q₂ (f a)
@@ -902,6 +903,7 @@ theorem ErrorAstOK.mono {E : Type} {Q₁ Q₂ : E → Prop} (h : ∀ x, Q₁ x �
     ∀ {e : error_ast.Error E}, ErrorAstOK Q₁ e → ErrorAstOK Q₂ e
   | .Invalid _, hx => h _ hx
   | .Unsupported _, hx => h _ hx
+  | .Internal _, hx => h _ hx
 
 theorem ErrorStorageOK.mono {P Q : PagesPred} (h : PagesPred.Le P Q) {x : error.Storage}
     (hx : ErrorStorageOK P x) : ErrorStorageOK Q x :=

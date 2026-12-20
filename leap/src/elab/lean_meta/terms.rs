@@ -388,6 +388,9 @@ impl<'a> AbstractKeys<'a> {
 
 struct AbstractCtx<'a, 'b> {
     need_mask: u64,
+    /// When true, `known_fvars` is empty and `native_lower_bound == u32::MAX`;
+    /// all uses of both sit behind `!ctx.any_fvar_alt`.
+    any_fvar_alt: bool,
     keys: &'b AbstractKeys<'a>,
     known_fvars: &'b [u32],
     native_lower_bound: u32,
@@ -404,9 +407,18 @@ pub fn abstract_<C: Core>(rt: &mut Rt<H<C>>, e: E, xs: &[E]) -> R<Obj<lean::Expr
     let mut keys: smallvec::SmallVec<[Option<(usize, u64, Ref<'_, lean::Name>)>; 8]> = smallvec::SmallVec::new();
     let mut single = None;
     let mut need_mask: u64 = 0;
+    let has_alts = !rt.host.hs.fvar_alts().is_empty();
+    let mut any_fvar_alt = false;
     if xs.len() == 1 {
         if let Some((k, id)) = variable(rt, xs[0])? {
-            if k == FVAR { need_mask |= 1 << 40; } else { need_mask |= 1 << 41; }
+            if k == FVAR {
+                need_mask |= 1 << 40;
+                if has_alts && rt.host.hs.fvar_alts_of(id).is_some() {
+                    any_fvar_alt = true;
+                }
+            } else {
+                need_mask |= 1 << 41;
+            }
             single = Some((k, id.hash(), id));
         }
     } else {
@@ -414,7 +426,14 @@ pub fn abstract_<C: Core>(rt: &mut Rt<H<C>>, e: E, xs: &[E]) -> R<Obj<lean::Expr
         for &x in xs {
             match variable(rt, x)? {
                 Some((k, id)) => {
-                    if k == FVAR { need_mask |= 1 << 40; } else { need_mask |= 1 << 41; }
+                    if k == FVAR {
+                        need_mask |= 1 << 40;
+                        if has_alts && !any_fvar_alt && rt.host.hs.fvar_alts_of(id).is_some() {
+                            any_fvar_alt = true;
+                        }
+                    } else {
+                        need_mask |= 1 << 41;
+                    }
                     keys.push(Some((k, id.hash(), id)));
                 }
                 None => {
@@ -427,19 +446,22 @@ pub fn abstract_<C: Core>(rt: &mut Rt<H<C>>, e: E, xs: &[E]) -> R<Obj<lean::Expr
         return Ok(e.to_owned());
     }
     // Pre-resolve native FVar IDs (using `u32::MAX` for non-engine entries) and their lower bound once,
-    // so `K_EXPR` handle subtrees without abstracted MVars prune in O(1) or share one `TCache`.
-    let mut known_fvars: smallvec::SmallVec<[u32; 8]> = smallvec::SmallVec::with_capacity(xs.len());
-    for &x in xs {
-        let id = match known_expr(&mut rt.host, x)? {
-            Some(ex) => match rt.elab().m.st_ref().get(ex) {
-                crate::expr::E::FVar(i) => i,
-                _ => u32::MAX,
-            },
-            None => u32::MAX,
-        };
-        known_fvars.push(id);
-    }
-    let native_lower_bound = {
+    // so `K_EXPR` handle subtrees without abstracted MVars (or aliased `fvar_alts`) prune in O(1) or share one `TCache`.
+    let mut known_fvars: smallvec::SmallVec<[u32; 8]> = smallvec::SmallVec::new();
+    let native_lower_bound = if any_fvar_alt {
+        u32::MAX
+    } else {
+        known_fvars.reserve(xs.len());
+        for &x in xs {
+            let id = match known_expr(&mut rt.host, x)? {
+                Some(ex) => match rt.elab().m.st_ref().get(ex) {
+                    crate::expr::E::FVar(i) => i,
+                    _ => u32::MAX,
+                },
+                None => u32::MAX,
+            };
+            known_fvars.push(id);
+        }
         let st = rt.elab().m.st_ref();
         known_fvars.iter().map(|&x| st.fvar_lower_bound(x)).min().unwrap_or(u32::MAX)
     };
@@ -456,6 +478,7 @@ pub fn abstract_<C: Core>(rt: &mut Rt<H<C>>, e: E, xs: &[E]) -> R<Obj<lean::Expr
     let lookup = AbstractKeys { single, keys, index };
     let mut ctx = AbstractCtx {
         need_mask,
+        any_fvar_alt,
         keys: &lookup,
         known_fvars: &known_fvars,
         native_lower_bound,
@@ -540,7 +563,8 @@ fn abstract_go<C: Core>(
         }
         return abstract_go_plain_other(rt, ctx, e, off, root);
     }
-    if let Some((k, _)) = er.external_word()
+    if !ctx.any_fvar_alt
+        && let Some((k, _)) = er.external_word()
         && k & 0xff == super::handles::K_EXPR
         && !rt.host.hs.has_rebound_names()
     {
@@ -659,7 +683,8 @@ fn abstract_go_ext<C: Core>(
     if shared && !ctx.cache.is_empty() && let Some(r) = ctx.cache.get(&key) {
         return Ok(r.clone());
     }
-    if let Some(native) = super::handles::expr_handle(&mut rt.host, er)?
+    if !ctx.any_fvar_alt
+        && let Some(native) = super::handles::expr_handle(&mut rt.host, er)?
         && (ctx.need_mask & (1 << 41) == 0 || !rt.elab().m.st_ref().ex.has_mvar(native))
     {
         let r = rt.elab().m.abstract_fvars_with_cache(
