@@ -33,7 +33,7 @@ git -C "$tree" worktree add --detach "$p" "$producer"
 (cd "$p/leap" && CARGO_TARGET_DIR=/tmp/leap-producer-target cargo build --release && (cd lean-meta && lake build) \
   && LEAP_TOOLCHAIN=$previous ./native.sh /tmp/leap-producer-target/release/leap-elab) > "$out/producer.log" 2>&1
 LEAP_TOOLCHAIN=$previous python3 -B "$tree/bench/file-build/dependencies.py" --producer /tmp/leap-producer-target/release/leap-elab \
-  --deps "$core" "$out/leapmeta" leapmeta > "$out/leapmeta.log" 2>&1
+  --term-elab "$p/bench/term-elab/TermElab.lean" --deps "$core" "$out/leapmeta" leapmeta > "$out/leapmeta.log" 2>&1
 git -C "$tree" worktree remove --force "$p"
 python3 - "$out/leapmeta/summary.json" <<'PY'
 import json, sys

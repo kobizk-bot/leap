@@ -202,12 +202,16 @@ def main():
     parser.add_argument('--producer', type=Path, default=ROOT / 'leap/target/release/leap-elab',
                         help='the leap-elab that builds: a refresh of the toolchain set LEAP_TOOLCHAIN names runs the build of the '
                              'revision that set\'s LeapMeta is of, whose runtime calls that LeapMeta (deps/leap\'s leapmeta-revision)')
+    parser.add_argument('--term-elab', type=Path, default=ROOT / 'bench/term-elab/TermElab.lean',
+                        help='the TermElab.lean used to export stock comparison metadata: a refresh with an older --producer '
+                             'passes that producer\'s own TermElab.lean so the oracle matches the record kinds the producer knows')
     parser.add_argument('--measure', type=Path,
                         help='measure the leap-elab build alone (bench/measured.sh), into PREFIX-K.{peak,pss,wall}, K each run '
                              'of it (a build resumed from its checkpoints runs twice); the steps before it (stock\'s parser '
                              'export) stay outside')
     args = parser.parse_intermixed_args()
     out = args.out.resolve()
+    term_elab = args.term_elab.resolve()
     out.mkdir(parents=True, exist_ok=True)
     inputs = out / 'inputs'
     inputs.mkdir()  # Refuse to mix an existing plan or partial build with a new build.
@@ -237,7 +241,7 @@ def main():
         stock.mkdir()
         export, meta = stock / 'modules', stock / 'meta'
         run([exporter, f'--modules={export}', 'Lean', *targets], env)
-        run([LEAN, '--run', ROOT / 'bench/term-elab/TermElab.lean', 'meta', meta, 'Lean', *targets], env)
+        run([LEAN, '--run', term_elab, 'meta', meta, 'Lean', *targets], env)
         if args.project != 'toolchain':
             parser_bootstrap = args.parser_bootstrap or Path(env.get('LEAP_TOOLCHAIN', SCRATCH / 'deps/ours'))
     elif args.project.removesuffix('-deps') in OWN_PACKAGES and args.project.endswith('-deps'):
@@ -267,7 +271,7 @@ def main():
         stock.mkdir()
         export, meta = stock / 'modules', stock / 'meta'
         run([exporter, f'--modules={export}', 'Lean', *targets], env, LEAPMETA)
-        run([LEAN, '--run', ROOT / 'bench/term-elab/TermElab.lean', 'meta', meta, 'Lean', *targets], env, LEAPMETA)
+        run([LEAN, '--run', term_elab, 'meta', meta, 'Lean', *targets], env, LEAPMETA)
     elif args.project == 'mathlib':
         export, meta = SCRATCH / 'term-elab/mathlib-modules', SCRATCH / 'term-elab/meta'
         if args.modules:
@@ -289,7 +293,7 @@ def main():
         stock.mkdir()
         export, meta = stock / 'modules', stock / 'meta'
         run([exporter, f'--modules={export}', 'Lean', *targets], env, PROJECTS['comppoly'])
-        run([LEAN, '--run', ROOT / 'bench/term-elab/TermElab.lean', 'meta', meta, 'Lean', *targets], env, PROJECTS['comppoly'])
+        run([LEAN, '--run', term_elab, 'meta', meta, 'Lean', *targets], env, PROJECTS['comppoly'])
     names, imports = filter_inputs(export, meta, inputs, targets, include_core_bootstrap=not is_core)
     owners = {}
     checkout = inputs / 'source'
