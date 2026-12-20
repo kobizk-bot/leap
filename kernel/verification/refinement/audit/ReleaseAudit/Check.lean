@@ -1,6 +1,7 @@
 import ReleaseAudit.Dependencies
 import ReleaseAudit.Semantics
 import ReleaseAudit.Boundary
+import ReleaseAudit.ModuleAxioms
 import Lean.Elab.Command
 
 open Lean Meta Elab Command
@@ -18,11 +19,49 @@ def checkTheoremAxioms (name : Name) : CoreM Unit := do
     unless libraryAxioms.contains ax do
       throwError "{name} uses an unlisted axiom: {ax}"
 
+-- A generated equation theorem can appear in several modules. Lean indexes a
+-- name by its first owner, even when it keeps a later declaration's proof.
+private def sharedNames (env : Environment) : NameSet := Id.run do
+  let mut shared : NameSet := {}
+  for mod in env.header.moduleNames, data in env.header.moduleData do
+    for name in data.constNames do
+      if modNameOf env name != mod then shared := shared.insert name
+  return shared
+
+private def theoremAxioms (env : Environment) (mod : Name) (shared : NameSet)
+    (ci : ConstantInfo) : CoreM (Array Name) := do
+  unless shared.contains ci.name do return ← collectAxioms ci.name
+  -- Keep the merged environment's check once, at the name's first owner.
+  let mut result : NameSet := {}
+  if modNameOf env ci.name == mod then
+    for ax in ← collectAxioms ci.name do result := result.insert ax
+  -- Another import can supply the first copy of a dependency as well as of
+  -- the theorem itself. Use the closure computed when this copy was built.
+  if let some idx := env.getModuleIdx? mod then
+    if let some axs := moduleAxioms env idx ci.name then
+      for ax in axs do result := result.insert ax
+      return result.toArray.qsort Name.lt
+  -- A private entry may have no exported summary. Use its own type and proof.
+  for dep in ci.getUsedConstantsAsSet do
+    for ax in ← collectAxioms dep do result := result.insert ax
+  return result.toArray.qsort Name.lt
+
 /-- Report axiom dependencies throughout the refinement libraries, including private helpers. -/
 elab "#audit_library_axioms" : command => do
   let env ← getEnv
-  let proofRoots := #[`SessionTheory, `Model, `ModuleTheory, `LeapRefinement, `Layered]
+  let proofRoots := #[`SessionTheory, `Model, `ModuleTheory, `LeapRefinement, `TransferProofs,
+    `Layered, `ReleaseAudit]
   let auditedRoots := proofRoots ++ #[`Kernel, `KernelModel]
+  let shared := sharedNames env
+  let mut modules : Array (Name × Array ConstantInfo) := #[]
+  for mod in env.header.moduleNames, data in env.header.moduleData do
+    if auditedRoots.contains mod.getRoot then modules := modules.push (mod, data.constants)
+  if auditedRoots.contains env.mainModule.getRoot then
+    let current := env.constants.foldStage2 (fun cs _ ci => cs.push ci) #[]
+    modules := modules.push (env.mainModule, current)
+  -- Lake replays this inventory together with the verdict on a cache hit.
+  let names := modules.map fun (mod, _) => mod.toString (escape := false)
+  logInfo m!"Library axiom audit modules: {(toJson names).compress}"
   let allowed := libraryAxioms.foldl (fun (names : NameSet) ax => names.insert ax) {}
   let mut violations : Array MessageData := #[]
   for ax in libraryAxioms do
@@ -31,35 +70,36 @@ elab "#audit_library_axioms" : command => do
     catch ex =>
       violations := violations.push ex.toMessageData
   let mut count : Nat := 0
-  let mut openTheorems : Array Name := #[]
+  let mut openTheorems : Array (Name × Name) := #[]
   let mut introduced : Array (Name × Name) := #[]
-  let mut unlisted : Array (Name × Array Name) := #[]
-  for (name, ci) in env.constants.toList do
-    let mod := modNameOf env name
-    unless auditedRoots.contains mod.getRoot do continue
-    if ci.isAxiom && proofRoots.contains mod.getRoot then
-      introduced := introduced.push (name, mod)
-    if ci.isTheorem then
-      count := count + 1
-      let axioms ← liftCoreM (collectAxioms name)
-      if axioms.contains ``sorryAx then
-        openTheorems := openTheorems.push name
-      let unexpected := axioms.filter fun ax => ax != ``sorryAx && !allowed.contains ax
-      unless unexpected.isEmpty do
-        unlisted := unlisted.push (name, unexpected)
+  let mut unlisted : Array (Name × Name × Array Name) := #[]
+  for (mod, constants) in modules do
+    for ci in constants do
+      if ci.isAxiom && proofRoots.contains mod.getRoot then
+        introduced := introduced.push (ci.name, mod)
+      if ci.isTheorem then
+        count := count + 1
+        let axioms ← liftCoreM (theoremAxioms env mod shared ci)
+        if axioms.contains ``sorryAx then
+          openTheorems := openTheorems.push (ci.name, mod)
+        let unexpected := axioms.filter fun ax => ax != ``sorryAx && !allowed.contains ax
+        unless unexpected.isEmpty do
+          unlisted := unlisted.push (ci.name, mod, unexpected)
   if count == 0 then throwError "no theorems imported from the refinement libraries"
   for (name, mod) in introduced.qsort (fun a b => Name.lt a.1 b.1) do
     violations := violations.push m!"axiom introduced in proof module {mod}: {name}"
-  for (name, axioms) in unlisted.qsort (fun a b => Name.lt a.1 b.1) do
+  for (name, mod, axioms) in unlisted.qsort (fun a b => Name.lt a.1 b.1) do
     for ax in axioms do
-      violations := violations.push m!"{name} uses an unlisted axiom: {ax}"
+      violations := violations.push m!"{name} uses an unlisted axiom: {ax} (module {mod})"
   -- Report the violations together so the frontend's error limit cannot truncate the audit.
   unless violations.isEmpty do
     logError m!"Library axiom violations:\n{MessageData.joinSep violations.toList (m!"\n")}"
   logInfo m!"Checked {count} refinement theorems against the library axiom boundary."
-  for name in openTheorems.qsort Name.lt do
-    logInfo m!"{name} reaches sorryAx"
-  logInfo m!"{openTheorems.size} refinement theorems reach sorryAx."
+  for (name, mod) in openTheorems.qsort (fun a b => Name.lt a.1 b.1) do
+    logInfo m!"{name} reaches sorryAx (module {mod})"
+  unless openTheorems.isEmpty do
+    throwError "{openTheorems.size} refinement theorems reach sorryAx."
+  logInfo "0 refinement theorems reach sorryAx."
 
 /-- Report telescope binders and track proof-library packages supplied as inputs. Follow
 conjuncts and existential results because a conditional result may take further premises. -/

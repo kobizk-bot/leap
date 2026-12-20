@@ -9,6 +9,9 @@
 - When the disk fills during a build, Leap warns once and skips further optional cache writes. A required write failure stops the build and names the affected path (#197).
 - The CLI and language server clean up temporary directories when a dependency snapshot fails to load or save. `leap cache get` reports snapshot installation failures without panicking.
 - The language server reports startup failures to the editor when a kernel worker dies, a cached module is incomplete, or the server cannot save its dependency set.
+- A kernel image of dependencies is taken only as its own binary made it and only over the dependency set it replays, its modules' artifacts as well as their kernel sections: one of another binary, or of a set whose modules' data or import flags differ, is made again rather than reused, also by the language server.
+- `inst.op_spec` theorems and `reduceBEq`/`reduceOrd` work for `deriving BEq`/`Ord` instances of imported modules.
+- On a full disk, `bundle-programs` and dependency-set writes report the failed path and clean up incomplete copies and temporary sets (#232).
 
 ## 4.36-0.11
 

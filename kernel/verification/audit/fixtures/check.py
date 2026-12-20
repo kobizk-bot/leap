@@ -834,3 +834,56 @@ run_lean_aux_prov(
     prov_table,
     expect_fail=True,
 )
+
+
+# An earlier module can mask a theorem or one of its dependencies. Check
+# both orders of the shared theorem with the clean dependency imported first.
+with tempfile.TemporaryDirectory() as work:
+    root = Path(work)
+    (root / "TransferProofs").mkdir()
+    (root / "Outside").mkdir()
+    env = dict(os.environ, LEAN_PATH=work + os.pathsep + os.environ["LEAN_PATH"])
+    lean = ["lean", "-DmaxHeartbeats=20000", f"--root={root}"]
+    for module, source in {
+        "Outside/Clean": """theorem sharedProof : True := trivial
+theorem sharedDep : True := trivial
+""",
+        "Outside/Bad": """axiom forbiddenDep : True
+theorem sharedDep : True := forbiddenDep
+""",
+        "TransferProofs/A": """import Outside.Bad
+axiom forbiddenProof : True
+theorem sharedProof : True := forbiddenProof
+private theorem privateProof : True := forbiddenProof
+theorem viaDep : True := sharedDep
+""",
+        "TransferProofs/B": "theorem viaDep : True := trivial",
+    }.items():
+        file = root / f"{module}.lean"
+        file.write_text(source)
+        subprocess.run([*lean, "-o", file.with_suffix(".olean"), file], env=env, check=True)
+    file = root / "Check.lean"
+    for first, second in [("A", "B"), ("B", "A")]:
+        file.write_text(f"""import KernelModel
+import Kernel
+import SessionTheory
+import Outside.Clean
+import TransferProofs.{first}
+import TransferProofs.{second}
+import ReleaseAudit.Check
+
+#audit_library_axioms
+""")
+        result = subprocess.run([*lean, file], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        label = f"library-axioms-{first}{second}"
+        (logs / f"{label}.log").write_text(result.stdout)
+        if result.returncode != 1 or result.stdout.count(": error:") != 1:
+            raise SystemExit(f"{label}: expected a single library axiom violation report")
+        for diagnostic in ["axiom introduced in proof module TransferProofs.A: forbiddenProof",
+                           "sharedProof uses an unlisted axiom: forbiddenProof (module TransferProofs.A)",
+                           "privateProof uses an unlisted axiom: forbiddenProof (module TransferProofs.A)",
+                           "viaDep uses an unlisted axiom: forbiddenDep (module TransferProofs.A)"]:
+            if diagnostic not in result.stdout:
+                raise SystemExit(f"{label}: missing expected diagnostic '{diagnostic}'")
+        if "viaDep uses an unlisted axiom: forbiddenDep (module TransferProofs.B)" in result.stdout:
+            raise SystemExit(f"{label}: attributed the dependency to the clean proof")
