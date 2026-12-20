@@ -2481,6 +2481,11 @@ pub struct DepVisibility {
 }
 
 impl DepVisibility {
+    #[inline]
+    pub fn limit(&self) -> usize {
+        self.limit
+    }
+
     /// `(visible_bits, private_bits)` slices over `0..limit` for module `m`, matching `Modules::visible(m)`.
     #[inline]
     pub fn slices(&self, m: u32) -> (&[u64], &[u64]) {

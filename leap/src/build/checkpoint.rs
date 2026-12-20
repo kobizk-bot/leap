@@ -3073,11 +3073,7 @@ impl<'a> Zygote<'a> {
         self.flush_deferred_workspace_kernel();
         let _ = self.cx.e.m.with_live_kernel(|_| Ok(()));
         // Amortize a single `publish_frozen` across multi-module waves when new imports were replayed since the last freeze.
-        if wave.len() >= 2 && self.cx.e.m.kernel_replayed.len() != self.last_frozen_replayed {
-            if self.cx.e.m.with_live_kernel(|k| k.publish_frozen()).is_some_and(|r| r.is_ok()) {
-                self.last_frozen_replayed = self.cx.e.m.kernel_replayed.len();
-            }
-        }
+        self.maybe_publish_frozen(if wave.len() >= 2 { 1 } else { 16 });
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
         let total_demand = self.active_lanes + self.in_flight_repacks.len() + wave.len();
         let threads = if total_demand <= 4 {
@@ -3348,7 +3344,11 @@ impl<'a> Zygote<'a> {
         if installed_elab || installed_kernel {
             self.cx.e.m.st.ex.release_file_pages();
             self.restage_kernel(remaining);
+            if remaining > 0 && !paused {
+                self.maybe_publish_frozen(16);
+            }
         }
+        self.cx.artifacts.clear_dep_vis();
         if installed_elab && remaining > 1 {
             restaged_heap |= self.restage_simp();
             restaged_heap |= self.restage_inst();
@@ -3526,11 +3526,9 @@ impl<'a> Zygote<'a> {
                                 let _ = self.clear_iface_hit_if_exact(k, &item.row);
                             }
                             if install == Install::Installed {
-                                let m = &self.layout.names[k];
+                                let m = self.layout.names[k].clone();
                                 if warm_zygote {
-                                    let boot = self.cx.parser_boot.as_deref().map(|(ex, env)| (ex, env));
-                                    let mut src = crate::parse::parsers::Src::new(&mut self.cx.e, boot);
-                                    self.cx.ps.compile_module(&mut src, &self.cx.export, m);
+                                    self.warm_restored_parsers(&m);
                                 }
                                 if let Some(trace) = &mut self.trace {
                                     let unit = serde_json::json!({"unit": format!("{m}/restore"), "module": m, "stage": "restore",
@@ -5214,6 +5212,21 @@ impl<'a> Zygote<'a> {
             .count()
     }
 
+    /// Publish a fresh `LATEST_FROZEN` snapshot in the kernel worker once at least `min_delta` new
+    /// imports have been replayed since the previous freeze, so bulk installs pay a single freeze
+    /// instead of freezing every 32 modules inside the worker.
+    fn maybe_publish_frozen(&mut self, min_delta: usize) {
+        let replayed = self.cx.e.m.kernel_replayed.len();
+        if replayed < self.last_frozen_replayed {
+            self.last_frozen_replayed = 0;
+        }
+        if replayed.saturating_sub(self.last_frozen_replayed) >= min_delta
+            && self.cx.e.m.with_live_kernel(|k| k.publish_frozen()).is_some_and(|r| r.is_ok())
+        {
+            self.last_frozen_replayed = self.cx.e.m.kernel_replayed.len();
+        }
+    }
+
     pub(super) fn fork_kernel(&mut self, lane: usize, threads: usize) -> Result<Option<(String, crate::kernel::worker::EndpointId)>, String> {
         // Each checker owns a separate term store. On short source files the batches
         // are small, so budget one store per 32 KiB of input, up to the idle cores.
@@ -5228,6 +5241,7 @@ impl<'a> Zygote<'a> {
         if self.pending_kernel_restage.is_some() && std::env::var_os("LEAP_KERNEL_RESTAGE_BYTES").is_some() {
             self.wait_pending_kernel_restage();
         }
+        self.maybe_publish_frozen(16);
         self.cx.e.m.kernel_lane_extra.clear();
         self.kernels += 1;
         let name = format!("leap-kernel-{}-{lane}-{}", std::process::id(), self.kernels);

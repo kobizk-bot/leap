@@ -5042,8 +5042,10 @@ impl Installed {
             }
             if *imports_since_trim >= 32 {
                 *imports_since_trim = 0;
-                release_checking_memory(kernel)?;
-                publish_frozen(kernel, frozen, &mut endpoint.changed, endpoint.replayed_count)?;
+                kernel.input.release_checking_memory().map_err(|e| e.to_string())?;
+                if kernel.input.take_large_checking_release() || endpoint.replayed_count % 256 == 0 {
+                    collect_pages();
+                }
             }
         }
         Ok(())

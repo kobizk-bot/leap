@@ -45,6 +45,9 @@ pub(super) struct Artifacts {
     partial_axioms: Vec<(u32, WireName)>,
     /// Non-partial definitions exported as axioms, grouped by owning module index.
     unexposed_defs: HiddenByModule,
+    /// Lazily computed topological visibility projection over `0..names.len()` for fast bulk partial-axiom filtering;
+    /// cleared once bulk installs finish so it does not persist into forked lanes.
+    dep_vis: std::cell::RefCell<Option<crate::modules::DepVisibility>>,
 }
 
 impl Artifacts {
@@ -93,7 +96,8 @@ impl Artifacts {
         Artifacts { dir, base: set.toolchain_key(), names: layout.names.clone(), deps: layout.deps, dep_end: layout.dep_end, toolchain: set.toolchain_len(),
             dep_artifacts, direct, rank, by_rank, closure_bits: std::cell::RefCell::new(vec![None; n]),
             present: vec![None; n], kernel: vec![None; n], digests, own_self_digests: vec![None; n],
-            baseline_override: vec![false; n], partial_axioms, unexposed_defs }
+            baseline_override: vec![false; n], partial_axioms, unexposed_defs,
+            dep_vis: std::cell::RefCell::new(None) }
     }
 
     /// Drop the per-module graph tables (`names`, `direct`, `rank`, `dep_artifacts`) in a template before forking:
@@ -105,7 +109,14 @@ impl Artifacts {
         self.rank = Vec::new();
         self.by_rank = Vec::new();
         *self.closure_bits.borrow_mut() = Vec::new();
+        *self.dep_vis.borrow_mut() = None;
         self.dep_artifacts = Vec::new();
+    }
+
+    /// Drop the lazily computed topological visibility table after a bulk restore wave so forked lanes
+    /// do not carry its temporary bitsets.
+    pub(super) fn clear_dep_vis(&self) {
+        *self.dep_vis.borrow_mut() = None;
     }
 
     /// The artifacts over `layout`, which extends the layout these are over by modules after the same dependencies,
@@ -249,7 +260,9 @@ impl Artifacts {
     pub(super) fn record_unexposed_defs_list(&mut self, k: usize, defs: Vec<WireName>) -> HiddenNames {
         let names: HiddenNames = defs.into();
         if names.is_empty() {
-            self.unexposed_defs.remove(&(k as u32));
+            if self.unexposed_defs.contains_key(&(k as u32)) {
+                self.unexposed_defs.remove(&(k as u32));
+            }
         } else {
             self.unexposed_defs.insert(k as u32, names.clone());
         }
@@ -388,7 +401,38 @@ impl Artifacts {
     /// included. Every direct import is installed in the kernel.
     pub(super) fn native(&self, k: usize, modules: &crate::modules::Modules) -> NativeModule {
         let (expose_all, expose_private_of) = modules.body_visibility(k as u32);
-        self.native_with(k, module_partial_axioms(&self.partial_axioms, modules, k as u32), expose_all, expose_private_of)
+        let partial_axioms = self.partial_axioms_for(k as u32, modules);
+        self.native_with(k, partial_axioms, expose_all, expose_private_of)
+    }
+
+    fn partial_axioms_for(&self, k: u32, modules: &crate::modules::Modules) -> Vec<(u32, WireName)> {
+        if self.partial_axioms.is_empty() {
+            return Vec::new();
+        }
+        let current = modules.index(modules.name(k)).expect("known module");
+        if !modules.is_module(current) {
+            return Vec::new();
+        }
+        let limit = self.names.len();
+        if (current as usize) < limit && modules.len() >= limit {
+            let mut slot = self.dep_vis.borrow_mut();
+            let dv = slot.get_or_insert_with(|| modules.dep_visibility(limit));
+            if (current as usize) < dv.limit()
+                && self.partial_axioms.iter().all(|&(m, _)| (m as usize) < dv.limit())
+            {
+                let (vis, priv_bits) = dv.slices(current);
+                return self.partial_axioms.iter()
+                    .filter(|&&(m, _)| {
+                        let idx = m as usize;
+                        let w = idx >> 6;
+                        let bit = 1u64 << (idx & 63);
+                        (vis[w] & bit) != 0 && (priv_bits[w] & bit) == 0
+                    })
+                    .cloned()
+                    .collect();
+            }
+        }
+        module_partial_axioms(&self.partial_axioms, modules, k)
     }
 
     /// Rebuild the module descriptor for a saved kernel section. Its direct imports are settled before it is
