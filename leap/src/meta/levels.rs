@@ -53,23 +53,35 @@ impl Meta {
             _ => self.st.lv.max(acc, l),
         }
     }
+    fn check_lmvar_declared(&self, m: u32) -> R<()> {
+        if self.lmvars[m as usize].depth == u32::MAX {
+            let name = self.lmvars[m as usize].order.lean_name;
+            let disp = if name.is_anon() { format!("_u.{m}") } else { self.st.names.display(name) };
+            return super::err(format!("unknown universe metavariable `?{disp}`"));
+        }
+        Ok(())
+    }
     /// `dec l`, assigning a metavariable `?m := ?n + 1` if needed.
     pub fn dec_level(&mut self, l: Level) -> Option<Level> {
+        self.dec_level_r(l).ok().flatten()
+    }
+    fn dec_level_r(&mut self, l: Level) -> R<Option<Level>> {
         let s = self.save();
-        let r = self.dec_aux(l, true);
-        if r.is_none() {
+        let r = self.dec_aux_r(l, true);
+        if !matches!(r, Ok(Some(_))) {
             self.restore(s);
         }
         r
     }
-    fn dec_aux(&mut self, l: Level, can_assign: bool) -> Option<Level> {
-        match self.st.lv.get(l) {
+    fn dec_aux_r(&mut self, l: Level, can_assign: bool) -> R<Option<Level>> {
+        Ok(match self.st.lv.get(l) {
             LNode::Zero | LNode::Param(_) => None,
             LNode::MVar(m) => match self.lassignment(m) {
-                Some(v) => self.dec_aux(v, can_assign),
+                Some(v) => self.dec_aux_r(v, can_assign)?,
                 None => {
+                    self.check_lmvar_declared(m)?;
                     if !self.is_lassignable(m) || !can_assign {
-                        return None;
+                        return Ok(None);
                     }
                     let u = self.new_lmvar();
                     let su = self.st.lv.succ(u);
@@ -79,24 +91,26 @@ impl Meta {
             },
             LNode::Succ(a) => Some(a),
             LNode::Max(a, b) | LNode::IMax(a, b) => {
-                let a = self.dec_aux(a, false)?;
-                let b = self.dec_aux(b, false)?;
+                let Some(a) = self.dec_aux_r(a, false)? else { return Ok(None) };
+                let Some(b) = self.dec_aux_r(b, false)? else { return Ok(None) };
                 Some(self.st.lv.max(a, b))
             }
-        }
+        })
     }
     /// Lean's `solve`.
     fn lsolve(&mut self, u: Level, v: Level) -> R<LB> {
         Ok(match (self.st.lv.get(u), self.st.lv.get(v)) {
             (LNode::MVar(m), _) => {
+                self.check_lmvar_declared(m)?;
                 if !self.is_lassignable(m) {
                     return Ok(LB::Undef);
                 }
-                if let LNode::MVar(m2) = self.st.lv.get(v)
-                    && self.lmvars[m2 as usize].depth > self.lmvars[m as usize].depth
-                {
-                    self.lassign_set(m2, u);
-                    return Ok(LB::True);
+                if let LNode::MVar(m2) = self.st.lv.get(v) {
+                    self.check_lmvar_declared(m2)?;
+                    if self.lmvars[m2 as usize].depth > self.lmvars[m as usize].depth {
+                        self.lassign_set(m2, u);
+                        return Ok(LB::True);
+                    }
                 }
                 if !self.level_occurs(u, v) {
                     self.lassign_set(m, v);
@@ -124,7 +138,7 @@ impl Meta {
                 if matches!(self.st.lv.get(a), LNode::MVar(_)) && self.level_occurs(a, v) {
                     return Ok(LB::Undef);
                 }
-                match self.dec_level(v) {
+                match self.dec_level_r(v)? {
                     Some(v2) => lb(self.is_level_defeq(a, v2)?),
                     None => LB::Undef,
                 }
