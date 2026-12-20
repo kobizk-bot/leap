@@ -3063,7 +3063,7 @@ pub(super) fn build_dep_kernel_image_from_placed(
         None => artifacts.bootstrap_sections(placed, modules),
     };
     prepare_dependency_image(source, key, placed, |staging| {
-        write_dependency_image(staging, sections, None, manifest_meta)
+        write_dependency_image(staging, sections, None, manifest_meta).map_err(build_image_error)
     }).unwrap_or_else(|e| output::fatal("prepare dependency kernel image", e))
 }
 
@@ -3084,22 +3084,27 @@ fn prepare_dependency_image(
     Ok(DependencyImage { lease, sections })
 }
 
+/// A build's recovery loop recognises a lost kernel worker in the panic and restarts it.
+/// The language server has no such loop and reports both kinds of failure to its clients.
+fn build_image_error(error: crate::kernel::worker::BootstrapImageError) -> std::io::Error {
+    use crate::kernel::worker::BootstrapImageError;
+    match error {
+        BootstrapImageError::Kernel(e) => panic!("writing the dependencies' kernel image: {e}"),
+        BootstrapImageError::Write(e) => std::io::Error::other(e),
+    }
+}
+
 fn write_dependency_image(
     staging: &Path,
     sections: crate::kernel::worker::BootstrapSections,
     base: Option<(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>)>,
     manifest_meta: Option<DepManifestMeta>,
-) -> std::io::Result<()> {
+) -> Result<(), crate::kernel::worker::BootstrapImageError> {
     use crate::kernel::worker::{BootstrapImageError, BuildKernel};
-    let mut kernel = BuildKernel::start()
-        .unwrap_or_else(|e| panic!("a kernel worker for the dependencies' kernel image: {e}"));
-    let recorded_order = match kernel.write_bootstrap_image(&staging.join("kernel.image"), sections, base) {
-        Ok(order) => order,
-        Err(BootstrapImageError::Write(e)) => return Err(std::io::Error::other(e)),
-        // Recovery recognises the kernel loss in the worker's panic and restarts it.
-        Err(BootstrapImageError::Kernel(e)) => panic!("writing the dependencies' kernel image: {e}"),
-    };
-    write_snapshot_file(staging.join(KERNEL_SECTIONS_FILE), encode_kernel_sections_pairs(&recorded_order))?;
+    let mut kernel = BuildKernel::start()?;
+    let recorded_order = kernel.write_bootstrap_image(&staging.join("kernel.image"), sections, base)?;
+    write_snapshot_file(staging.join(KERNEL_SECTIONS_FILE), encode_kernel_sections_pairs(&recorded_order))
+        .map_err(|e| BootstrapImageError::Write(e.to_string()))?;
     if let Some((dep_count, entries)) = manifest_meta
         && recorded_order.len() >= dep_count && !output::skip_cache_writes()
     {
@@ -3218,7 +3223,7 @@ fn dependency_image_writer(
     source: &Path,
     placed: &[crate::kernel::worker::SectionAt],
     sections: crate::kernel::worker::BootstrapSections,
-) -> impl FnOnce(&Path) -> std::io::Result<()> + use<> {
+) -> impl FnOnce(&Path) -> Result<(), crate::kernel::worker::BootstrapImageError> + use<> {
     let manifest_meta: Option<DepManifestMeta> =
         set.layers.filter(|l| l.toolchain > 0 && l.toolchain < set.modules.len()).map(|l| {
             let entries = set.modules[l.toolchain..]
@@ -3272,7 +3277,7 @@ fn start_prepare_dependencies(
     let write_image = dependency_image_writer(set, source, &placed, sections);
     let source_bg = source.to_path_buf();
     let bg = std::thread::spawn(move || {
-        prepare_dependency_image(&source_bg, &key, &placed, write_image)
+        prepare_dependency_image(&source_bg, &key, &placed, |staging| write_image(staging).map_err(build_image_error))
             .unwrap_or_else(|e| output::fatal("prepare dependency kernel image", e))
     });
     KernelImagePrep::Building(bg)
@@ -3294,7 +3299,11 @@ pub(super) fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet
         let write_image = dependency_image_writer(set, source, &placed, sections);
         // Return freed startup allocations before the replay worker starts using memory.
         crate::elab::return_freed_memory();
-        write_image(staging)
+        use crate::kernel::worker::BootstrapImageError;
+        write_image(staging).map_err(|e| match e {
+            BootstrapImageError::Kernel(e) => std::io::Error::other(format!("kernel worker: {e}")),
+            BootstrapImageError::Write(e) => std::io::Error::other(e),
+        })
     })
 }
 
@@ -6241,7 +6250,7 @@ mod tests {
         let empty_set = DependencySet::load(&empty_dir);
 
         let base_dir = root.join("base-set");
-        DependencySet::write(&base_dir, &empty_set, &store, &[("M0".into(), h0)], &head, None);
+        DependencySet::write(&base_dir, &empty_set, &store, &[("M0".into(), h0)], &head, None).unwrap();
         let base_set = DependencySet::load(&base_dir);
 
         let ext_set_dir = root.join("ext-set");
@@ -6252,11 +6261,11 @@ mod tests {
             &[("M1".into(), h1)],
             &head,
             Some(Layers { toolchain: 1, base: 1 }),
-        );
+        ).unwrap();
         let ext_set = DependencySet::load(&ext_set_dir);
 
         let full_set_dir = root.join("full-set");
-        DependencySet::write(&full_set_dir, &base_set, &store, &[("M1".into(), h1)], &head, None);
+        DependencySet::write(&full_set_dir, &base_set, &store, &[("M1".into(), h1)], &head, None).unwrap();
         let full_set = DependencySet::load(&full_set_dir);
 
         let ren_set_dir = root.join("ren-set");
@@ -6267,7 +6276,7 @@ mod tests {
             &[("M1".into(), h1_ren)],
             &head,
             Some(Layers { toolchain: 1, base: 1 }),
-        );
+        ).unwrap();
         let ren_set = DependencySet::load(&ren_set_dir);
 
         // Cache roots: cache_ext has base snapshot pre-populated; cache_full is fresh.

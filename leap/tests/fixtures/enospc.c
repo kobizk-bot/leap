@@ -13,6 +13,22 @@
 static int full(const char *path) {
     const char *target = getenv("FULL_PATH");
     if (!target) return 0;
+    if (strcmp(target, "cache-incomplete") == 0) {
+        // A nested build records the failure for the watchdog instead of printing it.
+        if (getenv("LEAP_BUILD_ERROR_SOCKET") && strstr(path, "/lsp-server/") && strstr(path, "/build")) {
+            int fd = open(getenv("LEAP_CACHE_EVICT"), O_CREAT | O_WRONLY | O_APPEND, 0600);
+            const char msg[] = "{\"artifact\":\"0000000000000000000000000000000000000000000000000000000000000000\","
+                "\"module\":\"LeapServer\",\"cause\":\"offline\",\"message\":\"error: the leap cache: LeapServer is offline\"}\n";
+            if (fd < 0 || syscall(SYS_write, fd, msg, sizeof msg - 1) != sizeof msg - 1) _exit(1);
+            _exit(76);
+        }
+        return 0;
+    }
+    if (strcmp(target, "program-set") == 0) {
+        if (!strstr(path, "/lsp-server/") || !strstr(path, "/set.tmp.") || !strstr(path, "/modules.txt")) return 0;
+        errno = ENOSPC;
+        return 1;
+    }
     if (strcmp(target, "lose-worker") == 0) {
         if (strstr(path, ".tmp/kernel.image")) {
             int fd = open(getenv("IMAGE_ATTEMPTS"), O_CREAT | O_EXCL | O_WRONLY, 0600);
