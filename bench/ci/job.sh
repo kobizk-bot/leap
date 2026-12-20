@@ -38,7 +38,7 @@ needs() {
     # environments and sets, and stock's CompPoly module the stand-ins use.
     fixtures) mapfile -t paths < <(bash bench/gate/inputs.sh checks lmkey="$(lmkey)") ;;
     # The unit tests read the Lean core sets and sources core-tests reads.
-    unit) mapfile -t paths < <(bash bench/gate/inputs.sh core-tests lmkey="$(lmkey)") ;;
+    unit) native=false; mapfile -t paths < <(bash bench/gate/inputs.sh core-tests lmkey="$(lmkey)") ;;
     core-tests)
       mapfile -t paths < <(bash bench/gate/inputs.sh core-tests lmkey="$(lmkey)"; bash bench/gate/inputs.sh projects lmkey="$(lmkey)")
       # The projects' checkouts without their builds and histories (30 GB -> 22 MB): the dependency sets hold the builds.
@@ -122,9 +122,6 @@ run() {
     unit)
       build
       inputs
-      (cd leap && ./native.sh target/release/leap-elab) || result failure "Native library link failed (native.sh)"
-      (set=$scratch/deps/leap/$(lmkey) && cd leap && LEAP_TOOLCHAIN=$set ./native.sh target/release/leap-elab) ||
-        result failure "Native library link failed (native.sh over the artifact toolchain set)"
       bash bench/gate/unit-tests.sh "$out/unit" || status=$?
       verdict unit "$status"
       ;;

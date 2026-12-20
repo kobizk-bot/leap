@@ -1727,6 +1727,7 @@ impl<C: Core> Elab<C> {
         if let Err(e) = self.declare_inductive(&block, crate::env::NestedRecursors::Elaborator) {
             // `addDecl` throws the kernel's exception (`KernelException.toMessageData`), from its report in a file
             // build.
+            if self.m.kernel_internal_failure().is_some() { return Err(Ex::error(e)); }
             let report = self.m.take_kernel_report();
             if !report.as_ref().is_some_and(crate::kernel::report::Report::exhausted) {
                 self.add_block_as_axiom(&block)?;

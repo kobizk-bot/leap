@@ -907,7 +907,9 @@ impl<C: Core> Elab<C> {
     ) -> Option<crate::env::Const> {
         use crate::env::{Const, Kind};
         let mut try_axiom = |me: &mut Self, a: &Const| {
+            if me.m.kernel_internal_failure().is_some() { return None }
             if check(me, a).is_ok() { return Some(true) }
+            if me.m.kernel_internal_failure().is_some() { return None }
             (!me.m.take_kernel_report().is_some_and(|r| r.exhausted())).then_some(false)
         };
         if let Some(a) = at_type && try_axiom(self, &a)? {
@@ -956,6 +958,7 @@ impl<C: Core> Elab<C> {
         };
         let axiom = if exhausted { None } else { self.add_as_axiom(&names, at_type, limits) };
         let Some(axiom) = axiom else {
+            if let Some(reason) = self.m.kernel_internal_failure() { return Err(crate::meta::Ex::error(reason)); }
             // addConstAsync commits preliminary information before checking.
             // Nothing from a failed recovery belongs in the module artifact.
             let (c, export) = decls.into_iter().next().expect("singleton declaration");
