@@ -838,3 +838,50 @@ fn do_elaborator_traces_match_stock() {
 fn list_tree_lit_matches_stock_let_tree() {
     check_project(&[("CompPoly", include_str!("../fixtures/list_tree_lit.lean"))]);
 }
+
+/// The type, constructor and recursor are published before compilation. A synchronous
+/// compiler exception stops the remaining constructions. An async task reports its
+/// exception independently of the elaborator building the projections.
+#[test]
+fn compiler_failure_stops_synchronous_inductive_constructions() {
+    let mut source = String::from("import Lean\nopen Lean Elab Command\n");
+    let fields = (0..129).map(|i| format!("  field{i} : UInt64\n")).collect::<String>();
+    for (name, asynchronous) in [("SyncFields", false), ("AsyncFields", true)] {
+        source.push_str(&format!(r#"
+set_option Elab.async {asynchronous}
+/-- error: constructor '{name}.mk' has too many scalar fields -/
+#guard_msgs in
+structure {name} where
+{fields}
+run_cmd do
+  let env ← getEnv
+  let n := `{name}
+  for decl in #[n, n ++ `mk, n ++ `rec] do
+    unless env.contains decl do throwError "missing {{decl}}"
+  for suffix in #[`casesOn, `ctorIdx, `mk.inj, `field0, `field128] do
+    unless env.contains (n ++ suffix) == {asynchronous} do
+      throwError "unexpected visibility of {{n ++ suffix}}"
+"#));
+    }
+    check_project(&[("CompPoly", &source)]);
+}
+
+/// A definition whose compiler raises is in the environment. Its after-compilation
+/// work, including publication of its source range, has not run.
+#[test]
+fn compiler_failure_keeps_the_definition_without_its_range() {
+    check_project(&[("CompPoly", r#"import Lean
+open Lean Elab Command
+set_option Elab.async false
+noncomputable def unavailable (n : Nat) : Nat := n
+/--
+error: failed to compile definition, consider marking it as 'noncomputable' because it depends on 'unavailable', which is 'noncomputable'
+-/
+#guard_msgs in
+def failedCode (n : Nat) : Nat := unavailable n
+run_cmd do
+  unless (← getEnv).contains `failedCode do throwError "definition missing"
+  unless (← findDeclarationRangesCore? `unavailable).isSome do throwError "missing source range"
+  unless (← findDeclarationRangesCore? `failedCode).isNone do throwError "unexpected source range"
+"#)]);
+}
