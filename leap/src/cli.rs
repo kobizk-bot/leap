@@ -3062,6 +3062,8 @@ fn remove_plain_file(path: &Path) {
 /// Sweep abandoned per-invocation `.lake/leap/build-<pid>-<seq>` directories (and their sibling
 /// `.log`/`.targets`/`.lock` files) left by killed or crashed builds, while preserving active builds,
 /// live open-handle processes, symlinks, and the published `.lake/leap/build` directory.
+/// New builds are protected by advisory `.lock` files; the dead-PID fallback for lock-less leftovers
+/// from older binaries assumes a single PID namespace.
 fn sweep_abandoned_build_dirs_in(state: &Path) {
     if !state.is_dir() {
         return;
@@ -13342,11 +13344,12 @@ package dep
         std::fs::write(&active_nested, b"active-staging").unwrap();
 
         // 3. Abandoned lock-protected build directory (unlocked .lock, nested temp file inside).
-        let dead_pid = 999_981u32;
+        // PID above Linux's PID_MAX_LIMIT (4,194,304) can never collide with a live process.
+        let dead_pid = 10_000_011u32;
         assert!(!crate::build::cache::pid_alive(dead_pid));
         let abandoned_locked = state.join(format!("build-{dead_pid}-1"));
         std::fs::create_dir_all(abandoned_locked.join("lanes")).unwrap();
-        std::fs::write(abandoned_locked.join("lanes/kernel-2.image.999982.tmp"), b"stale").unwrap();
+        std::fs::write(abandoned_locked.join("lanes/kernel-2.image.10000012.tmp"), b"stale").unwrap();
         std::fs::write(state.join(format!("build-{dead_pid}-1.lock")), b"").unwrap();
         std::fs::write(state.join(format!("build-{dead_pid}-1.log")), b"log").unwrap();
         std::fs::write(state.join(format!("build-{dead_pid}-1.targets")), b"T\n").unwrap();
@@ -13354,13 +13357,13 @@ package dep
         // 4. Abandoned legacy unlocked build directory (no .lock, dead PID, nested .tmp.<pid>.tmp).
         let abandoned_legacy = state.join(format!("build-{dead_pid}-3"));
         std::fs::create_dir_all(abandoned_legacy.join("lanes")).unwrap();
-        std::fs::write(abandoned_legacy.join("lanes/kernel-4.tmp.999983.tmp"), b"stale-legacy").unwrap();
+        std::fs::write(abandoned_legacy.join("lanes/kernel-4.tmp.10000013.tmp"), b"stale-legacy").unwrap();
         std::fs::write(state.join(format!("build-{dead_pid}-3.log")), b"log").unwrap();
 
         // 5. Legacy unlocked build directory with dead PID whose nested temp file is still held open by a live fd.
         let held_legacy = state.join(format!("build-{dead_pid}-4"));
         std::fs::create_dir_all(held_legacy.join("lanes")).unwrap();
-        let held_file = held_legacy.join("lanes/kernel-5.tmp.999984.tmp");
+        let held_file = held_legacy.join("lanes/kernel-5.tmp.10000014.tmp");
         let held_fd = std::fs::File::create(&held_file).unwrap();
 
         // 6. Symlink `build-<dead>-8` pointing outside `.lake/leap` (must never follow or delete target).

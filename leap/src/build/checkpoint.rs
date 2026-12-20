@@ -1518,10 +1518,7 @@ fn staged_tmp_path(dest: &Path, worker_pid: u32) -> PathBuf {
 
 impl PendingKernelRestage {
     fn cleanup(&self) {
-        let tmp = self.image.with_extension("tmp");
         let _ = fs::remove_file(staged_tmp_path(&self.image, self.worker_pid));
-        let _ = fs::remove_file(staged_tmp_path(&tmp, self.worker_pid));
-        let _ = fs::remove_file(&tmp);
         let _ = fs::remove_file(self.image.with_extension("err"));
         let _ = fs::remove_file(&self.image);
     }
@@ -4462,10 +4459,6 @@ impl<'a> Zygote<'a> {
         let cache_key = ws_kernel_image_key(dep_sections, &key_items);
         let ws_root = super::cache::ws_kernel_root(&cache_source);
         if super::cache::snapshot_complete(&ws_root.join(&cache_key), &cache_key) {
-            return;
-        }
-        if let Err(e) = fs::create_dir_all(&ws_root) {
-            eprintln!("workspace kernel image dir skipped: {e}");
             return;
         }
         let Some(worker_pid) = self.cx.e.m.kernel.as_ref().and_then(|k| k.worker_pid()) else {
@@ -8602,13 +8595,11 @@ mod stand_in_validation_tests {
         let dir = std::env::temp_dir().join(format!("leap-pending-restage-clean-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        let worker_pid = 424242u32;
+        let worker_pid = 10_000_042u32;
         let image = dir.join("kernel-4.image");
         let nested_image_tmp = staged_tmp_path(&image, worker_pid);
-        let outer_tmp = image.with_extension("tmp");
-        let nested_double_tmp = staged_tmp_path(&outer_tmp, worker_pid);
         let err_file = image.with_extension("err");
-        for p in [&image, &nested_image_tmp, &outer_tmp, &nested_double_tmp, &err_file] {
+        for p in [&image, &nested_image_tmp, &err_file] {
             fs::write(p, b"staging").unwrap();
         }
         let pending = PendingKernelRestage {
@@ -8624,7 +8615,7 @@ mod stand_in_validation_tests {
             ws_staging: None,
         };
         pending.cleanup();
-        for p in [&image, &nested_image_tmp, &outer_tmp, &nested_double_tmp, &err_file] {
+        for p in [&image, &nested_image_tmp, &err_file] {
             assert!(!p.exists(), "cleanup must remove {}", p.display());
         }
         let _ = fs::remove_dir_all(&dir);

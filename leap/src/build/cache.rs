@@ -84,7 +84,8 @@ fn lock(file: &File, operation: i32) -> std::io::Result<()> {
 }
 
 fn open_lock(path: &Path) -> std::io::Result<File> {
-    File::options().read(true).write(true).create(true).truncate(false).open(path)
+    use std::os::unix::fs::OpenOptionsExt;
+    File::options().read(true).write(true).create(true).truncate(false).custom_flags(libc::O_NOFOLLOW).open(path)
 }
 
 /// Open and exclusively lock the lock file at `path`, which prune may unlink: a lock taken on a file
@@ -113,7 +114,8 @@ pub(crate) fn lock_exclusive_path(path: &Path, nonblocking: bool) -> std::io::Re
 /// verifying that the locked fd still refers to the live inode at `path`. Returns `Ok(None)` if `path`
 /// does not exist, was replaced/unlinked before locking, or is currently locked by another process.
 pub(crate) fn try_lock_existing_exclusive(path: &Path) -> std::io::Result<Option<ExclusiveLock>> {
-    let file = match File::options().read(true).write(true).open(path) {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = match File::options().read(true).write(true).custom_flags(libc::O_NOFOLLOW).open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
@@ -661,6 +663,9 @@ fn staging_file_pids(name: &str) -> Vec<u32> {
     pids
 }
 
+/// Sweep lock-less legacy `ws-staging-*` files written by older Leap binaries.
+/// Assumes a single PID namespace when checking embedded PIDs; new builds use lock-protected
+/// `.staging/ws-staging-*.d` directories instead.
 fn sweep_legacy_ws_staging_files(ws_root: &Path) {
     let Ok(entries) = fs::read_dir(ws_root) else { return };
     let candidates: Vec<(PathBuf, String)> = entries
@@ -1699,15 +1704,16 @@ mod tests {
 
         // 3. Abandoned lock-protected staging dir from a killed writer (no lock held, nested .tmp inside).
         let staging_root = ws_root.join(".staging");
-        let abandoned_dir = staging_root.join("ws-staging-999998-0-0.d");
-        let abandoned_lock = staging_root.join("ws-staging-999998-0-0.d.lock");
+        let abandoned_dir = staging_root.join("ws-staging-10000001-0-0.d");
+        let abandoned_lock = staging_root.join("ws-staging-10000001-0-0.d.lock");
         fs::create_dir_all(&abandoned_dir).unwrap();
-        fs::write(abandoned_dir.join("kernel-1.image.999999.tmp"), b"abandoned-new").unwrap();
+        fs::write(abandoned_dir.join("kernel-1.image.10000002.tmp"), b"abandoned-new").unwrap();
         fs::write(&abandoned_lock, b"").unwrap();
 
         // 4. Abandoned legacy bare nested staging files from an older killed writer (must be reclaimed).
-        let dead_pid_a = 999_991u32;
-        let dead_pid_b = 999_992u32;
+        // PIDs above Linux's PID_MAX_LIMIT (4,194,304) can never collide with a live process.
+        let dead_pid_a = 10_000_003u32;
+        let dead_pid_b = 10_000_004u32;
         assert!(!pid_alive(dead_pid_a) && !pid_alive(dead_pid_b));
         let legacy_double_tmp = ws_root.join(format!("ws-staging-{dead_pid_a}-1.tmp.{dead_pid_b}.tmp"));
         let legacy_img_tmp = ws_root.join(format!("ws-staging-{dead_pid_a}-2.image.{dead_pid_b}.tmp"));
@@ -1757,5 +1763,16 @@ mod tests {
         assert_eq!(process_holds(&file_path).unwrap(), true);
         drop(f);
         assert_eq!(process_holds(&file_path).unwrap(), false);
+    }
+
+    #[test]
+    fn lock_exclusive_path_rejects_symlink_without_spinning() {
+        let project = Project::new();
+        let target = project.0.join("real.lock");
+        fs::write(&target, b"").unwrap();
+        let link = project.0.join("sym.lock");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let err = lock_exclusive_path(&link, true).err().expect("symlink lock path must fail");
+        assert_eq!(err.raw_os_error(), Some(libc::ELOOP));
     }
 }
