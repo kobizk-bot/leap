@@ -191,7 +191,7 @@ pub(super) fn run<C: Core>(
     match Input::capture(rt, &spec, &action) {
         Ok((input, version, inputs)) => {
             let before = env::State::of(spec.borrow().env());
-            let result = match lane.submit(version, move |e, values| input.run(e, values)) {
+            let result = match lane.submit(rt, version, move |e, values| input.run(e, values)) {
                 Ok(result) => result,
                 Err(reason) => {
                     if std::env::var("LEAP_TEST_LINT_MODE").as_deref() == Ok("worker") {

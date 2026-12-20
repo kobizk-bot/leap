@@ -4493,7 +4493,7 @@ impl LintResults {
                     self.unavailable = true;
                 } else {
                     let lane = self.lane.as_ref().expect("a running reader");
-                    match input.submit(lane, lint.clone()) {
+                    match input.submit(e, lane, lint.clone()) {
                         Ok(reply) => {
                             if self.trace {
                                 eprintln!("linter worker: {}:{}", e.m.st.names.display(e.module), report.cmd_idx);

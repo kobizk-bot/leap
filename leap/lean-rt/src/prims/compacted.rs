@@ -32,6 +32,7 @@ crate::prim! {
     /// next part of `prev`'s image, or the first of a new one at the address `key`'s hash gives; closures only with
     /// `allowClosures`.
     pub(crate) fn save(rt, _t: Erased, fname: Ref, key: Ref, data: Ref, deps: Ref, prev: Obj<Opt<Any>>, allow_closures: u8, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         let (resolved_path, _) = rt.io.resolve_path(std::path::Path::new(fname.str()));
         let path = resolved_path.display().to_string();
         let compactor: Obj<External<CompactorObj>> = match prev.borrow().get() {

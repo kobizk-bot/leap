@@ -2541,6 +2541,7 @@ initialize addLinter observingLinter
 "#;
     let body = r#"import Aeneas
 open Lean Elab Command
+initialize localObserved : IO.Ref Nat ← IO.mkRef 0
 def earlier := 10
 section
 theorem checked : earlier = 10 := by rfl

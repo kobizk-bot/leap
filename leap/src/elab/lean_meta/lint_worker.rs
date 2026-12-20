@@ -158,10 +158,11 @@ impl Reply {
 }
 
 impl Input {
-    pub(crate) fn submit(self, lane: &Lane, pending: PendingCommandLint) -> Result<Reply> {
+    pub(crate) fn submit(self, e: &mut Elab<Native>, lane: &Lane, pending: PendingCommandLint) -> Result<Reply> {
+        let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
         let info = pending.info;
         let frame = pending.frame;
-        let result = lane.submit(self.version, move |e, values| {
+        let result = lane.submit(&mut layer.rt, self.version, move |e, values| {
             let task_logs = self.task_logs.into_iter().map(|(lean_before, log)| {
                 Ok(crate::elab::TaskLog { lean_before, log: log.read(&values)? })
             }).collect::<Result<_>>()?;

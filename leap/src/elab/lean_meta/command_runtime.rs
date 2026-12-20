@@ -162,7 +162,7 @@ struct Reader {
 }
 
 pub(crate) struct Lane {
-    worker: CommandWorker<Reader>,
+    worker: Option<CommandWorker<Reader>>,
     shared_refs: Arc<lean_rt::interp::SharedRefState>,
 }
 
@@ -190,6 +190,9 @@ impl Version {
         let image = env::reader::Image::capture(rt, roots)?;
         Ok(Self { environment, image, observe: rt.io.is_observing_active(),
             initialized_images: Arc::clone(&rt.host.initialized_images) })
+    }
+    fn register_local_initialized<C: Core>(&self, rt: &mut lean_rt::interp::Rt<MetaHost<C>>) -> Result<(), String> {
+        self.image.register_local_initialized(rt)
     }
 }
 
@@ -251,15 +254,29 @@ impl Lane {
             let mut layer = Meta::<NativeMeta>::enter(e).ok_or("no command runtime")?;
             layer.rt.set_shared_refs(Arc::clone(&shared_refs), lean_rt::interp::SharedRefRole::Owner);
         }
-        Ok(Self { worker, shared_refs })
+        Ok(Self { worker: Some(worker), shared_refs })
     }
 
-    pub(super) fn submit<T: Send + 'static>(
+    pub(super) fn submit<C: Core, T: Send + 'static>(
         &self,
+        rt: &mut lean_rt::interp::Rt<MetaHost<C>>,
         input: Version,
         work: impl FnOnce(&mut Elab<NativeMeta>, Vec<Obj>) -> Result<T, String> + Send + 'static,
     ) -> Result<Reply<T>, String> {
-        self.worker.submit(move |reader| reader.run(input, work)).map(Reply)
+        input.register_local_initialized(rt)?;
+        self.worker.as_ref().expect("live command reader").submit(move |reader| reader.run(input, work)).map(Reply)
+    }
+}
+
+impl Drop for Lane {
+    fn drop(&mut self) {
+        let mut layer = Meta::<NativeMeta>::enter_alone().expect("owner command runtime");
+        let active = layer.rt.tasks.is_active();
+        layer.rt.tasks.set_active(false);
+        self.shared_refs.retire_and_wait();
+        drop(self.worker.take());
+        layer.rt.clear_shared_refs();
+        layer.rt.tasks.set_active(active);
     }
 }
 

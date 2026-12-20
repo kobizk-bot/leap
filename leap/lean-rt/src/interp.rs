@@ -1355,7 +1355,7 @@ impl SharedRefState {
         if self.retired() { self.quiesced.store(true, std::sync::atomic::Ordering::Release); }
         self.idle.notify_all();
     }
-    fn retire_and_wait(&self) {
+    pub fn retire_and_wait(&self) {
         let mut active = self.active.lock().expect("command reader gate");
         self.retired.store(true, std::sync::atomic::Ordering::Release);
         while *active { active = self.idle.wait(active).expect("command reader gate"); }
@@ -1702,14 +1702,16 @@ impl<H: Host> Rt<H> {
     }
 
     pub fn check_reader_side_effect(&self) -> R<()> {
-        if let Some((_, SharedRefRole::Reader)) = &self.shared_refs {
+        if let Some((state, SharedRefRole::Reader)) = &self.shared_refs {
+            state.retired.store(true, std::sync::atomic::Ordering::Release);
             return trap("command reader performed external IO");
         }
         Ok(())
     }
 
     pub(crate) fn check_shared_ref_read(&self, reference: Ref<'_>) -> R<()> {
-        if let Some((state, SharedRefRole::Reader)) = &self.shared_refs
+        if reference.is_shared_cell()
+            && let Some((state, SharedRefRole::Reader)) = &self.shared_refs
             && state.retired() && state.contains(reference.addr()) {
             return trap("command reader's initialized references changed");
         }
@@ -1717,7 +1719,8 @@ impl<H: Host> Rt<H> {
     }
 
     pub(crate) fn check_shared_ref_write(&mut self, reference: Ref<'_>) -> R<()> {
-        if let Some((state, role)) = &self.shared_refs
+        if reference.is_shared_cell()
+            && let Some((state, role)) = &self.shared_refs
             && !state.quiesced() && state.contains(reference.addr()) {
             match role {
                 SharedRefRole::Reader => {
@@ -1981,6 +1984,7 @@ impl<H: Host> Rt<H> {
             if r.is_scalar() || !seen.insert(r.addr()) { continue; }
             match r.object_kind() {
                 ObjKind::Ref => {
+                    if !r.is_shared_cell() { return Err("an initialized reference is not shared".into()); }
                     cells.insert(r.addr());
                     todo.push(r.read_ref_cell(false));
                 }
@@ -2005,9 +2009,11 @@ impl<H: Host> Rt<H> {
 
     /// Register initialized values from the current module before its declarations enter a reader job.
     pub fn register_local_initialized(&mut self, local: &LocalDecls) -> Result<(), String> {
-        if let Some((state, SharedRefRole::Owner)) = &self.shared_refs {
-            let state = std::sync::Arc::clone(state);
-            let fresh: Vec<_> = {
+        let Some((state, SharedRefRole::Owner)) = &self.shared_refs else {
+            return Err("local initialized values need an owner reader gate".into());
+        };
+        let state = std::sync::Arc::clone(state);
+        let fresh: Vec<_> = {
                 let known = state.registered_roots.lock().expect("command reader roots");
                 local.initialized_roots.iter().filter(|root| !known.contains(&root.borrow().addr())).cloned().collect()
             };
@@ -2019,7 +2025,6 @@ impl<H: Host> Rt<H> {
                 known.insert(addr);
                 self.shared_init_roots.insert(addr, root);
             }
-        }
         Ok(())
     }
 
@@ -5217,8 +5222,9 @@ mod tests {
         root.mark_mt();
         let mut owner = Rt::new(TestHost);
         let state = SharedRefState::new(rustc_hash::FxHashSet::default(), 0);
-        owner.set_shared_refs(std::sync::Arc::clone(&state), SharedRefRole::Owner);
         let local = LocalDecls { initialized_roots: vec![root], ..LocalDecls::default() };
+        assert!(owner.register_local_initialized(&local).is_err());
+        owner.set_shared_refs(std::sync::Arc::clone(&state), SharedRefRole::Owner);
         owner.register_local_initialized(&local).unwrap();
         assert!(state.contains(cell.borrow().addr()));
         owner.register_local_initialized(&local).unwrap();
