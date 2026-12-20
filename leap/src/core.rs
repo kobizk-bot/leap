@@ -1406,9 +1406,7 @@ impl Core for Meta {
             }
             if red_changes {
                 for &(name, status) in reducibility {
-                    if self.info.red.get(&name).copied() != Some(status) {
-                        self.info.red.insert(name, status);
-                    }
+                    self.info.red.insert_if_changed(name, status);
                     self.info.red.add_extra(None, name, status);
                 }
                 self.reducibility_view_changed();
@@ -1435,9 +1433,7 @@ impl Core for Meta {
         }
         let red_before = self.info.red.version();
         for &(name, status) in reducibility {
-            if self.info.red.get(&name).copied() != Some(status) {
-                self.info.red.insert(name, status);
-            }
+            self.info.red.insert_if_changed(name, status);
             self.info.red.add_extra(None, name, status);
         }
         if self.info.red.version() != red_before {

@@ -170,20 +170,26 @@ impl Published {
     #[inline(always)]
     fn child_needs_visit(&self, field: Ref<'_>, images: &mut super::ImageRanges, persistent: &mut super::persistent::Persistent) -> bool {
         if field.is_scalar() { return false; }
-        let fa = field.addr();
-        if images.contains(fa) { return false; }
-        let frc = field.ref_count();
-        if frc != 1 {
-            if frc == 0 && persistent.contains(fa) { return false; }
-            if self.contains_id(field.id()) { return false; }
-        }
-        match field.graph_node() {
-            lean_rt::obj::GraphNode::Leaf => false,
-            lean_rt::obj::GraphNode::Compound(fs) => !fs.is_empty(),
-            lean_rt::obj::GraphNode::Ref | lean_rt::obj::GraphNode::Thunk => frc > 0,
+        let kind_needs = match field.graph_node() {
+            lean_rt::obj::GraphNode::Leaf => return false,
+            lean_rt::obj::GraphNode::Compound(fs) => {
+                if fs.is_empty() { return false; }
+                true
+            }
+            lean_rt::obj::GraphNode::Ref | lean_rt::obj::GraphNode::Thunk => field.ref_count() > 0,
             lean_rt::obj::GraphNode::External => extensions(field) || local_handle(field),
             lean_rt::obj::GraphNode::Promise | lean_rt::obj::GraphNode::Task => true,
+        };
+        if !kind_needs { return false; }
+        let frc = field.ref_count();
+        if frc != 1 {
+            if frc == 0 {
+                let fa = field.addr();
+                if images.contains(fa) || persistent.contains(fa) { return false; }
+            }
+            if self.contains_id(field.id()) { return false; }
         }
+        true
     }
 
     fn immutable_fresh(&mut self, root: Ref<'_>, images: &mut super::ImageRanges, persistent: &mut super::persistent::Persistent) -> bool {
@@ -201,15 +207,7 @@ impl Published {
         images: &mut super::ImageRanges,
         persistent: &mut super::persistent::Persistent,
     ) -> Option<bool> {
-        if o.is_scalar() { return Some(true); }
-        let addr = o.addr();
-        if images.contains(addr) { return Some(true); }
-        let rc = o.ref_count();
-        if rc != 1 {
-            if rc == 0 && persistent.contains(addr) { return Some(true); }
-            if self.contains_id(o.id()) { return Some(true); }
-            if self.unstable.contains(&addr) { return Some(false); }
-        }
+        if o.is_scalar() || images.contains(o.addr()) { return Some(true); }
         let fields = match o.graph_node() {
             lean_rt::obj::GraphNode::Compound(fields) => {
                 if fields.is_empty() { return Some(true); }
@@ -217,6 +215,7 @@ impl Published {
             }
             lean_rt::obj::GraphNode::Leaf => return Some(true),
             lean_rt::obj::GraphNode::Ref | lean_rt::obj::GraphNode::Thunk => {
+                let rc = o.ref_count();
                 return Some(rc <= 0);
             }
             lean_rt::obj::GraphNode::Promise => return Some(false),
@@ -228,6 +227,13 @@ impl Published {
                 return Some(!(extensions(o) || local_handle(o)));
             }
         };
+        let addr = o.addr();
+        let rc = o.ref_count();
+        if rc != 1 {
+            if rc == 0 && persistent.contains(addr) { return Some(true); }
+            if self.contains_id(o.id()) { return Some(true); }
+            if self.unstable.contains(&addr) { return Some(false); }
+        }
         if depth >= 1024 {
             // Preserve any active ancestor path while completing this deep subtree iteratively.
             return Some(self.immutable_fresh_iter(o, is_root, images, persistent));
@@ -319,10 +325,9 @@ impl Published {
                 }
             };
             let addr = o.addr();
-            if images.contains(addr) { continue; }
             let rc = o.ref_count();
             if rc != 1 {
-                if rc == 0 && persistent.contains(addr) { continue; }
+                if rc == 0 && (images.contains(addr) || persistent.contains(addr)) { continue; }
                 if self.contains_id(o.id()) { continue; }
                 if self.unstable.contains(&addr) {
                     if let Some(top) = self.open.last_mut() { *top = false; } else { root_ok = false; }
@@ -373,17 +378,9 @@ impl Published {
         images: &mut super::ImageRanges,
         persistent: &mut super::persistent::Persistent,
     ) -> Option<bool> {
-        if o.same(prior) || o.is_scalar() { return Some(true); }
+        if o.same(prior) || o.is_scalar() || images.contains(o.addr()) { return Some(true); }
         if prior.is_scalar() {
             return self.immutable_fresh_rec(o, is_root, depth, images, persistent);
-        }
-        let addr = o.addr();
-        if images.contains(addr) { return Some(true); }
-        let rc = o.ref_count();
-        if rc != 1 {
-            if rc == 0 && persistent.contains(addr) { return Some(true); }
-            if self.contains_id(o.id()) { return Some(true); }
-            if self.unstable.contains(&addr) { return Some(false); }
         }
         let fields = match o.graph_node() {
             lean_rt::obj::GraphNode::Compound(fields) => {
@@ -392,7 +389,7 @@ impl Published {
             }
             lean_rt::obj::GraphNode::Leaf => return Some(true),
             lean_rt::obj::GraphNode::Ref | lean_rt::obj::GraphNode::Thunk => {
-                return Some(rc <= 0);
+                return Some(o.ref_count() <= 0);
             }
             lean_rt::obj::GraphNode::Promise => return Some(false),
             lean_rt::obj::GraphNode::Task => {
@@ -403,6 +400,13 @@ impl Published {
                 return Some(!(extensions(o) || local_handle(o)));
             }
         };
+        let addr = o.addr();
+        let rc = o.ref_count();
+        if rc != 1 {
+            if rc == 0 && persistent.contains(addr) { return Some(true); }
+            if self.contains_id(o.id()) { return Some(true); }
+            if self.unstable.contains(&addr) { return Some(false); }
+        }
         let prior_fields = prior.children_slice();
         if !is_root && prior_fields.len() <= 4 && prior_fields.iter().any(|&pf| o.same(pf)) {
             return Some(true);
@@ -486,7 +490,6 @@ impl Published {
                 continue;
             }
             let addr = o.addr();
-            if images.contains(addr) { continue; }
             let rc = o.ref_count();
             if rc == 0 && persistent.contains(addr) { continue; }
             if rc != 1 && self.contains_id(o.id()) { continue; }
