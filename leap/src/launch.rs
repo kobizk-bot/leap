@@ -94,7 +94,7 @@ fn program_set(exe: &Path, toolchain: &DependencySet, modules: &str, base_layer:
             fail(&format!("{}: {module}'s artifact is not in the user cache ({}); rerun `leap build`", exe.display(), store.display()));
         }
         std::fs::create_dir_all(dir.parent().expect("the sets' directory")).unwrap_or_else(|e| fail(&format!("{}: {e}", dir.display())));
-        DependencySet::write(&dir, toolchain, &store, own, &toolchain.dir.join("head.jsonl"), Some(layers));
+        DependencySet::write(&dir, toolchain, &store, own, &toolchain.dir.join("head.jsonl"), Some(layers)).unwrap_or_else(|e| fail(&e));
     }
     // The cache keeps what a root names.
     let roots = cache.join("roots");
