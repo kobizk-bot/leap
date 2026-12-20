@@ -7490,7 +7490,7 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
     cache.preload_stamps(&canon_ws);
 
     // Phase 1: read & hash each `.lean` source and canonicalize its path in parallel (dropping source bytes immediately).
-    let pre: Vec<Option<(crate::artifact::Hash, PathBuf, PathBuf)>> = crate::build::par::map(modules, |m| {
+    let pre: Vec<Option<(crate::artifact::Hash, PathBuf, PathBuf)>> = crate::build::par::map_paths(modules, |m| {
         let source = std::fs::read(&m.file).ok()?;
         let mk = crate::build::user_cache::UserCache::module_key_with_natives(
             &key,
@@ -7583,7 +7583,7 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         }
     }
     let validated_active: Vec<Option<crate::build::user_cache::Entry>> =
-        crate::build::par::map(&active_cands, |cand| {
+        crate::build::par::map_paths(&active_cands, |cand| {
             // Validate using borrowed references without cloning `CandidateEntry`.
             cache.validate_candidate_ref(cand, &canon_ws)
         });
