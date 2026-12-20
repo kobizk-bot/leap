@@ -497,13 +497,13 @@ private theorem expressions_spec (t : term.Terms) (SN : Array (Option U32) 3#usi
       unfold scope_backend.Storage.view_node at hnv'
       simp only [lift, bind_ok] at hnv'
       obtain ⟨p, hp, -⟩ := bind_eq_ok hnv'
-      have hc' := arenaCell_of_index (α := scope_backend.PackedNode) hp
+      rw [hterms] at hp ⊢
+      have hc' := wf.packed.arenaCell_of_packed_uncached hp
       rw [cast_usize_val] at hc'
-      rw [hterms] at hc' ⊢
       exact wf.packed.some_lt hc'
     rw [hterms] at hlt hnv
     obtain ⟨x, hx⟩ := cells e.val hlt
-    have hv := view_node_cell hnv hx
+    have hv := view_node_cell wf.packed wf.extra hnv hx
     obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
     obtain ⟨⟨hsA, vA, nA⟩, hs2, h⟩ := bind_eq_ok h
     have hrec := ih _ _ h hterms hSN hCN
@@ -803,13 +803,13 @@ private theorem expressions_resolving_spec {s : parse.Input} {rows : U32 → Opt
         unfold scope_backend.Storage.view_node at hnv'
         simp only [lift, bind_ok] at hnv'
         obtain ⟨p, hp, -⟩ := bind_eq_ok hnv'
-        have hc' := arenaCell_of_index (α := scope_backend.PackedNode) hp
+        rw [hterms] at hp ⊢
+        have hc' := wf.packed.arenaCell_of_packed_uncached hp
         rw [cast_usize_val] at hc'
-        rw [hterms] at hc' ⊢
         exact wf.packed.some_lt hc'
       rw [hterms] at hlt hnv
       obtain ⟨x, hx⟩ := cells e.val hlt
-      have hv := view_node_cell hnv hx
+      have hv := view_node_cell wf.packed wf.extra hnv hx
       have hprov := hinv.top
       obtain ⟨s2, hs2, hst⟩ := bind_eq_ok hst
       obtain ⟨⟨hsA, vA, nA, seenA, neededA, missingA⟩, hs3, hst⟩ := bind_eq_ok hst

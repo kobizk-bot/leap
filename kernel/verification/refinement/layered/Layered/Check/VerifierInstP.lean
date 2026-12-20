@@ -952,7 +952,7 @@ private theorem term_instantiate_levels_go_const_nonempty {ps us : Slice U32} {v
     unfold scope_backend.Storage.const_universe_args at hread
     simp only [lift, bind_ok] at hread
     obtain ⟨p', hp', hread⟩ := bind_eq_ok hread
-    have hc' := arenaCell_of_index (α := scope_backend.PackedNode) hp'
+    have hc' := hok.terms.store.packed.arenaCell_of_packed_uncached hp'
     rw [cast_usize_val, hpc] at hc'
     cases hc'
     exact const_universe_args_spec hok.terms.store.level_args hok.terms.store.levelArgsBound
@@ -994,7 +994,7 @@ private theorem term_instantiate_levels_go_commit_same {ps us : Slice U32} {vals
     unfold scope_backend.Storage.same_node at hb
     simp only [lift, bind_ok] at hb
     obtain ⟨p, hp, hb⟩ := bind_eq_ok hb
-    have hc' := arenaCell_of_index (α := scope_backend.PackedNode) hp
+    have hc' := hok1.terms.store.packed.arenaCell_of_packed_uncached hp
     rw [cast_usize_val] at hc'
     obtain ⟨oldN, hpt, hsame⟩ := same_packed_true hok1.terms.store (equal ▸ hb)
     exact ⟨oldN, by rw [termCell_eq, hc', Option.bind_some]; exact hpt, hsame⟩
@@ -1158,7 +1158,7 @@ private theorem term_instantiate_levels_go_decode {t : term.Terms} {e : U32} {nv
     unfold scope_backend.Storage.view_node at hnv
     simp only [lift, bind_ok] at hnv
     obtain ⟨p, hp, -⟩ := bind_eq_ok hnv
-    have hc' := arenaCell_of_index (α := scope_backend.PackedNode) hp
+    have hc' := hok.terms.store.packed.arenaCell_of_packed_uncached hp
     rw [cast_usize_val] at hc'
     exact hok.terms.store.packed.some_lt hc'
   obtain ⟨raw0, hraw0⟩ := hok.terms.decodes e hlt
@@ -1274,7 +1274,7 @@ start_proof term_instantiate_levels_go_frameP_parts {ps us : Slice U32} {vals : 
   obtain ⟨raw0, n, hnv, hraw0, hcell⟩ := term_instantiate_levels_go_decode hok legal read
   obtain ⟨_, pre⟩ := body_prefix _ _ read
   replace legal := allReplies_suffix (pre ▸ legal)
-  have hv := view_node_cell hnv hcell
+  have hv := view_node_cell hok.terms.store.packed hok.terms.store.extra hnv hcell
   have hin := hok.terms.levelsIn e.val n hcell
   obtain ⟨sel, midSel, step, run⟩ := MBody.evalWith_bind_ok run
   obtain ⟨_, preSel⟩ := member_prefix consumed _ _ step

@@ -212,7 +212,7 @@ private theorem paramLocalsLoopFrame {rows : U32 → Option env.Decl} :
     | Pi a b =>
       obtain ⟨raw, hraw⟩ := hty
       obtain ⟨node, hcell⟩ := rawTermDenotes_cell hraw
-      have hp := view_node_cell hview hcell
+      have hp := view_node_cell ho.store.terms.store.packed ho.store.terms.store.extra hview hcell
       subst node
       obtain ⟨ra, rb, rfl, ha, hb⟩ := raw_inv hcell hraw
       obtain ⟨⟨domain, ckU⟩, hu, h⟩ := bind_eq_ok h
@@ -1266,20 +1266,20 @@ theorem check_container_levels_loop_ok (index_levels : Slice U32) (n : inductive
           (hok : StoreOK t.u.levels t.scope) : ∀ l ∈ args.data.val, l.val < arenaLen t.u.levels := by
         cases empty
         · simp only [Bool.false_eq_true, ↓reduceIte] at hargs
+          rw [← scopeEq] at hv hargs
           have viewRead := hv
           unfold scope_backend.Storage.view_node at viewRead
           simp only [lift, bind_ok] at viewRead
           obtain ⟨_, hp, _⟩ := bind_eq_ok viewRead
-          have packed := arenaCell_of_index (α := scope_backend.PackedNode) hp
+          have packed := hok.terms.store.packed.arenaCell_of_packed_uncached hp
           rw [cast_usize_val] at packed
-          rw [← scopeEq] at packed hv hargs
           obtain ⟨raw, hraw⟩ := hok.terms.decodes head (hok.terms.store.packed.some_lt packed)
           obtain ⟨node, cell⟩ := rawTermDenotes_cell hraw
-          obtain ⟨p, ls, us, hpc, hcl, hus, rfl, _⟩ := view_node_cell hv cell
+          obtain ⟨p, ls, us, hpc, hcl, hus, rfl, _⟩ := view_node_cell hok.terms.store.packed hok.terms.store.extra hv cell
           unfold scope_backend.Storage.const_universe_args at hargs
           simp only [lift, bind_ok] at hargs
           obtain ⟨p', hp', hargs⟩ := bind_eq_ok hargs
-          have packed' := arenaCell_of_index (α := scope_backend.PackedNode) hp'
+          have packed' := hok.terms.store.packed.arenaCell_of_packed_uncached hp'
           rw [cast_usize_val, hpc] at packed'
           cases Option.some.inj packed'
           have argsVal := const_universe_args_spec hok.terms.store.level_args hok.terms.store.levelArgsBound hcl hargs

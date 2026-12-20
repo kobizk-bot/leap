@@ -4,25 +4,26 @@ module
 public import LeapRefinement.Host.Twin.Bodies.L003_5
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
-public import LeapRefinement.Host.Twin.Same.L001_4
+public import LeapRefinement.Host.Twin.Same.L000_8
+public import LeapRefinement.Host.Twin.Same.L000_9
+public import LeapRefinement.Host.Twin.Same.L002_0
 public import LeapRefinement.Host.Twin.Same.L002_4
 public import LeapRefinement.Host.Twin.Same.L002_5
-public import LeapRefinement.Host.Twin.Same.L002_7
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.Input.level
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.Input.string_literal_support.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.Input.visible_operations_loop
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.artifact.Module.resolve_imports
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.artifact.arena.Encoder.declaration
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.artifact.arena.Encoder.level_loop
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.artifact.io.bootstrap.read_module_loop0
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.artifact.manifest.read_references
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.check_level_masks
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.pages.trim_decoded_pages
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.views.Input.artifact_has_copy_component
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.views.ModuleViews.canonical_ranks_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.views.ModuleViews.release_dependents_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.views.ModuleViews.select_opaque_mask
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.views.bootstrap.Input.bootstrap_layout_matches
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.quotient.first_constructor
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.may_contain_atom
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.shape
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.scope_backend.Storage.const_universe_args_from_packed
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.scope_backend.Storage.free_from_packed
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.scope_backend.Storage.freeze
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.scope_backend.Storage.matches_hint
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.scope_backend.Storage.meta_slow
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L003_5
