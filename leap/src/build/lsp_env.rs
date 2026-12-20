@@ -2136,6 +2136,7 @@ impl LspSession {
                 flush_import_lints!(false);
             }
             let has_pending_decls = !imports_in_flight && !self.cx.e.m.kernel_pending.is_empty();
+            let mut submission_failed = false;
             let t_cmd_kern0 = log_startup.then(std::time::Instant::now);
             let mut extra_names: Vec<crate::name::Name> = Vec::new();
             if !imports_in_flight {
@@ -2162,6 +2163,7 @@ impl LspSession {
                 }
                 if has_pending_decls {
                     if let Err(reason) = submit_declarations(&mut self.cx.e.m, &self.cx.unloaded, &mut stages) {
+                        submission_failed = true;
                         extra_diags.push(fatal_header_diagnostic(file_map, cmd_start, reason));
                     }
                 }
@@ -2255,13 +2257,17 @@ impl LspSession {
                     }
                 }
             } else if captured_lint.is_some() || !extra_names.is_empty() {
-                pending_kernel.push(self.cx.e.m.kernel.as_ref(), heap_start, PendingKernel {
-                    snap_idx: new_snap_idx,
-                    cmd_start,
-                    env_len,
-                    extra_names,
-                    lint: captured_lint,
-                });
+                let entry = PendingKernel {
+                    snap_idx: new_snap_idx, cmd_start, env_len, extra_names, lint: captured_lint,
+                };
+                if submission_failed {
+                    // There is no receipt for the failed submission. The command
+                    // already owns the diagnostic, but its linter must still run in order.
+                    drain_pending_kernel!();
+                    finish_pending_entry!(entry, false, false, self.snapshots.len());
+                } else {
+                    pending_kernel.push(self.cx.e.m.kernel.as_ref(), heap_start, entry);
+                }
             }
             self.cached_doc = None;
             elaborated_commands += 1;

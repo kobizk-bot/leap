@@ -3613,6 +3613,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     // messages have errors fails, at its first.
     let mut first_error: Option<Status> = None;
     let mut pending_lints = super::completion::CommandQueue::default();
+    let lint_mode = std::env::var("LEAP_TEST_LINT_MODE");
     let mut line_pos: usize = 0;
     let mut line_num: usize = 1;
     macro_rules! flush_pending_lint {
@@ -3684,6 +3685,10 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         }
         if !pending_lints.is_empty() {
             let barrier = e.lints_in_place() || !e.is_overlap_safe_command(&stx);
+            if !barrier && !matches!(lint_mode.as_deref(), Ok("defer")) && let Some(kernel) = &mut e.m.kernel {
+                // A failed check is reported by the command that submitted it.
+                let _ = kernel.poll_checks();
+            }
             flush_pending_lint!(barrier);
         }
         let heap_start = lean_rt::obj::small_object_reserved();
@@ -3756,7 +3761,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                 if is_error_ex && !had_own_error && e.own_error_count() == 0 && first_error.is_none() {
                     flush_pending_lint!();
                     let reason = fallback_text.unwrap_or_else(|| "command failed with suppressed error".into());
-                    first_error = Some(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind: kind.clone(), reason });
+                    first_error.get_or_insert(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind: kind.clone(), reason });
                 }
             }
             let last_handler = todo.is_empty() && e.effects.commands.is_empty();
@@ -3809,7 +3814,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     };
                     if let Some(prepared) = prepared {
                         let kernel = e.m.kernel.as_mut().expect("deferring checks to a kernel");
-                        let ready = match std::env::var("LEAP_TEST_LINT_MODE").as_deref() {
+                        let ready = match lint_mode.as_deref() {
                             Ok("defer") => Ok(false),
                             Ok("sync") => kernel.finish().map(|()| true),
                             _ => kernel.poll_checks(),
@@ -3818,7 +3823,6 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                             Ok(true) => input = LintInput::Prepared(prepared),
                             Ok(false) => match e.capture_pending_lint_from_prepared(&top_ref, all.clone(), prepared) {
                                 Ok(lint) => {
-                                    e.reserve_deferred_messages();
                                     captured_lint = Some(DriverPendingLint {
                                         lint,
                                         cmd_idx: k,
@@ -3885,12 +3889,14 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             }
             if let Err(x) = e.add_no_index_records() {
                 let reason = message(e, x);
+                flush_pending_lint!();
                 return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });
             }
             let effects = e.take_effects();
             {
                 let mut src = Src::new(&mut *e, boot);
                 if let Err(x) = apply_parser_effects(&mut fe, &mut cx.ps, &mut src, &mut parser_entries, effects.parser) {
+                    flush_pending_lint!();
                     return first_error.unwrap_or(Status::Failed { stage: "parse", command: Some(k), line: None, kind, reason: x });
                 }
             }
@@ -3916,8 +3922,10 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         }
         if let Some(captured) = captured_lint {
             if let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
+                flush_pending_lint!();
                 return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
             }
+            e.reserve_deferred_messages();
             pending_lints.push(e.m.kernel.as_ref(), heap_start, captured);
         } else {
             let submits = !e.m.kernel_pending.is_empty();
