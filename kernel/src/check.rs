@@ -98,7 +98,7 @@ fn check_typed(en: &mut Engine<'_>, d: &Decl, value: Option<Expr>, theorem: bool
         let ok = match en.check_decl_value(value, d.ty) {
             Ok(true) => return Ok(()),
             Ok(false) => false,
-            Err(error @ Error::Unsupported(_)) => return Err(error),
+            Err(error @ (Error::Unsupported(_) | Error::Internal(_))) => return Err(error),
             Err(error) => {
                 // Re-run via standard path for exact structured diagnostic with source binders.
                 let vt = en.infer_term(true, value)?;
