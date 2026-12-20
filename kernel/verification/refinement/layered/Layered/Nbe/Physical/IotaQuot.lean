@@ -1896,6 +1896,173 @@ private theorem quot_apply_tail {W : World} {fs : Proof.Core.Functions}
       ((hCheckEv.mono_locals hp3.ghost.locals) Δ' hcur hallow)
       hfAt hApp1 hAppRest hmcCls
 
+private theorem quot_s3 {W : World} {fs : Proof.Core.Functions}
+    (ih : CoreContract W fs)
+    {G G1 Δ} {en self1 : nbe.Engine} {n : U32} {levels sp : U32}
+    {c : nbe.Class} {us : List Lvl} {args : List CVal} {vs : List nbe.V}
+    {major_index : Usize} {mc mlevels msp : U32} {mus : List Lvl}
+    {val : nbe.V} {m0 x0 x1 repVal : CVal}
+    {o : LocalOrigin}
+    {s2 : Sum nbe.Store (Sum (core.result.Result (Option nbe.V) nbe.Fail × nbe.Engine) (nbe.Engine × Bool))}
+    {s3 : Sum (nbe.Engine × Bool) (core.result.Result (Option nbe.V) nbe.Fail × nbe.Engine)}
+    (hp1 : EnginePost W G Δ en self1 G1)
+    (hlvls : (EngineRd en).LvlsReads levels us)
+    (hspH : SpineHandles (EngineRd en) sp vs)
+    (hforVs0 : List.Forall₂ (ReadsVal (EngineRd en)) vs args)
+    (hargsB : ∀ a ∈ args, a.Below en.d.val)
+    (hoA : o.Allows Δ)
+    (hvsU : ∀ u ∈ vs, UsableBy o (G.handles.val u))
+    (hmajVal : major_index.val = quotMajor c)
+    (hm0Mem : m0 ∈ args)
+    (hm1Sc : ScopedBy m0.Below (.neutral (.const mc mus .QuotMk) [x0, x1, repVal]))
+    (hm1U0 : UsableBy o (G1.handles.val val))
+    (hsv2 : (EngineRd self1).slotVal val = some (.Neutral (.Const mc mlevels .QuotMk) msp))
+    (hmlvls : (EngineRd self1).LvlsReads mlevels mus)
+    (hmspR : Reads (EngineRd self1) .spine msp [x0, x1, repVal])
+    (hs2Post :
+      (∀ s4, s2 = .inl s4 → s4 = self1.s) ∧
+      (∀ res1 enX, s2 = .inr (.inl (res1, enX)) →
+        ∃ G2 err, res1 = .Err err ∧ EnginePost W G1 Δ self1 enX G2 ∧ FailureIn W G2 Δ enX err) ∧
+      (∀ self2 inhabits, s2 = .inr (.inr (self2, inhabits)) →
+        ∃ G2, EnginePost W G1 Δ self1 self2 G2 ∧
+          (inhabits = true →
+            Evidence W G2.locals o
+              (.quotCheck n us (args.take (quotMajor c))
+                (.neutral (.const mc mus .QuotMk) [x0, x1, repVal])))))
+    (hs3 : (match s2 with
+      | .inl s4 => do
+          let self2 := { self1 with s := s4 }
+          let v3 ← nbe.Engine.view self2
+          let s5 ← nbe.View.args v3 sp
+          let s6 ← core.slice.index.Slice.index
+            (core.slice.index.SliceIndexRangeToUsizeSlice nbe.V) s5 { end_ := major_index }
+          let pre ← smallvec.SmallVec.from_slice (ArrayT8.Insts.SmallvecArray nbe.V)
+            nbe.V.Insts.CoreMarkerCopy s6
+          let s7 ← smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref
+            (ArrayT8.Insts.SmallvecArray nbe.V) pre
+          let (r1, self3) ← Proof.Core.major_premise fs self2 n levels s7
+          match r1 with
+          | .Err e => ok (.inr (.Err e, self3))
+          | .Ok val1 => do
+              let (r2, self4) ← Proof.Core.checked_type fs self3 val
+              match r2 with
+              | .Err e => ok (.inr (.Err e, self4))
+              | .Ok val2 => do
+                  let (r3, self5) ← Proof.Core.same_family_instance fs self4 val2 val1
+                  match r3 with
+                  | .Err e => ok (.inr (.Err e, self5))
+                  | .Ok inh => ok (.inl (self5, inh))
+      | .inr (.inl p) => ok (.inr p)
+      | .inr (.inr p) => ok (.inl p)) = ok s3) :
+    (∀ res1 enX, s3 = .inr (res1, enX) →
+      ∃ G2 err, res1 = .Err err ∧ EnginePost W G1 Δ self1 enX G2 ∧ FailureIn W G2 Δ enX err) ∧
+    (∀ self2 inhabits, s3 = .inl (self2, inhabits) →
+      ∃ G2, EnginePost W G1 Δ self1 self2 G2 ∧
+        (inhabits = true →
+          Evidence W G2.locals o
+            (.quotCheck n us (args.take (quotMajor c))
+              (.neutral (.const mc mus .QuotMk) [x0, x1, repVal])))) := by
+  cases s2 with
+  | inr s4 =>
+    cases s4 with
+    | inl p =>
+      rcases p with ⟨res1, enX⟩
+      cases Result.ok_injective hs3
+      exact ⟨(fun _ _ hc => by cases hc; exact hs2Post.2.1 res1 enX rfl),
+        (fun _ _ hc => by cases hc)⟩
+    | inr p =>
+      rcases p with ⟨self2, inh⟩
+      cases Result.ok_injective hs3
+      exact ⟨(fun _ _ hc => by cases hc),
+        (fun _ _ hc => by cases hc; exact hs2Post.2.2 self2 inh rfl)⟩
+  | inl s4 =>
+    have hs4Eq : s4 = self1.s := hs2Post.1 s4 rfl
+    subst hs4Eq
+    have hSelf1Eq : { self1 with s := self1.s } = self1 := rfl
+    rw [hSelf1Eq] at hs3
+    obtain ⟨vw3, hvw3, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨s5, hs5, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨s6, hs6, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨preSV, hpreSV, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨s7, hs7, hs3⟩ := bind_eq_ok hs3
+    have hs5Val : s5.val = vs := view_args_spec hvw3 (hspH.mono hp1.ext) hs5
+    obtain ⟨hs6Val, _⟩ := slice_range_to_val hs6
+    have hs7Val : s7.val = vs.take major_index.val := by
+      rw [smallvec_deref_val hs7, smallvec_from_slice_val hpreSV, hs6Val, hs5Val]
+    have hforPre : List.Forall₂ (ReadsVal (EngineRd self1)) s7.val
+        (args.take major_index.val) := by
+      rw [hs7Val]
+      exact forall₂_take_iq (hforVs0.imp (fun _ _ hr => hr.mono hp1.ext)) _
+    have hpreB1 : ∀ a ∈ args.take major_index.val, a.Below self1.d.val :=
+      fun a ha => hp1.sameD.symm ▸ hargsB a (List.mem_of_mem_take ha)
+    have hpreU1 : ∀ u ∈ s7.val, UsableBy o (G1.handles.val u) := fun u hu => by
+      rw [hs7Val] at hu
+      have huVs := List.mem_of_mem_take hu
+      obtain ⟨_, hru⟩ := forall₂_mem_readsVal_iq hforVs0 huVs
+      rw [hp1.ghost.valOrigin hru]; exact hvsU u huVs
+    obtain ⟨⟨r1, self2⟩, hmp, hs3⟩ := bind_eq_ok hs3
+    obtain ⟨G2, hp2, hmpPost⟩ := ih.major_premise hp1.inv
+      (lvlsReads_mono_iq hlvls hp1.ext) hforPre hpreB1 hoA hpreU1 hmp
+    cases r1 with
+    | Err e =>
+      cases Result.ok_injective hs3
+      exact ⟨(fun _ _ hc => by cases hc; exact ⟨G2, e, rfl, hp2, hmpPost⟩),
+        (fun _ _ hc => by cases hc)⟩
+    | Ok val1 =>
+      obtain ⟨E, hER, hESc, hEU, hEEv⟩ := hmpPost
+      have hm1R2 : ReadsVal (EngineRd self2) val
+          (.neutral (.const mc mus .QuotMk) [x0, x1, repVal]) :=
+        (Reads.neutral hsv2 (.const hmlvls) hmspR).mono hp2.ext
+      have hG2val : G2.handles.val val = G1.handles.val val :=
+        hp2.ghost.valOrigin (Reads.neutral hsv2 (.const hmlvls) hmspR)
+      have hm1U2 : UsableBy o (G2.handles.val val) := hG2val ▸ hm1U0
+      obtain ⟨⟨r2, self3⟩, hct, hs3⟩ := bind_eq_ok hs3
+      obtain ⟨G3, hp3, hctPost⟩ := ih.checked_type hp2.inv hm1R2
+        (hm1Sc _ ((hp1.trans hp2).sameD.symm ▸ hargsB m0 hm0Mem))
+        (hm1U2 Δ hoA) hct
+      have hp13 := hp2.trans hp3
+      cases r2 with
+      | Err e =>
+        cases Result.ok_injective hs3
+        exact ⟨(fun _ _ hc => by cases hc; exact ⟨G3, e, rfl, hp13, hctPost⟩),
+          (fun _ _ hc => by cases hc)⟩
+      | Ok val2 =>
+        obtain ⟨A, hAR, hASc, hAU, hAScEv⟩ := hctPost
+        have hAU0 : UsableBy o (G3.handles.val val2) := usableBy_trans_iq hm1U2 hAU
+        have hG3E : G3.handles.val val1 = G2.handles.val val1 := hp3.ghost.valOrigin hER
+        have hEU3 : UsableBy o (G3.handles.val val1) := hG3E ▸ hEU
+        obtain ⟨⟨r3, self4⟩, hsf, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨G4, hp4, hsfPost⟩ := ih.same_family_instance hp3.inv
+          hAR (hASc _ (hm1Sc _ ((hp1.trans hp13).sameD.symm ▸ hargsB m0 hm0Mem)))
+          (hAU0 Δ hoA)
+          (hER.mono hp3.ext)
+          (hESc _ (fun a ha => (hp1.trans hp13).sameD.symm ▸ hargsB a (List.mem_of_mem_take ha)))
+          (hEU3 Δ hoA) hsf
+        have hp14 := hp13.trans hp4
+        cases r3 with
+        | Err e =>
+          cases Result.ok_injective hs3
+          exact ⟨(fun _ _ hc => by cases hc; exact ⟨G4, e, rfl, hp14, hsfPost⟩),
+            (fun _ _ hc => by cases hc)⟩
+        | Ok inh =>
+          cases Result.ok_injective hs3
+          refine ⟨(fun _ _ hc => by cases hc), fun _ _ hc => ?_⟩
+          cases hc
+          refine ⟨G4, hp14, fun hinh => ?_⟩
+          subst hinh
+          have hJoinAE : ((G3.handles.val val2).join (G3.handles.val val1)).Refines o :=
+            origin_join_refines_of_parts_iq hAU0 hEU3
+          intro Δ' hcur hallow
+          have hmpDer : Derives W Δ' (.majorPremise n us (args.take (quotMajor c)) E) := by
+            rw [← hmajVal]
+            exact (hEEv.mono_locals (hp3.trans hp4).ghost.locals) Δ' hcur hallow
+          have hAScEv' : ScopedEvidence W G4 (G2.handles.val val) Δ.scope
+              (.vtype .full (.neutral (.const mc mus .QuotMk) [x0, x1, repVal]) A) :=
+            hAScEv.mono hp4.ghost.locals hp4.ghost.scopes
+          obtain ⟨ps, sc, u, pa, htyADer⟩ :=
+            scopedEvidence_to_rescope_iq hAScEv' Δ' hcur (hm1U2 Δ' hallow)
+          exact .quotFamily hmpDer htyADer (hsfPost Δ' hcur (hJoinAE Δ' hallow))
+
 theorem quot_step {W : World} {fs : Proof.Core.Functions}
     (ih : CoreContract W fs) :
     QuotSpec W (Proof.Core.quot (Proof.Core.body fs)) := by
@@ -2026,115 +2193,8 @@ theorem quot_step {W : World} {fs : Proof.Core.Functions}
                           hmVs hNeuMU hv0R hv1R hs1For hoLEq hs2
                         -- Step 3 (`s3`): join `s2` with fallback `major_premise` + `checked_type` + `same_family_instance`
                         obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
-                        have hs3Post :
-                            (∀ res1 enX, s3 = .inr (res1, enX) →
-                              ∃ G2 err, res1 = .Err err ∧ EnginePost W G1 Δ self1 enX G2 ∧ FailureIn W G2 Δ enX err) ∧
-                            (∀ self2 inhabits, s3 = .inl (self2, inhabits) →
-                              ∃ G2, EnginePost W G1 Δ self1 self2 G2 ∧
-                                (inhabits = true →
-                                  Evidence W G2.locals o
-                                    (.quotCheck n us (args.take (quotMajor c))
-                                      (.neutral (.const mc mus .QuotMk) [x0, x1, repVal])))) := by
-                          cases s2 with
-                          | inr s4 =>
-                            cases s4 with
-                            | inl p =>
-                              rcases p with ⟨res1, enX⟩
-                              cases Result.ok_injective hs3
-                              exact ⟨(fun _ _ hc => by cases hc; exact hs2Post.2.1 res1 enX rfl),
-                                (fun _ _ hc => by cases hc)⟩
-                            | inr p =>
-                              rcases p with ⟨self2, inh⟩
-                              cases Result.ok_injective hs3
-                              exact ⟨(fun _ _ hc => by cases hc),
-                                (fun _ _ hc => by cases hc; exact hs2Post.2.2 self2 inh rfl)⟩
-                          | inl s4 =>
-                            have hs4Eq : s4 = self1.s := hs2Post.1 s4 rfl
-                            subst hs4Eq
-                            have hSelf1Eq : { self1 with s := self1.s } = self1 := rfl
-                            rw [hSelf1Eq] at hs3
-                            obtain ⟨vw3, hvw3, hs3⟩ := bind_eq_ok hs3
-                            obtain ⟨s5, hs5, hs3⟩ := bind_eq_ok hs3
-                            obtain ⟨s6, hs6, hs3⟩ := bind_eq_ok hs3
-                            obtain ⟨preSV, hpreSV, hs3⟩ := bind_eq_ok hs3
-                            obtain ⟨s7, hs7, hs3⟩ := bind_eq_ok hs3
-                            have hs5Val : s5.val = vs := view_args_spec hvw3 (hspH.mono hp1.ext) hs5
-                            obtain ⟨hs6Val, _⟩ := slice_range_to_val hs6
-                            have hs7Val : s7.val = vs.take major_index.val := by
-                              rw [smallvec_deref_val hs7, smallvec_from_slice_val hpreSV, hs6Val, hs5Val]
-                            have hforPre : List.Forall₂ (ReadsVal (EngineRd self1)) s7.val
-                                (args.take major_index.val) := by
-                              rw [hs7Val]
-                              exact forall₂_take_iq (hforVs0.imp (fun _ _ hr => hr.mono hp1.ext)) _
-                            have hpreB1 : ∀ a ∈ args.take major_index.val, a.Below self1.d.val :=
-                              fun a ha => hp1.sameD.symm ▸ hargsB a (List.mem_of_mem_take ha)
-                            have hpreU1 : ∀ u ∈ s7.val, UsableBy o (G1.handles.val u) := fun u hu => by
-                              rw [hs7Val] at hu
-                              have huVs := List.mem_of_mem_take hu
-                              obtain ⟨_, hru⟩ := forall₂_mem_readsVal_iq hforVs0 huVs
-                              rw [hp1.ghost.valOrigin hru]; exact hvsU u huVs
-                            obtain ⟨⟨r1, self2⟩, hmp, hs3⟩ := bind_eq_ok hs3
-                            obtain ⟨G2, hp2, hmpPost⟩ := ih.major_premise hp1.inv
-                              (lvlsReads_mono_iq hlvls hp1.ext) hforPre hpreB1 hoA hpreU1 hmp
-                            cases r1 with
-                            | Err e =>
-                              cases Result.ok_injective hs3
-                              exact ⟨(fun _ _ hc => by cases hc; exact ⟨G2, e, rfl, hp2, hmpPost⟩),
-                                (fun _ _ hc => by cases hc)⟩
-                            | Ok val1 =>
-                              obtain ⟨E, hER, hESc, hEU, hEEv⟩ := hmpPost
-                              have hm1R2 : ReadsVal (EngineRd self2) val
-                                  (.neutral (.const mc mus .QuotMk) [x0, x1, repVal]) :=
-                                (Reads.neutral hsv2 (.const hmlvls) hmspR).mono hp2.ext
-                              have hG2val : G2.handles.val val = G1.handles.val val :=
-                                hp2.ghost.valOrigin (Reads.neutral hsv2 (.const hmlvls) hmspR)
-                              have hm1U2 : UsableBy o (G2.handles.val val) := hG2val ▸ hm1U0
-                              obtain ⟨⟨r2, self3⟩, hct, hs3⟩ := bind_eq_ok hs3
-                              obtain ⟨G3, hp3, hctPost⟩ := ih.checked_type hp2.inv hm1R2
-                                (hm1Sc _ ((hp1.trans hp2).sameD.symm ▸ hargsB m0 hm0Mem))
-                                (hm1U2 Δ hoA) hct
-                              have hp13 := hp2.trans hp3
-                              cases r2 with
-                              | Err e =>
-                                cases Result.ok_injective hs3
-                                exact ⟨(fun _ _ hc => by cases hc; exact ⟨G3, e, rfl, hp13, hctPost⟩),
-                                  (fun _ _ hc => by cases hc)⟩
-                              | Ok val2 =>
-                                obtain ⟨A, hAR, hASc, hAU, hAScEv⟩ := hctPost
-                                have hAU0 : UsableBy o (G3.handles.val val2) := usableBy_trans_iq hm1U2 hAU
-                                have hG3E : G3.handles.val val1 = G2.handles.val val1 := hp3.ghost.valOrigin hER
-                                have hEU3 : UsableBy o (G3.handles.val val1) := hG3E ▸ hEU
-                                obtain ⟨⟨r3, self4⟩, hsf, hs3⟩ := bind_eq_ok hs3
-                                obtain ⟨G4, hp4, hsfPost⟩ := ih.same_family_instance hp3.inv
-                                  hAR (hASc _ (hm1Sc _ ((hp1.trans hp13).sameD.symm ▸ hargsB m0 hm0Mem)))
-                                  (hAU0 Δ hoA)
-                                  (hER.mono hp3.ext)
-                                  (hESc _ (fun a ha => (hp1.trans hp13).sameD.symm ▸ hargsB a (List.mem_of_mem_take ha)))
-                                  (hEU3 Δ hoA) hsf
-                                have hp14 := hp13.trans hp4
-                                cases r3 with
-                                | Err e =>
-                                  cases Result.ok_injective hs3
-                                  exact ⟨(fun _ _ hc => by cases hc; exact ⟨G4, e, rfl, hp14, hsfPost⟩),
-                                    (fun _ _ hc => by cases hc)⟩
-                                | Ok inh =>
-                                  cases Result.ok_injective hs3
-                                  refine ⟨(fun _ _ hc => by cases hc), fun _ _ hc => ?_⟩
-                                  cases hc
-                                  refine ⟨G4, hp14, fun hinh => ?_⟩
-                                  subst hinh
-                                  have hJoinAE : ((G3.handles.val val2).join (G3.handles.val val1)).Refines o :=
-                                    origin_join_refines_of_parts_iq hAU0 hEU3
-                                  intro Δ' hcur hallow
-                                  have hmpDer : Derives W Δ' (.majorPremise n us (args.take (quotMajor c)) E) := by
-                                    rw [← hmajVal]
-                                    exact (hEEv.mono_locals (hp3.trans hp4).ghost.locals) Δ' hcur hallow
-                                  have hAScEv' : ScopedEvidence W G4 (G2.handles.val val) Δ.scope
-                                      (.vtype .full (.neutral (.const mc mus .QuotMk) [x0, x1, repVal]) A) :=
-                                    hAScEv.mono hp4.ghost.locals hp4.ghost.scopes
-                                  obtain ⟨ps, sc, u, pa, htyADer⟩ :=
-                                    scopedEvidence_to_rescope_iq hAScEv' Δ' hcur (hm1U2 Δ' hallow)
-                                  exact .quotFamily hmpDer htyADer (hsfPost Δ' hcur (hJoinAE Δ' hallow))
+                        have hs3Post := quot_s3 ih hp1 hlvls hspH hforVs0 hargsB hoA hvsU
+                          hmajVal hm0Mem hm1Sc hm1U0 hsv2 hmlvls hmspR hs2Post hs3
                         -- Step 4: apply `f` to `rep :: args[(major_index + 1)..]`
                         cases s3 with
                         | inr p =>
