@@ -4592,6 +4592,8 @@ struct Endpoint {
     image: Option<std::sync::Arc<memmap2::Mmap>>,
     /// Base worker imports since the last `MADV_DONTNEED` pass on `image`.
     imports_since_image_trim: u32,
+    /// Base worker imports since the last mimalloc `collect_pages()` pass.
+    imports_since_collect: u32,
     /// Base worker `ImportSection` count since the last `LoadBootstrapImage`.
     replayed_count: usize,
 }
@@ -4607,6 +4609,7 @@ impl Endpoint {
             changed: true,
             image: None,
             imports_since_image_trim: 0,
+            imports_since_collect: 0,
             replayed_count: 0,
         }
     }
@@ -4805,6 +4808,7 @@ fn requests(
                     is_root = false;
                     imports_since_trim = 0;
                     endpoint.imports_since_image_trim = 0;
+                    endpoint.imports_since_collect = 0;
                     endpoint.replayed_count = 0;
                     *BASE_IMAGE.lock().unwrap() = Some(std::sync::Arc::downgrade(&map));
                     endpoint.image = Some(map);
@@ -4863,6 +4867,7 @@ fn requests(
                 is_root = false;
                 imports_since_trim = 0;
                 endpoint.imports_since_image_trim = 0;
+                endpoint.imports_since_collect = 0;
                 *BASE_IMAGE.lock().unwrap() = next_image.as_ref().map(std::sync::Arc::downgrade);
                 endpoint.image = next_image;
                 *kernel = next_kernel;
@@ -4874,6 +4879,7 @@ fn requests(
                     is_root = true;
                     imports_since_trim = 0;
                     endpoint.imports_since_image_trim = 0;
+                    endpoint.imports_since_collect = 0;
                     let _ = crate::expr::release_mmap_pages(&map);
                     endpoint.image = Some(map);
                     *kernel = Kernel { input, to: super::ToKernel::new() };
@@ -4883,6 +4889,7 @@ fn requests(
                 is_root = true;
                 imports_since_trim = 0;
                 endpoint.imports_since_image_trim = 0;
+                endpoint.imports_since_collect = 0;
                 endpoint.image = None;
                 *kernel = Kernel { input: leap_kernel::parse::Input::new_root(std::num::NonZeroUsize::MIN), to: super::ToKernel::new() };
                 Ok(Vec::new())
@@ -5023,7 +5030,7 @@ fn requests(
         // acknowledged as a refusal: even the next pipelined request must not run.
         let result = result.map_err(RequestError::Refused).and_then(|bytes| {
             if let Some(installed) = installed {
-                installed.finish(kernel, endpoint, frozen, trust, &mut imports_since_trim, module.0.is_none())
+                installed.finish(kernel, endpoint, trust, &mut imports_since_trim, module.0.is_none())
                     .map_err(RequestError::Irreversible)?;
             }
             Ok(bytes)
@@ -5061,7 +5068,7 @@ enum Installed {
 }
 
 impl Installed {
-    fn finish(self, kernel: &mut Kernel, endpoint: &mut Endpoint, frozen: &mut Option<std::sync::Arc<leap_kernel::snapshot::Frozen>>,
+    fn finish(self, kernel: &mut Kernel, endpoint: &mut Endpoint,
         trust: &std::sync::Mutex<TrustState>, imports_since_trim: &mut u32, outside_module: bool) -> Result<(), String>
     {
         if matches!(self, Self::Commit(..)) && !in_session() {
@@ -5081,6 +5088,7 @@ impl Installed {
         *imports_since_trim += 1;
         if outside_module {
             endpoint.replayed_count += 1;
+            endpoint.imports_since_collect += 1;
             if !matches!(self, Self::Commit(..)) {
                 endpoint.imports_since_image_trim += 1;
                 if endpoint.imports_since_image_trim >= IMAGE_TRIM_IMPORTS {
@@ -5092,8 +5100,15 @@ impl Installed {
             }
             if *imports_since_trim >= 32 {
                 *imports_since_trim = 0;
-                release_checking_memory(kernel)?;
-                publish_frozen(kernel, frozen, &mut endpoint.changed, endpoint.replayed_count)?;
+                kernel.input.release_checking_memory().map_err(|e| e.to_string())?;
+                if kernel.input.take_large_checking_release() {
+                    endpoint.imports_since_collect = 0;
+                    collect_pages();
+                }
+            }
+            if endpoint.imports_since_collect >= 256 {
+                endpoint.imports_since_collect = 0;
+                collect_pages();
             }
         }
         Ok(())
