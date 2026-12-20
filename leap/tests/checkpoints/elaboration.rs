@@ -844,7 +844,7 @@ fn list_tree_lit_matches_stock_let_tree() {
 /// exception independently of the elaborator building the projections.
 #[test]
 fn compiler_failure_stops_synchronous_inductive_constructions() {
-    let mut source = String::from("import Lean\nopen Lean Elab Command\n");
+    let mut source = String::from("import Lean.Elab.BuiltinCommand\nopen Lean Elab Command\n");
     let fields = (0..129).map(|i| format!("  field{i} : UInt64\n")).collect::<String>();
     for (name, asynchronous) in [("SyncFields", false), ("AsyncFields", true)] {
         source.push_str(&format!(r#"
@@ -870,7 +870,7 @@ run_cmd do
 /// work, including publication of its source range, has not run.
 #[test]
 fn compiler_failure_keeps_the_definition_without_its_range() {
-    check_project(&[("CompPoly", r#"import Lean
+    check_project(&[("CompPoly", r#"import Lean.Elab.BuiltinCommand
 open Lean Elab Command
 set_option Elab.async false
 noncomputable def unavailable (n : Nat) : Nat := n
