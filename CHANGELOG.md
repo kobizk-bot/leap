@@ -12,6 +12,7 @@
 - Incremental builds cut CLI planning, cache-prefix lookup, and workspace dependency-set update overhead on large workspaces (#285).
 - Builds and the language server load dependency snapshots faster using flat binary visibility and module-data caches and lighter single-target view setup (#291).
 - Incremental builds cut startup CPU overhead across dependency-set index loading, import image construction, and one-shot module initializers (#299).
+- Incremental builds speed up CLI cache lookups with a flat binary file-stamp cache, settled source module-key caching, and typed candidate index reads (#312).
 
 ## 4.36-0.12
 
