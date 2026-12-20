@@ -4804,7 +4804,8 @@ impl Workspace {
         }
 
         let cache = crate::build::user_cache::UserCache::open();
-        let settings = plan.settings();
+        let unbuilt_names: rustc_hash::FxHashSet<&str> = unbuilt.iter().map(|m| m.name.as_str()).collect();
+        let settings = plan.settings_for(&unbuilt_names);
         let preferred_stand_ins = if cfg.no_olean {
             Default::default()
         } else {
@@ -10912,7 +10913,8 @@ fn ws_imports_up_to_date(
     }
     if !needed_own.is_empty() {
         let cache = crate::build::user_cache::UserCache::open();
-        let settings = plan.settings();
+        let needed_names: rustc_hash::FxHashSet<&str> = needed_own.iter().map(|m| m.name.as_str()).collect();
+        let settings = plan.settings_for(&needed_names);
         let Some(hits) = cached_artifacts(&cache, &base_set, &needed_own, &settings, native_keys, &ws.dir, false, false, &preferred_stand_ins) else {
             log_reason("user_cache_miss");
             return false;

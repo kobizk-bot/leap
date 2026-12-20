@@ -205,13 +205,18 @@ pub fn build(inputs: &super::Inputs, out: &Path, targets: &super::Targets) {
 
 /// Build in `lanes` forked from this process once it has loaded the dependencies, which the lanes then share: the
 /// build's exit code. A lane process ends inside, with its own.
+#[allow(clippy::type_complexity)]
 pub(super) fn build_lanes(
     inputs: &super::Inputs,
     out: &Path,
     targets: &super::Targets,
     lanes: &mut recovery::Lanes,
     out_selected: &mut Vec<bool>,
-    preloaded: (super::deps::DependencySet, Layout),
+    preloaded: (
+        super::deps::DependencySet,
+        Layout,
+        Option<(super::plan::Plan, Option<std::collections::HashMap<String, String>>)>,
+    ),
 ) -> i32 {
     let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         build_with(inputs, out, targets, Some(lanes), Some(out_selected), Some(preloaded))
@@ -228,13 +233,18 @@ pub(super) fn build_lanes(
 
 /// A build; with `lanes`, the shared dependency load of lanes forked from this process, whose exit code it returns,
 /// and in each lane, its share of the modules.
+#[allow(clippy::type_complexity)]
 fn build_with(
     inputs: &super::Inputs,
     out: &Path,
     targets: &super::Targets,
     mut lanes: Option<&mut recovery::Lanes>,
     out_selected: Option<&mut Vec<bool>>,
-    preloaded: Option<(super::deps::DependencySet, Layout)>,
+    preloaded: Option<(
+        super::deps::DependencySet,
+        Layout,
+        Option<(super::plan::Plan, Option<std::collections::HashMap<String, String>>)>,
+    )>,
 ) -> Option<i32> {
     let super::Targets { only, parser_bootstrap, lake_workspace, toolchain, header_references, startup_only, run_main, app_path } = targets;
     let (only, parser_bootstrap, lake_workspace, toolchain, header_references, run_main, app_path) =
@@ -284,7 +294,7 @@ fn build_with(
             (set, layout, None)
         }
         _ => match preloaded {
-            Some((set, layout)) => (set, layout, None),
+            Some((set, layout, loaded_plan)) => (set, layout, loaded_plan),
             None => inputs.layout_with_plan(),
         },
     };
@@ -383,7 +393,7 @@ fn build_with(
     let base = set.toolchain_key();
     let selected_build_count = selected[full_deps..].iter().filter(|&&build| build).count();
     // The bundled working set also applies to a program split off its toolchain above.
-    let started_list = super::startup_files::prefetch(inputs, &set, &base, selected_build_count);
+    let mut started_list = super::startup_files::prefetch(inputs, &set, &base, selected_build_count);
     let mut precomputed_user_cache = None;
     let mut preselected_ws_kernel = None;
     let mut preselected_dep_sections: Option<Vec<(u32, crate::artifact::Hash)>> = None;
@@ -608,7 +618,7 @@ fn build_with(
     // Loading an image resolves its exports against the kernel's paged name and declaration
     // tables. Avoid that speculative read when all selected modules may be published already.
     // The zygote makes the final decision after publishing hits and checking for exact repacks.
-    let capture = matches!(started_list, super::startup_files::Started::Capture(_));
+    let capture = started_list.is_capture();
     let expect_kernel_work = lanes.as_ref().is_none_or(|lanes| {
         if capture || is_ws_set || !program_extra.is_empty() { return true; }
         if *startup_only { return false; }
@@ -672,7 +682,7 @@ fn build_with(
             },
         ));
     }
-    let bundled = matches!(started_list, super::startup_files::Started::Bundled);
+    let bundled = started_list.is_bundled();
     let uncached_build_count = precomputed_user_cache.as_ref().map_or(selected_build_count, |pre| {
         (full_deps..layout.names.len())
             .filter(|&k| selected[k] && !matches!(pre.hits[k], Some(Some(_))))
@@ -975,7 +985,13 @@ fn build_with(
     startup_phase("dependencies' kernel image", &mut phase);
     // A lanes build's startup ends when the zygote has warmed what the lanes share, just before it forks them.
     // For release packaging include the lazy reads during helper elaboration.
-    if lanes.is_none() && !capture && !*startup_only { super::startup_files::record(inputs, &started_list); }
+    if lanes.is_none() {
+        if !capture && !*startup_only {
+            super::startup_files::record(inputs, &mut started_list);
+        } else {
+            started_list.finish();
+        }
+    }
     cx.unloaded = match kernel_worker {
         Ok(kernel) => { cx.e.m.kernel = Some(kernel); None }
         Err(reason) => Some(reason),
@@ -1102,7 +1118,7 @@ fn build_with(
             }
         }
         crate::elab::return_freed_memory();
-        super::startup_files::record(inputs, &started_list);
+        super::startup_files::record(inputs, &mut started_list);
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
         if *startup_only {
             drop(zygote);
@@ -1754,7 +1770,7 @@ fn build_with(
     }
     status.flush().required("write", || out.join("status.jsonl"));
     drop(status);
-    if capture { super::startup_files::record(inputs, &started_list); }
+    if capture { super::startup_files::record(inputs, &mut started_list); }
     if save_lane_learning && !output::skip_cache_writes() && recovery::in_lane() && let (Some(stripe), Some(m)) = (&stripe, &built_module) {
         let dir = stripe.learned_dir();
         if let Err(e) = crate::elab::lean_meta::save_learned(&dir, m) {
@@ -3684,7 +3700,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     let i0 = crate::instr::count_with_workers();
     if let Some(kernel) = &mut cx.e.m.kernel {
         let modules = cx.e.m.modules.as_ref().expect("the build's modules");
-        if let Err(error) = kernel.begin_module(cx.e.m.root_kernels.sources.image_module(cx.artifacts.native(k, modules))) {
+        if let Err(error) = kernel.begin_module_start(cx.e.m.root_kernels.sources.image_module(cx.artifacts.native(k, modules))) {
             let reason = match error {
                 RequestError::Refused(reason) => reason,
                 RequestError::Irreversible(reason) => {
@@ -3696,11 +3712,10 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         }
     }
     stages.check += crate::instr::count_with_workers() - i0;
-    let e = &mut cx.e;
     let boot = cx.parser_boot.as_deref().map(|(ex, env)| (ex, env));
     let i0 = crate::instr::raw();
     let (fe, header) = {
-        let mut src = Src::new(&mut *e, boot);
+        let mut src = Src::new(&mut cx.e, boot);
         let (mut fe, header) = Frontend::new(&cx.ps, &mut src, &text);
         if crate::tactic_dump::enabled() {
             fe.imports.push(crate::parse::state::Import { module: format!("{m}._divergencePrefix"), exported: false, all: false });
@@ -3709,43 +3724,71 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     };
     let mut fe = Box::new(fe);
     stages.parse += crate::instr::raw() - i0;
-    e.new_file(name, header.to_syntax().has_atom("module"));
-    e.file_text = fe.file.src.clone();
-    e.file_lines.clone_from(&fe.file.lines);
-    if let Err(reason) = crate::elab::lean_meta::begin_module(e, &file.to_string_lossy(), &text, settings) {
+    cx.e.new_file(name, header.to_syntax().has_atom("module"));
+    cx.e.file_text = fe.file.src.clone();
+    cx.e.file_lines.clone_from(&fe.file.lines);
+    let drain_pending_begin = |cx: &mut Cx| {
+        if let Some(kernel) = &mut cx.e.m.kernel
+            && let Err(RequestError::Irreversible(why)) = kernel.begin_module_finish()
+        {
+            cx.retire_kernel(why);
+        }
+    };
+    if let Err(reason) = crate::elab::lean_meta::begin_module(&mut cx.e, &file.to_string_lossy(), &text, settings) {
+        drain_pending_begin(cx);
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
     }
     if stop_after.is_some() {
-        crate::elab::lean_meta::begin_prefix_refs(e);
+        crate::elab::lean_meta::begin_prefix_refs(&mut cx.e);
     }
     if drop_export_after_start {
-        e.m.info.clear_views();
+        cx.e.m.info.clear_views();
         crate::elab::return_freed_memory();
     }
     let mut mod_phase = crate::instr::raw();
     startup_phase("module begin", &mut mod_phase);
     // Import initializers register aliases before the imported parser descriptions use them.
     let i0 = crate::instr::raw();
-    let aliases = match crate::elab::lean_meta::parser::registered_aliases(e) {
+    let aliases = match crate::elab::lean_meta::parser::registered_aliases(&mut cx.e) {
         Ok(aliases) => aliases,
-        Err(reason) => return Status::Failed { stage: "import", command: None, line: None, kind: None, reason },
+        Err(reason) => {
+            drain_pending_begin(cx);
+            return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
+        }
     };
     cx.ps.import_aliases(aliases);
-    let mut src = Src::new(&mut *e, boot);
-    if drop_export_after_start {
-        fe.start_once(&mut cx.ps, &mut src, &cx.export);
-        cx.export = Default::default();
-        cx.ps.release_single_module_scratch();
-        e.m.env.clear_decode_memos();
-        e.reset();
-        e.m.st.ex.release_unused_pages();
-        lean_rt::obj::reclaim_unused_small_objects_now();
-        crate::elab::return_freed_memory();
-    } else {
-        fe.start(&mut cx.ps, &mut src, &cx.export);
+    {
+        let mut src = Src::new(&mut cx.e, boot);
+        if drop_export_after_start {
+            fe.start_once(&mut cx.ps, &mut src, &cx.export);
+            cx.export = Default::default();
+            cx.ps.release_single_module_scratch();
+            cx.e.m.env.clear_decode_memos();
+            cx.e.reset();
+            cx.e.m.st.ex.release_unused_pages();
+            lean_rt::obj::reclaim_unused_small_objects_now();
+            crate::elab::return_freed_memory();
+        } else {
+            fe.start(&mut cx.ps, &mut src, &cx.export);
+        }
     }
     startup_phase("module fe.start", &mut mod_phase);
     stages.parse += crate::instr::raw() - i0;
+    let i0 = crate::instr::count_with_workers();
+    if let Some(kernel) = &mut cx.e.m.kernel
+        && let Err(error) = kernel.begin_module_finish()
+    {
+        let reason = match error {
+            RequestError::Refused(reason) => reason,
+            RequestError::Irreversible(reason) => {
+                cx.retire_kernel(reason.clone());
+                reason
+            }
+        };
+        return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
+    }
+    stages.check += crate::instr::count_with_workers() - i0;
+    let e = &mut cx.e;
     crate::tactic_dump::options(e);
     e.m.project_opts = crate::meta::Opts::default();
     for (key, value) in &e.project_options { e.m.project_opts.set(key, value); }

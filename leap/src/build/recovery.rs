@@ -98,12 +98,30 @@ fn run_build(args: &[String]) -> i32 {
     // dependency run's checkpoint store (`LEAP_BUILD_CHECKPOINTS`) is the lanes' too.
     let (inputs, rest) = super::Inputs::parse(args);
     let targets = super::targets(&rest[1..]);
-    let (set, layout) = inputs.layout();
+    let (set, layout, loaded_plan) = if let super::Inputs::Plan { plan, .. } = &inputs {
+        let (loaded, native_keys) = super::plan::Plan::load_with_native_keys(plan);
+        // A trimmed single-module run plan (`plan.modules.len() <= 1`) can never select more than one module
+        // when `LEAP_BUILD_CHECKPOINTS` is unset, so go straight to `supervise_worker` without loading the full
+        // dependency set index just to count selected modules.
+        if std::env::var_os("LEAP_BUILD_CHECKPOINTS").is_none()
+            && loaded.modules.len() <= 1
+            && (targets.only.is_empty()
+                || targets.only.iter().all(|m| loaded.modules.iter().any(|pm| pm.name == *m)))
+        {
+            drop((loaded, native_keys));
+            return supervise_worker(args, out);
+        }
+        let set = super::deps::DependencySet::load(inputs.deps());
+        let layout = super::layout::Layout::plan(&set, &loaded);
+        (set, layout, Some((loaded, native_keys)))
+    } else {
+        inputs.layout_with_plan()
+    };
     let (lanes, modules) = lanes::plan(&layout, &targets);
     if modules > 1 || std::env::var_os("LEAP_BUILD_CHECKPOINTS").is_some() {
-        lanes::run(inputs, targets, set, layout, out, lanes)
+        lanes::run(inputs, targets, set, layout, loaded_plan, out, lanes)
     } else {
-        drop((set, layout));
+        drop((set, layout, loaded_plan));
         crate::elab::return_freed_memory();
         supervise_worker(args, out)
     }
@@ -1683,11 +1701,13 @@ mod lanes {
     }
 
     /// Returns the build's exit code.
+    #[allow(clippy::type_complexity)]
     pub(super) fn run(
         inputs: super::super::Inputs,
         targets: super::super::Targets<'_>,
         set: super::super::deps::DependencySet,
         layout: super::super::layout::Layout,
+        loaded_plan: Option<(super::super::plan::Plan, Option<std::collections::HashMap<String, String>>)>,
         out: &Path,
         lanes: usize,
     ) -> i32 {
@@ -1738,7 +1758,7 @@ mod lanes {
             plan_count(cores, available, modules).min(lanes)
         };
         let mut lane_set = super::Lanes { count: lanes, source_cap, root: root.clone(), checkpoints, names: layout.names.clone() };
-        let code = super::super::driver::build_lanes(&inputs, out, &targets, &mut lane_set, &mut selected, (set, layout));
+        let code = super::super::driver::build_lanes(&inputs, out, &targets, &mut lane_set, &mut selected, (set, layout, loaded_plan));
         // A startup-only build forks no lane: there are no rows, outputs or traces to collect.
         if targets.startup_only { return code; }
         let super::Lanes { checkpoints, names, .. } = lane_set;

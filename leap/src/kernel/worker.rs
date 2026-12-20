@@ -2035,6 +2035,41 @@ impl BuildKernel {
         }
     }
 
+    /// Start a module transaction asynchronously so header parsing and meta-layer setup can overlap with
+    /// the kernel worker's `BeginModule` work. Call [`Self::begin_module_finish`] before elaborating commands.
+    pub fn begin_module_start(&mut self, module: NativeModule) -> Result<(), RequestError> {
+        match self {
+            Self::Background(w) => {
+                w.settle_transaction()?;
+                let idx = module.index;
+                w.request(&Request::BeginModule(module));
+                w.pending_begin_module = Some(idx);
+                Ok(())
+            }
+            #[cfg(test)]
+            Self::Local(_) => unreachable!("file builds use the kernel process"),
+        }
+    }
+
+    /// Complete an in-flight [`Self::begin_module_start`] transaction, preserving exact refusal vs irreversible
+    /// error handling.
+    pub fn begin_module_finish(&mut self) -> Result<(), RequestError> {
+        match self {
+            Self::Background(w) => {
+                let Some(idx) = w.pending_begin_module.take() else { return Ok(()) };
+                w.transaction_reply()?;
+                w.active_module = Some(idx);
+                w.kept.begin_module();
+                w.absent.clear();
+                w.branch = None;
+                w.revision = None;
+                Ok(())
+            }
+            #[cfg(test)]
+            Self::Local(_) => unreachable!("file builds use the kernel process"),
+        }
+    }
+
     /// Pipelined [`Self::begin_module`]: queues `Request::BeginModule` immediately behind any
     /// in-flight `import_section_async` requests so header setup and initial command elaboration
     /// overlap with workspace kernel import replay.
@@ -2141,7 +2176,7 @@ impl BuildKernel {
                 w.ensure_connected()?;
                 if let Some((_, error)) = &w.deferred_failure { return Err(error.clone()); }
                 if let Some(error) = &w.import_failure { return Err(error.clone()); }
-                if w.pending_imports != 0 || w.pending_bootstrap.is_some() {
+                if w.pending_imports != 0 || w.pending_bootstrap.is_some() || w.pending_begin_module.is_some() {
                     return Err("cannot checkpoint a command while its imports are pending".into());
                 }
                 if w.kept.unresolved.iter().any(|u| u.pending_decide) {
@@ -2282,6 +2317,8 @@ pub struct Worker {
     submitted: u64,
     /// Pipelined `Request::ImportSection` / `Request::ImportCachedSection` requests awaiting their `Ok(())` replies.
     pending_imports: usize,
+    /// In-flight `Request::BeginModule` started by [`BuildKernel::begin_module_start`], awaiting its single reply.
+    pending_begin_module: Option<u32>,
     /// In-flight `Request::LoadBootstrapImage` awaiting its `Ok(())` reply, carrying the sections to record on success.
     pending_bootstrap: Option<Vec<(u32, crate::artifact::Hash)>>,
     /// First error returned by a pipelined import reply; never cleared on module rollback so a failed async import
@@ -2723,7 +2760,7 @@ impl Worker {
     /// The worker on these pipes, once it reports that it is ready.
     fn ready(child: Option<Child>, input: Box<dyn Write + Send>, output: Box<dyn Read + Send>, fd: std::os::fd::RawFd) -> Result<BuildKernel, String> {
         let mut worker = Worker {
-            output: BufReader::new(output), input: BufWriter::new(input), fd, endpoint: EndpointId { pid: 0, slot: 0, serial: 0 }, child, pending: VecDeque::new(), submitted: 0, pending_imports: 0, pending_bootstrap: None, import_failure: None, deferred_failure: None, lost: None, child_exited: None,
+            output: BufReader::new(output), input: BufWriter::new(input), fd, endpoint: EndpointId { pid: 0, slot: 0, serial: 0 }, child, pending: VecDeque::new(), submitted: 0, pending_imports: 0, pending_begin_module: None, pending_bootstrap: None, import_failure: None, deferred_failure: None, lost: None, child_exited: None,
             kept: Kept::default(), absent: FxHashSet::default(), branch: None, revision: None, own_from: 0, report: None, refused: Vec::new(), refused_before: Default::default(), limits: Default::default(),
             installed: Vec::new(), replayed: 0, active_module: None, registered: Vec::new(), retired: Vec::new(),
             trust_log: None, owns_trust_log: false, ended: false,
@@ -2882,10 +2919,10 @@ impl Worker {
         self.ensure_connected()
     }
     /// Settle what a pipelined request must follow before it is sent: an in-flight bootstrap load, whose reply would
-    /// otherwise be read as the request's, a submitted batch, and a recorded failure.
+    /// otherwise be read as the request's, a pending begin-module, a submitted batch, and a recorded failure.
     fn settle_before_pipelined(&mut self) -> Result<(), String> {
         self.ensure_connected()?;
-        if self.pending_bootstrap.is_some() || !self.pending.is_empty() || self.deferred_failure.is_some() || self.import_failure.is_some() {
+        if self.pending_bootstrap.is_some() || self.pending_begin_module.is_some() || !self.pending.is_empty() || self.deferred_failure.is_some() || self.import_failure.is_some() {
             self.finish_pending()?;
         }
         Ok(())
@@ -2896,6 +2933,16 @@ impl Worker {
         self.installed = sections;
         self.replayed = 0;
         self.registered.clear();
+        Ok(())
+    }
+    fn finish_begin_module(&mut self) -> Result<(), String> {
+        let Some(idx) = self.pending_begin_module.take() else { return Ok(()) };
+        self.answer()??;
+        self.active_module = Some(idx);
+        self.kept.begin_module();
+        self.absent.clear();
+        self.branch = None;
+        self.revision = None;
         Ok(())
     }
     /// Lean code can catch a refusal, but a worker loss must reach process recovery.
@@ -2918,6 +2965,7 @@ impl Worker {
     fn finish_pending(&mut self) -> Result<(), String> {
         self.finish_bootstrap()?;
         self.drain_imports()?;
+        self.finish_begin_module()?;
         self.checks_through(CheckId(self.submitted), true).map(|_| ())
     }
 
@@ -3447,6 +3495,13 @@ impl Drop for Worker {
         let mut shutdown = || -> Result<(), String> {
             while self.pending_imports > 0 {
                 self.pending_imports -= 1;
+                match self.read_reply() {
+                    Ok(Ok(_)) | Ok(Err(_)) => {}
+                    Err(e) if is_eof_err(&e) => return Ok(()),
+                    Err(e) => return Err(e),
+                }
+            }
+            if self.pending_begin_module.take().is_some() {
                 match self.read_reply() {
                     Ok(Ok(_)) | Ok(Err(_)) => {}
                     Err(e) if is_eof_err(&e) => return Ok(()),
@@ -9779,5 +9834,37 @@ mod tests {
         assert_eq!(base.loss_reason().as_deref(), Some(reason.as_str()), "loss reason must stay cached");
         assert!(!base.alive());
         drop(base);
+    }
+
+    #[test]
+    fn begin_module_start_and_finish_preserve_refusal_and_commit() {
+        use std::os::fd::AsRawFd;
+        let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+        let reader = client.try_clone().unwrap();
+        let fd = reader.as_raw_fd();
+        let thread = std::thread::spawn(move || {
+            let mut ep = Endpoint::local();
+            let mut inp = BufReader::new(server.try_clone().unwrap());
+            let mut out = BufWriter::new(server);
+            send(&mut out, &ep.response(Ok(ep.id.bytes()), None, false)).unwrap();
+            let trust = std::sync::Mutex::new(TrustState::new());
+            requests(&mut test_kernel(), &mut inp, &mut out, &mut ep, &mut None, &trust).unwrap()
+        });
+        let mut kernel = Worker::ready(None, Box::new(client), Box::new(reader), fd).unwrap();
+        kernel.register_module(0, "Module0").unwrap();
+
+        // A refused BeginModule (unknown import index) returns RequestError::Refused and keeps the kernel alive.
+        let mut bad = native(0);
+        bad.imports.push(999);
+        kernel.begin_module_start(bad).unwrap();
+        assert!(matches!(kernel.begin_module_finish(), Err(RequestError::Refused(_))));
+        assert!(kernel.alive());
+
+        // Subsequent valid begin_module_start + begin_module_finish commits cleanly.
+        kernel.begin_module_start(native(0)).unwrap();
+        kernel.begin_module_finish().unwrap();
+        kernel.commit_module(Provenance::Source).unwrap();
+        drop(kernel);
+        assert_eq!(thread.join().unwrap(), Stop::Quit);
     }
 }
