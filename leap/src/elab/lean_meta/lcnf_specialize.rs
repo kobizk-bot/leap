@@ -1943,7 +1943,7 @@ impl<'a> SpecializeRunner<'a> {
             )?,
             _ => None,
         };
-        let (key_obj, level_params_new, mut overlay_flushed) =
+        let (key_obj, level_params_new, overlay_flushed) =
             if let Some((key_obj, level_params_new, ngen_bumps)) = native_key {
                 self.overlay.advance_fvar_ids(ngen_bumps);
                 (key_obj, level_params_new, false)
@@ -3601,6 +3601,7 @@ mod tests {
                     let fb_hit = runner
                         .lookup_spec_cache(rt, nat_key.borrow(), false, false)
                         .unwrap()
+                        .ok()
                         .expect("declined lookup fallback must succeed")
                         .expect("expected cache hit through Lean findSpecCache? fallback");
                     assert!(lean_rt::name::eq(fb_hit.borrow(), spec_name.borrow()));
