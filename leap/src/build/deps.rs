@@ -1183,14 +1183,14 @@ impl SetModuleData {
     /// truncation, or invalid payload so callers fall back cleanly to `set-data.json`.
     pub(crate) fn decode_bin(bytes: &[u8]) -> Option<Vec<Self>> {
         let mut cur = bytes.strip_prefix(SET_DATA_BIN_MAGIC)?;
-        let take = |cur: &mut &[u8], n: usize| -> Option<&[u8]> {
+        fn take<'a>(cur: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
             let (head, tail) = cur.split_at_checked(n)?;
             *cur = tail;
             Some(head)
-        };
-        let read_u32 = |cur: &mut &[u8]| -> Option<u32> {
+        }
+        fn read_u32(cur: &mut &[u8]) -> Option<u32> {
             Some(u32::from_le_bytes(take(cur, 4)?.try_into().ok()?))
-        };
+        }
         let count = read_u32(&mut cur)? as usize;
         let flags = take(&mut cur, count)?;
         let mut out = Vec::with_capacity(count);

@@ -1727,14 +1727,14 @@ struct FlatModules {
 
 fn decode_flat_modules(bytes: &[u8]) -> Option<FlatModules> {
     let mut cur = bytes.strip_prefix(MODULE_VIS_FLAT_MAGIC)?;
-    let take = |cur: &mut &[u8], n: usize| -> Option<&[u8]> {
+    fn take<'a>(cur: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
         let (head, tail) = cur.split_at_checked(n)?;
         *cur = tail;
         Some(head)
-    };
-    let read_u32 = |cur: &mut &[u8]| -> Option<u32> {
+    }
+    fn read_u32(cur: &mut &[u8]) -> Option<u32> {
         Some(u32::from_le_bytes(take(cur, 4)?.try_into().ok()?))
-    };
+    }
     let added_len = read_u32(&mut cur)? as usize;
     let added_names: NameDelta = bincode::deserialize(take(&mut cur, added_len)?).ok()?;
     let n_mods = read_u32(&mut cur)? as usize;
