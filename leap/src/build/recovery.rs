@@ -1075,8 +1075,8 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
         // pausing immediately whenever an exiting lane is reaped or another finishes.
         zygote.drain();
         zygote.poll_repacks();
-        zygote.poll_restages();
         zygote.emit_progress();
+        zygote.poll_restages();
         zygote.absorb();
         reap_leaving(&mut leaving, &mut idle, &mut oom_tracker, &mut outside_kernel_losses);
         let mut install_paused = false;

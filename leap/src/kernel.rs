@@ -945,34 +945,83 @@ fn consume_annotations(st: &Store, mut e: Expr) -> Expr {
     }
 }
 
-/// `t` with the binder names and kinds of `s` where the two have the same shape (the same term but for them, and for
-/// the type annotations of `s` the kernel consumes).
+/// Unwrap one top-level `optParam`, `autoParam`, `outParam`, or `semiOutParam` application (ignoring
+/// metadata on the outer application itself, without stripping metadata on the inner type).
+fn strip_one_annotation(st: &Store, e: Expr) -> Option<Expr> {
+    let inner = skip_mdata(st, e);
+    let (f, args) = st.app_args(inner);
+    let h = st.const_name(f)?;
+    if !st.names.prefix(h).is_anon() {
+        return None;
+    }
+    match (st.names.last_str(h)?, args.len()) {
+        ("optParam" | "autoParam", 2) | ("outParam" | "semiOutParam", 1) => Some(args[0]),
+        _ => None,
+    }
+}
+
+/// `t` with the binder names, kinds, and metadata of `s` where the two have the same shape (the same term but for
+/// binder names/kinds, metadata, and the type annotations of `s` the kernel consumes).
 fn copy_names(st: &mut Store, t: Expr, s: Expr) -> Expr {
-    let s = skip_mdata(st, s);
-    let s = if consume_annotations(st, t) == t { consume_annotations(st, s) } else { s };
-    match (st.get(t), st.get(s)) {
+    copy_names_checked(st, t, s).0
+}
+
+fn copy_names_checked(st: &mut Store, t: Expr, mut s: Expr) -> (Expr, bool) {
+    if strip_one_annotation(st, t).is_none() {
+        while let Some(inner) = strip_one_annotation(st, s) {
+            s = inner;
+        }
+    }
+    if let E::MData(kv_t, inner_t) = st.get(t) {
+        let s_next = match st.get(s) {
+            E::MData(kv_s, inner_s) if kv_s == kv_t => inner_s,
+            _ => s,
+        };
+        let (out, ok) = copy_names_checked(st, inner_t, s_next);
+        return (st.mdata(kv_t, out), ok);
+    }
+    let mut mdata = smallvec::SmallVec::<[crate::expr::KV; 2]>::new();
+    while let E::MData(kv, body) = st.get(s) {
+        mdata.push(kv);
+        s = body;
+    }
+    let (mut out, matched) = match (st.get(t), st.get(s)) {
         (E::Pi(_, _, a, b), E::Pi(x, bi, c, d)) => {
-            let (a, b) = (copy_names(st, a, c), copy_names(st, b, d));
-            st.pi(x, bi, a, b)
+            let (a, ok_a) = copy_names_checked(st, a, c);
+            let (b, ok_b) = copy_names_checked(st, b, d);
+            (st.pi(x, bi, a, b), ok_a && ok_b)
         }
         (E::Lam(_, _, a, b), E::Lam(x, bi, c, d)) => {
-            let (a, b) = (copy_names(st, a, c), copy_names(st, b, d));
-            st.lam(x, bi, a, b)
+            let (a, ok_a) = copy_names_checked(st, a, c);
+            let (b, ok_b) = copy_names_checked(st, b, d);
+            (st.lam(x, bi, a, b), ok_a && ok_b)
         }
         (E::Let(_, a, v, b, _), E::Let(x, c, w, d, nondep)) => {
-            let (a, v, b) = (copy_names(st, a, c), copy_names(st, v, w), copy_names(st, b, d));
-            st.mk(E::Let(x, a, v, b, nondep))
+            let (a, ok_a) = copy_names_checked(st, a, c);
+            let (v, ok_v) = copy_names_checked(st, v, w);
+            let (b, ok_b) = copy_names_checked(st, b, d);
+            (st.mk(E::Let(x, a, v, b, nondep)), ok_a && ok_v && ok_b)
         }
         (E::App(f, a), E::App(g, c)) => {
-            let (f, a) = (copy_names(st, f, g), copy_names(st, a, c));
-            st.app(f, a)
+            let (f, ok_f) = copy_names_checked(st, f, g);
+            let (a, ok_a) = copy_names_checked(st, a, c);
+            (st.app(f, a), ok_f && ok_a)
         }
         (E::Proj(n, i, a), E::Proj(m, j, b)) if n == m && i == j => {
-            let a = copy_names(st, a, b);
-            st.mk(E::Proj(n, i, a))
+            let (a, ok_a) = copy_names_checked(st, a, b);
+            (st.mk(E::Proj(n, i, a)), ok_a)
         }
-        _ => t,
+        (E::BVar(_), E::BVar(_)) | (E::Sort(_), E::Sort(_)) => (t, true),
+        (E::Const(n, _), E::Const(m, _)) if n == m => (t, true),
+        (x, y) if st.same_leaf(x, y) => (t, true),
+        _ => (t, false),
+    };
+    if matched {
+        for &kv in mdata.iter().rev() {
+            out = st.mdata(kv, out);
+        }
     }
+    (out, matched)
 }
 
 /// Restore names in the indices of `head prefix... indices... major`, using the indices at the end of the source
@@ -2186,5 +2235,49 @@ mod kernel_query_tests {
         let term = m.st.cnst(name, &[level]);
         let result = m.check_with_kernel(term).unwrap();
         assert_eq!(result, ty);
+    }
+
+    #[test]
+    fn copy_names_preserves_mdata_on_matching_shapes_only() {
+        let mut st = Store::empty();
+        let nil_key = st.names.of("noImplicitLambda");
+        let kv = st.kv(&[(nil_key, crate::expr::KVal::Bool(true))]);
+        let f_name = st.names.of("P");
+        let f = st.cnst(f_name, &[]);
+        let g_name = st.names.of("Q");
+        let g = st.cnst(g_name, &[]);
+        let x_name = st.names.of("x");
+
+        // Matching shape with shifted BVar index (as in a recursor minor premise vs constructor type).
+        let b4 = st.bvar(4);
+        let b7 = st.bvar(7);
+        let s_inner = st.app(f, b4);
+        let s_body = st.mdata(kv, s_inner);
+        let s = st.pi(x_name, crate::expr::BI::Default, g, s_body);
+        let t_inner = st.app(f, b7);
+        let t = st.pi(Name::ANON, crate::expr::BI::Implicit, g, t_inner);
+        let expected_body = st.mdata(kv, t_inner);
+        let expected = st.pi(x_name, crate::expr::BI::Default, g, expected_body);
+        assert_eq!(copy_names(&mut st, t, s), expected);
+
+        // Unwrapping `optParam` keeps metadata on the inner type, not on the stripped `optParam` wrapper.
+        let opt_name = st.names.of("optParam");
+        let opt = st.cnst(opt_name, &[]);
+        let v = st.nat_lit(0);
+        let opt_inner_m = st.mdata(kv, s_inner);
+        let s_opt = st.apps(opt, &[opt_inner_m, v]);
+        assert_eq!(copy_names(&mut st, t_inner, s_opt), expected_body);
+
+        // If `t` already carries its own `MData`, recurse under it without discarding it or enclosing metadata.
+        let t_wrapped = st.mdata(kv, t_inner);
+        let t_pi_wrapped = st.pi(Name::ANON, crate::expr::BI::Implicit, g, t_wrapped);
+        let s_pi_wrapped = st.mdata(kv, s);
+        let expected_pi_inner = st.pi(x_name, crate::expr::BI::Default, g, t_wrapped);
+        let expected_pi_wrapped = st.mdata(kv, expected_pi_inner);
+        assert_eq!(copy_names(&mut st, t_pi_wrapped, s_pi_wrapped), expected_pi_wrapped);
+
+        // Mismatched shape: metadata on `s` must not wrap an unrelated `t`.
+        let s_mismatch = st.mdata(kv, s_inner);
+        assert_eq!(copy_names(&mut st, g, s_mismatch), g);
     }
 }
