@@ -1212,8 +1212,9 @@ pub struct Exts {
     /// there.
     import_states: FxHashMap<usize, State>,
     /// Persistent extensions' imported states ([`import_built`]), shared by the current module's realization contexts
-    /// that have the import view they were built in.
-    import_built: Option<ImportBuilt>,
+    /// that have the import view they were built in (bounded MRU per module so active and imported realization views
+    /// do not evict each other).
+    import_built: Vec<ImportBuilt>,
     /// Environment objects by module, of the current constants epoch.
     pub envs: FxHashMap<u32, State>,
     /// The latest owned diagnostic base in this module and its declaration-local identity.
@@ -8520,6 +8521,27 @@ struct ImportBuilt {
     states: FxHashMap<usize, (State, Option<State>)>,
 }
 
+const MAX_IMPORT_BUILT_VIEWS: usize = 8;
+
+fn touch_import_built(views: &mut Vec<ImportBuilt>, pos: usize) {
+    if pos + 1 < views.len() {
+        let entry = views.remove(pos);
+        views.push(entry);
+    }
+}
+
+fn ensure_import_built(views: &mut Vec<ImportBuilt>, view: ImportView) -> &mut ImportBuilt {
+    if let Some(pos) = views.iter().position(|built| built.view.same(&view)) {
+        touch_import_built(views, pos);
+    } else {
+        if views.len() >= MAX_IMPORT_BUILT_VIEWS {
+            views.remove(0);
+        }
+        views.push(ImportBuilt { view, states: FxHashMap::default() });
+    }
+    views.last_mut().expect("the shared imported states")
+}
+
 /// Extension `ext` (index `i`)'s imported state, published ([`build_state`]), for the active context to take the
 /// module's records and scope changes into. A file build's persistent extension's is a function of the import view, so
 /// the module's realization contexts with the same view share it: each still takes the records from the first, as
@@ -8527,11 +8549,14 @@ struct ImportBuilt {
 fn import_built<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, i: usize) -> R<State> {
     let shared = super::file_build() && realize::extensions_loaded(rt);
     let view = shared.then(|| ImportView::current(rt));
-    if let Some(view) = &view && let Some(built) = &rt.host.exts.import_built && built.view.same(view)
-        && let Some((state, taker)) = built.states.get(&i) {
-        let state = state.clone();
-        if let Some(p) = taker.clone() { rt.host.exts.applied.insert(i, (p, 0)); }
-        return Ok(state);
+    if let Some(view) = &view
+        && let Some(pos) = rt.host.exts.import_built.iter().position(|built| built.view.same(view))
+    {
+        if let Some((state, taker)) = rt.host.exts.import_built[pos].states.get(&i).cloned() {
+            touch_import_built(&mut rt.host.exts.import_built, pos);
+            if let Some(p) = taker { rt.host.exts.applied.insert(i, (p, 0)); }
+            return Ok(state);
+        }
     }
     let built = super::meters::publication(i, "import", || import_work(rt, |rt| build_state(rt, ext)), |_| false)?;
     let state = super::meters::publication(i, "build", || import_work(rt, |rt| built.publish(rt, i)), |_| false)?;
@@ -8539,10 +8564,7 @@ fn import_built<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, i: usize) -> R<State> 
     let Some(p) = persistent_ext(rt, i)? else { return Ok(state) };
     let taker = rt.host.exts.applied.get(&i).filter(|(q, taken)| *q == p && *taken == 0).map(|_| p);
     let exts = &mut rt.host.exts;
-    if !exts.import_built.as_ref().is_some_and(|built| built.view.same(&view)) {
-        exts.import_built = Some(ImportBuilt { view, states: FxHashMap::default() });
-    }
-    exts.import_built.as_mut().expect("the shared imported states").states.insert(i, (state.clone(), taker));
+    ensure_import_built(&mut exts.import_built, view).states.insert(i, (state.clone(), taker));
     Ok(state)
 }
 
@@ -8554,10 +8576,10 @@ fn import_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<State> {
     }
     if super::file_build() && realize::extensions_loaded(rt) {
         let view = ImportView::current(rt);
-        if let Some(built) = &rt.host.exts.import_built && built.view.same(&view)
-            && let Some((state, _)) = built.states.get(&i)
+        if let Some(pos) = rt.host.exts.import_built.iter().position(|built| built.view.same(&view))
+            && let Some((state, _)) = rt.host.exts.import_built[pos].states.get(&i).cloned()
         {
-            let state = state.clone();
+            touch_import_built(&mut rt.host.exts.import_built, pos);
             rt.host.exts.import_states.insert(i, state.clone());
             return Ok(state);
         }
@@ -10705,7 +10727,7 @@ pub(super) fn forget_import_option_states<C: Core>(rt: &mut Rt<H<C>>) {
 }
 
 fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
-    rt.host.exts.import_built = None;
+    rt.host.exts.import_built.clear();
     rt.host.exts.import_states.clear();
     rt.host.exts.decl_entries_mod = None;
     rt.host.exts.decl_entries_cache.clear();
@@ -17399,6 +17421,38 @@ mod import_tests {
             .unwrap()
             .join()
             .unwrap();
+    }
+
+    #[test]
+    fn import_built_mru_touches_and_evicts_lru() {
+        let project = crate::shared::Shared::from(Vec::new());
+        let order = crate::shared::Shared::from(Vec::new());
+        let mk_view = |layer: usize| ImportView {
+            module: Name::ANON,
+            project: project.clone(),
+            order: order.clone(),
+            visible: None,
+            main_module: None,
+            layers: [layer, 0, 0, 0],
+        };
+        let mut views = Vec::new();
+        for k in 0..MAX_IMPORT_BUILT_VIEWS {
+            ensure_import_built(&mut views, mk_view(k));
+        }
+        assert_eq!(views.len(), MAX_IMPORT_BUILT_VIEWS);
+        // Touching the oldest view promotes it to MRU (tail).
+        touch_import_built(&mut views, 0);
+        assert_eq!(views.last().unwrap().view.layers[0], 0);
+        // Inserting a new view evicts the LRU entry (1), keeping the touched view (0).
+        ensure_import_built(&mut views, mk_view(MAX_IMPORT_BUILT_VIEWS));
+        assert_eq!(views.len(), MAX_IMPORT_BUILT_VIEWS);
+        assert!(views.iter().any(|b| b.view.layers[0] == 0));
+        assert!(!views.iter().any(|b| b.view.layers[0] == 1));
+        assert_eq!(views.last().unwrap().view.layers[0], MAX_IMPORT_BUILT_VIEWS);
+        // Re-ensuring an existing view promotes it without growing the table.
+        ensure_import_built(&mut views, mk_view(2));
+        assert_eq!(views.len(), MAX_IMPORT_BUILT_VIEWS);
+        assert_eq!(views.last().unwrap().view.layers[0], 2);
     }
 }
 
