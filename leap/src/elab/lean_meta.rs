@@ -78,6 +78,8 @@ pub use env::ScopeOp;
 mod state;
 mod tactic_dispatch;
 mod syntax;
+#[cfg(test)]
+pub(crate) use syntax::syntax_visit_case;
 mod terms;
 mod keyed_decls;
 mod parser_ext;
