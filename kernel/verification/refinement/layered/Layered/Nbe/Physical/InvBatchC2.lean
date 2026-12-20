@@ -405,6 +405,7 @@ theorem view_is_constructor_spec {en : nbe.Engine} {vw : nbe.View} {v : nbe.V} {
     | loc _ _ => cases Result.ok_injective h; simp [IsCtorV]
     | proj _ => cases Result.ok_injective h; simp [IsCtorV]
     | stuck _ _ => cases Result.ok_injective h; simp [IsCtorV]
+    | letVal _ _ => cases Result.ok_injective h; simp [IsCtorV]
   | lam hv _ => rw [hsv] at hv; cases hv; cases Result.ok_injective h; simp [IsCtorV]
   | pi hv _ => rw [hsv] at hv; cases hv; cases Result.ok_injective h; simp [IsCtorV]
   | lamType hv _ _ => rw [hsv] at hv; cases hv; cases Result.ok_injective h; simp [IsCtorV]
