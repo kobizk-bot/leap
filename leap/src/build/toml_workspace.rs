@@ -1806,6 +1806,9 @@ fn lean_lakefile_standalone_safe(text: &str) -> bool {
         "Workspace",
         "isRoot",
         "wsIdx",
+        "relDir",
+        "relManifestFile",
+        "manifestFile",
         ".scope",
         ".remoteUrl",
     ];
@@ -2895,7 +2898,7 @@ root = "MyLib.Main"
     #[test]
     fn standalone_eligibility_rejects_root_sensitive_tokens_and_cache_mismatch() {
         assert!(lean_lakefile_standalone_safe("import Lake\nopen Lake DSL\npackage p\n"));
-        for tok in ["getRootPackage", "getWorkspace", "findPackage", "Workspace", "isRoot", "wsIdx", ".scope", ".remoteUrl"] {
+        for tok in ["getRootPackage", "getWorkspace", "findPackage", "Workspace", "isRoot", "wsIdx", "relDir", "relManifestFile", "manifestFile", ".scope", ".remoteUrl"] {
             let src = format!("import Lake\npackage p\n-- {tok}\n");
             assert!(!lean_lakefile_standalone_safe(&src), "expected {tok} to disqualify standalone");
         }
