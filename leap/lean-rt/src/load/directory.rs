@@ -1120,7 +1120,7 @@ mod tests {
     }
 
     fn mk_test_extern(name: &str) -> Obj<crate::views::IrDecl> {
-        use crate::view::{Any, Array, List, Nat, Str};
+        use crate::view::{Array, List, Nat, Str};
         use crate::views::{IrDecl, IrParam, IrType, Name};
         let p = Obj::<IrParam>::new(Obj::<Nat>::small(0), true, Obj::<IrType>::object());
         let xs: Obj<Array<IrParam>> = Obj::array([p.erase()].into_iter()).downcast().unwrap();
