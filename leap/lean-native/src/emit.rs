@@ -102,6 +102,10 @@ enum Form {
     PtrAddr,
     NameEq,
     StrEq,
+    /// `String.append` in place when exclusive with spare capacity.
+    StrAppend,
+    /// `String.push` of an ASCII character in place when exclusive with spare capacity.
+    StrPush,
     /// `String.Pos.Raw.next` and `get` (and their variants taking a proof) at an ASCII byte, and `atEnd`.
     StrNext,
     StrGet,
@@ -173,11 +177,18 @@ impl Form {
             return Some(format!("H:{bi:?}"));
         }
         Some(match self {
-            Form::Bi(Bi::ArraySize | Bi::ArrayUSize | Bi::Get { .. }) | Form::PtrAddr | Form::NameEq | Form::ExprEqv | Form::StrEq
+            Form::Bi(
+                Bi::ArraySize | Bi::ArrayUSize | Bi::Get { .. } | Bi::NatEq | Bi::NatLt | Bi::NatLe
+                | Bi::IntNatAbs | Bi::IntNeg | Bi::IntDecNonneg | Bi::IntEq | Bi::IntLt | Bi::IntLe
+                | Bi::IntAdd | Bi::IntSub | Bi::IntMul
+            ) | Form::PtrAddr | Form::NameEq | Form::ExprEqv | Form::StrEq
             | Form::StrNext | Form::StrGet | Form::StrAtEnd | Form::RefGet | Form::RefTake | Form::GetD { .. }
             | Form::BytesSize { .. } | Form::ByteGet { string: false, .. }
             | Form::NameHash { .. } | Form::ExprHash | Form::ExprHas { .. } | Form::ExprIs(_) | Form::ExprIsAtomic
             | Form::LevelBeq | Form::ExprHasLooseBVar | Form::ArrayMkEmpty | Form::RefPtrEq => "B",
+            Form::Bi(Bi::IntOfNat | Bi::IntNegSucc) => "o",
+            Form::StrAppend => "ob",
+            Form::StrPush => "o-",
             Form::ByteGet { string: true, .. } => "bo-",
             Form::ExprMkData => "-o-----",
             Form::LevelMkData => "-o--",
@@ -202,6 +213,8 @@ impl Form {
 fn inline_form(name: &str, nargs: usize) -> Option<Form> {
     match name {
         "String.decEq" if nargs == 2 => return Some(Form::StrEq),
+        "String.append" if nargs == 2 => return Some(Form::StrAppend),
+        "String.push" if nargs == 2 => return Some(Form::StrPush),
         "Lean.Name.hash" | "Lean.instHashableName.hash" if nargs == 1 => return Some(Form::NameHash { mix_zero: false }),
         "Lean.instHashableFVarId.hash" | "Lean.instHashableMVarId.hash"
         | "Lean.instHashableLMVarId.hash" if nargs == 1 => return Some(Form::NameHash { mix_zero: true }),
@@ -266,11 +279,17 @@ fn inline_form(name: &str, nargs: usize) -> Option<Form> {
             let bits = match name { "UInt8.ofNat" => 8, "UInt16.ofNat" => 16, "UInt32.ofNat" => 32, _ => 64 };
             return Some(Form::OfNat(bits));
         }
+        "UInt8.ofNatLT" | "UInt16.ofNatLT" | "UInt32.ofNatLT" | "UInt64.ofNatLT" | "USize.ofNatLT" | "USize.ofNat32" if nargs == 2 => {
+            let bits = match name { "UInt8.ofNatLT" => 8, "UInt16.ofNatLT" => 16, "UInt32.ofNatLT" => 32, _ => 64 };
+            return Some(Form::OfNat(bits));
+        }
         _ => {}
     }
     let bi = builtin(name)?;
     Some(match bi {
-        Bi::NatAdd | Bi::NatSub | Bi::NatMul | Bi::NatDiv | Bi::NatMod | Bi::NatLand | Bi::NatLor | Bi::NatXor | Bi::NatShr | Bi::NatEq | Bi::NatLt | Bi::NatLe if nargs == 2 => Form::Bi(bi),
+        Bi::NatAdd | Bi::NatSub | Bi::NatMul | Bi::NatDiv | Bi::NatMod | Bi::NatLand | Bi::NatLor | Bi::NatXor | Bi::NatShr | Bi::NatEq | Bi::NatLt | Bi::NatLe
+        | Bi::IntEq | Bi::IntLt | Bi::IntLe | Bi::IntAdd | Bi::IntSub | Bi::IntMul if nargs == 2 => Form::Bi(bi),
+        Bi::IntOfNat | Bi::IntNegSucc | Bi::IntNatAbs | Bi::IntNeg | Bi::IntDecNonneg if nargs == 1 => Form::Bi(bi),
         Bi::Add(_) | Bi::Sub(_) | Bi::Mul(_) | Bi::Land(_) | Bi::Lor(_) | Bi::Xor(_) | Bi::Shl(_) | Bi::Shr(_)
         | Bi::Eq(_) | Bi::Lt(_) | Bi::Le(_) if nargs == 2 => Form::Bi(bi),
         Bi::ToNat(_) | Bi::Trunc(_) if nargs == 1 => Form::Bi(bi),
@@ -833,12 +852,58 @@ impl Fun<'_> {
             _ => {
                 // Forms with a fallback: the common case in `fast`, else the primitive.
                 let (fast, slow, done) = (self.l(), self.l(), self.l());
-                // Fast paths read scalars only, so that the primitive's ownership of its arguments does not matter.
+                match bi {
+                    Bi::NatEq | Bi::NatLt | Bi::NatLe | Bi::IntEq | Bi::IntLt | Bi::IntLe | Bi::IntAdd | Bi::IntSub | Bi::IntMul => {
+                        self.live(&vs[0]);
+                        self.live(&vs[1]);
+                    }
+                    Bi::IntOfNat | Bi::IntNegSucc | Bi::IntNatAbs | Bi::IntNeg | Bi::IntDecNonneg => {
+                        self.live(&vs[0]);
+                    }
+                    _ => {}
+                }
                 let cond = match bi {
                     Bi::ToNat(_) => {
                         let c = self.t();
                         self.line(&format!("{c} = icmp ule i64 {}, {MAX_SMALL_NAT}", vs[0]));
                         c
+                    }
+                    Bi::NatEq | Bi::NatLt | Bi::NatLe | Bi::IntEq => {
+                        let o = self.t();
+                        self.line(&format!("{o} = or i64 {}, {}", vs[0], vs[1]));
+                        self.is_scalar(&o)
+                    }
+                    Bi::IntOfNat => {
+                        // A big `Nat` (non-scalar MPZ > 2^63-1) or a small `Nat <= i32::MAX` (hi 32 bits == 0) is already a canonical `Int`.
+                        let lo = self.t();
+                        self.line(&format!("{lo} = and i64 {}, 1", vs[0]));
+                        let big = self.t();
+                        self.line(&format!("{big} = icmp eq i64 {lo}, 0"));
+                        let hi = self.t();
+                        self.line(&format!("{hi} = lshr i64 {}, 32", vs[0]));
+                        let small = self.t();
+                        self.line(&format!("{small} = icmp eq i64 {hi}, 0"));
+                        let ok = self.t();
+                        self.line(&format!("{ok} = or i1 {big}, {small}"));
+                        ok
+                    }
+                    Bi::IntNegSucc => {
+                        // Scalar (`bit 0 == 1`) with `0 <= n <= i32::MAX` (`bits 32..63 == 0`).
+                        let m = self.t();
+                        self.line(&format!("{m} = and i64 {}, -4294967295", vs[0]));
+                        let c = self.t();
+                        self.line(&format!("{c} = icmp eq i64 {m}, 1"));
+                        c
+                    }
+                    Bi::IntNatAbs | Bi::IntDecNonneg => self.is_scalar(&vs[0]),
+                    Bi::IntNeg => {
+                        // Scalar and not `i32::MIN` (`((0x8000_0000u64) << 1) | 1 == 4294967297`), whose negation overflows `i32`.
+                        let sc = self.is_scalar(&vs[0]);
+                        let not_min = self.t();
+                        self.line(&format!("{not_min} = icmp ne i64 {}, 4294967297", vs[0]));
+                        let ok = self.t();
+                        self.line(&format!("{ok} = and i1 {sc}, {not_min}"));
+                        ok
                     }
                     _ => {
                         let a = self.t();
@@ -848,12 +913,19 @@ impl Fun<'_> {
                 };
                 self.line(&format!("br i1 {cond}, label %{fast}, label %{slow}"));
                 self.begin(&fast);
-                let (x, y) = if matches!(bi, Bi::ToNat(_) | Bi::NatEq) { (String::new(), String::new()) } else {
+                let (x, y) = if matches!(
+                    bi,
+                    Bi::ToNat(_) | Bi::NatEq | Bi::NatLt | Bi::NatLe
+                    | Bi::IntOfNat | Bi::IntNegSucc | Bi::IntNatAbs | Bi::IntNeg | Bi::IntDecNonneg
+                    | Bi::IntEq | Bi::IntLt | Bi::IntLe | Bi::IntAdd | Bi::IntSub | Bi::IntMul
+                ) {
+                    (String::new(), String::new())
+                } else {
                     (self.unbx(&vs[0]), self.unbx(&vs[1]))
                 };
                 // A result that may not be small branches to `slow` too.
                 let v = match bi {
-                    Bi::NatEq => {
+                    Bi::NatEq | Bi::IntEq => {
                         let c = self.t();
                         self.line(&format!("{c} = icmp eq i64 {}, {}", vs[0], vs[1]));
                         let r = self.t();
@@ -861,11 +933,96 @@ impl Fun<'_> {
                         r
                     }
                     Bi::NatLt | Bi::NatLe => {
+                        let both_w = self.t();
+                        self.line(&format!("{both_w} = and i64 {}, {}", vs[0], vs[1]));
+                        let both = self.is_scalar(&both_w);
                         let c = self.t();
-                        self.line(&format!("{c} = icmp {} i64 {x}, {y}", if bi == Bi::NatLt { "ult" } else { "ule" }));
+                        self.line(&format!("{c} = icmp {} i64 {}, {}", if bi == Bi::NatLt { "ult" } else { "ule" }, vs[0], vs[1]));
+                        let a_sc = self.is_scalar(&vs[0]);
+                        let res = self.t();
+                        self.line(&format!("{res} = select i1 {both}, i1 {c}, i1 {a_sc}"));
+                        let r = self.t();
+                        self.line(&format!("{r} = zext i1 {res} to i64"));
+                        r
+                    }
+                    Bi::IntOfNat => vs[0].clone(),
+                    Bi::IntNegSucc => {
+                        let u = self.unbx(&vs[0]);
+                        let u32v = self.t();
+                        self.line(&format!("{u32v} = trunc i64 {u} to i32"));
+                        let inv = self.t();
+                        self.line(&format!("{inv} = xor i32 {u32v}, -1"));
+                        let z = self.t();
+                        self.line(&format!("{z} = zext i32 {inv} to i64"));
+                        self.bx(&z)
+                    }
+                    Bi::IntNatAbs => {
+                        let u = self.unbx(&vs[0]);
+                        let s32 = self.t();
+                        self.line(&format!("{s32} = trunc i64 {u} to i32"));
+                        let neg = self.t();
+                        self.line(&format!("{neg} = sub i32 0, {s32}"));
+                        let is_neg = self.t();
+                        self.line(&format!("{is_neg} = icmp slt i32 {s32}, 0"));
+                        let abs32 = self.t();
+                        self.line(&format!("{abs32} = select i1 {is_neg}, i32 {neg}, i32 {s32}"));
+                        let abs64 = self.t();
+                        self.line(&format!("{abs64} = zext i32 {abs32} to i64"));
+                        self.bx(&abs64)
+                    }
+                    Bi::IntNeg => {
+                        let u = self.unbx(&vs[0]);
+                        let s32 = self.t();
+                        self.line(&format!("{s32} = trunc i64 {u} to i32"));
+                        let neg = self.t();
+                        self.line(&format!("{neg} = sub i32 0, {s32}"));
+                        let z = self.t();
+                        self.line(&format!("{z} = zext i32 {neg} to i64"));
+                        self.bx(&z)
+                    }
+                    Bi::IntDecNonneg => {
+                        let u = self.unbx(&vs[0]);
+                        let s32 = self.t();
+                        self.line(&format!("{s32} = trunc i64 {u} to i32"));
+                        let c = self.t();
+                        self.line(&format!("{c} = icmp sge i32 {s32}, 0"));
                         let r = self.t();
                         self.line(&format!("{r} = zext i1 {c} to i64"));
                         r
+                    }
+                    Bi::IntLt | Bi::IntLe => {
+                        let ua = self.unbx(&vs[0]);
+                        let ub = self.unbx(&vs[1]);
+                        let sa = self.t();
+                        let sb = self.t();
+                        self.line(&format!("{sa} = trunc i64 {ua} to i32"));
+                        self.line(&format!("{sb} = trunc i64 {ub} to i32"));
+                        let c = self.t();
+                        self.line(&format!("{c} = icmp {} i32 {sa}, {sb}", if bi == Bi::IntLt { "slt" } else { "sle" }));
+                        let r = self.t();
+                        self.line(&format!("{r} = zext i1 {c} to i64"));
+                        r
+                    }
+                    Bi::IntAdd | Bi::IntSub | Bi::IntMul => {
+                        let ua = self.unbx(&vs[0]);
+                        let ub = self.unbx(&vs[1]);
+                        let sa = self.t();
+                        let sb = self.t();
+                        self.line(&format!("{sa} = trunc i64 {ua} to i32"));
+                        self.line(&format!("{sb} = trunc i64 {ub} to i32"));
+                        let op = match bi { Bi::IntAdd => "sadd", Bi::IntSub => "ssub", _ => "smul" };
+                        let w = self.t();
+                        let r32 = self.t();
+                        let ov = self.t();
+                        self.line(&format!("{w} = call {{ i32, i1 }} @llvm.{op}.with.overflow.i32(i32 {sa}, i32 {sb})"));
+                        self.line(&format!("{r32} = extractvalue {{ i32, i1 }} {w}, 0"));
+                        self.line(&format!("{ov} = extractvalue {{ i32, i1 }} {w}, 1"));
+                        let fit = self.l();
+                        self.line(&format!("br i1 {ov}, label %{slow}, label %{fit}"));
+                        self.begin(&fit);
+                        let z = self.t();
+                        self.line(&format!("{z} = zext i32 {r32} to i64"));
+                        self.bx(&z)
                     }
                     Bi::NatSub => {
                         let c = self.t();
@@ -1168,6 +1325,106 @@ impl Fun<'_> {
                 let v = self.t();
                 self.line(&format!("{v} = phi i64 [ 1, %{entry} ], [ 0, %{sizes} ], [ {r}, %{bytes} ]"));
                 return v;
+            }
+            Form::StrAppend => {
+                // `lean_string_append`: in place when `s` is exclusive, distinct from `t`, and has room for `t`.
+                let (s, t) = (&vs[0], &vs[1]);
+                self.observe_str(s);
+                self.observe_str(t);
+                self.live(s);
+                self.live(t);
+                let (check_cap, fast, slow, done) = (self.l(), self.l(), self.l(), self.l());
+                let distinct = self.t();
+                self.line(&format!("{distinct} = icmp ne i64 {s}, {t}"));
+                let rc = self.load_rc(s);
+                let excl = self.t();
+                self.line(&format!("{excl} = icmp eq i32 {rc}, 1"));
+                let ok1 = self.t();
+                self.line(&format!("{ok1} = and i1 {distinct}, {excl}"));
+                self.line(&format!("br i1 {ok1}, label %{check_cap}, label %{slow}, !prof !2"));
+                self.begin(&check_cap);
+                let s_size = self.load("i64", s, layout::STRING_SIZE);
+                let s_cap = self.load("i64", s, layout::STRING_CAPACITY);
+                let t_size = self.load("i64", t, layout::STRING_SIZE);
+                let avail = self.t();
+                self.line(&format!("{avail} = sub i64 {s_cap}, {s_size}"));
+                let t_len = self.t();
+                self.line(&format!("{t_len} = sub i64 {t_size}, 1"));
+                let fits = self.t();
+                self.line(&format!("{fits} = icmp uge i64 {avail}, {t_len}"));
+                self.line(&format!("br i1 {fits}, label %{fast}, label %{slow}, !prof !2"));
+                self.begin(&fast);
+                let s_len = self.t();
+                self.line(&format!("{s_len} = sub i64 {s_size}, 1"));
+                let s_data = self.at(s, layout::STRING_DATA);
+                let dst = self.t();
+                self.line(&format!("{dst} = getelementptr i8, ptr {s_data}, i64 {s_len}"));
+                let t_data = self.at(t, layout::STRING_DATA);
+                self.line(&format!("call void @llvm.memcpy.p0.p0.i64(ptr {dst}, ptr {t_data}, i64 {t_size}, i1 false)"));
+                let new_size = self.t();
+                self.line(&format!("{new_size} = add i64 {s_size}, {t_len}"));
+                self.store("i64", s, layout::STRING_SIZE, &new_size);
+                let s_chars = self.load("i64", s, layout::STRING_LENGTH);
+                let t_chars = self.load("i64", t, layout::STRING_LENGTH);
+                let new_chars = self.t();
+                self.line(&format!("{new_chars} = add i64 {s_chars}, {t_chars}"));
+                self.store("i64", s, layout::STRING_LENGTH, &new_chars);
+                let fast_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&slow);
+                let r = self.call_slot(k, vs, false);
+                let slow_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                return self.phi((s, &fast_end), (&r, &slow_end));
+            }
+            Form::StrPush => {
+                // `lean_string_push`: in place for an ASCII byte when `s` is exclusive and has spare capacity.
+                let (s, c) = (&vs[0], &vs[1]);
+                self.observe_str(s);
+                self.live(s);
+                let (check_cap, fast, slow, done) = (self.l(), self.l(), self.l(), self.l());
+                let ascii = self.t();
+                self.line(&format!("{ascii} = icmp ult i64 {c}, 128"));
+                let rc = self.load_rc(s);
+                let excl = self.t();
+                self.line(&format!("{excl} = icmp eq i32 {rc}, 1"));
+                let ok1 = self.t();
+                self.line(&format!("{ok1} = and i1 {ascii}, {excl}"));
+                self.line(&format!("br i1 {ok1}, label %{check_cap}, label %{slow}, !prof !2"));
+                self.begin(&check_cap);
+                let s_size = self.load("i64", s, layout::STRING_SIZE);
+                let s_cap = self.load("i64", s, layout::STRING_CAPACITY);
+                let fits = self.t();
+                self.line(&format!("{fits} = icmp ult i64 {s_size}, {s_cap}"));
+                self.line(&format!("br i1 {fits}, label %{fast}, label %{slow}, !prof !2"));
+                self.begin(&fast);
+                let s_len = self.t();
+                self.line(&format!("{s_len} = sub i64 {s_size}, 1"));
+                let s_data = self.at(s, layout::STRING_DATA);
+                let p0 = self.t();
+                self.line(&format!("{p0} = getelementptr i8, ptr {s_data}, i64 {s_len}"));
+                let c8 = self.t();
+                self.line(&format!("{c8} = trunc i64 {c} to i8"));
+                self.line(&format!("store i8 {c8}, ptr {p0}"));
+                let p1 = self.t();
+                self.line(&format!("{p1} = getelementptr i8, ptr {s_data}, i64 {s_size}"));
+                self.line(&format!("store i8 0, ptr {p1}"));
+                let new_size = self.t();
+                self.line(&format!("{new_size} = add i64 {s_size}, 1"));
+                self.store("i64", s, layout::STRING_SIZE, &new_size);
+                let s_chars = self.load("i64", s, layout::STRING_LENGTH);
+                let new_chars = self.t();
+                self.line(&format!("{new_chars} = add i64 {s_chars}, 1"));
+                self.store("i64", s, layout::STRING_LENGTH, &new_chars);
+                let fast_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&slow);
+                let r = self.call_slot(k, vs, false);
+                let slow_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                return self.phi((s, &fast_end), (&r, &slow_end));
             }
             Form::NameEq => {
                 // `lean_name_eq`: the same object, else two names of the same cached hash compared by the runtime.
@@ -2670,7 +2927,11 @@ const PRELUDE: &str = r#"target triple = "x86_64-unknown-linux-gnu"
 
 declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)
+declare { i32, i1 } @llvm.sadd.with.overflow.i32(i32, i32)
+declare { i32, i1 } @llvm.ssub.with.overflow.i32(i32, i32)
+declare { i32, i1 } @llvm.smul.with.overflow.i32(i32, i32)
 declare i32 @memcmp(ptr, ptr, i64)
+declare void @llvm.memcpy.p0.p0.i64(ptr noalias writeonly, ptr noalias readonly, i64, i1 immarg)
 
 !0 = !{!"branch_weights", i32 1, i32 4000}
 !1 = !{!"branch_weights", i32 1, i32 4}
