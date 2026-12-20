@@ -306,7 +306,6 @@ impl BranchContext {
         m.last_lassign_change = m.imv_epoch();
         m.delayed_wb_prev.clear();
         m.wb_prev_undo.clear();
-        m.overwrite_epoch += 1;
         m.compressed_from.clear();
         let ep = m.assign_epoch;
         m.massign_epoch = (0..m.massign.len())

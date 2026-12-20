@@ -2332,15 +2332,16 @@ fn is_stale_delayed_wb_lean_val<C: Core>(
     let Some(old_nat) = known_expr(&mut rt.host, v_lean)? else {
         return Ok(false);
     };
-    if rt.elab().m.delayed_wb_ancestor(mid, old_nat).is_none() {
+    let Some(bound) = rt.elab().m.delayed_wb_ancestor(mid, old_nat) else {
         return Ok(false);
-    }
+    };
     // Only share `ctx.coverage` when it was built for `require_pointer_identity = false`.
     let cov = if ctx.require_pointer_identity { None } else { ctx.coverage.as_deref_mut() };
-    Ok(native_covers_mctx(
+    Ok(native_covers_mctx_bounded(
         rt,
         mctx,
         old_nat,
+        bound,
         ctx.e_assign_empty,
         ctx.d_assign_empty,
         ctx.l_assign_empty,
@@ -2358,6 +2359,11 @@ fn direct_mvar_val<C: Core>(
     name: Ref<'_, lean::Name>,
 ) -> R<Option<(Obj<lean::Expr>, bool)>> {
     let mid_opt = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameRef(name)).copied();
+    if mid_opt.is_none()
+        && let Some(flag) = ctx.has_unbound_lean_mvar.as_deref_mut()
+    {
+        *flag = true;
+    }
     if ctx.lean_first
         && !ctx.e_assign_empty
         && let Some(mctx) = ctx.mctx
@@ -2376,11 +2382,6 @@ fn direct_mvar_val<C: Core>(
                 return res.map(Some);
             }
         }
-    }
-    if mid_opt.is_none()
-        && let Some(flag) = ctx.has_unbound_lean_mvar.as_deref_mut()
-    {
-        *flag = true;
     }
     if let Some(mid) = mid_opt
         && let Some(raw_val) = rt.elab().m.assignment(mid)
@@ -2463,14 +2464,7 @@ fn check_delayed_mvar_pass1<C: Core>(
                     )
                 });
             if !skip_prenorm {
-                let wb_before = rt.elab().m.delayed_wb_epoch();
                 let _ = rt.elab().m.prenorm_delayed_pending(mid);
-                if rt.elab().m.delayed_wb_epoch() != wb_before {
-                    ctx.cache.clear();
-                    if let Some(mc) = ctx.coverage.as_deref_mut() {
-                        mc.clear();
-                    }
-                }
             }
             has_del = true;
         } else if !ctx.e_assign_empty
@@ -2553,17 +2547,48 @@ fn native_covers_mctx<C: Core>(
     l_assign_empty: bool,
     lean_first: bool,
     require_pointer_identity: bool,
+    memo: Option<&mut CoverageMemo>,
+) -> bool {
+    native_covers_mctx_bounded(
+        rt,
+        mctx,
+        root,
+        u64::MAX,
+        e_assign_empty,
+        d_assign_empty,
+        l_assign_empty,
+        lean_first,
+        require_pointer_identity,
+        memo,
+    )
+}
+
+fn native_covers_mctx_bounded<C: Core>(
+    rt: &mut Rt<H<C>>,
+    mctx: Ref<'_, lean::MetavarContext>,
+    root: crate::expr::Expr,
+    root_bound: u64,
+    e_assign_empty: bool,
+    d_assign_empty: bool,
+    l_assign_empty: bool,
+    lean_first: bool,
+    require_pointer_identity: bool,
     mut memo: Option<&mut CoverageMemo>,
 ) -> bool {
     use crate::expr::E as EN;
-    if e_assign_empty && d_assign_empty && l_assign_empty {
+    if root_bound == u64::MAX && e_assign_empty && d_assign_empty && l_assign_empty {
         return true;
     }
     if rt.host.hs.has_rebound_names() {
         return false;
     }
     if let Some(mc) = memo.as_deref() {
-        if mc.covered_exprs.contains(&root) {
+        let covered = if root_bound == u64::MAX {
+            mc.covered_exprs.contains(&root)
+        } else {
+            mc.covered_bound.get(&root).is_some_and(|&b| b <= root_bound)
+        };
+        if covered {
             return true;
         }
         if mc.uncovered_exprs.contains(&root) {
@@ -2578,15 +2603,17 @@ fn native_covers_mctx<C: Core>(
     let mut seen_m: FxHashMap<u32, u64> = FxHashMap::default();
     let mut seen_l: FxHashMap<crate::level::Level, u64> = FxHashMap::default();
     let mut seen_lm: FxHashMap<u32, u64> = FxHashMap::default();
-    let mut todo_e: smallvec::SmallVec<[(crate::expr::Expr, u64); 32]> = smallvec::smallvec![(root, u64::MAX)];
+    let mut todo_e: smallvec::SmallVec<[(crate::expr::Expr, u64); 32]> = smallvec::smallvec![(root, root_bound)];
     let mut todo_m: smallvec::SmallVec<[(u32, u64); 16]> = smallvec::SmallVec::new();
     let mut todo_l: smallvec::SmallVec<[(crate::level::Level, u64); 16]> = smallvec::SmallVec::new();
     if !rt.elab().m.st_ref().ex.has_any_mvar(root) {
         return true;
     }
-    seen_e.insert(root, u64::MAX);
+    seen_e.insert(root, root_bound);
     let mark_uncovered = |memo: &mut Option<&mut CoverageMemo>| {
-        if let Some(mc) = memo.as_deref_mut() {
+        if root_bound == u64::MAX
+            && let Some(mc) = memo.as_deref_mut()
+        {
             if mc.uncovered_exprs.len() >= LIVE_INST_CACHE_CAP {
                 mc.uncovered_exprs.clear();
             }
@@ -2925,14 +2952,7 @@ fn pass1_direct<C: Core>(
             if native_ok {
                 // Pass 1 ONLY: keep delayed assignments unexpanded so outer direct beta reductions
                 // run before Pass 2 resolves delayed applications.
-                let wb_before = rt.elab().m.delayed_wb_epoch();
                 let (r, has_del) = rt.elab().m.instantiate_direct_pass1(x);
-                if rt.elab().m.delayed_wb_epoch() != wb_before {
-                    ctx.cache.clear();
-                    if let Some(mc) = ctx.coverage.as_deref_mut() {
-                        mc.clear();
-                    }
-                }
                 let out = if r == x { m.to_owned() } else { lean_term(rt, r)? };
                 if cacheable {
                     ctx.cache.insert(m.addr(), (m.to_owned(), out.clone(), has_del));
@@ -3970,7 +3990,6 @@ struct LiveFullKey {
     state_id: u64,
     assign_rev: u64,
     delayed_wb_epoch: u64,
-    overwrite_epoch: u64,
     undo_epoch: u64,
     num_mvars: usize,
     num_lmvars: usize,
@@ -4097,7 +4116,6 @@ fn live_full_key<C: Core>(
         state_id: m.state_id(),
         assign_rev: m.assignment_revision(),
         delayed_wb_epoch: m.delayed_wb_epoch(),
-        overwrite_epoch: m.overwrite_epoch(),
         undo_epoch: m.undo_epoch(),
         num_mvars: m.num_mvars(),
         num_lmvars: m.num_lmvars(),
@@ -5472,8 +5490,8 @@ mod tests {
                 // (a) Without overriding `?q_14`, `native_covers_mctx` covers `?p_14` and returns `b`.
                 // (b) When `mctx` overrides `?q_14 := a`, traversing `e_lean = ?q_14` catches the
                 //     override and `instantiate_mvars_in` returns `a` (not compressed `b`).
-                // (c) When native `set_assignment(?q_14, a)` overwrites `?q_14`, `overwrite_epoch`
-                //     invalidates the compression and `instantiate_mvars_in` returns `a`.
+                // (c) When native `set_assignment(?q_14, a)` overwrites `?q_14`, `compressed_from`
+                //     is cleared and `instantiate_mvars_in` returns `a`.
                 let snap_5g14 = rt.elab().m.save();
                 let p_14 = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
                 let q_14 = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
@@ -5606,6 +5624,69 @@ mod tests {
                     rt, mctx_14e.borrow(), p_14e, false, true, true, true, false, None,
                 ), "5g.14e: later delayed assignment on dropped ?u_14e must block coverage");
                 rt.elab().m.restore(snap_5g14e);
+
+                // 5g.14g: Nested metavariable recompressed after outer compression epoch `E`.
+                // `?f := fun y => y a`, `?a := ?b b`, `?p := ?f ?a`; `mctx` holds `?p := ?f ?a`.
+                // Compressing `?p` at epoch `E` gives `?b b a`. Assigning `?b := fun _ w => w` at
+                // `E+1` and then compressing `?a := fun w => w` MUST stamp `massign_epoch[?a] = E+1`
+                // so `native_covers_mctx(?p)` still rejects and repeated `instantiate_mvars_in`
+                // calls both yield `(fun w => w) a` (not reduced `a`).
+                let snap_5g14g = rt.elab().m.save();
+                let bin_prop_ty = rt.elab().m.st().pi(crate::name::Name::ANON, crate::expr::BI::Default, prop_nat_g, un_ty);
+                let f_14g = rt.elab().m.new_mvar(bin_ty, crate::meta::MKind::Natural);
+                let b_14g = rt.elab().m.new_mvar(bin_prop_ty, crate::meta::MKind::Natural);
+                let a_14g = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::Natural);
+                let p_14g = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
+                let f_14g_id = match rt.elab().m.st_ref().get(f_14g) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let b_14g_id = match rt.elab().m.st_ref().get(b_14g) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let a_14g_id = match rt.elab().m.st_ref().get(a_14g) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let p_14g_id = match rt.elab().m.st_ref().get(p_14g) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let b0_14g = rt.elab().m.st().bvar(0);
+                let y_a_14g = rt.elab().m.st().app(b0_14g, a_fv);
+                let lam_y_a = rt.elab().m.st().lam(crate::name::Name::ANON, crate::expr::BI::Default, un_ty, y_a_14g);
+                let b_b_14g = rt.elab().m.st().app(b_14g, b_fv);
+                let f_a_14g = rt.elab().m.st().app(f_14g, a_14g);
+                rt.elab().m.assign(f_14g_id, lam_y_a);
+                rt.elab().m.assign(a_14g_id, b_b_14g);
+                rt.elab().m.assign(p_14g_id, f_a_14g);
+                let p_14g_name = super::super::handles::mvar_name(&mut rt.host, p_14g_id);
+                let f_a_14g_handle = super::super::boundary::lean_expr(&mut rt.host, f_a_14g);
+                let p_14g_handle = super::super::boundary::lean_expr(&mut rt.host, p_14g);
+                let mctx_14g = add_e(mctx.clone(), p_14g_name, f_a_14g_handle);
+                // Compress `?p_14g` at epoch `E`: `?p_14g := ?b_14g b a`.
+                let comp_p_14g = rt.elab().m.instantiate_mvars(p_14g);
+                let b_b_a_14g = rt.elab().m.st().app(b_b_14g, a_fv);
+                assert_eq!(comp_p_14g, b_b_a_14g);
+                // Assign `?b_14g := fun _ w => w` at epoch `E+1`.
+                let lam_snd_14g = rt.elab().m.st().lam(crate::name::Name::ANON, crate::expr::BI::Default, prop_nat_g, id_lam_nat);
+                rt.elab().m.assign(b_14g_id, lam_snd_14g);
+                let snap_before_a_comp = rt.elab().m.save();
+                // Recompress `?a_14g := fun w => w`; must stamp `massign_epoch[?a_14g] = E+1`.
+                let comp_a_14g = rt.elab().m.instantiate_mvars(a_14g);
+                assert_eq!(comp_a_14g, id_lam_nat);
+                rt.host.hs.lean_assigned_values = true;
+                assert!(!native_covers_mctx(
+                    rt, mctx_14g.borrow(), p_14g, false, true, true, true, false, None,
+                ), "5g.14g: recompressed nested ?a_14g must keep ?p_14g uncovered");
+                let r_14g_1 = instantiate_mvars_in(rt, mctx_14g.borrow(), p_14g_handle.borrow()).unwrap();
+                let id_a_14g = rt.elab().m.st().app(id_lam_nat, a_fv);
+                let id_a_14g_obj = lean_term(rt, id_a_14g).unwrap();
+                assert!(eq(rt, r_14g_1.borrow(), id_a_14g_obj.borrow(), false).unwrap(),
+                    "5g.14g: first call must yield (fun w => w) a, not reduced a");
+                // A second call must NOT flip to the fast path after the slow path ran.
+                let r_14g_2 = instantiate_mvars_in(rt, mctx_14g.borrow(), p_14g_handle.borrow()).unwrap();
+                assert!(eq(rt, r_14g_2.borrow(), id_a_14g_obj.borrow(), false).unwrap(),
+                    "5g.14g: second call must still yield (fun w => w) a");
+                // Restoring past `Undo::Reassign(?a_14g)` bumps `assign_epoch` and stamps
+                // `massign_epoch[?a_14g]`, keeping `?p_14g` conservatively uncovered.
+                rt.elab().m.restore(snap_before_a_comp);
+                assert!(!native_covers_mctx(
+                    rt, mctx_14g.borrow(), p_14g, false, true, true, true, false, None,
+                ), "5g.14g: after Undo::Reassign restore, ?p_14g must remain uncovered");
+                let r_14g_3 = instantiate_mvars_in(rt, mctx_14g.borrow(), p_14g_handle.borrow()).unwrap();
+                assert!(eq(rt, r_14g_3.borrow(), id_a_14g_obj.borrow(), false).unwrap(),
+                    "5g.14g: after restore, saved ?p := ?f ?a must still yield (fun w => w) a");
+                rt.elab().m.restore(snap_5g14g);
 
                 // 5g.15: Shared Lean DAG with constant delayed pending assignments must not clear
                 // Pass-1 cache on no-op `prenorm_delayed_pending` (linear time for depth 25).

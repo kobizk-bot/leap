@@ -1879,11 +1879,9 @@ pub struct Meta {
     pub(super) delayed_wb_prev: FxHashMap<u32, smallvec::SmallVec<[Expr; 2]>>,
     /// Saved `delayed_wb_prev` entries removed by `Undo::SetAssignment(m, old, true)`, popped on rollback.
     pub(super) wb_prev_undo: Vec<smallvec::SmallVec<[Expr; 2]>>,
-    /// Incremented whenever an existing expr/level/delayed assignment is overwritten or reset.
-    pub(super) overwrite_epoch: u64,
     /// Pre-compression expressions replaced only by Pass-1/direct path compression (`inst.rs`),
-    /// tagged with `(overwrite_epoch, assign_epoch)` when the compression ran.
-    pub(super) compressed_from: FxHashMap<u32, smallvec::SmallVec<[(Expr, u64, u64); 2]>>,
+    /// tagged with `assign_epoch` when the compression ran.
+    pub(super) compressed_from: FxHashMap<u32, smallvec::SmallVec<[(Expr, u64); 2]>>,
     /// Value of `assign_epoch` at the most recent universe-level metavariable change (assign, undo, reset, adopt).
     last_lassign_change: u64,
     /// Identity of the current metavariable state (parallel to `trail`, length `trail.len() + 1`):
@@ -2201,7 +2199,6 @@ impl Meta {
             delayed_wb_epoch: 0,
             delayed_wb_prev: FxHashMap::default(),
             wb_prev_undo: Vec::new(),
-            overwrite_epoch: 0,
             compressed_from: FxHashMap::default(),
             last_lassign_change: assign_epoch,
             state_ids: vec![1],
@@ -2313,7 +2310,6 @@ impl Meta {
         self.last_lassign_change = self.imv_epoch();
         self.delayed_wb_prev.clear();
         self.wb_prev_undo.clear();
-        self.overwrite_epoch += 1;
         self.compressed_from.clear();
         self.undo_epoch += 1;
         self.undo_floors.clear();
@@ -3569,16 +3565,13 @@ impl Meta {
         }
         self.compressed_from_epoch(mid, e)
     }
-    pub(crate) fn overwrite_epoch(&self) -> u64 {
-        self.overwrite_epoch
-    }
-    /// If `e` is a Pass-1/direct pre-compression predecessor of `mid` in the current
-    /// `overwrite_epoch`, returns the maximum `assign_epoch` at which that compression ran.
+    /// If `e` is a Pass-1/direct pre-compression predecessor of `mid`, returns the maximum
+    /// `assign_epoch` at which that compression ran.
     pub(crate) fn compressed_from_epoch(&self, mid: u32, e: Expr) -> Option<u64> {
         let entries = self.compressed_from.get(&mid)?;
         entries
             .iter()
-            .filter_map(|&(prev, ep_ov, ep_as)| (prev == e && ep_ov == self.overwrite_epoch).then_some(ep_as))
+            .filter_map(|&(prev, ep_as)| (prev == e).then_some(ep_as))
             .max()
     }
     pub(crate) fn assigned_at(&self, mid: u32) -> u64 {
@@ -3617,7 +3610,6 @@ impl Meta {
         debug_assert!(self.massign[m as usize].is_none());
         if self.massign[m as usize].is_some() {
             self.undo_epoch += 1;
-            self.overwrite_epoch += 1;
             self.compressed_from.clear();
         } else {
             self.compressed_from.remove(&m);
@@ -3651,7 +3643,6 @@ impl Meta {
                 };
                 self.assign_epoch += 1;
                 self.undo_epoch += 1;
-                self.overwrite_epoch += 1;
                 self.compressed_from.clear();
                 self.massign[m as usize] = Some(v);
                 self.massign_epoch[m as usize] = self.assign_epoch;
@@ -3705,17 +3696,18 @@ impl Meta {
             let entry = self.compressed_from.entry(m).or_default();
             if entry
                 .iter()
-                .any(|&(e, ep_ov, ep_as)| e == old && ep_ov == self.overwrite_epoch && ep_as == self.assign_epoch)
+                .any(|&(e, ep_as)| e == old && ep_as == self.assign_epoch)
             {
                 false
             } else {
-                entry.push((old, self.overwrite_epoch, self.assign_epoch));
+                entry.push((old, self.assign_epoch));
                 true
             }
         } else {
             false
         };
         self.massign[m as usize] = Some(v);
+        self.massign_epoch[m as usize] = self.assign_epoch;
         self.push_trail(Undo::Reassign(m, old, push_wb, pushed_cf), false);
         self.mark_m(m);
     }
@@ -3723,13 +3715,13 @@ impl Meta {
     fn lreassign(&mut self, m: u32, l: Level) {
         let old = self.lassign[m as usize].unwrap();
         self.lassign[m as usize] = Some(l);
+        self.lassign_epoch[m as usize] = self.assign_epoch;
         self.push_trail(Undo::LReassign(m, old), false);
         self.mark_l(m);
     }
     pub fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32) {
         if self.dassign.contains_key(&m) {
             self.undo_epoch += 1;
-            self.overwrite_epoch += 1;
             self.compressed_from.clear();
         }
         self.assign_epoch += 1;
@@ -3817,7 +3809,6 @@ impl Meta {
         if old == value { return; }
         if old.is_some() {
             self.undo_epoch += 1;
-            self.overwrite_epoch += 1;
             self.compressed_from.clear();
         }
         self.assign_epoch += 1;
@@ -4134,6 +4125,7 @@ impl Meta {
                 }
                 Undo::Reassign(m, v, popped_wb, popped_cf) => {
                     self.massign[m as usize] = Some(v);
+                    self.massign_epoch[m as usize] = self.assign_epoch;
                     if popped_wb
                         && let Some(vec) = self.delayed_wb_prev.get_mut(&m)
                     {
@@ -4165,6 +4157,7 @@ impl Meta {
                 }
                 Undo::LReassign(m, l) => {
                     self.lassign[m as usize] = Some(l);
+                    self.lassign_epoch[m as usize] = self.assign_epoch;
                     self.last_lassign_change = self.imv_epoch();
                     self.mark_l(m);
                 }
@@ -4278,6 +4271,7 @@ impl Meta {
                 }
                 Undo::Reassign(m, v, popped_wb, popped_cf) => {
                     self.massign[m as usize] = Some(v);
+                    self.massign_epoch[m as usize] = self.assign_epoch;
                     if popped_wb
                         && let Some(vec) = self.delayed_wb_prev.get_mut(&m)
                     {
@@ -4309,6 +4303,7 @@ impl Meta {
                 }
                 Undo::LReassign(m, l) => {
                     self.lassign[m as usize] = Some(l);
+                    self.lassign_epoch[m as usize] = self.assign_epoch;
                     self.last_lassign_change = self.imv_epoch();
                     self.mark_l(m);
                 }

@@ -520,7 +520,7 @@ impl Meta {
         shared!(
             st, env, kernel, root_kernels, fvars, ctx_nodes,
             mvars, massign, massign_epoch, dassign, lmvars, lassign, lassign_epoch,
-            delayed_wb_epoch, delayed_wb_prev, wb_prev_undo, overwrite_epoch, compressed_from,
+            delayed_wb_epoch, delayed_wb_prev, wb_prev_undo, compressed_from,
             realization_stores, realization_envs, realization_memos, membership_pool
         );
         std::mem::swap(&mut a.st.fvar_alias, &mut b.st.fvar_alias);
