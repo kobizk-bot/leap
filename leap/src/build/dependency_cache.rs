@@ -122,13 +122,60 @@ pub(crate) struct VerifiedSet {
 }
 
 /// A module of a [`VerifiedSet`]: its name, its artifact, the file that holds it and the place of its constants section
-/// in it, and its kernel section's hash.
+/// in it, its kernel section's hash, and its direct imports, each as the index of the module in the set (earlier) with
+/// its flags ([`super::deps::DependencySet::imports`]).
 pub(crate) struct SetModule {
     pub name: String,
     pub artifact: Hash,
     pub path: PathBuf,
     pub constants: (u64, u64),
     pub kernel: Hash,
+    pub imports: Vec<(usize, String)>,
+}
+
+/// A dependency set whose derived files a get took from its top package's manifest (`downloads/sets/KEY` in the user's
+/// cache, [`downloaded_sets`]): its toolchain's artifacts' identity, its artifacts past the toolchain's in order, and the
+/// artifacts of the top package's modules in it. Every kernel image of a set that starts with it may hold what that
+/// package's build derived, directly or through an image or snapshot made over it here: a workspace projects such an
+/// image only when it holds one of the top package's artifacts, so it depends on that package, which it trusts for what
+/// the package's build derived ([`super::checkpoint`]'s `authorizes`).
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Debug)]
+pub(crate) struct DownloadedSet {
+    pub toolchain_artifacts: Hash,
+    pub modules: Vec<Hash>,
+    pub authority: Vec<Hash>,
+}
+
+/// The dependency sets whose derived files a get took into the user's cache `cache` ([`DownloadedSet`]): an error when a
+/// record does not read, which leaves no image projectable.
+pub(crate) fn downloaded_sets(cache: &Path) -> Result<Vec<DownloadedSet>, String> {
+    let dir = cache.join("downloads").join("sets");
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{}: {e}", dir.display())),
+    };
+    entries.map(|entry| {
+        let path = entry.map_err(|e| format!("{}: {e}", dir.display()))?.path();
+        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        bincode::deserialize(&bytes).map_err(|e| format!("{}: {e}", path.display()))
+    }).collect()
+}
+
+/// Record the set `set` in the user's cache `cache` as one whose derived files a get takes ([`DownloadedSet`]), before
+/// any of them enters it.
+fn record_downloaded_set(cache: &Path, staging: &Path, set: &VerifiedSet) -> Result<(), String> {
+    let dir = cache.join("downloads").join("sets");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let record = DownloadedSet {
+        toolchain_artifacts: set.toolchain_artifacts,
+        modules: set.modules[set.toolchain..].iter().map(|m| m.artifact).collect(),
+        authority: set.authority.clone(),
+    };
+    let staged = staging.join("set");
+    std::fs::write(&staged, bincode::serialize(&record).expect("a downloaded set")).map_err(|e| format!("{}: {e}", staged.display()))?;
+    let to = dir.join(crate::artifact::hex(&set.key));
+    std::fs::rename(&staged, &to).map_err(|e| format!("{}: {e}", to.display()))
 }
 
 /// A workspace's dependency modules, in its plan's order, each with its imports among them: what tells whether a
@@ -289,9 +336,8 @@ impl Staged {
     /// Admit what the build derived from its dependency set into the user's cache `cache`, after the package
     /// ([`Staged::admit`]) and those it depends on: only for the set `reconstruct` makes itself of the roots the manifest
     /// names ([`VerifiedSet`]) when that set's key is the one the manifest names, its kernel image sealed under the name
-    /// this binary computes for that set, loaded once against the set's modules and marked as the top package's
-    /// ([`super::checkpoint::IMAGE_AUTHORITY_FILE`]), its snapshot only under that set's name and when it loads over the
-    /// set. The size of what came, or why it did not, which leaves the package's admission as it is; none when it was not
+    /// this binary computes for that set and loaded once against the set's modules, its snapshot only under that set's
+    /// name and when it loads over the set, the set recorded first as the top package's ([`DownloadedSet`]). The size of what came, or why it did not, which leaves the package's admission as it is; none when it was not
     /// asked for or the manifest names none. Once each part is in the cache, `downloads/KEY.derived` names them.
     pub(crate) fn admit_derived(&mut self, cache: &Path, reconstruct: impl FnOnce(&DerivedRefs) -> Result<VerifiedSet, String>)
         -> Option<Result<u64, String>>
@@ -309,6 +355,7 @@ impl Staged {
         if crate::artifact::hex(&set.key) != refs.set {
             return Some(Err(format!("{}: the dependency set it names is not the one its packages' artifacts make here", self.url)));
         }
+        if let Err(e) = record_downloaded_set(cache, &self.staging, &set) { return Some(Err(format!("{}: {e}", self.url))); }
         let root = cache.join("snapshots");
         let mut bytes = 0;
         let mut failed = Vec::new();
@@ -350,9 +397,7 @@ fn snapshot_present(root: &Path, set: &Hash) -> bool {
 }
 
 /// The kernel image staged in `dir` (a pack of [`IMAGE_FILES`]) into the user's snapshot cache `root` as the image of
-/// the set `set`, sealed here under the name this binary computes for it with the artifacts of the top package's modules
-/// in the set ([`super::checkpoint::IMAGE_AUTHORITY_FILE`]), which a workspace that projects it must hold one of: when its
-/// section order replays each of the set's modules once, by its kernel section, the image loads as a replay of those
+/// the set `set`, sealed here under the name this binary computes for it: when its section order replays each of the set's modules once, by its kernel section, the image loads as a replay of those
 /// sections over this binary's toolchain, and its manifest, when it has one, is of the set's toolchain and modules.
 fn install_image(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), String> {
     let what = |e: String| format!("the kernel image: {e}");
@@ -397,9 +442,6 @@ fn install_image(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), Strin
             std::fs::rename(dir.join(file), staged.join(file)).map_err(|e| what(format!("{file}: {e}")))?;
         }
     }
-    let authority = bincode::serialize(&set.authority).expect("the top package's artifacts");
-    let to = staged.join(super::checkpoint::IMAGE_AUTHORITY_FILE);
-    std::fs::write(&to, authority).map_err(|e| what(format!("{}: {e}", to.display())))?;
     super::cache::seal(&staged, &name).map_err(|e| what(e.to_string()))?;
     match super::cache::install(root, &staged).map_err(|e| what(e.to_string()))? {
         true => Ok(()),
@@ -408,8 +450,8 @@ fn install_image(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), Strin
 }
 
 /// The dependency snapshot staged in `dir` (a pack of `snapshots/NAME/`) into the user's snapshot cache `root`: when NAME
-/// is the name of the set `set`'s snapshot, the snapshot is complete under it and it loads over the set's modules as a
-/// build loads one ([`super::driver::snapshot_loads`]).
+/// is the name of the set `set`'s snapshot, the snapshot is complete under it, holds the files its seal lists alone, and
+/// is the snapshot of the set's modules as a build writes and loads one ([`super::driver::snapshot_loads`]).
 fn install_snapshot(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), String> {
     let name = super::cache::dependency_set(&set.key);
     let names: Vec<_> = std::fs::read_dir(dir.join("snapshots")).map_err(|e| format!("the snapshot: {e}"))?.flatten().map(|e| e.file_name()).collect();
@@ -417,9 +459,24 @@ fn install_snapshot(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), St
         return Err("the snapshot: not the set's".into());
     }
     let staged = dir.join("snapshots").join(&name);
+    // The sealed files alone, each a file.
+    let mut sealed = super::cache::sealed_files(&staged, &name).map_err(|e| format!("the snapshot: {e}"))?
+        .ok_or("the snapshot: not complete")?;
+    sealed.sort();
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(&staged).map_err(|e| format!("the snapshot: {e}"))? {
+        let entry = entry.map_err(|e| format!("the snapshot: {e}"))?;
+        if !entry.file_type().is_ok_and(|t| t.is_file()) { return Err(format!("the snapshot: {} is not a file", entry.file_name().to_string_lossy())); }
+        files.push(entry.file_name().to_string_lossy().into_owned());
+    }
+    files.sort();
+    if files != sealed { return Err("the snapshot: files its seal does not list".into()); }
     let modules: Vec<super::driver::SnapshotModule> = set.modules.iter()
         .map(|m| super::driver::SnapshotModule { artifact: m.artifact, path: m.path.clone(), constants: m.constants }).collect();
-    if !super::driver::snapshot_loads(&staged, &modules) {
+    let names: String = set.modules.iter().map(|m| format!("{}\n", m.name)).collect();
+    let imports: String = set.modules.iter()
+        .map(|m| m.imports.iter().map(|(j, f)| format!("{j}{f}")).collect::<Vec<_>>().join(" ") + "\n").collect();
+    if !super::driver::snapshot_loads(&staged, &modules, &names, &imports) {
         return Err("the snapshot: it does not load over the set".into());
     }
     match super::cache::install(root, &staged).map_err(|e| format!("the snapshot: {e}"))? {
@@ -798,7 +855,8 @@ fn admit_entries(files: &[PathBuf], staging: &Path, cache: &Path) -> Result<(), 
 
 /// What a build derived from the dependency set `set` (its key) that the user's cache `cache` has complete, for a pack
 /// each: the kernel image's directory with its files ([`IMAGE_FILES`], under no name), and the dependency snapshot's
-/// files relative to `cache`. The startup caches stay: they are keyed by this machine's files and its runtime images.
+/// sealed files relative to `cache`. The startup caches stay: they are keyed by this machine's files and its runtime
+/// images.
 pub(crate) struct DerivedFiles {
     pub image: Option<(PathBuf, Vec<PathBuf>)>,
     pub snapshot: Option<Vec<PathBuf>>,
@@ -806,21 +864,6 @@ pub(crate) struct DerivedFiles {
 
 /// [`DerivedFiles`] of the set `set` in the user's cache `cache`.
 pub(crate) fn derived_files(cache: &Path, set: &Hash) -> Result<DerivedFiles, String> {
-    fn walk(cache: &Path, rel: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
-        let dir = cache.join(rel);
-        let mut entries: Vec<_> = std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?
-            .collect::<Result<_, _>>().map_err(|e| format!("{}: {e}", dir.display()))?;
-        entries.sort_by_key(|e| e.file_name());
-        for entry in entries {
-            let rel = rel.join(entry.file_name());
-            if entry.file_type().map_err(|e| format!("{}: {e}", rel.display()))?.is_dir() {
-                walk(cache, &rel, files)?;
-            } else if rel.extension().is_none_or(|e| e != "tmp" && e != "new") {
-                files.push(rel);
-            }
-        }
-        Ok(())
-    }
     let snapshots = cache.join("snapshots");
     let image_name = super::cache::KernelImageKeys::dependencies().key(set);
     let image = super::cache::snapshot_complete(&snapshots.join(&image_name), &image_name).then(|| {
@@ -828,15 +871,11 @@ pub(crate) fn derived_files(cache: &Path, set: &Hash) -> Result<DerivedFiles, St
         let files = IMAGE_FILES.iter().map(PathBuf::from).filter(|f| dir.join(f).is_file()).collect();
         (dir, files)
     });
+    // The snapshot's sealed files alone: the caches a process adds to it later are this machine's.
     let snapshot_name = super::cache::dependency_set(set);
-    let snapshot = match super::cache::snapshot_complete(&snapshots.join(&snapshot_name), &snapshot_name) {
-        true => {
-            let mut files = Vec::new();
-            walk(cache, &Path::new("snapshots").join(&snapshot_name), &mut files)?;
-            Some(files)
-        }
-        false => None,
-    };
+    let rel = Path::new("snapshots").join(&snapshot_name);
+    let snapshot = super::cache::sealed_files(&cache.join(&rel), &snapshot_name).map_err(|e| format!("{}: {e}", rel.display()))?
+        .map(|mut files| { files.sort(); files.into_iter().map(|f| rel.join(f)).collect() });
     Ok(DerivedFiles { image, snapshot })
 }
 
@@ -1200,7 +1239,7 @@ pub(super) mod tests {
     /// The set of [`derived_fixture`], as a consumer makes it.
     fn fixture_set() -> VerifiedSet {
         let module = |name: &str, artifact: u8, kernel: u8| SetModule {
-            name: name.into(), artifact: [artifact; 32], path: PathBuf::from("/nonexistent"), constants: (0, 0), kernel: [kernel; 32],
+            name: name.into(), artifact: [artifact; 32], path: PathBuf::from("/nonexistent"), constants: (0, 0), kernel: [kernel; 32], imports: vec![],
         };
         let modules = vec![module("Init", 1, 0x11), module("B", 2, 0x22)];
         let key = super::super::deps::DependencySet::key_of(modules.iter().map(|m| &m.artifact));

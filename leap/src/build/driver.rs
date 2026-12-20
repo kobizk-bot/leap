@@ -1993,10 +1993,21 @@ pub(super) struct SnapshotModule {
     pub constants: (u64, u64),
 }
 
-/// Whether the dependency snapshot in `dir` loads over the set of `modules`, in order, as a build that extends it loads it:
-/// each of its files there, of its form, and of those modules.
-pub(super) fn snapshot_loads(dir: &Path, modules: &[SnapshotModule]) -> bool {
-    load_snapshot(dir, modules).is_some()
+/// Whether the dependency snapshot in `dir` is the one a build writes of the set of `modules`, in order, whose names and
+/// imports are `names` and `imports` (`modules.txt` and `imports.txt`), and loads as a build loads it: each of its files
+/// there, of its form, and of those modules. A dependency snapshot holds no terms of its own (`save_lazy_deps`).
+pub(super) fn snapshot_loads(dir: &Path, modules: &[SnapshotModule], names: &str, imports: &str) -> bool {
+    let read = |name: &str| std::fs::read(dir.join(name)).ok();
+    let empty = |name: &str| std::fs::symlink_metadata(dir.join(name)).is_ok_and(|m| m.is_file() && m.len() == 0);
+    let export_format = format!("leap-artifact-{}\n", crate::artifact::hex(&crate::artifact::toolchain()));
+    read("env.bin").is_some_and(|env| env.len() == 24 && env[4..].iter().all(|&b| b == 0))
+        && ["nodes.bin", "info.bin", "table.bin", "dups.bin"].into_iter().all(empty)
+        && ["wf.bin", "structural.bin"].into_iter().all(|name| read(name).is_some_and(|b| b == [0; 4]))
+        && read("modules.txt").is_some_and(|b| b == names.as_bytes())
+        && read("imports.txt").is_some_and(|b| b == imports.as_bytes())
+        && read("export-format").is_some_and(|b| b == export_format.as_bytes())
+        && !dir.join(super::deps::LOSSY_MODULES).exists()
+        && load_snapshot(dir, modules).is_some()
 }
 
 fn try_load_base_snapshot(base_dir: &Path, prefix: &[super::deps::Module]) -> Option<LoadedBaseSnapshot> {
@@ -2704,7 +2715,12 @@ fn packed_kernel_image_plan(
         let pre = super::checkpoint::find_ws_kernel(&source, &sections[..base], &base_artifacts, &wanted, suffix.len())?;
         (super::cache::ws_kernel_root(&source), pre)
     } else {
-        let pre = super::checkpoint::find_dep_kernel(cache_source, &sections[..base], &base_artifacts, &wanted, suffix.len())?;
+        // The sets whose derived files a get took, in this run's cache and the home cache it reads.
+        let mut downloaded = super::dependency_cache::downloaded_sets(&crate::elab::lean_meta::cache_dir()).ok()?;
+        if let Some(home) = crate::elab::lean_meta::cache_base_dir() {
+            downloaded.extend(super::dependency_cache::downloaded_sets(&home).ok()?);
+        }
+        let pre = super::checkpoint::find_dep_kernel(cache_source, &sections[..base], &base_artifacts, &wanted, suffix.len(), &downloaded)?;
         (super::cache::cache_root(cache_source), pre)
     };
     let by_name: FxHashMap<_, _> = pre.manifest.modules.iter().map(|m| (m.name.as_str(), m)).collect();

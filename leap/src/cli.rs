@@ -6131,53 +6131,66 @@ impl Workspace {
     /// The dependency set that `refs`, what the top package `top`'s manifest names its build derived from, is over, made
     /// here ([`crate::build::dependency_cache::VerifiedSet`]): the toolchain's set, then the closure of the roots `refs`
     /// names, each a module of `top`, as the workspace's plan has it when it holds them and a plan of them otherwise, in
-    /// canonical order, each with the artifact the user's cache holds under the key this workspace computes for it. Refused
-    /// when a root is no module of `top`'s or a module of the closure has no artifact in the cache.
+    /// canonical order, each with the artifact the user's cache holds under the key this workspace computes for it, which
+    /// takes the native libraries built here. Refused when a root is no module of `top`'s or a module of the closure has
+    /// no artifact in the cache.
     fn reconstruct_set(&self, plan: &Plan, native_keys: &std::collections::HashMap<String, String>, top: &str,
         refs: &crate::build::dependency_cache::DerivedRefs, cfg: BuildCfg) -> Result<crate::build::dependency_cache::VerifiedSet, String>
     {
         use crate::artifact::Section;
         if refs.roots.is_empty() { return Err("a dependency set of no roots".into()); }
-        let has_roots = |plan: &Plan| plan.closure(&refs.roots).is_some();
         let roots_plan;
-        let (plan, native_keys) = if has_roots(plan) { (plan, native_keys) } else {
-            let targets: Vec<String> = refs.roots.iter().map(|r| format!("@{top}/+{r}")).collect();
-            let all = self.try_plan_inner(&targets, cfg, &mut true)
-                .map_err(|_| format!("the roots {} are no modules of {top}'s", refs.roots.join(", ")))?;
-            roots_plan = self.plan_natives(all, cfg);
-            (&roots_plan.0, &roots_plan.1)
+        let roots_keys;
+        let (plan, native_keys, closure) = match plan.closure(&refs.roots) {
+            Some(closure) => (plan, native_keys, closure),
+            None => {
+                let targets: Vec<String> = refs.roots.iter().map(|r| format!("@{top}/+{r}")).collect();
+                roots_plan = self.try_plan_inner(&targets, cfg, &mut true)
+                    .map_err(|_| format!("the roots {} are no modules of {top}'s", refs.roots.join(", ")))?;
+                let (rows, verified) = self.available_natives(&roots_plan);
+                roots_keys = roots_plan.native_fingerprints(&rows, &verified);
+                let closure = roots_plan.closure(&refs.roots).ok_or_else(|| format!("the roots {} are no dependency modules", refs.roots.join(", ")))?;
+                (&roots_plan, &roots_keys, closure)
+            }
         };
-        let closure = plan.closure(&refs.roots).ok_or_else(|| format!("the roots {} are no dependency modules", refs.roots.join(", ")))?;
         if let Some(r) = closure.iter().find(|m| refs.roots.contains(&m.name) && m.package.as_deref() != Some(top)) {
             return Err(format!("the root {}: a module of {}, not {top}'s", r.name, r.package.as_deref().unwrap_or("no package")));
         }
         let toolchain = load_set(&self.base);
         let user = crate::build::user_cache::UserCache::open();
         let hits = cached_prefix(&user, &toolchain, &closure, &plan.settings(), native_keys, &self.dir, true, true, false, &Default::default());
-        if hits.len() != closure.len() {
-            return Err(format!("module {}: not in the user's cache", closure[hits.len()].name));
+        if !hits.iter().map(|(name, ..)| name.as_str()).eq(closure.iter().map(|m| m.name.as_str())) {
+            return Err(format!("{} of the set's {} modules are not in the user's cache", closure.len() - hits.len(), closure.len()));
         }
-        let place = |a: &crate::artifact::Directory, name: &str| -> Result<((u64, u64), crate::artifact::Hash), String> {
-            let (offset, len, _) = a.place(Section::Constants).map_err(|e| format!("module {name}: {e}"))?;
-            let (_, _, kernel) = a.place(Section::Kernel).map_err(|e| format!("module {name}: {e}"))?;
-            Ok(((offset as u64, len as u64), kernel))
-        };
-        let mut modules = Vec::with_capacity(toolchain.modules.len() + closure.len());
-        for m in &toolchain.modules {
-            let (constants, kernel) = place(&m.directory, &m.header.module)?;
+        let mut modules: Vec<crate::build::dependency_cache::SetModule> = Vec::with_capacity(toolchain.modules.len() + closure.len());
+        let mut index: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        let mut add = |name: &str, artifact: crate::artifact::Hash, path: PathBuf, header: &crate::artifact::Header, directory: &crate::artifact::Directory|
+            -> Result<(), String>
+        {
+            if header.module != name { return Err(format!("module {name}: an artifact of {}", header.module)); }
+            let (offset, len, _) = directory.place(Section::Constants).map_err(|e| format!("module {name}: {e}"))?;
+            let (_, _, kernel) = directory.place(Section::Kernel).map_err(|e| format!("module {name}: {e}"))?;
+            let imports = header.direct.iter().map(|d| {
+                let j = *index.get(&d.module).ok_or_else(|| format!("module {name}: it imports {}, not before it in the set", d.module))?;
+                let flags = [(d.public, 'p'), (d.all, 'a'), (d.meta, 'm')].into_iter().filter(|(on, _)| *on).map(|(_, c)| c).collect();
+                Ok((j, flags))
+            }).collect::<Result<_, String>>()?;
+            index.insert(name.to_string(), modules.len());
             modules.push(crate::build::dependency_cache::SetModule {
-                name: m.header.module.clone(), artifact: m.hash, path: m.path.clone(), constants, kernel,
+                name: name.to_string(), artifact, path, constants: (offset as u64, len as u64), kernel, imports,
             });
+            Ok(())
+        };
+        for m in &toolchain.modules {
+            add(&m.header.module, m.hash, m.path.clone(), &m.header, &m.directory)?;
         }
-        let toolchain_len = modules.len();
+        let toolchain_len = toolchain.modules.len();
         let mut authority = Vec::new();
         for (m, (name, _, entry, _)) in closure.iter().zip(hits) {
             let path = crate::artifact::path(user.store(), &entry.artifact);
             let a = crate::artifact::Artifact::map(&path, &entry.artifact).map_err(|e| format!("module {name}: {e}"))?;
-            if a.header.module != name { return Err(format!("module {name}: an artifact of {}", a.header.module)); }
-            let (constants, kernel) = place(a.directory(), &name)?;
+            add(&name, entry.artifact, path, &a.header, a.directory())?;
             if m.package.as_deref() == Some(top) { authority.push(entry.artifact); }
-            modules.push(crate::build::dependency_cache::SetModule { name, artifact: entry.artifact, path, constants, kernel });
         }
         let key = crate::build::deps::DependencySet::key_of(modules.iter().map(|m| &m.artifact));
         let toolchain_artifacts = crate::build::deps::DependencySet::key_of(modules[..toolchain_len].iter().map(|m| &m.artifact));
@@ -6217,12 +6230,7 @@ impl Workspace {
     /// The plan of the dependency package `package`'s default targets (`@PACKAGE`), with the native libraries its
     /// modules take built, and its native fingerprints, which its modules' keys take.
     fn package_plan(&self, package: &str, cfg: BuildCfg) -> (Plan, std::collections::HashMap<String, String>) {
-        self.plan_natives(self.plan(&[format!("@{package}")], cfg), cfg)
-    }
-
-    /// The plan `all` of dependency modules, with the native libraries its modules take built, and its native
-    /// fingerprints, which its modules' keys take.
-    fn plan_natives(&self, mut all: Plan, cfg: BuildCfg) -> (Plan, std::collections::HashMap<String, String>) {
+        let mut all = self.plan(&[format!("@{package}")], cfg);
         let modules: rustc_hash::FxHashSet<String> = all.dependencies().into_iter().map(|m| m.name.clone()).collect();
         all.natives.retain(|n| n.modules.iter().any(|m| modules.contains(m)));
         self.natives(&all, cfg);

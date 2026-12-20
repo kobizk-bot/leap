@@ -225,6 +225,70 @@ leap cache get > "$work/image-evicted-get.log" 2>&1 || { cat "$work/image-evicte
 grep -q "^downloaded what a build derived from dep's dependency set" "$work/image-evicted-get.log" \
   || { cat "$work/image-evicted-get.log" >&2; fail "image: a get did not bring the derived files the cache let go"; }
 
+# 1d. A snapshot that is not the one a build writes, the rest of the derived files good: a snapshot without nodes.bin,
+# its seal listing it no more, and one with a file its seal does not list (module-visibility.bin, which a process adds
+# to its snapshot after its seal). A get installs the image and not the snapshot, and records nothing as had; the build
+# makes the snapshot itself.
+# tamper HOW: dep's manifest naming a snapshot pack changed so (drop-nodes or extra-file); its original kept beside it.
+tamper() {
+  python3 - "$work/served" "$1" <<'PY'
+import hashlib, io, json, os, shutil, subprocess, sys, tarfile
+served, how = sys.argv[1], sys.argv[2]
+manifests = [os.path.join(d, f) for d, _, fs in os.walk(served) for f in fs if f.endswith('.json.zst') and d.endswith('manifests')]
+for path in manifests:
+    m = json.loads(subprocess.run(['zstd', '-dcq', path], check=True, capture_output=True).stdout)
+    if m.get('derived') and m['derived'].get('snapshot'):
+        break
+else:
+    sys.exit('no manifest names a snapshot')
+if not os.path.exists(path + '.orig'):
+    shutil.copy(path, path + '.orig')
+packs = os.path.join(os.path.dirname(os.path.dirname(path)), 'packs')
+tar = subprocess.run(['zstd', '-dcq', os.path.join(packs, m['derived']['snapshot'] + '.tar.zst')], check=True, capture_output=True).stdout
+members = []
+with tarfile.open(fileobj=io.BytesIO(tar)) as t:
+    for info in t.getmembers():
+        members.append((info, t.extractfile(info).read() if info.isfile() else None))
+out = io.BytesIO()
+with tarfile.open(fileobj=out, mode='w', format=tarfile.USTAR_FORMAT) as t:
+    snapshot = None
+    for info, data in members:
+        name = os.path.basename(info.name)
+        snapshot = os.path.dirname(info.name)
+        if how == 'drop-nodes' and name == 'nodes.bin':
+            continue
+        if how == 'drop-nodes' and name == 'snapshot.json':
+            seal = json.loads(data)
+            del seal['files']['nodes.bin']
+            data = json.dumps(seal).encode()
+            info.size = len(data)
+        t.addfile(info, io.BytesIO(data) if data is not None else None)
+    if how == 'extra-file':
+        info = tarfile.TarInfo(snapshot + '/module-visibility.bin')
+        info.size = 4
+        t.addfile(info, io.BytesIO(b'junk'))
+packed = subprocess.run(['zstd', '-q', '-c'], input=out.getvalue(), check=True, capture_output=True).stdout
+pack_id = hashlib.sha256(packed).hexdigest()
+open(os.path.join(packs, pack_id + '.tar.zst'), 'wb').write(packed)
+m['derived']['snapshot'] = pack_id
+compressed = subprocess.run(['zstd', '-q', '-c'], input=json.dumps(m).encode(), check=True, capture_output=True).stdout
+open(path, 'wb').write(compressed)
+PY
+}
+# untamper: dep's manifest as packed.
+untamper() { for f in $(find "$work/served" -name '*.json.zst.orig'); do mv "$f" "${f%.orig}"; done; }
+for how in drop-nodes extra-file; do
+  settle
+  tamper $how
+  consumer "snapshot-$how"
+  grep -q "warning: the leap cache: dep: .*the snapshot: " "$work/snapshot-$how-get.log" \
+    || { cat "$work/snapshot-$how-get.log" >&2; fail "snapshot-$how: a get took the snapshot or told of no failure"; }
+  ls -d "$HOME"/.cache/leap/snapshots/*-image-* > /dev/null 2>&1 || fail "snapshot-$how: the image did not install beside the refused snapshot"
+  ! ls "$HOME"/.cache/leap/downloads/*.derived > /dev/null 2>&1 || fail "snapshot-$how: a get with a refused snapshot recorded the derived files as had"
+  leap build Root > "$work/snapshot-$how.log" 2>&1 || { cat "$work/snapshot-$how.log" >&2; fail "snapshot-$how: the build without the snapshot failed"; }
+  untamper
+done
+
 # 2. No image, the server down: the kernel replays the dependencies' sections, whose modules build from source.
 consumer noimage
 find "$HOME/.cache/leap/snapshots" -maxdepth 1 -name '*image*' -exec rm -rf {} +
