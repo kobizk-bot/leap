@@ -4980,7 +4980,7 @@ fn requests(
         // acknowledged as a refusal: even the next pipelined request must not run.
         let result = result.map_err(RequestError::Refused).and_then(|bytes| {
             if let Some(installed) = installed {
-                installed.finish(kernel, endpoint, frozen, trust, &mut imports_since_trim, module.0.is_none())
+                installed.finish(kernel, endpoint, trust, &mut imports_since_trim, module.0.is_none())
                     .map_err(RequestError::Irreversible)?;
             }
             Ok(bytes)
@@ -5018,7 +5018,7 @@ enum Installed {
 }
 
 impl Installed {
-    fn finish(self, kernel: &mut Kernel, endpoint: &mut Endpoint, frozen: &mut Option<std::sync::Arc<leap_kernel::snapshot::Frozen>>,
+    fn finish(self, kernel: &mut Kernel, endpoint: &mut Endpoint,
         trust: &std::sync::Mutex<TrustState>, imports_since_trim: &mut u32, outside_module: bool) -> Result<(), String>
     {
         if matches!(self, Self::Commit(..)) && !in_session() {

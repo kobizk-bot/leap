@@ -421,7 +421,7 @@ impl Artifacts {
         }
         let graph_gen = modules.graph_gen();
         let mut slot = self.dep_vis.borrow_mut();
-        if slot.as_ref().is_none_or(|(gen, _)| *gen != graph_gen) {
+        if slot.as_ref().is_none_or(|(g, _)| *g != graph_gen) {
             *slot = Some((graph_gen, modules.dep_visibility(modules.len())));
         }
         let (_, dv) = slot.as_ref().expect("computed dep_vis");
