@@ -20,7 +20,7 @@ private noncomputable abbrev DeclMapIndex := storage.Map.Insts.CoreOpsIndexIndex
   (Kernel.core.borrow.Borrow.Blanket U32) PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord
 
 private noncomputable abbrev identicalIndex :=
-  Twin.Body.Kernel.storage.Map.Insts.CoreOpsIndexIndexShared0QV.index.i387204543.LeapRefinement.Host.Twin.Bodies.L007_0
+  Twin.Body.Kernel.storage.Map.Insts.CoreOpsIndexIndexShared0QV.index.i387204543.LeapRefinement.Host.Twin.Bodies.L008_0
 
 private theorem identical_index_src {m : DeclMap} {key : U32}
     {o : Option InputId} {q rest : Cursor pureSignature} {out : alloc.sync.Arc env.Decl}
@@ -28,7 +28,7 @@ private theorem identical_index_src {m : DeclMap} {key : U32}
     (run : (identicalIndex m key).eval (identicalIndex m key).entry q = ok (out, rest)) :
     DeclMapIndex m key = ok out := by
   dsimp only [identicalIndex] at run
-  rw [Twin.Body.Kernel.storage.Map.Insts.CoreOpsIndexIndexShared0QV.index.i387204543.LeapRefinement.Host.Twin.Bodies.L007_0.eq_body]
+  rw [Twin.Body.Kernel.storage.Map.Insts.CoreOpsIndexIndexShared0QV.index.i387204543.LeapRefinement.Host.Twin.Bodies.L008_0.eq_body]
     at run
   unfold DeclMapIndex storage.Map.Insts.CoreOpsIndexIndexShared0QV.index
   obtain ⟨_, _, getRun, finish⟩ := body_bind_ok run

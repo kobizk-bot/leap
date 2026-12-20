@@ -5,26 +5,25 @@ public import LeapRefinement.Host.Twin.Bodies.L001_4
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
 public import LeapRefinement.Host.Twin.Same.L000_1
-public import LeapRefinement.Host.Twin.Same.L000_10
-public import LeapRefinement.Host.Twin.Same.L000_12
 public import LeapRefinement.Host.Twin.Same.L000_5
 public import LeapRefinement.Host.Twin.Same.L000_6
 public import LeapRefinement.Host.Twin.Same.L000_7
+public import LeapRefinement.Host.Twin.Same.L000_8
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.Input.name_key
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.Input.thaw_views
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.artifact.InstalledRows.from_owned_loop
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.artifact.ResolvedImports.new_loop
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.artifact.arena.Encoder.name_loop0
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.artifact.arena.Encoder.name_loop1
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.artifact.arena.read_tables_loop0_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0_loop1
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.artifact.io.bootstrap.read_module_loop0_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.level_mask_of
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_once
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.pages.Budget.visit_input
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.views.Input.artifact_imports
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.views.Input.current_module_is
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.views.Input.resolve_unexposed_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.views.ModuleViews.add_module
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.views.ModuleViews.opaque_mask_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.views.ModuleViews.pop_ready_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.views.ModuleViews.push_ready_loop
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L001_4

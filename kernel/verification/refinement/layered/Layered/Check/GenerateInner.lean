@@ -108,7 +108,7 @@ theorem param_domains_tele_loop_ok (np : Usize) (params : Slice U32) (c0 : induc
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
   obtain ⟨nv, hview, h⟩ := bind_eq_ok h
   obtain ⟨n, hcell⟩ := rawTermDenotes_cell hrb
-  have node := view_node_cell hview hcell
+  have node := view_node_cell ho.store.terms.store.packed ho.store.terms.store.extra hview hcell
   have hdv : (alloc.vec.Vec.deref values).val = params.val.take m := by
     rw [← hvals]; simp [alloc.vec.Vec.deref]
   have hlen : values.val.length = m := by rw [hvals]; simp; omega
@@ -334,7 +334,7 @@ private theorem has_recursive_ctor_binders_decoded (t : term.Terms) :
         ∃ ra rb, raw = .pi ra rb ∧ RawTermDenotes (termCell t.scope) a ra ∧
           RawTermDenotes (termCell t.scope) b rb := by
       obtain ⟨n, hn⟩ := rawTermDenotes_cell hr
-      have hn' := view_node_cell hview hn
+      have hn' := view_node_cell hw.packed hw.extra hview hn
       subst n
       exact raw_inv hn hr
     refine ⟨fun x hx => hkeep x (vals ▸ List.mem_append_left _ hx), ?_, ?_⟩
@@ -358,7 +358,7 @@ private theorem has_recursive_ctor_binders_decoded (t : term.Terms) :
     intro raw hr dom hdom
     cases raw <;> simp only [piDoms, List.not_mem_nil] at hdom
     cases hr
-    have hn := view_node_cell hview ‹_›
+    have hn := view_node_cell hw.packed hw.extra hview ‹_›
     simp only [reduceCtorEq, and_false, false_and, exists_false] at hn
 
 private theorem has_recursive_ctor_domains_decoded (t : term.Terms) :
@@ -422,7 +422,7 @@ theorem has_recursive_ctor_false {t : term.Terms} {ev : env.Environment}
     obtain ⟨seen, hs, h⟩ := bind_eq_ok h
     obtain ⟨⟨b, todo', seen'⟩, hwalk, h⟩ := bind_eq_ok h
     have hb : b = false := Result.ok_injective h
-    exact has_occ_walk_false hs hwalk hb den he hre
+    exact has_occ_walk_false hw hs hwalk hb den he hre
   · have hn : todo.val = [] := by
       unfold alloc.vec.Vec.is_empty at hempty
       simpa using Result.ok_injective hempty
@@ -462,7 +462,8 @@ theorem declare_constructors_loop_ok (np : Usize) {t : term.Terms} {ctx : synthe
       ∀ rows, EnvOK t inp.env ctx rows →
       (∀ c ∈ sliceRest iter, DeclFacts t inp.env c.d ∧ c.fields.val ≤ 2 ^ 32) →
       res.2 = { inp with env := res.2.env, context := res.2.context, generations := res.2.generations } ∧
-      ContextProgress res.2 inp ∧ res.2.env.names = inp.env.names ∧
+      (ContextProgress res.2 inp ∧ res.2.context.«opaque» = inp.context.«opaque») ∧
+      res.2.env.names = inp.env.names ∧
         res.2.env.name_map = inp.env.name_map ∧ res.2.env.name_keys = inp.env.name_keys ∧
         res.2.env.name_intern = inp.env.name_intern ∧
         (∀ (n : U32) (d : env.Decl), rows n = some d → ((sliceRest iter).foldl
@@ -487,7 +488,7 @@ theorem declare_constructors_loop_ok (np : Usize) {t : term.Terms} {ctx : synthe
       | nil => rfl
       | cons _ _ => rw [hr] at ho1; simp at ho1
     rw [hnil]
-    exact ⟨rfl, ContextProgress.refl _, rfl, rfl, rfl, rfl, fun _ _ h => h, hE, fun h _ => h⟩
+    exact ⟨rfl, ⟨ContextProgress.refl _, rfl⟩, rfl, rfl, rfl, rfl, fun _ _ h => h, hE, fun h _ => h⟩
   | some c =>
     simp only at h
     obtain ⟨d, hd, h⟩ := bind_eq_ok h
@@ -513,7 +514,7 @@ theorem declare_constructors_loop_ok (np : Usize) {t : term.Terms} {ctx : synthe
         obtain ⟨⟨h1, h2, h3⟩, h4⟩ := hcs c' (by rw [hcons]; exact List.mem_cons_of_mem _ hc')
         exact ⟨⟨h1, fun text hc ht => h2 text (by rw [← hnames]; exact hc) ht, by rw [hnames]; exact h3⟩, h4⟩)
       rw [hcons, List.foldl_cons]
-      exact ⟨by rw [ihrec, hrec], ihprog.trans hprog, by rw [hn2]; exact hnames,
+      exact ⟨by rw [ihrec, hrec], ⟨ihprog.1.trans hprog, ihprog.2.trans (insert_decl_visibility hins)⟩, by rw [hn2]; exact hnames,
         by rw [hm2]; exact hmap, by rw [hk2]; exact hkeys, by rw [hi2]; exact hint,
         fun n d hn => by
           have hnone' : rows c.d.name = none := hnone
@@ -529,7 +530,8 @@ theorem declare_constructors_ok {t : term.Terms} {ctx : synthetic.Context} {inp 
     (h : inductive.declare_constructors inp ctors np = Result.ok (.Ok (), inp')) (hE : EnvOK t inp.env ctx rows)
     (hcs : ∀ c ∈ ctors.val, DeclFacts t inp.env c.d ∧ c.fields.val ≤ 2 ^ 32) :
     inp' = { inp with env := inp'.env, context := inp'.context, generations := inp'.generations } ∧
-      ContextProgress inp' inp ∧ inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
+      (ContextProgress inp' inp ∧ inp'.context.«opaque» = inp.context.«opaque») ∧
+      inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
       inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
       (∀ (n : U32) (d : env.Decl), rows n = some d → (ctors.val.foldl
         (fun (r : U32 → Option env.Decl) (c : inductive.Ctor) => Function.update r c.d.name (some (ctorRow np c))) rows) n
@@ -673,7 +675,8 @@ theorem declare_checked_inductives_loop_ok (inds : Slice inductive.Ind) (ctors :
       ∀ rows, EnvOK t inp.env ctx rows → result.val < arenaLen t.u.levels →
       (∀ i ∈ sliceRest iter.fst, DeclFacts t inp.env i.d) →
       inp' = { inp with env := inp'.env, context := inp'.context, generations := inp'.generations } ∧
-      ContextProgress inp' inp ∧ inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
+      (ContextProgress inp' inp ∧ inp'.context.«opaque» = inp.context.«opaque») ∧
+      inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
       inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
       (∀ i ∈ (sliceRest iter.fst).take (sliceRest iter.snd).length,
         i.ctors.val = (ctors.val.filter fun c => decide (c.induct = i.d.name)).map (·.d.name)) ∧
@@ -697,7 +700,7 @@ theorem declare_checked_inductives_loop_ok (inds : Slice inductive.Ind) (ctors :
     have ht : (sliceRest iter.fst).take (sliceRest iter.snd).length = [] := by
       rcases hemp with he | he <;> rw [he] <;> simp
     rw [hz, ht]
-    exact ⟨rfl, ContextProgress.refl _, rfl, rfl, rfl, rfl, (fun _ h => by cases h), [], .nil,
+    exact ⟨rfl, ⟨ContextProgress.refl _, rfl⟩, rfl, rfl, rfl, rfl, (fun _ h => by cases h), [], .nil,
       (fun _ _ h => h), hE, fun h _ => h⟩
   · simp only at h
     obtain ⟨v, hv, h⟩ := bind_eq_ok h
@@ -766,7 +769,7 @@ theorem declare_checked_inductives_loop_ok (inds : Slice inductive.Ind) (ctors :
           ih iter1 input1 _ h inp' rfl _ hE' hres (fun i hi => by
           obtain ⟨h1, h2, h3⟩ := hfs i (List.mem_cons_of_mem _ hi)
           exact ⟨h1, fun text hc ht => h2 text (by rw [← hnames]; exact hc) ht, by rw [hnames]; exact h3⟩)
-        refine ⟨by rw [hinp, stepRecord], hprogress.trans stepProgress, by rw [hn2]; exact hnames, by rw [hm2]; exact hmap, by rw [hk2]; exact hkeys,
+        refine ⟨by rw [hinp, stepRecord], ⟨hprogress.1.trans stepProgress, hprogress.2.trans (insert_decl_visibility hins)⟩, by rw [hn2]; exact hnames, by rw [hm2]; exact hmap, by rw [hk2]; exact hkeys,
           by rw [hi2]; exact hint, fun i hi => ?_, _ :: ds, by rw [hfst, hsnd, List.zip_cons_cons]; exact .cons hrowd hds,
           fun n d hn => ?_, hE2,
           fun hEc hLc => hcontinue (insert_decl_envOK_context hins hrow hEc hLc) (hLc.insert henv hrow)⟩
@@ -826,7 +829,8 @@ theorem declare_checked_inductives_ok {ctx : synthetic.Context} {inp inp' : pars
     (hE : EnvOK inp.t inp.env ctx rows) (hlw : ArenaWF inp.t.u.levels) (hi0 : inds.val[0]? = some i0)
     (hfs : ∀ i ∈ inds.val, DeclFacts inp.t inp.env i.d) :
     inp' = { inp with env := inp'.env, context := inp'.context, generations := inp'.generations } ∧
-      ContextProgress inp' inp ∧ inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
+      (ContextProgress inp' inp ∧ inp'.context.«opaque» = inp.context.«opaque») ∧
+      inp'.env.names = inp.env.names ∧ inp'.env.name_map = inp.env.name_map ∧
       inp'.env.name_keys = inp.env.name_keys ∧ inp'.env.name_intern = inp.env.name_intern ∧
       result.val < arenaLen inp.t.u.levels ∧
       (∀ i ∈ inds.val.take index_levels.val.length,
@@ -1017,7 +1021,7 @@ theorem has_unfixed_data_field_loop_ok (ra : small_args.Arguments) (hra : ArgsOK
     obtain ⟨ft, hft, h⟩ := bind_eq_ok h
     obtain ⟨⟨r, ck1⟩, hip, h⟩ := bind_eq_ok h
     simp only [Aeneas.Std.uncurry_apply_pair] at h
-    obtain ⟨i, lo, hcf, hlf⟩ := annotation_ok hft
+    obtain ⟨i, lo, hcf, hlf⟩ := annotation_ok ho.store.terms.store.packed hft
     cases r with
     | Err _ => cases Result.ok_injective h
     | Ok val =>
@@ -1154,7 +1158,7 @@ theorem has_unfixed_data_field_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker
     obtain ⟨sres, hs, h⟩ := bind_eq_ok h
     obtain ⟨G1, rbP, fqs, rbF, hq1, hg, -, hpeel, -, hrun, free, hfresh, hfp, hnpi, hret, -⟩ :=
       ctor_fields_ok hcf hinv ho hrc hps
-    obtain ⟨hraOK, -, hraR⟩ := terms_spine_spec hret hsp
+    obtain ⟨hraOK, -, hraR⟩ := terms_spine_spec hq1.outer.store.terms.store.packed hq1.outer.store.terms.store.extra hret hsp
     cases sres with
     | inr p =>
       cases Result.ok_injective h

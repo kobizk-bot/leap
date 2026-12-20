@@ -12,7 +12,7 @@ impl Store {
 impl<'v, 'a> View<'v, 'a> {
     #[inline(always)]
     fn meta(self, e: Expr) -> Meta {
-        self.t.meta_from_packed(e, *self.packed(e))
+        self.t.meta_from_packed(e, self.packed(e))
     }
 
     #[inline(always)]
@@ -1592,7 +1592,7 @@ mod tests {
         };
         t.freeze();
         let (fork, lease) = t.fork_leased();
-        let context = crate::synthetic::Context::new(0, [None; crate::synthetic::SPELLINGS.len()]);
+        let context = crate::synthetic::Context::new(0, [None; crate::synthetic::SPELLINGS.len()], None);
         let (_, _, result) =
             crate::check::check_declaration(fork, &env, &context, Store::default(), &decl, Some(val), false, crate::limits::Limits::none());
         t.retire(lease);

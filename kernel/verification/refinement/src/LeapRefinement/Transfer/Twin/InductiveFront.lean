@@ -604,7 +604,7 @@ theorem inductive.check_block_closed_src {input : parse.Input} {inds : Slice ind
   | inr _ => exact (body_lift_ok h).1
 
 derive_transfer_source Leap.Host.Transfer.InductiveFront.name_map_get_src
-  from Leap.Host.Twin.Body.Kernel.storage.Map.get.i1040473751.LeapRefinement.Host.Twin.Bodies.L000_3
+  from Leap.Host.Twin.Body.Kernel.storage.Map.get.i1040473751.LeapRefinement.Host.Twin.Bodies.L000_6
   with "0"
 
 private abbrev LiteralLoopState := Slice U32 × core.slice.iter.Iter Str × env.Environment
@@ -933,7 +933,7 @@ private theorem uniformNameReport_agree {ev : env.Environment} {n : U32}
         (UniformSeen ⊕ UniformResult) :=
       (MBody.lift (env.Environment.impl.names ev)).bind fun arena =>
         (MBody.lift (lift (UScalar.cast .Usize n))).bind fun index =>
-          (MBody.ofBody (Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i1832015985.LeapRefinement.Host.Twin.Bodies.L000_5
+          (MBody.ofBody (Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i1832015985.LeapRefinement.Host.Twin.Bodies.L000_9
             arena index)).bind fun label =>
             MBody.lift (report label)
     PureReplyAgreement own (body.evalWith calls body.entry) := by
@@ -1926,6 +1926,12 @@ theorem
       cases k with
       | Definition value _ =>
         dsimp only at hrun ⊢
+        obtain ⟨hidden, hh, hrun⟩ := body_bind_lift_ok hrun
+        rw [hh, bind_ok]
+        by_cases hide : hidden = true
+        · rw [ite_eq_left hide]; exact (body_lift_ok ((body_dite_pos hide).symm.trans hrun)).1
+        rw [ite_eq_right hide]
+        replace hrun := (body_dite_neg hide).symm.trans hrun
         obtain ⟨d1, hd1, hrun⟩ := body_bind_lift_ok hrun
         cases Result.ok_injective (hd.symm.trans hd1)
         rw [bind_ok]

@@ -425,9 +425,9 @@ private theorem encoded_directory_rows {H : Type} (inst : parse.artifact.Section
     (module : parse.artifact.Module) (blocks : Slice (alloc.vec.Vec U32))
     (header : parse.artifact.wire.Writer)
     (empty : parse.artifact.wire.Writer.Insts.CoreDefaultDefault.default = Result.ok header) :
-    ∀ input moduleIndex toolchain provenance imports hasher known names index encoder directory
+    ∀ input moduleIndex toolchain all provenance imports hasher known names index encoder directory
         payload addresses writerInput out,
-      parse.artifact.encode_loop0_loop0 inst module blocks input moduleIndex toolchain
+      parse.artifact.encode_loop0_loop0 inst module blocks input moduleIndex toolchain all
         provenance imports hasher known names index encoder directory payload addresses writerInput =
           Result.ok out →
       match out with
@@ -435,15 +435,15 @@ private theorem encoded_directory_rows {H : Type} (inst : parse.artifact.Section
       | .inl (.Err _) => True
       | .inr (built, rows, outputAddresses) => rows.declarations = names ∧
           ∃ final outputDirectory outputPayload,
-            BlockWrites inst input { module with index := moduleIndex, toolchain } hasher
+            BlockWrites inst input { module with index := moduleIndex, toolchain, expose_all := all } hasher
               encoder directory payload known addresses (blocks.val.drop index.val) final
               outputDirectory outputPayload outputAddresses ∧
             SectionBytesAssembly inst module toolchain provenance imports hasher built rows final
               header outputDirectory outputPayload := by
-  intro input moduleIndex toolchain provenance imports hasher known names index
+  intro input moduleIndex toolchain all provenance imports hasher known names index
     encoder directory payload addresses writerInput out
   generalize measured : blocks.val.length - index.val = remaining
-  induction remaining using Nat.strong_induction_on generalizing input moduleIndex toolchain
+  induction remaining using Nat.strong_induction_on generalizing input moduleIndex toolchain all
       provenance imports hasher known names index encoder directory payload addresses writerInput out with
   | ind remaining ih =>
     intro call
@@ -488,7 +488,7 @@ private theorem encoded_directory_rows {H : Type} (inst : parse.artifact.Section
               simpa only [Slice.len_val] using more
             have next_eq : next.val = index.val + 1 := usize_wrapping_succ_val index bounds (by scalar_tac)
             have shorter : blocks.val.length - next.val < remaining := by omega
-            have following := ih _ shorter _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ rfl call
+            have following := ih _ shorter _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ rfl call
             cases out with
             | inl status => cases status <;> exact following
             | inr complete =>
@@ -543,7 +543,7 @@ private theorem encode_rows_loop {H : Type} (inst : parse.artifact.SectionHasher
     (knownAt : std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
       U32 BlockAddress rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault = Result.ok known) :
     ∀ refs names index publishedSection rows addresses,
-      parse.artifact.encode_loop0 inst module blocks input moduleIndex toolchain provenance
+      parse.artifact.encode_loop0 inst module blocks input moduleIndex toolchain module.expose_all provenance
         imports hasher refs known names index = Result.ok (.Ok (publishedSection, rows, addresses)) →
       LocalReferenceRows refs names.val →
       rows.declarations.val = names.val ++ ((blocks.val.drop index.val).flatMap fun block => block.val) ∧
@@ -579,7 +579,7 @@ private theorem encode_rows_loop {H : Type} (inst : parse.artifact.SectionHasher
       cases accepted
       obtain ⟨out, write, call⟩ := bind_eq_ok call
       have order := encoded_directory_rows inst module blocks header empty
-        _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ write
+        _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ write
       rcases out with status | ⟨written, writtenRows, writtenAddresses⟩
       · have impossible := Result.ok_injective call
         subst status

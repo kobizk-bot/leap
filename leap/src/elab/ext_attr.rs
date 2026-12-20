@@ -58,29 +58,29 @@ impl<C: Core> Elab<C> {
             Syntax::node(self.m.n("prioDefault"), vec![Syntax::atom("default")])
         };
         let prio = self.priority(&prio)?;
-        let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
+        let scope = (kind == AttrKind::Scoped).then_some(self.command.scope.ns);
         let rec = crate::record::Record::Ext { name: decl, priority: prio, keys: keys.iter().map(|&k| self.key_string(k)).collect::<R<_>>()?, scope };
         // `extExtension.add entry kind`: a local theorem is the scope's until it ends, in Lean's environment too;
         // the others are the module's record.
         // `addEntry` takes the theorem out of the erased ones of the states it adds to: a local entry the scope's, a
         // scoped one those of the scopes where its namespace is active, a global one every scope's.
-        let (ns, layer) = (self.scope.ns, self.m.local_entry_layer());
+        let (ns, layer) = (self.command.scope.ns, self.m.local_entry_layer());
         let unerase = |s: &mut super::Scope| if s.ext_erased(decl) { s.ext_erasures.push((decl, false), layer) };
         match kind {
-            AttrKind::Local => unerase(&mut self.scope),
+            AttrKind::Local => unerase(&mut self.command.scope),
             AttrKind::Scoped => {
-                for s in self.scopes.iter_mut().map(|o| &mut o.saved).chain([&mut self.scope]) {
+                for s in self.command.scopes.iter_mut().map(|o| &mut o.saved).chain([&mut self.command.scope]) {
                     if s.active.contains(&ns) { unerase(s); }
                 }
             }
             AttrKind::Global => {
-                for s in self.scopes.iter_mut().map(|o| &mut o.saved).chain([&mut self.scope]) {
+                for s in self.command.scopes.iter_mut().map(|o| &mut o.saved).chain([&mut self.command.scope]) {
                     unerase(s);
                 }
             }
         }
         if kind == AttrKind::Local {
-            self.scope.local_ext.push(crate::info::ExtEntry { name: decl, prio, keys, scope: None }, layer);
+            self.command.scope.local_ext.push(crate::info::ExtEntry { name: decl, prio, keys, scope: None }, layer);
             self.lean_meta_local_entry(&rec, "Leap.addLocalExtEntry")?;
         } else {
             self.pend_entry(rec);
@@ -94,17 +94,17 @@ impl<C: Core> Elab<C> {
     /// The ext attribute's `erase` (`ExtTheorems.erase`): a theorem in force erased from the scope's state, here and in
     /// Lean's environment.
     pub(super) fn erase_ext(&mut self, decl: Name, ident: &Syntax) -> R<()> {
-        let active = &self.scope.active;
-        let in_force = !self.scope.ext_erased(decl)
+        let active = &self.command.scope.active;
+        let in_force = !self.command.scope.ext_erased(decl)
             && (self.m.info().ext_theorems.iter().any(|(e, _)| e.name == decl && e.scope.is_none_or(|ns| active.contains(&ns)))
-                || self.scope.local_ext.iter().any(|e| e.name == decl));
+                || self.command.scope.local_ext.iter().any(|e| e.name == decl));
         if !in_force {
             return self.throw_msg(crate::md![
                 "Cannot erase `[ext]` attribute from `", crate::meta::msg_data::MsgData::ConstName(decl), "`: It does not have this attribute",
             ]);
         }
         let layer = self.m.local_entry_layer();
-        self.scope.ext_erasures.push((decl, true), layer);
+        self.command.scope.ext_erasures.push((decl, true), layer);
         if self.in_file {
             let attr = self.m.n("ext");
             self.lean_meta_erase_attribute(decl, attr, ident)?;

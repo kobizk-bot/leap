@@ -137,11 +137,28 @@ private theorem inv_on_demand {W : Layered.Nbe.World} {G : Ghost} {Δ : Ctx} {en
         exact hinv.world.knownDecl k what n e1 hc he1 }
   reframe hinv using [] with [hw]
 
+/-- Visibility changes unfolding, but the live spelling lookups used in native receipts agree. -/
+theorem liveContext_world (t : term.Terms) (ev : env.Environment) (kn : nbe.Known)
+    (mask : Option (alloc.sync.Arc synthetic.OpaqueMask)) :
+    staticWorld t ev (liveContext mask) kn = staticWorld t ev synthetic.Context.LIVE kn := by
+  have move {ctx ctx' : synthetic.Context}
+      (same : ∀ text, synthetic.resolve ev ctx text = synthetic.resolve ev ctx' text) (n : U32)
+      (h : NativeMatch t ev ctx n) : NativeMatch t ev ctx' n :=
+    .grow (TermArenasExtend.refl _) (.refl _) (.refl _) (.refl _)
+      (fun text _ _ hread => (same text).symm.trans hread)
+      (fun _ d hd => ⟨d, hd, RowKept.refl d⟩) h
+  have eq : NativeMatch t ev (liveContext mask) = NativeMatch t ev synthetic.Context.LIVE := by
+    funext n
+    exact propext ⟨move (ctx := liveContext mask) (ctx' := synthetic.Context.LIVE) (fun _ => rfl) n,
+      move (ctx := synthetic.Context.LIVE) (ctx' := liveContext mask) (fun _ => rfl) n⟩
+  unfold staticWorld
+  rw [eq]
+
 open Layered.Nbe Layered.Nbe.Physical Leap.Refinement.Levels in
 /-- The checker of a query pass starts with the invariants of a fresh checker over the pass's terms, under every store invariant of the store passed to it. -/
 theorem query_checker_ok {rows : U32 → Option env.Decl} {ev : env.Environment} {params : alloc.vec.Vec U32}
     {t : term.Terms} {s : nbe.Store} {ck : check.Checker} {kn : nbe.Known} {G : Ghost}
-    (hq : QueryChecker ev params t s ck)
+    {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)} (hq : QueryChecker mask ev params t s ck)
     (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels) (hinst : InstOK t)
     (hE : EnvOK t ev synthetic.Context.LIVE rows) (hK : nbe.Known.new ev synthetic.Context.LIVE = Result.ok kn)
     (hNat : ∀ m, (staticWorld t ev synthetic.Context.LIVE kn).authorized m →
@@ -150,9 +167,12 @@ theorem query_checker_ok {rows : U32 → Option env.Decl} {ev : env.Environment}
     ∃ G' Δ, Inv (engineWorld ck.en) G' Δ ck.en ∧ OuterOK rows ck.en ∧
       engineWorld ck.en = staticWorld t ev synthetic.Context.LIVE kn ∧
       StoreInv (staticWorld t ev synthetic.Context.LIVE kn) G' ck.en.s ev ∧ ck.en.t = t ∧ ck.en.env = ev ∧
-      ck.en.context = synthetic.Context.LIVE ∧ ck.en.known = kn ∧ ck.en.locals.val = [] ∧
+      ck.en.context = liveContext mask ∧ ck.en.known = kn ∧ ck.en.locals.val = [] ∧
       Δ.params = params.val ∧ Δ.unsafe_ = false ∧ Δ.partial_ = false ∧
       ck.gadgets = none := by
+  have hE : EnvOK t ev (liveContext mask) rows :=
+    { hE with reservedNamed := hE.reservedNamed }
+  have hK : nbe.Known.new ev (liveContext mask) = Result.ok kn := hK
   obtain ⟨_, v, ck0, hv, hck0, rfl⟩ := hq
   unfold check.Checker.new check.Checker.with_safety at hck0
   obtain ⟨store1, hs1, hck0⟩ := bind_eq_ok hck0
@@ -165,13 +185,13 @@ theorem query_checker_ok {rows : U32 → Option env.Decl} {ev : env.Environment}
   have hfresh1 : ∀ lid, G.locals store1.context.val lid = none := fun lid =>
     hstore.localsContextBound _ lid (by omega)
   have hW : engineWorld en = staticWorld t ev synthetic.Context.LIVE kn :=
-    engineWorld_eq_staticWorld het heenv hectx hkn
+    (engineWorld_eq_staticWorld het heenv hectx hkn).trans (liveContext_world _ _ _ _)
   have hWo : engineWorld { en with native := .OnDemand } = staticWorld t ev synthetic.Context.LIVE kn :=
-    engineWorld_eq_staticWorld het heenv hectx hkn
+    (engineWorld_eq_staticWorld het heenv hectx hkn).trans (liveContext_world _ _ _ _)
   have hnb : ∀ e' : nbe.Engine, e'.packed = en.packed → e'.extra = en.extra → e'.t = en.t → NodeOverlayOK e' :=
     fun e' hp hx _ => ⟨fun k x h => (by rw [hp, hpk] at h; cases h), fun k x h => (by rw [hx, hex] at h; cases h)⟩
-  have hKO : KnownOK ev synthetic.Context.LIVE kn :=
-    knownOK_of_context (fun h => by simp [synthetic.Context.LIVE] at h) hK
+  have hKO : KnownOK ev (liveContext mask) kn :=
+    knownOK_of_context (fun h => by simp [liveContext, synthetic.Context.LIVE] at h) hK
   have hw : WorldMatches (engineWorld en) en :=
     engineWorld_matches (rows := rows) (by rw [het]; exact hok) (by rw [het]; exact hlw)
       (hnb en rfl rfl rfl) (engine_new_declMetaAgrees hE.table hE.quotKind hnew)
@@ -196,14 +216,14 @@ inductive OpenSteps (q : Usize) :
   | done {c ls e} : OpenSteps q c ls e 0 c ls e
   | lamFirst {c ls e ty b ty1 t1 x c1 ls1 k c' ls' body} :
       q = 0#usize →
-      termCell c.en.t.scope e.val = some (.Lam ty b) →
+      (TermStoreWF c.en.t.scope → termCell c.en.t.scope e.val = some (.Lam ty b)) →
       term.Terms.subst_many c.en.t ty (alloc.vec.Vec.deref ls) = Result.ok (ty1, t1) →
       check.Checker.local { c with en := { c.en with t := t1 } } ty1 none none = Result.ok (x, c1) →
       alloc.vec.Vec.push ls x = Result.ok ls1 →
       OpenSteps q c1 ls1 b k c' ls' body → OpenSteps q c ls e (k + 1) c' ls' body
   | letFirst {c ls e ty v b ty1 t1 v1 t2 x c1 ls1 k c' ls' body} :
       q = 0#usize →
-      termCell c.en.t.scope e.val = some (.Let ty v b) →
+      (TermStoreWF c.en.t.scope → termCell c.en.t.scope e.val = some (.Let ty v b)) →
       term.Terms.subst_many c.en.t ty (alloc.vec.Vec.deref ls) = Result.ok (ty1, t1) →
       term.Terms.subst_many t1 v (alloc.vec.Vec.deref ls) = Result.ok (v1, t2) →
       check.Checker.local { c with en := { c.en with t := t2 } } ty1 (some v1) none = Result.ok (x, c1) →
@@ -211,11 +231,11 @@ inductive OpenSteps (q : Usize) :
       OpenSteps q c1 ls1 b k c' ls' body → OpenSteps q c ls e (k + 1) c' ls' body
   | lamLater {c ls e ty b k c' ls' body} :
       q ≠ 0#usize →
-      termCell c.en.t.scope e.val = some (.Lam ty b) →
+      (TermStoreWF c.en.t.scope → termCell c.en.t.scope e.val = some (.Lam ty b)) →
       OpenSteps q c ls b k c' ls' body → OpenSteps q c ls e (k + 1) c' ls' body
   | letLater {c ls e ty v b k c' ls' body} :
       q ≠ 0#usize →
-      termCell c.en.t.scope e.val = some (.Let ty v b) →
+      (TermStoreWF c.en.t.scope → termCell c.en.t.scope e.val = some (.Let ty v b)) →
       OpenSteps q c ls b k c' ls' body → OpenSteps q c ls e (k + 1) c' ls' body
 
 /-- The binder loop of `open` (`parse/query.rs:111-135`) peels the binders from position `i` to `n`. -/
@@ -234,7 +254,6 @@ theorem open_loop0_loop0_ok (n q : Usize) :
     simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at hs
     cases Result.ok_injective hs
     obtain ⟨nv, hnv, h⟩ := bind_eq_ok h
-    have hspec := Layered.Terms.view_node_spec hnv
     have hi1 : (Std.Usize.wrapping_add i 1#usize).val = i.val + 1 :=
       Leap.Refinement.Models.usize_wrapping_add_val i 1#usize (by scalar_tac)
     have hk : n.val - i.val = (n.val - (i.val + 1)) + 1 := by omega
@@ -258,7 +277,8 @@ theorem open_loop0_loop0_ok (n q : Usize) :
     rw [hk]
     cases nv with
     | Lam ty b =>
-      simp only at hspec
+      have hspec : TermStoreWF c.en.t.scope → termCell c.en.t.scope e.val = some (.Lam ty b) :=
+        fun hwf => Layered.Terms.view_node_spec hwf.packed hwf.extra hnv
       dsimp only at hs1
       obtain ⟨⟨c1, v1⟩, hin, hs1⟩ := bind_eq_ok hs1
       obtain ⟨rfl, rfl, rfl⟩ : c1 = ck ∧ v1 = ls1 ∧ b = b' := by simpa using hs1
@@ -273,7 +293,8 @@ theorem open_loop0_loop0_ok (n q : Usize) :
         obtain ⟨rfl, rfl⟩ : c = c1 ∧ locals = v1 := by simpa using hin
         exact .lamLater hq hspec hst
     | Let ty v b =>
-      simp only at hspec
+      have hspec : TermStoreWF c.en.t.scope → termCell c.en.t.scope e.val = some (.Let ty v b) :=
+        fun hwf => Layered.Terms.view_node_spec hwf.packed hwf.extra hnv
       dsimp only at hs1
       obtain ⟨⟨c1, v1⟩, hin, hs1⟩ := bind_eq_ok hs1
       obtain ⟨rfl, rfl, rfl⟩ : c1 = ck ∧ v1 = ls1 ∧ b = b' := by simpa using hs1
@@ -400,7 +421,7 @@ theorem openSteps_post {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx} {
     have hlne' : (alloc.vec.Vec.deref ls).val ≠ [] → c.en.locals.val ≠ [] := by rw [hdv]; exact hlne
     have hls' : List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) (alloc.vec.Vec.deref ls).val fs := by
       rw [hdv]; exact hls
-    obtain ⟨rt, rb, rfl, hty, hb⟩ := rtd_lam_of_cell hcell hte
+    obtain ⟨rt, rb, rfl, hty, hb⟩ := rtd_lam_of_cell (hcell ho.store.terms.store) hte
     obtain ⟨hq1, -⟩ := subst_many_post (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
     obtain ⟨xv, -, hlv, hxc, hgad, hq2⟩ :=
       checker_local_post (ck := { c with en := { c.en with t := t1 } }) hq1.inv hq1.outer hloc'
@@ -417,7 +438,7 @@ theorem openSteps_post {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx} {
     have hlne' : (alloc.vec.Vec.deref ls).val ≠ [] → c.en.locals.val ≠ [] := by rw [hdv]; exact hlne
     have hls' : List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) (alloc.vec.Vec.deref ls).val fs := by
       rw [hdv]; exact hls
-    obtain ⟨rt, rv, rb, rfl, hty, hv, hb⟩ := rtd_let_of_cell hcell hte
+    obtain ⟨rt, rv, rb, rfl, hty, hv, hb⟩ := rtd_let_of_cell (hcell ho.store.terms.store) hte
     obtain ⟨hq1, -⟩ := subst_many_post (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
     obtain ⟨hq1b, -⟩ := subst_many_post (en := { c.en with t := t1 }) (values := alloc.vec.Vec.deref ls)
       hq1.inv hq1.outer hlne' (hv.mono hq1.xN.cells) (hls'.imp fun _ _ h => h.mono hq1.xN.cells) hsub2
@@ -432,11 +453,11 @@ theorem openSteps_post {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx} {
     exact ⟨hq1.trans (hq1b.trans (hq2.trans hpost)), by rw [hg, hgad], hl', tb, fs', hb', hfs'⟩
   | lamLater hq hcell _ ih =>
     intro te fs hinv ho hte hls hlne
-    obtain ⟨rt, rb, rfl, -, hb⟩ := rtd_lam_of_cell hcell hte
+    obtain ⟨rt, rb, rfl, -, hb⟩ := rtd_lam_of_cell (hcell ho.store.terms.store) hte
     exact ih hinv ho hb hls hlne
   | letLater hq hcell _ ih =>
     intro te fs hinv ho hte hls hlne
-    obtain ⟨rt, rv, rb, rfl, -, -, hb⟩ := rtd_let_of_cell hcell hte
+    obtain ⟨rt, rv, rb, rfl, -, -, hb⟩ := rtd_let_of_cell (hcell ho.store.terms.store) hte
     exact ih hinv ho hb hls hlne
 
 
@@ -562,10 +583,10 @@ theorem openSteps_later {q : Usize} {c c' : check.Checker} {ls ls' : alloc.vec.V
   | letFirst h0 => exact absurd h0 hq
   | lamLater _ hc _ ih =>
     obtain ⟨rfl, rfl, bs, hb⟩ := ih hwf
-    exact ⟨rfl, rfl, _, peelWrittenBinders_lam hc hb⟩
+    exact ⟨rfl, rfl, _, peelWrittenBinders_lam (hc hwf) hb⟩
   | letLater _ hc _ ih =>
     obtain ⟨rfl, rfl, bs, hb⟩ := ih hwf
-    exact ⟨rfl, rfl, _, peelWrittenBinders_let hc hb⟩
+    exact ⟨rfl, rfl, _, peelWrittenBinders_let (hc hwf) hb⟩
 
 
 open Layered.Nbe Layered.Nbe.Physical in
@@ -592,7 +613,7 @@ theorem openSteps_first {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
     have hlne' : (alloc.vec.Vec.deref ls).val ≠ [] → c.en.locals.val ≠ [] := by rw [hdv]; exact hlne
     have hls' : List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) (alloc.vec.Vec.deref ls).val fs := by
       rw [hdv]; exact hls
-    obtain ⟨rt, rb, rfl, hty, hb⟩ := rtd_lam_of_cell hcell hte
+    obtain ⟨rt, rb, rfl, hty, hb⟩ := rtd_lam_of_cell (hcell ho.store.terms.store) hte
     obtain ⟨hq1, hty1⟩ := subst_many_post (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
     obtain ⟨xv, hxv, hlv, hxc, -, hq2⟩ :=
       checker_local_post (ck := { c with en := { c.en with t := t1 } }) hq1.inv hq1.outer hloc'
@@ -606,7 +627,7 @@ theorem openSteps_first {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
       ih hq2.inv hq2.outer (hb.mono hx12.cells) hls1d hl1 hq
     have hx := hx12.trans hpost.xN
     refine ⟨.inl ty :: bs, x :: xs, xv :: ids, (ty1, none) :: zs,
-      peelWrittenBinders_lam (hx.cells _ _ hcell) hpeel, by rw [hls', hls1]; simp,
+      peelWrittenBinders_lam (hx.cells _ _ (hcell ho.store.terms.store)) hpeel, by rw [hls', hls1]; simp,
       by rw [hloc'', hlv]; simp, .cons (hpost.xN.cells _ _ hxc) hxs, ?_⟩
     refine ⟨hxv, ⟨rfl, rt, hty.mono hx.cells, hty1.mono (hq2.xN.trans hpost.xN).cells⟩, ?_⟩
     have hlen : c1.en.locals.val.length = c.en.locals.val.length + 1 := by rw [hlv]; simp
@@ -618,7 +639,7 @@ theorem openSteps_first {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
     have hlne' : (alloc.vec.Vec.deref ls).val ≠ [] → c.en.locals.val ≠ [] := by rw [hdv]; exact hlne
     have hls' : List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) (alloc.vec.Vec.deref ls).val fs := by
       rw [hdv]; exact hls
-    obtain ⟨rt, rv, rb, rfl, hty, hv, hb⟩ := rtd_let_of_cell hcell hte
+    obtain ⟨rt, rv, rb, rfl, hty, hv, hb⟩ := rtd_let_of_cell (hcell ho.store.terms.store) hte
     obtain ⟨hq1, hty1⟩ := subst_many_post (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
     obtain ⟨hq1b, hv1⟩ := subst_many_post (en := { c.en with t := t1 }) (values := alloc.vec.Vec.deref ls)
       hq1.inv hq1.outer hlne' (hv.mono hq1.xN.cells) (hls'.imp fun _ _ h => h.mono hq1.xN.cells) hsub2
@@ -636,7 +657,7 @@ theorem openSteps_first {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
     have hx1 := (hq1b.xN.trans hq2.xN).trans hpost.xN
     have hx2 := hq2.xN.trans hpost.xN
     refine ⟨.inr (ty, v) :: bs, x :: xs, xv :: ids, (ty1, some v1) :: zs,
-      peelWrittenBinders_let (hx.cells _ _ hcell) hpeel, by rw [hls', hls1]; simp,
+      peelWrittenBinders_let (hx.cells _ _ (hcell ho.store.terms.store)) hpeel, by rw [hls', hls1]; simp,
       by rw [hloc'', hlv]; simp, .cons (hpost.xN.cells _ _ hxc) hxs, ?_⟩
     refine ⟨hxv,
       ⟨rt, rv, v1, rfl, hty.mono hx.cells, hty1.mono hx1.cells, hv.mono hx.cells, hv1.mono hx2.cells⟩, ?_⟩
@@ -686,7 +707,7 @@ private theorem openSteps_chain {rows : U32 → Option env.Decl} {G : Ghost}
     have hlne' : (alloc.vec.Vec.deref ls).val ≠ [] → c.en.locals.val ≠ [] := by rw [hdv]; exact hlne
     have hls' : List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) (alloc.vec.Vec.deref ls).val fs := by
       rw [hdv]; exact hls
-    obtain ⟨rt, rb, rfl, hty, hb⟩ := rtd_lam_of_cell hcell hte
+    obtain ⟨rt, rb, rfl, hty, hb⟩ := rtd_lam_of_cell (hcell ho.store.terms.store) hte
     obtain ⟨hq1, -⟩ := subst_many_post (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
     obtain ⟨xv, -, hlv, hxc, -, hq2⟩ :=
       checker_local_post (ck := { c with en := { c.en with t := t1 } }) hq1.inv hq1.outer hloc'
@@ -700,7 +721,7 @@ private theorem openSteps_chain {rows : U32 → Option env.Decl} {G : Ghost}
     refine ⟨(b, rb) :: L, by simp [hL], ?_, ?_⟩
     · intro y hy
       rcases List.mem_cons.mp hy with rfl | hy
-      · exact (RawTermDenotes.lam hcell hty hb).mono (hx12.trans hpost.xN).cells
+      · exact (RawTermDenotes.lam (hcell ho.store.terms.store) hty hb).mono (hx12.trans hpost.xN).cells
       · exact hden y hy
     · refine List.pairwise_cons.mpr ⟨fun y hy => ?_, hpw⟩
       have hlt : sizeOf rb < sizeOf (RawTerm.lam rt rb) := by simp only [RawTerm.lam.sizeOf_spec]; omega
@@ -713,7 +734,7 @@ private theorem openSteps_chain {rows : U32 → Option env.Decl} {G : Ghost}
     have hlne' : (alloc.vec.Vec.deref ls).val ≠ [] → c.en.locals.val ≠ [] := by rw [hdv]; exact hlne
     have hls' : List.Forall₂ (RawTermDenotes (termCell c.en.t.scope)) (alloc.vec.Vec.deref ls).val fs := by
       rw [hdv]; exact hls
-    obtain ⟨rt, rv, rb, rfl, hty, hv, hb⟩ := rtd_let_of_cell hcell hte
+    obtain ⟨rt, rv, rb, rfl, hty, hv, hb⟩ := rtd_let_of_cell (hcell ho.store.terms.store) hte
     obtain ⟨hq1, -⟩ := subst_many_post (values := alloc.vec.Vec.deref ls) hinv ho hlne' hty hls' hsub
     obtain ⟨hq1b, -⟩ := subst_many_post (en := { c.en with t := t1 }) (values := alloc.vec.Vec.deref ls)
       hq1.inv hq1.outer hlne' (hv.mono hq1.xN.cells) (hls'.imp fun _ _ h => h.mono hq1.xN.cells) hsub2
@@ -729,7 +750,7 @@ private theorem openSteps_chain {rows : U32 → Option env.Decl} {G : Ghost}
     refine ⟨(b, rb) :: L, by simp [hL], ?_, ?_⟩
     · intro y hy
       rcases List.mem_cons.mp hy with rfl | hy
-      · exact (RawTermDenotes.letE hcell hty hv hb).mono (hx12.trans hpost.xN).cells
+      · exact (RawTermDenotes.letE (hcell ho.store.terms.store) hty hv hb).mono (hx12.trans hpost.xN).cells
       · exact hden y hy
     · refine List.pairwise_cons.mpr ⟨fun y hy => ?_, hpw⟩
       have hlt : sizeOf rb < sizeOf (RawTerm.letE rt rv rb) := by simp only [RawTerm.letE.sizeOf_spec]; omega
@@ -738,13 +759,13 @@ private theorem openSteps_chain {rows : U32 → Option env.Decl} {G : Ghost}
       · exact Nat.lt_trans ((List.pairwise_cons.mp hpw).1 y hy) hlt
   | @lamLater c ls e ty b k c' ls' body hq hcell hrest ih =>
     intro te fs hinv ho hte hls hlne
-    obtain ⟨rt, rb, rfl, hty, hb⟩ := rtd_lam_of_cell hcell hte
+    obtain ⟨rt, rb, rfl, hty, hb⟩ := rtd_lam_of_cell (hcell ho.store.terms.store) hte
     obtain ⟨hpost, -⟩ := openSteps_post hrest hinv ho hb hls hlne
     obtain ⟨L, hL, hden, hpw⟩ := ih hinv ho hb hls hlne
     refine ⟨(b, rb) :: L, by simp [hL], ?_, ?_⟩
     · intro y hy
       rcases List.mem_cons.mp hy with rfl | hy
-      · exact (RawTermDenotes.lam hcell hty hb).mono hpost.xN.cells
+      · exact (RawTermDenotes.lam (hcell ho.store.terms.store) hty hb).mono hpost.xN.cells
       · exact hden y hy
     · refine List.pairwise_cons.mpr ⟨fun y hy => ?_, hpw⟩
       have hlt : sizeOf rb < sizeOf (RawTerm.lam rt rb) := by simp only [RawTerm.lam.sizeOf_spec]; omega
@@ -753,13 +774,13 @@ private theorem openSteps_chain {rows : U32 → Option env.Decl} {G : Ghost}
       · exact Nat.lt_trans ((List.pairwise_cons.mp hpw).1 y hy) hlt
   | @letLater c ls e ty v b k c' ls' body hq hcell hrest ih =>
     intro te fs hinv ho hte hls hlne
-    obtain ⟨rt, rv, rb, rfl, hty, hv, hb⟩ := rtd_let_of_cell hcell hte
+    obtain ⟨rt, rv, rb, rfl, hty, hv, hb⟩ := rtd_let_of_cell (hcell ho.store.terms.store) hte
     obtain ⟨hpost, -⟩ := openSteps_post hrest hinv ho hb hls hlne
     obtain ⟨L, hL, hden, hpw⟩ := ih hinv ho hb hls hlne
     refine ⟨(b, rb) :: L, by simp [hL], ?_, ?_⟩
     · intro y hy
       rcases List.mem_cons.mp hy with rfl | hy
-      · exact (RawTermDenotes.letE hcell hty hv hb).mono hpost.xN.cells
+      · exact (RawTermDenotes.letE (hcell ho.store.terms.store) hty hv hb).mono hpost.xN.cells
       · exact hden y hy
     · refine List.pairwise_cons.mpr ⟨fun y hy => ?_, hpw⟩
       have hlt : sizeOf rb < sizeOf (RawTerm.letE rt rv rb) := by simp only [RawTerm.letE.sizeOf_spec]; omega

@@ -1962,10 +1962,10 @@ theorem binarySearchAux_total {T : Type} (cmp : T → T → Aeneas.Std.Result Or
         | gt => exact .inr ⟨base, by omega, rfl⟩
 
 def initContext : synthetic.Context :=
-  { generation := 1#u64, names := Array.repeat 25#usize none, known := nbe.Known.NONE, live := false }
+  { generation := 1#u64, names := Array.repeat 25#usize none, known := nbe.Known.NONE, live := false, «opaque» := none }
 
 theorem context_new_init_ok :
-    synthetic.Context.new 1#u64 (Array.repeat 25#usize none) = Result.ok initContext := by
+    synthetic.Context.new 1#u64 (Array.repeat 25#usize none) none = Result.ok initContext := by
   have hcmp : ∀ a b : Str, ∃ o, (Shared0A.Insts.CoreCmpOrd Str.Insts.CoreCmpOrd).cmp a b = Result.ok o := by
     intro a b; exact ⟨_, rfl⟩
   have h25 : 25 < 2 ^ UScalarTy.Usize.numBits := by
@@ -2025,13 +2025,16 @@ def emptyModuleViews : parse.views.ModuleViews :=
     copies := emptyMap U32 (alloc.vec.Vec U32), copy_of := emptyMap U32 U32,
     repeated := emptyBase U32, current := none, «local» := emptyMap U32 U32, minted := emptyMap U32 U32,
     partial_definitions := alloc.vec.Vec.new (alloc.sync.Arc env.Decl),
+    unexposed_owner := alloc.sync.Arc.new (alloc.vec.Vec.new U32),
+    unexposed_undo := alloc.vec.Vec.new U32, unexposed_native := alloc.vec.Vec.new U32,
+    current_opaque := none,
     generation := 0#u64, read_copy_component := false }
 
 theorem moduleViews_default_ok :
     parse.views.ModuleViews.Insts.CoreDefaultDefault.default = Result.ok emptyModuleViews := by
   unfold parse.views.ModuleViews.Insts.CoreDefaultDefault.default
     storage.Base.Insts.CoreDefaultDefault.default storage.Base.new
-  simp only [storageMap_default_ok, ownerMap_default_ok,
+  simp only [storageMap_default_ok, ownerMap_default_ok, alloc.sync.Arc.default,
     alloc.vec.Vec.Insts.CoreDefaultDefault.default, core.option.Option.Insts.CoreDefaultDefault.default,
     core.default.DefaultUsize.default, core.default.DefaultU32.default,
     core.default.DefaultU64.default, core.default.DefaultBool.default, bind_ok]; rfl
@@ -3303,26 +3306,55 @@ theorem quietEval_valid_expr_sort {p : Nat} {tls : ThreadLocal p}
     (hbase : inp.t.scope.packed.base = emptyBase scope_backend.PackedNode)
     (hget : inp.t.scope.packed.tail.val[e.val]? = some (packedSort u)) :
     QuietEval tls (Body.Kernel.declaration.Input.valid_expr inp e) (.Ok ()) := by
+  have hc : (UScalar.cast UScalarTy.Usize e).val = e.val := by
+    have hlt : e.val < 2 ^ System.Platform.numBits := by scalar_tac
+    simp [UScalar.cast_val_eq, Nat.mod_eq_of_lt hlt]
+  have hltTail : e.val < inp.t.scope.packed.tail.val.length := by
+    by_contra hge
+    have : inp.t.scope.packed.tail.val[e.val]? = none := List.getElem?_eq_none (by omega)
+    rw [this] at hget; cases hget
+  have hlen : verified_arena.Arena.len inp.t.scope.packed =
+      Result.ok (Usize.ofNatCore inp.t.scope.packed.tail.val.length (by
+        have := inp.t.scope.packed.tail.property; scalar_tac)) := by
+    unfold verified_arena.Arena.len storage.Base.impl.len
+    rw [hbase]
+    simp only [emptyBase, alloc.sync.Arc.deref, alloc.vec.Vec.len, lift, bind_ok]
+    exact congrArg Result.ok (usize_wrapping_add_eq (by
+      have := inp.t.scope.packed.tail.property
+      simp [Usize.ofNatCore_val_eq]))
   have htry : QuietEval tls
-      (Body.Kernel.verified_arena.Arena.try_get.i339822582
-        inp.t.scope.packed (UScalar.cast UScalarTy.Usize e))
+      (Body.Kernel.scope_backend.Storage.try_packed_uncached
+        inp.t.scope (UScalar.cast UScalarTy.Usize e))
       (some (packedSort u)) := by
-    unfold Body.Kernel.verified_arena.Arena.try_get.i339822582
-      Body.Kernel.storage.Base.get_with_tail.i3762788263
-    apply QuietEval.bind (QuietEval.lift (v := emptyBase scope_backend.PackedNode) (by
-      rw [hbase]; simp [alloc.sync.Arc.deref, lift]))
-    apply QuietEval.bind (QuietEval.lift (v := none) (by
-      unfold emptyBase core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
-      simp [alloc.vec.Vec.deref]))
-    apply QuietEval.bind (QuietEval.lift (v := UScalar.cast UScalarTy.Usize e) (by
-      unfold emptyBase; simp [lift, usize_wrapping_sub_zero]))
-    apply QuietEval.bind (QuietEval.lift (v := some (packedSort u)) (by
-      unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
-      have hc : (UScalar.cast UScalarTy.Usize e).val = e.val := by
-        have hlt : e.val < 2 ^ System.Platform.numBits := by scalar_tac
-        simp [UScalar.cast_val_eq, Nat.mod_eq_of_lt hlt]
-      simp [alloc.vec.Vec.deref, hc, hget]))
-    exact QuietEval.lift rfl
+    unfold Body.Kernel.scope_backend.Storage.try_packed_uncached
+    apply QuietEval.bind (QuietEval.lift hlen)
+    rw [dite_eq_right (by
+      rw [ge_iff_le, UScalar.le_equiv, Usize.ofNatCore_val_eq, hc]; omega)]
+    apply QuietEval.bind (a := storage.producer.EntryRef.Borrowed (packedSort u))
+    · unfold Body.Kernel.storage.producer.Arena.get_uncached.i547887043
+      apply QuietEval.bind (QuietEval.lift (v := 0#usize) (by
+        unfold verified_arena.Arena.base_len storage.Base.impl.len
+        rw [hbase]; simp [emptyBase, alloc.sync.Arc.deref, lift]))
+      rw [dite_eq_right (by rw [UScalar.lt_equiv]; change ¬ (_ < 0); omega)]
+      apply QuietEval.bind (a := packedSort u)
+      · unfold Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i3351357094
+          Body.Kernel.verified_arena.Arena.get.i2199408247
+          Body.Kernel.storage.Base.get_with_tail.i3762788263
+        apply QuietEval.bind (QuietEval.lift (v := emptyBase scope_backend.PackedNode) (by
+          rw [hbase]; simp [alloc.sync.Arc.deref, lift]))
+        apply QuietEval.bind (a := some (packedSort u))
+        · apply QuietEval.bind (QuietEval.lift (v := none) (by
+            unfold emptyBase core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
+            simp [alloc.vec.Vec.deref]))
+          apply QuietEval.bind (QuietEval.lift (v := UScalar.cast UScalarTy.Usize e) (by
+            unfold emptyBase; simp [lift, usize_wrapping_sub_zero]))
+          apply QuietEval.bind (QuietEval.lift (v := some (packedSort u)) (by
+            unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
+            simp [alloc.vec.Vec.deref, hc, hget]))
+          exact QuietEval.lift rfl
+        · exact QuietEval.lift (by simp [core.option.Option.expect])
+      · exact QuietEval.lift rfl
+    · exact QuietEval.lift (by simp [storage.producer.EntryRef.as_ref])
   unfold Body.Kernel.declaration.Input.valid_expr
   apply QuietEval.bind (QuietEval.lift (v := inp.t.scope) (by simp [term.Terms.Insts.CoreOpsDerefDerefStorage.deref]))
   apply QuietEval.bind (a := some (.Sort u))
@@ -3331,7 +3363,7 @@ theorem quietEval_valid_expr_sort {p : Nat} {tls : ThreadLocal p}
     apply QuietEval.bind htry
     dsimp only
     apply QuietEval.bind (a := scope_backend.NodeView.Sort u)
-    · unfold Body.Kernel.scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once
+    · unfold Body.Kernel.scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeNodeView.call_once
         Body.Kernel.scope_backend.Storage.view_packed
         Body.Kernel.scope_backend.PackedNode.decode_view.i2288779563
       exact QuietEval.lift rfl
@@ -3343,8 +3375,6 @@ theorem quietEval_valid_expr_sort {p : Nat} {tls : ThreadLocal p}
       · unfold Body.Kernel.scope_backend.Storage.try_meta_at
         apply QuietEval.bind (QuietEval.lift (v := UScalar.cast UScalarTy.Usize e) rfl)
         apply QuietEval.bind htry
-        apply QuietEval.bind (QuietEval.lift (v := some (packedSort u)) (by
-          simp [core.option.OptionShared0T.copied]))
         dsimp only
         apply QuietEval.bind (a := scope_backend.Meta.mk 0#u64 0#u16 .Closed 0#u32 false)
         · unfold Body.Kernel.scope_backend.Storage.try_meta_at.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeMeta.call_once
@@ -3623,26 +3653,36 @@ theorem quietEval_check_dependencies_sort {p : Nat} {tls : ThreadLocal p}
         apply MQuietEval.bind (MQuietEval.lift (v := inp.t.scope) (by simp [term.Terms.Insts.CoreOpsDerefDerefStorage.deref]))
         apply MQuietEval.bind (MQuietEval.ofBody (v := scope_backend.NodeView.Sort u) (by
           unfold Body.Kernel.scope_backend.Storage.view_node
-            Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i3351357094
-            Body.Kernel.verified_arena.Arena.get.i2199408247
-            Body.Kernel.storage.Base.get_with_tail.i3762788263
           apply QuietEval.bind (QuietEval.lift (v := UScalar.cast UScalarTy.Usize e) rfl)
           apply QuietEval.bind (a := packedSort u)
-          · apply QuietEval.bind (QuietEval.lift (v := emptyBase scope_backend.PackedNode) (by rw [hpbase]; simp [alloc.sync.Arc.deref, lift]))
-            apply QuietEval.bind (a := some (packedSort u))
-            · apply QuietEval.bind (QuietEval.lift (v := none) (by
-                unfold emptyBase core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
-                simp [alloc.vec.Vec.deref]))
-              apply QuietEval.bind (QuietEval.lift (v := UScalar.cast UScalarTy.Usize e) (by
-                unfold emptyBase; simp [lift, usize_wrapping_sub_zero]))
-              apply QuietEval.bind (QuietEval.lift (v := some (packedSort u)) (by
-                unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
-                have hc : (UScalar.cast UScalarTy.Usize e).val = e.val := by
-                  have h2 : e.val < 2 ^ System.Platform.numBits := by scalar_tac
-                  simp [UScalar.cast_val_eq, Nat.mod_eq_of_lt h2]
-                simp [alloc.vec.Vec.deref, hc, hget]))
-              exact QuietEval.lift rfl
-            · exact QuietEval.lift (by simp [core.option.Option.expect])
+          · unfold Body.Kernel.scope_backend.Storage.packed_uncached
+              Body.Kernel.storage.producer.Arena.get_uncached.i547887043
+            apply QuietEval.bind (a := storage.producer.EntryRef.Borrowed (packedSort u))
+            · apply QuietEval.bind (QuietEval.lift (v := 0#usize) (by
+                unfold verified_arena.Arena.base_len storage.Base.impl.len
+                rw [hpbase]; simp [emptyBase, alloc.sync.Arc.deref, lift]))
+              rw [dite_eq_right (by rw [UScalar.lt_equiv]; change ¬ (_ < 0); omega)]
+              apply QuietEval.bind (a := packedSort u)
+              · unfold Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i3351357094
+                  Body.Kernel.verified_arena.Arena.get.i2199408247
+                  Body.Kernel.storage.Base.get_with_tail.i3762788263
+                apply QuietEval.bind (QuietEval.lift (v := emptyBase scope_backend.PackedNode) (by rw [hpbase]; simp [alloc.sync.Arc.deref, lift]))
+                apply QuietEval.bind (a := some (packedSort u))
+                · apply QuietEval.bind (QuietEval.lift (v := none) (by
+                    unfold emptyBase core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
+                    simp [alloc.vec.Vec.deref]))
+                  apply QuietEval.bind (QuietEval.lift (v := UScalar.cast UScalarTy.Usize e) (by
+                    unfold emptyBase; simp [lift, usize_wrapping_sub_zero]))
+                  apply QuietEval.bind (QuietEval.lift (v := some (packedSort u)) (by
+                    unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
+                    have hc : (UScalar.cast UScalarTy.Usize e).val = e.val := by
+                      have h2 : e.val < 2 ^ System.Platform.numBits := by scalar_tac
+                      simp [UScalar.cast_val_eq, Nat.mod_eq_of_lt h2]
+                    simp [alloc.vec.Vec.deref, hc, hget]))
+                  exact QuietEval.lift rfl
+                · exact QuietEval.lift (by simp [core.option.Option.expect])
+              · exact QuietEval.lift rfl
+            · exact QuietEval.lift (by simp [storage.producer.EntryRef.as_ref])
           · unfold Body.Kernel.scope_backend.Storage.view_packed
               Body.Kernel.scope_backend.PackedNode.decode_view.i2288779563
             exact QuietEval.lift rfl))
@@ -3715,24 +3755,18 @@ private theorem quietEval_into_decl_def {p : Nat} {tls : ThreadLocal p}
         (env.Kind.Definition 0#u32 env.Hints.Abbrev) false false)
       (.Ok (envDeclDef tyId)) := by
   unfold Body.Kernel.declaration.Signature.into_decl
-  apply QuietEval.bind (a := .Ok ())
-  · unfold Body.Kernel.declaration.Input.valid_name
-    apply QuietEval.bind (QuietEval.lift (v := env1.names) (by rw [henv]; simp [env.Environment.impl.names]))
-    apply QuietEval.bind (QuietEval.lift (v := 1#usize) (by
-      simp only [lift]; exact congrArg Result.ok (cast_u32_to_usize_eq rfl)))
-    apply QuietEval.bind (a := some strD)
-    · unfold Body.Kernel.verified_arena.Arena.try_get.i202835969
-        Body.Kernel.storage.Base.get_with_tail.i2257062408
-      apply QuietEval.bind (QuietEval.lift (v := emptyBase (alloc.sync.Arc Str)) (by simp [env1, initEnv, alloc.sync.Arc.deref, lift]))
-      apply QuietEval.bind (QuietEval.lift (v := none) (by
-        unfold emptyBase core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
-        simp [alloc.vec.Vec.deref]))
-      apply QuietEval.bind (QuietEval.lift (v := 1#usize) (by unfold emptyBase; simp [lift, usize_wrapping_sub_zero]))
-      apply QuietEval.bind (QuietEval.lift (v := some strD) (by
-        unfold env1 core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
-        simp [alloc.vec.Vec.deref]))
-      exact QuietEval.lift rfl
-    · exact QuietEval.lift (by simp [core.option.Option.is_none])
+  apply QuietEval.bind (QuietEval.lift (v := .Ok ()) (by
+    unfold declaration.Input.valid_name
+    rw [henv]
+    have hlen : verified_arena.Arena.len env1.names = Result.ok 2#usize := by
+      unfold verified_arena.Arena.len storage.Base.impl.len
+      simp only [env1, initEnv, emptyBase, alloc.sync.Arc.deref, alloc.vec.Vec.len, lift, bind_ok]
+      exact congrArg Result.ok (usize_wrapping_add_eq (by simp only [Usize.ofNatCore_val_eq]; rfl))
+    simp only [env.Environment.impl.names, hlen, lift, bind_ok]
+    have hc : (UScalar.cast UScalarTy.Usize 1#u32 : Usize) = 1#usize := cast_u32_to_usize_eq rfl
+    rw [hc]
+    have hnot : ¬ (1#usize ≥ 2#usize) := by decide
+    simp only [hnot, ↓reduceIte]))
   · dsimp only
     apply QuietEval.bind (QuietEval.lift (v := { slice := (alloc.vec.Vec.new U32).deref, i := 0 }) (by
       unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter core.slice.Slice.iter; rfl))
@@ -3862,26 +3896,40 @@ private theorem quietEval_env_insert_arc_D {p : Nat} {tls : ThreadLocal p} (tyId
 private theorem quietEval_synthetic_is_spelling_D {p : Nat} {tls : ThreadLocal p} (tyId : U32) :
     QuietEval tls (Body.Kernel.synthetic.is_spelling (env2 tyId) 1#u32) false := by
   unfold Body.Kernel.synthetic.is_spelling
-  apply QuietEval.bind (QuietEval.lift (v := env1.names) (by simp [env2, env.Environment.impl.names]))
   apply QuietEval.bind (QuietEval.lift (v := 1#usize) (by
     simp only [lift]; exact congrArg Result.ok (cast_u32_to_usize_eq rfl)))
-  apply QuietEval.bind (a := some strD)
-  · unfold Body.Kernel.verified_arena.Arena.try_get.i202835969
-      Body.Kernel.storage.Base.get_with_tail.i2257062408
-    apply QuietEval.bind (QuietEval.lift (v := emptyBase (alloc.sync.Arc Str)) (by simp [env1, initEnv, alloc.sync.Arc.deref, lift]))
-    apply QuietEval.bind (QuietEval.lift (v := none) (by
-      unfold emptyBase core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
-      simp [alloc.vec.Vec.deref]))
-    apply QuietEval.bind (QuietEval.lift (v := 1#usize) (by unfold emptyBase; simp [lift, usize_wrapping_sub_zero]))
-    apply QuietEval.bind (QuietEval.lift (v := some strD) (by
-      unfold env1 core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
-      simp [alloc.vec.Vec.deref]))
-    exact QuietEval.lift rfl
+  apply QuietEval.bind (QuietEval.lift (v := env1.names) (by simp [env2, env.Environment.impl.names]))
+  apply QuietEval.bind (QuietEval.lift (v := 2#usize) (by
+    unfold verified_arena.Arena.len storage.Base.impl.len
+    simp only [env1, initEnv, emptyBase, alloc.sync.Arc.deref, alloc.vec.Vec.len, lift, bind_ok]
+    exact congrArg Result.ok (usize_wrapping_add_eq (by simp only [Usize.ofNatCore_val_eq]; rfl))))
+  rw [dite_eq_right (show ¬ (1#usize ≥ 2#usize) by decide)]
+  apply QuietEval.bind (QuietEval.lift (v := env1.names) (by simp [env2, env.Environment.impl.names]))
+  apply QuietEval.bind (a := storage.producer.EntryRef.Borrowed strD)
+  · unfold Body.Kernel.storage.producer.Arena.get_uncached.i1531538340
+    apply QuietEval.bind (QuietEval.lift (v := 0#usize) (by
+      unfold verified_arena.Arena.base_len storage.Base.impl.len
+      simp [env1, initEnv, emptyBase, alloc.sync.Arc.deref, lift]))
+    rw [dite_eq_right (show ¬ (1#usize < 0#usize) by decide)]
+    apply QuietEval.bind (a := strD)
+    · unfold Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i1832015985
+        Body.Kernel.verified_arena.Arena.get.i1370184920
+        Body.Kernel.storage.Base.get_with_tail.i2257062408
+      apply QuietEval.bind (QuietEval.lift (v := emptyBase (alloc.sync.Arc Str)) (by simp [env1, initEnv, alloc.sync.Arc.deref, lift]))
+      apply QuietEval.bind (a := some strD)
+      · apply QuietEval.bind (QuietEval.lift (v := none) (by
+          unfold emptyBase core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
+          simp [alloc.vec.Vec.deref]))
+        apply QuietEval.bind (QuietEval.lift (v := 1#usize) (by unfold emptyBase; simp [lift, usize_wrapping_sub_zero]))
+        apply QuietEval.bind (QuietEval.lift (v := some strD) (by
+          unfold env1 core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
+          simp [alloc.vec.Vec.deref]))
+        exact QuietEval.lift rfl
+      · exact QuietEval.lift (by simp [core.option.Option.expect])
+    · exact QuietEval.lift rfl
   · exact QuietEval.lift (by
-      unfold core.option.Option.is_some_and; dsimp only
-      unfold synthetic.is_spelling.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcStrBool.call_once
-      simp only [alloc.sync.Arc.deref, lift, bind_ok, synthetic_position_strD,
-        core.option.Option.is_some, Option.isSome])
+      simp only [storage.producer.EntryRef.as_ref, alloc.sync.Arc.as_ref, lift, bind_ok,
+        synthetic_position_strD, core.option.Option.is_some, Option.isSome])
 
 private theorem quietEval_env_taken_D {p : Nat} {tls : ThreadLocal p} :
     QuietEval tls (Body.Kernel.env.Environment.taken env1 1#u32) false := by
@@ -3951,8 +3999,8 @@ private theorem quietEval_validate_signature_D {p : Nat} {tls : ThreadLocal p}
 private theorem quietEval_check_universe_scope_sort {p : Nat} {tls : ThreadLocal p}
     (inp : parse.Input) (e u : U32) (ps : Slice U32)
     (hpackedIdx9 : QuietEval tls
-      (Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i3351357094
-        inp.t.scope.packed (UScalar.cast UScalarTy.Usize e))
+      (Body.Kernel.scope_backend.Storage.packed_uncached
+        inp.t.scope (UScalar.cast UScalarTy.Usize e))
       (packedSort u)) :
     QuietEval tls (Body.Kernel.parse.Input.check_universe_scope inp e ps 1#u32) (.Ok (), inp) := by
   unfold Body.Kernel.parse.Input.check_universe_scope
@@ -4087,54 +4135,47 @@ private theorem quietEval_packed_idx_sort_L000_8 {p : Nat} {tls : ThreadLocal p}
     (hpbase : inp.t.scope.packed.base = emptyBase scope_backend.PackedNode)
     (he : inp.t.scope.packed.tail.val[e.val]? = some (packedSort u)) :
     QuietEval tls
-      (Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i3351357094
-        inp.t.scope.packed (UScalar.cast UScalarTy.Usize e))
+      (Body.Kernel.scope_backend.Storage.packed_uncached
+        inp.t.scope (UScalar.cast UScalarTy.Usize e))
       (packedSort u) := by
-  unfold Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i3351357094
-    Body.Kernel.verified_arena.Arena.get.i2199408247
-    Body.Kernel.storage.Base.get_with_tail.i3762788263
-  apply QuietEval.bind (QuietEval.lift (v := emptyBase scope_backend.PackedNode) (by rw [hpbase]; simp [alloc.sync.Arc.deref, lift]))
-  apply QuietEval.bind (a := some (packedSort u))
-  · apply QuietEval.bind (QuietEval.lift (v := none) (by
-      unfold emptyBase core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
-      simp [alloc.vec.Vec.deref]))
-    apply QuietEval.bind (QuietEval.lift (v := UScalar.cast UScalarTy.Usize e) (by
-      unfold emptyBase; simp [lift, usize_wrapping_sub_zero]))
-    apply QuietEval.bind (QuietEval.lift (v := some (packedSort u)) (by
-      unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
-      have hc : (UScalar.cast UScalarTy.Usize e).val = e.val := by
-        have hlt : e.val < 2 ^ System.Platform.numBits := by scalar_tac
-        simp [UScalar.cast_val_eq, Nat.mod_eq_of_lt hlt]
-      simp [alloc.vec.Vec.deref, hc, he]))
-    exact QuietEval.lift rfl
-  · exact QuietEval.lift (by simp [core.option.Option.expect])
+  unfold Body.Kernel.scope_backend.Storage.packed_uncached
+    Body.Kernel.storage.producer.Arena.get_uncached.i547887043
+  apply QuietEval.bind (a := storage.producer.EntryRef.Borrowed (packedSort u))
+  · apply QuietEval.bind (QuietEval.lift (v := 0#usize) (by
+      unfold verified_arena.Arena.base_len storage.Base.impl.len
+      rw [hpbase]; simp [emptyBase, alloc.sync.Arc.deref, lift]))
+    rw [dite_eq_right (by rw [UScalar.lt_equiv]; change ¬ (_ < 0); omega)]
+    apply QuietEval.bind (a := packedSort u)
+    · unfold Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i3351357094
+        Body.Kernel.verified_arena.Arena.get.i2199408247
+        Body.Kernel.storage.Base.get_with_tail.i3762788263
+      apply QuietEval.bind (QuietEval.lift (v := emptyBase scope_backend.PackedNode) (by rw [hpbase]; simp [alloc.sync.Arc.deref, lift]))
+      apply QuietEval.bind (a := some (packedSort u))
+      · apply QuietEval.bind (QuietEval.lift (v := none) (by
+          unfold emptyBase core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
+          simp [alloc.vec.Vec.deref]))
+        apply QuietEval.bind (QuietEval.lift (v := UScalar.cast UScalarTy.Usize e) (by
+          unfold emptyBase; simp [lift, usize_wrapping_sub_zero]))
+        apply QuietEval.bind (QuietEval.lift (v := some (packedSort u)) (by
+          unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
+          have hc : (UScalar.cast UScalarTy.Usize e).val = e.val := by
+            have hlt : e.val < 2 ^ System.Platform.numBits := by scalar_tac
+            simp [UScalar.cast_val_eq, Nat.mod_eq_of_lt hlt]
+          simp [alloc.vec.Vec.deref, hc, he]))
+        exact QuietEval.lift rfl
+      · exact QuietEval.lift (by simp [core.option.Option.expect])
+    · exact QuietEval.lift rfl
+  · exact QuietEval.lift (by simp [storage.producer.EntryRef.as_ref])
 
 private theorem quietEval_packed_idx_sort_L000_9 {p : Nat} {tls : ThreadLocal p}
     (inp : parse.Input) (e u : U32)
     (hpbase : inp.t.scope.packed.base = emptyBase scope_backend.PackedNode)
     (he : inp.t.scope.packed.tail.val[e.val]? = some (packedSort u)) :
     QuietEval tls
-      (Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i3351357094
-        inp.t.scope.packed (UScalar.cast UScalarTy.Usize e))
-      (packedSort u) := by
-  unfold Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i3351357094
-    Body.Kernel.verified_arena.Arena.get.i2199408247
-    Body.Kernel.storage.Base.get_with_tail.i3762788263
-  apply QuietEval.bind (QuietEval.lift (v := emptyBase scope_backend.PackedNode) (by rw [hpbase]; simp [alloc.sync.Arc.deref, lift]))
-  apply QuietEval.bind (a := some (packedSort u))
-  · apply QuietEval.bind (QuietEval.lift (v := none) (by
-      unfold emptyBase core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
-      simp [alloc.vec.Vec.deref]))
-    apply QuietEval.bind (QuietEval.lift (v := UScalar.cast UScalarTy.Usize e) (by
-      unfold emptyBase; simp [lift, usize_wrapping_sub_zero]))
-    apply QuietEval.bind (QuietEval.lift (v := some (packedSort u)) (by
-      unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
-      have hc : (UScalar.cast UScalarTy.Usize e).val = e.val := by
-        have hlt : e.val < 2 ^ System.Platform.numBits := by scalar_tac
-        simp [UScalar.cast_val_eq, Nat.mod_eq_of_lt hlt]
-      simp [alloc.vec.Vec.deref, hc, he]))
-    exact QuietEval.lift rfl
-  · exact QuietEval.lift (by simp [core.option.Option.expect])
+      (Body.Kernel.scope_backend.Storage.packed_uncached
+        inp.t.scope (UScalar.cast UScalarTy.Usize e))
+      (packedSort u) :=
+  quietEval_packed_idx_sort_L000_8 inp e u hpbase he
 
 private theorem quietEval_check_closed_sort_D {p : Nat} {tls : ThreadLocal p}
     (inp : parse.Input) (e u : U32)
@@ -7529,7 +7570,7 @@ theorem quietEval_storage_unpack_sort_of_index {p : Nat} {tls : ThreadLocal p}
     (st : scope_backend.Storage) (e u : U32) (ei : Usize)
     (hcast : UScalar.cast UScalarTy.Usize e = ei)
     (hidx : QuietEval tls
-      (Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i3351357094 st.packed ei)
+      (Body.Kernel.scope_backend.Storage.packed_uncached st ei)
       (packedSort u)) :
     QuietEval tls (Body.Kernel.scope_backend.Storage.unpack st e) (.Sort u) := by
   unfold Body.Kernel.scope_backend.Storage.unpack
@@ -8110,11 +8151,11 @@ theorem quietEval_error_attach_bad {p : Nat} {tls : ThreadLocal p}
       (alloc.vec.Vec.deref t2.scope.packed.base.values) 1#usize = Result.ok none)
     (hp_bl : t2.scope.packed.base.len = 1#usize)
     (hp_tail : t2.scope.packed.tail = alloc.vec.Vec.from (List.cons (packedSort 1#u32) List.nil) (by simp; scalar_tac))
-    (hn_bl : env1.names.base.len = 2#usize)
-    (hn_tail : env1.names.tail = alloc.vec.Vec.new (alloc.sync.Arc Str))
-    (hn0 : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice (alloc.sync.Arc Str))
+    (_hn_bl : env1.names.base.len = 2#usize)
+    (_hn_tail : env1.names.tail = alloc.vec.Vec.new (alloc.sync.Arc Str))
+    (_hn0 : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice (alloc.sync.Arc Str))
       (alloc.vec.Vec.deref env1.names.base.values) 0#usize = Result.ok (some emptyStr))
-    (hn1 : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice (alloc.sync.Arc Str))
+    (_hn1 : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice (alloc.sync.Arc Str))
       (alloc.vec.Vec.deref env1.names.base.values) 1#usize = Result.ok (some strD)) :
     let exc := error.KernelException.DeclTypeMismatch (declDef 0#u32) 1#u32
     let diag0 : error.Diagnostic := {
@@ -8124,7 +8165,7 @@ theorem quietEval_error_attach_bad {p : Nat} {tls : ThreadLocal p}
     let diag1 : error.Diagnostic := {
       diag0 with storage := some {
         terms := { terms2 with scope := scope2 },
-        names := alloc.vec.Vec.from (List.cons emptyStr (List.cons strD List.nil)) (by simp; scalar_tac),
+        names := emptyHashMap U32 (alloc.sync.Arc Str),
         exception := exc,
         legacy_nodes := emptyHashMap U32 expr_ast.Node,
         provisional_constants := alloc.vec.Vec.new declaration.Signature } }
@@ -8143,14 +8184,35 @@ theorem quietEval_error_attach_bad {p : Nat} {tls : ThreadLocal p}
   let imp2 : error.Importer := {
     imp1L with target := { terms2 with scope := scope2 }, exprs := pairHashMap 0#u32 0#u32 1#u32 1#u32 }
   have hunpack0 : QuietEval tls (Body.Kernel.scope_backend.Storage.unpack t2.scope 0#u32) (.Sort 0#u32) :=
-    quietEval_storage_unpack_sort_of_index t2.scope 0#u32 0#u32 0#usize (cast_u32_to_usize_eq rfl)
-      (quietEval_arena_index_packed_base_L000_9 t2.scope.packed 0#usize (packedSort 0#u32) hp0)
+    quietEval_storage_unpack_sort_of_index t2.scope 0#u32 0#u32 0#usize (cast_u32_to_usize_eq rfl) (by
+      unfold Body.Kernel.scope_backend.Storage.packed_uncached
+        Body.Kernel.storage.producer.Arena.get_uncached.i547887043
+      apply QuietEval.bind (a := storage.producer.EntryRef.Borrowed (packedSort 0#u32))
+      · apply QuietEval.bind (QuietEval.lift (v := 1#usize) (by
+          unfold verified_arena.Arena.base_len storage.Base.impl.len
+          simp [alloc.sync.Arc.deref, lift, hp_bl]))
+        rw [dite_eq_left (show 0#usize < 1#usize by decide)]
+        apply QuietEval.bind (QuietEval.lift (v := t2.scope.packed.base) (by
+          unfold verified_arena.Arena.impl.base; simp [alloc.sync.Arc.deref]))
+        unfold Body.Kernel.storage.producer.Base.get_uncached.i3510394583
+        apply QuietEval.bind (QuietEval.lift hp0)
+        exact QuietEval.lift rfl
+      · exact QuietEval.lift (by simp [storage.producer.EntryRef.as_ref]))
   have hunpack1 : QuietEval tls (Body.Kernel.scope_backend.Storage.unpack t2.scope 1#u32) (.Sort 1#u32) :=
-    quietEval_storage_unpack_sort_of_index t2.scope 1#u32 1#u32 1#usize (cast_u32_to_usize_eq rfl)
-      (quietEval_arena_index_packed_tail_L000_9 t2.scope.packed 1#usize 0#usize (packedSort 1#u32) hp_none1
-        (by rw [hp_bl]; apply uscalar_eq_of_val; change (1#usize.bv - 1#usize.bv).toNat = 0; rw [BitVec.sub_self]; rfl)
-        (by rw [hp_tail]; unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
-            simp [alloc.vec.Vec.deref]))
+    quietEval_storage_unpack_sort_of_index t2.scope 1#u32 1#u32 1#usize (cast_u32_to_usize_eq rfl) (by
+      unfold Body.Kernel.scope_backend.Storage.packed_uncached
+        Body.Kernel.storage.producer.Arena.get_uncached.i547887043
+      apply QuietEval.bind (a := storage.producer.EntryRef.Borrowed (packedSort 1#u32))
+      · apply QuietEval.bind (QuietEval.lift (v := 1#usize) (by
+          unfold verified_arena.Arena.base_len storage.Base.impl.len
+          simp [alloc.sync.Arc.deref, lift, hp_bl]))
+        rw [dite_eq_right (show ¬ (1#usize < 1#usize) by decide)]
+        apply QuietEval.bind (quietEval_arena_index_packed_tail_L000_9 t2.scope.packed 1#usize 0#usize (packedSort 1#u32) hp_none1
+          (by rw [hp_bl]; apply uscalar_eq_of_val; change (1#usize.bv - 1#usize.bv).toNat = 0; rw [BitVec.sub_self]; rfl)
+          (by rw [hp_tail]; unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
+              simp [alloc.vec.Vec.deref]))
+        exact QuietEval.lift rfl
+      · exact QuietEval.lift (by simp [storage.producer.EntryRef.as_ref]))
   have hlev0 : QuietEval tls (Body.Kernel.error.Importer.level imp0 0#u32) (0#u32, imp0L) :=
     quietEval_importer_level_0 imp0 initUniverses rfl
       (quietEval_arena_index_univ_base_L000_5 t2.u.levels 0#usize .Zero hl0)
@@ -8205,35 +8267,6 @@ theorem quietEval_error_attach_bad {p : Nat} {tls : ThreadLocal p}
       have hs' := (WP.spec_ok s').mp hsp; subst hs'; simp
     | vis e k => rw [hc] at hsp; exact False.elim ((WP.spec_vis e k).mp hsp)
     | div => rw [hc] at hsp; exact False.elim (WP.spec_div.mp hsp)
-  have hnlen : verified_arena.Arena.len env1.names = Result.ok 2#usize := by
-    unfold verified_arena.Arena.len storage.Base.impl.len
-    rw [hn_tail]; simp only [alloc.sync.Arc.deref, lift, alloc.vec.Vec.len, bind_ok, hn_bl]
-    exact congrArg Result.ok (usize_wrapping_add_eq (by simp [Usize.ofNatCore_val_eq]))
-  have hcall_mut : ∀ (idx : Usize) (s_res : alloc.sync.Arc Str),
-      core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice (alloc.sync.Arc Str))
-        (alloc.vec.Vec.deref env1.names.base.values) idx = Result.ok (some s_res) →
-      QuietEval tls
-        (Body.Kernel.error.Diagnostic.attach.closure.Insts.CoreOpsFunctionFnMutTupleUsizeArcStr.call_mut env1 idx)
-        (s_res, env1) := by
-    intro idx s_res hget
-    unfold Body.Kernel.error.Diagnostic.attach.closure.Insts.CoreOpsFunctionFnMutTupleUsizeArcStr.call_mut
-    apply QuietEval.bind (QuietEval.lift (v := env1.names) rfl)
-    apply QuietEval.bind (a := s_res)
-    · unfold Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i1832015985
-        Body.Kernel.verified_arena.Arena.get.i1370184920
-        Body.Kernel.storage.Base.get_with_tail.i2257062408
-      apply QuietEval.bind (QuietEval.lift (v := env1.names.base) rfl)
-      apply QuietEval.bind (a := some s_res)
-      · apply QuietEval.bind (QuietEval.lift (v := some s_res) hget)
-        exact QuietEval.lift rfl
-      · exact QuietEval.lift (by simp [core.option.Option.expect])
-    · exact QuietEval.lift (by simp [alloc.sync.Arc.clone, lift, bind_ok])
-  let map0 : core.iter.adapters.map.Map (core.ops.range.Range Usize) env.Environment :=
-    { iter := { start := 0#usize, «end» := 2#usize }, f := env1 }
-  let map1 : core.iter.adapters.map.Map (core.ops.range.Range Usize) env.Environment :=
-    { iter := { start := 1#usize, «end» := 2#usize }, f := env1 }
-  let map2 : core.iter.adapters.map.Map (core.ops.range.Range Usize) env.Environment :=
-    { iter := { start := 2#usize, «end» := 2#usize }, f := env1 }
   unfold Body.Kernel.error.ErrorDiagnostic.attach
   apply QuietEval.bind (QuietEval.lift (v := (diag0, error_ast.Error.Invalid)) rfl)
   apply QuietEval.bind (a := diag1)
@@ -8256,42 +8289,9 @@ theorem quietEval_error_attach_bad {p : Nat} {tls : ThreadLocal p}
         rw [dite_eq_right (by simp [alloc.vec.Vec.len])]
         exact MQuietEval.lift rfl
       · apply QuietEval.bind (QuietEval.lift (v := emptyHashMap U32 expr_ast.Node) (hashMap_default_ok U32 expr_ast.Node))
-        apply QuietEval.bind (QuietEval.lift (v := (diag0.presentation, emptyHashMap U32 expr_ast.Node)) rfl)
-        apply QuietEval.bind (QuietEval.lift (v := env1.names) rfl)
-        apply QuietEval.bind (QuietEval.lift (v := 2#usize) hnlen)
-        apply QuietEval.bind (QuietEval.lift (v := map0) rfl)
-        apply QuietEval.bind (a := alloc.vec.Vec.from (List.cons emptyStr (List.cons strD List.nil)) (by simp; scalar_tac))
-        · apply QuietEval.bind (QuietEval.lift (v := map0) rfl)
-          apply QuietEval.bind (a := List.cons emptyStr (List.cons strD List.nil))
-          · rw [Body.Aeneas.Std.alloc.vec.FromIteratorVec.iterToList.i1119723768.eq_body]
-            apply QuietEval.ofMutual; dsimp only
-            apply MQuietEval.bind (a := (some emptyStr, map1))
-            · apply MQuietEval.bind (MQuietEval.lift (v := (some 0#usize, ({ start := 1#usize, «end» := 2#usize } : core.ops.range.Range Usize)))
-                (iteratorRange_next_usize_lt (by scalar_tac) (by scalar_tac)))
-              apply MQuietEval.bind (MQuietEval.ofBody (hcall_mut 0#usize emptyStr hn0))
-              exact MQuietEval.lift rfl
-            · apply MQuietEval.call
-              rw [← Body.Aeneas.Std.alloc.vec.FromIteratorVec.iterToList.i1119723768.eq_body,
-                  Body.Aeneas.Std.alloc.vec.FromIteratorVec.iterToList.i1119723768.eq_body]
-              apply QuietEval.ofMutual; dsimp only
-              apply MQuietEval.bind (a := (some strD, map2))
-              · apply MQuietEval.bind (MQuietEval.lift (v := (some 1#usize, ({ start := 2#usize, «end» := 2#usize } : core.ops.range.Range Usize)))
-                  (iteratorRange_next_usize_lt (by scalar_tac) (by scalar_tac)))
-                apply MQuietEval.bind (MQuietEval.ofBody (hcall_mut 1#usize strD hn1))
-                exact MQuietEval.lift rfl
-              · apply MQuietEval.call
-                rw [← Body.Aeneas.Std.alloc.vec.FromIteratorVec.iterToList.i1119723768.eq_body,
-                    Body.Aeneas.Std.alloc.vec.FromIteratorVec.iterToList.i1119723768.eq_body]
-                apply QuietEval.ofMutual; dsimp only
-                apply MQuietEval.bind (a := (none, map2))
-                · apply MQuietEval.bind (MQuietEval.lift (v := (none, ({ start := 2#usize, «end» := 2#usize } : core.ops.range.Range Usize)))
-                    (iteratorRange_next_usize_ge (by scalar_tac)))
-                  exact MQuietEval.lift rfl
-                · exact MQuietEval.lift rfl
-          · exact QuietEval.lift (by
-              change (if _ : (List.cons emptyStr (List.cons strD List.nil)).length ≤ Usize.max then _ else _) = _
-              rw [dite_eq_left (by simp; scalar_tac)])
-        · exact QuietEval.lift rfl
+        apply QuietEval.bind (QuietEval.lift (v := emptyHashMap U32 (alloc.sync.Arc Str)) (hashMap_default_ok U32 (alloc.sync.Arc Str)))
+        apply QuietEval.bind (QuietEval.lift (v := (diag0.presentation, emptyHashMap U32 expr_ast.Node, emptyHashMap U32 (alloc.sync.Arc Str))) rfl)
+        exact QuietEval.lift rfl
   · exact QuietEval.lift rfl
 
 
@@ -8565,7 +8565,7 @@ theorem quietEval_check_declaration_bad {p : Nat} {tls : ThreadLocal p}
       contexts := alloc.vec.Vec.new String,
       storage := some {
         terms := { terms2 with scope := scope2 },
-        names := alloc.vec.Vec.from (List.cons emptyStr (List.cons strD List.nil)) (by simp; scalar_tac),
+        names := emptyHashMap U32 (alloc.sync.Arc Str),
         exception := exc,
         legacy_nodes := emptyHashMap U32 expr_ast.Node,
         provisional_constants := alloc.vec.Vec.new declaration.Signature },
@@ -9392,7 +9392,7 @@ theorem quietEval_check_one_bad {p : Nat} {tls : ThreadLocal p}
       contexts := alloc.vec.Vec.from ["D"] (by scalar_tac),
       storage := some {
         terms := { terms2 with scope := scope2 },
-        names := alloc.vec.Vec.from (List.cons emptyStr (List.cons strD List.nil)) (by simp; scalar_tac),
+        names := emptyHashMap U32 (alloc.sync.Arc Str),
         exception := exc,
         legacy_nodes := emptyHashMap U32 expr_ast.Node,
         provisional_constants := alloc.vec.Vec.new declaration.Signature },
@@ -10679,7 +10679,7 @@ theorem quietEval_error_import_bad {p : Nat} {tls : ThreadLocal p} :
       contexts := alloc.vec.Vec.from ["D"] (by scalar_tac),
       storage := some {
         terms := { terms2 with scope := scope2 },
-        names := alloc.vec.Vec.from (List.cons emptyStr (List.cons strD List.nil)) (by simp; scalar_tac),
+        names := emptyHashMap U32 (alloc.sync.Arc Str),
         exception := exc,
         legacy_nodes := emptyHashMap U32 expr_ast.Node,
         provisional_constants := alloc.vec.Vec.new declaration.Signature },
@@ -10711,24 +10711,42 @@ theorem quietEval_error_import_bad {p : Nat} {tls : ThreadLocal p} :
   let srcT : term.Terms := { terms2 with scope := scope2 }
   let imp0 : error.Importer := { source := srcT, target := termsFrozen_bad, exprs := emptyHashMap U32 U32, levels := emptyHashMap U32 U32 }
   have hunpack0 : QuietEval tls (Body.Kernel.scope_backend.Storage.unpack srcT.scope 0#u32) (.Sort 0#u32) :=
-    quietEval_storage_unpack_sort_of_index srcT.scope 0#u32 0#u32 0#usize (cast_u32_to_usize_eq rfl)
-      (quietEval_arena_index_packed_tail_L000_9 srcT.scope.packed 0#usize 0#usize (packedSort 0#u32)
-        (by unfold srcT scope2 scope1 emptyStorage emptyArena emptyBase core.slice.Slice.get
-              core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
-            simp [alloc.vec.Vec.deref])
-        (by unfold srcT scope2 scope1 emptyStorage emptyArena emptyBase; exact usize_wrapping_sub_self 0#usize)
-        (by unfold srcT scope2 core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
-            simp [alloc.vec.Vec.deref]))
+    quietEval_storage_unpack_sort_of_index srcT.scope 0#u32 0#u32 0#usize (cast_u32_to_usize_eq rfl) (by
+      unfold Body.Kernel.scope_backend.Storage.packed_uncached
+        Body.Kernel.storage.producer.Arena.get_uncached.i547887043
+      apply QuietEval.bind (a := storage.producer.EntryRef.Borrowed (packedSort 0#u32))
+      · apply QuietEval.bind (QuietEval.lift (v := 0#usize) (by
+          unfold srcT scope2 scope1 emptyStorage emptyArena emptyBase verified_arena.Arena.base_len storage.Base.impl.len
+          simp [alloc.sync.Arc.deref, lift]))
+        rw [dite_eq_right (show ¬ (0#usize < 0#usize) by decide)]
+        apply QuietEval.bind (quietEval_arena_index_packed_tail_L000_9 srcT.scope.packed 0#usize 0#usize (packedSort 0#u32)
+          (by unfold srcT scope2 scope1 emptyStorage emptyArena emptyBase core.slice.Slice.get
+                core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
+              simp [alloc.vec.Vec.deref])
+          (by unfold srcT scope2 scope1 emptyStorage emptyArena emptyBase; exact usize_wrapping_sub_self 0#usize)
+          (by unfold srcT scope2 core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
+              simp [alloc.vec.Vec.deref]))
+        exact QuietEval.lift rfl
+      · exact QuietEval.lift (by simp [storage.producer.EntryRef.as_ref]))
   have hunpack1 : QuietEval tls (Body.Kernel.scope_backend.Storage.unpack srcT.scope 1#u32) (.Sort 1#u32) :=
-    quietEval_storage_unpack_sort_of_index srcT.scope 1#u32 1#u32 1#usize (cast_u32_to_usize_eq rfl)
-      (quietEval_arena_index_packed_tail_L000_9 srcT.scope.packed 1#usize 1#usize (packedSort 1#u32)
-        (by unfold srcT scope2 scope1 emptyStorage emptyArena emptyBase core.slice.Slice.get
-              core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
-            simp [alloc.vec.Vec.deref])
-        (by unfold srcT scope2 scope1 emptyStorage emptyArena emptyBase
-            apply uscalar_eq_of_val; change (1#usize.bv - 0#usize.bv).toNat = 1; simp)
-        (by unfold srcT scope2 core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
-            simp [alloc.vec.Vec.deref]))
+    quietEval_storage_unpack_sort_of_index srcT.scope 1#u32 1#u32 1#usize (cast_u32_to_usize_eq rfl) (by
+      unfold Body.Kernel.scope_backend.Storage.packed_uncached
+        Body.Kernel.storage.producer.Arena.get_uncached.i547887043
+      apply QuietEval.bind (a := storage.producer.EntryRef.Borrowed (packedSort 1#u32))
+      · apply QuietEval.bind (QuietEval.lift (v := 0#usize) (by
+          unfold srcT scope2 scope1 emptyStorage emptyArena emptyBase verified_arena.Arena.base_len storage.Base.impl.len
+          simp [alloc.sync.Arc.deref, lift]))
+        rw [dite_eq_right (show ¬ (1#usize < 0#usize) by decide)]
+        apply QuietEval.bind (quietEval_arena_index_packed_tail_L000_9 srcT.scope.packed 1#usize 1#usize (packedSort 1#u32)
+          (by unfold srcT scope2 scope1 emptyStorage emptyArena emptyBase core.slice.Slice.get
+                core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
+              simp [alloc.vec.Vec.deref])
+          (by unfold srcT scope2 scope1 emptyStorage emptyArena emptyBase
+              apply uscalar_eq_of_val; change (1#usize.bv - 0#usize.bv).toNat = 1; simp)
+          (by unfold srcT scope2 core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
+              simp [alloc.vec.Vec.deref]))
+        exact QuietEval.lift rfl
+      · exact QuietEval.lift (by simp [storage.producer.EntryRef.as_ref]))
   have hsrcL0 : QuietEval tls
       (Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i432752367 srcT.u.levels 0#usize)
       .Zero :=
@@ -10860,13 +10878,23 @@ theorem quietEval_error_import_bad {p : Nat} {tls : ThreadLocal p} :
                 unfold Body.Kernel.scope_backend.Storage.matches_hint
                 apply QuietEval.bind (QuietEval.lift (v := 0#usize) (by simp only [lift]; exact congrArg Result.ok (cast_u32_to_usize_eq rfl)))
                 apply QuietEval.bind (a := some (packedSort 0#u32))
-                · unfold Body.Kernel.verified_arena.Arena.try_get.i339822582
-                  apply QuietEval.bind (QuietEval.lift rfl)
-                  unfold Body.Kernel.storage.Base.get_with_tail.i3762788263
-                  apply QuietEval.bind (QuietEval.lift (v := some (packedSort 0#u32)) (by
-                    simp [termsFrozen_bad, scopeFrozen, alloc.sync.Arc.deref, alloc.vec.Vec.deref,
-                      core.slice.Slice.get, core.slice.index.Usize.get]))
-                  exact QuietEval.lift rfl
+                · unfold Body.Kernel.scope_backend.Storage.try_packed_uncached
+                  apply QuietEval.bind (QuietEval.lift hplen)
+                  rw [dite_eq_right (show ¬ (0#usize ≥ 1#usize) by decide)]
+                  apply QuietEval.bind (a := storage.producer.EntryRef.Borrowed (packedSort 0#u32))
+                  · unfold Body.Kernel.storage.producer.Arena.get_uncached.i547887043
+                    apply QuietEval.bind (QuietEval.lift (v := 1#usize) (by
+                      unfold termsFrozen_bad scopeFrozen verified_arena.Arena.base_len storage.Base.impl.len
+                      simp [alloc.sync.Arc.deref, lift]))
+                    rw [dite_eq_left (show 0#usize < 1#usize by decide)]
+                    apply QuietEval.bind (QuietEval.lift (v := termsFrozen_bad.scope.packed.base) (by
+                      unfold verified_arena.Arena.impl.base; simp [alloc.sync.Arc.deref]))
+                    unfold Body.Kernel.storage.producer.Base.get_uncached.i3510394583
+                    apply QuietEval.bind (QuietEval.lift (v := some (packedSort 0#u32)) (by
+                      simp [termsFrozen_bad, scopeFrozen, alloc.vec.Vec.deref,
+                        core.slice.Slice.get, core.slice.index.Usize.get]))
+                    exact QuietEval.lift rfl
+                  · exact QuietEval.lift (by simp [storage.producer.EntryRef.as_ref])
                 · apply QuietEval.bind (a := true)
                   · unfold Body.Kernel.scope_backend.Storage.same_packed
                     apply QuietEval.bind (QuietEval.lift (v := Sum.inr true) rfl)

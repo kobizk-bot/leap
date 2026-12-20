@@ -104,7 +104,7 @@ private theorem fingerprint_name_src_aux {c : PureClosures} {o : Option InputId}
   exact (body_lift_ok run).1
 
 private noncomputable abbrev fingerprintLevelRead (terms : term.Terms) (i : Usize) :=
-  Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i432752367.LeapRefinement.Host.Twin.Bodies.L000_5
+  Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i432752367.LeapRefinement.Host.Twin.Bodies.L000_4
     terms.u.levels i
 
 private abbrev FingerprintLevelRead (cl : PureClosures) (o : Option InputId) (terms : term.Terms) :=

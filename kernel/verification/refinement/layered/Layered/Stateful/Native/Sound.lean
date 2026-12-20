@@ -1331,7 +1331,7 @@ private theorem closure_of_loop0_loop0_defWalk {t : term.Terms} {ev : env.Enviro
       have hcellE : ∃ nd, termCell t.scope e.val = some nd := by
         cases hrawE <;> exact ⟨_, ‹_›⟩
       obtain ⟨nd, hnd⟩ := hcellE
-      have hvc := Layered.Check.view_node_cell hview hnd
+      have hvc := Layered.Check.view_node_cell hstore.terms.store.packed hstore.terms.store.extra hview hnd
       have childLt : ∀ {x : U32}, x ∈ Layered.Check.nodeChildren nd → x.val < termLen t.scope := by
         intro x hx
         obtain ⟨nd', hnd', hch⟩ := Layered.Check.rawDenotes_children hrawE
@@ -1985,7 +1985,7 @@ theorem verifier_init_state_world {t built : term.Terms} {ev : env.Environment}
     (hknExt : KnownExtends kn knW)
     (hnat : kn.nat = some nat) (hzero : kn.nat_zero = some zero) (hsucc : kn.nat_succ = some succ)
     (legal1 : AllReplies (LegalReply pureClosures owner) q1)
-    (hen : let body := Twin.Body.Kernel.nbe.Engine.without_native t ev ctx hb native.DEPTH
+    (hen : let body := Twin.Body.Kernel.nbe.Engine.without_native t ev { ctx with «opaque» := none } hb native.DEPTH
       body.eval body.entry q1 = .ok (en, rest1))
     (legal2 : AllReplies (LegalReply pureClosures owner) q2)
     (hone : let body := Twin.Body.Kernel.term.Terms.succ en.t 0#u32

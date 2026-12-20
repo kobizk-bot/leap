@@ -5,7 +5,7 @@ import Layered.Nbe.Physical.InvBatchE
 import Layered.Nbe.Physical.PureHelpers
 import Layered.Nbe.Physical.RegionLookup
 import LeapRefinement.Host.PureRun
-import LeapRefinement.Host.Twin.Bodies.L014_0
+import LeapRefinement.Host.Twin.Bodies.L015_0
 import LeapRefinement.Terms.NodeEq
 
 /-!
@@ -1393,9 +1393,9 @@ private noncomputable def deltaDefinitions (fs : Proof.Core.Functions) (self7 : 
   if b4 = true then
       if b5 = true then do
         let v7 ← self7.view
-        let rx ← v7.delta_rank x
+        let rx ← v7.delta_rank self7.context x
         let v8 ← self7.view
-        let ry ← v8.delta_rank y
+        let ry ← v8.delta_rank self7.context y
         let (b6, self8) ← self7.same_head x y
         let s6 : nbe.Engine ⊕ ((core.result.Result nbe.Step nbe.Fail × nbe.Engine) ⊕ (nbe.Engine × Option nbe.V × Option nbe.V)) ←
           if b6 = true then Result.ok (Sum.inl self8)
@@ -4176,9 +4176,9 @@ private noncomputable def deltaRetry (en : nbe.Engine) (x y : nbe.V) : ColdRun :
 
 private noncomputable def deltaUnfold (en : nbe.Engine) (x y : nbe.V) : ColdRun :=
   (MBody.lift en.view).bind fun vx =>
-    (MBody.ofBody (Leap.Host.Twin.Body.Kernel.nbe.View.delta_rank vx x)).bind fun rx =>
+    (MBody.ofBody (Leap.Host.Twin.Body.Kernel.nbe.View.delta_rank vx en.context x)).bind fun rx =>
       (MBody.lift en.view).bind fun vy =>
-        (MBody.ofBody (Leap.Host.Twin.Body.Kernel.nbe.View.delta_rank vy y)).bind fun ry =>
+        (MBody.ofBody (Leap.Host.Twin.Body.Kernel.nbe.View.delta_rank vy en.context y)).bind fun ry =>
           (MBody.ofBody (Leap.Host.Twin.Body.Kernel.nbe.Engine.same_head en x y)).bind fun sh =>
             (deltaRank sh.2 x y sh.1 rx ry).bind fun pick =>
               (show DeltaRun (DeltaPair ⊕ DeltaResult) from Sum.casesOn pick (fun e => deltaBoth e x y)
@@ -4896,9 +4896,9 @@ private noncomputable def deltaEliminators (en : nbe.Engine) (x y : nbe.V) (unfo
           (MBody.lift (vy.is_eliminator y)).bind fun by' =>
             deltaContinue (deltaTry e y (nbe.Step.Unfolded x) by') fun e =>
               (MBody.lift e.view).bind fun vx =>
-                (MBody.lift (vx.is_definition x)).bind fun dx =>
+                (MBody.lift (vx.is_definition e.context x)).bind fun dx =>
                   (MBody.lift e.view).bind fun vy =>
-                    (MBody.lift (vy.is_definition y)).bind fun dy =>
+                    (MBody.lift (vy.is_definition e.context y)).bind fun dy =>
                       deltaContinue (deltaSelect e x y dx dy) fun e => deltaLast e x y unfolded same
 
 private noncomputable def deltaProof (en : nbe.Engine) (x y : nbe.V) (unfolded same : Bool) : StepRun :=
@@ -5040,14 +5040,14 @@ private noncomputable def deltaProbe (en : nbe.Engine) (x y : nbe.V) (same : Boo
 
 private noncomputable def deltaBody (en : nbe.Engine) (x y : nbe.V) (unfolded : Bool) : StepRun :=
   (MBody.lift en.view).bind fun vx =>
-    (MBody.lift (vx.reduces_first x)).bind fun bx =>
+    (MBody.lift (vx.reduces_first en.context x)).bind fun bx =>
       deltaContinue (deltaTry en x (fun v => .Unfolded v y) bx) fun e =>
         (MBody.lift e.view).bind fun vy =>
-          (MBody.lift (vy.reduces_first y)).bind fun by' =>
+          (MBody.lift (vy.reduces_first e.context y)).bind fun by' =>
             deltaContinue (deltaTry e y (nbe.Step.Unfolded x) by') fun e =>
               (MBody.ofBody (Leap.Host.Twin.Body.Kernel.nbe.Engine.same_head e x y)).bind fun sh =>
                 (MBody.lift sh.2.view).bind fun view =>
-                  (MBody.ofBody (Leap.Host.Twin.Body.Kernel.nbe.View.delta_rank view x)).bind fun rank =>
+                  (MBody.ofBody (Leap.Host.Twin.Body.Kernel.nbe.View.delta_rank view sh.2.context x)).bind fun rank =>
                     deltaContinue (deltaProbe sh.2 x y sh.1 rank.1) fun e => deltaProof e x y unfolded sh.1
 
 private theorem deltaBody_eq (en : nbe.Engine) (x y : nbe.V) (unfolded : Bool) :
@@ -5258,7 +5258,7 @@ private noncomputable def stepNeutral (en : nbe.Engine) (x y : nbe.V) (both : Bo
   let skip : ColdRun := MBody.lift (ok (.inl en))
   if _ : both = true then
     (MBody.lift en.view).bind fun view =>
-      (MBody.lift (view.reducible x)).bind fun red =>
+      (MBody.lift (view.reducible en.context x)).bind fun red =>
         if _ : red = true then skip
         else
           (MBody.lift en.view).bind fun view2 =>
@@ -5275,11 +5275,11 @@ private noncomputable def stepNeutral (en : nbe.Engine) (x y : nbe.V) (both : Bo
 
 private noncomputable def stepFallback (en : nbe.Engine) (x y : nbe.V) (unfolded : Bool) : StepRun :=
   (MBody.lift en.view).bind fun view =>
-    (MBody.lift (view.reducible x)).bind fun rx =>
+    (MBody.lift (view.reducible en.context x)).bind fun rx =>
       if _ : rx = true then MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_delta.index (en, x, y, unfolded)
       else
         (MBody.lift en.view).bind fun view =>
-          (MBody.lift (view.reducible y)).bind fun ry =>
+          (MBody.lift (view.reducible en.context y)).bind fun ry =>
             if _ : ry = true then MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_delta.index (en, x, y, unfolded)
             else MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_cold.index (en, x, y, unfolded)
 

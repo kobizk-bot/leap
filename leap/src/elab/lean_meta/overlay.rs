@@ -225,6 +225,7 @@ fn is_overlay_relevant_ext(name: &str, file_build: bool) -> bool {
         | "_private.Lean.Namespace.0.Lean.namespacesExt"
         | "Lean.protectedExt"
         | "Lean.Meta.congrKindsExt"
+        | "_private.Lean.Meta.MethodSpecs.0.Lean.methodSpecsAttr"
         | "Lean.defeqAttr"
         | "Lean.backwardDefeqAttr"
         | "Lean.Meta.coeExt"
@@ -603,7 +604,7 @@ pub(super) fn take_up_local_simp<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'_>, env:
     let out = super::io_value(rt, out, "Leap.localSimpRecords")?;
     let records = decode_records(rt, out.borrow(), "Leap.localSimpRecords")?;
     let e = rt.elab();
-    let depth = e.scope.simp_depth;
+    let depth = e.command.scope.simp_depth;
     for r in records {
         use crate::record::Record;
         let held = match r {

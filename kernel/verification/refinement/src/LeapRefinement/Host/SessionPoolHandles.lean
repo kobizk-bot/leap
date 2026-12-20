@@ -472,9 +472,9 @@ private theorem vec_push_val {α : Type} {v v' : alloc.vec.Vec α} {x : α}
 private theorem dispatch_loop1_spec (iter : core.ops.range.Range Usize) (self : parse.Input)
     (work : parse.Input.dispatch_batch.closure_1) (dispatched : alloc.vec.Vec parse.Dispatched) :
     CoreSpec (DispatchSpec dispatched)
-      ((Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L008_1 iter self work dispatched).eval
-        (Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L008_1 iter self work dispatched).entry) := by
-  unfold Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L008_1
+      ((Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L009_0 iter self work dispatched).eval
+        (Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L009_0 iter self work dispatched).entry) := by
+  unfold Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L009_0
   apply Body.mutual_spec (spec := fun (_ : Unit)
       (p : core.ops.range.Range Usize × parse.Input × parse.Input.dispatch_batch.closure_1 × alloc.vec.Vec parse.Dispatched) =>
       DispatchSpec p.2.2.2)
@@ -514,9 +514,9 @@ private theorem dispatch_loop1_spec (iter : core.ops.range.Range Usize) (self : 
 private theorem dispatch_loop3_spec (iter : core.ops.range.Range Usize) (self : parse.Input)
     (work : parse.Input.dispatch_batch.closure_3) (dispatched : alloc.vec.Vec parse.Dispatched) :
     CoreSpec (DispatchSpec dispatched)
-      ((Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L008_1 iter self work dispatched).eval
-        (Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L008_1 iter self work dispatched).entry) := by
-  unfold Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L008_1
+      ((Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L009_0 iter self work dispatched).eval
+        (Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L009_0 iter self work dispatched).entry) := by
+  unfold Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L009_0
   apply Body.mutual_spec (spec := fun (_ : Unit)
       (p : core.ops.range.Range Usize × parse.Input × parse.Input.dispatch_batch.closure_3 × alloc.vec.Vec parse.Dispatched) =>
       DispatchSpec p.2.2.2)
@@ -616,7 +616,7 @@ private theorem dispatch_batch_spec (self : parse.Input) (p : Usize × Usize) (u
         obtain ⟨_, hok, hpr⟩ := bind_eq_ok hd2
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpr)
         obtain ⟨rfl⟩ := Result.ok_injective hok
-        unfold Twin.Body.Kernel.parse.Input.dispatch.i957972759.LeapRefinement.Host.Twin.Bodies.L008_1 at hd1
+        unfold Twin.Body.Kernel.parse.Input.dispatch.i957972759.LeapRefinement.Host.Twin.Bodies.L009_0 at hd1
         exact dispatch_loop1_spec _ _ _ _ q a_d mid_d hd1 [] .nil
       · refine CoreSpec.lift_bind fun _ _ =>
           CoreSpec.noPool_bind (by reads_within)
@@ -629,7 +629,7 @@ private theorem dispatch_batch_spec (self : parse.Input) (p : Usize × Usize) (u
         obtain ⟨_, hok, hpr⟩ := bind_eq_ok hd2
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpr)
         obtain ⟨rfl⟩ := Result.ok_injective hok
-        unfold Twin.Body.Kernel.parse.Input.dispatch.i3750508433.LeapRefinement.Host.Twin.Bodies.L008_1 at hd1
+        unfold Twin.Body.Kernel.parse.Input.dispatch.i3750508433.LeapRefinement.Host.Twin.Bodies.L009_0 at hd1
         exact dispatch_loop3_spec _ _ _ _ q a_d mid_d hd1 [] .nil
     · intro ⟨self1, dispatched⟩ mid1 out rest h2
       cases dispatched with
@@ -680,8 +680,8 @@ private theorem check_queued_closure_balanced (c : parse.Input.check_queued_with
     exact ⟨p₁, hq1, hst1⟩
 
 private theorem guarded_check_queued_balanced (self : parse.Input) (f : parse.Input.check_queued_with_order.closure) :
-    HandlesBalanced (Twin.Body.Kernel.parse.Input.guarded.i1379490956.LeapRefinement.Host.Twin.Bodies.L041_0 self f) := by
-  unfold Twin.Body.Kernel.parse.Input.guarded.i1379490956.LeapRefinement.Host.Twin.Bodies.L041_0
+    HandlesBalanced (Twin.Body.Kernel.parse.Input.guarded.i1379490956.LeapRefinement.Host.Twin.Bodies.L042_0 self f) := by
+  unfold Twin.Body.Kernel.parse.Input.guarded.i1379490956.LeapRefinement.Host.Twin.Bodies.L042_0
   exact HandlesBalanced.bind (check_queued_closure_balanced f _) fun _ => HandlesBalanced.lift _
 
 theorem check_queued_with_order_balanced (self : parse.Input) (store_budget : Usize × Usize) (use_ns_lex : Bool) :
@@ -722,11 +722,12 @@ theorem commit_checkpoint_balanced (self : parse.Input) (cp : parse.transaction.
   refine HandlesBalanced.bind (HandlesBalanced.lift _) fun _ =>
     HandlesBalanced.result_cases (fun _ => ?_) (fun _ => HandlesBalanced.lift _)
   refine HandlesBalanced.bind (HandlesBalanced.lift _) fun _ =>
+    HandlesBalanced.bind (HandlesBalanced.lift _) fun _ =>
     HandlesBalanced.bind (HandlesBalanced.dite
       (fun _ => HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ => HandlesBalanced.lift _)
       (fun _ => HandlesBalanced.lift _)) fun _ =>
     HandlesBalanced.sum_cases (fun _ => ?_) (fun _ => HandlesBalanced.lift _)
-  refine HandlesBalanced.bind (flush_balanced self) fun _ =>
+  refine HandlesBalanced.bind (flush_balanced _) fun _ =>
     HandlesBalanced.result_cases (fun _ => ?_) (fun _ => HandlesBalanced.lift _)
   refine HandlesBalanced.bind (HandlesBalanced.dite
       (fun _ => HandlesBalanced.of_readsWithin (by reads_within))
@@ -796,7 +797,8 @@ theorem query_loop0_balanced
             (fun _ =>
               MBalanced.bind ?_ fun _ =>
               MBalanced.bind (MBalanced.lift _) fun _ =>
-              MBalanced.bind ?_ fun _ => MBalanced.bind ?_ fun _ => ?_)
+              MBalanced.bind ?_ fun _ => MBalanced.bind ?_ fun _ =>
+              MBalanced.bind (MBalanced.lift _) fun _ => ?_)
             (fun _ => MBalanced.lift _)
         all_goals (refine MBalanced.ofBody (HandlesBalanced.of_readsWithin ?_); reads_within)
   · refine MBalanced.bind (MBalanced.ofBody (HandlesBalanced.of_readsWithin (by reads_within))) fun _ =>

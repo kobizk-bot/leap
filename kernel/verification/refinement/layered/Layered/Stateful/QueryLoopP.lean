@@ -8,9 +8,10 @@ import Layered.Stateful.NativeBackingP
 import Layered.Stateful.EngineBackingKeyP
 import Layered.Check.NativeVerdicts
 import Layered.Check.Declarations
-import LeapRefinement.Host.Twin.Bodies.L005_4
+import LeapRefinement.Host.Twin.Bodies.L006_3
 import LeapRefinement.Host.Twin.Bodies.L018_2
-import LeapRefinement.Host.Twin.Bodies.L023_1
+import LeapRefinement.Host.Twin.Bodies.L022_0
+import LeapRefinement.Host.Twin.Bodies.L024_2
 import LeapRefinement.Transfer.Twin.Error
 import LeapRefinement.Transfer.Twin.VerifiedLevelScope
 
@@ -1472,11 +1473,11 @@ private theorem weak_head_verdict_backing {o : Option InputId} {q rest : Cursor 
     {out : core.result.Result nbe.V (error_ast.Error error.Diagnostic)}
     (legal : AllReplies (LegalReply pureClosures o) q)
     (run : let body :=
-        Twin.Body.Kernel.nbe.diagnostic.verdict.i596844599.LeapRefinement.Host.Twin.Bodies.L021_1 en value
+        Twin.Body.Kernel.nbe.diagnostic.verdict.i596844599.LeapRefinement.Host.Twin.Bodies.L022_0 en value
       body.eval body.entry q = .ok ((out, en'), rest))
     (kept : BackingKey.TermsFit key en.t) : BackingKey.TermsFit key en'.t := by
   dsimp only at run
-  rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i596844599.LeapRefinement.Host.Twin.Bodies.L021_1.eq_body] at run
+  rw [Twin.Body.Kernel.nbe.diagnostic.verdict.i596844599.LeapRefinement.Host.Twin.Bodies.L022_0.eq_body] at run
   cases value with
   | Ok val =>
     exact (Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)).2 ▸ kept
@@ -1962,7 +1963,8 @@ theorem query_answer_soundP
     (hkn : nbe.Known.new s.env synthetic.Context.LIVE = .ok kn)
     (hstate : QueryState g.rows s.env kn t st)
     (hext : TermArenasExtend s.t.scope t.scope ∧ ArenaExtends s.t.u.levels t.u.levels)
-    (hqc : QueryChecker s.env params t st ck₀) (heq : CheckerEqModToken ck ck₀)
+    {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)}
+    (hqc : QueryChecker mask s.env params t st ck₀) (heq : CheckerEqModToken ck ck₀)
     (hwf : EvalTransferWF ck.en) (hp : EnginePhysOK g.rows ck.en) (hflat : LevelMapBaseOK ck.en.t)
     (hq : match qry, mq with
       | .Whnf e, .whnf _ tm m => DenotesTerm s e tm ∧ m = n.val
@@ -1991,7 +1993,7 @@ theorem query_answer_soundP
   have ho : OuterOK g.rows ck.en := outerOK_of_eqModToken heq.1 ho₀
   have ht : ck.en.t = t := (checkerEqModToken_en_t heq).trans ht₀
   have henv : ck.en.env = s.env := (checkerEqModToken_en_env heq).trans henv₀
-  have hctx : ck.en.context = synthetic.Context.LIVE := (checkerEqModToken_en_context heq).trans hctx₀
+  have hctx : ck.en.context = liveContext mask := (checkerEqModToken_en_context heq).trans hctx₀
   have hknEq : ck.en.known = kn := (checkerEqModToken_en_known heq).trans hkn₀
   have hloc : ck.en.locals.val = [] := by rw [checkerEqModToken_en_locals heq]; exact hloc₀
   have hd0 : ck.en.d = 0#u32 := (checkerEqModToken_en_d heq).trans hqc.d

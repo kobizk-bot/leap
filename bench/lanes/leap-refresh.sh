@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# leap-refresh.sh OUT PREVIOUS: leap's complete toolchain set (deps/leap) for this checkout, inside a remote-run job.
+# leap-refresh.sh OUT PREVIOUS: leap's complete toolchain set (deps/leap) for this checkout, inside a lane-run job.
 # PREVIOUS is a complete toolchain set (Lean core, then LeapMeta) and its producer-revision a revision whose leap-elab
 # runs on it: its LeapMeta.lean is PREVIOUS's (the runtime's pairing check, `Leap.sourceText`) and its loader reads
 # complete sets. Builds
@@ -16,7 +16,7 @@ set -euo pipefail
 out=$1 previous=$2
 producer=$(cat "$previous/producer-revision")
 tree=$(git rev-parse --show-toplevel) p=/tmp/leap-producer
-# OUT is made afresh: a VM keeps an earlier attempt's (remote-run copies a job's outputs back, and land removes the
+# OUT is made afresh: a VM keeps an earlier attempt's (lane-run copies a job's outputs back, and land removes the
 # host's copy only), whose part directories dependencies.py would refuse.
 case $out in /home/agent/code/leap-scratch/?*) ;; *) echo "leap-refresh.sh: OUT must be under ~/code/leap-scratch" >&2; exit 2 ;; esac
 rm -rf "$out"
@@ -33,7 +33,7 @@ git -C "$tree" worktree add --detach "$p" "$producer"
 (cd "$p/leap" && CARGO_TARGET_DIR=/tmp/leap-producer-target cargo build --release && (cd lean-meta && lake build) \
   && LEAP_TOOLCHAIN=$previous ./native.sh /tmp/leap-producer-target/release/leap-elab) > "$out/producer.log" 2>&1
 LEAP_TOOLCHAIN=$previous python3 -B "$tree/bench/file-build/dependencies.py" --producer /tmp/leap-producer-target/release/leap-elab \
-  --deps "$core" "$out/leapmeta" leapmeta > "$out/leapmeta.log" 2>&1
+  --term-elab "$p/bench/term-elab/TermElab.lean" --deps "$core" "$out/leapmeta" leapmeta > "$out/leapmeta.log" 2>&1
 git -C "$tree" worktree remove --force "$p"
 python3 - "$out/leapmeta/summary.json" <<'PY'
 import json, sys

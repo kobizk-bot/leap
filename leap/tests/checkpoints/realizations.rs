@@ -506,3 +506,47 @@ fn exported_axioms_use_the_visible_realization() {
         assert!(messages.contains("axiomProbe") && !messages.contains("congr_simp"), "{messages}");
     }
 }
+
+/// An importer can realize both forms of induction using the recursion metadata
+/// of definitions restored before the importing file begins.
+#[test]
+fn imported_recursion_keeps_induction_principles() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/imported_induct_source.lean")),
+        ("CompPoly", include_str!("../fixtures/imported_induct_use.lean")),
+    ]);
+}
+
+/// `@[method_specs]` (used by `deriving BEq` and `deriving Ord`) is recorded and restored across modules so
+/// downstream modules can realize `inst.op_spec` theorems and rewrite with `reduceBEq`.
+#[test]
+fn imported_method_specs_realizes_across_modules() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/imported_method_specs_source.lean")),
+        ("CompPoly", include_str!("../fixtures/imported_method_specs_use.lean")),
+    ]);
+}
+
+/// A module restored from another lane's checkpoint keeps its `@[method_specs]` records so importers can realize
+/// `inst.op_spec` theorems and use `reduceBEq` without re-elaborating the producer.
+#[test]
+fn restored_module_keeps_method_specs() {
+    let project = fixture(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/imported_method_specs_source.lean")),
+        ("CompPoly", include_str!("../fixtures/imported_method_specs_use.lean")),
+    ]);
+    let checkpoints = project.0.join("checkpoints");
+    std::fs::create_dir(&checkpoints).unwrap();
+    let first = project.0.join("out1");
+    let stderr = run_build(&project, &first, "CompPoly.Data.Bytes.Bias", &[
+        ("LEAP_BUILD_STRIPE", "1/2".into()),
+        ("LEAP_BUILD_CHECKPOINTS", checkpoints.clone()),
+    ]);
+    assert_eq!(statuses(&first, &stderr), ["CompPoly.Data.Bytes.Bias"]);
+    let second = project.0.join("out0");
+    let stderr = run_build(&project, &second, "CompPoly", &[
+        ("LEAP_BUILD_STRIPE", "0/2".into()),
+        ("LEAP_BUILD_CHECKPOINTS", checkpoints),
+    ]);
+    assert_eq!(statuses(&second, &stderr), ["CompPoly"], "Bias is restored from checkpoint, not re-elaborated");
+}

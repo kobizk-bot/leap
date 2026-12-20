@@ -2129,7 +2129,7 @@ fn deferred_linters_observe_kernel_refusals_and_frozen_env() {
 #[test]
 fn import_refuses_copies_whose_types_differ_in_non_dep() {
     let importer = "CompPoly";
-    let project = fixture_failing_importer(&[
+    let project = fixture_header_references(&[
         ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/import_conflict_have.lean")),
         ("CompPoly.Data.Classes.LawfulBEq", include_str!("../fixtures/import_conflict_let.lean")),
         (importer, include_str!("../fixtures/import_conflict_importer.lean")),
@@ -2154,7 +2154,7 @@ fn import_refuses_copies_whose_types_differ_in_non_dep() {
 #[test]
 fn import_refuses_private_import_adopted_copies_differing_in_non_dep() {
     let importer = "CompPoly";
-    let project = fixture_failing_importer(&[
+    let project = fixture_header_references(&[
         ("CompPoly.Bivariate.Bytes", "module\npublic theorem importConflictT : (have x := 1; x = x) := rfl\n"),
         ("CompPoly.Bivariate.CMvEquiv", "module\nimport CompPoly.Bivariate.Bytes\n"),
         ("CompPoly.Bivariate.Kronecker", "module\nimport CompPoly.Bivariate.CMvEquiv\nset_option cleanup.letToHave false in\npublic theorem importConflictT : (let x := 1; x = x) := rfl\n"),
@@ -2171,4 +2171,348 @@ fn import_refuses_private_import_adopted_copies_differing_in_non_dep() {
     assert_eq!((&row["status"], &row["stage"]), (&"failed".into(), &"import".into()), "{row}\n{stderr}");
     assert_eq!(row["reason"], "import CompPoly.Bivariate.Kronecker failed, environment already contains 'importConflictT' \
         from CompPoly.Bivariate.Bytes", "{row}");
+}
+
+/// Read-only diagnostic and frontend-linter frames must not shift `rt.host.runs` (`_uniq` IDs) for subsequent
+/// elaboration commands: a `set_option doc.verso true` module whose preceding declaration is deferred
+/// (`LEAP_TEST_LINT_MODE=defer`) on one build and linted synchronously in place (`LEAP_TEST_LINT_MODE=sync` →
+/// `run_prepared_frontend_linters_sync`) on another must produce bit-identical artifacts and promote to a portable
+/// user-cache entry across worktrees of opposite path-length parity.
+#[test]
+fn verso_docstring_artifact_matches_across_sync_and_deferred_linting() {
+    use std::fs;
+    let fixture = Project::temporary("verso-sync-defer");
+    let root = &fixture.0;
+    let (leap, leap_home, elan) = leap_install(root);
+    let toolchain = concat!(env!("LEAN_TOOLCHAIN"), "\n");
+
+    let dep_lakefile = "import Lake\nopen Lake DSL\n\npackage dep\n\n@[default_target]\nlean_lib Dep\n";
+    let app_lakefile = "import Lake\nopen Lake DSL\n\npackage app\n\nrequire dep from \"packages/dep\"\n\n@[default_target]\nlean_lib App\n";
+
+    // A module that:
+    // 1. Triggers `FileNameVerdict::Full` (like `ProofWidgets.Data.Html.Elab`), so a second worktree must
+    //    rebuild from scratch and compare artifacts via `write_conditional` to become portable.
+    // 2. Has a preceding declaration whose frontend linting is forced deferred in wt1 (`LEAP_TEST_LINT_MODE=defer`)
+    //    and forced in-place synchronous in wt2-longer (`LEAP_TEST_LINT_MODE=sync`).
+    // 3. Follows with a `doc.verso true` declaration referencing a local parameter (`{name}`x``), which serializes
+    //    the parameter's `_uniq` FVarId (encoding `rt.host.runs`) into `Lean.versoDocStringExt`.
+    let dep_verso = r#"import Lean
+set_option doc.verso true
+
+open Lean Elab Command in
+elab "observe_filename_def" n:ident : command => do
+  let _ ← getFileName
+  elabCommand (← `(def $n : Nat := 1))
+
+observe_filename_def observedTag
+
+def precedingDecl : Nat := observedTag + 1
+
+/-- References the local parameter {name}`x` in a Verso docstring. -/
+def versoWithLocalRef (x : Nat) : Nat := x + precedingDecl
+"#;
+    let dep_root = "import Dep.VersoFull\n";
+    let app_use = "import Dep.VersoFull\ndef appVal : Nat := versoWithLocalRef 41\n";
+
+    let ws1 = root.join("wt1");
+    let ws2 = root.join("wt2-longer");
+    let ws3 = root.join("wt3");
+    for ws in [&ws1, &ws2, &ws3] {
+        let dep = ws.join("packages/dep");
+        fs::create_dir_all(dep.join("Dep")).unwrap();
+        fs::create_dir_all(ws.join("App")).unwrap();
+        fs::write(dep.join("lean-toolchain"), toolchain).unwrap();
+        fs::write(dep.join("lakefile.lean"), dep_lakefile).unwrap();
+        fs::write(dep.join("Dep.lean"), dep_root).unwrap();
+        fs::write(dep.join("Dep/VersoFull.lean"), dep_verso).unwrap();
+        fs::write(ws.join("lean-toolchain"), toolchain).unwrap();
+        fs::write(ws.join("lakefile.lean"), app_lakefile).unwrap();
+        fs::write(ws.join("App/Use.lean"), app_use).unwrap();
+    }
+
+    let run_build = |ws: &std::path::Path, mode: &str| {
+        let mut command = Command::new(&leap);
+        command
+            .env("HOME", &leap_home)
+            .env("XDG_CACHE_HOME", leap_home.join(".cache"))
+            .env("ELAN_HOME", &elan)
+            .env("LEAP_BUILD_CACHE", run_cache())
+            .env("LAKE_NO_CACHE", "1")
+            .env("LEAP_NATIVE", "off")
+            .env_remove("LEAP_BUILD_LANES")
+            .env_remove("LEAN_PATH")
+            .env_remove("LEAP_LEAN_PATH")
+            .env_remove("LEAP_PROFILE_BUILD")
+            .env_remove("LEAP_TEST_LINT_MODE")
+            .current_dir(ws)
+            .args(["build", "App.Use"]);
+        match mode {
+            "defer" => { command.env("LEAP_TEST_LINT_MODE", "defer"); }
+            "sync" => { command.env("LEAP_TEST_LINT_MODE", "sync"); }
+            _ => {}
+        }
+        run_fixture_command(&mut command)
+    };
+
+    // Build 1 (wt1): force deferred linting on `precedingDecl`.
+    let out1 = run_build(&ws1, "defer");
+    assert!(
+        out1.status.success(),
+        "wt1 build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out1.stdout),
+        String::from_utf8_lossy(&out1.stderr),
+    );
+
+    // Build 2 (wt2-longer, opposite length parity): force synchronous linting on `precedingDecl`.
+    let out2 = run_build(&ws2, "sync");
+    assert!(
+        out2.status.success(),
+        "wt2-longer build failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out2.stdout),
+        String::from_utf8_lossy(&out2.stderr),
+    );
+
+    // Build 3 (wt3): Dep.VersoFull must now be portable in the shared cache (zero Dep rebuilds).
+    let out3 = run_build(&ws3, "default");
+    let stdout3 = String::from_utf8_lossy(&out3.stdout);
+    let stderr3 = String::from_utf8_lossy(&out3.stderr);
+    assert!(out3.status.success(), "wt3 build failed:\nstdout:\n{stdout3}\nstderr:\n{stderr3}");
+    assert!(
+        !stdout3.contains("Building dependency set") && !stderr3.contains("Building dependency set"),
+        "wt3 must reuse Dep.VersoFull as portable after wt1 (deferred) + wt2-longer (sync):\nstdout:\n{stdout3}\nstderr:\n{stderr3}",
+    );
+}
+
+/// Ordinary imports hide the body during kernel checking. A second path through an
+/// `import all` makes the same body available to a private proof.
+#[test]
+fn kernel_observes_imported_definition_visibility() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/import_body_source.lean")),
+        ("CompPoly.Bivariate.CMvEquiv", include_str!("../fixtures/import_body_ordinary.lean")),
+        ("CompPoly", include_str!("../fixtures/import_body_all.lean")),
+    ]);
+}
+
+/// Both exports are unsafe axioms of the same proposition, so the two import paths agree.
+#[test]
+fn kernel_merges_unexposed_unsafe_proof_with_unsafe_axiom() {
+    let files = [
+        ("CompPoly.Bivariate.Bytes", "module\npublic unsafe def sameUnsafe : True := True.intro\n"),
+        ("CompPoly.Bivariate.CMvEquiv", "module\npublic unsafe axiom sameUnsafe : True\n"),
+        ("CompPoly", "module\nimport CompPoly.Bivariate.Bytes\nimport CompPoly.Bivariate.CMvEquiv\n"),
+    ];
+    let project = fixture_header_references(&files);
+    let out = project.0.join("out");
+    let stderr = run_build_header_references(&project, &out, "CompPoly", &[]);
+    let all = rows(&out);
+    for (name, _) in files {
+        let row = all.iter().find(|r| r["module"] == name).unwrap_or_else(|| panic!("{name}: {stderr}"));
+        assert_eq!((&row["status"], &row["onStandIns"]), (&"built".into(), &false.into()), "{row}\n{stderr}");
+    }
+}
+
+/// Lean exports both members of an unsafe mutual declaration with their bodies.
+#[test]
+fn kernel_preserves_unexposed_mutual_definitions() {
+    let project = check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/import_body_mutual.lean")),
+        ("CompPoly", include_str!("../fixtures/import_body_mutual_use.lean")),
+    ]);
+    let out = project.0.join("out");
+    let hash = leap_elab::artifact::of_hex(&artifacts(&out)["CompPoly.Bivariate.Bytes"]).unwrap();
+    let artifact = leap_elab::artifact::Artifact::open(&out.join("artifacts"), &hash).unwrap();
+    let section = artifact.section(leap_elab::artifact::Section::Module).unwrap();
+    let data: serde_json::Value = serde_json::from_slice(section).unwrap();
+    let axioms = data["visibility"]["axioms"].as_array().unwrap();
+    assert!(axioms.contains(&serde_json::json!(["fixtureSingleton"])));
+    for member in ["fixtureLeft", "fixtureRight"] {
+        assert!(!axioms.contains(&serde_json::json!([member])), "{member} exported as an axiom");
+    }
+}
+
+fn compile_enospc_shim(shim: &std::path::Path) {
+    let cc = Command::new("cc").args(["-shared", "-fPIC", "tests/fixtures/enospc.c", "-o"]).arg(shim).output().unwrap();
+    assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
+}
+
+#[test]
+fn disk_full_cleans_up_dependency_sets_and_bundle_outputs() {
+    let project = Project::temporary("Example");
+    let dir = &project.0;
+    let shim = dir.join("enospc.so");
+    compile_enospc_shim(&shim);
+    let temp = dir.join("tmp");
+    std::fs::create_dir(&temp).unwrap();
+    let run = |args: &[&str], target: &str, path: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_leap-elab"));
+        cmd.args(args).current_dir(dir)
+            .env("HOME", dir).env("TMPDIR", &temp).env("LEAP_TOOLCHAIN", toolchain_set())
+            .env_remove("LEAP_RUN_CACHE_DIR").env_remove("LEAP_BUILD_CACHE")
+            .env("LEAP_NATIVE", "off").env("LEAP_NO_INSTR", "1")
+            .env("LD_PRELOAD", &shim).env("FULL_PATH", target);
+        let output = run_fixture_command(&mut cmd);
+        let text = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{target}: {text}");
+        assert_eq!(text.lines().filter(|l| l.starts_with("error:")).count(), 1, "{text}");
+        assert!(text.contains(path) && text.contains("No space left on device") && !text.contains("panicked"), "{text}");
+        assert!(std::fs::read_dir(&temp).unwrap().next().is_none(), "{target}");
+        assert!(!dir.join("programs").exists(), "{target}");
+        if target == "bundle-copy" { assert!(text.contains("/lsp-server/"), "{text}"); }
+    };
+    std::fs::write(dir.join("head"), "").unwrap();
+    std::fs::write(dir.join("parse"), r#"{"builtin":{}}"#).unwrap();
+    run(&["deps-empty", "head", "parse", "empty"], "builtin-parser.jsonl", "builtin-parser.jsonl");
+    assert!(!std::fs::read_dir(dir).unwrap().any(|e| e.unwrap().file_name().as_encoded_bytes().starts_with(b"empty")));
+    let bundle = ["bundle-programs", "programs"];
+    run(&bundle, "StartupSeed.lean", "StartupSeed.lean");
+    std::fs::create_dir(dir.join("existing")).unwrap();
+    let marker = dir.join("existing/keep");
+    std::fs::write(&marker, "keep").unwrap();
+    run(&["bundle-programs", "existing"], "StartupSeed.lean", "StartupSeed.lean");
+    assert_eq!(std::fs::read(marker).unwrap(), b"keep");
+    run(&bundle, "bundle-copy", ".oleap");
+    let cache = dir.join(".cache/leap");
+    assert!(std::fs::read_dir(cache.join("lsp-server")).unwrap().next().is_none());
+    assert!(std::fs::read_dir(cache.join("resolver")).unwrap().any(|e| e.unwrap().path().join("set/modules.txt").is_file()));
+}
+
+#[test]
+fn disk_full_in_raw_header_cleans_up_the_cli_directory() {
+    use std::os::unix::process::CommandExt;
+
+    let project = Project::temporary("Example");
+    let dir = &project.0;
+    let shim = dir.join("enospc.so");
+    compile_enospc_shim(&shim);
+    let temp = dir.join("tmp");
+    std::fs::create_dir(&temp).unwrap();
+    // A nested antiquotation loads the builtin parser from the toolchain snapshot.
+    std::fs::write(dir.join("Example.lean"), "import $(x)\n").unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_leap-elab"));
+    cmd.arg0("leap").args(["env", "lean", "Example.lean"]).current_dir(dir)
+        .env("HOME", dir).env("TMPDIR", &temp).env("LEAP_TOOLCHAIN", toolchain_set())
+        .env("LEAP_BUILD_CACHE", dir.join("snapshots")).env("LEAP_NATIVE", "off")
+        .env("LD_PRELOAD", shim).env("FULL_PATH", ".tmp/set-data.json");
+    let output = run_fixture_command(&mut cmd);
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    assert_eq!(text.lines().filter(|l| l.starts_with("error:")).count(), 1, "{text}");
+    assert!(text.contains(".tmp/set-data.json") && text.contains("No space left on device"), "{text}");
+    assert!(!std::fs::read_dir(&temp).unwrap().any(|e| e.unwrap().file_name().as_encoded_bytes().starts_with(b"leap-raw-header-")));
+}
+
+/// Exercise the template protocol with the same eviction file and socket name the watchdog uses.
+#[test]
+fn lsp_template_reports_startup_failures() {
+    let project = Project::temporary("Example");
+    let dir = &project.0;
+    let shim = dir.join("faults.so");
+    compile_enospc_shim(&shim);
+    // Excluding no modules makes the whole toolchain the template base (DependencySet::key).
+    let mut hash = blake3::Hasher::new();
+    for line in std::fs::read_to_string(toolchain_set().join("modules.txt")).unwrap().lines() {
+        let (_, artifact) = line.split_once(' ').unwrap();
+        hash.update(blake3::Hash::from_hex(artifact).unwrap().as_bytes());
+    }
+    let base_key = serde_json::to_string(hash.finalize().as_bytes()).unwrap();
+    let set = serde_json::to_string(&toolchain_set()).unwrap();
+    let watchdog = std::process::id();
+    let template = format!(r#"{{"spec":{{"set_dir":{set},"base":{{"Excluding":[]}},"base_key":{base_key},"roots":["Init"],"build_modules":[],"natives":{{}},"precompiled":[]}},"toolchain":{set},"src_search_path":null,"watchdog":{watchdog}}}"#);
+    let key = blake3::hash(template.as_bytes());
+    let socket = format!("leap-lsp-template-{watchdog}-{}", &key.to_hex()[..32]);
+    let mut cmd = Command::new("python3");
+    cmd.arg("tests/fixtures/template_failures.py").arg(env!("CARGO_BIN_EXE_leap-elab")).arg(template).arg(socket)
+        .env("HOME", dir).env("LEAP_TOOLCHAIN", toolchain_set()).env("LEAP_NATIVE", "off").env("LEAP_NO_INSTR", "1")
+        .env_remove("LEAP_BUILD_ERROR_SOCKET").env_remove("LEAP_RUN_CACHE_DIR");
+    let output = run_fixture_command(&mut cmd);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
+/// A warm build cannot rely on its own output files to tell the caller it ran out of space.
+#[test]
+fn disk_full_skips_cache_writes_and_stops_on_required_output() {
+    use std::os::unix::process::CommandExt;
+
+    let project = Project::temporary("Example");
+    let dir = &project.0;
+    let shim = dir.join("enospc.so");
+    let attempts = dir.join("attempts");
+    compile_enospc_shim(&shim);
+    std::fs::write(dir.join("lean-toolchain"), include_str!("../../lean-meta/lean-toolchain")).unwrap();
+    std::fs::write(dir.join("lakefile.toml"), "name = \"Example\"\ndefaultTargets = [\"Example\"]\n[[lean_lib]]\nname = \"Example\"\n").unwrap();
+    std::fs::create_dir(dir.join("Example")).unwrap();
+    std::fs::write(dir.join("Example.lean"), "import Example.B\n").unwrap();
+    std::fs::write(dir.join("Example/B.lean"), "import Example.A\ndef b := a\n").unwrap();
+    let snapshots = dir.join("ws-snapshots");
+    let run = |target: &str, code: i32| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_leap-elab"));
+        cmd.arg0("leap").args(["-j", "3", "build", "--offline"]).current_dir(dir)
+            .env("HOME", dir).env("LEAP_TOOLCHAIN", toolchain_set()).env("LEAP_NATIVE", "off")
+            .env("LEAP_BUILD_LANES", "2").env("LEAP_NO_INSTR", "1");
+        if target == "lose-worker" {
+            cmd.arg("+Example.A");
+        }
+        if target.starts_with(".tmp/") || target == "lose-worker" {
+            // Require a fresh bootstrap image even when the toolchain bundles a complete one.
+            cmd.env("LEAP_BUILD_CACHE", &snapshots);
+        }
+        if !target.is_empty() {
+            cmd.env("LD_PRELOAD", &shim).env("FULL_PATH", target).env("IMAGE_ATTEMPTS", &attempts);
+        }
+        if target.starts_with("kernel") { cmd.env("LEAP_KERNEL_RESTAGE_BYTES", "1"); }
+        let output = run_fixture_command(&mut cmd);
+        let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        assert_eq!(output.status.code(), Some(code), "{target}: {text}");
+        text
+    };
+    let source = dir.join("Example/A.lean");
+    std::fs::write(&source, "def a := 0\n#check a\n").unwrap();
+    // A worker that dies before reporting the result must still be replayed in a single-module build.
+    let replay = run("lose-worker", 0);
+    assert!(attempts.exists(), "{replay}");
+    std::fs::remove_file(&attempts).unwrap();
+    std::fs::remove_dir_all(&snapshots).unwrap();
+    run("", 0);
+    for (i, (target, code, diagnostic)) in [
+        (".tmp/kernel.image", 1, "error: prepare dependency kernel image"),
+        (".tmp/sections.bin", 1, "error: prepare dependency kernel image"),
+        (".tmp/set-data.json", 1, "error: prepare dependency snapshot"),
+        ("kernel", 0, "warning: write cache"),
+        ("kernel-without-marker", 0, "warning: write cache"),
+        ("kernel-then-claim", 1, "error: write module claim"),
+        ("/index/", 0, "warning: write cache"),
+        ("/claim-", 1, "error: write module claim"),
+        ("/checkpoints/.", 1, "error: stage module checkpoint"),
+        (".messages", 1, "error: write module messages"),
+        ("/artifacts/.module-", 1, "error: store artifact"),
+        ("/progress.jsonl", 1, "error: write"),
+    ].into_iter().enumerate() {
+        std::fs::write(&source, format!("def a := {}\n#check a\n", i + 1)).unwrap();
+        let text = run(target, code);
+        let messages: Vec<_> = text.lines().filter(|l| l.starts_with("error:") || l.starts_with("warning:")).collect();
+        assert_eq!(messages.len(), 1, "{text}");
+        assert!(messages[0].starts_with(diagnostic) && messages[0].contains("No space left on device"), "{text}");
+        assert!(messages[0].contains(dir.to_str().unwrap()), "{text}");
+        assert!(!text.contains("panicked") && !text.contains("✖"), "{text}");
+        if target.starts_with(".tmp/") {
+            assert!(messages[0].contains(snapshots.to_str().unwrap()) && messages[0].contains(target), "{text}");
+            for entry in std::fs::read_dir(&snapshots).unwrap() {
+                let path = entry.unwrap().path();
+                assert!(!path.extension().is_some_and(|e| e == "tmp"), "partial snapshot: {path:?}");
+            }
+            // The snapshot can be complete even when writing its kernel image failed.
+            std::fs::remove_dir_all(&snapshots).unwrap();
+        }
+        if target.starts_with("kernel") {
+            if code == 0 { assert!(messages[0].contains("/lanes/kernel-"), "{text}"); }
+            // A buffered writer may flush on drop. Every failed write must be for the very same staged image.
+            let paths = std::fs::read_to_string(&attempts).unwrap();
+            let mut images = paths.split_terminator('\0');
+            let first = images.next().unwrap();
+            assert!(images.all(|image| image == first), "{paths:?}");
+            std::fs::remove_file(&attempts).unwrap();
+        }
+    }
+    run("", 0);
 }

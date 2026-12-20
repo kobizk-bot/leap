@@ -37,12 +37,12 @@ private theorem synthetic_known_resolved_src {ev : env.Environment}
     (flat : ∀ fm, (alloc.sync.Arc.deref ev.name_map).flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (legal : AllReplies (LegalReply pureClosures o) q)
-    (run : (Twin.Body.Kernel.nbe.Known.resolved.i4227437266.LeapRefinement.Host.Twin.Bodies.L003_8 ev).eval
-      (Twin.Body.Kernel.nbe.Known.resolved.i4227437266.LeapRefinement.Host.Twin.Bodies.L003_8 ev).entry q =
+    (run : (Twin.Body.Kernel.nbe.Known.resolved.i4227437266.LeapRefinement.Host.Twin.Bodies.L003_6 ev).eval
+      (Twin.Body.Kernel.nbe.Known.resolved.i4227437266.LeapRefinement.Host.Twin.Bodies.L003_6 ev).entry q =
         Result.ok (out, rest)) :
     nbe.Known.resolved synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32 ev =
       Result.ok out := by
-  rw [Twin.Body.Kernel.nbe.Known.resolved.i4227437266.LeapRefinement.Host.Twin.Bodies.L003_8.eq_body] at run
+  rw [Twin.Body.Kernel.nbe.Known.resolved.i4227437266.LeapRefinement.Host.Twin.Bodies.L003_6.eq_body] at run
   rw [nbe.Known.resolved.eq_def]
   dsimp only [synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32]
   iterate 14
@@ -420,7 +420,7 @@ private abbrev VerifyTail (t : term.Terms) (ev : env.Environment) (ctx : synthet
     t.checkpoint = .ok mark ∧ native.HEARTBEATS = .ok hb ∧
     CallRun Twin.Body.Kernel.term.Terms.Insts.CoreDefaultDefault.default
       afterKnown blank beforeEngine ∧
-    CallRun (Twin.Body.Kernel.nbe.Engine.without_native t ev ctx hb native.DEPTH)
+    CallRun (Twin.Body.Kernel.nbe.Engine.without_native t ev { ctx with «opaque» := none } hb native.DEPTH)
       beforeEngine en afterEngine ∧
     CallRun (Twin.Body.Kernel.term.Terms.succ en.t 0#u32) afterEngine (one, built) afterOne ∧
     CallRun (Twin.Body.Kernel.native.boolean ev known) afterOne boolean afterBool ∧
@@ -444,7 +444,7 @@ private theorem nativeVerifyLoop_tail_finish {t out : term.Terms} {ev : env.Envi
     (checkpoint : t.checkpoint = .ok mark) (heartbeats : native.HEARTBEATS = .ok hb)
     (blankRun : CallRun Twin.Body.Kernel.term.Terms.Insts.CoreDefaultDefault.default
       afterKnown blank beforeEngine)
-    (engineRun : CallRun (Twin.Body.Kernel.nbe.Engine.without_native t ev ctx hb native.DEPTH)
+    (engineRun : CallRun (Twin.Body.Kernel.nbe.Engine.without_native t ev { ctx with «opaque» := none } hb native.DEPTH)
       beforeEngine en afterEngine)
     (oneRun : CallRun (Twin.Body.Kernel.term.Terms.succ en.t 0#u32) afterEngine (one, built) afterOne)
     (boolRun : CallRun (Twin.Body.Kernel.native.boolean ev known) afterOne boolean afterBool)
@@ -515,6 +515,8 @@ theorem nativeVerifyLoop_tailP {t out : term.Terms} {ev : env.Environment} {ctx 
       | some succ =>
         rw [hs] at run
         obtain ⟨mark, checkpoint, run⟩ := bind_lift_ok run
+        obtain ⟨unmasked, hmask, run⟩ := bind_lift_ok run
+        obtain rfl := Result.ok_injective hmask
         obtain ⟨⟨input, _⟩, beforeEngine, init, run⟩ := MBody.evalWith_bind_ok run
         obtain ⟨blank, _, blankRun, init⟩ := bind_body_ok init
         obtain ⟨inputEq, sameBefore⟩ := MBody.evalWith_lift_ok init

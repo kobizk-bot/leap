@@ -128,7 +128,7 @@ private theorem slice_get_eq_ew {α : Type} {s : Slice α} {i : Usize} {o : Opti
   unfold core.slice.index.Usize.get at h
   exact (Result.ok_injective h).symm
 
-theorem view_extra_arena (hnb : NodeOverlayOK en) {i : U32} {arr : Array U32 2#usize}
+theorem view_extra_arena (hewf : ArenaWF en.t.scope.extra) (hnb : NodeOverlayOK en) {i : U32} {arr : Array U32 2#usize}
     (h : nbe.View.impl.extra (engineView en) i = Result.ok arr) : arenaCell en.t.scope.extra i.val = some arr := by
   unfold nbe.View.impl.extra at h
   simp only [lift, bind_ok] at h
@@ -142,7 +142,7 @@ theorem view_extra_arena (hnb : NodeOverlayOK en) {i : U32} {arr : Array U32 2#u
   | none =>
     unfold scope_backend.Storage.extra_pair at h
     simp only [lift, bind_ok] at h
-    have hc := arenaCell_of_index (a := en.t.scope.extra) h
+    have hc := hewf.arenaCell_of_extra_uncached h
     rwa [cast_usize_val] at hc
 
 theorem terms_deref_eq {t : term.Terms} {st : scope_backend.Storage}
@@ -207,14 +207,14 @@ theorem engineWorld_packed (hok : TermStoreOK en.t.u.levels en.t.scope) (hnb : N
   · simp only [hk, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hpt
     obtain ⟨x, hx, v, hv, b, hb, rfl⟩ := hpt
     refine ⟨v, b, rfl, fun arr harr => ?_⟩
-    have ha := view_extra_arena hnb harr
+    have ha := view_extra_arena hok.store.extra hnb harr
     rw [hx] at ha
     cases ha
     exact ⟨hv, hb⟩
   · simp only [hk, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hpt
     obtain ⟨x, hx, tn, htn, idx, hidx, rfl⟩ := hpt
     refine ⟨tn, idx, rfl, fun arr harr => ?_⟩
-    have ha := view_extra_arena hnb harr
+    have ha := view_extra_arena hok.store.extra hnb harr
     rw [hx] at ha
     cases ha
     exact ⟨htn, hidx⟩
@@ -401,7 +401,7 @@ theorem termCell_of_unpack_wf {sc : scope_backend.Storage} {e : U32} {n : expr_a
   simp only [lift, bind_ok] at h
   obtain ⟨p, hp, h⟩ := bind_eq_ok h
   have hcell : arenaCell sc.packed e.val = some p := by
-    have := arenaCell_of_index (α := scope_backend.PackedNode) hp
+    have := hw.packed.arenaCell_of_packed_uncached hp
     rwa [Layered.Terms.cast_usize_val] at this
   rw [termCell_eq, hcell, Option.bind_some]
   unfold packedTerm
@@ -435,7 +435,7 @@ theorem termCell_of_unpack_wf {sc : scope_backend.Storage} {e : U32} {n : expr_a
     cases Result.ok_injective h
     unfold scope_backend.Storage.unpack_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once at ha
     simp only [lift, bind_ok] at ha
-    have hx := arenaCell_of_index (a := sc.extra) ha
+    have hx := hw.extra.arenaCell_of_extra_uncached ha
     rw [Layered.Terms.cast_usize_val] at hx
     have h0 := getElem?_of_index_usize hv
     have h1 := getElem?_of_index_usize hb

@@ -465,16 +465,23 @@ private theorem equal_try_view {s : scope_backend.Storage} {e : U32} {nv : scope
   | none => cases Result.ok_injective h
   | some p =>
     simp only [core.option.Option.map,
-      scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once] at h
+      scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeNodeView.call_once] at h
     obtain ⟨view, hv, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    unfold scope_backend.Storage.view_node verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-      verified_arena.Arena.get
-    unfold verified_arena.Arena.try_get at read
-    simp only [lift, bind_ok] at read ⊢
-    simpa only [read, bind_ok, core.option.Option.expect, ofOption] using hv
+    unfold scope_backend.Storage.try_packed_uncached at read
+    obtain ⟨len, -, read⟩ := bind_eq_ok read
+    split at read
+    · cases Result.ok_injective read
+    · obtain ⟨er, her, read⟩ := bind_eq_ok read
+      obtain ⟨pn, hpn, read⟩ := bind_eq_ok read
+      cases Result.ok_injective read
+      unfold scope_backend.Storage.view_node scope_backend.Storage.packed_uncached
+      simp only [lift, bind_ok]
+      rw [her, bind_ok, hpn, bind_ok]
+      exact hv
 
 private theorem equal_nat_view {s : scope_backend.Storage} {e : U32}
+    (hwp : ArenaWF s.packed)
     (h : scope_backend.Storage.view_node s e = .ok .Nat)
     {v : num_bigint.biguint.BigUint} (read : scope_backend.Storage.nat_literal s e = .ok v) :
     termCell s e.val = some (.Nat v) := by
@@ -487,7 +494,7 @@ private theorem equal_nat_view {s : scope_backend.Storage} {e : U32}
   obtain ⟨n, hn, read⟩ := bind_eq_ok read
   cases Result.ok_injective read
   have packed : arenaCell s.packed e.val = some p := by
-    simpa only [cast_usize_val] using arenaCell_of_index (a := s.packed) hp
+    simpa only [cast_usize_val] using hwp.arenaCell_of_packed_uncached hp
   have value : arenaCell s.nats p.a.val = some n := by
     simpa only [cast_usize_val] using arenaCell_of_index (a := s.nats) hn
   cases kind : p.kind <;> simp only [kind] at h
@@ -495,6 +502,7 @@ private theorem equal_nat_view {s : scope_backend.Storage} {e : U32}
   all_goals unwind h; cases Result.ok_injective h
 
 private theorem equal_str_view {s : scope_backend.Storage} {e : U32}
+    (hwp : ArenaWF s.packed)
     (h : scope_backend.Storage.view_node s e = .ok .Str)
     {v : Str} (read : scope_backend.Storage.str_literal s e = .ok v) :
     ∃ text, termCell s e.val = some (.Str text) ∧
@@ -507,7 +515,7 @@ private theorem equal_str_view {s : scope_backend.Storage} {e : U32}
   rw [hp, bind_ok] at read
   obtain ⟨text, htext, read⟩ := bind_eq_ok read
   have packed : arenaCell s.packed e.val = some p := by
-    simpa only [cast_usize_val] using arenaCell_of_index (a := s.packed) hp
+    simpa only [cast_usize_val] using hwp.arenaCell_of_packed_uncached hp
   have value : arenaCell s.strs p.a.val = some text := by
     simpa only [cast_usize_val] using arenaCell_of_index (a := s.strs) htext
   cases kind : p.kind <;> simp only [kind] at h
@@ -604,8 +612,8 @@ local macro "close_equal_pair " h:ident ih:ident wf:ident hinv:ident inserted:id
          · intro q hq
            simp only [*, List.mem_append, List.mem_singleton, true_or]
          · first
-           | refine .inr ⟨_, _, view_node_scalar_cell $viewA:ident, view_node_scalar_cell $viewB:ident, ?_⟩
-           | refine .inr ⟨_, _, view_node_spec $viewA:ident, view_node_spec $viewB:ident, ?_⟩
+           | refine .inr ⟨_, _, view_node_scalar_cell ($wf:ident).packed $viewA:ident, view_node_scalar_cell ($wf:ident).packed $viewB:ident, ?_⟩
+           | refine .inr ⟨_, _, view_node_spec ($wf:ident).packed ($wf:ident).extra $viewA:ident, view_node_spec ($wf:ident).packed ($wf:ident).extra $viewB:ident, ?_⟩
            dsimp only <;> repeat' first
              | assumption
              | exact walk.settled (_, _) (by simp only [*, List.mem_append, List.mem_singleton, or_true, true_or])
@@ -683,7 +691,7 @@ resume_proof equal_expr_loop_checked := by
       obtain ⟨hl, hm, walk⟩ := ih _ _ _ _ _ _ h wf certified
       refine ⟨hl, fun x y h => hm x y (grew x y h), ?_⟩
       refine walk.visit (by simpa only [exprs] using inserted) (fun _ hq => hq) (.inr ?_)
-      exact .inr ⟨_, _, view_node_scalar_cell viewA, view_node_scalar_cell viewB, pair.imp id (hm _ _)⟩
+      exact .inr ⟨_, _, view_node_scalar_cell wf.packed viewA, view_node_scalar_cell wf.packed viewB, pair.imp id (hm _ _)⟩
   · unwind h
     cases Result.ok_injective h
 
@@ -702,7 +710,7 @@ resume_proof equal_expr_loop_checked := by
           unwind h
           obtain ⟨hl, hm, walk⟩ := ih _ _ _ _ _ _ h wf hinv
           exact ⟨hl, hm, walk.visit inserted (fun _ hq => hq) (.inr (.inr
-            ⟨_, _, const_view_empty viewA, const_view_empty viewB, rfl, List.Forall₂.nil⟩))⟩
+            ⟨_, _, const_view_empty wf.packed viewA, const_view_empty wf.packed viewB, rfl, List.Forall₂.nil⟩))⟩
         | false =>
           simp only [Bool.false_eq_true, ↓reduceIte] at h
           peel h as ⟨us, argsA⟩
@@ -763,7 +771,7 @@ resume_proof equal_expr_loop_checked := by
       unwind h
       obtain ⟨hl, hm, walk⟩ := ih _ _ _ _ _ _ h wf hinv
       exact ⟨hl, hm, walk.visit inserted (fun _ hq => hq) (.inr (.inr
-        ⟨_, _, equal_nat_view viewA readNa, equal_nat_view viewB readNb, yes⟩))⟩
+        ⟨_, _, equal_nat_view wf.packed viewA readNa, equal_nat_view wf.packed viewB readNb, yes⟩))⟩
     · simp only [yes, decide_false, Bool.false_eq_true, ↓reduceIte] at h
       unwind h
       cases Result.ok_injective h
@@ -779,8 +787,8 @@ finish_proof equal_expr_loop_checked := by
     · simp only [yes, decide_true, bind_ok, ↓reduceIte] at h
       unwind h
       obtain ⟨hl, hm, walk⟩ := ih _ _ _ _ _ _ h wf hinv
-      obtain ⟨ta, ca, ha⟩ := equal_str_view viewA readSa
-      obtain ⟨tb, cb, hb⟩ := equal_str_view viewB readSb
+      obtain ⟨ta, ca, ha⟩ := equal_str_view wf.packed viewA readSa
+      obtain ⟨tb, cb, hb⟩ := equal_str_view wf.packed viewB readSb
       have textEq := equal_str_deref_injective ha (yes.symm ▸ hb)
       exact ⟨hl, hm, walk.visit inserted (fun _ hq => hq) (.inr (.inr ⟨_, _, ca, cb, textEq⟩))⟩
     · simp only [yes, decide_false, bind_ok, Bool.false_eq_true, ↓reduceIte] at h
@@ -910,15 +918,7 @@ theorem fingerprints_expr_denotes_of_arenas {s : parse.Input}
     peel hcall as ⟨err, _ignored⟩
     cases (Prod.mk.inj (Result.ok_injective hcall)).1
   | some view =>
-    unfold scope_backend.Storage.try_view_node at hview
-    simp only [lift, bind_ok] at hview
-    obtain ⟨packed, read, hview⟩ := bind_eq_ok hview
-    cases packed with
-    | none => cases Result.ok_injective hview
-    | some p =>
-      have cell := arenaCell_of_try_get read
-      rw [U32.cast_Usize_val_eq] at cell
-      exact denotesTerm_total_of_arenas hp (hp.terms.store.terms.store.packed.some_lt cell)
+    exact denotesTerm_total_of_arenas hp (try_view_node_packed hview)
 
 /-! ### 3. Per-declaration identical helpers (`identical_constructor`, `identical_type`,
 `identical_block`, `identical_mutual_definitions`) -/
@@ -1664,6 +1664,12 @@ private theorem equal_present_definition {s : parse.Input} {k : Model.K} {g : Re
   cases entry with
   | none => cases present
   | some old =>
+    obtain ⟨hidden, _, h⟩ := bind_eq_ok h
+    cases hidden
+    case true =>
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+    rw [ite_eq_right Bool.false_ne_true] at h
     peel h as ⟨eq, fresh⟩
     peel h as ⟨step, signature⟩
     obtain ⟨same, eq'⟩ := step

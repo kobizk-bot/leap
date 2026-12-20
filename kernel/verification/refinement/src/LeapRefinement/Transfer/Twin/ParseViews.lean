@@ -696,13 +696,13 @@ theorem StdModel.all.i827400028_src
     {own : Option InputId} {q rest : Cursor pureSignature}
     {r : Bool × core.slice.iter.Iter (U32 × Array U8 32#usize)}
     (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Leap.Host.Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_5 self p).eval
-      (Leap.Host.Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_5 self p).entry q =
+    (h : (Leap.Host.Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_4 self p).eval
+      (Leap.Host.Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_4 self p).entry q =
         ok (r, rest)) :
     StdModel.all (core.iter.traits.iterator.IteratorSliceIter (U32 × Array U8 32#usize))
       parse.views.bootstrap.Input.bootstrap_layout_writable.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32ArrayU832Bool
       self p = ok r := by
-  rw [Leap.Host.Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_5.eq_body] at h
+  rw [Leap.Host.Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_4.eq_body] at h
   refine Body.mutual_spec (σ := pureSignature) (I := Unit)
     (In := fun _ => core.slice.iter.Iter (U32 × Array U8 32#usize) ×
       parse.views.bootstrap.Input.bootstrap_layout_writable.closure)
@@ -790,15 +790,15 @@ theorem StdModel.all.i2302669535_src
     {r : Bool × core.iter.adapters.enumerate.Enumerate
       (core.slice.iter.Iter (U32 × Array U8 32#usize))}
     (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Leap.Host.Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_5 self p).eval
-      (Leap.Host.Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_5 self p).entry q =
+    (h : (Leap.Host.Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_4 self p).eval
+      (Leap.Host.Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_4 self p).entry q =
         ok (r, rest)) :
     StdModel.all
       (core.iter.traits.iterator.IteratorEnumerate
         (core.iter.traits.iterator.IteratorSliceIter (U32 × Array U8 32#usize)))
       parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0PairU32ArrayU832Bool
       self p = ok r := by
-  rw [Leap.Host.Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_5.eq_body] at h
+  rw [Leap.Host.Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_4.eq_body] at h
   refine Body.mutual_spec (σ := pureSignature) (I := Unit)
     (In := fun _ => core.iter.adapters.enumerate.Enumerate
       (core.slice.iter.Iter (U32 × Array U8 32#usize)) ×

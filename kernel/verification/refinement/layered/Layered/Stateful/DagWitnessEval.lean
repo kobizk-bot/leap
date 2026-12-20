@@ -128,6 +128,8 @@ public theorem strM_fits : ("M" : String).toUTF8.size ≤ Usize.max := by
   toolchain := witnessToolchainArr
   imports := Slice.from List.nil (by simp)
   partial_axioms := Slice.from List.nil (by simp)
+  expose_all := true
+  expose_private_of := Slice.from List.nil (by simp)
 
 @[expose] public def witnessBytesU8 : List U8 :=
   parse.artifact.wire.MAGIC.val ++
@@ -719,7 +721,8 @@ private theorem ownerMap_begin_2 (om : storage.packed.OwnerMap) :
   rfl
 
 private def viewsMark0 : parse.views.ViewsMark :=
-  { closures := 0#usize, base := 0#usize, repeated := 0#usize, current := none, next_row := 0#u32, blocks := 0#usize }
+  { closures := 0#usize, base := 0#usize, repeated := 0#usize, current := none, next_row := 0#u32, blocks := 0#usize,
+    unexposed_undo := 0#usize, unexposed_len := 0#usize, unexposed_native := 0#usize }
 
 private def viewsTx1 : parse.views.ModuleViews :=
   { witnessViews1 with
@@ -749,7 +752,7 @@ private theorem moduleViews_begin_1 :
       storageMap_begin_1 _ _ _ witnessViews1.copies rfl, bind_ok,
       storageMap_begin_1 _ _ _ witnessViews1.copy_of rfl, bind_ok]
   simp only [witnessViews1, emptyModuleViews, emptyBase, storage.Base.impl.len,
-    alloc.vec.Vec.len, vec_new_val, List.length_nil, bind_ok]
+    alloc.sync.Arc.deref, lift, alloc.vec.Vec.len, vec_new_val, List.length_nil, bind_ok]
   rfl
 
 private theorem moduleViews_begin_2 :
@@ -763,7 +766,7 @@ private theorem moduleViews_begin_2 :
       storageMap_begin_2 _ _ _ witnessViews1.copies, bind_ok,
       storageMap_begin_2 _ _ _ witnessViews1.copy_of, bind_ok]
   simp only [witnessViews1, emptyModuleViews, emptyBase, storage.Base.impl.len,
-    alloc.vec.Vec.len, vec_new_val, List.length_nil, bind_ok]
+    alloc.sync.Arc.deref, lift, alloc.vec.Vec.len, vec_new_val, List.length_nil, bind_ok]
   rfl
 
 private def termsCheckpoint0 : term.TermsCheckpoint :=
@@ -1345,7 +1348,7 @@ private theorem quietEval_refresh_context_empty {p : Nat} {tls : ThreadLocal p}
 private theorem quietEval_enter_module_view {p : Nat} {tls : ThreadLocal p} :
     QuietEval tls
       (Body.Kernel.parse.views.Input.enter_module_view witnessInpCp2 0#u32 strM
-        (Slice.from [] (by simp)) (Slice.from [] (by simp)))
+        (Slice.from [] (by simp)) (Slice.from [] (by simp)) true (Slice.from [] (by simp)))
       (.Ok (), witnessInpOpened) := by
   unfold Body.Kernel.parse.views.Input.enter_module_view
   simp only [witnessInpCp2, witnessInpCp1, witnessInp1M6, witnessInp0,
@@ -1355,6 +1358,7 @@ private theorem quietEval_enter_module_view {p : Nat} {tls : ThreadLocal p} :
   apply QuietEval.bind (QuietEval.lift (v := true) (by
     simp [core.slice.Slice.is_empty]))
   simp only []
+  apply QuietEval.bind (QuietEval.lift (v := Sum.inl ()) rfl)
   apply QuietEval.bind (QuietEval.lift (v := Sum.inl ()) rfl)
   -- native_module_name witnessInpCp2 0#u32 = some strM
   apply QuietEval.bind (a := some strM)
@@ -1384,16 +1388,34 @@ private theorem quietEval_enter_module_view {p : Nat} {tls : ThreadLocal p} :
     apply QuietEval.bind (QuietEval.lift (v := 0#u32) rfl)
     apply QuietEval.bind (QuietEval.lift (v := ({ slice := Slice.from ([] : List (U32 × U32)) (by simp), i := 0 } : core.slice.iter.Iter (U32 × U32))) (by
       simp [SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter]))
-    unfold Body.Kernel.parse.views.ModuleViews.select_partial_axioms_loop0
+    unfold Body.Kernel.parse.views.ModuleViews.select_partial_axioms_loop
     apply QuietEval.ofMutual
     apply MQuietEval.bind (MQuietEval.lift (v := (none, ({ slice := Slice.from ([] : List (U32 × U32)) (by simp), i := 0 } : core.slice.iter.Iter (U32 × U32)))) (by
       simp [core.slice.iter.IteratorSliceIter.next, Slice.len, Slice.from_val]))
     exact MQuietEval.lift rfl
-  -- and_then select_all (empty repeated -> 0 iters)
-  apply QuietEval.bind (a := (core.result.Result.Ok (), (frozenTermsInit, envTx2, viewsEntered)))
+  -- Exposing all bodies with an empty list selects the unmasked view.
+  apply QuietEval.bind (a := (core.result.Result.Ok (), (viewsEntered, true, Slice.from [] (by simp))))
   · unfold Body.Kernel.core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_1
     dsimp only
     unfold Body.Kernel.parse.views.Input.enter_module_view.closure_1.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
+    apply QuietEval.bind
+    · apply QuietEval.bind
+      · apply QuietEval.bind (a := (core.result.Result.Ok (), viewsEntered))
+        · unfold Body.Kernel.parse.views.ModuleViews.select_opaque_mask
+          apply QuietEval.bind (a := core.result.Result.Ok none)
+          · unfold Body.Kernel.parse.views.ModuleViews.opaque_mask
+            apply QuietEval.bind (QuietEval.lift (v := 0#u32) rfl)
+            simp only [↓reduceDIte]
+            exact QuietEval.lift (by simp [core.slice.Slice.is_empty, bind_ok])
+          exact QuietEval.lift rfl
+        · exact QuietEval.lift rfl
+      · exact QuietEval.lift rfl
+    · exact QuietEval.lift rfl
+  -- and_then select_all (empty repeated -> 0 iters)
+  apply QuietEval.bind (a := (core.result.Result.Ok (), (frozenTermsInit, envTx2, viewsEntered)))
+  · unfold Body.Kernel.core.result.Result.and_thenTupleErrorDiagnosticTupleenter_module_viewclosure_2
+    dsimp only
+    unfold Body.Kernel.parse.views.Input.enter_module_view.closure_2.Insts.CoreOpsFunctionFnOnceTupleTupleResultTupleErrorDiagnostic.call_once
     apply QuietEval.bind
     · apply QuietEval.bind
       · apply QuietEval.bind (a := (core.result.Result.Ok (), viewsEntered))
@@ -1442,7 +1464,8 @@ private theorem quietEval_enter_module_view {p : Nat} {tls : ThreadLocal p} :
     unfold parse.views.Input.has_partial_axioms
     simp [viewsEntered, viewsTx2, viewsTx1, witnessViews1, emptyModuleViews,
       alloc.vec.Vec.is_empty]))
-  simp only [Bool.false_eq_true, ↓reduceDIte]
+  simp only [Bool.false_eq_true, ↓reduceDIte, viewsEntered,
+    viewsTx2, viewsTx1, witnessViews1, emptyModuleViews]
   -- refresh_context false = id
   apply QuietEval.bind (quietEval_refresh_context_empty witnessInpOpened
     (quietEval_spelling_empty witnessInpOpened rfl rfl rfl) rfl)
@@ -1671,6 +1694,7 @@ private theorem quietEval_commit_checkpoint_2 {p : Nat} {tls : ThreadLocal p} :
   simp only [witnessCp2, witnessCp1, viewsMark0, core.option.Option.is_none, Option.isNone]
   apply QuietEval.bind (QuietEval.lift (v := true) (by
     simp [parse.views.Input.in_module, witnessInpOpened, viewsEntered, core.option.Option.is_some, Option.isSome]))
+  apply QuietEval.bind (QuietEval.lift (v := (witnessInpOpened, false)) rfl)
   simp only [↓reduceDIte]
   apply QuietEval.bind (a := Sum.inl ())
   · apply QuietEval.bind (a := false)
@@ -1824,6 +1848,7 @@ private theorem quietEval_commit_cp1_with_installed {p : Nat} {tls : ThreadLocal
     simp only [witnessCp1, viewsMark0, core.option.Option.is_none, Option.isNone]
     apply QuietEval.bind (QuietEval.lift (v := false) (by
       simp [parse.views.Input.in_module, inpIn, viewsAfterCp2, core.option.Option.is_some, Option.isSome]))
+    apply QuietEval.bind (QuietEval.lift (v := (inpIn, false)) rfl)
     simp only [Bool.false_eq_true, ↓reduceDIte]
     apply QuietEval.bind (QuietEval.lift (v := Sum.inl ()) rfl)
     apply QuietEval.bind (quietEval_flush_empty inpIn rfl rfl rfl)
@@ -1848,7 +1873,7 @@ private theorem quietEval_commit_cp1_with_installed {p : Nat} {tls : ThreadLocal
       { inpIn with env := envCommitted, names := initIndexMap, levels := initIndexMap, exprs := emptyIndexMap, views := viewsFinal }
     apply QuietEval.bind (QuietEval.lift (v := inpMid) rfl)
     exact QuietEval.lift (by
-      simp only [↓reduceIte,
+      simp only [↓reduceIte, parse.views.ModuleViews.clear_unexposed_undo,
         alloc.vec.Vec.clear, bind_ok]; rfl)
   unfold Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint
   apply QuietEval.bind hcp
@@ -2617,10 +2642,10 @@ private theorem manifest_read_witness :
       Str.Insts.CoreCmpPartialEqStr.eq, core.cmp.PartialEq.ne.default, bind_tc_ok]
   have hrc0 := reader_count_zero witnessTail20 witnessTail20_fits (by change s_dir.length ≤ Usize.max; omega) 36#usize (by decide)
   have hnotlt0 : ¬ ((0#usize : Usize) < 0#usize) := by decide
-  have hmloop : ∀ r i a prov s s1 i2 s2 s3 s4 s5 s6,
-      parse.artifact.manifest.read_loop (Slice.from [] (by simp)) r i a prov 0#usize s s1 i2 s2 s3 s4 s5 s6 =
+  have hmloop : ∀ r i a all prov s s1 i2 s2 s3 s4 s5 s6,
+      parse.artifact.manifest.read_loop (Slice.from [] (by simp)) r i a all prov 0#usize s s1 i2 s2 s3 s4 s5 s6 =
         .ok (.inr (prov, r)) := by
-    intro r i a prov s s1 i2 s2 s3 s4 s5 s6
+    intro r i a all prov s s1 i2 s2 s3 s4 s5 s6
     rw [parse.artifact.manifest.read_loop.eq_def]
     simp only [Slice.len, Slice.from_val, List.length_nil]
     rw [show Usize.ofNatCore 0 _ = 0#usize from rfl]

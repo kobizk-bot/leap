@@ -3,6 +3,9 @@ module
 public import LeapRefinement.Host.Accessors
 public import LeapRefinement.Transfer.Twin.VerifiedInterner
 import LeapRefinement.Transfer.Twin.StorageNodeReplay
+import LeapRefinement.Host.Twin.Bodies.L000_9
+import LeapRefinement.Host.Twin.Bodies.L002_5
+import LeapRefinement.Host.Twin.Bodies.L004_7
 meta import LeapRefinement.Transfer.Derive
 
 /-! Transfer lemmas for the `scope_backend` sources: a returning twin run of one of them on a cursor of legal
@@ -16,6 +19,84 @@ open Leap.Host.Generated (PageRecordKind)
 
 namespace Leap.Host.Transfer
 
+derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.packed_uncached_src
+  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.packed_uncached
+  with "0.0.0"
+
+derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.extra_uncached_src
+  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.extra_uncached
+  with "0.1.0"
+
+derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.level_args_uncached_src
+  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.level_args_uncached
+  with "0.2.0"
+
+derive_transfer_source Leap.Host.Transfer.scope_backend.Storage.wide_masks_uncached_src
+  from Leap.Host.Twin.Body.Kernel.scope_backend.Storage.wide_masks_uncached
+  with "0.3.0"
+
+/-- A returning twin run of `Storage::packed_uncached` is the source's uncached read of `packed`. -/
+private theorem packed_uncached_wf {own : Option InputId} {self : scope_backend.Storage} {i : Usize}
+    {q rest : Cursor pureSignature} {r : scope_backend.PackedNode}
+    (hw : ArenaWF self.packed)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.packed_uncached self i).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.packed_uncached self i).entry q = ok (r, rest)) :
+    scope_backend.Storage.packed_uncached self i = ok r :=
+  scope_backend.Storage.packed_uncached_src hw.base hq h
+
+/-- A returning twin run of `Storage::try_packed_uncached` is the source's bounded uncached read of `packed`. -/
+theorem scope_backend.Storage.try_packed_uncached_src {own : Option InputId} {self : scope_backend.Storage}
+    {i : Usize} {q rest : Cursor pureSignature} {r : Option scope_backend.PackedNode}
+    (hw : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord self.packed.base)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.try_packed_uncached self i).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.try_packed_uncached self i).entry q = ok (r, rest)) :
+    scope_backend.Storage.try_packed_uncached self i = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.try_packed_uncached.eq_body] at h
+  unfold scope_backend.Storage.try_packed_uncached
+  obtain ⟨i1, hi1, h⟩ := body_bind_lift_ok h
+  rw [hi1, bind_ok]
+  by_cases hge : i ≥ i1
+  · replace h := (body_dite_pos hge).symm.trans h
+    simp only [hge, ↓reduceIte]
+    exact (body_lift_ok h).1
+  · replace h := (body_dite_neg hge).symm.trans h
+    simp only [hge, ↓reduceIte]
+    obtain ⟨er, mid, her, h⟩ := body_bind_ok h
+    erw [arena_get_uncached_transfer .PackedNode hw hq her, bind_ok]
+    exact (body_lift_ok h).1
+
+/-- A returning twin run of `Storage::extra_uncached` is the source's uncached read of `extra`. -/
+private theorem extra_uncached_wf {own : Option InputId} {self : scope_backend.Storage} {i : Usize}
+    {q rest : Cursor pureSignature} {r : Array U32 2#usize}
+    (hw : ArenaWF self.extra)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.extra_uncached self i).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.extra_uncached self i).entry q = ok (r, rest)) :
+    scope_backend.Storage.extra_uncached self i = ok r :=
+  scope_backend.Storage.extra_uncached_src hw.base hq h
+
+/-- A returning twin run of `Storage::level_args_uncached` is the source's uncached read of `level_args`. -/
+private theorem level_args_uncached_wf {own : Option InputId} {self : scope_backend.Storage}
+    {i : Usize} {q rest : Cursor pureSignature} {r : U32}
+    (hw : ArenaWF self.level_args)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.level_args_uncached self i).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.level_args_uncached self i).entry q = ok (r, rest)) :
+    scope_backend.Storage.level_args_uncached self i = ok r :=
+  scope_backend.Storage.level_args_uncached_src hw.base hq h
+
+/-- A returning twin run of `Storage::wide_masks_uncached` is the source's uncached read of `wide_masks`. -/
+private theorem wide_masks_uncached_wf {own : Option InputId} {self : scope_backend.Storage}
+    {i : Usize} {q rest : Cursor pureSignature} {r : U64}
+    (hw : ArenaWF self.wide_masks)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.wide_masks_uncached self i).eval
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.wide_masks_uncached self i).entry q = ok (r, rest)) :
+    scope_backend.Storage.wide_masks_uncached self i = ok r :=
+  scope_backend.Storage.wide_masks_uncached_src hw.base hq h
+
 /-- A returning twin run of `Storage::extra_pair` is the source's read of the extra arena. -/
 theorem scope_backend.Storage.extra_pair_src {own : Option InputId} {self : scope_backend.Storage} {idx : U32}
     {q rest : Cursor pureSignature} {r : Array U32 2#usize}
@@ -28,7 +109,7 @@ theorem scope_backend.Storage.extra_pair_src {own : Option InputId} {self : scop
   unfold scope_backend.Storage.extra_pair
   obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
   rw [hi, bind_ok]
-  exact arena_index_transfer .ArrayU322 hw.base hq h
+  exact extra_uncached_wf hw hq h
 
 /-- A returning twin run of `Storage::packed_ref` is the source's read of the packed arena. -/
 theorem scope_backend.Storage.packed_ref_src {own : Option InputId} {self : scope_backend.Storage} {e : U32}
@@ -42,7 +123,7 @@ theorem scope_backend.Storage.packed_ref_src {own : Option InputId} {self : scop
   unfold scope_backend.Storage.packed_ref
   obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
   rw [hi, bind_ok]
-  exact arena_index_transfer .PackedNode hw.base hq h
+  exact packed_uncached_wf hw hq h
 
 /-- A returning twin run of the `Storage::view_packed` closure's `call_once` is the source's read of the extra
 arena. -/
@@ -61,7 +142,7 @@ theorem scope_backend.Storage.view_packed.closure.Insts.CoreOpsFunctionFnOnceTup
   unfold scope_backend.Storage.view_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
   obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
   rw [hi, bind_ok]
-  exact arena_index_transfer .ArrayU322 hw.base hq h
+  exact extra_uncached_wf hw hq h
 
 /-- A returning twin run of `Storage::str_literal_at` is the source's read of the string arena. -/
 theorem scope_backend.Storage.str_literal_at_src {own : Option InputId} {self : scope_backend.Storage} {idx : U32}
@@ -97,7 +178,7 @@ theorem scope_backend.Storage.mask_from_packed_src {own : Option InputId} {self 
   cases mt <;> dsimp only at h ⊢
   · exact (body_lift_ok h).1
   · exact (body_lift_ok h).1
-  · exact arena_index_transfer .U64 hw.base hq h
+  · exact wide_masks_uncached_wf hw hq h
   · exact (body_lift_ok h).1
 
 /-- A returning twin run of `Storage::loose_from_packed` is the source's loose bound for the node. -/
@@ -116,7 +197,7 @@ theorem scope_backend.Storage.loose_from_packed_src {own : Option InputId} {self
   · exact (body_lift_ok h).1
   · exact (body_lift_ok h).1
   · exact (body_lift_ok h).1
-  · exact arena_index_transfer .U64 hw.base hq h
+  · exact wide_masks_uncached_wf hw hq h
 
 /-- A returning twin run of the `Storage::level_args_at` loop is the source loop's result, for a well-formed level
 argument arena. -/
@@ -146,9 +227,8 @@ theorem scope_backend.Storage.level_args_at_loop_src {own : Option InputId} {s :
     obtain ⟨o1, ho1, hrun⟩ := bind_lift_ok hrun
     obtain ⟨i2, hi2, hrun⟩ := bind_lift_ok hrun
     obtain ⟨v, mid1, hv, hrun⟩ := bind_body_ok hrun
-    have hv' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-        U32.Insts.Leap_kernelStoragePageRecord s'.level_args i2 = ok v :=
-      arena_index_transfer .U32 hw'.base hq' hv
+    have hv' : scope_backend.Storage.level_args_uncached s' i2 = ok v :=
+      level_args_uncached_wf hw' hq' hv
     obtain ⟨pre, hpre⟩ := body_prefix _ _ hv
     have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hpre ▸ hq')
     obtain ⟨o2, ho2, hrun⟩ := bind_lift_ok hrun
@@ -171,9 +251,8 @@ theorem scope_backend.Storage.level_args_at_src {own : Option InputId} {self : s
   rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.level_args_at.eq_body] at h
   unfold scope_backend.Storage.level_args_at
   obtain ⟨v, mid, hv, h⟩ := body_bind_ok h
-  have hv' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-      U32.Insts.Leap_kernelStoragePageRecord self.level_args off = ok v :=
-    arena_index_transfer .U32 hw.base hq hv
+  have hv' : scope_backend.Storage.level_args_uncached self off = ok v :=
+    level_args_uncached_wf hw hq hv
   obtain ⟨pre, hpre⟩ := body_prefix _ _ hv
   have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hpre ▸ hq)
   rw [hv', bind_ok]
@@ -196,9 +275,8 @@ theorem scope_backend.Storage.mask_at_src {own : Option InputId} {self : scope_b
   obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
   rw [hi, bind_ok]
   obtain ⟨pn, mid, hp, h⟩ := body_bind_ok h
-  have hp' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord self.packed i = ok pn :=
-    arena_index_transfer .PackedNode hw.base hq hp
+  have hp' : scope_backend.Storage.packed_uncached self i = ok pn :=
+    packed_uncached_wf hw hq hp
   obtain ⟨pre, hpre⟩ := body_prefix _ _ hp
   have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hpre ▸ hq)
   rw [hp', bind_ok]
@@ -236,9 +314,8 @@ theorem scope_backend.Storage.const_universe_args_src {own : Option InputId} {se
   obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
   rw [hi, bind_ok]
   obtain ⟨pn, mid, hp, h⟩ := body_bind_ok h
-  have hp' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord self.packed i = ok pn :=
-    arena_index_transfer .PackedNode hw.base hq hp
+  have hp' : scope_backend.Storage.packed_uncached self i = ok pn :=
+    packed_uncached_wf hw hq hp
   obtain ⟨pre, hpre⟩ := body_prefix _ _ hp
   have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hpre ▸ hq)
   rw [hp', bind_ok]
@@ -253,7 +330,7 @@ theorem scope_backend.Storage.view_packed_src {own : Option InputId} {self : sco
       (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.view_packed self p).entry q = ok (r, rest)) :
     scope_backend.Storage.view_packed self p = ok r := by
   rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.view_packed.eq_body] at h
-  simp only [Leap.Host.Twin.Body.Kernel.scope_backend.PackedNode.decode_view.i2288779563.LeapRefinement.Host.Twin.Bodies.L001_7]
+  simp only [Leap.Host.Twin.Body.Kernel.scope_backend.PackedNode.decode_view.i2288779563.LeapRefinement.Host.Twin.Bodies.L002_5]
     at h
   unfold scope_backend.Storage.view_packed scope_backend.PackedNode.decode_view
   obtain ⟨pa, pb, pu, kind, flags, rng⟩ := p
@@ -296,9 +373,8 @@ theorem scope_backend.Storage.view_node_src {own : Option InputId} {self : scope
   obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
   rw [hi, bind_ok]
   obtain ⟨pn, mid, hp, h⟩ := body_bind_ok h
-  have hp' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord self.packed i = ok pn :=
-    arena_index_transfer .PackedNode hw.base hq hp
+  have hp' : scope_backend.Storage.packed_uncached self i = ok pn :=
+    packed_uncached_wf hw hq hp
   obtain ⟨pre, hpre⟩ := body_prefix _ _ hp
   have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hpre ▸ hq)
   rw [hp', bind_ok]
@@ -316,7 +392,7 @@ theorem scope_backend.Storage.extra_at_slow_src {own : Option InputId} {self : s
   unfold scope_backend.Storage.extra_at_slow
   obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
   rw [hi, bind_ok]
-  exact arena_index_transfer .ArrayU322 hw.base hq h
+  exact extra_uncached_wf hw hq h
 
 /-- A returning twin run of `Storage::packed_ref_slow` is the source's read of the packed arena. -/
 theorem scope_backend.Storage.packed_ref_slow_src {own : Option InputId} {self : scope_backend.Storage}
@@ -330,7 +406,7 @@ theorem scope_backend.Storage.packed_ref_slow_src {own : Option InputId} {self :
   unfold scope_backend.Storage.packed_ref_slow
   obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
   rw [hi, bind_ok]
-  exact arena_index_transfer .PackedNode hw.base hq h
+  exact packed_uncached_wf hw hq h
 
 /-- A returning twin run of `Storage::short_bound_at` is the source's loose bound for the node. -/
 theorem scope_backend.Storage.short_bound_at_src {own : Option InputId} {self : scope_backend.Storage}
@@ -345,9 +421,8 @@ theorem scope_backend.Storage.short_bound_at_src {own : Option InputId} {self : 
   obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
   rw [hi, bind_ok]
   obtain ⟨pn, mid, hp, h⟩ := body_bind_ok h
-  have hp' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord self.packed i = ok pn :=
-    arena_index_transfer .PackedNode hw.base hq hp
+  have hp' : scope_backend.Storage.packed_uncached self i = ok pn :=
+    packed_uncached_wf hw hq hp
   rw [hp', bind_ok]
   exact (body_lift_ok h).1
 
@@ -368,7 +443,7 @@ theorem scope_backend.Storage.unpack_packed.closure.Insts.CoreOpsFunctionFnOnceT
   unfold scope_backend.Storage.unpack_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
   obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
   rw [hi, bind_ok]
-  exact arena_index_transfer .ArrayU322 hw.base hq h
+  exact extra_uncached_wf hw hq h
 
 /-- A returning twin run of the `Storage::fingerprint_packed` loop is the source loop's hash. -/
 theorem scope_backend.Storage.fingerprint_packed_loop0_src {own : Option InputId}
@@ -396,9 +471,8 @@ theorem scope_backend.Storage.fingerprint_packed_loop0_src {own : Option InputId
     obtain ⟨i1, hi1, hrun⟩ := bind_lift_ok hrun
     obtain ⟨i2, hi2, hrun⟩ := bind_lift_ok hrun
     obtain ⟨v, mid1, hv, hrun⟩ := bind_body_ok hrun
-    have hv' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-        U32.Insts.Leap_kernelStoragePageRecord s'.level_args i2 = ok v :=
-      arena_index_transfer .U32 hw'.base hq' hv
+    have hv' : scope_backend.Storage.level_args_uncached s' i2 = ok v :=
+      level_args_uncached_wf hw' hq' hv
     obtain ⟨pre, hpre⟩ := body_prefix _ _ hv
     have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hpre ▸ hq')
     obtain ⟨i4, hi4, hrun⟩ := bind_lift_ok hrun
@@ -436,17 +510,15 @@ theorem scope_backend.Storage.nodes_equal_loop_src {own : Option InputId} {s : s
     obtain ⟨i1, hi1, hrun⟩ := bind_lift_ok hrun
     obtain ⟨i2, hi2, hrun⟩ := bind_lift_ok hrun
     obtain ⟨v1, mid1, hv1, hrun⟩ := bind_body_ok hrun
-    have hv1' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-        U32.Insts.Leap_kernelStoragePageRecord s'.level_args i2 = ok v1 :=
-      arena_index_transfer .U32 hw'.base hq' hv1
+    have hv1' : scope_backend.Storage.level_args_uncached s' i2 = ok v1 :=
+      level_args_uncached_wf hw' hq' hv1
     obtain ⟨pre1, hpre1⟩ := body_prefix _ _ hv1
     have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hpre1 ▸ hq')
     obtain ⟨i4, hi4, hrun⟩ := bind_lift_ok hrun
     obtain ⟨i5, hi5, hrun⟩ := bind_lift_ok hrun
     obtain ⟨v2, mid2, hv2, hrun⟩ := bind_body_ok hrun
-    have hv2' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-        U32.Insts.Leap_kernelStoragePageRecord s'.level_args i5 = ok v2 :=
-      arena_index_transfer .U32 hw'.base hq1 hv2
+    have hv2' : scope_backend.Storage.level_args_uncached s' i5 = ok v2 :=
+      level_args_uncached_wf hw' hq1 hv2
     obtain ⟨pre2, hpre2⟩ := body_prefix _ _ hv2
     have hq2 : AllReplies (LegalReply pureClosures own) mid2 := allReplies_suffix (hpre2 ▸ hq1)
     simp only [hi1, hi2, hv1', hi4, hi5, hv2', bind_ok]
@@ -549,9 +621,8 @@ theorem scope_backend.Storage.same_packed_loop_src {own : Option InputId} {s : s
     obtain ⟨i1, hi1, hrun⟩ := bind_lift_ok hrun
     obtain ⟨i2, hi2, hrun⟩ := bind_lift_ok hrun
     obtain ⟨v, mid1, hv, hrun⟩ := bind_body_ok hrun
-    have hv' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-        U32.Insts.Leap_kernelStoragePageRecord s'.level_args i2 = ok v :=
-      arena_index_transfer .U32 hw'.base hq' hv
+    have hv' : scope_backend.Storage.level_args_uncached s' i2 = ok v :=
+      level_args_uncached_wf hw' hq' hv
     obtain ⟨pre, hpre⟩ := body_prefix _ _ hv
     have hq1 : AllReplies (LegalReply pureClosures own) mid1 := allReplies_suffix (hpre ▸ hq')
     obtain ⟨u, hu, hrun⟩ := bind_lift_ok hrun
@@ -609,7 +680,7 @@ theorem scope_backend.Storage.unpack_packed_src {own : Option InputId} {self : s
     scope_backend.Storage.unpack_packed self p = ok r := by
   rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.unpack_packed.eq_body] at h
   obtain ⟨pa, pb, pu, kind, flags, rng⟩ := p
-  simp only [Leap.Host.Twin.Body.Kernel.scope_backend.PackedNode.decode_view.i3403169984.LeapRefinement.Host.Twin.Bodies.L003_7]
+  simp only [Leap.Host.Twin.Body.Kernel.scope_backend.PackedNode.decode_view.i3403169984.LeapRefinement.Host.Twin.Bodies.L004_7]
     at h
   unfold scope_backend.Storage.unpack_packed scope_backend.PackedNode.decode_view
   cases kind <;> dsimp only at h ⊢
@@ -715,9 +786,8 @@ theorem scope_backend.Storage.unpack_src {own : Option InputId} {self : scope_ba
   obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
   rw [hi, bind_ok]
   obtain ⟨pn, mid, hp, h⟩ := body_bind_ok h
-  have hp' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord self.packed i = ok pn :=
-    arena_index_transfer .PackedNode hwp.base hq hp
+  have hp' : scope_backend.Storage.packed_uncached self i = ok pn :=
+    packed_uncached_wf hwp hq hp
   obtain ⟨pre, hpre⟩ := body_prefix _ _ hp
   have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hpre ▸ hq)
   rw [hp', bind_ok]
@@ -843,9 +913,8 @@ theorem scope_backend.Storage.free_bound_lookup_src {own : Option InputId} {self
   nth_rewrite 1 [hi]
   rw [bind_ok]
   obtain ⟨o, mid, ho, h⟩ := body_bind_ok h
-  have ho' : verified_arena.Arena.try_get
-      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord self.packed i = ok o :=
-    arena_try_get_transfer .PackedNode hw.base hq ho
+  have ho' : scope_backend.Storage.try_packed_uncached self i = ok o :=
+    scope_backend.Storage.try_packed_uncached_src hw.base hq ho
   obtain ⟨pre, hpre⟩ := body_prefix _ _ ho
   have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hpre ▸ hq)
   rw [ho', bind_ok]
@@ -913,17 +982,15 @@ theorem scope_backend.Storage.meta_slow_src {own : Option InputId} {self : scope
       obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
       rw [hi, bind_ok]
       obtain ⟨v, mid, hv, h⟩ := body_bind_ok h
-      have hv' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-          U64.Insts.Leap_kernelStoragePageRecord self.wide_masks idx = ok v :=
-        arena_index_transfer (t := .U64) (a := self.wide_masks) (i := idx) hwm.base hq hv
+      have hv' : scope_backend.Storage.wide_masks_uncached self idx = ok v :=
+        wide_masks_uncached_wf hwm hq hv
       rw [hv', bind_ok]
       exact (body_lift_ok h).1
     | WideBound idx =>
       dsimp only at h ⊢
       obtain ⟨v, mid, hv, h⟩ := body_bind_ok h
-      have hv' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-          U64.Insts.Leap_kernelStoragePageRecord self.wide_masks idx = ok v :=
-        arena_index_transfer (t := .U64) (a := self.wide_masks) (i := idx) hwm.base hq hv
+      have hv' : scope_backend.Storage.wide_masks_uncached self idx = ok v :=
+        wide_masks_uncached_wf hwm hq hv
       rw [hv', bind_ok]
       exact (body_lift_ok h).1
   · rw [dite_eq_right hsat] at h
@@ -949,17 +1016,15 @@ theorem scope_backend.Storage.meta_slow_src {own : Option InputId} {self : scope
       obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
       rw [hi, bind_ok]
       obtain ⟨v, mid2, hv, h⟩ := body_bind_ok h
-      have hv' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-          U64.Insts.Leap_kernelStoragePageRecord self.wide_masks idx = ok v :=
-        arena_index_transfer (t := .U64) (a := self.wide_masks) (i := idx) hwm.base hq1 hv
+      have hv' : scope_backend.Storage.wide_masks_uncached self idx = ok v :=
+        wide_masks_uncached_wf hwm hq1 hv
       rw [hv', bind_ok]
       exact (body_lift_ok h).1
     | WideBound idx =>
       dsimp only at h ⊢
       obtain ⟨v, mid2, hv, h⟩ := body_bind_ok h
-      have hv' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-          U64.Insts.Leap_kernelStoragePageRecord self.wide_masks idx = ok v :=
-        arena_index_transfer (t := .U64) (a := self.wide_masks) (i := idx) hwm.base hq1 hv
+      have hv' : scope_backend.Storage.wide_masks_uncached self idx = ok v :=
+        wide_masks_uncached_wf hwm hq1 hv
       rw [hv', bind_ok]
       exact (body_lift_ok h).1
 
@@ -995,17 +1060,17 @@ theorem scope_backend.Storage.meta_from_packed_src {own : Option InputId} {self 
     exact scope_backend.Storage.meta_slow_src hwp hwfb hwm hq h
 
 /-- The `try_view_node` closure's `call_once` is `view_packed`. -/
-theorem scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once_src
+theorem scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeNodeView.call_once_src
     {own : Option InputId} {c : scope_backend.Storage.try_view_node.closure} {p : scope_backend.PackedNode}
     {q rest : Cursor pureSignature} {r : scope_backend.NodeView}
     (hw : ArenaWF c.extra)
     (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once
+    (h : (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeNodeView.call_once
         c p).eval
-      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once
+      (Leap.Host.Twin.Body.Kernel.scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeNodeView.call_once
         c p).entry q = ok (r, rest)) :
-    scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once c p = ok r := by
-  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PackedNodeNodeView.call_once.eq_body]
+    scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeNodeView.call_once c p = ok r := by
+  rw [Leap.Host.Twin.Body.Kernel.scope_backend.Storage.try_view_node.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeNodeView.call_once.eq_body]
     at h
   exact scope_backend.Storage.view_packed_src hw hq h
 
@@ -1052,9 +1117,8 @@ theorem scope_backend.Storage.meta_at_src {own : Option InputId} {self : scope_b
   obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
   rw [hi, bind_ok]
   obtain ⟨pn, mid, hp, h⟩ := body_bind_ok h
-  have hp' : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord self.packed i = ok pn :=
-    arena_index_transfer .PackedNode hwp.base hq hp
+  have hp' : scope_backend.Storage.packed_uncached self i = ok pn :=
+    packed_uncached_wf hwp hq hp
   obtain ⟨pre, hpre⟩ := body_prefix _ _ hp
   have hq1 : AllReplies (LegalReply pureClosures own) mid := allReplies_suffix (hpre ▸ hq)
   rw [hp', bind_ok]
@@ -1141,7 +1205,7 @@ theorem scope_backend.StorageView.decode_view_src {own : Option InputId} {self :
       (Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.decode_view self p).entry q = ok (r, rest)) :
     scope_backend.StorageView.decode_view self p = ok r := by
   rw [Leap.Host.Twin.Body.Kernel.scope_backend.StorageView.decode_view.eq_body] at h
-  simp only [Leap.Host.Twin.Body.Kernel.scope_backend.PackedNode.decode_view.i1621744803.LeapRefinement.Host.Twin.Bodies.L003_7]
+  simp only [Leap.Host.Twin.Body.Kernel.scope_backend.PackedNode.decode_view.i1621744803.LeapRefinement.Host.Twin.Bodies.L004_7]
     at h
   unfold scope_backend.StorageView.decode_view scope_backend.PackedNode.decode_view
   obtain ⟨pa, pb, pu, kind, flags, rng⟩ := p
@@ -1243,9 +1307,8 @@ theorem scope_backend.Storage.fingerprint_packed_src {self : scope_backend.Stora
   unfold Kernel.scope_backend.Storage.fingerprint_packed
   obtain ⟨index, indexEq, h⟩ := body_bind_lift_ok h
   obtain ⟨node, afterNode, nodeRun, h⟩ := body_bind_ok h
-  have nodeEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord self.packed index = ok node :=
-    arena_index_transfer .PackedNode hpacked.base hq nodeRun
+  have nodeEq : scope_backend.Storage.packed_uncached self index = ok node :=
+    packed_uncached_wf hpacked hq nodeRun
   obtain ⟨_, nodePrefix⟩ := body_prefix _ _ nodeRun
   have legalNode := allReplies_suffix (nodePrefix ▸ hq)
   rw [indexEq, bind_ok, nodeEq, bind_ok]
@@ -1262,22 +1325,19 @@ theorem scope_backend.Storage.fingerprint_packed_src {self : scope_backend.Stora
     | Empty | Single _ => exact (body_lift_ok h).1
     | Pooled offset =>
       obtain ⟨count, afterCount, countRun, h⟩ := body_bind_ok h
-      have countEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-          U32.Insts.Leap_kernelStoragePageRecord self.level_args offset = ok count :=
-        arena_index_transfer .U32 hlevels.base legalNode countRun
+      have countEq : scope_backend.Storage.level_args_uncached self offset = ok count :=
+        level_args_uncached_wf hlevels legalNode countRun
       obtain ⟨_, countPrefix⟩ := body_prefix _ _ countRun
       have legalCount := allReplies_suffix (countPrefix ▸ legalNode)
       obtain ⟨length, lengthEq, h⟩ := body_bind_lift_ok h
-      change Std.bind (verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-        U32.Insts.Leap_kernelStoragePageRecord self.level_args offset) _ = Result.ok r
+      change Std.bind (scope_backend.Storage.level_args_uncached self offset) _ = Result.ok r
       rw [countEq, bind_ok, lengthEq, bind_ok]
       exact scope_backend.Storage.fingerprint_packed_loop0_src hlevels legalCount h
   | Let | Proj =>
     obtain ⟨offset, offsetEq, h⟩ := body_bind_lift_ok h
     obtain ⟨pair, _, pairRun, h⟩ := body_bind_ok h
-    have pairEq : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-        ArrayU322.Insts.Leap_kernelStoragePageRecord self.extra offset = ok pair :=
-      arena_index_transfer .ArrayU322 hextra.base legalNode pairRun
+    have pairEq : scope_backend.Storage.extra_uncached self offset = ok pair :=
+      extra_uncached_wf hextra legalNode pairRun
     change Std.bind (lift (UScalar.cast .Usize node.b)) _ = Result.ok r
     rw [offsetEq, bind_ok, pairEq, bind_ok]
     exact (body_lift_ok h).1
@@ -1322,9 +1382,8 @@ theorem scope_backend.Storage.free_variable_src {own : Option InputId} {self : s
   | some index =>
     obtain ⟨offset, offsetEq, offsetRun⟩ := body_bind_lift_ok checked
     obtain ⟨node, _, nodeRun, checkRun⟩ := body_bind_ok offsetRun
-    have nodeEq : verified_arena.Arena.try_get
-        scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord self.packed offset = ok node :=
-      arena_try_get_transfer .PackedNode hw.base hq nodeRun
+    have nodeEq : scope_backend.Storage.try_packed_uncached self offset = ok node :=
+      scope_backend.Storage.try_packed_uncached_src hw.base hq nodeRun
     dsimp only
     rw [offsetEq, bind_ok, nodeEq, bind_ok]
     have checkEq := (body_lift_ok checkRun).1
@@ -1396,7 +1455,11 @@ private theorem same_packed_const : SamePackedCase .Const := by
     | Empty | Single _ => exact (body_lift_ok select).1
     | Pooled offset =>
       dsimp only at select ⊢
-      packed_read count .U32 hlevels
+      obtain ⟨count, mid, read, select⟩ := body_bind_ok select
+      have source := level_args_uncached_wf hlevels legal read
+      erw [source, bind_ok]
+      obtain ⟨_, pre⟩ := body_prefix _ _ read
+      replace legal := allReplies_suffix (pre ▸ legal)
       packed_lift len
       by_cases wrongLen : (len != args.len) = true
       · rw [ite_eq_left wrongLen]
@@ -1423,7 +1486,11 @@ private theorem same_packed_let : SamePackedCase .Let := by
     · rw [ite_eq_left sameType]
       replace select := (body_dite_pos sameType).symm.trans select
       packed_lift offset
-      packed_read parts .ArrayU322 hextra
+      obtain ⟨parts, mid, read, select⟩ := body_bind_ok select
+      have source := extra_uncached_wf hextra legal read
+      erw [source, bind_ok]
+      obtain ⟨_, pre⟩ := body_prefix _ _ read
+      replace legal := allReplies_suffix (pre ▸ legal)
       exact (body_lift_ok select).1
     · rw [ite_eq_right sameType]
       exact (body_lift_ok ((body_dite_neg sameType).symm.trans select)).1
@@ -1435,7 +1502,11 @@ private theorem same_packed_proj : SamePackedCase .Proj := by
     · rw [ite_eq_left sameSubject]
       replace select := (body_dite_pos sameSubject).symm.trans select
       packed_lift offset
-      packed_read parts .ArrayU322 hextra
+      obtain ⟨parts, mid, read, select⟩ := body_bind_ok select
+      have source := extra_uncached_wf hextra legal read
+      erw [source, bind_ok]
+      obtain ⟨_, pre⟩ := body_prefix _ _ read
+      replace legal := allReplies_suffix (pre ▸ legal)
       exact (body_lift_ok select).1
     · rw [ite_eq_right sameSubject]
       exact (body_lift_ok ((body_dite_neg sameSubject).symm.trans select)).1
@@ -1492,9 +1563,8 @@ theorem scope_backend.Storage.matches_hint_src {s : scope_backend.Storage}
   obtain ⟨offset, castRun, run⟩ := body_bind_lift_ok run
   rw [castRun, bind_ok]
   obtain ⟨cell, mid, read, run⟩ := body_bind_ok run
-  have cellEq : verified_arena.Arena.try_get
-      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.packed offset = ok cell :=
-    arena_try_get_transfer .PackedNode hpacked.base legal read
+  have cellEq : scope_backend.Storage.try_packed_uncached s offset = ok cell :=
+    scope_backend.Storage.try_packed_uncached_src hpacked.base legal read
   rw [cellEq, bind_ok]
   cases cell with
   | none => exact (body_lift_ok run).1
@@ -1541,16 +1611,14 @@ theorem scope_backend.Storage.find_hinted_loop0_loop0_src
     dsimp! (config := {zeta := true, iota := true, proj := true}) only at step ⊢
     obtain ⟨offset, castEq, step⟩ := bind_lift_ok step
     rw [castEq, bind_ok]
-    obtain ⟨packed, mid, read, step⟩ := bind_body_ok step
-    erw [arena_try_get_transfer .PackedNode hpacked.base legal read, bind_ok]
-    obtain ⟨_, pre⟩ := body_prefix _ _ read
-    replace legal := allReplies_suffix (pre ▸ legal)
-    by_cases empty : core.option.Option.is_none packed = true
-    · rw [ite_eq_left empty]
-      replace step := (evalWith_dite_pos empty).symm.trans step
+    obtain ⟨len, lenEq, step⟩ := bind_lift_ok step
+    rw [lenEq, bind_ok]
+    by_cases hge : offset ≥ len
+    · rw [ite_eq_left hge]
+      replace step := (evalWith_dite_pos hge).symm.trans step
       exact ih () (next, s, hash, node, leaf) _ _ _ (MBody.evalWith_call_ok step) rfl legal
-    rw [ite_eq_right empty]
-    replace step := (evalWith_dite_neg empty).symm.trans step
+    rw [ite_eq_right hge]
+    replace step := (evalWith_dite_neg hge).symm.trans step
     obtain ⟨fingerprint, mid, read, step⟩ := bind_body_ok step
     rw [scope_backend.Storage.fingerprint_packed_src hpacked hextra hlevels hnats hstrs legal read, bind_ok]
     obtain ⟨_, pre⟩ := body_prefix _ _ read
@@ -1596,6 +1664,10 @@ local elab "inline_agreement" : tactic => do
         evalTactic (← `(tactic| exact PrefixAgreement.lift))
       else if head == `Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_slow then
         evalTactic (← `(tactic| exact scope_backend.Storage.free_slow_flat_src.agreement freeWF.base))
+      else if head == `Leap.Host.Twin.Body.Kernel.scope_backend.Storage.packed_uncached then
+        evalTactic (← `(tactic| exact scope_backend.Storage.packed_uncached_src.agreement packedWF.base))
+      else if head == `Leap.Host.Twin.Body.Kernel.scope_backend.Storage.wide_masks_uncached then
+        evalTactic (← `(tactic| exact scope_backend.Storage.wide_masks_uncached_src.agreement maskWF.base))
       else if (`Leap.Host.Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i3351357094).isPrefixOf head then
         evalTactic (← `(tactic| exact verified_arena.Arena.index_packed_L000_9_encode_src.agreement packedWF.base))
       else if (`Leap.Host.Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i1430974719).isPrefixOf head then

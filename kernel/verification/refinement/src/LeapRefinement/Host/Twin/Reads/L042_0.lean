@@ -3,16 +3,13 @@ module
 
 public import LeapRefinement.Host.Twin.Bodies.L042_0
 public import LeapRefinement.Host.ReadsWithin
-public import LeapRefinement.Host.Twin.Reads.L001_3
-public import LeapRefinement.Host.Twin.Reads.L005_0
-public import LeapRefinement.Host.Twin.Reads.L009_0
-public import LeapRefinement.Host.Twin.Reads.L010_0
+public import LeapRefinement.Host.Twin.Reads.L034_0
 public import LeapRefinement.Host.Twin.Reads.L041_0
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L042_0 Kernel.inductive.add_typed_loop0
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L042_0 Kernel.parse.Input.flush_with_order
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L042_0 Kernel.inductive.check_block
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L042_0 Kernel.parse.Input.check_queued_with_order
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L042_0

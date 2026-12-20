@@ -47,7 +47,7 @@ impl<C: Core> Elab<C> {
                 to_compile.push(self.suffixed(ctor, &["_override"]));
             }
             for &f in fields {
-                if !self.extern_decls.contains(&f) {
+                if !self.command.extern_decls.contains(&f) {
                     to_compile.push(self.suffixed(f, &["_override"]));
                 }
             }
@@ -409,7 +409,7 @@ impl<C: Core> Elab<C> {
             let x_impl = self.m.push_local(x, x_ty, None, BI::Default, false);
             for (k, &cfn) in cx.comp_fields.iter().enumerate() {
                 let cf = cx.comp_field_vars[k];
-                if self.extern_decls.contains(&cfn) {
+                if self.command.extern_decls.contains(&cfn) {
                     self.compile_later(&[cfn]);
                     continue;
                 }

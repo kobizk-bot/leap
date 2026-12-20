@@ -8,16 +8,16 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_7 Kernel.parse.views.Input.visible_constant
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_7 Kernel.parse.views.ModuleViews.add_module_loop
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_7 Kernel.parse.views.ModuleViews.includes
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_7 Kernel.parse.views.ModuleViews.name_precedes
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_7 Kernel.parse.views.ModuleViews.register
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_7 Kernel.parse.views.ModuleViews.remove_last_module
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_7 Kernel.parse.views.ModuleViews.resolve_owner_decl
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_7 Kernel.parse.views.ModuleViews.share
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_7 Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32ArrayU832Bool.call_mut
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_7 Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0PairU32ArrayU832Bool.call_mut
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_7 Kernel.parse.views.bootstrap.Input.restore_bootstrap_copy
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_7 Kernel.scope_backend.FrozenStorage.renew_pages
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_7 Kernel.scope_backend.FrozenStorage.shared_page_bytes
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_7 Kernel.scope_backend.Storage.extra_uncached
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L000_7

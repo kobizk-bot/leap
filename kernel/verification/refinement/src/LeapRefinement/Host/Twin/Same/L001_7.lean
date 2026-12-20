@@ -4,10 +4,6 @@ module
 public import LeapRefinement.Host.Twin.Bodies.L001_7
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
-public import LeapRefinement.Host.Twin.Same.L000_1
-public import LeapRefinement.Host.Twin.Same.L000_10
-public import LeapRefinement.Host.Twin.Same.L000_11
-public import LeapRefinement.Host.Twin.Same.L000_12
 public import LeapRefinement.Host.Twin.Same.L000_7
 public import LeapRefinement.Host.Twin.Same.L000_8
 public import LeapRefinement.Host.Twin.Same.L000_9
@@ -16,16 +12,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.scope_backend.Storage.view_packed
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.scope_backend.StorageView.extra_at
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.scope_backend.StorageView.packed_ref
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.scope_backend.Storage.packed_ref
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.scope_backend.Storage.packed_ref_slow
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.scope_backend.Storage.polymorphic_at
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.scope_backend.Storage.same_packed_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.scope_backend.Storage.short_bound_at
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.scope_backend.Storage.str_literal
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.scope_backend.Storage.unpack_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.scope_backend.Storage.unpack_uncached
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.scope_backend.Storage.view_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.snapshot.Staged.rename
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.snapshot.encode.new_hint_entries_loop0_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.snapshot.encode.write_hints_fresh_loop0
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.snapshot.thaw.Frozen.renew_pages
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.snapshot.thaw.Frozen.shared_page_bytes
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.synthetic.known.closure.Insts.CoreOpsFunctionFnMutTupleShared1StrOptionU32.call_mut
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.term.Universes.level
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_7 Kernel.term.Universes.level_allowed
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L001_7

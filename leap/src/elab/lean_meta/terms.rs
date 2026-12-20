@@ -173,7 +173,6 @@ fn known_expr<C: Core>(h: &mut MetaHost<C>, e: E) -> R<Option<crate::expr::Expr>
     super::handles::known_expr(h, e.erase())
 }
 #[inline(always)]
-#[inline]
 pub(super) fn has_fvar<C: Core>(rt: &mut Rt<H<C>>, o: E) -> R<bool> {
     Ok((expr_flags(rt, o)? >> 40) & 1 == 1)
 }
@@ -2164,6 +2163,30 @@ fn lean_term_go<C: Core>(
     Ok(r)
 }
 
+#[derive(Default)]
+struct CoverageMemo {
+    /// Store expressions whose entire reachable subgraph is verified covered by native `m`.
+    covered_exprs: rustc_hash::FxHashSet<crate::expr::Expr>,
+    /// Smallest `assign_epoch` upper bound for which `e`'s reachable subgraph was verified covered
+    /// with all reachable assignments having `assigned_at <= bound`.
+    covered_bound: FxHashMap<crate::expr::Expr, u64>,
+    /// Root expressions already known not to be covered by native `m`.
+    uncovered_exprs: rustc_hash::FxHashSet<crate::expr::Expr>,
+    /// Per-mvar agreement check keyed by `mid` and validated against the current native `v`:
+    /// `None` = mismatch, `Some(None)` = exact match,
+    /// `Some(Some((e_lean, ep_as)))` = path-compressed from `e_lean` at `assign_epoch == ep_as`.
+    mvar_same: FxHashMap<u32, (crate::expr::Expr, Option<Option<(crate::expr::Expr, u64)>>)>,
+}
+
+impl CoverageMemo {
+    fn clear(&mut self) {
+        self.covered_exprs.clear();
+        self.covered_bound.clear();
+        self.uncovered_exprs.clear();
+        self.mvar_same.clear();
+    }
+}
+
 /// Per-call Pass-1 state: direct and universe-level instantiation only (delayed metavariables
 /// are left unexpanded and flagged via `has_del`, while their pending goals are pre-normalized).
 struct Pass1Ctx<'a> {
@@ -2172,7 +2195,10 @@ struct Pass1Ctx<'a> {
     d_assign_empty: bool,
     l_assign_empty: bool,
     lean_first: bool,
+    require_pointer_identity: bool,
     cache: &'a mut FxHashMap<usize, (Obj<lean::Expr>, Obj<lean::Expr>, bool)>,
+    coverage: Option<&'a mut CoverageMemo>,
+    has_unbound_lean_mvar: Option<&'a mut bool>,
     visiting_lean: rustc_hash::FxHashSet<crate::name::Name>,
 }
 
@@ -2206,7 +2232,10 @@ pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<Obj<lean::Expr>>
         d_assign_empty: true,
         l_assign_empty: true,
         lean_first: false,
+        require_pointer_identity: false,
         cache: &mut cache,
+        coverage: None,
+        has_unbound_lean_mvar: None,
         visiting_lean: Default::default(),
     };
     let (e1, has_del) = pass1_direct(rt, e, &mut p1, false, true)?;
@@ -2240,6 +2269,87 @@ fn beta_zeta_lean<C: Core>(rt: &mut Rt<H<C>>, f: E, args: &[E]) -> R<Obj<lean::E
     apply(rt, r, &args[k..])
 }
 
+fn leap_mvar_prefix_hash() -> u64 {
+    static H: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *H.get_or_init(|| super::phm::generated_prefix_hash("_leap_mvar"))
+}
+
+fn leap_lmvar_prefix_hash() -> u64 {
+    static H: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *H.get_or_init(|| super::phm::generated_prefix_hash("_leap_lmvar"))
+}
+
+/// Look up engine metavariable `mid` in a Lean `PersistentHashMap` keyed by `MVarId`,
+/// falling back to zero-allocation lookup of its generated `_leap_mvar.<mid>` name when
+/// `hs.mvar_name` has no entry for `mid` (a live or saved `MetavarContext` can carry
+/// `_leap_mvar.<mid>` even when the current handle table lacks `mid`).
+#[inline]
+fn phm_mvar_value<'a, V>(
+    hs: &super::handles::Handles,
+    map: Ref<'a, lean_rt::views::PhmNode<lean::Name, V>>,
+    mid: u32,
+) -> Option<Ref<'a, V>> {
+    if let Some(key) = hs.mvar_name.get(&mid) {
+        super::phm::id_value(map, key.name())
+    } else {
+        super::phm::id_value_generated(map, "_leap_mvar", leap_mvar_prefix_hash(), mid)
+    }
+}
+
+/// Look up engine universe metavariable `u` in a Lean `PersistentHashMap` keyed by `LMVarId`,
+/// falling back to zero-allocation lookup of `_leap_lmvar.<u>` when `hs.lmvar_name` lacks `u`.
+#[inline]
+fn phm_lmvar_value<'a, V>(
+    hs: &super::handles::Handles,
+    map: Ref<'a, lean_rt::views::PhmNode<lean::Name, V>>,
+    u: u32,
+) -> Option<Ref<'a, V>> {
+    if let Some(key) = hs.lmvar_name.get(&u) {
+        super::phm::id_value(map, key.name())
+    } else {
+        super::phm::id_value_generated(map, "_leap_lmvar", leap_lmvar_prefix_hash(), u)
+    }
+}
+
+/// Returns true iff `mid` has a Pass-2 delayed write-back in `rt.elab().m`, `v_lean` is one of
+/// the pre-write-back expressions replaced for `mid`, and `mctx` agrees with the engine on every
+/// metavariable reachable from that pre-write-back expression (so `v_lean` is stale solely from
+/// this branch's in-place write-back, not a diverging saved context from another branch).
+fn is_stale_delayed_wb_lean_val<C: Core>(
+    rt: &mut Rt<H<C>>,
+    ctx: &mut Pass1Ctx<'_>,
+    mid: u32,
+    v_lean: E,
+) -> R<bool> {
+    if !rt.elab().m.is_delayed_written_back(mid) || rt.elab().m.assignment(mid).is_none() {
+        return Ok(false);
+    }
+    let Some(mctx) = ctx.mctx else { return Ok(false) };
+    if !v_lean.is_external() && !rt.host.hs.fvar_alts().is_empty() {
+        return Ok(false);
+    }
+    let Some(old_nat) = known_expr(&mut rt.host, v_lean)? else {
+        return Ok(false);
+    };
+    let Some(bound) = rt.elab().m.delayed_wb_ancestor(mid, old_nat) else {
+        return Ok(false);
+    };
+    // Only share `ctx.coverage` when it was built for `require_pointer_identity = false`.
+    let cov = if ctx.require_pointer_identity { None } else { ctx.coverage.as_deref_mut() };
+    Ok(native_covers_mctx_bounded(
+        rt,
+        mctx,
+        old_nat,
+        bound,
+        ctx.e_assign_empty,
+        ctx.d_assign_empty,
+        ctx.l_assign_empty,
+        true,
+        false,
+        cov,
+    ))
+}
+
 /// Expand a directly-assigned metavariable in Pass 1 (respecting `lean_first` for Lean-assigned object identity),
 /// without expanding any delayed-assigned metavariables.
 fn direct_mvar_val<C: Core>(
@@ -2247,41 +2357,64 @@ fn direct_mvar_val<C: Core>(
     ctx: &mut Pass1Ctx<'_>,
     name: Ref<'_, lean::Name>,
 ) -> R<Option<(Obj<lean::Expr>, bool)>> {
-    let skip_lean_first = if ctx.lean_first && rt.elab().m.has_delayed_writebacks() {
-        let mid = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameRef(name)).copied();
-        mid.is_some_and(|mid| {
-            rt.elab().m.is_delayed_written_back(mid) && rt.elab().m.assignment(mid).is_some()
-        })
-    } else {
-        false
-    };
+    let mid_opt = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameRef(name)).copied();
+    if mid_opt.is_none()
+        && let Some(flag) = ctx.has_unbound_lean_mvar.as_deref_mut()
+    {
+        *flag = true;
+    }
     if ctx.lean_first
-        && !skip_lean_first
         && !ctx.e_assign_empty
         && let Some(mctx) = ctx.mctx
         && let Some(val) = super::phm::id_value(mctx.e_assignment(), name)
     {
+        let skip_stale_wb = rt.elab().m.has_delayed_writebacks()
+            && match mid_opt {
+                Some(mid) => is_stale_delayed_wb_lean_val(rt, ctx, mid, val)?,
+                None => false,
+            };
+        if !skip_stale_wb {
+            let key = super::syntax::native_name_ref(&mut rt.host, name);
+            if ctx.visiting_lean.insert(key) {
+                let res = pass1_direct(rt, val, ctx, false, false);
+                ctx.visiting_lean.remove(&key);
+                return res.map(Some);
+            }
+        }
+    }
+    if let Some(mid) = mid_opt
+        && let Some(raw_val) = rt.elab().m.assignment(mid)
+    {
+        let use_native = !(ctx.lean_first
+            && !ctx.e_assign_empty
+            && ctx.mctx.is_some_and(|mctx| {
+                !native_covers_mctx(
+                    rt, mctx, raw_val,
+                    ctx.e_assign_empty, ctx.d_assign_empty, ctx.l_assign_empty,
+                    true, ctx.require_pointer_identity,
+                    ctx.coverage.as_deref_mut(),
+                )
+            }));
+        if use_native {
+            let mvar_expr = rt.elab().m.st().mvar(mid);
+            let (val_native, mut has_del) = rt.elab().m.instantiate_direct_pass1(mvar_expr);
+            let mut head = lean_term(rt, val_native)?;
+            if (!ctx.e_assign_empty || !ctx.l_assign_empty || !ctx.d_assign_empty)
+                && (expr_flags(rt, head.borrow())? >> 41) & 3 != 0
+            {
+                let (h2, d2) = pass1_direct(rt, head.borrow(), ctx, false, false)?;
+                head = h2;
+                has_del |= d2;
+            }
+            return Ok(Some((head, has_del)));
+        }
         let key = super::syntax::native_name_ref(&mut rt.host, name);
         if ctx.visiting_lean.insert(key) {
-            let res = pass1_direct(rt, val, ctx, false, false);
+            let raw_obj = lean_term(rt, raw_val)?;
+            let res = pass1_direct(rt, raw_obj.borrow(), ctx, false, false);
             ctx.visiting_lean.remove(&key);
             return res.map(Some);
         }
-    }
-    if let Some(&mid) = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameRef(name))
-        && rt.elab().m.assignment(mid).is_some()
-    {
-        let mvar_expr = rt.elab().m.st().mvar(mid);
-        let (val_native, mut has_del) = rt.elab().m.instantiate_direct_pass1(mvar_expr);
-        let mut head = lean_term(rt, val_native)?;
-        if (!ctx.e_assign_empty || !ctx.l_assign_empty || !ctx.d_assign_empty)
-            && (expr_flags(rt, head.borrow())? >> 41) & 3 != 0
-        {
-            let (h2, d2) = pass1_direct(rt, head.borrow(), ctx, false, false)?;
-            head = h2;
-            has_del |= d2;
-        }
-        return Ok(Some((head, has_del)));
     }
     if !ctx.lean_first
         && !ctx.e_assign_empty
@@ -2302,16 +2435,39 @@ fn direct_mvar_val<C: Core>(
 /// pending goal, pre-normalizing its native pending goal with Pass-1 write-back if present.
 fn check_delayed_mvar_pass1<C: Core>(
     rt: &mut Rt<H<C>>,
-    ctx: &Pass1Ctx<'_>,
+    ctx: &mut Pass1Ctx<'_>,
     name: Ref<'_, lean::Name>,
 ) -> bool {
     let mut has_del = false;
-    if let Some(&mid) = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameRef(name)) {
-        if rt.elab().m.prenorm_delayed_pending(mid) {
+    let mid_opt = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameRef(name)).copied();
+    if mid_opt.is_none()
+        && let Some(flag) = ctx.has_unbound_lean_mvar.as_deref_mut()
+    {
+        *flag = true;
+    }
+    if let Some(mid) = mid_opt
+        && let Some(pending) = rt.elab().m.delayed(mid).map(|d| d.pending)
+    {
+        if let Some(_pv) = rt.elab().m.assignment(pending) {
+            // Avoid mutating native `pending` with Pass-1 write-back when `mctx` overrides
+            // `pending` itself or any assignment reachable from it under `lean_first`.
+            let pending_expr = rt.elab().m.st().mvar(pending);
+            let skip_prenorm = ctx.lean_first
+                && !ctx.e_assign_empty
+                && ctx.mctx.is_some_and(|mctx| {
+                    !native_covers_mctx(
+                        rt, mctx, pending_expr,
+                        ctx.e_assign_empty, ctx.d_assign_empty, ctx.l_assign_empty,
+                        true, ctx.require_pointer_identity,
+                        ctx.coverage.as_deref_mut(),
+                    )
+                });
+            if !skip_prenorm {
+                let _ = rt.elab().m.prenorm_delayed_pending(mid);
+            }
             has_del = true;
         } else if !ctx.e_assign_empty
             && let Some(mctx) = ctx.mctx
-            && let Some(pending) = rt.elab().m.delayed(mid).map(|d| d.pending)
         {
             let pname = super::handles::mvar_name(&mut rt.host, pending);
             if super::phm::id_value(mctx.e_assignment(), pname.borrow()).is_some() {
@@ -2331,6 +2487,11 @@ fn check_delayed_mvar_pass1<C: Core>(
             .mvar_bindings()
             .get(&lean_rt::name::NameRef(pname))
             .copied();
+        if pmid.is_none()
+            && let Some(flag) = ctx.has_unbound_lean_mvar.as_deref_mut()
+        {
+            *flag = true;
+        }
         let pending_assigned = pmid.is_some_and(|pmid| rt.elab().m.assignment(pmid).is_some())
             || (!ctx.e_assign_empty && super::phm::id_value(mctx.e_assignment(), pname).is_some());
         if pending_assigned {
@@ -2343,14 +2504,19 @@ fn check_delayed_mvar_pass1<C: Core>(
 /// Instantiate a universe level in Pass 1 (native `instantiate_level`, then `mctx.l_assignment` if non-empty).
 fn pass1_level<C: Core>(
     rt: &mut Rt<H<C>>,
-    ctx: &Pass1Ctx<'_>,
+    ctx: &mut Pass1Ctx<'_>,
     old: Ref<'_, lean::Level>,
 ) -> R<Obj<lean::Level>> {
-    let mut cur = if constructors::level_bits(rt, old)? & (1 << 32) != 0
-        && let Some(lu) = super::handles::known_level(&mut rt.host, old.erase())?
-    {
-        let l2 = rt.elab().m.instantiate_level(lu);
-        if l2 == lu { old.to_owned() } else { super::handles::level(&mut rt.host, l2) }
+    let mut cur = if constructors::level_bits(rt, old)? & (1 << 32) != 0 {
+        if let Some(lu) = super::handles::known_level(&mut rt.host, old.erase())? {
+            let l2 = rt.elab().m.instantiate_level(lu);
+            if l2 == lu { old.to_owned() } else { super::handles::level(&mut rt.host, l2) }
+        } else {
+            if let Some(flag) = ctx.has_unbound_lean_mvar.as_deref_mut() {
+                *flag = true;
+            }
+            old.to_owned()
+        }
     } else {
         old.to_owned()
     };
@@ -2364,6 +2530,380 @@ fn pass1_level<C: Core>(
         }
     }
     Ok(cur)
+}
+
+/// Check whether Lean's `mctx` adds or overrides any expression or universe metavariable
+/// reachable from `root` (including transitively through native direct and delayed assignments).
+/// When this returns `true`, native `rt.elab().m.instantiate_direct_pass1` / `instantiate_mvars`
+/// produces the exact same result, pointer identity, and write-backs as the Lean-object walk
+/// without projecting handles or exploding delayed DAGs.
+fn native_covers_mctx<C: Core>(
+    rt: &mut Rt<H<C>>,
+    mctx: Ref<'_, lean::MetavarContext>,
+    root: crate::expr::Expr,
+    e_assign_empty: bool,
+    d_assign_empty: bool,
+    l_assign_empty: bool,
+    lean_first: bool,
+    require_pointer_identity: bool,
+    memo: Option<&mut CoverageMemo>,
+) -> bool {
+    native_covers_mctx_bounded(
+        rt,
+        mctx,
+        root,
+        u64::MAX,
+        e_assign_empty,
+        d_assign_empty,
+        l_assign_empty,
+        lean_first,
+        require_pointer_identity,
+        memo,
+    )
+}
+
+fn native_covers_mctx_bounded<C: Core>(
+    rt: &mut Rt<H<C>>,
+    mctx: Ref<'_, lean::MetavarContext>,
+    root: crate::expr::Expr,
+    root_bound: u64,
+    e_assign_empty: bool,
+    d_assign_empty: bool,
+    l_assign_empty: bool,
+    lean_first: bool,
+    require_pointer_identity: bool,
+    mut memo: Option<&mut CoverageMemo>,
+) -> bool {
+    use crate::expr::E as EN;
+    if root_bound == u64::MAX && e_assign_empty && d_assign_empty && l_assign_empty {
+        return true;
+    }
+    if rt.host.hs.has_rebound_names() {
+        return false;
+    }
+    if let Some(mc) = memo.as_deref() {
+        let covered = if root_bound == u64::MAX {
+            mc.covered_exprs.contains(&root)
+        } else {
+            mc.covered_bound.get(&root).is_some_and(|&b| b <= root_bound)
+        };
+        if covered {
+            return true;
+        }
+        if mc.uncovered_exprs.contains(&root) {
+            return false;
+        }
+    }
+    let mut check_same: smallvec::SmallVec<[(u32, crate::expr::Expr, u64); 8]> = smallvec::SmallVec::new();
+    let mut check_e_only: smallvec::SmallVec<[u32; 8]> = smallvec::SmallVec::new();
+    let mut check_both: smallvec::SmallVec<[u32; 8]> = smallvec::SmallVec::new();
+    let mut check_l: smallvec::SmallVec<[u32; 8]> = smallvec::SmallVec::new();
+    let mut seen_e: FxHashMap<crate::expr::Expr, u64> = FxHashMap::default();
+    let mut seen_m: FxHashMap<u32, u64> = FxHashMap::default();
+    let mut seen_l: FxHashMap<crate::level::Level, u64> = FxHashMap::default();
+    let mut seen_lm: FxHashMap<u32, u64> = FxHashMap::default();
+    let mut todo_e: smallvec::SmallVec<[(crate::expr::Expr, u64); 32]> = smallvec::smallvec![(root, root_bound)];
+    let mut todo_m: smallvec::SmallVec<[(u32, u64); 16]> = smallvec::SmallVec::new();
+    let mut todo_l: smallvec::SmallVec<[(crate::level::Level, u64); 16]> = smallvec::SmallVec::new();
+    if !rt.elab().m.st_ref().ex.has_any_mvar(root) {
+        return true;
+    }
+    seen_e.insert(root, root_bound);
+    let mark_uncovered = |memo: &mut Option<&mut CoverageMemo>| {
+        if root_bound == u64::MAX
+            && let Some(mc) = memo.as_deref_mut()
+        {
+            if mc.uncovered_exprs.len() >= LIVE_INST_CACHE_CAP {
+                mc.uncovered_exprs.clear();
+            }
+            mc.uncovered_exprs.insert(root);
+        }
+    };
+    loop {
+        let mut rejected_epoch = false;
+        {
+            let m = &rt.elab().m;
+            let st = m.st_ref();
+            let already_covered = |mc: &Option<&mut CoverageMemo>, e: crate::expr::Expr, bound: u64| -> bool {
+                mc.as_deref().is_some_and(|c| {
+                    if bound == u64::MAX {
+                        c.covered_exprs.contains(&e)
+                    } else {
+                        c.covered_bound.get(&e).is_some_and(|&b| b <= bound)
+                    }
+                })
+            };
+            let push_e = |e: crate::expr::Expr,
+                          bound: u64,
+                          memo: &Option<&mut CoverageMemo>,
+                          seen_e: &mut FxHashMap<crate::expr::Expr, u64>,
+                          todo_e: &mut smallvec::SmallVec<[(crate::expr::Expr, u64); 32]>| {
+                if !st.ex.has_any_mvar(e) || already_covered(memo, e, bound) {
+                    return;
+                }
+                if seen_e.get(&e).is_some_and(|&prev| prev <= bound) {
+                    return;
+                }
+                seen_e.insert(e, bound);
+                todo_e.push((e, bound));
+            };
+            let push_m = |mid: u32,
+                          bound: u64,
+                          seen_m: &mut FxHashMap<u32, u64>,
+                          todo_m: &mut smallvec::SmallVec<[(u32, u64); 16]>| {
+                if seen_m.get(&mid).is_some_and(|&prev| prev <= bound) {
+                    return;
+                }
+                seen_m.insert(mid, bound);
+                todo_m.push((mid, bound));
+            };
+            let push_l = |l: crate::level::Level,
+                          bound: u64,
+                          seen_l: &mut FxHashMap<crate::level::Level, u64>,
+                          todo_l: &mut smallvec::SmallVec<[(crate::level::Level, u64); 16]>| {
+                if !st.lv.has_mvar(l) || seen_l.get(&l).is_some_and(|&prev| prev <= bound) {
+                    return;
+                }
+                seen_l.insert(l, bound);
+                todo_l.push((l, bound));
+            };
+            while !todo_e.is_empty() || !todo_m.is_empty() {
+                while let Some((e, bound)) = todo_e.pop() {
+                    match st.get(e) {
+                        EN::MVar(mid) => {
+                            push_m(mid, bound, &mut seen_m, &mut todo_m);
+                        }
+                        EN::Sort(l) => {
+                            if !l_assign_empty || bound < u64::MAX {
+                                push_l(l, bound, &mut seen_l, &mut todo_l);
+                            }
+                        }
+                        EN::Const(_, us) => {
+                            if !l_assign_empty || bound < u64::MAX {
+                                for &l in st.lv.list_get(us) {
+                                    push_l(l, bound, &mut seen_l, &mut todo_l);
+                                }
+                            }
+                        }
+                        EN::App(f, a) => {
+                            push_e(f, bound, &memo, &mut seen_e, &mut todo_e);
+                            push_e(a, bound, &memo, &mut seen_e, &mut todo_e);
+                        }
+                        EN::Lam(_, _, t, b) | EN::Pi(_, _, t, b) => {
+                            push_e(t, bound, &memo, &mut seen_e, &mut todo_e);
+                            push_e(b, bound, &memo, &mut seen_e, &mut todo_e);
+                        }
+                        EN::Let(_, t, v, b, _) => {
+                            push_e(t, bound, &memo, &mut seen_e, &mut todo_e);
+                            push_e(v, bound, &memo, &mut seen_e, &mut todo_e);
+                            push_e(b, bound, &memo, &mut seen_e, &mut todo_e);
+                        }
+                        EN::MData(_, x) | EN::Proj(_, _, x) => {
+                            push_e(x, bound, &memo, &mut seen_e, &mut todo_e);
+                        }
+                        EN::BVar(_) | EN::FVar(_) | EN::Nat(_) | EN::BigNat(_) | EN::Str(_) => {}
+                    }
+                }
+                while let Some((mid, bound)) = todo_m.pop() {
+                    if bound < u64::MAX && m.assigned_at(mid) > bound {
+                        rejected_epoch = true;
+                        break;
+                    }
+                    if let Some(v) = m.assignment(mid) {
+                        if lean_first && !e_assign_empty {
+                            check_same.push((mid, v, bound));
+                        }
+                        push_e(v, bound, &memo, &mut seen_e, &mut todo_e);
+                    } else if let Some(d) = m.delayed(mid) {
+                        // Direct `mctx.e_assignment` still overrides a native delayed assignment in Pass 1.
+                        if !e_assign_empty {
+                            check_e_only.push(mid);
+                        }
+                        push_m(d.pending, bound, &mut seen_m, &mut todo_m);
+                    } else if !e_assign_empty || !d_assign_empty {
+                        check_both.push(mid);
+                    }
+                }
+                if rejected_epoch {
+                    break;
+                }
+            }
+            if !rejected_epoch {
+                while let Some((l, bound)) = todo_l.pop() {
+                    match st.lv.get(l) {
+                        crate::level::LNode::MVar(u) => {
+                            if seen_lm.get(&u).is_some_and(|&prev| prev <= bound) {
+                                continue;
+                            }
+                            seen_lm.insert(u, bound);
+                            if bound < u64::MAX && m.lassigned_at(u) > bound {
+                                rejected_epoch = true;
+                                break;
+                            }
+                            if let Some(v) = m.lassignment(u) {
+                                push_l(v, bound, &mut seen_l, &mut todo_l);
+                            } else if !l_assign_empty {
+                                check_l.push(u);
+                            }
+                        }
+                        crate::level::LNode::Succ(x) => {
+                            push_l(x, bound, &mut seen_l, &mut todo_l);
+                        }
+                        crate::level::LNode::Max(a, b) | crate::level::LNode::IMax(a, b) => {
+                            push_l(a, bound, &mut seen_l, &mut todo_l);
+                            push_l(b, bound, &mut seen_l, &mut todo_l);
+                        }
+                        crate::level::LNode::Zero | crate::level::LNode::Param(_) => {}
+                    }
+                }
+            }
+        }
+        if rejected_epoch {
+            mark_uncovered(&mut memo);
+            return false;
+        }
+        for mid in check_e_only.drain(..) {
+            if phm_mvar_value(&rt.host.hs, mctx.e_assignment(), mid).is_some() {
+                mark_uncovered(&mut memo);
+                return false;
+            }
+        }
+        for mid in check_both.drain(..) {
+            if (!e_assign_empty && phm_mvar_value(&rt.host.hs, mctx.e_assignment(), mid).is_some())
+                || (!d_assign_empty && phm_mvar_value(&rt.host.hs, mctx.d_assignment(), mid).is_some())
+            {
+                mark_uncovered(&mut memo);
+                return false;
+            }
+        }
+        for u in check_l.drain(..) {
+            if phm_lmvar_value(&rt.host.hs, mctx.l_assignment(), u).is_some() {
+                mark_uncovered(&mut memo);
+                return false;
+            }
+        }
+        for (mid, v, bound) in check_same.drain(..) {
+            let outcome = if let Some(&(cached_v, cached_res)) =
+                memo.as_deref().and_then(|mc| mc.mvar_same.get(&mid))
+                && cached_v == v
+            {
+                cached_res
+            } else {
+                let lean_val = phm_mvar_value(&rt.host.hs, mctx.e_assignment(), mid).map(Ref::to_owned);
+                let is_wb = rt.elab().m.is_delayed_written_back(mid);
+                let classify_ancestor = |m: &C, e_lean: crate::expr::Expr| {
+                    // When `mid` was normalized in place by Pass-2 delayed write-back, accept
+                    // `e_lean` only if it is an actual pre-write-back ancestor of `mid` (not an
+                    // unrelated saved assignment from another branch), and enqueue `e_lean` below
+                    // so every metavariable inside `e_lean` is verified against `mctx` too.
+                    if is_wb
+                        && let Some(ep_as) = m.delayed_wb_ancestor(mid, e_lean)
+                    {
+                        return Some(Some((e_lean, ep_as)));
+                    }
+                    if !require_pointer_identity {
+                        return m.compressed_from_epoch(mid, e_lean).map(|ep_as| Some((e_lean, ep_as)));
+                    }
+                    None
+                };
+                let res = match lean_val {
+                    None => Some(None),
+                    Some(lv) => {
+                        let fvars_clean = rt.host.hs.fvar_alts().is_empty();
+                        let allow_non_ptr = (!require_pointer_identity || is_wb) && fvars_clean;
+                        if lv.borrow().is_external() {
+                            match super::handles::handle_id(lv.borrow().erase()).ok() {
+                                Some((super::handles::K_EXPR, id)) if id == v.0 => Some(None),
+                                Some((super::handles::K_EXPR, id)) if !require_pointer_identity || is_wb => {
+                                    classify_ancestor(&rt.elab().m, crate::expr::Expr(id))
+                                }
+                                _ if allow_non_ptr => {
+                                    match known_expr(&mut rt.host, lv.borrow()).ok().flatten() {
+                                        Some(e_lean) if e_lean == v && !require_pointer_identity => Some(None),
+                                        Some(e_lean) => classify_ancestor(&rt.elab().m, e_lean),
+                                        None => None,
+                                    }
+                                }
+                                _ => None,
+                            }
+                        } else if allow_non_ptr {
+                            match known_expr(&mut rt.host, lv.borrow()).ok().flatten() {
+                                Some(e_lean) if e_lean == v && !require_pointer_identity => Some(None),
+                                Some(e_lean) => classify_ancestor(&rt.elab().m, e_lean),
+                                None => None,
+                            }
+                        } else {
+                            None
+                        }
+                    }
+                };
+                if let Some(mc) = memo.as_deref_mut() {
+                    if mc.mvar_same.len() >= LIVE_INST_CACHE_CAP {
+                        mc.mvar_same.clear();
+                    }
+                    mc.mvar_same.insert(mid, (v, res));
+                }
+                res
+            };
+            match outcome {
+                None => {
+                    mark_uncovered(&mut memo);
+                    return false;
+                }
+                Some(None) => {}
+                Some(Some((e_lean, ep_as))) => {
+                    // `v` is a path-compressed form of `e_lean` computed at `ep_as`; verify
+                    // `e_lean` is covered and no reachable expr/delayed/level mvar was assigned
+                    // after `ep_as` (so `e_lean`'s Pass-1 evaluation is unchanged since `ep_as`).
+                    let req_bound = bound.min(ep_as);
+                    let already = memo.as_deref().is_some_and(|c| {
+                        c.covered_bound.get(&e_lean).is_some_and(|&b| b <= req_bound)
+                    });
+                    if !already
+                        && rt.elab().m.st_ref().ex.has_any_mvar(e_lean)
+                        && !seen_e.get(&e_lean).is_some_and(|&prev| prev <= req_bound)
+                    {
+                        seen_e.insert(e_lean, req_bound);
+                        todo_e.push((e_lean, req_bound));
+                    }
+                }
+            }
+        }
+        if todo_e.is_empty() && todo_m.is_empty() {
+            break;
+        }
+    }
+    if let Some(mc) = memo.as_deref_mut() {
+        if mc.covered_exprs.len() + seen_e.len() > LIVE_INST_CACHE_CAP * 4 {
+            mc.covered_exprs.clear();
+        }
+        if mc.covered_bound.len() + seen_e.len() > LIVE_INST_CACHE_CAP * 4 {
+            mc.covered_bound.clear();
+        }
+        for (e, b) in seen_e {
+            mc.covered_exprs.insert(e);
+            if b < u64::MAX {
+                mc.covered_bound
+                    .entry(e)
+                    .and_modify(|prev| {
+                        if b < *prev {
+                            *prev = b;
+                        }
+                    })
+                    .or_insert(b);
+            }
+        }
+    }
+    true
+}
+
+fn store_head_is_mvar<C: Core>(rt: &mut Rt<H<C>>, x: crate::expr::Expr) -> bool {
+    let st = rt.elab().m.st_ref();
+    let mut cur = x;
+    while let crate::expr::E::App(f, _) = st.get(cur) {
+        cur = f;
+    }
+    matches!(st.get(cur), crate::expr::E::MVar(_))
 }
 
 /// Pass 1 (`instantiate_direct_fn`): expand direct expression and universe-level assignments with
@@ -2390,15 +2930,30 @@ fn pass1_direct<C: Core>(
     if cacheable && !ctx.cache.is_empty() && let Some((_, r, has_del)) = ctx.cache.get(&m.addr()) {
         return Ok((r.clone(), *has_del));
     }
-    if er.is_external() && !ctx.lean_first && let Some(x) = known_expr(&mut rt.host, m)? {
-        let (r, has_del) = rt.elab().m.instantiate_direct_pass1(x);
-        let mctx_empty = ctx.e_assign_empty && ctx.d_assign_empty && ctx.l_assign_empty;
-        if mctx_empty || !rt.elab().m.st_ref().ex.has_any_mvar(r) {
-            let out = if r == x { m.to_owned() } else { lean_term(rt, r)? };
-            if cacheable {
-                ctx.cache.insert(m.addr(), (m.to_owned(), out.clone(), has_del));
+    let maybe_known = er.is_external() || rt.host.hs.has_conv_expr(er.addr());
+    if maybe_known && let Some(x) = known_expr(&mut rt.host, m)? {
+        let head_is_mvar = in_app_head && store_head_is_mvar(rt, x);
+        if !head_is_mvar {
+            let mctx_empty = ctx.e_assign_empty && ctx.d_assign_empty && ctx.l_assign_empty;
+            let native_ok = mctx_empty
+                || ctx.mctx.is_some_and(|mctx| {
+                    native_covers_mctx(
+                        rt, mctx, x,
+                        ctx.e_assign_empty, ctx.d_assign_empty, ctx.l_assign_empty,
+                        ctx.lean_first, ctx.require_pointer_identity,
+                        ctx.coverage.as_deref_mut(),
+                    )
+                });
+            if native_ok {
+                // Pass 1 ONLY: keep delayed assignments unexpanded so outer direct beta reductions
+                // run before Pass 2 resolves delayed applications.
+                let (r, has_del) = rt.elab().m.instantiate_direct_pass1(x);
+                let out = if r == x { m.to_owned() } else { lean_term(rt, r)? };
+                if cacheable {
+                    ctx.cache.insert(m.addr(), (m.to_owned(), out.clone(), has_del));
+                }
+                return Ok((out, has_del));
             }
-            return Ok((out, has_del));
         }
     }
     let (r, has_del) = match m.view(rt)? {
@@ -2617,7 +3172,13 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
         rt: &mut Rt<H<C>>,
         name: Ref<'_, lean::Name>,
     ) -> R<Option<DelayedEntry>> {
-        if let Some(&mid) = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameRef(name))
+        let mid_opt = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameRef(name)).copied();
+        if mid_opt.is_none()
+            && let Some(flag) = self.p1.has_unbound_lean_mvar.as_deref_mut()
+        {
+            *flag = true;
+        }
+        if let Some(mid) = mid_opt
             && let Some(d) = rt.elab().m.delayed(mid).cloned()
         {
             let fvars = d
@@ -2645,6 +3206,11 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
             }
             let pname = a.mvar_id_pending();
             let pending_key = mvar_key_of(rt, pname);
+            if matches!(pending_key, MVarKey::Name(_))
+                && let Some(flag) = self.p1.has_unbound_lean_mvar.as_deref_mut()
+            {
+                *flag = true;
+            }
             return Ok(Some(DelayedEntry {
                 fvars,
                 pending_key,
@@ -2660,6 +3226,22 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
         pending_key: MVarKey,
         pending_lean_name: Option<Ref<'_, lean::Name>>,
     ) -> R<Option<Obj<lean::Expr>>> {
+        if self.p1.lean_first
+            && !self.p1.e_assign_empty
+            && let Some(mctx) = self.p1.mctx
+            && let Some(pname) = pending_lean_name
+            && let Some(v_lean) = super::phm::id_value(mctx.e_assignment(), pname)
+        {
+            let skip_stale_wb = rt.elab().m.has_delayed_writebacks()
+                && match pending_key {
+                    MVarKey::Native(p_mid) => is_stale_delayed_wb_lean_val(rt, self.p1, p_mid, v_lean)?,
+                    MVarKey::Name(_) => false,
+                };
+            if !skip_stale_wb {
+                let (v_p1, _) = pass1_direct(rt, v_lean, self.p1, false, false)?;
+                return Ok(Some(v_p1));
+            }
+        }
         if let MVarKey::Native(p_mid) = pending_key
             && let Some(v_nat) = rt.elab().m.assignment(p_mid)
         {
@@ -2672,7 +3254,8 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
             }
             return Ok(Some(v_obj));
         }
-        if !self.p1.e_assign_empty
+        if !self.p1.lean_first
+            && !self.p1.e_assign_empty
             && let Some(mctx) = self.p1.mctx
             && let Some(pname) = pending_lean_name
             && let Some(v_lean) = super::phm::id_value(mctx.e_assignment(), pname)
@@ -2786,13 +3369,65 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
         if let MVarKey::Native(p_mid) = pending_key
             && let Some(a_nat) = rt.elab().m.assignment(p_mid)
         {
+            // If `mctx.e_assignment` holds a diverging saved assignment for `p_mid` itself
+            // under `lean_first`, do not write back or mark `p_mid` in `rt.elab().m`.
+            if self.p1.lean_first
+                && !self.p1.e_assign_empty
+                && let Some(mctx) = self.p1.mctx
+                && let Some(saved_p) = phm_mvar_value(&rt.host.hs, mctx.e_assignment(), p_mid).map(Ref::to_owned)
+            {
+                let same_as_native = known_expr(&mut rt.host, saved_p.borrow())?
+                    .is_some_and(|e| e == a_nat)
+                    || is_stale_delayed_wb_lean_val(rt, self.p1, p_mid, saved_p.borrow())?;
+                if !same_as_native {
+                    return Ok(());
+                }
+            }
             let a_lean = lean_term(rt, a_nat)?;
             let a_new = self.visit(rt, a_lean.borrow(), false)?;
             if !a_new.borrow().same(a_lean.borrow())
                 && let Some(a_new_nat) = known_expr(&mut rt.host, a_new.borrow())?
-                && rt.elab().m.normalize_pending_assignment(p_mid, a_new_nat)
             {
-                self.p1.cache.clear();
+                // Keep saved-context normalization isolated from native write-back whenever
+                // `mctx` diverges from the engine's own normalization of `a_nat`. Check
+                // `native_covers_mctx` first so the normal agreeing case never calls `save`/`restore`
+                // (which would bump `undo_epoch` and drop `imv_memo` / `LiveInstCache`).
+                let allow_wb = if self.p1.lean_first
+                    && !self.p1.e_assign_empty
+                    && let Some(mctx) = self.p1.mctx
+                {
+                    let cov = if self.p1.require_pointer_identity {
+                        None
+                    } else {
+                        self.p1.coverage.as_deref_mut()
+                    };
+                    if native_covers_mctx(
+                        rt,
+                        mctx,
+                        a_nat,
+                        self.p1.e_assign_empty,
+                        self.p1.d_assign_empty,
+                        self.p1.l_assign_empty,
+                        true,
+                        false,
+                        cov,
+                    ) {
+                        true
+                    } else {
+                        let snap = rt.elab().m.save();
+                        let a_nat_norm = rt.elab().m.instantiate_mvars(a_nat);
+                        rt.elab().m.restore(snap);
+                        a_nat_norm == a_new_nat
+                    }
+                } else {
+                    true
+                };
+                if allow_wb && rt.elab().m.normalize_pending_assignment(p_mid, a_new_nat) {
+                    self.p1.cache.clear();
+                    if let Some(mc) = self.p1.coverage.as_deref_mut() {
+                        mc.clear();
+                    }
+                }
             }
         }
         Ok(())
@@ -3298,7 +3933,8 @@ pub fn replace_with<C: Core>(rt: &mut Rt<H<C>>, e: E, f: Ref) -> R<Obj<lean::Exp
 /// one whose pending metavariable is assigned by that value with its locals the arguments, as Lean's
 /// `instantiateMVars` does.
 pub fn instantiate_mvars_in<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, e: E) -> R<Obj<lean::Expr>> {
-    instantiate_live_mvars(rt, mctx, e)
+    let lean_first = rt.host.hs.lean_assigned_values;
+    instantiate_live_mvars_mode(rt, mctx, e, lean_first, false)
 }
 
 /// Read a materialized context directly. Its names and bindings describe the saved state even if
@@ -3342,7 +3978,7 @@ impl Instantiated {
 }
 
 /// Cross-call instantiation cache for the active non-frozen `MetavarContext`.
-const LIVE_INST_CACHE_CAP: usize = 32_768;
+const LIVE_INST_CACHE_CAP: usize = 4_096;
 
 #[derive(Clone, PartialEq, Eq)]
 struct LiveFullKey {
@@ -3352,11 +3988,11 @@ struct LiveFullKey {
     undo_epoch: u64,
     num_mvars: usize,
     num_lmvars: usize,
-    mvar_bindings_len: usize,
-    lmvar_bindings_len: usize,
     fvar_map_gen: u64,
+    alts_generation: u64,
     fvar_of_len: usize,
-    lean_assigned_values: bool,
+    lean_first: bool,
+    require_pointer_identity: bool,
     context_swap_gen: u64,
 }
 
@@ -3369,8 +4005,11 @@ pub(super) struct LiveInstCache {
     l_assign_empty: bool,
     full_key: LiveFullKey,
     full_renames: super::handles::Renames,
+    generated_mvar_gen: u64,
+    has_unbound_lean_mvar: bool,
     pass1: FxHashMap<usize, (Obj<lean::Expr>, Obj<lean::Expr>, bool)>,
     root_results: FxHashMap<usize, (Obj<lean::Expr>, Obj<lean::Expr>)>,
+    coverage: CoverageMemo,
 }
 
 impl LiveInstCache {
@@ -3378,6 +4017,7 @@ impl LiveInstCache {
         mctx: Ref<lean::MetavarContext>,
         renames: super::handles::Renames,
         full_key: LiveFullKey,
+        generated_mvar_gen: u64,
     ) -> Self {
         let e_assign_empty = super::phm::phm_empty(mctx.e_assignment());
         let d_assign_empty = super::phm::phm_empty(mctx.d_assignment());
@@ -3391,9 +4031,19 @@ impl LiveInstCache {
             l_assign_empty,
             full_key,
             full_renames: renames,
+            generated_mvar_gen,
+            has_unbound_lean_mvar: false,
             pass1: FxHashMap::default(),
             root_results: FxHashMap::default(),
+            coverage: CoverageMemo::default(),
         }
+    }
+
+    fn clear_entries(&mut self) {
+        self.pass1.clear();
+        self.root_results.clear();
+        self.coverage.clear();
+        self.has_unbound_lean_mvar = false;
     }
 
     fn refresh(
@@ -3401,6 +4051,7 @@ impl LiveInstCache {
         mctx: Ref<lean::MetavarContext>,
         renames: super::handles::Renames,
         full_key: LiveFullKey,
+        generated_mvar_gen: u64,
     ) {
         let ea = mctx.e_assignment().erase();
         let da = mctx.d_assignment().erase();
@@ -3408,6 +4059,7 @@ impl LiveInstCache {
         let lean_same = self.e_assign.borrow().same(ea)
             && self.d_assign.borrow().same(da)
             && self.l_assign.borrow().same(la);
+        let mut cleared = false;
         if !lean_same {
             self.e_assign = ea.to_owned();
             self.d_assign = da.to_owned();
@@ -3415,14 +4067,26 @@ impl LiveInstCache {
             self.e_assign_empty = super::phm::phm_empty(mctx.e_assignment());
             self.d_assign_empty = super::phm::phm_empty(mctx.d_assignment());
             self.l_assign_empty = super::phm::phm_empty(mctx.l_assignment());
-            self.pass1.clear();
-            self.root_results.clear();
+            self.clear_entries();
+            cleared = true;
         }
         if self.full_key != full_key || !self.full_renames.same(&renames) {
             self.full_key = full_key;
             self.full_renames = renames;
-            self.pass1.clear();
-            self.root_results.clear();
+            if !cleared {
+                self.clear_entries();
+                cleared = true;
+            }
+        }
+        if self.generated_mvar_gen != generated_mvar_gen {
+            // `native_covers_mctx` probes generated `_leap_mvar.<id>` / `_leap_lmvar.<id>` names in
+            // `mctx` even before `mvar_name`/`lmvar_name` mints them, and colliding overwrites bump
+            // `context_swap_gen`. So minting a new generated name can only change cached entries
+            // when a cached Lean-walked expression referenced an unbound Lean mvar name.
+            if !cleared && self.has_unbound_lean_mvar {
+                self.clear_entries();
+            }
+            self.generated_mvar_gen = generated_mvar_gen;
         }
         if self.pass1.len() >= LIVE_INST_CACHE_CAP {
             self.pass1.clear();
@@ -3433,12 +4097,14 @@ impl LiveInstCache {
     }
 }
 
-fn live_full_key<C: Core>(rt: &mut Rt<H<C>>) -> LiveFullKey {
-    let mvar_bindings_len = rt.host.hs.mvar_bindings().len();
-    let lmvar_bindings_len = rt.host.hs.lmvar_bindings().len();
+fn live_full_key<C: Core>(
+    rt: &mut Rt<H<C>>,
+    lean_first: bool,
+    require_pointer_identity: bool,
+) -> LiveFullKey {
     let fvar_map_gen = rt.host.hs.fvar_map_gen();
+    let alts_generation = rt.host.hs.alts_generation();
     let fvar_of_len = rt.host.hs.fvar_of.len();
-    let lean_assigned_values = rt.host.hs.lean_assigned_values;
     let context_swap_gen = rt.host.hs.context_swap_gen();
     let m = &rt.elab().m;
     LiveFullKey {
@@ -3448,11 +4114,11 @@ fn live_full_key<C: Core>(rt: &mut Rt<H<C>>) -> LiveFullKey {
         undo_epoch: m.undo_epoch(),
         num_mvars: m.num_mvars(),
         num_lmvars: m.num_lmvars(),
-        mvar_bindings_len,
-        lmvar_bindings_len,
         fvar_map_gen,
+        alts_generation,
         fvar_of_len,
-        lean_assigned_values,
+        lean_first,
+        require_pointer_identity,
         context_swap_gen,
     }
 }
@@ -3467,16 +4133,30 @@ pub(super) fn instantiate_live_mvars<C: Core>(
     mctx: Ref<lean::MetavarContext>,
     e: E,
 ) -> R<Obj<lean::Expr>> {
+    let lean_first = rt.host.hs.lean_assigned_values;
+    instantiate_live_mvars_mode(rt, mctx, e, lean_first, lean_first)
+}
+
+fn instantiate_live_mvars_mode<C: Core>(
+    rt: &mut Rt<H<C>>,
+    mctx: Ref<lean::MetavarContext>,
+    e: E,
+    lean_first: bool,
+    require_pointer_identity: bool,
+) -> R<Obj<lean::Expr>> {
+    if (expr_flags(rt, e)? >> 41) & 3 == 0 {
+        return Ok(e.to_owned());
+    }
     let renames = rt.host.hs.renames();
-    let full_key = live_full_key(rt);
+    let full_key = live_full_key(rt, lean_first, require_pointer_identity);
     let mut cache = match rt.host.live_inst_cache.take() {
         Some(mut c) => {
-            c.refresh(mctx, renames, full_key);
+            c.refresh(mctx, renames, full_key, rt.host.hs.generated_mvar_gen());
             c
         }
-        None => LiveInstCache::new(mctx, renames, full_key),
+        None => LiveInstCache::new(mctx, renames, full_key, rt.host.hs.generated_mvar_gen()),
     };
-    let res = instantiate_live_mvars_with(rt, mctx, e, &mut cache);
+    let res = instantiate_live_mvars_with(rt, mctx, e, lean_first, require_pointer_identity, &mut cache);
     if res.is_ok() {
         rt.host.live_inst_cache = Some(cache);
     }
@@ -3487,18 +4167,52 @@ fn instantiate_live_mvars_with<C: Core>(
     rt: &mut Rt<H<C>>,
     mctx: Ref<lean::MetavarContext>,
     e: E,
+    lean_first: bool,
+    require_pointer_identity: bool,
     cache: &mut LiveInstCache,
 ) -> R<Obj<lean::Expr>> {
     if let Some((_, r)) = cache.root_results.get(&e.addr()) {
         return Ok(r.clone());
     }
+    // Complete-root native fast path: when `e` is a known native expression and `mctx` neither
+    // adds nor overrides any reachable assignment, run full Pass 1 + Pass 2 natively in `Store`
+    // and store the final result only in `root_results` (never in the Pass-1 cache).
+    // When `require_pointer_identity` is false (`instantiate_mvars_in` for info-tree freezing),
+    // non-external Lean wrappers around native terms are also converted at the root so nested
+    // delayed proofs stay in `Store`.
+    let er = e.erase();
+    let try_native_root = (!require_pointer_identity && rt.host.hs.fvar_alts().is_empty())
+        || er.is_external()
+        || rt.host.hs.has_conv_expr(er.addr());
+    if try_native_root
+        && let Some(x) = known_expr(&mut rt.host, e)?
+        && native_covers_mctx(
+            rt, mctx, x,
+            cache.e_assign_empty, cache.d_assign_empty, cache.l_assign_empty,
+            lean_first, require_pointer_identity,
+            Some(&mut cache.coverage),
+        )
+    {
+        let wb_before = rt.elab().m.delayed_wb_epoch();
+        let r = rt.elab().m.instantiate_mvars(x);
+        if rt.elab().m.delayed_wb_epoch() != wb_before {
+            cache.clear_entries();
+        }
+        let out = if r == x { e.to_owned() } else { lean_term(rt, r)? };
+        cache.root_results.insert(e.addr(), (e.to_owned(), out.clone()));
+        return Ok(out);
+    }
+    let wb_before = rt.elab().m.delayed_wb_epoch();
     let mut p1 = Pass1Ctx {
         mctx: Some(mctx),
         e_assign_empty: cache.e_assign_empty,
         d_assign_empty: cache.d_assign_empty,
         l_assign_empty: cache.l_assign_empty,
-        lean_first: rt.host.hs.lean_assigned_values,
+        lean_first,
+        require_pointer_identity,
         cache: &mut cache.pass1,
+        coverage: Some(&mut cache.coverage),
+        has_unbound_lean_mvar: Some(&mut cache.has_unbound_lean_mvar),
         visiting_lean: Default::default(),
     };
     let (e1, has_del) = pass1_direct(rt, e, &mut p1, false, true)?;
@@ -3508,6 +4222,9 @@ fn instantiate_live_mvars_with<C: Core>(
         let mut p2 = LeanDelayedPass2::new(&mut p1);
         p2.visit(rt, e1.borrow(), false)?
     };
+    if rt.elab().m.delayed_wb_epoch() != wb_before {
+        cache.root_results.clear();
+    }
     cache.root_results.insert(e.addr(), (e.to_owned(), out.clone()));
     Ok(out)
 }
@@ -4463,6 +5180,896 @@ mod tests {
                     "5f: set_assignment(new) must preserve exact Lean pointer");
                 rt.elab().m.restore(snap_5f);
                 assert!(!rt.elab().m.is_delayed_written_back(p_e_id));
+
+                // 5g. `native_covers_mctx` + root/outer-Pass-2 native fast path:
+                // - Resolves native delayed K_EXPR handles natively even when `lean_assigned_values = true`
+                //   and `mctx` has unrelated assignments.
+                // - Bails to Lean Pass 1/2 whenever `mctx` assigns a reachable unassigned expr/level mvar,
+                //   directly overrides a native delayed mvar, or differs from the engine's assignment.
+                // - Preserves two-pass beta ordering on mixed Lean + native K_EXPR applications.
+                let snap_5g = rt.elab().m.save();
+                rt.host.hs.lean_assigned_values = true;
+                let prop_nat_g = rt.elab().m.st().sort(crate::level::LevelStore::ZERO);
+                let fv_g = rt.elab().m.push_local(
+                    crate::name::Name::ANON, prop_nat_g, None, crate::expr::BI::Default, false,
+                );
+                let crate::expr::E::FVar(fv_g_id) = rt.elab().m.st_ref().get(fv_g) else { unreachable!() };
+                let d_g = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::Natural);
+                let p_g = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
+                let u_g = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
+                let d_g_id = match rt.elab().m.st_ref().get(d_g) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let p_g_id = match rt.elab().m.st_ref().get(p_g) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let u_g_id = match rt.elab().m.st_ref().get(u_g) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                rt.elab().m.assign_delayed(d_g_id, vec![fv_g_id], p_g_id);
+                rt.elab().m.assign(p_g_id, fv_g);
+                let d_g_b_nat = rt.elab().m.st().app(d_g, b_fv);
+                let d_g_b_handle = super::super::boundary::lean_expr(&mut rt.host, d_g_b_nat);
+                let b_obj_g = lean_term(rt, b_fv).unwrap();
+                let a_obj_g = lean_term(rt, a_fv).unwrap();
+                let r_5g_native = instantiate_mvars_in(rt, mctx_5e.borrow(), d_g_b_handle.borrow()).unwrap();
+                assert!(eq(rt, r_5g_native.borrow(), b_obj_g.borrow(), false).unwrap(),
+                    "5g.1: native delayed K_EXPR resolves natively under non-empty mctx");
+
+                // 5g.2: pending goal mentions `?u_g`, unassigned natively but assigned in `mctx.e_assignment`.
+                rt.elab().m.set_assignment(p_g_id, u_g);
+                let u_g_name = super::super::handles::mvar_name(&mut rt.host, u_g_id);
+                let mctx_5g_u = add_e(mctx.clone(), u_g_name, b_obj_g.clone());
+                let d_g_a_nat = rt.elab().m.st().app(d_g, a_fv);
+                let d_g_a_handle = super::super::boundary::lean_expr(&mut rt.host, d_g_a_nat);
+                let r_5g_u = instantiate_mvars_in(rt, mctx_5g_u.borrow(), d_g_a_handle.borrow()).unwrap();
+                assert!(eq(rt, r_5g_u.borrow(), b_obj_g.borrow(), false).unwrap(),
+                    "5g.2: reachable unassigned mvar in mctx.e_assignment must be resolved");
+
+                // 5g.3: `mctx.e_assignment` directly overrides a native delayed mvar.
+                let d_g_name = super::super::handles::mvar_name(&mut rt.host, d_g_id);
+                let const_b_lam = mk_binding(rt, LAM, Obj::<lean::Name>::of_str("_"), prop.clone(), b_obj_g.clone(), 0).unwrap();
+                let mctx_5g_override = add_e(mctx.clone(), d_g_name, const_b_lam);
+                let r_5g_ov = instantiate_mvars_in(rt, mctx_5g_override.borrow(), d_g_a_handle.borrow()).unwrap();
+                assert!(eq(rt, r_5g_ov.borrow(), b_obj_g.borrow(), false).unwrap(),
+                    "5g.3: direct mctx.e_assignment overriding native delayed mvar must apply");
+
+                // 5g.4: unassigned native level mvar assigned in `mctx.l_assignment`.
+                let ul_g = rt.elab().m.new_lmvar();
+                let crate::level::LNode::MVar(ul_g_id) = rt.elab().m.st_ref().lv.get(ul_g) else { unreachable!() };
+                let sort_ul_nat = rt.elab().m.st().sort(ul_g);
+                let sort_ul_handle = super::super::boundary::lean_expr(&mut rt.host, sort_ul_nat);
+                let ul_g_name = super::super::handles::lmvar_name(&mut rt.host, ul_g_id);
+                let l_one_g = constructors::mk_level_succ(rt, Obj::<lean::Level>::zero_impl()).unwrap();
+                let sort_one_g = constructors::mk_sort(rt, l_one_g.clone()).unwrap();
+                let mctx_5g_l = super::super::state::assign_level(mctx.clone(), ul_g_name.borrow(), l_one_g);
+                let r_5g_l = instantiate_mvars_in(rt, mctx_5g_l.borrow(), sort_ul_handle.borrow()).unwrap();
+                assert!(eq(rt, r_5g_l.borrow(), sort_one_g.borrow(), false).unwrap(),
+                    "5g.4: unassigned native lmvar assigned in mctx.l_assignment must resolve");
+
+                // 5g.5: mixed representation — Lean-owned `?m_mix := fun f => f a` applied to a
+                // native `K_EXPR` handle `?d_mix b` (`?d_mix #[x] := ?p_mix`, `?p_mix := fun z => z`).
+                // Pass 1 must leave `?d_mix b` unexpanded so beta-reduction forms `?d_mix b a` and
+                // Pass 2 reduces to `a` (not `(fun z => z) a`).
+                let d_mix = rt.elab().m.new_mvar(bin_ty, crate::meta::MKind::SyntheticOpaque);
+                let p_mix = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::SyntheticOpaque);
+                let d_mix_id = match rt.elab().m.st_ref().get(d_mix) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let p_mix_id = match rt.elab().m.st_ref().get(p_mix) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                rt.elab().m.assign_delayed(d_mix_id, vec![fv_g_id], p_mix_id);
+                rt.elab().m.assign(p_mix_id, id_lam_nat);
+                let d_mix_b_nat = rt.elab().m.st().app(d_mix, b_fv);
+                let d_mix_b_handle = super::super::boundary::lean_expr(&mut rt.host, d_mix_b_nat);
+                let m_mix_name = Obj::<lean::Name>::of_str("_lean_only_mix_m");
+                let b0_mix = mk_bvar(rt, 0).unwrap();
+                let f_a_mix = mk_app(rt, b0_mix, a_obj_g.clone()).unwrap();
+                let lam_f_a_mix = mk_binding(rt, LAM, Obj::<lean::Name>::of_str("f"), prop.clone(), f_a_mix, 0).unwrap();
+                let mctx_mix = add_e(mctx.clone(), m_mix_name.clone(), lam_f_a_mix);
+                let mix_app = mk_app(rt, mk_mvar(m_mix_name), d_mix_b_handle).unwrap();
+                for lf in [false, true] {
+                    rt.host.hs.lean_assigned_values = lf;
+                    let r_mix = instantiate_live_mvars(rt, mctx_mix.borrow(), mix_app.borrow()).unwrap();
+                    assert!(eq(rt, r_mix.borrow(), a_obj_g.borrow(), false).unwrap(),
+                        "5g.5 (lean_first={lf}): mixed Lean ?m (K_EXPR ?d b) must reduce to a");
+                }
+                rt.host.hs.lean_assigned_values = true;
+
+                // 5g.6: saved context assigns `?m_diff := A` while current engine assigns `?m_diff := B`.
+                // `instantiate_mvars_in` with `lean_assigned_values = true` must preserve saved `A`.
+                let m_diff = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
+                let m_diff_id = match rt.elab().m.st_ref().get(m_diff) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                rt.elab().m.assign(m_diff_id, b_fv);
+                let m_diff_name = super::super::handles::mvar_name(&mut rt.host, m_diff_id);
+                let m_diff_handle = super::super::boundary::lean_expr(&mut rt.host, m_diff);
+                let mctx_saved_a = add_e(mctx.clone(), m_diff_name, a_obj_g.clone());
+                let r_diff = instantiate_mvars_in(rt, mctx_saved_a.borrow(), m_diff_handle.borrow()).unwrap();
+                assert!(eq(rt, r_diff.borrow(), a_obj_g.borrow(), false).unwrap(),
+                    "5g.6: saved context assignment A must override differing engine assignment B");
+
+                // 5g.7: unassigned pending goal `?p_ch` that itself has a delayed assignment `?p_ch #[y] := ?q_ch`
+                // whose pending `?q_ch` is assigned only in `mctx.e_assignment`, with `?p_ch` also occurring
+                // independently in the root.
+                let d_ch = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::Natural);
+                let p_ch = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::Natural);
+                let q_ch = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
+                let d_ch_id = match rt.elab().m.st_ref().get(d_ch) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let p_ch_id = match rt.elab().m.st_ref().get(p_ch) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let q_ch_id = match rt.elab().m.st_ref().get(q_ch) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                rt.elab().m.assign_delayed(d_ch_id, vec![fv_g_id], p_ch_id);
+                rt.elab().m.assign_delayed(p_ch_id, vec![fv_g_id], q_ch_id);
+                let q_ch_name = super::super::handles::mvar_name(&mut rt.host, q_ch_id);
+                let mctx_ch = add_e(mctx.clone(), q_ch_name, b_obj_g.clone());
+                let p_ch_a = rt.elab().m.st().app(p_ch, a_fv);
+                let d_ch_a = rt.elab().m.st().app(d_ch, a_fv);
+                let pair_ch = rt.elab().m.st().app(d_ch_a, p_ch_a);
+                let pair_ch_handle = super::super::boundary::lean_expr(&mut rt.host, pair_ch);
+                let d_ch_a_handle = super::super::boundary::lean_expr(&mut rt.host, d_ch_a);
+                let exp_pair_ch = mk_app(rt, d_ch_a_handle, b_obj_g.clone()).unwrap();
+                let r_ch = instantiate_mvars_in(rt, mctx_ch.borrow(), pair_ch_handle.borrow()).unwrap();
+                assert!(eq(rt, r_ch.borrow(), exp_pair_ch.borrow(), false).unwrap(),
+                    "5g.7: chained delayed pending goal must traverse into ?q_ch assigned in mctx");
+
+                // 5g.8: shared Pass-2 resolvability across mixed Lean outer `pair` with native
+                // `K_EXPR` delayed subtrees (`?outer a`, `?outer b`): neither subtree may resolve
+                // during the first call, even though the first writes back `?p_e := fun z => z`.
+                let snap_5g8 = rt.elab().m.save();
+                let outer_a_nat = rt.elab().m.st().app(outer_e_e, a_fv);
+                let outer_a_handle = super::super::boundary::lean_expr(&mut rt.host, outer_a_nat);
+                let outer_b_handle = super::super::boundary::lean_expr(&mut rt.host, outer_e_b_nat);
+                let pair_head = constructors::mk_const(rt, Obj::<lean::Name>::of_str("Pair"), Obj::list_of(std::iter::empty())).unwrap();
+                let pair_ab_1 = mk_app(rt, pair_head, outer_a_handle.clone()).unwrap();
+                let pair_ab_mixed = mk_app(rt, pair_ab_1, outer_b_handle.clone()).unwrap();
+                let r_5g8 = instantiate_live_mvars(rt, mctx.borrow(), pair_ab_mixed.borrow()).unwrap();
+                assert!(eq(rt, r_5g8.borrow(), pair_ab_mixed.borrow(), false).unwrap(),
+                    "5g.8: both K_EXPR subtrees must stay unresolved during the write-back call");
+                assert_eq!(rt.elab().m.assignment(p_e_id), Some(id_lam_nat),
+                    "5g.8: write-back of ?p_e must still occur");
+                rt.elab().m.restore(snap_5g8);
+
+                // 5g.9: saved pending assignment takes precedence over a differing engine pending
+                // assignment when `lean_assigned_values = true`.
+                let d_sp = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::Natural);
+                let p_sp = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
+                let d_sp_id = match rt.elab().m.st_ref().get(d_sp) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let p_sp_id = match rt.elab().m.st_ref().get(p_sp) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                rt.elab().m.assign_delayed(d_sp_id, vec![fv_g_id], p_sp_id);
+                rt.elab().m.assign(p_sp_id, b_fv);
+                let p_sp_name = super::super::handles::mvar_name(&mut rt.host, p_sp_id);
+                let mctx_saved_pend = add_e(mctx.clone(), p_sp_name, a_obj_g.clone());
+                let d_sp_a_nat = rt.elab().m.st().app(d_sp, b_fv);
+                let d_sp_a_handle = super::super::boundary::lean_expr(&mut rt.host, d_sp_a_nat);
+                rt.host.hs.lean_assigned_values = true;
+                let r_5g9 = instantiate_mvars_in(rt, mctx_saved_pend.borrow(), d_sp_a_handle.borrow()).unwrap();
+                assert!(eq(rt, r_5g9.borrow(), a_obj_g.borrow(), false).unwrap(),
+                    "5g.9: saved pending assignment A must take precedence over engine B");
+
+                // 5g.10: diverging saved assignment during unresolvable pending normalization must
+                // not write back into native `rt.elab().m` (subsequent empty-context calls still
+                // observe native B, and saved-context calls still observe saved A).
+                let snap_5g10 = rt.elab().m.save();
+                let inner_10 = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::SyntheticOpaque);
+                let q_10 = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::SyntheticOpaque);
+                let outer_10 = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::SyntheticOpaque);
+                let p_10 = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::SyntheticOpaque);
+                let inner_10_id = match rt.elab().m.st_ref().get(inner_10) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let q_10_id = match rt.elab().m.st_ref().get(q_10) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let outer_10_id = match rt.elab().m.st_ref().get(outer_10) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let p_10_id = match rt.elab().m.st_ref().get(p_10) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                rt.elab().m.assign_delayed(inner_10_id, vec![fv_g_id], q_10_id);
+                rt.elab().m.assign(q_10_id, b_fv);
+                rt.elab().m.assign_delayed(outer_10_id, vec![fv_g_id], p_10_id);
+                let inner_10_u = rt.elab().m.st().app(inner_10, u_mvar);
+                rt.elab().m.assign(p_10_id, inner_10_u);
+                let q_10_name = super::super::handles::mvar_name(&mut rt.host, q_10_id);
+                let mctx_10_saved = add_e(mctx.clone(), q_10_name, a_obj_g.clone());
+                let outer_10_b_nat = rt.elab().m.st().app(outer_10, b_fv);
+                let outer_10_b_handle = super::super::boundary::lean_expr(&mut rt.host, outer_10_b_nat);
+                rt.host.hs.lean_assigned_values = true;
+                let r_10_first = instantiate_live_mvars(rt, mctx_10_saved.borrow(), outer_10_b_handle.borrow()).unwrap();
+                assert!(eq(rt, r_10_first.borrow(), outer_10_b_handle.borrow(), false).unwrap(),
+                    "5g.10: unresolvable ?outer_10 b must remain unchanged on first call");
+                assert_eq!(rt.elab().m.assignment(p_10_id), Some(inner_10_u),
+                    "5g.10: diverging saved ?q := A must not corrupt native ?p_10");
+                let r_10_empty_1 = instantiate_live_mvars(rt, mctx.borrow(), outer_10_b_handle.borrow()).unwrap();
+                assert!(eq(rt, r_10_empty_1.borrow(), outer_10_b_handle.borrow(), false).unwrap());
+                assert_eq!(rt.elab().m.assignment(p_10_id), Some(b_fv),
+                    "5g.10: empty-context call normalizes native ?p_10 to native B");
+                let r_10_empty_2 = instantiate_live_mvars(rt, mctx.borrow(), outer_10_b_handle.borrow()).unwrap();
+                assert!(eq(rt, r_10_empty_2.borrow(), b_obj_g.borrow(), false).unwrap(),
+                    "5g.10: subsequent empty-context call must observe native B, not saved A");
+                rt.elab().m.restore(snap_5g10);
+
+                // 5g.11: transitive saved precedence across Pass 1 (2 hops deep):
+                // `?d_11 #[x] := ?p_11`, native `?p_11 := ?r_11`, `?r_11 := ?q_11`, `?q_11 := B`,
+                // saved `?q_11 := A` (no saved `?p_11` or `?r_11`).
+                // Neither `check_delayed_mvar_pass1` nor `direct_mvar_val(?r_11)` may collapse `?q_11` to `B`.
+                let d_11 = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::Natural);
+                let p_11 = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
+                let r_11 = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
+                let q_11 = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
+                let d_11_id = match rt.elab().m.st_ref().get(d_11) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let p_11_id = match rt.elab().m.st_ref().get(p_11) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let r_11_id = match rt.elab().m.st_ref().get(r_11) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let q_11_id = match rt.elab().m.st_ref().get(q_11) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                rt.elab().m.assign_delayed(d_11_id, vec![fv_g_id], p_11_id);
+                rt.elab().m.assign(p_11_id, r_11);
+                rt.elab().m.assign(r_11_id, q_11);
+                rt.elab().m.assign(q_11_id, b_fv);
+                let q_11_name = super::super::handles::mvar_name(&mut rt.host, q_11_id);
+                let mctx_11_saved = add_e(mctx.clone(), q_11_name, a_obj_g.clone());
+                let d_11_b_nat = rt.elab().m.st().app(d_11, b_fv);
+                let d_11_b_handle = super::super::boundary::lean_expr(&mut rt.host, d_11_b_nat);
+                rt.host.hs.lean_assigned_values = true;
+                let r_5g11 = instantiate_mvars_in(rt, mctx_11_saved.borrow(), d_11_b_handle.borrow()).unwrap();
+                assert!(eq(rt, r_5g11.borrow(), a_obj_g.borrow(), false).unwrap(),
+                    "5g.11: transitive saved ?q_11 := A must take precedence over native B");
+                assert_eq!(rt.elab().m.assignment(p_11_id), Some(r_11),
+                    "5g.11: Pass 1 must not rewrite native ?p_11 to B under diverging saved context");
+
+                // 5g.12: saved override on the pending goal itself (`?p_12 := ?z_12`, unassigned)
+                // must not be masked by write-back of native `?p_12 := ?inner_12 ?u`.
+                let snap_5g12 = rt.elab().m.save();
+                let inner_12 = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::SyntheticOpaque);
+                let q_12 = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::SyntheticOpaque);
+                let outer_12 = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::SyntheticOpaque);
+                let p_12 = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::SyntheticOpaque);
+                let z_12 = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
+                let inner_12_id = match rt.elab().m.st_ref().get(inner_12) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let q_12_id = match rt.elab().m.st_ref().get(q_12) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let outer_12_id = match rt.elab().m.st_ref().get(outer_12) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let p_12_id = match rt.elab().m.st_ref().get(p_12) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let z_12_id = match rt.elab().m.st_ref().get(z_12) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                rt.elab().m.assign_delayed(inner_12_id, vec![fv_g_id], q_12_id);
+                rt.elab().m.assign(q_12_id, b_fv);
+                rt.elab().m.assign_delayed(outer_12_id, vec![fv_g_id], p_12_id);
+                let inner_12_u = rt.elab().m.st().app(inner_12, u_mvar);
+                rt.elab().m.assign(p_12_id, inner_12_u);
+                let p_12_name = super::super::handles::mvar_name(&mut rt.host, p_12_id);
+                let z_12_name = super::super::handles::mvar_name(&mut rt.host, z_12_id);
+                let z_12_obj = mk_mvar(z_12_name);
+                let p_12_obj = mk_mvar(p_12_name.clone());
+                let mctx_12_saved = add_e(mctx.clone(), p_12_name, z_12_obj.clone());
+                let outer_12_b_nat = rt.elab().m.st().app(outer_12, b_fv);
+                let outer_12_b_handle = super::super::boundary::lean_expr(&mut rt.host, outer_12_b_nat);
+                rt.host.hs.lean_assigned_values = true;
+                let _ = instantiate_live_mvars(rt, mctx_12_saved.borrow(), outer_12_b_handle.borrow()).unwrap();
+                assert!(!rt.elab().m.is_delayed_written_back(p_12_id),
+                    "5g.12: saved ?p_12 := ?z_12 must prevent write-back marking on ?p_12");
+                let r_12_p = instantiate_live_mvars(rt, mctx_12_saved.borrow(), p_12_obj.borrow()).unwrap();
+                assert!(eq(rt, r_12_p.borrow(), z_12_obj.borrow(), false).unwrap(),
+                    "5g.12: subsequent lookup of ?p_12 under saved context must still observe ?z_12");
+                rt.elab().m.restore(snap_5g12);
+
+                // 5g.13: Synced non-external Lean assignments match native coverage in
+                // `instantiate_mvars_in` (`require_pointer_identity = false`), while
+                // `instantiate_live_mvars` (`require_pointer_identity = true`) still preserves
+                // the exact Lean pointer identity. Also verify `check_delayed_mvar_pass1` does
+                // not write back a native pending goal whose own saved assignment overrides it.
+                let snap_5g13 = rt.elab().m.save();
+                let sync_m = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
+                let sync_m_id = match rt.elab().m.st_ref().get(sync_m) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                rt.elab().m.assign(sync_m_id, a_fv);
+                let sync_m_name = super::super::handles::mvar_name(&mut rt.host, sync_m_id);
+                let crate::expr::E::FVar(a_fv_id) = rt.elab().m.st_ref().get(a_fv) else { unreachable!() };
+                let a_fv_name = super::super::handles::fvar_name(&mut rt.host, a_fv_id);
+                let a_plain = mk_fvar(a_fv_name);
+                let mctx_13_sync = add_e(mctx.clone(), sync_m_name.clone(), a_plain.clone());
+                let sync_m_obj = mk_mvar(sync_m_name);
+                rt.host.hs.lean_assigned_values = true;
+                // `instantiate_live_mvars` must preserve `a_plain`'s exact pointer identity.
+                let r_13_live = instantiate_live_mvars(rt, mctx_13_sync.borrow(), sync_m_obj.borrow()).unwrap();
+                assert!(r_13_live.borrow().same(a_plain.borrow()),
+                    "5g.13: instantiate_live_mvars must preserve exact Lean pointer identity");
+                // `instantiate_mvars_in` must treat synced non-external `a_plain` as covered
+                // (returning an expression equal to `a_plain`) and also resolve non-external
+                // wrappers around native delayed applications.
+                let r_13_in = instantiate_mvars_in(rt, mctx_13_sync.borrow(), sync_m_obj.borrow()).unwrap();
+                assert!(eq(rt, r_13_in.borrow(), a_plain.borrow(), false).unwrap(),
+                    "5g.13: instantiate_mvars_in must match synced non-external assignment");
+                let del_13 = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::SyntheticOpaque);
+                let pend_13 = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::SyntheticOpaque);
+                let q_13 = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
+                let del_13_id = match rt.elab().m.st_ref().get(del_13) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let pend_13_id = match rt.elab().m.st_ref().get(pend_13) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let q_13_id = match rt.elab().m.st_ref().get(q_13) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                rt.elab().m.assign_delayed(del_13_id, vec![fv_g_id], pend_13_id);
+                rt.elab().m.assign(pend_13_id, q_13);
+                rt.elab().m.assign(q_13_id, b_fv);
+                let pend_13_name = super::super::handles::mvar_name(&mut rt.host, pend_13_id);
+                let mctx_13_ov = add_e(mctx.clone(), pend_13_name, a_plain.clone());
+                let del_13_name = super::super::handles::mvar_name(&mut rt.host, del_13_id);
+                let del_13_app = mk_app(rt, mk_mvar(del_13_name), a_plain.clone()).unwrap();
+                let r_13_ov = instantiate_mvars_in(rt, mctx_13_ov.borrow(), del_13_app.borrow()).unwrap();
+                assert!(eq(rt, r_13_ov.borrow(), a_plain.borrow(), false).unwrap(),
+                    "5g.13: saved pending override must win without prenorm write-back");
+                assert!(!rt.elab().m.is_delayed_written_back(pend_13_id),
+                    "5g.13: check_delayed_mvar_pass1 must not mark overridden pending goal written back");
+                rt.elab().m.restore(snap_5g13);
+
+                // 5g.14: Path-compressed native assignments (`reassign_compressed`):
+                // Native `?p_14 := ?q_14`, `?q_14 := b`; native `instantiate_mvars(?p_14)` compresses
+                // `?p_14` to `b` while saved `mctx` still holds `?p_14 := K_EXPR(?q_14)`.
+                // (a) Without overriding `?q_14`, `native_covers_mctx` covers `?p_14` and returns `b`.
+                // (b) When `mctx` overrides `?q_14 := a`, traversing `e_lean = ?q_14` catches the
+                //     override and `instantiate_mvars_in` returns `a` (not compressed `b`).
+                // (c) When native `set_assignment(?q_14, a)` overwrites `?q_14`, `compressed_from`
+                //     is cleared and `instantiate_mvars_in` returns `a`.
+                let snap_5g14 = rt.elab().m.save();
+                let p_14 = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
+                let q_14 = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
+                let p_14_id = match rt.elab().m.st_ref().get(p_14) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let q_14_id = match rt.elab().m.st_ref().get(q_14) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                rt.elab().m.assign(p_14_id, q_14);
+                rt.elab().m.assign(q_14_id, b_fv);
+                let p_14_name = super::super::handles::mvar_name(&mut rt.host, p_14_id);
+                let q_14_name = super::super::handles::mvar_name(&mut rt.host, q_14_id);
+                let q_14_handle = super::super::boundary::lean_expr(&mut rt.host, q_14);
+                let p_14_handle = super::super::boundary::lean_expr(&mut rt.host, p_14);
+                let mctx_14_pre = add_e(mctx.clone(), p_14_name.clone(), q_14_handle.clone());
+                let mctx_14_ov = add_e(mctx_14_pre.clone(), q_14_name, a_obj_g.clone());
+                let snap_14_pre_comp = rt.elab().m.save();
+                // Path-compress `?p_14` from `?q_14` to `b_fv` inside native `m`.
+                let comp_14 = rt.elab().m.instantiate_mvars(p_14);
+                assert_eq!(comp_14, b_fv);
+                assert!(
+                    rt.elab().m.compressed_from_epoch(p_14_id, q_14).is_some(),
+                    "5g.14: path-compression must record ?q_14 as predecessor of ?p_14"
+                );
+                // (f) Snapshot replay preserves compression history across restore + goto.
+                let snap_14_obj = rt.elab().m.snapshot(&snap_14_pre_comp);
+                rt.elab().m.restore(snap_14_pre_comp.clone());
+                assert_eq!(rt.elab().m.compressed_from_epoch(p_14_id, q_14), None,
+                    "5g.14f: restore before compression must clear compressed_from");
+                rt.elab().m.goto(&snap_14_pre_comp, &snap_14_obj);
+                assert!(
+                    rt.elab().m.compressed_from_epoch(p_14_id, q_14).is_some(),
+                    "5g.14f: snapshot replay must restore compressed_from"
+                );
+                // Fresh unrelated assignment after compression must NOT block coverage of `?p_14`
+                // (even if `?p_14`'s assignment still had mvars or delayed mvars).
+                let unrel_14 = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
+                let unrel_14_id = match rt.elab().m.st_ref().get(unrel_14) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                rt.elab().m.assign(unrel_14_id, a_fv);
+                rt.host.hs.lean_assigned_values = true;
+                // (a) Saved `?p_14 := ?q_14` with no override on `?q_14` is covered natively.
+                assert!(native_covers_mctx(
+                    rt, mctx_14_pre.borrow(), p_14, false, true, true, true, false, None,
+                ), "5g.14a: path-compressed ?p_14 with matching ?q_14 must be covered across unrelated assigns");
+                let r_14a = instantiate_mvars_in(rt, mctx_14_pre.borrow(), p_14_handle.borrow()).unwrap();
+                assert!(eq(rt, r_14a.borrow(), b_obj_g.borrow(), false).unwrap(),
+                    "5g.14a: path-compressed ?p_14 must instantiate to b");
+                // (b) Saved `?p_14 := ?q_14` plus saved `?q_14 := a` must NOT be covered and must return `a`.
+                assert!(!native_covers_mctx(
+                    rt, mctx_14_ov.borrow(), p_14, false, true, true, true, false, None,
+                ), "5g.14b: saved override on ?q_14 inside e_lean must block coverage");
+                let r_14b = instantiate_mvars_in(rt, mctx_14_ov.borrow(), p_14_handle.borrow()).unwrap();
+                assert!(eq(rt, r_14b.borrow(), a_obj_g.borrow(), false).unwrap(),
+                    "5g.14b: saved override on ?q_14 must produce a, not compressed b");
+                // (c) Overwriting native `?q_14 := a` invalidates the prior path-compression.
+                rt.elab().m.set_assignment(q_14_id, a_fv);
+                assert_eq!(rt.elab().m.compressed_from_epoch(p_14_id, q_14), None,
+                    "5g.14c: set_assignment overwrite must invalidate compressed_from");
+                let r_14c = instantiate_mvars_in(rt, mctx_14_pre.borrow(), p_14_handle.borrow()).unwrap();
+                assert!(eq(rt, r_14c.borrow(), a_obj_g.borrow(), false).unwrap(),
+                    "5g.14c: after overwriting ?q_14 := a, saved ?p_14 := ?q_14 must produce a");
+                rt.elab().m.restore(snap_5g14);
+
+                // 5g.14d: Fresh assignment to a mvar reachable from `e_lean` after compression
+                // changes beta reduction; `assigned_at(?u) > ep_as` must reject coverage both
+                // before and after ground recompression.
+                let snap_5g14d = rt.elab().m.save();
+                let p_14d = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
+                let m_14d = rt.elab().m.new_mvar(bin_ty, crate::meta::MKind::Natural);
+                let u_14d = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::Natural);
+                let p_14d_id = match rt.elab().m.st_ref().get(p_14d) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let m_14d_id = match rt.elab().m.st_ref().get(m_14d) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let u_14d_id = match rt.elab().m.st_ref().get(u_14d) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let b0_nat = rt.elab().m.st().bvar(0);
+                let f_a_nat = rt.elab().m.st().app(b0_nat, a_fv);
+                let lam_f_a_nat = rt.elab().m.st().lam(crate::name::Name::ANON, crate::expr::BI::Default, un_ty, f_a_nat);
+                let m_u_nat = rt.elab().m.st().app(m_14d, u_14d);
+                rt.elab().m.assign(m_14d_id, lam_f_a_nat);
+                rt.elab().m.assign(p_14d_id, m_u_nat);
+                let p_14d_name = super::super::handles::mvar_name(&mut rt.host, p_14d_id);
+                let m_u_handle = super::super::boundary::lean_expr(&mut rt.host, m_u_nat);
+                let p_14d_handle = super::super::boundary::lean_expr(&mut rt.host, p_14d);
+                let mctx_14d = add_e(mctx.clone(), p_14d_name, m_u_handle);
+                // Compress `?p_14d` to `?u_14d a` while `?u_14d` is unassigned.
+                let comp_14d = rt.elab().m.instantiate_mvars(p_14d);
+                let u_a_nat = rt.elab().m.st().app(u_14d, a_fv);
+                assert_eq!(comp_14d, u_a_nat);
+                // Now freshly assign `?u_14d := fun z => z`.
+                rt.elab().m.assign(u_14d_id, id_lam_nat);
+                rt.host.hs.lean_assigned_values = true;
+                assert!(!native_covers_mctx(
+                    rt, mctx_14d.borrow(), p_14d, false, true, true, true, false, None,
+                ), "5g.14d: fresh assignment to reachable ?u_14d must block coverage");
+                let r_14d = instantiate_mvars_in(rt, mctx_14d.borrow(), p_14d_handle.borrow()).unwrap();
+                let id_a_nat = rt.elab().m.st().app(id_lam_nat, a_fv);
+                let id_a_obj = lean_term(rt, id_a_nat).unwrap();
+                assert!(eq(rt, r_14d.borrow(), id_a_obj.borrow(), false).unwrap(),
+                    "5g.14d: saved ?p := ?m ?u must yield (fun z => z) a, not reduced a");
+                // Recompressing `?p_14d` to ground `a` must NOT bypass `assigned_at(?u) > ep_as`.
+                let recomp_14d = rt.elab().m.instantiate_mvars(p_14d);
+                assert_eq!(recomp_14d, a_fv);
+                assert!(!native_covers_mctx(
+                    rt, mctx_14d.borrow(), p_14d, false, true, true, true, false, None,
+                ), "5g.14d: recompressed ?p must still not cover saved ?m ?u");
+                let r_14d_recomp = instantiate_mvars_in(rt, mctx_14d.borrow(), p_14d_handle.borrow()).unwrap();
+                assert!(eq(rt, r_14d_recomp.borrow(), id_a_obj.borrow(), false).unwrap(),
+                    "5g.14d: after ground recompression, saved ?p := ?m ?u must still yield (fun z => z) a");
+                rt.elab().m.restore(snap_5g14d);
+
+                // 5g.14e: Dropped mvar inside `e_lean` that is later delayed-assigned has
+                // `assigned_at(?u) > ep_as`, rejecting coverage.
+                let snap_5g14e = rt.elab().m.save();
+                let p_14e = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
+                let k_14e = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::Natural);
+                let u_14e = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::SyntheticOpaque);
+                let q_14e = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::SyntheticOpaque);
+                let p_14e_id = match rt.elab().m.st_ref().get(p_14e) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let k_14e_id = match rt.elab().m.st_ref().get(k_14e) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let u_14e_id = match rt.elab().m.st_ref().get(u_14e) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let q_14e_id = match rt.elab().m.st_ref().get(q_14e) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let lam_drop_b = rt.elab().m.st().lam(crate::name::Name::ANON, crate::expr::BI::Default, un_ty, b_fv);
+                let k_u_nat = rt.elab().m.st().app(k_14e, u_14e);
+                rt.elab().m.assign(k_14e_id, lam_drop_b);
+                rt.elab().m.assign(p_14e_id, k_u_nat);
+                let p_14e_name = super::super::handles::mvar_name(&mut rt.host, p_14e_id);
+                let k_u_handle = super::super::boundary::lean_expr(&mut rt.host, k_u_nat);
+                let mctx_14e = add_e(mctx.clone(), p_14e_name, k_u_handle);
+                assert_eq!(rt.elab().m.instantiate_mvars(p_14e), b_fv);
+                rt.elab().m.assign_delayed(u_14e_id, vec![fv_g_id], q_14e_id);
+                rt.elab().m.assign(q_14e_id, a_fv);
+                rt.host.hs.lean_assigned_values = true;
+                assert!(!native_covers_mctx(
+                    rt, mctx_14e.borrow(), p_14e, false, true, true, true, false, None,
+                ), "5g.14e: later delayed assignment on dropped ?u_14e must block coverage");
+                rt.elab().m.restore(snap_5g14e);
+
+                // 5g.14g: Nested metavariable recompressed after outer compression epoch `E`.
+                // `?f := fun y => y a`, `?a := ?b b`, `?p := ?f ?a`; `mctx` holds `?p := ?f ?a`.
+                // Compressing `?p` at epoch `E` gives `?b b a`. Assigning `?b := fun _ w => w` at
+                // `E+1` and then compressing `?a := fun w => w` MUST stamp `massign_epoch[?a] = E+1`
+                // so `native_covers_mctx(?p)` still rejects and repeated `instantiate_mvars_in`
+                // calls both yield `(fun w => w) a` (not reduced `a`).
+                let snap_5g14g = rt.elab().m.save();
+                let bin_prop_ty = rt.elab().m.st().pi(crate::name::Name::ANON, crate::expr::BI::Default, prop_nat_g, un_ty);
+                let f_14g = rt.elab().m.new_mvar(bin_ty, crate::meta::MKind::Natural);
+                let b_14g = rt.elab().m.new_mvar(bin_prop_ty, crate::meta::MKind::Natural);
+                let a_14g = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::Natural);
+                let p_14g = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
+                let f_14g_id = match rt.elab().m.st_ref().get(f_14g) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let b_14g_id = match rt.elab().m.st_ref().get(b_14g) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let a_14g_id = match rt.elab().m.st_ref().get(a_14g) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let p_14g_id = match rt.elab().m.st_ref().get(p_14g) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let b0_14g = rt.elab().m.st().bvar(0);
+                let y_a_14g = rt.elab().m.st().app(b0_14g, a_fv);
+                let lam_y_a = rt.elab().m.st().lam(crate::name::Name::ANON, crate::expr::BI::Default, un_ty, y_a_14g);
+                let b_b_14g = rt.elab().m.st().app(b_14g, b_fv);
+                let f_a_14g = rt.elab().m.st().app(f_14g, a_14g);
+                rt.elab().m.assign(f_14g_id, lam_y_a);
+                rt.elab().m.assign(a_14g_id, b_b_14g);
+                rt.elab().m.assign(p_14g_id, f_a_14g);
+                let p_14g_name = super::super::handles::mvar_name(&mut rt.host, p_14g_id);
+                let f_a_14g_handle = super::super::boundary::lean_expr(&mut rt.host, f_a_14g);
+                let p_14g_handle = super::super::boundary::lean_expr(&mut rt.host, p_14g);
+                let mctx_14g = add_e(mctx.clone(), p_14g_name, f_a_14g_handle);
+                // Compress `?p_14g` at epoch `E`: `?p_14g := ?b_14g b a`.
+                let comp_p_14g = rt.elab().m.instantiate_mvars(p_14g);
+                let b_b_a_14g = rt.elab().m.st().app(b_b_14g, a_fv);
+                assert_eq!(comp_p_14g, b_b_a_14g);
+                // Assign `?b_14g := fun _ w => w` at epoch `E+1`.
+                let lam_snd_14g = rt.elab().m.st().lam(crate::name::Name::ANON, crate::expr::BI::Default, prop_nat_g, id_lam_nat);
+                rt.elab().m.assign(b_14g_id, lam_snd_14g);
+                let snap_before_a_comp = rt.elab().m.save();
+                // Recompress `?a_14g := fun w => w`; must stamp `massign_epoch[?a_14g] = E+1`.
+                let comp_a_14g = rt.elab().m.instantiate_mvars(a_14g);
+                assert_eq!(comp_a_14g, id_lam_nat);
+                rt.host.hs.lean_assigned_values = true;
+                assert!(!native_covers_mctx(
+                    rt, mctx_14g.borrow(), p_14g, false, true, true, true, false, None,
+                ), "5g.14g: recompressed nested ?a_14g must keep ?p_14g uncovered");
+                let r_14g_1 = instantiate_mvars_in(rt, mctx_14g.borrow(), p_14g_handle.borrow()).unwrap();
+                let id_a_14g = rt.elab().m.st().app(id_lam_nat, a_fv);
+                let id_a_14g_obj = lean_term(rt, id_a_14g).unwrap();
+                assert!(eq(rt, r_14g_1.borrow(), id_a_14g_obj.borrow(), false).unwrap(),
+                    "5g.14g: first call must yield (fun w => w) a, not reduced a");
+                // A second call must NOT flip to the fast path after the slow path ran.
+                let r_14g_2 = instantiate_mvars_in(rt, mctx_14g.borrow(), p_14g_handle.borrow()).unwrap();
+                assert!(eq(rt, r_14g_2.borrow(), id_a_14g_obj.borrow(), false).unwrap(),
+                    "5g.14g: second call must still yield (fun w => w) a");
+                // Restoring past `Undo::Reassign(?a_14g)` bumps `assign_epoch` and stamps
+                // `massign_epoch[?a_14g]`, keeping `?p_14g` conservatively uncovered.
+                rt.elab().m.restore(snap_before_a_comp);
+                assert!(!native_covers_mctx(
+                    rt, mctx_14g.borrow(), p_14g, false, true, true, true, false, None,
+                ), "5g.14g: after Undo::Reassign restore, ?p_14g must remain uncovered");
+                let r_14g_3 = instantiate_mvars_in(rt, mctx_14g.borrow(), p_14g_handle.borrow()).unwrap();
+                assert!(eq(rt, r_14g_3.borrow(), id_a_14g_obj.borrow(), false).unwrap(),
+                    "5g.14g: after restore, saved ?p := ?f ?a must still yield (fun w => w) a");
+                rt.elab().m.restore(snap_5g14g);
+
+                // 5g.15: Shared Lean DAG with constant delayed pending assignments must not clear
+                // Pass-1 cache on no-op `prenorm_delayed_pending` (linear time for depth 25).
+                let snap_5g15 = rt.elab().m.save();
+                let pair_fn_15 = mk_const(rt, Obj::<lean::Name>::of_str("_pair_15"), Obj::list_of(std::iter::empty())).unwrap();
+                let mut cur_dag = a_obj_g.clone();
+                for _ in 0..25 {
+                    let dn = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::SyntheticOpaque);
+                    let pn = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::SyntheticOpaque);
+                    let dn_id = match rt.elab().m.st_ref().get(dn) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                    let pn_id = match rt.elab().m.st_ref().get(pn) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                    rt.elab().m.assign_delayed(dn_id, vec![fv_g_id], pn_id);
+                    rt.elab().m.assign(pn_id, b_fv);
+                    let dn_name = super::super::handles::mvar_name(&mut rt.host, dn_id);
+                    let dn_a = mk_app(rt, mk_mvar(dn_name), a_obj_g.clone()).unwrap();
+                    let p_dn = mk_app(rt, pair_fn_15.clone(), dn_a).unwrap();
+                    let rhs_pair = mk_app(rt, p_dn, cur_dag.clone()).unwrap();
+                    let p_lhs = mk_app(rt, pair_fn_15.clone(), cur_dag).unwrap();
+                    cur_dag = mk_app(rt, p_lhs, rhs_pair).unwrap();
+                }
+                rt.host.hs.lean_assigned_values = true;
+                let r_15 = instantiate_live_mvars(rt, mctx_5e.borrow(), cur_dag.borrow()).unwrap();
+                assert!((expr_flags(rt, r_15.borrow()).unwrap() >> 41) & 3 == 0,
+                    "5g.15: depth-25 shared delayed DAG must resolve linearly without mvars");
+                rt.elab().m.restore(snap_5g15);
+
+                // 5g.16: Generated metavariable bindings (`mvar_name`) must invalidate
+                // `LiveInstCache` when (a) a cached unresolved Lean expression mentions that
+                // synthetic `_leap_mvar.<id>` name, or (b) `mctx` already binds that synthetic name.
+                let snap_5g16 = rt.elab().m.save();
+                let g_16a = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
+                let g_16a_id = match rt.elab().m.st_ref().get(g_16a) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                rt.elab().m.assign(g_16a_id, b_fv);
+                let synth_prefix = Obj::<lean::Name>::of_str("_leap_mvar");
+                let synth_16a_name = lean_rt::name::mk_num(synth_prefix.clone(), g_16a_id as u64);
+                let synth_16a_expr = mk_mvar(synth_16a_name);
+                // Cache unresolved synthetic name BEFORE `mvar_name(g_16a_id)` runs.
+                let r_16a_before = instantiate_mvars_in(rt, mctx.borrow(), synth_16a_expr.borrow()).unwrap();
+                assert!(eq(rt, r_16a_before.borrow(), synth_16a_expr.borrow(), false).unwrap(),
+                    "5g.16a: before mvar_name runs, synthetic name is unbound");
+                let _ = super::super::handles::mvar_name(&mut rt.host, g_16a_id);
+                let r_16a_after = instantiate_mvars_in(rt, mctx.borrow(), synth_16a_expr.borrow()).unwrap();
+                assert!(eq(rt, r_16a_after.borrow(), b_obj_g.borrow(), false).unwrap(),
+                    "5g.16a: after mvar_name binds g_16a_id, cache must invalidate and resolve to b");
+
+                // (b) `mctx` already overrides `_leap_mvar.<id> := a` while native has `b` AND
+                // `hs.mvar_name` has NOT minted `g_16b_id` yet: the VERY FIRST call must already
+                // see the `mctx` entry via `id_value_generated` and return `a` (matching Lean's walk),
+                // and must continue returning `a` after `mvar_name(g_16b_id)` runs.
+                let g_16b = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
+                let g_16b_id = match rt.elab().m.st_ref().get(g_16b) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                rt.elab().m.assign(g_16b_id, b_fv);
+                let synth_16b_name = lean_rt::name::mk_num(synth_prefix, g_16b_id as u64);
+                let mctx_16b = add_e(mctx.clone(), synth_16b_name, a_obj_g.clone());
+                let g_16b_handle = super::super::boundary::lean_expr(&mut rt.host, g_16b);
+                rt.host.hs.lean_assigned_values = true;
+                assert!(!rt.host.hs.mvar_name.contains_key(&g_16b_id));
+                let r_16b_before = instantiate_mvars_in(rt, mctx_16b.borrow(), g_16b_handle.borrow()).unwrap();
+                assert!(eq(rt, r_16b_before.borrow(), a_obj_g.borrow(), false).unwrap(),
+                    "5g.16b: even before mvar_name runs, mctx override on _leap_mvar.<id> must return a");
+                let _ = super::super::handles::mvar_name(&mut rt.host, g_16b_id);
+                let r_16b_after = instantiate_mvars_in(rt, mctx_16b.borrow(), g_16b_handle.borrow()).unwrap();
+                assert!(eq(rt, r_16b_after.borrow(), a_obj_g.borrow(), false).unwrap(),
+                    "5g.16b: after mvar_name runs, mctx override must continue returning a");
+
+                // (c) Unassigned native level mvar whose `_leap_lmvar.<id>` is already assigned in
+                // `mctx.l_assignment` before `hs.lmvar_name` has an entry for it.
+                let ul_16c = rt.elab().m.new_lmvar();
+                let crate::level::LNode::MVar(ul_16c_id) = rt.elab().m.st_ref().lv.get(ul_16c) else { unreachable!() };
+                let sort_16c_nat = rt.elab().m.st().sort(ul_16c);
+                let sort_16c_handle = super::super::boundary::lean_expr(&mut rt.host, sort_16c_nat);
+                let synth_lmvar_prefix = Obj::<lean::Name>::of_str("_leap_lmvar");
+                let synth_16c_name = lean_rt::name::mk_num(synth_lmvar_prefix, ul_16c_id as u64);
+                let l_one_16c = constructors::mk_level_succ(rt, Obj::<lean::Level>::zero_impl()).unwrap();
+                let sort_one_16c = constructors::mk_sort(rt, l_one_16c.clone()).unwrap();
+                let mctx_16c = super::super::state::assign_level(mctx.clone(), synth_16c_name.borrow(), l_one_16c);
+                assert!(!rt.host.hs.lmvar_name.contains_key(&ul_16c_id));
+                let r_16c = instantiate_mvars_in(rt, mctx_16c.borrow(), sort_16c_handle.borrow()).unwrap();
+                assert!(eq(rt, r_16c.borrow(), sort_one_16c.borrow(), false).unwrap(),
+                    "5g.16c: before lmvar_name runs, mctx.l_assignment on _leap_lmvar.<id> must resolve");
+                rt.elab().m.restore(snap_5g16);
+
+                // 5g.17: Cross-branch saved context after Pass-2 delayed write-back.
+                // On Branch A, capture a saved `mctx` where `?p_17` has an unrelated assignment (`a`)
+                // or shares the pre-write-back body `?inner_17 ?u_17` with a diverging `?q_17 := a`.
+                // Roll back to before the branch, then on Branch B trigger Pass-2 delayed write-back
+                // normalizing `?p_17 := ?inner_17 ?u_17` -> `b` (with `?q_17 := b`).
+                // Calling `instantiate_mvars_in` with Branch A's saved contexts must honor Branch A
+                // (`a`) rather than blindly skipping `mctx` because `is_delayed_written_back(p_17)`.
+                let snap_5g17 = rt.elab().m.save();
+                let outer_17 = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::SyntheticOpaque);
+                let inner_17 = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::SyntheticOpaque);
+                let p_17 = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::SyntheticOpaque);
+                let q_17 = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::SyntheticOpaque);
+                let u_17 = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
+                let outer_17_id = match rt.elab().m.st_ref().get(outer_17) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let inner_17_id = match rt.elab().m.st_ref().get(inner_17) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let p_17_id = match rt.elab().m.st_ref().get(p_17) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let q_17_id = match rt.elab().m.st_ref().get(q_17) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                let p_17_name = super::super::handles::mvar_name(&mut rt.host, p_17_id);
+                let q_17_name = super::super::handles::mvar_name(&mut rt.host, q_17_id);
+                let inner_u_17_nat = rt.elab().m.st().app(inner_17, u_17);
+                let inner_u_17_handle = super::super::boundary::lean_expr(&mut rt.host, inner_u_17_nat);
+                let p_17_handle = super::super::boundary::lean_expr(&mut rt.host, p_17);
+                let outer_17_a = rt.elab().m.st().app(outer_17, a_fv);
+
+                // Branch A saved contexts (captured before rollback):
+                // (a) `mctx_17a` assigns `?p_17 := a` directly.
+                let mctx_17a = add_e(mctx.clone(), p_17_name.clone(), a_obj_g.clone());
+                // (b) `mctx_17b` assigns `?p_17 := ?inner_17 ?u_17` AND `?q_17 := a`.
+                let mctx_17b = add_e(
+                    add_e(mctx.clone(), p_17_name.clone(), inner_u_17_handle.clone()),
+                    q_17_name.clone(),
+                    a_obj_g.clone(),
+                );
+
+                // Branch B: trigger Pass-2 delayed write-back `?p_17: ?inner_17 ?u_17 -> b` with `?q_17 := b`.
+                rt.elab().m.assign_delayed(outer_17_id, vec![fv_g_id], p_17_id);
+                rt.elab().m.assign_delayed(inner_17_id, vec![fv_g_id], q_17_id);
+                rt.elab().m.assign(p_17_id, inner_u_17_nat);
+                rt.elab().m.assign(q_17_id, b_fv);
+                let _ = rt.elab().m.instantiate_mvars(outer_17_a);
+                assert!(rt.elab().m.is_delayed_written_back(p_17_id));
+                assert_eq!(rt.elab().m.assignment(p_17_id), Some(b_fv));
+
+                rt.host.hs.lean_assigned_values = true;
+                // (a) Direct cross-branch override `?p_17 := a` must return `a` (both via K_EXPR handle and Lean MVar).
+                let r_17a = instantiate_mvars_in(rt, mctx_17a.borrow(), p_17_handle.borrow()).unwrap();
+                assert!(eq(rt, r_17a.borrow(), a_obj_g.borrow(), false).unwrap(),
+                    "5g.17a: cross-branch saved ?p := a must not be bypassed by Branch B delayed write-back");
+                let p_17_lean = mk_mvar(p_17_name.clone());
+                let r_17a_lean = instantiate_mvars_in(rt, mctx_17a.borrow(), p_17_lean.borrow()).unwrap();
+                assert!(eq(rt, r_17a_lean.borrow(), a_obj_g.borrow(), false).unwrap(),
+                    "5g.17a: Lean-owned ?p under cross-branch saved ?p := a must return a");
+
+                // (b) Same pre-write-back body `?p_17 := ?inner_17 ?u_17` with diverging `?q_17 := a`
+                // must NOT reuse Branch B's written-back `b`; it must evaluate with `?q_17 := a` -> `a`.
+                let r_17b = instantiate_mvars_in(rt, mctx_17b.borrow(), p_17_handle.borrow()).unwrap();
+                assert!(eq(rt, r_17b.borrow(), a_obj_g.borrow(), false).unwrap(),
+                    "5g.17b: cross-branch saved ?q := a inside ?p := ?inner ?u must resolve to a, not b");
+                let r_17b_lean = instantiate_mvars_in(rt, mctx_17b.borrow(), p_17_lean.borrow()).unwrap();
+                assert!(eq(rt, r_17b_lean.borrow(), a_obj_g.borrow(), false).unwrap(),
+                    "5g.17b: Lean-owned ?p with diverging ?q := a must resolve to a, not b");
+
+                // (c) Same-branch context `?p_17 := ?inner_17 ?u_17, ?q_17 := b` agrees with Branch B
+                // and still reuses the written-back `b`.
+                let mctx_17c = add_e(
+                    add_e(mctx.clone(), p_17_name, inner_u_17_handle),
+                    q_17_name,
+                    b_obj_g.clone(),
+                );
+                let r_17c = instantiate_mvars_in(rt, mctx_17c.borrow(), p_17_handle.borrow()).unwrap();
+                assert!(eq(rt, r_17c.borrow(), b_obj_g.borrow(), false).unwrap(),
+                    "5g.17c: same-branch saved context must still resolve to written-back b");
+                rt.elab().m.restore(snap_5g17);
+
+                // 5g.18: Written-back assignment invalidated when an assignment it was computed from
+                // is later overwritten, assigned, or unassigned.
+                // (a) Overwriting `?q_18a` after Pass-2 delayed write-back `?p_18a: ?inner ?u -> a`
+                // must reject coverage for saved `?p_18a := ?inner ?u, ?q_18a := b` and resolve to `b`.
+                let snap_5g18 = rt.elab().m.save();
+                {
+                    let outer_18 = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::SyntheticOpaque);
+                    let inner_18 = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::SyntheticOpaque);
+                    let p_18 = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::SyntheticOpaque);
+                    let q_18 = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::SyntheticOpaque);
+                    let u_18 = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
+                    let outer_18_id = match rt.elab().m.st_ref().get(outer_18) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                    let inner_18_id = match rt.elab().m.st_ref().get(inner_18) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                    let p_18_id = match rt.elab().m.st_ref().get(p_18) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                    let q_18_id = match rt.elab().m.st_ref().get(q_18) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                    let inner_u_18 = rt.elab().m.st().app(inner_18, u_18);
+                    let outer_18_a = rt.elab().m.st().app(outer_18, a_fv);
+                    rt.elab().m.assign_delayed(outer_18_id, vec![fv_g_id], p_18_id);
+                    rt.elab().m.assign_delayed(inner_18_id, vec![fv_g_id], q_18_id);
+                    rt.elab().m.assign(p_18_id, inner_u_18);
+                    rt.elab().m.assign(q_18_id, a_fv);
+                    let _ = rt.elab().m.instantiate_mvars(outer_18_a);
+                    assert!(rt.elab().m.is_delayed_written_back(p_18_id));
+                    assert_eq!(rt.elab().m.assignment(p_18_id), Some(a_fv));
+
+                    // Overwrite `?q_18 := b` in native and in Lean `mctx` while `mctx` still holds
+                    // `?p_18 := ?inner_18 ?u_18`.
+                    rt.elab().m.set_assignment(q_18_id, b_fv);
+                    let p_18_name = super::super::handles::mvar_name(&mut rt.host, p_18_id);
+                    let q_18_name = super::super::handles::mvar_name(&mut rt.host, q_18_id);
+                    let inner_u_18_handle = super::super::boundary::lean_expr(&mut rt.host, inner_u_18);
+                    let p_18_handle = super::super::boundary::lean_expr(&mut rt.host, p_18);
+                    let outer_18_a_handle = super::super::boundary::lean_expr(&mut rt.host, outer_18_a);
+                    let mctx_18a = add_e(
+                        add_e(mctx.clone(), p_18_name.clone(), inner_u_18_handle),
+                        q_18_name,
+                        b_obj_g.clone(),
+                    );
+                    rt.host.hs.lean_assigned_values = true;
+                    assert!(!native_covers_mctx(
+                        rt, mctx_18a.borrow(), p_18, false, true, true, true, false, None,
+                    ), "5g.18a: overwriting ?q_18 must reject coverage of written-back ?p_18");
+                    let r_18a_in = instantiate_mvars_in(rt, mctx_18a.borrow(), p_18_handle.borrow()).unwrap();
+                    assert!(eq(rt, r_18a_in.borrow(), b_obj_g.borrow(), false).unwrap(),
+                        "5g.18a: instantiate_mvars_in(?p_18) must return b, not stale written-back a");
+                    let r_18a_live = instantiate_live_mvars(rt, mctx_18a.borrow(), p_18_handle.borrow()).unwrap();
+                    assert!(eq(rt, r_18a_live.borrow(), b_obj_g.borrow(), false).unwrap(),
+                        "5g.18a: instantiate_live_mvars(?p_18) must return b, not stale written-back a");
+                    let p_18_lean = mk_mvar(p_18_name);
+                    let r_18a_lean = instantiate_mvars_in(rt, mctx_18a.borrow(), p_18_lean.borrow()).unwrap();
+                    assert!(eq(rt, r_18a_lean.borrow(), b_obj_g.borrow(), false).unwrap(),
+                        "5g.18a: Lean-owned ?p_18 must return b, not stale written-back a");
+                    // With `?u_18` still unassigned, `?outer_18 a` is unresolvable under `mctx_18a`
+                    // (saved `?p_18 := ?inner_18 ?u_18`), so it must remain `?outer_18 a` rather
+                    // than falsely resolving to stale written-back `a` (and `normalize_unresolvable_pending`
+                    // must leave native `?p_18` untouched).
+                    let r_18a_outer = instantiate_mvars_in(rt, mctx_18a.borrow(), outer_18_a_handle.borrow()).unwrap();
+                    assert!(eq(rt, r_18a_outer.borrow(), outer_18_a_handle.borrow(), false).unwrap(),
+                        "5g.18a: unresolvable ?outer_18 a must stay ?outer_18 a, not stale written-back a");
+                    assert_eq!(rt.elab().m.assignment(p_18_id), Some(a_fv),
+                        "5g.18a: normalize_unresolvable_pending must not overwrite native ?p_18 under stale write-back");
+                }
+                rt.elab().m.restore(snap_5g18);
+
+                // (b) Fresh assignment changing beta-reduction after Pass-2 delayed write-back:
+                // `?outer #[x] := ?p`, `?inner #[y] := ?q`, `?q := y a`, `?p := ?inner ?u`, `?u` unassigned.
+                // Write-back normalizes `?p` -> `?u a`; then fresh-assigning `?u := fun z => z`
+                // must reject coverage so saved `?p := ?inner ?u` substitutes `y := fun z => z`
+                // into `y a` without beta-reducing (yielding `(fun z => z) a`, not `a`).
+                let snap_5g18b = rt.elab().m.save();
+                {
+                    let fv_y_n = rt.elab().m.n("y_18b");
+                    let fv_y = rt.elab().m.push_local(fv_y_n, un_ty, None, crate::expr::BI::Default, false);
+                    let fv_y_id = rt.elab().m.fvar_id(fv_y);
+                    let outer_18b = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::SyntheticOpaque);
+                    let inner_18b_ty = rt.elab().m.st().pi(crate::name::Name::ANON, crate::expr::BI::Default, un_ty, prop_nat_g);
+                    let inner_18b = rt.elab().m.new_mvar(inner_18b_ty, crate::meta::MKind::SyntheticOpaque);
+                    let p_18b = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::SyntheticOpaque);
+                    let q_18b = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::SyntheticOpaque);
+                    let u_18b = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::Natural);
+                    let outer_18b_id = match rt.elab().m.st_ref().get(outer_18b) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                    let inner_18b_id = match rt.elab().m.st_ref().get(inner_18b) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                    let p_18b_id = match rt.elab().m.st_ref().get(p_18b) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                    let q_18b_id = match rt.elab().m.st_ref().get(q_18b) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                    let u_18b_id = match rt.elab().m.st_ref().get(u_18b) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                    let y_a_18b = rt.elab().m.st().app(fv_y, a_fv);
+                    let inner_u_18b = rt.elab().m.st().app(inner_18b, u_18b);
+                    let u_a_18b = rt.elab().m.st().app(u_18b, a_fv);
+                    let outer_18b_b = rt.elab().m.st().app(outer_18b, b_fv);
+                    rt.elab().m.assign_delayed(outer_18b_id, vec![fv_g_id], p_18b_id);
+                    rt.elab().m.assign_delayed(inner_18b_id, vec![fv_y_id], q_18b_id);
+                    rt.elab().m.assign(q_18b_id, y_a_18b);
+                    rt.elab().m.assign(p_18b_id, inner_u_18b);
+                    let _ = rt.elab().m.instantiate_mvars(outer_18b_b);
+                    assert!(rt.elab().m.is_delayed_written_back(p_18b_id));
+                    assert_eq!(rt.elab().m.assignment(p_18b_id), Some(u_a_18b));
+
+                    rt.elab().m.assign(u_18b_id, id_lam_nat);
+                    let p_18b_name = super::super::handles::mvar_name(&mut rt.host, p_18b_id);
+                    let inner_u_18b_handle = super::super::boundary::lean_expr(&mut rt.host, inner_u_18b);
+                    let p_18b_handle = super::super::boundary::lean_expr(&mut rt.host, p_18b);
+                    let mctx_18b = add_e(mctx.clone(), p_18b_name, inner_u_18b_handle);
+                    rt.host.hs.lean_assigned_values = true;
+                    assert!(!native_covers_mctx(
+                        rt, mctx_18b.borrow(), p_18b, false, true, true, true, false, None,
+                    ), "5g.18b: fresh ?u_18b assignment must reject coverage of written-back ?p_18b");
+                    let r_18b = instantiate_mvars_in(rt, mctx_18b.borrow(), p_18b_handle.borrow()).unwrap();
+                    let id_a_18b = rt.elab().m.st().app(id_lam_nat, a_fv);
+                    let id_a_18b_obj = lean_term(rt, id_a_18b).unwrap();
+                    assert!(eq(rt, r_18b.borrow(), id_a_18b_obj.borrow(), false).unwrap(),
+                        "5g.18b: saved ?p := ?inner ?u must yield (fun z => z) a, not reduced a");
+                }
+                rt.elab().m.restore(snap_5g18b);
+
+                // (c) Overwriting OR unassigning a universe-level mvar `?ul_18c` that a write-back
+                // depended on must reject coverage and yield the updated `Sort`.
+                let snap_5g18c = rt.elab().m.save();
+                {
+                    let ul_18c = rt.elab().m.new_lmvar();
+                    let crate::level::LNode::MVar(ul_18c_id) = rt.elab().m.st_ref().lv.get(ul_18c) else { unreachable!() };
+                    let l_zero_nat = rt.elab().m.st().lv.mk(crate::level::LNode::Zero);
+                    let l_one_nat = rt.elab().m.st().lv.succ(l_zero_nat);
+                    let l_two_nat = rt.elab().m.st().lv.succ(l_one_nat);
+                    let sort_ul_18c = rt.elab().m.st().sort(ul_18c);
+                    let sort_one_18c = rt.elab().m.st().sort(l_one_nat);
+                    let sort_two_18c = rt.elab().m.st().sort(l_two_nat);
+                    let outer_18c = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::SyntheticOpaque);
+                    let inner_18c = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::SyntheticOpaque);
+                    let p_18c = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::SyntheticOpaque);
+                    let q_18c = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::SyntheticOpaque);
+                    let u_18c = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
+                    let outer_18c_id = match rt.elab().m.st_ref().get(outer_18c) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                    let inner_18c_id = match rt.elab().m.st_ref().get(inner_18c) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                    let p_18c_id = match rt.elab().m.st_ref().get(p_18c) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                    let q_18c_id = match rt.elab().m.st_ref().get(q_18c) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                    let inner_u_18c = rt.elab().m.st().app(inner_18c, u_18c);
+                    let p_body_18c = rt.elab().m.st().apps(pair_fv, &[inner_u_18c, sort_ul_18c]);
+                    let p_wb_one = rt.elab().m.st().apps(pair_fv, &[a_fv, sort_one_18c]);
+                    let p_wb_two = rt.elab().m.st().apps(pair_fv, &[a_fv, sort_two_18c]);
+                    let p_wb_ul = rt.elab().m.st().apps(pair_fv, &[a_fv, sort_ul_18c]);
+                    let outer_18c_a = rt.elab().m.st().app(outer_18c, a_fv);
+                    rt.elab().m.set_level_assignment(ul_18c_id, Some(l_one_nat));
+                    rt.elab().m.assign_delayed(outer_18c_id, vec![fv_g_id], p_18c_id);
+                    rt.elab().m.assign_delayed(inner_18c_id, vec![fv_g_id], q_18c_id);
+                    rt.elab().m.assign(p_18c_id, p_body_18c);
+                    rt.elab().m.assign(q_18c_id, a_fv);
+                    let _ = rt.elab().m.instantiate_mvars(outer_18c_a);
+                    assert!(rt.elab().m.is_delayed_written_back(p_18c_id));
+                    assert_eq!(rt.elab().m.assignment(p_18c_id), Some(p_wb_one));
+
+                    let p_18c_name = super::super::handles::mvar_name(&mut rt.host, p_18c_id);
+                    let ul_18c_name = super::super::handles::lmvar_name(&mut rt.host, ul_18c_id);
+                    let p_body_18c_handle = super::super::boundary::lean_expr(&mut rt.host, p_body_18c);
+                    let p_18c_handle = super::super::boundary::lean_expr(&mut rt.host, p_18c);
+                    let mctx_18c_base = add_e(mctx.clone(), p_18c_name, p_body_18c_handle);
+
+                    // Overwrite `?ul_18c := 2`:
+                    rt.elab().m.set_level_assignment(ul_18c_id, Some(l_two_nat));
+                    let l_one_obj = constructors::mk_level_succ(rt, Obj::<lean::Level>::zero_impl()).unwrap();
+                    let l_two_obj = constructors::mk_level_succ(rt, l_one_obj).unwrap();
+                    let mctx_18c_two = super::super::state::assign_level(mctx_18c_base.clone(), ul_18c_name.borrow(), l_two_obj);
+                    rt.host.hs.lean_assigned_values = true;
+                    assert!(!native_covers_mctx(
+                        rt, mctx_18c_two.borrow(), p_18c, false, true, false, true, false, None,
+                    ), "5g.18c: overwriting ?ul_18c must reject coverage of written-back ?p_18c");
+                    let r_18c_two = instantiate_mvars_in(rt, mctx_18c_two.borrow(), p_18c_handle.borrow()).unwrap();
+                    let p_wb_two_obj = lean_term(rt, p_wb_two).unwrap();
+                    assert!(eq(rt, r_18c_two.borrow(), p_wb_two_obj.borrow(), false).unwrap(),
+                        "5g.18c: overwriting ?ul_18c := 2 must yield pair a (Sort 2), not stale Sort 1");
+
+                    // Unassign `?ul_18c := None`:
+                    rt.elab().m.set_level_assignment(ul_18c_id, None);
+                    assert!(!native_covers_mctx(
+                        rt, mctx_18c_base.borrow(), p_18c, false, true, true, true, false, None,
+                    ), "5g.18c: unassigning ?ul_18c must reject coverage of written-back ?p_18c");
+                    let r_18c_none = instantiate_mvars_in(rt, mctx_18c_base.borrow(), p_18c_handle.borrow()).unwrap();
+                    let p_wb_ul_obj = lean_term(rt, p_wb_ul).unwrap();
+                    assert!(eq(rt, r_18c_none.borrow(), p_wb_ul_obj.borrow(), false).unwrap(),
+                        "5g.18c: unassigning ?ul_18c must yield pair a (Sort ?ul_18c), not stale Sort 1");
+                }
+                rt.elab().m.restore(snap_5g18c);
+
+                // (d) Overwriting a delayed assignment `?inner_18d` via `assign_delayed` after
+                // write-back must reject coverage and yield the new pending value.
+                let snap_5g18d = rt.elab().m.save();
+                {
+                    let outer_18d = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::SyntheticOpaque);
+                    let inner_18d = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::SyntheticOpaque);
+                    let p_18d = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::SyntheticOpaque);
+                    let q1_18d = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::SyntheticOpaque);
+                    let q2_18d = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::SyntheticOpaque);
+                    let u_18d = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
+                    let outer_18d_id = match rt.elab().m.st_ref().get(outer_18d) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                    let inner_18d_id = match rt.elab().m.st_ref().get(inner_18d) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                    let p_18d_id = match rt.elab().m.st_ref().get(p_18d) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                    let q1_18d_id = match rt.elab().m.st_ref().get(q1_18d) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                    let q2_18d_id = match rt.elab().m.st_ref().get(q2_18d) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                    let inner_u_18d = rt.elab().m.st().app(inner_18d, u_18d);
+                    let outer_18d_a = rt.elab().m.st().app(outer_18d, a_fv);
+                    rt.elab().m.assign_delayed(outer_18d_id, vec![fv_g_id], p_18d_id);
+                    rt.elab().m.assign_delayed(inner_18d_id, vec![fv_g_id], q1_18d_id);
+                    rt.elab().m.assign(p_18d_id, inner_u_18d);
+                    rt.elab().m.assign(q1_18d_id, a_fv);
+                    rt.elab().m.assign(q2_18d_id, b_fv);
+                    let _ = rt.elab().m.instantiate_mvars(outer_18d_a);
+                    assert!(rt.elab().m.is_delayed_written_back(p_18d_id));
+                    assert_eq!(rt.elab().m.assignment(p_18d_id), Some(a_fv));
+
+                    rt.elab().m.assign_delayed(inner_18d_id, vec![fv_g_id], q2_18d_id);
+                    let p_18d_name = super::super::handles::mvar_name(&mut rt.host, p_18d_id);
+                    let inner_18d_name = super::super::handles::mvar_name(&mut rt.host, inner_18d_id);
+                    let q2_18d_name = super::super::handles::mvar_name(&mut rt.host, q2_18d_id);
+                    let fv_g_obj = super::super::boundary::lean_expr(&mut rt.host, fv_g);
+                    let inner_u_18d_handle = super::super::boundary::lean_expr(&mut rt.host, inner_u_18d);
+                    let p_18d_handle = super::super::boundary::lean_expr(&mut rt.host, p_18d);
+                    let mctx_18d = add_d(
+                        add_e(mctx.clone(), p_18d_name, inner_u_18d_handle),
+                        inner_18d_name,
+                        vec![fv_g_obj],
+                        q2_18d_name,
+                    );
+                    rt.host.hs.lean_assigned_values = true;
+                    assert!(!native_covers_mctx(
+                        rt, mctx_18d.borrow(), p_18d, false, false, true, true, false, None,
+                    ), "5g.18d: overwriting delayed ?inner_18d must reject coverage of written-back ?p_18d");
+                    let r_18d = instantiate_mvars_in(rt, mctx_18d.borrow(), p_18d_handle.borrow()).unwrap();
+                    assert!(eq(rt, r_18d.borrow(), b_obj_g.borrow(), false).unwrap(),
+                        "5g.18d: overwriting delayed ?inner_18d must yield b, not stale a");
+                }
+                rt.elab().m.restore(snap_5g18d);
+
+                rt.elab().m.restore(snap_5g);
             });
         }).unwrap().join().unwrap();
     }

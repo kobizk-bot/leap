@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# baseline.sh PROJECT NAME OUT: stock Lean's baseline of a built Lean 4.36 project: each module's share of the work of
-# Lake's build of the project's modules (`lake build +M…`), each step run as Lake runs it.
+# baseline.sh PROJECT NAME EXPORT OUT: stock Lean's baseline of a built Lean 4.36 project: each module's share of the work
+# of Lake's build of the project's modules (`lake build +M…`), each step run as Lake runs it. The project's modules are
+# those a file build takes (leap/src/build/layout.rs): the modules of stock's export of the project (EXPORT, its
+# verif-elab/NAME-env/modules, whose modules.txt lists them) whose source the checkout tracks, in the checkout's order;
+# the export leaves out the roots of executables, which each define `main`.
 # A module with a built .olean is built again with its `lean` invocation as Lake's build makes it (leap-lake-options
 # stock-native): Lake's arguments and LEAN_PATH, its setup file (options, import artifacts, the shared libraries Lake
 # loads), `-c` for its C file and `--json`, with Lean's default threads (Lake sets none), while Lake's build of it would
@@ -23,14 +26,19 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 project=$(cd "$1" && pwd)
 name=$2
-mkdir -p "$3/$name"
-out=$(cd "$3/$name" && pwd)
+export_modules=$(cd "$3" && pwd)/modules.txt
+[ -s "$export_modules" ] || { echo "baseline.sh: $export_modules lists no modules" >&2; exit 1; }
+mkdir -p "$4/$name"
+out=$(cd "$4/$name" && pwd)
 lean=$(cd "$project" && elan which lean)
 work=$(mktemp -d)
 trap 'rm -r "$work"' EXIT
 export project out lean work
 (cd "$project" && git ls-files '*.lean' | grep -v -E '^(\.lake|lakefile)' | while read -r f; do
-  m=${f%.lean}; if [ -f ".lake/build/lib/lean/$m.olean" ]; then echo "$f"; fi; done) > "$out/files.txt"
+  m=${f%.lean}; if [ -f ".lake/build/lib/lean/$m.olean" ]; then echo "$f"; fi; done) |
+  awk 'NR == FNR {sub(/\r$/, ""); gsub(/[.]/, "/"); exported[$0 ".lean"] = 1; next} $0 in exported' \
+    "$export_modules" - > "$out/files.txt"
+[ -s "$out/files.txt" ] || { echo "baseline.sh: no module of $export_modules is a built module of $project" >&2; exit 1; }
 sed -e 's/\.lean$//' -e 's#/#.#g' "$out/files.txt" > "$out/modules.txt"
 resolver=$here/../../leap/lean-meta/.lake/build/bin/leap-lake-options
 # The resolver runs with a Leap githash (LakeOptions refuses any other): its own, from its binary, so that the Lake
