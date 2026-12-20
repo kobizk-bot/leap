@@ -9030,7 +9030,7 @@ mod stand_in_validation_tests {
         assert_eq!(h1_live, h1);
         let trust_log = base.trust_log_path().map(Path::to_path_buf);
 
-        let mut modules = crate::modules::Modules::default();
+        let mut modules = crate::modules::Modules::empty();
         let m0_n = st.names.of("M0");
         let m1_n = st.names.of("M1");
         let m2_n = st.names.of("M2");
