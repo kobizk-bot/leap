@@ -12527,29 +12527,6 @@ fn run_image_initializers<C: Core>(rt: &mut Rt<H<C>>, image: usize, env: Ref<'_>
     Ok(Ok(()))
 }
 
-/// Recreate the imported initializer effects an owner runtime has already observed.
-/// The image and function IDs refer to the identical ordered import directory.
-pub(in crate::elab::lean_meta) fn replay_image_initializers<C: Core>(rt: &mut Rt<H<C>>, image: usize, completed: &[u32]) -> Result<(), String> {
-    let inits = rt.host.pending_inits.remove(&image)
-        .ok_or_else(|| format!("command reader has no pending initializers for image {image}"))?;
-    if completed.iter().any(|f| !inits.contains(f)) {
-        return Err(format!("command reader has different initializers for image {image}"));
-    }
-    let name = rt.host.im.module_name(image);
-    let names = Obj::<lean_rt::view::Array<lean::Name>>::array_of(std::iter::once(name.to_owned()));
-    let out = lean_rt::calls::mark_mod_inits_run(rt, names.borrow(), Erased).map_err(|Trap(t)| t)?;
-    est_value_obj(rt, out.erase(), "the imported modules' initializers").map_err(|Trap(t)| t)?;
-    for &f in completed {
-        match rt.run_pending_init(f) {
-            Ok(Ok(())) => {}
-            Ok(Err(_)) => return Err(format!("command reader initializer {} returned an IO error", rt.name_of(f))),
-            Err(Trap(t)) => return Err(format!("command reader initializer {} failed: {t}", rt.name_of(f))),
-        }
-    }
-    std::sync::Arc::make_mut(&mut rt.host.initialized_images).push((image, completed.to_vec()));
-    Ok(())
-}
-
 /// Whether `n` has a regular `[init]` initializer in `env` (borrowed): `getRegularInitFnNameFor?`.
 fn regular_init_fn<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Name>) -> R<bool> {
     let init = lean_rt::calls::regular_init_fn_name_for(rt, env.to_owned(), n.to_owned())?;

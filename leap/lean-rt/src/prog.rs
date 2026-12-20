@@ -467,7 +467,7 @@ pub fn eval_bi_obj(bi: Bi, a: &[u64]) -> Option<u64> {
                 match bi {
                     Bi::RefGet => Some(Ref::from_word(a[2]).read_ref_cell(false).into_raw() as u64),
                     Bi::RefTake => {
-                        if crate::interp::ref_undo_watching() {
+                        if crate::interp::ref_undo_watching() || crate::interp::ref_cross_runtime() {
                             return None;
                         }
                         Some(Ref::from_word(a[2]).read_ref_cell(true).into_raw() as u64)

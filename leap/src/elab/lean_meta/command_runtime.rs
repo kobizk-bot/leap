@@ -18,24 +18,30 @@ pub(in crate::elab) struct CommandRuntime {
     startup_roots: Option<Vec<String>>,
     imports_directory: lean_rt::interp::SharedImports<MetaHost<NativeMeta>>,
     replay_imports: super::ReplayImports,
+    shared_refs: std::sync::Arc<lean_rt::interp::SharedRefState>,
     active_image_scope: Option<std::sync::Arc<[bool]>>,
     imports: Option<Vec<String>>,
 }
 
 impl CommandRuntime {
+    pub(in crate::elab) fn shared_refs(&self) -> std::sync::Arc<lean_rt::interp::SharedRefState> {
+        std::sync::Arc::clone(&self.shared_refs)
+    }
+
     /// Capture the import images and completed import initializer sequence at a command boundary.
     pub(in crate::elab) fn capture(e: &mut Elab<NativeMeta>) -> Result<Self, String> {
         let path = super::runtime_search_path().ok_or("no Lean runtime search path")?;
         let mut meta = Meta::<NativeMeta>::enter(e).ok_or("no Lean meta layer")?;
         let rt = &mut meta.rt;
-        if rt.host.initializer_foreign_extern {
-            return Err("an import initializer used a foreign extern".into());
-        }
         let expected_extensions = env::extension_names(rt).map_err(|Trap(error)| error)?;
         let startup_roots = super::STARTUP_ROOTS.with(|value| value.borrow().clone());
-        let mut pending = rt.host.pending_inits.clone();
-        for (image, completed) in rt.host.initialized_images.iter() { pending.insert(*image, completed.clone()); }
+        let pending = rt.host.pending_inits.clone();
+        let private: Vec<u32> = super::frontend_cells().filter_map(|name| rt.find_str(name)).collect();
+        let values = rt.initialized_constants(&private);
+        let cells = rt.initialized_ref_cells(&values)?;
+        let shared_refs = lean_rt::interp::SharedRefState::new(cells, rt.host.initialized_images.len());
         let replay_imports = super::ReplayImports {
+            shared_refs: std::sync::Arc::clone(&shared_refs), private, values,
             startup: rt.initialized_startup.clone(),
             pending,
             regular: rt.host.imported_regular_inits.clone(),
@@ -52,7 +58,7 @@ impl CommandRuntime {
             initialized_images: rt.host.initialized_images.clone(),
             startup_roots,
             imports_directory: rt.shared_imports(),
-            replay_imports,
+            replay_imports, shared_refs,
             active_image_scope: rt.host.active_image_scope.clone(),
             imports: IMPORTS.with(|imports| imports.borrow().clone()),
         })
@@ -72,9 +78,7 @@ impl CommandRuntime {
             return Err(format!("command reader initializer failed: {}", meta.rt.host.initializer_failures.join("; ")));
         }
         meta.rt.host.exts.artifacts = self.artifacts;
-        for (image, completed) in self.initialized_images.iter() {
-            env::replay_image_initializers(&mut meta.rt, *image, completed)?;
-        }
+        meta.rt.host.initialized_images = self.initialized_images;
         let actual = env::extension_names(&mut meta.rt).map_err(|Trap(error)| error)?;
         // Import initializers can append registrations during startup.
         // Every slot the owner published must retain the same meaning.
@@ -108,6 +112,7 @@ impl Source {
 
 /// Effects recorded outside the elaborator. Each worker returns the
 /// operations it observed, including from tasks forced by the reader.
+#[derive(Default)]
 pub(super) struct Observations {
     io: Option<Box<lean_rt::prims::io::Observed>>,
     file_name: bool,

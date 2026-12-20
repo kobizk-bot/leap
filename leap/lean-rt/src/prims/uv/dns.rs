@@ -34,6 +34,7 @@ crate::prim! {
     /// `DNS.getAddrInfo (host service : @&) (family : UInt8)`: the promise of the host's addresses (family 0 any, 1
     /// IPv4, 2 IPv6).
     pub(crate) fn get_addr_info(rt, host: Ref<Str>, service: Ref<Str>, family: u8, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         let (h, s) = (host.bytes(), service.bytes());
         if !safe_ascii(h) {
             return invalid_argument("name is not ASCII");
@@ -70,6 +71,7 @@ extern "C" fn on_nameinfo<H: Host>(req: *mut uv_req_t, status: i32, host: *const
 crate::prim! {
     /// `DNS.getNameInfo (addr : @& SocketAddress)`: the promise of its host and service names.
     pub(crate) fn get_name_info(rt, addr: Ref, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         let promise = new_promise(rt);
         let r = Req::new(UV_GETNAMEINFO, promise.clone()).getnameinfo(&to_sockaddr(addr), on_nameinfo::<H>);
         if r != 0 {

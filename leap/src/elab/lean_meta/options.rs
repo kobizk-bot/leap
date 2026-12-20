@@ -56,6 +56,7 @@ pub(super) fn smart_unfolding_cached<C: Core>(_rt: &mut Rt<MetaHost<C>>, core: R
 }
 
 /// The Lean option reader inherited by a native term and the extent of its source option scope.
+#[derive(Clone)]
 pub(in crate::elab) struct SavedOptions(Option<(Obj<lean::Options>, usize, u64)>);
 
 impl std::fmt::Debug for SavedOptions {

@@ -3793,6 +3793,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         let barrier = (outstanding || last_prepared.is_some())
             && (e.lints_in_place() || !e.is_overlap_safe_command(&stx));
         if let Some(work) = last_prepared.take() && !barrier { lints.admission.observe(work); }
+        if lints.lane.as_ref().is_some_and(lint_worker::Lane::retired) { lints.unavailable = true; }
         let concurrent = reader_available && !lints.unavailable && (lints.trace || lints.admission.admit(start, text.len()));
         if outstanding {
             if !barrier && !matches!(lint_mode.as_deref(), Ok("defer")) && let Some(kernel) = &mut e.m.kernel {
@@ -4314,7 +4315,6 @@ struct LintResults {
     admission: super::completion::LintAdmission,
     trace: bool,
     unavailable: bool,
-    unavailable_reason: Option<String>,
     lane: Option<lint_worker::Lane>,
     running: std::collections::VecDeque<RunningLint>,
 }
@@ -4322,32 +4322,39 @@ struct LintResults {
 struct RunningLint {
     report: CommandReport,
     reply: lint_worker::Reply,
+    fallback: crate::elab::lean_meta::PendingCommandLint,
     heap: usize,
 }
 
 impl LintResults {
-    /// A failed bootstrap has executed no command. Normal builds keep the module local.
-    /// After submission a failed job may have made observable changes and
-    /// must never run a second time.
-    fn ensure_reader(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>) -> bool {
+    /// Start one reader for the module while admission permits it.
+    fn ensure_reader(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>) {
+        if self.lane.as_ref().is_some_and(lint_worker::Lane::retired) { self.unavailable = true; }
         if self.lane.is_none() && !self.unavailable {
             match lint_worker::Lane::start(e) {
                 Ok(lane) => self.lane = Some(lane),
                 Err(reason) => {
                     if self.trace { eprintln!("command reader unavailable: {reason}"); }
-                    self.unavailable_reason = Some(reason);
                     self.unavailable = true;
                 }
             }
         }
-        self.lane.is_some()
     }
 
     fn finish_one(
         &mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, first_error: &mut Option<Status>,
     ) -> Result<(), Status> {
-        let RunningLint { report, reply, .. } = self.running.pop_front().expect("an unfinished command");
-        let log = reply.finish(e).map_err(|reason| report.failure(format!("linter reader: {reason}")))?;
+        let RunningLint { report, reply, fallback, .. } = self.running.pop_front().expect("an unfinished command");
+        let log = match reply.finish(e) {
+            Ok(log) => log,
+            Err(reason) => {
+                self.unavailable = true;
+                if self.trace { eprintln!("linter reader declined: {reason}"); }
+                let (messages, extra) = e.run_deferred_lint(fallback, vec![], false)
+                    .map_err(|x| report.failure(message(e, x)))?;
+                crate::elab::Elab::<crate::meta::Meta>::render_log(messages, extra)
+            }
+        };
         report.complete(e, log, first_error);
         Ok(())
     }
@@ -4383,29 +4390,38 @@ impl LintResults {
         stages.check += crate::instr::count_with_workers() - i0;
         let DriverPendingLint { lint, target, report } = pending;
         if refusals.is_empty() && let LintTarget::Reader(input) = target {
-            if !self.ensure_reader(e) && self.trace {
-                return Err(report.failure(format!("linter reader unavailable: {}",
-                    self.unavailable_reason.as_deref().unwrap_or("no reader runtime"))));
-            }
-            if self.lane.is_some() {
-            // The kernel window bounds speculative declarations. These
-            // commands have already passed it. Allow small commands to run
-            // ahead of a slow linter until they grow the retained heap.
-            const GROWTH: usize = 8 << 20;
-            const MAX_REPORTS: usize = 64;
-            while self.running.front_mut().is_some_and(|oldest| oldest.reply.ready()
-                || lean_rt::obj::small_object_reserved().saturating_sub(oldest.heap) >= GROWTH)
-                || self.running.len() >= MAX_REPORTS
-            {
-                self.finish_one(e, first_error)?;
-            }
-            let lane = self.lane.as_ref().expect("a running reader");
-            let reply = lane.submit(input, lint).map_err(|reason| report.failure(reason))?;
-            if self.trace {
-                eprintln!("linter worker: {}:{}", e.m.st.names.display(e.module), report.cmd_idx);
-            }
-            self.running.push_back(RunningLint { report, reply, heap: lean_rt::obj::small_object_reserved() });
-            return Ok(());
+            self.ensure_reader(e);
+            if !self.unavailable && self.lane.is_some() {
+                // The kernel window bounds speculative declarations. These commands have already passed it.
+                // Allow small commands to run ahead of a slow linter until they grow the retained heap.
+                const GROWTH: usize = 8 << 20;
+                const MAX_REPORTS: usize = 64;
+                while self.running.front_mut().is_some_and(|oldest| oldest.reply.ready()
+                    || lean_rt::obj::small_object_reserved().saturating_sub(oldest.heap) >= GROWTH)
+                    || self.running.len() >= MAX_REPORTS
+                {
+                    self.finish_one(e, first_error)?;
+                }
+                if self.unavailable || self.lane.as_ref().is_some_and(lint_worker::Lane::retired) {
+                    self.unavailable = true;
+                } else {
+                    let lane = self.lane.as_ref().expect("a running reader");
+                    match lane.submit(input, lint.clone()) {
+                        Ok(reply) => {
+                            if self.trace {
+                                eprintln!("linter worker: {}:{}", e.m.st.names.display(e.module), report.cmd_idx);
+                            }
+                            self.running.push_back(RunningLint {
+                                report, reply, fallback: lint, heap: lean_rt::obj::small_object_reserved(),
+                            });
+                            return Ok(());
+                        }
+                        Err(reason) => {
+                            self.unavailable = true;
+                            if self.trace { eprintln!("linter reader declined: {reason}"); }
+                        }
+                    }
+                }
             }
         }
         self.drain(e, first_error)?;

@@ -40,7 +40,10 @@ struct Reader {
     engine: EnvironmentReader,
 }
 
-pub(crate) struct Lane(CommandWorker<Reader>);
+pub(crate) struct Lane {
+    worker: CommandWorker<Reader>,
+    shared_refs: Arc<lean_rt::interp::SharedRefState>,
+}
 
 /// The worker needs the current message log and the snapshot tasks before
 /// the linter adds its own tasks. A pending kernel failure stays with the
@@ -96,6 +99,10 @@ impl Input {
         };
         let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
         let rt = &mut layer.rt;
+        if rt.shared_refs_retired() { return Err("initialized references changed".into()); }
+        if rt.shared_ref_state().is_some_and(|(state, _)| state.image_count() != rt.host.initialized_images.len()) {
+            return Err("import initialization changed after the reader started".into());
+        }
         if super::has_stateful_linters(rt) {
             return Err("stateful linters need the preceding command".into());
         }
@@ -185,10 +192,10 @@ impl Reply {
             layer.rt.tasks.set_active(true);
         }
         let (observations, output) = finished?;
+        let output = output?;
         let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
         let rt = &mut layer.rt;
         observations.merge(rt);
-        let output = output?;
         let commands = cell(rt, 0)?;
         let quality = cell(rt, 2)?;
         let owner = rt.tasks.owner_id();
@@ -199,6 +206,8 @@ impl Reply {
 }
 
 impl Lane {
+    pub(crate) fn retired(&self) -> bool { self.shared_refs.retired() }
+
     pub(crate) fn start(e: &mut Elab<Native>) -> Result<Self> {
         let runtime = CommandRuntime::capture(e)?;
         let (source, setup) = {
@@ -214,6 +223,7 @@ impl Lane {
             let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
             layer.rt.tasks.set_active(false);
         }
+        let shared_refs = runtime.shared_refs();
         let started = CommandWorker::start_native(runtime, move || Reader {
             file, engine: Default::default(),
         });
@@ -221,13 +231,18 @@ impl Lane {
             let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
             layer.rt.tasks.set_active(true);
         }
-        started.map(Self)
+        let started = started?;
+        {
+            let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
+            layer.rt.set_shared_refs(Arc::clone(&shared_refs), lean_rt::interp::SharedRefRole::Owner);
+        }
+        Ok(Self { worker: started, shared_refs })
     }
 
     pub(crate) fn submit(&self, input: Input, pending: PendingCommandLint) -> Result<Reply> {
         let info = pending.info;
         let frame = pending.frame;
-        let result = self.0.submit(move |reader| reader.run(input, frame))
+        let result = self.worker.submit(move |reader| reader.run(input, frame))
             .map_err(|reason| format!("linter reader: {reason}"))?;
         Ok(Reply { info, result })
     }
@@ -238,6 +253,12 @@ impl Reader {
         {
             let mut layer = Meta::<Native>::enter_alone().expect("reader runtime");
             layer.rt.tasks.set_active(true);
+            let (state, _) = layer.rt.shared_ref_state().expect("command reader gate");
+            let started = state.begin_job();
+            if !started {
+                layer.rt.tasks.set_active(false);
+                return (Observations::default(), Err("command reader retired".into()));
+            }
         }
         let mut e = Elab::with_kinds(self.engine.enter(input.environment), self.file.kinds.clone());
         let f = &mut self.file;
@@ -248,6 +269,10 @@ impl Reader {
         std::mem::swap(&mut e.file_lines, &mut f.lines);
         std::mem::swap(&mut e.project_options, &mut f.project_options);
         let run = || -> Result<Output> {
+            {
+                let layer = Meta::<Native>::enter(&mut e).ok_or("no command runtime")?;
+                if layer.rt.shared_refs_retired() { return Err("initialized references changed".into()); }
+            }
             let values = {
                 let mut layer = Meta::<Native>::enter(&mut e).ok_or("no command runtime")?;
                 if let Some(source) = f.source.take() {
@@ -257,12 +282,8 @@ impl Reader {
                     }
                 }
                 if input.observe { layer.rt.io.start_observing(None); }
-                let installed = &layer.rt.host.initialized_images;
-                if !input.initialized_images.starts_with(installed) {
+                if !Arc::ptr_eq(&input.initialized_images, &layer.rt.host.initialized_images) {
                     return Err("command reader import initialization changed".into());
-                }
-                for (image, completed) in input.initialized_images[installed.len()..].iter() {
-                    env::replay_image_initializers(&mut layer.rt, *image, completed)?;
                 }
                 input.image.install(&mut layer.rt)?
             };
@@ -283,7 +304,7 @@ impl Reader {
             let (log, extra) = e.run_deferred_lint(pending, vec![], false).map_err(|x| e.failure_text(x))?;
             Output::finish(&mut e, log, extra)
         };
-        let output = run();
+        let mut output = run();
         let observations = {
             let mut layer = Meta::<Native>::enter(&mut e).expect("reader runtime");
             // The producer can still own the same trees. A sweep on each
@@ -301,6 +322,9 @@ impl Reader {
         self.engine.release(e.m);
         {
             let mut layer = Meta::<Native>::enter_alone().expect("reader runtime");
+            let (state, _) = layer.rt.shared_ref_state().expect("command reader gate");
+            if state.retired() { output = Err("initialized references changed during the reader job".into()); }
+            state.end_job(output.is_ok());
             layer.rt.tasks.set_active(false);
         }
         (observations, output)

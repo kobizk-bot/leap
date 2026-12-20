@@ -186,6 +186,7 @@ pub struct InitializedConstants {
     imported: usize,
     directory_key: Option<blake3::Hash>,
     values: Vec<(u32, usize, InitializedValue)>,
+    roots: Vec<Obj>,
 }
 
 #[derive(Clone, Copy)]
@@ -761,6 +762,7 @@ pub struct LocalDecls {
     /// directory was built. Their values can contain closures, so the two
     /// runtimes must use the same function numbers.
     initialized: Option<(LinkDirectory, Vec<(u32, u32, InitializedValue)>)>,
+    initialized_roots: Vec<Obj>,
     /// ID and name of each function with nothing to install.
     refused: Vec<(u32, Ref<'static, crate::views::Name>)>,
 }
@@ -1296,6 +1298,59 @@ fn core_builtin(n: Ref<'_, crate::views::Name>) -> Option<Bi> {
 /// The id of a function the host calls that is not loaded.
 pub(crate) const UNRESOLVED: u32 = u32::MAX;
 
+/// Initialized reference cells reachable from values shared by the command owner and reader.
+pub struct SharedRefState {
+    cells: std::sync::RwLock<rustc_hash::FxHashSet<usize>>,
+    registered_roots: std::sync::Mutex<rustc_hash::FxHashSet<usize>>,
+    image_count: usize,
+    retired: std::sync::atomic::AtomicBool,
+    quiesced: std::sync::atomic::AtomicBool,
+    active: std::sync::Mutex<bool>,
+    idle: std::sync::Condvar,
+}
+
+impl SharedRefState {
+    pub fn new(cells: rustc_hash::FxHashSet<usize>, image_count: usize) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self {
+            cells: std::sync::RwLock::new(cells), registered_roots: std::sync::Mutex::new(rustc_hash::FxHashSet::default()),
+            image_count, retired: std::sync::atomic::AtomicBool::new(false),
+            quiesced: std::sync::atomic::AtomicBool::new(false), active: std::sync::Mutex::new(false), idle: std::sync::Condvar::new(),
+        })
+    }
+
+    pub fn retired(&self) -> bool { self.retired.load(std::sync::atomic::Ordering::Acquire) }
+    pub fn image_count(&self) -> usize { self.image_count }
+    fn quiesced(&self) -> bool { self.quiesced.load(std::sync::atomic::Ordering::Acquire) }
+    pub fn begin_job(&self) -> bool {
+        let mut active = self.active.lock().expect("command reader gate");
+        if self.retired() { return false; }
+        assert!(!*active, "one reader job at a time");
+        *active = true;
+        true
+    }
+    pub fn end_job(&self, succeeded: bool) {
+        let mut active = self.active.lock().expect("command reader gate");
+        assert!(*active, "reader job was active");
+        if !succeeded { self.retired.store(true, std::sync::atomic::Ordering::Release); }
+        *active = false;
+        if self.retired() { self.quiesced.store(true, std::sync::atomic::Ordering::Release); }
+        self.idle.notify_all();
+    }
+    fn retire_and_wait(&self) {
+        let mut active = self.active.lock().expect("command reader gate");
+        self.retired.store(true, std::sync::atomic::Ordering::Release);
+        while *active { active = self.idle.wait(active).expect("command reader gate"); }
+        self.quiesced.store(true, std::sync::atomic::Ordering::Release);
+    }
+    fn contains(&self, addr: usize) -> bool { self.cells.read().expect("command reader cells").contains(&addr) }
+    fn register(&self, cells: impl IntoIterator<Item = usize>) {
+        self.cells.write().expect("command reader cells").extend(cells);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SharedRefRole { Owner, Reader }
+
 pub struct Rt<H: Host> {
     pub fns: Functions<H>,
     /// Typed primitives whose signatures disagree with the declarations added since [`Rt::refuse_signature_errors`].
@@ -1381,6 +1436,7 @@ pub struct Rt<H: Host> {
     /// The value last taken from each converted cell (an escaped or shared one, `ST.Ref.take`), unowned, by the cell's
     /// address: the cell's next write offers it to the host as the value it replaces ([`Host::retain_cell_value`]).
     pub(crate) taken: rustc_hash::FxHashMap<usize, usize>,
+    shared_init_roots: FxHashMap<usize, Obj>,
     /// What this forked process learns for its parent ([`crate::learned`]).
     pub(crate) learning: Option<Box<crate::learned::Learning>>,
     /// The key of the function directory the imports were numbered by, when they come from or go to the directory
@@ -1400,6 +1456,7 @@ pub struct Rt<H: Host> {
     pub(crate) ref_undo: Option<RefUndoLog>,
     /// The enclosing probe scopes' `(local_context, log)`, innermost last, while a probe scope is nested in another.
     pub(crate) ref_undo_stack: Vec<(Option<(usize, usize)>, Option<RefUndoLog>)>,
+    shared_refs: Option<(std::sync::Arc<SharedRefState>, SharedRefRole)>,
 }
 
 /// Undo log of pre-existing `ST.Ref` mutations during a single non-interference probe scope.
@@ -1416,10 +1473,13 @@ pub struct RefUndoLog {
 thread_local! {
     static FILE_NAME_CAPI: std::cell::Cell<(usize, bool)> = const { std::cell::Cell::new((0, false)) };
     static REF_UNDO_WATCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static REF_CROSS_RUNTIME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Whether `ST.Ref` undo tracking is currently armed on this thread (disables the `Bi::RefTake` fast path).
 #[inline(always)]
+pub(crate) fn ref_cross_runtime() -> bool { REF_CROSS_RUNTIME.with(std::cell::Cell::get) }
+
 pub(crate) fn ref_undo_watching() -> bool {
     REF_UNDO_WATCH.with(|c| c.get())
 }
@@ -1437,7 +1497,7 @@ pub(crate) fn observe_str_capi(addr: usize) {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { linked: Default::default(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), export_symbols: std::sync::Arc::new(FxHashMap::default()), inits: FxHashMap::default(), ir_dup_collisions: Vec::new(), extern_links: Vec::new(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Entries::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), initialized_startup: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, fallback_native: FxHashMap::default(), prepared: None, taken: Default::default(), learning: None, directory_key: None, file_name_ptr: 0, file_name_observed: false, ref_undo_active: false, ref_undo_local_context: None, ref_undo: None, ref_undo_stack: Vec::new() }
+        Rt { linked: Default::default(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), export_symbols: std::sync::Arc::new(FxHashMap::default()), inits: FxHashMap::default(), ir_dup_collisions: Vec::new(), extern_links: Vec::new(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Entries::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), initialized_startup: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, fallback_native: FxHashMap::default(), prepared: None, taken: Default::default(), shared_init_roots: FxHashMap::default(), learning: None, directory_key: None, file_name_ptr: 0, file_name_observed: false, ref_undo_active: false, ref_undo_local_context: None, ref_undo: None, ref_undo_stack: Vec::new(), shared_refs: None }
     }
 
     /// Hide imported IR declarations and `@[export]` symbols belonging to images outside `in_scope`
@@ -1603,6 +1663,62 @@ impl<H: Host> Rt<H> {
         }
     }
 
+    pub fn set_shared_refs(&mut self, state: std::sync::Arc<SharedRefState>, role: SharedRefRole) {
+        REF_CROSS_RUNTIME.with(|flag| flag.set(true));
+        self.shared_refs = Some((state, role));
+    }
+
+    pub fn clear_shared_refs(&mut self) {
+        REF_CROSS_RUNTIME.with(|flag| flag.set(false));
+        self.shared_refs = None;
+        self.shared_init_roots.clear();
+    }
+
+    pub fn shared_ref_state(&self) -> Option<(&std::sync::Arc<SharedRefState>, SharedRefRole)> {
+        self.shared_refs.as_ref().map(|(state, role)| (state, *role))
+    }
+
+    pub fn shared_refs_retired(&self) -> bool {
+        self.shared_refs.as_ref().is_some_and(|(state, _)| state.retired())
+    }
+
+    pub fn check_reader_side_effect(&self) -> R<()> {
+        if let Some((_, SharedRefRole::Reader)) = &self.shared_refs {
+            return trap("command reader performed external IO");
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_shared_ref_read(&self, reference: Ref<'_>) -> R<()> {
+        if let Some((state, SharedRefRole::Reader)) = &self.shared_refs
+            && state.retired() && state.contains(reference.addr()) {
+            return trap("command reader's initialized references changed");
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_shared_ref_write(&mut self, reference: Ref<'_>) -> R<()> {
+        if let Some((state, role)) = &self.shared_refs
+            && !state.quiesced() && state.contains(reference.addr()) {
+            match role {
+                SharedRefRole::Reader => {
+                    state.retired.store(true, std::sync::atomic::Ordering::Release);
+                    return trap("command reader wrote an initialized reference");
+                }
+                SharedRefRole::Owner => {
+                    let state = std::sync::Arc::clone(state);
+                    if !state.quiesced() {
+                        let active = self.tasks.is_active();
+                        self.tasks.set_active(false);
+                        state.retire_and_wait();
+                        self.tasks.set_active(active);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Record the pre-mutation value of `reference` if it is a pre-existing `ST.Ref` in the active undo scope.
     #[inline(always)]
     pub(crate) fn note_ref_before_write(&mut self, reference: Ref<'_>) {
@@ -1694,10 +1810,11 @@ impl<H: Host> Rt<H> {
                     decl.mark_mt();
                     local.decls.push((id as u32, f.name(), decl.to_owned()));
                     if let Some(&init) = self.inits.get(&(id as u32))
-                        && let Some(value) = self.initialized_value(id, self.entry[id])
+                        && let Some((value, root)) = self.initialized_value(id, self.entry[id])
                     {
                         let (_, values) = local.initialized.get_or_insert_with(|| (self.link_names().clone(), Vec::new()));
                         values.push((id as u32, init, value));
+                        if let Some(root) = root { local.initialized_roots.push(root); }
                     }
                 }
                 _ if f.kind.is_prim() => local.registered.push((id as u32, f.name())),
@@ -1733,6 +1850,9 @@ impl<H: Host> Rt<H> {
         if let Some((source, values)) = &local.initialized {
             assert!(self.linked.get().is_some_and(|target| std::sync::Arc::ptr_eq(source, target)),
                 "initialized declarations require a shared function directory");
+            for root in &local.initialized_roots {
+                self.shared_init_roots.entry(root.borrow().addr()).or_insert_with(|| root.clone());
+            }
             for &(id, init, value) in values {
                 assert_eq!(ids[&id], id);
                 self.uninitialized.remove(&id);
@@ -1792,20 +1912,24 @@ impl<H: Host> Rt<H> {
         self.fns.install_shared(shared);
     }
 
-    fn initialized_value(&self, id: usize, entry: Entry<H>) -> Option<InitializedValue> {
+    fn initialized_value(&self, id: usize, entry: Entry<H>) -> Option<(InitializedValue, Option<Obj>)> {
         Some(match entry {
             Entry::Const(value) => {
                 let head = self.fns[id].head.as_ref().expect("an initialized constant's declaration");
-                if head.ret_is_obj() && value & 1 == 0 {
+                let root = if head.ret_is_obj() && value & 1 == 0 {
                     // SAFETY: `Entry::Const` for an object return type holds a persistent live Lean object.
-                    assert!(unsafe { Ref::from_word(value) }.is_persistent(), "an initialized constant must be persistent");
-                }
-                InitializedValue::Persistent(value)
+                    let root = unsafe { Ref::from_word(value) };
+                    assert!(root.is_persistent(), "an initialized constant must be persistent");
+                    root.mark_mt();
+                    Some(root.to_owned())
+                } else { None };
+                (InitializedValue::Persistent(value), root)
             }
             Entry::ConstShared(value) => {
                 // SAFETY: `Entry::ConstShared` holds a shared thread-safe Lean object with a permanent reference.
-                assert!(unsafe { Ref::from_word(value) }.is_mt(), "a shared initialized constant must be thread-safe");
-                InitializedValue::Shared(value)
+                let root = unsafe { Ref::from_word(value) };
+                assert!(root.is_mt(), "a shared initialized constant must be thread-safe");
+                (InitializedValue::Shared(value), Some(root.to_owned()))
             }
             _ => return None,
         })
@@ -1815,27 +1939,80 @@ impl<H: Host> Rt<H> {
     /// to their initializers in the new runtime.
     pub fn initialized_constants(&self, private: &[u32]) -> InitializedConstants {
         let imported = self.fns.imported_len();
+        let mut roots = Vec::new();
         let values = self.entry.iter_non_slow(imported).filter_map(|(id, entry)| {
             let f = id as u32;
             if private.contains(&f) { return None; }
             // A computed nullary declaration can cache this runtime's native handles.
             if self.host.can_hold_local_handles() && !self.inits.contains_key(&f) { return None; }
-            let value = self.initialized_value(id, entry)?;
+            let (value, root) = self.initialized_value(id, entry)?;
+            if let Some(root) = root { roots.push(root); }
             Some((f, self.fns[id].name_addr(), value))
         }).collect();
-        InitializedConstants { imported, directory_key: self.directory_key.clone(), values }
+        InitializedConstants { imported, directory_key: self.directory_key, values, roots }
+    }
+
+    /// Visit every reachable initialized value before another runtime reads it.
+    fn inspect_initialized_roots(&self, roots: &[Obj]) -> Result<rustc_hash::FxHashSet<usize>, String> {
+        let mut todo = roots.to_vec();
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut cells = rustc_hash::FxHashSet::default();
+        while let Some(value) = todo.pop() {
+            let r = value.borrow();
+            if r.is_scalar() || !seen.insert(r.addr()) { continue; }
+            match r.object_kind() {
+                ObjKind::Ref => {
+                    cells.insert(r.addr());
+                    todo.push(r.read_ref_cell(false));
+                }
+                ObjKind::Ctor(_) | ObjKind::Array | ObjKind::Closure => {
+                    todo.extend(r.children().map(Ref::to_owned));
+                }
+                ObjKind::Task if r.task_state().stable => {
+                    if let Some(value) = r.task_result() { todo.push(value.to_owned()); }
+                }
+                ObjKind::External | ObjKind::Promise | ObjKind::Thunk | ObjKind::Task => {
+                    return Err("an initialized value cannot cross runtimes".into());
+                }
+                _ => {}
+            }
+        }
+        Ok(cells)
+    }
+
+    pub fn initialized_ref_cells(&self, initialized: &InitializedConstants) -> Result<rustc_hash::FxHashSet<usize>, String> {
+        self.inspect_initialized_roots(&initialized.roots)
+    }
+
+    /// Register initialized values from the current module before its declarations enter a reader job.
+    pub fn register_local_initialized(&mut self, local: &LocalDecls) -> Result<(), String> {
+        if let Some((state, SharedRefRole::Owner)) = &self.shared_refs {
+            let state = std::sync::Arc::clone(state);
+            let fresh: Vec<_> = {
+                let known = state.registered_roots.lock().expect("command reader roots");
+                local.initialized_roots.iter().filter(|root| !known.contains(&root.borrow().addr())).cloned().collect()
+            };
+            let cells = self.inspect_initialized_roots(&fresh)?;
+            state.register(cells);
+            let mut known = state.registered_roots.lock().expect("command reader roots");
+            for root in fresh {
+                let addr = root.borrow().addr();
+                known.insert(addr);
+                self.shared_init_roots.insert(addr, root);
+            }
+        }
+        Ok(())
     }
 
     /// Reuse initialized import values after verifying that the imported functions have the same IDs.
     pub fn install_initialized_constants(&mut self, initialized: InitializedConstants) {
         assert_eq!(self.fns.imported_len(), initialized.imported, "compiler imports differ");
         assert_eq!(self.directory_key, initialized.directory_key, "compiler function directory differs");
+        self.shared_init_roots = initialized.roots.into_iter().map(|root| (root.borrow().addr(), root.clone())).collect();
         for (id, name, value) in initialized.values {
             assert_eq!(self.fns[id as usize].name_addr(), name, "compiler function numbering differs");
             self.entry[id as usize] = value.entry();
         }
-        self.init_order.clear();
-        self.init_origins.clear();
     }
 
     #[inline]
@@ -2290,6 +2467,7 @@ impl<H: Host> Rt<H> {
     /// as the declaration has them, through Lean's C ABI. Lean code the C function applies (`lean_apply_n`) or calls
     /// (`@[export]` declarations) runs on this runtime ([`crate::capi::Current`]); a trap there is the call's.
     fn call_foreign(&mut self, f: u32, p: usize, args: &[u64]) -> R<u64> {
+        self.check_reader_side_effect()?;
         let (passed, ret) = {
             let head = self.fns[f as usize].head.as_ref().expect("a foreign extern's signature");
             let unsupported = |t: &Ty| matches!(t, Ty::Float | Ty::Float32 | Ty::Struct | Ty::Union);
@@ -3770,7 +3948,9 @@ impl<H: Host> Rt<H> {
                     #[cfg(not(feature = "rc-check"))]
                     if inline {
                         let r = ref_at!(reference);
+                        self.check_shared_ref_read(r)?;
                         if take {
+                            self.check_shared_ref_write(r)?;
                             self.note_ref_before_write(r);
                         }
                         let value = r.read_ref_cell(take).into_raw();
@@ -5009,6 +5189,22 @@ mod tests {
         assert_eq!(linked.find_name(c), Some(2));
         assert!(std::ptr::eq(imported, &linked.fns[first as usize]));
         assert!(linked.fns[2].name().same(c));
+    }
+
+    #[test]
+    fn initialized_local_references_join_the_reader_gate() {
+        let cell = Obj::new_cell(Obj::scalar(7));
+        let root = Obj::ctor(0, [cell.clone()], 0);
+        root.mark_mt();
+        let mut owner = Rt::new(TestHost);
+        let state = SharedRefState::new(rustc_hash::FxHashSet::default(), 0);
+        owner.set_shared_refs(std::sync::Arc::clone(&state), SharedRefRole::Owner);
+        let local = LocalDecls { initialized_roots: vec![root], ..LocalDecls::default() };
+        owner.register_local_initialized(&local).unwrap();
+        assert!(state.contains(cell.borrow().addr()));
+        owner.register_local_initialized(&local).unwrap();
+        owner.check_shared_ref_write(cell.borrow()).unwrap();
+        assert!(state.retired() && state.quiesced());
     }
 
     #[test]

@@ -154,6 +154,9 @@ impl Tasks {
         tasks
     }
     pub fn owner_id(&self) -> usize { self.id }
+    pub fn is_active(&self) -> bool {
+        SHARED_STATE.lock().unwrap().runtimes.get(&self.id).is_some_and(|(_, running)| *running)
+    }
     /// A runtime parked outside its command jobs cannot resolve a promise.
     /// Keep its identity registered so shared tasks still name their owner.
     pub fn set_active(&mut self, active: bool) {

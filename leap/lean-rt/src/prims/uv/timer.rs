@@ -77,6 +77,7 @@ extern "C" fn on_timer<H: Host>(h: *mut uv_handle_t) {
 crate::prim! {
     /// `Timer.mk (timeout : UInt64) (repeating : Bool)`.
     pub(crate) fn timer_mk(rt, timeout: u64, repeating: u8, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         let uv = match UvHandle::timer() {
             Ok(uv) => uv,
             Err(r) => return uv_fail(r),
@@ -111,6 +112,7 @@ fn start<H: Host>(rt: &mut Rt<H>, obj: Ref<'_, Handle<Timer>>) -> R<Obj> {
 crate::prim! {
     /// `Timer.next (timer : @&)`: the promise of the timer's next firing, starting it the first time.
     pub(crate) fn timer_next(rt, obj: Ref<Handle<Timer>>, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         let t = obj.state();
         let promise = match (t.repeating, t.state.get()) {
             (_, State::Initial) => return start(rt, obj),
@@ -134,6 +136,7 @@ crate::prim! {
 crate::prim! {
     /// `Timer.reset (timer : @&)`: a running timer starts its period over.
     pub(crate) fn timer_reset(rt, obj: Ref<Handle<Timer>>, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         let t = obj.state();
         if t.state.get() != State::Running {
             return unit();
@@ -146,6 +149,7 @@ crate::prim! {
 crate::prim! {
     /// `Timer.stop (timer : @&)`: the timer stops, its promise dropped.
     pub(crate) fn timer_stop(rt, obj: Ref<Handle<Timer>>, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         let t = obj.state();
         if t.state.get() == State::Running {
             t.uv.timer_stop();
@@ -161,6 +165,7 @@ crate::prim! {
 crate::prim! {
     /// `Timer.cancel (timer : @&)`: the pending promise is dropped; a one-shot timer stops and can start again.
     pub(crate) fn timer_cancel(rt, obj: Ref<Handle<Timer>>, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         let t = obj.state();
         if t.state.get() == State::Running && t.with_promise(|p| p.is_some()) {
             let promise = t.promise.take();
