@@ -2515,4 +2515,68 @@ mod redeclaration_tests {
             assert_eq!(ns_key(input), expected, "input={input:?}");
         }
     }
+
+    /// A post-check store carrying large `BigUint` numerals exceeds scaled `CheckingBudget` thresholds
+    /// via `Store::size()`/`Store::live_size()` and is released immediately instead of being kept across
+    /// subsequent small declarations.
+    #[test]
+    fn check_one_releases_big_numeral_store_before_next_tiny_declaration() {
+        let mut t = Terms::new();
+        let mut env = Environment::new();
+        let nat = env.str_name(0, "Nat");
+        let prop = t.node(Node::Sort(0));
+        let type0 = t.node(Node::Sort(t.succ(0)));
+        env.insert(Decl {
+            name: nat,
+            params: vec![],
+            ty: type0,
+            kind: Kind::Axiom,
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        })
+        .unwrap();
+        let big_name = env.str_name(0, "big_lit");
+        let tiny_name = env.str_name(0, "tiny_prop");
+        let nat_c = t.constant(nat, &[]);
+        // Build a definition whose value is a 512 KiB numeral literal; checking it interns the numeral
+        // in `Store::nats` while leaving table memory tiny (< 32 KiB).
+        let big_val = t.node(Node::Nat(Arc::new(num_bigint::BigUint::from(1u32) << (512 * 1024 * 8))));
+        let big_decl = Arc::new(Decl {
+            name: big_name,
+            params: vec![],
+            ty: nat_c,
+            kind: Kind::Definition { value: big_val, hints: Hints::Regular(1) },
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        });
+        let tiny_decl = Arc::new(Decl {
+            name: tiny_name,
+            params: vec![],
+            ty: type0,
+            kind: Kind::Definition { value: prop, hints: Hints::Regular(1) },
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        });
+        t.freeze();
+        let base = t.checkpoint();
+        let ctx = crate::synthetic::Context::LIVE;
+        let big_job = Job { decl: big_decl, context: ctx, limits: crate::limits::Limits::UNLIMITED };
+        let tiny_job = Job { decl: tiny_decl, context: ctx, limits: crate::limits::Limits::UNLIMITED };
+
+        // Scaled budget (base 64 KiB, max 128 KiB): 512 KiB numeral > 3 * 128 KiB triggers `Release`.
+        let mut budget = CheckingBudget::new(64 << 10, 128 << 10);
+        let (t, store, r1) = check_one(t, &env, Store::default(), &big_job, base, &mut budget);
+        assert!(r1.is_ok(), "big numeral check failed: {r1:?}");
+        assert!(budget.large_release, "expected StoreAction::Release after 512 KiB numeral check");
+        assert_eq!(store.live_size(), Store::default().live_size());
+        assert_eq!(store.expected_nats_bytes(), 0);
+
+        // Following tiny declaration runs cleanly on the released store without retaining big numerals.
+        let (_t, store2, r2) = check_one(t, &env, store, &tiny_job, base, &mut budget);
+        assert!(r2.is_ok(), "tiny declaration check failed: {r2:?}");
+        assert_eq!(store2.expected_nats_bytes(), 0);
+    }
 }
