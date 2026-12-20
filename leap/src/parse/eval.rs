@@ -1314,7 +1314,9 @@ impl<'a, 'b> Eval<'a, 'b> {
             }
             NameToString => {
                 let n = self.name(&a[0])?;
-                V::Str(self.src.names().display(n).into())
+                let escape = self.bool(&a[1])?;
+                let names = self.src.names();
+                V::Str(if escape { crate::pretty::names::to_string(names, n) } else { names.display(n) }.into())
             }
             NameBeq => {
                 let (x, y) = (self.name(&a[0])?, self.name(&a[1])?);
@@ -1492,6 +1494,24 @@ impl Interp for Rt<'_, '_> {
 mod tests {
     use super::*;
     use crate::env::{Const, Env, Hints, Store};
+
+    #[test]
+    fn name_to_string_honors_the_escape_argument() {
+        let mut st = Store::empty();
+        let k = Kinds::new(&mut st.names);
+        let n = st.names.str(Name::ANON, "a.b");
+        let env = Env::new(vec![]);
+        let mut host = super::super::parsers::PlainStore { st: &mut st, env: &env, ns: &super::super::parsers::TopScope };
+        let mut src = Src::new(&mut host, None);
+        let mut g = Graph::default();
+        let mut memo = Memo::default();
+        let mut e = Eval::new(&mut src, &mut g, &k, &mut memo);
+        for (escape, expected) in [(true, "«a.b»"), (false, "a.b")] {
+            let args = vec![Eval::thunk(V::Name(n)), Eval::thunk(e.of_bool(escape))];
+            let V::Str(s) = e.prim(Prim::NameToString, args).unwrap() else { panic!("expected a string") };
+            assert_eq!(s.as_ref(), expected);
+        }
+    }
 
     #[test]
     fn command_predicates_read_the_current_environment() {
