@@ -940,9 +940,10 @@ impl LspSession {
         let (base_deps, of, extra, _) = partition_dependency_set(set, &config.module_name, &direct_imports).map_err(unknown_imports)?;
         let learned_dir = base.learned_dir();
         let dep_sections = base.kernel_lease.as_ref().map(|k| k.sections.clone());
-        let LspBase { mut cx, base_key: _, of: base_of, work_dir, deps_lease, kernel_lease, set_reader_lease: base_reader_lease } = base;
+        let LspBase { mut cx, base_key, of: base_of, work_dir, deps_lease, kernel_lease, set_reader_lease: base_reader_lease } = base;
         std::mem::forget((work_dir, deps_lease, kernel_lease, base_reader_lease));
-        if of != base_of {
+        // The base the template loaded, whose kernel sections and artifacts the session takes, is the set's base now.
+        if of != base_of || base_deps.key() != base_key {
             return Err((0, format!("{}: the dependency set changed while the file opened", config.set_dir.display())));
         }
         lean_meta::add_build_module(&config.module_name);
@@ -989,7 +990,7 @@ impl LspSession {
             if let Some(pre) = checkpoint::select_reusable_ws_kernel_for_lsp(
                 &cache_source,
                 dep_sections,
-                &base_deps.key(),
+                &base_key,
                 &extra,
             ) {
                 let target_in_image = pre.manifest.modules.iter().any(|m| m.name == config.module_name);
