@@ -2737,7 +2737,7 @@ mod tests {
             h: Rc::new(LeanFn { f: Obj::scalar(0) }),
         };
         let make_native = |id: u32, post: bool| LeanSimproc {
-            name: Name(id), post, dsimp: false, native: true, forced: false,
+            name: Name(id), post, dsimp: false, native: true, forced: false, grind: None,
             keys: vec![Key::Const(Name(id + 200), 1), Key::Star],
             h: Rc::new(LeanFn { f: Obj::scalar(0) }),
         };
@@ -2802,7 +2802,7 @@ mod tests {
         assert!(!is_registered_simproc_ext(&mut names, &registered, plain_simp_set));
 
         let mk_ite = || LeanSimproc {
-            name: reduce_ite, post: false, dsimp: false, native: true, forced: false,
+            name: reduce_ite, post: false, dsimp: false, native: true, forced: false, grind: None,
             keys: vec![Key::Const(Name(30), 1), Key::Star],
             h: Rc::new(LeanFn { f: Obj::scalar(0) }),
         };
@@ -2869,7 +2869,7 @@ mod tests {
         // Explicit non-`sp.native` `Add` (`reduceBEq`) survives in `listed_simprocs` unless erased after.
         let reduce_beq = names.of("reduceBEq");
         let mk_beq = LeanSimproc {
-            name: reduce_beq, post: true, dsimp: false, native: false, forced: false,
+            name: reduce_beq, post: true, dsimp: false, native: false, forced: false, grind: None,
             keys: vec![Key::Const(Name(31), 1), Key::Star],
             h: Rc::new(LeanFn { f: Obj::scalar(0) }),
         };
