@@ -3659,7 +3659,8 @@ mod tests {
         let mut t = Terms::new();
         let mut env = Environment::new();
         let prop = t.node(Node::Sort(0));
-        let type0 = t.node(Node::Sort(t.succ(0)));
+        let l1 = t.succ(0);
+        let type0 = t.node(Node::Sort(l1));
         let head = env.str_name(0, "c");
         env.insert(Decl {
             name: head,

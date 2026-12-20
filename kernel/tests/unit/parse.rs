@@ -2599,7 +2599,8 @@ mod redeclaration_tests {
         let mut env = Environment::new();
         let nat = env.str_name(0, "Nat");
         let prop = t.node(Node::Sort(0));
-        let type0 = t.node(Node::Sort(t.succ(0)));
+        let l1 = t.succ(0);
+        let type0 = t.node(Node::Sort(l1));
         env.insert(Decl {
             name: nat,
             params: vec![],
