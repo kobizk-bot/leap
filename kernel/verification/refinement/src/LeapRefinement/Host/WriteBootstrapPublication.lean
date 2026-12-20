@@ -15,7 +15,7 @@ meta import LeapRefinement.Host.ReadsCores
 1. Derives `NoBufErrOn` across the monomorphized `write_staged` / `encode'` / `flat.writer.*`
    bodies without hardcoding monomorphization suffixes.
 2. Decomposes a returning `.Ok ()` coarse evaluation of `snapshot::write_bootstrap` into its
-   10 segments (`encode_bootstrap_registry`, `stagingLockNew`, `stagingLock`, `stagedCreate`,
+   10 segments (`encode_bootstrap_registry_head`, `stagingLockNew`, `stagingLock`, `stagedCreate`,
    `bufNew`, `encode'`, `bufIntoInner`, `fileSyncAll`, `fsRename`, `stagingUnlock`).
 3. Proves the `BoundaryReplay` staging-lock exclusion and unique-live-buffer invariant (`StagingInv`).
 4. Steps `BufSink` in lockstep with `SimpleReplies` across the realized staging window to derive
@@ -36,7 +36,7 @@ derive_buf_track Leap.Host.Twin.Body.Kernel.snapshot.write_staged
 
 /-! ### 2. Site classifications and coarse decomposition of `snapshot::write_bootstrap` -/
 
-/-- Sites allowed during `encode_bootstrap_registry`: pure reply-state-preserving sites (excluding
+/-- Sites allowed during `encode_bootstrap_registry_head`: pure reply-state-preserving sites (excluding
 file/staging-mutex sites) and `pagesGet`. -/
 def regSite (s : PureSite) : Bool :=
   match s with
@@ -56,9 +56,9 @@ def isFileGenSite : Generated.Site → Bool
   | .bufNew | .bufWriteAll | .bufFlush | .bufSeek | .bufStreamPosition | .bufIntoInner => true
   | _ => false
 
-private theorem encode_bootstrap_registry_reads (inp : parse.Input)
+private theorem encode_bootstrap_registry_head_reads (inp : parse.Input)
     (secs : Slice (U32 × Array U8 32#usize)) (tc : Array U8 32#usize) :
-    (Leap.Host.Twin.Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry inp secs tc).ReadsWithin
+    (Leap.Host.Twin.Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head inp secs tc).ReadsWithin
       (fun s => regSite s = true) := by
   reads_within
 
@@ -79,10 +79,10 @@ private theorem gread_only_ok {σ : Signature} {k : σ.Site} {arg : σ.Arg k}
 
 /-- Coarse decomposition of a returning `.Ok staged` run of `snapshot::write_staged`. -/
 theorem write_staged_ok_decompose {dest : std.path.Path} {inp : parse.Input}
-    {bs : Slice U8} {src : U64 × U64}
+    {bs : Slice U8} {secs : Slice (U32 × Array U8 32#usize)} {src : U64 × U64}
     {q rest : Cursor pureSignature} {staged : snapshot.Staged}
-    (h : (Leap.Host.Twin.Body.Kernel.snapshot.write_staged dest inp bs src).eval
-      (Leap.Host.Twin.Body.Kernel.snapshot.write_staged dest inp bs src).entry q =
+    (h : (Leap.Host.Twin.Body.Kernel.snapshot.write_staged dest inp bs secs src).eval
+      (Leap.Host.Twin.Body.Kernel.snapshot.write_staged dest inp bs secs src).entry q =
       ok (.Ok staged, rest)) :
     ∃ (file file1 : std.fs.File) (bw bw1 : alloc.io.buffered.bufwriter.BufWriter std.fs.File)
       (cap : Usize) (tSc tBn tBii tSy : Nat) (cs_enc : Cursor pureSignature),
@@ -94,7 +94,7 @@ theorem write_staged_ok_decompose {dest : std.path.Path} {inp : parse.Input}
       AllReplies (fun r => encodeSite r.site = true) cs_enc ∧
       AllReplies (fun r => !isBufErr r) cs_enc ∧
       (AllReplies sameBwReply q → bw1 = bw ∧ AllReplies (argBwEq bw) cs_enc) := by
-  have hnb := write_staged_noBufErr dest inp bs src q (.Ok staged) rest h trivial
+  have hnb := write_staged_noBufErr dest inp bs secs src q (.Ok staged) rest h trivial
   obtain ⟨pref, hqpref, hpref_nb⟩ := hnb
   unfold Leap.Host.Twin.Body.Kernel.snapshot.write_staged at h
   obtain ⟨rSc, tSc, q1, hq_, h_next⟩ := gbind_read_ok h; clear h; subst hq_; have h := h_next; clear h_next
@@ -200,7 +200,7 @@ theorem write_bootstrap_ok_decompose {inp : parse.Input} {dest : std.path.Path}
   | Ok u =>
     dsimp only at h
     obtain ⟨rReg, q1, hreg, h⟩ := FinePages.gbind_ok h
-    obtain ⟨cs_reg, rfl, hreg_sites⟩ := (encode_bootstrap_registry_reads inp secs tc).eval_consumed hreg
+    obtain ⟨cs_reg, rfl, hreg_sites⟩ := (encode_bootstrap_registry_head_reads inp secs tc).eval_consumed hreg
     cases rReg with
     | Err e =>
       dsimp only at h
@@ -569,15 +569,15 @@ private def notFileOpen : Generated.Site → Bool
   | .fileOpen => false
   | _ => true
 
-private theorem gen_encode_bootstrap_registry_reads (inp : parse.Input)
+private theorem gen_encode_bootstrap_registry_head_reads (inp : parse.Input)
     (secs : Slice (U32 × Array U8 32#usize)) (tc : Array U8 32#usize) :
-    (Leap.Host.Generated.Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry inp secs tc).ReadsWithin
+    (Leap.Host.Generated.Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head inp secs tc).ReadsWithin
       (fun s => noFileOrStagingLock s = true) := by
   reads_within
 
 private theorem gen_write_staged_no_staging_lock (dest : std.path.Path) (inp : parse.Input)
-    (bs : Slice U8) (src : U64 × U64) :
-    (Leap.Host.Generated.Body.Kernel.snapshot.write_staged dest inp bs src).ReadsWithin
+    (bs : Slice U8) (secs : Slice (U32 × Array U8 32#usize)) (src : U64 × U64) :
+    (Leap.Host.Generated.Body.Kernel.snapshot.write_staged dest inp bs secs src).ReadsWithin
       (fun s => noStagingLock s = true) := by
   reads_within
 
@@ -619,11 +619,11 @@ private theorem list_split_last {α : Type} {xs ys pre : List α} {a : α}
     exact List.append_cancel_right h2
 
 private theorem gen_write_staged_no_fileOpen_after_bufNew {dest : std.path.Path} {inp : parse.Input}
-    {bs : Slice U8} {src : U64 × U64}
+    {bs : Slice U8} {secs : Slice (U32 × Array U8 32#usize)} {src : U64 × U64}
     {evs : List BindEvent} {rep : ReplyAt Generated.signature}
-    {final : CursorState (Leap.Host.Generated.Body.Kernel.snapshot.write_staged dest inp bs src).Frame}
-    (h : BodyPrefix (Leap.Host.Generated.Body.Kernel.snapshot.write_staged dest inp bs src)
-      (.running (Leap.Host.Generated.Body.Kernel.snapshot.write_staged dest inp bs src).entry)
+    {final : CursorState (Leap.Host.Generated.Body.Kernel.snapshot.write_staged dest inp bs secs src).Frame}
+    (h : BodyPrefix (Leap.Host.Generated.Body.Kernel.snapshot.write_staged dest inp bs secs src)
+      (.running (Leap.Host.Generated.Body.Kernel.snapshot.write_staged dest inp bs secs src).entry)
       (evs ++ [.leave rep]) final)
     (hopen : rep.site = .fileOpen) :
     ∀ rB, BindEvent.leave rB ∈ evs → rB.site ≠ .bufNew := by
@@ -715,7 +715,7 @@ theorem write_bootstrap_gen_prefix {inp : parse.Input} {dest : std.path.Path}
   | Ok _ =>
     dsimp only at h
     rcases bodyPrefix_bind_split h with ⟨_, hreg⟩ | ⟨rReg, eReg, eAfterReg, _, hevReg, hfinReg, h⟩
-    · have hbad := readsWithin_prefix_mem (gen_encode_bootstrap_registry_reads inp secs tc) hreg (.leave rep) (by simp)
+    · have hbad := readsWithin_prefix_mem (gen_encode_bootstrap_registry_head_reads inp secs tc) hreg (.leave rep) (by simp)
       refine ⟨fun hf => ?_, fun ho => ?_⟩
       · cases hrep : rep.site <;> simp [eventSite, hrep, noFileOrStagingLock, isFileGenSite] at hbad hf
       · simp [eventSite, ho, noFileOrStagingLock, isFileGenSite] at hbad
@@ -723,7 +723,7 @@ theorem write_bootstrap_gen_prefix {inp : parse.Input} {dest : std.path.Path}
     | Err _ =>
       have hnil := bodyPrefix_lift_nil h
       rw [hnil, List.append_nil] at hevReg
-      have hbad := readsWithin_prefix_mem (gen_encode_bootstrap_registry_reads inp secs tc) hfinReg.choose_spec.1 (.leave rep)
+      have hbad := readsWithin_prefix_mem (gen_encode_bootstrap_registry_head_reads inp secs tc) hfinReg.choose_spec.1 (.leave rep)
         (by rw [← hevReg]; simp)
       refine ⟨fun hf => ?_, fun ho => ?_⟩
       · cases hrep : rep.site <;> simp [eventSite, hrep, noFileOrStagingLock, isFileGenSite] at hbad hf
@@ -731,7 +731,7 @@ theorem write_bootstrap_gen_prefix {inp : parse.Input} {dest : std.path.Path}
     | Ok bs =>
       dsimp only at h
       have hreg_ok : ∀ e ∈ eReg, noFileOrStagingLock (eventSite e) = true :=
-        readsWithin_prefix_mem (gen_encode_bootstrap_registry_reads inp secs tc) hfinReg.choose_spec.1
+        readsWithin_prefix_mem (gen_encode_bootstrap_registry_head_reads inp secs tc) hfinReg.choose_spec.1
       rcases bodyPrefix_bind_split h with ⟨_, hln⟩ | ⟨m, eLn, eAfterLn, _, hevLn, hfinLn, h⟩
       · have hbad : isFileGenSite rep.site = false := by
           cases eAfterReg with
@@ -816,7 +816,7 @@ theorem write_bootstrap_gen_prefix {inp : parse.Input} {dest : std.path.Path}
             rw [hevs_eq] at hrU
             rcases List.mem_append.mp hrU with h1 | h2
             · exact hpre_no_unl rU h1 hunl
-            · have hns := readsWithin_prefix_mem (gen_write_staged_no_staging_lock dest inp bs.deref snapshot.BOOTSTRAP_SOURCE)
+            · have hns := readsWithin_prefix_mem (gen_write_staged_no_staging_lock dest inp bs.deref secs snapshot.BOOTSTRAP_SOURCE)
                 hws (.leave rU) (List.mem_append_left _ h2)
               simp [eventSite, hunl, noStagingLock] at hns
           · intro hopen rB hrB
@@ -826,7 +826,7 @@ theorem write_bootstrap_gen_prefix {inp : parse.Input} {dest : std.path.Path}
             · exact gen_write_staged_no_fileOpen_after_bufNew hws hopen rB h2
       · have hws_no_unl : ∀ rU, BindEvent.leave rU ∈ eWs → rU.site ≠ .mutexUnlock .staging := by
           intro rU hm hunl
-          have hns := readsWithin_prefix_mem (gen_write_staged_no_staging_lock dest inp bs.deref snapshot.BOOTSTRAP_SOURCE)
+          have hns := readsWithin_prefix_mem (gen_write_staged_no_staging_lock dest inp bs.deref secs snapshot.BOOTSTRAP_SOURCE)
             hfinWs.choose_spec.1 (.leave rU) hm
           simp [eventSite, hunl, noStagingLock] at hns
         cases ePostWs with

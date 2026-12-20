@@ -4,17 +4,19 @@ import Layered.Check.WriterDecodes
 # Bootstrap Registry Decomposition (`EncodeBootstrapRegistrySpec`)
 
 Decomposes `EncodeBootstrapRegistrySpec` (`Layered.Check.WriterDecodes`) along the layout
-`encode_bootstrap_registry` (`artifact/io/bootstrap.rs:13-71`) writes: the header (magic, toolchain,
-the section identities, zero padding to a 4-byte boundary), the owner table of every declaration
-in name order, and per section its module name, direct dependencies and encoded tables.
+`encode_bootstrap_registry_head` and `stream_bootstrap_modules` (`artifact/io/bootstrap.rs`) write:
+the header (magic, toolchain, the section identities, zero padding to a 4-byte boundary), the owner
+table of every declaration in name order, and per section its module name, direct dependencies and
+encoded tables.
 
-- `bootLayout` is that byte layout as a pure function;
-- `EncodeBootstrapLayoutSpec`: a returning `encode_bootstrap_registry` writes `bootLayout` of the
-  sections' identities, of an owner list that is a permutation of every `(name, ordinal, row)`
-  declaration triple of the sections sorted by name (`SortUnstableByKeyLaw`), and of the sections'
-  modules;
+- `bootLayout` is that byte layout as a pure function (split into `bootHeadLayout ++ bootModulesLayout`);
+- `EncodeBootstrapHeadLayoutSpec`: a returning `encode_bootstrap_registry_head` writes `bootHeadLayout`
+  of the sections' identities and of an owner list that is a permutation of every `(name, ordinal, row)`
+  declaration triple of the sections sorted by name (`SortUnstableByKeyLaw`);
+- `streamBootstrapModules_spec`: a returning `stream_bootstrap_modules` appends `bootModulesLayout`
+  for the sections' modules into `BOOTSTRAP`;
 - `decodeRegistry_bootLayout`: `decodeRegistry` reads `bootLayout` back;
-- `encode_bootstrap_registry_of_parts`: the two give `EncodeBootstrapRegistrySpec`.
+- `encode_bootstrap_registry_of_parts`: combining head and streamed tail gives `EncodeBootstrapRegistrySpec`.
 -/
 
 namespace Layered.Check
@@ -23,17 +25,6 @@ open Aeneas Aeneas.Std Result Kernel Leap.Image Leap.EndStatement Leap.SessionTh
   Leap.Refinement.Terms Leap.Refinement.Fixpoint Leap.Refinement.Models
 
 /-! ### 1. The byte layout -/
-
-/-- Little-endian bytes of a `u32` value. -/
-def le32 (n : Nat) : List UInt8 :=
-  [UInt8.ofNat (n % 256), UInt8.ofNat (n / 256 % 256), UInt8.ofNat (n / 65536 % 256),
-    UInt8.ofNat (n / 16777216 % 256)]
-
-/-- `Writer::count` then the entries of a `u32` table. -/
-def encU32Table (xs : List Nat) : List UInt8 := le32 xs.length ++ xs.flatMap le32
-
-/-- `Writer::blob`: a counted byte string. -/
-def encBlob (bs : List UInt8) : List UInt8 := le32 bs.length ++ bs
 
 /-- One section identity: module id, digest, provenance byte. -/
 def encIdentity (i : BootIdentity) : List UInt8 := le32 i.module ++ i.digest ++ [UInt8.ofNat i.provenance]
@@ -47,11 +38,7 @@ def bootHeader (toolchain : List UInt8) (ids : List BootIdentity) : List UInt8 :
 def encOwners (owners : List (Nat × Nat)) : List UInt8 :=
   le32 owners.length ++ owners.flatMap fun p => le32 p.1 ++ le32 p.2
 
-/-- One section's module: its name, its direct dependencies, and its encoded tables. -/
-def encModule (nm : List UInt8) (direct : List Nat) (tables : List UInt8) : List UInt8 :=
-  encBlob nm ++ encU32Table direct ++ tables
-
-/-- The registry layout `encode_bootstrap_registry` writes. -/
+/-- The registry layout `encode_bootstrap_registry_head` + `stream_bootstrap_modules` writes. -/
 def bootLayout (toolchain : List UInt8) (ids : List BootIdentity) (owners : List (Nat × Nat))
     (modules : List (List UInt8)) : List UInt8 :=
   bootHeader toolchain ids ++ encOwners owners ++ modules.flatten
@@ -69,18 +56,18 @@ def OwnerTriple (input : parse.Input) (sections : Slice (U32 × Array U8 32#usiz
       storage.packed.MappedArtifactRows.declaration inst.rows ix = Result.ok (some nm)) ∧
     nm.val = t.1
 
-/-- A returning `encode_bootstrap_registry` writes `bootLayout`: the identities and modules of the
-sections in order, and the owners of a permutation of every declaration triple sorted by name. -/
-def EncodeBootstrapLayoutSpec : Prop :=
+/-- A returning `encode_bootstrap_registry_head` writes the header and sorted owner table of
+`bootLayout` and validates every section's module name and direct-import lengths. -/
+def EncodeBootstrapHeadLayoutSpec : Prop :=
   ∀ (input : parse.Input) (sections : Slice (U32 × Array U8 32#usize))
     (toolchain : Array U8 32#usize) (reg : alloc.vec.Vec U8),
     Leap.Statement.SortUnstableByKeyLaw →
     BootstrapViewsOK input sections →
-    parse.artifact.io.bootstrap.encode_bootstrap_registry input sections toolchain = Result.ok (.Ok reg) →
-    ∃ (ids : List BootIdentity) (triples : List (Nat × Nat × Nat)) (modules : List (List UInt8)),
-      u8ListToUInt8 reg.val = bootLayout (u8ListToUInt8 toolchain.val) ids
-        (triples.map fun t => (t.2.1, t.2.2)) modules ∧
-      ids.length = sections.val.length ∧ modules.length = sections.val.length ∧
+    parse.artifact.io.bootstrap.encode_bootstrap_registry_head input sections toolchain = Result.ok (.Ok reg) →
+    ∃ (ids : List BootIdentity) (triples : List (Nat × Nat × Nat)),
+      u8ListToUInt8 reg.val = bootHeader (u8ListToUInt8 toolchain.val) ids ++
+        encOwners (triples.map fun t => (t.2.1, t.2.2)) ∧
+      ids.length = sections.val.length ∧
       (∀ t, t ∈ triples ↔ OwnerTriple input sections t) ∧ triples.Nodup ∧
       triples.Pairwise (fun a b => a.1 ≤ b.1) ∧
       ids.length < 2 ^ 32 ∧ triples.length < 2 ^ 32 ∧
@@ -92,8 +79,6 @@ def EncodeBootstrapLayoutSpec : Prop :=
           displayView inst.«name» = some nmStr ∧
           storage.packed.MappedArtifactRows.encoded_tables inst.rows = Result.ok tblBytes ∧
           ids[ord]? = some ⟨p.1.val, u8ListToUInt8 p.2.val, provenanceByte inst.provenance⟩ ∧
-          modules[ord]? = some (encModule nmStr.toUTF8.toList (inst.direct.val.map (·.val))
-            (u8ListToUInt8 tblBytes.val)) ∧
           nmStr.toUTF8.toList.length < 2 ^ 32 ∧ inst.direct.val.length < 2 ^ 32
 
 
@@ -231,76 +216,41 @@ private theorem wire_writer_count_ok {w w' : parse.artifact.wire.Writer} {n : Us
     obtain ⟨hv, hlt⟩ := index32_ok_val hr
     exact ⟨by rw [wire_writer_u32_val hw1, hv], hlt⟩
 
-private theorem wire_writer_blob_ok {w w' : parse.artifact.wire.Writer} {bs : Slice U8}
-    (h : parse.artifact.wire.Writer.blob w bs = Result.ok (.Ok (), w')) :
-    u8ListToUInt8 w'.bytes.val = u8ListToUInt8 w.bytes.val ++ encBlob (u8ListToUInt8 bs.val) ∧
-      bs.val.length < 2 ^ 32 := by
-  unfold parse.artifact.wire.Writer.blob at h
-  obtain ⟨⟨r, w1⟩, hcnt, h⟩ := bind_eq_ok h
-  cases r with
-  | Err _ =>
-    obtain ⟨hOk, -⟩ := Prod.mk.inj (Result.ok_injective h)
-    cases hOk
-  | Ok _ =>
-    obtain ⟨v, hv, h⟩ := bind_eq_ok h
-    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    obtain ⟨hw1, hlt⟩ := wire_writer_count_ok hcnt
-    have hve := vec_extend_from_slice_val (fun _ => rfl) hv
-    have hlen : (Slice.len bs).val = bs.val.length := Slice.len_val bs
-    rw [hlen] at hw1 hlt
-    refine ⟨?_, hlt⟩
-    rw [hve, u8ListToUInt8_append, hw1, List.append_assoc]
-    simp [encBlob, u8ListToUInt8_length]
+private def le32U8 (n : Nat) : List U8 :=
+  [⟨BitVec.ofNat 8 (n % 256)⟩, ⟨BitVec.ofNat 8 (n / 256 % 256)⟩,
+   ⟨BitVec.ofNat 8 (n / 65536 % 256)⟩, ⟨BitVec.ofNat 8 (n / 16777216 % 256)⟩]
 
-private theorem write_ids_loop_spec :
-    ∀ (iter : core.slice.iter.Iter U32) (w w' : parse.artifact.wire.Writer),
-      parse.artifact.io.bootstrap.write_ids_loop iter w = Result.ok w' →
-      u8ListToUInt8 w'.bytes.val =
-        u8ListToUInt8 w.bytes.val ++ ((iter.slice.val.drop iter.i).map (·.val)).flatMap le32 := by
-  partial_induct parse.artifact.io.bootstrap.write_ids_loop
-  intro loop ih iter w w' hcall
-  dsimp only at hcall
-  obtain ⟨⟨o, iter1⟩, hnext, hcall⟩ := bind_eq_ok hcall
-  unfold core.slice.iter.IteratorSliceIter.next at hnext
-  split at hnext
-  · rename_i hlt
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
-    have hlt' : iter.i < iter.slice.val.length := by simpa [Slice.len] using hlt
-    obtain ⟨w1, hw1, hcall⟩ := bind_eq_ok hcall
-    have hrest := ih _ w1 w' hcall
-    rw [hrest, wire_writer_u32_val hw1, List.drop_eq_getElem_cons hlt', List.map_cons,
-      List.flatMap_cons, List.append_assoc]
-    rfl
-  · rename_i hge
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
-    cases Result.ok_injective hcall
-    have hge' : iter.slice.val.length ≤ iter.i := Nat.le_of_not_lt (by simpa [Slice.len] using hge)
-    simp [List.drop_eq_nil_of_le hge']
+private theorem u8ListToUInt8_le32U8 (n : Nat) :
+    u8ListToUInt8 (le32U8 n) = le32 n := by
+  simp only [le32U8, le32, u8ListToUInt8, List.map_cons, List.map_nil]
+  have h8 : ∀ k, (⟨BitVec.ofNat 8 (k % 256)⟩ : U8).val = k % 256 := fun k => by
+    change (BitVec.ofNat 8 (k % 256)).toNat = k % 256
+    rw [BitVec.toNat_ofNat]
+    exact Nat.mod_eq_of_lt (Nat.mod_lt k (by decide))
+  simp [h8]
 
-private theorem write_ids_ok {w w' : parse.artifact.wire.Writer} {ids : Slice U32}
-    (h : parse.artifact.io.bootstrap.write_ids w ids = Result.ok (.Ok (), w')) :
-    u8ListToUInt8 w'.bytes.val = u8ListToUInt8 w.bytes.val ++ encU32Table (ids.val.map (·.val)) ∧
-      ids.val.length < 2 ^ 32 := by
-  unfold parse.artifact.io.bootstrap.write_ids at h
-  obtain ⟨⟨r, w1⟩, hcnt, h⟩ := bind_eq_ok h
-  cases r with
-  | Err _ =>
-    obtain ⟨hOk, -⟩ := Prod.mk.inj (Result.ok_injective h)
-    cases hOk
-  | Ok _ =>
-    obtain ⟨it, hit, h⟩ := bind_eq_ok h
-    unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hit
-    cases Result.ok_injective hit
-    obtain ⟨w2, hw2, h⟩ := bind_eq_ok h
-    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    obtain ⟨hw1, hlt⟩ := wire_writer_count_ok hcnt
-    have hlen : (Slice.len ids).val = ids.val.length := Slice.len_val ids
-    rw [hlen] at hw1 hlt
-    have hlp := write_ids_loop_spec _ w1 w2 hw2
-    simp only [List.drop_zero] at hlp
-    refine ⟨?_, hlt⟩
-    rw [hlp, hw1, List.append_assoc]
-    simp [encU32Table]
+private theorem u8ListToUInt8_inj : Function.Injective u8ListToUInt8 := by
+  intro a b h
+  induction a generalizing b with
+  | nil => cases b with | nil => rfl | cons _ _ => simp [u8ListToUInt8] at h
+  | cons x xs ih =>
+    cases b with
+    | nil => simp [u8ListToUInt8] at h
+    | cons y ys =>
+      simp only [u8ListToUInt8, List.map_cons, List.cons.injEq] at h
+      have hxy : x = y := by
+        apply UScalar.eq_of_val_eq
+        have hx := congrArg UInt8.toNat h.1
+        rw [UInt8.toNat_ofNat', UInt8.toNat_ofNat'] at hx
+        have hxlt : x.val < 2 ^ 8 := x.bv.isLt
+        have hylt : y.val < 2 ^ 8 := y.bv.isLt
+        rw [Nat.mod_eq_of_lt hxlt, Nat.mod_eq_of_lt hylt] at hx
+        exact hx
+      exact congrArg₂ List.cons hxy (ih h.2)
+
+private theorem to_le_bytes_eq_le32U8 (w : U32) :
+    (core.num.U32.to_le_bytes w).val = le32U8 w.val :=
+  u8ListToUInt8_inj ((u8ListToUInt8_le32 w).trans (u8ListToUInt8_le32U8 w.val).symm)
 
 private theorem artifact_map_index_eq
     {m : storage.Map U32 (alloc.sync.Arc parse.artifact.Installed)}
@@ -376,10 +326,10 @@ private theorem lawfulRustOrd_u32 :
 
 private theorem bootstrap_pad_loop_spec :
     ∀ (w w' : parse.artifact.wire.Writer),
-      parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0_loop0 w = Result.ok w' →
+      parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0_loop0 w = Result.ok w' →
       u8ListToUInt8 w'.bytes.val =
         u8ListToUInt8 w.bytes.val ++ List.replicate ((4 - w.bytes.val.length % 4) % 4) 0 := by
-  partial_induct parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0_loop0
+  partial_induct parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0_loop0
   intro loop ih w w' hcall
   dsimp only at hcall
   obtain ⟨rem, hrem, hcall⟩ := bind_eq_ok hcall
@@ -412,11 +362,11 @@ private theorem bootstrap_pad_loop_spec :
 
 private theorem bootstrap_owners_write_loop_spec :
     ∀ (iter : core.slice.iter.Iter (U32 × U32 × U32)) (w w' : parse.artifact.wire.Writer),
-      parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0_loop1_loop0 iter w = Result.ok w' →
+      parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0_loop1_loop0 iter w = Result.ok w' →
       u8ListToUInt8 w'.bytes.val =
         u8ListToUInt8 w.bytes.val ++
           (iter.slice.val.drop iter.i).flatMap fun t => le32 t.2.1.val ++ le32 t.2.2.val := by
-  partial_induct parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0_loop1_loop0
+  partial_induct parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0_loop1_loop0
   intro loop ih iter w w' hcall
   dsimp only at hcall
   obtain ⟨⟨o, iter1⟩, hnext, hcall⟩ := bind_eq_ok hcall
@@ -438,29 +388,25 @@ private theorem bootstrap_owners_write_loop_spec :
     have hge' : iter.slice.val.length ≤ iter.i := Nat.le_of_not_lt (by simpa [Slice.len] using hge)
     simp [List.drop_eq_nil_of_le hge']
 
-private theorem bootstrap_modules_write_loop_spec (input : parse.Input)
+private theorem bootstrap_modules_check_loop_spec (input : parse.Input)
     (sections : Slice (U32 × Array U8 32#usize)) (toolchain : Array U8 32#usize)
-    (owners : alloc.vec.Vec (U32 × U32 × U32)) (s : Slice U8)
+    (s : Slice U8)
     (hv : BootstrapViewsOK input sections) :
     ∀ (iter : core.slice.iter.Iter (U32 × Array U8 32#usize))
       (w : parse.artifact.wire.Writer) (out : alloc.vec.Vec U8),
       iter.slice = sections →
       iter.i ≤ sections.val.length →
-      parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0_loop1_loop1
-        iter input toolchain w owners s = Result.ok (Sum.inl out) →
-      ∃ mods : List (List UInt8),
-        u8ListToUInt8 out.val = u8ListToUInt8 w.bytes.val ++ mods.flatten ∧
-        mods.length = sections.val.length - iter.i ∧
-        ∀ (j : Nat) (hj : iter.i + j < sections.val.length),
-          let p := sections.val[iter.i + j]'hj
-          ∃ (inst : parse.artifact.Installed) (nmStr : String) (tblBytes : Slice U8),
-            lookupArtifactInMap input.views.artifacts p.1 = Result.ok (some inst) ∧
-            displayView inst.«name» = some nmStr ∧
-            storage.packed.MappedArtifactRows.encoded_tables inst.rows = Result.ok tblBytes ∧
-            mods[j]? = some (encModule nmStr.toUTF8.toList (inst.direct.val.map (·.val))
-              (u8ListToUInt8 tblBytes.val)) ∧
-            nmStr.toUTF8.toList.length < 2 ^ 32 ∧ inst.direct.val.length < 2 ^ 32 := by
-  partial_induct parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0_loop1_loop1
+      parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0_loop1_loop1
+        iter input toolchain w s = Result.ok (Sum.inl out) →
+      out = w.bytes ∧
+      ∀ (j : Nat) (hj : iter.i + j < sections.val.length),
+        let p := sections.val[iter.i + j]'hj
+        ∃ (inst : parse.artifact.Installed) (nmStr : String) (tblBytes : Slice U8),
+          lookupArtifactInMap input.views.artifacts p.1 = Result.ok (some inst) ∧
+          displayView inst.«name» = some nmStr ∧
+          storage.packed.MappedArtifactRows.encoded_tables inst.rows = Result.ok tblBytes ∧
+          nmStr.toUTF8.toList.length < 2 ^ 32 ∧ inst.direct.val.length < 2 ^ 32 := by
+  partial_induct parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0_loop1_loop1
   intro loop ih iter w out hslice hle hcall
   dsimp only at hcall
   obtain ⟨⟨o, iter1⟩, hnext, hcall⟩ := bind_eq_ok hcall
@@ -474,7 +420,7 @@ private theorem bootstrap_modules_write_loop_spec (input : parse.Input)
     obtain ⟨s2, hs2, hcall⟩ := bind_eq_ok hcall
     unfold core.str.Str.as_bytes at hs2
     cases Result.ok_injective hs2
-    obtain ⟨⟨r, w1⟩, hblob, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨r, hr, hcall⟩ := bind_eq_ok hcall
     obtain ⟨s3, hs3, hcall⟩ := bind_eq_ok hcall
     cases s3 with
     | inl r1 => cases Result.ok_injective hcall
@@ -482,58 +428,50 @@ private theorem bootstrap_modules_write_loop_spec (input : parse.Input)
       cases r with
       | Err _ => cases Result.ok_injective hs3
       | Ok _ =>
-        obtain ⟨⟨r1, w2⟩, hids, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨r1, hr1, hs3⟩ := bind_eq_ok hs3
         cases r1 with
         | Err _ => cases Result.ok_injective hs3
         | Ok _ =>
-          obtain ⟨tblBytes, htbl, hs3⟩ := bind_eq_ok hs3
-          obtain ⟨v, hvExt, hs3⟩ := bind_eq_ok hs3
           cases Result.ok_injective hs3
           have hlk := artifact_map_index_eq hinst
           simp only [List.get_eq_getElem] at hlk
           have hmodEq : (iter.slice.val[iter.i]'(by simpa [Slice.len] using hlt)).1 =
               (sections.val[iter.i]'hlt').1 := by subst hslice; rfl
           rw [hmodEq] at hlk
-          obtain ⟨inst', nmStr, tbl', _, _, _, _, hlk', hdv', htbl', _⟩ := hv.modulesOK iter.i hlt'
+          obtain ⟨inst', nmStr, tblBytes, _, _, _, _, hlk', hdv', htbl', _⟩ := hv.modulesOK iter.i hlt'
           rw [hlk'] at hlk
           have hinstEq : inst' = inst := Option.some.inj (Result.ok_injective hlk)
           rw [hinstEq] at hlk' hdv' htbl'
-          obtain ⟨hw1, hnmLt⟩ := wire_writer_blob_ok hblob
-          obtain ⟨hw2, hdirLt⟩ := write_ids_ok hids
-          have hve := vec_extend_from_slice_val (fun _ => rfl) hvExt
+          obtain ⟨-, hnmLt⟩ := index32_ok_val hr
+          obtain ⟨-, hdirLt⟩ := index32_ok_val hr1
+          have hnmLenS : (Slice.len (inst : parse.artifact.Installed).«name»).val =
+              (inst : parse.artifact.Installed).«name».val.length := Slice.len_val _
+          have hdirLenV : (alloc.vec.Vec.len (inst : parse.artifact.Installed).direct).val =
+              (inst : parse.artifact.Installed).direct.val.length := alloc.vec.Vec.len_val _
+          rw [hnmLenS] at hnmLt
+          rw [hdirLenV] at hdirLt
           have hdvBytes : u8ListToUInt8 (inst : parse.artifact.Installed).«name».val = nmStr.toUTF8.toList :=
             u8ListToUInt8_of_displayView hdv'
-          have hdirVal : (alloc.vec.Vec.deref (inst : parse.artifact.Installed).direct).val =
-              (inst : parse.artifact.Installed).direct.val := by
-            simp [alloc.vec.Vec.deref]
-          rw [hdvBytes] at hw1
-          rw [hdirVal] at hw2 hdirLt
           have hnmLen : nmStr.toUTF8.toList.length < 2 ^ 32 := by
             rw [← hdvBytes, u8ListToUInt8_length]; exact hnmLt
-          let thisMod : List UInt8 :=
-            encModule nmStr.toUTF8.toList ((inst : parse.artifact.Installed).direct.val.map (·.val)) (u8ListToUInt8 tblBytes.val)
-          have hw3 : u8ListToUInt8 v.val = u8ListToUInt8 w.bytes.val ++ thisMod := by
-            rw [hve, u8ListToUInt8_append, hw2, hw1]
-            simp only [thisMod, encModule, List.append_assoc]
-          obtain ⟨modsRest, hout, hlenRest, hmodsRest⟩ :=
-            ih { slice := iter.slice, i := iter.i + 1 } { bytes := v } out hslice (by dsimp only; omega) hcall
-          refine ⟨thisMod :: modsRest, by rw [hout, hw3, List.flatten_cons, List.append_assoc],
-            by simp [hlenRest]; omega, fun j hj => ?_⟩
+          obtain ⟨hout, hmodsRest⟩ :=
+            ih { slice := iter.slice, i := iter.i + 1 } w out hslice (by dsimp only; omega) hcall
+          refine ⟨hout, fun j hj => ?_⟩
           cases j with
           | zero =>
-            simp only [Nat.add_zero, List.getElem?_cons_zero]
-            exact ⟨inst, nmStr, tblBytes, hlk', hdv', htbl, rfl, hnmLen, hdirLt⟩
+            simp only [Nat.add_zero]
+            exact ⟨inst, nmStr, tblBytes, hlk', hdv', htbl', hnmLen, hdirLt⟩
           | succ j' =>
             have hj' : iter.i + 1 + j' < sections.val.length := by omega
             have hidx : iter.i + (j' + 1) = iter.i + 1 + j' := by omega
-            simp only [hidx, List.getElem?_cons_succ]
+            simp only [hidx]
             exact hmodsRest j' hj'
   · rename_i hge
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
     cases Result.ok_injective hcall
     have hge' : sections.val.length ≤ iter.i := by
       rw [← hslice]; exact Nat.le_of_not_lt (by simpa [Slice.len] using hge)
-    refine ⟨[], by simp, by simp; omega, fun j hj => by omega⟩
+    exact ⟨rfl, fun j hj => by omega⟩
 
 private theorem bootstrap_rows_collect_loop_spec (input : parse.Input)
     (toolchain : Array U8 32#usize) (w : parse.artifact.wire.Writer)
@@ -545,7 +483,7 @@ private theorem bootstrap_rows_collect_loop_spec (input : parse.Input)
       (inp' : parse.Input) (w' : parse.artifact.wire.Writer) (owners' : alloc.vec.Vec (U32 × U32 × U32)),
       iter.end = count →
       iter.start.val ≤ count.val →
-      parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0_loop1_loop2
+      parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0_loop1_loop2
         iter input toolchain w owners ordU modU a iter1 ordU1 modU1 ord32 inst count s =
         Result.ok (Sum.inl (inp', w', owners')) →
       inp' = input ∧ w' = w ∧
@@ -557,7 +495,7 @@ private theorem bootstrap_rows_collect_loop_spec (input : parse.Input)
           (added[j]'hj).2.2.val = iter.start.val + j ∧
           ∀ ix : Usize, ix.val = iter.start.val + j →
             storage.packed.MappedArtifactRows.declaration inst.rows ix = Result.ok (some (added[j]'hj).1) := by
-  partial_induct parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0_loop1_loop2
+  partial_induct parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0_loop1_loop2
   intro loop ih iter owners inp' w' owners' hend hle hcall
   dsimp only at hcall
   obtain ⟨⟨o, iter2⟩, hnext, hcall⟩ := bind_eq_ok hcall
@@ -631,12 +569,11 @@ private theorem bootstrap_owners_collect_and_write_spec (input : parse.Input)
       iter.iter.i ≤ sections.val.length →
       (owners.val.map toNatTriple).Nodup →
       (∀ t, t ∈ owners.val.map toNatTriple ↔ OwnerTriple input sections t ∧ t.2.1 < iter.iter.i) →
-      parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0_loop1
+      parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0_loop1
         sections iter input toolchain w owners s = Result.ok (Sum.inl out) →
-      ∃ (triples : List (Nat × Nat × Nat)) (modules : List (List UInt8)),
+      ∃ (triples : List (Nat × Nat × Nat)),
         u8ListToUInt8 out.val =
-          u8ListToUInt8 w.bytes.val ++ encOwners (triples.map fun t => (t.2.1, t.2.2)) ++ modules.flatten ∧
-        modules.length = sections.val.length ∧
+          u8ListToUInt8 w.bytes.val ++ encOwners (triples.map fun t => (t.2.1, t.2.2)) ∧
         (∀ t, t ∈ triples ↔ OwnerTriple input sections t) ∧ triples.Nodup ∧
         triples.Pairwise (fun a b => a.1 ≤ b.1) ∧
         triples.length < 2 ^ 32 ∧
@@ -647,10 +584,8 @@ private theorem bootstrap_owners_collect_and_write_spec (input : parse.Input)
             lookupArtifactInMap input.views.artifacts p.1 = Result.ok (some inst) ∧
             displayView inst.«name» = some nmStr ∧
             storage.packed.MappedArtifactRows.encoded_tables inst.rows = Result.ok tblBytes ∧
-            modules[ord]? = some (encModule nmStr.toUTF8.toList (inst.direct.val.map (·.val))
-              (u8ListToUInt8 tblBytes.val)) ∧
             nmStr.toUTF8.toList.length < 2 ^ 32 ∧ inst.direct.val.length < 2 ^ 32 := by
-  partial_induct parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0_loop1
+  partial_induct parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0_loop1
   intro loop ih iter w owners out hslice hcnt hle hnd hmem hcall
   dsimp only at hcall
   obtain ⟨⟨o, iter1⟩, hnext, hcall⟩ := bind_eq_ok hcall
@@ -781,6 +716,7 @@ private theorem bootstrap_owners_collect_and_write_spec (input : parse.Input)
       unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter at hit2
       cases Result.ok_injective hit2
       obtain ⟨w2, hw2, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨_, -, hcall⟩ := bind_eq_ok hcall
       obtain ⟨it3, hit3, hcall⟩ := bind_eq_ok hcall
       unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hit3
       cases Result.ok_injective hit3
@@ -790,7 +726,7 @@ private theorem bootstrap_owners_collect_and_write_spec (input : parse.Input)
       | inl outV =>
         cases Result.ok_injective hcall
         have ⟨hpermS, hpwS⟩ := hkl
-          parse.artifact.io.bootstrap.encode_bootstrap_registry.closure.Insts.CoreOpsFunctionFnMutTupleShared0TupleU32U32U32U32
+          parse.artifact.io.bootstrap.encode_bootstrap_registry_head.closure.Insts.CoreOpsFunctionFnMutTupleShared0TupleU32U32U32U32
           core.cmp.OrdU32 (fun a b : U32 => compare a.val b.val) (fun t : U32 × U32 × U32 => t.1)
           () (alloc.vec.Vec.slice owners) s2 lawfulRustOrd_u32 (fun _ => rfl) hsort
         have hderefVal : (alloc.vec.Vec.slice owners).val = owners.val := rfl
@@ -801,15 +737,15 @@ private theorem bootstrap_owners_collect_and_write_spec (input : parse.Input)
         rw [hlenS2] at hw1 hownLenLt
         have hw2Bytes := bootstrap_owners_write_loop_spec _ w1 w2 hw2
         simp only [List.drop_zero] at hw2Bytes
-        obtain ⟨mods, houtBytes, hmodsLen, hmodsAt⟩ :=
-          bootstrap_modules_write_loop_spec input sections toolchain ({ slice := s2 }) s hv
+        obtain ⟨houtEq, hmodsAt⟩ :=
+          bootstrap_modules_check_loop_spec input sections toolchain s hv
             _ w2 out rfl (Nat.zero_le _) hs3
-        simp only [Nat.sub_zero, Nat.zero_add] at hmodsLen hmodsAt
+        simp only [Nat.zero_add] at hmodsAt
         let triples : List (Nat × Nat × Nat) := s2.val.map toNatTriple
         have hpermT : triples.Perm (owners.val.map toNatTriple) := hpermS.map toNatTriple
-        refine ⟨triples, mods, ?_, hmodsLen, ?_, hpermT.nodup_iff.mpr hnd, ?_,
+        refine ⟨triples, ?_, ?_, hpermT.nodup_iff.mpr hnd, ?_,
           by simp [triples]; exact hownLenLt, ?_, hmodsAt⟩
-        · rw [houtBytes, hw2Bytes, hw1]
+        · rw [houtEq, hw2Bytes, hw1]
           simp only [encOwners, triples, List.map_map, List.flatMap_map, Function.comp_def, toNatTriple,
             List.length_map, List.append_assoc]
         · intro t
@@ -845,14 +781,14 @@ private theorem bootstrap_identities_loop_spec (input : parse.Input)
         ∃ inst : parse.artifact.Installed,
           lookupArtifactInMap input.views.artifacts p.1 = Result.ok (some inst) ∧
           idsAcc[ord]? = some ⟨p.1.val, u8ListToUInt8 p.2.val, provenanceByte inst.provenance⟩) →
-      parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0
+      parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0
         sections iter input toolchain w s = Result.ok (Sum.inl out) →
-      ∃ (ids : List BootIdentity) (triples : List (Nat × Nat × Nat)) (modules : List (List UInt8)),
+      ∃ (ids : List BootIdentity) (triples : List (Nat × Nat × Nat)),
         u8ListToUInt8 out.val =
           ((let h := prefixBytes ++ ids.flatMap encIdentity
             h ++ List.replicate ((4 - h.length % 4) % 4) 0) ++
-            encOwners (triples.map fun t => (t.2.1, t.2.2)) ++ modules.flatten) ∧
-        ids.length = sections.val.length ∧ modules.length = sections.val.length ∧
+            encOwners (triples.map fun t => (t.2.1, t.2.2))) ∧
+        ids.length = sections.val.length ∧
         (∀ t, t ∈ triples ↔ OwnerTriple input sections t) ∧ triples.Nodup ∧
         triples.Pairwise (fun a b => a.1 ≤ b.1) ∧
         triples.length < 2 ^ 32 ∧
@@ -864,10 +800,8 @@ private theorem bootstrap_identities_loop_spec (input : parse.Input)
             displayView inst.«name» = some nmStr ∧
             storage.packed.MappedArtifactRows.encoded_tables inst.rows = Result.ok tblBytes ∧
             ids[ord]? = some ⟨p.1.val, u8ListToUInt8 p.2.val, provenanceByte inst.provenance⟩ ∧
-            modules[ord]? = some (encModule nmStr.toUTF8.toList (inst.direct.val.map (·.val))
-              (u8ListToUInt8 tblBytes.val)) ∧
             nmStr.toUTF8.toList.length < 2 ^ 32 ∧ inst.direct.val.length < 2 ^ 32 := by
-  partial_induct parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0
+  partial_induct parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0
   intro loop ih iter w out idsAcc hslice hle hidsLen hwBytes hidsAt hcall
   dsimp only at hcall
   obtain ⟨⟨o, iter1⟩, hnext, hcall⟩ := bind_eq_ok hcall
@@ -957,27 +891,27 @@ private theorem bootstrap_identities_loop_spec (input : parse.Input)
       have hwPadBytes := bootstrap_pad_loop_spec w wPad hwPad
       rw [hwBytes, ← u8ListToUInt8_length w.bytes.val, hwBytes] at hwPadBytes
       have hwithCap : (alloc.vec.Vec.with_capacity (U32 × U32 × U32) lenD).val = [] := rfl
-      obtain ⟨triples, modules, houtBytes, hmodsLen, htriM, htriN, htriS, htriB, htriE, hmodsAt⟩ :=
+      obtain ⟨triples, houtBytes, htriM, htriN, htriS, htriB, htriE, hmodsAt⟩ :=
         bootstrap_owners_collect_and_write_spec input sections toolchain s hkl hv
           _ wPad (alloc.vec.Vec.with_capacity (U32 × U32 × U32) lenD) out
           rfl rfl (Nat.zero_le _) (by simp [hwithCap]) (by simp [hwithCap]) hs1
-      refine ⟨idsAcc, triples, modules, by rw [houtBytes, hwPadBytes],
-        hidsLen.trans hiEq, hmodsLen, htriM, htriN, htriS, htriB, htriE, fun ord hord => ?_⟩
-      obtain ⟨instM, nmStr, tblBytes, hlkM, hdvM, htblM, hmodAt, hnmLt, hdirLt⟩ := hmodsAt ord hord
+      refine ⟨idsAcc, triples, by rw [houtBytes, hwPadBytes],
+        hidsLen.trans hiEq, htriM, htriN, htriS, htriB, htriE, fun ord hord => ?_⟩
+      obtain ⟨instM, nmStr, tblBytes, hlkM, hdvM, htblM, hnmLt, hdirLt⟩ := hmodsAt ord hord
       obtain ⟨instI, hlkI, hidAt⟩ := hidsAt ord (by omega)
       rw [hlkM] at hlkI
       cases Option.some.inj (Result.ok_injective hlkI)
-      exact ⟨instM, nmStr, tblBytes, hlkM, hdvM, htblM, hidAt, hmodAt, hnmLt, hdirLt⟩
+      exact ⟨instM, nmStr, tblBytes, hlkM, hdvM, htblM, hidAt, hnmLt, hdirLt⟩
 
 private theorem bootstrap_loop1_loop1_inr_ne_ok :
     ∀ (iter : core.slice.iter.Iter (U32 × Array U8 32#usize))
       (input : parse.Input) (toolchain : Array U8 32#usize)
-      (w : parse.artifact.wire.Writer) (owners : alloc.vec.Vec (U32 × U32 × U32)) (s : Slice U8)
+      (w : parse.artifact.wire.Writer) (s : Slice U8)
       (v : alloc.vec.Vec U8),
-      parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0_loop1_loop1
-        iter input toolchain w owners s = Result.ok (Sum.inr (.Ok v)) → False := by
-  partial_induct parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0_loop1_loop1
-  intro loop ih iter input toolchain w owners s v hcall
+      parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0_loop1_loop1
+        iter input toolchain w s = Result.ok (Sum.inr (.Ok v)) → False := by
+  partial_induct parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0_loop1_loop1
+  intro loop ih iter input toolchain w s v hcall
   dsimp only at hcall
   obtain ⟨⟨o, iter1⟩, _, hcall⟩ := bind_eq_ok hcall
   cases o with
@@ -986,7 +920,7 @@ private theorem bootstrap_loop1_loop1_inr_ne_ok :
     obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
     simp only [lift, alloc.sync.Arc.deref, Std.bind_ok] at hcall
     obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
-    obtain ⟨⟨r, _⟩, _, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨r, _, hcall⟩ := bind_eq_ok hcall
     obtain ⟨s3, hs3, hcall⟩ := bind_eq_ok hcall
     cases s3 with
     | inl r1 =>
@@ -994,14 +928,11 @@ private theorem bootstrap_loop1_loop1_inr_ne_ok :
       cases r with
       | Err _ => cases Result.ok_injective hs3
       | Ok _ =>
-        obtain ⟨⟨r1', _⟩, _, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨r1', _, hs3⟩ := bind_eq_ok hs3
         cases r1' with
         | Err _ => cases Result.ok_injective hs3
-        | Ok _ =>
-          obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
-          obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
-          cases Result.ok_injective hs3
-    | inr t => exact ih _ _ _ _ _ _ v hcall
+        | Ok _ => cases Result.ok_injective hs3
+    | inr t => exact ih _ _ _ _ _ v hcall
 
 private theorem bootstrap_loop1_loop2_inr_ne_ok :
     ∀ (iter : core.ops.range.Range Usize) (input : parse.Input) (toolchain : Array U8 32#usize)
@@ -1011,10 +942,10 @@ private theorem bootstrap_loop1_loop2_inr_ne_ok :
       (ordU1 : Usize) (modU1 : U32) (ord32 : U32)
       (inst : alloc.sync.Arc parse.artifact.Installed) (count : Usize) (s : Slice U8)
       (v : alloc.vec.Vec U8),
-      parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0_loop1_loop2
+      parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0_loop1_loop2
         iter input toolchain w owners ordU modU a iter1 ordU1 modU1 ord32 inst count s =
         Result.ok (Sum.inr (.Ok v)) → False := by
-  partial_induct parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0_loop1_loop2
+  partial_induct parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0_loop1_loop2
   intro loop ih iter input toolchain w owners ordU modU a iter1 ordU1 modU1 ord32 inst count s v hcall
   dsimp only at hcall
   obtain ⟨⟨o, iter2⟩, _, hcall⟩ := bind_eq_ok hcall
@@ -1048,11 +979,11 @@ private theorem bootstrap_loop1_inr_ne_ok (sections : Slice (U32 × Array U8 32#
       (res : _root_.Sum (alloc.vec.Vec U8) (_root_.Sum (core.result.Result (alloc.vec.Vec U8)
         (error_ast.Error error.Diagnostic)) (core.result.Result (alloc.vec.Vec U8)
         (error_ast.Error error.Diagnostic)))),
-      parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0_loop1
+      parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0_loop1
         sections iter input toolchain w owners s = Result.ok res →
       (∀ v, res = Sum.inr (Sum.inl (.Ok v)) → False) ∧
       (∀ v, res = Sum.inr (Sum.inr (.Ok v)) → False) := by
-  partial_induct parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0_loop1
+  partial_induct parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0_loop1
   intro loop ih iter input toolchain w owners s res hcall
   dsimp only at hcall
   obtain ⟨⟨o, iter1⟩, _, hcall⟩ := bind_eq_ok hcall
@@ -1069,6 +1000,7 @@ private theorem bootstrap_loop1_inr_ne_ok (sections : Slice (U32 × Array U8 32#
       obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
       obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
       obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨_, _, hcall⟩ := bind_eq_ok hcall
       obtain ⟨s3, hs3, hcall⟩ := bind_eq_ok hcall
       cases s3 with
       | inl _ =>
@@ -1078,7 +1010,7 @@ private theorem bootstrap_loop1_inr_ne_ok (sections : Slice (U32 × Array U8 32#
         cases Result.ok_injective hcall
         refine ⟨fun v hv => ?_, fun _ h => (by cases h)⟩
         cases hv
-        exact bootstrap_loop1_loop1_inr_ne_ok _ _ _ _ _ _ v hs3
+        exact bootstrap_loop1_loop1_inr_ne_ok _ _ _ _ _ v hs3
   | some p =>
     obtain ⟨r, _, hcall⟩ := bind_eq_ok hcall
     obtain ⟨s1, hs1, hcall⟩ := bind_eq_ok hcall
@@ -1105,9 +1037,9 @@ private theorem bootstrap_loop0_inr_ne_ok (sections : Slice (U32 × Array U8 32#
     ∀ (iter : core.slice.iter.Iter (U32 × Array U8 32#usize))
       (input : parse.Input) (toolchain : Array U8 32#usize)
       (w : parse.artifact.wire.Writer) (s : Slice U8) (v : alloc.vec.Vec U8),
-      parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0
+      parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0
         sections iter input toolchain w s = Result.ok (Sum.inr (.Ok v)) → False := by
-  partial_induct parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0
+  partial_induct parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0
   intro loop ih iter input toolchain w s v hcall
   dsimp only at hcall
   obtain ⟨⟨o, iter1⟩, _, hcall⟩ := bind_eq_ok hcall
@@ -1137,9 +1069,9 @@ private theorem bootstrap_loop0_inr_ne_ok (sections : Slice (U32 × Array U8 32#
       cases Result.ok_injective hcall
     | inr t => exact ih _ _ _ _ _ v hcall
 
-theorem encodeBootstrapLayoutSpec : EncodeBootstrapLayoutSpec := by
+theorem encodeBootstrapHeadLayoutSpec : EncodeBootstrapHeadLayoutSpec := by
   intro input sections toolchain reg hkl hv hcall
-  unfold parse.artifact.io.bootstrap.encode_bootstrap_registry at hcall
+  unfold parse.artifact.io.bootstrap.encode_bootstrap_registry_head at hcall
   obtain ⟨b, _, hcall⟩ := bind_eq_ok hcall
   cases b with
   | false =>
@@ -1181,14 +1113,531 @@ theorem encodeBootstrapLayoutSpec : EncodeBootstrapLayoutSpec := by
               ([] : List BootIdentity).flatMap encIdentity := by
           rw [hw1, hv1Val, hv0Val, u8ListToUInt8_append, u8ListToUInt8_magic]
           simp [List.append_assoc]
-        obtain ⟨ids, triples, modules, hout, hidsL, hmodsL, htriM, htriN, htriS, htriB, htriE, hsec⟩ :=
+        obtain ⟨ids, triples, hout, hidsL, htriM, htriN, htriS, htriB, htriE, hsec⟩ :=
           bootstrap_identities_loop_spec input sections toolchain parse.artifact.io.bootstrap.MAGIC hkl hv
             (bootMagic ++ u8ListToUInt8 toolchain.val ++ le32 sections.val.length)
             { slice := sections, i := 0 } w1 reg ([]) rfl (Nat.zero_le _) rfl hw1Bytes (fun _ h => by simp at h) hs1
-        refine ⟨ids, triples, modules, ?_, hidsL, hmodsL, htriM, htriN, htriS,
+        refine ⟨ids, triples, ?_, hidsL, htriM, htriN, htriS,
           by rw [hidsL]; exact hsecLenLt, htriB, htriE, hsec⟩
         rw [hout, ← hidsL]
         rfl
+
+/-! ### 2b. Streamed per-module tail (`stream_bootstrap_modules`) -/
+
+private theorem try_from_u32_expect_val {n : Usize} {msg : Str} {v : U32}
+    {r : core.result.Result U32 core.num.error.TryFromIntError}
+    (hr : core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from n = Result.ok r)
+    (he : core.result.Result.expect core.num.error.TryFromIntError.Insts.CoreFmtDebug r msg = Result.ok v) :
+    v.val = n.val := by
+  have hsp := core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from.step_spec n
+  rw [hr, WP.spec_ok] at hsp
+  cases r with
+  | Err _ => simp [core.result.Result.expect] at he
+  | Ok x =>
+    simp only [core.result.Result.expect] at he
+    cases Result.ok_injective he
+    by_cases hle : n.val ≤ U32.max
+    · obtain ⟨x', hx', hxv⟩ := hsp.1 hle
+      cases hx'
+      exact hxv
+    · exact absurd (hsp.2 (by omega)) (by simp)
+
+private theorem stream_direct_loop_spec {W : Type}
+    {wi : core.io.write.Write W} {si : core.io.seek.Seek W} {abs : W → FileSink}
+    (hs : SinkFollows wi si abs)
+    {input : parse.Input} {module : U32} {a : Array U8 32#usize}
+    {iter : core.slice.iter.Iter (U32 × Array U8 32#usize)} {module1 : U32}
+    {installed : alloc.sync.Arc parse.artifact.Installed}
+    {nm : Slice U8} {nameLen directLen : U32} {i1 : parse.artifact.Installed}
+    {s : Str} {i2 i3 : Usize} {s1 : Str} {a1 : alloc.sync.Arc Str}
+    {a2 a3 : Array U8 32#usize} {p : parse.artifact.manifest.Provenance}
+    {v : alloc.vec.Vec U32} {ir : parse.artifact.InstalledRows} {s2 : Str}
+    {tblBytes : Slice U8}
+    (htbl : storage.packed.MappedArtifactRows.encoded_tables (installed : parse.artifact.Installed).rows =
+      Result.ok tblBytes) :
+    ∀ (iter1 : core.slice.iter.Iter U32) (out : flat.writer.Writer W) (buf : alloc.vec.Vec U8)
+      (out' : flat.writer.Writer W) (inp' : parse.Input) (buf' : alloc.vec.Vec U8)
+      (d0 : List (List U8)) (c0 : List U8),
+      WriterAt abs out d0 c0 →
+      parse.artifact.io.bootstrap.stream_bootstrap_modules_loop0_loop0 wi si out input buf
+        module a iter module1 installed nm nameLen directLen i1 iter1 s i2 i3 s1 a1 a2 a3 p v ir s2 =
+        Result.ok (Sum.inr (out', inp', buf')) →
+      inp' = input ∧ buf'.val = [] ∧
+      ∃ dF cF, WriterAt abs out' dF cF ∧
+        ∀ j, secView dF cF j =
+          if j = flat.BOOTSTRAP.val - 1 then
+            secView d0 c0 j ++ (buf.val ++
+              ((iter1.slice.val.drop iter1.i).flatMap fun id => le32U8 id.val) ++ tblBytes.val)
+          else secView d0 c0 j := by
+  partial_induct parse.artifact.io.bootstrap.stream_bootstrap_modules_loop0_loop0
+  intro loop ih iter1 out buf out' inp' buf' d0 c0 hx0 hcall
+  dsimp only at hcall
+  obtain ⟨⟨o, iter2⟩, hnext, hcall⟩ := bind_eq_ok hcall
+  unfold core.slice.iter.IteratorSliceIter.next at hnext
+  split at hnext
+  · rename_i hlt
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    have hlt' : iter1.i < iter1.slice.val.length := by simpa [Slice.len] using hlt
+    obtain ⟨s3, hs3, hcall⟩ := bind_eq_ok hcall
+    cases s3 with
+    | inl _ => cases Result.ok_injective hcall
+    | inr s4 =>
+      cases s4 with
+      | inr _ =>
+        simp only [lift, Std.bind_ok] at hs3
+        obtain ⟨buf1, hbuf1, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨ch, hch, hs3⟩ := bind_eq_ok hs3
+        split at hs3
+        · obtain ⟨⟨r, out1⟩, hput, hs3⟩ := bind_eq_ok hs3
+          cases r with
+          | Err _ => cases Result.ok_injective hs3
+          | Ok _ =>
+            obtain ⟨buf2, hbuf2, hs3⟩ := bind_eq_ok hs3
+            cases Result.ok_injective hs3
+        · cases Result.ok_injective hs3
+      | inl t =>
+        simp only [lift, Std.bind_ok] at hs3
+        obtain ⟨buf1, hbuf1, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨ch, hch, hs3⟩ := bind_eq_ok hs3
+        have hbuf1Val : buf1.val = buf.val ++ le32U8 (iter1.slice.val[iter1.i]'hlt').val := by
+          have hve := vec_extend_from_slice_val (fun _ => rfl) hbuf1
+          change buf1.val = buf.val ++ (Array.to_slice (core.num.U32.to_le_bytes (iter1.slice.val[iter1.i]'hlt'))).val at hve
+          have hts : (Array.to_slice (core.num.U32.to_le_bytes (iter1.slice.val[iter1.i]'hlt'))).val =
+              (core.num.U32.to_le_bytes (iter1.slice.val[iter1.i]'hlt')).val := Slice.from_val _ _
+          rw [hts, to_le_bytes_eq_le32U8] at hve
+          exact hve
+        split at hs3
+        · obtain ⟨⟨r, out1⟩, hput, hs3⟩ := bind_eq_ok hs3
+          cases r with
+          | Err _ => cases Result.ok_injective hs3
+          | Ok _ =>
+            obtain ⟨buf2, hbuf2, hs3⟩ := bind_eq_ok hs3
+            cases Result.ok_injective hs3
+            have hbuf2Val : buf2.val = [] := by
+              unfold alloc.vec.Vec.clear at hbuf2
+              cases Result.ok_injective hbuf2; rfl
+            obtain ⟨d1, c1, hx1, -, -, hv1⟩ := put_view hs hx0 hput
+            obtain ⟨hinp, hbufF, dF, cF, hxF, hvF⟩ := ih _ out1 buf2 out' inp' buf' d1 c1 hx1 hcall
+            refine ⟨hinp, hbufF, dF, cF, hxF, fun j => ?_⟩
+            rw [hvF j, hv1 j]
+            split
+            · simp only [hbuf2Val, alloc.vec.Vec.deref, Slice.from_val, hbuf1Val,
+                List.drop_eq_getElem_cons hlt', List.flatMap_cons, List.nil_append, List.append_assoc]
+            · rfl
+        · cases Result.ok_injective hs3
+          obtain ⟨hinp, hbufF, dF, cF, hxF, hvF⟩ := ih _ out buf1 out' inp' buf' d0 c0 hx0 hcall
+          refine ⟨hinp, hbufF, dF, cF, hxF, fun j => ?_⟩
+          rw [hvF j]
+          split
+          · simp only [hbuf1Val, List.drop_eq_getElem_cons hlt', List.flatMap_cons, List.append_assoc]
+          · rfl
+  · rename_i hge
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    have hge' : iter1.slice.val.length ≤ iter1.i := Nat.le_of_not_lt (by simpa [Slice.len] using hge)
+    obtain ⟨s3, hs3, hcall⟩ := bind_eq_ok hcall
+    cases s3 with
+    | inl _ => cases Result.ok_injective hcall
+    | inr s4 =>
+      cases s4 with
+      | inl _ =>
+        obtain ⟨b, hb, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨s4', hs4', hs3⟩ := bind_eq_ok hs3
+        cases s4' with
+        | inr _ => cases Result.ok_injective hs3
+        | inl p1 =>
+          simp only [lift, alloc.sync.Arc.deref, Std.bind_ok] at hs3
+          obtain ⟨tbl', htbl', hs3⟩ := bind_eq_ok hs3
+          obtain ⟨⟨r, out2⟩, hput2, hs3⟩ := bind_eq_ok hs3
+          cases r with
+          | Err _ => cases Result.ok_injective hs3
+          | Ok _ => cases Result.ok_injective hs3
+      | inr t =>
+        cases Result.ok_injective hcall
+        obtain ⟨b, hb, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨s4', hs4', hs3⟩ := bind_eq_ok hs3
+        cases s4' with
+        | inr _ => cases Result.ok_injective hs3
+        | inl p1 =>
+          rcases p1 with ⟨out1, buf1⟩
+          simp only [lift, alloc.sync.Arc.deref, Std.bind_ok] at hs3
+          obtain ⟨tbl', htbl', hs3⟩ := bind_eq_ok hs3
+          rw [htbl] at htbl'
+          cases Result.ok_injective htbl'
+          obtain ⟨⟨r2, out2⟩, hput2, hs3⟩ := bind_eq_ok hs3
+          cases r2 with
+          | Err _ => cases Result.ok_injective hs3
+          | Ok _ =>
+            have hstep1 : buf1.val = [] ∧ ∃ d1 c1, WriterAt abs out1 d1 c1 ∧
+                ∀ j, secView d1 c1 j =
+                  if j = flat.BOOTSTRAP.val - 1 then secView d0 c0 j ++ buf.val else secView d0 c0 j := by
+              cases b with
+              | true =>
+                simp only [↓reduceIte] at hs4'
+                cases Result.ok_injective hs4'
+                have hnil : buf.val = [] := by
+                  unfold alloc.vec.Vec.is_empty at hb
+                  cases hbv : buf.val with
+                  | nil => rfl
+                  | cons _ _ =>
+                    simp only [hbv, List.isEmpty_cons] at hb
+                    cases Result.ok_injective hb
+                exact ⟨hnil, d0, c0, hx0, fun j => by rw [hnil]; split <;> simp⟩
+              | false =>
+                simp only [Bool.false_eq_true, ↓reduceIte] at hs4'
+                obtain ⟨⟨r1, out1'⟩, hput1, hs4'⟩ := bind_eq_ok hs4'
+                cases r1 with
+                | Err _ => cases Result.ok_injective hs4'
+                | Ok _ =>
+                  obtain ⟨buf1', hbuf1', hs4'⟩ := bind_eq_ok hs4'
+                  cases Result.ok_injective hs4'
+                  have hnil : buf1.val = [] := by
+                    unfold alloc.vec.Vec.clear at hbuf1'
+                    cases Result.ok_injective hbuf1'; rfl
+                  obtain ⟨d1, c1, hx1, -, -, hv1⟩ := put_view hs hx0 hput1
+                  exact ⟨hnil, d1, c1, hx1, fun j => by simpa [alloc.vec.Vec.deref] using hv1 j⟩
+            cases Result.ok_injective hs3
+            obtain ⟨hbuf1Nil, d1, c1, hx1, hv1⟩ := hstep1
+            obtain ⟨dF, cF, hxF, -, -, hv2⟩ := put_view hs hx1 hput2
+            refine ⟨rfl, hbuf1Nil, dF, cF, hxF, fun j => ?_⟩
+            rw [hv2 j, hv1 j]
+            split
+            · simp [List.drop_eq_nil_of_le hge', List.append_assoc]
+            · rfl
+
+private theorem stream_direct_loop_inl_ne_ok {W : Type}
+    {wi : core.io.write.Write W} {si : core.io.seek.Seek W}
+    {input : parse.Input} {module : U32} {a : Array U8 32#usize}
+    {iter : core.slice.iter.Iter (U32 × Array U8 32#usize)} {module1 : U32}
+    {installed : alloc.sync.Arc parse.artifact.Installed}
+    {nm : Slice U8} {nameLen directLen : U32} {i1 : parse.artifact.Installed}
+    {s : Str} {i2 i3 : Usize} {s1 : Str} {a1 : alloc.sync.Arc Str}
+    {a2 a3 : Array U8 32#usize} {p : parse.artifact.manifest.Provenance}
+    {v : alloc.vec.Vec U32} {ir : parse.artifact.InstalledRows} {s2 : Str} :
+    ∀ (iter1 : core.slice.iter.Iter U32) (out : flat.writer.Writer W) (buf : alloc.vec.Vec U8)
+      (out' : flat.writer.Writer W),
+      parse.artifact.io.bootstrap.stream_bootstrap_modules_loop0_loop0 wi si out input buf
+        module a iter module1 installed nm nameLen directLen i1 iter1 s i2 i3 s1 a1 a2 a3 p v ir s2 =
+        Result.ok (Sum.inl (.Ok (), out')) → False := by
+  partial_induct parse.artifact.io.bootstrap.stream_bootstrap_modules_loop0_loop0
+  intro loop ih iter1 out buf out' hcall
+  dsimp only at hcall
+  obtain ⟨⟨o, iter2⟩, _, hcall⟩ := bind_eq_ok hcall
+  obtain ⟨s3, hs3, hcall⟩ := bind_eq_ok hcall
+  cases s3 with
+  | inr s4 =>
+    cases s4 with
+    | inr _ => cases Result.ok_injective hcall
+    | inl t =>
+      cases o with
+      | none =>
+        obtain ⟨b, _, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨s4', hs4', hs3⟩ := bind_eq_ok hs3
+        cases s4' with
+        | inr _ => cases Result.ok_injective hs3
+        | inl _ =>
+          simp only [lift, alloc.sync.Arc.deref, Std.bind_ok] at hs3
+          obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+          obtain ⟨⟨r, _⟩, _, hs3⟩ := bind_eq_ok hs3
+          cases r with
+          | Err _ => cases Result.ok_injective hs3
+          | Ok _ => cases Result.ok_injective hs3
+      | some _ =>
+        simp only [lift, Std.bind_ok] at hs3
+        obtain ⟨buf1, _, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+        split at hs3
+        · obtain ⟨⟨r, _⟩, _, hs3⟩ := bind_eq_ok hs3
+          cases r with
+          | Err _ => cases Result.ok_injective hs3
+          | Ok _ =>
+            obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+            cases Result.ok_injective hs3
+            exact ih _ _ _ out' hcall
+        · cases Result.ok_injective hs3
+          exact ih _ _ _ out' hcall
+  | inl p1 =>
+    cases Result.ok_injective hcall
+    cases o with
+    | none =>
+      obtain ⟨b, _, hs3⟩ := bind_eq_ok hs3
+      obtain ⟨s4', hs4', hs3⟩ := bind_eq_ok hs3
+      cases s4' with
+      | inr p2 =>
+        cases Result.ok_injective hs3
+        cases b with
+        | true => simp only [↓reduceIte] at hs4'; cases Result.ok_injective hs4'
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at hs4'
+          obtain ⟨⟨r1, _⟩, _, hs4'⟩ := bind_eq_ok hs4'
+          cases r1 with
+          | Err _ => cases Result.ok_injective hs4'
+          | Ok _ =>
+            obtain ⟨_, _, hs4'⟩ := bind_eq_ok hs4'
+            cases Result.ok_injective hs4'
+      | inl _ =>
+        simp only [lift, alloc.sync.Arc.deref, Std.bind_ok] at hs3
+        obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+        obtain ⟨⟨r2, _⟩, _, hs3⟩ := bind_eq_ok hs3
+        cases r2 with
+        | Err _ => cases Result.ok_injective hs3
+        | Ok _ => cases Result.ok_injective hs3
+    | some _ =>
+      simp only [lift, Std.bind_ok] at hs3
+      obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+      obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+      split at hs3
+      · obtain ⟨⟨r, _⟩, _, hs3⟩ := bind_eq_ok hs3
+        cases r with
+        | Err _ => cases Result.ok_injective hs3
+        | Ok _ =>
+          obtain ⟨_, _, hs3⟩ := bind_eq_ok hs3
+          cases Result.ok_injective hs3
+      · cases Result.ok_injective hs3
+
+private theorem stream_modules_loop_spec {W : Type}
+    {wi : core.io.write.Write W} {si : core.io.seek.Seek W} {abs : W → FileSink}
+    (hs : SinkFollows wi si abs) (input : parse.Input)
+    (sections : Slice (U32 × Array U8 32#usize))
+    (hv : BootstrapViewsOK input sections)
+    (modChunk : ∀ (ord : Nat), ord < sections.val.length → List U8)
+    (hmodChunk : ∀ (ord : Nat) (hord : ord < sections.val.length) (inst : parse.artifact.Installed)
+      (tblBytes : Slice U8),
+      lookupArtifactInMap input.views.artifacts (sections.val[ord]'hord).1 = Result.ok (some inst) →
+      storage.packed.MappedArtifactRows.encoded_tables inst.rows = Result.ok tblBytes →
+      modChunk ord hord =
+        le32U8 inst.«name».val.length ++ inst.«name».val ++
+        le32U8 inst.direct.val.length ++ (inst.direct.val.flatMap fun id => le32U8 id.val) ++
+        tblBytes.val) :
+    ∀ (iter : core.slice.iter.Iter (U32 × Array U8 32#usize))
+      (out : flat.writer.Writer W) (buf : alloc.vec.Vec U8) (out' : flat.writer.Writer W)
+      (d0 : List (List U8)) (c0 : List U8),
+      iter.slice = sections →
+      iter.i ≤ sections.val.length →
+      buf.val = [] →
+      WriterAt abs out d0 c0 →
+      parse.artifact.io.bootstrap.stream_bootstrap_modules_loop0 wi si iter out input buf =
+        Result.ok (.Ok (), out') →
+      ∃ dF cF, WriterAt abs out' dF cF ∧
+        ∀ j, secView dF cF j =
+          if j = flat.BOOTSTRAP.val - 1 then
+            secView d0 c0 j ++
+              (List.ofFn (n := sections.val.length - iter.i) fun k =>
+                modChunk (iter.i + k.val) (by omega)).flatten
+          else secView d0 c0 j := by
+  partial_induct parse.artifact.io.bootstrap.stream_bootstrap_modules_loop0
+  intro loop ih iter out buf out' d0 c0 hslice hle hbufNil hx0 hcall
+  dsimp only at hcall
+  obtain ⟨⟨o, iter1⟩, hnext, hcall⟩ := bind_eq_ok hcall
+  unfold core.slice.iter.IteratorSliceIter.next at hnext
+  split at hnext
+  · rename_i hlt
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    have hlt' : iter.i < sections.val.length := by rw [← hslice]; simpa [Slice.len] using hlt
+    obtain ⟨inst, hinst, hcall⟩ := bind_eq_ok hcall
+    simp only [lift, alloc.sync.Arc.deref, Std.bind_ok] at hcall
+    obtain ⟨nm, hnm, hcall⟩ := bind_eq_ok hcall
+    unfold core.str.Str.as_bytes at hnm
+    cases Result.ok_injective hnm
+    obtain ⟨rNm, hrNm, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨nameLen, hnameLen, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨⟨r1, out1⟩, hput1, hcall⟩ := bind_eq_ok hcall
+    cases r1 with
+    | Err _ =>
+      obtain ⟨hOk, -⟩ := Prod.mk.inj (Result.ok_injective hcall); cases hOk
+    | Ok _ =>
+      obtain ⟨⟨r2, out2⟩, hput2, hcall⟩ := bind_eq_ok hcall
+      cases r2 with
+      | Err _ =>
+        obtain ⟨hOk, -⟩ := Prod.mk.inj (Result.ok_injective hcall); cases hOk
+      | Ok _ =>
+        obtain ⟨rDir, hrDir, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨directLen, hdirectLen, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨buf1, hbuf1, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨iter2, hiter2, hcall⟩ := bind_eq_ok hcall
+        unfold SharedAVec.Insts.CoreIterTraitsCollectIntoIteratorSharedATIter.into_iter at hiter2
+        cases Result.ok_injective hiter2
+        obtain ⟨s3, hs3, hcall⟩ := bind_eq_ok hcall
+        cases s3 with
+        | inl p1 =>
+          have hp1 : p1 = (.Ok (), out') := Result.ok_injective hcall
+          subst hp1
+          exact (stream_direct_loop_inl_ne_ok _ out2 buf1 out' hs3).elim
+        | inr t =>
+          rcases t with ⟨out3, inp3, buf3⟩
+          have hlk := artifact_map_index_eq hinst
+          simp only [List.get_eq_getElem] at hlk
+          have hmodEq : (iter.slice.val[iter.i]'(by simpa [Slice.len] using hlt)).1 =
+              (sections.val[iter.i]'hlt').1 := by subst hslice; rfl
+          rw [hmodEq] at hlk
+          obtain ⟨inst', _, tblBytes, _, _, _, _, hlk', _, htbl', _⟩ := hv.modulesOK iter.i hlt'
+          rw [hlk'] at hlk
+          have hinstEq : inst' = inst := Option.some.inj (Result.ok_injective hlk)
+          rw [hinstEq] at hlk' htbl'
+          obtain ⟨d1, c1, hx1, -, -, hv1⟩ := put_view hs hx0 hput1
+          obtain ⟨d2, c2, hx2, -, -, hv2⟩ := put_view hs hx1 hput2
+          obtain ⟨hinp3, hbuf3Nil, d3, c3, hx3, hv3⟩ :=
+            stream_direct_loop_spec hs htbl' _ out2 buf1 out3 inp3 buf3 d2 c2 hx2 hs3
+          rw [hinp3] at hcall
+          obtain ⟨dF, cF, hxF, hvF⟩ :=
+            ih { slice := iter.slice, i := iter.i + 1 } out3 buf3 out' d3 c3 hslice (by dsimp only; omega) hbuf3Nil hx3 hcall
+          have hnmVal : nameLen.val = (inst : parse.artifact.Installed).«name».val.length :=
+            (try_from_u32_expect_val hrNm hnameLen).trans (Slice.len_val _)
+          have hdirVal : directLen.val = (inst : parse.artifact.Installed).direct.val.length :=
+            (try_from_u32_expect_val hrDir hdirectLen).trans (alloc.vec.Vec.len_val _)
+          have hbuf1Val : buf1.val = le32U8 (inst : parse.artifact.Installed).direct.val.length := by
+            have hve := vec_extend_from_slice_val (fun _ => rfl) hbuf1
+            have hts : (Array.to_slice (core.num.U32.to_le_bytes directLen)).val =
+                (core.num.U32.to_le_bytes directLen).val := Slice.from_val _ _
+            rw [hbufNil, List.nil_append, hts, to_le_bytes_eq_le32U8, hdirVal] at hve
+            exact hve
+          have hnmTs : (Array.to_slice (core.num.U32.to_le_bytes nameLen)).val =
+              le32U8 (inst : parse.artifact.Installed).«name».val.length := by
+            have hts : (Array.to_slice (core.num.U32.to_le_bytes nameLen)).val =
+                (core.num.U32.to_le_bytes nameLen).val := Slice.from_val _ _
+            rw [hts, to_le_bytes_eq_le32U8, hnmVal]
+          have hchunk := hmodChunk iter.i hlt' inst tblBytes hlk' htbl'
+          refine ⟨dF, cF, hxF, fun j => ?_⟩
+          rw [hvF j, hv3 j, hv2 j, hv1 j]
+          split
+          · have hsplit : (List.ofFn (n := sections.val.length - iter.i) fun k =>
+                modChunk (iter.i + k.val) (by omega)) =
+                modChunk iter.i hlt' ::
+                List.ofFn (n := sections.val.length - (iter.i + 1)) fun k =>
+                  modChunk (iter.i + 1 + k.val) (by omega) := by
+              refine List.ext_getElem ?_ ?_
+              · simp only [List.length_ofFn, List.length_cons]; omega
+              · intro k hk1 hk2
+                cases k with
+                | zero => simp only [List.getElem_ofFn, List.getElem_cons_zero, Nat.add_zero]
+                | succ k' =>
+                  simp only [List.getElem_ofFn, List.getElem_cons_succ]
+                  congr 1; omega
+            have hdirSlice : (inst : parse.artifact.Installed).direct.slice.val =
+                (inst : parse.artifact.Installed).direct.val := rfl
+            rw [hsplit, List.flatten_cons, hchunk, hbuf1Val, hnmTs]
+            simp only [List.drop_zero, hdirSlice, List.append_assoc]
+          · rfl
+  · rename_i hge
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    have hge' : sections.val.length ≤ iter.i := by
+      rw [← hslice]; exact Nat.le_of_not_lt (by simpa [Slice.len] using hge)
+    have hnil : (List.ofFn (n := sections.val.length - iter.i) fun k => modChunk (iter.i + k.val) (by omega)) = [] :=
+      List.eq_nil_of_length_eq_zero (by rw [List.length_ofFn]; omega)
+    refine ⟨d0, c0, hx0, fun j => ?_⟩
+    rw [hnil]
+    split <;> simp
+
+theorem encodeBootstrapLayout_of_head_and_tail
+    {input : parse.Input} {sections : Slice (U32 × Array U8 32#usize)}
+    {toolchain : Array U8 32#usize} {reg : alloc.vec.Vec U8} {tailBytes : List U8}
+    (hkl : Leap.Statement.SortUnstableByKeyLaw) (hv : BootstrapViewsOK input sections)
+    (henc : parse.artifact.io.bootstrap.encode_bootstrap_registry_head input sections toolchain = Result.ok (.Ok reg))
+    (htail : StreamModulesTail input sections tailBytes) :
+    ∃ (ids : List BootIdentity) (triples : List (Nat × Nat × Nat)) (modules : List (List UInt8)),
+      u8ListToUInt8 (reg.val ++ tailBytes) = bootLayout (u8ListToUInt8 toolchain.val) ids
+        (triples.map fun t => (t.2.1, t.2.2)) modules ∧
+      ids.length = sections.val.length ∧ modules.length = sections.val.length ∧
+      (∀ t, t ∈ triples ↔ OwnerTriple input sections t) ∧ triples.Nodup ∧
+      triples.Pairwise (fun a b => a.1 ≤ b.1) ∧
+      ids.length < 2 ^ 32 ∧ triples.length < 2 ^ 32 ∧
+      (∀ t ∈ triples, t.2.1 < 2 ^ 32 ∧ t.2.2 < 2 ^ 32) ∧
+      ∀ (ord : Nat) (hord : ord < sections.val.length),
+        let p := sections.val[ord]'hord
+        ∃ (inst : parse.artifact.Installed) (nmStr : String) (tblBytes : Slice U8),
+          lookupArtifactInMap input.views.artifacts p.1 = Result.ok (some inst) ∧
+          displayView inst.«name» = some nmStr ∧
+          storage.packed.MappedArtifactRows.encoded_tables inst.rows = Result.ok tblBytes ∧
+          ids[ord]? = some ⟨p.1.val, u8ListToUInt8 p.2.val, provenanceByte inst.provenance⟩ ∧
+          modules[ord]? = some (encModule nmStr.toUTF8.toList (inst.direct.val.map (·.val))
+            (u8ListToUInt8 tblBytes.val)) ∧
+          nmStr.toUTF8.toList.length < 2 ^ 32 ∧ inst.direct.val.length < 2 ^ 32 := by
+  obtain ⟨ids, triples, hregHead, hidsL, htriM, htriN, htriS, hidsB, htriB, htriE, hsec⟩ :=
+    encodeBootstrapHeadLayoutSpec input sections toolchain reg hkl hv henc
+  obtain ⟨modules, htailFlat, hmodL, hmodSec⟩ := htail
+  refine ⟨ids, triples, modules, by rw [u8ListToUInt8_append, hregHead, htailFlat]; rfl,
+    hidsL, hmodL, htriM, htriN, htriS, hidsB, htriB, htriE, fun ord hord => ?_⟩
+  obtain ⟨i1, s1, t1, hl1, hd1, ht1, hid, hsl, hdl⟩ := hsec ord hord
+  obtain ⟨i2, s2, t2, hl2, hd2, ht2, hmo⟩ := hmodSec ord hord
+  rw [hl1] at hl2
+  cases Option.some.inj (Result.ok_injective hl2)
+  rw [hd1] at hd2
+  cases Option.some.inj hd2
+  rw [ht1] at ht2
+  cases Result.ok_injective ht2
+  exact ⟨i1, s1, t1, hl1, hd1, ht1, hid, hmo, hsl, hdl⟩
+
+theorem streamBootstrapModules_spec {W : Type}
+    {wi : core.io.write.Write W} {si : core.io.seek.Seek W} {abs : W → FileSink}
+    {input : parse.Input} {sections : Slice (U32 × Array U8 32#usize)}
+    (hs : SinkFollows wi si abs) (hv : BootstrapViewsOK input sections) :
+    ∃ tailBytes : List U8,
+      StreamModulesTail input sections tailBytes ∧
+      ∀ (x19 x20 : flat.writer.Writer W) (d19 : List (List U8)) (c19 : List U8),
+        WriterAt abs x19 d19 c19 →
+        parse.artifact.io.bootstrap.stream_bootstrap_modules wi si x19 input sections = Result.ok (.Ok (), x20) →
+        ∃ dF cF, WriterAt abs x20 dF cF ∧
+          ∀ j, secView dF cF j =
+            if j = flat.BOOTSTRAP.val - 1 then secView d19 c19 j ++ tailBytes else secView d19 c19 j := by
+  have hm := hv.modulesOK
+  simp only at hm
+  choose inst nmStr tbl _ _ _ _ hlk hdv het _ using hm
+  let modChunk : ∀ (ord : Nat), ord < sections.val.length → List U8 := fun ord hord =>
+    le32U8 (inst ord hord).«name».val.length ++ (inst ord hord).«name».val ++
+    le32U8 (inst ord hord).direct.val.length ++
+    ((inst ord hord).direct.val.flatMap fun id => le32U8 id.val) ++ (tbl ord hord).val
+  let tailBytes : List U8 := (List.ofFn (n := sections.val.length) fun k => modChunk k.val k.isLt).flatten
+  refine ⟨tailBytes, ?_, ?_⟩
+  · let mods : List (List UInt8) := List.ofFn (n := sections.val.length) fun k =>
+      encModule (nmStr k.val k.isLt).toUTF8.toList ((inst k.val k.isLt).direct.val.map (·.val))
+        (u8ListToUInt8 (tbl k.val k.isLt).val)
+    have hchunkU8 : ∀ (ord : Nat) (hord : ord < sections.val.length),
+        u8ListToUInt8 (modChunk ord hord) =
+          encModule (nmStr ord hord).toUTF8.toList ((inst ord hord).direct.val.map (·.val))
+            (u8ListToUInt8 (tbl ord hord).val) := by
+      intro ord hord
+      have hdvB : u8ListToUInt8 (inst ord hord).«name».val = (nmStr ord hord).toUTF8.toList :=
+        u8ListToUInt8_of_displayView (hdv ord hord)
+      have hfm : ∀ xs : List U32,
+          u8ListToUInt8 (xs.flatMap fun id => le32U8 id.val) = (xs.map (·.val)).flatMap le32 := by
+        intro xs
+        induction xs with
+        | nil => rfl
+        | cons x xs ih =>
+          simp only [List.flatMap_cons, List.map_cons, u8ListToUInt8_append, u8ListToUInt8_le32U8, ih]
+      simp only [modChunk, encModule, encBlob, encU32Table, u8ListToUInt8_append, u8ListToUInt8_le32U8,
+        hdvB, hfm, List.length_map, List.append_assoc]
+      rw [← hdvB, u8ListToUInt8_length]
+    refine ⟨mods, ?_, by simp [mods], fun ord hord => ?_⟩
+    · simp only [tailBytes, mods, u8ListToUInt8, List.map_flatten, List.map_ofFn]
+      congr 1
+      exact congrArg List.ofFn (funext fun k => hchunkU8 k.val k.isLt)
+    · exact ⟨inst ord hord, nmStr ord hord, tbl ord hord, hlk ord hord, hdv ord hord, het ord hord,
+        by rw [List.getElem?_eq_getElem (by simp [mods]; exact hord)]; simp [mods]⟩
+  · intro x19 x20 d19 c19 hx19 hcall
+    unfold parse.artifact.io.bootstrap.stream_bootstrap_modules at hcall
+    obtain ⟨it, hit, hcall⟩ := bind_eq_ok hcall
+    unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hit
+    cases Result.ok_injective hit
+    have hmc : ∀ (ord : Nat) (hord : ord < sections.val.length) (inst' : parse.artifact.Installed)
+        (tblBytes : Slice U8),
+        lookupArtifactInMap input.views.artifacts (sections.val[ord]'hord).1 = Result.ok (some inst') →
+        storage.packed.MappedArtifactRows.encoded_tables inst'.rows = Result.ok tblBytes →
+        modChunk ord hord =
+          le32U8 inst'.«name».val.length ++ inst'.«name».val ++
+          le32U8 inst'.direct.val.length ++ (inst'.direct.val.flatMap fun id => le32U8 id.val) ++
+          tblBytes.val := by
+      intro ord hord inst' tblBytes hlk' htbl'
+      rw [hlk ord hord] at hlk'
+      cases Option.some.inj (Result.ok_injective hlk')
+      rw [het ord hord] at htbl'
+      cases Result.ok_injective htbl'
+      rfl
+    obtain ⟨dF, cF, hxF, hvF⟩ :=
+      stream_modules_loop_spec hs input sections hv modChunk hmc _ x19 (alloc.vec.Vec.new U8) x20 d19 c19
+        rfl (Nat.zero_le _) rfl hx19 hcall
+    refine ⟨dF, cF, hxF, fun j => ?_⟩
+    simpa [tailBytes] using hvF j
 /-! ### Cursor reads -/
 
 /-- A cursor whose run on a prefix carries over to every extension of it. -/
@@ -1635,18 +2084,19 @@ theorem eq_of_strictMono_mem : ∀ {l₁ l₂ : List Nat}, l₁.Pairwise (· < �
 
 /-- `EncodeBootstrapRegistrySpec`'s conclusion for one encoder run, over the level range bound and the
 `declK` premise on `V`. -/
-theorem encode_bootstrap_registry_core (hlayout : EncodeBootstrapLayoutSpec) (hkl : Leap.Statement.SortUnstableByKeyLaw)
+theorem encode_bootstrap_registry_core (hlayout : EncodeBootstrapHeadLayoutSpec) (hkl : Leap.Statement.SortUnstableByKeyLaw)
     {input : parse.Input} {sections : Slice (U32 × Array U8 32#usize)} {toolchain : Array U8 32#usize}
-    {reg : alloc.vec.Vec U8} (hv : BootstrapViewsOK input sections)
+    {reg : alloc.vec.Vec U8} {tailBytes : List U8} (hv : BootstrapViewsOK input sections)
     (hbelow : ∀ (i : Nat) (u : level_ast.Univ), arenaCell input.t.u.levels i = some u →
       i < arenaLen input.t.u.levels)
-    (henc : parse.artifact.io.bootstrap.encode_bootstrap_registry input sections toolchain =
+    (henc : parse.artifact.io.bootstrap.encode_bootstrap_registry_head input sections toolchain =
       Result.ok (.Ok reg))
+    (htail : StreamModulesTail input sections tailBytes)
     {declCount : Nat}
     (hds : ∃ ds : List U32, ds.Nodup ∧ ds.length = declCount ∧
         ∀ k : U32, k ∈ ds ↔ ∃ d, lookupDeclInMap input.env.decls k = Result.ok (some d)) :
     ∃ R : RegistryProjection,
-      decodeRegistry (u8ListToUInt8 reg.val) declCount (arenaLen input.env.names) = some R ∧
+      decodeRegistry (u8ListToUInt8 (reg.val ++ tailBytes)) declCount (arenaLen input.env.names) = some R ∧
       BootstrapRegistryOf input sections toolchain R ∧
       ∀ V : ImageProjection,
         WriterRowsWith input (some R) V.rows →
@@ -1654,8 +2104,12 @@ theorem encode_bootstrap_registry_core (hlayout : EncodeBootstrapLayoutSpec) (hk
         (∀ row ∈ V.decls, row.name < 2 ^ 32) →
         (∀ row ∈ V.decls, (declK row).isSome) →
         RegistryOwnership V R ∧ RegistryLevelsClosed V R := by
-  obtain ⟨ids, triples, modules, hreg, hidsL, hmodL, htriM, htriN, htriS, hidsB, htriB, htriE, hsec⟩ :=
+  obtain ⟨ids, triples, hregHead, hidsL, htriM, htriN, htriS, hidsB, htriB, htriE, hsec⟩ :=
     hlayout input sections toolchain reg hkl hv henc
+  obtain ⟨modules, htailFlat, hmodL, hmodSec⟩ := htail
+  have hreg : u8ListToUInt8 (reg.val ++ tailBytes) =
+      bootLayout (u8ListToUInt8 toolchain.val) ids (triples.map fun t => (t.2.1, t.2.2)) modules := by
+    rw [u8ListToUInt8_append, hregHead, htailFlat]; rfl
   have hm := hv.modulesOK
   simp only at hm
   choose inst nmStr tbl nms lvs tms rws hlk hdv het hdec hcnt hdn hlc using hm
@@ -1667,13 +2121,17 @@ theorem encode_bootstrap_registry_core (hlayout : EncodeBootstrapLayoutSpec) (hk
         ((inst ord hord).direct.val.map (·.val)) (u8ListToUInt8 (tbl ord hord).val)) ∧
       (nmStr ord hord).toUTF8.toList.length < 2 ^ 32 ∧ (inst ord hord).direct.val.length < 2 ^ 32 := by
     intro ord hord
-    obtain ⟨i', s', t', hl', hd', ht', hid, hmo, hsl, hdl⟩ := hsec ord hord
-    rw [hlk ord hord] at hl'
+    obtain ⟨i', s', t', hl', hd', ht', hid, hsl, hdl⟩ := hsec ord hord
+    obtain ⟨i'', s'', t'', hl'', hd'', ht'', hmo⟩ := hmodSec ord hord
+    rw [hlk ord hord] at hl' hl''
     cases Option.some.inj (Result.ok_injective hl')
-    rw [hdv ord hord] at hd'
+    cases Option.some.inj (Result.ok_injective hl'')
+    rw [hdv ord hord] at hd' hd''
     cases Option.some.inj hd'
-    rw [het ord hord] at ht'
+    cases Option.some.inj hd''
+    rw [het ord hord] at ht' ht''
     cases Result.ok_injective ht'
+    cases Result.ok_injective ht''
     exact ⟨hid, hmo, hsl, hdl⟩
   -- Owner triples are the declaration rows of the sections
   have hru : ∀ (c : Usize) (r : Nat), r < c.val → ∃ ru : Usize, ru.val = r := fun c r hr =>
@@ -1952,9 +2410,9 @@ theorem encode_bootstrap_registry_core (hlayout : EncodeBootstrapLayoutSpec) (hk
 /-- `EncodeBootstrapRegistrySpec` from the layout spec and the decoder round trip; the owner order
 is the declaration order of `V` (`WriterRowsWith`, ascending `V.decls`), which gives
 `RegistryOwnership`, and the levels of the decoded tables are `V`'s closed levels. -/
-theorem encode_bootstrap_registry_of_parts (hlayout : EncodeBootstrapLayoutSpec) :
+theorem encode_bootstrap_registry_of_parts (hlayout : EncodeBootstrapHeadLayoutSpec) :
     EncodeBootstrapRegistrySpec := by
-  intro hkl input sections toolchain reg hv henc declCount hds
-  exact encode_bootstrap_registry_core hlayout hkl hv hv.levelsBelow henc hds
+  intro hkl input sections toolchain reg tailBytes hv henc htail declCount hds
+  exact encode_bootstrap_registry_core hlayout hkl hv hv.levelsBelow henc htail hds
 
 end Layered.Check
