@@ -36,7 +36,7 @@ S = Path(os.environ.get('SCRATCH', Path.home() / 'code/leap-scratch'))
 STOCK = S / 'hb-stock'
 TIMEOUTS = ('timeout', 'tc-timeout')
 POLICY = 'sync'
-SCOPE = 'commands with their proofs and linters (Elab.async false); tasks user code spawns excluded'
+SCOPE = 'elaboration with proofs and linters (Elab.async false), excluding final diagnostic display and tasks spawned by user code'
 
 
 def projects():
