@@ -555,14 +555,18 @@ fn pure_task<H: Host>(rt: &mut Rt<H>, result: Obj) -> Obj {
     task
 }
 
-fn value<H: Host>(_rt: &Rt<H>, task: Ref<'_>) -> R<Option<Obj>> {
-    if let Some(val) = task.task_result_owned() {
-        if task.task_action_scalar() == Some(FAILED_ACTION) {
-            return Err(Trap(val.borrow().str().to_owned()));
-        }
-        return Ok(Some(val));
+/// A completed task's value, without running any work. The payload
+/// of a failed task is its trap text, never a value of the result type.
+pub fn try_result(task: Ref<'_>) -> R<Option<Ref<'_>>> {
+    let Some(value) = task.task_result() else { return Ok(None) };
+    if task.task_action_scalar() == Some(FAILED_ACTION) {
+        return Err(Trap(value.str().to_owned()));
     }
-    Ok(None)
+    Ok(Some(value))
+}
+
+fn value<H: Host>(_rt: &Rt<H>, task: Ref<'_>) -> R<Option<Obj>> {
+    Ok(try_result(task)?.map(Ref::to_owned))
 }
 
 /// Execute a ready action. For a bind whose resulting task is pending, the next action forwards its value.
@@ -1082,6 +1086,18 @@ mod tests {
         fn ext_tag(_: &mut Rt<Self>, _: Ref<'_>) -> R<usize> { unreachable!() }
         fn ext_proj<'a>(_: &mut Rt<Self>, _: Ref<'a>, _: usize) -> R<Ref<'a>> { unreachable!() }
         fn ext_sproj(_: &mut Rt<Self>, _: Ref<'_>, _: usize, _: usize) -> R<u64> { unreachable!() }
+    }
+
+    #[test]
+    fn an_interpreter_failure_is_never_published_as_a_successful_task() {
+        use crate::containers::transfer::{Access, Heap};
+        let mut rt = Rt::new(NoHost);
+        let task = pending_task(&mut rt, Obj::scalar(0));
+        assert!(try_result(task.borrow()).unwrap().is_none());
+        fail_task(&mut rt, task.borrow(), Trap("failed to evaluate".into()));
+        let publish = Heap::<()>::publish(&[task.borrow()], |_| Ok(Access::Inspect));
+        assert_eq!(publish.err().as_deref(), Some("failed to evaluate"));
+        assert_eq!(task_value(&mut rt, task).err().unwrap().0, "failed to evaluate");
     }
 
     /// A lane forked from the zygote waits on a task of a runtime whose thread the fork did not copy; a runtime that

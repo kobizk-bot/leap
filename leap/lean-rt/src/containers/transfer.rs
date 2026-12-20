@@ -59,7 +59,7 @@ enum Binding {
 
 enum Finish<'a> {
     Compound { edges: usize, visited: usize },
-    Task,
+    Task(Ref<'a>),
     Thunk(Ref<'a>, bool),
     Project(usize, Vec<Ref<'a>>),
 }
@@ -177,7 +177,7 @@ impl<H> Heap<H> {
                         if evaluated { Binding::ThunkValue(values.index(payload)) }
                         else { Binding::ThunkClosure(values.index(payload)) }
                     }
-                    Finish::Task => Binding::Task(values.index(o.task_result().expect("completed task"))),
+                    Finish::Task(value) => Binding::Task(values.index(value)),
                     Finish::Compound { edges: before, visited: start } if edges == before => {
                         if tracked { values.indexed.insert(addr, Value::VERIFIED); }
                         o.share_after_children();
@@ -256,8 +256,9 @@ impl<H> Heap<H> {
                                     else { Finish::Compound { edges, visited } }
                                 }
                                 ObjKind::Task => {
-                                    if o.task_result().is_none() { return Err("unfinished Lean task".into()); }
-                                    Finish::Task
+                                    let value = crate::tasks::try_result(o).map_err(|t| t.0)?
+                                        .ok_or("unfinished Lean task")?;
+                                    Finish::Task(value)
                                 }
                                 ObjKind::Thunk => {
                                     if let Some(value) = o.thunk_value_ref() {
@@ -301,8 +302,7 @@ impl<H> Heap<H> {
                                 }
                             }
                             Finish::Project(_, cs) => todo.extend(cs.iter().rev().copied()),
-                            Finish::Task => todo.push(o.task_result().expect("completed task")),
-                            Finish::Thunk(v, _) => todo.push(*v),
+                            Finish::Task(v) | Finish::Thunk(v, _) => todo.push(*v),
                         }
                         pending.push((end, o, action, tracked));
                         continue;

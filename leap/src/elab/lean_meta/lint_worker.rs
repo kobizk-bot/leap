@@ -58,7 +58,7 @@ impl LogRoots {
         }
         Ok(Self {
             messages: log.lean.as_ref().map(|l| roots.add(l.0.borrow().erase())),
-            tasks: log.snapshot_tasks.as_ref().map(|t| roots.tasks(t.0.borrow())),
+            tasks: log.snapshot_tasks.as_ref().map(|t| roots.tasks(t.0.borrow())).transpose()?,
             reported_errors: log.reported_errors,
         })
     }

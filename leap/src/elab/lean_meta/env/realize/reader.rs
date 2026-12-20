@@ -159,17 +159,18 @@ impl Roots {
     /// A completed `SnapshotTree` carries a mutable cache for interactive
     /// diagnostics. Rebuild only that cache on the reader. The snapshot,
     /// its message log and the task order are otherwise unchanged.
-    pub(in crate::elab::lean_meta) fn tasks(&mut self, tasks: Ref<'_, lean_rt::view::Array<Any>>) -> usize {
+    pub(in crate::elab::lean_meta) fn tasks(&mut self, tasks: Ref<'_, lean_rt::view::Array<Any>>) -> Result<usize> {
         let mut todo = vec![tasks];
         while let Some(children) = todo.pop() {
             for task in children.iter() {
-                let Some(tree) = task.field(3).task_result() else { continue };
+                let tree = lean_rt::tasks::try_result(task.field(3)).map_err(|Trap(t)| t)?
+                    .ok_or("unfinished snapshot task")?;
                 let slot = tree.field(0).field(1).field(1);
                 if !slot.is_scalar() { self.interactive.insert(slot.field(0).addr()); }
                 todo.push(tree.field(1).downcast().expect("snapshot children"));
             }
         }
-        self.add(tasks.erase())
+        Ok(self.add(tasks.erase()))
     }
     fn state(&mut self, s: &State) -> usize { self.add(s.ref_handle()) }
 }
