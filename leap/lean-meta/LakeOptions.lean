@@ -1,3 +1,5 @@
+import Init
+import Std
 import Lean
 import Lake.Load.Workspace
 -- `Lake`, which a `lakefile.lean` imports: the program's images are the ones the lakefile's environment finds its
@@ -62,6 +64,39 @@ unsafe def loadWorkspaceHere (installPath : String) : IO Workspace := do
     return (ws?, log)
   let some ws := ws? | throw <| IO.userError s!"could not load Lake workspace {config.wsDir}: {log}"
   return ws
+
+/-- Load a single leaf package (zero Lake dependencies) as a standalone 1-package workspace without
+elaborating unrelated packages in the enclosing workspace. Its `.lake/config/0` cache stays isolated
+under `wsDir/.lake/config` (redirected by `LEAP_LAKE_CONFIG_TO`). -/
+unsafe def loadStandaloneWorkspace (installPath pkgDir relCfg optsJson : String) : IO Workspace := do
+  let baseCfg ← loadConfigHere installPath
+  let pairs : Array (String × String) ← match Json.parse optsJson >>= fromJson? with
+    | .ok a => pure a
+    | .error e => throw <| IO.userError s!"pkg-natives: invalid opts JSON: {e}"
+  let lakeOpts : NameMap String := pairs.foldl (init := {}) fun m (k, v) => m.insert (stringToLegalOrSimpleName k) v
+  let pkgPath := System.FilePath.mk pkgDir
+  let relPath := System.FilePath.mk relCfg
+  let cfg : LoadConfig := {
+    baseCfg with
+    pkgIdx := 0
+    pkgName := .anonymous
+    pkgDir := pkgPath
+    relConfigFile := relPath
+    configFile := pkgPath / relPath
+    lakeOpts
+    reconfigure := false
+  }
+  let (ws?, log) ← withWorkspaceLock cfg.wsDir do
+    let (ws?, log) ← (Lake.loadWorkspaceRoot cfg).run?
+    if log.maxLv ≥ .info then
+      let dir := cfg.wsDir / defaultLakeDir / "config"
+      if ← dir.isDir then
+        IO.FS.writeFile (dir / "has-messages") ""
+    return (ws?, log)
+  let some ws := ws? | throw <| IO.userError s!"could not load standalone Lake package {pkgDir}: {log}"
+  -- Match the enclosing non-bootstrap workspace root's `computeLakeCache` (`wsDir/.lake/cache` when `lakeCache?` is none).
+  let lakeCache : Cache := ws.lakeEnv.lakeCache?.getD ⟨cfg.wsDir / defaultLakeDir / "cache"⟩
+  return { ws with lakeCache }
 
 /-- Load the workspace for a user-facing command, printing Lake's configuration diagnostics.
 Internal queries such as `options` return only their machine-readable output. -/
@@ -1094,6 +1129,10 @@ unsafe def runMain : List String → IO Unit
       natives (← loadWorkspaceHere installPath) nativesSysroot libraries out
   | ["natives-check", libraries, out, installPath, nativesSysroot] => do
       nativesCheck (← loadWorkspaceHere installPath) nativesSysroot libraries out
+  | ["pkg-natives", pkgDir, relCfg, optsJson, libraries, out, installPath, nativesSysroot] => do
+      natives (← loadStandaloneWorkspace installPath pkgDir relCfg optsJson) nativesSysroot libraries out
+  | ["pkg-natives-check", pkgDir, relCfg, optsJson, libraries, out, installPath, nativesSysroot] => do
+      nativesCheck (← loadStandaloneWorkspace installPath pkgDir relCfg optsJson) nativesSysroot libraries out
   | ["custom-targets", targetsFile, installPath] => do customTargets (← loadWorkspaceHere installPath) targetsFile
   | ["stock", modules, out, installPath, githash] => do stock (← loadWorkspaceHere installPath) modules out githash
   | ["stock-native", modules, out, installPath, githash] => do
