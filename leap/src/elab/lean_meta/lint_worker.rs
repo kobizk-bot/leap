@@ -173,7 +173,18 @@ impl Reply {
     pub(crate) fn ready(&mut self) -> bool { self.result.ready() }
 
     pub(crate) fn finish(self, e: &mut Elab<Native>) -> Result<RenderedLog> {
-        let (observations, output) = self.result.wait()?;
+        let mut result = self.result;
+        let parked = !result.ready();
+        if parked {
+            let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
+            layer.rt.tasks.set_active(false);
+        }
+        let finished = result.wait();
+        if parked {
+            let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
+            layer.rt.tasks.set_active(true);
+        }
+        let (observations, output) = finished?;
         let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
         let rt = &mut layer.rt;
         observations.merge(rt);
