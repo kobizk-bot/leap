@@ -1386,7 +1386,7 @@ mod tests {
     fn a_forked_child_neither_keeps_nor_releases_its_parents_set_locks() {
         use super::{acquire_reader_lease, try_lock_set_exclusive};
         use std::io::{Read, Write};
-        struct CleanDir(PathBuf);
+        struct CleanDir(std::path::PathBuf);
         impl Drop for CleanDir {
             fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
         }
