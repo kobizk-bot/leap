@@ -1896,6 +1896,7 @@ impl Persistent {
     }
     /// Fast path for an object already known to come from mapped immutable region `region`:
     /// checks the region's bounds directly without consulting the global immutable span table.
+    /// The caller vouches that `region` describes a mapped immutable image (`begin..begin + size`).
     #[inline(always)]
     pub fn from_region(region: &crate::region::Region, o: Ref<'static>) -> Option<Self> {
         let addr = o.addr();

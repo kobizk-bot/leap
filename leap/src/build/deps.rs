@@ -2239,7 +2239,7 @@ mod tests {
             }
         }
 
-        // Reject wrong version, trailing bytes, truncation, and unknown direct-import flags.
+        // Reject wrong version, trailing bytes, truncation, invalid origin, and unknown direct-import flags.
         let mut bad_ver = bytes.clone();
         bad_ver[0..4].copy_from_slice(&1u32.to_le_bytes());
         assert!(decode_set_index(&bad_ver, &tc, &mh, 2).is_none());
@@ -2248,6 +2248,23 @@ mod tests {
         assert!(decode_set_index(&trailing, &tc, &mh, 2).is_none());
         assert!(decode_set_index(&bytes[..bytes.len() - 1], &tc, &mh, 2).is_none());
         assert!(decode_set_index(&bytes[..40], &tc, &mh, 2).is_none());
+
+        let n_strings = u32::from_le_bytes(bytes[76..80].try_into().unwrap()) as usize;
+        let blob_len = u32::from_le_bytes(bytes[80..84].try_into().unwrap()) as usize;
+        let entries_start = 84 + blob_len + n_strings * 4;
+        let origin0_off = entries_start + 32 + 4;
+        assert_eq!(bytes[origin0_off], crate::artifact::Origin::Bootstrap as u8);
+        let mut bad_origin = bytes.clone();
+        bad_origin[origin0_off] = 3;
+        assert!(decode_set_index(&bad_origin, &tc, &mh, 2).is_none());
+
+        // Entry 0: hash(32) + mod_id(4) + origin(1) + base(32) + n_direct(4) + dir1(17 + 1*49).
+        let entry1_start = entries_start + 32 + 4 + 1 + 32 + 4 + 17 + 49;
+        let flag0_off = entry1_start + 32 + 4 + 1 + 32 + 4 + 4;
+        assert_eq!(bytes[flag0_off], 1 | 4); // public | meta
+        let mut bad_flags = bytes.clone();
+        bad_flags[flag0_off] = 8;
+        assert!(decode_set_index(&bad_flags, &tc, &mh, 2).is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
