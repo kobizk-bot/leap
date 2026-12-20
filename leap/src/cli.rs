@@ -1227,7 +1227,7 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                     let ws = workspace_at(&workspace);
                     let plan = ws.plan(&[], cfg);
                     for (package, key) in ws.package_keys(&plan) {
-                        println!("{package} {}", crate::build::dependency_cache::archive_path(&key));
+                        println!("{package} {}", crate::build::dependency_cache::manifest_path(&key));
                     }
                     0
                 }
@@ -6235,7 +6235,7 @@ impl Workspace {
                     // The package's default targets' plan, with its native libraries built, when the workspace's plan
                     // lacks modules the archive holds.
                     let mut whole = None;
-                    let admitted = (|| {
+                    let admitted = (|| -> Result<Got, String> {
                         let own_modules = |plan: &Plan| -> std::collections::HashSet<String> {
                             plan.dependencies().iter().filter(|m| m.package.as_deref() == Some(package.as_str())).map(|m| m.name.clone()).collect()
                         };
@@ -6245,8 +6245,19 @@ impl Workspace {
                             own.extend(own_modules(all));
                         }
                         staged.admit_artifacts(&cache, |m| own.contains(m))?;
-                        let keys = self.package_index_keys(plan, native_keys, &package, &staged, &mut whole, cfg);
-                        staged.admit(&cache, &keys)
+                        // A staging of the derived pack alone holds no entries to compute keys for.
+                        let keys = if staged.index_keys().is_empty() { Default::default() } else {
+                            self.package_index_keys(plan, native_keys, &package, &staged, &mut whole, cfg)
+                        };
+                        let got = staged.admit(&cache, &keys)?;
+                        // What the build derived from the dependency set, of the top package, once the package is admitted:
+                        // one that does not come leaves the package's admission as it is.
+                        match staged.admit_derived(&cache) {
+                            Some(Ok(bytes)) => log_line(cfg, &format!("downloaded what a build derived from {package}'s dependency set ({} MB) from the leap cache", bytes / 1_000_000)),
+                            Some(Err(e)) => log_warn(cfg, &format!("warning: the leap cache: {package}: {e}")),
+                            None => {}
+                        }
+                        Ok(got)
                     })();
                     match admitted {
                         Ok(Got::Unpacked { bytes, modules }) => {
@@ -6256,7 +6267,8 @@ impl Workspace {
                                 _ => Got::Unpacked { bytes, modules },
                             };
                         }
-                        Ok(_) => {}
+                        Ok(Got::Had) => if matches!(got, Got::Missing) { got = Got::Had },
+                        Ok(Got::Missing) => {}
                         Err(e) => log_warn(cfg, &format!("warning: the leap cache: {package}: {e}")),
                     }
                 }
@@ -6593,6 +6605,14 @@ impl Workspace {
         let (cached, total) = self.cached_dependencies(&plan, &native_keys, cfg.no_olean);
         if total > 0 && cached.len() == total {
             log_line(cfg, "the workspace's dependencies are in the local cache");
+            // A top package a get took for another workspace, as one it depends on, brings what its build derived from
+            // the dependency set now; a top package built here downloads nothing.
+            let cache = crate::elab::lean_meta::cache_dir();
+            let top: Vec<_> = self.archive_keys(&plan).into_iter()
+                .filter(|(_, key, top)| *top && crate::build::dependency_cache::derived_missing(key, &cache)).collect();
+            if !top.is_empty() {
+                self.admit_archives(&plan, &native_keys, download_archives(top, cfg), cfg);
+            }
             return 0;
         }
         let keys = self.archive_keys(&plan);
@@ -6620,11 +6640,12 @@ impl Workspace {
         }
     }
 
-    /// The archive of the dependency package `package` for the release server's cache, in `out`: the exit status. It
-    /// holds the modules of the package's default targets (`@PACKAGE`) as a build of them in this workspace left them in
-    /// the user's cache, but for those that depend on their path, which every user builds, under the package's key; and what the build derived from the workspace's
-    /// dependency set (its snapshot and kernel image, and the startup caches), which a first build from the archive would
-    /// otherwise make again ([`crate::build::dependency_cache::pack`]).
+    /// The manifest of the dependency package `package` for the release server's cache, with its packs, in `out`
+    /// ([`crate::build::dependency_cache::Manifest`]): the exit status. It holds the index entries of the modules of the
+    /// package's default targets (`@PACKAGE`) as a build of them in this workspace left them in the user's cache, but for
+    /// those that depend on their path, which every user builds, under the package's key, and a pack of their artifacts;
+    /// and, of the package whose closure the workspace's dependency set is, a pack of what the build derived from that set
+    /// (its snapshot and kernel image, and the startup caches), which a first build would otherwise make again.
     fn pack_dependencies(&self, out: &Path, package: &str, cfg: BuildCfg) -> i32 {
         let plan = self.plan(&[], cfg);
         let Some((_, key, top)) = self.archive_keys(&plan).into_iter().find(|(p, _, _)| p == package) else {
@@ -6645,16 +6666,24 @@ impl Workspace {
         let omitted = all.len() - mine.len();
         // The cache the entries are read from: the home cache, also when this run caches apart from it.
         let root = crate::elab::lean_meta::cache_base_dir().unwrap_or_else(crate::elab::lean_meta::cache_dir);
-        let mut files = Vec::with_capacity(2 * mine.len());
+        let mut manifest = crate::build::dependency_cache::Manifest::default();
+        let mut artifacts = Vec::with_capacity(mine.len());
         for &i in &mine {
             let (_, key, entry) = &entries[i];
-            files.push(PathBuf::from("index").join(crate::artifact::hex(key)));
+            let path = root.join("index").join(crate::artifact::hex(key));
+            let text = std::fs::read_to_string(&path).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
+            let value = serde_json::from_str(&text).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
+            manifest.index.insert(crate::artifact::hex(key), value);
             let artifact = crate::artifact::path(cache.store(), &entry.artifact);
-            files.push(artifact.strip_prefix(&root).expect("the store in the user's cache").to_path_buf());
+            artifacts.push(artifact.strip_prefix(&root).expect("the store in the user's cache").to_path_buf());
         }
-        // What the build derived from the workspace's dependency set, in the archive of the package whose closure it is. A
-        // workspace that imports no dependency module (one that only requires the package, to build `@PACKAGE`) has no
-        // set to derive from: its archive holds the package's modules alone.
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
+        let (id, pack) = crate::build::dependency_cache::write_pack(&root, &artifacts, out, threads).unwrap_or_else(|e| fail(&e));
+        manifest.packs.push(id);
+        let mut bytes = std::fs::metadata(&pack).map_or(0, |m| m.len());
+        // What the build derived from the workspace's dependency set, named by the manifest of the package whose closure
+        // it is. A workspace that imports no dependency module (one that only requires the package, to build `@PACKAGE`)
+        // has no set to derive from: its manifest names the package's modules alone.
         let mut with = "";
         if top && !plan.dependencies().is_empty() {
             let (rows, verified) = self.available_natives(&plan);
@@ -6662,15 +6691,17 @@ impl Workspace {
                 .unwrap_or_else(|| fail("the user's cache lacks the workspace's dependency set: build the workspace (`leap build`) first"));
             let derived = crate::build::dependency_cache::derived_files(&root, &load_set(&set.dir).key()).unwrap_or_else(|e| fail(&e));
             if derived.snapshots { with = ", with the set's snapshot and kernel image"; }
-            files.extend(derived.files);
+            if !derived.files.is_empty() {
+                let (id, pack) = crate::build::dependency_cache::write_pack(&root, &derived.files, out, threads).unwrap_or_else(|e| fail(&e));
+                manifest.derived = Some(id);
+                bytes += std::fs::metadata(&pack).map_or(0, |m| m.len());
+            }
         }
-        let threads = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
-        let archive = crate::build::dependency_cache::pack(&key, &root, &files, out, threads).unwrap_or_else(|e| fail(&e));
-        let bytes = std::fs::metadata(&archive).map_or(0, |m| m.len());
+        let path = crate::build::dependency_cache::write_manifest(&key, &manifest, out).unwrap_or_else(|e| fail(&e));
         if omitted == 0 {
-            println!("packed {package} ({} modules{with}, {} MB): {}", mine.len(), bytes / 1_000_000, archive.display());
+            println!("packed {package} ({} modules{with}, {} MB): {}", mine.len(), bytes / 1_000_000, path.display());
         } else {
-            println!("packed {package} ({} modules, {omitted} path-dependent omitted{with}, {} MB): {}", mine.len(), bytes / 1_000_000, archive.display());
+            println!("packed {package} ({} modules, {omitted} path-dependent omitted{with}, {} MB): {}", mine.len(), bytes / 1_000_000, path.display());
         }
         0
     }
@@ -7363,6 +7394,7 @@ fn run_build_streaming(
     check_received_signal();
     prepare_managed_child(build);
     let log_file = std::fs::File::create(log_path).unwrap_or_else(|e| fail(&format!("{}: {e}", log_path.display())));
+    let errors = crate::build::output::Errors::for_build(build).unwrap_or_else(|e| fail(&format!("open abstract Unix socket for build diagnostics: {e}")));
     let mut child = build
         .stdout(log_file.try_clone().expect("the build's log"))
         .stderr(log_file)
@@ -7429,6 +7461,7 @@ fn run_build_streaming(
     };
     guard.disarm();
     check_received_signal();
+    report_build_output(&errors);
     if progress_path.is_file() {
         drain_file(&progress_path, &mut progress_offset, &mut seen, &mut seen_modules, &mut failed);
     }
@@ -7439,6 +7472,13 @@ fn run_build_streaming(
         fail_with_log(&format!("the build ended with {status}"), log_path);
     }
     failed
+}
+
+fn report_build_output(errors: &crate::build::output::Errors) {
+    let Some(message) = errors.diagnostic() else { return };
+    if !message.starts_with(crate::build::output::WARNING) { fail(&message); }
+    clear_any_transient();
+    eprintln!("{message}");
 }
 
 fn finish_report(failed: &[String], cfg: BuildCfg) -> bool {
@@ -9162,6 +9202,7 @@ fn quiet_build_with_poll(
     for v in crate::build::recovery::LANE_VARIABLES { build.env_remove(v); }
     build.env("LEAP_BUILD_LANES", "1");
     let log_file = std::fs::File::create(log).unwrap_or_else(|e| fail(&format!("{}: {e}", log.display())));
+    let errors = crate::build::output::Errors::for_build(build).unwrap_or_else(|e| fail(&format!("open abstract Unix socket for build diagnostics: {e}")));
     let mut child = build
         .stdout(log_file.try_clone().expect("the build's log"))
         .stderr(log_file)
@@ -9193,6 +9234,7 @@ fn quiet_build_with_poll(
     if let Some(f) = follow.as_mut() { f.pump(); }
     guard.disarm();
     check_received_signal();
+    report_build_output(&errors);
     exit_on_cache_failure(status, log);
     if !status.success() || !out.join("status.jsonl").is_file() {
         fail_with_log(&format!("the build ended with {status}"), log);

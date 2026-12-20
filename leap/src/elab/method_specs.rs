@@ -38,7 +38,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn method_specs_attr(&mut self, inst: Name) -> R<()> {
         // The attribute runs getMethodSpecsInfo in a fresh Meta context.
         let info = self.in_empty_lctx(|me| me.method_specs_info(inst))?;
-        self.method_specs.insert(inst, MethodSpecsAttr { class: info.class, private_specs: info.private_specs });
+        self.command.definitions.method_specs.insert(inst, MethodSpecsAttr { class: info.class, private_specs: info.private_specs });
         Ok(())
     }
 
@@ -156,7 +156,7 @@ impl<C: Core> Elab<C> {
         let p = self.m.st_ref().names.prefix(n);
         let user = self.private_to_user(p);
         for p in [p, user] {
-            let Some(&data) = self.method_specs.get(&p) else { continue };
+            let Some(&data) = self.command.definitions.method_specs.get(&p) else { continue };
             let fields = self.m.info().structures.get(&data.class).map(|i| i.field_names.to_vec()).unwrap_or_default();
             for f in fields {
                 let f = self.m.st_ref().names.display(f).to_string();
@@ -264,7 +264,7 @@ impl<C: Core> Elab<C> {
     /// `getMethodSpecTheorems inst op`: `inst.op_spec_N` for each `N`, realized, `None` when `inst` has no
     /// `@[method_specs]`.
     fn method_spec_theorems(&mut self, inst: Name, op: &str) -> R<Option<Vec<Name>>> {
-        let Some(&data) = self.method_specs.get(&inst) else { return Ok(None) };
+        let Some(&data) = self.command.definitions.method_specs.get(&inst) else { return Ok(None) };
         let n = self.spec_theorem_name(inst, data.private_specs, &format!("{op}_spec"));
         self.realize_reserved(n)?;
         let mut thms = Vec::new();
@@ -327,7 +327,9 @@ mod tests {
             parents: Vec::new(),
             resolution_order: Vec::new(),
         });
-        elab.method_specs.insert(inst, MethodSpecsAttr { class: cls, private_specs: false });
+        elab.command.definitions.method_specs.insert(inst, MethodSpecsAttr { class: cls, private_specs: false });
+        let importer = elab.m.st().names.of("Importer");
+        elab.new_file(importer, true);
         for suffix in ["add_spec", "add_spec_1", "add_spec_1_2"] {
             let nm = elab.m.st().names.str(inst, suffix);
             assert_eq!(elab.spec_theorem_instance(nm), Some(inst), "expected Some for {suffix}");
