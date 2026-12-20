@@ -1668,7 +1668,7 @@ theorem sound_letFull {W : World} {g : GenContextC} {Δ : Ctx}
           exact hsubEq w0
       obtain ⟨_, b₂', T₂', _, _, _, _, hb2Alt⟩ :=
         ihB.2 hu L hLB hps hLu dep Γ ρ (Ξ.snocLet t₂ v₂) (Leap.EndStatement.liftFree φ) (sub.extend x')
-          hΓ hctx hsubEq2 hρ hloc (hσB.push hxB) (by simpa using hσid) (FreeMapAgrees.extend x' hfm) hpushRep
+          hΓ hctx hsubEq2 hρ hloc (hσB.push hboundB) (by simpa using hσid) (FreeMapAgrees.extend x' hfm) hpushRep
       have hb₂TyX : L.E[Γ] ⊢ b₂.subst (sub.extend x') : T₂' := (hb2Alt b₂ hb2).right
       have hsbId : SubstDenotesC L.ps L.ps id Level.param := fun ν φ hφ i => by
         simpa [Level.eval_param] using hφ i
