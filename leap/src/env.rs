@@ -368,13 +368,14 @@ pub struct TCache {
 
 /// The slots a key's probe may take before a small (< 256 KiB) cache grows.
 const TCACHE_PROBE_SMALL: usize = 8;
-/// At `bits >= 14` (256 KiB, the pool retention ceiling), switch to triangular probing (`i + 1, + 2, + 3, ...`)
-/// with wider probe limits so mid-size traversals stay inside pooled tables and large caches fill cleanly without
-/// primary-clustering-driven doubling.
+/// At `bits = 14..=15` (256-512 KiB, the pool retention ceiling), allow 16 sequential linear probes so
+/// mid-size traversals stay cache-friendly and pooled. At `bits >= 16` (1 MiB+), switch to triangular
+/// probing (`i + 1, + 2, + 3, ...`) up to 64 probes so large caches fill cleanly without primary-clustering
+/// blowups.
 const TCACHE_MED_SHIFT: u32 = 64 - 14;
-const TCACHE_PROBE_MED: usize = 32;
+const TCACHE_PROBE_MED: usize = 16;
 const TCACHE_LARGE_SHIFT: u32 = 64 - 16;
-const TCACHE_PROBE_LARGE: usize = 96;
+const TCACHE_PROBE_LARGE: usize = 64;
 
 impl TCache {
     fn new() -> Box<TCache> {
@@ -420,8 +421,8 @@ impl TCache {
     #[inline(never)]
     fn get_after(&self, mut i: usize, key: u64) -> Option<Expr> {
         let mask = self.slots.len() - 1;
-        if self.shift <= TCACHE_MED_SHIFT {
-            for p in 1..self.probe_limit() {
+        if self.shift <= TCACHE_LARGE_SHIFT {
+            for p in 1..TCACHE_PROBE_LARGE {
                 i = (i + p) & mask;
                 let (k, v, g) = self.slots[i];
                 if g != self.generation {
@@ -432,7 +433,7 @@ impl TCache {
                 }
             }
         } else {
-            for _ in 1..TCACHE_PROBE_SMALL {
+            for _ in 1..self.probe_limit() {
                 i = (i + 1) & mask;
                 let (k, v, g) = self.slots[i];
                 if g != self.generation {
@@ -461,8 +462,8 @@ impl TCache {
     #[inline(never)]
     fn put_after(&mut self, mut i: usize, key: u64, v: u32) {
         let mask = self.slots.len() - 1;
-        if self.shift <= TCACHE_MED_SHIFT {
-            for p in 1..self.probe_limit() {
+        if self.shift <= TCACHE_LARGE_SHIFT {
+            for p in 1..TCACHE_PROBE_LARGE {
                 i = (i + p) & mask;
                 let (k, _, g) = self.slots[i];
                 if g != self.generation || k == key {
@@ -471,7 +472,7 @@ impl TCache {
                 }
             }
         } else {
-            for _ in 1..TCACHE_PROBE_SMALL {
+            for _ in 1..self.probe_limit() {
                 i = (i + 1) & mask;
                 let (k, _, g) = self.slots[i];
                 if g != self.generation || k == key {

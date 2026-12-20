@@ -98,9 +98,7 @@ impl<V: Copy + Default> IdMemo<V> {
     /// Set `key`'s entry, replacing the one it has.
     #[inline]
     fn needs_room(&self) -> bool {
-        let cap = self.slots.len();
-        let next = self.len + 1;
-        next > MAX_ENTRIES || if cap >= 1 << 16 { 4 * next > 3 * cap } else { 2 * next > cap }
+        2 * (self.len + 1) > self.slots.len()
     }
     #[inline]
     pub(crate) fn put(&mut self, key: u64, v: V) {
@@ -223,8 +221,8 @@ impl<V: Copy + Default> IdMemo32<V> {
     #[inline]
     fn needs_room(&self) -> bool {
         let cap = self.slots.len();
-        let next = self.len + 1;
-        next > MAX_ENTRIES || if cap >= 1 << 16 { 4 * next > 3 * cap } else { 2 * next > cap }
+        let limit = (if cap >= 1 << 16 { (cap * 3) / 4 } else { cap / 2 }).min(MAX_ENTRIES);
+        self.len >= limit
     }
     #[inline]
     pub(crate) fn get(&self, key: u32) -> Option<V> {
@@ -428,9 +426,7 @@ impl ImvMemo {
     }
     #[inline]
     fn needs_room(&self) -> bool {
-        let cap = self.slots.len();
-        let next = self.len + 1;
-        next > MAX_ENTRIES || if cap >= 1 << 16 { 4 * next > 3 * cap } else { 2 * next > cap }
+        2 * (self.len + 1) > self.slots.len()
     }
     #[inline]
     pub(crate) fn get(&self, k: u32) -> Option<(u32, u64, u64, bool)> {
