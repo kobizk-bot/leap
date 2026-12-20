@@ -184,7 +184,7 @@ impl Host for Checker<'_> {
         r
     }
     fn is_deprecated_syntax(&mut self, kind: Name) -> bool {
-        self.e.deprecated_syntax_of(kind).ok().flatten().is_some()
+        self.e.syntax_is_deprecated(kind).unwrap_or(false)
     }
 }
 

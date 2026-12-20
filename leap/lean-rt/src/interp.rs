@@ -1064,11 +1064,9 @@ pub trait Host: Sized {
     fn task_begin(_: &mut Rt<Self>, _isolated: bool) {}
     /// The task's action has ended.
     fn task_end(_: &mut Rt<Self>) {}
-    /// Constant initialization begins (ideas/heartbeats.md, rules 5 and 6): the host saves its heartbeat state
-    /// alongside the runtime's until [`Host::constant_init_end`].
-    fn constant_init_begin(_: &mut Rt<Self>) {}
-    /// Constant initialization ends: restore the heartbeat state saved by [`Host::constant_init_begin`].
-    fn constant_init_end(_: &mut Rt<Self>) {}
+    /// Preserve the host's native unit counters and fractional heartbeat while
+    /// the runtime initializes a shared value (rules 5 and 6 of ideas/heartbeats.md).
+    fn with_shared_init<T>(rt: &mut Rt<Self>, init: impl FnOnce(&mut Rt<Self>) -> T) -> T { init(rt) }
     /// Current heartbeat count, flushing any host-side work units (`IO.getNumHeartbeats`).
     fn heartbeats(_: &mut Rt<Self>) -> u64 { crate::obj::heartbeats() }
     /// Set the heartbeat count and synchronize any host-side work-unit bookmark (`IO.setNumHeartbeats`).
@@ -1313,6 +1311,8 @@ pub struct Rt<H: Host> {
     primitive_builtins: std::cell::RefCell<FxHashMap<u32, Option<Bi>>>,
     /// The IR functions running, innermost last, for the context of a trap.
     pub frames: Vec<u32>,
+    /// The current fiber is constructing the lazy part of an import.
+    pub(crate) import_thunks: bool,
     /// The live stack at a trap's origin, retained while calls unwind.
     trapped_frames: Vec<u32>,
     /// The number of `[init]` initializers running (`IO.initializing`).
@@ -1395,7 +1395,7 @@ pub(crate) fn observe_str_capi(addr: usize) {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), export_symbols: std::sync::Arc::new(FxHashMap::default()), inits: FxHashMap::default(), ir_dup_collisions: Vec::new(), extern_links: Vec::new(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Entries::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, fallback_native: FxHashMap::default(), prepared: None, taken: Default::default(), learning: None, directory_key: None, file_name_ptr: 0, file_name_observed: false, ref_undo_active: false, ref_undo_local_context: None, ref_undo: None, ref_undo_stack: Vec::new() }
+        Rt { registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), export_symbols: std::sync::Arc::new(FxHashMap::default()), inits: FxHashMap::default(), ir_dup_collisions: Vec::new(), extern_links: Vec::new(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Entries::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), import_thunks: false, trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, fallback_native: FxHashMap::default(), prepared: None, taken: Default::default(), learning: None, directory_key: None, file_name_ptr: 0, file_name_observed: false, ref_undo_active: false, ref_undo_local_context: None, ref_undo: None, ref_undo_stack: Vec::new() }
     }
 
     /// Hide imported IR declarations and `@[export]` symbols belonging to images outside `in_scope`
@@ -3089,12 +3089,28 @@ impl<H: Host> Rt<H> {
         // Stock computes a module's constants when it initializes the module, at import: the computation is the
         // import's, and no command counts it, whichever first needs the constant in this process (ideas/heartbeats.md,
         // rules 5 and 6).
-        H::constant_init_begin(self);
-        let beats = crate::obj::heartbeats();
-        let r = self.compute_constant(f);
-        crate::obj::set_heartbeats(beats);
-        H::constant_init_end(self);
-        r
+        self.initialize_shared(|rt| rt.compute_constant(f))
+    }
+
+    /// Initialize a module constant or force a shared thunk. The reader keeps
+    /// its heartbeat count whether it initializes the value or finds it ready.
+    pub(crate) fn initialize_shared<T>(&mut self, init: impl FnOnce(&mut Self) -> T) -> T {
+        H::with_shared_init(self, |rt| {
+            let beats = crate::obj::heartbeats();
+            let result = init(rt);
+            crate::obj::set_heartbeats(beats);
+            result
+        })
+    }
+
+    /// Thunks constructed by an import, including further lazy merges made
+    /// while expanding a prefix, belong to the import. Captures keep their
+    /// own owners even when a closure closes over the current environment.
+    pub fn with_imported_thunks<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let saved = std::mem::replace(&mut self.import_thunks, true);
+        let result = f(self);
+        self.import_thunks = saved;
+        result
     }
 
     fn compute_constant(&mut self, f: u32) -> R<Result<u64, Obj>> {
@@ -4497,6 +4513,54 @@ mod tests {
                 assert_eq!(value, if arity == 0 { branch } else if branch == 0 { 11 } else { 33 });
             }
         }
+    }
+
+    #[test]
+    fn imported_thunk_restores_a_trapping_initializer_and_keeps_captures_local() {
+        use crate::prims::sys::thunk_force;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static ATTEMPTS: AtomicUsize = AtomicUsize::new(0);
+
+        fn evaluate(rt: &mut Rt<TestHost>, args: &[u64]) -> R<u64> {
+            let capture = obj_word(args[0]);
+            assert!(rt.import_thunks);
+            assert!(!capture.borrow().is_imported_thunk());
+            assert!(!capture.borrow().is_task_shared_cell());
+            let value = Obj::ctor(0, [Obj::scalar(37)], 0);
+            if ATTEMPTS.fetch_add(1, Ordering::Relaxed) == 0 { return trap("initialization"); }
+            Ok(value.into_raw() as u64)
+        }
+        let mut rt = Rt::new(TestHost);
+        rt.prim("imported_thunk_fixture", evaluate, Own::Decl);
+        let f = named(&mut rt, "imported_thunk_fixture");
+        let params = (0..2).map(|x| Param { x, borrow: false, ty: Ty::Object }).collect();
+        rt.fns[f as usize].head = Some(DeclHead::new(rt.fns[f as usize].name(), params, Ty::Object, None).into());
+        let local = Obj::new_thunk_in(Obj::closure(0, 1), 7);
+        let thunk = Obj::new_imported_thunk(Obj::closure_of(f, 2, vec![local.clone()]), 7);
+        let t = thunk.borrow();
+        assert_eq!(t.cell_context(), 7);
+        t.set_cell_context(crate::obj::ESCAPED_CONTEXT);
+        assert!(t.is_imported_thunk());
+        let start = crate::obj::heartbeats();
+        assert_eq!(thunk_force(&mut rt, t).err().unwrap().0, "initialization");
+        assert!(!rt.import_thunks);
+        assert_eq!(crate::obj::heartbeats(), start);
+        for _ in 0..2 {
+            assert_eq!(thunk_force(&mut rt, t).unwrap().borrow().field(0).unbox(), 37);
+            assert_eq!(crate::obj::heartbeats(), start);
+            assert!(!rt.import_thunks);
+        }
+        assert_eq!(ATTEMPTS.load(Ordering::Relaxed), 2);
+        assert_eq!(local.borrow().cell_context(), 7);
+        assert!(!local.borrow().is_task_shared_cell());
+
+        let pending = Obj::new_imported_thunk(Obj::closure(0, 1), 7);
+        pending.borrow().mark_task_shared();
+        assert!(pending.borrow().is_imported_thunk());
+        assert!(pending.borrow().is_task_shared_cell());
+        assert_eq!(pending.borrow().cell_context(), crate::obj::ESCAPED_CONTEXT);
+        pending.mark_mt();
+        assert!(pending.borrow().is_imported_thunk());
     }
 
     #[test]

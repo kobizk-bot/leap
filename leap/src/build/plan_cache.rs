@@ -1018,7 +1018,7 @@ fn equals_join(path: &Path, dir: &Path, name: &std::ffi::OsStr) -> bool {
 /// so symlinked package roots are resolved once per directory instead of repeating `readlink` for every file.
 fn canonicalize_paths(paths: &[&PathBuf]) -> Vec<Option<PathBuf>> {
     if paths.len() <= 8 {
-        return super::par::map(paths, |p| std::fs::canonicalize(p).ok());
+        return super::par::map_paths(paths, |p| std::fs::canonicalize(p).ok());
     }
     let mut unique_parents: Vec<&Path> = Vec::new();
     let mut seen_parents: rustc_hash::FxHashSet<&Path> = rustc_hash::FxHashSet::default();
@@ -1027,10 +1027,10 @@ fn canonicalize_paths(paths: &[&PathBuf]) -> Vec<Option<PathBuf>> {
             unique_parents.push(parent);
         }
     }
-    let resolved_parents = super::par::map(&unique_parents, |dir| std::fs::canonicalize(dir).ok());
+    let resolved_parents = super::par::map_paths(&unique_parents, |dir| std::fs::canonicalize(dir).ok());
     let parent_map: rustc_hash::FxHashMap<&Path, Option<PathBuf>> =
         unique_parents.into_iter().zip(resolved_parents).collect();
-    super::par::map(paths, |p| {
+    super::par::map_paths(paths, |p| {
         if let Some((parent, name, must_be_dir)) = split_normal(p)
             && let Some(Some(real_parent)) = parent_map.get(parent)
         {
@@ -1143,7 +1143,7 @@ fn snapshot_with_captured(
             pending_reads.push((i, path));
         }
     }
-    let computed_reads: Vec<(usize, Option<Stamp>, Content)> = super::par::map(&pending_reads, |&(i, path)| {
+    let computed_reads: Vec<(usize, Option<Stamp>, Content)> = super::par::map_paths(&pending_reads, |&(i, path)| {
         let s1 = stamp(path);
         let kept = recorded.zip(s1).and_then(|(r, s)| {
             (r.stamps.get(i) == Some(&Some(s)) && s.settled(r.taken)).then(|| r.read[i].clone())
@@ -1183,7 +1183,7 @@ fn snapshot_with_captured(
             pending_dirs.push((i, dir));
         }
     }
-    let computed_dirs: Vec<(usize, Option<String>)> = super::par::map(&pending_dirs, |&(i, dir)| {
+    let computed_dirs: Vec<(usize, Option<String>)> = super::par::map_paths(&pending_dirs, |&(i, dir)| {
         let digest = std::fs::read_dir(dir)
             .ok()
             .and_then(|rd| rd.map(|e| e.map(|e| e.file_name())).collect::<Result<Vec<_>, _>>().ok())
@@ -1210,7 +1210,7 @@ fn snapshot_with_captured(
             pending_stat.push((i, p));
         }
     }
-    for (i, k) in super::par::map(&pending_stat, |&(i, p)| (i, kind(std::fs::metadata(p)))) {
+    for (i, k) in super::par::map_paths(&pending_stat, |&(i, p)| (i, kind(std::fs::metadata(p)))) {
         pre_stat[i] = Some(k);
     }
     let stat: Vec<Kind> = pre_stat.into_iter().map(|k| k.expect("every stat slot populated")).collect();
@@ -1227,7 +1227,7 @@ fn snapshot_with_captured(
             pending_lstat.push((i, p));
         }
     }
-    for (i, k) in super::par::map(&pending_lstat, |&(i, p)| (i, kind(std::fs::symlink_metadata(p)))) {
+    for (i, k) in super::par::map_paths(&pending_lstat, |&(i, p)| (i, kind(std::fs::symlink_metadata(p)))) {
         pre_lstat[i] = Some(k);
     }
     let lstat: Vec<Kind> = pre_lstat.into_iter().map(|k| k.expect("every lstat slot populated")).collect();

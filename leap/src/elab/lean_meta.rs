@@ -304,7 +304,6 @@ pub struct MetaHost<C: Core> {
     /// name generator as it began, and the parent's heartbeat budgets for scheduled tasks; none for a task begun with
     /// no elaborator (one an initializer starts).
     tasks: Vec<Option<TaskMark>>,
-    const_inits: Vec<Option<crate::meta::ImportMark>>,
     /// The environments of the `evalConst`s running, innermost last: where the IR of a function the runtime lacks
     /// is found (`Host::resolve`).
     /// Changed Lean `EnvExtension` states (for extensions with `replay?`) captured during a realization, replayed
@@ -470,7 +469,6 @@ impl<C: Core> Drop for TaskElaboration<C> {
 /// The host's state of the native calls running in a task (`MetaHost`'s fields of the same names).
 struct TaskCalls<C: Core> {
     tasks: Vec<Option<TaskMark>>,
-    const_inits: Vec<Option<crate::meta::ImportMark>>,
     core_depth: u32,
     in_diagnostic_run: usize,
     simp_runs: Vec<simp::ActiveRun>,
@@ -520,7 +518,6 @@ impl<C: Core> TaskContext<C> {
             elaboration: TaskElaboration::fork(rt),
             calls: TaskCalls {
                 tasks: Vec::new(),
-                const_inits: Vec::new(),
                 core_depth: h.core_depth,
                 in_diagnostic_run: h.in_diagnostic_run,
                 simp_runs: Vec::new(),
@@ -593,7 +590,7 @@ impl<C: Core> TaskContext<C> {
         let h = &mut rt.host;
         let c = &mut self.calls;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut h.$f, &mut c.$f);)* } }
-        fields!(tasks, const_inits, core_depth, in_diagnostic_run, simp_runs, parsing, info_conv, realizing, command, lean_frames, command_aux, adds_native, eval_envs,
+        fields!(tasks, core_depth, in_diagnostic_run, simp_runs, parsing, info_conv, realizing, command, lean_frames, command_aux, adds_native, eval_envs,
             eval_envs_held, term_states, unfold_failure, fresh_marks, message_scope, forward_depth, formatting_message, reserved_in_format,
             unfold_reducible_caches);
         // Native code holds the cell; the task's Lean caller is its value.
@@ -664,21 +661,13 @@ impl<C: Core> Host for MetaHost<C> {
             out.0 = Some(Box::new(FiberContext { hold, task }));
         }
     }
-    /// A task runs on its own copy of Lean's state (`Core.wrapAsync`) and names what it adds from a child of the
-    /// declaration name generator (`DeclNameGenerator.mkChild`), the parent moving past one index. What it adds for
-    /// Lean code is in the environment of the task's final state, which its caller may take up (`par` restores the
-    /// first successful task's state): it stays, and leaves with that environment when the caller keeps another
-    /// (`forget_unseen`). The auxiliary declarations, lemmas and matchers only the native elaborator holds are the
-    /// task's copy's.
-    /// A task begun with no elaborator (the runtime's initializers, a program's before its `main`) has none of these.
-    fn constant_init_begin(rt: &mut Rt<Self>) {
+    fn with_shared_init<T>(rt: &mut Rt<Self>, init: impl FnOnce(&mut Rt<Self>) -> T) -> T {
         let mark = rt.host.has_elab().then(|| rt.elab().m.import_work_begin());
-        rt.host.const_inits.push(mark);
-    }
-    fn constant_init_end(rt: &mut Rt<Self>) {
-        if let Some(mark) = rt.host.const_inits.pop().expect("constant init began") {
+        let result = init(rt);
+        if let Some(mark) = mark {
             rt.elab().m.import_work_end(mark);
         }
+        result
     }
     fn heartbeats(rt: &mut Rt<Self>) -> u64 {
         if rt.host.has_elab() { rt.elab().m.heartbeats() } else { lean_rt::obj::heartbeats() }
@@ -686,6 +675,13 @@ impl<C: Core> Host for MetaHost<C> {
     fn set_heartbeats(rt: &mut Rt<Self>, n: u64) {
         if rt.host.has_elab() { rt.elab().m.set_heartbeats(n); } else { lean_rt::obj::set_heartbeats(n); }
     }
+    /// A task runs on its own copy of Lean's state (`Core.wrapAsync`) and names what it adds from a child of the
+    /// declaration name generator (`DeclNameGenerator.mkChild`), the parent moving past one index. What it adds for
+    /// Lean code is in the environment of the task's final state, which its caller may take up (`par` restores the
+    /// first successful task's state): it stays, and leaves with that environment when the caller keeps another
+    /// (`forget_unseen`). The auxiliary declarations, lemmas and matchers only the native elaborator holds are the
+    /// task's copy's.
+    /// A task begun with no elaborator (the runtime's initializers, a program's before its `main`) has none of these.
     fn task_begin(rt: &mut Rt<Self>, isolated: bool) {
         if !rt.host.has_elab() {
             rt.host.tasks.push(None);
@@ -2513,7 +2509,6 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         record_exts: None,
         adds_native: None,
         tasks: Vec::new(),
-        const_inits: Vec::new(),
         realization_ext_replays: FxHashMap::default(),
         realization_exts: FxHashMap::default(),
         eval_envs: Vec::new(),

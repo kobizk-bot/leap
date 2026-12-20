@@ -178,7 +178,7 @@ impl<C: Core> Elab<C> {
     /// `withDeprecatedSyntaxCheck` (and `throwNotAccepted`'s report): a deprecated conv tactic is reported, and its
     /// expansion and elaborators report only what the user wrote.
     fn eval_conv_recorded(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        if self.deprecated_syntax_of(stx.kind())?.is_some() {
+        if self.syntax_is_deprecated(stx.kind())? {
             self.lean_check_deprecated_syntax(stx)?;
             return self.with_deprecated_syntax_context(true, |me| me.eval_conv_handled(stx, goals));
         }

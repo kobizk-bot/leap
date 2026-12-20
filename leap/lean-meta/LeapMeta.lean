@@ -1075,41 +1075,22 @@ def optionLiteral? : DataValue → Option String
   | .ofString s => some s.quote
   | _ => none
 
-/-- The fields a command callback transfers to the native scope stack. -/
-structure ScopeParts where
-  header : String
-  opts : Options
-  changes : Array (String × String)
-  currNamespace : Name
-  openDecls : List OpenDecl
-  levelNames : List Name
-  varDecls : Array Syntax
-  varUIds : Array Name
-  includedVars : List Name
-  omittedVars : List Name
-  isNoncomputable : Bool
-  isPublic : Bool
-  isMeta : Bool
-  expose : Bool
+/-- The `expose` scope modifier in the command's attribute list. -/
+def scopeExposes (s : Command.Scope) : Bool :=
+  s.attrs.any fun a => a matches `(Parser.Term.attrInstance| expose)
 
-/-- The scope carries its typed options across command callbacks. The literal projection is only for
-native option readers, which start at the project's settings. -/
-def scopeParts (base : Options) (s : Command.Scope) : IO ScopeParts := do
+/-- The literal settings of a command scope for native readers starting from the project options. -/
+def scopeOptionChanges (base opts : Options) : IO (Array (String × String)) := do
   let mut changes := #[]
-  for (k, v) in s.opts do
+  for (k, v) in opts do
     if base.find? k != some v then
       if let some literal := optionLiteral? v then
         changes := changes.push (k.toString, literal)
   for (k, _) in base do
-    unless s.opts.contains k do
+    unless opts.contains k do
       if let some literal := optionLiteral? (← getOptionDecl k).defValue then
         changes := changes.push (k.toString, literal)
-  return {
-    header := s.header, opts := s.opts, changes := changes, currNamespace := s.currNamespace,
-    openDecls := s.openDecls, levelNames := s.levelNames, varDecls := s.varDecls.map (·.raw),
-    varUIds := s.varUIds, includedVars := s.includedVars, omittedVars := s.omittedVars,
-    isNoncomputable := s.isNoncomputable, isPublic := s.isPublic, isMeta := s.isMeta,
-    expose := s.attrs.any fun a => a matches `(Parser.Term.attrInstance| expose) }
+  return changes
 
 /-- `FrameSpec`'s constructor, which the native elaborator calls. -/
 def mkFrameSpec (env : Environment) (opts : Options) (traces : List Name) (mainModule currNamespace : Name)
@@ -1663,10 +1644,9 @@ def deprecatedArgsOf (s : FrameSpec) (declName : Name) : IO (Out (Array (Name ×
     let some m := deprecatedArgExt.getState (← getEnv) |>.find? declName | return #[]
     return m.foldl (init := #[]) fun acc old e => acc.push (old, e.newArg?)
 
-/-- The syntax kinds `deprecated_syntax` deprecates (`deprecatedSyntaxExt`), each with its deprecation text. -/
-def deprecatedSyntaxEntries (s : FrameSpec) : IO (Out (Array (Name × Option String))) :=
-  runFrame s do
-    return (deprecatedSyntaxExt.getState (← getEnv)).foldl (init := #[]) fun acc kind e => acc.push (kind, e.text?)
+/-- The keys tested by `isDeprecatedSyntax`. The warning reads the full entry in `checkDeprecatedSyntax`. -/
+def deprecatedSyntaxKinds (env : Environment) : Array Name :=
+  (deprecatedSyntaxExt.getState env).foldl (init := #[]) fun acc kind _ => acc.push kind
 
 /-- `checkDeprecatedSyntax` of the frame's syntax under its macro stack: the warning for a kind `deprecated_syntax`
 deprecates, with the hint its replacement makes, at the syntax the user wrote, else at the macro that produced it. -/

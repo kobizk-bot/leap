@@ -4,10 +4,24 @@
 /// How many threads take a share of the items.
 const THREADS: usize = 16;
 
+fn workers() -> usize {
+    std::thread::available_parallelism().map_or(THREADS, std::num::NonZeroUsize::get).min(THREADS)
+}
+
 /// `f` of each of `items`, in order, on up to [`THREADS`] threads, each taking a contiguous share.
 pub(crate) fn map<T: Sync, U: Send>(items: &[T], f: impl Fn(&T) -> U + Sync) -> Vec<U> {
-    let cpus = std::thread::available_parallelism().map_or(THREADS, std::num::NonZeroUsize::get).min(THREADS);
-    map_with_threads(items, cpus, f)
+    map_with_threads(items, workers(), f)
+}
+
+/// Cache checks on local files. Give each worker a batch of paths to amortize
+/// starting a thread and its allocator. Small batches stay on the caller.
+pub(crate) fn map_paths<T: Sync, U: Send>(items: &[T], f: impl Fn(&T) -> U + Sync) -> Vec<U> {
+    const PATHS_PER_THREAD: usize = 16;
+    let batches = items.len().div_ceil(PATHS_PER_THREAD);
+    if batches <= 1 {
+        return items.iter().map(f).collect();
+    }
+    map_with_threads(items, workers().min(batches), f)
 }
 
 /// Like [`map`], capped at `max_threads` worker threads.
@@ -109,6 +123,25 @@ pub(crate) fn remove_dir_all(dir: &std::path::Path) -> std::io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn path_checks_keep_order_and_small_batches_on_the_caller() {
+        let caller = std::thread::current().id();
+        let workers = super::workers();
+        for n in [0usize, 1, 16, 17, 32, 33, 256, 511] {
+            let paths: Vec<_> = (0..n).collect();
+            let checked = super::map_paths(&paths, |&i| (std::thread::current().id(), i));
+            let threads: std::collections::HashSet<_> = checked.iter().map(|&(id, _)| id).collect();
+            assert!(threads.len() <= workers.min(n.div_ceil(16)));
+            if n > 0 {
+                assert!(threads.contains(&caller));
+            }
+            if n > 16 && workers > 1 {
+                assert!(threads.len() >= 2);
+            }
+            assert!(checked.into_iter().map(|(_, i)| i).eq(paths));
+        }
+    }
+
     #[test]
     fn map_keeps_the_order() {
         let items: Vec<u32> = (0..1000).collect();
