@@ -499,6 +499,9 @@ pub(crate) struct LspBase {
 pub(crate) struct BaseSpec {
     pub(crate) set_dir: PathBuf,
     pub(crate) base: BaseOf,
+    /// The base's identity ([`DependencySet::key`]): a base of other artifacts, also of the same size, is another
+    /// template's.
+    pub(crate) base_key: Hash,
     pub(crate) roots: Vec<String>,
     pub(crate) build_modules: Vec<String>,
     pub(crate) natives: std::collections::BTreeMap<String, PathBuf>,
@@ -508,9 +511,12 @@ pub(crate) struct BaseSpec {
 impl LspBase {
     /// Load the base `spec` specifies.
     pub(crate) fn load(spec: BaseSpec, on_progress: &mut dyn FnMut(&str)) -> Result<Self, (usize, String)> {
-        let BaseSpec { set_dir, base: of, mut roots, build_modules, natives, precompiled } = spec;
+        let BaseSpec { set_dir, base: of, base_key: spec_key, mut roots, build_modules, natives, precompiled } = spec;
         let set_reader_lease = super::deps::acquire_reader_lease(&set_dir);
         let (base, _) = base_set(DependencySet::load(&set_dir), &of);
+        if base.key() != spec_key {
+            return Err((0, format!("{}: the dependency set changed while the file opened", set_dir.display())));
+        }
         let work_dir = std::env::temp_dir().join(format!("leap-lsp-base-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&work_dir);
         let deps_dir = work_dir.join("deps");
@@ -921,6 +927,7 @@ impl LspSession {
         Ok(BaseSpec {
             set_dir: config.set_dir.clone(),
             base: of,
+            base_key: base.key(),
             roots,
             build_modules,
             natives: config.natives.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),

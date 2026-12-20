@@ -2311,12 +2311,10 @@ impl<'a> Zygote<'a> {
         }
     }
 
-    /// The identity of modules `0..n`, the base a kernel image is over: their artifacts' hashes in order, as
-    /// [`super::deps::DependencySet::key_of`] makes it; none when one has no artifact.
+    /// The identity of modules `0..n`, the base a kernel image is over ([`base_identity`]).
     fn base_artifacts(&mut self, n: usize) -> Option<crate::artifact::Hash> {
-        let mut h = blake3::Hasher::new();
-        for k in 0..n { h.update(&self.published_artifact(k)?); }
-        Some(*h.finalize().as_bytes())
+        let (deps, set_hashes) = (self.layout.deps, self.cache.as_ref().map(|c| c.set_hashes));
+        base_identity(n, deps, set_hashes, |j| self.built_artifact(j))
     }
 
     /// The artifact of published module `j`, from its checkpoint: none for one without (a module that failed).
@@ -2324,6 +2322,11 @@ impl<'a> Zygote<'a> {
         if j < self.layout.deps {
             return self.cache.as_ref().map(|c| c.set_hashes[j]);
         }
+        self.built_artifact(j)
+    }
+
+    /// The artifact of module `j`, which this build built (`j` past the set's), from its checkpoint.
+    fn built_artifact(&mut self, j: usize) -> Option<crate::artifact::Hash> {
         if let Some(hash) = self.published[j] { return hash; }
         let row = self.stripe.load(j, false).expect("a published module's checkpoint");
         let hash = row["artifact"].as_str().map(|hex| crate::artifact::of_hex(hex).expect("an artifact hash"));
@@ -5603,6 +5606,21 @@ fn validate_dep_sections(
     validate_dep_sections_with(sections, dep_end, |i| artifacts.kernel_hash(i))
 }
 
+/// The identity of modules `0..n`, the base a kernel image is over: their artifacts' hashes in order, as
+/// [`super::deps::DependencySet::key_of`] makes it. The first `deps` are the set's, whose hashes `set_hashes` are (the
+/// environment holds no artifact of them); the others this build built, whose artifact `built` gives. None when one has
+/// none.
+fn base_identity(n: usize, deps: usize, set_hashes: Option<&[crate::artifact::Hash]>,
+    mut built: impl FnMut(usize) -> Option<crate::artifact::Hash>) -> Option<crate::artifact::Hash>
+{
+    let mut h = blake3::Hasher::new();
+    for k in 0..n {
+        let artifact = if k < deps { set_hashes?.get(k).copied()? } else { built(k)? };
+        h.update(&artifact);
+    }
+    Some(*h.finalize().as_bytes())
+}
+
 /// Minimum number of cached workspace modules before caching a workspace-prefix kernel image.
 const MIN_WS_KERNEL_IMAGE_MODULES: usize = 16;
 
@@ -7071,6 +7089,19 @@ mod tests {
         assert!(!stripe.published(6), "Truncated must be withdrawn");
 
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A base's identity is its artifacts' in order: the set's for its slots, which the environment holds none of, and
+    /// the build's for those it built; none when one has no artifact.
+    #[test]
+    fn a_base_is_its_set_and_built_artifacts_in_order() {
+        let set = [[1u8; 32], [2; 32], [3; 32]];
+        let built = |k: usize| match k { 3 => Some([4u8; 32]), 4 => Some([5; 32]), _ => panic!("slot {k} is the set's") };
+        let all = [[1u8; 32], [2; 32], [3; 32], [4; 32], [5; 32]];
+        assert_eq!(base_identity(5, 3, Some(&set), built), Some(super::super::deps::DependencySet::key_of(&all)));
+        assert_eq!(base_identity(3, 3, Some(&set), built), Some(super::super::deps::DependencySet::key_of(&set)));
+        assert_eq!(base_identity(5, 3, Some(&set), |k| (k == 3).then_some([4u8; 32])), None, "a built module without an artifact");
+        assert_eq!(base_identity(2, 3, None, built), None, "no set's hashes");
     }
 
     #[test]
