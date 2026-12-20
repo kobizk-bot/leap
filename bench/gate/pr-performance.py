@@ -113,55 +113,62 @@ def describe(case, metric, arm, low, high):
 
 
 def report(samples, base, merge):
+    """The summary table and, by (case, metric), its regressions (steady ones) and its inconclusive comparisons."""
     lines = ["## Leap build performance", "",
-             f"Base `{base[:12]}` and merge `{merge[:12]}` on one runner, four alternating pairs.",
+             f"Base `{base[:12]}` and merge `{merge[:12]}` on one runner, four alternating pairs after an unscored one.",
              "", "Scenario | Metric | Base median | PR median | Change | Over limit | Result",
              "---|---|---:|---:|---:|---:|---"]
-    errors = []
+    unstable = {}
+    for case, metric, arm, low, high in unsteady(samples):
+        unstable.setdefault((case, metric), (arm, low, high))
+    errors, inconclusive = [], []
     for case, metric, a, b, hits, failed in metrics(samples):
         percent, floor = BOUNDS[metric]
         unit, scale = ("ms", 1) if metric == "wall" else ("MiB", MIB)
         delta = f"{(b / a - 1) * 100:+.1f}%"
-        lines.append(f"{case} | {metric} ({unit}) | {a/scale:.1f} | {b/scale:.1f} | {delta} | "
-                     f"{hits}/{ROUNDS} | {'Regression' if failed else 'Pass'}")
-        if failed:
+        if (case, metric) in unstable:
+            result = "Inconclusive"
+            inconclusive.append(describe(case, metric, *unstable[case, metric]))
+        elif failed:
+            result = "Regression"
             errors.append(f"{case} {metric} grew from {a/scale:.1f} to {b/scale:.1f} {unit} ({delta}). "
                           f"Exceeded both {percent}% and {floor/scale:g} {unit} in {hits} pairs.")
-    lines += ["", "An edit changes Root.lean and rebuilds the executable. Warm repeats the same command unchanged.",
-              "", "Memory is the peak memory charged to the build's own cgroup (memory.peak): anonymous and shared memory "
-              "and the file pages it writes, exact.",
+        else:
+            result = "Pass"
+        lines.append(f"{case} | {metric} ({unit}) | {a/scale:.1f} | {b/scale:.1f} | {delta} | {hits}/{ROUNDS} | {result}")
+    lines += ["", "An edit changes Root.lean and rebuilds the executable. Warm repeats the same command unchanged. "
+              "A first edit pair runs unscored: the first edit after the setup build is the slowest in both arms.",
+              "", "Memory is the peak memory charged to the build's own cgroup (memory.peak): anonymous and shared memory, "
+              "the file pages it first touches and kernel memory, exact.",
               "", f"An arm whose values of a metric vary more than {SPREAD['wall']}× (wall) or {SPREAD['memory']}× "
-              "(memory) over its rounds, and by more than the metric's floor, measures again once; varying that much "
-              "again, the comparison is inconclusive.",
+              "(memory) over its rounds, and by more than the metric's floor, measures its four pairs again once; a metric "
+              "that still varies that much is inconclusive, the runner's fault.",
               "", "A regression must exceed both limits in the medians and at least three pairs. "
               f"Wall time uses {BOUNDS['wall'][0]}% and {BOUNDS['wall'][1]} ms. "
               f"Memory uses {BOUNDS['memory'][0]}% and {BOUNDS['memory'][1] / MIB:g} MiB.",
               "", "<details><summary>Raw pairs (ms and bytes)</summary>", "", "```json",
               json.dumps(samples, indent=2), "```", "</details>"]
-    return "\n".join(lines), errors
+    return "\n".join(lines), errors, inconclusive
 
 
 def judge(out, base, merge):
     samples = json.loads((out / "samples.json").read_text())
-    summary, errors = report(samples, base, merge)
-    unstable = list(unsteady(samples))
-    if unstable:
-        summary += "\n\nInconclusive, measured twice on a runner that varied too much: " + "; ".join(
-            describe(*u) for u in unstable) + "."
+    summary, errors, inconclusive = report(samples, base, merge)
     (out / "summary.md").write_text(summary)
     print(summary, flush=True)
     smoke = (out / "smoke-passed").is_file()
-    detail = "Smoke passed" if smoke else "Smoke failed"
-    for case, metric, a, b, _, failed in metrics(samples):
-        if failed or not errors:
-            detail += f" · {case} {metric} {(b / a - 1) * 100:+.1f}%"
+    changes = "".join(f" · {case} {metric} {(b / a - 1) * 100:+.1f}%"
+                      for case, metric, a, b, _, failed in metrics(samples) if failed or not errors)
+    # A failed smoke or a steady regression fails; what remains uncertain is the runner's (error); the reason first,
+    # as a status keeps only its first 140 characters.
     if not smoke:
-        state = "failure"
-    elif unstable:
-        # The runner's fault: the comparison says nothing about the change.
-        state, detail = "error", f"{detail} · inconclusive: {describe(*unstable[0])}, twice"
+        state, detail = "failure", "Smoke failed" + changes
+    elif errors:
+        state, detail = "failure", "Smoke passed" + changes
+    elif inconclusive:
+        state, detail = "error", f"Inconclusive, the runner varied: {inconclusive[0]} · Smoke passed"
     else:
-        state = "failure" if errors else "success"
+        state, detail = "success", "Smoke passed" + changes
     (out / "status.json").write_text(json.dumps({"state": state, "description": detail}))
 
 
@@ -172,20 +179,22 @@ def run(tmp, out):
         for package in ("root", "dep"):
             shutil.copytree(trees["base"] / "bench/leap-build" / package, work / package)
         (work / "home").mkdir()
-    results = rounds(tmp, trees, 0)
+    # The first edit after the setup build is the slowest in both arms: one unscored pair first.
+    rounds(tmp, trees, 2 * ROUNDS, 1)
+    results = rounds(tmp, trees, 0, ROUNDS)
     unstable = list(unsteady(results))
     if unstable:
         print("Measuring again, the runner varied too much: " + "; ".join(describe(*u) for u in unstable), flush=True)
         (out / "discarded.json").write_text(json.dumps(results))
-        results = rounds(tmp, trees, ROUNDS)
+        results = rounds(tmp, trees, ROUNDS, ROUNDS)
     (out / "samples.json").write_text(json.dumps(results))
     return 0
 
 
-def rounds(tmp, trees, first):
-    """ROUNDS alternating pairs of trials, numbered from FIRST (each trial's edit differs from the others')."""
+def rounds(tmp, trees, first, count):
+    """COUNT alternating pairs of trials, numbered from FIRST (each trial's edit differs from the others')."""
     results = []
-    for number in range(first, first + ROUNDS):
+    for number in range(first, first + count):
         row = {}
         for arm in (("base", "merge") if number % 2 == 0 else ("merge", "base")):
             print(f"Round {number + 1}, {arm}", flush=True)

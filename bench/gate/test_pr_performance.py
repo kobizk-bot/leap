@@ -50,7 +50,7 @@ class Comparison(unittest.TestCase):
         baseline = dict(wall=500, memory=200 * MIB)
         row = dict(base=dict(edit=baseline, warm=baseline),
                    merge=dict(edit=dict(baseline, wall=750), warm=dict(baseline, memory=250 * MIB)))
-        summary, errors = report([row] * 4, "abc", "def")
+        summary, errors, inconclusive = report([row] * 4, "abc", "def")
         self.assertEqual(len(errors), 2)
         self.assertIn("edit wall grew from 500.0 to 750.0 ms", errors[0])
         self.assertIn("warm memory grew from 200.0 to 250.0 MiB", errors[1])
@@ -82,7 +82,8 @@ class Steadiness(unittest.TestCase):
         self.assertEqual([u[:3] for u in unsteady(samples)], [("edit", "wall", "base"), ("edit", "wall", "merge")])
         status = self.judged(samples)
         self.assertEqual(status["state"], "error")
-        self.assertIn("inconclusive: edit wall of base varied 693–3284 ms (4.7×), twice", status["description"])
+        self.assertTrue(status["description"].startswith(
+            "Inconclusive, the runner varied: edit wall of base varied 693–3284 ms (4.7×)"), status["description"])
 
     def test_a_steady_regression_still_fails(self):
         samples = rows([700, 710, 690, 705], [900, 910, 905, 895])
@@ -90,6 +91,16 @@ class Steadiness(unittest.TestCase):
         status = self.judged(samples)
         self.assertEqual(status["state"], "failure")
         self.assertIn("edit wall", status["description"])
+
+    def test_an_unsteady_metric_does_not_mask_a_steady_regression(self):
+        samples = rows([700] * 4, [900] * 4)
+        for r, wall in zip(samples, (300, 100, 100, 100)):
+            r["base"]["warm"]["wall"] = wall
+        self.assertEqual([u[:3] for u in unsteady(samples)], [("warm", "wall", "base")])
+        summary, errors, inconclusive = report(samples, "abc", "def")
+        self.assertIn("4/4 | Regression", summary)
+        self.assertIn("| Inconclusive", summary)
+        self.assertEqual(self.judged(samples)["state"], "failure")
 
     def test_a_steady_pass_passes(self):
         status = self.judged(rows([700, 710, 690, 705]))
