@@ -449,8 +449,8 @@ for p in base dep; do
   cp -al --update=none "$work/baseline-out/$p"/*/"$(basename "$format")"/. "$format/"
 done
 ! find "$work/baseline-out" -path '*/manifests/*' | grep -q . || fail "baseline: the producer's baseline wrote ordinary manifests"
-python3 -c 'import json, sys; sys.exit(not any(m["native"] for m in json.load(open(sys.argv[1]))["modules"]))' "$work/baseline-out/dep.baseline.json" ||
-  fail "baseline: the key of dep's baseline takes no native fingerprint of its modules"
+python3 -c 'import json, sys; sys.exit(not all(m["native"].startswith("v:") for m in json.load(open(sys.argv[1]))["modules"]))' "$work/baseline-out/dep.baseline.json" ||
+  fail "baseline: the key of dep's baseline takes no verified native fingerprint of each of its modules"
 # Publishing (release/cache-publish.sh, ROLE baseline): a baseline twice goes up as itself; another manifest under its key
 # is refused, the server's kept.
 lean_dir=$(ls "$work/baseline-out/base")
