@@ -1,6 +1,7 @@
 import ReleaseAudit.Dependencies
 import ReleaseAudit.Semantics
 import ReleaseAudit.Boundary
+import ReleaseAudit.ModuleAxioms
 import Lean.Elab.Command
 
 open Lean Meta Elab Command
@@ -27,10 +28,20 @@ private def sharedNames (env : Environment) : NameSet := Id.run do
       if modNameOf env name != mod then shared := shared.insert name
   return shared
 
-private def theoremAxioms (shared : NameSet) (ci : ConstantInfo) : CoreM (Array Name) := do
+private def theoremAxioms (env : Environment) (mod : Name) (shared : NameSet)
+    (ci : ConstantInfo) : CoreM (Array Name) := do
   unless shared.contains ci.name do return ← collectAxioms ci.name
-  -- Inspect this entry's type and proof before following dependencies by name.
+  -- Keep the merged environment's check once, at the name's first owner.
   let mut result : NameSet := {}
+  if modNameOf env ci.name == mod then
+    for ax in ← collectAxioms ci.name do result := result.insert ax
+  -- Another import can supply the first copy of a dependency as well as of
+  -- the theorem itself. Use the closure computed when this copy was built.
+  if let some idx := env.getModuleIdx? mod then
+    if let some axs := moduleAxioms env idx ci.name then
+      for ax in axs do result := result.insert ax
+      return result.toArray.qsort Name.lt
+  -- A private entry may have no exported summary. Use its own type and proof.
   for dep in ci.getUsedConstantsAsSet do
     for ax in ← collectAxioms dep do result := result.insert ax
   return result.toArray.qsort Name.lt
@@ -68,7 +79,7 @@ elab "#audit_library_axioms" : command => do
         introduced := introduced.push (ci.name, mod)
       if ci.isTheorem then
         count := count + 1
-        let axioms ← liftCoreM (theoremAxioms shared ci)
+        let axioms ← liftCoreM (theoremAxioms env mod shared ci)
         if axioms.contains ``sorryAx then
           openTheorems := openTheorems.push (ci.name, mod)
         let unexpected := axioms.filter fun ax => ax != ``sorryAx && !allowed.contains ax
