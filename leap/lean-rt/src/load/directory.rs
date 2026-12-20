@@ -67,36 +67,55 @@ impl FunctionIndex {
         Self::from_hashes(&hashes)
     }
 
-    pub(crate) fn from_hashes(hashes: &[u64]) -> Self {
-        let count = hashes.len();
+    fn layout(count: usize) -> (u32, usize) {
         let len = u32::try_from(count).expect("IR function count");
         let id_mask = u32::MAX >> len.leading_zeros().min(31);
         let capacity = (count + count / 2 + 1).next_power_of_two();
-        let mut slots = vec![0; capacity];
+        (id_mask, capacity)
+    }
+
+    #[inline]
+    fn probe_insert(
+        capacity: usize,
+        id_mask: u32,
+        id: u32,
+        hash: u64,
+        mut read_slot: impl FnMut(usize) -> u32,
+        mut write_slot: impl FnMut(usize, u32),
+    ) -> bool {
+        let mask = capacity - 1;
+        let mut i = hash as usize & mask;
+        for _ in 0..capacity {
+            if read_slot(i) == 0 {
+                write_slot(i, (id + 1) | ((hash >> 32) as u32 & !id_mask));
+                return true;
+            }
+            i = (i + 1) & mask;
+        }
+        false
+    }
+
+    pub(crate) fn from_hashes(hashes: &[u64]) -> Self {
+        let (id_mask, capacity) = Self::layout(hashes.len());
+        let mut slots = vec![0u32; capacity];
         for (id, &hash) in hashes.iter().enumerate() {
-            let mut i = hash as usize & (capacity - 1);
-            while slots[i] != 0 { i = (i + 1) & (capacity - 1); }
-            slots[i] = (id as u32 + 1) | ((hash >> 32) as u32 & !id_mask);
+            let ok = Self::probe_insert(capacity, id_mask, id as u32, hash, |i| slots[i], |i, w| slots[i] = w);
+            debug_assert!(ok, "FunctionIndex capacity exceeds count");
         }
         Self { slots: FunctionSlots::Owned(slots), id_mask }
     }
 
     fn from_hash_bytes(bytes: &[u8]) -> Self {
         debug_assert_eq!(bytes.len() % 8, 0);
-        let count = bytes.len() / 8;
-        let len = u32::try_from(count).expect("IR function count");
-        let id_mask = u32::MAX >> len.leading_zeros().min(31);
-        let capacity = (count + count / 2 + 1).next_power_of_two();
+        let (id_mask, capacity) = Self::layout(bytes.len() / 8);
         let mut slots = vec![0u32; capacity];
-        let mask = capacity - 1;
         for (id, chunk) in bytes.chunks_exact(8).enumerate() {
             let hash = u64::from_le_bytes([
                 chunk[0], chunk[1], chunk[2], chunk[3],
                 chunk[4], chunk[5], chunk[6], chunk[7],
             ]);
-            let mut i = hash as usize & mask;
-            while slots[i] != 0 { i = (i + 1) & mask; }
-            slots[i] = (id as u32 + 1) | ((hash >> 32) as u32 & !id_mask);
+            let ok = Self::probe_insert(capacity, id_mask, id as u32, hash, |i| slots[i], |i, w| slots[i] = w);
+            debug_assert!(ok, "FunctionIndex capacity exceeds count");
         }
         Self { slots: FunctionSlots::Owned(slots), id_mask }
     }
@@ -107,10 +126,7 @@ impl FunctionIndex {
         prefix_fns: usize,
         new_hashes: &[u64],
     ) -> Option<(std::borrow::Cow<'static, [u8]>, u32)> {
-        let count = prefix_fns + new_hashes.len();
-        let len = u32::try_from(count).expect("IR function count");
-        let id_mask = u32::MAX >> len.leading_zeros().min(31);
-        let capacity = (count + count / 2 + 1).next_power_of_two();
+        let (id_mask, capacity) = Self::layout(prefix_fns + new_hashes.len());
         if prefix_id_mask != id_mask || prefix_slots.len() != capacity * 4 {
             return None;
         }
@@ -118,23 +134,23 @@ impl FunctionIndex {
             return Some((std::borrow::Cow::Borrowed(prefix_slots), id_mask));
         }
         let mut out = prefix_slots.to_vec();
-        let mask = capacity - 1;
         for (offset, &hash) in new_hashes.iter().enumerate() {
             let id = (prefix_fns + offset) as u32;
-            let mut i = hash as usize & mask;
-            let mut placed = false;
-            for _ in 0..capacity {
-                let off = i * 4;
-                let word = u32::from_le_bytes([out[off], out[off + 1], out[off + 2], out[off + 3]]);
-                if word == 0 {
-                    let entry = (id + 1) | ((hash >> 32) as u32 & !id_mask);
-                    out[off..off + 4].copy_from_slice(&entry.to_le_bytes());
-                    placed = true;
-                    break;
-                }
-                i = (i + 1) & mask;
-            }
-            if !placed {
+            let ok = Self::probe_insert(
+                capacity,
+                id_mask,
+                id,
+                hash,
+                |i| {
+                    let off = i * 4;
+                    u32::from_le_bytes([out[off], out[off + 1], out[off + 2], out[off + 3]])
+                },
+                |i, w| {
+                    let off = i * 4;
+                    out[off..off + 4].copy_from_slice(&w.to_le_bytes());
+                },
+            );
+            if !ok {
                 return None;
             }
         }
@@ -1255,7 +1271,34 @@ mod tests {
         assert!(matches!(rt_check.fns[baz_red_id as usize].kind, Kind::Expand(id) if id == baz_id));
         assert!(rt_check.fns[baz_id as usize].kind.is_prim());
 
-        // 6. Verify `!mapped` fallback when target directory is missing during `save_and_map`.
+        // 6. Verify unchanged fast path (`Cow::Borrowed` sidecars and borrowed slots) when extending
+        //    by a module that adds no functions and changes no bindings.
+        let reg_empty = compact_decls_to_region(&dir.join("mod_empty.ir"), 0x2200_0000, Vec::new());
+        let olean_empty = *blake3::hash(b"olean-empty").as_bytes();
+        let borrowed_dir = dir.join("borrowed");
+        std::fs::create_dir_all(&borrowed_dir).unwrap();
+        let mut im_borrowed = Images::from_test_ir_regions(&[("ModA", reg_a, olean_a), ("ModEmpty", reg_empty, olean_empty)]);
+        im_borrowed.registration_cache = Some((borrowed_dir.join("ir-functions.bin"), blake3::hash(b"id-a-empty")));
+        im_borrowed.startup_search_dirs = vec![root.clone()];
+        let mut rt_borrowed = Rt::new(NoHost);
+        rt_borrowed.over("Test.Baz", dummy_over, crate::interp::Own::Borrow);
+        let cache_borrowed = Cache::new(&rt_borrowed, &im_borrowed, &[false, false]).unwrap();
+        let prefix_borrowed = cache_borrowed.restore_prefix(&mut rt_borrowed, &im_borrowed).unwrap().expect("prefix restored");
+        add_region_decls(&mut rt_borrowed, reg_empty);
+        rt_borrowed.link_reduced();
+        assert!(rt_borrowed.fns.changed_is_empty());
+        assert!(rt_borrowed.fns.added_slice().is_empty());
+        assert!(cache_borrowed.save_and_map(&mut rt_borrowed, &im_borrowed, Some(&prefix_borrowed), Vec::new()).unwrap());
+        let d_prefix = read_dir_record(&prefix_dir.join("ir-functions.bin"));
+        let d_borrowed = read_dir_record(&borrowed_dir.join("ir-functions.bin"));
+        assert_eq!(d_borrowed.row_count, d_prefix.row_count);
+        assert_eq!(d_borrowed.rows_file, d_prefix.rows_file);
+        assert_eq!(d_borrowed.hashes_file, d_prefix.hashes_file);
+        assert_eq!(d_borrowed.slots_file, d_prefix.slots_file);
+        assert_eq!(d_borrowed.signatures, d_prefix.signatures);
+        assert_eq!(d_borrowed.registered_ids, d_prefix.registered_ids);
+
+        // 7. Verify `!mapped` fallback when target directory is missing during `save_and_map`.
         let vanished_dir = dir.join("vanished");
         let mut im_fallback = Images::from_test_ir_regions(&[("ModA", reg_a, olean_a), ("ModB", reg_b, olean_b)]);
         im_fallback.registration_cache = Some((vanished_dir.join("ir-functions.bin"), blake3::hash(b"id-ab")));
