@@ -25,36 +25,40 @@ pub struct Heap<H> {
     shared: SendObjs,
     handles: Vec<H>,
     bindings: Vec<Binding>,
+    // Bound nodes consume both streams in postorder. No placeholder
+    // constructor can keep an owner-side edge alive.
     fields: Vec<Value>,
+    scalars: Vec<u8>,
     roots: Vec<Value>,
 }
 
-/// Slots alternate between the shared and the rebound vectors. Both
-/// vectors have nonzero-sized elements so their indices fit in 63 bits.
+/// Slot numbers index pointer-sized or larger values, leaving the high
+/// bit for immediate Lean scalars. The low bit distinguishes the two tables.
 #[derive(Clone, Copy)]
 struct Value(usize);
 
 impl Value {
-    // Slot numbers in Vec<Obj> and Vec<Binding> are bounded by isize::MAX / 8.
-    const VISITING: Self = Self(usize::MAX);
-    const VERIFIED: Self = Self(usize::MAX - 1);
+    const SCALAR: usize = 1 << (usize::BITS - 1);
+    const VISITING: Self = Self(Self::SCALAR - 1);
+    const VERIFIED: Self = Self(Self::SCALAR - 2);
 
     fn shared(i: usize) -> Self { Self(i * 2) }
     fn bound(i: usize) -> Self { Self(i * 2 + 1) }
     fn is_bound(self) -> bool { self.0 & 1 != 0 }
     fn read(self, shared: &[Obj], bound: &[Obj]) -> Obj {
+        if self.0 & Self::SCALAR != 0 { return Obj::scalar(self.0 ^ Self::SCALAR); }
         (if self.is_bound() { bound } else { shared })[self.0 / 2].clone()
     }
 }
 
 enum Binding {
-    Handle(usize, std::ops::Range<usize>),
+    Handle(usize, usize),
     Task(Value),
     ThunkValue(Value),
     ThunkClosure(Value),
-    Ctor(usize, std::ops::Range<usize>),
-    Array(std::ops::Range<usize>),
-    Closure(u32, usize, std::ops::Range<usize>),
+    Ctor { tag: u8, fields: u8, bytes: u16 },
+    Array(usize),
+    Closure(u32, usize, usize),
 }
 
 enum Finish<'a> {
@@ -88,6 +92,7 @@ struct Values {
 
 impl Values {
     fn index(&mut self, o: Ref<'_>) -> Value {
+        if o.is_scalar() { return Value(Value::SCALAR | o.unbox()); }
         let slot = self.indexed.entry(o.addr()).or_insert(Value::VERIFIED);
         assert!(slot.0 != Value::VISITING.0);
         if slot.0 == Value::VERIFIED.0 {
@@ -145,6 +150,7 @@ impl<H> Heap<H> {
         let mut parts = Vec::new();
         let mut values = Values::default();
         let mut fields = Vec::new();
+        let mut scalars = Vec::new();
         let mut handles = Vec::new();
         let mut bindings = Vec::new();
         let captures = Captures::default();
@@ -166,9 +172,9 @@ impl<H> Heap<H> {
                 let addr = o.addr();
                 match action {
                     Finish::Project(i, children) => {
-                        let start = fields.len();
+                        let count = children.len();
                         fields.extend(children.into_iter().map(|c| values.index(c)));
-                        Binding::Handle(i, start..fields.len())
+                        Binding::Handle(i, count)
                     }
                     Finish::Thunk(payload, evaluated) => {
                         if evaluated { Binding::ThunkValue(values.index(payload)) }
@@ -187,22 +193,19 @@ impl<H> Heap<H> {
                         continue;
                     }
                     Finish::Compound { .. } => {
-                        let start = fields.len();
-                        fields.extend(o.children().map(|c| values.index(c)));
-                        let slots = start..fields.len();
+                        let children = o.children_slice();
+                        fields.extend(children.iter().map(|&c| values.index(c)));
                         match o.object_kind() {
-                            ObjKind::Ctor(_) => {
-                                // Keep the tag and scalar area, including any alignment padding.
-                                let mut shape = o.copy_ctor();
-                                for i in 0..slots.len() { shape.set(i, Obj::scalar(0)); }
-                                let at = values.shared.len();
-                                values.shared.push(shape);
-                                Binding::Ctor(at, slots)
+                            ObjKind::Ctor(tag) => {
+                                // The constructor header stores these lengths in u8 and u16.
+                                let bytes = o.ctor_scalars();
+                                scalars.extend_from_slice(bytes);
+                                Binding::Ctor { tag, fields: children.len() as u8, bytes: bytes.len() as u16 }
                             }
-                            ObjKind::Array => Binding::Array(slots),
+                            ObjKind::Array => Binding::Array(children.len()),
                             ObjKind::Closure => {
                                 let closure = o.closure().expect("closure");
-                                Binding::Closure(closure.fun_id(), closure.arity(), slots)
+                                Binding::Closure(closure.fun_id(), closure.arity(), children.len())
                             }
                             _ => unreachable!("only a compound value can have a bound child"),
                         }
@@ -230,7 +233,7 @@ impl<H> Heap<H> {
                     Access::Handle(h) => {
                         let i = handles.len();
                         handles.push(h);
-                        Binding::Handle(i, 0..0)
+                        Binding::Handle(i, 0)
                     }
                     Access::Shared => {
                         // A host hint alone cannot make a cell safe to send.
@@ -307,8 +310,8 @@ impl<H> Heap<H> {
                     }
                 }
             };
-            if VERSION && !o.same(roots[0]) && (matches!(binding, Binding::Ctor(..) | Binding::Array(..))
-                || matches!(&binding, Binding::Handle(_, fields) if !fields.is_empty())) {
+            if VERSION && !o.same(roots[0]) && (matches!(binding, Binding::Ctor { .. } | Binding::Array(..))
+                || matches!(&binding, Binding::Handle(_, n) if *n != 0)) {
                 parts.push(o.to_owned());
             }
             edges += 1;
@@ -322,11 +325,11 @@ impl<H> Heap<H> {
             selected.push((key, roots.len()));
             roots.push(values.index(node.borrow()));
         }
-        // All shared roots are scalars, immutable image objects, checked externals,
-        // new constructor shapes with scalar fields, or compounds whose children
-        // were all verified. Every path to a runtime-owned leaf is a binding.
+        // Every shared root is an immutable image object, a checked external,
+        // or a value whose entire subtree was verified. Every path to a
+        // runtime-owned leaf is a binding.
         for value in &values.shared { if value.borrow().ref_count() > 0 { value.mark_mt(); } }
-        Ok((Self { shared: SendObjs(values.shared), handles, bindings, fields, roots }, parts, selected))
+        Ok((Self { shared: SendObjs(values.shared), handles, bindings, fields, scalars, roots }, parts, selected))
     }
 
     pub fn handles(&self) -> &[H] { &self.handles }
@@ -335,7 +338,7 @@ impl<H> Heap<H> {
     /// tasks, unforced thunks or any command-specific host binding.
     pub fn reusable(&self, independent: impl Fn(&H) -> bool) -> bool {
         self.handles.iter().all(independent) && self.bindings.iter().all(|b| match b {
-            Binding::Handle(..) | Binding::Array(_) | Binding::Ctor(..) => true,
+            Binding::Handle(..) | Binding::Array(_) | Binding::Ctor { .. } => true,
             Binding::Closure(..) | Binding::ThunkValue(_) => true,
             Binding::Task(_) | Binding::ThunkClosure(_) => false,
         })
@@ -348,24 +351,26 @@ impl<H> Heap<H> {
     ) -> Result<Vec<Obj>, String> {
         let shared = self.shared.as_slice();
         let mut local = Vec::<Obj>::with_capacity(self.bindings.len());
+        let mut fields = self.fields.iter().copied();
+        let mut scalars = self.scalars.as_slice();
         for b in &self.bindings {
             let at = |v: Value| v.read(shared, &local);
-            let args = |range: &std::ops::Range<usize>| self.fields[range.clone()].iter().copied().map(at);
-            let value = match b {
-                Binding::Handle(i, slots) => bind(&self.handles[*i], args(slots).collect())?,
-                Binding::Task(v) => Obj::completed_task(at(*v), owner),
-                Binding::ThunkValue(v) => crate::prims::sys::pure_thunk(at(*v)),
-                Binding::ThunkClosure(f) => Obj::new_thunk_in(at(*f), 0),
-                Binding::Ctor(shape, slots) => {
-                    let mut o = shared[*shape].borrow().copy_ctor();
-                    for (i, c) in args(slots).enumerate() { o.set(i, c); }
-                    o
+            let value = match *b {
+                Binding::Handle(i, n) => bind(&self.handles[i], fields.by_ref().take(n).map(at).collect())?,
+                Binding::Task(v) => Obj::completed_task(at(v), owner),
+                Binding::ThunkValue(v) => crate::prims::sys::pure_thunk(at(v)),
+                Binding::ThunkClosure(f) => Obj::new_thunk_in(at(f), 0),
+                Binding::Ctor { tag, fields: n, bytes } => {
+                    let (data, rest) = scalars.split_at(bytes as usize);
+                    scalars = rest;
+                    Obj::ctor_with_scalars(tag, fields.by_ref().take(n as usize).map(at), data)
                 }
-                Binding::Array(slots) => Obj::array(args(slots)),
-                Binding::Closure(f, arity, slots) => Obj::closure_of(*f, *arity, args(slots).collect()),
+                Binding::Array(n) => Obj::array(fields.by_ref().take(n).map(at)),
+                Binding::Closure(f, arity, n) => Obj::closure_of(f, arity, fields.by_ref().take(n).map(at).collect()),
             };
             local.push(value);
         }
+        debug_assert!(scalars.is_empty() && fields.len() == 0);
         Ok(self.roots.iter().map(|&v| v.read(shared, &local)).collect())
     }
 }
@@ -402,6 +407,37 @@ mod tests {
             assert_eq!(p.tag(), 3);
             assert_eq!(p.scalar_field::<u64>(2, 0), 0x1234_5678);
         }).join().unwrap();
+    }
+
+    #[test]
+    fn bound_constructors_pack_fields_and_scalars_in_dependency_order() {
+        let resource = Obj::external_word(120, 0);
+        let last = usize::MAX >> 1;
+        let mut inner = Obj::ctor(3, [resource, Obj::scalar(last)], 9);
+        inner.set_scalar_field(2, 0, u64::MAX);
+        inner.set_scalar_field(2, 8, 41u8);
+        let middle = Obj::ctor(2, [inner, Obj::scalar(last - 1)], 0);
+        let mut outer = Obj::ctor(1, [middle, Obj::scalar(0)], 2);
+        outer.set_scalar_field(2, 0, 0x1234u16);
+        let heap = Heap::publish(&[outer.borrow()], |o| Ok(
+            if o.external_word().is_some() { Access::Handle(7) } else { Access::Inspect }
+        )).unwrap();
+        drop(outer);
+        assert!(heap.shared.as_slice().is_empty());
+        for v in [7, 9] {
+            let values = heap.open(0, |_, _| Ok(Obj::scalar(v))).unwrap();
+            let outer = values[0].borrow();
+            let middle = outer.field(0);
+            let inner = middle.field(0);
+            assert_eq!((outer.tag(), middle.tag(), inner.tag()), (1, 2, 3));
+            assert_eq!(outer.scalar_field::<u16>(2, 0), 0x1234);
+            assert_eq!(inner.scalar_field::<u64>(2, 0), u64::MAX);
+            assert_eq!(inner.scalar_field::<u8>(2, 8), 41);
+            assert_eq!(inner.field(0).unbox(), v);
+            assert_eq!(inner.field(1).unbox(), last);
+            assert_eq!(middle.field(1).unbox(), last - 1);
+            assert_eq!(outer.field(1).unbox(), 0);
+        }
     }
 
     #[test]

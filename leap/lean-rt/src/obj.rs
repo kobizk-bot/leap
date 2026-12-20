@@ -1195,6 +1195,17 @@ impl Obj {
         }
         Obj(o, std::marker::PhantomData)
     }
+    /// Install a constructor's scalar area with its newly bound object fields.
+    #[inline]
+    pub(crate) fn ctor_with_scalars(tag: u8, fields: impl ExactSizeIterator<Item = Obj>, bytes: &[u8]) -> Obj {
+        let mut result = Self::ctor_of(tag, fields, bytes.len());
+        if !bytes.is_empty() {
+            let (_, _, dst) = result.ctor_parts_mut().expect("fresh exclusive constructor");
+            dst[..bytes.len()].copy_from_slice(bytes);
+        }
+        result
+    }
+
     /// A constructor of tag `tag`, `num_objs` object fields produced by `f(0..num_objs)`, and `scalar_sz` zeroed scalar bytes.
     #[inline(always)]
     pub fn ctor_from_fn(tag: u8, num_objs: usize, scalar_sz: usize, mut f: impl FnMut(usize) -> Obj) -> Obj {
@@ -2418,15 +2429,17 @@ impl<'a, T> Ref<'a, T> {
             increase_count(h, n);
         }
     }
+    /// The scalar area of a constructor, including its alignment padding.
+    #[inline(always)]
+    pub(crate) fn ctor_scalars(self) -> &'a [u8] {
+        self.erase().ctor_parts().expect("scalar area of a constructor").2
+    }
+
     /// A fresh exclusive copy of a borrowed constructor, sharing its fields.
     #[inline(always)]
     pub fn copy_ctor(self) -> Obj<T> {
         let (h, objs, scalars) = self.erase().ctor_parts().expect("copying a borrowed constructor of another object kind");
-        let mut copy = Obj::ctor_from_fn(h.tag, objs.len(), scalars.len(), |i| objs[i].to_owned());
-        if !scalars.is_empty() {
-            let (_, _, dst_scalars) = copy.ctor_parts_mut().expect("fresh exclusive constructor");
-            dst_scalars[..scalars.len()].copy_from_slice(scalars);
-        }
+        let copy = Obj::ctor_with_scalars(h.tag, objs.iter().map(|&o| o.to_owned()), scalars);
         Obj(copy.into_raw(), std::marker::PhantomData)
     }
     /// The same value, its Lean type forgotten.

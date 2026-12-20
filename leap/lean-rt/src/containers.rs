@@ -571,8 +571,8 @@ pub struct SendObjs(Vec<Obj>);
 // an immutable value (`Ctor`/`Array`/`Closure`/`String`/`ScalarArray`/`StructArray`/`BigNum`), or a sendable external
 // (`Ref::is_sendable_external`). They exclude `Ref`/`Thunk`/`Task`/`Promise` and non-sync externals
 // and mark the shared graph multi-threaded so shared reference counts are atomic.
-// `Heap` describes paths to reader-owned objects separately. Its constructor shapes
-// have only scalar fields and it retains no pointer to an unverified child.
+// `Heap` describes paths to reader-owned objects separately, with scalar data
+// and slot indices. It retains no pointer to an unverified child.
 unsafe impl Send for SendObjs {}
 
 impl SendObjs {
