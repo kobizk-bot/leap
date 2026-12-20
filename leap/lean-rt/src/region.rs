@@ -834,6 +834,7 @@ struct SharedMap {
     /// Packed `(hash_hi32 << 32) | (byte_offset >> 3)`, with `0` marking an empty slot.
     /// Every compacted object starts at `byte_offset >= FIRST_OBJ > 0` on an 8-byte boundary,
     /// so non-empty slots are always non-zero even when `hash_hi32 == 0`.
+    /// The top `log2(cap)` bits index the table and the remaining `32 - log2(cap)` bits filter byte compares.
     slots: Vec<u64>,
     len: usize,
     shift: u32,
@@ -921,7 +922,8 @@ pub struct Compactor {
     base: usize,
     /// The image's size so far.
     size: usize,
-    /// The image address of each object written so far (an external's stands for its replacement's).
+    /// The image address of each object written so far (an external maps to its replacement's address,
+    /// or to the odd scalar word when replaced by a scalar).
     at: AddrMap,
     deps: Vec<Region>,
     /// Bounding address range `[deps_min, deps_min + deps_span)` covering all `deps`, for O(1) negative filtering.
@@ -949,6 +951,7 @@ impl Compactor {
     /// Even and not 8-byte aligned, so it cannot collide with any aligned pointer or any odd tagged scalar.
     const IN_PROGRESS: usize = 2;
 
+    /// The dependency's base-relative address for object address `a`, when `a` lies in one of `self.deps`.
     #[inline(always)]
     fn dep_addr(&self, a: usize) -> Option<usize> {
         if a.wrapping_sub(self.deps_min) < self.deps_span {
@@ -1004,7 +1007,7 @@ impl Compactor {
         let fail = Error::Format;
         let start = self.size.div_ceil(PART_ALIGN) * PART_ALIGN;
         let part_base = self.base + start;
-        let mut replaced: rustc_hash::FxHashMap<usize, (O, crate::obj::Obj)> = rustc_hash::FxHashMap::default();
+        let mut replaced: Vec<crate::obj::Obj> = Vec::new();
         let mut ref_values: Vec<crate::obj::Obj> = Vec::new();
         let mut shared = SharedMap::new();
         let mut out = Vec::with_capacity(16384);
@@ -1202,6 +1205,14 @@ impl Compactor {
                                 let ref_off = out.len();
                                 let addr = part_base + ref_off;
                                 self.at.update_slot(at_slot, at_cap, a, addr);
+                                // Publish the cell's address to any enclosing external aliases before walking its value,
+                                // so cycles from the cell back through those externals resolve to this `Ref`.
+                                for f in frames.iter().rev() {
+                                    if !matches!(f.kind, FrameKind::Alias) {
+                                        break;
+                                    }
+                                    self.at.update_slot(f.at_slot, f.at_cap, f.o as usize, addr);
+                                }
                                 out.resize(ref_off + 16, 0);
                                 frames.push(Frame { o, tag: t, kind: FrameKind::Ref { off: ref_off }, next: 0, vals_start, at_slot: 0, at_cap: 0 });
                             } else {
@@ -1211,15 +1222,9 @@ impl Compactor {
                             continue 'outer;
                         }
                         EXTERNAL => {
-                            let r = match replaced.get(&a) {
-                                Some(r) => r.0,
-                                None => {
-                                    let r = external(crate::obj::Ref::from_word(o as u64)).map_err(fail)?;
-                                    let raw: O = std::ptr::with_exposed_provenance_mut(r.borrow().addr());
-                                    replaced.insert(a, (raw, r));
-                                    raw
-                                }
-                            };
+                            let r_obj = external(crate::obj::Ref::from_word(o as u64)).map_err(fail)?;
+                            let r: O = std::ptr::with_exposed_provenance_mut(r_obj.borrow().addr());
+                            replaced.push(r_obj);
                             if is_scalar(r) {
                                 self.at.update_slot(at_slot, at_cap, a, r as usize);
                                 resolved_opt = Some(r as u64);
@@ -1427,7 +1432,7 @@ impl Compactor {
         // v4 trailer: `num_closure_offsets: u32 = 0`, `num_libs: u32 = 0`.
         out.extend_from_slice(&[0u8; 8]);
         let end = out.len();
-        self.replacements.extend(replaced.into_values().map(|(_, o)| o));
+        self.replacements.extend(replaced);
         self.replacements.extend(ref_values);
         self.size = start + end;
         Ok(Compacted { bytes: out, has_mutable_cells })
@@ -1740,6 +1745,34 @@ mod tests {
         let cyc = Compactor::new(0x5a62_0000_0000, Vec::new())
             .compact(ext_cycle.borrow(), &mut |_| Ok(ext_cycle.clone()), None);
         assert!(cyc.is_err());
+
+        // External (including a chain of externals) replaced by a `Ref` cell whose value points back
+        // to the outer external must resolve the cycle to the `Ref` cell's address.
+        let ext_ref_outer = Obj::<crate::containers::External<Tag>>::new(Tag(5)).erase();
+        let ext_ref_inner = Obj::<crate::containers::External<Tag>>::new(Tag(6)).erase();
+        let cyclic_cell = Obj::new_cell(Obj::ctor(0, [ext_ref_outer.clone()], 0));
+        let p_ref = dir.join("p_ref.olean");
+        Compactor::new(0x5a64_0000_0000, Vec::new())
+            .save(
+                &p_ref,
+                ext_ref_outer.borrow(),
+                &mut |r| match r.external::<Tag>().expect("Tag").get().0 {
+                    5 => Ok(ext_ref_inner.clone()),
+                    6 => Ok(cyclic_cell.clone()),
+                    _ => Err("unexpected".into()),
+                },
+                None,
+            )
+            .unwrap();
+        // Break the cycle in the local `Ref` cell before dropping it.
+        cyclic_cell.borrow().set_cell(Obj::scalar(0));
+        drop(cyclic_cell);
+        let r_ref = read(&p_ref, &[]).unwrap();
+        assert!(r_ref.root().is_shared_cell());
+        let val = r_ref.root().read_ref_cell(false);
+        assert!(val.borrow().field(0).same(r_ref.root()));
+        drop(val);
+        unmap(r_ref);
 
         // SharedMap growth (> 2048 unique objects) and max-sharing deduplication of identical fresh objects.
         let mut elems = Vec::with_capacity(5000);
