@@ -80,14 +80,13 @@ impl FunctionIndex {
         id_mask: u32,
         id: u32,
         hash: u64,
-        mut read_slot: impl FnMut(usize) -> u32,
-        mut write_slot: impl FnMut(usize, u32),
+        mut try_insert: impl FnMut(usize, u32) -> bool,
     ) -> bool {
         let mask = capacity - 1;
+        let entry = (id + 1) | ((hash >> 32) as u32 & !id_mask);
         let mut i = hash as usize & mask;
         for _ in 0..capacity {
-            if read_slot(i) == 0 {
-                write_slot(i, (id + 1) | ((hash >> 32) as u32 & !id_mask));
+            if try_insert(i, entry) {
                 return true;
             }
             i = (i + 1) & mask;
@@ -99,7 +98,14 @@ impl FunctionIndex {
         let (id_mask, capacity) = Self::layout(hashes.len());
         let mut slots = vec![0u32; capacity];
         for (id, &hash) in hashes.iter().enumerate() {
-            let ok = Self::probe_insert(capacity, id_mask, id as u32, hash, |i| slots[i], |i, w| slots[i] = w);
+            let ok = Self::probe_insert(capacity, id_mask, id as u32, hash, |i, w| {
+                if slots[i] == 0 {
+                    slots[i] = w;
+                    true
+                } else {
+                    false
+                }
+            });
             debug_assert!(ok, "FunctionIndex capacity exceeds count");
         }
         Self { slots: FunctionSlots::Owned(slots), id_mask }
@@ -117,7 +123,14 @@ impl FunctionIndex {
                     chunk[0], chunk[1], chunk[2], chunk[3],
                     chunk[4], chunk[5], chunk[6], chunk[7],
                 ]);
-                let ok = Self::probe_insert(capacity, id_mask, id, hash, |i| slots[i], |i, w| slots[i] = w);
+                let ok = Self::probe_insert(capacity, id_mask, id, hash, |i, w| {
+                    if slots[i] == 0 {
+                        slots[i] = w;
+                        true
+                    } else {
+                        false
+                    }
+                });
                 debug_assert!(ok, "FunctionIndex capacity exceeds count");
                 id += 1;
             }
@@ -141,20 +154,15 @@ impl FunctionIndex {
         let mut out = prefix_slots.to_vec();
         for (offset, &hash) in new_hashes.iter().enumerate() {
             let id = (prefix_fns + offset) as u32;
-            let ok = Self::probe_insert(
-                capacity,
-                id_mask,
-                id,
-                hash,
-                |i| {
-                    let off = i * 4;
-                    u32::from_le_bytes([out[off], out[off + 1], out[off + 2], out[off + 3]])
-                },
-                |i, w| {
-                    let off = i * 4;
+            let ok = Self::probe_insert(capacity, id_mask, id, hash, |i, w| {
+                let off = i * 4;
+                if u32::from_le_bytes([out[off], out[off + 1], out[off + 2], out[off + 3]]) == 0 {
                     out[off..off + 4].copy_from_slice(&w.to_le_bytes());
-                },
-            );
+                    true
+                } else {
+                    false
+                }
+            });
             if !ok {
                 return None;
             }
