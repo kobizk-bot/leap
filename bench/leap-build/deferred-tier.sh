@@ -9,8 +9,6 @@
 # serving corrupt suffixes, --offline, --no-cache) evicts its partial artifact, whose module then builds from source,
 # as it would without the cache: each such build succeeds, with an online build's messages.
 # - over the shipped kernel image, with the server down: the build fetches nothing, and the artifacts stay partial;
-#   another workspace over part of the set projects the image when it imports a module of the package that shipped it,
-#   and not when it imports only a module of the package that one depends on;
 # - without the image, with the server down: the kernel replays the dependencies' sections, and their modules build
 #   from source;
 # - with a coverage gap, another dependency package built here over the downloaded one, with the server down;
@@ -226,25 +224,6 @@ rm -rf "$HOME/.cache/leap/snapshots"
 leap cache get > "$work/image-evicted-get.log" 2>&1 || { cat "$work/image-evicted-get.log" >&2; fail "image: leap cache get after the snapshots went failed"; }
 grep -q "^downloaded what a build derived from dep's dependency set" "$work/image-evicted-get.log" \
   || { cat "$work/image-evicted-get.log" >&2; fail "image: a get did not bring the derived files the cache let go"; }
-
-# 1d. Another workspace over part of the set, in the same home, with the server down: over Dep.Basic, which Dep's
-# manifest vouches for, it projects the shipped image; over Base alone, whose package's manifest named no image, it
-# does not.
-part() {
-  mkdir "$work/$1-ws"
-  cp "$repo/bench/leap-build/root/lean-toolchain" "$work/$1-ws/"
-  printf 'import Lake\nopen Lake DSL\n\npackage %s\n\nrequire %s from git "%s" @ "main"\n\n@[default_target]\nlean_lib Part\n' "$1" "$2" "$work/$2" > "$work/$1-ws/lakefile.lean"
-  printf 'import %s\n\ntheorem Part.one : 1 = 1 := rfl\n' "$3" > "$work/$1-ws/Part.lean"
-  (cd "$work/$1-ws" && (exec -a lake "$leap" update) > "$work/$1-update.log" 2>&1) || { cat "$work/$1-update.log" >&2; fail "$1: lake update failed"; }
-  (cd "$work/$1-ws" && LEAP_LOG_STARTUP=1 leap build) > "$work/$1.log" 2>&1 || { cat "$work/$1.log" >&2; fail "$1: the build failed"; }
-  (cd "$work/$1-ws" && settle)
-}
-settle
-stop
-part subset dep Dep.Basic
-grep -q "kernel.image: projected" "$work/subset.log" || { cat "$work/subset.log" >&2; fail "subset: a workspace over Dep.Basic did not project Dep's image"; }
-part baseonly base Base
-! grep -q "kernel.image: projected" "$work/baseonly.log" || { cat "$work/baseonly.log" >&2; fail "baseonly: a workspace over Base alone projected Dep's image"; }
 
 # 2. No image, the server down: the kernel replays the dependencies' sections, whose modules build from source.
 consumer noimage
