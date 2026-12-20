@@ -264,12 +264,263 @@ mod tests {
         }
     }
 
-    /// Without `Nat.bitwise_rec_lemma`, `Nat.land`, `Nat.lor`, and `Nat.xor` do not authorize.
+    /// Without `Nat.bitwise_rec_lemma` (and with no `_proof_1`), `Nat.land`, `Nat.lor`, and `Nat.xor` do not authorize.
     #[test]
     fn missing_bitwise_rec_lemma_disables_bitwise_ops() {
         let mut input = init();
         let n = input.env.name_map()["Nat.bitwise_rec_lemma"];
         input.env.decls_mut().remove(&n);
+        assert_eq!(native(&mut input), except(&["land", "lor", "xor"]));
+    }
+
+    /// Shift de Bruijn indices `>= cutoff` up by 1.
+    fn lift_bounds(t: &mut Terms, e: Expr, cutoff: u32) -> Expr {
+        match t.view_node(e) {
+            crate::term::NodeView::Bound(i) if i >= cutoff => t.node(Node::Bound(i + 1)),
+            crate::term::NodeView::App(f, a) => {
+                let f = lift_bounds(t, f, cutoff);
+                let a = lift_bounds(t, a, cutoff);
+                t.node(Node::App(f, a))
+            }
+            crate::term::NodeView::Lam(d, b) => {
+                let d = lift_bounds(t, d, cutoff);
+                let b = lift_bounds(t, b, cutoff + 1);
+                t.node(Node::Lam(d, b))
+            }
+            crate::term::NodeView::Pi(d, b) => {
+                let d = lift_bounds(t, d, cutoff);
+                let b = lift_bounds(t, b, cutoff + 1);
+                t.node(Node::Pi(d, b))
+            }
+            crate::term::NodeView::Let(ty, v, b) => {
+                let ty = lift_bounds(t, ty, cutoff);
+                let v = lift_bounds(t, v, cutoff);
+                let b = lift_bounds(t, b, cutoff + 1);
+                t.node(Node::Let(ty, v, b))
+            }
+            crate::term::NodeView::Proj(n, i, s) => {
+                let s = lift_bounds(t, s, cutoff);
+                t.node(Node::Proj(n, i, s))
+            }
+            _ => e,
+        }
+    }
+
+    /// Rewrite every `rec_lemma n h` application to `proof_1 n m h` inside `e`.
+    fn rewrite_rec_lemma_to_unary_proof(
+        t: &mut Terms,
+        e: Expr,
+        rec_lemma: Name,
+        proof_1: Name,
+        replaced: &mut usize,
+    ) -> Expr {
+        match t.view_node(e) {
+            crate::term::NodeView::App(f, h) => {
+                if let crate::term::NodeView::App(head, n) = t.view_node(f) {
+                    if let crate::term::NodeView::Const(c, _) = t.view_node(head) {
+                        if c == rec_lemma {
+                            let m = match t.view_node(n) {
+                                crate::term::NodeView::Proj(psigma, 0, s) => t.node(Node::Proj(psigma, 1, s)),
+                                crate::term::NodeView::Bound(k) => t.node(Node::Bound(k - 1)),
+                                other => panic!("unexpected n expression in bitwise_rec_lemma app: {other:?}"),
+                            };
+                            *replaced += 1;
+                            let pc = t.constant(proof_1, &[]);
+                            return t.apps(pc, &[n, m, h]);
+                        }
+                    }
+                }
+                let f = rewrite_rec_lemma_to_unary_proof(t, f, rec_lemma, proof_1, replaced);
+                let h = rewrite_rec_lemma_to_unary_proof(t, h, rec_lemma, proof_1, replaced);
+                t.node(Node::App(f, h))
+            }
+            crate::term::NodeView::Lam(d, b) => {
+                let d = rewrite_rec_lemma_to_unary_proof(t, d, rec_lemma, proof_1, replaced);
+                let b = rewrite_rec_lemma_to_unary_proof(t, b, rec_lemma, proof_1, replaced);
+                t.node(Node::Lam(d, b))
+            }
+            crate::term::NodeView::Pi(d, b) => {
+                let d = rewrite_rec_lemma_to_unary_proof(t, d, rec_lemma, proof_1, replaced);
+                let b = rewrite_rec_lemma_to_unary_proof(t, b, rec_lemma, proof_1, replaced);
+                t.node(Node::Pi(d, b))
+            }
+            crate::term::NodeView::Let(ty, v, b) => {
+                let ty = rewrite_rec_lemma_to_unary_proof(t, ty, rec_lemma, proof_1, replaced);
+                let v = rewrite_rec_lemma_to_unary_proof(t, v, rec_lemma, proof_1, replaced);
+                let b = rewrite_rec_lemma_to_unary_proof(t, b, rec_lemma, proof_1, replaced);
+                t.node(Node::Let(ty, v, b))
+            }
+            crate::term::NodeView::Proj(n, i, s) => {
+                let s = rewrite_rec_lemma_to_unary_proof(t, s, rec_lemma, proof_1, replaced);
+                t.node(Node::Proj(n, i, s))
+            }
+            _ => e,
+        }
+    }
+
+    /// Build a Lean 4.36-shaped bitwise environment from `init()` where `Nat.bitwise._unary` applies a private
+    /// 3-argument `Nat.bitwise._unary._proof_1 n m h` instead of 2-argument `Nat.bitwise_rec_lemma n h`.
+    fn unary_proof_init() -> (Input, Name) {
+        let mut input = init();
+        let rec_lemma = input.env.name_map()["Nat.bitwise_rec_lemma"];
+        let rec_ty = input.env.decls()[&rec_lemma].ty;
+        let crate::term::NodeView::Pi(n_ty, rest) = input.t.view_node(rec_ty) else { panic!() };
+        let crate::term::NodeView::Pi(h_ty, ret) = input.t.view_node(rest) else { panic!() };
+        let h_ty_lifted = lift_bounds(&mut input.t, h_ty, 0);
+        let ret_lifted = lift_bounds(&mut input.t, ret, 1);
+        let inner = input.t.node(Node::Pi(h_ty_lifted, ret_lifted));
+        let over_m = input.t.node(Node::Pi(n_ty, inner));
+        let proof_ty = input.t.node(Node::Pi(n_ty, over_m));
+        let mut proof_1 = 0;
+        for part in ["_private", "Init", "Data", "Nat", "Bitwise", "0", "Nat", "bitwise", "_unary", "_proof_1"] {
+            proof_1 = match part.parse::<u32>() {
+                Ok(k) => input.env.num_name(proof_1, k.into()),
+                Err(_) => input.env.str_name(proof_1, part),
+            };
+        }
+        input.env.decls_mut().insert(
+            proof_1,
+            Arc::new(crate::env::Decl {
+                name: proof_1,
+                params: vec![],
+                ty: proof_ty,
+                kind: Kind::Axiom,
+                unsafe_: false,
+                partial: false,
+                identity: None,
+            }),
+        );
+        let mut replaced = 0;
+        replace(&mut input, "Nat.bitwise._unary", |t, d| {
+            let Kind::Definition { value, hints } = d.kind else { panic!() };
+            let value = rewrite_rec_lemma_to_unary_proof(t, value, rec_lemma, proof_1, &mut replaced);
+            d.kind = Kind::Definition { value, hints };
+        });
+        assert_eq!(replaced, 1, "expected one Nat.bitwise_rec_lemma call in Nat.bitwise._unary");
+        (input, proof_1)
+    }
+
+    /// Lean 4.36's 3-argument `Nat.bitwise._unary._proof_1` authorizes `Nat.land`, `Nat.lor`, and `Nat.xor`
+    /// unconditionally (with or without `Nat.bitwise_rec_lemma` in the environment), and declines when `_proof_1` is
+    /// missing, mistyped, or has the wrong arity.
+    #[test]
+    fn bitwise_authorizes_via_three_argument_unary_proof() {
+        let (mut input, proof_1) = unary_proof_init();
+        // Even with `Nat.bitwise_rec_lemma` still in the environment (outside the definition closure),
+        // `Nat.land`, `Nat.lor`, and `Nat.xor` authorize via `_proof_1`.
+        assert_eq!(native(&mut input), OPERATIONS);
+        // Removing `Nat.bitwise_rec_lemma` leaves `_proof_1` alone and keeps 3-argument authorization intact.
+        let rec_lemma = input.env.name_map()["Nat.bitwise_rec_lemma"];
+        input.env.decls_mut().remove(&rec_lemma);
+        assert_eq!(native(&mut input), OPERATIONS);
+        // Wrong arity on `_proof_1` (2 arguments instead of 3) disables bitwise ops.
+        let mut wrong_arity = unary_proof_init();
+        let rec_ty = wrong_arity.0.env.decls()[&wrong_arity.0.env.name_map()["Nat.bitwise_rec_lemma"]].ty;
+        let mut decl = (*wrong_arity.0.env.decls()[&wrong_arity.1]).clone();
+        decl.ty = rec_ty;
+        wrong_arity.0.env.decls_mut().insert(wrong_arity.1, Arc::new(decl));
+        assert_eq!(native(&mut wrong_arity.0), except(&["land", "lor", "xor"]));
+        // Mistyping `_proof_1` (3 arguments, wrong conclusion) disables bitwise ops.
+        let mut decl = (*input.env.decls()[&proof_1]).clone();
+        let crate::term::NodeView::Pi(n_ty, rest1) = input.t.view_node(decl.ty) else { panic!() };
+        let crate::term::NodeView::Pi(m_ty, rest2) = input.t.view_node(rest1) else { panic!() };
+        let crate::term::NodeView::Pi(h_ty, _) = input.t.view_node(rest2) else { panic!() };
+        let inner = input.t.node(Node::Pi(h_ty, n_ty));
+        let over_m = input.t.node(Node::Pi(m_ty, inner));
+        decl.ty = input.t.node(Node::Pi(n_ty, over_m));
+        input.env.decls_mut().insert(proof_1, Arc::new(decl));
+        assert_eq!(native(&mut input), except(&["land", "lor", "xor"]));
+        // Removing `_proof_1` too (neither lemma present) disables bitwise ops.
+        input.env.decls_mut().remove(&proof_1);
+        assert_eq!(native(&mut input), except(&["land", "lor", "xor"]));
+    }
+
+    /// Wrong arity on `Nat.bitwise_rec_lemma` (3 arguments instead of 2) fails closed and disables bitwise ops.
+    #[test]
+    fn wrong_arity_bitwise_rec_lemma_disables_bitwise_ops() {
+        let mut input = init();
+        replace(&mut input, "Nat.bitwise_rec_lemma", |t, d| {
+            let crate::term::NodeView::Pi(n_ty, rest) = t.view_node(d.ty) else { panic!() };
+            let crate::term::NodeView::Pi(h_ty, ret) = t.view_node(rest) else { panic!() };
+            let h_ty_lifted = lift_bounds(t, h_ty, 0);
+            let ret_lifted = lift_bounds(t, ret, 1);
+            let inner = t.node(Node::Pi(h_ty_lifted, ret_lifted));
+            let over_m = t.node(Node::Pi(n_ty, inner));
+            d.ty = t.node(Node::Pi(n_ty, over_m));
+        });
+        assert_eq!(native(&mut input), except(&["land", "lor", "xor"]));
+    }
+
+    /// When both `Nat.bitwise_rec_lemma` and `_proof_1` are reachable in the definition closure, `Verifier::bitwise`
+    /// deterministically selects `Nat.bitwise_rec_lemma`: it authorizes when `Nat.bitwise_rec_lemma` is well-typed
+    /// (even if `_proof_1` is also in the closure) and fails closed if `Nat.bitwise_rec_lemma` is malformed (no retry
+    /// on `_proof_1`).
+    #[test]
+    fn both_bitwise_lemmas_in_closure_selects_rec_lemma_deterministically() {
+        // Positive control: 4.37 `init()` with a dead `let` pulling a `_proof_1` into the closure still authorizes via
+        // `Nat.bitwise_rec_lemma`.
+        let (mut ok_input, ok_proof_1) = {
+            let mut input = init();
+            let rec_lemma = input.env.name_map()["Nat.bitwise_rec_lemma"];
+            let rec_ty = input.env.decls()[&rec_lemma].ty;
+            let mut proof_1 = 0;
+            for part in ["_private", "Init", "Data", "Nat", "Bitwise", "0", "Nat", "bitwise", "_unary", "_proof_1"] {
+                proof_1 = match part.parse::<u32>() {
+                    Ok(k) => input.env.num_name(proof_1, k.into()),
+                    Err(_) => input.env.str_name(proof_1, part),
+                };
+            }
+            input.env.decls_mut().insert(
+                proof_1,
+                Arc::new(crate::env::Decl {
+                    name: proof_1,
+                    params: vec![],
+                    ty: rec_ty,
+                    kind: Kind::Axiom,
+                    unsafe_: false,
+                    partial: false,
+                    identity: None,
+                }),
+            );
+            replace(&mut input, "Nat.bitwise._unary", |t, d| {
+                let Kind::Definition { value, hints } = d.kind else { panic!() };
+                let crate::term::NodeView::Lam(dom, body) = t.view_node(value) else { panic!() };
+                let crate::term::NodeView::App(head, g) = t.view_node(body) else { panic!() };
+                let p1_c = t.constant(proof_1, &[]);
+                let g_lifted = lift_bounds(t, g, 0);
+                let wrapped_g = t.node(Node::Let(rec_ty, p1_c, g_lifted));
+                let new_body = t.node(Node::App(head, wrapped_g));
+                let new_value = t.node(Node::Lam(dom, new_body));
+                d.kind = Kind::Definition { value: new_value, hints };
+            });
+            (input, proof_1)
+        };
+        assert!(ok_input.env.decls().contains_key(&ok_proof_1));
+        assert_eq!(native(&mut ok_input), OPERATIONS);
+
+        // Fail-closed control: valid 3-arg `_proof_1` in `Nat.bitwise._unary`, plus a malformed `Nat.bitwise_rec_lemma`
+        // pulled into the closure via a dead `let` — `Nat.bitwise_rec_lemma` is chosen first and declines with no retry.
+        let (mut input, _proof_1) = unary_proof_init();
+        let rec_lemma = input.env.name_map()["Nat.bitwise_rec_lemma"];
+        // Malform `Nat.bitwise_rec_lemma` to return `Nat`.
+        replace(&mut input, "Nat.bitwise_rec_lemma", |t, d| {
+            let crate::term::NodeView::Pi(n_ty, rest) = t.view_node(d.ty) else { panic!() };
+            let crate::term::NodeView::Pi(h_ty, _) = t.view_node(rest) else { panic!() };
+            let inner = t.node(Node::Pi(h_ty, n_ty));
+            d.ty = t.node(Node::Pi(n_ty, inner));
+        });
+        let bad_ty = input.env.decls()[&rec_lemma].ty;
+        replace(&mut input, "Nat.bitwise._unary", |t, d| {
+            let Kind::Definition { value, hints } = d.kind else { panic!() };
+            let crate::term::NodeView::Lam(dom, body) = t.view_node(value) else { panic!() };
+            let crate::term::NodeView::App(head, g) = t.view_node(body) else { panic!() };
+            let rec_c = t.constant(rec_lemma, &[]);
+            let g_lifted = lift_bounds(t, g, 0);
+            let wrapped_g = t.node(Node::Let(bad_ty, rec_c, g_lifted));
+            let new_body = t.node(Node::App(head, wrapped_g));
+            let new_value = t.node(Node::Lam(dom, new_body));
+            d.kind = Kind::Definition { value: new_value, hints };
+        });
         assert_eq!(native(&mut input), except(&["land", "lor", "xor"]));
     }
 

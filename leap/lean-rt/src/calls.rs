@@ -3447,6 +3447,24 @@ pub fn name_set_of_array<H: Host>(rt: &mut Rt<H>, l: Ref<'_, Array<Name>>) -> R<
     rt.call_stub(572, (l, ))
 }
 
+/// `Leap.extendLibraryTree : {α : Type} → Option (Lean.Meta.LazyDiscrTree (Prod Nat α)) → Array (Prod Nat (Lean.Meta.LazyDiscrTree.PreDiscrTree α)) → Lean.Meta.LazyDiscrTree (Prod Nat α)`
+#[inline(always)]
+pub fn extend_library_tree<H: Host>(rt: &mut Rt<H>, field0: Erased, base: Obj<Opt<LazyDiscrTree<Prod<Nat, Any>>>>, extra: Ref<'_, Array<Prod<Nat, LazyPreDiscrTree<Any>>>>) -> R<Obj<LazyDiscrTree<Prod<Nat, Any>>>> {
+    rt.call_stub(573, (field0, base, extra, ))
+}
+
+/// `Lean.Meta.LibrarySearch.libSearchFindDecls : Lean.Expr → Lean.Meta.MetaM (Array (Prod Lean.Name Lean.Meta.LibrarySearch.DeclMod))`
+#[inline(always)]
+pub fn library_search_find_decls<H: Host>(rt: &mut Rt<H>, ty: Obj<Expr>, a: Ref<'_, MetaContext>, a2: Ref<'_, StRef<MetaState>>, a3: Ref<'_, CoreContext>, a4: Ref<'_, StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, Array<Prod<Name, Any>>>>> {
+    rt.call_stub(574, (ty, a, a2, a3, a4, field5, ))
+}
+
+/// `Leap.logLibraryFailures : Array Lean.Meta.LazyDiscrTree.ImportFailure → Lean.Meta.MetaM Unit`
+#[inline(always)]
+pub fn log_library_failures<H: Host>(rt: &mut Rt<H>, failures: Ref<'_, Array<LazyImportFailure>>, a: Ref<'_, MetaContext>, a2: Ref<'_, StRef<MetaState>>, a3: Ref<'_, CoreContext>, a4: Ref<'_, StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+    rt.call_stub(575, (failures, a, a2, a3, a4, field5, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -4022,4 +4040,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.scopeExposes", Sig { params: &[<Obj<CommandScope> as Param>::PASS], result: <bool as Param>::PASS }),
     ("_private.Lean.Meta.Tactic.Simp.Main.0.Lean.Meta.Simp.recordSimpUses", Sig { params: &[<Ref<'static, MetaSimpState> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Lean.NameSet.ofArray", Sig { params: &[<Ref<'static, Array<Name>> as Param>::PASS], result: <Obj<TreeImpl<Name, Any>> as Param>::PASS }),
+    ("Leap.extendLibraryTree", Sig { params: &[<Erased as Param>::PASS, <Obj<Opt<LazyDiscrTree<Prod<Nat, Any>>>> as Param>::PASS, <Ref<'static, Array<Prod<Nat, LazyPreDiscrTree<Any>>>> as Param>::PASS], result: <Obj<LazyDiscrTree<Prod<Nat, Any>>> as Param>::PASS }),
+    ("Lean.Meta.LibrarySearch.libSearchFindDecls", Sig { params: &[<Obj<Expr> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Prod<Name, Any>>>> as Param>::PASS }),
+    ("Leap.logLibraryFailures", Sig { params: &[<Ref<'static, Array<LazyImportFailure>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
 ];

@@ -15,6 +15,7 @@
 # reason: the borrowed Syntax.find? search examines one Syntax node at a time without the term traversal cache (lab/ideas/heartbeats.md, rules 2–4).
 # reason: the whitespace transforms in Lean.Elab.Tactic.GuardMsgs visit each input character once, including a marker they remove (lab/ideas/heartbeats.md, rules 2–4).
 # reason: a fold of constants over a mapped expression visits one node per traversal-cache probe, including hits, as for a traversal of an interned expression (lab/ideas/heartbeats.md, rules 3 and 4).
+# reason: rule 5 of lab/ideas/heartbeats.md assigns LazyDiscrTree construction from imported constants to the import, as in Lean's createImportedDiscrTree tasks. Local entries, query selection, key extraction and matching stay with the command.
 # reason: the frontend formats trace.Elab.info after the command sample, when Lean.Language.Lean reports the finished info tree. In-command traces and diagnostics still count toward elaboration (lab/ideas/heartbeats.md, G2).
 leap/lean-native/src/emit.rs	alloc_ctor	native	58c1844ae1764170	1
 leap/lean-rt/src/externs.rs	table	read		1
