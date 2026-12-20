@@ -17499,7 +17499,7 @@ mod import_tests {
         let cap: usize = 2 + 2 + 3;
         let num_buckets = ((cap * 4) / 3).next_power_of_two();
         let mask = num_buckets - 1;
-        let mut fresh_b = Obj::array_of((0..num_buckets).map(|_| Obj::<lean::AssocList<lean::Name, Any>>::nil()));
+        let mut fresh_b = vec![Obj::<lean::AssocList<lean::Name, Any>>::nil(); num_buckets];
         let mut fresh_sz = 0usize;
         assert!(fold_namespace_entries(
             &mut fresh_b,
@@ -17511,14 +17511,21 @@ mod import_tests {
         let fresh_smap = finish_namespaces_smap(fresh_sz, fresh_b);
 
         // Prefix fold [(m1, 0), (m2, 1)] cloned and extended with [(m3, 0)] must be structurally identical.
-        let mut pref_b = Obj::array_of((0..num_buckets).map(|_| Obj::<lean::AssocList<lean::Name, Any>>::nil()));
+        let mut pref_b = vec![Obj::<lean::AssocList<lean::Name, Any>>::nil(); num_buckets];
         let mut pref_sz = 0usize;
         assert!(fold_namespace_entries(&mut pref_b, &mut pref_sz, mask, &[(m1.borrow(), 0), (m2.borrow(), 1)]));
         let pref_smap = finish_namespaces_smap(pref_sz, pref_b);
-        let mut ext_b = Obj::array_of(pref_smap.borrow().field1().buckets().iter().map(|x| x.to_owned()));
+        let mut ext_b: Vec<_> = pref_smap.borrow().field1().buckets().iter().map(|x| x.to_owned()).collect();
         let mut ext_sz = pref_sz;
         assert!(fold_namespace_entries(&mut ext_b, &mut ext_sz, mask, &[(m3.borrow(), 0)]));
         let ext_smap = finish_namespaces_smap(ext_sz, ext_b);
+
+        // Upgrading a `.private` entry (`NsA`) to `.public` on a cloned prefix must copy on write and
+        // leave `pref_smap` untouched (`NsA` stays private `0` in `pref_smap`).
+        let mut upg_b: Vec<_> = pref_smap.borrow().field1().buckets().iter().map(|x| x.to_owned()).collect();
+        let mut upg_sz = pref_sz;
+        assert!(fold_namespace_entries(&mut upg_b, &mut upg_sz, mask, &[(m1.borrow(), 1)]));
+        let upg_smap = finish_namespaces_smap(upg_sz, upg_b);
 
         assert_eq!(ext_sz, fresh_sz);
         for idx in 0..num_buckets {
@@ -17536,11 +17543,17 @@ mod import_tests {
         assert_eq!(lookup(b.borrow()), Some(1));
         assert_eq!(lookup(c.borrow()), Some(1));
         assert_eq!(lookup(d.borrow()), Some(0));
-        // Prefix snapshot itself was not mutated by extending `ext_b`.
+        // Prefix snapshot itself was not mutated by extending `ext_b` or upgrading `upg_b`.
         let pref_lookup = |n: Ref<'_, lean::Name>| -> Option<usize> {
             let bkt = pref_smap.borrow().field1().buckets().get(bucket_of(n, mask)).unwrap();
             collect_bucket(bkt).into_iter().find(|(k, _)| k == &name_text(n.erase())).map(|(_, v)| v)
         };
+        let upg_lookup = |n: Ref<'_, lean::Name>| -> Option<usize> {
+            let bkt = upg_smap.borrow().field1().buckets().get(bucket_of(n, mask)).unwrap();
+            collect_bucket(bkt).into_iter().find(|(k, _)| k == &name_text(n.erase())).map(|(_, v)| v)
+        };
+        assert_eq!(pref_lookup(a.borrow()), Some(0));
+        assert_eq!(upg_lookup(a.borrow()), Some(1));
         assert_eq!(pref_lookup(d.borrow()), None);
     }
 
