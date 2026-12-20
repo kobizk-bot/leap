@@ -478,6 +478,7 @@ struct ParsedPkgCfg {
     deps: Vec<ParsedDep>,
     rel_config_file: String,
     lake_opts: Vec<(String, String)>,
+    standalone_safe: bool,
 }
 
 impl ParsedPkgCfg {
@@ -1007,6 +1008,7 @@ fn parse_pkg_toml(
         deps,
         rel_config_file: String::new(),
         lake_opts: Vec::new(),
+        standalone_safe: true,
     })
 }
 
@@ -1420,6 +1422,7 @@ fn cached_pkg_to_parsed(
         deps,
         rel_config_file: String::new(),
         lake_opts: Vec::new(),
+        standalone_safe: true,
     })
 }
 
@@ -1810,7 +1813,19 @@ fn load_pkg_config(
         }
         ConfigFile::Lean(path) => {
             let bytes = read_observed_bytes(obs, &path)?;
-            let parsed = lookup_lean_pkg_config(obs, toolchain_key, pkg_dir.clone(), &bytes, lake_opts, ws_idx, assigned_name)?;
+            let mut parsed = lookup_lean_pkg_config(obs, toolchain_key, pkg_dir.clone(), &bytes, lake_opts, ws_idx, assigned_name)?;
+            if ws_idx > 0 {
+                let text = std::str::from_utf8(&bytes).unwrap_or("");
+                const WORKSPACE_TOKENS: &[&str] = &[
+                    "getRootPackage",
+                    "getWorkspace",
+                    "findPackage",
+                    "Workspace",
+                    ".scope",
+                    ".remoteUrl",
+                ];
+                parsed.standalone_safe = !WORKSPACE_TOKENS.iter().any(|tok| text.contains(tok));
+            }
             (path, parsed)
         }
     };
@@ -2322,7 +2337,7 @@ pub fn resolve_workspace(
         let pkg_dir_str = pkg.dir.to_string_lossy().into_owned();
         let pkg_src_dir = pkg.full_src_dir();
 
-        let standalone = (pkg.deps.is_empty() && pkg.orig_name == pkg.base_name && !pkg.bootstrap).then(|| {
+        let standalone = (pkg.deps.is_empty() && pkg.orig_name == pkg.base_name && !pkg.bootstrap && pkg.standalone_safe).then(|| {
             crate::build::plan::StandaloneNativePkg {
                 dir: pkg.dir.clone(),
                 rel_config_file: pkg.rel_config_file.clone(),
