@@ -1,5 +1,6 @@
 import CompPoly.Data.Bytes.Bias
-import Lean
+import Lean.Elab.Command
+import Lean.Meta.MethodSpecs
 
 #check @instBEqBranchTag.beq_spec
 example : (BranchTag.left 1 == .right) = false := by simp only [reduceBEq]
