@@ -2361,6 +2361,26 @@ fn disk_full_in_raw_header_cleans_up_the_cli_directory() {
     assert!(!std::fs::read_dir(&temp).unwrap().any(|e| e.unwrap().file_name().as_encoded_bytes().starts_with(b"leap-raw-header-")));
 }
 
+/// Exercise the template protocol with the same eviction file and socket name the watchdog uses.
+#[test]
+fn lsp_template_reports_startup_failures() {
+    let project = Project::temporary("Example");
+    let dir = &project.0;
+    let shim = dir.join("faults.so");
+    compile_enospc_shim(&shim);
+    let set = serde_json::to_string(&toolchain_set()).unwrap();
+    let watchdog = std::process::id();
+    let template = format!(r#"{{"spec":{{"set_dir":{set},"base":{{"Excluding":[]}},"roots":["Init"],"build_modules":[],"natives":{{}},"precompiled":[]}},"toolchain":{set},"src_search_path":null,"watchdog":{watchdog}}}"#);
+    let key = blake3::hash(template.as_bytes());
+    let socket = format!("leap-lsp-template-{watchdog}-{}", &key.to_hex()[..32]);
+    let mut cmd = Command::new("python3");
+    cmd.arg("tests/fixtures/template_failures.py").arg(env!("CARGO_BIN_EXE_leap-elab")).arg(template).arg(socket)
+        .env("HOME", dir).env("LEAP_TOOLCHAIN", toolchain_set()).env("LEAP_NATIVE", "off").env("LEAP_NO_INSTR", "1")
+        .env_remove("LEAP_BUILD_ERROR_SOCKET").env_remove("LEAP_RUN_CACHE_DIR");
+    let output = run_fixture_command(&mut cmd);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
 /// A warm build cannot rely on its own output files to tell the caller it ran out of space.
 #[test]
 fn disk_full_skips_cache_writes_and_stops_on_required_output() {
