@@ -196,28 +196,45 @@ impl Version {
     }
 }
 
+#[derive(Debug)]
+pub(crate) enum Decline {
+    Capture(String),
+    Retired(String),
+    Unexpected(String),
+}
+
+impl std::fmt::Display for Decline {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Capture(reason) => write!(f, "capture refused: {reason}"),
+            Self::Retired(reason) => write!(f, "reader retired: {reason}"),
+            Self::Unexpected(reason) => write!(f, "reader failed: {reason}"),
+        }
+    }
+}
+
 /// Every job reports the effects observed while evaluating its version,
 /// including jobs whose Lean computation failed.
-pub(super) struct Reply<T>(Ticket<(Observations, Result<T, String>)>);
+pub(super) struct Reply<T>(Ticket<(Observations, Result<T, Decline>)>);
 
 impl<T> Reply<T> {
     pub(super) fn ready(&mut self) -> bool { self.0.ready() }
 
-    pub(super) fn finish(self, e: &mut Elab<NativeMeta>) -> Result<T, String> {
+    pub(super) fn finish(self, e: &mut Elab<NativeMeta>) -> Result<T, Decline> {
         let mut ticket = self.0;
         let parked = !ticket.ready();
         if parked {
-            let mut layer = Meta::<NativeMeta>::enter(e).ok_or("no command runtime")?;
+            let mut layer = Meta::<NativeMeta>::enter(e).ok_or_else(|| Decline::Unexpected("no command runtime".into()))?;
             layer.rt.tasks.set_active(false);
         }
         let finished = ticket.wait();
         if parked {
-            let mut layer = Meta::<NativeMeta>::enter(e).ok_or("no command runtime")?;
+            let mut layer = Meta::<NativeMeta>::enter(e).ok_or_else(|| Decline::Unexpected("no command runtime".into()))?;
             layer.rt.tasks.set_active(true);
         }
-        let (observations, result) = finished?;
+        let (observations, result) = finished.map_err(Decline::Unexpected)?;
         let result = result?;
-        let mut layer = Meta::<NativeMeta>::enter(e).ok_or("no command runtime")?;
+        let mut layer = Meta::<NativeMeta>::enter(e).ok_or_else(|| Decline::Unexpected("no command runtime".into()))?;
         observations.merge(&mut layer.rt);
         Ok(result)
     }
@@ -226,12 +243,12 @@ impl<T> Reply<T> {
 impl Lane {
     pub(crate) fn retired(&self) -> bool { self.shared_refs.retired() }
 
-    pub(crate) fn start(e: &mut Elab<NativeMeta>) -> Result<Self, String> {
-        let runtime = CommandRuntime::capture(e)?;
+    pub(crate) fn start(e: &mut Elab<NativeMeta>) -> Result<Self, Decline> {
+        let runtime = CommandRuntime::capture(e).map_err(Decline::Capture)?;
         let shared_refs = runtime.shared_refs();
         let (source, setup) = {
-            let layer = Meta::<NativeMeta>::enter(e).ok_or("no command runtime")?;
-            (Source::capture(&layer.rt)?, layer.rt.host.file_setup.as_ref().map(|(s, _)| s.clone()))
+            let layer = Meta::<NativeMeta>::enter(e).ok_or_else(|| Decline::Unexpected("no command runtime".into()))?;
+            (Source::capture(&layer.rt).map_err(Decline::Capture)?, layer.rt.host.file_setup.as_ref().map(|(s, _)| s.clone()))
         };
         let file = File {
             module: e.module, module_file: e.module_file,
@@ -239,19 +256,19 @@ impl Lane {
             project_options: e.project_options.clone(), setup, kinds: e.k.clone(),
         };
         {
-            let mut layer = Meta::<NativeMeta>::enter(e).ok_or("no command runtime")?;
+            let mut layer = Meta::<NativeMeta>::enter(e).ok_or_else(|| Decline::Unexpected("no command runtime".into()))?;
             layer.rt.tasks.set_active(false);
         }
         let started = CommandWorker::start_native(runtime, move || Reader {
             file, engine: Default::default(),
         });
         {
-            let mut layer = Meta::<NativeMeta>::enter(e).ok_or("no command runtime")?;
+            let mut layer = Meta::<NativeMeta>::enter(e).ok_or_else(|| Decline::Unexpected("no command runtime".into()))?;
             layer.rt.tasks.set_active(true);
         }
-        let worker = started?;
+        let worker = started.map_err(Decline::Unexpected)?;
         {
-            let mut layer = Meta::<NativeMeta>::enter(e).ok_or("no command runtime")?;
+            let mut layer = Meta::<NativeMeta>::enter(e).ok_or_else(|| Decline::Unexpected("no command runtime".into()))?;
             layer.rt.set_shared_refs(Arc::clone(&shared_refs), lean_rt::interp::SharedRefRole::Owner);
         }
         Ok(Self { worker: Some(worker), shared_refs })
@@ -262,9 +279,10 @@ impl Lane {
         rt: &mut lean_rt::interp::Rt<MetaHost<C>>,
         input: Version,
         work: impl FnOnce(&mut Elab<NativeMeta>, Vec<Obj>) -> Result<T, String> + Send + 'static,
-    ) -> Result<Reply<T>, String> {
-        input.register_local_initialized(rt)?;
-        self.worker.as_ref().expect("live command reader").submit(move |reader| reader.run(input, work)).map(Reply)
+    ) -> Result<Reply<T>, Decline> {
+        input.register_local_initialized(rt).map_err(Decline::Capture)?;
+        self.worker.as_ref().expect("live command reader").submit(move |reader| reader.run(input, work))
+            .map(Reply).map_err(Decline::Unexpected)
     }
 }
 
@@ -285,14 +303,14 @@ impl Reader {
         &mut self,
         input: Version,
         work: impl FnOnce(&mut Elab<NativeMeta>, Vec<Obj>) -> Result<T, String>,
-    ) -> (Observations, Result<T, String>) {
+    ) -> (Observations, Result<T, Decline>) {
         let job = {
             let mut layer = Meta::<NativeMeta>::enter_alone().expect("reader runtime");
             layer.rt.tasks.set_active(true);
             let (state, _) = layer.rt.shared_ref_state().expect("command reader gate");
             let Some(job) = state.begin_job() else {
                 layer.rt.tasks.set_active(false);
-                return (Observations::default(), Err("command reader retired".into()));
+                return (Observations::default(), Err(Decline::Retired("command reader retired".into())));
             };
             job
         };
@@ -351,11 +369,15 @@ impl Reader {
         {
             let mut layer = Meta::<NativeMeta>::enter_alone().expect("reader runtime");
             let (state, _) = layer.rt.shared_ref_state().expect("command reader gate");
-            if state.retired() { output = Err("initialized references changed during the reader job".into()); }
+            let retired = state.retired();
+            if retired { output = Err("initialized references changed during the reader job".into()); }
+            let output = output.map_err(|reason| {
+                if retired { Decline::Retired(reason) } else { Decline::Unexpected(reason) }
+            });
             job.finish(output.is_ok());
             layer.rt.tasks.set_active(false);
+            return (observations, output);
         }
-        (observations, output)
     }
 }
 

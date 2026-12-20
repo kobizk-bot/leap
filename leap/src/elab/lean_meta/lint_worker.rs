@@ -20,6 +20,8 @@ type Runtime = Rt<MetaHost<Native>>;
 type Result<T> = std::result::Result<T, String>;
 type Cell = Obj<StRef<Any>>;
 
+pub(crate) use command_runtime::Decline;
+
 /// The worker needs the current message log and the snapshot tasks before
 /// the linter adds its own tasks. A pending kernel failure stays with the
 /// owner, whose declaration slots determine where its messages go.
@@ -144,22 +146,22 @@ pub(crate) struct Reply {
 impl Reply {
     pub(crate) fn ready(&mut self) -> bool { self.result.ready() }
 
-    pub(crate) fn finish(self, e: &mut Elab<Native>) -> Result<RenderedLog> {
+    pub(crate) fn finish(self, e: &mut Elab<Native>) -> std::result::Result<RenderedLog, Decline> {
         let output = self.result.finish(e)?;
-        let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
+        let mut layer = Meta::<Native>::enter(e).ok_or_else(|| Decline::Unexpected("no command runtime".into()))?;
         let rt = &mut layer.rt;
-        let commands = cell(rt, 0)?;
-        let quality = cell(rt, 2)?;
+        let commands = cell(rt, 0).map_err(Decline::Unexpected)?;
+        let quality = cell(rt, 2).map_err(Decline::Unexpected)?;
         let owner = rt.tasks.owner_id();
-        append(rt, &commands, std::iter::once(self.info.stx.erase()))?;
-        append(rt, &quality, output.quality.as_slice().iter().map(|v| Obj::completed_task(v.clone(), owner)))?;
+        append(rt, &commands, std::iter::once(self.info.stx.erase())).map_err(Decline::Unexpected)?;
+        append(rt, &quality, output.quality.as_slice().iter().map(|v| Obj::completed_task(v.clone(), owner))).map_err(Decline::Unexpected)?;
         Ok(output.log)
     }
 }
 
 impl Input {
-    pub(crate) fn submit(self, e: &mut Elab<Native>, lane: &Lane, pending: PendingCommandLint) -> Result<Reply> {
-        let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
+    pub(crate) fn submit(self, e: &mut Elab<Native>, lane: &Lane, pending: PendingCommandLint) -> std::result::Result<Reply, Decline> {
+        let mut layer = Meta::<Native>::enter(e).ok_or_else(|| Decline::Unexpected("no command runtime".into()))?;
         let info = pending.info;
         let frame = pending.frame;
         let result = lane.submit(&mut layer.rt, self.version, move |e, values| {
@@ -179,7 +181,7 @@ impl Input {
             drop(values);
             let (log, extra) = e.run_deferred_lint(pending, vec![], false).map_err(|x| e.failure_text(x))?;
             Output::finish(e, log, extra)
-        }).map_err(|reason| format!("linter reader: {reason}"))?;
+        })?;
         Ok(Reply { info, result })
     }
 }

@@ -3760,10 +3760,8 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         Ok("sync" | "defer") => false,
         _ => super::recovery::command_reader_available(),
     };
-    let mut lints = LintResults {
-        trace: matches!(lint_mode.as_deref(), Ok("worker")),
-        ..Default::default()
-    };
+    let mut lints = LintResults::default();
+    lints.trace = matches!(lint_mode.as_deref(), Ok("worker"));
     let mut last_prepared = None;
     let mut line_pos: usize = 0;
     let mut line_num: usize = 1;
@@ -3863,7 +3861,13 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     // A runtime-local resource keeps this command on the owner.
                     let input = lint_worker::Input::capture(e, &pending.lint);
                     lints.admission.published(input.is_ok());
-                    if let Ok(input) = input { pending.target = LintTarget::Reader(input); }
+                    match input {
+                        Ok(input) => pending.target = LintTarget::Reader(input),
+                        Err(reason) => {
+                            lints.refused_capture += 1;
+                            if lints.trace { eprintln!("linter reader declined: capture refused: {reason}"); }
+                        }
+                    }
                 }
             }
             flush_pending_lint!(barrier);
@@ -4399,6 +4403,11 @@ struct LintResults {
     unavailable_reason: Option<String>,
     lane: Option<std::rc::Rc<Lane>>,
     running: std::collections::VecDeque<RunningLint>,
+    completed_reader: usize,
+    refused_capture: usize,
+    retired_reader: usize,
+    failed_reader: usize,
+    start_decline: Option<lint_worker::Decline>,
 }
 
 struct RunningLint {
@@ -4408,7 +4417,24 @@ struct RunningLint {
     heap: usize,
 }
 
+impl Drop for LintResults {
+    fn drop(&mut self) {
+        if self.trace {
+            eprintln!("command reader jobs: completed={} capture_refused={} retired={} unexpected={}",
+                self.completed_reader, self.refused_capture, self.retired_reader, self.failed_reader);
+        }
+    }
+}
+
 impl LintResults {
+    fn decline(&mut self, reason: &lint_worker::Decline) {
+        match reason {
+            lint_worker::Decline::Capture(_) => self.refused_capture += 1,
+            lint_worker::Decline::Retired(_) => self.retired_reader += 1,
+            lint_worker::Decline::Unexpected(_) => self.failed_reader += 1,
+        }
+    }
+
     /// Start one reader for the module while admission permits it.
     fn ensure_reader(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>) -> bool {
         if self.lane.as_ref().is_some_and(|lane| lane.retired()) {
@@ -4419,9 +4445,11 @@ impl LintResults {
             match Lane::start(e) {
                 Ok(lane) => self.lane = Some(std::rc::Rc::new(lane)),
                 Err(reason) => {
+                    self.decline(&reason);
                     if self.trace { eprintln!("command reader unavailable: {reason}"); }
                     self.unavailable = true;
-                    self.unavailable_reason = Some(reason);
+                    self.unavailable_reason = Some(reason.to_string());
+                    self.start_decline = Some(reason);
                 }
             }
         }
@@ -4433,10 +4461,17 @@ impl LintResults {
     ) -> Result<(), Status> {
         let RunningLint { report, reply, fallback, .. } = self.running.pop_front().expect("an unfinished command");
         let log = match reply.finish(e) {
-            Ok(log) => log,
+            Ok(log) => {
+                self.completed_reader += 1;
+                log
+            }
             Err(reason) => {
+                self.decline(&reason);
                 self.unavailable = true;
                 if self.trace { eprintln!("linter reader declined: {reason}"); }
+                if self.trace && matches!(reason, lint_worker::Decline::Unexpected(_)) {
+                    return Err(report.failure(reason.to_string()));
+                }
                 let (messages, extra) = e.run_deferred_lint(fallback, vec![], false)
                     .map_err(|x| report.failure(message(e, x)))?;
                 crate::elab::Elab::<crate::meta::Meta>::render_log(messages, extra)
@@ -4478,6 +4513,9 @@ impl LintResults {
         let DriverPendingLint { lint, target, report } = pending;
         if refusals.is_empty() && let LintTarget::Reader(input) = target {
             self.ensure_reader(e);
+            if self.trace && let Some(lint_worker::Decline::Unexpected(reason)) = &self.start_decline {
+                return Err(report.failure(format!("command reader failed: {reason}")));
+            }
             if !self.unavailable && self.lane.is_some() {
                 // The kernel window bounds speculative declarations. These commands have already passed it.
                 // Allow small commands to run ahead of a slow linter until they grow the retained heap.
@@ -4504,8 +4542,12 @@ impl LintResults {
                             return Ok(());
                         }
                         Err(reason) => {
+                            self.decline(&reason);
                             self.unavailable = true;
                             if self.trace { eprintln!("linter reader declined: {reason}"); }
+                            if self.trace && matches!(reason, lint_worker::Decline::Unexpected(_)) {
+                                return Err(report.failure(reason.to_string()));
+                            }
                         }
                     }
                 }
