@@ -692,7 +692,6 @@ fn dynamic_extern_links_imported_export_symbol() {
 #[test]
 fn command_reader_publishes_compiler_results_in_order() {
     let source = r#"import Lean
-set_option compiler.postponeCompile false
 def prefixTable : List Nat := [3, 5, 8]
 def shift (x : Nat) := x + prefixTable.length
 @[noinline] def twice (x : Nat) := shift (shift x)

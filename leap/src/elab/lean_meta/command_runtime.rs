@@ -336,6 +336,13 @@ impl Reader {
         std::mem::swap(&mut e.file_lines, &mut f.lines);
         std::mem::swap(&mut e.project_options, &mut f.project_options);
         super::forget_terms::<NativeMeta>();
+        {
+            let mut layer = Meta::<NativeMeta>::enter(&mut e).expect("reader runtime");
+            let rt = &mut layer.rt;
+            let mut handles = std::mem::take(&mut rt.host.hs);
+            handles.retire_reader_private(rt.host.elab_ref().m.st_ref());
+            rt.host.hs = handles;
+        }
         if std::env::var("LEAP_TEST_LINT_MODE").as_deref() == Ok("worker") {
             let layer = Meta::<NativeMeta>::enter(&mut e).expect("reader runtime");
             env::reader::verify(&layer.rt);

@@ -509,7 +509,7 @@ impl<C: Core> Elab<C> {
         }
         let independent = self.command_reader.is_some() && self.commands_running <= 2
             && self.compilation.is_none() && !self.in_example && !super::lean_meta::in_forwarded_command::<C>()
-            && self.effects.commands.is_empty() && self.class_def_checks.is_empty()
+            && self.effects.commands.is_empty()
             && self.after_compile.iter().all(|w| matches!(w, AfterCompilation::DeclarationRange(..)));
         self.finish_compilation(if independent {
             super::lean_meta::CompileAt::CommandEnd
@@ -581,8 +581,13 @@ impl<C: Core> Elab<C> {
             }
             self.publish_pending_entries();
         }
-        for (decl, reference) in std::mem::take(&mut self.class_def_checks) {
-            self.with_ref(&reference, |me| me.check_class_definition(decl))?;
+        let checks = std::mem::take(&mut self.class_def_checks);
+        if at == super::lean_meta::CompileAt::CommandEnd && let Some(pending) = self.compilation.as_mut() {
+            pending.class_checks.extend(checks);
+        } else {
+            for (decl, reference) in checks {
+                self.with_ref(&reference, |me| me.check_class_definition(decl))?;
+            }
         }
         for (decl, source) in ranges {
             self.add_builtin_declaration_ranges(decl, &source);

@@ -6,6 +6,7 @@ use super::{COMPILER_CELLS, Elab, Meta, MetaHost, command_runtime, env, frame, l
 use crate::core::Core;
 use crate::elab::{command_state::PublishedCommand, hygiene};
 use crate::meta::Meta as Native;
+use crate::name::Name;
 use lean_rt::interp::{Rt, Trap};
 use lean_rt::obj::{Any, Obj};
 use lean_rt::typed::Erased;
@@ -67,6 +68,7 @@ pub(crate) struct Pending {
     result: command_runtime::Reply<Output>,
     spec: Obj<FrameSpec>,
     action: Obj,
+    pub(in crate::elab) class_checks: Vec<(Name, crate::syntax::Syntax)>,
 }
 
 impl Input {
@@ -138,6 +140,14 @@ impl Input {
 
 impl Pending {
     pub(crate) fn finish(self, e: &mut Elab<Native>) -> Result<()> {
+        let checks = self.class_checks;
+        let run_checks = |e: &mut Elab<Native>| -> Result<()> {
+            for (decl, reference) in checks {
+                e.with_ref(&reference, |me| me.check_class_definition(decl))
+                    .map_err(|x| e.failure_text(x))?;
+            }
+            Ok(())
+        };
         let output = match self.result.finish(e) {
             Ok(output) => output,
             Err(reason) => {
@@ -155,7 +165,7 @@ impl Pending {
                         .map_err(crate::meta::Ex::error)?;
                     drop(meta);
                     e.take_records(records)
-                }).map_err(|x| e.failure_text(x));
+                }).map_err(|x| e.failure_text(x)).and_then(|()| run_checks(e));
             }
         };
         let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
@@ -167,7 +177,8 @@ impl Pending {
         output.cells.install(rt, &values)?;
         drop(layer);
         e.take_records(records).map_err(|x| e.failure_text(x))?;
-        e.append_native_snapshot_task(messages, None).map_err(|x| e.failure_text(x))
+        e.append_native_snapshot_task(messages, None).map_err(|x| e.failure_text(x))?;
+        run_checks(e)
     }
 }
 
@@ -205,7 +216,7 @@ pub(super) fn run<C: Core>(
             };
             let e = rt.elab();
             assert!(e.compilation.is_none());
-            e.compilation = Some(Pending { before, inputs, result, spec, action: action.clone() });
+            e.compilation = Some(Pending { before, inputs, result, spec, action: action.clone(), class_checks: Vec::new() });
             Ok(Some(Vec::new()))
         }
         Err(reason) => {

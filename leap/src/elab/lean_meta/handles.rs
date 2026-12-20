@@ -544,6 +544,32 @@ impl Handles {
         assert!(self.retained_lmvars.iter().all(|&name| st.names.is_stable(name)));
     }
 
+    /// A command reader's private term and level IDs expire with its job.
+    /// Retire their handles after job roots have been released, so a later
+    /// job cannot reuse the same numeric ID for a different object.
+    pub(super) fn retire_reader_private(&mut self, st: &crate::env::Store) {
+        self.lits.retain(|&id, _| st.ex.is_stable(Expr(id)));
+        self.lists.retain(|&id, _| st.lv.list_is_stable(crate::level::Levels(id)));
+        self.retained_lmvars.retain(|&name| st.names.is_stable(name));
+        self.collect_lasting();
+        self.applications.clear();
+        self.term_front.clear();
+        let private_exprs: Vec<_> = self.lasting.iter()
+            .filter_map(|(&id, &slot)| (!st.ex.is_stable(Expr(id))).then_some((id, slot))).collect();
+        let private_levels: Vec<_> = self.lasting_lv.iter()
+            .filter_map(|(&id, &slot)| (!st.lv.is_stable(Level(id))).then_some((id, slot))).collect();
+        for (expr, id, slot) in private_exprs.into_iter().map(|(id, slot)| (true, id, slot))
+            .chain(private_levels.into_iter().map(|(id, slot)| (false, id, slot)))
+        {
+            if expr { self.lasting.remove(&id); } else { self.lasting_lv.remove(&id); }
+            if let Some(entry) = self.entries[slot].take() {
+                if let Some(live) = entry.retire_if_used(K_DEAD) { self.retired.push(live); }
+            }
+            self.free_lasting_slots.push(slot);
+        }
+        self.collect_lasting();
+    }
+
     /// End the declaration: its handles become dead, its names are forgotten.
     pub fn end_declaration(&mut self) {
         self.applications.clear();

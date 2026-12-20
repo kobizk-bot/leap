@@ -860,6 +860,22 @@ pub(in crate::elab::lean_meta) fn finish(rt: &mut Runtime) {
         context.built.borrow_mut().clear();
         context.query_view.borrow_mut().take();
     }
+    let (names, native_names, persistent_memo, memo) = {
+        let st = rt.host.elab_ref().m.st_ref();
+        (
+            rt.host.names.keys().filter(|&&id| !st.names.is_stable(Name(id))).copied().collect::<Vec<_>>(),
+            rt.host.native_names.keys().filter(|&key| rt.host.native_names.get(key)
+                .is_some_and(|&name| !st.names.is_stable(name))).copied().collect::<Vec<_>>(),
+            rt.host.persistent_name_memo.iter().enumerate()
+                .filter_map(|(i, &(_, name))| (!st.names.is_stable(name)).then_some(i)).collect::<Vec<_>>(),
+            rt.host.name_memo.iter().enumerate()
+                .filter_map(|(i, &(_, name))| (!st.names.is_stable(name)).then_some(i)).collect::<Vec<_>>(),
+        )
+    };
+    for key in names { rt.host.names.remove_own(&key); }
+    for key in native_names { rt.host.native_names.remove_own(&key); }
+    for i in persistent_memo { rt.host.persistent_name_memo[i] = (0, Name::ANON); }
+    for i in memo { rt.host.name_memo[i] = (0, Name::ANON); }
 }
 
 pub(in crate::elab::lean_meta) fn verify(rt: &Runtime) {
