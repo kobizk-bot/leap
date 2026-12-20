@@ -19,6 +19,9 @@ bincode = "1.3"
 hashbrown = { version = "0.17", default-features = false, features = ["raw-entry"] }
 smallvec = "1"
 
+[build-dependencies]
+blake3 = "1"
+
 [features]
 # Freed objects keep their memory with a poisoned header, and reference counting, field reads, `case` and borrowed
 # parameters check that the objects they touch are live (a violation raises SIGSEGV for the frame report).

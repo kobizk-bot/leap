@@ -209,7 +209,9 @@ pub(crate) struct Store {
     fingerprint: [u8; 32],
     /// The loaded images, by address.
     images: Vec<PreparedImage>,
-    by_name: FxHashMap<String, u32>,
+    /// Populated lazily on the first prepared-file load so builds that never touch prepared files
+    /// (e.g. single-file edits over native toolchain libraries) avoid cloning thousands of module names.
+    by_name: Option<FxHashMap<String, u32>>,
     /// Each image's file, once read (bounded to [`MAX_OPEN_PREP_FILES`] live buffers).
     files: Vec<Option<Loaded>>,
     /// FIFO eviction queue of image indices currently populated in `files`.
@@ -252,9 +254,16 @@ impl Store {
                     self.files[evict as usize] = None;
                 }
             }
-            let loaded = std::fs::read(self.path(i)).ok()
-                .and_then(|raw| Loaded::parse(raw, &self.by_name, &self.images))
-                .unwrap_or_else(Loaded::empty);
+            let loaded = match std::fs::read(self.path(i)) {
+                Ok(raw) => {
+                    let images = &self.images;
+                    let by_name = self.by_name.get_or_insert_with(|| {
+                        images.iter().enumerate().map(|(idx, m)| (m.name.clone(), idx as u32)).collect()
+                    });
+                    Loaded::parse(raw, by_name, images).unwrap_or_else(Loaded::empty)
+                }
+                Err(_) => Loaded::empty(),
+            };
             self.files[i as usize] = Some(loaded);
             self.loaded_order.push_back(i);
         }
@@ -323,9 +332,7 @@ impl<H: Host> Rt<H> {
         }
         let _ = std::fs::create_dir_all(&dir);
         let mut h = blake3::Hasher::new();
-        for src in [include_str!("prog.rs"), include_str!("inline.rs"), include_str!("ir.rs"), include_str!("interp.rs"), include_str!("prepared.rs"), include_str!("view.rs"), include_str!("views.rs")] {
-            h.update(src.as_bytes());
-        }
+        h.update(env!("LEAP_PREPARED_SRC_HASH").as_bytes());
         for r in self.registrations() {
             h.update(r.as_bytes());
             h.update(b"\n");
@@ -333,10 +340,9 @@ impl<H: Host> Rt<H> {
         // Prepared code inlines only callees without native code (`Rt::inline_body`).
         h.update(&[self.native.is_some() as u8]);
         images.sort_by_key(|m| m.begin);
-        let by_name = images.iter().enumerate().map(|(i, m)| (m.name.clone(), i as u32)).collect();
         let n = images.len();
         self.prepared = Some(Box::new(Store {
-            dir, fingerprint: *h.finalize().as_bytes(), images, by_name, files: (0..n).map(|_| None).collect(),
+            dir, fingerprint: *h.finalize().as_bytes(), images, by_name: None, files: (0..n).map(|_| None).collect(),
             loaded_order: std::collections::VecDeque::with_capacity(MAX_OPEN_PREP_FILES),
             pending: FxHashMap::default(), hits: 0, recorded: 0,
         }));
@@ -459,7 +465,7 @@ impl<H: Host> Rt<H> {
     pub fn save_prepared(&mut self) {
         let Some(mut pending) = self.prepared.as_mut().map(|st| std::mem::take(&mut st.pending)) else { return };
         for (i, new) in pending.drain() {
-            let st = self.prepared.as_ref().unwrap();
+            let st = self.prepared.as_mut().unwrap();
             // Processes finishing together merge into one file: each reads, merges and writes it holding its lock, so
             // that none drops what another added meanwhile.
             let lock = std::fs::File::create(st.path(i).with_extension("lock")).ok();
@@ -469,9 +475,16 @@ impl<H: Host> Rt<H> {
             let mut file = st.read(i);
             // A file written for other versions of the images it depends on starts over; one this process has not loaded
             // keeps the entries of the processes that have.
-            if file.images.iter().any(|(n, h)| st.by_name.get(n).is_some_and(|&j| st.images[j as usize].hash != *h)) {
-                file = File::default();
+            if !file.images.is_empty() {
+                let images = &st.images;
+                let by_name = st.by_name.get_or_insert_with(|| {
+                    images.iter().enumerate().map(|(idx, m)| (m.name.clone(), idx as u32)).collect()
+                });
+                if file.images.iter().any(|(n, h)| by_name.get(n).is_some_and(|&j| images[j as usize].hash != *h)) {
+                    file = File::default();
+                }
             }
+            let st = self.prepared.as_ref().unwrap();
             let mut entries: FxHashMap<Vec<u8>, Vec<u8>> = std::mem::take(&mut file.entries).into_iter().collect();
             let mut name_index: FxHashMap<Vec<u8>, u32> = file.names.iter().enumerate().map(|(k, n)| (n.clone(), k as u32)).collect();
             for mut p in new {
