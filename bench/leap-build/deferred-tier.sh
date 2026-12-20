@@ -424,27 +424,37 @@ stop
 leap build --offline Proof > "$work/background-offline.log" 2>&1 || { cat "$work/background-offline.log" >&2; fail "background: the offline build reading a proof failed"; }
 no_cache_failure "$work/background-offline.log"
 ! grep -q "building it from source" "$work/background-offline.log" || { cat "$work/background-offline.log" >&2; fail "background: the offline build evicted an artifact"; }
-# 9. A baseline: the workspace's dependencies as a published producer built them (here this binary, whose metadata the
-# server serves as producer ID's and, with its manifests copied under the keys of another build identity, as
-# ID-copy's), taken whole as the workspace's dependency set without any index entry of theirs, which builds then use as
+# 9. A baseline: the workspace's dependencies as a published producer built them (here this binary's baseline of the
+# producer's workspace, whose metadata the server serves as producer ID's and, with its baseline manifests copied under
+# the keys of another build identity, as ID-copy's), taken whole as the workspace's dependency set without any index entry of theirs, which builds then use as
 # it is, offline too. Refused: a producer of another Lean core, one of another toolchain set than its artifacts', and a
 # dirty dependency checkout; once taken, a build refuses the selection when a dependency's revision, the artifact
 # format or the toolchain set is not the one it was taken for (each as its selection records it), when its set is not
 # the one its modules' artifacts make or is damaged (which a get again refuses too), or when it does not read. A plain
 # get deselects it.
 settle
+# The producer: this binary's baseline of the producer's workspace (`leap cache build-baseline`, `leap cache
+# pack-baseline`), its keys as release/cache-key.py --baseline computes them, into the server's directory.
+(cd "$work/producer-ws" && HOME=$work/producer leap cache build-baseline && HOME=$work/producer leap cache pack-baseline "$work/baseline-out") \
+  > "$work/baseline-pack.log" 2>&1 || { cat "$work/baseline-pack.log" >&2; fail "baseline: the producer's baseline did not build or pack"; }
+"$leap" cache-identity > "$work/identity.json"
+id=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["buildId"])' "$work/identity.json")
+format=$(dirname "$(find "$work/served" -type d -name manifests | head -1)")
+mkdir -p "$format/producers"
+for p in base dep; do
+  key=$(python3 -I "$repo/release/cache-key.py" --baseline "$work/identity.json" "$work/baseline-out/$p.baseline.json")
+  grep -qx "$p [0-9a-f]* $key" "$work/baseline-pack.log" || { cat "$work/baseline-pack.log" >&2; fail "baseline: cache-key.py's key of $p is not the binary's"; }
+  cp -al "$work/baseline-out/$p"/*/"$(basename "$format")"/. "$format/"
+done
+! find "$work/baseline-out" -path '*/manifests/*' | grep -q . || fail "baseline: the producer's baseline wrote ordinary manifests"
 export HOME=$work/baseline
 home "$HOME"
 mkdir "$work/baseline-ws"
 tar -C "$work/producer-ws" --exclude=./.lake/leap --exclude=./.lake/build -cf - . | tar -C "$work/baseline-ws" -xf -
 cd "$work/baseline-ws"
 serve
-format=$(dirname "$(find "$work/served" -type d -name manifests | head -1)")
-mkdir -p "$format/producers"
-"$leap" cache-identity > "$work/identity.json"
-id=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["buildId"])' "$work/identity.json")
-# producer NAME [KEY=VALUE...]: producer NAME's metadata, this binary's but for KEY=VALUE, with each package's manifest
-# of this binary copied under the key NAME's metadata gives it (release/cache-key.py).
+# producer NAME [KEY=VALUE...]: producer NAME's metadata, this binary's but for KEY=VALUE, with each package's baseline
+# manifest of this binary copied under the key NAME's metadata gives it (release/cache-key.py --baseline).
 producer() {
   local name=$1; shift
   python3 -c 'import json, sys
@@ -452,11 +462,8 @@ m = json.load(open(sys.argv[1])); m["buildId"] = sys.argv[2]
 for kv in sys.argv[3:]: k, v = kv.split("=", 1); m[k] = v
 print(json.dumps(m))' "$work/identity.json" "$name" "$@" > "$format/producers/$name.json"
   for p in base dep; do
-    local rev own=.lake/packages/$p/lake-manifest.json
-    rev=$(python3 -c 'import json, sys; print(next(p["rev"] for p in json.load(open("lake-manifest.json"))["packages"] if p["name"] == sys.argv[1]))' "$p")
-    [ -f "$own" ] || own=/dev/null
-    cp "$format/manifests/$(python3 -I "$repo/release/cache-key.py" "$work/identity.json" "$p" "$rev" "$own").json.zst" \
-      "$format/manifests/$(python3 -I "$repo/release/cache-key.py" "$format/producers/$name.json" "$p" "$rev" "$own").json.zst"
+    cp "$format/baselines/$(python3 -I "$repo/release/cache-key.py" --baseline "$work/identity.json" "$work/baseline-out/$p.baseline.json").json.zst" \
+      "$format/baselines/$(python3 -I "$repo/release/cache-key.py" --baseline "$format/producers/$name.json" "$work/baseline-out/$p.baseline.json").json.zst"
   done
 }
 producer "$id-copy"

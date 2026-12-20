@@ -125,6 +125,8 @@ Subcommands:
   clean               Clear cached build data under ~/.cache/leap (keeps toolchains)
   key                 Print the dependency cache archive keys for this workspace
   pack DIR PACKAGE    Pack the dependency PACKAGE's default targets (@PACKAGE) from the user's cache into DIR
+  build-baseline      Build the workspace's dependency modules alone from source, downloading nothing, for pack-baseline
+  pack-baseline DIR   Pack this binary's baseline of the workspace's dependency modules into DIR, a manifest per package
 
 When ~/.cache/leap cannot be written (a sandbox whose image warmed it read-only), a command that opens a workspace
 first removes its .lake/leap, whose contents the project could have written, and caches in .lake/leap/run-cache. It
@@ -1259,11 +1261,19 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                     let cfg = BuildCfg::new(LogStream::Build, &opts);
                     workspace_at(&workspace).cache_complete(cfg)
                 }
+                [sub] if sub == "build-baseline" => {
+                    let cfg = BuildCfg::new(LogStream::Build, &opts);
+                    workspace_at(&workspace).build_baseline(cfg)
+                }
+                [sub, out] if sub == "pack-baseline" => {
+                    let cfg = BuildCfg::new(LogStream::Build, &opts);
+                    workspace_at(&workspace).pack_baseline(Path::new(out), cfg)
+                }
                 [sub, out, package] if sub == "pack" => {
                     let cfg = BuildCfg::new(LogStream::Build, &opts);
                     workspace_at(&workspace).pack_dependencies(Path::new(out), package, cfg)
                 }
-                _ => fail_usage("expected `cache <get [--full|--baseline=ID]|status|clean|key|pack DIR PACKAGE>` (run `leap cache --help` for usage)"),
+                _ => fail_usage("expected `cache <get [--full|--baseline=ID]|status|clean|key|pack DIR PACKAGE|build-baseline|pack-baseline DIR>` (run `leap cache --help` for usage)"),
             }
         }
         "lean" => {
@@ -6708,19 +6718,96 @@ impl Workspace {
         0
     }
 
-    /// The packages of the plan's dependency modules, each with its pinned revision and the key of the producer's
-    /// manifest of it, by name: refused when one is not pinned by git revision.
-    fn baseline_packages(&self, plan: &Plan, producer: &crate::build::dependency_cache::Producer) -> Result<Vec<(String, String, crate::artifact::Hash)>, String> {
+    /// What a baseline's keys are of ([`crate::build::dependency_cache::baseline_key`]): the workspace's git pins, and each
+    /// package of the plan's dependency modules, by name, with its pinned revision and its modules of the plan, each
+    /// with its settings and native fingerprint. Refused when a package is not pinned by git revision.
+    #[allow(clippy::type_complexity)]
+    fn baseline_inputs(&self, plan: &Plan) -> Result<(Vec<(String, String)>, Vec<(String, String, Vec<crate::build::dependency_cache::BaselineModule>)>), String> {
         let text = std::fs::read_to_string(self.dir.join("lake-manifest.json")).map_err(|e| format!("lake-manifest.json: {e}"))?;
         let pins = crate::build::dependency_cache::pinned(&text)?;
-        let mut names: Vec<&str> = plan.dependencies().into_iter().filter_map(|m| m.package.as_deref()).collect();
+        let (rows, verified) = self.available_natives(plan);
+        let natives = plan.native_fingerprints(&rows, &verified);
+        let settings = plan.settings();
+        let dependencies = plan.dependencies();
+        let mut names: Vec<&str> = dependencies.iter().filter_map(|m| m.package.as_deref()).collect();
         names.sort();
         names.dedup();
-        names.into_iter().map(|package| {
+        let packages = names.into_iter().map(|package| {
             let (_, rev) = pins.iter().find(|(name, _)| name == package)
                 .ok_or_else(|| format!("the workspace's manifest pins no dependency package `{package}` by git revision, which a baseline holds"))?;
-            Ok((package.to_string(), rev.clone(), producer.key(package, rev, &self.own_pins(package))?))
+            let modules = dependencies.iter().filter(|m| m.package.as_deref() == Some(package)).map(|m| crate::build::dependency_cache::BaselineModule {
+                name: m.name.clone(), settings: settings[&m.name].get().to_string(), native: natives.get(&m.name).cloned().unwrap_or_default(),
+            }).collect();
+            Ok((package.to_string(), rev.clone(), modules))
+        }).collect::<Result<_, String>>()?;
+        Ok((pins, packages))
+    }
+
+    /// The packages of the plan's dependency modules, each with its pinned revision and the key of the producer's
+    /// baseline manifest of it ([`Workspace::baseline_inputs`]), by name.
+    fn baseline_packages(&self, plan: &Plan, producer: &crate::build::dependency_cache::Producer) -> Result<Vec<(String, String, crate::artifact::Hash)>, String> {
+        let (pins, packages) = self.baseline_inputs(plan)?;
+        packages.into_iter().map(|(package, rev, modules)| {
+            let key = producer.key(&pins, &package, &rev, &modules)?;
+            Ok((package, rev, key))
         }).collect()
+    }
+
+    /// `leap cache build-baseline`: the workspace plan's dependency modules alone, built from source with nothing
+    /// downloaded, for `leap cache pack-baseline`: whether one failed.
+    fn build_baseline(&self, cfg: BuildCfg) -> i32 {
+        let mut plan = self.plan(&[], cfg);
+        let dependencies: Vec<String> = plan.dependencies().into_iter().map(|m| m.name.clone()).collect();
+        if dependencies.is_empty() { fail("the workspace imports no dependency module: a baseline has none to build"); }
+        let cfg = BuildCfg { no_cache: true, ..cfg };
+        if self.build(&mut plan, &dependencies, cfg, false) { 1 } else { 0 }
+    }
+
+    /// `leap cache pack-baseline OUT`: the baseline of this binary for the workspace, a manifest per package of the
+    /// plan's dependency modules into `OUT/PACKAGE/LEAN/FORMAT/baselines/KEY.json.zst`
+    /// ([`crate::build::dependency_cache::baseline_key`]) with a pack of exactly those modules' artifacts, which the
+    /// user's cache holds built from source and portable (none of a module whose elaboration read its path, as a build
+    /// at a path of the other length parity verifies), and `OUT/PACKAGE.baseline.json`, what its key is of, from which a
+    /// publisher computes it apart (release/cache-key.py `--baseline`). It prints `PACKAGE REV KEY` for each. Refused,
+    /// packing nothing, when a module is not so held.
+    fn pack_baseline(&self, out: &Path, cfg: BuildCfg) -> i32 {
+        let plan = self.plan(&[], cfg);
+        let dependencies = plan.dependencies();
+        if dependencies.is_empty() { fail("the workspace imports no dependency module: a baseline has none to pack"); }
+        let (pins, packages) = self.baseline_inputs(&plan).unwrap_or_else(|e| fail(&e));
+        let (rows, verified) = self.available_natives(&plan);
+        let native_keys = plan.native_fingerprints(&rows, &verified);
+        let cache = crate::build::user_cache::UserCache::open();
+        let entries = cached_entries(&cache, &load_set(&self.base), &dependencies, &plan.settings(), &native_keys, &self.dir, true, true, &Default::default())
+            .unwrap_or_else(|| fail("the user's cache lacks a dependency module of the workspace: build them first (`leap cache build-baseline`)"));
+        let portable: std::collections::HashSet<usize> = portable_pack_indices(&dependencies, &entries).into_iter().collect();
+        let nonportable: Vec<&str> = (0..entries.len()).filter(|i| !portable.contains(i)).map(|i| entries[i].0.as_str()).collect();
+        if !nonportable.is_empty() {
+            fail(&format!("{} dependency modules are not portable (their elaboration read their path, or they import one that did), such as {}: \
+                build them again at a path of the other length parity", nonportable.len(), nonportable[..nonportable.len().min(5)].join(", ")));
+        }
+        let root = crate::elab::lean_meta::cache_base_dir().unwrap_or_else(crate::elab::lean_meta::cache_dir);
+        let artifacts: std::collections::HashMap<&str, crate::artifact::Hash> = entries.iter().map(|(name, _, entry)| (name.as_str(), entry.artifact)).collect();
+        for (name, hash) in &artifacts {
+            let a = crate::artifact::Artifact::map(&crate::artifact::path(cache.store(), hash), hash).unwrap_or_else(|e| fail(&format!("module {name}: {e}")));
+            if a.header.origin != crate::artifact::Origin::Built { fail(&format!("module {name}: an artifact not built from source")); }
+        }
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
+        let build_id = env!("LEAP_BUILD_ID");
+        let base = load_set(&self.base).key();
+        for (package, rev, modules) in &packages {
+            let dir = out.join(package).join(env!("LEAN_VERSION"));
+            let files: Vec<PathBuf> = modules.iter().map(|m| crate::artifact::path(cache.store(), &artifacts[m.name.as_str()])
+                .strip_prefix(&root).expect("the store in the user's cache").to_path_buf()).collect();
+            let (id, _) = crate::build::dependency_cache::write_pack(&root, &files, &dir, threads).unwrap_or_else(|e| fail(&e));
+            let key = crate::build::dependency_cache::baseline_key(build_id, &base, &pins, package, rev, modules);
+            crate::build::dependency_cache::write_baseline(&key, vec![id], &dir).unwrap_or_else(|e| fail(&e));
+            let inputs = serde_json::json!({"package": package, "rev": rev, "pins": pins, "modules": modules});
+            let spec = out.join(format!("{package}.baseline.json"));
+            std::fs::write(&spec, serde_json::to_vec(&inputs).expect("a baseline's inputs")).unwrap_or_else(|e| fail(&format!("{}: {e}", spec.display())));
+            println!("{package} {rev} {}", crate::artifact::hex(&key));
+        }
+        0
     }
 
     /// The baseline set the workspace selected ([`BaselineSelection`]), when it selected one, checked against the plan:
