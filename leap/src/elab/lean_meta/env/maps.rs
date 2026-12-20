@@ -881,10 +881,12 @@ mod tests {
         // Push 1100 elements into one key (crosses branching=32 and shift 5 -> 10 at 1024 -> 1056),
         // plus 20 distinct keys to trigger stage-1 bucket expansions (8 -> 16 -> 32).
         let big = Obj::<lean::Name>::of_str("BigScope");
+        let mut snapshots: Vec<(usize, Obj)> = Vec::new();
         for i in 0..1100usize {
-            let keep = (i == 31 || i == 32 || i == 1023 || i == 1055).then(|| map.clone());
+            if i == 31 || i == 32 || i == 1023 || i == 1055 {
+                snapshots.push((i, map.clone()));
+            }
             map = scoped_entries_insert(map, big.clone().erase(), Obj::scalar(i)).ok().unwrap();
-            drop(keep);
         }
         for k in 0..20usize {
             let name = Obj::<lean::Name>::of_str(&format!("Scope.{k}"));
@@ -906,14 +908,23 @@ mod tests {
         let mut sm = map.downcast::<SMap<lean::Name, Any>>().unwrap().into_mut();
         sm.set_field0(false);
         let mut map = sm.into_obj().erase();
+        snapshots.push((1100, map.clone()));
         map = scoped_entries_insert(map, big.clone().erase(), Obj::scalar(1100)).ok().unwrap();
         let fresh = Obj::<lean::Name>::of_str("Stage2Only");
         map = scoped_entries_insert(map, fresh.clone().erase(), Obj::scalar(42)).ok().unwrap();
+        map = scoped_entries_insert(map, fresh.clone().erase(), Obj::scalar(43)).ok().unwrap();
         let s = map.borrow().downcast::<SMap<lean::Name, Any>>().unwrap();
         let big_pa = lookup(s, big.borrow().erase()).unwrap().downcast::<lean::PersistentArray<Any>>().unwrap();
         assert_eq!(parray_to_vec(big_pa), (0..1101).collect::<Vec<_>>());
         let fresh_pa = lookup(s, fresh.borrow().erase()).unwrap().downcast::<lean::PersistentArray<Any>>().unwrap();
-        assert_eq!(parray_to_vec(fresh_pa), vec![42]);
+        assert_eq!(parray_to_vec(fresh_pa), vec![42, 43]);
+        // Verify none of the retained snapshots were mutated through shared nodes.
+        for (expected_len, snap) in &snapshots {
+            let snap_s = snap.borrow().downcast::<SMap<lean::Name, Any>>().unwrap();
+            let snap_pa = lookup(snap_s, big.borrow().erase()).unwrap().downcast::<lean::PersistentArray<Any>>().unwrap();
+            assert_eq!(parray_to_vec(snap_pa), (0..*expected_len).collect::<Vec<_>>());
+            assert!(lookup(snap_s, fresh.borrow().erase()).is_none());
+        }
     }
 
     #[test]
@@ -954,15 +965,17 @@ mod tests {
             let mut ir_map = empty_smap();
             let mut rust_map = empty_smap();
             let keys: Vec<Obj<lean::Name>> = (0..18).map(|i| Obj::<lean::Name>::of_str(&format!("Scoped.ns{i}"))).collect();
+            let stage2_key = Obj::<lean::Name>::of_str("Scoped.stage2_only");
             // Exercise branching=32, shift 5->10 (>1056), multiple keys/expansions, and shared snapshots.
+            let mut snapshots: Vec<(usize, Obj, Obj)> = Vec::new();
             for i in 0..1090usize {
                 let k = &keys[0];
                 let v = Obj::scalar(i);
-                let keep_ir = (i == 32 || i == 1055).then(|| ir_map.clone());
-                let keep_ru = (i == 32 || i == 1055).then(|| rust_map.clone());
+                if i == 31 || i == 32 || i == 1023 || i == 1055 {
+                    snapshots.push((i, ir_map.clone(), rust_map.clone()));
+                }
                 ir_map = super::helper_obj(rt, insert, [ir_map, k.clone().erase(), v.clone()]).unwrap();
                 rust_map = scoped_entries_insert(rust_map, k.clone().erase(), v).ok().unwrap();
-                drop((keep_ir, keep_ru));
             }
             for (idx, k) in keys.iter().enumerate().skip(1) {
                 for j in 0..35usize {
@@ -971,19 +984,20 @@ mod tests {
                     rust_map = scoped_entries_insert(rust_map, k.clone().erase(), v).ok().unwrap();
                 }
             }
-            let check_equal = |ir_m: &Obj, ru_m: &Obj| {
+            let check_equal = |ir_m: &Obj, ru_m: &Obj, extra_keys: &[&Obj<lean::Name>]| {
                 let ir_s = ir_m.borrow().downcast::<SMap<lean::Name, Any>>().unwrap();
                 let ru_s = ru_m.borrow().downcast::<SMap<lean::Name, Any>>().unwrap();
                 assert_eq!(ir_s.field1().size().small(), ru_s.field1().size().small());
                 assert_eq!(ir_s.field1().buckets().len(), ru_s.field1().buckets().len());
-                for k in &keys {
+                for k in keys.iter().chain(extra_keys.iter().copied()) {
                     let a = lookup(ir_s, k.borrow().erase()).unwrap().downcast::<lean::PersistentArray<Any>>().unwrap();
                     let b = lookup(ru_s, k.borrow().erase()).unwrap().downcast::<lean::PersistentArray<Any>>().unwrap();
                     assert!(same_pa(a, b), "PArray structural mismatch");
                 }
             };
-            check_equal(&ir_map, &rust_map);
-            // Switch to stage 2 and insert into both existing and new namespaces.
+            check_equal(&ir_map, &rust_map, &[]);
+            // Switch to stage 2 and insert into existing stage-1 namespaces, an absent namespace,
+            // and a namespace already present in stage 2 (map₂).
             let switch = |m: Obj| {
                 let mut sm = m.downcast::<SMap<lean::Name, Any>>().unwrap().into_mut();
                 sm.set_field0(false);
@@ -991,11 +1005,27 @@ mod tests {
             };
             ir_map = switch(ir_map);
             rust_map = switch(rust_map);
-            for (k, v) in [(&keys[0], Obj::scalar(9999)), (&keys[5], Obj::scalar(8888))] {
+            snapshots.push((1090, ir_map.clone(), rust_map.clone()));
+            for (k, v) in [
+                (&keys[0], Obj::scalar(9999)),
+                (&keys[5], Obj::scalar(8888)),
+                (&stage2_key, Obj::scalar(7777)),
+                (&stage2_key, Obj::scalar(7778)),
+            ] {
                 ir_map = super::helper_obj(rt, insert, [ir_map, k.clone().erase(), v.clone()]).unwrap();
                 rust_map = scoped_entries_insert(rust_map, k.clone().erase(), v).ok().unwrap();
             }
-            check_equal(&ir_map, &rust_map);
+            check_equal(&ir_map, &rust_map, &[&stage2_key]);
+            // Verify none of the retained snapshots were mutated through shared nodes.
+            for (expected_len, snap_ir, snap_ru) in &snapshots {
+                let ir_s = snap_ir.borrow().downcast::<SMap<lean::Name, Any>>().unwrap();
+                let ru_s = snap_ru.borrow().downcast::<SMap<lean::Name, Any>>().unwrap();
+                let a = lookup(ir_s, keys[0].borrow().erase()).unwrap().downcast::<lean::PersistentArray<Any>>().unwrap();
+                let b = lookup(ru_s, keys[0].borrow().erase()).unwrap().downcast::<lean::PersistentArray<Any>>().unwrap();
+                assert!(same_pa(a, b), "snapshot PArray structural mismatch at len={expected_len}");
+                assert_eq!(parray_to_vec(b), (0..*expected_len).collect::<Vec<_>>());
+                assert!(lookup(ru_s, stage2_key.borrow().erase()).is_none());
+            }
         }).unwrap().join().unwrap();
     }
 }
