@@ -1120,16 +1120,14 @@ mod tests {
     }
 
     fn mk_test_extern(name: &str) -> Obj<crate::views::IrDecl> {
-        use crate::view::{Array, List, Nat, Opt, Str};
-        use crate::views::{ExternAttrData, ExternEntry, IrDecl, IrParam, IrType, Name};
+        use crate::view::{Any, Array, List, Nat, Str};
+        use crate::views::{IrDecl, IrParam, IrType, Name};
         let p = Obj::<IrParam>::new(Obj::<Nat>::small(0), true, Obj::<IrType>::object());
         let xs: Obj<Array<IrParam>> = Obj::array([p.erase()].into_iter()).downcast().unwrap();
-        let entry = Obj::<ExternEntry>::standard(Obj::<Name>::of_str("all"), Obj::<Str>::string_of("c_bar"));
-        let nil: Obj<List<ExternEntry>> = Obj::scalar(0).downcast().unwrap();
-        let entries = Obj::<List<ExternEntry>>::cons(entry, nil);
-        let none_arity: Obj<Opt<Nat>> = Obj::scalar(0).downcast().unwrap();
-        let data = Obj::<ExternAttrData>::new(none_arity, entries);
-        Obj::<IrDecl>::extern_(Obj::<Name>::of_str(name), xs, Obj::<IrType>::object(), data)
+        let entry = Obj::ctor(2, [Obj::<Name>::of_str("all").erase(), Obj::<Str>::string_of("c_bar").erase()], 0);
+        let nil: Obj<List<Any>> = Obj::scalar(0).downcast().unwrap();
+        let entries = Obj::<List<Any>>::cons(entry, nil);
+        Obj::<IrDecl>::extern_(Obj::<Name>::of_str(name), xs, Obj::<IrType>::object(), entries)
     }
 
     fn compact_decls_to_region(path: &std::path::Path, base: usize, decls: Vec<Obj<crate::views::IrDecl>>) -> Region {
