@@ -224,6 +224,10 @@ private theorem dispatch_batch_body_root_view_local {s s' : parse.Input}
   | Err _ =>
     obtain ⟨s2, hs2, hfin⟩ := bind_eq_ok hfin
     obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
+    obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
+    obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
+    obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
+    obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
     obtain ⟨_, hOut⟩ := Prod.mk.inj (Result.ok_injective hfin)
     rw [← hOut]; exact (release_batch_root_view_local hs2).trans hs1
 
@@ -4008,6 +4012,10 @@ private theorem dispatch_batch_transaction {s s' : parse.Input} {p : Usize × Us
     exact htx1
   | Err _ =>
     obtain ⟨s2, hrel, hfin⟩ := bind_eq_ok hfin
+    obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
+    obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
+    obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
+    obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
     obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
     cases (Prod.mk.inj (Result.ok_injective hfin)).2
     exact (release_batch_transaction hrel).trans htx1

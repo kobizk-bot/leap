@@ -732,6 +732,7 @@ mod tests {
         let batch = [("before", true), ("wrong", false), ("after", true)];
         let fresh = identity_batch(&mut input_with(2), &batch).unwrap_err().to_string();
         let panic = identity_batch(&mut input_with(2), &[("first", true), (PANIC_PROBE, true)]).unwrap_err();
+        assert!(matches!(panic, crate::error::Error::Internal(_)) && panic.exit_code() == 3, "{panic:?}");
         assert!(panic.to_string().contains("worker panic"), "{panic}");
         assert_eq!(identity_batch(&mut input_with(2), &batch).unwrap_err().to_string(), fresh);
         identity_batch(&mut input_with(2), &[("before", true), ("after", true)]).unwrap();
@@ -915,8 +916,9 @@ mod tests {
         let mut input = input_with(1);
         queue_identities(&mut input, &["first", "second"]);
         let err = settle_synthetic(&mut input, Some((Ok(()), Store::default(), false, false, vec![(0, 1)])))
-            .unwrap_err()
-            .to_string();
+            .unwrap_err();
+        assert!(matches!(err, crate::error::Error::Internal(_)) && err.exit_code() == 3, "{err:?}");
+        let err = err.to_string();
         assert!(err.contains("coverage mismatch"), "{err}");
         assert!(!input.t.leased() && !input.env.held());
         assert!(input.flush().is_err());
@@ -927,7 +929,9 @@ mod tests {
     fn a_dead_worker_fails_its_batch() {
         let mut input = input_with(1);
         queue_identities(&mut input, &["first", "second"]);
-        let error = settle_synthetic(&mut input, None).unwrap_err().to_string();
+        let err = settle_synthetic(&mut input, None).unwrap_err();
+        assert!(matches!(err, crate::error::Error::Internal(_)) && err.exit_code() == 3, "{err:?}");
+        let error = err.to_string();
         assert!(error.contains("worker panic"), "{error}");
         assert!(!input.t.leased() && !input.env.held());
     }
@@ -954,7 +958,9 @@ mod tests {
                 signature: Signature { name, params: vec![], ty }, value, hints: Hints::Abbrev, safety: Safety::Safe,
             }).unwrap();
         }
-        let error = input.flush().unwrap_err().to_string();
+        let err = input.flush().unwrap_err();
+        assert!(matches!(err, crate::error::Error::Internal(_)) && err.exit_code() == 3, "{err:?}");
+        let error = err.to_string();
         assert!(error.contains("worker panic"), "{error}");
         assert!(input.flush().is_err());
     }
@@ -1121,8 +1127,8 @@ mod tests {
         }
     }
 
-    /// A batch whose first or second checking thread cannot start fails with that error and leaves nothing pending:
-    /// a rollback to the checkpoint before it succeeds, and so does a checkpoint after the rollback.
+    /// A batch whose first or second checking thread cannot start fails with an internal error (status 3)
+    /// and leaves nothing pending: a rollback to the checkpoint before it succeeds, and so does a checkpoint after.
     #[test]
     fn a_failed_dispatch_leaves_the_input_to_roll_back() {
         for starts in [0, 1] {
@@ -1130,13 +1136,77 @@ mod tests {
             let checkpoint = input.checkpoint().unwrap();
             declare_identities(&mut input, &format!("rb{starts}_"), 8);
             checkers::tests::plan_starts(starts);
-            let error = input.flush().unwrap_err().to_string();
+            let err = input.flush().unwrap_err();
             checkers::tests::end_plan();
-            assert!(error.contains("refused by the test"), "{error}");
+            assert!(matches!(err, crate::error::Error::Internal(_)), "{err:?}");
+            assert_eq!(err.exit_code(), 3);
+            assert_eq!(crate::verified_driver::status(Some(&err)), 3);
+            let error = err.to_string();
+            assert!(error.contains("cannot create checker thread:") && error.contains("refused by the test"), "{error}");
             assert!(!input.t.leased() && !input.env.held());
             input.rollback(checkpoint).unwrap();
             input.checkpoint().unwrap();
         }
+    }
+
+    /// Through `read_and_check`, a failed inner checker thread start produces CLI exit status 3, not a rejection.
+    #[test]
+    fn a_failed_inner_thread_start_exits_with_status_3_through_read_and_check() {
+        let stream = concat!(
+            r#"{"meta":{"format":{"version":"3.1.0"}}}"#, "\n",
+            r#"{"in":1,"str":{"pre":0,"str":"A"}}"#, "\n",
+            r#"{"in":2,"str":{"pre":0,"str":"d1"}}"#, "\n",
+            r#"{"in":3,"str":{"pre":0,"str":"d2"}}"#, "\n",
+            r#"{"ie":0,"sort":0}"#, "\n",
+            r#"{"ie":1,"const":{"name":1,"us":[]}}"#, "\n",
+            r#"{"ie":2,"bvar":0}"#, "\n",
+            r#"{"ie":3,"forallE":{"name":1,"type":1,"body":1,"binderInfo":"default"}}"#, "\n",
+            r#"{"ie":4,"lam":{"name":1,"type":1,"body":2,"binderInfo":"default"}}"#, "\n",
+            r#"{"axiom":{"name":1,"levelParams":[],"type":0,"isUnsafe":false}}"#, "\n",
+            r#"{"def":{"name":2,"levelParams":[],"type":3,"value":4,"hints":{"regular":1},"safety":"safe","all":[2]}}"#, "\n",
+            r#"{"def":{"name":3,"levelParams":[],"type":3,"value":4,"hints":{"regular":1},"safety":"safe","all":[3]}}"#, "\n",
+        );
+        for starts in [0, 1] {
+            let input = Input::new(std::num::NonZeroUsize::new(2).unwrap());
+            checkers::tests::plan_starts(starts);
+            let (r, _) = input.read_and_check(stream.as_bytes(), None);
+            checkers::tests::end_plan();
+            let err = r.unwrap_err();
+            assert!(matches!(err, crate::error::Error::Internal(_)), "starts={starts}: {err:?}");
+            assert_eq!(crate::verified_driver::status(Some(&err)), 3);
+            let message = err.to_string();
+            assert!(message.contains("cannot create checker thread:") && message.contains("refused by the test"), "{message}");
+        }
+    }
+
+    /// A genuine I/O failure or reader panic while reading the NDJSON stream returns `Error::Internal` (status 3).
+    #[test]
+    fn a_failing_or_panicking_reader_exits_with_status_3() {
+        struct FailingRead;
+        impl std::io::Read for FailingRead {
+            fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("injected read failure"))
+            }
+        }
+        let input = Input::new(std::num::NonZeroUsize::MIN);
+        let (r, _) = input.read_and_check(FailingRead, None);
+        let err = r.unwrap_err();
+        assert!(matches!(err, crate::error::Error::Internal(_)) && err.exit_code() == 3, "{err:?}");
+        assert_eq!(crate::verified_driver::status(Some(&err)), 3);
+        assert!(err.to_string().contains("injected read failure"), "{err}");
+
+        struct PanickingRead;
+        impl std::io::Read for PanickingRead {
+            fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+                panic!("injected reader panic");
+            }
+        }
+        let input = Input::new(std::num::NonZeroUsize::MIN);
+        let (r, _) = input.read_and_check(PanickingRead, None);
+        let err = r.unwrap_err();
+        assert!(matches!(err, crate::error::Error::Internal(_)) && err.exit_code() == 3, "{err:?}");
+        assert_eq!(crate::verified_driver::status(Some(&err)), 3);
+        assert!(err.to_string().contains("input reader panicked"), "{err}");
     }
 
     /// An input whose batch could not be dispatched drops without settling anything.
@@ -1245,7 +1315,9 @@ mod tests {
         let mut input = input_with(1);
         let checkpoint = input.checkpoint().unwrap();
         queue_identities(&mut input, &["dw_first", "dw_second"]);
-        let error = settle_synthetic(&mut input, None).unwrap_err().to_string();
+        let err = settle_synthetic(&mut input, None).unwrap_err();
+        assert!(matches!(err, crate::error::Error::Internal(_)) && err.exit_code() == 3, "{err:?}");
+        let error = err.to_string();
         assert!(error.contains("worker panic"), "{error}");
         input.rollback(checkpoint).unwrap();
         input.checkpoint().unwrap();
@@ -1289,7 +1361,7 @@ mod tests {
         let (failure_of, _, _, panicked, _) = settle_worker_outcome(failure("worker panic", true));
         assert!(failure_of.is_some_and(|(at, _)| at == 3) && panicked);
         let (failure_of, store, _, panicked, _) = settle_worker_outcome(None);
-        assert!(failure_of.is_some_and(|(at, _)| at == 0) && panicked && store.is_none());
+        assert!(failure_of.is_some_and(|(at, e)| at == 0 && matches!(e, crate::error::Error::Internal(_)) && e.exit_code() == 3) && panicked && store.is_none());
     }
 
     /// A panic is reported, and suppresses the retry, also when another worker's ordinary error has the smaller index:
@@ -1326,7 +1398,9 @@ mod tests {
             declare(&mut input, &format!("ok{i}"), arrow, identity);
             i += 1;
         }
-        let error = input.flush().unwrap_err().to_string();
+        let err = input.flush().unwrap_err();
+        assert!(matches!(err, crate::error::Error::Internal(_)) && err.exit_code() == 3, "{err:?}");
+        let error = err.to_string();
         assert!(error.contains("worker panic"), "{error}");
     }
 

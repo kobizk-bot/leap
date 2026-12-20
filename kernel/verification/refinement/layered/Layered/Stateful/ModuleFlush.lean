@@ -567,6 +567,10 @@ private theorem dispatch_batch_body_root_view {s s' : parse.Input}
   | Err _ =>
     obtain ⟨s2, hs2, hfin⟩ := bind_eq_ok hfin
     obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
+    obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
+    obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
+    obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
+    obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
     obtain ⟨_, hOut⟩ := Prod.mk.inj (Result.ok_injective hfin)
     rw [← hOut]; exact (release_batch_root_view hs2).trans hs1
 

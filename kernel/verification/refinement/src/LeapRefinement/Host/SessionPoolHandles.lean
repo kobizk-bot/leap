@@ -646,9 +646,13 @@ private theorem dispatch_batch_spec (self : parse.Input) (p : Usize × Usize) (u
         obtain ⟨_, hdo, hpr⟩ := bind_eq_ok h2
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpr)
         obtain ⟨_, _, hdo2⟩ := bind_eq_ok hdo
-        obtain ⟨e2, _, hok⟩ := bind_eq_ok hdo2
+        obtain ⟨_, _, hdo3⟩ := bind_eq_ok hdo2
+        obtain ⟨_, _, hdo4⟩ := bind_eq_ok hdo3
+        obtain ⟨_, _, hdo5⟩ := bind_eq_ok hdo4
+        obtain ⟨_, _, hdo6⟩ := bind_eq_ok hdo5
+        obtain ⟨d, _, hok⟩ := bind_eq_ok hdo6
         obtain ⟨rfl⟩ := Result.ok_injective hok
-        exact ⟨rfl, ⟨e2, rfl⟩⟩
+        exact ⟨rfl, ⟨.Internal d, rfl⟩⟩
     · intro ⟨self1, dispatched⟩ q mid1 out rest ⟨pre1, hs_out, hq1, hst1, hpost1⟩ ⟨hmid, hout⟩
       subst hmid
       cases dispatched with
