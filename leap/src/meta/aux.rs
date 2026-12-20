@@ -49,7 +49,9 @@ pub struct AuxDecls {
 /// without copying the declarations or name index of its inherited prefix.
 #[derive(Clone, Default)]
 pub(super) struct Snapshot {
-    declarations: im::Vector<Entry>,
+    // Appending to a shared tail copies handles, keeping each closed declaration and its
+    // exported axiom shared even within the last partially filled vector chunk.
+    declarations: im::Vector<Rc<Entry>>,
     by_name: im::HashMap<Name, usize, rustc_hash::FxBuildHasher>,
 }
 
@@ -117,11 +119,11 @@ impl AuxDecls {
     pub fn len(&self) -> usize { self.inherited.declarations.len() + self.declarations.len() }
     pub fn is_empty(&self) -> bool { self.inherited.declarations.is_empty() && self.declarations.is_empty() }
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Const> {
-        self.inherited.declarations.iter().chain(self.declarations.iter()).map(|entry| &entry.constant)
+        self.inherited.declarations.iter().map(Rc::as_ref).chain(self.declarations.iter()).map(|entry| &entry.constant)
     }
     /// Declarations a branch sees before it publishes its own additions.
     pub fn entries(&self) -> impl DoubleEndedIterator<Item = (&Const, Exported)> {
-        self.inherited.declarations.iter().chain(self.declarations.iter())
+        self.inherited.declarations.iter().map(Rc::as_ref).chain(self.declarations.iter())
             .map(|entry| (&entry.constant, entry.exported))
     }
     pub(super) fn since(&self, len: usize) -> &[Entry] {
@@ -129,7 +131,7 @@ impl AuxDecls {
     }
     pub(super) fn entry(&self, name: Name) -> Option<&Entry> {
         self.by_name.get(&name).map(|&i| &self.declarations[i])
-            .or_else(|| self.inherited.by_name.get(&name).map(|&i| &self.inherited.declarations[i]))
+            .or_else(|| self.inherited.by_name.get(&name).map(|&i| self.inherited.declarations[i].as_ref()))
     }
 
     pub(super) fn diagnostic_view(&self) -> DiagnosticView {
@@ -149,7 +151,7 @@ impl AuxDecls {
                 _ => {}
             }
             self.frozen.by_name.insert(constant.name, self.frozen.declarations.len());
-            self.frozen.declarations.push_back(Entry { constant, exported: c.exported, check: c.check, axiom: OnceCell::new(), revision: 0 });
+            self.frozen.declarations.push_back(Rc::new(Entry { constant, exported: c.exported, check: c.check, axiom: OnceCell::new(), revision: 0 }));
         }
         self.frozen.clone()
     }
@@ -162,7 +164,7 @@ pub(super) struct DiagnosticView {
 
 impl DiagnosticView {
     pub(super) fn iter(&self) -> impl DoubleEndedIterator<Item = &Entry> {
-        self.inherited.declarations.iter().chain(self.declarations.iter())
+        self.inherited.declarations.iter().map(Rc::as_ref).chain(self.declarations.iter())
     }
 }
 
@@ -206,7 +208,8 @@ mod tests {
         let c = get(&aux, name).unwrap();
         aux.push(Const { ty: value, kind: Kind::Axiom, ..c.clone() }, Exported::AsIs);
         let second = aux.snapshot(&mut store);
-        assert!(std::ptr::eq(&first.declarations[0], &second.declarations[0]));
+        assert!(Rc::ptr_eq(&first.declarations[0], &second.declarations[0]));
+        assert!(Rc::ptr_eq(&first.declarations[192], &second.declarations[192]));
         assert_eq!(first.by_name.get(&name), Some(&0));
         assert_eq!(second.by_name.get(&name), Some(&193));
         let mut branch = AuxDecls::from_snapshot(first.clone());
