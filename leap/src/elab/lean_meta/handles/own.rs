@@ -68,6 +68,23 @@ impl SmallPath {
     }
 }
 
+/// Classification of an escaped publication result (outside strict `published` immutability).
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub(in crate::elab::lean_meta) enum EscapedKind {
+    None,
+    /// Reaches only escaped `Thunk`s, immutable extension versions, and certified `Task`s (no `ST.Ref`s).
+    ThunksOnly,
+    /// Also reaches escaped `ST.Ref` cells (such as `Environment`'s `RealizationContext` ref).
+    WithRefs,
+}
+
+impl EscapedKind {
+    #[inline(always)]
+    pub(in crate::elab::lean_meta) fn is_escaped(self) -> bool {
+        self != Self::None
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Objects {
     /// Converted inputs by address: the input and the converted result, one reference owned each.
@@ -75,16 +92,25 @@ pub(crate) struct Objects {
     /// Converted immutable graphs made persistent by their owners; their addresses cannot be recycled.
     persistent: super::persistent::Persistent,
     published: Published,
-    /// Module-scoped roots whose only non-pure descendants are already-escaped `Thunk`s, completed
-    /// converted `Task`s, and immutable (`0` / `FROZEN`) extension versions. Skipped by `copy_graph`
-    /// without weakening `published`'s strict immutability invariant (`is_immutable_graph`,
-    /// `check_global_constant`, `handoff_pure`). Cleared at `end_module`.
+    /// Module-scoped roots whose only non-pure descendants are already-escaped `Thunk`s (tracked in
+    /// `escaped_cells`), completed converted `Task`s, and immutable (`0` / `FROZEN`) extension versions —
+    /// with ZERO `ST.Ref` cells. Skipped by `copy_graph` without weakening `published`'s strict
+    /// immutability invariant (`is_immutable_graph`, `check_global_constant`, `handoff_pure`) and never
+    /// invalidated by writes to mutable `ST.Ref`s (such as `RealizationContext` or `Core.State`).
     escaped: FxHashSet<Root>,
-    /// Cell addresses (`Thunk` / `ST.Ref`) reachable from roots in `escaped`. Writing a non-escaped-safe
-    /// value through one of these cells invalidates `escaped`; writes through unrelated cells (such as
-    /// `Core.State` or `Command.State` refs) do not.
+    /// Escaped `Thunk` addresses reachable from roots in `escaped`. Writing a non-thunk-escaped-safe
+    /// value through one of these thunks invalidates `escaped` (and `escaped_with_refs`).
     escaped_cells: FxHashSet<usize>,
     escaped_live_after_sweep: usize,
+    /// Module-scoped roots that also reach escaped `ST.Ref` cells (such as `parserExtension`'s lazy
+    /// thunks capturing `env_root -> RealizationContext.ref_`). Invalidated independently of `escaped`
+    /// when a tracked `ST.Ref` receives a non-escaped-safe write.
+    escaped_with_refs: FxHashSet<Root>,
+    /// Escaped `ST.Ref` (and ref-reaching `Thunk`) addresses reachable from roots in `escaped_with_refs`.
+    escaped_ref_cells: FxHashSet<usize>,
+    escaped_with_refs_live_after_sweep: usize,
+    /// Reusable `values` table for `copy_graph` to avoid per-call hash map allocation.
+    scratch_values: FxHashMap<usize, Out>,
     /// Indexed immutable subgraphs whose values contain no runtime-specific handle or closure, by address.
     handoff_pure: FxHashSet<Root>,
     pub(crate) versions: rustc_hash::FxHashSet<usize>,
@@ -360,6 +386,27 @@ impl Published {
             }
         }
         root_ok
+    }
+
+    #[inline(always)]
+    fn delta_next_prior<'a>(
+        fields: &[Ref<'a>],
+        prior: Ref<'a>,
+        prior_fields: &[Ref<'a>],
+        same_tag: bool,
+        old: Ref<'a>,
+    ) -> Ref<'a> {
+        if fields.len() == 1 && prior_fields.len() > 1 && prior_fields.len() <= 5 {
+            prior
+        } else if !same_tag && fields.len() <= 32 && prior_fields.len() <= 5 && fields.len() > prior_fields.len() {
+            prior
+        } else if !old.is_scalar() {
+            old
+        } else if same_tag {
+            prior
+        } else {
+            Ref::scalar(0)
+        }
     }
 
     fn immutable_delta(&mut self, root: Ref<'_>, previous: Ref<'_>, images: &mut super::ImageRanges, persistent: &mut super::persistent::Persistent) -> bool {
@@ -653,6 +700,25 @@ struct Node<'s> {
     children: Children<'s>,
     tracked: bool,
     had_escaped_child: bool,
+    had_escaped_ref_child: bool,
+}
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+enum DeltaClass {
+    Pure,
+    EscapedThunk,
+    EscapedRef,
+}
+
+impl DeltaClass {
+    #[inline(always)]
+    fn merge(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::EscapedRef, _) | (_, Self::EscapedRef) => Self::EscapedRef,
+            (Self::EscapedThunk, _) | (_, Self::EscapedThunk) => Self::EscapedThunk,
+            (Self::Pure, Self::Pure) => Self::Pure,
+        }
+    }
 }
 
 /// An object's conversion: in progress, in progress with the shell a cycle refers to, or done (stable, escaped, or unstable).
@@ -661,20 +727,28 @@ enum Out {
     Shell(lean_rt::obj::Shell),
     DoneStable(Obj),
     DoneEscaped(Obj),
+    DoneEscapedRef(Obj),
     DoneUnstable(Obj),
     /// The object keeps its identity unchanged and only reaches already-escaped thunks / immutable extension versions.
     UnchangedEscaped,
-    /// The object keeps its identity unchanged, but reaches a mutable ref, pending task, or uncertified prior subtree.
+    /// The object keeps its identity unchanged and also reaches escaped `ST.Ref`s.
+    UnchangedEscapedRef,
+    /// The object keeps its identity unchanged, but reaches a pending task, promise, or uncertified prior subtree.
     UnchangedUnstable,
 }
 
 const _: () = assert!(std::mem::size_of::<Out>() == 16);
 
+fn verify_pure_publish() -> bool {
+    static VERIFY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *VERIFY.get_or_init(|| std::env::var_os("LEAP_VERIFY_PURE_PUBLISH").is_some())
+}
+
 #[inline(always)]
 fn out_obj(o: Ref<'_>, values: &FxHashMap<usize, Out>) -> Obj {
     if o.is_scalar() { return o.to_owned(); }
     match values.get(&o.addr()) {
-        Some(Out::DoneStable(v) | Out::DoneEscaped(v) | Out::DoneUnstable(v)) => v.clone(),
+        Some(Out::DoneStable(v) | Out::DoneEscaped(v) | Out::DoneEscapedRef(v) | Out::DoneUnstable(v)) => v.clone(),
         Some(Out::Shell(shell)) => shell.object(),
         _ => o.to_owned(),
     }
@@ -705,17 +779,21 @@ impl Objects {
             });
         }
         self.published.collect_grown(&mut self.persistent);
-        self.collect_escaped_grown();
+        Self::collect_root_set_grown(&mut self.escaped, &mut self.escaped_live_after_sweep);
+        Self::collect_root_set_grown(&mut self.escaped_with_refs, &mut self.escaped_with_refs_live_after_sweep);
         self.published.shrink_scratch();
         crate::shared::clear_map(&mut self.stable);
+        if self.scratch_values.capacity() > 4096 {
+            self.scratch_values = FxHashMap::default();
+        }
     }
 
-    fn collect_escaped_grown(&mut self) {
-        if self.escaped.len() < self.escaped_live_after_sweep.saturating_mul(2).max(4096) {
+    fn collect_root_set_grown(set: &mut FxHashSet<Root>, live_after_sweep: &mut usize) {
+        if set.len() < live_after_sweep.saturating_mul(2).max(4096) {
             return;
         }
         let mut dead: Vec<ObjId> = Vec::new();
-        self.escaped.retain(|node| {
+        set.retain(|node| {
             let rc = node.ref_handle().ref_count();
             if rc == 0 {
                 return false;
@@ -727,19 +805,19 @@ impl Objects {
         });
         let mut children: Vec<ObjId> = Vec::new();
         while let Some(id) = dead.pop() {
-            if let Some(root) = self.escaped.take(&id) {
+            if let Some(root) = set.take(&id) {
                 children.clear();
                 children.extend(
                     root.ref_handle().children_slice().iter()
                         .filter(|c| !c.is_scalar())
                         .map(|c| c.id())
-                        .filter(|cid| self.escaped.contains(cid)),
+                        .filter(|cid| set.contains(cid)),
                 );
                 drop(root);
-                dead.extend(children.iter().copied().filter(|cid| self.escaped.get(cid).is_some_and(|n| n.ref_handle().is_sole_reference())));
+                dead.extend(children.iter().copied().filter(|cid| set.get(cid).is_some_and(|n| n.ref_handle().is_sole_reference())));
             }
         }
-        self.escaped_live_after_sweep = self.escaped.len();
+        *live_after_sweep = set.len();
     }
 
     /// After a module, whose extension states the next one no longer reads: release what only the index keeps.
@@ -749,6 +827,9 @@ impl Objects {
         self.escaped.clear();
         self.escaped_cells.clear();
         self.escaped_live_after_sweep = 0;
+        self.escaped_with_refs.clear();
+        self.escaped_ref_cells.clear();
+        self.escaped_with_refs_live_after_sweep = 0;
         self.published.collect(&mut self.persistent);
     }
 
@@ -795,75 +876,115 @@ impl Objects {
         }
     }
 
-    /// Record an already-escaped cell address (`Thunk` / `ST.Ref`) reachable from [`Self::certify_escaped`] roots.
+    /// Record an already-escaped `Thunk` cell address reachable from [`Self::certify_escaped`] roots.
     pub(crate) fn note_escaped_cell(&mut self, addr: usize) {
         self.escaped_cells.insert(addr);
     }
 
+    /// Record an already-escaped cell address (`ST.Ref` or ref-reaching `Thunk`) reachable from
+    /// [`Self::certify_escaped_with_refs`] roots.
+    pub(crate) fn note_escaped_ref_cell(&mut self, addr: usize) {
+        self.escaped_ref_cells.insert(addr);
+    }
+
     /// Certify an already-escaped module-scoped object whose only non-pure descendants are escaped `Thunk`s,
-    /// completed converted `Task`s, and immutable (`0` / `FROZEN`) extension versions.
+    /// completed converted `Task`s, and immutable (`0` / `FROZEN`) extension versions (no `ST.Ref`s).
     pub(crate) fn certify_escaped(&mut self, o: Ref<'_>, hs: &mut super::Handles, im: &lean_rt::images::Images) {
-        if o.is_scalar() || o.is_persistent() {
-            return;
-        }
-        hs.images.update(im);
-        if self.is_certified_in(o, &mut hs.images) || self.escaped.contains(&o.id()) {
-            return;
-        }
-        static VERIFY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *VERIFY.get_or_init(|| std::env::var_os("LEAP_VERIFY_PURE_PUBLISH").is_some()) {
-            let holder = lean_rt::obj::Holder::default();
-            let mut seen = FxHashSet::default();
-            let mut stack = vec![o];
-            while let Some(n) = stack.pop() {
-                if n.is_scalar() || !seen.insert(n.addr()) {
-                    continue;
+        self.certify_escaped_inner::<false>(o, hs, im);
+    }
+
+    /// Like [`Self::certify_escaped`], for roots that also reach escaped `ST.Ref` cells (tracked in
+    /// `escaped_ref_cells` so `ST.Ref` mutations invalidate only `escaped_with_refs`, not `escaped`).
+    pub(crate) fn certify_escaped_with_refs(&mut self, o: Ref<'_>, hs: &mut super::Handles, im: &lean_rt::images::Images) {
+        self.certify_escaped_inner::<true>(o, hs, im);
+    }
+
+    /// Independently walks `root` without trusting `published`, `persistent`, `escaped`, or `escaped_with_refs`
+    /// membership, asserting every invariant required for `LEAP_VERIFY_PURE_PUBLISH`.
+    fn verify_escaped_graph(&self, root: Ref<'_>, allow_refs: bool, pure_only: bool, images: &mut super::ImageRanges) {
+        let holder = lean_rt::obj::Holder::default();
+        let mut seen = FxHashSet::default();
+        let mut stack = vec![root];
+        while let Some(n) = stack.pop() {
+            if n.is_scalar() || !seen.insert(n.addr()) || images.contains(n.addr()) {
+                continue;
+            }
+            match n.graph_node() {
+                lean_rt::obj::GraphNode::Leaf => {}
+                lean_rt::obj::GraphNode::Compound(fs) => stack.extend(fs.iter().copied()),
+                lean_rt::obj::GraphNode::Thunk => {
+                    if n.ref_count() > 0 {
+                        assert!(!pure_only, "verify_escaped_graph saw mutable Thunk in pure graph");
+                        assert_eq!(n.cell_context(), lean_rt::obj::ESCAPED_CONTEXT, "verify_escaped_graph saw unescaped thunk");
+                        let tracked = self.escaped_cells.contains(&n.addr())
+                            || (allow_refs && self.escaped_ref_cells.contains(&n.addr()));
+                        assert!(tracked, "verify_escaped_graph saw untracked thunk cell");
+                        if let Some((v, f)) = n.cell_contents() {
+                            if let Some(v) = v { stack.push(holder.keep(v)); }
+                            if let Some(f) = f { stack.push(holder.keep(f)); }
+                        }
+                    }
                 }
-                if self.is_certified_in(n, &mut hs.images) || self.escaped.contains(&n.id()) {
-                    continue;
+                lean_rt::obj::GraphNode::Ref => {
+                    if n.ref_count() > 0 {
+                        assert!(!pure_only, "verify_escaped_graph saw mutable ST.Ref in pure graph");
+                        assert!(allow_refs, "verify_escaped_graph saw mutable ST.Ref in thunk-only graph");
+                        assert_eq!(n.cell_context(), lean_rt::obj::ESCAPED_CONTEXT, "verify_escaped_graph saw unescaped ST.Ref");
+                        assert!(self.escaped_ref_cells.contains(&n.addr()), "verify_escaped_graph saw untracked ST.Ref cell");
+                        if let Some((v, f)) = n.cell_contents() {
+                            if let Some(v) = v { stack.push(holder.keep(v)); }
+                            if let Some(f) = f { stack.push(holder.keep(f)); }
+                        }
+                    }
                 }
-                match n.graph_node() {
-                    lean_rt::obj::GraphNode::Leaf => {}
-                    lean_rt::obj::GraphNode::Compound(fs) => stack.extend(fs.iter().copied()),
-                    lean_rt::obj::GraphNode::Thunk => {
-                        if n.ref_count() > 0 {
-                            assert_eq!(n.cell_context(), lean_rt::obj::ESCAPED_CONTEXT, "certify_escaped saw unescaped thunk");
-                            assert!(self.escaped_cells.contains(&n.addr()), "certify_escaped saw untracked thunk cell");
-                            if let Some((v, f)) = n.cell_contents() {
-                                if let Some(v) = v { stack.push(holder.keep(v)); }
-                                if let Some(f) = f { stack.push(holder.keep(f)); }
-                            }
-                        }
+                lean_rt::obj::GraphNode::Promise => panic!("verify_escaped_graph saw Promise"),
+                lean_rt::obj::GraphNode::Task => {
+                    let st = n.task_state();
+                    assert!(st.completed && st.converted, "verify_escaped_graph saw incomplete/unconverted Task");
+                    if pure_only {
+                        assert!(st.stable, "verify_escaped_graph saw unstable Task in pure graph");
                     }
-                    lean_rt::obj::GraphNode::Ref => {
-                        if n.ref_count() > 0 {
-                            assert_eq!(n.cell_context(), lean_rt::obj::ESCAPED_CONTEXT, "certify_escaped saw unescaped ST.Ref");
-                            assert!(self.escaped_cells.contains(&n.addr()), "certify_escaped saw untracked ST.Ref cell");
-                            if let Some((v, f)) = n.cell_contents() {
-                                if let Some(v) = v { stack.push(holder.keep(v)); }
-                                if let Some(f) = f { stack.push(holder.keep(f)); }
-                            }
-                        }
+                    if let Some(res) = n.task_result_owned() {
+                        stack.push(holder.keep(res));
                     }
-                    lean_rt::obj::GraphNode::Promise => panic!("certify_escaped saw Promise"),
-                    lean_rt::obj::GraphNode::Task => {
-                        let st = n.task_state();
-                        assert!(st.completed && st.converted, "certify_escaped saw incomplete/unconverted Task");
-                        if let Some(res) = n.task_result_owned() {
-                            stack.push(holder.keep(res));
-                        }
-                    }
-                    lean_rt::obj::GraphNode::External => {
-                        assert!(!local_handle(n), "certify_escaped saw local handle");
-                        if extensions(n) {
-                            let v = super::super::env::exts_version(n).expect("exts version");
-                            assert!(v == 0 || (v & (1 << 63)) != 0, "certify_escaped saw mutable extension version {v}");
-                        }
+                }
+                lean_rt::obj::GraphNode::External => {
+                    assert!(!local_handle(n), "verify_escaped_graph saw local handle");
+                    if extensions(n) {
+                        assert!(!pure_only, "verify_escaped_graph saw extension version in pure graph");
+                        let v = super::super::env::exts_version(n).expect("exts version");
+                        assert!(v == 0 || (v & (1 << 63)) != 0, "verify_escaped_graph saw mutable extension version {v}");
                     }
                 }
             }
         }
-        self.escaped.insert(Root::of(o));
+    }
+
+    fn certify_escaped_inner<const ALLOW_REFS: bool>(&mut self, o: Ref<'_>, hs: &mut super::Handles, im: &lean_rt::images::Images) {
+        if o.is_scalar() || o.is_persistent() {
+            return;
+        }
+        if !ALLOW_REFS && verify_pure_publish() {
+            assert!(
+                !self.escaped_with_refs.contains(&o.id()),
+                "certify_escaped::<false> called on object already in escaped_with_refs"
+            );
+        }
+        hs.images.update(im);
+        if self.is_certified_in(o, &mut hs.images)
+            || self.escaped.contains(&o.id())
+            || (ALLOW_REFS && self.escaped_with_refs.contains(&o.id()))
+        {
+            return;
+        }
+        if verify_pure_publish() {
+            self.verify_escaped_graph(o, ALLOW_REFS, false, &mut hs.images);
+        }
+        if ALLOW_REFS {
+            self.escaped_with_refs.insert(Root::of(o));
+        } else {
+            self.escaped.insert(Root::of(o));
+        }
     }
 
     /// Convert a changed extension state. The previous state has already escaped the declaration,
@@ -886,7 +1007,7 @@ impl Objects {
     }
 
     pub(crate) fn is_escaped(&self, o: Ref<'_>) -> bool {
-        !o.is_scalar() && self.escaped.contains(&o.id())
+        !o.is_scalar() && (self.escaped.contains(&o.id()) || self.escaped_with_refs.contains(&o.id()))
     }
 
     /// Certify `o` as immutable without mutating it; returns `false` if any reachable node is mutable or local.
@@ -905,8 +1026,7 @@ impl Objects {
         if root.is_scalar() || self.is_certified_in(root, &mut hs.images) {
             return;
         }
-        static VERIFY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *VERIFY.get_or_init(|| std::env::var_os("LEAP_VERIFY_PURE_PUBLISH").is_some()) {
+        if verify_pure_publish() {
             let mut probe = Published::default();
             let mut probe_persistent = super::persistent::Persistent::default();
             assert!(
@@ -951,10 +1071,12 @@ impl Objects {
         self.copy_import_checked_escaped(rt, root, previous).map(|(v, s, _)| (v, s))
     }
 
-    pub(crate) fn copy_import_checked_escaped<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref, previous: Ref) -> R<(Obj, bool, bool)> {
+    pub(crate) fn copy_import_checked_escaped<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref, previous: Ref) -> R<(Obj, bool, EscapedKind)> {
         rt.host.hs.images.update(&rt.host.im);
         let previous = if !previous.is_scalar()
-            && (self.is_certified_in(previous, &mut rt.host.hs.images) || self.escaped.contains(&previous.id()))
+            && (self.is_certified_in(previous, &mut rt.host.hs.images)
+                || self.escaped.contains(&previous.id())
+                || self.escaped_with_refs.contains(&previous.id()))
         {
             previous
         } else {
@@ -968,21 +1090,262 @@ impl Objects {
     /// can hold local handles, so the previous value is a predecessor only with a certificate.
     pub(crate) fn copy_cell<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, target: usize, root: Ref, previous: usize) -> R<Obj> {
         let previous = self.published.get(previous)
-            .or_else(|| ObjId::from_addr(previous).and_then(|id| self.escaped.get(&id).map(|r| r.clone().into_obj())));
-        let (value, _, escaped_safe) = self.copy_graph::<_, true>(rt, root, previous.as_ref().map_or_else(|| Ref::scalar(0), Obj::borrow))?;
-        if !escaped_safe && target != 0 && self.escaped_cells.contains(&target) {
-            // A cell reachable from `escaped` now holds an incomplete task, promise, or mutable
-            // extension version; clear `escaped` so subsequent publications revisit graphs reaching it.
-            self.escaped.clear();
-            self.escaped_cells.clear();
-            self.escaped_live_after_sweep = 0;
+            .or_else(|| ObjId::from_addr(previous).and_then(|id| {
+                self.escaped.get(&id)
+                    .or_else(|| self.escaped_with_refs.get(&id))
+                    .map(|r| r.clone().into_obj())
+            }));
+        let (value, _, escaped_kind) = self.copy_graph::<_, true>(rt, root, previous.as_ref().map_or_else(|| Ref::scalar(0), Obj::borrow))?;
+        if target != 0 {
+            if escaped_kind != EscapedKind::ThunksOnly && self.escaped_cells.contains(&target) {
+                // A `Thunk` reachable from `escaped` now holds an `ST.Ref`, incomplete task, promise,
+                // or mutable extension version; clear both escaped sets (since `escaped_with_refs`
+                // roots can also reach `escaped_cells`).
+                self.escaped.clear();
+                self.escaped_cells.clear();
+                self.escaped_live_after_sweep = 0;
+                self.escaped_with_refs.clear();
+                self.escaped_ref_cells.clear();
+                self.escaped_with_refs_live_after_sweep = 0;
+            } else if escaped_kind == EscapedKind::None && self.escaped_ref_cells.contains(&target) {
+                // A tracked `ST.Ref` (or ref-reaching `Thunk`) now holds an incomplete task, promise,
+                // or mutable extension version; clear only `escaped_with_refs`, leaving thunk-only
+                // `escaped` roots (`simpExtension`, `instanceExtension`, `NameMapExtension`, etc.) intact.
+                self.escaped_with_refs.clear();
+                self.escaped_ref_cells.clear();
+                self.escaped_with_refs_live_after_sweep = 0;
+            }
         }
         Ok(value)
     }
 
-    fn copy_graph<C: Core, const PUBLISH: bool>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref, previous: Ref) -> R<(Obj, bool, bool)> {
+    /// Zero-allocation recursive diff over an already-certified `escaped` (`ALLOW_REFS = false`) or
+    /// `escaped_with_refs` (`ALLOW_REFS = true`) predecessor. Escapes brand-new pure/escaped `Thunk`s
+    /// in place and classifies strictly immutable subtrees directly into `published`.
+    fn escaped_delta<const ALLOW_REFS: bool>(
+        &mut self,
+        root: Ref<'_>,
+        previous: Ref<'_>,
+        images: &mut super::ImageRanges,
+    ) -> Option<DeltaClass> {
+        let prior_class = if ALLOW_REFS { DeltaClass::EscapedRef } else { DeltaClass::EscapedThunk };
+        if root.same(previous) {
+            return Some(prior_class);
+        }
+        if root.is_scalar() || images.contains(root.addr()) {
+            return Some(DeltaClass::Pure);
+        }
+        self.published.path.clear();
+        self.escaped_delta_rec::<ALLOW_REFS>(root, previous, true, 0, images)
+    }
+
+    fn escaped_delta_rec<const ALLOW_REFS: bool>(
+        &mut self,
+        o: Ref<'_>,
+        prior: Ref<'_>,
+        is_root: bool,
+        depth: u32,
+        images: &mut super::ImageRanges,
+    ) -> Option<DeltaClass> {
+        if o.is_scalar() { return Some(DeltaClass::Pure); }
+        let prior_class = if ALLOW_REFS { DeltaClass::EscapedRef } else { DeltaClass::EscapedThunk };
+        if o.same(prior) { return Some(prior_class); }
+        let fields = match o.graph_node() {
+            lean_rt::obj::GraphNode::Compound(fields) => {
+                if fields.is_empty() { return Some(DeltaClass::Pure); }
+                fields
+            }
+            lean_rt::obj::GraphNode::Leaf => return Some(DeltaClass::Pure),
+            lean_rt::obj::GraphNode::Ref => {
+                if o.ref_count() <= 0 {
+                    return Some(DeltaClass::Pure);
+                }
+                if ALLOW_REFS
+                    && o.cell_context() == lean_rt::obj::ESCAPED_CONTEXT
+                    && self.escaped_ref_cells.contains(&o.addr())
+                {
+                    return Some(DeltaClass::EscapedRef);
+                }
+                return None;
+            }
+            lean_rt::obj::GraphNode::Thunk => {
+                let rc = o.ref_count();
+                if rc <= 0 {
+                    return Some(DeltaClass::Pure);
+                }
+                let addr = o.addr();
+                let already_escaped = o.cell_context() == lean_rt::obj::ESCAPED_CONTEXT;
+                if already_escaped {
+                    if self.escaped_cells.contains(&addr) {
+                        return Some(DeltaClass::EscapedThunk);
+                    }
+                    if ALLOW_REFS && self.escaped_ref_cells.contains(&addr) {
+                        return Some(DeltaClass::EscapedRef);
+                    }
+                }
+                if depth >= 512 || !self.published.path.push(addr) {
+                    return None;
+                }
+                let Some((v, f)) = o.cell_contents() else {
+                    self.published.path.pop(addr);
+                    return None;
+                };
+                let mut inner = DeltaClass::EscapedThunk;
+                let v_ok = match v.as_ref() {
+                    Some(v_obj) => match self.escaped_delta_rec::<ALLOW_REFS>(v_obj.borrow(), Ref::scalar(0), false, depth + 1, images) {
+                        Some(c) => { inner = inner.merge(c); true }
+                        None => false,
+                    },
+                    None => true,
+                };
+                let f_ok = v_ok && match f.as_ref() {
+                    Some(f_obj) => match self.escaped_delta_rec::<ALLOW_REFS>(f_obj.borrow(), Ref::scalar(0), false, depth + 1, images) {
+                        Some(c) => { inner = inner.merge(c); true }
+                        None => false,
+                    },
+                    None => true,
+                };
+                self.published.path.pop(addr);
+                if !f_ok {
+                    return None;
+                }
+                if !already_escaped {
+                    o.escape_cell(v, f);
+                }
+                if inner == DeltaClass::EscapedRef {
+                    self.escaped_ref_cells.insert(addr);
+                    if is_root || rc != 1 {
+                        self.escaped_with_refs.insert(Root::of(o));
+                    }
+                    return Some(DeltaClass::EscapedRef);
+                }
+                self.escaped_cells.insert(addr);
+                if is_root || rc != 1 {
+                    self.escaped.insert(Root::of(o));
+                }
+                return Some(DeltaClass::EscapedThunk);
+            }
+            lean_rt::obj::GraphNode::Promise => return None,
+            lean_rt::obj::GraphNode::Task => {
+                let state = o.task_state();
+                if !state.completed || !state.converted {
+                    return None;
+                }
+                if state.stable {
+                    return Some(DeltaClass::Pure);
+                }
+                if self.escaped.contains(&o.id()) {
+                    return Some(DeltaClass::EscapedThunk);
+                }
+                if ALLOW_REFS && self.escaped_with_refs.contains(&o.id()) {
+                    return Some(DeltaClass::EscapedRef);
+                }
+                return None;
+            }
+            lean_rt::obj::GraphNode::External => {
+                if local_handle(o) {
+                    return None;
+                }
+                if extensions(o) {
+                    let v = super::super::env::exts_version(o).ok()?;
+                    return (v == 0 || (v & (1 << 63)) != 0).then_some(DeltaClass::EscapedThunk);
+                }
+                return Some(DeltaClass::Pure);
+            }
+        };
+        let addr = o.addr();
+        let rc = o.ref_count();
+        if rc != 1 {
+            if rc == 0 && (images.contains(addr) || self.persistent.contains(addr)) {
+                return Some(DeltaClass::Pure);
+            }
+            if self.published.contains_id(o.id()) {
+                return Some(DeltaClass::Pure);
+            }
+            if self.escaped.contains(&o.id()) {
+                return Some(DeltaClass::EscapedThunk);
+            }
+            if ALLOW_REFS && self.escaped_with_refs.contains(&o.id()) {
+                return Some(DeltaClass::EscapedRef);
+            }
+        }
+        let prior_fields = if prior.is_scalar() { &[] } else { prior.children_slice() };
+        if !is_root && !prior.is_scalar() && prior_fields.len() <= 5 && prior_fields.iter().any(|&pf| o.same(pf)) {
+            return Some(prior_class);
+        }
+        if depth >= 512 {
+            return None;
+        }
+        let track = is_root || rc != 1;
+        let mut pushed = false;
+        let same_tag = !prior.is_scalar() && o.tag() == prior.tag();
+        let mut class = DeltaClass::Pure;
+        for (index, &field) in fields.iter().enumerate() {
+            if field.is_scalar() { continue; }
+            if !prior.is_scalar() {
+                if field.same(prior) {
+                    class = class.merge(prior_class);
+                    continue;
+                }
+                let old = prior_fields.get(index).copied().unwrap_or(Ref::scalar(0));
+                if field.same(old) {
+                    class = class.merge(prior_class);
+                    continue;
+                }
+                if prior_fields.len() <= 5 && prior_fields.iter().any(|&pf| field.same(pf)) {
+                    class = class.merge(prior_class);
+                    continue;
+                }
+                if track && !pushed {
+                    if !self.published.path.push(addr) { return None; }
+                    pushed = true;
+                }
+                let next_prior = Published::delta_next_prior(fields, prior, prior_fields, same_tag, old);
+                let Some(child_class) = self.escaped_delta_rec::<ALLOW_REFS>(field, next_prior, false, depth + 1, images) else {
+                    if pushed { self.published.path.pop(addr); }
+                    return None;
+                };
+                class = class.merge(child_class);
+            } else {
+                if track && !pushed {
+                    if !self.published.path.push(addr) { return None; }
+                    pushed = true;
+                }
+                let Some(child_class) = self.escaped_delta_rec::<ALLOW_REFS>(field, Ref::scalar(0), false, depth + 1, images) else {
+                    if pushed { self.published.path.pop(addr); }
+                    return None;
+                };
+                class = class.merge(child_class);
+            }
+        }
+        if pushed { self.published.path.pop(addr); }
+        if track {
+            match class {
+                DeltaClass::Pure => {
+                    if rc == 0 {
+                        self.persistent.insert(addr);
+                    } else {
+                        self.published.retain(o);
+                    }
+                }
+                DeltaClass::EscapedThunk => {
+                    if rc != 0 {
+                        self.escaped.insert(Root::of(o));
+                    }
+                }
+                DeltaClass::EscapedRef => {
+                    if rc != 0 {
+                        self.escaped_with_refs.insert(Root::of(o));
+                    }
+                }
+            }
+        }
+        Some(class)
+    }
+
+    fn copy_graph<C: Core, const PUBLISH: bool>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref, previous: Ref) -> R<(Obj, bool, EscapedKind)> {
         let _meter = super::super::meters::enter(super::super::meters::Kind::Terms);
-        if root.is_scalar() { return Ok((root.to_owned(), true, true)); }
+        if root.is_scalar() { return Ok((root.to_owned(), true, EscapedKind::ThunksOnly)); }
         // This memo owns both graphs. Its entries are only a conversion shortcut; live realization values
         // and extension states keep their own references independently of the memo.
         if self.stable.len() >= 65536 { self.clear_memo(); }
@@ -991,41 +1354,59 @@ impl Objects {
         let root_rc = root.ref_count();
         if root_rc != 1 {
             if (root_rc == 0 && (rt.host.hs.images.contains(key) || self.persistent.contains(key))) || self.published.contains(root) {
-                return Ok((root.to_owned(), true, true));
+                return Ok((root.to_owned(), true, EscapedKind::ThunksOnly));
             }
             if self.escaped.contains(&root.id()) {
-                return Ok((root.to_owned(), false, true));
+                return Ok((root.to_owned(), false, EscapedKind::ThunksOnly));
+            }
+            if self.escaped_with_refs.contains(&root.id()) {
+                return Ok((root.to_owned(), false, EscapedKind::WithRefs));
             }
         }
         if let Some((_, output)) = self.stable.get(&key) {
-            return Ok((output.clone(), true, true));
+            return Ok((output.clone(), true, EscapedKind::ThunksOnly));
         }
         let prior_published = !previous.is_scalar()
             && (rt.host.hs.images.contains(previous.addr())
                 || self.persistent.contains(previous.addr())
                 || self.published.contains(previous));
         let prior_escaped = !prior_published && !previous.is_scalar() && self.escaped.contains(&previous.id());
+        let prior_escaped_refs = !prior_published && !prior_escaped && !previous.is_scalar() && self.escaped_with_refs.contains(&previous.id());
         if PUBLISH {
             let images = &mut rt.host.hs.images;
-            let stable = if prior_published {
-                self.published.immutable::<true>(root, previous, images, &mut self.persistent)
+            if prior_published {
+                if self.published.immutable::<true>(root, previous, images, &mut self.persistent) {
+                    return Ok((root.to_owned(), true, EscapedKind::ThunksOnly));
+                }
             } else if previous.is_scalar() {
-                self.published.immutable::<false>(root, Ref::scalar(0), images, &mut self.persistent)
-            } else {
-                // An escaped predecessor can reach mutable cells, e.g. lazy parser thunks.
-                // Diff it directly below, keeping shared subtrees unstable/escaped. A fresh proof
-                // of immutability would have to walk the shared parts as well.
-                false
-            };
-            if stable {
-                return Ok((root.to_owned(), true, true));
+                if self.published.immutable::<false>(root, Ref::scalar(0), images, &mut self.persistent) {
+                    return Ok((root.to_owned(), true, EscapedKind::ThunksOnly));
+                }
+            } else if prior_escaped {
+                if let Some(class) = self.escaped_delta::<false>(root, previous, images) {
+                    debug_assert!(class != DeltaClass::EscapedRef);
+                    if verify_pure_publish() {
+                        assert_ne!(class, DeltaClass::EscapedRef, "escaped_delta::<false> returned EscapedRef");
+                        self.verify_escaped_graph(root, false, class == DeltaClass::Pure, images);
+                    }
+                    return Ok((root.to_owned(), class == DeltaClass::Pure, EscapedKind::ThunksOnly));
+                }
+            } else if prior_escaped_refs {
+                if let Some(class) = self.escaped_delta::<true>(root, previous, images) {
+                    let kind = if class == DeltaClass::EscapedRef { EscapedKind::WithRefs } else { EscapedKind::ThunksOnly };
+                    if verify_pure_publish() {
+                        self.verify_escaped_graph(root, kind == EscapedKind::WithRefs, class == DeltaClass::Pure, images);
+                    }
+                    return Ok((root.to_owned(), class == DeltaClass::Pure, kind));
+                }
             }
         }
         // Replacing a cell or an extension state can drop its old graph during this walk. The holder keeps
         // values extracted from mutable cells/tasks/promises alive while their addresses identify the conversion.
         let holder = lean_rt::obj::Holder::default();
-        let mut values: FxHashMap<usize, Out> = FxHashMap::default();
-        let mut pending: Vec<(usize, Node)> = Vec::new();
+        let mut values = std::mem::take(&mut self.scratch_values);
+        values.clear();
+        let mut pending: smallvec::SmallVec<[(usize, Node); 64]> = smallvec::SmallVec::new();
         let mut stack: smallvec::SmallVec<[(Ref<'_>, Ref<'_>); 64]> = smallvec::SmallVec::new();
         stack.push((root, previous));
         let result = (|| {
@@ -1050,6 +1431,10 @@ impl Objects {
                             values.insert(key, Out::UnchangedEscaped);
                             continue;
                         }
+                        if self.escaped_with_refs.contains(&o.id()) {
+                            values.insert(key, Out::UnchangedEscapedRef);
+                            continue;
+                        }
                     }
                     // A pop moves the tail of the old stack into the stack slot, and balanced trees
                     // rotate up to 5-field inner nodes. Like an unchanged field, that value already
@@ -1061,6 +1446,10 @@ impl Objects {
                         }
                         if prior_escaped {
                             values.insert(key, Out::UnchangedEscaped);
+                            continue;
+                        }
+                        if prior_escaped_refs {
+                            values.insert(key, Out::UnchangedEscapedRef);
                             continue;
                         }
                         let node_kind = o.graph_node();
@@ -1169,12 +1558,19 @@ impl Objects {
                     stack.push((Ref::scalar(0), o));
                     let images = &mut rt.host.hs.images;
                     let mut had_escaped_child = false;
-                    for (i, &child) in children.as_slice().iter().enumerate().rev() {
+                    let mut had_escaped_ref_child = false;
+                    let child_slice = children.as_slice();
+                    let same_tag = !prior.is_scalar() && o.tag() == prior.tag();
+                    for (i, &child) in child_slice.iter().enumerate().rev() {
                         if child.is_scalar() { continue; }
                         match child.graph_node() {
                             lean_rt::obj::GraphNode::Leaf => continue,
                             lean_rt::obj::GraphNode::Compound(fs) if fs.is_empty() => continue,
                             lean_rt::obj::GraphNode::Ref | lean_rt::obj::GraphNode::Thunk if child.ref_count() <= 0 => continue,
+                            lean_rt::obj::GraphNode::Task => {
+                                let ts = child.task_state();
+                                if ts.completed && ts.converted && ts.stable { continue; }
+                            }
                             lean_rt::obj::GraphNode::External if !extensions(child) && !local_handle(child) => continue,
                             _ => {}
                         }
@@ -1189,18 +1585,33 @@ impl Objects {
                                 had_escaped_child = true;
                                 continue;
                             }
+                            if self.escaped_with_refs.contains(&child.id()) {
+                                had_escaped_ref_child = true;
+                                continue;
+                            }
                         }
-                        let old = if child.same(prior) { prior } else { prior_fields.get(i).copied().unwrap_or(Ref::scalar(0)) };
-                        if prior_escaped
+                        let old = if child.same(prior) {
+                            prior
+                        } else if !prior.is_scalar() {
+                            let raw = prior_fields.get(i).copied().unwrap_or(Ref::scalar(0));
+                            if prior_published || prior_escaped || prior_escaped_refs {
+                                Published::delta_next_prior(child_slice, prior, prior_fields, same_tag, raw)
+                            } else {
+                                raw
+                            }
+                        } else {
+                            Ref::scalar(0)
+                        };
+                        if (prior_escaped || prior_escaped_refs)
                             && (child.same(old)
                                 || (prior_fields.len() <= 5 && prior_fields.iter().any(|&pf| child.same(pf))))
                         {
-                            had_escaped_child = true;
+                            if prior_escaped { had_escaped_child = true; } else { had_escaped_ref_child = true; }
                             continue;
                         }
                         stack.push((child, old));
                     }
-                    pending.push((key, Node { shape, children, tracked, had_escaped_child }));
+                    pending.push((key, Node { shape, children, tracked, had_escaped_child, had_escaped_ref_child }));
                     continue;
                 }
                 let o = second;
@@ -1219,8 +1630,14 @@ impl Objects {
                 } else {
                     None
                 };
-                let mut stable = !node.had_escaped_child && !matches!(node.shape, Shape::Cell { .. } | Shape::Promise | Shape::Extensions { .. });
-                let mut escaped_safe = match node.shape {
+                let mut stable = !node.had_escaped_child && !node.had_escaped_ref_child
+                    && !matches!(node.shape, Shape::Cell { .. } | Shape::Promise | Shape::Extensions { .. });
+                let mut escaped_thunk_safe = !node.had_escaped_ref_child && match node.shape {
+                    Shape::Compound | Shape::Native { .. } | Shape::Cell { is_thunk: true, .. } | Shape::Task { .. } | Shape::Plain => true,
+                    Shape::Extensions { immutable_version } => immutable_version,
+                    Shape::Cell { is_thunk: false, .. } | Shape::Promise => false,
+                };
+                let mut escaped_ref_safe = match node.shape {
                     Shape::Compound | Shape::Native { .. } | Shape::Cell { .. } | Shape::Task { .. } | Shape::Plain => true,
                     Shape::Extensions { immutable_version } => immutable_version,
                     Shape::Promise => false,
@@ -1240,18 +1657,30 @@ impl Objects {
                                 Out::UnchangedEscaped => {
                                     stable = false;
                                 }
+                                Out::DoneEscapedRef(v) => {
+                                    stable = false;
+                                    escaped_thunk_safe = false;
+                                    unchanged &= child.same(v.borrow());
+                                }
+                                Out::UnchangedEscapedRef => {
+                                    stable = false;
+                                    escaped_thunk_safe = false;
+                                }
                                 Out::DoneUnstable(v) => {
                                     stable = false;
-                                    escaped_safe = false;
+                                    escaped_thunk_safe = false;
+                                    escaped_ref_safe = false;
                                     unchanged &= child.same(v.borrow());
                                 }
                                 Out::UnchangedUnstable => {
                                     stable = false;
-                                    escaped_safe = false;
+                                    escaped_thunk_safe = false;
+                                    escaped_ref_safe = false;
                                 }
                                 Out::Shell(_) | Out::Pending => {
                                     stable = false;
-                                    escaped_safe = false;
+                                    escaped_thunk_safe = false;
+                                    escaped_ref_safe = false;
                                     unchanged = false;
                                 }
                             }
@@ -1277,7 +1706,7 @@ impl Objects {
                             self.stable.insert(key, (owned.clone(), owned));
                             if node.tracked { values.remove(&key); }
                         }
-                    } else if escaped_safe {
+                    } else if escaped_thunk_safe {
                         if PUBLISH {
                             let rc = o.ref_count();
                             if rc != 0 && (o.same(root) || rc > 1 || rc < 0) {
@@ -1285,6 +1714,14 @@ impl Objects {
                             }
                         }
                         values.insert(key, Out::UnchangedEscaped);
+                    } else if escaped_ref_safe {
+                        if PUBLISH {
+                            let rc = o.ref_count();
+                            if rc != 0 && (o.same(root) || rc > 1 || rc < 0) {
+                                self.escaped_with_refs.insert(Root::of(o));
+                            }
+                        }
+                        values.insert(key, Out::UnchangedEscapedRef);
                     } else {
                         values.insert(key, Out::UnchangedUnstable);
                     }
@@ -1340,7 +1777,7 @@ impl Objects {
                         let v = value.then(|| { let r = out_obj(child_slice[idx], &values); idx += 1; r });
                         let f = fun.then(|| out_obj(child_slice[idx], &values));
                         o.escape_cell(v, f);
-                        if escaped_safe {
+                        if escaped_thunk_safe {
                             if PUBLISH {
                                 self.escaped_cells.insert(key);
                                 let rc = o.ref_count();
@@ -1349,6 +1786,15 @@ impl Objects {
                                 }
                             }
                             values.insert(key, Out::UnchangedEscaped);
+                        } else if escaped_ref_safe {
+                            if PUBLISH {
+                                self.escaped_ref_cells.insert(key);
+                                let rc = o.ref_count();
+                                if rc != 0 && (o.same(root) || rc > 1 || rc < 0) {
+                                    self.escaped_with_refs.insert(Root::of(o));
+                                }
+                            }
+                            values.insert(key, Out::UnchangedEscapedRef);
                         }
                         continue;
                     }
@@ -1364,7 +1810,7 @@ impl Objects {
                         }
                         if stable {
                             values.remove(&key);
-                        } else if escaped_safe {
+                        } else if escaped_thunk_safe {
                             if PUBLISH {
                                 let rc = o.ref_count();
                                 if rc != 0 && (o.same(root) || rc > 1 || rc < 0) {
@@ -1372,6 +1818,14 @@ impl Objects {
                                 }
                             }
                             values.insert(key, Out::UnchangedEscaped);
+                        } else if escaped_ref_safe {
+                            if PUBLISH {
+                                let rc = o.ref_count();
+                                if rc != 0 && (o.same(root) || rc > 1 || rc < 0) {
+                                    self.escaped_with_refs.insert(Root::of(o));
+                                }
+                            }
+                            values.insert(key, Out::UnchangedEscapedRef);
                         }
                         continue;
                     }
@@ -1398,32 +1852,49 @@ impl Objects {
                     }
                 } else if stable {
                     self.stable.insert(key, (o.to_owned(), output.clone()));
-                } else if escaped_safe && PUBLISH && compound && out.ref_count() != 0 {
+                } else if escaped_thunk_safe && PUBLISH && compound && out.ref_count() != 0 {
                     let shared = if o.same(out) { rc > 2 || rc < 0 } else { rc > 1 || rc < 0 };
                     if o.same(root) || shared {
                         self.escaped.insert(Root::of(out));
                     }
+                } else if escaped_ref_safe && PUBLISH && compound && out.ref_count() != 0 {
+                    let shared = if o.same(out) { rc > 2 || rc < 0 } else { rc > 1 || rc < 0 };
+                    if o.same(root) || shared {
+                        self.escaped_with_refs.insert(Root::of(out));
+                    }
                 }
                 values.insert(key, if stable {
                     Out::DoneStable(output)
-                } else if escaped_safe {
+                } else if escaped_thunk_safe {
                     Out::DoneEscaped(output)
+                } else if escaped_ref_safe {
+                    Out::DoneEscapedRef(output)
                 } else {
                     Out::DoneUnstable(output)
                 });
             }
             let out = match values.get(&root.addr()) {
-                Some(Out::DoneStable(v)) => (v.clone(), true, true),
-                Some(Out::DoneEscaped(v)) => (v.clone(), false, true),
-                Some(Out::DoneUnstable(v)) => (v.clone(), false, false),
-                Some(Out::UnchangedEscaped) => (root.to_owned(), false, true),
-                Some(Out::UnchangedUnstable) => (root.to_owned(), false, false),
-                Some(Out::Shell(shell)) => (shell.object(), false, false),
-                _ => (root.to_owned(), true, true),
+                Some(Out::DoneStable(v)) => (v.clone(), true, EscapedKind::ThunksOnly),
+                Some(Out::DoneEscaped(v)) => (v.clone(), false, EscapedKind::ThunksOnly),
+                Some(Out::DoneEscapedRef(v)) => (v.clone(), false, EscapedKind::WithRefs),
+                Some(Out::DoneUnstable(v)) => (v.clone(), false, EscapedKind::None),
+                Some(Out::UnchangedEscaped) => (root.to_owned(), false, EscapedKind::ThunksOnly),
+                Some(Out::UnchangedEscapedRef) => (root.to_owned(), false, EscapedKind::WithRefs),
+                Some(Out::UnchangedUnstable) => (root.to_owned(), false, EscapedKind::None),
+                Some(Out::Shell(shell)) => (shell.object(), false, EscapedKind::None),
+                _ => (root.to_owned(), true, EscapedKind::ThunksOnly),
             };
             Ok(out)
         })();
-        drop(values);
+        values.clear();
+        self.scratch_values = values;
+        if PUBLISH && verify_pure_publish() {
+            if let Ok((ref value, stable, kind)) = result {
+                if stable || kind != EscapedKind::None {
+                    self.verify_escaped_graph(value.borrow(), kind == EscapedKind::WithRefs, stable, &mut rt.host.hs.images);
+                }
+            }
+        }
         result
     }
 }
@@ -1721,9 +2192,10 @@ mod tests {
                 // 5-field `TreeImpl.inner(size, k, v, l, r)` shape.
                 let tree0 = Obj::ctor(0, [Obj::scalar(1), Obj::string("k0"), sub.clone(), Obj::scalar(1), Obj::scalar(1)], 0);
                 let (pub0, stable0, escaped0) = objects.copy_import_checked_escaped(rt, tree0.borrow(), Ref::scalar(0)).unwrap();
-                assert!(!stable0 && escaped0 && pub0.borrow().same(tree0.borrow()));
+                assert!(!stable0 && escaped0 == EscapedKind::ThunksOnly && pub0.borrow().same(tree0.borrow()));
                 assert_eq!(thunk.borrow().cell_context(), ESCAPED_CONTEXT);
                 assert!(objects.escaped.contains(&pub0.borrow().id()));
+                assert!(!objects.escaped_with_refs.contains(&pub0.borrow().id()));
                 // Strict purity (`published` / `is_immutable_graph`) must still reject thunks.
                 assert!(!objects.published.contains(pub0.borrow()));
                 assert!(!objects.is_immutable_graph(pub0.borrow(), &mut rt.host.hs, &rt.host.im));
@@ -1731,29 +2203,146 @@ mod tests {
                 // Rotate `sub` into another slot of a 5-field node over `pub0` as predecessor.
                 let tree1 = Obj::ctor(0, [Obj::scalar(2), Obj::string("k1"), Obj::string("v1"), sub.clone(), pub0.clone()], 0);
                 let (pub1, stable1, escaped1) = objects.copy_import_checked_escaped(rt, tree1.borrow(), pub0.borrow()).unwrap();
-                assert!(!stable1 && escaped1 && pub1.borrow().same(tree1.borrow()));
+                assert!(!stable1 && escaped1 == EscapedKind::ThunksOnly && pub1.borrow().same(tree1.borrow()));
                 assert!(objects.escaped.contains(&pub1.borrow().id()));
 
-                // A write through an unrelated cell preserves `escaped`; writing an incomplete task
-                // through a tracked cell reachable from `escaped` clears it.
+                // Mutable `ST.Ref` graphs enter `escaped_with_refs` (not `escaped`), so writing an
+                // incomplete task through a tracked `ST.Ref` clears only `escaped_with_refs` while
+                // preserving thunk-only `escaped` roots (`simpExtension`, `instanceExtension`, etc.).
                 let rf = Obj::new_cell(Obj::scalar(0));
                 let other_rf = Obj::new_cell(Obj::scalar(0));
                 let with_ref = Obj::ctor(0, [rf.clone()], 0);
                 let (_, stable_r, escaped_r) = objects.copy_import_checked_escaped(rt, with_ref.borrow(), Ref::scalar(0)).unwrap();
-                assert!(!stable_r && escaped_r);
+                assert!(!stable_r && escaped_r == EscapedKind::WithRefs);
                 assert!(!objects.published.contains(with_ref.borrow()));
-                assert!(objects.escaped.contains(&with_ref.borrow().id()));
-                assert!(objects.escaped_cells.contains(&rf.borrow().addr()));
+                assert!(!objects.escaped.contains(&with_ref.borrow().id()));
+                assert!(objects.escaped_with_refs.contains(&with_ref.borrow().id()));
+                assert!(objects.escaped_ref_cells.contains(&rf.borrow().addr()));
                 let pending_task = Obj::pending_task(Obj::scalar(0), rt.tasks.owner_id());
                 let _ = objects.copy_cell(rt, other_rf.borrow().addr(), pending_task.borrow(), 0).unwrap();
-                assert!(objects.escaped.contains(&with_ref.borrow().id()));
+                assert!(objects.escaped_with_refs.contains(&with_ref.borrow().id()));
+                assert!(objects.escaped.contains(&pub1.borrow().id()));
                 let _ = objects.copy_cell(rt, rf.borrow().addr(), pending_task.borrow(), 0).unwrap();
+                assert!(objects.escaped_with_refs.is_empty());
+                assert!(objects.escaped_ref_cells.is_empty());
+                assert!(objects.escaped.contains(&pub1.borrow().id()));
+                assert!(objects.escaped_cells.contains(&thunk.borrow().addr()));
+
+                // Writing a `WithRefs` value (holding a tracked `ST.Ref`) through a tracked `Thunk`
+                // in `escaped_cells` must clear BOTH escaped sets so no `escaped` root reaches a ref.
+                let rf2 = Obj::new_cell(Obj::scalar(0));
+                let with_ref2 = Obj::ctor(0, [rf2.clone()], 0);
+                let (_, _, escaped_r2) = objects.copy_import_checked_escaped(rt, with_ref2.borrow(), Ref::scalar(0)).unwrap();
+                assert_eq!(escaped_r2, EscapedKind::WithRefs);
+                assert!(objects.escaped_with_refs.contains(&with_ref2.borrow().id()));
+                assert!(objects.escaped.contains(&pub1.borrow().id()));
+                let _ = objects.copy_cell(rt, thunk.borrow().addr(), with_ref2.borrow(), 0).unwrap();
                 assert!(objects.escaped.is_empty());
                 assert!(objects.escaped_cells.is_empty());
+                assert!(objects.escaped_with_refs.is_empty());
+                assert!(objects.escaped_ref_cells.is_empty());
+
+                // Writing a non-escaped-safe (`None`, e.g. pending task) value through a tracked
+                // `Thunk` cell likewise clears both escaped sets.
+                let thunk_pending = Obj::new_thunk_in(Obj::ctor(0, [Obj::string("pending-closure")], 0), 7);
+                let tree_pending = Obj::ctor(0, [thunk_pending.clone()], 0);
+                let (_, _, escaped_p) = objects.copy_import_checked_escaped(rt, tree_pending.borrow(), Ref::scalar(0)).unwrap();
+                assert_eq!(escaped_p, EscapedKind::ThunksOnly);
+                let (_, _, escaped_r3) = objects.copy_import_checked_escaped(rt, with_ref2.borrow(), Ref::scalar(0)).unwrap();
+                assert_eq!(escaped_r3, EscapedKind::WithRefs);
+                assert!(objects.escaped.contains(&tree_pending.borrow().id()));
+                assert!(objects.escaped_with_refs.contains(&with_ref2.borrow().id()));
+                let _ = objects.copy_cell(rt, thunk_pending.borrow().addr(), pending_task.borrow(), 0).unwrap();
+                assert!(objects.escaped.is_empty());
+                assert!(objects.escaped_cells.is_empty());
+                assert!(objects.escaped_with_refs.is_empty());
+                assert!(objects.escaped_ref_cells.is_empty());
 
                 objects.end_module();
                 assert!(objects.escaped.is_empty());
+                assert!(objects.escaped_with_refs.is_empty());
             });
         }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn escaped_delta_escapes_pure_thunks_in_place_and_separates_refs_from_thunks() {
+        let mut objects = Objects::default();
+        let mut images = super::super::ImageRanges::default();
+
+        // Seed an escaped prior holding an already-escaped thunk (like `NameMapExtension`).
+        let f1 = Obj::ctor(0, [Obj::string("base-closure")], 0);
+        let thunk1 = Obj::new_thunk_in(f1.clone(), 5);
+        thunk1.borrow().escape_cell(None, Some(f1));
+        objects.note_escaped_cell(thunk1.borrow().addr());
+        let prior = Obj::ctor(0, [Obj::string("entries0"), thunk1.clone()], 0);
+        objects.escaped.insert(Root::of(prior.borrow()));
+
+        // A chained unescaped thunk (`thunk2` capturing `thunk1` plus pure data) is escaped in place
+        // by `escaped_delta`, while strictly pure siblings are certified directly in `published`.
+        let pure_sibling = Obj::ctor(0, [Obj::string("strictly-pure")], 0);
+        let f2 = Obj::ctor(0, [thunk1.clone(), pure_sibling.clone()], 0);
+        let thunk2 = Obj::new_thunk_in(f2, 5);
+        let next = Obj::ctor(0, [Obj::string("entries1"), thunk2.clone()], 0);
+        assert_eq!(objects.escaped_delta::<false>(next.borrow(), prior.borrow(), &mut images), Some(DeltaClass::EscapedThunk));
+        objects.verify_escaped_graph(next.borrow(), false, false, &mut images);
+        assert_eq!(thunk2.borrow().cell_context(), ESCAPED_CONTEXT);
+        assert!(objects.escaped_cells.contains(&thunk2.borrow().addr()));
+        assert!(objects.escaped.contains(&next.borrow().id()));
+        assert!(objects.published.contains(pure_sibling.borrow()));
+        assert!(!objects.escaped.contains(&pure_sibling.borrow().id()));
+
+        // Under `ALLOW_REFS = false`, an unescaped thunk capturing a mutable `ST.Ref` is rejected
+        // WITHOUT escaping the thunk.
+        let rf = Obj::new_cell(Obj::scalar(0));
+        let bad_thunk = Obj::new_thunk_in(Obj::ctor(0, [rf.clone()], 0), 9);
+        let with_bad_thunk = Obj::ctor(0, [Obj::string("entries2"), bad_thunk.clone()], 0);
+        assert_eq!(objects.escaped_delta::<false>(with_bad_thunk.borrow(), next.borrow(), &mut images), None);
+        assert_eq!(bad_thunk.borrow().cell_context(), 9);
+        assert!(!objects.escaped_cells.contains(&bad_thunk.borrow().addr()));
+
+        // Under `ALLOW_REFS = true`, a tracked escaped `ST.Ref` captured by a new thunk escapes into
+        // `escaped_ref_cells` / `escaped_with_refs` (never `escaped` / `escaped_cells`).
+        rf.borrow().escape_cell(Some(Obj::scalar(0)), Some(Obj::scalar(0)));
+        objects.note_escaped_ref_cell(rf.borrow().addr());
+        let prior_ref = Obj::ctor(0, [rf.clone(), Obj::string("r0")], 0);
+        objects.escaped_with_refs.insert(Root::of(prior_ref.borrow()));
+        let ref_thunk = Obj::new_thunk_in(Obj::ctor(0, [rf.clone()], 0), 9);
+        let next_ref = Obj::ctor(0, [rf.clone(), ref_thunk.clone()], 0);
+        assert_eq!(objects.escaped_delta::<true>(next_ref.borrow(), prior_ref.borrow(), &mut images), Some(DeltaClass::EscapedRef));
+        objects.verify_escaped_graph(next_ref.borrow(), true, false, &mut images);
+        assert_eq!(ref_thunk.borrow().cell_context(), ESCAPED_CONTEXT);
+        assert!(objects.escaped_ref_cells.contains(&ref_thunk.borrow().addr()));
+        assert!(!objects.escaped_cells.contains(&ref_thunk.borrow().addr()));
+        assert!(objects.escaped_with_refs.contains(&next_ref.borrow().id()));
+        assert!(!objects.escaped.contains(&next_ref.borrow().id()));
+
+        // A completed, converted-but-unstable task holding an unescaped `ST.Ref` must be rejected.
+        let owner = 19usize;
+        let bad_task = Obj::pending_task(Obj::scalar(0), owner);
+        let task_ref = Obj::new_cell(Obj::scalar(0));
+        bad_task.borrow().task_publish(task_ref.clone());
+        bad_task.borrow().convert_task_result(owner, task_ref, false);
+        let with_bad_task = Obj::ctor(0, [thunk2.clone(), bad_task], 0);
+        assert_eq!(objects.escaped_delta::<false>(with_bad_task.borrow(), next.borrow(), &mut images), None);
+
+        // A pure replacement over an escaped prior certifies the root directly in `published`.
+        let pure_root = Obj::ctor(0, [Obj::string("pure-a"), Obj::string("pure-b")], 0);
+        assert_eq!(objects.escaped_delta::<false>(pure_root.borrow(), next.borrow(), &mut images), Some(DeltaClass::Pure));
+        objects.verify_escaped_graph(pure_root.borrow(), false, true, &mut images);
+        assert!(objects.published.contains(pure_root.borrow()));
+        assert!(!objects.escaped.contains(&pure_root.borrow().id()));
+
+        // PHashMap split (`Entry.entry -> Entry.ref -> Node.entries -> Array`) keeps `prior` aligned.
+        let val0 = Obj::ctor(0, [thunk2.clone()], 0);
+        let entry0 = Obj::ctor(0, [Obj::string("k0"), val0], 0);
+        let map0 = Obj::ctor(0, [Obj::array([entry0.clone()].into_iter())], 0);
+        objects.escaped.insert(Root::of(map0.borrow()));
+        let entry1 = Obj::ctor(0, [Obj::string("k1"), Obj::string("v1")], 0);
+        let inner = Obj::ctor(0, [Obj::array([entry0, entry1].into_iter())], 0);
+        let ref_entry = Obj::ctor(1, [inner], 0);
+        let map1 = Obj::ctor(0, [Obj::array([ref_entry].into_iter())], 0);
+        assert_eq!(objects.escaped_delta::<false>(map1.borrow(), map0.borrow(), &mut images), Some(DeltaClass::EscapedThunk));
+        assert!(objects.escaped.contains(&map1.borrow().id()));
     }
 }
