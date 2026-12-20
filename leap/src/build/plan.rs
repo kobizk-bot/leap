@@ -750,21 +750,24 @@ impl Plan {
                 .filter(|m| m.package != self.root && !tainted.contains(m.name.as_str()))
                 .collect()
         };
-        if deps.len() <= 1 {
-            return deps;
+        canonical(deps)
+    }
+
+    /// The dependency modules `roots` and those they import, transitively, as [`Plan::dependencies`] has them, in its
+    /// order of those alone: the dependencies of a workspace whose own modules import `roots`. None when a root is not one
+    /// of the plan's dependency modules.
+    pub fn closure(&self, roots: &[String]) -> Option<Vec<&Module>> {
+        let deps = self.dependencies();
+        let by_name: rustc_hash::FxHashMap<&str, &Module> = deps.iter().map(|m| (m.name.as_str(), *m)).collect();
+        let mut todo = roots.iter().map(|r| by_name.get(r.as_str()).copied()).collect::<Option<Vec<_>>>()?;
+        let mut seen: rustc_hash::FxHashSet<&str> = rustc_hash::FxHashSet::default();
+        let mut closure = Vec::new();
+        while let Some(m) = todo.pop() {
+            if !seen.insert(m.name.as_str()) { continue; }
+            closure.push(m);
+            todo.extend(m.imports.iter().filter_map(|i| by_name.get(i.module.as_str()).copied()));
         }
-        let index: rustc_hash::FxHashMap<&str, usize> = deps
-            .iter()
-            .enumerate()
-            .map(|(k, m)| (m.name.as_str(), k))
-            .collect();
-        let ids: Vec<usize> = (0..deps.len()).collect();
-        let order = crate::artifact::canonical_order(
-            &ids,
-            &|k| deps[k].imports.iter().filter_map(|i| index.get(i.module.as_str()).copied()).collect(),
-            &|k| deps[k].name.clone(),
-        );
-        order.into_iter().map(|k| deps[k]).collect()
+        Some(canonical(closure))
     }
 
     /// Each module's Lake settings, as the meta layer reads a module's (`lean_meta::begin_module`): its options, its
@@ -2615,6 +2618,26 @@ pub fn resolve_targets_from_catalog(
         }
         Err(msg) => CatalogResolve::Failed(msg),
     }
+}
+
+/// Dependency modules `deps` in canonical topological order ([`crate::artifact::canonical_order`]), of their imports among
+/// them and their names: the same order whatever order they come in.
+fn canonical(deps: Vec<&Module>) -> Vec<&Module> {
+    if deps.len() <= 1 {
+        return deps;
+    }
+    let index: rustc_hash::FxHashMap<&str, usize> = deps
+        .iter()
+        .enumerate()
+        .map(|(k, m)| (m.name.as_str(), k))
+        .collect();
+    let ids: Vec<usize> = (0..deps.len()).collect();
+    let order = crate::artifact::canonical_order(
+        &ids,
+        &|k| deps[k].imports.iter().filter_map(|i| index.get(i.module.as_str()).copied()).collect(),
+        &|k| deps[k].name.clone(),
+    );
+    order.into_iter().map(|k| deps[k]).collect()
 }
 
 #[cfg(test)]
