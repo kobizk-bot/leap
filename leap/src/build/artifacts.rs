@@ -45,9 +45,9 @@ pub(super) struct Artifacts {
     partial_axioms: Vec<(u32, WireName)>,
     /// Non-partial definitions exported as axioms, grouped by owning module index.
     unexposed_defs: HiddenByModule,
-    /// Lazily computed topological visibility projection over `0..names.len()` for fast bulk partial-axiom filtering;
-    /// cleared once bulk installs finish so it does not persist into forked lanes.
-    dep_vis: std::cell::RefCell<Option<crate::modules::DepVisibility>>,
+    /// Lazily computed topological visibility projection keyed by `Modules::graph_gen()` for fast bulk
+    /// partial-axiom filtering; cleared once bulk installs finish so it does not persist into forked lanes.
+    dep_vis: std::cell::RefCell<Option<(u64, crate::modules::DepVisibility)>>,
 }
 
 impl Artifacts {
@@ -413,25 +413,28 @@ impl Artifacts {
         if !modules.is_module(current) {
             return Vec::new();
         }
-        let n = modules.len();
-        if (current as usize) < n {
-            let mut slot = self.dep_vis.borrow_mut();
-            if slot.as_ref().is_none_or(|dv| dv.num_modules() != n) {
-                *slot = Some(modules.dep_visibility(n));
-            }
-            let dv = slot.as_ref().expect("computed dep_vis");
-            let (vis, priv_bits) = dv.slices(current);
-            return self.partial_axioms.iter()
-                .filter(|&&(m, _)| {
-                    let idx = modules.index(modules.name(m)).expect("known module") as usize;
-                    let w = idx >> 6;
-                    let bit = 1u64 << (idx & 63);
-                    (vis[w] & bit) != 0 && (priv_bits[w] & bit) == 0
-                })
-                .cloned()
-                .collect();
+        // Stand-ins (e.g. during stock `.olean` conversion batches) sit at or past `self.names.len()`
+        // and are frequently created and rolled back; take the single-module visibility path so each
+        // conversion does not rebuild the full topological visibility matrix.
+        if (current as usize) >= self.names.len() {
+            return module_partial_axioms(&self.partial_axioms, modules, k);
         }
-        module_partial_axioms(&self.partial_axioms, modules, k)
+        let graph_gen = modules.graph_gen();
+        let mut slot = self.dep_vis.borrow_mut();
+        if slot.as_ref().is_none_or(|(gen, _)| *gen != graph_gen) {
+            *slot = Some((graph_gen, modules.dep_visibility(modules.len())));
+        }
+        let (_, dv) = slot.as_ref().expect("computed dep_vis");
+        let (vis, priv_bits) = dv.slices(current);
+        self.partial_axioms.iter()
+            .filter(|&&(m, _)| {
+                let idx = modules.index(modules.name(m)).expect("known module") as usize;
+                let w = idx >> 6;
+                let bit = 1u64 << (idx & 63);
+                (vis[w] & bit) != 0 && (priv_bits[w] & bit) == 0
+            })
+            .cloned()
+            .collect()
     }
 
     /// Rebuild the module descriptor for a saved kernel section. Its direct imports are settled before it is
@@ -753,17 +756,49 @@ mod tests {
         assert!(artifacts.partial_axioms_for(m2, &modules).is_empty());
         assert!(artifacts.partial_axioms_for(m4, &modules).is_empty());
 
-        // Stand-in replaces `by_name["M0"]` with a fresh index `>= limit` and rewrites existing imports to it:
-        // `partial_axioms_for` must map axiom owners through `modules.index(modules.name(owner))`, fall back
-        // when the mapped index is `>= dv.limit()`, and agree with `seen_as_axioms` for both earlier and later importers.
-        let m0_standin = modules.stand_in(m0);
-        let m5 = modules.add_module(names.of("M5"), &[(m0_standin, true, false, false)], true);
-        for k in [m0, m1, m2, m3, m4, m5] {
+        // Stand-in creation, rollback, and a second stand-in at the same module count:
+        // 1. Querying the stand-in itself (`current >= names.len()`) takes the single-module path without
+        //    rebuilding `dep_vis`.
+        // 2. Querying a non-stand-in module after `stand_in` / `rollback_stand_in` / a different `stand_in`
+        //    at the same `modules.len()` invalidates via `Modules::graph_gen()` and agrees with `seen_as_axioms`.
+        let gen_before_standin = artifacts.dep_vis.borrow().as_ref().map(|(g, _)| *g);
+        assert_eq!(gen_before_standin, Some(modules.graph_gen()));
+
+        let s0 = modules.stand_in(m0);
+        // Querying m0 (whose `by_name` is now `s0 >= names.len()`) must NOT rebuild `dep_vis`.
+        let s0_ref = seen_as_axioms(&artifacts.partial_axioms, &modules, &modules.visible(s0));
+        assert_eq!(artifacts.partial_axioms_for(m0, &modules), s0_ref);
+        assert_eq!(artifacts.dep_vis.borrow().as_ref().map(|(g, _)| *g), gen_before_standin);
+        // Querying non-stand-in importers rebuilds at the new `graph_gen` and agrees with `seen_as_axioms`.
+        for k in [m0, m1, m2, m3, m4] {
             let current = modules.index(modules.name(k)).expect("known module");
             let reference = seen_as_axioms(&artifacts.partial_axioms, &modules, &modules.visible(current));
-            assert_eq!(artifacts.partial_axioms_for(k, &modules), reference, "stand-in mismatch for module {k}");
+            assert_eq!(artifacts.partial_axioms_for(k, &modules), reference, "after stand_in(m0) mismatch for {k}");
         }
-        assert_eq!(artifacts.partial_axioms_for(m1, &modules), vec![(m0, ax0.clone())], "pre-stand-in importer sees rewritten stand-in owner");
-        assert_eq!(artifacts.partial_axioms_for(m5, &modules), vec![(m0, ax0)], "post-stand-in importer sees stand-in owner");
+        assert_eq!(artifacts.partial_axioms_for(m1, &modules), vec![(m0, ax0.clone())]);
+
+        // Roll back `s0`, then create a different stand-in `s1` for `m1` at the exact same `modules.len()`.
+        modules.rollback_stand_in(s0, m0, 0);
+        for k in [m0, m1, m2, m3, m4] {
+            let current = modules.index(modules.name(k)).expect("known module");
+            let reference = seen_as_axioms(&artifacts.partial_axioms, &modules, &modules.visible(current));
+            assert_eq!(artifacts.partial_axioms_for(k, &modules), reference, "after rollback_stand_in mismatch for {k}");
+        }
+        let gen_after_rollback = artifacts.dep_vis.borrow().as_ref().map(|(g, _)| *g);
+        assert_eq!(gen_after_rollback, Some(modules.graph_gen()));
+
+        let s1 = modules.stand_in(m1);
+        assert_eq!(s1, s0, "second stand-in reuses the popped module index");
+        // Querying m1 (now stand-in `s1 >= names.len()`) takes the single-module path without rebuilding `dep_vis`.
+        let s1_ref = seen_as_axioms(&artifacts.partial_axioms, &modules, &modules.visible(s1));
+        assert_eq!(artifacts.partial_axioms_for(m1, &modules), s1_ref);
+        assert_eq!(artifacts.dep_vis.borrow().as_ref().map(|(g, _)| *g), gen_after_rollback);
+        // Querying all modules (including M3 which imports M1 -> s1) invalidates via `graph_gen` and matches.
+        for k in [m0, m1, m2, m3, m4] {
+            let current = modules.index(modules.name(k)).expect("known module");
+            let reference = seen_as_axioms(&artifacts.partial_axioms, &modules, &modules.visible(current));
+            assert_eq!(artifacts.partial_axioms_for(k, &modules), reference, "after stand_in(m1) mismatch for {k}");
+        }
+        assert_eq!(artifacts.partial_axioms_for(m3, &modules), vec![(m0, ax0), (m1, ax1)]);
     }
 }
