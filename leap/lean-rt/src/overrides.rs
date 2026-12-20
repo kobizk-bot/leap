@@ -6091,6 +6091,19 @@ impl Signature for ExprUsedConstants {
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
 }
 
+/// `Lean.Expr.getUsedConstantsAsSet : Lean.Expr → Lean.NameSet`
+pub enum ExprUsedConstantsAsSet {}
+
+impl ParamAt<0> for ExprUsedConstantsAsSet { type T = Expr; }
+impl Signature for ExprUsedConstantsAsSet {
+    const NAME: &'static str = "Lean.Expr.getUsedConstantsAsSet";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS], result: <Obj<TreeImpl<Name, Any>> as Give>::PASS };
+    type Params<'a> = (Obj<Expr>, );
+    type Result = Obj<TreeImpl<Name, Any>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
+}
+
 /// `Lean.parseImports' : String → String → IO Lean.ModuleHeader`
 pub enum ParseImports {}
 

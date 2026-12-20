@@ -359,7 +359,7 @@ impl Conv {
             }
             LNode::MVar(m) => {
                 let name = if self.keep_var_names {
-                    handles::lmvar_name(&mut rt.host, m)
+                    handles::level_name(&mut rt.host, m)
                 } else {
                     Self::var(&self.lmvar_prefix, self.var_bases[2], m)
                 };
@@ -1290,7 +1290,7 @@ impl Conv {
             let i = new.or(old).expect("a universe declaration to update").0;
             let mut id_cache: Option<Obj<lean::Name>> = None;
             let make_id = |rt: &mut Rt<H<C>>| if self.live {
-                handles::lmvar_name(&mut rt.host, i)
+                handles::level_name(&mut rt.host, i)
             } else {
                 Self::var(&self.lmvar_prefix, self.var_bases[2], i)
             };
@@ -3330,7 +3330,7 @@ mod tests {
                 rt.elab().m.set_level_assignment(eng_u_id, Some(eng_one));
                 let eng_sort = rt.elab().m.st().sort(eng_u);
                 let eng_sort_handle = boundary::lean_expr(&mut rt.host, eng_sort);
-                let bound_u_name = handles::lmvar_name(&mut rt.host, eng_u_id);
+                let bound_u_name = handles::level_name(&mut rt.host, eng_u_id);
                 let bound_sort = mk_sort(rt, mk_level_mvar(bound_u_name)).unwrap();
 
                 let id_lean = Obj::<lean::Info>::of_completion_info(Obj::<lean::CompletionInfo>::id_(

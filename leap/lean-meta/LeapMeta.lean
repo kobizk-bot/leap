@@ -2444,30 +2444,39 @@ private initialize forwardedLazyInfo : IO.Ref (Array (MVarId × InfoTree)) ← I
 def takeForwardedLazyInfo : IO (Array (MVarId × InfoTree)) :=
   forwardedLazyInfo.modifyGet ((·, #[]))
 
-def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
-    IO (Option (Environment × Nat × Array Elab.InfoTree × Option (List Command.Scope))) := do
+private inductive CommandStatus where
+  | completed
+  | unsupported
+  | threw
+
+private abbrev CommandOutput := Option (Environment × Nat × Array Elab.InfoTree × Option (List Command.Scope))
+
+-- A thrown exception terminates a command, even when logging it commits the state
+-- the command reached. A caller continuing the same declaration needs both results.
+private def runCommandWith {α : Type} (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax)
+    (finish : Bool → CommandOutput → α) : IO α := do
   let (ctx, st) ← s.command
   let scopes0 := st.scopes
   let initial := st.messages
   let initialTasks := st.snapshotTasks
   -- `elabCommand`: the command's exception logged (`withLogging`), then its traces become its messages
   -- (`addTraceAsMessages`), whatever it throws.
-  let body : Command.CommandElabM Bool := do
+  let body : Command.CommandElabM CommandStatus := do
     try
       cmd stx
-      pure true
+      pure .completed
     catch ex =>
       if let .internal id _ := ex then
-        if id == unsupportedSyntaxExceptionId then return false
+        if id == unsupportedSyntaxExceptionId then return .unsupported
       logException ex
-      pure true
-  let run : Command.CommandElabM Bool := tryFinally body addTraceAsMessages
+      pure .threw
+  let run : Command.CommandElabM CommandStatus := tryFinally body addTraceAsMessages
   -- `withLoggingExceptions`: an exception `try … catch` lets through (an interrupt) ends the command silently, with
   -- the state it leaves.
-  let run : Command.CommandElabM Bool := fun ctx ref => EIO.catchExceptions (run ctx ref) fun _ => pure true
+  let run : Command.CommandElabM CommandStatus := fun ctx ref => EIO.catchExceptions (run ctx ref) fun _ => pure .threw
   match ← (run.run ctx |>.run st).toBaseIO with
-  | .ok (false, _) => return none
-  | .ok (true, st) =>
+  | .ok (.unsupported, _) => return finish false none
+  | .ok (status, st) =>
     captureFrontendTrace st.traceState
     setAuxDeclNGen st.auxDeclNGen
     commitMessages initial st.messages
@@ -2476,8 +2485,12 @@ def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
     -- The scopes the command leaves, when it changed them (`modifyScope`, scope commands it ran).
     let scopes := if sameScopes st.scopes scopes0 then none else some st.scopes
     forwardedLazyInfo.set <| st.infoState.lazyAssignment.toList.toArray.map fun (m, t) => (m, t.get)
-    return some (st.env, st.nextMacroScope, st.infoState.trees.toArray.map (·.substitute st.infoState.assignment), scopes)
+    return finish (status matches .threw) <| some (st.env, st.nextMacroScope, st.infoState.trees.toArray.map (·.substitute st.infoState.assignment), scopes)
   | .error _ => unreachable!
+
+def runCommand (s : FrameSpec) (cmd : Command.CommandElab) (stx : Syntax) :
+    IO (Option (Environment × Nat × Array Elab.InfoTree × Option (List Command.Scope))) :=
+  runCommandWith s cmd stx fun _ out => out
 
 /-! Records of what a command adds to extensions, in the format of the term-elab exporter's `meta` records
 (`bench/term-elab/TermElab.lean`), which the engine takes up. -/
@@ -4338,14 +4351,16 @@ def runCompileDeclsSnapshot (decls : Array Name) (logErrors : Bool) : CoreM (Opt
       snapshotTasks := #[]
       infoState := {}
     }
-    try
-      withTraceNode `Elab.async (fun _ => return "Lean.compileDecls") do
-        compileDecls.doCompile decls logErrors
-    catch e =>
-      unless e.isInterrupt do
-        logError e.toMessageData
-    finally
-      addTraceAsMessages
+    -- wrapAsyncAsSnapshot catches at the underlying EIO layer, including runtime
+    -- exceptions. An interrupt finishes the task silently.
+    let compile : CoreM Unit := withTraceNode `Elab.async (fun _ => return "Lean.compileDecls") do
+      compileDecls.doCompile decls logErrors
+    let run : CoreM Unit := fun ctx ref => do
+      try compile ctx ref
+      catch e =>
+        unless e.isInterrupt do
+          (logError e.toMessageData : CoreM Unit) ctx ref
+    tryFinally run addTraceAsMessages
   Core.mkSnapshot? output (← read) (← get) (desc := "Lean.compileDecls")
 
 /-- The module whose declarations `closedTermsBefore` holds, and for each of its compiled declarations the closed-term
@@ -4461,17 +4476,17 @@ def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (
       | none => compileDecls names (logErrors := logErrors)
       | some forConst => compileRealization forConst names logErrors cache
 
-def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
-    (groups : Array (Array Name × CompileErrors × Syntax × Option Name)) : Command.CommandElab := fun _ =>
-  Command.liftCoreM <| compileDeclarations inlines impls groups
-
-/-- Synchronous compilation in a recursive recovery attempt. A compilation error
-returns the discarded command result to the caller so it can restore the attempt. -/
-def compileRecoveryCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
-    (groups : Array (Array Name × CompileErrors × Syntax × Option Name)) : Command.CommandElab := fun _ =>
-  Command.liftCoreM do
-    try compileDeclarations inlines impls groups
-    catch _ => throwUnsupportedSyntax
+/-- Compile a batch and report whether it threw. A recursive recovery attempt
+discards a failed command so its caller can restore the attempt. -/
+def runCompileCommand (s : FrameSpec) (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
+    (groups : Array (Array Name × CompileErrors × Syntax × Option Name)) (recovering : Bool) :
+    IO (Bool × Option (Environment × Nat × Array Elab.InfoTree × Option (List Command.Scope))) :=
+  runCommandWith s (fun _ => Command.liftCoreM do
+    if recovering then
+      try compileDeclarations inlines impls groups
+      catch _ => throwUnsupportedSyntax
+    else
+      compileDeclarations inlines impls groups) .missing Prod.mk
 
 /-- Lean's parser extension takes up the entries a command of the native elaborator registered (`scope`: 0 global, 1
 scoped to `ns`, 2 local), as `addSyntaxNodeKind`, `addToken`, `registerParserCategory` and the parser attributes add them;
@@ -4978,24 +4993,23 @@ def freshBinderName (ctx : Core.Context) (s : Core.State) : Name × Core.State :
 def addZetaDeltaFVarIds (s : Meta.State) (ids : Array FVarId) : Meta.State :=
   { s with zetaDeltaFVarIds := ids.foldl (·.insert ·) s.zetaDeltaFVarIds }
 
-/-- `cbv`'s attribute data in `env`, as JSON: the `@[cbv_opaque]` declarations, the theorems of each function's
-`@[cbv_eval]` rules in their order, and the cbv simprocs not erased with their phase (0 `pre`, 1 `eval`, 2 `post`)
-and discrimination tree keys. -/
-def cbvData (env : Environment) : String :=
-  let opaques := (Tactic.Cbv.cbvOpaqueExt.getState env).toArray.map nameToJson
+/-- The declarations marked `@[cbv_opaque]`, the theorems of each function's `@[cbv_eval]` rules in
+order, and the active simprocs with their phase (0 `pre`, 1 `eval`, 2 `post`) and discrimination keys. -/
+def cbvData (env : Environment) : Array Name × Array (Name × Array Name) × Array (Name × Nat × Array DiscrTree.Key) :=
+  let opaques := (Tactic.Cbv.cbvOpaqueExt.getState env).toArray
   let evalState := Tactic.Cbv.cbvEvalExt.getState env
   let eval := Id.run do
-    let mut out : Array Json := #[]
+    let mut out : Array (Name × Array Name) := #[]
     for (f, es) in evalState.entries do
-      out := out.push (Json.arr #[nameToJson f, Json.arr ((es.filterMap (·.thm.declName)).map nameToJson)])
+      out := out.push (f, es.filterMap (·.thm.declName))
     return out
   let s := Tactic.Cbv.cbvSimprocExtension.getState env
   let trees : Array (Nat × DiscrTree Tactic.Cbv.CbvSimprocEntry) := #[(0, s.pre), (1, s.eval), (2, s.post)]
-  let procs := trees.foldl (init := (#[] : Array Json)) fun acc (phase, t) =>
+  let procs := trees.foldl (init := (#[] : Array (Name × Nat × Array DiscrTree.Key))) fun acc (phase, t) =>
     t.values.foldl (init := acc) fun acc e =>
       if s.erased.contains e.declName then acc
-      else acc.push (Json.arr #[nameToJson e.declName, toJson phase, Json.arr (e.keys.map (Json.str ∘ keyToString))])
-  record [("opaque", Json.arr opaques), ("eval", Json.arr eval), ("simprocs", Json.arr procs)]
+      else acc.push (e.declName, phase, e.keys)
+  (opaques, eval, procs)
 
 /-!
 ## Normal form for jump arguments
@@ -5889,5 +5903,28 @@ unsafe def stockModuleRecords (env : Environment) (levels : Array ModuleData) (m
 @[noinline] unsafe def foldConstsResult {α : Type} (f : Name → α → α) (e : Expr) (init : α)
     (s : Expr.FoldConstsImpl.State) : α :=
   (Expr.FoldConstsImpl.fold f e init s).1
+
+/-- Append the pending entries of newly selected imported declarations to the
+same trie that performed earlier matches. Each entry keeps its declaration's
+index for restoring module order within a terminal node. -/
+def extendLibraryTree {α : Type} (base : Option (LazyDiscrTree (Nat × α)))
+    (extra : Array (Nat × LazyDiscrTree.PreDiscrTree α)) : LazyDiscrTree (Nat × α) := Id.run do
+  let { roots, tries } := base.getD {}
+  let mut roots := roots
+  let mut tries := tries
+  for (slot, piece) in extra do
+    for (key, i) in piece.roots do
+      let extra := piece.tries[i]!.map fun (todo, ctx, value) => (todo, ctx, slot, value)
+      match roots[key]? with
+      | none =>
+        roots := roots.insert key tries.size
+        tries := tries.push (.node #[] 0 {} extra)
+      | some j =>
+        tries := tries.modify j fun t => { t with pending := t.pending ++ extra }
+  return { roots, tries }
+
+/-- Report the failures accumulated by the import tasks in declaration order. -/
+def logLibraryFailures (failures : Array LazyDiscrTree.ImportFailure) : MetaM Unit :=
+  failures.forM LazyDiscrTree.logImportFailure
 
 end Leap

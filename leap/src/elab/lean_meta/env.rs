@@ -104,6 +104,22 @@ pub(super) fn checkpoint(exts: &mut Exts) -> Checkpoint {
     Checkpoint(realize::View::capture(exts))
 }
 
+/// A branch whose delayed work needs both the native declarations and the
+/// extension states of the original environment, even after a rollback.
+#[derive(Clone)]
+pub(super) struct FrozenEnvironment(Obj);
+
+impl FrozenEnvironment {
+    pub(super) fn capture<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>) -> R<Self> {
+        let saved = retain_value(rt, env)?;
+        Ok(Self(realize::freeze(rt, Env::of(saved.borrow())?, false)?))
+    }
+
+    pub(super) fn with<C: Core, T>(&self, rt: &mut Rt<H<C>>, f: impl FnOnce(&mut Rt<H<C>>, Obj) -> R<T>) -> R<T> {
+        realize::with_environment(rt, Env::of(self.0.borrow())?, |rt| f(rt, self.0.clone()))
+    }
+}
+
 /// Whether the current extension view is the one `saved` captured, unchanged since.
 pub(super) fn checkpoint_is_current(exts: &Exts, saved: &Checkpoint) -> bool {
     saved.0.is_current(exts)
@@ -1432,6 +1448,10 @@ pub struct Exts {
     /// repeated string/table lookups on hot active-environment queries during compilation.
     decl_entries_mod: Option<Name>,
     decl_entries_cache: FxHashMap<(usize, usize), Option<State>>,
+    /// Bounded direct-mapped per-module memo of imported `declaration_entry` results keyed by `(name, ext_idx, keys)`,
+    /// avoiding repeated `lean_module_idx`, `decl_entries_cache`, and binary/linear entry searches on hot attribute queries.
+    decl_entries_memo_key: Option<(Name, usize, crate::shared::Identity<Vec<(ModuleId, bool)>>)>,
+    decl_entries_memo: DeclEntryMemo,
     /// Per-module cache of `(ext_idx, module_idx) -> (ir_arr, exp_arr)` for `single_module_imported_entries`,
     /// avoiding repeated string/table lookups and `project` scans in `LCNF.getDeclCore?`.
     compiler_entries_mod: Option<Name>,
@@ -1580,7 +1600,38 @@ impl Exts {
         self.pending_module_ir.layer_for_lane();
         self.realizations.objects_mut().layer_for_lane();
         self.ir_decl_map_cache = None;
+        self.decl_entries_memo_key = None;
+        std::mem::forget(std::mem::take(&mut self.decl_entries_memo));
         std::mem::forget(self.library_search.take());
+    }
+
+    fn clear_decl_entries_cache(&mut self) {
+        self.decl_entries_mod = None;
+        self.decl_entries_cache.clear();
+        self.decl_entries_memo_key = None;
+        self.decl_entries_memo.clear();
+        self.compiler_entries.clear_module_cache();
+    }
+
+    #[inline(always)]
+    fn decl_entry_memo_valid(&self, module: Name) -> bool {
+        self.decl_entries_memo_key.as_ref().is_some_and(|(m, rev, proj)| {
+            *m == module && *rev == self.owners_revision && proj.is(&self.project)
+        })
+    }
+
+    #[inline]
+    fn reset_decl_entry_memo(&mut self, module: Name) {
+        self.decl_entries_memo.clear();
+        self.decl_entries_memo_key = Some((module, self.owners_revision, Shared::identity(&self.project)));
+    }
+
+    #[inline]
+    fn insert_decl_entry_memo(&mut self, module: Name, name: Ref<'_>, memo_key: usize, entry: Option<Constant>) {
+        if !self.decl_entry_memo_valid(module) {
+            self.reset_decl_entry_memo(module);
+        }
+        self.decl_entries_memo.insert(name, memo_key, entry);
     }
 
     #[inline(always)]
@@ -1756,9 +1807,6 @@ impl Exts {
         self.pinned_catch_ups.clear();
         self.checked_env = None;
         self.find_memo.clear();
-        if let Some(cache) = &mut self.library_search {
-            cache.clear_query_trees();
-        }
         self.consts.clear();
         // A view only the table holds is out of Lean code's reach.
         self.async_views.retain(|v| v.ref_handle().is_shared() && !v.ref_handle().is_persistent());
@@ -3948,7 +3996,7 @@ pub(super) fn bind_record_layer<C: Core, S: EnvState>(rt: &mut Rt<H<C>>, layer: 
 /// Changes in which record layers the selected environment sees, with the epochs that own them.
 pub(super) fn select_record_layers<C: Core>(rt: &mut Rt<H<C>>, seen: usize, scope: super::layers::Selection) -> Vec<(RecordLayer, usize, bool)> {
     if rt.host.exts.record_layers.bound.is_empty() { return Vec::new(); }
-    
+
     let exts = &mut rt.host.exts;
     let selected = |b: &BoundRecordLayer| match scope {
         super::layers::Selection::After(epoch) => b.epoch > epoch,
@@ -4157,6 +4205,7 @@ pub(super) fn some_obj(o: Obj) -> Obj {
 }
 
 /// A constant retained across an isolated environment's temporary cache lifetime.
+#[derive(Clone)]
 pub(super) struct Constant(State);
 
 impl Constant {
@@ -5942,7 +5991,8 @@ fn current_module_idx<C: Core>(rt: &mut Rt<H<C>>, decl_name: Ref<'_>, exporting:
 /// imports, as Lean's `getModuleIdxFor?` gives it: `None` for one of the current module.
 /// What `lean_module_idx`'s answers depend on besides the name: the current module (its header and imports), the view's
 /// build modules and the build modules' IR owners.
-const MODULE_IDX_RECENT_LEN: usize = 256;
+const MODULE_IDX_RECENT_BITS: u32 = 10;
+const MODULE_IDX_RECENT_LEN: usize = 1 << MODULE_IDX_RECENT_BITS;
 
 struct ModuleIdxMemo {
     module: Name,
@@ -5958,7 +6008,7 @@ struct ModuleIdxMemo {
 impl ModuleIdxMemo {
     #[inline(always)]
     fn slot(addr: usize) -> usize {
-        (addr >> 4) & (MODULE_IDX_RECENT_LEN - 1)
+        addr.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (usize::BITS - MODULE_IDX_RECENT_BITS)
     }
 
     #[inline(always)]
@@ -10945,9 +10995,7 @@ pub fn on_zygote_restore<C: Core>(rt: &mut Rt<H<C>>, module: &str, warmed_keyed:
     rt.host.exts.module_constant_map = None;
     rt.host.exts.async_cache = Default::default();
     rt.host.exts.imported_states.clear();
-    rt.host.exts.decl_entries_mod = None;
-    rt.host.exts.decl_entries_cache.clear();
-    rt.host.exts.compiler_entries.clear_module_cache();
+    rt.host.exts.clear_decl_entries_cache();
     rt.host.exts.compiler_entries_mod = None;
     rt.host.exts.compiler_entries_cache.clear();
     rt.host.exts.ir_states.clear();
@@ -11046,9 +11094,7 @@ fn enter_module_resolved<C: Core>(
     // Frozen realization environments and returned states own their references. Lookup tables for an
     // import view can be rebuilt from its immutable entries when that view is entered again.
     rt.host.exts.imported_states.clear();
-    rt.host.exts.decl_entries_mod = None;
-    rt.host.exts.decl_entries_cache.clear();
-    rt.host.exts.compiler_entries.clear_module_cache();
+    rt.host.exts.clear_decl_entries_cache();
     rt.host.exts.compiler_entries_mod = None;
     rt.host.exts.compiler_entries_cache.clear();
     rt.host.exts.ir_states.clear();
@@ -11139,9 +11185,7 @@ pub(super) fn forget_import_option_states<C: Core>(rt: &mut Rt<H<C>>) {
 fn forget_states<C: Core>(rt: &mut Rt<H<C>>) {
     rt.host.exts.import_built.clear();
     rt.host.exts.import_states.clear();
-    rt.host.exts.decl_entries_mod = None;
-    rt.host.exts.decl_entries_cache.clear();
-    rt.host.exts.compiler_entries.clear_module_cache();
+    rt.host.exts.clear_decl_entries_cache();
     rt.host.exts.compiler_entries_mod = None;
     rt.host.exts.compiler_entries_cache.clear();
     rt.host.exts.retired.clear();
@@ -13720,24 +13764,75 @@ lean_rt::prim! {
 }
 
 #[derive(Clone, Copy)]
-enum DeclarationKeys { Names, SortedPairs, OrderedPairs }
+#[repr(u8)]
+enum DeclarationKeys { Names = 0, SortedPairs = 1, OrderedPairs = 2 }
+
+const DECL_ENTRY_MEMO_BITS: u32 = 12;
+
+struct DeclEntryMemoSlot {
+    name: State,
+    ext_and_keys: usize,
+    result: Option<Constant>,
+}
+
+/// Bounded direct-mapped per-module memo of imported `declaration_entry` lookups (`(name, ext_idx, keys)`).
+/// Indexed by address hash; a colliding insert evicts the previous slot, and `filled` tracks occupied slots for O(filled) clear.
+#[derive(Default)]
+struct DeclEntryMemo {
+    slots: Box<[Option<DeclEntryMemoSlot>]>,
+    filled: Vec<u32>,
+}
+
+impl DeclEntryMemo {
+    #[inline(always)]
+    fn slot(name: Ref<'_>, ext_and_keys: usize) -> usize {
+        (name.addr() ^ ext_and_keys.wrapping_mul(0x517c_c1b7_2722_0a95))
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (usize::BITS - DECL_ENTRY_MEMO_BITS)
+    }
+
+    #[inline(always)]
+    fn get(&self, name: Ref<'_>, ext_and_keys: usize) -> Option<Option<&Constant>> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let e = self.slots[Self::slot(name, ext_and_keys)].as_ref()?;
+        (e.name.ref_handle().same(name) && e.ext_and_keys == ext_and_keys).then_some(e.result.as_ref())
+    }
+
+    fn insert(&mut self, name: Ref<'_>, ext_and_keys: usize, result: Option<Constant>) {
+        if self.slots.is_empty() {
+            self.slots = (0..(1 << DECL_ENTRY_MEMO_BITS)).map(|_| None).collect();
+        }
+        let i = Self::slot(name, ext_and_keys);
+        let entry = DeclEntryMemoSlot { name: State::of(name), ext_and_keys, result };
+        if self.slots[i].replace(entry).is_none() {
+            self.filled.push(i as u32);
+        }
+    }
+
+    fn clear(&mut self) {
+        for i in std::mem::take(&mut self.filled) {
+            self.slots[i as usize] = None;
+        }
+    }
+}
 
 /// Imported declaration extensions search the declaring module's immutable entries in their export order.
 /// Where a declaration query on an engine environment finds its answer: in the declaring import's entries, or, for a
 /// declaration no import declares (`getModuleIdxFor?` is none), in the extension's state.
 enum Lookup { Imported(Option<Constant>), Local, Lean }
 
-fn search_declaration_entries(entries: Ref<'_>, name: Ref<'_>, keys: DeclarationKeys) -> Lookup {
+fn search_declaration_entries_opt(entries: Ref<'_>, name: Ref<'_>, keys: DeclarationKeys) -> Option<Constant> {
     let n = entries.array_size();
-    if n == 0 { return Lookup::Imported(None); }
+    if n == 0 { return None; }
     if matches!(keys, DeclarationKeys::OrderedPairs) {
         for j in 0..n {
             let entry = entries.array_get(j);
             if lean_rt::name::eq_any(entry.field(0), name) {
-                return Lookup::Imported(Some(Constant::of(entry)));
+                return Some(Constant::of(entry));
             }
         }
-        return Lookup::Imported(None);
+        return None;
     }
     // Array.binSearchAux uses inclusive endpoints, including its choice among equal keys.
     let name_typed = name.downcast::<lean::Name>().expect("a Lean.Name");
@@ -13759,49 +13854,66 @@ fn search_declaration_entries(entries: Ref<'_>, name: Ref<'_>, keys: Declaration
         };
         match ord {
             std::cmp::Ordering::Less => {
-                if mid == hi { return Lookup::Imported(None); }
+                if mid == hi { return None; }
                 lo = mid + 1;
             }
             std::cmp::Ordering::Greater => {
-                if mid == lo { return Lookup::Imported(None); }
+                if mid == lo { return None; }
                 hi = mid - 1;
             }
-            std::cmp::Ordering::Equal => return Lookup::Imported(Some(Constant::of(entry))),
+            std::cmp::Ordering::Equal => return Some(Constant::of(entry)),
         }
     }
 }
 
+fn search_declaration_entries(entries: Ref<'_>, name: Ref<'_>, keys: DeclarationKeys) -> Lookup {
+    Lookup::Imported(search_declaration_entries_opt(entries, name, keys))
+}
+
 fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>, name: Ref<'_>, level: u64, keys: DeclarationKeys) -> R<Lookup> {
     if !env.engine() { return Ok(Lookup::Lean); }
-    let Some(i) = lean_module_idx(rt, name)? else { return Ok(Lookup::Local); };
     let exts = if level == 0 { env.exts() } else { env.get().field(1) };
     if level == 0 && !lean_states(exts) {
         let module = rt.elab().module;
         let ei = ext_idx(ext.field(0));
         if rt.host.exts.decl_entries_mod != Some(module) {
-            rt.host.exts.decl_entries_cache.clear();
-    rt.host.exts.compiler_entries.clear_module_cache();
+            rt.host.exts.clear_decl_entries_cache();
             rt.host.exts.decl_entries_mod = Some(module);
         }
+        let use_memo = super::file_build() && realize::extensions_loaded(rt);
+        let memo_key = (ei << 2) | (keys as usize);
+        if use_memo {
+            let exts_state = &mut rt.host.exts;
+            if exts_state.decl_entry_memo_valid(module) {
+                if let Some(cached) = exts_state.decl_entries_memo.get(name, memo_key) {
+                    return Ok(Lookup::Imported(cached.cloned()));
+                }
+            } else {
+                exts_state.reset_decl_entry_memo(module);
+            }
+        }
+        let Some(i) = lean_module_idx(rt, name)? else { return Ok(Lookup::Local); };
         if let Some(cached) = rt.host.exts.decl_entries_cache.get(&(ei, i)) {
-            return Ok(match cached {
-                None => Lookup::Imported(None),
-                Some(arr) => search_declaration_entries(arr.ref_handle(), name, keys),
-            });
+            let entry = cached.as_ref().and_then(|arr| search_declaration_entries_opt(arr.ref_handle(), name, keys));
+            if use_memo {
+                rt.host.exts.insert_decl_entry_memo(module, name, memo_key, entry.clone());
+            }
+            return Ok(Lookup::Imported(entry));
         }
         match single_module_decl_entries(rt, module, ei, i)? {
             SingleModule::Entries(opt) => {
-                let res = match &opt {
-                    None => Lookup::Imported(None),
-                    Some(arr) => search_declaration_entries(arr.ref_handle(), name, keys),
-                };
+                let entry = opt.as_ref().and_then(|arr| search_declaration_entries_opt(arr.ref_handle(), name, keys));
                 rt.host.exts.decl_entries_cache.insert((ei, i), opt);
-                return Ok(res);
+                if use_memo {
+                    rt.host.exts.insert_decl_entry_memo(module, name, memo_key, entry.clone());
+                }
+                return Ok(Lookup::Imported(entry));
             }
             SingleModule::OutOfRange => return Ok(Lookup::Lean),
             SingleModule::Fallback => {}
         }
     }
+    let Some(i) = lean_module_idx(rt, name)? else { return Ok(Lookup::Local); };
     let s = state_from_array(rt, ext.field(0), exts)?;
     let modules = s.ref_handle().field(0);
     if i >= modules.array_size() { return Ok(Lookup::Lean); }
@@ -17251,6 +17363,50 @@ mod import_tests {
         assert_eq!(project_imports(vec![(a, true), (b, false)], &order, names), [(b, false), (a, true)]);
         assert_eq!(project_imports(view, &[], names), [(a, true), (b, false), (current, false)]);
         assert!(project_imports(vec![(current, true)], &order, names).is_empty());
+    }
+
+    #[test]
+    fn decl_entry_memo_separates_keys_and_clears_cleanly() {
+        let n1 = Obj::<lean::Name>::of_str("Foo.bar");
+        let n2 = Obj::<lean::Name>::of_str("Foo.baz");
+        let v1 = Obj::scalar(7);
+        let mut memo = DeclEntryMemo::default();
+        assert!(memo.slots.is_empty());
+        assert!(memo.get(n1.borrow().erase(), (10 << 2) | (DeclarationKeys::Names as usize)).is_none());
+
+        let k_names = (10 << 2) | (DeclarationKeys::Names as usize);
+        let k_sorted = (10 << 2) | (DeclarationKeys::SortedPairs as usize);
+        let k_other_ext = (11 << 2) | (DeclarationKeys::Names as usize);
+        memo.insert(n1.borrow().erase(), k_names, Some(Constant::of(v1.borrow())));
+        memo.insert(n2.borrow().erase(), k_names, None);
+
+        assert!(memo.get(n1.borrow().erase(), k_names).and_then(|o| o).is_some_and(|c| c.ref_handle().same(v1.borrow())));
+        assert!(matches!(memo.get(n2.borrow().erase(), k_names), Some(None)));
+        assert!(memo.get(n1.borrow().erase(), k_sorted).is_none());
+        assert!(memo.get(n1.borrow().erase(), k_other_ext).is_none());
+
+        memo.clear();
+        assert!(memo.filled.is_empty());
+        assert!(memo.get(n1.borrow().erase(), k_names).is_none());
+        assert!(memo.get(n2.borrow().erase(), k_names).is_none());
+
+        // `Exts` memo invalidation tracks `(module, owners_revision, project)` and clears via `clear_decl_entries_cache`.
+        let mut exts = Exts::default();
+        let m1 = Name(1);
+        let m2 = Name(2);
+        exts.insert_decl_entry_memo(m1, n1.borrow().erase(), k_names, Some(Constant::of(v1.borrow())));
+        assert!(exts.decl_entry_memo_valid(m1));
+        assert!(!exts.decl_entry_memo_valid(m2));
+        exts.owners_revision += 1;
+        assert!(!exts.decl_entry_memo_valid(m1));
+        exts.insert_decl_entry_memo(m1, n1.borrow().erase(), k_names, None);
+        assert!(exts.decl_entry_memo_valid(m1));
+        exts.project = Shared::from(vec![(ModuleId(0), true)]);
+        assert!(!exts.decl_entry_memo_valid(m1));
+        exts.insert_decl_entry_memo(m1, n1.borrow().erase(), k_names, Some(Constant::of(v1.borrow())));
+        exts.clear_decl_entries_cache();
+        assert!(!exts.decl_entry_memo_valid(m1));
+        assert!(exts.decl_entries_memo.filled.is_empty());
     }
 
     #[test]
