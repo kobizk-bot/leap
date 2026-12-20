@@ -2615,8 +2615,10 @@ mod redeclaration_tests {
         let nat_c = t.constant(nat, &[]);
         // Build a definition whose value is a 512 KiB numeral literal; checking it interns the numeral
         // in `Store::nats` while leaving table memory tiny (< 32 KiB).
-        let big_val = t.node(Node::Nat(Arc::new(num_bigint::BigUint::from(1u32) << (512 * 1024 * 8))));
-        let big_decl = Arc::new(Decl {
+        let big_val = t.node(Node::Nat(std::sync::Arc::new(
+            num_bigint::BigUint::from(1u32) << (512 * 1024 * 8),
+        )));
+        let big_decl = std::sync::Arc::new(Decl {
             name: big_name,
             params: vec![],
             ty: nat_c,
@@ -2625,7 +2627,7 @@ mod redeclaration_tests {
             partial: false,
             identity: None,
         });
-        let tiny_decl = Arc::new(Decl {
+        let tiny_decl = std::sync::Arc::new(Decl {
             name: tiny_name,
             params: vec![],
             ty: type0,
@@ -2636,9 +2638,21 @@ mod redeclaration_tests {
         });
         t.freeze();
         let base = t.checkpoint();
-        let ctx = crate::synthetic::Context::LIVE;
-        let big_job = Job { decl: big_decl, context: ctx, limits: crate::limits::Limits::UNLIMITED };
-        let tiny_job = Job { decl: tiny_decl, context: ctx, limits: crate::limits::Limits::UNLIMITED };
+        let ctx = std::sync::Arc::new(crate::synthetic::Context::LIVE);
+        let big_job = Job {
+            decl: big_decl,
+            value: Some(big_val),
+            theorem: false,
+            context: std::sync::Arc::clone(&ctx),
+            limits: crate::limits::Limits::none(),
+        };
+        let tiny_job = Job {
+            decl: tiny_decl,
+            value: Some(prop),
+            theorem: false,
+            context: ctx,
+            limits: crate::limits::Limits::none(),
+        };
 
         // Scaled budget (base 64 KiB, max 128 KiB): 512 KiB numeral > 3 * 128 KiB triggers `Release`.
         let mut budget = CheckingBudget::new(64 << 10, 128 << 10);

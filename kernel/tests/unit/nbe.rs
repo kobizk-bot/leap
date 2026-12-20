@@ -3609,7 +3609,7 @@ mod tests {
         let _ = en.nat(BigUint::one() << 4096usize); // 65 limbs -> 520 B
         let _ = en.nat(BigUint::one() << 8192usize); // 129 limbs -> 1032 B
         assert_eq!(en.s.nats_bytes, 72 + 520 + 1032);
-        cp.restore(&mut en);
+        cp.restore(&mut en, pre, pre);
         assert_eq!(en.s.nats_bytes, 72);
         assert_eq!(en.s.expected_nats_bytes(), 72);
 
@@ -3629,8 +3629,7 @@ mod tests {
         en.assert_region_roots();
 
         // First checkpoint: dead scratch numeral is dropped; survivor counted once.
-        let mut roots = vec![surv, surv_dup, pre];
-        en.checkpoint_region(&mut roots, 3);
+        let roots = en.checkpoint_region(&[surv, surv_dup, pre]);
         assert_eq!(en.s.nats_bytes, 72 + 264);
         assert_eq!(en.s.expected_nats_bytes(), 72 + 264);
         en.assert_region_roots();
@@ -3640,7 +3639,7 @@ mod tests {
         let surv_again = en.nat(surv_big);
         assert_eq!(surv_again, roots[0]);
         assert_eq!(en.s.nats_bytes, 72 + 264 + 1032);
-        en.checkpoint_region(&mut roots, 3);
+        let roots = en.checkpoint_region(&roots);
         assert_eq!(en.s.nats_bytes, 72 + 264);
         assert_eq!(en.s.expected_nats_bytes(), 72 + 264);
         en.assert_region_roots();
@@ -3685,7 +3684,7 @@ mod tests {
             false,
         );
         // Finite heartbeat attempt: push `nats_bytes` past 100 MiB using 800 distinct ~128 KiB numerals.
-        en.start_attempt(crate::limits::Budget::limited(1_000_000));
+        en.start_attempt(crate::limits::Budget::fixed(1_000_000));
         let seed = BigUint::one() << (128 * 1024 * 8); // 128 KiB + 8 B per numeral
         for k in 0u32..800 {
             let _ = en.nat(&seed + k);
