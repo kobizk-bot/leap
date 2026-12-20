@@ -14,7 +14,9 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.views.ModuleViews.canonical_ranks_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.views.ModuleViews.release_dependents_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.views.ModuleViews.select_opaque_mask
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.parse.views.bootstrap.Input.bootstrap_layout_matches
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.quotient.first_constructor
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.may_contain_atom
@@ -24,6 +26,4 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.scope_backend.Stor
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.scope_backend.Storage.freeze
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.scope_backend.Storage.matches_hint
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.scope_backend.Storage.meta_slow
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.scope_backend.Storage.push_binary_inline
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_5 Kernel.scope_backend.Storage.rewind_loop
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L003_5

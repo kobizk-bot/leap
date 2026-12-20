@@ -3,6 +3,9 @@ module
 public import LeapRefinement.Host.Accessors
 public import LeapRefinement.Transfer.Twin.VerifiedInterner
 import LeapRefinement.Transfer.Twin.StorageNodeReplay
+import LeapRefinement.Host.Twin.Bodies.L000_9
+import LeapRefinement.Host.Twin.Bodies.L002_5
+import LeapRefinement.Host.Twin.Bodies.L004_7
 meta import LeapRefinement.Transfer.Derive
 
 /-! Transfer lemmas for the `scope_backend` sources: a returning twin run of one of them on a cursor of legal
@@ -1638,7 +1641,7 @@ theorem scope_backend.Storage.find_hinted_loop0_loop0_src
     exact ih () (next, s, hash, node, leaf) _ _ _ (MBody.evalWith_call_ok step) rfl legal
 
 derive_transfer_source Leap.Host.Transfer.ScopeBackendInline.mask_read_src
-  from Leap.Host.Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i1430974719.LeapRefinement.Host.Twin.Bodies.L000_11
+  from Leap.Host.Twin.Body.Kernel.verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index.i1430974719.LeapRefinement.Host.Twin.Bodies.L000_9
   with "0.0"
 
 -- Follow the generated inline body and apply the agreement of each arena read.

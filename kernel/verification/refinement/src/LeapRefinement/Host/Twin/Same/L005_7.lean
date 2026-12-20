@@ -15,6 +15,7 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_7 Kernel.scope_backend.Storage.with_const_universe_args_from_packed0TupleBoolBoolU128params_within_fastclosure
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_7 Kernel.scope_backend.Storage.with_const_universe_args_from_packed0TupleBoolBoolU128params_within_fastclosure_1
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_7 Kernel.scope_backend.StorageView.view_node
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_7 Kernel.snapshot.encode.write_hints_extending.closure_1.Insts.CoreOpsFunctionFnMutTupleU32U32.call_mut_loop

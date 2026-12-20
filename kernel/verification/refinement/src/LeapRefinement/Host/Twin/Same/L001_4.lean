@@ -21,9 +21,9 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.ns_lex_order
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.pages.Budget.visit_input
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.views.Input.artifact_imports
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.views.Input.current_module_is
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.views.Input.resolve_unexposed_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.views.ModuleViews.add_module
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.views.ModuleViews.opaque_mask_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.views.ModuleViews.pop_ready_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.views.ModuleViews.push_ready_loop
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.views.ModuleViews.restore_partial_definitions_loop
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.views.ModuleViews.select_partial_axioms_loop0
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L001_4
