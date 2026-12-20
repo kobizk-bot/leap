@@ -19,13 +19,15 @@ namespace Leap.Refinement.Terms
 
 open Aeneas Aeneas.Std Kernel Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Models
 
-/-- A page cache whose reads below its length return the image's records: laid out as `Cache::new` lays it out,
-every record below its length decodes, the end of every page below it is representable, and, when it holds a
-record, `decoded_bytes` returns on slices of decoded records (the cache counts decoded bytes when it caches a page). -/
+/-- A page cache whose reads below its length return the image's records: laid out as `Cache::new` lays it out
+at `inst.PAGE`, every record below its length decodes, the end of every page below it is representable, and,
+when it holds a record, `decoded_bytes` returns on slices of decoded records (the cache counts decoded bytes
+when it caches a page). -/
 structure PagesReadOK {T : Type} (inst : storage.PageRecord T) (pg : storage.page_cache.Pages T) : Prop where
-  layout : Leap.Host.CacheLayoutOK pg.cache
+  hasPage : ∃ pageLen : Usize, inst.PAGE = .ok pageLen ∧ 0 < pageLen.val ∧
+    Leap.Host.CacheLayoutOK pageLen.val pg.cache ∧
+    (∀ i : Usize, i.val < pg.cache.len.val → (i.val / pageLen.val) * pageLen.val + pageLen.val ≤ Usize.max)
   decodes : ∀ i : Usize, i.val < pg.cache.len.val → ∃ v, inst.decode pg.cache.image i = .ok v
-  pageEnd : ∀ i : Usize, i.val < pg.cache.len.val → (i.val / 64) * 64 + 64 ≤ Usize.max
   bytes : 0 < pg.cache.len.val → ∀ s : Slice T, (∀ x ∈ s.val, ∃ idx, inst.decode pg.cache.image idx = .ok x) →
     ∃ n, inst.decoded_bytes s = .ok n
 
@@ -33,25 +35,27 @@ structure PagesReadOK {T : Type} (inst : storage.PageRecord T) (pg : storage.pag
 theorem PagesReadOK.get {T : Type} {inst : storage.PageRecord T} {pg : storage.page_cache.Pages T}
     (h : PagesReadOK inst pg) {i : Usize} (hi : i.val < pg.cache.len.val) :
     ∃ v, inst.decode pg.cache.image i = .ok v ∧ storage.page_cache.Pages.get inst pg i = .ok v := by
+  obtain ⟨pageLen, hpage, hpos, hlay, hrep⟩ := h.hasPage
   obtain ⟨v, hv⟩ := h.decodes i hi
-  exact ⟨v, hv, Leap.Host.Transfer.pages_get_of_decoded inst hv h.layout hi (h.pageEnd i hi)
+  exact ⟨v, hv, Leap.Host.Transfer.pages_get_of_decoded inst hpage hpos hv hlay hi (hrep i hi)
     (fun idx _ h2 => h.decodes idx (Nat.lt_of_lt_of_le h2 (Nat.min_le_right _ _))) (h.bytes (by omega))⟩
 
 /-- An empty cache in `Cache::new`'s layout reads as the image's records, at every record kind. -/
 theorem PagesReadOK.of_empty {T : Type} (inst : storage.PageRecord T) {pg : storage.page_cache.Pages T}
-    (hlay : Leap.Host.CacheLayoutOK pg.cache) (h0 : pg.cache.len.val = 0) : PagesReadOK inst pg where
-  layout := hlay
+    {pageLen : Usize} (hpage : inst.PAGE = .ok pageLen) (hpos : 0 < pageLen.val)
+    (hlay : Leap.Host.CacheLayoutOK pageLen.val pg.cache) (h0 : pg.cache.len.val = 0) : PagesReadOK inst pg where
+  hasPage := ⟨pageLen, hpage, hpos, hlay, fun _ hi => absurd hi (by omega)⟩
   decodes i hi := absurd hi (by omega)
-  pageEnd i hi := absurd hi (by omega)
   bytes hpos := absurd hpos (by omega)
 
-/-- A cache over the same image and length, in `Cache::new`'s layout, reads as the original does. -/
+/-- A cache over the same image and length, preserving `CacheLayoutOK` at every page length, reads as the original does. -/
 theorem PagesReadOK.of_same {T : Type} {inst : storage.PageRecord T} {pg pg' : storage.page_cache.Pages T}
     (h : PagesReadOK inst pg) (him : pg'.cache.image = pg.cache.image) (hl : pg'.cache.len = pg.cache.len)
-    (hlay : Leap.Host.CacheLayoutOK pg'.cache) : PagesReadOK inst pg' where
-  layout := hlay
+    (hlay : ∀ L, Leap.Host.CacheLayoutOK L pg.cache → Leap.Host.CacheLayoutOK L pg'.cache) : PagesReadOK inst pg' where
+  hasPage :=
+    let ⟨pageLen, hpage, hpos, hl0, hrep⟩ := h.hasPage
+    ⟨pageLen, hpage, hpos, hlay pageLen.val hl0, fun i hi => hrep i (by rw [← hl]; exact hi)⟩
   decodes i hi := by rw [him]; exact h.decodes i (by rw [← hl]; exact hi)
-  pageEnd i hi := h.pageEnd i (by rw [← hl]; exact hi)
   bytes hpos := by rw [him]; exact h.bytes (by rw [← hl]; exact hpos)
 
 /-- Chunks that tile `[s, e)`: each starts where the previous one ends. -/
@@ -234,29 +238,31 @@ theorem FlatBaseOK.of_from_packed {T : Type} {inst : storage.PageRecord T} {len 
 end of every page below its length is representable, and the record type's `decoded_bytes` returns on
 decoded slices (the page cache counts decoded bytes when it caches a page). -/
 theorem FlatBaseOK.thaw_base {T : Type} {inst : storage.PageRecord T} {image : alloc.sync.Arc flat.Image}
-    {len : Usize} {b : storage.Base T} (h : snapshot.thaw.base inst image len = Result.ok b)
+    {len pageLen : Usize} {b : storage.Base T} (h : snapshot.thaw.base inst image len = Result.ok b)
+    (hpage : inst.PAGE = .ok pageLen)
     (hdec : ∀ i : Usize, i.val < len.val → ∃ v, inst.decode image i = .ok v)
-    (hrep : ∀ i : Usize, i.val < len.val → (i.val / 64) * 64 + 64 ≤ Usize.max)
+    (hrep : ∀ i : Usize, i.val < len.val → (i.val / pageLen.val) * pageLen.val + pageLen.val ≤ Usize.max)
     (hbytes : ∀ s : Slice T, (∀ x ∈ s.val, ∃ idx, inst.decode image idx = .ok x) →
       ∃ n, inst.decoded_bytes s = .ok n) :
     FlatBaseOK inst b := by
   unfold snapshot.thaw.base at h
   obtain ⟨p, hp, h⟩ := bind_eq_ok h
-  have hlay := Leap.Host.Transfer.pages_new_layoutOK inst hp
+  obtain ⟨pl, hpl, hpos, hlay⟩ := Leap.Host.Transfer.pages_new_layoutOK inst hp
+  rw [hpage] at hpl; cases Result.ok_injective hpl
   have hfields : p.cache.len = len ∧ p.cache.image = image := by
     unfold storage.page_cache.Pages.new at hp
     obtain ⟨c, hc, hp⟩ := bind_eq_ok hp
     simp only [lift, alloc.sync.Arc.new, bind_ok] at hp
     cases Result.ok_injective hp
     unfold storage.page_cache.Cache.new at hc
-    iterate 8 obtain ⟨_, _, hc⟩ := bind_eq_ok hc
-    cases Result.ok_injective hc
-    exact ⟨rfl, rfl⟩
+    obtain ⟨_, _, hc⟩ := bind_eq_ok hc
+    obtain ⟨_, _, hc⟩ := bind_eq_ok hc
+    obtain ⟨_, him, hl, _, _⟩ := Leap.Host.Transfer.cache_new_empty_layoutOK hc
+    exact ⟨hl, him⟩
   obtain ⟨hl, him⟩ := hfields
   exact FlatBaseOK.of_from_packed h hl
-    { layout := hlay
+    { hasPage := ⟨pageLen, hpage, hpos, hlay, fun i hi => hrep i (by rw [← hl]; exact hi)⟩
       decodes := fun i hi => by rw [him]; exact hdec i (by rw [← hl]; exact hi)
-      pageEnd := fun i hi => hrep i (by rw [← hl]; exact hi)
       bytes := fun _ => by rw [him]; exact hbytes }
 
 /-- An arena whose cells below its length read, in memory or from a mapped prefix, whose cells
@@ -517,5 +523,342 @@ theorem arena_default_wf {T : Type} [ArenaRecord T] {ar : verified_arena.Arena T
   · intro i hi; simp [arenaLen] at hi
   · intro i hi; exact arenaCell_past hbase (by simp [arenaLen])
   · simp [arenaLen]
+
+/-! ### Uncached reads agree with `Base::get` and `arenaCell` -/
+
+/-- On a well-formed flat base, `Base::get_uncached` agrees with `Base::get` on every returning read. -/
+theorem FlatBaseOK.get_uncached_eq_get {T : Type} {inst : storage.PageRecord T} {b : storage.Base T}
+    (hb : FlatBaseOK inst b) {i : Usize} {er : storage.producer.EntryRef T} {v : T}
+    (hu : storage.producer.Base.get_uncached inst b i = Result.ok er)
+    (hr : storage.producer.EntryRef.as_ref er = Result.ok v) :
+    storage.Base.get inst b i = Result.ok (some v) := by
+  unfold storage.producer.Base.get_uncached at hu
+  simp only [slice_get_usize_spec, alloc.vec.Vec.deref, Slice.from_val, bind_ok] at hu
+  unfold storage.Base.get
+  simp only [slice_get_usize_spec, alloc.vec.Vec.deref, Slice.from_val, bind_ok]
+  cases hval : b.values.val[i.val]? with
+  | some x =>
+    simp only [hval] at hu
+    cases Result.ok_injective hu
+    simp only [storage.producer.EntryRef.as_ref] at hr
+    cases Result.ok_injective hr
+    simp
+  | none =>
+    simp only [hval] at hu
+    cases hfl : b.flat with
+    | none =>
+      simp [hfl, core.option.Option.as_ref, core.option.Option.expect, Result.ofOption] at hu
+    | some fl =>
+      simp only [hfl, core.option.Option.as_ref, core.option.Option.expect, Result.ofOption, bind_ok] at hu
+      by_cases hge : i ≥ fl.prefix_len
+      · simp only [hge, ↓reduceIte] at hu
+        obtain ⟨o2, ho2, hu⟩ := bind_eq_ok hu
+        cases o2 with
+        | none => simp at hu
+        | some t =>
+          simp only [bind_ok] at hu
+          cases Result.ok_injective hu
+          simp only [storage.producer.EntryRef.as_ref] at hr
+          cases Result.ok_injective hr
+          simp [ho2]
+      · simp only [hge, ↓reduceIte] at hu
+        cases hpg : fl.pages with
+        | none =>
+          simp [hpg] at hu
+        | some pg =>
+          simp only [hpg, bind_ok] at hu
+          obtain ⟨t, ht, hu⟩ := bind_eq_ok hu
+          cases Result.ok_injective hu
+          simp only [storage.producer.EntryRef.as_ref] at hr
+          cases Result.ok_injective hr
+          unfold storage.page_cache.Pages.decode_uncached storage.page_cache.Cache.decode_uncached at ht
+          simp only [lift, alloc.sync.Arc.deref, bind_ok] at ht
+          have hlt : i.val < fl.prefix_len.val := by
+            rw [ge_iff_le, UScalar.le_equiv] at hge; omega
+          obtain ⟨hps, -, -, -, -, hpages, -⟩ := hb.flatOK fl hfl
+          obtain ⟨hlen, hread⟩ := hpages pg hpg
+          obtain ⟨w, hdec, hget⟩ := hread.get (show i.val < pg.cache.len.val by omega)
+          rw [ht] at hdec
+          cases Result.ok_injective hdec
+          unfold storage.Base.get_packed
+          simp [core.option.Option.as_ref, hfl, hpg, hget,
+            show ¬ fl.sealed_len.val ≤ i.val by omega, hlt]
+
+/-- On a well-formed arena, any returning `Arena::get_uncached` read equals `arenaCell`. -/
+theorem ArenaWF.arenaCell_of_get_uncached {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
+    (hwf : ArenaWF a) {i : Usize} {er : storage.producer.EntryRef α} {v : α}
+    (hu : storage.producer.Arena.get_uncached ArenaRecord.record a i = Result.ok er)
+    (hr : storage.producer.EntryRef.as_ref er = Result.ok v) :
+    arenaCell a i.val = some v := by
+  unfold storage.producer.Arena.get_uncached at hu
+  simp only [verified_arena.Arena.base_len, verified_arena.Arena.impl.base, lift,
+    alloc.sync.Arc.deref, bind_ok, storage.Base.impl.len] at hu
+  by_cases hlt : i < a.base.len
+  · simp only [hlt, ↓reduceIte] at hu
+    have hbg := hwf.base.get_uncached_eq_get hu hr
+    have hi_lt : i.val < a.base.len.val := hlt
+    have hm : UScalar.size .Usize = Usize.max + 1 := by
+      simp only [UScalar.size_UScalarTyUsize, Usize.size, Usize.max]
+      have hpos : 0 < 2 ^ Usize.numBits := by positivity
+      omega
+    have hlen : a.base.len.val + a.tail.val.length ≤ Usize.max := hwf.bounded
+    have hsub : (core.num.Usize.wrapping_sub i a.base.len).val = Usize.max + 1 - (a.base.len.val - i.val) := by
+      rw [core.num.Usize.wrapping_sub_val_eq, hm]
+      have hxb : a.base.len.val ≤ Usize.max := by scalar_tac
+      have hlt' : i.val + (Usize.max + 1 - a.base.len.val) < Usize.max + 1 := by omega
+      rw [Nat.mod_eq_of_lt hlt']; omega
+    have htail : a.tail.val[(core.num.Usize.wrapping_sub i a.base.len).val]? = none :=
+      List.getElem?_eq_none (by omega)
+    apply arenaCell_of_try_get
+    unfold verified_arena.Arena.try_get storage.Base.get_with_tail
+    simp only [alloc.sync.Arc.deref, lift, bind_ok, slice_get_usize_spec, alloc.vec.Vec.deref, Slice.from_val]
+    unfold storage.Base.get at hbg
+    simp only [slice_get_usize_spec, alloc.vec.Vec.deref, Slice.from_val, bind_ok] at hbg
+    cases hval : a.base.values.val[i.val]? with
+    | some x =>
+      simp only [hval] at hbg ⊢
+      exact hbg
+    | none =>
+      simp only [hval, htail] at hbg ⊢
+      cases hfl : a.base.flat with
+      | none =>
+        simp [hfl, core.option.Option.is_none] at hbg
+      | some fl =>
+        simp only [hfl, core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true, ↓reduceIte] at hbg
+        exact hbg
+  · simp only [hlt, ↓reduceIte] at hu
+    obtain ⟨t, ht, hu⟩ := bind_eq_ok hu
+    cases Result.ok_injective hu
+    simp only [storage.producer.EntryRef.as_ref] at hr
+    cases Result.ok_injective hr
+    unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get at ht
+    simp only [alloc.sync.Arc.deref, lift, bind_ok] at ht
+    obtain ⟨o, ho, ht⟩ := bind_eq_ok ht
+    cases o with
+    | none => simp [core.option.Option.expect, Result.ofOption] at ht
+    | some x =>
+      simp only [core.option.Option.expect, Result.ofOption] at ht
+      cases Result.ok_injective ht
+      exact arenaCell_of_try_get (by unfold verified_arena.Arena.try_get; simp [lift, alloc.sync.Arc.deref, ho])
+
+/-- On a well-formed arena, every in-bounds cell is read by `Arena::get_uncached` with the same value. -/
+theorem ArenaWF.get_uncached_of_arenaCell {α : Type} [ArenaRecord α] {a : verified_arena.Arena α}
+    (hwf : ArenaWF a) {i : Usize} {v : α}
+    (hc : arenaCell a i.val = some v) :
+    ∃ er, storage.producer.Arena.get_uncached ArenaRecord.record a i = Result.ok er ∧
+      storage.producer.EntryRef.as_ref er = Result.ok v := by
+  have hi_len : i.val < arenaLen a := hwf.some_lt hc
+  have hm : UScalar.size .Usize = Usize.max + 1 := by
+    simp only [UScalar.size_UScalarTyUsize, Usize.size, Usize.max]
+    have hpos : 0 < 2 ^ Usize.numBits := by positivity
+    omega
+  have hbounded : a.base.len.val + a.tail.val.length ≤ Usize.max := hwf.bounded
+  unfold storage.producer.Arena.get_uncached
+  simp only [verified_arena.Arena.base_len, verified_arena.Arena.impl.base, lift,
+    alloc.sync.Arc.deref, bind_ok, storage.Base.impl.len]
+  by_cases hlt : i < a.base.len
+  · simp only [hlt, ↓reduceIte]
+    have hi_base : i.val < a.base.len.val := hlt
+    have hsub : (core.num.Usize.wrapping_sub i a.base.len).val = Usize.max + 1 - (a.base.len.val - i.val) := by
+      rw [core.num.Usize.wrapping_sub_val_eq, hm]
+      have hxb : a.base.len.val ≤ Usize.max := by scalar_tac
+      rw [Nat.mod_eq_of_lt (by omega)]; omega
+    have htail : a.tail.val[(core.num.Usize.wrapping_sub i a.base.len).val]? = none :=
+      List.getElem?_eq_none (by omega)
+    unfold storage.producer.Base.get_uncached
+    simp only [slice_get_usize_spec, alloc.vec.Vec.deref, Slice.from_val, bind_ok]
+    cases hval : a.base.values.val[i.val]? with
+    | some x =>
+      have htry : verified_arena.Arena.try_get ArenaRecord.record a i = Result.ok (some x) := by
+        unfold verified_arena.Arena.try_get storage.Base.get_with_tail
+        simp [alloc.sync.Arc.deref, lift, slice_get_usize_spec, alloc.vec.Vec.deref, Slice.from_val, hval]
+      have hxv : x = v := Option.some.inj ((arenaCell_of_try_get htry).symm.trans hc)
+      subst hxv
+      exact ⟨.Borrowed x, rfl, rfl⟩
+    | none =>
+      cases hfl : a.base.flat with
+      | none =>
+        have hml := hwf.base.memLen hfl
+        have : a.base.values.val[i.val]? ≠ none := by
+          rw [List.getElem?_eq_getElem (by omega)]; simp
+        exact absurd hval this
+      | some fl =>
+        simp only [core.option.Option.as_ref, core.option.Option.expect, Result.ofOption, bind_ok]
+        obtain ⟨hps, hsl, htl, hv0, hpos_pg, hpages, htile⟩ := hwf.base.flatOK fl hfl
+        by_cases hge : i ≥ fl.prefix_len
+        · simp only [hge, ↓reduceIte]
+          have hi_ge : fl.prefix_len.val ≤ i.val := hge
+          have hpk : ∃ w, storage.Base.get_packed ArenaRecord.record a.base i = Result.ok (some w) := by
+            by_cases hs : i.val < fl.sealed_len.val
+            · obtain ⟨w, hw⟩ := hwf.base.get_chunk hfl i hi_ge hs
+              unfold storage.Base.get at hw
+              simp only [slice_get_usize_spec, alloc.vec.Vec.deref, Slice.from_val, hv0,
+                List.getElem?_nil, bind_ok, hfl, core.option.Option.is_none, Option.isNone_some,
+                Bool.false_eq_true, ↓reduceIte] at hw
+              exact ⟨w, hw⟩
+            · have hge_s : fl.sealed_len ≤ i := by rw [UScalar.le_equiv]; omega
+              have hwsub : (Usize.wrapping_sub i fl.sealed_len).val = i.val - fl.sealed_len.val :=
+                usize_wrapping_sub_val (by omega)
+              refine ⟨fl.tail.val[i.val - fl.sealed_len.val]'(by omega), ?_⟩
+              unfold storage.Base.get_packed
+              simp only [core.option.Option.as_ref, hfl, bind_ok, ge_iff_le, hge_s, ↓reduceIte,
+                lift, alloc.vec.Vec.deref, Slice.from_val, slice_get_usize_spec, hwsub]
+              rw [List.getElem?_eq_getElem (by omega)]
+          obtain ⟨w, hw⟩ := hpk
+          have htry : verified_arena.Arena.try_get ArenaRecord.record a i = Result.ok (some w) := by
+            unfold verified_arena.Arena.try_get storage.Base.get_with_tail
+            simp only [alloc.sync.Arc.deref, lift, slice_get_usize_spec, alloc.vec.Vec.deref,
+              Slice.from_val, hval, bind_ok, htail, hw]
+          have hwv : w = v := Option.some.inj ((arenaCell_of_try_get htry).symm.trans hc)
+          subst hwv
+          exact ⟨.Borrowed w, by simp [hw], rfl⟩
+        · simp only [hge, ↓reduceIte]
+          have hi_pref : i.val < fl.prefix_len.val := by
+            rw [ge_iff_le, UScalar.le_equiv] at hge; omega
+          obtain ⟨pg, hpg⟩ := Option.isSome_iff_exists.mp (hpos_pg (by omega))
+          obtain ⟨w, hdec, hget⟩ := hwf.base.get_prefix hfl hpg hi_pref
+          have htry : verified_arena.Arena.try_get ArenaRecord.record a i = Result.ok (some w) := by
+            unfold verified_arena.Arena.try_get storage.Base.get_with_tail
+            unfold storage.Base.get at hget
+            simp only [slice_get_usize_spec, alloc.vec.Vec.deref, Slice.from_val, hval, bind_ok,
+              hfl, core.option.Option.is_none, Option.isNone_some, Bool.false_eq_true, ↓reduceIte] at hget
+            simp only [alloc.sync.Arc.deref, lift, slice_get_usize_spec, alloc.vec.Vec.deref,
+              Slice.from_val, hval, bind_ok, htail, hget]
+          have hwv : w = v := Option.some.inj ((arenaCell_of_try_get htry).symm.trans hc)
+          subst hwv
+          exact ⟨.Owned w, by
+            simp [hpg, storage.page_cache.Pages.decode_uncached, storage.page_cache.Cache.decode_uncached,
+              lift, alloc.sync.Arc.deref, hdec], rfl⟩
+  · simp only [hlt, ↓reduceIte]
+    have hi_ge : a.base.len.val ≤ i.val := Nat.le_of_not_lt hlt
+    have hvl : a.base.values.val.length ≤ a.base.len.val := hwf.base.valuesLe
+    have hval_none : a.base.values.val[i.val]? = none := List.getElem?_eq_none (by omega)
+    have hwsub : (core.num.Usize.wrapping_sub i a.base.len).val = i.val - a.base.len.val :=
+      usize_wrapping_sub_val hi_ge
+    have hlt_tail : i.val - a.base.len.val < a.tail.val.length := by
+      change i.val < a.base.len.val + a.tail.val.length at hi_len; omega
+    let x := a.tail.val[i.val - a.base.len.val]'hlt_tail
+    have htail_some : a.tail.val[(core.num.Usize.wrapping_sub i a.base.len).val]? = some x := by
+      rw [hwsub, List.getElem?_eq_getElem hlt_tail]
+    have htry : verified_arena.Arena.try_get ArenaRecord.record a i = Result.ok (some x) := by
+      unfold verified_arena.Arena.try_get storage.Base.get_with_tail
+      simp only [alloc.sync.Arc.deref, lift, slice_get_usize_spec, alloc.vec.Vec.deref,
+        Slice.from_val, hval_none, bind_ok, htail_some]
+    have hxv : x = v := Option.some.inj ((arenaCell_of_try_get htry).symm.trans hc)
+    subst hxv
+    have hidx : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ArenaRecord.record a i = Result.ok x := by
+      unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index verified_arena.Arena.get
+      unfold verified_arena.Arena.try_get at htry
+      simp only [alloc.sync.Arc.deref, lift, bind_ok] at htry ⊢
+      rw [htry]
+      simp only [bind_ok, core.option.Option.expect, Result.ofOption]
+    exact ⟨.Borrowed x, by simp [hidx], rfl⟩
+
+/-- On a well-formed `packed` arena, `Storage::packed_uncached` agrees with `arenaCell`. -/
+theorem ArenaWF.arenaCell_of_packed_uncached {sc : scope_backend.Storage} (hwf : ArenaWF sc.packed)
+    {i : Usize} {v : scope_backend.PackedNode}
+    (h : scope_backend.Storage.packed_uncached sc i = Result.ok v) :
+    arenaCell sc.packed i.val = some v := by
+  unfold scope_backend.Storage.packed_uncached at h
+  obtain ⟨er, her, hr⟩ := bind_eq_ok h
+  exact hwf.arenaCell_of_get_uncached her hr
+
+/-- On a well-formed `packed` arena, `Storage::packed_uncached` succeeds at every `arenaCell` hit. -/
+theorem ArenaWF.packed_uncached_of_arenaCell {sc : scope_backend.Storage} (hwf : ArenaWF sc.packed)
+    {i : Usize} {v : scope_backend.PackedNode}
+    (hc : arenaCell sc.packed i.val = some v) :
+    scope_backend.Storage.packed_uncached sc i = Result.ok v := by
+  obtain ⟨er, her, hr⟩ := hwf.get_uncached_of_arenaCell hc
+  unfold scope_backend.Storage.packed_uncached
+  erw [her, bind_ok, hr]
+
+/-- On a well-formed `packed` arena, `Storage::try_packed_uncached` equals `ok (arenaCell sc.packed i.val)`
+for every index `i` (returning `ok none` out of range and `ok (some v)` in range). -/
+theorem ArenaWF.try_packed_uncached_eq {sc : scope_backend.Storage} (hwf : ArenaWF sc.packed) (i : Usize) :
+    scope_backend.Storage.try_packed_uncached sc i = Result.ok (arenaCell sc.packed i.val) := by
+  unfold scope_backend.Storage.try_packed_uncached
+  have hlen : verified_arena.Arena.len sc.packed =
+      Result.ok (Usize.ofNatCore (arenaLen sc.packed) (Nat.lt_of_le_of_lt hwf.bounded usize_max_lt)) := by
+    unfold verified_arena.Arena.len storage.Base.impl.len
+    simp only [lift, alloc.sync.Arc.deref, bind_ok]
+    congr 1
+    apply UScalar.eq_of_val_eq
+    rw [Usize.ofNatCore_val_eq, Usize.wrapping_add_val_eq]
+    have hlt : sc.packed.base.len.val + (alloc.vec.Vec.len sc.packed.tail).val < UScalar.size .Usize := by
+      have hm : UScalar.size .Usize = Usize.max + 1 := by
+        simp only [UScalar.size_UScalarTyUsize, Usize.size, Usize.max]
+        have : 0 < 2 ^ Usize.numBits := by positivity
+        omega
+      have hb : sc.packed.base.len.val + sc.packed.tail.val.length ≤ Usize.max := hwf.bounded
+      have htl : (alloc.vec.Vec.len sc.packed.tail).val = sc.packed.tail.val.length := alloc.vec.Vec.len_val _
+      omega
+    rw [Nat.mod_eq_of_lt hlt, alloc.vec.Vec.len_val]
+    rfl
+  rw [hlen, bind_ok]
+  by_cases hge : arenaLen sc.packed ≤ i.val
+  · have hge' : i ≥ Usize.ofNatCore (arenaLen sc.packed) (Nat.lt_of_le_of_lt hwf.bounded usize_max_lt) := by
+      rw [ge_iff_le, UScalar.le_equiv, Usize.ofNatCore_val_eq]; exact hge
+    simp only [hge', ↓reduceIte, hwf.past i.val hge]
+  · have hlt : i.val < arenaLen sc.packed := by omega
+    have hnot : ¬ (i ≥ Usize.ofNatCore (arenaLen sc.packed) (Nat.lt_of_le_of_lt hwf.bounded usize_max_lt)) := by
+      rw [ge_iff_le, UScalar.le_equiv, Usize.ofNatCore_val_eq]; omega
+    simp only [hnot, ↓reduceIte]
+    obtain ⟨v, hv⟩ := hwf.cells i.val hlt
+    obtain ⟨er, her, hr⟩ := hwf.get_uncached_of_arenaCell hv
+    erw [her, bind_ok, hr, bind_ok, hv]
+
+/-- On a well-formed `extra` arena, `Storage::extra_uncached` agrees with `arenaCell`. -/
+theorem ArenaWF.arenaCell_of_extra_uncached {sc : scope_backend.Storage} (hwf : ArenaWF sc.extra)
+    {i : Usize} {v : Array U32 2#usize}
+    (h : scope_backend.Storage.extra_uncached sc i = Result.ok v) :
+    arenaCell sc.extra i.val = some v := by
+  unfold scope_backend.Storage.extra_uncached at h
+  obtain ⟨er, her, hr⟩ := bind_eq_ok h
+  exact hwf.arenaCell_of_get_uncached her hr
+
+/-- On a well-formed `extra` arena, `Storage::extra_uncached` succeeds at every `arenaCell` hit. -/
+theorem ArenaWF.extra_uncached_of_arenaCell {sc : scope_backend.Storage} (hwf : ArenaWF sc.extra)
+    {i : Usize} {v : Array U32 2#usize}
+    (hc : arenaCell sc.extra i.val = some v) :
+    scope_backend.Storage.extra_uncached sc i = Result.ok v := by
+  obtain ⟨er, her, hr⟩ := hwf.get_uncached_of_arenaCell hc
+  unfold scope_backend.Storage.extra_uncached
+  erw [her, bind_ok, hr]
+
+/-- On a well-formed `level_args` arena, `Storage::level_args_uncached` agrees with `arenaCell`. -/
+theorem ArenaWF.arenaCell_of_level_args_uncached {sc : scope_backend.Storage} (hwf : ArenaWF sc.level_args)
+    {i : Usize} {v : U32}
+    (h : scope_backend.Storage.level_args_uncached sc i = Result.ok v) :
+    arenaCell sc.level_args i.val = some v := by
+  unfold scope_backend.Storage.level_args_uncached at h
+  obtain ⟨er, her, hr⟩ := bind_eq_ok h
+  exact hwf.arenaCell_of_get_uncached her hr
+
+/-- On a well-formed `level_args` arena, `Storage::level_args_uncached` succeeds at every `arenaCell` hit. -/
+theorem ArenaWF.level_args_uncached_of_arenaCell {sc : scope_backend.Storage} (hwf : ArenaWF sc.level_args)
+    {i : Usize} {v : U32}
+    (hc : arenaCell sc.level_args i.val = some v) :
+    scope_backend.Storage.level_args_uncached sc i = Result.ok v := by
+  obtain ⟨er, her, hr⟩ := hwf.get_uncached_of_arenaCell hc
+  unfold scope_backend.Storage.level_args_uncached
+  erw [her, bind_ok, hr]
+
+/-- On a well-formed `wide_masks` arena, `Storage::wide_masks_uncached` agrees with `arenaCell`. -/
+theorem ArenaWF.arenaCell_of_wide_masks_uncached {sc : scope_backend.Storage} (hwf : ArenaWF sc.wide_masks)
+    {i : Usize} {v : U64}
+    (h : scope_backend.Storage.wide_masks_uncached sc i = Result.ok v) :
+    arenaCell sc.wide_masks i.val = some v := by
+  unfold scope_backend.Storage.wide_masks_uncached at h
+  obtain ⟨er, her, hr⟩ := bind_eq_ok h
+  exact hwf.arenaCell_of_get_uncached her hr
+
+/-- On a well-formed `wide_masks` arena, `Storage::wide_masks_uncached` succeeds at every `arenaCell` hit. -/
+theorem ArenaWF.wide_masks_uncached_of_arenaCell {sc : scope_backend.Storage} (hwf : ArenaWF sc.wide_masks)
+    {i : Usize} {v : U64}
+    (hc : arenaCell sc.wide_masks i.val = some v) :
+    scope_backend.Storage.wide_masks_uncached sc i = Result.ok v := by
+  obtain ⟨er, her, hr⟩ := hwf.get_uncached_of_arenaCell hc
+  unfold scope_backend.Storage.wide_masks_uncached
+  erw [her, bind_ok, hr]
 
 end Leap.Refinement.Terms

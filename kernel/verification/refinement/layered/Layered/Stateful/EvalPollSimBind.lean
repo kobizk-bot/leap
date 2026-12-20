@@ -281,6 +281,32 @@ local macro "rangeNodeFlat" : tactic => `(tactic| (
   exact ⟨post, huStep.trans huAcc, TermsPrefix.trans hpreAcc hpreStep⟩
 ))
 
+private theorem abstractRange_let_proj_flat_src {t : term.Terms} {e lo hi depth : U32}
+    {cache : RangeMemoFlat} {node : scope_backend.NodeView} {out : RangeOutput}
+    {o : Option InputId} {q rest : Cursor pureSignature}
+    {calls : (_ : Unit) → RangeArgs → Core pureSignature RangeOutput}
+    (pre : TermsFlatWF t) (legal : AllReplies (LegalReply pureClosures o) q)
+    (ih : ∀ i a q v m, calls i a q = Result.ok (v, m) → abstractRangeSpec o i a q v m)
+    (run : (abstractRangeNodeTwin t e lo hi depth cache node).evalWith calls
+      (abstractRangeNodeTwin t e lo hi depth cache node).entry q = Result.ok (out, rest))
+    (hkind : (∃ a b c, node = .Let a b c) ∨ (∃ nm idx a, node = .Proj nm idx a)) :
+    abstractRangeNodeSource t e lo hi depth cache node = Result.ok out ∧
+      TermsFlatWF out.2.1 ∧ out.2.1.u = t.u ∧ TermsPrefix t out.2.1 := by
+  have huAcc : t.u = t.u := rfl
+  have hpreAcc : TermsPrefix t t := TermsPrefix.refl t
+  rcases hkind with ⟨a, b, c, rfl⟩ | ⟨nm, idx, a, rfl⟩ <;>
+    (unfold abstractRangeNodeTwin at run; unfold abstractRangeNodeSource; dsimp only at run ⊢)
+  · rangeRecFlat
+    rangeRecFlat
+    obtain ⟨_, add, run⟩ := bind_lift_ok run
+    obtain ⟨_, index, run⟩ := bind_lift_ok run
+    refine bind_ok_and add ?_
+    refine bind_ok_and index ?_
+    rangeRecFlat
+    rangeNodeFlat
+  · rangeRecFlat
+    rangeNodeFlat
+
 private theorem abstractRange_node_flat_src {t : term.Terms} {e lo hi depth : U32}
     {cache : RangeMemoFlat} {node : scope_backend.NodeView} {out : RangeOutput}
     {o : Option InputId} {q rest : Cursor pureSignature}
@@ -293,14 +319,20 @@ private theorem abstractRange_node_flat_src {t : term.Terms} {e lo hi depth : U3
       TermsFlatWF out.2.1 ∧ out.2.1.u = t.u ∧ TermsPrefix t out.2.1 := by
   have huAcc : t.u = t.u := rfl
   have hpreAcc : TermsPrefix t t := TermsPrefix.refl t
-  unfold abstractRangeNodeTwin at run
-  unfold abstractRangeNodeSource
-  cases node <;> dsimp only at run ⊢
-  case Bound | «Sort» | Const | Nat | Str =>
+  cases node with
+  | Let a b c => exact abstractRange_let_proj_flat_src pre legal ih run (.inl ⟨a, b, c, rfl⟩)
+  | Proj nm idx a => exact abstractRange_let_proj_flat_src pre legal ih run (.inr ⟨nm, idx, a, rfl⟩)
+  | Bound _ | «Sort» _ | Const _ _ | Nat | Str =>
+    unfold abstractRangeNodeTwin at run
+    unfold abstractRangeNodeSource
+    dsimp only at run ⊢
     have finish := (MBody.evalWith_lift_ok run).1
     cases Result.ok_injective finish
     exact ⟨rfl, pre, rfl, TermsPrefix.refl _⟩
-  case Free i =>
+  | Free i =>
+    unfold abstractRangeNodeTwin at run
+    unfold abstractRangeNodeSource
+    dsimp only at run ⊢
     by_cases eligible : i ≤ hi
     · rw [ite_eq_left eligible]
       replace run := (evalWith_dite_pos eligible).symm.trans run
@@ -315,28 +347,22 @@ private theorem abstractRange_node_flat_src {t : term.Terms} {e lo hi depth : U3
       have finish := (MBody.evalWith_lift_ok ((evalWith_dite_neg eligible).symm.trans run)).1
       cases Result.ok_injective finish
       exact ⟨rfl, pre, rfl, TermsPrefix.refl _⟩
-  case App =>
+  | App _ _ =>
+    unfold abstractRangeNodeTwin at run
+    unfold abstractRangeNodeSource
+    dsimp only at run ⊢
     rangeRecFlat
     rangeRecFlat
     rangeNodeFlat
-  case Lam | Pi =>
+  | Lam _ _ | Pi _ _ =>
+    unfold abstractRangeNodeTwin at run
+    unfold abstractRangeNodeSource
+    dsimp only at run ⊢
     rangeRecFlat
     obtain ⟨_, add, run⟩ := bind_lift_ok run
     obtain ⟨_, index, run⟩ := bind_lift_ok run
     refine bind_ok_and add ?_
     refine bind_ok_and index ?_
-    rangeRecFlat
-    rangeNodeFlat
-  case Let =>
-    rangeRecFlat
-    rangeRecFlat
-    obtain ⟨_, add, run⟩ := bind_lift_ok run
-    obtain ⟨_, index, run⟩ := bind_lift_ok run
-    refine bind_ok_and add ?_
-    refine bind_ok_and index ?_
-    rangeRecFlat
-    rangeNodeFlat
-  case Proj =>
     rangeRecFlat
     rangeNodeFlat
 

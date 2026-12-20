@@ -244,12 +244,12 @@ private theorem independent_loop_ok {L : verified_arena.Arena level_ast.Univ} :
       unfold scope_backend.Storage.free_at at hm
       simp only [lift, bind_ok] at hm
       obtain ⟨_, hpacked, _⟩ := bind_eq_ok hm
-      have hc := arenaCell_of_index (α := scope_backend.PackedNode) hpacked
+      have hc := hw.store.packed.arenaCell_of_packed_uncached hpacked
       rw [cast_usize_val] at hc
       exact hw.store.packed.some_lt hc
     obtain ⟨raw, hraw⟩ := hw.decodes e1 hbnd
     obtain ⟨n, hcell⟩ := rawTermDenotes_cell hraw
-    have hnode := view_node_cell hview hcell
+    have hnode := view_node_cell hw.store.packed hw.store.extra hview hcell
     have visit (todo2 : alloc.vec.Vec U32) (hl : loop todo2 t e indices first seen1 = ok r)
         (hv : todo2.val = todo1.val ++ nodeChildren n) (hc : FreeClean indices.val n) := by
       refine finish todo2 seen1 hl (fun x hx => ?_) (fun x hx => hv ▸ List.mem_append_left _ hx)
@@ -327,24 +327,33 @@ private theorem fieldIndex_of {t : term.Terms} {x i : U32}
   rw [dite_eq_left hex]
   exact expr_ast.Node.Free.inj (Option.some.inj ((Classical.choose_spec hex).symm.trans h))
 
-private theorem independent_free_view {s : scope_backend.Storage} {x i : U32}
-    (h : scope_backend.Storage.view_node s x = ok (.Free i)) : termCell s x.val = some (.Free i) := by
-  unfold scope_backend.Storage.view_node scope_backend.Storage.view_packed
-    scope_backend.PackedNode.decode_view at h
-  simp only [lift, bind_ok] at h
-  obtain ⟨p, hp, h⟩ := bind_eq_ok h
-  cases hk : p.kind <;> simp only [hk] at h
-  case Free =>
-    cases Result.ok_injective h
-    have hc := arenaCell_of_index (α := scope_backend.PackedNode) hp
-    rw [cast_usize_val] at hc
-    simp only [termCell_eq, hc, Option.bind_some, packedTerm, hk]
-  case Let | Proj =>
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h
-  all_goals cases Result.ok_injective h
+open Classical in
+private noncomputable def viewFreeIndex (c : term.Terms) (x : U32) : U32 :=
+  if h : ∃ i, scope_backend.Storage.view_node c.scope x = ok (.Free i) then Classical.choose h else 0#u32
+
+private theorem viewFreeIndex_of {c : term.Terms} {x i : U32}
+    (h : scope_backend.Storage.view_node c.scope x = ok (.Free i)) : viewFreeIndex c x = i := by
+  have hex : ∃ j, scope_backend.Storage.view_node c.scope x = ok (.Free j) := ⟨i, h⟩
+  unfold viewFreeIndex
+  rw [dite_eq_left hex]
+  exact scope_backend.NodeView.Free.inj (Result.ok_injective ((Classical.choose_spec hex).symm.trans h))
+
+private theorem view_node_of_free_cell {s : scope_backend.Storage} {x i : U32}
+    (hpwf : ArenaWF s.packed) (h : termCell s x.val = some (.Free i)) :
+    scope_backend.Storage.view_node s x = ok (.Free i) := by
+  rw [termCell_eq] at h
+  cases hp : arenaCell s.packed x.val with
+  | none => simp [hp] at h
+  | some p =>
+    rw [hp, Option.bind_some] at h
+    cases hk : p.kind <;> simp only [packedTerm, hk] at h
+    case Free =>
+      cases expr_ast.Node.Free.inj (Option.some.inj h)
+      unfold scope_backend.Storage.view_node scope_backend.Storage.view_packed
+        scope_backend.PackedNode.decode_view
+      simp only [lift, bind_ok]
+      rw [hpwf.packed_uncached_of_arenaCell (by rwa [cast_usize_val]), bind_ok, hk]
+    all_goals simp [Option.bind_eq_some_iff] at h
 
 /-- `inductive::independent` (`inductive.rs:427-463`): an accepted check certifies that the decoded
 term mentions none of the free locals the field handles are. -/
@@ -356,21 +365,21 @@ theorem independent_sound {L : verified_arena.Arena level_ast.Univ} {t : term.Te
   unfold inductive.independent at h
   simp only [core.slice.Slice.iter, core.iter.traits.iterator.Iterator.map.default, bind_ok] at h
   obtain ⟨indices, hind, h⟩ := bind_eq_ok h
-  have hiv : indices.val = fields.val.map (fieldIndex t) := by
+  have hiv : indices.val = fields.val.map (viewFreeIndex t) := by
     unfold core.iter.traits.iterator.Iterator.collect.default core.iter.traits.collect.FromIteratorVec
       alloc.vec.FromIteratorVec.from_iter at hind
     simp only [core.iter.traits.collect.IntoIterator.Blanket.into_iter, bind_ok] at hind
     obtain ⟨l, hl, hind⟩ := bind_eq_ok hind
     have hl' := iterToList_spec (map_pops
       (f := inductive.independent.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32U32) slice_pops
-      (g := fieldIndex) (fun c x y c' hc => by
+      (g := viewFreeIndex) (fun c x y c' hc => by
         simp only [inductive.independent.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32U32.call_mut,
           term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hc
         obtain ⟨n, hn, hc⟩ := bind_eq_ok hc
         cases n with
         | Free i1 =>
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hc)
-          exact ⟨(fieldIndex_of (independent_free_view hn)).symm, rfl⟩
+          exact ⟨(viewFreeIndex_of hn).symm, rfl⟩
         | _ => simp at hc)) _ _ _ hl
     split at hind
     · cases Result.ok_injective hind
@@ -380,7 +389,7 @@ theorem independent_sound {L : verified_arena.Arena level_ast.Univ} {t : term.Te
   intro x hx i hcell
   have hidx : i ∈ indices.val := by
     rw [hiv]
-    exact List.mem_map.mpr ⟨x, hx, fieldIndex_of hcell⟩
+    exact List.mem_map.mpr ⟨x, hx, viewFreeIndex_of (view_node_of_free_cell hok.store.packed hcell)⟩
   obtain ⟨o, hmin, h⟩ := bind_eq_ok h
   unfold core.iter.traits.iterator.Iterator.min.default at hmin
   obtain ⟨⟨item, it1⟩, hn, hmin⟩ := bind_eq_ok hmin

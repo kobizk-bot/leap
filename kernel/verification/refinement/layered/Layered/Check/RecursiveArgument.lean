@@ -159,7 +159,7 @@ theorem recursive_argument_loop_ok (rows : U32 → Option env.Decl)
     simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hs
     obtain ⟨nv, hview, hs⟩ := bind_eq_ok hs
     obtain ⟨n, hcell⟩ := rawTermDenotes_cell hrv
-    have hnv := view_node_cell hview hcell
+    have hnv := view_node_cell hwf1.packed hwf1.extra hview hcell
     cases nv with
     | Pi a b =>
       subst n
@@ -220,11 +220,11 @@ theorem recursive_argument_loop_ok (rows : U32 → Option env.Decl)
         have hxf : TermArenasExtend ck2.en.t.scope ck'.en.t.scope := hx3.trans hqR.xN
         refine ⟨⟨GR, hq1.trans (hq2.trans (hinv3.2.2.trans hqR))⟩, fun hg => hgR ?_,
           GadgetsStep.trans (.inl hgad1)
-            (GadgetsStep.of_call hsomeg hnoneg (cache.keep hgad2) (hx13.trans hqR.xN) (hl13.trans hqR.xL)
+            (GadgetsStep.of_call hsomeg hnoneg (cache.keep hgad2) hwf1 hqR.outer.store.terms.store (hx13.trans hqR.xN) (hl13.trans hqR.xL)
               (hqR.env.trans henv2) (hqR.context.trans hctx2))
-            (hx13.trans hqR.xN) (hl13.trans hqR.xL) (hqR.env.trans henv2) (hqR.context.trans hctx2),
+            hwf1 hqR.outer.store.terms.store (hx13.trans hqR.xN) (hl13.trans hqR.xL) (hqR.env.trans henv2) (hqR.context.trans hctx2),
           (x, A1) :: ps, ?_, fun p hp => ?_, fun e' xs' hs' => ?_⟩
-        · exact (gadgets_after hq1.outer.env.table
+        · exact (gadgets_after hwf1 hq1.outer.env.table
             (hg.of_eq hgad1 hq1.xN hq1.xL) hsomeg hnoneg).of_eq hgad2 hx13 hl13
         · simp only [List.map_cons]
           refine List.pairwise_cons.mpr ⟨fun b hb => ?_, hpwR⟩
@@ -370,7 +370,7 @@ theorem recursive_argument_loop_scope (rows : U32 → Option env.Decl)
     simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at hs
     obtain ⟨nv, hview, hs⟩ := bind_eq_ok hs
     obtain ⟨n, hcell⟩ := rawTermDenotes_cell hrv
-    have hnv := view_node_cell hview hcell
+    have hnv := view_node_cell hwf1.packed hwf1.extra hview hcell
     cases nv with
     | Pi a b =>
       subst n

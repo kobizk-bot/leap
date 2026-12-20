@@ -60,10 +60,10 @@ theorem verifier_lam_operand {v domain f wrapped : U32} {rd fn arg : RawTerm} {V
 section
 variable {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
   {out : scope_backend.Storage}
-  (envOK : EnvOK t ev ctx rows)
+  (hw : TermStoreWF t.scope) (envOK : EnvOK t ev ctx rows)
   (growth : TermArenasExtend t.scope out) (nodes : L.nodes = Leap.EndStatement.termCell out)
 
-include envOK growth nodes
+include hw envOK growth nodes
 
 theorem bitwise_function_reading {op bitwise f : U32}
     (call : native.bitwise_function t ev op bitwise = Result.ok (some f)) :
@@ -72,7 +72,7 @@ theorem bitwise_function_reading {op bitwise f : U32}
         ExprProjTeleOK L.E L.B L.nodes v V →
         ∃ F A, V = .app F A ∧ ExprDenotes L.E K L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ f A ∧
           ExprProjTeleOK L.E L.B L.nodes f A := by
-  obtain ⟨d,v,hints,_,_,found,kind,body,arg⟩ := bitwise_function_terms envOK call
+  obtain ⟨d,v,hints,_,_,found,kind,body,arg⟩ := bitwise_function_terms hw envOK call
   refine ⟨d,v,hints,found,kind,fun _ den proj => ?_⟩
   exact verifier_app_operand (nodes.symm ▸ RawTermDenotes.mono growth.cells body)
     (nodes.symm ▸ RawTermDenotes.mono growth.cells arg) den proj
@@ -83,7 +83,7 @@ theorem fix_functional_reading {op f : U32} (call : native.fix_functional t ev o
         ExprProjTeleOK L.E L.B L.nodes v V →
         ∃ F A, V = .app F A ∧ ExprDenotes L.E K L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ f A ∧
           ExprProjTeleOK L.E L.B L.nodes f A := by
-  obtain ⟨d,v,hints,_,_,found,kind,arg,arm⟩ := fix_functional_terms envOK call
+  obtain ⟨d,v,hints,_,_,found,kind,arg,arm⟩ := fix_functional_terms hw envOK call
   rcases arm with ⟨_,_,body⟩ | ⟨impossible,_⟩
   · refine ⟨d,v,hints,found,kind,fun _ den proj => ?_⟩
     exact verifier_app_operand (nodes.symm ▸ RawTermDenotes.mono growth.cells body)
@@ -99,7 +99,7 @@ theorem fix_functional_wrapped_reading {op dom f wrapped : U32}
         ∃ D F A, V = .lam D (.app F A) ∧
           ExprDenotes L.E K L.B L.nodes L.srcLevels L.ps L.hnodup Ξ φ wrapped (.lam D A) ∧
           ExprProjTeleOK L.E L.B L.nodes wrapped (.lam D A) := by
-  obtain ⟨d,v,hints,_,_,found,kind,arg,arm⟩ := fix_functional_terms envOK call
+  obtain ⟨d,v,hints,_,_,found,kind,arg,arm⟩ := fix_functional_terms hw envOK call
   rcases arm with ⟨impossible,_⟩ | ⟨_,dom₀,rd,same,domain,body⟩
   · contradiction
   · cases same

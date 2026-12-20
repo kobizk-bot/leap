@@ -1,8 +1,8 @@
 import LeapRefinement.Transfer.Twin.InductiveDeclare
 import LeapRefinement.Transfer.Twin.ParseViews
-import LeapRefinement.Host.Twin.Bodies.L005_4
+import LeapRefinement.Host.Twin.Bodies.L005_6
 import LeapRefinement.Host.Twin.Bodies.L006_3
-import LeapRefinement.Host.Twin.Bodies.L007_2
+import LeapRefinement.Host.Twin.Bodies.L007_3
 import LeapRefinement.Host.Twin.Bodies.L011_0
 import LeapRefinement.Host.Twin.Bodies.L012_1
 import LeapRefinement.Transfer.Twin.Env

@@ -4,12 +4,19 @@ module
 public import LeapRefinement.Host.Twin.Bodies.L001_8
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
-public import LeapRefinement.Host.Twin.Same.L000_12
+public import LeapRefinement.Host.Twin.Same.L000_1
+public import LeapRefinement.Host.Twin.Same.L000_10
+public import LeapRefinement.Host.Twin.Same.L000_7
+public import LeapRefinement.Host.Twin.Same.L000_9
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_8 Kernel.snapshot.thaw.Frozen.renew_pages
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_8 Kernel.snapshot.thaw.Frozen.shared_page_bytes
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_8 Kernel.synthetic.known.closure.Insts.CoreOpsFunctionFnMutTupleShared1StrOptionU32.call_mut
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_8 Kernel.synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_8 Kernel.term.Universes.level
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_8 Kernel.term.Universes.level_allowed
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_8 Kernel.term.Universes.positive

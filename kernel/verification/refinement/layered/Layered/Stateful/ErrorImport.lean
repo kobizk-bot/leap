@@ -51,7 +51,7 @@ theorem unpack_cellNames {N : Nat} {L : verified_arena.Arena level_ast.Univ}
   simp only [lift, bind_ok] at h
   obtain ⟨p, hp, h⟩ := bind_eq_ok h
   have hcell : arenaCell sc.packed e.val = some p := by
-    have := arenaCell_of_index (α := scope_backend.PackedNode) hp
+    have := hok.terms.store.packed.arenaCell_of_packed_uncached hp
     rwa [cast_usize_val] at this
   have hlt : e.val < termLen sc := hok.terms.store.packed.some_lt hcell
   obtain ⟨raw, hraw⟩ := hok.terms.decodes e hlt
@@ -91,7 +91,7 @@ theorem unpack_cellNames {N : Nat} {L : verified_arena.Arena level_ast.Univ}
     cases Result.ok_injective h
     unfold scope_backend.Storage.unpack_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once at ha
     simp only [lift, bind_ok] at ha
-    have hx := arenaCell_of_index (a := sc.extra) ha
+    have hx := hok.terms.store.extra.arenaCell_of_extra_uncached ha
     rw [cast_usize_val] at hx
     have h0 := array_index_usize_eq hv
     have h1 := array_index_usize_eq hb
