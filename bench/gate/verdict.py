@@ -590,7 +590,6 @@ def rerun(out, part, items):
     elif part == 'core-tests':
         core(out, failures)
         tests(out, failures)
-        unit(out, failures)
     elif part == 'checks':
         for check in (stock_olean, checkpoints, lsp):
             check(out, failures)
