@@ -259,13 +259,15 @@ impl Meta {
                 self.infer_dep_mvar = outer_mvar | dep_mvar;
                 self.infer_dep_alias = outer_alias | dep_alias;
                 let t = res?;
-                if cache_closed && !self.st.ex.has_any_mvar(t) && !self.st.ex.has_fvar(t) {
-                    self.caches.infer.insert((e, all), t);
-                } else if cache_fvar && !dep_mvar && !dep_alias && !self.st.ex.has_any_mvar(t) {
-                    let ver = self.st.fvar_alias_ver;
-                    self.caches.infer_fvar.insert((e, self.lctx, all), (t, ver));
-                } else {
-                    self.infer_memo.put(e.0 as u64 | (all as u64) << 32, (t.0, self.state_id()));
+                if !self.whnf_aborted() {
+                    if cache_closed && !self.st.ex.has_any_mvar(t) && !self.st.ex.has_fvar(t) {
+                        self.caches.infer.insert((e, all), t);
+                    } else if cache_fvar && !dep_mvar && !dep_alias && !self.st.ex.has_any_mvar(t) {
+                        let ver = self.st.fvar_alias_ver;
+                        self.caches.infer_fvar.insert((e, self.lctx, all), (t, ver));
+                    } else {
+                        self.infer_memo.put(e.0 as u64 | (all as u64) << 32, (t.0, self.state_id()));
+                    }
                 }
                 Ok(t)
             }
@@ -704,7 +706,9 @@ impl Meta {
             None => {
                 let cf = self.st.cnst_l(ctor, us);
                 let ct = self.infer_app(cf, &targs[..nparams as usize])?;
-                self.caches.ctor_type.insert(t, ct);
+                if !self.whnf_aborted() {
+                    self.caches.ctor_type.insert(t, ct);
+                }
                 ct
             }
         };
@@ -1049,7 +1053,7 @@ impl Meta {
                 _ => break None,
             }
         };
-        if !has_mvar {
+        if !has_mvar && !self.whnf_aborted() {
             self.caches.is_class.insert(ty, (self.environment_generation, r));
         }
         Ok(r)
