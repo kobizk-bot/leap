@@ -418,8 +418,7 @@ theorem StoreInv.transport {W : World} {G G' : Ghost} {s s' : nbe.Store}
       obtain ⟨h1, h2, h3⟩ := hinv.neuOrigin v h sp vs (hslotEq v ▸ hv) hsp0
       have hhdEq : headOrigin G' R' h = headOrigin G R h := by
         cases h <;> simp [headOrigin, hGhan, R, R', hlocals]
-      have hhcEq : HeadChildrenUsable G' R' h (headOrigin G' R' h) := by
-        rw [hhdEq]
+      have hhcEq : HeadChildrenUsable G' R' h (headOrigin G R h) := by
         cases h <;> simp only [HeadChildrenUsable, hGhan] at h3 ⊢ <;> exact h3
       rw [hhdEq, hGhan]
       exact ⟨h1, h2, hhcEq⟩

@@ -639,6 +639,157 @@ private theorem uniqueLamType {W : World} {g : GenContextC} {K : Std.U32 → Pro
       Defeq.forallEDF hDEq hBEq' (Defeq.snocConv hDEq hBEq')
     exact Defeq.retype L.hE hΓ hpiEq h1
 
+private theorem uniqueLam {W : World} {g : GenContextC} {K : Std.U32 → Prop}
+    {L : LogicalWorld} (hL : WorldAgreesC W g K L)
+    {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
+    (hΓ : L.E[Γ] ⊢ ok) :
+    ∀ {dom body σ ps₁ hnd₁ k₁ m₁} {Ξ₁ : Leap.EndStatement.LocalContext L.ζ ps₁.length k₁ m₁}
+    {φ₁ : Std.U32 → Option (Var k₁)} {ls₁ sub₁ d₁ b₁}
+    (vals₁ : Fin k₁ → CVal)
+    (hs₁ : SubstDenotesC ps₁ L.ps σ.subst ls₁)
+    (hET₁ : Metalean.Checker.Value.EnvTyped L.E Γ sub₁)
+    (hfm₁ : FreeMapSound ρ.loc φ₁ sub₁)
+    (hcb₁ : ∀ j v, σ.cell j = some v → j < k₁)
+    (hcell₁ : ∀ i (hi : i < k₁), (¬ Avoids W dom i ∨ ¬ Avoids W body (i + 1)) → σ.cell i = some (vals₁ ⟨i, hi⟩))
+    (hrep₁ : ∀ i (hi : i < k₁), (¬ Avoids W dom i ∨ ¬ Avoids W body (i + 1)) →
+      RepC W L Γ ρ (vals₁ ⟨i, hi⟩) (sub₁ ⟨k₁ - 1 - i, by omega⟩))
+    (hd₁ : ExprDenotes L.E .all L.B L.nodes L.srcLevels ps₁ hnd₁ Ξ₁ φ₁ dom d₁)
+    (hdpt₁ : ExprProjTeleOK L.E L.B L.nodes dom d₁)
+    (hb₁ : ExprDenotes L.E .all L.B L.nodes L.srcLevels ps₁ hnd₁ (Ξ₁.snocVar d₁)
+      (Leap.EndStatement.liftFree φ₁) body b₁)
+    (hbpt₁ : ExprProjTeleOK L.E L.B L.nodes body b₁),
+    (∀ i (hi : i < k₁) (hsupp : ¬ Avoids W dom i ∨ ¬ Avoids W body (i + 1)),
+      uniqueVal (vals₁ ⟨i, hi⟩) (sub₁ ⟨k₁ - 1 - i, by omega⟩) (hrep₁ i hi hsupp)) →
+    uniqueVal (.lam dom σ body) (.lam ((d₁{ls₁}).subst sub₁) ((b₁{ls₁}).subst sub₁.lift))
+      (.lam vals₁ hs₁ hET₁ hfm₁ hcb₁ hcell₁ hrep₁ hd₁ hdpt₁ hb₁ hbpt₁) := by
+  intro dom body σ ps₁ hnd₁ k₁ m₁ Ξ₁ φ₁ ls₁ sub₁ d₁ b₁ vals₁ hs₁ hET₁ hfm₁ _ hcell₁ _ hd₁ _ hb₁ _ ihVals
+    e₂ T₁ T₂ hr2 h1 h2
+  cases hr2 with
+  | @lam _ _ _ ps₂ hnd₂ k₂ m₂ Ξ₂ φ₂ ls₂ sub₂ d₂ b₂ vals₂ hs₂ hET₂ hfm₂ _ hcell₂ hrep₂ hd₂ _ hb₂ _ =>
+    obtain ⟨B₁, hb1T, hT1⟩ := Defeq.lam_inv h1 hΓ
+    obtain ⟨B₂, hb2T, hT2⟩ := Defeq.lam_inv h2 hΓ
+    have ⟨_, hPi1⟩ := hT1.right
+    have ⟨⟨uD₁, hd1Sort⟩, ⟨uB₁, hB₁Sort⟩⟩ := Defeq.forallE_inv hPi1
+    have ⟨_, hPi2⟩ := hT2.right
+    have ⟨⟨uD₂, hd2Sort⟩, ⟨uB₂, _⟩⟩ := Defeq.forallE_inv hPi2
+    have hsubDom : ∀ i (hi1 : i < k₁) (hi2 : i < k₂), ¬ Avoids W dom i →
+        ∃ Tv, L.E[Γ] ⊢ sub₁ ⟨k₁ - 1 - i, by omega⟩ ≡ sub₂ ⟨k₂ - 1 - i, by omega⟩ : Tv := by
+      intro i hi1 hi2 hnav
+      have hval : vals₁ ⟨i, hi1⟩ = vals₂ ⟨i, hi2⟩ :=
+        Option.some.inj ((hcell₁ i hi1 (Or.inl hnav)).symm.trans (hcell₂ i hi2 (Or.inl hnav)))
+      obtain ⟨T1v, ht1v⟩ := hET₁ ⟨k₁ - 1 - i, by omega⟩
+      obtain ⟨T2v, ht2v⟩ := hET₂ ⟨k₂ - 1 - i, by omega⟩
+      exact ⟨T1v, ihVals i hi1 (Or.inl hnav) (hval ▸ hrep₂ i hi2 (Or.inl hnav)) ht1v ht2v⟩
+    have hdEq := exprDenotes_cross_unique_defeq hL hs₁ hs₂ hd₁ hd₂ hΓ
+      (hfree_of_sound hfm₁ hfm₂) hsubDom hd1Sort hd2Sort
+    have hΓd1 : L.E[Γ.snoc ((d₁{ls₁}).subst sub₁)] ⊢ ok := hΓ.snoc ⟨_, hd1Sort⟩
+    have hb2T1 : L.E[Γ.snoc ((d₁{ls₁}).subst sub₁)] ⊢ (b₂{ls₂}).subst sub₂.lift : B₂ :=
+      Defeq.snocConv hdEq.symm hb2T
+    have hsubBody : ∀ i (hi1 : i < k₁ + 1) (hi2 : i < k₂ + 1), ¬ Avoids W body i →
+        ∃ Tv, L.E[Γ.snoc ((d₁{ls₁}).subst sub₁)] ⊢
+          sub₁.lift ⟨k₁ + 1 - 1 - i, by omega⟩ ≡ sub₂.lift ⟨k₂ + 1 - 1 - i, by omega⟩ : Tv := by
+      intro i hi1 hi2 hnav
+      cases i with
+      | zero =>
+        refine ⟨((d₁{ls₁}).subst sub₁).wk, ?_⟩
+        have hv1 : (⟨k₁ + 1 - 1 - 0, by omega⟩ : Var (k₁ + 1)) = Fin.last k₁ := Fin.ext (by simp)
+        have hv2 : (⟨k₂ + 1 - 1 - 0, by omega⟩ : Var (k₂ + 1)) = Fin.last k₂ := Fin.ext (by simp)
+        rw [hv1, hv2, Subst.lift_last, Subst.lift_last]
+        simpa using hΓd1.var (Fin.last n)
+      | succ i' =>
+        have hval : vals₁ ⟨i', by omega⟩ = vals₂ ⟨i', by omega⟩ :=
+          Option.some.inj ((hcell₁ i' (by omega) (Or.inr hnav)).symm.trans (hcell₂ i' (by omega) (Or.inr hnav)))
+        obtain ⟨T1v, ht1v⟩ := hET₁ ⟨k₁ - 1 - i', by omega⟩
+        obtain ⟨T2v, ht2v⟩ := hET₂ ⟨k₂ - 1 - i', by omega⟩
+        have hEq := ihVals i' (by omega) (Or.inr hnav) (hval ▸ hrep₂ i' (by omega) (Or.inr hnav)) ht1v ht2v
+        refine ⟨T1v.wk, ?_⟩
+        have hv1 : (⟨k₁ + 1 - 1 - (i' + 1), by omega⟩ : Var (k₁ + 1)) =
+            Fin.castSucc ⟨k₁ - 1 - i', by omega⟩ := Fin.ext (by simp; omega)
+        have hv2 : (⟨k₂ + 1 - 1 - (i' + 1), by omega⟩ : Var (k₂ + 1)) =
+            Fin.castSucc ⟨k₂ - 1 - i', by omega⟩ := Fin.ext (by simp; omega)
+        rw [hv1, hv2, Subst.lift_castSucc, Subst.lift_castSucc]
+        exact hEq.wk _
+    have hbEq := exprDenotes_cross_unique_defeq hL hs₁ hs₂ hb₁ hb₂ hΓd1
+      (hfree_of_sound hfm₁.lift hfm₂.lift) hsubBody hb1T hb2T1
+    have hlamEq : L.E[Γ] ⊢ .lam ((d₁{ls₁}).subst sub₁) ((b₁{ls₁}).subst sub₁.lift) ≡
+        .lam ((d₂{ls₂}).subst sub₂) ((b₂{ls₂}).subst sub₂.lift) :
+        .forallE ((d₁{ls₁}).subst sub₁) B₁ :=
+      Defeq.lamDF hdEq hB₁Sort (Defeq.snocConv hdEq hB₁Sort) hbEq (Defeq.snocConv hdEq hbEq)
+    exact hT1.symm.conv hlamEq
+
+private theorem uniquePi {W : World} {g : GenContextC} {K : Std.U32 → Prop}
+    {L : LogicalWorld} (hL : WorldAgreesC W g K L)
+    {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
+    (hΓ : L.E[Γ] ⊢ ok) :
+    ∀ {dom body σ ps₁ hnd₁ k₁ m₁} {Ξ₁ : Leap.EndStatement.LocalContext L.ζ ps₁.length k₁ m₁}
+    {φ₁ : Std.U32 → Option (Var k₁)} {ls₁ sub₁ d₁ b₁}
+    (vals₁ : Fin k₁ → CVal)
+    (hs₁ : SubstDenotesC ps₁ L.ps σ.subst ls₁)
+    (hET₁ : Metalean.Checker.Value.EnvTyped L.E Γ sub₁)
+    (hfm₁ : FreeMapSound ρ.loc φ₁ sub₁)
+    (hcb₁ : ∀ j v, σ.cell j = some v → j < k₁)
+    (hcell₁ : ∀ i (hi : i < k₁), (¬ Avoids W dom i ∨ ¬ Avoids W body (i + 1)) → σ.cell i = some (vals₁ ⟨i, hi⟩))
+    (hrep₁ : ∀ i (hi : i < k₁), (¬ Avoids W dom i ∨ ¬ Avoids W body (i + 1)) →
+      RepC W L Γ ρ (vals₁ ⟨i, hi⟩) (sub₁ ⟨k₁ - 1 - i, by omega⟩))
+    (hd₁ : ExprDenotes L.E .all L.B L.nodes L.srcLevels ps₁ hnd₁ Ξ₁ φ₁ dom d₁)
+    (hdpt₁ : ExprProjTeleOK L.E L.B L.nodes dom d₁)
+    (hb₁ : ExprDenotes L.E .all L.B L.nodes L.srcLevels ps₁ hnd₁ (Ξ₁.snocVar d₁)
+      (Leap.EndStatement.liftFree φ₁) body b₁)
+    (hbpt₁ : ExprProjTeleOK L.E L.B L.nodes body b₁),
+    (∀ i (hi : i < k₁) (hsupp : ¬ Avoids W dom i ∨ ¬ Avoids W body (i + 1)),
+      uniqueVal (vals₁ ⟨i, hi⟩) (sub₁ ⟨k₁ - 1 - i, by omega⟩) (hrep₁ i hi hsupp)) →
+    uniqueVal (.pi dom σ body) (.forallE ((d₁{ls₁}).subst sub₁) ((b₁{ls₁}).subst sub₁.lift))
+      (.pi vals₁ hs₁ hET₁ hfm₁ hcb₁ hcell₁ hrep₁ hd₁ hdpt₁ hb₁ hbpt₁) := by
+  intro dom body σ ps₁ hnd₁ k₁ m₁ Ξ₁ φ₁ ls₁ sub₁ d₁ b₁ vals₁ hs₁ hET₁ hfm₁ _ hcell₁ _ hd₁ _ hb₁ _ ihVals
+    e₂ T₁ T₂ hr2 h1 h2
+  cases hr2 with
+  | @pi _ _ _ ps₂ hnd₂ k₂ m₂ Ξ₂ φ₂ ls₂ sub₂ d₂ b₂ vals₂ hs₂ hET₂ hfm₂ _ hcell₂ hrep₂ hd₂ _ hb₂ _ =>
+    have ⟨⟨uD₁, hd1Sort⟩, ⟨uB₁, hb1Sort⟩⟩ := Defeq.forallE_inv h1
+    have ⟨⟨uD₂, hd2Sort⟩, ⟨uB₂, hb2Sort⟩⟩ := Defeq.forallE_inv h2
+    have hsubDom : ∀ i (hi1 : i < k₁) (hi2 : i < k₂), ¬ Avoids W dom i →
+        ∃ Tv, L.E[Γ] ⊢ sub₁ ⟨k₁ - 1 - i, by omega⟩ ≡ sub₂ ⟨k₂ - 1 - i, by omega⟩ : Tv := by
+      intro i hi1 hi2 hnav
+      have hval : vals₁ ⟨i, hi1⟩ = vals₂ ⟨i, hi2⟩ :=
+        Option.some.inj ((hcell₁ i hi1 (Or.inl hnav)).symm.trans (hcell₂ i hi2 (Or.inl hnav)))
+      obtain ⟨T1v, ht1v⟩ := hET₁ ⟨k₁ - 1 - i, by omega⟩
+      obtain ⟨T2v, ht2v⟩ := hET₂ ⟨k₂ - 1 - i, by omega⟩
+      exact ⟨T1v, ihVals i hi1 (Or.inl hnav) (hval ▸ hrep₂ i hi2 (Or.inl hnav)) ht1v ht2v⟩
+    have hdEq := exprDenotes_cross_unique_defeq hL hs₁ hs₂ hd₁ hd₂ hΓ
+      (hfree_of_sound hfm₁ hfm₂) hsubDom hd1Sort hd2Sort
+    have hΓd1 : L.E[Γ.snoc ((d₁{ls₁}).subst sub₁)] ⊢ ok := hΓ.snoc ⟨_, hd1Sort⟩
+    have hb2Sort1 : L.E[Γ.snoc ((d₁{ls₁}).subst sub₁)] ⊢ (b₂{ls₂}).subst sub₂.lift : .sort uB₂ :=
+      Defeq.snocConv hdEq.symm hb2Sort
+    have hsubBody : ∀ i (hi1 : i < k₁ + 1) (hi2 : i < k₂ + 1), ¬ Avoids W body i →
+        ∃ Tv, L.E[Γ.snoc ((d₁{ls₁}).subst sub₁)] ⊢
+          sub₁.lift ⟨k₁ + 1 - 1 - i, by omega⟩ ≡ sub₂.lift ⟨k₂ + 1 - 1 - i, by omega⟩ : Tv := by
+      intro i hi1 hi2 hnav
+      cases i with
+      | zero =>
+        refine ⟨((d₁{ls₁}).subst sub₁).wk, ?_⟩
+        have hv1 : (⟨k₁ + 1 - 1 - 0, by omega⟩ : Var (k₁ + 1)) = Fin.last k₁ := Fin.ext (by simp)
+        have hv2 : (⟨k₂ + 1 - 1 - 0, by omega⟩ : Var (k₂ + 1)) = Fin.last k₂ := Fin.ext (by simp)
+        rw [hv1, hv2, Subst.lift_last, Subst.lift_last]
+        simpa using hΓd1.var (Fin.last n)
+      | succ i' =>
+        have hval : vals₁ ⟨i', by omega⟩ = vals₂ ⟨i', by omega⟩ :=
+          Option.some.inj ((hcell₁ i' (by omega) (Or.inr hnav)).symm.trans (hcell₂ i' (by omega) (Or.inr hnav)))
+        obtain ⟨T1v, ht1v⟩ := hET₁ ⟨k₁ - 1 - i', by omega⟩
+        obtain ⟨T2v, ht2v⟩ := hET₂ ⟨k₂ - 1 - i', by omega⟩
+        have hEq := ihVals i' (by omega) (Or.inr hnav) (hval ▸ hrep₂ i' (by omega) (Or.inr hnav)) ht1v ht2v
+        refine ⟨T1v.wk, ?_⟩
+        have hv1 : (⟨k₁ + 1 - 1 - (i' + 1), by omega⟩ : Var (k₁ + 1)) =
+            Fin.castSucc ⟨k₁ - 1 - i', by omega⟩ := Fin.ext (by simp; omega)
+        have hv2 : (⟨k₂ + 1 - 1 - (i' + 1), by omega⟩ : Var (k₂ + 1)) =
+            Fin.castSucc ⟨k₂ - 1 - i', by omega⟩ := Fin.ext (by simp; omega)
+        rw [hv1, hv2, Subst.lift_castSucc, Subst.lift_castSucc]
+        exact hEq.wk _
+    have hbEq := exprDenotes_cross_unique_defeq hL hs₁ hs₂ hb₁ hb₂ hΓd1
+      (hfree_of_sound hfm₁.lift hfm₂.lift) hsubBody hb1Sort hb2Sort1
+    have hpiEq : L.E[Γ] ⊢ .forallE ((d₁{ls₁}).subst sub₁) ((b₁{ls₁}).subst sub₁.lift) ≡
+        .forallE ((d₂{ls₂}).subst sub₂) ((b₂{ls₂}).subst sub₂.lift) : .sort (uD₁.imax uB₁) :=
+      Defeq.forallEDF hdEq hbEq (Defeq.snocConv hdEq hbEq)
+    exact Defeq.retype L.hE hΓ hpiEq h1
+
 /-- Mutual uniqueness of `CHeadRep` and `RepC` up to `Defeq` on well-typed terms in `L.E[Γ]`. -/
 theorem cHeadRep_and_repC_unique_defeq {W : World} {g : GenContextC} {K : Std.U32 → Prop}
     {L : LogicalWorld} (hL : WorldAgreesC W g K L)
@@ -804,147 +955,8 @@ theorem cHeadRep_and_repC_unique_defeq {W : World} {g : GenContextC} {K : Std.U3
         (fun i hi1 hi2 Ta Tb hta htb =>
           ihArgs i (hlen₁ ▸ hi1) (hargs2 i (hlen₁ ▸ hi1)) hta htb)
         (fun Tf1 Tf2 hf1 hf2 => ihH hh2 hf1 hf2) h1 h2
-  have c_lam : ∀ {dom body σ ps₁ hnd₁ k₁ m₁} {Ξ₁ : Leap.EndStatement.LocalContext L.ζ ps₁.length k₁ m₁}
-      {φ₁ : Std.U32 → Option (Var k₁)} {ls₁ sub₁ d₁ b₁}
-      (vals₁ : Fin k₁ → CVal)
-      (hs₁ : SubstDenotesC ps₁ L.ps σ.subst ls₁)
-      (hET₁ : Metalean.Checker.Value.EnvTyped L.E Γ sub₁)
-      (hfm₁ : FreeMapSound ρ.loc φ₁ sub₁)
-      (hcb₁ : ∀ j v, σ.cell j = some v → j < k₁)
-      (hcell₁ : ∀ i (hi : i < k₁), (¬ Avoids W dom i ∨ ¬ Avoids W body (i + 1)) → σ.cell i = some (vals₁ ⟨i, hi⟩))
-      (hrep₁ : ∀ i (hi : i < k₁), (¬ Avoids W dom i ∨ ¬ Avoids W body (i + 1)) →
-        RepC W L Γ ρ (vals₁ ⟨i, hi⟩) (sub₁ ⟨k₁ - 1 - i, by omega⟩))
-      (hd₁ : ExprDenotes L.E .all L.B L.nodes L.srcLevels ps₁ hnd₁ Ξ₁ φ₁ dom d₁)
-      (hdpt₁ : ExprProjTeleOK L.E L.B L.nodes dom d₁)
-      (hb₁ : ExprDenotes L.E .all L.B L.nodes L.srcLevels ps₁ hnd₁ (Ξ₁.snocVar d₁)
-        (Leap.EndStatement.liftFree φ₁) body b₁)
-      (hbpt₁ : ExprProjTeleOK L.E L.B L.nodes body b₁),
-      (∀ i (hi : i < k₁) (hsupp : ¬ Avoids W dom i ∨ ¬ Avoids W body (i + 1)),
-        P_v (vals₁ ⟨i, hi⟩) (sub₁ ⟨k₁ - 1 - i, by omega⟩) (hrep₁ i hi hsupp)) →
-      P_v (.lam dom σ body) (.lam ((d₁{ls₁}).subst sub₁) ((b₁{ls₁}).subst sub₁.lift))
-        (.lam vals₁ hs₁ hET₁ hfm₁ hcb₁ hcell₁ hrep₁ hd₁ hdpt₁ hb₁ hbpt₁) := by
-    intro dom body σ ps₁ hnd₁ k₁ m₁ Ξ₁ φ₁ ls₁ sub₁ d₁ b₁ vals₁ hs₁ hET₁ hfm₁ _ hcell₁ _ hd₁ _ hb₁ _ ihVals
-      e₂ T₁ T₂ hr2 h1 h2
-    cases hr2 with
-    | @lam _ _ _ ps₂ hnd₂ k₂ m₂ Ξ₂ φ₂ ls₂ sub₂ d₂ b₂ vals₂ hs₂ hET₂ hfm₂ _ hcell₂ hrep₂ hd₂ _ hb₂ _ =>
-      obtain ⟨B₁, hb1T, hT1⟩ := Defeq.lam_inv h1 hΓ
-      obtain ⟨B₂, hb2T, hT2⟩ := Defeq.lam_inv h2 hΓ
-      have ⟨_, hPi1⟩ := hT1.right
-      have ⟨⟨uD₁, hd1Sort⟩, ⟨uB₁, hB₁Sort⟩⟩ := Defeq.forallE_inv hPi1
-      have ⟨_, hPi2⟩ := hT2.right
-      have ⟨⟨uD₂, hd2Sort⟩, ⟨uB₂, _⟩⟩ := Defeq.forallE_inv hPi2
-      have hsubDom : ∀ i (hi1 : i < k₁) (hi2 : i < k₂), ¬ Avoids W dom i →
-          ∃ Tv, L.E[Γ] ⊢ sub₁ ⟨k₁ - 1 - i, by omega⟩ ≡ sub₂ ⟨k₂ - 1 - i, by omega⟩ : Tv := by
-        intro i hi1 hi2 hnav
-        have hval : vals₁ ⟨i, hi1⟩ = vals₂ ⟨i, hi2⟩ :=
-          Option.some.inj ((hcell₁ i hi1 (Or.inl hnav)).symm.trans (hcell₂ i hi2 (Or.inl hnav)))
-        obtain ⟨T1v, ht1v⟩ := hET₁ ⟨k₁ - 1 - i, by omega⟩
-        obtain ⟨T2v, ht2v⟩ := hET₂ ⟨k₂ - 1 - i, by omega⟩
-        exact ⟨T1v, ihVals i hi1 (Or.inl hnav) (hval ▸ hrep₂ i hi2 (Or.inl hnav)) ht1v ht2v⟩
-      have hdEq := exprDenotes_cross_unique_defeq hL hs₁ hs₂ hd₁ hd₂ hΓ
-        (hfree_of_sound hfm₁ hfm₂) hsubDom hd1Sort hd2Sort
-      have hΓd1 : L.E[Γ.snoc ((d₁{ls₁}).subst sub₁)] ⊢ ok := hΓ.snoc ⟨_, hd1Sort⟩
-      have hb2T1 : L.E[Γ.snoc ((d₁{ls₁}).subst sub₁)] ⊢ (b₂{ls₂}).subst sub₂.lift : B₂ :=
-        Defeq.snocConv hdEq.symm hb2T
-      have hsubBody : ∀ i (hi1 : i < k₁ + 1) (hi2 : i < k₂ + 1), ¬ Avoids W body i →
-          ∃ Tv, L.E[Γ.snoc ((d₁{ls₁}).subst sub₁)] ⊢
-            sub₁.lift ⟨k₁ + 1 - 1 - i, by omega⟩ ≡ sub₂.lift ⟨k₂ + 1 - 1 - i, by omega⟩ : Tv := by
-        intro i hi1 hi2 hnav
-        cases i with
-        | zero =>
-          refine ⟨((d₁{ls₁}).subst sub₁).wk, ?_⟩
-          have hv1 : (⟨k₁ + 1 - 1 - 0, by omega⟩ : Var (k₁ + 1)) = Fin.last k₁ := Fin.ext (by simp)
-          have hv2 : (⟨k₂ + 1 - 1 - 0, by omega⟩ : Var (k₂ + 1)) = Fin.last k₂ := Fin.ext (by simp)
-          rw [hv1, hv2, Subst.lift_last, Subst.lift_last]
-          simpa using hΓd1.var (Fin.last n)
-        | succ i' =>
-          have hval : vals₁ ⟨i', by omega⟩ = vals₂ ⟨i', by omega⟩ :=
-            Option.some.inj ((hcell₁ i' (by omega) (Or.inr hnav)).symm.trans (hcell₂ i' (by omega) (Or.inr hnav)))
-          obtain ⟨T1v, ht1v⟩ := hET₁ ⟨k₁ - 1 - i', by omega⟩
-          obtain ⟨T2v, ht2v⟩ := hET₂ ⟨k₂ - 1 - i', by omega⟩
-          have hEq := ihVals i' (by omega) (Or.inr hnav) (hval ▸ hrep₂ i' (by omega) (Or.inr hnav)) ht1v ht2v
-          refine ⟨T1v.wk, ?_⟩
-          have hv1 : (⟨k₁ + 1 - 1 - (i' + 1), by omega⟩ : Var (k₁ + 1)) =
-              Fin.castSucc ⟨k₁ - 1 - i', by omega⟩ := Fin.ext (by simp; omega)
-          have hv2 : (⟨k₂ + 1 - 1 - (i' + 1), by omega⟩ : Var (k₂ + 1)) =
-              Fin.castSucc ⟨k₂ - 1 - i', by omega⟩ := Fin.ext (by simp; omega)
-          rw [hv1, hv2, Subst.lift_castSucc, Subst.lift_castSucc]
-          exact hEq.wk _
-      have hbEq := exprDenotes_cross_unique_defeq hL hs₁ hs₂ hb₁ hb₂ hΓd1
-        (hfree_of_sound hfm₁.lift hfm₂.lift) hsubBody hb1T hb2T1
-      have hlamEq : L.E[Γ] ⊢ .lam ((d₁{ls₁}).subst sub₁) ((b₁{ls₁}).subst sub₁.lift) ≡
-          .lam ((d₂{ls₂}).subst sub₂) ((b₂{ls₂}).subst sub₂.lift) :
-          .forallE ((d₁{ls₁}).subst sub₁) B₁ :=
-        Defeq.lamDF hdEq hB₁Sort (Defeq.snocConv hdEq hB₁Sort) hbEq (Defeq.snocConv hdEq hbEq)
-      exact hT1.symm.conv hlamEq
-  have c_pi : ∀ {dom body σ ps₁ hnd₁ k₁ m₁} {Ξ₁ : Leap.EndStatement.LocalContext L.ζ ps₁.length k₁ m₁}
-      {φ₁ : Std.U32 → Option (Var k₁)} {ls₁ sub₁ d₁ b₁}
-      (vals₁ : Fin k₁ → CVal)
-      (hs₁ : SubstDenotesC ps₁ L.ps σ.subst ls₁)
-      (hET₁ : Metalean.Checker.Value.EnvTyped L.E Γ sub₁)
-      (hfm₁ : FreeMapSound ρ.loc φ₁ sub₁)
-      (hcb₁ : ∀ j v, σ.cell j = some v → j < k₁)
-      (hcell₁ : ∀ i (hi : i < k₁), (¬ Avoids W dom i ∨ ¬ Avoids W body (i + 1)) → σ.cell i = some (vals₁ ⟨i, hi⟩))
-      (hrep₁ : ∀ i (hi : i < k₁), (¬ Avoids W dom i ∨ ¬ Avoids W body (i + 1)) →
-        RepC W L Γ ρ (vals₁ ⟨i, hi⟩) (sub₁ ⟨k₁ - 1 - i, by omega⟩))
-      (hd₁ : ExprDenotes L.E .all L.B L.nodes L.srcLevels ps₁ hnd₁ Ξ₁ φ₁ dom d₁)
-      (hdpt₁ : ExprProjTeleOK L.E L.B L.nodes dom d₁)
-      (hb₁ : ExprDenotes L.E .all L.B L.nodes L.srcLevels ps₁ hnd₁ (Ξ₁.snocVar d₁)
-        (Leap.EndStatement.liftFree φ₁) body b₁)
-      (hbpt₁ : ExprProjTeleOK L.E L.B L.nodes body b₁),
-      (∀ i (hi : i < k₁) (hsupp : ¬ Avoids W dom i ∨ ¬ Avoids W body (i + 1)),
-        P_v (vals₁ ⟨i, hi⟩) (sub₁ ⟨k₁ - 1 - i, by omega⟩) (hrep₁ i hi hsupp)) →
-      P_v (.pi dom σ body) (.forallE ((d₁{ls₁}).subst sub₁) ((b₁{ls₁}).subst sub₁.lift))
-        (.pi vals₁ hs₁ hET₁ hfm₁ hcb₁ hcell₁ hrep₁ hd₁ hdpt₁ hb₁ hbpt₁) := by
-    intro dom body σ ps₁ hnd₁ k₁ m₁ Ξ₁ φ₁ ls₁ sub₁ d₁ b₁ vals₁ hs₁ hET₁ hfm₁ _ hcell₁ _ hd₁ _ hb₁ _ ihVals
-      e₂ T₁ T₂ hr2 h1 h2
-    cases hr2 with
-    | @pi _ _ _ ps₂ hnd₂ k₂ m₂ Ξ₂ φ₂ ls₂ sub₂ d₂ b₂ vals₂ hs₂ hET₂ hfm₂ _ hcell₂ hrep₂ hd₂ _ hb₂ _ =>
-      have ⟨⟨uD₁, hd1Sort⟩, ⟨uB₁, hb1Sort⟩⟩ := Defeq.forallE_inv h1
-      have ⟨⟨uD₂, hd2Sort⟩, ⟨uB₂, hb2Sort⟩⟩ := Defeq.forallE_inv h2
-      have hsubDom : ∀ i (hi1 : i < k₁) (hi2 : i < k₂), ¬ Avoids W dom i →
-          ∃ Tv, L.E[Γ] ⊢ sub₁ ⟨k₁ - 1 - i, by omega⟩ ≡ sub₂ ⟨k₂ - 1 - i, by omega⟩ : Tv := by
-        intro i hi1 hi2 hnav
-        have hval : vals₁ ⟨i, hi1⟩ = vals₂ ⟨i, hi2⟩ :=
-          Option.some.inj ((hcell₁ i hi1 (Or.inl hnav)).symm.trans (hcell₂ i hi2 (Or.inl hnav)))
-        obtain ⟨T1v, ht1v⟩ := hET₁ ⟨k₁ - 1 - i, by omega⟩
-        obtain ⟨T2v, ht2v⟩ := hET₂ ⟨k₂ - 1 - i, by omega⟩
-        exact ⟨T1v, ihVals i hi1 (Or.inl hnav) (hval ▸ hrep₂ i hi2 (Or.inl hnav)) ht1v ht2v⟩
-      have hdEq := exprDenotes_cross_unique_defeq hL hs₁ hs₂ hd₁ hd₂ hΓ
-        (hfree_of_sound hfm₁ hfm₂) hsubDom hd1Sort hd2Sort
-      have hΓd1 : L.E[Γ.snoc ((d₁{ls₁}).subst sub₁)] ⊢ ok := hΓ.snoc ⟨_, hd1Sort⟩
-      have hb2Sort1 : L.E[Γ.snoc ((d₁{ls₁}).subst sub₁)] ⊢ (b₂{ls₂}).subst sub₂.lift : .sort uB₂ :=
-        Defeq.snocConv hdEq.symm hb2Sort
-      have hsubBody : ∀ i (hi1 : i < k₁ + 1) (hi2 : i < k₂ + 1), ¬ Avoids W body i →
-          ∃ Tv, L.E[Γ.snoc ((d₁{ls₁}).subst sub₁)] ⊢
-            sub₁.lift ⟨k₁ + 1 - 1 - i, by omega⟩ ≡ sub₂.lift ⟨k₂ + 1 - 1 - i, by omega⟩ : Tv := by
-        intro i hi1 hi2 hnav
-        cases i with
-        | zero =>
-          refine ⟨((d₁{ls₁}).subst sub₁).wk, ?_⟩
-          have hv1 : (⟨k₁ + 1 - 1 - 0, by omega⟩ : Var (k₁ + 1)) = Fin.last k₁ := Fin.ext (by simp)
-          have hv2 : (⟨k₂ + 1 - 1 - 0, by omega⟩ : Var (k₂ + 1)) = Fin.last k₂ := Fin.ext (by simp)
-          rw [hv1, hv2, Subst.lift_last, Subst.lift_last]
-          simpa using hΓd1.var (Fin.last n)
-        | succ i' =>
-          have hval : vals₁ ⟨i', by omega⟩ = vals₂ ⟨i', by omega⟩ :=
-            Option.some.inj ((hcell₁ i' (by omega) (Or.inr hnav)).symm.trans (hcell₂ i' (by omega) (Or.inr hnav)))
-          obtain ⟨T1v, ht1v⟩ := hET₁ ⟨k₁ - 1 - i', by omega⟩
-          obtain ⟨T2v, ht2v⟩ := hET₂ ⟨k₂ - 1 - i', by omega⟩
-          have hEq := ihVals i' (by omega) (Or.inr hnav) (hval ▸ hrep₂ i' (by omega) (Or.inr hnav)) ht1v ht2v
-          refine ⟨T1v.wk, ?_⟩
-          have hv1 : (⟨k₁ + 1 - 1 - (i' + 1), by omega⟩ : Var (k₁ + 1)) =
-              Fin.castSucc ⟨k₁ - 1 - i', by omega⟩ := Fin.ext (by simp; omega)
-          have hv2 : (⟨k₂ + 1 - 1 - (i' + 1), by omega⟩ : Var (k₂ + 1)) =
-              Fin.castSucc ⟨k₂ - 1 - i', by omega⟩ := Fin.ext (by simp; omega)
-          rw [hv1, hv2, Subst.lift_castSucc, Subst.lift_castSucc]
-          exact hEq.wk _
-      have hbEq := exprDenotes_cross_unique_defeq hL hs₁ hs₂ hb₁ hb₂ hΓd1
-        (hfree_of_sound hfm₁.lift hfm₂.lift) hsubBody hb1Sort hb2Sort1
-      have hpiEq : L.E[Γ] ⊢ .forallE ((d₁{ls₁}).subst sub₁) ((b₁{ls₁}).subst sub₁.lift) ≡
-          .forallE ((d₂{ls₂}).subst sub₂) ((b₂{ls₂}).subst sub₂.lift) : .sort (uD₁.imax uB₁) :=
-        Defeq.forallEDF hdEq hbEq (Defeq.snocConv hdEq hbEq)
-      exact Defeq.retype L.hE hΓ hpiEq h1
+  have c_lam := @uniqueLam W g K L hL n Γ ρ hΓ
+  have c_pi := @uniquePi W g K L hL n Γ ρ hΓ
   have c_lamType := @uniqueLamType W g K L hL n Γ ρ hΓ
   refine ⟨fun hr1 hr2 h1 h2 => ?_, fun hr1 hr2 h1 h2 => ?_⟩
   · exact (@CHeadRep.rec W L n Γ ρ P_h P_v c_rigid c_loc c_const c_proj c_stuck c_letVal c_sort c_nat c_str c_neutral c_lam c_pi c_lamType _ _ hr1) hr2 h1 h2

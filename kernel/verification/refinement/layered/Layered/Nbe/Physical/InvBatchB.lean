@@ -769,7 +769,7 @@ theorem Inv.of_fresh {W G Δ} {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V} {D
             cases h'
             have hvs : vs = [] := hsp0.functional (SpineHandles.zero (hx.spines _ _ hinv.cache.spines0))
             subst hvs
-            refine ⟨?_, fun _ hm => nomatch hm⟩
+            refine ⟨?_, (fun _ hm => nomatch hm), trivial⟩
             simp [headOrigin, hGv, hGty, LocalOrigin.joinList, LocalOrigin.join_independent_right])
         localHead := localHead_mono hinv.localHead hx hg (by rw [hRdS])
         frame := frame_mono hinv.frame hg (by rw [hEs]) hEpar
