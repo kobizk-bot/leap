@@ -6557,10 +6557,13 @@ impl Workspace {
         Some((idx, name, hash))
     }
 
-    /// Like [`Self::lake_config_trace`], also returning the trace's `options` object.
+    /// Like [`Self::lake_config_trace`], also returning the trace's `options` object (empty if absent).
     fn lake_config_trace_full(file: &Path) -> Option<(u64, String, String, serde_json::Map<String, serde_json::Value>)> {
         let trace: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
-        let opts = trace["options"].as_object()?.clone();
+        let opts = match trace.get("options") {
+            Some(v) => v.as_object()?.clone(),
+            None => serde_json::Map::new(),
+        };
         Some((trace["idx"].as_u64()?, trace["name"].as_str()?.to_string(), trace["leanHash"].as_str()?.to_string(), opts))
     }
 
