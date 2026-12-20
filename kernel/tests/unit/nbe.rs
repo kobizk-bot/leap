@@ -3576,8 +3576,8 @@ mod tests {
 
         let _ = en.nat(BigUint::one() << 2048usize);
         assert_eq!(en.s.nats_bytes, 264);
-        let mut next_ctx = crate::synthetic::Context::LIVE;
-        next_ctx.generation = 1;
+        let next_ctx =
+            crate::synthetic::Context::new(1, [None; crate::synthetic::SPELLINGS.len()], None);
         let fresh = std::mem::take(&mut en.s).for_context(&next_ctx);
         assert_eq!(fresh.nats_bytes, 0);
         assert_eq!(fresh.expected_nats_bytes(), 0);

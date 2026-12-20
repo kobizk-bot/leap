@@ -2638,7 +2638,8 @@ mod redeclaration_tests {
             identity: None,
         });
         t.freeze();
-        let base = t.checkpoint();
+        let (fork, lease) = t.fork_leased();
+        let base = fork.checkpoint();
         let mut names: crate::synthetic::Resolutions = [None; crate::synthetic::SPELLINGS.len()];
         let nat_slot = crate::synthetic::SPELLINGS.iter().position(|&s| s == "Nat").unwrap();
         names[nat_slot] = Some(nat);
@@ -2660,15 +2661,17 @@ mod redeclaration_tests {
 
         // Scaled budget (base 64 KiB, max 128 KiB): 512 KiB numeral > 3 * 128 KiB triggers `Release`.
         let mut budget = CheckingBudget::new(64 << 10, 128 << 10);
-        let (t, store, r1) = check_one(t, &env, Store::default(), &big_job, base, &mut budget);
+        let (fork, store, r1) = check_one(fork, &env, Store::default(), &big_job, base, &mut budget);
         assert!(r1.is_ok(), "big numeral check failed: {r1:?}");
         assert!(budget.large_release, "expected StoreAction::Release after 512 KiB numeral check");
         assert_eq!(store.live_size(), Store::default().live_size());
         assert_eq!(store.expected_nats_bytes(), 0);
 
         // Following tiny declaration runs cleanly on the released store without retaining big numerals.
-        let (_t, store2, r2) = check_one(t, &env, store, &tiny_job, base, &mut budget);
+        let (fork, store2, r2) = check_one(fork, &env, store, &tiny_job, base, &mut budget);
         assert!(r2.is_ok(), "tiny declaration check failed: {r2:?}");
         assert_eq!(store2.expected_nats_bytes(), 0);
+        drop(fork);
+        t.retire(lease);
     }
 }
