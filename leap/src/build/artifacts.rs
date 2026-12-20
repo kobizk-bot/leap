@@ -708,7 +708,7 @@ mod tests {
     #[test]
     fn partial_axioms_dep_vis_matches_reference() {
         let mut names = crate::name::Names::new();
-        let mut modules = crate::modules::Modules::default();
+        let mut modules = crate::modules::Modules::empty();
         let m0 = modules.add_module(names.of("M0"), &[], true);
         let m1 = modules.add_module(names.of("M1"), &[(m0, true, false, false)], true);
         let m2 = modules.add_module(names.of("M2"), &[(m0, true, true, false)], true);
