@@ -5,9 +5,9 @@
 # requires the package at its tag vLEAN and imports its MODULE, built cold with every module of `@NAME`, then copied to
 # a path one character longer, its module changed and built again there over the dependency set (as a user's next build
 # does, which derives the set's snapshot and startup caches), and NAME's modules packed (`leap cache pack OUT/LEAN
-# NAME`): FORMAT/KEY.tar.zst, its .sha256 and the files beside them that the pack writes, KEY the key `leap cache key`
-# names for NAME. NAME's archive is the workspace's top one, which carries what the build derived from the dependency
-# set. OUT/dependencies.tsv lists the other packages the workspace's dependencies are (NAME GIT-URL REV SUBDIR, from the
+# NAME`): FORMAT/manifests/KEY.json.zst and the packs it names under FORMAT/packs/, KEY the key `leap cache key` names
+# for NAME. NAME's manifest is the workspace's top one, which names a pack of what the build derived from the
+# dependency set. OUT/dependencies.tsv lists the other packages the workspace's dependencies are (NAME GIT-URL REV SUBDIR, from the
 # workspace's manifest), whose archives release/cache-dependency.sh makes, each from a build of its own: this build runs
 # NAME's code, which is trusted for NAME's archive alone. When the server has NAME's archive already, nothing is built
 # and OUT gets the log and dependencies.tsv. A workspace that does not build or pack, whose archive lacks the set's
@@ -59,11 +59,14 @@ for p in json.load(open(sys.argv[1]))["packages"]:
         print("\t".join([p["name"], p["url"], p["rev"], p.get("subDir") or "."]))' "$dir/lake-manifest.json" "$name" > "$out/dependencies.tsv"
 archive=$(cd "$dir" && "$leap" cache key | awk -v n="$name" '$1 == n {print $2}')
 [ -n "$archive" ] || { echo "release/cache-package.sh: the workspace has no archive of $name ($log)" >&2; exit 4; }
-served=$(curl -sI -o /dev/null -w '%{http_code}' "https://leap.mitscha-baude.at/cache/$lean/$archive.sha256" || true)
+# What the server has once the package is published: its manifest, or for a release before manifests its archive's
+# .sha256, which release/cache-publish.sh no longer publishes: such a release's cache is what the server has.
+case $archive in */manifests/*.json.zst) published=$archive legacy= ;; *) published=$archive.sha256 legacy=1 ;; esac
+served=$(curl -sI -o /dev/null -w '%{http_code}' "https://leap.mitscha-baude.at/cache/$lean/$published" || true)
 case $served in
   200) echo "release/cache-package.sh: $name at v$lean for $tag is cached already ($lean/$archive)"; exit 0 ;;
-  404) ;;
-  *) echo "release/cache-package.sh: the server answered ${served:-nothing} for $lean/$archive.sha256" >&2; exit 1 ;;
+  404) [ -z "$legacy" ] || { echo "release/cache-package.sh: $tag predates manifests, and release/cache-publish.sh adds nothing to such a release's cache: $name is not built ($lean/$archive)"; exit 0; } ;;
+  *) echo "release/cache-package.sh: the server answered ${served:-nothing} for $lean/$published" >&2; exit 1 ;;
 esac
 start=$SECONDS
 # The workspace and every module of NAME's own default targets (`@NAME`), which its archive holds.
@@ -91,5 +94,5 @@ grep -q "with the set's snapshot and kernel image" "$log" ||
 # is a fault of the release, not a smaller cache.
 omitted=$(sed -n 's/.*, \([0-9][0-9]*\) path-dependent omitted.*/\1/p' "$log" | tail -1)
 [ "${omitted:-0}" -le 10 ] || { echo "release/cache-package.sh: $name's cache leaves out $omitted path-dependent modules ($log)" >&2; exit 4; }
-[ -e "$out/$lean/$archive.sha256" ] || { echo "release/cache-package.sh: the pack wrote no $archive ($log)" >&2; exit 4; }
+[ -e "$out/$lean/$published" ] || { echo "release/cache-package.sh: the pack wrote no $archive ($log)" >&2; exit 4; }
 echo "release/cache-package.sh: $name at v$lean for $tag built and packed in $((SECONDS - start)) s: $lean/$archive"

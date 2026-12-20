@@ -195,17 +195,17 @@ impl<C: Core> Elab<C> {
         self.decl_doc_lctx = None;
         self.let_recs_to_lift.clear();
         self.target_height = None;
-        let user_univs = self.scope.univs.clone();
-        self.m.set_reducibility_scope(self.scope.red_scope.shared());
+        let user_univs = self.command.scope.univs.clone();
+        self.m.set_reducibility_scope(self.command.scope.red_scope.shared());
         // Lean's `elabMutualDef` tags a `meta` or `noncomputable` definition before elaborating it.
         for v in views.iter() {
             self.mark_compute_kind(v.name, v.modifiers.compute_kind);
         }
         let private_exports = (self.m.opts().private_in_public && views.iter().any(|v| v.kind == DeclKind::Theorem))
-            .then(|| self.scope.options.clone());
+            .then(|| self.command.scope.options.clone());
         let r = self.elab_mutual_defs_core(views, vars, user_univs);
         if let Some(options) = private_exports {
-            self.scope.options = options;
+            self.command.scope.options = options;
             self.m.opts_mut().private_in_public = true;
         }
         for v in views.iter() {

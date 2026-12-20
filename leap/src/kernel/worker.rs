@@ -8,7 +8,8 @@ use crate::expr::Expr;
 use crate::name::{Name, Part};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
-use std::io::{BufReader, BufWriter, Read, Write};
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::process::{Child, Command, Stdio};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -122,6 +123,20 @@ pub struct BootstrapSections {
     pub(crate) unexposed_defs: HiddenByModule,
     pub sections: Vec<(NativeModule<u32>, SectionAt)>,
 }
+
+/// A failed image write cannot be repaired by replaying the build worker. Keep it distinct from
+/// losing the kernel process or a failure while replaying the sections, including across the wire.
+#[derive(Debug, Serialize, Deserialize)]
+pub enum BootstrapImageError {
+    Kernel(String),
+    Write(String),
+}
+
+impl From<String> for BootstrapImageError {
+    fn from(reason: String) -> Self { Self::Kernel(reason) }
+}
+
+type BootstrapImageReply = Result<Option<Vec<(u32, crate::artifact::Hash)>>, BootstrapImageError>;
 
 /// The kernel names of a [`BootstrapSections`]' partial axioms in one kernel input, each interned when a module first
 /// sees it.
@@ -284,7 +299,10 @@ enum Request {
     /// Commit the entered module and answer its kernel section (BLAKE3, then the bytes).
     CommitModule(Provenance),
     RollbackModule,
+    /// Check a batch. The reply acknowledges completion with an empty body or CHECK_DETAILS.
     Check(#[serde(with = "bytes")] Vec<u8>, Vec<CheckLimit>),
+    /// Retrieve the oldest uncollected refusal or error, after reading the check receipts.
+    CheckDetails,
     /// Check a stand-in module's declarations atomically under one uniform limit, with no fallback axiom
     /// substitution or per-declaration skipping on refusal.
     CheckStrict(#[serde(with = "bytes")] Vec<u8>, CheckLimit),
@@ -1182,10 +1200,39 @@ impl BuildKernel {
         }
     }
 
+    /// All declarations submitted through this command, including checks issued during
+    /// the command by Lean code. Finishing an earlier position leaves later checks in flight.
+    pub(crate) fn submitted(&self) -> CheckId {
+        match self {
+            Self::Background(w) => CheckId(w.submitted),
+            #[cfg(test)]
+            Self::Local(_) => CheckId::default(),
+        }
+    }
+
+    pub(crate) fn completed(&self, through: CheckId) -> bool {
+        match self {
+            Self::Background(w) => w.completed(through),
+            #[cfg(test)]
+            Self::Local(_) => true,
+        }
+    }
+
+    pub(crate) fn finish_through(&mut self, through: CheckId) -> Result<(), String> {
+        match self {
+            Self::Background(w) => w.checks_through(through, true).map(|_| ()).map_err(|error| {
+                if w.lost.is_some() { panic!("{error}"); }
+                error
+            }),
+            #[cfg(test)]
+            Self::Local(_) => Ok(()),
+        }
+    }
+
     /// Whether a submitted batch still awaits the kernel's reply.
     pub fn has_pending_batch(&self) -> bool {
         match self {
-            Self::Background(w) => w.pending.is_some(),
+            Self::Background(w) => !w.pending.is_empty(),
             #[cfg(test)]
             Self::Local(_) => false,
         }
@@ -1243,11 +1290,13 @@ impl BuildKernel {
         }
     }
 
-    /// Settle the pending batch if its response arrives within `timeout_ms` (or nothing is pending).
-    /// Returns `Ok(true)` once no pending batch remains, `Ok(false)` while the worker is still checking.
-    pub fn try_finish(&mut self, timeout_ms: i32) -> Result<bool, String> {
+    /// Incorporate any completed checks. Return true when the entire prefix is ready.
+    pub(crate) fn poll_checks(&mut self) -> Result<bool, String> {
         match self {
-            Self::Background(w) => w.try_finish(timeout_ms),
+            Self::Background(w) => w.checks_through(CheckId(w.submitted), false).map_err(|error| {
+                if w.lost.is_some() { panic!("{error}"); }
+                error
+            }),
             #[cfg(test)]
             Self::Local(_) => Ok(true),
         }
@@ -1528,7 +1577,7 @@ impl BuildKernel {
         path: &std::path::Path,
         sections: BootstrapSections,
         base: Option<(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>)>,
-    ) -> Result<Vec<(u32, crate::artifact::Hash)>, String> {
+    ) -> Result<Vec<(u32, crate::artifact::Hash)>, BootstrapImageError> {
         match self {
             Self::Background(w) => {
                 w.finish_pending()?;
@@ -1551,13 +1600,13 @@ impl BuildKernel {
                 // The base the kernel process considers, as it filters it.
                 let covered = base.as_ref().filter(|(_, order)| !order.is_empty() && order.len() < sections.sections.len()).map_or(0, |(_, order)| order.len());
                 let sections = complete_from(sections, covered);
-                let order = |w: &mut Worker| -> Result<Option<Vec<(u32, crate::artifact::Hash)>>, String> {
-                    bincode::deserialize(&w.answer()??).map_err(|e| format!("kernel image section order: {e}"))
+                let order = |w: &mut Worker| -> BootstrapImageReply {
+                    bincode::deserialize(&w.answer()??).map_err(|e| format!("kernel image section order: {e}"))?
                 };
                 w.request(&Request::WriteBootstrapImage(path.to_path_buf(), sections.clone(), base));
                 if let Some(order) = order(w)? { return Ok(order); }
                 w.request(&Request::WriteBootstrapImage(path.to_path_buf(), complete_from(sections, 0), None));
-                order(w)?.ok_or_else(|| "a kernel image without a base refused its base".into())
+                order(w)?.ok_or_else(|| BootstrapImageError::Kernel("a kernel image without a base refused its base".into()))
             }
             #[cfg(test)]
             Self::Local(_) => unreachable!("file builds use the kernel process"),
@@ -1577,7 +1626,7 @@ impl BuildKernel {
     pub fn write_image(&mut self, path: &std::path::Path) -> Result<(), String> {
         let Self::Background(w) = self else { unreachable!("file builds use the kernel process") };
         w.finish_pending()?;
-        assert!(w.pending.is_none() && w.deferred_failure.is_none() && w.refused.is_empty() && w.refused_before.is_empty()
+        assert!(w.pending.is_empty() && w.deferred_failure.is_none() && w.refused.is_empty() && w.refused_before.is_empty()
             && w.branch.is_none() && w.revision.is_none(), "writing a kernel image while checking declarations");
         w.request(&Request::WriteImage(path.to_path_buf(), w.installed.clone()));
         w.answer()?.map(|_| ())
@@ -1667,7 +1716,7 @@ impl BuildKernel {
     pub fn start_restage(&mut self, image: &std::path::Path) -> Result<Vec<(u32, crate::artifact::Hash)>, String> {
         let Self::Background(old) = self else { unreachable!("file builds use the kernel process") };
         old.drain_ready()?;
-        assert!(old.pending.is_none() && old.deferred_failure.is_none() && old.refused.is_empty() && old.refused_before.is_empty()
+        assert!(old.pending.is_empty() && old.deferred_failure.is_none() && old.refused.is_empty() && old.refused_before.is_empty()
             && old.branch.is_none() && old.revision.is_none(), "restaging a kernel worker that checks declarations");
         old.finish_bootstrap()?;
         old.drain_imports()?;
@@ -1686,7 +1735,7 @@ impl BuildKernel {
                 if let Some(e) = &w.lost {
                     return Err(format!("{LOST_IDLE}: {e}"));
                 }
-                if w.pending.is_some() {
+                if !w.pending.is_empty() {
                     return Err("kernel worker has an unfinished batch".into());
                 }
                 w.request(&Request::AwaitWriteImage(image.to_path_buf()));
@@ -2035,26 +2084,24 @@ impl BuildKernel {
         }
     }
 
-    /// Current number of committed tentative layers recorded on the client side (excludes any in-flight async batch).
-    pub fn tentative_depth(&self) -> usize {
-        match self {
-            Self::Background(w) => w.kept.tentative.len(),
-            #[cfg(test)]
-            Self::Local(_) => 0,
-        }
-    }
-
-    /// Capture an O(1) checkpoint of the open module's tentative kernel layers and client bookkeeping at a command
-    /// boundary so incremental edits can roll back via `Request::Retract` without re-checking the reused prefix.
-    pub fn command_checkpoint(&mut self, env_len: usize) -> Result<KernelCommandCheckpoint, String> {
+    /// Capture the exact boundary, including the bounded prefix of checks still
+    /// in flight. Rollback drains the stream and validates the prefix before it
+    /// can use this bookkeeping. Refused or replaced layers have different ids.
+    pub fn command_checkpoint(&self, env_len: usize) -> Result<KernelCommandCheckpoint, String> {
         match self {
             Self::Background(w) => {
-                w.finish()?;
+                w.ensure_connected()?;
+                if let Some((_, error)) = &w.deferred_failure { return Err(error.clone()); }
+                if let Some(error) = &w.import_failure { return Err(error.clone()); }
+                if w.pending_imports != 0 || w.pending_bootstrap.is_some() {
+                    return Err("cannot checkpoint a command while its imports are pending".into());
+                }
                 if w.kept.unresolved.iter().any(|u| u.pending_decide) {
                     return Err("cannot checkpoint command with unconsumed pending decide +kernel layer".into());
                 }
-                let depth = w.kept.tentative.len();
-                let prefix_hash = w.kept.tentative.last().map_or(0, |l| l.prefix_hash);
+                let depth = w.kept.tentative.len() + w.pending.len();
+                let committed = w.kept.tentative.last().map_or(0, |l| l.prefix_hash);
+                let prefix_hash = w.pending.iter().fold(committed, |hash, batch| mix_layer_hash(hash, batch.layer));
                 Ok(KernelCommandCheckpoint {
                     depth,
                     prefix_hash,
@@ -2086,9 +2133,7 @@ impl BuildKernel {
                 }
                 let _ = w.finish_pending();
                 w.ensure_connected()?;
-                w.deferred_failure = None;
-                w.refused.clear();
-                w.report = None;
+                if let Some(error) = &w.import_failure { return Err(error.clone()); }
                 let same_prefix = w.kept.tentative.len() >= cp.depth
                     && (cp.depth == 0 || w.kept.tentative[cp.depth - 1].prefix_hash == cp.prefix_hash);
                 if !same_prefix {
@@ -2099,6 +2144,9 @@ impl BuildKernel {
                     w.answer()??;
                     w.kept.retract_discard(cp.depth);
                 }
+                w.deferred_failure = None;
+                w.refused.clear();
+                w.report = None;
                 w.kept.unresolved = cp.unresolved.clone();
                 w.kept.held = cp.held.clone();
                 w.kept.fallbacks = cp.fallbacks.clone();
@@ -2180,8 +2228,10 @@ pub struct Worker {
     fd: std::os::fd::RawFd,
     /// The endpoint of the kernel process serving this client, which a cancelled check is cancelled at.
     endpoint: EndpointId,
-    /// The submitted batch awaiting its reply: each declaration's name, key and wire name.
-    pending: Option<PendingBatch>,
+    /// Ordered checks on this connection. The number submitted minus the length of this
+    /// queue is the last check incorporated into the client's tentative layers.
+    pending: VecDeque<PendingBatch>,
+    submitted: u64,
     /// Pipelined `Request::ImportSection` / `Request::ImportCachedSection` requests awaiting their `Ok(())` replies.
     pending_imports: usize,
     /// In-flight `Request::LoadBootstrapImage` awaiting its `Ok(())` reply, carrying the sections to record on success.
@@ -2189,7 +2239,9 @@ pub struct Worker {
     /// First error returned by a pipelined import reply; never cleared on module rollback so a failed async import
     /// can never be dropped and leave `installed` / `replayed_count` out of sync with the worker.
     import_failure: Option<String>,
-    deferred_failure: Option<String>,
+    /// The first check for which this transaction failed. Earlier commands
+    /// retain their own refusals and can still be completed and rolled back to.
+    deferred_failure: Option<(CheckId, String)>,
     /// Why the kernel process can no longer be reached, once a request or an answer failed.
     lost: Option<String>,
     kept: Kept,
@@ -2390,7 +2442,24 @@ pub(crate) struct Installation {
     pub(crate) index: usize,
 }
 
+/// One command's position in this kernel connection's check stream.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CheckId(u64);
+
+/// At most four short receipts can be in the return pipe while the driver is writing
+/// the next batch. A refusal can be larger than either pipe, so it travels on demand.
+pub(crate) const CHECK_WINDOW: usize = 4;
+const CHECK_DETAILS: &[u8] = &[1];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Receipt { Pending, Accepted, Details }
+
 struct PendingBatch {
+    receipt: Receipt,
+    /// Reserved before sending so an editor can identify the exact expected prefix.
+    layer: u64,
+    /// The append frontier only exists for a batch of selected installations.
+    end: Option<usize>,
     names: Vec<(Name, Option<Confirmed>, WireName)>,
     /// Term faults detected before the worker checks the declaration's type.
     preliminary: Vec<Refusal>,
@@ -2451,6 +2520,11 @@ impl Worker {
             changed.extend(names.copied().filter(|n| previous.and_then(|v| v.get(n)) != branch.and_then(|v| v.get(n))));
         }
         let selected = Declarations::branch(env, branch, self.own_from);
+        // A selection that hides an in-flight installation must find its tentative
+        // layer before recording absence or retracting a suffix.
+        if !changed.is_empty() && !self.pending.is_empty() {
+            let _ = self.finish();
+        }
         // A name the new selection has again is the kernel's as before.
         self.absent.retain(|&n| selected.index_of(n).is_none());
         changed.retain(|&n| selected.index_of(n).is_none_or(|i| {
@@ -2537,8 +2611,19 @@ impl Worker {
         Ok(())
     }
 
+    /// A later append can be checked against the exact environment the previous check
+    /// leaves, including its fallback axioms. Replaying a layer, changing a selection or
+    /// rechecking the same installation needs the previous answer on this side first.
+    fn appends_to_pending(&self, env: &Env, cs: &[&Const]) -> bool {
+        let Some(end) = self.pending.back().and_then(|b| b.end) else { return false };
+        self.pending.len() < CHECK_WINDOW && self.kept.in_module() && self.deferred_failure.is_none()
+            && self.branch.is_none() && self.kept.parked.is_empty() && self.absent.is_empty()
+            && self.kept.unresolved.is_empty() && self.refused_before.is_empty()
+            && cs.iter().all(|c| env.index_of(c.name).is_some_and(|i| i >= end))
+    }
+
     fn submit(&mut self, st: &Store, env: &Env, cs: &[&Const]) -> Result<(), String> {
-        self.finish()?;
+        if !self.appends_to_pending(env, cs) { self.finish()?; }
         let branch = self.branch.clone();
         let env_view = Declarations::branch(env, branch.as_ref(), self.own_from);
         self.resolve(st, env_view);
@@ -2572,10 +2657,15 @@ impl Worker {
             return Ok(())
         }
         let (packet, written) = Writer::transport_ordered_in(st, env_view.env, &cs);
-        let batch = written.iter().map(|c| (c.name, self.kept.key(st, env_view, c), name(st, c.name))).collect();
+        let batch: Vec<_> = written.iter().map(|c| (c.name, self.kept.key(st, env_view, c), name(st, c.name))).collect();
         let budgets = self.check_limits(st, env_view, &written);
         self.request(&Request::Check(packet, budgets));
-        self.pending = Some(PendingBatch { names: batch, preliminary });
+        self.submitted += 1;
+        let end = batch.iter().all(|(_, key, _)| matches!(key, Some(Confirmed::At(_) | Confirmed::Held(_))))
+            .then_some(env.len());
+        self.pending.push_back(PendingBatch {
+            names: batch, preliminary, receipt: Receipt::Pending, layer: self.kept.alloc_layer_id(), end,
+        });
         Ok(())
     }
     // A transport failure loses the kernel environment. Panic in the active module or stand-in
@@ -2583,13 +2673,13 @@ impl Worker {
     /// The worker on these pipes, once it reports that it is ready.
     fn ready(child: Option<Child>, input: Box<dyn Write + Send>, output: Box<dyn Read + Send>, fd: std::os::fd::RawFd) -> Result<BuildKernel, String> {
         let mut worker = Worker {
-            output: BufReader::new(output), input: BufWriter::new(input), fd, endpoint: EndpointId { pid: 0, slot: 0, serial: 0 }, child, pending: None, pending_imports: 0, pending_bootstrap: None, import_failure: None, deferred_failure: None, lost: None,
+            output: BufReader::new(output), input: BufWriter::new(input), fd, endpoint: EndpointId { pid: 0, slot: 0, serial: 0 }, child, pending: VecDeque::new(), submitted: 0, pending_imports: 0, pending_bootstrap: None, import_failure: None, deferred_failure: None, lost: None,
             kept: Kept::default(), absent: FxHashSet::default(), branch: None, revision: None, own_from: 0, report: None, refused: Vec::new(), refused_before: Default::default(), limits: Default::default(),
             installed: Vec::new(), replayed: 0, active_module: None, registered: Vec::new(), retired: Vec::new(),
             trust_log: None, owns_trust_log: false, ended: false,
             reported: Totals::default(), earlier: Totals::default(),
         };
-        worker.endpoint = EndpointId::from_bytes(&worker.read_done()??)?;
+        worker.endpoint = EndpointId::from_bytes(&worker.read_reply()??)?;
         Ok(BuildKernel::Background(worker))
     }
 
@@ -2646,7 +2736,7 @@ impl Worker {
     /// ([`LOST_IDLE`]) or while it ran ([`LOST_IN_REQUEST`]).
     fn answer(&mut self) -> Result<Result<Vec<u8>, String>, String> {
         self.ensure_connected()?;
-        self.read_done().map_err(|reason| self.retire(reason))
+        self.read_reply().map_err(|reason| self.retire(reason))
     }
 
     /// [`Self::done`], interrupting the worker's check once `cancelled` while it waits.
@@ -2667,8 +2757,15 @@ impl Worker {
     }
 
     /// The outer result covers the protocol. The inner result is the kernel's check.
-    fn read_done(&mut self) -> Result<Result<Vec<u8>, String>, String> {
-        let Response { result, report, instructions, cpu, cycles } = receive(&mut self.output)?;
+    fn read_reply(&mut self) -> Result<Result<Vec<u8>, String>, String> {
+        let response = receive(&mut self.output)?;
+        self.read_done(response)
+    }
+
+    /// Account for a complete response exactly once, whether it came from
+    /// a blocking read or from a complete frame in the poll buffer.
+    fn read_done(&mut self, response: Response) -> Result<Result<Vec<u8>, String>, String> {
+        let Response { result, report, instructions, cpu, cycles } = response;
         self.reported = Totals { instructions, cycles, cpu };
         self.charge();
         // The last refusal's exception stays until it is taken: an `addAsAxiom` checked after the refusal does not
@@ -2738,7 +2835,7 @@ impl Worker {
     /// otherwise be read as the request's, a submitted batch, and a recorded failure.
     fn settle_before_pipelined(&mut self) -> Result<(), String> {
         self.ensure_connected()?;
-        if self.pending_bootstrap.is_some() || self.pending.is_some() || self.deferred_failure.is_some() || self.import_failure.is_some() {
+        if self.pending_bootstrap.is_some() || !self.pending.is_empty() || self.deferred_failure.is_some() || self.import_failure.is_some() {
             self.finish_pending()?;
         }
         Ok(())
@@ -2759,31 +2856,102 @@ impl Worker {
         })
     }
 
-    fn try_finish(&mut self, timeout_ms: i32) -> Result<bool, String> {
-        if (self.pending.is_some() || self.pending_bootstrap.is_some())
-            && self.output.buffer().is_empty()
-            && !leap_sys::process::poll_read(self.fd, timeout_ms).unwrap_or(false)
-        {
-            return Ok(false);
-        }
-        self.finish()?;
-        Ok(true)
+    fn completed_through(&self) -> CheckId {
+        CheckId(self.submitted - self.pending.len() as u64)
+    }
+
+    fn completed(&self, through: CheckId) -> bool {
+        through.0 <= self.completed_through().0
     }
 
     /// Settle queued work for callers that handle a lost endpoint themselves.
     fn finish_pending(&mut self) -> Result<(), String> {
         self.finish_bootstrap()?;
         self.drain_imports()?;
-        if let Some(error) = &self.deferred_failure { return Err(error.clone()); }
-        let Some(PendingBatch { names, preliminary }) = self.pending.take() else { return Ok(()) };
-        let bytes = match self.answer()? {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                // Queries can catch this error, but the module that submitted the batch must still fail.
-                if self.kept.in_module() { self.deferred_failure = Some(error.clone()); }
-                return Err(error);
+        self.checks_through(CheckId(self.submitted), true).map(|_| ())
+    }
+
+    fn checks_through(&mut self, through: CheckId, wait: bool) -> Result<bool, String> {
+        debug_assert!(through.0 <= self.submitted);
+        while !self.completed(through) {
+            if wait {
+                self.receive_receipt(0)?;
+            } else if !self.poll_accepted()? {
+                break;
             }
+            let PendingBatch { names, preliminary, receipt, layer, .. } = self.pending.pop_front().unwrap();
+            let bytes = if receipt == Receipt::Details {
+                // The detail reply will follow every receipt already requested on this
+                // stream. Remember those receipts without publishing their layers early.
+                for i in 0..self.pending.len() { self.receive_receipt(i)?; }
+                self.request(&Request::CheckDetails);
+                match self.answer()? {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        // A caught query error must still fail the module. Drain this
+                        // prefix even on failure so a subsequent rollback reads its reply.
+                        if !self.kept.in_module() { return Err(error); }
+                        let failed = self.completed_through();
+                        self.deferred_failure.get_or_insert((failed, error));
+                        continue;
+                    }
+                }
+            } else {
+                Vec::new()
+            };
+            self.incorporate(layer, names, preliminary, bytes)?;
+        }
+        if let Some((failed, error)) = &self.deferred_failure && failed.0 <= through.0 {
+            return Err(error.clone());
+        }
+        Ok(self.completed(through))
+    }
+
+    /// The only unsolicited replies are short receipts. A split receipt stays
+    /// in the buffer until a blocking finish. Asking for details would require
+    /// waiting for every later check on this stream, so only a finish does so.
+    fn poll_accepted(&mut self) -> Result<bool, String> {
+        if self.pending[0].receipt == Receipt::Pending {
+            self.ensure_connected()?;
+            if self.output.buffer().is_empty() && !leap_sys::process::poll_read(self.fd, 0).unwrap_or(false) {
+                return Ok(false);
+            }
+            let bytes = match self.output.fill_buf() {
+                Ok([]) => return Err(self.retire("kernel worker closed before check receipt".into())),
+                Ok(bytes) => bytes,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => return Ok(false),
+                Err(e) => return Err(self.retire(format!("kernel worker read: {e}"))),
+            };
+            let mut cursor = bytes;
+            let response = match bincode::deserialize_from(&mut cursor) {
+                Ok(response) => response,
+                Err(e) if matches!(&*e, bincode::ErrorKind::Io(io) if io.kind() == std::io::ErrorKind::UnexpectedEof) => return Ok(false),
+                Err(e) => return Err(self.retire(format!("kernel worker read: {e}"))),
+            };
+            let used = bytes.len() - cursor.len();
+            self.output.consume(used);
+            let answer = self.read_done(response).map_err(|error| self.retire(error))?;
+            self.record_receipt(0, answer)?;
+        }
+        Ok(self.pending[0].receipt == Receipt::Accepted)
+    }
+
+    fn receive_receipt(&mut self, i: usize) -> Result<(), String> {
+        if self.pending[i].receipt != Receipt::Pending { return Ok(()); }
+        let answer = self.answer()?;
+        self.record_receipt(i, answer)
+    }
+
+    fn record_receipt(&mut self, i: usize, answer: Result<Vec<u8>, String>) -> Result<(), String> {
+        self.pending[i].receipt = match answer {
+            Ok(b) if b.is_empty() => Receipt::Accepted,
+            Ok(b) if b == CHECK_DETAILS => Receipt::Details,
+            _ => return Err(self.retire("invalid kernel check receipt".into())),
         };
+        Ok(())
+    }
+
+    fn incorporate(&mut self, layer: u64, names: Vec<(Name, Option<Confirmed>, WireName)>, preliminary: Vec<Refusal>, bytes: Vec<u8>) -> Result<(), String> {
         let refused: Vec<Refusal> = if bytes.is_empty() { Vec::new() } else { bincode::deserialize(&bytes).map_err(|e| self.retire(format!("kernel refusals: {e}")))? };
         // The batch is a layer. A refused declaration without a replacement leaves the kernel nothing of its name.
         let mut layer_names = Vec::with_capacity(names.len());
@@ -2802,7 +2970,10 @@ impl Worker {
                 }
             }
         }
-        self.kept.push_layer(layer_names, layer_keys);
+        // A refusal changes the checked environment. An editor snapshot that
+        // predicted a successful check cannot restore the pre-refusal bookkeeping.
+        let id = if refused.is_empty() && preliminary.is_empty() { layer } else { self.kept.alloc_layer_id() };
+        self.kept.push_identified_layer(id, layer_names, layer_keys);
         // Lean checks a definition or theorem's type before inspecting its
         // value. If that times out, the value's term fault was never reached.
         self.refused.extend(preliminary.into_iter().filter(|p| {
@@ -2932,6 +3103,10 @@ impl Kept {
 
     fn push_layer(&mut self, names: Vec<Name>, keys: Vec<Confirmed>) {
         let id = self.alloc_layer_id();
+        self.push_identified_layer(id, names, keys);
+    }
+
+    fn push_identified_layer(&mut self, id: u64, names: Vec<Name>, keys: Vec<Confirmed>) {
         let prev = self.tentative.last().map_or(0, |l| l.prefix_hash);
         let prefix_hash = mix_layer_hash(prev, id);
         self.tentative.push(Layer { id, prefix_hash, names, keys });
@@ -3222,21 +3397,22 @@ impl Drop for Worker {
         let mut shutdown = || -> Result<(), String> {
             while self.pending_imports > 0 {
                 self.pending_imports -= 1;
-                match self.read_done() {
+                match self.read_reply() {
                     Ok(Ok(_)) | Ok(Err(_)) => {}
                     Err(e) if is_eof_err(&e) => return Ok(()),
                     Err(e) => return Err(e),
                 }
             }
-            if self.pending.is_some() {
-                match self.read_done() {
+            while let Some(batch) = self.pending.pop_front() {
+                if batch.receipt != Receipt::Pending { continue; }
+                match self.read_reply() {
                     Ok(Ok(_)) | Ok(Err(_)) => {}
                     Err(e) if is_eof_err(&e) => return Ok(()),
                     Err(e) => return Err(e),
                 }
             }
             send(&mut self.input, &Request::Quit)?;
-            match self.read_done() {
+            match self.read_reply() {
                 Ok(Ok(_)) | Ok(Err(_)) => Ok(()),
                 Err(e) if is_eof_err(&e) => Ok(()),
                 Err(e) => Err(e),
@@ -4188,7 +4364,6 @@ fn start_write_image(
     }
     let path_for_err = path.clone();
     let started = start_uncounted("kernel-restage".into(), Box::new(move || {
-        let tmp = path.with_extension("tmp");
         let input = leap_kernel::snapshot::thaw(&f, std::num::NonZeroUsize::MIN);
         // `write_bootstrap` streams the entire mapped base image sequentially; trim its already-read clean PTEs
         // periodically so the kernel worker's `RssFile` does not spike by the full image size while lanes run.
@@ -4207,9 +4382,10 @@ fn start_write_image(
                     }
                 })
             });
-            let res = leap_kernel::snapshot::write_bootstrap(&input, &tmp, &sections, crate::artifact::toolchain())
-                .map_err(|e| format!("{}: {e}", path.display()))
-                .and_then(|()| std::fs::rename(&tmp, &path).map_err(|e| format!("rename {}: {e}", path.display())));
+            // `write_bootstrap` already stages atomically into `<path>.<pid>.tmp` and renames into `path`.
+            let res = leap_kernel::snapshot::write_bootstrap(&input, &path, &sections, crate::artifact::toolchain())
+                .inspect_err(|e| crate::build::output::cache_failure(&path, e))
+                .map_err(|e| format!("{}: {e}", path.display()));
             *done.0.lock().unwrap() = true;
             done.1.notify_all();
             if let Some(handle) = trimmer {
@@ -4223,7 +4399,6 @@ fn start_write_image(
             let _ = crate::expr::release_mmap_pages(&map);
         }
         if let Err(ref e) = res {
-            let _ = std::fs::remove_file(&tmp);
             let _ = std::fs::write(path.with_extension("err"), e);
         }
         {
@@ -4453,6 +4628,7 @@ fn requests(
     let mut is_root = false;
     // An import root's view, once entered: the checkpoint it lasts in, never committed.
     let mut root: Option<leap_kernel::parse::Checkpoint> = None;
+    let mut check_details = VecDeque::new();
     loop {
         let Some(request) = receive_next(input)? else {
             return Ok(Stop::Closed);
@@ -4475,6 +4651,7 @@ fn requests(
                 | Request::WriteImage(..)
                 | Request::Quit
         );
+        let check = matches!(request, Request::Check(..));
         let checking = matches!(request, Request::Check(..) | Request::CheckStrict(..) | Request::Tentative(..)
             | Request::Probe(..) | Request::KernelQuery(..) | Request::Inductive(..));
         let mut installed = None;
@@ -4566,8 +4743,8 @@ fn requests(
             }
             Request::WriteBootstrapImage(path, set, base) => {
                 let base = base.as_ref().map(|(p, secs)| (p.as_path(), secs.as_slice()));
-                write_bootstrap_image(&path, &set, base)
-                    .map(|order| bincode::serialize(&order).expect("serialize kernel image section order"))
+                let reply = write_bootstrap_image(&path, &set, base);
+                Ok(bincode::serialize(&reply).expect("serialize kernel image reply"))
             }
             Request::LoadBootstrapImage(path, sections, hidden) => load_bootstrap_image(&path, &sections)
                 .and_then(|(mut input, map)| {
@@ -4686,6 +4863,11 @@ fn requests(
                 })
             }
             Request::RollbackModule => module.rollback(kernel).map(|()| Vec::new()),
+            Request::CheckDetails => {
+                let (result, report) = check_details.pop_front().ok_or("no outstanding kernel refusal")?;
+                send(output, &endpoint.response(result, report, false))?;
+                continue;
+            }
             Request::Check(bytes, budgets) => {
                 let cs = decode(&mut store, &bytes);
                 drop(bytes);
@@ -4807,7 +4989,14 @@ fn requests(
         if kernel.input.take_large_checking_release() {
             collect_pages();
         }
-        send(output, &endpoint.response(result, report, sample_cpu))?;
+        // A check never installs a module. Only the small receipt is unsolicited,
+        // so sending another full request cannot deadlock with a large diagnostic.
+        if check && !close && !matches!(&result, Ok(data) if data.is_empty()) {
+            check_details.push_back((result, report));
+            send(output, &endpoint.response(Ok(CHECK_DETAILS.to_vec()), None, false))?;
+        } else {
+            send(output, &endpoint.response(result, report, sample_cpu))?;
+        }
         cancel_flag().store(false, std::sync::atomic::Ordering::Relaxed);
         if close { return Ok(Stop::Closed); }
         if retiring { return Ok(Stop::Retire); }
@@ -5176,7 +5365,7 @@ fn write_bootstrap_image(
     path: &std::path::Path,
     set: &BootstrapSections,
     base: Option<(&std::path::Path, &[(u32, crate::artifact::Hash)])>,
-) -> Result<Option<Vec<(u32, crate::artifact::Hash)>>, String> {
+) -> BootstrapImageReply {
     write_bootstrap_image_bounded(path, set, base, BOOTSTRAP_REPLAY_BYTES)
 }
 
@@ -5190,7 +5379,7 @@ fn write_bootstrap_image_bounded(
     set: &BootstrapSections,
     base: Option<(&std::path::Path, &[(u32, crate::artifact::Hash)])>,
     replay_bytes: u64,
-) -> Result<Option<Vec<(u32, crate::artifact::Hash)>>, String> {
+) -> BootstrapImageReply {
     let sections = &set.sections[..];
     let mut order: Vec<_> = sections.iter().map(|(module, at)| (module.index, at.hash)).collect();
     // The encoder streams the mapped prefix into the next image.
@@ -5218,7 +5407,7 @@ fn write_bootstrap_image_bounded(
     }
     let save = |kernel: &Kernel, path: &std::path::Path, end| {
         leap_kernel::snapshot::write_bootstrap(&kernel.input, path, &order[..end], crate::artifact::toolchain())
-            .map_err(|e| format!("{}: {e}", path.display()))
+            .map_err(|e| BootstrapImageError::Write(format!("{}: {e}", path.display())))
     };
     if std::env::var_os("LEAP_LOG_STARTUP").is_some() {
         eprintln!("  kernel.image: replaying {}/{} modules (prefix {start})", sections.len() - start, sections.len());
@@ -5253,7 +5442,7 @@ fn write_bootstrap_image_bounded(
         drop(kernel);
         collect_pages();
         let mapped = load(&prefix, &order[..end]);
-        std::fs::remove_file(&prefix).map_err(|e| format!("{}: {e}", prefix.display()))?;
+        std::fs::remove_file(&prefix).map_err(|e| BootstrapImageError::Write(format!("{}: {e}", prefix.display())))?;
         kernel = mapped?;
         start = end;
         remaining -= bytes;
@@ -6136,7 +6325,7 @@ mod tests {
         let after = Const { name: st.names.of("after"), ..first.clone() };
         let declared = |c: &Const| Request::Declared(name(&st, c.name));
         let mut input = Vec::new();
-        for request in [register(1), Request::BeginModule(native(1)), check(Writer::transport(&st, &[&first, &bad_thm, &bad_def, &after])),
+        for request in [register(1), Request::BeginModule(native(1)), check(Writer::transport(&st, &[&first, &bad_thm, &bad_def, &after])), Request::CheckDetails,
             Request::CommitModule(Provenance::Source), declared(&first), declared(&bad_thm), declared(&bad_def), declared(&after), Request::Quit] {
             send(&mut input, &request).unwrap();
         }
@@ -6148,6 +6337,8 @@ mod tests {
             let Response { result, .. } = receive(&mut output).unwrap();
             result.unwrap();
         }
+        let Response { result, .. } = receive(&mut output).unwrap();
+        assert_eq!(result.unwrap(), CHECK_DETAILS);
         let Response { result, .. } = receive(&mut output).unwrap();
         let refused: Vec<Refusal> = bincode::deserialize(&result.unwrap()).unwrap();
         let got: Vec<(Name, Fallback)> = refused.iter().map(|r| (r.name(&mut st), r.fallback)).collect();
@@ -6987,7 +7178,7 @@ mod tests {
             send(&mut stream, &Request::Quit).unwrap();
             let reply = run(stream);
             let bytes = receive::<Response>(&mut reply.as_slice()).unwrap().result.unwrap();
-            let recorded: Vec<(u32, crate::artifact::Hash)> = bincode::deserialize::<Option<_>>(&bytes).unwrap().unwrap();
+            let recorded = bincode::deserialize::<BootstrapImageReply>(&bytes).unwrap().unwrap().unwrap();
             assert_eq!(recorded, expected);
             let (_input, map) = load_bootstrap_image(&path, &recorded).unwrap();
             crate::expr::release_mmap_pages(&map).unwrap();
@@ -7130,8 +7321,7 @@ mod tests {
         server_thread.join().unwrap();
     }
 
-    #[test]
-    fn command_checkpoint_and_rollback_retracts_layers_without_resubmit() {
+    fn test_command_kernel() -> (BuildKernel, std::thread::JoinHandle<()>) {
         use std::os::unix::net::UnixStream;
         let (client_rw, server_rw) = UnixStream::pair().unwrap();
         let client_r = client_rw.try_clone().unwrap();
@@ -7145,7 +7335,162 @@ mod tests {
             let trust = std::sync::Mutex::new(TrustState::new());
             let _ = requests(&mut test_kernel(), &mut inp, &mut out, &mut ep, &mut None, &trust);
         });
-        let mut bk = Worker::ready(None, Box::new(client_rw), Box::new(client_r), client_fd).unwrap();
+        let bk = Worker::ready(None, Box::new(client_rw), Box::new(client_r), client_fd).unwrap();
+
+        (bk, server_thread)
+    }
+
+    /// The peer supplies replies one fragment at a time. Nonblocking reads
+    /// turn an accidental wait into an immediate test failure.
+    fn scripted_checks() -> (BuildKernel, std::os::unix::net::UnixStream) {
+        use std::os::fd::AsRawFd;
+        let (client, mut peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        client.set_nonblocking(true).unwrap();
+        let fd = client.as_raw_fd();
+        let mut endpoint = Endpoint::local();
+        send(&mut peer, &endpoint.response(Ok(endpoint.id.bytes().to_vec()), None, false)).unwrap();
+        let mut bk = Worker::ready(None, Box::new(std::io::sink()), Box::new(client), fd).unwrap();
+        let BuildKernel::Background(w) = &mut bk else { unreachable!() };
+        w.kept.begin_module();
+        (bk, peer)
+    }
+
+    fn check_reply(result: Result<Vec<u8>, RequestError>) -> Response {
+        Response { result, report: None, instructions: 0, cpu: [0; 2], cycles: 0 }
+    }
+
+    #[test]
+    fn command_poll_never_waits_for_a_partial_receipt_or_for_later_checks() {
+        let (mut bk, mut peer) = scripted_checks();
+        let mut st = Store::empty();
+        let mut env = Env::new(Vec::new());
+        let mut submit = |name| {
+            let c = Const { name: st.names.of(name), lparams: vec![], ty: st.prop(), kind: Kind::Axiom, unsafe_: false };
+            env.push(c.clone());
+            bk.submit(&st, &env, &[&c]).unwrap();
+            bk.submitted()
+        };
+        let first = submit("First");
+        let second = submit("Second");
+        let third = submit("Third");
+        let response = bincode::serialize(&check_reply(Ok(Vec::new()))).unwrap();
+        peer.write_all(&response[..2]).unwrap();
+        assert!(!bk.poll_checks().unwrap());
+        assert!(!bk.completed(first));
+        peer.write_all(&response[2..]).unwrap();
+        send(&mut peer, &check_reply(Ok(CHECK_DETAILS.to_vec()))).unwrap();
+        bk.finish_through(first).unwrap();
+        assert!(!bk.poll_checks().unwrap());
+        assert!(bk.completed(first));
+        assert!(!bk.completed(second));
+        assert!(!bk.poll_checks().unwrap());
+        send(&mut peer, &check_reply(Ok(Vec::new()))).unwrap();
+        send(&mut peer, &check_reply(Ok(bincode::serialize(&Vec::<Refusal>::new()).unwrap()))).unwrap();
+        bk.finish_through(second).unwrap();
+        assert!(bk.completed(second));
+        assert!(!bk.completed(third));
+        assert!(bk.poll_checks().unwrap());
+        assert!(bk.completed(third));
+    }
+
+    #[test]
+    fn a_fatal_check_only_poisons_its_own_suffix() {
+        let (mut bk, mut peer) = scripted_checks();
+        let mut st = Store::empty();
+        let mut env = Env::new(Vec::new());
+        let cp = bk.command_checkpoint(0).unwrap();
+        let mut ids = Vec::new();
+        for n in ["First", "Second", "Third"] {
+            let c = Const { name: st.names.of(n), lparams: vec![], ty: st.prop(), kind: Kind::Axiom, unsafe_: false };
+            env.push(c.clone());
+            bk.submit(&st, &env, &[&c]).unwrap();
+            ids.push(bk.submitted());
+        }
+        let predicted = bk.command_checkpoint(env.len()).unwrap();
+        let first = st.names.of("First");
+        let refusal = Refusal {
+            name: name(&st, first), message: "first refusal".into(), fallback: Fallback::AtType, report: None,
+        };
+        for result in [
+            Ok(CHECK_DETAILS.to_vec()), Ok(CHECK_DETAILS.to_vec()), Ok(Vec::new()),
+            Ok(bincode::serialize(&vec![refusal]).unwrap()), Err(RequestError::Refused("second failed".into())),
+        ] {
+            send(&mut peer, &check_reply(result)).unwrap();
+        }
+        assert_eq!(bk.finish_through(ids[1]).unwrap_err(), "second failed");
+        bk.finish_through(ids[0]).unwrap();
+        assert_eq!(bk.take_refusals_of(&st, &[first])[0].message, "first refusal");
+        assert!(bk.command_checkpoint(env.len()).is_err());
+        assert!(!bk.completed(ids[2]));
+        let later = Const { name: st.names.of("Later"), lparams: vec![], ty: st.prop(), kind: Kind::Axiom, unsafe_: false };
+        env.push(later.clone());
+        assert_eq!(bk.submit(&st, &env, &[&later]).unwrap_err(), "second failed");
+        assert_eq!(bk.submitted(), ids[2]);
+        assert!(!bk.rollback_to_command(&predicted).unwrap());
+        assert_eq!(bk.finish().unwrap_err(), "second failed");
+        send(&mut peer, &check_reply(Ok(Vec::new()))).unwrap();
+        assert!(bk.rollback_to_command(&cp).unwrap());
+        bk.command_checkpoint(0).unwrap();
+    }
+
+    #[test]
+    fn command_checkpoint_requires_a_live_worker_with_imports_ready() {
+        let (mut bk, _peer) = scripted_checks();
+        for step in 0..4 {
+            let BuildKernel::Background(w) = &mut bk else { unreachable!() };
+            w.pending_bootstrap = (step == 0).then(Vec::new);
+            w.pending_imports = usize::from(step == 1);
+            w.import_failure = (step == 2).then(|| "failed import".into());
+            w.lost = (step == 3).then(|| "lost endpoint".into());
+            assert!(bk.command_checkpoint(0).is_err());
+        }
+    }
+
+    #[test]
+    fn command_check_window_delivers_large_refusals_in_order() {
+        let (mut bk, server_thread) = test_command_kernel();
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let one = st.lv.succ(crate::level::LevelStore::ZERO);
+        let type0 = st.sort(one);
+        bk.register_module(0, "Pipeline").unwrap();
+        bk.begin_module(NativeModule {
+            index: 0, name: "Pipeline".into(), imports: vec![], partial_axioms: vec![], expose_all: true,
+            expose_private_of: Vec::new(), unexposed_defs: Default::default(),
+        }).unwrap();
+        let mut decls = Vec::new();
+        let mut checks = Vec::new();
+        for i in 0..CHECK_WINDOW {
+            // Both the request and a refusal containing the name exceed a Unix socket's capacity.
+            let name = st.names.of(&format!("Decl{i}{}", "x".repeat(512 << 10)));
+            let c = Const {
+                name, lparams: vec![], ty: prop, unsafe_: false,
+                kind: Kind::Def { value: type0, hints: Hints::Regular(0), all: Block::Alone, partial: false },
+            };
+            decls.push(c);
+            let env = Env::new(decls.clone());
+            bk.submit(&st, &env, &[decls.last().unwrap()]).unwrap();
+            checks.push(bk.submitted());
+        }
+        let BuildKernel::Background(w) = &bk else { unreachable!() };
+        assert_eq!(w.pending.len(), CHECK_WINDOW);
+        assert!(w.kept.tentative.is_empty());
+        for (i, &id) in checks.iter().enumerate() {
+            bk.finish_through(id).unwrap();
+            let refused = bk.take_refusals();
+            assert_eq!(refused.len(), 1);
+            assert!(refused[0].name == name(&st, decls[i].name));
+            assert!(bk.completed(id));
+            if let Some(&next) = checks.get(i + 1) { assert!(!bk.completed(next)); }
+        }
+        bk.rollback_module().unwrap();
+        drop(bk);
+        server_thread.join().unwrap();
+    }
+
+    #[test]
+    fn command_checkpoint_and_rollback_retracts_layers_without_resubmit() {
+        let (mut bk, server_thread) = test_command_kernel();
 
         let mut st = Store::empty();
         let one = st.lv.succ(crate::level::LevelStore::ZERO);
@@ -7179,21 +7524,37 @@ mod tests {
 
         let env1 = Env::new(vec![c_nat.clone()]);
         bk.submit(&st, &env1, &[&c_nat]).unwrap();
-        bk.finish().unwrap();
-        assert!(bk.take_refusals().is_empty());
+        let first = bk.submitted();
         let cp1 = bk.command_checkpoint(env1.len()).unwrap();
 
         let env2 = Env::new(vec![c_nat.clone(), c_zero.clone()]);
         bk.submit(&st, &env2, &[&c_zero]).unwrap();
-        bk.finish().unwrap();
-        assert!(bk.take_refusals().is_empty());
+        let second = bk.submitted();
         let cp2 = bk.command_checkpoint(env2.len()).unwrap();
 
         // Submit an erroneous command after cp2: kernel refuses `c_bad`.
         let env_bad = Env::new(vec![c_nat.clone(), c_zero.clone(), c_bad.clone()]);
         bk.submit(&st, &env_bad, &[&c_bad]).unwrap();
-        bk.finish().unwrap();
+        let third = bk.submitted();
+        let speculative = bk.command_checkpoint(env_bad.len()).unwrap();
+        // This declaration uses the axiom installed by the preceding refusal.
+        let child = Const {
+            name: st.names.of("Cp.child"), ty: st.cnst(val_n, &[]), kind: Kind::Axiom, lparams: vec![], unsafe_: false,
+        };
+        let env_child = Env::new(vec![c_nat.clone(), c_zero.clone(), c_bad.clone(), child.clone()]);
+        bk.submit(&st, &env_child, &[&child]).unwrap();
+        let fourth = bk.submitted();
+        assert!(!bk.completed(first));
+        bk.finish_through(first).unwrap();
+        assert!(bk.completed(first) && !bk.completed(second));
+        assert!(bk.take_refusals().is_empty());
+        bk.finish_through(third).unwrap();
+        assert!(bk.completed(second) && !bk.completed(fourth));
         assert_eq!(bk.take_refusals().len(), 1);
+        bk.finish().unwrap();
+        assert!(bk.take_refusals().is_empty());
+        assert!(bk.declared(&st, child.name));
+        assert!(!bk.rollback_to_command(&speculative).unwrap());
 
         // O(1) rollback to cp2 keeps `CpNat` & `CpNat.zero`, drops `Cp.val` and its fallback/refusal state.
         assert!(bk.rollback_to_command(&cp2).unwrap());

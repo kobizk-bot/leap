@@ -301,7 +301,7 @@ type ReservedState = [usize; 7];
 
 fn state_of<C: Core>(e: &crate::elab::Elab<C>) -> ReservedState {
     [e.realizing.last().map_or(0, |n| n.0 as usize + 1), e.realizing_env_len.last().copied().unwrap_or(0), e.realizing.len(),
-        e.m.env().len(), e.realized_consts.len(), e.branch_realized.len(), e.async_realized.len()]
+        e.m.env().len(), e.command.realized_consts.len(), e.branch_realized.len(), e.command.async_realized.len()]
 }
 
 /// Cached handles and verification result for `Lean.reservedNamePredicatesExt` / `Lean.reservedNamePredicatesRef`.

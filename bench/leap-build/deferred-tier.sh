@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # deferred-tier.sh: the leap cache's deferred tier end to end (leap/src/build/partial.rs). A producer builds a
-# workspace whose dependency is a git package, itself on another git package, and packs each (`leap cache pack`): an
-# archive per package, each with the dependency set's snapshot and kernel image, which a consumer takes from the archive
-# of the package that depends on the other alone; a range-answering server serves the archives and their deferred packs
-# (deferred-tier/serve.py). Each consumer, in a home of its own on the checkout's toolchain
+# workspace whose dependency is a git package, itself on another git package, and packs each (`leap cache pack`): a
+# manifest per package with a pack of its artifacts, and the dependency set's snapshot and kernel image in a pack the
+# manifest of the package that depends on the other alone names; a range-answering server serves the manifests, the
+# packs and their deferred packs (deferred-tier/serve.py). Each consumer, in a home of its own on the checkout's toolchain
 # set (deps/leap/NAME, NAME what `leapmeta-key.py dir HEAD` names), downloads it (`leap cache get`), which leaves the
 # dependency's artifacts partial, and builds the workspace. A deferred part the build cannot have (the server down or
 # serving corrupt suffixes, --offline, --no-cache) evicts its partial artifact, whose module then builds from source,
@@ -113,7 +113,12 @@ for p in dep base; do
 done
 grep -q "^packed dep .*with the set's snapshot and kernel image" "$work/pack.log" || { cat "$work/pack.log" >&2; fail "dep's archive has no kernel image"; }
 grep -q "^packed base (1 modules, [0-9]* MB)" "$work/pack.log" || { cat "$work/pack.log" >&2; fail "base's archive does not hold base alone, without the set's derived files"; }
-[ "$(find "$work/served" -name '*.tar.zst' | wc -l)" = 2 ] || { find "$work/served" >&2; fail "not an archive per package"; }
+[ "$(find "$work/served" -path '*/manifests/*.json.zst' | wc -l)" = 2 ] || { find "$work/served" >&2; fail "not a manifest per package"; }
+# Packed again, the same files make the same pack.
+leap cache pack "$work/served-again" base > "$work/pack-again.log" 2>&1 || { cat "$work/pack-again.log" >&2; fail "leap cache pack of base again failed"; }
+for f in $(cd "$work/served-again" && find . -path '*/packs/*.tar.zst'); do
+  [ -e "$work/served/$f" ] || fail "base's pack is not the same packed again"
+done
 
 # consumer NAME: a fresh home and copy of the workspace, its dependency downloaded partial; HOME and the working
 # directory its.
@@ -135,7 +140,7 @@ consumer() {
   serve
   leap cache get > "$work/$1-get.log" 2>&1 || { cat "$work/$1-get.log" >&2; fail "$1: leap cache get failed"; }
   for p in dep base; do
-    grep -q "^downloaded $p " "$work/$1-get.log" || { cat "$work/$1-get.log" >&2; fail "$1: leap cache get did not download $p's archive"; }
+    grep -q "^downloaded $p " "$work/$1-get.log" || { cat "$work/$1-get.log" >&2; fail "$1: leap cache get did not download $p"; }
   done
   ls "$HOME/.cache/leap/partial/"*.json > /dev/null 2>&1 || fail "$1: leap cache get left no partial artifact"
 }
@@ -202,6 +207,18 @@ stop
 leap build Root > "$work/image.log" 2>&1 || { cat "$work/image.log" >&2; fail "image: the build over the shipped image failed with the server down"; }
 [ "$(partial)" = "$before" ] || fail "image: the build completed artifacts ($before partial before, $(partial) after)"
 no_cache_failure "$work/image.log"
+
+# 1b. A top package a get took without what its build derived from the dependency set (as for another workspace, of
+# which it was not the top package): with every module in the cache, a get downloads the derived pack alone.
+settle
+serve
+rm -rf "$HOME/.cache/leap/snapshots" "$HOME/.cache/leap/startup" "$HOME"/.cache/leap/downloads/*.derived
+leap cache get > "$work/image-again-get.log" 2>&1 || { cat "$work/image-again-get.log" >&2; fail "image: leap cache get again failed"; }
+grep -q "^downloaded what a build derived from dep's dependency set" "$work/image-again-get.log" \
+  || { cat "$work/image-again-get.log" >&2; fail "image: a get with every module cached did not bring the missing derived pack"; }
+! grep -q "^downloaded dep \|^downloaded base " "$work/image-again-get.log" || { cat "$work/image-again-get.log" >&2; fail "image: a get with every module cached downloaded a package again"; }
+leap cache get > "$work/image-third-get.log" 2>&1 || fail "image: a third leap cache get failed"
+! grep -q "^downloaded" "$work/image-third-get.log" || { cat "$work/image-third-get.log" >&2; fail "image: a get with everything cached downloaded"; }
 
 # 2. No image, the server down: the kernel replays the dependencies' sections, whose modules build from source.
 consumer noimage

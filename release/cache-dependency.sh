@@ -45,11 +45,14 @@ PY
   { echo "release/cache-dependency.sh: $name's dependencies resolve to other revisions than its manifest pins ($log)" >&2; exit 4; }
 archive=$(cd "$dir" && "$leap" cache key | awk -v n="$name" '$1 == n {print $2}')
 [ -n "$archive" ] || { echo "release/cache-dependency.sh: the workspace has no archive of $name ($log)" >&2; exit 4; }
-served=$(curl -sI -o /dev/null -w '%{http_code}' "https://leap.mitscha-baude.at/cache/$lean/$archive.sha256" || true)
+# What the server has once the package is published: its manifest, or for a release before manifests its archive's
+# .sha256, which release/cache-publish.sh no longer publishes: such a release's cache is what the server has.
+case $archive in */manifests/*.json.zst) published=$archive legacy= ;; *) published=$archive.sha256 legacy=1 ;; esac
+served=$(curl -sI -o /dev/null -w '%{http_code}' "https://leap.mitscha-baude.at/cache/$lean/$published" || true)
 case $served in
   200) echo "release/cache-dependency.sh: $name at $rev for $tag is cached already ($lean/$archive)"; exit 0 ;;
-  404) ;;
-  *) echo "release/cache-dependency.sh: the server answered ${served:-nothing} for $lean/$archive.sha256" >&2; exit 1 ;;
+  404) [ -z "$legacy" ] || { echo "release/cache-dependency.sh: $tag predates manifests, and release/cache-publish.sh adds nothing to such a release's cache: $name is not built ($lean/$archive)"; exit 0; } ;;
+  *) echo "release/cache-dependency.sh: the server answered ${served:-nothing} for $lean/$published" >&2; exit 1 ;;
 esac
 start=$SECONDS
 (cd "$dir" && "$leap" build "@$name") >> "$log" 2>&1 || { echo "release/cache-dependency.sh: $name did not build with $tag ($log)" >&2; exit 4; }
@@ -63,5 +66,5 @@ mkdir -p "$out/$lean"
 (cd "$dir" && "$leap" cache pack "$out/$lean" "$name") >> "$log" 2>&1 || { echo "release/cache-dependency.sh: packing $name failed ($log)" >&2; exit 4; }
 omitted=$(sed -n 's/.*, \([0-9][0-9]*\) path-dependent omitted.*/\1/p' "$log" | tail -1)
 [ "${omitted:-0}" -le 10 ] || { echo "release/cache-dependency.sh: $name's cache leaves out $omitted path-dependent modules ($log)" >&2; exit 4; }
-[ -e "$out/$lean/$archive.sha256" ] || { echo "release/cache-dependency.sh: the pack wrote no $archive ($log)" >&2; exit 4; }
+[ -e "$out/$lean/$published" ] || { echo "release/cache-dependency.sh: the pack wrote no $archive ($log)" >&2; exit 4; }
 echo "release/cache-dependency.sh: $name at $rev for $tag built and packed in $((SECONDS - start)) s: $lean/$archive"
