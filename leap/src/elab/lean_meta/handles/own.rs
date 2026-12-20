@@ -100,7 +100,44 @@ struct Published {
     /// Negative results are valid only during this immutable walk. Captured
     /// environments share earlier context maps, including their mutable memo cells.
     unstable: FxHashSet<usize>,
+    declarations: Option<std::rc::Rc<Frontier>>,
     open: Vec<bool>,
+}
+
+/// The immutable edges of a saved declaration map lead to a small set of
+/// mutable objects. Retain the root to prevent exclusive updates. Edges
+/// *out* of a cell, promise or unfinished task must be read on every visit.
+struct Frontier {
+    root: Root,
+    mutable: Vec<Root>,
+}
+
+impl Frontier {
+    fn capture(root: Ref<'_>, published: &Published) -> Option<Self> {
+        use lean_rt::obj::GraphNode::*;
+        let results = lean_rt::obj::Holder::default();
+        let mut todo = vec![root];
+        let mut seen = FxHashSet::default();
+        let mut mutable = Vec::new();
+        while let Some(o) = todo.pop() {
+            if o.is_scalar() || !seen.insert(o.id()) || published.contains(o) { continue; }
+            match o.graph_node() {
+                Compound(children) => todo.extend(children.iter().rev().copied()),
+                Leaf => {}
+                External if local_handle(o) => return None,
+                External if !extensions(o) || !super::super::env::owns_extension_states(o) => {}
+                Ref | Thunk if o.is_shared_cell() => {}
+                Task if o.task_state().converted => {
+                    // A converted task never replaces its result.
+                    if !o.task_state().stable {
+                        todo.push(results.keep(o.task_result_owned().expect("converted task")));
+                    }
+                }
+                External | Promise | Ref | Thunk | Task => mutable.push(Root::of(o)),
+            }
+        }
+        Some(Self { root: Root::of(root), mutable })
+    }
 }
 
 /// Whether `o` is a handle of the declaration's terms.
@@ -160,6 +197,7 @@ impl Published {
     /// root has a node with an incoming edge from within and from outside the cycle.
     fn immutable<const DELTA: bool>(&mut self, root: Ref<'_>, previous: Ref<'_>, images: &mut super::ImageRanges, persistent: &mut super::persistent::Persistent) -> bool {
         self.unstable.clear();
+        if let Some(frontier) = &self.declarations { self.unstable.insert(frontier.root.addr()); }
         if DELTA {
             self.immutable_delta(root, previous, images, persistent)
         } else {
@@ -719,6 +757,7 @@ impl Objects {
     }
 
     pub(crate) fn end_declaration(&mut self) {
+        self.published.declarations = None;
         self.owned_states.clear();
         self.owned_versions.clear();
         self.clear_memo();
@@ -761,6 +800,14 @@ impl Objects {
     /// [`Objects::copy_immutable`]'s value, of `root`'s type.
     pub(crate) fn copy<C: Core, T: lean_rt::verified::Shape>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref<'_, T>) -> R<Obj<T>> {
         self.copy_immutable(rt, root.erase())?.0.downcast().or_else(trap)
+    }
+
+    pub(crate) fn track_declarations(&mut self, map: Ref<'_>) {
+        if map.is_scalar() || self.published.contains(map) {
+            self.published.declarations = None;
+        } else if self.published.declarations.as_ref().is_none_or(|f| f.root.addr() != map.addr()) {
+            self.published.declarations = Frontier::capture(map, &self.published).map(std::rc::Rc::new);
+        }
     }
 
     /// The converted value, and whether no mutable cell or extension version can introduce local handles.
@@ -912,6 +959,7 @@ impl Objects {
         }
         // Replacing a cell or an extension state can drop its old graph during this walk. The holder keeps
         // values extracted from mutable cells/tasks/promises alive while their addresses identify the conversion.
+        let frontier = self.published.declarations.clone();
         let holder = lean_rt::obj::Holder::default();
         let mut values: FxHashMap<usize, Out> = FxHashMap::default();
         let mut pending: Vec<(usize, Node)> = Vec::new();
@@ -943,6 +991,11 @@ impl Objects {
                             values.insert(key, Out::UnchangedUnstable);
                             continue;
                         }
+                    }
+                    if let Some(f) = &frontier && key == f.root.addr() {
+                        values.insert(key, Out::UnchangedUnstable);
+                        stack.extend(f.mutable.iter().rev().map(|leaf| (leaf.ref_handle(), Ref::scalar(0))));
+                        continue;
                     }
                     if rc.unsigned_abs() != 1 && let Some((_, output)) = self.stable.get(&key) {
                         values.insert(key, Out::DoneStable(output.clone()));
@@ -1234,6 +1287,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_declaration_map_revisits_each_mutable_edge_once() {
+        let cell = Obj::new_cell(Obj::scalar(0));
+        let pending = Obj::pending_task(Obj::scalar(0), 0);
+        let done = Obj::completed_task(cell.clone(), 0);
+        done.borrow().task_mark_result_converted();
+        let mut map = Obj::ctor(0, [done, pending.clone()], 0);
+        for _ in 0..64 {
+            map = Obj::ctor(0, [map.clone(), map, cell.clone()], 0);
+        }
+        let mut objects = Objects::default();
+        objects.track_declarations(map.borrow());
+        let frontier = objects.published.declarations.as_ref().unwrap();
+        assert_eq!(frontier.mutable.len(), 2);
+        assert!(frontier.mutable.iter().any(|o| o.id() == cell.borrow().id()));
+        assert!(frontier.mutable.iter().any(|o| o.id() == pending.borrow().id()));
+        assert!(!objects.published.contains(map.borrow()));
+        assert!(!map.is_exclusive());
+        objects.end_declaration();
+        assert!(map.is_exclusive());
+    }
+
+    #[test]
     fn publication_visits_each_unstable_shared_subtree_once_per_walk() {
         let mut published = Published::default();
         let mut images = super::super::ImageRanges::default();
@@ -1387,7 +1462,29 @@ mod tests {
                 assert_eq!(cell.borrow().cell_context(), ESCAPED_CONTEXT);
                 let value = cell.borrow().cell_contents().unwrap().0.unwrap();
                 assert_eq!(kind_of(value.borrow()).map(|(k, _)| k), Some(K_EXPR));
-                drop((value, third, second, first, graph, cell));
+                drop((value, third, second, first, graph));
+
+                // An unfinished task can acquire a local term after the map
+                // was captured. A ref can also point back into the map.
+                let task = Obj::pending_task(Obj::scalar(0), rt.tasks.owner_id());
+                let map = Obj::ctor(0, [cell.clone(), task.clone()], 0);
+                objects.track_declarations(map.borrow());
+                let ty = rt.elab().m.st().prop();
+                let mvar = rt.elab().m.new_mvar(ty, crate::meta::MKind::Natural);
+                let local = expr(&mut rt.host, mvar);
+                assert!(matches!(task.borrow().task_try_publish_local(local.clone()), lean_rt::obj::TaskLocalPublish::Published));
+                cell.borrow().set_cell(Obj::ctor(0, [map.clone(), local], 0));
+                let wrapped = Obj::ctor(0, [map.clone(), map.clone()], 0);
+                let (kept, immutable) = objects.copy_immutable_indexed(rt, wrapped.borrow()).unwrap();
+                assert!(!immutable);
+                assert!(kept.borrow().same(wrapped.borrow()));
+                let contents = cell.borrow().cell_contents().unwrap().0.unwrap();
+                assert!(contents.borrow().field(0).same(map.borrow()));
+                assert_eq!(contents.borrow().field(1).tag(), tags::MVAR as u8);
+                assert!(task.borrow().task_state().converted);
+                assert_eq!(task.borrow().task_result_owned().unwrap().borrow().tag(), tags::MVAR as u8);
+                cell.borrow().set_cell(Obj::scalar(0));
+                objects.end_declaration();
             });
         }).unwrap().join().unwrap();
     }

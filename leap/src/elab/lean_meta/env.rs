@@ -2151,6 +2151,9 @@ pub(super) fn own_diagnostic_environment<C: Core>(
             Some(previous) => realize::updated_state(rt, current.env.ref_handle(), previous.ref_handle())?.0,
             None => retain_value(rt, current.env.ref_handle())?,
         });
+        // Each message can embed the entire declaration history, both in
+        // its saved reader and again in the resulting MessageData.
+        rt.host.exts.realizations.objects_mut().track_declarations(owned.ref_handle().field(6));
         rt.host.exts.diagnostic_env = Some(DiagnosticEnvironment { input: Some(current.env), owned: owned.clone(), extensions: None });
         owned
     };
@@ -6904,6 +6907,12 @@ fn exts_version(exts: Ref<'_>) -> R<usize> {
         Some(v) => Ok(v.get().index),
         None => trap("extension states that are not the engine's"),
     }
+}
+
+/// Only numbered, writable versions own a table that a later command can change.
+/// The live module and frozen contexts publish their roots at the source.
+pub(super) fn owns_extension_states(ext: Ref<'_>) -> bool {
+    exts_version(ext).is_ok_and(|v| v != 0 && v & realize::FROZEN == 0)
 }
 
 /// The extensions of `indices` whose states environments `env0` and `env` (both borrowed) may read differently, decided
