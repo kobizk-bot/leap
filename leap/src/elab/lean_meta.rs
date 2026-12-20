@@ -4364,18 +4364,64 @@ fn package_root(file: &str, module_name: &str) -> Option<std::path::PathBuf> {
     (norm != root).then_some(root)
 }
 
+/// A diagnostic command may change a global `IO.Ref` before a later
+/// command reads it. The initialized declaration and its field identify
+/// the shared cell in both runtimes. Only the original data travels.
+struct SavedInitRef {
+    function: u32,
+    field: Option<usize>,
+    original: lean_rt::obj::PublishedObj,
+}
+
+impl SavedInitRef {
+    fn restore<C: Core>(self, rt: &mut Rt<MetaHost<C>>, addr: usize) -> Option<()> {
+        if !rt.has_value(self.function) { return None; }
+        let holder = rt.call_objs(self.function, Vec::new()).ok()?;
+        let cell = match self.field {
+            None => holder.borrow(),
+            Some(i) => holder.borrow().field(i),
+        };
+        if cell.addr() != addr || cell.as_any_ref().is_none() { return None; }
+        lean_rt::prims::sys::swap_ref(rt, cell, self.original.into_obj()).ok()?;
+        Some(())
+    }
+}
+
 /// What a module's elaboration did with its `fileName` so far ([`FileNameVerdict`]).
 #[derive(Default)]
 pub(crate) struct FileNameLog {
-    /// The chain of the diagnostic commands that observed it ([`note_file_name_observation`]).
-    digest: blake3::Hasher,
-    /// The top-level command of the last of them.
-    last: Option<usize>,
+    /// Each diagnostic observation contributes its command number and
+    /// digest to the prefix. The owner folds them in command order.
+    entries: Vec<(usize, [u8; 32])>,
     /// Whether it was observed otherwise.
     full: bool,
-    /// The `[init]` declarations' reference cells those commands changed, with their values before: the module's end
-    /// sets them back, so the next module elaborated in the process starts from them as one in a process of its own.
-    changed: rustc_hash::FxHashMap<usize, (Obj, Obj)>,
+    /// The first value of each changed cell, restored at the module boundary.
+    changed: rustc_hash::FxHashMap<usize, SavedInitRef>,
+}
+
+impl FileNameLog {
+    fn accepts(&self, index: usize) -> bool {
+        !self.full && self.entries.last().is_none_or(|(last, _)| *last <= index)
+    }
+
+    fn extend(&mut self, other: Self) {
+        // If a later observation on the owner overtook this command, a
+        // prefix alone cannot attest to the observed order of effects.
+        self.full |= other.full || other.entries.first().is_some_and(|(first, _)| !self.accepts(*first));
+        self.entries.extend(other.entries);
+        for (addr, saved) in other.changed { self.changed.entry(addr).or_insert(saved); }
+    }
+
+    fn verdict(self, observed: bool) -> FileNameVerdict {
+        if self.full || observed { return FileNameVerdict::Full; }
+        let Some(&(last, _)) = self.entries.last() else { return FileNameVerdict::Unobserved };
+        let mut digest = blake3::Hasher::new();
+        for (index, hash) in self.entries {
+            digest.update(&(index as u64).to_le_bytes());
+            digest.update(&hash);
+        }
+        FileNameVerdict::Prefix { last, digest: *digest.finalize().as_bytes() }
+    }
 }
 
 /// How a module's elaboration depends on its `fileName`, the path of its checkout.
@@ -4429,7 +4475,7 @@ fn frontend_lint_commands_addr<C: Core>(rt: &mut Rt<MetaHost<C>>) -> Option<usiz
 /// (`Std.Mutex`), by address, with the declaration's name and the field.
 fn initialized_ref_holders<C: Core>(
     rt: &mut Rt<MetaHost<C>>, cells: &rustc_hash::FxHashSet<usize>,
-) -> rustc_hash::FxHashMap<usize, (String, Option<usize>)> {
+) -> rustc_hash::FxHashMap<usize, (String, u32, Option<usize>)> {
     let fs: Vec<u32> = rt.inits.keys().copied().filter(|&f| rt.has_value(f)).collect();
     let mut best: rustc_hash::FxHashMap<usize, (String, u32, Option<usize>)> = rustc_hash::FxHashMap::default();
     for f in fs {
@@ -4458,7 +4504,7 @@ fn initialized_ref_holders<C: Core>(
             }
         }
     }
-    best.into_iter().map(|(cell, (name, _, field))| (cell, (name, field))).collect()
+    best
 }
 
 /// A watched command observed `fileName`. When it is diagnostic (it leaves the environment, its scopes and the parser
@@ -4476,19 +4522,14 @@ fn note_file_name_observation<C: Core>(
     mod_msgs_mark: super::log::ModuleMessagesMark,
 ) {
     // The end of input's linters run the module's linters and change the environment.
-    if !rt.host.file_name_log.full
-        && !rt.elab().end_of_input
+    if !rt.elab().end_of_input
         && let Some(index) = rt.elab().command.top_level_commands.checked_sub(1)
-        && rt.host.file_name_log.last.is_none_or(|last| last <= index)
+        && rt.host.file_name_log.accepts(index)
         && let Some((digest, changed)) = diagnostic_command_digest(rt, c, r, snap_raw, cmd_obs, mod_msgs_mark)
     {
         let log = &mut rt.host.file_name_log;
-        log.digest.update(&(index as u64).to_le_bytes());
-        log.digest.update(&digest);
-        log.last = Some(index);
-        for (addr, cell, original) in changed {
-            log.changed.entry(addr).or_insert((cell, original));
-        }
+        log.entries.push((index, digest));
+        for (addr, saved) in changed { log.changed.entry(addr).or_insert(saved); }
         rt.set_file_name_observed(false);
     } else {
         rt.host.file_name_log.full = true;
@@ -4496,7 +4537,7 @@ fn note_file_name_observation<C: Core>(
 }
 
 /// The digest of a diagnostic command's messages, counters, changed references and reads, with those references
-/// (address, cell, value before), or `None` when it is not diagnostic.
+/// (address, initialized holder and value before), or `None` when it is not diagnostic.
 fn diagnostic_command_digest<C: Core>(
     rt: &mut Rt<MetaHost<C>>,
     c: &CommandUnchanged<'_>,
@@ -4504,7 +4545,7 @@ fn diagnostic_command_digest<C: Core>(
     snap_raw: &lean_rt::interp::R<Option<Obj<lean_rt::view::Array<lean_rt::views::BaseMessage<lean_rt::views::MessageData>>>>>,
     cmd_obs: &mut lean_rt::prims::io::Observed,
     mod_msgs_mark: super::log::ModuleMessagesMark,
-) -> Option<([u8; 32], Vec<(usize, Obj, Obj)>)> {
+) -> Option<([u8; 32], Vec<(usize, SavedInitRef)>)> {
     let (env1, next, trees, scopes_none) = extract_command_out(r)?;
     let Ok(snap) = snap_raw else { return None };
     let env1 = env1.to_owned();
@@ -4557,15 +4598,18 @@ fn diagnostic_command_digest<C: Core>(
     for (&addr, (ref_obj, original)) in &c.undo.originals {
         let value = ref_obj.borrow().read_ref_cell(false);
         if Some(addr) != lint_commands && !value.borrow().structurally_equal(original.borrow()) {
-            changed.push((addr, ref_obj.clone(), original.clone(), value));
+            changed.push((addr, original.clone(), value));
         }
     }
     let mut h = blake3::Hasher::new_derive_key("leap fileName diagnostic command v1");
     let mut named = Vec::with_capacity(changed.len());
+    let mut saved = Vec::with_capacity(changed.len());
     if !changed.is_empty() {
         let holders = initialized_ref_holders(rt, &changed.iter().map(|(addr, ..)| *addr).collect());
-        for (addr, _, _, value) in &changed {
-            let (name, field) = holders.get(addr)?.clone();
+        for (addr, original, value) in changed {
+            let (name, function, field) = holders.get(&addr)?.clone();
+            let original = lean_rt::obj::PublishedObj::pure(original).ok()?;
+            saved.push((addr, SavedInitRef { function, field, original }));
             let mut vh = blake3::Hasher::new();
             if !value.borrow().plain_digest(&mut vh) {
                 return None;
@@ -4581,7 +4625,6 @@ fn diagnostic_command_digest<C: Core>(
         h.update(&field.map_or(0, |i| i as u64 + 1).to_le_bytes());
         h.update(value);
     }
-    let changed: Vec<(usize, Obj, Obj)> = changed.into_iter().map(|(addr, cell, original, _)| (addr, cell, original)).collect();
     let msg = |h: &mut blake3::Hasher, m: &ComparableMsg| {
         h.update(&[m.severity, u8::from(m.silent), u8::from(m.reported)]);
         for n in [m.line, m.column, m.end.map_or(0, |e| e.0 + 1), m.end.map_or(0, |e| e.1)] {
@@ -4660,7 +4703,7 @@ fn diagnostic_command_digest<C: Core>(
             }
         }
     }
-    Some((*h.finalize().as_bytes(), changed))
+    Some((*h.finalize().as_bytes(), saved))
 }
 
 /// Save `LeapMeta`'s cross-command frontend linter state at a command boundary.
@@ -4920,20 +4963,16 @@ pub fn take_file_name_verdict<C: Core>(e: &mut Elab<C>) -> Option<FileNameVerdic
     let mut meta = Meta::enter(e)?;
     meta.rt.host.file_name_obj = None;
     meta.rt.host.pkg_root = None;
-    let log = std::mem::take(&mut meta.rt.host.file_name_log);
-    meta.rt.without_ref_undo(|rt| {
-        for (cell, original) in log.changed.into_values() {
-            let _ = lean_rt::prims::sys::swap_ref(rt, cell.borrow(), original);
+    let mut log = std::mem::take(&mut meta.rt.host.file_name_log);
+    let restored = meta.rt.without_ref_undo(|rt| {
+        let mut ok = true;
+        for (addr, saved) in log.changed.drain() {
+            ok &= saved.restore(rt, addr).is_some();
         }
+        ok
     });
     let observed = meta.rt.clear_file_name();
-    Some(if observed || log.full {
-        FileNameVerdict::Full
-    } else if let Some(last) = log.last {
-        FileNameVerdict::Prefix { last, digest: *log.digest.finalize().as_bytes() }
-    } else {
-        FileNameVerdict::Unobserved
-    })
+    restored.then(|| log.verdict(observed))
 }
 
 /// Compacted regions exported for a module: its hot `.olean` parts (`Section::Entries`),

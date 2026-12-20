@@ -1374,6 +1374,7 @@ def escapeVal : Nat := 3
             .env("LEAP_BUILD_CACHE", run_cache())
             .env("LAKE_NO_CACHE", "1")
             .env("LEAP_NATIVE", "off")
+            .env("LEAP_TEST_LINT_MODE", "worker")
             .env_remove("LEAP_BUILD_LANES")
             .env_remove("LEAN_PATH")
             .env_remove("LEAP_LEAN_PATH")
@@ -1388,6 +1389,9 @@ def escapeVal : Nat := 3
     let stdout1 = String::from_utf8_lossy(&out1.stdout);
     let stderr1 = String::from_utf8_lossy(&out1.stderr);
     assert!(out1.status.success(), "wt1 build failed:\nstdout:\n{stdout1}\nstderr:\n{stderr1}");
+
+    let log = fs::read_to_string(ws1.join(".lake/leap/build.log")).unwrap();
+    assert!(log.contains("linter worker: App.UseMemo:0"), "the silent write must reach the command worker:\n{log}");
 
     // 2. Fresh worktree wt2-longer verifies Dep.LintedUser's linter and reuses every Dep module, building none.
     let out2 = run_build(&ws2, &["App.Use"]);
