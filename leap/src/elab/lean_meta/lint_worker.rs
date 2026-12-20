@@ -41,7 +41,7 @@ struct Reader {
 }
 
 pub(crate) struct Lane {
-    worker: CommandWorker<Reader>,
+    worker: Option<CommandWorker<Reader>>,
     shared_refs: Arc<lean_rt::interp::SharedRefState>,
 }
 
@@ -236,15 +236,31 @@ impl Lane {
             let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
             layer.rt.set_shared_refs(Arc::clone(&shared_refs), lean_rt::interp::SharedRefRole::Owner);
         }
-        Ok(Self { worker: started, shared_refs })
+        Ok(Self { worker: Some(started), shared_refs })
     }
 
-    pub(crate) fn submit(&self, input: Input, pending: PendingCommandLint) -> Result<Reply> {
+    pub(crate) fn submit(&self, e: &mut Elab<Native>, input: Input, pending: PendingCommandLint) -> Result<Reply> {
+        {
+            let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
+            input.image.register_local_initialized(&mut layer.rt)?;
+        }
         let info = pending.info;
         let frame = pending.frame;
-        let result = self.worker.submit(move |reader| reader.run(input, frame))
+        let result = self.worker.as_ref().expect("live reader").submit(move |reader| reader.run(input, frame))
             .map_err(|reason| format!("linter reader: {reason}"))?;
         Ok(Reply { info, result })
+    }
+}
+
+impl Drop for Lane {
+    fn drop(&mut self) {
+        let mut layer = Meta::<Native>::enter_alone().expect("owner command runtime");
+        let active = layer.rt.tasks.is_active();
+        layer.rt.tasks.set_active(false);
+        self.shared_refs.retire_and_wait();
+        drop(self.worker.take());
+        layer.rt.clear_shared_refs();
+        layer.rt.tasks.set_active(active);
     }
 }
 

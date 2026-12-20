@@ -360,7 +360,6 @@ pub struct MetaHost<C: Core> {
     /// Import initializers completed after startup, in the order their effects became visible.
     initialized_images: std::sync::Arc<Vec<(usize, Vec<u32>)>>,
     initializer_failures: Vec<String>,
-    initializer_foreign_extern: bool,
     /// Imported image functions carrying `Lean.regularInitAttr` (whether already run or still pending).
     imported_regular_inits: rustc_hash::FxHashSet<u32>,
     imported_regular_inits_ready: bool,
@@ -2528,7 +2527,6 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         pending_inits: FxHashMap::default(),
         initialized_images: std::sync::Arc::default(),
         initializer_failures: Vec::new(),
-        initializer_foreign_extern: false,
         imported_regular_inits: rustc_hash::FxHashSet::default(),
         imported_regular_inits_ready: false,
         imported_fns_len: 0,
@@ -2871,9 +2869,7 @@ impl<C: Core> Meta<C> {
             }
             let t = std::time::Instant::now();
             let n = rt.init_order.len();
-            let externs_before = rt.externs_reached.len();
             let failed = rt.run_inits();
-            rt.host.initializer_foreign_extern |= rt.externs_reached.len() != externs_before;
             rt.host.initializer_failures.extend(failed.iter().cloned());
             rt.release_prepared_cache();
             if std::env::var_os("LEAP_TRACE_META").is_some() || crate::cli::is_verbose() {

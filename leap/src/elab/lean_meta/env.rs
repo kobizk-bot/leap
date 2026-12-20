@@ -12514,7 +12514,6 @@ fn run_image_initializers<C: Core>(rt: &mut Rt<H<C>>, image: usize, env: Ref<'_>
     let decls = Obj::<lean_rt::view::Array<lean::Name>>::array_of(inits.iter().map(|&f| rt.fns[f as usize].name().to_owned()));
     let runs = lean_rt::calls::inits_to_run(rt, env.to_owned(), opts, import, decls)?;
     let mut completed = Vec::new();
-    let externs_before = rt.externs_reached.len();
     for (k, f) in inits.into_iter().enumerate() {
         if runs.borrow().get(k).is_none_or(|r| r.unbox() == 0) { continue; }
         if let Err(e) = rt.run_pending_init(f)? {
@@ -12522,7 +12521,6 @@ fn run_image_initializers<C: Core>(rt: &mut Rt<H<C>>, image: usize, env: Ref<'_>
         }
         completed.push(f);
     }
-    rt.host.initializer_foreign_extern |= rt.externs_reached.len() != externs_before;
     std::sync::Arc::make_mut(&mut rt.host.initialized_images).push((image, completed));
     Ok(Ok(()))
 }

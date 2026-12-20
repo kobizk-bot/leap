@@ -4152,6 +4152,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     if stop_after.is_some() {
         return first_error.unwrap_or(Status::Failed { stage: "verify", command: None, line: None, kind: None, reason: "the module ends before the command to stop after".into() });
     }
+    drop(lints);
     let meta0 = meta_instructions();
     let workers0 = (crate::instr::background(), crate::instr::tools());
     let i0 = crate::instr::raw();
@@ -4459,7 +4460,7 @@ impl LintResults {
                     self.unavailable = true;
                 } else {
                     let lane = self.lane.as_ref().expect("a running reader");
-                    match lane.submit(input, lint.clone()) {
+                    match lane.submit(e, input, lint.clone()) {
                         Ok(reply) => {
                             if self.trace {
                                 eprintln!("linter worker: {}:{}", e.m.st.names.display(e.module), report.cmd_idx);

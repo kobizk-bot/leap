@@ -764,7 +764,6 @@ impl Image {
     pub(in crate::elab::lean_meta) fn capture(rt: &mut Runtime, roots: &Roots) -> Result<Self> {
         let imports = rt.imported_function_count();
         let declarations = rt.local_decls();
-        rt.register_local_initialized(&declarations)?;
         let refused = declarations.refused().iter().map(|&(id, _)| id).collect();
         let module = rt.elab().module;
         let header = rt.host.exts.headers.get(&module.0).map(|h| (h.header.addr(), module));
@@ -790,6 +789,10 @@ impl Image {
             imports, modules: exts.artifacts.module_names.clone(), epochs: exts.epochs.clone(),
             revision: lean_meta::record_revision(), declarations, term_kinds, side, frozen, resources: writer.resources, values,
         })
+    }
+
+    pub(in crate::elab::lean_meta) fn register_local_initialized(&self, rt: &mut Runtime) -> Result<()> {
+        rt.register_local_initialized(&self.declarations)
     }
 
     pub(in crate::elab::lean_meta) fn install(self, rt: &mut Runtime) -> Result<Vec<Obj>> {
