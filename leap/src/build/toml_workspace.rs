@@ -13,9 +13,6 @@ use serde_json::value::RawValue;
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
-
-static PKG_CFG_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Result of attempting native `lakefile.toml` workspace resolution.
 pub enum NativeTomlResult {
@@ -1538,19 +1535,10 @@ fn pkg_config_search_dirs() -> Vec<PathBuf> {
 }
 
 fn write_pkg_config_entry(dir: &Path, key: &str, entry: &LeanPkgCacheEntry) -> std::io::Result<()> {
-    std::fs::create_dir_all(dir)?;
     let bytes = serde_json::to_vec(entry).map_err(std::io::Error::other)?;
-    let final_path = dir.join(format!("{key}.json"));
-    let seq = PKG_CFG_TMP_SEQ.fetch_add(1, AtomicOrdering::Relaxed);
-    let tmp_path = dir.join(format!(".{key}.{}.{seq}.tmp", std::process::id()));
-    std::fs::write(&tmp_path, &bytes)?;
-    match std::fs::rename(&tmp_path, &final_path) {
-        Ok(()) => Ok(()),
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp_path);
-            if final_path.is_file() { Ok(()) } else { Err(e) }
-        }
-    }
+    let path = dir.join(format!("{key}.json"));
+    crate::cli::write_atomic(&path, &bytes)
+        .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))
 }
 
 /// Write a pre-evaluated bundled `lakefile.lean` package config entry (with no extra env/file dependencies)
@@ -2569,7 +2557,7 @@ mod tests {
         let leftovers: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .filter_map(Result::ok)
-            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .filter(|e| e.path() != final_path)
             .collect();
         assert!(leftovers.is_empty(), "leftover tmp files: {leftovers:?}");
         let _ = std::fs::remove_dir_all(&dir);

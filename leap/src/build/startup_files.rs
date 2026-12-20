@@ -424,10 +424,7 @@ fn try_prefetch_file(list: &Path) -> bool {
 
 /// Atomically write `files` to `path` via a per-PID temporary file and rename.
 fn write_list(path: &Path, files: &[Listed]) {
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-    if std::fs::write(&tmp, to_text(files)).is_ok() {
-        let _ = std::fs::rename(&tmp, path);
-    }
+    let _ = crate::cli::write_atomic(path, to_text(files).as_bytes());
 }
 
 /// A release file is identified by its relative name and size. The toolchain hash covers all artifact hashes.
@@ -482,8 +479,7 @@ pub(crate) fn bundle(base: &Path, out: &Path, key: crate::artifact::Hash, captur
             bundled.push(Bundled { path, size: meta.len(), ranges: vec![(0, meta.len())] });
         }
     }
-    std::fs::write(out.join(BUNDLE), bincode::serialize(&(key, bundled)).expect("serialize startup ranges"))
-        .expect("write startup ranges");
+    crate::cli::write_output(&out.join(BUNDLE), bincode::serialize(&(key, bundled)).expect("serialize startup ranges"));
 }
 
 /// Only read the release's own files. Installations can relocate the toolchain separately from the executable.

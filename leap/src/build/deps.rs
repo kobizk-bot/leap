@@ -8,7 +8,6 @@
 //! visibility and import graph, and their kernel sections.
 use super::module_data::ModuleData;
 use crate::artifact::{Artifact, Hash, Header, Section};
-use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 /// The set's file of the toolchain's builtin parser state, as a parser export's first line has it (`ParseExport.lean`):
@@ -44,12 +43,6 @@ pub struct DependencySet {
 
 const READERS_LOCK: &str = ".readers.lock";
 const UPDATE_LOCK: &str = ".update.lock";
-
-static DEPS_TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-fn deps_unique_suffix() -> String {
-    format!("{}-{}", std::process::id(), DEPS_TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
-}
 
 /// A lock on one of a set's lock files, released when its owner drops it. The lock belongs to the file's open
 /// description, which a forked child shares: a lane the build forks without exec, or any child between fork and exec.
@@ -282,21 +275,8 @@ fn try_read_set_index(path: &Path, toolchain: &Hash, manifest_hash: &Hash, expec
 }
 
 fn try_write_set_index(path: &Path, idx: &SetIndex) -> bool {
-    let Some(parent) = path.parent() else { return false };
-    if std::fs::create_dir_all(parent).is_err() {
-        return false;
-    }
     let Ok(bytes) = bincode::serialize(idx) else { return false };
-    let staging = path.with_extension(format!("bin.tmp.{}", deps_unique_suffix()));
-    if std::fs::write(&staging, &bytes).is_err() {
-        let _ = std::fs::remove_file(&staging);
-        return false;
-    }
-    if std::fs::rename(&staging, path).is_err() {
-        let _ = std::fs::remove_file(&staging);
-        return false;
-    }
-    true
+    crate::cli::write_atomic(path, &bytes).is_ok()
 }
 
 static TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -575,46 +555,6 @@ impl DependencySet {
         }).collect()).collect()
     }
 
-    /// The dependencies' export and elaboration data under `dir` (`export/`, `meta/`) in build order, as the snapshot
-    /// reads them: each module's constants section as `k.bin` and its records section as `k.jsonl`, with
-    /// `modules.txt`, `imports.txt`, `visibility.jsonl` (each module's visibility, from its module data) and
-    /// `head.jsonl`.
-    pub fn view(&self, dir: &Path) -> (PathBuf, PathBuf) {
-        let (e, m) = (dir.join("export"), dir.join("meta"));
-        for d in [&e, &m] {
-            let _ = std::fs::remove_dir_all(d);
-            std::fs::create_dir_all(d).expect("create");
-        }
-        fn section(a: &Artifact, s: Section) -> &[u8] { a.section(s).unwrap_or_else(|err| panic!("{}: {err}", a.header.module)) }
-        let mut visibility = BufWriter::new(std::fs::File::create(e.join("visibility.jsonl")).expect("create dependency visibility"));
-        for (k, module) in self.modules.iter().enumerate() {
-            let a = &module.open_whole();
-            std::fs::write(e.join(format!("{k}.bin")), section(a, Section::Constants)).expect("write constants");
-            std::fs::write(m.join(format!("{k}.jsonl")), section(a, Section::Records)).expect("write records");
-            let data: serde_json::Value = crate::json::from_slice_deep(section(a, Section::Module)).expect("module data");
-            writeln!(visibility, "{}", data["visibility"]).expect("write dependency visibility");
-        }
-        visibility.flush().expect("write dependency visibility");
-        let modules: String = self.names().map(|n| format!("{n}\n")).collect();
-        for d in [&e, &m] {
-            std::fs::write(d.join("modules.txt"), &modules).expect("write");
-        }
-        let imports: String = self.imports().iter()
-            .map(|is| is.iter().map(|(j, f)| format!("{j}{f}")).collect::<Vec<_>>().join(" ") + "\n").collect();
-        std::fs::write(e.join("imports.txt"), imports).expect("write");
-        std::fs::write(e.join("export-format"), format!("leap-artifact-{}\n", crate::artifact::hex(&crate::artifact::toolchain()))).expect("write export format");
-        let lossy = self.lossy_modules();
-        if !lossy.is_empty() {
-            std::fs::write(e.join(LOSSY_MODULES), lossy.join("\n") + "\n").expect("write lossy modules");
-        }
-        let renaming = self.renaming(&mut crate::name::Names::new());
-        let head = std::fs::read_to_string(self.dir.join("head.jsonl")).expect("the set's head.jsonl");
-        let head: String = head.lines().filter(|l| !l.is_empty())
-            .map(|l| renaming.apply(crate::json::from_str_deep(l).expect("a head.jsonl record")).to_string() + "\n").collect();
-        std::fs::write(m.join("head.jsonl"), head).expect("write head.jsonl");
-        (e, m)
-    }
-
     /// What a build takes of each module's data (its artifact's module section) besides its parser entries, in build
     /// order.
     pub(crate) fn module_data(&self) -> Vec<SetModuleData> {
@@ -741,10 +681,9 @@ impl DependencySet {
         layers: Option<Layers>,
     ) -> Result<(), String> {
         // Written in a unique sibling staging directory and renamed into place, so a set exists only complete.
-        let cleanup = crate::cli::TempPath::new(sibling_temp(dir, "tmp"));
+        let cleanup = stage_set(dir, head)?;
         let staging = cleanup.path();
         let artifacts = staging.join("artifacts");
-        std::fs::create_dir_all(&artifacts).map_err(|e| format!("{}: {e}", artifacts.display()))?;
         let mut manifest = String::new();
         let mut links: Vec<(PathBuf, Hash)> = Vec::with_capacity(base.modules.len() + modules.len());
         for a in &base.modules {
@@ -763,17 +702,12 @@ impl DependencySet {
             link_artifact(from, &crate::artifact::path(&artifacts, hash))
         })?;
 
-        let copy = |from: &Path, name: &str| {
-            let to = staging.join(name);
-            std::fs::copy(from, &to).map_err(|e| format!("copy {} to {}: {e}", from.display(), to.display()))
-        };
+        let parser = staging.join(BUILTIN_PARSER);
+        std::fs::copy(base.dir.join(BUILTIN_PARSER), &parser).map_err(|e| format!("{}: {e}", parser.display()))?;
         let write = |name: &str, data: String| {
             let path = staging.join(name);
             std::fs::write(&path, data).map_err(|e| format!("{}: {e}", path.display()))
         };
-        copy(head, "head.jsonl")?;
-        copy(&base.dir.join(BUILTIN_PARSER), BUILTIN_PARSER)?;
-        write("format", format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain())))?;
         if let Some(layers) = layers {
             write(LAYERS, layers.text())?;
         }
@@ -880,9 +814,7 @@ impl DependencySet {
             if std::fs::read(&dest).ok().as_deref() == Some(bytes) {
                 return;
             }
-            let staging = dir.join(format!("{name}.tmp-{}", deps_unique_suffix()));
-            std::fs::write(&staging, bytes).unwrap_or_else(|e| panic!("{}: {e}", staging.display()));
-            std::fs::rename(&staging, &dest).unwrap_or_else(|e| panic!("{}: {e}", dest.display()));
+            crate::cli::write_output(&dest, bytes);
         };
         let stand_in_text = if total >= 16 {
             // Reuse cached `(header, directory)` metadata from the previous valid `set-index.bin` when enough
@@ -958,7 +890,7 @@ impl DependencySet {
             match std::fs::remove_file(dir.join(LOSSY_MODULES)) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => panic!("{}: {e}", dir.join(LOSSY_MODULES).display()),
+                Err(e) => crate::cli::fail(&format!("{}: {e}", dir.join(LOSSY_MODULES).display())),
             }
         }
         replace(STAND_IN_MODULES, stand_in_text.as_bytes());
@@ -967,11 +899,13 @@ impl DependencySet {
         // deadlock and preserves zero-cost hard-linked artifacts for concurrent LSP workers / CLI readers).
         if let Some(_readers_ex) = lock_set_file(dir, READERS_LOCK, true, true) {
             let stale: Vec<&PathBuf> = present.iter().filter(|p| !named.contains(*p)).collect();
-            super::par::map(&stale, |p| match std::fs::remove_file(p) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => panic!("{}: {e}", p.display()),
-            });
+            for result in super::par::map(&stale, |p| match std::fs::remove_file(p) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(format!("{}: {e}", p.display())),
+            }) {
+                result.unwrap_or_else(|e| crate::cli::fail(&e));
+            }
         }
     }
 }
@@ -1009,7 +943,8 @@ fn link_artifact(from: &Path, to: &Path) -> Result<(), String> {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && to.is_file() => Ok(()),
         Err(e) if matches!(e.kind(), std::io::ErrorKind::CrossesDevices | std::io::ErrorKind::PermissionDenied) => {
-            std::fs::copy(from, to).map(|_| ())
+            // An update trusts existing artifact names. Never leave a short copy under the final hash.
+            crate::cli::copy_atomic(from, to)
         }
         Err(e) => Err(e),
     }.map_err(|e| format!("place {} at {}: {e}", from.display(), to.display()))
@@ -1112,20 +1047,32 @@ fn format_lossy_modules(base: &DependencySet, extra_lossy: &[String]) -> Option<
     Some(lossy.join("\n") + "\n")
 }
 
+/// Start a dependency set beside its destination. Keep the staging guard until publication.
+fn stage_set(set: &Path, head: &Path) -> Result<crate::cli::TempPath, String> {
+    let staging = crate::cli::TempPath::new(sibling_temp(set, "tmp"));
+    let artifacts = staging.path().join("artifacts");
+    std::fs::create_dir_all(&artifacts).map_err(|e| format!("{}: {e}", artifacts.display()))?;
+    let to = staging.path().join("head.jsonl");
+    std::fs::copy(head, &to).map_err(|e| format!("copy {} to {}: {e}", head.display(), to.display()))?;
+    let format = staging.path().join("format");
+    std::fs::write(&format, format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain())))
+        .map_err(|e| format!("{}: {e}", format.display()))?;
+    Ok(staging)
+}
+
 /// `deps-empty HEAD PARSE SET`: the empty dependency set SET, of a build whose modules import nothing outside it (Lean
 /// core's first), with HEAD as its `head.jsonl` and the builtin state of the parser export PARSE.
 pub fn empty(head: &Path, parse: &Path, set: &Path) {
-    let staging = sibling_temp(set, "tmp");
-    std::fs::create_dir_all(staging.join("artifacts")).expect("create the dependency set");
-    std::fs::write(staging.join("modules.txt"), "").expect("write the dependency set's modules.txt");
-    std::fs::copy(head, staging.join("head.jsonl")).expect("copy head.jsonl");
-    let export = std::fs::read_to_string(parse).unwrap_or_else(|e| panic!("{}: {e}", parse.display()));
-    let builtin = export.lines().next().filter(|l| l.starts_with(r#"{"builtin":"#)).unwrap_or_else(|| panic!("{}: no builtin state", parse.display()));
-    std::fs::write(staging.join(BUILTIN_PARSER), format!("{builtin}\n")).expect("write the builtin parser state");
-    std::fs::write(staging.join("format"), format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()))).expect("write the dependency set's format");
+    let export = std::fs::read_to_string(parse).unwrap_or_else(|e| crate::cli::fail(&format!("{}: {e}", parse.display())));
+    let builtin = export.lines().next().filter(|l| l.starts_with(r#"{"builtin":"#))
+        .unwrap_or_else(|| crate::cli::fail(&format!("{}: no builtin state", parse.display())));
+    let staging = stage_set(set, head).unwrap_or_else(|e| crate::cli::fail(&e));
+    crate::cli::write_output(&staging.path().join("modules.txt"), "");
+    crate::cli::write_output(&staging.path().join(BUILTIN_PARSER), format!("{builtin}\n"));
     let empty_hash = *blake3::hash(b"").as_bytes();
-    std::fs::write(staging.join(STAND_IN_MODULES), format!("{}\n", crate::artifact::hex(&empty_hash))).expect("write the dependency set's stand-in modules");
-    publish_complete_dir(&staging, set, DependencySet::is_complete).unwrap_or_else(|e| panic!("{}: {e}", set.display()));
+    crate::cli::write_output(&staging.path().join(STAND_IN_MODULES), format!("{}\n", crate::artifact::hex(&empty_hash)));
+    publish_complete_dir(staging.path(), set, DependencySet::is_complete)
+        .unwrap_or_else(|e| crate::cli::fail(&format!("{}: {e}", set.display())));
 }
 
 /// Per-module metadata recorded for a cached workspace-prefix dependency set (`ws-sets/`).
@@ -1169,13 +1116,7 @@ impl WsSetMeta {
         let mut bytes = Vec::with_capacity(WS_SET_META_MAGIC.len() + body.len());
         bytes.extend_from_slice(WS_SET_META_MAGIC);
         bytes.extend_from_slice(&body);
-        let tmp = dir.join(format!("{WS_SET_META_FILE}.tmp.{}", deps_unique_suffix()));
-        std::fs::write(&tmp, &bytes)?;
-        if let Err(e) = std::fs::rename(&tmp, dir.join(WS_SET_META_FILE)) {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e);
-        }
-        Ok(())
+        crate::cli::write_atomic(&dir.join(WS_SET_META_FILE), &bytes)
     }
 }
 

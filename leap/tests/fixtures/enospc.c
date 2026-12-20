@@ -51,14 +51,41 @@ static int full(const char *path) {
     return 1;
 }
 
-ssize_t write(int fd, const void *buf, size_t count) {
+// Exercise the cross-filesystem copy on a single filesystem. Fail after creating the destination.
+static int bundle_artifact(const char *path) {
+    const char *target = getenv("FULL_PATH");
+    return target && !strcmp(target, "bundle-copy") && strstr(path, "/lsp-server/")
+        && strstr(path, "/set.tmp.") && strstr(path, "/artifacts/") && strstr(path, ".oleap");
+}
+
+int link(const char *from, const char *to) {
+    if (bundle_artifact(to)) {
+        errno = EXDEV;
+        return -1;
+    }
+    return syscall(SYS_link, from, to);
+}
+
+static int full_fd(int fd) {
     char link[64], path[4096];
     snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
     ssize_t n = readlink(link, path, sizeof path - 1);
-    if (n > 0) {
-        path[n] = 0;
-        if (full(path)) return -1;
+    if (n <= 0) return 0;
+    path[n] = 0;
+    if (bundle_artifact(path)) {
+        errno = ENOSPC;
+        return 1;
     }
+    return full(path);
+}
+
+ssize_t copy_file_range(int src, off64_t *from, int dst, off64_t *to, size_t count, unsigned flags) {
+    if (full_fd(dst)) return -1;
+    return syscall(SYS_copy_file_range, src, from, dst, to, count, flags);
+}
+
+ssize_t write(int fd, const void *buf, size_t count) {
+    if (full_fd(fd)) return -1;
     return syscall(SYS_write, fd, buf, count);
 }
 
