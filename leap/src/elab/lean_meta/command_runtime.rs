@@ -1,7 +1,10 @@
 //! A command worker's Lean runtime, linked to the command thread's initialized imports.
 #![forbid(unsafe_code)]
 use super::{IMPORTS, Meta, MetaHost, env, lend};
-use crate::elab::Elab;
+use crate::elab::{Elab, command_worker::{CommandWorker, Ticket}};
+use crate::meta::realize::{EnvironmentReader, PublishedEnvironment};
+use lean_rt::obj::{Obj, Ref};
+use super::options;
 use crate::meta::Meta as NativeMeta;
 use lean_rt::images::Images;
 use lean_rt::interp::{InitializedConstants, SharedImports, Trap};
@@ -106,6 +109,130 @@ impl Observations {
         if self.file_name { rt.set_file_name_observed(true); }
         // Shared imports give externs the same function numbers.
         rt.externs_reached.extend(self.externs);
+    }
+}
+
+struct File {
+    module: crate::name::Name,
+    module_file: bool,
+    source: Option<Source>,
+    text: std::sync::Arc<str>,
+    lines: Vec<u32>,
+    project_options: Vec<(String, String)>,
+    setup: Option<String>,
+    kinds: crate::elab::Kinds,
+}
+
+struct Reader {
+    file: File,
+    engine: EnvironmentReader,
+}
+
+pub(crate) struct Lane(CommandWorker<Reader>);
+
+
+/// All roots of one job are walked together so a shared node gets one
+/// binding, including when it occurs in both a message and a declaration.
+pub(super) struct Version {
+    environment: PublishedEnvironment,
+    image: env::reader::Image,
+    observe: bool,
+}
+
+impl Version {
+    pub(super) fn capture(
+        rt: &mut lean_rt::interp::Rt<MetaHost<NativeMeta>>,
+        frozen: Ref<'_>,
+        roots: &env::reader::Roots,
+    ) -> Result<Self, String> {
+        let image = env::reader::Image::capture(rt, roots)?;
+        let environment = env::reader::publish_environment(rt, frozen)?;
+        Ok(Self { environment, image, observe: rt.io.is_observing_active() })
+    }
+}
+
+/// Every job reports the effects observed while evaluating its version,
+/// including jobs whose Lean computation failed.
+pub(super) struct Reply<T>(Ticket<(Observations, Result<T, String>)>);
+
+impl<T> Reply<T> {
+    pub(super) fn ready(&mut self) -> bool { self.0.ready() }
+
+    pub(super) fn finish(self, e: &mut Elab<NativeMeta>) -> Result<T, String> {
+        let (observations, result) = self.0.wait()?;
+        let mut layer = Meta::<NativeMeta>::enter(e).ok_or("no command runtime")?;
+        observations.merge(&mut layer.rt);
+        result
+    }
+}
+
+impl Lane {
+    pub(crate) fn start(e: &mut Elab<NativeMeta>) -> Result<Self, String> {
+        let runtime = CommandRuntime::capture(e)?;
+        let (source, setup) = {
+            let layer = Meta::<NativeMeta>::enter(e).ok_or("no command runtime")?;
+            (Source::capture(&layer.rt)?, layer.rt.host.file_setup.as_ref().map(|(s, _)| s.clone()))
+        };
+        let file = File {
+            module: e.module, module_file: e.module_file,
+            source: Some(source), text: e.file_text.clone(), lines: e.file_lines.clone(),
+            project_options: e.project_options.clone(), setup, kinds: e.k.clone(),
+        };
+        CommandWorker::start_native(runtime, move || Reader {
+            file, engine: Default::default(),
+        }).map(Self)
+    }
+
+    pub(super) fn submit<T: Send + 'static>(
+        &self,
+        input: Version,
+        work: impl FnOnce(&mut Elab<NativeMeta>, Vec<Obj>) -> Result<T, String> + Send + 'static,
+    ) -> Result<Reply<T>, String> {
+        self.0.submit(move |reader| reader.run(input, work)).map(Reply)
+    }
+}
+
+impl Reader {
+    fn run<T>(
+        &mut self,
+        input: Version,
+        work: impl FnOnce(&mut Elab<NativeMeta>, Vec<Obj>) -> Result<T, String>,
+    ) -> (Observations, Result<T, String>) {
+        let mut e = Elab::with_kinds(self.engine.enter(input.environment), self.file.kinds.clone());
+        let f = &mut self.file;
+        e.module = f.module;
+        e.module_file = f.module_file;
+        e.in_file = true;
+        e.file_text = f.text.clone();
+        std::mem::swap(&mut e.file_lines, &mut f.lines);
+        std::mem::swap(&mut e.project_options, &mut f.project_options);
+        let run = || -> Result<T, String> {
+            let values = {
+                let mut layer = Meta::<NativeMeta>::enter(&mut e).ok_or("no command runtime")?;
+                if let Some(source) = f.source.take() {
+                    source.install(&mut layer.rt)?;
+                    if let Some(s) = &f.setup {
+                        options::prepare_import(&mut layer.rt, s).map_err(|Trap(t)| t)?;
+                    }
+                }
+                if input.observe { layer.rt.io.start_observing(None); }
+                input.image.install(&mut layer.rt)?
+            };
+            work(&mut e, values)
+        };
+        let output = run();
+        let observations = {
+            let mut layer = Meta::<NativeMeta>::enter(&mut e).expect("reader runtime");
+            // The producer can still own the same trees. A sweep on each
+            // side would see the other runtime holding the final reference.
+            layer.rt.host.frozen_mctxs.clear();
+            Observations::take(&mut layer.rt)
+        };
+        std::mem::swap(&mut e.file_lines, &mut f.lines);
+        std::mem::swap(&mut e.project_options, &mut f.project_options);
+        super::forget_terms::<NativeMeta>();
+        self.engine.release(e.m);
+        (observations, output)
     }
 }
 

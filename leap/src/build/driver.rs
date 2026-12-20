@@ -4264,7 +4264,7 @@ fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crat
     entries
 }
 
-use crate::elab::lean_meta::lint_worker;
+use crate::elab::lean_meta::{Lane, lint_worker};
 
 enum LintTarget {
     Owner,
@@ -4316,7 +4316,7 @@ impl CommandReport {
 struct LintResults {
     admission: super::completion::LintAdmission,
     trace: bool,
-    lane: Option<lint_worker::Lane>,
+    lane: Option<Lane>,
     running: std::collections::VecDeque<RunningLint>,
 }
 
@@ -4380,10 +4380,10 @@ impl LintResults {
                 self.finish_one(e, first_error)?;
             }
             if self.lane.is_none() {
-                self.lane = Some(lint_worker::Lane::start(e).map_err(|reason| report.failure(reason))?);
+                self.lane = Some(Lane::start(e).map_err(|reason| report.failure(reason))?);
             }
             let lane = self.lane.as_ref().expect("a running reader");
-            let reply = lane.submit(input, lint).map_err(|reason| report.failure(reason))?;
+            let reply = input.submit(lane, lint).map_err(|reason| report.failure(reason))?;
             if self.trace {
                 eprintln!("linter worker: {}:{}", e.m.st.names.display(e.module), report.cmd_idx);
             }
