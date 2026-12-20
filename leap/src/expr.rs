@@ -160,7 +160,6 @@ impl Node {
         }
     }
     #[inline]
-    #[inline(always)]
     pub fn view(&self) -> E { NodeFields::view(self) }
 }
 
@@ -198,7 +197,6 @@ trait NodeFields {
     }
 
     #[inline]
-    #[inline(always)]
     fn view(&self) -> E {
         let bi = || BI::of_code((self.tag() >> 8) as u8);
         match self.tag() & 0xff {
