@@ -3435,6 +3435,12 @@ pub fn scope_exposes<H: Host>(rt: &mut Rt<H>, s: Obj<CommandScope>) -> R<bool> {
     rt.call_stub(570, (s, ))
 }
 
+/// `Lean.NameSet.ofArray : Array Lean.Name → Lean.NameSet`
+#[inline(always)]
+pub fn name_set_of_array<H: Host>(rt: &mut Rt<H>, l: Ref<'_, Array<Name>>) -> R<Obj<TreeImpl<Name, Any>>> {
+    rt.call_stub(571, (l, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -4008,4 +4014,5 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Std.DTreeMap.Internal.Impl.Const.get?._at_.Lean.NameMap.find?.spec_0._redArg", Sig { params: &[<Ref<'static, TreeImpl<Name, Any>> as Param>::PASS, <Ref<'static, Name> as Param>::PASS], result: <Obj<Opt<Any>> as Param>::PASS }),
     ("_private.Lean.Environment.0.Lean.EnvExtension.getStateImpl._redArg", Sig { params: &[<Ref<'static, Any> as Param>::PASS, <Ref<'static, EnvExtension<Any>> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("Leap.scopeExposes", Sig { params: &[<Obj<CommandScope> as Param>::PASS], result: <bool as Param>::PASS }),
+    ("Lean.NameSet.ofArray", Sig { params: &[<Ref<'static, Array<Name>> as Param>::PASS], result: <Obj<TreeImpl<Name, Any>> as Param>::PASS }),
 ];
