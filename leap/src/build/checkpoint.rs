@@ -186,8 +186,8 @@ impl Stripe {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn restore_prefetched(&self, cx: &mut Cx, k: usize, module: &str, hash: &crate::artifact::Hash, prefetched: PrefetchedArtifact, from_user_cache: bool, defer_kernel: bool, warm_zygote: bool, allow_repack: bool) -> Option<Option<crate::artifact::Hash>> {
-        let ([ingest, kernel, rest], repacked) = install_prefetched_artifact(cx, k, module, hash, prefetched, true, from_user_cache, defer_kernel, warm_zygote, allow_repack)?;
+    fn restore_prefetched(&self, cx: &mut Cx, k: usize, module: &str, hash: &crate::artifact::Hash, prefetched: PrefetchedArtifact, from_user_cache: bool, defer_kernel: bool, warmup: RestoreWarmup, allow_repack: bool) -> Option<Option<crate::artifact::Hash>> {
+        let ([ingest, kernel, rest], repacked) = install_prefetched_artifact(cx, k, module, hash, prefetched, true, from_user_cache, defer_kernel, warmup, allow_repack)?;
         let [n, i, kn, r] = self.restores.get();
         self.restores.set([n + 1, i + ingest, kn + kernel, r + rest]);
         Some(repacked)
@@ -214,7 +214,7 @@ pub(super) fn restore_lsp_prefetched(
     prefetched: PrefetchedArtifact,
     mut timings: Option<&mut RestoreTimings>,
 ) -> Option<[u64; 3]> {
-    install_prefetched_artifact_timed(cx, k, module, hash, prefetched, true, false, false, false, false, true, timings.as_deref_mut()).map(|(c, _)| c)
+    install_prefetched_artifact_timed(cx, k, module, hash, prefetched, true, false, false, RestoreWarmup::None, false, true, timings.as_deref_mut()).map(|(c, _)| c)
 }
 
 /// Like [`restore_artifact`], reading the artifact from `store` and optionally skipping section verification or
@@ -240,6 +240,24 @@ pub(super) fn restore_artifact_from_cache_with_repack(
     allow_repack: bool,
 ) -> Option<([u64; 3], Option<crate::artifact::Hash>)> {
     restore_artifact_with_trust(cx, cache_store, k, module, hash, Verify::Alloc, true, true, false, true, allow_repack)
+}
+
+/// Only fresh lane results need a shared view of their imports. Bulk cache replay
+/// prepares parser and module caches without building a view for each hit.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RestoreWarmup {
+    None,
+    Caches,
+    Source,
+}
+
+impl RestoreWarmup {
+    fn for_install(warm_zygote: bool, from_user_cache: bool, row: &Value) -> Self {
+        // A repacked hit lives in the build's own store but still has its cache row.
+        if !warm_zygote { Self::None }
+        else if from_user_cache || row["cached"] == true { Self::Caches }
+        else { Self::Source }
+    }
 }
 
 pub(super) struct PrefetchedArtifact {
@@ -372,7 +390,8 @@ fn restore_artifact_with_trust(
     allow_repack: bool,
 ) -> Option<([u64; 3], Option<crate::artifact::Hash>)> {
     let prefetched = prefetch_artifact(store, module, hash, verify);
-    install_prefetched_artifact(cx, k, module, hash, prefetched, load_entries, from_user_cache, defer_kernel, warm_zygote, allow_repack)
+    let warmup = if warm_zygote { RestoreWarmup::Caches } else { RestoreWarmup::None };
+    install_prefetched_artifact(cx, k, module, hash, prefetched, load_entries, from_user_cache, defer_kernel, warmup, allow_repack)
 }
 
 fn flush_deferred_kernel_in(meta: &mut crate::meta::Meta, artifacts: &super::artifacts::Artifacts) {
@@ -408,10 +427,10 @@ fn install_prefetched_artifact(
     load_entries: bool,
     from_user_cache: bool,
     defer_kernel: bool,
-    warm_zygote: bool,
+    warmup: RestoreWarmup,
     allow_repack: bool,
 ) -> Option<([u64; 3], Option<crate::artifact::Hash>)> {
-    install_prefetched_artifact_timed(cx, k, module, hash, prefetched, load_entries, from_user_cache, defer_kernel, warm_zygote, allow_repack, false, None)
+    install_prefetched_artifact_timed(cx, k, module, hash, prefetched, load_entries, from_user_cache, defer_kernel, warmup, allow_repack, false, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -424,7 +443,7 @@ fn install_prefetched_artifact_timed(
     load_entries: bool,
     from_user_cache: bool,
     defer_kernel: bool,
-    warm_zygote: bool,
+    warmup: RestoreWarmup,
     allow_repack: bool,
     pipeline_kernel: bool,
     mut timings: Option<&mut RestoreTimings>,
@@ -460,8 +479,12 @@ fn install_prefetched_artifact_timed(
         return None;
     }
     let t0 = crate::instr::count_with_workers();
-    if !super::recovery::in_lane() {
-        super::driver::enter_module_restore(cx, module, false);
+    if is_zygote {
+        let share = warmup == RestoreWarmup::Source && !is_stand_in;
+        super::driver::enter_module_restore(cx, module, share);
+        if share {
+            super::driver::enter_module_lean_meta(cx);
+        }
     } else {
         super::driver::enter_module(cx, module);
     }
@@ -811,7 +834,7 @@ fn install_prefetched_artifact_timed(
         t.records_ns += t3_w.elapsed().as_nanos();
     }
     if load_entries && !super::recovery::in_lane() {
-        if warm_zygote {
+        if warmup != RestoreWarmup::None {
             let warmed = cx.e.lean_meta_warm_module_keyed_decodes(module);
             if warmed {
                 cx.e.m.root_kernels.close();
@@ -1095,7 +1118,8 @@ impl Stripe {
         assert_eq!(row["module"], m.as_str(), "checkpoint at build index {k}");
         let imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
         if !imports().all(|j| held.present[j]) { return (Install::Left, None); }
-        let Some(repacked) = self.restore_prefetched(cx, k, m, hash, prefetched, from_user_cache, defer_kernel, warm_zygote, allow_repack) else { return (Install::Stale, None); };
+        let warmup = RestoreWarmup::for_install(warm_zygote, from_user_cache, row);
+        let Some(repacked) = self.restore_prefetched(cx, k, m, hash, prefetched, from_user_cache, defer_kernel, warmup, allow_repack) else { return (Install::Stale, None); };
         (Self::finish_install(cx, layout, k, m, row, held), repacked)
     }
 
@@ -6939,6 +6963,18 @@ fn publish_kernel_image_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_fresh_parallel_installs_prepare_import_views() {
+        use RestoreWarmup as Warm;
+        let fresh = serde_json::json!({"module":"A","status":"built"});
+        let hit = serde_json::json!({"module":"A","status":"built","cached":true});
+        assert!(Warm::for_install(true, false, &fresh) == Warm::Source);
+        assert!(Warm::for_install(true, true, &fresh) == Warm::Caches);
+        assert!(Warm::for_install(true, false, &hit) == Warm::Caches);
+        assert!(Warm::for_install(false, false, &fresh) == Warm::None);
+        assert!(Warm::for_install(false, true, &hit) == Warm::None);
+    }
+
     #[test]
     fn replay_keeps_import_digests_and_only_visible_partial_axioms() {
         use crate::kernel::worker::{Component, SectionAt};
