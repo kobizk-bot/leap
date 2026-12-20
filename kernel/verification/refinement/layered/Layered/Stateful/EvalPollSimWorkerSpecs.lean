@@ -3401,7 +3401,7 @@ private theorem Worker.Engine.eval_leaf (own : Option InputId) (t : term.Terms) 
 private theorem worker_checked_head_const (own : Option InputId) (t : term.Terms) (ev : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t ev) (en : nbe.Engine)
     (n : U32) (levels : nbe.List) (cls : nbe.Class)
-    (calls : ∀ i : Fin 150, In i → Core pureSignature (Out i))
+    (calls : ∀ i : Fin 149, In i → Core pureSignature (Out i))
     (ih : ∀ i y, CoreSpec (workerSpec own t ev c i y) (calls i y))
     (q : Cursor pureSignature) (out : Out Engine.checked_head_type.index) (rest : Cursor pureSignature)
     (run : (Engine.checked_head_type.member (en, .Const n levels cls)).evalWith calls
@@ -3434,7 +3434,7 @@ private theorem worker_checked_head_const (own : Option InputId) (t : term.Terms
 private theorem worker_checked_head_proj (own : Option InputId) (t : term.Terms) (ev : env.Environment)
     (c : synthetic.Context) (en : nbe.Engine)
     (n i : U32) (s : nbe.V)
-    (calls : ∀ i : Fin 150, In i → Core pureSignature (Out i))
+    (calls : ∀ i : Fin 149, In i → Core pureSignature (Out i))
     (ih : ∀ i y, CoreSpec (workerSpec own t ev c i y) (calls i y))
     (q : Cursor pureSignature) (out : Out Engine.checked_head_type.index) (rest : Cursor pureSignature)
     (run : (Engine.checked_head_type.member (en, .Proj n i s)).evalWith calls
