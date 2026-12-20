@@ -18,8 +18,8 @@ ROUNDS = 4
 # Use a noise floor for elapsed time and validation’s limits for memory.
 BOUNDS = {"wall": (10, 50), "memory": LIMITS["memory"]}
 # The most one arm's four values of a metric may vary (largest over smallest) on a steady runner, beyond the metric's
-# floor (BOUNDS). A runner that varies more (one run several times slower than the others) measures again once, and
-# when it varies more again the comparison is inconclusive: a runner's fault, not the change's.
+# floor (BOUNDS). A comparison that finds a regression on a runner that varied more (one run several times slower than
+# the others) measures its four pairs again once, and the second set is judged.
 SPREAD = {"wall": 1.5, "memory": 1.25}
 
 
@@ -107,70 +107,65 @@ def metrics(samples):
             yield case, metric, a, b, hits, failed
 
 
+def suspects(samples):
+    """The regressions SAMPLES finds where an arm varied more than SPREAD, each described: the set to measure again."""
+    unstable = {}
+    for case, metric, arm, low, high in unsteady(samples):
+        unstable.setdefault((case, metric), (arm, low, high))
+    return [describe(case, metric, *unstable[case, metric]) for case, metric, *_, failed in metrics(samples)
+            if failed and (case, metric) in unstable]
+
+
 def describe(case, metric, arm, low, high):
     unit, scale = ("ms", 1) if metric == "wall" else ("MiB", MIB)
     return f"{case} {metric} of {arm} varied {low/scale:.0f}–{high/scale:.0f} {unit} ({high / low:.1f}×)"
 
 
 def report(samples, base, merge):
-    """The summary table and, by (case, metric), its regressions (steady ones) and its inconclusive comparisons."""
+    """The summary table and its regressions."""
     lines = ["## Leap build performance", "",
              f"Base `{base[:12]}` and merge `{merge[:12]}` on one runner, four alternating pairs after an unscored one.",
              "", "Scenario | Metric | Base median | PR median | Change | Over limit | Result",
              "---|---|---:|---:|---:|---:|---"]
-    unstable = {}
-    for case, metric, arm, low, high in unsteady(samples):
-        unstable.setdefault((case, metric), (arm, low, high))
-    errors, inconclusive = [], []
+    unstable = {(case, metric) for case, metric, *_ in unsteady(samples)}
+    errors = []
     for case, metric, a, b, hits, failed in metrics(samples):
         percent, floor = BOUNDS[metric]
         unit, scale = ("ms", 1) if metric == "wall" else ("MiB", MIB)
         delta = f"{(b / a - 1) * 100:+.1f}%"
+        result = "Regression" if failed else "Pass"
         if (case, metric) in unstable:
-            result = "Inconclusive"
-            inconclusive.append(describe(case, metric, *unstable[case, metric]))
-        elif failed:
-            result = "Regression"
+            result += " (the runner varied)"
+        if failed:
             errors.append(f"{case} {metric} grew from {a/scale:.1f} to {b/scale:.1f} {unit} ({delta}). "
                           f"Exceeded both {percent}% and {floor/scale:g} {unit} in {hits} pairs.")
-        else:
-            result = "Pass"
         lines.append(f"{case} | {metric} ({unit}) | {a/scale:.1f} | {b/scale:.1f} | {delta} | {hits}/{ROUNDS} | {result}")
     lines += ["", "An edit changes Root.lean and rebuilds the executable. Warm repeats the same command unchanged. "
               "A first edit pair runs unscored: the first edit after the setup build is the slowest in both arms.",
               "", "Memory is the peak memory charged to the build's own cgroup (memory.peak): anonymous and shared memory, "
               "the file pages it first touches and kernel memory, exact.",
-              "", f"An arm whose values of a metric vary more than {SPREAD['wall']}× (wall) or {SPREAD['memory']}× "
-              "(memory) over its rounds, and by more than the metric's floor, measures its four pairs again once; a metric "
-              "that still varies that much is inconclusive, the runner's fault.",
+              "", f"A comparison that finds a regression where an arm varied more than {SPREAD['wall']}× (wall) or "
+              f"{SPREAD['memory']}× (memory) over its rounds, and by more than the metric's floor, measures its four pairs "
+              "again once, and the second set is judged.",
               "", "A regression must exceed both limits in the medians and at least three pairs. "
               f"Wall time uses {BOUNDS['wall'][0]}% and {BOUNDS['wall'][1]} ms. "
               f"Memory uses {BOUNDS['memory'][0]}% and {BOUNDS['memory'][1] / MIB:g} MiB.",
               "", "<details><summary>Raw pairs (ms and bytes)</summary>", "", "```json",
               json.dumps(samples, indent=2), "```", "</details>"]
-    return "\n".join(lines), errors, inconclusive
+    return "\n".join(lines), errors
 
 
 def judge(out, base, merge):
     samples = json.loads((out / "samples.json").read_text())
-    summary, errors, inconclusive = report(samples, base, merge)
+    summary, errors = report(samples, base, merge)
     (out / "summary.md").write_text(summary)
     print(summary, flush=True)
     smoke = (out / "smoke-passed").is_file()
-    unstable = {(case, metric) for case, metric, *_ in unsteady(samples)}
-    # With a regression, the steady regressions alone; otherwise every metric.
+    # With a regression, the regressions alone; otherwise every metric.
     changes = "".join(f" · {case} {metric} {(b / a - 1) * 100:+.1f}%" for case, metric, a, b, _, failed in metrics(samples)
-                      if not errors or (failed and (case, metric) not in unstable))
-    # A failed smoke or a steady regression fails; what remains uncertain is the runner's (error); the reason first,
-    # as a status keeps only its first 140 characters.
-    if not smoke:
-        state, detail = "failure", "Smoke failed" + changes
-    elif errors:
-        state, detail = "failure", "Smoke passed" + changes
-    elif inconclusive:
-        state, detail = "error", f"Inconclusive, the runner varied: {inconclusive[0]} · Smoke passed"
-    else:
-        state, detail = "success", "Smoke passed" + changes
+                      if failed or not errors)
+    state = "success" if smoke and not errors else "failure"
+    detail = ("Smoke passed" if smoke else "Smoke failed") + changes
     (out / "status.json").write_text(json.dumps({"state": state, "description": detail}))
 
 
@@ -184,9 +179,9 @@ def run(tmp, out):
     # The first edit after the setup build is the slowest in both arms: one unscored pair first.
     rounds(tmp, trees, 2 * ROUNDS, 1)
     results = rounds(tmp, trees, 0, ROUNDS)
-    unstable = list(unsteady(results))
-    if unstable:
-        print("Measuring again, the runner varied too much: " + "; ".join(describe(*u) for u in unstable), flush=True)
+    suspect = suspects(results)
+    if suspect:
+        print("Measuring again, a regression where the runner varied too much: " + "; ".join(suspect), flush=True)
         (out / "discarded.json").write_text(json.dumps(results))
         results = rounds(tmp, trees, ROUNDS, ROUNDS)
     (out / "samples.json").write_text(json.dumps(results))
