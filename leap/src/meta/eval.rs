@@ -428,36 +428,67 @@ impl Meta {
 
     /// Evaluate `s` in closure form and extract field `i` if it reduces to a constructor or literal.
     fn eval_project_val(&mut self, s: Val, i: u32, unfold: bool, proj_trans: Option<T>) -> R<Option<Val>> {
+        if self.hb.timeout == Some(super::Timeout::RecDepth) {
+            return Ok(None);
+        }
         let old_t = self.transparency;
         if let Some(t) = proj_trans {
             self.transparency = t;
         }
         let res = (|| -> R<Option<Val>> {
-            if unfold && s.is_closed() && !self.opts.diagnostics && (self.can_unfold_custom.is_none() || self.at_matcher) {
+            let can_cache = unfold && !self.opts.diagnostics && (self.can_unfold_custom.is_none() || self.at_matcher);
+            let bits = if can_cache { self.whnf_cache_bits() } else { 0 };
+            let variant = bits != 0 || self.can_unfold_custom.is_some();
+            if can_cache && s.is_closed() {
                 self.sync_reducibility();
-                let bits = self.whnf_cache_bits();
-                if !self.st.has_mvar(s.e) {
+                let no_mvar = !self.st.has_mvar(s.e);
+                if no_mvar {
                     if let Some(&cached) = self.caches.whnf.get(&(s.e, self.transparency, bits)) {
                         return Ok(self.project_core(cached, i)?.map(Val::closed));
                     }
-                } else if bits == 0 && self.can_unfold_custom.is_none() {
+                }
+                if !variant {
                     let memo_key = s.e.0 as u64 | (self.transparency as u64) << 32;
                     if let Some((r, state)) = self.whnf_memo.get(memo_key) && state == self.state_id() {
+                        self.whnf_let_mvar |= no_mvar;
+                        self.infer_dep_mvar |= no_mvar;
                         return Ok(self.project_core(Expr(r), i)?.map(Val::closed));
                     }
                 }
             }
-            let out = self.eval_loop(s, Spine::new(), s.is_closed().then_some(s.e), unfold)?;
+            let outer_let_mvar = std::mem::replace(&mut self.whnf_let_mvar, false);
+            let out = self.eval_loop(s, Spine::new(), s.is_closed().then_some(s.e), unfold);
+            let let_mvar = self.whnf_let_mvar;
+            self.whnf_let_mvar |= outer_let_mvar;
+            self.infer_dep_mvar |= let_mvar;
+            let out = out?;
+            // Match stock `whnfCore`'s `.proj` (`whnf c` / `whnfAtMostI c`) by caching reduced
+            // projection targets in `caches.whnf` / `whnf_memo` so repeated projections reuse them
+            // instead of re-reducing from scratch and inflating recursion depth.
+            if can_cache && !self.whnf_aborted() && (
+                (s.is_closed() && out.orig != Some(s.e))
+                || (!s.is_closed() && matches!(out.kind, WhnfKind::Unfolded(_) | WhnfKind::Nat))
+            ) {
+                let key = if s.is_closed() { s.e } else { self.quote_val(s) };
+                if self.st.ex.lbr(key) == 0 {
+                    let r = self.quote_val_spine(out.val, &out.spine, out.orig);
+                    self.sync_reducibility();
+                    if !self.st.has_mvar(key) && !let_mvar {
+                        self.caches.whnf.insert((key, self.transparency, bits), r);
+                    } else if !variant {
+                        let memo_key = key.0 as u64 | (self.transparency as u64) << 32;
+                        self.whnf_memo.put(memo_key, (r.0, self.state_id()));
+                    }
+                    return Ok(self.project_core(r, i)?.map(Val::closed));
+                }
+            }
             if let Some(v) = self.eval_extract_ctor_field(&out, i) {
                 return Ok(Some(v));
             }
-            match self.st.get(out.val.e) {
-                E::Nat(_) | E::BigNat(_) | E::Str(_) if out.spine.is_empty() => {
-                    let ctor = self.to_ctor_if_lit(out.val.e)?;
-                    Ok(self.project_core(ctor, i)?.map(Val::closed))
-                }
-                _ => Ok(None),
+            if out.spine.is_empty() && out.val.is_closed() {
+                return Ok(self.project_core(out.val.e, i)?.map(Val::closed));
             }
+            Ok(None)
         })();
         self.transparency = old_t;
         res
@@ -473,6 +504,14 @@ impl Meta {
     ) -> R<EvalOut> {
         let mut unfolds: u32 = 0;
         let mut head_reduced = false;
+        let can_cache_sunfold = unfold && !self.opts.diagnostics && (self.can_unfold_custom.is_none() || self.at_matcher);
+        let cache_bits = if can_cache_sunfold { self.whnf_cache_bits() } else { 0 };
+        let outer_let_mvar = if can_cache_sunfold {
+            Some(std::mem::replace(&mut self.whnf_let_mvar, false))
+        } else {
+            None
+        };
+        let mut sunfold_trail: SmallVec<[Expr; 16]> = SmallVec::new();
         let res = (|| -> R<EvalOut> {
             loop {
                 match self.st.get(val.e) {
@@ -791,6 +830,13 @@ impl Meta {
                             }
                             let cur_e = self.quote_val_spine(val, &spine, orig);
                             let kind = if unfolds > 0 { WhnfKind::Unfolded(unfolds) } else { WhnfKind::Core };
+                            if can_cache_sunfold && unfolds > 0 && !self.st.has_mvar(cur_e) && self.st.ex.lbr(cur_e) == 0 {
+                                self.sync_reducibility();
+                                if let Some(&cached) = self.caches.whnf.get(&(cur_e, self.transparency, cache_bits)) {
+                                    return Ok(EvalOut { val: Val::closed(cached), spine: Spine::new(), orig: Some(cached), kind });
+                                }
+                                sunfold_trail.push(cur_e);
+                            }
                             let Some(r) = self.unfold_definition(cur_e)? else {
                                 return Ok(EvalOut { val: Val::closed(cur_e), spine: Spine::new(), orig: Some(cur_e), kind });
                             };
@@ -887,7 +933,24 @@ impl Meta {
             Ok(EvalOut { val, spine, orig, kind })
         })();
         self.recursion_depth.current -= unfolds;
-        res
+        let let_mvar = if let Some(outer) = outer_let_mvar {
+            let lm = self.whnf_let_mvar;
+            self.whnf_let_mvar |= outer;
+            self.infer_dep_mvar |= lm;
+            lm
+        } else {
+            true
+        };
+        let mut out = res?;
+        if !sunfold_trail.is_empty() && !let_mvar && !self.whnf_aborted() {
+            let r = self.quote_val_spine(out.val, &out.spine, out.orig);
+            self.sync_reducibility();
+            for ce in sunfold_trail {
+                self.caches.whnf.insert((ce, self.transparency, cache_bits), r);
+            }
+            out = EvalOut { val: Val::closed(r), spine: Spine::new(), orig: Some(r), kind: out.kind };
+        }
+        Ok(out)
     }
 
     /// Evaluate `e` to weak head normal form using the explicit-substitution closure machine.
