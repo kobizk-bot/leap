@@ -2181,21 +2181,6 @@ impl<'a> Ref<'a> {
             Some((ch, args))
         }
     }
-    /// Promote a pure node in postorder. Its immediate children have already
-    /// been promoted. A positive count means this thread owns all references.
-    #[inline]
-    pub(crate) fn share_after_children(self) {
-        let Some(h) = self.header() else { return };
-        let rc = h.rc.load(Ordering::Relaxed);
-        if rc <= 0 { return; }
-        match self.graph_node() {
-            GraphNode::Compound(cs) if cs.iter().all(|c| c.is_scalar() || c.ref_count() <= 0) => {}
-            GraphNode::Leaf => {}
-            _ => return self.mark_mt(),
-        }
-        h.rc.store(-rc, Ordering::Relaxed);
-    }
-
     /// What the value is in a single tag dispatch, returning a compound's child slice directly.
     #[inline(always)]
     pub fn graph_node(self) -> GraphNode<'a> {

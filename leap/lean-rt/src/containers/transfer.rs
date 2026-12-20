@@ -7,6 +7,21 @@
 use super::SendObjs;
 use crate::obj::{GraphNode, Obj, ObjKind, Ref, SpanLookup};
 use rustc_hash::FxHashMap;
+use std::sync::atomic::Ordering;
+
+/// Complete the postorder visit of an immutable node. A positive count
+/// belongs exclusively to this thread. All object edges already have
+/// atomic counts or are persistent. Task, thunk, and host bindings take
+/// a different path, including every ancestor up to a root.
+#[inline(always)]
+fn share_after_children(o: Ref<'_>) {
+    let h = o.header().expect("heap node");
+    let rc = h.rc.load(Ordering::Relaxed);
+    if rc <= 0 { return; }
+    debug_assert!(matches!(o.graph_node(), GraphNode::Compound(_) | GraphNode::Leaf));
+    debug_assert!(o.children_slice().iter().all(|c| c.is_scalar() || c.ref_count() <= 0));
+    h.rc.store(-rc, Ordering::Relaxed);
+}
 
 /// What a particular host knows about a node, in addition to the heap shape.
 /// Strings, numbers and other plain leaves have no bindings.
@@ -200,7 +215,7 @@ impl<H> Heap<H> {
                 if o.is_scalar() { continue; }
                 let graph = o.graph_node();
                 if matches!(graph, GraphNode::Leaf) {
-                    o.share_after_children();
+                    share_after_children(o);
                     visited += 1;
                     continue;
                 }
@@ -238,7 +253,7 @@ impl<H> Heap<H> {
                             }
                             _ => match graph {
                                 GraphNode::Compound(fields) => {
-                                    if fields.is_empty() { o.share_after_children(); continue; }
+                                    if fields.is_empty() { share_after_children(o); continue; }
                                     Finish::Compound { fields, edges, visited }
                                 }
                                 GraphNode::Task => {
@@ -290,7 +305,7 @@ impl<H> Heap<H> {
                     Finish::Task(value) => Binding::Task(values.index(value)),
                     Finish::Compound { edges: before, visited: start, .. } if edges == before => {
                         if tracked { values.indexed.insert(addr, Value::VERIFIED); }
-                        o.share_after_children();
+                        share_after_children(o);
                         // Small immutable siblings are already shared verbatim.
                         // A large subtree is worth indexing to skip its validation.
                         if VERSION && visited - indexed_through.max(start) >= 64 && !o.same(roots[0]) {
@@ -336,7 +351,7 @@ impl<H> Heap<H> {
         // Every shared root is an immutable image object, a checked external,
         // or a value whose entire subtree was verified. Every path to a
         // runtime-owned leaf is a binding.
-        for value in &values.shared { if value.borrow().ref_count() > 0 { value.mark_mt(); } }
+        debug_assert!(values.shared.iter().all(|v| v.borrow().ref_count() <= 0));
         Ok((Self { shared: SendObjs(values.shared), handles, bindings, fields, scalars, roots }, parts, selected))
     }
 
@@ -415,6 +430,33 @@ mod tests {
             assert_eq!(p.tag(), 3);
             assert_eq!(p.scalar_field::<u64>(2, 0), 0x1234_5678);
         }).join().unwrap();
+    }
+
+    #[test]
+    fn sharing_a_subtree_promotes_every_edge_below_a_rebound_parent() {
+        let leaf = Obj::string("shared").erase();
+        let closure = Obj::closure_of(42, 2, vec![leaf.clone()]);
+        let array = Obj::array([closure, Obj::scalar(12)].into_iter());
+        let child = Obj::ctor(1, [array], 0);
+        let owner = Obj::ctor(0, [child, Obj::external_word(120, 0)], 0);
+        let heap = Heap::publish(&[owner.borrow()], |o| Ok(
+            if o.external_word().is_some() { Access::Handle(3) } else { Access::Inspect }
+        )).unwrap();
+        assert_eq!(owner.borrow().ref_count(), 1);
+        let mut next = owner.borrow().field(0);
+        for _ in 0..3 {
+            assert!(next.ref_count() < 0);
+            next = next.children_slice()[0];
+        }
+        assert!(next.same(leaf.borrow()) && next.ref_count() < 0);
+        let t = std::thread::spawn(move || {
+            let opened = heap.open(73, |&i, _| Ok(Obj::scalar(i))).unwrap();
+            let root = opened[0].borrow();
+            assert_eq!(root.field(1).unbox(), 3);
+            assert!(root.field(0).field(0).array_get(0).ref_count() < 0);
+        });
+        drop((owner, leaf));
+        t.join().unwrap();
     }
 
     #[test]
