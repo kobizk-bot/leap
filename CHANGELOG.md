@@ -14,6 +14,7 @@
 - Incremental builds cut startup CPU overhead across dependency-set index loading, import image construction, and one-shot module initializers (#299).
 - Warm incremental builds skip redundant background startup prefetch reads when files are already resident in the page cache and reduce elaboration overlay and immutability-walk overhead (#305).
 - Incremental builds speed up CLI cache lookups with a flat binary file-stamp cache, settled source-digest caching, and typed index reads (#312).
+- Incremental builds cut CLI manifest hashing/hex-decoding overhead and startup image-entry, prepared-cache, and native-range lookup overhead.
 
 ## 4.36-0.12
 
