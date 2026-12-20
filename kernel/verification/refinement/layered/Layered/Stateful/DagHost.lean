@@ -89,7 +89,7 @@ theorem m6LeaveState_pool_props {st post : Leap.Statement.MultiProcess.HostState
   | newRoot _ | thaw _ _ =>
     simp only [Leap.Statement.MultiProcess.leaveState] at h; split at h <;> cases h
     exact ⟨Nat.le_refl _, fun hlt => hlt, fun _ _ _ => rfl⟩
-  | nameNativeModule _ _ _ | enterRootView _ _ _ _ _ | rollbackModuleArtifact _ _ =>
+  | nameNativeModule _ _ _ | registerUnexposedDefs _ _ _ | enterRootView _ _ _ _ _ _ _ | rollbackModuleArtifact _ _ =>
     simp only [Leap.Statement.MultiProcess.leaveState, Option.some.injEq] at h; cases h
     exact ⟨Nat.le_refl _, fun hlt => hlt, fun _ _ _ => rfl⟩
   | beginModuleArtifact _ _ =>

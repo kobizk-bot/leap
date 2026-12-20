@@ -238,6 +238,7 @@ def SameHead (W : World) : CHead → CHead → Prop
   | .const n₁ us₁ c₁, .const n₂ us₂ c₂ =>
       n₁ = n₂ ∧ us₁ = us₂ ∧ W.ClassFits n₁ c₁ ∧ W.ClassFits n₁ c₂
   | .proj o₁ f₁ r₁, .proj o₂ f₂ r₂ => o₁ = o₂ ∧ f₁ = f₂ ∧ r₁ = r₂
+  | .stuck f₁, .stuck f₂ => f₁ = f₂
   | _, _ => False
 
 def IsPi : CVal → Prop | .pi .. | .lamType .. => True | _ => False
@@ -298,6 +299,7 @@ def ProjStuck (W : World) (s : CVal) (n : Std.U32) (i : Nat) : Prop :=
         ∀ n' p f, d.kind = .Constructor n' p f → n' ≠ n ∨ args.length ≠ p.val + f.val ∨ f.val ≤ i
   | .neutral _ _ => True
   | .str _ => True
+  | .sort _ | .pi .. | .lam .. | .nat _ => True
   | _ => False
 
 /-- Structure eta typing grade at pin `9f5a5d8b4d`: `.full` when the major head is a projection,
@@ -446,8 +448,8 @@ inductive Derives (W : World) : Ctx → Form → Prop
   /- Application and flat spines -/
   | beta {Δ d σ b a r} : Derives W Δ (.eval (σ.push a) b r) →
       Derives W Δ (.apply (.lam d σ b) a r)
-  | succLit {Δ n us k} : W.known.nat_succ = some n →
-      Derives W Δ (.apply (.neutral (.const n us .Constructor) []) (.nat k) (.nat (k + 1)))
+  | stuckApp {Δ f a} : StuckHead f →
+      Derives W Δ (.apply f a (.neutral (.stuck f) [a]))
   | neutralApp {Δ h args a} : NeutralApplication W h args a →
       Derives W Δ (.apply (.neutral h args) a (.neutral h (args ++ [a])))
   | applySpineNil {Δ f} : Derives W Δ (.applySpine f [] f)
@@ -503,6 +505,14 @@ inductive Derives (W : World) : Ctx → Form → Prop
       Derives W Δ (.whnf recv recv') → Derives W Δ (.project recv' owner field g) →
       Derives W Δ (.applySpine g args r) →
       Derives W Δ (.step (.neutral (.proj owner field recv) args) r)
+  | stepSucc {Δ s us c a k d ind p f} :
+      W.known.nat_succ = some s →
+      W.ClassIs s .Constructor →
+      W.decl s = some d →
+      d.kind = .Constructor ind p f →
+      W.known.nat = some ind →
+      Derives W Δ (.asNat a k) →
+      Derives W Δ (.step (.neutral (.const s us c) [a]) (.nat (k + 1)))
   | stepNative {Δ n us a b op x y r} : W.ClassIs n .Definition → W.natOp n = some op →
       W.authorized n → Derives W Δ (.asNat a x) → Derives W Δ (.asNat b y) →
       NativeResult W op x y r →
@@ -676,6 +686,10 @@ inductive Derives (W : World) : Ctx → Form → Prop
       (dir = true → Derives W Δ (.conv sx sy)) → (dir = false → Derives W Δ (.conv sy sx)) →
       Derives W Δ (.spines (.proj n i sx) xs ys) →
       Derives W Δ (.conv (.neutral (.proj n i sx) xs) (.neutral (.proj n i sy) ys))
+  | convStuck {Δ fx fy xs ys dir} :
+      (dir = true → Derives W Δ (.conv fx fy)) → (dir = false → Derives W Δ (.conv fy fx)) →
+      Derives W Δ (.spines (.stuck fx) xs ys) →
+      Derives W Δ (.conv (.neutral (.stuck fx) xs) (.neutral (.stuck fy) ys))
   | convStrEq {Δ e₁ e₂ s} : W.node e₁ = some (.Str s) → W.node e₂ = some (.Str s) →
       Derives W Δ (.conv (.str e₁) (.str e₂))
   | convNatZero {Δ x y} : NatZeroV W x → NatZeroV W y → Derives W Δ (.conv x y)
@@ -839,6 +853,9 @@ inductive Derives (W : World) : Ctx → Form → Prop
   | headProj {Δ g owner field recv st τ} :
       Derives W Δ (.vtype g recv st) → Derives W Δ (.projType g recv st owner field τ) →
       Derives W Δ (.headTy g (.proj owner field recv) τ)
+  | headStuck {Δ g f τ} :
+      Derives W Δ (.vtype g f τ) →
+      Derives W Δ (.headTy g (.stuck f) τ)
   /- Source inference (`inferConst` `.full` gated on `Δ.unsafe_ = false → d.Safe`; `inferNat` uses `ReservedSafe`) -/
   | inferBound {Δ g σ e i v τ} : W.node e = some (.Bound i) → σ.cell i.val = some v →
       Derives W Δ (.vtype .io v τ) → Derives W Δ (.infer g σ e τ)
@@ -1058,7 +1075,7 @@ theorem Derives.mono_locals {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ 
   | letE h1 _ _ ih1 ih2 => intro _ hE; exact .letE h1 (ih1 hE) (ih2 hE)
   | proj h1 _ _ ih1 ih2 => intro _ hE; exact .proj h1 (ih1 hE) (ih2 hE)
   | beta _ ih => intro _ hE; exact .beta (ih hE)
-  | succLit h1 => intro _ _; exact .succLit h1
+  | stuckApp h1 => intro _ _; exact .stuckApp h1
   | neutralApp h1 => intro _ _; exact .neutralApp h1
   | applySpineNil => intro _ _; exact .applySpineNil
   | applySpineCons _ _ ih1 ih2 => intro _ hE; exact .applySpineCons (ih1 hE) (ih2 hE)
@@ -1080,6 +1097,7 @@ theorem Derives.mono_locals {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ 
   | whnfStep _ _ ih1 ih2 => intro _ hE; exact .whnfStep (ih1 hE) (ih2 hE)
   | stepLocal _ _ h3 ih1 ih2 => intro _ hE; exact .stepLocal (ih1 hE) (ih2 hE) (hE _ _ h3)
   | stepProj _ _ _ ih1 ih2 ih3 => intro _ hE; exact .stepProj (ih1 hE) (ih2 hE) (ih3 hE)
+  | stepSucc h1 h2 h3 h4 h5 _ ih => intro _ hE; exact .stepSucc h1 h2 h3 h4 h5 (ih hE)
   | stepNative h1 h2 h3 _ _ h6 ih1 ih2 => intro _ hE; exact .stepNative h1 h2 h3 (ih1 hE) (ih2 hE) h6
   | stepDelta h1 h2 h3 h4 h5 _ _ ih1 ih2 => intro _ hE; exact .stepDelta h1 h2 h3 h4 h5 (ih1 hE) (ih2 hE)
   | stepIota h1 h2 h3 h4 _ _ _ _ h9 h10 h11 h12 h13 _ h15 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 =>
@@ -1137,6 +1155,8 @@ theorem Derives.mono_locals {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ 
   | convNeutral h1 _ ih => intro _ hE; exact .convNeutral h1 (ih hE)
   | convProj _ _ _ ih1 ih2 ih3 =>
     intro _ hE; exact .convProj (fun hd => ih1 hd hE) (fun hd => ih2 hd hE) (ih3 hE)
+  | convStuck _ _ _ ih1 ih2 ih3 =>
+    intro _ hE; exact .convStuck (fun hd => ih1 hd hE) (fun hd => ih2 hd hE) (ih3 hE)
   | convStrEq h1 h2 => intro _ _; exact .convStrEq h1 h2
   | convNatZero h1 h2 => intro _ _; exact .convNatZero h1 h2
   | convNatPred h1 h2 _ _ ih1 ih2 =>
@@ -1206,6 +1226,7 @@ theorem Derives.mono_locals {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ 
   | headLoc => intro _ _; exact .headLoc
   | headConst h1 h2 h3 _ ih => intro _ hE; exact .headConst h1 h2 h3 (ih hE)
   | headProj _ _ ih1 ih2 => intro _ hE; exact .headProj (ih1 hE) (ih2 hE)
+  | headStuck _ ih => intro _ hE; exact .headStuck (ih hE)
   | inferBound h1 h2 _ ih => intro _ hE; exact .inferBound h1 h2 (ih hE)
   | inferFree h1 h2 h3 => intro _ hE; exact .inferFree h1 (hE _ _ h2) h3
   | inferSort h1 h2 h3 => intro _ _; exact .inferSort h1 h2 h3

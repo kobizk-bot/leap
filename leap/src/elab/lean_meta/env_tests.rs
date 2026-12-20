@@ -913,7 +913,7 @@ fn contains_imported_fast_path_respects_exporting_extra_and_async_realized() {
             assert_eq!(call_contains(rt, &env_priv, &missing_name, 1), 0);
 
             // Imported constants stay fast hits even when `async_realized` is non-empty and `skipRealize = true`.
-            rt.elab().async_realized.insert(local_id);
+            rt.elab().command.async_realized.insert(local_id);
             assert_eq!(call_contains(rt, &env_priv, &nat_name, 1), 1);
             assert_eq!(call_contains(rt, &env_pub, &nat_name, 1), 1);
             // Non-imported constant in `async_realized` (not in `branch_realized`) must return 0 when `skipRealize = true`.

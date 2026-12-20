@@ -453,6 +453,7 @@ derive_source_key Kernel.nbe.Engine.neutral_apply_head
 derive_source_key Kernel.nbe.Engine.neutral_apply_slice_inner
 derive_source_key Kernel.nbe.Engine.neutral_apply_slice_scratch
 derive_source_key Kernel.nbe.Engine.neutral_apply_slice
+derive_source_key Kernel.nbe.Engine.apply_stuck
 derive_source_key Kernel.nbe.Engine.fail_depth_limit
 derive_source_key Kernel.nbe.Engine.take_failure
 derive_source_key Kernel.nbe.Engine.extend_inner_loop
@@ -895,6 +896,156 @@ derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.nat_constructor
 derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.fast_key_env_slow
 derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.fast_key_env_inline
 derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.levels_eq
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.check_proj_opaque
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.same_head
+private theorem evalWith_ite_body {p : Prop} [Decidable p]
+    {In : Unit → Type} {cc : ∀ i : Unit, In i → Core pureSignature (Bool × nbe.Engine)}
+    {a b : MBody pureSignature Unit In (fun _ => Bool × nbe.Engine) (Bool × nbe.Engine)}
+    {q rest : Cursor pureSignature} {out : Bool × nbe.Engine}
+    (h : (if p then a else b).evalWith cc (if p then a else b).entry q = Result.ok (out, rest)) :
+    (p ∧ a.evalWith cc a.entry q = Result.ok (out, rest)) ∨
+    (¬ p ∧ b.evalWith cc b.entry q = Result.ok (out, rest)) := by
+  by_cases hp : p
+  · left
+    generalize hm : (if p then a else b) = m at h
+    simp only [hp, ↓reduceIte] at hm; subst hm
+    exact ⟨hp, h⟩
+  · right
+    generalize hm : (if p then a else b) = m at h
+    simp only [hp, ↓reduceIte] at hm; subst hm
+    exact ⟨hp, h⟩
+
+private theorem same_opaque_atom_body_key
+    {In : Unit → Type} {en0 : nbe.Engine} {v6 v8 : nbe.Val} {x y : nbe.V}
+    {cc : ∀ i : Unit, In i → Core pureSignature (Bool × nbe.Engine)}
+    {mkArg : nbe.V → nbe.V → In ()}
+    {key : nbe.Known} {q rest : Cursor pureSignature} {out : Bool × nbe.Engine}
+    (hen : en0.s.verdict_known = key)
+    (hrec : ∀ sx sy, cc () (mkArg sx sy) q = Result.ok (out, rest) → out.2.s.verdict_known = key)
+    (run :
+      let m : MBody pureSignature Unit In (fun _ => Bool × nbe.Engine) (Bool × nbe.Engine) :=
+        let retF : MBody pureSignature Unit In (fun _ => Bool × nbe.Engine) (Bool × nbe.Engine) :=
+          MBody.lift (Result.ok (false, en0))
+        nbe.Val.rec
+          (fun hdx i6 =>
+            nbe.Val.rec
+              (fun hdy i7 =>
+                nbe.Head.rec
+                  (fun _ _ => retF) (fun _ => retF)
+                  (fun nx ix sx =>
+                    if i6.bv = 0#32 then
+                      nbe.Head.rec
+                        (fun _ _ => retF) (fun _ => retF)
+                        (fun ny iy sy =>
+                          if i7.bv = 0#32 then
+                            if nx = ny then
+                              if ix = iy then MBody.call () (mkArg sx sy)
+                              else retF
+                            else retF
+                          else retF)
+                        (fun _ => retF) (fun _ _ _ => retF) hdy
+                    else retF)
+                  (fun _ => retF)
+                  (fun _ _ cx =>
+                    if i6.bv = 0#32 then
+                      nbe.Head.rec
+                        (fun _ _ => retF) (fun _ => retF) (fun _ _ _ => retF) (fun _ => retF)
+                        (fun _ _ cy =>
+                          if i7.bv = 0#32 then
+                            nbe.Class.rec retF retF retF retF retF retF retF
+                              (nbe.Class.rec retF retF retF retF retF retF retF
+                                (MBody.ofBody (Twin.Body.Kernel.nbe.Engine.same_head en0 x y)) cy) cx
+                          else retF) hdy
+                    else retF) hdx)
+              (fun _ _ _ => retF) (fun _ _ _ => retF) (fun _ _ _ => retF)
+              (fun _ => retF) (fun _ => retF) (fun _ => retF) retF v8)
+          (fun _ _ _ => retF) (fun _ _ _ => retF) (fun _ _ _ => retF)
+          (fun _ => retF) (fun _ => retF) (fun _ => retF) retF v6
+      m.evalWith cc m.entry q = Result.ok (out, rest)) :
+    out.2.s.verdict_known = key := by
+  have hretF : (MBody.lift (Result.ok (false, en0)) : MBody pureSignature Unit In (fun _ => Bool × nbe.Engine) (Bool × nbe.Engine)).evalWith cc
+      (MBody.lift (Result.ok (false, en0)) : MBody pureSignature Unit In (fun _ => Bool × nbe.Engine) (Bool × nbe.Engine)).entry q = Result.ok (out, rest) →
+      out.2.s.verdict_known = key := fun h => by
+    cases Result.ok_injective (MBody.evalWith_lift_ok h).1; exact hen
+  cases v6 with
+  | Neutral hdx i6 =>
+    cases v8 with
+    | Neutral hdy i7 =>
+      cases hdx with
+      | Proj nx ix sx =>
+        rcases evalWith_ite_body run with ⟨_, run⟩ | ⟨_, run⟩
+        · cases hdy with
+          | Proj ny iy sy =>
+            rcases evalWith_ite_body run with ⟨_, run⟩ | ⟨_, run⟩
+            · rcases evalWith_ite_body run with ⟨_, run⟩ | ⟨_, run⟩
+              · rcases evalWith_ite_body run with ⟨_, run⟩ | ⟨_, run⟩
+                · exact hrec sx sy (MBody.evalWith_call_ok run)
+                · exact hretF run
+              · exact hretF run
+            · exact hretF run
+          | _ => exact hretF run
+        · exact hretF run
+      | Const _ _ cx =>
+        rcases evalWith_ite_body run with ⟨_, run⟩ | ⟨_, run⟩
+        · cases hdy with
+          | Const _ _ cy =>
+            rcases evalWith_ite_body run with ⟨_, run⟩ | ⟨_, run⟩
+            · cases cx with
+              | Opaque =>
+                cases cy with
+                | Opaque =>
+                  exact (_root_.WorkerStoreKey.Leap.Host.Twin.Body.Kernel.nbe.Engine.same_head.body_key_frame
+                    key en0 x y q out rest (MBody.evalWith_ofBody_ok run) hen).2
+                | _ => exact hretF run
+              | _ => exact hretF run
+            · exact hretF run
+          | _ => exact hretF run
+        · exact hretF run
+      | _ => exact hretF run
+    | _ => exact hretF run
+  | _ => exact hretF run
+
+theorem _root_.WorkerStoreKey.Leap.Host.Twin.Body.Kernel.nbe.Engine.same_opaque_atom.body_key_frame :
+    body_key_spec Leap.Host.Twin.Body.Kernel.nbe.Engine.same_opaque_atom := by
+  intro key self x y q out rest run held
+  rw [Twin.Body.Kernel.nbe.Engine.same_opaque_atom.eq_body,
+    Twin.Body.Kernel.nbe.Engine.same_opaque_atom_loop.eq_body] at run
+  refine ⟨trivial, Body.mutual_spec (spec := fun _ (p : _ × _ × _ × _ × nbe.Store ×
+      _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _ × _) _ (out : Bool × nbe.Engine) _ =>
+      let (_, _, _, _, s, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _) := p
+      s.verdict_known = key → out.2.s.verdict_known = key)
+    _ ?_ () (self, self.t, self.env, self.context, self.s, self.params, self.locals,
+      self.local_binders, self.local_infer, self.local_eval, self.local_values, self.scope,
+      self.unsafe_, self.known, self.config, self.string_expansion_supported, self.eager,
+      self.native, self.wanted, self.d, self.depth, self.depth_limit, self.budget,
+      self.admission, self.in_whnf, self.first_trial_env, self.trial_evals, self.region_at,
+      self.region, self.dropped_whnf_fps, self.region_subst_keys, self.closures, self.probe,
+      self.aborted, self.failure, x, y) q out rest run held⟩
+  intro _ ⟨self, t, e, c, s, v, v1, v2, t1, t2, v3, i, b, k, c1, o, b1, n, o1, i1, i2, i3,
+      b2, a, b3, i4, v4, i5, o2, hm, hm1, hm2, o3, b4, o4, x, y⟩ callCore ih start out finish run hs
+  obtain ⟨b5, _, _, run⟩ := MBody.evalWith_bind_ok run
+  cases b5 with
+  | true =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok (by simpa using run)).1
+    exact hs
+  | false =>
+    replace run := (by simpa using run)
+    obtain ⟨vw1, _, _, run1⟩ := MBody.evalWith_bind_ok run; clear run
+    obtain ⟨v6, _, _, run2⟩ := MBody.evalWith_bind_ok run1; clear run1
+    obtain ⟨vw2, _, _, run3⟩ := MBody.evalWith_bind_ok run2; clear run2
+    obtain ⟨v8, _, _, run⟩ := MBody.evalWith_bind_ok run3; clear run3
+    exact same_opaque_atom_body_key (v6 := v6) (v8 := v8) (x := x) (y := y) (cc := callCore)
+      (en0 := { self with
+        t := t, env := e, context := c, s := s, params := v, locals := v1,
+        local_binders := v2, local_infer := t1, local_eval := t2, local_values := v3, scope := i,
+        unsafe_ := b, known := k, config := c1, string_expansion_supported := o, eager := b1,
+        native := n, wanted := o1, d := i1, depth := i2, depth_limit := i3, budget := b2,
+        admission := a, in_whnf := b3, first_trial_env := i4, trial_evals := v4, region_at := i5,
+        region := o2, dropped_whnf_fps := hm, region_subst_keys := hm1, closures := hm2,
+        probe := o3, aborted := b4, failure := o4 })
+      (mkArg := fun sx sy => (self, t, e, c, s, v, v1, v2, t1, t2, v3, i, b, k, c1, o, b1, n, o1,
+        i1, i2, i3, b2, a, b3, i4, v4, i5, o2, hm, hm1, hm2, o3, b4, o4, sx, sy))
+      hs (fun sx sy hcall => ih () _ _ out finish hcall hs) run
 
 elab "derive_key_members " membersName:ident specName:ident inputName:ident : command => do
   let group ← liftTermElabM (realizeGlobalConstNoOverloadWithInfo membersName)
@@ -983,6 +1134,8 @@ derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.check_telescope_inner scop
 derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.check_telescope scopeKey
 derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.check_value_binders scopeKey
 derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.check_value scopeKey
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_entry_loop scopeKey
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_entry scopeKey
 derive_body_key Leap.Host.Twin.Body.Kernel.nbe.diagnostic.diagnostic_expr quoteKey
 derive_body_key Leap.Host.Twin.Body.Kernel.nbe.diagnostic.build_diagnostic scopeKey quoteKey
 derive_body_key Leap.Host.Twin.Body.Kernel.nbe.diagnostic.exception_loop0 scopeKey quoteKey

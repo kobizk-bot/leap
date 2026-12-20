@@ -169,7 +169,7 @@ theorem generate_phase1 {cfg : limits.Config} {inp : parse.Input} {inds : Slice 
     exact this.imp fun _ _ h => hx _ _ h
   -- the recursive constructors and the formers' rows
   have hnil : inds.val ≠ [] := by intro h; rw [h] at hi0; simp at hi0
-  obtain ⟨hinp1, hctxp, hn1, hm1, hk1, hi1, hres1, hcs, ds, hds, hsub, hE2, _⟩ :=
+  obtain ⟨hinp1, ⟨hctxp, _⟩, hn1, hm1, hk1, hi1, hres1, hcs, ds, hds, hsub, hE2, _⟩ :=
     declare_checked_inductives_ok hdci hE1 hq1.outer.levels.mem hi0
       (fun i hi => by
         obtain ⟨⟨raw, hr, h0⟩, h2, h3⟩ := hfs i hi

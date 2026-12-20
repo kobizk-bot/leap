@@ -52,7 +52,7 @@ impl Input {
         if self.root {
             return Err("an import root's input enters its view with enter_root_view".into());
         }
-        self.enter_module_view(module, name, imports, &[])
+        self.enter_module_view(module, name, imports, &[], true, &[])
     }
 
     /// The installed copies of each display name that has them, by display name, and the display names in the order

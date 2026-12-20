@@ -371,16 +371,16 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.lctx();
         if definitions {
             let compiled_groups = self.compile_queue.len();
-            let scope = self.scope.options.clone();
+            let scope = self.command.scope.options.clone();
             let async_ = self.m.opts().elab_async;
-            self.scope.options.push(("Elab.async".into(), "false".into()));
+            self.command.scope.options.push(("Elab.async".into(), "false".into()));
             self.m.opts_mut().elab_async = false;
             let attempt = self.publish_partial_clique(clique, target, true).and_then(|result| {
                 self.compile_recovery(compiled_groups)?;
                 Ok(result)
             });
             self.m.opts_mut().elab_async = async_;
-            self.scope.options = scope;
+            self.command.scope.options = scope;
             match attempt {
                 Ok(r) => return Ok(r),
                 // Core.tryCatch lets runtime limits and interrupts escape. A compiler
@@ -446,13 +446,13 @@ impl<C: Core> Elab<C> {
                     use crate::meta::msg_data::MsgData;
                     let lhs_type = self.m.infer(lhs)?;
                     let rhs_type = self.m.infer(rhs)?;
-                    self.scope.options.push(("pp.sanitizeNames".into(), "false".into()));
+                    self.command.scope.options.push(("pp.sanitizeNames".into(), "false".into()));
                     let error = self.throw_msg(crate::md![
                         "invalid mutual definition, result types must be in the same universe level, resulting type for `",
                         MsgData::Name(first.name), "` is", MsgData::Indent(lhs), " : ", lhs_type, "\nand for `",
                         MsgData::Name(p.name), "` is", MsgData::Indent(rhs), " : ", rhs_type,
                     ]);
-                    self.scope.options.pop();
+                    self.command.scope.options.pop();
                     return error;
                 }
                 self.m.set_lctx(outer);
@@ -492,7 +492,7 @@ impl<C: Core> Elab<C> {
             self.clean_pre_def(&mut p, true)?;
             // `registerEqnsInfo` (`Structural.eqnInfoExt`), which functional induction reads.
             self.ensure_eqn_reserved_names_available(p.name)?;
-            self.rec_eqn_infos.insert(p.name, info.clone());
+            self.command.definitions.rec_eqn_infos.insert(p.name, info.clone());
             self.m.register_structural_eqn(p.name, crate::env::StructuralEqnInfo {
                 lparams: p.lparams.clone(), ty: p.ty, value: p.value, decl_names: names.clone(),
                 rec_arg_pos: pos as u32, num_fixed: nr.perms.num_fixed as u32,
@@ -532,7 +532,7 @@ impl<C: Core> Elab<C> {
         let registered = !clique.iter().all(|p| p.kind == DeclKind::Theorem) && !all_props;
         if registered {
             for &n in &names {
-                self.rec_eqn_infos.insert(n, info.clone());
+                self.command.definitions.rec_eqn_infos.insert(n, info.clone());
             }
         }
         let mut out = None;
@@ -604,7 +604,7 @@ impl<C: Core> Elab<C> {
         // `wfRecursion` enables the unary function's realizations before `addPreDefAttributes`
         // marks the user definitions irreducible. For a unary definition these are the same constant.
         if self.in_file {
-            self.equation_views.enable(unary_name, &self.m.info().red);
+            self.command.equation_views.enable(unary_name, &self.m.info().red);
         }
         group.realizations.push(Enable(unary_name));
         group.realizations.extend(names.iter().copied().map(SaveOptions));

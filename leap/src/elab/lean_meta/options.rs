@@ -114,7 +114,7 @@ pub(in crate::elab) struct BranchScopeOptions {
 impl BranchScopeOptions {
     /// Capture the same command scope and inherited reader that `caller_scope` observes on this thread.
     pub(in crate::elab) fn capture<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<Self> {
-        let scope = rt.elab().scope.options.clone();
+        let scope = rt.elab().command.scope.options.clone();
         let mut publish = |value: Ref<'_, lean::Options>| -> R<PublishedObj<lean_rt::views::Options>> {
             let lasting = <MetaHost<C> as Host>::retain_cell_value(rt, 0, value.erase(), bx(0) as usize)?;
             let lasting = lasting.downcast::<lean_rt::views::Options>().map_err(lean_rt::interp::Trap)?;
@@ -468,7 +468,7 @@ pub(super) fn imported<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<Obj<lean::Options
 
 /// The caller's owned options, including source scopes added since the enclosing native entry.
 pub(super) fn caller<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<Obj<lean::Options>> {
-    let scope = rt.elab().scope.options.clone();
+    let scope = rt.elab().command.scope.options.clone();
     caller_scope(rt, &scope)
 }
 
@@ -522,16 +522,16 @@ mod branch_tests {
             super::super::set_imports(&["Lean".into()]);
             let fresh = || Elab::new(NativeMeta::new(Store::empty(), Env::new(Vec::new()), Info::default()));
             let mut main = fresh();
-            main.scope.options.push(("Elab.async".into(), "false".into()));
+            main.command.scope.options.push(("Elab.async".into(), "false".into()));
             let (plain, inherited) = {
                 let mut meta = super::super::Meta::<NativeMeta>::enter(&mut main).unwrap();
                 let rt = &mut meta.rt;
-                let scope = rt.elab().scope.options.clone();
+                let scope = rt.elab().command.scope.options.clone();
                 let value = of_scope(rt, &scope).unwrap();
                 let project = of_scope(rt, &ScopeOptions::default()).unwrap();
                 let mut scope = ScopeOptions::default();
                 scope.forward(rt, project.borrow(), value.borrow()).unwrap();
-                rt.elab().scope.options = scope;
+                rt.elab().command.scope.options = scope;
                 let plain = BranchScopeOptions::capture(rt).unwrap();
                 let mut override_scope = ScopeOptions::default();
                 override_scope.push(("Elab.async".into(), "true".into()));
@@ -546,11 +546,11 @@ mod branch_tests {
             for (packet, expected) in [(plain, 0), (inherited, 1)] {
                 worker.submit(move |e| {
                     let (scope, saved) = packet.install();
-                    e.scope.options = scope;
+                    e.command.scope.options = scope;
                     let mut meta = super::super::Meta::<NativeMeta>::enter(e).unwrap();
                     saved.with(|| {
                         let rt = &mut meta.rt;
-                        let scope = rt.elab().scope.options.clone();
+                        let scope = rt.elab().command.scope.options.clone();
                         let value = caller_scope(rt, &scope).unwrap();
                         let key = lean_rt::name::mk_str(Obj::<lean::Name>::of_str("Elab"), "async");
                         assert_eq!(bool_in(value.borrow(), key.borrow(), true), expected != 0);
@@ -571,7 +571,7 @@ fn extend<C: Core>(rt: &mut Rt<MetaHost<C>>, base: Obj<lean::Options>, entries: 
 
 /// Execute native work with an owned option snapshot; restore the enclosing snapshot on every result.
 pub(super) fn with_inherited<C: Core, T>(rt: &mut Rt<MetaHost<C>>, opts: Obj<lean::Options>, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> T) -> T {
-    let from = rt.elab().scope.options.source().len();
+    let from = rt.elab().command.scope.options.source().len();
     with_snapshot(opts, from, || f(rt))
 }
 
@@ -872,19 +872,19 @@ mod tests {
                 scope.forward(rt, project.borrow(), options.borrow()).unwrap();
                 let entries = scope.entries.clone();
                 let seq = scope.snapshot.as_ref().unwrap().seq;
-                rt.elab().scope.options = scope;
+                rt.elab().command.scope.options = scope;
                 let scopes = super::super::scopes::all(rt).unwrap();
                 super::super::scopes::set_native(rt, scopes.borrow()).unwrap().unwrap();
-                let scope = rt.elab().scope.options.clone();
+                let scope = rt.elab().command.scope.options.clone();
                 assert!(Rc::ptr_eq(&entries, &scope.entries));
                 assert!(scope.snapshot.as_ref().unwrap().seq > seq);
                 let roundtrip = caller(rt).unwrap();
                 assert_eq!(roundtrip.borrow().addr(), options.borrow().addr());
                 let mut native = crate::meta::Opts::default();
                 native.max_synth_pending_depth = 1;
-                for (key, value) in rt.elab().scope.options.iter() { native.set(key, value); }
+                for (key, value) in rt.elab().command.scope.options.iter() { native.set(key, value); }
                 assert_eq!(native.max_synth_pending_depth, crate::meta::Opts::default().max_synth_pending_depth);
-                rt.elab().scope.options.push(("autoImplicit".into(), "false".into()));
+                rt.elab().command.scope.options.push(("autoImplicit".into(), "false".into()));
                 let extended = caller(rt).unwrap();
                 assert!(bool_in(extended.borrow(), name.borrow(), false));
                 let auto = Obj::<lean::Name>::of_str("autoImplicit");
@@ -892,7 +892,7 @@ mod tests {
 
                 // A source suffix is absent from Lean's returned snapshot. A different project
                 // also needs its own projection even when the scope options are identical.
-                let mut scope = rt.elab().scope.options.clone();
+                let mut scope = rt.elab().command.scope.options.clone();
                 scope.forward(rt, project.borrow(), options.borrow()).unwrap();
                 assert_eq!(scope.entries, entries);
                 let empty = lean_rt::calls::options_empty(rt).unwrap();

@@ -263,7 +263,9 @@ private theorem gadget_call_grow {t t' : term.Terms} {ev : env.Environment} {ctx
   dsimp only at read ⊢
   cases kind : (alloc.sync.Arc.deref decl).kind <;> rw [kind] at read <;> try exact read
   dsimp only at read ⊢
-  iterate 3
+  obtain ⟨hidden, hh, read⟩ := Leap.Refinement.Fixpoint.bind_eq_ok read
+  rw [hh, bind_ok]
+  iterate 4
     split at read
     · rename_i yes; rw [ite_eq_left yes]; exact read
     rename_i no
@@ -396,6 +398,9 @@ theorem gadget_find_call_ok {e : env.Environment} {ctx : synthetic.Context} {t :
   | Definition value hints =>
     rw [hk] at h2
     simp only at h2
+    obtain ⟨hidden, _, h2⟩ := bind_eq_ok h2
+    split at h2
+    · cases Result.ok_injective h2
     cases hu : d.unsafe_
     · cases hp : d.«partial»
       · simp only [hu, hp, Bool.false_eq_true, ↓reduceIte] at h2

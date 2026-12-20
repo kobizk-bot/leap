@@ -194,8 +194,8 @@ inductive Obs where
   | discrepancy (eventIdx : Nat) (reason : String)
 
 /-- Current-state and saved-frame observations emitted at the end of event `eventIdx`.
-Tagged with `eventIdx` (NOT `eventIdx + 1`) so `PhysicalAt` checks each historical observation
-against its own event's post-state `p[eventIdx]?.post`. -/
+Tagged with `eventIdx` (not `eventIdx + 1`), matching the prefix position `p[eventIdx]?` at which
+the observation was emitted. -/
 def current (eventIdx : Nat) (s : Journal) : List Obs :=
   s.liveIds.foldr (fun iid acc =>
     match s.inputs iid with

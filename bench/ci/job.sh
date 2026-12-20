@@ -13,8 +13,9 @@
 #                 carries (unsafe-budget.py lowered), then the compile check: cargo check of every target, the tests
 #                 included, of leap/ and of the kernel crate kernel/ (with leap's Rust toolchain), and lean-meta's lake
 #                 build
-#   core-tests    Lean core, the Lean tests and the unit tests (bench/gate/shard-core-tests.sh), judged by verdict.py
-#   projects      CompPoly's, CompStark's and Aeneas's guard modules (bench/gate/shard-projects.sh), judged by verdict.py
+#   core-tests    Lean core, the Lean tests and the unit tests (bench/gate/shard-core-tests.sh), then CompPoly's,
+#                 CompStark's and Aeneas's guard modules (bench/gate/shard-projects.sh) with the same release build,
+#                 judged together by verdict.py
 #   cli           the CLI smoke test and the paired performance comparison with BASE (bench/gate/shard-cli.sh,
 #                 bench/gate/pr-performance.py); a success that says so when BASE and the merge need different
 #                 toolchain data, which leaves them nothing to compare
@@ -28,10 +29,11 @@ needs() {
   local paths=() native=true exclude=()
   case $job in
     checks) native=false ;;
-    core-tests | cli) mapfile -t paths < <(bash bench/gate/inputs.sh "$job" lmkey="$(lmkey)") ;;
-    projects)
-      mapfile -t paths < <(bash bench/gate/inputs.sh projects lmkey="$(lmkey)")
+    cli) mapfile -t paths < <(bash bench/gate/inputs.sh cli lmkey="$(lmkey)") ;;
+    core-tests)
+      mapfile -t paths < <(bash bench/gate/inputs.sh core-tests lmkey="$(lmkey)"; bash bench/gate/inputs.sh projects lmkey="$(lmkey)")
       # The projects' checkouts without their builds and histories (30 GB -> 22 MB): the dependency sets hold the builds.
+      # No other input has a .lake or .git directory.
       exclude=(.lake .git)
       # A toolchain set over another Lean core than the projects' published sets reads their sets of its core.
       local set=$scratch/deps/leap/$(lmkey) cid p
@@ -61,15 +63,21 @@ inputs() {
   until [ -s "$HOME/.ci/inputs" ]; do sleep 5; done
   [ "$(cat "$HOME/.ci/inputs")" = ready ] || result error "The runner could not send the job's data"
 }
-# verdict NAME STATUS: verdict.py's judgement of shard NAME, which exited STATUS, in OUT.
+# verdict NAME STATUS...: verdict.py's judgement of the shards NAME, each of which exited its STATUS, in OUT.
 verdict() {
-  echo "$1" > "$out/planned.txt"
-  echo "$1 $2 0 stateless" > "$out/shards.txt"
+  local names=()
+  : > "$out/shards.txt"
+  while [ $# -gt 0 ]; do
+    names+=("$1")
+    echo "$1 $2 0 stateless" >> "$out/shards.txt"
+    shift 2
+  done
+  printf '%s\n' "${names[@]}" > "$out/planned.txt"
   git rev-parse HEAD > "$out/revision"
   python3 -B bench/gate/verdict.py "$out"
   case $? in
-    0) result success "$1 passed" ;;
-    3) result error "$1: the runner failed" ;;
+    0) result success "${names[*]} passed" ;;
+    3) result error "${names[*]}: the runner failed" ;;
   esac
   result failure "Failed $(python3 -c 'import json, sys; print(", ".join(f"{f["part"]} {f["item"]}".strip() for f in json.load(open(sys.argv[1]))["failures"]))' "$out/verdict.json")"
 }
@@ -92,19 +100,15 @@ run() {
       result success "Landing guards and compilation passed"
       ;;
     core-tests)
+      local projects=0
       build
       inputs
       (cd leap && ./native.sh target/release/leap-elab) || result failure "Native library link failed (native.sh)"
-      bash bench/gate/shard-core-tests.sh "$out" || status=$?
-      verdict core-tests "$status"
-      ;;
-    projects)
-      build
-      inputs
       (set=$scratch/deps/leap/$(lmkey) && cd leap && LEAP_TOOLCHAIN=$set ./native.sh target/release/leap-elab) ||
-        result failure "Native library link failed (native.sh)"
-      bash bench/gate/shard-projects.sh "$out" || status=$?
-      verdict projects "$status"
+        result failure "Native library link failed (native.sh over the artifact toolchain set)"
+      bash bench/gate/shard-core-tests.sh "$out" || status=$?
+      bash bench/gate/shard-projects.sh "$out" || projects=$?
+      verdict core-tests "$status" projects "$projects"
       ;;
     cli)
       build

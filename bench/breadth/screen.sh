@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# remote-run bench/breadth/screen.sh [--width 8|16] OUT CANDIDATE: the breadth screen (plan §9.1): this checkout
+# bench/breadth/screen.sh [--width 8|16] OUT CANDIDATE: the breadth screen (plan §9.1): this checkout
 # (arm A, main) against revision CANDIDATE (arm B, fetched from origin unless this clone has it) on projects beyond the
 # verification suite, on one VM at width W (8 or 16 cores, CPUs 0-(W-1), equal resources for both arms): Duper and
 # Clean, and formal-mathfin or kernel-aeneas by turns (the day of the year's parity), at the nightly's compatibility
@@ -12,8 +12,8 @@
 # instructions and cycles, the modules rebuilt (equal and nonzero in every build, or the row is invalid), and the
 # verdict against the pairs' spread: faster when B's slower build beats A's faster one, slower in the reverse,
 # inconclusive otherwise; and the count of projects faster. Stock's time comes from its width-isolated once-per-pin
-# baseline (~/code/leap-scratch/breadth/stock/PROJECT-PIN-wW.json). Runs through remote-run: REMOTE_TYPE=xlarge on the
-# pool, or REMOTE_VM=ID on one's own xlarge VM.
+# baseline (~/code/leap-scratch/breadth/stock/PROJECT-PIN-wW.json). Runs on an xlarge VM with the shared data synced,
+# its generation in REMOTE_SHARED_GENERATION.
 set -euo pipefail
 "$(dirname "$(readlink -f "$0")")/../vm-only.sh" breadth/screen.sh || exit 2
 a=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
@@ -31,7 +31,7 @@ case $width in 8|16) ;; *) echo "screen.sh: unsupported width $width (expected 8
 cpus="0-$((width - 1))"
 out=$(realpath -m "$1") candidate=$2
 shared=$HOME/code/leap-scratch
-[[ ${REMOTE_SHARED_GENERATION:-} =~ ^[0-9]+$ ]] || { echo "screen.sh runs through remote-run (a pinned generation)" >&2; exit 1; }
+[[ ${REMOTE_SHARED_GENERATION:-} =~ ^[0-9]+$ ]] || { echo "screen.sh needs the synced shared data's generation in REMOTE_SHARED_GENERATION" >&2; exit 1; }
 unset LEAP_PROFILE_BUILD
 mkdir -p "$out"
 rev=$(git -C "$a" rev-parse --verify -q "$candidate^{commit}" || { git -C "$a" fetch -q origin "$candidate" && git -C "$a" rev-parse FETCH_HEAD; })

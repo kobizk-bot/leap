@@ -54,10 +54,10 @@ def CachedContextOK (inp : parse.Input) : Prop :=
   ∀ text, SpellingText text → ∀ o, parse.views.Input.spelling inp text = Result.ok o →
     synthetic.resolve inp.env inp.context text = Result.ok o
 
-/-- The input's context is the one `Context::new` builds from its generation and names, at a generation the
+/-- The input's context is the one `Context::new` builds from its generation, names and visibility mask, at a generation the
 input has issued. -/
 def ContextBuilt (inp : parse.Input) : Prop :=
-  synthetic.Context.new inp.context.generation inp.context.names = Result.ok inp.context ∧
+  synthetic.Context.new inp.context.generation inp.context.names inp.context.«opaque» = Result.ok inp.context ∧
     inp.context.generation.val ≤ inp.generations.val
 
 /-- Predicate stating that an input's trimmed arenas and maps have no packed flat backing

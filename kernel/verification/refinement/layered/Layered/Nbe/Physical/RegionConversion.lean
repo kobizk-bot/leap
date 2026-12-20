@@ -84,7 +84,7 @@ theorem WalkState.conv_error {err : nbe.Fail} (state : WalkState W Δ start init
     ConvWalkResult W Δ start initial G x y a b (.Err err, dst, owned, trail) :=
   ⟨H, state.advance post, post.ghost.locals, failure⟩
 
-theorem WalkState.conv_recur {loop eager entry e c}
+theorem WalkState.conv_recur {loop eager entry unfolded e c}
     (state : WalkState W Δ start initial owned en G) (spec : ConvLoop0Spec W loop)
     (left : ReadsVal (EngineRd en) x a) (right : ReadsVal (EngineRd en) y b)
     (lo : a.Below en.d.val) (hi : b.Below en.d.val)
@@ -93,14 +93,14 @@ theorem WalkState.conv_recur {loop eager entry e c}
     (call : (if alloc.vec.Vec.len en.s.vals >= en.region_at then
         if core.option.Option.is_none en.region then do
           let (b, next) ← nbe.region.Engine.maybe_open_region en entry
-          if b then loop next x y eager true trail entry e c
-          else loop next x y eager owned trail entry e c
-        else loop en x y eager owned trail entry e c
-      else loop en x y eager owned trail entry e c) = ok answer) :
+          if b then loop next x y eager true trail entry unfolded e c
+          else loop next x y eager owned trail entry unfolded e c
+        else loop en x y eager owned trail entry unfolded e c
+      else loop en x y eager owned trail entry unfolded e c) = ok answer) :
     ConvWalkResult W Δ start initial G x y a b answer := by
   have run : ∀ {dst owner}, WalkState W Δ start initial owner dst G →
       EngineRd dst = EngineRd en → dst.d = en.d →
-      loop dst x y eager owner trail entry e c = ok answer →
+      loop dst x y eager owner trail entry unfolded e c = ok answer →
       ConvWalkResult W Δ start initial G x y a b answer := by
     intro dst owner active same depth tail
     exact spec active (same.symm ▸ left) (same.symm ▸ right)

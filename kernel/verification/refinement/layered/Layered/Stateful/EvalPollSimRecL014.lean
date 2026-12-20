@@ -1207,10 +1207,12 @@ private meta def closeLiftGoal (parts : ProofParts) (ctx : RecCtx) (h : FVarId) 
         let [gT, gR] ← goal.apply (mkConst ``And.intro)
           | throwError "closeLiftGoal: expected And goal, got {← goal.getType}"
         pure (gT, some (strict, gR))
+    -- `reduceMemberTable` only unfolds the member table at a literal index, so its result is the goal's own entry;
+    -- checking that again unfolds the whole table through `isDefEq` (the kernel checks the finished proof).
     let gT ← gT.withContext do
       let ty ← instantiateMVars (← gT.getType)
       if ty.isAppOf ``L014OutTEUC then
-        gT.change (← reduceMemberTable ty)
+        gT.change (← reduceMemberTable ty) (checkDefEq := false)
       else
         pure gT
     solveLiftTEUCRec (ctx.strict.map fun _ => parts) 80 ctx.t₀ ctx.env₀ ctx.ctx₀ h gT
@@ -1219,7 +1221,7 @@ private meta def closeLiftGoal (parts : ProofParts) (ctx : RecCtx) (h : FVarId) 
       let ty ← instantiateMVars (← gR.getType)
       if ty.isAppOf ``L014OutRec then
         let ty' ← reduceMemberTable ty
-        gR.change ty'
+        gR.change ty' (checkDefEq := false)
       else pure gR
     -- Handle `ProbeSpinesLoopOutRec` or normal `RecOutStrict`:
     gR.withContext do

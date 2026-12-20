@@ -69,6 +69,12 @@ derive_core_phys_frame Kernel.nbe.Engine.eval
 derive_core_phys_frame Kernel.nbe.Engine.infer
 derive_core_phys_frame Kernel.nbe.Engine.whnf
 derive_core_phys_frame Kernel.nbe.Engine.conv_types
+derive_core_phys_frame Kernel.nbe.Engine.conv
+derive_core_phys_frame Kernel.nbe.Engine.step
+derive_core_phys_frame Kernel.nbe.Engine.static_proof
+derive_core_phys_frame Kernel.nbe.Engine.infer_for_conv
+derive_phys_frame Kernel.nbe.Engine.conv_entry_loop
+derive_phys_frame Kernel.nbe.Engine.conv_entry
 derive_core_phys_frame Kernel.nbe.Engine.apply
 derive_core_phys_frame Kernel.nbe.Engine.instantiate
 derive_core_phys_frame Kernel.nbe.Engine.sort_level

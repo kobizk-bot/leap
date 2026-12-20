@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# remote-run bench/heartbeats/stock-rows.sh WORKSPACE TARGETS OUT: stock Lean's per-command heartbeats of the modules a
+# lane-run bench/heartbeats/stock-rows.sh WORKSPACE TARGETS OUT: stock Lean's per-command heartbeats of the modules a
 # nightly project shard builds, the stock side of the heartbeat report (report.py), on a pool VM: a copy of the shared
 # checkout WORKSPACE (relative to the shared data) built by stock's Lake (`lake build`, Mathlib's builds from its cache)
 # for the targets TARGETS lists (one per line: modules or Lake targets), then each of its root package's built modules
 # elaborated again by stock-heartbeats.lean with the root package's options (options.py). OUT/rows.tsv: module, k, line,
 # kind, heartbeats, end (stock-heartbeats.lean's rows); OUT/failed.txt: the modules whose run failed, with the reason.
-# TARGETS lies on the host: its directory goes to the VM as the job's input (remote-run's REMOTE_INPUT).
+# TARGETS lies on the host: its directory goes to the VM as the job's input (lane-run's REMOTE_INPUT).
 set -euo pipefail
 shared=$HOME/code/leap-scratch
 src=$shared/$1 targets=$(realpath "$2") out=$(realpath -m "$3")

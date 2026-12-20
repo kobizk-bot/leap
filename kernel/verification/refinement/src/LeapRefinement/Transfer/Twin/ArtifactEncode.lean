@@ -440,7 +440,7 @@ private theorem literal_dependency_names_agree {own : Option InputId}
   refine PrefixAgreement.bind ?_ fun _ _ _ _ => PrefixAgreement.lift
   rw [Twin.Body.Kernel.nbe.Known.new.eq_body, Twin.Body.Kernel.synthetic.known.eq_body]
   refine PrefixAgreement.dite (fun _ => ?_) (fun _ => PrefixAgreement.lift)
-  rw [Twin.Body.Kernel.nbe.Known.resolved.i4227437266.LeapRefinement.Host.Twin.Bodies.L003_7.eq_body]
+  rw [Twin.Body.Kernel.nbe.Known.resolved.i4227437266.LeapRefinement.Host.Twin.Bodies.L003_8.eq_body]
   have hcl : ∀ s, PureReplyAgreement own
       ((Twin.Body.Kernel.synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call env1 s).eval
         (Twin.Body.Kernel.synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call env1 s).entry) := by
@@ -2238,7 +2238,7 @@ theorem parse.artifact.decls.write_block_src {own : Option InputId}
       hEdecls hEnm hEnameKeys hEnative).agree hrun hq
 
 private theorem block_address_loop0_loop0_agree {own : Option InputId}
-    {block : Slice U32} {inp : parse.Input} {i : U32} {a : Array Std.U8 32#usize}
+    {block : Slice U32} {inp : parse.Input} {i : U32} {a : Array Std.U8 32#usize} {all : Bool}
     {hasher : parse.artifact.io.Blake3} {row : Usize}
     {encoder : parse.artifact.arena.Encoder} {declarations : parse.artifact.wire.Writer}
     {i1 : parse.Input}
@@ -2261,12 +2261,12 @@ private theorem block_address_loop0_loop0_agree {own : Option InputId}
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
     PureReplyAgreement own
       ((Twin.Body.Kernel.parse.artifact.block_address_loop0_loop0.i3642003788.LeapRefinement.Host.Twin.Bodies.L046_0
-          block inp i a hasher row encoder declarations i1).eval
+          block inp i a all hasher row encoder declarations i1).eval
         (Twin.Body.Kernel.parse.artifact.block_address_loop0_loop0.i3642003788.LeapRefinement.Host.Twin.Bodies.L046_0
-          block inp i a hasher row encoder declarations i1).entry) := by
+          block inp i a all hasher row encoder declarations i1).entry) := by
   apply AgreePost.agree (P := fun _ => True)
   rw [Twin.Body.Kernel.parse.artifact.block_address_loop0_loop0.i3642003788.LeapRefinement.Host.Twin.Bodies.L046_0.eq_body]
-  refine AgreePost.mutualUnit (fun st => st.2.1 = inp ∧ st.2.2.2.2.2.2.1.input = encoder.input) ?_ ⟨rfl, rfl⟩
+  refine AgreePost.mutualUnit (fun st => st.2.1 = inp ∧ st.2.2.2.2.2.2.2.1.input = encoder.input) ?_ ⟨rfl, rfl⟩
   intro st calls oracle ⟨hstEq, heqSt⟩
   refine AgreePost.mdite (fun _ => ?_) (fun _ => AgreePost.mlift fun _ _ => trivial)
   refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun nm _ => ?_
@@ -2278,7 +2278,7 @@ private theorem block_address_loop0_loop0_agree {own : Option InputId}
   refine AgreePost.mbind (P := fun s =>
     match s with
     | .inl _ => True
-    | .inr nxt => nxt.1 = inp ∧ nxt.2.2.2.2.2.1.input = encoder.input) ?_ fun step hstep => ?_
+    | .inr nxt => nxt.1 = inp ∧ nxt.2.2.2.2.2.2.1.input = encoder.input) ?_ fun step hstep => ?_
   · cases a2.1 with
     | Err _ => exact AgreePost.mlift fun _ hv => by cases Result.ok_injective hv; trivial
     | Ok _ =>
@@ -2289,7 +2289,7 @@ private theorem block_address_loop0_loop0_agree {own : Option InputId}
       refine AgreePost.mbind (P := fun s =>
         match s with
         | .inl _ => True
-        | .inr nxt => nxt.1 = inp ∧ nxt.2.2.2.2.2.1.input = encoder.input) ?_ fun s1 hs1 => ?_
+        | .inr nxt => nxt.1 = inp ∧ nxt.2.2.2.2.2.2.1.input = encoder.input) ?_ fun s1 hs1 => ?_
       · cases rdecl with
         | Err _ => exact AgreePost.mlift fun _ hv => by cases Result.ok_injective hv; trivial
         | Ok decl =>
@@ -2315,7 +2315,7 @@ private theorem block_address_loop0_loop0_agree {own : Option InputId}
 /-- A returning legal-reply Twin run of `block_address_loop0_loop0` agrees with the source loop under
 separate backing invariants on the explicit input `inp` and on `encoder.input`. -/
 theorem parse.artifact.block_address_loop0_loop0.i3642003788_src {own : Option InputId}
-    {block : Slice U32} {inp : parse.Input} {i : U32} {a : Array Std.U8 32#usize}
+    {block : Slice U32} {inp : parse.Input} {i : U32} {a : Array Std.U8 32#usize} {all : Bool}
     {hasher : parse.artifact.io.Blake3} {row : Usize}
     {encoder : parse.artifact.arena.Encoder} {declarations : parse.artifact.wire.Writer}
     {i1 : parse.Input} {q rest : Cursor pureSignature}
@@ -2340,14 +2340,14 @@ theorem parse.artifact.block_address_loop0_loop0.i3642003788_src {own : Option I
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (hrun : (Twin.Body.Kernel.parse.artifact.block_address_loop0_loop0.i3642003788.LeapRefinement.Host.Twin.Bodies.L046_0
-        block inp i a hasher row encoder declarations i1).eval
+        block inp i a all hasher row encoder declarations i1).eval
       (Twin.Body.Kernel.parse.artifact.block_address_loop0_loop0.i3642003788.LeapRefinement.Host.Twin.Bodies.L046_0
-        block inp i a hasher row encoder declarations i1).entry q = ok (res, rest)) :
+        block inp i a all hasher row encoder declarations i1).entry q = ok (res, rest)) :
     parse.artifact.block_address_loop0_loop0 parse.artifact.io.Blake3.Insts.Leap_kernelParseArtifactSectionHasher
-      block inp i a hasher row encoder declarations i1 = ok res :=
+      block inp i a all hasher row encoder declarations i1 = ok res :=
   PrefixAgreement.source_eq
     (Twin.Body.Kernel.parse.artifact.block_address_loop0_loop0.i3642003788.LeapRefinement.Host.Twin.Bodies.L046_0.recovers
-      block inp i a hasher row encoder declarations i1)
+      block inp i a all hasher row encoder declarations i1)
     (block_address_loop0_loop0_agree hdecls hnames
       hEpacked hEextra hElevelArgs hEwideMasks hEnats hEstrs hElevels
       hEdecls hEnm hEnameKeys hEnative) hrun hq
@@ -2355,7 +2355,7 @@ theorem parse.artifact.block_address_loop0_loop0.i3642003788_src {own : Option I
 private theorem block_address_loop0_agree {own : Option InputId}
     {block : Slice U32}
     {known : std.collections.hash.map.HashMap U32 (Array Std.U8 32#usize × U32) rustc_hash.FxBuildHasher alloc.alloc.Global}
-    {inp : parse.Input} {i : U32} {a : Array Std.U8 32#usize} {hasher : parse.artifact.io.Blake3}
+    {inp : parse.Input} {i : U32} {a : Array Std.U8 32#usize} {all : Bool} {hasher : parse.artifact.io.Blake3}
     {members : std.collections.hash.map.HashMap U32 parse.artifact.wire.Row rustc_hash.FxBuildHasher alloc.alloc.Global}
     {row : Usize}
     (hpacked : FlatBaseOK scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord inp.t.scope.packed.base)
@@ -2375,9 +2375,9 @@ private theorem block_address_loop0_agree {own : Option InputId}
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
     PureReplyAgreement own
       ((Twin.Body.Kernel.parse.artifact.block_address_loop0.i4131862669.LeapRefinement.Host.Twin.Bodies.L046_0
-          block known inp i a hasher members row).eval
+          block known inp i a all hasher members row).eval
         (Twin.Body.Kernel.parse.artifact.block_address_loop0.i4131862669.LeapRefinement.Host.Twin.Bodies.L046_0
-          block known inp i a hasher members row).entry) := by
+          block known inp i a all hasher members row).entry) := by
   rw [Twin.Body.Kernel.parse.artifact.block_address_loop0.i4131862669.LeapRefinement.Host.Twin.Bodies.L046_0.eq_body]
   refine PrefixAgreement.mutual (fun _ st => st.2.2.1 = inp) ?_ rfl
   intro idx st; cases idx; intro calls oracle
@@ -2419,7 +2419,7 @@ backing invariants read by artifact block addressing. -/
 theorem parse.artifact.block_address_loop0.i4131862669_src {own : Option InputId}
     {block : Slice U32}
     {known : std.collections.hash.map.HashMap U32 (Array Std.U8 32#usize × U32) rustc_hash.FxBuildHasher alloc.alloc.Global}
-    {inp : parse.Input} {i : U32} {a : Array Std.U8 32#usize} {hasher : parse.artifact.io.Blake3}
+    {inp : parse.Input} {i : U32} {a : Array Std.U8 32#usize} {all : Bool} {hasher : parse.artifact.io.Blake3}
     {members : std.collections.hash.map.HashMap U32 parse.artifact.wire.Row rustc_hash.FxBuildHasher alloc.alloc.Global}
     {row : Usize} {q rest : Cursor pureSignature}
     {res : core.result.Result (Array Std.U8 32#usize) (error_ast.Error error.Diagnostic)}
@@ -2440,14 +2440,14 @@ theorem parse.artifact.block_address_loop0.i4131862669_src {own : Option InputId
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (hrun : (Twin.Body.Kernel.parse.artifact.block_address_loop0.i4131862669.LeapRefinement.Host.Twin.Bodies.L046_0
-        block known inp i a hasher members row).eval
+        block known inp i a all hasher members row).eval
       (Twin.Body.Kernel.parse.artifact.block_address_loop0.i4131862669.LeapRefinement.Host.Twin.Bodies.L046_0
-        block known inp i a hasher members row).entry q = ok (res, rest)) :
+        block known inp i a all hasher members row).entry q = ok (res, rest)) :
     parse.artifact.block_address_loop0 parse.artifact.io.Blake3.Insts.Leap_kernelParseArtifactSectionHasher
-      block known inp i a hasher members row = ok res :=
+      block known inp i a all hasher members row = ok res :=
   PrefixAgreement.source_eq
     (Twin.Body.Kernel.parse.artifact.block_address_loop0.i4131862669.LeapRefinement.Host.Twin.Bodies.L046_0.recovers
-      block known inp i a hasher members row)
+      block known inp i a all hasher members row)
     (block_address_loop0_agree hpacked hextra hlevelArgs hwideMasks hnats hstrs hlevels
       hdecls hnames hnm hnameKeys hnative) hrun hq
 
@@ -2517,7 +2517,7 @@ theorem parse.artifact.block_address.i3308205512_src {own : Option InputId}
 
 private theorem encode_loop0_loop0_agree {own : Option InputId}
     {module : parse.artifact.Module} {blocks : Slice (alloc.vec.Vec U32)} {inp : parse.Input}
-    {i : U32} {a : Array Std.U8 32#usize} {provenance : parse.artifact.manifest.Provenance}
+    {i : U32} {a : Array Std.U8 32#usize} {all : Bool} {provenance : parse.artifact.manifest.Provenance}
     {imports : parse.artifact.ResolvedImports} {hasher : parse.artifact.io.Blake3}
     {known_addresses : std.collections.hash.map.HashMap U32 (Array Std.U8 32#usize × U32) rustc_hash.FxBuildHasher alloc.alloc.Global}
     {names : alloc.vec.Vec U32} {i1 : Usize}
@@ -2554,12 +2554,12 @@ private theorem encode_loop0_loop0_agree {own : Option InputId}
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
     PureReplyAgreement own
       ((Twin.Body.Kernel.parse.artifact.encode_loop0_loop0.i2869485258.LeapRefinement.Host.Twin.Bodies.L046_0
-          module blocks inp i a provenance imports hasher known_addresses names i1 encoder directory payload addresses i2).eval
+          module blocks inp i a all provenance imports hasher known_addresses names i1 encoder directory payload addresses i2).eval
         (Twin.Body.Kernel.parse.artifact.encode_loop0_loop0.i2869485258.LeapRefinement.Host.Twin.Bodies.L046_0
-          module blocks inp i a provenance imports hasher known_addresses names i1 encoder directory payload addresses i2).entry) := by
+          module blocks inp i a all provenance imports hasher known_addresses names i1 encoder directory payload addresses i2).entry) := by
   apply AgreePost.agree (P := fun _ => True)
   rw [Twin.Body.Kernel.parse.artifact.encode_loop0_loop0.i2869485258.LeapRefinement.Host.Twin.Bodies.L046_0.eq_body]
-  refine AgreePost.mutualUnit (fun st => st.2.2.1 = inp ∧ st.2.2.2.2.2.2.2.2.2.2.2.1.input = encoder.input) ?_ ⟨rfl, rfl⟩
+  refine AgreePost.mutualUnit (fun st => st.2.2.1 = inp ∧ st.2.2.2.2.2.2.2.2.2.2.2.2.1.input = encoder.input) ?_ ⟨rfl, rfl⟩
   intro st calls oracle ⟨hstEq, heqSt⟩
   refine AgreePost.mdite (fun _ => ?_) (fun _ => AgreePost.mlift fun _ _ => trivial)
   refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun blk _ => ?_
@@ -2572,7 +2572,7 @@ private theorem encode_loop0_loop0_agree {own : Option InputId}
   refine AgreePost.mbind (P := fun s =>
     match s with
     | .inl _ => True
-    | .inr nxt => nxt.1 = inp ∧ nxt.2.2.2.2.2.2.2.2.2.1.input = encoder.input) ?_ fun step hstep => ?_
+    | .inr nxt => nxt.1 = inp ∧ nxt.2.2.2.2.2.2.2.2.2.2.1.input = encoder.input) ?_ fun step hstep => ?_
   · cases raddr with
     | Err _ => exact AgreePost.mlift fun _ hv => by cases Result.ok_injective hv; trivial
     | Ok addr =>
@@ -2603,7 +2603,7 @@ private theorem encode_loop0_loop0_agree {own : Option InputId}
 separate backing invariants on the explicit input `inp` and on `encoder.input`. -/
 theorem parse.artifact.encode_loop0_loop0.i2869485258_src {own : Option InputId}
     {module : parse.artifact.Module} {blocks : Slice (alloc.vec.Vec U32)} {inp : parse.Input}
-    {i : U32} {a : Array Std.U8 32#usize} {provenance : parse.artifact.manifest.Provenance}
+    {i : U32} {a : Array Std.U8 32#usize} {all : Bool} {provenance : parse.artifact.manifest.Provenance}
     {imports : parse.artifact.ResolvedImports} {hasher : parse.artifact.io.Blake3}
     {known_addresses : std.collections.hash.map.HashMap U32 (Array Std.U8 32#usize × U32) rustc_hash.FxBuildHasher alloc.alloc.Global}
     {names : alloc.vec.Vec U32} {i1 : Usize}
@@ -2644,14 +2644,14 @@ theorem parse.artifact.encode_loop0_loop0.i2869485258_src {own : Option InputId}
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (hrun : (Twin.Body.Kernel.parse.artifact.encode_loop0_loop0.i2869485258.LeapRefinement.Host.Twin.Bodies.L046_0
-        module blocks inp i a provenance imports hasher known_addresses names i1 encoder directory payload addresses i2).eval
+        module blocks inp i a all provenance imports hasher known_addresses names i1 encoder directory payload addresses i2).eval
       (Twin.Body.Kernel.parse.artifact.encode_loop0_loop0.i2869485258.LeapRefinement.Host.Twin.Bodies.L046_0
-        module blocks inp i a provenance imports hasher known_addresses names i1 encoder directory payload addresses i2).entry q = ok (res, rest)) :
+        module blocks inp i a all provenance imports hasher known_addresses names i1 encoder directory payload addresses i2).entry q = ok (res, rest)) :
     parse.artifact.encode_loop0_loop0 parse.artifact.io.Blake3.Insts.Leap_kernelParseArtifactSectionHasher
-      module blocks inp i a provenance imports hasher known_addresses names i1 encoder directory payload addresses i2 = ok res :=
+      module blocks inp i a all provenance imports hasher known_addresses names i1 encoder directory payload addresses i2 = ok res :=
   PrefixAgreement.source_eq
     (Twin.Body.Kernel.parse.artifact.encode_loop0_loop0.i2869485258.LeapRefinement.Host.Twin.Bodies.L046_0.recovers
-      module blocks inp i a provenance imports hasher known_addresses names i1 encoder directory payload addresses i2)
+      module blocks inp i a all provenance imports hasher known_addresses names i1 encoder directory payload addresses i2)
     (encode_loop0_loop0_agree hpacked hextra hlevelArgs hwideMasks hnats hstrs hlevels
       hdecls hnames hnm hnameKeys hnative
       hEpacked hEextra hElevelArgs hEwideMasks hEnats hEstrs hElevels
@@ -2659,7 +2659,7 @@ theorem parse.artifact.encode_loop0_loop0.i2869485258_src {own : Option InputId}
 
 private theorem encode_loop0_agree {own : Option InputId}
     {module : parse.artifact.Module} {blocks : Slice (alloc.vec.Vec U32)} {inp : parse.Input}
-    {i : U32} {a : Array Std.U8 32#usize} {provenance : parse.artifact.manifest.Provenance}
+    {i : U32} {a : Array Std.U8 32#usize} {all : Bool} {provenance : parse.artifact.manifest.Provenance}
     {imports : parse.artifact.ResolvedImports} {hasher : parse.artifact.io.Blake3}
     {references : std.collections.hash.map.HashMap U32 parse.artifact.wire.Row rustc_hash.FxBuildHasher alloc.alloc.Global}
     {known_addresses : std.collections.hash.map.HashMap U32 (Array Std.U8 32#usize × U32) rustc_hash.FxBuildHasher alloc.alloc.Global}
@@ -2681,9 +2681,9 @@ private theorem encode_loop0_agree {own : Option InputId}
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) :
     PureReplyAgreement own
       ((Twin.Body.Kernel.parse.artifact.encode_loop0.i2540487936.LeapRefinement.Host.Twin.Bodies.L046_0
-          module blocks inp i a provenance imports hasher references known_addresses names i1).eval
+          module blocks inp i a all provenance imports hasher references known_addresses names i1).eval
         (Twin.Body.Kernel.parse.artifact.encode_loop0.i2540487936.LeapRefinement.Host.Twin.Bodies.L046_0
-          module blocks inp i a provenance imports hasher references known_addresses names i1).entry) := by
+          module blocks inp i a all provenance imports hasher references known_addresses names i1).entry) := by
   rw [Twin.Body.Kernel.parse.artifact.encode_loop0.i2540487936.LeapRefinement.Host.Twin.Bodies.L046_0.eq_body]
   refine PrefixAgreement.mutual (fun _ st => st.2.2.1 = inp) ?_ rfl
   intro idx st; cases idx; intro calls oracle
@@ -2723,7 +2723,7 @@ private theorem encode_loop0_agree {own : Option InputId}
 backing invariants read by artifact encoding. -/
 theorem parse.artifact.encode_loop0.i2540487936_src {own : Option InputId}
     {module : parse.artifact.Module} {blocks : Slice (alloc.vec.Vec U32)} {inp : parse.Input}
-    {i : U32} {a : Array Std.U8 32#usize} {provenance : parse.artifact.manifest.Provenance}
+    {i : U32} {a : Array Std.U8 32#usize} {all : Bool} {provenance : parse.artifact.manifest.Provenance}
     {imports : parse.artifact.ResolvedImports} {hasher : parse.artifact.io.Blake3}
     {references : std.collections.hash.map.HashMap U32 parse.artifact.wire.Row rustc_hash.FxBuildHasher alloc.alloc.Global}
     {known_addresses : std.collections.hash.map.HashMap U32 (Array Std.U8 32#usize × U32) rustc_hash.FxBuildHasher alloc.alloc.Global}
@@ -2749,14 +2749,14 @@ theorem parse.artifact.encode_loop0.i2540487936_src {own : Option InputId}
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (hrun : (Twin.Body.Kernel.parse.artifact.encode_loop0.i2540487936.LeapRefinement.Host.Twin.Bodies.L046_0
-        module blocks inp i a provenance imports hasher references known_addresses names i1).eval
+        module blocks inp i a all provenance imports hasher references known_addresses names i1).eval
       (Twin.Body.Kernel.parse.artifact.encode_loop0.i2540487936.LeapRefinement.Host.Twin.Bodies.L046_0
-        module blocks inp i a provenance imports hasher references known_addresses names i1).entry q = ok (res, rest)) :
+        module blocks inp i a all provenance imports hasher references known_addresses names i1).entry q = ok (res, rest)) :
     parse.artifact.encode_loop0 parse.artifact.io.Blake3.Insts.Leap_kernelParseArtifactSectionHasher
-      module blocks inp i a provenance imports hasher references known_addresses names i1 = ok res :=
+      module blocks inp i a all provenance imports hasher references known_addresses names i1 = ok res :=
   PrefixAgreement.source_eq
     (Twin.Body.Kernel.parse.artifact.encode_loop0.i2540487936.LeapRefinement.Host.Twin.Bodies.L046_0.recovers
-      module blocks inp i a provenance imports hasher references known_addresses names i1)
+      module blocks inp i a all provenance imports hasher references known_addresses names i1)
     (encode_loop0_agree hpacked hextra hlevelArgs hwideMasks hnats hstrs hlevels
       hdecls hnames hnm hnameKeys hnative) hrun hq
 
