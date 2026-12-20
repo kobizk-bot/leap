@@ -1262,19 +1262,16 @@ private theorem closed_loop_neutral_case {en₀ : nbe.Engine}
       let s3 ←
         match hd with
         | nbe.Head.Var _ _ => do
-          let i7 ← lift (UScalar.cast .Usize v5)
           let (_, index_mut_back) ←
             alloc.vec.Vec.index_mut
               (core.slice.index.SliceIndexUsizeSlice (Option Bool))
-              cl0 i7
-          let v8 := index_mut_back (some false)
-          let i8 ← lift (UScalar.cast .Usize root)
+              cl0 (UScalar.cast .Usize v5)
           let (_, index_mut_back1) ←
             alloc.vec.Vec.index_mut
-              (core.slice.index.SliceIndexUsizeSlice (Option Bool)) v8
-              i8
-          let v9 := index_mut_back1 (some false)
-          ok (Sum.inr (Sum.inr (false, { en₀.s with closed := v9 })))
+              (core.slice.index.SliceIndexUsizeSlice (Option Bool))
+              (index_mut_back (some false))
+              (UScalar.cast .Usize root)
+          ok (Sum.inr (Sum.inr (false, { en₀.s with closed := index_mut_back1 (some false) })))
         | nbe.Head.Let val ty => do
           let todo2 ← todo1.push (v5, true)
           let todo3 ← todo2.push (val, false)
