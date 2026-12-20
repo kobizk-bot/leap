@@ -192,6 +192,10 @@ impl<C: Core> Elab<C> {
         if self.unfold_eqn_for(c, true)?.is_none() { return Ok(None); }
         let name = self.eq_like_name(c, "eq_unfold");
         if self.realizes(name) {
+            if self.m.find(name).is_some() {
+                self.replay_found_realization(name);
+                return Ok(Some(name));
+            }
             self.realize_const(c, name, |me| me.with_equation_options(c, |me| {
                 let pointwise = me.unfold_eqn_for(c, true)?.expect("unfolding equation in its realization context");
                 let info = me.m.find(pointwise).cloned().ok_or_else(|| crate::meta::Ex::error("missing unfolding equation"))?;
@@ -524,9 +528,9 @@ impl<C: Core> Elab<C> {
     fn unfold_thm_type_only(&mut self, c: Name) -> R<Option<Expr>> {
         self.in_empty_lctx(|me| me.with_exporting(false, |me| me.without_tactic_hygiene(|me| {
             let name = me.eq_like_name(c, "eq_def");
-            if let Some(k) = me.m.find(name) {
+            if let Some(ty) = me.m.find(name).map(|k| k.ty) {
                 if me.contains_on_branch(name) || me.is_recursive_definition(c) {
-                    return Ok(Some(k.ty));
+                    return Ok(Some(ty));
                 }
                 return Ok(None);
             }
@@ -661,6 +665,7 @@ impl<C: Core> Elab<C> {
                 self.info.enabled = info_enabled;
                 r?;
                 for &eq in &eqs {
+                    self.replay_realization_of(eq);
                     if let Some(made) = self.realization_of(eq) {
                         for &n in made.iter() {
                             if !self.branch_realized.contains(&n) && let Some(c) = self.m.find(n).cloned() {

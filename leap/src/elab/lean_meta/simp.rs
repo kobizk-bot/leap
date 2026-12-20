@@ -2161,6 +2161,7 @@ fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: bounda
             Callers::Frames(n, v0, state::continue_caller_in_callbacks(rt))
         }
     };
+    let outer_core = rt.host.replace_core_state(Some(m.csref.to_owned()));
     let r = match boundary::decl_ngen_from_core(&mut rt.host, m.csref) {
         Ok(()) => {
             let r = match to_expr(&mut rt.host, e.erase()) {
@@ -2175,6 +2176,7 @@ fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: bounda
         }
         Err(t) => Err(crate::meta::Ex::error(format!("meta layer: {}", t.0))),
     };
+    rt.host.replace_core_state(outer_core);
     rt.host.simp_runs[active].ctx = ctx;
     let m = match callers {
         Callers::Run(run) => state::run_left(rt, run),
