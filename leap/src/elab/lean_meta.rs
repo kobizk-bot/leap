@@ -5644,18 +5644,18 @@ fn make_run_cache(base: &std::path::Path, workspace: &std::path::Path) -> std::i
 /// caches apart from its read-only home cache, for a snapshot outside the run's own cache (the home cache's, or one
 /// bundled with the installation), its mirror in the run's own cache ([`link_tree`]), whose files are the snapshot's
 /// and whose additions are the run's. The kernel image and the snapshot's own data are read from the snapshot itself.
-pub(crate) fn writable_snapshot(snapshot: &std::path::Path) -> std::path::PathBuf {
+pub(crate) fn writable_snapshot(snapshot: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
     if cache_base_dir().is_none() {
-        return snapshot.to_path_buf();
+        return Ok(snapshot.to_path_buf());
     }
     let own = cache_dir();
     if snapshot.starts_with(std::fs::canonicalize(&own).unwrap_or(own)) {
-        return snapshot.to_path_buf();
+        return Ok(snapshot.to_path_buf());
     }
     let key = blake3::hash(snapshot.as_os_str().as_encoded_bytes()).to_hex();
     let mirror = cache_dir().join("snapshot-mirrors").join(&key[..32]);
     if mirror.is_dir() {
-        return mirror;
+        return Ok(mirror);
     }
     // Made beside its place and renamed into it; a concurrent process of the run may have made it first.
     let staging = mirror.with_extension(format!("tmp-{}-{}", std::process::id(), unique_suffix()));
@@ -5665,8 +5665,11 @@ pub(crate) fn writable_snapshot(snapshot: &std::path::Path) -> std::path::PathBu
             Err(_) if mirror.is_dir() => std::fs::remove_dir_all(&staging),
             done => done,
         });
-    made.unwrap_or_else(|e| panic!("mirroring {} in {}: {e}", snapshot.display(), mirror.display()));
-    mirror
+    made.map_err(|e| {
+        let _ = std::fs::remove_dir_all(&staging);
+        std::io::Error::new(e.kind(), format!("mirroring {} in {}: {e}", snapshot.display(), mirror.display()))
+    })?;
+    Ok(mirror)
 }
 
 /// `from` at `to`: a directory made with its entries linked in turn, a file linked, a link copied, and a lock, lease or

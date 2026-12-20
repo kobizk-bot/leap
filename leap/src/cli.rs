@@ -2293,7 +2293,7 @@ fn run_exe(ws: &Workspace, name: &str, rest: &[String], cfg: BuildCfg) -> i32 {
     crate::launch::run_program_with_env(&ws.exe_path(&exe), rest, &plan.env)
 }
 
-fn fail(message: &str) -> ! {
+pub(crate) fn fail(message: &str) -> ! {
     clear_any_transient();
     eprintln!("error: {message}");
     exit_clean(1)
@@ -2635,7 +2635,8 @@ fn run_leap_lean(
             let set = crate::build::deps::DependencySet::load(&base);
             let temp = TempDir::new("leap-raw-header");
             let snap = temp.path().join("snap");
-            let _lease = crate::build::driver::deps_snapshot(&set, &snap, &base);
+            let _lease = crate::build::driver::deps_snapshot(&set, &snap, &base)
+                .unwrap_or_else(|e| fail(&format!("prepare dependency snapshot: {e}")));
             let mut m = crate::load_with_artifacts(snap.to_str()?, &set.dir.join("artifacts"));
             let pexport = crate::parse::state::Export::load(
                 set.dir.join(crate::build::deps::BUILTIN_PARSER).to_str()?,
@@ -8801,7 +8802,8 @@ pub fn meta_export(args: &[String]) -> i32 {
         let prog_set = load_set(&program);
         let temp = TempDir::new("leap-meta-snap");
         let cache = crate::elab::lean_meta::cache_dir();
-        let _lease = crate::build::driver::deps_snapshot(&prog_set, &temp.path().join("snap"), &cache);
+        let _lease = crate::build::driver::deps_snapshot(&prog_set, &temp.path().join("snap"), &cache)
+            .unwrap_or_else(|e| fail(&format!("prepare dependency snapshot: {e}")));
         return 0;
     }
     let [set, out, rest @ ..] = args else { fail("expected `meta-export SET OUT MODULE... [-- MODULE...]`") };

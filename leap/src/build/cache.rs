@@ -257,6 +257,7 @@ impl Lease {
         Self::try_in_project(&root, key, WS_KERNEL)
     }
 
+    #[cfg(test)]
     fn in_project(root: &Path, key: &str, retention: Retention) -> Self {
         Self::try_in_project(root, key, retention).expect("acquire project cache lease")
     }
@@ -900,7 +901,7 @@ pub(super) fn dependencies(dirs: &[&Path]) -> String {
 pub(crate) fn install(root: &Path, staged: &Path) -> io::Result<bool> {
     let key = staged.file_name().and_then(|n| n.to_str()).expect("a snapshot's name");
     if !SnapshotFiles::complete(staged, key)? { return Ok(false); }
-    let mut lease = Lease::in_project(root, key, USER);
+    let mut lease = Lease::try_in_project(root, key, USER)?;
     if !SnapshotFiles::complete(&lease.path, key)? {
         sync_tree(staged)?;
         lease.upgrade_lease_exclusive(false)?;
@@ -909,7 +910,7 @@ pub(crate) fn install(root: &Path, staged: &Path) -> io::Result<bool> {
         File::open(root)?.sync_all()?;
         lease.downgrade_lease_shared()?;
     }
-    lease.published();
+    lease.try_published()?;
     Ok(true)
 }
 

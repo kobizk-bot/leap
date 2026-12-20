@@ -513,7 +513,8 @@ impl LspBase {
         let (base, _) = base_set(DependencySet::load(&set_dir), &of);
         let work_dir = std::env::temp_dir().join(format!("leap-lsp-base-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&work_dir);
-        let deps_dir = work_dir.join("deps");
+        let work_dir = WorkDir(work_dir);
+        let deps_dir = work_dir.0.join("deps");
         std::fs::create_dir_all(&deps_dir).map_err(|e| (0, format!("create worker dir: {e}")))?;
 
         if !natives.is_empty() {
@@ -530,7 +531,8 @@ impl LspBase {
         // bootstrap image already built by `leap build` instead of re-ingesting into `projects/`.
         let cache_source = crate::elab::lean_meta::cache_dir();
         let snap = deps_dir.join("snap");
-        let deps_lease = deps_snapshot_with_progress(&base, &snap, &cache_source, on_progress);
+        let deps_lease = deps_snapshot_with_progress(&base, &snap, &cache_source, on_progress)
+            .map_err(|e| (0, format!("prepare dependency snapshot: {e}")))?;
         lsp_phase("open: dependency snapshot");
         let base_key = base.key();
         let partial_axioms = bincode::deserialize(
@@ -688,7 +690,7 @@ impl LspBase {
             stock_ir_heads: FxHashMap::default(),
             stock_oleans: FxHashMap::default(),
             stock_auxiliaries: FxHashMap::default(),
-            out: work_dir.clone(),
+            out: work_dir.0.clone(),
             artifacts,
         };
         {
@@ -703,7 +705,8 @@ impl LspBase {
         lsp_phase("open: elab setup");
         let kernel_lease = kernel_worker
             .is_ok()
-            .then(|| prepare_dependencies(&mut cx, &base, &cache_source));
+            .then(|| prepare_dependencies(&mut cx, &base, &cache_source))
+            .transpose().map_err(|e| (0, format!("prepare dependency kernel image: {e}")))?;
         cx.unloaded = match kernel_worker {
             Ok(kernel) => {
                 cx.e.m.kernel = Some(kernel);
@@ -717,7 +720,7 @@ impl LspBase {
         lsp_phase("open: kernel dependencies");
         let base_key = base.key();
         drop(base);
-        Ok(LspBase { cx, base_key, of, work_dir: WorkDir(work_dir), deps_lease, kernel_lease, set_reader_lease })
+        Ok(LspBase { cx, base_key, of, work_dir, deps_lease, kernel_lease, set_reader_lease })
     }
 }
 

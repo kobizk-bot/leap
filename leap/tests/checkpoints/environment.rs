@@ -2331,6 +2331,36 @@ fn kernel_preserves_unexposed_mutual_definitions() {
     }
 }
 
+fn compile_enospc_shim(shim: &std::path::Path) {
+    let cc = Command::new("cc").args(["-shared", "-fPIC", "tests/fixtures/enospc.c", "-o"]).arg(shim).output().unwrap();
+    assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
+}
+
+#[test]
+fn disk_full_in_raw_header_cleans_up_the_cli_directory() {
+    use std::os::unix::process::CommandExt;
+
+    let project = Project::temporary("Example");
+    let dir = &project.0;
+    let shim = dir.join("enospc.so");
+    compile_enospc_shim(&shim);
+    let temp = dir.join("tmp");
+    std::fs::create_dir(&temp).unwrap();
+    // A nested antiquotation loads the builtin parser from the toolchain snapshot.
+    std::fs::write(dir.join("Example.lean"), "import $(x)\n").unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_leap-elab"));
+    cmd.arg0("leap").args(["env", "lean", "Example.lean"]).current_dir(dir)
+        .env("HOME", dir).env("TMPDIR", &temp).env("LEAP_TOOLCHAIN", toolchain_set())
+        .env("LEAP_BUILD_CACHE", dir.join("snapshots")).env("LEAP_NATIVE", "off")
+        .env("LD_PRELOAD", shim).env("FULL_PATH", ".tmp/set-data.json");
+    let output = run_fixture_command(&mut cmd);
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{text}");
+    assert_eq!(text.lines().filter(|l| l.starts_with("error:")).count(), 1, "{text}");
+    assert!(text.contains(".tmp/set-data.json") && text.contains("No space left on device"), "{text}");
+    assert!(!std::fs::read_dir(&temp).unwrap().any(|e| e.unwrap().file_name().as_encoded_bytes().starts_with(b"leap-raw-header-")));
+}
+
 /// A warm build cannot rely on its own output files to tell the caller it ran out of space.
 #[test]
 fn disk_full_skips_cache_writes_and_stops_on_required_output() {
@@ -2340,8 +2370,7 @@ fn disk_full_skips_cache_writes_and_stops_on_required_output() {
     let dir = &project.0;
     let shim = dir.join("enospc.so");
     let attempts = dir.join("attempts");
-    let cc = Command::new("cc").args(["-shared", "-fPIC", "tests/fixtures/enospc.c", "-o"]).arg(&shim).output().unwrap();
-    assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
+    compile_enospc_shim(&shim);
     std::fs::write(dir.join("lean-toolchain"), include_str!("../../lean-meta/lean-toolchain")).unwrap();
     std::fs::write(dir.join("lakefile.toml"), "name = \"Example\"\ndefaultTargets = [\"Example\"]\n[[lean_lib]]\nname = \"Example\"\n").unwrap();
     std::fs::create_dir(dir.join("Example")).unwrap();
