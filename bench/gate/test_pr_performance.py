@@ -104,6 +104,35 @@ class Steadiness(unittest.TestCase):
     def test_a_failed_smoke_fails(self):
         self.assertEqual(self.judged(rows([700] * 4), smoke=False)["state"], "failure")
 
+    def test_a_suspect_replaces_the_whole_first_set(self):
+        # A steady edit regression next to a suspect warm memory one: the second, clean set alone is judged.
+        first = rows([700, 710, 690, 705], [900, 910, 905, 895])
+        for r, memory in zip(first, (260, 260, 260, 400)):
+            r["merge"]["warm"]["memory"] = memory * MIB
+        second = rows([700] * 4)
+        calls = []
+        def rounds(tmp, trees, start, count):
+            calls.append((start, count))
+            return {(2 * gate["ROUNDS"], 1): [], (0, 4): first, (4, 4): second}[start, count]
+        run = gate["run"]
+        run.__globals__["rounds"], original = rounds, run.__globals__["rounds"]
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp = Path(tmp)
+                for package in ("root", "dep"):
+                    (tmp / "base/bench/leap-build" / package).mkdir(parents=True)
+                out = tmp / "out"
+                out.mkdir()
+                self.assertEqual(run(tmp, out), 0)
+                self.assertEqual(json.loads((out / "discarded.json").read_text()), first)
+                self.assertEqual(json.loads((out / "samples.json").read_text()), second)
+                (out / "smoke-passed").touch()
+                judge(out, "abc", "def")
+                self.assertEqual(json.loads((out / "status.json").read_text())["state"], "success")
+        finally:
+            run.__globals__["rounds"] = original
+        self.assertEqual(calls, [(8, 1), (0, 4), (4, 4)])
+
     def test_memory_has_its_own_spread(self):
         samples = rows([700] * 4)
         samples[0]["merge"]["warm"]["memory"] = 300 * MIB
