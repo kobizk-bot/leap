@@ -3921,8 +3921,8 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     let meta0 = meta_instructions();
                     let workers0 = (crate::instr::background(), crate::instr::tools());
                     let i0 = crate::instr::raw();
-                    let (linted, later, later_packed) = match lint_command_sync(e, &cx.unloaded, stages, input, &all, &mut consts, lint_in_place, true) {
-                        Ok(l) => (l.linted.map(|_| ()), l.later, l.later_packed),
+                    let (linted, later, later_packed) = match lint_command_sync(e, &cx.unloaded, stages, input, &all, &mut consts, lint_in_place, true, drop) {
+                        Ok(l) => (l.linted, l.later, l.later_packed),
                         Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason }),
                     };
                     let linted = linted.and_then(|()| {
@@ -4273,7 +4273,7 @@ fn flush_driver_pending_lint(
 /// every linter sees the exact post-kernel message log on its single run. The language server waits
 /// only once its kernel has finished loading imports (`kernel_ready`).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn lint_command_sync(
+pub(super) fn lint_command_sync<T>(
     e: &mut crate::elab::Elab<crate::meta::Meta>,
     unloaded: &Option<String>,
     stages: &mut Stages,
@@ -4282,7 +4282,8 @@ pub(super) fn lint_command_sync(
     module_consts: &mut Vec<crate::env::Const>,
     lint_in_place: bool,
     kernel_ready: bool,
-) -> Result<LintedCommand, String> {
+    finish_info: impl FnOnce(Option<crate::elab::lean_meta::CommandInfo>) -> T,
+) -> Result<LintedCommand<T>, String> {
     let own: Vec<crate::name::Name> = all.iter().copied().filter(|&n| !lint_in_place || !e.declared_async(n)).collect();
     let waited = kernel_ready && !all.is_empty() && e.m.kernel.is_some();
     let mut later = Vec::new();
@@ -4330,11 +4331,8 @@ pub(super) fn lint_command_sync(
             }
         })
     };
-    if let Err(x) = pre_lint {
-        e.clear_linted_trees();
-        return Ok(LintedCommand { linted: Err(x), waited, later, later_packed });
-    }
-    let linted = e.lint_frontend(input);
+    // Release build-only roots before sweeping the command's pinned tactic contexts.
+    let linted = pre_lint.and_then(|()| e.lint_frontend(input)).map(finish_info);
     e.clear_linted_trees();
     Ok(LintedCommand { linted, waited, later, later_packed })
 }
@@ -4342,8 +4340,8 @@ pub(super) fn lint_command_sync(
 /// What [`lint_command_sync`] leaves: the linters' result with the command's info trees as Lean's, whether the kernel
 /// checked the command's declarations, and the refusals of those it checked asynchronously, which the caller reports
 /// after the command's task logs (`report_kernel_refusals_in_command`) unless already packed into `snapshot_tasks`.
-pub(super) struct LintedCommand {
-    pub(super) linted: crate::meta::R<Option<crate::elab::lean_meta::CommandInfo>>,
+pub(super) struct LintedCommand<T> {
+    pub(super) linted: crate::meta::R<T>,
     pub(super) waited: bool,
     pub(super) later: Vec<crate::kernel::worker::Refusal>,
     pub(super) later_packed: bool,

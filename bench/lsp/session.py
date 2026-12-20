@@ -32,7 +32,8 @@ def versions(text: str) -> list[str]:
         text.replace('example (unused', 'example (other', 1),
     ]
     random.Random(42).shuffle(variants)
-    return [text, edited, text, *variants, text]
+    moved_header = '-- Editor fixture λ\n\n' + text
+    return [text, edited, text, *variants, text, moved_header, text]
 
 
 def observe(client: LspClient, uri: str, version: int, text: str) -> dict:
@@ -54,12 +55,13 @@ def observe(client: LspClient, uri: str, version: int, text: str) -> dict:
         'diagnostics': client.diagnostics.get(uri),
         'goals': query('$/lean/plainGoal', 'simp ['),
         'hover': query('textDocument/hover', 'fixtureBase]'),
+        'import': query('textDocument/definition', 'Fixture.Dep'),
         'definition': query('textDocument/definition', 'fixtureBase]'),
         'references': query('textDocument/references', 'fixtureBase]', context={'includeDeclaration': True}),
     }
 
 
-def exercise(client: LspClient, work: Path) -> tuple[int, int]:
+def exercise(client: LspClient, work: Path) -> tuple[list[str], int]:
     fixture = work / 'Fixture.lean'
     dep = work / 'Fixture/Dep.lean'
     uri = fixture.as_uri()
@@ -101,7 +103,7 @@ def exercise(client: LspClient, work: Path) -> tuple[int, int]:
     client.did_close(uri)
     if client.shutdown_and_exit():
         raise RuntimeError('server exited with an error')
-    return len(texts), len(observed)
+    return texts, len(observed)
 
 
 def session(work: Path, stderr: Path) -> str | None:
@@ -109,7 +111,7 @@ def session(work: Path, stderr: Path) -> str | None:
                        env={'LEAP_LSP_STATS': '1'}, timeout=240)
     client.start()
     try:
-        last_edit, fresh_count = exercise(client, work)
+        texts, fresh_count = exercise(client, work)
     except (RuntimeError, AssertionError, BrokenPipeError, TimeoutError) as e:
         return str(e)
     finally:
@@ -118,11 +120,13 @@ def session(work: Path, stderr: Path) -> str | None:
 
     pattern = r'leap-lsp-stats: uri=\S+/Fixture\.lean version=(\d+) reused=(\d+) elaborated=(\d+)'
     stats = [(int(v), int(r), int(n)) for v, r, n in re.findall(pattern, stderr.read_text())]
-    if sorted(v for v, _, _ in stats) != list(range(1, last_edit + fresh_count + 1)):
+    if sorted(v for v, _, _ in stats) != list(range(1, len(texts) + fresh_count + 1)):
         return f'expected one elaboration for every document version, got {stats}'
     for version, reused, elaborated in stats:
-        editing = 1 < version <= last_edit
-        if not elaborated or bool(reused) != editing:
+        # The post-import snapshot is index zero. A header edit drops all declarations.
+        should_reuse = (1 < version <= len(texts)
+                        and texts[version - 2].split('deriving', 1)[0] == texts[version - 1].split('deriving', 1)[0])
+        if not elaborated or bool(reused) != should_reuse:
             return f'unexpected command reuse for version {version} in {stats}'
     return None
 

@@ -123,7 +123,7 @@ struct CommandSnapshot {
 
 impl CommandSnapshot {
     fn input(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>) -> Option<lean_rt::obj::Obj> {
-        self.snap_input.as_mut()?.read(e, self.raw_end).ok()
+        self.snap_input.as_mut()?.read(e).ok()
     }
 }
 
@@ -1278,41 +1278,11 @@ impl LspSession {
         }
         cx.e.m.opts = cx.e.m.project_opts;
 
-        let mut header_diags = Vec::new();
-        for (pos, end, msg) in std::mem::take(&mut fe.file.errors) {
-            let _ = cx.e.log_parse_error(pos, end, msg);
-        }
-        if let Err(x) = cx.e.lean_meta_header_checks(&header.to_syntax()) {
-            let text_msg = message(&mut cx.e, x);
-            header_diags.push(fatal_header_diagnostic(file_map, 0, text_msg));
-        }
-        let (hdr_msgs, _) = cx.e.take_command_messages();
-        header_diags.extend(messages_to_diagnostics(
-            &hdr_msgs,
-            file_map,
-            config.silent_diagnostic_support,
-        ));
-
         lsp_phase("open: begin module and header");
         let init_params_obj = cx.e.lean_meta_lsp_parse_init_params(&config.init_params_json).ok();
         let lean_file_map = cx.e.lean_meta_lsp_mk_file_map(text).ok();
-        let header_stx = header.to_syntax();
-        let header_trees = build_header_info_trees(&mut cx.e, &header_stx);
-        let header_snap_input = cx.e.unlinted_info(&header_stx, &header_trees)
-            .and_then(|info| cx.e.editor_input(info));
-        let header_interactive_diags = lean_file_map
-            .as_ref()
-            .map(|fm| {
-                messages_to_interactive_diags(
-                    &mut cx.e,
-                    fm.borrow(),
-                    &hdr_msgs,
-                    file_map,
-                    config.has_widgets,
-                )
-            })
-            .unwrap_or_default();
-
+        let header = header_info(&mut cx.e, &mut fe, &header.to_syntax(), file_map, lean_file_map.as_ref(),
+            config.silent_diagnostic_support, config.has_widgets);
         lsp_phase("open: header snapshot");
         let aliases = cx.ps.alias_info.clone();
         let snap0 = CommandSnapshot {
@@ -1326,10 +1296,10 @@ impl LspSession {
             parser_entries_len: 0,
             registered_parser_decls_len: 0,
             consts_len: 0,
-            diagnostics: header_diags,
-            snap_input: header_snap_input,
+            diagnostics: header.diagnostics,
+            snap_input: header.input,
             cached_refs: None,
-            interactive_diags: header_interactive_diags,
+            interactive_diags: header.interactive,
         };
 
         Ok(LspSession {
@@ -1484,17 +1454,23 @@ impl LspSession {
                     }
                 }
                 let mut src = Src::new(&mut self.cx.e, None);
-                let (mut new_fe, _) = Frontend::new(&self.cx.ps, &mut src, new_text);
+                let (mut new_fe, header) = Frontend::new(&self.cx.ps, &mut src, new_text);
                 let new_header_end = new_fe.file.pos as usize;
                 new_fe.scopes.clone_from(&self.fe.scopes);
                 new_fe.delimits_local.clone_from(&self.fe.delimits_local);
                 new_fe.imports.clone_from(&self.fe.imports);
                 *self.fe = new_fe;
                 self.header_end = new_header_end;
-                self.snapshots[0].raw_end = new_header_end;
-                self.snapshots[0].token_end = new_header_end;
-                self.snapshots[0].file_mark = self.fe.file.mark();
-                self.snapshots[0].cached_refs = None;
+                let header = header_info(&mut self.cx.e, &mut self.fe, &header.to_syntax(), file_map,
+                    self.lean_file_map.as_ref(), self.silent_diagnostic_support, self.has_widgets);
+                let snap = &mut self.snapshots[0];
+                snap.raw_end = new_header_end;
+                snap.token_end = new_header_end;
+                snap.file_mark = self.fe.file.mark();
+                snap.snap_input = header.input;
+                snap.diagnostics = header.diagnostics;
+                snap.interactive_diags = header.interactive;
+                snap.cached_refs = None;
                 0
             } else {
                 // Keep all commands whose trailing whitespace ended strictly before `diff_pos`
@@ -2045,7 +2021,7 @@ impl LspSession {
                         }
                         let mut later = Vec::new();
                         let mut later_packed = false;
-                        match super::driver::lint_command_sync(&mut self.cx.e, &self.cx.unloaded, &mut stages, lean_meta::LintInput::Recorded(&top_ref), &all, &mut self.consts, lint_in_place, kernel_ready) {
+                        match super::driver::lint_command_sync(&mut self.cx.e, &self.cx.unloaded, &mut stages, lean_meta::LintInput::Recorded(&top_ref), &all, &mut self.consts, lint_in_place, kernel_ready, std::convert::identity) {
                             Ok(l) => {
                                 lint_checked = l.waited;
                                 later = l.later;
@@ -2197,7 +2173,7 @@ impl LspSession {
             let t_cmd_snap0 = log_startup.then(std::time::Instant::now);
             let snap_input = cmd_info
                 .or_else(|| self.cx.e.unlinted_info(&top_ref, &[]))
-                .and_then(|info| self.cx.e.editor_input(info));
+                .and_then(|info| self.cx.e.editor_input(info, cmd_raw_end));
             let interactive_diags = self
                 .lean_file_map
                 .as_ref()
@@ -2478,6 +2454,41 @@ fn collect_import_nodes(
     for child in stx.args() {
         collect_import_nodes(child, import_kind, out);
     }
+}
+
+struct HeaderInfo {
+    input: Option<lean_meta::EditorInput>,
+    diagnostics: Vec<LeanDiagnostic>,
+    interactive: Vec<lean_rt::obj::Obj>,
+}
+
+/// An unchanged import list preserves the environment. The header syntax,
+/// messages and import locations all belong to the current source text.
+fn header_info(
+    e: &mut crate::elab::Elab<crate::meta::Meta>,
+    fe: &mut Frontend,
+    stx: &crate::syntax::Syntax,
+    file_map: &FileMap,
+    lean_file_map: Option<&lean_rt::obj::Obj>,
+    silent_diagnostic_support: bool,
+    has_widgets: bool,
+) -> HeaderInfo {
+    let mut diagnostics = Vec::new();
+    for (pos, end, msg) in std::mem::take(&mut fe.file.errors) {
+        let _ = e.log_parse_error(pos, end, msg);
+    }
+    if let Err(x) = e.lean_meta_header_checks(stx) {
+        diagnostics.push(fatal_header_diagnostic(file_map, 0, message(e, x)));
+    }
+    let (messages, _) = e.take_command_messages();
+    diagnostics.extend(messages_to_diagnostics(&messages, file_map, silent_diagnostic_support));
+    let trees = build_header_info_trees(e, stx);
+    let input = e.unlinted_info(stx, &trees)
+        .and_then(|info| e.editor_input(info, fe.file.pos as usize));
+    let interactive = lean_file_map.map(|fm| {
+        messages_to_interactive_diags(e, fm.borrow(), &messages, file_map, has_widgets)
+    }).unwrap_or_default();
+    HeaderInfo { input, diagnostics, interactive }
 }
 
 /// Build `InfoTree` nodes for header `import` commands so `GoTo.locationLinksFromImport` resolves

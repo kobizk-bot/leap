@@ -6958,20 +6958,29 @@ pub(crate) enum LintInput<'a> {
     Frozen(CommandInfo),
 }
 
+/// Only an inline command owns new module records. Preparing an asynchronous
+/// lint fixes its effects even if the kernel finishes before it is enqueued.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LintContext {
+    Command,
+    Prepared,
+    Deferred,
+}
+
 /// The environment is fixed at the command boundary. Expanding the proof
 /// holes and building a server snapshot wait for a request or a reference scan.
 pub(crate) enum EditorInput {
-    Frozen { env: Obj, info: CommandInfo },
+    Frozen { env: Obj, info: CommandInfo, end_pos: usize },
     Ready(Obj),
 }
 
 impl EditorInput {
-    pub(crate) fn read<C: Core>(&mut self, e: &mut Elab<C>, end_pos: usize) -> Result<Obj, String> {
+    pub(crate) fn read<C: Core>(&mut self, e: &mut Elab<C>) -> Result<Obj, String> {
         match self {
             Self::Ready(input) => Ok(input.clone()),
-            Self::Frozen { env, info } => {
+            Self::Frozen { env, info, end_pos } => {
                 let mut meta = Meta::enter(e).ok_or("meta layer unavailable")?;
-                let input = lsp_server::mk_snap_input(&mut meta.rt, info.stx.borrow(), end_pos, env.borrow(), info.complete())?;
+                let input = lsp_server::mk_snap_input(&mut meta.rt, info.stx.borrow(), *end_pos, env.borrow(), info.complete())?;
                 *self = Self::Ready(input.clone());
                 Ok(input)
             }
@@ -7287,25 +7296,25 @@ impl<C: Core> Elab<C> {
 
     pub(crate) fn lint_frontend(&mut self, input: LintInput<'_>) -> R<Option<CommandInfo>> {
         self.with_command_aux_names(|me| {
-            let info = match input {
-                LintInput::Recorded(stx) => me.command_info(stx)?,
-                LintInput::Frozen(info) => Some(info),
+            let (info, context) = match input {
+                LintInput::Recorded(stx) => (me.command_info(stx)?, LintContext::Command),
+                LintInput::Frozen(info) => (Some(info), LintContext::Prepared),
             };
             if let Some(info) = &info {
-                me.run_frontend_linters(info, false)?;
+                me.run_frontend_linters(info, context)?;
             }
             Ok(info)
         })
     }
 
-    fn run_frontend_linters(&mut self, info: &CommandInfo, deferred: bool) -> R<()> {
+    fn run_frontend_linters(&mut self, info: &CommandInfo, context: LintContext) -> R<()> {
         let stx = &info.stx;
         let in_place = self.lints_in_place();
         let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
         let result = (|| {
             let prof_linters = meta.rt.profile.is_some() || meta.rt.categories.is_some();
             let timing = prof_linters.then(|| (crate::instr::count(), std::time::Instant::now()));
-            let outer = (!deferred).then(|| meta.rt.elab().begin_lint_realized());
+            let outer = (context != LintContext::Deferred).then(|| meta.rt.elab().begin_lint_realized());
             meta.rt.host.in_diagnostic_run += 1;
             let r = meta.run_lean_command_impl(crate::meta::Ctx(0), stx.clone(), |rt, spec| {
                 let (trees, lazy) = info.linter_input(in_place);
@@ -7324,7 +7333,7 @@ impl<C: Core> Elab<C> {
         drop(meta);
         match result {
             Ok(Some(records)) => {
-                if !deferred {
+                if context == LintContext::Command {
                     self.take_records(records)?;
                 }
                 Ok(())
@@ -7341,7 +7350,6 @@ impl<C: Core> Elab<C> {
         all: Vec<Name>,
         info: CommandInfo,
     ) -> R<PendingCommandLint> {
-        self.clear_linted_trees();
         self.freeze_diagnostics();
         let guard_kind = self.m.n("Lean.guardMsgsCmd");
         let is_guard = syntax_has_kind(top_ref, guard_kind);
@@ -7354,6 +7362,7 @@ impl<C: Core> Elab<C> {
             let frozen = frozen.map_err(|Trap(t)| crate::meta::Ex::error(format!("freeze lint context: {t}")))?;
             (frozen, has_stateful)
         };
+        self.clear_linted_trees();
         // Stock `runLintersAsync` (skipped on partial syntax under `suppressElabErrors`) and
         // `runStatefulLintersAsync` each advance the parent command's `auxDeclNGen` via `wrapAsync`
         // when spawning their linter task (both skipped for `#guard_msgs`).
@@ -7441,7 +7450,7 @@ impl<C: Core> Elab<C> {
                         saved_options.with(|| -> R<(super::log::MessageLog, Vec<String>)> {
                             elab.prepare_async_linter_tasks(refusals)?;
                             let lint_res = elab.with_command_aux_names(|me| {
-                                me.run_frontend_linters(&info, true)
+                                me.run_frontend_linters(&info, LintContext::Deferred)
                             });
                             if let Err(x) = lint_res {
                                 if log_lint_error {
@@ -7494,11 +7503,11 @@ impl<C: Core> Elab<C> {
         Some(CommandInfo::new(syntax::to_lean_cached(&mut meta.rt.host, stx), trees, Vec::new()))
     }
 
-    pub(crate) fn editor_input(&mut self, info: CommandInfo) -> Option<EditorInput> {
+    pub(crate) fn editor_input(&mut self, info: CommandInfo, end_pos: usize) -> Option<EditorInput> {
         let mut meta = Meta::enter(self)?;
         let module = meta.rt.elab().module;
         let env = env::lsp_snapshot_environment(&mut meta.rt, module).ok()?.into_obj();
-        Some(EditorInput::Frozen { env, info })
+        Some(EditorInput::Frozen { env, info, end_pos })
     }
 
     pub(crate) fn lean_meta_lsp_mk_file_map(&mut self, src: &str) -> Result<lean_rt::obj::Obj, String> {
