@@ -232,60 +232,88 @@ impl Published {
     /// Returns `Some(true)` if immutable, `Some(false)` if mutable content was found, `None` if a cycle aborted the walk.
     fn immutable_fresh_rec(
         &mut self,
-        o: Ref<'_>,
+        mut o: Ref<'_>,
         is_root: bool,
         depth: u32,
         images: &mut super::ImageRanges,
         persistent: &mut super::persistent::Persistent,
     ) -> Option<bool> {
-        if o.is_scalar() { return Some(true); }
-        let fields = match o.graph_node() {
-            lean_rt::obj::GraphNode::Compound(fields) => {
-                if fields.is_empty() { return Some(true); }
-                fields
+        let mut tail_ok = true;
+        loop {
+            if o.is_scalar() { return Some(tail_ok); }
+            let fields = match o.graph_node() {
+                lean_rt::obj::GraphNode::Compound(fields) => {
+                    if fields.is_empty() { return Some(tail_ok); }
+                    fields
+                }
+                lean_rt::obj::GraphNode::Leaf => return Some(tail_ok),
+                lean_rt::obj::GraphNode::Ref | lean_rt::obj::GraphNode::Thunk => {
+                    return Some(tail_ok && o.ref_count() <= 0);
+                }
+                lean_rt::obj::GraphNode::Promise => return Some(false),
+                lean_rt::obj::GraphNode::Task => {
+                    let state = o.task_state();
+                    return Some(tail_ok && state.completed && state.converted && state.stable);
+                }
+                lean_rt::obj::GraphNode::External => {
+                    return Some(tail_ok && !(extensions(o) || local_handle(o)));
+                }
+            };
+            let rc = o.ref_count();
+            if rc != 1 {
+                let addr = o.addr();
+                if rc == 0 && (images.contains(addr) || persistent.contains(addr)) { return Some(tail_ok); }
+                if self.contains_id(o.id()) { return Some(tail_ok); }
             }
-            lean_rt::obj::GraphNode::Leaf => return Some(true),
-            lean_rt::obj::GraphNode::Ref | lean_rt::obj::GraphNode::Thunk => {
-                let rc = o.ref_count();
-                return Some(rc <= 0);
+            let track = is_root || rc != 1;
+            if !track {
+                // Sole owner (`rc == 1`, not root): cannot close a cycle without passing through an
+                // `rc != 1` node, so tail-loop on the last non-scalar child without stack growth.
+                let mut last_non_scalar: Option<Ref<'_>> = None;
+                for &field in fields {
+                    if field.is_scalar() { continue; }
+                    if let Some(prev) = last_non_scalar.replace(field) {
+                        let ok = if depth >= 1024 {
+                            self.immutable_fresh_iter(prev, false, images, persistent)
+                        } else {
+                            self.immutable_fresh_rec(prev, false, depth + 1, images, persistent)?
+                        };
+                        tail_ok &= ok;
+                    }
+                }
+                if let Some(last) = last_non_scalar {
+                    o = last;
+                    continue;
+                }
+                return Some(tail_ok);
             }
-            lean_rt::obj::GraphNode::Promise => return Some(false),
-            lean_rt::obj::GraphNode::Task => {
-                let state = o.task_state();
-                return Some(state.completed && state.converted && state.stable);
+            if depth >= 1024 {
+                // Preserve any active ancestor path while completing this deep subtree iteratively.
+                return Some(tail_ok && self.immutable_fresh_iter(o, is_root, images, persistent));
             }
-            lean_rt::obj::GraphNode::External => {
-                return Some(!(extensions(o) || local_handle(o)));
-            }
-        };
-        let addr = o.addr();
-        let rc = o.ref_count();
-        if rc != 1 {
-            if rc == 0 && (images.contains(addr) || persistent.contains(addr)) { return Some(true); }
-            if self.contains_id(o.id()) { return Some(true); }
-        }
-        if depth >= 1024 {
-            // Preserve any active ancestor path while completing this deep subtree iteratively.
-            return Some(self.immutable_fresh_iter(o, is_root, images, persistent));
-        }
-        let track = is_root || rc != 1;
-        if track && !self.path.push(addr) {
-            return None;
-        }
-        let mut all_ok = true;
-        for &field in fields {
-            if field.is_scalar() { continue; }
-            match self.immutable_fresh_rec(field, false, depth + 1, images, persistent) {
-                Some(true) => {}
-                Some(false) => all_ok = false,
-                None => {
-                    if track { self.path.pop(addr); }
-                    return None;
+            let addr = o.addr();
+            let mut pushed = false;
+            let mut all_ok = true;
+            for &field in fields {
+                if field.is_scalar() { continue; }
+                if !pushed {
+                    if !self.path.push(addr) {
+                        return None;
+                    }
+                    pushed = true;
+                }
+                match self.immutable_fresh_rec(field, false, depth + 1, images, persistent) {
+                    Some(true) => {}
+                    Some(false) => all_ok = false,
+                    None => {
+                        self.path.pop(addr);
+                        return None;
+                    }
                 }
             }
-        }
-        if track {
-            self.path.pop(addr);
+            if pushed {
+                self.path.pop(addr);
+            }
             if all_ok {
                 if rc == 0 {
                     persistent.insert(addr);
@@ -293,8 +321,8 @@ impl Published {
                     self.nodes.insert(Root::of(o));
                 }
             }
+            return Some(tail_ok && all_ok);
         }
-        Some(all_ok)
     }
 
     #[cold]
@@ -2344,5 +2372,30 @@ mod tests {
         let map1 = Obj::ctor(0, [Obj::array([ref_entry].into_iter())], 0);
         assert_eq!(objects.escaped_delta::<false>(map1.borrow(), map0.borrow(), &mut images), Some(DeltaClass::EscapedThunk));
         assert!(objects.escaped.contains(&map1.borrow().id()));
+    }
+
+    #[test]
+    fn immutable_fresh_tail_loops_deep_exclusive_chains_and_preserves_siblings() {
+        let mut published = Published::default();
+        let mut images = super::super::ImageRanges::default();
+        let mut persistent = super::super::persistent::Persistent::default();
+
+        // Deep exclusive (`rc == 1`) chain of 3,000 nodes classifies without hitting depth limit.
+        let mut chain = Obj::string("tail");
+        for _ in 0..3000 {
+            chain = Obj::ctor(0, [Obj::scalar(1), chain], 0);
+        }
+        assert!(published.immutable::<false>(chain.borrow(), Ref::scalar(0), &mut images, &mut persistent));
+        assert!(published.nodes.contains(&chain.borrow().id()));
+
+        // A shared pure tail after an earlier mutable sibling inside an exclusive node is still indexed,
+        // while the overall walk returns false.
+        let tail = Obj::ctor(0, [Obj::string("pure-tail")], 0);
+        let tail_id = tail.borrow().id();
+        let inner = Obj::ctor(0, [Obj::new_cell(Obj::scalar(0)), tail.clone()], 0);
+        let root = Obj::ctor(0, [Obj::scalar(0), inner], 0);
+        assert!(!published.immutable::<false>(root.borrow(), Ref::scalar(0), &mut images, &mut persistent));
+        assert!(!published.nodes.contains(&root.borrow().id()));
+        assert!(published.nodes.contains(&tail_id));
     }
 }
