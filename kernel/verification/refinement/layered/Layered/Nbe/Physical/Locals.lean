@@ -236,7 +236,7 @@ private theorem alloc_local_neuOrigin {W G G' Δ} {en self2 en' : nbe.Engine}
     obtain ⟨rfl, rfl⟩ := hsv
     have hvsNil : vs = [] := hsp.functional hSp0H
     subst hvsNil
-    refine ⟨?_, fun _ hw => by cases hw, trivial⟩
+    refine ⟨?_, (fun _ hw => by cases hw), trivial⟩
     simp only [headOrigin, hLocId, hInfoHead, hGv]
     exact .refl _
 

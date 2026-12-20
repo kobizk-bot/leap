@@ -410,9 +410,9 @@ theorem value_type_closure_step {W : World} {fs : Proof.Core.Functions}
       (Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
         (Proof.Core.body fs)) := by
   rw [Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.eq_body]
-  intro G Δ en en' hd sp ch args vs o r hinv hh hcls hsp hbvs hbel hallow hheadUs hargUs h
+  intro G Δ en en' hd sp ch args vs o r hinv hh hcls hsp hbvs hbel hallow hheadUs hheadCh hargUs h
   core_opaque dsimp only [Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.body] at h
-  obtain ⟨G1, hp1, hspOut⟩ := hc.spine_type hinv hh hcls hsp hbvs hbel hallow hheadUs hargUs h
+  obtain ⟨G1, hp1, hspOut⟩ := hc.spine_type hinv hh hcls hsp hbvs hbel hallow hheadUs hheadCh hargUs h
   refine ⟨G1, hp1, ?_⟩
   cases r with
   | Err _ => receipt
@@ -888,12 +888,12 @@ theorem value_type_closure_stepP {W : World} {cl : PureClosures} {own : Option I
       ValueTypeClosureSpec W (fun f en =>
         atCursor (fun arg => (valueTypeClosureMember arg).evalWith cc
           (valueTypeClosureMember arg).entry) q (f, en)) := by
-  intro q hq G Δ en en' hd sp ch args vs o r hinv hh hcls hsp hbvs hbel hallow hheadUs hargUs run
+  intro q hq G Δ en en' hd sp ch args vs o r hinv hh hcls hsp hbvs hbel hallow hheadUs hheadCh hargUs run
   obtain ⟨_, run⟩ := of_atCursor run
   dsimp only [valueTypeClosureMember] at run
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.member.eq_body] at run
   obtain ⟨G1, hp1, hspOut⟩ :=
-    hSpine q hq hinv hh hcls hsp hbvs hbel hallow hheadUs hargUs
+    hSpine q hq hinv hh hcls hsp hbvs hbel hallow hheadUs hheadCh hargUs
       (atCursor_of (MBody.evalWith_call_ok run))
   refine ⟨G1, hp1, ?_⟩
   cases r with

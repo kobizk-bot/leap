@@ -239,6 +239,7 @@ def SameHead (W : World) : CHead → CHead → Prop
       n₁ = n₂ ∧ us₁ = us₂ ∧ W.ClassFits n₁ c₁ ∧ W.ClassFits n₁ c₂
   | .proj o₁ f₁ r₁, .proj o₂ f₂ r₂ => o₁ = o₂ ∧ f₁ = f₂ ∧ r₁ = r₂
   | .stuck f₁, .stuck f₂ => f₁ = f₂
+  | .letVal v₁ ty₁, .letVal v₂ ty₂ => v₁ = v₂ ∧ ty₁ = ty₂
   | _, _ => False
 
 def IsPi : CVal → Prop | .pi .. | .lamType .. => True | _ => False

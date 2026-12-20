@@ -1798,7 +1798,7 @@ private theorem eval_app_neutral_one {W G G2 Δ} {en self2 : nbe.Engine}
       (fun _ ha => by simp at ha), .const hlvls1, Reads.spine_zero hp12.inv.cache.spines0,
       SpineHandles.zero hp12.inv.cache.spines0, (fun _ _ _ hh' => by cases hh'; exact hfit),
       (fun _ _ => .neutral .const (fun _ hm => nomatch hm)),
-      LocalOrigin.Refines.independent _, (fun _ hm => nomatch hm), .cons hvalR .nil,
+      trivial, LocalOrigin.Refines.independent _, (fun _ hm => nomatch hm), .cons hvalR .nil,
       (fun u hu => by simp at hu; subst hu; rw [hevOrig2]; exact huVal.trans hrefA),
       (fun v hv => by simp at hv; subst hv; exact hscVal), hna⟩
   obtain ⟨G3, hp3, hres3⟩ := eval_app_neutral_finish (by decide) hpre (neutral_apply_head_slice hnah)
@@ -1945,7 +1945,7 @@ private theorem neutral_spine_tail
     exact ⟨hp1.inv, hrep.mono hp1.ext, hp1.sameD.symm ▸ hbel, hallow, Nat.le_refl _, hfreeArgs,
       .const hlvls1, hspZero, hbvsZero, (fun _ _ _ hh' => by cases hh'; exact hfit),
       (fun _ _ => .neutral .const (fun _ hm => nomatch hm)),
-      LocalOrigin.Refines.independent _, (fun _ hm => nomatch hm),
+      trivial, LocalOrigin.Refines.independent _, (fun _ hm => nomatch hm),
       .nil, (fun _ hm => nomatch hm), (fun _ hm => nomatch hm), (fun hpos x => hnaPos x hpos)⟩
   by_cases h4 : Slice.len args <= 4#usize
   · simp only [h4, ↓reduceIte] at h
@@ -2561,7 +2561,7 @@ private theorem neutral_spine_tailP
     exact ⟨hp1.inv, hrep.mono hp1.ext, hp1.sameD.symm ▸ hbel, hallow, Nat.le_refl _, hfreeArgs,
       .const hlvls1, hspZero, hbvsZero, (fun _ _ _ hh' => by cases hh'; exact hfit),
       (fun _ _ => .neutral .const (fun _ hm => nomatch hm)),
-      LocalOrigin.Refines.independent _, (fun _ hm => nomatch hm),
+      trivial, LocalOrigin.Refines.independent _, (fun _ hm => nomatch hm),
       .nil, (fun _ hm => nomatch hm), (fun _ hm => nomatch hm), (fun hpos x => hnaPos x hpos)⟩
   unfold neutralTail at h
   by_cases h4 : Slice.len args <= 4#usize

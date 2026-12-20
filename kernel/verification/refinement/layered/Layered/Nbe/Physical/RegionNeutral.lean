@@ -108,6 +108,14 @@ def resolveHead (vs : alloc.vec.Vec U32) (iter : Cursor) (eh : nbe.region.EvacHe
       | .Plan i => alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.V) vs i
     ok (iter, .Var lv x)
   | .Local lid => ok (iter, .Local lid)
+  | .Let v tv => do
+    let x ← match v with
+      | .Pre x => ok x
+      | .Plan j => alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.V) vs j
+    let y ← match tv with
+      | .Pre y => ok y
+      | .Plan j => alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.V) vs j
+    ok (iter, .Let x y)
   | .Proj n i recv => do
     let x ← match recv with
       | .Pre x => ok x
@@ -118,14 +126,6 @@ def resolveHead (vs : alloc.vec.Vec U32) (iter : Cursor) (eh : nbe.region.EvacHe
       | .Pre x => ok x
       | .Plan j => alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.V) vs j
     ok (iter, .Stuck x)
-  | .Let v tv => do
-    let x ← match v with
-      | .Pre x => ok x
-      | .Plan j => alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.V) vs j
-    let y ← match tv with
-      | .Pre y => ok y
-      | .Plan j => alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.V) vs j
-    ok (iter, .Let x y)
 
 theorem resolve_head {eh head}
     (snap : Snapshot W Δ old start G frame)

@@ -3113,7 +3113,7 @@ private theorem compound_let_branch
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte] at hs
       cases Result.ok_injective hs
-      exact .inl ⟨G, en, none, rfl, EnginePost.refl hinv, fun _ => rfl, fun hc0 => (nomatch hc0)⟩
+      exact .inl ⟨G, en, none, rfl, EnginePost.refl hinv, fun _ => rfl, fun hc0 => nomatch hc0⟩
     | true =>
       simp only [↓reduceIte] at hs
       obtain ⟨⟨r0, self1⟩, hinfTy, hs⟩ := bind_eq_ok hs
@@ -3607,10 +3607,10 @@ private theorem infer_bound_branch
       obtain ⟨_, _, _, hsv⟩ := view_val_spec hvw hv1
       cases v1 with
       | Neutral hd sp =>
-        cases hd with
-        | Var lvl ty =>
-          by_cases hsp0 : sp = 0#u32
-          · subst hsp0
+        by_cases hsp0 : sp = 0#u32
+        · subst hsp0
+          cases hd with
+          | Var lvl ty =>
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
             cases hreadA with
             | neutral hsv' hh hsp =>
@@ -3640,20 +3640,13 @@ private theorem infer_bound_branch
                     .inferBound hndW hcellA (.vNeutral .headRigid .spineNil)⟩
             | lam hsv' _ | pi hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
               rw [hsv] at hsv'; cases hsv'
-          · dsimp only at hcall
-            split at hcall
-            · exact absurd rfl hsp0
-            · exact handleCheckedType hcall
-        | Let val0 ty =>
-          by_cases hsp0 : sp = 0#u32
-          · subst hsp0
+          | Let val0 ty =>
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
             cases hreadA with
-            | neutral hsv' hh hsp =>
+            | @neutral _ _ _ _ spArgs hsv' hh hsp =>
               rw [hsv] at hsv'; cases hsv'
               cases hh with
-              | letVal _ htyR =>
-                rename_i spArgs _ τ
+              | @letVal _ _ _ _ _ τ _ htyR =>
                 have hspArgsNil : spArgs = [] := by
                   cases hsp with
                   | spine hndS hvsS hlenS _ _ =>
@@ -3677,11 +3670,11 @@ private theorem infer_bound_branch
                     .inferBound hndW hcellA (.vNeutral .headLet .spineNil)⟩
             | lam hsv' _ | pi hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
               rw [hsv] at hsv'; cases hsv'
-          · dsimp only at hcall
-            split at hcall
-            · exact absurd rfl hsp0
-            · exact handleCheckedType hcall
-        | _ => exact handleCheckedType hcall
+          | Local _ | Proj _ _ _ | Stuck _ | Const _ _ _ => exact handleCheckedType hcall
+        · dsimp only at hcall
+          split at hcall
+          · exact absurd rfl hsp0
+          · exact handleCheckedType hcall
       | _ => exact handleCheckedType hcall
 
 include hc in
@@ -9084,7 +9077,7 @@ private theorem compound_letP_branch
     | false =>
       obtain ⟨hs', hqSEq⟩ := MBody.evalWith_lift_ok hs
       cases Result.ok_injective hs'
-      exact ⟨hqSEq ▸ hqEx, .inl ⟨G, en, none, rfl, EnginePost.refl hinv, fun _ => rfl, fun hc0 => (nomatch hc0)⟩⟩
+      exact ⟨hqSEq ▸ hqEx, .inl ⟨G, en, none, rfl, EnginePost.refl hinv, fun _ => rfl, fun hc0 => nomatch hc0⟩⟩
     | true =>
       obtain ⟨⟨r0, self1⟩, qInfT, hinfTy, hs⟩ := bind_call_ok hs
       have hqInfT : AllReplies (LegalReply cl own) qInfT := by
@@ -9750,10 +9743,10 @@ private theorem infer_boundP_branch
       obtain ⟨_, _, _, hsv⟩ := view_val_spec hvw1 hv1
       cases v1 with
       | Neutral hd sp =>
-        cases hd with
-        | Var lvl ty =>
-          by_cases hsp0 : sp = 0#u32
-          · subst hsp0
+        by_cases hsp0 : sp = 0#u32
+        · subst hsp0
+          cases hd with
+          | Var lvl ty =>
             obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
             cases hreadA with
@@ -9784,20 +9777,14 @@ private theorem infer_boundP_branch
                     .inferBound hndW hcellA (.vNeutral .headRigid .spineNil)⟩
             | lam hsv' _ | pi hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
               rw [hsv] at hsv'; cases hsv'
-          · dsimp only at hcall
-            replace hcall := (evalWith_dite_neg (show ¬ (sp.bv = 0#32) from fun h => hsp0 (by rcases sp with ⟨bv⟩; exact congrArg UScalar.mk h))).symm.trans hcall
-            exact handleCheckedType hcall
-        | Let val0 ty =>
-          by_cases hsp0 : sp = 0#u32
-          · subst hsp0
+          | Let val0 ty =>
             obtain ⟨hcall', _⟩ := MBody.evalWith_lift_ok hcall
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
             cases hreadA with
-            | neutral hsv' hh hsp =>
+            | @neutral _ _ _ _ spArgs hsv' hh hsp =>
               rw [hsv] at hsv'; cases hsv'
               cases hh with
-              | letVal _ htyR =>
-                rename_i spArgs _ τ
+              | @letVal _ _ _ _ _ τ _ htyR =>
                 have hspArgsNil : spArgs = [] := by
                   cases hsp with
                   | spine hndS hvsS hlenS _ _ =>
@@ -9821,10 +9808,10 @@ private theorem infer_boundP_branch
                     .inferBound hndW hcellA (.vNeutral .headLet .spineNil)⟩
             | lam hsv' _ | pi hsv' _ | lamType hsv' _ _ | sort hsv' _ | nat hsv' _ | str hsv' | unused hsv' =>
               rw [hsv] at hsv'; cases hsv'
-          · dsimp only at hcall
-            replace hcall := (evalWith_dite_neg (show ¬ (sp.bv = 0#32) from fun h => hsp0 (by rcases sp with ⟨bv⟩; exact congrArg UScalar.mk h))).symm.trans hcall
-            exact handleCheckedType hcall
-        | _ => exact handleCheckedType hcall
+          | Local _ | Proj _ _ _ | Stuck _ | Const _ _ _ => exact handleCheckedType hcall
+        · dsimp only at hcall
+          replace hcall := (evalWith_dite_neg (show ¬ (sp.bv = 0#32) from fun h => hsp0 (by rcases sp with ⟨bv⟩; exact congrArg UScalar.mk h))).symm.trans hcall
+          exact handleCheckedType hcall
       | _ => exact handleCheckedType hcall
 
 include hpre hValueType hLocal hPackedSrc in

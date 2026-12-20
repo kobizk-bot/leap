@@ -154,7 +154,7 @@ theorem checked_head_type_step {W : World} {fs : Proof.Core.Functions}
       | Ok u0 =>
         cases hself1 rfl
         obtain ⟨d, hd, hlen, hsafe, hallows, _⟩ := hchkOk rfl
-        obtain ⟨G1, hp1, hhtOut⟩ := hc.head_type hinv (.const hl) hbel hallow hcall
+        obtain ⟨G1, hp1, hhtOut⟩ := hc.head_type hinv (.const hl) hbel hallow trivial hcall
         refine ⟨G1, hp1, ?_⟩
         cases r with
         | Err _ => exact hhtOut
@@ -1023,7 +1023,7 @@ theorem checked_head_type_stepP {W : World} {cl : PureClosures} {own : Option In
       | Ok u0 =>
         cases hself1 rfl
         obtain ⟨d, hd, hlen, hsafe, hallows, _⟩ := hchkOk rfl
-        obtain ⟨G1, hp1, hhtOut⟩ := hHeadType q1 hq1 hinv (.const hl) hbel hallow
+        obtain ⟨G1, hp1, hhtOut⟩ := hHeadType q1 hq1 hinv (.const hl) hbel hallow trivial
           (atCursor_of (MBody.evalWith_call_ok hcall))
         refine ⟨G1, hp1, ?_⟩
         cases r with

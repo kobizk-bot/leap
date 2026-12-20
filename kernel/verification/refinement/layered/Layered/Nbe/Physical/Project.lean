@@ -239,7 +239,7 @@ private theorem try_project_stage2 {W : World} {fs : Proof.Core.Functions}
               cases Result.ok_injective hs4
               cases Result.ok_injective hs3
               exact Or.inl rfl
-          | Var _ _ | Local _ | Proj _ _ _ | Stuck _ =>
+          | Var _ _ | Local _ | Let _ _ | Proj _ _ _ | Stuck _ =>
             cases Result.ok_injective hs3; exact Or.inl rfl
       rcases hs3Cases with rfl | ⟨c, lvls, rfl, r0, self2, hdecl, hs3Eq⟩
       · cases head with
@@ -452,7 +452,7 @@ private theorem try_project_stage2 {W : World} {fs : Proof.Core.Functions}
             | Opaque | Definition | Inductive | Recursor | QuotMk | QuotLift | QuotInd =>
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
               exact ⟨G, EnginePost.refl hinv, trivial⟩
-        | Var _ _ | Local _ | Proj _ _ _ | Stuck _ =>
+        | Var _ _ | Local _ | Let _ _ | Proj _ _ _ | Stuck _ =>
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           exact ⟨G, EnginePost.refl hinv, by cases hh; trivial⟩
       · cases hh with
@@ -930,7 +930,7 @@ private theorem try_project_stage2P {W : World} {cl : PureClosures} {own : Optio
               cases Result.ok_injective hs4
               cases Result.ok_injective hs3
               exact Or.inl rfl
-          | Var _ _ | Local _ | Proj _ _ _ | Stuck _ =>
+          | Var _ _ | Local _ | Let _ _ | Proj _ _ _ | Stuck _ =>
             obtain ⟨hs3, -⟩ := MBody.evalWith_lift_ok hs3
             exact Or.inl (Result.ok_injective hs3).symm
       rcases hs3Cases with rfl | ⟨c, lvls, rfl, r0, self2, hdecl, hs3Eq⟩
@@ -1124,7 +1124,7 @@ private theorem try_project_stage2P {W : World} {cl : PureClosures} {own : Optio
               obtain ⟨run, -⟩ := MBody.evalWith_lift_ok run
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
               exact ⟨G, EnginePost.refl hinv, trivial⟩
-        | Var _ _ | Local _ | Proj _ _ _ | Stuck _ =>
+        | Var _ _ | Local _ | Let _ _ | Proj _ _ _ | Stuck _ =>
           obtain ⟨run, -⟩ := MBody.evalWith_lift_ok run
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
           exact ⟨G, EnginePost.refl hinv, by cases hh; trivial⟩
