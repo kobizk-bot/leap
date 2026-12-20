@@ -3616,7 +3616,10 @@ pub(super) fn instantiate_live_mvars<C: Core>(
     mctx: Ref<lean::MetavarContext>,
     e: E,
 ) -> R<Obj<lean::Expr>> {
-    instantiate_live_mvars_inner(rt, mctx, e, None)
+    // Collect into a scratch `Compressed` so non-recording calls detect Lean-side compressions
+    // identically to recording calls and never cache an uncompressed `mctx` entry.
+    let mut scratch = Compressed::default();
+    instantiate_live_mvars_compress(rt, mctx, e, &mut scratch)
 }
 
 pub(super) fn instantiate_live_mvars_compress<C: Core>(
@@ -3624,15 +3627,6 @@ pub(super) fn instantiate_live_mvars_compress<C: Core>(
     mctx: Ref<lean::MetavarContext>,
     e: E,
     out: &mut Compressed,
-) -> R<Obj<lean::Expr>> {
-    instantiate_live_mvars_inner(rt, mctx, e, Some(out))
-}
-
-fn instantiate_live_mvars_inner<C: Core>(
-    rt: &mut Rt<H<C>>,
-    mctx: Ref<lean::MetavarContext>,
-    e: E,
-    out: Option<&mut Compressed>,
 ) -> R<Obj<lean::Expr>> {
     let renames = rt.host.hs.renames();
     let full_key = live_full_key(rt);
@@ -3655,13 +3649,13 @@ fn instantiate_live_mvars_with<C: Core>(
     mctx: Ref<lean::MetavarContext>,
     e: E,
     cache: &mut LiveInstCache,
-    mut compressed: Option<&mut Compressed>,
+    compressed: &mut Compressed,
 ) -> R<Obj<lean::Expr>> {
     if let Some((_, r)) = cache.root_results.get(&e.addr()) {
         return Ok(r.clone());
     }
     let trail_before = rt.elab().m.trail_len();
-    let comp_before = compressed.as_ref().map_or(0, |c| c.exprs.len() + c.levels.len());
+    let comp_before = compressed.exprs.len() + compressed.levels.len();
     let mut p1 = Pass1Ctx {
         mctx: Some(mctx),
         e_assign_empty: cache.e_assign_empty,
@@ -3670,7 +3664,7 @@ fn instantiate_live_mvars_with<C: Core>(
         lean_first: rt.host.hs.lean_assigned_values,
         cache: &mut cache.pass1,
         visiting_lean: Default::default(),
-        compressed: compressed.as_deref_mut(),
+        compressed: Some(compressed),
     };
     let (e1, has_del) = pass1_direct(rt, e, &mut p1, false, true)?;
     let out = if !has_del {
@@ -3680,7 +3674,7 @@ fn instantiate_live_mvars_with<C: Core>(
         p2.visit(rt, e1.borrow(), false)?
     };
     let did_compress = rt.elab().m.trail_len() > trail_before
-        || compressed.as_ref().is_some_and(|c| c.exprs.len() + c.levels.len() > comp_before);
+        || compressed.exprs.len() + compressed.levels.len() > comp_before;
     if did_compress {
         // Drop cached entries computed against the pre-compression `mctx` so reusing an older
         // uncompressed `mctx` will not falsely skip recording compression.
@@ -4643,6 +4637,30 @@ mod tests {
                     "5f: set_assignment(new) must preserve exact Lean pointer");
                 rt.elab().m.restore(snap_5f);
                 assert!(!rt.elab().m.is_delayed_written_back(p_e_id));
+
+                // 5g. A non-recording `instantiate_mvars_in` call on a Lean-side assignment chain
+                // must not cache the uncompressed context entry and hide compression from a
+                // subsequent recording call on the same term and context.
+                let c1_name = Obj::<lean::Name>::of_str("_live_comp_c1");
+                let c2_name = Obj::<lean::Name>::of_str("_live_comp_c2");
+                let c1_obj = mk_mvar(c1_name.clone());
+                let c2_obj = mk_mvar(c2_name.clone());
+                let leaf_val = constructors::mk_const(
+                    rt,
+                    Obj::<lean::Name>::of_str("_live_comp_leaf"),
+                    Obj::list_of(std::iter::empty::<Obj<lean::Level>>()),
+                )
+                .unwrap();
+                let mctx_5g = add_e(add_e(mctx.clone(), c2_name, leaf_val.clone()), c1_name.clone(), c2_obj);
+                let r_norec = instantiate_mvars_in(rt, mctx_5g.borrow(), c1_obj.borrow()).unwrap();
+                assert!(r_norec.borrow().same(leaf_val.borrow()));
+                let mut comp_5g = Compressed::default();
+                let r_rec = instantiate_live_mvars_compress(rt, mctx_5g.borrow(), c1_obj.borrow(), &mut comp_5g).unwrap();
+                assert!(r_rec.borrow().same(leaf_val.borrow()));
+                assert!(
+                    comp_5g.exprs.iter().any(|(n, v)| n.borrow().same(c1_name.borrow()) && v.borrow().same(leaf_val.borrow())),
+                    "5g: non-recording call must not hide Lean-side compression from a later recording call"
+                );
             });
         }).unwrap().join().unwrap();
     }
