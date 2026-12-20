@@ -13762,6 +13762,8 @@ struct DeclEntryMemoSlot {
     result: Option<Constant>,
 }
 
+/// Bounded direct-mapped per-module memo of imported `declaration_entry` lookups (`(name, ext_idx, keys)`).
+/// Indexed by address hash; a colliding insert evicts the previous slot, and `filled` tracks occupied slots for O(filled) clear.
 #[derive(Default)]
 struct DeclEntryMemo {
     slots: Box<[Option<DeclEntryMemoSlot>]>,
