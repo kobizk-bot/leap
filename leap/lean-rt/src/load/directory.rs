@@ -105,17 +105,22 @@ impl FunctionIndex {
         Self { slots: FunctionSlots::Owned(slots), id_mask }
     }
 
-    fn from_hash_bytes(bytes: &[u8]) -> Self {
-        debug_assert_eq!(bytes.len() % 8, 0);
-        let (id_mask, capacity) = Self::layout(bytes.len() / 8);
+    fn from_hash_byte_parts(parts: &[&[u8]]) -> Self {
+        let total_bytes: usize = parts.iter().map(|p| p.len()).sum();
+        debug_assert!(parts.iter().all(|p| p.len() % 8 == 0));
+        let (id_mask, capacity) = Self::layout(total_bytes / 8);
         let mut slots = vec![0u32; capacity];
-        for (id, chunk) in bytes.chunks_exact(8).enumerate() {
-            let hash = u64::from_le_bytes([
-                chunk[0], chunk[1], chunk[2], chunk[3],
-                chunk[4], chunk[5], chunk[6], chunk[7],
-            ]);
-            let ok = Self::probe_insert(capacity, id_mask, id as u32, hash, |i| slots[i], |i, w| slots[i] = w);
-            debug_assert!(ok, "FunctionIndex capacity exceeds count");
+        let mut id = 0u32;
+        for part in parts {
+            for chunk in part.chunks_exact(8) {
+                let hash = u64::from_le_bytes([
+                    chunk[0], chunk[1], chunk[2], chunk[3],
+                    chunk[4], chunk[5], chunk[6], chunk[7],
+                ]);
+                let ok = Self::probe_insert(capacity, id_mask, id, hash, |i| slots[i], |i, w| slots[i] = w);
+                debug_assert!(ok, "FunctionIndex capacity exceeds count");
+                id += 1;
+            }
         }
         Self { slots: FunctionSlots::Owned(slots), id_mask }
     }
@@ -766,111 +771,115 @@ impl Cache {
         let added = rt.fns.added_slice();
         let n = prefix_fns + added.len();
         debug_assert_eq!(n, rt.fns.len());
-        let (packed, rows_bytes, hashes_bytes, new_hashes, registered_ids) = if let Some(p) = prefix
-            && added.is_empty()
-            && rt.fns.changed_is_empty()
-        {
-            (
-                std::borrow::Cow::Borrowed(p.signatures),
-                std::borrow::Cow::Borrowed(p.rows_bytes),
-                std::borrow::Cow::Borrowed(p.hashes_bytes),
-                Vec::new(),
-                p.registered_ids.clone(),
-            )
-        } else {
-            let mut packed = Vec::with_capacity(prefix.map_or(0, |p| p.signatures.len()) + added.len() * 24);
-            let mut rows_bytes = Vec::with_capacity(n * FLAT_ROW_BYTES);
-            let mut hashes_bytes = Vec::with_capacity(n * 8);
-            let mut registered_ids = if let Some(p) = prefix {
-                packed.extend_from_slice(p.signatures);
-                rows_bytes.extend_from_slice(p.rows_bytes);
-                hashes_bytes.extend_from_slice(p.hashes_bytes);
-                p.registered_ids.clone()
-            } else {
-                Vec::new()
+        let prefix_sig = prefix.map_or(&[][..], |p| p.signatures);
+        let prefix_rows = prefix.map_or(&[][..], |p| p.rows_bytes);
+        let prefix_hashes = prefix.map_or(&[][..], |p| p.hashes_bytes);
+        let mut new_packed = Vec::new();
+        let mut new_rows_bytes = Vec::with_capacity(added.len() * FLAT_ROW_BYTES);
+        let mut new_hashes = Vec::with_capacity(added.len());
+        let mut new_hashes_bytes = Vec::with_capacity(added.len() * 8);
+        let mut added_registered_ids = Vec::new();
+        if !added.is_empty() {
+            let sig_base = prefix_sig.len();
+            let regions = Regions::new(im);
+            for (offset, f) in added.iter().enumerate() {
+                let id = prefix_fns + offset;
+                let (binding, is_registered) = encode_binding(&f.kind);
+                if is_registered {
+                    added_registered_ids.push(id as u32);
+                }
+                let Some(head) = f.head.as_ref() else {
+                    return Err(Error::Format("imported IR function missing head".into()));
+                };
+                let sig = u32::try_from(sig_base + new_packed.len()).expect("packed signatures below 4 GiB");
+                head.pack_uncached(&mut new_packed);
+                let name_hash = FxBuildHasher.hash_one(crate::name::hash(f.name()));
+                let (Some(name), Some(declaration)) = (regions.locate(f.name_addr()), regions.locate(head.source_addr())) else {
+                    return Err(Error::Format("imported IR function outside its compacted images".into()));
+                };
+                new_hashes.push(name_hash);
+                new_hashes_bytes.extend_from_slice(&name_hash.to_le_bytes());
+                encode_flat_row(&mut new_rows_bytes, name, declaration, binding, sig);
+            }
+        }
+        let Some(signatures) = write_sidecar_parts(&self.path, "ir-signatures", &[prefix_sig, &new_packed])? else {
+            return Ok(None);
+        };
+        drop(new_packed);
+        let mut registered_ids = prefix.map_or_else(Vec::new, |p| p.registered_ids.clone());
+        let rows_file = if rt.fns.changed_is_empty() {
+            let Some(file) = write_sidecar_parts(&self.path, "ir-rows", &[prefix_rows, &new_rows_bytes])? else {
+                return Ok(None);
             };
-            if !rt.fns.changed_is_empty() {
-                let mut registered_dirty = false;
-                for (id, f) in rt.fns.changed_iter() {
-                    if f.head.is_none() {
-                        return Err(Error::Format("imported IR function missing head".into()));
-                    }
-                    let (binding, is_registered) = encode_binding(&f.kind);
-                    let off = (id as usize) * FLAT_ROW_BYTES + 28;
-                    let old_binding = u32::from_le_bytes([
-                        rows_bytes[off], rows_bytes[off + 1], rows_bytes[off + 2], rows_bytes[off + 3],
-                    ]);
-                    let was_registered = (old_binding & !BINDING_PAYLOAD_MASK) == BINDING_REGISTERED;
-                    rows_bytes[off..off + 4].copy_from_slice(&binding.to_le_bytes());
-                    if was_registered && !is_registered {
-                        if let Some(pos) = registered_ids.iter().position(|&r| r == id) {
-                            registered_ids.swap_remove(pos);
-                            registered_dirty = true;
-                        }
-                    } else if !was_registered && is_registered {
-                        registered_ids.push(id);
+            file
+        } else {
+            let mut patched_prefix = prefix_rows.to_vec();
+            let mut registered_dirty = false;
+            for (id, f) in rt.fns.changed_iter() {
+                if f.head.is_none() {
+                    return Err(Error::Format("imported IR function missing head".into()));
+                }
+                let (binding, is_registered) = encode_binding(&f.kind);
+                let off = (id as usize) * FLAT_ROW_BYTES + 28;
+                let old_binding = u32::from_le_bytes([
+                    patched_prefix[off], patched_prefix[off + 1], patched_prefix[off + 2], patched_prefix[off + 3],
+                ]);
+                let was_registered = (old_binding & !BINDING_PAYLOAD_MASK) == BINDING_REGISTERED;
+                patched_prefix[off..off + 4].copy_from_slice(&binding.to_le_bytes());
+                if was_registered && !is_registered {
+                    if let Some(pos) = registered_ids.iter().position(|&r| r == id) {
+                        registered_ids.swap_remove(pos);
                         registered_dirty = true;
                     }
-                }
-                if registered_dirty {
-                    registered_ids.sort_unstable();
-                    registered_ids.dedup();
-                }
-            }
-            let mut new_hashes = Vec::with_capacity(added.len());
-            if !added.is_empty() {
-                let regions = Regions::new(im);
-                for (offset, f) in added.iter().enumerate() {
-                    let id = prefix_fns + offset;
-                    let (binding, is_registered) = encode_binding(&f.kind);
-                    if is_registered {
-                        registered_ids.push(id as u32);
-                    }
-                    let Some(head) = f.head.as_ref() else {
-                        return Err(Error::Format("imported IR function missing head".into()));
-                    };
-                    let sig = u32::try_from(packed.len()).expect("packed signatures below 4 GiB");
-                    head.pack_uncached(&mut packed);
-                    let name_hash = FxBuildHasher.hash_one(crate::name::hash(f.name()));
-                    let (Some(name), Some(declaration)) = (regions.locate(f.name_addr()), regions.locate(head.source_addr())) else {
-                        return Err(Error::Format("imported IR function outside its compacted images".into()));
-                    };
-                    new_hashes.push(name_hash);
-                    hashes_bytes.extend_from_slice(&name_hash.to_le_bytes());
-                    encode_flat_row(&mut rows_bytes, name, declaration, binding, sig);
+                } else if !was_registered && is_registered {
+                    registered_ids.push(id);
+                    registered_dirty = true;
                 }
             }
-            (
-                std::borrow::Cow::Owned(packed),
-                std::borrow::Cow::Owned(rows_bytes),
-                std::borrow::Cow::Owned(hashes_bytes),
-                new_hashes,
-                registered_ids,
-            )
+            if registered_dirty {
+                registered_ids.sort_unstable();
+                registered_ids.dedup();
+            }
+            let Some(file) = write_sidecar_parts(&self.path, "ir-rows", &[&patched_prefix, &new_rows_bytes])? else {
+                return Ok(None);
+            };
+            file
         };
-        let (slots_bytes, slots_id_mask) = if let Some(p) = prefix
-            && let Some(extended) = FunctionIndex::extend_mapped_bytes(p.slots_bytes, p.slots_id_mask, prefix_fns, &new_hashes)
+        drop(new_rows_bytes);
+        registered_ids.extend(added_registered_ids);
+        let Some(hashes_file) = write_sidecar_parts(&self.path, "ir-hashes", &[prefix_hashes, &new_hashes_bytes])? else {
+            return Ok(None);
+        };
+        let slots_file = if let Some(p) = prefix
+            && let Some((slots_bytes, slots_id_mask)) =
+                FunctionIndex::extend_mapped_bytes(p.slots_bytes, p.slots_id_mask, prefix_fns, &new_hashes)
         {
-            extended
+            let Some((hash, len)) = write_sidecar_parts(&self.path, "ir-slots", &[&slots_bytes])? else {
+                return Ok(None);
+            };
+            (hash, len, slots_id_mask)
         } else {
-            let names = FunctionIndex::from_hash_bytes(&hashes_bytes);
-            let mask = names.id_mask;
-            (std::borrow::Cow::Owned(names.as_le_bytes()), mask)
+            let names = FunctionIndex::from_hash_byte_parts(&[prefix_hashes, &new_hashes_bytes]);
+            let slots_id_mask = names.id_mask;
+            let slots_bytes = names.as_le_bytes();
+            drop(names);
+            let Some((hash, len)) = write_sidecar_parts(&self.path, "ir-slots", &[&slots_bytes])? else {
+                return Ok(None);
+            };
+            (hash, len, slots_id_mask)
         };
-        let Some(sig_hash) = write_sidecar(&self.path, "ir-signatures", &packed)? else { return Ok(None) };
-        let Some(rows_hash) = write_sidecar(&self.path, "ir-rows", &rows_bytes)? else { return Ok(None) };
-        let Some(hashes_hash) = write_sidecar(&self.path, "ir-hashes", &hashes_bytes)? else { return Ok(None) };
-        let Some(slots_hash) = write_sidecar(&self.path, "ir-slots", &slots_bytes)? else { return Ok(None) };
+        drop(new_hashes_bytes);
+        drop(new_hashes);
         let modules: Vec<[u8; 32]> = im.modules().iter().map(|m| m.ir.fingerprint).collect();
         let dir = Directory {
             version: DIRECTORY_FORMAT_VERSION,
             modules,
             registrations_hash: self.registrations_hash,
             row_count: u32::try_from(n).expect("IR function count"),
-            rows_file: (rows_hash, rows_bytes.len() as u64),
-            hashes_file: (hashes_hash, hashes_bytes.len() as u64),
-            slots_file: (slots_hash, slots_bytes.len() as u64, slots_id_mask),
-            signatures: (sig_hash, packed.len() as u64),
+            rows_file,
+            hashes_file,
+            slots_file,
+            signatures,
             inits: rt.inits.clone(),
             init_order: rt.init_order.clone(),
             init_origins: rt.init_origins.clone(),
@@ -911,12 +920,27 @@ fn sidecar_path_beside(dir_path: &std::path::Path, prefix: &str, hash: &[u8; 32]
     dir_path.with_file_name(format!("{prefix}-{name}.bin"))
 }
 
-fn write_sidecar(dir_path: &std::path::Path, prefix: &str, bytes: &[u8]) -> Result<Option<[u8; 32]>, Error> {
-    let hash = *blake3::hash(bytes).as_bytes();
+fn write_sidecar_parts(dir_path: &std::path::Path, prefix: &str, parts: &[&[u8]]) -> Result<Option<([u8; 32], u64)>, Error> {
+    let mut hasher = blake3::Hasher::new();
+    let mut len = 0u64;
+    for part in parts {
+        hasher.update(part);
+        len += part.len() as u64;
+    }
+    let hash = *hasher.finalize().as_bytes();
     let path = sidecar_path_beside(dir_path, prefix, &hash);
     if !path.exists() {
         let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
-        match std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, &path)) {
+        let write = || -> io::Result<()> {
+            let mut file = std::fs::File::create(&tmp)?;
+            for part in parts {
+                if !part.is_empty() {
+                    file.write_all(part)?;
+                }
+            }
+            std::fs::rename(&tmp, &path)
+        };
+        match write() {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => {
                 let _ = std::fs::remove_file(tmp);
@@ -925,7 +949,7 @@ fn write_sidecar(dir_path: &std::path::Path, prefix: &str, bytes: &[u8]) -> Resu
             Ok(()) => {}
         }
     }
-    Ok(Some(hash))
+    Ok(Some((hash, len)))
 }
 
 /// Map a content-addressed read-only sidecar file of exact length `len` for the process.
@@ -1108,14 +1132,15 @@ mod tests {
             assert_eq!(&*got_bytes, expected.as_le_bytes().as_slice());
         }
 
-        // Crossing capacity boundary (11 -> cap 32) returns None; `from_hash_bytes` matches `from_hashes`.
+        // Crossing capacity boundary (11 -> cap 32) returns None; `from_hash_byte_parts` matches `from_hashes`.
         assert!(FunctionIndex::extend_mapped_bytes(base_bytes, base.id_mask, 8, &hashes[8..11]).is_none());
         let mut raw_hashes = Vec::with_capacity(hashes.len() * 8);
         for &h in &hashes {
             raw_hashes.extend_from_slice(&h.to_le_bytes());
         }
         let expected_full = FunctionIndex::from_hashes(&hashes);
-        let got_full = FunctionIndex::from_hash_bytes(&raw_hashes);
+        let (part_a, part_b) = raw_hashes.split_at(8 * 8);
+        let got_full = FunctionIndex::from_hash_byte_parts(&[part_a, part_b]);
         assert_eq!(got_full.id_mask, expected_full.id_mask);
         assert_eq!(got_full.as_le_bytes(), expected_full.as_le_bytes());
 
