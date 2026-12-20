@@ -964,55 +964,6 @@ private theorem c1_replay_part1
   have r2 := replay_append_eq r1 hLock rfl (rfl : _ = log.take 5)
   exact replay_append_eq r2 hPid rfl (rfl : _ = log.take 7)
 
-private theorem c1_replay_part2a
-    (inp : parse.Input) (path : String)
-    (secs : List (U32 × Model.Digest)) (hsecs : secs.length ≤ Usize.max) (tc : Model.Digest)
-    (pid : Std.U32) (stagedPath : std.path.PathBuf) (err : core.io.error.Error)
-    {gOpen gUnl f3 f4 fDone}
-    (sOpenE : BodyPrefix (m6Code (.abi (.writeBootstrap 0 path secs tc) ⟨⟨inp, ⟨hsecs⟩⟩⟩)).body
-      f3 ([.enter 4 .fileOpen (stagedPath, createNewOpts)] : List BindEvent) (.waiting gOpen 4))
-    (sOpenL : BodyPrefix (m6Code (.abi (.writeBootstrap 0 path secs tc) ⟨⟨inp, ⟨hsecs⟩⟩⟩)).body
-      (.waiting gOpen 4) ([.leave ⟨.fileOpen, (stagedPath, createNewOpts), .Err err, 4⟩] : List BindEvent) f4)
-    (sUnlE : BodyPrefix (m6Code (.abi (.writeBootstrap 0 path secs tc) ⟨⟨inp, ⟨hsecs⟩⟩⟩)).body
-      f4 ([.enter 5 (.mutexUnlock .staging) g0] : List BindEvent) (.waiting gUnl 5))
-    (hpDone : BodyPrefix (m6Code (.abi (.writeBootstrap 0 path secs tc) ⟨⟨inp, ⟨hsecs⟩⟩⟩)).body
-      (.waiting gUnl 5) ([.leave ⟨.mutexUnlock .staging, g0, (), 5⟩] : List BindEvent) (.running fDone)) :
-    let pub0 : MultiProcess.HostState := MultiProcess.HostState.empty.allocInput inp
-    let cells0 : CellState 0 := { CellState.empty 0 with heap := wHeap }
-    let cells2 : CellState 0 := { cells0 with stdMutexes := m6SmHeld 0 false none }
-    let cells3 : CellState 0 := { cells0 with stdMutexes := m6SmReleased false 10 }
-    let c : MultiProcess.Call := .writeBootstrap 0 path secs tc
-    let args : MultiProcess.Args c := ⟨⟨inp, ⟨hsecs⟩⟩⟩
-    let log := c1Log inp path secs hsecs tc pid stagedPath err
-    BoundaryReplay (MultiProcess.publicOps 0) (m6Atom log) (log.take 7)
-      ⟨pub0, cells2, m6LaneStack (code := m6Code)
-        ([⟨wAct 0, none, .abi c args, f3, false, ([.guard .staging 0] : List _)⟩] : List _), 4⟩
-      ((log.drop 7).take 4)
-      ⟨pub0, cells3, m6LaneStack (code := m6Code)
-        ([⟨wAct 0, none, .abi c args, .running fDone, false, ([] : List _)⟩] : List _), 6⟩ := by
-  intro pub0 cells0 cells2 cells3 c args log
-  let atom := m6Atom log
-  have hatom := c1Log_atom inp path secs hsecs tc pid stagedPath err
-  have hOpen := m6ReplayPrimSite (atom := atom) (hist := log.take 7) (pub := pub0) (cells := cells2) (cells' := cells2)
-    (owner := wAct 0) (ancestor := none) (e := .abi c args) (drops := ([.guard .staging 0] : List _)) (drops' := ([.guard .staging 0] : List _)) (rest := ([] : List _))
-    (k := .fileOpen) (a := (stagedPath, createNewOpts)) (v := .Err err) (tk := 4) (preds := ([] : List _))
-    rfl rfl rfl rfl rfl rfl rfl wHeap_read
-    (m6Atom_event_eq (hatom 7 (by decide)) rfl rfl rfl)
-    (m6Atom_event_eq (hatom 8 (by decide)) rfl rfl rfl)
-    ⟨cells2.files, ⟨rfl, FileState.empty_fresh⟩, rfl, rfl⟩ rfl sOpenE sOpenL (by simp [UpdateDrops])
-  have hUnl := m6ReplayPrimSite (atom := atom) (hist := log.take 9) (pub := pub0) (cells := cells2) (cells' := cells3)
-    (owner := wAct 0) (ancestor := none) (e := .abi c args) (drops := ([.guard .staging 0] : List _)) (drops' := ([] : List _)) (rest := ([] : List _))
-    (k := .mutexUnlock .staging) (a := g0) (v := ()) (tk := 5) (preds := ([] : List _))
-    rfl rfl rfl rfl rfl rfl rfl wHeap_read
-    (m6Atom_event_eq (hatom 9 (by decide)) rfl rfl rfl)
-    (m6Atom_event_eq (hatom 10 (by decide)) rfl rfl rfl)
-    (by
-      refine ⟨⟨(), some ((wLane, ⟨0⟩), false), false, none⟩, ⟨(), none, false, some 10⟩,
-        by simp [cells2, m6SmHeld, StdMutexState.set], rfl, ?_, rfl⟩
-      simp [cells2, cells3, m6SmHeld, m6SmReleased, m6Sm_set_eq])
-    rfl sUnlE hpDone ⟨⟨([] : List _), ([] : List _), rfl, rfl⟩, fun _ _ h => by simp at h⟩
-  exact replay_append_eq hOpen hUnl rfl rfl
-
 private theorem c1_replay_part2
     (inp : parse.Input) (path : String)
     (secs : List (U32 × Model.Digest)) (hsecs : secs.length ≤ Usize.max) (tc : Model.Digest)
@@ -1043,17 +994,35 @@ private theorem c1_replay_part2
   intro pub0 cells0 cells2 cells3 c args log
   let atom := m6Atom log
   have hatom := c1Log_atom inp path secs hsecs tc pid stagedPath err
-  have r1 := c1_replay_part2a inp path secs hsecs tc pid stagedPath err sOpenE sOpenL sUnlE hpDone
+  have hOpen := m6ReplayPrimSite (atom := atom) (hist := log.take 7) (pub := pub0) (cells := cells2) (cells' := cells2)
+    (owner := wAct 0) (ancestor := none) (e := .abi c args) (drops := ([.guard .staging 0] : List _)) (drops' := ([.guard .staging 0] : List _)) (rest := ([] : List _))
+    (k := .fileOpen) (a := (stagedPath, createNewOpts)) (v := .Err err) (tk := 4) (preds := ([] : List _))
+    rfl rfl rfl rfl rfl rfl rfl wHeap_read
+    (m6Atom_event_eq (hatom 7 (by decide)) rfl rfl rfl)
+    (m6Atom_event_eq (hatom 8 (by decide)) rfl rfl rfl)
+    ⟨cells2.files, ⟨rfl, FileState.empty_fresh⟩, rfl, rfl⟩ rfl sOpenE sOpenL (by simp only [UpdateDrops])
+  have hUnl := m6ReplayPrimSite (atom := atom) (hist := log.take 9) (pub := pub0) (cells := cells2) (cells' := cells3)
+    (owner := wAct 0) (ancestor := none) (e := .abi c args) (drops := ([.guard .staging 0] : List _)) (drops' := ([] : List _)) (rest := ([] : List _))
+    (k := .mutexUnlock .staging) (a := g0) (v := ()) (tk := 5) (preds := ([] : List _))
+    rfl rfl rfl rfl rfl rfl rfl wHeap_read
+    (m6Atom_event_eq (hatom 9 (by decide)) rfl rfl rfl)
+    (m6Atom_event_eq (hatom 10 (by decide)) rfl rfl rfl)
+    (by
+      refine ⟨⟨(), some ((wLane, ⟨0⟩), false), false, none⟩, ⟨(), none, false, some 10⟩,
+        by dsimp only [cells2, m6SmHeld, StdMutexState.set, g0]; simp only [↓reduceDIte, ↓reduceIte], rfl, ?_, rfl⟩
+      exact congrArg (fun sm => { cells0 with stdMutexes := sm }) (m6Sm_set_eq _ _).symm)
+    rfl sUnlE hpDone ⟨⟨([] : List _), ([] : List _), rfl, rfl⟩, fun _ _ h => nomatch h⟩
   have hLeave : BoundaryStep (MultiProcess.publicOps 0) atom (log.take 11)
       ⟨pub0, cells3, m6LaneStack (code := m6Code) ([⟨wAct 0, none, .abi c args, .running fDone, false, ([] : List _)⟩] : List _), 6⟩
       ⟨wAct 0, .leaveABI c args (.Err err) (.Err err)⟩
       ⟨pub0, cells3, m6LaneStack (code := m6Code) ([] : List _), 6⟩ :=
-    { publicEffect := by simp [PublicStep, MultiProcess.publicOps, MultiProcess.leaveState, c]; rfl
+    { publicEffect := by dsimp only [PublicStep, MultiProcess.publicOps, MultiProcess.leaveState, c]; simp only [↓reduceIte]; rfl
       cells := { draw := rfl, heapAndAtomic := ⟨([] : List _), ⟨_, wHeap_read, rfl, rfl⟩,
                    m6Atom_event_eq (hatom 11 (by decide)) rfl rfl rfl⟩,
                  readSource := fun _ _ _ h => by cases h }
       stack := { current := by simp only [Resources.activations, wAct, m6LaneStack_self, Label.bracket]; exact .leave hFin
                  otherLanes := fun l hl => m6LaneStack_other _ _ l hl } }
+  have r1 := replay_append_eq hOpen hUnl rfl rfl
   exact replay_append_eq r1 (BoundaryReplay.cons hLeave (.nil _ _)) rfl rfl
 
 private theorem mk_wb_finished (iid : Nat) (inp : parse.Input) (path : String)
