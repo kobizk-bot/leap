@@ -1283,6 +1283,8 @@ pub(super) struct Zygote<'a> {
     /// ready to elaborate (avoiding upfront parser/extension/image-cache warming when early-cutoff eliminates
     /// downstream work).
     deferred_multi_lane_warm: Option<bool>,
+    /// Cached transitive stand-in provenance (`olean`/`standIn`/`onStandIns`) for published modules.
+    published_on_stand_ins: Vec<Option<bool>>,
 }
 
 #[derive(Clone)]
@@ -1672,7 +1674,8 @@ impl<'a> Zygote<'a> {
             exact_all, exact_required,
             baseline_overrides, baseline_consistent,
             in_flight_repacks: Default::default(), active_lanes: 0, last_frozen_replayed, repack_stats: (0, 0, 0, 0),
-            deferred_multi_lane_warm: None }
+            deferred_multi_lane_warm: None,
+            published_on_stand_ins: vec![None; n] }
     }
 
     /// Close this zygote's file descriptors in a forked lane and leak its inherited heap collections so dropping
@@ -2451,18 +2454,45 @@ impl<'a> Zygote<'a> {
         }
     }
 
+    fn published_module_on_stand_ins(&mut self, j: usize) -> bool {
+        let deps = self.layout.deps;
+        let imports = &self.layout.imports;
+        let dep_on_stand_ins = &self.held.on_stand_ins;
+        let published_rows = &self.published_rows;
+        let stripe = self.stripe;
+        module_on_stand_ins_with(deps, imports, dep_on_stand_ins, &mut self.published_on_stand_ins, j, &mut |idx| {
+            published_rows[idx].clone().or_else(|| stripe.load(idx, false))
+        })
+    }
+
     fn publish_hit_batch(&mut self, batch: Vec<(usize, PrecomputedHit)>) {
         if batch.is_empty() {
             return;
+        }
+        let stand_ins: Vec<bool> = {
+            let c = self.cache.as_ref().expect("the user's cache");
+            if batch.len() >= 4 && batch.iter().any(|(_, hit)| hit.entry.stand_in.is_none()) {
+                super::par::map(&batch, |(_, hit)| super::user_cache::stand_in(c.cache, &hit.entry))
+            } else {
+                batch.iter().map(|(_, hit)| super::user_cache::stand_in(c.cache, &hit.entry)).collect()
+            }
+        };
+        let mut items: Vec<(usize, PrecomputedHit, bool, bool)> = Vec::with_capacity(batch.len());
+        for ((k, hit), is_stand_in) in batch.into_iter().zip(stand_ins) {
+            let upstream = (0..self.layout.imports[k].len()).any(|i| {
+                let j = self.layout.imports[k][i].0;
+                self.published_module_on_stand_ins(j)
+            });
+            self.published_on_stand_ins[k] = Some(upstream || is_stand_in);
+            items.push((k, hit, is_stand_in, upstream));
         }
         let c = self.cache.as_ref().expect("the user's cache");
         let layout = self.layout;
         let out = &self.cx.out;
         let stripe_artifacts = self.stripe.artifacts();
         let stripe_dir = &self.stripe.dir;
-        let make_row = |&(k, ref hit): &(usize, PrecomputedHit)| -> (Value, std::path::PathBuf) {
+        let make_row = |&(k, ref hit, is_stand_in, upstream): &(usize, PrecomputedHit, bool, bool)| -> (Value, std::path::PathBuf) {
             c.cache.fetch(&hit.entry.artifact, &stripe_artifacts);
-            let is_stand_in = super::user_cache::stand_in(c.cache, &hit.entry);
             let m = &layout.names[k];
             if !hit.entry.messages.is_empty() {
                 let file = out.join(format!("{m}.messages"));
@@ -2473,7 +2503,7 @@ impl<'a> Zygote<'a> {
                 "status": "built",
                 "artifact": crate::artifact::hex(&hit.entry.artifact),
                 "cached": true,
-                "onStandIns": false,
+                "onStandIns": upstream,
                 "selfDigests": serde_json::to_value(hit.digests.self_d).expect("selfDigests"),
             });
             if hit.from_iface { row["ifaceHit"] = serde_json::json!(true); }
@@ -2481,14 +2511,14 @@ impl<'a> Zygote<'a> {
             let staging = stage_publish(stripe_dir, k, &row);
             (row, staging)
         };
-        let staged: Vec<(Value, std::path::PathBuf)> = if batch.len() >= 4 {
-            super::par::map(&batch, make_row)
+        let staged: Vec<(Value, std::path::PathBuf)> = if items.len() >= 4 {
+            super::par::map(&items, make_row)
         } else {
-            batch.iter().map(make_row).collect()
+            items.iter().map(make_row).collect()
         };
         // Rename staged checkpoints into place in strict topological `batch` order so an interruption
         // can never leave a dependent module published before its imports in a resumable store.
-        for ((k, hit), (row, staging)) in batch.into_iter().zip(staged) {
+        for ((k, hit, _, _), (row, staging)) in items.into_iter().zip(staged) {
             commit_staged_publish(&self.stripe.dir, k, &staging);
             // A plan's build stands nothing in but the conversions of stock's `.olean` files the cache kept.
             self.needs_verify[k] = true;
@@ -2839,6 +2869,7 @@ impl<'a> Zygote<'a> {
             self.needs_verify[m] = false;
             self.published[m] = None;
             self.published_rows[m] = None;
+            self.published_on_stand_ins[m] = None;
             if self.stripe.published(m) {
                 self.stripe.unpublish(m);
             }
@@ -8578,6 +8609,89 @@ mod stand_in_validation_tests {
 
         let _ = fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn module_on_stand_ins_propagates_from_ws_set_batch_and_lane_checkpoints() {
+        // Indices 0..2 are deps (0 = clean dep, 1 = ws-set stand-in).
+        // Indices 2..8 are workspace modules:
+        //   2 = Clean (imports 0)
+        //   3 = WsSetImporter (imports 1)
+        //   4 = LaneStandIn (published by a lane with olean=true, imports 0)
+        //   5 = LaneImporter (cached hit importing 4)
+        //   6 = TransitiveImporter (cached hit importing 5)
+        //   7 = StandInOnStandIn (cached hit with olean=true importing 4)
+        let deps = 2;
+        let imports: Vec<Vec<(usize, String)>> = vec![
+            vec![],
+            vec![],
+            vec![(0, String::new())],
+            vec![(1, String::new())],
+            vec![(0, String::new())],
+            vec![(4, String::new())],
+            vec![(5, String::new())],
+            vec![(4, String::new())],
+        ];
+        let dep_on_stand_ins = vec![false, true];
+        let mut memo = vec![None; imports.len()];
+        let mut rows: Vec<Option<Value>> = vec![None; imports.len()];
+        rows[4] = Some(serde_json::json!({"module": "LaneStandIn", "status": "built", "olean": true, "onStandIns": false}));
+
+        let mut compute = |k: usize, is_stand_in: bool, memo: &mut [Option<bool>], rows: &[Option<Value>]| -> bool {
+            let upstream = imports[k].iter().any(|&(j, _)| {
+                module_on_stand_ins_with(deps, &imports, &dep_on_stand_ins, memo, j, &mut |idx| rows[idx].clone())
+            });
+            memo[k] = Some(upstream || is_stand_in);
+            upstream
+        };
+
+        assert!(!compute(2, false, &mut memo, &rows), "clean module stays off stand-ins");
+        assert!(compute(3, false, &mut memo, &rows), "ws-set stand-in propagates to cached importer");
+        assert!(compute(5, false, &mut memo, &rows), "lane-published olean module propagates to cached importer");
+        assert!(compute(6, false, &mut memo, &rows), "transitive cached importer stays on stand-ins");
+        assert!(compute(7, true, &mut memo, &rows), "stand-in importing stand-in gets upstream=true");
+
+        // Simulating withdrawal and clean source rebuild of module 4 clears provenance for 4..=6.
+        rows[4] = Some(serde_json::json!({"module": "LaneStandIn", "status": "built", "onStandIns": false}));
+        memo[4] = None;
+        memo[5] = None;
+        memo[6] = None;
+        assert!(!compute(5, false, &mut memo, &rows));
+        assert!(!compute(6, false, &mut memo, &rows));
+    }
+}
+
+fn row_is_or_on_stand_ins(row: &Value) -> bool {
+    row["onStandIns"] == true || row["standIn"] == true || row["olean"] == true
+}
+
+/// Whether published module `j` is itself a stand-in (`olean`/`standIn`) or transitively imports one,
+/// memoizing into `memo` (`0..deps` comes from `dep_on_stand_ins`; `deps..` comes from `load_row`).
+fn module_on_stand_ins_with(
+    deps: usize,
+    imports: &[Vec<(usize, String)>],
+    dep_on_stand_ins: &[bool],
+    memo: &mut [Option<bool>],
+    j: usize,
+    load_row: &mut impl FnMut(usize) -> Option<Value>,
+) -> bool {
+    if j < deps {
+        return dep_on_stand_ins[j];
+    }
+    if let Some(v) = memo[j] {
+        return v;
+    }
+    let own = load_row(j).is_some_and(|row| row_is_or_on_stand_ins(&row));
+    let mut v = own;
+    if !v {
+        for &(imp, _) in &imports[j] {
+            if module_on_stand_ins_with(deps, imports, dep_on_stand_ins, memo, imp, load_row) {
+                v = true;
+                break;
+            }
+        }
+    }
+    memo[j] = Some(v);
+    v
 }
 
 /// Whether an asynchronous workspace-prefix image capture may swap the live kernel worker (draining
