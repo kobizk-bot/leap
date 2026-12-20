@@ -653,7 +653,6 @@ pub struct EtaSaved {
 /// metavariable" error, until the declaration comes (`declare_fvar`, `redeclare_mvar`).
 pub const UNDECLARED: Ctx = Ctx(u32::MAX);
 
-#[derive(Clone, Copy, Debug)]
 #[derive(Clone, Copy, Default)]
 struct CtxRemapEntry {
     /// `0` means absent; otherwise `ver - ctx_remap_base_ver + 1`.
@@ -662,6 +661,7 @@ struct CtxRemapEntry {
     lo: u32,
 }
 
+#[derive(Clone, Copy, Debug)]
 struct RemapNode {
     parent: u32,
     root: u32,
