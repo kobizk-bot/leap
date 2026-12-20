@@ -2368,9 +2368,16 @@ fn lsp_template_reports_startup_failures() {
     let dir = &project.0;
     let shim = dir.join("faults.so");
     compile_enospc_shim(&shim);
+    // Excluding no modules makes the whole toolchain the template base (DependencySet::key).
+    let mut hash = blake3::Hasher::new();
+    for line in std::fs::read_to_string(toolchain_set().join("modules.txt")).unwrap().lines() {
+        let (_, artifact) = line.split_once(' ').unwrap();
+        hash.update(blake3::Hash::from_hex(artifact).unwrap().as_bytes());
+    }
+    let base_key = serde_json::to_string(hash.finalize().as_bytes()).unwrap();
     let set = serde_json::to_string(&toolchain_set()).unwrap();
     let watchdog = std::process::id();
-    let template = format!(r#"{{"spec":{{"set_dir":{set},"base":{{"Excluding":[]}},"roots":["Init"],"build_modules":[],"natives":{{}},"precompiled":[]}},"toolchain":{set},"src_search_path":null,"watchdog":{watchdog}}}"#);
+    let template = format!(r#"{{"spec":{{"set_dir":{set},"base":{{"Excluding":[]}},"base_key":{base_key},"roots":["Init"],"build_modules":[],"natives":{{}},"precompiled":[]}},"toolchain":{set},"src_search_path":null,"watchdog":{watchdog}}}"#);
     let key = blake3::hash(template.as_bytes());
     let socket = format!("leap-lsp-template-{watchdog}-{}", &key.to_hex()[..32]);
     let mut cmd = Command::new("python3");
