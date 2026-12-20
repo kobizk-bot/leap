@@ -51,10 +51,10 @@ pub fn def_deriving_command<H: Host>(rt: &mut Rt<H>, decl_name: Obj<Name>, class
     rt.call_stub(6, (decl_name, classes, field2, a, a4, field5, ))
 }
 
-/// `Leap.compileCommand : Array (Prod Lean.Name (Prod Nat Bool)) → Array (Prod Lean.Name Lean.Name) → Array (Prod (Array Lean.Name) (Prod Leap.CompileErrors (Prod Lean.Syntax (Option Lean.Name)))) → Lean.Elab.Command.CommandElab`
+/// `Leap.runCompileCommand : Leap.FrameSpec → Array (Prod Lean.Name (Prod Nat Bool)) → Array (Prod Lean.Name Lean.Name) → Array (Prod (Array Lean.Name) (Prod Leap.CompileErrors (Prod Lean.Syntax (Option Lean.Name)))) → Bool → IO (Prod Bool (Option (Prod Lean.Environment (Prod Nat (Prod (Array Lean.Elab.InfoTree) (Option (List Lean.Elab.Command.Scope)))))))`
 #[inline(always)]
-pub fn compile_command<H: Host>(rt: &mut Rt<H>, inlines: Obj<Array<Prod<Name, Prod<Nat, Any>>>>, impls: Obj<Array<Prod<Name, Name>>>, groups: Obj<Array<Prod<Array<Name>, Prod<Any, Prod<Syntax, Opt<Name>>>>>>, field3: Ref<'_, Syntax>, a: Ref<'_, CommandContext>, a5: Ref<'_, StRef<CommandState>>, field6: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
-    rt.call_stub(7, (inlines, impls, groups, field3, a, a5, field6, ))
+pub fn run_compile_command<H: Host>(rt: &mut Rt<H>, s: Obj<FrameSpec>, inlines: Obj<Array<Prod<Name, Prod<Nat, Any>>>>, impls: Obj<Array<Prod<Name, Name>>>, groups: Obj<Array<Prod<Array<Name>, Prod<Any, Prod<Syntax, Opt<Name>>>>>>, recovering: bool, field5: Erased) -> R<Obj<EstOut<Any, Any, Prod<Any, Opt<Prod<Any, Prod<Nat, Prod<Array<InfoTree>, Opt<List<CommandScope>>>>>>>>>> {
+    rt.call_stub(7, (s, inlines, impls, groups, recovering, field5, ))
 }
 
 /// `Leap.simprocsArray : Bool → Array Lean.Name → Array (Prod Lean.Name Bool) → Lean.Environment → Lean.Options → IO (Except String Lean.Meta.Simp.SimprocsArray)`
@@ -3450,7 +3450,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.derivingCommand", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Ref<'static, Syntax> as Param>::PASS, <Ref<'static, CommandContext> as Param>::PASS, <Ref<'static, StRef<CommandState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Leap.derivingHandlersAreToolchain", Sig { params: &[<Ref<'static, Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Leap.defDerivingCommand", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Array<Syntax>> as Param>::PASS, <Ref<'static, Syntax> as Param>::PASS, <Ref<'static, CommandContext> as Param>::PASS, <Ref<'static, StRef<CommandState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
-    ("Leap.compileCommand", Sig { params: &[<Obj<Array<Prod<Name, Prod<Nat, Any>>>> as Param>::PASS, <Obj<Array<Prod<Name, Name>>> as Param>::PASS, <Obj<Array<Prod<Array<Name>, Prod<Any, Prod<Syntax, Opt<Name>>>>>> as Param>::PASS, <Ref<'static, Syntax> as Param>::PASS, <Ref<'static, CommandContext> as Param>::PASS, <Ref<'static, StRef<CommandState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.runCompileCommand", Sig { params: &[<Obj<FrameSpec> as Param>::PASS, <Obj<Array<Prod<Name, Prod<Nat, Any>>>> as Param>::PASS, <Obj<Array<Prod<Name, Name>>> as Param>::PASS, <Obj<Array<Prod<Array<Name>, Prod<Any, Prod<Syntax, Opt<Name>>>>>> as Param>::PASS, <bool as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Prod<Any, Opt<Prod<Any, Prod<Nat, Prod<Array<InfoTree>, Opt<List<CommandScope>>>>>>>>> as Param>::PASS }),
     ("Leap.simprocsArray", Sig { params: &[<bool as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Obj<Array<Prod<Name, Any>>> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Options> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Except<Str, Array<MetaSimpSimprocs>>>> as Param>::PASS }),
     ("Leap.isSimprocDecl", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Options> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Lean.Meta.auxLemmasExt", Sig { params: &[], result: <Obj<EnvExtension<PhmNode<Any, Prod<Name, List<Name>>>>> as Param>::PASS }),
