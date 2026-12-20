@@ -362,10 +362,10 @@ impl<C: Core> Elab<C> {
     /// syntax, including its generated commands. Builtin kinds have no import dependency.
     pub(crate) fn record_used_syntax_kinds(&mut self, stx: &Stx, builtin: &crate::name::NameSet) -> R<()> {
         fn visit<C: Core>(el: &Elab<C>, stx: &Stx, builtin: &crate::name::NameSet,
-            seen: &mut rustc_hash::FxHashSet<Name>, kinds: &mut Vec<Syntax>) {
+            seen: &mut rustc_hash::FxHashSet<Name>, kinds: &mut Vec<Name>) {
             if let Stx::Node(_, kind, args) = stx {
                 if !builtin.contains(kind) && seen.insert(*kind) && el.m.module_of(*kind).is_some_and(|m| m != el.module) {
-                    kinds.push(Syntax::ident(*kind));
+                    kinds.push(*kind);
                 }
                 for arg in args.iter() { visit(el, arg, builtin, seen, kinds); }
             }
@@ -373,8 +373,16 @@ impl<C: Core> Elab<C> {
         let mut kinds = Vec::new();
         visit(self, stx, builtin, &mut Default::default(), &mut kinds);
         if kinds.is_empty() { return Ok(()); }
-        let input = Syntax::node(self.k.null, kinds).to_stx();
-        self.with_exporting(false, |me| me.lean_builtin_command("Leap.recordUsedSyntaxKinds", "parser dependencies", false, &input))
+        self.with_exporting(false, |me| {
+            // The main branch records a kind even if an asynchronous proof used its module.
+            // Lean does this after `elabCommand` has flushed its traces to messages.
+            for kind in kinds {
+                for &(module, exported, meta) in me.extra_mod_uses_entries(kind, true)?.iter() {
+                    me.copy_extra_mod_use(module, exported, meta)?;
+                }
+            }
+            Ok(())
+        })
     }
 
     /// Lean's `elabCommand`: one command, its effects added to those `take_effects` returns. A command a syntax

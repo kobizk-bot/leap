@@ -8073,6 +8073,9 @@ impl<C: Core> Elab<C> {
     /// states of the extensions that take the module's records (`env::catch_up`). The caller retains the
     /// payload on the returned journal entry. Other entries are already in the carried Lean state.
     pub(in crate::elab::lean_meta) fn take_lean_record(&mut self, r: crate::record::Record, entries: &Obj<lean_rt::view::Array<Any>>) -> Option<std::rc::Rc<Logged>> {
+        if let crate::record::Record::ExtraModUse { module, exported, meta } = r {
+            self.note_extra_mod_use(module, exported, meta);
+        }
         let logged = (file_build() && !entries.borrow().is_empty())
             .then(|| push_record(self.m.st_ref().names.display(self.module).to_string(), &r, self.effects.entries.layer));
         self.m.add_held_entry(&r);
@@ -9097,7 +9100,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// The entries `recordExtraModUseFromDecl decl isMeta` makes under the current exporting view, memoized.
-    fn extra_mod_uses_entries(&mut self, decl: crate::name::Name, is_meta: bool) -> R<std::rc::Rc<[(crate::name::Name, bool, bool)]>> {
+    pub(in crate::elab) fn extra_mod_uses_entries(&mut self, decl: crate::name::Name, is_meta: bool) -> R<std::rc::Rc<[(crate::name::Name, bool, bool)]>> {
         let key = (self.module, decl, is_meta, self.records_exporting());
         if let Some(es) = self.extra_mod_uses_of.get(&key) {
             return Ok(es.clone());
@@ -9159,16 +9162,21 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// The entry added to the module's `extraModUses` (Lean's `modifyEnv`).
-    fn add_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, meta: bool) {
-        if !self.realizing.is_empty() { return; }
-        // An asynchronous proof's entry stays in its branch's local state; the main branch's is everyone's.
+    /// The branches whose local `extraModUses` contain this entry. The checked environment
+    /// accumulates entries from every branch and cannot answer a local membership query.
+    fn note_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, meta: bool) {
         if self.async_proof {
             let branches = self.command.proof_mod_uses.entry((module, exported, meta)).or_default();
             if !branches.contains(&self.decl_name) { branches.push(self.decl_name); }
         } else {
             self.command.proof_mod_uses.remove(&(module, exported, meta));
         }
+    }
+
+    /// The entry added to the module's `extraModUses` (Lean's `modifyEnv`).
+    fn add_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, meta: bool) {
+        if !self.realizing.is_empty() { return; }
+        self.note_extra_mod_use(module, exported, meta);
         let rec = crate::record::Record::ExtraModUse { module, exported, meta };
         if file_build() {
             self.m.log_entry(&rec);

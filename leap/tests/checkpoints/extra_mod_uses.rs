@@ -373,3 +373,23 @@ fn simp_dependencies_follow_the_callers_entries_at_export() {
     let uses = exported_mod_uses(include_str!("../fixtures/simp_mod_use_order.lean"));
     assert_eq!(&uses[..3], ["Lean.Elab.Tactic.Simp", "Lean.Meta.Tactic.Simp.Rewrite", "Init.Core"]);
 }
+
+/// The proof and the top-level syntax walk each record the first use of a tactic.
+/// Later proofs inherit the main branch's entry. Cover native macro and Lean tactic writes.
+#[test]
+fn syntax_dependencies_follow_async_proof_entries() {
+    let source = include_str!("../fixtures/proof_syntax_mod_uses.lean");
+    assert_eq!(exported_mod_uses(source), [
+        "Init.Notation", "Init.Tactics", "Init.Notation", "Init.Tactics",
+        "Init.Grind.Tactics", "Init.Grind.Tactics",
+    ]);
+}
+
+#[test]
+fn syntax_dependencies_share_synchronous_proof_entries() {
+    let source = include_str!("../fixtures/proof_syntax_mod_uses.lean");
+    let sync = source.replacen("public theorem", "set_option Elab.async false\n\npublic theorem", 1);
+    assert_eq!(exported_mod_uses(&sync), [
+        "Init.Notation", "Init.Tactics", "Init.Notation", "Init.Grind.Tactics",
+    ]);
+}
