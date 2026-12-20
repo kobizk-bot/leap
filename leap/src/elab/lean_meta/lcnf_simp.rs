@@ -524,11 +524,15 @@ impl FVarBloom {
 }
 
 fn compute_base_blooms<const IMPURE: bool>(lctx: Ref<'_, LcnfLCtx>) -> (FVarBloom, FVarBloom) {
+    // Base blooms are computed lazily (only by `Decl.simp`), and 512 bits stays selective
+    // well past 256 buckets, so scanning up to 2048 buckets avoids falling back to `ALL`
+    // on large declarations while skipping pathological maps.
+    const MAX_SCAN_BUCKETS: usize = 2048;
     let f_map = if IMPURE { lctx.fun_decls_impure() } else { lctx.fun_decls_pure() };
     let mut fun_bloom = FVarBloom::ZERO;
     if f_map.size().small() != Some(0) {
         let buckets = f_map.buckets();
-        if buckets.len() <= 2048 {
+        if buckets.len() <= MAX_SCAN_BUCKETS {
             for i in 0..buckets.len() {
                 let mut list = buckets.get(i).unwrap();
                 while let AssocListView::Cons(c) = list.view() {
@@ -544,7 +548,7 @@ fn compute_base_blooms<const IMPURE: bool>(lctx: Ref<'_, LcnfLCtx>) -> (FVarBloo
     let mut let_alias_bloom = FVarBloom::ZERO;
     if l_map.size().small() != Some(0) {
         let buckets = l_map.buckets();
-        if buckets.len() <= 2048 {
+        if buckets.len() <= MAX_SCAN_BUCKETS {
             for i in 0..buckets.len() {
                 let mut list = buckets.get(i).unwrap();
                 while let AssocListView::Cons(c) = list.view() {

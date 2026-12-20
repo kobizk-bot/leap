@@ -4624,17 +4624,7 @@ pub(super) fn simp_decl_cache_begin<C: Core>(
         checked_env.exporting(),
         recording,
     );
-    let decl_key = (
-        module,
-        checked_env.epoch(),
-        checked_env.scope(),
-        exts_ver,
-        checked_ver,
-        checked_env.exporting(),
-        recording,
-        phase,
-        small_threshold,
-    );
+    let decl_key = (env_key, phase, small_threshold);
     let decl_hit = rt
         .host
         .exts
