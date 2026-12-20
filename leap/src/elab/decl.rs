@@ -11,6 +11,15 @@ use crate::syntax::Syntax;
 use crate::branch_terms::{BranchSyntax, TermRoots};
 use crate::meta::branch::BranchContext;
 
+/// The registered handler of an attribute to erase, shared by all targets of the command.
+#[derive(Clone, Copy)]
+enum EraseAttr {
+    Simp(Name),
+    Instance,
+    Ext,
+    Lean(Name),
+}
+
 /// A section variable: one bound name with its binder syntax.
 #[derive(Clone, Debug)]
 pub struct Var {
@@ -1245,12 +1254,21 @@ impl<C: Core> Elab<C> {
             } else if a.kind() == self.k.erase_attr {
                 let Some(attr) = a.arg(1).ident_name() else { continue };
                 let attr = self.m.st().names.erase_macro_scopes(attr);
-                if self.in_file && self.dependency_attribute(attr).is_none() {
-                    let msg = self.msg(crate::md!["unknown attribute [", crate::meta::msg_data::MsgData::Name(attr), "]"]);
-                    self.log_at(a, super::log::Severity::Error, msg)?;
-                } else {
-                    erasures.push(attr);
-                }
+                let erase = match self.dependency_attribute(attr) {
+                    None if self.in_file => {
+                        let msg = self.msg(crate::md!["unknown attribute [", crate::meta::msg_data::MsgData::Name(attr), "]"]);
+                        self.log_at(a, super::log::Severity::Error, msg)?;
+                        continue;
+                    }
+                    Some(super::lean_meta::AttrKind::Simp) => EraseAttr::Simp(attr),
+                    // A replayed preamble can use the default set without a Lean environment.
+                    None if attr == self.m.n("simp") => EraseAttr::Simp(attr),
+                    _ if attr == self.m.n("instance") => EraseAttr::Instance,
+                    _ if attr == self.m.n("ext") => EraseAttr::Ext,
+                    _ if self.in_file => EraseAttr::Lean(attr),
+                    _ => continue,
+                };
+                erasures.push(erase);
             }
         }
         let additions = self.elab_attr_instances(&additions)?;
@@ -1381,33 +1399,30 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn erase_attribute(&mut self, decl: Name, attr: Name, ident: &Syntax) -> R<()> {
-        match self.m.st_ref().names.display(attr).as_str() {
-            "simp" => {
-                // The simp attribute's `erase`: a simproc's attribute erased, else the declaration from the set.
+    fn erase_attribute(&mut self, decl: Name, attr: EraseAttr, ident: &Syntax) -> R<()> {
+        match attr {
+            EraseAttr::Simp(set) => {
+                // `mkSimpAttr.erase` delegates a simproc to the set's simproc attribute.
                 if self.is_simproc_decl(decl)? {
                     if self.in_file {
-                        self.with_ref(ident, |me| me.lean_meta_erase_attribute(decl, attr, ident))?;
-                    } else {
+                        self.with_ref(ident, |me| me.lean_meta_erase_attribute(decl, set, ident))?;
+                    } else if set == self.m.n("simp") {
                         self.scope.simproc_erasures.push((decl, true), self.m.local_entry_layer());
                     }
                 } else {
-                    let (simp, depth) = (self.m.n("simp"), self.scopes.len());
-                    let origins = self.with_simp_scope(|scope| self.m.simp_set(simp).and_then(|s| s.erase_origins(decl, scope)));
+                    let origins = self.with_simp_scope(|scope| self.m.simp_set(set).and_then(|s| s.erase_origins(decl, scope)));
                     if let Some(origins) = origins {
-                        self.m.erase_simp(simp, origins, depth);
-                        // Lean code's `getSimpTheorems` reads the extension state the attribute's `erase` modifies.
-                        self.lean_meta_erase_local_simp(simp, decl)?;
+                        self.m.erase_simp(set, origins, self.scopes.len());
+                        self.lean_meta_erase_local_simp(set, decl)?;
                     } else {
                         let key = self.m.st_ref().names.display(decl);
                         self.log_at(ident, super::log::Severity::Warning, format!("`{key}` does not have the `[simp]` attribute").into())?;
                     }
                 }
             }
-            "instance" => self.scope_instance_event(crate::info::InstanceScopeAction::Erase(decl)),
-            "ext" => self.with_ref(ident, |me| me.erase_ext(decl, ident))?,
-            _ if self.in_file => self.with_ref(ident, |me| me.lean_meta_erase_attribute(decl, attr, ident))?,
-            _ => {}
+            EraseAttr::Instance => self.scope_instance_event(crate::info::InstanceScopeAction::Erase(decl)),
+            EraseAttr::Ext => self.with_ref(ident, |me| me.erase_ext(decl, ident))?,
+            EraseAttr::Lean(name) => self.with_ref(ident, |me| me.lean_meta_erase_attribute(decl, name, ident))?,
         }
         Ok(())
     }
