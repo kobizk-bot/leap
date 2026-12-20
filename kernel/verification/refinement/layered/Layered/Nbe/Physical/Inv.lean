@@ -3186,6 +3186,29 @@ theorem Inv.of_neutral_proj {W G Δ} {en en' : nbe.Engine} {s : nbe.V} {n i : U3
   refine ⟨G', hpost, by simpa using hread, ?_⟩
   simpa [headOrigin, hempty, LocalOrigin.joinList, LocalOrigin.join_independent_right] using hGv
 
+theorem Inv.of_neutral_let {W G Δ} {en en' : nbe.Engine} {x ty v : nbe.V} {xv tv : CVal}
+    (hinv : Inv W G Δ en) (hx : ReadsVal (EngineRd en) x xv) (hty : ReadsVal (EngineRd en) ty tv)
+    (hxA : (G.handles.val x).Allows Δ) (htyA : (G.handles.val ty).Allows Δ)
+    (h : nbe.Engine.neutral_apply_head en (.Let x ty) (Array.to_slice (Std.Array.empty nbe.V)) = ok (v, en')) :
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      ReadsVal (EngineRd en') v (.neutral (.letVal xv tv) []) ∧
+      G'.handles.val v = (G.handles.val x).join (G.handles.val ty) := by
+  have hspZero : Reads (EngineRd en) .spine 0#u32 [] := Reads.spine_zero hinv.cache.spines0
+  have hbvsZero : SpineHandles (EngineRd en) 0#u32 [] := SpineHandles.zero hinv.cache.spines0
+  have hempty : (Array.to_slice (Std.Array.empty nbe.V)).val = [] := by
+    simp [Array.to_slice, Std.Array.empty]
+  have hextra : List.Forall₂ (ReadsVal (EngineRd en)) (Array.to_slice (Std.Array.empty nbe.V)).val [] := by
+    rw [hempty]; exact .nil
+  have hheadCh : HeadChildrenUsable G (EngineRd en) (.Let x ty) (headOrigin G (EngineRd en) (.Let x ty)) :=
+    (LocalOrigin.join_allows_refines hxA htyA).2
+  obtain ⟨G', hpost, hread, hGv⟩ :=
+    Inv.of_neutral_apply_slice hinv (.letVal hx hty) hspZero hbvsZero hextra
+      (fun _ _ _ h' => by cases h') hheadCh (fun _ hm => by rw [hempty] at hm; cases hm) (by
+        rw [Physical.Region.neutral_apply_slice_route, nbe.Engine.neutral_apply_slice_inner]
+        simpa only [↓reduceIte] using h)
+  refine ⟨G', hpost, by simpa using hread, ?_⟩
+  simpa [headOrigin, hempty, LocalOrigin.joinList, LocalOrigin.join_independent_right] using hGv
+
 theorem Inv.of_push_closure {W G Δ} {en en' : nbe.Engine}
     {val : nbe.Val} {v : nbe.V} {a : CVal} {oNew : LocalOrigin}
     (hinv : Inv W G Δ en)

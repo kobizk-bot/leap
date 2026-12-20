@@ -2722,7 +2722,7 @@ worker_member Engine.lam_domain (en, v) ih legal ready run =>
 
 worker_member Engine.head_type (en, head) ih legal ready run =>
   cases head with
-  | Var _ _ =>
+  | Var _ _ | Let _ _ =>
     cases Result.ok_injective (MBody.evalWith_lift_ok run).1
     exact ⟨fun _ _ h => ⟨trivial, h⟩, fun _ _ _ h _ => ⟨trivial, h⟩, fun _ h => ⟨trivial, h⟩⟩
   | Local _ =>
@@ -3478,7 +3478,7 @@ private theorem Worker.Engine.checked_head_type (own : Option InputId) (t : term
     have post := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ⟨ready.1, trivial⟩
     exact ⟨fun t ht h => post.2.1 t ht h, fun ctx ht hk h _ => post.2.2.1 ctx ht hk h,
       fun k h => post.2.2.2 k h⟩
-  | Var _ _ | Local _ =>
+  | Var _ _ | Local _ | Let _ _ =>
     unfold Engine.checked_head_type.member at run
     have post := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ⟨ready.1, trivial⟩
     exact ⟨fun t ht h => post.2.1 t ht h, fun ctx ht hk h hn => post.2.2.1 ctx ht hk h hn,
@@ -5470,6 +5470,24 @@ private theorem Worker.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6E
     cases Result.ok_injective (MBody.evalWith_lift_ok run).1
     exact ⟨fun _ _ h => ⟨fun _ _ => trivial, h⟩, fun _ _ _ _ h => ⟨fun _ _ => trivial, h⟩,
       fun _ h => ⟨trivial, h⟩⟩
+  | Let val0 _ =>
+    apply worker_step (ArbL014.Teuc.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once own t ev c hst _)
+    intro calls ih q out rest run legal ready
+    rw [show members Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index = Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.member from member_eq% Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.index] at run
+    unfold Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once.member at run
+    have fixed := ready.2
+    have kept := WorkerKept.refl en
+    rcases out with ⟨result, final⟩
+    suffices frame : WorkerKept en final by
+      exact ⟨fun t ht h => ⟨by cases result <;> first | exact trivial | exact fun _ _ => trivial, frame.1 t ht h⟩,
+        fun ctx ht hk _ h => ⟨by cases result <;> first | exact trivial | exact fun _ _ => trivial, frame.2.1 ctx ht hk h⟩,
+        fun k h => ⟨trivial, frame.2.2.trans h⟩⟩
+    obtain ⟨⟨_, _⟩, _, call, run⟩ := bind_call_ok run
+    have post := (ih _ _ _ _ _ call).2 legal ⟨fixed, trivial, trivial⟩
+    obtain ⟨_, _, ret⟩ := bind_eq_ok (MBody.evalWith_lift_ok run).1
+    cases Result.ok_injective ret
+    exact kept.trans ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
+      (post.2.2.2 _ rfl).2⟩
   | Local a =>
     apply worker_step (ArbL014.Teuc.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFail.call_once own t ev c hst _)
     intro calls ih q out rest run legal ready
@@ -13243,6 +13261,25 @@ theorem engine_apply_worker_phys_runP {own : Option InputId} {rows : U32 → Opt
   rw [Engine.apply.eq_body] at hrun
   obtain ⟨teuc, p, n, k⟩ := (worker_run own en.t en.env en.context
     (WF.EvalTransferWF.toStatic hwf) Engine.apply.index (en, f, a) q (res, en') rest hrun).2 hleg
+    ⟨teuc_of_evalTransferWF en hwf, trivial, trivial⟩
+  exact worker_fixed_post hwf hp teuc.2
+    (same_names_key (k (en.env, en.known, en.context, en.params, en.locals) rfl).2)
+    (p en.t hp.terms hp.keeps).2
+    (fun key held => (n ⟨en.t, NamesKey.of en, rows⟩ hp.terms key held).2)
+
+/-- Worker physical run frame for `nbe.Engine.apply_spine en f sp` on an arbitrary returning legal run.
+Leaves `en.t` unchanged. -/
+theorem engine_apply_spine_worker_phys_runP {own : Option InputId} {rows : U32 → Option env.Decl}
+    {en en' : nbe.Engine} {f : nbe.V} {sp : U32} {res : core.result.Result nbe.V nbe.Fail}
+    {q rest : Cursor pureSignature}
+    (hwf : EvalTransferWF en) (hp : EngineTermsPhysOK en)
+    (hleg : AllReplies (LegalReply pureClosures own) q)
+    (hrun : (Leap.Host.Twin.Body.Kernel.nbe.Engine.apply_spine en f sp).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.apply_spine en f sp).entry q = .ok ((res, en'), rest)) :
+    WorkerEnginePhysRunPost rows en en' ∧ en'.t = en.t := by
+  rw [Engine.apply_spine.eq_body] at hrun
+  obtain ⟨teuc, p, n, k⟩ := (worker_run own en.t en.env en.context
+    (WF.EvalTransferWF.toStatic hwf) Engine.apply_spine.index (en, f, sp) q (res, en') rest hrun).2 hleg
     ⟨teuc_of_evalTransferWF en hwf, trivial, trivial⟩
   exact worker_fixed_post hwf hp teuc.2
     (same_names_key (k (en.env, en.known, en.context, en.params, en.locals) rfl).2)

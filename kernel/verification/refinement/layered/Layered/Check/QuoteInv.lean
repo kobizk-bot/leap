@@ -926,6 +926,14 @@ noncomputable def quoteHeadRun (fs : Proof.Quote.Functions) (en : nbe.Engine)
     let li ← alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.LocalInfo) en.s.locals i
     let (e, t) ← term.Terms.node en.t (.Free li.index)
     Result.ok (.inl ({ en with t }, hd, sp, e))
+  | nbe.Head.Let val0 _ => do
+    let (r, next) ← nbe.Engine.apply_spine en val0 sp
+    match r with
+    | core.result.Result.Ok applied =>
+      let res ← Proof.Quote.quote fs next applied
+      Result.ok (Sum.inr res)
+    | core.result.Result.Err f =>
+      Result.ok (Sum.inr (.Err f, next))
   | nbe.Head.Proj n i s1 => do
     let (r, next) ← Proof.Quote.quote fs en s1
     match r with
@@ -955,19 +963,19 @@ noncomputable def quoteHeadRun (fs : Proof.Quote.Functions) (en : nbe.Engine)
     Result.ok (Sum.inl ({ e with t }, hd, sp, e1))
 
 private def QuoteHeadPost (A : Bool) (rows : U32 → Option env.Decl) (G : Ghost) (Δ : Ctx)
-    (en : nbe.Engine) (ch : CHead) (sp : U32) (s : (nbe.Engine × nbe.Head × U32 × U32) ⊕ QuoteReply) : Prop :=
+    (en : nbe.Engine) (ch : CHead) (es : List CVal) (sp : U32) (s : (nbe.Engine × nbe.Head × U32 × U32) ⊕ QuoteReply) : Prop :=
   (∃ G1 E hd' e1, s = .inl (E, hd', sp, e1) ∧ ReadbackPostIn A rows G Δ en E G1 ∧
     e1.val < termLen E.t.scope ∧ QuoteCleanIn A E G1 Δ (fun W S F => CleanHead W S F ch) (.Ok e1) ∧
     QuoteLitIn A E G1 Δ (fun W F => LitHead W strGate F ch) (.Ok e1)) ∨
   (∃ G1 p, s = .inr p ∧ ReadbackPostIn A rows G Δ en p.2 G1 ∧ QuoteOut p.1 p.2 ∧
-    QuoteCleanIn A p.2 G1 Δ (fun W S F => CleanHead W S F ch) p.1 ∧
-    QuoteLitIn A p.2 G1 Δ (fun W F => LitHead W strGate F ch) p.1 ∧ (∀ f, p.1 = .Err f → FailureAt G1 Δ p.2 f))
+    QuoteCleanIn A p.2 G1 Δ (fun W S F => CleanVal W S F (.neutral ch es)) p.1 ∧
+    QuoteLitIn A p.2 G1 Δ (fun W F => LitVal W strGate F (.neutral ch es)) p.1 ∧ (∀ f, p.1 = .Err f → FailureAt G1 Δ p.2 f))
 
 private theorem quote_head_var (fs : Proof.Quote.Functions)
     {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {v : nbe.V} {sp : U32}
-    {ch : CHead} {s : (nbe.Engine × nbe.Head × U32 × U32) ⊕ QuoteReply} {level : U32} {ty : nbe.V}
+    {ch : CHead} {es : List CVal} {s : (nbe.Engine × nbe.Head × U32 × U32) ⊕ QuoteReply} {level : U32} {ty : nbe.V}
     (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en)
-    (hs : quoteHeadRun fs en v (.Var level ty) sp = Result.ok s) : QuoteHeadPost A rows G Δ en ch sp s := by
+    (hs : quoteHeadRun fs en v (.Var level ty) sp = Result.ok s) : QuoteHeadPost A rows G Δ en ch es sp s := by
   unfold QuoteHeadPost
   unfold quoteHeadRun at hs
   dsimp only at hs
@@ -995,7 +1003,7 @@ private theorem quote_head_local (fs : Proof.Quote.Functions)
     (hsv : (EngineRd en).slotVal v = some (.Neutral (.Local id) sp))
     (hhr : Reads (EngineRd en) .head (.Local id) ch) (hspr : Reads (EngineRd en) .spine sp es)
     (ha : (G.handles.val v).Allows Δ)
-    (hs : quoteHeadRun fs en v (.Local id) sp = Result.ok s) : QuoteHeadPost A rows G Δ en ch sp s := by
+    (hs : quoteHeadRun fs en v (.Local id) sp = Result.ok s) : QuoteHeadPost A rows G Δ en ch es sp s := by
   unfold QuoteHeadPost
   unfold quoteHeadRun at hs
   dsimp only at hs
@@ -1034,7 +1042,7 @@ private theorem quote_head_proj (fs : Proof.Quote.Functions)
     (hc : QuoteContractIn A rows fs) (hsv : (EngineRd en).slotVal v = some (.Neutral (.Proj n i s1) sp))
     (hhr : Reads (EngineRd en) .head (.Proj n i s1) ch) (hspr : Reads (EngineRd en) .spine sp es)
     (hbh : ch.Below en.d.val) (ha : (G.handles.val v).Allows Δ)
-    (hs : quoteHeadRun fs en v (.Proj n i s1) sp = Result.ok s) : QuoteHeadPost A rows G Δ en ch sp s := by
+    (hs : quoteHeadRun fs en v (.Proj n i s1) sp = Result.ok s) : QuoteHeadPost A rows G Δ en ch es sp s := by
   unfold QuoteHeadPost
   unfold quoteHeadRun at hs
   dsimp only at hs
@@ -1078,7 +1086,7 @@ private theorem quote_head_stuck (fs : Proof.Quote.Functions)
     (hc : QuoteContractIn A rows fs) (hsv : (EngineRd en).slotVal v = some (.Neutral (.Stuck f) sp))
     (hhr : Reads (EngineRd en) .head (.Stuck f) ch) (hspr : Reads (EngineRd en) .spine sp es)
     (hbh : ch.Below en.d.val) (ha : (G.handles.val v).Allows Δ)
-    (hs : quoteHeadRun fs en v (.Stuck f) sp = Result.ok s) : QuoteHeadPost A rows G Δ en ch sp s := by
+    (hs : quoteHeadRun fs en v (.Stuck f) sp = Result.ok s) : QuoteHeadPost A rows G Δ en ch es sp s := by
   unfold QuoteHeadPost
   unfold quoteHeadRun at hs
   dsimp only at hs
@@ -1105,10 +1113,10 @@ private theorem quote_head_stuck (fs : Proof.Quote.Functions)
 
 private theorem quote_head_const (fs : Proof.Quote.Functions)
     {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {v : nbe.V} {sp : U32}
-    {ch : CHead} {s : (nbe.Engine × nbe.Head × U32 × U32) ⊕ QuoteReply} {n : U32} {l : nbe.List} {c1 : nbe.Class}
+    {ch : CHead} {es : List CVal} {s : (nbe.Engine × nbe.Head × U32 × U32) ⊕ QuoteReply} {n : U32} {l : nbe.List} {c1 : nbe.Class}
     (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en)
     (hhr : Reads (EngineRd en) .head (.Const n l c1) ch)
-    (hs : quoteHeadRun fs en v (.Const n l c1) sp = Result.ok s) : QuoteHeadPost A rows G Δ en ch sp s := by
+    (hs : quoteHeadRun fs en v (.Const n l c1) sp = Result.ok s) : QuoteHeadPost A rows G Δ en ch es sp s := by
   unfold QuoteHeadPost
   unfold quoteHeadRun at hs
   dsimp only at hs
@@ -1132,16 +1140,62 @@ private theorem quote_head_const (fs : Proof.Quote.Functions)
   cases hhr with
   | const _ => exact hP
 
+private theorem quote_head_let (fs : Proof.Quote.Functions)
+    {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {v : nbe.V} {sp : U32}
+    {ch : CHead} {es : List CVal} {s : (nbe.Engine × nbe.Head × U32 × U32) ⊕ QuoteReply} {val0 ty0 : nbe.V}
+    (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en)
+    (hc : QuoteContractIn A rows fs) (hsv : (EngineRd en).slotVal v = some (.Neutral (.Let val0 ty0) sp))
+    (hhr : Reads (EngineRd en) .head (.Let val0 ty0) ch) (hspr : Reads (EngineRd en) .spine sp es)
+    (hbh : ch.Below en.d.val) (hbel : ∀ x ∈ es, x.Below en.d.val) (ha : (G.handles.val v).Allows Δ)
+    (hs : quoteHeadRun fs en v (.Let val0 ty0) sp = Result.ok s) : QuoteHeadPost A rows G Δ en ch es sp s := by
+  unfold QuoteHeadPost
+  unfold quoteHeadRun at hs
+  dsimp only at hs
+  obtain ⟨⟨r1, en1⟩, hap, hs⟩ := bind_eq_ok hs
+  obtain ⟨xv, tv, rfl, hxv, _⟩ : ∃ xv tv, ch = .letVal xv tv ∧ ReadsVal (EngineRd en) val0 xv ∧ ReadsVal (EngineRd en) ty0 tv := by
+    cases hhr with | letVal hv ht => exact ⟨_, _, rfl, hv, ht⟩
+  have hbx : xv.Below en.d.val := by cases hbh with | letVal hx _ => exact hx
+  obtain ⟨vs, hsph, _⟩ := SpineHandles.of_reads hspr
+  obtain ⟨hGv, husable, hheadCh⟩ := hinv.neuOrigin v (.Let val0 ty0) sp vs hsv hsph
+  have ha' : (headOrigin G (EngineRd en) (.Let val0 ty0)).Allows Δ ∧
+      (LocalOrigin.joinList (vs.map G.handles.val)).Allows Δ := by
+    rw [hGv] at ha
+    exact ⟨LocalOrigin.join_allows_left ha, LocalOrigin.join_allows_right ha⟩
+  have hvalA : (G.handles.val val0).Allows Δ := hheadCh.1 Δ ha'.1
+  have hvsA : ∀ u ∈ vs, (G.handles.val u).Allows Δ := fun u hu => husable u hu Δ ha
+  have hj := LocalOrigin.join_allows hvalA ha'.2
+  obtain ⟨G1, hp1e, hout⟩ := engine_apply_spine_sound (worldIn A en) hinv hxv hspr hsph hbx hbel hvalA hvsA hap
+  have hp1 := ReadbackPostIn.of_engine ho hp1e
+  cases r1 with
+  | Err f =>
+    cases Result.ok_injective hs
+    exact .inr ⟨G1, _, rfl, hp1, (fun _ he => by cases he), QuoteCleanIn.err, QuoteLitIn.err,
+      fun _ hf => by cases hf; exact FailureAt.of_engineIn ho hp1e hout⟩
+  | Ok applied =>
+    obtain ⟨vr, hvr, hsc, hus, hev⟩ := hout
+    obtain ⟨p, hq, hs⟩ := bind_eq_ok hs
+    cases Result.ok_injective hs
+    obtain ⟨G2, hp2, hout2, hcl2, hli2, hfa2⟩ := hc.quote hp1.inv hp1.outer hvr
+      (by rw [hp1.d]; exact hsc _ ⟨hbx, hbel⟩) (hus Δ hj) hq
+    refine .inr ⟨G2, p, rfl, hp1.trans hp2, hout2, fun W T S F hX hT hW hP => ?_,
+      fun W T F hX hT hW hL hP => ?_, hfa2⟩
+    · obtain ⟨hX1, hT1⟩ := hp2.later hX hT
+      exact hcl2 W T S F hX hT hW (clean_out_ev hev hj (hp1.later hX1 hT1).1 hT1 hW ⟨hP.1.1, hP.2⟩)
+    · obtain ⟨hX1, hT1⟩ := hp2.later hX hT
+      exact hli2 W T F hX hT hW hL (lit_out_ev hev hj (hp1.later hX1 hT1).1 hT1 hW hL ⟨hP.1.1, hP.2⟩)
+
 private theorem quote_head_step (fs : Proof.Quote.Functions) (hc : QuoteContractIn A rows fs)
     {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {v : nbe.V} {hd : nbe.Head} {sp : U32}
     {ch : CHead} {es : List CVal} {s : (nbe.Engine × nbe.Head × U32 × U32) ⊕ QuoteReply}
     (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en)
     (hsv : (EngineRd en).slotVal v = some (.Neutral hd sp)) (hhr : Reads (EngineRd en) .head hd ch)
-    (hspr : Reads (EngineRd en) .spine sp es) (hbh : ch.Below en.d.val) (ha : (G.handles.val v).Allows Δ)
-    (hs : quoteHeadRun fs en v hd sp = Result.ok s) : QuoteHeadPost A rows G Δ en ch sp s := by
+    (hspr : Reads (EngineRd en) .spine sp es) (hbh : ch.Below en.d.val) (hbel : ∀ x ∈ es, x.Below en.d.val)
+    (ha : (G.handles.val v).Allows Δ)
+    (hs : quoteHeadRun fs en v hd sp = Result.ok s) : QuoteHeadPost A rows G Δ en ch es sp s := by
   cases hd with
   | Var level ty => exact quote_head_var fs hinv ho hs
   | Local id => exact quote_head_local fs hinv ho hsv hhr hspr ha hs
+  | Let val0 ty0 => exact quote_head_let fs hinv ho hc hsv hhr hspr hbh hbel ha hs
   | Proj n i s1 => exact quote_head_proj fs hinv ho hc hsv hhr hspr hbh ha hs
   | Stuck f => exact quote_head_stuck fs hinv ho hc hsv hhr hspr hbh ha hs
   | Const n l c1 => exact quote_head_const fs hinv ho hhr hs
@@ -1184,7 +1238,7 @@ private theorem quote_neutral_step (fs : Proof.Quote.Functions) (hc : QuoteContr
     | neutral hh hargs => exact ⟨hh, hargs⟩
   unfold quoteNeutralRun at h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
-  have hS := quote_head_step fs hc hinv ho hsv hhr hspr hbh ha hs
+  have hS := quote_head_step fs hc hinv ho hsv hhr hspr hbh hbel ha hs
   rcases hS with ⟨G1, E, hd', e1, rfl, hp1, he1, hcl1, hli1⟩ | ⟨G1, p, rfl, hp1, hout1, hcl1, hli1, hfa1⟩
   · simp only at h
     obtain ⟨i, hi, h⟩ := bind_eq_ok h
@@ -1235,8 +1289,7 @@ private theorem quote_neutral_step (fs : Proof.Quote.Functions) (hc : QuoteContr
         hli2 W T F hX hT hW hL (hpreL G2 _ hp2 W T F hX hT hW hL hP), hfa2⟩
   · simp only at h
     cases Result.ok_injective h
-    exact ⟨G1, hp1, hout1, fun W T S F hX hT hW hP => hcl1 W T S F hX hT hW hP.1,
-      fun W T F hX hT hW hL hP => hli1 W T F hX hT hW hL hP.1, hfa1⟩
+    exact ⟨G1, hp1, hout1, hcl1, hli1, hfa1⟩
 
 private theorem quote_node_finish {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine}
     {a : CVal} {n : expr_ast.Node} {i : U32}

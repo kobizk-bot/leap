@@ -2397,7 +2397,7 @@ private theorem l014_cancel_head_type_step (own : Option InputId)
   change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
   unfold Engine.head_type.member at run
   cases head with
-  | Var _ _ =>
+  | Var _ _ | Let _ _ =>
     obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok run
     cases Result.ok_injective finish
     exact .noReads (fun _ => ready) same.symm
@@ -4318,6 +4318,17 @@ private theorem l014_cancel_step_closure_step (own : Option InputId) (x : In Eng
     obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok run
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
     exact .noReads (fun _ => ready) same.symm
+  | Let val0 _ =>
+    obtain ⟨⟨r₂, next₂⟩, mid₂, call, run⟩ := bind_call_ok run
+    have post₂ := (ih Engine.apply_spine.index (en, val0, sp) q (r₂, next₂) mid₂ call).2 legal ready
+    obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok run
+    cases r₂ with
+    | Err _ =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
+      exact post₂
+    | Ok val =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
+      exact post₂
   | Const n ls cls =>
     cases cls with
     | Definition => exact (ih Engine.unfold.index (en, n, ls, sp, whnf) q (result, final) rest
@@ -14030,6 +14041,31 @@ private theorem quote_neutral_proj_control (own : Option InputId)
     have front := recPost ready rfl
     quote_head_node
 
+private theorem quote_neutral_let_control (own : Option InputId)
+    (v : nbe.V) (en : nbe.Engine) (val0 ty0 : nbe.V) (sp : U32) :
+    QuoteArm own v en (.Neutral (.Let val0 ty0) sp) := by
+  open_quote_arm
+  obtain ⟨s, mid, hstep, run⟩ := MBody.evalWith_bind_ok run
+  obtain ⟨⟨r, next⟩, mid1, step, hstep⟩ := bind_body_ok hstep
+  rw [Engine.apply_spine.eq_body] at step
+  have post := l014_cancel_run Engine.apply_spine.index (en, val0, sp) legal ready step
+  cases r with
+  | Err _ =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok hstep).1
+    cases Result.ok_injective (MBody.evalWith_lift_ok run).1
+    cases success
+  | Ok applied =>
+    obtain ⟨pre, cut⟩ := body_prefix _ _ step
+    obtain ⟨out2, mid2, call, hstep⟩ := bind_call_ok hstep
+    obtain ⟨finish1, same1⟩ := MBody.evalWith_lift_ok hstep
+    cases Result.ok_injective finish1
+    obtain ⟨finish2, same2⟩ := MBody.evalWith_lift_ok run
+    cases Result.ok_injective finish2
+    subst same1; subst same2
+    have tail : quoteSuccess mid1 rest next out :=
+      ih 0 (next, applied) mid1 out rest call (allReplies_suffix (cut ▸ legal))
+    exact (tail (post.1 rfl) success).prepend cut (post.false_of_success cut rfl)
+
 private theorem quote_neutral_stuck_control (own : Option InputId)
     (v : nbe.V) (en : nbe.Engine) (f : nbe.V) (sp : U32) :
     QuoteArm own v en (.Neutral (.Stuck f) sp) := by
@@ -14081,6 +14117,7 @@ private theorem quote_value_control (own : Option InputId)
     cases h with
     | Var level payload => exact quote_neutral_var_control own v en level payload sp vw hvw hval calls ih q out rest run
     | Local id => exact quote_neutral_local_control own v en id sp vw hvw hval calls ih q out rest run
+    | Let val0 ty0 => exact quote_neutral_let_control own v en val0 ty0 sp vw hvw hval calls ih q out rest run
     | Proj n i s => exact quote_neutral_proj_control own v en n i s sp vw hvw hval calls ih q out rest run
     | Stuck f => exact quote_neutral_stuck_control own v en f sp vw hvw hval calls ih q out rest run
     | Const n l c => exact quote_neutral_const_control own v en n l c sp vw hvw hval calls ih q out rest run

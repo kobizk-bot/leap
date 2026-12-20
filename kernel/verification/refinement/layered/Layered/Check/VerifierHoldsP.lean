@@ -843,32 +843,42 @@ private noncomputable def quoteConstBody (en : nbe.Engine) (v : nbe.V) (nm : U32
           (MBody.ofBody (Twin.Body.Kernel.term.Terms.constant result.1.t nm result.2.deref)).bind fun p =>
             MBody.lift (let (e, t) := p; Result.ok (.inl ({ result.1 with t := t }, .Const nm args cls, sp, e)))
 
+private noncomputable def quoteLetBody (en : nbe.Engine) (val0 : nbe.V) (sp : U32) :
+    MBody pureSignature (Fin 4) QuoteIn QuoteResult QuoteHeadResult :=
+  (MBody.ofBody (Twin.Body.Kernel.nbe.Engine.apply_spine en val0 sp)).bind fun a =>
+    core.result.Result.casesOn a.1
+      (fun applied =>
+        (MBody.call (In := QuoteIn) (Out := QuoteResult) 0 (a.2, applied)).bind fun res =>
+          MBody.lift (Result.ok (Sum.inr res)))
+      (fun f => MBody.lift (Result.ok (Sum.inr (.Err f, a.2))))
+
 private noncomputable def quoteHeadBody (en : nbe.Engine) (v : nbe.V) (head : nbe.Head) (sp : U32) :
     MBody pureSignature (Fin 4) QuoteIn QuoteResult QuoteHeadResult :=
   nbe.Head.casesOn head
     (fun level ty => quoteVarBody en level ty sp)
     (fun id => quoteLocalBody en id sp)
+    (fun val0 _ => quoteLetBody en val0 sp)
     (fun nm field subject => quoteProjBody en nm field subject sp)
     (fun f => quoteStuckBody en f sp)
     (fun nm args cls => quoteConstBody en v nm args cls sp)
 
 private def QuoteHeadPost (rows : U32 → Option env.Decl) (G : Ghost) (Δ : Ctx) (en : nbe.Engine)
-    (sp : U32) (ch : CHead) (s : QuoteHeadResult) : Prop :=
+    (sp : U32) (ch : CHead) (es : List CVal) (s : QuoteHeadResult) : Prop :=
   (∃ G1 E hd' e1, s = .inl (E, hd', sp, e1) ∧ ReadbackPostIn false rows G Δ en E G1 ∧
       e1.val < termLen E.t.scope ∧ QuoteCleanIn false E G1 Δ (fun W S F => CleanHead W S F ch) (.Ok e1) ∧
       QuoteLitIn false E G1 Δ (fun W F => LitHead W strGate F ch) (.Ok e1)) ∨
     (∃ G1 p, s = .inr p ∧ ReadbackPostIn false rows G Δ en p.2 G1 ∧ QuoteOut p.1 p.2 ∧
-      QuoteCleanIn false p.2 G1 Δ (fun W S F => CleanHead W S F ch) p.1 ∧
-      QuoteLitIn false p.2 G1 Δ (fun W F => LitHead W strGate F ch) p.1 ∧ (∀ f, p.1 = .Err f → FailureAt G1 Δ p.2 f))
+      QuoteCleanIn false p.2 G1 Δ (fun W S F => CleanVal W S F (.neutral ch es)) p.1 ∧
+      QuoteLitIn false p.2 G1 Δ (fun W F => LitVal W strGate F (.neutral ch es)) p.1 ∧ (∀ f, p.1 = .Err f → FailureAt G1 Δ p.2 f))
 
 private theorem workerQuote_var {o : Option InputId} {rows : U32 → Option env.Decl}
     {calls : ∀ i, QuoteIn i → Core pureSignature (QuoteResult i)}
     {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {sp : U32} {level : U32} {ty : nbe.V}
-    {ch : CHead} {s : QuoteHeadResult} {q mid : Cursor pureSignature}
+    {ch : CHead} {es : List CVal} {s : QuoteHeadResult} {q mid : Cursor pureSignature}
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (hinv : Inv (worldIn false en) G Δ en) (ho : OuterOKIn false rows en)
     (hs : let body := quoteVarBody en level ty sp; body.evalWith calls body.entry q = .ok (s, mid)) :
-    QuoteHeadPost rows G Δ en sp ch s := by
+    QuoteHeadPost rows G Δ en sp ch es s := by
   unfold QuoteHeadPost
   dsimp only [quoteVarBody] at hs
   by_cases far : level ≥ en.d
@@ -895,12 +905,12 @@ private theorem workerQuote_var {o : Option InputId} {rows : U32 → Option env.
 private theorem workerQuote_local {o : Option InputId} {rows : U32 → Option env.Decl}
     {calls : ∀ i, QuoteIn i → Core pureSignature (QuoteResult i)}
     {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {sp : U32} {id : U32}
-    {ch : CHead} {s : QuoteHeadResult} {q mid : Cursor pureSignature}
+    {ch : CHead} {es : List CVal} {s : QuoteHeadResult} {q mid : Cursor pureSignature}
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (hinv : Inv (worldIn false en) G Δ en) (ho : OuterOKIn false rows en)
     (hhr : Reads (EngineRd en) .head (.Local id) ch)
     (hs : let body := quoteLocalBody en id sp; body.evalWith calls body.entry q = .ok (s, mid)) :
-    QuoteHeadPost rows G Δ en sp ch s := by
+    QuoteHeadPost rows G Δ en sp ch es s := by
   unfold QuoteHeadPost
   dsimp only [quoteLocalBody] at hs
   obtain ⟨i, hi, hs⟩ := bind_lift_ok hs
@@ -941,7 +951,7 @@ private theorem workerQuote_proj {o : Option InputId} {rows : U32 → Option env
     (hhr : Reads (EngineRd en) .head (.Proj n i s1) ch) (hspr : Reads (EngineRd en) .spine sp es)
     (hbh : ch.Below en.d.val) (ha : (G.handles.val v).Allows Δ)
     (hs : let body := quoteProjBody en n i s1 sp; body.evalWith calls body.entry q = .ok (s, mid)) :
-    QuoteHeadPost rows G Δ en sp ch s := by
+    QuoteHeadPost rows G Δ en sp ch es s := by
   unfold QuoteHeadPost
   dsimp only [quoteProjBody] at hs
   obtain ⟨⟨r1, en1⟩, after, hq, hs⟩ := bind_call_ok hs
@@ -992,7 +1002,7 @@ private theorem workerQuote_stuck {o : Option InputId} {rows : U32 → Option en
     (hhr : Reads (EngineRd en) .head (.Stuck f) ch) (hspr : Reads (EngineRd en) .spine sp es)
     (hbh : ch.Below en.d.val) (ha : (G.handles.val v).Allows Δ)
     (hs : let body := quoteStuckBody en f sp; body.evalWith calls body.entry q = .ok (s, mid)) :
-    QuoteHeadPost rows G Δ en sp ch s := by
+    QuoteHeadPost rows G Δ en sp ch es s := by
   unfold QuoteHeadPost
   dsimp only [quoteStuckBody] at hs
   obtain ⟨⟨r1, en1⟩, after, hq, hs⟩ := bind_call_ok hs
@@ -1020,12 +1030,12 @@ private theorem workerQuote_stuck {o : Option InputId} {rows : U32 → Option en
 private theorem workerQuote_const {o : Option InputId} {rows : U32 → Option env.Decl}
     {calls : ∀ i, QuoteIn i → Core pureSignature (QuoteResult i)}
     {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {sp : U32} {v : nbe.V} {n : U32} {l : nbe.List} {c1 : nbe.Class}
-    {ch : CHead} {s : QuoteHeadResult} {q mid : Cursor pureSignature}
+    {ch : CHead} {es : List CVal} {s : QuoteHeadResult} {q mid : Cursor pureSignature}
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
     (hinv : Inv (worldIn false en) G Δ en) (ho : OuterOKIn false rows en)
     (hhr : Reads (EngineRd en) .head (.Const n l c1) ch)
     (hs : let body := quoteConstBody en v n l c1 sp; body.evalWith calls body.entry q = .ok (s, mid)) :
-    QuoteHeadPost rows G Δ en sp ch s := by
+    QuoteHeadPost rows G Δ en sp ch es s := by
   unfold QuoteHeadPost
   dsimp only [quoteConstBody] at hs
   obtain ⟨_, _, hs⟩ := bind_lift_ok hs
@@ -1056,6 +1066,58 @@ private theorem workerQuote_const {o : Option InputId} {rows : U32 → Option en
   cases hhr with
   | const _ => exact hP
 
+private theorem workerQuote_let {o : Option InputId} {rows : U32 → Option env.Decl}
+    {calls : ∀ i, QuoteIn i → Core pureSignature (QuoteResult i)}
+    {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {sp : U32} {v val0 ty0 : nbe.V} {es : List CVal}
+    {ch : CHead} {s : QuoteHeadResult} {q mid : Cursor pureSignature}
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (hinv : Inv (worldIn false en) G Δ en) (ho : OuterOKIn false rows en)
+    (ih : ∀ i x q out rest, calls i x q = .ok (out, rest) → quoteMemberSpec o rows i x q out rest)
+    (hsv : (EngineRd en).slotVal v = some (.Neutral (.Let val0 ty0) sp))
+    (hhr : Reads (EngineRd en) .head (.Let val0 ty0) ch) (hspr : Reads (EngineRd en) .spine sp es)
+    (hbh : ch.Below en.d.val) (hbel : ∀ x ∈ es, x.Below en.d.val) (ha : (G.handles.val v).Allows Δ)
+    (hs : let body := quoteLetBody en val0 sp; body.evalWith calls body.entry q = .ok (s, mid)) :
+    QuoteHeadPost rows G Δ en sp ch es s := by
+  unfold QuoteHeadPost
+  dsimp only [quoteLetBody] at hs
+  obtain ⟨⟨r1, en1⟩, after, applyRun, hs⟩ := bind_body_ok hs
+  obtain ⟨xv, tv, rfl, hxv, _⟩ : ∃ xv tv, ch = .letVal xv tv ∧ ReadsVal (EngineRd en) val0 xv ∧ ReadsVal (EngineRd en) ty0 tv := by
+    cases hhr with | letVal hv ht => exact ⟨_, _, rfl, hv, ht⟩
+  have hbx : xv.Below en.d.val := by cases hbh with | letVal hx _ => exact hx
+  obtain ⟨vs, hsph, _⟩ := SpineHandles.of_reads hspr
+  obtain ⟨hGv, husable, hheadCh⟩ := hinv.neuOrigin v (.Let val0 ty0) sp vs hsv hsph
+  have ha' : (headOrigin G (EngineRd en) (.Let val0 ty0)).Allows Δ ∧
+      (LocalOrigin.joinList (vs.map G.handles.val)).Allows Δ := by
+    rw [hGv] at ha
+    exact ⟨LocalOrigin.join_allows_left ha, LocalOrigin.join_allows_right ha⟩
+  have hvalA : (G.handles.val val0).Allows Δ := hheadCh.1 Δ ha'.1
+  have hvsA : ∀ u ∈ vs, (G.handles.val u).Allows Δ := fun u hu => husable u hu Δ ha
+  have hj := LocalOrigin.join_allows hvalA ha'.2
+  obtain ⟨G1, hp1e, hout⟩ := Knot.engine_apply_spine_soundP (worldIn false en) o q legal hinv
+    hxv hspr hsph hbx hbel hvalA hvsA (bodyAt_of applyRun)
+  obtain ⟨_, cut⟩ := body_prefix _ _ applyRun
+  have afterLegal := allReplies_suffix (cut ▸ legal)
+  have hp1 := ReadbackPostIn.of_engine ho hp1e
+  cases r1 with
+  | Err f =>
+    obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
+    cases Result.ok_injective finish
+    exact .inr ⟨G1, _, rfl, hp1, (fun _ he => by cases he), QuoteCleanIn.err, QuoteLitIn.err,
+      fun _ hf => by cases hf; exact FailureAt.of_engineIn ho hp1e hout⟩
+  | Ok applied =>
+    obtain ⟨vr, hvr, hsc, hus, hev⟩ := hout
+    obtain ⟨p, after2, hq, hs⟩ := bind_call_ok hs
+    obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
+    cases Result.ok_injective finish
+    obtain ⟨G2, hp2, hout2, hcl2, hli2, hfa2⟩ := (ih 0 _ after p after2 hq).2 afterLegal hp1.inv hp1.outer hvr
+      (by rw [hp1.d]; exact hsc _ ⟨hbx, hbel⟩) (hus Δ hj) (Knot.point_self _ _)
+    refine .inr ⟨G2, p, rfl, hp1.trans hp2, hout2, fun W T S F hX hT hW hP => ?_,
+      fun W T F hX hT hW hL hP => ?_, hfa2⟩
+    · obtain ⟨hX1, hT1⟩ := hp2.later hX hT
+      exact hcl2 W T S F hX hT hW (clean_out_ev hev hj (hp1.later hX1 hT1).1 hT1 hW ⟨hP.1.1, hP.2⟩)
+    · obtain ⟨hX1, hT1⟩ := hp2.later hX hT
+      exact hli2 W T F hX hT hW hL (lit_out_ev hev hj (hp1.later hX1 hT1).1 hT1 hW hL ⟨hP.1.1, hP.2⟩)
+
 private theorem workerQuote_head {o : Option InputId} {rows : U32 → Option env.Decl}
     {calls : ∀ i, QuoteIn i → Core pureSignature (QuoteResult i)}
     {body : MBody pureSignature (Fin 4) QuoteIn QuoteResult QuoteHeadResult}
@@ -1066,14 +1128,15 @@ private theorem workerQuote_head {o : Option InputId} {rows : U32 → Option env
     (hinv : Inv (worldIn false en) G Δ en) (ho : OuterOKIn false rows en)
     (hsv : (EngineRd en).slotVal v = some (.Neutral hd sp))
     (hhr : Reads (EngineRd en) .head hd ch) (hspr : Reads (EngineRd en) .spine sp es)
-    (hbh : ch.Below en.d.val) (ha : (G.handles.val v).Allows Δ)
+    (hbh : ch.Below en.d.val) (hbel : ∀ x ∈ es, x.Below en.d.val) (ha : (G.handles.val v).Allows Δ)
     (hs : body.evalWith calls body.entry q = .ok (s, mid)) (bodyEq : body = quoteHeadBody en v hd sp) :
-    QuoteHeadPost rows G Δ en sp ch s := by
+    QuoteHeadPost rows G Δ en sp ch es s := by
   rw [bodyEq] at hs
   unfold quoteHeadBody at hs
   cases hd with
   | Var level ty => exact workerQuote_var legal hinv ho hs
   | Local id => exact workerQuote_local legal hinv ho hhr hs
+  | Let val0 ty0 => exact workerQuote_let legal hinv ho ih hsv hhr hspr hbh hbel ha hs
   | Proj n i s1 => exact workerQuote_proj legal hinv ho ih hsv hhr hspr hbh ha hs
   | Stuck f => exact workerQuote_stuck legal hinv ho ih hsv hhr hspr hbh ha hs
   | Const n l c1 => exact workerQuote_const legal hinv ho hhr hs
@@ -1108,7 +1171,7 @@ private theorem workerQuote_neutral {o : Option InputId} {rows : U32 → Option 
   obtain ⟨s, mid, hs, h⟩ := MBody.evalWith_bind_ok h
   obtain ⟨_, cut⟩ := member_prefix (fun i x q w mid call => (ih i x q w mid call).1) _ _ hs
   have midLegal := allReplies_suffix (cut ▸ legal)
-  have hS := workerQuote_head ih legal hinv ho hsv hhr hspr hbh ha hs (by
+  have hS := workerQuote_head ih legal hinv ho hsv hhr hspr hbh hbel ha hs (by
     unfold quoteHeadBody
     rfl)
   rcases hS with ⟨G1, E, hd', e1, rfl, hp1, he1, hcl1, hli1⟩ | ⟨G1, p, rfl, hp1, hout1, hcl1, hli1, hfa1⟩
@@ -1162,8 +1225,7 @@ private theorem workerQuote_neutral {o : Option InputId} {rows : U32 → Option 
         hli2 W T F hX hT hW hL (hpreL G2 _ hp2 W T F hX hT hW hL hP), hfa2⟩
   · obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
     cases Result.ok_injective h
-    exact ⟨G1, hp1, hout1, fun W T S F hX hT hW hP => hcl1 W T S F hX hT hW hP.1,
-      fun W T F hX hT hW hL hP => hli1 W T F hX hT hW hL hP.1, hfa1⟩
+    exact ⟨G1, hp1, hout1, hcl1, hli1, hfa1⟩
 
 noncomputable def quoteBinderBody (en : nbe.Engine) (v : nbe.V) :
     MBody pureSignature (Fin 4) QuoteIn QuoteResult (QuoteResult 1) :=

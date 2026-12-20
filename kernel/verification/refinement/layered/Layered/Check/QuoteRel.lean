@@ -450,6 +450,7 @@ private def QuoteRelLoopSpec (rows : U32 → Option env.Decl)
     {e start : U32} {ch : CHead} {es : List CVal}
     {out : (nbe.Engine × U32) ⊕ QuoteReply},
     Inv (engineWorld en) G Δ en → OuterOK rows en → e.val < termLen en.t.scope →
+    (∀ x ty, ch ≠ .letVal x ty) →
     iter.«end».val = es.length → iter.start.val ≤ es.length →
     Quotes (engineWorld en) G.locals Δ (.neutral ch (es.take iter.start.val)) e →
     (∀ j, iter.start.val ≤ j → j < iter.«end».val →
@@ -522,7 +523,7 @@ private theorem quoteRel_loop_step (fs : Proof.Quote.Functions) (hc : QuoteRelCo
     QuoteRelLoopSpec rows
       (Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop1
         (Proof.Quote.body fs)) := by
-  intro G Δ iter en e start ch es out hinv ho he hend hle hq hargs h
+  intro G Δ iter en e start ch es out hinv ho he hnl hend hle hq hargs h
   dsimp only [Proof.Quote.body,
     Proof.Quote.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop1] at h
   obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
@@ -571,9 +572,9 @@ private theorem quoteRel_loop_step (fs : Proof.Quote.Functions) (hc : QuoteRelCo
         exact quotes_of_found hfd2 fun old hc' hsame => by
           cases old <;> simp only [NodeSame] at hsame
           obtain ⟨hEq1, hEq2⟩ := hsame
-          exact .app (hEq1 ▸ hEq2 ▸ hc') (hq.mono hp12.wx hp12.ghost.locals)
+          exact .app hnl (hEq1 ▸ hEq2 ▸ hc') (hq.mono hp12.wx hp12.ghost.locals)
             ((hqa0 val rfl).mono hp2.wx hp2.ghost.locals)
-      have hrec := hc.loop hp12.inv hp12.outer he2 (by rw [he1]; exact hend) (by rw [hs1]; omega) hqStep
+      have hrec := hc.loop hp12.inv hp12.outer he2 hnl (by rw [he1]; exact hend) (by rw [hs1]; omega) hqStep
         (fun j hj1 hj2 => by
           rw [hs1] at hj1; rw [he1] at hj2
           obtain ⟨wj, aj, hwj, hrj, hbj, haj, hgetj⟩ := hargs j (by omega) hj2
@@ -757,19 +758,20 @@ private theorem quoteRel_binder_step (fs : Proof.Quote.Functions) (hc : QuoteRel
                 (hqD4.mono hp5.wx hp5.ghost.locals) (hqrb.mono hp5.wx hp5.ghost.locals)
 
 private def QuoteRelHeadPost (rows : U32 → Option env.Decl) (G : Ghost) (Δ : Ctx)
-    (en : nbe.Engine) (ch : CHead) (sp : U32) (s : (nbe.Engine × nbe.Head × U32 × U32) ⊕ QuoteReply) : Prop :=
+    (en : nbe.Engine) (ch : CHead) (es : List CVal) (sp : U32) (s : (nbe.Engine × nbe.Head × U32 × U32) ⊕ QuoteReply) : Prop :=
   (∃ G1 E hd' e1, s = .inl (E, hd', sp, e1) ∧ QuotePost rows G Δ en E G1 ∧
-    e1.val < termLen E.t.scope ∧ Quotes (engineWorld E) G1.locals Δ (.neutral ch List.nil) e1) ∨
+    e1.val < termLen E.t.scope ∧ (∀ x ty, ch ≠ .letVal x ty) ∧ Quotes (engineWorld E) G1.locals Δ (.neutral ch List.nil) e1) ∨
   (∃ G1 p, s = .inr p ∧ QuotePost rows G Δ en p.2 G1 ∧ QuoteOut p.1 p.2 ∧
-    ∀ e, p.1 = .Ok e → False)
+    ∀ e, p.1 = .Ok e → Quotes (engineWorld p.2) G1.locals Δ (.neutral ch es) e)
 
 private theorem quoteRel_head_step (fs : Proof.Quote.Functions) (hc : QuoteRelContract rows fs)
     {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {v : nbe.V} {hd : nbe.Head} {sp : U32}
     {ch : CHead} {es : List CVal} {s : (nbe.Engine × nbe.Head × U32 × U32) ⊕ QuoteReply}
     (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
     (hsv : (EngineRd en).slotVal v = some (.Neutral hd sp)) (hhr : Reads (EngineRd en) .head hd ch)
-    (hspr : Reads (EngineRd en) .spine sp es) (hbh : ch.Below en.d.val) (ha : (G.handles.val v).Allows Δ)
-    (hs : quoteHeadRun fs en v hd sp = Result.ok s) : QuoteRelHeadPost rows G Δ en ch sp s := by
+    (hspr : Reads (EngineRd en) .spine sp es) (hbh : ch.Below en.d.val) (hbel : ∀ x ∈ es, x.Below en.d.val)
+    (ha : (G.handles.val v).Allows Δ)
+    (hs : quoteHeadRun fs en v hd sp = Result.ok s) : QuoteRelHeadPost rows G Δ en ch es sp s := by
   unfold quoteHeadRun at hs
   cases hd with
   | Var level ty =>
@@ -787,7 +789,8 @@ private theorem quoteRel_head_step (fs : Proof.Quote.Functions) (hc : QuoteRelCo
         (n := .Bound i1) (r := .bound i1.val) rfl (fun _ hv => by cases hv) hn
       cases hhr with
       | rigid _ =>
-        refine .inl ⟨G, _, _, _, rfl, hpIn.toQuotePost, hlt, quotes_of_found hfd fun old hc' hsame => ?_⟩
+        refine .inl ⟨G, _, _, _, rfl, hpIn.toQuotePost, hlt, (fun _ _ h => by cases h),
+          quotes_of_found hfd fun old hc' hsame => ?_⟩
         cases old <;> simp only [NodeSame] at hsame
         exact .var hc'
   | Local id =>
@@ -807,10 +810,40 @@ private theorem quoteRel_head_step (fs : Proof.Quote.Functions) (hc : QuoteRelCo
     | loc hli2 _ =>
       have hliEq := Option.some.inj (hli'.symm.trans hli2)
       subst hliEq
-      refine .inl ⟨G, _, _, _, rfl, hpIn.toQuotePost, hlt, quotes_of_found hfd fun old hc' hsame => ?_⟩
+      refine .inl ⟨G, _, _, _, rfl, hpIn.toQuotePost, hlt, (fun _ _ h => by cases h),
+        quotes_of_found hfd fun old hc' hsame => ?_⟩
       cases old <;> simp only [NodeSame] at hsame
       subst hsame
       exact .loc hc'
+  | Let val0 ty0 =>
+    dsimp only at hs
+    obtain ⟨⟨r1, en1⟩, hap, hs⟩ := bind_eq_ok hs
+    obtain ⟨xv, tv, rfl, hxv, _⟩ : ∃ xv tv, ch = .letVal xv tv ∧ ReadsVal (EngineRd en) val0 xv ∧ ReadsVal (EngineRd en) ty0 tv := by
+      cases hhr with | letVal hv ht => exact ⟨_, _, rfl, hv, ht⟩
+    have hbx : xv.Below en.d.val := by cases hbh with | letVal hx _ => exact hx
+    obtain ⟨vs, hsph, _⟩ := SpineHandles.of_reads hspr
+    obtain ⟨hGv, husable, hheadCh⟩ := hinv.neuOrigin v (.Let val0 ty0) sp vs hsv hsph
+    have ha' : (headOrigin G (EngineRd en) (.Let val0 ty0)).Allows Δ ∧
+        (LocalOrigin.joinList (vs.map G.handles.val)).Allows Δ := by
+      rw [hGv] at ha
+      exact ⟨LocalOrigin.join_allows_left ha, LocalOrigin.join_allows_right ha⟩
+    have hvalA : (G.handles.val val0).Allows Δ := hheadCh.1 Δ ha'.1
+    have hvsA : ∀ u ∈ vs, (G.handles.val u).Allows Δ := fun u hu => husable u hu Δ ha
+    have hj := LocalOrigin.join_allows hvalA ha'.2
+    obtain ⟨G1, hp1e, hout⟩ := engine_apply_spine_sound (engineWorld en) hinv hxv hspr hsph hbx hbel hvalA hvsA hap
+    have hp1 := (ReadbackPostIn.of_engine (ho.toIn true) hp1e).toQuotePost
+    cases r1 with
+    | Err _ =>
+      cases Result.ok_injective hs
+      exact .inr ⟨G1, _, rfl, hp1, (fun _ he => by cases he), fun _ he => by cases he⟩
+    | Ok applied =>
+      obtain ⟨vr, hvr, hsc, hus, hev⟩ := hout
+      obtain ⟨p, hq, hs⟩ := bind_eq_ok hs
+      cases Result.ok_injective hs
+      obtain ⟨G2, hp2, hout2, hqr⟩ := hc.quote hp1.inv hp1.outer hvr
+        (by rw [hp1.d]; exact hsc _ ⟨hbx, hbel⟩) (hus Δ hj) hq
+      refine .inr ⟨G2, p, rfl, hp1.trans hp2, hout2, fun e he => ?_⟩
+      exact .letVal ((hev Δ (LocalTable.Grows.refl _) hj).mono hp2.wx hp2.ghost.locals) (hqr e he)
   | Proj n i s1 =>
     dsimp only at hs
     obtain ⟨⟨r1, en1⟩, hq1, hs⟩ := bind_eq_ok hs
@@ -834,7 +867,8 @@ private theorem quoteRel_head_step (fs : Proof.Quote.Functions) (hc : QuoteRelCo
       obtain ⟨hp2In, hlt, hfd⟩ := ReadbackPostIn.node (A := true) hp1.inv (hp1.outer.toIn true)
         (n := .Proj n i val) ⟨rr, rfl, hrr⟩ (fun _ hv => by cases hv) hn
       have hp2 := hp2In.toQuotePost
-      refine .inl ⟨G1, _, _, _, rfl, hp1.trans hp2, hlt, quotes_of_found hfd fun old hc' hsame => ?_⟩
+      refine .inl ⟨G1, _, _, _, rfl, hp1.trans hp2, hlt, (fun _ _ h => by cases h),
+        quotes_of_found hfd fun old hc' hsame => ?_⟩
       cases old <;> simp only [NodeSame] at hsame
       obtain ⟨hEq1, hEq2, hEq3⟩ := hsame
       exact .proj (hEq1 ▸ hEq2 ▸ hEq3 ▸ hc') ((hqr val rfl).mono hp2.wx hp2.ghost.locals)
@@ -856,7 +890,7 @@ private theorem quoteRel_head_step (fs : Proof.Quote.Functions) (hc : QuoteRelCo
       exact .inr ⟨G1, _, rfl, hp1, hout1, fun _ he => by cases he⟩
     | Ok val =>
       cases Result.ok_injective hs
-      exact .inl ⟨G1, en1, _, val, rfl, hp1, hout1 val rfl, .stuck hst (hqr val rfl)⟩
+      exact .inl ⟨G1, en1, _, val, rfl, hp1, hout1 val rfl, (fun _ _ h => by cases h), .stuck hst (hqr val rfl)⟩
   | Const n l c1 =>
     dsimp only at hs
     obtain ⟨_, _, hs⟩ := bind_eq_ok hs
@@ -874,7 +908,8 @@ private theorem quoteRel_head_step (fs : Proof.Quote.Functions) (hc : QuoteRelCo
       (n := .Const n ua) rfl (fun _ hv => by cases hv) hcst
     cases hhr with
     | const _ =>
-      refine .inl ⟨G, _, _, _, rfl, (hp1In.trans hp2In).toQuotePost, hlt, quotes_of_found hfd fun old hc' hsame => ?_⟩
+      refine .inl ⟨G, _, _, _, rfl, (hp1In.trans hp2In).toQuotePost, hlt, (fun _ _ h => by cases h),
+        quotes_of_found hfd fun old hc' hsame => ?_⟩
       cases old <;> simp only [NodeSame] at hsame
       obtain ⟨rfl, _⟩ := hsame
       exact .const hc'
@@ -892,8 +927,8 @@ private theorem quoteRel_neutral_step (fs : Proof.Quote.Functions) (hc : QuoteRe
     cases hb with | neutral hh hargs => exact ⟨hh, hargs⟩
   unfold quoteNeutralRun at h
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
-  rcases quoteRel_head_step fs hc hinv ho hsv hhr hspr hbh ha hs with
-    ⟨G1, E, hd', e1, rfl, hp1, he1, hq1⟩ | ⟨G1, p, rfl, hp1, hout1, hno⟩
+  rcases quoteRel_head_step fs hc hinv ho hsv hhr hspr hbh hbel ha hs with
+    ⟨G1, E, hd', e1, rfl, hp1, he1, hnl, hq1⟩ | ⟨G1, p, rfl, hp1, hout1, hqr⟩
   · simp only at h
     obtain ⟨i, hi, h⟩ := bind_eq_ok h
     obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
@@ -922,7 +957,7 @@ private theorem quoteRel_neutral_step (fs : Proof.Quote.Functions) (hc : QuoteRe
           by rw [hp1.d]; exact hbel _ (List.getElem_mem _),
           by rw [hp1.ghost.valOrigin (hreads j hjv)]; exact husable _ (List.getElem_mem _) Δ ha,
           List.getElem?_eq_getElem (hlen ▸ hjv)⟩
-    have hrec := hc.loop hp1.inv hp1.outer he1 (by rw [hi1v, hlenEs]) (Nat.zero_le _)
+    have hrec := hc.loop hp1.inv hp1.outer he1 hnl (by rw [hi1v, hlenEs]) (Nat.zero_le _)
       (by simpa using hq1) (fun j _ hj => hpre j (by rw [← hi1v]; exact hj)) hloop
     cases s2 with
     | inl q =>
@@ -938,7 +973,7 @@ private theorem quoteRel_neutral_step (fs : Proof.Quote.Functions) (hc : QuoteRe
       exact ⟨G2, hp1.trans hp2, hout2, hq2⟩
   · simp only at h
     cases Result.ok_injective h
-    exact ⟨G1, hp1, hout1, fun e he => (hno e he).elim⟩
+    exact ⟨G1, hp1, hout1, hqr⟩
 
 private theorem quoteRel_call_step (fs : Proof.Quote.Functions) (hc : QuoteRelContract rows fs) :
     QuoteRelCallSpec rows

@@ -1603,6 +1603,23 @@ start_proof quote_worker_step1 (own : Option InputId) (rows : U32 → Option env
           have total : WorkerVerdictPost rows en { en₁ with t := tOut } :=
             (WorkerVerdictCorePost.trans (WorkerVerdictPost.core tPost) nCore).toVerdictPost names
           exact ⟨total, nBound⟩
+      | Let val0 _ =>
+        obtain ⟨⟨r, en₁⟩, mid, applyRun, step⟩ := bind_body_ok step
+        obtain ⟨_, pre'⟩ := body_prefix _ _ applyRun
+        have hframe := engine_apply_spine_worker_phys_runP (own := own) (rows := rows)
+          wf hp legal applyRun
+        have post₁ : WorkerVerdictPost rows en en₁ := WorkerVerdictPost.ofFixed hframe.1 hframe.2
+        cases r with
+        | Err _ =>
+          cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+          exact ⟨post₁, fun e he => by cases he⟩
+        | Ok applied =>
+          obtain ⟨⟨r₂, en₂⟩, mid₂, call, step⟩ := bind_call_ok step
+          cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+          have legal' := allReplies_suffix (pre' ▸ legal)
+          obtain ⟨_, ihFrame⟩ := ih (0 : Fin 4) (en₁, applied) mid (r₂, en₂) mid₂ call
+          obtain ⟨post₂, bound₂⟩ := ihFrame legal' (WorkerVerdictPost.wf post₁) (WorkerVerdictPost.phys post₁) trivial
+          exact ⟨post₁.trans post₂, bound₂⟩
       | Stuck fn =>
         obtain ⟨⟨r, en₁⟩, mid, call, step⟩ := bind_call_ok step
         obtain ⟨_, ihFrame⟩ := ih (0 : Fin 4) (en, fn) q (r, en₁) mid call

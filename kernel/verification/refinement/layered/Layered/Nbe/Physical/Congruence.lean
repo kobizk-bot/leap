@@ -1484,8 +1484,10 @@ private noncomputable def projection_match (en : nbe.Engine) (budget : U32) (hx 
     CongruentRun ProjectionResult :=
   nbe.Head.casesOn hx
     (fun _ _ => MBody.lift (ok (.inl ()))) (fun _ => MBody.lift (ok (.inl ())))
+    (fun _ _ => MBody.lift (ok (.inl ())))
     (fun nx ix rx => MBody.bind (α := ProjectionResult) (nbe.Head.casesOn hy
       (fun _ _ => MBody.lift (ok (.inl ()))) (fun _ => MBody.lift (ok (.inl ())))
+      (fun _ _ => MBody.lift (ok (.inl ())))
       (fun ny iy ry =>
         if _ : (nx != ny) = true then MBody.lift (ok (.inr (.inl (.Ok false, en, budget))))
         else if _ : (ix != iy) = true then MBody.lift (ok (.inr (.inl (.Ok false, en, budget))))

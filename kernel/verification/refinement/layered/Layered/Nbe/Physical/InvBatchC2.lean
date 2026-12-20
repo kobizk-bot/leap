@@ -908,7 +908,7 @@ theorem Inv.of_nat_constructor {W G Δ} {en en' : nbe.Engine} {v : nbe.V} {k : N
               rw [hPredO]; exact fun _ _ => trivial
             obtain ⟨G3, hp3, hv2R, hv2O⟩ := Inv.of_neutral_apply_slice hp2.inv
               (.const hlvls2) hspR2 hbvs2 hextra
-              (fun _ _ _ heq => by cases heq; exact hFitsS) hcompat hnas
+              (fun _ _ _ heq => by cases heq; exact hFitsS) trivial hcompat hnas
             have hv2OIndep : G3.handles.val v2 = .independent := by
               rw [hv2O, array_one_to_slice_val_c2]
               simp [headOrigin, LocalOrigin.joinList, LocalOrigin.join, hPredO]
@@ -989,7 +989,7 @@ theorem Inv.of_major_function_expected {W G Δ} {en en' : nbe.Engine}
           exact hΔ'.trans this.symm
       exact hjoinList_compat args.val hallow hu
     obtain ⟨G1, hp1, hvR, hvO⟩ := Inv.of_neutral_apply_slice hinv (.const hl) hsp0 hbvs0 hargs
-      (fun _ _ _ heq => by cases heq; exact Or.inl hcEq) hcompat hnas
+      (fun _ _ _ heq => by cases heq; exact Or.inl hcEq) trivial hcompat hnas
     refine ⟨G1, hp1.trans (EnginePost.of_diagnostic hp1.inv hd), diagnostic_failureIn ?_ hd⟩
     simp only [KindAt, ExprAt]
     refine ⟨_, hvR, by rw [hp1.sameD]; exact .neutral .const (fun a ha => hbelow a (by simpa using ha)), ?_⟩

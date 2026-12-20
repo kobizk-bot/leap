@@ -983,6 +983,7 @@ private def PendingBody (R₀ : Rd) (cl : List (Option Bool)) (rest : List (nbe.
   | .Neutral h sp =>
       (match h with
        | .Var _ _ => False
+       | .Let val0 ty0 => ChildCovered cl rest val0 ∧ ChildCovered cl rest ty0
        | .Proj _ _ s4 => ChildCovered cl rest s4
        | .Stuck s4 => ChildCovered cl rest s4
        | _ => True) ∧
@@ -1039,6 +1040,7 @@ private theorem pendingOK_step {R₀ : Rd} {cl cl' : List (Option Bool)}
     refine ⟨?_, fun args hargs a ha => ?_⟩
     · cases h with
       | Var _ _ => exact hbody.1
+      | Let _ _ => exact ⟨childCovered_mono hcl hlift hbody.1.1, childCovered_mono hcl hlift hbody.1.2⟩
       | Proj _ _ s4 => exact childCovered_mono hcl hlift hbody.1
       | Stuck s4 => exact childCovered_mono hcl hlift hbody.1
       | _ => trivial
@@ -1094,6 +1096,7 @@ private theorem closed_of_pending_top {W G Δ} {en : nbe.Engine}
         rw [Reads.functional hty hty0]
         exact .loc (hcl0 k)
       | const _ => exact .const
+      | letVal hv hty => exact .letVal (hcov_closed hv hbody.1.1 k) (hcov_closed hty hbody.1.2 k)
       | proj hr => exact .proj (hcov_closed hr hbody.1 k)
       | stuck hf _ => exact .stuck (hcov_closed hf hbody.1 k)
     · intro arg hmem

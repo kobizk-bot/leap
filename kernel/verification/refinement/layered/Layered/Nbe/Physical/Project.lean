@@ -767,6 +767,7 @@ private theorem try_project_stage2P {W : World} {cl : PureClosures} {own : Optio
               (nbe.Head.casesOn head
                 (fun a a_2 => MBody.lift (ok (Sum.inl (nbe.Head.Var a a_2))))
                 (fun a => MBody.lift (ok (Sum.inl (nbe.Head.Local a))))
+                (fun a a_2 => MBody.lift (ok (Sum.inl (nbe.Head.Let a a_2))))
                 (fun a a_2 a_3 => MBody.lift (ok (Sum.inl (nbe.Head.Proj a a_2 a_3))))
                 (fun a => MBody.lift (ok (Sum.inl (nbe.Head.Stuck a))))
                 (fun c l c1 =>
@@ -804,6 +805,7 @@ private theorem try_project_stage2P {W : World} {cl : PureClosures} {own : Optio
                 nbe.Head.casesOn head1
                   (fun _ _ => MBody.lift (ok (core.result.Result.Ok none, en)))
                   (fun _ => MBody.lift (ok (core.result.Result.Ok none, en)))
+                  (fun _ _ => MBody.lift (ok (core.result.Result.Ok none, en)))
                   (fun _ _ _ => MBody.lift (ok (core.result.Result.Ok none, en)))
                   (fun _ => MBody.lift (ok (core.result.Result.Ok none, en)))
                   (fun c _ c1 =>
