@@ -218,6 +218,66 @@ private theorem quotes_tainted_lam_unsafe {W : World} {T : LocalTable} {Δ : Ctx
 
 /-- If `Quotes W T Δ v e` holds for a `GoodVal` value `v` and every constant head of `e` is safe
 in `W`, then `e` satisfies `Allowed W K P_proj AllowNat AllowStr F e`. -/
+private theorem allowed_of_pi {W : World} {K P_proj : U32 → Prop} {AllowNat AllowStr : Prop}
+    {F : Nat → Prop} {e ed eb : U32} (hn : W.node e = some (.Pi ed eb))
+    (hcad : Allowed W K P_proj AllowNat AllowStr F ed)
+    (hcab : Allowed W K P_proj AllowNat AllowStr F eb) :
+    Allowed W K P_proj AllowNat AllowStr F e :=
+  ⟨⟨fun c hc => by
+      cases hc with
+      | piDom hn' hc' => rw [hn] at hn'; cases hn'; exact hcad.1.1 c hc'
+      | piBody hn' hc' => rw [hn] at hn'; cases hn'; exact hcab.1.1 c hc'
+      | _ => simp_all,
+    fun i hi => by
+      cases hi with
+      | piDom hn' hi' => rw [hn] at hn'; cases hn'; exact hcad.1.2.1 i hi'
+      | piBody hn' hi' => rw [hn] at hn'; cases hn'; exact hcab.1.2.1 i hi'
+      | _ => simp_all,
+    fun ht => by
+      cases ht with
+      | piDom hn' ht' => rw [hn] at hn'; cases hn'; exact hcad.1.2.2.1 ht'
+      | piBody hn' ht' => rw [hn] at hn'; cases hn'; exact hcab.1.2.2.1 ht'
+      | _ => simp_all,
+    fun hs => by
+      cases hs with
+      | piDom hn' hs' => rw [hn] at hn'; cases hn'; exact hcad.1.2.2.2 hs'
+      | piBody hn' hs' => rw [hn] at hn'; cases hn'; exact hcab.1.2.2.2 hs'
+      | _ => simp_all⟩, fun c hc => by
+      cases hc with
+      | piDom hn' hc' => rw [hn] at hn'; cases hn'; exact hcad.2 c hc'
+      | piBody hn' hc' => rw [hn] at hn'; cases hn'; exact hcab.2 c hc'
+      | _ => simp_all⟩
+
+private theorem allowed_of_lam {W : World} {K P_proj : U32 → Prop} {AllowNat AllowStr : Prop}
+    {F : Nat → Prop} {e ed eb : U32} (hn : W.node e = some (.Lam ed eb))
+    (hcad : Allowed W K P_proj AllowNat AllowStr F ed)
+    (hcab : Allowed W K P_proj AllowNat AllowStr F eb) :
+    Allowed W K P_proj AllowNat AllowStr F e :=
+  ⟨⟨fun c hc => by
+      cases hc with
+      | lamDom hn' hc' => rw [hn] at hn'; cases hn'; exact hcad.1.1 c hc'
+      | lamBody hn' hc' => rw [hn] at hn'; cases hn'; exact hcab.1.1 c hc'
+      | _ => simp_all,
+    fun i hi => by
+      cases hi with
+      | lamDom hn' hi' => rw [hn] at hn'; cases hn'; exact hcad.1.2.1 i hi'
+      | lamBody hn' hi' => rw [hn] at hn'; cases hn'; exact hcab.1.2.1 i hi'
+      | _ => simp_all,
+    fun ht => by
+      cases ht with
+      | lamDom hn' ht' => rw [hn] at hn'; cases hn'; exact hcad.1.2.2.1 ht'
+      | lamBody hn' ht' => rw [hn] at hn'; cases hn'; exact hcab.1.2.2.1 ht'
+      | _ => simp_all,
+    fun hs => by
+      cases hs with
+      | lamDom hn' hs' => rw [hn] at hn'; cases hn'; exact hcad.1.2.2.2 hs'
+      | lamBody hn' hs' => rw [hn] at hn'; cases hn'; exact hcab.1.2.2.2 hs'
+      | _ => simp_all⟩, fun c hc => by
+      cases hc with
+      | lamDom hn' hc' => rw [hn] at hn'; cases hn'; exact hcad.2 c hc'
+      | lamBody hn' hc' => rw [hn] at hn'; cases hn'; exact hcab.2 c hc'
+      | _ => simp_all⟩
+
 private theorem quotes_allowed {W : World} {T : LocalTable} {Δ : Ctx} {K P_proj : U32 → Prop}
     {AllowNat AllowStr : Prop} {F : Nat → Prop}
     (hW : ConeEvalWorld W K P_proj AllowNat AllowStr) (hLoc : LocalsAllowedFor W T Δ.context K P_proj AllowNat AllowStr F) :
@@ -334,30 +394,7 @@ private theorem quotes_allowed {W : World} {T : LocalTable} {Δ : Ctx} {K P_proj
       (derives_goodVal hW (Replays.derives_current hap) hLoc).1 hv ⟨hD, trivial⟩
     have hcad := ihd hD (fun c hc => hsafe c (.lamDom hn hc))
     have hcab := ihb hr (fun c hc => hsafe c (.lamBody hn hc))
-    exact ⟨⟨fun c hc => by
-        cases hc with
-        | lamDom hn' hc' => rw [hn] at hn'; cases hn'; exact hcad.1.1 c hc'
-        | lamBody hn' hc' => rw [hn] at hn'; cases hn'; exact hcab.1.1 c hc'
-        | _ => simp_all,
-      fun i hi => by
-        cases hi with
-        | lamDom hn' hi' => rw [hn] at hn'; cases hn'; exact hcad.1.2.1 i hi'
-        | lamBody hn' hi' => rw [hn] at hn'; cases hn'; exact hcab.1.2.1 i hi'
-        | _ => simp_all,
-      fun ht => by
-        cases ht with
-        | lamDom hn' ht' => rw [hn] at hn'; cases hn'; exact hcad.1.2.2.1 ht'
-        | lamBody hn' ht' => rw [hn] at hn'; cases hn'; exact hcab.1.2.2.1 ht'
-        | _ => simp_all,
-      fun hs => by
-        cases hs with
-        | lamDom hn' hs' => rw [hn] at hn'; cases hn'; exact hcad.1.2.2.2 hs'
-        | lamBody hn' hs' => rw [hn] at hn'; cases hn'; exact hcab.1.2.2.2 hs'
-        | _ => simp_all⟩, fun c hc => by
-        cases hc with
-        | lamDom hn' hc' => rw [hn] at hn'; cases hn'; exact hcad.2 c hc'
-        | lamBody hn' hc' => rw [hn] at hn'; cases hn'; exact hcab.2 c hc'
-        | _ => simp_all⟩
+    exact allowed_of_lam hn hcad hcab
   | @pi p D k r e ed eb hpi hdom hinst hn hqd hqb ihd ihb =>
     have hD : GoodVal W K P_proj AllowNat AllowStr F D :=
       derives_goodVal hW (Replays.derives_current hdom) hLoc hv (fun _ _ _ heq => by rw [heq] at hpi; cases hpi)
@@ -365,30 +402,7 @@ private theorem quotes_allowed {W : World} {T : LocalTable} {Δ : Ctx} {K P_proj
       derives_goodVal hW (Replays.derives_current hinst) hLoc hv ⟨hD, trivial⟩
     have hcad := ihd hD (fun c hc => hsafe c (.piDom hn hc))
     have hcab := ihb hr (fun c hc => hsafe c (.piBody hn hc))
-    exact ⟨⟨fun c hc => by
-        cases hc with
-        | piDom hn' hc' => rw [hn] at hn'; cases hn'; exact hcad.1.1 c hc'
-        | piBody hn' hc' => rw [hn] at hn'; cases hn'; exact hcab.1.1 c hc'
-        | _ => simp_all,
-      fun i hi => by
-        cases hi with
-        | piDom hn' hi' => rw [hn] at hn'; cases hn'; exact hcad.1.2.1 i hi'
-        | piBody hn' hi' => rw [hn] at hn'; cases hn'; exact hcab.1.2.1 i hi'
-        | _ => simp_all,
-      fun ht => by
-        cases ht with
-        | piDom hn' ht' => rw [hn] at hn'; cases hn'; exact hcad.1.2.2.1 ht'
-        | piBody hn' ht' => rw [hn] at hn'; cases hn'; exact hcab.1.2.2.1 ht'
-        | _ => simp_all,
-      fun hs => by
-        cases hs with
-        | piDom hn' hs' => rw [hn] at hn'; cases hn'; exact hcad.1.2.2.2 hs'
-        | piBody hn' hs' => rw [hn] at hn'; cases hn'; exact hcab.1.2.2.2 hs'
-        | _ => simp_all⟩, fun c hc => by
-        cases hc with
-        | piDom hn' hc' => rw [hn] at hn'; cases hn'; exact hcad.2 c hc'
-        | piBody hn' hc' => rw [hn] at hn'; cases hn'; exact hcab.2 c hc'
-        | _ => simp_all⟩
+    exact allowed_of_pi hn hcad hcab
 
 /-! ### `Engine::quote` satisfies `Quotes` -/
 
@@ -823,13 +837,13 @@ private theorem quoteRel_head_step (fs : Proof.Quote.Functions) (hc : QuoteRelCo
     have hbx : xv.Below en.d.val := by cases hbh with | letVal hx _ => exact hx
     obtain ⟨vs, hsph, _⟩ := SpineHandles.of_reads hspr
     obtain ⟨hGv, husable, hheadCh⟩ := hinv.neuOrigin v (.Let val0 ty0) sp vs hsv hsph
-    have ha' : (headOrigin G (EngineRd en) (.Let val0 ty0)).Allows Δ ∧
-        (LocalOrigin.joinList (vs.map G.handles.val)).Allows Δ := by
-      rw [hGv] at ha
-      exact ⟨LocalOrigin.join_allows_left ha, LocalOrigin.join_allows_right ha⟩
-    have hvalA : (G.handles.val val0).Allows Δ := hheadCh.1 Δ ha'.1
+    have hheadA : (headOrigin G (EngineRd en) (.Let val0 ty0)).Allows Δ := by
+      rw [hGv] at ha; exact LocalOrigin.join_allows_left ha
+    have hvalA : (G.handles.val val0).Allows Δ := hheadCh.1 Δ hheadA
     have hvsA : ∀ u ∈ vs, (G.handles.val u).Allows Δ := fun u hu => husable u hu Δ ha
-    have hj := LocalOrigin.join_allows hvalA ha'.2
+    have hj : ((G.handles.val val0).join (LocalOrigin.joinList (vs.map G.handles.val))).Allows Δ :=
+      (LocalOrigin.joinList_allows_refines hvalA (fun o' ho' => by
+        obtain ⟨u, hu, rfl⟩ := List.mem_map.mp ho'; exact hvsA u hu)).1
     obtain ⟨G1, hp1e, hout⟩ := engine_apply_spine_sound (engineWorld en) hinv hxv hspr hsph hbx hbel hvalA hvsA hap
     have hp1 := (ReadbackPostIn.of_engine (ho.toIn true) hp1e).toQuotePost
     cases r1 with
@@ -843,7 +857,7 @@ private theorem quoteRel_head_step (fs : Proof.Quote.Functions) (hc : QuoteRelCo
       obtain ⟨G2, hp2, hout2, hqr⟩ := hc.quote hp1.inv hp1.outer hvr
         (by rw [hp1.d]; exact hsc _ ⟨hbx, hbel⟩) (hus Δ hj) hq
       refine .inr ⟨G2, p, rfl, hp1.trans hp2, hout2, fun e he => ?_⟩
-      exact .letVal ((hev Δ (LocalTable.Grows.refl _) hj).mono hp2.wx hp2.ghost.locals) (hqr e he)
+      exact .letVal ((Evidence.replays hev hj).mono hp2.wx hp2.ghost.locals) (hqr e he)
   | Proj n i s1 =>
     dsimp only at hs
     obtain ⟨⟨r1, en1⟩, hq1, hs⟩ := bind_eq_ok hs
