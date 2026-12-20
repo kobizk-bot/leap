@@ -405,10 +405,10 @@ impl<C: Core> Elab<C> {
         self.async_branch = true;
         let r = self.realize_const(m, name, |me| me.mk_match_arg_pusher_core(matcher, name));
         self.async_branch = saved;
-        r
+        r.map(|()| name)
     }
 
-    fn mk_match_arg_pusher_core(&mut self, matcher: &super::predef::MatcherApp, name: Name) -> R<Name> {
+    fn mk_match_arg_pusher_core(&mut self, matcher: &super::predef::MatcherApp, name: Name) -> R<()> {
         let m = matcher.matcher_name;
         let Some(c) = self.m.find(m).cloned() else { return err("arg pusher: unknown matcher") };
         let (np, nd, na) = (matcher.num_params, matcher.num_discrs, matcher.alts.len());
@@ -546,7 +546,7 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         self.add_realized_const(m, r?)?;
-        Ok(name)
+        Ok(())
     }
 
     /// `matcherPushArg` at `e`: the arg pusher's right side and the proof, with the matcher's further arguments.
@@ -879,6 +879,7 @@ impl<C: Core> Elab<C> {
         if let Some(made) = self.realization_of(n) {
             for &c in made.iter() {
                 self.note_realized(c);
+                self.restore_held_realization(c);
                 self.replayed.push(c);
             }
         }

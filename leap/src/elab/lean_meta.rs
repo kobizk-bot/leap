@@ -390,6 +390,13 @@ pub struct MetaHost<C: Core> {
     expanded_macro_decls: Vec<crate::name::Name>,
 }
 
+thread_local! {
+    /// Whether this thread's active `MetaHost` currently holds a Lean caller's `Core.State`
+    /// (`replace_core_state`). Lets `Elab::core_env_hides` return `false` without entering the
+    /// meta layer during native elaboration.
+    static CORE_STATE_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl<C: Core> MetaHost<C> {
     pub(super) fn core_state(&self) -> Option<Obj<lean_rt::view::StRef<lean_rt::views::CoreState>>> {
         self.core_state.borrow().clone()
@@ -399,6 +406,7 @@ impl<C: Core> MetaHost<C> {
         &self,
         state: Option<Obj<lean_rt::view::StRef<lean_rt::views::CoreState>>>,
     ) -> Option<Obj<lean_rt::view::StRef<lean_rt::views::CoreState>>> {
+        CORE_STATE_ACTIVE.with(|active| active.set(state.is_some()));
         self.core_state.replace(state)
     }
 }
@@ -7046,7 +7054,9 @@ impl<C: Core> Elab<C> {
     /// Whether the Lean caller's current `Core.State` environment hides `n` (for example, after `SavedState.restore`
     /// rolled the caller's environment back past a realization that `hidden_constants` keeps visible in `self.m`).
     pub(in crate::elab) fn core_env_hides(&mut self, n: crate::name::Name) -> bool {
-        if !Meta::<C>::loaded() { return false; }
+        if !CORE_STATE_ACTIVE.with(std::cell::Cell::get) || !Meta::<C>::loaded() {
+            return false;
+        }
         let Some(meta) = Meta::enter(self) else { return false };
         let rt = &meta.rt;
         let Some(state) = rt.host.core_state() else { return false };

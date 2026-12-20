@@ -993,8 +993,8 @@ fn realize_const_replays_and_advances_aux_name_idx_after_core_state_rollback() {
         assert_eq!(rt.elab().aux_name_idx, 2);
         assert!(!core_ref.borrow().with_value(rt, |st| hidden(rt, super::Env::lean(st.env()), key)));
 
-        // Calling again without rollback does not advance `aux_name_idx`.
-        rt.elab().realize_const(owner, key, |_| Ok(())).unwrap();
+        // Calling again without rollback does not advance `aux_name_idx` or re-run the closure.
+        rt.elab().realize_const(owner, key, |_| panic!("on-branch realization must not re-run closure")).unwrap();
         assert_eq!(rt.elab().aux_name_idx, 2);
 
         // Roll back `Core.State.env` to `env0` (as `SavedState.restore` does inside `try`), hiding `key`
@@ -1003,15 +1003,16 @@ fn realize_const_replays_and_advances_aux_name_idx_after_core_state_rollback() {
         assert!(core_ref.borrow().with_value(rt, |st| hidden(rt, super::Env::lean(st.env()), key)));
         assert!(!rt.elab().contains_on_branch(key));
 
-        // Second realization after rollback must replay `key` into `core_ref` AND advance `aux_name_idx` (2 -> 3).
-        rt.elab().realize_const(owner, key, |_| Ok(())).unwrap();
+        // Second realization after rollback must replay `key` into `core_ref` AND advance `aux_name_idx` (2 -> 3)
+        // without re-running the realization closure.
+        rt.elab().realize_const(owner, key, |_| panic!("rolled-back realization replay must not re-run closure")).unwrap();
         assert_eq!(rt.elab().aux_name_idx, 3);
         assert!(!core_ref.borrow().with_value(rt, |st| hidden(rt, super::Env::lean(st.env()), key)));
         assert!(rt.elab().contains_on_branch(key));
         assert_eq!(rt.elab().memoized_realization(key).map(|r| r.consts.as_ref()), Some(&[key][..]));
 
-        // A repeat at the new epoch does not advance again.
-        rt.elab().realize_const(owner, key, |_| Ok(())).unwrap();
+        // A repeat at the new epoch does not advance again or re-run the closure.
+        rt.elab().realize_const(owner, key, |_| panic!("post-replay realization must not re-run closure")).unwrap();
         assert_eq!(rt.elab().aux_name_idx, 3);
 
         rt.host.replace_core_state(saved_core);

@@ -967,19 +967,23 @@ fn copy_names(st: &mut Store, t: Expr, s: Expr) -> Expr {
 }
 
 fn copy_names_checked(st: &mut Store, t: Expr, mut s: Expr) -> (Expr, bool) {
-    if consume_annotations(st, t) == t {
+    if strip_one_annotation(st, t).is_none() {
         while let Some(inner) = strip_one_annotation(st, s) {
             s = inner;
         }
     }
+    if let E::MData(kv_t, inner_t) = st.get(t) {
+        let s_next = match st.get(s) {
+            E::MData(kv_s, inner_s) if kv_s == kv_t => inner_s,
+            _ => s,
+        };
+        let (out, ok) = copy_names_checked(st, inner_t, s_next);
+        return (st.mdata(kv_t, out), ok);
+    }
     let mut mdata = smallvec::SmallVec::<[crate::expr::KV; 2]>::new();
-    if !matches!(st.get(t), E::MData(..)) {
-        while let E::MData(kv, body) = st.get(s) {
-            mdata.push(kv);
-            s = body;
-        }
-    } else {
-        s = skip_mdata(st, s);
+    while let E::MData(kv, body) = st.get(s) {
+        mdata.push(kv);
+        s = body;
     }
     let (mut out, matched) = match (st.get(t), st.get(s)) {
         (E::Pi(_, _, a, b), E::Pi(x, bi, c, d)) => {
@@ -2263,11 +2267,14 @@ mod kernel_query_tests {
         let opt_inner_m = st.mdata(kv, s_inner);
         let s_opt = st.apps(opt, &[opt_inner_m, v]);
         assert_eq!(copy_names(&mut st, t_inner, s_opt), expected_body);
-        let outer_tag = st.names.of("outerTag");
-        let outer_kv = st.kv(&[(outer_tag, crate::expr::KVal::Bool(true))]);
-        let opt_plain = st.apps(opt, &[s_inner, v]);
-        let s_outer_m_opt = st.mdata(outer_kv, opt_plain);
-        assert_eq!(copy_names(&mut st, t_inner, s_outer_m_opt), t_inner);
+
+        // If `t` already carries its own `MData`, recurse under it without discarding it or enclosing metadata.
+        let t_wrapped = st.mdata(kv, t_inner);
+        let t_pi_wrapped = st.pi(Name::ANON, crate::expr::BI::Implicit, g, t_wrapped);
+        let s_pi_wrapped = st.mdata(kv, s);
+        let expected_pi_inner = st.pi(x_name, crate::expr::BI::Default, g, t_wrapped);
+        let expected_pi_wrapped = st.mdata(kv, expected_pi_inner);
+        assert_eq!(copy_names(&mut st, t_pi_wrapped, s_pi_wrapped), expected_pi_wrapped);
 
         // Mismatched shape: metadata on `s` must not wrap an unrelated `t`.
         let s_mismatch = st.mdata(kv, s_inner);
