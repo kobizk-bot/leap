@@ -100,8 +100,11 @@ impl Meta {
 
     pub(super) fn prepare_instance_lparams(&mut self) {
         let from = self.xcands.lparams.len();
-        if from < self.info.instances.len() {
-            self.xcands.lparams.extend(self.info.instances.iter().skip(from).map(|e| self.env.lparam_count(e.name).map_or(u32::MAX, |k| k as u32)));
+        let total = self.info.instances.len();
+        if from < total {
+            self.xcands.lparams.extend(
+                (from..total).map(|i| self.env.lparam_count(self.info.instances.at(i).name).map_or(u32::MAX, |k| k as u32)),
+            );
         }
     }
 
