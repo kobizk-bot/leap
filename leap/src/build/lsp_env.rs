@@ -583,7 +583,8 @@ impl LspBase {
         let toolchain_base = std::env::var_os("LEAP_TOOLCHAIN")
             .map(PathBuf::from)
             .unwrap_or_else(crate::cli::toolchain_set);
-        let server_set_dir = crate::cli::lsp_server_set_with_progress(&toolchain_base, on_progress);
+        let server_set_dir = crate::cli::lsp_server_set_with_progress(&toolchain_base, on_progress)
+            .map_err(|e| (0, e))?;
         let server_set = DependencySet::load(&server_set_dir);
         lsp_phase("open: server program set");
         if let Some(srv_mod) = server_set.modules.iter().find(|m| m.header.module == "LeapServer") {
