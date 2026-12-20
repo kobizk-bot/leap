@@ -336,6 +336,9 @@ pub struct Handles {
     /// Changes whenever metavariable bindings are swapped, exchanged across tasks, or cleared.
     context_swap_gen: u64,
     pub mvar_name: FxHashMap<u32, NameKey>,
+    /// Incremented whenever `mvar_name`/`lmvar_name` mints a new `_leap_mvar`/`_leap_lmvar`
+    /// binding (which inserts directly into `metavariable_names` without advancing `Renames`).
+    generated_mvar_gen: u64,
     metavariable_names: MetavariableNames,
     /// Lean can declare a metavariable name after a term has already mentioned it. External handles for terms of
     /// another context resolve their native IDs against the current name binding on entry.
@@ -408,7 +411,7 @@ impl Handles {
         self.context_swap_gen = next_alts_generation();
         other.context_swap_gen = next_alts_generation();
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut other.$f);)* } }
-        fields!(conv, conv_rev, conv_held, conv_volatile, conv_fvar, conv_fvar_alt, conv_mixed, conv_collected, alpha_shared, mvar_name, lmvar_name, metavariable_names, named_levels,
+        fields!(conv, conv_rev, conv_held, conv_volatile, conv_fvar, conv_fvar_alt, conv_mixed, conv_collected, alpha_shared, mvar_name, lmvar_name, generated_mvar_gen, metavariable_names, named_levels,
             rebound_names, level_seen, scoped_aliases);
     }
     pub(super) fn context_swap_gen(&self) -> u64 { self.context_swap_gen }
@@ -419,6 +422,8 @@ impl Handles {
 
     pub(super) fn mvar_bindings(&self) -> &NameMap<u32> { &self.metavariable_names.exprs }
     pub(super) fn lmvar_bindings(&self) -> &NameMap<u32> { &self.metavariable_names.levels }
+    pub(super) fn generated_mvar_gen(&self) -> u64 { self.generated_mvar_gen }
+    pub(super) fn has_conv_expr(&self, addr: usize) -> bool { self.conv.contains_key(&addr) }
     pub(super) fn renames(&self) -> Renames { self.metavariable_names.history.clone() }
 
     /// An earlier context used this name. A redeclaration can keep that engine metavariable.
@@ -588,6 +593,7 @@ impl Handles {
         self.fvar_map_gen = next_alts_generation();
         self.context_swap_gen = next_alts_generation();
         crate::shared::clear_map(&mut self.mvar_name);
+        self.generated_mvar_gen = self.generated_mvar_gen.wrapping_add(1);
         crate::shared::clear_name_map(&mut self.metavariable_names.exprs);
         self.rebound_names = false;
         self.invalidate_aliases();
@@ -1327,12 +1333,13 @@ fn next_alts_generation() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
-/// The Lean name of an engine free variable, metavariable or universe metavariable.
-fn var_name(map: &mut FxHashMap<u32, NameKey>, back: &mut NameMap<u32>,
+/// The Lean name of an engine free variable, metavariable or universe metavariable,
+/// returning `(key, is_new, replaced_back_id)`.
+fn var_name_ex(map: &mut FxHashMap<u32, NameKey>, back: &mut NameMap<u32>,
     generated: &mut FxHashMap<u32, Ref<'static, lean_rt::views::Name>>, prefix_obj: &mut Option<Ref<'static, lean_rt::views::Name>>,
-    prefix: &str, i: u32) -> NameKey {
+    prefix: &str, i: u32) -> (NameKey, bool, Option<u32>) {
     if let Some(key) = map.get(&i) {
-        return key.clone();
+        return (key.clone(), false, None);
     }
     let name = *generated.entry(i).or_insert_with(|| {
         let prefix = *prefix_obj.get_or_insert_with(|| lean_rt::name::cached_name_str(lean_rt::name::anonymous(), prefix));
@@ -1340,8 +1347,15 @@ fn var_name(map: &mut FxHashMap<u32, NameKey>, back: &mut NameMap<u32>,
     });
     let key = NameKey::of(name);
     map.insert(i, key.clone());
-    back.insert(key.clone(), i);
-    key
+    let prev = back.insert(key.clone(), i);
+    (key, true, prev)
+}
+
+/// The Lean name of an engine free variable, metavariable or universe metavariable.
+fn var_name(map: &mut FxHashMap<u32, NameKey>, back: &mut NameMap<u32>,
+    generated: &mut FxHashMap<u32, Ref<'static, lean_rt::views::Name>>, prefix_obj: &mut Option<Ref<'static, lean_rt::views::Name>>,
+    prefix: &str, i: u32) -> NameKey {
+    var_name_ex(map, back, generated, prefix_obj, prefix, i).0
 }
 impl Handles {
     /// Probe the metavariable maps.
@@ -1398,12 +1412,32 @@ pub fn fvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj<lean_rt::views::Na
 }
 /// The Lean name of the engine's metavariable `i`, as [`fvar_name`].
 pub fn mvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj<lean_rt::views::Name> {
-    var_name(&mut h.hs.mvar_name, &mut h.hs.metavariable_names.exprs, &mut h.hs.generated_names[1], &mut h.hs.generated_prefixes[1], "_leap_mvar", i).into_inner()
+    let (key, is_new, prev_back) = var_name_ex(
+        &mut h.hs.mvar_name, &mut h.hs.metavariable_names.exprs,
+        &mut h.hs.generated_names[1], &mut h.hs.generated_prefixes[1], "_leap_mvar", i,
+    );
+    if is_new {
+        if prev_back.is_some_and(|prev| prev != i) {
+            h.hs.context_swap_gen = next_alts_generation();
+        }
+        h.hs.generated_mvar_gen = h.hs.generated_mvar_gen.wrapping_add(1);
+    }
+    key.into_inner()
 }
 /// The Lean name of the engine's universe metavariable `i`, as [`fvar_name`].
 pub fn lmvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj<lean_rt::views::Name> {
     h.hs.named_levels.record(i);
-    var_name(&mut h.hs.lmvar_name, &mut h.hs.metavariable_names.levels, &mut h.hs.generated_names[2], &mut h.hs.generated_prefixes[2], "_leap_lmvar", i).into_inner()
+    let (key, is_new, prev_back) = var_name_ex(
+        &mut h.hs.lmvar_name, &mut h.hs.metavariable_names.levels,
+        &mut h.hs.generated_names[2], &mut h.hs.generated_prefixes[2], "_leap_lmvar", i,
+    );
+    if is_new {
+        if prev_back.is_some_and(|prev| prev != i) {
+            h.hs.context_swap_gen = next_alts_generation();
+        }
+        h.hs.generated_mvar_gen = h.hs.generated_mvar_gen.wrapping_add(1);
+    }
+    key.into_inner()
 }
 
 pub(super) fn bi_byte(b: BI) -> u64 {

@@ -312,7 +312,16 @@ impl BranchContext {
             .map(|l| l.map(|i| levels[i as usize]))
             .collect();
         m.assign_epoch += 1;
-        m.last_lassign_change = m.assign_epoch;
+        m.delayed_wb_epoch += 1;
+        m.last_lassign_change = m.imv_epoch();
+        m.delayed_wb_prev.clear();
+        m.wb_prev_undo.clear();
+        m.compressed_from.clear();
+        let ep = m.assign_epoch;
+        m.massign_epoch = (0..m.massign.len())
+            .map(|i| if m.massign[i].is_some() || m.dassign.contains_key(&(i as u32)) { ep } else { 0 })
+            .collect();
+        m.lassign_epoch = m.lassign.iter().map(|l| if l.is_some() { ep } else { 0 }).collect();
         m.clear_ctx_membership();
         TermRoots {
             names: roots.names.into_iter().take(self.body_names).collect(),
