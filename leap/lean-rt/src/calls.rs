@@ -3399,6 +3399,36 @@ pub fn expr_beta_rev<H: Host>(rt: &mut Rt<H>, f: Obj<Expr>, rev_args: Ref<'_, Ar
     rt.call_stub(564, (f, rev_args, use_zeta, preserve_m_data, ))
 }
 
+/// `Lean.ConstMap.contains : Lean.ConstMap → Lean.Name → Bool`
+#[inline(always)]
+pub fn const_map_contains<H: Host>(rt: &mut Rt<H>, m: Ref<'_, ConstMap>, n: Ref<'_, Name>) -> R<bool> {
+    rt.call_stub(565, (m, n, ))
+}
+
+/// `_private.Lean.Environment.0.Lean.AsyncConsts.find? : Lean.AsyncConsts✝ → Lean.Name → Option Lean.AsyncConst✝`
+#[inline(always)]
+pub fn async_consts_find<H: Host>(rt: &mut Rt<H>, aconsts: Ref<'_, Any>, decl_name: Ref<'_, Name>) -> R<Obj<Opt<Any>>> {
+    rt.call_stub(566, (aconsts, decl_name, ))
+}
+
+/// `_private.Lean.Environment.0.Lean.AsyncConsts.findRecAndParent? : Lean.AsyncConsts✝ → Lean.Name → Option (Prod Lean.AsyncConst✝ (Option Lean.AsyncConst✝))`
+#[inline(always)]
+pub fn async_consts_find_parent<H: Host>(rt: &mut Rt<H>, aconsts: Obj<Any>, decl_name: Obj<Name>) -> R<Obj<Opt<Prod<Any, Opt<Any>>>>> {
+    rt.call_stub(567, (aconsts, decl_name, ))
+}
+
+/// `Std.DTreeMap.Internal.Impl.Const.get?._at_.Lean.NameMap.find?.spec_0._redArg`, of `Std.DTreeMap.Internal.Impl.Const.get? : {α : Type u} → {δ : Type w} → [Ord α] → (Std.DTreeMap.Internal.Impl α fun x => δ) → α → Option δ`
+#[inline(always)]
+pub fn realization_find<H: Host>(rt: &mut Rt<H>, t: Ref<'_, TreeImpl<Name, Any>>, k: Ref<'_, Name>) -> R<Obj<Opt<Any>>> {
+    rt.call_stub(568, (t, k, ))
+}
+
+/// `_private.Lean.Environment.0.Lean.EnvExtension.getStateImpl._redArg`, of `_private.Lean.Environment.0.Lean.EnvExtension.getStateImpl : {σ : Type} → [Inhabited σ] → Lean.EnvExtension σ → Array Lean.EnvExtensionState → σ`
+#[inline(always)]
+pub fn env_ext_state_impl<H: Host>(rt: &mut Rt<H>, field0: Ref<'_, Any>, ext: Ref<'_, EnvExtension<Any>>, exts: Ref<'_, Array<Any>>) -> R<Obj<Any>> {
+    rt.call_stub(569, (field0, ext, exts, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -3966,4 +3996,9 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.unmatchedMarkerIds", Sig { params: &[<Ref<'static, StRef<HashMapRaw<Nat, Any>>> as Param>::PASS, <Ref<'static, Array<Nat>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Array<Nat>> as Param>::PASS }),
     ("Lean.Core.instantiateValueLevelParams", Sig { params: &[<Ref<'static, ConstantInfo> as Param>::PASS, <Obj<List<Level>> as Param>::PASS, <bool as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Expr>> as Param>::PASS }),
     ("Lean.Expr.betaRev", Sig { params: &[<Obj<Expr> as Param>::PASS, <Ref<'static, Array<Expr>> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS], result: <Obj<Expr> as Param>::PASS }),
+    ("Lean.ConstMap.contains", Sig { params: &[<Ref<'static, ConstMap> as Param>::PASS, <Ref<'static, Name> as Param>::PASS], result: <bool as Param>::PASS }),
+    ("_private.Lean.Environment.0.Lean.AsyncConsts.find?", Sig { params: &[<Ref<'static, Any> as Param>::PASS, <Ref<'static, Name> as Param>::PASS], result: <Obj<Opt<Any>> as Param>::PASS }),
+    ("_private.Lean.Environment.0.Lean.AsyncConsts.findRecAndParent?", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Opt<Prod<Any, Opt<Any>>>> as Param>::PASS }),
+    ("Std.DTreeMap.Internal.Impl.Const.get?._at_.Lean.NameMap.find?.spec_0._redArg", Sig { params: &[<Ref<'static, TreeImpl<Name, Any>> as Param>::PASS, <Ref<'static, Name> as Param>::PASS], result: <Obj<Opt<Any>> as Param>::PASS }),
+    ("_private.Lean.Environment.0.Lean.EnvExtension.getStateImpl._redArg", Sig { params: &[<Ref<'static, Any> as Param>::PASS, <Ref<'static, EnvExtension<Any>> as Param>::PASS, <Ref<'static, Array<Any>> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
 ];

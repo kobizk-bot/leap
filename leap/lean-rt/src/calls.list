@@ -563,3 +563,8 @@ Leap.replaceSnapshotTasks as replace_snapshot_tasks
 Leap.unmatchedMarkerIds as unmatched_marker_ids
 Lean.Core.instantiateValueLevelParams as core_instantiate_value_level_params
 Lean.Expr.betaRev as expr_beta_rev
+Lean.ConstMap.contains as const_map_contains
+_private.Lean.Environment.0.Lean.AsyncConsts.find? as async_consts_find
+_private.Lean.Environment.0.Lean.AsyncConsts.findRecAndParent? as async_consts_find_parent
+Std.DTreeMap.Internal.Impl.Const.get?._at_.Lean.NameMap.find?.spec_0._redArg as realization_find
+_private.Lean.Environment.0.Lean.EnvExtension.getStateImpl._redArg as env_ext_state_impl
