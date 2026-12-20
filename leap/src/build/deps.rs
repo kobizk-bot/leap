@@ -1875,7 +1875,7 @@ mod tests {
                 base: base_key,
                 direct: direct
                     .into_iter()
-                    .map(|m| crate::artifact::Import { module: m.into(), all: false, public: true, meta: false })
+                    .map(|m| crate::artifact::DirectImport { module: m.into(), all: false, public: true, meta: false })
                     .collect(),
             };
             crate::artifact::store(&store, &header, &[], &[(Section::Module, payload)]).unwrap()
