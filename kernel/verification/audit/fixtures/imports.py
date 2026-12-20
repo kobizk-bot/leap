@@ -1,4 +1,5 @@
-"""Dropping an import from the root must expose its module, even with a commented import."""
+"""Exercise source reachability and the module inventory from the built audit."""
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -11,8 +12,12 @@ with tempfile.TemporaryDirectory() as tmp:
     lib = root / "layered"
     (lib / "Layered").mkdir(parents=True)
     (root / "lakefile.toml").write_text(
-        'defaultTargets = ["Layered"]\n[[lean_lib]]\nname = "Layered"\nsrcDir = "layered"\n'
+        'defaultTargets = ["Layered", "ReleaseAudit"]\n[[lean_lib]]\nname = "Layered"\nsrcDir = "layered"\n'
+        '[[lean_lib]]\nname = "ReleaseAudit"\nsrcDir = "audit"\n'
     )
+    audit = root / "audit/ReleaseAudit.lean"
+    audit.parent.mkdir()
+    audit.write_text("import Layered\n#audit_library_axioms\n")
     exclusions = repo / "kernel/verification/audit/root-exclusions.tsv"
     exclusions.parent.mkdir()
     exclusions.write_text("module\treason\tbuild_or_check\n")
@@ -36,13 +41,43 @@ with tempfile.TemporaryDirectory() as tmp:
     verify("module imports a non-module: Layered -> Layered.Fresh")
     (lib / "Layered/Fresh.lean").write_text(comment + "module\n")
     verify(None)
+    audit.write_text("/- import Layered -/\n#audit_library_axioms\n")
+    verify("outside ReleaseAudit import closure: Layered.Fresh")
+    audit.write_text("import Layered\n#audit_library_axioms\ndef afterAudit := 1\n")
+    verify("ReleaseAudit must be a non-module import root ending in #audit_library_axioms")
+    audit.write_text("import Layered\n#audit_library_axioms\n")
+    lake = root / "lakefile.toml"
+    original = lake.read_text()
+    lake.write_text(original.replace('["Layered", "ReleaseAudit"]', '["Layered"]'))
+    verify("ReleaseAudit is not a default target")
+    lake.write_text(original)
+
     output = repo / "lib/lean"
     output.mkdir(parents=True)
     (output / "Layered.olean").touch()
-    verify("missing build output: Layered.Fresh", "--oleans", output)
+    (output / "ReleaseAudit.olean").touch()
+    log = repo / "lake.log"
+    build = ("--build", output, log)
+    prefix = "info: audit/ReleaseAudit.lean:5:0: Library axiom audit modules: "
+    names = ["Layered", "Layered.Fresh", "ReleaseAudit"]
+    report = prefix + json.dumps(names) + "\n"
+    log.write_text(report)
+    verify("missing build output: Layered.Fresh", *build)
     (output / "Layered").mkdir()
     (output / "Layered/Fresh.olean").touch()
-    verify(None, "--oleans", output)
+    verify(None, *build)
+    log.write_text(report.replace("Layered.Fresh", "Layered.Stale"))
+    verify("not checked by library axiom audit: Layered.Fresh", *build)
+    log.write_text(prefix + json.dumps(names + ["Other"]))
+    verify("unexpected module in library axiom audit: Other", *build)
+    log.write_text(prefix + json.dumps(names + ["Layered"]))
+    verify("Duplicate module in library axiom audit inventory", *build)
+    log.write_text(prefix + "{}")
+    verify("Invalid library axiom audit module inventory", *build)
+    log.write_text(report.replace("ReleaseAudit.lean", "Other.lean"))
+    verify("Expected one library axiom audit module inventory, found 0", *build)
+    log.write_text(report * 2)
+    verify("Expected one library axiom audit module inventory, found 2", *build)
     umbrella.write_text(comment)
     verify("unreached without exclusion: Layered.Fresh")
     with exclusions.open("a") as out:
