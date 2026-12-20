@@ -5707,27 +5707,27 @@ mod tests {
                 let q_17_id = match rt.elab().m.st_ref().get(q_17) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
                 let p_17_name = super::super::handles::mvar_name(&mut rt.host, p_17_id);
                 let q_17_name = super::super::handles::mvar_name(&mut rt.host, q_17_id);
-                let inner_b_17_nat = rt.elab().m.st().app(inner_17, b_fv);
-                let inner_b_17_handle = super::super::boundary::lean_expr(&mut rt.host, inner_b_17_nat);
+                let inner_u_17_nat = rt.elab().m.st().app(inner_17, u_17);
+                let inner_u_17_handle = super::super::boundary::lean_expr(&mut rt.host, inner_u_17_nat);
                 let p_17_handle = super::super::boundary::lean_expr(&mut rt.host, p_17);
-                let outer_17_u = rt.elab().m.st().app(outer_17, u_17);
+                let outer_17_a = rt.elab().m.st().app(outer_17, a_fv);
 
                 // Branch A saved contexts (captured before rollback):
                 // (a) `mctx_17a` assigns `?p_17 := a` directly.
                 let mctx_17a = add_e(mctx.clone(), p_17_name.clone(), a_obj_g.clone());
-                // (b) `mctx_17b` assigns `?p_17 := ?inner_17 b` AND `?q_17 := a`.
+                // (b) `mctx_17b` assigns `?p_17 := ?inner_17 ?u_17` AND `?q_17 := a`.
                 let mctx_17b = add_e(
-                    add_e(mctx.clone(), p_17_name.clone(), inner_b_17_handle.clone()),
+                    add_e(mctx.clone(), p_17_name.clone(), inner_u_17_handle.clone()),
                     q_17_name.clone(),
                     a_obj_g.clone(),
                 );
 
-                // Branch B: trigger Pass-2 delayed write-back `?p_17: ?inner_17 b -> b` with `?q_17 := b`.
+                // Branch B: trigger Pass-2 delayed write-back `?p_17: ?inner_17 ?u_17 -> b` with `?q_17 := b`.
                 rt.elab().m.assign_delayed(outer_17_id, vec![fv_g_id], p_17_id);
                 rt.elab().m.assign_delayed(inner_17_id, vec![fv_g_id], q_17_id);
-                rt.elab().m.assign(p_17_id, inner_b_17_nat);
+                rt.elab().m.assign(p_17_id, inner_u_17_nat);
                 rt.elab().m.assign(q_17_id, b_fv);
-                let _ = rt.elab().m.instantiate_mvars(outer_17_u);
+                let _ = rt.elab().m.instantiate_mvars(outer_17_a);
                 assert!(rt.elab().m.is_delayed_written_back(p_17_id));
                 assert_eq!(rt.elab().m.assignment(p_17_id), Some(b_fv));
 
@@ -5741,19 +5741,19 @@ mod tests {
                 assert!(eq(rt, r_17a_lean.borrow(), a_obj_g.borrow(), false).unwrap(),
                     "5g.17a: Lean-owned ?p under cross-branch saved ?p := a must return a");
 
-                // (b) Same pre-write-back body `?p_17 := ?inner_17 b` with diverging `?q_17 := a`
+                // (b) Same pre-write-back body `?p_17 := ?inner_17 ?u_17` with diverging `?q_17 := a`
                 // must NOT reuse Branch B's written-back `b`; it must evaluate with `?q_17 := a` -> `a`.
                 let r_17b = instantiate_mvars_in(rt, mctx_17b.borrow(), p_17_handle.borrow()).unwrap();
                 assert!(eq(rt, r_17b.borrow(), a_obj_g.borrow(), false).unwrap(),
-                    "5g.17b: cross-branch saved ?q := a inside ?p := ?inner b must resolve to a, not b");
+                    "5g.17b: cross-branch saved ?q := a inside ?p := ?inner ?u must resolve to a, not b");
                 let r_17b_lean = instantiate_mvars_in(rt, mctx_17b.borrow(), p_17_lean.borrow()).unwrap();
                 assert!(eq(rt, r_17b_lean.borrow(), a_obj_g.borrow(), false).unwrap(),
                     "5g.17b: Lean-owned ?p with diverging ?q := a must resolve to a, not b");
 
-                // (c) Same-branch context `?p_17 := ?inner_17 b, ?q_17 := b` agrees with Branch B
+                // (c) Same-branch context `?p_17 := ?inner_17 ?u_17, ?q_17 := b` agrees with Branch B
                 // and still reuses the written-back `b`.
                 let mctx_17c = add_e(
-                    add_e(mctx.clone(), p_17_name, inner_b_17_handle),
+                    add_e(mctx.clone(), p_17_name, inner_u_17_handle),
                     q_17_name,
                     b_obj_g.clone(),
                 );
