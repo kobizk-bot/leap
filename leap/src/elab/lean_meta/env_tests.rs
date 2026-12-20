@@ -1162,3 +1162,25 @@ fn anonymous_async_read_checks_generation_before_accessing_external_states() {
         });
     }).unwrap().join().unwrap();
 }
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn ignored_and_spec_cache_extension_names_are_registered() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+        let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        layer.rt.with_test_elab(&mut elab, |rt| {
+            let mut len = 0;
+            let mut map = rustc_hash::FxHashMap::default();
+            sync_pext_names(rt, &mut len, &mut map).unwrap();
+            let registered: rustc_hash::FxHashSet<&str> = map.values().map(|(s, _)| s.as_str()).collect();
+            assert!(registered.contains(SPEC_CACHE_EXT), "missing registered extension: {SPEC_CACHE_EXT}");
+            for &name in super::import_tests::VERIFIED_IGNORED_IMPORT_EXTS {
+                assert!(ignores_imported_entries(name), "not ignored: {name}");
+                assert!(registered.contains(name), "missing registered extension: {name}");
+            }
+        });
+    }).unwrap().join().unwrap();
+}
