@@ -4134,6 +4134,7 @@ impl<'a> Zygote<'a> {
         let path = self.root.join(format!("simp-{number}.bin"));
         let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
         self.cx.e.m.info.begin_async_restage_simp();
+        super::startup_files::assert_no_background_prefetch("simp-restage");
         match leap_sys::process::fork_child_pidfd("simp-restage") {
             Ok(None) => {
                 crate::kernel::worker::allocator_after_fork();
@@ -4167,6 +4168,7 @@ impl<'a> Zygote<'a> {
         let path = self.root.join(format!("inst-{number}.bin"));
         let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
         self.cx.e.m.info.begin_async_restage_inst();
+        super::startup_files::assert_no_background_prefetch("inst-restage");
         match leap_sys::process::fork_child_pidfd("inst-restage") {
             Ok(None) => {
                 crate::kernel::worker::allocator_after_fork();

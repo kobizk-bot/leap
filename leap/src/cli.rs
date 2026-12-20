@@ -117,10 +117,16 @@ Subcommands:
   get [--full]        Download the workspace's dependencies from the leap cache (with --full, also the parts of
                       their artifacts a build fetches when it needs them: theorem proofs, kernel sections, cold
                       entries)
+  get --baseline=ID   Take the workspace's dependencies as the published build ID (another binary's, of the same
+                      Lean core and artifact format) built them, as its dependency set, which builds then use as it
+                      is, rebuilding none of it: for comparing binaries over the same dependencies. A plain `get`
+                      returns the workspace to its own builds of them
   status              Show ~/.cache/leap disk usage by category
   clean               Clear cached build data under ~/.cache/leap (keeps toolchains)
   key                 Print the dependency cache archive keys for this workspace
   pack DIR PACKAGE    Pack the dependency PACKAGE's default targets (@PACKAGE) from the user's cache into DIR
+  build-baseline      Build the workspace's dependency modules alone from source, downloading nothing, for pack-baseline
+  pack-baseline DIR   Pack this binary's baseline of the workspace's dependency modules into DIR, a manifest per package
 
 When ~/.cache/leap cannot be written (a sandbox whose image warmed it read-only), a command that opens a workspace
 first removes its .lake/leap, whose contents the project could have written, and caches in .lake/leap/run-cache. It
@@ -1246,16 +1252,28 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                     let cfg = BuildCfg::new(LogStream::Build, &opts);
                     workspace_at(&workspace).cache_get(cfg, true)
                 }
+                [sub, baseline] if sub == "get" && baseline.starts_with("--baseline=") => {
+                    let cfg = BuildCfg::new(LogStream::Build, &opts);
+                    workspace_at(&workspace).cache_get_baseline(&baseline["--baseline=".len()..], cfg)
+                }
                 // What a build starts when archives brought partial artifacts (`Workspace::complete_in_background`).
                 [sub] if sub == "complete" => {
                     let cfg = BuildCfg::new(LogStream::Build, &opts);
                     workspace_at(&workspace).cache_complete(cfg)
                 }
+                [sub] if sub == "build-baseline" => {
+                    let cfg = BuildCfg::new(LogStream::Build, &opts);
+                    workspace_at(&workspace).build_baseline(cfg)
+                }
+                [sub, out] if sub == "pack-baseline" => {
+                    let cfg = BuildCfg::new(LogStream::Build, &opts);
+                    workspace_at(&workspace).pack_baseline(Path::new(out), cfg)
+                }
                 [sub, out, package] if sub == "pack" => {
                     let cfg = BuildCfg::new(LogStream::Build, &opts);
                     workspace_at(&workspace).pack_dependencies(Path::new(out), package, cfg)
                 }
-                _ => fail_usage("expected `cache <get [--full]|status|clean|key|pack DIR PACKAGE>` (run `leap cache --help` for usage)"),
+                _ => fail_usage("expected `cache <get [--full|--baseline=ID]|status|clean|key|pack DIR PACKAGE|build-baseline|pack-baseline DIR>` (run `leap cache --help` for usage)"),
             }
         }
         "lean" => {
@@ -4048,6 +4066,7 @@ impl Workspace {
                                 let cache = crate::build::user_cache::UserCache::open();
                                 let settings = plan.settings();
                                 let preferred_stand_ins = self.prior_stand_ins(true);
+                                let prior_set = self.set();
                                 let cached_hits = cached_prefix(
                                     &cache,
                                     &base_set,
@@ -4055,6 +4074,7 @@ impl Workspace {
                                     &settings,
                                     &known_native_keys,
                                     &self.dir,
+                                    Some(&prior_set),
                                     false,
                                     true,
                                     false,
@@ -4397,11 +4417,11 @@ impl Workspace {
             return finish_report(&[], cfg);
         }
         let has_ad_hoc = plan.modules.iter().any(|m| m.is_ad_hoc_override());
-        let dependencies: Vec<String> = plan.dependencies().into_iter().map(|m| m.name.clone()).collect();
+        let dep_count = plan.dependencies_unordered().len();
         let mut failed: Vec<String> = Vec::new();
         let mut dep_match = self.dependency_set_match(plan, &native_keys, cfg.no_olean, true, !cfg.olean_only);
         if !cfg.no_cache && !cfg.olean_only {
-            if dependencies.is_empty() {
+            if dep_count == 0 {
                 // A workspace that imports none of its dependency packages yet has them ready for when it does.
                 self.admit_archives(plan, &native_keys, download_archives(self.archive_keys(plan), dependency_graph(plan), cfg), cfg);
             } else if !matches!(dep_match, DependencySetMatch::Complete(_)) {
@@ -4438,7 +4458,7 @@ impl Workspace {
         } else {
             ExactSet::None
         };
-        let base_dir = if !matches!(dep_match, DependencySetMatch::Complete(_)) && !dependencies.is_empty() {
+        let base_dir = if !matches!(dep_match, DependencySetMatch::Complete(_)) && dep_count > 0 {
             // Cold or partial-cache dependency build: build remaining dependencies and workspace targets together
             // in one process over either the cached dependency prefix set (when a substantial downward-closed
             // subset of dependencies is already cached, e.g. Mathlib behind fresh downstream deps) or `self.base`.
@@ -4449,6 +4469,7 @@ impl Workspace {
                 DependencySetMatch::Complete(_) => unreachable!(),
             };
             let dep_mods = plan.dependencies();
+            let dependencies: Vec<String> = dep_mods.iter().map(|m| m.name.clone()).collect();
             if let Some(ref covered) = cached_covered {
                 let remaining: Vec<_> = dep_mods.iter().copied().filter(|m| !covered.contains(m.name.as_str())).collect();
                 let pkgs = format_dep_packages(&remaining);
@@ -4478,7 +4499,7 @@ impl Workspace {
             failed = self.run(plan, native_files, &verified_natives, &mut native_keys, &base_path, packed_msgs, &run_out, Some(all_targets), modules, cfg, &exact_set, raw_target_file);
             let full = self.dependency_set(plan, &native_keys, cfg.no_olean, true);
             if full.is_some() && !has_ad_hoc {
-                let dep_mods = plan.dependencies();
+                let dep_mods = plan.dependencies_unordered();
                 self.keep(&dep_mods);
             }
             if failed.is_empty() && !cfg.olean_only && let Some(ref packed) = full {
@@ -4490,16 +4511,15 @@ impl Workspace {
                 DependencySetMatch::Complete(p) => Some(p),
                 _ => None,
             };
-            if !dependencies.is_empty() {
-                let n = dependencies.len();
+            if dep_count > 0 {
+                let n = dep_count;
                 let noun = if n == 1 { "module" } else { "modules" };
                 log_progress(cfg, &format!("Dependencies cached ({n} {noun})."));
             }
-            if !has_ad_hoc && (base.is_some() || dependencies.is_empty()) {
-                let dep_mods = plan.dependencies();
+            if !has_ad_hoc && (base.is_some() || dep_count == 0) {
+                let dep_mods = plan.dependencies_unordered();
                 self.keep(&dep_mods);
             }
-            drop(dependencies);
             let (base_dir, packed_msgs): (PathBuf, Vec<(String, String)>) = match base {
                 Some(p) => (p.dir, p.messages),
                 None => (self.base.clone(), Vec::new()),
@@ -4516,19 +4536,30 @@ impl Workspace {
         if update_set {
             let _set_lock = lock_file(&self.state.join(".set.lock"), true)
                 .unwrap_or_else(|e| fail(&format!("{}: {e}", self.state.join(".set.lock").display())));
-            let base_set = load_set(&base);
-            let in_base: rustc_hash::FxHashSet<&str> = base_set.names().collect();
-            let built: Vec<_> = built_modules(&run_out).into_iter().filter(|(m, _)| !in_base.contains(m.as_str())).collect();
-            let made = self.with_earlier(&base_set, built);
+            let set_dir = self.set();
             let run_store = run_out.join("artifacts");
             let user_store = crate::build::user_cache::UserCache::open().store().to_path_buf();
-            crate::build::deps::DependencySet::update(
-                &self.set(),
-                &base_set,
+            let built_raw = built_modules(&run_out);
+            let head = base.join("head.jsonl");
+            if !crate::build::deps::DependencySet::try_update_incremental(
+                &set_dir,
+                &base,
                 &[run_store.as_path(), user_store.as_path()],
-                &made,
-                &base.join("head.jsonl"),
-            );
+                &built_raw,
+                &head,
+            ) {
+                let base_set = load_set(&base);
+                let in_base: rustc_hash::FxHashSet<&str> = base_set.names().collect();
+                let built: Vec<_> = built_raw.into_iter().filter(|(m, _)| !in_base.contains(m.as_str())).collect();
+                let made = self.with_earlier(&base_set, built);
+                crate::build::deps::DependencySet::update(
+                    &set_dir,
+                    &base_set,
+                    &[run_store.as_path(), user_store.as_path()],
+                    &made,
+                    &head,
+                );
+            }
         }
         // The modules converted from stock's `.olean` files, in this build's own output directory.
         let from_oleans: usize = std::fs::read_to_string(run_out.join("status.jsonl"))
@@ -4804,13 +4835,15 @@ impl Workspace {
         }
 
         let cache = crate::build::user_cache::UserCache::open();
-        let settings = plan.settings();
+        let unbuilt_names: rustc_hash::FxHashSet<&str> = unbuilt.iter().map(|m| m.name.as_str()).collect();
+        let settings = plan.settings_for(&unbuilt_names);
         let preferred_stand_ins = if cfg.no_olean {
             Default::default()
         } else {
             self.prior_stand_ins(is_deps)
         };
-        let hits = cached_prefix(&cache, &base_set, &unbuilt, &settings, native_keys, &self.dir, cfg.no_olean, true, !is_deps, &preferred_stand_ins);
+        let prior_set = (!is_deps).then(|| self.set());
+        let hits = cached_prefix(&cache, &base_set, &unbuilt, &settings, native_keys, &self.dir, prior_set.as_deref(), cfg.no_olean, true, !is_deps, &preferred_stand_ins);
         let any_required_iface_hit = match exact_set {
             ExactSet::None => false,
             ExactSet::All => hits.iter().any(|(_, _, _, is_iface)| *is_iface),
@@ -4838,8 +4871,8 @@ impl Workspace {
             dep_failed
         } else {
             let cached: rustc_hash::FxHashSet<&str> = hits.iter().map(|(m, _, _, _)| m.as_str()).collect();
-            let (run_plan_guard, oleans) = self.plan_oleans(plan, native_files, &unbuilt, &cached, cfg);
-            if cfg.olean_only && oleans == 0 && !has_any_cached_artifact(&cache, &base_set, &unbuilt, &settings, native_keys, &self.dir) {
+            let oleans = self.compute_plan_oleans(&unbuilt, &cached, cfg);
+            if cfg.olean_only && oleans.is_empty() && !has_any_cached_artifact(&cache, &base_set, &unbuilt, &settings, native_keys, &self.dir) {
                 std::fs::create_dir_all(out).expect("create the build directory");
                 std::fs::write(out.join("status.jsonl"), "").expect("write empty status");
                 for m in &unbuilt {
@@ -4972,6 +5005,13 @@ impl Workspace {
             } else {
                 scheduled.iter().filter(|m| !present.contains(m.as_str())).map(String::as_str).collect()
             };
+            let run_plan_guard = self.write_run_plan(
+                plan,
+                native_files,
+                &oleans,
+                (!is_deps && oleans.is_empty()).then_some((&present, &ws_covered_names, &*native_keys)),
+                cfg,
+            );
             let mut build = Command::new(std::env::current_exe().expect("this executable"));
             own_build(&mut build);
             build.arg("build").arg("--plan").arg(run_plan_guard.path()).arg(&build_base).arg(out);
@@ -5146,21 +5186,13 @@ impl Workspace {
         }
     }
 
-    /// Build a per-invocation plan file from this caller's in-memory `plan`, `cfg` flags (`leapOnly`, `oleanOnly`),
-    /// embedded `native_files`, and up-to-date stock `.olean` paths ([`Workspace::stock_oleans`]), without reading or
-    /// mutating any shared `.lake/leap/plan.json`.
-    fn plan_oleans(
+    /// Resolve up-to-date stock `.olean` paths ([`Workspace::stock_oleans`]) for eligible unbuilt modules.
+    fn compute_plan_oleans(
         &self,
-        plan: &Plan,
-        native_files: Vec<crate::build::plan::NativeFile>,
         modules: &[&crate::build::plan::Module],
         cached: &rustc_hash::FxHashSet<&str>,
         cfg: BuildCfg,
-    ) -> (TempPath, usize) {
-        let mut run_plan = plan.clone();
-        run_plan.leap_only = cfg.no_olean;
-        run_plan.olean_only = cfg.olean_only;
-        run_plan.native_files = Some(native_files);
+    ) -> rustc_hash::FxHashMap<String, PathBuf> {
         let oleans = if cfg.no_olean {
             Default::default()
         } else {
@@ -5176,14 +5208,74 @@ impl Workspace {
             let noun = if n == 1 { "module" } else { "modules" };
             log_progress(cfg, &format!("Converting {n} {noun} from stock .olean files (each checked by leap's kernel; one-time in this workspace)..."));
         }
-        for m in &mut run_plan.modules {
-            m.olean = oleans.get(&m.name).cloned();
-        }
+        oleans
+    }
+
+    /// Write a per-invocation run plan file from this caller's in-memory `plan`, `cfg` flags (`leapOnly`, `oleanOnly`),
+    /// embedded `native_files`, and `oleans`, without reading or mutating any shared `.lake/leap/plan.json`.
+    /// When `trim` is `Some((present, ws_covered, native_keys))` (workspace builds with no stock `.olean` conversions),
+    /// omits modules already provided by `build_base` and embeds precomputed transitive native fingerprints for the kept
+    /// modules so the child supervisor and worker do not serialize/deserialize thousands of already-built modules.
+    #[allow(clippy::type_complexity)]
+    fn write_run_plan(
+        &self,
+        plan: &Plan,
+        native_files: Vec<crate::build::plan::NativeFile>,
+        oleans: &rustc_hash::FxHashMap<String, PathBuf>,
+        trim: Option<(
+            &rustc_hash::FxHashSet<&str>,
+            &rustc_hash::FxHashSet<String>,
+            &std::collections::HashMap<String, String>,
+        )>,
+        cfg: BuildCfg,
+    ) -> TempPath {
+        let (run_plan, kept_native_keys) = if let Some((present, ws_covered, native_keys)) = trim {
+            let modules: Vec<crate::build::plan::Module> = plan
+                .modules
+                .iter()
+                .filter(|m| !present.contains(m.name.as_str()) && !ws_covered.contains(m.name.as_str()))
+                .map(|m| {
+                    let mut m = m.clone();
+                    m.olean = None;
+                    m
+                })
+                .collect();
+            let kept_keys: std::collections::HashMap<String, String> = modules
+                .iter()
+                .filter_map(|m| native_keys.get(&m.name).map(|v| (m.name.clone(), v.clone())))
+                .collect();
+            let trimmed = Plan {
+                root: plan.root.clone(),
+                targets: plan.targets.clone(),
+                modules,
+                env: plan.env.clone(),
+                natives: plan.natives.clone(),
+                leap_only: cfg.no_olean,
+                olean_only: cfg.olean_only,
+                custom_targets: plan.custom_targets.clone(),
+                elab_only_targets: plan.elab_only_targets.clone(),
+                native_files: Some(native_files),
+                root_lean_options: plan.root_lean_options.clone(),
+                root_lean_args: plan.root_lean_args.clone(),
+                more_global_server_args: plan.more_global_server_args.clone(),
+                root_server_options: plan.root_server_options.clone(),
+            };
+            (trimmed, Some(kept_keys))
+        } else {
+            let mut full = plan.clone();
+            full.leap_only = cfg.no_olean;
+            full.olean_only = cfg.olean_only;
+            full.native_files = Some(native_files);
+            for m in &mut full.modules {
+                m.olean = oleans.get(&m.name).cloned();
+            }
+            (full, None)
+        };
         let path = self.state.join(format!("plan-run-{}.bin", unique_suffix()));
         let guard = TempPath::new(path.clone());
-        let bytes = run_plan.to_bin();
+        let bytes = run_plan.to_run_bin(kept_native_keys.as_ref());
         std::fs::write(&path, bytes).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
-        (guard, oleans.len())
+        guard
     }
 
     fn has_lake_build(&self) -> bool {
@@ -5996,31 +6088,14 @@ impl Workspace {
         if earlier.modules.len() < n || earlier.modules[..n].iter().zip(&base.modules).any(|(a, b)| a.hash != b.hash) {
             return built;
         }
-        let key = base.toolchain_key();
-        let mut hashes: rustc_hash::FxHashMap<String, crate::artifact::Hash> =
-            base.modules.iter().map(|m| (m.header.module.clone(), m.hash)).chain(built.iter().cloned()).collect();
-        let earlier_hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
-            earlier.modules[n..].iter().map(|m| (m.header.module.as_str(), m.hash)).collect();
-        // Modules whose hash in `hashes` matches `earlier`: by induction in `earlier`'s topological import order,
-        // an earlier module whose direct imports all lie in `same_as_earlier` has every transitive import unchanged
-        // in `hashes`, so it stays valid without re-reading its `Section::Manifest` or re-linking into `out/artifacts`.
-        let mut same_as_earlier: rustc_hash::FxHashSet<String> =
-            base.modules.iter().map(|m| m.header.module.clone()).collect();
-        for (name, hash) in &built {
-            if earlier_hashes.get(name.as_str()) == Some(hash) {
-                same_as_earlier.insert(name.clone());
-            }
-        }
-        let mut modules = built;
-        // In the earlier set's build order, an import order: a module's imports are decided before it.
-        for m in &earlier.modules[n..] {
-            if m.header.base != key || hashes.contains_key(&m.header.module) { continue; }
-            if !m.header.direct.iter().all(|i| same_as_earlier.contains(&i.module)) { continue; }
-            hashes.insert(m.header.module.clone(), m.hash);
-            same_as_earlier.insert(m.header.module.clone());
-            modules.push((m.header.module.clone(), m.hash));
-        }
-        modules
+        let earlier_ws: Vec<(&crate::artifact::Header, crate::artifact::Hash)> =
+            earlier.modules[n..].iter().map(|m| (&m.header, m.hash)).collect();
+        crate::build::deps::DependencySet::carry_forward_workspace_modules(
+            base.modules.iter().map(|m| m.header.module.as_str()),
+            base.toolchain_key(),
+            &earlier_ws,
+            built,
+        )
     }
 
     /// `.lake/leap/dependencies.txt`: the modules of other packages the workspace's last plan took, a name a line, which
@@ -6106,17 +6181,19 @@ impl Workspace {
         check_stock_oleans: bool,
         allow_partial: bool,
     ) -> DependencySetMatch {
-        let dependencies = plan.dependencies();
-        if dependencies.is_empty() { return DependencySetMatch::None; }
-        let settings = plan.settings();
+        // A baseline the workspace selected ([`Workspace::cache_get_baseline`]) is its set while it is there.
+        if let Some(dir) = self.baseline_set(plan) {
+            return DependencySetMatch::Complete(PackedDeps { dir, messages: Vec::new() });
+        }
+        let mut sorted_deps = plan.dependencies_unordered();
+        if sorted_deps.is_empty() { return DependencySetMatch::None; }
         let memo = self.state.join("dependency-set.json");
-        let mut sorted_deps = dependencies.clone();
         sorted_deps.sort_unstable_by(|a, b| a.name.cmp(&b.name));
         let mut inputs = blake3::Hasher::new();
         inputs.update(env!("LEAP_BUILD_ID").as_bytes()).update(self.base.as_os_str().as_encoded_bytes()).update(b"\0");
         inputs.update(&[u8::from(leap_only)]);
-        for m in &sorted_deps {
-            for part in [m.name.as_bytes(), m.file.as_os_str().as_encoded_bytes(), settings[&m.name].get().as_bytes()] {
+        plan.for_each_settings(&sorted_deps, |m, settings_str| {
+            for part in [m.name.as_bytes(), m.file.as_os_str().as_encoded_bytes(), settings_str.as_bytes()] {
                 inputs.update(&(part.len() as u64).to_le_bytes()).update(part);
             }
             if let Some(nk) = native_keys.get(&m.name) {
@@ -6129,7 +6206,7 @@ impl Workspace {
             }
             for i in &m.imports { inputs.update(i.module.as_bytes()).update(i.flags().as_bytes()).update(b"\0"); }
             inputs.update(&[u8::from(m.module)]);
-        }
+        });
         // An eviction from the user's store (`build::partial::evict`) takes back a module the set may hold.
         inputs.update(&crate::build::partial::evictions(&crate::elab::lean_meta::cache_dir()).to_le_bytes());
         let inputs = inputs.finalize().to_hex().to_string();
@@ -6240,6 +6317,8 @@ impl Workspace {
         if let Some(packed) = load_memo(&memo).or_else(|| load_memo(&keyed_memo)) {
             return DependencySetMatch::Complete(packed);
         }
+        let dependencies = plan.dependencies();
+        let settings = plan.settings();
         let taken = crate::build::plan_cache::now();
         let base = load_set(&self.base);
         let cache = crate::build::user_cache::UserCache::open();
@@ -6248,7 +6327,7 @@ impl Workspace {
         } else {
             self.prior_dep_stand_ins()
         };
-        let hits = cached_prefix(&cache, &base, &dependencies, &settings, native_keys, &self.dir, leap_only, check_stock_oleans, false, &preferred_stand_ins);
+        let hits = cached_prefix(&cache, &base, &dependencies, &settings, native_keys, &self.dir, None, leap_only, check_stock_oleans, false, &preferred_stand_ins);
         if hits.len() < dependencies.len() {
             if !allow_partial || hits.len() < WS_PREFIX_MIN_MODULES {
                 return DependencySetMatch::None;
@@ -6500,7 +6579,7 @@ impl Workspace {
         }
         let toolchain = load_set(&self.base);
         let user = crate::build::user_cache::UserCache::open();
-        let hits = cached_prefix(&user, &toolchain, &closure, &plan.settings(), native_keys, &self.dir, true, true, false, &Default::default());
+        let hits = cached_prefix(&user, &toolchain, &closure, &plan.settings(), native_keys, &self.dir, None, true, true, false, &Default::default());
         if !hits.iter().map(|(name, ..)| name.as_str()).eq(closure.iter().map(|m| m.name.as_str())) {
             return Err(format!("{} of the set's {} modules are not in the user's cache", closure.len() - hits.len(), closure.len()));
         }
@@ -6558,7 +6637,7 @@ impl Workspace {
                 modules.iter().filter(|m| m.package.as_deref() == Some(package)).map(|m| m.name.as_str()).collect();
             let cache = crate::build::user_cache::UserCache::with_staged(staged.index());
             let no_stand_ins = rustc_hash::FxHashMap::default();
-            cached_prefix(&cache, &load_set(&self.base), &modules, &plan.settings(), native_keys, &self.dir, true, true, false, &no_stand_ins)
+            cached_prefix(&cache, &load_set(&self.base), &modules, &plan.settings(), native_keys, &self.dir, None, true, true, false, &no_stand_ins)
                 .into_iter().filter(|(name, ..)| own.contains(name.as_str())).map(|(_, key, _, _)| key).collect()
         };
         let mut keys = keys_of(plan, native_keys);
@@ -6874,9 +6953,277 @@ impl Workspace {
     /// `leap cache get`: the workspace's dependency packages from the release server's cache, unless the user's cache
     /// has them: the exit status.
     fn cache_get(&self, cfg: BuildCfg, full: bool) -> i32 {
+        let selection = self.baseline_selection();
+        if selection.exists() {
+            std::fs::remove_file(&selection).unwrap_or_else(|e| fail(&format!("{}: {e}", selection.display())));
+            log_line(cfg, "the workspace's baseline is deselected: its builds use their own dependencies again");
+        }
         let status = self.get_dependencies(cfg);
         if status != 0 || !full { return status; }
         self.complete_dependencies(cfg)
+    }
+
+    /// The workspace's selection of a baseline ([`Workspace::cache_get_baseline`], [`BaselineSelection`]), whose set its
+    /// builds take as their dependency set while it is there.
+    fn baseline_selection(&self) -> PathBuf {
+        self.state.join("baseline.json")
+    }
+
+    /// The baseline sets of the workspace, each under its content's key (`.lake/leap/baselines/KEY`), never changed once
+    /// written: a selection names one.
+    fn baselines(&self) -> PathBuf {
+        self.state.join("baselines")
+    }
+
+    /// `leap cache get --baseline=ID`: the workspace's dependency modules as the producer ID's build of them
+    /// ([`crate::build::dependency_cache::Producer`]), another binary's of the same Lean core and artifact format, taken
+    /// as the workspace's baseline set and selected ([`BaselineSelection`]): its toolchain set's modules, then each
+    /// dependency module in the plan's order with the artifact of the producer's manifest of its package, built from
+    /// source over the producer's toolchain set, of the plan's imports, which are the set's, and completed, so that a
+    /// build over it fetches nothing. The workspace's dependency checkouts must be clean at their pinned revisions, which
+    /// are the sources the producer built. The user's cache takes no index entry of the producer's, and of its
+    /// manifests the artifacts of the workspace's dependency modules alone.
+    fn cache_get_baseline(&self, id: &str, cfg: BuildCfg) -> i32 {
+        use crate::build::dependency_cache as dc;
+        if crate::elab::lean_meta::cache_base_dir().is_some() {
+            fail("a baseline needs ~/.cache/leap writable: this run caches apart from a read-only one, and keeps nothing in the workspace for a later command");
+        }
+        let mut plan = self.plan(&[], cfg);
+        if plan.dependencies().is_empty() { fail("the workspace imports no dependency module: a baseline has none to bring"); }
+        // The dependency packages' native libraries, built as a build links them: their modules' keys take them.
+        let dependency_modules: rustc_hash::FxHashSet<String> = plan.dependencies().into_iter().map(|m| m.name.clone()).collect();
+        plan.natives.retain(|n| n.modules.iter().any(|m| dependency_modules.contains(m)));
+        self.natives(&plan, cfg);
+        let dependencies = plan.dependencies();
+        let cache = crate::elab::lean_meta::cache_dir();
+        let producer = dc::producer(id, &cache).unwrap_or_else(|e| fail(&e));
+        let core = crate::build::deps::core_id(&self.base);
+        if producer.core_id != core {
+            fail(&format!("the baseline {id} is of Lean core {}, and this binary's toolchain set of Lean core {core}", producer.core_id));
+        }
+        let producer_base = crate::artifact::of_hex(&producer.base_key).unwrap_or_else(|e| fail(&format!("producer {id}: {e}")));
+        let packages = self.baseline_packages(&plan, &producer).unwrap_or_else(|e| fail(&e));
+        let text = std::fs::read_to_string(self.dir.join("lake-manifest.json")).unwrap_or_else(|e| fail(&format!("lake-manifest.json: {e}")));
+        let manifest: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| fail(&format!("lake-manifest.json: {e}")));
+        let packages_dir = self.dir.join(manifest["packagesDir"].as_str().unwrap_or(".lake/packages"));
+        for (package, rev, _) in &packages {
+            let checkout = packages_dir.join(package);
+            let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(&checkout).args(args).output()
+                .ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+            if git(&["rev-parse", "HEAD"]).as_deref() != Some(rev.as_str()) || git(&["status", "--porcelain", "--untracked-files=no"]).as_deref() != Some("") {
+                fail(&format!("{}: not a clean checkout of {rev}, the revision the baseline's producer built", checkout.display()));
+            }
+        }
+        // Each dependency module's artifact, from its own package's manifest alone.
+        let mut artifacts: std::collections::HashMap<String, crate::artifact::Hash> = std::collections::HashMap::new();
+        for (package, rev, key) in &packages {
+            let own: std::collections::HashSet<&str> = dependencies.iter()
+                .filter(|m| m.package.as_deref() == Some(package.as_str())).map(|m| m.name.as_str()).collect();
+            log_line(cfg, &format!("Downloading {package} of the baseline {id}..."));
+            let fetched = dc::fetch_artifacts(key, &cache, |m| own.contains(m), true).unwrap_or_else(|e| fail(&e))
+                .unwrap_or_else(|| fail(&format!("the baseline {id} has no build of {package} at {rev}")));
+            artifacts.extend(fetched);
+        }
+        let missing: Vec<&str> = dependencies.iter().map(|m| m.name.as_str()).filter(|m| !artifacts.contains_key(*m)).collect();
+        if !missing.is_empty() {
+            fail(&format!("{} of the workspace's {} dependency modules are not in the baseline {id}, such as {}",
+                missing.len(), dependencies.len(), missing[..missing.len().min(5)].join(", ")));
+        }
+        // Each artifact of its module, built from source over the producer's toolchain set, of the plan's imports in
+        // order, each the toolchain's (Lean core's: the producer's LeapMeta is not this binary's) or an earlier module's
+        // of the set, and of the import closure outside the toolchain that the set gives it.
+        let base = load_set(&self.base);
+        let toolchain: std::collections::HashSet<&str> = base.modules.iter().map(|m| m.header.module.as_str()).collect();
+        let store = cache.join("artifacts");
+        // Each module's import closure outside the toolchain, as the set's positions of its modules.
+        let index: std::collections::HashMap<&str, usize> = dependencies.iter().enumerate().map(|(k, m)| (m.name.as_str(), k)).collect();
+        let mut closures: Vec<Vec<u64>> = Vec::with_capacity(dependencies.len());
+        let mut hashes: Vec<crate::artifact::Hash> = Vec::with_capacity(dependencies.len());
+        let mut modules = Vec::with_capacity(dependencies.len());
+        let refuse = |m: &str, why: String| -> ! { fail(&format!("the baseline {id}: module {m}: {why}")) };
+        for (k, m) in dependencies.iter().enumerate() {
+            let hash = artifacts[m.name.as_str()];
+            let a = crate::artifact::Artifact::map(&crate::artifact::path(&store, &hash), &hash).unwrap_or_else(|e| refuse(&m.name, e));
+            if a.header.module != m.name { refuse(&m.name, format!("an artifact of {}", a.header.module)); }
+            if a.header.origin != crate::artifact::Origin::Built { refuse(&m.name, "an artifact not built from source".into()); }
+            if a.header.base != producer_base { refuse(&m.name, "an artifact over another toolchain set than the producer's".into()); }
+            if !direct_imports_are(&a.header.direct, &m.imports) { refuse(&m.name, "an artifact of other imports than the workspace's source".into()); }
+            let mut closure = vec![0u64; dependencies.len().div_ceil(64)];
+            for d in &a.header.direct {
+                if toolchain.contains(d.module.as_str()) {
+                    if d.module.starts_with("LeapMeta") { refuse(&m.name, format!("it imports {}, which is the producer's own", d.module)); }
+                } else if let Some(&j) = index.get(d.module.as_str()).filter(|&&j| j < k) {
+                    closure[j / 64] |= 1 << (j % 64);
+                    for (w, v) in closure.iter_mut().zip(&closures[j]) { *w |= v; }
+                } else {
+                    refuse(&m.name, format!("it imports {}, which is not before it in the set", d.module));
+                }
+            }
+            let imports = a.manifest().unwrap_or_else(|e| refuse(&m.name, e));
+            if !manifest_is_closure(&imports, &closure, &index, &hashes) {
+                refuse(&m.name, "an artifact of another import closure than the set's".into());
+            }
+            closures.push(closure);
+            hashes.push(hash);
+            modules.push((m.name.clone(), hash));
+        }
+        // Whole, so that a build over the set fetches nothing.
+        crate::build::partial::complete_all(&cache, &hashes).unwrap_or_else(|e| fail(&format!("the baseline {id}: {e}")));
+        let name = baseline_set_name(&base, &hashes);
+        let dir = self.baselines().join(&name);
+        if dir.exists() {
+            check_baseline_set(&dir, &base, &modules).unwrap_or_else(|e| fail(&format!("{}: a damaged baseline set ({e}): remove it", dir.display())));
+        } else {
+            std::fs::create_dir_all(self.baselines()).unwrap_or_else(|e| fail(&format!("{}: {e}", self.baselines().display())));
+            crate::build::deps::DependencySet::write(&dir, &base, &store, &modules, &self.base.join("head.jsonl"), Some(crate::build::deps::Layers::over(&base)))
+                .unwrap_or_else(|e| fail(&e));
+        }
+        let selection = BaselineSelection {
+            producer: id.to_string(),
+            base_key: producer.base_key.clone(),
+            format: crate::artifact::hex(&crate::artifact::toolchain()),
+            toolchain: crate::artifact::hex(&base.key()),
+            packages: packages.iter().map(|(p, _, k)| (p.clone(), crate::artifact::hex(k))).collect(),
+            modules: dependencies.iter().zip(&hashes).map(|(m, h)| (m.name.clone(), m.package.clone().unwrap_or_default(), crate::artifact::hex(h))).collect(),
+            set: name,
+        };
+        write_atomic(&self.baseline_selection(), &serde_json::to_vec(&selection).expect("a baseline selection"))
+            .unwrap_or_else(|e| fail(&format!("{}: {e}", self.baseline_selection().display())));
+        log_line(cfg, &format!("took the baseline {id}: {} dependency modules of {} packages, as the workspace's dependency set", modules.len(), packages.len()));
+        0
+    }
+
+    /// What a baseline's keys are of ([`crate::build::dependency_cache::baseline_key`]): the workspace's git pins, and each
+    /// package of the plan's dependency modules, by name, with its pinned revision and its modules of the plan, each
+    /// with its settings and native fingerprint. Refused when a package is not pinned by git revision.
+    #[allow(clippy::type_complexity)]
+    fn baseline_inputs(&self, plan: &Plan) -> Result<(Vec<(String, String)>, Vec<(String, String, Vec<crate::build::dependency_cache::BaselineModule>)>), String> {
+        let text = std::fs::read_to_string(self.dir.join("lake-manifest.json")).map_err(|e| format!("lake-manifest.json: {e}"))?;
+        let pins = crate::build::dependency_cache::pinned(&text)?;
+        let (rows, verified) = self.available_natives(plan);
+        let natives = plan.native_fingerprints(&rows, &verified);
+        let settings = plan.settings();
+        let dependencies = plan.dependencies();
+        let mut names: Vec<&str> = dependencies.iter().filter_map(|m| m.package.as_deref()).collect();
+        names.sort();
+        names.dedup();
+        let packages = names.into_iter().map(|package| {
+            let (_, rev) = pins.iter().find(|(name, _)| name == package)
+                .ok_or_else(|| format!("the workspace's manifest pins no dependency package `{package}` by git revision, which a baseline holds"))?;
+            let modules = dependencies.iter().filter(|m| m.package.as_deref() == Some(package)).map(|m| crate::build::dependency_cache::BaselineModule {
+                name: m.name.clone(), settings: settings[&m.name].get().to_string(), native: natives.get(&m.name).cloned().unwrap_or_default(),
+            }).collect();
+            Ok((package.to_string(), rev.clone(), modules))
+        }).collect::<Result<_, String>>()?;
+        Ok((pins, packages))
+    }
+
+    /// The packages of the plan's dependency modules, each with its pinned revision and the key of the producer's
+    /// baseline manifest of it ([`Workspace::baseline_inputs`]), by name.
+    fn baseline_packages(&self, plan: &Plan, producer: &crate::build::dependency_cache::Producer) -> Result<Vec<(String, String, crate::artifact::Hash)>, String> {
+        let (pins, packages) = self.baseline_inputs(plan)?;
+        packages.into_iter().map(|(package, rev, modules)| {
+            let key = producer.key(&pins, &package, &rev, &modules)?;
+            Ok((package, rev, key))
+        }).collect()
+    }
+
+    /// `leap cache build-baseline`: the workspace plan's dependency modules alone, built from source with nothing
+    /// downloaded, for `leap cache pack-baseline`: whether one failed.
+    fn build_baseline(&self, cfg: BuildCfg) -> i32 {
+        let mut plan = self.plan(&[], cfg);
+        let dependencies: Vec<String> = plan.dependencies().into_iter().map(|m| m.name.clone()).collect();
+        if dependencies.is_empty() { fail("the workspace imports no dependency module: a baseline has none to build"); }
+        let cfg = BuildCfg { no_cache: true, ..cfg };
+        if self.build(&mut plan, &dependencies, cfg, false) { 1 } else { 0 }
+    }
+
+    /// `leap cache pack-baseline OUT`: the baseline of this binary for the workspace, a manifest per package of the
+    /// plan's dependency modules into `OUT/PACKAGE/LEAN/FORMAT/baselines/KEY.json.zst`
+    /// ([`crate::build::dependency_cache::baseline_key`]) with a pack of exactly those modules' artifacts, which the
+    /// user's cache holds built from source and portable (none of a module whose elaboration read its path, as a build
+    /// at a path of the other length parity verifies), and `OUT/PACKAGE.baseline.json`, what its key is of, from which a
+    /// publisher computes it apart (release/cache-key.py `--baseline`); `OUT/packages.tsv` lists them, `PACKAGE REV KEY`
+    /// (tab-separated) a line. Refused,
+    /// packing nothing, when a module is not so held.
+    fn pack_baseline(&self, out: &Path, cfg: BuildCfg) -> i32 {
+        let plan = self.plan(&[], cfg);
+        let dependencies = plan.dependencies();
+        if dependencies.is_empty() { fail("the workspace imports no dependency module: a baseline has none to pack"); }
+        let (pins, packages) = self.baseline_inputs(&plan).unwrap_or_else(|e| fail(&e));
+        let (rows, verified) = self.available_natives(&plan);
+        let native_keys = plan.native_fingerprints(&rows, &verified);
+        let cache = crate::build::user_cache::UserCache::open();
+        let entries = cached_entries(&cache, &load_set(&self.base), &dependencies, &plan.settings(), &native_keys, &self.dir, true, true, &Default::default())
+            .unwrap_or_else(|| fail("the user's cache lacks a dependency module of the workspace: build them first (`leap cache build-baseline`)"));
+        let portable: std::collections::HashSet<usize> = portable_pack_indices(&dependencies, &entries).into_iter().collect();
+        let nonportable: Vec<&str> = (0..entries.len()).filter(|i| !portable.contains(i)).map(|i| entries[i].0.as_str()).collect();
+        if !nonportable.is_empty() {
+            fail(&format!("{} dependency modules are not portable (their elaboration read their path, or they import one that did), such as {}: \
+                build them again at a path of the other length parity", nonportable.len(), nonportable[..nonportable.len().min(5)].join(", ")));
+        }
+        let root = crate::elab::lean_meta::cache_base_dir().unwrap_or_else(crate::elab::lean_meta::cache_dir);
+        let artifacts: std::collections::HashMap<&str, crate::artifact::Hash> = entries.iter().map(|(name, _, entry)| (name.as_str(), entry.artifact)).collect();
+        for (name, hash) in &artifacts {
+            let a = crate::artifact::Artifact::map(&crate::artifact::path(cache.store(), hash), hash).unwrap_or_else(|e| fail(&format!("module {name}: {e}")));
+            if a.header.origin != crate::artifact::Origin::Built { fail(&format!("module {name}: an artifact not built from source")); }
+        }
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
+        let build_id = env!("LEAP_BUILD_ID");
+        let base = load_set(&self.base).key();
+        let mut listed = String::new();
+        for (package, rev, modules) in &packages {
+            let dir = out.join(package).join(env!("LEAN_VERSION"));
+            let files: Vec<PathBuf> = modules.iter().map(|m| crate::artifact::path(cache.store(), &artifacts[m.name.as_str()])
+                .strip_prefix(&root).expect("the store in the user's cache").to_path_buf()).collect();
+            let (id, _) = crate::build::dependency_cache::write_pack(&root, &files, &dir, threads).unwrap_or_else(|e| fail(&e));
+            let key = crate::build::dependency_cache::baseline_key(build_id, &base, &pins, package, rev, modules);
+            crate::build::dependency_cache::write_baseline(&key, vec![id], &dir).unwrap_or_else(|e| fail(&e));
+            let inputs = serde_json::json!({"package": package, "rev": rev, "pins": pins, "modules": modules});
+            let spec = out.join(format!("{package}.baseline.json"));
+            std::fs::write(&spec, serde_json::to_vec(&inputs).expect("a baseline's inputs")).unwrap_or_else(|e| fail(&format!("{}: {e}", spec.display())));
+            listed.push_str(&format!("{package}\t{rev}\t{}\n", crate::artifact::hex(&key)));
+            println!("packed the baseline of {package} at {rev}: {}", crate::artifact::hex(&key));
+        }
+        let list = out.join("packages.tsv");
+        std::fs::write(&list, listed).unwrap_or_else(|e| fail(&format!("{}: {e}", list.display())));
+        0
+    }
+
+    /// The baseline set the workspace selected ([`BaselineSelection`]), when it selected one, checked against the plan:
+    /// refused, naming what changed, when the plan's dependency modules or their packages, their pinned revisions,
+    /// the toolchain set or the artifact format are not those it was taken for, or its set is not complete.
+    fn baseline_set(&self, plan: &Plan) -> Option<PathBuf> {
+        let path = self.baseline_selection();
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(e) => fail(&format!("{}: {e}", path.display())),
+        };
+        let again = |why: &str| -> ! {
+            fail(&format!("{}: {why}: take the baseline again (`leap cache get --baseline=ID`), or return to the workspace's own \
+                builds of its dependencies (`leap cache get`)", path.display()))
+        };
+        let selection: BaselineSelection = serde_json::from_slice(&bytes).unwrap_or_else(|e| again(&format!("not a baseline selection ({e})")));
+        if selection.format != crate::artifact::hex(&crate::artifact::toolchain()) { again("of another artifact format"); }
+        let base = load_set(&self.base);
+        if selection.toolchain != crate::artifact::hex(&base.key()) { again("over another toolchain set"); }
+        let modules: Vec<(String, String)> = plan.dependencies().iter().map(|m| (m.name.clone(), m.package.clone().unwrap_or_default())).collect();
+        if !modules.iter().map(|(m, p)| (m, p)).eq(selection.modules.iter().map(|(m, p, _)| (m, p))) {
+            again("of other dependency modules than the workspace's");
+        }
+        let producer = crate::build::dependency_cache::Producer { build_id: selection.producer.clone(), base_key: selection.base_key.clone(), core_id: String::new() };
+        let packages: Vec<(String, String)> = self.baseline_packages(plan, &producer).unwrap_or_else(|e| again(&e))
+            .into_iter().map(|(p, _, k)| (p, crate::artifact::hex(&k))).collect();
+        if packages != selection.packages { again("of other revisions of the workspace's dependency packages"); }
+        let artifacts: Vec<(String, crate::artifact::Hash)> = selection.modules.iter()
+            .map(|(m, _, h)| Ok((m.clone(), crate::artifact::of_hex(h).ok().filter(|x| crate::artifact::hex(x) == *h).ok_or(())?)))
+            .collect::<Result<_, ()>>().unwrap_or_else(|()| again("not a baseline selection (an artifact not in hex)"));
+        let hashes: Vec<crate::artifact::Hash> = artifacts.iter().map(|(_, h)| *h).collect();
+        if selection.set != baseline_set_name(&base, &hashes) { again("of a set not of its modules' artifacts"); }
+        let dir = self.baselines().join(&selection.set);
+        check_baseline_set(&dir, &base, &artifacts).unwrap_or_else(|e| again(&format!("its set {} is damaged ({e})", dir.display())));
+        Some(dir)
     }
 
     /// The marker that archives this workspace's builds admitted hold partial artifacts not yet completed
@@ -6981,7 +7328,7 @@ impl Workspace {
         } else {
             self.prior_dep_stand_ins()
         };
-        let hits = cached_prefix(&cache, &load_set(&self.base), &dependencies, &plan.settings(), native_keys, &self.dir, leap_only, true, false, &preferred_stand_ins);
+        let hits = cached_prefix(&cache, &load_set(&self.base), &dependencies, &plan.settings(), native_keys, &self.dir, None, leap_only, true, false, &preferred_stand_ins);
         (hits.into_iter().map(|(_, _, entry, _)| entry.artifact).collect(), dependencies.len())
     }
 
@@ -7341,6 +7688,74 @@ impl Drop for ActiveChildGuard {
             }
         }
     }
+}
+
+/// A workspace's selection of a baseline (`.lake/leap/baseline.json`, [`Workspace::cache_get_baseline`]): the producer
+/// and its toolchain set's key, the artifact format and the toolchain set's key of the binary that took it, the
+/// workspace's dependency packages with the keys of the producer's manifests of them (of their revisions and own pins),
+/// its dependency modules in order with their packages and artifacts, and the set's name under `.lake/leap/baselines`
+/// ([`baseline_set_name`]).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct BaselineSelection {
+    producer: String,
+    base_key: String,
+    format: String,
+    toolchain: String,
+    packages: Vec<(String, String)>,
+    modules: Vec<(String, String, String)>,
+    set: String,
+}
+
+/// The name of the baseline set of the modules of `base`, the toolchain set, then the dependency modules of the artifacts
+/// `hashes` in order (`.lake/leap/baselines/NAME`): BLAKE3 of the artifacts and the set's layers, in lowercase hex.
+fn baseline_set_name(base: &crate::build::deps::DependencySet, hashes: &[crate::artifact::Hash]) -> String {
+    let mut key = blake3::Hasher::new();
+    for hash in base.modules.iter().map(|m| &m.hash).chain(hashes) { key.update(hash); }
+    key.update(crate::build::deps::Layers::over(base).text().as_bytes());
+    key.finalize().to_hex().to_string()
+}
+
+/// Whether `dir` is the baseline set of `base`'s modules and then `modules` (name and artifact, in order), whole: complete,
+/// of those layers and of those modules with those artifacts, each linked in its store.
+fn check_baseline_set(dir: &Path, base: &crate::build::deps::DependencySet, modules: &[(String, crate::artifact::Hash)]) -> Result<(), String> {
+    if !crate::build::deps::DependencySet::is_complete(dir) { return Err("not complete".into()); }
+    let layers = std::fs::read_to_string(dir.join("layers")).map_err(|e| format!("layers: {e}"))?;
+    if layers != crate::build::deps::Layers::over(base).text() { return Err("other layers".into()); }
+    let listed = std::fs::read_to_string(dir.join("modules.txt")).map_err(|e| format!("modules.txt: {e}"))?;
+    let expected: String = base.modules.iter().map(|m| (m.header.module.as_str(), &m.hash))
+        .chain(modules.iter().map(|(m, h)| (m.as_str(), h)))
+        .map(|(m, h)| format!("{m} {}\n", crate::artifact::hex(h))).collect();
+    if listed != expected { return Err("other modules or artifacts".into()); }
+    let store = dir.join("artifacts");
+    let missing = base.modules.iter().map(|m| &m.hash).chain(modules.iter().map(|(_, h)| h))
+        .find(|h| !crate::artifact::path(&store, h).is_file());
+    match missing {
+        Some(h) => Err(format!("no artifact {}", crate::artifact::hex(h))),
+        None => Ok(()),
+    }
+}
+
+/// Whether an artifact's direct imports `direct` are the plan's imports `planned` of its module, in order, repeats
+/// included, each with its flags.
+fn direct_imports_are(direct: &[crate::artifact::DirectImport], planned: &[crate::build::plan::Import]) -> bool {
+    direct.len() == planned.len() && direct.iter().zip(planned).all(|(d, p)| {
+        d.module == p.module && d.public == p.is_exported && d.all == p.import_all && d.meta == p.is_meta
+    })
+}
+
+/// Whether an artifact's manifest `imports` is the import closure `closure` (positions in the set, a bit each, of the
+/// modules `index` names) with each module's artifact of `hashes`, each once, none a stand-in.
+fn manifest_is_closure(imports: &[crate::artifact::Import], closure: &[u64], index: &std::collections::HashMap<&str, usize>,
+    hashes: &[crate::artifact::Hash]) -> bool
+{
+    let mut seen = vec![0u64; closure.len()];
+    for i in imports {
+        let Some(&j) = index.get(i.module.as_str()) else { return false };
+        let (w, bit) = (j / 64, 1u64 << (j % 64));
+        if i.stand_in || closure[w] & bit == 0 || seen[w] & bit != 0 || hashes.get(j) != Some(&i.hash) { return false; }
+        seen[w] |= bit;
+    }
+    seen == closure
 }
 
 /// Packed workspace dependency set directory together with the sparse non-empty diagnostic messages
@@ -8247,7 +8662,7 @@ fn cached_entries(cache: &crate::build::user_cache::UserCache, base: &crate::bui
     workspace: &Path, leap_only: bool, check_stock_oleans: bool,
     preferred_stand_ins: &rustc_hash::FxHashMap<String, crate::artifact::Hash>) -> Option<Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry)>>
 {
-    let entries = cached_prefix(cache, base, modules, settings, native_keys, workspace, leap_only, check_stock_oleans, false, preferred_stand_ins);
+    let entries = cached_prefix(cache, base, modules, settings, native_keys, workspace, None, leap_only, check_stock_oleans, false, preferred_stand_ins);
     (entries.len() == modules.len()).then(|| entries.into_iter().map(|(m, k, e, _)| (m, k, e)).collect())
 }
 
@@ -8295,7 +8710,7 @@ fn optimistic_native_fingerprints(
 fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::build::deps::DependencySet,
     modules: &[&crate::build::plan::Module], settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
     native_keys: &std::collections::HashMap<String, String>,
-    workspace: &Path, leap_only: bool, check_stock_oleans: bool, allow_interface: bool,
+    workspace: &Path, prior_set: Option<&Path>, leap_only: bool, check_stock_oleans: bool, allow_interface: bool,
     preferred_stand_ins: &rustc_hash::FxHashMap<String, crate::artifact::Hash>)
     -> Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry, bool)>
 {
@@ -8307,40 +8722,89 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
     let canon_ws = crate::build::user_cache::canonical_path(workspace);
 
     // Phase 1: read & hash each `.lean` source and canonicalize its path in parallel (dropping source bytes immediately).
+    // For larger prefixes (>= 16 modules), also speculatively read exact-key UserCache candidates in parallel using
+    // prior artifact hashes from `prior_set/modules.txt`; Phase 2 verifies exact keys before accepting any hit.
     let raw_paths: Vec<&Path> = modules.iter().map(|m| m.file.as_path()).collect();
     let canon_paths = crate::build::user_cache::canonicalize_sources(&raw_paths);
-    let mks: Vec<Option<crate::artifact::Hash>> = crate::build::par::map(modules, |m| {
-        let source = std::fs::read(&m.file).ok()?;
-        let mk = crate::build::user_cache::UserCache::module_key_with_natives(
-            &key,
-            &m.name,
-            &source,
-            settings[&m.name].get(),
-            native_keys.get(&m.name).map(String::as_str),
-        );
-        drop(source);
-        Some(mk)
-    });
-    let pre: Vec<Option<(crate::artifact::Hash, PathBuf, PathBuf)>> = mks
-        .into_iter()
-        .zip(canon_paths)
-        .map(|(mk, (norm_src, real_src))| mk.map(|mk| (mk, norm_src, real_src)))
-        .collect();
-
-    // Phase 2: topological index walk to collect candidate entries without reading/hashing `stock_files` or `reads`.
-    let mut hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
+    let base_hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
         base.modules.iter().map(|m| (m.header.module.as_str(), m.hash)).collect();
-    let mut digests: rustc_hash::FxHashMap<&str, crate::build::interface::ModuleDigests> = if allow_interface {
-        base.modules.iter().zip(crate::build::interface::dep_set_digests(base))
-            .map(|(m, d)| (m.header.module.as_str(), d))
-            .collect()
+    let prior_ws_hashes: rustc_hash::FxHashMap<String, crate::artifact::Hash> = if modules.len() >= 16
+        && let Some(set_dir) = prior_set
+    {
+        std::fs::read_to_string(set_dir.join("modules.txt"))
+            .ok()
+            .map(|text| {
+                text.lines()
+                    .filter_map(|line| {
+                        let (name, hex_hash) = line.split_once(' ')?;
+                        if base_hashes.contains_key(name) {
+                            return None;
+                        }
+                        let h = crate::artifact::of_hex(hex_hash).ok()?;
+                        Some((name.to_owned(), h))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
     } else {
         Default::default()
     };
+    let use_spec = !prior_ws_hashes.is_empty();
+    let phase1: Vec<(Option<(crate::artifact::Hash, PathBuf, PathBuf)>, Option<(crate::artifact::Hash, Option<crate::build::user_cache::CandidateEntry>)>)> =
+        crate::build::par::map(&(0..modules.len()).collect::<Vec<_>>(), |&idx| {
+            let m = modules[idx];
+            let Ok(source) = std::fs::read(&m.file) else {
+                return (None, None);
+            };
+            let mk = crate::build::user_cache::UserCache::module_key_with_natives(
+                &key,
+                &m.name,
+                &source,
+                settings[&m.name].get(),
+                native_keys.get(&m.name).map(String::as_str),
+            );
+            drop(source);
+            let (norm_src, real_src) = &canon_paths[idx];
+            let spec = if use_spec {
+                m.imports
+                    .iter()
+                    .map(|i| {
+                        base_hashes
+                            .get(i.module.as_str())
+                            .or_else(|| prior_ws_hashes.get(&i.module))
+                            .copied()
+                    })
+                    .collect::<Option<Vec<_>>>()
+                    .map(|spec_imports| {
+                        let spec_key = crate::build::user_cache::UserCache::key(&mk, &spec_imports);
+                        let reject_stand_in = check_stock_oleans
+                            && native_keys.get(&m.name).is_some_and(|k| k.starts_with("u:"))
+                            && m.olean.is_none();
+                        let pref = (!reject_stand_in)
+                            .then(|| preferred_stand_ins.get(&m.name))
+                            .flatten();
+                        let cand = cache.read_candidate(&spec_key, norm_src, real_src, &canon_ws, leap_only, pref);
+                        (spec_key, cand)
+                    })
+            } else {
+                None
+            };
+            (Some((mk, norm_src.clone(), real_src.clone())), spec)
+        });
+    let mut pre = Vec::with_capacity(modules.len());
+    let mut specs = Vec::with_capacity(modules.len());
+    for (p, s) in phase1 {
+        pre.push(p);
+        specs.push(s);
+    }
+
+    // Phase 2: topological index walk to collect candidate entries without reading/hashing `stock_files` or `reads`.
+    let mut hashes = base_hashes;
+    let mut digests: Option<rustc_hash::FxHashMap<&str, crate::build::interface::ModuleDigests>> = None;
     let mut iface_hit: rustc_hash::FxHashSet<&str> = Default::default();
     let mut candidates: Vec<Option<(crate::artifact::Hash, crate::build::user_cache::CandidateEntry, bool)>> =
         Vec::with_capacity(modules.len());
-    for (m, pre_m) in modules.iter().zip(&pre) {
+    for (idx, ((m, pre_m), spec)) in modules.iter().zip(&pre).zip(specs).enumerate() {
         let Some((mk, norm_src, real_src)) = pre_m else {
             candidates.push(None);
             continue;
@@ -8351,25 +8815,82 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         };
         let exact_key = crate::build::user_cache::UserCache::key(mk, &imports);
         let dep_iface = allow_interface && m.imports.iter().any(|i| iface_hit.contains(i.module.as_str()));
-        let trans_info = if allow_interface {
-            m.imports.iter().map(|i| {
-                let d = digests.get(i.module.as_str()).copied()?;
-                Some((crate::build::interface::ImportEdge { module: &i.module, public: i.is_exported, all: i.import_all, meta: i.is_meta }, d))
-            }).collect::<Option<Vec<_>>>().map(|edges| crate::build::interface::compute_import_and_trans(m.module, edges))
-        } else {
-            None
-        };
         let reject_stand_in = check_stock_oleans
             && native_keys.get(&m.name).is_some_and(|k| k.starts_with("u:"))
             && m.olean.is_none();
         let pref = (!reject_stand_in)
             .then(|| preferred_stand_ins.get(&m.name))
             .flatten();
-        let (cache_key, cand, is_iface) = if !dep_iface
-            && let Some(c) = cache.read_candidate(&exact_key, norm_src, real_src, &canon_ws, leap_only, pref)
-        {
+        let exact_cand = if !dep_iface {
+            match spec {
+                Some((spec_key, cand)) if spec_key == exact_key => cand,
+                _ => cache.read_candidate(&exact_key, norm_src, real_src, &canon_ws, leap_only, pref),
+            }
+        } else {
+            None
+        };
+        let mut trans_info = None;
+        let (cache_key, cand, is_iface) = if let Some(c) = exact_cand {
             (exact_key, c, false)
-        } else if let Some((trace, _)) = trans_info.as_ref() {
+        } else if allow_interface {
+            if digests.is_none() {
+                let mut map: rustc_hash::FxHashMap<&str, crate::build::interface::ModuleDigests> = base
+                    .modules
+                    .iter()
+                    .zip(crate::build::interface::dep_set_digests(base))
+                    .map(|(bm, d)| (bm.header.module.as_str(), d))
+                    .collect();
+                for (prev_m, prev_slot) in modules[..idx].iter().zip(&candidates[..idx]) {
+                    let Some((_, prev_cand, _)) = prev_slot else { continue };
+                    let Some(edges) = prev_m
+                        .imports
+                        .iter()
+                        .map(|i| {
+                            let d = map.get(i.module.as_str()).copied()?;
+                            Some((
+                                crate::build::interface::ImportEdge {
+                                    module: &i.module,
+                                    public: i.is_exported,
+                                    all: i.import_all,
+                                    meta: i.is_meta,
+                                },
+                                d,
+                            ))
+                        })
+                        .collect::<Option<Vec<_>>>()
+                    else {
+                        continue;
+                    };
+                    let (_, trans_d) = crate::build::interface::compute_import_and_trans(prev_m.module, edges);
+                    let self_d = prev_cand
+                        .self_digests
+                        .unwrap_or_else(|| crate::build::interface::SelfDigests::opaque(prev_cand.artifact));
+                    map.insert(&prev_m.name, crate::build::interface::ModuleDigests { self_d, trans_d });
+                }
+                digests = Some(map);
+            }
+            let dmap = digests.as_ref().expect("digests initialized");
+            trans_info = m
+                .imports
+                .iter()
+                .map(|i| {
+                    let d = dmap.get(i.module.as_str()).copied()?;
+                    Some((
+                        crate::build::interface::ImportEdge {
+                            module: &i.module,
+                            public: i.is_exported,
+                            all: i.import_all,
+                            meta: i.is_meta,
+                        },
+                        d,
+                    ))
+                })
+                .collect::<Option<Vec<_>>>()
+                .map(|edges| crate::build::interface::compute_import_and_trans(m.module, edges));
+            let Some((trace, _)) = trans_info.as_ref() else {
+                candidates.push(None);
+                continue;
+            };
             let ik = crate::build::user_cache::UserCache::interface_key(mk, m.module, trace);
             let Some(c) = cache.read_candidate(&ik, norm_src, real_src, &canon_ws, leap_only, pref) else {
                 candidates.push(None);
@@ -8390,9 +8911,29 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         if is_iface {
             iface_hit.insert(&m.name);
         }
-        if allow_interface && let Some((_, trans_d)) = trans_info {
-            let self_d = cand.self_digests.unwrap_or_else(|| crate::build::interface::SelfDigests::opaque(cand.artifact));
-            digests.insert(&m.name, crate::build::interface::ModuleDigests { self_d, trans_d });
+        if allow_interface && let Some(dmap) = digests.as_mut() {
+            let trans_d = trans_info.map(|(_, t)| t).or_else(|| {
+                m.imports
+                    .iter()
+                    .map(|i| {
+                        let d = dmap.get(i.module.as_str()).copied()?;
+                        Some((
+                            crate::build::interface::ImportEdge {
+                                module: &i.module,
+                                public: i.is_exported,
+                                all: i.import_all,
+                                meta: i.is_meta,
+                            },
+                            d,
+                        ))
+                    })
+                    .collect::<Option<Vec<_>>>()
+                    .map(|edges| crate::build::interface::compute_import_and_trans(m.module, edges).1)
+            });
+            if let Some(trans_d) = trans_d {
+                let self_d = cand.self_digests.unwrap_or_else(|| crate::build::interface::SelfDigests::opaque(cand.artifact));
+                dmap.insert(&m.name, crate::build::interface::ModuleDigests { self_d, trans_d });
+            }
         }
         candidates.push(Some((cache_key, cand, is_iface)));
     }
@@ -8463,8 +9004,32 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
             if is_iface {
                 final_iface.insert(&m.name);
             }
-            if allow_interface && let Some(&md) = digests.get(m.name.as_str()) {
-                final_digests.insert(&m.name, md);
+            if allow_interface {
+                if let Some(&md) = digests.as_ref().and_then(|d| d.get(m.name.as_str())) {
+                    final_digests.insert(&m.name, md);
+                } else if let Some(edges) = m
+                    .imports
+                    .iter()
+                    .map(|imp| {
+                        let d = final_digests.get(imp.module.as_str()).copied()?;
+                        Some((
+                            crate::build::interface::ImportEdge {
+                                module: &imp.module,
+                                public: imp.is_exported,
+                                all: imp.import_all,
+                                meta: imp.is_meta,
+                            },
+                            d,
+                        ))
+                    })
+                    .collect::<Option<Vec<_>>>()
+                {
+                    let (_, trans_d) = crate::build::interface::compute_import_and_trans(m.module, edges);
+                    let self_d = e
+                        .self_digests
+                        .unwrap_or_else(|| crate::build::interface::SelfDigests::opaque(e.artifact));
+                    final_digests.insert(&m.name, crate::build::interface::ModuleDigests { self_d, trans_d });
+                }
             }
             entries.push((m.name.clone(), ck, e, is_iface));
             continue;
@@ -9156,11 +9721,15 @@ pub fn lake_options_command(args: &[String]) -> i32 {
 }
 
 /// `leap-elab cache-identity`: what this binary's keys in the release server's cache hash besides a package's own
-/// (`build::dependency_cache::key`), as JSON: its build identity and its toolchain set's key. release/build.sh records them
-/// in a release's metadata.json, from which release/cache-key.py computes an archive's key without running the binary.
+/// (`build::dependency_cache::key`), as JSON: its build identity and its toolchain set's key, and its toolchain set's
+/// Lean core (`build::deps::core_id`). release/build.sh records them in a release's metadata.json, from which
+/// release/cache-key.py computes an archive's key without running the binary; a producer's metadata on the server
+/// (`FORMAT/producers/ID.json`) is them, which `leap cache get --baseline=ID` reads.
 pub fn cache_identity_command() -> i32 {
-    let base = load_set(&toolchain_set()).key();
-    println!("{}", serde_json::json!({"buildId": env!("LEAP_BUILD_ID"), "baseKey": crate::artifact::hex(&base)}));
+    let toolchain = toolchain_set();
+    let base = load_set(&toolchain).key();
+    let core = crate::build::deps::core_id(&toolchain);
+    println!("{}", serde_json::json!({"buildId": env!("LEAP_BUILD_ID"), "baseKey": crate::artifact::hex(&base), "coreId": core}));
     0
 }
 
@@ -10853,7 +11422,8 @@ fn ws_imports_up_to_date(
     }
     if !needed_own.is_empty() {
         let cache = crate::build::user_cache::UserCache::open();
-        let settings = plan.settings();
+        let needed_names: rustc_hash::FxHashSet<&str> = needed_own.iter().map(|m| m.name.as_str()).collect();
+        let settings = plan.settings_for(&needed_names);
         let Some(hits) = cached_artifacts(&cache, &base_set, &needed_own, &settings, native_keys, &ws.dir, false, false, &preferred_stand_ins) else {
             log_reason("user_cache_miss");
             return false;
@@ -11353,6 +11923,29 @@ mod tests {
             ("info", "info: A/B.lean:9:0: f 10\n  (g 10) : Nat".to_owned()),
             ("warning", "warning: A/B.lean:5:0: 'M' has been deprecated: please replace this import by".to_owned()),
         ]);
+    }
+
+    /// A baseline artifact's direct imports are the plan's, in order, repeats and flags included; its manifest is the set's
+    /// closure, each module once with the set's artifact.
+    #[test]
+    fn a_baseline_artifact_is_of_the_workspace_imports_and_the_set_closure() {
+        use crate::artifact::{DirectImport, Import};
+        let direct = |m: &str, public| DirectImport { module: m.into(), public, all: false, meta: false };
+        let planned = |m: &str, is_exported| crate::build::plan::Import { module: m.into(), import_all: false, is_exported, is_meta: false };
+        assert!(super::direct_imports_are(&[direct("Init", false), direct("Base", true)], &[planned("Init", false), planned("Base", true)]));
+        assert!(!super::direct_imports_are(&[direct("Base", true), direct("Init", false)], &[planned("Init", false), planned("Base", true)]));
+        assert!(!super::direct_imports_are(&[direct("Base", false)], &[planned("Base", true)]));
+        assert!(!super::direct_imports_are(&[direct("Base", true), direct("Base", true)], &[planned("Base", true)]));
+        let index: std::collections::HashMap<&str, usize> = [("Base", 0), ("Dep.Basic", 1)].into();
+        let hashes = [[1u8; 32], [2u8; 32]];
+        let import = |m: &str, h: u8| Import { module: m.into(), hash: [h; 32], stand_in: false };
+        let both = [0b11u64];
+        assert!(super::manifest_is_closure(&[import("Base", 1), import("Dep.Basic", 2)], &both, &index, &hashes));
+        assert!(!super::manifest_is_closure(&[import("Base", 1), import("Base", 1)], &both, &index, &hashes), "a module twice");
+        assert!(!super::manifest_is_closure(&[import("Base", 1)], &both, &index, &hashes), "a module missing");
+        assert!(!super::manifest_is_closure(&[import("Base", 1), import("Dep.Basic", 3)], &both, &index, &hashes), "another artifact");
+        assert!(!super::manifest_is_closure(&[Import { stand_in: true, ..import("Base", 1) }], &[0b1], &index, &hashes), "a stand-in");
+        assert!(!super::manifest_is_closure(&[import("Other", 1)], &[0b1], &index, &hashes), "a module not in the set");
     }
 
     #[test]
