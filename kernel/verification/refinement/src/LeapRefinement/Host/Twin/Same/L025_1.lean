@@ -7,6 +7,7 @@ public import LeapRefinement.Host.SameHistoriesCongr
 public import LeapRefinement.Host.Twin.Same.L001_3
 public import LeapRefinement.Host.Twin.Same.L002_4
 public import LeapRefinement.Host.Twin.Same.L003_6
+public import LeapRefinement.Host.Twin.Same.L003_7
 public import LeapRefinement.Host.Twin.Same.L005_0
 public import LeapRefinement.Host.Twin.Same.L005_4
 public import LeapRefinement.Host.Twin.Same.L006_2

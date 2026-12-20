@@ -833,19 +833,12 @@ private theorem refresh_context_env_views {self out : parse.Input} {force : Bool
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   split at h
-  · obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
+  · iterate 6 obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h; exact ⟨rfl, rfl⟩
-  · obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
+  · iterate 2 obtain ⟨_, _, h⟩ := bind_eq_ok h
     split at h
     · cases Result.ok_injective h; exact ⟨rfl, rfl⟩
-    · obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
+    · iterate 6 obtain ⟨_, _, h⟩ := bind_eq_ok h
       cases Result.ok_injective h; exact ⟨rfl, rfl⟩
 
 private theorem writeViewName_replay {α : Type} {src : parse.Input} {original copy : U32}

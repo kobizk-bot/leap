@@ -245,9 +245,15 @@ pub struct MetaHost<C: Core> {
     simproc_bases_cache: Option<(Obj, Obj, env::BuiltStateStamp, Vec<(usize, Option<usize>)>, std::rc::Rc<Vec<(Obj<lean_rt::views::Name>, Obj<lean_rt::views::MetaSimpSimprocs>)>>)>,
     /// Lean tactics run, numbering the prefixes of their fresh names.
     runs: usize,
+    /// Disjoint run counter for read-only diagnostic/linter frames so sync vs deferred timing cannot shift `runs`.
+    diagnostic_runs: usize,
+    /// Nesting depth of read-only diagnostic/linter frames (inherited by tasks they spawn).
+    in_diagnostic_run: usize,
     /// The engine's universe metavariable count when each Lean run started, for the order of the metavariables the
     /// run names (`LMVarOrder`).
     run_lmvar_counts: Vec<u32>,
+    /// The engine's universe metavariable count when each diagnostic/linter Lean run started (`LMVarOrder`).
+    diagnostic_run_lmvar_counts: Vec<u32>,
     /// The images the interpreter's objects live in.
     im: Images,
     /// `Simp.mainCore` calls on the native simp, and those that ran from IR by reason.
@@ -458,6 +464,7 @@ struct TaskCalls<C: Core> {
     tasks: Vec<Option<TaskMark>>,
     const_inits: Vec<Option<crate::meta::ImportMark>>,
     core_depth: u32,
+    in_diagnostic_run: usize,
     simp_runs: Vec<simp::ActiveRun>,
     parsing: parser::Parsing<C>,
     core_state: Option<Obj<lean_rt::view::StRef<lean_rt::views::CoreState>>>,
@@ -506,6 +513,7 @@ impl<C: Core> TaskContext<C> {
                 tasks: Vec::new(),
                 const_inits: Vec::new(),
                 core_depth: h.core_depth,
+                in_diagnostic_run: h.in_diagnostic_run,
                 simp_runs: Vec::new(),
                 parsing: Default::default(),
                 core_state: None,
@@ -575,7 +583,7 @@ impl<C: Core> TaskContext<C> {
         let h = &mut rt.host;
         let c = &mut self.calls;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut h.$f, &mut c.$f);)* } }
-        fields!(tasks, const_inits, core_depth, simp_runs, parsing, info_conv, realizing, command, command_aux, adds_native, eval_envs,
+        fields!(tasks, const_inits, core_depth, in_diagnostic_run, simp_runs, parsing, info_conv, realizing, command, command_aux, adds_native, eval_envs,
             eval_envs_held, term_states, unfold_failure, fresh_marks, message_scope, forward_depth, formatting_message, reserved_in_format,
             unfold_reducible_caches);
         // Native code holds the cell; the task's Lean caller is its value.
@@ -2474,7 +2482,10 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         simp_closest_cache: FxHashMap::default(),
         simproc_bases_cache: None,
         runs: 0,
+        diagnostic_runs: 0,
+        in_diagnostic_run: 0,
         run_lmvar_counts: Vec::new(),
+        diagnostic_run_lmvar_counts: Vec::new(),
         im: Images::new(Vec::new()),
         simp_counts: simp::Counts::default(),
         simp_runs: Vec::new(),
@@ -4704,7 +4715,10 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     }
     let rt = &mut meta.rt;
     rt.host.runs = 0;
+    rt.host.diagnostic_runs = 0;
+    rt.host.in_diagnostic_run = 0;
     rt.host.run_lmvar_counts.clear();
+    rt.host.diagnostic_run_lmvar_counts.clear();
     rt.host.info_epoch = 0;
     rt.host.frozen_mctxs.clear();
     rt.host.reducible_target_cache = None;
@@ -4764,7 +4778,10 @@ pub fn begin_stand_in_module<C: Core>(
     };
     let rt = &mut meta.rt;
     rt.host.runs = 0;
+    rt.host.diagnostic_runs = 0;
+    rt.host.in_diagnostic_run = 0;
     rt.host.run_lmvar_counts.clear();
+    rt.host.diagnostic_run_lmvar_counts.clear();
     rt.host.info_epoch = 0;
     rt.host.frozen_mctxs.clear();
     rt.host.reducible_target_cache = None;
@@ -6523,6 +6540,18 @@ pub fn take_compile_instructions() -> CompileInstructions {
 pub fn in_file_build() -> bool {
     file_build()
 }
+/// Run a read-only diagnostic/linter closure in the disjoint `diagnostic_runs` ID space so its Lean frames
+/// (and any tasks they spawn) never shift elaboration `rt.host.runs`.
+pub(in crate::elab::lean_meta) fn with_diagnostic_run<C: Core, T>(
+    rt: &mut Rt<MetaHost<C>>,
+    f: impl FnOnce(&mut Rt<MetaHost<C>>) -> T,
+) -> T {
+    rt.host.in_diagnostic_run += 1;
+    let out = f(rt);
+    rt.host.in_diagnostic_run -= 1;
+    out
+}
+
 fn file_build() -> bool {
     IMPORTS.with(|i| i.borrow().is_some())
 }
@@ -7215,6 +7244,12 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Whether the Lean meta runtime currently has pending cooperative tasks (which may have been spawned at
+    /// elaboration depth 0 and must not be forced in a timing-dependent order across deferred linting).
+    pub(crate) fn has_pending_lean_tasks(&self) -> bool {
+        Meta::<C>::enter_alone().is_some_and(|m| m.rt.tasks.has_pending())
+    }
+
     /// Run stock's command linters on the info trees collected by the file frontend.
     pub(crate) fn lean_meta_frontend_linters(&mut self, stx: &crate::syntax::Syntax) -> R<()> {
         let r = self.with_command_aux_names(|me| me.lean_meta_frontend_linters_with_trees_inner(stx, false)).map(|_| ());
@@ -7301,7 +7336,7 @@ impl<C: Core> Elab<C> {
         prepared: PreparedFrontendLinters,
     ) -> R<()> {
         self.with_command_aux_names(|me| {
-            me.run_prepared_frontend_linters(prepared.stx, prepared.trees, prepared.lazy, false, true)
+            me.run_prepared_frontend_linters(prepared.stx, prepared.trees, prepared.lazy, false, false)
         })
     }
 
@@ -7318,9 +7353,11 @@ impl<C: Core> Elab<C> {
             let prof_linters = meta.rt.profile.is_some() || meta.rt.categories.is_some();
             let timing = prof_linters.then(|| (crate::instr::count(), std::time::Instant::now()));
             let outer = (!use_existing_lint_realized).then(|| meta.rt.elab().begin_lint_realized());
+            meta.rt.host.in_diagnostic_run += 1;
             let r = meta.run_lean_command_impl(crate::meta::Ctx(0), stx.clone(), |rt, spec| {
                 lean_rt::calls::run_frontend_linters(rt, spec, stx.clone(), array.clone(), lazy.clone(), lean_rt::typed::Erased)
             });
+            meta.rt.host.in_diagnostic_run -= 1;
             if let Some(outer) = outer {
                 meta.rt.elab().end_lint_realized(outer);
             }
@@ -8307,10 +8344,10 @@ impl<C: Core> Elab<C> {
         let lctx = self.m.lctx();
         let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("exponent warnings require the Lean meta layer"))?;
         let rt = &mut meta.rt;
-        let result = refused.into_iter().try_for_each(|n| {
+        let result = with_diagnostic_run(rt, |rt| refused.into_iter().try_for_each(|n| {
             let n = Obj::<lean_rt::view::Nat>::of_big(num_bigint::BigInt::from(n));
             messages::run_frame(rt, &reference, lctx, &[], |rt, spec| lean_rt::calls::native_exponent_warning(rt, spec, n, lean_rt::typed::Erased)).map(drop)
-        });
+        }));
         drop(meta);
         result
     }
@@ -8332,7 +8369,7 @@ impl<C: Core> Elab<C> {
     /// Format the texts of the command's messages that have none yet (`messages::render_texts`).
     pub(crate) fn render_message_texts(&mut self) {
         if let Some(mut meta) = Meta::enter(self) {
-            messages::render_texts(&mut meta.rt);
+            with_diagnostic_run(&mut meta.rt, messages::render_texts);
         }
     }
 
@@ -8370,13 +8407,13 @@ impl<C: Core> Elab<C> {
         let result = (|| {
             if let Some(data) = boundary::observed_structure(rt, &msg).map_err(crate::meta::Ex::trap)? {
                 let lean = data.data(rt).map_err(crate::meta::Ex::trap)?;
-                messages::logging(rt, &data, |rt| messages::run_frame(rt, reference, lctx, &[], |rt, spec| {
+                with_diagnostic_run(rt, |rt| messages::logging(rt, &data, |rt| messages::run_frame(rt, reference, lctx, &[], |rt, spec| {
                     let linter = match linter {
                         Some(n) => Obj::some(syntax::lean_name_owned(&mut rt.host, n)),
                         None => Obj::none(),
                     };
                     lean_rt::calls::native_structured_message(rt, spec, Obj::<lean_rt::view::Nat>::small(severity as usize), linter, lean, lean_rt::typed::Erased)
-                }))?;
+                })))?;
             } else {
                 let logged = (|| {
                     let opts = options::caller(rt)?;

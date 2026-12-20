@@ -91,6 +91,7 @@ theorem quotient_primitive_frame {cfg : limits.Config} {inp out : parse.Input} {
         | inl p =>
           clear guardEq
           obtain ⟨terms, eqName⟩ := p
+          obtain ⟨_, -, call⟩ := bind_eq_ok call
           obtain ⟨⟨takenTerms, defaultTerms⟩, -, call⟩ := bind_eq_ok call
           obtain ⟨store, -, call⟩ := bind_eq_ok call
           obtain ⟨levelParams, -, call⟩ := bind_eq_ok call

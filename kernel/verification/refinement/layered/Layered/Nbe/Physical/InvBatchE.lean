@@ -2030,6 +2030,12 @@ theorem Inv.of_absent_arguments {W G Δ} {en en' : nbe.Engine} {n : U32} {mask :
     (hinv : Inv W G Δ en) (h : nbe.Engine.absent_arguments en n = ok (mask, en')) :
     en' = en ∧ ∀ i < 64, mask.val.testBit i = true → AbsentArg W n i := by
   unfold nbe.Engine.absent_arguments at h
+  obtain ⟨hidden, _, h⟩ := bind_eq_ok h
+  by_cases hide : hidden = true
+  · simp only [hide, ↓reduceIte] at h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨rfl, fun i _ htb => by simp at htb⟩
+  simp only [hide] at h
   obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
   simp only [hvw, bind_ok] at h
   obtain ⟨r, hr, h⟩ := bind_eq_ok h

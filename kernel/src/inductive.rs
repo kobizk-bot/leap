@@ -501,6 +501,9 @@ fn expose_head(ck: &mut Checker<'_>, e: Expr) -> Option<Expr> {
         }
         crate::term::NodeView::Let(_, value, body) => (t.subst(body, value), &args[..]),
         crate::term::NodeView::Const(n, empty) => {
+            if ck.en.context.is_opaque_def(n) {
+                return None;
+            }
             let d = ck.en.env.decls().get(&n)?;
             let Kind::Definition { value, .. } = d.kind else {
                 return None;
@@ -570,6 +573,9 @@ impl Gadgets {
             let Kind::Definition { value, .. } = d.kind else {
                 return None;
             };
+            if context.is_opaque_def(n) {
+                return None;
+            }
             if d.unsafe_ || d.partial || d.params.len() != 1 {
                 return None;
             }

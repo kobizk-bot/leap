@@ -7,7 +7,7 @@ under `perf stat`: exit, output, pass, instructions), and for the files stock pa
 by stock (stock's reference for the module: stock writes no .olean for a file with errors, and only our messages and
 status are read) and stock's exports of Init, Std, Lean and those headers. They depend on the toolchain, the pinned
 tests and the exporter (PREP/key.json), not on the commit; run it under shared-write. `run.py exports STAGE` makes only
-the exports again, from the headers already in PREP, into STAGE (a remote-run job; what `land` runs when the export
+the exports again, from the headers already in PREP, into STAGE (a lane-run job; what `land` runs when the export
 identity changes, before it takes the write lock), and `run.py exchange STAGE` puts them in PREP's place (under it).
 
 `run.py build OUT K/N [PILE/NAME.lean...]` builds shard K of N of those files (of the files named, if any) with this
@@ -574,7 +574,7 @@ def target_rel(t):
 
 
 def save_result(checkpoints, i, row):
-    # remote-run copies immutable numeric directories. The staging name stays outside its filter.
+    # lane-run copies immutable numeric directories. The staging name stays outside its filter.
     dest = checkpoints / str(i)
     stage = checkpoints / 'pending'
     stage.mkdir(exist_ok=True)
@@ -595,13 +595,13 @@ def build(out, shard, shards, files):
     checkpoints = Path(checkpoint_env) if checkpoint_env else None
     results = checkpoint_rows(checkpoints, len(targets)) if checkpoints else {}
     if checkpoints:
-        # The store's key, the shard's targets, after which remote-run copies the store back (follow.py); a run's
+        # The store's key, the shard's targets, after which lane-run copies the store back (follow.py); a run's
         # store is its own (daily.sh's OUT/checkpoints-K), so it holds no checkpoints of other targets.
         checkpoints.mkdir(parents=True, exist_ok=True)
         (checkpoints / 'key').write_text(hashlib.sha256(json.dumps(targets).encode()).hexdigest() + '\n')
     if results:
         print(f'Resuming shard {shard} with {len(results)} of {len(targets)} tests checkpointed', flush=True)
-    # Daily jobs use a temporary directory so remote-run only transfers completed rows.
+    # Daily jobs use a temporary directory so lane-run only transfers completed rows.
     temp = tempfile.TemporaryDirectory(dir=checkpoints.parent) if checkpoints else None
     work = Path(temp.name) if temp else out / f'work-{shard}'
     if not temp:
@@ -646,7 +646,7 @@ def build_shard(work, targets, checkpoints, results):
     (src / 'lakefile.toml').write_text(lakefile())
     env = dict(os.environ, LEAN_PATH=f'{phb}:{LIB}', PATH=f'{TOOLCHAIN / "bin"}:{os.environ["PATH"]}',
                LEAP_LEAN_PATH=f'{phb}:{LIB}:{ROOT / "leap/lean-meta/.lake/build/lib/lean"}')
-    # LEAP_BUILD_CHECKPOINTS is the shard's own result store (remote-run's), not a dependency run's: a build that sees
+    # LEAP_BUILD_CHECKPOINTS is the shard's own result store (lane-run's), not a dependency run's: a build that sees
     # it runs as one of a dependency run's lanes.
     env.pop('LEAP_BUILD_CHECKPOINTS', None)
 

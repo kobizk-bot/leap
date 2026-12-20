@@ -27,7 +27,7 @@ namespace Layered.Check
 /-- A checker over a fresh engine starts at binder depth `0`. -/
 theorem with_safety_d {cfg : limits.Config} {t : term.Terms} {ev : env.Environment} {s : nbe.Store} {params : alloc.vec.Vec U32}
     {unsafe_ : Bool} {ck : check.Checker}
-    (h : check.Checker.with_safety cfg t ev synthetic.Context.LIVE s params unsafe_ = Result.ok ck) : ck.en.d = 0#u32 := by
+    {ctx : synthetic.Context} (h : check.Checker.with_safety cfg t ev ctx s params unsafe_ = Result.ok ck) : ck.en.d = 0#u32 := by
   unfold check.Checker.with_safety at h
   obtain ⟨store1, -, h0⟩ := bind_eq_ok h
   obtain ⟨en, hnew, h0⟩ := bind_eq_ok h0
@@ -36,7 +36,7 @@ theorem with_safety_d {cfg : limits.Config} {t : term.Terms} {ev : env.Environme
 
 /-- The checker of a query pass starts at binder depth `0`. -/
 theorem QueryChecker.d {ev : env.Environment} {params : alloc.vec.Vec U32} {t : term.Terms} {s : nbe.Store}
-    {ck : check.Checker} (hq : QueryChecker ev params t s ck) : ck.en.d = 0#u32 := by
+    {ck : check.Checker} {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)} (hq : QueryChecker mask ev params t s ck) : ck.en.d = 0#u32 := by
   obtain ⟨_, v, ck0, -, hck, rfl⟩ := hq
   unfold check.Checker.new at hck
   exact (with_safety_d hck :)
@@ -49,11 +49,11 @@ theorem whnf_zero_of_reduce {g : GenContextC} {rows : U32 → Option env.Decl}
     {G' G'' : Ghost} {Δ : Ctx}
     (hd0 : ck.en.d = 0#u32)
     (hlv : parse.query.check_levels ck' w = Result.ok (.Ok ()))
-    (ht : ck.en.t = t) (henv : ck.en.env = ev) (hctx : ck.en.context = synthetic.Context.LIVE)
+    (ht : ck.en.t = t) (henv : ck.en.env = ev) {ctx : synthetic.Context} (hctx : ck.en.context = ctx)
     (hkn : ck.en.known = kn) (hpar : Δ.params = params.val)
     (hqp : QuotePost rows G' Δ ck.en ck'.en G'')
     (hmot : ∀ g, ReduceMotive g ck'.en G'' Δ ck.en.d.val e w) :
-    ck'.en.env = ev ∧ ck'.en.context = synthetic.Context.LIVE ∧ ck'.en.known = kn ∧
+    ck'.en.env = ev ∧ ck'.en.context = ctx ∧ ck'.en.known = kn ∧
     TermArenasExtend t.scope ck'.en.t.scope ∧ ArenaExtends t.u.levels ck'.en.t.u.levels ∧
     StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ LevelArenaWF ck'.en.t.u.levels ∧ InstOK ck'.en.t ∧
     ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
@@ -106,11 +106,11 @@ theorem infer_zero_of_infer {g : GenContextC} {rows : U32 → Option env.Decl}
     {G' G'' : Ghost} {Δ : Ctx}
     (hd0 : ck.en.d = 0#u32)
     (hlv : parse.query.check_levels ck' w = Result.ok (.Ok ()))
-    (ht : ck.en.t = t) (henv : ck.en.env = ev) (hctx : ck.en.context = synthetic.Context.LIVE)
+    (ht : ck.en.t = t) (henv : ck.en.env = ev) {ctx : synthetic.Context} (hctx : ck.en.context = ctx)
     (hkn : ck.en.known = kn) (hloc : ck.en.locals.val = []) (hpar : Δ.params = params.val)
     (hqp : QuotePost rows G' Δ ck.en ck'.en G'') (hlocs : ck'.en.locals = ck.en.locals)
     (hmot : ∀ g, InferMotive g ck'.en G'' Δ ck.en.d.val e w) :
-    ck'.en.env = ev ∧ ck'.en.context = synthetic.Context.LIVE ∧ ck'.en.known = kn ∧
+    ck'.en.env = ev ∧ ck'.en.context = ctx ∧ ck'.en.known = kn ∧
     TermArenasExtend t.scope ck'.en.t.scope ∧ ArenaExtends t.u.levels ck'.en.t.u.levels ∧
     StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ LevelArenaWF ck'.en.t.u.levels ∧ InstOK ck'.en.t ∧
     ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
@@ -179,13 +179,13 @@ theorem whnf_pos_of_reduce {g : GenContextC} {rows : U32 → Option env.Decl}
     (hlv : parse.query.check_levels ck2 w0 = Result.ok (.Ok ()))
     (hbind' : check.Checker.bind ck2 (alloc.vec.Vec.deref ls) w0 true = Result.ok (w, ck'))
     (hinv : Inv (engineWorld ck.en) G' Δ ck.en) (ho : OuterOK rows ck.en)
-    (ht : ck.en.t = t) (henv : ck.en.env = ev) (hctx : ck.en.context = synthetic.Context.LIVE)
+    (ht : ck.en.t = t) (henv : ck.en.env = ev) {ctx : synthetic.Context} (hctx : ck.en.context = ctx)
     (hkn : ck.en.known = kn) (hloc : ck.en.locals.val = []) (hpar : Δ.params = params.val)
     (hev : e.val < termLen t.scope)
     (hqp2 : QuotePost rows G' Δ ck1.en ck2.en G'') (hlocs2 : ck2.en.locals = ck1.en.locals)
     (hwl : w0.val < termLen ck2.en.t.scope)
     (hmot : ∀ g, ReduceMotive g ck2.en G'' Δ ck1.en.d.val r w0) :
-    ck'.en.env = ev ∧ ck'.en.context = synthetic.Context.LIVE ∧ ck'.en.known = kn ∧
+    ck'.en.env = ev ∧ ck'.en.context = ctx ∧ ck'.en.known = kn ∧
     TermArenasExtend t.scope ck'.en.t.scope ∧ ArenaExtends t.u.levels ck'.en.t.u.levels ∧
     StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ LevelArenaWF ck'.en.t.u.levels ∧ InstOK ck'.en.t ∧
     ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
@@ -359,14 +359,14 @@ theorem infer_pos_of_infer {g : GenContextC} {rows : U32 → Option env.Decl}
     (hlv : parse.query.check_levels ck2 w0 = Result.ok (.Ok ()))
     (hbind' : check.Checker.bind ck2 (alloc.vec.Vec.deref ls) w0 false = Result.ok (w, ck'))
     (hinv : Inv (engineWorld ck.en) G' Δ ck.en) (ho : OuterOK rows ck.en)
-    (ht : ck.en.t = t) (henv : ck.en.env = ev) (hctx : ck.en.context = synthetic.Context.LIVE)
+    (ht : ck.en.t = t) (henv : ck.en.env = ev) {ctx : synthetic.Context} (hctx : ck.en.context = ctx)
     (hkn : ck.en.known = kn) (hloc : ck.en.locals.val = []) (hpar : Δ.params = params.val)
     (hev : e.val < termLen t.scope)
     (hqp2 : QuotePost rows G' Δ ck1.en ck2.en G'') (hlocs2 : ck2.en.locals = ck1.en.locals)
     (hwl : w0.val < termLen ck2.en.t.scope)
     (hmot : ∀ g, InferMotive g ck2.en G'' Δ ck1.en.d.val r w0)
     (avoids : ∀ i, Avoids (engineWorld ck1.en) r i) :
-    ck'.en.env = ev ∧ ck'.en.context = synthetic.Context.LIVE ∧ ck'.en.known = kn ∧
+    ck'.en.env = ev ∧ ck'.en.context = ctx ∧ ck'.en.known = kn ∧
     TermArenasExtend t.scope ck'.en.t.scope ∧ ArenaExtends t.u.levels ck'.en.t.u.levels ∧
     StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ LevelArenaWF ck'.en.t.u.levels ∧ InstOK ck'.en.t ∧
     ∃ Δfin : Ctx, ∀ (L : LogicalWorld),

@@ -45,8 +45,9 @@ def Args : Call → Type 1
   | .session c => ULift (SessionArgs c)
   | .newRoot _ => PUnit
   | .nameNativeModule _ _ nm => ULift (Subtype (fun _ : parse.Input => nm.toUTF8.size ≤ Usize.max))
-  | .enterRootView _ _ nm imports mask => ULift (Subtype (fun _ : parse.Input =>
-      nm.toUTF8.size ≤ Usize.max ∧ imports.length ≤ Usize.max ∧ mask.length ≤ Usize.max))
+  | .registerUnexposedDefs _ _ names => ULift (Subtype (fun _ : parse.Input => names.length ≤ Usize.max))
+  | .enterRootView _ _ nm imports mask _ exposed => ULift (Subtype (fun _ : parse.Input =>
+      nm.toUTF8.size ≤ Usize.max ∧ imports.length ≤ Usize.max ∧ mask.length ≤ Usize.max ∧ exposed.length ≤ Usize.max))
   | .beginModuleArtifact _ arg => ULift (parse.Input × Subtype arg.AtABI)
   | .commitModuleArtifact _ _ arg _ => ULift (parse.Input × parse.artifact.ModuleCheckpoint × Subtype arg.AtABI)
   | .rollbackModuleArtifact .. => ULift (parse.Input × parse.artifact.ModuleCheckpoint)
@@ -73,7 +74,7 @@ def Writeback : (c : Call) → Args c → CallReturn c → Type
   | .loadBootstrapMapped .., _, _ | .loadBootstrapMappedRoot .., _, _ => core.result.Result parse.Input IoError
   | .freeze _, _, _ => core.result.Result (alloc.sync.Arc snapshot.thaw.Frozen) (IoError × parse.Input)
   | .checkerPool _, _, _ | .cloneCheckers _, _, _ => parse.checkers.Checkers
-  | .newRoot _, _, _ | .nameNativeModule .., _, _ | .enterRootView .., _, _ | .rollbackModuleArtifact .., _, _
+  | .newRoot _, _, _ | .nameNativeModule .., _, _ | .registerUnexposedDefs .., _, _ | .enterRootView .., _, _ | .rollbackModuleArtifact .., _, _
   | .thaw .., _, _ | .bindCheckers .., _, _ => parse.Input
 
 /-- Process-log ABI bundle for the multi-process kernel interface (`HostState`, `Drop`, `Call`,
@@ -88,7 +89,8 @@ noncomputable def entryCode (c : Call) (args : Args c) : EntryCode (Entry.abi (A
   | session c => exact ⟨(sessionEntryCode c args.down).Output, (sessionEntryCode c args.down).body, (sessionEntryCode c args.down).pack⟩
   | newRoot threads => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.Input.new_root threads) (Leap.Host.Generated.Body.Kernel.parse.Input.new_root.recovers threads)).body, fun p => p.2⟩
   | nameNativeModule _ idx nm => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.name_native_module args.down.val idx (stringToStr nm args.down.property)) (Leap.Host.Generated.Body.Kernel.parse.views.Input.name_native_module.recovers args.down.val idx (stringToStr nm args.down.property))).body, fun p => (p.1, p.2)⟩
-  | enterRootView _ idx nm imports mask => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.enter_root_view args.down.val idx (stringToStr nm args.down.property.1) (abiSlice imports args.down.property.2.1) (abiSlice mask args.down.property.2.2)) (Leap.Host.Generated.Body.Kernel.parse.views.Input.enter_root_view.recovers args.down.val idx (stringToStr nm args.down.property.1) (abiSlice imports args.down.property.2.1) (abiSlice mask args.down.property.2.2))).body, fun p => (p.1, p.2)⟩
+  | registerUnexposedDefs _ idx names => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.register_unexposed_defs args.down.val idx (abiSlice names args.down.property)) (Leap.Host.Generated.Body.Kernel.parse.views.Input.register_unexposed_defs.recovers args.down.val idx (abiSlice names args.down.property))).body, fun p => (p.1, p.2)⟩
+  | enterRootView _ idx nm imports mask exposeAll exposed => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.views.Input.enter_root_view args.down.val idx (stringToStr nm args.down.property.1) (abiSlice imports args.down.property.2.1) (abiSlice mask args.down.property.2.2.1) exposeAll (abiSlice exposed args.down.property.2.2.2)) (Leap.Host.Generated.Body.Kernel.parse.views.Input.enter_root_view.recovers args.down.val idx (stringToStr nm args.down.property.1) (abiSlice imports args.down.property.2.1) (abiSlice mask args.down.property.2.2.1) exposeAll (abiSlice exposed args.down.property.2.2.2))).body, fun p => (p.1, p.2)⟩
   | beginModuleArtifact _ _ => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.artifact.Input.begin_module_artifact args.down.1 args.down.2.val) (Leap.Host.Generated.Body.Kernel.parse.artifact.Input.begin_module_artifact.recovers args.down.1 args.down.2.val)).body, fun p => (p.2.2, p.2.1)⟩
   | commitModuleArtifact _ _ _ prov => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.artifact.io.Input.commit_module_artifact args.down.1 args.down.2.1 args.down.2.2.val (abiProvenance prov)) (Leap.Host.Generated.Body.Kernel.parse.artifact.io.Input.commit_module_artifact.recovers args.down.1 args.down.2.1 args.down.2.2.val (abiProvenance prov))).body, fun p => (p.2.2, p.2.1)⟩
   | rollbackModuleArtifact _ _ => exact ⟨_, (BodyImplementation.mk (Leap.Host.Generated.Body.Kernel.parse.artifact.Input.rollback_module_artifact args.down.1 args.down.2) (Leap.Host.Generated.Body.Kernel.parse.artifact.Input.rollback_module_artifact.recovers args.down.1 args.down.2)).body, fun p => (p.1, p.2)⟩
@@ -125,6 +127,7 @@ def argsAt (st : HostState) : (c : Call) → Args c → Prop
   | .session c, args => sessionArgsAt st c = some args.down
   | .newRoot _, _ => True
   | .nameNativeModule i .., args => st.inputs i = some args.down.val
+  | .registerUnexposedDefs i .., args => st.inputs i = some args.down.val
   | .enterRootView i .., args => st.inputs i = some args.down.val
   | .beginModuleArtifact i _, args => st.inputs i = some args.down.1
   | .importModuleArtifact i .., args => st.inputs i = some args.down.1
@@ -182,6 +185,7 @@ noncomputable def leaveState (st : HostState) (c : Call) (args : Args c) (ret : 
   | .newRoot _, _, ret, inp' => if ret = st.nextInputId then some (st.allocInput inp') else none
   | .thaw .., _, ret, inp' => if ret = st.nextInputId then some (st.allocInput inp') else none
   | .nameNativeModule iid .., _, _, inp' => some (st.updateInput iid inp')
+  | .registerUnexposedDefs iid .., _, _, inp' => some (st.updateInput iid inp')
   | .enterRootView iid .., _, _, inp' => some (st.updateInput iid inp')
   | .beginModuleArtifact iid _, _, ret, (inp', raw) =>
       match ret, raw with
