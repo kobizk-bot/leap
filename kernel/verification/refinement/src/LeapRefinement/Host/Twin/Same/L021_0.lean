@@ -4,6 +4,14 @@ module
 public import LeapRefinement.Host.Twin.Bodies.L021_0
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
+public import LeapRefinement.Host.Twin.Same.L001_0
+public import LeapRefinement.Host.Twin.Same.L001_1
+public import LeapRefinement.Host.Twin.Same.L002_2
+public import LeapRefinement.Host.Twin.Same.L003_3
+public import LeapRefinement.Host.Twin.Same.L004_6
+public import LeapRefinement.Host.Twin.Same.L005_4
+public import LeapRefinement.Host.Twin.Same.L006_2
+public import LeapRefinement.Host.Twin.Same.L009_0
 public import LeapRefinement.Host.Twin.Same.L012_0
 public import LeapRefinement.Host.Twin.Same.L012_1
 public import LeapRefinement.Host.Twin.Same.L014_0
@@ -11,9 +19,12 @@ public import LeapRefinement.Host.Twin.Same.L014_1
 public import LeapRefinement.Host.Twin.Same.L015_0
 public import LeapRefinement.Host.Twin.Same.L016_0
 public import LeapRefinement.Host.Twin.Same.L016_1
+public import LeapRefinement.Host.Twin.Same.L016_2
 public import LeapRefinement.Host.Twin.Same.L017_0
 public import LeapRefinement.Host.Twin.Same.L017_1
+public import LeapRefinement.Host.Twin.Same.L018_0
 public import LeapRefinement.Host.Twin.Same.L018_1
+public import LeapRefinement.Host.Twin.Same.L018_2
 public import LeapRefinement.Host.Twin.Same.L019_0
 public import LeapRefinement.Host.Twin.Same.L020_0
 public import LeapRefinement.Host.Twin.Same.L020_1
@@ -32,6 +43,6 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.native.Verifier.bi
 derive_same_for LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.native.Verifier.bits_on_false
 derive_same_for LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.native.Verifier.euclid_lam
 derive_same_for LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.native.Verifier.fix_context
-derive_same_for LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.nbe.Engine.check_decl_type
-derive_same_for LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.nbe.Engine.check_decl_value
+derive_same_for LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.nbe.diagnostic.exception
+derive_same_for LeapRefinement.Host.Twin.Bodies.L021_0 Kernel.parse.Input.install
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L021_0

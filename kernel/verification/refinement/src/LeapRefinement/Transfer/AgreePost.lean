@@ -270,8 +270,8 @@ theorem baseIndex_PairU32U32_agree {own : Option InputId}
       ((Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_PairU32U32 b i).eval
         (Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_PairU32U32 b i).entry) := by
   prove_baseIndex_agree_panic i
-    Twin.Body.Kernel.storage.Base.get_packed.i1869615108.LeapRefinement.Host.Twin.Bodies.L000_11.eq_body
-    Twin.Body.Kernel.storage.Base.get.i240141980.LeapRefinement.Host.Twin.Bodies.L000_11.eq_body
+    Twin.Body.Kernel.storage.Base.get_packed.i1869615108.LeapRefinement.Host.Twin.Bodies.L000_9.eq_body
+    Twin.Body.Kernel.storage.Base.get.i240141980.LeapRefinement.Host.Twin.Bodies.L000_9.eq_body
     Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.Prod_U32_PairU32U32.eq_body
 
 /-- Unconditional `PureReplyAgreement` for `storage.Map.get` on `PairU32U32`, whose page record

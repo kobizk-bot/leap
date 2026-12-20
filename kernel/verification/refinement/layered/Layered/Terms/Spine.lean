@@ -246,14 +246,15 @@ private theorem forall2_append {α β : Type} {R : α → β → Prop} :
 
 /-- A handle whose term cell is an application views as that application. -/
 private theorem view_node_app_of_cell {sc : scope_backend.Storage} {e f a : U32}
-    {nv : scope_backend.NodeView} (h : scope_backend.Storage.view_node sc e = ok nv)
+    {nv : scope_backend.NodeView} (hpwf : ArenaWF sc.packed)
+    (h : scope_backend.Storage.view_node sc e = ok nv)
     (hc : termCell sc e.val = some (.App f a)) : nv = .App f a := by
   unfold scope_backend.Storage.view_node scope_backend.Storage.view_packed
     scope_backend.PackedNode.decode_view at h
   simp only [lift, bind_ok] at h
   obtain ⟨p, hp, h⟩ := bind_eq_ok h
   have hcell : arenaCell sc.packed e.val = some p := by
-    have := arenaCell_of_index (α := scope_backend.PackedNode) hp
+    have := hpwf.arenaCell_of_packed_uncached hp
     rwa [cast_usize_val] at this
   rw [termCell_eq, hcell, Option.bind_some] at hc
   unfold packedTerm at hc
@@ -265,14 +266,14 @@ private theorem view_node_app_of_cell {sc : scope_backend.Storage} {e f a : U32}
   all_goals simp [Option.bind_eq_some_iff] at hc
 
 private theorem rtd_not_app {sc : scope_backend.Storage} {e : U32} {raw : RawTerm}
-    {nv : scope_backend.NodeView} (hr : RawTermDenotes (termCell sc) e raw)
+    {nv : scope_backend.NodeView} (hpwf : ArenaWF sc.packed) (hr : RawTermDenotes (termCell sc) e raw)
     (hv : scope_backend.Storage.view_node sc e = ok nv)
     (hn : ∀ f a, nv ≠ .App f a) : RawTerm.spine raw = (raw, []) := by
   cases hr with
-  | app hc' _ _ => exact absurd (view_node_app_of_cell hv hc') (hn _ _)
+  | app hc' _ _ => exact absurd (view_node_app_of_cell hpwf hv hc') (hn _ _)
   | _ => rfl
 
-private theorem spine_loop_spec {sc : scope_backend.Storage} :
+private theorem spine_loop_spec {sc : scope_backend.Storage} (hpwf : ArenaWF sc.packed) (hewf : ArenaWF sc.extra) :
     ∀ (head : U32) (args : small_args.Arguments) res,
       verified_structural.spine_loop head sc args = ok res → ArgsOK args →
       ∀ (raw : RawTerm) (rargs : List RawTerm), RawTermDenotes (termCell sc) head raw →
@@ -286,7 +287,7 @@ private theorem spine_loop_spec {sc : scope_backend.Storage} :
   obtain ⟨nv, hnv, h⟩ := bind_eq_ok h
   cases nv with
   | App f a =>
-    have hc : termCell sc head.val = some (.App f a) := view_node_spec hnv
+    have hc : termCell sc head.val = some (.App f a) := view_node_spec hpwf hewf hnv
     dsimp only at h
     obtain ⟨args1, hpush, h⟩ := bind_eq_ok h
     obtain ⟨hok1, hv1⟩ := args_push hok hpush
@@ -301,12 +302,13 @@ private theorem spine_loop_spec {sc : scope_backend.Storage} :
     | _ => rename_i hc'; rw [hc] at hc'; cases hc'
   | _ =>
     cases Result.ok_injective h
-    rw [rtd_not_app hr hnv (by intro _ _ h; cases h)]
+    rw [rtd_not_app hpwf hr hnv (by intro _ _ h; cases h)]
     exact ⟨hok, hr, by simpa using hargs⟩
 
 /-- `Terms::spine` returns the head of the decoded application and handles of its arguments in
 order. -/
 theorem terms_spine_spec {t : term.Terms} {e h : U32} {args : small_args.Arguments} {raw : RawTerm}
+    (hpwf : ArenaWF t.scope.packed) (hewf : ArenaWF t.scope.extra)
     (hr : RawTermDenotes (termCell t.scope) e raw)
     (hs : term.Terms.spine t e = ok (h, args)) :
     ArgsOK args ∧ RawTermDenotes (termCell t.scope) h (RawTerm.spine raw).1 ∧
@@ -317,7 +319,7 @@ theorem terms_spine_spec {t : term.Terms} {e h : U32} {args : small_args.Argumen
   obtain ⟨⟨h1, a1⟩, hl, hs⟩ := bind_eq_ok hs
   obtain ⟨a2, hrev, hs⟩ := bind_eq_ok hs
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hs)
-  obtain ⟨hok1, hh, hargs⟩ := spine_loop_spec _ _ _ hl hok0 raw [] hr (by rw [hv0]; exact .nil)
+  obtain ⟨hok1, hh, hargs⟩ := spine_loop_spec hpwf hewf _ _ _ hl hok0 raw [] hr (by rw [hv0]; exact .nil)
   obtain ⟨hok2, hv2⟩ := args_reverse hok1 hrev
   refine ⟨hok2, hh, ?_⟩
   rw [hv2]

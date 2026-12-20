@@ -4721,7 +4721,7 @@ private theorem blockTermIn {br : parse.artifact.decls.BlockReader} {s : parse.I
   unfold scope_backend.Storage.meta_at at metaAt
   simp only [lift, bind_ok] at metaAt
   obtain ⟨packed, indexed, _⟩ := bind_eq_ok metaAt
-  have cell := Layered.Check.index_cell_iff.mp indexed
+  have cell := phys.store.terms.store.packed.arenaCell_of_packed_uncached indexed
   have inBounds := phys.store.terms.store.packed.some_lt cell
   have cast : (UScalar.cast .Usize key).val = key.val := by scalar_tac
   rwa [cast] at inBounds

@@ -12,7 +12,7 @@ impl Store {
 impl<'v, 'a> View<'v, 'a> {
     #[inline(always)]
     fn meta(self, e: Expr) -> Meta {
-        self.t.meta_from_packed(e, *self.packed(e))
+        self.t.meta_from_packed(e, self.packed(e))
     }
 
     #[inline(always)]
