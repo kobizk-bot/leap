@@ -414,7 +414,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `realizeMatchCongrEqn`: the congruence equation `thm_name` for alternative `alt_idx` of matcher `m`.
-    fn match_congr_eqn_realize(&mut self, m: Name, mi: MatcherInfo, alt_idx: usize, thm_name: Name) -> R<Name> {
+    fn match_congr_eqn_realize(&mut self, m: Name, mi: MatcherInfo, alt_idx: usize, thm_name: Name) -> R<()> {
         let n_alts = mi.alt_num_params.len();
         let Some(c) = self.m.find(m).cloned() else { return err("unknown matcher") };
         let num_discr_eqs = mi.discr_hnames.iter().filter(|h| h.is_some()).count();
@@ -516,7 +516,7 @@ impl<C: Core> Elab<C> {
         } else {
             self.add_realized(Const { name: thm_name, lparams: c.lparams.clone(), ty, kind: Kind::Axiom, unsafe_: false });
         }
-        Ok(thm_name)
+        Ok(())
     }
 
     /// Lean's `Match.mkAppDiscrEqs`: `alt` applied to its `h : discr = pattern` parameters, each the equation of

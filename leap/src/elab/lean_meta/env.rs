@@ -432,6 +432,8 @@ pub(crate) fn is_cold_entry_ext(name: &str) -> bool {
         )
 }
 
+const SPEC_CACHE_EXT: &str = "_private.Lean.Compiler.LCNF.Specialize.0.Lean.Compiler.LCNF.Specialize.specCacheExt";
+
 /// Verified Lean core extensions whose `addImportedFn` ignores `importedEntries` (returning an empty local state)
 /// and whose imported entries are only ever read through `getModuleEntries` / `getModuleIREntries` /
 /// `declaration_entry` / `compiler::lookup` (all overridden natively in O(1)), so `build_state` in file builds can
@@ -441,9 +443,16 @@ fn ignores_imported_entries(name: &str) -> bool {
         name,
         "_private.Lean.DocString.Extension.0.Lean.moduleDocExt"
             | "_private.Lean.DocString.Extension.0.Lean.versoModuleDocExt"
+            | "_private.Lean.ExtraModUses.0.Lean.extraModUses"
+            | "_private.Lean.ExtraModUses.0.Lean.isExtraRevModUseExt"
             | "Lean.declRangeExt"
             | "Lean.docStringExt"
             | "Lean.versoDocStringExt"
+            | "Lean.Doc.deferredCheckExt"
+            | "Lean.Linter.deprecatedAttr"
+            | "envLinterSnapshotExt"
+            | "Lean.Linter.lintLogExt"
+            | "Lean.Linter.codeQualityLogExt"
             | "Lean.IR.declMapExt"
             | "Lean.Compiler.LCNF.baseExt"
             | "Lean.Compiler.LCNF.monoExt"
@@ -459,18 +468,33 @@ fn ignores_imported_entries(name: &str) -> bool {
             | "_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.ctorLayoutExt"
             | "Lean.Compiler.LCNF.postponedCompileDeclsExt"
             | "Lean.Compiler.inlineAttrs"
+            | "Lean.Compiler.specializeAttr"
+            | "Lean.externAttr"
+            | "Lean.Compiler.implementedByAttr"
+            | "Lean.exportAttr"
+            | "Lean.regularInitAttr"
+            | "Lean.builtinInitAttr"
+            | "Lean.Server.userRpcProcedures"
             | "Lean.Meta.completionBlackListExt"
             | "Lean.Meta.congrKindsExt"
             | "Lean.Meta.funIndInfoExt"
+            | "Lean.Meta.eqnOptionsExt"
+            | "Lean.Meta.structuralRecArgPosExt"
             | "_private.Lean.Meta.MethodSpecs.0.Lean.methodSpecsAttr"
+            | "recExt"
+            | "Lean.Meta.recursorAttribute"
             | "reducibilityCore"
             | "Lean.projectionFnInfoExt"
+            | "Lean.auxParentProjInfoExt"
+            | "_private.Lean.OriginalConstKind.0.Lean.privateConstKindsExt"
+            | "Lean.protectedExt"
             | "_private.Lean.Structure.0.Lean.structureExt"
             | "Lean.auxRecExt"
             | "Lean.noConfusionExt"
             | "_private.Lean.AuxRecursor.0.Lean.sparseCasesOnExt"
             | "_private.Lean.Meta.Constructions.SparseCasesOn.0.Lean.Meta.sparseCasesOnInfoExt"
             | "_private.Lean.Compiler.MetaAttr.0.Lean.metaExt"
+            | "_private.Lean.Compiler.MetaAttr.0.Lean.declMetaExt"
             | "Lean.noncomputableExt"
             | "Lean.Meta.matcherLikeExt"
             | "Lean.Elab.Structural.eqnInfoExt"
@@ -1387,7 +1411,8 @@ pub struct Exts {
     /// Per-view inverted index `ext_id -> [(ModuleId, non-empty array)]` for non-cold `module_entries`,
     /// built lazily once per module view so `build_state` / `lean_entries` avoid O(modules × extensions) scans.
     project_ext_index: Option<ProjectExtIndex>,
-    /// Cached initial payload states for `ignores_imported_entries` extensions in file builds.
+    /// Cached initial payload states for `ignores_imported_entries` extensions (and `specCacheExt` when
+    /// all visible imports are empty) in file builds.
     empty_import_states: crate::shared::LaneMap<usize, State>,
     /// Cached extension index of `Lean.Parser.parserExtension` once seen.
     parser_ext_idx: Option<usize>,
@@ -10432,6 +10457,128 @@ fn namespaces_ext_state<C: Core>(
     Ok(Some((smap.erase(), purity)))
 }
 
+fn cached_empty_import_state<C: Core>(
+    rt: &mut Rt<H<C>>,
+    i: usize,
+    p: Ref<'_>,
+    name: &str,
+    ctx: Obj,
+) -> R<State> {
+    if let Some(cached) = rt.host.exts.empty_import_states.get(&i) {
+        return Ok(cached.clone());
+    }
+    let add = p.field(2).to_owned();
+    let empty = Persistent::empty_array().get().to_owned();
+    let out = rt.apply_obj(add, [empty, ctx, Obj::scalar(0)])?;
+    let st = State::from(est_value_obj(rt, out, &format!("the state of {name}"))?);
+    if !rt.host.exts.lane_mode && !crate::build::recovery::in_lane() {
+        st.ref_handle().lasting();
+    }
+    rt.host.exts.empty_import_states.insert(i, st.clone());
+    Ok(st)
+}
+
+/// Fast path for `Lean.Compiler.LCNF.Specialize.specCacheExt` in file builds:
+/// `exportEntriesFnEx?` only emits entries at `OLeanLevel.private` (`exported := #[], server := #[]`),
+/// `addImportedFn` is `fun es => (mkStateFromImportedEntries addEntry {} es).switch` (which ignores empty
+/// per-module arrays), and nothing reads `specCacheExt`'s `importedEntries` directly. Skipping non-private
+/// imports avoids faulting deferred cold `.olean` / build cold sections, and passing only the non-empty
+/// arrays in module order (or caching `addImportedFn #[]` when none exist) avoids building and folding the
+/// dense `importedEntries` array across all imports.
+fn spec_cache_ext_state<C: Core>(
+    rt: &mut Rt<H<C>>,
+    module: Name,
+    i: usize,
+    p: Ref<'_>,
+    ctx: Obj,
+) -> R<State> {
+    let key = (module.0, i);
+    if let Some(st) = rt.host.exts.imported_states.get(&key) {
+        return Ok(st.clone());
+    }
+    let image_table = image_entry_table(rt, SPEC_CACHE_EXT)?;
+    let has_ir_ext = rt.host.im.ir_entry_directory().is_ok_and(|d| d.contains_key(SPEC_CACHE_EXT));
+    let project = rt.host.exts.project.clone();
+    let empty = Persistent::empty_array().get();
+    let (img_with_data, img_no_data, build_positions, builds_without_data): (
+        Vec<(usize, usize)>,
+        Vec<(usize, usize)>,
+        Vec<(usize, ModuleId)>,
+        Vec<(usize, ModuleId)>,
+    ) = {
+        let view = imported(rt, module)?;
+        let mut img_with_data = Vec::new();
+        for &m in image_table.present() {
+            if let Some(&k) = view.image_pos.get(&m) && view.srcs[k].1.is_some() {
+                img_with_data.push((k, m));
+            }
+        }
+        let mut img_no_data = Vec::new();
+        if has_ir_ext {
+            for &k in &view.images_without_data {
+                if let Src::Image(img) = view.srcs[k].0 {
+                    img_no_data.push((k, img as usize));
+                }
+            }
+        }
+        let mut build_positions = Vec::new();
+        for &(id, private) in project.iter() {
+            if !private {
+                continue;
+            }
+            if let Some(&k) = view.build_pos.get(&id) && view.srcs[k].1.is_some() {
+                build_positions.push((k, id));
+            }
+        }
+        (img_with_data, img_no_data, build_positions, view.builds_without_data.clone())
+    };
+    let mut non_empty: Vec<(usize, Obj)> = Vec::new();
+    for (k, m) in img_with_data {
+        let private = match &rt.host.exts.visible {
+            None => true,
+            Some(v) => matches!(v.get(&m), Some(&true)),
+        };
+        if private
+            && let Some(field) = image_table.get(m, true)
+            && !field.get().same(empty)
+            && field.get().array_size() > 0
+        {
+            non_empty.push((k, field.get().to_owned()));
+        }
+    }
+    for (k, img) in img_no_data {
+        if let Some(field) = ir_entries(rt, img, SPEC_CACHE_EXT)
+            && !field.get().same(empty)
+            && field.get().array_size() > 0
+        {
+            non_empty.push((k, field.get().to_owned()));
+        }
+    }
+    let is_cold = is_cold_entry_ext(SPEC_CACHE_EXT);
+    let mut ext_id = rt.host.exts.ext_names.get(SPEC_CACHE_EXT);
+    for (k, id) in build_positions {
+        let arr = module_entries_fast(rt, id, true, SPEC_CACHE_EXT, is_cold, &mut ext_id);
+        if non_empty_array(arr) {
+            non_empty.push((k, arr.to_owned()));
+        }
+    }
+    for (k, id) in builds_without_data {
+        if let Some(arr) = module_ir_entries_by_id(rt, id, SPEC_CACHE_EXT) && non_empty_array(arr) {
+            non_empty.push((k, arr.to_owned()));
+        }
+    }
+    if non_empty.is_empty() {
+        return cached_empty_import_state(rt, i, p, SPEC_CACHE_EXT, ctx);
+    }
+    non_empty.sort_unstable_by_key(|&(k, _)| k);
+    let ordered = Obj::array(non_empty.into_iter().map(|(_, a)| a));
+    let add = p.field(2).to_owned();
+    let out = rt.apply_obj(add, [ordered, ctx, Obj::scalar(0)])?;
+    let st = State::from(est_value_obj(rt, out, &format!("the state of {SPEC_CACHE_EXT}"))?);
+    rt.host.exts.imported_states.insert(key, st.clone());
+    Ok(st)
+}
+
 fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
     let i = ext_idx(ext);
     let p = persistent_ext(rt, i)?;
@@ -10465,19 +10612,14 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
         if from_records {
             rt.host.exts.applied.insert(i, (p.clone(), 0));
         }
-        let payload = if let Some(cached) = rt.host.exts.empty_import_states.get(&i) {
-            cached.clone()
-        } else {
-            let add = p.ref_handle().field(2).to_owned();
-            let empty = Persistent::empty_array().get().to_owned();
-            let out = rt.apply_obj(add, [empty, ctx, Obj::scalar(0)])?;
-            let st = State::from(est_value_obj(rt, out, &format!("the state of {name}"))?);
-            if !rt.host.exts.lane_mode && !crate::build::recovery::in_lane() {
-                st.ref_handle().lasting();
-            }
-            rt.host.exts.empty_import_states.insert(i, st.clone());
-            st
-        };
+        let payload = cached_empty_import_state(rt, i, p.ref_handle(), &name, ctx)?;
+        return Ok(ImportState { entries: Some(State::of(empty_array())), payload, scoped_layer: None, is_scoped: false, previous: None, purity: ImportPurity::Unknown });
+    }
+    if super::file_build() && name == SPEC_CACHE_EXT {
+        if from_records {
+            rt.host.exts.applied.insert(i, (p.clone(), 0));
+        }
+        let payload = spec_cache_ext_state(rt, module, i, p.ref_handle(), ctx)?;
         return Ok(ImportState { entries: Some(State::of(empty_array())), payload, scoped_layer: None, is_scoped: false, previous: None, purity: ImportPurity::Unknown });
     }
     // A build module's entries are those it exported when it ended, as an image module's are its `.olean`'s.
@@ -17341,6 +17483,52 @@ mod import_tests {
         assert!(exts.module_cold_entries.get(&m1).is_none());
         exts.module_cold_entries.insert(m1, [Box::new([]), Box::new([]), Box::new([])]);
         assert!(exts.module_cold_entries.get(&m1).is_some());
+    }
+
+/// The 23 Lean 4.37 core extensions verified to ignore `importedEntries` with no direct readers;
+/// kept as a constant so both unit tests and the live-toolchain registration test check the exact same list.
+#[cfg(test)]
+pub(super) const VERIFIED_IGNORED_IMPORT_EXTS: &[&str] = &[
+    "_private.Lean.ExtraModUses.0.Lean.extraModUses",
+    "_private.Lean.ExtraModUses.0.Lean.isExtraRevModUseExt",
+    "_private.Lean.Compiler.MetaAttr.0.Lean.declMetaExt",
+    "Lean.Linter.deprecatedAttr",
+    "envLinterSnapshotExt",
+    "Lean.Linter.lintLogExt",
+    "Lean.Linter.codeQualityLogExt",
+    "Lean.Doc.deferredCheckExt",
+    "Lean.Meta.eqnOptionsExt",
+    "Lean.Meta.structuralRecArgPosExt",
+    "_private.Lean.Meta.MethodSpecs.0.Lean.methodSpecsAttr",
+    "recExt",
+    "Lean.Meta.recursorAttribute",
+    "Lean.auxParentProjInfoExt",
+    "_private.Lean.OriginalConstKind.0.Lean.privateConstKindsExt",
+    "Lean.protectedExt",
+    "Lean.regularInitAttr",
+    "Lean.builtinInitAttr",
+    "Lean.Compiler.specializeAttr",
+    "Lean.externAttr",
+    "Lean.Compiler.implementedByAttr",
+    "Lean.exportAttr",
+    "Lean.Server.userRpcProcedures",
+];
+
+    #[test]
+    fn ignores_imported_entries_covers_verified_core_exts_only() {
+        for &ext in VERIFIED_IGNORED_IMPORT_EXTS {
+            assert!(ignores_imported_entries(ext), "expected ignored: {ext}");
+        }
+        // Extensions whose `.importedEntries` is read directly by Lean core or Batteries must not be skipped.
+        for ext in [
+            SPEC_CACHE_EXT,
+            "Lean.Parser.Tactic.Doc.tacticAlternativeExt",
+            "Lean.Parser.Tactic.Doc.knownTacticTagExt",
+            "Lean.Parser.Term.Doc.recommendedSpellingByNameExt",
+            "Batteries.Tactic.HelpCmd.libraryNoteExt",
+        ] {
+            assert!(!ignores_imported_entries(ext), "must not ignore: {ext}");
+        }
     }
 
     #[test]

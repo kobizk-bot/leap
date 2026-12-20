@@ -96,10 +96,7 @@ impl<C: Core> Elab<C> {
             }
             return Ok(());
         }
-        self.realize_const(for_const, name, |me| {
-            build(me)?;
-            Ok(name)
-        })?;
+        self.realize_const(for_const, name, build)?;
         Ok(())
     }
 

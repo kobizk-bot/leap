@@ -212,7 +212,7 @@ impl Images {
                     path: PathBuf::new(),
                     ir_olean: OnceLock::new(),
                     ir_provided: false,
-                    has_ir_part: ir_fp != [0; 32],
+                    has_ir_part: ir.fingerprint != [0; 32],
                 }
             })
             .collect();

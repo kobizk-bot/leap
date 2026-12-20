@@ -98,14 +98,14 @@ pub(crate) struct ShapeKeys<const ALPHA: bool> {
 
 impl<const ALPHA: bool> ShapeKeys<ALPHA> {
     pub(crate) fn clear(&mut self) {
-        self.expr_keys.clear();
-        self.expr_nodes.clear();
-        self.level_keys.clear();
-        self.level_nodes.clear();
-        self.level_lists.clear();
-        self.numeric_literals.clear();
-        self.string_literals.clear();
-        self.metadata_maps.clear();
+        crate::shared::clear_map(&mut self.expr_keys);
+        crate::shared::clear_map(&mut self.expr_nodes);
+        crate::shared::clear_map(&mut self.level_keys);
+        crate::shared::clear_map(&mut self.level_nodes);
+        crate::shared::clear_map(&mut self.level_lists);
+        crate::shared::clear_map(&mut self.numeric_literals);
+        crate::shared::clear_map(&mut self.string_literals);
+        crate::shared::clear_map(&mut self.metadata_maps);
     }
 
     /// Choose the first current representative of each structural shape. The store may
