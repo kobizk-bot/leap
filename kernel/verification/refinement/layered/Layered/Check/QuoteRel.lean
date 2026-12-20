@@ -857,7 +857,7 @@ private theorem quoteRel_head_step (fs : Proof.Quote.Functions) (hc : QuoteRelCo
       obtain ⟨G2, hp2, hout2, hqr⟩ := hc.quote hp1.inv hp1.outer hvr
         (by rw [hp1.d]; exact hsc _ ⟨hbx, hbel⟩) (hus Δ hj) hq
       refine .inr ⟨G2, p, rfl, hp1.trans hp2, hout2, fun e he => ?_⟩
-      exact .letVal ((Evidence.replays hev hj).mono hp2.wx hp2.ghost.locals) (hqr e he)
+      exact .letVal ((Evidence.replays hev hj).mono (hp1.trans hp2).wx hp2.ghost.locals) (hqr e he)
   | Proj n i s1 =>
     dsimp only at hs
     obtain ⟨⟨r1, en1⟩, hq1, hs⟩ := bind_eq_ok hs
