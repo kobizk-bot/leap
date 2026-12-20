@@ -207,8 +207,8 @@ const IR_OWNER_MULTI_TAG: u32 = 1 << 31;
 type IrNameKey = [u8; 16];
 
 #[inline]
-fn ir_name_key_str(name: &str) -> IrNameKey {
-    let hash = blake3::hash(name.as_bytes());
+fn ir_name_key(name: &[u8]) -> IrNameKey {
+    let hash = blake3::hash(name);
     hash.as_bytes()[..16].try_into().expect("blake3 16-byte prefix")
 }
 
@@ -220,17 +220,19 @@ fn ir_name_key_ref(orig_n: Ref<'_>) -> IrNameKey {
         n = n.field(0);
     }
     if parts.is_empty() {
-        return ir_name_key_str("[anonymous]");
+        return ir_name_key(b"[anonymous]");
     }
-    let mut hasher = blake3::Hasher::new();
+    // Hash the whole dotted spelling at once. Feeding the hasher two short slices
+    // per component dominates lookup of the compiler's deeply nested names.
+    let mut text = smallvec::SmallVec::<[u8; 256]>::new();
     let mut num_buf = [0u8; 24];
     for (idx, part) in parts.into_iter().rev().enumerate() {
         if idx > 0 {
-            hasher.update(b".");
+            text.push(b'.');
         }
         match part.obj_tag() {
             1 => {
-                hasher.update(part.field(1).bytes());
+                text.extend_from_slice(part.field(1).bytes());
             }
             2 => {
                 let k = part.field(1);
@@ -247,16 +249,15 @@ fn ir_name_key_ref(orig_n: Ref<'_>) -> IrNameKey {
                             x /= 10;
                         }
                     }
-                    hasher.update(&num_buf[pos..]);
+                    text.extend_from_slice(&num_buf[pos..]);
                 } else {
-                    return ir_name_key_str(&name_text(orig_n));
+                    return ir_name_key(name_text(orig_n).as_bytes());
                 }
             }
             _ => {}
         }
     }
-    let hash = hasher.finalize();
-    hash.as_bytes()[..16].try_into().expect("blake3 16-byte prefix")
+    ir_name_key(&text)
 }
 
 enum IrOwnerSlice<'a> {
@@ -316,7 +317,7 @@ impl IrOwners {
     }
 
     fn insert(&mut self, name: &str, id: ModuleId) {
-        let key = ir_name_key_str(name);
+        let key = ir_name_key(name.as_bytes());
         let existing = self.own.get(&key).or_else(|| self.zygote.get(&key)).copied();
         match existing {
             None => {
@@ -5817,7 +5818,7 @@ fn module_idx_of<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: Ref<'_>, c: Name) 
     // every declaration it compiled.
     match extra_owner(rt, n) {
         Some(i) => Ok(rt.host.exts.headers[&module.0].image_pos.get(&i).copied()),
-        None => Ok(build_ir_owner(rt, module, n)),
+        None => Ok(build_ir_owner(rt, module, n, c)),
     }
 }
 
@@ -5880,37 +5881,36 @@ fn has_ambiguous_dotted_component(names: &crate::name::Names, mut n: Name) -> bo
 
 /// The position among module `module`'s imports of the first build module whose IR declares `n` (a Lean name,
 /// borrowed).
-fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: Ref<'_>) -> Option<usize> {
+fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: Ref<'_>, c: Name) -> Option<usize> {
     if rt.host.exts.ir_owners.is_empty() && !rt.host.exts.has_unresolved_ir_unknown() {
         return None;
     }
     let key = ir_name_key_ref(n);
-    if rt.host.exts.ir_owners.get(key).is_none() && rt.host.exts.has_unresolved_ir_unknown() {
+    if rt.host.exts.has_unresolved_ir_unknown() && rt.host.exts.ir_owners.get(key).is_none() {
         ensure_ir_for_name(rt, n, key, Some(module));
     }
-    let owner_ids: Vec<ModuleId> = rt.host.exts.ir_owners.get(key)?.as_slice().to_vec();
-    let mut candidates: Vec<(ModuleId, usize)> = Vec::with_capacity(owner_ids.len());
+    let owners = rt.host.exts.ir_owners.get(key)?;
     let build_pos = &rt.host.exts.headers[&module.0].build_pos;
-    for id in owner_ids {
+    let mut candidates = smallvec::SmallVec::<[(ModuleId, usize); 1]>::new();
+    for &id in owners.as_slice() {
         if let Some(&idx) = build_pos.get(&id) {
             candidates.push((id, idx));
         }
     }
-    if candidates.is_empty() {
-        return None;
-    }
     candidates.sort_unstable_by_key(|&(_, idx)| idx);
-    let native_n = super::syntax::native_name_ref(&mut rt.host, n);
-    let ambiguous = has_ambiguous_dotted_component(&rt.elab().m.st_ref().names, native_n);
     for (id, idx) in candidates {
-        if ambiguous {
-            ensure_module_ir_by_id(rt, id);
-        }
-        if rt.host.exts.module_ir_entries.get(&id).is_some() {
-            if find_ir_decl_in_module(rt, id, n).is_some() {
+        // Mapped IR always gets an exact name check. Only an unmapped owner
+        // needs to know whether the dotted spelling alone is ambiguous.
+        if rt.host.exts.module_ir_entries.get(&id).is_none() {
+            if !has_ambiguous_dotted_component(&rt.elab().m.st_ref().names, c) {
                 return Some(idx);
             }
-        } else {
+            ensure_module_ir_by_id(rt, id);
+            if rt.host.exts.module_ir_entries.get(&id).is_none() {
+                return Some(idx);
+            }
+        }
+        if find_ir_decl_in_module(rt, id, n).is_some() {
             return Some(idx);
         }
     }
@@ -9914,7 +9914,7 @@ pub fn build_ir_decl<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>) -> Option<Ref<'stat
         return Some(d);
     }
     let key = ir_name_key_ref(n);
-    if rt.host.exts.ir_owners.get(key).is_none() && rt.host.exts.has_unresolved_ir_unknown() {
+    if rt.host.exts.has_unresolved_ir_unknown() && rt.host.exts.ir_owners.get(key).is_none() {
         ensure_ir_for_name(rt, n, key, None);
     }
     let owner_ids: Vec<ModuleId> = rt.host.exts.ir_owners.get(key)?.as_slice().to_vec();
@@ -14266,12 +14266,28 @@ mod import_tests {
     }
 
     #[test]
+    fn ir_owner_keys_match_dotted_declarations() {
+        use lean_rt::name::{anonymous, mk_num, mk_str};
+        let mut name = anonymous().to_owned();
+        assert_eq!(ir_name_key_ref(name.borrow().erase()), ir_name_key(b"[anonymous]"));
+        let mut text = String::new();
+        for i in 0..48 {
+            if i != 0 { text.push('.'); }
+            name = mk_num(name, i);
+            text.push_str(&i.to_string());
+            name = mk_str(name, "f.β");
+            text.push_str(".f.β");
+            assert_eq!(ir_name_key_ref(name.borrow().erase()), ir_name_key(text.as_bytes()));
+        }
+    }
+
+    #[test]
     fn ir_owners_single_multi_and_lane_layering() {
         assert_eq!(std::mem::size_of::<(IrNameKey, u32)>(), 20);
         let mut owners = IrOwners::default();
-        let k_a = ir_name_key_str("Foo.a");
-        let k_b = ir_name_key_str("Foo.b");
-        let k_c = ir_name_key_str("Foo.c");
+        let k_a = ir_name_key(b"Foo.a");
+        let k_b = ir_name_key(b"Foo.b");
+        let k_c = ir_name_key(b"Foo.c");
         owners.insert("Foo.a", ModuleId(1));
         owners.insert("Foo.a", ModuleId(1)); // idempotent
         owners.insert("Foo.b", ModuleId(2));
