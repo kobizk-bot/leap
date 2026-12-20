@@ -10,9 +10,9 @@ meta initialize registerBuiltinAttribute {
   name := `also_prove
   descr := "add a companion theorem"
   applicationTime := .afterCompilation
-  add := fun decl _ _ => do
+  add := fun _ _ _ => do
     addDecl <| .thmDecl {
-      name := decl ++ `extra
+      name := ← mkAuxDeclName `_extra
       levelParams := []
       type := mkConst ``True
       value := mkConst ``True.intro

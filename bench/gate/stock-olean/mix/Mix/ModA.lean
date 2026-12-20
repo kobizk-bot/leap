@@ -17,6 +17,6 @@ def boxMap {α β : Type} (f : α → β) (s : Box α) : Box β := ⟨s.val.map 
 
 theorem eitherEq (a b : Nat) : a = b ∨ b = a ↔ a = b := by simp [eq_comm]
 
-attribute [also_prove, simp] eitherEq
+attribute [also_prove, simp, also_prove] eitherEq
 
 end
