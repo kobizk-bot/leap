@@ -607,7 +607,7 @@ def rerun(out, part, items):
 # its VM, the checkout's sync, the data pull, the native link, a connection dropped under the command, the copy-back.
 RUNNER_PHASES = {'vm', 'sync', 'data', 'native', 'command-connection', 'copy-back'}
 # The verdict's parts each shard's results make: a shard that failed through the runner takes its parts' failures along.
-SHARD_PARTS = {'core-tests': {'core', 'tests', 'unit'}, 'checks': {'stock-olean', 'checkpoints', 'lsp'}}
+SHARD_PARTS = {'core-tests': {'core', 'tests'}, 'unit': {'unit'}, 'checks': {'stock-olean', 'checkpoints', 'lsp'}}
 
 
 def runner_shards(out, shards):
@@ -658,6 +658,7 @@ def main():
     if any(name == 'core-tests' for name, *_ in shards):
         core(out, failures)
         tests(out, failures)
+    if any(name == 'unit' for name, *_ in shards):
         unit(out, failures)
     if any(name == 'projects' for name, *_ in shards):
         projects(out, failures)
