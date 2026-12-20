@@ -1989,7 +1989,7 @@ fn validate_visibility_line(line: &str) -> bool {
 /// of its constants section in it.
 pub(super) struct SnapshotModule {
     pub artifact: crate::artifact::Hash,
-    pub path: PathBuf,
+    pub path: std::path::PathBuf,
     pub constants: (u64, u64),
 }
 

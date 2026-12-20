@@ -232,6 +232,7 @@ grep -q "^downloaded what a build derived from dep's dependency set" "$work/imag
 # does not.
 part() {
   mkdir "$work/$1-ws"
+  cp "$repo/bench/leap-build/root/lean-toolchain" "$work/$1-ws/"
   printf 'import Lake\nopen Lake DSL\n\npackage %s\n\nrequire %s from git "%s" @ "main"\n\n@[default_target]\nlean_lib Part\n' "$1" "$2" "$work/$2" > "$work/$1-ws/lakefile.lean"
   printf 'import %s\n\ntheorem Part.one : 1 = 1 := rfl\n' "$3" > "$work/$1-ws/Part.lean"
   (cd "$work/$1-ws" && (exec -a lake "$leap" update) > "$work/$1-update.log" 2>&1) || { cat "$work/$1-update.log" >&2; fail "$1: lake update failed"; }
