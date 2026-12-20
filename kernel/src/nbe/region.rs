@@ -102,6 +102,7 @@ enum EvacHead {
     Const(Name, List, Class),
     Var(u32, ValRef),
     Local(u32),
+    Let(ValRef, ValRef),
     Proj(Name, u32, ValRef),
     Stuck(ValRef),
 }
@@ -267,6 +268,11 @@ impl Engine<'_> {
                     Head::Local(lid) => {
                         mix(&mut h, 13);
                         mix(&mut h, u64::from(lid));
+                    }
+                    Head::Let(val, ty) => {
+                        mix(&mut h, 16);
+                        mix(&mut h, self.val_fingerprint(val, depth - 1));
+                        mix(&mut h, self.val_fingerprint(ty, depth - 1));
                     }
                     Head::Proj(n, idx, r) => {
                         mix(&mut h, 14);
@@ -634,6 +640,14 @@ impl Engine<'_> {
                                                 work.push(EvacWork::Val(ty, false));
                                             }
                                         }
+                                        Head::Let(val, ty) => {
+                                            if (val.0 as usize) >= vals_mark && !seen_vals.contains_key(&val.0) {
+                                                work.push(EvacWork::Val(val, false));
+                                            }
+                                            if (ty.0 as usize) >= vals_mark && !seen_vals.contains_key(&ty.0) {
+                                                work.push(EvacWork::Val(ty, false));
+                                            }
+                                        }
                                         Head::Proj(_, _, r) | Head::Stuck(r) => {
                                             if (r.0 as usize) >= vals_mark && !seen_vals.contains_key(&r.0) {
                                                 work.push(EvacWork::Val(r, false));
@@ -684,6 +698,7 @@ impl Engine<'_> {
                                         Head::Const(n, ls, c) => EvacHead::Const(n, ls, c),
                                         Head::Var(lv, ty) => EvacHead::Var(lv, resolve_v(ty)),
                                         Head::Local(id) => EvacHead::Local(id),
+                                        Head::Let(val, ty) => EvacHead::Let(resolve_v(val), resolve_v(ty)),
                                         Head::Proj(n, i, r) => EvacHead::Proj(n, i, resolve_v(r)),
                                         Head::Stuck(f) => EvacHead::Stuck(resolve_v(f)),
                                     };
@@ -961,6 +976,17 @@ impl Engine<'_> {
                                     Head::Var(lv, t)
                                 }
                                 EvacHead::Local(lid) => Head::Local(lid),
+                                EvacHead::Let(val, ty) => {
+                                    let vv = match val {
+                                        ValRef::Pre(v0) => v0,
+                                        ValRef::Plan(j) => new_vals[j],
+                                    };
+                                    let tt = match ty {
+                                        ValRef::Pre(t0) => t0,
+                                        ValRef::Plan(j) => new_vals[j],
+                                    };
+                                    Head::Let(vv, tt)
+                                }
                                 EvacHead::Proj(n, i, r) => {
                                     let rr = match r {
                                         ValRef::Pre(vv) => vv,
@@ -1516,6 +1542,7 @@ impl Engine<'_> {
                         && match head {
                             Head::Var(_, ty) => value(ty),
                             Head::Local(i) => (i as usize) < s.locals.len(),
+                            Head::Let(val, ty) => value(val) && value(ty),
                             Head::Proj(_, _, r) | Head::Stuck(r) => value(r),
                             Head::Const(_, l, _) => list(l),
                         }

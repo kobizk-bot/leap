@@ -297,6 +297,7 @@ impl Engine<'_> {
                         && match head {
                             Head::Var(_, ty) => value(ty),
                             Head::Local(i) => (i as usize) < s.locals.len(),
+                            Head::Let(val, ty) => value(val) && value(ty),
                             Head::Proj(_, _, r) => value(r),
                             Head::Stuck(f) => value(f),
                             Head::Const(_, l, _) => list(l),
