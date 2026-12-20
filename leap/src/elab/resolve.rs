@@ -50,7 +50,7 @@ impl<C: Core> Elab<C> {
 
     /// `resolveGlobalName`: candidate constants with trailing field names.
     pub fn resolve_global(&mut self, id: Name) -> Vec<(Name, Vec<Name>)> {
-        let ns = self.scope.ns;
+        let ns = self.command.scope.ns;
         self.resolve_global_in(ns, id)
     }
 
@@ -242,7 +242,7 @@ impl<C: Core> Elab<C> {
         let (fbase, fscopes) = self.split_macro_scopes(full);
         let fbase = self.private_to_user(fbase);
         let full = self.review(fbase, fscopes);
-        let ns = self.scope.ns;
+        let ns = self.command.scope.ns;
         if self.m.st_ref().names.is_prefix_of(ns, full) {
             let (lbase, lscopes) = self.split_macro_scopes(local);
             return lscopes == scopes && self.name_is_suffix_of(lbase, base) && scopes == fscopes && self.name_is_suffix_of(base, fbase);
@@ -385,7 +385,7 @@ impl<C: Core> Elab<C> {
     /// (an equation index past the last is reserved but never defined); an action's error is logged and drops it.
     pub(super) fn realize_global_name(&mut self, n: Name) -> R<Vec<(Name, Vec<Name>)>> {
         let mut out = Vec::new();
-        for (c, fs) in self.resolve_global_logged(self.scope.ns, n)? {
+        for (c, fs) in self.resolve_global_logged(self.command.scope.ns, n)? {
             if !self.exists(c) {
                 continue;
             }
@@ -474,7 +474,7 @@ impl<C: Core> Elab<C> {
     pub fn resolve_namespace(&mut self, x: Name) -> R<Vec<Name>> {
         let mut out = Vec::new();
         // The innermost enclosing namespace `ns` with `ns ++ x` a namespace; `_root_.y` is `y`.
-        let mut ns = self.scope.ns;
+        let mut ns = self.command.scope.ns;
         loop {
             if ns.is_anon() {
                 let root = self.m.k().root_prefix;
@@ -492,7 +492,7 @@ impl<C: Core> Elab<C> {
             ns = self.m.st().names.prefix(ns);
         }
         // Lean's `resolveNamespaceUsingOpenDecls`: the simple `open`s whose exceptions leave `x` out, most recent first.
-        let opens = self.scope.opens.clone();
+        let opens = self.command.scope.opens.clone();
         for o in opens.iter().rev() {
             if let OpenDecl::Simple(ns, exs) = o
                 && !exs.contains(&x)
@@ -556,7 +556,7 @@ impl<C: Core> GlobalNames for Elab<C> {
         ms
     }
     fn open_decls(&self) -> std::rc::Rc<Vec<OpenDecl>> {
-        self.scope.opens.clone()
+        self.command.scope.opens.clone()
     }
 }
 

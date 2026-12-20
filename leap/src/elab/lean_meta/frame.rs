@@ -75,25 +75,37 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
     // Lean code's `mainModule` is its quotation context.
     let qctx = crate::elab::hygiene::quot_context(&mut rt.elab().m.st().names, module_n);
     let main_module = syntax::lean_name_owned(&mut rt.host, qctx);
-    let ns = rt.elab().scope.ns;
+    let ns = rt.elab().command.scope.ns;
     let ns = syntax::lean_name_owned(&mut rt.host, ns);
-    let opens = rt.elab().scope.opens.clone();
+    let opens = rt.elab().command.scope.opens.clone();
     let opens = super::scopes::open_decls_cached(&mut rt.host, &opens);
     let (curr, next) = scope.current_and_next();
-    rt.host.runs += 1;
+    // Diagnostic/linter frames use a disjoint run-ID space so whether they run in-place or deferred
+    // never shifts elaboration `rt.host.runs` (and thus `_uniq` IDs persisted in extensions like Verso docstrings).
     let lmvars = rt.elab().m.num_lmvars() as u32;
-    rt.host.run_lmvar_counts.push(lmvars);
+    let run_id = if rt.host.in_diagnostic_run > 0 {
+        rt.host.diagnostic_runs += 1;
+        let id = DIAGNOSTIC_RUN_BASE + rt.host.diagnostic_runs;
+        assert!(id < DIAGNOSTIC_RUN_LIMIT, "diagnostic Lean run counter overflow");
+        rt.host.diagnostic_run_lmvar_counts.push(lmvars);
+        id
+    } else {
+        rt.host.runs += 1;
+        assert!(rt.host.runs < DIAGNOSTIC_RUN_BASE, "elaboration Lean run counter overflow");
+        rt.host.run_lmvar_counts.push(lmvars);
+        rt.host.runs
+    };
     // Lean code names what it makes `_uniq.N`, as Lean's one `NameGenerator` does: each run from an index of its own,
     // `RUN_NAMES` per run, which also tells the run that made a name (`handles::lmvar_order`).
     let uniq = rt.elab().m.st().names.str(crate::name::Name::ANON, "_uniq");
     let prefix = syntax::lean_name_owned(&mut rt.host, uniq);
-    let first_name = rt.host.runs * RUN_NAMES;
+    let first_name = run_id * RUN_NAMES;
     let config_key = rt.elab().m.meta_config_key();
     let decl_name = match rt.elab().decl_name {
         crate::name::Name::ANON => Obj::none(),
         n => Obj::some(syntax::lean_name_owned(&mut rt.host, n)),
     };
-    let names = if input.command && input.lctx == crate::meta::Ctx(0) { rt.elab().scope.univs.clone() } else { rt.elab().level_names.clone() };
+    let names = if input.command && input.lctx == crate::meta::Ctx(0) { rt.elab().command.scope.univs.clone() } else { rt.elab().level_names.clone() };
     let levels = encode_levels(rt, &names);
     let autos = match rt.elab().auto_bound.clone() {
         None => Obj::none(),
@@ -113,7 +125,7 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
         .map(|(n, e)| Obj::pair(syntax::lean_name_owned(&mut rt.host, n), super::boundary::lean_expr(&mut rt.host, e))).collect::<Vec<_>>().into_iter());
     let (var_decls, var_uids) = section_variables(rt);
     let e = rt.elab();
-    let flags = [e.may_postpone, e.err_to_sorry, e.heed_elab_as_elim, e.save_rec_app_syntax, e.in_pattern, e.scope.noncomputable, e.scope.meta, e.scope.public, e.scope.expose, e.exporting(), e.check_deprecated,
+    let flags = [e.may_postpone, e.err_to_sorry, e.heed_elab_as_elim, e.save_rec_app_syntax, e.in_pattern, e.command.scope.noncomputable, e.command.scope.meta, e.command.scope.public, e.command.scope.expose, e.exporting(), e.check_deprecated,
         e.ignore_tc_failures, e.holes_as_synthetic_opaque];
     let env = super::env::environment(rt, module_n)?.into_obj();
     // SAFETY: the trace classes and the frame's reference syntax, owned.
@@ -125,7 +137,7 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
     let fixed = fixed_array(rt, &fixed)?;
     // `Scope.header`, `includedVars`, `omittedVars`, and for a command the scopes around this one.
     let header = Obj::<Str>::string_of(&super::scopes::current_header_string(rt));
-    let (includes, omits) = { let s = &rt.elab().scope; (s.includes.clone(), s.omits.clone()) };
+    let (includes, omits) = { let s = &rt.elab().command.scope; (s.includes.clone(), s.omits.clone()) };
     let includes = name_list(rt, &includes);
     let omits = name_list(rt, &omits);
     let outer = if input.command { super::scopes::outer(rt)? } else { Obj::list_of(std::iter::empty()) };
@@ -176,7 +188,7 @@ pub(super) fn decode_levels<C: Core>(rt: &mut Rt<H<C>>, list: Ref<'_, List<lean:
 /// Lean's `runTermElabM` elaborates. Frames of one scope share them, and extending a scope's variables reuses the
 /// already-converted prefix.
 fn section_variables<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (Obj<Array<lean::Syntax>>, Obj<Array<lean::Name>>) {
-    let (decls, uids) = { let s = &rt.elab().scope; (s.var_decls.clone(), s.var_uids.clone()) };
+    let (decls, uids) = { let s = &rt.elab().command.scope; (s.var_decls.clone(), s.var_uids.clone()) };
     let arrays = section_variables_of(rt, &decls, &uids);
     rt.host.section_vars = Some(((decls, uids), arrays.clone()));
     arrays
@@ -235,6 +247,10 @@ impl<T> Ran<T> {
 
 /// The `_uniq` indices of each Lean run: run `R` names from `R * RUN_NAMES`.
 pub(super) const RUN_NAMES: usize = 1 << 32;
+/// Disjoint run-ID range `[DIAGNOSTIC_RUN_BASE + 1, DIAGNOSTIC_RUN_LIMIT)` for diagnostic/linter frames,
+/// keeping `(id * RUN_NAMES)` strictly above elaboration runs (`< 2^60`) and below info-conversion names (`>= 2^62`).
+pub(super) const DIAGNOSTIC_RUN_BASE: usize = 1 << 28;
+const DIAGNOSTIC_RUN_LIMIT: usize = 1 << 30;
 
 /// Share `Core.State.nextMacroScope` with the native elaborator across a callback.
 pub(super) fn take_macro_scope(state: Ref<'_, lean_rt::view::StRef<lean::CoreState>>) -> R<()> {

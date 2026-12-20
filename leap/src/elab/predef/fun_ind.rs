@@ -41,7 +41,7 @@ impl<C: Core> Elab<C> {
         let env = self.m.env();
         let name = |n| crate::record::name_json(names, n);
         let mut seen = rustc_hash::FxHashSet::default();
-        let cliques = env.since(self.m.st_ref(), first).filter_map(|c| self.rec_eqn_infos.get(&c.name))
+        let cliques = env.since(self.m.st_ref(), first).filter_map(|c| self.command.definitions.rec_eqn_infos.get(&c.name))
             .filter(|info| seen.insert(std::rc::Rc::as_ptr(info)));
         let perms_json = |p: &FixedParamPerms| json!({"numFixed": p.num_fixed, "perms": p.perms, "revDeps": p.rev_deps});
         cliques.into_iter().map(|info| match &**info {
@@ -88,7 +88,7 @@ impl<C: Core> Elab<C> {
             });
             for &dn in &w.decl_names {
                 seen_wf.insert(dn);
-                prev.push((dn, self.rec_eqn_infos.insert(dn, info.clone())));
+                prev.push((dn, self.command.definitions.rec_eqn_infos.insert(dn, info.clone())));
             }
         }
         let struct_pos: rustc_hash::FxHashMap<Name, usize> = structural.iter().map(|(n, s)| (*n, s.rec_arg_pos as usize)).collect();
@@ -105,7 +105,7 @@ impl<C: Core> Elab<C> {
             });
             for &dn in &s.decl_names {
                 seen_struct.insert(dn);
-                prev.push((dn, self.rec_eqn_infos.insert(dn, info.clone())));
+                prev.push((dn, self.command.definitions.rec_eqn_infos.insert(dn, info.clone())));
             }
         }
         prev
@@ -115,8 +115,8 @@ impl<C: Core> Elab<C> {
     pub fn rollback_stand_in_recursion(&mut self, prev: Vec<(Name, Option<std::rc::Rc<RecEqnInfo>>)>) {
         for (n, old) in prev.into_iter().rev() {
             match old {
-                Some(info) => { self.rec_eqn_infos.insert(n, info); }
-                None => { self.rec_eqn_infos.remove(&n); }
+                Some(info) => { self.command.definitions.rec_eqn_infos.insert(n, info); }
+                None => { self.command.definitions.rec_eqn_infos.remove(&n); }
             }
         }
     }
@@ -140,7 +140,7 @@ impl<C: Core> Elab<C> {
             let info = std::rc::Rc::new(info);
             let (RecEqnInfo::Structural { decl_names, .. } | RecEqnInfo::Wf { decl_names, .. }) = &*info;
             for &n in decl_names {
-                self.rec_eqn_infos.insert(n, info.clone());
+                self.command.definitions.rec_eqn_infos.insert(n, info.clone());
             }
         }
     }
@@ -184,9 +184,9 @@ impl<C: Core> Elab<C> {
         let unfolding = suffix.ends_with("_unfolding");
         match suffix {
             "fun_cases" | "fun_cases_unfolding" => Some(Reserved::FunCases(parent, unfolding)),
-            "induct" | "induct_unfolding" => self.rec_eqn_infos.contains_key(&parent).then_some(Reserved::FunInd(parent, unfolding)),
+            "induct" | "induct_unfolding" => self.command.definitions.rec_eqn_infos.contains_key(&parent).then_some(Reserved::FunInd(parent, unfolding)),
             "mutual_induct" | "mutual_induct_unfolding" => {
-                let info = self.rec_eqn_infos.get(&parent)?;
+                let info = self.command.definitions.rec_eqn_infos.get(&parent)?;
                 let (RecEqnInfo::Structural { decl_names, .. } | RecEqnInfo::Wf { decl_names, .. }) = &**info;
                 (decl_names.len() > 1 && decl_names[0] == parent).then_some(Reserved::FunInd(parent, unfolding))
             }
@@ -1096,7 +1096,7 @@ impl<C: Core> Elab<C> {
     /// keeps none of it (`MapDeclarationExtension`'s `replay?` takes the outer realization's constants' entries).
     fn set_fun_ind_info(&mut self, info: FunIndInfo, exported: bool) {
         let record = crate::record::Record::FunIndInfo { name: info.induct_name, fun_name: info.fun_name, level_mask: info.level_mask.clone(), params: info.params.iter().map(|p| p.to_string()).collect() };
-        self.fun_ind_infos.insert(info.induct_name, info);
+        self.command.definitions.fun_ind_infos.insert(info.induct_name, info);
         if self.in_file && exported {
             self.m.add_entry(&record);
             self.effects.entries.push(record);
@@ -1260,7 +1260,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `deriveInduction`: `name.induct` (`_unfolding`), with `mutual_induct` for a mutual clique.
     pub(in crate::elab) fn derive_induction(&mut self, unfolding: bool, name: Name) -> R<Name> {
         self.prepend_error("Cannot derive functional induction principle (please report this issue)".into(), |me| {
-            let Some(info) = me.rec_eqn_infos.get(&name).cloned() else {
+            let Some(info) = me.command.definitions.rec_eqn_infos.get(&name).cloned() else {
                 return me.throw_msg(crate::md!["constant `", MsgData::Name(name), "` is not structurally or well-founded recursive"]);
             };
             let induct = me.fun_ind_name(name, "induct", unfolding);
@@ -1406,7 +1406,7 @@ impl<C: Core> Elab<C> {
         let t = self.m.let_to_have(t)?;
         self.add_realized_const(decl_names[0], Const { name: induct, lparams: ci.lparams.clone(), ty: t, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
         if decl_names.len() == 1 {
-            let unary_info = self.fun_ind_infos.get(&unary).cloned().ok_or_else(|| crate::meta::Ex::error("unary induction principle has no argument metadata"))?;
+            let unary_info = self.command.definitions.fun_ind_infos.get(&unary).cloned().ok_or_else(|| crate::meta::Ex::error("unary induction principle has no argument metadata"))?;
             let mut j = 0;
             let params = perms.perms[0].iter().map(|p| {
                 if p.is_some() {
@@ -2000,14 +2000,16 @@ mod reserved_tests {
             decl_names: vec![first, second], rec_arg_pos: vec![0, 0],
             perms: FixedParamPerms { num_fixed: 0, perms: vec![], rev_deps: vec![] },
         });
-        e.rec_eqn_infos.insert(first, info.clone());
-        e.rec_eqn_infos.insert(second, info);
+        e.command.definitions.rec_eqn_infos.insert(first, info.clone());
+        e.command.definitions.rec_eqn_infos.insert(second, info);
         e
     }
 
     #[test]
     fn reserved_induction_requires_recursion_and_first_mutual_member() {
         let mut e = elab();
+        let importer = e.m.n("Importer");
+        e.new_file(importer, true);
         for s in ["first.induct", "second.induct_unfolding", "first.mutual_induct", "first.mutual_induct_unfolding"] {
             let n = e.m.n(s);
             assert!(matches!(e.reserved_fun_ind_name(n), Some(Reserved::FunInd(..))), "{s}");

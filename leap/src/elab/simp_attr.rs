@@ -164,7 +164,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn defer_attribute(&mut self, decl: Name, inst: &Syntax) {
         let ctx = super::AttrCtx { decl_attrs: self.decl_attrs, check_deprecated: self.check_deprecated,
             aux_name_base: self.aux_name_base, aux_name_idx: self.aux_name_idx,
-            aux_name_parents: self.aux_name_parents.clone(), ns: self.scope.ns, active: self.scope.active.clone() };
+            aux_name_parents: self.aux_name_parents.clone(), ns: self.command.scope.ns, active: self.command.scope.active.clone() };
         self.after_compile.push(super::AfterCompilation::Attribute(decl, inst.clone(), ctx));
     }
 
@@ -196,9 +196,9 @@ impl<C: Core> Elab<C> {
                 // Update the default set's prefix overlay in the current scope for local entries, and in its
                 // saved scopes for global and scoped entries, as `ScopedEnvExtension` does.
                 let layer = self.m.local_entry_layer();
-                self.scope.simproc_erasures.push((decl, false), layer);
+                self.command.scope.simproc_erasures.push((decl, false), layer);
                 if AttrKind::of(&inst.arg(0)) != AttrKind::Local {
-                    for outer in &mut self.scopes {
+                    for outer in &mut self.command.scopes {
                         outer.saved.simproc_erasures.push((decl, false), layer);
                     }
                 }
@@ -260,7 +260,7 @@ impl<C: Core> Elab<C> {
                               attribute, but it will not \"refold\" them"),
             ]);
         }
-        let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
+        let scope = (kind == AttrKind::Scoped).then_some(self.command.scope.ns);
         let unfold = crate::record::Record::SimpUnfold { set, unfold: decl, scope };
         let ignore = self.m.info().projections.contains_key(&decl) || self.m.info().red(decl) == crate::info::Red::Reducible;
         // applyAttributesCore runs exported attributes in the public environment.
@@ -289,7 +289,7 @@ impl<C: Core> Elab<C> {
     fn add_simp_record(&mut self, set: Name, rec: crate::record::Record, kind: AttrKind) -> R<()> {
         if kind == AttrKind::Local {
             self.lean_meta_local_simp(set, &rec)?;
-            self.m.add_local_simp_entry(&rec, self.scope.simp_depth);
+            self.m.add_local_simp_entry(&rec, self.command.scope.simp_depth);
         } else {
             self.pend_entry(rec);
         }
@@ -324,7 +324,7 @@ impl<C: Core> Elab<C> {
             if rfl && self.m.opts().simp_rfl_check_transparency {
                 self.check_const_simp_rfl(decl, proof)?;
             }
-            let scope = (kind == AttrKind::Scoped).then_some(self.scope.ns);
+            let scope = (kind == AttrKind::Scoped).then_some(self.command.scope.ns);
             let rec = crate::record::Record::SimpThm { set, thm: Some(decl), proof: Some(proof), level_params: Vec::new(), inv, keys, priority: prio, post, perm, rfl, scope };
             self.add_simp_record(set, rec, kind)?;
         }

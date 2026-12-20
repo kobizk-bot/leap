@@ -3008,6 +3008,159 @@ fn publish_dir_preserving_old(src: &Path, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Advisory lock guarding a per-invocation `.lake/leap/build-<pid>-<seq>` output directory while it is active.
+/// Declared before `TempPath` guards so it drops last, after `run_out` has been published or removed.
+struct BuildRunLock {
+    run_dir: PathBuf,
+    lock_path: PathBuf,
+    _lock: crate::build::cache::ExclusiveLock,
+}
+
+impl BuildRunLock {
+    fn acquire(run_dir: &Path) -> Option<Self> {
+        let parent = run_dir.parent()?;
+        std::fs::create_dir_all(parent).ok()?;
+        let lock_path = run_dir.with_extension("lock");
+        let _lock = crate::build::cache::lock_exclusive_path(&lock_path, true).ok()?;
+        Some(Self { run_dir: run_dir.to_path_buf(), lock_path, _lock })
+    }
+}
+
+impl Drop for BuildRunLock {
+    fn drop(&mut self) {
+        if std::process::id() != self._lock.owner() {
+            return;
+        }
+        if !self.run_dir.exists()
+            && matches!(crate::build::cache::same_inode(self._lock.file(), &self.lock_path), Ok(true))
+        {
+            let _ = std::fs::remove_file(&self.lock_path);
+        }
+    }
+}
+
+/// Parse `<pid>` from a per-invocation build directory stem `build-<pid>-<seq>`.
+fn parse_build_run_pid(stem: &str) -> Option<u32> {
+    let rest = stem.strip_prefix("build-")?;
+    let (pid_s, seq_s) = rest.split_once('-')?;
+    if pid_s.is_empty()
+        || !pid_s.bytes().all(|b| b.is_ascii_digit())
+        || seq_s.is_empty()
+        || !seq_s.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    pid_s.parse::<u32>().ok().filter(|&p| p > 0)
+}
+
+fn remove_plain_file(path: &Path) {
+    if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file()) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Sweep abandoned per-invocation `.lake/leap/build-<pid>-<seq>` directories (and their sibling
+/// `.log`/`.targets`/`.lock` files) left by killed or crashed builds, while preserving active builds,
+/// live open-handle processes, symlinks, and the published `.lake/leap/build` directory.
+/// New builds are protected by advisory `.lock` files; the dead-PID fallback for lock-less leftovers
+/// from older binaries assumes a single PID namespace.
+fn sweep_abandoned_build_dirs_in(state: &Path) {
+    if !state.is_dir() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(state) else { return };
+    let mut dirs: Vec<(PathBuf, String)> = Vec::new();
+    let mut files: Vec<(PathBuf, String)> = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else { continue };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with("build-") || name.starts_with("build-old-") {
+            continue;
+        }
+        if ft.is_dir() && parse_build_run_pid(&name).is_some() {
+            dirs.push((entry.path(), name));
+        } else if ft.is_file() {
+            files.push((entry.path(), name));
+        }
+    }
+    if dirs.is_empty() && files.is_empty() {
+        return;
+    }
+    let Ok(_sweep_lock) = crate::build::cache::lock_exclusive_path(&state.join(".build-sweep.lock"), true) else {
+        return;
+    };
+    for (dir, name) in dirs {
+        let lock_path = state.join(format!("{name}.lock"));
+        let has_lock = std::fs::symlink_metadata(&lock_path).is_ok_and(|m| m.file_type().is_file());
+        if has_lock {
+            let Ok(Some(lock)) = crate::build::cache::try_lock_existing_exclusive(&lock_path) else { continue };
+            if matches!(crate::build::cache::process_holds(&dir), Ok(false)) {
+                remove_dir_all_parallel(&dir);
+                remove_plain_file(&state.join(format!("{name}.log")));
+                remove_plain_file(&state.join(format!("{name}.targets")));
+                if matches!(crate::build::cache::same_inode(lock.file(), &lock_path), Ok(true)) {
+                    let _ = std::fs::remove_file(&lock_path);
+                }
+            }
+        } else if let Some(pid) = parse_build_run_pid(&name)
+            && !crate::build::cache::pid_alive(pid)
+            && matches!(crate::build::cache::process_holds(&dir), Ok(false))
+        {
+            remove_dir_all_parallel(&dir);
+            remove_plain_file(&state.join(format!("{name}.log")));
+            remove_plain_file(&state.join(format!("{name}.targets")));
+        }
+    }
+    for (path, name) in files {
+        if let Some(stem) = name.strip_suffix(".lock")
+            && parse_build_run_pid(stem).is_some()
+        {
+            let dir = state.join(stem);
+            if dir.exists() {
+                continue;
+            }
+            if let Ok(Some(lock)) = crate::build::cache::try_lock_existing_exclusive(&path)
+                && !dir.exists()
+                && matches!(crate::build::cache::same_inode(lock.file(), &path), Ok(true))
+            {
+                let _ = std::fs::remove_file(&path);
+            }
+        } else if let Some(stem) = name.strip_suffix(".log").or_else(|| name.strip_suffix(".targets"))
+            && let Some(pid) = parse_build_run_pid(stem)
+        {
+            let dir = state.join(stem);
+            let lock_path = state.join(format!("{stem}.lock"));
+            if !dir.exists()
+                && !lock_path.exists()
+                && !crate::build::cache::pid_alive(pid)
+                && matches!(crate::build::cache::process_holds(&path), Ok(false))
+            {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+}
+
+/// Sweep leftover `build-old-*` directories left if a prior invocation was killed mid-retirement.
+/// Caller must hold `.build-publish.lock` exclusively.
+fn sweep_abandoned_build_old_dirs_in(state: &Path) {
+    let Ok(entries) = std::fs::read_dir(state) else { return };
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else { continue };
+        if !ft.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with("build-old-") {
+            continue;
+        }
+        let path = entry.path();
+        if matches!(crate::build::cache::process_holds(&path), Ok(false)) {
+            remove_dir_all_parallel(&path);
+        }
+    }
+}
+
 /// Remove a retired build output directory, deleting large flat subdirectories (`artifacts/`,
 /// `lanes/checkpoints/`) in parallel without following symlinks at the root, intermediate
 /// components, or leaf entries before removing the root.
@@ -4216,9 +4369,14 @@ impl Workspace {
                 }
             }
         }
+        // Reclaim abandoned per-invocation build directories and workspace kernel staging files from
+        // interrupted runs before starting this build.
+        sweep_abandoned_build_dirs_in(&self.state);
+        crate::build::cache::sweep_ws_kernel_staging(&crate::elab::lean_meta::cache_dir());
         // Per-invocation build directory so concurrent CLI and LSP builds never remove or overwrite each other's
         // in-flight `status.jsonl`, `artifacts/`, `lanes/`, `.targets`, or `.log`.
         let run_out = self.state.join(format!("build-{}", unique_suffix()));
+        let _run_lock = BuildRunLock::acquire(&run_out);
         let mut run_out_guard = TempPath::new(run_out.clone());
         let mut run_log_guard = TempPath::new(run_out.with_extension("log"));
         let _run_targets_guard = TempPath::new(run_out.with_extension("targets"));
@@ -4508,6 +4666,7 @@ impl Workspace {
         let dest = self.state.join("build");
         publish_dir_preserving_old(run_out, &dest)?;
         run_out_guard.disarm();
+        sweep_abandoned_build_old_dirs_in(&self.state);
         let run_log = run_out.with_extension("log");
         let dest_log = dest.with_extension("log");
         if run_log.is_file() {
@@ -4615,7 +4774,7 @@ impl Workspace {
         if hits.len() == unbuilt.len() && !any_required_iface_hit {
             let hits: Vec<(String, crate::build::user_cache::Entry, bool)> =
                 hits.into_iter().map(|(m, _, entry, is_iface)| (m, entry, is_iface)).collect();
-            cached_build(&cache, out, &hits);
+            cached_build(&cache, plan, out, &hits);
             if !is_deps && !unbuilt.is_empty() {
                 let n = unbuilt.len();
                 let noun = if n == 1 { "module" } else { "modules" };
@@ -7890,20 +8049,55 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
 
 /// The build in `out` of modules the user's cache has (`cached_artifacts`): each one's artifact in its store, its
 /// messages and its status row, as the build of a plan writes them for a module it takes from the cache.
-fn cached_build(cache: &crate::build::user_cache::UserCache, out: &Path, hits: &[(String, crate::build::user_cache::Entry, bool)]) {
+fn cached_build(
+    cache: &crate::build::user_cache::UserCache,
+    plan: &crate::build::plan::Plan,
+    out: &Path,
+    hits: &[(String, crate::build::user_cache::Entry, bool)],
+) {
     let store = out.join("artifacts");
     std::fs::create_dir_all(&store).unwrap_or_else(|e| fail(&format!("{}: {e}", store.display())));
+    let stand_ins: Vec<bool> = if hits.len() >= 4 && hits.iter().any(|(_, e, _)| e.stand_in.is_none()) {
+        crate::build::par::map(hits, |(_, entry, _)| crate::build::user_cache::stand_in(cache, entry))
+    } else {
+        hits.iter().map(|(_, entry, _)| crate::build::user_cache::stand_in(cache, entry)).collect()
+    };
+    let has_any_stand_in = stand_ins.iter().any(|&s| s);
+    let plan_imports: rustc_hash::FxHashMap<&str, &[crate::build::plan::Import]> = if has_any_stand_in {
+        plan.modules.iter().map(|m| (m.name.as_str(), m.imports.as_slice())).collect()
+    } else {
+        Default::default()
+    };
+    let mut on_stand_ins: rustc_hash::FxHashSet<&str> = Default::default();
     let mut status = String::new();
-    for (m, entry, is_iface) in hits {
+    for ((m, entry, is_iface), is_stand_in) in hits.iter().zip(stand_ins) {
         cache.fetch(&entry.artifact, &store);
         if !entry.messages.is_empty() {
             let file = out.join(format!("{m}.messages"));
             std::fs::write(&file, &entry.messages).unwrap_or_else(|e| fail(&format!("{}: {e}", file.display())));
         }
-        let mut row = serde_json::json!({"module": m, "status": "built", "artifact": crate::artifact::hex(&entry.artifact),
-            "cached": true, "onStandIns": false});
+        let upstream = has_any_stand_in
+            && plan_imports
+                .get(m.as_str())
+                .is_some_and(|imps| imps.iter().any(|i| on_stand_ins.contains(i.module.as_str())));
+        if is_stand_in || upstream {
+            on_stand_ins.insert(m.as_str());
+        }
+        let mut row = serde_json::json!({
+            "module": m,
+            "status": "built",
+            "artifact": crate::artifact::hex(&entry.artifact),
+            "cached": true,
+            "onStandIns": upstream,
+        });
+        if is_stand_in {
+            row["olean"] = serde_json::json!(true);
+        }
         if *is_iface {
             row["ifaceHit"] = serde_json::json!(true);
+        }
+        if let Some(d) = entry.self_digests {
+            row["selfDigests"] = serde_json::to_value(d).expect("selfDigests json");
         }
         status.push_str(&format!("{row}\n"));
     }
@@ -13194,5 +13388,227 @@ package dep
                 "Isolated".to_owned(),
             ]
         );
+    }
+
+    #[test]
+    fn sweep_abandoned_build_dirs_reclaims_dead_and_preserves_active_and_published() {
+        let root = std::env::temp_dir().join(format!("leap-sweep-build-dirs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let state = root.join(".lake/leap");
+        std::fs::create_dir_all(&state).unwrap();
+
+        // 1. Published `.lake/leap/build` directory (must survive).
+        let published = state.join("build");
+        std::fs::create_dir_all(&published).unwrap();
+        std::fs::write(published.join("status.jsonl"), "published\n").unwrap();
+
+        // 2. Active lock-protected build directory (must survive).
+        let active_dir = state.join(format!("build-{}-9", std::process::id()));
+        let active_lock = super::BuildRunLock::acquire(&active_dir).expect("acquire active run lock");
+        std::fs::create_dir_all(active_dir.join("lanes")).unwrap();
+        let active_nested = active_dir.join(format!("lanes/kernel-1.image.{}.tmp", std::process::id()));
+        std::fs::write(&active_nested, b"active-staging").unwrap();
+
+        // 3. Abandoned lock-protected build directory (unlocked .lock, nested temp file inside).
+        // PID above Linux's PID_MAX_LIMIT (4,194,304) can never collide with a live process.
+        let dead_pid = 10_000_011u32;
+        assert!(!crate::build::cache::pid_alive(dead_pid));
+        let abandoned_locked = state.join(format!("build-{dead_pid}-1"));
+        std::fs::create_dir_all(abandoned_locked.join("lanes")).unwrap();
+        std::fs::write(abandoned_locked.join("lanes/kernel-2.image.10000012.tmp"), b"stale").unwrap();
+        std::fs::write(state.join(format!("build-{dead_pid}-1.lock")), b"").unwrap();
+        std::fs::write(state.join(format!("build-{dead_pid}-1.log")), b"log").unwrap();
+        std::fs::write(state.join(format!("build-{dead_pid}-1.targets")), b"T\n").unwrap();
+
+        // 4. Abandoned legacy unlocked build directory (no .lock, dead PID, nested .tmp.<pid>.tmp).
+        let abandoned_legacy = state.join(format!("build-{dead_pid}-3"));
+        std::fs::create_dir_all(abandoned_legacy.join("lanes")).unwrap();
+        std::fs::write(abandoned_legacy.join("lanes/kernel-4.tmp.10000013.tmp"), b"stale-legacy").unwrap();
+        std::fs::write(state.join(format!("build-{dead_pid}-3.log")), b"log").unwrap();
+
+        // 5. Legacy unlocked build directory with dead PID whose nested temp file is still held open by a live fd.
+        let held_legacy = state.join(format!("build-{dead_pid}-4"));
+        std::fs::create_dir_all(held_legacy.join("lanes")).unwrap();
+        let held_file = held_legacy.join("lanes/kernel-5.tmp.10000014.tmp");
+        let held_fd = std::fs::File::create(&held_file).unwrap();
+
+        // 6. Symlink `build-<dead>-8` pointing outside `.lake/leap` (must never follow or delete target).
+        let external = root.join("external-target");
+        std::fs::create_dir_all(&external).unwrap();
+        std::fs::write(external.join("keep.txt"), b"keep").unwrap();
+        let sym_build = state.join(format!("build-{dead_pid}-8"));
+        std::os::unix::fs::symlink(&external, &sym_build).unwrap();
+
+        // 7. Abandoned `build-old-*` directory (reclaimed by publish sweep).
+        let abandoned_old = state.join(format!("build-old-{dead_pid}-0"));
+        std::fs::create_dir_all(&abandoned_old).unwrap();
+        std::fs::write(abandoned_old.join("status.jsonl"), "old\n").unwrap();
+
+        super::sweep_abandoned_build_dirs_in(&state);
+        super::sweep_abandoned_build_old_dirs_in(&state);
+
+        assert!(published.join("status.jsonl").is_file(), "published build must survive");
+        assert!(active_nested.is_file(), "active locked build dir must survive");
+        assert!(!abandoned_locked.exists(), "abandoned locked build dir must be reclaimed");
+        assert!(!state.join(format!("build-{dead_pid}-1.lock")).exists());
+        assert!(!state.join(format!("build-{dead_pid}-1.log")).exists());
+        assert!(!state.join(format!("build-{dead_pid}-1.targets")).exists());
+        assert!(!abandoned_legacy.exists(), "abandoned legacy build dir must be reclaimed");
+        assert!(!state.join(format!("build-{dead_pid}-3.log")).exists());
+        assert!(held_file.is_file(), "legacy build dir with open fd must survive");
+        assert!(external.join("keep.txt").is_file(), "symlink target must not be touched");
+        assert!(!abandoned_old.exists(), "abandoned build-old-* must be reclaimed");
+
+        // Closing the held fd allows the next sweep to reclaim `held_legacy`.
+        drop(held_fd);
+        super::sweep_abandoned_build_dirs_in(&state);
+        assert!(!held_legacy.exists(), "released legacy build dir must be reclaimed");
+
+        // Clean up active run dir before dropping BuildRunLock so its .lock unlinks cleanly.
+        std::fs::remove_dir_all(&active_dir).unwrap();
+        drop(active_lock);
+        assert!(!active_dir.with_extension("lock").exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cached_build_preserves_olean_and_propagates_on_stand_ins() {
+        let dir = std::env::temp_dir().join(format!("leap-cached-build-provenance-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cache_dir = dir.join("cache");
+        let out_dir = dir.join("out");
+        let cache = crate::build::user_cache::UserCache::open_in(cache_dir, None);
+
+        let store_art = |name: &str, origin: crate::artifact::Origin, tag: &[u8]| -> crate::artifact::Hash {
+            let hdr = crate::artifact::Header {
+                module: name.into(),
+                origin,
+                base: [0; 32],
+                direct: Vec::new(),
+            };
+            crate::artifact::store(
+                cache.store(),
+                &hdr,
+                &[],
+                &[(crate::artifact::Section::Constants, tag)],
+            )
+            .expect("store test artifact")
+        };
+
+        let mk_mod = |name: &str, imports: &[&str]| crate::build::plan::Module {
+            name: name.into(),
+            file: dir.join(format!("{name}.lean")),
+            package: Some("test".into()),
+            module: false,
+            imports: imports
+                .iter()
+                .map(|m| crate::build::plan::Import {
+                    module: (*m).into(),
+                    import_all: false,
+                    is_exported: true,
+                    is_meta: false,
+                })
+                .collect(),
+            settings: serde_json::value::RawValue::from_string("[]".into()).unwrap(),
+            precompile: false,
+            warnings: Vec::new(),
+            olean: None,
+            lean_args: Vec::new(),
+            weak_lean_args: Vec::new(),
+            server_options: None,
+            skip_stock_olean: false,
+            cli_defines: Vec::new(),
+            raw_lean: false,
+            by_src_owner: false,
+        };
+        let mk_entry = |artifact: crate::artifact::Hash, stand_in: Option<bool>| crate::build::user_cache::Entry {
+            artifact,
+            messages: String::new(),
+            reads: Vec::new(),
+            missing_reads: Vec::new(),
+            stock_files: Vec::new(),
+            path_dependent: false,
+            has_external_abs: false,
+            stand_in,
+            self_digests: Some(crate::build::interface::SelfDigests::opaque(artifact)),
+        };
+
+        // Graph:
+        // - Clean: Origin::Built (no stand-ins)
+        // - StandInRoot: Origin::StandIn (cached with stand_in: None to test artifact header fallback)
+        // - StandInOnStandIn: Origin::StandIn importing StandInRoot
+        // - DirectImporter: Origin::Built importing StandInRoot
+        // - TransitiveIface: Origin::Built (ifaceHit) importing DirectImporter
+        let h_clean = store_art("Clean", crate::artifact::Origin::Built, b"clean");
+        let h_si_root = store_art("StandInRoot", crate::artifact::Origin::StandIn, b"si-root");
+        let h_si_child = store_art("StandInOnStandIn", crate::artifact::Origin::StandIn, b"si-child");
+        let h_direct = store_art("DirectImporter", crate::artifact::Origin::Built, b"direct");
+        let h_trans = store_art("TransitiveIface", crate::artifact::Origin::Built, b"trans");
+
+        let plan = super::Plan {
+            root: Some("test".into()),
+            targets: Vec::new(),
+            modules: vec![
+                mk_mod("Clean", &[]),
+                mk_mod("StandInRoot", &[]),
+                mk_mod("StandInOnStandIn", &["StandInRoot"]),
+                mk_mod("DirectImporter", &["StandInRoot"]),
+                mk_mod("TransitiveIface", &["DirectImporter"]),
+            ],
+            env: Vec::new(),
+            natives: Vec::new(),
+            leap_only: false,
+            olean_only: false,
+            custom_targets: Vec::new(),
+            elab_only_targets: Vec::new(),
+            native_files: None,
+            root_lean_options: None,
+            root_lean_args: Vec::new(),
+            more_global_server_args: Vec::new(),
+            root_server_options: None,
+        };
+        let hits = vec![
+            ("Clean".into(), mk_entry(h_clean, Some(false)), false),
+            ("StandInRoot".into(), mk_entry(h_si_root, None), false),
+            ("StandInOnStandIn".into(), mk_entry(h_si_child, Some(true)), false),
+            ("DirectImporter".into(), mk_entry(h_direct, Some(false)), false),
+            ("TransitiveIface".into(), mk_entry(h_trans, Some(false)), true),
+        ];
+
+        super::cached_build(&cache, &plan, &out_dir, &hits);
+
+        let rows: std::collections::HashMap<String, serde_json::Value> = std::fs::read_to_string(out_dir.join("status.jsonl"))
+            .expect("status.jsonl")
+            .lines()
+            .map(|l| {
+                let v: serde_json::Value = serde_json::from_str(l).expect("status row json");
+                (v["module"].as_str().unwrap().to_owned(), v)
+            })
+            .collect();
+
+        assert_eq!(rows["Clean"]["cached"], true);
+        assert!(rows["Clean"].get("olean").is_none());
+        assert_eq!(rows["Clean"]["onStandIns"], false);
+        assert!(rows["Clean"].get("selfDigests").is_some());
+
+        assert_eq!(rows["StandInRoot"]["cached"], true);
+        assert_eq!(rows["StandInRoot"]["olean"], true);
+        assert_eq!(rows["StandInRoot"]["onStandIns"], false);
+
+        assert_eq!(rows["StandInOnStandIn"]["cached"], true);
+        assert_eq!(rows["StandInOnStandIn"]["olean"], true);
+        assert_eq!(rows["StandInOnStandIn"]["onStandIns"], true);
+
+        assert_eq!(rows["DirectImporter"]["cached"], true);
+        assert!(rows["DirectImporter"].get("olean").is_none());
+        assert_eq!(rows["DirectImporter"]["onStandIns"], true);
+
+        assert_eq!(rows["TransitiveIface"]["cached"], true);
+        assert_eq!(rows["TransitiveIface"]["ifaceHit"], true);
+        assert!(rows["TransitiveIface"].get("olean").is_none());
+        assert_eq!(rows["TransitiveIface"]["onStandIns"], true);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

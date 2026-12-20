@@ -7,28 +7,31 @@ use crate::expr::{E, Expr};
 use crate::meta::msg_data::MsgData;
 use crate::meta::{R, Transparency, err};
 use crate::name::Name;
+use std::rc::Rc;
 
 /// Reducibility when each definition enabled realizations. Imported declarations share the
 /// import environment. Consecutive declarations with the same view share its persistent roots.
 #[derive(Clone, Default)]
 pub(in crate::elab) struct EquationViews {
-    views: Vec<crate::info::Reducibility>,
-    definitions: rustc_hash::FxHashMap<Name, usize>,
+    imported: Option<Rc<crate::info::Reducibility>>,
+    latest: Option<Rc<crate::info::Reducibility>>,
+    definitions: crate::elab::PersistentMap<Name, Rc<crate::info::Reducibility>>,
 }
 
 impl EquationViews {
     pub(in crate::elab) fn new_file(&mut self, red: &crate::info::Reducibility) {
-        self.views.clear();
         self.definitions.clear();
-        self.views.push(red.clone());
+        self.imported = Some(Rc::new(red.clone()));
+        self.latest = self.imported.clone();
     }
 
     pub(in crate::elab) fn enable(&mut self, name: Name, red: &crate::info::Reducibility) {
         if self.definitions.contains_key(&name) { return; }
-        if self.views.last().is_none_or(|v| !v.same_view(red)) {
-            self.views.push(red.clone());
+        let latest = self.latest.get_or_insert_with(|| Rc::new(red.clone()));
+        if !latest.same_view(red) {
+            *latest = Rc::new(red.clone());
         }
-        self.definitions.insert(name, self.views.len() - 1);
+        self.definitions.insert(name, latest.clone());
     }
 }
 
@@ -38,9 +41,9 @@ impl<C: Core> Elab<C> {
     /// made (a splitter's sparse `casesOn`), still registered when `f` ends, carries over to the outer view. The caches
     /// track the reducibility version.
     fn in_equation_view<T>(&mut self, owner: Name, f: impl FnOnce(&mut Self) -> T) -> T {
-        let view = self.equation_views.definitions.get(&owner).copied().or_else(|| {
-            self.m.module_of(owner).filter(|&m| m != self.module).map(|_| 0)
-        }).and_then(|i| self.equation_views.views.get(i));
+        let view = self.command.equation_views.definitions.get(&owner).or_else(|| {
+            self.m.module_of(owner).filter(|&m| m != self.module).and(self.command.equation_views.imported.as_ref())
+        }).map(Rc::as_ref);
         if let Some(red) = view.filter(|red| !red.same_view(&self.m.info().red)) {
             let mark = self.aux_restore.len();
             let saved_xcache = self.m.stash_xcache();
@@ -242,8 +245,8 @@ impl<C: Core> Elab<C> {
     /// Lean's `realizeConst` of `n`, begun at `start`, done: memoized, on the branch, and the caller's generator moves
     /// past a child (`wrapAsyncAsSnapshot`).
     pub(in crate::elab) fn realized_on_branch(&mut self, n: Name, start: crate::elab::RealizationStart) {
-        self.memoize_realization(n, start);
-        let made = self.realized_by[&n].consts.clone();
+        self.memoize_realization(n, start, None);
+        let made = self.command.realized_by[&n].consts.clone();
         self.bind_native_realization(&made);
         self.merge_realized(n, &made);
         self.aux_name_idx += 1;
@@ -673,7 +676,7 @@ impl<C: Core> Elab<C> {
             } else {
                 for &eq in &eqs {
                     // Each numbered equation has its own memo, including any nested realizations.
-                    if eq != eq1 && !self.held_realizations.is_empty() {
+                    if eq != eq1 && !self.command.held_realizations.is_empty() {
                         self.replay_realization_of(eq);
                     }
                     self.note_replay(eq);
