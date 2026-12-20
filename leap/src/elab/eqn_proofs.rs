@@ -878,8 +878,8 @@ impl<C: Core> Elab<C> {
         self.replay_realization_of(n);
         if let Some(made) = self.realization_of(n) {
             for &c in made.iter() {
-                self.note_realized(c);
                 self.restore_held_realization(c);
+                self.note_realized(c);
                 self.replayed.push(c);
             }
         }

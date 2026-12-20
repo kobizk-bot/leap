@@ -63,12 +63,68 @@ std::thread_local! {
 /// the complete build, including the pages used lazily by the elaborator.
 pub(crate) const CAPTURE: &str = "LEAP_BUNDLE_STARTUP_CAPTURE";
 
-/// The working set used at startup. A miss arms page-table recording for the next run.
-pub(super) enum Started {
+/// Maximum worker threads used by background [`spawn_read`], leaving at least one core for the main startup thread.
+const BG_READ_THREADS: usize = 8;
+
+/// Number of live background startup-prefetch coordinator threads in this process.
+/// Checked by every `fork()` site via [`assert_no_background_prefetch`] so no reader thread ever crosses `fork()`.
+static ACTIVE_BACKGROUND_PREFETCH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Panic if any background startup-prefetch thread is still live when forking `what`.
+pub(crate) fn assert_no_background_prefetch(what: &str) {
+    let active = ACTIVE_BACKGROUND_PREFETCH.load(std::sync::atomic::Ordering::Acquire);
+    assert_eq!(active, 0, "background startup prefetch still active ({active}) when forking {what}");
+}
+
+/// An in-flight background prefetch pass. Dropping it (or calling [`Started::finish`]) signals cancellation and
+/// joins the coordinator and all its scoped reader threads so no thread can ever remain running across `fork`.
+struct BackgroundPrefetch {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for BackgroundPrefetch {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+            ACTIVE_BACKGROUND_PREFETCH.fetch_sub(1, std::sync::atomic::Ordering::Release);
+        }
+    }
+}
+
+enum StartedKind {
     Bundled,
     Learned,
     Miss,
     Capture(PathBuf),
+}
+
+/// The working set used at startup. A miss arms page-table recording for the next run.
+/// Any background prefetch thread is cancelled and joined by [`Started::finish`] (called by [`record`] before
+/// `fork` or module elaboration) and on [`Drop`].
+pub(super) struct Started {
+    kind: StartedKind,
+    bg: Option<BackgroundPrefetch>,
+}
+
+impl Started {
+    fn new(kind: StartedKind, bg: Option<BackgroundPrefetch>) -> Self {
+        Self { kind, bg }
+    }
+
+    pub(super) fn is_capture(&self) -> bool {
+        matches!(self.kind, StartedKind::Capture(_))
+    }
+
+    pub(super) fn is_bundled(&self) -> bool {
+        matches!(self.kind, StartedKind::Bundled)
+    }
+
+    /// Cancel any still-running background prefetch and join its threads before `fork` or elaboration.
+    pub(super) fn finish(&mut self) {
+        self.bg.take();
+    }
 }
 
 /// A listed file: its path, size, device and inode when the list was recorded, and its ranges as `(offset, length)`.
@@ -361,16 +417,29 @@ fn pieces(files: &[Listed]) -> (Vec<(usize, u64, u64)>, bool) {
 /// Keep adjacent pieces of each file together. Each worker needs only one descriptor even when the list
 /// includes a whole toolchain's worth of modules, more files than the process can open at once.
 fn read(files: &[Listed], pieces: &[(usize, u64, u64)]) {
+    read_with_stop(files, pieces, READ_THREADS, None);
+}
+
+fn read_with_stop(
+    files: &[Listed],
+    pieces: &[(usize, u64, u64)],
+    max_workers: usize,
+    stop: Option<&std::sync::atomic::AtomicBool>,
+) {
     if pieces.is_empty() {
         return;
     }
-    let workers = READ_THREADS.min(pieces.len());
+    let workers = max_workers.max(1).min(pieces.len());
     let next = std::sync::atomic::AtomicUsize::new(0);
+    let stopped = || stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed));
     let run_worker = || {
         let mut buf = Vec::new();
         let mut current = usize::MAX;
         let mut opened = None;
         loop {
+            if stopped() {
+                break;
+            }
             let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let Some(&(i, at, n)) = pieces.get(idx) else { break };
             if i != current {
@@ -387,6 +456,9 @@ fn read(files: &[Listed], pieces: &[(usize, u64, u64)]) {
             }
             let mut pos = at;
             while pos < at + n {
+                if stopped() {
+                    return;
+                }
                 let want = ((at + n - pos) as usize).min(buf.len());
                 match file.read_at(&mut buf[..want], pos) {
                     Ok(0) | Err(_) => break,
@@ -408,18 +480,45 @@ fn read(files: &[Listed], pieces: &[(usize, u64, u64)]) {
     }
 }
 
-/// Try to validate and prefetch a list file; returns `true` iff the file was well-formed, non-empty, and every listed
-/// file's `(size, dev, ino)` still matched on disk.
-fn try_prefetch_file(list: &Path) -> bool {
-    let Ok(text) = std::fs::read_to_string(list) else { return false };
+/// Spawn a cancellable background prefetch pass so startup CPU work overlaps with page-cache warming on cold
+/// runs and warm page-cache runs do not block waiting on synchronous `pread` copies.
+fn spawn_read(files: Vec<Listed>, pieces: Vec<(usize, u64, u64)>) -> Option<BackgroundPrefetch> {
+    if pieces.is_empty() {
+        return None;
+    }
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_bg = std::sync::Arc::clone(&stop);
+    let max_workers = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .saturating_sub(1)
+        .clamp(1, BG_READ_THREADS);
+    ACTIVE_BACKGROUND_PREFETCH.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    let handle = match std::thread::Builder::new()
+        .name("startup-prefetch".into())
+        .spawn(move || {
+            read_with_stop(&files, &pieces, max_workers, Some(&stop_bg));
+        })
+    {
+        Ok(h) => h,
+        Err(_) => {
+            ACTIVE_BACKGROUND_PREFETCH.fetch_sub(1, std::sync::atomic::Ordering::Release);
+            return None;
+        }
+    };
+    Some(BackgroundPrefetch { stop, handle: Some(handle) })
+}
+
+/// Try to validate and start a background prefetch for a list file; returns `Some(bg)` iff the file was
+/// well-formed, non-empty, and every listed file's `(size, dev, ino)` still matched on disk.
+fn try_prefetch_file(list: &Path) -> Option<Option<BackgroundPrefetch>> {
+    let text = std::fs::read_to_string(list).ok()?;
     let (files, whole) = parse(&text);
     let (pieces, changed) = pieces(&files);
     if !whole || changed || files.is_empty() {
-        return false;
+        return None;
     }
     let _ = std::fs::File::options().append(true).open(list).and_then(|f| f.set_modified(std::time::SystemTime::now()));
-    read(&files, &pieces);
-    true
+    Some(spawn_read(files, pieces))
 }
 
 /// Atomically write `files` to `path` via a per-PID temporary file and rename.
@@ -498,7 +597,7 @@ fn installed_files(bytes: &[u8], key: &crate::artifact::Hash, root: &Path, base:
     }).into_iter().collect()
 }
 
-fn prefetch_bundle(set: &super::deps::DependencySet, key: &crate::artifact::Hash) -> Option<()> {
+fn prefetch_bundle(set: &super::deps::DependencySet, key: &crate::artifact::Hash) -> Option<Option<BackgroundPrefetch>> {
     let root = crate::cli::exe_root()?;
     let bytes = std::fs::read(root.join("programs").join(BUNDLE)).ok()?;
     if crate::elab::lean_meta::has_startup_pack(set) { return None; }
@@ -506,8 +605,7 @@ fn prefetch_bundle(set: &super::deps::DependencySet, key: &crate::artifact::Hash
     let files = installed_files(&bytes, key, &root, &base)?;
     let (pieces, changed) = pieces(&files);
     if pieces.is_empty() || changed { return None; }
-    read(&files, &pieces);
-    Some(())
+    Some(spawn_read(files, pieces))
 }
 
 /// Read the release profile for a short build directly over the toolchain. Other builds
@@ -515,22 +613,23 @@ fn prefetch_bundle(set: &super::deps::DependencySet, key: &crate::artifact::Hash
 pub(super) fn prefetch(inputs: &super::Inputs, set: &super::deps::DependencySet, key: &crate::artifact::Hash, modules: usize) -> Started {
     if let Some(path) = std::env::var_os(CAPTURE) {
         SNAPSHOTS.with(|cell| *cell.borrow_mut() = Some(std::collections::BTreeMap::new()));
-        return Started::Capture(path.into());
+        return Started::new(StartedKind::Capture(path.into()), None);
     }
     // For longer builds the reduced fork cost amortizes assembling a shared region pack.
     const PACK_MODULES: usize = 64;
     if matches!(inputs, super::Inputs::Plan { .. }) && set.toolchain_len() == set.modules.len()
-        && modules < PACK_MODULES && prefetch_bundle(set, key).is_some()
+        && modules < PACK_MODULES
+        && let Some(bg) = prefetch_bundle(set, key)
     {
-        return Started::Bundled;
+        return Started::new(StartedKind::Bundled, bg);
     }
-    if try_prefetch_file(&list_path(inputs)) {
+    if let Some(bg) = try_prefetch_file(&list_path(inputs)) {
         SNAPSHOTS.with(|cell| *cell.borrow_mut() = None);
-        return Started::Learned;
+        return Started::new(StartedKind::Learned, bg);
     }
-    let _ = try_prefetch_file(&toolchain_list_path());
+    let bg = try_prefetch_file(&toolchain_list_path()).flatten();
     SNAPSHOTS.with(|cell| *cell.borrow_mut() = Some(std::collections::BTreeMap::new()));
-    Started::Miss
+    Started::new(StartedKind::Miss, bg)
 }
 
 /// Snapshot this process's currently present file PTEs before a startup `MADV_DONTNEED` sweep unmaps them.
@@ -543,11 +642,13 @@ pub(crate) fn snapshot_before_release() {
     });
 }
 
-/// At the end of the startup of a build of `inputs` that `started`: record its project list (and update the shared
-/// toolchain list) if it started without a valid project list (see the module's comment).
-pub(super) fn record(inputs: &super::Inputs, started: &Started) {
+/// At the end of the startup of a build of `inputs` that `started`: stop and join any background prefetch,
+/// then record its project list (and update the shared toolchain list) if it started without a valid project list
+/// (see the module's comment).
+pub(super) fn record(inputs: &super::Inputs, started: &mut Started) {
+    started.finish();
     let pre = SNAPSHOTS.with(|cell| cell.borrow_mut().take());
-    if matches!(started, Started::Bundled | Started::Learned) {
+    if matches!(started.kind, StartedKind::Bundled | StartedKind::Learned) {
         return;
     }
     let page = page_size();
@@ -570,7 +671,7 @@ pub(super) fn record(inputs: &super::Inputs, started: &Started) {
     if files.is_empty() {
         return;
     }
-    if let Started::Capture(path) = started {
+    if let StartedKind::Capture(path) = &started.kind {
         write_list(path, &files);
         return;
     }
@@ -800,12 +901,14 @@ mod tests {
         assert_eq!(merged[0].path, a.path);
         assert_eq!(merged[0].ranges, vec![(0, 12288), (32768, 8192)]);
 
-        // try_prefetch_file validates strictly and rejects changed files.
+        // try_prefetch_file validates strictly and rejects changed files; dropping the returned handle joins cleanly.
         let list_file = dir.join("tc-list");
         write_list(&list_file, &merged);
-        assert!(try_prefetch_file(&list_file));
+        let bg = try_prefetch_file(&list_file);
+        assert!(bg.is_some());
+        drop(bg);
         std::fs::write(&a.path, vec![9u8; 4096]).unwrap();
-        assert!(!try_prefetch_file(&list_file));
+        assert!(try_prefetch_file(&list_file).is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

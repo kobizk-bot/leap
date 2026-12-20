@@ -105,7 +105,7 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
             if let Some(ds) = Images::ir_decls(m) {
                 for d in ds.iter() {
                     if let Some(existing_id) = rt.add_ir_decl_checked(d)
-                        && let Some(addr) = rt.fns[existing_id as usize].head.as_ref().map(|h| h.source_addr())
+                        && let Some(addr) = rt.fns.quick_decl_addr(existing_id as usize)
                         && let Some(first_mod) = module_of(&mut regions, &im, addr)
                         && first_mod != i as u32
                     {
@@ -130,7 +130,7 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
             let sym = name_to_string(sym.downcast::<lean::Name>().map_err(region::Error::Format)?);
             if let Some(prev_id) = exports.insert(sym.clone(), id)
                 && prev_id != id
-                && let Some(prev_addr) = rt.fns[prev_id as usize].head.as_ref().map(|h| h.source_addr())
+                && let Some(prev_addr) = rt.fns.quick_decl_addr(prev_id as usize)
                 && let Some(first_mod) = module_of(&mut regions, &im, prev_addr)
                 && first_mod != mod_i as u32
             {
@@ -149,8 +149,8 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
         for s in syms {
             if let Some(&imp) = exports.get(&s) {
                 if let (Some(f_addr), Some(imp_addr)) = (
-                    rt.fns[f].head.as_ref().map(|h| h.source_addr()),
-                    rt.fns[imp as usize].head.as_ref().map(|h| h.source_addr()),
+                    rt.fns.quick_decl_addr(f),
+                    rt.fns.quick_decl_addr(imp as usize),
                 ) && let (Some(consumer_mod), Some(provider_mod)) = (
                     module_of(&mut regions, &im, f_addr),
                     module_of(&mut regions, &im, imp_addr),
@@ -165,15 +165,18 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
     // Only if new exports were added in `start_mod..`, check earlier externs (using packed `is_extern`, zero IR page reads).
     if start_fn > 0 && !new_exports.is_empty() {
         for f in 0..start_fn {
+            if !rt.fns.quick_slot_meta(f).1 {
+                continue;
+            }
             let syms = match &rt.fns[f].head {
-                Some(h) if h.is_extern() => h.extern_symbols().unwrap_or_default().to_vec(),
-                _ => continue,
+                Some(h) => h.extern_symbols().unwrap_or_default().to_vec(),
+                None => continue,
             };
             for s in syms {
                 if let Some(&imp) = new_exports.get(&s) {
                     if let (Some(f_addr), Some(imp_addr)) = (
-                        rt.fns[f].head.as_ref().map(|h| h.source_addr()),
-                        rt.fns[imp as usize].head.as_ref().map(|h| h.source_addr()),
+                        rt.fns.quick_decl_addr(f),
+                        rt.fns.quick_decl_addr(imp as usize),
                     ) && let (Some(consumer_mod), Some(provider_mod)) = (
                         module_of(&mut regions, &im, f_addr),
                         module_of(&mut regions, &im, imp_addr),
@@ -193,7 +196,7 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
     let mut new_builtin_origins = Vec::new();
     for (image, decl, init) in parametric_range(&im, "Lean.builtinInitAttr", start_mod..im.modules().len())? {
         let d = rt.find_name(decl).ok_or_else(|| missing("the declaration", "Lean.builtinInitAttr", decl))?;
-        if let Some(d_addr) = rt.fns[d as usize].head.as_ref().map(|h| h.source_addr())
+        if let Some(d_addr) = rt.fns.quick_decl_addr(d as usize)
             && let Some(decl_mod) = module_of(&mut regions, &im, d_addr)
             && decl_mod != image as u32
         {
@@ -214,7 +217,7 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
     }
     for (image, decl, init) in parametric_range(&im, "Lean.regularInitAttr", start_mod..im.modules().len())? {
         let d = rt.find_name(decl).ok_or_else(|| missing("the declaration", "Lean.regularInitAttr", decl))?;
-        if let Some(d_addr) = rt.fns[d as usize].head.as_ref().map(|h| h.source_addr())
+        if let Some(d_addr) = rt.fns.quick_decl_addr(d as usize)
             && let Some(decl_mod) = module_of(&mut regions, &im, d_addr)
             && decl_mod != image as u32
         {
