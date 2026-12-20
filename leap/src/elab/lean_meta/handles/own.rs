@@ -266,6 +266,8 @@ impl Published {
                 if self.contains_id(o.id()) { return Some(tail_ok); }
             }
             if depth >= 1024 {
+                // `depth` does not change in the tail loop, so this only fires on entry before `tail_ok` can clear.
+                debug_assert!(tail_ok);
                 // Preserve any active ancestor path while completing this deep subtree iteratively.
                 return Some(self.immutable_fresh_iter(o, is_root, images, persistent));
             }
