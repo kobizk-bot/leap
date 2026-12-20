@@ -516,7 +516,7 @@ pub fn phm_extension<K, V>(old: Ref<PhmNode<K, V>>, new: Ref<PhmNode<K, V>>, eq:
     }
 }
 
-fn phm_visit<K, V>(n: Ref<'_, PhmNode<K, V>>, f: &mut impl FnMut(Ref<'_, K>, Ref<'_, V>) -> bool) -> bool {
+pub(super) fn phm_visit<K, V>(n: Ref<'_, PhmNode<K, V>>, f: &mut impl FnMut(Ref<'_, K>, Ref<'_, V>) -> bool) -> bool {
     match n.view() {
         PhmNodeView::Entries(e) => {
             for entry in e.es().iter() {

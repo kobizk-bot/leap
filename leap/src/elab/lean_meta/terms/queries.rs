@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 use super::*;
 use lean_rt::typed::Erased;
-use lean_rt::view::{Array, Bool, IoResult, Prod, StRef};
+use lean_rt::view::{Array, Bool, IoResult, Prod, StRef, Str};
 use lean_rt::views::{AssocListView, TreeImpl, TreeImplMut, TreeImplView};
 
 /// The value of `key` in a `NameMap` or `NameSet` (the same size-balanced tree in `Name.quickCmp` order), borrowed
@@ -475,6 +475,37 @@ lean_rt::prim! {
     /// `Lean.NameMap.insert`.
     fn name_map_insert[C: Core](_rt: H<C>) for lean_rt::overrides::NameMapInsert => (_a, tree, key, value) -> Obj<NameTree> {
         name_tree_insert(tree, key, value)
+    }
+}
+
+/// `NameSet.append`: `TreeSet.merge` folds the right tree in order into the left.
+/// `Const.alter` replaces equal keys with the key from the right tree.
+fn append_name_set(left: Obj<NameTree>, right: Ref<'_, NameTree>) -> R<Obj<NameTree>> {
+    let TreeImplView::Inner(n) = right.view() else { return Ok(left) };
+    let left = append_name_set(left, n.l())?;
+    let left = name_tree_insert(left, n.k().to_owned(), n.v().to_owned())?;
+    append_name_set(left, n.r())
+}
+
+lean_rt::prim! {
+    /// `Lean.NameSet.append`.
+    fn name_set_append[C: Core](_rt: H<C>) for lean_rt::overrides::NameSetAppend => (left, right) -> Obj<NameTree> {
+        append_name_set(left, right.borrow())
+    }
+}
+
+lean_rt::prim! {
+    /// `String.toName` in `Init.Meta.Defs`.
+    fn string_to_name[C: Core](_rt: H<C>) for lean_rt::overrides::StringToName => (s) -> Obj<lean::Name> {
+        use crate::parse::chars::{NameComponent, fold_name_lit};
+        let name = fold_name_lit(s.borrow().as_str(), Obj::<lean::Name>::anonymous_impl(), |prefix, part| match part {
+            NameComponent::Str(text) => Obj::str(prefix, Obj::<lean_rt::view::Str>::string_of(text)),
+            NameComponent::Num(text) => {
+                let n = num_bigint::BigInt::parse_bytes(text.as_bytes(), 10).expect("a nonempty sequence of decimal digits");
+                Obj::num(prefix, Obj::<Nat>::of_big(n))
+            }
+        });
+        Ok(name.unwrap_or_else(Obj::<lean::Name>::anonymous_impl))
     }
 }
 lean_rt::prim! {
@@ -1242,6 +1273,40 @@ lean_rt::prim! {
         Ok(fvar_hashmap_find(map, key).unwrap_or(default).to_owned())
     }
 }
+struct NameNumber<'a>(Ref<'a, Nat>);
+
+impl std::fmt::Display for NameNumber<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0.small() {
+            Some(n) => n.fmt(f),
+            None => self.0.big().fmt(f),
+        }
+    }
+}
+
+lean_rt::prim! {
+    fn name_to_string[C: Core](_rt: H<C>) for lean_rt::overrides::NameToString => (name, escape) -> Obj<Str> {
+        use crate::pretty::names::{Component, Components, render};
+        use lean::NameView;
+        let mut parts = Components::new();
+        let mut n = name.borrow();
+        loop {
+            match n.view() {
+                NameView::Anonymous => break,
+                NameView::Str(s) => {
+                    parts.push(Component::Str(s.str().as_str()));
+                    n = s.pre();
+                }
+                NameView::Num(k) => {
+                    parts.push(Component::Num(NameNumber(k.i())));
+                    n = k.pre();
+                }
+            }
+        }
+        Ok(Obj::string_of(&render(&parts, escape, |_| false)))
+    }
+}
+
 lean_rt::prim! {
     fn name_quick_lt[C: Core](_rt: H<C>) for lean_rt::overrides::NameQuickLt => (a, b) -> bool { Ok(a.quick_cmp(b).is_lt()) }
 }
@@ -1261,6 +1326,8 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig(name_tree_contains::<C>());
     rt.over_sig(name_map_insert::<C>());
     rt.over_sig(name_set_insert::<C>());
+    rt.over_sig(name_set_append::<C>());
+    rt.over_sig(string_to_name::<C>());
     rt.over_sig(name_tree_insert_prim::<C>());
     rt.over_sig(unfold_target_full::<C>());
     rt.over_sig(unfold_target_reduced::<C>());
@@ -1268,6 +1335,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig(contains_fvar::<C>());
     rt.over_sig(contains_fvar_visit::<C>());
     rt.over_sig(grind_const_info::<C>());
+    rt.over_sig(name_to_string::<C>());
     rt.over_sig(name_quick_lt::<C>());
     rt.over_sig(name_quick_cmp::<C>());
     rt.over_sig(levels_normalized_in::<C>());
@@ -1301,6 +1369,37 @@ mod tests {
     fn typed<A: lean_rt::typed::Args, T: lean_rt::typed::Param>(rt: &mut Rt<H<Native>>, name: &str) -> Fun<A, T> {
         let f = super::super::super::fun(rt, name);
         rt.typed_fn(f)
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn name_rendering_matches_lean() {
+        type N = Obj<lean::Name>;
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            let mut layer = load();
+            let rt = &mut layer.rt;
+            let ir = rt.ir_fn::<lean_rt::overrides::NameToString>().unwrap();
+            let actual: Fun<(N, bool), Obj<Str>> = typed(rt, "Lean.Name.toString");
+            let mut names = vec![N::anonymous_impl(), N::num(N::anonymous_impl(), Obj::small(42))];
+            for s in ["", "a.b", "_", "#0", "?u", "A_", "a'!?", "𝒜α₁", "λ", "Σ", "Π", "×", "✝", "0", "🙂", "«", "»", "a\0b", "_@", "_hyg", "_inaccessible"] {
+                let root = N::str(N::anonymous_impl(), Obj::string_of(s));
+                let tail = N::str(N::of_str("a b"), Obj::string_of(s));
+                names.push(root.clone());
+                names.push(N::str(root, Obj::string_of("c.d")));
+                names.push(tail.clone());
+                names.push(N::num(tail, Obj::of_big(num_bigint::BigInt::from(1u8) << 100usize)));
+            }
+            names.push(N::of_str("x._@.ctx._hyg"));
+            names.push(N::of_str("p._@.q"));
+            names.push((0..32).fold(N::anonymous_impl(), |p, i| N::str(N::num(p, Obj::small(i)), Obj::string_of("a.b"))));
+            for (i, n) in names.into_iter().enumerate() {
+                for escape in [false, true] {
+                    let want = rt.call_ir_sig(ir, (n.clone(), escape)).unwrap();
+                    let got = rt.call_fn(actual, (n.clone(), escape)).unwrap();
+                    assert_eq!(got.borrow().as_str(), want.borrow().as_str(), "name {i}, escape {escape}");
+                }
+            }
+        }).unwrap().join().unwrap();
     }
 
     /// The same `Option`: both `none`, or `some` of the same object.
@@ -1347,6 +1446,78 @@ mod tests {
                     if let Some(value) = actual {
                         assert!(value.same(expected.borrow().get().unwrap()));
                         assert_eq!(value.to_machine(), Some(i));
+                    }
+                }
+            }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn name_literals_match_lean() {
+        use lean_rt::view::Str;
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            let mut layer = load();
+            let rt = &mut layer.rt;
+            let convert: Fun<(Obj<Str>,), Obj<lean::Name>> = typed(rt, "String.toName");
+            for s in [
+                "", "x", "_", "α'.β?.C!", "x₁.Ä.ℕ.𝔸", "λ", "Σ", "𝔸.λ", "x.@y", "A.123abc",
+                "33", "X.00.0123.0", "0.9223372036854775807.9223372036854775808", "18446744073709551615", "A.1844674407370955161618446744073709551616.y",
+                "A.1_0", "0x12", "§", "«a.b».«42».3", "«».q", "Foo.«λ»", "««x»", "«a\nb»",
+                "«»", "A.«.».«».B", "x.«a b».«1».01", "Ä.Π", "x.«\0»", "foo.₁", "x.١",
+                ".x", "x..y", "a.", "x.«bad", "«a»b", "«a»..b", "«a»».b", "x.0.1.",
+            ] {
+                let input = Obj::<Str>::string_of(s);
+                let expected = rt.call_fn_ir(convert, (input.clone(),)).unwrap();
+                let actual = rt.call_fn(convert, (input,)).unwrap();
+                assert!(lean_rt::name::eq(expected.borrow(), actual.borrow()), "{s:?}");
+            }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn name_set_append_matches_lean_for_overlapping_sets() {
+        fn copy_tree(t: Ref<NameTree>) -> Obj<NameTree> {
+            match t.view() {
+                TreeImplView::Leaf => tree_leaf(),
+                TreeImplView::Inner(n) => tree_inner(
+                    n.size().to_machine().unwrap(), n.k().to_owned(), n.v().to_owned(), copy_tree(n.l()), copy_tree(n.r()),
+                ),
+            }
+        }
+        fn check(a: Ref<NameTree>, b: Ref<NameTree>) {
+            match (a.view(), b.view()) {
+                (TreeImplView::Leaf, TreeImplView::Leaf) => {}
+                (TreeImplView::Inner(x), TreeImplView::Inner(y)) => {
+                    assert_eq!(x.size().to_machine::<usize>(), y.size().to_machine::<usize>());
+                    assert!(x.k().same(y.k()));
+                    check(x.l(), y.l());
+                    check(x.r(), y.r());
+                }
+                _ => panic!("different NameSet tree shapes"),
+            }
+        }
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            let mut layer = load();
+            let rt = &mut layer.rt;
+            let append: Fun<(Obj<NameTree>, Obj<NameTree>), Obj<NameTree>> = typed(rt, "Lean.NameSet.append");
+            let mut sets = vec![Obj::<NameTree>::leaf()];
+            for start in [0, 17] {
+                let mut set = Obj::<NameTree>::leaf();
+                for i in 0..65 {
+                    // The two series share keys by value, each with its own object.
+                    let k = Obj::<lean::Name>::num(Obj::<lean::Name>::of_str("k"), Obj::small(start + i));
+                    set = name_set_insert_obj(set, k).unwrap();
+                    if i % 16 == 0 { sets.push(set.clone()); }
+                }
+            }
+            for left in &sets {
+                for right in &sets {
+                    let expected = rt.call_fn_ir(append, (left.clone(), right.clone())).unwrap();
+                    for tree in [left.clone(), copy_tree(left.borrow())] {
+                        let actual = rt.call_fn(append, (tree, right.clone())).unwrap();
+                        check(expected.borrow(), actual.borrow());
                     }
                 }
             }

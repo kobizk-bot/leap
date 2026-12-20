@@ -2290,6 +2290,7 @@ struct Pass1Ctx<'a> {
     lean_first: bool,
     cache: &'a mut FxHashMap<usize, (Obj<lean::Expr>, Obj<lean::Expr>, bool)>,
     visiting_lean: rustc_hash::FxHashSet<crate::name::Name>,
+    compressed: Option<&'a mut Compressed>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -2324,6 +2325,7 @@ pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<Obj<lean::Expr>>
         lean_first: false,
         cache: &mut cache,
         visiting_lean: Default::default(),
+        compressed: None,
     };
     let (e1, has_del) = pass1_direct(rt, e, &mut p1, false, true)?;
     if !has_del {
@@ -2381,7 +2383,13 @@ fn direct_mvar_val<C: Core>(
         if ctx.visiting_lean.insert(key) {
             let res = pass1_direct(rt, val, ctx, false, false);
             ctx.visiting_lean.remove(&key);
-            return res.map(Some);
+            let (out, has_del) = res?;
+            if !out.borrow().same(val)
+                && let Some(comp) = ctx.compressed.as_deref_mut()
+            {
+                comp.exprs.push((name.to_owned(), out.clone()));
+            }
+            return Ok(Some((out, has_del)));
         }
     }
     if let Some(&mid) = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameRef(name))
@@ -2408,7 +2416,13 @@ fn direct_mvar_val<C: Core>(
         if ctx.visiting_lean.insert(key) {
             let res = pass1_direct(rt, val, ctx, false, false);
             ctx.visiting_lean.remove(&key);
-            return res.map(Some);
+            let (out, has_del) = res?;
+            if !out.borrow().same(val)
+                && let Some(comp) = ctx.compressed.as_deref_mut()
+            {
+                comp.exprs.push((name.to_owned(), out.clone()));
+            }
+            return Ok(Some((out, has_del)));
         }
     }
     Ok(None)
@@ -2459,7 +2473,7 @@ fn check_delayed_mvar_pass1<C: Core>(
 /// Instantiate a universe level in Pass 1 (native `instantiate_level`, then `mctx.l_assignment` if non-empty).
 fn pass1_level<C: Core>(
     rt: &mut Rt<H<C>>,
-    ctx: &Pass1Ctx<'_>,
+    ctx: &mut Pass1Ctx<'_>,
     old: Ref<'_, lean::Level>,
 ) -> R<Obj<lean::Level>> {
     let mut cur = if constructors::level_bits(rt, old)? & (1 << 32) != 0
@@ -2474,7 +2488,8 @@ fn pass1_level<C: Core>(
         && let Some(mctx) = ctx.mctx
         && constructors::level_bits(rt, cur.borrow())? & (1 << 32) != 0
     {
-        let next = instantiate_frozen_level(rt, mctx, cur.borrow())?;
+        let comp = ctx.compressed.as_deref_mut().map(|c| &mut c.levels);
+        let next = instantiate_frozen_level_compress(rt, mctx, cur.borrow(), comp)?;
         if !next.borrow().same(cur.borrow()) {
             cur = next;
         }
@@ -2794,6 +2809,11 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
             && let Some(v_lean) = super::phm::id_value(mctx.e_assignment(), pname)
         {
             let (v_p1, _) = pass1_direct(rt, v_lean, self.p1, false, false)?;
+            if !v_p1.borrow().same(v_lean)
+                && let Some(comp) = self.p1.compressed.as_deref_mut()
+            {
+                comp.exprs.push((pname.to_owned(), v_p1.clone()));
+            }
             return Ok(Some(v_p1));
         }
         Ok(None)
@@ -3413,6 +3433,19 @@ pub fn replace_with<C: Core>(rt: &mut Rt<H<C>>, e: E, f: Ref) -> R<Obj<lean::Exp
 /// metavariable `mctx` assigns replaced by its value applied to the arguments (beta-reduced), and of a delayed-assigned
 /// one whose pending metavariable is assigned by that value with its locals the arguments, as Lean's
 /// `instantiateMVars` does.
+/// Compressed assignments collected while instantiating metavariables against a Lean `MetavarContext`.
+#[derive(Default)]
+pub(super) struct Compressed {
+    pub(super) exprs: Vec<(Obj<lean::Name>, Obj<lean::Expr>)>,
+    pub(super) levels: Vec<(Obj<lean::Name>, Obj<lean::Level>)>,
+}
+
+impl Compressed {
+    pub(super) fn is_empty(&self) -> bool {
+        self.exprs.is_empty() && self.levels.is_empty()
+    }
+}
+
 pub fn instantiate_mvars_in<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, e: E) -> R<Obj<lean::Expr>> {
     instantiate_live_mvars(rt, mctx, e)
 }
@@ -3438,7 +3471,7 @@ pub(super) fn instantiate_frozen_mvars<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<lea
     inst_assign_go(rt, mctx, e, &mut done, false, true)
 }
 
-pub(super) use levels::instantiate_frozen_level;
+pub(super) use levels::{instantiate_frozen_level, instantiate_frozen_level_compress};
 
 /// What one instantiation has made of the terms it instantiated (Lean's `instantiateMVars` cache): by each term's
 /// address, the term itself (held, so that the address stays its own) and its instantiation; and of each delayed
@@ -3583,6 +3616,24 @@ pub(super) fn instantiate_live_mvars<C: Core>(
     mctx: Ref<lean::MetavarContext>,
     e: E,
 ) -> R<Obj<lean::Expr>> {
+    instantiate_live_mvars_inner(rt, mctx, e, None)
+}
+
+pub(super) fn instantiate_live_mvars_compress<C: Core>(
+    rt: &mut Rt<H<C>>,
+    mctx: Ref<lean::MetavarContext>,
+    e: E,
+    out: &mut Compressed,
+) -> R<Obj<lean::Expr>> {
+    instantiate_live_mvars_inner(rt, mctx, e, Some(out))
+}
+
+fn instantiate_live_mvars_inner<C: Core>(
+    rt: &mut Rt<H<C>>,
+    mctx: Ref<lean::MetavarContext>,
+    e: E,
+    out: Option<&mut Compressed>,
+) -> R<Obj<lean::Expr>> {
     let renames = rt.host.hs.renames();
     let full_key = live_full_key(rt);
     let mut cache = match rt.host.live_inst_cache.take() {
@@ -3592,7 +3643,7 @@ pub(super) fn instantiate_live_mvars<C: Core>(
         }
         None => LiveInstCache::new(mctx, renames, full_key),
     };
-    let res = instantiate_live_mvars_with(rt, mctx, e, &mut cache);
+    let res = instantiate_live_mvars_with(rt, mctx, e, &mut cache, out);
     if res.is_ok() {
         rt.host.live_inst_cache = Some(cache);
     }
@@ -3604,10 +3655,13 @@ fn instantiate_live_mvars_with<C: Core>(
     mctx: Ref<lean::MetavarContext>,
     e: E,
     cache: &mut LiveInstCache,
+    mut compressed: Option<&mut Compressed>,
 ) -> R<Obj<lean::Expr>> {
     if let Some((_, r)) = cache.root_results.get(&e.addr()) {
         return Ok(r.clone());
     }
+    let trail_before = rt.elab().m.trail_len();
+    let comp_before = compressed.as_ref().map_or(0, |c| c.exprs.len() + c.levels.len());
     let mut p1 = Pass1Ctx {
         mctx: Some(mctx),
         e_assign_empty: cache.e_assign_empty,
@@ -3616,6 +3670,7 @@ fn instantiate_live_mvars_with<C: Core>(
         lean_first: rt.host.hs.lean_assigned_values,
         cache: &mut cache.pass1,
         visiting_lean: Default::default(),
+        compressed: compressed.as_deref_mut(),
     };
     let (e1, has_del) = pass1_direct(rt, e, &mut p1, false, true)?;
     let out = if !has_del {
@@ -3624,7 +3679,16 @@ fn instantiate_live_mvars_with<C: Core>(
         let mut p2 = LeanDelayedPass2::new(&mut p1);
         p2.visit(rt, e1.borrow(), false)?
     };
-    cache.root_results.insert(e.addr(), (e.to_owned(), out.clone()));
+    let did_compress = rt.elab().m.trail_len() > trail_before
+        || compressed.as_ref().is_some_and(|c| c.exprs.len() + c.levels.len() > comp_before);
+    if did_compress {
+        // Drop cached entries computed against the pre-compression `mctx` so reusing an older
+        // uncompressed `mctx` will not falsely skip recording compression.
+        cache.pass1.clear();
+        cache.root_results.clear();
+    } else {
+        cache.root_results.insert(e.addr(), (e.to_owned(), out.clone()));
+    }
     Ok(out)
 }
 

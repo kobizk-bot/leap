@@ -18,8 +18,9 @@ use num_bigint::BigUint;
 /// Native recursion accounting, with a limit supplied by the active Lean reader when there is one.
 #[derive(Clone, Copy, Default)]
 pub struct RecursionDepth {
-    pub(crate) current: u32,
-    pub(crate) limit: Option<u32>,
+    // Every scalar Lean Nat fits, with room for nested native entries.
+    pub(crate) current: u64,
+    pub(crate) limit: Option<u64>,
 }
 
 impl RecursionDepth {
@@ -35,8 +36,8 @@ impl RecursionDepth {
     /// One level deeper, unless the limit or the native stack is reached: for a step that cannot fail, which records
     /// the limit itself (`Timeout::RecDepth`).
     pub(crate) fn try_enter(&mut self, option_limit: u32) -> bool {
-        let limit = self.limit.unwrap_or(option_limit);
-        if (limit != 0 && self.current == limit) || self.current == u32::MAX || !crate::stack::ok() {
+        let limit = self.limit.unwrap_or(option_limit as u64);
+        if (limit != 0 && self.current == limit) || self.current == u64::MAX || !crate::stack::ok() {
             return false;
         }
         self.current += 1;
@@ -466,6 +467,8 @@ pub trait Core: 'static {
     fn instantiate_mvar_decl_mvars(&mut self, m: u32);
     /// Declare metavariable `m` anew (`Meta::redeclare_mvar`).
     fn redeclare_mvar(&mut self, m: u32, ty: Expr, lctx: Ctx, kind: MKind, depth: u32, user_name: Name);
+    /// Mark metavariable `m` undeclared (`Meta::undeclare_mvar`).
+    fn undeclare_mvar(&mut self, m: u32, name: Name);
     /// Set `m`'s `MetavarDecl.numScopeArgs` (`Meta::set_num_scope_args`).
     fn set_num_scope_args(&mut self, m: u32, n: u32);
     /// Declare universe metavariable `m` anew at `depth` (`Meta::redeclare_lmvar`).
@@ -494,11 +497,18 @@ pub trait Core: 'static {
     fn is_assignable(&self, m: u32) -> bool;
     fn delayed(&self, m: u32) -> Option<&Delayed>;
     fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32);
+    fn clear_delayed(&mut self, m: u32);
+    fn reassign_pub(&mut self, m: u32, v: Expr);
+    fn lreassign_pub(&mut self, m: u32, l: Level);
+    fn trail_len(&self) -> usize;
+    fn reassigned_since(&self, from: usize) -> (Vec<u32>, Vec<u32>);
     fn assign(&mut self, m: u32, v: Expr);
     /// Assign after checking the candidate against the metavariable's local context and occurs check.
     fn checked_assign(&mut self, m: u32, value: Expr) -> R<bool>;
     /// Lean's low-level assignment update, including replacement, restored by saved states and snapshots.
     fn set_assignment(&mut self, m: u32, v: Expr);
+    /// Set or clear a direct expression assignment from Lean's metavariable context.
+    fn set_assignment_opt(&mut self, m: u32, v: Option<Expr>);
     fn lassignment(&self, m: u32) -> Option<Level>;
     fn is_lassignable(&self, m: u32) -> bool;
     fn lassign_set(&mut self, m: u32, l: Level) { self.set_level_assignment(m, Some(l)) }
@@ -1750,6 +1760,9 @@ impl Core for Meta {
     fn redeclare_mvar(&mut self, m: u32, ty: Expr, lctx: Ctx, kind: MKind, depth: u32, user_name: Name) {
         Meta::redeclare_mvar(self, m, ty, lctx, kind, depth, user_name)
     }
+    fn undeclare_mvar(&mut self, m: u32, name: Name) {
+        Meta::undeclare_mvar(self, m, name)
+    }
     fn set_num_scope_args(&mut self, m: u32, n: u32) {
         Meta::set_num_scope_args(self, m, n)
     }
@@ -1804,6 +1817,21 @@ impl Core for Meta {
     fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32) {
         Meta::assign_delayed(self, m, fvars, pending)
     }
+    fn clear_delayed(&mut self, m: u32) {
+        Meta::clear_delayed(self, m)
+    }
+    fn reassign_pub(&mut self, m: u32, v: Expr) {
+        Meta::reassign_pub(self, m, v)
+    }
+    fn lreassign_pub(&mut self, m: u32, l: Level) {
+        Meta::lreassign_pub(self, m, l)
+    }
+    fn trail_len(&self) -> usize {
+        Meta::trail_len(self)
+    }
+    fn reassigned_since(&self, from: usize) -> (Vec<u32>, Vec<u32>) {
+        Meta::reassigned_since(self, from)
+    }
     fn checked_assign(&mut self, m: u32, value: Expr) -> R<bool> {
         let Some(value) = self.check_assignment(m, &[], value)? else { return Ok(false) };
         self.assign(m, value);
@@ -1814,6 +1842,9 @@ impl Core for Meta {
     }
     fn set_assignment(&mut self, m: u32, v: Expr) {
         Meta::set_assignment(self, m, v)
+    }
+    fn set_assignment_opt(&mut self, m: u32, v: Option<Expr>) {
+        Meta::set_assignment_opt(self, m, v)
     }
     fn lassignment(&self, m: u32) -> Option<Level> {
         Meta::lassignment(self, m)
