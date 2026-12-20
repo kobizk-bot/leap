@@ -21,8 +21,14 @@ def checkTheoremAxioms (name : Name) : CoreM Unit := do
 /-- Report axiom dependencies throughout the refinement libraries, including private helpers. -/
 elab "#audit_library_axioms" : command => do
   let env ← getEnv
-  let proofRoots := #[`SessionTheory, `Model, `ModuleTheory, `LeapRefinement, `Layered]
+  let proofRoots := #[`SessionTheory, `Model, `ModuleTheory, `LeapRefinement, `TransferProofs,
+    `Layered, `ReleaseAudit]
   let auditedRoots := proofRoots ++ #[`Kernel, `KernelModel]
+  -- Lake replays this inventory together with the verdict on a cache hit.
+  let modules := (env.allImportedModuleNames.push env.mainModule).filter fun mod =>
+    auditedRoots.contains mod.getRoot
+  let names := modules.map fun mod => mod.toString (escape := false)
+  logInfo m!"Library axiom audit modules: {(toJson names).compress}"
   let allowed := libraryAxioms.foldl (fun (names : NameSet) ax => names.insert ax) {}
   let mut violations : Array MessageData := #[]
   for ax in libraryAxioms do
@@ -59,7 +65,9 @@ elab "#audit_library_axioms" : command => do
   logInfo m!"Checked {count} refinement theorems against the library axiom boundary."
   for name in openTheorems.qsort Name.lt do
     logInfo m!"{name} reaches sorryAx"
-  logInfo m!"{openTheorems.size} refinement theorems reach sorryAx."
+  unless openTheorems.isEmpty do
+    throwError "{openTheorems.size} refinement theorems reach sorryAx."
+  logInfo "0 refinement theorems reach sorryAx."
 
 /-- Report telescope binders and track proof-library packages supplied as inputs. Follow
 conjuncts and existential results because a conditional result may take further premises. -/
