@@ -2058,10 +2058,12 @@ impl<H: Host> Rt<H> {
         self.entry[f as usize] = Entry::Native(n);
     }
 
-    /// Clear cached fast dispatch and inlining state for `f` so a subsequent call re-dispatches from `self.fns[f]`.
+    /// Clear cached fast dispatch, inlining, and native call-slot state for `f` so a subsequent call
+    /// re-dispatches from `self.fns[f]`.
     pub fn reset_entry(&mut self, f: u32) {
         self.entry.set_slow(f as usize);
         self.inline_bodies.remove(&f);
+        self.relink_native_for(f);
     }
 
     /// Record compiled native code `n` for `f`'s original Lean IR when `f` is replaced by a host override
