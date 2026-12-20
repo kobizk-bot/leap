@@ -34,6 +34,10 @@ impl<V: Copy + Default> IdMemo<V> {
     }
     #[inline]
     pub(crate) fn len(&self) -> usize { self.len }
+    #[inline]
+    pub(crate) fn has_storage(&self) -> bool { !self.slots.is_empty() }
+    #[cfg(test)]
+    pub(crate) fn slots_len(&self) -> usize { self.slots.len() }
     #[cfg(test)]
     pub(crate) fn slots_ptr(&self) -> *const () {
         self.slots.as_ptr().cast()
@@ -370,6 +374,10 @@ impl ImvMemo {
     #[cfg(test)]
     pub(crate) fn slots_ptr(&self) -> *const () {
         self.slots.as_ptr().cast()
+    }
+    #[cfg(test)]
+    pub(crate) fn slots_len(&self) -> usize {
+        self.slots.len()
     }
     fn alloc_slots(&mut self, bits: u32) {
         self.slots = vec![ImvSlot::default(); 1 << bits].into_boxed_slice();

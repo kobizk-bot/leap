@@ -6632,7 +6632,7 @@ pub fn forget_terms<C: Core>() {
         m.rt.host.reducible_target_cache = None;
         m.rt.host.unfold_reducible_caches.clear();
         m.rt.host.live_inst_cache = None;
-        m.rt.host.find_neg_cache.clear();
+        crate::shared::clear_map(&mut m.rt.host.find_neg_cache);
         m.rt.host.info_projection = None;
         m.rt.host.info_history = Default::default();
         m.rt.host.term_states.clear();
@@ -6642,7 +6642,7 @@ pub fn forget_terms<C: Core>() {
         m.rt.host.simp_reducible_cfg_cache = None;
         m.rt.host.postponed_cache = None;
         m.rt.host.simp_bases_cache = None;
-        m.rt.host.simp_closest_cache.clear();
+        crate::shared::clear_map(&mut m.rt.host.simp_closest_cache);
         m.rt.host.simproc_bases_cache = None;
         crate::shared::clear_map(&mut m.rt.host.grind_parents);
         // Retire declaration handles after all host tables above have released their references.
@@ -7310,7 +7310,7 @@ impl<C: Core> Elab<C> {
         if let Some(mut m) = Meta::<C>::enter_alone() {
             m.rt.host.frozen_mctxs.forget_tactics();
             m.rt.host.live_inst_cache = None;
-            m.rt.host.find_neg_cache.clear();
+            crate::shared::clear_map(&mut m.rt.host.find_neg_cache);
         }
     }
 
