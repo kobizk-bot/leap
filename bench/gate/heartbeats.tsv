@@ -13,6 +13,7 @@
 # reason: header reuse charges the source blocks inspected at their measured Compare cost (rules 3 and 4 of lab/ideas/heartbeats.md)
 # reason: rules 5 and 6 of lab/ideas/heartbeats.md give module constants and shared thunks their own initialization work. initialize_shared preserves the caller's counter, native units and fractional remainder across a first force.
 # reason: the borrowed Syntax.find? search examines one Syntax node at a time without the term traversal cache (lab/ideas/heartbeats.md, rules 2–4).
+# reason: the whitespace transforms in Lean.Elab.Tactic.GuardMsgs visit each input character once, including a marker they remove (lab/ideas/heartbeats.md, rules 2–4).
 leap/lean-native/src/emit.rs	alloc_ctor	native	58c1844ae1764170	1
 leap/lean-rt/src/externs.rs	table	read		1
 leap/lean-rt/src/externs.rs	table	set		1
@@ -41,6 +42,7 @@ leap/src/elab/lean_meta.rs	heartbeats	read		2
 leap/src/elab/lean_meta.rs	set_heartbeats	set	n	2
 leap/src/elab/lean_meta/boundary.rs	check_system_of	read		2
 leap/src/elab/lean_meta/boundary.rs	elab_command_of	read		1
+leap/src/elab/lean_meta/guard_msgs.rs	change	unit	crate::units::Path::GuardChar	1
 leap/src/elab/lean_meta/handles.rs	kvmap	read		1
 leap/src/elab/lean_meta/handles.rs	kvmap	set	beats	1
 leap/src/elab/lean_meta/handles.rs	uncounted	read		1

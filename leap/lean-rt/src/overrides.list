@@ -399,3 +399,6 @@ Lean.Meta.SimpTheorems.isDeclToUnfold as SimpTheoremsIsDeclToUnfold
 Lean.Meta.SimpTheorems.isLetDeclToUnfold as SimpTheoremsIsLetDeclToUnfold
 Std.Format.pretty as FormatPretty
 Lean.Syntax.find? as SyntaxFind
+Lean.Elab.Tactic.GuardMsgs.revealTrailingWhitespace as GuardReveal
+Lean.Elab.Tactic.GuardMsgs.removeTrailingWhitespaceMarker as GuardRemove
+Lean.Elab.Tactic.GuardMsgs.WhitespaceMode.apply as GuardWhitespace
