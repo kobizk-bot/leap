@@ -3084,7 +3084,11 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, _syntax: Ref<'_, lean::Syntax>,
                         }
                         match entry {
                             CommandEntry::Command => el.with_ref(&stx.to_syntax(), |el| el.log_command_exception(ex))?,
-                            CommandEntry::Declaration => return Err(ex),
+                            CommandEntry::Declaration => {
+                                // A compiler abort leaves the declarations added before it threw.
+                                if ex.is_abort() { el.report_command_kernel_refusals(consts0)?; }
+                                return Err(ex);
+                            }
                         }
                     }
                     el.report_command_kernel_refusals(consts0)?;

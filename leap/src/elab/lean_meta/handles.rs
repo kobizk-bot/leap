@@ -543,7 +543,7 @@ impl Handles {
     }
     /// End the declaration: its handles become dead, its names are forgotten.
     pub fn end_declaration(&mut self) {
-        self.applications.clear();
+        crate::shared::clear_map(&mut self.applications);
         let _meter = super::meters::enter(super::meters::Kind::Terms);
         crate::shared::clear_set(&mut self.local_durable);
         // Drop host tables that may hold references to local handles before retiring them.

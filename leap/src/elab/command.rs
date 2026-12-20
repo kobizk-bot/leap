@@ -498,16 +498,20 @@ impl<C: Core> Elab<C> {
         self.decl_doc_lctx = None;
     }
 
-    /// What a command leaves for its end, done in the scope it was elaborated in: the namespaces and records it
-    /// registered, its definitions compiled, and what Lean does after compiling them.
-    pub(super) fn finish_command(&mut self) -> R<()> {
-        // The namespaces the command registered, for importers.
+    /// The records of declarations already added, visible to the compiler and to a caller
+    /// that catches a compilation exception. Each record belongs to the layer adding it.
+    pub(super) fn publish_command_entries(&mut self) {
         for ns in std::mem::take(&mut self.new_namespaces) {
             let rec = crate::record::Record::Tag(crate::record::Tag::Namespace, ns);
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
         self.publish_pending_entries();
+    }
+
+    /// Finish publication, compilation and after-compilation work in the command's scope.
+    pub(super) fn finish_command(&mut self) -> R<()> {
+        self.publish_command_entries();
         // Lean compiles once the declaration is done: its state goes first, so that realizations the compiler asks
         // for are of the earlier declarations they are for.
         if !self.compile_queue.is_empty() || !self.inline_marks.is_empty() || !self.implemented_by.is_empty() {

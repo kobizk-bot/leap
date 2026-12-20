@@ -850,9 +850,9 @@ impl Objects {
                 rc == 0 || !matches!(rc, 2 | -2)
             });
         }
-        self.published.collect_grown(&mut self.persistent);
-        Self::collect_root_set_grown(&mut self.escaped, &mut self.escaped_live_after_sweep);
         Self::collect_root_set_grown(&mut self.escaped_with_refs, &mut self.escaped_with_refs_live_after_sweep);
+        Self::collect_root_set_grown(&mut self.escaped, &mut self.escaped_live_after_sweep);
+        self.published.collect_grown(&mut self.persistent);
         self.published.shrink_scratch();
         crate::shared::clear_map(&mut self.stable);
         if self.scratch_values.capacity() > 4096 {

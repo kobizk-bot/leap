@@ -5,7 +5,7 @@ Leap.runCommand as run_command
 Leap.derivingCommand as deriving_command
 Leap.derivingHandlersAreToolchain as deriving_handlers_are_toolchain
 Leap.defDerivingCommand as def_deriving_command
-Leap.compileCommand as compile_command
+Leap.runCompileCommand as run_compile_command
 Leap.simprocsArray as simprocs_array
 Leap.isSimprocDecl as is_simproc_decl
 Lean.Meta.auxLemmasExt as aux_lemmas_ext
@@ -569,3 +569,5 @@ _private.Lean.Environment.0.Lean.AsyncConsts.findRecAndParent? as async_consts_f
 Std.DTreeMap.Internal.Impl.Const.get?._at_.Lean.NameMap.find?.spec_0._redArg as realization_find
 _private.Lean.Environment.0.Lean.EnvExtension.getStateImpl._redArg as env_ext_state_impl
 Leap.scopeExposes as scope_exposes
+_private.Lean.Meta.Tactic.Simp.Main.0.Lean.Meta.Simp.recordSimpUses as record_simp_uses
+Lean.NameSet.ofArray as name_set_of_array

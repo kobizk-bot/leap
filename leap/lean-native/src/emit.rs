@@ -2922,13 +2922,21 @@ pub fn emit_module(name: Ref<'_, lean_rt::views::Name>, image_hash: &[u8; 32], s
     // made from their bytes.
     let image = match source { Source::Image(begin, size) => (begin, size), Source::Declarations => (0, 0) };
     let mut slots = Slots::default();
+    let fold_result = layout.indirect.contains(FOLD_RESULT).then(|| Obj::<Name>::of_str(FOLD_RESULT));
     let mut codes = Vec::new();
     for (i, &d) in decls.iter().enumerate() {
         let head = decode_head(d);
         if head.ext.is_some() {
             continue;
         }
-        let code = decode_code(&head, &mut slots);
+        let mut code = decode_code(&head, &mut slots);
+        if let Some(result) = &fold_result
+            && !lean_rt::name::eq(head.name(), result.borrow())
+        {
+            project_constant_folds(&mut code, |g| {
+                is_constant_fold(slots.slots[g as usize].name.borrow()).then(|| slots.fun(result.borrow()))
+            });
+        }
         let me = slots.fun(head.name());
         codes.push((head, code, me, i));
     }

@@ -168,6 +168,7 @@ pub trait Core: 'static {
 
     // The declaration being elaborated.
     fn reset(&mut self);
+    fn has_large_scratch(&self) -> bool { false }
     /// `reset` of a declaration's settings only, its terms, contexts and metavariables kept.
     fn reset_settings(&mut self);
     /// Hide the declaration being elaborated and the constants its command added (the target first).
@@ -1067,6 +1068,9 @@ impl Core for Meta {
 
     fn reset(&mut self) {
         Meta::reset(self)
+    }
+    fn has_large_scratch(&self) -> bool {
+        self.fvars.capacity() > 1 << 15 || self.ctx_nodes.capacity() > 1 << 15
     }
     fn reset_settings(&mut self) {
         Meta::reset_settings(self)

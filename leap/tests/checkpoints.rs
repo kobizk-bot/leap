@@ -76,14 +76,18 @@ impl Drop for Project {
     }
 }
 
-fn extra_mod_use_modules(source: &str) -> Vec<String> {
+fn exported_mod_uses(source: &str) -> Vec<String> {
     let project = check_project(&[("CompPoly", source)]);
     let metadata = std::fs::read_to_string(project.0.join("out/CompPoly.jsonl")).unwrap();
-    let mut modules: Vec<String> = metadata.lines()
+    metadata.lines()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
         .filter_map(|record| record["extraModUse"].as_array().map(|name| {
             name.iter().map(|part| part.as_str().unwrap()).collect::<Vec<_>>().join(".")
-        })).collect();
+        })).collect()
+}
+
+fn extra_mod_use_modules(source: &str) -> Vec<String> {
+    let mut modules = exported_mod_uses(source);
     modules.sort_unstable();
     modules
 }
