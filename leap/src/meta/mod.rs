@@ -2315,10 +2315,10 @@ impl Meta {
         self.aux.clear();
         self.opts = self.project_opts;
         self.fvars.truncate(1);
-        if self.fvars.capacity().saturating_mul(std::mem::size_of::<FVarDecl>()) > 128 << 10 { self.fvars.shrink_to_fit(); }
+        if self.fvars.capacity().saturating_mul(std::mem::size_of::<FVarDecl>()) > 256 << 10 { self.fvars.shrink_to_fit(); }
         self.st.clear_fvar_aliases();
         self.ctx_nodes.truncate(1);
-        if self.ctx_nodes.capacity().saturating_mul(std::mem::size_of::<CtxNode>()) > 128 << 10 { self.ctx_nodes.shrink_to_fit(); }
+        if self.ctx_nodes.capacity().saturating_mul(std::mem::size_of::<CtxNode>()) > 256 << 10 { self.ctx_nodes.shrink_to_fit(); }
         self.clear_ctx_membership();
         crate::shared::clear_map(&mut self.ctx_names);
         crate::shared::clear_map(&mut self.ctx_bis);

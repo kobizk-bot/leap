@@ -194,6 +194,7 @@ struct XAnswer {
     num_mvars: u32,
     lparams: Box<[Name]>,
     size: u32,
+    dag: bool,
 }
 
 /// A problem's key, and its variables in key order: free variables and metavariables (`true` for free
@@ -230,6 +231,8 @@ struct ShapeInfo {
 const SHAPE: u32 = 16;
 /// The tag of a shared subterm back-reference inside a DAG-encoded [`XAnswer`].
 const ANSWER_REF: u32 = 17;
+/// Maximum token count serialized as a plain tree before falling back to DAG encoding.
+const TREE_ANSWER_BUDGET: usize = 256;
 
 const TC_FVAR_BASE: u32 = 0xF000_0000;
 
@@ -553,7 +556,7 @@ impl Meta {
         self.xcache.hits += 1;
         Some((
             a.map(|a| {
-                let expr = self.deser_answer(&a.expr, &k.vars, &k.lvars);
+                let expr = self.deser_xanswer(&a, &k.vars, &k.lvars);
                 (Cached { expr, num_mvars: a.num_mvars, lparams: a.lparams.to_vec() }, a.size)
             }),
             subtree_classes,
@@ -623,7 +626,7 @@ impl Meta {
             self.merge_entry_deps(&r.entry);
             self.xcache.hits += 1;
             let res = r.entry.answer.map(|a| {
-                let expr = self.deser_answer(&a.expr, &rk.vars, &rk.lvars);
+                let expr = self.deser_xanswer(&a, &rk.vars, &rk.lvars);
                 Cached { expr, num_mvars: a.num_mvars, lparams: a.lparams.to_vec() }
             });
             return Ok(Some(res));
@@ -645,22 +648,30 @@ impl Meta {
                     return None;
                 }
                 let mut toks = std::mem::take(&mut self.xcache.answer_toks);
-                let mut seen = std::mem::take(&mut self.xcache.answer_seen);
                 toks.clear();
-                seen.clear();
                 let mut vars = k.vars.clone();
                 let mut lvars = k.lvars.clone();
                 let (n, ln) = (vars.len(), lvars.len());
-                let mut next_id = 0u32;
-                // An answer mentioning variables the key does not determine is not reused.
-                let ok = self.ser_answer(c.expr, &mut toks, &mut vars, &mut lvars, MAX_KEY_TOKENS, &mut seen, &mut next_id).is_some()
-                    && vars.len() == n
-                    && lvars.len() == ln;
-                let expr = ok.then(|| toks.as_slice().into());
-                if seen.capacity() <= 4096 {
+                // Fast path: small answers serialize as plain trees without hash-table overhead.
+                let (ok, dag) = if self.ser(c.expr, &mut toks, &mut vars, &mut lvars, TREE_ANSWER_BUDGET).is_some() {
+                    (vars.len() == n && lvars.len() == ln, false)
+                } else {
+                    toks.clear();
+                    vars.truncate(n);
+                    lvars.truncate(ln);
+                    let mut seen = std::mem::take(&mut self.xcache.answer_seen);
                     seen.clear();
-                    self.xcache.answer_seen = seen;
-                }
+                    let mut next_id = 0u32;
+                    let dag_ok = self.ser_answer(c.expr, &mut toks, &mut vars, &mut lvars, MAX_KEY_TOKENS, &mut seen, &mut next_id).is_some()
+                        && vars.len() == n
+                        && lvars.len() == ln;
+                    if seen.capacity() <= 4096 {
+                        seen.clear();
+                        self.xcache.answer_seen = seen;
+                    }
+                    (dag_ok, true)
+                };
+                let expr = ok.then(|| toks.as_slice().into());
                 if toks.capacity() <= 4096 {
                     toks.clear();
                     self.xcache.answer_toks = toks;
@@ -671,6 +682,7 @@ impl Meta {
                     num_mvars: c.num_mvars,
                     lparams: c.lparams.as_slice().into(),
                     size,
+                    dag,
                 })))
             }
         }
@@ -1192,6 +1204,83 @@ impl Meta {
         }
     }
 
+    #[inline]
+    fn deser_xanswer(&mut self, a: &XAnswer, vars: &[(bool, u32)], lvars: &[u32]) -> Expr {
+        if a.dag {
+            self.deser_answer(&a.expr, vars, lvars)
+        } else {
+            let mut p = 0;
+            self.deser(&a.expr, &mut p, vars, lvars)
+        }
+    }
+
+    fn deser(&mut self, t: &[u32], p: &mut usize, vars: &[(bool, u32)], lvars: &[u32]) -> Expr {
+        let tag = t[*p];
+        *p += 1;
+        let next = |p: &mut usize| {
+            let x = t[*p];
+            *p += 1;
+            x
+        };
+        match tag {
+            0 => {
+                let i = next(p);
+                self.st.bvar(i)
+            }
+            1 | 2 => {
+                let (fv, i) = vars[next(p) as usize];
+                if fv { self.st.fvar(i) } else { self.st.mvar(i) }
+            }
+            13 => {
+                let i = next(p);
+                self.st.fvar(i)
+            }
+            14 => Expr(next(p)),
+            3 => {
+                let l = self.deser_level(t, p, lvars);
+                self.st.sort(l)
+            }
+            4 => {
+                let n = Name(next(p));
+                let k = next(p) as usize;
+                let ls: smallvec::SmallVec<[Level; 4]> = (0..k).map(|_| self.deser_level(t, p, lvars)).collect();
+                self.st.cnst(n, &ls)
+            }
+            5 => {
+                let f = self.deser(t, p, vars, lvars);
+                let a = self.deser(t, p, vars, lvars);
+                self.st.app(f, a)
+            }
+            6 | 7 => {
+                let x = Name(next(p));
+                let bi = BI::of_code(next(p) as u8);
+                let ty = self.deser(t, p, vars, lvars);
+                let b = self.deser(t, p, vars, lvars);
+                if tag == 6 { self.st.lam(x, bi, ty, b) } else { self.st.pi(x, bi, ty, b) }
+            }
+            8 => {
+                let x = Name(next(p));
+                let nd = next(p) != 0;
+                let ty = self.deser(t, p, vars, lvars);
+                let v = self.deser(t, p, vars, lvars);
+                let b = self.deser(t, p, vars, lvars);
+                self.st.mk(E::Let(x, ty, v, b, nd))
+            }
+            9 => {
+                let lo = next(p) as u64;
+                let hi = next(p) as u64;
+                self.st.nat_lit(lo | hi << 32)
+            }
+            12 => {
+                let s = Name(next(p));
+                let i = next(p);
+                let x = self.deser(t, p, vars, lvars);
+                self.st.proj(s, i, x)
+            }
+            _ => unreachable!("instance cache: bad token"),
+        }
+    }
+
     fn deser_answer(&mut self, t: &[u32], vars: &[(bool, u32)], lvars: &[u32]) -> Expr {
         let mut p = 0;
         let mut memo = std::mem::take(&mut self.xcache.answer_memo);
@@ -1573,8 +1662,14 @@ mod tests {
         let ans = m.serialize_answer(&key, &Some(Cached { expr: dag, num_mvars: 0, lparams: vec![] }), 1)
             .expect("DAG answer should serialize within MAX_KEY_TOKENS")
             .expect("Some answer");
+        assert!(ans.dag, "large shared diamond should use DAG encoding");
         assert!(ans.expr.len() < 300, "DAG answer should stay compact, got {} tokens", ans.expr.len());
-        let decoded = m.deser_answer(&ans.expr, &key.vars, &key.lvars);
+        let decoded = m.deser_xanswer(&ans, &key.vars, &key.lvars);
+        let small = m.st.app(f, x);
+        let small_ans = m.serialize_answer(&key, &Some(Cached { expr: small, num_mvars: 0, lparams: vec![] }), 1)
+            .unwrap().unwrap();
+        assert!(!small_ans.dag, "small answers should use the zero-hash tree fast path");
+        assert_eq!(m.deser_xanswer(&small_ans, &key.vars, &key.lvars), small);
         assert_eq!(decoded, dag);
         m.xcache_put(key.clone(), &Some(Cached { expr: dag, num_mvars: 0, lparams: vec![] }));
         assert_eq!(m.xcache_get(&key).flatten().unwrap().expr, dag);

@@ -125,10 +125,9 @@ impl Meta {
         if from < end {
             // Skip the prefix before looking up entries. Skipping on the mapped iterator
             // reads every imported instance on each change to the local suffix.
-            for i in from..end {
-                let k = self.env.lparam_count(self.info.instances.at(i).name).map_or(u32::MAX, |k| k as u32);
-                self.xcands.lparams.push(k);
-            }
+            self.xcands.lparams.extend_base((from..end).map(|i| {
+                self.env.lparam_count(self.info.instances.at(i).name).map_or(u32::MAX, |k| k as u32)
+            }));
         }
     }
 

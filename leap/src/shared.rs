@@ -118,6 +118,19 @@ impl<T: Clone> AppendVec<T> {
             self.chunks.push(full);
         }
     }
+    /// Append items directly into the flat `base` vector when no snapshot shares it and no chunks exist yet;
+    /// otherwise append into `tail`/`chunks` without copy-on-write cloning `base`.
+    pub fn extend_base(&mut self, iter: impl IntoIterator<Item = T>) {
+        if self.chunks.is_empty() && self.tail.is_empty()
+            && let Some(base) = Rc::get_mut(&mut self.base.0)
+        {
+            base.extend(iter);
+            return;
+        }
+        for value in iter {
+            self.push(value);
+        }
+    }
     pub fn iter(&self) -> impl Iterator<Item = &T> {
         self.base.iter().chain(self.chunks.iter().flat_map(|c| c.iter())).chain(self.tail.iter())
     }
@@ -524,7 +537,7 @@ mod tests {
 /// Scratch tables retain ordinary declaration-sized storage; unusually large declarations release theirs
 /// when their entries are discarded. This bounds retained capacity without limiting a live computation.
 /// Maximum retained backing storage per cleared declaration-scratch table (128 KiB).
-const SCRATCH_KEEP_BYTES: usize = 128 << 10;
+const SCRATCH_KEEP_BYTES: usize = 256 << 10;
 
 pub(crate) fn clear_map<K, V>(map: &mut rustc_hash::FxHashMap<K, V>) {
     let entry = std::mem::size_of::<(K, V)>().saturating_add(1);

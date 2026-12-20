@@ -1069,7 +1069,7 @@ impl Core for Meta {
         Meta::reset(self)
     }
     fn has_large_scratch(&self) -> bool {
-        self.fvars.capacity() > 1 << 13 || self.ctx_nodes.capacity() > 1 << 13
+        self.fvars.capacity() > 1 << 15 || self.ctx_nodes.capacity() > 1 << 15
     }
     fn reset_settings(&mut self) {
         Meta::reset_settings(self)
