@@ -51,9 +51,9 @@ const WARM_PROBE_MIN_TOTAL: u64 = 1 << 20;
 /// Per-file byte threshold for sampling both start and end pages during the warm page-cache probe.
 const WARM_PROBE_LARGE_FILE: u64 = 1 << 20;
 
-/// Single-page `read_at` latency bound: warm DRAM page cache reads take ~1–8 µs, while cold disk/NVMe
+/// Single-page `read_at` latency bound: warm DRAM page cache reads take ~0.3–5 µs, while cold disk/NVMe
 /// reads take ~100–2,000 µs. Any probe at or above this limit falls back to full parallel prefetch.
-const WARM_PROBE_LIMIT: std::time::Duration = std::time::Duration::from_micros(40);
+const WARM_PROBE_LIMIT: std::time::Duration = std::time::Duration::from_micros(25);
 
 /// Maximum number of 4 KiB pages probed before concluding the startup working set is already warm.
 const WARM_PROBE_MAX: usize = 16;
@@ -493,8 +493,9 @@ fn read_with_stop(
     }
 }
 
-/// Select up to [`WARM_PROBE_MAX`] spread-out 4 KiB `(file_idx, offset, len)` probes covering the start and end
-/// of large (`>= 1 MiB`) files plus the first, middle, and last pieces.
+/// Select up to [`WARM_PROBE_MAX`] spread-out 4 KiB `(file_idx, offset, len)` probes covering the start,
+/// middle, and tail of the largest (`>= 1 MiB`) files (sorted by descending listed bytes) plus the first,
+/// middle, and last pieces overall.
 fn warm_probe_targets(pieces: &[(usize, u64, u64)]) -> Vec<(usize, u64, usize)> {
     fn push_unique(targets: &mut Vec<(usize, u64, usize)>, file_idx: usize, offset: u64, len: u64) {
         let want = len.min(4096) as usize;
@@ -506,29 +507,40 @@ fn warm_probe_targets(pieces: &[(usize, u64, u64)]) -> Vec<(usize, u64, usize)> 
         }
     }
 
-    let mut targets: Vec<(usize, u64, usize)> = Vec::new();
-    // Pieces are emitted per file in `pieces()`. Sample start and tail of every large file first.
+    // Pieces are emitted per file in `pieces()`. Summarize each file's span and sort largest-first so
+    // the dominant files (region packs, native library, snapshots) are always sampled regardless of path order.
+    let mut large_files: Vec<(u64, usize, usize, usize)> = Vec::new();
     let mut idx = 0;
-    while idx < pieces.len() && targets.len() + 2 <= WARM_PROBE_MAX {
+    while idx < pieces.len() {
+        let start = idx;
         let file_idx = pieces[idx].0;
-        let first_at = pieces[idx].1;
-        let first_n = pieces[idx].2;
-        let mut last_at = first_at;
-        let mut last_n = first_n;
-        let mut total = first_n;
-        idx += 1;
+        let mut total = 0u64;
         while idx < pieces.len() && pieces[idx].0 == file_idx {
-            last_at = pieces[idx].1;
-            last_n = pieces[idx].2;
-            total = total.saturating_add(last_n);
+            total = total.saturating_add(pieces[idx].2);
             idx += 1;
         }
         if total >= WARM_PROBE_LARGE_FILE {
-            push_unique(&mut targets, file_idx, first_at, first_n);
-            let tail_end = last_at.saturating_add(last_n);
-            let tail_at = tail_end.saturating_sub(4096).max(last_at);
-            push_unique(&mut targets, file_idx, tail_at, tail_end.saturating_sub(tail_at));
+            large_files.push((total, file_idx, start, idx));
         }
+    }
+    large_files.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+
+    let mut targets: Vec<(usize, u64, usize)> = Vec::new();
+    for &(_, file_idx, start, end) in &large_files {
+        if targets.len() >= WARM_PROBE_MAX {
+            break;
+        }
+        let first = pieces[start];
+        let mid = pieces[start + (end - start) / 2];
+        let last = pieces[end - 1];
+        push_unique(&mut targets, file_idx, first.1, first.2);
+        let mid_end = mid.1.saturating_add(mid.2);
+        let mid_at = mid.1.saturating_add(mid.2 / 2) & !4095u64;
+        let mid_at = mid_at.clamp(mid.1, mid_end.saturating_sub(1).max(mid.1));
+        push_unique(&mut targets, file_idx, mid_at, mid_end.saturating_sub(mid_at));
+        let tail_end = last.1.saturating_add(last.2);
+        let tail_at = tail_end.saturating_sub(4096).max(last.1);
+        push_unique(&mut targets, file_idx, tail_at, tail_end.saturating_sub(tail_at));
     }
 
     for &pos in &[0, pieces.len() / 2, pieces.len().saturating_sub(1)] {
@@ -1070,8 +1082,11 @@ mod tests {
         assert!(targets.contains(&(2, 4096 + (2 << 20) - 4096, 4096)));
         assert!(targets.len() <= WARM_PROBE_MAX);
 
-        // Many large files are bounded by WARM_PROBE_MAX.
-        let many: Vec<(usize, u64, u64)> = (0..30).map(|i| (i, 0, 2 << 20)).collect();
-        assert_eq!(warm_probe_targets(&many).len(), WARM_PROBE_MAX);
+        // Many large files are bounded by WARM_PROBE_MAX and prioritized largest-first.
+        let mut many: Vec<(usize, u64, u64)> = (0..30).map(|i| (i, 0, 2 << 20)).collect();
+        many.push((30, 0, 64 << 20));
+        let many_targets = warm_probe_targets(&many);
+        assert_eq!(many_targets.len(), WARM_PROBE_MAX);
+        assert_eq!(many_targets[0].0, 30);
     }
 }
