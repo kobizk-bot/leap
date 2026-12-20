@@ -2555,18 +2555,18 @@ private theorem infer_bound_cancel (own : Option InputId) (x : In Engine.infer.i
       have checked := ih Engine.checked_type.index (next, val) q out rest
       cases value with
       | Neutral hd spine =>
-        cases hd with
-        | Var lvl ty =>
-          by_cases empty : spine = 0#u32
-          · subst spine
+        by_cases empty : spine = 0#u32
+        · subst spine
+          cases hd with
+          | Var _ _ | Let _ _ =>
             obtain ⟨finish, same⟩ := MBody.evalWith_lift_ok run
             cases Result.ok_injective finish
             exact .noReads (fun _ => live) same.symm
-          · have nz : spine.bv ≠ 0#32 := fun h => empty (congrArg UScalar.mk h)
-            dsimp only at run
-            replace run := (evalWith_dite_neg nz).symm.trans run
-            exact (checked (MBody.evalWith_call_ok run)).2 legal live
-        | _ => exact (checked (MBody.evalWith_call_ok run)).2 legal live
+          | _ => exact (checked (MBody.evalWith_call_ok run)).2 legal live
+        · have nz : spine.bv ≠ 0#32 := fun h => empty (congrArg UScalar.mk h)
+          dsimp only at run
+          replace run := (evalWith_dite_neg nz).symm.trans run
+          exact (checked (MBody.evalWith_call_ok run)).2 legal live
       | _ => exact (checked (MBody.evalWith_call_ok run)).2 legal live
 
 private abbrev InferAnswer := core.result.Result nbe.V nbe.Fail × nbe.Engine
@@ -4322,12 +4322,16 @@ private theorem l014_cancel_step_closure_step (own : Option InputId) (x : In Eng
     obtain ⟨⟨r₂, next₂⟩, mid₂, call, run⟩ := bind_call_ok run
     have post₂ := (ih Engine.apply_spine.index (en, val0, sp) q (r₂, next₂) mid₂ call).2 legal ready
     obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok run
+    obtain ⟨r₃, hmap, finish⟩ := bind_eq_ok finish
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
+    unfold core.result.Result.map at hmap
     cases r₂ with
     | Err _ =>
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
+      cases Result.ok_injective hmap
       exact post₂
     | Ok val =>
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finish)
+      obtain ⟨_, _, hmap⟩ := bind_eq_ok hmap
+      cases Result.ok_injective hmap
       exact post₂
   | Const n ls cls =>
     cases cls with
@@ -6752,11 +6756,24 @@ private theorem compound_let_cancel (own : Option InputId) : CompoundArm own .Le
     cases Result.ok_injective ret
     exact .noReads (fun _ => ready) stop.symm
   continue_member_route
+  rename_i letTuple
+  rcases letTuple with ⟨_, _, _, letOpt⟩
   checked_child
-  obtain ⟨⟨inner, extended⟩, extend, run⟩ := bind_lift_ok run
-  have mode := Rec.nbe.Engine.extend.rec_mode next.native next.wanted next.aborted next.probe
-    next env₁ _ (inner, extended) ⟨rfl, rfl, rfl, rfl⟩ extend
-  exact (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal (mode.2.2.2.1.trans ready)
+  cases letOpt with
+  | none =>
+    obtain ⟨⟨inner, extended⟩, extend, run⟩ := bind_lift_ok run
+    have mode := Rec.nbe.Engine.extend.rec_mode next.native next.wanted next.aborted next.probe
+      next env₁ _ (inner, extended) ⟨rfl, rfl, rfl, rfl⟩ extend
+    exact (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal (mode.2.2.2.1.trans ready)
+  | some letTy0 =>
+    obtain ⟨_, _, run⟩ := bind_lift_ok run
+    obtain ⟨⟨wrapped, en1⟩, hwrap, run⟩ := bind_lift_ok run
+    have mode1 := Rec.nbe.Engine.neutral_apply_head.rec_mode next.native next.wanted next.aborted next.probe
+      next _ _ (wrapped, en1) ⟨rfl, rfl, rfl, rfl⟩ hwrap
+    obtain ⟨⟨inner, extended⟩, extend, run⟩ := bind_lift_ok run
+    have mode2 := Rec.nbe.Engine.extend.rec_mode en1.native en1.wanted en1.aborted en1.probe
+      en1 env₁ _ (inner, extended) ⟨rfl, rfl, rfl, rfl⟩ extend
+    exact (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal (mode2.2.2.1.trans (mode1.2.2.2.1.trans ready))
 
 private theorem source_binder_cancel {en next : nbe.Engine} {e : U32} {f : nbe.Fail}
     {q rest : Cursor pureSignature}
@@ -10543,13 +10560,54 @@ private theorem same_head_abort {en next : nbe.Engine} {x y : nbe.V}
           cases Result.ok_injective (body_lift_ok ((body_dite_neg eq).symm.trans run)).1
           rfl
         | _ =>
-          obtain ⟨_, _, ret⟩ := bind_eq_ok (body_lift_ok run).1
-          cases Result.ok_injective ret
+          cases Result.ok_injective (body_lift_ok run).1
           rfl
-      | _ =>
-        obtain ⟨_, _, ret⟩ := bind_eq_ok (body_lift_ok run).1
-        cases Result.ok_injective ret
-        rfl
+      | Var a ta =>
+        cases hy with
+        | Var b0 tb =>
+          have ret := (body_lift_ok run).1
+          by_cases h1 : a = b0
+          · simp only [h1, ↓reduceIte, nbe.V.Insts.CoreCmpPartialEqV.eq, bind_ok] at ret
+            cases Result.ok_injective ret; rfl
+          · simp only [h1, ↓reduceIte] at ret
+            cases Result.ok_injective ret; rfl
+        | _ => cases Result.ok_injective (body_lift_ok run).1; rfl
+      | Local a =>
+        cases hy with
+        | Local b0 => cases Result.ok_injective (body_lift_ok run).1; rfl
+        | _ => cases Result.ok_injective (body_lift_ok run).1; rfl
+      | Let va ta =>
+        cases hy with
+        | Let vb tb =>
+          have ret := (body_lift_ok run).1
+          simp only [nbe.V.Insts.CoreCmpPartialEqV.eq, bind_ok] at ret
+          by_cases h1 : va = vb
+          · simp only [h1, decide_true, ↓reduceIte] at ret
+            cases Result.ok_injective ret; rfl
+          · simp only [h1, decide_false, Bool.false_eq_true, ↓reduceIte] at ret
+            cases Result.ok_injective ret; rfl
+        | _ => cases Result.ok_injective (body_lift_ok run).1; rfl
+      | Proj na ia sa =>
+        cases hy with
+        | Proj nb ib sb =>
+          have ret := (body_lift_ok run).1
+          by_cases h1 : na = nb
+          · simp only [h1, ↓reduceIte] at ret
+            by_cases h2 : ia = ib
+            · simp only [h2, ↓reduceIte, nbe.V.Insts.CoreCmpPartialEqV.eq, bind_ok] at ret
+              cases Result.ok_injective ret; rfl
+            · simp only [h2, ↓reduceIte] at ret
+              cases Result.ok_injective ret; rfl
+          · simp only [h1, ↓reduceIte] at ret
+            cases Result.ok_injective ret; rfl
+        | _ => cases Result.ok_injective (body_lift_ok run).1; rfl
+      | Stuck a =>
+        cases hy with
+        | Stuck b0 =>
+          have ret := (body_lift_ok run).1
+          simp only [nbe.V.Insts.CoreCmpPartialEqV.eq, bind_ok] at ret
+          cases Result.ok_injective ret; rfl
+        | _ => cases Result.ok_injective (body_lift_ok run).1; rfl
     | _ => cases Result.ok_injective (body_lift_ok run).1; rfl
   | _ => cases Result.ok_injective (body_lift_ok run).1; rfl
 
@@ -14062,8 +14120,8 @@ private theorem quote_neutral_let_control (own : Option InputId)
     obtain ⟨finish2, same2⟩ := MBody.evalWith_lift_ok run
     cases Result.ok_injective finish2
     subst same1; subst same2
-    have tail : quoteSuccess mid1 rest next out :=
-      ih 0 (next, applied) mid1 out rest call (allReplies_suffix (cut ▸ legal))
+    have tail : quoteSuccess mid1 rest next out2 :=
+      ih 0 (next, applied) mid1 out2 rest call (allReplies_suffix (cut ▸ legal))
     exact (tail (post.1 rfl) success).prepend cut (post.false_of_success cut rfl)
 
 private theorem quote_neutral_stuck_control (own : Option InputId)
