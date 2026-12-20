@@ -3488,14 +3488,12 @@ resume_proof verifier_fix_recursion_schemas_soundP_parts := by
     l16 hmy l17 hms l18 hhy_ty l19 hrec2 l20 hlhs1 l21 hprf l22 hrhs1 l23 hp0 hp1 hp2 hp3 hhold2 l24
 
 resume_proof verifier_fix_recursion_schemas_soundP_parts := by
+  dsimp only at hfc2 hg2 hk2 hhs2 hhy0 hhy1 hmy hms hhy_ty hrec2 hlhs1 hprf hrhs1 hhold2
   obtain ⟨G24, hst24, hx13_24, hn24, hRecBeta⟩ :=
     fix_rec_check3P hst13 (hst.vworld_mono hW hx13) (hF.of_vext hx13) (hX.of_vext hx13) hrN13 hrSig13 (by omega)
       l13 l14 l15 l16 l17 l18 l19 l20 l21 l22 l23
       hfc2 hg2 hk2 hs5 hhs2 hhy0 hhy1 hmy hms hhy_ty hrec2 hlhs1 hprf hrhs1 hp0 hp1 hp2 hp3 hhold2
   have hx1_24 := hx13.trans hx13_24
-  revert hst24 hx13_24 hn24 hRecBeta hx1_24 l24 hcall
-
-resume_proof verifier_fix_recursion_schemas_soundP_parts := by
   -- Checks 4 & 5
   obtain ⟨⟨⟨ctx3, a3⟩, v25⟩, _, hfc3, l25, hcall⟩ := body_bind_legal l24 hcall
   obtain ⟨k3, hk3, hcall⟩ := body_bind_lift_ok hcall
@@ -3509,7 +3507,7 @@ resume_proof verifier_fix_recursion_schemas_soundP_parts := by
   obtain ⟨⟨proof1, v31⟩, _, hprf1, l31, hcall⟩ := body_bind_legal l30 hcall
   obtain ⟨⟨ty1, v32⟩, _, hty1, l32, hcall⟩ := body_bind_legal l31 hcall
   obtain ⟨p4, hp4, hcall⟩ := body_bind_lift_ok hcall
-  revert hfc3 l25 hcall hk3 hs8 hhs3 hh1 l26 hh2 l27 hmy1 l28 hms1 l29
+  revert hst24 hx13_24 hn24 hRecBeta hx1_24 hfc3 l25 hcall hk3 hs8 hhs3 hh1 l26 hh2 l27 hmy1 l28 hms1 l29
     hhy1' l30 hprf1 l31 hty1 l32 hp4
 
 resume_proof verifier_fix_recursion_schemas_soundP_parts := by
@@ -6625,6 +6623,7 @@ resume_proof fix_logic_rawP := by
   obtain ⟨⟨o2, v15⟩, _, hty2, l15, hcall⟩ := body_bind_legal l14 hcall
   rcases o2 with _ | _
   · obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
+  dsimp only at hh5 hh6 hk1 harr hty2
   obtain ⟨hst11, hx11, hn11, hp1B⟩ := v_hole_rawP hst10 (by omega) l10 hh5
   obtain ⟨hst12, hx12, hn12, ha1B⟩ := v_hole_rawP hst11 (by rw [hn11]; omega) l11 hh6
   obtain ⟨hst13, hx13, hn13, he1B, -⟩ := v_konst_rawP hst12 (termLen_mono_of_vext hst11 hst12 hx12 hp1B) ha1B l12 hk1
@@ -6641,9 +6640,6 @@ resume_proof fix_logic_rawP := by
       rcases h1 with rfl | rfl; exact hP14; exact hN14) l14 hty2
   have hx3_15 := hx3_14.trans hx15
   have hn15' : v15.next.val = v.next.val + 6 := by rw [hn15, hn14, hn13, hn12, hn11, hn10']
-  revert hcall l15 hst15 hx3_15 hn15'
-
-resume_proof fix_logic_rawP := by
   -- Check 3 (3 holes -> 9)
   obtain ⟨⟨⟨pp2, p2⟩, v16⟩, _, hh7, l16, hcall⟩ := body_bind_legal l15 hcall
   obtain ⟨⟨⟨pa2, a2⟩, v17⟩, _, hh8, l17, hcall⟩ := body_bind_legal l16 hcall
@@ -6653,7 +6649,7 @@ resume_proof fix_logic_rawP := by
   obtain ⟨⟨lhs, v20⟩, _, happ, l20, hcall⟩ := body_bind_legal l19 hcall
   obtain ⟨s3, hs3, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs3; cases Result.ok_injective hs3
   obtain ⟨⟨o3, v21⟩, _, hh3', l21, hcall⟩ := body_bind_legal l20 hcall
-  revert hcall hh7 l16 hh8 l17 h hh9 l18 hk2 l19 happ l20 hh3' l21
+  revert hcall l15 hst15 hx3_15 hn15' hh7 l16 hh8 l17 h hh9 l18 hk2 l19 happ l20 hh3' l21
 
 resume_proof fix_logic_rawP := by
   rcases o3 with _ | _
@@ -6996,16 +6992,14 @@ resume_proof fix_step_rawP := by
   obtain ⟨s7, hs7, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs7; cases Result.ok_injective hs7
   revert hst33 hx2_33 hx1_33 hn33' hfuty l34 hcall hh13 l35 hh14 l36 hh15 l37 hh16 l38 hst1' l39
 
-resume_proof fix_step_rawP := by
+finish_proof fix_step_rawP := by
   obtain ⟨⟨e1, v40⟩, _, happ4, l40, hcall⟩ := body_bind_legal l39 hcall
   obtain ⟨s8, hs8, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs8; cases Result.ok_injective hs8
   obtain ⟨⟨o4, v41⟩, _, hty4, _, hcall⟩ := body_bind_legal l40 hcall
   rcases o4 with _ | _
   · obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨fin, _⟩ := body_lift_ok hcall; obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
-  revert happ4 l40 hty4
-
-finish_proof fix_step_rawP := by
+  dsimp only at hfuty hh13 hh14 hh15 hh16 hst1' happ4 hty4
   obtain ⟨hst34, hx34, hn34, hfutyB⟩ := v_fuel_ty_rawP hst33 (hst.vworld_mono hW hx1_33) (by omega) l33 hfuty
   obtain ⟨hst35, hx35, hn35, hh1B⟩ := v_hole_rawP hst34 (by rw [hn34]; omega) l34 hh13
   obtain ⟨hst36, hx36, hn36, hm3B⟩ := v_hole_rawP hst35 (by rw [hn35, hn34]; omega) l35 hh14
@@ -9337,7 +9331,7 @@ private theorem boolArgumentBounds {x y : U32} {n : Nat} (hx : x.val < n) (hy : 
     ∀ z ∈ [x, y], z.val < n := by
   simp [hx, hy]
 
-start_proof v_bits_right_rawP_parts {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+private theorem v_bits_right_rawP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {b : native.Bits} {gv n m r h i : U32} {o : Option InputId} {q rest : Cursor pureSignature}
@@ -9368,31 +9362,21 @@ start_proof v_bits_right_rawP_parts {v w : native.Verifier} {G : Ghost} {Δ : La
   subst n'; subst m'; subst r'; subst h'
   obtain ⟨⟨z0, v1⟩, _, hzero, l1, hcall⟩ := body_bind_legal legal hcall4
   obtain ⟨⟨o0, v2⟩, _, hb1, l2, hcall⟩ := body_bind_legal l1 hcall
-  cases o0
-  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
-  rename_i tr
+  cases o0 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some tr =>
   obtain ⟨⟨o1, v3⟩, _, hb2, l3, hcall⟩ := body_bind_legal l2 hcall
-  cases o1
-  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
-  rename_i fl
+  cases o1 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some fl =>
   obtain ⟨⟨m0, v4⟩, _, hm0, l4, hcall⟩ := body_bind_legal l3 hcall
   obtain ⟨⟨d, v5⟩, _, hd, l5, hcall⟩ := body_bind_legal l4 hcall
   obtain ⟨s0, hs0, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs0; cases Result.ok_injective hs0
   obtain ⟨⟨t, v6⟩, _, ht, l6, hcall⟩ := body_bind_legal l5 hcall
   obtain ⟨⟨o2, v7⟩, _, hift, l7, hcall⟩ := body_bind_legal l6 hcall
-  cases o2
-  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
-  rename_i val2
+  cases o2 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some val2 =>
   obtain ⟨⟨o3, v8⟩, _, hst_, l8, hcall⟩ := body_bind_legal l7 hcall
-  cases o3
-  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
-  rename_i val3
+  cases o3 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some val3 =>
   obtain ⟨⟨j, v9⟩, _, hcd, _, hcall⟩ := body_bind_legal l8 hcall
   obtain ⟨fin, _⟩ := body_lift_ok hcall
   obtain ⟨h1, rfl⟩ := Prod.mk.inj (Result.ok_injective fin); cases Option.some.inj h1
-  revert hst hW hg hn hm hr hh hzero l1 hb1 l2 hb2 l3 hm0 l4 hd l5 ht l6 hift l7 hst_ l8 hcd
-
-finish_proof v_bits_right_rawP_parts := by
+  dsimp only at hzero hb1 hb2 hm0 hd ht hift hst_ hcd
   obtain ⟨hst1, hx1, hn1, hrZ⟩ := v_litP (ps := List.nil) (Γ := .nil) hst hW ⟨List.nodup_nil, by simp⟩ legal hzero
   obtain ⟨hst2, hx2, hn2, htrB⟩ := v_bool_lit_rawP hst1 l1 hb1
   obtain ⟨hst3, hx3, hn3, hflB⟩ := v_bool_lit_rawP hst2 l2 hb2
@@ -9423,27 +9407,6 @@ finish_proof v_bits_right_rawP_parts := by
     hscCd _ 0 (.inr (.inr (.inr hscMod))), hscCd _ 0 (.inr (.inr (.inr hscDiv))),
     hscCd _ 0 (.inr (.inr (.inr hscAdd))), hscCd _ 0 (.inr (.inr (.inr hscDec))),
     hscCd _ 0 (.inr (.inr (.inr hscPrf)))⟩
-
-private theorem v_bits_right_rawP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
-    {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
-    {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
-    {b : native.Bits} {gv n m r h i : U32} {o : Option InputId} {q rest : Cursor pureSignature}
-    (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
-    (hg : gv.val < Leap.Refinement.Terms.termLen v.en.t.scope)
-    (hn : n.val < Leap.Refinement.Terms.termLen v.en.t.scope)
-    (hm : m.val < Leap.Refinement.Terms.termLen v.en.t.scope)
-    (hr : r.val < Leap.Refinement.Terms.termLen v.en.t.scope)
-    (hh : h.val < Leap.Refinement.Terms.termLen v.en.t.scope)
-    (legal : AllReplies (LegalReply pureClosures o) q)
-    (hcall : (Twin.Body.Kernel.native.Verifier.bits_right v b gv (Array.make 4#usize ([n, m, r, h]))).eval
-      (Twin.Body.Kernel.native.Verifier.bits_right v b gv (Array.make 4#usize ([n, m, r, h]))).entry q = .ok ((some i, w), rest)) :
-    VState G Δ w ∧ VExt v w ∧ w.next = v.next ∧ i.val < Leap.Refinement.Terms.termLen w.en.t.scope ∧
-      SchemaConstArity (fun z => termCell w.en.t.scope z.val) b.modulo 0 i ∧
-      SchemaConstArity (fun z => termCell w.en.t.scope z.val) b.div 0 i ∧
-      SchemaConstArity (fun z => termCell w.en.t.scope z.val) b.add 0 i ∧
-      SchemaConstArity (fun z => termCell w.en.t.scope z.val) b.decide 0 i ∧
-      SchemaConstArity (fun z => termCell w.en.t.scope z.val) b.proof 0 i :=
-  v_bits_right_rawP_parts hst hW hg hn hm hr hh legal hcall
 
 private theorem v_bits_on_false_rawP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
@@ -9496,7 +9459,7 @@ private theorem v_bits_on_false_rawP {v w : native.Verifier} {G : Ghost} {Δ : L
   exact ⟨hst6, (hx14.trans hx5).trans hx6, by rw [hn6, hn5, hn4, hn3, hn2, hn1], hjB,
     hscLam _ 0 hscMod, hscLam _ 0 hscDiv, hscLam _ 0 hscAdd, hscLam _ 0 hscDec, hscLam _ 0 hscPrf⟩
 
-start_proof v_bits_body_rawP_parts {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
+private theorem v_bits_body_rawP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
     {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
     {b : native.Bits} {gv n m r i : U32} {o : Option InputId} {q rest : Cursor pureSignature}
@@ -9525,32 +9488,22 @@ start_proof v_bits_body_rawP_parts {v w : native.Verifier} {G : Ghost} {Δ : Lay
   subst n'; subst m'; subst r'
   obtain ⟨⟨z0, v1⟩, _, hzero, l1, hcall⟩ := body_bind_legal legal hcall3
   obtain ⟨⟨o0, v2⟩, _, hb1, l2, hcall⟩ := body_bind_legal l1 hcall
-  cases o0
-  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
-  rename_i tr
+  cases o0 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some tr =>
   obtain ⟨⟨o1, v3⟩, _, hb2, l3, hcall⟩ := body_bind_legal l2 hcall
-  cases o1
-  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
-  rename_i fl
+  cases o1 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some fl =>
   obtain ⟨⟨n0, v4⟩, _, hn0, l4, hcall⟩ := body_bind_legal l3 hcall
   obtain ⟨⟨d, v5⟩, _, hd, l5, hcall⟩ := body_bind_legal l4 hcall
   obtain ⟨s0, hs0, hcall⟩ := body_bind_lift_ok hcall; simp only [lift] at hs0; cases Result.ok_injective hs0
   obtain ⟨⟨t, v6⟩, _, ht, l6, hcall⟩ := body_bind_legal l5 hcall
   obtain ⟨⟨o2, v7⟩, _, hift, l7, hcall⟩ := body_bind_legal l6 hcall
-  cases o2
-  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
-  rename_i val2
+  cases o2 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some val2 =>
   obtain ⟨⟨t1, v8⟩, _, hkn, l8, hcall⟩ := body_bind_legal l7 hcall
   obtain ⟨⟨o3, v9⟩, _, hof, l9, hcall⟩ := body_bind_legal l8 hcall
-  cases o3
-  case none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
-  rename_i val3
+  cases o3 with | none => obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1 | some val3 =>
   obtain ⟨⟨j, v10⟩, _, hdite, _, hcall⟩ := body_bind_legal l9 hcall
   obtain ⟨fin, _⟩ := body_lift_ok hcall
   obtain ⟨h1, rfl⟩ := Prod.mk.inj (Result.ok_injective fin); cases Option.some.inj h1
-  revert hst hW hg hn hm hr hnext hzero l1 hb1 l2 hb2 l3 hn0 l4 hd l5 ht l6 hift l7 hkn l8 hof l9 hdite
-
-finish_proof v_bits_body_rawP_parts := by
+  dsimp only at hzero hb1 hb2 hn0 hd ht hift hkn hof hdite
   obtain ⟨hst1, hx1, hn1, hrZ⟩ := v_litP (ps := List.nil) (Γ := .nil) hst hW ⟨List.nodup_nil, by simp⟩ legal hzero
   obtain ⟨hst2, hx2, hn2, htrB⟩ := v_bool_lit_rawP hst1 l1 hb1
   obtain ⟨hst3, hx3, hn3, hflB⟩ := v_bool_lit_rawP hst2 l2 hb2
@@ -9584,27 +9537,6 @@ finish_proof v_bits_body_rawP_parts := by
     hscDite _ 0 (.inr (.inr (.inr hscMod))), hscDite _ 0 (.inr (.inr (.inr hscDiv))),
     hscDite _ 0 (.inr (.inr (.inr hscAdd))), hscDite _ 0 (.inr (.inr (.inr hscDec))),
     hscDite _ 0 (.inr (.inr (.inr hscPrf)))⟩
-
-private theorem v_bits_body_rawP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
-    {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}
-    {L : LogicalWorld} {P : Peano L.E} {Bl : Option (Bools L.E)}
-    {b : native.Bits} {gv n m r i : U32} {o : Option InputId} {q rest : Cursor pureSignature}
-    (hst : VState G Δ v) (hW : VWorld v S_drop g K₀ L P Bl)
-    (hg : gv.val < Leap.Refinement.Terms.termLen v.en.t.scope)
-    (hn : n.val < Leap.Refinement.Terms.termLen v.en.t.scope)
-    (hm : m.val < Leap.Refinement.Terms.termLen v.en.t.scope)
-    (hr : r.val < Leap.Refinement.Terms.termLen v.en.t.scope)
-    (hnext : v.next.val + 1 < 2 ^ 32)
-    (legal : AllReplies (LegalReply pureClosures o) q)
-    (hcall : (Twin.Body.Kernel.native.Verifier.bits_body v b gv (Array.make 3#usize ([n, m, r]))).eval
-      (Twin.Body.Kernel.native.Verifier.bits_body v b gv (Array.make 3#usize ([n, m, r]))).entry q = .ok ((some i, w), rest)) :
-    VState G Δ w ∧ VExt v w ∧ w.next.val = v.next.val + 1 ∧ i.val < Leap.Refinement.Terms.termLen w.en.t.scope ∧
-      SchemaConstArity (fun z => termCell w.en.t.scope z.val) b.modulo 0 i ∧
-      SchemaConstArity (fun z => termCell w.en.t.scope z.val) b.div 0 i ∧
-      SchemaConstArity (fun z => termCell w.en.t.scope z.val) b.add 0 i ∧
-      SchemaConstArity (fun z => termCell w.en.t.scope z.val) b.decide 0 i ∧
-      SchemaConstArity (fun z => termCell w.en.t.scope z.val) b.proof 0 i :=
-  v_bits_body_rawP_parts hst hW hg hn hm hr hnext legal hcall
 
 private theorem v_bits_lam_rawP {v w : native.Verifier} {G : Ghost} {Δ : Layered.Nbe.Ctx}
     {S_drop : U32 → Bool} {g : GenContextC} {K₀ : U32 → Prop}

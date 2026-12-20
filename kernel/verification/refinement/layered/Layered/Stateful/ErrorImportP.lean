@@ -591,31 +591,30 @@ resume_proof importExpressionLoop_frame := by
 resume_proof importExpressionLoop_frame := by
   replace select := (evalWith_dite_pos children).symm.trans select
   obtain ⟨nodeResult, nodeTail, rebuild, write⟩ := MBody.evalWith_bind_ok select
-  have _rebuilt : (match nodeResult with
+  suffices rebuilt : (match nodeResult with
     | .inl (i, _, nd) => DiagnosticImportOK names src base i ∧ NodeNamesIn (arenaLen names) nd
     | .inr (i, _) => DiagnosticImportOK names src base i) ∧
-      AllReplies (LegalReply pureSessionProgram.closures o) nodeTail := ?rebuildNode
-
-resume_proof importExpressionLoop_frame := by
-  cases nodeResult with
-  | inl payload =>
-    obtain ⟨i', todo', nd⟩ := payload
-    have frame := _rebuilt.1.1
-    obtain ⟨⟨id, terms⟩, outTail, nodeRun, done⟩ := bind_body_ok write
-    have nodeEq := Leap.Host.Transfer.term.Terms.node_src
-      frame.1.target.store.terms.store frame.1.target.levels.mem
-      _rebuilt.2 nodeRun
-    obtain ⟨pref, cut⟩ := body_prefix _ _ nodeRun
-    obtain ⟨out, rfl⟩ := MBody.evalWith_lift_ok done
-    obtain ⟨⟨_, memo⟩, _, out⟩ := bind_eq_ok out
-    cases Result.ok_injective out
-    exact ⟨⟨importer_write_node_ok frame.1 _rebuilt.1.2 nodeEq memo,
-        frame.2.trans (.node frame.1.target.store.terms.store nodeEq)⟩,
-      allReplies_suffix (cut ▸ _rebuilt.2)⟩
-  | inr payload =>
-    obtain ⟨out, rfl⟩ := MBody.evalWith_lift_ok write
-    cases Result.ok_injective out
-    exact _rebuilt
+      AllReplies (LegalReply pureSessionProgram.closures o) nodeTail by
+    cases nodeResult with
+    | inl payload =>
+      obtain ⟨i', todo', nd⟩ := payload
+      have frame := rebuilt.1.1
+      obtain ⟨⟨id, terms⟩, outTail, nodeRun, done⟩ := bind_body_ok write
+      dsimp only at nodeRun
+      have nodeEq := Leap.Host.Transfer.term.Terms.node_src
+        frame.1.target.store.terms.store frame.1.target.levels.mem
+        rebuilt.2 nodeRun
+      obtain ⟨pref, cut⟩ := body_prefix _ _ nodeRun
+      obtain ⟨out, rfl⟩ := MBody.evalWith_lift_ok done
+      obtain ⟨⟨_, memo⟩, _, out⟩ := bind_eq_ok out
+      cases Result.ok_injective out
+      exact ⟨⟨importer_write_node_ok frame.1 rebuilt.1.2 nodeEq memo,
+          frame.2.trans (.node frame.1.target.store.terms.store nodeEq)⟩,
+        allReplies_suffix (cut ▸ rebuilt.2)⟩
+    | inr payload =>
+      obtain ⟨out, rfl⟩ := MBody.evalWith_lift_ok write
+      cases Result.ok_injective out
+      exact rebuilt
 
 finish_proof importExpressionLoop_frame := by
   cases node <;> dsimp only at rebuild cell
