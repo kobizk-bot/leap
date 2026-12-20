@@ -571,10 +571,8 @@ impl LspBase {
             partial_axioms,
             unexposed_defs,
         );
-        let set_data: Vec<super::deps::SetModuleData> = crate::json::from_slice_deep(
-            &std::fs::read(deps_lease.path.join(SET_DATA)).map_err(|e| (0, e.to_string()))?,
-        )
-        .map_err(|e| (0, e.to_string()))?;
+        let set_data = super::deps::SetModuleData::read_bin(&deps_lease.path.join(SET_DATA))
+            .map_err(|e| (0, e))?;
 
         let mut images: Vec<(String, lean_meta::DependencyImage)> = base
             .modules

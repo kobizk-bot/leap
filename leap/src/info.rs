@@ -2921,6 +2921,14 @@ impl Info {
     /// branch points can update one view without retaining their intermediate persistent-map roots.
     pub fn plan_views(&mut self, modules: &crate::modules::Modules, targets: impl IntoIterator<Item = u32>) {
         use std::hash::{Hash, Hasher};
+        let targets: Vec<u32> = targets.into_iter().collect();
+        if targets.len() <= 1 {
+            // A build with at most one target has no cross-target branch points or mid-build retirement;
+            // skip indexing and the full dependency visibility matrix while still enabling sparse project
+            // checkpoints (`ENTRIES_PER_CHECKPOINT`) in `extend_view`.
+            self.views.planned = true;
+            return;
+        }
         let mut views = std::mem::take(&mut self.views);
         views.index(self);
         let mut children = FxHashMap::default();
