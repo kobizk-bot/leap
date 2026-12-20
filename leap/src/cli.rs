@@ -3537,10 +3537,12 @@ impl Workspace {
         prefix: &Path,
         standalone: Option<&crate::build::plan::StandaloneNativePkg>,
     ) -> PathBuf {
-        let base = plan_cache::context_key(resolver, leap, dir, prefix);
+        // Include the package in the key so the table participates in plan_cache's bounded eviction.
         match standalone {
-            Some(pkg) => state.join("natives-check").join(format!("{base}-pkg-{}", Self::standalone_pkg_hash(pkg))),
-            None => state.join("natives-check").join(base),
+            Some(pkg) => state.join("natives-check").join(plan_cache::key(
+                resolver, leap, dir, prefix, &[Self::standalone_pkg_hash(pkg)],
+            )),
+            None => Self::native_check_entry_in(state, resolver, leap, dir, prefix),
         }
     }
 
@@ -14778,6 +14780,30 @@ package dep
         assert_eq!(rows["TransitiveIface"]["onStandIns"], true);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn standalone_native_checks_participate_in_cache_eviction() {
+        use crate::build::{plan::StandaloneNativePkg, plan_cache};
+        let tmp = super::TempDir::new("leap-native-eviction");
+        let dir = tmp.path();
+        let entry = |pkg: Option<&StandaloneNativePkg>| super::Workspace::native_check_entry_for(dir, dir, dir, dir, dir, pkg);
+        let obs = lean_rt::prims::io::Observed::default();
+        for i in 0..12 {
+            let pkg = StandaloneNativePkg {
+                dir: dir.join(format!("pkg{i}")),
+                rel_config_file: "lakefile.lean".into(),
+                lake_opts: Vec::new(),
+            };
+            let path = entry(Some(&pkg));
+            assert_ne!(path, entry(None));
+            assert!(plan_cache::lookup_keyed_values(&path, &["lib"], &[]).is_empty());
+            assert!(plan_cache::store_keyed_values(&path, &obs, &[("lib", b"value", &obs)], &[]));
+            assert_eq!(plan_cache::lookup_keyed_values(&path, &["lib"], &[]).len(), 1);
+        }
+        let cached = std::fs::read_dir(dir.join("natives-check")).unwrap()
+            .filter(|e| e.as_ref().unwrap().path().is_dir()).count();
+        assert_eq!(cached, 8);
     }
 
     #[test]
