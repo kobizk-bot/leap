@@ -212,6 +212,12 @@ theorem definition_step {W : World} {fs : Proof.Core.Functions}
   rw [Proof.Core.definition.eq_body]
   intro G Δ en en' n lvls us r hinv hlvls hcall
   core_opaque dsimp only [Proof.Core.definition.body] at hcall
+  obtain ⟨hidden, _, hcall⟩ := bind_eq_ok hcall
+  by_cases hide : hidden = true
+  · rw [ite_eq_left_of_eq_true _ _ (eq_true hide)] at hcall
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    exact ⟨G, EnginePost.refl hinv, trivial⟩
+  rw [ite_eq_right_of_eq_false _ _ (eq_false hide)] at hcall
   obtain ⟨o, ho, hcall⟩ := bind_eq_ok hcall
   cases o with
   | some v =>
@@ -2156,6 +2162,12 @@ theorem definition_stepP {W : World} {cl : PureClosures} {own : Option InputId} 
   dsimp only [definitionMember] at hcall
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.definition.member.eq_body] at hcall
   dsimp only at hcall
+  obtain ⟨hidden, _, hcall⟩ := bind_lift_ok hcall
+  by_cases hide : hidden = true
+  · obtain ⟨ret, _⟩ := MBody.evalWith_lift_ok ((evalWith_dite_pos hide).symm.trans hcall)
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective ret)
+    exact ⟨G, EnginePost.refl hinv, trivial⟩
+  replace hcall := (evalWith_dite_neg hide).symm.trans hcall
   obtain ⟨o, ho, hcall⟩ := bind_lift_ok hcall
   cases o with
   | some v =>

@@ -154,6 +154,15 @@ impl Tasks {
         tasks
     }
     pub fn owner_id(&self) -> usize { self.id }
+    /// Whether the scheduler still has queued, dependent, waiting, or suspended cooperative tasks.
+    pub fn has_pending(&self) -> bool {
+        self.ready.iter().any(|q| !q.is_empty())
+            || !self.dependents.is_empty()
+            || !self.event_completions.is_empty()
+            || !self.waiters.is_empty()
+            || !self.sched.runnable.is_empty()
+            || self.sched.fibers.iter().enumerate().any(|(i, f)| i != self.sched.current && i != 0 && f.is_some())
+    }
     /// Discard queued tasks and suspended fibers whose elaboration context is ending.
     pub fn end_declaration(&mut self) {
         for queue in &mut self.ready {

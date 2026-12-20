@@ -9,6 +9,7 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.packed_ref_slow
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.packed_uncached
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.polymorphic_at
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.same_packed_loop
@@ -20,5 +21,4 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Sto
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.unpack_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.unpack_uncached.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.unpack_uncached_loop
-derive_same_for LeapRefinement.Host.Twin.Bodies.L000_10 Kernel.scope_backend.Storage.view_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L000_10

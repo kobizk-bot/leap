@@ -152,7 +152,7 @@ private theorem verifyTailAny_backingP {t out : term.Terms} {ev : env.Environmen
   have legal2 := allReplies_suffix (cut1 ▸ legal1)
   have hEn : Fits.fits (termsBackingKey t) en :=
     Leap.Host.Twin.Body.Kernel.nbe.Engine.without_native.backing_body_frame
-      owner (termsBackingKey t) t ev ctx hb native.DEPTH beforeEngine afterEngine en
+      owner (termsBackingKey t) t ev { ctx with «opaque» := none } hb native.DEPTH beforeEngine afterEngine en
       legal2 henRun (TermsFit.self t)
   obtain ⟨_, cut2⟩ := body_prefix _ _ henRun
   have legal3 := allReplies_suffix (cut2 ▸ legal2)
