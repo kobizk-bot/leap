@@ -235,7 +235,7 @@ impl Lease {
         Self::in_project(&root, key, retention)
     }
 
-    /// Fallible variant of [`Self::acquire`] for optional cache publication paths that must not abort a build.
+    /// Acquire a writer lease, returning filesystem errors to the caller.
     pub fn try_acquire(source: &Path, key: &str) -> io::Result<Self> {
         let (root, retention) = project_cache(source);
         Self::try_in_project(&root, key, retention)
@@ -365,8 +365,7 @@ impl Lease {
         Ok(())
     }
 
-    /// The set's writer lock serializes its writers. An exclusive entry lease also drains readers
-    /// before an incomplete snapshot is replaced.
+    #[cfg(test)]
     pub(super) fn prepare_snapshot(&self, build: impl FnOnce(&Path)) -> io::Result<()> {
         self.try_prepare_snapshot(|staging| {
             build(staging);
@@ -374,6 +373,8 @@ impl Lease {
         })
     }
 
+    /// The set's writer lock serializes its writers. An exclusive entry lease also drains readers
+    /// before an incomplete snapshot is replaced.
     pub(super) fn try_prepare_snapshot(&self, build: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
         let key = self.path.file_name().unwrap().to_str().unwrap();
         // A bundled snapshot is complete by construction; one in a run's own cache is made again (`try_lease_existing`).

@@ -2347,11 +2347,16 @@ fn disk_full_skips_cache_writes_and_stops_on_required_output() {
     std::fs::create_dir(dir.join("Example")).unwrap();
     std::fs::write(dir.join("Example.lean"), "import Example.B\n").unwrap();
     std::fs::write(dir.join("Example/B.lean"), "import Example.A\ndef b := a\n").unwrap();
+    let snapshots = dir.join("ws-snapshots");
     let run = |target: &str, code: i32| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_leap-elab"));
         cmd.arg0("leap").args(["-j", "3", "build", "--offline"]).current_dir(dir)
             .env("HOME", dir).env("LEAP_TOOLCHAIN", toolchain_set()).env("LEAP_NATIVE", "off")
             .env("LEAP_BUILD_LANES", "2").env("LEAP_NO_INSTR", "1");
+        if target.starts_with(".tmp/") {
+            // Require a fresh bootstrap image even when the toolchain bundles a complete one.
+            cmd.env("LEAP_BUILD_CACHE", &snapshots);
+        }
         if !target.is_empty() {
             cmd.env("LD_PRELOAD", &shim).env("FULL_PATH", target).env("IMAGE_ATTEMPTS", &attempts);
         }
@@ -2365,6 +2370,9 @@ fn disk_full_skips_cache_writes_and_stops_on_required_output() {
     std::fs::write(&source, "def a := 0\n#check a\n").unwrap();
     run("", 0);
     for (i, (target, code, diagnostic)) in [
+        (".tmp/kernel.image", 1, "error: prepare dependency kernel image"),
+        (".tmp/sections.bin", 1, "error: prepare dependency kernel image"),
+        (".tmp/set-data.json", 1, "error: prepare dependency snapshot"),
         ("kernel", 0, "warning: write cache"),
         ("kernel-without-marker", 0, "warning: write cache"),
         ("kernel-then-claim", 1, "error: write module claim"),
@@ -2382,6 +2390,13 @@ fn disk_full_skips_cache_writes_and_stops_on_required_output() {
         assert!(messages[0].starts_with(diagnostic) && messages[0].contains("No space left on device"), "{text}");
         assert!(messages[0].contains(dir.to_str().unwrap()), "{text}");
         assert!(!text.contains("panicked") && !text.contains("✖"), "{text}");
+        if target.starts_with(".tmp/") {
+            assert!(messages[0].contains(snapshots.to_str().unwrap()) && messages[0].contains(target), "{text}");
+            for entry in std::fs::read_dir(&snapshots).unwrap() {
+                let path = entry.unwrap().path();
+                assert!(!path.extension().is_some_and(|e| e == "tmp"), "partial snapshot: {path:?}");
+            }
+        }
         if target.starts_with("kernel") {
             if code == 0 { assert!(messages[0].contains("/lanes/kernel-"), "{text}"); }
             // A buffered writer may flush on drop. Every failed write must be for the very same staged image.
