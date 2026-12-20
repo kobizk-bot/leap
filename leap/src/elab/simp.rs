@@ -2884,7 +2884,7 @@ impl<C: Core> Elab<C> {
         } else {
             ctx.sets.iter().copied().map(Some).collect()
         };
-        let active = self.scope.active.shared().clone();
+        let active = self.command.scope.active.shared().clone();
         for gi in 0..sets.len() {
             let set = sets[gi];
             let simp_sets = self.m.info().simp_sets.clone();
@@ -2915,7 +2915,7 @@ impl<C: Core> Elab<C> {
             // Imported entries are registered in the caller's header order, independent of the snapshot's order.
             let rank = |t: crate::info::SetThm| {
                 if let Some(ns) = t.scope {
-                    return self.scope.active.contains(&ns).then_some(u32::MAX - 1);
+                    return self.command.scope.active.contains(&ns).then_some(u32::MAX - 1);
                 }
                 if Some(t.module) == current {
                     return Some(u32::MAX - 1);
@@ -3057,7 +3057,7 @@ impl<C: Core> Elab<C> {
         if ctx.stats.diag.bad_keys.iter().any(|(o, k, _)| o.id() == origin.id() && *k == keys) {
             return Ok(());
         }
-        let active = self.scope.active.shared().clone();
+        let active = self.command.scope.active.shared().clone();
         let found = self.with_simp_reductions(ctx.cfg, true, |me| {
             if let Some(set) = set {
                 let simp_sets = me.m.info().simp_sets.clone();
@@ -4824,7 +4824,7 @@ impl<C: Core> Elab<C> {
             }
         } else if !self.in_file {
             // Prefix elaboration overlays erasures on the base simprocs read from the module environment.
-            for n in self.scope.erased_simprocs() {
+            for n in self.command.scope.erased_simprocs() {
                 ctx.erased_simprocs.insert(n);
                 simproc_args.push(super::simp_args::SimprocArg::Erase(n));
             }
@@ -4892,7 +4892,7 @@ impl<C: Core> Elab<C> {
     /// call's first theorem set, the module's erasures from it (`attribute [-simp]`, in its `erased`).
     pub(crate) fn add_set_state(&mut self, ctx: &mut SimpCtx, set: Name) {
         let Some(s) = self.m.simp_set(set) else { return };
-        let active = &self.scope.active;
+        let active = &self.command.scope.active;
         ctx.unfold.extend(s.unfold().filter(|&(_, scope)| scope.is_none_or(|ns| active.contains(&ns))).map(|(n, _)| n));
         if ctx.base == Some(set) {
             ctx.erased.extend(s.erasures().map(|(n, inv)| super::simp_stats::OriginId::Decl(n, inv)));

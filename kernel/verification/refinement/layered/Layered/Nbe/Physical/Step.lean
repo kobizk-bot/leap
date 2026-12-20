@@ -37,13 +37,30 @@ private theorem origin_joinList_refines_of_parts {os : List LocalOrigin} {o : Lo
     exact origin_join_refines_of_parts (hos x (List.mem_cons_self ..))
       (ih (fun y hy => hos y (List.mem_cons_of_mem _ hy)))
 
-/-- A forced successor is checked for size and stays neutral. -/
+private theorem option_u32_eq_iff_st {x y : Option U32} {b : Bool}
+    (h : core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU32 x y = ok b) :
+    b = true ↔ x = y := by
+  unfold core.option.Option.Insts.CoreCmpPartialEqOption.eq at h
+  cases x <;> cases y <;> simp at h
+  · subst h; simp
+  · subst h; simp
+  · subst h; simp
+  · cases h; simp
+
+/-- A unary `Nat.succ` application over a closed numeral folds to the successor literal
+when `Nat.succ` is a constructor of the active `Nat` spelling. -/
 private theorem step_closure_succ {W : World}
     {fnf : nbe.Engine → nbe.V →
       Result ((core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail) × nbe.Engine)}
-    (hnf : AsNatSpec W fnf) {G Δ} {en en' : nbe.Engine} {v : nbe.V} {a : CVal} {n sp : U32}
+    (hnf : NatFromWhnfSpec W fnf) {G Δ} {en en' : nbe.Engine} {v : nbe.V}
+    {n sp : U32} {lvls : nbe.List} {us : List Lvl} {args : List CVal} {bvs : List nbe.V}
     {r : core.result.Result (Option nbe.V) nbe.Fail}
-    (hinv : Inv W G Δ en) (hread : ReadsVal (EngineRd en) v a) (hbel : a.Below en.d.val)
+    (hinv : Inv W G Δ en)
+    (hsv : (EngineRd en).slotVal v = some (.Neutral (.Const n lvls .Constructor) sp))
+    (hread : ReadsVal (EngineRd en) v (.neutral (.const n us .Constructor) args))
+    (hbvs : SpineHandles (EngineRd en) sp bvs)
+    (hforB : List.Forall₂ (ReadsVal (EngineRd en)) bvs args)
+    (hbel : (CVal.neutral (.const n us .Constructor) args).Below en.d.val)
     (hallow : (G.handles.val v).Allows Δ)
     (h : (do
       let b1 ← core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU32 (some n)
@@ -52,31 +69,122 @@ private theorem step_closure_succ {W : World}
         let v1 ← nbe.Engine.view en
         let i1 ← nbe.View.spine_len v1 sp
         if i1 = 1#u32 then
-          let (rn, en1) ← fnf en v
-          match rn with
-          | core.result.Result.Ok _ => ok (core.result.Result.Ok none, en1)
-          | core.result.Result.Err e => ok (core.result.Result.Err e, en1)
+          let (r0, en0) ← nbe.Engine.decl en n
+          match r0 with
+          | core.result.Result.Ok val =>
+            let (en1, b2) ←
+              match val.kind with
+              | env.Kind.Constructor induct _ _ => do
+                let b3 ← core.option.Option.Insts.CoreCmpPartialEqOption.eq
+                  core.cmp.PartialEqU32 (some induct) en0.known.nat
+                if b3 then ok (en0, true) else ok (en0, false)
+              | _ => ok (en0, false)
+            if b2 then
+              let (rn, en2) ← fnf en1 v
+              match rn with
+              | core.result.Result.Ok opt =>
+                match opt with
+                | none => ok (core.result.Result.Ok none, en2)
+                | some num =>
+                  let (v2, en3) ← nbe.Engine.nat en2 num
+                  ok (core.result.Result.Ok (some v2), en3)
+              | core.result.Result.Err e => ok (core.result.Result.Err e, en2)
+            else ok (core.result.Result.Ok none, en1)
+          | core.result.Result.Err e => ok (core.result.Result.Err e, en0)
         else ok (core.result.Result.Ok none, en)
       else ok (core.result.Result.Ok none, en)) = ok (r, en')) :
-    StepResult W G Δ en en' v a r := by
-  obtain ⟨b1, -, h⟩ := bind_eq_ok h
+    StepResult W G Δ en en' v (.neutral (.const n us .Constructor) args) r := by
+  obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
   cases b1 with
   | false =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨G, EnginePost.refl hinv, trivial⟩
   | true =>
-    obtain ⟨_, -, h⟩ := bind_eq_ok h
-    obtain ⟨_, -, h⟩ := bind_eq_ok h
+    have hns : W.known.nat_succ = some n := by
+      rw [← hinv.world.known]; exact ((option_u32_eq_iff_st hb1).mp rfl).symm
+    obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
+    obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
     split at h
-    · obtain ⟨⟨rn, en1⟩, hnat, h⟩ := bind_eq_ok h
-      obtain ⟨G1, hp1, hpost⟩ := hnf hinv hread hbel hallow hnat
-      cases rn with
-      | Ok _ =>
+    · rename_i hi1Eq
+      have hlen1 : args.length = 1 := by
+        have hbLen := view_spine_len_spec hv1 hbvs hi1
+        rw [hi1Eq] at hbLen
+        rw [← List.Forall₂.length_eq hforB]; exact hbLen.symm
+      obtain ⟨aPred, rfl⟩ : ∃ aPred, args = [aPred] := by
+        cases args with
+        | nil => simp at hlen1
+        | cons x xs =>
+          cases xs with
+          | nil => exact ⟨x, rfl⟩
+          | cons _ _ => simp at hlen1
+      have hcis : W.ClassIs n .Constructor := by
+        rcases hinv.valsClass v (.Const n lvls .Constructor) sp n lvls .Constructor hsv rfl with
+          heq | hne
+        · exact ⟨heq.symm, fun h' => by cases h'⟩
+        · cases hne
+      obtain ⟨⟨r0, en0⟩, hdecl, h⟩ := bind_eq_ok h
+      cases r0 with
+      | Err e =>
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G1, hp1, trivial⟩
-      | Err _ =>
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G1, hp1, hpost⟩
+        exact ⟨G, (hinv.of_decl hdecl).1, FailureIn.of_plain (engine_decl_err hdecl)⟩
+      | Ok val =>
+        obtain ⟨hen0, di, hdi, _, _, hkind, _, _⟩ := hinv.of_decl_ok hdecl
+        subst en0
+        obtain ⟨⟨en1, b2⟩, hb2, h⟩ := bind_eq_ok h
+        cases b2 with
+        | false =>
+          have hen1 : en1 = en := by
+            cases hk : val.kind with
+            | Constructor induct _ _ =>
+              rw [hk] at hb2
+              obtain ⟨b3, _, hb2⟩ := bind_eq_ok hb2
+              cases b3 with
+              | false => exact (Prod.mk.inj (Result.ok_injective hb2)).1.symm
+              | true => cases (Prod.mk.inj (Result.ok_injective hb2)).2
+            | Axiom | Definition _ _ | Opaque | Quot | Inductive _ _ _ _ _ _ _ _ _ | Recursor _ _ _ _ _ _ _ =>
+              rw [hk] at hb2
+              exact (Prod.mk.inj (Result.ok_injective hb2)).1.symm
+          subst en1
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact ⟨G, EnginePost.refl hinv, trivial⟩
+        | true =>
+          obtain ⟨hen1, induct, p, f, hdiKind, hnat⟩ :
+              en1 = en ∧ ∃ induct p f, di.kind = .Constructor induct p f ∧ W.known.nat = some induct := by
+            cases hk : val.kind with
+            | Constructor induct p f =>
+              rw [hk] at hb2 hkind
+              obtain ⟨b3, hb3, hb2⟩ := bind_eq_ok hb2
+              cases b3 with
+              | false => cases Result.ok_injective hb2
+              | true =>
+                cases Result.ok_injective hb2
+                refine ⟨rfl, induct, p, f, hkind, ?_⟩
+                rw [← hinv.world.known]; exact ((option_u32_eq_iff_st hb3).mp rfl).symm
+            | Axiom | Definition _ _ | Opaque | Quot | Inductive _ _ _ _ _ _ _ _ _ | Recursor _ _ _ _ _ _ _ =>
+              rw [hk] at hb2; cases Result.ok_injective hb2
+          subst en1
+          obtain ⟨⟨rn, en2⟩, hnatCall, h⟩ := bind_eq_ok h
+          obtain ⟨G1, hp1, hpost⟩ := hnf hinv hread hbel hallow hnatCall
+          cases rn with
+          | Err _ =>
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            exact ⟨G1, hp1, hpost⟩
+          | Ok opt =>
+            cases opt with
+            | none =>
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+              exact ⟨G1, hp1, trivial⟩
+            | some num =>
+              obtain ⟨⟨v2, en3⟩, hmkNat, h⟩ := bind_eq_ok h
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+              obtain ⟨kPred, hnumEq, hpredEv⟩ := hpost.2 n us aPred rfl hns
+              obtain ⟨G2, hp2, hv2R, hGv2⟩ := Inv.of_nat hp1.inv hmkNat
+              rw [hnumEq] at hv2R
+              refine ⟨G2, hp1.trans hp2, .nat (kPred + 1), hv2R, fun _ _ => .nat, ?_, ?_⟩
+              · rw [hGv2]; exact LocalOrigin.Refines.independent _
+              · intro Δ' hcur hΔ'
+                exact .stepSucc hns hcis hdi hdiKind hnat
+                  (Evidence.mono_locals hp2.ghost.locals hpredEv Δ' hcur hΔ')
     · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       exact ⟨G, EnginePost.refl hinv, trivial⟩
 
@@ -92,6 +200,7 @@ theorem step_closure_step {W : World} {fs : Proof.Core.Functions}
   have hread0 := hread
   cases hread with
   | neutral hv hh hspR =>
+    rename_i _ args
     rw [hsv] at hv; cases hv
     obtain ⟨hheadBel, hargsBel⟩ := CVal.Below.neutral_inv hbel
     obtain ⟨bvs, hbvs, hforB⟩ := SpineHandles.of_reads hspR
@@ -190,127 +299,26 @@ theorem step_closure_step {W : World} {fs : Proof.Core.Functions}
       | proj hrecvR =>
         cases hheadBel with
         | proj hrecvBel =>
-        have hrecvUs : UsableBy (G.handles.val v) (G.handles.val recv) := hheadUs
-        have hrecvAllow : (G.handles.val recv).Allows Δ := hheadAllow
-        obtain ⟨⟨r0, en1⟩, hwh, h0⟩ := bind_eq_ok h
-        obtain ⟨G1, hp1, hwhOut⟩ := hc.whnf
-          hinv hrecvR hrecvBel hrecvAllow hwh
-        cases r0 with
-        | Err e0 =>
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h0)
-          exact ⟨G1, hp1, (by receipt)⟩
-        | Ok val =>
-          obtain ⟨vrecv', hvalR, hscW, huW, hwhEv⟩ := hwhOut
-          obtain ⟨b1, _, h1⟩ := bind_eq_ok h0
-          obtain ⟨s1, hs1, h2⟩ := bind_eq_ok h1
-          cases s1 with
-          | inr p =>
-            have hpNone : p.2 = en1 ∧ p.1 = core.result.Result.Ok none := by
-              split at hs1
-              · obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-                obtain ⟨v2, _, hs1⟩ := bind_eq_ok hs1
-                obtain ⟨b2, _, hs1⟩ := bind_eq_ok hs1
-                split at hs1
-                · cases Result.ok_injective hs1
-                · have := Sum.inr.inj (Result.ok_injective hs1)
-                  exact ⟨congrArg Prod.snd this.symm, congrArg Prod.fst this.symm⟩
-              · cases Result.ok_injective hs1
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h2)
-            rw [hpNone.1, hpNone.2]
-            exact ⟨G1, hp1, trivial⟩
-          | inl en1' =>
-            have hen1Eq : en1' = en1 := by
-              split at hs1
-              · obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-                obtain ⟨v2, _, hs1⟩ := bind_eq_ok hs1
-                obtain ⟨b2, _, hs1⟩ := bind_eq_ok hs1
-                split at hs1
-                · exact (Sum.inl.inj (Result.ok_injective hs1)).symm
-                · cases Result.ok_injective hs1
-              · exact (Sum.inl.inj (Result.ok_injective hs1)).symm
-            subst en1'
-            obtain ⟨⟨r1, en2⟩, hproj, h3⟩ := bind_eq_ok h2
-            obtain ⟨G2, hp2, hprojOut⟩ := hc.project hp1.inv hvalR
-              (hp1.sameD.symm ▸ hscW _ hrecvBel) (huW Δ hrecvAllow) hproj
-            have hp12 := hp1.trans hp2
-            cases r1 with
-            | Err e0 =>
-              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h3)
-              exact ⟨G2, hp12, (by receipt)⟩
-            | Ok val1 =>
-              obtain ⟨vg, hval1R, hscP, huP, hprojEv⟩ := hprojOut
-              obtain ⟨s2, hs2, h4⟩ := bind_eq_ok h3
-              cases s2 with
-              | inr p =>
-                have hpNone : p.2 = en2 ∧ p.1 = core.result.Result.Ok none := by
-                  split at hs2
-                  · obtain ⟨b2, _, hs2⟩ := bind_eq_ok hs2
-                    split at hs2
-                    · have := Sum.inr.inj (Result.ok_injective hs2)
-                      exact ⟨congrArg Prod.snd this.symm, congrArg Prod.fst this.symm⟩
-                    · cases Result.ok_injective hs2
-                  · cases Result.ok_injective hs2
-                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h4)
-                rw [hpNone.1, hpNone.2]
-                exact ⟨G2, hp12, trivial⟩
-              | inl en2' =>
-                have hen2Eq : en2' = en2 := by
-                  split at hs2
-                  · obtain ⟨b2, _, hs2⟩ := bind_eq_ok hs2
-                    split at hs2
-                    · cases Result.ok_injective hs2
-                    · exact (Sum.inl.inj (Result.ok_injective hs2)).symm
-                  · exact (Sum.inl.inj (Result.ok_injective hs2)).symm
-                subst en2'
-                have hval1Us : UsableBy (G.handles.val v) (G2.handles.val val1) :=
-                  (huP.trans huW).trans hrecvUs
-                have hargsUs2 : ∀ u ∈ bvs, UsableBy (G.handles.val v) (G2.handles.val u) := fun u hu => by
-                  rw [forall₂_valOrigin_eq hp12.ghost hforB u hu]
-                  exact hargUs u hu
-                obtain ⟨⟨r2, en3⟩, has, h5⟩ := bind_eq_ok h4
-                obtain ⟨G3, hp3, hasOut⟩ := hc.apply_spine hp2.inv hval1R
-                  (hspR.mono hp12.ext) (hbvs.mono hp12.ext)
-                  (hp12.sameD.symm ▸ hscP _ (hscW _ hrecvBel))
-                  (fun a ha => hp12.sameD.symm ▸ hargsBel a ha)
-                  (hval1Us Δ hallow)
-                  (fun u hu => hargsUs2 u hu Δ hallow) has
-                have hp13 := hp12.trans hp3
-                cases r2 with
-                | Err e0 =>
-                  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h5)
-                  exact ⟨G3, hp13, (by receipt)⟩
-                | Ok val2 =>
-                  obtain ⟨b2, _, h6⟩ := bind_eq_ok h5
-                  obtain ⟨o, ho, h7⟩ := bind_eq_ok h6
-                  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h7)
-                  cases b2 with
-                  | false =>
-                    unfold core.bool.Bool.then_some at ho
-                    cases Result.ok_injective ho
-                    exact ⟨G3, hp13, trivial⟩
-                  | true =>
-                    unfold core.bool.Bool.then_some at ho
-                    cases Result.ok_injective ho
-                    obtain ⟨vr, hvr, hscAS, huAS, hasEv⟩ := hasOut
-                    have hjoinRef : ((G2.handles.val val1).join (LocalOrigin.joinList (bvs.map G2.handles.val))).Refines
-                        (G.handles.val v) :=
-                      origin_join_refines_of_parts hval1Us
-                        (origin_joinList_refines_of_parts (fun x hx => by
-                          obtain ⟨u, hu, rfl⟩ := List.mem_map.mp hx
-                          exact hargsUs2 u hu))
-                    refine ⟨G3, hp13, vr, hvr, fun k hk => ?_, huAS.trans hjoinRef, ?_⟩
-                    · cases hk with
-                      | neutral hhB hargsB =>
-                        cases hhB with
-                        | proj hrecvB =>
-                          exact hscAS k ⟨hscP k (hscW k hrecvB), hargsB⟩
-                    · intro Δ' hcur hΔ'
-                      have hwh3 := Evidence.mono_locals (hp2.trans hp3).ghost.locals hwhEv
-                      have hproj3 := Evidence.mono_locals hp3.ghost.locals hprojEv
-                      exact .stepProj
-                        (hwh3 Δ' hcur (hrecvUs Δ' hΔ'))
-                        (hproj3 Δ' hcur ((huW.trans hrecvUs) Δ' hΔ'))
-                        (hasEv Δ' hcur (hjoinRef Δ' hΔ'))
+          have hres := hc.step_proj hinv hrecvR hspR hbvs hrecvBel hargsBel hheadAllow hargsAllow h
+          obtain ⟨G', hp, hpost⟩ := hres
+          refine ⟨G', hp, ?_⟩
+          cases r with
+          | Err _ => exact hpost
+          | Ok opt =>
+            cases opt with
+            | none => trivial
+            | some out =>
+              obtain ⟨b, hbR, hsc, hu, hev⟩ := hpost
+              dsimp only [headOrigin] at hGvEq
+              rw [← hGvEq] at hu hev
+              refine ⟨b, hbR, fun k hk => ?_, hu, hev⟩
+              cases hk with
+              | neutral hhB hargsB =>
+                cases hhB with
+                | proj hrecvB => exact hsc k ⟨hrecvB, hargsB⟩
+    | Stuck _ =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨G, EnginePost.refl hinv, trivial⟩
     | Const n lvls c1 =>
       cases hh with
       | const hlvls =>
@@ -347,7 +355,7 @@ theorem step_closure_step {W : World} {fs : Proof.Core.Functions}
           unfold StepResult; rw [hGvConst]
           exact hc.quot hinv hlvls hspR hbvs hargsBel (.inr rfl) hcis hargsAllow h
         | Constructor =>
-          exact step_closure_succ hc.nat_from_whnf hinv hread0 hbel hallow h
+          exact step_closure_succ hc.nat_from_whnf hinv hsv hread0 hbvs hforB hbel hallow h
         | Opaque | Inductive | QuotMk =>
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           exact ⟨G, EnginePost.refl hinv, trivial⟩
@@ -597,12 +605,9 @@ theorem step_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId
     (hApplySpine : ∀ q, AllReplies (LegalReply cl own) q →
       ApplySpineSpec W (fun en f sp =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.apply_spine.index) q (en, f, sp)))
-    (hWhnf : ∀ q, AllReplies (LegalReply cl own) q →
-      WhnfSpec W (fun en v =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf.index) q (en, v)))
-    (hProject : ∀ q, AllReplies (LegalReply cl own) q →
-      ProjectSpec W (fun en v n i =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.project.index) q (en, v, n, i)))
+    (hStepProj : ∀ q, AllReplies (LegalReply cl own) q →
+      StepProjSpec W (fun en n i s sp =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.step_proj.index) q (en, n, i, s, sp)))
     (hUnfold : ∀ q, AllReplies (LegalReply cl own) q →
       UnfoldSpec W (fun en n lvls sp whnfFlag =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.unfold.index) q (en, n, lvls, sp, whnfFlag)))
@@ -613,8 +618,12 @@ theorem step_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId
       QuotSpec W (fun en n lvls sp =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.quot.index) q (en, n, lvls, sp)))
     (hNatFromWhnf : ∀ q, AllReplies (LegalReply cl own) q →
-      AsNatSpec W (fun en v =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.nat_from_whnf.index) q (en, v))) :
+      NatFromWhnfSpec W (fun en v =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.nat_from_whnf.index) q (en, v)))
+    (hDeclSrc : ∀ {G Δ} q en n, Inv W G Δ en → AllReplies (LegalReply cl own) q →
+      ∀ v mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl en n).eval
+        (Leap.Host.Twin.Body.Kernel.nbe.Engine.decl en n).entry q = ok (v, mid) →
+        nbe.Engine.decl en n = ok v) :
     ∀ q, AllReplies (LegalReply cl own) q →
       StepClosureSpec W (fun x1 x2 =>
         atCursor (fun x => (stepClosureMember x).evalWith cc (stepClosureMember x).entry) q (x1, x2)) := by
@@ -625,6 +634,7 @@ theorem step_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId
   have hread0 := hread
   cases hread with
   | neutral hv hh hspR =>
+    rename_i _ args
     rw [hsv] at hv; cases hv
     obtain ⟨hheadBel, hargsBel⟩ := CVal.Below.neutral_inv hbel
     obtain ⟨bvs, hbvs, hforB⟩ := SpineHandles.of_reads hspR
@@ -729,137 +739,28 @@ theorem step_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId
       | proj hrecvR =>
         cases hheadBel with
         | proj hrecvBel =>
-        have hrecvUs : UsableBy (G.handles.val v) (G.handles.val recv) := hheadUs
-        have hrecvAllow : (G.handles.val recv).Allows Δ := hheadAllow
-        obtain ⟨⟨r0, en1⟩, q1, hwh, h0⟩ := bind_call_ok h
-        have hq1 : AllReplies (LegalReply cl own) q1 := by
-          obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hwh; exact allReplies_suffix hleg
-        obtain ⟨G1, hp1, hwhOut⟩ := hWhnf q hleg
-          hinv hrecvR hrecvBel hrecvAllow (atCursor_of hwh)
-        cases r0 with
-        | Err e0 =>
-          obtain ⟨h0, _⟩ := MBody.evalWith_lift_ok h0
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h0)
-          exact ⟨G1, hp1, hwhOut⟩
-        | Ok val =>
-          obtain ⟨vrecv', hvalR, hscW, huW, hwhEv⟩ := hwhOut
-          obtain ⟨b1, _, h1⟩ := bind_lift_ok h0
-          obtain ⟨s1, hs1, h2⟩ := bind_lift_ok h1
-          cases s1 with
-          | inr p =>
-            have hpNone : p.2 = en1 ∧ p.1 = core.result.Result.Ok none := by
-              split at hs1
-              · obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-                obtain ⟨v2, _, hs1⟩ := bind_eq_ok hs1
-                obtain ⟨b2, _, hs1⟩ := bind_eq_ok hs1
-                split at hs1
-                · cases Result.ok_injective hs1
-                · have := Sum.inr.inj (Result.ok_injective hs1)
-                  exact ⟨congrArg Prod.snd this.symm, congrArg Prod.fst this.symm⟩
-              · cases Result.ok_injective hs1
-            obtain ⟨h2, _⟩ := MBody.evalWith_lift_ok h2
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h2)
-            rw [hpNone.1, hpNone.2]
-            exact ⟨G1, hp1, trivial⟩
-          | inl en1' =>
-            have hen1Eq : en1' = en1 := by
-              split at hs1
-              · obtain ⟨_, _, hs1⟩ := bind_eq_ok hs1
-                obtain ⟨v2, _, hs1⟩ := bind_eq_ok hs1
-                obtain ⟨b2, _, hs1⟩ := bind_eq_ok hs1
-                split at hs1
-                · exact (Sum.inl.inj (Result.ok_injective hs1)).symm
-                · cases Result.ok_injective hs1
-              · exact (Sum.inl.inj (Result.ok_injective hs1)).symm
-            subst en1'
-            obtain ⟨⟨r1, en2⟩, q2, hproj, h3⟩ := bind_call_ok h2
-            have hq2 : AllReplies (LegalReply cl own) q2 := by
-              obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hproj; exact allReplies_suffix hq1
-            obtain ⟨G2, hp2, hprojOut⟩ := hProject q1 hq1 hp1.inv hvalR
-              (hp1.sameD.symm ▸ hscW _ hrecvBel) (huW Δ hrecvAllow) (atCursor_of hproj)
-            have hp12 := hp1.trans hp2
-            cases r1 with
-            | Err e0 =>
-              obtain ⟨h3, _⟩ := MBody.evalWith_lift_ok h3
-              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h3)
-              exact ⟨G2, hp12, hprojOut⟩
-            | Ok val1 =>
-              obtain ⟨vg, hval1R, hscP, huP, hprojEv⟩ := hprojOut
-              obtain ⟨s2, hs2, h4⟩ := bind_lift_ok h3
-              cases s2 with
-              | inr p =>
-                have hpNone : p.2 = en2 ∧ p.1 = core.result.Result.Ok none := by
-                  split at hs2
-                  · obtain ⟨b2, _, hs2⟩ := bind_eq_ok hs2
-                    split at hs2
-                    · have := Sum.inr.inj (Result.ok_injective hs2)
-                      exact ⟨congrArg Prod.snd this.symm, congrArg Prod.fst this.symm⟩
-                    · cases Result.ok_injective hs2
-                  · cases Result.ok_injective hs2
-                obtain ⟨h4, _⟩ := MBody.evalWith_lift_ok h4
-                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h4)
-                rw [hpNone.1, hpNone.2]
-                exact ⟨G2, hp12, trivial⟩
-              | inl en2' =>
-                have hen2Eq : en2' = en2 := by
-                  split at hs2
-                  · obtain ⟨b2, _, hs2⟩ := bind_eq_ok hs2
-                    split at hs2
-                    · cases Result.ok_injective hs2
-                    · exact (Sum.inl.inj (Result.ok_injective hs2)).symm
-                  · exact (Sum.inl.inj (Result.ok_injective hs2)).symm
-                subst en2'
-                have hval1Us : UsableBy (G.handles.val v) (G2.handles.val val1) :=
-                  (huP.trans huW).trans hrecvUs
-                have hargsUs2 : ∀ u ∈ bvs, UsableBy (G.handles.val v) (G2.handles.val u) := fun u hu => by
-                  rw [forall₂_valOrigin_eq hp12.ghost hforB u hu]
-                  exact hargUs u hu
-                obtain ⟨⟨r2, en3⟩, q3, has, h5⟩ := bind_call_ok h4
-                obtain ⟨G3, hp3, hasOut⟩ := hApplySpine q2 hq2 hp2.inv hval1R
-                  (hspR.mono hp12.ext) (hbvs.mono hp12.ext)
-                  (hp12.sameD.symm ▸ hscP _ (hscW _ hrecvBel))
-                  (fun a ha => hp12.sameD.symm ▸ hargsBel a ha)
-                  (hval1Us Δ hallow)
-                  (fun u hu => hargsUs2 u hu Δ hallow) (atCursor_of has)
-                have hp13 := hp12.trans hp3
-                cases r2 with
-                | Err e0 =>
-                  obtain ⟨h5, _⟩ := MBody.evalWith_lift_ok h5
-                  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h5)
-                  exact ⟨G3, hp13, hasOut⟩
-                | Ok val2 =>
-                  obtain ⟨h5, _⟩ := MBody.evalWith_lift_ok h5
-                  obtain ⟨b2, _, h6⟩ := bind_eq_ok h5
-                  obtain ⟨o, ho, h7⟩ := bind_eq_ok h6
-                  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h7)
-                  cases b2 with
-                  | false =>
-                    unfold core.bool.Bool.then_some at ho
-                    cases Result.ok_injective ho
-                    exact ⟨G3, hp13, trivial⟩
-                  | true =>
-                    unfold core.bool.Bool.then_some at ho
-                    cases Result.ok_injective ho
-                    obtain ⟨vr, hvr, hscAS, huAS, hasEv⟩ := hasOut
-                    have hjoinRef : ((G2.handles.val val1).join (LocalOrigin.joinList (bvs.map G2.handles.val))).Refines
-                        (G.handles.val v) :=
-                      origin_join_refines_of_parts hval1Us
-                        (origin_joinList_refines_of_parts (fun x hx => by
-                          obtain ⟨u, hu, rfl⟩ := List.mem_map.mp hx
-                          exact hargsUs2 u hu))
-                    refine ⟨G3, hp13, vr, hvr, fun k hk => ?_, huAS.trans hjoinRef, ?_⟩
-                    · cases hk with
-                      | neutral hhB hargsB =>
-                        cases hhB with
-                        | proj hrecvB =>
-                          exact hscAS k ⟨hscP k (hscW k hrecvB), hargsB⟩
-                    · intro Δ' hcur hΔ'
-                      have hwh3 := Evidence.mono_locals (hp2.trans hp3).ghost.locals hwhEv
-                      have hproj3 := Evidence.mono_locals hp3.ghost.locals hprojEv
-                      exact .stepProj
-                        (hwh3 Δ' hcur (hrecvUs Δ' hΔ'))
-                        (hproj3 Δ' hcur ((huW.trans hrecvUs) Δ' hΔ'))
-                        (hasEv Δ' hcur (hjoinRef Δ' hΔ'))
+          have hres := hStepProj q hleg hinv hrecvR hspR hbvs hrecvBel hargsBel hheadAllow hargsAllow
+            (atCursor_of (MBody.evalWith_call_ok h))
+          obtain ⟨G', hp, hpost⟩ := hres
+          refine ⟨G', hp, ?_⟩
+          cases r with
+          | Err _ => exact hpost
+          | Ok opt =>
+            cases opt with
+            | none => trivial
+            | some out =>
+              obtain ⟨b, hbR, hsc, hu, hev⟩ := hpost
+              dsimp only [headOrigin] at hGvEq
+              rw [← hGvEq] at hu hev
+              refine ⟨b, hbR, fun k hk => ?_, hu, hev⟩
+              cases hk with
+              | neutral hhB hargsB =>
+                cases hhB with
+                | proj hrecvB => exact hsc k ⟨hrecvB, hargsB⟩
+    | Stuck _ =>
+      obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨G, EnginePost.refl hinv, trivial⟩
     | Const n lvls c1 =>
       cases hh with
       | const hlvls =>
@@ -896,8 +797,7 @@ theorem step_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId
           unfold StepResult; rw [hGvConst]
           exact hQuot q hleg hinv hlvls hspR hbvs hargsBel (.inr rfl) hcis hargsAllow (atCursor_of (MBody.evalWith_call_ok h))
         | Constructor =>
-          -- A successor is checked for size and stays neutral.
-          obtain ⟨b1, -, h⟩ := bind_lift_ok h
+          obtain ⟨b1, hb1, h⟩ := bind_lift_ok h
           cases b1 with
           | false =>
             rw [evalWith_dite_neg (p := (false = true)) (by decide)] at h
@@ -905,22 +805,100 @@ theorem step_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
             exact ⟨G, EnginePost.refl hinv, trivial⟩
           | true =>
+            have hns : W.known.nat_succ = some n := by
+              rw [← hinv.world.known]; exact ((option_u32_eq_iff_st hb1).mp rfl).symm
             rw [evalWith_dite_pos (p := (true = true)) rfl] at h
-            obtain ⟨_, -, h⟩ := bind_lift_ok h
-            obtain ⟨len, -, h⟩ := bind_lift_ok h
-            by_cases hlen : len = 1#u32
-            · rw [evalWith_dite_pos (p := (len = 1#u32)) hlen] at h
-              obtain ⟨⟨rn, en1⟩, q1, hnatT, h⟩ := bind_call_ok h
-              obtain ⟨G1, hp1, hpost⟩ := hNatFromWhnf q hleg hinv hread0 hbel hallow (atCursor_of hnatT)
-              obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
-              cases rn with
-              | Ok _ =>
+            obtain ⟨v1, hv1, h⟩ := bind_lift_ok h
+            obtain ⟨i1, hi1, h⟩ := bind_lift_ok h
+            by_cases hlen : i1 = 1#u32
+            · rw [evalWith_dite_pos (p := (i1 = 1#u32)) hlen] at h
+              have hlen1 : args.length = 1 := by
+                have hbLen := view_spine_len_spec hv1 hbvs hi1
+                rw [hlen] at hbLen
+                rw [← List.Forall₂.length_eq hforB]; exact hbLen.symm
+              obtain ⟨aPred, rfl⟩ : ∃ aPred, args = [aPred] := by
+                cases args with
+                | nil => simp at hlen1
+                | cons x xs =>
+                  cases xs with
+                  | nil => exact ⟨x, rfl⟩
+                  | cons _ _ => simp at hlen1
+              have hcis : W.ClassIs n .Constructor := by
+                rcases hfit with heq | hne
+                · exact ⟨heq.symm, fun h' => by cases h'⟩
+                · cases hne
+              obtain ⟨⟨r0, en0⟩, qD, hdeclB, h⟩ := bind_body_ok h
+              have hqD : AllReplies (LegalReply cl own) qD := by
+                obtain ⟨u, rfl⟩ := body_prefix _ _ hdeclB; exact allReplies_suffix hleg
+              have hdecl := hDeclSrc q en n hinv hleg _ _ hdeclB
+              cases r0 with
+              | Err e =>
+                obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                exact ⟨G1, hp1, trivial⟩
-              | Err _ =>
-                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                exact ⟨G1, hp1, hpost⟩
-            · rw [evalWith_dite_neg (p := (len = 1#u32)) hlen] at h
+                exact ⟨G, (hinv.of_decl hdecl).1, FailureIn.of_plain (engine_decl_err hdecl)⟩
+              | Ok val =>
+                obtain ⟨hen0, di, hdi, _, _, hkind, _, _⟩ := hinv.of_decl_ok hdecl
+                subst en0
+                obtain ⟨⟨en1, b2⟩, hb2, h⟩ := bind_lift_ok h
+                cases b2 with
+                | false =>
+                  have hen1 : en1 = en := by
+                    cases hk : val.kind with
+                    | Constructor induct _ _ =>
+                      rw [hk] at hb2
+                      obtain ⟨b3, _, hb2⟩ := bind_eq_ok hb2
+                      cases b3 with
+                      | false => exact (Prod.mk.inj (Result.ok_injective hb2)).1.symm
+                      | true => cases (Prod.mk.inj (Result.ok_injective hb2)).2
+                    | Axiom | Definition _ _ | Opaque | Quot | Inductive _ _ _ _ _ _ _ _ _ | Recursor _ _ _ _ _ _ _ =>
+                      rw [hk] at hb2
+                      exact (Prod.mk.inj (Result.ok_injective hb2)).1.symm
+                  subst en1
+                  rw [evalWith_dite_neg (p := (false = true)) (by decide)] at h
+                  obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
+                  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                  exact ⟨G, EnginePost.refl hinv, trivial⟩
+                | true =>
+                  obtain ⟨hen1, induct, p, f, hdiKind, hnat⟩ :
+                      en1 = en ∧ ∃ induct p f, di.kind = .Constructor induct p f ∧ W.known.nat = some induct := by
+                    cases hk : val.kind with
+                    | Constructor induct p f =>
+                      rw [hk] at hb2 hkind
+                      obtain ⟨b3, hb3, hb2⟩ := bind_eq_ok hb2
+                      cases b3 with
+                      | false => cases Result.ok_injective hb2
+                      | true =>
+                        cases Result.ok_injective hb2
+                        refine ⟨rfl, induct, p, f, hkind, ?_⟩
+                        rw [← hinv.world.known]; exact ((option_u32_eq_iff_st hb3).mp rfl).symm
+                    | Axiom | Definition _ _ | Opaque | Quot | Inductive _ _ _ _ _ _ _ _ _ | Recursor _ _ _ _ _ _ _ =>
+                      rw [hk] at hb2; cases Result.ok_injective hb2
+                  subst en1
+                  rw [evalWith_dite_pos (p := (true = true)) rfl] at h
+                  obtain ⟨⟨rn, en2⟩, q1, hnatT, h⟩ := bind_call_ok h
+                  obtain ⟨G1, hp1, hpost⟩ := hNatFromWhnf qD hqD hinv hread0 hbel hallow (atCursor_of hnatT)
+                  obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
+                  cases rn with
+                  | Err _ =>
+                    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                    exact ⟨G1, hp1, hpost⟩
+                  | Ok opt =>
+                    cases opt with
+                    | none =>
+                      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                      exact ⟨G1, hp1, trivial⟩
+                    | some num =>
+                      obtain ⟨⟨v2, en3⟩, hmkNat, h⟩ := bind_eq_ok h
+                      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                      obtain ⟨kPred, hnumEq, hpredEv⟩ := hpost.2 n _ aPred rfl hns
+                      obtain ⟨G2, hp2, hv2R, hGv2⟩ := Inv.of_nat hp1.inv hmkNat
+                      rw [hnumEq] at hv2R
+                      refine ⟨G2, hp1.trans hp2, .nat (kPred + 1), hv2R, fun _ _ => .nat, ?_, ?_⟩
+                      · rw [hGv2]; exact LocalOrigin.Refines.independent _
+                      · intro Δ' hcur hΔ'
+                        exact .stepSucc hns hcis hdi hdiKind hnat
+                          (Evidence.mono_locals hp2.ghost.locals hpredEv Δ' hcur hΔ')
+            · rw [evalWith_dite_neg (p := (i1 = 1#u32)) hlen] at h
               obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
               exact ⟨G, EnginePost.refl hinv, trivial⟩

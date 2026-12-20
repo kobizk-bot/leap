@@ -126,7 +126,7 @@ impl<C: Core> Elab<C> {
     /// `realizeGlobalConstNoOverload`.
     pub(super) fn resolve_global_const(&mut self, id: Name) -> R<Name> {
         // `filterFieldList`: the candidates without fields, an unknown constant when there are none.
-        let cs: Vec<Name> = self.resolve_global_logged(self.scope.ns, id)?.into_iter().filter(|(_, fs)| fs.is_empty()).map(|(n, _)| n).collect();
+        let cs: Vec<Name> = self.resolve_global_logged(self.command.scope.ns, id)?.into_iter().filter(|(_, fs)| fs.is_empty()).map(|(n, _)| n).collect();
         match cs[..] {
             [n] => Ok(n),
             [] => Err(Ex::error(self.unknown_constant(id))),
@@ -137,7 +137,7 @@ impl<C: Core> Elab<C> {
     /// A `derivingClass` (`@[expose]`? and the class) applied to `types` (`applyDerivingHandlers`).
     fn derive_class(&mut self, cls: &Syntax, types: &[Name]) -> R<()> {
         // `applyDerivingHandlers`: in a `meta` scope when every type is `meta`,
-        let meta = self.scope.meta;
+        let meta = self.command.scope.meta;
         if !meta {
             let mut all_meta = true;
             for &t in types {
@@ -146,13 +146,13 @@ impl<C: Core> Elab<C> {
                     break;
                 }
             }
-            self.scope.meta = all_meta;
+            self.command.scope.meta = all_meta;
         }
         // And public unless a type is private: the instances of a private type are private.
-        let public = self.scope.public;
-        self.scope.public = !types.iter().any(|&t| self.m.st_ref().names.is_private(t));
-        let expose = self.scope.expose;
-        self.scope.expose |= cls.arg(0).nargs() > 0;
+        let public = self.command.scope.public;
+        self.command.scope.public = !types.iter().any(|&t| self.m.st_ref().names.is_private(t));
+        let expose = self.command.scope.expose;
+        self.command.scope.expose |= cls.arg(0).nargs() > 0;
         let class = cls.arg(1);
         let outer_ref = std::mem::replace(&mut self.deriving_ref, class.clone());
         // `DerivingClassView.applyHandlers` under `withRef view.ref`.
@@ -165,9 +165,9 @@ impl<C: Core> Elab<C> {
             me.with_deprecation_context(true, |me| me.derive_targets(name, types.to_vec().into_iter()))
         });
         self.deriving_ref = outer_ref;
-        self.scope.expose = expose;
-        self.scope.meta = meta;
-        self.scope.public = public;
+        self.command.scope.expose = expose;
+        self.command.scope.meta = meta;
+        self.command.scope.public = public;
         r
     }
     pub(super) fn derive_targets(&mut self, class: Name, mut targets: std::vec::IntoIter<Name>) -> R<()> {
@@ -216,16 +216,16 @@ impl<C: Core> Elab<C> {
                 }
                 targets = rest.into_iter();
                 // `withoutExposeFromCtorsAll`
-                let expose = self.scope.expose;
+                let expose = self.command.scope.expose;
                 let mut expose_err = None;
                 for &b in &block {
-                    if self.scope.expose && self.has_private_deriving_ctor(b) {
+                    if self.command.scope.expose && self.has_private_deriving_ctor(b) {
                         if !self.m.st_ref().names.is_private(b) {
                             use crate::meta::msg_data::MsgData;
                             expose_err = Some(self.throw_msg(crate::md!["cannot use `deriving ... @[expose]` with `", MsgData::ConstName(b), "` as it has one or more private constructors"]));
                             break;
                         }
-                        self.scope.expose = false;
+                        self.command.scope.expose = false;
                     }
                 }
                 let r = match expose_err {
@@ -237,7 +237,7 @@ impl<C: Core> Elab<C> {
                         _ => unreachable!(),
                     },
                 };
-                self.scope.expose = expose;
+                self.command.scope.expose = expose;
                 if !r? {
                     let names = &self.m.st_ref().names;
                     let types: Vec<String> = block.iter().map(|&t| format!("`{}`", names.display(t))).collect();
@@ -254,16 +254,16 @@ impl<C: Core> Elab<C> {
                 _ => return self.lean_meta_derive(class, targets.as_slice()),
             };
             // The builtin handlers run each target in `withoutExposeFromCtors`.
-            let expose = self.scope.expose;
+            let expose = self.command.scope.expose;
             if expose && self.has_private_deriving_ctor(t) {
                 if !self.m.st_ref().names.is_private(t) {
                     use crate::meta::msg_data::MsgData;
                     return self.throw_msg(crate::md!["cannot use `deriving ... @[expose]` with `", MsgData::ConstName(t), "` as it has one or more private constructors"]);
                 }
-                self.scope.expose = false;
+                self.command.scope.expose = false;
             }
             let r = handler(self, t);
-            self.scope.expose = expose;
+            self.command.scope.expose = expose;
             if !r? {
                 let names = &self.m.st_ref().names;
                 let types: Vec<String> = targets.as_slice().iter().map(|&t| format!("`{}`", names.display(t))).collect();
@@ -411,7 +411,7 @@ impl<C: Core> Elab<C> {
             let mutual = matches!(self.m.find(ind.name).map(|c| &c.kind), Some(crate::env::Kind::Induct { all, .. }) if all.len() > 1);
             let d = self.m.n(if mutual { "default_1" } else { "default" });
             let full = self.m.st().names.append(inst, d);
-            self.m.st().names.append(self.scope.ns, full)
+            self.m.st().names.append(self.command.scope.ns, full)
         };
         let lctx = self.m.lctx();
         let s = self.save_elab();

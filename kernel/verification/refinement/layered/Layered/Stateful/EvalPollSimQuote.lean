@@ -262,27 +262,737 @@ private theorem l014_infer_false_poll_gen
   exact ⟨hsim.1, evalTransferWF_of_teuc_from hwf hsim.2.2, engineStepFrame_of_teuc hsim.2.2,
     fun strict hr => (hrec strict ⟨hr, trivial, trivial, trivial⟩).2.2⟩
 
-private theorem l014_conv_types_false_poll_gen
+private theorem l014_step_false_poll_gen
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {en en' : nbe.Engine} {v : nbe.V} {eager : Bool}
+    {res : core.result.Result (Option nbe.V) nbe.Fail} (tok₀ : limits.CancelToken)
+    (hwf : EvalTransferWF en)
+    (hleg : AllReplies (LegalReply pureClosures own) q)
+    (hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (run : (Twin.Body.Kernel.nbe.Engine.step en v eager).eval
+      (Twin.Body.Kernel.nbe.Engine.step en v eager).entry q = Result.ok ((res, en'), rest)) :
+    nbe.Engine.step (withToken tok₀ en) v eager = Result.ok (res, withToken tok₀ en') ∧
+      EvalTransferWF en' ∧ EngineStepFrame en en' ∧
+      (∀ strict, HasRecMode strict en → HasRecMode strict en') := by
+  rw [Twin.Body.Kernel.nbe.Engine.step.eq_body] at run
+  have hst := staticTransferWF_of_evalTransferWF hwf
+  have hte := teuc_of_evalTransferWF hwf
+  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst Engine.step.index (en, v, eager)
+    q rest (res, en') hleg hfalse ⟨hte, trivial, trivial⟩ run
+  have hrec := (l014_rec_uncond own en.t en.env en.context hst Engine.step.index (en, v, eager)
+    q (res, en') rest run).2 hleg ⟨hte, trivial, trivial⟩
+  exact ⟨hsim.1, evalTransferWF_of_teuc_from hwf hsim.2.2, engineStepFrame_of_teuc hsim.2.2,
+    fun strict hr => (hrec strict ⟨hr, trivial, trivial⟩).2.2⟩
+
+private theorem l014_conv_false_poll_gen
     {own : Option InputId} {q rest : Cursor pureSignature}
     {en en' : nbe.Engine} {x y : nbe.V}
     {res : core.result.Result Bool nbe.Fail} (tok₀ : limits.CancelToken)
     (hwf : EvalTransferWF en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
     (hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
-    (run : (Twin.Body.Kernel.nbe.Engine.conv_types en x y).eval
-      (Twin.Body.Kernel.nbe.Engine.conv_types en x y).entry q = Result.ok ((res, en'), rest)) :
-    nbe.Engine.conv_types (withToken tok₀ en) x y = Result.ok (res, withToken tok₀ en') ∧
+    (run : (Twin.Body.Kernel.nbe.Engine.conv en x y).eval
+      (Twin.Body.Kernel.nbe.Engine.conv en x y).entry q = Result.ok ((res, en'), rest)) :
+    nbe.Engine.conv (withToken tok₀ en) x y = Result.ok (res, withToken tok₀ en') ∧
       EvalTransferWF en' ∧ EngineStepFrame en en' ∧
       (∀ strict, HasRecMode strict en → HasRecMode strict en') := by
-  rw [Twin.Body.Kernel.nbe.Engine.conv_types.eq_body] at run
+  rw [Twin.Body.Kernel.nbe.Engine.conv.eq_body] at run
   have hst := staticTransferWF_of_evalTransferWF hwf
   have hte := teuc_of_evalTransferWF hwf
-  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst Engine.conv_types.index (en, x, y)
+  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst Engine.conv.index (en, x, y)
     q rest (res, en') hleg hfalse ⟨hte, trivial, trivial⟩ run
-  have hrec := (l014_rec_uncond own en.t en.env en.context hst Engine.conv_types.index (en, x, y)
+  have hrec := (l014_rec_uncond own en.t en.env en.context hst Engine.conv.index (en, x, y)
     q (res, en') rest run).2 hleg ⟨hte, trivial, trivial⟩
   exact ⟨hsim.1, evalTransferWF_of_teuc_from hwf hsim.2.2, engineStepFrame_of_teuc hsim.2.2,
     fun strict hr => (hrec strict ⟨hr, trivial, trivial⟩).2.2⟩
+
+private theorem l014_static_proof_false_poll_gen
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {en en' : nbe.Engine} {v : nbe.V}
+    {res : core.result.Result (Option Bool) nbe.Fail} (tok₀ : limits.CancelToken)
+    (hwf : EvalTransferWF en)
+    (hleg : AllReplies (LegalReply pureClosures own) q)
+    (hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (run : (Twin.Body.Kernel.nbe.Engine.static_proof en v).eval
+      (Twin.Body.Kernel.nbe.Engine.static_proof en v).entry q = Result.ok ((res, en'), rest)) :
+    nbe.Engine.static_proof (withToken tok₀ en) v = Result.ok (res, withToken tok₀ en') ∧
+      EvalTransferWF en' ∧ EngineStepFrame en en' ∧
+      (∀ strict, HasRecMode strict en → HasRecMode strict en') := by
+  rw [Twin.Body.Kernel.nbe.Engine.static_proof.eq_body] at run
+  have hst := staticTransferWF_of_evalTransferWF hwf
+  have hte := teuc_of_evalTransferWF hwf
+  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst Engine.static_proof.index (en, v)
+    q rest (res, en') hleg hfalse ⟨hte, trivial⟩ run
+  have hrec := (l014_rec_uncond own en.t en.env en.context hst Engine.static_proof.index (en, v)
+    q (res, en') rest run).2 hleg ⟨hte, trivial⟩
+  exact ⟨hsim.1, evalTransferWF_of_teuc_from hwf hsim.2.2, engineStepFrame_of_teuc hsim.2.2,
+    fun strict hr => (hrec strict ⟨hr, trivial⟩).2.2⟩
+
+private theorem l014_infer_for_conv_false_poll_gen
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {en en' : nbe.Engine} {v : nbe.V}
+    {res : core.result.Result Unit nbe.Fail} (tok₀ : limits.CancelToken)
+    (hwf : EvalTransferWF en)
+    (hleg : AllReplies (LegalReply pureClosures own) q)
+    (hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (run : (Twin.Body.Kernel.nbe.Engine.infer_for_conv en v).eval
+      (Twin.Body.Kernel.nbe.Engine.infer_for_conv en v).entry q = Result.ok ((res, en'), rest)) :
+    nbe.Engine.infer_for_conv (withToken tok₀ en) v = Result.ok (res, withToken tok₀ en') ∧
+      EvalTransferWF en' ∧ EngineStepFrame en en' ∧
+      (∀ strict, HasRecMode strict en → HasRecMode strict en') := by
+  rw [Twin.Body.Kernel.nbe.Engine.infer_for_conv.eq_body] at run
+  have hst := staticTransferWF_of_evalTransferWF hwf
+  have hte := teuc_of_evalTransferWF hwf
+  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst Engine.infer_for_conv.index (en, v)
+    q rest (res, en') hleg hfalse ⟨hte, trivial⟩ run
+  have hrec := (l014_rec_uncond own en.t en.env en.context hst Engine.infer_for_conv.index (en, v)
+    q (res, en') rest run).2 hleg ⟨hte, trivial⟩
+  exact ⟨hsim.1, evalTransferWF_of_teuc_from hwf hsim.2.2, engineStepFrame_of_teuc hsim.2.2,
+    fun strict hr => (hrec strict ⟨hr, trivial⟩).2.2⟩
+
+private theorem conv_entry_step_rec
+    {own : Option InputId} {strict : Bool}
+    {In : Unit → Type} {Out : Unit → Type}
+    {calls : ∀ i : Unit, In i → Core pureSignature (Out i)}
+    {self1 : nbe.Engine} {v : nbe.V} {b1 : Bool}
+    {mkNext : nbe.Engine → nbe.V → nbe.Engine × nbe.V × nbe.V × env.Environment × synthetic.Context}
+    {s : _root_.Sum nbe.Engine (_root_.Sum (nbe.Engine × nbe.V × nbe.V × env.Environment × synthetic.Context)
+      ((core.result.Result Bool nbe.Fail) × nbe.Engine))}
+    {mid0 mid1 : Cursor pureSignature}
+    (hwf1 : EvalTransferWF self1) (hm1 : HasRecMode strict self1)
+    (hleg0 : AllReplies (LegalReply pureClosures own) mid0)
+    (hMk : ∀ e r, (mkNext e r).1 = e)
+    (hstep : (if b1 = true then
+      (MBody.lift self1.view).bind fun v2 =>
+        (MBody.lift (v2.reducible self1.context v)).bind fun b2 =>
+          if b2 = true then
+            (MBody.ofBody (Twin.Body.Kernel.nbe.Engine.step self1 v false)).bind fun a =>
+              MBody.lift (match a.1 with
+                | core.result.Result.Ok val1 =>
+                  match val1 with
+                  | none => Result.ok (Sum.inl a.2)
+                  | some r2 => Result.ok (Sum.inr (Sum.inl (mkNext a.2 r2)))
+                | core.result.Result.Err e1 => Result.ok (Sum.inr (Sum.inr (core.result.Result.Err e1, a.2))))
+          else MBody.lift (Result.ok (Sum.inl self1))
+      else MBody.lift (Result.ok (Sum.inl self1))).evalWith calls
+        (if b1 = true then
+          (MBody.lift self1.view).bind fun v2 =>
+            (MBody.lift (v2.reducible self1.context v)).bind fun b2 =>
+              if b2 = true then
+                (MBody.ofBody (Twin.Body.Kernel.nbe.Engine.step self1 v false)).bind fun a =>
+                  MBody.lift (match a.1 with
+                    | core.result.Result.Ok val1 =>
+                      match val1 with
+                      | none => Result.ok (Sum.inl a.2)
+                      | some r2 => Result.ok (Sum.inr (Sum.inl (mkNext a.2 r2)))
+                    | core.result.Result.Err e1 => Result.ok (Sum.inr (Sum.inr (core.result.Result.Err e1, a.2))))
+              else MBody.lift (Result.ok (Sum.inl self1))
+          else MBody.lift (Result.ok (Sum.inl self1))).entry mid0 = Result.ok (s, mid1)) :
+    s.elim (fun self2 => EvalTransferWF self2 ∧ EngineStepFrame self1 self2 ∧ HasRecMode strict self2)
+      (fun s' => s'.elim (fun t => EvalTransferWF t.1 ∧ EngineStepFrame self1 t.1 ∧ HasRecMode strict t.1)
+        (fun p => EvalTransferWF p.2 ∧ EngineStepFrame self1 p.2 ∧ HasRecMode strict p.2)) := by
+  cases b1 with
+  | false =>
+    cases Result.ok_injective (MBody.evalWith_lift_ok hstep).1
+    exact ⟨hwf1, EngineStepFrame.refl _, hm1⟩
+  | true =>
+    obtain ⟨_, _, hstep⟩ := bind_lift_ok hstep
+    obtain ⟨b2, _, hstep⟩ := bind_lift_ok hstep
+    cases b2 with
+    | false =>
+      cases Result.ok_injective (MBody.evalWith_lift_ok hstep).1
+      exact ⟨hwf1, EngineStepFrame.refl _, hm1⟩
+    | true =>
+      obtain ⟨⟨r1, self2⟩, _, stRun, hstep⟩ := bind_body_ok hstep
+      rw [Twin.Body.Kernel.nbe.Engine.step.eq_body] at stRun
+      have hst := (l014_rec_uncond own self1.t self1.env self1.context
+        (staticTransferWF_of_evalTransferWF hwf1) Engine.step.index (self1, v, false)
+        mid0 (r1, self2) _ stRun).2 hleg0 ⟨teuc_of_evalTransferWF hwf1, trivial, trivial⟩
+        strict ⟨hm1, trivial, trivial⟩
+      have hwf2 := evalTransferWF_of_teuc_from hwf1 hst.1.2
+      have hfr2 := engineStepFrame_of_teuc hst.1.2
+      have hm2 : HasRecMode strict self2 := hst.2.2
+      cases r1 with
+      | Err _ => cases Result.ok_injective (MBody.evalWith_lift_ok hstep).1; exact ⟨hwf2, hfr2, hm2⟩
+      | Ok o1 =>
+        cases o1 with
+        | none => cases Result.ok_injective (MBody.evalWith_lift_ok hstep).1; exact ⟨hwf2, hfr2, hm2⟩
+        | some r2 =>
+          cases Result.ok_injective (MBody.evalWith_lift_ok hstep).1
+          dsimp only [Sum.elim]
+          rw [hMk self2 r2]; exact ⟨hwf2, hfr2, hm2⟩
+
+theorem conv_entry_rec_uncond
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {en en' : nbe.Engine} {x y : nbe.V}
+    {res : core.result.Result Bool nbe.Fail}
+    (strict : Bool)
+    (hwf : EvalTransferWF en)
+    (hmode : HasRecMode strict en)
+    (hleg : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.Engine.conv_entry en x y).eval
+      (Twin.Body.Kernel.nbe.Engine.conv_entry en x y).entry q = Result.ok ((res, en'), rest)) :
+    EvalTransferWF en' ∧ EngineStepFrame en en' ∧ HasRecMode strict en' := by
+  rw [Twin.Body.Kernel.nbe.Engine.conv_entry.eq_body] at run
+  rw [Twin.Body.Kernel.nbe.Engine.conv_entry_loop.eq_body] at run
+  let spec (_ : Unit) (p : nbe.Engine × nbe.V × nbe.V × env.Environment × synthetic.Context)
+      (start : Cursor pureSignature) (out : core.result.Result Bool nbe.Fail × nbe.Engine)
+      (finish : Cursor pureSignature) :=
+    (∃ used, start = used ++ finish) ∧
+      (EvalTransferWF p.1 → HasRecMode strict p.1 → AllReplies (LegalReply pureClosures own) start →
+        EvalTransferWF out.2 ∧ EngineStepFrame p.1 out.2 ∧ HasRecMode strict out.2)
+  apply (Body.mutual_spec (spec := spec) _ ?_ () (en, x, y, en.env, en.context) q (res, en') rest run).2
+    hwf hmode hleg
+  intro _ p calls ih start value finish run
+  rcases p with ⟨self, x, y, e, c⟩
+  rcases value with ⟨rv, en_out⟩
+  have consumed := fun j a q w mid d => (ih j a q w mid d).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  intro hwf hmode hleg
+  dsimp only at run ⊢
+  obtain ⟨b, _, run⟩ := bind_lift_ok run
+  cases b with
+  | true =>
+    have fin := (MBody.evalWith_lift_ok run).1
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+    exact ⟨hwf, EngineStepFrame.refl _, hmode⟩
+  | false =>
+    obtain ⟨⟨r0, self1⟩, mid0, scRun, run⟩ := bind_body_ok run
+    obtain ⟨_, pre0⟩ := body_prefix _ _ scRun
+    have hleg0 := allReplies_suffix (pre0 ▸ hleg)
+    obtain ⟨hte1, hrec1⟩ := Rec.nbe.Engine.same_closure.ext_rec (staticTransferWF_of_evalTransferWF hwf) strict
+      (teuc_of_evalTransferWF hwf) hmode hleg scRun
+    have hwf1 := evalTransferWF_of_teuc_from hwf hte1.2
+    have hfr1 := engineStepFrame_of_teuc hte1.2
+    have hm1 : HasRecMode strict self1 := hrec1.2
+    cases r0 with
+    | Err _ =>
+      have fin := (MBody.evalWith_lift_ok run).1
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+      exact ⟨hwf1, hfr1, hm1⟩
+    | Ok val0 =>
+      cases val0 with
+      | true =>
+        have fin := (MBody.evalWith_lift_ok run).1
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+        exact ⟨hwf1, hfr1, hm1⟩
+      | false =>
+        obtain ⟨_, _, run⟩ := bind_lift_ok run
+        obtain ⟨_, _, run⟩ := bind_lift_ok run
+        obtain ⟨b1, _, run⟩ := bind_lift_ok run
+        obtain ⟨s, mid1, step1, run⟩ := MBody.evalWith_bind_ok run
+        obtain ⟨_, pre1⟩ := member_prefix consumed _ _ step1
+        have hleg1 := allReplies_suffix (pre1 ▸ hleg0)
+        have hs1 := conv_entry_step_rec (mkNext := fun e1 r2 => (e1, r2, y, e, c))
+          hwf1 hm1 hleg0 (fun _ _ => rfl) step1
+        cases s with
+        | inr s1 =>
+          cases s1 with
+          | inr p =>
+            have fin := (MBody.evalWith_lift_ok run).1
+            cases Result.ok_injective fin
+            exact ⟨hs1.1, hfr1.trans hs1.2.1, hs1.2.2⟩
+          | inl t =>
+            rcases t with ⟨e1, v2, v3, e2, c1⟩
+            obtain ⟨hwf', hfr', hm'⟩ :=
+              (ih () (e1, v2, v3, e2, c1) mid1 (rv, en_out) finish (MBody.evalWith_call_ok run)).2
+                hs1.1 hs1.2.2 hleg1
+            exact ⟨hwf', (hfr1.trans hs1.2.1).trans hfr', hm'⟩
+        | inl self2 =>
+          obtain ⟨hwf2, hfr12, hm2⟩ := hs1
+          have hfr2 := hfr1.trans hfr12
+          clear scRun step1
+          obtain ⟨_, _, run⟩ := bind_lift_ok run
+          obtain ⟨_, _, run⟩ := bind_lift_ok run
+          obtain ⟨b2, _, run⟩ := bind_lift_ok run
+          obtain ⟨s1, mid2, step2, run⟩ := MBody.evalWith_bind_ok run
+          obtain ⟨_, pre2⟩ := member_prefix consumed _ _ step2
+          have hleg2 := allReplies_suffix (pre2 ▸ hleg1)
+          have hs2 := conv_entry_step_rec (mkNext := fun e1 r2 => (e1, x, r2, e, c))
+            hwf2 hm2 hleg1 (fun _ _ => rfl) step2
+          cases s1 with
+          | inr s2 =>
+            cases s2 with
+            | inr p =>
+              have fin := (MBody.evalWith_lift_ok run).1
+              cases Result.ok_injective fin
+              exact ⟨hs2.1, hfr2.trans hs2.2.1, hs2.2.2⟩
+            | inl t =>
+              rcases t with ⟨e1, v4, v5, e2, c1⟩
+              obtain ⟨hwf', hfr', hm'⟩ :=
+                (ih () (e1, v4, v5, e2, c1) mid2 (rv, en_out) finish (MBody.evalWith_call_ok run)).2
+                  hs2.1 hs2.2.2 hleg2
+              exact ⟨hwf', (hfr2.trans hs2.2.1).trans hfr', hm'⟩
+          | inl self3 =>
+            obtain ⟨hwf3, hfr23, hm3⟩ := hs2
+            have hfr3 := hfr2.trans hfr23
+            clear step2
+            have finishConv : ∀ {eCur qCur}, EvalTransferWF eCur → EngineStepFrame self eCur →
+                HasRecMode strict eCur → AllReplies (LegalReply pureClosures own) qCur →
+                (MBody.ofBody (Twin.Body.Kernel.nbe.Engine.conv eCur x y)).evalWith calls
+                  (MBody.ofBody (Twin.Body.Kernel.nbe.Engine.conv eCur x y)).entry qCur =
+                    Result.ok ((rv, en_out), finish) →
+                EvalTransferWF en_out ∧ EngineStepFrame self en_out ∧ HasRecMode strict en_out := by
+              intro eCur qCur hwfC hfrC hmC hlegC hcv
+              have hcv' := MBody.evalWith_ofBody_ok hcv
+              rw [Twin.Body.Kernel.nbe.Engine.conv.eq_body] at hcv'
+              have hres := (l014_rec_uncond own eCur.t eCur.env eCur.context
+                (staticTransferWF_of_evalTransferWF hwfC) Engine.conv.index (eCur, x, y)
+                qCur (rv, en_out) finish hcv').2 hlegC ⟨teuc_of_evalTransferWF hwfC, trivial, trivial⟩
+                strict ⟨hmC, trivial, trivial⟩
+              exact ⟨evalTransferWF_of_teuc_from hwfC hres.1.2,
+                hfrC.trans (engineStepFrame_of_teuc hres.1.2), hres.2.2⟩
+            obtain ⟨⟨b3, self4⟩, mid3, soaRun, run⟩ := bind_body_ok run
+            obtain ⟨_, pre3⟩ := body_prefix _ _ soaRun
+            have hleg3 := allReplies_suffix (pre3 ▸ hleg2)
+            obtain ⟨hte4, hrec4⟩ := Rec.nbe.Engine.same_opaque_atom.ext_rec
+              (staticTransferWF_of_evalTransferWF hwf3) strict (teuc_of_evalTransferWF hwf3) hm3 hleg2 soaRun
+            have hwf4 := evalTransferWF_of_teuc_from hwf3 hte4.2
+            have hfr4 := hfr3.trans (engineStepFrame_of_teuc hte4.2)
+            have hm4 : HasRecMode strict self4 := hrec4.2
+            cases b3 with
+            | true => exact finishConv hwf4 hfr4 hm4 hleg3 run
+            | false =>
+              obtain ⟨⟨r1, self5⟩, mid4, c1Run, run⟩ := bind_body_ok run
+              obtain ⟨_, pre4⟩ := body_prefix _ _ c1Run
+              have hleg4 := allReplies_suffix (pre4 ▸ hleg3)
+              obtain ⟨hte5, hrec5⟩ := Rec.nbe.Engine.check_proj_opaque.ext_rec
+                (staticTransferWF_of_evalTransferWF hwf4) strict (teuc_of_evalTransferWF hwf4) hm4 hleg3 c1Run
+              have hwf5 := evalTransferWF_of_teuc_from hwf4 hte5.2
+              have hfr5 := hfr4.trans (engineStepFrame_of_teuc hte5.2)
+              have hm5 : HasRecMode strict self5 := hrec5.2
+              cases r1 with
+              | Err _ =>
+                have fin := (MBody.evalWith_lift_ok run).1
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+                exact ⟨hwf5, hfr5, hm5⟩
+              | Ok _ =>
+                obtain ⟨⟨r2, self6⟩, mid5, c2Run, run⟩ := bind_body_ok run
+                obtain ⟨_, pre5⟩ := body_prefix _ _ c2Run
+                have hleg5 := allReplies_suffix (pre5 ▸ hleg4)
+                obtain ⟨hte6, hrec6⟩ := Rec.nbe.Engine.check_proj_opaque.ext_rec
+                  (staticTransferWF_of_evalTransferWF hwf5) strict (teuc_of_evalTransferWF hwf5) hm5 hleg4 c2Run
+                have hwf6 := evalTransferWF_of_teuc_from hwf5 hte6.2
+                have hfr6 := hfr5.trans (engineStepFrame_of_teuc hte6.2)
+                have hm6 : HasRecMode strict self6 := hrec6.2
+                cases r2 with
+                | Err _ =>
+                  have fin := (MBody.evalWith_lift_ok run).1
+                  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+                  exact ⟨hwf6, hfr6, hm6⟩
+                | Ok _ =>
+                  obtain ⟨_, _, run⟩ := bind_lift_ok run
+                  obtain ⟨_, _, run⟩ := bind_lift_ok run
+                  obtain ⟨_, _, run⟩ := bind_lift_ok run
+                  obtain ⟨_, _, run⟩ := bind_lift_ok run
+                  obtain ⟨_, _, run⟩ := bind_lift_ok run
+                  obtain ⟨_, _, run⟩ := bind_lift_ok run
+                  obtain ⟨_, _, run⟩ := bind_lift_ok run
+                  obtain ⟨cheap, _, run⟩ := bind_lift_ok run
+                  cases cheap with
+                  | true => exact finishConv hwf6 hfr6 hm6 hleg5 run
+                  | false =>
+                    obtain ⟨_, _, run⟩ := bind_lift_ok run
+                    obtain ⟨b5, _, run⟩ := bind_lift_ok run
+                    cases b5 with
+                    | true => exact finishConv hwf6 hfr6 hm6 hleg5 run
+                    | false =>
+                      obtain ⟨⟨r3, self7⟩, mid6, spRun, run⟩ := bind_body_ok run
+                      obtain ⟨_, pre6⟩ := body_prefix _ _ spRun
+                      have hleg6 := allReplies_suffix (pre6 ▸ hleg5)
+                      rw [Twin.Body.Kernel.nbe.Engine.static_proof.eq_body] at spRun
+                      have hsp := (l014_rec_uncond own self6.t self6.env self6.context
+                        (staticTransferWF_of_evalTransferWF hwf6) Engine.static_proof.index (self6, x)
+                        mid5 (r3, self7) mid6 spRun).2 hleg5 ⟨teuc_of_evalTransferWF hwf6, trivial⟩
+                        strict ⟨hm6, trivial⟩
+                      have hwf7 := evalTransferWF_of_teuc_from hwf6 hsp.1.2
+                      have hfr7 := hfr6.trans (engineStepFrame_of_teuc hsp.1.2)
+                      have hm7 : HasRecMode strict self7 := hsp.2.2
+                      cases r3 with
+                      | Err _ =>
+                        have fin := (MBody.evalWith_lift_ok run).1
+                        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+                        exact ⟨hwf7, hfr7, hm7⟩
+                      | Ok _ =>
+                        clear c1Run c2Run spRun
+                        obtain ⟨b6, _, run⟩ := bind_lift_ok run
+                        cases b6 with
+                        | false => exact finishConv hwf7 hfr7 hm7 hleg6 run
+                        | true =>
+                          obtain ⟨⟨r4, self8⟩, mid7, ifcRun, run⟩ := bind_body_ok run
+                          obtain ⟨_, pre7⟩ := body_prefix _ _ ifcRun
+                          have hleg7 := allReplies_suffix (pre7 ▸ hleg6)
+                          rw [Twin.Body.Kernel.nbe.Engine.infer_for_conv.eq_body] at ifcRun
+                          have hifc := (l014_rec_uncond own self7.t self7.env self7.context
+                            (staticTransferWF_of_evalTransferWF hwf7) Engine.infer_for_conv.index (self7, x)
+                            mid6 (r4, self8) mid7 ifcRun).2 hleg6 ⟨teuc_of_evalTransferWF hwf7, trivial⟩
+                            strict ⟨hm7, trivial⟩
+                          have hwf8 := evalTransferWF_of_teuc_from hwf7 hifc.1.2
+                          have hfr8 := hfr7.trans (engineStepFrame_of_teuc hifc.1.2)
+                          have hm8 : HasRecMode strict self8 := hifc.2.2
+                          cases r4 with
+                          | Err _ =>
+                            have fin := (MBody.evalWith_lift_ok run).1
+                            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+                            exact ⟨hwf8, hfr8, hm8⟩
+                          | Ok _ => exact finishConv hwf8 hfr8 hm8 hleg7 run
+
+private theorem l014_conv_entry_false_poll_gen
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {en en' : nbe.Engine} {x y : nbe.V}
+    {res : core.result.Result Bool nbe.Fail} (tok₀ : limits.CancelToken)
+    (hwf : EvalTransferWF en)
+    (hleg : AllReplies (LegalReply pureClosures own) q)
+    (hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (run : (Twin.Body.Kernel.nbe.Engine.conv_entry en x y).eval
+      (Twin.Body.Kernel.nbe.Engine.conv_entry en x y).entry q = Result.ok ((res, en'), rest)) :
+    nbe.Engine.conv_entry (withToken tok₀ en) x y = Result.ok (res, withToken tok₀ en') ∧
+      EvalTransferWF en' ∧ EngineStepFrame en en' ∧
+      (∀ strict, HasRecMode strict en → HasRecMode strict en') := by
+  have hrecAll : ∀ strict, HasRecMode strict en → HasRecMode strict en' :=
+    fun strict hm => (conv_entry_rec_uncond strict hwf hm hleg run).2.2
+  rw [Twin.Body.Kernel.nbe.Engine.conv_entry.eq_body] at run
+  rw [Twin.Body.Kernel.nbe.Engine.conv_entry_loop.eq_body] at run
+  let spec (_ : Unit) (p : nbe.Engine × nbe.V × nbe.V × env.Environment × synthetic.Context)
+      (start : Cursor pureSignature) (out : core.result.Result Bool nbe.Fail × nbe.Engine)
+      (finish : Cursor pureSignature) :=
+    (∃ used, start = used ++ finish) ∧
+      (EvalTransferWF p.1 → AllReplies (LegalReply pureClosures own) start →
+        (∀ used, start = used ++ finish → AllFalsePolls used) →
+        nbe.Engine.conv_entry_loop (withToken tok₀ p.1) p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2 =
+          Result.ok (out.1, withToken tok₀ out.2) ∧
+          EvalTransferWF out.2 ∧ EngineStepFrame p.1 out.2)
+  have hmain := (Body.mutual_spec (spec := spec) _ ?_ () (en, x, y, en.env, en.context) q (res, en') rest run).2
+    hwf hleg hfalse
+  · exact ⟨hmain.1, hmain.2.1, hmain.2.2, hrecAll⟩
+  intro _ p calls ih start value finish run
+  rcases p with ⟨self, x, y, e, c⟩
+  rcases value with ⟨rv, en_out⟩
+  have consumed := fun j a q w mid d => (ih j a q w mid d).1
+  refine ⟨member_prefix consumed _ _ run, ?_⟩
+  intro hwf hleg hfalse
+  dsimp only at run ⊢
+  rw [nbe.Engine.conv_entry_loop.eq_def]
+  obtain ⟨b, hb, run⟩ := bind_lift_ok run
+  rw [hb, bind_ok]
+  cases b with
+  | true =>
+    rw [ite_eq_left rfl]
+    have fin := (MBody.evalWith_lift_ok run).1
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+    exact ⟨rfl, hwf, EngineStepFrame.refl _⟩
+  | false =>
+    rw [ite_eq_right Bool.false_ne_true]
+    obtain ⟨⟨r0, self1⟩, mid0, scRun, run⟩ := bind_body_ok run
+    obtain ⟨_, pre0⟩ := body_prefix _ _ scRun
+    have hsp0 := allFalsePolls_split hfalse ⟨_, pre0⟩ (member_prefix consumed _ _ run)
+    have hleg0 := allReplies_suffix (pre0 ▸ hleg)
+    obtain ⟨scSrc, hte1⟩ := Mutual.nbe.Engine.same_closure.ext_sim
+      (staticTransferWF_of_evalTransferWF hwf) tok₀ (teuc_of_evalTransferWF hwf) hleg hsp0.1 scRun
+    have hwf1 := evalTransferWF_of_teuc_from hwf hte1.2
+    have hfr1 := engineStepFrame_of_teuc hte1.2
+    rw [show (withToken tok₀ self).same_closure x y = Result.ok (r0, withToken tok₀ self1) from scSrc, bind_ok]
+    rw [Aeneas.Std.uncurry_apply_pair]
+    cases r0 with
+    | Err _ =>
+      have fin := (MBody.evalWith_lift_ok run).1
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+      exact ⟨rfl, hwf1, hfr1⟩
+    | Ok val0 =>
+      dsimp only
+      cases val0 with
+      | true =>
+        rw [ite_eq_left rfl]
+        have fin := (MBody.evalWith_lift_ok run).1
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+        exact ⟨rfl, hwf1, hfr1⟩
+      | false =>
+        rw [ite_eq_right Bool.false_ne_true]
+        obtain ⟨vw1, hvw1, run⟩ := bind_lift_ok run
+        obtain ⟨v1, hv1, run⟩ := bind_lift_ok run
+        obtain ⟨b1, hb1, run⟩ := bind_lift_ok run
+        rw [show nbe.Engine.view (withToken tok₀ self1) = Result.ok vw1 from by rw [engine_view_tok]; exact hvw1,
+          bind_ok, hv1, bind_ok, hb1, bind_ok]
+        obtain ⟨s, mid1, step1, run⟩ := MBody.evalWith_bind_ok run
+        have hp1 := member_prefix consumed _ _ step1
+        have hp2 := member_prefix consumed _ _ run
+        have hsp1 := allFalsePolls_split hsp0.2 hp1 hp2
+        obtain ⟨_, pre1⟩ := hp1
+        have hleg1 := allReplies_suffix (pre1 ▸ hleg0)
+        let sTok : _root_.Sum nbe.Engine (_root_.Sum (nbe.Engine × nbe.V × nbe.V × env.Environment × synthetic.Context)
+            ((core.result.Result Bool nbe.Fail) × nbe.Engine)) :=
+          s.elim (fun e2 => Sum.inl (withToken tok₀ e2))
+            (fun s' => s'.elim (fun t => Sum.inr (Sum.inl (withToken tok₀ t.1, t.2)))
+              (fun p => Sum.inr (Sum.inr (p.1, withToken tok₀ p.2))))
+        refine bind_ok_and (a := sTok)
+          (P := fun _ => s.elim (fun self2 => EvalTransferWF self2 ∧ EngineStepFrame self1 self2)
+            (fun s' => s'.elim (fun t => EvalTransferWF t.1 ∧ EngineStepFrame self1 t.1)
+              (fun p => EvalTransferWF p.2 ∧ EngineStepFrame self1 p.2))) ?_ (fun hs1 => ?_)
+        · clear run
+          cases b1 with
+          | false =>
+            rw [ite_eq_right Bool.false_ne_true]
+            have fin := (MBody.evalWith_lift_ok step1).1
+            cases Result.ok_injective fin
+            exact ⟨rfl, hwf1, EngineStepFrame.refl _⟩
+          | true =>
+            rw [ite_eq_left rfl]
+            obtain ⟨vw2, hvw2, step1⟩ := bind_lift_ok step1
+            obtain ⟨b2, hb2, step1⟩ := bind_lift_ok step1
+            cases Result.ok_injective (hvw2.symm.trans hvw1)
+            change vw1.reducible (withToken tok₀ self1).context x = Result.ok b2 at hb2
+            rw [bind_ok, hb2, bind_ok]
+            cases b2 with
+            | false =>
+              rw [ite_eq_right Bool.false_ne_true]
+              have fin := (MBody.evalWith_lift_ok step1).1
+              cases Result.ok_injective fin
+              exact ⟨rfl, hwf1, EngineStepFrame.refl _⟩
+            | true =>
+              rw [ite_eq_left rfl]
+              obtain ⟨⟨r1, self2⟩, midS1, stRun, step1⟩ := bind_body_ok step1
+              obtain ⟨_, preS1⟩ := body_prefix _ _ stRun
+              have hspS1 := allFalsePolls_split hsp1.1 ⟨_, preS1⟩ (member_prefix consumed _ _ step1)
+              obtain ⟨stSrc, hwf2, hfr2, _⟩ := l014_step_false_poll_gen tok₀ hwf1 hleg0 hspS1.1 stRun
+              rw [show (withToken tok₀ self1).step x false = Result.ok (r1, withToken tok₀ self2) from stSrc, bind_ok]
+              rw [Aeneas.Std.uncurry_apply_pair]
+              cases r1 with
+              | Err _ =>
+                have fin := (MBody.evalWith_lift_ok step1).1
+                cases Result.ok_injective fin
+                exact ⟨rfl, hwf2, hfr2⟩
+              | Ok o1 =>
+                cases o1 with
+                | none =>
+                  have fin := (MBody.evalWith_lift_ok step1).1
+                  cases Result.ok_injective fin
+                  exact ⟨rfl, hwf2, hfr2⟩
+                | some _ =>
+                  have fin := (MBody.evalWith_lift_ok step1).1
+                  cases Result.ok_injective fin
+                  exact ⟨rfl, hwf2, hfr2⟩
+        · cases s with
+          | inr s1 =>
+            cases s1 with
+            | inr p =>
+              rcases p with ⟨r', e2⟩
+              dsimp only [sTok, Sum.elim]
+              have fin := (MBody.evalWith_lift_ok run).1
+              cases Result.ok_injective fin
+              exact ⟨rfl, hs1.1, hfr1.trans hs1.2⟩
+            | inl t =>
+              rcases t with ⟨e2, v2, v3, e', c'⟩
+              dsimp only [sTok, Sum.elim]
+              obtain ⟨src', hwf', hfr'⟩ :=
+                (ih () (e2, v2, v3, e', c') mid1 (rv, en_out) finish (MBody.evalWith_call_ok run)).2
+                  hs1.1 hleg1 hsp1.2
+              exact ⟨src', hwf', (hfr1.trans hs1.2).trans hfr'⟩
+          | inl self2 =>
+            dsimp only [sTok, Sum.elim]
+            obtain ⟨hwf2, hfr12⟩ := hs1
+            have hfr2 := hfr1.trans hfr12
+            obtain ⟨vw3, hvw3, run⟩ := bind_lift_ok run
+            obtain ⟨v3, hv3, run⟩ := bind_lift_ok run
+            obtain ⟨b2, hb2, run⟩ := bind_lift_ok run
+            rw [show nbe.Engine.view (withToken tok₀ self2) = Result.ok vw3 from by rw [engine_view_tok]; exact hvw3,
+              bind_ok, hv3, bind_ok, hb2, bind_ok]
+            obtain ⟨s1, mid2, step2, run⟩ := MBody.evalWith_bind_ok run
+            have hp3 := member_prefix consumed _ _ step2
+            have hp4 := member_prefix consumed _ _ run
+            have hsp2 := allFalsePolls_split hsp1.2 hp3 hp4
+            obtain ⟨_, pre2⟩ := hp3
+            have hleg2 := allReplies_suffix (pre2 ▸ hleg1)
+            let s1Tok : _root_.Sum nbe.Engine (_root_.Sum (nbe.Engine × nbe.V × nbe.V × env.Environment × synthetic.Context)
+                ((core.result.Result Bool nbe.Fail) × nbe.Engine)) :=
+              s1.elim (fun e3 => Sum.inl (withToken tok₀ e3))
+                (fun s' => s'.elim (fun t => Sum.inr (Sum.inl (withToken tok₀ t.1, t.2)))
+                  (fun p => Sum.inr (Sum.inr (p.1, withToken tok₀ p.2))))
+            refine bind_ok_and (a := s1Tok)
+              (P := fun _ => s1.elim (fun self3 => EvalTransferWF self3 ∧ EngineStepFrame self2 self3)
+                (fun s' => s'.elim (fun t => EvalTransferWF t.1 ∧ EngineStepFrame self2 t.1)
+                  (fun p => EvalTransferWF p.2 ∧ EngineStepFrame self2 p.2))) ?_ (fun hs2 => ?_)
+            · clear run
+              cases b2 with
+              | false =>
+                rw [ite_eq_right Bool.false_ne_true]
+                have fin := (MBody.evalWith_lift_ok step2).1
+                cases Result.ok_injective fin
+                exact ⟨rfl, hwf2, EngineStepFrame.refl _⟩
+              | true =>
+                rw [ite_eq_left rfl]
+                obtain ⟨vw4, hvw4, step2⟩ := bind_lift_ok step2
+                obtain ⟨b3, hb3, step2⟩ := bind_lift_ok step2
+                cases Result.ok_injective (hvw4.symm.trans hvw3)
+                change vw3.reducible (withToken tok₀ self2).context y = Result.ok b3 at hb3
+                rw [bind_ok, hb3, bind_ok]
+                cases b3 with
+                | false =>
+                  rw [ite_eq_right Bool.false_ne_true]
+                  have fin := (MBody.evalWith_lift_ok step2).1
+                  cases Result.ok_injective fin
+                  exact ⟨rfl, hwf2, EngineStepFrame.refl _⟩
+                | true =>
+                  rw [ite_eq_left rfl]
+                  obtain ⟨⟨r1, self3⟩, midS2, stRun, step2⟩ := bind_body_ok step2
+                  obtain ⟨_, preS2⟩ := body_prefix _ _ stRun
+                  have hspS2 := allFalsePolls_split hsp2.1 ⟨_, preS2⟩ (member_prefix consumed _ _ step2)
+                  obtain ⟨stSrc, hwf3, hfr3, _⟩ := l014_step_false_poll_gen tok₀ hwf2 hleg1 hspS2.1 stRun
+                  rw [show (withToken tok₀ self2).step y false = Result.ok (r1, withToken tok₀ self3) from stSrc, bind_ok]
+                  rw [Aeneas.Std.uncurry_apply_pair]
+                  cases r1 with
+                  | Err _ =>
+                    have fin := (MBody.evalWith_lift_ok step2).1
+                    cases Result.ok_injective fin
+                    exact ⟨rfl, hwf3, hfr3⟩
+                  | Ok o1 =>
+                    cases o1 with
+                    | none =>
+                      have fin := (MBody.evalWith_lift_ok step2).1
+                      cases Result.ok_injective fin
+                      exact ⟨rfl, hwf3, hfr3⟩
+                    | some _ =>
+                      have fin := (MBody.evalWith_lift_ok step2).1
+                      cases Result.ok_injective fin
+                      exact ⟨rfl, hwf3, hfr3⟩
+            · cases s1 with
+              | inr s2 =>
+                cases s2 with
+                | inr p =>
+                  rcases p with ⟨r', e3⟩
+                  dsimp only [s1Tok, Sum.elim]
+                  have fin := (MBody.evalWith_lift_ok run).1
+                  cases Result.ok_injective fin
+                  exact ⟨rfl, hs2.1, hfr2.trans hs2.2⟩
+                | inl t =>
+                  rcases t with ⟨e3, v4, v5, e', c'⟩
+                  dsimp only [s1Tok, Sum.elim]
+                  obtain ⟨src', hwf', hfr'⟩ :=
+                    (ih () (e3, v4, v5, e', c') mid2 (rv, en_out) finish (MBody.evalWith_call_ok run)).2
+                      hs2.1 hleg2 hsp2.2
+                  exact ⟨src', hwf', (hfr2.trans hs2.2).trans hfr'⟩
+              | inl self3 =>
+                dsimp only [s1Tok, Sum.elim]
+                obtain ⟨hwf3, hfr23⟩ := hs2
+                have hfr3 := hfr2.trans hfr23
+                have finishConv : ∀ {eCur qCur}, EvalTransferWF eCur → EngineStepFrame self eCur →
+                    AllReplies (LegalReply pureClosures own) qCur →
+                    (∀ used, qCur = used ++ finish → AllFalsePolls used) →
+                    (MBody.ofBody (Twin.Body.Kernel.nbe.Engine.conv eCur x y)).evalWith calls
+                      (MBody.ofBody (Twin.Body.Kernel.nbe.Engine.conv eCur x y)).entry qCur =
+                        Result.ok ((rv, en_out), finish) →
+                    nbe.Engine.conv (withToken tok₀ eCur) x y = Result.ok (rv, withToken tok₀ en_out) ∧
+                      EvalTransferWF en_out ∧ EngineStepFrame self en_out := by
+                  intro eCur qCur hwfC hfrC hlegC hfpC hcv
+                  obtain ⟨cSrc, hwfC', hfrC', _⟩ :=
+                    l014_conv_false_poll_gen tok₀ hwfC hlegC hfpC (MBody.evalWith_ofBody_ok hcv)
+                  exact ⟨cSrc, hwfC', hfrC.trans hfrC'⟩
+                obtain ⟨⟨b3, self4⟩, mid3, soaRun, run⟩ := bind_body_ok run
+                obtain ⟨_, pre3⟩ := body_prefix _ _ soaRun
+                have hsp3 := allFalsePolls_split hsp2.2 ⟨_, pre3⟩ (member_prefix consumed _ _ run)
+                have hleg3 := allReplies_suffix (pre3 ▸ hleg2)
+                obtain ⟨soaSrc, hte4⟩ := Mutual.nbe.Engine.same_opaque_atom.ext_sim
+                  (staticTransferWF_of_evalTransferWF hwf3) tok₀ (teuc_of_evalTransferWF hwf3) hleg2 hsp3.1 soaRun
+                have hwf4 := evalTransferWF_of_teuc_from hwf3 hte4.2
+                have hfr4 := hfr3.trans (engineStepFrame_of_teuc hte4.2)
+                rw [show (withToken tok₀ self3).same_opaque_atom x y = Result.ok (b3, withToken tok₀ self4) from soaSrc, bind_ok]
+                rw [Aeneas.Std.uncurry_apply_pair]
+                cases b3 with
+                | true => rw [ite_eq_left rfl]; exact finishConv hwf4 hfr4 hleg3 hsp3.2 run
+                | false =>
+                  rw [ite_eq_right Bool.false_ne_true]
+                  obtain ⟨⟨r1, self5⟩, mid4, c1Run, run⟩ := bind_body_ok run
+                  obtain ⟨_, pre4⟩ := body_prefix _ _ c1Run
+                  have hsp4 := allFalsePolls_split hsp3.2 ⟨_, pre4⟩ (member_prefix consumed _ _ run)
+                  have hleg4 := allReplies_suffix (pre4 ▸ hleg3)
+                  obtain ⟨c1Src, hte5⟩ := Mutual.nbe.Engine.check_proj_opaque.ext_sim
+                    (staticTransferWF_of_evalTransferWF hwf4) tok₀ (teuc_of_evalTransferWF hwf4) hleg3 hsp4.1 c1Run
+                  have hwf5 := evalTransferWF_of_teuc_from hwf4 hte5.2
+                  have hfr5 := hfr4.trans (engineStepFrame_of_teuc hte5.2)
+                  rw [show (withToken tok₀ self4).check_proj_opaque x = Result.ok (r1, withToken tok₀ self5) from c1Src, bind_ok]
+                  rw [Aeneas.Std.uncurry_apply_pair]
+                  cases r1 with
+                  | Err _ =>
+                    have fin := (MBody.evalWith_lift_ok run).1
+                    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+                    exact ⟨rfl, hwf5, hfr5⟩
+                  | Ok _ =>
+                    dsimp only
+                    obtain ⟨⟨r2, self6⟩, mid5, c2Run, run⟩ := bind_body_ok run
+                    obtain ⟨_, pre5⟩ := body_prefix _ _ c2Run
+                    have hsp5 := allFalsePolls_split hsp4.2 ⟨_, pre5⟩ (member_prefix consumed _ _ run)
+                    have hleg5 := allReplies_suffix (pre5 ▸ hleg4)
+                    obtain ⟨c2Src, hte6⟩ := Mutual.nbe.Engine.check_proj_opaque.ext_sim
+                      (staticTransferWF_of_evalTransferWF hwf5) tok₀ (teuc_of_evalTransferWF hwf5) hleg4 hsp5.1 c2Run
+                    have hwf6 := evalTransferWF_of_teuc_from hwf5 hte6.2
+                    have hfr6 := hfr5.trans (engineStepFrame_of_teuc hte6.2)
+                    rw [show (withToken tok₀ self5).check_proj_opaque y = Result.ok (r2, withToken tok₀ self6) from c2Src, bind_ok]
+                    rw [Aeneas.Std.uncurry_apply_pair]
+                    cases r2 with
+                    | Err _ =>
+                      have fin := (MBody.evalWith_lift_ok run).1
+                      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+                      exact ⟨rfl, hwf6, hfr6⟩
+                    | Ok _ =>
+                      dsimp only
+                      obtain ⟨v4, hv4, run⟩ := bind_lift_ok run
+                      obtain ⟨v5, hv5, run⟩ := bind_lift_ok run
+                      obtain ⟨v6, hv6, run⟩ := bind_lift_ok run
+                      obtain ⟨v7, hv7, run⟩ := bind_lift_ok run
+                      obtain ⟨s2, hs2, run⟩ := bind_lift_ok run
+                      obtain ⟨b4, hb4, run⟩ := bind_lift_ok run
+                      obtain ⟨s3, hs3, run⟩ := bind_lift_ok run
+                      obtain ⟨cheap, hcheap, run⟩ := bind_lift_ok run
+                      cases Result.ok_injective (hv6.symm.trans hv4)
+                      rw [hv4] at hs3
+                      rw [show nbe.Engine.view (withToken tok₀ self6) = Result.ok v4 from by rw [engine_view_tok]; exact hv4,
+                        bind_ok, hv5, bind_ok, bind_ok, hv7, bind_ok, hs2, bind_ok, hb4, bind_ok, hs3, bind_ok, hcheap, bind_ok]
+                      cases cheap with
+                      | true => rw [ite_eq_left rfl]; exact finishConv hwf6 hfr6 hleg5 hsp5.2 run
+                      | false =>
+                        rw [ite_eq_right Bool.false_ne_true]
+                        obtain ⟨v8, hv8, run⟩ := bind_lift_ok run
+                        obtain ⟨b5, hb5, run⟩ := bind_lift_ok run
+                        cases Result.ok_injective (hv8.symm.trans hv4)
+                        rw [bind_ok, hb5, bind_ok]
+                        cases b5 with
+                        | true => rw [ite_eq_left rfl]; exact finishConv hwf6 hfr6 hleg5 hsp5.2 run
+                        | false =>
+                          rw [ite_eq_right Bool.false_ne_true]
+                          obtain ⟨⟨r3, self7⟩, mid6, spRun, run⟩ := bind_body_ok run
+                          obtain ⟨_, pre6⟩ := body_prefix _ _ spRun
+                          have hsp6 := allFalsePolls_split hsp5.2 ⟨_, pre6⟩ (member_prefix consumed _ _ run)
+                          have hleg6 := allReplies_suffix (pre6 ▸ hleg5)
+                          obtain ⟨spSrc, hwf7, hfr67, _⟩ := l014_static_proof_false_poll_gen tok₀ hwf6 hleg5 hsp6.1 spRun
+                          have hfr7 := hfr6.trans hfr67
+                          rw [show (withToken tok₀ self6).static_proof x = Result.ok (r3, withToken tok₀ self7) from spSrc, bind_ok]
+                          rw [Aeneas.Std.uncurry_apply_pair]
+                          cases r3 with
+                          | Err _ =>
+                            have fin := (MBody.evalWith_lift_ok run).1
+                            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+                            exact ⟨rfl, hwf7, hfr7⟩
+                          | Ok _ =>
+                            dsimp only
+                            obtain ⟨b6, hb6, run⟩ := bind_lift_ok run
+                            rw [hb6, bind_ok]
+                            cases b6 with
+                            | false => rw [ite_eq_right Bool.false_ne_true]; exact finishConv hwf7 hfr7 hleg6 hsp6.2 run
+                            | true =>
+                              rw [ite_eq_left rfl]
+                              obtain ⟨⟨r4, self8⟩, mid7, ifcRun, run⟩ := bind_body_ok run
+                              obtain ⟨_, pre7⟩ := body_prefix _ _ ifcRun
+                              have hsp7 := allFalsePolls_split hsp6.2 ⟨_, pre7⟩ (member_prefix consumed _ _ run)
+                              have hleg7 := allReplies_suffix (pre7 ▸ hleg6)
+                              obtain ⟨ifcSrc, hwf8, hfr78, _⟩ := l014_infer_for_conv_false_poll_gen tok₀ hwf7 hleg6 hsp7.1 ifcRun
+                              have hfr8 := hfr7.trans hfr78
+                              rw [show (withToken tok₀ self7).infer_for_conv x = Result.ok (r4, withToken tok₀ self8) from ifcSrc, bind_ok]
+                              rw [Aeneas.Std.uncurry_apply_pair]
+                              cases r4 with
+                              | Err _ =>
+                                have fin := (MBody.evalWith_lift_ok run).1
+                                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+                                exact ⟨rfl, hwf8, hfr8⟩
+                              | Ok _ => dsimp only; exact finishConv hwf8 hfr8 hleg7 hsp7.2 run
 
 private theorem l014_sort_level_false_poll_gen
     {own : Option InputId} {q rest : Cursor pureSignature}
@@ -1330,6 +2040,31 @@ private theorem quote_neutral_proj_case (own : Option InputId) (tok₀ : limits.
       exact ⟨rfl, EvalTransferWF.withTerms hwf0 ht' hu', hfr0.trans ⟨rfl, rfl, hpre'⟩, hrec0⟩
   · quote_neutral_finish
 
+private theorem quote_neutral_stuck_case (own : Option InputId) (tok₀ : limits.CancelToken)
+    (v : nbe.V) (en : nbe.Engine) (f : nbe.V) (sp : U32) :
+    QuoteValueCase own tok₀ v en (.Neutral (.Stuck f) sp) := by
+  quote_value_observed
+  quote_neutral_prefix
+  · dsimp only
+    obtain ⟨⟨r0, e0⟩, mid2, qRun, hstep⟩ := bind_call_ok hstep
+    obtain ⟨⟨consumedPrefix, pre2⟩, hih2⟩ := ih (0 : Fin 4) (en, f) q (r0, e0) mid2 qRun
+    have hsp2 := allFalsePolls_split hsp1.1 ⟨consumedPrefix, pre2⟩ (member_prefix consumed _ _ hstep)
+    obtain ⟨qSrc, hwf0, hfr0, hrec0⟩ := hih2 hleg hsp2.1 hwf
+    rw [qSrc, bind_ok]
+    simp only [Aeneas.Std.uncurry_apply_pair]
+    cases r0 with
+    | Err err =>
+      dsimp only
+      have fin := (MBody.evalWith_lift_ok hstep).1
+      cases Result.ok_injective fin
+      exact ⟨rfl, hwf0, hfr0, hrec0⟩
+    | Ok val0 =>
+      dsimp only
+      have fin := (MBody.evalWith_lift_ok hstep).1
+      cases Result.ok_injective fin
+      exact ⟨rfl, hwf0, hfr0, hrec0⟩
+  · quote_neutral_finish
+
 private theorem quote_neutral_const_case (own : Option InputId) (tok₀ : limits.CancelToken)
     (v : nbe.V) (en : nbe.Engine) (n : U32) (l : nbe.List) (c1 : nbe.Class) (sp : U32) :
     QuoteValueCase own tok₀ v en (.Neutral (.Const n l c1) sp) := by
@@ -1553,6 +2288,7 @@ private theorem quote_value_step (own : Option InputId) (tok₀ : limits.CancelT
     | Var level payload => exact quote_neutral_var_case own tok₀ v en level payload sp vw hvw hval calls ih q out rest run
     | Local id => exact quote_neutral_local_case own tok₀ v en id sp vw hvw hval calls ih q out rest run
     | Proj n i s => exact quote_neutral_proj_case own tok₀ v en n i s sp vw hvw hval calls ih q out rest run
+    | Stuck f => exact quote_neutral_stuck_case own tok₀ v en f sp vw hvw hval calls ih q out rest run
     | Const n l c => exact quote_neutral_const_case own tok₀ v en n l c sp vw hvw hval calls ih q out rest run
   | Lam domain scope body => exact quote_value_lam_case own tok₀ v en domain scope body vw hvw hval calls ih q out rest run
   | Pi domain scope body => exact quote_value_pi_case own tok₀ v en domain scope body vw hvw hval calls ih q out rest run
@@ -2800,7 +3536,7 @@ theorem engine_types_agree_false_poll_sim
   obtain ⟨⟨r1, en1⟩, mid1, cRun, run⟩ := body_bind_ok run
   obtain ⟨_, pre1⟩ := body_prefix _ _ cRun
   have hsp := allFalsePolls_split hfalse ⟨_, pre1⟩ (body_prefix _ _ run)
-  obtain ⟨cSrc, hwf1, hfr1, hrec1⟩ := l014_conv_types_false_poll_gen tok₀ hwf hleg hsp.1 cRun
+  obtain ⟨cSrc, hwf1, hfr1, hrec1⟩ := l014_conv_entry_false_poll_gen tok₀ hwf hleg hsp.1 cRun
   rw [cSrc, bind_ok]
   simp only [Aeneas.Std.uncurry_apply_pair]
   obtain ⟨vSrc, hwf2, hfr2, hrec2⟩ := verdict_body_false_poll_sim tok₀ hwf1

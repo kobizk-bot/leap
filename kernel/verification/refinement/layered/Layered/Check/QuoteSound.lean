@@ -847,6 +847,36 @@ theorem quote_sound_call_step (fs : Proof.Quote.Functions) (hc : QuoteSoundContr
               · exact .inl (.neuHead (.projRecv hc))
               · exact .inr hc)
             hps hu (hlev.proj_inv hcW) Γ ρ Ξ φ sub hfr recv' hrr hrt
+      | Stuck f =>
+        dsimp only at hs
+        obtain ⟨⟨r1, en1⟩, hq, hs⟩ := bind_eq_ok hs
+        obtain ⟨f0, rfl, hrf⟩ : ∃ f0, ch = .stuck f0 ∧ ReadsVal (EngineRd en) f f0 := by
+          cases hhr with
+          | stuck hrf _ => exact ⟨_, rfl, hrf⟩
+        have hbf : f0.Below en.d.val := by
+          cases hbh with
+          | stuck h0 => exact h0
+        have haf : (G.handles.val f).Allows Δ := by
+          obtain ⟨vs, hsph, _⟩ := SpineHandles.of_reads hspr
+          obtain ⟨hGv, _⟩ := hinv.neuOrigin v (.Stuck f) sp vs hsv hsph
+          rw [hGv] at ha
+          exact LocalOrigin.join_allows_left ha
+        obtain ⟨G1, hp1, hl1, hout1, hm1⟩ := hc.quote hinv ho hrf hbf haf hq
+        cases r1 with
+        | Err _ =>
+          cases Result.ok_injective hs
+          exact .inr ⟨G1, _, rfl, hp1, hl1, hout1, fun _ he => by cases he⟩
+        | Ok val =>
+          cases Result.ok_injective hs
+          refine .inl ⟨G1, _, _, _, rfl, hp1, hl1, hout1 val rfl,
+            fun g W T Δ' L hX hT hO hL hps hu hlev k n Γ ρ Ξ φ sub hfr h' hh ht => ?_⟩
+          cases hh with
+          | stuck hrep =>
+            exact hm1 g val rfl W T Δ' L hX hT hO (hL.of_sub fun c hc => by
+                rcases hc with hc | hc
+                · exact .inl (.neuHead (.stuck hc))
+                · exact .inr hc)
+              hps hu hlev Γ ρ Ξ φ sub hfr h' hrep ht
       | Const n l c1 =>
         dsimp only at hs
         simp only [hvw, bind_ok] at hs

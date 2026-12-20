@@ -22,6 +22,7 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L010_0 Kernel.declaration.identi
 derive_same_for LeapRefinement.Host.Twin.Bodies.L010_0 Kernel.inductive.Nested.group_order
 derive_same_for LeapRefinement.Host.Twin.Bodies.L010_0 Kernel.inductive.add_typed_loop0_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L010_0 Kernel.inductive.zero_rank_scan_family_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L010_0 Kernel.nbe.Engine.same_opaque_atom
 derive_same_for LeapRefinement.Host.Twin.Bodies.L010_0 Kernel.nbe.string_schema.matches_schema
 derive_same_for LeapRefinement.Host.Twin.Bodies.L010_0 Kernel.parse.Input.params_within_fast
 derive_same_for LeapRefinement.Host.Twin.Bodies.L010_0 Kernel.parse.artifact.arena.Encoder.term
@@ -29,5 +30,4 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L010_0 Kernel.parse.artifact.dec
 derive_same_for LeapRefinement.Host.Twin.Bodies.L010_0 Kernel.parse.views.ModuleViews.select_all
 derive_same_for LeapRefinement.Host.Twin.Bodies.L010_0 Kernel.scope_backend.Storage.construct
 derive_same_for LeapRefinement.Host.Twin.Bodies.L010_0 Kernel.scope_backend.Storage.construct_artifact
-derive_same_for LeapRefinement.Host.Twin.Bodies.L010_0 Kernel.scope_backend.Storage.intern_binary
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L010_0

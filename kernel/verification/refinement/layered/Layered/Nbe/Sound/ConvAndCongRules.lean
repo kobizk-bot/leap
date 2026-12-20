@@ -226,6 +226,12 @@ private theorem cHeadRep_sameHead_defeq {W : World} {g : GenContextC} {K : Std.U
       obtain ⟨rfl, rfl, rfl⟩ := hsh
       exact cHeadRep_unique_defeq hL hΓ hr1 hr2 h1 h2
     | _ => cases hsh
+  | stuck f₁ =>
+    cases hy with
+    | stuck f₂ =>
+      subst hsh
+      exact cHeadRep_unique_defeq hL hΓ hr1 hr2 h1 h2
+    | _ => cases hsh
 
 private theorem hfree_of_sound {ζ : Sigs} {E : Env ζ} {ℓ n k₁ k₂ : Nat}
     {Γ : Metalean.Ctx ζ ℓ 0 n} {γ : Nat → Option (Expr ζ ℓ n)}
@@ -1142,6 +1148,62 @@ theorem sound_convProj {W : World} {g : GenContextC} {Δ : Ctx}
       have hspEq := ihSp L hLsp dep Γ ρ h₁' xs' ys' T₁ T₂ hΓ hρ hloc hhxB hxsB hysB
         hh1 hfa1 hfa2 h1 htrans.left
       exact hspEq.trans (Defeq.retype L.hE hΓ htrans hspEq.right)
+
+theorem sound_convStuck {W : World} {g : GenContextC} {Δ : Ctx}
+    {fx fy : CVal} {xs ys : List CVal} {dir : Bool}
+    (ihF1 : dir = true → SoundnessMotive W g Δ (.conv fx fy))
+    (ihF2 : dir = false → SoundnessMotive W g Δ (.conv fy fx))
+    (ihSp : SoundnessMotive W g Δ (.spines (.stuck fx) xs ys)) :
+    SoundnessMotive W g Δ (.conv (.neutral (.stuck fx) xs) (.neutral (.stuck fy) ys)) := by
+  intro L hL dep n Γ ρ e₁ e₂ T₁ T₂ hΓ hρ hloc hxB hyB hr1 hr2 h1 h2
+  cases hr1 with
+  | @neutral _ _ h₁' xs' hh1 hlen1 hargs1 =>
+    cases hr2 with
+    | @neutral _ _ h₂' ys' hh2 hlen2 hargs2 =>
+      have ⟨hhxB, hxsB⟩ : (CHead.stuck fx).Below dep ∧ ∀ a ∈ xs, a.Below dep := by
+        cases hxB with | neutral h1 h2 => exact ⟨h1, h2⟩
+      have ⟨hhyB, hysB⟩ : (CHead.stuck fy).Below dep ∧ ∀ b ∈ ys, b.Below dep := by
+        cases hyB with | neutral h1 h2 => exact ⟨h1, h2⟩
+      have hfxB : fx.Below dep := by cases hhxB with | stuck h => exact h
+      have hfyB : fy.Below dep := by cases hhyB with | stuck h => exact h
+      cases hh1 with
+      | stuck hrfx =>
+        cases hh2 with
+        | stuck hrfy =>
+          obtain ⟨⟨Tf1, hf1⟩, _⟩ := applyArgs_typed_parts h1
+          have hHeadEq : ∀ Tf2, (L.E[Γ] ⊢ h₂' : Tf2) → L.E[Γ] ⊢ h₁' ≡ h₂' : Tf2 := by
+            intro Tf2 hf2
+            cases hdir : dir with
+            | true =>
+              have hLF := hL.of_sub (K₁ := Form.inputNames W Δ (.conv fx fy)) (fun z hz => by
+                rcases hz with hz | hz | hz
+                · exact .inl hz
+                · exact .inr (.inl (.neuHead (.stuck hz)))
+                · exact .inr (.inr (.neuHead (.stuck hz))))
+              have hEq := ihF1 hdir L hLF dep Γ ρ h₁' h₂' Tf1 Tf2 hΓ hρ hloc hfxB hfyB hrfx hrfy hf1 hf2
+              exact (Defeq.retype L.hE hΓ hEq.symm hf2).symm
+            | false =>
+              have hLF := hL.of_sub (K₁ := Form.inputNames W Δ (.conv fy fx)) (fun z hz => by
+                rcases hz with hz | hz | hz
+                · exact .inl hz
+                · exact .inr (.inr (.neuHead (.stuck hz)))
+                · exact .inr (.inl (.neuHead (.stuck hz))))
+              exact (ihF2 hdir L hLF dep Γ ρ h₂' h₁' Tf2 Tf1 hΓ hρ hloc hfyB hfxB hrfy hrfx hf2 hf1).symm
+          have htrans : L.E[Γ] ⊢ applyArgs h₁' ys' ≡ applyArgs h₂' ys' : T₂ :=
+            applyArgs_head_transport L.hE hΓ hHeadEq h2
+          have hLsp := hL.of_sub (K₁ := Form.inputNames W Δ (.spines (.stuck fx) xs ys)) (fun z hz => by
+            rcases hz with hz | hz | ⟨a, hm, ha⟩ | ⟨b, hm, hb⟩
+            · exact .inl hz
+            · exact .inr (.inl (.neuHead hz))
+            · exact .inr (.inl (.neuSpine hm ha))
+            · exact .inr (.inr (.neuSpine hm hb)))
+          have hfa1 : List.Forall₂ (RepC W L Γ ρ) xs xs' :=
+            List.forall₂_iff_get.mpr ⟨hlen1, fun i hi _ => hargs1 i hi⟩
+          have hfa2 : List.Forall₂ (RepC W L Γ ρ) ys ys' :=
+            List.forall₂_iff_get.mpr ⟨hlen2, fun i hi _ => hargs2 i hi⟩
+          have hspEq := ihSp L hLsp dep Γ ρ h₁' xs' ys' T₁ T₂ hΓ hρ hloc hhxB hxsB hysB
+            (.stuck hrfx) hfa1 hfa2 h1 htrans.left
+          exact hspEq.trans (Defeq.retype L.hE hΓ htrans hspEq.right)
 
 theorem sound_convStrEq {W : World} {g : GenContextC} {Δ : Ctx} {e₁ e₂ : Std.U32} {s : String}
     (h1 : W.node e₁ = some (.Str s)) (h2 : W.node e₂ = some (.Str s)) :

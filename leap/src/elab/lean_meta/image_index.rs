@@ -83,6 +83,10 @@ impl Location {
 
 type Directory = FxHashMap<Arc<str>, Vec<Location>>;
 
+const LOEI_MAGIC: &[u8; 8] = b"LOEI0001";
+const LOEI_LOC_LEN: usize = 4 + 1 + 1 + 8;
+const LOEI_MOD_LEN: usize = 32 * 3;
+
 #[derive(Serialize, Deserialize)]
 struct CachedIndex {
     build_id: String,
@@ -93,16 +97,191 @@ struct CachedIndex {
     ir_directory: Directory,
 }
 
+fn encode_directory(out: &mut Vec<u8>, dir: &Directory) {
+    out.extend_from_slice(&u32::try_from(dir.len()).expect("extension count fits u32").to_le_bytes());
+    for (name, locs) in dir {
+        let nb = name.as_bytes();
+        out.extend_from_slice(&u32::try_from(nb.len()).expect("extension name length fits u32").to_le_bytes());
+        out.extend_from_slice(nb);
+        out.extend_from_slice(&u32::try_from(locs.len()).expect("location count fits u32").to_le_bytes());
+        for loc in locs {
+            out.extend_from_slice(&loc.module.to_le_bytes());
+            out.push(u8::from(loc.private));
+            out.push(loc.part);
+            out.extend_from_slice(&loc.offset.to_le_bytes());
+        }
+    }
+}
+
+fn encode_index(cached: &CachedIndex) -> Vec<u8> {
+    let dir_locs: usize = cached.directory.values().map(Vec::len).sum();
+    let ir_locs: usize = cached.ir_directory.values().map(Vec::len).sum();
+    let est = LOEI_MAGIC.len()
+        + 4
+        + cached.build_id.len()
+        + 8
+        + 8
+        + (cached.directory.len() + cached.ir_directory.len()) * 40
+        + (dir_locs + ir_locs) * LOEI_LOC_LEN
+        + 4
+        + cached.modules.len() * LOEI_MOD_LEN;
+    let mut out = Vec::with_capacity(est);
+    out.extend_from_slice(LOEI_MAGIC);
+    let bid = cached.build_id.as_bytes();
+    out.extend_from_slice(&u32::try_from(bid.len()).expect("build_id fits u32").to_le_bytes());
+    out.extend_from_slice(bid);
+    let mod_off_pos = out.len();
+    out.extend_from_slice(&0u64.to_le_bytes());
+    encode_directory(&mut out, &cached.directory);
+    encode_directory(&mut out, &cached.ir_directory);
+    let mod_off = out.len() as u64;
+    out[mod_off_pos..mod_off_pos + 8].copy_from_slice(&mod_off.to_le_bytes());
+    out.extend_from_slice(&u32::try_from(cached.modules.len()).expect("module count fits u32").to_le_bytes());
+    for (a, b, c) in &cached.modules {
+        out.extend_from_slice(a);
+        out.extend_from_slice(b);
+        out.extend_from_slice(c);
+    }
+    out
+}
+
+#[inline]
+fn take_u32<'a>(cur: &mut &'a [u8]) -> Option<u32> {
+    let (head, rest) = cur.split_at_checked(4)?;
+    *cur = rest;
+    Some(u32::from_le_bytes(head.try_into().ok()?))
+}
+
+#[inline]
+fn take_u64<'a>(cur: &mut &'a [u8]) -> Option<u64> {
+    let (head, rest) = cur.split_at_checked(8)?;
+    *cur = rest;
+    Some(u64::from_le_bytes(head.try_into().ok()?))
+}
+
+#[inline]
+fn take_bytes<'a>(cur: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+    let (head, rest) = cur.split_at_checked(n)?;
+    *cur = rest;
+    Some(head)
+}
+
+#[inline]
+fn decode_loc(rec: &[u8]) -> Option<Location> {
+    let module = u32::from_le_bytes(rec[0..4].try_into().ok()?);
+    let private = match rec[4] {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    let part = rec[5];
+    let offset = u64::from_le_bytes(rec[6..14].try_into().ok()?);
+    Some(Location { module, private, part, offset })
+}
+
+fn decode_directory_flat(cur: &mut &[u8]) -> Option<Directory> {
+    let ext_count = take_u32(cur)? as usize;
+    let mut dir = Directory::with_capacity_and_hasher(ext_count.min(cur.len() / 8), Default::default());
+    for _ in 0..ext_count {
+        let name_len = take_u32(cur)? as usize;
+        let name = std::str::from_utf8(take_bytes(cur, name_len)?).ok()?;
+        let loc_count = take_u32(cur)? as usize;
+        let raw_locs = take_bytes(cur, loc_count.checked_mul(LOEI_LOC_LEN)?)?;
+        let mut locs = Vec::with_capacity(loc_count);
+        for rec in raw_locs.chunks_exact(LOEI_LOC_LEN) {
+            locs.push(decode_loc(rec)?);
+        }
+        if dir.insert(Arc::from(name), locs).is_some() {
+            return None;
+        }
+    }
+    Some(dir)
+}
+
+fn decode_and_resolve_directory_flat(
+    cur: &mut &[u8],
+    regions: &[([Region; 3], Option<[Region; 3]>)],
+) -> Option<ImageEntries> {
+    let ext_count = take_u32(cur)? as usize;
+    let mut indices = ImageEntries::with_capacity_and_hasher(ext_count.min(cur.len() / 8), Default::default());
+    for _ in 0..ext_count {
+        let name_len = take_u32(cur)? as usize;
+        let name = std::str::from_utf8(take_bytes(cur, name_len)?).ok()?;
+        let loc_count = take_u32(cur)? as usize;
+        let raw_locs = take_bytes(cur, loc_count.checked_mul(LOEI_LOC_LEN)?)?;
+        let std::collections::hash_map::Entry::Vacant(slot_entry) = indices.entry(Arc::from(name)) else {
+            return None;
+        };
+        let mut rows: Vec<(usize, [Option<Persistent>; 2])> = Vec::with_capacity(loc_count);
+        for rec in raw_locs.chunks_exact(LOEI_LOC_LEN) {
+            let loc = decode_loc(rec)?;
+            let i = loc.module as usize;
+            let (parts, cold) = regions.get(i)?;
+            let array = loc.array(parts, cold.as_ref())?;
+            if rows.last().is_some_and(|r| r.0 > i) { return None; }
+            if rows.last().is_none_or(|r| r.0 != i) { rows.push((i, [None; 2])); }
+            let slot = &mut rows.last_mut()?.1[usize::from(loc.private)];
+            if slot.is_some() { return None; }
+            *slot = Some(array);
+        }
+        slot_entry.insert(rows);
+    }
+    Some(indices)
+}
+
+fn decode_and_resolve_ir_directory_flat(
+    cur: &mut &[u8],
+    ir_regions: &[(Region, Option<Region>)],
+) -> Option<ImageEntries> {
+    let ext_count = take_u32(cur)? as usize;
+    let mut indices = ImageEntries::with_capacity_and_hasher(ext_count.min(cur.len() / 8), Default::default());
+    for _ in 0..ext_count {
+        let name_len = take_u32(cur)? as usize;
+        let name = std::str::from_utf8(take_bytes(cur, name_len)?).ok()?;
+        let loc_count = take_u32(cur)? as usize;
+        let raw_locs = take_bytes(cur, loc_count.checked_mul(LOEI_LOC_LEN)?)?;
+        let std::collections::hash_map::Entry::Vacant(slot_entry) = indices.entry(Arc::from(name)) else {
+            return None;
+        };
+        let mut rows: Vec<(usize, [Option<Persistent>; 2])> = Vec::with_capacity(loc_count);
+        for rec in raw_locs.chunks_exact(LOEI_LOC_LEN) {
+            let loc = decode_loc(rec)?;
+            let i = loc.module as usize;
+            let (ir, ir_sig) = ir_regions.get(i)?;
+            let array = loc.ir_array(ir, ir_sig.as_ref())?;
+            if rows.last().is_some_and(|r| r.0 >= i) { return None; }
+            rows.push((i, [Some(array), None]));
+        }
+        slot_entry.insert(rows);
+    }
+    Some(indices)
+}
+
+fn parse_flat_header<'a>(payload: &'a [u8]) -> Option<(&'a [u8], usize, &'a [u8])> {
+    let mut cur = payload;
+    if take_bytes(&mut cur, LOEI_MAGIC.len())? != LOEI_MAGIC {
+        return None;
+    }
+    let bid_len = take_u32(&mut cur)? as usize;
+    let bid = std::str::from_utf8(take_bytes(&mut cur, bid_len)?).ok()?;
+    if bid != env!("LEAP_IMAGE_CACHE_ID") {
+        return None;
+    }
+    let mod_off = usize::try_from(take_u64(&mut cur)?).ok()?;
+    let dir_end = mod_off.checked_sub(payload.len() - cur.len())?;
+    let (dirs_slice, mods_slice) = cur.split_at_checked(dir_end)?;
+    Some((dirs_slice, mod_off, mods_slice))
+}
+
 fn module_fingerprints(images: &Images, regions: &[([Region; 3], Option<[Region; 3]>)]) -> Vec<([u8; 32], [u8; 32], [u8; 32])> {
     images.modules().iter().zip(regions).map(|(m, (parts, _))| {
         (m.ir.fingerprint, parts[2].fingerprint, m.cold_fingerprint().unwrap_or([0; 32]))
     }).collect()
 }
 
-fn prefix_keys(images: &Images, regions: &[([Region; 3], Option<[Region; 3]>)]) -> (blake3::Hash, Vec<blake3::Hash>) {
+fn full_key(images: &Images, regions: &[([Region; 3], Option<[Region; 3]>)]) -> blake3::Hash {
     let mut h = blake3::Hasher::new();
     h.update(env!("LEAP_IMAGE_CACHE_ID").as_bytes());
-    let mut pkeys = Vec::with_capacity(images.modules().len());
     for (i, (m, (parts, _))) in images.modules().iter().zip(regions).enumerate() {
         let name = lean_rt::name::to_string(images.module_name(i));
         h.update(&(name.len() as u64).to_le_bytes());
@@ -110,10 +289,8 @@ fn prefix_keys(images: &Images, regions: &[([Region; 3], Option<[Region; 3]>)]) 
         h.update(&m.ir.fingerprint);
         h.update(&parts[2].fingerprint);
         h.update(&m.cold_fingerprint().unwrap_or([0; 32]));
-        pkeys.push(h.finalize());
     }
-    let full = pkeys.last().copied().unwrap_or_else(|| h.finalize());
-    (full, pkeys)
+    h.finalize()
 }
 
 fn resolve_directory(directory: &Directory, regions: &[([Region; 3], Option<[Region; 3]>)]) -> Option<ImageEntries> {
@@ -149,7 +326,7 @@ fn resolve_ir_directory(directory: &Directory, ir_regions: &[(Region, Option<Reg
     Some(indices)
 }
 
-fn decode_cached(raw: &[u8], expected_key: Option<blake3::Hash>) -> Option<CachedIndex> {
+fn verify_framing<'a>(raw: &'a [u8], expected_key: Option<blake3::Hash>) -> Option<&'a [u8]> {
     let (header, payload) = raw.split_at_checked(64)?;
     if let Some(k) = expected_key
         && &header[..32] != k.as_bytes()
@@ -159,11 +336,51 @@ fn decode_cached(raw: &[u8], expected_key: Option<blake3::Hash>) -> Option<Cache
     if &header[32..] != blake3::hash(payload).as_bytes() {
         return None;
     }
+    Some(payload)
+}
+
+fn decode_cached_legacy(payload: &[u8]) -> Option<CachedIndex> {
     let cached: CachedIndex = bincode::deserialize(payload).ok()?;
     if cached.build_id != env!("LEAP_IMAGE_CACHE_ID") {
         return None;
     }
     Some(cached)
+}
+
+fn decode_matching_prefix(
+    raw: &[u8],
+    expected_key: Option<blake3::Hash>,
+    fps: &[([u8; 32], [u8; 32], [u8; 32])],
+    min_p: usize,
+) -> Option<(usize, Directory, Directory)> {
+    let payload = verify_framing(raw, expected_key)?;
+    if payload.starts_with(LOEI_MAGIC) {
+        let (mut dirs_slice, _mod_off, mut mods_slice) = parse_flat_header(payload)?;
+        let p = take_u32(&mut mods_slice)? as usize;
+        if p == 0 || p <= min_p || p > fps.len() {
+            return None;
+        }
+        if mods_slice.len() != p.checked_mul(LOEI_MOD_LEN)? {
+            return None;
+        }
+        for (rec, (a, b, c)) in mods_slice.chunks_exact(LOEI_MOD_LEN).zip(&fps[..p]) {
+            if &rec[0..32] != a || &rec[32..64] != b || &rec[64..96] != c {
+                return None;
+            }
+        }
+        let directory = decode_directory_flat(&mut dirs_slice)?;
+        let ir_directory = decode_directory_flat(&mut dirs_slice)?;
+        if !dirs_slice.is_empty() {
+            return None;
+        }
+        return Some((p, directory, ir_directory));
+    }
+    let cached = decode_cached_legacy(payload)?;
+    let p = cached.modules.len();
+    if p == 0 || p <= min_p || p > fps.len() || cached.modules.as_slice() != &fps[..p] {
+        return None;
+    }
+    Some((p, cached.directory, cached.ir_directory))
 }
 
 fn decode(
@@ -172,7 +389,21 @@ fn decode(
     regions: &[([Region; 3], Option<[Region; 3]>)],
     ir_regions: &[(Region, Option<Region>)],
 ) -> Option<(ImageEntries, ImageEntries)> {
-    let cached = decode_cached(raw, Some(key))?;
+    let payload = verify_framing(raw, Some(key))?;
+    if payload.starts_with(LOEI_MAGIC) {
+        let (mut dirs_slice, _mod_off, mut mods_slice) = parse_flat_header(payload)?;
+        let mod_count = take_u32(&mut mods_slice)? as usize;
+        if mods_slice.len() != mod_count.checked_mul(LOEI_MOD_LEN)? {
+            return None;
+        }
+        let indices = decode_and_resolve_directory_flat(&mut dirs_slice, regions)?;
+        let ir_indices = decode_and_resolve_ir_directory_flat(&mut dirs_slice, ir_regions)?;
+        if !dirs_slice.is_empty() {
+            return None;
+        }
+        return Some((indices, ir_indices));
+    }
+    let cached = decode_cached_legacy(payload)?;
     Some((resolve_directory(&cached.directory, regions)?, resolve_ir_directory(&cached.ir_directory, ir_regions)?))
 }
 
@@ -187,16 +418,12 @@ fn find_best_prefix(
     let mut best: Option<(usize, Directory, Directory)> = None;
     let try_file = |path: &std::path::Path, expected_key: Option<blake3::Hash>, best: &mut Option<(usize, Directory, Directory)>| {
         let Ok(raw) = std::fs::read(path) else { return false };
-        let Some(cached) = decode_cached(&raw, expected_key) else { return false };
-        let p = cached.modules.len();
-        if p == 0 || p > fps.len() || cached.modules.as_slice() != &fps[..p] {
+        let min_p = best.as_ref().map_or(0, |(bp, _, _)| *bp);
+        let Some((p, directory, ir_directory)) = decode_matching_prefix(&raw, expected_key, fps, min_p) else {
             return false;
-        }
-        if best.as_ref().is_none_or(|(bp, _, _)| p > *bp) {
-            *best = Some((p, cached.directory, cached.ir_directory));
-            return true;
-        }
-        false
+        };
+        *best = Some((p, directory, ir_directory));
+        true
     };
     let mut root_dirs: Vec<(&PathBuf, FxHashSet<String>)> = Vec::with_capacity(search_dirs.len());
     for root in search_dirs {
@@ -244,14 +471,23 @@ fn prefetch_regions(ranges: &[RegionRange]) {
     }
 }
 
+#[inline]
+fn in_span(r: &Region, skip: Option<(usize, usize)>) -> bool {
+    skip.is_some_and(|(base, end)| r.begin >= base && r.begin.checked_add(r.size).is_some_and(|e| e <= end))
+}
+
 /// The three module-system parts must be fresh mappings seen only by the read-only index scan.
 /// A displaced part can force pointer fixups even in later parts at their preferred addresses.
 fn release_scan_pages(parts: &[Region; 3]) {
+    release_scan_pages_outside(parts, None);
+}
+
+fn release_scan_pages_outside(parts: &[Region; 3], skip: Option<(usize, usize)>) {
     if parts.iter().all(|r| r.begin == r.base) {
         let mut seen = [0usize; 3];
         let mut n = 0;
         for r in parts {
-            if seen[..n].contains(&r.begin) { continue; }
+            if in_span(r, skip) || seen[..n].contains(&r.begin) { continue; }
             seen[n] = r.begin;
             n += 1;
             release_region(r);
@@ -259,12 +495,17 @@ fn release_scan_pages(parts: &[Region; 3]) {
     }
 }
 
-/// Release clean scanned `Section::Ir` / `.ir` pages after `lean_rt::load` builds or restores its function directory.
-pub(super) fn release_ir_pages(images: &Images) {
+/// Release clean scanned `Section::Ir` / `.ir` pages outside `skip` (e.g. a single `STARTUP_PACK` mapping
+/// that either was never faulted or is released in one syscall via `pack.range.release_pages()`).
+pub(super) fn release_ir_pages_outside(images: &Images, skip: Option<(usize, usize)>) {
     for module in images.modules() {
         if module.ir_sig.is_none_or(|s| s.begin == s.base) {
-            release_region(&module.ir);
-            if let Some(sig) = module.ir_sig {
+            if !in_span(&module.ir, skip) {
+                release_region(&module.ir);
+            }
+            if let Some(sig) = module.ir_sig
+                && !in_span(&sig, skip)
+            {
                 release_region(&sig);
             }
         }
@@ -278,15 +519,14 @@ pub(super) fn release_regions(regions: &[Region]) {
     }
 }
 
-/// Release clean mapped dependency `.olean` / `Section::Entries` pages from the zygote's page tables so
-/// pages faulted during startup or `build_image_caches` are not retained or inherited by forked lanes.
-pub(super) fn release_entries_pages(images: &Images) {
+/// Release clean mapped dependency `.olean` / `Section::Entries` pages outside `skip` from the zygote's page tables.
+pub(super) fn release_entries_pages_outside(images: &Images, skip: Option<(usize, usize)>) {
     for module in images.modules() {
         if let Some(parts) = module.mapped_olean() {
-            release_scan_pages(&parts);
+            release_scan_pages_outside(&parts, skip);
         }
         if let Some(cold) = module.mapped_cold_olean() {
-            release_scan_pages(&cold);
+            release_scan_pages_outside(&cold, skip);
         }
     }
 }
@@ -298,7 +538,7 @@ fn populate(images: &mut Images) -> Result<(), lean_rt::region::Error> {
         .map(|i| Ok::<_, lean_rt::region::Error>((images.olean(i)?, images.modules()[i].mapped_cold_olean())))
         .collect::<Result<_, _>>()?;
     let ir_regions: Vec<_> = images.modules().iter().map(|m| (m.ir, m.ir_sig)).collect();
-    let (key, pkeys) = prefix_keys(images, &regions);
+    let key = full_key(images, &regions);
     let dir_name = lean_rt::native::hex(&key.as_bytes()[..16]);
     let mut search_dirs = vec![super::cache_dir().join("startup")];
     for bundled in crate::build::cache::bundled_startup_roots() {
@@ -311,7 +551,7 @@ fn populate(images: &mut Images) -> Result<(), lean_rt::region::Error> {
     let path = path.as_path();
     images.registration_cache = Some((dir.join("ir-functions.bin"), key));
     images.startup_search_dirs = search_dirs.clone();
-    images.startup_prefix_keys = pkeys.clone();
+    images.startup_prefix_key_salt = Some(env!("LEAP_IMAGE_CACHE_ID"));
     for root in &search_dirs {
         let cand = root.join(&dir_name).join("olean-entries.bin");
         if let Ok(raw) = std::fs::read(&cand)
@@ -321,6 +561,8 @@ fn populate(images: &mut Images) -> Result<(), lean_rt::region::Error> {
             return Ok(());
         }
     }
+    let pkeys = images.compute_startup_prefix_keys(env!("LEAP_IMAGE_CACHE_ID"));
+    images.startup_prefix_keys = pkeys.clone();
     let fps = module_fingerprints(images, &regions);
     let (prefix_len, mut directory, mut ir_directory) = find_best_prefix(&search_dirs, &fps, &pkeys)
         .unwrap_or_else(|| (0, Directory::default(), Directory::default()));
@@ -453,7 +695,7 @@ fn populate(images: &mut Images) -> Result<(), lean_rt::region::Error> {
         directory,
         ir_directory,
     };
-    let payload = bincode::serialize(&cached).expect("serialize imported entry index");
+    let payload = encode_index(&cached);
     // A pruning process may have removed the directory meanwhile: the next process then builds the index again.
     match crate::env::replace_parts(path, &[key.as_bytes(), blake3::hash(&payload).as_bytes(), &payload]) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -541,5 +783,46 @@ mod tests {
         *raw.last_mut().unwrap() ^= 1;
         assert!(decode(&raw, key, &[(new, None)], &[(ir_new, None)]).is_none());
         assert!(decode(&serialize(248), key, &[(new, None)], &[(ir_new, None)]).is_none());
+
+        // Flat LOEI0001 format: direct streaming decode, prefix matching, and corruption rejection.
+        let fp0 = (*blake3::hash(b"ir0").as_bytes(), *blake3::hash(b"ol0").as_bytes(), [0u8; 32]);
+        let fp1 = (*blake3::hash(b"ir1").as_bytes(), *blake3::hash(b"ol1").as_bytes(), [0u8; 32]);
+        let flat_cached = CachedIndex {
+            build_id: env!("LEAP_IMAGE_CACHE_ID").to_string(),
+            modules: vec![fp0],
+            directory: Directory::from_iter([("ext".into(), vec![Location { offset: 128, ..loc }])]),
+            ir_directory: Directory::from_iter([("Lean.IR.declMapExt".into(), vec![Location { offset: 128, ..ir_loc }])]),
+        };
+        let flat_payload = encode_index(&flat_cached);
+        let flat_raw = [key.as_bytes().as_slice(), blake3::hash(&flat_payload).as_bytes(), &flat_payload].concat();
+        let (f_idx, f_ir) = decode(&flat_raw, key, &[(new, None)], &[(ir_new, None)]).expect("flat LOEI0001 decode");
+        assert_eq!(f_idx["ext"][0].0, 0);
+        assert!(f_idx["ext"][0].1[0].is_none());
+        assert_eq!(f_idx["ext"][0].1[1].unwrap().get().addr(), new[0].begin + 128);
+        assert_eq!(f_ir["Lean.IR.declMapExt"][0].0, 0);
+        assert_eq!(f_ir["Lean.IR.declMapExt"][0].1[0].unwrap().get().addr(), ir_new.begin + 128);
+
+        let (p, p_dir, p_ir) = decode_matching_prefix(&flat_raw, Some(key), &[fp0, fp1], 0).expect("prefix match");
+        assert_eq!(p, 1);
+        assert_eq!(p_dir["ext"].len(), 1);
+        assert_eq!(p_ir["Lean.IR.declMapExt"].len(), 1);
+        assert!(decode_matching_prefix(&flat_raw, Some(key), &[fp1], 0).is_none(), "mismatched fp must not match");
+        assert!(decode_matching_prefix(&flat_raw, Some(key), &[fp0, fp1], 1).is_none(), "shorter/equal min_p must skip");
+
+        // Corrupt trailing byte inside modules section (with re-hashed outer frame) must be rejected.
+        let mut bad_payload = flat_payload.clone();
+        bad_payload.push(0);
+        let bad_raw = [key.as_bytes().as_slice(), blake3::hash(&bad_payload).as_bytes(), &bad_payload].concat();
+        assert!(decode(&bad_raw, key, &[(new, None)], &[(ir_new, None)]).is_none());
+        assert!(decode_matching_prefix(&bad_raw, Some(key), &[fp0, fp1], 0).is_none());
+
+        // Corrupt `private` flag byte (> 1) must be rejected.
+        let mut bad_priv_payload = flat_payload;
+        // Locate `private` byte for the single location in `directory` (right before `part = 0`, `offset = 128`).
+        let needle = [0u8, 0, 0, 0, 1, 0, 128, 0, 0, 0, 0, 0, 0, 0];
+        let pos = bad_priv_payload.windows(needle.len()).position(|w| w == needle).expect("loc bytes");
+        bad_priv_payload[pos + 4] = 2;
+        let bad_priv_raw = [key.as_bytes().as_slice(), blake3::hash(&bad_priv_payload).as_bytes(), &bad_priv_payload].concat();
+        assert!(decode(&bad_priv_raw, key, &[(new, None)], &[(ir_new, None)]).is_none());
     }
 }

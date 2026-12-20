@@ -38,6 +38,16 @@ impl<T: Clone> LocalEntries<T> {
         LocalEntries { items: Rc::new(items), layers: Rc::new(Vec::new()), journal: None }
     }
 
+    /// Whether both snapshots retain exactly the same entries, visibility and journal.
+    pub(super) fn same(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.items, &other.items) && Rc::ptr_eq(&self.layers, &other.layers)
+            && match (&self.journal, &other.journal) {
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+
     /// The entries as one shared vector.
     pub fn shared(&self) -> &Rc<Vec<T>> {
         &self.items
@@ -129,43 +139,43 @@ impl<C: crate::core::Core> super::Elab<C> {
     /// Activate namespace `ns` in the scope, in the current environment layer.
     pub(crate) fn scope_open(&mut self, ns: crate::name::Name) {
         let layer = self.m.local_entry_layer();
-        self.scope.open_namespace(ns, self.m.info(), layer);
-        self.m.set_reducibility_scope(self.scope.red_scope.shared());
+        self.command.scope.open_namespace(ns, self.m.info(), layer);
+        self.m.set_reducibility_scope(self.command.scope.red_scope.shared());
     }
 
     pub(super) fn scope_reducibility(&mut self, name: crate::name::Name, status: crate::info::Red) {
         let entry = crate::info::RedScopeEvent {
             after: self.m.info().red.extra_len(), change: crate::info::RedScopeChange::Local(name, status),
         };
-        self.scope.red_scope.push(entry, self.m.local_entry_layer());
-        self.m.set_reducibility_scope(self.scope.red_scope.shared());
+        self.command.scope.red_scope.push(entry, self.m.local_entry_layer());
+        self.m.set_reducibility_scope(self.command.scope.red_scope.shared());
     }
 
     /// An operation on the scope's active instances, in the current environment layer.
     pub(crate) fn scope_instance_event(&mut self, action: crate::info::InstanceScopeAction) {
         let layer = self.m.local_entry_layer();
-        self.scope.instance_event(self.m.info(), action, layer);
+        self.command.scope.instance_event(self.m.info(), action, layer);
     }
 
     /// Restore the scoped entries of the selected environment at every open scope.
     pub(crate) fn select_scope_layers(&mut self, visibility: &dyn Fn(RecordLayer) -> Option<bool>) {
-        self.scope.select_layers(visibility);
-        for outer in &mut self.scopes {
+        self.command.scope.select_layers(visibility);
+        for outer in &mut self.command.scopes {
             outer.saved.select_layers(visibility);
         }
-        self.m.set_reducibility_scope(self.scope.red_scope.shared());
+        self.m.set_reducibility_scope(self.command.scope.red_scope.shared());
     }
 
     /// Keep the scoped entries and native macros the module's environment selected.
     pub(super) fn settle_scope_layers(&mut self) {
-        self.scope.settle_layers();
-        for outer in &mut self.scopes { outer.saved.settle_layers(); }
-        self.module_macros.settle_layers();
+        self.command.scope.settle_layers();
+        for outer in &mut self.command.scopes { outer.saved.settle_layers(); }
+        self.command.module_macros.settle_layers();
     }
 
     /// Restore the syntax the selected environment contains, including the parser state.
     pub(crate) fn select_syntax_layers(&mut self, visibility: &dyn Fn(RecordLayer) -> Option<bool>) -> Result<(), String> {
-        self.module_macros.select_layers(visibility);
+        self.command.module_macros.select_layers(visibility);
         self.effects.parser.retain(|p| visibility(p.layer()) != Some(false));
         let Some(mut frontend) = self.parser_frontend.take() else { return Ok(()) };
         let r = frontend.select_layers(self, visibility);

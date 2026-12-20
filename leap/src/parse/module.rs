@@ -1166,7 +1166,7 @@ mod raw_header_tests {
         let set = crate::build::deps::DependencySet::load(&lean_dir);
         let snap = std::env::temp_dir().join(format!("leap-header-tokens-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&snap);
-        let _lease = crate::build::driver::deps_snapshot(&set, &snap, &lean_dir);
+        let _lease = crate::build::driver::deps_snapshot(&set, &snap, &lean_dir).unwrap();
         let mut m = crate::load_with_artifacts(snap.to_str().unwrap(), &set.dir.join("artifacts"));
         let pexport = crate::parse::state::Export::load(
             set.dir.join(crate::build::deps::BUILTIN_PARSER).to_str().unwrap(),

@@ -11,6 +11,8 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_8 Kernel.term.Universes.rewind
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_8 Kernel.term.Universes.succ
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_8 Kernel.verified_leaf_scope.parameters
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_8 Kernel.verified_level_store.make_imax
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_8 Kernel.verified_universe.less_or_equal

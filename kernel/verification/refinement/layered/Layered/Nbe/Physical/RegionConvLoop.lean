@@ -16,7 +16,7 @@ def ConversionStep (W : World) (origin : LocalOrigin) (a b : CVal) (H : Ghost)
     (dst : nbe.Engine) (st : nbe.Step) : Prop :=
   match st with
   | .Done yes => yes = true → ConversionEvidence W H.locals origin a b
-  | .Next u v =>
+  | .Next u v | .Unfolded u v =>
     ∃ p q, ReadsVal (EngineRd dst) u p ∧ ReadsVal (EngineRd dst) v q ∧
       p.Below dst.d.val ∧ q.Below dst.d.val ∧
       UsableBy origin (H.handles.val u) ∧ UsableBy origin (H.handles.val v) ∧
@@ -24,13 +24,13 @@ def ConversionStep (W : World) (origin : LocalOrigin) (a b : CVal) (H : Ghost)
         (Derives W d (.conv p q) ∨ Derives W d (.conv q p)) →
         (Derives W d (.conv a b) ∨ Derives W d (.conv b a))
 
-theorem conv_guard {reduce result} (spec : ConvClosureSpec W reduce)
+theorem conv_guard {reduce result} {unfolded : Bool} (spec : ConvClosureSpec W reduce)
     (valid : Inv W G Δ en) (left : ReadsVal (EngineRd en) x a) (right : ReadsVal (EngineRd en) y b)
     (lo : a.Below en.d.val) (hi : b.Below en.d.val)
     (useX : (G.handles.val x).Allows Δ) (useY : (G.handles.val y).Allows Δ)
     (call : nbe.Engine.guarded ({ call_once := reduce } : core.ops.function.FnOnce
       nbe.Engine.conv_inner.closure nbe.Engine ((core.result.Result nbe.Step nbe.Fail) × nbe.Engine))
-      en (x, y) = ok (result, dst)) :
+      en (x, y, unfolded) = ok (result, dst)) :
     ∃ H, EnginePost W G Δ en dst H ∧
       (∀ s, result = .Ok s → ConversionStep W ((G.handles.val x).join (G.handles.val y)) a b H dst s) ∧
       (∀ err, result = .Err err → FailureIn W H Δ dst err) := by
@@ -46,7 +46,7 @@ theorem conv_guard {reduce result} (spec : ConvClosureSpec W reduce)
 theorem conv_loop {loop reduce} (spec : ConvLoop0Spec W loop)
     (reduceSpec : ConvClosureSpec W reduce) :
     ConvLoop0Spec W (nbe.Engine.conv_inner_loop0_open loop reduce) := by
-  intro initial G Δ start en x y owned visited eager entry e c a b answer state
+  intro initial G Δ start en x y owned unfolded visited eager entry e c a b answer state
     left right lo hi useX useY seen call
   unfold nbe.Engine.conv_inner_loop0_open at call
   obtain ⟨eq, check, call⟩ := bind_eq_ok call
@@ -128,18 +128,32 @@ theorem conv_loop {loop reduce} (spec : ConvLoop0Spec W loop)
                 exact now.state.conv_error done (failure f rfl)
               | Ok st =>
                 have result := success st rfl
+                obtain ⟨s0, hs0, call⟩ := bind_eq_ok call
                 cases st with
                 | Done verdict =>
+                  cases Result.ok_injective hs0
                   cases Result.ok_injective call
                   exact now.state.converted all done result
                 | Next s t =>
+                  cases Result.ok_injective hs0
                   obtain ⟨p, q, first, second, bdP, bdQ, useP, useQ, back⟩ := result
                   have both := (LocalOrigin.join_allows_refines usableL usableR).1
                   have follow : ConvLink W H J u v s t a b p q :=
                     ⟨done.ghost.locals, fun d h =>
                       (LocalOrigin.join_allows_refines (useP d h) (useQ d h)).1, back⟩
                   have tail := (now.state.advance done).conv_recur (eager := eager) (entry := entry)
-                    (e := e) (c := c) (trail := more) spec first second bdP bdQ
+                    (unfolded := unfolded) (e := e) (c := c) (trail := more) spec first second bdP bdQ
+                    (useP _ both) (useQ _ both) (fun k m => (all k m).advance done follow) call
+                  exact tail.prepend follow
+                | Unfolded s t =>
+                  cases Result.ok_injective hs0
+                  obtain ⟨p, q, first, second, bdP, bdQ, useP, useQ, back⟩ := result
+                  have both := (LocalOrigin.join_allows_refines usableL usableR).1
+                  have follow : ConvLink W H J u v s t a b p q :=
+                    ⟨done.ghost.locals, fun d h =>
+                      (LocalOrigin.join_allows_refines (useP d h) (useQ d h)).1, back⟩
+                  have tail := (now.state.advance done).conv_recur (eager := eager) (entry := entry)
+                    (unfolded := true) (e := e) (c := c) (trail := more) spec first second bdP bdQ
                     (useP _ both) (useQ _ both) (fun k m => (all k m).advance done follow) call
                   exact tail.prepend follow
 

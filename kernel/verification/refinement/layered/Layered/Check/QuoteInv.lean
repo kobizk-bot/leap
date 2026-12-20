@@ -934,6 +934,13 @@ noncomputable def quoteHeadRun (fs : Proof.Quote.Functions) (en : nbe.Engine)
       Result.ok (Sum.inl ({ next with t }, hd, sp, e))
     | core.result.Result.Err _ =>
       Result.ok (Sum.inr (r, next))
+  | nbe.Head.Stuck f => do
+    let (r, next) ← Proof.Quote.quote fs en f
+    match r with
+    | core.result.Result.Ok val =>
+      Result.ok (Sum.inl (next, hd, sp, val))
+    | core.result.Result.Err _ =>
+      Result.ok (Sum.inr (r, next))
   | nbe.Head.Const n l c1 => do
     let v2 ← nbe.Engine.view en
     let s1 ← nbe.View.levels v2 l
@@ -1063,6 +1070,39 @@ private theorem quote_head_proj (fs : Proof.Quote.Functions)
       obtain ⟨hX1, hT1⟩ := hp2.later hX hT
       exact lit_foundIn hfd hX (by exact hli1 W T F hX1 hT1 hW hL hP val rfl)
 
+private theorem quote_head_stuck (fs : Proof.Quote.Functions)
+    {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {v : nbe.V} {sp : U32}
+    {ch : CHead} {s : (nbe.Engine × nbe.Head × U32 × U32) ⊕ QuoteReply} {f : nbe.V}
+    (hinv : Inv (worldIn A en) G Δ en) (ho : OuterOKIn A rows en)
+    {es : List CVal}
+    (hc : QuoteContractIn A rows fs) (hsv : (EngineRd en).slotVal v = some (.Neutral (.Stuck f) sp))
+    (hhr : Reads (EngineRd en) .head (.Stuck f) ch) (hspr : Reads (EngineRd en) .spine sp es)
+    (hbh : ch.Below en.d.val) (ha : (G.handles.val v).Allows Δ)
+    (hs : quoteHeadRun fs en v (.Stuck f) sp = Result.ok s) : QuoteHeadPost A rows G Δ en ch sp s := by
+  unfold QuoteHeadPost
+  unfold quoteHeadRun at hs
+  dsimp only at hs
+  obtain ⟨⟨r1, en1⟩, hq, hs⟩ := bind_eq_ok hs
+  obtain ⟨f0, rfl, hrf⟩ : ∃ f0, ch = .stuck f0 ∧ ReadsVal (EngineRd en) f f0 := by
+    cases hhr with
+    | stuck hrf _ => exact ⟨_, rfl, hrf⟩
+  have hbf : f0.Below en.d.val := by
+    cases hbh with
+    | stuck h0 => exact h0
+  have haf : (G.handles.val f).Allows Δ := by
+    obtain ⟨vs, hsph, _⟩ := SpineHandles.of_reads hspr
+    obtain ⟨hGv, _⟩ := hinv.neuOrigin v (.Stuck f) sp vs hsv hsph
+    rw [hGv] at ha
+    exact LocalOrigin.join_allows_left ha
+  obtain ⟨G1, hp1, hout1, hcl1, hli1, hfa1⟩ := hc.quote hinv ho hrf hbf haf hq
+  cases r1 with
+  | Err _ =>
+    cases Result.ok_injective hs
+    exact .inr ⟨G1, _, rfl, hp1, hout1, QuoteCleanIn.err, QuoteLitIn.err, hfa1⟩
+  | Ok val =>
+    cases Result.ok_injective hs
+    exact .inl ⟨G1, en1, _, val, rfl, hp1, hout1 val rfl, hcl1, hli1⟩
+
 private theorem quote_head_const (fs : Proof.Quote.Functions)
     {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {v : nbe.V} {sp : U32}
     {ch : CHead} {s : (nbe.Engine × nbe.Head × U32 × U32) ⊕ QuoteReply} {n : U32} {l : nbe.List} {c1 : nbe.Class}
@@ -1103,6 +1143,7 @@ private theorem quote_head_step (fs : Proof.Quote.Functions) (hc : QuoteContract
   | Var level ty => exact quote_head_var fs hinv ho hs
   | Local id => exact quote_head_local fs hinv ho hsv hhr hspr ha hs
   | Proj n i s1 => exact quote_head_proj fs hinv ho hc hsv hhr hspr hbh ha hs
+  | Stuck f => exact quote_head_stuck fs hinv ho hc hsv hhr hspr hbh ha hs
   | Const n l c1 => exact quote_head_const fs hinv ho hhr hs
 
 /-- Read back a neutral value by reading back its head and folding its spine. -/
@@ -1559,7 +1600,7 @@ theorem types_agree_true (W : World) {G : Ghost} {Δ : Ctx}
     ∃ G', EnginePost W G Δ en en' G' ∧ ConvReplays W G'.locals Δ ax ay := by
   unfold nbe.Engine.types_agree at h
   obtain ⟨⟨r0, en1⟩, hcv, h⟩ := bind_eq_ok h
-  obtain ⟨G1, hp1, hout⟩ := engine_conv_types_sound W hinv hx hy hbx hby hax hay hcv
+  obtain ⟨G1, hp1, hout⟩ := engine_conv_entry_sound W hinv hx hy hbx hby hax hay hcv
   cases r0 with
   | Err err =>
     obtain ⟨_, he⟩ := verdict_err (f := err) h

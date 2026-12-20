@@ -5,17 +5,21 @@ public import LeapRefinement.Host.Twin.Bodies.L005_3
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
 public import LeapRefinement.Host.Twin.Same.L000_1
+public import LeapRefinement.Host.Twin.Same.L000_11
 public import LeapRefinement.Host.Twin.Same.L000_5
+public import LeapRefinement.Host.Twin.Same.L001_1
 public import LeapRefinement.Host.Twin.Same.L003_3
 public import LeapRefinement.Host.Twin.Same.L004_3
 public import LeapRefinement.Host.Twin.Same.L004_4
 public import LeapRefinement.Host.Twin.Same.L004_5
+public import LeapRefinement.Host.Twin.Same.L004_6
 public import LeapRefinement.Host.Twin.Same.L004_7
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.Input.insert_decl_arc
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.Input.literal_dependencies
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.Input.live_known
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.Input.new
@@ -27,5 +31,4 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.artifact.are
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.artifact.arena.Encoder.write_term_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.artifact.arena.read_tables
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.artifact.decls.valid_universes
-derive_same_for LeapRefinement.Host.Twin.Bodies.L005_3 Kernel.parse.artifact.decls.validate_rules_loop
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L005_3

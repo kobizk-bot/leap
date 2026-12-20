@@ -146,6 +146,30 @@ theorem nbe.Engine.check_constant.ext_rec
   have hrm := Rec.nbe.Engine.check_constant.rec_mode en.native en.wanted en.aborted en.probe en n levels r ⟨rfl, rfl, rfl, rfl⟩ hsrc
   exact ⟨WF.nbe.Engine.check_constant.teuc_wf t₀ env₀ ctx₀ en n levels r he hsrc, ⟨(by cases r.1 <;> exact trivial), hrec.of_recModeFrame hrm.2⟩⟩
 
+theorem nbe.Engine.check_proj_opaque.ext_rec
+    (hst : StaticTransferWF t₀ env₀) (strict : Bool)
+    {en : nbe.Engine} {v : nbe.V} {r : core.result.Result Unit nbe.Fail × nbe.Engine}
+    (he : TEUCFrame.holds t₀ env₀ ctx₀ en) (hrec : HasRecMode strict en)
+    (hleg : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.Engine.check_proj_opaque en v).eval
+      (Twin.Body.Kernel.nbe.Engine.check_proj_opaque en v).entry q = Result.ok (r, rest)) :
+    TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
+  have hsrc := check_proj_opaque_src (evalTransferWF_of_teuc hst he) hleg run
+  have hrm := Rec.nbe.Engine.check_proj_opaque.rec_mode en.native en.wanted en.aborted en.probe en v r ⟨rfl, rfl, rfl, rfl⟩ hsrc
+  exact ⟨WF.nbe.Engine.check_proj_opaque.teuc_wf t₀ env₀ ctx₀ en v r he hsrc, ⟨(by cases r.1 <;> exact trivial), hrec.of_recModeFrame hrm.2⟩⟩
+
+theorem nbe.Engine.same_opaque_atom.ext_rec
+    (hst : StaticTransferWF t₀ env₀) (strict : Bool)
+    {en : nbe.Engine} {x y : nbe.V} {r : Bool × nbe.Engine}
+    (he : TEUCFrame.holds t₀ env₀ ctx₀ en) (hrec : HasRecMode strict en)
+    (hleg : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.Engine.same_opaque_atom en x y).eval
+      (Twin.Body.Kernel.nbe.Engine.same_opaque_atom en x y).entry q = Result.ok (r, rest)) :
+    TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
+  have hsrc := same_opaque_atom_src (evalTransferWF_of_teuc hst he) hleg run
+  have hrm := Rec.nbe.Engine.same_opaque_atom.rec_mode en.native en.wanted en.aborted en.probe en x y r ⟨rfl, rfl, rfl, rfl⟩ hsrc
+  exact ⟨WF.nbe.Engine.same_opaque_atom.teuc_wf t₀ env₀ ctx₀ en x y r he hsrc, ⟨trivial, hrec.of_recModeFrame hrm.2⟩⟩
+
 theorem nbe.Engine.const_levels.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
     {en : nbe.Engine} {e : U32} {r : nbe.List × nbe.Engine}

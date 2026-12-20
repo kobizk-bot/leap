@@ -14,7 +14,6 @@ public import LeapRefinement.Image.Decode
 public import LeapRefinement.Image.WriterRows
 public import LeapRefinement.Image.Total
 public import LeapRefinement.Image.Catalogue
-public import LeapRefinement.Image.Physical
 public import LeapRefinement.Image.PageCache
 public import LeapRefinement.Image.LoaderAgrees
 public import LeapRefinement.Image.DecodeAgrees
@@ -32,7 +31,6 @@ public import LeapRefinement.Image.FreshSpine
 public import LeapRefinement.Image.FreshProof
 public import LeapRefinement.Image.LoadedSeed
 public import LeapRefinement.Image.WriterHost
-public import LeapRefinement.Image.Overlay
 public import LeapRefinement.Image.Install
 public import LeapRefinement.Image.WriterSource
 public import LeapRefinement.Image.WriterAgree
