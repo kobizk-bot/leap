@@ -57,12 +57,12 @@ if [[ $build_status != 0 ]]; then
   fi
   fail "Lake did not complete; see build/lake.log" 2
 fi
-python3 -I ../audit/check-imports.py HEAD --oleans .lake/build/lib/lean >>"$out/build/imports.log" 2>&1 ||
+python3 -I ../audit/check-imports.py HEAD --build .lake/build/lib/lean "$log" >>"$out/build/imports.log" 2>&1 ||
   fail "Proof import coverage failed after the build; see build/imports.log" 1
 grep -Eq 'Checked [1-9][0-9]* refinement theorems against the library axiom boundary\.' "$log" &&
   grep -Eq 'Checked the semantic contracts of [1-9][0-9]* registered exports\.' "$log" ||
   fail "Lake did not report both the library and export checks" 2
-grep -Eq '^info: audit/ReleaseAudit/TransferImports\.lean:[0-9]+:[0-9]+: 0 refinement theorems reach sorryAx\.$' "$log" ||
+grep -Eq '^info: audit/ReleaseAudit\.lean:[0-9]+:[0-9]+: 0 refinement theorems reach sorryAx\.$' "$log" ||
   fail "Refinement theorems reach sorryAx" 1
 python3 ../audit/premises.py "$log" "$out" "$previous" || fail "Incomplete premise report" 2
 if grep -Eq '^warning: (audit|layered|models|src|generated|theory)/' "$log"; then
