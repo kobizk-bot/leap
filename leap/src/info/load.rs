@@ -1162,6 +1162,35 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn erasing_scoped_definitions_uses_only_active_equations_across_restage() {
+        let mut info = Info::default();
+        let mut names = Names::default();
+        let (set, ns, d, e) = (Name(5), Name(6), Name(7), Name(8));
+        let active = SimpScope { active: &|n| n == ns, current: None };
+        let sees = Sees(vec![1, 2]);
+        let check = |info: &Info, n, eqn| {
+            let view = info.simp_set(set, &sees).unwrap();
+            assert_eq!(view.erase_origins(n, &NO_SCOPE), None);
+            assert_eq!(view.erase_origins(n, &active), Some(vec![(n, false), (eqn, false)]));
+        };
+        let add = |info: &mut Info, names: &mut Names, unfold, eqn, module| {
+            info.add_record(names, &Record::SimpUnfold { set, unfold, scope: Some(ns) }, module);
+            info.add_record(names, &Record::SimpUnfoldThms { set, unfold, thms: vec![eqn], scope: Some(ns) }, module);
+        };
+        info.update_simp_set(set, None, thm(vec![Key::Star], true, 10), |s, t| s.add_thm(None, t));
+        add(&mut info, &mut names, d, Name(9), 1);
+        check(&info, d, Name(9));
+        let path = std::env::temp_dir().join(format!("leap-scoped-unfold-{}.bin", std::process::id()));
+        info.begin_async_restage_simp();
+        assert_eq!(info.write_restage_simp(&path).unwrap(), 1);
+        add(&mut info, &mut names, e, Name(10), 2);
+        info.finish_async_restage_simp(&path);
+        check(&info, d, Name(9));
+        check(&info, e, Name(10));
+        std::fs::remove_file(path).unwrap();
+    }
 }
 
 impl Clone for Info {
@@ -1315,34 +1344,5 @@ mod lifetime_tests {
         assert!(views.layers[1].is_none());
         assert_eq!(views.layers[views.bases[&41]].as_ref().unwrap().aliases[&Name(1)], vec![(Name(3), 0)]);
         assert_eq!(saved[&Name(1)], vec![(Name(2), 0)]);
-    }
-
-    #[test]
-    fn erasing_scoped_definitions_uses_only_active_equations_across_restage() {
-        let mut info = Info::default();
-        let mut names = Names::default();
-        let (set, ns, d, e) = (Name(5), Name(6), Name(7), Name(8));
-        let active = SimpScope { active: &|n| n == ns, current: None };
-        let sees = Sees(vec![1, 2]);
-        let check = |info: &Info, n, eqn| {
-            let view = info.simp_set(set, &sees).unwrap();
-            assert_eq!(view.erase_origins(n, &NO_SCOPE), None);
-            assert_eq!(view.erase_origins(n, &active), Some(vec![(n, false), (eqn, false)]));
-        };
-        let add = |info: &mut Info, names: &mut Names, unfold, eqn, module| {
-            info.add_record(names, &Record::SimpUnfold { set, unfold, scope: Some(ns) }, module);
-            info.add_record(names, &Record::SimpUnfoldThms { set, unfold, thms: vec![eqn], scope: Some(ns) }, module);
-        };
-        info.update_simp_set(set, None, thm(vec![Key::Star], true, 10), |s, t| s.add_thm(None, t));
-        add(&mut info, &mut names, d, Name(9), 1);
-        check(&info, d, Name(9));
-        let path = std::env::temp_dir().join(format!("leap-scoped-unfold-{}.bin", std::process::id()));
-        info.begin_async_restage_simp();
-        assert_eq!(info.write_restage_simp(&path).unwrap(), 1);
-        add(&mut info, &mut names, e, Name(10), 2);
-        info.finish_async_restage_simp(&path);
-        check(&info, d, Name(9));
-        check(&info, e, Name(10));
-        std::fs::remove_file(path).unwrap();
     }
 }
