@@ -23,6 +23,12 @@ elab "wrapElem" : term => do
 which an importer that specialises it the same way calls (the specialisation cache, `specCacheExt`). -/
 def wrapAll (xs : List Nat) : Option (List Nat) := xs.mapM wrapElem
 
+/-- The specialisation of outerMap calls the recursive specialisation of List.mapM.loop. -/
+@[specialize] def outerMap (f : Nat → Option Nat) (xs : List Nat) : Option (List Nat) :=
+  xs.mapM f
+
+def nestedWrap (xs : List Nat) := outerMap wrapElem xs
+
 /-- Its `_redArg` form keeps `a`, `k` (unboxed) and `b`, and drops `α`, the instance and `_skipped`, between kept ones. -/
 @[noinline] def pick {α : Type} [Inhabited α] (a : α) (_skipped : Nat) (k : UInt8) (b : α) : α := if k = 0 then a else b
 

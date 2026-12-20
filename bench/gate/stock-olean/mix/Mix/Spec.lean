@@ -1,6 +1,6 @@
 import Mix.A
 
-/-! The two compilers make the same recursive specialisation of `List.mapM.loop` in `Mix.A`.
-The converted caller uses it through the specialisation cache. -/
+/-! The compiler reuses Mix.A's specialisation of outerMap. Importers can inline
+mapSome and call that helper, which itself calls another helper from Mix.A. -/
 
-def mapSome (xs : List Nat) : Option (List Nat) := xs.mapM some
+def mapSome (xs : List Nat) := outerMap some xs

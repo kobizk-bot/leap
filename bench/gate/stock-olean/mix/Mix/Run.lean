@@ -17,4 +17,6 @@ import Mix.Spec
 
 #eval s!"hyg {useHyg [1, 2, 3]} {hygFns.map (· [1, 2])}"
 
-#eval mapSome [3, 5]
+def importedMap (xs : List Nat) := mapSome xs
+
+#eval importedMap [3, 5]

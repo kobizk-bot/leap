@@ -10031,9 +10031,24 @@ pub(super) fn module_functions<C: Core>(rt: &mut Rt<H<C>>, definer: Name) -> Opt
     let text = rt.elab().m.st_ref().names.display(definer).to_string();
     let ext = "Lean.IR.declMapExt";
     if let Some(&i) = module_indices(rt).get(&text) {
-        return rt.host.im.ir_extension_entry(ext, i).ok().flatten().map(|es| es.get());
+        return Images::ir_decls(&rt.host.im.modules()[i]).map(|ds| ds.erase());
     }
     module_ir_entries(rt, &text, ext)
+}
+
+/// The two views of a provider a downstream compiler can see, even if the current
+/// importer only sees its exported entries. Map only this module's parts.
+pub(super) fn provider_entries<C: Core>(rt: &mut Rt<H<C>>, definer: Name, ext: &str) -> Result<[Ref<'static>; 2], String> {
+    let text = rt.elab().m.st_ref().names.display(definer).to_string();
+    if let Some(&i) = module_indices(rt).get(&text) {
+        let parts = match rt.host.im.cold_olean_for(i, ext) {
+            Some(parts) => parts,
+            None => rt.host.im.olean(i).map_err(|e| e.to_string())?,
+        };
+        return Ok([0, 2].map(|j| Images::entries(parts[j].root(), ext).unwrap_or_else(empty_array)));
+    }
+    let id = *rt.host.exts.artifacts.module_names.ids.get(text.as_str()).ok_or("no local compiler data")?;
+    Ok([false, true].map(|private| module_entries(rt, id, private, ext)))
 }
 
 /// The IR declaration named `n` (borrowed) that a finished build module exports.

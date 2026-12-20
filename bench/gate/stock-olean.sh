@@ -153,8 +153,10 @@ uses=$(cd "$w/mix-base" && "$TC/lake" env "$TC/lean" --run IrUses.lean Mix.Lens 
 taken Mix.Lens && [[ $uses == *"lenFns: #[lenA._redArg._boxed]"* ]]
 row mix-closure $(( $? == 0 )) "Mix.Lens $(state Mix.Lens), calling ${uses//$'\n'/; }"
 uses=$(cd "$w/mix-base" && "$TC/lake" env "$TC/lean" --run IrUses.lean Mix.Spec mapSome 2>&1)
-taken Mix.Spec && [[ $uses == *"List.mapM.loop._at_.wrapAll.spec_0"* ]] && grep -Fq 'some [3, 5]' "$out/mix.log"
-spec=$?; spec_detail="Mix.Spec $(state Mix.Spec), calling $uses"
+inner=$(cd "$w/mix-base" && "$TC/lake" env "$TC/lean" --run IrUses.lean Mix.A outerMap._at_.nestedWrap.spec_0 2>&1)
+inlined=$(cd "$w/mix-base" && "$TC/lake" env "$TC/lean" --run IrUses.lean Mix.Run importedMap 2>&1)
+taken Mix.Spec && ! taken Mix.Run && [[ $uses == *"outerMap._at_.nestedWrap.spec_0"* && $inner == *"List.mapM.loop._at_.wrapAll.spec_0"* && $inlined == *"outerMap._at_.nestedWrap.spec_0"* ]] && grep -Fq 'some [3, 5]' "$out/mix.log"
+spec=$?; spec_detail="Mix.Spec $(state Mix.Spec), calling $uses; $inner; $inlined"
 taken Mix.Q && taken Mix.R
 row mix-chain $(( $? == 0 )) "Mix.Q $(state Mix.Q); Mix.R $(state Mix.R)"
 # Mix.Hyg calls the reduced-arity form of Mix.A's definition of a hygienic name, which is stock's, and holds a closure
@@ -177,7 +179,7 @@ q=$(refused mix-other Mix.Q); r=$(grep -h '"module":"Mix.R"' "$w/mix-other"/.lak
 row mix-aux-other $(( $? == 0 )) "Mix.Q: ${q#*not used: }; Mix.R: ${r:0:80}"
 # The stock caller still names the same specialisation, but Mix.A compiled it with another body.
 why=$(refused mix-other Mix.Spec)
-[ "$spec" = 0 ] && [[ $why == *"List.mapM.loop._at_.wrapAll.spec_0, which leap's compiler made in Mix.A: different compiled bodies"* ]]
+[ "$spec" = 0 ] && [[ $why == *"List.mapM.loop._at_.wrapAll.spec_0, which leap's compiler made in Mix.A: different exported Lean.Compiler.LCNF.baseExt entries"* ]]
 row mix-specialised $(( $? == 0 )) "$spec_detail; mismatch: ${why#*not used: }"
 rm -rf "$w/mix-other" "$w/home-mix-other"
 
