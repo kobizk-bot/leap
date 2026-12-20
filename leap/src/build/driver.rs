@@ -3706,7 +3706,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     let mut first_error: Option<Status> = None;
     let mut pending_lints = super::completion::CommandQueue::<DriverPendingLint>::default();
     let lint_mode = std::env::var("LEAP_TEST_LINT_MODE");
-    let concurrent = match lint_mode.as_deref() {
+    let reader_available = match lint_mode.as_deref() {
         Ok("worker") => true,
         Ok("sync" | "defer") => false,
         _ => super::recovery::command_reader_available(),
@@ -3715,6 +3715,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         trace: matches!(lint_mode.as_deref(), Ok("worker")),
         ..Default::default()
     };
+    let mut last_inline = None;
     let mut line_pos: usize = 0;
     let mut line_num: usize = 1;
     macro_rules! flush_pending_lint {
@@ -3790,11 +3791,12 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             }
             break;
         }
+        // An ordinary linter can update an imported IO.Ref. Commands
+        // that can observe linter effects wait for the checked reports.
+        let barrier = e.lints_in_place() || !e.is_overlap_safe_command(&stx);
+        if let Some(work) = last_inline.take() && !barrier { lints.admission.observe(work); }
+        let concurrent = reader_available && (lints.trace || lints.admission.admit(start, text.len()));
         if !pending_lints.is_empty() || !lints.running.is_empty() {
-            // The next command may need checked declarations immediately.
-            // An ordinary linter can update an imported IO.Ref. Commands
-            // that can observe linter effects wait for the checked reports.
-            let barrier = e.lints_in_place() || !e.is_overlap_safe_command(&stx);
             if !barrier && !matches!(lint_mode.as_deref(), Ok("defer")) && let Some(kernel) = &mut e.m.kernel {
                 // A failed check is reported by the command that submitted it.
                 let _ = kernel.poll_checks();
@@ -3802,10 +3804,15 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             // Decide after parsing the successor, before it elaborates.
             // There is nothing to overlap at an observation boundary. Keep
             // that version local rather than publishing and then waiting.
-            if !barrier && concurrent && let Some(pending) = pending_lints.last_mut() {
-                // An input with a runtime-local resource is still a valid
-                // deferred command. Only the owner can execute that one.
-                pending.input = lint_worker::Input::capture(e, &pending.lint).ok();
+            if !barrier && reader_available && let Some(pending) = pending_lints.last_mut() {
+                if concurrent && (lints.trace || lints.admission.probe()) {
+                    // A runtime-local resource keeps this command on the owner.
+                    let input = lint_worker::Input::capture(e, &pending.lint);
+                    lints.admission.published(input.is_ok());
+                    if let Ok(input) = input { pending.target = LintTarget::Reader(input); }
+                } else if !concurrent {
+                    pending.target = LintTarget::Sample;
+                }
             }
             flush_pending_lint!(barrier);
         }
@@ -3946,7 +3953,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                             Ok(false) => match e.capture_pending_lint(&top_ref, all.clone(), prepared) {
                                 Ok(lint) => {
                                     captured_lint = Some(DriverPendingLint {
-                                        lint, input: None,
+                                        lint, target: LintTarget::Owner,
                                         report: CommandReport {
                                             cmd_idx: k,
                                             cmd_line,
@@ -3975,10 +3982,15 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     let meta0 = meta_instructions();
                     let workers0 = (crate::instr::background(), crate::instr::tools());
                     let i0 = crate::instr::raw();
+                    // A prepared command here has already passed the kernel.
+                    // Exclude the kernel wait and info conversion from the sample.
+                    let sample = (reader_available && !concurrent
+                        && matches!(&input, crate::elab::lean_meta::LintInput::Frozen(_))).then(std::time::Instant::now);
                     let (linted, later, later_packed) = match lint_command_sync(e, &cx.unloaded, stages, input, &all, &mut consts, lint_in_place, true, drop) {
                         Ok(l) => (l.linted, l.later, l.later_packed),
                         Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason }),
                     };
+                    last_inline = sample.map(|start| start.elapsed());
                     let linted = linted.and_then(|()| {
                         let mut cmd_consts = std::mem::take(&mut e.effects.consts);
                         e.apply_refusal_fallbacks(&later, &mut consts);
@@ -4256,9 +4268,15 @@ fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crat
 
 use crate::elab::lean_meta::lint_worker;
 
+enum LintTarget {
+    Owner,
+    Sample,
+    Reader(lint_worker::Input),
+}
+
 struct DriverPendingLint {
     lint: crate::elab::lean_meta::PendingCommandLint,
-    input: Option<lint_worker::Input>,
+    target: LintTarget,
     report: CommandReport,
 }
 
@@ -4298,6 +4316,7 @@ impl CommandReport {
 /// command order even when a command has to run in the current runtime.
 #[derive(Default)]
 struct LintResults {
+    admission: super::completion::LintAdmission,
     trace: bool,
     lane: Option<lint_worker::Lane>,
     running: std::collections::VecDeque<RunningLint>,
@@ -4348,8 +4367,9 @@ impl LintResults {
             None => Vec::new(),
         };
         stages.check += crate::instr::count_with_workers() - i0;
-        let DriverPendingLint { lint, input, report } = pending;
-        if refusals.is_empty() && let Some(input) = input {
+        let DriverPendingLint { lint, target, report } = pending;
+        let sample = matches!(target, LintTarget::Sample);
+        if refusals.is_empty() && let LintTarget::Reader(input) = target {
             // The kernel window bounds speculative declarations. These
             // commands have already passed it. Allow small commands to run
             // ahead of a slow linter until they grow the retained heap.
@@ -4379,7 +4399,9 @@ impl LintResults {
         let meta0 = meta_instructions();
         let workers0 = (crate::instr::background(), crate::instr::tools());
         let i0 = crate::instr::raw();
+        let start = sample.then(std::time::Instant::now);
         let ran = e.run_deferred_lint(lint, refusals, false);
+        if let Some(start) = start { self.admission.observe(start.elapsed()); }
         stages.elaborated(i0, meta0, workers0);
         let (msgs, extra) = ran.map_err(|x| report.failure(message(e, x)))?;
         report.complete(e, crate::elab::Elab::<crate::meta::Meta>::render_log(msgs, extra), first_error);

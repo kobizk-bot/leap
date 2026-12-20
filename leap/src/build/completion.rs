@@ -50,3 +50,80 @@ impl<T> CommandQueue<T> {
         self.pending.pop_front().map(|p| (p.through, p.command))
     }
 }
+
+/// Opening a reader links the module's imports and publishes their first
+/// extension versions. A small or mostly serial file rarely recovers that
+/// cost. Count only lints with a successor they could have overlapped.
+/// Once admitted, the same reader serves the rest of the module.
+#[derive(Default)]
+pub(super) struct LintAdmission {
+    local: std::time::Duration,
+    admitted: bool,
+    retry: usize,
+    skipped: usize,
+}
+
+impl LintAdmission {
+    pub(super) fn observe(&mut self, work: std::time::Duration) {
+        self.local += work;
+    }
+
+    pub(super) fn admit(&mut self, consumed: usize, total: usize) -> bool {
+        // Allow a tenth of the eligible work for startup (about 100 ms
+        // over a large import set). Require both an observed sample and
+        // that much work left, extrapolating by source bytes.
+        const WORK: std::time::Duration = std::time::Duration::from_secs(1);
+        if !self.admitted && self.local >= WORK && consumed != 0
+            && self.local.as_micros() * total.saturating_sub(consumed) as u128
+                >= WORK.as_micros() * consumed as u128
+        {
+            self.admitted = true;
+        }
+        self.admitted
+    }
+
+    /// An owner-only resource can persist across many commands. Grow the
+    /// interval between probes until a version can be read independently.
+    pub(super) fn probe(&mut self) -> bool {
+        if self.skipped == self.retry { return true; }
+        self.skipped += 1;
+        false
+    }
+
+    pub(super) fn published(&mut self, accepted: bool) {
+        self.skipped = 0;
+        self.retry = if accepted { 0 } else { self.retry.saturating_mul(2).max(1) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn opening_a_reader_needs_work_on_both_sides_of_the_boundary() {
+        let mut admission = LintAdmission::default();
+        admission.observe(Duration::from_millis(10));
+        assert!(!admission.admit(1, 1000));
+        admission.observe(Duration::from_secs(1));
+        assert!(!admission.admit(990, 1000));
+        let mut long = LintAdmission::default();
+        long.observe(Duration::from_secs(2));
+        assert!(long.admit(300, 1000));
+        assert!(long.admit(999, 1000));
+    }
+
+    #[test]
+    fn repeated_unpublishable_versions_back_off_until_the_next_success() {
+        let mut admission = LintAdmission::default();
+        for delay in [1, 2, 4, 8] {
+            assert!(admission.probe());
+            admission.published(false);
+            for _ in 0..delay { assert!(!admission.probe()); }
+        }
+        assert!(admission.probe());
+        admission.published(true);
+        assert!(admission.probe());
+    }
+}
