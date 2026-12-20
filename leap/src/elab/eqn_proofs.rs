@@ -197,7 +197,7 @@ impl<C: Core> Elab<C> {
     /// that inspect their own `Core.State` environment directly).
     pub(in crate::elab) fn realizes_native(&mut self, n: Name) -> bool {
         let realizes = !self.contains_on_branch_native(n);
-        if !realizes && !self.held_realizations.is_empty() && let Some(made) = self.realization_of(n) {
+        if !realizes && !self.command.held_realizations.is_empty() && let Some(made) = self.realization_of(n) {
             for &c in made.iter() {
                 self.restore_held_realization(c);
             }
