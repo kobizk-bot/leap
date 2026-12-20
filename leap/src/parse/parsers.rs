@@ -563,7 +563,7 @@ impl Parsers {
         self.modules.get(m)
     }
 
-    pub(crate) fn has_compiled_module(&self, m: &str) -> bool {
+    pub fn has_compiled_module(&self, m: &str) -> bool {
         (self.lane_mode && self.lane_modules.contains_key(m))
             || self.modules.contains_key(m)
             || self.flat.as_ref().is_some_and(|f| f.ps_module_slice(m).is_some())

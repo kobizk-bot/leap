@@ -6701,7 +6701,7 @@ mod tests {
                 ns: &crate::parse::parsers::TopScope,
             };
             let mut src = crate::parse::parsers::Src::new(&mut tables, None);
-            let mut ps = crate::parse::parsers::Parsers::new(&mut src, &export);
+            let mut ps = crate::parse::parsers::Parsers::empty(src.names_mut());
             ps.dependencies(&export);
             ps.compile_modules(&mut src, &export);
             assert!(ps.has_compiled_module("WsMod"));

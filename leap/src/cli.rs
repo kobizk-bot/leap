@@ -7692,6 +7692,18 @@ fn report_build_rows(
     failed
 }
 
+fn format_phase_progress(row: &serde_json::Value) -> Option<String> {
+    let phase = row["phase"].as_str()?;
+    let done = row["done"].as_u64()?;
+    let total = row["total"].as_u64()?;
+    let label = match phase {
+        "restore" => "Restoring cached modules",
+        "dep-kernel" => "Preparing dependency kernel image",
+        _ => return None,
+    };
+    Some(format!("{label} ({done}/{total})..."))
+}
+
 /// Adaptive poll interval for [`run_build_streaming`]: stay responsive right after launch and
 /// right after a module row lands (when single-edit builds exit within a few milliseconds), and
 /// back off during longer quiet stretches so multi-minute builds burn negligible CPU.
@@ -7748,7 +7760,7 @@ fn run_build_streaming(
     let mut last_activity = started;
     let mut startup_noted = false;
 
-    let drain_file = |path: &Path, offset: &mut u64, seen: &mut usize, seen_modules: &mut rustc_hash::FxHashSet<String>, failed: &mut Vec<String>| {
+    let drain_file = |path: &Path, offset: &mut u64, seen: &mut usize, seen_modules: &mut rustc_hash::FxHashSet<String>, failed: &mut Vec<String>, startup_noted: &mut bool| {
         let Ok(mut f) = std::fs::File::open(path) else { return };
         if f.seek(SeekFrom::Start(*offset)).is_err() { return; }
         let mut buf = String::new();
@@ -7759,10 +7771,14 @@ fn run_build_streaming(
         for line in complete.lines() {
             if line.trim().is_empty() { continue; }
             if let Ok(row) = serde_json::from_str::<serde_json::Value>(line) {
-                let Some(module) = row["module"].as_str() else { continue };
-                if !seen_modules.insert(module.to_owned()) { continue; }
-                *seen += 1;
-                failed.extend(emit_status_row(display_root, files, &plan_warnings, out, &row, index_offset + *seen, total, cfg, is_deps, scope));
+                if let Some(module) = row["module"].as_str() {
+                    if !seen_modules.insert(module.to_owned()) { continue; }
+                    *seen += 1;
+                    failed.extend(emit_status_row(display_root, files, &plan_warnings, out, &row, index_offset + *seen, total, cfg, is_deps, scope));
+                } else if let Some(msg) = format_phase_progress(&row) {
+                    *startup_noted = true;
+                    log_progress(cfg, &msg);
+                }
             }
         }
     };
@@ -7770,9 +7786,9 @@ fn run_build_streaming(
     let status = loop {
         let prev_seen = seen;
         if progress_path.is_file() {
-            drain_file(&progress_path, &mut progress_offset, &mut seen, &mut seen_modules, &mut failed);
+            drain_file(&progress_path, &mut progress_offset, &mut seen, &mut seen_modules, &mut failed, &mut startup_noted);
         } else {
-            drain_file(&status_path, &mut status_offset, &mut seen, &mut seen_modules, &mut failed);
+            drain_file(&status_path, &mut status_offset, &mut seen, &mut seen_modules, &mut failed, &mut startup_noted);
         }
         if seen != prev_seen {
             last_activity = std::time::Instant::now();
@@ -7799,9 +7815,9 @@ fn run_build_streaming(
     check_received_signal();
     report_build_output(&errors).unwrap_or_else(|e| fail(&e));
     if progress_path.is_file() {
-        drain_file(&progress_path, &mut progress_offset, &mut seen, &mut seen_modules, &mut failed);
+        drain_file(&progress_path, &mut progress_offset, &mut seen, &mut seen_modules, &mut failed, &mut startup_noted);
     }
-    drain_file(&status_path, &mut status_offset, &mut seen, &mut seen_modules, &mut failed);
+    drain_file(&status_path, &mut status_offset, &mut seen, &mut seen_modules, &mut failed, &mut startup_noted);
 
     check_cache_failure(status.code(), log_path).unwrap_or_else(|e| e.exit());
     if !status.success() || !status_path.is_file() {
@@ -11962,6 +11978,23 @@ mod tests {
         assert_eq!(warn, "\x1B[1;33m⚠ [1/2] Built Foo (1.2s)\x1B[m");
         let err = super::format_status_header("✖ [1/2] Building Foo", true, true, true, Some(super::LogLevel::Error));
         assert_eq!(err, "\x1B[1;31m✖ [1/2] Building Foo\x1B[m");
+
+        assert_eq!(
+            super::format_phase_progress(&serde_json::json!({"phase": "restore", "done": 128, "total": 500})).as_deref(),
+            Some("Restoring cached modules (128/500)..."),
+        );
+        assert_eq!(
+            super::format_phase_progress(&serde_json::json!({"phase": "dep-kernel", "done": 64, "total": 100})).as_deref(),
+            Some("Preparing dependency kernel image (64/100)..."),
+        );
+        assert_eq!(
+            super::format_phase_progress(&serde_json::json!({"phase": "unknown", "done": 1, "total": 2})),
+            None,
+        );
+        assert_eq!(
+            super::format_phase_progress(&serde_json::json!({"module": "Foo", "status": "built"})),
+            None,
+        );
     }
 
     #[test]
