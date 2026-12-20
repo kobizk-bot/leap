@@ -3095,7 +3095,7 @@ private theorem compound_let_branch
     evalOrigin_subterm_usable hallow hhfVal
   obtain ⟨s, hs, hcall⟩ := bind_eq_ok hcall
   have hsSpec :
-      (∃ (G1 : Ghost) (self1 : nbe.Engine) (letTy : Option nbe.V), s = .inl (self1, letTy, value, body) ∧ EnginePost W G Δ en self1 G1 ∧
+      (∃ (G1 : Ghost) (self1 : nbe.Engine) (letTy : Option nbe.V), s = .inl (self1, value, body, letTy) ∧ EnginePost W G Δ en self1 G1 ∧
         (check1 = false → letTy = none) ∧
         (check1 = true → ∃ tvV tt u vt tv,
           letTy = some tvV ∧
@@ -3203,7 +3203,7 @@ private theorem compound_let_branch
                       (evalOrigin W Δ G.handles env1 e) := by
                     intro Δ' hΔ'
                     exact (LocalOrigin.join_allows_refines (huTvO Δ' hΔ') (huVt4 Δ' hΔ')).1
-                  exact .inl ⟨G5, self5, some tvV, rfl, hp15, fun hc0 => (nomatch hc0), fun _ =>
+                  exact .inl ⟨G5, self5, some tvV, rfl, hp15, fun hc0 => nomatch hc0, fun _ =>
                     ⟨tvV, tt, u, vt, tv, rfl, htvR.mono hp5.ext, hscTv,
                       by rw [hp5.ghost.valOrigin htvR]; exact huTvO,
                       scopedEvidence_mono_origin huTyOrig (scopedEv_mono_ghost hg15 hevTt),
@@ -9059,7 +9059,7 @@ private theorem compound_letP_branch
   obtain ⟨s, qS, hs, hcall⟩ := MBody.evalWith_bind_ok hcall
   have hsSpec :
       AllReplies (LegalReply cl own) qS ∧
-      ((∃ G1 self1 (letTy : Option nbe.V), s = .inl (self1, letTy, value, body) ∧ EnginePost W G Δ en self1 G1 ∧
+      ((∃ (G1 : Ghost) (self1 : nbe.Engine) (letTy : Option nbe.V), s = .inl (self1, value, body, letTy) ∧ EnginePost W G Δ en self1 G1 ∧
         (check1 = false → letTy = none) ∧
         (check1 = true → ∃ tvV tt u vt tv,
           letTy = some tvV ∧
@@ -9181,7 +9181,7 @@ private theorem compound_letP_branch
                       (evalOrigin W Δ G.handles env1 e) := by
                     intro Δ' hΔ'
                     exact (LocalOrigin.join_allows_refines (huTvO Δ' hΔ') (huVt4 Δ' hΔ')).1
-                  exact ⟨hqSEq ▸ hqCv, .inl ⟨G5, self5, some tvV, rfl, hp15, fun hc0 => (nomatch hc0), fun _ =>
+                  exact ⟨hqSEq ▸ hqCv, .inl ⟨G5, self5, some tvV, rfl, hp15, fun hc0 => nomatch hc0, fun _ =>
                     ⟨tvV, tt, u, vt, tv, rfl, htvR.mono hp5.ext, hscTv,
                       by rw [hp5.ghost.valOrigin htvR]; exact huTvO,
                       scopedEvidence_mono_origin huTyOrig (scopedEv_mono_ghost hg15 hevTt),

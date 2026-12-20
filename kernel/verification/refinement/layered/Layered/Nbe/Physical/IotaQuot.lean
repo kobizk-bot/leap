@@ -1726,6 +1726,175 @@ private theorem quot_fast {W : World} {fs : Proof.Core.Functions} (ih : CoreCont
           exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc),
             (fun _ _ hc => by cases hc; exact ⟨G3, hp13, hinh⟩)⟩
 
+private theorem quot_apply_tail {W : World} {fs : Proof.Core.Functions}
+    (ih : CoreContract W fs)
+    {G G1 G2 Δ} {en self1 self2 en' : nbe.Engine}
+    {n sp mc msp : U32} {c : nbe.Class} {us mus : List Lvl}
+    {args : List CVal} {vs : List nbe.V}
+    {o : LocalOrigin} {major_index : Usize}
+    {val v0 v1 vRep : nbe.V} {m0 x0 x1 repVal : CVal}
+    {r : core.result.Result (Option nbe.V) nbe.Fail}
+    (hspH : SpineHandles (EngineRd en) sp vs)
+    (hforVs0 : List.Forall₂ (ReadsVal (EngineRd en)) vs args)
+    (hargsB : ∀ a ∈ args, a.Below en.d.val)
+    (hcQuot : c = .QuotLift ∨ c = .QuotInd)
+    (hcls : W.ClassIs n c)
+    (hoA : o.Allows Δ)
+    (hvsU : ∀ u ∈ vs, UsableBy o (G.handles.val u))
+    (hmajVal : major_index.val = quotMajor c)
+    (hmajLtVs : major_index.val < vs.length)
+    (hm0At : args[quotMajor c]? = some m0)
+    (hm0Mem : m0 ∈ args)
+    (hmajU : UsableBy o (G.handles.val (vs[major_index.val]'hmajLtVs)))
+    (hp1 : EnginePost W G Δ en self1 G1)
+    (hp2 : EnginePost W G1 Δ self1 self2 G2)
+    (hm1Sc : ScopedBy m0.Below (.neutral (.const mc mus .QuotMk) [x0, x1, repVal]))
+    (hm1Ev : Evidence W G1.locals (G.handles.val (vs[major_index.val]'hmajLtVs))
+      (.whnf m0 (.neutral (.const mc mus .QuotMk) [x0, x1, repVal])))
+    (hm1U0 : UsableBy o (G1.handles.val val))
+    (hmcCls : W.ClassIs mc .QuotMk)
+    (hmVs : SpineHandles (EngineRd self1) msp [v0, v1, vRep])
+    (hNeuMU : ∀ u ∈ [v0, v1, vRep], UsableBy (G1.handles.val val) (G1.handles.val u))
+    (hvRepR : ReadsVal (EngineRd self1) vRep repVal)
+    (hCheckEv : Evidence W G2.locals o (.quotCheck n us c (args.take (quotMajor c)) mc mus [x0, x1, repVal]))
+    (h : (do
+      let vw3 ← nbe.Engine.view self2
+      let s4 ← nbe.View.args vw3 msp
+      let repV ← Slice.index_usize s4 2#usize
+      let vw4 ← nbe.Engine.view self2
+      let s5 ← nbe.View.args vw4 sp
+      let fV ← Slice.index_usize s5 3#usize
+      let vw5 ← nbe.Engine.view self2
+      let i2 ← nbe.View.spine_len vw5 sp
+      let i3 ← lift (UScalar.cast .Usize i2)
+      let i4 ← lift (Std.Usize.wrapping_sub i3 major_index)
+      let app0 ← smallvec.SmallVec.with_capacity (alloc.array.Array nbe.V 8#usize) i4
+      let app1 ← smallvec.SmallVec.push (alloc.array.Array nbe.V 8#usize) app0 repV
+      let vw6 ← nbe.Engine.view self2
+      let s6 ← nbe.View.args vw6 sp
+      let i5 ← lift (Std.Usize.wrapping_add major_index 1#usize)
+      let s7 ← Slice.index (core.slice.index.SliceIndexRangeFromUsizeSlice nbe.V) s6 { start := i5 }
+      let app2 ← smallvec.SmallVec.extend_from_slice (alloc.array.Array nbe.V 8#usize) app1 s7
+      let s8 ← smallvec.SmallVec.deref (alloc.array.Array nbe.V 8#usize) app2
+      let (r1, self3) ← Proof.Core.apply_many fs self2 fV s8
+      let r2 ← core.result.Result.map nbe.Engine.quot.closure.Insts.CoreOpsFunctionFnOnceTupleVOptionV r1 ()
+      ok (r2, self3)) = ok (r, en')) :
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err f => FailureIn W G' Δ en' f
+      | .Ok none => True
+      | .Ok (some v) =>
+        ∃ b, ReadsVal (EngineRd en') v b ∧
+          ScopedBy (CVal.neutral (.const n us c) args).Below b ∧
+          UsableBy o (G'.handles.val v) ∧
+          Evidence W G'.locals o (.step (.neutral (.const n us c) args) b) := by
+  have hp02 := hp1.trans hp2
+  obtain ⟨vw3, hvw3, h⟩ := bind_eq_ok h
+  simp only [hvw3, bind_ok] at h
+  obtain ⟨s4, hs4, h⟩ := bind_eq_ok h
+  obtain ⟨repV, hrepV, h⟩ := bind_eq_ok h
+  obtain ⟨s5, hs5, h⟩ := bind_eq_ok h
+  obtain ⟨fV, hfV, h⟩ := bind_eq_ok h
+  obtain ⟨i2, _, h⟩ := bind_eq_ok h
+  obtain ⟨i3, _, h⟩ := bind_eq_ok h
+  obtain ⟨i4, _, h⟩ := bind_eq_ok h
+  obtain ⟨app0, happ0, h⟩ := bind_eq_ok h
+  obtain ⟨app1, happ1, h⟩ := bind_eq_ok h
+  obtain ⟨s6, hs6, h⟩ := bind_eq_ok h
+  obtain ⟨i5, hi5, h⟩ := bind_eq_ok h
+  obtain ⟨s7, hs7, h⟩ := bind_eq_ok h
+  obtain ⟨app2, happ2, h⟩ := bind_eq_ok h
+  obtain ⟨s8, hs8, h⟩ := bind_eq_ok h
+  obtain ⟨⟨r1, self3⟩, ham, h⟩ := bind_eq_ok h
+  obtain ⟨r2, hr2, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  have hs4Val : s4.val = [v0, v1, vRep] := view_args_spec hvw3 (hmVs.mono hp2.ext) hs4
+  have hs5Val : s5.val = vs := view_args_spec hvw3 (hspH.mono hp02.ext) hs5
+  have hs6Val : s6.val = vs := view_args_spec hvw3 (hspH.mono hp02.ext) hs6
+  have hrepEq : repV = vRep := slice_index_eq_list hs4Val (by simp) hrepV
+  have hlt3Vs : 3 < vs.length := by
+    have : quotMajor c ≥ 4 := by rcases hcQuot with rfl | rfl <;> simp [quotMajor]
+    omega
+  have hlt3Args : 3 < args.length := hforVs0.length_eq ▸ hlt3Vs
+  have hfEq : fV = vs[3]'hlt3Vs := slice_index_eq_list (idx := 3#usize) hs5Val hlt3Vs hfV
+  subst repV
+  have hi5Val : i5.val = quotMajor c + 1 := by
+    rw [← Result.ok_injective hi5]
+    have hlt : major_index.val < s6.val.length := hs6Val.symm ▸ hmajLtVs
+    rw [Leap.Refinement.Models.usize_wrapping_succ_val _ hlt s6.property, hmajVal]
+  obtain ⟨hs7Val, _⟩ := slice_range_from_val hs7
+  have hs8Val : s8.val = vRep :: vs.drop (quotMajor c + 1) := by
+    rw [smallvec_deref_val hs8, smallvec_extend_from_slice_val happ2,
+      smallvec_push_val_c2 happ1, smallvec_with_capacity_val_c2 happ0,
+      List.nil_append, List.singleton_append, hs7Val, hs6Val, hi5Val]
+  let fVal : CVal := args[3]'hlt3Args
+  have hfAt : args[3]? = some fVal := List.getElem?_eq_getElem hlt3Args
+  have hfMem : fV ∈ vs := by rw [hfEq]; exact List.getElem_mem hlt3Vs
+  have hfR0 : ReadsVal (EngineRd en) fV fVal := by
+    rw [hfEq]; exact (List.forall₂_iff_get.mp hforVs0).2 3 hlt3Vs hlt3Args
+  have hfU2 : UsableBy o (G2.handles.val fV) := by
+    rw [hp02.ghost.valOrigin hfR0]; exact hvsU fV hfMem
+  have hrepU2 : UsableBy o (G2.handles.val vRep) := by
+    rw [hp2.ghost.valOrigin hvRepR]
+    exact usableBy_trans_iq hm1U0 (hNeuMU vRep (by simp))
+  have hforS8 : List.Forall₂ (ReadsVal (EngineRd self2)) s8.val
+      (repVal :: args.drop (quotMajor c + 1)) := by
+    rw [hs8Val]
+    exact .cons (hvRepR.mono hp2.ext)
+      (forall₂_drop_iq (hforVs0.imp (fun _ _ hr => hr.mono hp02.ext)) _)
+  have hrepSc : ScopedBy m0.Below repVal := fun k hk =>
+    neutral_args_below_iq (hm1Sc k hk) repVal (by simp)
+  have hS8B : ∀ a ∈ repVal :: args.drop (quotMajor c + 1), a.Below self2.d.val := by
+    intro a ha
+    rcases List.mem_cons.mp ha with rfl | ha'
+    · exact hrepSc _ (hp02.sameD.symm ▸ hargsB m0 hm0Mem)
+    · exact hp02.sameD.symm ▸ hargsB a (List.mem_of_mem_drop ha')
+  have hS8U : ∀ u ∈ s8.val, UsableBy o (G2.handles.val u) := by
+    intro u hu
+    rw [hs8Val] at hu
+    rcases List.mem_cons.mp hu with rfl | hu'
+    · exact hrepU2
+    · have huVs := List.mem_of_mem_drop hu'
+      obtain ⟨_, hru⟩ := forall₂_mem_readsVal_iq hforVs0 huVs
+      rw [hp02.ghost.valOrigin hru]; exact hvsU u huVs
+  obtain ⟨G3, hp3, hamPost⟩ := ih.apply_many hp2.inv
+    (hfR0.mono hp02.ext) hforS8
+    (hp02.sameD.symm ▸ hargsB fVal (List.getElem_mem hlt3Args))
+    hS8B (hfU2 Δ hoA) (fun u hu => hS8U u hu Δ hoA) ham
+  have hp03 := hp02.trans hp3
+  have hmap := result_map_some_spec hr2
+  cases r1 with
+  | Err e =>
+    have hr2Eq : r2 = .Err e := hmap.1 e rfl
+    subst hr2Eq
+    exact ⟨G3, hp03, hamPost⟩
+  | Ok outV =>
+    have hr2Eq : r2 = .Ok (some outV) := hmap.2 outV rfl
+    subst hr2Eq
+    obtain ⟨b, hbR, hbSc, hbU, hbEv⟩ := hamPost
+    have hJoinRef :
+        ((G2.handles.val fV).join (LocalOrigin.joinList (s8.val.map G2.handles.val))).Refines o :=
+      origin_join_refines_of_parts_iq hfU2
+        (origin_joinList_refines_of_parts_iq (fun o' ho' => by
+          obtain ⟨u, hu, rfl⟩ := List.mem_map.mp ho'
+          exact hS8U u hu))
+    have hbSc0 : ScopedBy (CVal.neutral (.const n us c) args).Below b := by
+      intro k hk
+      have hAll := neutral_args_below_iq hk
+      refine hbSc k ⟨hAll fVal (List.getElem_mem hlt3Args), fun a ha => ?_⟩
+      rcases List.mem_cons.mp ha with rfl | ha'
+      · exact hrepSc k (hAll m0 hm0Mem)
+      · exact hAll a (List.mem_of_mem_drop ha')
+    refine ⟨G3, hp03, b, hbR, hbSc0, usableBy_trans_iq hJoinRef hbU,
+      fun Δ' hcur hallow => ?_⟩
+    have hAppAll : Derives W Δ' (.applySpine fVal (repVal :: args.drop (quotMajor c + 1)) b) :=
+      hbEv Δ' hcur (hJoinRef Δ' hallow)
+    obtain ⟨r1Val, hApp1, hAppRest⟩ := Derives.applySpine_cons_inv hAppAll
+    exact .stepQuot hcQuot hcls hm0At
+      ((hm1Ev.mono_locals (hp2.trans hp3).ghost.locals) Δ' hcur (hmajU Δ' hallow))
+      ((hCheckEv.mono_locals hp3.ghost.locals) Δ' hcur hallow)
+      hfAt hApp1 hAppRest hmcCls
+
 theorem quot_step {W : World} {fs : Proof.Core.Functions}
     (ih : CoreContract W fs) :
     QuotSpec W (Proof.Core.quot (Proof.Core.body fs)) := by
@@ -1983,112 +2152,9 @@ theorem quot_step {W : World} {fs : Proof.Core.Functions}
                             exact ⟨G2, hp02.trans (EnginePost.of_fail_str hp02.inv hf3),
                               FailureIn.of_plain (fail_str_plain hf3)⟩
                           | true =>
-                            have hCheckEv := hQuotCheckEv rfl
-                            obtain ⟨vw3, hvw3, h⟩ := bind_eq_ok h
-                            simp only [hvw3, bind_ok] at h
-                            obtain ⟨s4, hs4, h⟩ := bind_eq_ok h
-                            obtain ⟨repV, hrepV, h⟩ := bind_eq_ok h
-                            obtain ⟨s5, hs5, h⟩ := bind_eq_ok h
-                            obtain ⟨fV, hfV, h⟩ := bind_eq_ok h
-                            obtain ⟨i2, _, h⟩ := bind_eq_ok h
-                            obtain ⟨i3, _, h⟩ := bind_eq_ok h
-                            obtain ⟨i4, _, h⟩ := bind_eq_ok h
-                            obtain ⟨app0, happ0, h⟩ := bind_eq_ok h
-                            obtain ⟨app1, happ1, h⟩ := bind_eq_ok h
-                            obtain ⟨s6, hs6, h⟩ := bind_eq_ok h
-                            obtain ⟨i5, hi5, h⟩ := bind_eq_ok h
-                            obtain ⟨s7, hs7, h⟩ := bind_eq_ok h
-                            obtain ⟨app2, happ2, h⟩ := bind_eq_ok h
-                            obtain ⟨s8, hs8, h⟩ := bind_eq_ok h
-                            obtain ⟨⟨r1, self3⟩, ham, h⟩ := bind_eq_ok h
-                            obtain ⟨r2, hr2, h⟩ := bind_eq_ok h
-                            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                            have hs4Val : s4.val = [v0, v1, vRep] := view_args_spec hvw3 (hmVs.mono hp2.ext) hs4
-                            have hs5Val : s5.val = vs := view_args_spec hvw3 (hspH.mono hp02.ext) hs5
-                            have hs6Val : s6.val = vs := view_args_spec hvw3 (hspH.mono hp02.ext) hs6
-                            have hrepEq : repV = vRep :=
-                              slice_index_eq_list hs4Val (by simp) hrepV
-                            have hlt3Vs : 3 < vs.length := by omega
-                            have hlt3Args : 3 < args.length := hforVs0.length_eq ▸ hlt3Vs
-                            have hfEq : fV = vs[3]'hlt3Vs :=
-                              slice_index_eq_list (idx := 3#usize) hs5Val hlt3Vs hfV
-                            subst repV
-                            have hi5Val : i5.val = quotMajor c + 1 := by
-                              rw [← Result.ok_injective hi5]
-                              have hlt : major_index.val < s6.val.length := hs6Val.symm ▸ hmajLtVs
-                              rw [Leap.Refinement.Models.usize_wrapping_succ_val _ hlt s6.property, hmajVal]
-                            obtain ⟨hs7Val, _⟩ := slice_range_from_val hs7
-                            have hs8Val : s8.val = vRep :: vs.drop (quotMajor c + 1) := by
-                              rw [smallvec_deref_val hs8, smallvec_extend_from_slice_val happ2,
-                                smallvec_push_val_c2 happ1, smallvec_with_capacity_val_c2 happ0,
-                                List.nil_append, List.singleton_append, hs7Val, hs6Val, hi5Val]
-                            let fVal : CVal := args[3]'hlt3Args
-                            have hfAt : args[3]? = some fVal := List.getElem?_eq_getElem hlt3Args
-                            have hfMem : fV ∈ vs := by rw [hfEq]; exact List.getElem_mem hlt3Vs
-                            have hfR0 : ReadsVal (EngineRd en) fV fVal := by
-                              rw [hfEq]; exact (List.forall₂_iff_get.mp hforVs0).2 3 hlt3Vs hlt3Args
-                            have hfU2 : UsableBy o (G2.handles.val fV) := by
-                              rw [hp02.ghost.valOrigin hfR0]; exact hvsU fV hfMem
-                            have hrepU2 : UsableBy o (G2.handles.val vRep) := by
-                              rw [hp2.ghost.valOrigin hvRepR]
-                              exact usableBy_trans_iq hm1U0 (hNeuMU vRep (by simp))
-                            have hforS8 : List.Forall₂ (ReadsVal (EngineRd self2)) s8.val
-                                (repVal :: args.drop (quotMajor c + 1)) := by
-                              rw [hs8Val]
-                              exact .cons (hvRepR.mono hp2.ext)
-                                (forall₂_drop_iq (hforVs0.imp (fun _ _ hr => hr.mono hp02.ext)) _)
-                            have hrepSc : ScopedBy m0.Below repVal := fun k hk =>
-                              neutral_args_below_iq (hm1Sc k hk) repVal (by simp)
-                            have hS8B : ∀ a ∈ repVal :: args.drop (quotMajor c + 1), a.Below self2.d.val := by
-                              intro a ha
-                              rcases List.mem_cons.mp ha with rfl | ha'
-                              · exact hrepSc _ (hp02.sameD.symm ▸ hargsB m0 hm0Mem)
-                              · exact hp02.sameD.symm ▸ hargsB a (List.mem_of_mem_drop ha')
-                            have hS8U : ∀ u ∈ s8.val, UsableBy o (G2.handles.val u) := by
-                              intro u hu
-                              rw [hs8Val] at hu
-                              rcases List.mem_cons.mp hu with rfl | hu'
-                              · exact hrepU2
-                              · have huVs := List.mem_of_mem_drop hu'
-                                obtain ⟨_, hru⟩ := forall₂_mem_readsVal_iq hforVs0 huVs
-                                rw [hp02.ghost.valOrigin hru]; exact hvsU u huVs
-                            obtain ⟨G3, hp3, hamPost⟩ := ih.apply_many hp2.inv
-                              (hfR0.mono hp02.ext) hforS8
-                              (hp02.sameD.symm ▸ hargsB fVal (List.getElem_mem hlt3Args))
-                              hS8B (hfU2 Δ hoA) (fun u hu => hS8U u hu Δ hoA) ham
-                            have hp03 := hp02.trans hp3
-                            have hmap := result_map_some_spec hr2
-                            cases r1 with
-                            | Err e =>
-                              have hr2Eq : r2 = .Err e := hmap.1 e rfl
-                              subst hr2Eq
-                              exact ⟨G3, hp03, hamPost⟩
-                            | Ok outV =>
-                              have hr2Eq : r2 = .Ok (some outV) := hmap.2 outV rfl
-                              subst hr2Eq
-                              obtain ⟨b, hbR, hbSc, hbU, hbEv⟩ := hamPost
-                              have hJoinRef :
-                                  ((G2.handles.val fV).join (LocalOrigin.joinList (s8.val.map G2.handles.val))).Refines o :=
-                                origin_join_refines_of_parts_iq hfU2
-                                  (origin_joinList_refines_of_parts_iq (fun o' ho' => by
-                                    obtain ⟨u, hu, rfl⟩ := List.mem_map.mp ho'
-                                    exact hS8U u hu))
-                              have hbSc0 : ScopedBy (CVal.neutral (.const n us c) args).Below b := by
-                                intro k hk
-                                have hAll := neutral_args_below_iq hk
-                                refine hbSc k ⟨hAll fVal (List.getElem_mem hlt3Args), fun a ha => ?_⟩
-                                rcases List.mem_cons.mp ha with rfl | ha'
-                                · exact hrepSc k (hAll m0 hm0Mem)
-                                · exact hAll a (List.mem_of_mem_drop ha')
-                              refine ⟨G3, hp03, b, hbR, hbSc0, usableBy_trans_iq hJoinRef hbU,
-                                fun Δ' hcur hallow => ?_⟩
-                              have hAppAll : Derives W Δ' (.applySpine fVal (repVal :: args.drop (quotMajor c + 1)) b) :=
-                                hbEv Δ' hcur (hJoinRef Δ' hallow)
-                              obtain ⟨r1Val, hApp1, hAppRest⟩ := Derives.applySpine_cons_inv hAppAll
-                              exact .stepQuot hcQuot hcls hm0At
-                                ((hm1Ev.mono_locals (hp2.trans hp3).ghost.locals) Δ' hcur (hmajU Δ' hallow))
-                                ((hCheckEv.mono_locals hp3.ghost.locals) Δ' hcur hallow)
-                                hfAt hApp1 hAppRest hmcCls
+                            exact quot_apply_tail ih hspH hforVs0 hargsB hcQuot hcls hoA hvsU
+                              hmajVal hmajLtVs hm0At hm0Mem (hmajEq ▸ hmajU) hp1 hp2 hm1Sc
+                              (hmajEq ▸ hm1Ev) hm1U0 hmcCls hmVs hNeuMU hvRepR (hQuotCheckEv rfl) h
             | _ =>
               rename_i hsv2'
               rw [hsv2] at hsv2'; cases hsv2'
