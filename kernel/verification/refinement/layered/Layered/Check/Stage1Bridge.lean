@@ -1303,9 +1303,13 @@ theorem derives_rekind_stage1 {W : World} {S_new : Std.U32 → Bool}
       (by simpa [RekindMotive, retagForm, retagEnv_push] using ih4) ih5
   | letIO h1 _ _ ih1 ih2 =>
     exact .letIO h1 ih1 (by simpa [RekindMotive, retagForm, retagEnv_push] using ih2)
-  | letFull (wrapped := wrapped) h1 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    exact .letFull (wrapped := wrapped) h1 ih1 ih2 ih3 ih4 ih5 ih6 ih7 (by
-      cases wrapped <;> simpa [RekindMotive, retagForm, retagEnv_push, retagVal, retagHead, retagSpine] using ih8)
+  | letFull h1 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+    simp only [RekindMotive, retagForm] at ih8
+    split at ih8
+    · exact .letFull (wrapped := true) h1 ih1 ih2 ih3 ih4 ih5 ih6 ih7 (by
+        simpa [retagEnv_push, retagVal, retagHead, retagSpine] using ih8)
+    · exact .letFull (wrapped := false) h1 ih1 ih2 ih3 ih4 ih5 ih6 ih7 (by
+        simpa [retagEnv_push] using ih8)
   | inferProj h1 _ _ _ ih1 ih2 ih3 => exact .inferProj h1 ih1 ih2 ih3
   | ioOfFull _ ih => exact .ioOfFull ih
   | vSortIO => exact .vSortIO

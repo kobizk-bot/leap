@@ -1662,17 +1662,16 @@ theorem derives_swap_nat_known
     obtain ⟨cτ, d2⟩ := ih2 hLoc ⟨noNatEnvFor_push (noNatEnvFor_letBody h1 hin.1) cx,
       cleanNoNatTerm_letBody h1 hin.2⟩
     exact ⟨cτ, .letIO (hNode ▸ h1) d1 d2⟩
-  | letFull (wrapped := wrapped) h1 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+  | letFull h1 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     obtain ⟨ctt, d1⟩ := ih1 hLoc ⟨noNatEnvFor_letTy h1 hin.1, cleanNoNatTerm_letTy h1 hin.2⟩
     have d2 := (ih2 hLoc ctt).2
     obtain ⟨cvt, d3⟩ := ih3 hLoc ⟨noNatEnvFor_letVal h1 hin.1, cleanNoNatTerm_letVal h1 hin.2⟩
     obtain ⟨ctv, d4⟩ := ih4 hLoc ⟨noNatEnvFor_letTy h1 hin.1, cleanNoNatTerm_letTy h1 hin.2⟩
     obtain ⟨cx, d7⟩ := ih7 hLoc ⟨noNatEnvFor_letVal h1 hin.1, cleanNoNatTerm_letVal h1 hin.2⟩
-    have cb : NoNatVal W₁ S_drop F_ok (if wrapped then .neutral (.letVal _ _) [] else _) := by
-      cases wrapped with
-      | false => exact cx
-      | true => exact ⟨⟨cx, ctv⟩, trivial⟩
-    obtain ⟨cτ, d8⟩ := ih8 hLoc ⟨noNatEnvFor_push (noNatEnvFor_letBody h1 hin.1) cb,
+    obtain ⟨cτ, d8⟩ := ih8 hLoc ⟨noNatEnvFor_push (noNatEnvFor_letBody h1 hin.1) (by
+      split
+      · exact ⟨⟨cx, ctv⟩, trivial⟩
+      · exact cx),
       cleanNoNatTerm_letBody h1 hin.2⟩
     exact ⟨cτ, .letFull (hNode ▸ h1) d1 d2 d3 d4 (fun hd => (ih5 hd hLoc ⟨ctv, cvt⟩).2)
       (fun hd => (ih6 hd hLoc ⟨cvt, ctv⟩).2) d7 d8⟩

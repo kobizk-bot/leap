@@ -1457,10 +1457,10 @@ theorem sound_letFull {W : World} {g : GenContextC} {Δ : Ctx}
     (ihC2 : dir = false → SoundnessMotive W g Δ (.conv vt tv))
     (ihEvV : SoundnessMotive W g Δ (.eval σ v x))
     (ihB : SoundnessMotive W g Δ
-      (.infer .full (σ.push (if wrapped then .neutral (.letVal x tv) [] else x)) b τ)) :
+      (.infer .full (σ.push (if wrapped then .neutral (.letVal x tv) List.nil else x)) b τ)) :
     SoundnessMotive W g Δ (.infer .full σ e τ) := by
   have hfootB : ∀ y, Form.inputNames W Δ
-      (.infer .full (σ.push (if wrapped then .neutral (.letVal x tv) [] else x)) b τ) y →
+      (.infer .full (σ.push (if wrapped then .neutral (.letVal x tv) List.nil else x)) b τ) y →
       CFootprint W g (Form.inputNames W Δ (.infer .full σ e τ)) y := by
     rintro y (hy | hy | hy)
     · exact .ofKey (.inl hy)
@@ -1503,7 +1503,7 @@ theorem sound_letFull {W : World} {g : GenContextC} {Δ : Ctx}
           rcases hz with hz | hz | hz; exact .inl hz; exact .inr (.inl hz); exact .inr (.inr (.letTy hnd hz)))
         have hLEvV_io := hL.of_sub (K₁ := Form.inputNames W Δ (.eval σ v x)) (fun z hz => by
           rcases hz with hz | hz | hz; exact .inl hz; exact .inr (.inl hz); exact .inr (.inr (.letVal hnd hz)))
-        have hLB_io := hL.mono (K₁ := Form.inputNames W Δ (.infer .io (σ.push (.neutral (.letVal x tv) [])) b τ))
+        have hLB_io := hL.mono (K₁ := Form.inputNames W Δ (.infer .io (σ.push (.neutral (.letVal x tv) List.nil)) b τ))
           (fun y hy => hfootB y hy)
         obtain ⟨T₀, hT₀⟩ := hty
         simp only [Expr.inst_letE, Expr.subst_letE] at hT₀
@@ -1521,10 +1521,10 @@ theorem sound_letFull {W : World} {g : GenContextC} {Δ : Ctx}
           ihEvV.2 L hLEvV_io dep Γ ρ ps₀ hnd₀ k Ξ φ ls sub v' hΓ hρ hloc hσB hfm hσV hvDen hvpt ⟨_, hvTy⟩
         have hxEq' := hxEq _ hvTy
         have hxTv : L.E[Γ] ⊢ x' : tv' := Defeq.defeqDF htvEq' hxEq'.right
-        have hletRep : RepC W L Γ ρ (.neutral (.letVal x tv) []) x' := by
-          simpa [applyArgs] using RepC.neutral (args' := []) (.letVal hxRep htvRep hxTv) rfl
+        have hletRep : RepC W L Γ ρ (.neutral (.letVal x tv) List.nil) x' := by
+          simpa [applyArgs] using RepC.neutral (args' := List.nil) (.letVal hxRep htvRep hxTv) rfl
             (fun i hi => by cases hi)
-        have hletB : (CVal.neutral (.letVal x tv) []).Below dep :=
+        have hletB : (CVal.neutral (.letVal x tv) List.nil).Below dep :=
           .neutral (.letVal hxB htvB) (fun _ hm => by cases hm)
         have hσB' : CEnvRepOn W L Γ ρ σ ps₀ hnd₀ k ls sub (fun i => ¬ Avoids W b (i + 1)) :=
           hσ.mono (fun _ hi hav => hi (avoids_let_body' hnd hav))
@@ -1567,7 +1567,7 @@ theorem sound_letFull {W : World} {g : GenContextC} {Δ : Ctx}
   have hLEvV := hL.of_sub (K₁ := Form.inputNames W Δ (.eval σ v x)) (fun y hy => by
     rcases hy with hy | hy | hy; exact .inl hy; exact .inr (.inl hy); exact .inr (.inr (.letVal hnd hy)))
   have hLB : WorldAgreesC W g
-      (Form.inputNames W Δ (.infer .full (σ.push (if wrapped then .neutral (.letVal x tv) [] else x)) b τ)) L :=
+      (Form.inputNames W Δ (.infer .full (σ.push (if wrapped then .neutral (.letVal x tv) List.nil else x)) b τ)) L :=
     hL.mono hfootB
   have hσT : CEnvRepOn W L Γ ρ σ L.ps L.hnodup k Level.param sub (fun i => ¬ Avoids W t i) :=
     hσ.mono (fun _ hi hav => hi (avoids_let_ty' hnd hav))
@@ -1603,14 +1603,14 @@ theorem sound_letFull {W : World} {g : GenContextC} {Δ : Ctx}
     obtain ⟨hxB, x', hxRep, hxEq⟩ :=
       ihEvV.2 L hLEvV dep Γ ρ L.ps L.hnodup k Ξ φ Level.param sub v' hΓ hρ hloc.2 hσB hfm.1 hσV hvDen hvpt ⟨_, hvTyT_instL⟩
     have hxEq' : L.E[Γ] ⊢ v'.subst sub ≡ x' : t'.subst sub := by simpa using hxEq _ hvTyT_instL
-    have hboundRep : RepC W L Γ ρ (if wrapped then .neutral (.letVal x tv) [] else x) x' := by
+    have hboundRep : RepC W L Γ ρ (if wrapped then .neutral (.letVal x tv) List.nil else x) x' := by
       cases wrapped with
       | false => exact hxRep
       | true =>
         have hxTv : L.E[Γ] ⊢ x' : tv' := Defeq.defeqDF htvEq' hxEq'.right
-        simpa [applyArgs] using RepC.neutral (args' := []) (.letVal hxRep htvRep hxTv) rfl
+        simpa [applyArgs] using RepC.neutral (args' := List.nil) (.letVal hxRep htvRep hxTv) rfl
           (fun i hi => by cases hi)
-    have hboundB : (if wrapped then CVal.neutral (.letVal x tv) [] else x).Below dep := by
+    have hboundB : (if wrapped then CVal.neutral (.letVal x tv) List.nil else x).Below dep := by
       cases wrapped with
       | false => exact hxB
       | true => exact .neutral (.letVal hxB htvB) (fun _ hm => by cases hm)
