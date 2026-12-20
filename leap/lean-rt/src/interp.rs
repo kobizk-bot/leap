@@ -3349,11 +3349,27 @@ impl<H: Host> Rt<H> {
         r
     }
 
-    /// Call one-shot initializer `f`: when it runs interpreted from IR with no cached code yet, execute its
-    /// decoded/loaded `Prog` on the stack and drop it right away instead of leaking it permanently.
+    /// Call one-shot initializer `f`: dispatch compiled image/native initializers directly without
+    /// materializing `self.fns[f]` or allocating an `Entry` chunk, and when an initializer runs
+    /// interpreted from IR with no cached code yet, execute its decoded `Prog` on the stack and drop it.
     fn call_oneshot_init(&mut self, f: u32, args: &[u64]) -> R<u64> {
         #[cfg(not(feature = "rc-check"))]
         if !self.trace && self.profile.is_none() && self.learning.is_none() {
+            if !args.is_empty() && self.fns.quick_is_pure_ir(f as usize) == Some(true) {
+                let native = self.fns.quick_native(f as usize).or_else(|| {
+                    self.resolve_image_native(f)
+                        .filter(|&(_, has_params)| has_params)
+                        .map(|(n, _)| n)
+                });
+                if let Some(n) = native {
+                    let metered = self.meter_switch(1);
+                    let base = self.frames.len();
+                    let r = self.call_native(n, args);
+                    self.unwind_frames(base, r.is_err());
+                    self.meter_switch(metered);
+                    return r;
+                }
+            }
             let fun = &self.fns[f as usize];
             if matches!(fun.kind, Kind::Ir)
                 && fun.code.is_none()
