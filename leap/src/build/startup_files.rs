@@ -19,11 +19,14 @@
 //! recording its own full project list at the end of startup).
 //!
 //! A build reads its list's ranges at its start, in pieces of up to 8 MiB on parallel threads (all joined before
-//! returning, never left running across `fork`), before it maps any of them. When a valid project list is used it is
-//! kept as it is. A list it cannot read whole, or with a listed file that is gone, is no longer a regular file, or has
-//! another size, device or inode (leap replaces its files by renaming a new one into place), it does not use. Reading
-//! only fills the page cache, so a list costs reads and never changes what the build does. A list no build has used
-//! for [`KEEP`] is removed.
+//! returning, never left running across `fork`), before it maps any of them. Before launching the parallel readers for
+//! a large list, it probes one 4 KiB page from each piece; if every probed page returns within [`WARM_PROBE_LIMIT`]
+//! the working set is already resident in the OS page cache and the redundant `read_at` copies are skipped, while the
+//! first slow page stops probing and starts the full parallel read. When a valid project list is used it is kept as it
+//! is. A list it cannot read whole, or with a listed file that is gone, is no longer a regular file, or has another
+//! size, device or inode (leap replaces its files by renaming a new one into place), it does not use. Reading only
+//! fills the page cache, so a list costs reads and never changes what the build does. A list no build has used for
+//! [`KEEP`] is removed.
 
 #![forbid(unsafe_code)]
 
@@ -48,15 +51,9 @@ const READ_THREADS: usize = 16;
 /// Minimum total prefetch bytes before probing for an already-warm page cache.
 const WARM_PROBE_MIN_TOTAL: u64 = 1 << 20;
 
-/// Per-file byte threshold for sampling both start and end pages during the warm page-cache probe.
-const WARM_PROBE_LARGE_FILE: u64 = 1 << 20;
-
 /// Single-page `read_at` latency bound: warm DRAM page cache reads take ~0.3–5 µs, while cold disk/NVMe
 /// reads take ~100–2,000 µs. Any probe at or above this limit falls back to full parallel prefetch.
 const WARM_PROBE_LIMIT: std::time::Duration = std::time::Duration::from_micros(25);
-
-/// Maximum number of 4 KiB pages probed before concluding the startup working set is already warm.
-const WARM_PROBE_MAX: usize = 16;
 
 /// Bit 63 of a Linux `/proc/PID/pagemap` entry: the page is present in this process's page tables.
 const PAGEMAP_PRESENT: u64 = 1 << 63;
@@ -493,67 +490,21 @@ fn read_with_stop(
     }
 }
 
-/// Select up to [`WARM_PROBE_MAX`] spread-out 4 KiB `(file_idx, offset, len)` probes covering the start,
-/// middle, and tail of the largest (`>= 1 MiB`) files (sorted by descending listed bytes) plus the first,
-/// middle, and last pieces overall.
+/// Select one 4 KiB `(file_idx, offset, len)` probe for every non-empty piece (each piece is at most
+/// [`PIECE`] = 8 MiB), preserving piece order so consecutive pieces of the same file reuse one open fd.
 fn warm_probe_targets(pieces: &[(usize, u64, u64)]) -> Vec<(usize, u64, usize)> {
-    fn push_unique(targets: &mut Vec<(usize, u64, usize)>, file_idx: usize, offset: u64, len: u64) {
-        let want = len.min(4096) as usize;
-        if want == 0 || targets.len() >= WARM_PROBE_MAX {
-            return;
-        }
-        if !targets.iter().any(|&(f, o, _)| f == file_idx && o == offset) {
-            targets.push((file_idx, offset, want));
-        }
-    }
-
-    // Pieces are emitted per file in `pieces()`. Summarize each file's span and sort largest-first so
-    // the dominant files (region packs, native library, snapshots) are always sampled regardless of path order.
-    let mut large_files: Vec<(u64, usize, usize, usize)> = Vec::new();
-    let mut idx = 0;
-    while idx < pieces.len() {
-        let start = idx;
-        let file_idx = pieces[idx].0;
-        let mut total = 0u64;
-        while idx < pieces.len() && pieces[idx].0 == file_idx {
-            total = total.saturating_add(pieces[idx].2);
-            idx += 1;
-        }
-        if total >= WARM_PROBE_LARGE_FILE {
-            large_files.push((total, file_idx, start, idx));
-        }
-    }
-    large_files.sort_unstable_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-
-    let mut targets: Vec<(usize, u64, usize)> = Vec::new();
-    for &(_, file_idx, start, end) in &large_files {
-        if targets.len() >= WARM_PROBE_MAX {
-            break;
-        }
-        let first = pieces[start];
-        let mid = pieces[start + (end - start) / 2];
-        let last = pieces[end - 1];
-        push_unique(&mut targets, file_idx, first.1, first.2);
-        let mid_end = mid.1.saturating_add(mid.2);
-        let mid_at = mid.1.saturating_add(mid.2 / 2) & !4095u64;
-        let mid_at = mid_at.clamp(mid.1, mid_end.saturating_sub(1).max(mid.1));
-        push_unique(&mut targets, file_idx, mid_at, mid_end.saturating_sub(mid_at));
-        let tail_end = last.1.saturating_add(last.2);
-        let tail_at = tail_end.saturating_sub(4096).max(last.1);
-        push_unique(&mut targets, file_idx, tail_at, tail_end.saturating_sub(tail_at));
-    }
-
-    for &pos in &[0, pieces.len() / 2, pieces.len().saturating_sub(1)] {
-        if let Some(&(file_idx, at, n)) = pieces.get(pos) {
-            push_unique(&mut targets, file_idx, at, n);
-        }
-    }
-    targets
+    pieces
+        .iter()
+        .filter_map(|&(file_idx, at, n)| {
+            let want = n.min(4096) as usize;
+            (want > 0).then_some((file_idx, at, want))
+        })
+        .collect()
 }
 
-/// Probe a small spread of 4 KiB pages across `pieces` to detect when the startup working set is already
-/// resident in the OS page cache. Fails fast on the first slow page so cold runs immediately launch the
-/// parallel `read_at` workers without measurable delay.
+/// Probe one 4 KiB page in every piece of `pieces` to detect when the startup working set is already
+/// resident in the OS page cache. Fails fast on the first slow page so cold or partly cold runs
+/// immediately launch the parallel `read_at` workers without measurable delay.
 fn looks_warm(
     files: &[Listed],
     pieces: &[(usize, u64, u64)],
@@ -1067,26 +1018,26 @@ mod tests {
     }
 
     #[test]
-    fn warm_probe_targets_samples_large_file_ends_and_caps_count() {
-        // Two large files (>= 1 MiB) and one small file; large files get start+tail probes.
+    fn warm_probe_targets_covers_every_piece_without_cap() {
         let pieces = vec![
             (0, 0, 1 << 20),
             (0, 1 << 20, 1 << 20),
-            (1, 0, 8192),
+            (1, 0, 2048),
             (2, 4096, 2 << 20),
+            (3, 0, 0),
         ];
-        let targets = warm_probe_targets(&pieces);
-        assert!(targets.contains(&(0, 0, 4096)));
-        assert!(targets.contains(&(0, (2 << 20) - 4096, 4096)));
-        assert!(targets.contains(&(2, 4096, 4096)));
-        assert!(targets.contains(&(2, 4096 + (2 << 20) - 4096, 4096)));
-        assert!(targets.len() <= WARM_PROBE_MAX);
+        assert_eq!(
+            warm_probe_targets(&pieces),
+            vec![(0, 0, 4096), (0, 1 << 20, 4096), (1, 0, 2048), (2, 4096, 4096)]
+        );
 
-        // Many large files are bounded by WARM_PROBE_MAX and prioritized largest-first.
-        let mut many: Vec<(usize, u64, u64)> = (0..30).map(|i| (i, 0, 2 << 20)).collect();
-        many.push((30, 0, 64 << 20));
+        // Many files and pieces are all covered without any cap, so a cold project snapshot after
+        // warm toolchain files is always probed.
+        let mut many: Vec<(usize, u64, u64)> = (0..40).map(|i| (i, 0, 2 << 20)).collect();
+        many.push((40, 8192, 512));
         let many_targets = warm_probe_targets(&many);
-        assert_eq!(many_targets.len(), WARM_PROBE_MAX);
-        assert_eq!(many_targets[0].0, 30);
+        assert_eq!(many_targets.len(), 41);
+        assert_eq!(many_targets[0], (0, 0, 4096));
+        assert_eq!(many_targets[40], (40, 8192, 512));
     }
 }
