@@ -800,7 +800,10 @@ impl<T: Copy> Segment<T> {
         }
     }
 
-    #[inline]
+    // A reader resolves a store ID against two immutable ranges and
+    // two private ones. Keep that selection out of the owner's inlined
+    // expression and property loads.
+    #[inline(never)]
     fn read<'a>(&'a self, own: &'a Slab<T>, index: usize) -> &'a T {
         if let Some(item) = self.get(index) {
             item
@@ -1524,7 +1527,7 @@ impl Exprs {
         {
             return Some(Expr(self.private_persist_start + idx));
         }
-        let slot = match self.pindex.borrow().runs.find_or_slot(h, &n, self.nodes.persisted()) {
+        let slot = match self.pindex.get_mut().runs.find_or_slot_app(h, f.0, a.0, self.nodes.persisted()) {
             Ok(idx) => return Some(Expr(self.private_persist_start + idx)),
             Err(slot) => slot,
         };
@@ -1538,7 +1541,7 @@ impl Exprs {
         let idx = plen as u32;
         self.nodes.persist(StoredNode { tag: T_APP as u16, a: f.0, b: a.0, c: head.0, d: k + 1 });
         self.properties.persist(properties);
-        self.pindex.borrow_mut().insert(slot, h, idx, self.nodes.persisted());
+        self.pindex.get_mut().insert(slot, h, idx, self.nodes.persisted());
         Some(Expr(self.private_persist_start + idx))
     }
 
@@ -1678,7 +1681,7 @@ impl Exprs {
                             self.note_persisted_use((self.private_persist_start - persist_start + idx) as usize);
                             return Expr(self.private_persist_start + idx);
                         }
-                        let probe = self.pindex.borrow().runs.find_or_slot_app(h, f.0, a.0, persisted);
+                        let probe = self.pindex.get_mut().runs.find_or_slot_app(h, f.0, a.0, persisted);
                         match probe {
                             Ok(idx) => {
                                 self.note_persisted_use((self.private_persist_start - persist_start + idx) as usize);
@@ -1687,7 +1690,7 @@ impl Exprs {
                             Err(slot) => slot,
                         }
                     } else {
-                        self.pindex.borrow().runs.open.table.home(h)
+                        self.pindex.get_mut().runs.open.table.home(h)
                     };
                     if !self.app_table_exact && self.local_has_closed
                         && let Ok(idx) = self.local.find_app(h, f.0, a.0, self.nodes.local())
@@ -1730,7 +1733,7 @@ impl Exprs {
                             self.note_persisted_use((self.private_persist_start - persist_start + idx) as usize);
                             return Expr(self.private_persist_start + idx);
                         }
-                        let probe = self.pindex.borrow().runs.find_or_slot(h, &n, persisted);
+                        let probe = self.pindex.get_mut().runs.find_or_slot(h, &n, persisted);
                         match probe {
                             Ok(idx) => {
                                 self.note_persisted_use((self.private_persist_start - persist_start + idx) as usize);
@@ -1739,7 +1742,7 @@ impl Exprs {
                             Err(slot) => slot,
                         }
                     } else {
-                        self.pindex.borrow().runs.open.table.home(h)
+                        self.pindex.get_mut().runs.open.table.home(h)
                     };
                     if self.local_has_closed
                         && let Ok(idx) = self.local.find(h, &n, self.nodes.local())
@@ -1807,7 +1810,7 @@ impl Exprs {
                 let idx = plen as u32;
                 self.nodes.persist(StoredNode { tag: T_APP as u16, a: f.0, b: a.0, c: head.0, d: k + 1 });
                 self.properties.persist(properties);
-                self.pindex.borrow_mut().insert(slot, h, idx, self.nodes.persisted());
+                self.pindex.get_mut().insert(slot, h, idx, self.nodes.persisted());
                 let e = Expr(self.private_persist_start + idx);
                 self.note_persisted_by_declaration(e);
                 e
@@ -1843,7 +1846,7 @@ impl Exprs {
                 let idx = plen as u32;
                 self.nodes.persist(StoredNode::pack(self.cache_spine(n)));
                 self.properties.persist(properties);
-                self.pindex.borrow_mut().insert(slot, h, idx, self.nodes.persisted());
+                self.pindex.get_mut().insert(slot, h, idx, self.nodes.persisted());
                 let e = Expr(self.private_persist_start + idx);
                 self.note_persisted_by_declaration(e);
                 e
@@ -1921,7 +1924,7 @@ impl Exprs {
         {
             return Some(Expr(self.private_persist_start + idx));
         }
-        let slot = match self.pindex.borrow().runs.find_or_slot(h, &n, self.nodes.persisted()) {
+        let slot = match self.pindex.get_mut().runs.find_or_slot(h, &n, self.nodes.persisted()) {
             Ok(idx) => return Some(Expr(self.private_persist_start + idx)),
             Err(slot) => slot,
         };
@@ -1933,7 +1936,7 @@ impl Exprs {
         let idx = plen as u32;
         self.nodes.persist(StoredNode::pack(self.cache_spine(n)));
         self.properties.persist(properties);
-        self.pindex.borrow_mut().insert(slot, h, idx, self.nodes.persisted());
+        self.pindex.get_mut().insert(slot, h, idx, self.nodes.persisted());
         let e = Expr(self.private_persist_start + idx);
         // A local copy may sit in the front cache: from now on interning finds the persisted one.
         if n.tag == T_APP {
@@ -2020,12 +2023,12 @@ impl Exprs {
     #[inline]
     fn persisted_find_mut(&mut self, h: u32, n: &Node) -> Option<u32> {
         let persisted = self.nodes.persisted();
-        self.zygote_index.as_ref().and_then(|z| z.find(h, n, persisted)).or_else(|| self.pindex.borrow().runs.find(h, n, persisted))
+        self.zygote_index.as_ref().and_then(|z| z.find(h, n, persisted)).or_else(|| self.pindex.get_mut().runs.find(h, n, persisted))
     }
     #[inline]
     fn persisted_find_app_mut(&mut self, h: u32, f: u32, a: u32) -> Option<u32> {
         let persisted = self.nodes.persisted();
-        self.zygote_index.as_ref().and_then(|z| z.find_app(h, f, a, persisted)).or_else(|| self.pindex.borrow().runs.find_app(h, f, a, persisted))
+        self.zygote_index.as_ref().and_then(|z| z.find_app(h, f, a, persisted)).or_else(|| self.pindex.get_mut().runs.find_app(h, f, a, persisted))
     }
     /// In a lane just forked from the zygote: the persisted index becomes a read-only layer under a fresh one for the
     /// terms the lane persists, so that the lane's interning writes no page of the zygote's index.

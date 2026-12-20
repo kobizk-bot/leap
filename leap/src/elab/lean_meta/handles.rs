@@ -236,11 +236,7 @@ impl TermFront {
 /// (or a persistent Lean `Expr`, whose refcount is never modified). Using a bucket index avoids taking a second
 /// reference on converted objects, so the conversion memo holds at most one reference per converted term.
 enum ConvRev {
-    Held(usize),
-    Volatile(usize),
-    Fvar(usize),
-    FvarAlt(usize),
-    Mixed(usize),
+    Conversion { deps: u8, slot: usize },
     AlphaShared(usize),
     Persistent(Obj<lean_rt::views::Expr>),
 }
@@ -284,11 +280,9 @@ pub struct Handles {
     /// keeping pure and unaffected conversions intact.
     conv: FxHashMap<usize, (Expr, u8)>,
     conv_rev: FxHashMap<Expr, ConvRev>,
-    conv_held: Vec<Obj>,
-    conv_volatile: Vec<Obj>,
-    conv_fvar: Vec<Obj>,
-    conv_fvar_alt: Vec<Obj>,
-    conv_mixed: Vec<(Obj, u8)>,
+    /// One bucket for each combination of variable dependencies. A
+    /// context switch visits only the objects whose bindings it changes.
+    conversions: [Vec<Obj>; CONV_BUCKETS],
     /// Dependency bits reached by the conversion currently walking.
     conv_deps: u8,
     /// Live memo roots after the last sweep; doubling bounds the cost of scanning a live DAG.
@@ -410,7 +404,7 @@ impl Handles {
         self.context_swap_gen = next_alts_generation();
         other.context_swap_gen = next_alts_generation();
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut other.$f);)* } }
-        fields!(conv, conv_rev, conv_held, conv_volatile, conv_fvar, conv_fvar_alt, conv_mixed, conv_collected, alpha_shared, mvar_name, lmvar_name, generated_mvar_gen, metavariable_names, named_levels,
+        fields!(conv, conv_rev, conversions, conv_collected, alpha_shared, mvar_name, lmvar_name, generated_mvar_gen, metavariable_names, named_levels,
             rebound_names, level_seen, scoped_aliases);
     }
     pub(super) fn context_swap_gen(&self) -> u64 { self.context_swap_gen }
@@ -549,11 +543,7 @@ impl Handles {
         self.release_conversions();
         crate::shared::clear_map(&mut self.conv);
         crate::shared::clear_map(&mut self.conv_rev);
-        crate::shared::clear_vec(&mut self.conv_held);
-        crate::shared::clear_vec(&mut self.conv_volatile);
-        crate::shared::clear_vec(&mut self.conv_fvar);
-        crate::shared::clear_vec(&mut self.conv_fvar_alt);
-        crate::shared::clear_vec(&mut self.conv_mixed);
+        for bucket in &mut self.conversions { crate::shared::clear_vec(bucket); }
         // A dead handle's fields go once nothing else holds it: native code asks the host, which reports it dead.
         // Drain in reverse creation order so parents release their child handles first, then settle any remaining
         // intra-declaration parent->child chains before retaining genuinely escaped handles in `self.retired`.
@@ -624,6 +614,7 @@ pub(super) const LOCAL: usize = 1 << 40;
 const CONV_MVAR: u8 = 1;
 const CONV_FVAR: u8 = 2;
 const CONV_FVAR_ALT: u8 = 4;
+const CONV_BUCKETS: usize = (CONV_MVAR | CONV_FVAR | CONV_FVAR_ALT) as usize + 1;
 
 impl Handles {
     /// The engine's variable `x` for Lean's free variable ID `id` from now on. Converted terms that mention `id` stand
@@ -633,13 +624,10 @@ impl Handles {
         let old = self.fvar_of.insert(id, x);
         if old != Some(x) {
             self.fvar_map_gen = next_alts_generation();
-        self.context_swap_gen = next_alts_generation();
+            self.context_swap_gen = next_alts_generation();
             if old.is_some() {
-                if is_alt {
-                    self.release_fvar_alt_conversions();
-                } else {
-                    self.release_fvar_conversions();
-                }
+                let _meter = super::meters::enter(super::meters::Kind::Terms);
+                self.forget_bindings(if is_alt { CONV_FVAR_ALT } else { CONV_FVAR | CONV_FVAR_ALT });
             }
         }
         old
@@ -692,17 +680,13 @@ impl Handles {
 
     #[inline]
     fn conv_tracked_len(&self) -> usize {
-        self.conv_held.len() + self.conv_volatile.len() + self.conv_fvar.len() + self.conv_fvar_alt.len() + self.conv_mixed.len()
+        self.conversions.iter().map(Vec::len).sum()
     }
 
     /// Forget the converted objects and the alpha-shared forms of handles, releasing them.
     pub fn release_conversions(&mut self) {
         let _meter = super::meters::enter(super::meters::Kind::Terms);
-        self.conv_held.clear();
-        self.conv_volatile.clear();
-        self.conv_fvar.clear();
-        self.conv_fvar_alt.clear();
-        self.conv_mixed.clear();
+        for bucket in &mut self.conversions { bucket.clear(); }
         self.conv.clear();
         self.conv_rev.clear();
         self.conv_collected = 0;
@@ -713,15 +697,20 @@ impl Handles {
     /// handles, releasing them.
     pub(super) fn release_volatile_conversions(&mut self) {
         let _meter = super::meters::enter(super::meters::Kind::Terms);
-        for o in self.conv_volatile.drain(..) {
-            self.conv.remove(&o.borrow().addr());
-        }
-        for (o, _) in self.conv_mixed.drain(..) {
-            self.conv.remove(&o.borrow().addr());
+        self.forget_bindings(CONV_MVAR);
+        self.alpha_shared.clear();
+    }
+
+    /// Keep a conversion while every binding it observed is still valid.
+    #[inline]
+    fn forget_bindings(&mut self, changed: u8) {
+        for (deps, bucket) in self.conversions.iter_mut().enumerate() {
+            if deps as u8 & changed != 0 {
+                for o in bucket.drain(..) { self.conv.remove(&o.borrow().addr()); }
+            }
         }
         self.conv_rev.clear();
         self.conv_collected = self.conv_collected.min(self.conv_tracked_len());
-        self.alpha_shared.clear();
     }
 
     /// The most recent shared Lean `Expr` converted to native store term `e` (or its alpha-shared form),
@@ -731,50 +720,12 @@ impl Handles {
             return None;
         }
         match self.conv_rev.get(&e)? {
-            ConvRev::Held(i) => self.conv_held.get(*i)?.borrow().downcast().ok().map(|r| r.to_owned()),
-            ConvRev::Volatile(i) => self.conv_volatile.get(*i)?.borrow().downcast().ok().map(|r| r.to_owned()),
-            ConvRev::Fvar(i) => self.conv_fvar.get(*i)?.borrow().downcast().ok().map(|r| r.to_owned()),
-            ConvRev::FvarAlt(i) => self.conv_fvar_alt.get(*i)?.borrow().downcast().ok().map(|r| r.to_owned()),
-            ConvRev::Mixed(i) => self.conv_mixed.get(*i)?.0.borrow().downcast().ok().map(|r| r.to_owned()),
+            ConvRev::Conversion { deps, slot } => self.conversions[*deps as usize].get(*slot)?.borrow().downcast().ok().map(|r| r.to_owned()),
             ConvRev::AlphaShared(addr) => self.alpha_shared.get(addr).map(|(_, form)| form.clone()),
             ConvRev::Persistent(form) => Some(form.clone()),
         }
     }
 
-    /// Forget conversions that depend on a free variable in `fvar_alts`, keeping pure, non-alt fvar, and mvar-only entries.
-    fn release_fvar_alt_conversions(&mut self) {
-        let _meter = super::meters::enter(super::meters::Kind::Terms);
-        for o in self.conv_fvar_alt.drain(..) {
-            self.conv.remove(&o.borrow().addr());
-        }
-        let conv = &mut self.conv;
-        self.conv_mixed.retain(|(o, deps)| {
-            if *deps & CONV_FVAR_ALT != 0 {
-                conv.remove(&o.borrow().addr());
-                false
-            } else {
-                true
-            }
-        });
-        self.conv_rev.clear();
-        self.conv_collected = self.conv_collected.min(self.conv_tracked_len());
-    }
-
-    /// Forget conversions that depend on any free variable binding, keeping pure and mvar-only entries.
-    fn release_fvar_conversions(&mut self) {
-        let _meter = super::meters::enter(super::meters::Kind::Terms);
-        for o in self.conv_fvar.drain(..) {
-            self.conv.remove(&o.borrow().addr());
-        }
-        for o in self.conv_fvar_alt.drain(..) {
-            self.conv.remove(&o.borrow().addr());
-        }
-        for (o, _) in self.conv_mixed.drain(..) {
-            self.conv.remove(&o.borrow().addr());
-        }
-        self.conv_rev.clear();
-        self.conv_collected = self.conv_collected.min(self.conv_tracked_len());
-    }
     /// The alpha-shared form recorded for term handle `handle`.
     pub(super) fn alpha_shared<T>(&self, handle: Ref<'_, T>) -> Option<Ref<'_, lean_rt::views::Expr>> {
         self.alpha_shared.get(&handle.addr()).map(|(_, form)| form.borrow())
@@ -791,35 +742,21 @@ impl Handles {
     /// exposes children owned only by the memo, without traversing or rebuilding a live expression graph.
     fn collect_conversions(&mut self) {
         self.conv_rev.clear();
-        // Sweep dependency buckets from most dependent to pure so parents release children before children are checked.
         let before = self.conv_tracked_len();
-        let conv = &mut self.conv;
-        let mut kept_mixed = Vec::with_capacity(self.conv_mixed.len());
-        for (o, deps) in std::mem::take(&mut self.conv_mixed).into_iter().rev() {
-            if o.borrow().is_sole_reference() {
-                conv.remove(&o.borrow().addr());
-            } else {
-                kept_mixed.push((o, deps));
-            }
-        }
-        kept_mixed.reverse();
-        self.conv_mixed = kept_mixed;
-        let mut sweep = |held: Vec<Obj>| {
-            let mut kept = Vec::with_capacity(held.len());
-            for o in held.into_iter().rev() {
+        // Each parent's mask contains every bit in its children. Descending
+        // mask order, then reverse insertion order, releases parents first.
+        for bucket in self.conversions.iter_mut().rev() {
+            let mut kept = Vec::with_capacity(bucket.len());
+            for o in std::mem::take(bucket).into_iter().rev() {
                 if o.borrow().is_sole_reference() {
-                    conv.remove(&o.borrow().addr());
+                    self.conv.remove(&o.borrow().addr());
                 } else {
                     kept.push(o);
                 }
             }
             kept.reverse();
-            kept
-        };
-        self.conv_fvar_alt = sweep(std::mem::take(&mut self.conv_fvar_alt));
-        self.conv_fvar = sweep(std::mem::take(&mut self.conv_fvar));
-        self.conv_volatile = sweep(std::mem::take(&mut self.conv_volatile));
-        self.conv_held = sweep(std::mem::take(&mut self.conv_held));
+            *bucket = kept;
+        }
         self.conv_collected = self.conv_tracked_len();
         self.conv_reclaimed += before - self.conv_collected;
     }
@@ -2734,30 +2671,13 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
     let deps = h.hs.conv_deps;
     h.hs.conv_deps = outer | deps;
     if shared {
-        let rev = if deps == 0 {
-            if !o.is_persistent() {
-                let idx = h.hs.conv_held.len();
-                h.hs.conv_held.push(o.to_owned());
-                Some(ConvRev::Held(idx))
-            } else {
-                o.downcast::<lean_rt::views::Expr>().ok().map(|typed| ConvRev::Persistent(typed.to_owned()))
-            }
-        } else if deps == CONV_MVAR {
-            let idx = h.hs.conv_volatile.len();
-            h.hs.conv_volatile.push(o.to_owned());
-            Some(ConvRev::Volatile(idx))
-        } else if deps == CONV_FVAR {
-            let idx = h.hs.conv_fvar.len();
-            h.hs.conv_fvar.push(o.to_owned());
-            Some(ConvRev::Fvar(idx))
-        } else if deps & CONV_MVAR == 0 {
-            let idx = h.hs.conv_fvar_alt.len();
-            h.hs.conv_fvar_alt.push(o.to_owned());
-            Some(ConvRev::FvarAlt(idx))
+        let rev = if deps == 0 && o.is_persistent() {
+            o.downcast::<lean_rt::views::Expr>().ok().map(|typed| ConvRev::Persistent(typed.to_owned()))
         } else {
-            let idx = h.hs.conv_mixed.len();
-            h.hs.conv_mixed.push((o.to_owned(), deps));
-            Some(ConvRev::Mixed(idx))
+            let bucket = &mut h.hs.conversions[deps as usize];
+            let slot = bucket.len();
+            bucket.push(o.to_owned());
+            Some(ConvRev::Conversion { deps, slot })
         };
         h.hs.conv.insert(o.addr(), (e, deps));
         if h.hs.fvar_alts.is_empty() && let Some(rev) = rev && o.downcast::<lean_rt::views::Expr>().is_ok() {
@@ -3298,17 +3218,17 @@ mod tests {
         let [leaf_at, dead_at, live_at] = [&leaf, &dead, &live].map(|o| o.borrow().addr());
         for (i, o) in [leaf, dead, live.clone()].into_iter().enumerate() {
             h.conv.insert(o.borrow().addr(), (Expr(i as u32), 0));
-            h.conv_held.push(o);
+            h.conversions[0].push(o);
         }
         h.collect_conversions();
-        assert_eq!(h.conv_held.iter().map(|o| o.borrow().addr()).collect::<Vec<_>>(), vec![leaf_at, live_at]);
+        assert_eq!(h.conversions[0].iter().map(|o| o.borrow().addr()).collect::<Vec<_>>(), vec![leaf_at, live_at]);
         assert!(!h.conv.contains_key(&dead_at));
-        assert_eq!(h.conv_held[0].borrow().ref_count(), 2);
+        assert_eq!(h.conversions[0][0].borrow().ref_count(), 2);
         assert_eq!(live.borrow().ref_count(), 2);
         drop(live);
         h.collect_conversions();
         assert!(h.conv.is_empty());
-        assert!(h.conv_held.is_empty());
+        assert!(h.conversions[0].is_empty());
         assert_eq!(h.conv_collected, 0);
     }
 
@@ -3345,15 +3265,14 @@ mod tests {
                 assert_eq!(to_expr(h, root.borrow()).unwrap(), expected);
                 drop((root, shared));
                 h.hs.release_conversions();
-                assert!(h.hs.conv.is_empty() && h.hs.conv_held.is_empty() && h.hs.conv_volatile.is_empty());
+                assert!(h.hs.conv.is_empty() && h.hs.conversions[0].is_empty() && h.hs.conversions[CONV_MVAR as usize].is_empty());
                 h.hs.end_declaration();
             });
         }).unwrap().join().unwrap();
     }
 
-    /// A restore of the metavariable names' bindings drops the conversions of `conv_volatile`, persistent objects'
-    /// too, and releases them; a restore to the same bindings keeps them. A task switch drops every conversion,
-    /// whether or not the task's bindings differ.
+    /// Restoring different metavariable bindings also drops dependent conversions
+    /// of persistent objects. A task switch drops every conversion.
     #[test]
     fn restores_drop_volatile_conversions_and_task_switches_drop_all() {
         let mut h = Handles::default();
@@ -3367,10 +3286,10 @@ mod tests {
         let at = |o: &Obj| o.borrow().addr();
         let convert = |h: &mut Handles| {
             h.conv.insert(at(&stable), (Expr(0), 0));
-            h.conv_held.push(stable.clone());
+            h.conversions[0].push(stable.clone());
             for (i, o) in [&volatile, &persistent].into_iter().enumerate() {
                 h.conv.insert(at(o), (Expr(1 + i as u32), CONV_MVAR));
-                h.conv_volatile.push(o.clone());
+                h.conversions[CONV_MVAR as usize].push(o.clone());
             }
         };
         convert(&mut h);
@@ -3380,18 +3299,18 @@ mod tests {
         h.rename_to(&saved);
         assert_eq!(h.retired_mvar(first_name.borrow()), Some(1));
         assert_eq!(h.conv.keys().copied().collect::<Vec<_>>(), vec![at(&stable)]);
-        assert!(h.conv_volatile.is_empty());
+        assert!(h.conversions[CONV_MVAR as usize].is_empty());
         assert_eq!(volatile.borrow().ref_count(), 1);
 
         let mut task = h.fork_task_bindings();
         h.exchange_task_bindings(&mut task);
-        assert!(h.conv.is_empty() && h.conv_held.is_empty());
+        assert!(h.conv.is_empty() && h.conversions[0].is_empty());
         let second = NameKey::of(name("taskMVarId").borrow());
         h.mvar_name.insert(2, second.clone());
         h.bind_lean_mvar(second, 2, false);
         convert(&mut h);
         h.exchange_task_bindings(&mut task);
-        assert!(h.conv.is_empty() && h.conv_held.is_empty() && h.conv_volatile.is_empty());
+        assert!(h.conv.is_empty() && h.conversions[0].is_empty() && h.conversions[CONV_MVAR as usize].is_empty());
         assert_eq!(stable.borrow().ref_count(), 1);
     }
 
@@ -3405,37 +3324,32 @@ mod tests {
         h.add_fvar_alt(alt_key.clone(), 1, 2);
         h.map_fvar(plain_key.clone(), 3);
 
-        let [pure_o, mvar_o, fvar_o, alt_o, mixed_plain, mixed_alt] =
-            [0, 1, 2, 3, 4, 5].map(|i| Obj::ctor(tags::BVAR as u8, [Obj::scalar(i)], 8));
-        let at = |o: &Obj| o.borrow().addr();
-        h.conv.insert(at(&pure_o), (Expr(0), 0));
-        h.conv_held.push(pure_o.clone());
-        h.conv.insert(at(&mvar_o), (Expr(1), CONV_MVAR));
-        h.conv_volatile.push(mvar_o.clone());
-        h.conv.insert(at(&fvar_o), (Expr(2), CONV_FVAR));
-        h.conv_fvar.push(fvar_o.clone());
-        h.conv.insert(at(&alt_o), (Expr(3), CONV_FVAR_ALT));
-        h.conv_fvar_alt.push(alt_o.clone());
-        h.conv.insert(at(&mixed_plain), (Expr(4), CONV_MVAR | CONV_FVAR));
-        h.conv_mixed.push((mixed_plain.clone(), CONV_MVAR | CONV_FVAR));
-        h.conv.insert(at(&mixed_alt), (Expr(5), CONV_MVAR | CONV_FVAR_ALT));
-        h.conv_mixed.push((mixed_alt.clone(), CONV_MVAR | CONV_FVAR_ALT));
-
-        // Switching an existing alt fvar drops only CONV_FVAR_ALT entries.
-        h.map_fvar(alt_key.clone(), 1);
-        assert!(h.conv.contains_key(&at(&pure_o)));
-        assert!(h.conv.contains_key(&at(&mvar_o)));
-        assert!(h.conv.contains_key(&at(&fvar_o)));
-        assert!(h.conv.contains_key(&at(&mixed_plain)));
-        assert!(!h.conv.contains_key(&at(&alt_o)));
-        assert!(!h.conv.contains_key(&at(&mixed_alt)));
-
-        // Rebinding a previously non-alt fvar drops CONV_FVAR and mixed entries, keeping pure and mvar-only.
+        let objects: [_; CONV_BUCKETS] =
+            std::array::from_fn(|i| Obj::ctor(tags::BVAR as u8, [Obj::scalar(i)], 8));
+        let check = |h: &Handles, invalidated: u8| {
+            for (i, o) in objects.iter().enumerate() {
+                let kept = i as u8 & invalidated == 0;
+                assert_eq!(h.conv.contains_key(&o.borrow().addr()), kept, "dependencies {i}");
+                assert_eq!(o.borrow().ref_count(), if kept { 2 } else { 1 });
+            }
+        };
+        let populate = |h: &mut Handles| {
+            for (i, o) in objects.iter().enumerate() {
+                h.conv.insert(o.borrow().addr(), (Expr(i as u32), i as u8));
+                h.conversions[i].push(o.clone());
+            }
+        };
+        populate(&mut h);
+        h.map_fvar(alt_key.clone(), 2);
+        check(&h, 0);
+        h.map_fvar(alt_key, 1);
+        check(&h, CONV_FVAR_ALT);
         h.map_fvar(plain_key, 4);
-        assert!(h.conv.contains_key(&at(&pure_o)));
-        assert!(h.conv.contains_key(&at(&mvar_o)));
-        assert!(!h.conv.contains_key(&at(&fvar_o)));
-        assert!(!h.conv.contains_key(&at(&mixed_plain)));
+        check(&h, CONV_FVAR | CONV_FVAR_ALT);
+        h.release_conversions();
+        populate(&mut h);
+        h.release_volatile_conversions();
+        check(&h, CONV_MVAR);
     }
 
     #[test]
@@ -3448,8 +3362,8 @@ mod tests {
         let b_expr = Expr(20);
 
         outer.conv.insert(a.borrow().addr(), (a_expr, 0));
-        outer.conv_held.push(a.clone());
-        outer.conv_rev.insert(a_expr, ConvRev::Held(0));
+        outer.conversions[0].push(a.clone());
+        outer.conv_rev.insert(a_expr, ConvRev::Conversion { deps: 0, slot: 0 });
         assert_eq!(a.borrow().ref_count(), 2);
         assert!(outer.conv_rev_expr(a_expr).is_some_and(|o| o.borrow().addr() == a.borrow().addr()));
 
@@ -3457,8 +3371,8 @@ mod tests {
         outer.swap_metavariable_context(&mut inner);
         assert!(outer.conv_rev_expr(a_expr).is_none());
         outer.conv.insert(b.borrow().addr(), (b_expr, 0));
-        outer.conv_held.push(b.clone());
-        outer.conv_rev.insert(b_expr, ConvRev::Held(0));
+        outer.conversions[0].push(b.clone());
+        outer.conv_rev.insert(b_expr, ConvRev::Conversion { deps: 0, slot: 0 });
         assert!(outer.conv_rev_expr(a_expr).is_none());
         assert!(outer.conv_rev_expr(b_expr).is_some_and(|o| o.borrow().addr() == b.borrow().addr()));
 
@@ -3514,7 +3428,7 @@ mod tests {
                 let mut expected = vec![at(&leaf), at(&stable)];
                 expected.sort();
                 assert_eq!(kept, expected);
-                assert!(h.hs.conv_volatile.is_empty());
+                assert!(h.hs.conversions[CONV_MVAR as usize].is_empty());
                 assert_eq!(mvar.borrow().ref_count(), 3);
 
                 let after = to_expr(h, held.borrow()).unwrap();
