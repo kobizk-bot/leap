@@ -74,10 +74,10 @@ theorem word_bounds {key : U64} {limit : U32}
   rw [Nat.mod_eq_of_lt (by omega)] at hi
   exact ⟨hi, lo⟩
 
-theorem visited_filter {e x y eager owned visited entry mark e1 c s s1 s2 e2 c1 s3 s4 s5 e3 c2}
+theorem visited_filter {e x y eager owned visited entry unfolded mark e1 c s s1 s2 e2 c1 s3 s4 s5 e3 c2}
     {P : U64 → Prop} :
     ∀ iter acc out kept,
-    nbe.Engine.conv_inner_loop0_loop0 iter e x y eager owned visited entry mark acc e1 c s s1 s2
+    nbe.Engine.conv_inner_loop0_loop0 iter e x y eager owned visited entry unfolded mark acc e1 c s s1 s2
       e2 c1 s3 s4 s5 e3 c2 = ok (out, kept) →
     (∀ k ∈ acc.data.val, P k) →
     (∀ k ∈ iter.slice.val.drop iter.i, k.val / 2 ^ 32 < mark.val → k.val % 2 ^ 32 < mark.val → P k) →

@@ -37,6 +37,7 @@ paths.extend([
     "kernel/verification/aeneas/unused-opaque.tsv",
     f"{refinement}/scripts/check_external_templates.py",
 ])
+paths.extend(f"{refinement}/{p}" for p in ls("src/LeapRefinement/Host/Generated") if p.endswith(".lean"))
 outside = [p for p in paths if not any(p == e or p.startswith(e + "/") for e in entries)]
 if outside:
     raise SystemExit("checked inputs outside inputs.txt: " + ", ".join(outside))

@@ -42,6 +42,8 @@ fn module<'a>(
         imports,
         toolchain: TOOLCHAIN,
         partial_axioms: &[],
+        expose_all: true,
+        expose_private_of: &[],
     }
 }
 
@@ -1940,7 +1942,7 @@ fn root_axiom(input: &mut Input, text: &str, ty: Expr) -> (Name, Name, Result<()
 fn an_import_roots_input_declares_protected_spellings_under_copies() {
     let mut root = Input::new_root(NonZeroUsize::MIN);
     let cp = root.checkpoint().unwrap();
-    root.enter_root_view(0, "_leap_import_root_1", &[], &[]).unwrap();
+    root.enter_root_view(0, "_leap_import_root_1", &[], &[], true, &[]).unwrap();
     let one = root.t.succ(0);
     let sort = root.t.node(Node::Sort(one));
     let prop = root.t.node(Node::Sort(0));
@@ -1997,14 +1999,14 @@ fn an_import_roots_input_declares_only_in_its_view_and_never_at_a_protected_key(
     assert!(outside.unwrap_err().to_string().contains("only in its root's view"));
     assert!(root.enter_module(0, "_leap_import_root_1", &[]).unwrap_err().to_string().contains("enter_root_view"));
     let cp = root.checkpoint().unwrap();
-    root.enter_root_view(0, "_leap_import_root_1", &[], &[]).unwrap();
+    root.enter_root_view(0, "_leap_import_root_1", &[], &[], true, &[]).unwrap();
     let add = root.env.name("Nat.add");
     let exact = root.declare(Declaration::Axiom { signature: Signature { name: add, params: vec![], ty: prop }, unsafe_: false });
     let error = exact.unwrap_err().to_string();
     assert!(error.contains("does not declare 'Nat.add' at its exact name"), "{error}");
     root.rollback(cp).unwrap();
     let mut file = input();
-    assert!(file.enter_root_view(0, "Root", &[], &[]).unwrap_err().to_string().contains("only an import root's input"));
+    assert!(file.enter_root_view(0, "Root", &[], &[], true, &[]).unwrap_err().to_string().contains("only an import root's input"));
 }
 
 const ROOT_EXTRA: &str = r#"{"meta":{"format":{"version":"3.1.0"}}}
@@ -2034,7 +2036,7 @@ fn an_import_roots_input_replays_sections_at_their_names() {
         assert_eq!(root.import_module_artifact(module, &section.bytes, section.hash).unwrap(), Provenance::StockBootstrap);
     }
     let cp = root.checkpoint().unwrap();
-    root.enter_root_view(10, "_leap_import_root_1", &[1, 2], &[]).unwrap();
+    root.enter_root_view(10, "_leap_import_root_1", &[1, 2], &[], true, &[]).unwrap();
     for text in ["Nat", "Nat.zero", "Bool.true", "Eq", "Quot", "propext", "And", "Nat.add"] {
         let n = root.env.name_map()[text];
         assert_eq!(root.visible_constant(n), n, "{text}");
@@ -2075,11 +2077,11 @@ fn an_import_roots_input_publishes_nothing() {
 fn an_import_roots_view_is_never_committed() {
     let mut root = Input::new_root(NonZeroUsize::MIN);
     let cp = root.checkpoint().unwrap();
-    root.enter_root_view(0, "_leap_import_root_1", &[], &[]).unwrap();
+    root.enter_root_view(0, "_leap_import_root_1", &[], &[], true, &[]).unwrap();
     let error = root.commit_checkpoint(&cp).unwrap_err().to_string();
     assert!(error.contains("never committed"), "{error}");
     assert!(root.in_module());
-    assert!(root.enter_root_view(1, "_leap_import_root_2", &[], &[]).is_err());
+    assert!(root.enter_root_view(1, "_leap_import_root_2", &[], &[], true, &[]).is_err());
     root.rollback(cp).unwrap();
 }
 
@@ -2089,7 +2091,7 @@ fn an_import_roots_view_is_no_native_module() {
     let mut root = Input::new_root(NonZeroUsize::MIN);
     root.name_native_module(7, "Native").unwrap();
     let cp = root.checkpoint().unwrap();
-    let error = root.enter_root_view(7, "Native", &[], &[]).unwrap_err().to_string();
+    let error = root.enter_root_view(7, "Native", &[], &[], true, &[]).unwrap_err().to_string();
     assert!(error.contains("no native module's"), "{error}");
     root.rollback(cp).unwrap();
 }
@@ -2120,7 +2122,7 @@ fn an_import_roots_input_reads_no_export() {
 fn an_import_roots_inductive_blocks_are_copies() {
     let mut root = Input::new_root(NonZeroUsize::MIN);
     let cp = root.checkpoint().unwrap();
-    root.enter_root_view(0, "_leap_import_root_1", &[], &[]).unwrap();
+    root.enter_root_view(0, "_leap_import_root_1", &[], &[], true, &[]).unwrap();
     let one = root.t.succ(0);
     let sort = root.t.node(Node::Sort(one));
     let nat = root.env.name("Nat");
@@ -2185,7 +2187,7 @@ fn an_import_roots_inductive_blocks_are_copies() {
 fn a_rollback_inside_a_roots_view_forgets_its_copies() {
     let mut root = Input::new_root(NonZeroUsize::MIN);
     let cp = root.checkpoint().unwrap();
-    root.enter_root_view(0, "_leap_import_root_1", &[], &[]).unwrap();
+    root.enter_root_view(0, "_leap_import_root_1", &[], &[], true, &[]).unwrap();
     let one = root.t.succ(0);
     let sort = root.t.node(Node::Sort(one));
     let inner = root.checkpoint().unwrap();
@@ -2234,7 +2236,7 @@ fn an_import_roots_input_over_an_image_sees_its_imports_builtins() {
 
     let mut hidden = load_bootstrap_mapped_root(file.backing(|_| {}), &sections, TOOLCHAIN, NonZeroUsize::MIN).unwrap();
     let cp = hidden.checkpoint().unwrap();
-    hidden.enter_root_view(10, "_leap_import_root_1", &[], &[]).unwrap();
+    hidden.enter_root_view(10, "_leap_import_root_1", &[], &[], true, &[]).unwrap();
     let original = hidden.env.name_map()["Nat"];
     let one = hidden.t.succ(0);
     let sort = hidden.t.node(Node::Sort(one));
@@ -2249,7 +2251,7 @@ fn an_import_roots_input_over_an_image_sees_its_imports_builtins() {
 
     let mut seeing = load_bootstrap_mapped_root(file.backing(|_| {}), &sections, TOOLCHAIN, NonZeroUsize::MIN).unwrap();
     let cp = seeing.checkpoint().unwrap();
-    seeing.enter_root_view(10, "_leap_import_root_1", &[prelude_module.index], &[]).unwrap();
+    seeing.enter_root_view(10, "_leap_import_root_1", &[prelude_module.index], &[], true, &[]).unwrap();
     let nat = seeing.env.name_map()["Nat"];
     assert_eq!(seeing.visible_constant(nat), nat);
     assert_eq!(seeing.spelling("Nat"), Some(nat));
@@ -2426,7 +2428,7 @@ fn root_quotients(input: &mut Input, eq: Name) -> Result<[Name; 4]> {
 fn empty_root() -> (Input, crate::parse::Checkpoint) {
     let mut root = Input::new_root(NonZeroUsize::MIN);
     let cp = root.checkpoint().unwrap();
-    root.enter_root_view(0, "_leap_import_root_1", &[], &[]).unwrap();
+    root.enter_root_view(0, "_leap_import_root_1", &[], &[], true, &[]).unwrap();
     (root, cp)
 }
 
@@ -2619,7 +2621,7 @@ fn an_import_roots_quotients_rest_on_an_imported_eq() {
     root.name_native_module(m.index, m.name).unwrap();
     root.import_module_artifact(&m, &section.bytes, section.hash).unwrap();
     let cp = root.checkpoint().unwrap();
-    root.enter_root_view(10, "_leap_import_root_1", &[m.index], &[]).unwrap();
+    root.enter_root_view(10, "_leap_import_root_1", &[m.index], &[], true, &[]).unwrap();
     let eq = root.env.name_map()["Eq"];
     assert_eq!(root.visible_constant(eq), eq);
     let keys = root_quotients(&mut root, eq).unwrap();
@@ -2680,7 +2682,7 @@ fn quotients_of_two_packages_do_not_reduce_across() {
     write_bootstrap(&replay, &file.0, &sections, TOOLCHAIN).unwrap();
     let mut root = load_bootstrap_mapped_root(file.backing(|_| {}), &sections, TOOLCHAIN, NonZeroUsize::MIN).unwrap();
     let cp = root.checkpoint().unwrap();
-    root.enter_root_view(10, "_leap_import_root_1", &[], &[]).unwrap();
+    root.enter_root_view(10, "_leap_import_root_1", &[], &[], true, &[]).unwrap();
     let eq = declare_eq(&mut root, "Eq", EqShape::Primitive);
     let own = root_quotients(&mut root, eq).unwrap();
     let hidden = ["Quot", "Quot.mk", "Quot.lift", "Quot.ind"].map(|text| root.env.name_map()[text]);
@@ -2723,7 +2725,7 @@ fn an_import_root_with_the_prelude_has_its_quotients() {
     root.name_native_module(prelude_module.index, prelude_module.name).unwrap();
     root.import_module_artifact(&prelude_module, &prelude.bytes, prelude.hash).unwrap();
     let cp = root.checkpoint().unwrap();
-    root.enter_root_view(10, "_leap_import_root_1", &[prelude_module.index], &[]).unwrap();
+    root.enter_root_view(10, "_leap_import_root_1", &[prelude_module.index], &[], true, &[]).unwrap();
     let quot = root.env.name_map()["Quot"];
     assert_eq!(root.visible_constant(quot), quot);
     let eq = root.env.name_map()["Eq"];
@@ -2738,7 +2740,7 @@ fn an_import_root_with_the_prelude_has_its_quotients() {
 fn root_input_can_nest_its_own_copied_protected_container() {
     let mut root = Input::new_root(NonZeroUsize::MIN);
     let cp = root.checkpoint().unwrap();
-    root.enter_root_view(10, "_leap_import_root_1", &[], &[]).unwrap();
+    root.enter_root_view(10, "_leap_import_root_1", &[], &[], true, &[]).unwrap();
     let one = root.t.succ(0);
     let type0 = root.t.node(Node::Sort(one));
     let list_disp = root.env.name("List");
@@ -3080,7 +3082,7 @@ fn a_quot_has_its_primitives_from_its_own_module() {
     let error = root.import_module_artifact(&b_module, &b.bytes, b.hash).unwrap_err().to_string();
     assert!(error.contains(OUTSIDE), "{error}");
     let _view = root.checkpoint().unwrap();
-    root.enter_root_view(10, "_leap_import_root_1", &[1], &[]).unwrap();
+    root.enter_root_view(10, "_leap_import_root_1", &[1], &[], true, &[]).unwrap();
     let root_quot = root.visible_constant(root.env.name_map()["Quot"]);
     let root_eq = root.visible_constant(root.env.name_map()["Eq"]);
     let error = primitive(&mut root, QuotientKind::Constructor, root_quot, 0, root_eq).unwrap_err().to_string();

@@ -27,6 +27,7 @@ structure Input where
 inductive Head (s : Input) (xs : List Source) : nbe.Head → nbe.region.EvacHead → Prop where
   | var {lv ty vr} : Planned s.vals (ValueAt xs) ty vr → Head s xs (.Var lv ty) (.Var lv vr)
   | proj {n i r vr} : Planned s.vals (ValueAt xs) r vr → Head s xs (.Proj n i r) (.Proj n i vr)
+  | stuck {f vf} : Planned s.vals (ValueAt xs) f vf → Head s xs (.Stuck f) (.Stuck vf)
   | localHead {i} : Head s xs (.Local i) (.Local i)
   | const {n ls c} : Head s xs (.Const n ls c) (.Const n ls c)
 

@@ -708,6 +708,34 @@ theorem sound_headProj {W : World} {g : GenContextC} {Δ : Ctx} {gr : Grade}
             hrecvTy (fun h => nomatch h)
         exact ⟨hτB, p', T', hpRep, hTRep, hpTy⟩
 
+theorem sound_headStuck {W : World} {g : GenContextC} {Δ : Ctx} {gr : Grade}
+    {fn τ : CVal}
+    (ihVT : SoundnessMotive W g Δ (.vtype gr fn τ)) :
+    SoundnessMotive W g Δ (.headTy gr (.stuck fn) τ) := by
+  have ihVT_io : MotiveVTypeIO W g Δ fn τ := by
+    cases gr with | io => exact ihVT | full => exact ihVT.1
+  have hfoot_vt : ∀ x, Form.inputNames W Δ (.vtype .io fn τ) x →
+      Form.inputNames W Δ (.headTy gr (.stuck fn) τ) x := by
+    rintro x (hx | hx)
+    · exact .inl hx
+    · exact .inr (.stuck hx)
+  refine ⟨fun c hc => (ihVT_io.1 c hc).of_sub hfoot_vt,
+    fun L hL dep n Γ ρ h' hΓ hρ hloc hhB hhRep hty => ?_,
+    fun hgr hΔu L hL hps hLu dep n Γ ρ hΓ hρ hloc hhB hsc => ?_⟩
+  · cases hhB with
+    | stuck hfnB =>
+      cases hhRep with
+      | stuck hfnRep =>
+        exact ihVT_io.2 L (hL.of_sub hfoot_vt) dep Γ ρ h' hΓ hρ hloc hfnB hfnRep hty
+  · subst hgr
+    cases hhB with
+    | stuck hfnB =>
+      cases hsc with
+      | stuck hfnSc =>
+        obtain ⟨hτB, fn', T', hfnRep, hTRep, hfnTy⟩ :=
+          ihVT.2 hΔu L (hL.of_sub hfoot_vt) hps hLu dep Γ ρ hΓ hρ hloc hfnB hfnSc
+        exact ⟨hτB, fn', T', .stuck hfnRep, hTRep, hfnTy⟩
+
 /-! ### 5. Universe Levels & Proposition Tests (`levelSort`, `levelPi`, `levelNeutral`, `propSort`, `propPi`, `propYes`) -/
 
 theorem sound_levelSort {W : World} {g : GenContextC} {Δ : Ctx} {T : CVal} {u : Lvl}

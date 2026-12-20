@@ -260,7 +260,7 @@ theorem engine_new_wanted {cfg : limits.Config} {t : term.Terms} {frozen : Optio
   exact (engine_new_store h).1
 
 theorem QueryChecker.wanted {ev : env.Environment} {params : alloc.vec.Vec U32} {t : term.Terms} {s : nbe.Store}
-    {ck : check.Checker} (hq : QueryChecker ev params t s ck) : ck.en.wanted = none := by
+    {ck : check.Checker} {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)} (hq : QueryChecker mask ev params t s ck) : ck.en.wanted = none := by
   obtain ⟨_, v, ck0, -, hck, rfl⟩ := hq
   unfold check.Checker.new check.Checker.with_safety at hck
   obtain ⟨s1, -, hck⟩ := bind_eq_ok hck
@@ -270,7 +270,7 @@ theorem QueryChecker.wanted {ev : env.Environment} {params : alloc.vec.Vec U32} 
 
 /-- A query pass starts with the verdict map it is given, or with an empty one. -/
 theorem QueryChecker.receipts {ev : env.Environment} {params : alloc.vec.Vec U32} {t : term.Terms}
-    {s : nbe.Store} {ck : check.Checker} (hq : QueryChecker ev params t s ck)
+    {s : nbe.Store} {ck : check.Checker} {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)} (hq : QueryChecker mask ev params t s ck)
     (hv : VerdictsOK t ev synthetic.Context.LIVE s.native) :
     VerdictsOK t ev synthetic.Context.LIVE ck.en.s.native := by
   obtain ⟨_, v, ck0, -, hck, rfl⟩ := hq

@@ -4,7 +4,7 @@ import ReleaseAudit.Coverage
 namespace ReleaseAudit
 open Aeneas Aeneas.Std Leap.EndStatement Leap.Statement Layered.Stateful Layered.Host
 
-/-- Every `AbiEntry` permitted by `MultiProcess.ConsumerCallsCovered`: the session entries, the fifteen M6-only
+/-- Every `AbiEntry` permitted by `MultiProcess.ConsumerCallsCovered`: the session entries, the sixteen M6-only
 entries, and the stateless exempt entry `.snapshotPath`. -/
 def modeledEntriesM6 : List AbiEntry :=
   .snapshotPath ::
@@ -14,7 +14,7 @@ def modeledEntriesM6 : List AbiEntry :=
        .importModuleArtifact, .snapshotWriteBootstrap,
        .snapshotLoadBootstrapMapped, .snapshotLoadBootstrapMappedRoot,
        .snapshotFreeze, .snapshotThaw,
-       .checkerPool, .checkersClone, .bindCheckers])
+       .checkerPool, .checkersClone, .bindCheckers, .registerUnexposedDefs])
 
 private theorem callM6_entry_mem (c : MultiProcess.Call) : c.entry ∈ modeledEntriesM6 := by
   cases c with
@@ -61,14 +61,14 @@ theorem inventoryModeledM6_iff (b : BuildIdentity) :
       cases e <;> simp at hmem
       · exact ⟨.newRoot (.mkUsize ⟨1#usize, by decide⟩), rfl⟩
       · exact ⟨.nameNativeModule 0 0#u32 "", rfl⟩
-      · exact ⟨.enterRootView 0 0#u32 "" ([]) ([]), rfl⟩
+      · exact ⟨.enterRootView 0 0#u32 "" List.nil List.nil true List.nil, rfl⟩
       · exact ⟨.beginModuleArtifact 0
-          { index := 0#u32, «name» := "", toolchain := Vector.replicate 32 0, imports := [], partialAxioms := [] }, rfl⟩
+          { index := 0#u32, «name» := "", toolchain := Vector.replicate 32 0, imports := [], partialAxioms := [], exposeAll := true, exposePrivateOf := [] }, rfl⟩
       · exact ⟨.commitModuleArtifact 0 0
-          { index := 0#u32, «name» := "", toolchain := Vector.replicate 32 0, imports := [], partialAxioms := [] } .source, rfl⟩
+          { index := 0#u32, «name» := "", toolchain := Vector.replicate 32 0, imports := [], partialAxioms := [], exposeAll := true, exposePrivateOf := [] } .source, rfl⟩
       · exact ⟨.rollbackModuleArtifact 0 0, rfl⟩
       · exact ⟨.importModuleArtifact 0
-          { index := 0#u32, «name» := "", toolchain := Vector.replicate 32 0, imports := [], partialAxioms := [] }
+          { index := 0#u32, «name» := "", toolchain := Vector.replicate 32 0, imports := [], partialAxioms := [], exposeAll := true, exposePrivateOf := [] }
           ([]) (Vector.replicate 32 0), rfl⟩
       · exact ⟨.writeBootstrap 0 "" ([]) (Vector.replicate 32 0), rfl⟩
       · exact ⟨.loadBootstrapMapped ([]) ([]) (Vector.replicate 32 0) (.mkUsize ⟨1#usize, by decide⟩), rfl⟩
@@ -78,6 +78,7 @@ theorem inventoryModeledM6_iff (b : BuildIdentity) :
       · exact ⟨.checkerPool "", rfl⟩
       · exact ⟨.cloneCheckers 0, rfl⟩
       · exact ⟨.bindCheckers 0 0, rfl⟩
+      · exact ⟨.registerUnexposedDefs 0 0#u32 List.nil, rfl⟩
 
 /-- Negative check: `Input::count` (`.count`) is explicitly rejected by `MultiProcess.ConsumerCallsCovered`. -/
 theorem modeledEntriesM6_rejects_count : modeledEntriesM6.contains .count = false := by
@@ -163,7 +164,7 @@ private partial def withSymbolicCtors {α : Type} (indName : Name) (k : Expr →
   return out
 
 open Lean Elab Command Meta in
-/-- Emit and verify the elaborated `(AbiEntry, KernelDecl, status)` table for all 45 `AbiEntry`
+/-- Emit and verify the elaborated `(AbiEntry, KernelDecl, status)` table for all `AbiEntry`
 constructors directly from Lean using free-variable symbolic constructors of `CallM6`/`Call`/
 `InspectOp`/`ViewCallOp` (never dummy values), plus `snapshot.path` and
 `Kernel.parse.Input.impl.count`. -/

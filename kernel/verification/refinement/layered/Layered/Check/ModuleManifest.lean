@@ -36,12 +36,12 @@ private def sparseReadReturn :
     Result.ok (.Ok refs, tail)
 
 private abbrev SparseReadContinue :=
-  parse.artifact.wire.Reader × parse.Input × U32 × Array U8 32#usize × Usize ×
+  parse.artifact.wire.Reader × parse.Input × U32 × Array U8 32#usize × Bool × Usize ×
     alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed) ×
     std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global × Usize
 
 private def sparseIdentityRun (r : parse.artifact.wire.Reader) (input : parse.Input)
-    (importer : U32) (toolchain : Array U8 32#usize) (count : Usize)
+    (importer : U32) (toolchain : Array U8 32#usize) (all : Bool) (count : Usize)
     (prior : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed))
     (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
     (i : Usize) (wireHash : Slice U8) (installed : alloc.sync.Arc parse.artifact.Installed) :
@@ -57,7 +57,7 @@ private def sparseIdentityRun (r : parse.artifact.wire.Reader) (input : parse.In
       let reference ← lift (alloc.sync.Arc.clone installed)
       let prior₁ ← alloc.vec.Vec.push prior reference
       let next ← lift (i.wrapping_add 1#usize)
-      Result.ok (Sum.inr (r, input, importer, toolchain, count, prior₁, seen, next))
+      Result.ok (Sum.inr (r, input, importer, toolchain, all, count, prior₁, seen, next))
   match checked with
   | .inl r₁ =>
     let err ← core.convert.IntoFrom.into error_ast.ErrorDiagnostic.Insts.CoreConvertFromShared0Str
@@ -65,12 +65,12 @@ private def sparseIdentityRun (r : parse.artifact.wire.Reader) (input : parse.In
     Result.ok (.inl (.Err err, r₁))
   | .inr next => Result.ok (.inr next)
 
-private theorem sparseIdentityRun_spec {r input importer toolchain count prior seen i wireHash installed step}
-    (h : sparseIdentityRun r input importer toolchain count prior seen i wireHash installed = Result.ok step) :
+private theorem sparseIdentityRun_spec {r input importer toolchain all count prior seen i wireHash installed step}
+    (h : sparseIdentityRun r input importer toolchain all count prior seen i wireHash installed = Result.ok step) :
     match step with
     | .inl (result, _) => ∃ err, result = .Err err
     | .inr next => ∃ prior₁,
-      next = (r, input, importer, toolchain, count, prior₁, seen, i.wrapping_add 1#usize) ∧
+      next = (r, input, importer, toolchain, all, count, prior₁, seen, i.wrapping_add 1#usize) ∧
       (alloc.sync.Arc.deref installed).toolchain = toolchain ∧
       wireHash = Array.to_slice (alloc.sync.Arc.deref installed).hash ∧
       alloc.vec.Vec.push prior installed = Result.ok prior₁ := by
@@ -133,12 +133,12 @@ private theorem sparse_read_prepend {input : parse.Input} {importer index : U32}
 registered dependencies. Each appended module index is fresh among those already seen. -/
 private theorem sparse_read_loop_fields :
     ∀ (r : parse.artifact.wire.Reader) (input : parse.Input) (importer : U32)
-      (toolchain : Array U8 32#usize) (count : Usize)
+      (toolchain : Array U8 32#usize) (all : Bool) (count : Usize)
       (prior : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed))
       (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global)
       (i : Usize) (out : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed))
       (tail : parse.artifact.wire.Reader) result,
-      parse.artifact.manifest.read_references_loop r input importer toolchain count prior seen i =
+      parse.artifact.manifest.read_references_loop r input importer toolchain all count prior seen i =
         Result.ok result → sparseReadReturn result = Result.ok (.Ok out, tail) →
       ∃ refs : List SparseRef,
         reads (readMany (count.val - i.val) readDependency) (remainingBytes r)
@@ -147,7 +147,7 @@ private theorem sparse_read_loop_fields :
         (refs.map (·.2.1)).Nodup ∧
         ∀ ref ∈ refs, SparseRefAt input importer toolchain ref ∧ ¬ SetMem seen ref.2.1 := by
   partial_induct parse.artifact.manifest.read_references_loop
-  intro loop ih r input importer toolchain count prior seen i out tail result h verdict
+  intro loop ih r input importer toolchain all count prior seen i out tail result h verdict
   dsimp only at h
   by_cases more : i < count
   · simp only [more, ↓reduceIte] at h
@@ -218,7 +218,7 @@ private theorem sparse_read_loop_fields :
                   exact congrArg some hEffective
                 rw [registry] at hEntry
                 have hIdentity := sparseIdentityRun_spec
-                  (show sparseIdentityRun r₂ input importer toolchain count prior seen₁ i wireHash installed =
+                  (show sparseIdentityRun r₂ input importer toolchain all count prior seen₁ i wireHash installed =
                     Result.ok next from nextRun)
                 cases next with
                 | inl stopped =>
@@ -230,7 +230,7 @@ private theorem sparse_read_loop_fields :
                   cases Result.ok_injective verdict
                 | inr next =>
                   obtain ⟨prior₁, rfl, hToolchain, hHash, hPush⟩ := hIdentity
-                  obtain ⟨refs, hReadRest, hOut, hDistinct, hClosed⟩ := ih _ _ _ _ _ _ _ _ _ _ _ h verdict
+                  obtain ⟨refs, hReadRest, hOut, hDistinct, hClosed⟩ := ih _ _ _ _ _ _ _ _ _ _ _ _ h verdict
                   obtain ⟨moduleName, hash, hName, hashBytes, hRead⟩ := reader_dependency_fields hText hDigest
                   have spec : SparseRefAt input importer toolchain ((moduleName, hash), index, installed) := by
                     refine ⟨spelling, hName, hRegistered, hIncluded, hEntry, hToolchain, ?_⟩
@@ -273,7 +273,7 @@ theorem read_references_fields {r tail : parse.artifact.wire.Reader} {input : pa
     have returned : sparseReadReturn result = Result.ok (.Ok out, tail) := by
       cases result <;> exact hReturn
     obtain ⟨refs, hRefs, hOut, hDistinct, hProperties⟩ :=
-      sparse_read_loop_fields _ _ _ _ _ _ _ _ _ _ _ hLoop returned
+      sparse_read_loop_fields _ _ _ _ _ _ _ _ _ _ _ _ hLoop returned
     have countRead := reader_count_fields (by decide : 0 < (36#usize).val) hCount
     change readCount 36 (remainingBytes r) = some (count.val, remainingBytes cursor) at countRead
     change readMany (count.val - (0#usize).val) readDependency (remainingBytes cursor) =
@@ -303,16 +303,16 @@ private def manifestReadReturn :
 
 private theorem read_direct_loop_fields (direct : Slice (alloc.sync.Arc parse.artifact.Installed)) :
     ∀ (r : parse.artifact.wire.Reader) (importer : U32) (toolchain : Array U8 32#usize)
-      (tag : parse.artifact.manifest.Provenance) (i : Usize)
+      (all : Bool) (tag : parse.artifact.manifest.Provenance) (i : Usize)
       (a b : Slice U8) (v : U32) (c d e f g : Slice U8)
       (retTag : parse.artifact.manifest.Provenance) (tail : parse.artifact.wire.Reader) result,
-      parse.artifact.manifest.read_loop direct r importer toolchain tag i a b v c d e f g = Result.ok result →
+      parse.artifact.manifest.read_loop direct r importer toolchain all tag i a b v c d e f g = Result.ok result →
       manifestReadReturn result = Result.ok (.Ok retTag, tail) →
       retTag = tag ∧ ∃ fields : List (String × Digest),
         reads (readMany (direct.val.length - i.val) readDependency) (remainingBytes r)
           fields (remainingBytes tail) ∧ List.Forall₂ DirectRefAt (direct.val.drop i.val) fields := by
   partial_induct parse.artifact.manifest.read_loop
-  intro loop ih r importer toolchain tag i a b v c d e f g retTag tail result h verdict
+  intro loop ih r importer toolchain all tag i a b v c d e f g retTag tail result h verdict
   dsimp only at h
   by_cases more : i < Slice.len direct
   · simp only [more, ↓reduceIte] at h
@@ -356,7 +356,7 @@ private theorem read_direct_loop_fields (direct : Slice (alloc.sync.Arc parse.ar
             cases Result.ok_injective hGuarded
             rw [bind_ok] at h
             obtain ⟨tagEq, fields, hRest, hFields⟩ :=
-              ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h verdict
+              ih _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h verdict
             obtain ⟨moduleName, digest, textRead, hashBytes, fieldRead⟩ :=
               reader_dependency_fields hText hHash
             have textEq := str_ne_false hDifferent
@@ -533,7 +533,7 @@ theorem read_manifest_fields {r tail : parse.artifact.wire.Reader} {arg : parse.
                         have returned : manifestReadReturn result = Result.ok (.Ok tag, tail) := by
                           cases result <;> exact hReturn
                         obtain ⟨rfl, parents, hDirect, hParents⟩ :=
-                          read_direct_loop_fields direct _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hLoop returned
+                          read_direct_loop_fields direct _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hLoop returned
                         obtain ⟨digest, hashBytes, toolchainRead⟩ := reader_digest_fields hToolchain
                         obtain ⟨moduleName, textRead, nameRead⟩ := reader_text_fields hText
                         have magicRead := take_magic_fields hMagic (slice_u8_ne_false hDifferent)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# deps-part.sh OUT PART [DEPS [BOOTSTRAP [TOOLCHAIN]]]: one part of the dependency validation (deps-lane.sh), run by remote-run in a checkout
+# deps-part.sh OUT PART [DEPS [BOOTSTRAP [TOOLCHAIN]]]: one part of the dependency validation (deps-lane.sh), run by lane-run in a checkout
 # (its working directory): bench/file-build/dependencies.py's build of PART (toolchain: Lean core, stock's, stood in;
 # core: Lean's Init and Std; lean: Lean core's Lean and Lake on them; leap: the artifact toolchain set over lean's
 # (leap-seed.sh: LeapMeta over our own Lean core); small: the eight packages below Mathlib; mathlib:

@@ -158,11 +158,12 @@ pub fn serve() -> i32 {
         }
     };
     drop(input);
-    let Ok(listener) = UnixListener::bind_addr(&address(&template.socket())) else { return 0 };
+    let name = template.socket();
+    let Ok(listener) = UnixListener::bind_addr(&address(&name)) else { return 0 };
     let mut base = match LspBase::load(template.spec, &mut |_| {}) {
         Ok(base) => base,
         Err((_, error)) => {
-            fail_connections(&listener, &error);
+            fail_connections(listener, &error, evict_file(&name).is_file());
             return 1;
         }
     };
@@ -235,31 +236,65 @@ fn alive(pid: u32) -> bool {
         .is_ok_and(|stat| stat.rsplit_once(')').is_some_and(|(_, rest)| rest.trim_start().chars().next() != Some('Z')))
 }
 
-/// Fail the connections waiting at `listener`, and those that come while the watchdog lives, with `error`: the base
-/// did not load.
-fn fail_connections(listener: &UnixListener, error: &str) {
+/// Fail the waiting connections. When the watchdog can evict a failed artifact it will immediately
+/// start a fresh template, so release the name before notifying it. Otherwise keep serving the error.
+fn fail_connections(listener: UnixListener, error: &str, retry: bool) {
     listener.set_nonblocking(true).expect("a nonblocking listener");
+    if retry {
+        let mut waiting = Vec::new();
+        while let Ok((stream, _)) = listener.accept() { waiting.push(stream); }
+        drop(listener);
+        for stream in waiting { fail_waiting(stream, error); }
+        return;
+    }
     let start = Instant::now();
     while start.elapsed() < IDLE {
         match listener.accept() {
-            Ok((mut stream, _)) => {
-                let _ = stream.set_nonblocking(false);
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-                let mut cmd = [0u8; 1];
-                if stream.read_exact(&mut cmd).is_ok() && cmd[0] == CMD_FORK {
-                    let _ = stream.set_read_timeout(None);
-                    fail(stream, error);
-                }
-            }
+            Ok((stream, _)) => fail_waiting(stream, error),
             Err(_) => std::thread::sleep(Duration::from_millis(20)),
         }
     }
 }
 
 /// Tell the watchdog its session cannot open: `error`, as the first message of its stream.
+fn fail_waiting(mut stream: UnixStream, error: &str) {
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let mut cmd = [0u8; 1];
+    if stream.read_exact(&mut cmd).is_ok() && cmd[0] == CMD_FORK { fail(stream, error); }
+}
+
 fn fail(mut stream: UnixStream, error: &str) {
     let _ = crate::lsp::jsonrpc::write_message(&mut stream, &super::jsonrpc::Message::notification(
         "$/leap/templateFailed",
         serde_json::json!({ "message": error }),
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A template is its base's: specifications equal but for their base's identity, as of a dependency set whose base
+    /// changed in place at the same size, are two templates; equal ones, as before and after a change of the set past
+    /// the base, are one.
+    #[test]
+    fn a_template_is_of_its_base_identity() {
+        let template = |key: u8| Template {
+            spec: BaseSpec {
+                set_dir: "/set".into(),
+                base: crate::build::lsp_env::BaseOf::Layer(3),
+                base_key: [key; 32],
+                roots: vec!["A".into()],
+                build_modules: vec![],
+                natives: Default::default(),
+                precompiled: vec![],
+            },
+            toolchain: None,
+            src_search_path: None,
+            watchdog: 1,
+        };
+        assert_eq!(template(1).socket(), template(1).socket());
+        assert_ne!(template(1).socket(), template(2).socket());
+    }
 }

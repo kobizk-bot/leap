@@ -399,3 +399,4 @@ Lean.Meta.SimpTheorems.isDeclToUnfold as SimpTheoremsIsDeclToUnfold
 Lean.Meta.SimpTheorems.isLetDeclToUnfold as SimpTheoremsIsLetDeclToUnfold
 Std.Format.pretty as FormatPretty
 Lean.Syntax.find? as SyntaxFind
+Lean.Elab.InfoTree.substitute as InfoTreeSubstitute

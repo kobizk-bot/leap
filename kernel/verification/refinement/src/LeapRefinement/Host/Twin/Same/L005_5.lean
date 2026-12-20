@@ -5,11 +5,13 @@ public import LeapRefinement.Host.Twin.Bodies.L005_5
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
 public import LeapRefinement.Host.Twin.Same.L001_6
+public import LeapRefinement.Host.Twin.Same.L001_7
 public import LeapRefinement.Host.Twin.Same.L002_0
-public import LeapRefinement.Host.Twin.Same.L002_7
-public import LeapRefinement.Host.Twin.Same.L003_7
+public import LeapRefinement.Host.Twin.Same.L002_8
+public import LeapRefinement.Host.Twin.Same.L003_8
 public import LeapRefinement.Host.Twin.Same.L004_4
 public import LeapRefinement.Host.Twin.Same.L004_5
+public import LeapRefinement.Host.Twin.Same.L004_6
 public import LeapRefinement.Host.Twin.Same.L004_7
 public import LeapRefinement.Host.Twin.Same.L004_8
 import all Aeneas.Std.Alloc.Vec.IntoIter
@@ -17,6 +19,7 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.parse.views.bootstrap.Input.finish_bootstrap_declarations
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.parse.views.subsumes
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.scope_backend.Storage.find_hinted
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.scope_backend.Storage.meta_at
@@ -28,5 +31,4 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.term.Terms.head_ar
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.term.Terms.rewind
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.term.Terms.same_nested_key
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.term.Terms.spine
-derive_same_for LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.term.Terms.subst_level
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L005_5

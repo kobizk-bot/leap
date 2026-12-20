@@ -826,6 +826,10 @@ derive_names_frame Kernel.nbe.Engine.literal
 derive_names_frame Kernel.nbe.Engine.infer_compound_loop1_loop2_loop0
 derive_names_frame Kernel.nbe.Engine.infer_compound_loop1_loop2_loop1
 derive_names_frame Kernel.nbe.Engine.same_closure
+derive_names_frame Kernel.nbe.Engine.apply_stuck
+derive_names_frame Kernel.nbe.Engine.check_proj_opaque
+derive_names_frame Kernel.nbe.Engine.same_opaque_atom_loop
+derive_names_frame Kernel.nbe.Engine.same_opaque_atom
 derive_names_frame Kernel.nbe.Engine.value_type_expected
 derive_names_frame Kernel.nbe.Engine.subst_root
 derive_names_frame Kernel.nbe.Engine.infer_compound_loop1_loop1_loop0
