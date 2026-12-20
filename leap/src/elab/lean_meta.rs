@@ -880,14 +880,6 @@ pub(in crate::elab) fn environment_checkpoint<C: Core>() -> EnvironmentCheckpoin
     EnvironmentCheckpoint { records: RECORDS.with(|r| r.borrow().clone()), runtime }
 }
 
-/// Drop declaration-time contexts of declarations removed by rollback.
-pub(in crate::elab) fn retain_declared_realizations<C: Core>(enabled: &super::PersistentMap<crate::name::Name, usize>) {
-    if !Meta::<C>::loaded() { return; }
-    if let Some(mut m) = Meta::<C>::enter_alone() {
-        m.rt.host.exts.retain_declared_realizations(|n| enabled.contains_key(&crate::name::Name(n)));
-    }
-}
-
 /// Restore native bindings and the Lean environment, retaining derived lookups when
 /// the record roots, extensions and declarations are unchanged.
 pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoint, native_changed: bool) {

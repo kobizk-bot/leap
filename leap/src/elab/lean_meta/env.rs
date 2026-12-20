@@ -1706,11 +1706,6 @@ impl Exts {
         self.forget_terms();
     }
 
-    pub(super) fn retain_declared_realizations(&mut self, keep: impl FnMut(u32) -> bool) {
-        self.realizations.retain_declared(keep);
-        self.collect_realizations();
-    }
-
     pub fn end_declaration(&mut self) {
         self.forget_terms();
         self.realizations.end_declaration();
@@ -1765,7 +1760,7 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     lean_rt::obj::mark_impure();
     sync_forwarded_declarations(rt);
     if let Some(o) = rt.host.exts.envs.get(&module.0).cloned() {
-        let synced = sync_const_gen(rt, o);
+        let synced = sync_command_roots(rt, module, o);
         rt.host.exts.envs.insert(module.0, synced.clone());
         return Ok(synced);
     }
@@ -1792,16 +1787,19 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     let initial = at_import_level(rt, module, is_module, env)?;
     rt.host.exts.envs.insert(module.0, initial.clone());
     let env = State::from(realize::initialize(rt, module, initial.ref_handle())?);
-    let env = sync_const_gen(rt, env);
+    let env = sync_command_roots(rt, module, env);
     rt.host.exts.envs.insert(module.0, env.clone());
     Ok(env)
 }
 
-/// Ensure field 12 (`Environment.constGen`) reflects declarations added natively to the current module.
-fn sync_const_gen<C: Core>(rt: &mut Rt<H<C>>, env: State) -> State {
+/// Reconstruct both the command's realization map and `constGen` for native declarations.
+fn sync_command_roots<C: Core>(rt: &mut Rt<H<C>>, module: Name, env: State) -> State {
     if !rt.host.has_elab() || env.ref_handle().num_objs() != 13 {
         return env;
     }
+    let env = if rt.elab().module == module {
+        realize::with_declarations(&rt.host.exts.realizations, env)
+    } else { env };
     let e = rt.elab().m.env();
     let local_len = e.len().saturating_sub(e.imported_len());
     let cur = env.ref_handle().field(12).downcast::<lean_rt::view::Nat>().ok()
@@ -13840,9 +13838,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Environment.getModuleIdxFor?", module_idx::<C>()),
         ("Lean.Environment.getModuleIdx?", module_idx_of_name::<C>()),
         ("Lean.Kernel.isDiagnosticsEnabled", kernel_diag::<C>()),
-        ("Lean.Environment.areRealizationsEnabledForConst", realize::enabled::<C>()),
         ("Lean.Environment.enableRealizationsForConst", realize::enable::<C>()),
-        ("Lean.Environment.realizationEnvContains", realize::env_contains::<C>()),
         ("Lean.Environment.constAddedGen", const_added_gen::<C>()),
         ("Lean.Environment.registerConstAdded", register_const_added::<C>()),
         ("Lean.Environment.replayConsts", replay_consts::<C>()),

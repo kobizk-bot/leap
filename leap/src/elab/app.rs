@@ -226,7 +226,6 @@ impl<C: Core> Elab<C> {
         self.m.restore(s.meta.clone());
         self.restore_term_state(s);
         self.restore_env(&s.env);
-        super::lean_meta::retain_declared_realizations::<C>(&self.command.realizations_enabled);
     }
 
     fn restore_term_state(&mut self, s: &ElabSaved<C>) {
@@ -499,7 +498,6 @@ impl<C: Core> Elab<C> {
         self.realized_undo.clear();
         self.branch_realized.clear();
         self.command.resume(&s.command);
-        super::lean_meta::retain_declared_realizations::<C>(&self.command.realizations_enabled);
         self.command.scope.sync(&mut self.m);
 
         // Re-apply active scope options over project options.
