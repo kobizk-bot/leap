@@ -992,8 +992,11 @@ pub const CELL_CONTEXT_MARK: u8 = 0xc7;
 /// A raw context with this bit set cannot match a native invocation, so compiled reference
 /// writes take the runtime path and propagate sharing to the new value.
 const TASK_SHARED_CELL: usize = 1 << (usize::BITS - 1);
+/// An imported thunk's work belongs to the import. This is independent of
+/// task sharing, which must traverse the closure and its captures.
+const IMPORT_THUNK: usize = TASK_SHARED_CELL >> 1;
 /// A cell whose contents may be read outside the native context that created it.
-pub const ESCAPED_CONTEXT: usize = TASK_SHARED_CELL - 1;
+pub const ESCAPED_CONTEXT: usize = IMPORT_THUNK - 1;
 
 static GLOBAL_HAS_IMPURE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1310,6 +1313,10 @@ impl Obj {
     /// An unevaluated thunk holding closure `fun` in native `context`.
     pub fn new_thunk_in(fun: Obj, context: usize) -> Obj {
         alloc_cell(THUNK, None, Some(fun), context, false)
+    }
+    /// An unevaluated thunk constructed by an import.
+    pub fn new_imported_thunk(fun: Obj, context: usize) -> Obj {
+        Self::new_thunk_in(fun, context | IMPORT_THUNK)
     }
     /// A closure of function `fun` of `arity` parameters, none of them applied.
     pub fn closure(fun: u32, arity: u16) -> Obj {
@@ -2845,7 +2852,7 @@ fn enter_task_share(c: Ref<'_>, imm: &mut SpanLookup<'_>) -> bool {
             }
             // A thunk may first be forced outside its creating invocation. A reference
             // keeps its provenance for undo tracking and conversion on writes.
-            let context = if tag == THUNK { ESCAPED_CONTEXT } else { old };
+            let context = if tag == THUNK { ESCAPED_CONTEXT | (old & IMPORT_THUNK) } else { old };
             ctx.store(context | TASK_SHARED_CELL, Ordering::Relaxed);
             true
         } else {
@@ -5268,6 +5275,11 @@ impl<'a> Ref<'a> {
             None => self.header().unwrap().cs_sz.load(Ordering::Relaxed) & 1 != 0,
         }
     }
+    /// Whether a lazy import created this thunk.
+    #[inline(always)]
+    pub fn is_imported_thunk(self) -> bool {
+        self.cell_context_atomic().is_some_and(|c| c.load(Ordering::Relaxed) & IMPORT_THUNK != 0)
+    }
     /// Share a cooperative task's inputs or result. Like Lean's lean_mark_mt,
     /// mark a compound on entry and stop at shared tails, including cycles via
     /// references. Publication to an OS thread is a separate traversal.
@@ -5491,8 +5503,8 @@ impl<'a> Ref<'a> {
         let f = self.cell_fun_atomic().swap(ptr::null_mut(), Ordering::Acquire);
         (!f.is_null()).then(|| Obj(f, std::marker::PhantomData))
     }
-    /// Restore a shared thunk's closure after an evaluation trap.
-    pub fn thunk_restore_shared_closure(self, fun: Obj) {
+    /// Restore the closure taken from a thunk after an evaluation trap.
+    pub fn thunk_restore_closure(self, fun: Obj) {
         assert!(matches!(self.object_kind(), ObjKind::Thunk), "a thunk");
         self.cell_fun_atomic().store(fun.into_raw(), Ordering::Release);
     }
@@ -5762,13 +5774,13 @@ impl Ref<'_> {
     }
     /// A cell's context (`set_cell_context`).
     pub fn cell_context(self) -> usize {
-        self.cell_context_atomic().map_or(ESCAPED_CONTEXT, |c| c.load(Ordering::Relaxed) & !TASK_SHARED_CELL)
+        self.cell_context_atomic().map_or(ESCAPED_CONTEXT, |c| c.load(Ordering::Relaxed) & ESCAPED_CONTEXT)
     }
     /// Set a cell's context to `context`.
     pub fn set_cell_context(self, context: usize) {
         assert!(matches!(self.heap_tag(), Some(REF | THUNK)), "a cell");
         if let Some(c) = self.cell_context_atomic() {
-            c.store(context | (c.load(Ordering::Relaxed) & TASK_SHARED_CELL), Ordering::Relaxed);
+            c.store(context | (c.load(Ordering::Relaxed) & !ESCAPED_CONTEXT), Ordering::Relaxed);
         }
     }
 }

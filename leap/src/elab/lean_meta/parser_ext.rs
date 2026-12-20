@@ -414,7 +414,7 @@ pub(super) fn mk_lazy_imported_parser(
         3 => categories.to_owned(),
         _ => decl_name.to_owned(),
     });
-    let mut thunk = Some(Obj::new_thunk_in(thunk_fn, cell_ctx));
+    let mut thunk = Some(Obj::new_imported_thunk(thunk_fn, cell_ctx));
     let thunk_addr = thunk.as_ref().unwrap().borrow().addr();
     let c1 = Obj::closure_from_fn(fns.lam1, 2, 1, |_| thunk.as_ref().unwrap().clone());
     let c2 = Obj::closure_from_fn(fns.lam2, 2, 1, |_| thunk.as_ref().unwrap().clone());
