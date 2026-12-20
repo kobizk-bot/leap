@@ -15,6 +15,8 @@
 - Incremental builds reusing a cached workspace kernel image no longer abort with `module … is entered already` when the target set changes and a selected module already in the image falls outside the initial workspace prefix.
 - Fully cached and partial cached builds preserve `olean` and transitive `onStandIns` provenance in `status.jsonl` consistently with fresh builds, so a fully cached mixed build also reports the count of modules from stock `.olean` files.
 - A build reclaims the kernel staging files and build directories an interrupted build left under `~/.cache/leap/ws-kernels` and `.lake/leap`, leaving running builds' files alone.
+- When the disk fills during a build, Leap warns once and skips further optional cache writes. A required write failure stops the build and names the affected path (#197).
+- The CLI and language server clean up temporary directories when a dependency snapshot fails to load or save. `leap cache get` reports snapshot installation failures without panicking.
 - A kernel image of dependencies is taken only as its own binary made it and only over the dependency set it replays, its modules' artifacts as well as their kernel sections: one of another binary, or of a set whose modules' data or import flags differ, is made again rather than reused, also by the language server.
 
 ## 4.36-0.10

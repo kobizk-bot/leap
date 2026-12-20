@@ -235,11 +235,6 @@ impl FrozenContexts {
     }
 }
 
-/// The Lean trees `ts`, as an array.
-pub(super) fn tree_array(ts: &[LeanTree]) -> Obj<lean_rt::view::Array<lean_rt::views::InfoTree>> {
-    Obj::array_of(ts.iter().map(|t| t.0.clone()))
-}
-
 /// `o` as a value of type `T`, which its outermost object is checked to be.
 fn typed<T: lean_rt::verified::Shape>(o: Obj) -> R<Obj<T>> {
     o.borrow().downcast::<T>().map(|t| t.to_owned()).map_err(lean_rt::interp::Trap)
@@ -1883,6 +1878,15 @@ pub(super) fn convert_lazy<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &Info
 }
 
 fn convert_keeping<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment, lazy: Option<&mut Vec<(Obj<lean::Name>, Obj<lean::InfoTree>)>>) -> R<Vec<LeanTree>> {
+    // Already frozen trees have their own context. They need no conversion
+    // environment, metavariable projection or declaration walk.
+    if ts.iter().all(|t| matches!(t, Tree::Frozen(_))) {
+        rt.host.info_epoch += 1;
+        return Ok(ts.iter().map(|t| match t {
+            Tree::Frozen(t) => t.clone(),
+            _ => unreachable!(),
+        }).collect());
+    }
     let mark = rt.elab().m.import_work_begin();
     let empty = empty_mctx_obj(rt)?;
     let shell = Shell::of(empty.borrow().erase());
@@ -1946,33 +1950,104 @@ fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment,
     Ok(ts)
 }
 
-/// The trees `ts` with the holes `lazy` names filled by its trees (`InfoState.substituteLazy`).
-pub(super) fn substitute_lazy(ts: Vec<LeanTree>, lazy: &[(Obj<lean::Name>, Obj<lean::InfoTree>)]) -> Vec<LeanTree> {
-    if lazy.is_empty() {
-        return ts;
-    }
-    let map: NameMap<Obj<lean::InfoTree>> = lazy.iter().map(|(id, t)| (NameKey::from_owned(id.clone()), t.clone())).collect();
-    ts.into_iter().map(|t| LeanTree(substitute_info_tree(t.0.borrow(), &map))).collect()
+type Trees = Obj<Array<lean::InfoTree>>;
+type Bodies = Obj<Array<Prod<lean::Name, lean::InfoTree>>>;
+
+/// A command's info, frozen before its scratch storage can be reused. Only
+/// commands with lazy assignments need a shared cache for the completed trees.
+#[derive(Clone)]
+pub(crate) struct CommandInfo {
+    pub(super) stx: Obj<lean::Syntax>,
+    trees: Trees,
+    bodies: Option<Rc<ProofBodies>>,
 }
 
-/// `Lean.Elab.InfoTree.substitute` over a Rust map, sharing unchanged subtrees by pointer identity.
+struct ProofBodies {
+    lazy: Bodies,
+    complete: std::cell::OnceCell<Trees>,
+}
+
+impl CommandInfo {
+    pub(super) fn new(
+        stx: Obj<lean::Syntax>, trees: Vec<LeanTree>, bodies: Vec<(Obj<lean::Name>, Obj<lean::InfoTree>)>,
+    ) -> Self {
+        let trees = Obj::array_of(trees.into_iter().map(|t| t.0));
+        let bodies = (!bodies.is_empty()).then(|| Rc::new(ProofBodies {
+            lazy: Obj::array_of(bodies.into_iter().map(|(id, t)| Obj::pair(id, t))),
+            complete: Default::default(),
+        }));
+        Self { stx, trees, bodies }
+    }
+
+    pub(super) fn complete(&self) -> Trees {
+        let Some(bodies) = &self.bodies else { return self.trees.clone() };
+        bodies.complete.get_or_init(|| substitute_lazy(self.trees.borrow(), bodies.lazy.borrow())).clone()
+    }
+
+    /// `runLintersAsync` and the editor read `InfoState.substituteLazy`.
+    /// Linters running in the command itself observe the pre-substitution
+    /// state, even when the editor has already read the complete version.
+    pub(super) fn linter_input(&self, in_place: bool) -> (Trees, Bodies) {
+        if in_place && let Some(bodies) = &self.bodies {
+            return (self.trees.clone(), bodies.lazy.clone());
+        }
+        (self.complete(), Obj::empty())
+    }
+}
+
+/// The trees `ts` with the holes `lazy` names filled by its trees (`InfoState.substituteLazy`).
+fn substitute_lazy(
+    ts: Ref<'_, Array<lean::InfoTree>>,
+    lazy: Ref<'_, Array<Prod<lean::Name, lean::InfoTree>>>,
+) -> Obj<Array<lean::InfoTree>> {
+    if lazy.is_empty() {
+        return ts.to_owned();
+    }
+    let map: NameMap<_> = lazy.iter().map(|entry| {
+        (NameKey::from_owned(entry.fst().to_owned()), entry.snd().to_owned())
+    }).collect();
+    Obj::array_of(ts.iter().map(|t| substitute_info_tree(t, &map)))
+}
+
+/// Substitute the postponed terms resolved by the native elaborator.
 fn substitute_info_tree(t: Ref<'_, lean::InfoTree>, map: &NameMap<Obj<lean::InfoTree>>) -> Obj<lean::InfoTree> {
+    substitute_using(t, &|id| map.get(&NameRef(id)).map(Obj::borrow))
+}
+
+/// `Lean.Elab.InfoTree.substitute`. Only paths to assigned holes change.
+/// In particular, a proof tree with no pending work stays shared between
+/// the elaborator, every linter and the document.
+fn substitute_using<'a>(
+    t: Ref<'_, lean::InfoTree>,
+    lookup: &impl Fn(Ref<'_, lean::MVarId>) -> Option<Ref<'a, lean::InfoTree>>,
+) -> Obj<lean::InfoTree> {
     use lean::InfoTreeView as V;
     match t.view() {
         V::Context(c) => {
-            let sub = substitute_info_tree(c.t(), map);
+            let sub = substitute_using(c.t(), lookup);
             if sub.borrow().same(c.t()) { t.to_owned() } else { Obj::<lean::InfoTree>::context(c.i().to_owned(), sub) }
         }
         V::Node(n) => {
             let Ok(cs) = state::pa_map_ref(n.children(), &mut |ch| -> Result<_, std::convert::Infallible> {
-                Ok(substitute_info_tree(ch, map))
+                Ok(substitute_using(ch, lookup))
             });
             if cs.borrow().same(n.children()) { t.to_owned() } else { Obj::<lean::InfoTree>::node(n.i().to_owned(), cs) }
         }
-        V::Hole(h) => match map.get(&NameRef(h.mvar_id())) {
-            Some(rep) => substitute_info_tree(rep.borrow(), map),
+        V::Hole(h) => match lookup(h.mvar_id()) {
+            Some(rep) => substitute_using(rep, lookup),
             None => t.to_owned(),
         },
+    }
+}
+
+lean_rt::prim! {
+    /// `InfoState.substituteLazy` applies the assignments to every root, even
+    /// when the command produced no holes. An empty map needs no tree walk.
+    fn substitute[C: Core](_rt: H<C>) for lean_rt::overrides::InfoTreeSubstitute => (tree, assignment) -> Obj<lean::InfoTree> {
+        if super::phm::phm_empty(assignment) {
+            return Ok(tree);
+        }
+        Ok(substitute_using(tree.borrow(), &|id| super::phm::id_value(assignment, id)))
     }
 }
 
@@ -2568,6 +2643,7 @@ pub(super) fn is_fvar_only_mvar(k: Ref<'_, lean_rt::views::Name>) -> bool {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over_sig(substitute::<C>());
     rt.over_sig(freeze_expr::<C>());
     rt.over_sig(instantiate_in_context::<C>());
     rt.over_sig(freeze_fvar::<C>());
@@ -2743,8 +2819,59 @@ mod tests {
         substitute_converted(&mut out, Some(&mut lazy_bodies), &map);
 
         assert!(obj_eq(lazy_bodies[0].1.borrow().erase(), leaf.borrow().erase()));
-        let expanded = substitute_lazy(out.into_iter().map(LeanTree).collect(), &lazy_bodies);
-        assert!(obj_eq(expanded[0].0.borrow().erase(), leaf.borrow().erase()));
+        let trees = Obj::array_of(out.into_iter());
+        let empty = Obj::array_of(std::iter::empty());
+        assert!(substitute_lazy(trees.borrow(), empty.borrow()).borrow().same(trees.borrow()));
+        let lazy = Obj::array_of(lazy_bodies.into_iter().map(|(id, t)| Obj::pair(id, t)));
+        let expanded = substitute_lazy(trees.borrow(), lazy.borrow());
+        assert!(expanded.borrow().get(0).unwrap().same(leaf.borrow()));
+        assert!(matches!(trees.borrow().get(0).unwrap().view(), lean::InfoTreeView::Hole(_)));
+    }
+
+    #[test]
+    fn the_editor_and_async_linter_share_one_substitution() {
+        let id = Obj::<lean::Name>::of_str("body");
+        let body = Obj::<lean::InfoTree>::node(
+            Obj::<lean::Info>::of_field_redecl_info(Obj::<lean::Syntax>::missing()), state::pa_from_vec(Vec::new()),
+        );
+        let info = CommandInfo::new(Obj::<lean::Syntax>::missing(),
+            vec![LeanTree(Obj::<lean::InfoTree>::hole(id.clone()))], vec![(id, body.clone())]);
+        let editor = info.clone();
+        let (before, lazy) = info.linter_input(true);
+        assert!(info.bodies.as_ref().unwrap().complete.get().is_none());
+        assert_eq!(lazy.borrow().len(), 1);
+        assert!(matches!(before.borrow().get(0).unwrap().view(), lean::InfoTreeView::Hole(_)));
+        let (resolved, empty) = info.linter_input(false);
+        assert!(empty.borrow().is_empty());
+        assert!(resolved.borrow().get(0).unwrap().same(body.borrow()));
+        assert!(editor.complete().borrow().same(resolved.borrow()));
+        let (after, later) = info.linter_input(true);
+        assert!(before.borrow().same(after.borrow()) && lazy.borrow().same(later.borrow()));
+    }
+
+    #[test]
+    fn substituting_a_proof_shares_unaffected_children() {
+        let id = Obj::<lean::Name>::of_str("proof");
+        let later = Obj::<lean::Name>::of_str("postponed");
+        let info = Obj::<lean::Info>::of_field_redecl_info(Obj::<lean::Syntax>::missing());
+        let leaf = Obj::<lean::InfoTree>::node(info.clone(), state::pa_from_vec(Vec::new()));
+        let mut children = vec![leaf.clone(); 70];
+        children[33] = Obj::<lean::InfoTree>::hole(id.clone());
+        let source = Obj::<lean::InfoTree>::node(info.clone(), state::pa_from_vec(children));
+        let answer = Obj::<lean::InfoTree>::node(info.clone(), state::pa_from_vec(vec![leaf.clone()]));
+        let empty = Obj::<lean::PhmNode<_, _>>::entries(Obj::array_of((0..32).map(|_| Obj::<lean::PhmEntry<_, _, _>>::null())));
+        let partly = state::mvar_phm_insert(empty, later.clone(), answer.clone());
+        let same = substitute_using(source.borrow(), &|n| super::super::phm::id_value(partly.borrow(), n));
+        assert!(same.borrow().same(source.borrow()));
+        let all = state::mvar_phm_insert(partly, id, Obj::<lean::InfoTree>::hole(later));
+        let expanded = substitute_using(source.borrow(), &|n| super::super::phm::id_value(all.borrow(), n));
+        let lean::InfoTreeView::Node(node) = expanded.borrow().view() else { panic!() };
+        let mut children = Vec::new();
+        state::pa_elems(node.children(), &mut children);
+        assert_eq!(children.len(), 70);
+        for (index, child) in children.into_iter().enumerate() {
+            assert!(child.same(if index == 33 { answer.borrow() } else { leaf.borrow() }));
+        }
     }
 
     fn obj_eq(a: Ref, b: Ref) -> bool {

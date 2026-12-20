@@ -211,7 +211,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// The end of a top-level command (`elabCommandTopLevel`): clear per-command synchronous kernel refusals.
-    /// Command-level `auxDeclNGen` forks from async linters are recorded by `lean_meta_frontend_linters_with_trees`
+    /// Command-level `auxDeclNGen` forks from async linters are recorded by `lint_frontend`
     /// running under `with_command_aux_names`, matching stock `elabCommandTopLevel` (including skipping `#guard_msgs`).
     pub fn leave_top_level_command(&mut self) {
         self.clear_sync_kernel_refusals();
