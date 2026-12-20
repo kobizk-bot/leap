@@ -407,6 +407,7 @@ fn build_with(
             && let Some(pre) = super::checkpoint::select_reusable_ws_kernel(
                 cache_source,
                 &dep_sections,
+                &set.key(),
                 &layout,
                 &selected,
                 &precomputed,
@@ -573,7 +574,7 @@ fn build_with(
                 pending_live_ws_placed = None;
             }
         }
-    });
+    }).unwrap_or_else(|e| output::fatal("prepare dependency snapshot", e));
     startup_phase("dependency snapshot", &mut phase);
     // The snapshot's own data from the snapshot itself; `snap` may be a run's mirror of it (`lean_meta::writable_snapshot`).
     let partial_axioms = bincode::deserialize(&std::fs::read(cache_lease.path.join(SET_PARTIAL_AXIOMS)).expect("the set's partial axiom exports"))
@@ -1934,10 +1935,6 @@ fn profile_command(module: &str, line: usize, k: usize, at: Boundary<'_>, m: &mu
         crate::instr::count(), crate::instr::raw(), lean_rt::obj::addr_uses(), m.opts.elab_async);
 }
 
-/// Hold the published dependency snapshot for the duration of the build.
-/// The dependency set's snapshot in the build cache, keyed by the set, linked at `snap`. It is made from the set's
-/// view ([`super::deps::DependencySet::view`]), written beside it in the cache's staging directory and dropped once
-/// the snapshot holds it.
 /// The dependency snapshot's file of what a build takes of the set's modules' data ([`super::deps::SetModuleData`]),
 /// in the set's order.
 pub(super) const SET_DATA: &str = "set-data.json";
@@ -2146,7 +2143,7 @@ fn try_extend_parser_export(
     Some(export)
 }
 
-pub(crate) fn deps_snapshot(set: &super::deps::DependencySet, snap: &Path, source: &Path) -> super::cache::Lease {
+pub(crate) fn deps_snapshot(set: &super::deps::DependencySet, snap: &Path, source: &Path) -> std::io::Result<super::cache::Lease> {
     deps_snapshot_with_progress(set, snap, source, &mut |_| {})
 }
 
@@ -2155,12 +2152,16 @@ pub(crate) fn deps_snapshot_with_progress(
     snap: &Path,
     source: &Path,
     on_phase: &mut dyn FnMut(&str),
-) -> super::cache::Lease {
+) -> std::io::Result<super::cache::Lease> {
     deps_snapshot_with_hook(set, snap, source, on_phase, &mut |_, _, _| {})
 }
 
+fn snapshot_error(path: &Path, error: std::io::Error) -> std::io::Error {
+    std::io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+}
+
 fn write_snapshot_file(path: std::path::PathBuf, data: impl AsRef<[u8]>) -> std::io::Result<()> {
-    std::fs::write(&path, data).map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))
+    std::fs::write(&path, data).map_err(|e| snapshot_error(&path, e))
 }
 
 #[allow(clippy::type_complexity)]
@@ -2174,7 +2175,7 @@ fn deps_snapshot_with_hook(
         &crate::kernel::worker::HiddenByModule,
         &[bool],
     ),
-) -> super::cache::Lease {
+) -> std::io::Result<super::cache::Lease> {
     let mut phase = crate::instr::raw();
     let lossy_modules = set.lossy_modules();
     let set_key = if lossy_modules.is_empty() {
@@ -2190,9 +2191,11 @@ fn deps_snapshot_with_hook(
         *h.finalize().as_bytes()
     };
     let key = super::cache::dependency_set(&set_key);
-    let mut lease = super::cache::Lease::try_acquire_bundled(&key)
-        .unwrap_or_else(|| super::cache::Lease::try_acquire(source, &key)
-            .required("acquire dependency snapshot", || super::cache::cache_root(source).join(&key)));
+    let mut lease = match super::cache::Lease::try_acquire_bundled(&key) {
+        Some(lease) => lease,
+        None => super::cache::Lease::try_acquire(source, &key)
+            .map_err(|e| snapshot_error(&super::cache::cache_root(source).join(&key), e))?,
+    };
     startup_phase("cache retention", &mut phase);
     lease.try_prepare_snapshot(|temp| {
         use crate::artifact::Section;
@@ -2482,19 +2485,23 @@ fn deps_snapshot_with_hook(
         }
         startup_phase("cache snapshot write", &mut phase);
         Ok(())
-    }).required("prepare dependency snapshot", || lease.path.clone());
-    let target = std::fs::canonicalize(&lease.path).required("locate dependency snapshot", || lease.path.clone());
-    let target = crate::elab::lean_meta::writable_snapshot(&target);
-    if snap.is_symlink() && std::fs::read_link(snap).is_ok_and(|p| p == target) {
-        lease.try_published().required("publish dependency snapshot", || lease.path.clone());
-        return lease;
+    }).map_err(|e| snapshot_error(&lease.path, e))?;
+    let target = std::fs::canonicalize(&lease.path).map_err(|e| snapshot_error(&lease.path, e))?;
+    let target = crate::elab::lean_meta::writable_snapshot(&target)?;
+    if !std::fs::read_link(snap).is_ok_and(|p| p == target) {
+        let link = snap.with_extension(format!("{}.tmp", std::process::id()));
+        std::os::unix::fs::symlink(target, &link).map_err(|e| snapshot_error(&link, e))?;
+        let publish = || {
+            if snap.is_dir() && !snap.is_symlink() { std::fs::remove_dir_all(snap)?; }
+            std::fs::rename(&link, snap)
+        };
+        publish().map_err(|e| {
+            let _ = std::fs::remove_file(&link);
+            snapshot_error(snap, e)
+        })?;
     }
-    let link = snap.with_extension(format!("{}.tmp", std::process::id()));
-    std::os::unix::fs::symlink(target, &link).required("link dependency snapshot", || link.clone());
-    if snap.is_dir() && !snap.is_symlink() { std::fs::remove_dir_all(snap).required("replace dependency snapshot", || snap.to_owned()); }
-    std::fs::rename(link, snap).required("publish dependency snapshot link", || snap.to_owned());
-    lease.try_published().required("publish dependency snapshot", || lease.path.clone());
-    lease
+    lease.try_published().map_err(|e| snapshot_error(&lease.path, e))?;
+    Ok(lease)
 }
 
 pub(super) const KERNEL_SECTIONS_FILE: &str = "sections.bin";
@@ -2623,7 +2630,10 @@ fn find_base_kernel_image(
             if n >= total || best.as_ref().is_some_and(|(_, b, _)| n <= b.len()) {
                 continue;
             }
-            if let Ok(bytes) = std::fs::read(&sections_path)
+            // The image of the set's first n modules: its key is theirs, which binds their artifacts, so a prefix whose kernel
+            // sections match but whose modules differ otherwise is not taken.
+            if key == keys.key(&super::deps::DependencySet::key_of(set.modules[..n].iter().map(|m| &m.hash)))
+                && let Ok(bytes) = std::fs::read(&sections_path)
                 && let Some(secs) = decode_kernel_sections(&bytes)
                 && matches_kernel_prefix(&secs, placed, n)
             {
@@ -2732,14 +2742,15 @@ fn packed_kernel_image_plan(
         let (_, _, hash) = m.directory.place(crate::artifact::Section::Kernel).ok()?;
         Some((k as u32, hash))
     }).collect::<Option<Vec<_>>>()?;
+    let base_artifacts = super::deps::DependencySet::key_of(set.modules[..base].iter().map(|m| &m.hash));
     let wanted = suffix.iter().map(|m| (m.header.module.as_str(), Some(m.hash)))
         .chain(layout.names[set.modules.len()..].iter().map(|name| (name.as_str(), None))).collect();
     let (touch_root, pre) = if is_ws_set {
         let source = crate::elab::lean_meta::cache_dir();
-        let pre = super::checkpoint::find_ws_kernel(&source, &sections[..base], &wanted, suffix.len())?;
+        let pre = super::checkpoint::find_ws_kernel(&source, &sections[..base], &base_artifacts, &wanted, suffix.len())?;
         (super::cache::ws_kernel_root(&source), pre)
     } else {
-        let pre = super::checkpoint::find_dep_kernel(cache_source, &sections[..base], &wanted, suffix.len())?;
+        let pre = super::checkpoint::find_dep_kernel(cache_source, &sections[..base], &base_artifacts, &wanted, suffix.len())?;
         (super::cache::cache_root(cache_source), pre)
     };
     let by_name: FxHashMap<_, _> = pre.manifest.modules.iter().map(|m| (m.name.as_str(), m)).collect();
@@ -2792,7 +2803,9 @@ fn place_kernel_sections(set: &super::deps::DependencySet) -> Vec<crate::kernel:
     placed
 }
 
-pub(super) type DepManifestMeta = (usize, Vec<(u32, String, crate::artifact::Hash, crate::artifact::Hash)>);
+/// A dependency kernel image's manifest data: the toolchain's module count and artifacts' identity, and each other
+/// module's slot, name, artifact and kernel section hash.
+pub(super) type DepManifestMeta = (usize, crate::artifact::Hash, Vec<(u32, String, crate::artifact::Hash, crate::artifact::Hash)>);
 
 fn dep_manifest_meta_for(
     set: &super::deps::DependencySet,
@@ -2807,7 +2820,7 @@ fn dep_manifest_meta_for(
                 (k as u32, m.header.module.clone(), m.hash, placed[k].hash)
             })
             .collect();
-        (l.toolchain, entries)
+        (l.toolchain, super::deps::DependencySet::key_of(set.modules[..l.toolchain].iter().map(|m| &m.hash)), entries)
     })
 }
 
@@ -2928,12 +2941,13 @@ fn publish_staged_dep_kernel_image(
         }
         let section_bytes = encode_kernel_sections_pairs(sections);
         std::fs::write(staging.join(KERNEL_SECTIONS_FILE), &section_bytes)?;
-        if let Some((dep_count, entries)) = manifest_meta
+        if let Some((dep_count, base_artifacts, entries)) = manifest_meta
             && sections.len() >= *dep_count
         {
             let manifest = super::checkpoint::build_dep_kernel_manifest(
                 *dep_count,
                 &sections[..*dep_count],
+                base_artifacts,
                 entries.iter().cloned(),
             );
             if let Ok(mb) = bincode::serialize(&manifest) {
@@ -3053,8 +3067,8 @@ pub(super) fn build_dep_kernel_image_from_placed(
         None => artifacts.bootstrap_sections(placed, modules),
     };
     prepare_dependency_image(source, key, placed, |staging| {
-        write_dependency_image(staging, sections, None, manifest_meta)
-    })
+        write_dependency_image(staging, sections, None, manifest_meta).map_err(build_image_error)
+    }).unwrap_or_else(|e| output::fatal("prepare dependency kernel image", e))
 }
 
 /// The build installs its dependencies from the published image. Let the lease remove any partial
@@ -3064,14 +3078,24 @@ fn prepare_dependency_image(
     key: &str,
     placed: &[crate::kernel::worker::SectionAt],
     write_image: impl FnOnce(&Path) -> std::io::Result<()>,
-) -> DependencyImage {
+) -> std::io::Result<DependencyImage> {
     let mut lease = super::cache::Lease::try_acquire(source, key)
-        .required("acquire dependency kernel image", || super::cache::cache_root(source).join(key));
-    lease.try_prepare_snapshot(write_image).required("prepare dependency kernel image", || lease.path.clone());
-    lease.try_published().required("publish dependency kernel image", || lease.path.clone());
+        .map_err(|e| snapshot_error(&super::cache::cache_root(source).join(key), e))?;
+    lease.try_prepare_snapshot(write_image).map_err(|e| snapshot_error(&lease.path, e))?;
+    lease.try_published().map_err(|e| snapshot_error(&lease.path, e))?;
     let sections = read_kernel_sections(&lease.path, placed, placed.len())
         .unwrap_or_else(|| placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
-    DependencyImage { lease, sections }
+    Ok(DependencyImage { lease, sections })
+}
+
+/// A build's recovery loop recognises a lost kernel worker in the panic and restarts it.
+/// The language server has no such loop and reports both kinds of failure to its clients.
+fn build_image_error(error: crate::kernel::worker::BootstrapImageError) -> std::io::Error {
+    use crate::kernel::worker::BootstrapImageError;
+    match error {
+        BootstrapImageError::Kernel(e) => panic!("writing the dependencies' kernel image: {e}"),
+        BootstrapImageError::Write(e) => std::io::Error::other(e),
+    }
 }
 
 fn write_dependency_image(
@@ -3079,23 +3103,19 @@ fn write_dependency_image(
     sections: crate::kernel::worker::BootstrapSections,
     base: Option<(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>)>,
     manifest_meta: Option<DepManifestMeta>,
-) -> std::io::Result<()> {
+) -> Result<(), crate::kernel::worker::BootstrapImageError> {
     use crate::kernel::worker::{BootstrapImageError, BuildKernel};
-    let mut kernel = BuildKernel::start()
-        .unwrap_or_else(|e| panic!("a kernel worker for the dependencies' kernel image: {e}"));
-    let recorded_order = match kernel.write_bootstrap_image(&staging.join("kernel.image"), sections, base) {
-        Ok(order) => order,
-        Err(BootstrapImageError::Write(e)) => return Err(std::io::Error::other(e)),
-        // Recovery recognises the kernel loss in the worker's panic and restarts it.
-        Err(BootstrapImageError::Kernel(e)) => panic!("writing the dependencies' kernel image: {e}"),
-    };
-    write_snapshot_file(staging.join(KERNEL_SECTIONS_FILE), encode_kernel_sections_pairs(&recorded_order))?;
-    if let Some((dep_count, entries)) = manifest_meta
+    let mut kernel = BuildKernel::start()?;
+    let recorded_order = kernel.write_bootstrap_image(&staging.join("kernel.image"), sections, base)?;
+    write_snapshot_file(staging.join(KERNEL_SECTIONS_FILE), encode_kernel_sections_pairs(&recorded_order))
+        .map_err(|e| BootstrapImageError::Write(e.to_string()))?;
+    if let Some((dep_count, base_artifacts, entries)) = manifest_meta
         && recorded_order.len() >= dep_count && !output::skip_cache_writes()
     {
         let manifest = super::checkpoint::build_dep_kernel_manifest(
             dep_count,
             &recorded_order[..dep_count],
+            &base_artifacts,
             entries.into_iter(),
         );
         if let Ok(mb) = bincode::serialize(&manifest) {
@@ -3208,19 +3228,8 @@ fn dependency_image_writer(
     source: &Path,
     placed: &[crate::kernel::worker::SectionAt],
     sections: crate::kernel::worker::BootstrapSections,
-) -> impl FnOnce(&Path) -> std::io::Result<()> + use<> {
-    let manifest_meta: Option<DepManifestMeta> =
-        set.layers.filter(|l| l.toolchain > 0 && l.toolchain < set.modules.len()).map(|l| {
-            let entries = set.modules[l.toolchain..]
-                .iter()
-                .enumerate()
-                .map(|(i, m)| {
-                    let k = l.toolchain + i;
-                    (k as u32, m.header.module.clone(), m.hash, placed[k].hash)
-                })
-                .collect();
-            (l.toolchain, entries)
-        });
+) -> impl FnOnce(&Path) -> Result<(), crate::kernel::worker::BootstrapImageError> + use<> {
+    let manifest_meta = dep_manifest_meta_for(set, placed);
     let (base, base_lease) = match find_base_kernel_image(set, source, placed) {
         Some((path, order, lease)) => (Some((path, order)), lease),
         None => (None, None),
@@ -3261,11 +3270,14 @@ fn start_prepare_dependencies(
     let sections = artifacts.bootstrap_sections(&placed, modules);
     let write_image = dependency_image_writer(set, source, &placed, sections);
     let source_bg = source.to_path_buf();
-    let bg = std::thread::spawn(move || prepare_dependency_image(&source_bg, &key, &placed, write_image));
+    let bg = std::thread::spawn(move || {
+        prepare_dependency_image(&source_bg, &key, &placed, |staging| write_image(staging).map_err(build_image_error))
+            .unwrap_or_else(|e| output::fatal("prepare dependency kernel image", e))
+    });
     KernelImagePrep::Building(bg)
 }
 
-pub(super) fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet, source: &Path) -> DependencyImage {
+pub(super) fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet, source: &Path) -> std::io::Result<DependencyImage> {
     use crate::artifact::Section;
     let mut placed = Vec::with_capacity(set.modules.len());
     for (k, module) in set.modules.iter().enumerate() {
@@ -3281,7 +3293,11 @@ pub(super) fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet
         let write_image = dependency_image_writer(set, source, &placed, sections);
         // Return freed startup allocations before the replay worker starts using memory.
         crate::elab::return_freed_memory();
-        write_image(staging)
+        use crate::kernel::worker::BootstrapImageError;
+        write_image(staging).map_err(|e| match e {
+            BootstrapImageError::Kernel(e) => std::io::Error::other(format!("kernel worker: {e}")),
+            BootstrapImageError::Write(e) => std::io::Error::other(e),
+        })
     })
 }
 
@@ -3864,7 +3880,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     && (!e.m.kernel_pending.is_empty()
                         || e.m.kernel.as_ref().is_some_and(|kernel| kernel.has_pending_batch() || kernel.has_parked()));
                 stages.elaborated(i0, meta0, workers0);
-                let mut input = LintInput::Build;
+                let mut input = crate::elab::lean_meta::LintInput::Recorded(&top_ref);
                 if can_defer {
                     // Let the kernel work during info conversion. When it wins the race,
                     // consume the prepared trees directly without freezing a command.
@@ -3875,7 +3891,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     let meta0 = meta_instructions();
                     let workers0 = (crate::instr::background(), crate::instr::tools());
                     let i0 = crate::instr::raw();
-                    let prep = e.prepare_frontend_linters_for_driver(&top_ref);
+                    let prep = e.command_info(&top_ref);
                     let prepared = match prep {
                         Ok(prepared) => prepared,
                         Err(x) => {
@@ -3892,8 +3908,8 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                             _ => kernel.poll_checks(),
                         };
                         match ready {
-                            Ok(true) => input = LintInput::Prepared(prepared),
-                            Ok(false) => match e.capture_pending_lint_from_prepared(&top_ref, all.clone(), prepared) {
+                            Ok(true) => input = crate::elab::lean_meta::LintInput::Frozen(prepared),
+                            Ok(false) => match e.capture_pending_lint(&top_ref, all.clone(), prepared) {
                                 Ok(lint) => {
                                     captured_lint = Some(DriverPendingLint {
                                         lint,
@@ -3923,8 +3939,8 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     let meta0 = meta_instructions();
                     let workers0 = (crate::instr::background(), crate::instr::tools());
                     let i0 = crate::instr::raw();
-                    let (linted, later, later_packed) = match lint_command_sync(e, &cx.unloaded, stages, &top_ref, &all, &mut consts, lint_in_place, true, input) {
-                        Ok(l) => (l.linted.map(|_| ()), l.later, l.later_packed),
+                    let (linted, later, later_packed) = match lint_command_sync(e, &cx.unloaded, stages, input, &all, &mut consts, lint_in_place, true, drop) {
+                        Ok(l) => (l.linted, l.later, l.later_packed),
                         Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason }),
                     };
                     let linted = linted.and_then(|()| {
@@ -4193,7 +4209,7 @@ fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crat
             _ => {}
         }
         // Map and tag extensions export one registration when separate branches realize the same declaration.
-        let keyed = matches!(rec, Record::CongrKinds { .. } | Record::FunIndInfo { .. }
+        let keyed = matches!(rec, Record::CongrKinds { .. } | Record::FunIndInfo { .. } | Record::MethodSpecs { .. }
             | Record::Tag(Tag::Defeq | Tag::BackwardDefeq | Tag::MatchPattern, _));
         if !keyed || keyed_entries.insert(rec.to_json(&elab.m.st.names).to_string()) {
             entries.push(rec);
@@ -4269,31 +4285,23 @@ fn flush_driver_pending_lint(
     Ok(())
 }
 
-/// A synchronous linter either needs the trees for the editor, consumes the
-/// prepared input of a completed check, or reads the command in place.
-pub(super) enum LintInput {
-    Editor,
-    Prepared(crate::elab::lean_meta::PreparedFrontendLinters),
-    Build,
-}
-
-/// Run the linters of the file command whose top-level syntax is `top_ref` synchronously, waiting for
+/// Run the linters of the file command synchronously, waiting for
 /// the kernel checks its linters observe (`own`: all declarations of the command when `Elab.async` is
 /// on, or those added without `Elab.async` when `lint_in_place` is true) BEFORE running any linter so
 /// every linter sees the exact post-kernel message log on its single run. The language server waits
 /// only once its kernel has finished loading imports (`kernel_ready`).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn lint_command_sync(
+pub(super) fn lint_command_sync<T>(
     e: &mut crate::elab::Elab<crate::meta::Meta>,
     unloaded: &Option<String>,
     stages: &mut Stages,
-    top_ref: &crate::syntax::Syntax,
+    input: crate::elab::lean_meta::LintInput<'_>,
     all: &[crate::name::Name],
     module_consts: &mut Vec<crate::env::Const>,
     lint_in_place: bool,
     kernel_ready: bool,
-    input: LintInput,
-) -> Result<LintedCommand, String> {
+    finish_info: impl FnOnce(Option<crate::elab::lean_meta::CommandInfo>) -> T,
+) -> Result<LintedCommand<T>, String> {
     let own: Vec<crate::name::Name> = all.iter().copied().filter(|&n| !lint_in_place || !e.declared_async(n)).collect();
     let waited = kernel_ready && !all.is_empty() && e.m.kernel.is_some();
     let mut later = Vec::new();
@@ -4341,15 +4349,8 @@ pub(super) fn lint_command_sync(
             }
         })
     };
-    if let Err(x) = pre_lint {
-        e.clear_linted_trees();
-        return Ok(LintedCommand { linted: Err(x), waited, later, later_packed });
-    }
-    let linted = match input {
-        LintInput::Editor => e.lean_meta_frontend_linters_with_trees(top_ref),
-        LintInput::Prepared(prepared) => e.run_prepared_frontend_linters_sync(prepared).map(|()| Vec::new()),
-        LintInput::Build => e.lean_meta_frontend_linters_for_driver(top_ref),
-    };
+    // Release build-only roots before sweeping the command's pinned tactic contexts.
+    let linted = pre_lint.and_then(|()| e.lint_frontend(input)).map(finish_info);
     e.clear_linted_trees();
     Ok(LintedCommand { linted, waited, later, later_packed })
 }
@@ -4357,8 +4358,8 @@ pub(super) fn lint_command_sync(
 /// What [`lint_command_sync`] leaves: the linters' result with the command's info trees as Lean's, whether the kernel
 /// checked the command's declarations, and the refusals of those it checked asynchronously, which the caller reports
 /// after the command's task logs (`report_kernel_refusals_in_command`) unless already packed into `snapshot_tasks`.
-pub(super) struct LintedCommand {
-    pub(super) linted: crate::meta::R<Vec<crate::elab::info_tree::LeanTree>>,
+pub(super) struct LintedCommand<T> {
+    pub(super) linted: crate::meta::R<T>,
     pub(super) waited: bool,
     pub(super) later: Vec<crate::kernel::worker::Refusal>,
     pub(super) later_packed: bool,
@@ -6243,7 +6244,7 @@ mod tests {
         let empty_set = DependencySet::load(&empty_dir);
 
         let base_dir = root.join("base-set");
-        DependencySet::write(&base_dir, &empty_set, &store, &[("M0".into(), h0)], &head, None);
+        DependencySet::write(&base_dir, &empty_set, &store, &[("M0".into(), h0)], &head, None).unwrap();
         let base_set = DependencySet::load(&base_dir);
 
         let ext_set_dir = root.join("ext-set");
@@ -6254,11 +6255,11 @@ mod tests {
             &[("M1".into(), h1)],
             &head,
             Some(Layers { toolchain: 1, base: 1 }),
-        );
+        ).unwrap();
         let ext_set = DependencySet::load(&ext_set_dir);
 
         let full_set_dir = root.join("full-set");
-        DependencySet::write(&full_set_dir, &base_set, &store, &[("M1".into(), h1)], &head, None);
+        DependencySet::write(&full_set_dir, &base_set, &store, &[("M1".into(), h1)], &head, None).unwrap();
         let full_set = DependencySet::load(&full_set_dir);
 
         let ren_set_dir = root.join("ren-set");
@@ -6269,7 +6270,7 @@ mod tests {
             &[("M1".into(), h1_ren)],
             &head,
             Some(Layers { toolchain: 1, base: 1 }),
-        );
+        ).unwrap();
         let ren_set = DependencySet::load(&ren_set_dir);
 
         // Cache roots: cache_ext has base snapshot pre-populated; cache_full is fresh.
@@ -6283,7 +6284,7 @@ mod tests {
         let snap_full = root.join("snap-full");
         std::fs::create_dir_all(&snap_full).unwrap();
         {
-            let lease_full = super::deps_snapshot(&full_set, &snap_full_link, &cache_ext);
+            let lease_full = super::deps_snapshot(&full_set, &snap_full_link, &cache_ext).unwrap();
             assert!(
                 !lease_full.path.join(super::BASE_PREFIX_META).is_file(),
                 "full snapshot built without base must not record base-prefix.bin"
@@ -6303,7 +6304,7 @@ mod tests {
 
         // 2. Publish base snapshot and populate its parser-plan-*.bin (just like build_with).
         let snap_base = root.join("snap-base");
-        let lease_base = super::deps_snapshot(&base_set, &snap_base, &cache_ext);
+        let lease_base = super::deps_snapshot(&base_set, &snap_base, &cache_ext).unwrap();
         {
             let mut bm = crate::load_with_artifacts(snap_base.to_str().unwrap(), &base_set.dir.join("artifacts"));
             let _mods = crate::modules::Modules::load_cached(&snap_base, &mut bm.st.names, &bm.env);
@@ -6320,7 +6321,7 @@ mod tests {
 
         // 3. Build extended snapshot (must hit base-prefix extension) and verify distinct physical dirs.
         let snap_ext = root.join("snap-ext");
-        let lease_ext = super::deps_snapshot(&ext_set, &snap_ext, &cache_ext);
+        let lease_ext = super::deps_snapshot(&ext_set, &snap_ext, &cache_ext).unwrap();
         assert_ne!(std::fs::canonicalize(&snap_ext).unwrap(), std::fs::canonicalize(&snap_full).unwrap());
         assert!(snap_ext.join(super::BASE_PREFIX_META).is_file(), "layered snapshot must record base-prefix.bin");
         assert!(!snap_full.join(super::BASE_PREFIX_META).is_file(), "full snapshot copy must not have base-prefix.bin");
@@ -6492,7 +6493,7 @@ mod tests {
 
         // 8. Suffix with non-empty renames must skip base-prefix extension cleanly.
         let snap_ren = root.join("snap-ren");
-        let lease_ren = super::deps_snapshot(&ren_set, &snap_ren, &cache_ext);
+        let lease_ren = super::deps_snapshot(&ren_set, &snap_ren, &cache_ext).unwrap();
         let ren_cached_dir = lease_ren.path.clone();
         assert!(!snap_ren.join(super::BASE_PREFIX_META).is_file(), "suffix renames must fall back to full snapshot");
 
