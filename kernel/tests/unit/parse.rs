@@ -431,10 +431,10 @@ mod tests {
         for (k, text) in ["Nat", "Nat.zero", "Nat.succ", "Bool.true", "Bool.false"].into_iter().enumerate() {
             names[at(text)] = Some(k as Name + 1);
         }
-        let without_string = Context::new(1, names);
+        let without_string = Context::new(1, names, None);
         names[at("String")] = Some(10);
-        let with_string = Context::new(2, names);
-        let later = Context::new(3, names);
+        let with_string = Context::new(2, names, None);
+        let later = Context::new(3, names, None);
         let (old, new) = (without_string.known(), with_string.known());
         assert_ne!(old, new);
         let add: Name = 20;

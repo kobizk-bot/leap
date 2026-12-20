@@ -9,7 +9,7 @@ use super::artifacts::Artifacts;
 use super::checkpoint;
 use super::deps::DependencySet;
 use super::driver::{
-    self, CommandParser, Cx, Lent, SET_DATA, SET_PARTIAL_AXIOMS, Stages, apply_parser_effects,
+    self, CommandParser, Cx, Lent, SET_DATA, SET_PARTIAL_AXIOMS, SET_UNEXPOSED_DEFS, Stages, apply_parser_effects,
     deps_snapshot_with_progress, enter_module, install_dependencies, lean_exception, message,
     prepare_dependencies, submit_declarations, visible_renames,
 };
@@ -544,6 +544,10 @@ impl LspBase {
             &std::fs::read(deps_lease.path.join(SET_PARTIAL_AXIOMS)).map_err(|e| (0, e.to_string()))?,
         )
         .map_err(|e| (0, e.to_string()))?;
+        let unexposed_defs = bincode::deserialize(
+            &std::fs::read(deps_lease.path.join(SET_UNEXPOSED_DEFS)).map_err(|e| (0, e.to_string()))?,
+        )
+        .map_err(|e| (0, e.to_string()))?;
 
         // Point `Artifacts::dir` at `set_dir/artifacts` so `checkpoint::restore_artifact` reads
         // root-package artifacts directly without copying them.
@@ -552,6 +556,7 @@ impl LspBase {
             &base,
             &base_layout(&base),
             partial_axioms,
+            unexposed_defs,
         );
         let set_data: Vec<super::deps::SetModuleData> = crate::json::from_slice_deep(
             &std::fs::read(deps_lease.path.join(SET_DATA)).map_err(|e| (0, e.to_string()))?,
@@ -1006,8 +1011,9 @@ impl LspSession {
                 let mut aligned_selected = selected.clone();
                 if let Some(old_to_new) = aligned_layout.align_to_ws_kernel(&pre.manifest_entries(), &mut aligned_selected) {
                     let ws_img_path = pre.dir.join("kernel.image");
+                    let hidden = cx.e.m.root_kernels.sources.image_hidden(cx.artifacts.unexposed_defs(), &pre.sections);
                     if let Some(kernel) = cx.e.m.kernel.as_mut()
-                        && kernel.load_bootstrap_image(&ws_img_path, pre.sections.clone()).is_ok()
+                        && kernel.load_bootstrap_image(&ws_img_path, pre.sections.clone(), hidden).is_ok()
                     {
                         let ws_root = super::cache::ws_kernel_root(&cache_source);
                         super::cache::touch_lease(&ws_root, &pre.cache_key);
@@ -2142,6 +2148,7 @@ impl LspSession {
                 flush_import_lints!(false);
             }
             let has_pending_decls = !imports_in_flight && !self.cx.e.m.kernel_pending.is_empty();
+            let mut submission_failed = false;
             let t_cmd_kern0 = log_startup.then(std::time::Instant::now);
             let mut extra_names: Vec<crate::name::Name> = Vec::new();
             if !imports_in_flight {
@@ -2168,6 +2175,7 @@ impl LspSession {
                 }
                 if has_pending_decls {
                     if let Err(reason) = submit_declarations(&mut self.cx.e.m, &self.cx.unloaded, &mut stages) {
+                        submission_failed = true;
                         extra_diags.push(fatal_header_diagnostic(file_map, cmd_start, reason));
                     }
                 }
@@ -2251,13 +2259,17 @@ impl LspSession {
                     }
                 }
             } else if captured_lint.is_some() || !extra_names.is_empty() {
-                pending_kernel.push(self.cx.e.m.kernel.as_ref(), heap_start, PendingKernel {
-                    snap_idx: new_snap_idx,
-                    cmd_start,
-                    env_len,
-                    extra_names,
-                    lint: captured_lint,
-                });
+                let entry = PendingKernel {
+                    snap_idx: new_snap_idx, cmd_start, env_len, extra_names, lint: captured_lint,
+                };
+                if submission_failed {
+                    // There is no receipt for the failed submission. The command
+                    // already owns the diagnostic, but its linter must still run in order.
+                    drain_pending_kernel!();
+                    finish_pending_entry!(entry, false, false, self.snapshots.len());
+                } else {
+                    pending_kernel.push(self.cx.e.m.kernel.as_ref(), heap_start, entry);
+                }
             }
             self.cached_doc = None;
             elaborated_commands += 1;

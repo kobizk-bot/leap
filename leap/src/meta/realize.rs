@@ -33,6 +33,10 @@ pub struct Root {
     pub imports: Vec<u32>,
     /// The imported partial definitions the root sees as axioms.
     pub partial_axioms: Vec<(u32, crate::kernel::worker::WireName)>,
+    /// Whether the root sees all imported unexposed definitions (non-`module` root).
+    pub expose_all: bool,
+    /// Imported module indices whose unexposed definitions this root exposes (`import all`).
+    pub expose_private_of: Vec<u32>,
     /// The imported sections of the root's import closure, each with the partial axioms its module sees.
     pub sections: Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt)>,
     /// The environment's length when the root was made: the root's own constants are at and after it.
@@ -56,7 +60,7 @@ impl RootKernels {
         }
         let root = key.expect("the module's kernel waits while a root's runs");
         let parent_pid = self.waiting.get(&None).and_then(|k| k.worker_pid());
-        let Root { name, imports, partial_axioms, sections, own_from } = &self.roots[&root];
+        let Root { name, imports, partial_axioms, expose_all, expose_private_of, sections, own_from } = &self.roots[&root];
         crate::kernel::worker::BuildKernel::open_root_with(
             || match parent_pid {
                 Some(pid) => crate::kernel::worker::BuildKernel::open_session_on(pid),
@@ -68,6 +72,8 @@ impl RootKernels {
             name,
             imports,
             partial_axioms,
+            *expose_all,
+            expose_private_of,
             *own_from,
         )
         .unwrap_or_else(|e| panic!("the kernel of import root {name}: {e}"))
@@ -527,10 +533,10 @@ mod tests {
     fn a_root_index_taken_again_does_not_inherit_the_forgotten_roots_kernel() {
         use crate::kernel::worker::BuildKernel;
         let mut roots = RootKernels::default();
-        roots.add_root(5, Root { name: "_leap_import_root_1".into(), imports: vec![1], partial_axioms: Vec::new(), sections: Vec::new(), own_from: 0 });
+        roots.add_root(5, Root { name: "_leap_import_root_1".into(), imports: vec![1], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), sections: Vec::new(), own_from: 0 });
         roots.waiting.insert(Some(5), BuildKernel::Local(crate::kernel::Kernel::empty(std::num::NonZeroUsize::MIN)));
         roots.waiting.insert(None, BuildKernel::Local(crate::kernel::Kernel::empty(std::num::NonZeroUsize::MIN)));
-        roots.add_root(5, Root { name: "_leap_import_root_2".into(), imports: vec![2], partial_axioms: Vec::new(), sections: Vec::new(), own_from: 0 });
+        roots.add_root(5, Root { name: "_leap_import_root_2".into(), imports: vec![2], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), sections: Vec::new(), own_from: 0 });
         assert!(!roots.waiting.contains_key(&Some(5)));
         assert!(roots.waiting.contains_key(&None));
         assert_eq!(roots.roots[&5].imports, [2]);

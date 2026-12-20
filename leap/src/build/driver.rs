@@ -407,12 +407,6 @@ fn build_with(
                 if let Some(out_sel) = out_selected {
                     *out_sel = selected.clone();
                 }
-                if let Ok(kernel) = kernel_worker.as_mut() {
-                    let ws_img_path = pre.dir.join("kernel.image");
-                    if ws_img_path.is_file() {
-                        let _ = kernel.load_bootstrap_image_async(&ws_img_path, pre.sections.clone());
-                    }
-                }
                 preselected_ws_kernel = Some(pre);
                 preselected_dep_sections = Some(dep_sections);
             }
@@ -504,7 +498,7 @@ fn build_with(
     let mut preselected_ws_fallback_dep: Option<super::checkpoint::WsFallbackDep> = None;
     let mut deferred_dep_replay: Option<DeferredDepKernelReplay> = None;
     let mut early_kernel_hashes: Option<Vec<(u32, crate::artifact::Hash)>> = None;
-    let mut early_image_slots: Option<(Vec<u32>, u32)> = None;
+    let mut early_sources = crate::kernel::worker::KernelSources::default();
     let mut pending_live_ws_placed: Option<Vec<crate::kernel::worker::SectionAt>> = None;
     if is_ws_set
         && preselected_ws_kernel.is_some()
@@ -537,22 +531,12 @@ fn build_with(
         if set.layers.is_some()
             && let Some((dep_img, sections, slots)) = packed_kernel_image_plan(&set, &layout, cache_source, true)
         {
-            let path = dep_img.lease.path.join("kernel.image");
-            if let Ok(kernel) = kernel_worker.as_mut() {
-                kernel.load_bootstrap_image_async(&path, dep_img.sections.clone())
-                    .unwrap_or_else(|e| panic!("starting dependencies' kernel image load: {e}"));
-            }
             bootstrap_lease_early = Some(dep_img);
             early_kernel_hashes = Some(sections);
-            early_image_slots = Some(slots);
+            early_sources.image_slots = Some(slots);
         } else {
             let placed = place_kernel_sections(&set);
             if let Some(dep_img) = try_cached_ws_bootstrap(&set, &placed, cache_source) {
-                let path = dep_img.lease.path.join("kernel.image");
-                if let Ok(kernel) = kernel_worker.as_mut() {
-                    kernel.load_bootstrap_image_async(&path, dep_img.sections.clone())
-                        .unwrap_or_else(|e| panic!("starting dependencies' kernel image load: {e}"));
-                }
                 early_kernel_hashes = Some(placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
                 bootstrap_lease_early = Some(dep_img);
             } else {
@@ -563,13 +547,13 @@ fn build_with(
     // Held to the end of the build, so that no other process prunes the snapshot meanwhile.
     // On a cold single-module workspace-prefix set, kick off live kernel replay inside `deps_snapshot`
     // as soon as `partial_axioms` and `is_module` are decoded, overlapping replay with snapshot indexing.
-    let cache_lease = deps_snapshot_with_hook(&set, &snap, cache_source, &mut |_| {}, &mut |partial_axioms, is_module| {
+    let cache_lease = deps_snapshot_with_hook(&set, &snap, cache_source, &mut |_| {}, &mut |partial_axioms, unexposed_defs, is_module| {
         if let Some(placed) = pending_live_ws_placed.as_ref()
             && deferred_dep_replay.is_none()
             && let Ok(kernel) = kernel_worker.as_mut()
         {
             let graph = crate::modules::Modules::from_import_graph(&set.import_edges(), is_module);
-            if let Some(replay) = try_start_live_ws_replay(kernel, &set, &layout, placed, partial_axioms, &graph, cache_source) {
+            if let Some(replay) = try_start_live_ws_replay(kernel, &set, &layout, placed, partial_axioms, unexposed_defs, &graph, cache_source) {
                 early_kernel_hashes = Some(placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
                 deferred_dep_replay = Some(replay);
                 pending_live_ws_placed = None;
@@ -580,11 +564,14 @@ fn build_with(
     // The snapshot's own data from the snapshot itself; `snap` may be a run's mirror of it (`lean_meta::writable_snapshot`).
     let partial_axioms = bincode::deserialize(&std::fs::read(cache_lease.path.join(SET_PARTIAL_AXIOMS)).expect("the set's partial axiom exports"))
         .expect("the set's partial axiom exports");
+    let unexposed_defs = bincode::deserialize(&std::fs::read(cache_lease.path.join(SET_UNEXPOSED_DEFS)).expect("the set's unexposed definitions"))
+        .expect("the set's unexposed definitions");
     let mut artifacts = super::artifacts::Artifacts::new_with_digests(
         stripe.as_ref().map_or_else(|| out.join("artifacts"), Stripe::artifacts),
         &set,
         &layout,
         partial_axioms,
+        unexposed_defs,
         Some(&set_digests),
     );
     if let Some(hashes) = early_kernel_hashes.take() {
@@ -597,6 +584,32 @@ fn build_with(
     {
         *dep_partial_axioms_len = artifacts.partial_axioms().len();
     }
+    // Loading an image resolves its exports against the kernel's paged name and declaration
+    // tables. Avoid that speculative read when all selected modules may be published already.
+    // The zygote makes the final decision after publishing hits and checking for exact repacks.
+    let capture = matches!(started_list, super::startup_files::Started::Capture(_));
+    let expect_kernel_work = lanes.as_ref().is_none_or(|lanes| {
+        if capture || is_ws_set || !program_extra.is_empty() { return true; }
+        if *startup_only { return false; }
+        let stripe = Stripe::lane(lanes.checkpoints.clone(), 0, lanes.count);
+        order.iter().any(|&k| {
+            !precomputed_user_cache.as_ref().is_some_and(|pre| matches!(pre.hits[k], Some(Some(_))))
+                && !stripe.published(k)
+        })
+    });
+    if expect_kernel_work && let Ok(kernel) = kernel_worker.as_mut() {
+        if let Some(pre) = &preselected_ws_kernel {
+            let path = pre.dir.join("kernel.image");
+            if path.is_file() {
+                let hidden = early_sources.image_hidden(artifacts.unexposed_defs(), &pre.sections);
+                let _ = kernel.load_bootstrap_image_async(&path, pre.sections.clone(), hidden);
+            }
+        } else if let Some(image) = &bootstrap_lease_early {
+            let hidden = early_sources.image_hidden(artifacts.unexposed_defs(), &image.sections);
+            kernel.load_bootstrap_image_async(&image.lease.path.join("kernel.image"), image.sections.clone(), hidden)
+                .unwrap_or_else(|e| panic!("starting dependencies' kernel image load: {e}"));
+        }
+    }
     startup_phase("artifact store", &mut phase);
     let set_data: Vec<super::deps::SetModuleData> = crate::json::from_slice_deep(&std::fs::read(cache_lease.path.join(SET_DATA)).expect("the set's module data"))
         .expect("the set's module data");
@@ -607,7 +620,7 @@ fn build_with(
     {
         let is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
         let graph = crate::modules::Modules::from_import_graph(&set.import_edges(), &is_module);
-        if let Some(replay) = try_start_live_ws_replay(kernel, &set, &layout, &placed, artifacts.partial_axioms(), &graph, cache_source) {
+        if let Some(replay) = try_start_live_ws_replay(kernel, &set, &layout, &placed, artifacts.partial_axioms(), artifacts.unexposed_defs(), &graph, cache_source) {
             for (k, at) in placed.iter().enumerate() {
                 artifacts.set_kernel(k, at.hash);
             }
@@ -651,7 +664,7 @@ fn build_with(
     let i0 = crate::instr::raw();
     phase = i0;
     let mut m = crate::load_with_artifacts(snap.to_str().expect("a path in UTF-8"), &set.dir.join("artifacts"));
-    if let Some(slots) = early_image_slots.take() {
+    if let Some(slots) = early_sources.image_slots {
         m.root_kernels.sources.image_slots = Some(slots);
     }
     startup_phase("native environment", &mut phase);
@@ -680,15 +693,16 @@ fn build_with(
         } else {
             start_prepare_dependencies(&mut artifacts, &modules, &set, &layout, cache_source, can_project, &mut m.root_kernels.sources)
         };
-        let start_early = (lanes.is_none() && prep.is_cached())
+        let start_early = expect_kernel_work && ((lanes.is_none() && prep.is_cached())
             || (preselected_ws_kernel.is_none()
                 && (matches!(prep, KernelImagePrep::Projected(_))
-                    || (!*startup_only && prep.is_cached())));
+                    || (!*startup_only && prep.is_cached()))));
         if start_early {
             let dep_img = prep.finish();
             let path = dep_img.lease.path.join("kernel.image");
             if let Ok(kernel) = kernel_worker.as_mut() {
-                kernel.load_bootstrap_image_async(&path, dep_img.sections.clone())
+                let hidden = m.root_kernels.sources.image_hidden(artifacts.unexposed_defs(), &dep_img.sections);
+                kernel.load_bootstrap_image_async(&path, dep_img.sections.clone(), hidden)
                     .unwrap_or_else(|e| panic!("starting dependencies' kernel image load: {e}"));
             }
             bootstrap_lease_early = Some(dep_img);
@@ -938,7 +952,6 @@ fn build_with(
     startup_phase("dependencies' kernel image", &mut phase);
     // A lanes build's startup ends when the zygote has warmed what the lanes share, just before it forks them.
     // For release packaging include the lazy reads during helper elaboration.
-    let capture = matches!(started_list, super::startup_files::Started::Capture(_));
     if lanes.is_none() && !capture && !*startup_only { super::startup_files::record(inputs, &started_list); }
     cx.unloaded = match kernel_worker {
         Ok(kernel) => { cx.e.m.kernel = Some(kernel); None }
@@ -1031,7 +1044,11 @@ fn build_with(
         let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached, dep_kernel_cache, defer_kernel_init, precomputed_user_cache);
         zygote.set_pending_dep_write(deferred_dep_write.take());
         zygote.publish_cached();
-        if defer_kernel_init {
+        // A startup-only run prepares the dependency image on disk and warms the parser and
+        // runtime. Only a working lane, a pending repack or a working-set capture needs to
+        // install that image in the live checker. Keep dependency image publication intact.
+        let need_image = capture || (!*startup_only && (layout.dep_end > layout.deps || !zygote.done()));
+        if defer_kernel_init && need_image {
             let fallback_dep = preselected_ws_fallback_dep.take().unwrap_or_else(|| {
                 let dep_img = bootstrap_lease.as_ref().expect("the dependencies' kernel image");
                 super::checkpoint::WsFallbackDep::Ready {
@@ -1923,6 +1940,8 @@ fn profile_command(module: &str, line: usize, k: usize, at: Boundary<'_>, m: &mu
 pub(super) const SET_DATA: &str = "set-data.json";
 /// Sparse export forms from the dependency set, indexed before same-named declarations are merged.
 pub(super) const SET_PARTIAL_AXIOMS: &str = "partial-axioms.bin";
+/// Non-partial definitions exported as axioms from the dependency set, grouped by module index.
+pub(super) const SET_UNEXPOSED_DEFS: &str = "unexposed-defs.bin";
 /// Metadata recorded when a snapshot was extended directly from an earlier published base prefix snapshot.
 const BASE_PREFIX_META: &str = "base-prefix.bin";
 
@@ -1959,6 +1978,7 @@ struct LoadedBaseSnapshot {
     set_data: Vec<super::deps::SetModuleData>,
     visibility_lines: Vec<String>,
     partial_axioms: Vec<(u32, crate::kernel::worker::WireName)>,
+    unexposed_defs: crate::kernel::worker::HiddenByModule,
     names: crate::name::Names,
     base_names_fp: [u8; 32],
     info: crate::info::Info,
@@ -2057,13 +2077,18 @@ fn try_load_base_snapshot(base_dir: &Path, prefix: &[super::deps::Module]) -> Op
     if partial_axioms.iter().any(|&(owner, _)| (owner as usize) >= prefix.len()) {
         return None;
     }
+    let unexposed_defs: crate::kernel::worker::HiddenByModule =
+        bincode::deserialize(&std::fs::read(base_dir.join(SET_UNEXPOSED_DEFS)).ok()?).ok()?;
+    if unexposed_defs.iter().any(|(owner, _)| (*owner as usize) >= prefix.len()) {
+        return None;
+    }
     let names = crate::name::Names::try_open_base(base_dir)?;
     if names.len() != raw.env_names as usize {
         return None;
     }
     let base_names_fp = names.prefix_fingerprint(raw.env_names as usize)?;
     let info = crate::info::Info::try_read(base_dir, raw.stamp)?;
-    Some(LoadedBaseSnapshot { raw, set_data, visibility_lines, partial_axioms, names, base_names_fp, info })
+    Some(LoadedBaseSnapshot { raw, set_data, visibility_lines, partial_axioms, unexposed_defs, names, base_names_fp, info })
 }
 
 fn try_extend_parser_export(
@@ -2128,15 +2153,20 @@ pub(crate) fn deps_snapshot_with_progress(
     source: &Path,
     on_phase: &mut dyn FnMut(&str),
 ) -> super::cache::Lease {
-    deps_snapshot_with_hook(set, snap, source, on_phase, &mut |_, _| {})
+    deps_snapshot_with_hook(set, snap, source, on_phase, &mut |_, _, _| {})
 }
 
+#[allow(clippy::type_complexity)]
 fn deps_snapshot_with_hook(
     set: &super::deps::DependencySet,
     snap: &Path,
     source: &Path,
     on_phase: &mut dyn FnMut(&str),
-    on_module_data: &mut dyn FnMut(&[(u32, crate::kernel::worker::WireName)], &[bool]),
+    on_module_data: &mut dyn FnMut(
+        &[(u32, crate::kernel::worker::WireName)],
+        &crate::kernel::worker::HiddenByModule,
+        &[bool],
+    ),
 ) -> super::cache::Lease {
     let mut phase = crate::instr::raw();
     let lossy_modules = set.lossy_modules();
@@ -2170,6 +2200,7 @@ fn deps_snapshot_with_hook(
             Vec<super::deps::SetModuleData>,
             Vec<String>,
             Vec<Vec<serde_json::Value>>,
+            Vec<Vec<crate::kernel::worker::WireName>>,
         )> = None;
         if let Some(layers) = set.layers {
             let mut candidates = Vec::new();
@@ -2182,7 +2213,7 @@ fn deps_snapshot_with_hook(
                 let base_set_key = super::deps::DependencySet::key_of(set.modules[..n].iter().map(|m| &m.hash));
                 let base_snap_key = super::cache::dependency_set(&base_set_key);
                 let Some(b_lease) = try_acquire_base_snapshot_lease(source, &base_snap_key) else { continue };
-                let (suffix_data, suffix_vis, suffix_axioms) = set.snapshot_module_data_range(n);
+                let (suffix_data, suffix_vis, suffix_axioms, suffix_unexposed) = set.snapshot_module_data_range(n);
                 if suffix_data.iter().any(|d| !d.renames.is_empty()) {
                     continue;
                 }
@@ -2196,7 +2227,7 @@ fn deps_snapshot_with_hook(
                         layers_base: n as u32,
                     });
                     base_lease_guard = Some(b_lease);
-                    extended_state = Some((n, loaded, suffix_data, suffix_vis, suffix_axioms));
+                    extended_state = Some((n, loaded, suffix_data, suffix_vis, suffix_axioms, suffix_unexposed));
                     break;
                 }
             }
@@ -2217,7 +2248,7 @@ fn deps_snapshot_with_hook(
             mut module_recs,
             mut wf_map,
             mut structural_map,
-        ) = if let Some((n, loaded, suffix_data, suffix_vis, suffix_axioms)) = extended_state {
+        ) = if let Some((n, loaded, suffix_data, suffix_vis, suffix_axioms, suffix_unexposed)) = extended_state {
             startup_phase("cache module data", &mut phase);
             if std::env::var_os("LEAP_LOG_STARTUP").is_some() {
                 eprintln!("  deps_snapshot: extended base prefix {n}/{} modules", set.modules.len());
@@ -2237,14 +2268,26 @@ fn deps_snapshot_with_hook(
                     }
                 }
             }
+            let mut unexposed_defs = loaded.unexposed_defs;
+            for (offset, defs) in suffix_unexposed.into_iter().enumerate() {
+                if !defs.is_empty() {
+                    unexposed_defs.insert((n + offset) as u32, defs.into());
+                }
+            }
             let is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
-            on_module_data(&partial_axioms, &is_module);
+            on_module_data(&partial_axioms, &unexposed_defs, &is_module);
             std::fs::write(
                 temp.join(SET_PARTIAL_AXIOMS),
                 bincode::serialize(&partial_axioms).expect("the set's partial axiom exports"),
             )
             .expect("write the set's partial axiom exports");
+            std::fs::write(
+                temp.join(SET_UNEXPOSED_DEFS),
+                bincode::serialize(&unexposed_defs).expect("the set's unexposed definitions"),
+            )
+            .expect("write the set's unexposed definitions");
             drop(partial_axioms);
+            drop(unexposed_defs);
             let mut st = crate::env::Store::empty();
             st.names = loaded.names;
             let info = loaded.info;
@@ -2271,7 +2314,7 @@ fn deps_snapshot_with_hook(
                 loaded.raw.structural_map,
             )
         } else {
-            let (set_data, visibility_lines, raw_partial_axioms) = set.snapshot_module_data();
+            let (set_data, visibility_lines, raw_partial_axioms, raw_unexposed_defs) = set.snapshot_module_data();
             startup_phase("cache module data", &mut phase);
             let mut st = crate::env::Store::empty();
             // Partial axiom exports from each module's ModuleData (no constant decoding needed).
@@ -2285,14 +2328,25 @@ fn deps_snapshot_with_hook(
                     }
                 }
             }
+            let unexposed_defs: crate::kernel::worker::HiddenByModule = raw_unexposed_defs
+                .into_iter()
+                .enumerate()
+                .filter_map(|(k, defs)| (!defs.is_empty()).then(|| (k as u32, crate::kernel::worker::HiddenNames::from(defs))))
+                .collect();
             let is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
-            on_module_data(&partial_axioms, &is_module);
+            on_module_data(&partial_axioms, &unexposed_defs, &is_module);
             std::fs::write(
                 temp.join(SET_PARTIAL_AXIOMS),
                 bincode::serialize(&partial_axioms).expect("the set's partial axiom exports"),
             )
             .expect("write the set's partial axiom exports");
+            std::fs::write(
+                temp.join(SET_UNEXPOSED_DEFS),
+                bincode::serialize(&unexposed_defs).expect("the set's unexposed definitions"),
+            )
+            .expect("write the set's unexposed definitions");
             drop(partial_axioms);
+            drop(unexposed_defs);
             drop(raw_partial_axioms);
             // Apply `head.jsonl` (renamed for the set's auxiliary declarations) before module records.
             let mut info = crate::info::Info::default();
@@ -2909,12 +2963,14 @@ fn try_cached_ws_bootstrap(
 /// instead of spawning a separate worker to write and reload a ~1 GB bootstrap image before elaboration.
 /// Once replay finishes, `StartWriteImage` writes the reusable `ws-snapshots/<key>-image-<abi>`
 /// concurrently with elaboration.
+#[allow(clippy::too_many_arguments)]
 fn try_start_live_ws_replay(
     kernel: &mut crate::kernel::worker::BuildKernel,
     set: &super::deps::DependencySet,
     layout: &Layout,
     placed: &[crate::kernel::worker::SectionAt],
     partial_axioms: &[(u32, crate::kernel::worker::WireName)],
+    unexposed_defs: &crate::kernel::worker::HiddenByModule,
     modules: &crate::modules::Modules,
     source: &Path,
 ) -> Option<DeferredDepKernelReplay> {
@@ -2929,7 +2985,15 @@ fn try_start_live_ws_replay(
         return None;
     }
     let manifest_meta = dep_manifest_meta_for(set, placed);
-    let sections = super::artifacts::bootstrap_sections_from(&layout.names, &layout.imports, partial_axioms, placed, modules, start);
+    let sections = super::artifacts::bootstrap_sections_from(
+        &layout.names,
+        &layout.imports,
+        partial_axioms,
+        unexposed_defs,
+        placed,
+        modules,
+        start,
+    );
     let recorded_order = merge_base_dep_order(placed, Some(&base_secs));
     let suffix_registered: Vec<(u32, String)> = sections.sections[start..]
         .iter()
@@ -2945,6 +3009,9 @@ fn try_start_live_ws_replay(
                         name: m.name.clone(),
                         imports: m.imports.clone(),
                         partial_axioms: Vec::new(),
+                        expose_all: m.expose_all,
+                        expose_private_of: m.expose_private_of.clone(),
+                        unexposed_defs: Default::default(),
                     },
                     at.clone(),
                 )
@@ -3067,6 +3134,7 @@ fn finish_live_ws_bootstrap(
     seed_live_replayed_suffix(&mut cx.e.m.kernel_replayed, &replay.suffix_imported);
     cx.e.m.root_kernels.sources.imported.extend(replay.suffix_imported);
     cx.e.m.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
+    cx.e.m.root_kernels.sources.unexposed_defs = cx.artifacts.unexposed_defs().clone();
     cx.e.m.root_kernels.sources.trust_log = kernel.trust_log_path().map(std::path::Path::to_path_buf);
 
     if !should_start_live_ws_restage(allow_restage, suffix_len, await_elapsed) {
@@ -3236,11 +3304,13 @@ pub(super) fn install_dependencies_from_path(
         kernel.await_bootstrap_image()
             .unwrap_or_else(|e| panic!("loading the dependencies' kernel image: {e}"));
     } else {
-        kernel.load_bootstrap_image(path, sections.clone())
+        let hidden = cx.e.m.root_kernels.sources.image_hidden(cx.artifacts.unexposed_defs(), &sections);
+        kernel.load_bootstrap_image(path, sections.clone(), hidden)
             .unwrap_or_else(|e| panic!("loading the dependencies' kernel image: {e}"));
     }
     cx.e.m.root_kernels.sources.image = Some((path.to_path_buf(), sections));
     cx.e.m.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
+    cx.e.m.root_kernels.sources.unexposed_defs = cx.artifacts.unexposed_defs().clone();
     cx.e.m.root_kernels.sources.trust_log = cx.e.m.kernel.as_ref().and_then(|k| k.trust_log_path().map(std::path::Path::to_path_buf));
 }
 
@@ -3613,6 +3683,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     // messages have errors fails, at its first.
     let mut first_error: Option<Status> = None;
     let mut pending_lints = super::completion::CommandQueue::default();
+    let lint_mode = std::env::var("LEAP_TEST_LINT_MODE");
     let mut line_pos: usize = 0;
     let mut line_num: usize = 1;
     macro_rules! flush_pending_lint {
@@ -3684,6 +3755,10 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         }
         if !pending_lints.is_empty() {
             let barrier = e.lints_in_place() || !e.is_overlap_safe_command(&stx);
+            if !barrier && !matches!(lint_mode.as_deref(), Ok("defer")) && let Some(kernel) = &mut e.m.kernel {
+                // A failed check is reported by the command that submitted it.
+                let _ = kernel.poll_checks();
+            }
             flush_pending_lint!(barrier);
         }
         let heap_start = lean_rt::obj::small_object_reserved();
@@ -3756,7 +3831,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                 if is_error_ex && !had_own_error && e.own_error_count() == 0 && first_error.is_none() {
                     flush_pending_lint!();
                     let reason = fallback_text.unwrap_or_else(|| "command failed with suppressed error".into());
-                    first_error = Some(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind: kind.clone(), reason });
+                    first_error.get_or_insert(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind: kind.clone(), reason });
                 }
             }
             let last_handler = todo.is_empty() && e.effects.commands.is_empty();
@@ -3809,7 +3884,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     };
                     if let Some(prepared) = prepared {
                         let kernel = e.m.kernel.as_mut().expect("deferring checks to a kernel");
-                        let ready = match std::env::var("LEAP_TEST_LINT_MODE").as_deref() {
+                        let ready = match lint_mode.as_deref() {
                             Ok("defer") => Ok(false),
                             Ok("sync") => kernel.finish().map(|()| true),
                             _ => kernel.poll_checks(),
@@ -3818,7 +3893,6 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                             Ok(true) => input = crate::elab::lean_meta::LintInput::Frozen(prepared),
                             Ok(false) => match e.capture_pending_lint(&top_ref, all.clone(), prepared) {
                                 Ok(lint) => {
-                                    e.reserve_deferred_messages();
                                     captured_lint = Some(DriverPendingLint {
                                         lint,
                                         cmd_idx: k,
@@ -3885,12 +3959,14 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             }
             if let Err(x) = e.add_no_index_records() {
                 let reason = message(e, x);
+                flush_pending_lint!();
                 return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });
             }
             let effects = e.take_effects();
             {
                 let mut src = Src::new(&mut *e, boot);
                 if let Err(x) = apply_parser_effects(&mut fe, &mut cx.ps, &mut src, &mut parser_entries, effects.parser) {
+                    flush_pending_lint!();
                     return first_error.unwrap_or(Status::Failed { stage: "parse", command: Some(k), line: None, kind, reason: x });
                 }
             }
@@ -3916,8 +3992,10 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         }
         if let Some(captured) = captured_lint {
             if let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
+                flush_pending_lint!();
                 return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
             }
+            e.reserve_deferred_messages();
             pending_lints.push(e.m.kernel.as_ref(), heap_start, captured);
         } else {
             let submits = !e.m.kernel_pending.is_empty();
@@ -5614,6 +5692,14 @@ fn store_artifact_opt(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, co
     }
     let artifact = crate::artifact::Artifact::open(&cx.artifacts.dir, &hash)?;
     cx.artifacts.record_partial_axioms(k, &cx.e.m.st, consts.iter().copied(), &data.visibility);
+    let unexposed = cx.artifacts.record_unexposed_defs(k, &cx.e.m.st, consts.iter().copied(), &data.visibility);
+    if !unexposed.is_empty() {
+        let mapped_k = cx.e.m.root_kernels.sources.image_index(k as u32);
+        if let Some(kernel) = cx.e.m.kernel.as_mut() {
+            kernel.register_unexposed_defs(&[(mapped_k, unexposed)])
+                .unwrap_or_else(|e| panic!("registering unexposed definitions for {}: {e}", cx.artifacts.name(k)));
+        }
+    }
     cx.artifacts.set_kernel(k, kernel.0);
     // An import root of a later module may import this one: its kernel takes the section the module committed.
     let (offset, len, kernel_hash) = artifact.place(Section::Kernel)?;
@@ -5622,6 +5708,7 @@ fn store_artifact_opt(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, co
     let sources = &mut cx.e.m.root_kernels.sources;
     sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at));
     sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
+    sources.unexposed_defs = cx.artifacts.unexposed_defs().clone();
     Ok(Some(artifact))
 }
 
@@ -6039,7 +6126,18 @@ mod tests {
             let prop = st.prop();
             let a = st.names.of("M0.A");
             let dup = st.names.of("Shared.Dup");
+            let hidden = st.names.of("M0.hidden");
+            let left = st.names.of("M0.left");
+            let right = st.names.of("M0.right");
+            let mutual = |name| Const {
+                name, lparams: vec![], ty: prop, unsafe_: true,
+                kind: Kind::Def { value: prop, hints: crate::env::Hints::Regular(1),
+                    all: crate::env::Block::Mutual(vec![left, right]), partial: false },
+            };
             let cs = vec![
+                mutual(left), mutual(right),
+                Const { name: hidden, lparams: vec![], ty: prop, unsafe_: false,
+                    kind: Kind::Def { value: prop, hints: crate::env::Hints::Regular(1), all: crate::env::Block::Alone, partial: false } },
                 Const { name: a, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false },
                 Const { name: dup, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false },
             ];
@@ -6052,7 +6150,7 @@ mod tests {
             let mod_bytes = serde_json::to_vec(&serde_json::json!({
                 "renames": [],
                 "recursion": {},
-                "visibility": { "module": false, "defs": [] },
+                "visibility": { "module": true, "axioms": [["M0", "hidden"], ["Shared", "Dup"]] },
                 "partial_axioms": [["M0", "PA"]],
                 "imports": [],
                 "parser": [
@@ -6076,7 +6174,10 @@ mod tests {
             let b = st.names.of("M1.B");
             let a = st.names.of("M0.A");
             let dup = st.names.of("Shared.Dup");
+            let hidden = st.names.of("M1.hidden");
             let cs = vec![
+                Const { name: hidden, lparams: vec![], ty: prop, unsafe_: true,
+                    kind: Kind::Def { value: prop, hints: crate::env::Hints::Regular(1), all: crate::env::Block::Alone, partial: false } },
                 Const { name: b, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false },
                 Const { name: dup, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false },
             ];
@@ -6089,7 +6190,7 @@ mod tests {
             let mod_bytes = serde_json::to_vec(&serde_json::json!({
                 "renames": [],
                 "recursion": {},
-                "visibility": { "module": false, "defs": [] },
+                "visibility": { "module": true, "axioms": [["M1", "hidden"], ["Shared", "Dup"]] },
                 "partial_axioms": [["M1", "PA"]],
                 "imports": [{ "module": "M0", "exported": true, "all": false }],
                 "parser": [
@@ -6207,6 +6308,21 @@ mod tests {
         assert_ne!(std::fs::canonicalize(&snap_ext).unwrap(), std::fs::canonicalize(&snap_full).unwrap());
         assert!(snap_ext.join(super::BASE_PREFIX_META).is_file(), "layered snapshot must record base-prefix.bin");
         assert!(!snap_full.join(super::BASE_PREFIX_META).is_file(), "full snapshot copy must not have base-prefix.bin");
+
+        let hidden = |path: &std::path::Path| -> crate::kernel::worker::HiddenByModule {
+            bincode::deserialize(&std::fs::read(path.join(super::SET_UNEXPOSED_DEFS)).unwrap()).unwrap()
+        };
+        let defs = hidden(&snap_ext);
+        assert_eq!(defs, hidden(&snap_full));
+        assert_eq!(defs.len(), 2);
+        for (i, module) in [(0, "M0"), (1, "M1")] {
+            use crate::kernel::worker::Component::Str;
+            assert_eq!(defs[&i], crate::kernel::worker::HiddenNames::from(vec![vec![Str(module.into()), Str("hidden".into())]]));
+        }
+
+        // The image-load request hides the singleton, neither member of the unsafe mutual block.
+        let sources = crate::kernel::worker::KernelSources::default();
+        assert_eq!(sources.image_hidden(&defs, &[(0, h0)]), vec![(0, defs[&0].clone())]);
 
         // 4. Compare loaded environments and infos.
         let mut me = crate::load_with_artifacts(snap_ext.to_str().unwrap(), &ext_set.dir.join("artifacts"));
@@ -6341,6 +6457,14 @@ mod tests {
             std::fs::write(bad_base.join(super::SET_PARTIAL_AXIOMS), bincode::serialize(&bad_pa).unwrap()).unwrap();
             assert!(super::try_load_base_snapshot(&bad_base, &base_set.modules).is_none());
             std::fs::write(bad_base.join(super::SET_PARTIAL_AXIOMS), &orig_pa).unwrap();
+
+            let names_path = bad_base.join(super::SET_UNEXPOSED_DEFS);
+            let mut hidden = hidden(&bad_base);
+            hidden.insert(999, hidden[&0].clone());
+            std::fs::write(&names_path, bincode::serialize(&hidden).unwrap()).unwrap();
+            assert!(super::try_load_base_snapshot(&bad_base, &base_set.modules).is_none());
+            std::fs::remove_file(names_path).unwrap();
+            assert!(super::try_load_base_snapshot(&bad_base, &base_set.modules).is_none());
         }
         let remove_cached = |dir: std::path::PathBuf| {
             let _ = std::fs::remove_dir_all(&dir);

@@ -5,13 +5,11 @@ public import LeapRefinement.Host.Twin.Bodies.L005_1
 public import LeapRefinement.Host.ReadsWithin
 public import LeapRefinement.Host.Twin.Reads.L000_10
 public import LeapRefinement.Host.Twin.Reads.L001_0
-public import LeapRefinement.Host.Twin.Reads.L001_2
 public import LeapRefinement.Host.Twin.Reads.L001_6
-public import LeapRefinement.Host.Twin.Reads.L001_7
+public import LeapRefinement.Host.Twin.Reads.L001_8
 public import LeapRefinement.Host.Twin.Reads.L002_1
 public import LeapRefinement.Host.Twin.Reads.L002_6
 public import LeapRefinement.Host.Twin.Reads.L003_2
-public import LeapRefinement.Host.Twin.Reads.L003_4
 public import LeapRefinement.Host.Twin.Reads.L004_0
 public import LeapRefinement.Host.Twin.Reads.L004_1
 public import LeapRefinement.Host.Twin.Reads.L004_2
@@ -23,6 +21,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_1 Kernel.inductive.generation_error_loop0
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_1 Kernel.inductive.has_occ
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_1 Kernel.inductive.has_occ_any
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_1 Kernel.inductive.has_recursive_ctor
@@ -34,5 +33,4 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_1 Kernel.inductive.re
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_1 Kernel.inductive.signature_binder_origins
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_1 Kernel.inductive.unannotated
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_1 Kernel.native.Closure.of
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_1 Kernel.nbe.Engine.absent_arguments
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L005_1

@@ -823,6 +823,8 @@ private def witnessArg : MultiProcess.AbiModuleArg where
   toolchain := witnessToolchain
   imports := []
   partialAxioms := []
+  exposeAll := true
+  exposePrivateOf := []
 
 private theorem witnessToolchainArr_eq : MultiProcess.abiDigest witnessToolchain = witnessToolchainArr := by
   apply Aeneas.Std.Array.ext
@@ -831,7 +833,7 @@ private theorem witnessToolchainArr_eq : MultiProcess.abiDigest witnessToolchain
   decide
 
 private theorem witnessRawModule_atABI : witnessArg.AtABI witnessRawModule := by
-  refine ⟨strM_fits, by simp [witnessArg], by simp [witnessArg], ?_⟩
+  refine ⟨strM_fits, by simp [witnessArg], by simp [witnessArg], by simp [witnessArg], ?_⟩
   unfold witnessRawModule witnessArg
   rw [witnessToolchainArr_eq]
   rfl
