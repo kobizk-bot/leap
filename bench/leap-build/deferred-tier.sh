@@ -429,8 +429,9 @@ no_cache_failure "$work/background-offline.log"
 # ID-copy's), taken whole as the workspace's dependency set without any index entry of theirs, which builds then use as
 # it is, offline too. Refused: a producer of another Lean core, one of another toolchain set than its artifacts', and a
 # dirty dependency checkout; once taken, a build refuses the selection when a dependency's revision, the artifact
-# format or the toolchain set is not the one it was taken for (each as its selection records it), or when it does not
-# read. A plain get deselects it.
+# format or the toolchain set is not the one it was taken for (each as its selection records it), when its set is not
+# the one its modules' artifacts make or is damaged (which a get again refuses too), or when it does not read. A plain
+# get deselects it.
 settle
 export HOME=$work/baseline
 home "$HOME"
@@ -499,6 +500,27 @@ with_selection 's["format"] = "0" * 64' "another artifact format"
 with_selection 's["toolchain"] = "0" * 64' "over another toolchain set"
 # A selection of another revision of dep: the key of the producer's manifest of it, which the revision is of.
 with_selection 's["packages"] = [[p, "0" * 64 if p == "dep" else k] for p, k in s["packages"]]' "other revisions"
+with_selection 's["set"] = "0" * 64' "of a set not of its modules' artifacts"
+# damaged WHAT: a build after the command before damaged the selected set refuses it, and so does a get of the baseline
+# again; the set restored from $work/set.
+set=.lake/leap/baselines/$(python3 -c 'import json; print(json.load(open(".lake/leap/baseline.json"))["set"])')
+cp -a "$set" "$work/set"
+damaged() {
+  ! leap build --offline Root > "$work/baseline-damaged.log" 2>&1 || fail "baseline: a build took a set whose $1"
+  refused "$work/baseline-damaged.log" "is damaged"
+  serve
+  ! leap cache get --baseline="$id-copy" > "$work/baseline-damaged-get.log" 2>&1 || fail "baseline: a get took again a set whose $1"
+  refused "$work/baseline-damaged-get.log" "a damaged baseline set"
+  stop
+  rm -rf "$set"
+  cp -a "$work/set" "$set"
+}
+rm "$set/layers"
+damaged "layers are gone"
+python3 -c 'import sys; p = sys.argv[1] + "/modules.txt"; lines = open(p).read().splitlines(True); m, _ = lines[-1].split(); lines[-1] = m + " " + "0" * 64 + "\n"; open(p, "w").writelines(lines)' "$set"
+damaged "last module has another artifact"
+rm "$(find "$set/artifacts" -type f | head -1)"
+damaged "artifact is gone"
 cp .lake/leap/baseline.json "$work/selection.json"
 echo garbage > .lake/leap/baseline.json
 ! leap build --offline Root > "$work/baseline-garbage.log" 2>&1 || fail "baseline: a build took a selection that does not read"

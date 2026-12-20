@@ -6650,50 +6650,47 @@ impl Workspace {
         let base = load_set(&self.base);
         let toolchain: std::collections::HashSet<&str> = base.modules.iter().map(|m| m.header.module.as_str()).collect();
         let store = cache.join("artifacts");
-        let mut set: std::collections::HashMap<&str, crate::artifact::Hash> = std::collections::HashMap::new();
-        let mut closures: std::collections::HashMap<&str, std::collections::BTreeSet<&str>> = std::collections::HashMap::new();
+        // Each module's import closure outside the toolchain, as the set's positions of its modules.
+        let index: std::collections::HashMap<&str, usize> = dependencies.iter().enumerate().map(|(k, m)| (m.name.as_str(), k)).collect();
+        let mut closures: Vec<Vec<u64>> = Vec::with_capacity(dependencies.len());
+        let mut hashes: Vec<crate::artifact::Hash> = Vec::with_capacity(dependencies.len());
         let mut modules = Vec::with_capacity(dependencies.len());
         let refuse = |m: &str, why: String| -> ! { fail(&format!("the baseline {id}: module {m}: {why}")) };
-        for m in &dependencies {
+        for (k, m) in dependencies.iter().enumerate() {
             let hash = artifacts[m.name.as_str()];
             let a = crate::artifact::Artifact::map(&crate::artifact::path(&store, &hash), &hash).unwrap_or_else(|e| refuse(&m.name, e));
             if a.header.module != m.name { refuse(&m.name, format!("an artifact of {}", a.header.module)); }
             if a.header.origin != crate::artifact::Origin::Built { refuse(&m.name, "an artifact not built from source".into()); }
             if a.header.base != producer_base { refuse(&m.name, "an artifact over another toolchain set than the producer's".into()); }
-            let direct: Vec<(&str, bool, bool, bool)> = a.header.direct.iter().map(|d| (d.module.as_str(), d.public, d.all, d.meta)).collect();
-            let planned: Vec<(&str, bool, bool, bool)> = m.imports.iter().map(|i| (i.module.as_str(), i.is_exported, i.import_all, i.is_meta)).collect();
-            if direct != planned { refuse(&m.name, "an artifact of other imports than the workspace's source".into()); }
-            let mut closure = std::collections::BTreeSet::new();
-            for (d, ..) in &direct {
-                if toolchain.contains(d) {
-                    if d.starts_with("LeapMeta") { refuse(&m.name, format!("it imports {d}, which is the producer's own")); }
-                } else if let Some((&k, c)) = closures.get_key_value::<str>(d) {
-                    closure.insert(k);
-                    closure.extend(c.iter().copied());
+            if !direct_imports_are(&a.header.direct, &m.imports) { refuse(&m.name, "an artifact of other imports than the workspace's source".into()); }
+            let mut closure = vec![0u64; dependencies.len().div_ceil(64)];
+            for d in &a.header.direct {
+                if toolchain.contains(d.module.as_str()) {
+                    if d.module.starts_with("LeapMeta") { refuse(&m.name, format!("it imports {}, which is the producer's own", d.module)); }
+                } else if let Some(&j) = index.get(d.module.as_str()).filter(|&&j| j < k) {
+                    closure[j / 64] |= 1 << (j % 64);
+                    for (w, v) in closure.iter_mut().zip(&closures[j]) { *w |= v; }
                 } else {
-                    refuse(&m.name, format!("it imports {d}, which is not before it in the set"));
+                    refuse(&m.name, format!("it imports {}, which is not before it in the set", d.module));
                 }
             }
             let imports = a.manifest().unwrap_or_else(|e| refuse(&m.name, e));
-            if imports.len() != closure.len() || imports.iter().any(|i| i.stand_in || !closure.contains(i.module.as_str()) || set.get(i.module.as_str()) != Some(&i.hash)) {
+            if !manifest_is_closure(&imports, &closure, &index, &hashes) {
                 refuse(&m.name, "an artifact of another import closure than the set's".into());
             }
-            set.insert(m.name.as_str(), hash);
-            closures.insert(m.name.as_str(), closure);
+            closures.push(closure);
+            hashes.push(hash);
             modules.push((m.name.clone(), hash));
         }
         // Whole, so that a build over the set fetches nothing.
-        let hashes: Vec<crate::artifact::Hash> = modules.iter().map(|(_, h)| *h).collect();
         crate::build::partial::complete_all(&cache, &hashes).unwrap_or_else(|e| fail(&format!("the baseline {id}: {e}")));
-        let layers = crate::build::deps::Layers::over(&base);
-        let mut key = blake3::Hasher::new();
-        for hash in base.modules.iter().map(|m| &m.hash).chain(&hashes) { key.update(hash); }
-        key.update(layers.text().as_bytes());
-        let name = key.finalize().to_hex().to_string();
+        let name = baseline_set_name(&base, &hashes);
         let dir = self.baselines().join(&name);
-        if !crate::build::deps::DependencySet::is_complete(&dir) {
+        if dir.exists() {
+            check_baseline_set(&dir, &base, &modules).unwrap_or_else(|e| fail(&format!("{}: a damaged baseline set ({e}): remove it", dir.display())));
+        } else {
             std::fs::create_dir_all(self.baselines()).unwrap_or_else(|e| fail(&format!("{}: {e}", self.baselines().display())));
-            crate::build::deps::DependencySet::write(&dir, &base, &store, &modules, &self.base.join("head.jsonl"), Some(layers))
+            crate::build::deps::DependencySet::write(&dir, &base, &store, &modules, &self.base.join("head.jsonl"), Some(crate::build::deps::Layers::over(&base)))
                 .unwrap_or_else(|e| fail(&e));
         }
         let selection = BaselineSelection {
@@ -6702,7 +6699,7 @@ impl Workspace {
             format: crate::artifact::hex(&crate::artifact::toolchain()),
             toolchain: crate::artifact::hex(&base.key()),
             packages: packages.iter().map(|(p, _, k)| (p.clone(), crate::artifact::hex(k))).collect(),
-            modules: dependencies.iter().map(|m| (m.name.clone(), m.package.clone().unwrap_or_default())).collect(),
+            modules: dependencies.iter().zip(&hashes).map(|(m, h)| (m.name.clone(), m.package.clone().unwrap_or_default(), crate::artifact::hex(h))).collect(),
             set: name,
         };
         write_atomic(&self.baseline_selection(), &serde_json::to_vec(&selection).expect("a baseline selection"))
@@ -6745,19 +6742,20 @@ impl Workspace {
         let base = load_set(&self.base);
         if selection.toolchain != crate::artifact::hex(&base.key()) { again("over another toolchain set"); }
         let modules: Vec<(String, String)> = plan.dependencies().iter().map(|m| (m.name.clone(), m.package.clone().unwrap_or_default())).collect();
-        if modules != selection.modules { again("of other dependency modules than the workspace's"); }
+        if !modules.iter().map(|(m, p)| (m, p)).eq(selection.modules.iter().map(|(m, p, _)| (m, p))) {
+            again("of other dependency modules than the workspace's");
+        }
         let producer = crate::build::dependency_cache::Producer { build_id: selection.producer.clone(), base_key: selection.base_key.clone(), core_id: String::new() };
         let packages: Vec<(String, String)> = self.baseline_packages(plan, &producer).unwrap_or_else(|e| again(&e))
             .into_iter().map(|(p, _, k)| (p, crate::artifact::hex(&k))).collect();
         if packages != selection.packages { again("of other revisions of the workspace's dependency packages"); }
+        let artifacts: Vec<(String, crate::artifact::Hash)> = selection.modules.iter()
+            .map(|(m, _, h)| Ok((m.clone(), crate::artifact::of_hex(h).ok().filter(|x| crate::artifact::hex(x) == *h).ok_or(())?)))
+            .collect::<Result<_, ()>>().unwrap_or_else(|()| again("not a baseline selection (an artifact not in hex)"));
+        let hashes: Vec<crate::artifact::Hash> = artifacts.iter().map(|(_, h)| *h).collect();
+        if selection.set != baseline_set_name(&base, &hashes) { again("of a set not of its modules' artifacts"); }
         let dir = self.baselines().join(&selection.set);
-        if !crate::build::deps::DependencySet::is_complete(&dir) { again("its set is not complete"); }
-        let listed = std::fs::read_to_string(dir.join("modules.txt")).unwrap_or_else(|e| again(&e.to_string()));
-        let toolchain: String = base.modules.iter().map(|m| format!("{} {}\n", m.header.module, crate::artifact::hex(&m.hash))).collect();
-        let rest = listed.strip_prefix(toolchain.as_str()).unwrap_or_else(|| again("its set is over another toolchain set"));
-        if !rest.lines().map(|l| l.split(' ').next().unwrap_or("")).eq(modules.iter().map(|(m, _)| m.as_str())) {
-            again("its set is of other modules");
-        }
+        check_baseline_set(&dir, &base, &artifacts).unwrap_or_else(|e| again(&format!("its set {} is damaged ({e})", dir.display())));
         Some(dir)
     }
 
@@ -7225,13 +7223,11 @@ impl Drop for ActiveChildGuard {
     }
 }
 
-/// Packed workspace dependency set directory together with the sparse non-empty diagnostic messages
-/// recorded for its modules, so warm builds can replay upstream dependency warnings without re-reading
-/// every dependency's `UserCache` entry.
 /// A workspace's selection of a baseline (`.lake/leap/baseline.json`, [`Workspace::cache_get_baseline`]): the producer
 /// and its toolchain set's key, the artifact format and the toolchain set's key of the binary that took it, the
 /// workspace's dependency packages with the keys of the producer's manifests of them (of their revisions and own pins),
-/// its dependency modules in order with their packages, and the set's name under `.lake/leap/baselines`.
+/// its dependency modules in order with their packages and artifacts, and the set's name under `.lake/leap/baselines`
+/// ([`baseline_set_name`]).
 #[derive(serde::Serialize, serde::Deserialize)]
 struct BaselineSelection {
     producer: String,
@@ -7239,10 +7235,65 @@ struct BaselineSelection {
     format: String,
     toolchain: String,
     packages: Vec<(String, String)>,
-    modules: Vec<(String, String)>,
+    modules: Vec<(String, String, String)>,
     set: String,
 }
 
+/// The name of the baseline set of the modules of `base`, the toolchain set, then the dependency modules of the artifacts
+/// `hashes` in order (`.lake/leap/baselines/NAME`): BLAKE3 of the artifacts and the set's layers, in lowercase hex.
+fn baseline_set_name(base: &crate::build::deps::DependencySet, hashes: &[crate::artifact::Hash]) -> String {
+    let mut key = blake3::Hasher::new();
+    for hash in base.modules.iter().map(|m| &m.hash).chain(hashes) { key.update(hash); }
+    key.update(crate::build::deps::Layers::over(base).text().as_bytes());
+    key.finalize().to_hex().to_string()
+}
+
+/// Whether `dir` is the baseline set of `base`'s modules and then `modules` (name and artifact, in order), whole: complete,
+/// of those layers and of those modules with those artifacts, each linked in its store.
+fn check_baseline_set(dir: &Path, base: &crate::build::deps::DependencySet, modules: &[(String, crate::artifact::Hash)]) -> Result<(), String> {
+    if !crate::build::deps::DependencySet::is_complete(dir) { return Err("not complete".into()); }
+    let layers = std::fs::read_to_string(dir.join("layers")).map_err(|e| format!("layers: {e}"))?;
+    if layers != crate::build::deps::Layers::over(base).text() { return Err("other layers".into()); }
+    let listed = std::fs::read_to_string(dir.join("modules.txt")).map_err(|e| format!("modules.txt: {e}"))?;
+    let expected: String = base.modules.iter().map(|m| (m.header.module.as_str(), &m.hash))
+        .chain(modules.iter().map(|(m, h)| (m.as_str(), h)))
+        .map(|(m, h)| format!("{m} {}\n", crate::artifact::hex(h))).collect();
+    if listed != expected { return Err("other modules or artifacts".into()); }
+    let store = dir.join("artifacts");
+    let missing = base.modules.iter().map(|m| &m.hash).chain(modules.iter().map(|(_, h)| h))
+        .find(|h| !crate::artifact::path(&store, h).is_file());
+    match missing {
+        Some(h) => Err(format!("no artifact {}", crate::artifact::hex(h))),
+        None => Ok(()),
+    }
+}
+
+/// Whether an artifact's direct imports `direct` are the plan's imports `planned` of its module, in order, repeats
+/// included, each with its flags.
+fn direct_imports_are(direct: &[crate::artifact::DirectImport], planned: &[crate::build::plan::Import]) -> bool {
+    direct.len() == planned.len() && direct.iter().zip(planned).all(|(d, p)| {
+        d.module == p.module && d.public == p.is_exported && d.all == p.import_all && d.meta == p.is_meta
+    })
+}
+
+/// Whether an artifact's manifest `imports` is the import closure `closure` (positions in the set, a bit each, of the
+/// modules `index` names) with each module's artifact of `hashes`, each once, none a stand-in.
+fn manifest_is_closure(imports: &[crate::artifact::Import], closure: &[u64], index: &std::collections::HashMap<&str, usize>,
+    hashes: &[crate::artifact::Hash]) -> bool
+{
+    let mut seen = vec![0u64; closure.len()];
+    for i in imports {
+        let Some(&j) = index.get(i.module.as_str()) else { return false };
+        let (w, bit) = (j / 64, 1u64 << (j % 64));
+        if i.stand_in || closure[w] & bit == 0 || seen[w] & bit != 0 || hashes.get(j) != Some(&i.hash) { return false; }
+        seen[w] |= bit;
+    }
+    seen == closure
+}
+
+/// Packed workspace dependency set directory together with the sparse non-empty diagnostic messages
+/// recorded for its modules, so warm builds can replay upstream dependency warnings without re-reading
+/// every dependency's `UserCache` entry.
 struct PackedDeps {
     dir: PathBuf,
     messages: Vec<(String, String)>,
@@ -11180,6 +11231,29 @@ mod tests {
             ("info", "info: A/B.lean:9:0: f 10\n  (g 10) : Nat".to_owned()),
             ("warning", "warning: A/B.lean:5:0: 'M' has been deprecated: please replace this import by".to_owned()),
         ]);
+    }
+
+    /// A baseline artifact's direct imports are the plan's, in order, repeats and flags included; its manifest is the set's
+    /// closure, each module once with the set's artifact.
+    #[test]
+    fn a_baseline_artifact_is_of_the_workspace_imports_and_the_set_closure() {
+        use crate::artifact::{DirectImport, Import};
+        let direct = |m: &str, public| DirectImport { module: m.into(), public, all: false, meta: false };
+        let planned = |m: &str, is_exported| crate::build::plan::Import { module: m.into(), import_all: false, is_exported, is_meta: false };
+        assert!(super::direct_imports_are(&[direct("Init", false), direct("Base", true)], &[planned("Init", false), planned("Base", true)]));
+        assert!(!super::direct_imports_are(&[direct("Base", true), direct("Init", false)], &[planned("Init", false), planned("Base", true)]));
+        assert!(!super::direct_imports_are(&[direct("Base", false)], &[planned("Base", true)]));
+        assert!(!super::direct_imports_are(&[direct("Base", true), direct("Base", true)], &[planned("Base", true)]));
+        let index: std::collections::HashMap<&str, usize> = [("Base", 0), ("Dep.Basic", 1)].into();
+        let hashes = [[1u8; 32], [2u8; 32]];
+        let import = |m: &str, h: u8| Import { module: m.into(), hash: [h; 32], stand_in: false };
+        let both = [0b11u64];
+        assert!(super::manifest_is_closure(&[import("Base", 1), import("Dep.Basic", 2)], &both, &index, &hashes));
+        assert!(!super::manifest_is_closure(&[import("Base", 1), import("Base", 1)], &both, &index, &hashes), "a module twice");
+        assert!(!super::manifest_is_closure(&[import("Base", 1)], &both, &index, &hashes), "a module missing");
+        assert!(!super::manifest_is_closure(&[import("Base", 1), import("Dep.Basic", 3)], &both, &index, &hashes), "another artifact");
+        assert!(!super::manifest_is_closure(&[Import { stand_in: true, ..import("Base", 1) }], &[0b1], &index, &hashes), "a stand-in");
+        assert!(!super::manifest_is_closure(&[import("Other", 1)], &[0b1], &index, &hashes), "a module not in the set");
     }
 
     #[test]
