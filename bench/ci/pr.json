@@ -1,6 +1,6 @@
 {
   "contexts": {
-    "Leap / Internal CI": "Landing guards, compilation, Lean core, Lean tests, Rust tests, project guards and checkpoint tests passed",
+    "Leap / Internal CI": "Landing guards, compilation, Lean core, Lean tests, Rust tests, project guards and the checkpoint tests with stock exports passed",
     "Leap / CLI smoke and performance": "CLI smoke and performance passed"
   },
   "jobs": [

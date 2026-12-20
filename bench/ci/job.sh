@@ -119,6 +119,8 @@ run() {
     fixtures)
       build
       inputs
+      # Without the fixtures' stock exports every stock case would be waived: the runner's fault.
+      [ -n "$(ls -A "$scratch/fixture-stock" 2> /dev/null)" ] || result error "The runner sent no stock exports of the fixtures"
       (set=$scratch/deps/leap/$(lmkey) && cd leap && LEAP_TOOLCHAIN=$set ./native.sh target/release/leap-elab) ||
         result failure "Native library link failed (native.sh over the artifact toolchain set)"
       bash bench/gate/shard-fixtures.sh "$out"
@@ -127,10 +129,10 @@ run() {
 import json, sys
 r = json.load(open(sys.argv[1]))
 unchecked = f", {len(r['unreferenced'])} awaiting stock's export of a new fixture" if r["unreferenced"] else ""
-if not r["completed"] and not r["failed"]:
-    state, text = "failure", f"Checkpoint tests did not complete: {r['detail']}"
-elif r["failed"]:
+if r["failed"]:
     state, text = "failure", "Failed checkpoint tests: " + ", ".join(f["test"] for f in r["failed"])
+elif not r["accounted"]:
+    state, text = "failure", f"Checkpoint tests did not complete or account for their failures: {r['detail']}"
 else:
     state, text = "success", f"{r['passed']} checkpoint tests passed{unchecked}"
 json.dump({"state": state, "description": text}, open(sys.argv[2], "w"))
