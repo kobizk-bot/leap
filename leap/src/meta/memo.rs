@@ -93,6 +93,12 @@ impl<V: Copy + Default> IdMemo<V> {
     }
     /// Set `key`'s entry, replacing the one it has.
     #[inline]
+    fn needs_room(&self) -> bool {
+        let cap = self.slots.len();
+        let next = self.len + 1;
+        next > MAX_ENTRIES || if cap >= 1 << 16 { 4 * next > 3 * cap } else { 2 * next > cap }
+    }
+    #[inline]
     pub(crate) fn put(&mut self, key: u64, v: V) {
         if self.slots.is_empty() {
             *self = Self::with_bits(MIN_BITS);
@@ -100,7 +106,7 @@ impl<V: Copy + Default> IdMemo<V> {
         let i = self.slot(key);
         let (k, g, _) = self.slots[i];
         if g != self.generation {
-            if 2 * (self.len + 1) > self.slots.len() {
+            if self.needs_room() {
                 self.make_room_and_put(key, v);
                 return;
             }
@@ -126,7 +132,7 @@ impl<V: Copy + Default> IdMemo<V> {
                 return;
             }
         }
-        if 2 * (self.len + 1) > self.slots.len() {
+        if self.needs_room() {
             self.make_room_and_put(key, v);
             return;
         }
@@ -143,6 +149,159 @@ impl<V: Copy + Default> IdMemo<V> {
             return;
         }
         let bits = 64 - self.shift + 1;
+        let old = std::mem::replace(self, Self::with_bits(bits));
+        let mask = self.slots.len() - 1;
+        let cur_gen = self.generation;
+        for (k, g, val) in old.slots.iter().copied() {
+            if g == old.generation {
+                let mut i = self.slot(k);
+                while self.slots[i].1 == cur_gen {
+                    i = (i + 1) & mask;
+                }
+                self.slots[i] = (k, cur_gen, val);
+                self.len += 1;
+            }
+        }
+        let mut i = self.slot(key);
+        while self.slots[i].1 == cur_gen {
+            i = (i + 1) & mask;
+        }
+        self.slots[i] = (key, cur_gen, v);
+        self.len += 1;
+    }
+}
+
+/// Compact exact linear-probing memo keyed by a `u32` (such as an `Expr` id), packing `(key, generation, value)`
+/// into 16 bytes for `u64` values instead of [`IdMemo`]'s 24-byte slots.
+#[derive(Clone)]
+pub(crate) struct IdMemo32<V: Copy> {
+    slots: Box<[(u32, u32, V)]>,
+    shift: u32,
+    generation: u32,
+    len: usize,
+}
+
+impl<V: Copy + Default> Default for IdMemo32<V> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<V: Copy + Default> IdMemo32<V> {
+    pub(crate) fn new() -> Self {
+        IdMemo32 { slots: Box::new([]), shift: 32, generation: 1, len: 0 }
+    }
+    #[inline]
+    pub(crate) fn len(&self) -> usize { self.len }
+    fn with_bits(bits: u32) -> Self {
+        IdMemo32 { slots: vec![(0, 0, V::default()); 1 << bits].into_boxed_slice(), shift: 32 - bits, generation: 1, len: 0 }
+    }
+    #[inline]
+    pub(crate) fn clear(&mut self) {
+        if self.slots.len() > 1 << KEEP_BITS {
+            *self = Self::new();
+        } else if !self.slots.is_empty() && self.len > 0 {
+            self.forget();
+        }
+    }
+    fn forget(&mut self) {
+        self.len = 0;
+        self.generation = self.generation.wrapping_add(1);
+        if self.generation == 0 {
+            self.slots.fill((0, 0, V::default()));
+            self.generation = 1;
+        }
+    }
+    #[inline(always)]
+    fn slot(&self, key: u32) -> usize {
+        (key.wrapping_mul(0x9E37_79B9) >> self.shift) as usize
+    }
+    #[inline]
+    fn needs_room(&self) -> bool {
+        let cap = self.slots.len();
+        let next = self.len + 1;
+        next > MAX_ENTRIES || if cap >= 1 << 16 { 4 * next > 3 * cap } else { 2 * next > cap }
+    }
+    #[inline]
+    pub(crate) fn get(&self, key: u32) -> Option<V> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let i = self.slot(key);
+        let (k, g, v) = self.slots[i];
+        if g != self.generation {
+            return None;
+        }
+        if k == key {
+            return Some(v);
+        }
+        self.get_after(i, key)
+    }
+    #[inline(never)]
+    fn get_after(&self, mut i: usize, key: u32) -> Option<V> {
+        let mask = self.slots.len() - 1;
+        loop {
+            i = (i + 1) & mask;
+            let (k, g, v) = self.slots[i];
+            if g != self.generation {
+                return None;
+            }
+            if k == key {
+                return Some(v);
+            }
+        }
+    }
+    #[inline]
+    pub(crate) fn put(&mut self, key: u32, v: V) {
+        if self.slots.is_empty() {
+            *self = Self::with_bits(MIN_BITS);
+        }
+        let i = self.slot(key);
+        let (k, g, _) = self.slots[i];
+        if g != self.generation {
+            if self.needs_room() {
+                self.make_room_and_put(key, v);
+                return;
+            }
+            self.slots[i] = (key, self.generation, v);
+            self.len += 1;
+        } else if k == key {
+            self.slots[i] = (key, self.generation, v);
+        } else {
+            self.put_after(i, key, v);
+        }
+    }
+    #[inline(never)]
+    fn put_after(&mut self, mut i: usize, key: u32, v: V) {
+        let mask = self.slots.len() - 1;
+        loop {
+            i = (i + 1) & mask;
+            let (k, g, _) = self.slots[i];
+            if g != self.generation {
+                break;
+            }
+            if k == key {
+                self.slots[i] = (key, self.generation, v);
+                return;
+            }
+        }
+        if self.needs_room() {
+            self.make_room_and_put(key, v);
+            return;
+        }
+        self.slots[i] = (key, self.generation, v);
+        self.len += 1;
+    }
+    #[inline(never)]
+    fn make_room_and_put(&mut self, key: u32, v: V) {
+        if self.len >= MAX_ENTRIES {
+            self.forget();
+            let i = self.slot(key);
+            self.slots[i] = (key, self.generation, v);
+            self.len = 1;
+            return;
+        }
+        let bits = 32 - self.shift + 1;
         let old = std::mem::replace(self, Self::with_bits(bits));
         let mask = self.slots.len() - 1;
         let cur_gen = self.generation;
@@ -260,6 +419,12 @@ impl ImvMemo {
         (k.wrapping_mul(0x9E37_79B9) >> self.shift) as usize
     }
     #[inline]
+    fn needs_room(&self) -> bool {
+        let cap = self.slots.len();
+        let next = self.len + 1;
+        next > MAX_ENTRIES || if cap >= 1 << 16 { 4 * next > 3 * cap } else { 2 * next > cap }
+    }
+    #[inline]
     pub(crate) fn get(&self, k: u32) -> Option<(u32, u64, u64, bool)> {
         if self.slots.is_empty() {
             return None;
@@ -332,7 +497,7 @@ impl ImvMemo {
         let i = self.slot(k);
         let s = self.slots[i];
         if s.ep < self.min_ep {
-            if 2 * (self.len + 1) > self.slots.len() {
+            if self.needs_room() {
                 self.make_room_and_put(k, v, ep, uep);
                 return;
             }
@@ -368,7 +533,7 @@ impl ImvMemo {
                 return;
             }
         }
-        if 2 * (self.len + 1) > self.slots.len() {
+        if self.needs_room() {
             self.make_room_and_put(k, v, ep, uep);
             return;
         }
@@ -418,7 +583,40 @@ impl ImvMemo {
 
 #[cfg(test)]
 mod tests {
-    use super::{IdMemo, ImvMemo, MAX_ENTRIES};
+    use super::{IdMemo, IdMemo32, ImvMemo, MAX_ENTRIES};
+
+    #[test]
+    fn id_memo32_is_compact_and_respects_load_and_entry_limit() {
+        assert_eq!(std::mem::size_of::<(u32, u32, u64)>(), 16);
+        let mut m: IdMemo32<u64> = IdMemo32::new();
+        // Fill past 65536 entries: at 75% load above 1<<16, 70k entries fit in 1<<17 slots (2 MiB).
+        for k in 0..70_000u32 {
+            m.put(k, (k as u64) * 3 + 1);
+        }
+        assert_eq!(m.len(), 70_000);
+        assert_eq!(m.slots.len(), 1 << 17);
+        for k in (0..70_000u32).step_by(97) {
+            assert_eq!(m.get(k), Some((k as u64) * 3 + 1));
+        }
+        // Overwrite existing key does not change len.
+        m.put(42, 999);
+        assert_eq!(m.len(), 70_000);
+        assert_eq!(m.get(42), Some(999));
+        // Clear releases oversized storage.
+        m.clear();
+        assert_eq!(m.len(), 0);
+        assert!(m.slots.is_empty());
+        assert_eq!(m.get(42), None);
+        // Reaching MAX_ENTRIES forgets all entries on the next distinct insert.
+        for k in 0..MAX_ENTRIES as u32 {
+            m.put(k, k as u64);
+        }
+        assert_eq!(m.len(), MAX_ENTRIES);
+        m.put(MAX_ENTRIES as u32, 77);
+        assert_eq!(m.len(), 1);
+        assert_eq!(m.get(0), None);
+        assert_eq!(m.get(MAX_ENTRIES as u32), Some(77));
+    }
 
     #[test]
     fn keeps_every_entry_until_cleared() {

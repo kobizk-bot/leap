@@ -366,14 +366,15 @@ pub struct TCache {
     pub lists: Vec<(u32, u32)>,
 }
 
-/// The slots a key's probe may take before a small (< 1 MiB) cache grows.
+/// The slots a key's probe may take before a small (< 256 KiB) cache grows.
 const TCACHE_PROBE_SMALL: usize = 8;
-/// The slots a key's probe may take once the cache reaches 1 MiB (`bits >= 16`), so large traversal caches
-/// fill to high load instead of ballooning on collision clusters.
-const TCACHE_PROBE_LARGE: usize = 32;
+/// At `bits >= 14` (256 KiB, the pool retention ceiling), switch to triangular probing (`i + 1, + 2, + 3, ...`)
+/// with wider probe limits so mid-size traversals stay inside pooled tables and large caches fill cleanly without
+/// primary-clustering-driven doubling.
+const TCACHE_MED_SHIFT: u32 = 64 - 14;
+const TCACHE_PROBE_MED: usize = 32;
 const TCACHE_LARGE_SHIFT: u32 = 64 - 16;
-const TCACHE_PROBE_HUGE: usize = 64;
-const TCACHE_HUGE_SHIFT: u32 = 64 - 18;
+const TCACHE_PROBE_LARGE: usize = 96;
 
 impl TCache {
     fn new() -> Box<TCache> {
@@ -408,10 +409,10 @@ impl TCache {
     /// [`TCache::get`] past a first slot that holds another key, within the probe's reach, where `put` places keys.
     #[inline]
     fn probe_limit(&self) -> usize {
-        if self.shift <= TCACHE_HUGE_SHIFT {
-            TCACHE_PROBE_HUGE
-        } else if self.shift <= TCACHE_LARGE_SHIFT {
+        if self.shift <= TCACHE_LARGE_SHIFT {
             TCACHE_PROBE_LARGE
+        } else if self.shift <= TCACHE_MED_SHIFT {
+            TCACHE_PROBE_MED
         } else {
             TCACHE_PROBE_SMALL
         }
@@ -419,14 +420,27 @@ impl TCache {
     #[inline(never)]
     fn get_after(&self, mut i: usize, key: u64) -> Option<Expr> {
         let mask = self.slots.len() - 1;
-        for _ in 1..self.probe_limit() {
-            i = (i + 1) & mask;
-            let (k, v, g) = self.slots[i];
-            if g != self.generation {
-                return None;
+        if self.shift <= TCACHE_MED_SHIFT {
+            for p in 1..self.probe_limit() {
+                i = (i + p) & mask;
+                let (k, v, g) = self.slots[i];
+                if g != self.generation {
+                    return None;
+                }
+                if k == key {
+                    return Some(Expr(v));
+                }
             }
-            if k == key {
-                return Some(Expr(v));
+        } else {
+            for _ in 1..TCACHE_PROBE_SMALL {
+                i = (i + 1) & mask;
+                let (k, v, g) = self.slots[i];
+                if g != self.generation {
+                    return None;
+                }
+                if k == key {
+                    return Some(Expr(v));
+                }
             }
         }
         None
@@ -447,12 +461,23 @@ impl TCache {
     #[inline(never)]
     fn put_after(&mut self, mut i: usize, key: u64, v: u32) {
         let mask = self.slots.len() - 1;
-        for _ in 1..self.probe_limit() {
-            i = (i + 1) & mask;
-            let (k, _, g) = self.slots[i];
-            if g != self.generation || k == key {
-                self.slots[i] = (key, v, self.generation);
-                return;
+        if self.shift <= TCACHE_MED_SHIFT {
+            for p in 1..self.probe_limit() {
+                i = (i + p) & mask;
+                let (k, _, g) = self.slots[i];
+                if g != self.generation || k == key {
+                    self.slots[i] = (key, v, self.generation);
+                    return;
+                }
+            }
+        } else {
+            for _ in 1..TCACHE_PROBE_SMALL {
+                i = (i + 1) & mask;
+                let (k, _, g) = self.slots[i];
+                if g != self.generation || k == key {
+                    self.slots[i] = (key, v, self.generation);
+                    return;
+                }
             }
         }
         self.grow();
@@ -3243,6 +3268,37 @@ mod structural_source_tests {
         }
         cache.begin();
         assert_eq!(cache.get(Expr(0), 0), None);
+    }
+
+    #[test]
+    fn tcache_triangular_probing_preserves_entries_across_growth_and_updates() {
+        let mut cache = TCache::new();
+        cache.begin();
+        // Fill past 1 << 14 (triangular-probing threshold) and 1 << 16 (large probe threshold) across multiple offsets.
+        let n = 60_000u32;
+        for i in 0..n {
+            let off = i % 37;
+            cache.put(Expr(i), off, Expr(i + 1));
+        }
+        // Overwrite a subset and verify exact values.
+        for i in (0..n).step_by(7) {
+            let off = i % 37;
+            cache.put(Expr(i), off, Expr(i + 100));
+        }
+        assert!(cache.slots.len() <= (1 << 17), "60k entries should fit in <= 131072 slots, got {}", cache.slots.len());
+        for i in 0..n {
+            let off = i % 37;
+            let expected = if i % 7 == 0 { Expr(i + 100) } else { Expr(i + 1) };
+            assert_eq!(cache.get(Expr(i), off), Some(expected));
+            assert_eq!(cache.get(Expr(i), off + 1), None);
+        }
+        // Generation invalidation drops all entries without reallocating.
+        let cap = cache.slots.len();
+        cache.begin();
+        assert_eq!(cache.slots.len(), cap);
+        assert_eq!(cache.get(Expr(0), 0), None);
+        cache.put(Expr(0), 0, Expr(42));
+        assert_eq!(cache.get(Expr(0), 0), Some(Expr(42)));
     }
 
     #[test]
