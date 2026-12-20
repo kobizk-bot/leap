@@ -7017,7 +7017,7 @@ impl<C: Core> Meta<C> {
         // `applyAttributesCore`'s `withDeclName decl`: the declaration name generator of `decl`, which a
         // declaration's own attributes continue (`withDeclNameForAuxNaming` keeps an unchanged prefix's index).
         let el = rt.elab();
-        let (base, idx, parents) = if el.decl_attrs && el.aux_name_base == decl {
+        let (base, idx, parents) = if el.aux_name_base == decl {
             (el.aux_name_base, el.aux_name_idx, el.aux_name_parents.clone())
         } else {
             (decl, 1, Vec::new())
