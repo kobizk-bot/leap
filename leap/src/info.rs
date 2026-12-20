@@ -879,6 +879,7 @@ pub(crate) struct SimpIdentity((crate::shared::Identity<FxHashMap<Name, crate::s
 /// A simp set read in place from `simp.bin`: the log a [`SimpSet`] keeps, written flat.
 #[derive(Clone, Copy)]
 pub struct FlatSet<'a> {
+    attr: Name,
     thms: &'a [ThmRec],
     keys: &'a [KeyRec],
     pub pre: FlatTrie<'a>,
@@ -897,6 +898,9 @@ pub struct FlatSet<'a> {
 }
 
 impl<'a> FlatSet<'a> {
+    pub(crate) fn attr(&self) -> Name {
+        self.attr
+    }
     pub(crate) fn len(&self) -> u32 {
         self.thms.len() as u32
     }
@@ -1175,6 +1179,8 @@ impl<'a> SimpSetView<'a> {
 /// unmaps superseded files cleanly.
 #[derive(Clone, Default)]
 pub struct SimpSets {
+    /// Identity of this mapping. Restaging can reuse a file stamp and address.
+    image: u64,
     sets: FxHashMap<Name, SetRec>,
     ranges: [(usize, usize); 14],
     backing: Option<std::sync::Arc<memmap2::Mmap>>,
@@ -1205,8 +1211,9 @@ impl SimpSets {
         let events: &'a [EventsRec] = bytemuck::cast_slice(slice(12));
         let dir_events: &'a [DirEvent] = bytemuck::cast_slice(slice(13));
         let range = |x: [u32; 2]| x[0] as usize..(x[0] + x[1]) as usize;
-        let trie = |x: [u32; 2]| FlatTrie { nodes: &nodes[range(x)], vals, kids, table };
+        let trie = |x: [u32; 2]| FlatTrie { image: self.image, nodes: &nodes[range(x)], vals, kids, table };
         Some(FlatSet {
+            attr: *n,
             thms: &thms[range(r.thms)],
             keys,
             pre: trie(r.pre),
@@ -1763,6 +1770,7 @@ impl SimpSets {
                 }
             }
         }
+        let image = crate::meta::discr::next_trie_version();
         let mut sets = FxHashMap::with_capacity_and_hasher(recs.len(), Default::default());
         for &r in recs {
             let thms_r = check(r.thms, thms.len())?;
@@ -1800,7 +1808,7 @@ impl SimpSets {
                     .map_err(|e| format!("{}: post trie: {e}", path.display()))?;
                 let check_trie_vals = |tr: std::ops::Range<usize>| -> Result<(), String> {
                     use crate::meta::discr::{FlatTrie, TrieRead};
-                    let ft = FlatTrie { nodes: &nodes[tr], vals, kids, table };
+                    let ft = FlatTrie { image, nodes: &nodes[tr], vals, kids, table };
                     for ni in 0..ft.nodes.len() {
                         for &v in ft.vals(ni as u32) {
                             if (v as usize) >= set_thms.len() {
@@ -1815,7 +1823,7 @@ impl SimpSets {
             }
             sets.insert(Name(r.name), r);
         }
-        Ok(SimpSets { sets, ranges, backing: Some(mmap), stamp })
+        Ok(SimpSets { image, sets, ranges, backing: Some(mmap), stamp })
     }
 
     fn map(path: &std::path::Path, stamp: u64) -> SimpSets {

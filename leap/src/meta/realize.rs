@@ -125,6 +125,8 @@ pub struct Checkpoint {
     generation: u64,
     entries_version: u64,
     tables: std::rc::Rc<Tables>,
+    /// Searches can populate both answer indexes between checkpoints that share their tables.
+    xcache_stored: u64,
     active: Vec<Name>,
     unification_hint_scope: UnificationHintScopes,
     hint_overlay: Option<std::rc::Rc<super::unification_hint::Overlay>>,
@@ -229,6 +231,7 @@ impl Meta {
         Checkpoint {
             exporting: self.exporting, revision: self.env.revision(), generation: self.environment_generation,
             entries_version: self.entries_version, tables,
+            xcache_stored: self.xcache_stored(),
             active: self.active_ns.clone(), instances: self.local_insts.clone(), erased: self.erased_insts.clone(),
             unification_hint_scope: self.unification_hint_scope.clone(),
             hint_overlay: self.hint_overlay.clone(),
@@ -307,7 +310,7 @@ impl Meta {
         self.local = saved.tables.local.environment();
         if keep_xcache {
             self.xcache.keep_older_than(self.env.len());
-            self.xcache.keep_stored_by(saved.tables.xcache.stored);
+            self.xcache.keep_stored_by(saved.xcache_stored);
         } else {
             self.xcache = saved.tables.xcache.environment();
         }
@@ -599,6 +602,58 @@ mod tests {
         crate::core::Core::info_mut(&mut m);
         let d = m.environment_checkpoint();
         assert!(!std::rc::Rc::ptr_eq(&c.tables, &d.tables));
+    }
+
+    #[test]
+    fn checkpoints_sharing_tables_keep_their_own_instance_answers() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let write = |m: &mut Meta, class: Name| {
+            let goal = m.st.cnst(class, &[]);
+            let key = m.xkey(goal, &[], true).unwrap();
+            let mut deps = crate::meta::synth::SynthDeps::default();
+            deps.classes.push(class);
+            m.xcache_put_sized(key, &None, 1, 0, &deps);
+            m.xcache_put_relevant(goal, &[], &None, 1, 0, &deps).unwrap();
+            goal
+        };
+        let check = |m: &mut Meta, goal, present| {
+            let key = m.xkey(goal, &[], true).unwrap();
+            assert_eq!(m.xcache_get(&key).is_some(), present);
+            assert_eq!(m.xcache_get_relevant(goal, &[]).unwrap().is_some(), present);
+        };
+        let (a, b) = (m.n("A"), m.n("B"));
+        let before = m.environment_checkpoint();
+        let first = write(&mut m, a);
+        let after = m.environment_checkpoint();
+        assert!(std::rc::Rc::ptr_eq(&before.tables, &after.tables));
+        m.entries_changed();
+        let second = write(&mut m, b);
+
+        assert!(m.restore_environment(&after));
+        check(&mut m, first, true);
+        check(&mut m, second, false);
+        assert!(m.restore_environment(&before));
+        check(&mut m, first, false);
+    }
+
+    #[test]
+    fn restoring_a_cache_cannot_reuse_a_checkpoints_write_numbers() {
+        use crate::core::Core;
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let class = m.n("Class");
+        let goal = m.st.cnst(class, &[]);
+        let outer = m.stash_xcache();
+        let inner_key = m.xkey(goal, &[], true).unwrap();
+        m.xcache_put(inner_key, &None);
+        let inner = m.environment_checkpoint();
+
+        m.restore_xcache(outer);
+        m.entries_changed();
+        let key = m.xkey(goal, &[], true).unwrap();
+        m.xcache_put(key, &None);
+        assert!(m.restore_environment(&inner));
+        let key = m.xkey(goal, &[], true).unwrap();
+        assert!(m.xcache_get(&key).is_none());
     }
 
     #[test]

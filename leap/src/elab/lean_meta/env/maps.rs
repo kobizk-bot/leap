@@ -318,6 +318,207 @@ fn smap_insert_name(
     map.into_obj()
 }
 
+/// The `source_map` persistent extensions whose imported state is a `SimplePersistentEnvExtensionState`
+/// (`(entries : List α, state : σ)`) built from `Name`-keyed `SMap`s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SourceMapKind {
+    /// `Lean.classExtension`: `ClassEntry (name, outParams, outLevelParams)` -> `ClassState (outParamMap, outLevelParamMap)`.
+    Class,
+    /// `Lean.Meta.Match.Extension.extension`: `Entry (name, info)` -> unboxed `State (map : SMap Name MatcherInfo)`.
+    Match,
+}
+
+#[inline]
+pub(super) fn source_map_kind(name: &str) -> Option<SourceMapKind> {
+    match name {
+        "Lean.classExtension" => Some(SourceMapKind::Class),
+        "Lean.Meta.Match.Extension.extension" => Some(SourceMapKind::Match),
+        _ => None,
+    }
+}
+
+/// `Std.DHashMap.emptyWithCapacity 8`: `(8 * 4 / 3).nextPowerOfTwo = 16` empty buckets.
+#[inline]
+fn empty_hashmap_raw() -> Obj<HashMapRaw<lean::Name, Any>> {
+    let buckets = Obj::array_of((0..16).map(|_| Obj::<AssocList<lean::Name, Any>>::nil()));
+    Obj::<HashMapRaw<lean::Name, Any>>::new(Obj::small(0), buckets)
+}
+
+#[inline]
+fn empty_phm() -> Obj<lean::PhmNode<lean::Name, Any>> {
+    let entries = Obj::array_of((0..32).map(|_| {
+        Obj::<lean::PhmEntry<lean::Name, Any, lean::PhmNode<lean::Name, Any>>>::null()
+    }));
+    Obj::<lean::PhmNode<lean::Name, Any>>::entries(entries)
+}
+
+#[inline]
+fn valid_source_map_entry(kind: SourceMapKind, entry: Ref<'_>) -> bool {
+    let Some(fields) = entry.ctor_fields() else { return false };
+    let expected = match kind {
+        SourceMapKind::Class => 3,
+        SourceMapKind::Match => 2,
+    };
+    entry.tag() == 0
+        && entry.scalars().is_empty()
+        && fields.len() == expected
+        && fields[0].downcast::<lean::Name>().is_ok()
+}
+
+#[inline]
+fn smap_ready(r: Ref<'_>, extra: usize) -> bool {
+    let Ok(sm) = r.downcast::<SMap<lean::Name, Any>>() else { return false };
+    if sm.field0() {
+        let Ok(m1) = sm.field1().erase().downcast::<HashMapRaw<lean::Name, Any>>() else { return false };
+        let Some(sz) = m1.size().to_machine::<usize>() else { return false };
+        let Ok(buckets) = m1.buckets().erase().downcast::<Array<AssocList<lean::Name, Any>>>() else { return false };
+        let len = buckets.len();
+        len > 0 && len.is_power_of_two() && sz.checked_add(extra).is_some_and(|max| max < usize::MAX / 4)
+    } else {
+        sm.field2().erase().downcast::<lean::PhmNode<lean::Name, Any>>().is_ok()
+    }
+}
+
+/// Pure-Rust `addImportedFn` for `Lean.classExtension` and `Lean.Meta.Match.Extension.extension`:
+/// folds imported module entry arrays into stage-1 `HashMapRaw`(s), switches to stage 2 (`stage₁ = false`),
+/// and wraps the result in `SimplePersistentEnvExtensionState` `(List.nil, state)`.
+/// Returns `None` if any input array or entry does not match the expected pinned-toolchain shape so the caller traps.
+pub(super) fn build_source_map_imported(kind: SourceMapKind, arrays: &[Ref<'_>]) -> Option<Obj> {
+    let mut total = 0usize;
+    for &arr in arrays {
+        let arr = arr.downcast::<Array<Any>>().ok()?;
+        total = total.checked_add(arr.len())?;
+        if total >= usize::MAX / 4 {
+            return None;
+        }
+        for entry in arr.iter() {
+            if !valid_source_map_entry(kind, entry) {
+                return None;
+            }
+        }
+    }
+    let m2 = empty_phm();
+    let inner = match kind {
+        SourceMapKind::Class => {
+            let mut out_params = empty_hashmap_raw();
+            let mut out_level_params = empty_hashmap_raw();
+            for &arr in arrays {
+                let arr = arr.downcast::<Array<Any>>().expect("verified Array");
+                for entry in arr.iter() {
+                    let fields = entry.ctor_fields().expect("verified ClassEntry");
+                    let name = fields[0].to_owned().downcast::<lean::Name>().expect("verified Name");
+                    out_params = hashmap_raw_insert_name(out_params, name.clone(), fields[1].to_owned());
+                    out_level_params = hashmap_raw_insert_name(out_level_params, name, fields[2].to_owned());
+                }
+            }
+            let out_param_map = Obj::<SMap<lean::Name, Any>>::new(false, out_params, m2.clone()).erase();
+            let out_level_param_map = Obj::<SMap<lean::Name, Any>>::new(false, out_level_params, m2).erase();
+            Obj::ctor(0, [out_param_map, out_level_param_map], 0)
+        }
+        SourceMapKind::Match => {
+            let mut map = empty_hashmap_raw();
+            for &arr in arrays {
+                let arr = arr.downcast::<Array<Any>>().expect("verified Array");
+                for entry in arr.iter() {
+                    let fields = entry.ctor_fields().expect("verified Match Entry");
+                    let name = fields[0].to_owned().downcast::<lean::Name>().expect("verified Name");
+                    map = hashmap_raw_insert_name(map, name, fields[1].to_owned());
+                }
+            }
+            Obj::<SMap<lean::Name, Any>>::new(false, map, m2).erase()
+        }
+    };
+    Some(Obj::ctor(0, [Obj::scalar(0), inner], 0))
+}
+
+/// Pure-Rust incremental fold of `entries : Array α` into a `SimplePersistentEnvExtensionState`
+/// (`(entries : List α, state : σ)`) for `Lean.classExtension` or `Lean.Meta.Match.Extension.extension`.
+/// Preserves `st.field(0)` (`List.nil` for imported states) rather than prepending imported entries,
+/// matching Lean's `SimplePersistentEnvExtension` `addImportedFn`.
+/// Validates `st` and every entry before mutating `st`; returns `Err(st)` untouched on any shape mismatch.
+pub(super) fn fold_source_map_entries(
+    kind: SourceMapKind,
+    st: Obj,
+    entries: Ref<'_>,
+) -> Result<Obj, Obj> {
+    let Ok(arr) = entries.downcast::<Array<Any>>() else {
+        return Err(st);
+    };
+    let Some(st_fields) = st.borrow().ctor_fields() else {
+        return Err(st);
+    };
+    if st.borrow().tag() != 0 || !st.borrow().scalars().is_empty() || st_fields.len() != 2 {
+        return Err(st);
+    }
+    match kind {
+        SourceMapKind::Class => {
+            let Some(cs_fields) = st_fields[1].ctor_fields() else {
+                return Err(st);
+            };
+            if st_fields[1].tag() != 0
+                || !st_fields[1].scalars().is_empty()
+                || cs_fields.len() != 2
+                || !smap_ready(cs_fields[0], arr.len())
+                || !smap_ready(cs_fields[1], arr.len())
+            {
+                return Err(st);
+            }
+        }
+        SourceMapKind::Match => {
+            if !smap_ready(st_fields[1], arr.len()) {
+                return Err(st);
+            }
+        }
+    }
+    for entry in arr.iter() {
+        if !valid_source_map_entry(kind, entry) {
+            return Err(st);
+        }
+    }
+    if arr.len() == 0 {
+        return Ok(st);
+    }
+    let list = st.borrow().field(0).to_owned();
+    let inner = st.borrow().field(1).to_owned();
+    drop(st);
+    let inner = match kind {
+        SourceMapKind::Class => {
+            let mut out_params = inner
+                .borrow()
+                .field(0)
+                .to_owned()
+                .downcast::<SMap<lean::Name, Any>>()
+                .expect("verified outParamMap");
+            let mut out_level_params = inner
+                .borrow()
+                .field(1)
+                .to_owned()
+                .downcast::<SMap<lean::Name, Any>>()
+                .expect("verified outLevelParamMap");
+            drop(inner);
+            for entry in arr.iter() {
+                let fields = entry.ctor_fields().expect("verified ClassEntry");
+                let name = fields[0].to_owned().downcast::<lean::Name>().expect("verified Name");
+                out_params = smap_insert_name(out_params, name.clone(), fields[1].to_owned());
+                out_level_params = smap_insert_name(out_level_params, name, fields[2].to_owned());
+            }
+            Obj::ctor(0, [out_params.erase(), out_level_params.erase()], 0)
+        }
+        SourceMapKind::Match => {
+            let mut map = inner
+                .downcast::<SMap<lean::Name, Any>>()
+                .expect("verified Match.Extension.State");
+            for entry in arr.iter() {
+                let fields = entry.ctor_fields().expect("verified Match Entry");
+                let name = fields[0].to_owned().downcast::<lean::Name>().expect("verified Name");
+                map = smap_insert_name(map, name, fields[1].to_owned());
+            }
+            map.erase()
+        }
+    };
+    Ok(Obj::ctor(0, [list, inner], 0))
+}
+
 const PA_INIT_SHIFT: usize = 5;
 const PA_BRANCHING: usize = 1 << PA_INIT_SHIFT;
 const PA_TOO_BIG: usize = 1usize << 61;
@@ -1026,6 +1227,259 @@ mod tests {
                 assert_eq!(parray_to_vec(b), (0..*expected_len).collect::<Vec<_>>());
                 assert!(lookup(ru_s, stage2_key.borrow().erase()).is_none());
             }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn source_map_build_and_fold_preserve_snapshots_and_reject_malformed() {
+        let class_entry = |name: &str, out_p: usize, out_lp: usize| {
+            Obj::ctor(0, [
+                Obj::<lean::Name>::of_str(name).erase(),
+                Obj::array([Obj::scalar(out_p)].into_iter()),
+                Obj::array([Obj::scalar(out_lp)].into_iter()),
+            ], 0)
+        };
+        let match_entry = |name: &str, tag_val: usize| {
+            Obj::ctor(0, [
+                Obj::<lean::Name>::of_str(name).erase(),
+                Obj::scalar(tag_val),
+            ], 0)
+        };
+
+        // Class: build across two arrays (triggering stage-1 expansion 8 -> 16 -> 32 + overwrite),
+        // then incrementally fold into stage 2 while retaining a snapshot.
+        let arr1 = Obj::array((0..18).map(|i| class_entry(&format!("Cls.C{i}"), i, i + 100)));
+        let arr2 = Obj::array((14..24).map(|i| class_entry(&format!("Cls.C{i}"), i + 1000, i + 2000)));
+        let built = build_source_map_imported(SourceMapKind::Class, &[arr1.borrow(), arr2.borrow()]).unwrap();
+        assert!(built.borrow().field(0).is_scalar() && built.borrow().field(0).unbox() == 0);
+        let snap = built.clone();
+
+        let arr3 = Obj::array([
+            class_entry("Cls.C2", 9002, 9102),
+            class_entry("Cls.Extra", 77, 88),
+        ].into_iter());
+        let folded = fold_source_map_entries(SourceMapKind::Class, built, arr3.borrow()).ok().unwrap();
+        assert!(folded.borrow().field(0).is_scalar() && folded.borrow().field(0).unbox() == 0);
+
+        let check_class = |st: &Obj, name: &str| -> Option<(usize, usize)> {
+            let k = Obj::<lean::Name>::of_str(name);
+            let cs = st.borrow().field(1);
+            let m0 = cs.field(0).downcast::<SMap<lean::Name, Any>>().unwrap();
+            let m1 = cs.field(1).downcast::<SMap<lean::Name, Any>>().unwrap();
+            assert!(!m0.field0() && !m1.field0());
+            match (lookup(m0, k.borrow().erase()), lookup(m1, k.borrow().erase())) {
+                (Some(a), Some(b)) => Some((a.array_get(0).unbox(), b.array_get(0).unbox())),
+                (None, None) => None,
+                _ => panic!("inconsistent class maps for {name}"),
+            }
+        };
+        // Snapshot must remain untouched by the stage-2 fold.
+        assert_eq!(check_class(&snap, "Cls.C2"), Some((2, 102)));
+        assert_eq!(check_class(&snap, "Cls.C15"), Some((1015, 2015)));
+        assert_eq!(check_class(&snap, "Cls.Extra"), None);
+        // Folded state sees both stage-1 imported entries and stage-2 overrides/additions.
+        assert_eq!(check_class(&folded, "Cls.C2"), Some((9002, 9102)));
+        assert_eq!(check_class(&folded, "Cls.C15"), Some((1015, 2015)));
+        assert_eq!(check_class(&folded, "Cls.Extra"), Some((77, 88)));
+
+        // Match: build + fold + retained snapshot check.
+        let marr1 = Obj::array((0..16).map(|i| match_entry(&format!("M.match_{i}"), i + 1)));
+        let mbuilt = build_source_map_imported(SourceMapKind::Match, &[marr1.borrow()]).unwrap();
+        let msnap = mbuilt.clone();
+        let marr2 = Obj::array([
+            match_entry("M.match_3", 333),
+            match_entry("M.match_extra", 999),
+        ].into_iter());
+        let mfolded = fold_source_map_entries(SourceMapKind::Match, mbuilt, marr2.borrow()).ok().unwrap();
+        let check_match = |st: &Obj, name: &str| -> Option<usize> {
+            let k = Obj::<lean::Name>::of_str(name);
+            let m = st.borrow().field(1).downcast::<SMap<lean::Name, Any>>().unwrap();
+            assert!(!m.field0());
+            lookup(m, k.borrow().erase()).map(Ref::unbox)
+        };
+        assert_eq!(check_match(&msnap, "M.match_3"), Some(4));
+        assert_eq!(check_match(&msnap, "M.match_extra"), None);
+        assert_eq!(check_match(&mfolded, "M.match_3"), Some(333));
+        assert_eq!(check_match(&mfolded, "M.match_extra"), Some(999));
+
+        // Empty arrays produce valid empty stage-2 states and leave existing states unchanged.
+        let empty_arr = Obj::array(std::iter::empty());
+        let empty_cls = build_source_map_imported(SourceMapKind::Class, &[]).unwrap();
+        assert_eq!(check_class(&empty_cls, "Cls.C0"), None);
+        let same_cls = fold_source_map_entries(SourceMapKind::Class, empty_cls, empty_arr.borrow()).ok().unwrap();
+        assert_eq!(check_class(&same_cls, "Cls.C0"), None);
+
+        // Malformed inputs fail cleanly without mutating `st` (returning `Err(st)` with same addr).
+        let bad_entries = Obj::array([
+            class_entry("Cls.Good", 1, 2),
+            Obj::ctor(0, [Obj::<lean::Name>::of_str("Cls.Short").erase(), Obj::scalar(0)], 0),
+        ].into_iter());
+        assert!(build_source_map_imported(SourceMapKind::Class, &[bad_entries.borrow()]).is_none());
+        let snap_addr = snap.borrow().addr();
+        let err_st = fold_source_map_entries(SourceMapKind::Class, snap.clone(), bad_entries.borrow()).err().unwrap();
+        assert_eq!(err_st.borrow().addr(), snap_addr);
+        assert_eq!(check_class(&err_st, "Cls.Good"), None);
+
+        let bad_name_entry = Obj::array([
+            Obj::ctor(0, [Obj::scalar(7), Obj::scalar(1)], 0),
+        ].into_iter());
+        assert!(build_source_map_imported(SourceMapKind::Match, &[bad_name_entry.borrow()]).is_none());
+        let err_m = fold_source_map_entries(SourceMapKind::Match, msnap.clone(), bad_name_entry.borrow()).err().unwrap();
+        assert_eq!(err_m.borrow().addr(), msnap.borrow().addr());
+        // Malformed state object returns `Err(st)` untouched.
+        let bad_st = Obj::scalar(42);
+        let err_bad = fold_source_map_entries(SourceMapKind::Match, bad_st, marr2.borrow()).err().unwrap();
+        assert_eq!(err_bad.borrow().unbox(), 42);
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn source_map_build_and_fold_match_lean_ir() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(
+                crate::env::Store::empty(),
+                crate::env::Env::new(Vec::new()),
+                crate::info::Info::default(),
+            ));
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let env = super::super::environment(rt, Name::ANON).unwrap().into_obj();
+                let ctx = Obj::ctor(0, [env, Obj::scalar(0)], 0);
+
+                fn same_assoc_list(
+                    a: Ref<'_, AssocList<lean::Name, Any>>,
+                    b: Ref<'_, AssocList<lean::Name, Any>>,
+                    same_val: impl Fn(Ref<'_>, Ref<'_>) -> bool + Copy,
+                ) -> bool {
+                    match (a.view(), b.view()) {
+                        (AssocListView::Nil, AssocListView::Nil) => true,
+                        (AssocListView::Cons(x), AssocListView::Cons(y)) => {
+                            name_eq(x.key(), y.key())
+                                && same_val(x.value(), y.value())
+                                && same_assoc_list(x.tail(), y.tail(), same_val)
+                        }
+                        _ => false,
+                    }
+                }
+                fn same_stage1_smap(
+                    a: Ref<'_, SMap<lean::Name, Any>>,
+                    b: Ref<'_, SMap<lean::Name, Any>>,
+                    same_val: impl Fn(Ref<'_>, Ref<'_>) -> bool + Copy,
+                ) -> bool {
+                    if a.field0() != b.field0() { return false; }
+                    let (am, bm) = (a.field1(), b.field1());
+                    if am.size().to_machine::<usize>() != bm.size().to_machine::<usize>() { return false; }
+                    let (ab, bb) = (am.buckets(), bm.buckets());
+                    if ab.len() != bb.len() { return false; }
+                    ab.iter().zip(bb.iter()).all(|(al, bl)| same_assoc_list(al, bl, same_val))
+                }
+                let same_nat_array = |a: Ref<'_>, b: Ref<'_>| -> bool {
+                    a.array_size() == b.array_size()
+                        && (0..a.array_size()).all(|i| a.array_get(i).same(b.array_get(i)))
+                };
+
+                // 1. Lean.classExtension: compare build_source_map_imported against real addImportedFn
+                //    (empty and multi-array with expansion + duplicate key), then fold_source_map_entries
+                //    against real addEntryFn.
+                let cls_ext_fn = rt.find_str("Lean.classExtension").unwrap();
+                let cls_p = rt.call_values(cls_ext_fn, Vec::new()).unwrap();
+                let cls_add_imp = cls_p.borrow().field(2).to_owned();
+                let cls_add_entry = cls_p.borrow().field(3).to_owned();
+                let mk_cls = |name: &str, op: &[usize], olp: &[usize]| {
+                    Obj::ctor(0, [
+                        Obj::<lean::Name>::of_str(name).erase(),
+                        Obj::array(op.iter().copied().map(Obj::scalar)),
+                        Obj::array(olp.iter().copied().map(Obj::scalar)),
+                    ], 0)
+                };
+                let c_arr1 = Obj::array((0..20).map(|i| mk_cls(&format!("IRCls.C{i}"), &[i], &[i + 10])));
+                let c_arr2 = Obj::array((15..26).map(|i| mk_cls(&format!("IRCls.C{i}"), &[i, i + 1], &[])));
+                for arrays in [vec![], vec![c_arr1.clone(), c_arr2.clone()]] {
+                    let lean_in = Obj::array(arrays.iter().cloned());
+                    let ir_out = rt.apply_obj(cls_add_imp.clone(), [lean_in, ctx.clone(), Obj::scalar(0)]).unwrap();
+                    let ir_st = super::super::est_value_obj(rt, ir_out, "classExtension addImportedFn").unwrap();
+                    let refs: Vec<Ref<'_>> = arrays.iter().map(|a| a.borrow()).collect();
+                    let ru_st = build_source_map_imported(SourceMapKind::Class, &refs).unwrap();
+                    assert!(ir_st.borrow().field(0).is_scalar() && ir_st.borrow().field(0).unbox() == 0);
+                    assert!(ru_st.borrow().field(0).is_scalar() && ru_st.borrow().field(0).unbox() == 0);
+                    for map_idx in 0..2 {
+                        let a = ir_st.borrow().field(1).field(map_idx).downcast::<SMap<lean::Name, Any>>().unwrap();
+                        let b = ru_st.borrow().field(1).field(map_idx).downcast::<SMap<lean::Name, Any>>().unwrap();
+                        assert!(same_stage1_smap(a, b, same_nat_array), "classExtension map {map_idx} mismatch");
+                    }
+                    // Verify certify_pure_root accepts the built state (checked under LEAP_VERIFY_PURE_PUBLISH=1).
+                    super::super::realize::certify_pure_root(rt, ru_st.borrow());
+                    if !arrays.is_empty() {
+                        let extra = Obj::array([
+                            mk_cls("IRCls.C3", &[99], &[88]),
+                            mk_cls("IRCls.Added", &[1, 2], &[3]),
+                        ].into_iter());
+                        let mut ir_cur = ir_st;
+                        for k in 0..extra.borrow().array_size() {
+                            ir_cur = rt.apply_obj(cls_add_entry.clone(), [ir_cur, extra.borrow().array_get(k).to_owned()]).unwrap();
+                        }
+                        let ru_cur = fold_source_map_entries(SourceMapKind::Class, ru_st, extra.borrow()).ok().unwrap();
+                        super::super::realize::certify_pure_root(rt, ru_cur.borrow());
+                        for name in ["IRCls.C0", "IRCls.C3", "IRCls.C16", "IRCls.C25", "IRCls.Added", "IRCls.Absent"] {
+                            let k = Obj::<lean::Name>::of_str(name);
+                            for map_idx in 0..2 {
+                                let a = lookup(ir_cur.borrow().field(1).field(map_idx).downcast::<SMap<lean::Name, Any>>().unwrap(), k.borrow().erase());
+                                let b = lookup(ru_cur.borrow().field(1).field(map_idx).downcast::<SMap<lean::Name, Any>>().unwrap(), k.borrow().erase());
+                                match (a, b) {
+                                    (Some(x), Some(y)) => assert!(same_nat_array(x, y)),
+                                    (None, None) => {}
+                                    _ => panic!("classExtension lookup mismatch for {name}"),
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2. Lean.Meta.Match.Extension.extension: compare build_source_map_imported against real
+                //    addImportedFn (confirms unboxed State = SMap) and fold_source_map_entries against addEntryFn.
+                let m_ext_fn = rt.find_str("Lean.Meta.Match.Extension.extension").unwrap();
+                let m_p = rt.call_values(m_ext_fn, Vec::new()).unwrap();
+                let m_add_imp = m_p.borrow().field(2).to_owned();
+                let m_add_entry = m_p.borrow().field(3).to_owned();
+                let mk_match = |name: &str, v: usize| {
+                    Obj::ctor(0, [Obj::<lean::Name>::of_str(name).erase(), Obj::scalar(v)], 0)
+                };
+                let m_arr1 = Obj::array((0..20).map(|i| mk_match(&format!("IRMatch.match_{i}"), i + 1)));
+                let m_arr2 = Obj::array((16..24).map(|i| mk_match(&format!("IRMatch.match_{i}"), i + 100)));
+                for arrays in [vec![], vec![m_arr1.clone(), m_arr2.clone()]] {
+                    let lean_in = Obj::array(arrays.iter().cloned());
+                    let ir_out = rt.apply_obj(m_add_imp.clone(), [lean_in, ctx.clone(), Obj::scalar(0)]).unwrap();
+                    let ir_st = super::super::est_value_obj(rt, ir_out, "Match.Extension addImportedFn").unwrap();
+                    let refs: Vec<Ref<'_>> = arrays.iter().map(|a| a.borrow()).collect();
+                    let ru_st = build_source_map_imported(SourceMapKind::Match, &refs).unwrap();
+                    assert!(ir_st.borrow().field(0).is_scalar() && ir_st.borrow().field(0).unbox() == 0);
+                    assert!(ru_st.borrow().field(0).is_scalar() && ru_st.borrow().field(0).unbox() == 0);
+                    let a = ir_st.borrow().field(1).downcast::<SMap<lean::Name, Any>>().unwrap();
+                    let b = ru_st.borrow().field(1).downcast::<SMap<lean::Name, Any>>().unwrap();
+                    assert!(same_stage1_smap(a, b, |x, y| x.same(y)), "Match.Extension map mismatch");
+                    super::super::realize::certify_pure_root(rt, ru_st.borrow());
+                    if !arrays.is_empty() {
+                        let extra = Obj::array([
+                            mk_match("IRMatch.match_2", 777),
+                            mk_match("IRMatch.match_added", 888),
+                        ].into_iter());
+                        let mut ir_cur = ir_st;
+                        for k in 0..extra.borrow().array_size() {
+                            ir_cur = rt.apply_obj(m_add_entry.clone(), [ir_cur, extra.borrow().array_get(k).to_owned()]).unwrap();
+                        }
+                        let ru_cur = fold_source_map_entries(SourceMapKind::Match, ru_st, extra.borrow()).ok().unwrap();
+                        super::super::realize::certify_pure_root(rt, ru_cur.borrow());
+                        for name in ["IRMatch.match_0", "IRMatch.match_2", "IRMatch.match_17", "IRMatch.match_23", "IRMatch.match_added", "IRMatch.absent"] {
+                            let k = Obj::<lean::Name>::of_str(name);
+                            let a = lookup(ir_cur.borrow().field(1).downcast::<SMap<lean::Name, Any>>().unwrap(), k.borrow().erase()).map(Ref::unbox);
+                            let b = lookup(ru_cur.borrow().field(1).downcast::<SMap<lean::Name, Any>>().unwrap(), k.borrow().erase()).map(Ref::unbox);
+                            assert_eq!(a, b, "Match.Extension lookup mismatch for {name}");
+                        }
+                    }
+                }
+            });
         }).unwrap().join().unwrap();
     }
 }

@@ -95,8 +95,6 @@ pub struct XCache {
     /// Type-only index for `.noMVars` queries (Lean 4.37's `relevant` tier): answers keyed by the goal type alone
     /// and checked against only the local instances whose classes the search consulted.
     relevant: FxHashMap<Box<[u32]>, smallvec::SmallVec<[RelevantEntry; 4]>>,
-    /// Monotonic count of answers stored: environment checkpoints and rollbacks drop answers stored after them.
-    pub(crate) stored: u64,
     /// The version of the reducibility statuses (`info::Reducibility::version`) the answers were found under.
     pub(crate) red_version: u64,
     /// The hidden target last checked, and whether it is an instance or a prefix of one.
@@ -700,14 +698,14 @@ impl Meta {
         self.xcache.stores += 1;
         let found = self.found.clone();
         let consts = self.env.len() as u32;
-        self.xcache.stored += 1;
+        self.xcache_store_seq += 1;
         let branch_view = self.branch_viewing.then(|| self.branch_view.clone());
         let entry = XEntry {
             answer: a,
             subtree_classes,
             found,
             consts,
-            stored: self.xcache.stored,
+            stored: self.xcache_store_seq,
             class_sigs,
             consulted_hints: deps.hints,
             read_pending_depth: deps.read_pending_depth,
@@ -784,14 +782,14 @@ impl Meta {
         let class_sigs = self.build_class_sigs(deps);
         let found = self.found.clone();
         let consts = self.env.len() as u32;
-        self.xcache.stored += 1;
+        self.xcache_store_seq += 1;
         let branch_view = self.branch_viewing.then(|| self.branch_view.clone());
         let entry = XEntry {
             answer: a,
             subtree_classes,
             found,
             consts,
-            stored: self.xcache.stored,
+            stored: self.xcache_store_seq,
             class_sigs,
             consulted_hints: deps.hints,
             read_pending_depth: deps.read_pending_depth,
@@ -1439,7 +1437,7 @@ impl XCache {
         self.inst_prefixes.freeze_for_lane();
         self.scoped.freeze_for_lane();
     }
-    /// Drop the answers stored after the first `stored` ones.
+    /// Drop answers written after the checkpoint, including replacements of older entries.
     pub(crate) fn keep_stored_by(&mut self, stored: u64) {
         self.map.retain(|_, entries| {
             entries.retain(|e| e.stored <= stored);
@@ -1451,7 +1449,7 @@ impl XCache {
         });
     }
     pub(crate) fn environment(&self) -> Self {
-        Self { red_version: self.red_version, inst_prefixes: self.inst_prefixes.clone(), scoped: self.scoped.clone(), stored: self.stored, ..Self::default() }
+        Self { red_version: self.red_version, inst_prefixes: self.inst_prefixes.clone(), scoped: self.scoped.clone(), ..Self::default() }
     }
 }
 
