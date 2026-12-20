@@ -1556,6 +1556,21 @@ struct PendingKernelRestage {
     start: (u64, u64),
     cache_target: Option<KernelCacheTarget>,
     swap_worker: bool,
+    ws_staging: Option<super::cache::WsKernelStaging>,
+}
+
+fn staged_tmp_path(dest: &Path, worker_pid: u32) -> PathBuf {
+    let mut s = dest.as_os_str().to_os_string();
+    s.push(format!(".{worker_pid}.tmp"));
+    PathBuf::from(s)
+}
+
+impl PendingKernelRestage {
+    fn cleanup(&self) {
+        let _ = fs::remove_file(staged_tmp_path(&self.image, self.worker_pid));
+        let _ = fs::remove_file(self.image.with_extension("err"));
+        let _ = fs::remove_file(&self.image);
+    }
 }
 
 /// Detached workspace-prefix `StartWriteImage` handle that overlaps with single-module in-process elaboration.
@@ -1587,22 +1602,18 @@ impl DetachedWsKernelRestage {
                     output::cache_failure(&super::cache::ws_kernel_root(cache_source).join(cache_key), e);
                 }
             }
-            let _ = fs::remove_file(&pending.image);
         } else if err_path.exists() {
             let msg = fs::read_to_string(&err_path).unwrap_or_else(|_| "unknown error".into());
             output::cache_failure(&pending.image, msg);
-            let _ = fs::remove_file(&err_path);
         }
-        let _ = fs::remove_file(pending.image.with_extension("tmp"));
+        pending.cleanup();
     }
 }
 
 impl Drop for DetachedWsKernelRestage {
     fn drop(&mut self) {
         if let Some(k) = self.0.take() {
-            let _ = fs::remove_file(k.image.with_extension("tmp"));
-            let _ = fs::remove_file(k.image.with_extension("err"));
-            let _ = fs::remove_file(&k.image);
+            k.cleanup();
         }
     }
 }
@@ -1624,9 +1635,7 @@ impl Drop for Zygote<'_> {
             let _ = fs::remove_file(&helper.path);
         }
         if let Some(k) = self.pending_kernel_restage.take() {
-            let _ = fs::remove_file(k.image.with_extension("tmp"));
-            let _ = fs::remove_file(k.image.with_extension("err"));
-            let _ = fs::remove_file(&k.image);
+            k.cleanup();
         }
     }
 }
@@ -1989,6 +1998,9 @@ impl<'a> Zygote<'a> {
         ws_kernel_source: Option<&Path>,
         preselected: Option<PreselectedWsKernel>,
     ) -> Option<fs::File> {
+        if let Some(cache_source) = ws_kernel_source {
+            super::cache::sweep_ws_kernel_staging(cache_source);
+        }
         let ws_prefix = if ws_kernel_source.is_some() && self.dep_kernel_cache.is_none() {
             self.cached_workspace_prefix()
         } else {
@@ -2205,9 +2217,7 @@ impl<'a> Zygote<'a> {
             {
                 let _ = kernel.await_restage(&pending.image);
             }
-            let _ = fs::remove_file(pending.image.with_extension("err"));
-            let _ = fs::remove_file(pending.image.with_extension("tmp"));
-            let _ = fs::remove_file(&pending.image);
+            pending.cleanup();
         }
         let prior_replayed = std::mem::take(&mut self.cx.e.m.kernel_replayed);
         if self.cx.e.m.kernel.is_none() {
@@ -3908,15 +3918,12 @@ impl<'a> Zygote<'a> {
             let err_path = pending.image.with_extension("err");
             if current_pid != Some(pending.worker_pid) {
                 let pending = self.pending_kernel_restage.take().unwrap();
-                let _ = fs::remove_file(&err_path);
-                let _ = fs::remove_file(pending.image.with_extension("tmp"));
-                let _ = fs::remove_file(&pending.image);
+                pending.cleanup();
             } else if err_path.exists() {
                 output::check();
                 let pending = self.pending_kernel_restage.take().unwrap();
                 let msg = fs::read_to_string(&err_path).unwrap_or_else(|_| "unknown error".into());
-                let _ = fs::remove_file(&err_path);
-                let _ = fs::remove_file(pending.image.with_extension("tmp"));
+                pending.cleanup();
                 if !output::skip_cache_writes() { output::cache_failure(&pending.image, msg); }
             } else if pending.image.exists() {
                 let pending = self.pending_kernel_restage.take().unwrap();
@@ -3953,7 +3960,7 @@ impl<'a> Zygote<'a> {
                     let hidden = self.cx.e.m.root_kernels.sources.image_hidden(self.cx.artifacts.unexposed_defs(), &pending.snapshot_sections);
                     let res = self.cx.e.m.kernel.as_mut()
                         .expect("live kernel worker during restage")
-                        .restage(&pending.image, pending.snapshot_sections, &mapped_tail, &hidden);
+                        .restage(&pending.image, pending.snapshot_sections.clone(), &mapped_tail, &hidden);
                     match res {
                         Ok(()) => {
                             self.cx.e.m.kernel_replayed.drain(..pending.snapshot_replayed_len);
@@ -3968,9 +3975,8 @@ impl<'a> Zygote<'a> {
                         }
                         Err(e) => eprintln!("kernel restage {} skipped: {e}", pending.number),
                     }
-                } else {
-                    let _ = fs::remove_file(&pending.image);
                 }
+                pending.cleanup();
             }
         }
         if let Some(pending) = &self.pending_simp_restage
@@ -4175,6 +4181,7 @@ impl<'a> Zygote<'a> {
                     start,
                     cache_target: None,
                     swap_worker: true,
+                    ws_staging: None,
                 });
             }
             Err(e) => eprintln!("kernel restage {number} skipped: {e}"),
@@ -4444,6 +4451,7 @@ impl<'a> Zygote<'a> {
                     start,
                     cache_target: Some(KernelCacheTarget::Dep { cache_source, cache_key, manifest }),
                     swap_worker,
+                    ws_staging: None,
                 });
             }
             Err(e) => eprintln!("dependency kernel image boundary restage skipped: {e}"),
@@ -4578,17 +4586,21 @@ impl<'a> Zygote<'a> {
         if super::cache::snapshot_complete(&ws_root.join(&cache_key), &cache_key) {
             return;
         }
-        if let Err(e) = fs::create_dir_all(&ws_root) {
-            output::cache_failure(&ws_root, e);
-            return;
-        }
         let Some(worker_pid) = self.cx.e.m.kernel.as_ref().and_then(|k| k.worker_pid()) else {
             return;
         };
+        let staging = match super::cache::WsKernelStaging::create(&cache_source) {
+            Ok(s) => s,
+            Err(e) => {
+                output::cache_failure(&ws_root.join(".staging"), e);
+                return;
+            }
+        };
         self.restages += 1;
         let number = self.restages;
-        // Stage on the same filesystem as `ws_root` so publication hard-links without copying gigabytes.
-        let image = ws_root.join(format!("ws-staging-{}-{number}.image", std::process::id()));
+        // Stage inside `ws_root/.staging/` on the same filesystem so publication hard-links without copying gigabytes
+        // and abandoned staging directories are swept safely on later builds.
+        let image = staging.dir.join(format!("kernel-{number}.image"));
         let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
         let swap_worker = should_swap_worker_on_ws_capture(
             !self.has_reachable_ws_preinstalled(),
@@ -4614,6 +4626,7 @@ impl<'a> Zygote<'a> {
                         manifest,
                     }),
                     swap_worker,
+                    ws_staging: Some(staging),
                 });
             }
             Err(e) => eprintln!("workspace kernel image restage skipped: {e}"),
@@ -4688,13 +4701,11 @@ impl<'a> Zygote<'a> {
                 }
                 None => {}
             }
-            let _ = fs::remove_file(&pending.image);
         } else if err_path.exists() {
             let msg = fs::read_to_string(&err_path).unwrap_or_else(|_| "unknown error".into());
             output::cache_failure(&pending.image, msg);
-            let _ = fs::remove_file(&err_path);
         }
-        let _ = fs::remove_file(pending.image.with_extension("tmp"));
+        pending.cleanup();
     }
 
     /// When this build completed a contiguous canonical-order dependency set (`layout.deps..dep_end`),
@@ -8653,6 +8664,37 @@ mod stand_in_validation_tests {
         assert!(!stripe.published(7), "MixedWithdrawn importing [W (withdrawn), F (failed)] must be withdrawn");
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pending_kernel_restage_cleanup_removes_nested_staged_tmp_files() {
+        let dir = std::env::temp_dir().join(format!("leap-pending-restage-clean-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let worker_pid = 10_000_042u32;
+        let image = dir.join("kernel-4.image");
+        let nested_image_tmp = staged_tmp_path(&image, worker_pid);
+        let err_file = image.with_extension("err");
+        for p in [&image, &nested_image_tmp, &err_file] {
+            fs::write(p, b"staging").unwrap();
+        }
+        let pending = PendingKernelRestage {
+            number: 4,
+            worker_pid,
+            image: image.clone(),
+            replayed_bytes: 0,
+            snapshot_sections: Vec::new(),
+            snapshot_replayed_len: 0,
+            start: (0, 0),
+            cache_target: None,
+            swap_worker: false,
+            ws_staging: None,
+        };
+        pending.cleanup();
+        for p in [&image, &nested_image_tmp, &err_file] {
+            assert!(!p.exists(), "cleanup must remove {}", p.display());
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

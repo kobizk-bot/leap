@@ -22,7 +22,7 @@ static int full(const char *path) {
     }
     if (strncmp(target, "kernel", 6) != 0) {
         if (!strstr(path, target)) return 0;
-    } else if (strstr(path, "/lanes/kernel-") && strstr(path, ".tmp.")) {
+    } else if (strstr(path, "/lanes/kernel-") && strstr(path, ".image.") && strstr(path, ".tmp")) {
         int fd = open(getenv("IMAGE_ATTEMPTS"), O_CREAT | O_WRONLY | O_APPEND, 0600);
         syscall(SYS_write, fd, path, strlen(path) + 1);
         close(fd);
