@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # export-snapshots.sh OUT PROJECT...: each project's module binaries and elaboration metadata, and CompPoly's snapshot
 # (which the fixture suite's tests that need one read), regenerated from the same pinned oleans with this checkout into
-# OUT/PROJECT, inside a remote-run job (land runs it for comppoly, compstark, aeneas and mathlib before it takes the
+# OUT/PROJECT, inside a lane-run job (land runs it for comppoly, compstark, aeneas and mathlib before it takes the
 # write lock and exchanges them into the shared data). It reads the VM's copy, /home/agent/code/leap-scratch, whichever
 # series it holds.
 set -euo pipefail
