@@ -1950,8 +1950,53 @@ fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment,
     Ok(ts)
 }
 
+type Trees = Obj<Array<lean::InfoTree>>;
+type Bodies = Obj<Array<Prod<lean::Name, lean::InfoTree>>>;
+
+/// A command's info, frozen before its scratch storage can be reused. Only
+/// commands with lazy assignments need a shared cache for the completed trees.
+#[derive(Clone)]
+pub(crate) struct CommandInfo {
+    pub(super) stx: Obj<lean::Syntax>,
+    trees: Trees,
+    bodies: Option<Rc<ProofBodies>>,
+}
+
+struct ProofBodies {
+    lazy: Bodies,
+    complete: std::cell::OnceCell<Trees>,
+}
+
+impl CommandInfo {
+    pub(super) fn new(
+        stx: Obj<lean::Syntax>, trees: Vec<LeanTree>, bodies: Vec<(Obj<lean::Name>, Obj<lean::InfoTree>)>,
+    ) -> Self {
+        let trees = Obj::array_of(trees.into_iter().map(|t| t.0));
+        let bodies = (!bodies.is_empty()).then(|| Rc::new(ProofBodies {
+            lazy: Obj::array_of(bodies.into_iter().map(|(id, t)| Obj::pair(id, t))),
+            complete: Default::default(),
+        }));
+        Self { stx, trees, bodies }
+    }
+
+    pub(super) fn complete(&self) -> Trees {
+        let Some(bodies) = &self.bodies else { return self.trees.clone() };
+        bodies.complete.get_or_init(|| substitute_lazy(self.trees.borrow(), bodies.lazy.borrow())).clone()
+    }
+
+    /// `runLintersAsync` and the editor read `InfoState.substituteLazy`.
+    /// Linters running in the command itself observe the pre-substitution
+    /// state, even when the editor has already read the complete version.
+    pub(super) fn linter_input(&self, in_place: bool) -> (Trees, Bodies) {
+        if in_place && let Some(bodies) = &self.bodies {
+            return (self.trees.clone(), bodies.lazy.clone());
+        }
+        (self.complete(), Obj::empty())
+    }
+}
+
 /// The trees `ts` with the holes `lazy` names filled by its trees (`InfoState.substituteLazy`).
-pub(super) fn substitute_lazy(
+fn substitute_lazy(
     ts: Ref<'_, Array<lean::InfoTree>>,
     lazy: Ref<'_, Array<Prod<lean::Name, lean::InfoTree>>>,
 ) -> Obj<Array<lean::InfoTree>> {
@@ -2781,6 +2826,27 @@ mod tests {
         let expanded = substitute_lazy(trees.borrow(), lazy.borrow());
         assert!(expanded.borrow().get(0).unwrap().same(leaf.borrow()));
         assert!(matches!(trees.borrow().get(0).unwrap().view(), lean::InfoTreeView::Hole(_)));
+    }
+
+    #[test]
+    fn the_editor_and_async_linter_share_one_substitution() {
+        let id = Obj::<lean::Name>::of_str("body");
+        let body = Obj::<lean::InfoTree>::node(
+            Obj::<lean::Info>::of_field_redecl_info(Obj::<lean::Syntax>::missing()), state::pa_from_vec(Vec::new()),
+        );
+        let info = CommandInfo::new(Obj::<lean::Syntax>::missing(),
+            vec![LeanTree(Obj::<lean::InfoTree>::hole(id.clone()))], vec![(id, body.clone())]);
+        let editor = info.clone();
+        let (before, lazy) = info.linter_input(true);
+        assert!(info.bodies.as_ref().unwrap().complete.get().is_none());
+        assert_eq!(lazy.borrow().len(), 1);
+        assert!(matches!(before.borrow().get(0).unwrap().view(), lean::InfoTreeView::Hole(_)));
+        let (resolved, empty) = info.linter_input(false);
+        assert!(empty.borrow().is_empty());
+        assert!(resolved.borrow().get(0).unwrap().same(body.borrow()));
+        assert!(editor.complete().borrow().same(resolved.borrow()));
+        let (after, later) = info.linter_input(true);
+        assert!(before.borrow().same(after.borrow()) && lazy.borrow().same(later.borrow()));
     }
 
     #[test]

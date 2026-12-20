@@ -6951,14 +6951,7 @@ fn has_stateful_linters<C: Core>(rt: &mut Rt<MetaHost<C>>) -> bool {
     arr.borrow().as_array().is_some_and(|a| a.len() > 0)
 }
 
-/// A command's immutable Lean input. The proof bodies stay behind their holes
-/// until a consumer asks for them. Clones share the syntax and both arrays.
-#[derive(Clone)]
-pub(crate) struct CommandInfo {
-    stx: Obj<lean_rt::views::Syntax>,
-    trees: Obj<lean_rt::view::Array<lean_rt::views::InfoTree>>,
-    lazy: Obj<lean_rt::view::Array<lean_rt::view::Prod<lean_rt::views::Name, lean_rt::views::InfoTree>>>,
-}
+pub(crate) use info::CommandInfo;
 
 pub(crate) enum LintInput<'a> {
     Recorded(&'a crate::syntax::Syntax),
@@ -6978,8 +6971,7 @@ impl EditorInput {
             Self::Ready(input) => Ok(input.clone()),
             Self::Frozen { env, info } => {
                 let mut meta = Meta::enter(e).ok_or("meta layer unavailable")?;
-                let trees = info::substitute_lazy(info.trees.borrow(), info.lazy.borrow());
-                let input = lsp_server::mk_snap_input(&mut meta.rt, info.stx.borrow(), end_pos, env.borrow(), trees)?;
+                let input = lsp_server::mk_snap_input(&mut meta.rt, info.stx.borrow(), end_pos, env.borrow(), info.complete())?;
                 *self = Self::Ready(input.clone());
                 Ok(input)
             }
@@ -7284,11 +7276,7 @@ impl<C: Core> Elab<C> {
             let el = meta.rt.elab();
             (el.info.trees, el.info.assignment) = (trees, holes);
             let trees = converted.map_err(|Trap(t)| format!("linter info trees: {t}"))?;
-            Ok(CommandInfo {
-                stx: syntax::to_lean_cached(&mut meta.rt.host, stx),
-                trees: Obj::array_of(trees.into_iter().map(|t| t.0)),
-                lazy: Obj::array_of(lazy.into_iter().map(|(id, t)| Obj::pair(id, t))),
-            })
+            Ok(CommandInfo::new(syntax::to_lean_cached(&mut meta.rt.host, stx), trees, lazy))
         })();
         drop(meta);
         match prepared {
@@ -7311,7 +7299,8 @@ impl<C: Core> Elab<C> {
     }
 
     fn run_frontend_linters(&mut self, info: &CommandInfo, deferred: bool) -> R<()> {
-        let CommandInfo { stx, trees, lazy } = info;
+        let stx = &info.stx;
+        let in_place = self.lints_in_place();
         let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
         let result = (|| {
             let prof_linters = meta.rt.profile.is_some() || meta.rt.categories.is_some();
@@ -7319,7 +7308,8 @@ impl<C: Core> Elab<C> {
             let outer = (!deferred).then(|| meta.rt.elab().begin_lint_realized());
             meta.rt.host.in_diagnostic_run += 1;
             let r = meta.run_lean_command_impl(crate::meta::Ctx(0), stx.clone(), |rt, spec| {
-                lean_rt::calls::run_frontend_linters(rt, spec, stx.clone(), trees.clone(), lazy.clone(), lean_rt::typed::Erased)
+                let (trees, lazy) = info.linter_input(in_place);
+                lean_rt::calls::run_frontend_linters(rt, spec, stx.clone(), trees, lazy, lean_rt::typed::Erased)
             });
             meta.rt.host.in_diagnostic_run -= 1;
             if let Some(outer) = outer {
@@ -7501,11 +7491,7 @@ impl<C: Core> Elab<C> {
         let trees = if ts.is_empty() { Vec::new() } else {
             info::convert(&mut meta.rt, ts, &Default::default()).ok()?
         };
-        Some(CommandInfo {
-            stx: syntax::to_lean_cached(&mut meta.rt.host, stx),
-            trees: Obj::array_of(trees.into_iter().map(|t| t.0)),
-            lazy: Obj::empty(),
-        })
+        Some(CommandInfo::new(syntax::to_lean_cached(&mut meta.rt.host, stx), trees, Vec::new()))
     }
 
     pub(crate) fn editor_input(&mut self, info: CommandInfo) -> Option<EditorInput> {
