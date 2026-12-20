@@ -202,7 +202,7 @@ impl<C: Core> Elab<C> {
         let realized = self.command.async_realized.clone();
         let branch_realized = self.branch_realized.clone();
         let simp_const_thms = self.simp_const_thms.clone();
-        let rec_eqn_infos = self.command.rec_eqn_infos.clone();
+        let rec_eqn_infos = self.command.definitions.rec_eqn_infos.clone();
         let realized_undo = self.realized_undo.len();
         let lean_environment = super::lean_meta::environment_checkpoint::<C>();
         let branch = self.enter_discarded_branch();
@@ -248,7 +248,7 @@ impl<C: Core> Elab<C> {
         self.command.async_realized = realized;
         self.branch_realized = branch_realized;
         self.simp_const_thms = simp_const_thms;
-        self.command.rec_eqn_infos = rec_eqn_infos;
+        self.command.definitions.rec_eqn_infos = rec_eqn_infos;
         self.realized_undo.truncate(realized_undo);
         self.module_matchers.truncate(matchers);
         self.module_aux_lemmas.truncate(aux_lemmas);
