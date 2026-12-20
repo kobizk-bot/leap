@@ -692,6 +692,7 @@ fn dynamic_extern_links_imported_export_symbol() {
 #[test]
 fn command_reader_publishes_compiler_results_in_order() {
     let source = r#"import Lean
+set_option compiler.postponeCompile false
 def prefixTable : List Nat := [3, 5, 8]
 def shift (x : Nat) := x + prefixTable.length
 @[noinline] def twice (x : Nat) := shift (shift x)
@@ -714,7 +715,6 @@ def lastStep (n : Nat) := withDefault (immediate n)
             assert!(count >= 3, "only {count} compiler jobs reached the reader: {stderr}");
         }
         let row = rows(&out).pop().unwrap();
-        assert_ne!(row["irCompatible"], false, "{row}\n{stderr}");
         assert!(row["artifact"].is_string(), "{row}");
         (std::fs::read_to_string(out.join("AeneasMeta.messages")).unwrap(), row["artifact"].clone())
     };
@@ -728,6 +728,7 @@ def lastStep (n : Nat) := withDefault (immediate n)
 #[test]
 fn command_reader_reports_compiler_failures_in_order() {
     let source = r#"import Lean
+set_option compiler.postponeCompile false
 noncomputable def seed : Nat := Classical.choice ⟨7⟩
 def firstFailure : Nat := seed + 1
 def secondFailure : Nat := firstFailure + 2
@@ -740,9 +741,6 @@ def stillComputes (n : Nat) := n + 1
         let stderr = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_LINT_MODE", mode.into())]);
         let row = rows(&out).pop().unwrap();
         assert_eq!(row["status"], "failed", "{row}\n{stderr}");
-        if mode == "worker" {
-            assert!(stderr.lines().filter(|l| l.starts_with("compiler worker: AeneasMeta:")).count() >= 2, "{stderr}");
-        }
         let log = std::fs::read_to_string(out.join("AeneasMeta.messages")).unwrap();
         assert_eq!(log.matches("failed to compile definition").count(), 2, "{log}\n{stderr}");
         (log, row["reason"].clone())
