@@ -4554,6 +4554,7 @@ Kernel.Types	field	Kernel.native.Bits.f	public
 Kernel.Types	field	Kernel.native.Bits.l	public
 Kernel.Types	field	Kernel.native.Bits.modulo	public
 Kernel.Types	field	Kernel.native.Bits.proof	public
+Kernel.Types	field	Kernel.native.Bits.proof_takes_m	public
 Kernel.Types	field	Kernel.native.Bits.x	public
 Kernel.Types	field	Kernel.native.Closure.constants	public
 Kernel.Types	field	Kernel.native.Euclid.f	public
