@@ -24,6 +24,24 @@ type Runtime = Rt<MetaHost<Native>>;
 type Result<T> = std::result::Result<T, String>;
 type Cell = Obj<StRef<Any>>;
 
+#[derive(Debug)]
+pub(crate) enum Decline {
+    Capture(String),
+    Retired(String),
+    Unexpected(String),
+}
+
+impl std::fmt::Display for Decline {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Capture(reason) => write!(f, "capture refused: {reason}"),
+            Self::Retired(reason) => write!(f, "reader retired: {reason}"),
+            Self::Unexpected(reason) => write!(f, "reader failed: {reason}"),
+        }
+    }
+}
+
+
 struct File {
     module: Name,
     module_file: bool,
@@ -173,34 +191,38 @@ pub(crate) struct Reply {
     // The last release returns the info tree cells to the allocator that
     // created them. Reader threads only borrow these immutable subtrees.
     info: info::CommandInfo,
-    result: Ticket<(Observations, Result<Output>)>,
+    result: Ticket<(Observations, std::result::Result<Output, Decline>)>,
 }
 
 impl Reply {
     pub(crate) fn ready(&mut self) -> bool { self.result.ready() }
 
-    pub(crate) fn finish(self, e: &mut Elab<Native>) -> Result<RenderedLog> {
+    pub(crate) fn finish(self, e: &mut Elab<Native>) -> std::result::Result<RenderedLog, Decline> {
         let mut result = self.result;
         let parked = !result.ready();
         if parked {
-            let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
+            let mut layer = Meta::<Native>::enter(e)
+                .ok_or_else(|| Decline::Unexpected("no command runtime".into()))?;
             layer.rt.tasks.set_active(false);
         }
         let finished = result.wait();
         if parked {
-            let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
+            let mut layer = Meta::<Native>::enter(e)
+                .ok_or_else(|| Decline::Unexpected("no command runtime".into()))?;
             layer.rt.tasks.set_active(true);
         }
-        let (observations, output) = finished?;
+        let (observations, output) = finished.map_err(Decline::Unexpected)?;
         let output = output?;
-        let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
+        let mut layer = Meta::<Native>::enter(e)
+            .ok_or_else(|| Decline::Unexpected("no command runtime".into()))?;
         let rt = &mut layer.rt;
         observations.merge(rt);
-        let commands = cell(rt, 0)?;
-        let quality = cell(rt, 2)?;
+        let commands = cell(rt, 0).map_err(Decline::Unexpected)?;
+        let quality = cell(rt, 2).map_err(Decline::Unexpected)?;
         let owner = rt.tasks.owner_id();
-        append(rt, &commands, std::iter::once(self.info.stx.erase()))?;
-        append(rt, &quality, output.quality.as_slice().iter().map(|v| Obj::completed_task(v.clone(), owner)))?;
+        append(rt, &commands, std::iter::once(self.info.stx.erase())).map_err(Decline::Unexpected)?;
+        append(rt, &quality, output.quality.as_slice().iter().map(|v| Obj::completed_task(v.clone(), owner)))
+            .map_err(Decline::Unexpected)?;
         Ok(output.log)
     }
 }
@@ -208,11 +230,11 @@ impl Reply {
 impl Lane {
     pub(crate) fn retired(&self) -> bool { self.shared_refs.retired() }
 
-    pub(crate) fn start(e: &mut Elab<Native>) -> Result<Self> {
-        let runtime = CommandRuntime::capture(e)?;
+    pub(crate) fn start(e: &mut Elab<Native>) -> std::result::Result<Self, Decline> {
+        let runtime = CommandRuntime::capture(e).map_err(Decline::Capture)?;
         let (source, setup) = {
-            let layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
-            (Source::capture(&layer.rt)?, layer.rt.host.file_setup.as_ref().map(|(s, _)| s.clone()))
+            let layer = Meta::<Native>::enter(e).ok_or_else(|| Decline::Unexpected("no command runtime".into()))?;
+            (Source::capture(&layer.rt).map_err(Decline::Capture)?, layer.rt.host.file_setup.as_ref().map(|(s, _)| s.clone()))
         };
         let file = File {
             module: e.module, module_file: e.module_file,
@@ -220,7 +242,7 @@ impl Lane {
             project_options: e.project_options.clone(), setup, kinds: e.k.clone(),
         };
         {
-            let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
+            let mut layer = Meta::<Native>::enter(e).ok_or_else(|| Decline::Unexpected("no command runtime".into()))?;
             layer.rt.tasks.set_active(false);
         }
         let shared_refs = runtime.shared_refs();
@@ -228,26 +250,26 @@ impl Lane {
             file, engine: Default::default(),
         });
         {
-            let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
+            let mut layer = Meta::<Native>::enter(e).ok_or_else(|| Decline::Unexpected("no command runtime".into()))?;
             layer.rt.tasks.set_active(true);
         }
-        let started = started?;
+        let started = started.map_err(Decline::Unexpected)?;
         {
-            let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
+            let mut layer = Meta::<Native>::enter(e).ok_or_else(|| Decline::Unexpected("no command runtime".into()))?;
             layer.rt.set_shared_refs(Arc::clone(&shared_refs), lean_rt::interp::SharedRefRole::Owner);
         }
         Ok(Self { worker: Some(started), shared_refs })
     }
 
-    pub(crate) fn submit(&self, e: &mut Elab<Native>, input: Input, pending: PendingCommandLint) -> Result<Reply> {
+    pub(crate) fn submit(&self, e: &mut Elab<Native>, input: Input, pending: PendingCommandLint) -> std::result::Result<Reply, Decline> {
         {
-            let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
-            input.image.register_local_initialized(&mut layer.rt)?;
+            let mut layer = Meta::<Native>::enter(e).ok_or_else(|| Decline::Unexpected("no command runtime".into()))?;
+            input.image.register_local_initialized(&mut layer.rt).map_err(Decline::Capture)?;
         }
         let info = pending.info;
         let frame = pending.frame;
         let result = self.worker.as_ref().expect("live reader").submit(move |reader| reader.run(input, frame))
-            .map_err(|reason| format!("linter reader: {reason}"))?;
+            .map_err(Decline::Unexpected)?;
         Ok(Reply { info, result })
     }
 }
@@ -265,14 +287,14 @@ impl Drop for Lane {
 }
 
 impl Reader {
-    fn run(&mut self, input: Input, frame: LintFrame) -> (Observations, Result<Output>) {
+    fn run(&mut self, input: Input, frame: LintFrame) -> (Observations, std::result::Result<Output, Decline>) {
         let job = {
             let mut layer = Meta::<Native>::enter_alone().expect("reader runtime");
             layer.rt.tasks.set_active(true);
             let (state, _) = layer.rt.shared_ref_state().expect("command reader gate");
             let Some(job) = state.begin_job() else {
                 layer.rt.tasks.set_active(false);
-                return (Observations::default(), Err("command reader retired".into()));
+                return (Observations::default(), Err(Decline::Retired("command reader retired".into())));
             };
             job
         };
@@ -339,11 +361,15 @@ impl Reader {
         {
             let mut layer = Meta::<Native>::enter_alone().expect("reader runtime");
             let (state, _) = layer.rt.shared_ref_state().expect("command reader gate");
-            if state.retired() { output = Err("initialized references changed during the reader job".into()); }
+            let retired = state.retired();
+            if retired { output = Err("initialized references changed during the reader job".into()); }
+            let output = output.map_err(|reason| {
+                if retired { Decline::Retired(reason) } else { Decline::Unexpected(reason) }
+            });
             job.finish(output.is_ok());
             layer.rt.tasks.set_active(false);
+            return (observations, output);
         }
-        (observations, output)
     }
 }
 

@@ -5233,6 +5233,43 @@ mod tests {
     }
 
     #[test]
+    fn a_local_initialized_cell_quiesces_an_active_reader_before_owner_write() {
+        let cell = Obj::new_cell(Obj::scalar(7));
+        let root = Obj::ctor(0, [cell.clone()], 0);
+        root.mark_mt();
+        let mut owner = Rt::new(TestHost);
+        let state = SharedRefState::new(rustc_hash::FxHashSet::default(), 0);
+        owner.set_shared_refs(std::sync::Arc::clone(&state), SharedRefRole::Owner);
+        owner.register_local_initialized(&LocalDecls {
+            initialized_roots: vec![root], ..LocalDecls::default()
+        }).unwrap();
+        let (started, ready) = std::sync::mpsc::channel();
+        let (release, proceed) = std::sync::mpsc::channel();
+        let reader_state = std::sync::Arc::clone(&state);
+        let reader = std::thread::spawn(move || {
+            let job = reader_state.begin_job().expect("reader starts");
+            started.send(()).unwrap();
+            proceed.recv().unwrap();
+            job.finish(true);
+        });
+        ready.recv().unwrap();
+        let release_state = std::sync::Arc::clone(&state);
+        let releaser = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while !release_state.retired() && std::time::Instant::now() < deadline {
+                std::thread::yield_now();
+            }
+            let retired = release_state.retired();
+            release.send(()).unwrap();
+            retired
+        });
+        owner.check_shared_ref_write(cell.borrow()).unwrap();
+        assert!(releaser.join().unwrap(), "the owner did not retire the reader before the write");
+        reader.join().unwrap();
+        assert!(state.quiesced());
+    }
+
+    #[test]
     fn an_unwound_reader_job_releases_the_owner_gate() {
         let state = SharedRefState::new(rustc_hash::FxHashSet::default(), 0);
         let reader = std::sync::Arc::clone(&state);
