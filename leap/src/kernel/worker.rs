@@ -2665,7 +2665,7 @@ impl Worker {
             trust_log: None, owns_trust_log: false, ended: false,
             reported: Totals::default(), earlier: Totals::default(),
         };
-        worker.endpoint = EndpointId::from_bytes(&worker.read_done()??)?;
+        worker.endpoint = EndpointId::from_bytes(&worker.read_reply()??)?;
         Ok(BuildKernel::Background(worker))
     }
 
@@ -2722,7 +2722,7 @@ impl Worker {
     /// ([`LOST_IDLE`]) or while it ran ([`LOST_IN_REQUEST`]).
     fn answer(&mut self) -> Result<Result<Vec<u8>, String>, String> {
         self.ensure_connected()?;
-        self.read_done().map_err(|reason| self.retire(reason))
+        self.read_reply().map_err(|reason| self.retire(reason))
     }
 
     /// [`Self::done`], interrupting the worker's check once `cancelled` while it waits.
@@ -2743,12 +2743,14 @@ impl Worker {
     }
 
     /// The outer result covers the protocol. The inner result is the kernel's check.
-    fn read_done(&mut self) -> Result<Result<Vec<u8>, String>, String> {
+    fn read_reply(&mut self) -> Result<Result<Vec<u8>, String>, String> {
         let response = receive(&mut self.output)?;
-        self.accept_response(response)
+        self.read_done(response)
     }
 
-    fn accept_response(&mut self, response: Response) -> Result<Result<Vec<u8>, String>, String> {
+    /// Account for a complete response exactly once, whether it came from
+    /// a blocking read or from a complete frame in the poll buffer.
+    fn read_done(&mut self, response: Response) -> Result<Result<Vec<u8>, String>, String> {
         let Response { result, report, instructions, cpu, cycles } = response;
         self.reported = Totals { instructions, cycles, cpu };
         self.charge();
@@ -2913,7 +2915,7 @@ impl Worker {
             };
             let used = bytes.len() - cursor.len();
             self.output.consume(used);
-            let answer = self.accept_response(response).map_err(|error| self.retire(error))?;
+            let answer = self.read_done(response).map_err(|error| self.retire(error))?;
             self.record_receipt(0, answer)?;
         }
         Ok(self.pending[0].receipt == Receipt::Accepted)
@@ -3380,7 +3382,7 @@ impl Drop for Worker {
         let mut shutdown = || -> Result<(), String> {
             while self.pending_imports > 0 {
                 self.pending_imports -= 1;
-                match self.read_done() {
+                match self.read_reply() {
                     Ok(Ok(_)) | Ok(Err(_)) => {}
                     Err(e) if is_eof_err(&e) => return Ok(()),
                     Err(e) => return Err(e),
@@ -3388,14 +3390,14 @@ impl Drop for Worker {
             }
             while let Some(batch) = self.pending.pop_front() {
                 if batch.receipt != Receipt::Pending { continue; }
-                match self.read_done() {
+                match self.read_reply() {
                     Ok(Ok(_)) | Ok(Err(_)) => {}
                     Err(e) if is_eof_err(&e) => return Ok(()),
                     Err(e) => return Err(e),
                 }
             }
             send(&mut self.input, &Request::Quit)?;
-            match self.read_done() {
+            match self.read_reply() {
                 Ok(Ok(_)) | Ok(Err(_)) => Ok(()),
                 Err(e) if is_eof_err(&e) => Ok(()),
                 Err(e) => Err(e),
