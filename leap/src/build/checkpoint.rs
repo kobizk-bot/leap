@@ -376,20 +376,25 @@ fn restore_artifact_with_trust(
 }
 
 fn flush_deferred_kernel_in(meta: &mut crate::meta::Meta, artifacts: &super::artifacts::Artifacts) {
-    let deferred = std::mem::take(&mut meta.kernel_deferred);
-    for (index, at, from_cache) in deferred {
+    // Keep the current and remaining deferred entries in `meta.kernel_deferred` while importing so a
+    // mid-flush `revive_kernel` skips them and `with_live_kernel` replays the current entry once.
+    while let Some(&(index, ref at, from_cache)) = meta.kernel_deferred.front() {
+        let at = at.clone();
         let native = artifacts.native(index as usize, meta.modules.as_ref().expect("the build's modules"));
         let mapped = meta.root_kernels.sources.image_module(native.clone());
-        if let Some(res) = meta.with_live_kernel(|kernel| {
+        let Some(res) = meta.with_live_kernel(|kernel| {
             if from_cache {
                 kernel.import_cached_section_async(mapped.clone(), at.clone())
             } else {
                 kernel.import_section_async(mapped.clone(), at.clone())
             }
-        }) {
-            res.unwrap_or_else(|e| panic!("{}: installing deferred kernel section: {e}", native.name));
-            meta.kernel_replayed.push((index, at, from_cache));
-        }
+        }) else {
+            meta.kernel_deferred.clear();
+            return;
+        };
+        res.unwrap_or_else(|e| panic!("{}: installing deferred kernel section: {e}", native.name));
+        meta.kernel_deferred.pop_front();
+        meta.kernel_replayed.push((index, at, from_cache));
     }
 }
 
@@ -683,7 +688,7 @@ fn install_prefetched_artifact_timed(
                 res.unwrap_or_else(|e| panic!("{module}: registering unexposed defs after repack: {e}"));
             }
         }
-        meta.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at));
+        meta.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at, false));
         if meta.root_kernels.sources.partial_axioms.len() == prev_partial_axioms {
             meta.root_kernels.sources.partial_axioms.extend_from_slice(&cx.artifacts.partial_axioms()[prev_partial_axioms..]);
         } else {
@@ -721,7 +726,7 @@ fn install_prefetched_artifact_timed(
         let modules = meta.modules.as_ref().expect("the build's modules");
         let native = cx.artifacts.native(k, modules);
         if is_zygote && defer_kernel {
-            meta.kernel_deferred.push((native.index, at.clone(), from_user_cache));
+            meta.kernel_deferred.push_back((native.index, at.clone(), from_user_cache));
         } else {
             let mapped = meta.root_kernels.sources.image_module(native.clone());
             let import_res = meta.with_live_kernel(|kernel| {
@@ -760,7 +765,7 @@ fn install_prefetched_artifact_timed(
                 cx.e.m.env.push_lazy_structural(name, mapped_mod, struct_idx, index);
             }
         }
-        cx.e.m.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at));
+        cx.e.m.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at, from_user_cache));
         if cx.e.m.root_kernels.sources.partial_axioms.len() == prev_partial_axioms {
             cx.e.m.root_kernels.sources.partial_axioms.extend_from_slice(&cx.artifacts.partial_axioms()[prev_partial_axioms..]);
         } else {
@@ -958,7 +963,7 @@ fn install_repack_only_artifact(
         let modules = meta.modules.as_ref().expect("the build's modules");
         let native = cx.artifacts.native(k, modules);
         if defer_kernel {
-            meta.kernel_deferred.push((native.index, at.clone(), from_user_cache));
+            meta.kernel_deferred.push_back((native.index, at.clone(), from_user_cache));
         } else {
             let mapped = meta.root_kernels.sources.image_module(native.clone());
             let import_res = meta.with_live_kernel(|kernel| {
@@ -973,7 +978,7 @@ fn install_repack_only_artifact(
             }
             cx.e.m.kernel_replayed.push((native.index, at.clone(), from_user_cache));
         }
-        cx.e.m.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at));
+        cx.e.m.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at, from_user_cache));
         if cx.e.m.root_kernels.sources.partial_axioms.len() == prev_partial_axioms {
             cx.e.m.root_kernels.sources.partial_axioms.extend_from_slice(&cx.artifacts.partial_axioms()[prev_partial_axioms..]);
         } else {
@@ -2268,7 +2273,7 @@ impl<'a> Zygote<'a> {
             }).expect("fallback imports use the kernel")
                 .unwrap_or_else(|e| panic!("{m}: fallback kernel import: {e}"));
             self.cx.e.m.kernel_replayed.push((native.index, at.clone(), from_user_cache));
-            self.cx.e.m.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at));
+            self.cx.e.m.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at, from_user_cache));
             self.cx.artifacts.set_kernel(j, k_hash);
         }
         // Replay any non-prefix modules settled since startup (e.g. root modules built in round 0) after the
@@ -2285,7 +2290,7 @@ impl<'a> Zygote<'a> {
             }).expect("fallback non-prefix imports use the kernel")
                 .unwrap_or_else(|e| panic!("{name}: fallback non-prefix kernel import: {e}"));
             self.cx.e.m.kernel_replayed.push((native.index, at.clone(), from_user_cache));
-            self.cx.e.m.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at));
+            self.cx.e.m.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at, from_user_cache));
         }
     }
 
@@ -4355,7 +4360,7 @@ impl<'a> Zygote<'a> {
                 .expect("zygote kernel")
                 .map_err(|e| format!("{m}: {e}"))?;
             self.cx.e.m.kernel_replayed.push((native.index, at.clone(), from_cache));
-            self.cx.e.m.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at));
+            self.cx.e.m.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at, from_cache));
             if !self.is_kernel_settled(k) {
                 self.cx.e.m.kernel_preinstalled.insert(k as u32);
             }
@@ -9010,6 +9015,157 @@ mod stand_in_validation_tests {
         memo[6] = None;
         assert!(!compute(5, false, &mut memo, &rows));
         assert!(!compute(6, false, &mut memo, &rows));
+    }
+
+    #[test]
+    fn flush_deferred_kernel_revives_dead_worker_with_user_cache_and_no_double_import() {
+        use crate::env::{Const, Env, Kind, Store};
+        use crate::kernel::worker::{BuildKernel, NativeModule, Provenance, SectionAt};
+
+        let exe = std::env::current_exe().unwrap();
+        let Some(bin) = exe.ancestors().map(|d| d.join("leap-elab")).find(|p| p.is_file()) else {
+            return;
+        };
+        let pid = std::process::id();
+        let dir = std::env::temp_dir().join(format!("leap-flush-deferred-revive-{pid}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let cache_artifacts = crate::elab::lean_meta::cache_dir().join("artifacts");
+        std::fs::create_dir_all(&cache_artifacts).unwrap();
+        let cache_m2 = cache_artifacts.join(format!(".test-deferred-m2-{pid}.sec"));
+        let cache_m3 = cache_artifacts.join(format!(".test-deferred-m3-{pid}.sec"));
+        struct Cleanup(Vec<PathBuf>, PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                for p in &self.0 { let _ = fs::remove_file(p); }
+                let _ = fs::remove_dir_all(&self.1);
+            }
+        }
+        let _cleanup = Cleanup(vec![cache_m2.clone(), cache_m3.clone()], dir.clone());
+
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let a_n = st.names.of("A");
+        let b_n = st.names.of("B");
+        let c_n = st.names.of("C");
+        let d_n = st.names.of("D");
+        let c_a = Const { name: a_n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let c_b = Const { name: b_n, lparams: vec![], ty: st.cnst(a_n, &[]), kind: Kind::Axiom, unsafe_: false };
+        let c_c = Const { name: c_n, lparams: vec![], ty: st.cnst(a_n, &[]), kind: Kind::Axiom, unsafe_: false };
+        let c_d = Const { name: d_n, lparams: vec![], ty: st.cnst(a_n, &[]), kind: Kind::Axiom, unsafe_: false };
+        let env = Env::new(Vec::new());
+
+        let mut prod = BuildKernel::start_bin(&bin).unwrap();
+        prod.register_modules(&[(0, "M0".into()), (1, "M1".into()), (2, "M2".into()), (3, "M3".into())]).unwrap();
+        let m0 = NativeModule { index: 0, name: "M0".into(), imports: Vec::new(), partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Default::default() };
+        prod.begin_module(m0).unwrap();
+        prod.check(&st, &env, &[&c_a]).unwrap();
+        let (h0, _sec0) = prod.commit_module(Provenance::Source).unwrap();
+        let boot_img = dir.join("boot.image");
+        prod.write_image(&boot_img).unwrap();
+
+        let m1 = NativeModule { index: 1, name: "M1".into(), imports: vec![(0, h0)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Default::default() };
+        prod.begin_module(m1.clone()).unwrap();
+        prod.check(&st, &env, &[&c_b]).unwrap();
+        let (h1, sec1) = prod.commit_module(Provenance::Source).unwrap();
+
+        let m2 = NativeModule { index: 2, name: "M2".into(), imports: vec![(0, h0), (1, h1)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Default::default() };
+        prod.begin_module(m2.clone()).unwrap();
+        prod.check(&st, &env, &[&c_c]).unwrap();
+        let (h2, sec2) = prod.commit_module(Provenance::Source).unwrap();
+
+        let m3 = NativeModule { index: 3, name: "M3".into(), imports: vec![(0, h0), (1, h1), (2, h2)], partial_axioms: Vec::new(), expose_all: true, expose_private_of: Vec::new(), unexposed_defs: Default::default() };
+        prod.begin_module(m3.clone()).unwrap();
+        prod.check(&st, &env, &[&c_d]).unwrap();
+        let (h3, sec3) = prod.commit_module(Provenance::Source).unwrap();
+        drop(prod);
+
+        let build_m1 = dir.join("m1.sec");
+        fs::write(&build_m1, &sec1).unwrap();
+        fs::write(&cache_m2, &sec2).unwrap();
+        fs::write(&cache_m3, &sec3).unwrap();
+
+        let at1 = SectionAt { path: build_m1, offset: 0, len: sec1.len() as u64, hash: h1 };
+        let at2 = SectionAt { path: cache_m2, offset: 0, len: sec2.len() as u64, hash: h2 };
+        let at3 = SectionAt { path: cache_m3, offset: 0, len: sec3.len() as u64, hash: h3 };
+
+        let names: Vec<String> = vec!["M0".into(), "M1".into(), "M2".into(), "M3".into()];
+        let imports = vec![
+            vec![],
+            vec![(0, String::new())],
+            vec![(0, String::new()), (1, String::new())],
+            vec![(0, String::new()), (1, String::new()), (2, String::new())],
+        ];
+        let layout = Layout {
+            names: names.clone(),
+            imports,
+            stock: vec![usize::MAX; 4],
+            files: vec![PathBuf::new(); 4],
+            module: vec![false; 4],
+            deps: 0,
+            dep_end: 0,
+            unbuildable: Default::default(),
+            sourceless: vec![false; 4],
+            oleans: vec![None; 4],
+        };
+        let empty_set = super::super::deps::DependencySet { dir: dir.clone(), modules: Vec::new(), layers: None, lossy_modules: Vec::new(), reader_lease: None };
+        let mut artifacts = super::super::artifacts::Artifacts::new(dir.clone(), &empty_set, &layout, Vec::new(), Default::default());
+        artifacts.set_kernel(0, h0);
+        artifacts.set_kernel(1, h1);
+        artifacts.set_kernel(2, h2);
+        artifacts.set_kernel(3, h3);
+
+        let mut base = BuildKernel::start_bin(&bin).unwrap();
+        base.load_bootstrap_image(&boot_img, vec![(0, h0)], vec![]).unwrap();
+        base.register_modules(&[(1, "M1".into()), (2, "M2".into()), (3, "M3".into())]).unwrap();
+        base.begin_module(m1.clone()).unwrap();
+        base.check(&st, &env, &[&c_b]).unwrap();
+        let (h1_live, _) = base.commit_module(Provenance::Source).unwrap();
+        assert_eq!(h1_live, h1);
+        let trust_log = base.trust_log_path().map(Path::to_path_buf);
+
+        let mut modules = crate::modules::Modules::empty();
+        let m0_n = st.names.of("M0");
+        let m1_n = st.names.of("M1");
+        let m2_n = st.names.of("M2");
+        let m3_n = st.names.of("M3");
+        modules.add_module(m0_n, &[], false);
+        modules.add_module(m1_n, &[(0, true, false, false)], false);
+        modules.add_module(m2_n, &[(0, true, false, false), (1, true, false, false)], false);
+        modules.add_module(m3_n, &[(0, true, false, false), (1, true, false, false), (2, true, false, false)], false);
+
+        let mut meta = crate::meta::Meta::new(st, env, crate::info::Info::default());
+        meta.modules = Some(modules);
+        meta.root_kernels.sources.image = Some((boot_img, vec![(0, h0)]));
+        meta.root_kernels.sources.registered = vec![(1, "M1".into()), (2, "M2".into()), (3, "M3".into())];
+        meta.root_kernels.sources.trust_log = trust_log;
+        meta.root_kernels.sources.imported.push((m1, at1.clone(), false));
+        meta.root_kernels.sources.imported.push((m2, at2.clone(), true));
+        meta.root_kernels.sources.imported.push((m3, at3.clone(), true));
+        meta.kernel_replayed.push((1, at1, false));
+        meta.kernel_deferred.push_back((2, at2, true));
+        meta.kernel_deferred.push_back((3, at3, true));
+        let dead_pid = base.worker_pid().unwrap();
+        meta.kernel = Some(base);
+
+        // Kill the kernel worker right before flushing deferred user-cache sections: `flush_deferred_kernel_in`
+        // must revive the worker with M1 only, then install M2 and M3 once each via ImportCachedSection.
+        let _ = std::process::Command::new("kill").args(["-9", &dead_pid.to_string()]).status();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline && meta.kernel.as_mut().unwrap().alive() {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!meta.kernel.as_mut().unwrap().alive());
+
+        flush_deferred_kernel_in(&mut meta, &artifacts);
+        assert!(meta.kernel_deferred.is_empty());
+        assert_eq!(meta.kernel_replayed.iter().map(|&(i, _, c)| (i, c)).collect::<Vec<_>>(), vec![(1, false), (2, true), (3, true)]);
+        let k = meta.kernel.as_mut().unwrap();
+        k.flush_imports().unwrap();
+        assert!(k.declared(&meta.st, b_n));
+        assert!(k.declared(&meta.st, c_n));
+        assert!(k.declared(&meta.st, d_n));
     }
 }
 
