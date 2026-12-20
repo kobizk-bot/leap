@@ -182,13 +182,13 @@ const VIS_CHILDREN: u8 = 4;
 
 /// Lazy per-node subtree visibility cache for one trie and view.
 #[derive(Default)]
-pub(crate) struct FlatVisCache {
-    key: (usize, usize, u64),
+struct FlatVisCache<K> {
+    key: K,
     states: Vec<u8>,
 }
 
-impl FlatVisCache {
-    fn prepare(&mut self, key: (usize, usize, u64), len: usize) -> &mut [u8] {
+impl<K: PartialEq> FlatVisCache<K> {
+    fn prepare(&mut self, key: K, len: usize) -> &mut [u8] {
         if self.key != key || self.states.len() != len {
             self.key = key;
             self.states.clear();
@@ -196,43 +196,44 @@ impl FlatVisCache {
         }
         &mut self.states
     }
-    fn clear(&mut self) {
-        self.key = (0, 0, 0);
-        self.states.clear();
-    }
 }
 
-/// Per-view lazy subtree visibility caches for shared discrimination tries.
+/// Lazy visibility in the imported trees, independent of the current declaration.
+/// Instances use the view's immutable bitset. Simp theorems use module access and
+/// open namespaces, with a separate tree for each attribute and phase.
 #[derive(Default)]
-pub(crate) struct TrieVisCaches {
-    inst_base: FlatVisCache,
-    inst_added: FlatVisCache,
-    simp: FxHashMap<(usize, usize, u8), Vec<u8>>,
-    simp_stamp: u64,
+pub(super) struct TrieVisibility {
+    inst_base: FlatVisCache<(u64, u64)>,
+    inst_added: FlatVisCache<(u64, u64)>,
+    view: crate::modules::EntryView,
+    active: Vec<Name>,
+    image: u64,
+    mapped: FxHashMap<(Name, bool), Vec<u8>>,
+    added: FxHashMap<(Name, bool), FlatVisCache<u64>>,
 }
 
-impl TrieVisCaches {
-    pub(crate) fn clear(&mut self) {
-        self.inst_base.clear();
-        self.inst_added.clear();
-        crate::shared::clear_map(&mut self.simp);
-        self.simp_stamp = 0;
+impl TrieVisibility {
+    fn prepare_simp(&mut self, visible: Option<&crate::modules::ModuleSet>, modules: Option<&crate::modules::Modules>, active: &[Name]) {
+        if self.view.update(visible, modules) || self.active != active {
+            self.mapped.clear();
+            self.added.clear();
+            self.active.clear();
+            self.active.extend_from_slice(active);
+        }
     }
-    fn simp_states(&mut self, stamp: u64, key: (usize, usize, u8), len: usize) -> &mut [u8] {
-        if self.simp_stamp != stamp {
-            self.simp.clear();
-            self.simp_stamp = stamp;
+
+    fn mapped_states(&mut self, image: u64, name: Name, post: bool, len: usize) -> &mut [u8] {
+        if self.image != image {
+            self.mapped.clear();
+            self.image = image;
         }
-        let states = self.simp.entry(key).or_default();
-        if states.len() != len {
-            states.clear();
-            states.resize(len, 0);
-        }
+        let states = self.mapped.entry((name, post)).or_insert_with(|| vec![0; len]);
+        assert_eq!(states.len(), len);
         states
     }
 }
 
-fn next_trie_version() -> u64 {
+pub(crate) fn next_trie_version() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
@@ -412,11 +413,10 @@ pub(crate) enum SimpMatch {
 /// local arguments. Walk their shared visible paths together, in insertion order at a leaf.
 pub(crate) struct SimpMatchTree<'a> {
     pub mapped: Option<crate::info::FlatSet<'a>>,
-    pub added: Option<&'a crate::info::SimpSet>,
+    pub added: Option<(Name, &'a crate::info::SimpSet)>,
     pub local: Option<&'a Trie>,
     pub post: bool,
     pub active: &'a [Name],
-    pub scope_hash: u64,
 }
 
 impl<'a> SimpMatchTree<'a> {
@@ -424,30 +424,20 @@ impl<'a> SimpMatchTree<'a> {
         self.mapped.map(|f| if self.post { f.post } else { f.pre })
     }
     fn added_trie(&self) -> Option<&'a Trie> {
-        self.added.map(|s| if self.post { &s.post } else { &s.pre }).filter(|t| !t.is_empty())
+        self.added.map(|(_, s)| if self.post { &s.post } else { &s.pre }).filter(|t| !t.is_empty())
     }
     fn added_from(&self) -> u32 {
         self.mapped.map_or(0, |f| f.len())
     }
-    fn stamp(&self, m: &Meta) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut h = rustc_hash::FxHasher::default();
-        m.view_epoch.hash(&mut h);
-        m.environment_generation.hash(&mut h);
-        (m.view as u8).hash(&mut h);
-        self.scope_hash.hash(&mut h);
-        h.finish()
-    }
     fn mapped_vis(&self, m: &mut Meta, n: u32) -> u8 {
         let Some(set) = self.mapped else { return VIS_COMPUTED };
         let flat = if self.post { set.post } else { set.pre };
-        let stamp = self.stamp(m);
-        let key = (flat.nodes.as_ptr() as usize, flat.nodes.len(), 0);
         let active = self.active;
         let visible = &m.visible;
         let modules = &m.modules;
         let names = &m.st.names;
-        let states = m.caches.flat_vis.simp_states(stamp, key, flat.nodes.len());
+        m.trie_visibility.prepare_simp(visible.as_ref(), modules.as_ref(), active);
+        let states = m.trie_visibility.mapped_states(flat.image, set.attr(), self.post, flat.nodes.len());
         fn compute(
             flat: FlatTrie<'_>,
             set: crate::info::FlatSet<'_>,
@@ -476,18 +466,17 @@ impl<'a> SimpMatchTree<'a> {
         compute(flat, set, n, states, active, visible, modules, names)
     }
     fn added_vis(&self, m: &mut Meta, n: u32) -> u8 {
-        let Some(set) = self.added else { return VIS_COMPUTED };
+        let Some((name, set)) = self.added else { return VIS_COMPUTED };
         let trie = if self.post { &set.post } else { &set.pre };
         if trie.is_empty() {
             return VIS_COMPUTED;
         }
-        let stamp = self.stamp(m);
-        let key = (trie.version as usize, trie.nodes.len(), 1);
         let active = self.active;
         let visible = &m.visible;
         let modules = &m.modules;
         let names = &m.st.names;
-        let states = m.caches.flat_vis.simp_states(stamp, key, trie.nodes.len());
+        m.trie_visibility.prepare_simp(visible.as_ref(), modules.as_ref(), active);
+        let states = m.trie_visibility.added.entry((name, self.post)).or_default().prepare(trie.version, trie.node_count());
         fn compute(
             trie: &Trie,
             set: &crate::info::SimpSet,
@@ -502,10 +491,11 @@ impl<'a> SimpMatchTree<'a> {
             if s != 0 {
                 return s;
             }
-            let has_child = trie.star(n).is_some_and(|c| compute(trie, set, c, states, active, visible, modules, names) & VIS_SUBTREE != 0)
-                || trie.children(n).any(|(_, c)| compute(trie, set, c, states, active, visible, modules, names) & VIS_SUBTREE != 0);
+            let node = trie.node(n);
+            let has_child = node.star.is_some_and(|c| compute(trie, set, c, states, active, visible, modules, names) & VIS_SUBTREE != 0)
+                || node.children.iter().any(|&(_, c)| compute(trie, set, c, states, active, visible, modules, names) & VIS_SUBTREE != 0);
             let has_sub = has_child
-                || trie.vals(n).iter().any(|&i| {
+                || node.vals.iter().any(|&i| {
                     let t = set.thm(i);
                     t.scope.is_none_or(|ns| active.contains(&ns)) && entry_visible(visible, modules, names, t.module, t.origin)
                 });
@@ -594,7 +584,7 @@ impl MatchTree for SimpMatchTree<'_> {
                 }
             }
         }
-        if let (Some(set), Some(trie), Some(node)) = (self.added, self.added_trie(), added) {
+        if let (Some((_, set)), Some(trie), Some(node)) = (self.added, self.added_trie(), added) {
             for &i in trie.vals(node) {
                 let t = set.thm(i);
                 if t.scope.is_none_or(|ns| self.active.contains(&ns))
@@ -736,6 +726,8 @@ pub struct FlatArrays {
 /// A discrimination tree read in place: its nodes (numbered from its root) and the arrays they index.
 #[derive(Clone, Copy)]
 pub struct FlatTrie<'a> {
+    /// Identity of the file mapping shared by all its trees.
+    pub(crate) image: u64,
     pub nodes: &'a [FlatNode],
     pub vals: &'a [u32],
     pub kids: &'a [Kid],
@@ -1241,6 +1233,7 @@ pub(crate) fn validate_flat_trie(nodes: &[FlatNode], vals: &[u32], kids: &[Kid],
 /// A file-backed flat discrimination tree mapped read-only from disk.
 #[derive(Clone)]
 struct MappedFlatTrie {
+    image: u64,
     nodes: std::ops::Range<usize>,
     vals: std::ops::Range<usize>,
     kids: std::ops::Range<usize>,
@@ -1254,6 +1247,7 @@ impl MappedFlatTrie {
     fn flat(&self) -> FlatTrie<'_> {
         let data: &[u8] = &self.backing;
         FlatTrie {
+            image: self.image,
             nodes: bytemuck::cast_slice(&data[self.nodes.clone()]),
             vals: bytemuck::cast_slice(&data[self.vals.clone()]),
             kids: bytemuck::cast_slice(&data[self.kids.clone()]),
@@ -1331,7 +1325,7 @@ impl MappedFlatTrie {
                 .map_err(|e| format!("{}: {e}", path.display()))?;
         }
         let node_count = nodes_s.len();
-        Ok(Self { nodes, vals, kids, table, node_count, backing: mmap })
+        Ok(Self { image: next_trie_version(), nodes, vals, kids, table, node_count, backing: mmap })
     }
 
     fn map(path: &std::path::Path, stamp: u64, schema: u64) -> Self {
@@ -2073,8 +2067,8 @@ impl Meta {
     }
 
     fn flat_inst_vis(&mut self, flat: FlatTrie<'_>, n: u32) -> u8 {
-        let key = (flat.nodes.as_ptr() as usize, flat.nodes.len(), self.info.instance_view_id());
-        let states = self.caches.flat_vis.inst_base.prepare(key, flat.nodes.len());
+        let key = (flat.image, self.info.instance_view_id());
+        let states = self.trie_visibility.inst_base.prepare(key, flat.nodes.len());
         let info = &self.info;
         fn compute(flat: FlatTrie<'_>, n: u32, states: &mut [u8], info: &crate::info::Info) -> u8 {
             let s = states[n as usize];
@@ -2092,17 +2086,18 @@ impl Meta {
     }
 
     fn added_inst_vis(&mut self, trie: &Trie, n: u32) -> u8 {
-        let key = (trie.version as usize, trie.nodes.len(), self.info.instance_view_id());
-        let states = self.caches.flat_vis.inst_added.prepare(key, trie.nodes.len());
+        let key = (trie.version, self.info.instance_view_id());
+        let states = self.trie_visibility.inst_added.prepare(key, trie.nodes.len());
         let info = &self.info;
         fn compute(trie: &Trie, n: u32, states: &mut [u8], info: &crate::info::Info) -> u8 {
             let s = states[n as usize];
             if s != 0 {
                 return s;
             }
-            let has_child = trie.star(n).is_some_and(|c| compute(trie, c, states, info) & VIS_SUBTREE != 0)
-                || trie.children(n).any(|(_, c)| compute(trie, c, states, info) & VIS_SUBTREE != 0);
-            let has_sub = has_child || trie.vals(n).iter().any(|&v| info.instance_visible(v));
+            let node = trie.node(n);
+            let has_child = node.star.is_some_and(|c| compute(trie, c, states, info) & VIS_SUBTREE != 0)
+                || node.children.iter().any(|&(_, c)| compute(trie, c, states, info) & VIS_SUBTREE != 0);
+            let has_sub = has_child || node.vals.iter().any(|&v| info.instance_visible(v));
             let s = VIS_COMPUTED | (if has_sub { VIS_SUBTREE } else { 0 }) | (if has_child { VIS_CHILDREN } else { 0 });
             states[n as usize] = s;
             s
@@ -2115,6 +2110,12 @@ impl Meta {
             (None, None) => VIS_COMPUTED,
             (Some(b), None) => self.flat_inst_vis(base, b),
             (None, Some(a)) => self.added_inst_vis(&trie.added, a),
+            // With no replacement leaves, each visibility bit is the union of
+            // the two trees' bits. A visible child sets every bit.
+            (Some(b), Some(a)) if trie.overridden.is_empty() => {
+                let flags = self.flat_inst_vis(base, b);
+                if flags & VIS_CHILDREN != 0 { flags } else { flags | self.added_inst_vis(&trie.added, a) }
+            }
             (Some(b), Some(a)) => {
                 let mut has_child = false;
                 let star = (base.star(b), trie.added.star(a));
@@ -2682,6 +2683,148 @@ mod tests {
     use super::*;
 
     #[test]
+    fn added_simp_visibility_tracks_access_kinds_scopes_and_forks() {
+        use crate::info::{Info, SimpSet, SimpThm};
+        use crate::modules::Modules;
+        let mut m = Meta::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), Info::default());
+        let attr = m.n("attr");
+        let ns = m.n("Hidden");
+        let private = m.n("_private.Mod.0.lemma");
+        let public = m.n("lemma");
+        let graph = [vec![], vec![(0, true, false, false)]];
+        let modules = Modules::from_import_graph(&graph, &[true, true]);
+        let visible = modules.visible(1);
+        assert!(visible.contains(0) && !visible.private(0));
+        m.visible = Some(visible.clone());
+        m.modules = Some(modules);
+        let mut set = SimpSet::default();
+        let add = |set: &mut SimpSet, origin, scope| set.add_thm(None, SimpThm {
+            origin, inv: false, proof: origin, prio: 1000, post: true, perm: false, rfl: false,
+            scope, keys: vec![Key::Star], module: 0,
+        });
+        let sees = |m: &mut Meta, lemmas: &SimpSet, active: &[Name]| {
+            let tree = SimpMatchTree {
+                mapped: None, added: Some((attr, lemmas)), local: None, post: true, active,
+            };
+            tree.added_vis(m, 0) & VIS_CHILDREN != 0
+        };
+        add(&mut set, private, None);
+        assert!(!sees(&mut m, &set, &[]));
+        m.reset();
+        assert!(!sees(&mut m, &set, &[]));
+        let base = set.clone();
+        add(&mut set, public, Some(ns));
+        assert!(sees(&mut m, &set, &[ns]));
+        assert!(!sees(&mut m, &set, &[]));
+        assert!(sees(&mut m, &set, &[ns]));
+        assert!(!sees(&mut m, &base, &[ns]));
+        m.modules = Some(Modules::from_import_graph(&graph, &[false, true]));
+        assert!(sees(&mut m, &base, &[ns]));
+        m.visible.as_mut().unwrap().remove(0);
+        assert!(!sees(&mut m, &base, &[ns]));
+        m.visible = Some(visible);
+        assert!(sees(&mut m, &base, &[ns]));
+        m.visible = None;
+        assert!(sees(&mut m, &base, &[]));
+    }
+
+    #[test]
+    fn instance_visibility_tracks_views_and_restaged_trees() {
+        use crate::info::{Info, InstEntry};
+        let mut m = Meta::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), Info::default());
+        let class = m.n("C");
+        let path = std::env::temp_dir().join(format!("leap-inst-visibility-{}.bin", std::process::id()));
+        let mut trees = Vec::new();
+        for (i, label) in ["a", "b"].into_iter().enumerate() {
+            let name = m.n(label);
+            m.info.instances.push(InstEntry {
+                name, class, prio: 1000.into(), synth_order: Rc::new(Vec::new()), scope: None, module: i as u32,
+            });
+            let mut trie = InstTrie::new();
+            trie.insert(&[Key::Star], i as u32);
+            let added = trie.added.clone();
+            trie.restage(&path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            trees.push((added, trie.base.unwrap()));
+        }
+        let check = |m: &mut Meta, i: usize, expected: bool| {
+            let (added, mapped) = &trees[i];
+            assert_eq!(m.added_inst_vis(added, 0) & VIS_CHILDREN != 0, expected);
+            assert_eq!(m.flat_inst_vis(mapped.flat(), 0) & VIS_CHILDREN != 0, expected);
+        };
+        m.info.set_instance_view(&m.st.names, |module, _| module == 0);
+        check(&mut m, 0, true);
+        m.reset();
+        assert_ne!(m.trie_visibility.inst_base.states[0], 0);
+        assert_ne!(m.trie_visibility.inst_added.states[0], 0);
+        check(&mut m, 0, true);
+        check(&mut m, 1, false);
+        m.info.set_instance_view(&m.st.names, |module, _| module == 1);
+        check(&mut m, 1, true);
+        check(&mut m, 0, false);
+
+        let mut joint = InstTrie { base: Some(trees[0].1.clone()), ..InstTrie::new() };
+        joint.insert(&[Key::Star], 1);
+        let visible = |m: &mut Meta, trie: &InstTrie| {
+            let base = trie.base.as_ref().unwrap().flat();
+            m.inst_node_vis(trie, base, (Some(0), Some(0))) & VIS_CHILDREN != 0
+        };
+        // One side at a time provides the only visible path.
+        assert!(visible(&mut m, &joint));
+        m.info.set_instance_view(&m.st.names, |module, _| module == 0);
+        assert!(visible(&mut m, &joint));
+        // Replacing an imported leaf masks its visible value in this branch.
+        let mut masked = joint.clone();
+        masked.replace_leaf(&[Key::Star], vec![1]);
+        assert!(!visible(&mut m, &masked));
+        assert!(visible(&mut m, &joint));
+        masked.insert(&[Key::Const(class, 0)], 0);
+        assert!(visible(&mut m, &masked));
+    }
+
+    #[test]
+    fn mapped_simp_visibility_follows_the_image() {
+        use crate::info::{Info, SimpSet, SimpThm};
+        let mut m = Meta::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), Info::default());
+        let attr = m.n("attr");
+        let other = m.n("other");
+        let ns = m.n("Scoped");
+        let origin = m.n("lemma");
+        let path = std::env::temp_dir().join(format!("leap-simp-visibility-{}.bin", std::process::id()));
+        let image = |scope| {
+            let mut info = Info::default();
+            for (name, scope) in [(attr, scope), (other, None)] {
+                let mut lemmas = SimpSet::default();
+                lemmas.add_thm(None, SimpThm {
+                    origin, inv: false, proof: origin, prio: 1000, post: true, perm: false, rfl: false,
+                    scope, keys: vec![Key::Star], module: 0,
+                });
+                info.simp_data.insert(name, lemmas.into());
+            }
+            assert_eq!(info.restage_simp(&path).unwrap(), 2);
+            std::fs::remove_file(&path).unwrap();
+            info.simp_sets
+        };
+        let open = image(None);
+        let scoped = image(Some(ns));
+        let mut sees = |sets: &crate::shared::Shared<crate::info::SimpSets>, name, active: &[Name], post| {
+            let tree = SimpMatchTree {
+                mapped: sets.get(&name), added: None, local: None, post, active,
+            };
+            tree.mapped_vis(&mut m, 0) & VIS_CHILDREN != 0
+        };
+        assert!(sees(&open, attr, &[], true));
+        assert!(!sees(&open, attr, &[], false));
+        assert!(!sees(&scoped, attr, &[], true));
+        // The two attributes have identical keys and tree lengths but different scopes.
+        assert!(sees(&scoped, other, &[], true));
+        assert!(!sees(&scoped, attr, &[], true));
+        assert!(sees(&scoped, attr, &[ns], true));
+        assert!(!sees(&scoped, attr, &[], true));
+        assert!(sees(&open, attr, &[], true));
+    }
+
+    #[test]
     fn child_storage_forks_preserve_order_and_sequence_encoding() {
         let mut edges = Children::default();
         for i in 0..2 * INDEX_MIN {
@@ -2719,7 +2862,7 @@ mod tests {
         let trie: Trie = bincode::deserialize(&bincode::serialize(&trie).unwrap()).unwrap();
         let mut data = FlatArrays::default();
         trie.flatten(&mut data);
-        let flat = FlatTrie { nodes: &data.nodes, vals: &data.vals, kids: &data.kids, table: &data.table };
+        let flat = FlatTrie { image: next_trie_version(), nodes: &data.nodes, vals: &data.vals, kids: &data.kids, table: &data.table };
         let count = restored.len();
         for (i, (text, _)) in cases.iter().enumerate() {
             let key = Key::string(&mut restored, text);
@@ -2762,7 +2905,7 @@ mod tests {
         base.insert(&[Key::Star, Key::Lit(7)], 99);
         let mut a1 = FlatArrays::default();
         let (s1, l1) = base.flatten(&mut a1);
-        let flat1 = FlatTrie { nodes: &a1.nodes[s1 as usize..(s1 + l1) as usize], vals: &a1.vals, kids: &a1.kids, table: &a1.table };
+        let flat1 = FlatTrie { image: next_trie_version(), nodes: &a1.nodes[s1 as usize..(s1 + l1) as usize], vals: &a1.vals, kids: &a1.kids, table: &a1.table };
 
         let mut added = Trie::new();
         // Overlap existing key (0), add new keys (40..60), overlap star path.
@@ -2774,7 +2917,7 @@ mod tests {
 
         let mut a2 = FlatArrays::default();
         let (s2, l2) = flatten_merged(Some(flat1), Some(&added), 100, &mut a2);
-        let merged = FlatTrie { nodes: &a2.nodes[s2 as usize..(s2 + l2) as usize], vals: &a2.vals, kids: &a2.kids, table: &a2.table };
+        let merged = FlatTrie { image: next_trie_version(), nodes: &a2.nodes[s2 as usize..(s2 + l2) as usize], vals: &a2.vals, kids: &a2.kids, table: &a2.table };
 
         // Overlap leaf has flat value then offset added value.
         let leaf0 = merged.star(merged.child(0, Key::Const(Name(0), 1)).unwrap()).unwrap();
@@ -2880,7 +3023,7 @@ mod tests {
         base.insert(&[Key::Const(Name(5), 1), Key::Const(Name(200), 0)], 500);
         let mut a1 = FlatArrays::default();
         let (s1, l1) = base.flatten(&mut a1);
-        let flat1 = FlatTrie { nodes: &a1.nodes[s1 as usize..(s1 + l1) as usize], vals: &a1.vals, kids: &a1.kids, table: &a1.table };
+        let flat1 = FlatTrie { image: next_trie_version(), nodes: &a1.nodes[s1 as usize..(s1 + l1) as usize], vals: &a1.vals, kids: &a1.kids, table: &a1.table };
 
         let mut added = Trie::new();
         added.insert(&[Key::Const(Name(0), 1), Key::Star], 0);

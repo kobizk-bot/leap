@@ -682,7 +682,7 @@ mod tests {
 
         // Same behavior through SimpMatchTree.
         let tree = crate::meta::discr::SimpMatchTree {
-            mapped: None, added: None, local: Some(&ctx.local_post), post: true, active: &[], scope_hash: 0,
+            mapped: None, added: None, local: Some(&ctx.local_post), post: true, active: &[],
         };
         let (res, used) = el.m.with_zeta_delta(false, zset, |m| {
             m.with_zeta_delta_tracking(|m| m.dt_get_match_with_extra(&tree, term))
