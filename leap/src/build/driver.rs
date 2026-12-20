@@ -642,7 +642,7 @@ fn build_with(
         }
     }
     startup_phase("artifact store", &mut phase);
-    let set_data: Vec<super::deps::SetModuleData> = crate::json::from_slice_deep(&std::fs::read(cache_lease.path.join(SET_DATA)).expect("the set's module data"))
+    let set_data = super::deps::SetModuleData::read_snapshot(&cache_lease.path, SET_DATA, SET_DATA_BIN)
         .expect("the set's module data");
     assert_eq!(set_data.len(), set.modules.len(), "the dependency snapshot's module data is the set's");
     if let Some(placed) = pending_live_ws_placed.take()
@@ -1961,6 +1961,8 @@ fn profile_command(module: &str, line: usize, k: usize, at: Boundary<'_>, m: &mu
 /// The dependency snapshot's file of what a build takes of the set's modules' data ([`super::deps::SetModuleData`]),
 /// in the set's order.
 pub(super) const SET_DATA: &str = "set-data.json";
+/// Sparse binary sidecar for [`SET_DATA`] (`LSDT0001`), written alongside it and self-upgraded lazily on read.
+pub(super) const SET_DATA_BIN: &str = "set-data.bin";
 /// Sparse export forms from the dependency set, indexed before same-named declarations are merged.
 pub(super) const SET_PARTIAL_AXIOMS: &str = "partial-axioms.bin";
 /// Non-partial definitions exported as axioms from the dependency set, grouped by module index.
@@ -2117,8 +2119,7 @@ fn load_snapshot(base_dir: &Path, prefix: &[SnapshotModule]) -> Option<LoadedBas
             return None;
         }
     }
-    let set_data: Vec<super::deps::SetModuleData> =
-        serde_json::from_slice(&std::fs::read(base_dir.join(SET_DATA)).ok()?).ok()?;
+    let set_data = super::deps::SetModuleData::read_snapshot(base_dir, SET_DATA, SET_DATA_BIN).ok()?;
     if set_data.len() != prefix.len() {
         return None;
     }
@@ -2542,6 +2543,7 @@ fn deps_snapshot_with_hook(
         }
         drop(base_lease_guard);
         write_snapshot_file(temp.join(SET_DATA), serde_json::to_vec(&set_data).expect("the set's module data"))?;
+        write_snapshot_file(temp.join(SET_DATA_BIN), super::deps::SetModuleData::encode_bin(&set_data))?;
         if !lossy_modules.is_empty() {
             write_snapshot_file(temp.join(super::deps::LOSSY_MODULES), lossy_modules.join("\n") + "\n")?;
         }

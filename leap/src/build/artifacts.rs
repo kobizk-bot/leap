@@ -6,6 +6,19 @@ use crate::artifact::{DirectImport, Hash, Header, Import, Manifest, Origin};
 use crate::kernel::worker::{BootstrapSections, HiddenByModule, HiddenNames, NativeModule, SectionAt, WireName, wire_name};
 use std::path::PathBuf;
 
+const DIRECT_PUBLIC: u8 = 1 << 0;
+const DIRECT_ALL: u8 = 1 << 1;
+const DIRECT_META: u8 = 1 << 2;
+
+#[inline]
+fn pack_direct_flags(flags: &str) -> u8 {
+    let mut bits = 0u8;
+    if flags.contains('p') { bits |= DIRECT_PUBLIC; }
+    if flags.contains('a') { bits |= DIRECT_ALL; }
+    if flags.contains('m') { bits |= DIRECT_META; }
+    bits
+}
+
 pub(super) struct Artifacts {
     /// The store the build's artifacts are named by hash in.
     pub(super) dir: PathBuf,
@@ -22,12 +35,10 @@ pub(super) struct Artifacts {
     toolchain: usize,
     /// The artifact of each dependency, and whether it is a stand-in.
     dep_artifacts: Vec<(Hash, bool)>,
-    /// Each module's direct imports in source order, repeats included.
-    direct: Vec<Vec<(usize, DirectImport)>>,
-    /// Each module's place in the canonical order of all modules.
-    rank: Vec<usize>,
-    /// Inverse of `rank`: `by_rank[rank[k]] == k`, so iterating set bits of `closure_bits` yields canonical order.
-    by_rank: Vec<usize>,
+    /// Each module's direct imports in source order, repeats included: `(index, packed DIRECT_* flags)`.
+    direct: Vec<Vec<(usize, u8)>>,
+    /// Lazily computed `(rank, by_rank)` in the canonical order of all modules (`by_rank[rank[k]] == k`).
+    order: std::cell::RefCell<Option<(Vec<usize>, Vec<usize>)>>,
     /// Lazily memoized transitive import closures indexed by `rank[j]`, avoiding repeated `O(N log N)` DFS+sort.
     closure_bits: std::cell::RefCell<Vec<Option<Box<[u64]>>>>,
     /// The artifact of each module of the build in the environment, and whether it is a stand-in.
@@ -71,16 +82,10 @@ impl Artifacts {
         unexposed_defs: HiddenByModule,
         dep_digests: Option<&[super::interface::ModuleDigests]>,
     ) -> Self {
-        let direct: Vec<Vec<(usize, DirectImport)>> = layout.imports.iter().map(|is| is.iter().map(|(j, flags)| (*j, DirectImport {
-            module: layout.names[*j].clone(),
-            public: flags.contains('p'), all: flags.contains('a'), meta: flags.contains('m'),
-        })).collect()).collect();
-        let rank = dense_canonical_rank(&layout.names, &direct);
+        let direct: Vec<Vec<(usize, u8)>> = layout.imports.iter()
+            .map(|is| is.iter().map(|(j, flags)| (*j, pack_direct_flags(flags))).collect())
+            .collect();
         let n = layout.names.len();
-        let mut by_rank = vec![0usize; n];
-        for (k, &r) in rank.iter().enumerate() {
-            by_rank[r] = k;
-        }
         let dep_artifacts = set.modules[..layout.deps].iter().map(|m| (m.hash, m.header.origin == Origin::StandIn)).collect();
         let mut digests = vec![None; n];
         match dep_digests {
@@ -96,21 +101,20 @@ impl Artifacts {
             }
         }
         Artifacts { dir, base: set.toolchain_key(), names: layout.names.clone(), deps: layout.deps, dep_end: layout.dep_end, toolchain: set.toolchain_len(),
-            dep_artifacts, direct, rank, by_rank, closure_bits: std::cell::RefCell::new(vec![None; n]),
+            dep_artifacts, direct, order: std::cell::RefCell::new(None), closure_bits: std::cell::RefCell::new(vec![None; n]),
             present: vec![None; n], kernel: vec![None; n], digests, own_self_digests: vec![None; n],
             baseline_override: vec![false; n], partial_axioms, unexposed_defs,
             dep_vis: std::cell::RefCell::new(None),
             dep_vis_queries: std::cell::Cell::new((0, 0)) }
     }
 
-    /// Drop the per-module graph tables (`names`, `direct`, `rank`, `dep_artifacts`) in a template before forking:
+    /// Drop the per-module graph tables (`names`, `direct`, `order`, `dep_artifacts`) in a template before forking:
     /// every forked worker rebuilds them from its extended layout in [`Artifacts::extended`], so keeping them in the
     /// template only holds dead memory and causes workers to free inherited pages on replace.
     pub(super) fn trim_for_template(&mut self) {
         self.names = Vec::new();
         self.direct = Vec::new();
-        self.rank = Vec::new();
-        self.by_rank = Vec::new();
+        *self.order.borrow_mut() = None;
         *self.closure_bits.borrow_mut() = Vec::new();
         *self.dep_vis.borrow_mut() = None;
         self.dep_vis_queries.set((0, 0));
@@ -156,9 +160,14 @@ impl Artifacts {
     /// Record module `k`'s self interface digests and derive its transitive digests from its direct imports.
     pub(super) fn set_digests(&mut self, k: usize, is_module: bool, self_d: super::interface::SelfDigests) {
         self.own_self_digests[k] = Some(self_d);
-        let Some(edges) = self.direct[k].iter().map(|(j, d)| {
-            let dep = self.digests[*j]?;
-            Some((super::interface::ImportEdge { module: &d.module, public: d.public, all: d.all, meta: d.meta }, dep))
+        let Some(edges) = self.direct[k].iter().map(|&(j, flags)| {
+            let dep = self.digests[j]?;
+            Some((super::interface::ImportEdge {
+                module: &self.names[j],
+                public: flags & DIRECT_PUBLIC != 0,
+                all: flags & DIRECT_ALL != 0,
+                meta: flags & DIRECT_META != 0,
+            }, dep))
         }).collect::<Option<Vec<_>>>() else { return };
         let (_, trans_d) = super::interface::compute_import_and_trans(is_module, edges);
         let propagated_self = if k < self.dep_end {
@@ -175,9 +184,14 @@ impl Artifacts {
 
     /// Compute module `k`'s interface-keyed `UserCache` key from its module key and its direct imports' digests.
     pub(super) fn interface_cache_key(&self, k: usize, module_key: &Hash, is_module: bool) -> Option<Hash> {
-        let edges: Vec<_> = self.direct[k].iter().map(|(j, d)| {
-            let dep = self.digests[*j]?;
-            Some((super::interface::ImportEdge { module: &d.module, public: d.public, all: d.all, meta: d.meta }, dep))
+        let edges: Vec<_> = self.direct[k].iter().map(|&(j, flags)| {
+            let dep = self.digests[j]?;
+            Some((super::interface::ImportEdge {
+                module: &self.names[j],
+                public: flags & DIRECT_PUBLIC != 0,
+                all: flags & DIRECT_ALL != 0,
+                meta: flags & DIRECT_META != 0,
+            }, dep))
         }).collect::<Option<_>>()?;
         let (import_trace, _) = super::interface::compute_import_and_trans(is_module, edges);
         Some(super::user_cache::UserCache::interface_key(module_key, is_module, &import_trace))
@@ -288,8 +302,24 @@ impl Artifacts {
         self.present[k].unwrap_or_else(|| panic!("{} has no artifact", self.names[k])).0
     }
 
+    fn ensure_order(&self) {
+        let mut order = self.order.borrow_mut();
+        if order.is_some() {
+            return;
+        }
+        let rank = dense_canonical_rank(&self.names, &self.direct);
+        let mut by_rank = vec![0usize; self.names.len()];
+        for (k, &r) in rank.iter().enumerate() {
+            by_rank[r] = k;
+        }
+        *order = Some((rank, by_rank));
+    }
+
     /// Ensure `closure_bits[k]` (and every transitive import's bitset) is populated in topological order.
     fn ensure_closure_bits(&self, root: usize) {
+        self.ensure_order();
+        let order = self.order.borrow();
+        let (rank, _) = order.as_ref().expect("canonical order");
         let mut cache = self.closure_bits.borrow_mut();
         if cache[root].is_some() {
             return;
@@ -310,7 +340,7 @@ impl Artifacts {
             } else {
                 let mut bits = vec![0u64; words].into_boxed_slice();
                 for &(j, _) in &self.direct[u] {
-                    let r = self.rank[j];
+                    let r = rank[j];
                     bits[r >> 6] |= 1u64 << (r & 63);
                     if let Some(child) = cache[j].as_deref() {
                         for (dst, &src) in bits.iter_mut().zip(child.iter()) {
@@ -326,6 +356,8 @@ impl Artifacts {
     /// Module `k`'s import closure, in canonical order.
     pub(super) fn closure(&self, k: usize) -> Vec<usize> {
         self.ensure_closure_bits(k);
+        let order = self.order.borrow();
+        let (_, by_rank) = order.as_ref().expect("canonical order");
         let cache = self.closure_bits.borrow();
         let bits = cache[k].as_deref().expect("computed closure bits");
         let count: usize = bits.iter().map(|w| w.count_ones() as usize).sum();
@@ -335,7 +367,7 @@ impl Artifacts {
             let base = wi << 6;
             while w != 0 {
                 let b = w.trailing_zeros() as usize;
-                closure.push(self.by_rank[base + b]);
+                closure.push(by_rank[base + b]);
                 w &= w - 1;
             }
         }
@@ -346,6 +378,8 @@ impl Artifacts {
     /// `Vec<Import>` or `String` entries.
     pub(super) fn manifest_matches(&self, k: usize, artifact: &crate::artifact::Artifact) -> Result<bool, String> {
         self.ensure_closure_bits(k);
+        let order = self.order.borrow();
+        let (_, by_rank) = order.as_ref().expect("canonical order");
         let cache = self.closure_bits.borrow();
         let bits = cache[k].as_deref().expect("computed closure bits");
         let expected = bits.iter().enumerate().flat_map(|(wi, &word)| {
@@ -357,7 +391,7 @@ impl Artifacts {
                 }
                 let b = w.trailing_zeros() as usize;
                 w &= w - 1;
-                Some(self.by_rank[base + b])
+                Some(by_rank[base + b])
             })
         }).filter(|&j| j >= self.toolchain).map(|j| {
             let (hash, stand_in) = if j < self.deps {
@@ -372,7 +406,16 @@ impl Artifacts {
 
     /// The header of the artifact of module `k` of origin `origin`.
     pub(super) fn header(&self, k: usize, origin: Origin) -> Header {
-        Header { module: self.names[k].clone(), origin, base: self.base, direct: self.direct[k].iter().map(|(_, d)| d.clone()).collect() }
+        let direct = self.direct[k]
+            .iter()
+            .map(|&(j, flags)| DirectImport {
+                module: self.names[j].clone(),
+                public: flags & DIRECT_PUBLIC != 0,
+                all: flags & DIRECT_ALL != 0,
+                meta: flags & DIRECT_META != 0,
+            })
+            .collect();
+        Header { module: self.names[k].clone(), origin, base: self.base, direct }
     }
 
     /// The manifest of module `k`'s artifact: its import closure outside the toolchain's set, the dependencies' and the
@@ -602,7 +645,7 @@ fn seen<'a>(all: &'a [(u32, WireName)], modules: &'a crate::modules::Modules, vi
 
 /// Dense `0..n` equivalent of [`crate::artifact::canonical_order`] returning `rank[k] = position`, avoiding
 /// hash tables, per-module `Vec` allocations, and `String` clones.
-fn dense_canonical_rank(names: &[String], direct: &[Vec<(usize, DirectImport)>]) -> Vec<usize> {
+fn dense_canonical_rank<T>(names: &[String], direct: &[Vec<(usize, T)>]) -> Vec<usize> {
     let n = names.len();
     let mut pending = vec![0usize; n];
     let mut importers: Vec<Vec<usize>> = vec![Vec::new(); n];

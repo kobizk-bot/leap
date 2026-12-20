@@ -1120,6 +1120,8 @@ impl WsSetMeta {
     }
 }
 
+const SET_DATA_BIN_MAGIC: &[u8; 8] = b"LSDT0001";
+
 /// The part of a set module's data ([`ModuleData`]) a build reads at startup: its auxiliary renaming, its recursion
 /// metadata and whether it is a module of the module system. The rest of its JSON is skipped, not built.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -1137,6 +1139,123 @@ struct SetVisibility {
 impl SetModuleData {
     pub(crate) fn is_module(&self) -> bool {
         self.visibility.module
+    }
+
+    /// Encode a slice of [`SetModuleData`] in the sparse binary sidecar format (`LSDT0001`): 1 byte per
+    /// module for `(is_module, recursion_kind)` plus sparse JSON payloads only for non-empty `renames` and
+    /// non-trivial `recursion`, avoiding thousands of per-module JSON DOM allocations on warm builds.
+    pub(crate) fn encode_bin(data: &[Self]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(16 + data.len());
+        out.extend_from_slice(SET_DATA_BIN_MAGIC);
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        let mut sparse_renames: Vec<(u32, Vec<u8>)> = Vec::new();
+        let mut sparse_recursions: Vec<(u32, Vec<u8>)> = Vec::new();
+        for (i, d) in data.iter().enumerate() {
+            let rec_kind: u8 = if d.recursion.is_null() {
+                0
+            } else if d.recursion.as_object().is_some_and(|o| o.is_empty()) {
+                1
+            } else {
+                sparse_recursions.push((i as u32, serde_json::to_vec(&d.recursion).expect("serialize recursion")));
+                2
+            };
+            if !d.renames.is_empty() {
+                sparse_renames.push((i as u32, serde_json::to_vec(&d.renames).expect("serialize renames")));
+            }
+            out.push(u8::from(d.visibility.module) | (rec_kind << 1));
+        }
+        out.extend_from_slice(&(sparse_renames.len() as u32).to_le_bytes());
+        for (idx, payload) in sparse_renames {
+            out.extend_from_slice(&idx.to_le_bytes());
+            out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            out.extend_from_slice(&payload);
+        }
+        out.extend_from_slice(&(sparse_recursions.len() as u32).to_le_bytes());
+        for (idx, payload) in sparse_recursions {
+            out.extend_from_slice(&idx.to_le_bytes());
+            out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            out.extend_from_slice(&payload);
+        }
+        out
+    }
+
+    /// Decode a [`SET_DATA_BIN_MAGIC`] sidecar back into `Vec<SetModuleData>`. Returns `None` on bad magic,
+    /// truncation, or invalid payload so callers fall back cleanly to `set-data.json`.
+    pub(crate) fn decode_bin(bytes: &[u8]) -> Option<Vec<Self>> {
+        let mut cur = bytes.strip_prefix(SET_DATA_BIN_MAGIC)?;
+        let take = |cur: &mut &[u8], n: usize| -> Option<&[u8]> {
+            let (head, tail) = cur.split_at_checked(n)?;
+            *cur = tail;
+            Some(head)
+        };
+        let read_u32 = |cur: &mut &[u8]| -> Option<u32> {
+            Some(u32::from_le_bytes(take(cur, 4)?.try_into().ok()?))
+        };
+        let count = read_u32(&mut cur)? as usize;
+        let flags = take(&mut cur, count)?;
+        let mut out = Vec::with_capacity(count);
+        let mut expected_recursions = 0usize;
+        for &b in flags {
+            let is_module = b & 1 != 0;
+            let rec_kind = b >> 1;
+            let recursion = match rec_kind {
+                0 => serde_json::Value::Null,
+                1 => serde_json::Value::Object(serde_json::Map::new()),
+                2 => {
+                    expected_recursions += 1;
+                    serde_json::Value::Null
+                }
+                _ => return None,
+            };
+            out.push(SetModuleData {
+                renames: Vec::new(),
+                recursion,
+                visibility: SetVisibility { module: is_module },
+            });
+        }
+        let n_renames = read_u32(&mut cur)? as usize;
+        for _ in 0..n_renames {
+            let idx = read_u32(&mut cur)? as usize;
+            let len = read_u32(&mut cur)? as usize;
+            let payload = take(&mut cur, len)?;
+            let slot = out.get_mut(idx)?;
+            slot.renames = crate::json::from_slice_deep(payload).ok()?;
+        }
+        let n_recursions = read_u32(&mut cur)? as usize;
+        if n_recursions != expected_recursions {
+            return None;
+        }
+        for _ in 0..n_recursions {
+            let idx = read_u32(&mut cur)? as usize;
+            let len = read_u32(&mut cur)? as usize;
+            let payload = take(&mut cur, len)?;
+            if (flags.get(idx).copied()? >> 1) != 2 {
+                return None;
+            }
+            let slot = out.get_mut(idx)?;
+            slot.recursion = crate::json::from_slice_deep(payload).ok()?;
+        }
+        if !cur.is_empty() {
+            return None;
+        }
+        Some(out)
+    }
+
+    /// Read a snapshot's module data, preferring the sparse binary sidecar `bin_name` and falling back to
+    /// `json_name` (self-upgrading the binary sidecar atomically on best effort when writable).
+    pub(crate) fn read_snapshot(dir: &Path, json_name: &str, bin_name: &str) -> Result<Vec<Self>, String> {
+        let bin_path = dir.join(bin_name);
+        if let Ok(bytes) = std::fs::read(&bin_path)
+            && let Some(data) = Self::decode_bin(&bytes)
+        {
+            return Ok(data);
+        }
+        let json_path = dir.join(json_name);
+        let raw = std::fs::read(&json_path).map_err(|e| format!("{}: {e}", json_path.display()))?;
+        let data: Vec<Self> = crate::json::from_slice_deep(&raw).map_err(|e| format!("{}: {e}", json_path.display()))?;
+        let encoded = Self::encode_bin(&data);
+        let _ = crate::env::replace(&bin_path, &encoded);
+        Ok(data)
     }
 }
 
@@ -1553,6 +1672,52 @@ mod tests {
 
         // Missing directory returns empty map without panicking.
         assert!(DependencySet::stand_in_hashes(&dir.join("missing")).is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_data_bin_round_trip_and_fallback() {
+        use super::{SetModuleData, SetVisibility};
+        let dir = std::env::temp_dir().join(format!("leap-set-data-bin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let sample = vec![
+            SetModuleData {
+                renames: Vec::new(),
+                recursion: serde_json::Value::Null,
+                visibility: SetVisibility { module: true },
+            },
+            SetModuleData {
+                renames: vec![(serde_json::json!(["str", 0, "A", "old"]), serde_json::json!(["str", 0, "A", "new"]))],
+                recursion: serde_json::json!({}),
+                visibility: SetVisibility { module: false },
+            },
+            SetModuleData {
+                renames: Vec::new(),
+                recursion: serde_json::json!({"wf": ["Foo"]}),
+                visibility: SetVisibility { module: true },
+            },
+        ];
+
+        // 1. Missing binary sidecar reads JSON and self-upgrades `set-data.bin`.
+        std::fs::write(dir.join("set-data.json"), serde_json::to_vec(&sample).unwrap()).unwrap();
+        let from_json = SetModuleData::read_snapshot(&dir, "set-data.json", "set-data.bin").unwrap();
+        assert!(dir.join("set-data.bin").is_file());
+        assert_eq!(serde_json::to_value(&from_json).unwrap(), serde_json::to_value(&sample).unwrap());
+
+        // 2. Subsequent reads load directly from `set-data.bin` even if `set-data.json` is absent.
+        std::fs::remove_file(dir.join("set-data.json")).unwrap();
+        let from_bin = SetModuleData::read_snapshot(&dir, "set-data.json", "set-data.bin").unwrap();
+        assert_eq!(serde_json::to_value(&from_bin).unwrap(), serde_json::to_value(&sample).unwrap());
+
+        // 3. Corrupt sidecar falls back cleanly to `set-data.json` and overwrites the bad sidecar.
+        std::fs::write(dir.join("set-data.json"), serde_json::to_vec(&sample).unwrap()).unwrap();
+        std::fs::write(dir.join("set-data.bin"), b"LSDT0001\xff\xff").unwrap();
+        let recovered = SetModuleData::read_snapshot(&dir, "set-data.json", "set-data.bin").unwrap();
+        assert_eq!(serde_json::to_value(&recovered).unwrap(), serde_json::to_value(&sample).unwrap());
+        assert!(SetModuleData::decode_bin(&std::fs::read(dir.join("set-data.bin")).unwrap()).is_some());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
