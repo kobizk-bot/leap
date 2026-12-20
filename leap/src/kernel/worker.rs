@@ -2905,6 +2905,7 @@ impl Worker {
             let bytes = match self.output.fill_buf() {
                 Ok([]) => return Err(self.retire("kernel worker closed before check receipt".into())),
                 Ok(bytes) => bytes,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => return Ok(false),
                 Err(e) => return Err(self.retire(format!("kernel worker read: {e}"))),
             };
             let mut cursor = bytes;
