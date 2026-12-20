@@ -66,61 +66,61 @@ local macro "replayArenaRewind " excl:term : tactic => `(tactic| (
 private theorem truncatePacked_src {s : verified_arena.Arena scope_backend.PackedNode} {n : Usize}
     {out : Bool × verified_arena.Arena scope_backend.PackedNode} {o : Option InputId}
     {q rest : Cursor pureSignature} (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.verified_arena.Arena.truncate.i3887574319.LeapRefinement.Host.Twin.Bodies.L003_7 s n).eval
-      (Twin.Body.Kernel.verified_arena.Arena.truncate.i3887574319.LeapRefinement.Host.Twin.Bodies.L003_7 s n).entry q =
+    (run : (Twin.Body.Kernel.verified_arena.Arena.truncate.i3887574319.LeapRefinement.Host.Twin.Bodies.L004_7 s n).eval
+      (Twin.Body.Kernel.verified_arena.Arena.truncate.i3887574319.LeapRefinement.Host.Twin.Bodies.L004_7 s n).entry q =
         Result.ok (out, rest)) :
     s.truncate n = Result.ok out := by
-  rw [Twin.Body.Kernel.verified_arena.Arena.truncate.i3887574319.LeapRefinement.Host.Twin.Bodies.L003_7.eq_body] at run
+  rw [Twin.Body.Kernel.verified_arena.Arena.truncate.i3887574319.LeapRefinement.Host.Twin.Bodies.L004_7.eq_body] at run
   rw [verified_arena.Arena.truncate.eq_def]
   replayArenaRewind .packedBase
 
 private theorem truncatePairs_src {s : verified_arena.Arena (Array U32 2#usize)} {n : Usize}
     {out : Bool × verified_arena.Arena (Array U32 2#usize)} {o : Option InputId}
     {q rest : Cursor pureSignature} (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.verified_arena.Arena.truncate.i4015360133.LeapRefinement.Host.Twin.Bodies.L003_7 s n).eval
-      (Twin.Body.Kernel.verified_arena.Arena.truncate.i4015360133.LeapRefinement.Host.Twin.Bodies.L003_7 s n).entry q = Result.ok (out, rest)) :
+    (run : (Twin.Body.Kernel.verified_arena.Arena.truncate.i4015360133.LeapRefinement.Host.Twin.Bodies.L004_7 s n).eval
+      (Twin.Body.Kernel.verified_arena.Arena.truncate.i4015360133.LeapRefinement.Host.Twin.Bodies.L004_7 s n).entry q = Result.ok (out, rest)) :
     s.truncate n = Result.ok out := by
-  rw [Twin.Body.Kernel.verified_arena.Arena.truncate.i4015360133.LeapRefinement.Host.Twin.Bodies.L003_7.eq_body] at run
+  rw [Twin.Body.Kernel.verified_arena.Arena.truncate.i4015360133.LeapRefinement.Host.Twin.Bodies.L004_7.eq_body] at run
   rw [verified_arena.Arena.truncate.eq_def]
   replayArenaRewind .pairBase
 
 private theorem truncateLevelArgs_src {s : verified_arena.Arena U32} {n : Usize}
     {out : Bool × verified_arena.Arena U32} {o : Option InputId}
     {q rest : Cursor pureSignature} (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.verified_arena.Arena.truncate.i2891131025.LeapRefinement.Host.Twin.Bodies.L003_7 s n).eval
-      (Twin.Body.Kernel.verified_arena.Arena.truncate.i2891131025.LeapRefinement.Host.Twin.Bodies.L003_7 s n).entry q = Result.ok (out, rest)) :
+    (run : (Twin.Body.Kernel.verified_arena.Arena.truncate.i2891131025.LeapRefinement.Host.Twin.Bodies.L004_7 s n).eval
+      (Twin.Body.Kernel.verified_arena.Arena.truncate.i2891131025.LeapRefinement.Host.Twin.Bodies.L004_7 s n).entry q = Result.ok (out, rest)) :
     s.truncate n = Result.ok out := by
-  rw [Twin.Body.Kernel.verified_arena.Arena.truncate.i2891131025.LeapRefinement.Host.Twin.Bodies.L003_7.eq_body] at run
+  rw [Twin.Body.Kernel.verified_arena.Arena.truncate.i2891131025.LeapRefinement.Host.Twin.Bodies.L004_7.eq_body] at run
   rw [verified_arena.Arena.truncate.eq_def]
   replayArenaRewind .levelArgsBase
 
 private theorem truncateWideMasks_src {s : verified_arena.Arena U64} {n : Usize}
     {out : Bool × verified_arena.Arena U64} {o : Option InputId}
     {q rest : Cursor pureSignature} (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.verified_arena.Arena.truncate.i4153866241.LeapRefinement.Host.Twin.Bodies.L003_7 s n).eval
-      (Twin.Body.Kernel.verified_arena.Arena.truncate.i4153866241.LeapRefinement.Host.Twin.Bodies.L003_7 s n).entry q = Result.ok (out, rest)) :
+    (run : (Twin.Body.Kernel.verified_arena.Arena.truncate.i4153866241.LeapRefinement.Host.Twin.Bodies.L004_7 s n).eval
+      (Twin.Body.Kernel.verified_arena.Arena.truncate.i4153866241.LeapRefinement.Host.Twin.Bodies.L004_7 s n).entry q = Result.ok (out, rest)) :
     s.truncate n = Result.ok out := by
-  rw [Twin.Body.Kernel.verified_arena.Arena.truncate.i4153866241.LeapRefinement.Host.Twin.Bodies.L003_7.eq_body] at run
+  rw [Twin.Body.Kernel.verified_arena.Arena.truncate.i4153866241.LeapRefinement.Host.Twin.Bodies.L004_7.eq_body] at run
   rw [verified_arena.Arena.truncate.eq_def]
   replayArenaRewind .wideMasksBase
 
 private theorem truncateNats_src {s : verified_arena.Arena (alloc.sync.Arc num_bigint.biguint.BigUint)} {n : Usize}
     {out : Bool × verified_arena.Arena (alloc.sync.Arc num_bigint.biguint.BigUint)} {o : Option InputId}
     {q rest : Cursor pureSignature} (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.verified_arena.Arena.truncate.i2608252555.LeapRefinement.Host.Twin.Bodies.L003_7 s n).eval
-      (Twin.Body.Kernel.verified_arena.Arena.truncate.i2608252555.LeapRefinement.Host.Twin.Bodies.L003_7 s n).entry q = Result.ok (out, rest)) :
+    (run : (Twin.Body.Kernel.verified_arena.Arena.truncate.i2608252555.LeapRefinement.Host.Twin.Bodies.L004_7 s n).eval
+      (Twin.Body.Kernel.verified_arena.Arena.truncate.i2608252555.LeapRefinement.Host.Twin.Bodies.L004_7 s n).entry q = Result.ok (out, rest)) :
     s.truncate n = Result.ok out := by
-  rw [Twin.Body.Kernel.verified_arena.Arena.truncate.i2608252555.LeapRefinement.Host.Twin.Bodies.L003_7.eq_body] at run
+  rw [Twin.Body.Kernel.verified_arena.Arena.truncate.i2608252555.LeapRefinement.Host.Twin.Bodies.L004_7.eq_body] at run
   rw [verified_arena.Arena.truncate.eq_def]
   replayArenaRewind .natsBase
 
 private theorem truncateStrs_src {s : verified_arena.Arena (alloc.sync.Arc String)} {n : Usize}
     {out : Bool × verified_arena.Arena (alloc.sync.Arc String)} {o : Option InputId}
     {q rest : Cursor pureSignature} (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.verified_arena.Arena.truncate.i1644426685.LeapRefinement.Host.Twin.Bodies.L003_7 s n).eval
-      (Twin.Body.Kernel.verified_arena.Arena.truncate.i1644426685.LeapRefinement.Host.Twin.Bodies.L003_7 s n).entry q = Result.ok (out, rest)) :
+    (run : (Twin.Body.Kernel.verified_arena.Arena.truncate.i1644426685.LeapRefinement.Host.Twin.Bodies.L004_7 s n).eval
+      (Twin.Body.Kernel.verified_arena.Arena.truncate.i1644426685.LeapRefinement.Host.Twin.Bodies.L004_7 s n).entry q = Result.ok (out, rest)) :
     s.truncate n = Result.ok out := by
-  rw [Twin.Body.Kernel.verified_arena.Arena.truncate.i1644426685.LeapRefinement.Host.Twin.Bodies.L003_7.eq_body] at run
+  rw [Twin.Body.Kernel.verified_arena.Arena.truncate.i1644426685.LeapRefinement.Host.Twin.Bodies.L004_7.eq_body] at run
   rw [verified_arena.Arena.truncate.eq_def]
   replayArenaRewind .strsBase
 
@@ -168,12 +168,12 @@ local macro "rewindBranch" : tactic => `(tactic| (
 ))
 
 private theorem hint_clear_local_src {s out : InternerU32} {q rest : Cursor pureSignature}
-    (run : let b := Twin.Body.Kernel.verified_interner.Interner.clear_local.i3263919803.LeapRefinement.Host.Twin.Bodies.L003_7 s
+    (run : let b := Twin.Body.Kernel.verified_interner.Interner.clear_local.i3263919803.LeapRefinement.Host.Twin.Bodies.L004_7 s
       b.eval b.entry q = .ok (out, rest)) :
     verified_interner.Interner.clear_local U32.Insts.CoreHashHash core.cmp.EqU32
       U32.Insts.Leap_kernelStorageStableHash core.clone.CloneU32 s = .ok out := by
   dsimp only at run
-  rw [Twin.Body.Kernel.verified_interner.Interner.clear_local.i3263919803.LeapRefinement.Host.Twin.Bodies.L003_7.eq_body] at run
+  rw [Twin.Body.Kernel.verified_interner.Interner.clear_local.i3263919803.LeapRefinement.Host.Twin.Bodies.L004_7.eq_body] at run
   obtain ⟨_, _, _, run⟩ := body_bind_ok run
   have source := (body_lift_ok run).1
   unfold verified_interner.Interner.clear_local

@@ -9,6 +9,12 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L032 Kernel.check.check_declaration_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L032 Kernel.inductive.Nested.check_zero_rank
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L032 Kernel.inductive.check_computation_rules_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L032 Kernel.inductive.recursor_declarations
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L032 Kernel.native.record_loop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L032 Kernel.parse.query.Input.query_loop0_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L032 Kernel.check.check_declaration
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L032 Kernel.inductive.check_computation_rules
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L032 Kernel.native.record

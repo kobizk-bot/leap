@@ -449,7 +449,7 @@ theorem storage_rewind_hints {s s' : scope_backend.Storage} {cp : scope_backend.
       scope_backend.Storage.fingerprint_packed s' x = .ok w := by
     intro x w hxlt hfp
     obtain ⟨nd, hnd⟩ := hdec' x (by omega)
-    exact fingerprint_packed_back_of_prefix hw' hx hnd hfp
+    exact fingerprint_packed_back_of_prefix hw' hw hx hnd hfp
   rw [RewindS.split] at h
   obtain ⟨c, -, h⟩ := bind_eq_ok h
   obtain ⟨c1, -, h⟩ := bind_eq_ok h
@@ -531,6 +531,9 @@ theorem storage_rewind_hints {s s' : scope_backend.Storage} {cp : scope_backend.
           subst hth1
           let sMid : scope_backend.Storage :=
             { s with subst_cache := c, abstract_cache := c1, block_cache := c2, values := v }
+          have hwMid : TermStoreWF sMid :=
+            ⟨hw.packed, hw.extra, hw.level_args, hw.wide_masks, hw.nats, hw.strs, hw.free_bounds,
+              hw.packedBound, hw.extraLe, hw.natsLe, hw.strsLe, hw.levelArgsBound, hw.wideMasksBound⟩
           have hxSMid : TermArenasExtend s sMid :=
             ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩
           have hxMidS : TermArenasExtend sMid s :=
@@ -539,7 +542,7 @@ theorem storage_rewind_hints {s s' : scope_backend.Storage} {cp : scope_backend.
               (fun h w => scope_backend.Storage.fingerprint_packed sMid h = .ok w)
               s.hints.min_id (internerLookup s.hints.heads) (internerLookup s.hints.previous) := by
             rw [hid0v]
-            exact hc.maps.mono le_rfl (fun _ _ _ hf => fingerprint_packed_mono hxSMid hf) le_rfl
+            exact hc.maps.mono le_rfl (fun _ _ _ hf => fingerprint_packed_mono hw hwMid hxSMid hf) le_rfl
           have hbound : termLen sMid ≤ U32.max := hw.packedBound
           obtain ⟨hfH, huH, hfP, huP, hmin, hpriv, hprH, hprP, hbH, hbP, hmaps⟩ :=
             rewind_loop_hints_spec cp keep sMid
@@ -554,7 +557,7 @@ theorem storage_rewind_hints {s s' : scope_backend.Storage} {cp : scope_backend.
             maps := by
               rw [hHintsEq]
               exact hmaps.mono (by omega)
-                (fun x w hxlt hfp => hfpBack x w (by omega) (fingerprint_packed_mono hxMidS hfp)) le_rfl
+                (fun x w hxlt hfp => hfpBack x w (by omega) (fingerprint_packed_mono hwMid hw hxMidS hfp)) le_rfl
             baseChains := fun hpos => by
               rw [hBaseEq] at hpos ⊢
               rw [hHintsEq]

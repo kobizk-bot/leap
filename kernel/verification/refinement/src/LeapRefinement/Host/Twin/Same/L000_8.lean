@@ -9,16 +9,16 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.FrozenStorage.shared_page_bytes
-derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.extra_at_slow
-derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.extra_pair
-derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.extra_uncached
-derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.fingerprint_packed_loop0
-derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.flush_free_tail_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.free_bound_lookup_base_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.free_bounds_prefix_below_loop
-derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.free_variable
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.from_frozen
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.from_image_parts_loop1
-derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.has_free_at
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.image_prefix_all.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcHintIndexBool.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.level_args_uncached
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.nat_literal_at
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.nat_uncached
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.packed_uncached
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.str_literal_at
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.str_uncached
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_8 Kernel.scope_backend.Storage.trim_pass
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L000_8

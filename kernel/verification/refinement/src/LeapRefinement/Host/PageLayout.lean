@@ -21,11 +21,11 @@ def CacheEmptyParked {T : Type} (c : storage.page_cache.Cache T) : Prop :=
 def PagesEmptyParked {T : Type} (p : storage.page_cache.Pages T) : Prop :=
   CacheEmptyParked p.cache
 
-/-- The layout `Cache::new` gives a cache over `len` records: no page resident at creation, `⌈len / 64⌉` pages, and
-one slot for each run of 64 pages. -/
-structure CacheLayoutOK {T : Type} (c : storage.page_cache.Cache T) : Prop where
+/-- The layout `Cache::new` gives a cache over `len` records with `pageLen` records per page: no page resident
+at creation, `⌈len / pageLen⌉` pages, and one slot for each run of 64 pages. -/
+structure CacheLayoutOK {T : Type} (pageLen : Nat) (c : storage.page_cache.Cache T) : Prop where
   emptyParked : CacheEmptyParked c
-  numPages : c.num_pages.val = (c.len.val + 63) / 64
+  numPages : c.num_pages.val = (c.len.val + pageLen - 1) / pageLen
   numSuper : c.cache.val.length = (c.num_pages.val + 63) / 64
 
 end Leap.Host

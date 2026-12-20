@@ -356,7 +356,7 @@ def FileStep (σ σ' : ReplyState) (ok : Bool) (step : Sink → Option Sink) : P
 first is. -/
 def SamePages {T : Type} (p p' : storage.page_cache.Pages T) : Prop :=
   p'.cache.image = p.cache.image ∧ p'.cache.len = p.cache.len ∧
-    (Leap.Host.CacheLayoutOK p.cache → Leap.Host.CacheLayoutOK p'.cache)
+    (∀ L, Leap.Host.CacheLayoutOK L p.cache → Leap.Host.CacheLayoutOK L p'.cache)
 
 /-- The pure cores that `ReplyOK` runs recursively: `Work.run`, the three `catch_worker` closures, and
 `Pages::decode_uncached`. A pure core is an extracted body with each call at a `PureSite` replaced by a read of its
@@ -482,7 +482,7 @@ inductive ReplyOK (closures : PureClosures)
   | idleMutexNew {σ a r t} :
       ReplyOK closures owner σ ⟨.idleMutexNew, a, r, t⟩ σ
   -- 8. Page cache
-  | pagesNew {σ k a r t} : r.cache.image = a.1 ∧ r.cache.len = a.2 ∧ Leap.Host.CacheLayoutOK r.cache →
+  | pagesNew {σ k a r t} : r.cache.image = a.1 ∧ r.cache.len = a.2 ∧ Leap.Host.CacheLayoutOK k.pageLen r.cache →
       ReplyOK closures owner σ ⟨.pagesNew k, a, r, t⟩ σ
   | pagesGet {σ k a r q σ' t} :
       SimpleReplies closures owner ⟨σ.draws, [], none, none⟩ q σ' →

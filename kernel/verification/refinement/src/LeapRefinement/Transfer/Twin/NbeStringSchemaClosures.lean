@@ -67,12 +67,12 @@ theorem nbe.string_schema.Syntax.succ.matches_schema_closure_2_closure_closure_s
     {own : Option InputId} {q rest : Cursor pureSignature} {r : Bool}
     (hw : ArenaWF self.u.levels) (hf : ArenaWF f.u.levels)
     (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Leap.Host.Twin.Body.Kernel.nbe.string_schema.Syntax.succ.i1878113825.LeapRefinement.Host.Twin.Bodies.L002_3 self l f).eval
-      (Leap.Host.Twin.Body.Kernel.nbe.string_schema.Syntax.succ.i1878113825.LeapRefinement.Host.Twin.Bodies.L002_3 self l f).entry q = ok (r, rest)) :
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.string_schema.Syntax.succ.i1878113825.LeapRefinement.Host.Twin.Bodies.L002_2 self l f).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.string_schema.Syntax.succ.i1878113825.LeapRefinement.Host.Twin.Bodies.L002_2 self l f).entry q = ok (r, rest)) :
     nbe.string_schema.Syntax.succ
       nbe.string_schema.matches_schema.closure_2.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleU32Bool
       self l f = ok r := by
-  rw [Leap.Host.Twin.Body.Kernel.nbe.string_schema.Syntax.succ.i1878113825.LeapRefinement.Host.Twin.Bodies.L002_3.eq_body] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.string_schema.Syntax.succ.i1878113825.LeapRefinement.Host.Twin.Bodies.L002_2.eq_body] at h
   unfold nbe.string_schema.Syntax.succ
   obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
   rw [hi, bind_ok]
@@ -106,12 +106,12 @@ theorem nbe.string_schema.Syntax.succ.matches_schema_closure_5_closure_closure_s
     {own : Option InputId} {q rest : Cursor pureSignature} {r : Bool}
     (hw : ArenaWF self.u.levels) (hf : ArenaWF f.1.u.levels)
     (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Leap.Host.Twin.Body.Kernel.nbe.string_schema.Syntax.succ.i1970031614.LeapRefinement.Host.Twin.Bodies.L001_3 self l f).eval
-      (Leap.Host.Twin.Body.Kernel.nbe.string_schema.Syntax.succ.i1970031614.LeapRefinement.Host.Twin.Bodies.L001_3 self l f).entry q = ok (r, rest)) :
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.string_schema.Syntax.succ.i1970031614.LeapRefinement.Host.Twin.Bodies.L001_2 self l f).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.string_schema.Syntax.succ.i1970031614.LeapRefinement.Host.Twin.Bodies.L001_2 self l f).entry q = ok (r, rest)) :
     nbe.string_schema.Syntax.succ
       nbe.string_schema.matches_schema.closure_5.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleU32Bool
       self l f = ok r := by
-  rw [Leap.Host.Twin.Body.Kernel.nbe.string_schema.Syntax.succ.i1970031614.LeapRefinement.Host.Twin.Bodies.L001_3.eq_body] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.string_schema.Syntax.succ.i1970031614.LeapRefinement.Host.Twin.Bodies.L001_2.eq_body] at h
   unfold nbe.string_schema.Syntax.succ
   obtain ⟨i, hi, h⟩ := body_bind_lift_ok h
   rw [hi, bind_ok]
@@ -357,13 +357,13 @@ theorem nbe.string_schema.Syntax.constant.matches_schema_closure_3_closure_closu
     (hw : ArenaWF self.scope.packed) (hwe : ArenaWF self.scope.extra)
     (hwl : ArenaWF self.scope.level_args) (hf : ArenaWF f.1.u.levels)
     (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Leap.Host.Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i3916464770.LeapRefinement.Host.Twin.Bodies.L004_4 self e n f).eval
-      (Leap.Host.Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i3916464770.LeapRefinement.Host.Twin.Bodies.L004_4 self e n f).entry q =
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i3916464770.LeapRefinement.Host.Twin.Bodies.L005_3 self e n f).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i3916464770.LeapRefinement.Host.Twin.Bodies.L005_3 self e n f).entry q =
         ok (r, rest)) :
     nbe.string_schema.Syntax.constant
       nbe.string_schema.matches_schema.closure_3.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool
       self e n f = ok r := by
-  rw [Leap.Host.Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i3916464770.LeapRefinement.Host.Twin.Bodies.L004_4.eq_body] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i3916464770.LeapRefinement.Host.Twin.Bodies.L005_3.eq_body] at h
   unfold nbe.string_schema.Syntax.constant
   unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref
   obtain ⟨s, hsd, h⟩ := body_bind_lift_ok h
@@ -525,13 +525,13 @@ theorem nbe.string_schema.Syntax.constant.matches_schema_closure_6_closure_closu
     (hw : ArenaWF self.scope.packed) (hwe : ArenaWF self.scope.extra)
     (hwl : ArenaWF self.scope.level_args) (hf : ArenaWF f.u.levels)
     (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Leap.Host.Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i832608173.LeapRefinement.Host.Twin.Bodies.L004_4 self e n f).eval
-      (Leap.Host.Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i832608173.LeapRefinement.Host.Twin.Bodies.L004_4 self e n f).entry q =
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i832608173.LeapRefinement.Host.Twin.Bodies.L005_4 self e n f).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i832608173.LeapRefinement.Host.Twin.Bodies.L005_4 self e n f).entry q =
         ok (r, rest)) :
     nbe.string_schema.Syntax.constant
       nbe.string_schema.matches_schema.closure_6.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleShared2SliceU32Bool
       self e n f = ok r := by
-  rw [Leap.Host.Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i832608173.LeapRefinement.Host.Twin.Bodies.L004_4.eq_body] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i832608173.LeapRefinement.Host.Twin.Bodies.L005_4.eq_body] at h
   unfold nbe.string_schema.Syntax.constant
   unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref
   obtain ⟨s, hsd, h⟩ := body_bind_lift_ok h
