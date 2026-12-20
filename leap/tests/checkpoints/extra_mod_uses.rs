@@ -393,3 +393,11 @@ fn syntax_dependencies_share_synchronous_proof_entries() {
         "Init.Notation", "Init.Tactics", "Init.Notation", "Init.Grind.Tactics",
     ]);
 }
+
+/// Only the proof has recorded omega. A discarded Lean environment, a rejected tactic
+/// alternative and an example must each leave the main branch free to record it.
+#[test]
+fn proof_mod_uses_follow_environment_rollback() {
+    let uses = exported_mod_uses(include_str!("../fixtures/proof_mod_uses_rollback.lean"));
+    assert_eq!(uses.iter().filter(|m| *m == "Init.Omega").count(), 2, "{uses:?}");
+}

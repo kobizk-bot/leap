@@ -9165,12 +9165,10 @@ impl<C: Core> Elab<C> {
     /// The branches whose local `extraModUses` contain this entry. The checked environment
     /// accumulates entries from every branch and cannot answer a local membership query.
     fn note_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, meta: bool) {
-        if self.async_proof {
-            let branches = self.command.proof_mod_uses.entry((module, exported, meta)).or_default();
-            if !branches.contains(&self.decl_name) { branches.push(self.decl_name); }
-        } else {
-            self.command.proof_mod_uses.remove(&(module, exported, meta));
-        }
+        if !self.realizing.is_empty() { return; }
+        let proof = self.async_proof.then_some(self.decl_name);
+        self.command.pending_mod_uses.get_or_insert_with(Default::default)
+            .push(((module, exported, meta), proof), self.effects.entries.layer);
     }
 
     /// The entry added to the module's `extraModUses` (Lean's `modifyEnv`).
@@ -9190,9 +9188,7 @@ impl<C: Core> Elab<C> {
     /// Whether the module's `extraModUses` has the entry in the local state of the current branch
     /// (`getState (asyncMode := .local)`): not when only other branches' asynchronous proofs recorded it.
     fn has_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, is_meta: bool) -> R<bool> {
-        if let Some(branches) = self.command.proof_mod_uses.get(&(module, exported, is_meta))
-            && !(self.async_proof && branches.contains(&self.decl_name))
-        {
+        if self.command.other_proofs_only((module, exported, is_meta), self.async_proof.then_some(self.decl_name)) {
             return Ok(false);
         }
         // Corpus builds keep their native records in Info without journaling them into Lean extension states.

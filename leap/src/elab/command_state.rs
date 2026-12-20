@@ -7,6 +7,10 @@ use super::{
 };
 use crate::{name::Name, shared::Shared, syntax::Syntax};
 
+type ModUse = (Name, bool, bool);
+/// Each extra module use in the current command and the proof that recorded it, or `None` on the main branch.
+pub(super) type PendingModUses = Option<LocalEntries<(ModUse, Option<Name>)>>;
+
 /// The lexical scope and declaration metadata left by a command. All growing collections
 /// are persistent or copy-on-write. A reader keeps this value as long as it needs the
 /// command's view, independently of term backtracking and of later command results.
@@ -64,7 +68,9 @@ pub struct CommandState {
     /// The `extraModUses` entries only asynchronous proofs recorded, with the declarations whose proofs did: the
     /// extension's local state of the main branch, and of every other proof branch, does not have them, though the
     /// module exports them (`asyncMode := .sync`).
-    pub(super) proof_mod_uses: PersistentMap<(Name, bool, bool), smallvec::SmallVec<[Name; 1]>>,
+    proof_mod_uses: PersistentMap<ModUse, smallvec::SmallVec<[Name; 1]>>,
+    /// Writes still subject to tactic backtracking and Lean environment selection.
+    pub(super) pending_mod_uses: PendingModUses,
     /// Matcher and auxiliary lemma limits at the point a declaration enables realizations.
     pub(super) realization_offsets: PersistentMap<Name, (usize, usize)>,
     /// The module's global and scoped (with their namespace) native macros, by declaration order.
@@ -108,6 +114,36 @@ pub(super) struct DefinitionMetadata {
 }
 
 impl CommandState {
+    /// A checked entry is absent locally if only other proofs recorded it. A main-branch
+    /// write is visible to every branch, including proofs in the same command.
+    pub(super) fn other_proofs_only(&self, key: ModUse, proof: Option<Name>) -> bool {
+        let mut found = false;
+        if let Some(uses) = &self.pending_mod_uses {
+            for &(entry, owner) in uses.iter() {
+                if entry != key { continue; }
+                if owner.is_none() || owner == proof { return false; }
+                found = true;
+            }
+        }
+        match self.proof_mod_uses.get(&key) {
+            Some(owners) => !proof.is_some_and(|p| owners.contains(&p)),
+            None => found,
+        }
+    }
+
+    /// Commit only the environment selected at the end of the command.
+    pub(super) fn settle_mod_uses(&mut self) {
+        let Some(uses) = self.pending_mod_uses.take() else { return };
+        for &(key, proof) in uses.iter() {
+            if let Some(name) = proof {
+                let owners = self.proof_mod_uses.entry(key).or_default();
+                if !owners.contains(&name) { owners.push(name); }
+            } else {
+                self.proof_mod_uses.remove(&key);
+            }
+        }
+    }
+
     /// Start a fresh file in the same engine. Cache generations belong to the engine,
     /// so two files must not reuse a realization cache generation.
     pub(super) fn begin_file(&mut self, red: &crate::info::Reducibility) {
