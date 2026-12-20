@@ -118,6 +118,7 @@ Lean.Data.Trie.find?._redArg as TrieFindRedArg
 Lean.Data.Trie.upsert as TrieUpsert
 Lean.Data.Trie.upsert._redArg as TrieUpsertRedArg
 Leap.commitMessages as LeapCommitMessages
+Leap.deferInfoReport as LeapDeferInfoReport
 Leap.commitSnapshotTasks as LeapCommitSnapshotTasks
 Leap.freezeExpr as LeapFreezeExpr
 Leap.instantiateInContext as LeapInstantiateInContext

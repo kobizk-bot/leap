@@ -178,6 +178,8 @@ pub(crate) struct MessageLog {
     /// The snapshot tasks logged so far; `None` when there are none or, in a native call from Lean code, when they
     /// are the caller's still.
     pub(super) snapshot_tasks: Option<LeanSnapshotTasks>,
+    /// The frontend reports these after the command. Ordinary in-command traces remain in the log.
+    pub(super) info_reports: Option<Rc<Vec<super::lean_meta::InfoReport>>>,
     /// Whether the log a task's log started from had errors: they count for `has_errors`, and the task doesn't
     /// report them again (`wrapAsyncAsSnapshot`'s `markAllReported`).
     pub(super) reported_errors: bool,
@@ -218,6 +220,15 @@ impl MessageLog {
     /// Whether this log begins with `before`'s messages, the same ones.
     pub(super) fn extends(&self, before: &MessageLog) -> bool {
         self.len() >= before.len() && self.iter().zip(before.iter()).all(|(a, b)| Rc::ptr_eq(a, b))
+    }
+
+    /// Insert the final info trace where the frontend requested it, before subsequent snapshot messages.
+    pub(super) fn insert_info(&mut self, index: usize, message: Rc<Message>) -> Result<(), String> {
+        if index > self.len() { return Err("info tree report is past the end of the command log".into()); }
+        let log = Rc::make_mut(self.entries.get_or_insert_with(Default::default));
+        log.items.insert(index, message);
+        self.lean = None;
+        Ok(())
     }
 
     /// Keep the first `n` messages.
@@ -437,8 +448,13 @@ impl<C: Core> Elab<C> {
         };
         let unmatched_check = self.check_pending_kernel_markers();
         let end = completed(&mut self.m);
-        self.render_message_texts();
         let mut extra_errors = Vec::new();
+        if let Some(reports) = self.messages.info_reports.take()
+            && let Err(e) = self.report_info_trees(&reports)
+        {
+            extra_errors.push(format!("info tree report: {e}"));
+        }
+        self.render_message_texts();
         if let Err(e) = reported {
             extra_errors.push(format!("snapshot tasks: {e}"));
         }
