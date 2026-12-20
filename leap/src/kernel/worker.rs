@@ -4213,10 +4213,13 @@ fn publish_frozen(
     let input = std::mem::replace(&mut kernel.input, leap_kernel::parse::Input::new(threads));
     match leap_kernel::snapshot::freeze(input) {
         Ok(f) => {
-            kernel.input = leap_kernel::snapshot::thaw(&f, threads);
+            // Release previous `Arc<Frozen>` references before thawing so old and new frozen overlays do not overlap.
+            let old_latest = LATEST_FROZEN.lock().unwrap().replace((f.clone(), replayed_count));
+            drop(old_latest);
+            let old_frozen = frozen.replace(f);
+            drop(old_frozen);
+            kernel.input = leap_kernel::snapshot::thaw(frozen.as_ref().unwrap(), threads);
             kernel.to = super::ToKernel::new();
-            *LATEST_FROZEN.lock().unwrap() = Some((f.clone(), replayed_count));
-            *frozen = Some(f);
             *changed = false;
             Ok(())
         }
@@ -4467,6 +4470,7 @@ fn start_write_image(
     let path_for_err = path.clone();
     let started = start_uncounted("kernel-restage".into(), Box::new(move || {
         let input = leap_kernel::snapshot::thaw(&f, std::num::NonZeroUsize::MIN);
+        drop(f);
         // `write_bootstrap` streams the entire mapped base image sequentially; trim its already-read clean PTEs
         // periodically so the kernel worker's `RssFile` does not spike by the full image size while lanes run.
         let done = (std::sync::Mutex::new(false), std::sync::Condvar::new());
@@ -4496,7 +4500,6 @@ fn start_write_image(
             res
         });
         drop(input);
-        drop(f);
         if let Some(map) = image {
             let _ = crate::expr::release_mmap_pages(&map);
         }
