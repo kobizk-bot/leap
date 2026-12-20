@@ -4,6 +4,7 @@
 
 - On a full disk, `bundle-programs` and dependency-set writes report the failed path and clean up incomplete copies and temporary sets (#232).
 - A warm incremental build no longer aborts with `refusing to import uncommitted kernel section` when the kernel process is restarted after elaboration has begun (#242).
+- Incremental workspace-prefix builds compile and cache dependency parser modules in `parsers-base`, let background workspace kernel image writes finish publishing across fast leaf edits, and poll child build exit with an adaptive interval instead of a flat 50 ms sleep.
 
 ## 4.36-0.12
 

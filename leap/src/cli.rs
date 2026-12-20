@@ -7692,6 +7692,19 @@ fn report_build_rows(
     failed
 }
 
+/// Adaptive poll interval for [`run_build_streaming`]: stay responsive right after launch and
+/// right after a module row lands (when single-edit builds exit within a few milliseconds), and
+/// back off during longer quiet stretches so multi-minute builds burn negligible CPU.
+fn stream_poll_interval(elapsed: std::time::Duration, since_activity: std::time::Duration) -> std::time::Duration {
+    if elapsed < std::time::Duration::from_millis(250) || since_activity < std::time::Duration::from_millis(100) {
+        std::time::Duration::from_millis(2)
+    } else if elapsed < std::time::Duration::from_secs(2) || since_activity < std::time::Duration::from_secs(2) {
+        std::time::Duration::from_millis(5)
+    } else {
+        std::time::Duration::from_millis(15)
+    }
+}
+
 /// Run a child `leap-elab build` process in a managed process group while streaming completed module
 /// rows live from `out/progress.jsonl` (multi-lane builds) or `out/status.jsonl` (single-lane builds).
 #[allow(clippy::too_many_arguments)]
@@ -7732,6 +7745,7 @@ fn run_build_streaming(
     let mut seen_modules: rustc_hash::FxHashSet<String> = Default::default();
     let mut failed: Vec<String> = Vec::new();
     let started = std::time::Instant::now();
+    let mut last_activity = started;
     let mut startup_noted = false;
 
     let drain_file = |path: &Path, offset: &mut u64, seen: &mut usize, seen_modules: &mut rustc_hash::FxHashSet<String>, failed: &mut Vec<String>| {
@@ -7754,10 +7768,14 @@ fn run_build_streaming(
     };
 
     let status = loop {
+        let prev_seen = seen;
         if progress_path.is_file() {
             drain_file(&progress_path, &mut progress_offset, &mut seen, &mut seen_modules, &mut failed);
         } else {
             drain_file(&status_path, &mut status_offset, &mut seen, &mut seen_modules, &mut failed);
+        }
+        if seen != prev_seen {
+            last_activity = std::time::Instant::now();
         }
         if leap_sys::process::received_signal() != 0 {
             #[cfg(unix)]
@@ -7774,7 +7792,7 @@ fn run_build_streaming(
         }
         match child.try_wait().expect("poll the build") {
             Some(status) => break status,
-            None => std::thread::sleep(std::time::Duration::from_millis(50)),
+            None => std::thread::sleep(stream_poll_interval(started.elapsed(), last_activity.elapsed())),
         }
     };
     guard.disarm();
@@ -14098,5 +14116,23 @@ package dep
         assert_ne!(opts, super::Workspace::lake_opts_to_json_map(&s_a2.lake_opts));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stream_poll_interval_is_responsive_at_start_and_after_activity() {
+        use std::time::Duration;
+        let ms = Duration::from_millis;
+        // Responsive right after launch.
+        assert_eq!(super::stream_poll_interval(ms(0), ms(0)), ms(2));
+        assert_eq!(super::stream_poll_interval(ms(249), ms(249)), ms(2));
+        // Medium cadence once startup passes 250 ms.
+        assert_eq!(super::stream_poll_interval(ms(300), ms(300)), ms(5));
+        assert_eq!(super::stream_poll_interval(ms(1999), ms(1999)), ms(5));
+        // Drops back to 2 ms right after a module row arrives so build exit is noticed quickly.
+        assert_eq!(super::stream_poll_interval(ms(5000), ms(10)), ms(2));
+        assert_eq!(super::stream_poll_interval(ms(5000), ms(99)), ms(2));
+        assert_eq!(super::stream_poll_interval(ms(5000), ms(500)), ms(5));
+        // Quiet long-running phase backs off to 15 ms.
+        assert_eq!(super::stream_poll_interval(ms(5000), ms(3000)), ms(15));
     }
 }
