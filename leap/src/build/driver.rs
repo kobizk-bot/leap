@@ -1944,7 +1944,17 @@ pub(super) const SET_PARTIAL_AXIOMS: &str = "partial-axioms.bin";
 /// Non-partial definitions exported as axioms from the dependency set, grouped by module index.
 pub(super) const SET_UNEXPOSED_DEFS: &str = "unexposed-defs.bin";
 /// Metadata recorded when a snapshot was extended directly from an earlier published base prefix snapshot.
-const BASE_PREFIX_META: &str = "base-prefix.bin";
+pub(super) const BASE_PREFIX_META: &str = "base-prefix.bin";
+
+/// The files of a dependency snapshot as a build writes and seals it ([`deps_snapshot_with_hook`]), but for
+/// [`BASE_PREFIX_META`], which one extending a snapshot of a prefix of its set has: what a downloaded snapshot holds alone
+/// (`super::dependency_cache`). The caches a process adds to a snapshot after its seal are not of it.
+pub(super) const SNAPSHOT_FILES: [&str; 27] = [
+    "const_index.bin", "dups.bin", "elab.bin", "env.bin", "export-format", "imports.txt", "info.bin", "inst.bin",
+    "lazy_deps.bin", "modules.bin", "modules.txt", "name_depth.bin", "name_nodes.bin", "name_table.bin", "nodes.bin",
+    SET_PARTIAL_AXIOMS, SET_DATA, "simp.bin", "stamp.bin", "structural.bin", "sym_bytes.bin", "sym_end.bin",
+    "sym_table.bin", "table.bin", SET_UNEXPOSED_DEFS, "visibility.jsonl", "wf.bin",
+];
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct BasePrefixMeta {

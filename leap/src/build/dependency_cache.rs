@@ -203,17 +203,6 @@ impl DependencyGraph {
     }
 }
 
-/// The files of a dependency snapshot as a build writes and seals it, which a downloaded one holds alone, beside its seal
-/// (`snapshot.json`): those a set's snapshot always has, and `base-prefix.bin`, which one extending a snapshot of a prefix
-/// of its set has. The caches a process adds to a snapshot after its seal are not of it.
-const SNAPSHOT_FILES: [&str; 26] = [
-    "const_index.bin", "dups.bin", "elab.bin", "env.bin", "export-format", "imports.txt", "info.bin", "inst.bin",
-    "lazy_deps.bin", "modules.bin", "modules.txt", "name_depth.bin", "name_nodes.bin", "name_table.bin", "nodes.bin",
-    "partial-axioms.bin", "set-data.json", "simp.bin", "stamp.bin", "structural.bin", "sym_bytes.bin", "sym_end.bin",
-    "sym_table.bin", "table.bin", "visibility.jsonl", "wf.bin",
-];
-const SNAPSHOT_EXTENDED: &str = "base-prefix.bin";
-
 /// The files a pack of a kernel image holds, which its consumer seals under the name it computes.
 const IMAGE_FILES: [&str; 3] = ["kernel.image", super::driver::KERNEL_SECTIONS_FILE, super::checkpoint::WS_MANIFEST_FILE];
 
@@ -467,7 +456,8 @@ fn install_image(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), Strin
 }
 
 /// The dependency snapshot staged in `dir` (a pack of `snapshots/NAME/`) into the user's snapshot cache `root`: when NAME
-/// is the name of the set `set`'s snapshot, it holds the files a build writes and seals alone ([`SNAPSHOT_FILES`]), is
+/// is the name of the set `set`'s snapshot, it holds the files a build writes and seals alone
+/// ([`super::driver::SNAPSHOT_FILES`]), is
 /// complete under that name, and is the snapshot of the set's modules as a build writes and loads one
 /// ([`super::driver::snapshot_loads`]).
 fn install_snapshot(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), String> {
@@ -477,8 +467,8 @@ fn install_snapshot(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), St
         return Err("the snapshot: not the set's".into());
     }
     let staged = dir.join("snapshots").join(&name);
-    // The files of a snapshot alone ([`SNAPSHOT_FILES`]), each a file, and its seal of them, read before any path it
-    // names is.
+    // The files of a snapshot alone ([`super::driver::SNAPSHOT_FILES`]), each a file, and its seal of them, read before
+    // any path it names is.
     let mut files = Vec::new();
     for entry in std::fs::read_dir(&staged).map_err(|e| format!("the snapshot: {e}"))? {
         let entry = entry.map_err(|e| format!("the snapshot: {e}"))?;
@@ -487,8 +477,8 @@ fn install_snapshot(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), St
         if file != "snapshot.json" { files.push(file); }
     }
     files.sort();
-    let mut expected: Vec<String> = SNAPSHOT_FILES.iter().map(|f| f.to_string()).collect();
-    if files.iter().any(|f| f == SNAPSHOT_EXTENDED) { expected.push(SNAPSHOT_EXTENDED.into()); }
+    let mut expected: Vec<String> = super::driver::SNAPSHOT_FILES.iter().map(|f| f.to_string()).collect();
+    if files.iter().any(|f| f == super::driver::BASE_PREFIX_META) { expected.push(super::driver::BASE_PREFIX_META.into()); }
     expected.sort();
     if files != expected { return Err("the snapshot: not the files a build writes".into()); }
     let mut sealed = super::cache::seal_names(&staged, &name).map_err(|e| format!("the snapshot: {e}"))?
