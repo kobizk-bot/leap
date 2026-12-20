@@ -8,6 +8,7 @@ use crate::env::{Const, Env, Kind};
 use crate::name::{Name, Names, NameDelta};
 use rustc_hash::FxHashMap;
 use serde_json::Value;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::path::Path;
 
 /// The modules a declaration sees, with private access and public re-export reachability tracked separately.
@@ -178,6 +179,24 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_readers_materialize_axioms_in_their_own_term_space() {
+        let exports = Axioms::from_indices([0]);
+        std::thread::scope(|scope| {
+            for id in 1..=4 {
+                let reader = exports.clone();
+                scope.spawn(move || {
+                    let c = Const { name: Name(2), lparams: vec![], ty: crate::expr::Expr(id),
+                        kind: Kind::Def { value: crate::expr::Expr(10), hints: crate::env::Hints::Opaque,
+                            all: crate::env::Block::Alone, partial: false }, unsafe_: false };
+                    let ax = reader.get(&0, &c).unwrap();
+                    assert_eq!(ax.ty, c.ty);
+                    assert!(std::ptr::eq(ax, reader.get(&0, &c).unwrap()));
+                });
+            }
+        });
+    }
+
+    #[test]
     fn unread_dependency_axiom_views_are_shared_by_saved_branches() {
         let original = Const { name: Name(7), lparams: vec![Name(8)], ty: crate::expr::Expr(9),
             kind: Kind::Def { value: crate::expr::Expr(10), hints: crate::env::Hints::Opaque,
@@ -284,7 +303,7 @@ mod tests {
         let replacement = modules.stand_in(source);
         assert_eq!(replacement, 64);
         {
-            let cached = modules.closures.borrow();
+            let cached = modules.closures.lock().unwrap();
             assert_eq!(cached.get(&(dependency, ImportAccess::All, true)), Some(&dependency_view));
             assert_eq!(cached.get(&(unrelated, ImportAccess::All, true)), Some(&unrelated_view));
             assert!(!cached.contains_key(&(importer, ImportAccess::All, true)));
@@ -294,7 +313,7 @@ mod tests {
         assert!(!actual[1].contains(source));
         assert_eq!(saved.visible(importer), saved_view);
         assert!(!saved.visible(importer).contains(replacement));
-        modules.closures.borrow_mut().clear();
+        modules.closures.lock().unwrap().clear();
         for (m, actual) in [dependency, importer, unrelated, replacement].into_iter().zip(actual) {
             let rebuilt = modules.visible(m);
             for i in 0..=replacement {
@@ -1000,7 +1019,7 @@ mod tests {
         lane.push_lazy_const(ma, 1, Exported::Axiom);
         let ax_lane = lane.as_seen(&view, 1, &c_bar).expect("lane axiom");
         assert_eq!(ax_lane.name, bar);
-        assert!(left.axioms.cache.by_idx.borrow().get(&1).is_none());
+        assert!(left.axioms.cache.by_idx.lock().unwrap().get(&1).is_none());
     }
 
     #[test]
@@ -1165,14 +1184,12 @@ pub enum Exported {
     Absent,
 }
 
-/// Append-only cache of materialized axiom views. Entries are keyed by constant index; if sibling branches
-/// reuse the same index for distinct constants, mismatches fall back to `overflow` rather than returning
-/// another branch's axiom view.
+/// An axiom view describes the exact declaration a reader sees. Sibling
+/// readers can reuse a numeric index for independently decoded declarations.
 #[derive(Default)]
 struct AxiomCache {
     entries: crate::expr::ChunkedArena<Const, 8>,
-    by_idx: std::cell::RefCell<FxHashMap<u32, usize>>,
-    overflow: std::cell::RefCell<Vec<usize>>,
+    by_idx: Mutex<FxHashMap<u32, smallvec::SmallVec<[usize; 1]>>>,
 }
 
 impl AxiomCache {
@@ -1181,32 +1198,21 @@ impl AxiomCache {
         cached.name == c.name && cached.ty == c.ty && cached.unsafe_ == c.exported_axiom_unsafe()
             && cached.lparams == c.lparams
     }
-    #[inline]
-    fn get_matching(&self, i: u32, c: &Const) -> Option<&Const> {
-        if let Some(&slot) = self.by_idx.borrow().get(&i) {
-            let entry = self.entries.get(slot);
-            if Self::matches(entry, c) {
-                return Some(entry);
-            }
-        }
-        let slot = self.overflow.borrow().iter().copied().find(|&slot| Self::matches(self.entries.get(slot), c))?;
-        Some(self.entries.get(slot))
+
+    fn find(&self, slots: &[usize], c: &Const) -> Option<&Const> {
+        slots.iter().map(|&slot| self.entries.get(slot)).find(|entry| Self::matches(entry, c))
     }
+
+    fn get_matching(&self, i: u32, c: &Const) -> Option<&Const> {
+        self.find(self.by_idx.lock().unwrap().get(&i)?, c)
+    }
+
     fn get_or_insert(&self, i: u32, c: &Const) -> &Const {
-        if let Some(entry) = self.get_matching(i, c) {
-            return entry;
-        }
+        let mut index = self.by_idx.lock().unwrap();
+        let slots = index.entry(i).or_default();
+        if let Some(entry) = self.find(slots, c) { return entry; }
         let slot = self.entries.push_shared(c.exported_axiom());
-        let mut by_idx = self.by_idx.borrow_mut();
-        match by_idx.entry(i) {
-            std::collections::hash_map::Entry::Vacant(e) => {
-                e.insert(slot);
-            }
-            std::collections::hash_map::Entry::Occupied(_) => {
-                drop(by_idx);
-                self.overflow.borrow_mut().push(slot);
-            }
-        }
+        slots.push(slot);
         self.entries.get(slot)
     }
 }
@@ -1218,16 +1224,16 @@ impl AxiomCache {
 struct Axioms {
     base: crate::shared::Shared<FxHashMap<u32, Const>>,
     deferred: Option<crate::shared::Shared<AxiomViews>>,
-    cache: std::rc::Rc<AxiomCache>,
+    cache: Arc<AxiomCache>,
     /// Per-lane side cache for deferred axiom views so forked lanes do not write into inherited pages.
-    lane: Option<std::rc::Rc<AxiomCache>>,
+    lane: Option<Arc<AxiomCache>>,
 }
 
 /// Dependency constant positions are dense; the index holds only positions exported as axioms.
 #[derive(Default)]
 struct AxiomViews {
     positions: Box<[u32]>,
-    values: Box<[std::cell::OnceCell<Box<Const>>]>,
+    values: Box<[OnceLock<Box<Const>>]>,
 }
 
 impl AxiomViews {
@@ -1239,12 +1245,12 @@ impl AxiomViews {
         for i in indices {
             if positions[i as usize] != u32::MAX { continue; }
             positions[i as usize] = values.len() as u32;
-            values.push(std::cell::OnceCell::new());
+            values.push(OnceLock::new());
         }
         Self { positions: positions.into_boxed_slice(), values: values.into_boxed_slice() }
     }
     #[inline]
-    fn get(&self, i: &u32) -> Option<&std::cell::OnceCell<Box<Const>>> {
+    fn get(&self, i: &u32) -> Option<&OnceLock<Box<Const>>> {
         let &position = self.positions.get(*i as usize)?;
         (position != u32::MAX).then(|| &self.values[position as usize])
     }
@@ -1278,7 +1284,8 @@ impl Axioms {
         }
         if let Some(cell) = self.deferred.as_ref().and_then(|views| views.get(i)) {
             return Some(match cell.get() {
-                Some(view) => view.as_ref(),
+                Some(view) if AxiomCache::matches(view, c) => view.as_ref(),
+                Some(_) => self.materialize_cached(*i, c),
                 None => self.materialize_cell(*i, cell, c),
             });
         }
@@ -1286,11 +1293,12 @@ impl Axioms {
     }
     #[cold]
     #[inline(never)]
-    fn materialize_cell<'a>(&'a self, i: u32, cell: &'a std::cell::OnceCell<Box<Const>>, c: &Const) -> &'a Const {
+    fn materialize_cell<'a>(&'a self, i: u32, cell: &'a OnceLock<Box<Const>>, c: &Const) -> &'a Const {
         if self.lane.is_some() {
             return self.materialize_cached(i, c);
         }
-        cell.get_or_init(|| Box::new(c.exported_axiom())).as_ref()
+        let view = cell.get_or_init(|| Box::new(c.exported_axiom()));
+        if AxiomCache::matches(view, c) { view } else { self.materialize_cached(i, c) }
     }
     #[cold]
     #[inline(never)]
@@ -1458,13 +1466,15 @@ impl ModuleConstIndex {
     }
 }
 
+type ImportClosures = im::HashMap<(u32, ImportAccess, bool), ModuleSet, rustc_hash::FxBuildHasher>;
+
 #[derive(Clone)]
 pub struct Modules {
     /// The module the current declarations are of (`Meta::enter_module`).
     pub current: Option<u32>,
-    closures: std::rc::Rc<std::cell::RefCell<im::HashMap<(u32, ImportAccess, bool), ModuleSet, rustc_hash::FxBuildHasher>>>,
+    closures: Arc<Mutex<ImportClosures>>,
     /// The last module's `header_modules`: the ones before it are not kept, as each holds its import closure.
-    headers: std::rc::Rc<std::cell::RefCell<Option<(u32, std::rc::Rc<[u32]>)>>>,
+    headers: Arc<Mutex<Option<(u32, Arc<[u32]>)>>>,
     /// The `module` files that import at the server level: `Elab.inServer` is set in their header-time options
     /// (`processHeaderCore`), or a program imports them at that level (`importModules (level := .server)`).
     server: crate::shared::Shared<rustc_hash::FxHashSet<u32>>,
@@ -1760,8 +1770,18 @@ impl Modules {
         modules
     }
 
+    /// Keep a cache specific to this import graph. A fork shares its
+    /// persistent map until it changes the graph.
+    fn edit_closures(&mut self) -> &mut ImportClosures {
+        if Arc::get_mut(&mut self.closures).is_none() {
+            let entries = self.closures.lock().unwrap().clone();
+            self.closures = Arc::new(Mutex::new(entries));
+        }
+        Arc::get_mut(&mut self.closures).unwrap().get_mut().unwrap()
+    }
+
     pub fn add_module(&mut self, name: Name, imports: &[(u32, bool, bool, bool)], is_module: bool) -> u32 {
-        std::rc::Rc::make_mut(&mut self.closures);
+        self.edit_closures();
         self.headers = Default::default();
         let m = self.imports.len() as u32;
         assert!(self.by_name.insert(name, m).is_none(), "a second module of one name");
@@ -1773,7 +1793,7 @@ impl Modules {
     /// A module standing in for module `m`, of its name, imports and kind, which every import of `m` names from here
     /// on: `m`'s constants and entries stay `m`'s, and no importer sees them. Its index is returned.
     pub fn stand_in(&mut self, m: u32) -> u32 {
-        std::rc::Rc::make_mut(&mut self.closures).get_mut().retain(|_, closure| !closure.contains(m));
+        self.edit_closures().retain(|_, closure| !closure.contains(m));
         self.headers = Default::default();
         let n = self.imports.len() as u32;
         let name = self.names[m as usize];
@@ -1829,7 +1849,7 @@ impl Modules {
                 if i.module == stand_in { i.module = ours; }
             }
         }
-        std::rc::Rc::make_mut(&mut self.closures).get_mut().retain(|_, closure| !closure.contains(stand_in));
+        self.edit_closures().retain(|_, closure| !closure.contains(stand_in));
         self.headers = Default::default();
         self.current = Some(ours);
         self.state_gen = next_module_id();
@@ -2086,14 +2106,14 @@ impl Modules {
     }
     /// The modules module `m`'s environment has, in the order Lean's import adds them and their entries
     /// (`importModulesCore`'s `header.modules`, `effective_imports`), `m` last.
-    pub fn header_modules(&self, m: u32) -> std::rc::Rc<[u32]> {
-        if let Some((last, order)) = &*self.headers.borrow() && *last == m {
+    pub fn header_modules(&self, m: u32) -> Arc<[u32]> {
+        if let Some((last, order)) = &*self.headers.lock().unwrap() && *last == m {
             return order.clone();
         }
         let mut order: Vec<u32> = self.effective_imports(m).iter().map(|e| e.module).collect();
         order.push(m);
-        let order: std::rc::Rc<[u32]> = order.into();
-        *self.headers.borrow_mut() = Some((m, order.clone()));
+        let order: Arc<[u32]> = order.into();
+        *self.headers.lock().unwrap() = Some((m, order.clone()));
         order
     }
     /// The modules of `v` in module `m`'s `header_modules` order, each with whether `v` sees its private part.
@@ -2341,9 +2361,9 @@ impl Modules {
         }
     }
     /// Number of cached import closures (diagnostic).
-    pub fn closures_len(&self) -> usize { self.closures.borrow().len() }
+    pub fn closures_len(&self) -> usize { self.closures.lock().unwrap().len() }
     /// Drop cached import closures (for example after startup planning).
-    pub fn clear_closures(&self) { self.closures.borrow_mut().clear(); }
+    pub fn clear_closures(&self) { self.closures.lock().unwrap().clear(); }
     /// Isolate deferred axiom-view materialization and closure cache in a forked lane to avoid CoW.
     pub fn layer_for_lane(&mut self) {
         self.axioms.layer_for_lane();
@@ -2358,7 +2378,7 @@ impl Modules {
     /// Like [`Modules::visible`], without retaining the result in `self.closures` (used during startup planning).
     pub fn visible_uncached(&self, m: u32) -> ModuleSet {
         let access = if self.is_module(m) { ImportAccess::All } else { ImportAccess::Legacy };
-        if let Some(s) = self.closures.borrow().get(&(m, access, true)) { return s.clone(); }
+        if let Some(s) = self.closures.lock().unwrap().get(&(m, access, true)) { return s.clone(); }
         self.compute_closure(m, access, true)
     }
     /// The modules `m`'s environment has: its whole import closure, which Lean's import loads whatever each import's
@@ -2369,9 +2389,9 @@ impl Modules {
     fn import_closure(&self, m: u32, level: ImportAccess, exported: bool) -> ModuleSet {
         const MAX_CLOSURES: usize = 256;
         let key = (m, level, exported);
-        if let Some(s) = self.closures.borrow().get(&key) { return s.clone(); }
+        if let Some(s) = self.closures.lock().unwrap().get(&key) { return s.clone(); }
         let s = self.compute_closure(m, level, exported);
-        let mut cache = self.closures.borrow_mut();
+        let mut cache = self.closures.lock().unwrap();
         if cache.len() >= MAX_CLOSURES { cache.clear(); }
         cache.insert(key, s.clone());
         s

@@ -9,7 +9,6 @@ use crate::modules::Exported;
 use crate::name::Name;
 use crate::record::{Record, RecordLayer};
 use crate::syntax::Syntax;
-use std::rc::Rc;
 
 /// The native realization memo a proof reads at its signature. Names and records are rebuilt in the worker store;
 /// no command-thread name index or `Rc` allocation crosses the thread boundary. Held realizations and owner-indexed
@@ -101,7 +100,7 @@ impl BranchRealizationMemo {
         e.command.unsafe_cliques.extend(self.unsafe_cliques.into_iter().map(at));
         e.replayed.extend(self.replayed.into_iter().map(at));
         e.command.proof_branches.extend(self.proof_branches.into_iter().map(|(key, made)|
-            (at(key), made.into_iter().map(at).collect::<Rc<[Name]>>())));
+            (at(key), made.into_iter().map(at).collect::<Arc<[Name]>>())));
         Ok(())
     }
 }

@@ -316,7 +316,7 @@ pub trait Core: 'static {
     /// views, until `exit_entries` brings the engine's back.
     fn enter_entries(&mut self, simp: &std::rc::Rc<[crate::record::Record]>, defeq_tags: &std::rc::Rc<[(bool, Name)]>,
         other: &[crate::record::Record],
-        instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
+        instances: Option<&std::sync::Arc<crate::info::InstanceViewChange>>,
         hints: Option<&crate::info::UnificationHintView>, reducibility: &[(Name, crate::info::Red)],
     ) -> EntriesSaved;
     /// Bring the engine's entries back, with the records the native run added since `enter_entries`.
@@ -803,7 +803,7 @@ pub struct ImportRoot {
 pub enum EntriesSaved {
     Full {
         entries: crate::meta::localinst::EntriesSnapshot,
-        hints: Option<std::rc::Rc<crate::meta::unification_hint::Overlay>>,
+        hints: Option<std::sync::Arc<crate::meta::unification_hint::Overlay>>,
         xcache: Option<crate::meta::xcache::XCache>,
     },
     SimpOnly,
@@ -1370,7 +1370,7 @@ impl Core for Meta {
     }
     fn enter_entries(&mut self, simp: &std::rc::Rc<[crate::record::Record]>, defeq_tags: &std::rc::Rc<[(bool, Name)]>,
         other: &[crate::record::Record],
-        instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
+        instances: Option<&std::sync::Arc<crate::info::InstanceViewChange>>,
         hints: Option<&crate::info::UnificationHintView>, reducibility: &[(Name, crate::info::Red)],
     ) -> EntriesSaved {
         if self.overlay_entries.is_empty() && self.entry_journals.is_empty()

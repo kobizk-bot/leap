@@ -116,7 +116,7 @@ pub enum OpenDecl {
 #[derive(Clone, Debug, Default)]
 pub struct Scope {
     pub ns: Name,
-    pub opens: std::rc::Rc<Vec<OpenDecl>>,
+    pub opens: std::sync::Arc<Vec<OpenDecl>>,
     pub univs: Vec<Name>,
     /// Unique section-variable names from Lean's `include` and `omit` commands.
     pub includes: Vec<Name>,
@@ -137,7 +137,7 @@ pub struct Scope {
     pub simp_depth: usize,
     pub(crate) red_scope: LocalEntries<crate::info::RedScopeEvent>,
     /// The module's `local` native macros (`syntax_cmds::native_macro`), by declaration order.
-    pub local_macros: LocalEntries<(u64, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
+    pub local_macros: LocalEntries<(u64, std::sync::Arc<syntax_cmds::native_macro::NativeMacro>)>,
     /// Default body exposure from an enclosing `@[expose] section`.
     pub expose: bool,
     /// An enclosing `meta section` (Lean's `Scope.isMeta`).
@@ -331,7 +331,7 @@ pub enum SynthKind {
 #[derive(Debug)]
 pub struct SavedTermContext {
     err_to_sorry: bool,
-    opens: std::rc::Rc<Vec<OpenDecl>>,
+    opens: std::sync::Arc<Vec<OpenDecl>>,
     scope_options: lean_meta::ScopeOptions,
     inherited_options: lean_meta::SavedOptions,
     reader: lean_meta::TermReader,
@@ -3094,8 +3094,8 @@ pub(in crate::elab) struct RealizationUndo {
 /// unit that a request replays into the caller's environment.
 #[derive(Clone)]
 pub(in crate::elab) struct Realization {
-    pub(in crate::elab) consts: std::rc::Rc<[Name]>,
-    records: std::rc::Rc<[RealizationRecord]>,
+    pub(in crate::elab) consts: std::sync::Arc<[Name]>,
+    records: std::sync::Arc<[RealizationRecord]>,
     /// Lean's realization result includes the snapshot task replayed with its constants.
     snapshot: Option<lean_rt::obj::Obj>,
 }
@@ -3146,7 +3146,7 @@ impl<C: Core> Elab<C> {
     /// memoized realizations its nested requests found: memoized for every later request, whichever branch makes it.
     pub(in crate::elab) fn memoize_realization(&mut self, key: Name, start: RealizationStart, snapshot: Option<lean_rt::obj::Obj>) {
         let mut seen = rustc_hash::FxHashSet::default();
-        let consts: std::rc::Rc<[Name]> = self.replayed.get(start.replayed..).unwrap_or_default().iter().copied()
+        let consts: std::sync::Arc<[Name]> = self.replayed.get(start.replayed..).unwrap_or_default().iter().copied()
             .chain(self.effects.consts.get(start.consts..).unwrap_or_default().iter().map(|c| c.name))
             .chain(self.aux_decls.get(start.aux_decls..).unwrap_or_default().iter().map(|d| d.name))
             .filter(|&n| seen.insert(n)).collect();
@@ -3253,7 +3253,7 @@ impl<C: Core> Elab<C> {
 
     /// The constants of the memoized realization that made `n`: the one keyed on `n`, or one that made it nested. None
     /// once a restore of the native environment took `n` back (`dropped_realized`): the next request realizes it again.
-    pub(in crate::elab) fn realization_of(&self, n: Name) -> Option<std::rc::Rc<[Name]>> {
+    pub(in crate::elab) fn realization_of(&self, n: Name) -> Option<std::sync::Arc<[Name]>> {
         if !self.command.realized_consts.contains(&n) || self.command.dropped_realized.contains(&n) || self.m.find(n).is_none() { return None; }
         if let Some(r) = self.command.realized_by.get(&n) && r.consts.contains(&n) { return Some(r.consts.clone()); }
         self.command.realized_by.values().find(|r| r.consts.contains(&n)).map(|r| r.consts.clone())

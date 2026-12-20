@@ -7,7 +7,6 @@ use crate::env::Store;
 use crate::info::{InstanceScopeAction, UnificationHintAction};
 use crate::name::Name;
 use crate::syntax::Syntax;
-use std::rc::Rc;
 
 enum BranchOpenDecl {
     Simple(u32, Vec<u32>),
@@ -49,7 +48,7 @@ enum BranchRedChange {
     Local(u32, crate::info::Red),
 }
 
-/// A scope whose local ext, simproc and macro registrations are absent. Lean Options are carried by `BranchScopeOptions`.
+/// A scope whose local ext, simproc and macro registrations are absent.
 /// The packet's names and syntax can be replayed against an independent worker store.
 pub(super) struct BranchNativeScope {
     terms: BranchTerms,
@@ -315,7 +314,7 @@ impl BranchNativeScope {
         let at = |i: u32| names[i as usize];
         Scope {
             ns: at(self.ns),
-            opens: Rc::new(
+            opens: Arc::new(
                 self.opens
                     .into_iter()
                     .map(|entry| match entry {
@@ -351,7 +350,7 @@ impl BranchNativeScope {
                                 closed,
                                 erased,
                                 restored,
-                            } => InstanceScopeAction::View(Rc::new(
+                            } => InstanceScopeAction::View(Arc::new(
                                 crate::info::InstanceViewChange {
                                     leaves: leaves
                                         .into_iter()
@@ -381,7 +380,7 @@ impl BranchNativeScope {
                         action: match action {
                             BranchHintAction::Open(n) => UnificationHintAction::Open(at(n)),
                             BranchHintAction::View { entries, active } => {
-                                UnificationHintAction::View(Rc::new(
+                                UnificationHintAction::View(Arc::new(
                                     crate::info::UnificationHintView {
                                         entries: entries
                                             .into_iter()
@@ -451,7 +450,7 @@ mod tests {
         let var = source.names.of("x");
         let mut scope = Scope {
             ns,
-            opens: Rc::new(vec![OpenDecl::Simple(opened, vec![var])]),
+            opens: Arc::new(vec![OpenDecl::Simple(opened, vec![var])]),
             univs: vec![source.names.of("u")],
             includes: vec![var],
             active: super::super::local_entries::LocalEntries::of_module(vec![opened]),

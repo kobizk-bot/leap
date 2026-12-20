@@ -1074,7 +1074,7 @@ impl<C: Core> Elab<C> {
                 let resolved = self.resolve_namespace_id(id)?;
                 self.lint_open_namespace(id, &resolved)?;
                 for ns in resolved {
-                    std::rc::Rc::make_mut(&mut self.command.scope.opens).push(OpenDecl::Simple(ns, Vec::new()));
+                    std::sync::Arc::make_mut(&mut self.command.scope.opens).push(OpenDecl::Simple(ns, Vec::new()));
                     self.scope_open(ns);
                 }
             }
@@ -1093,7 +1093,7 @@ impl<C: Core> Elab<C> {
             for id in o.arg(2).args() {
                 if let Some(x) = id.ident_name() {
                     let full = self.resolve_name_using_namespaces(&nss, id)?;
-                    std::rc::Rc::make_mut(&mut self.command.scope.opens).push(OpenDecl::Explicit(x, full));
+                    std::sync::Arc::make_mut(&mut self.command.scope.opens).push(OpenDecl::Explicit(x, full));
                 }
             }
         } else if k == self.k.open_hiding {
@@ -1107,7 +1107,7 @@ impl<C: Core> Elab<C> {
                 }
             }
             let hidden: Vec<Name> = o.arg(2).args().iter().filter_map(|i| i.ident_name()).collect();
-            std::rc::Rc::make_mut(&mut self.command.scope.opens).push(OpenDecl::Simple(ns, hidden));
+            std::sync::Arc::make_mut(&mut self.command.scope.opens).push(OpenDecl::Simple(ns, hidden));
             self.scope_open(ns);
         } else if k == self.k.open_renaming {
             let id = o.arg(0);
@@ -1118,7 +1118,7 @@ impl<C: Core> Elab<C> {
                     // `resolveId`: the declaration `ns ++ from`, or what it resolves to (an alias).
                     let to = item.arg(2).ident_name().unwrap_or(Name::ANON);
                     let full = self.resolve_name_using_namespaces(&[ns], &item.arg(0))?;
-                    std::rc::Rc::make_mut(&mut self.command.scope.opens).push(OpenDecl::Explicit(to, full));
+                    std::sync::Arc::make_mut(&mut self.command.scope.opens).push(OpenDecl::Explicit(to, full));
                 }
             }
         }

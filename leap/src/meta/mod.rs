@@ -1728,8 +1728,9 @@ pub struct Meta {
     /// scope's local instances, module views).
     pub(crate) entries_version: u64,
     /// The tables of the last environment checkpoint, with what they depend on.
-    checkpoint_tables: std::cell::RefCell<Option<(realize::TablesKey, std::rc::Rc<realize::Tables>)>>,
+    checkpoint_tables: std::cell::RefCell<Option<(realize::TablesKey, std::sync::Arc<realize::Tables>)>>,
     pub info: Info,
+    simp_entries: crate::info::SimpEntries,
     /// The version of the reducibility statuses (`Reducibility::version`) the reduction and instance caches hold
     /// results for.
     caches_red: u64,
@@ -1851,7 +1852,7 @@ pub struct Meta {
     pub active_ns: Vec<Name>,
     pub(crate) unification_hint_scope: crate::info::UnificationHintScopes,
     hint_index: unification_hint::Index,
-    pub(crate) hint_overlay: Option<Rc<unification_hint::Overlay>>,
+    pub(crate) hint_overlay: Option<std::sync::Arc<unification_hint::Overlay>>,
     /// `attribute [local instance]` constants, and erased instances.
     pub local_insts: Vec<(Name, crate::record::InstancePriority)>,
     pub local: localinst::LocalInsts,
@@ -2094,6 +2095,7 @@ impl Meta {
             env,
             caches_red,
             info,
+            simp_entries: Default::default(),
             fvars: vec![FVarDecl {
                 name: Name::ANON,
                 ty: Expr(0),

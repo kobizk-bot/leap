@@ -29,7 +29,7 @@ pub(super) struct Additions {
     defeq_records: Vec<crate::record::Record>,
     synth_records: Vec<crate::record::Record>,
     other_records: Vec<crate::record::Record>,
-    instances: Option<Rc<crate::info::InstanceViewChange>>,
+    instances: Option<std::sync::Arc<crate::info::InstanceViewChange>>,
     hints: Option<crate::info::UnificationHintView>,
     reducibility: Vec<(Name, Red)>,
 }
@@ -520,7 +520,7 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: Ref<'_>, checked: sup
         (simp_records, Rc::from(defeq_tags), other_records)
     };
     let instances = if has_instances {
-        super::instances::view_change(rt, env0.ref_handle(), env.ref_handle())?.map(Rc::new)
+        super::instances::view_change(rt, env0.ref_handle(), env.ref_handle())?.map(std::sync::Arc::new)
     } else {
         None
     };

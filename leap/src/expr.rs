@@ -9,6 +9,7 @@ use bytemuck::{Pod, Zeroable};
 use num_bigint::BigUint;
 use std::hash::BuildHasher;
 use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use crate::shared::WriterIndex;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, PartialOrd, Ord)]
@@ -549,7 +550,7 @@ type Chunks<T> = Arc<[OnceLock<Box<[OnceLock<T>]>>; CHUNK_SLOTS]>;
 /// Append-only fixed-address arena allowing `&self` appends without invalidating `&T` references to earlier elements.
 pub(crate) struct ChunkedArena<T, const BASE: usize = 64> {
     chunks: Chunks<T>,
-    len: std::cell::Cell<usize>,
+    len: AtomicUsize,
 }
 
 impl<T, const BASE: usize> Default for ChunkedArena<T, BASE> {
@@ -563,12 +564,12 @@ impl<T, const BASE: usize> ChunkedArena<T, BASE> {
         const { assert!(BASE.is_power_of_two()) };
         Self {
             chunks: Arc::new([const { OnceLock::new() }; CHUNK_SLOTS]),
-            len: std::cell::Cell::new(0),
+            len: AtomicUsize::new(0),
         }
     }
     #[inline]
     pub(crate) fn len(&self) -> usize {
-        self.len.get()
+        self.len.load(Ordering::Relaxed)
     }
     #[inline]
     fn chunk_pos(idx: usize) -> (usize, usize) {
@@ -578,19 +579,20 @@ impl<T, const BASE: usize> ChunkedArena<T, BASE> {
         (c, off)
     }
     pub(crate) fn push_shared(&self, val: T) -> usize {
-        let idx = self.len.get();
+        // Writers issue indices only after initializing the slot. The index
+        // is the publication token, with each OnceLock guarding the value.
+        let idx = self.len.fetch_add(1, Ordering::Relaxed);
         let (c, off) = Self::chunk_pos(idx);
         let chunk = self.chunks[c].get_or_init(|| {
             let cap = BASE << c;
             (0..cap).map(|_| OnceLock::new()).collect()
         });
         assert!(chunk[off].set(val).is_ok(), "arena slot already initialized");
-        self.len.set(idx + 1);
         idx
     }
     #[inline]
     pub(crate) fn get(&self, idx: usize) -> &T {
-        assert!(idx < self.len.get(), "persisted pool index out of bounds");
+        assert!(idx < self.len.load(Ordering::Relaxed), "persisted pool index out of bounds");
         Self::at(&self.chunks, idx)
     }
     #[inline]

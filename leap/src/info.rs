@@ -136,7 +136,7 @@ pub struct RedScopeEvent {
     pub change: RedScopeChange,
 }
 
-pub type RedScope = std::rc::Rc<Vec<RedScopeEvent>>;
+pub type RedScope = std::sync::Arc<Vec<RedScopeEvent>>;
 
 /// A persistent entry in `reducibilityExtraExt`.
 #[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
@@ -147,7 +147,7 @@ struct RedExtra {
 }
 
 /// Imported reducibility entries share one source index. A view retains its visible sources and local overrides.
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Reducibility {
     entries: SharedMap<Name, Option<Red>>,
     imported: RedIndex,
@@ -157,8 +157,6 @@ pub struct Reducibility {
     scope: RedScope,
     #[serde(skip)]
     overrides: SharedMap<Name, Red>,
-    #[serde(skip, default = "red_memo")]
-    memo: std::cell::OnceCell<Box<[std::cell::Cell<Option<(Name, Red)>>; 1024]>>,
     /// Equal versions are the same statuses: every change, and every copy read back, takes a version never used
     /// before, and a clone keeps it. What was computed from the statuses holds while the version is unchanged.
     #[serde(skip, default = "red_version")]
@@ -170,23 +168,11 @@ fn red_version() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
-fn red_memo() -> std::cell::OnceCell<Box<[std::cell::Cell<Option<(Name, Red)>>; 1024]>> {
-    std::cell::OnceCell::new()
-}
-
 impl Default for Reducibility {
     fn default() -> Self {
         Self { entries: SharedMap::default(), imported: RedIndex::default(), sources: Default::default(),
             extra: Default::default(), scope: Default::default(), overrides: SharedMap::default(),
-            memo: red_memo(), version: red_version() }
-    }
-}
-
-impl Clone for Reducibility {
-    fn clone(&self) -> Self {
-        Self { entries: self.entries.clone(), imported: self.imported.clone(), sources: self.sources.clone(),
-            extra: self.extra.clone(), scope: self.scope.clone(), overrides: self.overrides.clone(),
-            memo: red_memo(), version: self.version }
+            version: red_version() }
     }
 }
 
@@ -210,7 +196,6 @@ impl Reducibility {
             });
             if active && self.overrides.get(&name) != Some(&status) {
                 self.overrides.insert(name, status);
-                self.memo.take();
                 self.changed();
             }
             return;
@@ -220,7 +205,7 @@ impl Reducibility {
 
     /// Install the local state of `reducibilityExtraExt` in the current lexical scope.
     pub(crate) fn set_scope(&mut self, scope: &RedScope) -> bool {
-        if std::rc::Rc::ptr_eq(&self.scope, scope) {
+        if std::sync::Arc::ptr_eq(&self.scope, scope) {
             return false;
         }
         self.scope.clone_from(scope);
@@ -273,7 +258,6 @@ impl Reducibility {
             return false;
         }
         self.overrides = overrides;
-        self.memo.take();
         self.changed();
         true
     }
@@ -284,14 +268,20 @@ impl Reducibility {
     #[inline(always)]
     fn slot(n: Name) -> usize { (n.0.wrapping_mul(0x9e37_79b9) >> 22) as usize }
     fn lookup(&self, n: Name) -> Red {
-        let table = self.memo.get_or_init(|| vec![std::cell::Cell::new(None); 1024].into_boxed_slice().try_into().unwrap());
-        let memo = &table[Self::slot(n)];
-        if let Some((key, value)) = memo.get() && key == n { return value; }
+        // A single table per evaluator serves every immutable version, including
+        // old ones temporarily selected for a realization.
+        thread_local! {
+            static MEMO: [std::cell::Cell<Option<(u64, Name, Red)>>; 1024] =
+                const { [const { std::cell::Cell::new(None) }; 1024] };
+        }
+        let slot = Self::slot(n);
+        if let Some((version, key, value)) = MEMO.with(|table| table[slot].get())
+            && version == self.version && key == n { return value; }
         let value = if !self.overrides.is_empty() { self.overrides.get(&n) } else { None }
             .or_else(|| self.get(&n))
             .copied()
             .unwrap_or(Red::Semireducible);
-        memo.set(Some((n, value)));
+        MEMO.with(|table| table[slot].set(Some((self.version, n, value))));
         value
     }
     #[inline]
@@ -300,14 +290,12 @@ impl Reducibility {
         self.imported.lookup_visible(n, &self.sources)
     }
     pub fn insert(&mut self, n: Name, value: Red) -> Option<Red> {
-        if let Some(m) = self.memo.get() { m[Self::slot(n)].set(None); }
         let old = self.get(&n).copied();
         self.entries.insert(n, Some(value));
         if old != Some(value) { self.changed(); }
         old
     }
     pub fn remove(&mut self, n: &Name) -> Option<Red> {
-        if let Some(m) = self.memo.get() { m[Self::slot(*n)].set(None); }
         let old = self.get(n).copied();
         if self.imported.contains_key(n) { self.entries.insert(*n, None); }
         else { self.entries.remove(n); }
@@ -321,7 +309,6 @@ impl Reducibility {
         self.extra.clear();
         self.scope = Default::default();
         self.overrides.clear();
-        self.memo.take();
         self.changed();
     }
     fn import_source(&mut self, index: &RedIndex, source: u32) {
@@ -329,12 +316,10 @@ impl Reducibility {
         let word = source as usize / 64;
         if self.sources.len() <= word { self.sources.resize(word + 1, 0); }
         self.sources[word] |= 1 << (source % 64);
-        self.memo.take();
         self.changed();
     }
     fn set_imported(&mut self, index: RedIndex) {
         self.imported = index;
-        self.memo.take();
         self.changed();
     }
     fn from_flat(
@@ -350,7 +335,6 @@ impl Reducibility {
             extra,
             scope: Default::default(),
             overrides: Default::default(),
-            memo: red_memo(),
             version: red_version(),
         }
     }
@@ -361,7 +345,7 @@ pub struct InstEntry {
     pub name: Name,
     pub class: Name,
     pub prio: crate::record::InstancePriority,
-    pub synth_order: std::rc::Rc<Vec<u32>>,
+    pub synth_order: std::sync::Arc<Vec<u32>>,
     pub scope: Option<Name>,
     /// The module that added it ([`ALWAYS`] for none).
     pub module: u32,
@@ -372,14 +356,14 @@ pub struct InstEntry {
 pub(crate) struct InstanceView {
     id: u64,
     len: usize,
-    bits: std::rc::Rc<Vec<u64>>,
+    bits: std::sync::Arc<Vec<u64>>,
 }
 
 impl InstanceView {
     fn new(len: usize, bits: Vec<u64>) -> Self {
         static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Self { id, len, bits: std::rc::Rc::new(bits) }
+        Self { id, len, bits: std::sync::Arc::new(bits) }
     }
     fn contains(&self, index: u32) -> bool {
         let i = index as usize;
@@ -392,7 +376,7 @@ pub enum InstanceScopeAction {
     Open(Name),
     Local(Name, crate::record::InstancePriority),
     Erase(Name),
-    View(std::rc::Rc<InstanceViewChange>),
+    View(std::sync::Arc<InstanceViewChange>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -417,7 +401,7 @@ pub struct InstanceScopeEvent {
     pub action: InstanceScopeAction,
 }
 
-pub type InstanceScope = std::rc::Rc<Vec<InstanceScopeEvent>>;
+pub type InstanceScope = std::sync::Arc<Vec<InstanceScopeEvent>>;
 
 /// The module of entries every declaration sees (Lean's builtin ones).
 pub const ALWAYS: u32 = u32::MAX;
@@ -839,14 +823,17 @@ struct SimpEntry {
         InfoNameSet, InfoNameSet),
 }
 
-/// The entries [`Info::simp_entries`] keeps, and whether an entry is applying its records.
+/// The latest applications of simp records in one evaluator. Entries depend
+/// on names interned in its store and are separate from the shared sets.
 #[derive(Default)]
-struct SimpEntries {
-    entering: bool,
+pub(crate) struct SimpEntries {
     kept: Vec<SimpEntry>,
 }
 
-/// The entries [`Info::simp_entries`] keeps.
+impl SimpEntries {
+    pub(crate) fn clear(&mut self) { self.kept.clear(); }
+}
+
 const SIMP_ENTRIES: usize = 16;
 
 /// Saved simp-set and defeq-tag state for a lightweight calling-environment overlay.
@@ -1868,10 +1855,10 @@ pub struct UnificationHintScope {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UnificationHintAction {
     Open(Name),
-    View(std::rc::Rc<UnificationHintView>),
+    View(std::sync::Arc<UnificationHintView>),
 }
 
-pub type UnificationHintScopes = std::rc::Rc<Vec<UnificationHintScope>>;
+pub type UnificationHintScopes = std::sync::Arc<Vec<UnificationHintScope>>;
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct UnificationHints {
@@ -1933,13 +1920,6 @@ pub struct Info {
     /// them (`Meta::add_entry`), which [`Info::simp_set`] shows after the mapped sets.
     pub(crate) simp_data: crate::shared::Shared<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
     saved_simp: crate::shared::Shared<Vec<SavedSimpSet>>,
-    /// What the latest entries of Lean code's environment made of the module's simp sets ([`Info::entered_simp`]),
-    /// shared by the clones of this state. Native runs enter the same environment again and again (`overlay::enter`),
-    /// each time adding the same theorems to sets the saved entries share, which copies each set the entry adds to;
-    /// an entry adding the same theorems to the same sets takes the sets the first one made. The kept entries keep
-    /// the sets they made alive, and the module's own change to its sets drops them: they share the sets the entry
-    /// left alone, which the change would copy.
-    simp_entries: std::rc::Rc<std::cell::RefCell<SimpEntries>>,
     /// Simp entries added in the zygote while an asynchronous `simp-restage` helper child is writing `simp-N.bin`.
     pub(crate) simp_restage_delta: Option<Vec<SimpDelta>>,
     /// Unscoped instance entries added in the zygote while an asynchronous `inst-restage` helper child is writing `inst-N.bin`.
@@ -1971,7 +1951,7 @@ pub struct Info {
     /// The instances the current view sees.
     pub(crate) inst_view: InstanceView,
     /// Which of the first `inst_private.0` instances have a private name.
-    inst_private: (usize, std::rc::Rc<Vec<u64>>),
+    inst_private: (usize, std::sync::Arc<Vec<u64>>),
     /// Visible registrations in each namespace, in the order the import view added them.
     pub(crate) scoped_instances: SharedMap<Name, im::Vector<u32>>,
     /// Lean's `defaultInstanceExtension`: each class's default instances with their priorities and modules, in load
@@ -2482,7 +2462,7 @@ impl Info {
         let n = self.instances.len();
         let (known, private) = &mut self.inst_private;
         if *known < n {
-            let bits = std::rc::Rc::make_mut(private);
+            let bits = std::sync::Arc::make_mut(private);
             bits.resize(n.div_ceil(64), 0);
             for i in *known..n {
                 if names.is_private(self.instances.at(i).name) { bits[i / 64] |= 1 << (i % 64); }
@@ -2541,7 +2521,6 @@ impl Info {
             return Ok(0);
         }
         assert!(self.saved_simp.is_empty(), "restage_simp inside an open local simp scope");
-        self.forget_entered_simp();
         let stamp = self.simp_sets.stamp;
         let base = self.simp_sets.backing.is_some().then_some(&*self.simp_sets);
         SimpSets::save_merged(base, &self.simp_data, path, stamp)?;
@@ -2565,7 +2544,6 @@ impl Info {
     /// Start recording simp mutations arriving while a forked helper writes `simp-N.bin`.
     pub fn begin_async_restage_simp(&mut self) {
         assert!(self.saved_simp.is_empty(), "restage_simp inside an open local simp scope");
-        self.forget_entered_simp();
         self.simp_restage_delta = Some(Vec::new());
     }
 
@@ -2586,7 +2564,6 @@ impl Info {
     /// Map the finished `simp-N.bin` as `simp_sets`, clear `simp_data`, and replay any mutations that arrived meanwhile.
     pub fn finish_async_restage_simp(&mut self, path: &std::path::Path) {
         assert!(self.saved_simp.is_empty(), "finish_async_restage_simp inside an open local simp scope");
-        self.forget_entered_simp();
         let stamp = self.simp_sets.stamp;
         self.simp_sets = SimpSets::default().into();
         self.simp_data = Default::default();
@@ -2851,7 +2828,7 @@ impl Info {
         let n = self.instances.len();
         let (known, private) = &mut self.inst_private;
         if *known < n {
-            let bits = std::rc::Rc::make_mut(private);
+            let bits = std::sync::Arc::make_mut(private);
             bits.resize(n.div_ceil(64), 0);
             for i in *known..n {
                 if names.is_private(self.instances.at(i).name) { bits[i / 64] |= 1 << (i % 64); }
@@ -3078,7 +3055,7 @@ impl Info {
         let n = self.instances.len();
         let (known, private) = &mut self.inst_private;
         if *known < n {
-            let bits = std::rc::Rc::make_mut(private);
+            let bits = std::sync::Arc::make_mut(private);
             bits.resize(n.div_ceil(64), 0);
             for (i, e) in self.instances.iter().enumerate().skip(*known) {
                 if names.is_private(e.name) { bits[i / 64] |= 1 << (i % 64); }
@@ -3121,13 +3098,13 @@ mod tests {
         let (n, ns) = (Name(1), Name(2));
         red.insert(n, Red::Irreducible);
         let open = RedScopeEvent { after: 0, change: RedScopeChange::Open(ns) };
-        red.set_scope(&std::rc::Rc::new(vec![open.clone()]));
+        red.set_scope(&std::sync::Arc::new(vec![open.clone()]));
         assert_eq!(red.lookup(n), Red::Irreducible);
         red.add_extra(Some(ns), n, Red::Semireducible);
         assert_eq!(red.lookup(n), Red::Semireducible);
 
         let local = RedScopeEvent { after: 1, change: RedScopeChange::Local(n, Red::Reducible) };
-        let section = std::rc::Rc::new(vec![open, local]);
+        let section = std::sync::Arc::new(vec![open, local]);
         red.set_scope(&section);
         assert_eq!(red.lookup(n), Red::Reducible);
         red.insert(n, Red::ImplicitReducible);
@@ -3137,7 +3114,7 @@ mod tests {
         red.set_scope(&Default::default());
         assert_eq!(red.lookup(n), Red::ImplicitReducible);
         let open_again = RedScopeEvent { after: 2, change: RedScopeChange::Open(ns) };
-        red.set_scope(&std::rc::Rc::new(vec![open_again]));
+        red.set_scope(&std::sync::Arc::new(vec![open_again]));
         assert_eq!(red.lookup(n), Red::Semireducible);
         red.set_scope(&Default::default());
         assert_eq!(red.lookup(n), Red::ImplicitReducible);

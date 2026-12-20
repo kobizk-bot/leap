@@ -6,7 +6,7 @@ use crate::meta::Ex;
 use std::rc::Rc;
 
 enum Handler {
-    Module(Rc<NativeMacro>),
+    Module(std::sync::Arc<NativeMacro>),
     Macro(u32, bool),
     /// A tactic elaborator: its function, whether Lean's own, whether builtin.
     Tactic(u32, bool, bool),

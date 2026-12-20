@@ -54,7 +54,7 @@ pub struct CommandState {
     pub(super) realized_by: PersistentMap<Name, Realization>,
     /// The constants each theorem elaborated on a branch of its own added there, in the order the module has them,
     /// itself among them: the theorem's nested constants in Lean's `Environment.asyncConstsMap`.
-    pub proof_branches: PersistentMap<Name, std::rc::Rc<[Name]>>,
+    pub proof_branches: PersistentMap<Name, std::sync::Arc<[Name]>>,
     /// The constants of `realized_by`: the module's, whichever Lean environment branch realized them, as Lean
     /// memoizes a realization for every branch.
     pub(super) realized_consts: PersistentSet<Name>,
@@ -69,15 +69,15 @@ pub struct CommandState {
     /// Lean's `defHeightOverrideExt`: the heights `getMaxHeight` takes for the structural `_f` helpers, abbreviations.
     pub height_overrides: PersistentMap<Name, u32>,
     /// The module's global and scoped (with their namespace) native macros, by declaration order.
-    pub(super) module_macros: LocalEntries<(u64, Option<Name>, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
+    pub(super) module_macros: LocalEntries<(u64, Option<Name>, std::sync::Arc<syntax_cmds::native_macro::NativeMacro>)>,
     /// The declaration order of the module's native macros.
     pub(super) macro_seq: u64,
     /// The structural and well-founded recursive definitions the file made (Lean's `Structural.eqnInfoExt` and
     /// `WF.eqnInfoExt`), under each function of their clique.
-    pub(super) rec_eqn_infos: PersistentMap<Name, std::rc::Rc<predef::fun_ind::RecEqnInfo>>,
+    pub(super) rec_eqn_infos: PersistentMap<Name, std::sync::Arc<predef::fun_ind::RecEqnInfo>>,
     /// The fixpoint information of the functions defined by `partial_fixpoint` and its lattice variants
     /// (`PartialFixpoint.eqnInfoExt`).
-    pub(super) pf_eqn_infos: PersistentMap<Name, std::rc::Rc<predef::partial_fixpoint::EqnInfo>>,
+    pub(super) pf_eqn_infos: PersistentMap<Name, std::sync::Arc<predef::partial_fixpoint::EqnInfo>>,
     /// The argument correspondences of native functional principles.
     pub(super) fun_ind_infos: PersistentMap<Name, predef::fun_ind::FunIndInfo>,
     /// The constants `addAndCompileUnsafe` added (`_unsafe_rec` cliques and `unsafe` definitions), which have no

@@ -526,7 +526,7 @@ pub(crate) trait GlobalNames {
     /// does not see private names.
     fn private_modules(&self) -> Vec<Name>;
     /// The `open` declarations, oldest first.
-    fn open_decls(&self) -> std::rc::Rc<Vec<OpenDecl>>;
+    fn open_decls(&self) -> std::sync::Arc<Vec<OpenDecl>>;
 }
 
 impl<C: Core> GlobalNames for Elab<C> {
@@ -555,7 +555,7 @@ impl<C: Core> GlobalNames for Elab<C> {
         }
         ms
     }
-    fn open_decls(&self) -> std::rc::Rc<Vec<OpenDecl>> {
+    fn open_decls(&self) -> std::sync::Arc<Vec<OpenDecl>> {
         self.command.scope.opens.clone()
     }
 }
@@ -569,7 +569,7 @@ pub(crate) struct EnvNames<'a> {
     pub env: &'a crate::env::Env,
     pub info: Option<&'a crate::info::Info>,
     pub private_modules: Vec<Name>,
-    pub opens: std::rc::Rc<Vec<OpenDecl>>,
+    pub opens: std::sync::Arc<Vec<OpenDecl>>,
 }
 
 impl GlobalNames for EnvNames<'_> {
@@ -591,7 +591,7 @@ impl GlobalNames for EnvNames<'_> {
     fn private_modules(&self) -> Vec<Name> {
         self.private_modules.clone()
     }
-    fn open_decls(&self) -> std::rc::Rc<Vec<OpenDecl>> {
+    fn open_decls(&self) -> std::sync::Arc<Vec<OpenDecl>> {
         self.opens.clone()
     }
 }

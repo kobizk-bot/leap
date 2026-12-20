@@ -664,7 +664,7 @@ impl<C: Core> Elab<C> {
     /// A native macro the module declared (`native_macro`), in force as `kind` says.
     fn add_native_macro(&mut self, kind: Kind, m: super::native_macro::NativeMacro) {
         self.command.macro_seq += 1;
-        let m = std::rc::Rc::new(m);
+        let m = std::sync::Arc::new(m);
         match kind {
             Kind::Local => self.command.scope.local_macros.push((self.command.macro_seq, m), self.m.local_entry_layer()),
             Kind::Scoped(ns) => self.command.module_macros.push((self.command.macro_seq, Some(ns), m), self.m.local_entry_layer()),
@@ -672,7 +672,7 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    pub(in crate::elab) fn module_macros_for(&self, k: Name) -> Vec<std::rc::Rc<super::native_macro::NativeMacro>> {
+    pub(in crate::elab) fn module_macros_for(&self, k: Name) -> Vec<std::sync::Arc<super::native_macro::NativeMacro>> {
         let mut ms: Vec<_> = self.command.scope.local_macros.iter().filter(|(_, m)| m.kind == k).cloned().collect();
         let active = &self.command.scope.active;
         ms.extend(self.command.module_macros.iter().filter(|(_, ns, m)| m.kind == k && ns.is_none_or(|ns| active.contains(&ns))).map(|(s, _, m)| (*s, m.clone())));

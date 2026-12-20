@@ -88,8 +88,8 @@ pub struct Environment {
     exporting: bool,
     revision: usize,
     constants: usize,
-    xcache: super::xcache::XCache,
-    xcands: super::xcands::XCands,
+    registrations: super::xcache::Registrations,
+    parameters: crate::shared::Shared<Vec<u32>>,
     local: super::localinst::LocalInsts,
     info: Info,
     modules: Option<crate::modules::Modules>,
@@ -107,7 +107,7 @@ pub struct Environment {
     opts: Opts,
     active: Vec<Name>,
     unification_hint_scope: UnificationHintScopes,
-    hint_overlay: Option<std::rc::Rc<super::unification_hint::Overlay>>,
+    hint_overlay: Option<std::sync::Arc<super::unification_hint::Overlay>>,
     local_instances: Vec<(Name, crate::record::InstancePriority)>,
     erased: Vec<Name>,
 }
@@ -119,10 +119,10 @@ pub struct Checkpoint {
     revision: usize,
     generation: u64,
     entries_version: u64,
-    tables: std::rc::Rc<Tables>,
+    tables: std::sync::Arc<Tables>,
     active: Vec<Name>,
     unification_hint_scope: UnificationHintScopes,
-    hint_overlay: Option<std::rc::Rc<super::unification_hint::Overlay>>,
+    hint_overlay: Option<std::sync::Arc<super::unification_hint::Overlay>>,
     instances: Vec<(Name, crate::record::InstancePriority)>,
     erased: Vec<Name>,
     pending: crate::shared::Shared<Vec<Name>>,
@@ -149,8 +149,8 @@ pub(super) struct Tables {
     structural: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::StructuralEqnInfo>>,
     trie: super::discr::InstTrie,
     local: super::localinst::LocalInsts,
-    xcache: super::xcache::XCache,
-    xcands: super::xcands::XCands,
+    registrations: super::xcache::Registrations,
+    parameters: crate::shared::Shared<Vec<u32>>,
 }
 
 /// What the tables depend on: the constants' branch, the metadata generation, the exporting view, the entries
@@ -210,10 +210,10 @@ impl Meta {
         let tables = match &*memo {
             Some((k, tables)) if *k == key => tables.clone(),
             _ => {
-                let tables = std::rc::Rc::new(Tables {
+                let tables = std::sync::Arc::new(Tables {
                     info: self.info.clone(), modules: self.modules.clone(), wf: self.env.tables.wf.clone(),
                     structural: self.env.tables.structural.clone(), trie: self.inst_trie.clone(), local: self.local.environment(),
-                    xcache: self.xcache.environment(), xcands: self.xcands.environment(self.info.instances.len()),
+                    registrations: self.xcache.registrations(), parameters: self.xcands.parameters(self.info.instances.len()),
                 });
                 *memo = Some((key, tables.clone()));
                 tables
@@ -286,7 +286,7 @@ impl Meta {
             && self.info.red.version() == saved.tables.info.red.version()
             && self.info.unification_hints.version() == saved.tables.info.unification_hints.version()
             && self.unification_hint_scope == saved.unification_hint_scope
-            && self.hint_overlay.as_ref().map(std::rc::Rc::as_ptr) == saved.hint_overlay.as_ref().map(std::rc::Rc::as_ptr);
+            && self.hint_overlay.as_ref().map(std::sync::Arc::as_ptr) == saved.hint_overlay.as_ref().map(std::sync::Arc::as_ptr);
         self.env.select(saved.revision);
         self.exporting = saved.exporting;
         self.env.tables.wf = saved.tables.wf.clone();
@@ -298,12 +298,12 @@ impl Meta {
         self.local = saved.tables.local.environment();
         if keep_xcache {
             self.xcache.keep_older_than(self.env.len());
-            self.xcache.keep_stored_by(saved.tables.xcache.stored);
+            self.xcache.keep_stored_by(saved.tables.registrations.stored);
         } else {
-            self.xcache = saved.tables.xcache.environment();
+            self.xcache = saved.tables.registrations.cache();
         }
         self.xcache.red_version = self.info.red.version();
-        self.xcands = saved.tables.xcands.environment(self.info.instances.len());
+        self.xcands = super::xcands::XCands::with_parameters(saved.tables.parameters.clone());
         self.active_ns = saved.active.clone();
         self.unification_hint_scope.clone_from(&saved.unification_hint_scope);
         self.hint_overlay.clone_from(&saved.hint_overlay);
@@ -355,7 +355,7 @@ impl Meta {
         } else {
             (self.inst_trie.clone(), self.local.environment())
         };
-        let xcands = self.xcands.environment(info.instances.len());
+        let parameters = self.xcands.parameters(info.instances.len());
         // The environment after import has the constant index as the imports left it.
         let (revision, constants) = match self.import_revision {
             Some(after_import) if imported => after_import,
@@ -364,7 +364,7 @@ impl Meta {
         Environment {
             exporting: self.exporting, revision, constants,
             visible_constants: self.visible_constants.clone(),
-            xcache: self.xcache.environment(), xcands, local, info, modules: self.modules.clone(),
+            registrations: self.xcache.registrations(), parameters, local, info, modules: self.modules.clone(),
             wf: self.env.tables.wf.clone(), structural: self.env.tables.structural.clone(), rank: self.import_rank.clone(), trie, visible, loaded,
             hidden: if imported { Vec::new() } else { self.hidden_names().collect() },
             hidden_instances: if imported { Default::default() } else { self.hidden_instances.clone() },
@@ -395,14 +395,14 @@ impl Meta {
         let mut local = super::localinst::LocalInsts::imported(&info);
         local.base = info.instances.len();
         let trie = info.inst_trie.clone();
-        let xcands = self.xcands.environment(info.instances.len());
+        let parameters = self.xcands.parameters(info.instances.len());
         // The constants Lean code adds to the environment are the root's, which its view sees.
         let mut root_modules = modules.clone();
         root_modules.current = Some(r);
         Environment {
             exporting: false, revision: self.env.revision(), constants: self.env.len(),
             visible_constants: Some(visible.clone()),
-            xcache: self.xcache.environment(), xcands, local, info, modules: Some(root_modules),
+            registrations: self.xcache.registrations(), parameters, local, info, modules: Some(root_modules),
             wf: self.env.tables.wf.clone(), structural: self.env.tables.structural.clone(), rank, trie,
             visible: Some(visible), loaded: Some(loaded),
             hidden: Vec::new(), hidden_instances: Default::default(), import_all_modules,
@@ -467,8 +467,8 @@ impl Meta {
         inner.hb.remainder = self.hb.remainder;
         inner.hb.core_init = lean_rt::obj::heartbeats();
         inner.environment_limit = env.constants;
-        inner.xcache = env.xcache.environment();
-        inner.xcands = env.xcands.environment(env.info.instances.len());
+        inner.xcache = env.registrations.cache();
+        inner.xcands = super::xcands::XCands::with_parameters(env.parameters.clone());
         inner.local = env.local.environment();
         inner
     }
@@ -544,13 +544,13 @@ mod tests {
         let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
         let a = m.environment_checkpoint();
         let b = m.environment_checkpoint();
-        assert!(std::rc::Rc::ptr_eq(&a.tables, &b.tables));
+        assert!(std::sync::Arc::ptr_eq(&a.tables, &b.tables));
         m.entries_changed();
         let c = m.environment_checkpoint();
-        assert!(!std::rc::Rc::ptr_eq(&b.tables, &c.tables));
+        assert!(!std::sync::Arc::ptr_eq(&b.tables, &c.tables));
         crate::core::Core::info_mut(&mut m);
         let d = m.environment_checkpoint();
-        assert!(!std::rc::Rc::ptr_eq(&c.tables, &d.tables));
+        assert!(!std::sync::Arc::ptr_eq(&c.tables, &d.tables));
     }
 
     #[test]

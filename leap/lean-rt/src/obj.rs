@@ -1136,6 +1136,12 @@ impl<T> PublishedObj<T> {
         Ok(Self { obj: Some(object), transit_pid: None })
     }
 
+    /// Take a runtime-local reference to a published immutable root.
+    pub fn acquire(&self) -> Obj<T> {
+        assert!(self.transit_pid.is_none(), "a pending task handoff has a single receiver");
+        self.obj.as_ref().expect("published object").clone()
+    }
+
     pub fn into_obj(mut self) -> Obj<T> { self.obj.take().expect("published object") }
 }
 
