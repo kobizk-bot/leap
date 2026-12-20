@@ -1110,9 +1110,8 @@ pub(super) mod tests {
     /// A producer cache with what a build derived from a two-module set (one toolchain module): its kernel image and its
     /// snapshot, sealed under their names, and a startup cache, which stays. The set as a consumer reconstructs it.
     fn derived_fixture(from: &Path) -> VerifiedSet {
-        let modules = vec![("Init".to_string(), [1u8; 32], [0x11u8; 32]), ("B".to_string(), [2u8; 32], [0x22u8; 32])];
-        let key = super::super::deps::DependencySet::key_of(modules.iter().map(|(_, a, _)| a));
-        let set = VerifiedSet { key, toolchain: 1, toolchain_artifacts: super::super::deps::DependencySet::key_of(&[[1u8; 32]]), modules };
+        let set = fixture_set();
+        let key = set.key;
         let image = from.join("snapshots").join(super::super::cache::KernelImageKeys::dependencies().key(&key));
         std::fs::create_dir_all(&image).unwrap();
         std::fs::write(image.join("kernel.image"), b"an image").unwrap();
@@ -1126,6 +1125,13 @@ pub(super) mod tests {
         std::fs::create_dir_all(from.join("startup/abc")).unwrap();
         std::fs::write(from.join("startup/abc/olean-entries.bin"), b"entries").unwrap();
         set
+    }
+
+    /// The set of [`derived_fixture`], as a consumer reconstructs it.
+    fn fixture_set() -> VerifiedSet {
+        let modules = vec![("Init".to_string(), [1u8; 32], [0x11u8; 32]), ("B".to_string(), [2u8; 32], [0x22u8; 32])];
+        let key = super::super::deps::DependencySet::key_of(modules.iter().map(|(_, a, _)| a));
+        VerifiedSet { key, toolchain: 1, toolchain_artifacts: super::super::deps::DependencySet::key_of(&[[1u8; 32]]), modules }
     }
 
     /// The set of `set`'s modules but another's artifacts.
@@ -1165,17 +1171,17 @@ pub(super) mod tests {
         assert!(derived_missing(&key, &other));
         // The named set: both, and had.
         let to = root.join("to");
-        assert!(get_with(&server, &key, &to, Some(&modules), |_| Ok(derived_fixture(&root.join("again"))), || {}).is_ok());
+        assert!(get_with(&server, &key, &to, Some(&modules), |_| Ok(fixture_set()), || {}).is_ok());
         assert!(installed(&to, &image_name) && installed(&to, &snapshot_name));
         assert!(!derived_missing(&key, &to));
         assert!(!to.join("startup").exists());
         // A workspace of other modules: the image alone, and not had, for a workspace of the set's.
         let fewer = root.join("fewer");
-        assert!(get_with(&server, &key, &fewer, Some(&[]), |_| Ok(derived_fixture(&root.join("again"))), || {}).is_ok());
+        assert!(get_with(&server, &key, &fewer, Some(&[]), |_| Ok(fixture_set()), || {}).is_ok());
         assert!(installed(&fewer, &image_name) && !installed(&fewer, &snapshot_name));
         assert!(derived_missing(&key, &fewer));
         // An image whose sections replay a module's other section: refused.
-        let mut wrong = derived_fixture(&root.join("again"));
+        let mut wrong = fixture_set();
         wrong.modules[1].2 = [0x33; 32];
         let refused = root.join("refused");
         assert!(get_with(&server, &key, &refused, Some(&modules), |_| Ok(wrong), || {}).is_err());
@@ -1254,7 +1260,7 @@ pub(super) mod tests {
         let server = serve(out.clone());
         let cache = root.join("cache");
         let modules = ["B".to_string()];
-        let fixture = || Ok(derived_fixture(&root.join("again")));
+        let fixture = || Ok(fixture_set());
         // As a package another depends on: nothing derived.
         assert!(matches!(get_with(&server, &key, &cache, None, |_| fixture(), || {}), Ok(Got::Unpacked { .. })));
         assert!(derived_missing(&key, &cache));
