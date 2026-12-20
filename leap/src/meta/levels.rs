@@ -56,7 +56,7 @@ impl Meta {
     fn check_lmvar_declared(&self, m: u32) -> R<()> {
         if self.lmvars[m as usize].depth == u32::MAX {
             let name = self.lmvars[m as usize].order.lean_name;
-            let disp = if name.is_anon() { format!("_u.{m}") } else { self.st.names.display(name) };
+            let disp = if name.is_anon() { format!("_leap_lmvar.{m}") } else { self.st.names.display(name) };
             return super::err(format!("unknown universe metavariable `?{disp}`"));
         }
         Ok(())

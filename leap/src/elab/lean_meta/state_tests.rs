@@ -1517,13 +1517,36 @@ fn reused_floor_watermark_blocks_earlier_held_sibling() {
             // Inside the callback, Lean passes `sib` (from `held`, `sib.seq > floor.seq` but `< watermark`).
             // It MUST NOT restore `sib` from `held` (which would wipe `hidden_id := type0`)!
             sync_to(rt, sib.borrow()).unwrap();
+            assert!(rt.host.sync.versions.last().unwrap().clamped, "pre-call held sibling must be clamped");
             assert_eq!(rt.elab().m.assignment(hidden_id), Some(type0), "watermark must block pre-call held sibling");
             assert_eq!(rt.elab().m.assignment(m0_id), Some(prop), "sib's assignment must still be reconciled");
+            // Restoring back to `cb_ctx` releases the clamped sibling without colliding with the original entry in `held`.
+            sync_to(rt, cb_ctx.borrow()).unwrap();
+            assert!(rt.host.sync.held.contains_key(&sib.borrow().addr()));
 
             run_callback_left(rt, 20, ckpt, true);
             drop((cb_ctx, sib, v0, m0_name));
             drop(run_left(rt, 20));
             rt.elab().m.exit_depth_scope(scope);
+            rt.host.sync.end_declaration();
+            rt.host.hs.end_declaration();
+
+            // Floor at index 0 (`initial(rt, &[])`) with an earlier held sibling must also clamp and never collide in `held`.
+            let v_zero = initial(rt, &[]).unwrap();
+            let sib0 = with_depth(v_zero.clone(), 1, 1);
+            sync_to(rt, sib0.borrow()).unwrap();
+            sync_to(rt, v_zero.borrow()).unwrap();
+            assert!(rt.host.sync.held.contains_key(&sib0.borrow().addr()));
+            run_entered(rt, 22);
+            let (cb0, ckpt0) = run_callback_context(rt, 22, &[]).unwrap();
+            assert_eq!(rt.host.sync.floor().0, 0, "call floor sits at index 0");
+            sync_to(rt, sib0.borrow()).unwrap();
+            assert!(rt.host.sync.versions.last().unwrap().clamped, "pre-call held sibling over floor 0 must be clamped");
+            sync_to(rt, cb0.borrow()).unwrap();
+            assert!(rt.host.sync.held.contains_key(&sib0.borrow().addr()));
+            run_callback_left(rt, 22, ckpt0, true);
+            drop((cb0, sib0, v_zero));
+            drop(run_left(rt, 22));
             rt.host.sync.end_declaration();
             rt.host.hs.end_declaration();
         });

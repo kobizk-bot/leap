@@ -809,7 +809,7 @@ impl<C: Core> Sync<C> {
 
     /// Leave the versions after the first `n`: those Lean code still holds stay restorable.
     fn release_above(&mut self, n: usize) {
-        debug_assert!(self.floors.last().is_none_or(|f| n > f.index), "cannot release an active call floor");
+        assert!(self.floors.last().is_none_or(|f| n > f.index), "cannot release an active call floor");
         self.scanned_revision = None;
         for v in self.versions.drain(n..) {
             if !v.clamped && v.obj.as_ref().is_some_and(|o| held(o.borrow().erase())) {
@@ -930,7 +930,7 @@ impl<C: Core> Sync<C> {
     /// Forget everything of the declaration.
     pub fn end_declaration(&mut self) {
         debug_assert!(self.runs.is_empty(), "a native simp run's callback context outlives its run");
-        debug_assert!(self.floors.is_empty(), "an active callback floor outlives its declaration");
+        assert!(self.floors.is_empty(), "an active callback floor outlives its declaration");
         self.expr_indices = Default::default();
         self.level_indices = Default::default();
         self.scanned_revision = None;
@@ -1843,7 +1843,7 @@ fn chain_entry<C: Core>(rt: &Rt<MetaHost<C>>, top: Version<C::Point>) -> Option<
 /// other versions, as a frame of their own would drop them.
 pub(super) fn stash_callback<C: Core>(rt: &mut Rt<MetaHost<C>>, caller: FrameVersions<C::Point>) {
     let sync = &mut rt.host.sync;
-    debug_assert!(sync.floors.is_empty(), "a callback floor outlives its callback frame");
+    assert!(sync.floors.is_empty(), "a callback floor outlives its callback frame");
     let mut versions = std::mem::take(&mut sync.versions);
     sync.held.clear();
     sync.level_extensions.clear();
@@ -2474,7 +2474,7 @@ pub fn restore_version<C: Core>(rt: &mut Rt<MetaHost<C>>, i: usize) {
 /// Return to the frame's base as its Lean code ends, dropping the other versions.
 pub fn restore_base<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     let sync = &mut rt.host.sync;
-    debug_assert!(sync.floors.is_empty(), "cannot restore frame base while a callback floor is active");
+    assert!(sync.floors.is_empty(), "cannot restore frame base while a callback floor is active");
     sync.base_floor = 0;
     sync.base_watermark = 0;
     sync.versions.truncate(1);
@@ -2487,7 +2487,7 @@ pub fn restore_base<C: Core>(rt: &mut Rt<MetaHost<C>>) {
 fn restore_held<C: Core>(rt: &mut Rt<MetaHost<C>>, v: Version<C::Point>) {
     let sync = &mut rt.host.sync;
     let keep = sync.versions.partition_point(|w| w.seq < v.seq);
-    debug_assert!(sync.floors.last().is_none_or(|f| keep > f.index), "held restore cannot go below an active call floor");
+    assert!(sync.floors.last().is_none_or(|f| keep > f.index), "held restore cannot go below an active call floor");
     sync.release_above(keep);
     sync.versions.push(v);
     let i = sync.versions.len() - 1;
@@ -2854,10 +2854,9 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
         with_postponed(rt, |rt| restore_held(rt, v));
         return Ok(());
     }
-    let clamped = floor > 0 && (
+    let clamped =
         rt.host.sync.versions[..floor].iter().any(|v| v.obj.as_ref().is_some_and(|o| o.borrow().addr() == addr))
-        || rt.host.sync.held.contains_key(&addr)
-    );
+        || rt.host.sync.held.contains_key(&addr);
     let (i, independent, added, removed) = match base_of(rt, mc, top, floor, watermark)? {
         Base::Extend(i, added) => (i, false, added, Removed::default()),
         Base::Independent(added) => (0, true, added, Removed::default()),
@@ -3468,9 +3467,8 @@ pub(super) fn record_compression<C: Core>(
                 updated_e.insert(j);
                 if rt.elab().m.assignment(j).is_some() {
                     let ctx = rt.elab().m.mdecl(j).lctx;
-                    if let Ok(x) = to_expr_in(rt, ctx, new_val.borrow().erase())
-                        && rt.elab().m.assignment(j) != Some(x)
-                    {
+                    let x = to_expr_in(rt, ctx, new_val.borrow().erase())?;
+                    if rt.elab().m.assignment(j) != Some(x) {
                         rt.elab().m.reassign_pub(j, x);
                     }
                 }
@@ -3487,9 +3485,8 @@ pub(super) fn record_compression<C: Core>(
             if let Some(&j) = rt.host.hs.lmvar_bindings().get(&NameRef(id.borrow())) {
                 updated_l.insert(j);
                 if rt.elab().m.lassignment(j).is_some() {
-                    if let Ok(lv) = super::handles::to_level(&mut rt.host, new_lvl.borrow().erase())
-                        && rt.elab().m.lassignment(j) != Some(lv)
-                    {
+                    let lv = super::handles::to_level(&mut rt.host, new_lvl.borrow().erase())?;
+                    if rt.elab().m.lassignment(j) != Some(lv) {
                         rt.elab().m.lreassign_pub(j, lv);
                     }
                 }
