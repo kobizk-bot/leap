@@ -4373,66 +4373,48 @@ fn package_root(file: &str, module_name: &str) -> Option<std::path::PathBuf> {
     (norm != root).then_some(root)
 }
 
-/// A diagnostic command may change a global `IO.Ref` before a later
-/// command reads it. The initialized declaration and its field identify
-/// the cell in this runtime. Its original data remains local.
+/// The first value of each changed cell belongs to the runtime that
+/// will restore it. It may contain tasks from earlier commands.
 struct SavedInitRef {
-    function: u32,
-    field: Option<usize>,
-    original: lean_rt::obj::PublishedObj,
+    cell: Obj,
+    original: Obj,
 }
 
-impl SavedInitRef {
-    fn restore<C: Core>(self, rt: &mut Rt<MetaHost<C>>, addr: usize) -> Option<()> {
-        if !rt.has_value(self.function) { return None; }
-        let holder = rt.call_objs(self.function, Vec::new()).ok()?;
-        let cell = match self.field {
-            None => holder.borrow(),
-            Some(i) => holder.borrow().field(i),
-        };
-        if cell.addr() != addr || cell.as_any_ref().is_none() { return None; }
-        lean_rt::prims::sys::swap_ref(rt, cell, self.original.into_obj()).ok()?;
-        Some(())
-    }
-}
-
-/// What a module's elaboration did with its `fileName` so far ([`FileNameVerdict`]).
 #[derive(Default)]
-pub(crate) struct FileNameLog {
-    /// Each diagnostic observation contributes its command number and
-    /// digest to the prefix. The owner folds them in command order.
-    entries: Vec<(usize, [u8; 32])>,
-    /// Whether it was observed otherwise.
-    full: bool,
-    /// The first value of each changed cell, restored at the module boundary.
-    changed: rustc_hash::FxHashMap<usize, (usize, SavedInitRef)>,
+struct FileNameLog {
+    observations: FileNameObservations,
+    changed: rustc_hash::FxHashMap<usize, SavedInitRef>,
 }
 
 impl FileNameLog {
+    fn remember(&mut self, saved: SavedInitRef) {
+        self.changed.entry(saved.cell.borrow().addr()).or_insert(saved);
+    }
+
+    /// The owner can verify a reader's diagnostics, but cannot undo
+    /// changes to the reader's initialized cells.
+    fn reader_observations(mut self) -> FileNameObservations {
+        self.observations.full |= !self.changed.is_empty();
+        self.observations
+    }
+}
+
+/// Only the command indices, digests and verdict cross runtimes.
+#[derive(Default)]
+struct FileNameObservations {
+    entries: Vec<(usize, [u8; 32])>,
+    full: bool,
+}
+
+impl FileNameObservations {
     fn accepts(&self, index: usize) -> bool {
         !self.full && self.entries.last().is_none_or(|(last, _)| *last <= index)
     }
 
     fn extend(&mut self, other: Self) {
-        // If a later observation on the owner overtook this command, or
-        // the reader modified its own initialized cells, a prefix cannot
-        // attest to the observed order of effects.
-        self.full |= other.full || !other.changed.is_empty()
-            || other.entries.first().is_some_and(|(first, _)| !self.accepts(*first));
+        // An observation that overtook an earlier one cannot attest to a prefix.
+        self.full |= other.full || other.entries.first().is_some_and(|(first, _)| !self.accepts(*first));
         self.entries.extend(other.entries);
-        // A reader's initialized references are separate objects. Their
-        // addresses and saved contents cannot restore an owner's cell.
-    }
-
-    /// Replies can follow later observations on the owner. Restore the
-    /// value before the first command which modified this cell.
-    fn remember(&mut self, addr: usize, index: usize, saved: SavedInitRef) {
-        use std::collections::hash_map::Entry;
-        match self.changed.entry(addr) {
-            Entry::Vacant(slot) => { slot.insert((index, saved)); }
-            Entry::Occupied(mut slot) if index < slot.get().0 => { slot.insert((index, saved)); }
-            Entry::Occupied(_) => {}
-        }
     }
 
     fn verdict(self, observed: bool) -> FileNameVerdict {
@@ -4449,22 +4431,16 @@ impl FileNameLog {
 
 #[test]
 fn a_reader_observation_with_cell_writes_cannot_restore_owner_cells() {
-    let saved = |n| SavedInitRef {
-        function: 0, field: None,
-        original: lean_rt::obj::PublishedObj::pure(Obj::scalar(n)).unwrap(),
-    };
+    let cell = Obj::new_cell(Obj::scalar(0));
+    let saved = |n| SavedInitRef { cell: cell.clone(), original: Obj::scalar(n) };
     let mut log = FileNameLog::default();
-    log.remember(1, 5, saved(5));
-    log.remember(2, 1, saved(1));
-    let mut earlier = FileNameLog::default();
-    earlier.remember(1, 3, saved(3));
-    earlier.remember(2, 3, saved(3));
-    log.extend(earlier);
-    assert!(log.full);
-    for (addr, expected) in [(1, 5), (2, 1)] {
-        let (_, saved) = log.changed.remove(&addr).unwrap();
-        assert_eq!(saved.original.into_obj().borrow().unbox(), expected);
-    }
+    log.remember(saved(1));
+    log.remember(saved(5));
+    let mut reader = FileNameLog::default();
+    reader.remember(saved(3));
+    log.observations.extend(reader.reader_observations());
+    assert!(log.observations.full);
+    assert_eq!(log.changed[&cell.borrow().addr()].original.borrow().unbox(), 1);
 }
 
 /// How a module's elaboration depends on its `fileName`, the path of its checkout.
@@ -4567,20 +4543,20 @@ fn note_file_name_observation<C: Core>(
     // The end of input's linters run the module's linters and change the environment.
     if !rt.elab().end_of_input
         && let Some(index) = rt.elab().command.top_level_commands.checked_sub(1)
-        && rt.host.file_name_log.accepts(index)
+        && rt.host.file_name_log.observations.accepts(index)
         && let Some((digest, changed)) = diagnostic_command_digest(rt, c, r, snap_raw, cmd_obs, mod_msgs_mark)
     {
         let log = &mut rt.host.file_name_log;
-        log.entries.push((index, digest));
-        for (addr, saved) in changed { log.remember(addr, index, saved); }
+        log.observations.entries.push((index, digest));
+        for saved in changed { log.remember(saved); }
         rt.set_file_name_observed(false);
     } else {
-        rt.host.file_name_log.full = true;
+        rt.host.file_name_log.observations.full = true;
     }
 }
 
 /// The digest of a diagnostic command's messages, counters, changed references and reads, with those references
-/// (address, initialized holder and value before), or `None` when it is not diagnostic.
+/// (cell and value before), or `None` when it is not diagnostic.
 fn diagnostic_command_digest<C: Core>(
     rt: &mut Rt<MetaHost<C>>,
     c: &CommandUnchanged<'_>,
@@ -4588,7 +4564,7 @@ fn diagnostic_command_digest<C: Core>(
     snap_raw: &lean_rt::interp::R<Option<Obj<lean_rt::view::Array<lean_rt::views::BaseMessage<lean_rt::views::MessageData>>>>>,
     cmd_obs: &mut lean_rt::prims::io::Observed,
     mod_msgs_mark: super::log::ModuleMessagesMark,
-) -> Option<([u8; 32], Vec<(usize, SavedInitRef)>)> {
+) -> Option<([u8; 32], Vec<SavedInitRef>)> {
     let (env1, next, trees, scopes_none) = extract_command_out(r)?;
     let Ok(snap) = snap_raw else { return None };
     let env1 = env1.to_owned();
@@ -4641,7 +4617,7 @@ fn diagnostic_command_digest<C: Core>(
     for (&addr, (ref_obj, original)) in &c.undo.originals {
         let value = ref_obj.borrow().read_ref_cell(false);
         if Some(addr) != lint_commands && !value.borrow().structurally_equal(original.borrow()) {
-            changed.push((addr, original.clone(), value));
+            changed.push((addr, ref_obj.clone(), original.clone(), value));
         }
     }
     let mut h = blake3::Hasher::new_derive_key("leap fileName diagnostic command v1");
@@ -4649,10 +4625,9 @@ fn diagnostic_command_digest<C: Core>(
     let mut saved = Vec::with_capacity(changed.len());
     if !changed.is_empty() {
         let holders = initialized_ref_holders(rt, &changed.iter().map(|(addr, ..)| *addr).collect());
-        for (addr, original, value) in changed {
-            let (name, function, field) = holders.get(&addr)?.clone();
-            let original = lean_rt::obj::PublishedObj::pure(original).ok()?;
-            saved.push((addr, SavedInitRef { function, field, original }));
+        for (addr, cell, original, value) in changed {
+            let (name, _, field) = holders.get(&addr)?.clone();
+            saved.push(SavedInitRef { cell, original });
             let mut vh = blake3::Hasher::new();
             if !value.borrow().plain_digest(&mut vh) {
                 return None;
@@ -5008,16 +4983,16 @@ pub fn take_file_name_verdict<C: Core>(e: &mut Elab<C>) -> Option<FileNameVerdic
     let mut meta = Meta::enter(e)?;
     meta.rt.host.file_name_obj = None;
     meta.rt.host.pkg_root = None;
-    let mut log = std::mem::take(&mut meta.rt.host.file_name_log);
+    let log = std::mem::take(&mut meta.rt.host.file_name_log);
     let restored = meta.rt.without_ref_undo(|rt| {
         let mut ok = true;
-        for (addr, (_, saved)) in log.changed.drain() {
-            ok &= saved.restore(rt, addr).is_some();
+        for SavedInitRef { cell, original } in log.changed.into_values() {
+            ok &= lean_rt::prims::sys::swap_ref(rt, cell.borrow(), original).is_ok();
         }
         ok
     });
     let observed = meta.rt.clear_file_name();
-    restored.then(|| log.verdict(observed))
+    restored.then(|| log.observations.verdict(observed))
 }
 
 /// Compacted regions exported for a module: its hot `.olean` parts (`Section::Entries`),
