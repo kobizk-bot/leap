@@ -1075,25 +1075,25 @@ mod tests {
     #[test]
     fn extend_mapped_bytes_matches_from_hashes() {
         let hashes: Vec<u64> = (0u64..40).map(|i| FxBuildHasher.hash_one(i.wrapping_mul(0x9e37_79b9_7f4a_7c15))).collect();
-        // Same capacity and id_mask: prefix 5 -> 5 (exact), prefix 5 -> 6, prefix 5 -> 7 (cap 16, id_mask 7).
-        let base = FunctionIndex::from_hashes(&hashes[..5]);
+        // Same capacity and id_mask: prefix 8 -> 8 (exact), 9, 10 (cap 16, id_mask 15).
+        let base = FunctionIndex::from_hashes(&hashes[..8]);
         let base_bytes: &'static [u8] = Box::leak(base.as_le_bytes().into_boxed_slice());
 
-        let (exact_bytes, exact_mask) = FunctionIndex::extend_mapped_bytes(base_bytes, base.id_mask, 5, &[]).unwrap();
+        let (exact_bytes, exact_mask) = FunctionIndex::extend_mapped_bytes(base_bytes, base.id_mask, 8, &[]).unwrap();
         assert!(matches!(exact_bytes, std::borrow::Cow::Borrowed(_)));
         assert_eq!(&*exact_bytes, base_bytes);
         assert_eq!(exact_mask, base.id_mask);
 
-        for total in [6usize, 7] {
+        for total in [9usize, 10] {
             let expected = FunctionIndex::from_hashes(&hashes[..total]);
             let (got_bytes, got_mask) =
-                FunctionIndex::extend_mapped_bytes(base_bytes, base.id_mask, 5, &hashes[5..total]).unwrap();
+                FunctionIndex::extend_mapped_bytes(base_bytes, base.id_mask, 8, &hashes[8..total]).unwrap();
             assert_eq!(got_mask, expected.id_mask);
             assert_eq!(&*got_bytes, expected.as_le_bytes().as_slice());
         }
 
-        // Crossing id_mask / capacity boundary returns None; `from_hash_bytes` matches `from_hashes`.
-        assert!(FunctionIndex::extend_mapped_bytes(base_bytes, base.id_mask, 5, &hashes[5..16]).is_none());
+        // Crossing capacity boundary (11 -> cap 32) returns None; `from_hash_bytes` matches `from_hashes`.
+        assert!(FunctionIndex::extend_mapped_bytes(base_bytes, base.id_mask, 8, &hashes[8..11]).is_none());
         let mut raw_hashes = Vec::with_capacity(hashes.len() * 8);
         for &h in &hashes {
             raw_hashes.extend_from_slice(&h.to_le_bytes());
@@ -1105,7 +1105,7 @@ mod tests {
 
         // A full (corrupt) prefix table returns None rather than looping forever.
         let full_bytes: &'static [u8] = Box::leak(vec![0xffu8; base_bytes.len()].into_boxed_slice());
-        assert!(FunctionIndex::extend_mapped_bytes(full_bytes, base.id_mask, 5, &hashes[5..6]).is_none());
+        assert!(FunctionIndex::extend_mapped_bytes(full_bytes, base.id_mask, 8, &hashes[8..9]).is_none());
     }
 
     fn mk_test_fdecl(name: &str) -> Obj<crate::views::IrDecl> {
