@@ -689,6 +689,7 @@ mod tests {
             baseline_override: vec![false; names.len()],
             partial_axioms: Vec::new(),
             unexposed_defs: Default::default(),
+            dep_vis: std::cell::RefCell::new(None),
         };
         assert_eq!(artifacts.closure(4), vec![0, 2, 1, 3]);
         let expected = artifacts.manifest(4);
@@ -702,5 +703,57 @@ mod tests {
         let a_wrong = crate::artifact::Artifact::open(&dir, &h_wrong).unwrap();
         assert!(!artifacts.manifest_matches(4, &a_wrong).unwrap());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn partial_axioms_dep_vis_matches_reference() {
+        let mut names = crate::name::Names::new();
+        let mut modules = crate::modules::Modules::default();
+        let m0 = modules.add_module(names.of("M0"), &[], true);
+        let m1 = modules.add_module(names.of("M1"), &[(m0, true, false, false)], true);
+        let m2 = modules.add_module(names.of("M2"), &[(m0, true, true, false)], true);
+        let m3 = modules.add_module(names.of("M3"), &[(m1, true, false, false)], true);
+        let m4 = modules.add_module(names.of("M4"), &[(m1, true, false, false), (m2, false, false, false)], false);
+
+        let mod_names: Vec<String> = ["M0", "M1", "M2", "M3", "M4"].into_iter().map(String::from).collect();
+        let n = mod_names.len();
+        let ax0 = vec![crate::kernel::worker::Component::Str("ax0".into())];
+        let ax1 = vec![crate::kernel::worker::Component::Str("ax1".into())];
+        let artifacts = Artifacts {
+            dir: PathBuf::new(),
+            base: [0; 32],
+            names: mod_names,
+            deps: 0,
+            dep_end: 0,
+            toolchain: 0,
+            dep_artifacts: Vec::new(),
+            direct: vec![Vec::new(); n],
+            rank: (0..n).collect(),
+            by_rank: (0..n).collect(),
+            closure_bits: std::cell::RefCell::new(vec![None; n]),
+            present: vec![None; n],
+            kernel: vec![None; n],
+            digests: vec![None; n],
+            own_self_digests: vec![None; n],
+            baseline_override: vec![false; n],
+            partial_axioms: vec![(m0, ax0.clone()), (m1, ax1.clone())],
+            unexposed_defs: Default::default(),
+            dep_vis: std::cell::RefCell::new(None),
+        };
+        for k in [m0, m1, m2, m3, m4] {
+            assert_eq!(
+                artifacts.partial_axioms_for(k, &modules),
+                module_partial_axioms(&artifacts.partial_axioms, &modules, k),
+                "mismatch for module {k}"
+            );
+        }
+        assert!(artifacts.dep_vis.borrow().is_some());
+        artifacts.clear_dep_vis();
+        assert!(artifacts.dep_vis.borrow().is_none());
+        // M1 imports M0 publicly (sees ax0); M2 imports M0 with `import all` (private visible, so not an axiom);
+        // M4 is legacy (private visible, so no partial axioms).
+        assert_eq!(artifacts.partial_axioms_for(m1, &modules), vec![(m0, ax0)]);
+        assert!(artifacts.partial_axioms_for(m2, &modules).is_empty());
+        assert!(artifacts.partial_axioms_for(m4, &modules).is_empty());
     }
 }
