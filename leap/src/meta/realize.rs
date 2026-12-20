@@ -551,6 +551,7 @@ impl Meta {
         std::mem::swap(&mut a.st.fvar_alias, &mut b.st.fvar_alias);
         std::mem::swap(&mut a.st.aliased_roots, &mut b.st.aliased_roots);
         std::mem::swap(&mut a.st.fvar_alias_ver, &mut b.st.fvar_alias_ver);
+        std::mem::swap(&mut a.st.aliased_root_events, &mut b.st.aliased_root_events);
     }
 }
 
@@ -750,17 +751,31 @@ mod tests {
             m.restore_realization(inner);
             assert_eq!(m.realization_stores.len(), 2);
         }
-        // A fork sees the parent's variable aliases; its own leave with it, not into a later fork or the parent.
-        m.st.fvar_alias.insert(7, 1);
+        // A fork can read the caller's aliases. Each context cache sees only its own invalidations.
+        let root = m.fvar_id(local);
+        m.lctx = super::super::Ctx(0);
+        let alias = m.push_local_alias(lctx, root, prop, None, false);
+        let events = m.st.aliased_root_events.clone();
         let mut inner = m.fork_realization(&saved);
-        assert_eq!(inner.st.fvar_alias.get(&7), Some(&1));
-        inner.st.fvar_alias.insert(9, 8);
+        assert!(inner.st.aliased_root_events.is_empty());
+        assert_eq!(inner.fvars_in_context(lctx, alias), local);
+        let x = inner.push_local(n, prop, None, BI::Default, false);
+        let x_id = inner.fvar_id(x);
+        let original = inner.lctx;
+        inner.lctx = super::super::Ctx(0);
+        let y = inner.push_local_alias(original, x_id, prop, None, false);
+        let y_id = inner.fvar_id(y);
+        assert_eq!(inner.st.fvar_root(y_id), x_id);
+        assert_eq!(inner.st.aliased_root_events.len(), 1);
         m.restore_realization(inner);
-        assert_eq!(m.st.fvar_alias.get(&9), None);
-        assert_eq!(m.st.fvar_alias.get(&7), Some(&1));
-        m.st.fvar_alias.clear();
+        assert_eq!(m.st.aliased_root_events, events);
+        assert_eq!(m.st.fvar_root(y_id), y_id);
+        assert_eq!(m.fvars_in_context(lctx, alias), local);
+        m.st.clear_fvar_aliases();
         let inner = m.fork_realization(&saved);
         assert!(inner.st.fvar_alias.is_empty());
+        assert!(inner.st.aliased_roots.is_empty());
+        assert!(inner.st.aliased_root_events.is_empty());
         m.restore_realization(inner);
     }
 

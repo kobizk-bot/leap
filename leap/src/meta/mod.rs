@@ -662,16 +662,6 @@ struct RemapNode {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum AliasEvent {
-    /// Existing aliased root got another alias without lowering its bound: no earlier context changes.
-    Noop,
-    /// `root` was newly added to `aliased_roots`: only contexts containing `root` itself change.
-    NewRoot(u32),
-    /// Existing aliased root's lower bound decreased: invalidate conservatively.
-    InvalidateAll,
-}
-
-#[derive(Clone, Copy, Debug)]
 pub struct CtxNode {
     pub fvar: u32,
     /// The variable's user name in this context and those extending it (Lean's `LocalDecl.userName`, which a
@@ -1770,7 +1760,6 @@ pub struct Meta {
     active_remap_undo: Vec<(u32, Option<u32>)>,
     /// Per-context cached `(fvar_alias_ver, remap_key_id, lower_bound)` for `fvars_in_context`; `remap_key_id == 0` means no aliased roots in `ctx`.
     ctx_remap_ids: FxHashMap<u32, (u64, u32, u32)>,
-    alias_events: Vec<(u64, AliasEvent)>,
     ctx_names: FxHashMap<u32, im::HashMap<Name, u32>>,
     /// Binder infos a context node gives its variable other than its declaration's (Lean's `LocalDecl.binderInfo`,
     /// which Lean code changes per context, `setBinderInfosD`), by node.
@@ -2141,7 +2130,6 @@ impl Meta {
             active_remap_locals: FxHashMap::default(),
             active_remap_undo: Vec::new(),
             ctx_remap_ids: FxHashMap::default(),
-            alias_events: Vec::new(),
             ctx_names: Default::default(),
             ctx_bis: Default::default(),
             custom_inst_ctxs: Default::default(),
@@ -2853,7 +2841,7 @@ impl Meta {
         let alias = self.push_local_kind(name, ty, val, bi, nondep, d.kind);
         let root = self.st.fvar_root(x);
         let id = self.fvar_id(alias);
-        self.record_fvar_alias(id, root);
+        self.st.add_fvar_alias(id, root);
         alias
     }
     /// A term binder's local kind comes from the first name component, including for macro-scoped names.
@@ -2977,7 +2965,6 @@ impl Meta {
         crate::shared::clear_map(&mut self.active_remap_locals);
         self.active_remap_undo.clear();
         crate::shared::clear_map(&mut self.ctx_remap_ids);
-        self.alias_events.clear();
     }
 
     fn ctx_contains_uncached(&self, c: Ctx, x: u32) -> bool {
@@ -3026,50 +3013,23 @@ impl Meta {
         None
     }
 
-    /// Read an open term produced in another local context using this context's
-    /// declarations for the same Lean free variables. Unrelated variables stay free.
-    #[inline]
-    fn record_fvar_alias(&mut self, alias: u32, root: u32) {
-        let prev_lo = self.st.aliased_roots.get(&root).copied();
-        self.st.add_fvar_alias(alias, root);
-        let new_lo = self.st.aliased_roots.get(&root).copied();
-        let ver = self.st.fvar_alias_ver;
-        if self.alias_events.last().is_some_and(|&(v, _)| v.wrapping_add(1) != ver) {
-            self.alias_events.clear();
-        }
-        let ev = match prev_lo {
-            None => AliasEvent::NewRoot(root),
-            Some(old) if new_lo == Some(old) => AliasEvent::Noop,
-            Some(_) => AliasEvent::InvalidateAll,
-        };
-        self.alias_events.push((ver, ev));
-    }
-
     #[inline]
     fn ctx_remap_still_valid(&self, c: Ctx, ver: u64, alias_ver: u64) -> bool {
         if ver == alias_ver {
             return true;
         }
         let diff = alias_ver.wrapping_sub(ver) as usize;
-        if diff == 0 || diff > 256 || self.alias_events.len() < diff {
+        let events = &self.st.aliased_root_events;
+        if diff > 256 || events.len() < diff {
             return false;
         }
-        let tail = &self.alias_events[self.alias_events.len() - diff..];
+        // Every intervening version must introduce a root absent from this context.
+        let tail = &events[events.len() - diff..];
         if tail[0].0 != ver.wrapping_add(1) || tail[diff - 1].0 != alias_ver {
             return false;
         }
-        for &(_, ev) in tail {
-            match ev {
-                AliasEvent::Noop => {}
-                AliasEvent::InvalidateAll => return false,
-                AliasEvent::NewRoot(root) => {
-                    if root <= self.ctx_nodes[c.0 as usize].max_root && self.ctx_contains(c, root) {
-                        return false;
-                    }
-                }
-            }
-        }
-        true
+        let max_root = self.ctx_nodes[c.0 as usize].max_root;
+        tail.iter().all(|&(_, root)| root != 0 && (root > max_root || !self.ctx_contains(c, root)))
     }
 
     #[inline]
@@ -3136,6 +3096,8 @@ impl Meta {
         }
     }
 
+    /// Read an open term produced in another local context using this context's
+    /// declarations for the same Lean free variables. Unrelated variables stay free.
     pub(crate) fn fvars_in_context(&mut self, ctx: Ctx, e: Expr) -> Expr {
         if self.st.fvar_alias.is_empty() || !self.st.has_fvar(e) || ctx == UNDECLARED || ctx.0 == 0 {
             return e;
@@ -3169,8 +3131,8 @@ impl Meta {
             for &cid in suffix_nodes.iter().rev() {
                 let node = self.ctx_nodes[cid as usize];
                 let root = self.st.fvar_root(node.fvar);
-                if let Some(&rlo) = self.st.aliased_roots.get(&root) {
-                    lo = lo.min(rlo);
+                if let Some(bounds) = self.st.aliased_roots.get(&root) {
+                    lo = lo.min(if node.fvar == root { bounds.aliases } else { bounds.any });
                     kid = self.step_remap_kid(kid, root, node.fvar);
                 }
                 self.ctx_remap_ids.insert(cid, (alias_ver, kid, lo));
@@ -3266,7 +3228,7 @@ impl Meta {
                 let local = self.fvars.len() as u32;
                 let root = self.st.fvar_root(node.fvar);
                 self.fvars.push(FVarDecl { name: node.name, ty, val, bi, ..decl });
-                self.record_fvar_alias(local, root);
+                self.st.add_fvar_alias(local, root);
                 prefix = self.push_named_inst(prefix, local, node.name, was_inst);
                 self.fvars[local as usize].home = prefix;
                 changed_lo = changed_lo.min(self.st.fvar_lower_bound(root));
@@ -5956,6 +5918,50 @@ mod fvars_in_context_incremental_tests {
     use super::*;
     use crate::env::{Env, Store};
     use crate::expr::BI;
+
+    #[test]
+    fn original_context_skips_terms_older_than_its_first_alias() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let name = m.n("x");
+        let ty = m.st.sort(crate::level::Level(0));
+        let root = m.push_local(name, ty, None, BI::Default, false);
+        let id = m.fvar_id(root);
+        let original = m.lctx;
+        let term = m.st.app(root, root);
+        m.lctx = Ctx(0);
+        let alias = m.push_local_alias(original, id, ty, None, false);
+        let changed = m.lctx;
+        assert_eq!(m.fvars_in_context(original, term), term);
+        assert!(m.ctx_remaps.is_none());
+        let updated = m.st.app(alias, alias);
+        assert_eq!(m.fvars_in_context(original, updated), term);
+        assert_eq!(m.fvars_in_context(changed, term), updated);
+        assert_eq!(m.st.fvar_lower_bound(id), root.0);
+    }
+
+    #[test]
+    fn another_alias_preserves_the_first_alias_invalidation() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let ty = m.st.prop();
+        let x = m.n("x");
+        let y = m.n("y");
+        let root = m.push_local(x, ty, None, BI::Default, false);
+        let id = m.fvar_id(root);
+        let original = m.lctx;
+        let other = m.push_local(y, ty, None, BI::Default, false);
+        let other_id = m.fvar_id(other);
+        let both = m.lctx;
+        m.lctx = original;
+        m.push_local_alias(both, other_id, ty, None, false);
+        assert_eq!(m.fvars_in_context(original, root), root);
+
+        m.lctx = Ctx(0);
+        let first = m.push_local_alias(original, id, ty, None, false);
+        m.lctx = Ctx(0);
+        let second = m.push_local_alias(original, id, ty, None, false);
+        assert_eq!(m.fvars_in_context(original, first), root);
+        assert_eq!(m.fvars_in_context(original, second), root);
+    }
 
     #[test]
     fn incremental_fvars_in_context_handles_new_and_older_root_aliases() {
