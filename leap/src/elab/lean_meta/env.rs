@@ -14038,24 +14038,20 @@ fn load_reachable<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Nam
         if !seen.insert(f) {
             continue;
         }
-        // An imported function cannot refer to this evaluation's local declarations.
-        // Resolve its code on the first call, as for an imported `evalConst` target.
-        // The root needs a runtime entry now, even when it is itself imported.
-        if !m.same(n) && super::file_build()
-            && (rt.host.exts.lane_mode || !rt.host.exts.resolved_ir.contains_key(&f))
-            && is_imported_for_eval(rt, env, m)?
-        {
+        let decl = find(rt, env, m)?;
+        let changed = decl.as_ref().is_some_and(|d| {
+            rt.host.exts.resolved_ir.get(&f).is_some_and(|&prev| prev != d.borrow().addr())
+        });
+        // An import cannot refer to this evaluation's local declarations. Stop at
+        // that edge unless the runtime holds another environment's definition.
+        // Look up each direct callee once, whether its code has run yet or not.
+        if !changed && !m.same(n) && super::file_build() && is_imported_for_eval(rt, env, m)? {
             continue;
         }
-        let decl = find(rt, env, m)?;
-        let scoped = if let Some(d) = &decl {
-            (!env.same(module_env.ref_handle())
-                && build_ir_decl(rt, m.erase()).is_none()
-                && find(rt, module_env.ref_handle(), m)?.is_none())
-                || rt.host.exts.resolved_ir.get(&f).is_some_and(|&prev| prev != d.borrow().addr())
-        } else {
-            false
-        };
+        let scoped = changed || (decl.is_some()
+            && !env.same(module_env.ref_handle())
+            && build_ir_decl(rt, m.erase()).is_none()
+            && find(rt, module_env.ref_handle(), m)?.is_none());
         if !scoped && (rt.fns[f as usize].head.is_some() || !<H<C> as lean_rt::interp::Host>::resolve(rt, f)?) {
             continue;
         }
