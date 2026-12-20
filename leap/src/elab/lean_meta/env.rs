@@ -13447,7 +13447,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
     let n = super::syntax::native_name_ref(&mut rt.host, call.const_name);
     let core_state = call.core_state;
     // On the caller's branch already (Lean's `containsOnBranch`): nothing to realize or report.
-    if !rt.elab().realizes(n) && !core_state.with_value(rt, |st| hidden(rt, Env::lean(st.env()), n)) {
+    if !rt.elab().realizes_native(n) && !core_state.with_value(rt, |st| hidden(rt, Env::lean(st.env()), n)) {
         return Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(Obj::scalar(0)).erase());
     }
     // The memoized realization, replayed into the caller's environment: its constants and records are the ones the
@@ -13469,7 +13469,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
         advance_decl_ngen(rt, core_state)?;
         return Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(Obj::scalar(0)).erase());
     }
-    if !rt.elab().realizes(n) {
+    if !rt.elab().realizes_native(n) {
         return Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(Obj::scalar(0)).erase());
     }
     let for_const = super::syntax::native_name_ref(&mut rt.host, call.for_const);

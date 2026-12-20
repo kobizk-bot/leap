@@ -961,3 +961,60 @@ fn contains_imported_fast_path_respects_exporting_extra_and_async_realized() {
         });
     }).unwrap().join().unwrap();
 }
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn realize_const_replays_and_advances_aux_name_idx_after_core_state_rollback() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        super::super::set_imports(&["Init".into()]);
+        let mut st = Store::empty();
+        let owner = st.names.of("RollbackTest.f");
+        let key = st.names.of("RollbackTest.f.splitter");
+        let prop = st.prop();
+        let mut env = Env::new(vec![]);
+        env.push(Const { name: owner, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false });
+        let mut elab = Elab::new(crate::meta::Meta::new(st, env, Info::default()));
+        elab.in_file = true;
+        elab.enable_realizations(owner);
+        elab.aux_name_idx = 1;
+        let mut meta = super::super::Meta::enter(&mut elab).expect("meta layer");
+        let rt = &mut meta.rt;
+        let module = rt.elab().module;
+        let env0 = environment(rt, module).unwrap().ref_handle().to_owned();
+        let core_ref = super::super::metam::testing::core_state(rt, env0.clone());
+        let saved_core = rt.host.replace_core_state(Some(core_ref.clone()));
+
+        // First realization adds `key` at epoch E1 and bumps `aux_name_idx` from 1 -> 2.
+        rt.elab().realize_const(owner, key, |me| {
+            let ty = me.m.st().prop();
+            let c = Const { name: key, lparams: vec![], ty, kind: crate::env::Kind::Thm { value: ty.into(), all: crate::env::Block::Alone }, unsafe_: false };
+            me.add_realized_const(owner, c)
+        }).unwrap();
+        assert_eq!(rt.elab().aux_name_idx, 2);
+        assert!(!core_ref.borrow().with_value(rt, |st| hidden(rt, super::Env::lean(st.env()), key)));
+
+        // Calling again without rollback does not advance `aux_name_idx`.
+        rt.elab().realize_const(owner, key, |_| Ok(())).unwrap();
+        assert_eq!(rt.elab().aux_name_idx, 2);
+
+        // Roll back `Core.State.env` to `env0` (as `SavedState.restore` does inside `try`), hiding `key`
+        // in Lean's environment while `hidden_constants` keeps it visible in `self.m`.
+        update_state_environment(rt, core_ref.borrow(), |_, _| env0.clone()).unwrap();
+        assert!(core_ref.borrow().with_value(rt, |st| hidden(rt, super::Env::lean(st.env()), key)));
+        assert!(!rt.elab().contains_on_branch(key));
+
+        // Second realization after rollback must replay `key` into `core_ref` AND advance `aux_name_idx` (2 -> 3).
+        rt.elab().realize_const(owner, key, |_| Ok(())).unwrap();
+        assert_eq!(rt.elab().aux_name_idx, 3);
+        assert!(!core_ref.borrow().with_value(rt, |st| hidden(rt, super::Env::lean(st.env()), key)));
+        assert!(rt.elab().contains_on_branch(key));
+        assert_eq!(rt.elab().memoized_realization(key).as_deref(), Some(&[key][..]));
+
+        // A repeat at the new epoch does not advance again.
+        rt.elab().realize_const(owner, key, |_| Ok(())).unwrap();
+        assert_eq!(rt.elab().aux_name_idx, 3);
+
+        rt.host.replace_core_state(saved_core);
+        drop(meta);
+    }).unwrap().join().unwrap();
+}

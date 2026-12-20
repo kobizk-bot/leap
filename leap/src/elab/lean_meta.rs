@@ -7045,6 +7045,16 @@ impl<C: Core> Elab<C> {
         env::replayed_natively(&mut meta.rt, &made).expect("the running Core state takes the replayed constants");
     }
 
+    /// Whether the Lean caller's current `Core.State` environment hides `n` (for example, after `SavedState.restore`
+    /// rolled the caller's environment back past a realization that `hidden_constants` keeps visible in `self.m`).
+    pub(in crate::elab) fn core_env_hides(&mut self, n: crate::name::Name) -> bool {
+        if !Meta::<C>::loaded() { return false; }
+        let Some(meta) = Meta::enter(self) else { return false };
+        let rt = &meta.rt;
+        let Some(state) = rt.host.core_state() else { return false };
+        state.borrow().with_value(rt, |st| env::hidden(rt, env::Env::lean(st.env()), n))
+    }
+
     /// Lean's `compileDecls` on the definitions the command compiles (`compile_queue`), now in the environment: in a
     /// file build, which runs their code; a corpus run gates declarations without it.
     pub(super) fn lean_meta_compile(&mut self) -> R<()> {

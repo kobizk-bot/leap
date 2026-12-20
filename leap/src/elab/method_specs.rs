@@ -177,6 +177,9 @@ impl<C: Core> Elab<C> {
         let first = self.m.st_ref().names.display(first).to_string();
         let key = self.spec_theorem_name(inst, info.private_specs, &format!("{first}_spec"));
         if self.m.find(key).is_some() {
+            if !self.contains_on_branch(key) {
+                self.replay_found_realization(key);
+            }
             return Ok(());
         }
         self.realize_const(inst, key, |me| {

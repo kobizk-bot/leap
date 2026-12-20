@@ -198,14 +198,32 @@ impl<C: Core> Elab<C> {
         realizes
     }
 
-    /// Lean's `Environment.contains n` (`skipRealize := true`): `n` is a constant of this branch, not one an earlier
-    /// declaration's asynchronous proof realized only there (the command's frontend linters see those).
-    pub(in crate::elab) fn contains_on_branch(&self, n: Name) -> bool {
+    /// Like [`Self::realizes`], without consulting the ambient Lean `Core.State` (for callers such as `realizeConst`
+    /// that inspect their own `Core.State` environment directly).
+    pub(in crate::elab) fn realizes_native(&mut self, n: Name) -> bool {
+        let realizes = !self.contains_on_branch_native(n);
+        if !realizes && !self.held_realizations.is_empty() && let Some(made) = self.realization_of(n) {
+            for &c in made.iter() {
+                self.restore_held_realization(c);
+            }
+        }
+        realizes
+    }
+
+    /// Native branch check without the Lean caller's `Core.State` environment check.
+    pub(in crate::elab) fn contains_on_branch_native(&self, n: Name) -> bool {
         if self.in_imported_realization && self.m.module_of(n).is_none() && !self.realization_local_consts.contains(&n) {
             return false;
         }
         self.m.find(n).is_some() && !self.dropped_realized.contains(&n)
             && !(self.async_realized.contains(&n) && !self.branch_realized.contains(&n) && !self.linter_realized.contains(&n))
+    }
+
+    /// Lean's `Environment.contains n` (`skipRealize := true`): `n` is a constant of this branch, not one an earlier
+    /// declaration's asynchronous proof realized only there (the command's frontend linters see those), and not hidden
+    /// in a Lean caller's rolled-back `Core.State` environment.
+    pub(in crate::elab) fn contains_on_branch(&mut self, n: Name) -> bool {
+        self.contains_on_branch_native(n) && !self.core_env_hides(n)
     }
 
     /// The constants of the memoized realization keyed on `n` that a request replays, as Lean's realization context
@@ -381,6 +399,9 @@ impl<C: Core> Elab<C> {
         let base = self.mk_private_name(m);
         let name = self.m.st().names.str(base, "_arg_pusher");
         if self.m.find(name).is_some() {
+            if !self.contains_on_branch(name) {
+                self.replay_found_realization(name);
+            }
             return Ok(name);
         }
         // `realizeConst` gives the pusher its own branch. Matcher equations realized while proving it
