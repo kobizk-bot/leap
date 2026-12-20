@@ -754,7 +754,7 @@ enum Out {
 
 const _: () = assert!(std::mem::size_of::<Out>() == 16);
 
-fn verify_pure_publish() -> bool {
+pub(crate) fn verify_pure_publish() -> bool {
     static VERIFY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *VERIFY.get_or_init(|| std::env::var_os("LEAP_VERIFY_PURE_PUBLISH").is_some())
 }
@@ -1000,6 +1000,52 @@ impl Objects {
         } else {
             self.escaped.insert(Root::of(o));
         }
+    }
+
+    /// Certify a batch of escaped roots produced together (e.g. a materialized `ParserExtensionState`
+    /// after `pending` folds): updates image ranges once, skips redundant set probes on fresh sole-owner
+    /// (`rc == 1`) nodes, and lets the visitor prune already-certified subtrees when `visit` returns `false`.
+    pub(crate) fn certify_escaped_batch<const ALLOW_REFS: bool>(
+        &mut self,
+        hs: &mut super::Handles,
+        im: &lean_rt::images::Images,
+        verify_roots: &[Ref<'_>],
+        visit: impl FnOnce(&mut dyn FnMut(Ref<'_>) -> bool),
+    ) {
+        hs.images.update(im);
+        let verify = verify_pure_publish();
+        if verify {
+            for &root in verify_roots {
+                if !root.is_scalar() && !root.is_persistent() {
+                    self.verify_escaped_graph(root, ALLOW_REFS, false, &mut hs.images);
+                }
+            }
+        }
+        let mut insert_one = |o: Ref<'_>| -> bool {
+            if o.is_scalar() || o.is_persistent() {
+                return false;
+            }
+            if !ALLOW_REFS && verify {
+                assert!(
+                    !self.escaped_with_refs.contains(&o.id()),
+                    "certify_escaped::<false> called on object already in escaped_with_refs"
+                );
+            }
+            if o.ref_count() != 1
+                && (self.is_certified_in(o, &mut hs.images)
+                    || self.escaped.contains(&o.id())
+                    || (ALLOW_REFS && self.escaped_with_refs.contains(&o.id())))
+            {
+                return false;
+            }
+            if ALLOW_REFS {
+                self.escaped_with_refs.insert(Root::of(o));
+            } else {
+                self.escaped.insert(Root::of(o));
+            }
+            true
+        };
+        visit(&mut insert_one);
     }
 
     /// Convert a changed extension state. The previous state has already escaped the declaration,

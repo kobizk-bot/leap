@@ -385,6 +385,18 @@ pub(in crate::elab::lean_meta) fn certify_escaped_with_refs<C: Core>(rt: &mut Rt
     rt.host.exts.realizations.objects.certify_escaped_with_refs(root, &mut rt.host.hs, &rt.host.im);
 }
 
+pub(in crate::elab::lean_meta) fn verify_pure_publish() -> bool {
+    super::super::handles::verify_pure_publish()
+}
+
+pub(in crate::elab::lean_meta) fn certify_escaped_batch<C: Core, const ALLOW_REFS: bool>(
+    rt: &mut Rt<H<C>>,
+    verify_roots: &[Ref<'_>],
+    visit: impl FnOnce(&mut dyn FnMut(Ref<'_>) -> bool),
+) {
+    rt.host.exts.realizations.objects.certify_escaped_batch::<ALLOW_REFS>(&mut rt.host.hs, &rt.host.im, verify_roots, visit);
+}
+
 pub(in crate::elab::lean_meta) fn is_escaped<C: Core>(rt: &Rt<H<C>>, value: Ref<'_>) -> bool {
     rt.host.exts.realizations.objects.is_escaped(value)
 }
