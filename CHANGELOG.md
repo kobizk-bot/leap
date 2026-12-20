@@ -9,6 +9,7 @@
 - Large incremental builds restore cached modules faster (eliminating repeated `.oleap` verification, redundant kernel freezes, and quadratic visibility/instance scans) and report throttled progress during long restore and dependency-kernel replay phases (#229).
 - Incremental builds after a leaf edit in a large workspace start and finish faster (#265).
 - Single-file and targeted incremental builds start faster with less fixed overhead across CLI planning, startup prefetch, and module setup (#275).
+- Incremental builds cut CLI planning, cache-prefix lookup, and workspace dependency-set update overhead on large workspaces (#285).
 
 ## 4.36-0.12
 
