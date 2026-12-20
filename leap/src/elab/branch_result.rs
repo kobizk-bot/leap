@@ -1,5 +1,6 @@
 //! An elaborated declaration transported back to the command thread.
 use super::Elab;
+use std::sync::Arc;
 use super::decl::{DeclKind, Elaborated, PreDefGroup, PreDefRealization};
 use crate::branch_terms::{BranchSyntax, BranchTerms, TermRoots};
 use crate::core::Core;
@@ -8,7 +9,6 @@ use crate::modules::Exported;
 use crate::name::Name;
 use crate::record::{Record, RecordLayer};
 use crate::syntax::Syntax;
-use std::rc::Rc;
 
 /// The native realization memo a proof reads at its signature. Names and records are rebuilt in the worker store;
 /// no command-thread name index or `Rc` allocation crosses the thread boundary. Held realizations and owner-indexed
@@ -42,7 +42,7 @@ impl BranchRealizationMemo {
             index
         };
         let entries = e.command.realized_by.iter().map(|(&key, realization)| {
-            if realization.snapshot.is_some() {
+            if e.command.realized_by.snapshot(&key).is_some() {
                 return Err("realization has a runtime-local snapshot task".to_string());
             }
             let records = realization.records.iter().map(|entry| {
@@ -85,9 +85,8 @@ impl BranchRealizationMemo {
                 })
             }).collect::<Result<Vec<_>, _>>()?;
             e.command.realized_by.insert(at(key), super::Realization {
-                snapshot: None,
                 consts: consts.into_iter().map(at).collect(), records: records.into(),
-            });
+            }, None);
         }
         e.command.realized_consts.extend(self.realized.into_iter().map(at));
         e.command.async_realized.extend(self.async_realized.into_iter().map(at));
@@ -100,7 +99,7 @@ impl BranchRealizationMemo {
         e.command.unsafe_cliques.extend(self.unsafe_cliques.into_iter().map(at));
         e.replayed.extend(self.replayed.into_iter().map(at));
         e.command.proof_branches.extend(self.proof_branches.into_iter().map(|(key, made)|
-            (at(key), made.into_iter().map(at).collect::<Rc<[Name]>>())));
+            (at(key), made.into_iter().map(at).collect::<Arc<[Name]>>())));
         Ok(())
     }
 }
@@ -337,7 +336,7 @@ impl BranchModuleDelta {
 }
 
 impl BranchElaborated {
-    pub(super) fn capture(result: Elaborated, st: &Store, source: &Rc<str>) -> Self {
+    pub(super) fn capture(result: Elaborated, st: &Store, source: &Arc<str>) -> Self {
         let Elaborated {
             all,
             lparams,
@@ -484,22 +483,21 @@ mod tests {
 
     #[test]
     fn realization_memo_crosses_a_worker_store() {
-        use crate::elab::proof_worker::ProofWorker;
+        use crate::elab::command_worker::CommandWorker;
         fn assert_send<T: Send>() {}
         assert_send::<BranchRealizationMemo>();
         let mut main = Elab::new(crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Info::default()));
         let key = main.m.st.names.of("Proof.memo");
         let made = main.m.st.names.of("Proof.memo.eq_1");
         main.command.realized_by.insert(key, super::super::Realization {
-            snapshot: None,
             consts: vec![made].into(),
             records: vec![super::super::RealizationRecord::Installed(Record::Tag(Tag::Protected, made)),
                 super::super::RealizationRecord::Pending(Record::Tag(Tag::Defeq, made))].into(),
-        });
+        }, None);
         main.command.realized_consts.insert(made);
         main.command.async_realized.insert(made);
         let packet = BranchRealizationMemo::capture(&main).unwrap();
-        let worker = ProofWorker::start(|| Ok((Elab::new(crate::meta::Meta::new(
+        let worker = CommandWorker::start(|| Ok((Elab::new(crate::meta::Meta::new(
             Store::empty(), Env::new(Vec::new()), Info::default())), ()))).unwrap();
         worker.submit(move |e| {
             packet.install(e).unwrap();
@@ -511,7 +509,7 @@ mod tests {
             assert!(matches!(&memo.records[0], super::super::RealizationRecord::Installed(Record::Tag(Tag::Protected, n)) if *n == made));
             assert!(matches!(&memo.records[1], super::super::RealizationRecord::Pending(Record::Tag(Tag::Defeq, n)) if *n == made));
             assert!(e.command.realized_consts.contains(&made) && e.command.async_realized.contains(&made));
-        }).unwrap().recv().unwrap();
+        }).unwrap().wait().unwrap();
     }
 
     #[test]
@@ -545,7 +543,7 @@ mod tests {
                 compile_end: 2,
             }],
         };
-        let packet = BranchElaborated::capture(result, &source, &Rc::from(""));
+        let packet = BranchElaborated::capture(result, &source, &Arc::from(""));
         let mut target = Store::empty();
         target.names.of("unrelated.name");
         target.mk(E::Nat(1));
@@ -601,7 +599,7 @@ mod tests {
     #[test]
     #[ignore = "requires LEAP_PROOF_SNAPSHOT"]
     fn signature_view_reaches_a_separate_worker_store() {
-        use crate::elab::proof_worker::ProofWorker;
+        use crate::elab::command_worker::CommandWorker;
         use crate::record::Tag;
 
         let snapshot = std::env::var("LEAP_PROOF_SNAPSHOT").unwrap();
@@ -648,7 +646,7 @@ mod tests {
         main.effects.entries.set_layer_visibility(7, false);
 
         let packet = BranchModuleDelta::at_signature(&main);
-        let worker = ProofWorker::start(move || {
+        let worker = CommandWorker::start(move || {
             let mut e = open(&snapshot);
             let module = e.m.st.names.of(&module_name);
             e.m.enter_module(module);
@@ -671,7 +669,7 @@ mod tests {
             assert_eq!(e.command.eqn_thm_owner.get(&aux), Some(&n));
             assert!(!e.m.info.defeq.contains(&n));
             (e.m.info.protected.contains(&n), e.module_records.len(), e.effects.entries.len(), e.m.aux.len())
-        }).unwrap().recv().unwrap();
+        }).unwrap().wait().unwrap();
         assert_eq!(found, (true, 2, 0, 1));
     }
 }

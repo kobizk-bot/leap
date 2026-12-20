@@ -48,7 +48,7 @@ struct Deferred {
     environment: env::DiagnosticEnvironmentInput,
     options: options::ScopeOptions,
     inherited: options::SavedOptions,
-    opens: Rc<Vec<crate::elab::OpenDecl>>,
+    opens: std::sync::Arc<Vec<crate::elab::OpenDecl>>,
     recursive_locals: Rc<Vec<(u32, crate::name::Name)>>,
     namespace: crate::name::Name,
     module: crate::name::Name,

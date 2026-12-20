@@ -2,7 +2,7 @@
 //! its earlier entry, as when a recursive definition replaces its provisional axiom.
 use crate::{env::{Const, Kind, Store}, modules::Exported, name::Name};
 use rustc_hash::FxHashMap;
-use std::{cell::OnceCell, rc::Rc};
+use std::{sync::OnceLock, rc::Rc};
 
 /// Only staged Lean addDecls need the checked view before publication.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -17,7 +17,7 @@ pub(super) struct Entry {
     check: Check,
     pub(super) constant: Const,
     pub(super) exported: Exported,
-    axiom: OnceCell<Box<Const>>,
+    axiom: OnceLock<Box<Const>>,
     pub(super) revision: u64,
 }
 
@@ -62,7 +62,7 @@ impl AuxDecls {
         self.push_checked(constant, exported, Check::Ordinary);
     }
     pub(crate) fn push_checked(&mut self, constant: Const, exported: Exported, check: Check) {
-        self.push_entry(Entry { constant, exported, check, axiom: OnceCell::new(), revision: 0 });
+        self.push_entry(Entry { constant, exported, check, axiom: OnceLock::new(), revision: 0 });
     }
     pub(crate) fn check(&self, name: Name) -> Check {
         self.entry(name).map_or(Check::Ordinary, |e| e.check)
@@ -149,7 +149,7 @@ impl AuxDecls {
                 _ => {}
             }
             self.frozen.by_name.insert(constant.name, self.frozen.declarations.len());
-            self.frozen.declarations.push_back(Entry { constant, exported: c.exported, check: c.check, axiom: OnceCell::new(), revision: 0 });
+            self.frozen.declarations.push_back(Entry { constant, exported: c.exported, check: c.check, axiom: OnceLock::new(), revision: 0 });
         }
         self.frozen.clone()
     }

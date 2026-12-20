@@ -62,7 +62,7 @@ impl Host for Elab<Meta> {
         } else {
             let mut opens = (*self.command.scope.opens).clone();
             opens.extend(opened.iter().map(|&ns| crate::elab::OpenDecl::Simple(ns, Vec::new())));
-            std::rc::Rc::new(opens)
+            std::sync::Arc::new(opens)
         };
         let ns = self.command.scope.ns;
         let mut g = crate::elab::resolve::EnvNames { names: &mut self.m.st.names, env: &self.m.env, info: Some(&self.m.info), private_modules, opens };

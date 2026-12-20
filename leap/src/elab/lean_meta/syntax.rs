@@ -14,7 +14,6 @@ use lean_rt::obj::*;
 use lean_rt::interp::{R, Rt, Trap};
 use lean_rt::view::{Array, List, Nat, Str};
 use lean_rt::views::{self as lean, PreresolvedView, SourceInfoView, SyntaxView};
-use std::rc::Rc;
 
 const NO_INFO: usize = 2;
 
@@ -58,7 +57,9 @@ pub(super) fn lean_name_ref<C: Core>(h: &mut MetaHost<C>, n: Name) -> Ref<'stati
         Ok(s) => cached_name_str(p, &s),
         Err(k) => cached_name_num(p, k as usize),
     };
-    h.names.insert(n.0, o);
+    if h.elab_held().m.st_ref().names.is_stable(n) {
+        h.names.insert(n.0, o);
+    }
     o
 }
 
@@ -117,6 +118,9 @@ pub(super) fn native_name_ref<C: Core, T>(h: &mut MetaHost<C>, name: Ref<'_, T>)
         }
         _ => Name::ANON,
     };
+    if !h.elab_held().m.st_ref().names.is_stable(n) {
+        return n;
+    }
     if persistent {
         h.native_names.insert(address, n);
         h.persistent_name_memo[persistent_slot] = (address, n);
@@ -247,7 +251,7 @@ pub(super) fn info_of(i: Ref<'_, lean::SourceInfo>) -> R<Info> {
 
 fn syntax_eq(a: &Stx, b: &Stx) -> bool {
     if a.1 != b.1 { return false; }
-    if std::rc::Rc::ptr_eq(&a.0, &b.0) { return true; }
+    if std::sync::Arc::ptr_eq(&a.0, &b.0) { return true; }
     match (&*a.0, &*b.0) {
         (Node::Missing, Node::Missing) => true,
         (Node::Atom(x), Node::Atom(y)) => x == y,
@@ -309,7 +313,9 @@ fn ident_raw<C: Core>(h: &mut MetaHost<C>, n: Name) -> Obj<lean::SubstringRaw> {
     let text = h.elab_held().m.st_ref().names.display(n);
     let len = text.len();
     let raw = super::handles::uncounted(|| Obj::<lean::SubstringRaw>::new(Obj::string_of(&text), Obj::small(0), Obj::small(len)));
-    h.ident_raws[slot] = (n.0, Some(raw.clone()));
+    if h.elab_held().m.st_ref().names.is_stable(n) {
+        h.ident_raws[slot] = (n.0, Some(raw.clone()));
+    }
     raw
 }
 

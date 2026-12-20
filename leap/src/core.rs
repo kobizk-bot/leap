@@ -318,7 +318,7 @@ pub trait Core: 'static {
     /// views, until `exit_entries` brings the engine's back.
     fn enter_entries(&mut self, simp: &std::rc::Rc<[crate::record::Record]>, defeq_tags: &std::rc::Rc<[(bool, Name)]>,
         other: &[crate::record::Record],
-        instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
+        instances: Option<&std::sync::Arc<crate::info::InstanceViewChange>>,
         hints: Option<&crate::info::UnificationHintView>, reducibility: &[(Name, crate::info::Red)],
     ) -> EntriesSaved;
     /// Bring the engine's entries back, with the records the native run added since `enter_entries`.
@@ -809,7 +809,7 @@ pub struct ImportRoot {
 pub enum EntriesSaved {
     Full {
         entries: crate::meta::localinst::EntriesSnapshot,
-        hints: Option<std::rc::Rc<crate::meta::unification_hint::Overlay>>,
+        hints: Option<std::sync::Arc<crate::meta::unification_hint::Overlay>>,
         xcache: Option<crate::meta::xcache::XCache>,
     },
     SimpOnly,
@@ -1071,7 +1071,7 @@ impl Core for Meta {
         info.ty = self.st.persist(info.ty).expect("persistent structural type");
         info.value = self.st.persist(info.value).expect("persistent structural value");
         info.module = self.modules.as_ref().and_then(|modules| modules.current).unwrap_or(u32::MAX);
-        self.env.structural.insert(name, info);
+        self.env.tables.structural.insert(name, info);
         self.environment_generation += 1;
     }
     fn register_wf_eqn(&mut self, name: Name, mut info: crate::env::WfEqnInfo) {
@@ -1080,7 +1080,7 @@ impl Core for Meta {
         info.ty = self.st.persist(info.ty).expect("persistent well-founded recursion type");
         info.value = self.st.persist(info.value).expect("persistent well-founded recursion value");
         info.module = self.modules.as_ref().and_then(|modules| modules.current).unwrap_or(u32::MAX);
-        self.env.wf.insert(name, info);
+        self.env.tables.wf.insert(name, info);
         self.environment_generation += 1;
     }
     fn add_const(&mut self, c: Const, export: crate::modules::Exported) {
@@ -1380,7 +1380,7 @@ impl Core for Meta {
     }
     fn enter_entries(&mut self, simp: &std::rc::Rc<[crate::record::Record]>, defeq_tags: &std::rc::Rc<[(bool, Name)]>,
         other: &[crate::record::Record],
-        instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
+        instances: Option<&std::sync::Arc<crate::info::InstanceViewChange>>,
         hints: Option<&crate::info::UnificationHintView>, reducibility: &[(Name, crate::info::Red)],
     ) -> EntriesSaved {
         if self.overlay_entries.is_empty() && self.entry_journals.is_empty()

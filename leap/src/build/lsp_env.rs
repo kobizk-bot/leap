@@ -5,6 +5,7 @@
 //! Option A kernel rollback (`rollback_module` + `begin_module` + prefix re-submit) so edits
 //! re-elaborate only from the first changed command onward.
 #![forbid(unsafe_code)]
+use std::sync::Arc;
 use super::artifacts::Artifacts;
 use super::checkpoint;
 use super::deps::DependencySet;
@@ -149,7 +150,7 @@ impl ParsedHeaderKey {
 pub(crate) struct LspSession {
     cx: Cx,
     fe: Lent<Frontend>,
-    aliases: Rc<FxHashMap<Name, AliasInfo>>,
+    aliases: Arc<FxHashMap<Name, AliasInfo>>,
     native_module: crate::kernel::worker::NativeModule,
     consts: Vec<crate::env::Const>,
     parser_entries: Vec<(Option<Name>, ParserEntry)>,
@@ -1586,11 +1587,11 @@ impl LspSession {
                 let mut ran_deferred_lint = false;
                 if let Some(pending_lint) = lint {
                     ran_deferred_lint = true;
-                    let top_ref = pending_lint.top_ref.clone();
+                    let top_ref = pending_lint.frame.top_ref.clone();
                     let own_refusals = if finish_ok
                         && let Some(kernel) = &mut self.cx.e.m.kernel
                     {
-                        kernel.take_refusals_of(&self.cx.e.m.st, &pending_lint.all)
+                        kernel.take_refusals_of(&self.cx.e.m.st, &pending_lint.frame.all)
                     } else {
                         Vec::new()
                     };
@@ -2127,7 +2128,7 @@ impl LspSession {
                 cmd_const_names.extend(effects.consts.iter().map(|c| c.name));
                 self.consts.extend(effects.consts);
                 self.cx.e.module_records.extend(effects.entries.into_records());
-                let handler: Rc<str> = "".into();
+                let handler: std::sync::Arc<str> = "".into();
                 for (at, (c, scope)) in effects.commands.into_iter().enumerate() {
                     todo.insert(at, (c, handler.clone(), Some(scope)));
                 }
@@ -2181,7 +2182,7 @@ impl LspSession {
                 };
                 if let Some(ref lint) = captured_lint {
                     if !submitted_names.is_empty() {
-                        let own_set: rustc_hash::FxHashSet<crate::name::Name> = lint.all.iter().copied().collect();
+                        let own_set: rustc_hash::FxHashSet<crate::name::Name> = lint.frame.all.iter().copied().collect();
                         extra_names = submitted_names.into_iter().filter(|n| !own_set.contains(n)).collect();
                     }
                 } else {

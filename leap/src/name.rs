@@ -6,6 +6,8 @@ pub use set::NameSet;
 use hashbrown::HashTable;
 use std::hash::BuildHasher;
 use std::path::Path;
+use std::sync::{Arc, RwLock};
+use crate::shared::WriterIndex;
 
 pub(crate) use leap_sys::mmap::{MapPrefix, MapVec, PersistedSlab, PublishedStrTable, Slab, StrTable, release_mmap_pages};
 
@@ -48,9 +50,10 @@ impl BNode {
 
 /// Backing for a snapshot's hash table: either leaked static mapping (`map_base`/`map_prefix`)
 /// or an owned `Mmap` that unmaps cleanly on drop (`open_base`).
+#[derive(Clone)]
 enum TableSlice {
     Static(&'static [u32]),
-    Mapped(memmap2::Mmap),
+    Mapped(Arc<memmap2::Mmap>),
 }
 
 impl Default for TableSlice {
@@ -71,7 +74,7 @@ impl TableSlice {
 
 /// The hash tables of a snapshot's names and symbols, mapped from its files: open addressing over one more than
 /// each id (0 for an empty slot); the anonymous name is not in its table.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Base {
     name_table: TableSlice,
     sym_table: TableSlice,
@@ -80,9 +83,17 @@ struct Base {
 }
 
 /// A reader's view of the names and their symbol bytes at one elaboration boundary.
+#[derive(Clone)]
 pub(crate) struct PublishedNames {
     nodes: MapPrefix<BNode>,
+    depth: MapPrefix<u32>,
     syms: PublishedStrTable,
+    symbols: usize,
+    base: Base,
+    zygote_map: Arc<HashTable<Name>>,
+    zygote_str_map: Arc<HashTable<u32>>,
+    map: Arc<RwLock<HashTable<Name>>>,
+    str_map: Arc<RwLock<HashTable<u32>>>,
 }
 
 pub(crate) enum NameComponent<'a> {
@@ -91,6 +102,20 @@ pub(crate) enum NameComponent<'a> {
 }
 
 impl PublishedNames {
+    /// All ids up to this boundary are identical in both runtimes. Later
+    /// interning happens in a private suffix, even if the owner kept growing.
+    pub(crate) fn branch(self) -> Names {
+        Names {
+            base: self.base.clone(),
+            zygote_map: self.zygote_map.clone(),
+            zygote_str_map: self.zygote_str_map.clone(),
+            first_name: self.nodes.as_slice().len(),
+            first_symbol: self.symbols,
+            prefix: Some(Box::new(self)),
+            ..Names::default()
+        }
+    }
+
     pub(crate) fn component(&self, name: Name) -> Option<(Name, NameComponent<'_>)> {
         if name.is_anon() { return None; }
         let node = *self.nodes.as_slice().get(name.0 as usize)?;
@@ -105,21 +130,24 @@ impl PublishedNames {
 #[derive(Default)]
 pub struct Names {
     base: Base,
-    /// Every name: its prefix and last component.
+    prefix: Option<Box<PublishedNames>>,
+    first_name: usize,
+    first_symbol: usize,
+    /// Names interned here, with ids starting at `first_name`.
     nodes: MapVec<BNode>,
     /// Number of components of each name.
     depth: MapVec<u32>,
     /// Names after the base, and in a lane those after the zygote's (`zygote_map`).
-    map: std::cell::RefCell<HashTable<Name>>,
+    map: WriterIndex<HashTable<Name>>,
     /// In a lane, the names after the base the zygote had when it forked the lane: read, never written, so the lane
     /// does not copy the zygote's pages of the table ([`Names::layer_for_lane`]).
-    zygote_map: HashTable<Name>,
-    /// Every symbol: UTF-8 string table backed by mapped byte and offset arrays.
+    zygote_map: Arc<HashTable<Name>>,
+    /// Symbol bytes and offsets from `first_symbol` onward.
     syms: StrTable,
     /// Symbols after the base, and in a lane those after the zygote's (`zygote_str_map`).
-    str_map: std::cell::RefCell<HashTable<u32>>,
+    str_map: WriterIndex<HashTable<u32>>,
     /// In a lane, the zygote's symbols after the base, read only.
-    zygote_str_map: HashTable<u32>,
+    zygote_str_map: Arc<HashTable<u32>>,
     /// The names `of` made, by their dotted strings, layered for lanes.
     of_map: crate::shared::LaneMap<Box<str>, Name>,
     /// Lean computed hashes for the immutable names whose hash has been read (layered for lanes).
@@ -208,8 +236,26 @@ impl Names {
         n
     }
     pub fn len(&self) -> usize {
-        self.nodes.len()
+        self.first_name + self.nodes.len()
     }
+    #[inline(always)]
+    fn node(&self, n: Name) -> BNode {
+        let i = n.0 as usize;
+        if i < self.first_name {
+            self.prefix.as_ref().unwrap().nodes.as_slice()[i]
+        } else {
+            self.nodes[i - self.first_name]
+        }
+    }
+    /// Names interned beyond a published prefix are private to that read.
+    #[inline]
+    pub(crate) fn is_reader(&self) -> bool { self.prefix.is_some() }
+
+    #[inline]
+    pub(crate) fn is_stable(&self, n: Name) -> bool {
+        self.prefix.is_none() || (n.0 as usize) < self.first_name
+    }
+
     pub fn base_len(&self) -> usize {
         self.base.names
     }
@@ -217,15 +263,24 @@ impl Names {
     /// under fresh ones the lane adds to, so that its interning writes no page it shares with the zygote.
     pub(crate) fn layer_for_lane(&mut self) {
         assert!(self.zygote_map.is_empty() && self.zygote_str_map.is_empty(), "a lane forked from a lane");
-        self.zygote_map = std::mem::take(self.map.get_mut());
-        self.zygote_str_map = std::mem::take(self.str_map.get_mut());
+        assert!(self.prefix.is_none());
+        self.zygote_map = Arc::new(self.map.replace_unpublished(Default::default()));
+        self.zygote_str_map = Arc::new(self.str_map.replace_unpublished(Default::default()));
         self.of_map.layer_for_lane();
         self.zygote_lean_hashes = std::mem::take(self.lean_hashes.get_mut());
     }
     pub(crate) fn publish(&self) -> PublishedNames {
+        assert!(self.prefix.is_none(), "only the command runtime publishes name versions");
         PublishedNames {
             nodes: self.nodes.publish_prefix(self.nodes.len()),
+            depth: self.depth.publish_prefix(self.depth.len()),
             syms: self.syms.publish_prefix(),
+            symbols: self.syms.len(),
+            base: self.base.clone(),
+            zygote_map: self.zygote_map.clone(),
+            zygote_str_map: self.zygote_str_map.clone(),
+            map: self.map.publish(),
+            str_map: self.str_map.publish(),
         }
     }
 
@@ -281,79 +336,79 @@ impl Names {
                 return None;
             }
             let id = Name(t[i] - 1);
-            if self.nodes[id.0 as usize].matches(pre, p) {
+            if self.node(id).matches(pre, p) {
                 return Some(id);
             }
             i = (i + 1) & (t.len() - 1);
         }
     }
+    #[inline]
+    fn inherited_symbol(&self, s: &str, hash: u64) -> Option<u32> {
+        let same = |&id: &u32| self.sym_str(id) == s;
+        self.zygote_str_map.find(hash, same).copied().or_else(|| {
+            let prefix = self.prefix.as_ref()?;
+            prefix.str_map.read().unwrap().find(hash, |id| (*id as usize) < self.first_symbol && same(id)).copied()
+        })
+    }
+
     pub fn find_sym(&self, s: &str) -> Option<u32> {
         if let Some(id) = self.base_sym(s) { return Some(id); }
         let hash = rustc_hash::FxBuildHasher.hash_one(s);
-        if let Some(&id) = self.zygote_str_map.find(hash, |&id| self.sym_str(id) == s) { return Some(id); }
-        self.str_map.borrow().find(hash, |&id| self.sym_str(id) == s).copied()
+        self.inherited_symbol(s, hash).or_else(|| self.str_map.read(|map| {
+            map.find(hash, |&id| self.sym_str(id) == s).copied()
+        }))
     }
     pub fn sym(&mut self, s: &str) -> u32 {
-        if let Some(id) = self.base_sym(s) { return id; }
-        let hash = rustc_hash::FxBuildHasher.hash_one(s);
-        if let Some(&id) = self.zygote_str_map.find(hash, |&id| self.sym_str(id) == s) { return id; }
-        let syms = &self.syms;
-        let entry = self.str_map.get_mut().entry(hash,
-            |&id| syms.get(id) == s, |&id| rustc_hash::FxBuildHasher.hash_one(syms.get(id)));
-        *entry.or_insert_with(|| syms.push(s)).get()
+        self.sym_shared(s)
     }
     pub(crate) fn sym_shared(&self, s: &str) -> u32 {
         if let Some(id) = self.base_sym(s) { return id; }
         let hash = rustc_hash::FxBuildHasher.hash_one(s);
-        if let Some(&id) = self.zygote_str_map.find(hash, |&id| self.sym_str(id) == s) { return id; }
-        let mut str_map = self.str_map.borrow_mut();
-        let entry = str_map.entry(hash,
-            |&id| self.syms.get(id) == s, |&id| rustc_hash::FxBuildHasher.hash_one(self.syms.get(id)));
-        *entry.or_insert_with(|| self.syms.push(s)).get()
+        if let Some(id) = self.inherited_symbol(s, hash) { return id; }
+        self.str_map.write(|map| {
+            let entry = map.entry(hash, |&id| self.sym_str(id) == s, |&id| rustc_hash::FxBuildHasher.hash_one(self.sym_str(id)));
+            *entry.or_insert_with(|| self.first_symbol as u32 + self.syms.push(s)).get()
+        })
     }
+    #[inline(always)]
     pub fn sym_str(&self, i: u32) -> &str {
-        self.syms.get(i)
+        if (i as usize) < self.first_symbol {
+            self.prefix.as_ref().unwrap().syms.get(i)
+        } else {
+            self.syms.get(i - self.first_symbol as u32)
+        }
+    }
+    #[inline]
+    fn inherited_name(&self, pre: Name, p: Part, hash: u64) -> Option<Name> {
+        let same = |&id: &Name| self.node(id).matches(pre, p);
+        self.zygote_map.find(hash, same).copied().or_else(|| {
+            let prefix = self.prefix.as_ref()?;
+            prefix.map.read().unwrap().find(hash, |id| (id.0 as usize) < self.first_name && same(id)).copied()
+        })
     }
     pub fn mk(&mut self, pre: Name, p: Part) -> Name {
-        let hash = part_hash(pre, p);
-        if let Some(n) = self.base_find(pre, p, hash) { return n; }
-        if let Some(&n) = self.zygote_map.find(hash, |id| self.nodes[id.0 as usize].matches(pre, p)) { return n; }
-        let nodes = &self.nodes;
-        let depth = &self.depth;
-        let entry = self.map.get_mut().entry(hash, |id| nodes[id.0 as usize].matches(pre, p), |id| {
-            let node = nodes[id.0 as usize];
-            part_hash(Name(node.pre), node.part())
-        });
-        *entry.or_insert_with(|| {
-            let name = Name(nodes.len() as u32);
-            let (num, val) = match p {
-                Part::Str(s) => (0, s as u64),
-                Part::Num(k) => (1, k),
-            };
-            nodes.push_shared(BNode { pre: pre.0, num, val });
-            depth.push_shared(depth[pre.0 as usize] + 1);
-            name
-        }).get()
+        self.mk_shared(pre, p)
     }
     pub(crate) fn mk_shared(&self, pre: Name, p: Part) -> Name {
         let hash = part_hash(pre, p);
         if let Some(n) = self.base_find(pre, p, hash) { return n; }
-        if let Some(&n) = self.zygote_map.find(hash, |id| self.nodes[id.0 as usize].matches(pre, p)) { return n; }
-        let mut map = self.map.borrow_mut();
-        let entry = map.entry(hash, |id| self.nodes[id.0 as usize].matches(pre, p), |id| {
-            let node = self.nodes[id.0 as usize];
-            part_hash(Name(node.pre), node.part())
-        });
-        *entry.or_insert_with(|| {
-            let name = Name(self.nodes.len() as u32);
-            let (num, val) = match p {
-                Part::Str(s) => (0, s as u64),
-                Part::Num(k) => (1, k),
-            };
-            self.nodes.push_shared(BNode { pre: pre.0, num, val });
-            self.depth.push_shared(self.depth[pre.0 as usize] + 1);
-            name
-        }).get()
+        if let Some(n) = self.inherited_name(pre, p, hash) { return n; }
+        self.map.write(|map| {
+            let entry = map.entry(hash, |&id| self.node(id).matches(pre, p), |&id| {
+                let node = self.node(id);
+                part_hash(Name(node.pre), node.part())
+            });
+            *entry.or_insert_with(|| {
+                let name = Name(self.len() as u32);
+                let (num, val) = match p {
+                    Part::Str(s) => (0, s as u64),
+                    Part::Num(k) => (1, k),
+                };
+                self.nodes.push_shared(BNode { pre: pre.0, num, val });
+                self.depth.push_shared(self.num_parts(pre) as u32 + 1);
+                name
+            }).get()
+        })
     }
     pub(crate) fn str_shared(&self, pre: Name, s: &str) -> Name {
         let i = self.sym_shared(s);
@@ -366,19 +421,12 @@ impl Names {
         self.find_part(pre, p, part_hash(pre, p))
     }
     fn find_part(&self, pre: Name, p: Part, hash: u64) -> Option<Name> {
-        let matches = |id: &Name| self.nodes[id.0 as usize].matches(pre, p);
         self.base_find(pre, p, hash)
-            .or_else(|| self.zygote_map.find(hash, matches).copied())
-            .or_else(|| self.map.borrow().find(hash, matches).copied())
+            .or_else(|| self.inherited_name(pre, p, hash))
+            .or_else(|| self.map.read(|map| map.find(hash, |&id| self.node(id).matches(pre, p)).copied()))
     }
     pub fn find_str(&self, pre: Name, s: &str) -> Option<Name> {
-        let symbol = self.base_sym(s).or_else(|| {
-            let hash = rustc_hash::FxBuildHasher.hash_one(s);
-            let matches = |&id: &u32| self.sym_str(id) == s;
-            self.zygote_str_map.find(hash, matches).copied()
-                .or_else(|| self.str_map.borrow().find(hash, matches).copied())
-        })?;
-        self.find(pre, Part::Str(symbol))
+        self.find(pre, Part::Str(self.find_sym(s)?))
     }
     pub fn str(&mut self, pre: Name, s: &str) -> Name {
         let i = self.sym(s);
@@ -401,11 +449,11 @@ impl Names {
     }
     #[inline]
     pub fn prefix(&self, n: Name) -> Name {
-        Name(self.nodes[n.0 as usize].pre)
+        Name(self.node(n).pre)
     }
     #[inline]
     pub fn part(&self, n: Name) -> Part {
-        self.nodes[n.0 as usize].part()
+        self.node(n).part()
     }
     /// The last component as a string, if it is one.
     pub fn last_str(&self, n: Name) -> Option<&str> {
@@ -427,7 +475,12 @@ impl Names {
         v
     }
     pub fn num_parts(&self, n: Name) -> usize {
-        self.depth[n.0 as usize] as usize
+        let i = n.0 as usize;
+        if i < self.first_name {
+            self.prefix.as_ref().unwrap().depth.as_slice()[i] as usize
+        } else {
+            self.depth[i - self.first_name] as usize
+        }
     }
     pub fn root(&self, mut n: Name) -> Name {
         while !n.is_anon() && !self.prefix(n).is_anon() {
@@ -623,12 +676,12 @@ impl Names {
 
     /// The number of symbols.
     pub fn sym_count(&self) -> usize {
-        self.syms.len()
+        self.first_symbol + self.syms.len()
     }
     /// The hash tables of every name and symbol, as `map_base` reads them.
     fn tables(&self) -> (Vec<u32>, Vec<u32>) {
         let n = self.len();
-        let nsyms = self.syms.len() as u32;
+        let nsyms = self.sym_count() as u32;
         let mut name_table = vec![0u32; (2 * n).next_power_of_two()];
         for i in 1..n as u32 {
             let mut j = slot(part_hash(self.prefix(Name(i)), self.part(Name(i))), name_table.len());
@@ -649,6 +702,7 @@ impl Names {
     }
     /// Write every name and symbol to `dir` as a base for `map_base`, with its hash tables.
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
+        assert!(self.prefix.is_none(), "only the command runtime writes a name snapshot");
         let (name_table, sym_table) = self.tables();
         let write = |f: &str, b: &[u8]| crate::env::replace(&dir.join(f), b);
         write("name_nodes.bin", bytemuck::cast_slice(self.nodes.as_slice()))?;
@@ -715,7 +769,7 @@ impl Names {
                 return None;
             }
             let _ = m.advise(memmap2::Advice::Random);
-            Some(TableSlice::Mapped(m))
+            Some(TableSlice::Mapped(Arc::new(m)))
         };
         let nodes = MapVec::<BNode>::try_of_file(&dir.join("name_nodes.bin"))?;
         let depth = MapVec::<u32>::try_of_file(&dir.join("name_depth.bin"))?;
@@ -836,17 +890,16 @@ impl Names {
         if count > self.len() {
             return None;
         }
-        let nodes = self.nodes.as_slice();
         let mut h = blake3::Hasher::new();
         h.update(b"LEAP-NAMES-PREFIX-V1");
         h.update(&(count as u64).to_le_bytes());
         for i in 0..count {
-            let node = nodes[i];
+            let node = self.node(Name(i as u32));
             h.update(&node.pre.to_le_bytes());
             if node.num == 0 {
                 h.update(&[0u8]);
                 if i > 0 {
-                    let s = self.syms.get(node.val as u32).as_bytes();
+                    let s = self.sym_str(node.val as u32).as_bytes();
                     h.update(&(s.len() as u64).to_le_bytes());
                     h.update(s);
                 }
@@ -1148,6 +1201,41 @@ mod tests {
 #[cfg(test)]
 mod publication_tests {
     use super::*;
+
+    #[test]
+    fn a_name_version_shares_spelling_and_keeps_private_interning_local() {
+        let mut names = Names::new();
+        let base = names.of("Base.Name");
+        names.layer_for_lane();
+        let first = names.of("First.item");
+        let shared = names.publish();
+        let expected = names.prefix_fingerprint(names.len());
+        let addr = names.sym_str(names.find_sym("item").unwrap()).as_ptr() as usize;
+        let second = names.of("Second.later");
+        let later = names.publish();
+        let work = std::thread::spawn(move || {
+            let mut reader = shared.branch();
+            assert_eq!(reader.prefix_fingerprint(reader.len()), expected);
+            assert_eq!(reader.of("Base.Name"), base);
+            assert_eq!(reader.find_str(reader.prefix(first), "item"), Some(first));
+            assert_eq!(reader.sym_str(reader.find_sym("item").unwrap()).as_ptr() as usize, addr);
+            assert_eq!(reader.of("First.item"), first);
+            assert_eq!(reader.find_sym("later"), None);
+            let private = reader.of("Worker.scratch");
+            assert_eq!(private, second);
+            assert_eq!(reader.display(private), "Worker.scratch");
+            let nested = reader.num_shared(first, 9);
+            assert_eq!(reader.num_parts(nested), 3);
+            assert_eq!(reader.num(first, 9), nested);
+            for i in 0..8000 { reader.num(private, i); }
+            assert_eq!(reader.find_str(Name::ANON, "Second"), None);
+            assert_eq!(later.branch().of("Second.later"), second);
+        });
+        for i in 0..8000 { names.num(second, i); }
+        assert_eq!(names.find_sym("scratch"), None);
+        drop(names);
+        work.join().unwrap();
+    }
 
     #[test]
     fn published_names_keep_their_spelling_and_exclude_later_names() {

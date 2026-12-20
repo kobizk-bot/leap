@@ -95,8 +95,8 @@ pub struct Environment {
     exporting: bool,
     revision: usize,
     constants: usize,
-    xcache: super::xcache::XCache,
-    xcands: super::xcands::XCands,
+    registrations: super::xcache::Registrations,
+    parameters: crate::shared::Shared<Vec<u32>>,
     local: super::localinst::LocalInsts,
     info: Info,
     modules: Option<crate::modules::Modules>,
@@ -114,9 +114,53 @@ pub struct Environment {
     opts: Opts,
     active: Vec<Name>,
     unification_hint_scope: UnificationHintScopes,
-    hint_overlay: Option<std::rc::Rc<super::unification_hint::Overlay>>,
+    hint_overlay: Option<std::sync::Arc<super::unification_hint::Overlay>>,
     local_instances: Vec<(Name, crate::record::InstancePriority)>,
     erased: Vec<Name>,
+}
+
+/// A read of the declaration state at a command boundary. The environment
+/// is also the one used by a reader running on the command thread. No term
+/// state, local assignments, or evaluation caches cross the boundary.
+pub(crate) struct PublishedEnvironment {
+    state: std::sync::Arc<Environment>,
+    store: crate::env::PublishedStore,
+    constants: crate::env::PublishedConstants,
+    known: crate::known::Known,
+    data_names: u32,
+    import_revision: Option<(usize, usize)>,
+}
+
+/// Reuse the selected index and scratch allocations on one worker. All
+/// evaluator answers are invalidated for each independent computation.
+#[derive(Default)]
+pub(crate) struct EnvironmentReader {
+    index: Option<crate::env::ConstantReader>,
+    memos: Option<super::RealizationMemos>,
+}
+
+impl EnvironmentReader {
+    pub(crate) fn enter(&mut self, view: PublishedEnvironment) -> Meta {
+        let constants = view.constants.branch(&mut self.index);
+        let mut inner = Meta::with_known_memos(view.store.branch(), constants, view.state.info.clone(),
+            view.known, self.memos.take(), false);
+        inner.import_revision = view.import_revision;
+        inner.data_names = view.data_names;
+        inner.use_environment(&view.state);
+        inner
+    }
+
+    pub(crate) fn release(&mut self, inner: Meta) {
+        self.index = Some(inner.env.into_reader());
+        self.memos = Some(super::RealizationMemos {
+            imv_memo: inner.imv_memo,
+            imv_epoch: inner.assign_epoch.wrapping_add(inner.delayed_wb_epoch),
+            assign_epoch: inner.assign_epoch,
+            undo_epoch: inner.undo_epoch,
+            whnf_memo: inner.whnf_memo,
+            infer_memo: inner.infer_memo,
+        });
+    }
 }
 
 /// The native environment at a backtracking point. Metadata and module tables share their persistent roots;
@@ -126,10 +170,10 @@ pub struct Checkpoint {
     revision: usize,
     generation: u64,
     entries_version: u64,
-    tables: std::rc::Rc<Tables>,
+    tables: std::sync::Arc<Tables>,
     active: Vec<Name>,
     unification_hint_scope: UnificationHintScopes,
-    hint_overlay: Option<std::rc::Rc<super::unification_hint::Overlay>>,
+    hint_overlay: Option<std::sync::Arc<super::unification_hint::Overlay>>,
     instances: Vec<(Name, crate::record::InstancePriority)>,
     erased: Vec<Name>,
     pending: crate::shared::Shared<Vec<Name>>,
@@ -156,8 +200,8 @@ pub(super) struct Tables {
     structural: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::StructuralEqnInfo>>,
     trie: super::discr::InstTrie,
     local: super::localinst::LocalInsts,
-    xcache: super::xcache::XCache,
-    xcands: super::xcands::XCands,
+    registrations: super::xcache::Registrations,
+    parameters: crate::shared::Shared<Vec<u32>>,
 }
 
 /// What the tables depend on: the constants' branch, the metadata generation, the exporting view, the entries
@@ -217,10 +261,10 @@ impl Meta {
         let tables = match &*memo {
             Some((k, tables)) if *k == key => tables.clone(),
             _ => {
-                let tables = std::rc::Rc::new(Tables {
-                    info: self.info.clone(), modules: self.modules.clone(), wf: self.env.wf.clone(),
-                    structural: self.env.structural.clone(), trie: self.inst_trie.clone(), local: self.local.environment(),
-                    xcache: self.xcache.environment(), xcands: self.xcands.environment(self.info.instances.len()),
+                let tables = std::sync::Arc::new(Tables {
+                    info: self.info.clone(), modules: self.modules.clone(), wf: self.env.tables.wf.clone(),
+                    structural: self.env.tables.structural.clone(), trie: self.inst_trie.clone(), local: self.local.environment(),
+                    registrations: self.xcache.registrations(), parameters: self.xcands.parameters(self.info.instances.len()),
                 });
                 *memo = Some((key, tables.clone()));
                 tables
@@ -293,11 +337,11 @@ impl Meta {
             && self.info.red.version() == saved.tables.info.red.version()
             && self.info.unification_hints.version() == saved.tables.info.unification_hints.version()
             && self.unification_hint_scope == saved.unification_hint_scope
-            && self.hint_overlay.as_ref().map(std::rc::Rc::as_ptr) == saved.hint_overlay.as_ref().map(std::rc::Rc::as_ptr);
+            && self.hint_overlay.as_ref().map(std::sync::Arc::as_ptr) == saved.hint_overlay.as_ref().map(std::sync::Arc::as_ptr);
         self.env.select(saved.revision);
         self.exporting = saved.exporting;
-        self.env.wf = saved.tables.wf.clone();
-        self.env.structural = saved.tables.structural.clone();
+        self.env.tables.wf = saved.tables.wf.clone();
+        self.env.tables.structural = saved.tables.structural.clone();
         self.info.restore(saved.tables.info.clone());
         self.modules = saved.tables.modules.clone();
         if let Some(modules) = &mut self.modules { modules.reserve_constants(self.env.len()); }
@@ -305,12 +349,12 @@ impl Meta {
         self.local = saved.tables.local.environment();
         if keep_xcache {
             self.xcache.keep_older_than(self.env.len());
-            self.xcache.keep_stored_by(saved.tables.xcache.stored);
+            self.xcache.keep_stored_by(saved.tables.registrations.stored);
         } else {
-            self.xcache = saved.tables.xcache.environment();
+            self.xcache = saved.tables.registrations.cache();
         }
         self.xcache.red_version = self.info.red.version();
-        self.xcands = saved.tables.xcands.environment(self.info.instances.len());
+        self.xcands = super::xcands::XCands::with_parameters(saved.tables.parameters.clone());
         self.active_ns = saved.active.clone();
         self.unification_hint_scope.clone_from(&saved.unification_hint_scope);
         self.hint_overlay.clone_from(&saved.hint_overlay);
@@ -362,7 +406,7 @@ impl Meta {
         } else {
             (self.inst_trie.clone(), self.local.environment())
         };
-        let xcands = self.xcands.environment(info.instances.len());
+        let parameters = self.xcands.parameters(info.instances.len());
         // The environment after import has the constant index as the imports left it.
         let (revision, constants) = match self.import_revision {
             Some(after_import) if imported => after_import,
@@ -371,8 +415,8 @@ impl Meta {
         Environment {
             exporting: self.exporting, revision, constants,
             visible_constants: self.visible_constants.clone(),
-            xcache: self.xcache.environment(), xcands, local, info, modules: self.modules.clone(),
-            wf: self.env.wf.clone(), structural: self.env.structural.clone(), rank: self.import_rank.clone(), trie, visible, loaded,
+            registrations: self.xcache.registrations(), parameters, local, info, modules: self.modules.clone(),
+            wf: self.env.tables.wf.clone(), structural: self.env.tables.structural.clone(), rank: self.import_rank.clone(), trie, visible, loaded,
             hidden: if imported { Vec::new() } else { self.hidden_names().collect() },
             hidden_instances: if imported { Default::default() } else { self.hidden_instances.clone() },
             import_all_modules: self.import_all_modules.clone(),
@@ -402,15 +446,15 @@ impl Meta {
         let mut local = super::localinst::LocalInsts::imported(&info);
         local.base = info.instances.len();
         let trie = info.inst_trie.clone();
-        let xcands = self.xcands.environment(info.instances.len());
+        let parameters = self.xcands.parameters(info.instances.len());
         // The constants Lean code adds to the environment are the root's, which its view sees.
         let mut root_modules = modules.clone();
         root_modules.current = Some(r);
         Environment {
             exporting: false, revision: self.env.revision(), constants: self.env.len(),
             visible_constants: Some(visible.clone()),
-            xcache: self.xcache.environment(), xcands, local, info, modules: Some(root_modules),
-            wf: self.env.wf.clone(), structural: self.env.structural.clone(), rank, trie,
+            registrations: self.xcache.registrations(), parameters, local, info, modules: Some(root_modules),
+            wf: self.env.tables.wf.clone(), structural: self.env.tables.structural.clone(), rank, trie,
             visible: Some(visible), loaded: Some(loaded),
             hidden: Vec::new(), hidden_instances: Default::default(), import_all_modules,
             aux: super::aux::Snapshot::default(), opts: self.project_opts, active: Vec::new(),
@@ -422,6 +466,43 @@ impl Meta {
     /// Swap-only placeholder shell: skips allocating the 1.15 MiB reduction memo tables.
     pub fn vacant(&self) -> Meta {
         Meta::with_known_memos(Store::empty(), Env::new(Vec::new()), crate::info::Info::default(), self.k.clone(), None, true)
+    }
+
+    /// Publish at the same instant as the frozen environment. Its local
+    /// checkpoint and persistent segments define the shared identifier space.
+    pub(crate) fn publish_environment(&mut self, state: std::sync::Arc<Environment>) -> Result<PublishedEnvironment, String> {
+        if (state.revision, state.constants) != (self.env.revision(), self.env.len()) {
+            return Err("the native environment advanced past this command".into());
+        }
+        Ok(PublishedEnvironment {
+            state, store: self.st.publish(), constants: self.env.publish(),
+            known: self.k.clone(), data_names: self.data_names, import_revision: self.import_revision,
+        })
+    }
+
+    fn use_environment(&mut self, env: &Environment) {
+        self.exporting = env.exporting;
+        self.visible = env.visible.clone();
+        self.visible_constants = env.visible_constants.clone();
+        self.loaded = env.loaded.clone();
+        self.set_hidden_names(&env.hidden);
+        self.hidden_instances = env.hidden_instances.clone();
+        self.import_all_modules = env.import_all_modules.clone();
+        self.aux = super::aux::AuxDecls::from_snapshot(env.aux.clone());
+        self.opts = env.opts;
+        self.project_opts = env.opts;
+        self.active_ns = env.active.clone();
+        self.unification_hint_scope.clone_from(&env.unification_hint_scope);
+        self.hint_overlay.clone_from(&env.hint_overlay);
+        self.local_insts = env.local_instances.clone();
+        self.erased_insts = env.erased.clone();
+        self.modules = env.modules.clone();
+        self.import_rank = env.rank.clone();
+        self.inst_trie = env.trie.clone();
+        self.environment_limit = env.constants;
+        self.xcache = env.registrations.cache();
+        self.xcands = super::xcands::XCands::with_parameters(env.parameters.clone());
+        self.local = env.local.environment();
     }
 
     pub fn fork_realization(&mut self, env: &Environment) -> Meta {
@@ -450,37 +531,16 @@ impl Meta {
         if let Some(m) = inner.membership_pool.pop() {
             inner.ctx_membership = m;
         }
-        inner.exporting = env.exporting;
-        inner.visible = env.visible.clone();
-        inner.visible_constants = env.visible_constants.clone();
         inner.import_revision = self.import_revision;
-        inner.loaded = env.loaded.clone();
-        inner.set_hidden_names(&env.hidden);
-        inner.hidden_instances = env.hidden_instances.clone();
-        inner.import_all_modules = env.import_all_modules.clone();
-        inner.aux = super::aux::AuxDecls::from_snapshot(env.aux.clone());
-        inner.opts = env.opts;
-        inner.project_opts = env.opts;
-        inner.active_ns = env.active.clone();
-        inner.unification_hint_scope.clone_from(&env.unification_hint_scope);
-        inner.hint_overlay.clone_from(&env.hint_overlay);
-        inner.local_insts = env.local_instances.clone();
-        inner.erased_insts = env.erased.clone();
         inner.data_names = self.data_names;
-        inner.modules = env.modules.clone();
-        inner.import_rank = env.rank.clone();
-        inner.inst_trie = env.trie.clone();
+        inner.use_environment(env);
         let walk = inner.env.enter(env.revision);
-        let wf = std::mem::replace(&mut inner.env.wf, env.wf.clone());
-        let structural = std::mem::replace(&mut inner.env.structural, env.structural.clone());
+        let wf = std::mem::replace(&mut inner.env.tables.wf, env.wf.clone());
+        let structural = std::mem::replace(&mut inner.env.tables.structural, env.structural.clone());
         inner.realization_parent = Some(Parent { kernels, walk, wf, structural });
         inner.hb.units = self.hb.units;
         inner.hb.remainder = self.hb.remainder;
         inner.hb.core_init = lean_rt::obj::heartbeats();
-        inner.environment_limit = env.constants;
-        inner.xcache = env.xcache.environment();
-        inner.xcands = env.xcands.environment(env.info.instances.len());
-        inner.local = env.local.environment();
         inner
     }
 
@@ -494,8 +554,8 @@ impl Meta {
             inner.kernel = Some(inner.root_kernels.waiting.remove(&from).expect("the caller's kernel waits"));
         }
         inner.env.leave(&walk);
-        inner.env.wf = wf;
-        inner.env.structural = structural;
+        inner.env.tables.wf = wf;
+        inner.env.tables.structural = structural;
         let mut membership = std::mem::take(&mut inner.ctx_membership);
         membership.clear();
         inner.membership_pool.push(membership);
@@ -562,13 +622,13 @@ mod tests {
         let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
         let a = m.environment_checkpoint();
         let b = m.environment_checkpoint();
-        assert!(std::rc::Rc::ptr_eq(&a.tables, &b.tables));
+        assert!(std::sync::Arc::ptr_eq(&a.tables, &b.tables));
         m.entries_changed();
         let c = m.environment_checkpoint();
-        assert!(!std::rc::Rc::ptr_eq(&b.tables, &c.tables));
+        assert!(!std::sync::Arc::ptr_eq(&b.tables, &c.tables));
         crate::core::Core::info_mut(&mut m);
         let d = m.environment_checkpoint();
-        assert!(!std::rc::Rc::ptr_eq(&c.tables, &d.tables));
+        assert!(!std::sync::Arc::ptr_eq(&c.tables, &d.tables));
     }
 
     #[test]
@@ -594,19 +654,66 @@ mod tests {
         assert!(m.exporting);
         m.add_const(Const { name: late, ..c.clone() }, crate::modules::Exported::AsIs);
         crate::core::Core::info_mut(&mut m).red.insert(n, Red::Irreducible);
-        m.env.structural.get_mut(&n).unwrap().num_fixed = 7;
+        m.env.tables.structural.get_mut(&n).unwrap().num_fixed = 7;
         let fvar = m.st.fvar(id);
         let mv = match m.st.get(value) { crate::expr::E::MVar(mv) => mv, _ => unreachable!() };
         m.assign(mv, fvar);
         assert!(m.restore_environment(&saved));
         assert!(m.find(late).is_none());
         assert_eq!(m.info.red(n), Red::Reducible);
-        assert_eq!(m.env.structural[&n].num_fixed, 0);
+        assert_eq!(m.env.tables.structural[&n].num_fixed, 0);
         assert_eq!(m.assignment(mv), Some(fvar));
         m.add_const(Const { name: late, ..c }, crate::modules::Exported::AsIs);
         assert!(m.find(late).is_some());
         assert!(m.restore_environment(&saved));
         assert!(m.find(late).is_none());
+    }
+
+    #[test]
+    fn parallel_commands_keep_their_declarations_and_instance_scope() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let class = m.st.names.of("Class");
+        let instance = m.st.names.of("instance");
+        let later = m.st.names.of("later");
+        let private = m.st.names.of("private");
+        let prop = m.st.prop();
+        let prop = m.st.persist(prop).unwrap();
+        let ty = m.st.cnst(class, &[]);
+        let ty = m.st.persist(ty).unwrap();
+        let axiom = |name, ty| Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false };
+        m.env.push(axiom(class, prop));
+        m.env.push(axiom(instance, ty));
+        m.info.classes.insert(class, Default::default());
+        m.prepare_instance_indexes();
+        m.set_scope(&[], &[(instance, 1000)], &[]);
+        let state = m.realization_environment(false).into();
+        let first = m.publish_environment(state).unwrap();
+        let stale = m.realization_environment(false).into();
+        let (send, receive) = std::sync::mpsc::sync_channel(0);
+        let reader = std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(move || {
+            let mut reader = EnvironmentReader::default();
+            let mut a = reader.enter(first);
+            let second = receive.recv().unwrap();
+            assert!(a.find(later).is_none());
+            assert_eq!(a.find(instance).unwrap().ty, ty);
+            assert_eq!(a.get_instances(ty).unwrap().len(), 1);
+            a.env.push(axiom(private, prop));
+            a.info.red.insert(instance, Red::Irreducible);
+            reader.release(a);
+            let mut b = reader.enter(second);
+            assert_eq!(b.find(later).unwrap().ty, prop);
+            assert!(b.find(private).is_none());
+            assert!(b.get_instances(ty).unwrap().is_empty());
+            reader.release(b);
+        }).unwrap();
+        m.set_scope(&[], &[], &[]);
+        m.env.push(axiom(later, prop));
+        let state = m.realization_environment(false).into();
+        assert!(m.publish_environment(stale).is_err());
+        send.send(m.publish_environment(state).unwrap()).unwrap();
+        reader.join().unwrap();
+        assert!(m.find(private).is_none());
+        assert_eq!(m.find(later).unwrap().ty, prop);
     }
 
     #[test]
@@ -656,9 +763,9 @@ mod tests {
         let c = Const { name: n, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
         m.env.push(c.clone());
         m.info.red.insert(n, Red::Reducible);
-        m.env.wf.insert(n, crate::env::WfEqnInfo { lparams: vec![], ty: prop, value: prop,
+        m.env.tables.wf.insert(n, crate::env::WfEqnInfo { lparams: vec![], ty: prop, value: prop,
             decl_names: vec![n], non_rec: n, num_fixed: 0, perms: vec![], rev_deps: vec![], module: 0 });
-        m.env.structural.insert(n, crate::env::StructuralEqnInfo { lparams: vec![], ty: prop, value: prop,
+        m.env.tables.structural.insert(n, crate::env::StructuralEqnInfo { lparams: vec![], ty: prop, value: prop,
             decl_names: vec![n], rec_arg_pos: 0, num_fixed: 0, perms: vec![], rev_deps: vec![], module: 0 });
         m.import_rank = vec![3, 1, 2].into();
         m.opts.max_heartbeats = 123;
@@ -674,8 +781,8 @@ mod tests {
         m.env.forget(n);
         m.env.push(Const { name: late, ..c.clone() });
         m.info.red.insert(n, Red::Irreducible);
-        m.env.wf.get_mut(&n).unwrap().num_fixed = 7;
-        m.env.structural.get_mut(&n).unwrap().num_fixed = 7;
+        m.env.tables.wf.get_mut(&n).unwrap().num_fixed = 7;
+        m.env.tables.structural.get_mut(&n).unwrap().num_fixed = 7;
         m.import_rank = vec![2, 1, 3].into();
         m.opts.max_heartbeats = 456;
         let lctx = m.lctx;
@@ -685,8 +792,8 @@ mod tests {
         assert!(inner.find(late).is_none());
         assert_eq!(inner.info.red(n), Red::Reducible);
         assert_eq!(inner.opts.max_heartbeats, 123);
-        assert_eq!(inner.env.wf[&n].num_fixed, 0);
-        assert_eq!(inner.env.structural[&n].num_fixed, 0);
+        assert_eq!(inner.env.tables.wf[&n].num_fixed, 0);
+        assert_eq!(inner.env.tables.structural[&n].num_fixed, 0);
         assert_eq!(&*inner.import_rank, &[3, 1, 2]);
         assert!(inner.hidden_instances.contains(&n));
         assert_eq!(inner.import_all_modules, vec![n]);
@@ -695,16 +802,16 @@ mod tests {
         let fresh = inner.new_mvar(prop, super::super::MKind::Natural);
         assert_ne!(var, fresh);
         inner.info.red.insert(n, Red::Semireducible);
-        inner.env.wf.get_mut(&n).unwrap().num_fixed = 9;
-        inner.env.structural.get_mut(&n).unwrap().num_fixed = 9;
+        inner.env.tables.wf.get_mut(&n).unwrap().num_fixed = 9;
+        inner.env.tables.structural.get_mut(&n).unwrap().num_fixed = 9;
         inner.env.forget(n);
         m.restore_realization(inner);
         assert!(m.find(n).is_none());
         assert!(m.find(late).is_some());
         assert_eq!(m.info.red(n), Red::Irreducible);
         assert_eq!(m.opts.max_heartbeats, 456);
-        assert_eq!(m.env.wf[&n].num_fixed, 7);
-        assert_eq!(m.env.structural[&n].num_fixed, 7);
+        assert_eq!(m.env.tables.wf[&n].num_fixed, 7);
+        assert_eq!(m.env.tables.structural[&n].num_fixed, 7);
         assert_eq!(&*m.import_rank, &[2, 1, 3]);
         assert_eq!(m.lctx, lctx);
         assert!(matches!(m.st.get(local), crate::expr::E::FVar(1)));
@@ -712,8 +819,8 @@ mod tests {
         let mut inner = m.fork_realization(&saved);
         assert!(inner.find(n).is_some());
         assert_eq!(inner.info.red(n), Red::Reducible);
-        assert_eq!(inner.env.wf[&n].num_fixed, 0);
-        assert_eq!(inner.env.structural[&n].num_fixed, 0);
+        assert_eq!(inner.env.tables.wf[&n].num_fixed, 0);
+        assert_eq!(inner.env.tables.structural[&n].num_fixed, 0);
         assert_eq!(&*inner.import_rank, &[3, 1, 2]);
         assert!(inner.realization_stores.is_empty());
         let nested = inner.fork_realization(&saved);
