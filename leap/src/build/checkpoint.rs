@@ -2956,7 +2956,7 @@ impl<'a> Zygote<'a> {
             self.cx.e.m.info.prepare_for_fork(&self.cx.e.m.st.names);
             self.info_dirty = false;
         }
-        if installed_elab && self.installed_count / 64 > installed_before / 64 {
+        if installed_elab && self.installed_count / 16 > installed_before / 16 {
             crate::elab::lean_meta::release_image_pages(&mut self.cx.e);
             self.cx.e.m.st.ex.release_file_pages();
             self.cx.e.m.env.release_mapped_pages();

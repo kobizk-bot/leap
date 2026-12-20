@@ -77,6 +77,14 @@ impl<T: Clone> From<Vec<T>> for AppendVec<T> {
     }
 }
 impl<T: Clone> AppendVec<T> {
+    pub fn base_ptr_eq(a: &Self, b: &Self) -> bool {
+        Shared::ptr_eq(&a.base, &b.base)
+            && Shared::ptr_eq(&a.chunks, &b.chunks)
+            && Shared::ptr_eq(&a.tail, &b.tail)
+    }
+    pub fn shares_base(a: &Self, b: &Self) -> bool {
+        Shared::ptr_eq(&a.base, &b.base)
+    }
     #[inline]
     pub fn len(&self) -> usize {
         self.base.len() + (self.chunks.len() << APPEND_CHUNK_SHIFT) + self.tail.len()
