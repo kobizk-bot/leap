@@ -897,6 +897,11 @@ pub(super) fn dependencies(dirs: &[&Path]) -> String {
     key.finish()
 }
 
+/// Seal the snapshot in `dir` as the one of the name `key`: its files with their lengths, in `snapshot.json`.
+pub(crate) fn seal(dir: &Path, key: &str) -> io::Result<()> {
+    SnapshotFiles::seal(dir, key)
+}
+
 /// Install `staged`, a sealed snapshot that `leap cache get` downloaded (a set's dependency snapshot or kernel image), as
 /// the entry of its name in the user's snapshot cache `root` (`~/.cache/leap/snapshots`), unless the cache has that
 /// entry complete: false when `staged` is not a complete snapshot of its name. Its files are synced first, as those of a
