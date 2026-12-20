@@ -1085,6 +1085,7 @@ private theorem sameHead_mask_of_clean {W₀ W : World} {S_new : Std.U32 → Boo
     exact ⟨rfl, rfl, hSub.classFits_of_clean chx hf1, hSub.classFits_of_clean chx hf2⟩
   · rcases h with ⟨rfl, rfl, rfl⟩; exact ⟨rfl, rfl, rfl⟩
   · subst h; rfl
+  · rcases h with ⟨rfl, rfl⟩; exact ⟨rfl, rfl⟩
 
 private theorem sameClosure_mask_world_eq {W₀ W : World} {S_new : Std.U32 → Bool} {F_ok : Nat → Prop}
     (hn : W₀.node = W.node) {x y : CVal} (h : SameClosure W x y) :

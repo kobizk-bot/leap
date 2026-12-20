@@ -1791,6 +1791,19 @@ theorem quot_step {W : World} {fs : Proof.Core.Functions}
       simp only [hvw1, bind_ok] at h
       obtain ⟨v2, hv2, h⟩ := bind_eq_ok h
       obtain ⟨_, _, _, hsv2⟩ := view_val_spec hvw1 hv2
+      have hNone : ok (core.result.Result.Ok (none : Option nbe.V), self1) = ok (r, en') →
+          ∃ G', EnginePost W G Δ en en' G' ∧
+            match r with
+            | .Err f => FailureIn W G' Δ en' f
+            | .Ok none => True
+            | .Ok (some v) =>
+              ∃ b, ReadsVal (EngineRd en') v b ∧
+                ScopedBy (CVal.neutral (.const n us c) args).Below b ∧
+                UsableBy o (G'.handles.val v) ∧
+                Evidence W G'.locals o (.step (.neutral (.const n us c) args) b) := by
+        intro hEq
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hEq)
+        exact ⟨G1, hp1, trivial⟩
       cases v2 with
       | Neutral hd msp =>
         cases hd with
@@ -2079,15 +2092,9 @@ theorem quot_step {W : World} {fs : Proof.Core.Functions}
             | _ =>
               rename_i hsv2'
               rw [hsv2] at hsv2'; cases hsv2'
-          | _ =>
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            exact ⟨G1, hp1, trivial⟩
-        | _ =>
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          exact ⟨G1, hp1, trivial⟩
-      | _ =>
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G1, hp1, trivial⟩
+          | _ => exact hNone h
+        | _ => exact hNone h
+      | _ => exact hNone h
 
 end Layered.Nbe.Physical
 

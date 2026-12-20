@@ -696,6 +696,7 @@ theorem sameHead_retag {W : World} {S_new : Std.U32 → Bool} (hS1 : Stage1World
     exact ⟨rfl, rfl, hS1.classFits_retag hf1, hS1.classFits_retag hf2⟩
   · rcases hs with ⟨rfl, rfl, rfl⟩; exact ⟨rfl, rfl, rfl⟩
   · subst hs; rfl
+  · rcases hs with ⟨rfl, rfl⟩; exact ⟨rfl, rfl⟩
 
 theorem neutralApp_retag {W : World} {S_new : Std.U32 → Bool} (hS1 : Stage1World W S_new)
     {h : CHead} {args : List CVal} {a : CVal} (hna : NeutralApplication W h args a) :

@@ -633,7 +633,7 @@ theorem static_proof_step {W : World} {fs : Proof.Core.Functions}
   cases v2 with
   | Neutral hd sp =>
     cases hd with
-    | Var _ ty =>
+    | Var _ ty | Let _ ty =>
       dsimp only at h
       split at h
       · obtain ⟨v3, _, h⟩ := bind_eq_ok h
@@ -662,9 +662,10 @@ theorem static_proof_step {W : World} {fs : Proof.Core.Functions}
           obtain ⟨_, _, h⟩ := bind_eq_ok h
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           exact ⟨G1, hp1, fun _ hf => by cases hf⟩
-    | Local _ | Let _ _ | Proj _ _ _ | Stuck _ =>
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G, EnginePost.refl hinv, fun _ hf => by cases hf⟩
+    | Local _ | Proj _ _ _ | Stuck _ =>
+      dsimp only at h
+      split at h <;>
+        (obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h); exact ⟨G, EnginePost.refl hinv, fun _ hf => by cases hf⟩)
   | Lam _ _ _ | Pi _ _ _ | LamType _ _ _ | «Sort» _ | Nat _ | Str _ | Unused =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨G, EnginePost.refl hinv, fun _ hf => by cases hf⟩
@@ -2021,7 +2022,7 @@ theorem static_proof_stepP {W : World} {cl : PureClosures} {own : Option InputId
   cases v2 with
   | Neutral hd sp =>
     cases hd with
-    | Var _ ty =>
+    | Var _ ty | Let _ ty =>
       obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
       split at h'
       · obtain ⟨_, _, h'⟩ := bind_eq_ok h'
@@ -2055,10 +2056,10 @@ theorem static_proof_stepP {W : World} {cl : PureClosures} {own : Option InputId
           obtain ⟨_, _, h'⟩ := bind_eq_ok h'
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
           exact ⟨G1, hp1, fun _ hf => by cases hf⟩
-    | Local _ | Let _ _ | Proj _ _ _ | Stuck _ =>
+    | Local _ | Proj _ _ _ | Stuck _ =>
       obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-      exact ⟨G, EnginePost.refl hinv, fun _ hf => by cases hf⟩
+      split at h' <;>
+        (obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h'); exact ⟨G, EnginePost.refl hinv, fun _ hf => by cases hf⟩)
   | Lam _ _ _ | Pi _ _ _ | LamType _ _ _ | «Sort» _ | Nat _ | Str _ | Unused =>
     obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')

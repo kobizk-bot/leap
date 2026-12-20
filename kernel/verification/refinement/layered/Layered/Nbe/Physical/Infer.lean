@@ -3095,7 +3095,7 @@ private theorem compound_let_branch
     evalOrigin_subterm_usable hallow hhfVal
   obtain ⟨s, hs, hcall⟩ := bind_eq_ok hcall
   have hsSpec :
-      (∃ G1 self1 (letTy : Option nbe.V), s = .inl (self1, letTy, value, body) ∧ EnginePost W G Δ en self1 G1 ∧
+      (∃ (G1 : Ghost) (self1 : nbe.Engine) (letTy : Option nbe.V), s = .inl (self1, letTy, value, body) ∧ EnginePost W G Δ en self1 G1 ∧
         (check1 = false → letTy = none) ∧
         (check1 = true → ∃ tvV tt u vt tv,
           letTy = some tvV ∧
@@ -3646,7 +3646,7 @@ private theorem infer_bound_branch
             | @neutral _ _ _ _ spArgs hsv' hh hsp =>
               rw [hsv] at hsv'; cases hsv'
               cases hh with
-              | @letVal _ _ _ _ _ τ _ htyR =>
+              | @letVal _ _ _ τ _ htyR =>
                 have hspArgsNil : spArgs = [] := by
                   cases hsp with
                   | spine hndS hvsS hlenS _ _ =>
@@ -9784,7 +9784,7 @@ private theorem infer_boundP_branch
             | @neutral _ _ _ _ spArgs hsv' hh hsp =>
               rw [hsv] at hsv'; cases hsv'
               cases hh with
-              | @letVal _ _ _ _ _ τ _ htyR =>
+              | @letVal _ _ _ τ _ htyR =>
                 have hspArgsNil : spArgs = [] := by
                   cases hsp with
                   | spine hndS hvsS hlenS _ _ =>
