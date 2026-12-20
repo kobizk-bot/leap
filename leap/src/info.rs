@@ -300,6 +300,9 @@ impl Reducibility {
         self.imported.lookup_visible(n, &self.sources)
     }
     pub fn insert(&mut self, n: Name, value: Red) -> Option<Red> {
+        if !self.entries.is_empty() && self.entries.get(&n) == Some(&Some(value)) {
+            return Some(value);
+        }
         if let Some(m) = self.memo.get() { m[Self::slot(n)].set(None); }
         let old = self.get(&n).copied();
         self.entries.insert(n, Some(value));
@@ -3197,6 +3200,8 @@ mod tests {
         base.insert(n, Red::Reducible);
         assert_eq!(base.lookup(n), Red::Reducible);
         let mut branch = base.clone();
+        assert_eq!(branch.insert(n, Red::Reducible), Some(Red::Reducible));
+        assert!(base.same_view(&branch));
         branch.insert(n, Red::Irreducible);
         assert_eq!(base.lookup(n), Red::Reducible);
         assert_eq!(branch.lookup(n), Red::Irreducible);

@@ -45,6 +45,19 @@ const READ_BUF: usize = 256 << 10;
 /// Maximum worker threads used by [`read`], all joined inside `std::thread::scope` before returning.
 const READ_THREADS: usize = 16;
 
+/// Minimum total prefetch bytes before probing for an already-warm page cache.
+const WARM_PROBE_MIN_TOTAL: u64 = 1 << 20;
+
+/// Per-file byte threshold for sampling both start and end pages during the warm page-cache probe.
+const WARM_PROBE_LARGE_FILE: u64 = 1 << 20;
+
+/// Single-page `read_at` latency bound: warm DRAM page cache reads take ~1–8 µs, while cold disk/NVMe
+/// reads take ~100–2,000 µs. Any probe at or above this limit falls back to full parallel prefetch.
+const WARM_PROBE_LIMIT: std::time::Duration = std::time::Duration::from_micros(40);
+
+/// Maximum number of 4 KiB pages probed before concluding the startup working set is already warm.
+const WARM_PROBE_MAX: usize = 16;
+
 /// Bit 63 of a Linux `/proc/PID/pagemap` entry: the page is present in this process's page tables.
 const PAGEMAP_PRESENT: u64 = 1 << 63;
 
@@ -480,6 +493,93 @@ fn read_with_stop(
     }
 }
 
+/// Select up to [`WARM_PROBE_MAX`] spread-out 4 KiB `(file_idx, offset, len)` probes covering the start and end
+/// of large (`>= 1 MiB`) files plus the first, middle, and last pieces.
+fn warm_probe_targets(pieces: &[(usize, u64, u64)]) -> Vec<(usize, u64, usize)> {
+    let mut targets: Vec<(usize, u64, usize)> = Vec::new();
+    let mut push_unique = |file_idx: usize, offset: u64, len: u64| {
+        let want = len.min(4096) as usize;
+        if want == 0 || targets.len() >= WARM_PROBE_MAX {
+            return;
+        }
+        if !targets.iter().any(|&(f, o, _)| f == file_idx && o == offset) {
+            targets.push((file_idx, offset, want));
+        }
+    };
+
+    // Pieces are emitted per file in `pieces()`. Sample start and tail of every large file first.
+    let mut idx = 0;
+    while idx < pieces.len() && targets.len() + 2 <= WARM_PROBE_MAX {
+        let file_idx = pieces[idx].0;
+        let first_at = pieces[idx].1;
+        let first_n = pieces[idx].2;
+        let mut last_at = first_at;
+        let mut last_n = first_n;
+        let mut total = first_n;
+        idx += 1;
+        while idx < pieces.len() && pieces[idx].0 == file_idx {
+            last_at = pieces[idx].1;
+            last_n = pieces[idx].2;
+            total = total.saturating_add(last_n);
+            idx += 1;
+        }
+        if total >= WARM_PROBE_LARGE_FILE {
+            push_unique(file_idx, first_at, first_n);
+            let tail_end = last_at.saturating_add(last_n);
+            let tail_at = tail_end.saturating_sub(4096).max(last_at);
+            push_unique(file_idx, tail_at, tail_end.saturating_sub(tail_at));
+        }
+    }
+
+    for &pos in &[0, pieces.len() / 2, pieces.len().saturating_sub(1)] {
+        if let Some(&(file_idx, at, n)) = pieces.get(pos) {
+            push_unique(file_idx, at, n);
+        }
+    }
+    targets
+}
+
+/// Probe a small spread of 4 KiB pages across `pieces` to detect when the startup working set is already
+/// resident in the OS page cache. Fails fast on the first slow page so cold runs immediately launch the
+/// parallel `read_at` workers without measurable delay.
+fn looks_warm(
+    files: &[Listed],
+    pieces: &[(usize, u64, u64)],
+    stop: Option<&std::sync::atomic::AtomicBool>,
+) -> bool {
+    let total: u64 = pieces.iter().map(|&(_, _, n)| n).fold(0u64, u64::saturating_add);
+    if total < WARM_PROBE_MIN_TOTAL {
+        return false;
+    }
+    let targets = warm_probe_targets(pieces);
+    if targets.is_empty() {
+        return false;
+    }
+    let stopped = || stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed));
+    let mut buf = [0u8; 4096];
+    let mut current = usize::MAX;
+    let mut opened = None;
+    for (file_idx, offset, want) in targets {
+        if stopped() {
+            return true;
+        }
+        if file_idx != current {
+            current = file_idx;
+            opened = std::fs::File::open(&files[file_idx].path).ok();
+            if let Some(file) = &opened {
+                lean_rt::region::advise_random(file, 0, 0);
+            }
+        }
+        let Some(file) = &opened else { return false };
+        let t0 = std::time::Instant::now();
+        let ok = file.read_at(&mut buf[..want], offset).is_ok_and(|k| k > 0);
+        if !ok || t0.elapsed() >= WARM_PROBE_LIMIT {
+            return false;
+        }
+    }
+    true
+}
+
 /// Spawn a cancellable background prefetch pass so startup CPU work overlaps with page-cache warming on cold
 /// runs and warm page-cache runs do not block waiting on synchronous `pread` copies.
 fn spawn_read(files: Vec<Listed>, pieces: Vec<(usize, u64, u64)>) -> Option<BackgroundPrefetch> {
@@ -496,7 +596,9 @@ fn spawn_read(files: Vec<Listed>, pieces: Vec<(usize, u64, u64)>) -> Option<Back
     let handle = match std::thread::Builder::new()
         .name("startup-prefetch".into())
         .spawn(move || {
-            read_with_stop(&files, &pieces, max_workers, Some(&stop_bg));
+            if !looks_warm(&files, &pieces, Some(&stop_bg)) {
+                read_with_stop(&files, &pieces, max_workers, Some(&stop_bg));
+            }
         })
     {
         Ok(h) => h,
@@ -950,5 +1052,26 @@ mod tests {
         let in_b = super::super::Inputs::Plan { plan: PathBuf::from("/tmp/plan-run-1-0.json"), deps: deps_b };
         assert_eq!(list_path(&in_a1), list_path(&in_a2));
         assert_ne!(list_path(&in_a1), list_path(&in_b));
+    }
+
+    #[test]
+    fn warm_probe_targets_samples_large_file_ends_and_caps_count() {
+        // Two large files (>= 1 MiB) and one small file; large files get start+tail probes.
+        let pieces = vec![
+            (0, 0, 1 << 20),
+            (0, 1 << 20, 1 << 20),
+            (1, 0, 8192),
+            (2, 4096, 2 << 20),
+        ];
+        let targets = warm_probe_targets(&pieces);
+        assert!(targets.contains(&(0, 0, 4096)));
+        assert!(targets.contains(&(0, (2 << 20) - 4096, 4096)));
+        assert!(targets.contains(&(2, 4096, 4096)));
+        assert!(targets.contains(&(2, 4096 + (2 << 20) - 4096, 4096)));
+        assert!(targets.len() <= WARM_PROBE_MAX);
+
+        // Many large files are bounded by WARM_PROBE_MAX.
+        let many: Vec<(usize, u64, u64)> = (0..30).map(|i| (i, 0, 2 << 20)).collect();
+        assert_eq!(warm_probe_targets(&many).len(), WARM_PROBE_MAX);
     }
 }
