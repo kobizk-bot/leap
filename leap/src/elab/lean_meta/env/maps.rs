@@ -382,7 +382,7 @@ fn smap_ready(r: Ref<'_>, extra: usize) -> bool {
 /// Pure-Rust `addImportedFn` for `Lean.classExtension` and `Lean.Meta.Match.Extension.extension`:
 /// folds imported module entry arrays into stage-1 `HashMapRaw`(s), switches to stage 2 (`stage₁ = false`),
 /// and wraps the result in `SimplePersistentEnvExtensionState` `(List.nil, state)`.
-/// Returns `None` if any input array or entry does not match the expected shape so the caller can fall back.
+/// Returns `None` if any input array or entry does not match the expected pinned-toolchain shape so the caller traps.
 pub(super) fn build_source_map_imported(kind: SourceMapKind, arrays: &[Ref<'_>]) -> Option<Obj> {
     let mut total = 0usize;
     for &arr in arrays {

@@ -9675,40 +9675,41 @@ fn source_map_dep_state<C: Core>(
         && let Some(k) = kind
     {
         let arrays: Vec<Ref<'static>> = pending.iter().rev().map(|&next| rt.host.exts.entry_source(next).1).collect();
-        if let Some(built) = maps::build_source_map_imported(k, &arrays) {
-            let pure = !lean_rt::obj::global_has_impure()
-                && arrays.iter().all(|&arr| realize::is_certified(rt, arr));
-            let st = State::from(built);
-            if !single_use {
-                st.ref_handle().lasting();
-                let published = if pure {
-                    realize::certify_pure_root(rt, st.ref_handle());
-                    st
-                } else {
-                    let published = State::from(realize::imported_state(rt, st.ref_handle(), Ref::scalar(0))?);
-                    published.ref_handle().lasting();
-                    published
-                };
-                rt.host.exts.source_map_states.insert((i, key), published.clone());
-                return Ok(published);
-            }
-            if pure {
+        let Some(built) = maps::build_source_map_imported(k, &arrays) else {
+            return Err(Trap(format!("unexpected imported entry shape for {name}")));
+        };
+        let pure = !lean_rt::obj::global_has_impure()
+            && arrays.iter().all(|&arr| realize::is_certified(rt, arr));
+        let st = State::from(built);
+        if !single_use {
+            st.ref_handle().lasting();
+            let published = if pure {
                 realize::certify_pure_root(rt, st.ref_handle());
-            }
-            if in_lane {
-                rt.host.exts.lane_source_map_states.insert((i, key), st.clone());
+                st
             } else {
-                rt.host.exts.source_map_states.insert((i, key), st.clone());
-            }
-            return Ok(st);
+                let published = State::from(realize::imported_state(rt, st.ref_handle(), Ref::scalar(0))?);
+                published.ref_handle().lasting();
+                published
+            };
+            rt.host.exts.source_map_states.insert((i, key), published.clone());
+            return Ok(published);
         }
+        if pure {
+            realize::certify_pure_root(rt, st.ref_handle());
+        }
+        if in_lane {
+            rt.host.exts.lane_source_map_states.insert((i, key), st.clone());
+        } else {
+            rt.host.exts.source_map_states.insert((i, key), st.clone());
+        }
+        return Ok(st);
     }
     let mut st = if let Some(s) = rt.host.exts.source_map_states.get(&(i, prefix))
         .or_else(|| in_lane.then(|| rt.host.exts.lane_source_map_states.get(&(i, prefix))).flatten())
     {
         s.clone()
     } else {
-        // prefix == 0: empty stage-2 state via `addImportedFn #[], ctx`.
+        // prefix == 0 (only reached when `kind` is `None`): empty stage-2 state via `addImportedFn #[], ctx`.
         let add_imp = p.field(2).to_owned();
         let empty = Persistent::empty_array().get().to_owned();
         let out = rt.apply_obj(add_imp, [empty, ctx.to_owned(), Obj::scalar(0)])?;
@@ -9739,27 +9740,25 @@ fn source_map_dep_state<C: Core>(
         if pure && !realize::is_certified(rt, entries) {
             pure = false;
         }
-        let folded = match kind {
-            Some(k) => maps::fold_source_map_entries(k, st.into_obj(), entries),
-            None => Err(st.into_obj()),
-        };
-        st = match folded {
-            Ok(out) => State::from(out),
-            Err(orig) => {
-                let f = add_entry.get_or_insert_with(|| p.field(3).to_owned());
-                if pure && !checked_add_entry_imm {
-                    checked_add_entry_imm = true;
-                    if !realize::is_immutable_graph(rt, f.borrow()) {
-                        pure = false;
-                    }
-                }
-                let mut cur = orig;
-                for k in 0..entries.array_size() {
-                    let e = entries.array_get(k).to_owned();
-                    cur = rt.apply_obj(f.clone(), [cur, e])?;
-                }
-                State::from(cur)
+        st = if let Some(k) = kind {
+            match maps::fold_source_map_entries(k, st.into_obj(), entries) {
+                Ok(out) => State::from(out),
+                Err(_) => return Err(Trap(format!("unexpected state or entry shape for {name}"))),
             }
+        } else {
+            let f = add_entry.get_or_insert_with(|| p.field(3).to_owned());
+            if pure && !checked_add_entry_imm {
+                checked_add_entry_imm = true;
+                if !realize::is_immutable_graph(rt, f.borrow()) {
+                    pure = false;
+                }
+            }
+            let mut cur = st.into_obj();
+            for k in 0..entries.array_size() {
+                let e = entries.array_get(k).to_owned();
+                cur = rt.apply_obj(f.clone(), [cur, e])?;
+            }
+            State::from(cur)
         };
         if pure && lean_rt::obj::impure_epoch() != epoch {
             pure = false;
@@ -10457,26 +10456,24 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
             if pure && !realize::is_certified(rt, es) {
                 pure = false;
             }
-            let folded = match kind {
-                Some(k) => maps::fold_source_map_entries(k, st, es),
-                None => Err(st),
-            };
-            st = match folded {
-                Ok(out) => out,
-                Err(orig) => {
-                    let f = add_entry.get_or_insert_with(|| p.ref_handle().field(3).to_owned());
-                    if pure && !checked_add_entry_imm {
-                        checked_add_entry_imm = true;
-                        if !realize::is_immutable_graph(rt, f.borrow()) {
-                            pure = false;
-                        }
-                    }
-                    let mut cur = orig;
-                    for k in 0..es.array_size() {
-                        cur = rt.apply_obj(f.clone(), [cur, es.array_get(k).to_owned()])?;
-                    }
-                    cur
+            st = if let Some(k) = kind {
+                match maps::fold_source_map_entries(k, st, es) {
+                    Ok(out) => out,
+                    Err(_) => return Err(Trap(format!("unexpected state or entry shape for {name}"))),
                 }
+            } else {
+                let f = add_entry.get_or_insert_with(|| p.ref_handle().field(3).to_owned());
+                if pure && !checked_add_entry_imm {
+                    checked_add_entry_imm = true;
+                    if !realize::is_immutable_graph(rt, f.borrow()) {
+                        pure = false;
+                    }
+                }
+                let mut cur = st;
+                for k in 0..es.array_size() {
+                    cur = rt.apply_obj(f.clone(), [cur, es.array_get(k).to_owned()])?;
+                }
+                cur
             };
             if pure && lean_rt::obj::impure_epoch() != epoch {
                 pure = false;
