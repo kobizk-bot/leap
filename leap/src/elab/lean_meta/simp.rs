@@ -1942,9 +1942,9 @@ fn callback_in<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, e: &Rc<SimpEnv>, ctx: &mu
         super::postponed::write_state(rt, ms, &postponed, None, e.core_ctx.borrow(), e.meta_ctx.borrow())?;
     }
     let (mctx, checkpoint) = state::run_callback_context(rt, e.id(), &roots)?;
-    state::publish_context(rt, ms, mctx)?;
     let c = rt.elab().m.lctx();
     let result = (|| -> R<_> {
+        state::publish_context(rt, ms, mctx)?;
         let meta_ctx_obj = {
             let cached = e.last_meta_ctx.borrow().as_ref().and_then(|(lc, mc)| (*lc == c).then(|| mc.clone()));
             match cached {
@@ -1976,6 +1976,8 @@ fn callback_in<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, e: &Rc<SimpEnv>, ctx: &mu
         let core_ctx = boundary::core_at_depth(e.core_ctx.borrow(), rt.elab().m.recursion_depth().current);
         let t1 = if prof { crate::instr::count() } else { 0 };
         let used_before = e.sref.borrow().with_value(rt, |s| s.used_theorems().to_owned());
+        boundary::decl_ngen_to_core(rt, e.cs_ref.borrow())?;
+        boundary::flush_refused_exponents(rt, core_ctx.borrow(), e.cs_ref.borrow())?;
         // The run's context goes with the callback, for the steps it continues the run with; it comes back after.
         rt.host.simp_runs.push(ActiveRun {
             methods: e.methods.borrow().addr(),
@@ -1985,8 +1987,6 @@ fn callback_in<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, e: &Rc<SimpEnv>, ctx: &mu
             lctx: c,
             ctx: std::mem::take(ctx),
         });
-        boundary::decl_ngen_to_core(rt, e.cs_ref.borrow())?;
-        boundary::flush_refused_exponents(rt, core_ctx.borrow(), e.cs_ref.borrow())?;
         let args = [arg.erase(), e.methods.clone(), sctx_obj.erase(), e.sref.clone().erase(), meta_ctx_obj.erase(), e.ms_ref.clone().erase(),
             core_ctx.erase(), e.cs_ref.clone().erase(), Obj::scalar(0)];
         let r: R<Obj<lean::EstOut<Any, Any, T>>> = rt.apply_obj(f.clone(), args);
