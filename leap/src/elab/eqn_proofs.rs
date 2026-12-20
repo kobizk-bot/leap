@@ -20,22 +20,22 @@ impl<C: Core> Elab<C> {
     /// the one where it got its context, has the contexts of the constants that got theirs before it.
     pub(super) fn can_realize_for(&self, owner: Name) -> bool {
         if self.is_imported_const(owner) { return true; }
-        let Some(&at) = self.realizations_enabled.get(&owner) else { return false };
+        let Some(&at) = self.command.realizations_enabled.get(&owner) else { return false };
         if self.realization_barriers.iter().any(|block| block.contains(&owner)) { return false; }
         match self.realizing.last() {
             None => true,
             Some(&running) => running == owner
-                || !self.is_imported_const(running) && self.realizations_enabled.get(&running).is_some_and(|&r| at <= r),
+                || !self.is_imported_const(running) && self.command.realizations_enabled.get(&running).is_some_and(|&r| at <= r),
         }
     }
 
     /// Give the module's constant `c` a realization context, where Lean's elaborators call `enableRealizationsForConst`:
     /// its realizations see the reducibility it has now.
     pub(in crate::elab) fn enable_realizations(&mut self, c: Name) {
-        self.equation_views.enable(c, &self.m.info().red);
+        self.command.equation_views.enable(c, &self.m.info().red);
         self.enable_realization_context(c);
         let snap = (self.module_matchers.len(), self.module_aux_lemmas.len());
-        self.realization_snap.entry(c).or_insert(snap);
+        self.command.realization_offsets.entry(c).or_insert(snap);
     }
 
     /// [`Self::enable_realizations`] for Lean code's `enableRealizationsForConst`, whose environment has `c` at
@@ -47,17 +47,17 @@ impl<C: Core> Elab<C> {
         }
         let mut red = red.clone();
         red.insert(c, status);
-        self.equation_views.enable(c, &red);
+        self.command.equation_views.enable(c, &red);
         self.enable_realization_context(c);
     }
 
     /// Record that `c` has a realization context from now on, after those given before.
     pub(in crate::elab) fn enable_realization_context(&mut self, c: Name) {
-        let next = self.realizations_enabled.len();
-        self.realizations_enabled.entry(c).or_insert(next);
+        let next = self.command.realizations_enabled.len();
+        self.command.realizations_enabled.entry(c).or_insert(next);
         if self.m.env().index_of(c).is_some() {
             let env_len = self.m.env().len();
-            self.realization_env_len.entry(c).or_insert(env_len);
+            self.command.realization_env_len.entry(c).or_insert(env_len);
         }
     }
 
@@ -67,9 +67,9 @@ impl<C: Core> Elab<C> {
         let Some(&for_const) = self.realizing.last() else { return false };
         let Some(&start_len) = self.realizing_env_len.last() else { return false };
         if self.is_imported_const(n)
-            || self.realized_consts.contains(&n)
+            || self.command.realized_consts.contains(&n)
             || self.branch_realized.contains(&n)
-            || self.async_realized.contains(&n)
+            || self.command.async_realized.contains(&n)
         {
             return false;
         }
@@ -79,7 +79,7 @@ impl<C: Core> Elab<C> {
         }
         let snap_len = if self.is_imported_const(for_const) {
             self.m.env().imported_len()
-        } else if let Some(&len) = self.realization_env_len.get(&for_const) {
+        } else if let Some(&len) = self.command.realization_env_len.get(&for_const) {
             len.max(self.m.env().index_of(for_const).map_or(0, |i| i + 1))
         } else {
             return false;
@@ -168,15 +168,9 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Lean's `realizeConst` keyed on `n` realizes, rather than finding `n` on the branch, when `n` is missing or was
-    /// realized only on an earlier declaration's asynchronous proof branch. Finding it replays the memoized
-    /// realization: one a branch the environment left made is the module's again.
-    /// The command's frontend linters begin: the realizations its asynchronous proofs made, logged since the last
-    /// command's linters ran, are the ones they find (`linter_realized`). The set before, for `end_lint_realized`.
+    /// Hand this command's proof realizations to its linters. Later commands start with their own empty set.
     pub(crate) fn take_lint_realized(&mut self) -> rustc_hash::FxHashSet<Name> {
-        let made: rustc_hash::FxHashSet<Name> = self.async_log[self.async_linted..].iter().copied().collect();
-        self.async_linted = self.async_log.len();
-        made
+        std::mem::take(&mut self.unlinted_realizations)
     }
 
     pub(crate) fn begin_lint_realized(&mut self) -> rustc_hash::FxHashSet<Name> {
@@ -188,9 +182,10 @@ impl<C: Core> Elab<C> {
         self.linter_realized = outer;
     }
 
+    /// Lean's `realizeConst` realizes a missing name or one made only on another proof branch.
     pub(in crate::elab) fn realizes(&mut self, n: Name) -> bool {
         let realizes = !self.contains_on_branch(n);
-        if !realizes && !self.held_realizations.is_empty() && let Some(made) = self.realization_of(n) {
+        if !realizes && !self.command.held_realizations.is_empty() && let Some(made) = self.realization_of(n) {
             for &c in made.iter() {
                 self.restore_held_realization(c);
             }
@@ -204,16 +199,16 @@ impl<C: Core> Elab<C> {
         if self.in_imported_realization && self.m.module_of(n).is_none() && !self.realization_local_consts.contains(&n) {
             return false;
         }
-        self.m.find(n).is_some() && !self.dropped_realized.contains(&n)
-            && !(self.async_realized.contains(&n) && !self.branch_realized.contains(&n) && !self.linter_realized.contains(&n))
+        self.m.find(n).is_some() && !self.command.dropped_realized.contains(&n)
+            && !(self.command.async_realized.contains(&n) && !self.branch_realized.contains(&n) && !self.linter_realized.contains(&n))
     }
 
     /// The constants of the memoized realization keyed on `n` that a request replays, as Lean's realization context
     /// hands back its first result to every branch: none when nothing realized `n` or a restore took the realization
     /// back with its records (`dropped_realized`).
-    pub(in crate::elab) fn memoized_realization(&self, n: Name) -> Option<std::rc::Rc<[Name]>> {
-        if self.dropped_realized.contains(&n) || self.m.find(n).is_none() { return None; }
-        self.realized_by.get(&n).map(|r| r.consts.clone())
+    pub(in crate::elab) fn memoized_realization(&self, n: Name) -> Option<&super::Realization> {
+        if self.command.dropped_realized.contains(&n) || self.m.find(n).is_none() { return None; }
+        self.command.realized_by.get(&n)
     }
 
     /// `Environment.realizeConst` merges the new constants of the realization, including
@@ -230,16 +225,16 @@ impl<C: Core> Elab<C> {
         if self.in_imported_realization {
             self.realization_local_consts.insert(n);
         }
-        self.dropped_realized.remove(&n);
-        let old = (self.branch_realized.contains(&n), self.async_realized.contains(&n));
+        self.command.dropped_realized.remove(&n);
+        let old = (self.branch_realized.contains(&n), self.command.async_realized.contains(&n));
         let mut export = None;
         let mut proof_only = false;
         self.branch_realized.insert(n);
         if self.async_proof {
-            self.async_realized.insert(n);
-            self.async_log.push(n);
-        } else if !self.in_example && self.async_realized.remove(&n).is_some() {
-            proof_only = self.branch_only_realized.remove(&n).is_some();
+            self.command.async_realized.insert(n);
+            self.unlinted_realizations.insert(n);
+        } else if !self.in_example && self.command.async_realized.remove(&n).is_some() {
+            proof_only = self.command.branch_only_realized.remove(&n).is_some();
             // Realized again on the main branch: its public view is this realization's (`asyncConstsMap.public`),
             // found before the asynchronous one's original info (`allRealizations`). Not in an `example`, whose
             // environment is discarded.
@@ -256,7 +251,7 @@ impl<C: Core> Elab<C> {
                 self.m.set_const_export(n, Exported::Axiom);
             }
         }
-        if old != (self.branch_realized.contains(&n), self.async_realized.contains(&n)) {
+        if old != (self.branch_realized.contains(&n), self.command.async_realized.contains(&n)) {
             self.realized_undo.push(super::RealizationUndo {
                 name: n, branch: old.0, asynchronous: old.1, proof_only, export,
             });
@@ -268,9 +263,9 @@ impl<C: Core> Elab<C> {
     pub(super) fn restore_async_views(&mut self, mark: usize) {
         for undo in self.realized_undo.iter().skip(mark).rev() {
             let n = undo.name;
-            if !undo.asynchronous || self.async_realized.insert(n).is_some() { continue; }
+            if !undo.asynchronous || self.command.async_realized.insert(n).is_some() { continue; }
             if !undo.branch { self.branch_realized.remove(&n); }
-            if undo.proof_only { self.branch_only_realized.insert(n); }
+            if undo.proof_only { self.command.branch_only_realized.insert(n); }
             if let Some(export) = undo.export {
                 self.m.set_const_export(n, export);
             }
@@ -312,7 +307,7 @@ impl<C: Core> Elab<C> {
             // Congruence names under private parents are reserved in the private environment, where
             // map-declaration extensions export their entries even though the public constant is absent.
             if !(congr && self.m.find(for_const).is_some()) {
-                self.branch_only_realized.insert(c.name);
+                self.command.branch_only_realized.insert(c.name);
             }
         }
         if !self.module_file {
@@ -337,7 +332,7 @@ impl<C: Core> Elab<C> {
             Exported::Absent
         } else if original_view && reserved {
             if private {
-                self.private_realizations.insert(c.name);
+                self.command.private_realizations.insert(c.name);
             }
             Exported::AsIs
         } else if private {
