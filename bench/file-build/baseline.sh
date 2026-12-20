@@ -36,7 +36,7 @@ trap 'rm -r "$work"' EXIT
 export project out lean work
 (cd "$project" && git ls-files '*.lean' | grep -v -E '^(\.lake|lakefile)' | while read -r f; do
   m=${f%.lean}; if [ -f ".lake/build/lib/lean/$m.olean" ]; then echo "$f"; fi; done) |
-  awk 'NR == FNR {exported[$0] = 1; next} {m = $0; sub(/\.lean$/, "", m); gsub("/", ".", m)} m in exported' \
+  awk 'NR == FNR {sub(/\r$/, ""); gsub(/[.]/, "/"); exported[$0 ".lean"] = 1; next} $0 in exported' \
     "$export_modules" - > "$out/files.txt"
 [ -s "$out/files.txt" ] || { echo "baseline.sh: no module of $export_modules is a built module of $project" >&2; exit 1; }
 sed -e 's/\.lean$//' -e 's#/#.#g' "$out/files.txt" > "$out/modules.txt"
