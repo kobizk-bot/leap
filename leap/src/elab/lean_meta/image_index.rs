@@ -583,7 +583,7 @@ fn populate(images: &mut Images) -> Result<(), lean_rt::region::Error> {
         // pulling >1 GB of untouched extension payloads off disk while higher I/O queue depth keeps cold scans fast.
         const CHUNK: usize = 512;
         const SLICE: usize = 8;
-        const IO_WORKERS: usize = 32;
+        let max_workers = std::thread::available_parallelism().map_or(1, usize::from).clamp(1, 8);
         let mut chunk_start = prefix_len;
         while chunk_start < images.modules().len() {
             let chunk_end = (chunk_start + CHUNK).min(images.modules().len());
@@ -595,7 +595,7 @@ fn populate(images: &mut Images) -> Result<(), lean_rt::region::Error> {
             let eb = &entry_bounds;
             let ib = &ir_bounds;
             let next_slice = std::sync::atomic::AtomicUsize::new(0);
-            let workers = IO_WORKERS.min(slices.len()).max(1);
+            let workers = max_workers.min(slices.len()).max(1);
             let mut ordered: Vec<Option<Result<(Directory, Directory), lean_rt::region::Error>>> =
                 (0..slices.len()).map(|_| None).collect();
             let per_worker: Vec<Vec<(usize, Result<(Directory, Directory), lean_rt::region::Error>)>> =

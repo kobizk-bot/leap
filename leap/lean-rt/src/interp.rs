@@ -703,6 +703,14 @@ impl<H: Host> ImportedFunctions<H> {
     }
 
     #[inline(always)]
+    fn quick_is_expand_to(&self, id: usize, target: u32) -> bool {
+        match &self.storage {
+            ImportedStorage::Eager(fns) => matches!(fns[id].kind, Kind::Expand(t) if t == target),
+            ImportedStorage::Mapped { src, .. } => src.is_expand_to_at(id, target),
+        }
+    }
+
+    #[inline(always)]
     fn quick_native(&self, id: usize) -> Option<crate::native::NativeFn> {
         match &self.storage {
             ImportedStorage::Eager(fns) => fns[id].native,
@@ -796,8 +804,21 @@ impl<H: Host> Functions<H> {
         if !self.imported.is_empty() && self.added.is_empty() {
             return;
         }
-        debug_assert!(self.imported.is_empty());
-        let fns = std::mem::take(&mut self.added).into_boxed_slice();
+        let fns: Box<[Fun<H>]> = if self.imported.is_empty() {
+            std::mem::take(&mut self.added).into_boxed_slice()
+        } else {
+            let imported_len = self.imported.len();
+            let mut combined = Vec::with_capacity(imported_len + self.added.len());
+            for id in 0..imported_len {
+                if let Some(changed) = self.changed.remove(&(id as u32)) {
+                    combined.push(*changed);
+                } else {
+                    combined.push(self.imported.get(id).clone());
+                }
+            }
+            combined.append(&mut self.added);
+            combined.into_boxed_slice()
+        };
         let shared_heads = fns.iter().enumerate().filter(|(_, fun)| fun.head.as_ref().is_some_and(Head::needs_sharing)).map(|(id, _)| id as u32).collect();
         self.changed.clear();
         self.changed_bits = vec![0u64; fns.len().div_ceil(64)].into_boxed_slice();
@@ -805,10 +826,11 @@ impl<H: Host> Functions<H> {
     }
 
     fn install_mapped(&mut self, src: crate::load::MappedRows, registered: FxHashMap<u32, (Kind<H>, bool)>) {
-        debug_assert!(self.imported.is_empty() && self.added.is_empty());
+        debug_assert!(self.is_empty() || self.len() == src.len());
         let n = src.len();
         let nchunks = n.div_ceil(FN_CHUNK);
         let chunks = (0..nchunks).map(|_| std::sync::OnceLock::new()).collect();
+        self.added.clear();
         self.changed.clear();
         self.changed_bits = vec![0u64; n.div_ceil(64)].into_boxed_slice();
         self.imported = std::sync::Arc::new(ImportedFunctions {
@@ -849,6 +871,48 @@ impl<H: Host> Functions<H> {
         } else {
             self.added[id - n].head.as_ref().map(Head::source_addr)
         }
+    }
+
+    #[inline(always)]
+    pub(crate) fn has_head(&self, id: usize) -> bool {
+        let n = self.imported.len();
+        if id < n {
+            if !self.is_changed(id) {
+                self.imported.quick_decl_addr(id).is_some()
+            } else {
+                self.changed[&(id as u32)].head.is_some()
+            }
+        } else {
+            self.added[id - n].head.is_some()
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn quick_is_expand_to(&self, id: usize, target: u32) -> bool {
+        let n = self.imported.len();
+        if id < n {
+            if !self.is_changed(id) {
+                self.imported.quick_is_expand_to(id, target)
+            } else {
+                matches!(self.changed[&(id as u32)].kind, Kind::Expand(t) if t == target)
+            }
+        } else {
+            matches!(self.added[id - n].kind, Kind::Expand(t) if t == target)
+        }
+    }
+
+    #[inline]
+    pub(crate) fn changed_is_empty(&self) -> bool {
+        self.changed.is_empty()
+    }
+
+    pub(crate) fn changed_iter(&self) -> impl Iterator<Item = (u32, &Fun<H>)> {
+        self.changed.iter().map(|(&id, fun)| (id, fun.as_ref()))
+    }
+
+    #[inline]
+    pub(crate) fn added_slice(&self) -> &[Fun<H>] {
+        &self.added
     }
 
     #[inline(always)]
@@ -1948,19 +2012,31 @@ impl<H: Host> Rt<H> {
 
     /// Send the `_redArg` variants of replaced functions to the replacements (after the IR is added).
     pub fn link_reduced(&mut self) {
-        for f in 0..self.fns.len() {
-            if !self.fns[f].kind.is_prim() || self.fns[f].head.is_none() {
-                continue;
+        if let Some(ids) = self.fns.mapped_primitive_candidates() {
+            for f in ids {
+                self.link_reduced_one(f as usize);
             }
-            let red = crate::name::mk_str(self.fns[f].name().to_owned(), "_redArg");
-            if let Some(r) = self.find_name(red.borrow())
-                && self.fns[r as usize].head.is_some()
-                && !self.fns[r as usize].kind.is_prim()
-            {
+        } else {
+            for f in 0..self.fns.len() {
+                self.link_reduced_one(f);
+            }
+        }
+    }
+
+    fn link_reduced_one(&mut self, f: usize) {
+        if !self.fns.quick_slot_meta(f).2 || !self.fns.has_head(f) {
+            return;
+        }
+        let red = crate::name::mk_str(self.fns.imported_name(f).to_owned(), "_redArg");
+        if let Some(r) = self.find_name(red.borrow())
+            && self.fns.has_head(r as usize)
+            && !self.fns.quick_slot_meta(r as usize).2
+        {
+            if !self.fns.quick_is_expand_to(r as usize, f as u32) {
                 self.fns[r as usize].kind = Kind::Expand(f as u32);
-                self.entry.set_slow(r as usize);
-                self.reduced_original.insert(f as u32, r);
             }
+            self.entry.set_slow(r as usize);
+            self.reduced_original.insert(f as u32, r);
         }
     }
 
@@ -1986,7 +2062,7 @@ impl<H: Host> Rt<H> {
             crate::views::IrDeclView::Extern(x) => x.f(),
         };
         let id = self.fun_id_of(name);
-        if self.fns[id as usize].head.is_some() {
+        if self.fns.has_head(id as usize) {
             return Some(id);
         }
         let f = &mut self.fns[id as usize];
@@ -2228,6 +2304,7 @@ impl<H: Host> Rt<H> {
     }
 
     /// Install a complete directory of validated function heads.
+    #[cfg(test)]
     pub(crate) fn install_imports(&mut self, functions: Vec<Fun<H>>) {
         debug_assert!(self.fns.is_empty() && self.entry.is_empty());
         self.entry.resize_slow(functions.len());
@@ -2240,9 +2317,7 @@ impl<H: Host> Rt<H> {
         rows: crate::load::MappedRows,
         registered: FxHashMap<u32, (Kind<H>, bool)>,
     ) {
-        debug_assert!(self.fns.imported.is_empty());
-        debug_assert!(self.fns.added.is_empty() || self.fns.added.len() == rows.len());
-        self.fns.added = Vec::new();
+        debug_assert!(self.fns.is_empty() || self.fns.len() == rows.len());
         self.by_name = Default::default();
         self.entry.resize_slow(rows.len());
         self.fns.install_mapped(rows, registered);
