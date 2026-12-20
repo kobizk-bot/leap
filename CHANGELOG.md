@@ -14,6 +14,7 @@
 - Incremental builds cut CLI planning, cache-prefix lookup, and workspace dependency-set update overhead on large workspaces (#285).
 - Builds and the language server load dependency snapshots faster using flat binary visibility and module-data caches and lighter single-target view setup (#291).
 - Incremental builds cut startup CPU overhead across dependency-set index loading, import image construction, and one-shot module initializers (#299).
+- Warm incremental builds skip redundant background startup prefetch reads when files are already resident in the page cache and reduce elaboration overlay and immutability-walk overhead (#305).
 - Known issue: for packages with precompiled native modules, the language server's native-check cache tables can accumulate. Fixed in 4.36-0.14.
 
 ## 4.36-0.12
