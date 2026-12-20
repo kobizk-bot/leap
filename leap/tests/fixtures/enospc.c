@@ -12,11 +12,17 @@
 
 static int full(const char *path) {
     const char *target = getenv("FULL_PATH");
-    if (!target || !strstr(path, target)) return 0;
-    if (strstr(path, "/lanes/kernel-") && strstr(path, ".tmp.")) {
+    if (!target) return 0;
+    if (strncmp(target, "kernel", 6) != 0) {
+        if (!strstr(path, target)) return 0;
+    } else if (strstr(path, "/lanes/kernel-") && strstr(path, ".tmp.")) {
         int fd = open(getenv("IMAGE_ATTEMPTS"), O_CREAT | O_WRONLY | O_APPEND, 0600);
         syscall(SYS_write, fd, path, strlen(path) + 1);
         close(fd);
+    } else if (strcmp(target, "kernel-then-claim") == 0) {
+        if (!strstr(path, "/claim-") || access(getenv("IMAGE_ATTEMPTS"), F_OK) != 0) return 0;
+    } else if (strcmp(target, "kernel-without-marker") != 0 || !strstr(path, "/lanes/kernel-")) {
+        return 0;
     }
     errno = ENOSPC;
     return 1;

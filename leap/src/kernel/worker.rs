@@ -4209,7 +4209,7 @@ fn start_write_image(
             });
             let res = leap_kernel::snapshot::write_bootstrap(&input, &tmp, &sections, crate::artifact::toolchain())
                 .and_then(|()| std::fs::rename(&tmp, &path))
-                .inspect_err(|e| crate::build::output::report_full(&path, e))
+                .inspect_err(|e| crate::build::output::cache_failure(&path, e))
                 .map_err(|e| format!("{}: {e}", path.display()));
             *done.0.lock().unwrap() = true;
             done.1.notify_all();

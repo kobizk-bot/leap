@@ -257,9 +257,9 @@ impl Lease {
         Some(Lease { path, file: Some(file), writer: None, maker_slot: None, exclusive_lease: AtomicBool::new(false), owner: std::process::id() })
     }
 
-    pub fn acquire_ws_kernel(source: &Path, key: &str) -> Self {
+    pub fn try_acquire_ws_kernel(source: &Path, key: &str) -> io::Result<Self> {
         let root = ws_kernel_root(source);
-        Self::in_project(&root, key, WS_KERNEL)
+        Self::try_in_project(&root, key, WS_KERNEL)
     }
 
     fn in_project(root: &Path, key: &str, retention: Retention) -> Self {

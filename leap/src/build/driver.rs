@@ -103,6 +103,7 @@ pub(super) struct Stages {
 /// compilation and writing on its main thread and checks on its one kernel worker, the units' serial resources.
 struct Trace {
     file: Option<std::fs::File>,
+    path: std::path::PathBuf,
     striped: bool,
 }
 
@@ -111,11 +112,12 @@ impl Trace {
     /// the lane's. A sequential replay builds every module again.
     fn start(out: &Path, striped: bool, startup: u64, startup_cycles: u64) -> Self {
         if !crate::instr::enabled() {
-            return Trace { file: None, striped };
+            return Trace { file: None, path: Default::default(), striped };
         }
+        let path = out.join("trace.jsonl");
         let file = std::fs::File::options().create(true).write(true).append(striped).truncate(!striped)
-            .open(out.join("trace.jsonl")).required("trace.jsonl");
-        let mut trace = Trace { file: Some(file), striped };
+            .open(&path).required("open", || path.clone());
+        let mut trace = Trace { file: Some(file), path, striped };
         let mut unit = json!({"unit": "startup", "module": null, "stage": "startup", "instructions": startup, "cycles": startup_cycles,
             "after": [], "resource": null});
         if striped { unit["perModule"] = json!(true); }
@@ -132,7 +134,7 @@ impl Trace {
 
     fn write(&mut self, unit: &serde_json::Value) {
         let Some(file) = &mut self.file else { return };
-        std::io::Write::write_all(file, format!("{unit}\n").as_bytes()).required("write trace");
+        std::io::Write::write_all(file, format!("{unit}\n").as_bytes()).required("write", || self.path.clone());
     }
 
     /// The units of `module` from its status row's `instructions` and its kernel worker's: elaboration is the rest of
@@ -256,7 +258,7 @@ fn build_with(
     let mut startup_cycles = crate::instr::cycles_with_workers();
     // The lanes' parent starts no thread, kernel worker or memory sampler: each lane starts its own after the fork.
     let mut recovery = if lanes.is_some() { Recovery::default() } else { Recovery::start() };
-    std::fs::create_dir_all(out).required("create OUT");
+    output::create_dir_all(out);
     let mut memory = lanes.is_none().then(|| super::memory::Tracker::start(out, recovery.replaying()));
     // Bootstrap the kernel before retaining the elaborator's imported environment and parser state.
     let kernel_start = crate::instr::count_with_workers();
@@ -337,7 +339,7 @@ fn build_with(
     let mut selected = layout.closure(only);
     let mut stripe = Stripe::from_env();
     let deps = out.join("deps");
-    std::fs::create_dir_all(&deps).required("create OUT/deps");
+    output::create_dir_all(&deps);
     let _set_reader_lease = super::deps::acquire_reader_lease(&set.dir);
     let (settings, leap_only, olean_only, skip_precompile, mut native_keys) = match inputs {
         super::Inputs::Stock { project, .. } => {
@@ -501,7 +503,7 @@ fn build_with(
         };
         (roots, fallback, crate::elab::lean_meta::STOCK_STARTUP_ROOTS.map(String::from).to_vec())
     };
-    std::fs::write(deps.join("roots.txt"), roots.iter().map(|n| format!("{n}\n")).collect::<String>()).required("write roots.txt");
+    output::write(deps.join("roots.txt"), roots.iter().map(|n| format!("{n}\n")).collect::<String>());
     // The meta layer imports the dependencies alone; the project's modules are the build's own.
     startup_phase("input plan", &mut phase);
     let snap = deps.join("snap");
@@ -1130,13 +1132,13 @@ fn build_with(
             if crate::instr::enabled() {
                 let unit = serde_json::json!({"unit": "startup", "module": null, "stage": "startup", "instructions": shared.0,
                     "cycles": shared.1, "after": [], "resource": null});
-                std::fs::write(lanes.root.join("startup.jsonl"), format!("{unit}\n")).required("write the lanes' startup unit");
+                output::write(lanes.root.join("startup.jsonl"), format!("{unit}\n"));
             }
             cx.ps.layer_for_lane();
             startup = crate::instr::count_with_workers();
             startup_cycles = crate::instr::cycles_with_workers();
             lane_out = lanes.root.join("0");
-            std::fs::create_dir_all(&lane_out).required("create single lane output dir");
+            output::create_dir_all(&lane_out);
             cx.out = lane_out.clone();
             let s = super::checkpoint::Stripe::lane(lanes.checkpoints.clone(), 0, lanes.count);
             lane = Some(s.forked_batch(&layout, &[only_k], &held.present));
@@ -1268,7 +1270,7 @@ fn build_with(
     };
     // Each line one write, so a build that aborts leaves whole lines.
     let mut status = std::fs::File::options().create(true).write(true).append(stripe.is_some()).truncate(stripe.is_none())
-        .open(out.join("status.jsonl")).required("status.jsonl");
+        .open(out.join("status.jsonl")).required("open", || out.join("status.jsonl"));
     let mut trace = Trace::start(out, stripe.is_some(), crate::instr::count_with_workers() - startup,
         crate::instr::cycles_with_workers() - startup_cycles);
     // Stand-ins count among the project's own modules: the dependency board counts the set's. A module installed from
@@ -1701,8 +1703,8 @@ fn build_with(
             line["memory"]["meta"] = crate::elab::lean_meta::memory_counts::<crate::meta::Meta>();
         }
         line["elapsedMs"] = json!(wall_start.elapsed().as_millis() as u64);
-        std::io::Write::write_all(&mut status, format!("{line}\n").as_bytes()).required("write status");
-        status.flush().required("flush status");
+        std::io::Write::write_all(&mut status, format!("{line}\n").as_bytes()).required("write", || out.join("status.jsonl"));
+        status.flush().required("flush", || out.join("status.jsonl"));
         let imports: Vec<String> = project_imports().map(|j| {
             let restored = installed.get(j).copied().unwrap_or_else(|| held.present[j]);
             format!("{}/{}", layout.names[j], if restored { "restore" } else { "write" })
@@ -1741,12 +1743,16 @@ fn build_with(
         // `LEAP_PROFILE_META`'s profile of the module's interpreted Lean code.
         crate::elab::lean_meta::report_profile::<crate::meta::Meta>();
     }
-    status.flush().required("write status");
+    status.flush().required("write", || out.join("status.jsonl"));
     drop(status);
     if capture { super::startup_files::record(inputs, &started_list); }
-    if save_lane_learning && recovery::in_lane() && let (Some(stripe), Some(m)) = (&stripe, &built_module) {
-        crate::elab::lean_meta::save_learned(&stripe.learned_dir(), m);
-        super::checkpoint::save_parser_report(&stripe.learned_dir(), m, &cx.ps.report(&cx.e.m.st.names));
+    if save_lane_learning && !output::skip_cache_writes() && recovery::in_lane() && let (Some(stripe), Some(m)) = (&stripe, &built_module) {
+        let dir = stripe.learned_dir();
+        if let Err(e) = crate::elab::lean_meta::save_learned(&dir, m) {
+            output::cache_failure(&dir.join(format!("{m}.bin")), e);
+        } else {
+            super::checkpoint::save_parser_report(&dir, m, &cx.ps.report(&cx.e.m.st.names));
+        }
     }
     crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
     // A compiled program's report: the unverified externs the build's interpreted code reached.
@@ -1768,7 +1774,7 @@ fn build_with(
                 }
             }
             eprintln!("unverified externs reached: {}", externs.as_array().map_or(0, |a| a.len()));
-            std::fs::write(&externs_path, format!("{externs}\n")).required("write externs.json");
+            output::write(&externs_path, format!("{externs}\n"));
         }
     }
     let teardown = crate::instr::count_with_workers();
@@ -2878,6 +2884,8 @@ impl DetachedDepKernelWrite {
         } else {
             Err("kernel worker exited before finishing image restage".into())
         };
+        output::check();
+        if output::skip_cache_writes() { return; }
         match wait_res {
             Ok(()) if self.image.exists() => {
                 if let Err(e) = publish_staged_dep_kernel_image(
@@ -2887,7 +2895,7 @@ impl DetachedDepKernelWrite {
                     &self.sections,
                     self.manifest_meta.as_ref(),
                 ) {
-                    eprintln!("workspace dependency kernel image skipped: {e}");
+                    output::cache_failure(&super::cache::cache_root(&self.source).join(&self.key), e);
                 }
             }
             Ok(()) => {
@@ -3134,14 +3142,15 @@ fn finish_live_ws_bootstrap(
     cx.e.m.root_kernels.sources.unexposed_defs = cx.artifacts.unexposed_defs().clone();
     cx.e.m.root_kernels.sources.trust_log = kernel.trust_log_path().map(std::path::Path::to_path_buf);
 
-    if !should_start_live_ws_restage(allow_restage, suffix_len, await_elapsed) {
+    if output::skip_cache_writes() || !should_start_live_ws_restage(allow_restage, suffix_len, await_elapsed) {
         return None;
     }
 
     // Stage outside the pruned `ws-snapshots` root (on the same filesystem) with an exclusive lock
     // so `cache::prune` never touches it and future runs sweep any staging dir left by an aborted build.
     let worker_pid = kernel.worker_pid()?;
-    let staging = super::cache::WsDepStaging::create(&replay.source).ok()?;
+    let staging = super::cache::WsDepStaging::create(&replay.source)
+        .inspect_err(|e| output::cache_failure(&super::cache::cache_root(&replay.source), e)).ok()?;
     let image = staging.dir.join("kernel.image");
     match kernel.start_restage(&image) {
         Ok(snapshot_sections) => Some(DetachedDepKernelWrite {
@@ -5583,8 +5592,8 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
     let jsonl: String = entries.iter().map(|e| format!("{}\n", e.to_json(&cx.e.m.st.names))).collect();
     let i0 = crate::instr::raw();
     let bin = super::write::Writer::module_in(&cx.e.m.st, &cx.e.m.env, consts, &cx.e.m.env.structural);
-    std::fs::write(cx.out.join(format!("{m}.bin")), &bin).required("write the module's output");
-    std::fs::write(cx.out.join(format!("{m}.jsonl")), &jsonl).required("write the module's output");
+    output::write(cx.out.join(format!("{m}.bin")), &bin);
+    output::write(cx.out.join(format!("{m}.jsonl")), &jsonl);
     stages.write += crate::instr::raw() - i0;
     let i0 = crate::instr::raw();
     let read = |p: std::path::PathBuf| std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
@@ -5610,7 +5619,7 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
         "stockVisibility": stock_visibility, "visibility": our_visibility, "stockParser": stock_parser, "parser": our_parser});
     if let Some(first_difference) = &incompatibility && !header_references {
         // The module's kernel transaction stays open: the stand-in rolls it back.
-        std::fs::write(cx.out.join(format!("{m}.diff.json")), format!("{}\n", diff(serde_json::Value::Null))).required("write the module's differences");
+        output::write(cx.out.join(format!("{m}.diff.json")), format!("{}\n", diff(serde_json::Value::Null)));
         return Status::Incompatible { first_difference: first_difference.clone() };
     }
     // The module stays ours: its auxiliary declarations are what importers see in place of stock's.
@@ -5628,7 +5637,7 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
     let i0 = crate::instr::raw();
     // The IR the module exports, which importers' Lean code runs, against stock's `.ir`.
     let (ir_compatible, ir_difference) = compare_ir(&mut cx.e, m, &known);
-    std::fs::write(cx.out.join(format!("{m}.diff.json")), format!("{}\n", diff(ir_difference.clone()))).required("write the module's differences");
+    output::write(cx.out.join(format!("{m}.diff.json")), format!("{}\n", diff(ir_difference.clone())));
     stages.compare += crate::instr::raw() - i0;
     Status::Built { compared: Some(Compared { compatible: incompatibility.is_none(), first_difference: incompatibility, ir_compatible, ir_difference }) }
 }
@@ -5739,7 +5748,7 @@ fn store_artifact_opt(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, co
         sections.push((Section::Ir, &regions.ir.bytes));
     }
     let hash = crate::artifact::store_refs(&cx.artifacts.dir, &header, &manifest, &sections)
-        .unwrap_or_else(|e| output::fatal(format_args!("store artifact for {}", header.module), e));
+        .unwrap_or_else(|e| output::fatal(format_args!("store artifact for {} in {}", header.module, cx.artifacts.dir.display()), e));
     cx.artifacts.set(k, hash, origin);
     cx.artifacts.set_digests(k, is_module, self_digests);
     if !install_for_next {

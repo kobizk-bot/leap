@@ -1,15 +1,18 @@
 #![forbid(unsafe_code)]
-//! A failed build output is fatal to the whole build. A lane cannot rely on its log, a checkpoint or even a
-//! new directory entry to report the error. Send the first diagnostic through the supervisor to the CLI using
-//! Linux abstract sockets. Each datagram carries one complete message, even when several writers fail together.
+//! A lane cannot rely on its log, a checkpoint or even a new directory entry to report a full disk.
+//! Linux abstract sockets carry complete diagnostics from workers to the supervisor and from there to the
+//! CLI. Only the supervisor decides which warning to keep. A required write failure takes precedence.
 
 use std::io::{self, Write};
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixDatagram};
+use std::path::Path;
 use std::sync::OnceLock;
 
 const DESTINATION: &str = "LEAP_BUILD_ERROR_SOCKET";
 const EXIT: i32 = 74;
+const MAX_MESSAGE: usize = 8192;
+const WARNING: &str = "warning: ";
 
 pub(crate) struct Errors {
     socket: UnixDatagram,
@@ -20,6 +23,7 @@ impl Errors {
     fn open() -> io::Result<Self> {
         let name = std::fs::read_to_string("/proc/sys/kernel/random/uuid")?.trim().to_owned();
         let socket = UnixDatagram::bind_addr(&SocketAddr::from_abstract_name(&name)?)?;
+        leap_sys::process::enable_dgram_passcred(&socket)?;
         socket.set_nonblocking(true)?;
         Ok(Self { socket, name })
     }
@@ -30,17 +34,32 @@ impl Errors {
         Ok(errors)
     }
 
-    pub(crate) fn receive(&self) -> Option<String> {
-        let mut buf = [0; 8192];
+    fn receive(&self) -> Option<String> {
+        let mut buf = [0; MAX_MESSAGE];
         loop {
-            match self.socket.recv(&mut buf) {
-                Ok(n) => return Some(String::from_utf8_lossy(&buf[..n]).into_owned()),
+            match leap_sys::process::recv_same_uid_dgram(&self.socket, &mut buf) {
+                Ok(Some(n)) => return Some(String::from_utf8_lossy(&buf[..n]).into_owned()),
+                Ok(None) => continue,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => return None,
                 Err(e) => return Some(format!("receive build error: {e}")),
             }
         }
     }
+
+    pub(crate) fn report(&self) -> Option<String> {
+        let message = self.receive()?;
+        if message.starts_with(WARNING) {
+            let _ = writeln!(io::stderr(), "{}", single_line(&message));
+            None
+        } else {
+            Some(single_line(&message))
+        }
+    }
+}
+
+fn single_line(message: &str) -> String {
+    message.replace(char::is_control, " ")
 }
 
 struct Supervisor {
@@ -50,6 +69,7 @@ struct Supervisor {
 }
 
 static SUPERVISOR: OnceLock<Supervisor> = OnceLock::new();
+static CACHE_FAILURE: OnceLock<String> = OnceLock::new();
 
 pub(super) fn supervise() -> io::Result<()> {
     let errors = Errors::open()?;
@@ -69,22 +89,41 @@ pub(super) fn error_fd() -> std::os::fd::RawFd {
 }
 
 pub(super) fn check() {
-    if let Some(s) = supervisor() && let Some(message) = s.errors.receive() {
-        stop(s.parent.as_deref(), &message);
+    if let Some(s) = supervisor() {
+        while let Some(message) = s.errors.receive() {
+            if message.starts_with(WARNING) {
+                let _ = CACHE_FAILURE.set(message);
+            } else {
+                stop(s.parent.as_deref(), &message);
+            }
+        }
+    }
+}
+
+pub(super) fn finish() {
+    check();
+    if let Some(s) = supervisor() && let Some(message) = CACHE_FAILURE.get() {
+        report(s.parent.as_deref(), message);
     }
 }
 
 fn send(name: &str, message: &str) -> io::Result<()> {
     let socket = UnixDatagram::unbound()?;
     socket.set_nonblocking(true)?;
+    let message = &message[..message.floor_char_boundary(MAX_MESSAGE)];
     socket.send_to_addr(message.as_bytes(), &SocketAddr::from_abstract_name(name)?)?;
     Ok(())
 }
 
-fn stop(parent: Option<&str>, message: &str) -> ! {
+fn report(parent: Option<&str>, message: &str) {
     if !parent.is_some_and(|name| send(name, message).is_ok()) {
-        let _ = writeln!(io::stderr(), "error: {message}");
+        let prefix = if message.starts_with(WARNING) { "" } else { "error: " };
+        let _ = writeln!(io::stderr(), "{prefix}{}", single_line(message));
     }
+}
+
+fn stop(parent: Option<&str>, message: &str) -> ! {
+    report(parent, message);
     // Children have a parent-death signal. Do not recover, synthesize failed modules or write any more output.
     leap_sys::process::exit_now(EXIT)
 }
@@ -98,22 +137,46 @@ pub(crate) fn fatal(what: impl std::fmt::Display, error: io::Error) -> ! {
     stop(std::env::var(DESTINATION).ok().as_deref(), &message)
 }
 
+pub(super) fn write(path: impl AsRef<Path>, data: impl AsRef<[u8]>) {
+    let path = path.as_ref();
+    std::fs::write(path, data).required("write", || path.to_owned());
+}
+
+pub(super) fn create_dir_all(path: impl AsRef<Path>) {
+    let path = path.as_ref();
+    std::fs::create_dir_all(path).required("create", || path.to_owned());
+}
+
 pub(super) trait Required<T> {
-    fn required(self, what: &str) -> T;
+    fn required(self, what: &str, path: impl FnOnce() -> std::path::PathBuf) -> T;
 }
 
 impl<T> Required<T> for io::Result<T> {
-    fn required(self, what: &str) -> T {
-        self.unwrap_or_else(|e| fatal(what, e))
+    fn required(self, what: &str, path: impl FnOnce() -> std::path::PathBuf) -> T {
+        self.unwrap_or_else(|e| fatal(format_args!("{what} {}", path().display()), e))
     }
 }
 
-/// An asynchronous image writer must keep serving kernel requests until its supervisor stops it. Notify the
-/// supervisor before publishing the failed restage, even if the filesystem cannot hold an error marker.
-pub(crate) fn report_full(path: &std::path::Path, e: &io::Error) {
-    if matches!(e.kind(), io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded)
-        && let Ok(name) = std::env::var(DESTINATION)
-    {
-        let _ = send(&name, &format!("write kernel image {}: {e}", path.display()));
+/// A forked lane inherits the supervisor's decision. A failure in a lane or an image writer also tells the
+/// supervisor, so it stops scheduling optional writes without changing which modules need to be built.
+pub(crate) fn skip_cache_writes() -> bool { CACHE_FAILURE.get().is_some() }
+
+pub(crate) fn cache_failure(path: &Path, error: impl std::fmt::Display) {
+    let message = format!("{WARNING}write cache {}: {error}. Skipping further cache writes", path.display());
+    if CACHE_FAILURE.set(message).is_ok() && supervisor().is_none() {
+        report(std::env::var(DESTINATION).ok().as_deref(), CACHE_FAILURE.get().unwrap());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diagnostic_is_one_line_and_rejects_truncated_datagrams() {
+        let errors = Errors::open().unwrap();
+        UnixDatagram::unbound().unwrap().send_to_addr(&[0; MAX_MESSAGE + 1], &errors.socket.local_addr().unwrap()).unwrap();
+        send(&errors.name, "write a\n\x1b[2J: disk full").unwrap();
+        assert_eq!(errors.report().as_deref(), Some("write a  [2J: disk full"));
     }
 }

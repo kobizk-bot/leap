@@ -2333,7 +2333,7 @@ fn kernel_preserves_unexposed_mutual_definitions() {
 
 /// A warm build cannot rely on its own output files to tell the caller it ran out of space.
 #[test]
-fn disk_full_ends_the_build_without_replaying_modules_or_restaging_again() {
+fn disk_full_skips_cache_writes_and_stops_on_required_output() {
     use std::os::unix::process::CommandExt;
 
     let project = Project::temporary("Example");
@@ -2347,7 +2347,7 @@ fn disk_full_ends_the_build_without_replaying_modules_or_restaging_again() {
     std::fs::create_dir(dir.join("Example")).unwrap();
     std::fs::write(dir.join("Example.lean"), "import Example.B\n").unwrap();
     std::fs::write(dir.join("Example/B.lean"), "import Example.A\ndef b := a\n").unwrap();
-    let run = |target: &str| {
+    let run = |target: &str, code: i32| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_leap-elab"));
         cmd.arg0("leap").args(["-j", "3", "build", "--offline"]).current_dir(dir)
             .env("HOME", dir).env("LEAP_TOOLCHAIN", toolchain_set()).env("LEAP_NATIVE", "off")
@@ -2355,33 +2355,42 @@ fn disk_full_ends_the_build_without_replaying_modules_or_restaging_again() {
         if !target.is_empty() {
             cmd.env("LD_PRELOAD", &shim).env("FULL_PATH", target).env("IMAGE_ATTEMPTS", &attempts);
         }
-        if target == "/lanes/kernel-" { cmd.env("LEAP_KERNEL_RESTAGE_BYTES", "1"); }
+        if target.starts_with("kernel") { cmd.env("LEAP_KERNEL_RESTAGE_BYTES", "1"); }
         let output = run_fixture_command(&mut cmd);
         let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-        assert_eq!(output.status.code(), Some(i32::from(!target.is_empty())), "{target}: {text}");
+        assert_eq!(output.status.code(), Some(code), "{target}: {text}");
         text
     };
     let source = dir.join("Example/A.lean");
     std::fs::write(&source, "def a := 0\n#check a\n").unwrap();
-    run("");
-    for (i, (target, operation)) in [
-        ("/lanes/kernel-", "write kernel image"),
-        ("/claim-", "write module claim"),
-        ("/checkpoints/.", "stage module checkpoint"),
-        (".messages", "write module messages"),
-        ("/artifacts/.module-", "store artifact"),
+    run("", 0);
+    for (i, (target, code, diagnostic)) in [
+        ("kernel", 0, "warning: write cache"),
+        ("kernel-without-marker", 0, "warning: write cache"),
+        ("kernel-then-claim", 1, "error: write module claim"),
+        ("/index/", 0, "warning: write cache"),
+        ("/claim-", 1, "error: write module claim"),
+        ("/checkpoints/.", 1, "error: stage module checkpoint"),
+        (".messages", 1, "error: write module messages"),
+        ("/artifacts/.module-", 1, "error: store artifact"),
+        ("/progress.jsonl", 1, "error: write"),
     ].into_iter().enumerate() {
         std::fs::write(&source, format!("def a := {}\n#check a\n", i + 1)).unwrap();
-        let text = run(target);
-        let errors: Vec<_> = text.lines().filter(|l| l.starts_with("error:")).collect();
-        assert_eq!(errors.len(), 1, "{text}");
-        assert!(errors[0].contains(operation) && errors[0].contains("No space left on device"), "{text}");
+        let text = run(target, code);
+        let messages: Vec<_> = text.lines().filter(|l| l.starts_with("error:") || l.starts_with("warning:")).collect();
+        assert_eq!(messages.len(), 1, "{text}");
+        assert!(messages[0].starts_with(diagnostic) && messages[0].contains("No space left on device"), "{text}");
+        assert!(messages[0].contains(dir.to_str().unwrap()), "{text}");
         assert!(!text.contains("panicked") && !text.contains("✖"), "{text}");
+        if target.starts_with("kernel") {
+            if code == 0 { assert!(messages[0].contains("/lanes/kernel-"), "{text}"); }
+            // A buffered writer may flush on drop. Every failed write must be for the very same staged image.
+            let paths = std::fs::read_to_string(&attempts).unwrap();
+            let mut images = paths.split_terminator('\0');
+            let first = images.next().unwrap();
+            assert!(images.all(|image| image == first), "{paths:?}");
+            std::fs::remove_file(&attempts).unwrap();
+        }
     }
-    // A buffered writer may flush on drop. Every failed write must be for the very same staged image.
-    let paths = std::fs::read_to_string(&attempts).unwrap();
-    let mut images = paths.split_terminator('\0');
-    let first = images.next().unwrap();
-    assert!(images.all(|image| image == first), "{paths:?}");
-    run("");
+    run("", 0);
 }
