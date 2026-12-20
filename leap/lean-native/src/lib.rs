@@ -892,7 +892,7 @@ mod tests {
         let obj = || Obj::<IrType>::object();
         let u8t = || Obj::<IrType>::uint8();
         let u32t = || Obj::<IrType>::uint32();
-        let uszt = || Obj::<IrType>::usize_();
+        let uszt = || Obj::<IrType>::usize();
         let decls = vec![
             mk_wrap("T.intOfNat", "Int.ofNat", &[(false, obj())], obj()),
             mk_wrap("T.intNegSucc", "Int.negSucc", &[(false, obj())], obj()),
