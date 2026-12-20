@@ -407,6 +407,7 @@ fn build_with(
             && let Some(pre) = super::checkpoint::select_reusable_ws_kernel(
                 cache_source,
                 &dep_sections,
+                &set.key(),
                 &layout,
                 &selected,
                 &precomputed,
@@ -2662,7 +2663,10 @@ fn find_base_kernel_image(
             if n >= total || best.as_ref().is_some_and(|(_, b, _)| n <= b.len()) {
                 continue;
             }
-            if let Ok(bytes) = std::fs::read(&sections_path)
+            // The image of the set's first n modules: its key is theirs, which binds their artifacts, so a prefix whose kernel
+            // sections match but whose modules differ otherwise is not taken.
+            if key == keys.key(&super::deps::DependencySet::key_of(set.modules[..n].iter().map(|m| &m.hash)))
+                && let Ok(bytes) = std::fs::read(&sections_path)
                 && let Some(secs) = decode_kernel_sections(&bytes)
                 && matches_kernel_prefix(&secs, placed, n)
             {
@@ -2771,14 +2775,15 @@ fn packed_kernel_image_plan(
         let (_, _, hash) = m.directory.place(crate::artifact::Section::Kernel).ok()?;
         Some((k as u32, hash))
     }).collect::<Option<Vec<_>>>()?;
+    let base_artifacts = super::deps::DependencySet::key_of(set.modules[..base].iter().map(|m| &m.hash));
     let wanted = suffix.iter().map(|m| (m.header.module.as_str(), Some(m.hash)))
         .chain(layout.names[set.modules.len()..].iter().map(|name| (name.as_str(), None))).collect();
     let (touch_root, pre) = if is_ws_set {
         let source = crate::elab::lean_meta::cache_dir();
-        let pre = super::checkpoint::find_ws_kernel(&source, &sections[..base], &wanted, suffix.len())?;
+        let pre = super::checkpoint::find_ws_kernel(&source, &sections[..base], &base_artifacts, &wanted, suffix.len())?;
         (super::cache::ws_kernel_root(&source), pre)
     } else {
-        let pre = super::checkpoint::find_dep_kernel(cache_source, &sections[..base], &wanted, suffix.len())?;
+        let pre = super::checkpoint::find_dep_kernel(cache_source, &sections[..base], &base_artifacts, &wanted, suffix.len())?;
         (super::cache::cache_root(cache_source), pre)
     };
     let by_name: FxHashMap<_, _> = pre.manifest.modules.iter().map(|m| (m.name.as_str(), m)).collect();
@@ -2831,7 +2836,9 @@ fn place_kernel_sections(set: &super::deps::DependencySet) -> Vec<crate::kernel:
     placed
 }
 
-pub(super) type DepManifestMeta = (usize, Vec<(u32, String, crate::artifact::Hash, crate::artifact::Hash)>);
+/// A dependency kernel image's manifest data: the toolchain's module count and artifacts' identity, and each other
+/// module's slot, name, artifact and kernel section hash.
+pub(super) type DepManifestMeta = (usize, crate::artifact::Hash, Vec<(u32, String, crate::artifact::Hash, crate::artifact::Hash)>);
 
 fn dep_manifest_meta_for(
     set: &super::deps::DependencySet,
@@ -2846,7 +2853,7 @@ fn dep_manifest_meta_for(
                 (k as u32, m.header.module.clone(), m.hash, placed[k].hash)
             })
             .collect();
-        (l.toolchain, entries)
+        (l.toolchain, super::deps::DependencySet::key_of(set.modules[..l.toolchain].iter().map(|m| &m.hash)), entries)
     })
 }
 
@@ -2967,12 +2974,13 @@ fn publish_staged_dep_kernel_image(
         }
         let section_bytes = encode_kernel_sections_pairs(sections);
         std::fs::write(staging.join(KERNEL_SECTIONS_FILE), &section_bytes)?;
-        if let Some((dep_count, entries)) = manifest_meta
+        if let Some((dep_count, base_artifacts, entries)) = manifest_meta
             && sections.len() >= *dep_count
         {
             let manifest = super::checkpoint::build_dep_kernel_manifest(
                 *dep_count,
                 &sections[..*dep_count],
+                base_artifacts,
                 entries.iter().cloned(),
             );
             if let Ok(mb) = bincode::serialize(&manifest) {
@@ -3134,12 +3142,13 @@ fn write_dependency_image(
     let recorded_order = kernel.write_bootstrap_image(&staging.join("kernel.image"), sections, base)?;
     write_snapshot_file(staging.join(KERNEL_SECTIONS_FILE), encode_kernel_sections_pairs(&recorded_order))
         .map_err(|e| BootstrapImageError::Write(e.to_string()))?;
-    if let Some((dep_count, entries)) = manifest_meta
+    if let Some((dep_count, base_artifacts, entries)) = manifest_meta
         && recorded_order.len() >= dep_count && !output::skip_cache_writes()
     {
         let manifest = super::checkpoint::build_dep_kernel_manifest(
             dep_count,
             &recorded_order[..dep_count],
+            &base_artifacts,
             entries.into_iter(),
         );
         if let Ok(mb) = bincode::serialize(&manifest) {
@@ -3253,18 +3262,7 @@ fn dependency_image_writer(
     placed: &[crate::kernel::worker::SectionAt],
     sections: crate::kernel::worker::BootstrapSections,
 ) -> impl FnOnce(&Path) -> Result<(), crate::kernel::worker::BootstrapImageError> + use<> {
-    let manifest_meta: Option<DepManifestMeta> =
-        set.layers.filter(|l| l.toolchain > 0 && l.toolchain < set.modules.len()).map(|l| {
-            let entries = set.modules[l.toolchain..]
-                .iter()
-                .enumerate()
-                .map(|(i, m)| {
-                    let k = l.toolchain + i;
-                    (k as u32, m.header.module.clone(), m.hash, placed[k].hash)
-                })
-                .collect();
-            (l.toolchain, entries)
-        });
+    let manifest_meta = dep_manifest_meta_for(set, placed);
     let (base, base_lease) = match find_base_kernel_image(set, source, placed) {
         Some((path, order, lease)) => (Some((path, order)), lease),
         None => (None, None),
