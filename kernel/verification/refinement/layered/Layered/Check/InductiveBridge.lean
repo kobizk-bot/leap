@@ -1629,8 +1629,8 @@ private theorem cleanSpine_mono_step {W : World} {S_new : U32 → Bool} {F₁ F�
     ∀ {xs : List CVal}, sizeOf xs ≤ n → CleanSpine W S_new F₁ xs → CleanSpine W S_new F₂ xs
   | [], _, _ => trivial
   | x :: xs, hle, ⟨h1, h2⟩ =>
-      ⟨ih (by simp [sizeOf] at hle ⊢; omega) h1,
-       cleanSpine_mono_step ih (by simp [sizeOf] at hle ⊢; omega) h2⟩
+      ⟨ih (by simp at hle; omega) h1,
+       cleanSpine_mono_step ih (by simp at hle; omega) h2⟩
 
 private theorem cleanCellsFor_mono_step {W : World} {S_new : U32 → Bool} {F₁ F₂ : Nat → Prop}
     {P : Nat → Prop} {n : Nat}
@@ -1639,43 +1639,43 @@ private theorem cleanCellsFor_mono_step {W : World} {S_new : U32 → Bool} {F₁
       CleanCellsFor W S_new F₁ P k cs → CleanCellsFor W S_new F₂ P k cs
   | _, [], _, _ => trivial
   | _, none :: cs, hle, h =>
-      cleanCellsFor_mono_step ih cs (by simp [sizeOf] at hle ⊢; omega) h
+      cleanCellsFor_mono_step ih cs (by simp at hle; omega) h
   | _, some x :: cs, hle, ⟨h1, h2⟩ =>
-      ⟨fun hp => ih (by simp [sizeOf] at hle ⊢; omega) (h1 hp),
-       cleanCellsFor_mono_step ih cs (by simp [sizeOf] at hle ⊢; omega) h2⟩
+      ⟨fun hp => ih (by simp at hle; omega) (h1 hp),
+       cleanCellsFor_mono_step ih cs (by simp at hle; omega) h2⟩
 
 private theorem cleanHead_mono_step {W : World} {S_new : U32 → Bool} {F₁ F₂ : Nat → Prop} {n : Nat}
     (hsub : ∀ i, F₁ i → F₂ i)
     (ih : ∀ {v : CVal}, sizeOf v ≤ n → CleanVal W S_new F₁ v → CleanVal W S_new F₂ v) :
     ∀ {h : CHead}, sizeOf h ≤ n → CleanHead W S_new F₁ h → CleanHead W S_new F₂ h
-  | .rigid _ _, hle, h => ih (by simp [sizeOf] at hle ⊢; omega) h
+  | .rigid _ _, hle, h => ih (by simp at hle; omega) h
   | .loc _ _ _ _, hle, ⟨h1, h2, h3⟩ =>
-      ⟨hsub _ h1, ih (by simp [sizeOf] at hle ⊢; omega) h2, fun e he => (h3 e he).mono_free hsub⟩
+      ⟨hsub _ h1, ih (by simp at hle; omega) h2, fun e he => (h3 e he).mono_free hsub⟩
   | .const _ _ _, _, h => h
-  | .proj _ _ _, hle, ⟨h1, h2⟩ => ⟨h1, ih (by simp [sizeOf] at hle ⊢; omega) h2⟩
-  | .stuck _, hle, h => ih (by simp [sizeOf] at hle ⊢; omega) h
+  | .proj _ _ _, hle, ⟨h1, h2⟩ => ⟨h1, ih (by simp at hle; omega) h2⟩
+  | .stuck _, hle, h => ih (by simp at hle; omega) h
   | .letVal _ _, hle, ⟨hv, hty⟩ =>
-      ⟨ih (by simp [sizeOf] at hle ⊢; omega) hv, ih (by simp [sizeOf] at hle ⊢; omega) hty⟩
+      ⟨ih (by simp at hle; omega) hv, ih (by simp at hle; omega) hty⟩
 
 private theorem cleanVal_mono_free_aux {W : World} {S_new : U32 → Bool} {F₁ F₂ : Nat → Prop}
     (hsub : ∀ i, F₁ i → F₂ i) :
     ∀ (n : Nat) {v : CVal}, sizeOf v ≤ n → CleanVal W S_new F₁ v → CleanVal W S_new F₂ v
-  | 0, v, hle, _ => by cases v <;> simp [sizeOf] at hle
+  | 0, v, hle, _ => by cases v <;> simp at hle
   | n + 1, .neutral _ _, hle, ⟨h1, h2⟩ =>
-      ⟨cleanHead_mono_step hsub (cleanVal_mono_free_aux hsub n) (by simp [sizeOf] at hle ⊢; omega) h1,
-       cleanSpine_mono_step (cleanVal_mono_free_aux hsub n) (by simp [sizeOf] at hle ⊢; omega) h2⟩
+      ⟨cleanHead_mono_step hsub (cleanVal_mono_free_aux hsub n) (by simp at hle; omega) h1,
+       cleanSpine_mono_step (cleanVal_mono_free_aux hsub n) (by simp at hle; omega) h2⟩
   | n + 1, .lam _ (.mk _ cs) _, hle, ⟨h1, h2, h3, h4⟩ =>
       ⟨h1.mono_free hsub, h2.mono_free hsub,
-       cleanCellsFor_mono_step (cleanVal_mono_free_aux hsub n) cs (by simp [sizeOf] at hle ⊢; omega) h3,
-       cleanCellsFor_mono_step (cleanVal_mono_free_aux hsub n) cs (by simp [sizeOf] at hle ⊢; omega) h4⟩
+       cleanCellsFor_mono_step (cleanVal_mono_free_aux hsub n) cs (by simp at hle; omega) h3,
+       cleanCellsFor_mono_step (cleanVal_mono_free_aux hsub n) cs (by simp at hle; omega) h4⟩
   | n + 1, .pi _ (.mk _ cs) _, hle, ⟨h1, h2, h3, h4⟩ =>
       ⟨h1.mono_free hsub, h2.mono_free hsub,
-       cleanCellsFor_mono_step (cleanVal_mono_free_aux hsub n) cs (by simp [sizeOf] at hle ⊢; omega) h3,
-       cleanCellsFor_mono_step (cleanVal_mono_free_aux hsub n) cs (by simp [sizeOf] at hle ⊢; omega) h4⟩
+       cleanCellsFor_mono_step (cleanVal_mono_free_aux hsub n) cs (by simp at hle; omega) h3,
+       cleanCellsFor_mono_step (cleanVal_mono_free_aux hsub n) cs (by simp at hle; omega) h4⟩
   | n + 1, .lamType _ (.mk _ cs) _, hle, ⟨h1, h2, h3⟩ =>
-      ⟨cleanVal_mono_free_aux hsub n (by simp [sizeOf] at hle ⊢; omega) h1,
+      ⟨cleanVal_mono_free_aux hsub n (by simp at hle; omega) h1,
        h2.mono_free hsub,
-       cleanCellsFor_mono_step (cleanVal_mono_free_aux hsub n) cs (by simp [sizeOf] at hle ⊢; omega) h3⟩
+       cleanCellsFor_mono_step (cleanVal_mono_free_aux hsub n) cs (by simp at hle; omega) h3⟩
   | _ + 1, .sort _, _, _ => trivial
   | _ + 1, .nat _, _, _ => trivial
   | _ + 1, .str _, _, h => h
