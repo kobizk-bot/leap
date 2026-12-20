@@ -451,6 +451,23 @@ done
 ! find "$work/baseline-out" -path '*/manifests/*' | grep -q . || fail "baseline: the producer's baseline wrote ordinary manifests"
 python3 -c 'import json, sys; sys.exit(not any(m["native"] for m in json.load(open(sys.argv[1]))["modules"]))' "$work/baseline-out/dep.baseline.json" ||
   fail "baseline: the key of dep's baseline takes no native fingerprint of its modules"
+# Publishing (release/cache-publish.sh, ROLE baseline): a baseline twice goes up as itself; another manifest under its key
+# is refused, the server's kept.
+lean_dir=$(ls "$work/baseline-out/base")
+fmt=$(basename "$format")
+base_key=$(awk '$1 == "base" {print $3}' "$work/baseline-pack.log")
+for _ in 1 2; do
+  bash "$repo/release/cache-publish.sh" "$work/baseline-out/base" "$work/published" "$lean_dir" "$fmt" "$base_key" baseline > "$work/publish.log" 2>&1 ||
+    { cat "$work/publish.log" >&2; fail "baseline: publishing base's baseline (again) failed"; }
+done
+mkdir -p "$work/other/$lean_dir/$fmt/baselines"
+cp -a "$work/baseline-out/dep/$lean_dir/$fmt/packs" "$work/other/$lean_dir/$fmt/"
+cp "$work/baseline-out/dep/$lean_dir/$fmt/baselines"/*.json.zst "$work/other/$lean_dir/$fmt/baselines/$base_key.json.zst"
+! bash "$repo/release/cache-publish.sh" "$work/other" "$work/published" "$lean_dir" "$fmt" "$base_key" baseline > "$work/publish.log" 2>&1 ||
+  fail "baseline: another manifest under base's baseline key was published"
+grep -q "another baseline manifest" "$work/publish.log" || { cat "$work/publish.log" >&2; fail "baseline: the refusal of another manifest does not say so"; }
+cmp -s "$work/published/$lean_dir/$fmt/baselines/$base_key.json.zst" "$work/baseline-out/base/$lean_dir/$fmt/baselines/$base_key.json.zst" ||
+  fail "baseline: the server's manifest under base's key is not the first one published"
 export HOME=$work/baseline
 home "$HOME"
 mkdir "$work/baseline-ws"
