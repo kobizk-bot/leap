@@ -1775,12 +1775,14 @@ pub struct Meta {
     /// Lean's MetavarContext.userNames, including assigned metavariables.
     user_names: MVarNames,
     pub massign: Vec<Option<Expr>>,
-    /// `assign_epoch` when each metavariable received its current direct or delayed assignment (0 if unassigned).
+    /// `assign_epoch` of the last change to each metavariable's assignment or declaration,
+    /// including unassignment (0 only if never touched).
     pub(super) massign_epoch: Vec<u64>,
     pub dassign: FxHashMap<u32, Delayed>,
     pub lmvars: Vec<LMVarDecl>,
     pub lassign: Vec<Option<Level>>,
-    /// `assign_epoch` when each universe metavariable received its current assignment (0 if unassigned).
+    /// `assign_epoch` of the last change to each universe metavariable's assignment or declaration,
+    /// including unassignment (0 only if never touched).
     pub(super) lassign_epoch: Vec<u64>,
     trail: Vec<Undo>,
     diagnostic_versions: diagnostic_state::Versions,
@@ -3646,8 +3648,8 @@ impl Meta {
         let wb_ep = prevs
             .iter()
             .filter_map(|&(prev, ep_as)| (prev == e).then_some(ep_as))
-            .max();
-        wb_ep.into_iter().chain(self.compressed_from_epoch(mid, e)).max()
+            .min();
+        wb_ep.into_iter().chain(self.compressed_from_epoch(mid, e)).min()
     }
     /// If `e` is a Pass-1/direct pre-compression predecessor of `mid`, returns the maximum
     /// `assign_epoch` at which that compression ran.
