@@ -6772,7 +6772,8 @@ impl Workspace {
     /// ([`crate::build::dependency_cache::baseline_key`]) with a pack of exactly those modules' artifacts, which the
     /// user's cache holds built from source and portable (none of a module whose elaboration read its path, as a build
     /// at a path of the other length parity verifies), and `OUT/PACKAGE.baseline.json`, what its key is of, from which a
-    /// publisher computes it apart (release/cache-key.py `--baseline`). It prints `PACKAGE REV KEY` for each. Refused,
+    /// publisher computes it apart (release/cache-key.py `--baseline`); `OUT/packages.tsv` lists them, `PACKAGE REV KEY`
+    /// (tab-separated) a line. Refused,
     /// packing nothing, when a module is not so held.
     fn pack_baseline(&self, out: &Path, cfg: BuildCfg) -> i32 {
         let plan = self.plan(&[], cfg);
@@ -6799,6 +6800,7 @@ impl Workspace {
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
         let build_id = env!("LEAP_BUILD_ID");
         let base = load_set(&self.base).key();
+        let mut listed = String::new();
         for (package, rev, modules) in &packages {
             let dir = out.join(package).join(env!("LEAN_VERSION"));
             let files: Vec<PathBuf> = modules.iter().map(|m| crate::artifact::path(cache.store(), &artifacts[m.name.as_str()])
@@ -6809,8 +6811,11 @@ impl Workspace {
             let inputs = serde_json::json!({"package": package, "rev": rev, "pins": pins, "modules": modules});
             let spec = out.join(format!("{package}.baseline.json"));
             std::fs::write(&spec, serde_json::to_vec(&inputs).expect("a baseline's inputs")).unwrap_or_else(|e| fail(&format!("{}: {e}", spec.display())));
-            println!("{package} {rev} {}", crate::artifact::hex(&key));
+            listed.push_str(&format!("{package}\t{rev}\t{}\n", crate::artifact::hex(&key)));
+            println!("packed the baseline of {package} at {rev}: {}", crate::artifact::hex(&key));
         }
+        let list = out.join("packages.tsv");
+        std::fs::write(&list, listed).unwrap_or_else(|e| fail(&format!("{}: {e}", list.display())));
         0
     }
 

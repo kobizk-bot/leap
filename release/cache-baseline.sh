@@ -6,8 +6,8 @@
 # each package a clean checkout of the revision PROJECT's manifest pins; the workspace plan's dependency modules alone
 # built from source, nothing downloaded (`leap cache build-baseline`), then again in a copy at a path one character
 # longer, which verifies the entries of modules whose elaboration read their path; and the baseline packed
-# (`leap cache pack-baseline OUT`: OUT/NAME/LEAN/FORMAT/baselines/KEY.json.zst with its pack, and OUT/NAME.baseline.json,
-# what KEY is of), refused when a module is not portable. Then the client's check: in a fresh HOME and copy of the
+# (`leap cache pack-baseline OUT`: OUT/NAME/LEAN/FORMAT/baselines/KEY.json.zst with its pack, OUT/NAME.baseline.json,
+# what KEY is of, and OUT/packages.tsv), refused when a module is not portable. Then the client's check: in a fresh HOME and copy of the
 # project, `leap cache get --baseline=ID` takes it from OUT, served here. OUT/packages.tsv lists NAME REV KEY, from which
 # the caller recomputes each key (release/cache-key.py --baseline) and puts it on the server (release/cache-publish.sh,
 # ROLE baseline). The builds run PROJECT's and its packages' code: they belong on a machine of their own.
@@ -61,9 +61,7 @@ PY
 (cd "$dir" && leap cache build-baseline) >> "$log" 2>&1 || fail "the dependency modules did not build ($log)"
 copy "$dir" "$work/ab"
 (cd "$work/ab" && leap cache build-baseline) >> "$log" 2>&1 || fail "the dependency modules did not build again ($log)"
-(cd "$work/ab" && leap cache pack-baseline "$out") > "$out/packages.txt" 2>> "$log" || fail "packing the baseline failed ($log)"
-tr ' ' '\t' < "$out/packages.txt" > "$out/packages.tsv"
-rm "$out/packages.txt"
+(cd "$work/ab" && leap cache pack-baseline "$out") >> "$log" 2>&1 || fail "packing the baseline failed ($log)"
 [ -s "$out/packages.tsv" ] || fail "the baseline holds no package"
 # The client's check: the baseline served as the server would serve it, with the producer's metadata, taken in a fresh
 # HOME and copy of the project.

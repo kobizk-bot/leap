@@ -444,7 +444,7 @@ format=$(dirname "$(find "$work/served" -type d -name manifests | head -1)")
 mkdir -p "$format/producers"
 for p in base dep; do
   key=$(python3 -I "$repo/release/cache-key.py" --baseline "$work/identity.json" "$work/baseline-out/$p.baseline.json")
-  grep -qx "$p [0-9a-f]* $key" "$work/baseline-pack.log" || { cat "$work/baseline-pack.log" >&2; fail "baseline: cache-key.py's key of $p is not the binary's"; }
+  grep -qxP "$p\t[0-9a-f]{40}\t$key" "$work/baseline-out/packages.tsv" || { cat "$work/baseline-out/packages.tsv" >&2; fail "baseline: cache-key.py's key of $p is not the binary's"; }
   # A pack the server has already, by its content, is the same: the release cache shares it.
   cp -al --update=none "$work/baseline-out/$p"/*/"$(basename "$format")"/. "$format/"
 done
@@ -455,7 +455,7 @@ python3 -c 'import json, sys; sys.exit(not any(m["native"] for m in json.load(op
 # is refused, the server's kept.
 lean_dir=$(ls "$work/baseline-out/base")
 fmt=$(basename "$format")
-base_key=$(awk '$1 == "base" {print $3}' "$work/baseline-pack.log")
+base_key=$(awk -F'\t' '$1 == "base" {print $3}' "$work/baseline-out/packages.tsv")
 for _ in 1 2; do
   bash "$repo/release/cache-publish.sh" "$work/baseline-out/base" "$work/published" "$lean_dir" "$fmt" "$base_key" baseline > "$work/publish.log" 2>&1 ||
     { cat "$work/publish.log" >&2; fail "baseline: publishing base's baseline (again) failed"; }
