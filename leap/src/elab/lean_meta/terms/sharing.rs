@@ -193,7 +193,6 @@ enum CompositeKey<'a> {
     Lam(E<'a>, E<'a>),
     ForallE(E<'a>, E<'a>),
     LetE(E<'a>, E<'a>, bool),
-    Mdata(Ref<'a, lean::KVMap>, E<'a>),
     Proj(Ref<'a, lean::Name>, Ref<'a, lean_rt::view::Nat>, E<'a>),
 }
 
@@ -204,7 +203,6 @@ fn composite_hash<C: Core>(rt: &mut Rt<H<C>>, key: &CompositeKey<'_>) -> R<Optio
         CompositeKey::App(f, a) => mix_hash(child_hash(rt, f)?, child_hash(rt, a)?),
         CompositeKey::Lam(ty, body) | CompositeKey::ForallE(ty, body) => mix_hash(child_hash(rt, ty)?, child_hash(rt, body)?),
         CompositeKey::LetE(val, body, nd) => mix_hash(if nd { 17 } else { 19 }, mix_hash(child_hash(rt, val)?, child_hash(rt, body)?)),
-        CompositeKey::Mdata(_, body) => mix_hash(13, child_hash(rt, body)?),
         CompositeKey::Proj(type_name, idx, body) => {
             let Some(idx_u64) = idx.to_machine::<u64>() else { return Ok(None); };
             mix_hash(mix_hash(type_name.hash(), idx_u64), child_hash(rt, body)?)
@@ -225,12 +223,6 @@ fn composite_matches<C: Core>(rt: &mut Rt<H<C>>, other: E, key: &CompositeKey<'_
                 && (r.scalar_field::<u8>(4, 8) != 0) == nd
                 && r.field(2).same(val.erase())
                 && r.field(3).same(body.erase())),
-            CompositeKey::Mdata(data, body) => {
-                if tag != MDATA || !r.field(1).same(body.erase()) { return Ok(false); }
-                let ExprView::Mdata(b) = other.view(rt)? else { unreachable!("tag 10 is Expr.mdata") };
-                let other_data = b.data(rt)?;
-                lean_rt::calls::kvmap_eqv(rt, data, other_data)
-            }
             CompositeKey::Proj(type_name, idx, body) => {
                 if tag != PROJ || !r.field(2).same(body.erase()) { return Ok(false); }
                 let ExprView::Proj(b) = other.view(rt)? else { unreachable!("tag 11 is Expr.proj") };
@@ -244,7 +236,6 @@ fn composite_matches<C: Core>(rt: &mut Rt<H<C>>, other: E, key: &CompositeKey<'_
             CompositeKey::Lam(..) => LAM,
             CompositeKey::ForallE(..) => FORALL,
             CompositeKey::LetE(..) => LET,
-            CompositeKey::Mdata(..) => MDATA,
             CompositeKey::Proj(..) => PROJ,
         };
         if super::super::handles::handle_tag(kh) != expected {
@@ -256,11 +247,6 @@ fn composite_matches<C: Core>(rt: &mut Rt<H<C>>, other: E, key: &CompositeKey<'_
         (CompositeKey::Lam(ty, body), ExprView::Lam(b)) => Ok(b.binder_type(rt)?.same(ty) && b.body(rt)?.same(body)),
         (CompositeKey::ForallE(ty, body), ExprView::ForallE(b)) => Ok(b.binder_type(rt)?.same(ty) && b.body(rt)?.same(body)),
         (CompositeKey::LetE(val, body, nd), ExprView::LetE(b)) => Ok(b.nondep(rt)? == nd && b.value(rt)?.same(val) && b.body(rt)?.same(body)),
-        (CompositeKey::Mdata(data, body), ExprView::Mdata(b)) => {
-            if !b.expr(rt)?.same(body) { return Ok(false); }
-            let other_data = b.data(rt)?;
-            lean_rt::calls::kvmap_eqv(rt, data, other_data)
-        }
         (CompositeKey::Proj(type_name, idx, body), ExprView::Proj(b)) => {
             Ok(b.struct_(rt)?.same(body) && lean_rt::name::eq(type_name, b.type_name(rt)?) && idx.eq(b.idx(rt)?))
         }
@@ -707,13 +693,48 @@ fn visit<C: Core, S: ShareState>(
         ExprView::Mdata(v) => {
             let (old, body) = child!(v.expr(rt));
             let changed = !old.same(body.borrow());
-            let data = v.data(rt)?;
-            let hit = lookup_composite(rt, S::set(state.borrow()), pre_hash, changed, false, &CompositeKey::Mdata(data, body.borrow()))?;
-            match hit {
-                CompositeHit::Hit(existing) => (existing, false, state),
-                CompositeHit::Miss(h) => {
-                    let r = if changed { mk_mdata(rt, data.to_owned(), body)? } else { term.to_owned() };
-                    finish_composite_miss(rt, state, r, h)?
+            if !changed && let Some(h) = pre_hash {
+                finish_composite_miss(rt, state, term.to_owned(), Some(h))?
+            } else {
+                let h = lean_rt::name::mix_hash(13, child_hash(rt, body.borrow())?);
+                let mut data: Option<Ref<lean::KVMap>> = None;
+                let existing = super::super::phm::phm_find(S::set(state.borrow()), h, |other| {
+                    let r = other.erase();
+                    if !r.is_external() {
+                        if r.obj_tag() != MDATA || !r.field(1).same(body.borrow().erase()) { return Ok(false); }
+                        let d = match data {
+                            Some(d) => d,
+                            None => *data.insert(v.data(rt)?),
+                        };
+                        let ExprView::Mdata(b) = other.view(rt)? else { unreachable!("tag 10 is Expr.mdata") };
+                        let other_data = b.data(rt)?;
+                        return lean_rt::calls::kvmap_eqv(rt, d, other_data);
+                    }
+                    if let Some((kh, _)) = r.external_word() && kh & 0xff == super::super::handles::K_EXPR
+                        && super::super::handles::handle_tag(kh) != MDATA
+                    {
+                        return Ok(false);
+                    }
+                    let ExprView::Mdata(b) = other.view(rt)? else { return Ok(false); };
+                    if !b.expr(rt)?.same(body.borrow()) { return Ok(false); }
+                    let d = match data {
+                        Some(d) => d,
+                        None => *data.insert(v.data(rt)?),
+                    };
+                    let other_data = b.data(rt)?;
+                    lean_rt::calls::kvmap_eqv(rt, d, other_data)
+                })?.map(|(k, _)| k.to_owned());
+                match existing {
+                    Some(existing) => (existing, false, state),
+                    None => {
+                        let r = if changed {
+                            let d = match data { Some(d) => d, None => v.data(rt)? };
+                            mk_mdata(rt, d.to_owned(), body)?
+                        } else {
+                            term.to_owned()
+                        };
+                        finish_composite_miss(rt, state, r, Some(h))?
+                    }
                 }
             }
         }
@@ -752,14 +773,18 @@ fn visit<C: Core, S: ShareState>(
             }
             let (old, body) = child!(v.struct_(rt));
             let changed = !old.same(body.borrow());
-            let type_name = v.type_name(rt)?;
-            let idx = v.idx(rt)?;
-            let hit = lookup_composite(rt, S::set(state.borrow()), pre_hash, changed, false, &CompositeKey::Proj(type_name, idx, body.borrow()))?;
-            match hit {
-                CompositeHit::Hit(existing) => (existing, false, state),
-                CompositeHit::Miss(h) => {
-                    let r = if changed { mk_proj(rt, type_name.to_owned(), idx.to_owned(), body)? } else { term.to_owned() };
-                    finish_composite_miss(rt, state, r, h)?
+            if !changed && let Some(h) = pre_hash {
+                finish_composite_miss(rt, state, term.to_owned(), Some(h))?
+            } else {
+                let type_name = v.type_name(rt)?;
+                let idx = v.idx(rt)?;
+                let hit = lookup_composite(rt, S::set(state.borrow()), pre_hash, changed, false, &CompositeKey::Proj(type_name, idx, body.borrow()))?;
+                match hit {
+                    CompositeHit::Hit(existing) => (existing, false, state),
+                    CompositeHit::Miss(h) => {
+                        let r = if changed { mk_proj(rt, type_name.to_owned(), idx.to_owned(), body)? } else { term.to_owned() };
+                        finish_composite_miss(rt, state, r, h)?
+                    }
                 }
             }
         }
@@ -1256,12 +1281,21 @@ mod tests {
                     let kv_one: Obj<lean::KVMap> = Obj::list_of([Obj::pair(name.clone(), Obj::<lean::DataValue>::of_bool(true))].into_iter());
 
                     let prop_nat = rt.elab().m.st().sort(crate::level::Level(0));
+                    let type0_nat = {
+                        let l1 = rt.elab().m.st().lv.succ(crate::level::Level(0));
+                        rt.elab().m.st().sort(l1)
+                    };
                     let b0_nat = rt.elab().m.st().bvar(0);
+                    let kv_empty_nat = rt.elab().m.st().kv(&[]);
+                    let kv_one_nat = rt.elab().m.st().kv(&[(n_x, crate::expr::KVal::Bool(true))]);
                     let app_nat = rt.elab().m.st().app(prop_nat, b0_nat);
                     let lam_nat = rt.elab().m.st().mk(crate::expr::E::Lam(n_x, crate::expr::BI::Default, prop_nat, b0_nat));
                     let pi_nat = rt.elab().m.st().mk(crate::expr::E::Pi(n_x, crate::expr::BI::Default, prop_nat, b0_nat));
                     let let_nat = rt.elab().m.st().mk(crate::expr::E::Let(n_x, prop_nat, prop_nat, b0_nat, false));
+                    let let_diff_ty_nat = rt.elab().m.st().mk(crate::expr::E::Let(n_y, type0_nat, prop_nat, b0_nat, false));
                     let let_nd_nat = rt.elab().m.st().mk(crate::expr::E::Let(n_y, prop_nat, prop_nat, b0_nat, true));
+                    let md0_nat = rt.elab().m.st().mk(crate::expr::E::MData(kv_empty_nat, app_nat));
+                    let md1_nat = rt.elab().m.st().mk(crate::expr::E::MData(kv_one_nat, app_nat));
                     let proj0_nat = rt.elab().m.st().mk(crate::expr::E::Proj(n_s, crate::expr::ProjIndex::Small(0), app_nat));
                     let proj1_nat = rt.elab().m.st().mk(crate::expr::E::Proj(n_s, crate::expr::ProjIndex::Small(1), app_nat));
                     let proj_t_nat = rt.elab().m.st().mk(crate::expr::E::Proj(n_t, crate::expr::ProjIndex::Small(0), app_nat));
@@ -1282,7 +1316,7 @@ mod tests {
                         let proj0_l = mk_proj(rt, name_s.clone(), Obj::small(0), app_l.clone()).unwrap();
                         let proj1_l = mk_proj(rt, name_s.clone(), Obj::small(1), app_l.clone()).unwrap();
                         let proj_t_l = mk_proj(rt, name_t.clone(), Obj::small(0), app_l.clone()).unwrap();
-                        let handles: Vec<_> = [app_nat, lam_nat, pi_nat, let_nat, let_nd_nat, proj0_nat, proj1_nat, proj_t_nat]
+                        let handles: Vec<_> = [app_nat, lam_nat, pi_nat, let_nat, let_diff_ty_nat, let_nd_nat, md0_nat, md1_nat, proj0_nat, proj1_nat, proj_t_nat]
                             .into_iter()
                             .map(|id| super::super::super::boundary::lean_expr(&mut rt.host, id))
                             .collect();
@@ -1308,6 +1342,35 @@ mod tests {
                         exp_st = next_exp;
                         act_st = next_act;
                     }
+
+                    // Two `LetE` nodes differing only in `type_`: sharing the second must return
+                    // the exact pointer of the first (for both Lean-owned `Expr`s and `K_EXPR` handles).
+                    let level1 = constructors::mk_level_succ(rt, Obj::<lean::Level>::zero_impl()).unwrap();
+                    let sort1 = constructors::mk_sort(rt, level1).unwrap();
+                    let b0_1 = mk_bvar(rt, 0).unwrap();
+                    let b0_2 = mk_bvar(rt, 0).unwrap();
+                    let let_ty0 = mk_let(rt, name.clone(), sort.clone(), sort.clone(), b0_1, false).unwrap();
+                    let let_ty1 = mk_let(rt, name_y.clone(), sort1, sort.clone(), b0_2, false).unwrap();
+                    let let_ty1_handle = super::super::super::boundary::lean_expr(&mut rt.host, let_diff_ty_nat);
+                    let init_exp = Obj::<lean::AlphaShareState>::new(pointer_empty(), empty_map());
+                    let init_act = Obj::<lean::AlphaShareState>::new(pointer_empty(), empty_map());
+                    let r1_exp = super::super::testing::lean(rt, share, &[], (let_ty0.clone(), ctx.borrow(), init_exp)).unwrap();
+                    let r1_act = rt.call_fn(share, (let_ty0, ctx.borrow(), init_act)).unwrap();
+                    let StateResultView::Ok(v1_act) = r1_act.borrow().view() else { unreachable!() };
+                    let first_canon = v1_act.field0().to_owned();
+                    let [s1_exp, s1_act] = same_states(rt, r1_exp, r1_act);
+                    let r2_exp = super::super::testing::lean(rt, share, &[], (let_ty1.clone(), ctx.borrow(), s1_exp)).unwrap();
+                    let r2_act = rt.call_fn(share, (let_ty1, ctx.borrow(), s1_act)).unwrap();
+                    let StateResultView::Ok(v2_act) = r2_act.borrow().view() else { unreachable!() };
+                    assert!(v2_act.field0().same(first_canon.borrow()),
+                        "second LetE differing only in type_ must return the first canonical LetE");
+                    let [s2_exp, s2_act] = same_states(rt, r2_exp, r2_act);
+                    let r3_exp = super::super::testing::lean(rt, share, &[], (let_ty1_handle.clone(), ctx.borrow(), s2_exp)).unwrap();
+                    let r3_act = rt.call_fn(share, (let_ty1_handle, ctx.borrow(), s2_act)).unwrap();
+                    let StateResultView::Ok(v3_act) = r3_act.borrow().view() else { unreachable!() };
+                    assert!(v3_act.field0().same(first_canon.borrow()),
+                        "K_EXPR LetE handle differing only in type_ must return the first canonical LetE");
+                    let _ = same_states(rt, r3_exp, r3_act);
                 }
             });
         }).unwrap().join().unwrap();
