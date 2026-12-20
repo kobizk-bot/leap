@@ -541,6 +541,15 @@ mod tests {
 
     #[test]
     fn restored_instances_activate_when_entering_the_importing_module() {
+        check_restored_instances(false);
+    }
+
+    #[test]
+    fn warming_the_import_view_still_leaves_instance_activation_to_the_lane() {
+        check_restored_instances(true);
+    }
+
+    fn check_restored_instances(warm: bool) {
         use crate::modules::{Exported, Modules};
         let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
         let provider = m.n("Provider");
@@ -568,6 +577,10 @@ mod tests {
         assert_eq!(m.inst_trie.node_count(), before);
         assert!(m.info.inst_trie.node_count() > before);
         m.info.prepare_for_fork(&m.st.names);
+        if warm {
+            m.enter_module_for_restore(consumer, true);
+            assert!(m.restore_view_only);
+        }
         m.info.layer_for_lane();
         m.enter_module(consumer);
         assert_eq!(chosen(&mut m, ty), Some(plain));
