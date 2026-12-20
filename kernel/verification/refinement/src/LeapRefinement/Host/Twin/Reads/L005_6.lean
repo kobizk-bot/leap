@@ -9,5 +9,6 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_6 Kernel.term.Terms.subst_level
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_6 Kernel.universe.Terms.level_eq
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L005_6

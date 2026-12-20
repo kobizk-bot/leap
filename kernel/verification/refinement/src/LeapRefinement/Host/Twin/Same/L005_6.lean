@@ -10,5 +10,6 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_6 Kernel.term.Terms.subst_level
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_6 Kernel.universe.Terms.level_eq
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L005_6

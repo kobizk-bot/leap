@@ -6,13 +6,11 @@ public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
 public import LeapRefinement.Host.Twin.Same.L000_10
 public import LeapRefinement.Host.Twin.Same.L001_0
-public import LeapRefinement.Host.Twin.Same.L001_2
 public import LeapRefinement.Host.Twin.Same.L001_6
-public import LeapRefinement.Host.Twin.Same.L001_7
+public import LeapRefinement.Host.Twin.Same.L001_8
 public import LeapRefinement.Host.Twin.Same.L002_1
 public import LeapRefinement.Host.Twin.Same.L002_6
 public import LeapRefinement.Host.Twin.Same.L003_2
-public import LeapRefinement.Host.Twin.Same.L003_4
 public import LeapRefinement.Host.Twin.Same.L004_0
 public import LeapRefinement.Host.Twin.Same.L004_1
 public import LeapRefinement.Host.Twin.Same.L004_2
@@ -24,6 +22,7 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L005_1 Kernel.inductive.generation_error_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_1 Kernel.inductive.has_occ
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_1 Kernel.inductive.has_occ_any
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_1 Kernel.inductive.has_recursive_ctor
@@ -35,5 +34,4 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L005_1 Kernel.inductive.reserved
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_1 Kernel.inductive.signature_binder_origins
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_1 Kernel.inductive.unannotated
 derive_same_for LeapRefinement.Host.Twin.Bodies.L005_1 Kernel.native.Closure.of
-derive_same_for LeapRefinement.Host.Twin.Bodies.L005_1 Kernel.nbe.Engine.absent_arguments
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L005_1

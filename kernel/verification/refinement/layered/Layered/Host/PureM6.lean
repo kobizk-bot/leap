@@ -111,9 +111,10 @@ def SimpleArgsM6 : MultiProcess.Call → Type 1
   | .session c => PLift (SimpleArgs c)
   | .newRoot _ => PUnit
   | .nameNativeModule _ _ nm => PLift (Subtype (fun _ : parse.Input => nm.toUTF8.size ≤ Usize.max))
-  | .enterRootView _ _ nm imports mask =>
+  | .registerUnexposedDefs _ _ names => PLift (Subtype (fun _ : parse.Input => names.length ≤ Usize.max))
+  | .enterRootView _ _ nm imports mask _ exposed =>
       PLift (Subtype (fun _ : parse.Input =>
-        nm.toUTF8.size ≤ Usize.max ∧ imports.length ≤ Usize.max ∧ mask.length ≤ Usize.max))
+        nm.toUTF8.size ≤ Usize.max ∧ imports.length ≤ Usize.max ∧ mask.length ≤ Usize.max ∧ exposed.length ≤ Usize.max))
   | .beginModuleArtifact _ arg =>
       PLift (parse.Input × Subtype (fun raw : parse.artifact.Module => arg.AtABI raw))
   | .commitModuleArtifact _ _ arg _ =>
@@ -140,6 +141,7 @@ def SimpleOutputM6 : MultiProcess.Call → Type
   | .session c => SimpleOutput c
   | .newRoot _ => parse.Input
   | .nameNativeModule .. => core.result.Result Unit KernelError × parse.Input
+  | .registerUnexposedDefs .. => core.result.Result Unit KernelError × parse.Input
   | .enterRootView .. => core.result.Result Unit KernelError × parse.Input
   | .beginModuleArtifact .. => core.result.Result parse.artifact.ModuleCheckpoint KernelError × parse.Input
   | .commitModuleArtifact .. => core.result.Result parse.artifact.Section KernelError × parse.Input
@@ -159,7 +161,7 @@ def SimpleWritebackM6 (c : MultiProcess.Call) (args : SimpleArgsM6 c) (ret : Mul
   match c with
   | .session c => SimpleWriteback c args.down ret
   | .newRoot _ => parse.Input
-  | .nameNativeModule .. | .enterRootView .. | .rollbackModuleArtifact .. => parse.Input
+  | .nameNativeModule .. | .registerUnexposedDefs .. | .enterRootView .. | .rollbackModuleArtifact .. => parse.Input
   | .beginModuleArtifact .. =>
       parse.Input × core.result.Result parse.artifact.ModuleCheckpoint KernelError
   | .commitModuleArtifact .. =>
@@ -177,6 +179,7 @@ def simplePackM6 : (c : MultiProcess.Call) → (args : SimpleArgsM6 c) → (ret 
   | .session c, args, ret, out => simplePack c args.down ret out
   | .newRoot _, _, _, inp' => inp'
   | .nameNativeModule .., _, ret, inp' => (ret, inp')
+  | .registerUnexposedDefs .., _, ret, inp' => (ret, inp')
   | .enterRootView .., _, ret, inp' => (ret, inp')
   | .beginModuleArtifact .., _, _, (inp', raw) => (raw, inp')
   | .commitModuleArtifact .., _, _, (inp', raw) => (raw, inp')
@@ -197,11 +200,13 @@ noncomputable def m6SourceCall : (c : MultiProcess.Call) → SimpleArgsM6 c → 
   | .newRoot threads, _ => parse.Input.new_root threads
   | .nameNativeModule _ idx nm, args =>
       parse.views.Input.name_native_module args.down.val idx (stringToStr nm args.down.property)
-  | .enterRootView _ idx nm imports mask, args =>
+  | .registerUnexposedDefs _ idx names, args =>
+      parse.views.Input.register_unexposed_defs args.down.val idx (Leap.Statement.MultiProcess.abiSlice names args.down.property)
+  | .enterRootView _ idx nm imports mask exposeAll exposed, args =>
       parse.views.Input.enter_root_view args.down.val idx
         (stringToStr nm args.down.property.1)
         (Leap.Statement.MultiProcess.abiSlice imports args.down.property.2.1)
-        (Leap.Statement.MultiProcess.abiSlice mask args.down.property.2.2)
+        (Leap.Statement.MultiProcess.abiSlice mask args.down.property.2.2.1) exposeAll (Leap.Statement.MultiProcess.abiSlice exposed args.down.property.2.2.2)
   | .beginModuleArtifact _ _, args =>
       parse.artifact.Input.begin_module_artifact args.down.1 args.down.2.val
   | .commitModuleArtifact _ _ _ prov, args =>
@@ -230,6 +235,7 @@ def simpleArgsAtM6 (st : SimpleStateM6) : (c : MultiProcess.Call) → SimpleArgs
   | .session c, args => simpleArgsAt st.toSession c = some args.down
   | .newRoot _, _ => True
   | .nameNativeModule i .., args => st.inputs i = some args.down.val
+  | .registerUnexposedDefs i .., args => st.inputs i = some args.down.val
   | .enterRootView i .., args => st.inputs i = some args.down.val
   | .beginModuleArtifact i _, args => st.inputs i = some args.down.1
   | .commitModuleArtifact i m .., args =>
@@ -267,7 +273,7 @@ noncomputable def simpleLeaveStateM6 (st : SimpleStateM6) :
         (simpleLeaveState st.toSession c args.down ret out).map st.withSession
     | .newRoot _, _, retId, inp' =>
         if retId = st.nextInputId then some (st.allocInput inp') else none
-    | .nameNativeModule iid .., _, _, inp' | .enterRootView iid .., _, _, inp' =>
+    | .nameNativeModule iid .., _, _, inp' | .registerUnexposedDefs iid .., _, _, inp' | .enterRootView iid .., _, _, inp' =>
         some (st.updateInput iid inp')
     | .beginModuleArtifact iid _, _, ret, (inp', raw) =>
         match ret, raw with

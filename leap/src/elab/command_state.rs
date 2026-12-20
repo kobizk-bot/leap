@@ -72,8 +72,9 @@ pub struct CommandState {
     pub(super) module_macros: LocalEntries<(u64, Option<Name>, std::sync::Arc<syntax_cmds::native_macro::NativeMacro>)>,
     /// The declaration order of the module's native macros.
     pub(super) macro_seq: u64,
-    /// The structural and well-founded recursive definitions the file made (Lean's `Structural.eqnInfoExt` and
-    /// `WF.eqnInfoExt`), under each function of their clique.
+    /// Structural and well-founded recursion metadata (`Structural.eqnInfoExt`
+    /// and `WF.eqnInfoExt`) of the environment, indexed by each function of a
+    /// clique. Import and checkpoint loading install these before the file starts.
     pub(super) rec_eqn_infos: PersistentMap<Name, std::sync::Arc<predef::fun_ind::RecEqnInfo>>,
     /// The fixpoint information of the functions defined by `partial_fixpoint` and its lattice variants
     /// (`PartialFixpoint.eqnInfoExt`).
@@ -103,7 +104,12 @@ impl CommandState {
     /// Start a fresh file in the same engine. Cache generations belong to the engine,
     /// so two files must not reuse a realization cache generation.
     pub(super) fn begin_file(&mut self, red: &crate::info::Reducibility) {
-        let mut next = Self::default();
+        // The build extends one environment with its dependencies and their
+        // recursion metadata. Name resolution selects the visible definitions.
+        let mut next = Self {
+            rec_eqn_infos: std::mem::take(&mut self.rec_eqn_infos),
+            ..Self::default()
+        };
         next.equation_views.new_file(red);
         self.install(next);
     }

@@ -117,8 +117,6 @@ impl ModuleMessages {
         ModuleMessagesMark {
             lines_len: self.lines.len(),
             last_len: self.lines.last().map_or(0, String::len),
-            kernel_mark: self.kernel_mark,
-            open: self.open,
         }
     }
 
@@ -142,36 +140,12 @@ impl ModuleMessages {
         }
     }
 
-    pub(super) fn restore(&mut self, mark: ModuleMessagesMark) {
-        self.lines.truncate(mark.lines_len);
-        if mark.lines_len > 0
-            && let Some(last) = self.lines.last_mut()
-        {
-            last.truncate(mark.last_len);
-        }
-        self.kernel_mark = mark.kernel_mark;
-        self.open = mark.open;
-    }
-
-    pub(super) fn apply_diff(&mut self, mark: ModuleMessagesMark, diff: &ModuleMessagesDiff) {
-        self.restore(mark);
-        if !diff.appended_prefix.is_empty()
-            && mark.lines_len > 0
-            && let Some(last) = self.lines.last_mut()
-        {
-            last.push_str(&diff.appended_prefix);
-        }
-        self.lines.extend(diff.extra_lines.iter().cloned());
-        self.open = diff.open;
-    }
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct ModuleMessagesMark {
     lines_len: usize,
     last_len: usize,
-    kernel_mark: usize,
-    open: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]
