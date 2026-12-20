@@ -21,7 +21,7 @@ pub struct Header {
 
 impl Header {
     // Heap constructors, arrays and closures have word-aligned sizes. Bit zero
-    // records that every child has crossed a cooperative task boundary. It is
+    // records that no child needs further cooperative task sharing. It is
     // independent of reference counts: a local value remains eligible for reuse.
     // Subtract one so rounding a constructor up to its size class still works.
     // Clear the bit on exclusive edits and before publishing to another thread.
@@ -2759,6 +2759,40 @@ impl SpanLookup<'_> {
     }
 }
 
+impl Ref<'_, crate::views::Info> {
+    /// Record the Info constructors whose fields cannot contain a cooperative task,
+    /// reference or thunk. See Lean/Elab/InfoTree/Types.lean. Expressions (including
+    /// KVMap metadata), syntax and local and metavariable contexts are data only.
+    /// Leave dynamic values, callbacks and opaque payloads to the task traversal.
+    #[inline]
+    pub fn note_task_free_info(self) {
+        use crate::views::InfoView::*;
+        match self.view() {
+            OfTacticInfo(_) | OfTermInfo(_) | OfPartialTermInfo(_) | OfCommandInfo(_)
+            | OfMacroExpansionInfo(_) | OfErrorNameInfo(_) | OfFieldInfo(_) | OfCompletionInfo(_)
+            | OfFVarAliasInfo(_) | OfFieldRedeclInfo(_) | OfChoiceInfo(_) | OfDocInfo(_) => {
+                if let Some(h) = self.erase().header() && h.rc.load(Ordering::Relaxed) > 0 {
+                    h.visit_children();
+                }
+            }
+            OfUserWidgetInfo(_) | OfCustomInfo(_) | OfDelabTermInfo(_) | OfOptionInfo(_)
+            | OfChoiceResolutionInfo(_) | OfDocElabInfo(_) => {}
+        }
+    }
+}
+
+impl Ref<'_, crate::views::MetavarContext> {
+    /// Lean/MetavarContext.lean stores counters and persistent maps of declarations,
+    /// names, assignments and instance flags. None can contain a task, reference or
+    /// thunk. Only the local root needs a visit bit, even for a large shared context.
+    #[inline]
+    pub fn note_task_free_mctx(self) {
+        if let Some(h) = self.erase().header() && h.rc.load(Ordering::Relaxed) > 0 {
+            h.visit_children();
+        }
+    }
+}
+
 /// Whether a non-scalar, non-immutable heap object `r` is already a no-op for `mark_task_shared`:
 /// persistent/MT (`rc <= 0`), leaf (`STRING`/`MPZ`/`SCALAR_ARRAY`/`PROMISE`/`EXTERNAL`), empty
 /// compound, already-visited compound (`cs_sz & 1 != 0`), already-task-shared cell, or non-local task.
@@ -3449,6 +3483,27 @@ mod tests {
         mark_persistent(ref_p.borrow().0);
         assert_eq!(ref_p.borrow().ref_count(), 0);
         assert_eq!(ref_p.borrow().read_ref_cell(false).borrow().ref_count(), 0);
+    }
+
+    #[test]
+    fn task_capture_skips_data_info_and_visits_dynamic_payloads() {
+        use crate::views::{CustomInfo, ElabInfo, Info, Name, Syntax};
+        let data = Obj::<ElabInfo>::new(Obj::<Name>::anonymous_impl(), Obj::<Syntax>::missing());
+        let choice = Obj::<Info>::of_choice_info(data.clone());
+        let size = choice.borrow().erase().cell_size();
+        choice.borrow().note_task_free_info();
+        let thunk = Obj::new_thunk_in(Obj::closure(0, 1), 17);
+        let dynamic = Obj::pair(Obj::<Name>::of_str("Test"), thunk.clone());
+        let custom = Obj::<Info>::of_custom_info(Obj::<CustomInfo>::new(Obj::<Syntax>::missing(), dynamic.erase()));
+        custom.borrow().note_task_free_info();
+        let root = Obj::array([choice.clone().erase(), custom.erase()].into_iter());
+        root.borrow().mark_task_shared();
+        assert!(thunk.borrow().is_task_shared_cell());
+        assert!(!data.borrow().erase().header().unwrap().is_visited());
+        assert_eq!(choice.borrow().erase().cell_size(), size);
+        root.mark_mt();
+        assert!(data.borrow().erase().ref_count() < 0);
+        assert!(thunk.borrow().is_shared_cell());
     }
 
     #[test]
