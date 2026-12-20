@@ -10011,41 +10011,29 @@ fn assoc_upgrade_public(
     list: Obj<lean::AssocList<lean::Name, Any>>,
     key: Obj<lean::Name>,
 ) -> Obj<lean::AssocList<lean::Name, Any>> {
-    let mut prefix: smallvec::SmallVec<[(Obj<lean::Name>, Obj); 4]> = smallvec::SmallVec::new();
-    let mut cur = list;
-    let mut tail_out = Obj::<lean::AssocList<lean::Name, Any>>::nil();
-    loop {
-        match cur.borrow().view() {
-            lean::AssocListView::Nil => break,
-            lean::AssocListView::Cons(c) => {
-                if lean_rt::name::eq(c.key(), key.borrow()) {
-                    tail_out = Obj::<lean::AssocList<lean::Name, Any>>::cons(
-                        key,
-                        Obj::scalar(1),
-                        c.tail().to_owned(),
-                    );
-                    break;
-                }
-                let k = c.key().to_owned();
-                let v = c.value().to_owned();
-                let next = c.tail().to_owned();
-                prefix.push((k, v));
-                cur = next;
+    match list.into_mut() {
+        lean::AssocListMut::Nil => Obj::<lean::AssocList<lean::Name, Any>>::nil(),
+        lean::AssocListMut::Cons(mut c) => {
+            let matched = match c.get().view() {
+                lean::AssocListView::Cons(v) => lean_rt::name::eq(v.key(), key.borrow()),
+                lean::AssocListView::Nil => unreachable!("AssocListMut::Cons"),
+            };
+            if matched {
+                c.set_key(key);
+                c.set_value(Obj::scalar(1));
+            } else {
+                c.update_tail(|tail| assoc_upgrade_public(tail, key));
             }
+            c.into_obj()
         }
     }
-    let mut acc = tail_out;
-    for (k, v) in prefix.into_iter().rev() {
-        acc = Obj::<lean::AssocList<lean::Name, Any>>::cons(k, v, acc);
-    }
-    acc
 }
 
 /// Apply one `(key, vis)` update matching `Lean.namespacesExt`'s `addImportedFn`
 /// (`map.alter e fun | some .public => some .public | _ => some vis`, where `.private = 0`, `.public = 1`).
 #[inline]
 fn alter_namespace_bucket(
-    buckets: &mut Obj<lean_rt::view::Array<lean::AssocList<lean::Name, Any>>>,
+    buckets: &mut [Obj<lean::AssocList<lean::Name, Any>>],
     size: &mut usize,
     mask: usize,
     key: Ref<'_, lean::Name>,
@@ -10054,7 +10042,8 @@ fn alter_namespace_bucket(
     let h = lean_rt::name::hash(key);
     let fold = h ^ (h >> 32);
     let idx = ((fold ^ (fold >> 16)) as usize) & mask;
-    let mut cur = buckets.borrow().get(idx).expect("namespace bucket index");
+    let slot = &mut buckets[idx];
+    let mut cur = slot.borrow();
     let mut found_vis: Option<u8> = None;
     while let lean::AssocListView::Cons(c) = cur.view() {
         if lean_rt::name::eq(c.key(), key) {
@@ -10065,17 +10054,15 @@ fn alter_namespace_bucket(
     }
     match found_vis {
         None => {
-            let key_obj = key.to_owned();
-            buckets.update(idx, |old| {
-                Obj::<lean::AssocList<lean::Name, Any>>::cons(key_obj, Obj::scalar(vis as usize), old)
-            });
+            let old = std::mem::replace(slot, Obj::<lean::AssocList<lean::Name, Any>>::nil());
+            *slot = Obj::<lean::AssocList<lean::Name, Any>>::cons(key.to_owned(), Obj::scalar(vis as usize), old);
             *size += 1;
         }
         Some(1) => {}
         Some(_) if vis == 0 => {}
         Some(_) => {
-            let key_obj = key.to_owned();
-            buckets.update(idx, |old| assoc_upgrade_public(old, key_obj));
+            let old = std::mem::replace(slot, Obj::<lean::AssocList<lean::Name, Any>>::nil());
+            *slot = assoc_upgrade_public(old, key.to_owned());
         }
     }
 }
@@ -10083,15 +10070,17 @@ fn alter_namespace_bucket(
 /// Fold a slice of `(entries_array, vis)` pairs into `buckets`/`size`. Returns `false` if any element
 /// is not a `Lean.Name` so the caller can fall back to Lean IR.
 fn fold_namespace_entries(
-    buckets: &mut Obj<lean_rt::view::Array<lean::AssocList<lean::Name, Any>>>,
+    buckets: &mut [Obj<lean::AssocList<lean::Name, Any>>],
     size: &mut usize,
     mask: usize,
     slice: &[(Ref<'_>, u8)],
 ) -> bool {
     for &(es, vis) in slice {
-        let len = es.array_size();
-        for j in 0..len {
-            let Ok(name) = es.array_get(j).downcast::<lean::Name>() else {
+        let Ok(arr) = es.downcast::<lean_rt::view::Array<Any>>() else {
+            return false;
+        };
+        for elem in arr.iter() {
+            let Ok(name) = elem.downcast::<lean::Name>() else {
                 return false;
             };
             alter_namespace_bucket(buckets, size, mask, name, vis);
@@ -10103,10 +10092,173 @@ fn fold_namespace_entries(
 /// Build an `SMap Name Environment.Visibility` (`stage1 = false`, `map1 = DHashMap`, `map2 = empty PHM`).
 fn finish_namespaces_smap(
     size: usize,
-    buckets: Obj<lean_rt::view::Array<lean::AssocList<lean::Name, Any>>>,
+    buckets: Vec<Obj<lean::AssocList<lean::Name, Any>>>,
 ) -> Obj<lean::SMap<lean::Name, Any>> {
-    let raw = Obj::<lean::HashMapRaw<lean::Name, Any>>::new(Obj::small(size), buckets);
+    let raw = Obj::<lean::HashMapRaw<lean::Name, Any>>::new(
+        Obj::small(size),
+        Obj::array_of(buckets.into_iter()),
+    );
     Obj::<lean::SMap<lean::Name, Any>>::new(false, raw, empty_name_phm())
+}
+
+const INDIRECT_MOD_USE_EXT: &str = "Lean.indirectModUseExt";
+
+fn assoc_push_mod_idx(
+    list: Obj<lean::AssocList<lean::Name, Any>>,
+    key: Obj<lean::Name>,
+    mod_idx: Obj,
+) -> Obj<lean::AssocList<lean::Name, Any>> {
+    match list.into_mut() {
+        lean::AssocListMut::Nil => Obj::<lean::AssocList<lean::Name, Any>>::nil(),
+        lean::AssocListMut::Cons(mut c) => {
+            let matched = match c.get().view() {
+                lean::AssocListView::Cons(v) => lean_rt::name::eq(v.key(), key.borrow()),
+                lean::AssocListView::Nil => unreachable!("AssocListMut::Cons"),
+            };
+            if matched {
+                c.set_key(key);
+                c.update_value(|old| {
+                    let arr = old.downcast::<lean_rt::view::Array<Any>>().expect("verified ModuleIdx array");
+                    arr.push(mod_idx).erase()
+                });
+            } else {
+                c.update_tail(|tail| assoc_push_mod_idx(tail, key, mod_idx));
+            }
+            c.into_obj()
+        }
+    }
+}
+
+fn expand_name_buckets(
+    source: Vec<Obj<lean::AssocList<lean::Name, Any>>>,
+) -> Vec<Obj<lean::AssocList<lean::Name, Any>>> {
+    let new_len = source.len() * 2;
+    let mask = new_len - 1;
+    let mut target = vec![Obj::<lean::AssocList<lean::Name, Any>>::nil(); new_len];
+    for mut es in source {
+        while let lean::AssocListMut::Cons(mut c) = es.into_mut() {
+            let tail = c.replace_tail(Obj::<lean::AssocList<lean::Name, Any>>::nil());
+            let hash = match c.get().view() {
+                lean::AssocListView::Cons(v) => lean_rt::name::hash(v.key()),
+                lean::AssocListView::Nil => unreachable!("AssocListMut::Cons"),
+            };
+            let fold = hash ^ (hash >> 32);
+            let idx = ((fold ^ (fold >> 16)) as usize) & mask;
+            let old = std::mem::replace(&mut target[idx], Obj::<lean::AssocList<lean::Name, Any>>::nil());
+            c.set_tail(old);
+            target[idx] = c.into_obj();
+            es = tail;
+        }
+    }
+    target
+}
+
+/// Pure-Rust `addImportedFn` for `Lean.indirectModUseExt` (`Lean/ExtraModUses.lean`):
+/// builds `SimplePersistentEnvExtensionState` `(List.nil, Std.HashMap Name (Array ModuleIdx))`
+/// from `ordered : Array (Array IndirectModUse)`, matching `Std.HashMap.alter` bit-for-bit.
+/// Returns `None` if `ordered` or any entry does not match the pinned-toolchain layout so the caller traps.
+fn build_indirect_mod_use_state(ordered: Ref<'_>) -> Option<Obj> {
+    let ordered_arr = ordered.downcast::<lean_rt::view::Array<Any>>().ok()?;
+    let empty = Persistent::empty_array().get();
+    // Std.DHashMap.emptyWithCapacity 8: (8 * 4 / 3).nextPowerOfTwo = 16 buckets.
+    let mut buckets = vec![Obj::<lean::AssocList<lean::Name, Any>>::nil(); 16];
+    let mut size: usize = 0;
+    for (mod_idx, slot) in ordered_arr.iter().enumerate() {
+        if slot.same(empty) {
+            continue;
+        }
+        let entries = slot.downcast::<lean_rt::view::Array<Any>>().ok()?;
+        if entries.len() == 0 {
+            continue;
+        }
+        for entry in entries.iter() {
+            let fields = entry.ctor_fields()?;
+            if entry.tag() != 0 || !entry.scalars().is_empty() || fields.len() != 2 {
+                return None;
+            }
+            let decl_name = fields[1].downcast::<lean::Name>().ok()?;
+            let h = lean_rt::name::hash(decl_name);
+            let fold = h ^ (h >> 32);
+            let idx = ((fold ^ (fold >> 16)) as usize) & (buckets.len() - 1);
+            let mut cur = buckets[idx].borrow();
+            let mut found = false;
+            while let lean::AssocListView::Cons(c) = cur.view() {
+                if lean_rt::name::eq(c.key(), decl_name) {
+                    found = true;
+                    break;
+                }
+                cur = c.tail();
+            }
+            let mod_obj = Obj::small(mod_idx).erase();
+            if found {
+                let old = std::mem::replace(&mut buckets[idx], Obj::<lean::AssocList<lean::Name, Any>>::nil());
+                buckets[idx] = assoc_push_mod_idx(old, decl_name.to_owned(), mod_obj);
+            } else {
+                let arr = Obj::<lean_rt::view::Array<Any>>::array_of([mod_obj].into_iter()).erase();
+                let old = std::mem::replace(&mut buckets[idx], Obj::<lean::AssocList<lean::Name, Any>>::nil());
+                buckets[idx] = Obj::<lean::AssocList<lean::Name, Any>>::cons(decl_name.to_owned(), arr, old);
+                size += 1;
+                if (size * 4) / 3 > buckets.len() {
+                    buckets = expand_name_buckets(buckets);
+                }
+            }
+        }
+    }
+    let raw = Obj::<lean::HashMapRaw<lean::Name, Any>>::new(
+        Obj::small(size),
+        Obj::array_of(buckets.into_iter()),
+    );
+    Some(Obj::ctor(0, [Obj::scalar(0), raw.erase()], 0))
+}
+
+fn indirect_mod_use_ext_state<C: Core>(
+    rt: &mut Rt<H<C>>,
+    module: Name,
+    i: usize,
+    image_table: &ImageEntryTable,
+    build: impl FnOnce(&mut Rt<H<C>>) -> Vec<(ModuleId, Ref<'static>)>,
+) -> R<(Obj, ImportPurity)> {
+    let key = (module.0, i);
+    if let Some(st) = rt.host.exts.imported_states.get(&key).cloned() {
+        let purity = if !lean_rt::obj::global_has_impure() && realize::is_certified(rt, st.ref_handle()) {
+            ImportPurity::Pure
+        } else {
+            ImportPurity::Unknown
+        };
+        return Ok((st.into_obj(), purity));
+    }
+    let ordered = lean_entries(
+        rt,
+        module,
+        i,
+        EntrySource::Declarations,
+        INDIRECT_MOD_USE_EXT,
+        image_table.present(),
+        |rt, m| Ok(visible_image_entries(rt, m, image_table)),
+        build,
+    )?;
+    let Some(st) = build_indirect_mod_use_state(ordered.borrow()) else {
+        return Err(Trap(format!("unexpected imported entry shape for {INDIRECT_MOD_USE_EXT}")));
+    };
+    let mut pure = !lean_rt::obj::global_has_impure();
+    if pure {
+        let empty = Persistent::empty_array().get();
+        let ordered_arr = ordered.borrow().downcast::<lean_rt::view::Array<Any>>().map_err(Trap)?;
+        for slot in ordered_arr.iter() {
+            if !slot.same(empty) && slot.array_size() > 0 && !entries_certified(rt, slot) {
+                pure = false;
+                break;
+            }
+        }
+    }
+    let purity = if pure && !lean_rt::obj::global_has_impure() {
+        realize::certify_pure_root(rt, st.borrow());
+        ImportPurity::Pure
+    } else {
+        ImportPurity::Unknown
+    };
+    rt.host.exts.imported_states.insert(key, State::from(st.clone()));
+    Ok((st, purity))
 }
 
 /// Fast, bit-for-bit exact Rust import fold for `_private.Lean.Namespace.0.Lean.namespacesExt`
@@ -10208,12 +10360,11 @@ fn namespaces_ext_state<C: Core>(
     let (mut buckets, mut size, start_idx) = match best {
         Some(hit) => {
             let smap_ref = hit.smap.ref_handle().downcast::<lean::SMap<lean::Name, Any>>().map_err(Trap)?;
-            let cloned = Obj::array_of(smap_ref.field1().buckets().iter().map(|b| b.to_owned()));
+            let cloned: Vec<_> = smap_ref.field1().buckets().iter().map(|b| b.to_owned()).collect();
             (cloned, hit.size, hit.seq.len())
         }
         None => {
-            let b = Obj::array_of((0..target_buckets).map(|_| Obj::<lean::AssocList<lean::Name, Any>>::nil()));
-            (b, 0usize, 0usize)
+            (vec![Obj::<lean::AssocList<lean::Name, Any>>::nil(); target_buckets], 0usize, 0usize)
         }
     };
 
@@ -10226,8 +10377,15 @@ fn namespaces_ext_state<C: Core>(
         let prefix_size = size;
         let prefix_smap = if img_prefix_len == non_empty.len() {
             finish_namespaces_smap(prefix_size, buckets)
+        } else if rt.host.exts.single_module_mode {
+            if !fold_namespace_entries(&mut buckets, &mut size, mask, &non_empty[img_prefix_len..]) {
+                return Ok(None);
+            }
+            let final_smap = finish_namespaces_smap(size, buckets);
+            let purity = if all_pure && !lean_rt::obj::global_has_impure() { ImportPurity::Pure } else { ImportPurity::Unknown };
+            return Ok(Some((final_smap.erase(), purity)));
         } else {
-            let mut tail_buckets = Obj::array_of(buckets.borrow().iter().map(|b| b.to_owned()));
+            let mut tail_buckets = buckets.clone();
             let snap = finish_namespaces_smap(prefix_size, buckets);
             if !fold_namespace_entries(&mut tail_buckets, &mut size, mask, &non_empty[img_prefix_len..]) {
                 return Ok(None);
@@ -10384,6 +10542,8 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
             && let Some((st, purity)) = namespaces_ext_state(rt, module, &image_table, &build)?
         {
             (st, purity)
+        } else if name == INDIRECT_MOD_USE_EXT {
+            indirect_mod_use_ext_state(rt, module, i, &image_table, &build)?
         } else {
             // An arbitrary extension can depend on order and on empty modules' indices. Its imported state
             // uses the same module sequence as its importedEntries and the environment header.
@@ -17381,7 +17541,7 @@ mod import_tests {
         }
 
         // Empty case: capacity 0 -> 1 empty bucket, size 0, stage1 = false.
-        let empty_buckets = Obj::array_of(std::iter::once(Obj::<lean::AssocList<lean::Name, Any>>::nil()));
+        let empty_buckets = vec![Obj::<lean::AssocList<lean::Name, Any>>::nil()];
         let empty_smap = finish_namespaces_smap(0, empty_buckets);
         assert!(!empty_smap.borrow().field0());
         assert_eq!(empty_smap.borrow().field1().size().small(), Some(0));
@@ -17404,7 +17564,7 @@ mod import_tests {
         let cap: usize = 2 + 2 + 3;
         let num_buckets = ((cap * 4) / 3).next_power_of_two();
         let mask = num_buckets - 1;
-        let mut fresh_b = Obj::array_of((0..num_buckets).map(|_| Obj::<lean::AssocList<lean::Name, Any>>::nil()));
+        let mut fresh_b = vec![Obj::<lean::AssocList<lean::Name, Any>>::nil(); num_buckets];
         let mut fresh_sz = 0usize;
         assert!(fold_namespace_entries(
             &mut fresh_b,
@@ -17416,14 +17576,21 @@ mod import_tests {
         let fresh_smap = finish_namespaces_smap(fresh_sz, fresh_b);
 
         // Prefix fold [(m1, 0), (m2, 1)] cloned and extended with [(m3, 0)] must be structurally identical.
-        let mut pref_b = Obj::array_of((0..num_buckets).map(|_| Obj::<lean::AssocList<lean::Name, Any>>::nil()));
+        let mut pref_b = vec![Obj::<lean::AssocList<lean::Name, Any>>::nil(); num_buckets];
         let mut pref_sz = 0usize;
         assert!(fold_namespace_entries(&mut pref_b, &mut pref_sz, mask, &[(m1.borrow(), 0), (m2.borrow(), 1)]));
         let pref_smap = finish_namespaces_smap(pref_sz, pref_b);
-        let mut ext_b = Obj::array_of(pref_smap.borrow().field1().buckets().iter().map(|x| x.to_owned()));
+        let mut ext_b: Vec<_> = pref_smap.borrow().field1().buckets().iter().map(|x| x.to_owned()).collect();
         let mut ext_sz = pref_sz;
         assert!(fold_namespace_entries(&mut ext_b, &mut ext_sz, mask, &[(m3.borrow(), 0)]));
         let ext_smap = finish_namespaces_smap(ext_sz, ext_b);
+
+        // Upgrading a `.private` entry (`NsA`) to `.public` on a cloned prefix must copy on write and
+        // leave `pref_smap` untouched (`NsA` stays private `0` in `pref_smap`).
+        let mut upg_b: Vec<_> = pref_smap.borrow().field1().buckets().iter().map(|x| x.to_owned()).collect();
+        let mut upg_sz = pref_sz;
+        assert!(fold_namespace_entries(&mut upg_b, &mut upg_sz, mask, &[(m1.borrow(), 1)]));
+        let upg_smap = finish_namespaces_smap(upg_sz, upg_b);
 
         assert_eq!(ext_sz, fresh_sz);
         for idx in 0..num_buckets {
@@ -17441,11 +17608,17 @@ mod import_tests {
         assert_eq!(lookup(b.borrow()), Some(1));
         assert_eq!(lookup(c.borrow()), Some(1));
         assert_eq!(lookup(d.borrow()), Some(0));
-        // Prefix snapshot itself was not mutated by extending `ext_b`.
+        // Prefix snapshot itself was not mutated by extending `ext_b` or upgrading `upg_b`.
         let pref_lookup = |n: Ref<'_, lean::Name>| -> Option<usize> {
             let bkt = pref_smap.borrow().field1().buckets().get(bucket_of(n, mask)).unwrap();
             collect_bucket(bkt).into_iter().find(|(k, _)| k == &name_text(n.erase())).map(|(_, v)| v)
         };
+        let upg_lookup = |n: Ref<'_, lean::Name>| -> Option<usize> {
+            let bkt = upg_smap.borrow().field1().buckets().get(bucket_of(n, mask)).unwrap();
+            collect_bucket(bkt).into_iter().find(|(k, _)| k == &name_text(n.erase())).map(|(_, v)| v)
+        };
+        assert_eq!(pref_lookup(a.borrow()), Some(0));
+        assert_eq!(upg_lookup(a.borrow()), Some(1));
         assert_eq!(pref_lookup(d.borrow()), None);
     }
 
@@ -17564,6 +17737,123 @@ mod import_tests {
         ensure_import_built(&mut views, mk_view(2));
         assert_eq!(views.len(), MAX_IMPORT_BUILT_VIEWS);
         assert_eq!(views.last().unwrap().view.layers[0], 2);
+    }
+
+    #[test]
+    fn build_indirect_mod_use_state_handles_expansions_duplicates_and_malformed() {
+        let mk_entry = |kind: &str, decl: &str| {
+            Obj::ctor(0, [Obj::string(kind), Obj::<lean::Name>::of_str(decl).erase()], 0)
+        };
+        let empty = Persistent::empty_array().to_obj();
+        let mod0 = Obj::array((0..18).map(|i| mk_entry("simp", &format!("Ind.d{i}"))));
+        let mod2 = Obj::array([
+            mk_entry("instance", "Ind.d3"),
+            mk_entry("simp", "Ind.d17"),
+            mk_entry("grind", "Ind.d18"),
+        ].into_iter());
+        let mod4 = Obj::array([
+            mk_entry("simp", "Ind.d3"),
+            mk_entry("instance", "Ind.d3"),
+        ].into_iter());
+        let ordered = Obj::array([mod0, empty.clone(), mod2, empty, mod4].into_iter());
+        let st = build_indirect_mod_use_state(ordered.borrow()).unwrap();
+        assert!(st.borrow().field(0).is_scalar() && st.borrow().field(0).unbox() == 0);
+        let raw = st.borrow().field(1).downcast::<lean::HashMapRaw<lean::Name, Any>>().unwrap();
+        assert_eq!(raw.size().to_machine::<usize>(), Some(19));
+        // 19 entries -> (19 * 4) / 3 = 25 > 16 -> expanded to 32 buckets.
+        assert_eq!(raw.buckets().len(), 32);
+        let find_mods = |name: &str| -> Option<Vec<usize>> {
+            let key = Obj::<lean::Name>::of_str(name);
+            let h = lean_rt::name::hash(key.borrow());
+            let fold = h ^ (h >> 32);
+            let idx = ((fold ^ (fold >> 16)) as usize) & (raw.buckets().len() - 1);
+            let mut cur = raw.buckets().get(idx).unwrap();
+            while let lean::AssocListView::Cons(c) = cur.view() {
+                if lean_rt::name::eq(c.key(), key.borrow()) {
+                    let arr = c.value().downcast::<lean_rt::view::Array<Any>>().unwrap();
+                    return Some(arr.iter().map(Ref::unbox).collect());
+                }
+                cur = c.tail();
+            }
+            None
+        };
+        assert_eq!(find_mods("Ind.d0"), Some(vec![0]));
+        assert_eq!(find_mods("Ind.d3"), Some(vec![0, 2, 4, 4]));
+        assert_eq!(find_mods("Ind.d17"), Some(vec![0, 2]));
+        assert_eq!(find_mods("Ind.d18"), Some(vec![2]));
+        assert_eq!(find_mods("Ind.absent"), None);
+
+        // Malformed entry returns None.
+        let bad = Obj::array([Obj::array([Obj::ctor(0, [Obj::string("k"), Obj::scalar(9)], 0)].into_iter())].into_iter());
+        assert!(build_indirect_mod_use_state(bad.borrow()).is_none());
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn indirect_mod_use_ext_matches_lean_ir() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(
+                crate::env::Store::empty(),
+                crate::env::Env::new(Vec::new()),
+                crate::info::Info::default(),
+            ));
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let env = environment(rt, Name::ANON).unwrap().into_obj();
+                let ctx = Obj::ctor(0, [env, Obj::scalar(0)], 0);
+                let ext_fn = rt.find_str(INDIRECT_MOD_USE_EXT).unwrap();
+                let p = rt.call_values(ext_fn, Vec::new()).unwrap();
+                let add_imp = p.borrow().field(2).to_owned();
+                let mk_entry = |kind: &str, decl: &str| {
+                    Obj::ctor(0, [Obj::string(kind), Obj::<lean::Name>::of_str(decl).erase()], 0)
+                };
+                let empty = Persistent::empty_array().to_obj();
+                let m0 = Obj::array((0..22).map(|i| mk_entry("simp", &format!("IRInd.d{i}"))));
+                let m2 = Obj::array((15..26).map(|i| mk_entry("inst", &format!("IRInd.d{i}"))));
+                let m3 = Obj::array([
+                    mk_entry("grind", "IRInd.d17"),
+                    mk_entry("simp", "IRInd.d17"),
+                    mk_entry("simp", "IRInd.d0"),
+                ].into_iter());
+                for ordered in [
+                    Obj::array(std::iter::empty()),
+                    Obj::array([m0, empty.clone(), m2, m3].into_iter()),
+                ] {
+                    let ir_out = rt.apply_obj(add_imp.clone(), [ordered.clone(), ctx.clone(), Obj::scalar(0)]).unwrap();
+                    let ir_st = est_value_obj(rt, ir_out, "indirectModUseExt addImportedFn").unwrap();
+                    let ru_st = build_indirect_mod_use_state(ordered.borrow()).unwrap();
+                    assert!(ir_st.borrow().field(0).is_scalar() && ir_st.borrow().field(0).unbox() == 0);
+                    assert!(ru_st.borrow().field(0).is_scalar() && ru_st.borrow().field(0).unbox() == 0);
+                    let ir_m = ir_st.borrow().field(1).downcast::<lean::HashMapRaw<lean::Name, Any>>().unwrap();
+                    let ru_m = ru_st.borrow().field(1).downcast::<lean::HashMapRaw<lean::Name, Any>>().unwrap();
+                    assert_eq!(ir_m.size().to_machine::<usize>(), ru_m.size().to_machine::<usize>());
+                    assert_eq!(ir_m.buckets().len(), ru_m.buckets().len());
+                    fn same_bucket(
+                        a: Ref<'_, lean::AssocList<lean::Name, Any>>,
+                        b: Ref<'_, lean::AssocList<lean::Name, Any>>,
+                    ) -> bool {
+                        match (a.view(), b.view()) {
+                            (lean::AssocListView::Nil, lean::AssocListView::Nil) => true,
+                            (lean::AssocListView::Cons(x), lean::AssocListView::Cons(y)) => {
+                                let xa = x.value().downcast::<lean_rt::view::Array<Any>>().unwrap();
+                                let ya = y.value().downcast::<lean_rt::view::Array<Any>>().unwrap();
+                                lean_rt::name::eq(x.key(), y.key())
+                                    && xa.len() == ya.len()
+                                    && xa.iter().zip(ya.iter()).all(|(u, v)| u.same(v))
+                                    && same_bucket(x.tail(), y.tail())
+                            }
+                            _ => false,
+                        }
+                    }
+                    for (ab, bb) in ir_m.buckets().iter().zip(ru_m.buckets().iter()) {
+                        assert!(same_bucket(ab, bb), "indirectModUseExt bucket mismatch");
+                    }
+                    realize::certify_pure_root(rt, ru_st.borrow());
+                }
+            });
+        }).unwrap().join().unwrap();
     }
 }
 
