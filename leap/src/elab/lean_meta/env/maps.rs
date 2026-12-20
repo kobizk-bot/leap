@@ -327,7 +327,7 @@ fn parray_mk_new_path(shift: usize, a: Obj<Array<Any>>) -> Obj<lean::PersistentA
         Obj::<lean::PersistentArrayNode<Any>>::leaf(a)
     } else {
         let child = parray_mk_new_path(shift - PA_INIT_SHIFT, a);
-        Obj::<lean::PersistentArrayNode<Any>>::node(Obj::array_of([child]))
+        Obj::<lean::PersistentArrayNode<Any>>::node(Obj::array_of([child].into_iter()))
     }
 }
 
@@ -369,7 +369,7 @@ fn parray_insert_new_leaf(
 fn parray_singleton(elem: Obj<Any>) -> Obj<lean::PersistentArray<Any>> {
     Obj::<lean::PersistentArray<Any>>::new(
         Obj::<lean::PersistentArrayNode<Any>>::node(Obj::empty()),
-        Obj::array_of([elem]),
+        Obj::array_of([elem].into_iter()),
         Obj::small(1),
         PA_INIT_SHIFT,
         Obj::small(0),
@@ -404,7 +404,7 @@ fn parray_push(pa: Obj<lean::PersistentArray<Any>>, elem: Obj<Any>) -> Obj<lean:
     } else {
         let old_root = pa.replace_root(Obj::<lean::PersistentArrayNode<Any>>::node(Obj::empty()));
         let new_branch = parray_mk_new_path(shift, full_tail);
-        let new_root = Obj::<lean::PersistentArrayNode<Any>>::node(Obj::array_of([old_root, new_branch]));
+        let new_root = Obj::<lean::PersistentArrayNode<Any>>::node(Obj::array_of([old_root, new_branch].into_iter()));
         pa.set_root(new_root);
         pa.set_shift(next_shift);
     }
