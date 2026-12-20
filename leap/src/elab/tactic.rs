@@ -419,7 +419,7 @@ impl<C: Core> Elab<C> {
         }
         let k = stx.kind();
         let deprecated_tactic = if k != self.k.null && !stx.is_missing() {
-            let dep = self.deprecated_syntax_of(k)?.is_some();
+            let dep = self.syntax_is_deprecated(k)?;
             if dep {
                 self.lean_check_deprecated_syntax(stx)?;
             }

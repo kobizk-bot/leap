@@ -398,18 +398,18 @@ fn warm_parser_prefix<C: Core>(
         return Ok(());
     }
     let (mut builder, mut pure) = {
-        let (saved_prefix, initial_state, pure_closures) = {
+        let (built, initial_state, pure_closures) = {
             let imports = &rt.host.exts.scoped_imports[&i];
             if let Some(saved) = imports.parser_prefixes.get(&prefix) {
-                (Some(saved.clone()), None, imports.pure_closures)
+                (Some((super::super::parser_ext::ParserPrefixBuilder::from_prefix(saved), saved.pure)), None, imports.pure_closures)
             } else {
                 let initial = imports.states[&0].global.ref_handle()
                     .downcast::<lean::ParserExtensionState>().map_err(Trap)?.to_owned();
                 (None, Some(initial), imports.pure_closures)
             }
         };
-        if let Some(saved) = saved_prefix {
-            (super::super::parser_ext::ParserPrefixBuilder::from_prefix(&saved), saved.pure)
+        if let Some(res) = built {
+            res
         } else {
             let initial = initial_state.expect("initial parser state");
             let p = pure_closures && realize::is_certified(rt, initial.borrow().erase());

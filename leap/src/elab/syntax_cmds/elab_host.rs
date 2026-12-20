@@ -195,7 +195,7 @@ impl<C: Core> Host for ElabHost<'_, C> {
         r
     }
     fn is_deprecated_syntax(&mut self, kind: Name) -> bool {
-        self.e.deprecated_syntax_of(kind).ok().flatten().is_some()
+        self.e.syntax_is_deprecated(kind).unwrap_or(false)
     }
 }
 
@@ -670,7 +670,7 @@ impl<C: Core> Elab<C> {
         for (k, decl, kind) in out.macros {
             // Lean's `[macro k]` entry, which Lean code and the importers' macro expansion read, once `decl` is compiled.
             let inst = self.attr_instance("macro", k, kind);
-            let deprecated = self.deprecated_syntax_of(k)?.is_some();
+            let deprecated = self.syntax_is_deprecated(k)?;
             self.with_deprecation_context(deprecated, |me| me.defer_attribute(decl, &inst));
             let scope = match kind {
                 Kind::Global => None,

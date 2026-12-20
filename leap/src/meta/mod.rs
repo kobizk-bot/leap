@@ -1880,6 +1880,7 @@ pub struct Meta {
     /// ahead of the hidden stock constants of the same names until `reset`.
     pub aux: aux::AuxDecls,
     pub caches: Box<inst::Caches>,
+    trie_visibility: Box<discr::TrieVisibility>,
     pub hb: Heartbeats,
     pub synth: Box<synth::State>,
     pub(crate) trace_journal: trace::Journal,
@@ -1965,6 +1966,9 @@ pub struct Meta {
     pub dirty_l: Vec<u32>,
     /// Instance answers shared across declarations.
     pub xcache: xcache::XCache,
+    /// Order of instance answer writes in this engine. Stashing or restoring
+    /// the cache must not reuse a number held by a live checkpoint.
+    xcache_store_seq: u64,
     /// The environment's modules, for per-module environments (`enter_module`).
     pub modules: Option<crate::modules::Modules>,
     /// The kernel declarations are checked with, when a run has one (a file build does).
@@ -2225,6 +2229,7 @@ impl Meta {
             hidden_instances: Default::default(),
             aux: aux::AuxDecls::default(),
             caches: Default::default(),
+            trie_visibility: Default::default(),
             hb: Heartbeats::default(),
             synth: Default::default(),
             trace_journal: Default::default(),
@@ -2271,6 +2276,7 @@ impl Meta {
             dirty_m: Vec::new(),
             dirty_l: Vec::new(),
             xcache: xcache::XCache::with_red_version(caches_red),
+            xcache_store_seq: 0,
             environment_generation: 0,
             branch_view_changes: 0,
             entries_version: 0,
@@ -2703,7 +2709,7 @@ impl Meta {
 
     /// Refresh the calling branch after a nested frame adds constants to its environment. Provisional
     /// declarations made by this branch still count as its own.
-    pub(crate) fn xcache_stored(&self) -> u64 { self.xcache.stored }
+    pub(crate) fn xcache_stored(&self) -> u64 { self.xcache_store_seq }
     pub(crate) fn xcache_keep_stored_by(&mut self, stored: u64) { self.xcache.keep_stored_by(stored); }
     pub(crate) fn refresh_branch_view(&mut self, view: BranchView) {
         let mut saved = BranchState { view, aux_revision: self.branch_aux_revision, found: None };

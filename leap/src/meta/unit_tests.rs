@@ -269,7 +269,6 @@ fn discrimination_tree_match_counts_the_keys_it_computes() {
         let mut trie = super::discr::Trie::new();
         let path = m.dt_path(e, false).unwrap();
         trie.insert(&path, 0);
-        trie.prepare_reads();
         m.caches.dt_key.clear();
         let before = by_path();
         assert_eq!(m.dt_get_match(&trie, e).unwrap(), vec![0]);
@@ -299,11 +298,9 @@ fn a_discrimination_tree_match_ignores_invisible_entries_of_other_modules() {
     m.info.set_instance_view(&m.st.names, |module, _| module == 0);
     let mut alone = super::discr::InstTrie::new();
     alone.insert(&vis_path, 0);
-    alone.prepare_reads();
     let mut crowded = super::discr::InstTrie::new();
     crowded.insert(&vis_path, 0);
     crowded.insert(&inv_path, 1);
-    crowded.prepare_reads();
     let count = |m: &mut Meta, trie: &super::discr::InstTrie| {
         m.caches.dt_key.clear();
         let before = by_path();
@@ -738,6 +735,7 @@ fn r1_cases() {
         let copy = input.clone();
         Box::new(move || assert!(crate::build::plan::same_header_input(&input, &copy, input.len())))
     });
+    measure(Path::SyntaxVisit, [512, 4_096], &mut crate::elab::lean_meta::syntax_visit_case);
     for p in crate::units::PATHS {
         if let Some(c) = cost[p as usize] {
             println!("r1 cost {:8} {c:9.1}", p.name());

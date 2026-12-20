@@ -414,7 +414,7 @@ pub(super) fn mk_lazy_imported_parser(
         3 => categories.to_owned(),
         _ => decl_name.to_owned(),
     });
-    let mut thunk = Some(Obj::new_thunk_in(thunk_fn, cell_ctx));
+    let mut thunk = Some(Obj::new_imported_thunk(thunk_fn, cell_ctx));
     let thunk_addr = thunk.as_ref().unwrap().borrow().addr();
     let c1 = Obj::closure_from_fn(fns.lam1, 2, 1, |_| thunk.as_ref().unwrap().clone());
     let c2 = Obj::closure_from_fn(fns.lam2, 2, 1, |_| thunk.as_ref().unwrap().clone());
@@ -529,8 +529,9 @@ impl ParserPrefix {
 
     /// Materialize this pure prefix into a fresh exclusive `ParserExtensionState` bound to the
     /// caller's real `(env, opts, aliases)`, returning `(state, latest_cat_view, deferred)`.
-    /// When `on_list_root` is provided, invokes it on each newly built token/fallback `List` root
-    /// so the caller can certify them in `Objects::escaped` (making `TreeImpl` rotations O(1)).
+    /// Every newly built `ParserCategory`, `PrattParsingTables`, `TreeImpl.inner`, and `List` stays
+    /// exclusive (`rc == 1`) so subsequent `pending` entries update them in place before live-root
+    /// certification via [`for_each_fresh_table_root`].
     pub(super) fn materialize(
         &self,
         fns: LazyParserFns,
@@ -538,7 +539,6 @@ impl ParserPrefix {
         opts: Ref<'_>,
         aliases: Ref<'_, TreeImpl<Name, Any>>,
         cell_ctx: usize,
-        mut on_list_root: impl FnMut(Ref<'_>),
         mut on_cell: impl FnMut(usize),
     ) -> R<(Obj<ParserExtensionState>, Obj<PhmNode<Name, ParserCategory>>, Obj<List<Any>>)> {
         let mut categories = self.categories_base.clone();
@@ -563,21 +563,15 @@ impl ParserPrefix {
                 on_cell(thunk_addr);
                 pairs.push(Obj::<Prod<Any, Nat>>::pair(parser, spec.prio.clone()));
             }
-            let leading_table = materialize_token_table(&cat.leading_buckets, &pairs, &mut tree_entries, &mut on_list_root);
-            let trailing_table = materialize_token_table(&cat.trailing_buckets, &pairs, &mut tree_entries, &mut on_list_root);
+            let leading_table = materialize_token_table(&cat.leading_buckets, &pairs, &mut tree_entries);
+            let trailing_table = materialize_token_table(&cat.trailing_buckets, &pairs, &mut tree_entries);
             let mut leading_parsers = cat.builtin_leading_parsers.clone();
             for &idx in &cat.leading_parsers {
                 leading_parsers = Obj::<List<_>>::cons(pairs[idx as usize].clone(), leading_parsers);
             }
-            if !cat.leading_parsers.is_empty() {
-                on_list_root(leading_parsers.borrow().erase());
-            }
             let mut trailing_parsers = cat.builtin_trailing_parsers.clone();
             for &idx in &cat.trailing_parsers {
                 trailing_parsers = Obj::<List<_>>::cons(pairs[idx as usize].clone(), trailing_parsers);
-            }
-            if !cat.trailing_parsers.is_empty() {
-                on_list_root(trailing_parsers.borrow().erase());
             }
             let new_tables = Obj::<PrattParsingTables>::new(
                 leading_table,
@@ -585,13 +579,10 @@ impl ParserPrefix {
                 trailing_table,
                 trailing_parsers,
             );
-            on_list_root(new_tables.borrow().erase());
             categories = phm_update_present(categories, cat.cat_hash, cat.cat_name.borrow(), |old_cat| {
                 let mut c = old_cat.into_mut();
                 c.set_tables(new_tables);
-                let updated = c.into_obj();
-                on_list_root(updated.borrow().erase());
-                Ok(updated)
+                Ok(c.into_obj())
             })?;
         }
         let state = Obj::<ParserExtensionState>::new(
@@ -605,11 +596,82 @@ impl ParserPrefix {
     }
 }
 
+/// Visit every newly built (non-persistent, uncertified) `ParserCategory`, `PrattParsingTables`,
+/// `TreeImpl.inner` node, and token/fallback `List` head in `categories` so the caller can certify
+/// them into `Objects::escaped` after all `pending` entries have updated them in place.
+/// Stops descending whenever `on_node` returns `false`.
+pub(super) fn for_each_fresh_table_root(
+    categories: Ref<'_, PhmNode<Name, ParserCategory>>,
+    on_node: &mut dyn FnMut(Ref<'_>) -> bool,
+) {
+    fn visit_tree(
+        t: Ref<'_, TreeImpl<Name, List<Prod<Any, Nat>>>>,
+        on_node: &mut dyn FnMut(Ref<'_>) -> bool,
+    ) {
+        let TreeImplView::Inner(n) = t.view() else { return };
+        if t.is_persistent() || !on_node(t.erase()) {
+            return;
+        }
+        let v = n.v();
+        if !v.is_scalar() && !v.is_persistent() {
+            let _ = on_node(v.erase());
+        }
+        visit_tree(n.l(), on_node);
+        visit_tree(n.r(), on_node);
+    }
+    fn visit_cat(cat: Ref<'_, ParserCategory>, on_node: &mut dyn FnMut(Ref<'_>) -> bool) {
+        if cat.is_persistent() || !on_node(cat.erase()) {
+            return;
+        }
+        let tables = cat.tables();
+        if tables.is_persistent() || !on_node(tables.erase()) {
+            return;
+        }
+        visit_tree(tables.leading_table(), on_node);
+        visit_tree(tables.trailing_table(), on_node);
+        let lp = tables.leading_parsers();
+        if !lp.is_scalar() && !lp.is_persistent() {
+            let _ = on_node(lp.erase());
+        }
+        let tp = tables.trailing_parsers();
+        if !tp.is_scalar() && !tp.is_persistent() {
+            let _ = on_node(tp.erase());
+        }
+    }
+    fn visit_phm(
+        node: Ref<'_, PhmNode<Name, ParserCategory>>,
+        on_node: &mut dyn FnMut(Ref<'_>) -> bool,
+    ) {
+        if node.is_persistent() {
+            return;
+        }
+        match node.view() {
+            lean::PhmNodeView::Entries(e) => {
+                for entry in e.es().iter() {
+                    if entry.is_scalar() || entry.is_persistent() {
+                        continue;
+                    }
+                    match entry.view() {
+                        lean::PhmEntryView::Null => {}
+                        lean::PhmEntryView::Entry(x) => visit_cat(x.val(), on_node),
+                        lean::PhmEntryView::Ref(r) => visit_phm(r.node(), on_node),
+                    }
+                }
+            }
+            lean::PhmNodeView::Collision(c) => {
+                for cat in c.vs().iter() {
+                    visit_cat(cat, on_node);
+                }
+            }
+        }
+    }
+    visit_phm(categories, on_node);
+}
+
 fn materialize_token_table(
     buckets: &[TokenBucket],
     pairs: &[Obj<Prod<Any, Nat>>],
     scratch: &mut Vec<Option<(Obj<Name>, Obj<List<Prod<Any, Nat>>>)>>,
-    on_list_root: &mut impl FnMut(Ref<'_>),
 ) -> Obj<TreeImpl<Name, List<Prod<Any, Nat>>>> {
     if buckets.is_empty() {
         return Obj::<TreeImpl<Name, List<Prod<Any, Nat>>>>::leaf();
@@ -621,17 +683,13 @@ fn materialize_token_table(
         for &idx in &b.spec_indices {
             list = Obj::<List<_>>::cons(pairs[idx as usize].clone(), list);
         }
-        if !b.spec_indices.is_empty() {
-            on_list_root(list.borrow().erase());
-        }
         scratch.push(Some((b.key.clone(), list)));
     }
-    build_balanced_tree(scratch.as_mut_slice(), on_list_root)
+    build_balanced_tree(scratch.as_mut_slice())
 }
 
 fn build_balanced_tree(
     entries: &mut [Option<(Obj<Name>, Obj<List<Prod<Any, Nat>>>)>],
-    on_node: &mut impl FnMut(Ref<'_>),
 ) -> Obj<TreeImpl<Name, List<Prod<Any, Nat>>>> {
     let n = entries.len();
     if n == 0 {
@@ -641,11 +699,9 @@ fn build_balanced_tree(
     let (left_slice, right_with_mid) = entries.split_at_mut(mid);
     let (mid_slot, right_slice) = right_with_mid.split_first_mut().expect("non-empty right half");
     let (k, v) = mid_slot.take().expect("unconsumed tree entry");
-    let l = build_balanced_tree(left_slice, on_node);
-    let r = build_balanced_tree(right_slice, on_node);
-    let node = Obj::<TreeImpl<Name, List<Prod<Any, Nat>>>>::inner(Obj::small(n), k, v, l, r);
-    on_node(node.borrow().erase());
-    node
+    let l = build_balanced_tree(left_slice);
+    let r = build_balanced_tree(right_slice);
+    Obj::<TreeImpl<Name, List<Prod<Any, Nat>>>>::inner(Obj::small(n), k, v, l, r)
 }
 
 fn collect_tree_inorder(
