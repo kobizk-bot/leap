@@ -11,9 +11,8 @@ import SessionTheory.ListLemmas
 Proves the `Proof.Core` step theorems of the `eval_app` family plus standalone `eval_term_spec`:
 - `eval_lam_args_loop_step`, `eval_lam_args_step` (the lambda-argument walk, flushing a full
   `pushed` buffer into the environment),
-- the neutral collectors `eval_app_loop{1,2,3,4}` (constant heads) and `eval_app_loop5_loop{0,1,2,3}`,
-- `eval_app_loop0_step` (the application chain after `Nat.succ` of a literal),
-- `eval_app_loop5_step` (the outer spine loop) and `eval_app_step`,
+- the neutral collectors `eval_app_loop{0,1,2}` (constant heads) and `eval_app_loop3_loop{0,1,2}`,
+- `eval_app_loop3_step` (the outer spine loop) and `eval_app_step`,
 - standalone `eval_term_spec` (`nbe.Engine.eval_term`).
 -/
 
@@ -70,25 +69,6 @@ private theorem evalOrigin_eq_of_envOrigin {W Δ H1 H2 env1 a}
     evalOrigin W Δ H1 env1 a = evalOrigin W Δ H2 env1 a := by
   unfold evalOrigin; rw [heq]
 
-private theorem smallvec_with_capacity_val {A α : Type} {inst : smallvec.Array A α}
-    {n : Usize} {sv : smallvec.SmallVec A α}
-    (h : smallvec.SmallVec.with_capacity inst n = ok sv) : sv.data.val = [] := by
-  unfold smallvec.SmallVec.with_capacity at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  dsimp only at h
-  split at h
-  · cases Result.ok_injective h; rfl
-  · simp at h
-
-private theorem smallvec_push_val_a {A α : Type} {inst : smallvec.Array A α}
-    {v v' : smallvec.SmallVec A α} {x : α}
-    (h : smallvec.SmallVec.push inst v x = ok v') :
-    v'.data.val = v.data.val ++ [x] := by
-  unfold smallvec.SmallVec.push at h
-  obtain ⟨data, hpush, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  exact vec_push_eq hpush
-
 private theorem array_update_take_a {α : Type} {m : Usize} {buf buf1 : Array α m}
     {n : Usize} {a : α} (hlt : n.val < m.val)
     (h : Array.update buf n a = ok buf1) :
@@ -127,33 +107,6 @@ private theorem array_index_range_to_val {α : Type} {m : Usize} {buf : Array α
   · cases Result.ok_injective h
     simp [Array.to_slice, List.slice]
   · simp at h
-
-private theorem view_nat_value_none_a {en : nbe.Engine} {vw : nbe.View} {v : nbe.V} {a : CVal}
-    (hvw : nbe.Engine.view en = ok vw) (hread : ReadsVal (EngineRd en) v a)
-    (hnat : nbe.View.nat_value vw v = ok none) :
-    ∀ k, a ≠ .nat k := by
-  unfold nbe.View.nat_value at hnat
-  obtain ⟨v1, hv1, hnat⟩ := bind_eq_ok hnat
-  obtain ⟨_, _, _, hsv⟩ := view_val_spec hvw hv1
-  cases v1 with
-  | Nat _ =>
-    simp only [lift, bind_ok] at hnat
-    obtain ⟨_, _, hnat⟩ := bind_eq_ok hnat
-    cases Result.ok_injective hnat
-  | «Sort» _ | Str _ | Neutral _ _ | Lam _ _ _ | Pi _ _ _ | LamType _ _ _ | Unused =>
-    intro k hEq; subst hEq
-    cases hread with
-    | nat hv _ => rw [hsv] at hv; cases hv
-
-private theorem option_u32_eq_iff_a {x y : Option U32} {b : Bool}
-    (h : core.option.Option.Insts.CoreCmpPartialEqOption.eq core.cmp.PartialEqU32 x y = ok b) :
-    b = true ↔ x = y := by
-  unfold core.option.Option.Insts.CoreCmpPartialEqOption.eq at h
-  cases x <;> cases y <;> simp at h
-  · subst h; simp
-  · subst h; simp
-  · subst h; simp
-  · cases h; simp
 
 private theorem forall₂_unique_a {α β : Type} {P : α → β → Prop}
     (hf : ∀ x y₁ y₂, P x y₁ → P x y₂ → y₁ = y₂) :
@@ -726,7 +679,7 @@ private theorem evalAppNeutralPost_step {W G G1 Δ} {en self1 en' : nbe.Engine}
       exact fun Δ' hcur hΔ' => hevI3' Δ' hcur (hrefI3 Δ' hΔ')
     · rw [← hspEq]; exact hspEv
 
-/-! ### 3. Neutral collectors (`eval_app_loop{0,2,3,4}`, `eval_app_loop5_loop{0,1,2,3}`) -/
+/-! ### 3. Neutral collectors (`eval_app_loop{0,1,2}`, `eval_app_loop3_loop{0,1,2}`) -/
 
 /-- With an empty prefix spine, `neutral_apply_slice` is `neutral_apply_head`. -/
 private theorem neutral_apply_head_slice {en en' : nbe.Engine} {hd : nbe.Head} {s : Slice nbe.V}
@@ -735,11 +688,52 @@ private theorem neutral_apply_head_slice {en en' : nbe.Engine} {hd : nbe.Head} {
   rw [Region.neutral_apply_slice_route]
   simpa [nbe.Engine.neutral_apply_slice_inner] using h
 
+theorem eval_app_loop0_step {W : World} {fs : Proof.Core.Functions}
+    (hc : CoreContract W fs) :
+    EvalAppLoop0Spec W (Proof.Core.eval_app_loop0 (Proof.Core.body fs)) := by
+  rw [Proof.Core.eval_app_loop0.eq_body]
+  intro G Δ en en' env1 e args hd i vals k σ ch base bvs preVals r hki hpre h
+  core_opaque dsimp only [Proof.Core.eval_app_loop0.body] at h
+  by_cases hgt : i > 0#usize
+  · simp only [hgt, ↓reduceIte] at h
+    obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+    obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
+    obtain ⟨⟨r0, self1⟩, hev, h⟩ := bind_eq_ok h
+    have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
+    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
+    have hi3Mem : i3 ∈ args.val.take i.val := by
+      rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
+    obtain ⟨G1, hp1, hevOut⟩ := hc.eval hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2.1 hev
+    cases r0 with
+    | Err e0 =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨G1, hp1, (by receipt)⟩
+    | Ok val =>
+      obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
+      rw [evalOrigin_eq_of_envOrigin (hp1.ghost.envOrigin hpre.2.1)] at huVal hevVal
+      obtain ⟨a, ha, h⟩ := bind_eq_ok h
+      obtain ⟨k1, hk1, h⟩ := bind_eq_ok h
+      have hkLt : k.val < 4 := by omega
+      have hk1Val : k1.val = k.val + 1 := by
+        rw [← Result.ok_injective hk1]
+        exact Leap.Refinement.Models.usize_wrapping_succ_val k hkLt (by scalar_tac)
+      have htake : a.val.take k1.val = vals.val.take k.val ++ [val] := by
+        rw [hk1Val]; exact array_update_take_a (by simp; omega) ha
+      have hpre1 := htake ▸ evalAppNeutralPre_push hi2Val hgetArg hpre hp1 hvalR hscVal huVal
+      exact evalAppNeutralPost_step hpre.2.1 hpre.2.2.2.1 hi2Val hgetArg
+        (hpre.2.2.2.2.2.1 i3 hi3Mem) hp1 hevVal (hc.eval_app_loop0 (by omega) hpre1 h)
+  · simp only [hgt, ↓reduceIte] at h
+    obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
+    obtain ⟨⟨v1, self1⟩, hnas, h⟩ := bind_eq_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    have hs3Val : s3.val = vals.val.take k.val := array_index_range_to_val hs3
+    exact eval_app_neutral_finish hgt (hs3Val.symm ▸ hpre) (neutral_apply_head_slice hnas)
+
 theorem eval_app_loop1_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     EvalAppLoop1Spec W (Proof.Core.eval_app_loop1 (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_app_loop1.eq_body]
-  intro G Δ en en' env1 e first_f first_a fp f2 a2 head hp args n l cls n1 cls1 i a0 vals c0 pk pk1 i1 e1 c1 s0 s1 s2 e2 c2 s3 s4 s5 e3 c3 σ ch base bvs preVals r hpre h
+  intro G Δ en en' env1 e args hd i vals k σ ch base bvs preVals r hki hpre h
   core_opaque dsimp only [Proof.Core.eval_app_loop1.body] at h
   by_cases hgt : i > 0#usize
   · simp only [hgt, ↓reduceIte] at h
@@ -758,25 +752,29 @@ theorem eval_app_loop1_step {W : World} {fs : Proof.Core.Functions}
     | Ok val =>
       obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
       rw [evalOrigin_eq_of_envOrigin (hp1.ghost.envOrigin hpre.2.1)] at huVal hevVal
-      obtain ⟨vals1, hpush, h⟩ := bind_eq_ok h
-      have hvals1 : vals1.data.val = vals.data.val ++ [val] := smallvec_push_val_a hpush
-      have hpre1 := hvals1 ▸ evalAppNeutralPre_push hi2Val hgetArg hpre hp1 hvalR hscVal huVal
+      obtain ⟨a, ha, h⟩ := bind_eq_ok h
+      obtain ⟨k1, hk1, h⟩ := bind_eq_ok h
+      have hkLt : k.val < 16 := by omega
+      have hk1Val : k1.val = k.val + 1 := by
+        rw [← Result.ok_injective hk1]
+        exact Leap.Refinement.Models.usize_wrapping_succ_val k hkLt (by scalar_tac)
+      have htake : a.val.take k1.val = vals.val.take k.val ++ [val] := by
+        rw [hk1Val]; exact array_update_take_a (by simp; omega) ha
+      have hpre1 := htake ▸ evalAppNeutralPre_push hi2Val hgetArg hpre hp1 hvalR hscVal huVal
       exact evalAppNeutralPost_step hpre.2.1 hpre.2.2.2.1 hi2Val hgetArg
-        (hpre.2.2.2.2.2.1 i3 hi3Mem) hp1 hevVal (hc.eval_app_loop1 hpre1 h)
+        (hpre.2.2.2.2.2.1 i3 hi3Mem) hp1 hevVal (hc.eval_app_loop1 (by omega) hpre1 h)
   · simp only [hgt, ↓reduceIte] at h
-    obtain ⟨s5, hs5, h⟩ := bind_eq_ok h
-    obtain ⟨⟨v, self1⟩, hnas, h⟩ := bind_eq_ok h
+    obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
+    obtain ⟨⟨v1, self1⟩, hnas, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    have hs5Val : s5.val = vals.data.val := by
-      unfold smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref at hs5
-      cases Result.ok_injective hs5; rfl
-    exact eval_app_neutral_finish hgt (hs5Val.symm ▸ hpre) (neutral_apply_head_slice hnas)
+    have hs3Val : s3.val = vals.val.take k.val := array_index_range_to_val hs3
+    exact eval_app_neutral_finish hgt (hs3Val.symm ▸ hpre) (neutral_apply_head_slice hnas)
 
 theorem eval_app_loop2_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     EvalAppLoop2Spec W (Proof.Core.eval_app_loop2 (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_app_loop2.eq_body]
-  intro G Δ en en' env1 e args n l cls i vals k σ ch base bvs preVals r hki hpre h
+  intro G Δ en en' env1 e args hd i vals σ ch base bvs preVals r hpre h
   core_opaque dsimp only [Proof.Core.eval_app_loop2.body] at h
   by_cases hgt : i > 0#usize
   · simp only [hgt, ↓reduceIte] at h
@@ -795,142 +793,23 @@ theorem eval_app_loop2_step {W : World} {fs : Proof.Core.Functions}
     | Ok val =>
       obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
       rw [evalOrigin_eq_of_envOrigin (hp1.ghost.envOrigin hpre.2.1)] at huVal hevVal
-      obtain ⟨a, ha, h⟩ := bind_eq_ok h
-      obtain ⟨k1, hk1, h⟩ := bind_eq_ok h
-      have hkLt : k.val < 4 := by omega
-      have hk1Val : k1.val = k.val + 1 := by
-        rw [← Result.ok_injective hk1]
-        exact Leap.Refinement.Models.usize_wrapping_succ_val k hkLt (by scalar_tac)
-      have htake : a.val.take k1.val = vals.val.take k.val ++ [val] := by
-        rw [hk1Val]; exact array_update_take_a (by simp; omega) ha
-      have hpre1 := htake ▸ evalAppNeutralPre_push hi2Val hgetArg hpre hp1 hvalR hscVal huVal
-      exact evalAppNeutralPost_step hpre.2.1 hpre.2.2.2.1 hi2Val hgetArg
-        (hpre.2.2.2.2.2.1 i3 hi3Mem) hp1 hevVal (hc.eval_app_loop2 (by omega) hpre1 h)
-  · simp only [hgt, ↓reduceIte] at h
-    obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
-    obtain ⟨⟨v1, self1⟩, hnas, h⟩ := bind_eq_ok h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    have hs3Val : s3.val = vals.val.take k.val := array_index_range_to_val hs3
-    exact eval_app_neutral_finish hgt (hs3Val.symm ▸ hpre) (neutral_apply_head_slice hnas)
-
-theorem eval_app_loop3_step {W : World} {fs : Proof.Core.Functions}
-    (hc : CoreContract W fs) :
-    EvalAppLoop3Spec W (Proof.Core.eval_app_loop3 (Proof.Core.body fs)) := by
-  rw [Proof.Core.eval_app_loop3.eq_body]
-  intro G Δ en en' env1 e args n l cls i vals k σ ch base bvs preVals r hki hpre h
-  core_opaque dsimp only [Proof.Core.eval_app_loop3.body] at h
-  by_cases hgt : i > 0#usize
-  · simp only [hgt, ↓reduceIte] at h
-    obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
-    obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
-    obtain ⟨⟨r0, self1⟩, hev, h⟩ := bind_eq_ok h
-    have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
-    have hi3Mem : i3 ∈ args.val.take i.val := by
-      rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
-    obtain ⟨G1, hp1, hevOut⟩ := hc.eval hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2.1 hev
-    cases r0 with
-    | Err e0 =>
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G1, hp1, (by receipt)⟩
-    | Ok val =>
-      obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
-      rw [evalOrigin_eq_of_envOrigin (hp1.ghost.envOrigin hpre.2.1)] at huVal hevVal
-      obtain ⟨a, ha, h⟩ := bind_eq_ok h
-      obtain ⟨k1, hk1, h⟩ := bind_eq_ok h
-      have hkLt : k.val < 16 := by omega
-      have hk1Val : k1.val = k.val + 1 := by
-        rw [← Result.ok_injective hk1]
-        exact Leap.Refinement.Models.usize_wrapping_succ_val k hkLt (by scalar_tac)
-      have htake : a.val.take k1.val = vals.val.take k.val ++ [val] := by
-        rw [hk1Val]; exact array_update_take_a (by simp; omega) ha
-      have hpre1 := htake ▸ evalAppNeutralPre_push hi2Val hgetArg hpre hp1 hvalR hscVal huVal
-      exact evalAppNeutralPost_step hpre.2.1 hpre.2.2.2.1 hi2Val hgetArg
-        (hpre.2.2.2.2.2.1 i3 hi3Mem) hp1 hevVal (hc.eval_app_loop3 (by omega) hpre1 h)
-  · simp only [hgt, ↓reduceIte] at h
-    obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
-    obtain ⟨⟨v1, self1⟩, hnas, h⟩ := bind_eq_ok h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    have hs3Val : s3.val = vals.val.take k.val := array_index_range_to_val hs3
-    exact eval_app_neutral_finish hgt (hs3Val.symm ▸ hpre) (neutral_apply_head_slice hnas)
-
-theorem eval_app_loop4_step {W : World} {fs : Proof.Core.Functions}
-    (hc : CoreContract W fs) :
-    EvalAppLoop4Spec W (Proof.Core.eval_app_loop4 (Proof.Core.body fs)) := by
-  rw [Proof.Core.eval_app_loop4.eq_body]
-  intro G Δ en en' env1 e args n l cls i vals σ ch base bvs preVals r hpre h
-  core_opaque dsimp only [Proof.Core.eval_app_loop4.body] at h
-  by_cases hgt : i > 0#usize
-  · simp only [hgt, ↓reduceIte] at h
-    obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
-    obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
-    obtain ⟨⟨r0, self1⟩, hev, h⟩ := bind_eq_ok h
-    have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
-    have hi3Mem : i3 ∈ args.val.take i.val := by
-      rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
-    obtain ⟨G1, hp1, hevOut⟩ := hc.eval hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2.1 hev
-    cases r0 with
-    | Err e0 =>
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G1, hp1, (by receipt)⟩
-    | Ok val =>
-      obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
-      rw [evalOrigin_eq_of_envOrigin (hp1.ghost.envOrigin hpre.2.1)] at huVal hevVal
       obtain ⟨vals1, hpush, h⟩ := bind_eq_ok h
       have hvals1 : vals1.val = vals.val ++ [val] := vec_push_eq hpush
       have hpre1 := hvals1 ▸ evalAppNeutralPre_push hi2Val hgetArg hpre hp1 hvalR hscVal huVal
       exact evalAppNeutralPost_step hpre.2.1 hpre.2.2.2.1 hi2Val hgetArg
-        (hpre.2.2.2.2.2.1 i3 hi3Mem) hp1 hevVal (hc.eval_app_loop4 hpre1 h)
+        (hpre.2.2.2.2.2.1 i3 hi3Mem) hp1 hevVal (hc.eval_app_loop2 hpre1 h)
   · simp only [hgt, ↓reduceIte] at h
     obtain ⟨⟨v, self1⟩, hnas, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     have hs3Val : (alloc.vec.Vec.deref vals).val = vals.val := by simp [alloc.vec.Vec.deref]
     exact eval_app_neutral_finish hgt (hs3Val.symm ▸ hpre) (neutral_apply_head_slice hnas)
 
-theorem eval_app_loop5_loop0_step {W : World} {fs : Proof.Core.Functions}
+theorem eval_app_loop3_loop0_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
-    EvalAppLoop5Inner0Spec W (Proof.Core.eval_app_loop5_loop0 (Proof.Core.body fs)) := by
-  rw [Proof.Core.eval_app_loop5_loop0.eq_body]
-  intro G Δ en en' env1 e first_f first_a fp f2 a2 head hp args f i h0 sp0 n l sp1 n1 a0 vals pk pk1 i1 e1 c1 s0 s1 s2 e2 c2 s3 s4 s5 e3 c3 σ ch base bvs preVals r hpre h
-  core_opaque dsimp only [Proof.Core.eval_app_loop5_loop0.body] at h
-  by_cases hgt : i > 0#usize
-  · simp only [hgt, ↓reduceIte] at h
-    obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
-    obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
-    obtain ⟨⟨r0, self1⟩, hev, h⟩ := bind_eq_ok h
-    have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
-    have hi3Mem : i3 ∈ args.val.take i.val := by
-      rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
-    obtain ⟨G1, hp1, hevOut⟩ := hc.eval hpre.1 hpre.2.1 hpre.2.2.1 hpre.2.2.2.1 hev
-    cases r0 with
-    | Err e0 =>
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G1, hp1, (by receipt)⟩
-    | Ok val =>
-      obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
-      rw [evalOrigin_eq_of_envOrigin (hp1.ghost.envOrigin hpre.2.1)] at huVal hevVal
-      obtain ⟨vals1, hpush, h⟩ := bind_eq_ok h
-      have hvals1 : vals1.data.val = vals.data.val ++ [val] := smallvec_push_val_a hpush
-      have hpre1 := hvals1 ▸ evalAppNeutralPre_push hi2Val hgetArg hpre hp1 hvalR hscVal huVal
-      exact evalAppNeutralPost_step hpre.2.1 hpre.2.2.2.1 hi2Val hgetArg
-        (hpre.2.2.2.2.2.1 i3 hi3Mem) hp1 hevVal (hc.eval_app_loop5_0 hpre1 h)
-  · simp only [hgt, ↓reduceIte] at h
-    obtain ⟨s5, hs5, h⟩ := bind_eq_ok h
-    obtain ⟨⟨v, self1⟩, hnas, h⟩ := bind_eq_ok h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    have hs5Val : s5.val = vals.data.val := by
-      unfold smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref at hs5
-      cases Result.ok_injective hs5; rfl
-    exact eval_app_neutral_finish hgt (hs5Val.symm ▸ hpre) (neutral_apply_head_slice hnas)
-
-theorem eval_app_loop5_loop1_step {W : World} {fs : Proof.Core.Functions}
-    (hc : CoreContract W fs) :
-    EvalAppLoop5Inner1Spec W (Proof.Core.eval_app_loop5_loop1 (Proof.Core.body fs)) := by
-  rw [Proof.Core.eval_app_loop5_loop1.eq_body]
+    EvalAppLoop3Inner0Spec W (Proof.Core.eval_app_loop3_loop0 (Proof.Core.body fs)) := by
+  rw [Proof.Core.eval_app_loop3_loop0.eq_body]
   intro G Δ en en' env1 e first_f first_a fp f2 a2 head hp args f i h0 sp0 h1 sp1 vals k pk pk1 v0 e1 c1 s0 s1 s2 e2 c2 σ ch base bvs preVals r hki hpre h
-  core_opaque dsimp only [Proof.Core.eval_app_loop5_loop1.body] at h
+  core_opaque dsimp only [Proof.Core.eval_app_loop3_loop0.body] at h
   by_cases hgt : i > 0#usize
   · simp only [hgt, ↓reduceIte] at h
     obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
@@ -958,7 +837,7 @@ theorem eval_app_loop5_loop1_step {W : World} {fs : Proof.Core.Functions}
         rw [hk1Val]; exact array_update_take_a (by simp; omega) ha
       have hpre1 := htake ▸ evalAppNeutralPre_push hi2Val hgetArg hpre hp1 hvalR hscVal huVal
       exact evalAppNeutralPost_step hpre.2.1 hpre.2.2.2.1 hi2Val hgetArg
-        (hpre.2.2.2.2.2.1 i3 hi3Mem) hp1 hevVal (hc.eval_app_loop5_1 (by omega) hpre1 h)
+        (hpre.2.2.2.2.2.1 i3 hi3Mem) hp1 hevVal (hc.eval_app_loop3_0 (by omega) hpre1 h)
   · simp only [hgt, ↓reduceIte] at h
     obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
     obtain ⟨⟨v1, self1⟩, hnas, h⟩ := bind_eq_ok h
@@ -966,12 +845,12 @@ theorem eval_app_loop5_loop1_step {W : World} {fs : Proof.Core.Functions}
     have hs3Val : s3.val = vals.val.take k.val := array_index_range_to_val hs3
     exact eval_app_neutral_finish hgt (hs3Val.symm ▸ hpre) (id hnas)
 
-theorem eval_app_loop5_loop2_step {W : World} {fs : Proof.Core.Functions}
+theorem eval_app_loop3_loop1_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
-    EvalAppLoop5Inner2Spec W (Proof.Core.eval_app_loop5_loop2 (Proof.Core.body fs)) := by
-  rw [Proof.Core.eval_app_loop5_loop2.eq_body]
+    EvalAppLoop3Inner1Spec W (Proof.Core.eval_app_loop3_loop1 (Proof.Core.body fs)) := by
+  rw [Proof.Core.eval_app_loop3_loop1.eq_body]
   intro G Δ en en' env1 e first_f first_a fp f2 a2 head hp args f i h0 sp0 h1 sp1 vals k pk pk1 i1 v0 e1 c1 s0 s1 s2 e2 c2 σ ch base bvs preVals r hki hpre h
-  core_opaque dsimp only [Proof.Core.eval_app_loop5_loop2.body] at h
+  core_opaque dsimp only [Proof.Core.eval_app_loop3_loop1.body] at h
   by_cases hgt : i > 0#usize
   · simp only [hgt, ↓reduceIte] at h
     obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
@@ -999,7 +878,7 @@ theorem eval_app_loop5_loop2_step {W : World} {fs : Proof.Core.Functions}
         rw [hk1Val]; exact array_update_take_a (by simp; omega) ha
       have hpre1 := htake ▸ evalAppNeutralPre_push hi2Val hgetArg hpre hp1 hvalR hscVal huVal
       exact evalAppNeutralPost_step hpre.2.1 hpre.2.2.2.1 hi2Val hgetArg
-        (hpre.2.2.2.2.2.1 i3 hi3Mem) hp1 hevVal (hc.eval_app_loop5_2 (by omega) hpre1 h)
+        (hpre.2.2.2.2.2.1 i3 hi3Mem) hp1 hevVal (hc.eval_app_loop3_1 (by omega) hpre1 h)
   · simp only [hgt, ↓reduceIte] at h
     obtain ⟨s3, hs3, h⟩ := bind_eq_ok h
     obtain ⟨⟨v1, self1⟩, hnas, h⟩ := bind_eq_ok h
@@ -1007,12 +886,12 @@ theorem eval_app_loop5_loop2_step {W : World} {fs : Proof.Core.Functions}
     have hs3Val : s3.val = vals.val.take k.val := array_index_range_to_val hs3
     exact eval_app_neutral_finish hgt (hs3Val.symm ▸ hpre) (id hnas)
 
-theorem eval_app_loop5_loop3_step {W : World} {fs : Proof.Core.Functions}
+theorem eval_app_loop3_loop2_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
-    EvalAppLoop5Inner3Spec W (Proof.Core.eval_app_loop5_loop3 (Proof.Core.body fs)) := by
-  rw [Proof.Core.eval_app_loop5_loop3.eq_body]
+    EvalAppLoop3Inner2Spec W (Proof.Core.eval_app_loop3_loop2 (Proof.Core.body fs)) := by
+  rw [Proof.Core.eval_app_loop3_loop2.eq_body]
   intro G Δ en en' env1 e first_f first_a fp f2 a2 head hp args f i h0 sp0 h1 sp1 vals pk pk1 i1 e1 c1 s0 s1 s2 e2 c2 σ ch base bvs preVals r hpre h
-  core_opaque dsimp only [Proof.Core.eval_app_loop5_loop3.body] at h
+  core_opaque dsimp only [Proof.Core.eval_app_loop3_loop2.body] at h
   by_cases hgt : i > 0#usize
   · simp only [hgt, ↓reduceIte] at h
     obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
@@ -1034,94 +913,14 @@ theorem eval_app_loop5_loop3_step {W : World} {fs : Proof.Core.Functions}
       have hvals1 : vals1.val = vals.val ++ [val] := vec_push_eq hpush
       have hpre1 := hvals1 ▸ evalAppNeutralPre_push hi2Val hgetArg hpre hp1 hvalR hscVal huVal
       exact evalAppNeutralPost_step hpre.2.1 hpre.2.2.2.1 hi2Val hgetArg
-        (hpre.2.2.2.2.2.1 i3 hi3Mem) hp1 hevVal (hc.eval_app_loop5_3 hpre1 h)
+        (hpre.2.2.2.2.2.1 i3 hi3Mem) hp1 hevVal (hc.eval_app_loop3_2 hpre1 h)
   · simp only [hgt, ↓reduceIte] at h
     obtain ⟨⟨v, self1⟩, hnas, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     have hs3Val : (alloc.vec.Vec.deref vals).val = vals.val := by simp [alloc.vec.Vec.deref]
     exact eval_app_neutral_finish hgt (hs3Val.symm ▸ hpre) (id hnas)
 
-/-! ### 4. The application chain (`eval_app_loop0`) -/
-
-theorem eval_app_loop0_step {W : World} {fs : Proof.Core.Functions}
-    (hc : CoreContract W fs) :
-    EvalAppLoop0Spec W (Proof.Core.eval_app_loop0 (Proof.Core.body fs)) := by
-  rw [Proof.Core.eval_app_loop0.eq_body]
-  intro G Δ en en' env1 e first_f first_a fp f2 a2 head hp args n l cls n1 cls1 i a0 f c0 pk pk1 i1 e1 c1 s0 s1 s2 e2 c2 s3 s4 s5 e3 c3
-    σ vf r hinv hrep hbel hallow hi hfreeArgs hreadF hscF huF h
-  core_opaque dsimp only [Proof.Core.eval_app_loop0.body] at h
-  by_cases hgt : i > 0#usize
-  · simp only [hgt, ↓reduceIte] at h
-    obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
-    obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
-    have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
-    have hi3Mem : i3 ∈ args.val.take i.val := by
-      rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
-    obtain ⟨⟨r0, self1⟩, hev, h⟩ := bind_eq_ok h
-    obtain ⟨G1, hp1, hevOut⟩ := hc.eval hinv hrep hbel hallow hev
-    cases r0 with
-    | Err e0 =>
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨G1, hp1, (by receipt)⟩
-    | Ok val =>
-      obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
-      rw [evalOrigin_eq_of_envOrigin (hp1.ghost.envOrigin hrep)] at huVal hevVal
-      have hrefI3 : (evalOrigin W Δ G.handles env1 i3).Refines (evalOrigin W Δ G.handles env1 e) :=
-        evalOrigin_refines_of_hasFree hallow (hfreeArgs i3 hi3Mem)
-      have huValE : UsableBy (evalOrigin W Δ G.handles env1 e) (G1.handles.val val) :=
-        huVal.trans hrefI3
-      have hfOrig1 : G1.handles.val f = G.handles.val f := hp1.ghost.valOrigin hreadF
-      have hoAllow : (evalOrigin W Δ G.handles env1 e).Allows Δ := evalOrigin_allows_of_env hallow
-      obtain ⟨⟨r1, self2⟩, happ, h⟩ := bind_eq_ok h
-      obtain ⟨G2, hp2, happOut⟩ := hc.apply hp1.inv (hreadF.mono hp1.ext) hvalR
-        (hp1.sameD.symm ▸ hscF _ hbel) (hp1.sameD.symm ▸ hscVal _ hbel)
-        (hfOrig1.symm ▸ huF Δ hoAllow) (huValE Δ hoAllow) happ
-      have hp12 := hp1.trans hp2
-      cases r1 with
-      | Err e0 =>
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        exact ⟨G2, hp12, (by receipt)⟩
-      | Ok val1 =>
-        obtain ⟨vf1, hval1R, hsc1, hu1, happEv⟩ := happOut
-        have hjoinRef : ((G1.handles.val f).join (G1.handles.val val)).Refines
-            (evalOrigin W Δ G.handles env1 e) :=
-          origin_join_refines (hfOrig1.symm ▸ huF) huValE
-        have henv1Orig2 : G2.handles.env env1 = G.handles.env env1 := hp12.ghost.envOrigin hrep
-        have hevOrig2 : evalOrigin W Δ G2.handles env1 e = evalOrigin W Δ G.handles env1 e := by
-          unfold evalOrigin; rw [henv1Orig2]
-        have hfreeArgs2 : ∀ a ∈ args.val.take i2.val, HasFree W a → HasFree W e := by
-          intro a ha hfa
-          apply hfreeArgs a _ hfa
-          rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]
-          exact List.mem_cons_of_mem _ (List.mem_reverse.mpr ha)
-        obtain ⟨G3, hp3, hrecOut⟩ := hc.eval_app_loop0 hp2.inv (hrep.mono hp12.ext)
-          (hp12.sameD.symm ▸ hbel)
-          (henv1Orig2.symm ▸ hallow) (by omega) hfreeArgs2 hval1R
-          (fun k hσB => hsc1 k ⟨hscF k hσB, hscVal k hσB⟩)
-          (hevOrig2.symm ▸ hu1.trans hjoinRef) h
-        refine ⟨G3, hp12.trans hp3, ?_⟩
-        cases r with
-        | Err _ => receipt
-        | Ok out =>
-          obtain ⟨remVals, vr, hvr, hscR, huR, hforRem, hspRem⟩ := hrecOut
-          rw [hevOrig2] at huR hforRem hspRem
-          refine ⟨aVal :: remVals, vr, hvr, hscR, huR, ?_, ?_⟩
-          · rw [← hi2Val, take_succ_reverse hgetArg]
-            refine .cons ?_ hforRem
-            have hevVal3 := Evidence.mono_locals (hp2.trans hp3).ghost.locals hevVal
-            exact fun Δ' hcur hΔ' => hevVal3 Δ' hcur (hrefI3 Δ' hΔ')
-          · intro Δ' hcur hΔ'
-            have happ3 := Evidence.mono_locals hp3.ghost.locals happEv
-            exact .applySpineCons (happ3 Δ' hcur (hjoinRef Δ' hΔ')) (hspRem Δ' hcur hΔ')
-  · simp only [hgt, ↓reduceIte] at h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    have hi0 : i.val = 0 := by have : ¬ (0 < i.val) := hgt; omega
-    refine ⟨G, EnginePost.refl hinv, [], vf, hreadF, hscF, huF, by rw [hi0]; exact .nil,
-      fun _ _ _ => .applySpineNil⟩
-
-
-/-! ### 5. The outer loop (`eval_app_loop5`) -/
+/-! ### 4. The outer loop (`eval_app_loop3`) -/
 
 private def EvalAppOutOk (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine)
     (env1 : nbe.EnvId) (e : U32) (args : Slice U32) (i : Usize) (σ : CEnv) (vf : CVal) :
@@ -1211,150 +1010,20 @@ private theorem eval_app_loop_inner2_finish {W G Δ} {en e2 : nbe.Engine}
     simp only [List.nil_append] at hspEv
     exact ⟨remVals, vr, hread, hsc, hu, hforRem, hspEv⟩
 
-private theorem eval_app_loop_succ_none_finish {W G G1 Δ} {en self1 e2 : nbe.Engine}
-    {env1 : nbe.EnvId} {e : U32} {args : Slice U32} {f : nbe.V} {i i1 : Usize} {i2 : U32}
-    {n : U32} {lvls : nbe.List} {us : List Lvl} {σ : CEnv} {val : nbe.V} {aVal : CVal}
-    {i3 : Usize} {vals0 vals1 : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V}
-    {r1 : core.result.Result nbe.V nbe.Fail}
-    (hinv : Inv W G Δ en) (hrep : EnvRep (EngineRd en) env1 σ) (hbel : σ.Below en.d.val)
-    (hallow : (G.handles.env env1).Allows Δ) (hi : i.val ≤ args.val.length)
-    (hsv : (EngineRd en).slotVal f = some (.Neutral (.Const n lvls .Constructor) 0#u32))
-    (hh : Reads (EngineRd en) .head (.Const n lvls .Constructor) (.const n us .Constructor))
-    (hspR : Reads (EngineRd en) .spine 0#u32 [])
-    (hscF : ScopedBy σ.Below (.neutral (.const n us .Constructor) []))
-    (huF : UsableBy (evalOrigin W Δ G.handles env1 e) (G.handles.val f))
-    (hfreeArgs : ∀ a ∈ args.val.take i.val, HasFree W a → HasFree W e)
-    (hi1Val : i1.val + 1 = i.val) (hgetArg : args.val[i1.val]? = some i2)
-    (hp1 : EnginePost W G Δ en self1 G1)
-    (hvalR : ReadsVal (EngineRd self1) val aVal) (hscVal : ScopedBy σ.Below aVal)
-    (huVal : UsableBy (evalOrigin W Δ G1.handles env1 i2) (G1.handles.val val))
-    (hevVal : Evidence W G1.locals (evalOrigin W Δ G1.handles env1 i2) (.eval σ i2 aVal))
-    (hnaVal : NeutralApplication W (.const n us .Constructor) [] aVal)
-    (hwc : smallvec.SmallVec.with_capacity (ArrayT16.Insts.SmallvecArray nbe.V) i3 = ok vals0)
-    (hpush : smallvec.SmallVec.push (ArrayT16.Insts.SmallvecArray nbe.V) vals0 val = ok vals1)
-    (hrun : ∀ {bvs},
-      EvalAppNeutralPre W G1 Δ self1 env1 e args i1 (.Const n lvls .Constructor) 0#u32 σ
-        (.const n us .Constructor) [] bvs vals1.data.val [aVal] →
-      EvalAppNeutralPost W G1 Δ self1 e2 env1 e args i1 σ (.const n us .Constructor) [] [aVal] r1) :
-    ∃ G2, EvalAppResOk W G G2 Δ en e2 env1 e args i σ (.neutral (.const n us .Constructor) []) r1 := by
-  obtain ⟨bvs, hbvs, _⟩ := SpineHandles.of_reads hspR
-  have ⟨_, hargUs⟩ := hinv.neuOrigin f _ 0#u32 bvs hsv hbvs
-  have hbvsUs : ∀ u ∈ bvs, UsableBy (evalOrigin W Δ G.handles env1 e) (G.handles.val u) :=
-    fun u hu => (hargUs u hu).trans huF
-  have henv1Orig : G1.handles.env env1 = G.handles.env env1 := hp1.ghost.envOrigin hrep
-  rw [evalOrigin_eq_of_envOrigin henv1Orig] at huVal hevVal
-  have hi2Mem : i2 ∈ args.val.take i.val := by
-    rw [← List.mem_reverse, ← hi1Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
-  have hvals1 : vals1.data.val = [val] := by
-    rw [smallvec_push_val_a hpush, smallvec_with_capacity_val hwc]; rfl
-  have hevOrig1 : evalOrigin W Δ G1.handles env1 e = evalOrigin W Δ G.handles env1 e :=
-    evalOrigin_eq_of_envOrigin henv1Orig
-  have hrefI2 : (evalOrigin W Δ G.handles env1 i2).Refines (evalOrigin W Δ G.handles env1 e) :=
-    evalOrigin_refines_of_hasFree hallow (hfreeArgs i2 hi2Mem)
-  have hfree1 : ∀ a ∈ args.val.take i1.val, HasFree W a → HasFree W e := by
-    intro a ha hfa
-    apply hfreeArgs a _ hfa
-    rw [← List.mem_reverse, ← hi1Val, take_succ_reverse hgetArg]
-    exact List.mem_cons_of_mem _ (List.mem_reverse.mpr ha)
-  have hpre1 : EvalAppNeutralPre W G1 Δ self1 env1 e args i1
-      (.Const n lvls .Constructor) 0#u32 σ (.const n us .Constructor) [] bvs
-      vals1.data.val [aVal] := by
-    refine ⟨hp1.inv, hrep.mono hp1.ext, hp1.sameD.symm ▸ hbel, henv1Orig.symm ▸ hallow, by omega, hfree1,
-      hh.mono hp1.ext, hspR.mono hp1.ext, hbvs.mono hp1.ext,
-      (fun n' ls' c' hh' => hinv.valsClass f _ 0#u32 n' ls' c' hsv hh'),
-      hscF, (by rw [hevOrig1]; exact LocalOrigin.Refines.independent _),
-      (fun u hu => by
-        obtain ⟨bvs', hbvs', hforB⟩ := SpineHandles.of_reads hspR
-        have := hbvs'.functional hbvs; subst this
-        rw [hevOrig1, forall₂_valOrigin_eq hp1.ghost hforB u hu]
-        exact hbvsUs u hu),
-      (by rw [hvals1]; exact .cons hvalR .nil),
-      (fun u hu => by rw [hvals1] at hu; simp at hu; subst hu; rw [hevOrig1]; exact huVal.trans hrefI2),
-      (fun v hv => by simp at hv; subst hv; exact hscVal),
-      hnaVal⟩
-  obtain ⟨G2, hp2, hres2⟩ := evalAppNeutralPost_step (preVals := []) hrep hallow hi1Val hgetArg
-    (hfreeArgs i2 hi2Mem) hp1 hevVal (hrun hpre1)
-  refine ⟨G2, hp2, ?_⟩
-  cases r1 with
-  | Err _ => receipt
-  | Ok outV =>
-    obtain ⟨remVals, vr, hread, hsc, hu, hforRem, hspEv⟩ := hres2
-    simp only [List.nil_append] at hspEv
-    exact ⟨remVals, vr, hread, hsc, hu, hforRem, hspEv⟩
-
-private theorem eval_app_loop_succ_some_finish {W G G1 Δ} {en self1 self2 : nbe.Engine}
-    {env1 : nbe.EnvId} {e : U32} {args : Slice U32} {i i1 : Usize} {i2 : U32}
-    {n : U32} (us : List Lvl) {σ : CEnv} {val f1 : nbe.V} {aVal : CVal}
-    {v2 : nbe.View} {num bu n1 : num_bigint.biguint.BigUint}
-    {out : _root_.Sum ((core.result.Result nbe.V nbe.Fail) × nbe.Engine) (nbe.V × nbe.Engine)}
-    (hrep : EnvRep (EngineRd en) env1 σ) (hbel : σ.Below en.d.val)
-    (hallow : (G.handles.env env1).Allows Δ) (hi : i.val ≤ args.val.length)
-    (hfreeArgs : ∀ a ∈ args.val.take i.val, HasFree W a → HasFree W e)
-    (hns : W.known.nat_succ = some n)
-    (hi1Val : i1.val + 1 = i.val) (hgetArg : args.val[i1.val]? = some i2)
-    (hp1 : EnginePost W G Δ en self1 G1)
-    (hvalR : ReadsVal (EngineRd self1) val aVal)
-    (hevVal : Evidence W G1.locals (evalOrigin W Δ G1.handles env1 i2) (.eval σ i2 aVal))
-    (hv2 : nbe.Engine.view self1 = ok v2) (hopt : nbe.View.nat_value v2 val = ok (some num))
-    (hbu : num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesOne.one = ok bu)
-    (hn1 : Shared0BigUint.Insts.CoreOpsArithAddBigUintBigUint.add num bu = ok n1)
-    (hnat : nbe.Engine.nat self1 n1 = ok (f1, self2))
-    (hrun : ∀ {G2}, Inv W G2 Δ self2 → EnvRep (EngineRd self2) env1 σ → σ.Below self2.d.val →
-      (G2.handles.env env1).Allows Δ → i1.val ≤ args.val.length →
-      ReadsVal (EngineRd self2) f1 (.nat (num.val + 1)) →
-      ScopedBy σ.Below (.nat (num.val + 1)) →
-      UsableBy (evalOrigin W Δ G2.handles env1 e) (G2.handles.val f1) →
-      (∀ a ∈ args.val.take i1.val, HasFree W a → HasFree W e) →
-      EvalAppOutOk W G2 Δ self2 env1 e args i1 σ (.nat (num.val + 1)) out) :
-    EvalAppOutOk W G Δ en env1 e args i σ (.neutral (.const n us .Constructor) []) out := by
-  have henv1Orig1 : G1.handles.env env1 = G.handles.env env1 := hp1.ghost.envOrigin hrep
-  rw [evalOrigin_eq_of_envOrigin henv1Orig1] at hevVal
-  have hi2Mem : i2 ∈ args.val.take i.val := by
-    rw [← List.mem_reverse, ← hi1Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
-  have haEq : aVal = .nat num.val := view_nat_value_spec hv2 hvalR hopt
-  have hbuEq : bu = ⟨1⟩ := by
-    rw [num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesOne.one_spec] at hbu
-    exact (Result.ok_injective hbu).symm
-  subst hbuEq
-  have hn1Eq : n1 = ⟨num.val + 1⟩ := by
-    rw [Shared0BigUint.Insts.CoreOpsArithAddBigUintBigUint.add_spec] at hn1
-    exact (Result.ok_injective hn1).symm
-  subst hn1Eq
-  obtain ⟨G2, hp2, hf1R, hGf1⟩ := Inv.of_nat hp1.inv hnat
-  have hp12 := hp1.trans hp2
-  have henv1Orig2 : G2.handles.env env1 = G.handles.env env1 := hp12.ghost.envOrigin hrep
-  have hevOrig2 : evalOrigin W Δ G2.handles env1 e = evalOrigin W Δ G.handles env1 e :=
-    evalOrigin_eq_of_envOrigin henv1Orig2
-  have hfree2 : ∀ a ∈ args.val.take i1.val, HasFree W a → HasFree W e := by
-    intro a ha hfa
-    apply hfreeArgs a _ hfa
-    rw [← List.mem_reverse, ← hi1Val, take_succ_reverse hgetArg]
-    exact List.mem_cons_of_mem _ (List.mem_reverse.mpr ha)
-  have hrec := hrun hp2.inv (hrep.mono hp12.ext) (hp12.sameD.symm ▸ hbel) (henv1Orig2.symm ▸ hallow)
-    (by omega) hf1R (fun _ _ => .nat)
-    (by rw [hGf1]; exact LocalOrigin.Refines.independent _) hfree2
-  have hrefI2 : (evalOrigin W Δ G.handles env1 i2).Refines (evalOrigin W Δ G.handles env1 e) :=
-    evalOrigin_refines_of_hasFree hallow (hfreeArgs i2 hi2Mem)
-  have hcombine : ∀ r' en', (∃ G3, EvalAppResOk W G2 G3 Δ self2 en' env1 e args i1 σ (.nat (num.val + 1)) r') →
-      ∃ G3, EvalAppResOk W G G3 Δ en en' env1 e args i σ (.neutral (.const n us .Constructor) []) r' := by
-    intro r' en' ⟨G3, hp3, hres3⟩
-    refine ⟨G3, hp12.trans hp3, ?_⟩
-    cases r' with
-    | Err _ => receipt
-    | Ok outV =>
-      obtain ⟨remVals, vr, hvr, hscR, huR, hforRem, hspRem⟩ := hres3
-      rw [hevOrig2] at huR hforRem hspRem
-      refine ⟨aVal :: remVals, vr, hvr, hscR, huR, ?_, ?_⟩
-      · rw [← hi1Val, take_succ_reverse hgetArg]
-        refine .cons ?_ hforRem
-        have hevVal3 := Evidence.mono_locals (hp2.trans hp3).ghost.locals hevVal
-        exact fun Δ' hcur hΔ' => hevVal3 Δ' hcur (hrefI2 Δ' hΔ')
-      · intro Δ' hcur hΔ'
-        rw [haEq]
-        exact .applySpineCons (.succLit hns) (hspRem Δ' hcur hΔ')
-  cases out with
-  | inl p => exact hcombine p.1 p.2 hrec
-  | inr p => exact hcombine (.Ok p.1) p.2 hrec
+private theorem neutral_all_app {W G Δ} {en : nbe.Engine} {f : nbe.V}
+    {hd : nbe.Head} {sp : U32} {ch : CHead} {base : List CVal}
+    (hinv : Inv W G Δ en) (hv : (EngineRd en).slotVal f = some (.Neutral hd sp))
+    (hh : Reads (EngineRd en) .head hd ch) (hspR : Reads (EngineRd en) .spine sp base) :
+    ∀ x, NeutralApplication W ch base x := by
+  intro x
+  by_cases hs : sp = 0#u32
+  · rintro n us k rfl _ _
+    cases hh with
+    | @const _ l _ _ _ =>
+      rcases hinv.valsClass f _ _ n l .Constructor hv rfl with heq | hne
+      · exact ⟨heq.symm, fun h => by cases h⟩
+      · cases hne
+  · exact NeutralApplication.of_nonempty (hinv.spine_nonempty_of_ne_zero hspR hs)
 
 private theorem eval_app_loop_other_err {W : World} {fApply}
     (hApply : ApplySpec W fApply)
@@ -1709,26 +1378,18 @@ variable {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs)
     (hfreeArgs : ∀ a ∈ args.val.take i.val, HasFree W a → HasFree W e)
     (huF : UsableBy (evalOrigin W Δ G.handles env1 e) (G.handles.val f))
     (hgt : i > 0#usize)
-    (run : Proof.Core.eval_app_loop5.body fs en env1 first_f first_a fp f2 a2 head hp args f i pk pk1 e1 c1 = ok out)
+    (run : Proof.Core.eval_app_loop3.body fs en env1 first_f first_a fp f2 a2 head hp args f i pk pk1 e1 c1 = ok out)
 
 include hc hinv hrep hbel hallow hi hfreeArgs huF hgt run
 
-private theorem eval_app_loop5_neutral
+private theorem eval_app_loop3_neutral
     {hd : nbe.Head} {sp : U32} {ch : CHead} {base : List CVal}
     (hv : (EngineRd en).slotVal f = some (.Neutral hd sp))
     (hh : Reads (EngineRd en) .head hd ch) (hspR : Reads (EngineRd en) .spine sp base)
     (hscF : ScopedBy σ.Below (.neutral ch base)) :
     EvalAppOutOk W G Δ en env1 e args i σ (.neutral ch base) out := by
-  have hrec : ∀ {G2 en2 f' vf'} {i' : Usize}, Inv W G2 Δ en2 → EnvRep (EngineRd en2) env1 σ →
-      σ.Below en2.d.val → (G2.handles.env env1).Allows Δ → i'.val ≤ args.val.length →
-      (∀ a ∈ args.val.take i'.val, HasFree W a → HasFree W e) →
-      ReadsVal (EngineRd en2) f' vf' → ScopedBy σ.Below vf' →
-      UsableBy (evalOrigin W Δ G2.handles env1 e) (G2.handles.val f') →
-      Proof.Core.eval_app_loop5 fs en2 env1 first_f first_a fp f2 a2 head hp args f' i' pk pk1 e1 c1 = ok out →
-      EvalAppOutOk W G2 Δ en2 env1 e args i' σ vf' out := fun h1 h2 h3 h4 h5 h6 h7 h8 h9 hcall =>
-    outOk_of_split (hc.eval_app_loop5 h1 h2 h3 h4 h5 h6 h7 h8 h9 hcall)
   have h := run
-  core_opaque dsimp only [Proof.Core.eval_app_loop5.body] at h
+  core_opaque dsimp only [Proof.Core.eval_app_loop3.body] at h
   simp only [hgt, ↓reduceIte] at h
   obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
   obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
@@ -1737,161 +1398,35 @@ private theorem eval_app_loop5_neutral
   subst eq
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
   obtain ⟨s1', hs1', h⟩ := bind_eq_ok h
-  obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
-  obtain ⟨s2, hs2, hs⟩ := bind_eq_ok hs
-  have hneutDispatch : ∀ (k : nbe.Known) (h1 : nbe.Head),
-      s1 = .inl (k, h1) → k = en.known → hd = h1 →
-      (∀ x, NeutralApplication W ch base x) →
-      ∃ r0 e2, out = .inl (r0, e2) ∧
-        ∃ G', EvalAppResOk W G G' Δ en e2 env1 e args i σ (.neutral ch base) r0 := by
-    intro k h1 hs1Eq hkEq hhdEq hnaAll
-    rw [hs1Eq, hkEq, ← hhdEq] at hs2
-    have henEq : ({ en with known := en.known } : nbe.Engine) = en := by cases en; rfl
-    dsimp only at hs2
-    by_cases h4 : i <= 4#usize
-    · simp only [h4, ↓reduceIte] at hs2
-      obtain ⟨⟨r0, e2⟩, hcall, hs2⟩ := bind_eq_ok hs2
-      rw [henEq] at hcall
-      cases Result.ok_injective hs2; cases Result.ok_injective hs
-      cases Result.ok_injective hs1'; cases Result.ok_injective h
-      exact ⟨r0, e2, rfl, eval_app_loop_inner1_finish (m := 4#usize) hinv hrep hbel hallow hi hsv hh
-        hspR hscF huF hfreeArgs (by simpa using h4) hnaAll
-        (fun hki hpre => hc.eval_app_loop5_1 hki hpre hcall)⟩
-    · simp only [h4, ↓reduceIte] at hs2
-      by_cases hleSp : i <= nbe.SPINE
-      · simp only [hleSp, ↓reduceIte] at hs2
-        obtain ⟨⟨r0, e2⟩, hcall, hs2⟩ := bind_eq_ok hs2
-        rw [henEq] at hcall
-        cases Result.ok_injective hs2; cases Result.ok_injective hs
-        cases Result.ok_injective hs1'; cases Result.ok_injective h
-        exact ⟨r0, e2, rfl, eval_app_loop_inner1_finish (m := 16#usize) hinv hrep hbel hallow hi hsv hh
-          hspR hscF huF hfreeArgs (by unfold nbe.SPINE at hleSp; exact hleSp) hnaAll
-          (fun hki hpre => hc.eval_app_loop5_2 hki hpre hcall)⟩
-      · simp only [hleSp, ↓reduceIte] at hs2
-        obtain ⟨⟨r0, e2⟩, hcall, hs2⟩ := bind_eq_ok hs2
-        rw [henEq] at hcall
-        cases Result.ok_injective hs2; cases Result.ok_injective hs
-        cases Result.ok_injective hs1'; cases Result.ok_injective h
-        exact ⟨r0, e2, rfl, eval_app_loop_inner2_finish hinv hrep hbel hallow hi hsv hh hspR hscF huF
-          hfreeArgs hnaAll (fun hpre => hc.eval_app_loop5_3 hpre hcall)⟩
-  by_cases hsp0 : sp = 0#u32
-  · subst hsp0
-    simp only [↓reduceIte] at hs1
-    have hbaseNil : base = [] := by
-      have h0z := Reads.spine_zero hinv.cache.spines0
-      exact Reads.functional hspR h0z
-    subst hbaseNil
-    obtain ⟨s2a, hs2a, hs1⟩ := bind_eq_ok hs1
-    have hs1Eq : s1 = s2a := by cases s2a <;> exact (Result.ok_injective hs1).symm
-    subst hs1Eq
-    cases hd with
-    | Const n lvls c1 =>
-      cases hh with
-      | @const _ _ _ us hlvlsR =>
-        obtain ⟨s3, hs3, hs2a⟩ := bind_eq_ok hs2a
-        by_cases hctor : c1 = .Constructor
-        · subst hctor
-          obtain ⟨b, hb, hs3⟩ := bind_eq_ok hs3
-          have hbIff := option_u32_eq_iff_a hb
-          cases b with
-          | true =>
-            simp only [↓reduceIte] at hs3
-            have hns : W.known.nat_succ = some n := by
-              rw [← hinv.world.known]; exact (hbIff.mp rfl).symm
-            obtain ⟨i1, hi1, hs3⟩ := bind_eq_ok hs3
-            obtain ⟨i2, hi2, hs3⟩ := bind_eq_ok hs3
-            have hi1Val : i1.val + 1 = i.val := usize_sub_one_val hi1 hgt
-            have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq hi2
-            obtain ⟨⟨r0, self1⟩, hev, hs3⟩ := bind_eq_ok hs3
-            obtain ⟨G1, hp1, hevOut⟩ := hc.eval hinv hrep hbel hallow hev
-            obtain ⟨s4, hs4, hs3Match⟩ := bind_eq_ok hs3
-            cases r0 with
-            | Err e0 =>
-              cases Result.ok_injective hs4; cases Result.ok_injective hs3Match
-              cases Result.ok_injective hs2a; cases Result.ok_injective hs2
-              cases Result.ok_injective hs; cases Result.ok_injective hs1'
-              cases Result.ok_injective h
-              exact ⟨G1, hp1, by receipt⟩
-            | Ok val =>
-              obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
-              obtain ⟨v2, hv2, hs4⟩ := bind_eq_ok hs4
-              obtain ⟨opt, hopt, hs4⟩ := bind_eq_ok hs4
-              obtain ⟨s5, hs5, hs4⟩ := bind_eq_ok hs4
-              have hcollect : s5 = .inl self1.config → NeutralApplication W (.const n us .Constructor) [] aVal →
-                  EvalAppOutOk W G Δ en env1 e args i σ (.neutral (.const n us .Constructor) []) out := by
-                intro h5 hnaVal
-                subst h5
-                obtain ⟨i3, _, hs4⟩ := bind_eq_ok hs4
-                obtain ⟨vals0, hwc, hs4⟩ := bind_eq_ok hs4
-                obtain ⟨vals1, hpush, hs4⟩ := bind_eq_ok hs4
-                obtain ⟨⟨r1, e2⟩, hcall, hs4⟩ := bind_eq_ok hs4
-                cases Result.ok_injective hs4; cases Result.ok_injective hs3Match
-                cases Result.ok_injective hs2a; cases Result.ok_injective hs2
-                cases Result.ok_injective hs; cases Result.ok_injective hs1'
-                cases Result.ok_injective h
-                exact eval_app_loop_succ_none_finish hinv hrep hbel hallow hi hsv (.const hlvlsR) hspR
-                  hscF huF hfreeArgs hi1Val hgetArg hp1 hvalR hscVal huVal hevVal hnaVal hwc hpush
-                  (fun hpre => hc.eval_app_loop5_0 hpre hcall)
-              cases opt with
-              | none =>
-                have hnotNat : ∀ k, aVal ≠ .nat k := view_nat_value_none_a hv2 hvalR hopt
-                exact hcollect (Result.ok_injective hs5).symm (fun _ _ k _ _ heq => absurd heq (hnotNat k))
-              | some num =>
-                obtain ⟨bu, hbu, hs5⟩ := bind_eq_ok hs5
-                obtain ⟨n1, hn1, hs5⟩ := bind_eq_ok hs5
-                obtain ⟨_, -, hs5⟩ := bind_eq_ok hs5
-                split at hs5
-                rotate_left
-                · have hcis : W.ClassIs n .Constructor := by
-                    rcases hinv.valsClass f (.Const n lvls .Constructor) 0#u32 n lvls .Constructor hsv rfl with
-                      heq | hne
-                    · exact ⟨heq.symm, fun h' => by cases h'⟩
-                    · cases hne
-                  exact hcollect (Result.ok_injective hs5).symm (fun _ _ _ hhd _ _ => by cases hhd; exact hcis)
-                obtain ⟨⟨f1, self2⟩, hnat, hs5⟩ := bind_eq_ok hs5
-                cases Result.ok_injective hs5
-                cases Result.ok_injective hs4; cases Result.ok_injective hs3Match
-                cases Result.ok_injective hs2a; cases Result.ok_injective hs2
-                cases Result.ok_injective hs; cases Result.ok_injective hs1'
-                exact eval_app_loop_succ_some_finish us hrep hbel hallow hi hfreeArgs hns hi1Val hgetArg
-                  hp1 hvalR hevVal hv2 hopt hbu hn1 hnat
-                  (fun h1' h2' h3' h4' h5' h6' h7' h8' h9' => hrec h1' h2' h3' h4' h5' h9' h6' h7' h8' h)
-          | false =>
-            cases Result.ok_injective hs3; cases Result.ok_injective hs2a
-            have hcis : W.ClassIs n .Constructor := by
-              rcases hinv.valsClass f (.Const n lvls .Constructor) 0#u32 n lvls .Constructor hsv rfl with
-                heq | hne
-              · exact ⟨heq.symm, fun h' => by cases h'⟩
-              · cases hne
-            obtain ⟨r0, e2, houtEq, hres⟩ := hneutDispatch en.known (.Const n lvls .Constructor) rfl rfl rfl (fun _ =>
-              (fun _ _ _ hhd _ _ => by cases hhd; exact hcis))
-            subst houtEq; exact hres
-        · have hs3eq : s3 = .inl (en.known, c1) := by
-            cases c1 <;> first | exact (Result.ok_injective hs3).symm | exact (hctor rfl).elim
-          subst hs3eq
-          cases Result.ok_injective hs2a
-          obtain ⟨r0, e2, houtEq, hres⟩ := hneutDispatch en.known _ rfl rfl rfl (fun _ =>
-            (fun _ _ _ hhd _ _ => by cases hhd; exact (hctor rfl).elim))
-          subst houtEq; exact hres
-    | Var _ _ | Local _ | Proj _ _ _ =>
-      cases Result.ok_injective hs2a
-      obtain ⟨r0, e2, houtEq, hres⟩ := hneutDispatch en.known _ rfl rfl rfl (fun _ =>
-        (fun _ _ _ hhd _ _ => by cases hh; cases hhd))
-      subst houtEq; exact hres
-  · simp only [hsp0, ↓reduceIte] at hs1
-    cases Result.ok_injective hs1
-    have hbaseNe : base ≠ [] := hinv.spine_nonempty_of_ne_zero hspR hsp0
-    obtain ⟨r0, e2, houtEq, hres⟩ := hneutDispatch en.known hd rfl rfl rfl
-      (fun _ => NeutralApplication.of_nonempty hbaseNe)
-    subst houtEq; exact hres
+  have hnaAll := neutral_all_app hinv hv hh hspR
+  by_cases h4 : i <= 4#usize
+  · simp only [h4, ↓reduceIte] at hs
+    obtain ⟨⟨r0, e2⟩, hcall, hs⟩ := bind_eq_ok hs
+    cases Result.ok_injective hs; cases Result.ok_injective hs1'; cases Result.ok_injective h
+    exact eval_app_loop_inner1_finish (m := 4#usize) hinv hrep hbel hallow hi hsv hh
+      hspR hscF huF hfreeArgs (by simpa using h4) hnaAll
+      (fun hki hpre => hc.eval_app_loop3_0 hki hpre hcall)
+  · simp only [h4, ↓reduceIte] at hs
+    by_cases hleSp : i <= nbe.SPINE
+    · simp only [hleSp, ↓reduceIte] at hs
+      obtain ⟨⟨r0, e2⟩, hcall, hs⟩ := bind_eq_ok hs
+      cases Result.ok_injective hs; cases Result.ok_injective hs1'; cases Result.ok_injective h
+      exact eval_app_loop_inner1_finish (m := 16#usize) hinv hrep hbel hallow hi hsv hh
+        hspR hscF huF hfreeArgs (by unfold nbe.SPINE at hleSp; exact hleSp) hnaAll
+        (fun hki hpre => hc.eval_app_loop3_1 hki hpre hcall)
+    · simp only [hleSp, ↓reduceIte] at hs
+      obtain ⟨⟨r0, e2⟩, hcall, hs⟩ := bind_eq_ok hs
+      cases Result.ok_injective hs; cases Result.ok_injective hs1'; cases Result.ok_injective h
+      exact eval_app_loop_inner2_finish hinv hrep hbel hallow hi hsv hh hspR hscF huF
+        hfreeArgs hnaAll (fun hpre => hc.eval_app_loop3_2 hpre hcall)
 
-private theorem eval_app_loop5_lam
+private theorem eval_app_loop3_lam
     {d body : U32} {lenv : nbe.EnvId} {σL : CEnv}
     (hv : (EngineRd en).slotVal f = some (.Lam d lenv body)) (hσL : EnvRep (EngineRd en) lenv σL)
     (hscF : ScopedBy σ.Below (.lam d σL body)) :
     EvalAppOutOk W G Δ en env1 e args i σ (.lam d σL body) out := by
   have h := run
-  core_opaque dsimp only [Proof.Core.eval_app_loop5.body] at h
+  core_opaque dsimp only [Proof.Core.eval_app_loop3.body] at h
   simp only [hgt, ↓reduceIte] at h
   obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
   obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
@@ -1905,9 +1440,9 @@ private theorem eval_app_loop5_lam
       (∀ a ∈ args.val.take i'.val, HasFree W a → HasFree W e) →
       ReadsVal (EngineRd en2) f' vf' → ScopedBy σ.Below vf' →
       UsableBy (evalOrigin W Δ G2.handles env1 e) (G2.handles.val f') →
-      Proof.Core.eval_app_loop5 fs en2 env1 first_f first_a fp f2 a2 head hp args f' i' pk pk1 e1 c1 = ok out →
+      Proof.Core.eval_app_loop3 fs en2 env1 first_f first_a fp f2 a2 head hp args f' i' pk pk1 e1 c1 = ok out →
       EvalAppOutOk W G2 Δ en2 env1 e args i' σ vf' out := fun h1 h2 h3 h4 h5 h6 h7 h8 h9 hcall =>
-    outOk_of_split (hc.eval_app_loop5 h1 h2 h3 h4 h5 h6 h7 h8 h9 hcall)
+    outOk_of_split (hc.eval_app_loop3 h1 h2 h3 h4 h5 h6 h7 h8 h9 hcall)
   obtain ⟨i1, hi1, hs⟩ := bind_eq_ok hs
   obtain ⟨i2, hi2, hs⟩ := bind_eq_ok hs
   have hi1Val : i1.val + 1 = i.val := usize_sub_one_val hi1 hgt
@@ -1970,13 +1505,13 @@ private theorem eval_app_loop5_lam
     cases Result.ok_injective hs; cases Result.ok_injective hs1'
     exact hrec h1' h2' h3' h4' h5' h6' h7' h8' h9' h
 
-private theorem eval_app_loop5_other {vf : CVal} (hreadF : ReadsVal (EngineRd en) f vf)
+private theorem eval_app_loop3_other {vf : CVal} (hreadF : ReadsVal (EngineRd en) f vf)
     (hscF : ScopedBy σ.Below vf)
     (other : ∀ v, (EngineRd en).slotVal f = some v →
       match v with | .Neutral .. | .Lam .. => False | _ => True) :
     EvalAppOutOk W G Δ en env1 e args i σ vf out := by
   have h := run
-  core_opaque dsimp only [Proof.Core.eval_app_loop5.body] at h
+  core_opaque dsimp only [Proof.Core.eval_app_loop3.body] at h
   simp only [hgt, ↓reduceIte] at h
   obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
   obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
@@ -1986,9 +1521,9 @@ private theorem eval_app_loop5_other {vf : CVal} (hreadF : ReadsVal (EngineRd en
       (∀ a ∈ args.val.take i'.val, HasFree W a → HasFree W e) →
       ReadsVal (EngineRd en2) f' vf' → ScopedBy σ.Below vf' →
       UsableBy (evalOrigin W Δ G2.handles env1 e) (G2.handles.val f') →
-      Proof.Core.eval_app_loop5 fs en2 env1 first_f first_a fp f2 a2 head hp args f' i' pk pk1 e1 c1 = ok out →
+      Proof.Core.eval_app_loop3 fs en2 env1 first_f first_a fp f2 a2 head hp args f' i' pk pk1 e1 c1 = ok out →
       EvalAppOutOk W G2 Δ en2 env1 e args i' σ vf' out := fun h1 h2 h3 h4 h5 h6 h7 h8 h9 hcall =>
-    outOk_of_split (hc.eval_app_loop5 h1 h2 h3 h4 h5 h6 h7 h8 h9 hcall)
+    outOk_of_split (hc.eval_app_loop3 h1 h2 h3 h4 h5 h6 h7 h8 h9 hcall)
   obtain ⟨s, hs, h⟩ := bind_eq_ok h
   obtain ⟨s1', hs1', h⟩ := bind_eq_ok h
   have ho := other v1 hsv
@@ -2022,17 +1557,17 @@ private theorem eval_app_loop5_other {vf : CVal} (hreadF : ReadsVal (EngineRd en
 
 end
 
-/-- Batch A1 step theorem for the outer application loop `nbe.Engine.eval_app_loop5`. -/
-theorem eval_app_loop5_step {W : World} {fs : Proof.Core.Functions}
+/-- Batch A1 step theorem for the outer application loop `nbe.Engine.eval_app_loop3`. -/
+theorem eval_app_loop3_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
-    EvalAppLoop5Spec W (Proof.Core.eval_app_loop5 (Proof.Core.body fs)) := by
-  rw [Proof.Core.eval_app_loop5.eq_body]
+    EvalAppLoop3Spec W (Proof.Core.eval_app_loop3 (Proof.Core.body fs)) := by
+  rw [Proof.Core.eval_app_loop3.eq_body]
   intro G Δ en env1 e first_f first_a fp f2 a2 head hp args f i pk pk1 e1 c1 σ vf out
     hinv hrep hbel hallow hi hfreeArgs hreadF hscF huF h
   apply split_of_outOk
   by_cases hgt : i > 0#usize
   swap
-  · core_opaque dsimp only [Proof.Core.eval_app_loop5.body] at h
+  · core_opaque dsimp only [Proof.Core.eval_app_loop3.body] at h
     simp only [hgt, ↓reduceIte] at h
     cases Result.ok_injective h
     have hi0 : i.val = 0 := by have : ¬ (0 < i.val) := hgt; omega
@@ -2041,11 +1576,11 @@ theorem eval_app_loop5_step {W : World} {fs : Proof.Core.Functions}
   have read := hreadF
   cases read with
   | neutral hv hh hspR =>
-    exact eval_app_loop5_neutral hc hinv hrep hbel hallow hi hfreeArgs huF hgt h hv hh hspR hscF
+    exact eval_app_loop3_neutral hc hinv hrep hbel hallow hi hfreeArgs huF hgt h hv hh hspR hscF
   | lam hv hσL =>
-    exact eval_app_loop5_lam hc hinv hrep hbel hallow hi hfreeArgs huF hgt h hv hσL hscF
+    exact eval_app_loop3_lam hc hinv hrep hbel hallow hi hfreeArgs huF hgt h hv hσL hscF
   | sort hv | nat hv | str hv | pi hv _ | lamType hv _ _ | unused hv =>
-    apply eval_app_loop5_other hc hinv hrep hbel hallow hi hfreeArgs huF hgt h hreadF hscF
+    apply eval_app_loop3_other hc hinv hrep hbel hallow hi hfreeArgs huF hgt h hreadF hscF
     intro v hv'
     cases Option.some.inj (hv'.symm.trans hv)
     trivial
@@ -2366,156 +1901,14 @@ private theorem appHead.kind {en : nbe.Engine} {first_f : U32} {vw : nbe.View}
   exact hk
 
 section
-private theorem spine_succ_neutral
-    {W G G2 Δ} {en self1 self2 e1 : nbe.Engine} {env1 : nbe.EnvId}
-    {e head n1 i2 : U32} {args : Slice U32} {i1 : Usize} {ls : List Lvl}
-    {σ : CEnv} {aVal : CVal} {r1 : core.result.Result nbe.V nbe.Fail}
-    (hrep : EnvRep (EngineRd en) env1 σ) (hbel : σ.Below en.d.val)
-    (hallow : (G.handles.env env1).Allows Δ) (hpeel : PeelApps W e head args.val)
-    (hp1 : EnginePost W G Δ en self1 G) (hp2 : EnginePost W G Δ self1 self2 G2)
-    (hheadEv : ∀ Δ', Derives W Δ' (.eval σ head (.neutral (.const n1 (ls.map (·.under σ)) .Constructor) [])))
-    (hi1Val : i1.val + 1 = (Slice.len args).val) (hgetArg : args.val[i1.val]? = some i2)
-    (hevVal : Evidence W G2.locals (evalOrigin W Δ G.handles env1 i2) (.eval σ i2 aVal))
-    (hrefI2 : (evalOrigin W Δ G.handles env1 i2).Refines (evalOrigin W Δ G.handles env1 e))
-    {levels : nbe.List} {val : nbe.V} {vs : List nbe.V}
-    (hlvls1 : (EngineRd self1).LvlsReads levels (ls.map (·.under σ))) (hfit : W.ClassFits n1 .Constructor)
-    (hvalR : ReadsVal (EngineRd self2) val aVal) (hscVal : ScopedBy σ.Below aVal)
-    (huVal : UsableBy (evalOrigin W Δ G.handles env1 i2) (G2.handles.val val))
-    (hvals1 : vs = [val])
-    (run : EvalAppNeutralPre W G2 Δ self2 env1 e args i1 (.Const n1 levels .Constructor) 0#u32 σ
-      (.const n1 (ls.map (·.under σ)) .Constructor) [] [] vs [aVal] →
-      EvalAppNeutralPost W G2 Δ self2 e1 env1 e args i1 σ (.const n1 (ls.map (·.under σ)) .Constructor) [] [aVal] r1) :
-    EvalResult W G Δ en e1 env1 e σ r1 := by
-  have hp12 := hp1.trans hp2
-  have hlenArgs : (Slice.len args).val = args.val.length := rfl
-  have hi2Mem := List.mem_of_getElem? hgetArg
-  have hnaVal : NeutralApplication W (.const n1 (ls.map (·.under σ)) .Constructor) [] aVal := by
-    intro _ _ _ hhd _ _
-    cases hhd
-    rcases hfit with heq | hne'
-    · exact ⟨heq.symm, fun h' => by cases h'⟩
-    · cases hne'
-  have henv1Orig2 : G2.handles.env env1 = G.handles.env env1 := hp12.ghost.envOrigin hrep
-  have hevOrig2 : evalOrigin W Δ G2.handles env1 e = evalOrigin W Δ G.handles env1 e := by
-    unfold evalOrigin; rw [henv1Orig2]
-  have hfree1 : ∀ a ∈ args.val.take i1.val, HasFree W a → HasFree W e := fun a ha =>
-    peelApps_hasFree_arg hpeel a (List.mem_of_mem_take ha)
-  have hpre3 : EvalAppNeutralPre W G2 Δ self2 env1 e args i1
-      (.Const n1 levels .Constructor) 0#u32 σ
-      (.const n1 (ls.map (·.under σ)) .Constructor) [] [] vs [aVal] := by
-    refine ⟨hp2.inv, hrep.mono hp12.ext, hp12.sameD.symm ▸ hbel, henv1Orig2.symm ▸ hallow, by omega, hfree1,
-      .const (hp2.ext.lvls hlvls1), Reads.spine_zero hp2.inv.cache.spines0,
-      SpineHandles.zero hp2.inv.cache.spines0,
-      (fun _ _ _ hh' => by cases hh'; exact hfit),
-      (fun _ _ => .neutral .const (fun _ hm => nomatch hm)),
-      LocalOrigin.Refines.independent _, (fun _ hm => nomatch hm),
-      (by rw [hvals1]; exact .cons hvalR .nil),
-      (fun u hu => by rw [hvals1] at hu; simp at hu; subst hu; rw [hevOrig2]; exact huVal.trans hrefI2),
-      (fun v hv => by simp at hv; subst hv; exact hscVal),
-      hnaVal⟩
-  have hpost := evalAppNeutralPost_step (preVals := []) (hrep.mono hp1.ext) hallow hi1Val hgetArg
-    (peelApps_hasFree_arg hpeel i2 hi2Mem) hp2 hevVal (run hpre3)
-  obtain ⟨G3, hp3, hres3⟩ := hpost
-  exact eval_app_const_spine (args := args) hrep hp1 hpeel hheadEv hp3 hres3
-
-private theorem spine_succ_literal
-    {W G G2 Δ} {en self1 self2 e1 : nbe.Engine} {env1 : nbe.EnvId}
-    {e head n1 i2 : U32} {args : Slice U32} {i1 : Usize} {ls : List Lvl}
-    {σ : CEnv} {aVal : CVal} {r1 : core.result.Result nbe.V nbe.Fail}
-    (hrep : EnvRep (EngineRd en) env1 σ) (hbel : σ.Below en.d.val)
-    (hallow : (G.handles.env env1).Allows Δ) (hpeel : PeelApps W e head args.val)
-    (hp1 : EnginePost W G Δ en self1 G) (hp2 : EnginePost W G Δ self1 self2 G2)
-    (hheadEv : ∀ Δ', Derives W Δ' (.eval σ head (.neutral (.const n1 (ls.map (·.under σ)) .Constructor) [])))
-    (hi1Val : i1.val + 1 = (Slice.len args).val) (hgetArg : args.val[i1.val]? = some i2)
-    (hevVal : Evidence W G2.locals (evalOrigin W Δ G.handles env1 i2) (.eval σ i2 aVal))
-    (hrefI2 : (evalOrigin W Δ G.handles env1 i2).Refines (evalOrigin W Δ G.handles env1 e))
-    {num : num_bigint.biguint.BigUint} {f1 : nbe.V} {self3 : nbe.Engine}
-    (hns : W.known.nat_succ = some n1) (haEq : aVal = .nat num.val)
-    (hnat : nbe.Engine.nat self2 ⟨num.val + 1⟩ = ok (f1, self3))
-    (run : ∀ {G3}, Inv W G3 Δ self3 → EnvRep (EngineRd self3) env1 σ → σ.Below self3.d.val →
-      (G3.handles.env env1).Allows Δ → i1.val ≤ args.val.length →
-      (∀ a ∈ args.val.take i1.val, HasFree W a → HasFree W e) →
-      ReadsVal (EngineRd self3) f1 (.nat (num.val + 1)) → ScopedBy σ.Below (.nat (num.val + 1)) →
-      UsableBy (evalOrigin W Δ G3.handles env1 e) (G3.handles.val f1) →
-      ∃ G4, EvalAppResOk W G3 G4 Δ self3 e1 env1 e args i1 σ (.nat (num.val + 1)) r1) :
-    EvalResult W G Δ en e1 env1 e σ r1 := by
-  have hp12 := hp1.trans hp2
-  have hlenArgs : (Slice.len args).val = args.val.length := rfl
-  obtain ⟨G3, hp3, hf1R, hGf1⟩ := Inv.of_nat hp2.inv hnat
-  have hp13 := hp12.trans hp3
-  have henv1Orig3 : G3.handles.env env1 = G.handles.env env1 := hp13.ghost.envOrigin hrep
-  have hevOrig3 : evalOrigin W Δ G3.handles env1 e = evalOrigin W Δ G.handles env1 e := by
-    unfold evalOrigin; rw [henv1Orig3]
-  have hfree1 : ∀ a ∈ args.val.take i1.val, HasFree W a → HasFree W e := fun a ha =>
-    peelApps_hasFree_arg hpeel a (List.mem_of_mem_take ha)
-  obtain ⟨G4, hp4, hres4⟩ := run hp3.inv (hrep.mono hp13.ext)
-    (hp13.sameD.symm ▸ hbel)
-    (henv1Orig3.symm ▸ hallow) (by omega) hfree1 hf1R (fun _ _ => .nat)
-    (by rw [hGf1]; exact LocalOrigin.Refines.independent _)
-  refine ⟨G4, hp13.trans hp4, ?_⟩
-  cases r1 with
-  | Err _ => receipt
-  | Ok outV =>
-    obtain ⟨remVals, vr, hvr, hscR, huR, hforRem, hspRem⟩ := hres4
-    have hevOrig4 : evalOrigin W Δ G4.handles env1 e = evalOrigin W Δ G.handles env1 e :=
-      evalOrigin_eq_of_envOrigin ((hp13.trans hp4).ghost.envOrigin hrep)
-    rw [hevOrig3] at huR hforRem hspRem
-    refine ⟨vr, hvr, hscR, hevOrig4.symm ▸ huR, ?_⟩
-    intro Δ' hcur hΔ'
-    rw [hevOrig4] at hΔ'
-    have hevVal4 := Evidence.mono_locals (hp3.trans hp4).ghost.locals hevVal
-    have hforAll : List.Forall₂ (fun a v => Derives W Δ' (.eval σ a v))
-        args.val.reverse (aVal :: remVals) := by
-      have htakeAll : args.val.take (Slice.len args).val = args.val :=
-        List.take_of_length_le (Nat.le_refl _)
-      rw [← htakeAll, ← hi1Val, take_succ_reverse hgetArg]
-      exact .cons (hevVal4 Δ' hcur (hrefI2 Δ' hΔ'))
-        (List.Forall₂.imp (fun _ _ hev => hev Δ' hcur hΔ') hforRem)
-    have hspAll : Derives W Δ' (.applySpine (.neutral (.const n1 (ls.map (·.under σ)) .Constructor) [])
-        (aVal :: remVals) vr) := by
-      rw [haEq]
-      exact .applySpineCons (.succLit hns) (hspRem Δ' hcur hΔ')
-    exact Derives.eval_of_peelApps hpeel (hheadEv Δ') hforAll hspAll
-
-private theorem non_constructor_neutral {W : World} {cls : nbe.Class} {n : U32}
-    {us : List Lvl} (hctor : cls ≠ .Constructor) (x : CVal) :
-    NeutralApplication W (.const n us cls) [] x :=
-  (fun _ _ _ hhd _ _ => by cases hhd; exact (hctor rfl).elim)
-
-private theorem constructor_neutral {W : World} {n1 : U32} {us : List Lvl}
-    (hfit : W.ClassFits n1 .Constructor) (x : CVal) :
-    NeutralApplication W (.const n1 us .Constructor) [] x := by
-  have hcis : W.ClassIs n1 .Constructor := by
-    rcases hfit with heq | hne'
-    · exact ⟨heq.symm, fun h' => by cases h'⟩
-    · cases hne'
-  exact (fun _ _ _ hhd _ _ => by cases hhd; exact hcis)
-
-private theorem eval_app_map_succ {num : num_bigint.biguint.BigUint} {next_num}
-    (hmap : core.option.Option.map
-      nbe.Engine.eval_app.closure.Insts.CoreOpsFunctionFnOnceTupleShared1BigUintBigUint
-      (some num) () = ok next_num) : next_num = some ⟨num.val + 1⟩ := by
-  unfold core.option.Option.map at hmap
-  refine withLift (bind_eq_ok hmap) ?_
-  intro n2 hn2 hmap
-  unfold nbe.Engine.eval_app.closure.Insts.CoreOpsFunctionFnOnceTupleShared1BigUintBigUint
-    nbe.Engine.eval_app.closure.Insts.CoreOpsFunctionFnOnceTupleShared1BigUintBigUint.call_once at hn2
-  refine withLift (bind_eq_ok hn2) ?_
-  intro bu hbu hn2
-  rw [num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesOne.one_spec] at hbu
-  cases Result.ok_injective hbu
-  rw [Shared0BigUint.Insts.CoreOpsArithAddBigUintBigUint.add_spec] at hn2
-  cases Result.ok_injective hn2
-  exact (Result.ok_injective hmap).symm
-
-private theorem non_constructor_eq {cls : nbe.Class} {b2 : Bool}
-    (hctor : cls ≠ .Constructor)
-    (hb2c : nbe.Class.Insts.CoreCmpPartialEqClass.eq cls .Constructor = ok b2) : b2 = false := by
-  cases cls <;> try exact False.elim (hctor rfl)
-  all_goals
-    unfold nbe.Class.Insts.CoreCmpPartialEqClass.eq nbe.Class.read_discriminant at hb2c
-    cases Result.ok_injective hb2c
-    rw [decide_eq_false_iff_not]; intro hEq; have := congrArg IScalar.val hEq; simp at this
+private theorem const_neutral_app {W : World} {n : U32} {us : List Lvl} {cls : nbe.Class}
+    (hfit : W.ClassFits n cls) (x : CVal) :
+    NeutralApplication W (.const n us cls) [] x := by
+  rintro n' us' k hhd _ _
+  cases hhd
+  rcases hfit with heq | hne'
+  · exact ⟨heq.symm, fun h' => by cases h'⟩
+  · cases hne'
 
 variable {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs)
 include hc
@@ -2531,12 +1924,12 @@ private theorem neutral_spine_tail
     (hlvls1 : (EngineRd self1).LvlsReads levels (ls.map (·.under σ))) (hfit : W.ClassFits n1 cls)
     (hnaPos : ∀ x, (Slice.len args).val > 0 → NeutralApplication W (.const n1 (ls.map (·.under σ)) cls) [] x)
     (h : (if args.len ≤ 4#usize then
-            Proof.Core.eval_app_loop2 fs self1 env1 args n1 levels cls args.len
+            Proof.Core.eval_app_loop0 fs self1 env1 args (.Const n1 levels cls) args.len
               (Array.repeat 4#usize nbe.UNUSED) 0#usize
           else if args.len ≤ nbe.SPINE then
-            Proof.Core.eval_app_loop3 fs self1 env1 args n1 levels cls args.len
+            Proof.Core.eval_app_loop1 fs self1 env1 args (.Const n1 levels cls) args.len
               (Array.repeat 16#usize nbe.UNUSED) 0#usize
-          else Proof.Core.eval_app_loop4 fs self1 env1 args n1 levels cls args.len
+          else Proof.Core.eval_app_loop2 fs self1 env1 args (.Const n1 levels cls) args.len
             (alloc.vec.Vec.with_capacity nbe.V args.len)) = ok (r, en')) :
     EvalResult W G Δ en en' env1 e σ r := by
   have hfreeArgs : ∀ a ∈ args.val.take (Slice.len args).val, HasFree W a → HasFree W e :=
@@ -2555,18 +1948,18 @@ private theorem neutral_spine_tail
   by_cases h4 : Slice.len args <= 4#usize
   · simp only [h4, ↓reduceIte] at h
     have hle4 : (Slice.len args).val ≤ 4 := by simpa using h4
-    obtain ⟨G2, hp2, hres2⟩ := hc.eval_app_loop2 (by change 0 + (Slice.len args).val ≤ 4; omega)
+    obtain ⟨G2, hp2, hres2⟩ := hc.eval_app_loop0 (by change 0 + (Slice.len args).val ≤ 4; omega)
       (hpre56 _ (by simp)) h
     exact eval_app_const_spine (args := args) hrep hp1 hpeel hheadEv hp2 hres2
   · simp only [h4, ↓reduceIte] at h
     by_cases hleSp : Slice.len args <= nbe.SPINE
     · simp only [hleSp, ↓reduceIte] at h
       have hle16 : (Slice.len args).val ≤ 16 := by unfold nbe.SPINE at hleSp; exact hleSp
-      obtain ⟨G2, hp2, hres2⟩ := hc.eval_app_loop3 (by change 0 + (Slice.len args).val ≤ 16; omega)
+      obtain ⟨G2, hp2, hres2⟩ := hc.eval_app_loop1 (by change 0 + (Slice.len args).val ≤ 16; omega)
         (hpre56 _ (by simp)) h
       exact eval_app_const_spine (args := args) hrep hp1 hpeel hheadEv hp2 hres2
     · simp only [hleSp, ↓reduceIte] at h
-      obtain ⟨G2, hp2, hres2⟩ := hc.eval_app_loop4 (hpre56 _ rfl) h
+      obtain ⟨G2, hp2, hres2⟩ := hc.eval_app_loop2 (hpre56 _ rfl) h
       exact eval_app_const_spine (args := args) hrep hp1 hpeel hheadEv hp2 hres2
 
 
@@ -2612,7 +2005,6 @@ private theorem eval_app_single
       intro hd self1 hch h
       obtain ⟨n, us, ls, levels, cls, hndF, hls, rfl, hp1, hlvls1, hfit⟩ :=
         eval_const_head_spec hinv hrep hvw hfp hkC hch
-      have henv1Orig1 : G.handles.env env1 = G.handles.env env1 := rfl
       refine withPairLift (bind_eq_ok h) ?_
       intro r0 self2 hev0 h
       obtain ⟨G2, hp2, hev0Out⟩ := hc.eval hp1.inv (hrep.mono hp1.ext) (hp1.sameD.symm ▸ hbel)
@@ -2629,107 +2021,16 @@ private theorem eval_app_single
         evalOrigin_refines_of_hasFree hallow hfreeA
       have hheadEv : ∀ Δ', Derives W Δ' (.eval σ first_f (.neutral (.const n (ls.map (·.under σ)) cls) [])) :=
         fun _ => .const hndF hls hfit rfl
-      have hneutOne : ∀ {s : Slice nbe.V} {v2 : nbe.V} {self3 : nbe.Engine}, s.val = [val] →
-          NeutralApplication W (.const n (ls.map (·.under σ)) cls) [] aVal →
-          nbe.Engine.neutral_apply_head self2 (.Const n levels cls) s = ok (v2, self3) →
-          EvalResult W G Δ en self3 env1 e σ (.Ok v2) := eval_app_neutral_one (ls := ls)
+      refine withLift (bind_eq_ok h) ?_
+      intro s hs h
+      refine withPairLift (bind_eq_ok h) ?_
+      intro v2 self3 hnah h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      have hsVal : s.val = [val] := by
+        simp only [lift] at hs; rw [← Result.ok_injective hs]; simp [Array.to_slice, Array.make]
+      exact eval_app_neutral_one (ls := ls)
         hrep hbel hallow hpeel1 hp12 hheadEv (hp2.ext.lvls hlvls1) hfit hvalR hscVal huVal hevVal hrefA
-      have hnaGen : cls ≠ .Constructor → NeutralApplication W (.const n (ls.map (·.under σ)) cls) [] aVal :=
-        fun hne' => (fun _ _ _ hhd _ _ => by cases hhd; exact absurd rfl hne')
-      by_cases hctor : cls = .Constructor
-      · subst cls
-        dsimp only at h
-        refine withLift (bind_eq_ok h) ?_
-        intro b2 hb2 h
-        have hb2Iff := option_u32_eq_iff_a hb2
-        cases b2 with
-        | false =>
-          simp only [Bool.false_eq_true, ↓reduceIte] at h
-          refine withLift (bind_eq_ok h) ?_
-          intro s hs h
-          refine withPairLift (bind_eq_ok h) ?_
-          intro v2 self3 hnah h
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          have hsVal : s.val = [val] := by
-            simp only [lift] at hs; rw [← Result.ok_injective hs]; simp [Array.to_slice, Array.make]
-          have hcis : W.ClassIs n .Constructor := by
-            rcases hfit with heq | hne'
-            · exact ⟨heq.symm, fun h' => by cases h'⟩
-            · cases hne'
-          exact hneutOne hsVal (fun _ _ _ hhd _ _ => by cases hhd; exact hcis) hnah
-        | true =>
-          simp only [↓reduceIte] at h
-          have hns : W.known.nat_succ = some n := by
-            rw [← hp12.inv.world.known]; exact (hb2Iff.mp rfl).symm
-          refine withLift (bind_eq_ok h) ?_
-          intro v2 hv2 h
-          refine withLift (bind_eq_ok h) ?_
-          intro opt hopt h
-          cases opt with
-          | none =>
-            refine withLift (bind_eq_ok h) ?_
-            intro s hs h
-            refine withPairLift (bind_eq_ok h) ?_
-            intro v3 self3 hnah h
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            have hsVal : s.val = [val] := by
-              simp only [lift] at hs; rw [← Result.ok_injective hs]; simp [Array.to_slice, Array.make]
-            have hnotNat : ∀ k, aVal ≠ .nat k := view_nat_value_none_a hv2 hvalR hopt
-            exact hneutOne hsVal (fun _ _ k _ _ heq => absurd heq (hnotNat k)) hnah
-          | some num =>
-            refine withLift (bind_eq_ok h) ?_
-            intro bu hbu h
-            refine withLift (bind_eq_ok h) ?_
-            intro n1 hn1 h
-            refine withLift (bind_eq_ok h) ?_
-            intro _ _ h
-            split at h
-            rotate_left
-            · refine withLift (bind_eq_ok h) ?_
-              intro s hs h
-              refine withPairLift (bind_eq_ok h) ?_
-              intro v3 self3 hnah h
-              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-              have hsVal : s.val = [val] := by
-                simp only [lift] at hs; rw [← Result.ok_injective hs]; simp [Array.to_slice, Array.make]
-              have hcis : W.ClassIs n .Constructor := by
-                rcases hfit with heq | hne'
-                · exact ⟨heq.symm, fun h' => by cases h'⟩
-                · cases hne'
-              exact hneutOne hsVal (fun _ _ _ hhd _ _ => by cases hhd; exact hcis) hnah
-            refine withPairLift (bind_eq_ok h) ?_
-            intro v3 self3 hnat h
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            have haEq : aVal = .nat num.val := view_nat_value_spec hv2 hvalR hopt
-            have hbuEq : bu = ⟨1⟩ := by
-              rw [num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesOne.one_spec] at hbu
-              exact (Result.ok_injective hbu).symm
-            subst hbuEq
-            have hn1Eq : n1 = ⟨num.val + 1⟩ := by
-              rw [Shared0BigUint.Insts.CoreOpsArithAddBigUintBigUint.add_spec] at hn1
-              exact (Result.ok_injective hn1).symm
-            subst hn1Eq
-            obtain ⟨G3, hp3, hv3R, hGv3⟩ := Inv.of_nat hp2.inv hnat
-            refine eval_app_const_finish hrep hp12 hp3 hpeel1 hheadEv ⟨[aVal], .nat (num.val + 1), hv3R,
-              (fun _ _ => .nat), by rw [hGv3]; exact LocalOrigin.Refines.independent _, .cons ?_ .nil, ?_⟩
-            · have hevVal3 := Evidence.mono_locals hp3.ghost.locals hevVal
-              exact fun Δ' hcur hΔ' => hevVal3 Δ' hcur (hrefA Δ' hΔ')
-            · intro Δ' _ _
-              rw [haEq]
-              exact .applySpineCons (.succLit hns) .applySpineNil
-      · have h : (do
-          let s ← lift (Array.to_slice (Array.make 1#usize [val]))
-          let (v2, self3) ← nbe.Engine.neutral_apply_head self2 (.Const n levels cls) s
-          ok (core.result.Result.Ok v2, self3)) = ok (r, en') := by
-          cases cls <;> first | exact False.elim (hctor rfl) | exact h
-        refine withLift (bind_eq_ok h) ?_
-        intro s hs h
-        refine withPairLift (bind_eq_ok h) ?_
-        intro v2 self3 hnah h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        have hsVal : s.val = [val] := by
-          simp only [lift] at hs; rw [← Result.ok_injective hs]; simp [Array.to_slice, Array.make]
-        exact hneutOne hsVal (hnaGen hctor) hnah
+        hsVal (const_neutral_app hfit aVal) hnah
     | false =>
       -- A general head: evaluate both sides and apply.
       simp only [Bool.false_eq_true, ↓reduceIte] at h
@@ -2801,7 +2102,6 @@ private theorem eval_app_spine
   subst hpkEq
   refine withLift (bind_eq_ok h) ?_
   intro b hb h
-  have hoAllow : (evalOrigin W Δ G.handles env1 e).Allows Δ := evalOrigin_allows_of_env hallow
   cases b with
   | true => exact (packedKind_ne_true_ea hb (ha.kind hvw hfp)).elim
   | false =>
@@ -2843,7 +2143,6 @@ private theorem eval_app_spine
     subst hpk1Eq
     refine withLift (bind_eq_ok h) ?_
     intro b1 hb1 h
-    have hlenArgs : (Slice.len args).val = args.val.length := rfl
     have hfreeArgs : ∀ a ∈ args.val.take (Slice.len args).val, HasFree W a → HasFree W e := by
       intro a ha; exact peelApps_hasFree_arg hpeel a (List.mem_of_mem_take ha)
     have hvwEq : vw1 = vw := by rw [hvw] at hvw1; exact (Result.ok_injective hvw1).symm
@@ -2869,7 +2168,7 @@ private theorem eval_app_spine
       rw [evalOrigin_eq_of_envOrigin henv1Orig] at huF hevF
       have hevOrig1 : evalOrigin W Δ G1.handles env1 e = evalOrigin W Δ G.handles env1 e := by
         unfold evalOrigin; rw [henv1Orig]
-      have hrec := hc.eval_app_loop5 hp1.inv (hrep.mono hp1.ext) (hp1.sameD.symm ▸ hbel)
+      have hrec := hc.eval_app_loop3 hp1.inv (hrep.mono hp1.ext) (hp1.sameD.symm ▸ hbel)
         (henv1Orig.symm ▸ hallow) (Nat.le_refl _) hfreeArgs hvalR hscF
         (hevOrig1.symm ▸ huF.trans hrefHead) hs1
       have hfinish := eval_app_general_finish (en' := en') (args := args) hrep hp1 hpeel hevF hrefHead
@@ -2887,123 +2186,10 @@ private theorem eval_app_spine
       intro hd self1 hch h
       obtain ⟨n1, us, ls, levels, cls, hndHead, hls, rfl, hp1, hlvls1, hfit⟩ :=
         eval_const_head_spec hinv hrep hvw hheadP hkC hch
-      refine withLift (bind_eq_ok h) ?_
-      intro b2 hb2c h
-      refine withLift (bind_eq_ok h) ?_
-      intro s2 hs2 h
       have hheadEv : ∀ Δ', Derives W Δ' (.eval σ head (.neutral (.const n1 (ls.map (·.under σ)) cls) [])) :=
         fun _ => .const hndHead hls hfit rfl
-      have hneutTail : s2 = .inl self1 →
-          (∀ x, (Slice.len args).val > 0 → NeutralApplication W (.const n1 (ls.map (·.under σ)) cls) [] x) →
-          EvalResult W G Δ en en' env1 e σ r := by
-        intro hs2Eq hnaPos
-        subst hs2Eq
-        exact neutral_spine_tail hc (args := args) hrep hbel hallow hpeel hp1 hheadEv hlvls1 hfit hnaPos h
-      by_cases hctor : cls = .Constructor
-      · subst cls
-        have hb2T : b2 = true := by
-          unfold nbe.Class.Insts.CoreCmpPartialEqClass.eq nbe.Class.read_discriminant at hb2c
-          cases Result.ok_injective hb2c; simp
-        subst hb2T
-        simp only [↓reduceIte] at hs2
-        refine withLift (bind_eq_ok hs2) ?_
-        intro b3 hb3 hs2
-        have hb3Iff := option_u32_eq_iff_a hb3
-        refine withLift (bind_eq_ok hs2) ?_
-        intro s3 hs3 hs2
-        cases b3 with
-        | false =>
-          simp only [Bool.false_eq_true, ↓reduceIte] at hs3
-          cases Result.ok_injective hs3
-          exact hneutTail (Result.ok_injective hs2).symm (fun x _ => constructor_neutral hfit x)
-        | true =>
-          simp only [↓reduceIte] at hs3
-          have hns : W.known.nat_succ = some n1 := by
-            rw [← hp1.inv.world.known]; exact (hb3Iff.mp rfl).symm
-          by_cases hgt : Slice.len args > 0#usize
-          swap
-          · simp only [hgt, ↓reduceIte] at hs3
-            cases Result.ok_injective hs3
-            exact hneutTail (Result.ok_injective hs2).symm (fun _ hpos => by
-              have : ¬ (0 < (Slice.len args).val) := hgt; omega)
-          simp only [hgt, ↓reduceIte] at hs3
-          refine withLift (bind_eq_ok hs3) ?_
-          intro i1 hi1 hs3
-          refine withLift (bind_eq_ok hs3) ?_
-          intro i2 hi2 hs3
-          have hi1Val : i1.val + 1 = (Slice.len args).val := usize_sub_one_val hi1 hgt
-          have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq hi2
-          have hi2Mem : i2 ∈ args.val := List.mem_of_getElem? hgetArg
-          refine withPairLift (bind_eq_ok hs3) ?_
-          intro r0 self2 hev0 hs3
-          obtain ⟨G2, hp2, hev0Out⟩ := hc.eval hp1.inv (hrep.mono hp1.ext) (hp1.sameD.symm ▸ hbel) hallow hev0
-          have hp12 := hp1.trans hp2
-          cases r0 with
-          | Err e0 =>
-            cases Result.ok_injective hs3
-            cases Result.ok_injective hs2
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            exact ⟨G2, hp12, (by receipt)⟩
-          | Ok val =>
-            obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hev0Out
-            rw [evalOrigin_eq_of_envOrigin (hp12.ghost.envOrigin hrep)] at huVal hevVal
-            refine withLift (bind_eq_ok hs3) ?_
-            intro v2 hv2 hs3
-            refine withLift (bind_eq_ok hs3) ?_
-            intro opt hopt hs3
-            refine withLift (bind_eq_ok hs3) ?_
-            intro next_num hmap hs3
-            have hrefI2 : (evalOrigin W Δ G.handles env1 i2).Refines (evalOrigin W Δ G.handles env1 e) :=
-              evalOrigin_refines_of_hasFree hallow (peelApps_hasFree_arg hpeel i2 hi2Mem)
-            refine withLift (bind_eq_ok hs3) ?_
-            intro s5 hs5 hs3
-            have hcollect : s5 = .inl self2.config → EvalResult W G Δ en en' env1 e σ r := by
-              intro h5
-              subst h5
-              refine withLift (bind_eq_ok hs3) ?_
-              intro i3 _ hs3
-              refine withLift (bind_eq_ok hs3) ?_
-              intro vals0 hwc hs3
-              refine withLift (bind_eq_ok hs3) ?_
-              intro vals1 hpush hs3
-              refine withPairLift (bind_eq_ok hs3) ?_
-              intro r1 e1 hcall hs3
-              cases Result.ok_injective hs3
-              cases Result.ok_injective hs2
-              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-              have hvals1 : vals1.data.val = [val] := by
-                rw [smallvec_push_val_a hpush, smallvec_with_capacity_val hwc]; rfl
-              exact spine_succ_neutral (args := args) hrep hbel hallow hpeel hp1 hp2 hheadEv
-                hi1Val hgetArg hevVal hrefI2 hlvls1 hfit hvalR hscVal huVal hvals1 (fun pre => hc.eval_app_loop1 pre hcall)
-            cases opt with
-            | none =>
-              have hmapN : next_num = none := by
-                unfold core.option.Option.map at hmap; exact (Result.ok_injective hmap).symm
-              subst hmapN
-              exact hcollect (Result.ok_injective hs5).symm
-            | some num =>
-              have haEq : aVal = .nat num.val := view_nat_value_spec hv2 hvalR hopt
-              have hmapS := eval_app_map_succ hmap
-              subst hmapS
-              refine withLift (bind_eq_ok hs5) ?_
-              intro _ _ hs5
-              split at hs5
-              rotate_left
-              · exact hcollect (Result.ok_injective hs5).symm
-              refine withPairLift (bind_eq_ok hs5) ?_
-              intro f1 self3 hnat hs5
-              refine withPairLift (bind_eq_ok hs5) ?_
-              intro r1 e1 hcall hs5
-              cases Result.ok_injective hs5
-              cases Result.ok_injective hs3
-              cases Result.ok_injective hs2
-              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-              exact spine_succ_literal (args := args) hrep hbel hallow hpeel hp1 hp2 hheadEv
-                hi1Val hgetArg hevVal hrefI2 hns haEq hnat (fun hi hr hb ha hle hf hv hs hu => hc.eval_app_loop0 hi hr hb ha hle hf hv hs hu hcall)
-      · have hb2F := non_constructor_eq hctor hb2c
-        subst hb2F
-        simp only [Bool.false_eq_true, ↓reduceIte] at hs2
-        exact hneutTail (Result.ok_injective hs2).symm (fun x _ => non_constructor_neutral hctor x)
+      exact neutral_spine_tail hc (args := args) hrep hbel hallow hpeel hp1 hheadEv hlvls1 hfit
+        (fun x _ => const_neutral_app hfit x) h
 
 end
 
@@ -3168,17 +2354,13 @@ variable {W : World} {c : PureClosures} {o : Option InputId} {cc : Oracle}
     (hApply : ∀ q, AllReplies (LegalReply c o) q →
       ApplySpec W (fun x1 x2 x3 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.apply.index) q (x1, x2, x3)))
     (hL0 : ∀ q, AllReplies (LegalReply c o) q →
-      EvalAppLoop1Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop1.index) q (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, x30, x31, x32, x33, x34)))
+      EvalAppLoop0Spec W (fun x1 x2 x3 x4 x5 x6 x7 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop0.index) q (x1, x2, x3, x4, x5, x6, x7)))
     (hL1 : ∀ q, AllReplies (LegalReply c o) q →
-      EvalAppLoop0Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop0.index) q (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, x30, x31, x32, x33, x34)))
+      EvalAppLoop1Spec W (fun x1 x2 x3 x4 x5 x6 x7 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop1.index) q (x1, x2, x3, x4, x5, x6, x7)))
     (hL2 : ∀ q, AllReplies (LegalReply c o) q →
-      EvalAppLoop2Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop2.index) q (x1, x2, x3, x4, x5, x6, x7, x8, x9)))
+      EvalAppLoop2Spec W (fun x1 x2 x3 x4 x5 x6 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop2.index) q (x1, x2, x3, x4, x5, x6)))
     (hL3 : ∀ q, AllReplies (LegalReply c o) q →
-      EvalAppLoop3Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.index) q (x1, x2, x3, x4, x5, x6, x7, x8, x9)))
-    (hL4 : ∀ q, AllReplies (LegalReply c o) q →
-      EvalAppLoop4Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop4.index) q (x1, x2, x3, x4, x5, x6, x7, x8)))
-    (hL5 : ∀ q, AllReplies (LegalReply c o) q →
-      EvalAppLoop5Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5.index) q (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16)))
+      EvalAppLoop3Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.index) q (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16)))
     (hpacked : ∀ {G Δ} {en : nbe.Engine} {v : nbe.View} {e : U32} {q q' : Cursor pureSignature}
       {fp : scope_backend.PackedNode}, Inv W G Δ en → en.view = ok v →
       (Leap.Host.Twin.Body.Kernel.nbe.View.impl.packed v e).eval
@@ -3248,7 +2430,6 @@ private theorem eval_app_singleP
         obtain ⟨u, rfl⟩ := body_prefix _ _ hchT; exact allReplies_suffix hleg
       obtain ⟨n, us, ls, levels, cls, hndF, hls, rfl, hp1, hlvls1, hfit⟩ :=
         eval_const_head_spec hinv hrep hvw hfp hkC hch
-      have henv1Orig1 : G.handles.env env1 = G.handles.env env1 := rfl
       refine withPairRun (bind_call_ok h) ?_
       intro r0 self2 q4 hev0T h
       obtain ⟨G2, hp2, hev0Out⟩ := (hEval q3 hleg3) hp1.inv (hrep.mono hp1.ext) (hp1.sameD.symm ▸ hbel)
@@ -3266,107 +2447,16 @@ private theorem eval_app_singleP
         evalOrigin_refines_of_hasFree hallow hfreeA
       have hheadEv : ∀ Δ', Derives W Δ' (.eval σ first_f (.neutral (.const n (ls.map (·.under σ)) cls) [])) :=
         fun _ => .const hndF hls hfit rfl
-      have hneutOne : ∀ {s : Slice nbe.V} {v2 : nbe.V} {self3 : nbe.Engine}, s.val = [val] →
-          NeutralApplication W (.const n (ls.map (·.under σ)) cls) [] aVal →
-          nbe.Engine.neutral_apply_head self2 (.Const n levels cls) s = ok (v2, self3) →
-          EvalResult W G Δ en self3 env1 e σ (.Ok v2) := eval_app_neutral_one (ls := ls)
+      refine withLift (bind_eq_ok h) ?_
+      intro s hs h
+      refine withPairLift (bind_eq_ok h) ?_
+      intro v2 self3 hnah h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      have hsVal : s.val = [val] := by
+        simp only [lift] at hs; rw [← Result.ok_injective hs]; simp [Array.to_slice, Array.make]
+      exact eval_app_neutral_one (ls := ls)
         hrep hbel hallow hpeel1 hp12 hheadEv (hp2.ext.lvls hlvls1) hfit hvalR hscVal huVal hevVal hrefA
-      have hnaGen : cls ≠ .Constructor → NeutralApplication W (.const n (ls.map (·.under σ)) cls) [] aVal :=
-        fun hne' => (fun _ _ _ hhd _ _ => by cases hhd; exact absurd rfl hne')
-      by_cases hctor : cls = .Constructor
-      · subst cls
-        dsimp only at h
-        refine withLift (bind_eq_ok h) ?_
-        intro b2 hb2 h
-        have hb2Iff := option_u32_eq_iff_a hb2
-        cases b2 with
-        | false =>
-          simp only [Bool.false_eq_true, ↓reduceIte] at h
-          refine withLift (bind_eq_ok h) ?_
-          intro s hs h
-          refine withPairLift (bind_eq_ok h) ?_
-          intro v2 self3 hnah h
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          have hsVal : s.val = [val] := by
-            simp only [lift] at hs; rw [← Result.ok_injective hs]; simp [Array.to_slice, Array.make]
-          have hcis : W.ClassIs n .Constructor := by
-            rcases hfit with heq | hne'
-            · exact ⟨heq.symm, fun h' => by cases h'⟩
-            · cases hne'
-          exact hneutOne hsVal (fun _ _ _ hhd _ _ => by cases hhd; exact hcis) hnah
-        | true =>
-          simp only [↓reduceIte] at h
-          have hns : W.known.nat_succ = some n := by
-            rw [← hp12.inv.world.known]; exact (hb2Iff.mp rfl).symm
-          refine withLift (bind_eq_ok h) ?_
-          intro v2 hv2 h
-          refine withLift (bind_eq_ok h) ?_
-          intro opt hopt h
-          cases opt with
-          | none =>
-            refine withLift (bind_eq_ok h) ?_
-            intro s hs h
-            refine withPairLift (bind_eq_ok h) ?_
-            intro v3 self3 hnah h
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            have hsVal : s.val = [val] := by
-              simp only [lift] at hs; rw [← Result.ok_injective hs]; simp [Array.to_slice, Array.make]
-            have hnotNat : ∀ k, aVal ≠ .nat k := view_nat_value_none_a hv2 hvalR hopt
-            exact hneutOne hsVal (fun _ _ k _ _ heq => absurd heq (hnotNat k)) hnah
-          | some num =>
-            refine withLift (bind_eq_ok h) ?_
-            intro bu hbu h
-            refine withLift (bind_eq_ok h) ?_
-            intro n1 hn1 h
-            refine withLift (bind_eq_ok h) ?_
-            intro _ _ h
-            split at h
-            rotate_left
-            · refine withLift (bind_eq_ok h) ?_
-              intro s hs h
-              refine withPairLift (bind_eq_ok h) ?_
-              intro v3 self3 hnah h
-              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-              have hsVal : s.val = [val] := by
-                simp only [lift] at hs; rw [← Result.ok_injective hs]; simp [Array.to_slice, Array.make]
-              have hcis : W.ClassIs n .Constructor := by
-                rcases hfit with heq | hne'
-                · exact ⟨heq.symm, fun h' => by cases h'⟩
-                · cases hne'
-              exact hneutOne hsVal (fun _ _ _ hhd _ _ => by cases hhd; exact hcis) hnah
-            refine withPairLift (bind_eq_ok h) ?_
-            intro v3 self3 hnat h
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            have haEq : aVal = .nat num.val := view_nat_value_spec hv2 hvalR hopt
-            have hbuEq : bu = ⟨1⟩ := by
-              rw [num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesOne.one_spec] at hbu
-              exact (Result.ok_injective hbu).symm
-            subst hbuEq
-            have hn1Eq : n1 = ⟨num.val + 1⟩ := by
-              rw [Shared0BigUint.Insts.CoreOpsArithAddBigUintBigUint.add_spec] at hn1
-              exact (Result.ok_injective hn1).symm
-            subst hn1Eq
-            obtain ⟨G3, hp3, hv3R, hGv3⟩ := Inv.of_nat hp2.inv hnat
-            refine eval_app_const_finish hrep hp12 hp3 hpeel1 hheadEv ⟨[aVal], .nat (num.val + 1), hv3R,
-              (fun _ _ => .nat), by rw [hGv3]; exact LocalOrigin.Refines.independent _, .cons ?_ .nil, ?_⟩
-            · have hevVal3 := Evidence.mono_locals hp3.ghost.locals hevVal
-              exact fun Δ' hcur hΔ' => hevVal3 Δ' hcur (hrefA Δ' hΔ')
-            · intro Δ' _ _
-              rw [haEq]
-              exact .applySpineCons (.succLit hns) .applySpineNil
-      · have h : (do
-          let s ← lift (Array.to_slice (Array.make 1#usize [val]))
-          let (v2, self3) ← nbe.Engine.neutral_apply_head self2 (.Const n levels cls) s
-          ok (core.result.Result.Ok v2, self3)) = ok (r, en') := by
-          cases cls <;> first | exact False.elim (hctor rfl) | exact h
-        refine withLift (bind_eq_ok h) ?_
-        intro s hs h
-        refine withPairLift (bind_eq_ok h) ?_
-        intro v2 self3 hnah h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-        have hsVal : s.val = [val] := by
-          simp only [lift] at hs; rw [← Result.ok_injective hs]; simp [Array.to_slice, Array.make]
-        exact hneutOne hsVal (hnaGen hctor) hnah
+        hsVal (const_neutral_app hfit aVal) hnah
     | false =>
       -- A general head: evaluate both sides and apply.
       rw [dite_eq_right Bool.false_ne_true] at h
@@ -3431,19 +2521,19 @@ private theorem eval_app_singleP
           (happEv Δ' hcur (hjoinRef Δ' hΔ'))
 
 private noncomputable def neutralTail (self1 : nbe.Engine) (env1 : nbe.EnvId) (args : Slice U32)
-    (n1 : U32) (levels : nbe.List) (cls : nbe.Class) :
-    MBody pureSignature (Fin 150) In Out (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
+    (hd : nbe.Head) :
+    MBody pureSignature _ In Out (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
   if _ : args.len ≤ 4#usize then
-    MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop2.index
-      (self1, env1, args, n1, levels, cls, args.len, Array.repeat 4#usize nbe.UNUSED, 0#usize)
+    MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop0.index
+      (self1, env1, args, hd, args.len, Array.repeat 4#usize nbe.UNUSED, 0#usize)
   else if _ : args.len ≤ nbe.SPINE then
-    MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.index
-      (self1, env1, args, n1, levels, cls, args.len, Array.repeat 16#usize nbe.UNUSED, 0#usize)
-  else MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop4.index
-    (self1, env1, args, n1, levels, cls, args.len, alloc.vec.Vec.with_capacity nbe.V args.len)
+    MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop1.index
+      (self1, env1, args, hd, args.len, Array.repeat 16#usize nbe.UNUSED, 0#usize)
+  else MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop2.index
+    (self1, env1, args, hd, args.len, alloc.vec.Vec.with_capacity nbe.V args.len)
 
 omit hpre hEval hpacked hconst in
-include hL2 hL3 hL4 in
+include hL0 hL1 hL2 in
 private theorem neutral_spine_tailP
     {G Δ} {en self1 en' : nbe.Engine} {env1 : nbe.EnvId} {e head n1 : U32}
     {args : Slice U32} {levels : nbe.List} {cls : nbe.Class} {ls : List Lvl}
@@ -3455,8 +2545,8 @@ private theorem neutral_spine_tailP
     (hlvls1 : (EngineRd self1).LvlsReads levels (ls.map (·.under σ))) (hfit : W.ClassFits n1 cls)
     (hnaPos : ∀ x, (Slice.len args).val > 0 → NeutralApplication W (.const n1 (ls.map (·.under σ)) cls) [] x)
     {q5 rest : Cursor pureSignature} (hleg5 : AllReplies (LegalReply c o) q5)
-    (h : (neutralTail self1 env1 args n1 levels cls).evalWith cc
-      (neutralTail self1 env1 args n1 levels cls).entry q5 = ok ((r, en'), rest)) :
+    (h : (neutralTail self1 env1 args (.Const n1 levels cls)).evalWith cc
+      (neutralTail self1 env1 args (.Const n1 levels cls)).entry q5 = ok ((r, en'), rest)) :
     EvalResult W G Δ en en' env1 e σ r := by
   have hfreeArgs : ∀ a ∈ args.val.take (Slice.len args).val, HasFree W a → HasFree W e :=
     fun a ha => peelApps_hasFree_arg hpeel a (List.mem_of_mem_take ha)
@@ -3475,166 +2565,27 @@ private theorem neutral_spine_tailP
   by_cases h4 : Slice.len args <= 4#usize
   · replace h := (evalWith_dite_pos h4).symm.trans h
     have hle4 : (Slice.len args).val ≤ 4 := by simpa using h4
-    obtain ⟨G2, hp2, hres2⟩ := (hL2 q5 hleg5) (by change 0 + (Slice.len args).val ≤ 4; omega)
+    obtain ⟨G2, hp2, hres2⟩ := (hL0 q5 hleg5) (by change 0 + (Slice.len args).val ≤ 4; omega)
       (hpre56 _ (by simp)) (atCursor_of (MBody.evalWith_call_ok h))
     exact eval_app_const_spine (args := args) hrep hp1 hpeel hheadEv hp2 hres2
   · replace h := (evalWith_dite_neg h4).symm.trans h
     by_cases hleSp : Slice.len args <= nbe.SPINE
     · replace h := (evalWith_dite_pos hleSp).symm.trans h
       have hle16 : (Slice.len args).val ≤ 16 := by unfold nbe.SPINE at hleSp; exact hleSp
-      obtain ⟨G2, hp2, hres2⟩ := (hL3 q5 hleg5) (by change 0 + (Slice.len args).val ≤ 16; omega)
+      obtain ⟨G2, hp2, hres2⟩ := (hL1 q5 hleg5) (by change 0 + (Slice.len args).val ≤ 16; omega)
         (hpre56 _ (by simp)) (atCursor_of (MBody.evalWith_call_ok h))
       exact eval_app_const_spine (args := args) hrep hp1 hpeel hheadEv hp2 hres2
     · replace h := (evalWith_dite_neg hleSp).symm.trans h
-      obtain ⟨G2, hp2, hres2⟩ := (hL4 q5 hleg5) (hpre56 _ rfl) (atCursor_of (MBody.evalWith_call_ok h))
+      obtain ⟨G2, hp2, hres2⟩ := (hL2 q5 hleg5) (hpre56 _ rfl) (atCursor_of (MBody.evalWith_call_ok h))
       exact eval_app_const_spine (args := args) hrep hp1 hpeel hheadEv hp2 hres2
-
-private noncomputable def succSpine (en self1 : nbe.Engine) (env1 : nbe.EnvId)
-    (first_f first_a : U32) (fp : scope_backend.PackedNode) (head : U32)
-    (hp : scope_backend.PackedNode) (args : Slice U32) (n1 : U32) (levels : nbe.List)
-    (i1 : Usize) (i2 : U32) :
-    MBody pureSignature (Fin 150) In Out (Unit ⊕ core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
-  (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index (self1, env1, i2)).bind fun res =>
-    core.result.Result.rec (fun val =>
-      (MBody.lift res.2.view).bind fun v =>
-      (MBody.lift (v.nat_value val)).bind fun opt =>
-      (MBody.lift (core.option.Option.map
-        nbe.Engine.eval_app.closure.Insts.CoreOpsFunctionFnOnceTupleShared1BigUintBigUint opt ())).bind fun next =>
-      ((Option.rec
-        (MBody.lift (ok (Sum.inl res.2.config)))
-        (fun num =>
-          (MBody.lift (nbe.numeral_bytes num)).bind fun i3 =>
-          if _h : i3 ≤ res.2.config.nat_max_size then
-            (MBody.lift (res.2.nat num)).bind fun f =>
-            (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop0.index
-              (f.2, env1, first_f, first_a, fp, fp.a, fp.b, head, hp, args, n1, levels,
-                nbe.Class.Constructor, n1, nbe.Class.Constructor, i1, val, f.1, nbe.Class.Constructor,
-                scope_backend.PackedKind.Const, scope_backend.PackedKind.App, i2, en.env, en.context,
-                self1.packed, self1.extra, self1.decl_meta, self1.env, self1.context,
-                res.2.packed, res.2.extra, res.2.decl_meta, res.2.env, res.2.context)).bind fun out =>
-            MBody.lift (ok (.inr out))
-          else MBody.lift (ok (Sum.inl res.2.config))) next :
-          MBody pureSignature (Fin 150) In Out (limits.Config ⊕ core.result.Result nbe.V nbe.Fail × nbe.Engine))).bind
-        fun s2 =>
-        Sum.rec
-          (fun c =>
-            (MBody.lift (lift (i1.wrapping_add 1#usize))).bind fun i3 =>
-            (MBody.lift (smallvec.SmallVec.with_capacity (ArrayT16.Insts.SmallvecArray nbe.V) i3)).bind fun vals =>
-            (MBody.lift (smallvec.SmallVec.push (ArrayT16.Insts.SmallvecArray nbe.V) vals val)).bind fun vals1 =>
-            (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop1.index
-              ({ res.2 with config := c }, env1, first_f, first_a, fp, fp.a, fp.b, head, hp, args, n1, levels,
-                nbe.Class.Constructor, n1, nbe.Class.Constructor, i1, val, vals1, nbe.Class.Constructor,
-                scope_backend.PackedKind.Const, scope_backend.PackedKind.App, i2, en.env, en.context,
-                self1.packed, self1.extra, self1.decl_meta, self1.env, self1.context,
-                res.2.packed, res.2.extra, res.2.decl_meta, res.2.env, res.2.context)).bind fun out =>
-            MBody.lift (ok (.inr out)))
-          (fun t => MBody.lift (ok (.inr t))) s2)
-      (fun err => MBody.lift (ok (.inr (.Err err, res.2)))) res.1
-
-omit hpacked hconst in
-include hL0 hL1 in
-private theorem succ_spineP
-    {G Δ} {en self1 : nbe.Engine} {env1 : nbe.EnvId} {first_f first_a head e n1 i2 : U32}
-    {fp hp : scope_backend.PackedNode} {args : Slice U32} {levels : nbe.List} {ls : List Lvl}
-    {σ : CEnv} {i1 : Usize} {q4 q6 : Cursor pureSignature} {s3}
-    (hrep : EnvRep (EngineRd en) env1 σ) (hbel : σ.Below en.d.val)
-    (hallow : (G.handles.env env1).Allows Δ) (hpeel : PeelApps W e head args.val)
-    (hp1 : EnginePost W G Δ en self1 G)
-    (hheadEv : ∀ Δ', Derives W Δ' (.eval σ head (.neutral (.const n1 (ls.map (·.under σ)) .Constructor) [])))
-    (hlvls1 : (EngineRd self1).LvlsReads levels (ls.map (·.under σ))) (hfit : W.ClassFits n1 .Constructor)
-    (hns : W.known.nat_succ = some n1) (hi1Val : i1.val + 1 = (Slice.len args).val)
-    (hgetArg : args.val[i1.val]? = some i2) (hleg4 : AllReplies (LegalReply c o) q4)
-    (hs3 : (succSpine en self1 env1 first_f first_a fp head hp args n1 levels i1 i2).evalWith cc
-      (succSpine en self1 env1 first_f first_a fp head hp args n1 levels i1 i2).entry q4 = ok (s3, q6)) :
-    ∃ r en', s3 = .inr (r, en') ∧ EvalResult W G Δ en en' env1 e σ r := by
-  unfold succSpine at hs3
-  have hi2Mem : i2 ∈ args.val := List.mem_of_getElem? hgetArg
-  refine withPairRun (bind_call_ok hs3) ?_
-  intro r0 self2 q7 hev0T hs3
-  have hleg7 : AllReplies (LegalReply c o) q7 := by
-    obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hev0T; exact allReplies_suffix hleg4
-  obtain ⟨G2, hp2, hev0Out⟩ := (hEval q4 hleg4) hp1.inv (hrep.mono hp1.ext) (hp1.sameD.symm ▸ hbel) hallow
-    (atCursor_of hev0T)
-  have hp12 := hp1.trans hp2
-  cases r0 with
-  | Err e0 =>
-    dsimp only at hs3
-    obtain ⟨hs3, -⟩ := MBody.evalWith_lift_ok hs3
-    cases Result.ok_injective hs3
-    refine ⟨_, _, rfl, ?_⟩
-    exact ⟨G2, hp12, (by receipt)⟩
-  | Ok val =>
-    dsimp only at hs3
-    obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hev0Out
-    rw [evalOrigin_eq_of_envOrigin (hp12.ghost.envOrigin hrep)] at huVal hevVal
-    refine withLift (bind_lift_ok hs3) ?_
-    intro v2 hv2 hs3
-    refine withLift (bind_lift_ok hs3) ?_
-    intro opt hopt hs3
-    refine withLift (bind_lift_ok hs3) ?_
-    intro next_num hmap hs3
-    have hrefI2 : (evalOrigin W Δ G.handles env1 i2).Refines (evalOrigin W Δ G.handles env1 e) :=
-      evalOrigin_refines_of_hasFree hallow (peelApps_hasFree_arg hpeel i2 hi2Mem)
-    obtain ⟨s5, q9, h5a, hk⟩ := MBody.evalWith_bind_ok hs3
-    have hcollect : s5 = .inl self2.config → q9 = q7 → ∃ r en', s3 = .inr (r, en') ∧ EvalResult W G Δ en en' env1 e σ r := by
-      intro h5 hq9
-      subst h5 hq9
-      refine withLift (bind_lift_ok hk) ?_
-      intro i3 _ hs3
-      refine withLift (bind_lift_ok hs3) ?_
-      intro vals0 hwc hs3
-      refine withLift (bind_lift_ok hs3) ?_
-      intro vals1 hpush hs3
-      refine withPairRun (bind_call_ok hs3) ?_
-      intro r1 e1 q8 hcallT hs3
-      have hcall := atCursor_of hcallT
-      obtain ⟨hs3, -⟩ := MBody.evalWith_lift_ok hs3
-      cases Result.ok_injective hs3
-      refine ⟨_, _, rfl, ?_⟩
-      have hvals1 : vals1.data.val = [val] := by
-        rw [smallvec_push_val_a hpush, smallvec_with_capacity_val hwc]; rfl
-      exact spine_succ_neutral (args := args) hrep hbel hallow hpeel hp1 hp2 hheadEv
-        hi1Val hgetArg hevVal hrefI2 hlvls1 hfit hvalR hscVal huVal hvals1 (fun pre => (hL0 _ hleg7) pre hcall)
-    cases opt with
-    | none =>
-      have hmapN : next_num = none := by
-        unfold core.option.Option.map at hmap; exact (Result.ok_injective hmap).symm
-      subst hmapN
-      obtain ⟨h5v, h5q⟩ := MBody.evalWith_lift_ok h5a
-      exact hcollect (Result.ok_injective h5v).symm h5q
-    | some num =>
-      have haEq : aVal = .nat num.val := view_nat_value_spec hv2 hvalR hopt
-      have hmapS := eval_app_map_succ hmap
-      subst hmapS
-      dsimp only at h5a
-      refine withLift (bind_lift_ok h5a) ?_
-      intro i3 _ h5a
-      by_cases hfits : i3 ≤ self2.config.nat_max_size
-      swap
-      · rw [evalWith_dite_neg hfits] at h5a
-        obtain ⟨h5v, h5q⟩ := MBody.evalWith_lift_ok h5a
-        exact hcollect (Result.ok_injective h5v).symm h5q
-      rw [evalWith_dite_pos hfits] at h5a
-      refine withPairLift (bind_lift_ok h5a) ?_
-      intro f1 self3 hnat h5a
-      refine withPairRun (bind_call_ok h5a) ?_
-      intro r1 e1 q8 hcallT h5a
-      have hcall := atCursor_of hcallT
-      obtain ⟨h5v, -⟩ := MBody.evalWith_lift_ok h5a
-      cases Result.ok_injective h5v
-      obtain ⟨hs3, -⟩ := MBody.evalWith_lift_ok hk
-      cases Result.ok_injective hs3
-      refine ⟨_, _, rfl, ?_⟩
-      exact spine_succ_literal (args := args) hrep hbel hallow hpeel hp1 hp2 hheadEv
-        hi1Val hgetArg hevVal hrefI2 hns haEq hnat (fun hi hr hb ha hle hf hv hs hu => (hL1 q7 hleg7) hi hr hb ha hle hf hv hs hu hcall)
 
 private noncomputable def generalSpine (en : nbe.Engine) (env1 : nbe.EnvId)
     (first_f first_a : U32) (fp : scope_backend.PackedNode) (head : U32)
     (hp : scope_backend.PackedNode) (args : Slice U32) :
-    MBody pureSignature (Fin 150) In Out (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
+    MBody pureSignature _ In Out (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
   (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index (en, env1, head)).bind fun res =>
     core.result.Result.rec (fun val =>
-      (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5.index
+      (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.index
         (res.2, env1, first_f, first_a, fp, fp.a, fp.b, head, hp, args, val, args.len,
           scope_backend.PackedKind.Const, scope_backend.PackedKind.App, en.env, en.context)).bind fun out =>
         MBody.lift (match out with
@@ -3643,7 +2594,7 @@ private noncomputable def generalSpine (en : nbe.Engine) (env1 : nbe.EnvId)
       (fun err => MBody.lift (ok (.Err err, res.2))) res.1
 
 omit hpacked hconst in
-include hL5 in
+include hL3 in
 private theorem general_spineP
     {G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {first_f first_a head e : U32}
     {fp hp : scope_backend.PackedNode} {args : Slice U32}
@@ -3681,7 +2632,7 @@ private theorem general_spineP
   rw [evalOrigin_eq_of_envOrigin henv1Orig] at huF hevF
   have hevOrig1 : evalOrigin W Δ G1.handles env1 e = evalOrigin W Δ G.handles env1 e := by
     unfold evalOrigin; rw [henv1Orig]
-  have hrec := (hL5 q4 hleg4) hp1.inv (hrep.mono hp1.ext) (hp1.sameD.symm ▸ hbel)
+  have hrec := (hL3 q4 hleg4) hp1.inv (hrep.mono hp1.ext) (hp1.sameD.symm ▸ hbel)
     (henv1Orig.symm ▸ hallow) (Nat.le_refl _) hfreeArgs hvalR hscF
     (hevOrig1.symm ▸ huF.trans hrefHead) hs1
   have hfinish := eval_app_general_finish (en' := en') (args := args) hrep hp1 hpeel hevF hrefHead
@@ -3693,7 +2644,7 @@ private theorem general_spineP
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact hfinish (.Ok p.1) (hrec.2 p.1 p.2 rfl)
 
-include hL0 hL1 hL2 hL3 hL4 hL5 hpeel in
+include hL0 hL1 hL2 hL3 hpeel in
 private theorem eval_app_spineP
     {G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e first_f first_a : U32}
     {σ : CEnv} {r : core.result.Result nbe.V nbe.Fail}
@@ -3719,7 +2670,6 @@ private theorem eval_app_spineP
   subst hpkEq
   refine withLift (bind_lift_ok h) ?_
   intro b hb h
-  have hoAllow : (evalOrigin W Δ G.handles env1 e).Allows Δ := evalOrigin_allows_of_env hallow
   cases b with
   | true => exact (packedKind_ne_true_ea hb (ha.kind hvw hfp)).elim
   | false =>
@@ -3770,7 +2720,7 @@ private theorem eval_app_spineP
     | false =>
       -- A general head: evaluate it and run the outer loop.
       replace h := (evalWith_dite_neg Bool.false_ne_true).symm.trans h
-      exact general_spineP hpre hEval hL5 (first_f := first_f) (first_a := first_a)
+      exact general_spineP hpre hEval hL3 (first_f := first_f) (first_a := first_a)
         (fp := fp) (hp := hp) (args := args) hinv hrep hbel hallow hpeel hleg3 h
     | true =>
       replace h := (evalWith_dite_pos (p := (true = true)) rfl).symm.trans h
@@ -3782,71 +2732,10 @@ private theorem eval_app_spineP
         obtain ⟨u, rfl⟩ := body_prefix _ _ hchT; exact allReplies_suffix hleg3
       obtain ⟨n1, us, ls, levels, cls, hndHead, hls, rfl, hp1, hlvls1, hfit⟩ :=
         eval_const_head_spec hinv hrep hvw hheadP hkC hch
-      refine withLift (bind_lift_ok h) ?_
-      intro b2 hb2c h
-      refine withRun (MBody.evalWith_bind_ok h) ?_
-      intro s2 q5 hs2 h
-      have hleg5 : AllReplies (LegalReply c o) q5 := by
-        obtain ⟨u, rfl⟩ := member_prefix hpre _ _ hs2; exact allReplies_suffix hleg4
       have hheadEv : ∀ Δ', Derives W Δ' (.eval σ head (.neutral (.const n1 (ls.map (·.under σ)) cls) [])) :=
         fun _ => .const hndHead hls hfit rfl
-      have hneutTail : s2 = .inl self1 →
-          (∀ x, (Slice.len args).val > 0 → NeutralApplication W (.const n1 (ls.map (·.under σ)) cls) [] x) →
-          EvalResult W G Δ en en' env1 e σ r := by
-        intro hs2Eq hnaPos
-        subst hs2Eq
-        exact neutral_spine_tailP hL2 hL3 hL4 (args := args) hrep hbel hallow hpeel hp1 hheadEv
-          hlvls1 hfit hnaPos hleg5 h
-      by_cases hctor : cls = .Constructor
-      · subst cls
-        have hb2T : b2 = true := by
-          unfold nbe.Class.Insts.CoreCmpPartialEqClass.eq nbe.Class.read_discriminant at hb2c
-          cases Result.ok_injective hb2c; simp
-        subst hb2T
-        replace hs2 := (evalWith_dite_pos (p := (true = true)) rfl).symm.trans hs2
-        refine withLift (bind_lift_ok hs2) ?_
-        intro b3 hb3 hs2
-        have hb3Iff := option_u32_eq_iff_a hb3
-        refine withRun (MBody.evalWith_bind_ok hs2) ?_
-        intro s3 q6 hs3 hs2
-        obtain ⟨hs2, -⟩ := MBody.evalWith_lift_ok hs2
-        cases b3 with
-        | false =>
-          replace hs3 := (evalWith_dite_neg Bool.false_ne_true).symm.trans hs3
-          obtain ⟨hs3, -⟩ := MBody.evalWith_lift_ok hs3
-          cases Result.ok_injective hs3
-          exact hneutTail (Result.ok_injective hs2).symm (fun x _ => constructor_neutral hfit x)
-        | true =>
-          replace hs3 := (evalWith_dite_pos (p := (true = true)) rfl).symm.trans hs3
-          have hns : W.known.nat_succ = some n1 := by
-            rw [← hp1.inv.world.known]; exact (hb3Iff.mp rfl).symm
-          by_cases hgt : Slice.len args > 0#usize
-          swap
-          · replace hs3 := (evalWith_dite_neg hgt).symm.trans hs3
-            obtain ⟨hs3, -⟩ := MBody.evalWith_lift_ok hs3
-            cases Result.ok_injective hs3
-            exact hneutTail (Result.ok_injective hs2).symm (fun _ hpos => by
-              have : ¬ (0 < (Slice.len args).val) := hgt; omega)
-          replace hs3 := (evalWith_dite_pos hgt).symm.trans hs3
-          refine withLift (bind_lift_ok hs3) ?_
-          intro i1 hi1 hs3
-          refine withLift (bind_lift_ok hs3) ?_
-          intro i2 hi2 hs3
-          have hi1Val : i1.val + 1 = (Slice.len args).val := usize_sub_one_val hi1 hgt
-          have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq hi2
-          obtain ⟨r1, e1, rfl, result⟩ := succ_spineP hpre hEval hL0 hL1
-            (first_f := first_f) (first_a := first_a) (fp := fp) (hp := hp) (args := args)
-            hrep hbel hallow hpeel hp1 hheadEv hlvls1 hfit hns hi1Val hgetArg hleg4 hs3
-          cases Result.ok_injective hs2
-          obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
-          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-          exact result
-      · have hb2F := non_constructor_eq hctor hb2c
-        subst hb2F
-        replace hs2 := (evalWith_dite_neg Bool.false_ne_true).symm.trans hs2
-        obtain ⟨hs2, -⟩ := MBody.evalWith_lift_ok hs2
-        exact hneutTail (Result.ok_injective hs2).symm (fun x _ => non_constructor_neutral hctor x)
-
+      exact neutral_spine_tailP hL0 hL1 hL2 (args := args) hrep hbel hallow hpeel hp1 hheadEv
+        hlvls1 hfit (fun x _ => const_neutral_app hfit x) hleg4 h
 
 end
 
@@ -3857,17 +2746,13 @@ theorem eval_app_stepP {W : World} {c : PureClosures} {o : Option InputId} {cc :
     (hApply : ∀ q, AllReplies (LegalReply c o) q →
       ApplySpec W (fun x1 x2 x3 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.apply.index) q (x1, x2, x3)))
     (hL0 : ∀ q, AllReplies (LegalReply c o) q →
-      EvalAppLoop1Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop1.index) q (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, x30, x31, x32, x33, x34)))
+      EvalAppLoop0Spec W (fun x1 x2 x3 x4 x5 x6 x7 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop0.index) q (x1, x2, x3, x4, x5, x6, x7)))
     (hL1 : ∀ q, AllReplies (LegalReply c o) q →
-      EvalAppLoop0Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop0.index) q (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, x30, x31, x32, x33, x34)))
+      EvalAppLoop1Spec W (fun x1 x2 x3 x4 x5 x6 x7 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop1.index) q (x1, x2, x3, x4, x5, x6, x7)))
     (hL2 : ∀ q, AllReplies (LegalReply c o) q →
-      EvalAppLoop2Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop2.index) q (x1, x2, x3, x4, x5, x6, x7, x8, x9)))
+      EvalAppLoop2Spec W (fun x1 x2 x3 x4 x5 x6 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop2.index) q (x1, x2, x3, x4, x5, x6)))
     (hL3 : ∀ q, AllReplies (LegalReply c o) q →
-      EvalAppLoop3Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.index) q (x1, x2, x3, x4, x5, x6, x7, x8, x9)))
-    (hL4 : ∀ q, AllReplies (LegalReply c o) q →
-      EvalAppLoop4Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop4.index) q (x1, x2, x3, x4, x5, x6, x7, x8)))
-    (hL5 : ∀ q, AllReplies (LegalReply c o) q →
-      EvalAppLoop5Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5.index) q (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16)))
+      EvalAppLoop3Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.index) q (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16)))
     (hpacked : ∀ {G Δ} {en : nbe.Engine} {v : nbe.View} {e : U32} {q q' : Cursor pureSignature}
       {fp : scope_backend.PackedNode}, Inv W G Δ en → en.view = ok v →
       (Leap.Host.Twin.Body.Kernel.nbe.View.impl.packed v e).eval
@@ -3888,7 +2773,7 @@ theorem eval_app_stepP {W : World} {c : PureClosures} {o : Option InputId} {cc :
         atCursor (fun x => (evalAppMember x).evalWith cc (evalAppMember x).entry) q (en, env1, ff, fa)) := by
   intro q hleg G Δ en en' env1 e first_f first_a σ r hinv hrep hbel hallow hne h0
   by_cases ha : appHead en first_f
-  · exact eval_app_spineP hpre hEval hL0 hL1 hL2 hL3 hL4 hL5 hpacked hconst hpeel
+  · exact eval_app_spineP hpre hEval hL0 hL1 hL2 hL3 hpacked hconst hpeel
       hinv hrep hbel hallow hne ha hleg h0
   · exact eval_app_singleP hpre hEval hApply hpacked hconst hinv hrep hbel hallow hne ha hleg h0
 
@@ -4180,6 +3065,67 @@ theorem eval_lam_args_stepP {W : World} {cl : PureClosures} {own : Option InputI
     hoAllow huA huL (fun u hu => by rw [htake1] at hu; simp at hu; subst hu; exact huFirst)
     hfreeArgs hfreeBody (atCursor_of (MBody.evalWith_call_ok h))
 
+private noncomputable abbrev evalAppLoop0Member :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop0.member
+
+theorem eval_app_loop0_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
+    (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
+    (hEval : ∀ q, AllReplies (LegalReply cl own) q →
+      EvalFnSpec W (fun en env e =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index) q (en, env, e)))
+    (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
+      EvalAppLoop0Spec W (fun x1 x2 x3 x4 x5 x6 x7 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop0.index) q
+          (x1, x2, x3, x4, x5, x6, x7))) :
+    ∀ q, AllReplies (LegalReply cl own) q →
+      EvalAppLoop0Spec W (fun x1 x2 x3 x4 x5 x6 x7 =>
+        atCursor (fun arg => (evalAppLoop0Member arg).evalWith cc (evalAppLoop0Member arg).entry) q
+          (x1, x2, x3, x4, x5, x6, x7)) := by
+  intro q hleg G Δ en en' env1 e args hd i vals k σ ch base bvs preVals r hki hpreN h0
+  obtain ⟨rest, h⟩ := of_atCursor h0
+  dsimp only [evalAppLoop0Member] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop0.member.eq_body] at h
+  dsimp only at h
+  by_cases hgt : i > 0#usize
+  · rw [evalWith_dite_pos (p := (i > 0#usize)) hgt] at h
+    obtain ⟨i2, hi2, h⟩ := bind_lift_ok h
+    obtain ⟨i3, hi3, h⟩ := bind_lift_ok h
+    obtain ⟨⟨r0, self1⟩, q1, hev, h⟩ := bind_call_ok h
+    have hq1 : AllReplies (LegalReply cl own) q1 := by
+      obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hev; exact allReplies_suffix hleg
+    have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
+    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
+    have hi3Mem : i3 ∈ args.val.take i.val := by
+      rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
+    obtain ⟨G1, hp1, hevOut⟩ := hEval q hleg hpreN.1 hpreN.2.1 hpreN.2.2.1 hpreN.2.2.2.1 (atCursor_of hev)
+    cases r0 with
+    | Err e0 =>
+      obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+      exact ⟨G1, hp1, (by receipt)⟩
+    | Ok val =>
+      obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
+      rw [evalOrigin_eq_of_envOrigin (hp1.ghost.envOrigin hpreN.2.1)] at huVal hevVal
+      obtain ⟨a, ha, h⟩ := bind_lift_ok h
+      obtain ⟨k1, hk1, h⟩ := bind_lift_ok h
+      have hkLt : k.val < 4 := by omega
+      have hk1Val : k1.val = k.val + 1 := by
+        rw [← Result.ok_injective hk1]
+        exact Leap.Refinement.Models.usize_wrapping_succ_val k hkLt (by scalar_tac)
+      have htake : a.val.take k1.val = vals.val.take k.val ++ [val] := by
+        rw [hk1Val]; exact array_update_take_a (by simp; omega) ha
+      have hpre1 := htake ▸ evalAppNeutralPre_push hi2Val hgetArg hpreN hp1 hvalR hscVal huVal
+      exact evalAppNeutralPost_step hpreN.2.1 hpreN.2.2.2.1 hi2Val hgetArg
+        (hpreN.2.2.2.2.2.1 i3 hi3Mem) hp1 hevVal
+        (hLoop q1 hq1 (by omega) hpre1 (atCursor_of (MBody.evalWith_call_ok h)))
+  · rw [evalWith_dite_neg (p := (i > 0#usize)) hgt] at h
+    obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
+    obtain ⟨s3, hs3, h'⟩ := bind_eq_ok h'
+    obtain ⟨⟨v1, self1⟩, hnas, h'⟩ := bind_eq_ok h'
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+    have hs3Val : s3.val = vals.val.take k.val := array_index_range_to_val hs3
+    exact eval_app_neutral_finish hgt (hs3Val.symm ▸ hpreN) (neutral_apply_head_slice hnas)
+
 private noncomputable abbrev evalAppLoop1Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop1.member
 
@@ -4189,14 +3135,14 @@ theorem eval_app_loop1_stepP {W : World} {cl : PureClosures} {own : Option Input
       EvalFnSpec W (fun en env e =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index) q (en, env, e)))
     (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop1Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 =>
+      EvalAppLoop1Spec W (fun x1 x2 x3 x4 x5 x6 x7 =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop1.index) q
-          (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, x30, x31, x32, x33, x34))) :
+          (x1, x2, x3, x4, x5, x6, x7))) :
     ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop1Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 =>
+      EvalAppLoop1Spec W (fun x1 x2 x3 x4 x5 x6 x7 =>
         atCursor (fun arg => (evalAppLoop1Member arg).evalWith cc (evalAppLoop1Member arg).entry) q
-          (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, x30, x31, x32, x33, x34)) := by
-  intro q hleg G Δ en en' env1 e first_f first_a fp f2 a2 head hp args n l cls n1 cls1 i a0 vals c0 pk pk1 i1 e1 c1 s0 s1 s2 e2 c2 s3 s4 s5 e3 c3 σ ch base bvs preVals r hpreN h0
+          (x1, x2, x3, x4, x5, x6, x7)) := by
+  intro q hleg G Δ en en' env1 e args hd i vals k σ ch base bvs preVals r hki hpreN h0
   obtain ⟨rest, h⟩ := of_atCursor h0
   dsimp only [evalAppLoop1Member] at h
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop1.member.eq_body] at h
@@ -4221,20 +3167,25 @@ theorem eval_app_loop1_stepP {W : World} {cl : PureClosures} {own : Option Input
     | Ok val =>
       obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
       rw [evalOrigin_eq_of_envOrigin (hp1.ghost.envOrigin hpreN.2.1)] at huVal hevVal
-      obtain ⟨vals1, hpush, h⟩ := bind_lift_ok h
-      have hvals1 : vals1.data.val = vals.data.val ++ [val] := smallvec_push_val_a hpush
-      have hpre1 := hvals1 ▸ evalAppNeutralPre_push hi2Val hgetArg hpreN hp1 hvalR hscVal huVal
+      obtain ⟨a, ha, h⟩ := bind_lift_ok h
+      obtain ⟨k1, hk1, h⟩ := bind_lift_ok h
+      have hkLt : k.val < 16 := by omega
+      have hk1Val : k1.val = k.val + 1 := by
+        rw [← Result.ok_injective hk1]
+        exact Leap.Refinement.Models.usize_wrapping_succ_val k hkLt (by scalar_tac)
+      have htake : a.val.take k1.val = vals.val.take k.val ++ [val] := by
+        rw [hk1Val]; exact array_update_take_a (by simp; omega) ha
+      have hpre1 := htake ▸ evalAppNeutralPre_push hi2Val hgetArg hpreN hp1 hvalR hscVal huVal
       exact evalAppNeutralPost_step hpreN.2.1 hpreN.2.2.2.1 hi2Val hgetArg
-        (hpreN.2.2.2.2.2.1 i3 hi3Mem) hp1 hevVal (hLoop q1 hq1 hpre1 (atCursor_of (MBody.evalWith_call_ok h)))
+        (hpreN.2.2.2.2.2.1 i3 hi3Mem) hp1 hevVal
+        (hLoop q1 hq1 (by omega) hpre1 (atCursor_of (MBody.evalWith_call_ok h)))
   · rw [evalWith_dite_neg (p := (i > 0#usize)) hgt] at h
     obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
-    obtain ⟨s5, hs5, h'⟩ := bind_eq_ok h'
-    obtain ⟨⟨v, self1⟩, hnas, h'⟩ := bind_eq_ok h'
+    obtain ⟨s3, hs3, h'⟩ := bind_eq_ok h'
+    obtain ⟨⟨v1, self1⟩, hnas, h'⟩ := bind_eq_ok h'
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-    have hs5Val : s5.val = vals.data.val := by
-      unfold smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref at hs5
-      cases Result.ok_injective hs5; rfl
-    exact eval_app_neutral_finish hgt (hs5Val.symm ▸ hpreN) (neutral_apply_head_slice hnas)
+    have hs3Val : s3.val = vals.val.take k.val := array_index_range_to_val hs3
+    exact eval_app_neutral_finish hgt (hs3Val.symm ▸ hpreN) (neutral_apply_head_slice hnas)
 
 private noncomputable abbrev evalAppLoop2Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop2.member
@@ -4245,14 +3196,14 @@ theorem eval_app_loop2_stepP {W : World} {cl : PureClosures} {own : Option Input
       EvalFnSpec W (fun en env e =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index) q (en, env, e)))
     (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop2Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 =>
+      EvalAppLoop2Spec W (fun x1 x2 x3 x4 x5 x6 =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop2.index) q
-          (x1, x2, x3, x4, x5, x6, x7, x8, x9))) :
+          (x1, x2, x3, x4, x5, x6))) :
     ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop2Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 =>
+      EvalAppLoop2Spec W (fun x1 x2 x3 x4 x5 x6 =>
         atCursor (fun arg => (evalAppLoop2Member arg).evalWith cc (evalAppLoop2Member arg).entry) q
-          (x1, x2, x3, x4, x5, x6, x7, x8, x9)) := by
-  intro q hleg G Δ en en' env1 e args n l cls i vals k σ ch base bvs preVals r hki hpreN h0
+          (x1, x2, x3, x4, x5, x6)) := by
+  intro q hleg G Δ en en' env1 e args hd i vals σ ch base bvs preVals r hpreN h0
   obtain ⟨rest, h⟩ := of_atCursor h0
   dsimp only [evalAppLoop2Member] at h
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop2.member.eq_body] at h
@@ -4277,6 +3228,60 @@ theorem eval_app_loop2_stepP {W : World} {cl : PureClosures} {own : Option Input
     | Ok val =>
       obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
       rw [evalOrigin_eq_of_envOrigin (hp1.ghost.envOrigin hpreN.2.1)] at huVal hevVal
+      obtain ⟨vals1, hpush, h⟩ := bind_lift_ok h
+      have hvals1 : vals1.val = vals.val ++ [val] := vec_push_eq hpush
+      have hpre1 := hvals1 ▸ evalAppNeutralPre_push hi2Val hgetArg hpreN hp1 hvalR hscVal huVal
+      exact evalAppNeutralPost_step hpreN.2.1 hpreN.2.2.2.1 hi2Val hgetArg
+        (hpreN.2.2.2.2.2.1 i3 hi3Mem) hp1 hevVal
+        (hLoop q1 hq1 hpre1 (atCursor_of (MBody.evalWith_call_ok h)))
+  · rw [evalWith_dite_neg (p := (i > 0#usize)) hgt] at h
+    obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
+    obtain ⟨⟨v, self1⟩, hnas, h'⟩ := bind_eq_ok h'
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+    have hs3Val : (alloc.vec.Vec.deref vals).val = vals.val := by simp [alloc.vec.Vec.deref]
+    exact eval_app_neutral_finish hgt (hs3Val.symm ▸ hpreN) (neutral_apply_head_slice hnas)
+
+private noncomputable abbrev evalAppLoop3Loop0Member :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3_loop0.member
+
+theorem eval_app_loop3_loop0_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
+    (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
+    (hEval : ∀ q, AllReplies (LegalReply cl own) q →
+      EvalFnSpec W (fun en env e =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index) q (en, env, e)))
+    (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
+      EvalAppLoop3Inner0Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3_loop0.index) q
+          (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28))) :
+    ∀ q, AllReplies (LegalReply cl own) q →
+      EvalAppLoop3Inner0Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 =>
+        atCursor (fun arg => (evalAppLoop3Loop0Member arg).evalWith cc (evalAppLoop3Loop0Member arg).entry) q
+          (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28)) := by
+  intro q hleg G Δ en en' env1 e first_f first_a fp f2 a2 head hp args f i h0 sp0 h1 sp1 vals k pk pk1 v0 e1 c1 s0 s1 s2 e2 c2 σ ch base bvs preVals r hki hpreN hcall0
+  obtain ⟨rest, h⟩ := of_atCursor hcall0
+  dsimp only [evalAppLoop3Loop0Member] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3_loop0.member.eq_body] at h
+  dsimp only at h
+  by_cases hgt : i > 0#usize
+  · rw [evalWith_dite_pos (p := (i > 0#usize)) hgt] at h
+    obtain ⟨i2, hi2, h⟩ := bind_lift_ok h
+    obtain ⟨i3, hi3, h⟩ := bind_lift_ok h
+    obtain ⟨⟨r0, self1⟩, q1, hev, h⟩ := bind_call_ok h
+    have hq1 : AllReplies (LegalReply cl own) q1 := by
+      obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hev; exact allReplies_suffix hleg
+    have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
+    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
+    have hi3Mem : i3 ∈ args.val.take i.val := by
+      rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
+    obtain ⟨G1, hp1, hevOut⟩ := hEval q hleg hpreN.1 hpreN.2.1 hpreN.2.2.1 hpreN.2.2.2.1 (atCursor_of hev)
+    cases r0 with
+    | Err e0 =>
+      obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+      exact ⟨G1, hp1, (by receipt)⟩
+    | Ok val =>
+      obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
+      rw [evalOrigin_eq_of_envOrigin (hp1.ghost.envOrigin hpreN.2.1)] at huVal hevVal
       obtain ⟨a, ha, h⟩ := bind_lift_ok h
       obtain ⟨k1, hk1, h⟩ := bind_lift_ok h
       have hkLt : k.val < 4 := by omega
@@ -4295,488 +3300,138 @@ theorem eval_app_loop2_stepP {W : World} {cl : PureClosures} {own : Option Input
     obtain ⟨⟨v1, self1⟩, hnas, h'⟩ := bind_eq_ok h'
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
     have hs3Val : s3.val = vals.val.take k.val := array_index_range_to_val hs3
-    exact eval_app_neutral_finish hgt (hs3Val.symm ▸ hpreN) (neutral_apply_head_slice hnas)
+    exact eval_app_neutral_finish hgt (hs3Val.symm ▸ hpreN) (id hnas)
+
+private noncomputable abbrev evalAppLoop3Loop1Member :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3_loop1.member
+
+theorem eval_app_loop3_loop1_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
+    (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
+    (hEval : ∀ q, AllReplies (LegalReply cl own) q →
+      EvalFnSpec W (fun en env e =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index) q (en, env, e)))
+    (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
+      EvalAppLoop3Inner1Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3_loop1.index) q
+          (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29))) :
+    ∀ q, AllReplies (LegalReply cl own) q →
+      EvalAppLoop3Inner1Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 =>
+        atCursor (fun arg => (evalAppLoop3Loop1Member arg).evalWith cc (evalAppLoop3Loop1Member arg).entry) q
+          (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29)) := by
+  intro q hleg G Δ en en' env1 e first_f first_a fp f2 a2 head hp args f i h0 sp0 h1 sp1 vals k pk pk1 i1 v0 e1 c1 s0 s1 s2 e2 c2 σ ch base bvs preVals r hki hpreN hcall0
+  obtain ⟨rest, h⟩ := of_atCursor hcall0
+  dsimp only [evalAppLoop3Loop1Member] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3_loop1.member.eq_body] at h
+  dsimp only at h
+  by_cases hgt : i > 0#usize
+  · rw [evalWith_dite_pos (p := (i > 0#usize)) hgt] at h
+    obtain ⟨i2, hi2, h⟩ := bind_lift_ok h
+    obtain ⟨i3, hi3, h⟩ := bind_lift_ok h
+    obtain ⟨⟨r0, self1⟩, q1, hev, h⟩ := bind_call_ok h
+    have hq1 : AllReplies (LegalReply cl own) q1 := by
+      obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hev; exact allReplies_suffix hleg
+    have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
+    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
+    have hi3Mem : i3 ∈ args.val.take i.val := by
+      rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
+    obtain ⟨G1, hp1, hevOut⟩ := hEval q hleg hpreN.1 hpreN.2.1 hpreN.2.2.1 hpreN.2.2.2.1 (atCursor_of hev)
+    cases r0 with
+    | Err e0 =>
+      obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+      exact ⟨G1, hp1, (by receipt)⟩
+    | Ok val =>
+      obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
+      rw [evalOrigin_eq_of_envOrigin (hp1.ghost.envOrigin hpreN.2.1)] at huVal hevVal
+      obtain ⟨a, ha, h⟩ := bind_lift_ok h
+      obtain ⟨k1, hk1, h⟩ := bind_lift_ok h
+      have hkLt : k.val < 16 := by omega
+      have hk1Val : k1.val = k.val + 1 := by
+        rw [← Result.ok_injective hk1]
+        exact Leap.Refinement.Models.usize_wrapping_succ_val k hkLt (by scalar_tac)
+      have htake : a.val.take k1.val = vals.val.take k.val ++ [val] := by
+        rw [hk1Val]; exact array_update_take_a (by simp; omega) ha
+      have hpre1 := htake ▸ evalAppNeutralPre_push hi2Val hgetArg hpreN hp1 hvalR hscVal huVal
+      exact evalAppNeutralPost_step hpreN.2.1 hpreN.2.2.2.1 hi2Val hgetArg
+        (hpreN.2.2.2.2.2.1 i3 hi3Mem) hp1 hevVal
+        (hLoop q1 hq1 (by omega) hpre1 (atCursor_of (MBody.evalWith_call_ok h)))
+  · rw [evalWith_dite_neg (p := (i > 0#usize)) hgt] at h
+    obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
+    obtain ⟨s3, hs3, h'⟩ := bind_eq_ok h'
+    obtain ⟨⟨v1, self1⟩, hnas, h'⟩ := bind_eq_ok h'
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+    have hs3Val : s3.val = vals.val.take k.val := array_index_range_to_val hs3
+    exact eval_app_neutral_finish hgt (hs3Val.symm ▸ hpreN) (id hnas)
+
+private noncomputable abbrev evalAppLoop3Loop2Member :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3_loop2.member
+
+theorem eval_app_loop3_loop2_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
+    (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
+    (hEval : ∀ q, AllReplies (LegalReply cl own) q →
+      EvalFnSpec W (fun en env e =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index) q (en, env, e)))
+    (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
+      EvalAppLoop3Inner2Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3_loop2.index) q
+          (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27))) :
+    ∀ q, AllReplies (LegalReply cl own) q →
+      EvalAppLoop3Inner2Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 =>
+        atCursor (fun arg => (evalAppLoop3Loop2Member arg).evalWith cc (evalAppLoop3Loop2Member arg).entry) q
+          (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27)) := by
+  intro q hleg G Δ en en' env1 e first_f first_a fp f2 a2 head hp args f i h0 sp0 h1 sp1 vals pk pk1 i1 e1 c1 s0 s1 s2 e2 c2 σ ch base bvs preVals r hpreN hcall0
+  obtain ⟨rest, h⟩ := of_atCursor hcall0
+  dsimp only [evalAppLoop3Loop2Member] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3_loop2.member.eq_body] at h
+  dsimp only at h
+  by_cases hgt : i > 0#usize
+  · rw [evalWith_dite_pos (p := (i > 0#usize)) hgt] at h
+    obtain ⟨i2, hi2, h⟩ := bind_lift_ok h
+    obtain ⟨i3, hi3, h⟩ := bind_lift_ok h
+    obtain ⟨⟨r0, self1⟩, q1, hev, h⟩ := bind_call_ok h
+    have hq1 : AllReplies (LegalReply cl own) q1 := by
+      obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hev; exact allReplies_suffix hleg
+    have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
+    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
+    have hi3Mem : i3 ∈ args.val.take i.val := by
+      rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
+    obtain ⟨G1, hp1, hevOut⟩ := hEval q hleg hpreN.1 hpreN.2.1 hpreN.2.2.1 hpreN.2.2.2.1 (atCursor_of hev)
+    cases r0 with
+    | Err e0 =>
+      obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+      exact ⟨G1, hp1, (by receipt)⟩
+    | Ok val =>
+      obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
+      rw [evalOrigin_eq_of_envOrigin (hp1.ghost.envOrigin hpreN.2.1)] at huVal hevVal
+      obtain ⟨vals1, hpush, h⟩ := bind_lift_ok h
+      have hvals1 : vals1.val = vals.val ++ [val] := vec_push_eq hpush
+      have hpre1 := hvals1 ▸ evalAppNeutralPre_push hi2Val hgetArg hpreN hp1 hvalR hscVal huVal
+      exact evalAppNeutralPost_step hpreN.2.1 hpreN.2.2.2.1 hi2Val hgetArg
+        (hpreN.2.2.2.2.2.1 i3 hi3Mem) hp1 hevVal
+        (hLoop q1 hq1 hpre1 (atCursor_of (MBody.evalWith_call_ok h)))
+  · rw [evalWith_dite_neg (p := (i > 0#usize)) hgt] at h
+    obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
+    obtain ⟨⟨v, self1⟩, hnas, h'⟩ := bind_eq_ok h'
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+    have hs3Val : (alloc.vec.Vec.deref vals).val = vals.val := by simp [alloc.vec.Vec.deref]
+    exact eval_app_neutral_finish hgt (hs3Val.symm ▸ hpreN) (id hnas)
 
 private noncomputable abbrev evalAppLoop3Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.member
 
-theorem eval_app_loop3_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
-    (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
-    (hEval : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalFnSpec W (fun en env e =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index) q (en, env, e)))
-    (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop3Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.index) q
-          (x1, x2, x3, x4, x5, x6, x7, x8, x9))) :
-    ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop3Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 =>
-        atCursor (fun arg => (evalAppLoop3Member arg).evalWith cc (evalAppLoop3Member arg).entry) q
-          (x1, x2, x3, x4, x5, x6, x7, x8, x9)) := by
-  intro q hleg G Δ en en' env1 e args n l cls i vals k σ ch base bvs preVals r hki hpreN h0
-  obtain ⟨rest, h⟩ := of_atCursor h0
-  dsimp only [evalAppLoop3Member] at h
-  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.member.eq_body] at h
-  dsimp only at h
-  by_cases hgt : i > 0#usize
-  · rw [evalWith_dite_pos (p := (i > 0#usize)) hgt] at h
-    obtain ⟨i2, hi2, h⟩ := bind_lift_ok h
-    obtain ⟨i3, hi3, h⟩ := bind_lift_ok h
-    obtain ⟨⟨r0, self1⟩, q1, hev, h⟩ := bind_call_ok h
-    have hq1 : AllReplies (LegalReply cl own) q1 := by
-      obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hev; exact allReplies_suffix hleg
-    have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
-    have hi3Mem : i3 ∈ args.val.take i.val := by
-      rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
-    obtain ⟨G1, hp1, hevOut⟩ := hEval q hleg hpreN.1 hpreN.2.1 hpreN.2.2.1 hpreN.2.2.2.1 (atCursor_of hev)
-    cases r0 with
-    | Err e0 =>
-      obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-      exact ⟨G1, hp1, (by receipt)⟩
-    | Ok val =>
-      obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
-      rw [evalOrigin_eq_of_envOrigin (hp1.ghost.envOrigin hpreN.2.1)] at huVal hevVal
-      obtain ⟨a, ha, h⟩ := bind_lift_ok h
-      obtain ⟨k1, hk1, h⟩ := bind_lift_ok h
-      have hkLt : k.val < 16 := by omega
-      have hk1Val : k1.val = k.val + 1 := by
-        rw [← Result.ok_injective hk1]
-        exact Leap.Refinement.Models.usize_wrapping_succ_val k hkLt (by scalar_tac)
-      have htake : a.val.take k1.val = vals.val.take k.val ++ [val] := by
-        rw [hk1Val]; exact array_update_take_a (by simp; omega) ha
-      have hpre1 := htake ▸ evalAppNeutralPre_push hi2Val hgetArg hpreN hp1 hvalR hscVal huVal
-      exact evalAppNeutralPost_step hpreN.2.1 hpreN.2.2.2.1 hi2Val hgetArg
-        (hpreN.2.2.2.2.2.1 i3 hi3Mem) hp1 hevVal
-        (hLoop q1 hq1 (by omega) hpre1 (atCursor_of (MBody.evalWith_call_ok h)))
-  · rw [evalWith_dite_neg (p := (i > 0#usize)) hgt] at h
-    obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
-    obtain ⟨s3, hs3, h'⟩ := bind_eq_ok h'
-    obtain ⟨⟨v1, self1⟩, hnas, h'⟩ := bind_eq_ok h'
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-    have hs3Val : s3.val = vals.val.take k.val := array_index_range_to_val hs3
-    exact eval_app_neutral_finish hgt (hs3Val.symm ▸ hpreN) (neutral_apply_head_slice hnas)
-
-private noncomputable abbrev evalAppLoop4Member :=
-  Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop4.member
-
-theorem eval_app_loop4_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
-    (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
-    (hEval : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalFnSpec W (fun en env e =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index) q (en, env, e)))
-    (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop4Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop4.index) q
-          (x1, x2, x3, x4, x5, x6, x7, x8))) :
-    ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop4Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 =>
-        atCursor (fun arg => (evalAppLoop4Member arg).evalWith cc (evalAppLoop4Member arg).entry) q
-          (x1, x2, x3, x4, x5, x6, x7, x8)) := by
-  intro q hleg G Δ en en' env1 e args n l cls i vals σ ch base bvs preVals r hpreN h0
-  obtain ⟨rest, h⟩ := of_atCursor h0
-  dsimp only [evalAppLoop4Member] at h
-  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop4.member.eq_body] at h
-  dsimp only at h
-  by_cases hgt : i > 0#usize
-  · rw [evalWith_dite_pos (p := (i > 0#usize)) hgt] at h
-    obtain ⟨i2, hi2, h⟩ := bind_lift_ok h
-    obtain ⟨i3, hi3, h⟩ := bind_lift_ok h
-    obtain ⟨⟨r0, self1⟩, q1, hev, h⟩ := bind_call_ok h
-    have hq1 : AllReplies (LegalReply cl own) q1 := by
-      obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hev; exact allReplies_suffix hleg
-    have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
-    have hi3Mem : i3 ∈ args.val.take i.val := by
-      rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
-    obtain ⟨G1, hp1, hevOut⟩ := hEval q hleg hpreN.1 hpreN.2.1 hpreN.2.2.1 hpreN.2.2.2.1 (atCursor_of hev)
-    cases r0 with
-    | Err e0 =>
-      obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-      exact ⟨G1, hp1, (by receipt)⟩
-    | Ok val =>
-      obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
-      rw [evalOrigin_eq_of_envOrigin (hp1.ghost.envOrigin hpreN.2.1)] at huVal hevVal
-      obtain ⟨vals1, hpush, h⟩ := bind_lift_ok h
-      have hvals1 : vals1.val = vals.val ++ [val] := vec_push_eq hpush
-      have hpre1 := hvals1 ▸ evalAppNeutralPre_push hi2Val hgetArg hpreN hp1 hvalR hscVal huVal
-      exact evalAppNeutralPost_step hpreN.2.1 hpreN.2.2.2.1 hi2Val hgetArg
-        (hpreN.2.2.2.2.2.1 i3 hi3Mem) hp1 hevVal
-        (hLoop q1 hq1 hpre1 (atCursor_of (MBody.evalWith_call_ok h)))
-  · rw [evalWith_dite_neg (p := (i > 0#usize)) hgt] at h
-    obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
-    obtain ⟨⟨v, self1⟩, hnas, h'⟩ := bind_eq_ok h'
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-    have hs3Val : (alloc.vec.Vec.deref vals).val = vals.val := by simp [alloc.vec.Vec.deref]
-    exact eval_app_neutral_finish hgt (hs3Val.symm ▸ hpreN) (neutral_apply_head_slice hnas)
-
-private noncomputable abbrev evalAppLoop5Loop0Member :=
-  Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop0.member
-
-theorem eval_app_loop5_loop0_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
-    (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
-    (hEval : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalFnSpec W (fun en env e =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index) q (en, env, e)))
-    (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop5Inner0Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 x35 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop0.index) q
-          (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, x30, x31, x32, x33, x34, x35))) :
-    ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop5Inner0Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 x35 =>
-        atCursor (fun arg => (evalAppLoop5Loop0Member arg).evalWith cc (evalAppLoop5Loop0Member arg).entry) q
-          (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, x30, x31, x32, x33, x34, x35)) := by
-  intro q hleg G Δ en en' env1 e first_f first_a fp f2 a2 head hp args f i h0 sp0 n l sp1 n1 a0 vals pk pk1 i1 e1 c1 s0 s1 s2 e2 c2 s3 s4 s5 e3 c3 σ ch base bvs preVals r hpreN hcall0
-  obtain ⟨rest, h⟩ := of_atCursor hcall0
-  dsimp only [evalAppLoop5Loop0Member] at h
-  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop0.member.eq_body] at h
-  dsimp only at h
-  by_cases hgt : i > 0#usize
-  · rw [evalWith_dite_pos (p := (i > 0#usize)) hgt] at h
-    obtain ⟨i2, hi2, h⟩ := bind_lift_ok h
-    obtain ⟨i3, hi3, h⟩ := bind_lift_ok h
-    obtain ⟨⟨r0, self1⟩, q1, hev, h⟩ := bind_call_ok h
-    have hq1 : AllReplies (LegalReply cl own) q1 := by
-      obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hev; exact allReplies_suffix hleg
-    have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
-    have hi3Mem : i3 ∈ args.val.take i.val := by
-      rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
-    obtain ⟨G1, hp1, hevOut⟩ := hEval q hleg hpreN.1 hpreN.2.1 hpreN.2.2.1 hpreN.2.2.2.1 (atCursor_of hev)
-    cases r0 with
-    | Err e0 =>
-      obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-      exact ⟨G1, hp1, (by receipt)⟩
-    | Ok val =>
-      obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
-      rw [evalOrigin_eq_of_envOrigin (hp1.ghost.envOrigin hpreN.2.1)] at huVal hevVal
-      obtain ⟨vals1, hpush, h⟩ := bind_lift_ok h
-      have hvals1 : vals1.data.val = vals.data.val ++ [val] := smallvec_push_val_a hpush
-      have hpre1 := hvals1 ▸ evalAppNeutralPre_push hi2Val hgetArg hpreN hp1 hvalR hscVal huVal
-      exact evalAppNeutralPost_step hpreN.2.1 hpreN.2.2.2.1 hi2Val hgetArg
-        (hpreN.2.2.2.2.2.1 i3 hi3Mem) hp1 hevVal
-        (hLoop q1 hq1 hpre1 (atCursor_of (MBody.evalWith_call_ok h)))
-  · rw [evalWith_dite_neg (p := (i > 0#usize)) hgt] at h
-    obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
-    obtain ⟨s5, hs5, h'⟩ := bind_eq_ok h'
-    obtain ⟨⟨v, self1⟩, hnas, h'⟩ := bind_eq_ok h'
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-    have hs5Val : s5.val = vals.data.val := by
-      unfold smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref at hs5
-      cases Result.ok_injective hs5; rfl
-    exact eval_app_neutral_finish hgt (hs5Val.symm ▸ hpreN) (neutral_apply_head_slice hnas)
-
-private noncomputable abbrev evalAppLoop5Loop1Member :=
-  Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop1.member
-
-theorem eval_app_loop5_loop1_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
-    (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
-    (hEval : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalFnSpec W (fun en env e =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index) q (en, env, e)))
-    (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop5Inner1Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop1.index) q
-          (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28))) :
-    ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop5Inner1Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 =>
-        atCursor (fun arg => (evalAppLoop5Loop1Member arg).evalWith cc (evalAppLoop5Loop1Member arg).entry) q
-          (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28)) := by
-  intro q hleg G Δ en en' env1 e first_f first_a fp f2 a2 head hp args f i h0 sp0 h1 sp1 vals k pk pk1 v0 e1 c1 s0 s1 s2 e2 c2 σ ch base bvs preVals r hki hpreN hcall0
-  obtain ⟨rest, h⟩ := of_atCursor hcall0
-  dsimp only [evalAppLoop5Loop1Member] at h
-  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop1.member.eq_body] at h
-  dsimp only at h
-  by_cases hgt : i > 0#usize
-  · rw [evalWith_dite_pos (p := (i > 0#usize)) hgt] at h
-    obtain ⟨i2, hi2, h⟩ := bind_lift_ok h
-    obtain ⟨i3, hi3, h⟩ := bind_lift_ok h
-    obtain ⟨⟨r0, self1⟩, q1, hev, h⟩ := bind_call_ok h
-    have hq1 : AllReplies (LegalReply cl own) q1 := by
-      obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hev; exact allReplies_suffix hleg
-    have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
-    have hi3Mem : i3 ∈ args.val.take i.val := by
-      rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
-    obtain ⟨G1, hp1, hevOut⟩ := hEval q hleg hpreN.1 hpreN.2.1 hpreN.2.2.1 hpreN.2.2.2.1 (atCursor_of hev)
-    cases r0 with
-    | Err e0 =>
-      obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-      exact ⟨G1, hp1, (by receipt)⟩
-    | Ok val =>
-      obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
-      rw [evalOrigin_eq_of_envOrigin (hp1.ghost.envOrigin hpreN.2.1)] at huVal hevVal
-      obtain ⟨a, ha, h⟩ := bind_lift_ok h
-      obtain ⟨k1, hk1, h⟩ := bind_lift_ok h
-      have hkLt : k.val < 4 := by omega
-      have hk1Val : k1.val = k.val + 1 := by
-        rw [← Result.ok_injective hk1]
-        exact Leap.Refinement.Models.usize_wrapping_succ_val k hkLt (by scalar_tac)
-      have htake : a.val.take k1.val = vals.val.take k.val ++ [val] := by
-        rw [hk1Val]; exact array_update_take_a (by simp; omega) ha
-      have hpre1 := htake ▸ evalAppNeutralPre_push hi2Val hgetArg hpreN hp1 hvalR hscVal huVal
-      exact evalAppNeutralPost_step hpreN.2.1 hpreN.2.2.2.1 hi2Val hgetArg
-        (hpreN.2.2.2.2.2.1 i3 hi3Mem) hp1 hevVal
-        (hLoop q1 hq1 (by omega) hpre1 (atCursor_of (MBody.evalWith_call_ok h)))
-  · rw [evalWith_dite_neg (p := (i > 0#usize)) hgt] at h
-    obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
-    obtain ⟨s3, hs3, h'⟩ := bind_eq_ok h'
-    obtain ⟨⟨v1, self1⟩, hnas, h'⟩ := bind_eq_ok h'
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-    have hs3Val : s3.val = vals.val.take k.val := array_index_range_to_val hs3
-    exact eval_app_neutral_finish hgt (hs3Val.symm ▸ hpreN) (id hnas)
-
-private noncomputable abbrev evalAppLoop5Loop2Member :=
-  Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop2.member
-
-theorem eval_app_loop5_loop2_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
-    (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
-    (hEval : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalFnSpec W (fun en env e =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index) q (en, env, e)))
-    (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop5Inner2Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop2.index) q
-          (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29))) :
-    ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop5Inner2Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 =>
-        atCursor (fun arg => (evalAppLoop5Loop2Member arg).evalWith cc (evalAppLoop5Loop2Member arg).entry) q
-          (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29)) := by
-  intro q hleg G Δ en en' env1 e first_f first_a fp f2 a2 head hp args f i h0 sp0 h1 sp1 vals k pk pk1 i1 v0 e1 c1 s0 s1 s2 e2 c2 σ ch base bvs preVals r hki hpreN hcall0
-  obtain ⟨rest, h⟩ := of_atCursor hcall0
-  dsimp only [evalAppLoop5Loop2Member] at h
-  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop2.member.eq_body] at h
-  dsimp only at h
-  by_cases hgt : i > 0#usize
-  · rw [evalWith_dite_pos (p := (i > 0#usize)) hgt] at h
-    obtain ⟨i2, hi2, h⟩ := bind_lift_ok h
-    obtain ⟨i3, hi3, h⟩ := bind_lift_ok h
-    obtain ⟨⟨r0, self1⟩, q1, hev, h⟩ := bind_call_ok h
-    have hq1 : AllReplies (LegalReply cl own) q1 := by
-      obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hev; exact allReplies_suffix hleg
-    have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
-    have hi3Mem : i3 ∈ args.val.take i.val := by
-      rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
-    obtain ⟨G1, hp1, hevOut⟩ := hEval q hleg hpreN.1 hpreN.2.1 hpreN.2.2.1 hpreN.2.2.2.1 (atCursor_of hev)
-    cases r0 with
-    | Err e0 =>
-      obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-      exact ⟨G1, hp1, (by receipt)⟩
-    | Ok val =>
-      obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
-      rw [evalOrigin_eq_of_envOrigin (hp1.ghost.envOrigin hpreN.2.1)] at huVal hevVal
-      obtain ⟨a, ha, h⟩ := bind_lift_ok h
-      obtain ⟨k1, hk1, h⟩ := bind_lift_ok h
-      have hkLt : k.val < 16 := by omega
-      have hk1Val : k1.val = k.val + 1 := by
-        rw [← Result.ok_injective hk1]
-        exact Leap.Refinement.Models.usize_wrapping_succ_val k hkLt (by scalar_tac)
-      have htake : a.val.take k1.val = vals.val.take k.val ++ [val] := by
-        rw [hk1Val]; exact array_update_take_a (by simp; omega) ha
-      have hpre1 := htake ▸ evalAppNeutralPre_push hi2Val hgetArg hpreN hp1 hvalR hscVal huVal
-      exact evalAppNeutralPost_step hpreN.2.1 hpreN.2.2.2.1 hi2Val hgetArg
-        (hpreN.2.2.2.2.2.1 i3 hi3Mem) hp1 hevVal
-        (hLoop q1 hq1 (by omega) hpre1 (atCursor_of (MBody.evalWith_call_ok h)))
-  · rw [evalWith_dite_neg (p := (i > 0#usize)) hgt] at h
-    obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
-    obtain ⟨s3, hs3, h'⟩ := bind_eq_ok h'
-    obtain ⟨⟨v1, self1⟩, hnas, h'⟩ := bind_eq_ok h'
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-    have hs3Val : s3.val = vals.val.take k.val := array_index_range_to_val hs3
-    exact eval_app_neutral_finish hgt (hs3Val.symm ▸ hpreN) (id hnas)
-
-private noncomputable abbrev evalAppLoop5Loop3Member :=
-  Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop3.member
-
-theorem eval_app_loop5_loop3_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
-    (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
-    (hEval : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalFnSpec W (fun en env e =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index) q (en, env, e)))
-    (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop5Inner3Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop3.index) q
-          (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27))) :
-    ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop5Inner3Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 =>
-        atCursor (fun arg => (evalAppLoop5Loop3Member arg).evalWith cc (evalAppLoop5Loop3Member arg).entry) q
-          (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27)) := by
-  intro q hleg G Δ en en' env1 e first_f first_a fp f2 a2 head hp args f i h0 sp0 h1 sp1 vals pk pk1 i1 e1 c1 s0 s1 s2 e2 c2 σ ch base bvs preVals r hpreN hcall0
-  obtain ⟨rest, h⟩ := of_atCursor hcall0
-  dsimp only [evalAppLoop5Loop3Member] at h
-  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop3.member.eq_body] at h
-  dsimp only at h
-  by_cases hgt : i > 0#usize
-  · rw [evalWith_dite_pos (p := (i > 0#usize)) hgt] at h
-    obtain ⟨i2, hi2, h⟩ := bind_lift_ok h
-    obtain ⟨i3, hi3, h⟩ := bind_lift_ok h
-    obtain ⟨⟨r0, self1⟩, q1, hev, h⟩ := bind_call_ok h
-    have hq1 : AllReplies (LegalReply cl own) q1 := by
-      obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hev; exact allReplies_suffix hleg
-    have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
-    have hi3Mem : i3 ∈ args.val.take i.val := by
-      rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
-    obtain ⟨G1, hp1, hevOut⟩ := hEval q hleg hpreN.1 hpreN.2.1 hpreN.2.2.1 hpreN.2.2.2.1 (atCursor_of hev)
-    cases r0 with
-    | Err e0 =>
-      obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-      exact ⟨G1, hp1, (by receipt)⟩
-    | Ok val =>
-      obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
-      rw [evalOrigin_eq_of_envOrigin (hp1.ghost.envOrigin hpreN.2.1)] at huVal hevVal
-      obtain ⟨vals1, hpush, h⟩ := bind_lift_ok h
-      have hvals1 : vals1.val = vals.val ++ [val] := vec_push_eq hpush
-      have hpre1 := hvals1 ▸ evalAppNeutralPre_push hi2Val hgetArg hpreN hp1 hvalR hscVal huVal
-      exact evalAppNeutralPost_step hpreN.2.1 hpreN.2.2.2.1 hi2Val hgetArg
-        (hpreN.2.2.2.2.2.1 i3 hi3Mem) hp1 hevVal
-        (hLoop q1 hq1 hpre1 (atCursor_of (MBody.evalWith_call_ok h)))
-  · rw [evalWith_dite_neg (p := (i > 0#usize)) hgt] at h
-    obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
-    obtain ⟨⟨v, self1⟩, hnas, h'⟩ := bind_eq_ok h'
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-    have hs3Val : (alloc.vec.Vec.deref vals).val = vals.val := by simp [alloc.vec.Vec.deref]
-    exact eval_app_neutral_finish hgt (hs3Val.symm ▸ hpreN) (id hnas)
-
-private noncomputable abbrev evalAppLoop0Member :=
-  Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop0.member
-
-theorem eval_app_loop0_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
-    (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
-    (hEval : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalFnSpec W (fun en env e =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index) q (en, env, e)))
-    (hApply : ∀ q, AllReplies (LegalReply cl own) q →
-      ApplySpec W (fun en f arg =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.apply.index) q (en, f, arg)))
-    (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop0Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop0.index) q
-          (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, x30, x31, x32, x33, x34))) :
-    ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop0Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 =>
-        atCursor (fun arg => (evalAppLoop0Member arg).evalWith cc (evalAppLoop0Member arg).entry) q
-          (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, x30, x31, x32, x33, x34)) := by
-  intro q hleg G Δ en en' env1 e first_f first_a fp f2 a2 head hp args n l cls n1 cls1 i a0 f c0 pk pk1 i1 e1 c1 s0 s1 s2 e2 c2 s3 s4 s5 e3 c3
-    σ vf r hinv hrep hbel hallow hi hfreeArgs hreadF hscF huF h0
-  obtain ⟨rest, h⟩ := of_atCursor h0
-  dsimp only [evalAppLoop0Member] at h
-  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop0.member.eq_body] at h
-  dsimp only at h
-  by_cases hgt : i > 0#usize
-  · rw [evalWith_dite_pos (p := (i > 0#usize)) hgt] at h
-    obtain ⟨i2, hi2, h⟩ := bind_lift_ok h
-    obtain ⟨i3, hi3, h⟩ := bind_lift_ok h
-    have hi2Val : i2.val + 1 = i.val := usize_sub_one_val hi2 hgt
-    have hgetArg : args.val[i2.val]? = some i3 := slice_index_usize_eq hi3
-    have hi3Mem : i3 ∈ args.val.take i.val := by
-      rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]; exact List.mem_cons_self ..
-    obtain ⟨⟨r0, self1⟩, q1, hev, h⟩ := bind_call_ok h
-    have hq1 : AllReplies (LegalReply cl own) q1 := by
-      obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hev; exact allReplies_suffix hleg
-    obtain ⟨G1, hp1, hevOut⟩ := hEval q hleg hinv hrep hbel hallow (atCursor_of hev)
-    cases r0 with
-    | Err e0 =>
-      obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
-      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-      exact ⟨G1, hp1, (by receipt)⟩
-    | Ok val =>
-      obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
-      rw [evalOrigin_eq_of_envOrigin (hp1.ghost.envOrigin hrep)] at huVal hevVal
-      have hrefI3 : (evalOrigin W Δ G.handles env1 i3).Refines (evalOrigin W Δ G.handles env1 e) :=
-        evalOrigin_refines_of_hasFree hallow (hfreeArgs i3 hi3Mem)
-      have huValE : UsableBy (evalOrigin W Δ G.handles env1 e) (G1.handles.val val) :=
-        huVal.trans hrefI3
-      have hfOrig1 : G1.handles.val f = G.handles.val f := hp1.ghost.valOrigin hreadF
-      have hoAllow : (evalOrigin W Δ G.handles env1 e).Allows Δ := evalOrigin_allows_of_env hallow
-      obtain ⟨⟨r1, self2⟩, q2, happ, h⟩ := bind_call_ok h
-      have hq2 : AllReplies (LegalReply cl own) q2 := by
-        obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ happ; exact allReplies_suffix hq1
-      obtain ⟨G2, hp2, happOut⟩ := hApply q1 hq1 hp1.inv (hreadF.mono hp1.ext) hvalR
-        (hp1.sameD.symm ▸ hscF _ hbel) (hp1.sameD.symm ▸ hscVal _ hbel)
-        (hfOrig1.symm ▸ huF Δ hoAllow) (huValE Δ hoAllow) (atCursor_of happ)
-      have hp12 := hp1.trans hp2
-      cases r1 with
-      | Err e0 =>
-        obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
-        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-        exact ⟨G2, hp12, (by receipt)⟩
-      | Ok val1 =>
-        obtain ⟨vf1, hval1R, hsc1, hu1, happEv⟩ := happOut
-        have hjoinRef : ((G1.handles.val f).join (G1.handles.val val)).Refines
-            (evalOrigin W Δ G.handles env1 e) :=
-          origin_join_refines (hfOrig1.symm ▸ huF) huValE
-        have henv1Orig2 : G2.handles.env env1 = G.handles.env env1 := hp12.ghost.envOrigin hrep
-        have hevOrig2 : evalOrigin W Δ G2.handles env1 e = evalOrigin W Δ G.handles env1 e := by
-          unfold evalOrigin; rw [henv1Orig2]
-        have hfreeArgs2 : ∀ a ∈ args.val.take i2.val, HasFree W a → HasFree W e := by
-          intro a ha hfa
-          apply hfreeArgs a _ hfa
-          rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]
-          exact List.mem_cons_of_mem _ (List.mem_reverse.mpr ha)
-        obtain ⟨G3, hp3, hrecOut⟩ := hLoop q2 hq2 hp2.inv (hrep.mono hp12.ext)
-          (hp12.sameD.symm ▸ hbel)
-          (henv1Orig2.symm ▸ hallow) (by omega) hfreeArgs2 hval1R
-          (fun k hσB => hsc1 k ⟨hscF k hσB, hscVal k hσB⟩)
-          (hevOrig2.symm ▸ hu1.trans hjoinRef) (atCursor_of (MBody.evalWith_call_ok h))
-        refine ⟨G3, hp12.trans hp3, ?_⟩
-        cases r with
-        | Err _ => receipt
-        | Ok out =>
-          obtain ⟨remVals, vr, hvr, hscR, huR, hforRem, hspRem⟩ := hrecOut
-          rw [hevOrig2] at huR hforRem hspRem
-          refine ⟨aVal :: remVals, vr, hvr, hscR, huR, ?_, ?_⟩
-          · rw [← hi2Val, take_succ_reverse hgetArg]
-            refine .cons ?_ hforRem
-            have hevVal3 := Evidence.mono_locals (hp2.trans hp3).ghost.locals hevVal
-            exact fun Δ' hcur hΔ' => hevVal3 Δ' hcur (hrefI3 Δ' hΔ')
-          · intro Δ' hcur hΔ'
-            have happ3 := Evidence.mono_locals hp3.ghost.locals happEv
-            exact .applySpineCons (happ3 Δ' hcur (hjoinRef Δ' hΔ')) (hspRem Δ' hcur hΔ')
-  · rw [evalWith_dite_neg (p := (i > 0#usize)) hgt] at h
-    obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-    have hi0 : i.val = 0 := by have : ¬ (0 < i.val) := hgt; omega
-    refine ⟨G, EnginePost.refl hinv, [], vf, hreadF, hscF, huF, by rw [hi0]; exact .nil,
-      fun _ _ _ => .applySpineNil⟩
-
-private noncomputable abbrev evalAppLoop5Member :=
-  Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5.member
-
 private theorem val_other {α : Type} {v : nbe.Val} {cc : Oracle}
     {q qs : Cursor pureSignature} {s : α}
     (ho : match v with | .Neutral .. | .Lam .. => False | _ => True)
-    {neutral : nbe.Head → U32 → MBody pureSignature (Fin 150) In Out α}
-    {lam : U32 → nbe.EnvId → U32 → MBody pureSignature (Fin 150) In Out α}
-    {fallback : MBody pureSignature (Fin 150) In Out α}
-    (h : let m := nbe.Val.rec (motive := fun _ => MBody pureSignature (Fin 150) In Out α)
+    {neutral : nbe.Head → U32 → MBody pureSignature _ In Out α}
+    {lam : U32 → nbe.EnvId → U32 → MBody pureSignature _ In Out α}
+    {fallback : MBody pureSignature _ In Out α}
+    (h : let m := nbe.Val.rec (motive := fun _ => MBody pureSignature _ In Out α)
           neutral lam (fun _ _ _ => fallback) (fun _ _ _ => fallback) (fun _ => fallback)
           (fun _ => fallback) (fun _ => fallback) fallback v
          m.evalWith cc m.entry q = ok (s, qs)) :
     fallback.evalWith cc fallback.entry q = ok (s, qs) := by
   cases v <;> first | exact h | exact False.elim ho
-
-private theorem neutral_without_succ {W G Δ} {en : nbe.Engine} {f : nbe.V}
-    {hd : nbe.Head} {sp : U32} {ch : CHead} {base : List CVal}
-    (hinv : Inv W G Δ en) (hv : (EngineRd en).slotVal f = some (.Neutral hd sp))
-    (hh : Reads (EngineRd en) .head hd ch) (hspR : Reads (EngineRd en) .spine sp base) :
-    ∀ x, NeutralApplication W ch base x := by
-  intro x
-  by_cases hs : sp = 0#u32
-  · rintro n us k rfl _ _
-    cases hh with
-    | @const _ l _ _ _ =>
-      rcases hinv.valsClass f _ _ n l .Constructor hv rfl with heq | hne
-      · exact ⟨heq.symm, fun h => by cases h⟩
-      · cases hne
-  · exact NeutralApplication.of_nonempty (hinv.spine_nonempty_of_ne_zero hspR hs)
 
 section
 variable {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
@@ -4794,25 +3449,21 @@ variable {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
       EvalLamArgsSpec W (fun en env1 lenv args i first_a body =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_lam_args.index) q
           (en, env1, lenv, args, i, first_a, body)))
-    (hL50 : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop5Inner0Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 x35 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop0.index) q
-          (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, x30, x31, x32, x33, x34, x35)))
-    (hL51 : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop5Inner1Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop1.index) q
+    (hL30 : ∀ q, AllReplies (LegalReply cl own) q →
+      EvalAppLoop3Inner0Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3_loop0.index) q
           (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28)))
-    (hL52 : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop5Inner2Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop2.index) q
+    (hL31 : ∀ q, AllReplies (LegalReply cl own) q →
+      EvalAppLoop3Inner1Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3_loop1.index) q
           (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29)))
-    (hL53 : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop5Inner3Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop3.index) q
+    (hL32 : ∀ q, AllReplies (LegalReply cl own) q →
+      EvalAppLoop3Inner2Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3_loop2.index) q
           (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27)))
     (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop5Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5.index) q
+      EvalAppLoop3Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.index) q
           (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16)))
     {q : Cursor pureSignature} (hleg : AllReplies (LegalReply cl own) q)
     {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {env1 : nbe.EnvId} {e first_f first_a : U32}
@@ -4825,177 +3476,22 @@ variable {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hfreeArgs : ∀ a ∈ args.val.take i.val, HasFree W a → HasFree W e)
     (huF : UsableBy (evalOrigin W Δ G.handles env1 e) (G.handles.val f))
     (hgt : i > 0#usize)
-    (h0 : atCursor (fun arg => (evalAppLoop5Member arg).evalWith cc (evalAppLoop5Member arg).entry) q
+    (h0 : atCursor (fun arg => (evalAppLoop3Member arg).evalWith cc (evalAppLoop3Member arg).entry) q
       (en, env1, first_f, first_a, fp, f2, a2, head, hp, args, f, i, pk, pk1, e1, c1) = ok out)
 
 include hpre hEval hLoop hleg hinv hrep hbel hallow hi hfreeArgs huF hgt h0
 
-include hL50 in
-private theorem eval_app_loop5_succP
-    {n : U32} {lvls : nbe.List} {ch : CHead} {base : List CVal}
-    (hv : (EngineRd en).slotVal f = some (.Neutral (.Const n lvls .Constructor) 0#u32))
-    (hh : Reads (EngineRd en) .head (.Const n lvls .Constructor) ch)
-    (hspR : Reads (EngineRd en) .spine 0#u32 base)
-    (hscF : ScopedBy σ.Below (.neutral ch base))
-    (hsucc : W.known.nat_succ = some n) :
-    EvalAppOutOk W G Δ en env1 e args i σ (.neutral ch base) out := by
-  have hbaseNil : base = [] := Reads.functional hspR (Reads.spine_zero hinv.cache.spines0)
-  subst base
-  cases hh with
-  | @const _ _ _ us hlvlsR =>
-    obtain ⟨rest, h⟩ := of_atCursor h0
-    dsimp only [evalAppLoop5Member] at h
-    rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5.member.eq_body] at h
-    dsimp only at h
-    have hrec : ∀ {qRec : Cursor pureSignature} {G2 en2 f' vf'} {i' : Usize},
-        AllReplies (LegalReply cl own) qRec →
-        Inv W G2 Δ en2 → EnvRep (EngineRd en2) env1 σ →
-        σ.Below en2.d.val → (G2.handles.env env1).Allows Δ → i'.val ≤ args.val.length →
-        (∀ a ∈ args.val.take i'.val, HasFree W a → HasFree W e) →
-        ReadsVal (EngineRd en2) f' vf' → ScopedBy σ.Below vf' →
-        UsableBy (evalOrigin W Δ G2.handles env1 e) (G2.handles.val f') →
-        (MBody.call (I := Fin 150) (In := In) (Out := Out)
-          Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5.index
-          (en2, env1, first_f, first_a, fp, f2, a2, head, hp, args, f', i', pk, pk1, e1, c1)).evalWith cc
-          (MBody.call (I := Fin 150) (In := In) (Out := Out)
-            Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5.index
-            (en2, env1, first_f, first_a, fp, f2, a2, head, hp, args, f', i', pk, pk1, e1, c1)).entry qRec = ok (out, rest) →
-        EvalAppOutOk W G2 Δ en2 env1 e args i' σ vf' out :=
-      fun hqRec h1 h2 h3 h4 h5 h6 h7 h8 h9 hcall =>
-        outOk_of_split (hLoop _ hqRec h1 h2 h3 h4 h5 h6 h7 h8 h9 (atCursor_of (MBody.evalWith_call_ok hcall)))
-    replace h := (evalWith_dite_pos hgt).symm.trans h
-    refine withLift (bind_lift_ok h) ?_
-    intro vw hvw h
-    refine withLift (bind_lift_ok h) ?_
-    intro v1 hv1 h
-    obtain ⟨_, _, _, hsv⟩ := view_val_spec hvw hv1
-    have eq := Option.some.inj (hsv.symm.trans hv)
-    clear hv1 hsv
-    subst eq
-    have hsv := hv
-    refine withRun (MBody.evalWith_bind_ok h) ?_
-    intro s qs hs h_after_s
-    refine withRun (MBody.evalWith_bind_ok h_after_s) ?_
-    intro s1' qs1' hs1' h_final
-    refine withRun (MBody.evalWith_bind_ok hs) ?_
-    intro s1 qs1 hs1 hs
-    refine withRun (MBody.evalWith_bind_ok hs) ?_
-    intro s2 qs2 hs2 hs
-    replace hs1 := (evalWith_dite_pos (p := (0#u32 = 0#u32)) rfl).symm.trans hs1
-    refine withRun (MBody.evalWith_bind_ok hs1) ?_
-    intro s2a qs2a hs2a hs1
-    obtain ⟨hs1Res, hqs1Eq⟩ := MBody.evalWith_lift_ok hs1
-    have hs1Eq : s1 = s2a := by cases s2a <;> exact (Result.ok_injective hs1Res).symm
-    subst hs1Eq
-    refine withRun (MBody.evalWith_bind_ok hs2a) ?_
-    intro s3 qs3 hs3 hs2a_cont
-    refine withLift (bind_lift_ok hs3) ?_
-    intro b hb hs3
-    have hbIff := option_u32_eq_iff_a hb
-    have hbTrue : b = true := hbIff.mpr (by rw [hinv.world.known]; exact hsucc.symm)
-    subst b
-    replace hs3 := (evalWith_dite_pos (p := (true = true)) rfl).symm.trans hs3
-    refine withLift (bind_lift_ok hs3) ?_
-    intro i1 hi1 hs3
-    refine withLift (bind_lift_ok hs3) ?_
-    intro i2 hi2 hs3
-    have hi1Val : i1.val + 1 = i.val := usize_sub_one_val hi1 hgt
-    have hgetArg : args.val[i1.val]? = some i2 := slice_index_usize_eq hi2
-    refine withPairRun (bind_call_ok hs3) ?_
-    intro r0 self1 qEv hev hs3
-    have hqEv : AllReplies (LegalReply cl own) qEv := by
-      obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hev; exact allReplies_suffix hleg
-    obtain ⟨G1, hp1, hevOut⟩ := hEval q hleg hinv hrep hbel hallow (atCursor_of hev)
-    refine withRun (MBody.evalWith_bind_ok hs3) ?_
-    intro s4 qs4 hs4 hs3Match
-    cases r0 with
-    | Err e0 =>
-      cases Result.ok_injective (MBody.evalWith_lift_ok hs4).1
-      cases Result.ok_injective (MBody.evalWith_lift_ok hs3Match).1
-      cases Result.ok_injective (MBody.evalWith_lift_ok hs2a_cont).1
-      cases Result.ok_injective (MBody.evalWith_lift_ok hs2).1
-      cases Result.ok_injective (MBody.evalWith_lift_ok hs).1
-      cases Result.ok_injective (MBody.evalWith_lift_ok hs1').1
-      cases Result.ok_injective (MBody.evalWith_lift_ok h_final).1
-      exact ⟨G1, hp1, by receipt⟩
-    | Ok val =>
-      obtain ⟨aVal, hvalR, hscVal, huVal, hevVal⟩ := hevOut
-      refine withLift (bind_lift_ok hs4) ?_
-      intro v2 hv2 hs4
-      refine withLift (bind_lift_ok hs4) ?_
-      intro opt hopt hs4
-      refine withLift (bind_lift_ok hs4) ?_
-      intro s5 hs5 hs4
-      have hcollect : s5 = .inl self1.config → NeutralApplication W (.const n us .Constructor) [] aVal →
-          EvalAppOutOk W G Δ en env1 e args i σ (.neutral (.const n us .Constructor) []) out := by
-        intro h5 hnaVal
-        subst h5
-        refine withLift (bind_lift_ok hs4) ?_
-        intro i3 _ hs4
-        refine withLift (bind_lift_ok hs4) ?_
-        intro vals0 hwc hs4
-        refine withLift (bind_lift_ok hs4) ?_
-        intro vals1 hpush hs4
-        refine withPairRun (bind_call_ok hs4) ?_
-        intro r1 e2 qCall hcall hs4
-        cases Result.ok_injective (MBody.evalWith_lift_ok hs4).1
-        cases Result.ok_injective (MBody.evalWith_lift_ok hs3Match).1
-        cases Result.ok_injective (MBody.evalWith_lift_ok hs2a_cont).1
-        cases Result.ok_injective (MBody.evalWith_lift_ok hs2).1
-        cases Result.ok_injective (MBody.evalWith_lift_ok hs).1
-        cases Result.ok_injective (MBody.evalWith_lift_ok hs1').1
-        cases Result.ok_injective (MBody.evalWith_lift_ok h_final).1
-        exact eval_app_loop_succ_none_finish hinv hrep hbel hallow hi hsv (.const hlvlsR) hspR
-          hscF huF hfreeArgs hi1Val hgetArg hp1 hvalR hscVal huVal hevVal hnaVal hwc hpush
-          (fun hpreN => hL50 qEv hqEv hpreN (atCursor_of hcall))
-      cases opt with
-      | none =>
-        have hnotNat : ∀ k, aVal ≠ .nat k := view_nat_value_none_a hv2 hvalR hopt
-        exact hcollect (Result.ok_injective hs5).symm (fun _ _ k _ _ heq => absurd heq (hnotNat k))
-      | some num =>
-        obtain ⟨bu, hbu, hs5⟩ := bind_eq_ok hs5
-        obtain ⟨n1, hn1, hs5⟩ := bind_eq_ok hs5
-        obtain ⟨_, -, hs5⟩ := bind_eq_ok hs5
-        split at hs5
-        rotate_left
-        · have hcis : W.ClassIs n .Constructor := by
-            rcases hinv.valsClass f (.Const n lvls .Constructor) 0#u32 n lvls .Constructor hsv rfl with
-              heq | hne
-            · exact ⟨heq.symm, fun h' => by cases h'⟩
-            · cases hne
-          exact hcollect (Result.ok_injective hs5).symm (fun _ _ _ hhd _ _ => by cases hhd; exact hcis)
-        obtain ⟨⟨f1, self2⟩, hnat, hs5⟩ := bind_eq_ok hs5
-        cases Result.ok_injective hs5
-        obtain ⟨hs4', hqs4Eq⟩ := MBody.evalWith_lift_ok hs4
-        cases Result.ok_injective hs4'
-        obtain ⟨hs3M', hqs3Eq⟩ := MBody.evalWith_lift_ok hs3Match
-        cases Result.ok_injective hs3M'
-        obtain ⟨hs2a', hqs2aEq⟩ := MBody.evalWith_lift_ok hs2a_cont
-        cases Result.ok_injective hs2a'
-        obtain ⟨hs2', hqs2Eq⟩ := MBody.evalWith_lift_ok hs2
-        cases Result.ok_injective hs2'
-        obtain ⟨hs', hqsEq⟩ := MBody.evalWith_lift_ok hs
-        cases Result.ok_injective hs'
-        obtain ⟨hs1'', hqs1'Eq⟩ := MBody.evalWith_lift_ok hs1'
-        cases Result.ok_injective hs1''
-        have hqTail : AllReplies (LegalReply cl own) qs1' := by
-          rw [hqs1'Eq, hqsEq, hqs2Eq, hqs1Eq, hqs2aEq, hqs3Eq, hqs4Eq]; exact hqEv
-        exact eval_app_loop_succ_some_finish us hrep hbel hallow hi hfreeArgs hsucc hi1Val hgetArg
-          hp1 hvalR hevVal hv2 hopt hbu hn1 hnat
-          (fun h1' h2' h3' h4' h5' h6' h7' h8' h9' => hrec hqTail h1' h2' h3' h4' h5' h9' h6' h7' h8' h_final)
-
 omit hpre hEval hLoop in
-include hL51 hL52 hL53 in
-private theorem eval_app_loop5_neutralP
+include hL30 hL31 hL32 in
+private theorem eval_app_loop3_neutralP
     {hd : nbe.Head} {sp : U32} {ch : CHead} {base : List CVal}
     (hv : (EngineRd en).slotVal f = some (.Neutral hd sp))
     (hh : Reads (EngineRd en) .head hd ch) (hspR : Reads (EngineRd en) .spine sp base)
-    (hnot : ∀ n lvls, sp = 0#u32 → hd = .Const n lvls .Constructor → W.known.nat_succ ≠ some n)
     (hscF : ScopedBy σ.Below (.neutral ch base)) :
     EvalAppOutOk W G Δ en env1 e args i σ (.neutral ch base) out := by
   obtain ⟨rest, h⟩ := of_atCursor h0
-  dsimp only [evalAppLoop5Member] at h
-  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5.member.eq_body] at h
+  dsimp only [evalAppLoop3Member] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.member.eq_body] at h
   dsimp only at h
   replace h := (evalWith_dite_pos hgt).symm.trans h
   refine withLift (bind_lift_ok h) ?_
@@ -5011,105 +3507,46 @@ private theorem eval_app_loop5_neutralP
   intro s qs hs h_after_s
   refine withRun (MBody.evalWith_bind_ok h_after_s) ?_
   intro s1' qs1' hs1' h_final
-  refine withRun (MBody.evalWith_bind_ok hs) ?_
-  intro s1 qs1 hs1 hs
-  refine withRun (MBody.evalWith_bind_ok hs) ?_
-  intro s2 qs2 hs2 hs
-  have hdsp : s1 = .inl (en.known, hd) ∧ qs1 = q := by
-    by_cases hsp0 : sp = 0#u32
-    · subst hsp0
-      replace hs1 := (evalWith_dite_pos (p := (0#u32 = 0#u32)) rfl).symm.trans hs1
-      refine withRun (MBody.evalWith_bind_ok hs1) ?_
-      intro s2a qs2a hs2a hs1
-      obtain ⟨hs1Res, hqs1Eq⟩ := MBody.evalWith_lift_ok hs1
-      have hs1Eq : s1 = s2a := by cases s2a <;> exact (Result.ok_injective hs1Res).symm
-      subst hs1Eq
-      cases hd with
-      | Const n lvls c1 =>
-        refine withRun (MBody.evalWith_bind_ok hs2a) ?_
-        intro s3 qs3 hs3 hs2a_cont
-        by_cases hctor : c1 = .Constructor
-        · subst hctor
-          refine withLift (bind_lift_ok hs3) ?_
-          intro b hb hs3
-          have hbIff := option_u32_eq_iff_a hb
-          cases b with
-          | true =>
-            exact (hnot n lvls rfl rfl (by rw [← hinv.world.known]; exact (hbIff.mp rfl).symm)).elim
-          | false =>
-            replace hs3 := (evalWith_dite_neg (p := (false = true)) (by decide)).symm.trans hs3
-            obtain ⟨hs3', hqs3Eq⟩ := MBody.evalWith_lift_ok hs3
-            cases Result.ok_injective hs3'
-            obtain ⟨hs2a', hqs2aEq⟩ := MBody.evalWith_lift_ok hs2a_cont
-            cases Result.ok_injective hs2a'
-            exact ⟨rfl, hqs1Eq.trans (hqs2aEq.trans hqs3Eq)⟩
-        · have heq : s3 = .inl (en.known, c1) ∧ qs3 = q := by
-            cases c1 <;> try exact (hctor rfl).elim
-            all_goals
-              obtain ⟨hr, hq⟩ := MBody.evalWith_lift_ok hs3
-              exact ⟨(Result.ok_injective hr).symm, hq⟩
-          obtain ⟨hs3eq, hqs3Eq⟩ := heq
-          subst hs3eq
-          obtain ⟨hs2a', hqs2aEq⟩ := MBody.evalWith_lift_ok hs2a_cont
-          cases Result.ok_injective hs2a'
-          exact ⟨rfl, hqs1Eq.trans (hqs2aEq.trans hqs3Eq)⟩
-      | Var _ _ | Local _ | Proj _ _ _ =>
-        obtain ⟨hs2a', hqs2aEq⟩ := MBody.evalWith_lift_ok hs2a
-        cases Result.ok_injective hs2a'
-        exact ⟨rfl, hqs1Eq.trans hqs2aEq⟩
-    · replace hs1 := (evalWith_dite_neg hsp0).symm.trans hs1
-      obtain ⟨hs1', hqs1Eq⟩ := MBody.evalWith_lift_ok hs1
-      exact ⟨(Result.ok_injective hs1').symm, hqs1Eq⟩
-  obtain ⟨hs1Eq, hqs1⟩ := hdsp
-  subst s1 qs1
-  have hnaAll := neutral_without_succ hinv hv hh hspR
-  have henEq : ({ en with known := en.known } : nbe.Engine) = en := rfl
-  dsimp only at hs2
+  have hnaAll := neutral_all_app hinv hv hh hspR
   by_cases h4 : i <= 4#usize
-  · replace hs2 := (evalWith_dite_pos h4).symm.trans hs2
-    refine withPairRun (bind_call_ok hs2) ?_
-    intro r0 e2 qCall hcall hs2
-    rw [henEq] at hcall
-    cases Result.ok_injective (MBody.evalWith_lift_ok hs2).1
+  · replace hs := (evalWith_dite_pos h4).symm.trans hs
+    refine withPairRun (bind_call_ok hs) ?_
+    intro r0 e2 qCall hcall hs
     cases Result.ok_injective (MBody.evalWith_lift_ok hs).1
     cases Result.ok_injective (MBody.evalWith_lift_ok hs1').1
     cases Result.ok_injective (MBody.evalWith_lift_ok h_final).1
     exact eval_app_loop_inner1_finish (m := 4#usize) hinv hrep hbel hallow hi hsv hh
       hspR hscF huF hfreeArgs (by simpa using h4) hnaAll
-      (fun hki hpreN => hL51 q hleg hki hpreN (atCursor_of hcall))
-  · rw [evalWith_dite_neg (p := (i <= 4#usize)) h4] at hs2
+      (fun hki hpreN => hL30 q hleg hki hpreN (atCursor_of hcall))
+  · rw [evalWith_dite_neg (p := (i <= 4#usize)) h4] at hs
     by_cases hleSp : i <= nbe.SPINE
-    · rw [evalWith_dite_pos (p := (i <= nbe.SPINE)) hleSp] at hs2
-      refine withPairRun (bind_call_ok hs2) ?_
-      intro r0 e2 qCall hcall hs2
-      rw [henEq] at hcall
-      cases Result.ok_injective (MBody.evalWith_lift_ok hs2).1
+    · rw [evalWith_dite_pos (p := (i <= nbe.SPINE)) hleSp] at hs
+      refine withPairRun (bind_call_ok hs) ?_
+      intro r0 e2 qCall hcall hs
       cases Result.ok_injective (MBody.evalWith_lift_ok hs).1
       cases Result.ok_injective (MBody.evalWith_lift_ok hs1').1
       cases Result.ok_injective (MBody.evalWith_lift_ok h_final).1
       exact eval_app_loop_inner1_finish (m := 16#usize) hinv hrep hbel hallow hi hsv hh
         hspR hscF huF hfreeArgs (by unfold nbe.SPINE at hleSp; exact hleSp) hnaAll
-        (fun hki hpreN => hL52 q hleg hki hpreN (atCursor_of hcall))
-    · rw [evalWith_dite_neg (p := (i <= nbe.SPINE)) hleSp] at hs2
-      refine withPairRun (bind_call_ok hs2) ?_
-      intro r0 e2 qCall hcall hs2
-      rw [henEq] at hcall
-      cases Result.ok_injective (MBody.evalWith_lift_ok hs2).1
+        (fun hki hpreN => hL31 q hleg hki hpreN (atCursor_of hcall))
+    · rw [evalWith_dite_neg (p := (i <= nbe.SPINE)) hleSp] at hs
+      refine withPairRun (bind_call_ok hs) ?_
+      intro r0 e2 qCall hcall hs
       cases Result.ok_injective (MBody.evalWith_lift_ok hs).1
       cases Result.ok_injective (MBody.evalWith_lift_ok hs1').1
       cases Result.ok_injective (MBody.evalWith_lift_ok h_final).1
       exact eval_app_loop_inner2_finish hinv hrep hbel hallow hi hsv hh hspR hscF huF
-        hfreeArgs hnaAll (fun hpreN => hL53 q hleg hpreN (atCursor_of hcall))
+        hfreeArgs hnaAll (fun hpreN => hL32 q hleg hpreN (atCursor_of hcall))
 
 include hEvalUnderArgs hEvalLamArgs in
-private theorem eval_app_loop5_lamP
+private theorem eval_app_loop3_lamP
     {d body : U32} {lenv : nbe.EnvId} {σL : CEnv}
     (hv : (EngineRd en).slotVal f = some (.Lam d lenv body)) (hσL : EnvRep (EngineRd en) lenv σL)
     (hscF : ScopedBy σ.Below (.lam d σL body)) :
     EvalAppOutOk W G Δ en env1 e args i σ (.lam d σL body) out := by
   obtain ⟨rest, h⟩ := of_atCursor h0
-  dsimp only [evalAppLoop5Member] at h
-  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5.member.eq_body] at h
+  dsimp only [evalAppLoop3Member] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.member.eq_body] at h
   dsimp only at h
   have hrec : ∀ {qRec : Cursor pureSignature} {G2 en2 f' vf'} {i' : Usize},
       AllReplies (LegalReply cl own) qRec →
@@ -5118,11 +3555,11 @@ private theorem eval_app_loop5_lamP
       (∀ a ∈ args.val.take i'.val, HasFree W a → HasFree W e) →
       ReadsVal (EngineRd en2) f' vf' → ScopedBy σ.Below vf' →
       UsableBy (evalOrigin W Δ G2.handles env1 e) (G2.handles.val f') →
-      (MBody.call (I := Fin 150) (In := In) (Out := Out)
-        Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5.index
+      (MBody.call (In := In) (Out := Out)
+        Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.index
         (en2, env1, first_f, first_a, fp, f2, a2, head, hp, args, f', i', pk, pk1, e1, c1)).evalWith cc
-        (MBody.call (I := Fin 150) (In := In) (Out := Out)
-          Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5.index
+      (MBody.call (In := In) (Out := Out)
+        Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.index
           (en2, env1, first_f, first_a, fp, f2, a2, head, hp, args, f', i', pk, pk1, e1, c1)).entry qRec = ok (out, rest) →
       EvalAppOutOk W G2 Δ en2 env1 e args i' σ vf' out :=
     fun hqRec h1 h2 h3 h4 h5 h6 h7 h8 h9 hcall =>
@@ -5265,14 +3702,14 @@ private theorem eval_app_loop5_lamP
     exact hrec hqTail h1' h2' h3' h4' h5' h6' h7' h8' h9' h_final
 
 include hApply in
-private theorem eval_app_loop5_otherP {vf : CVal} (hreadF : ReadsVal (EngineRd en) f vf)
+private theorem eval_app_loop3_otherP {vf : CVal} (hreadF : ReadsVal (EngineRd en) f vf)
     (hscF : ScopedBy σ.Below vf)
     (other : ∀ v, (EngineRd en).slotVal f = some v →
       match v with | .Neutral .. | .Lam .. => False | _ => True) :
     EvalAppOutOk W G Δ en env1 e args i σ vf out := by
   obtain ⟨rest, h⟩ := of_atCursor h0
-  dsimp only [evalAppLoop5Member] at h
-  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5.member.eq_body] at h
+  dsimp only [evalAppLoop3Member] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.member.eq_body] at h
   dsimp only at h
   have hrec : ∀ {qRec : Cursor pureSignature} {G2 en2 f' vf'} {i' : Usize},
       AllReplies (LegalReply cl own) qRec →
@@ -5281,11 +3718,11 @@ private theorem eval_app_loop5_otherP {vf : CVal} (hreadF : ReadsVal (EngineRd e
       (∀ a ∈ args.val.take i'.val, HasFree W a → HasFree W e) →
       ReadsVal (EngineRd en2) f' vf' → ScopedBy σ.Below vf' →
       UsableBy (evalOrigin W Δ G2.handles env1 e) (G2.handles.val f') →
-      (MBody.call (I := Fin 150) (In := In) (Out := Out)
-        Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5.index
+      (MBody.call (In := In) (Out := Out)
+        Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.index
         (en2, env1, first_f, first_a, fp, f2, a2, head, hp, args, f', i', pk, pk1, e1, c1)).evalWith cc
-        (MBody.call (I := Fin 150) (In := In) (Out := Out)
-          Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5.index
+      (MBody.call (In := In) (Out := Out)
+        Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.index
           (en2, env1, first_f, first_a, fp, f2, a2, head, hp, args, f', i', pk, pk1, e1, c1)).entry qRec = ok (out, rest) →
       EvalAppOutOk W G2 Δ en2 env1 e args i' σ vf' out :=
     fun hqRec h1 h2 h3 h4 h5 h6 h7 h8 h9 hcall =>
@@ -5353,7 +3790,7 @@ private theorem eval_app_loop5_otherP {vf : CVal} (hreadF : ReadsVal (EngineRd e
 end
 
 -- Outer application loop with neutral, lambda, and fallback dispatch arms.
-theorem eval_app_loop5_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
+theorem eval_app_loop3_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid)
     (hEval : ∀ q, AllReplies (LegalReply cl own) q →
       EvalFnSpec W (fun en env e =>
@@ -5368,29 +3805,25 @@ theorem eval_app_loop5_stepP {W : World} {cl : PureClosures} {own : Option Input
       EvalLamArgsSpec W (fun en env1 lenv args i first_a body =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_lam_args.index) q
           (en, env1, lenv, args, i, first_a, body)))
-    (hL50 : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop5Inner0Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31 x32 x33 x34 x35 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop0.index) q
-          (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29, x30, x31, x32, x33, x34, x35)))
-    (hL51 : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop5Inner1Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop1.index) q
+    (hL30 : ∀ q, AllReplies (LegalReply cl own) q →
+      EvalAppLoop3Inner0Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3_loop0.index) q
           (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28)))
-    (hL52 : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop5Inner2Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop2.index) q
+    (hL31 : ∀ q, AllReplies (LegalReply cl own) q →
+      EvalAppLoop3Inner1Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3_loop1.index) q
           (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27, x28, x29)))
-    (hL53 : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop5Inner3Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5_loop3.index) q
+    (hL32 : ∀ q, AllReplies (LegalReply cl own) q →
+      EvalAppLoop3Inner2Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3_loop2.index) q
           (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16, x17, x18, x19, x20, x21, x22, x23, x24, x25, x26, x27)))
     (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop5Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5.index) q
+      EvalAppLoop3Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.index) q
           (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16))) :
     ∀ q, AllReplies (LegalReply cl own) q →
-      EvalAppLoop5Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 =>
-        atCursor (fun arg => (evalAppLoop5Member arg).evalWith cc (evalAppLoop5Member arg).entry) q
+      EvalAppLoop3Spec W (fun x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 =>
+        atCursor (fun arg => (evalAppLoop3Member arg).evalWith cc (evalAppLoop3Member arg).entry) q
           (x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15, x16)) := by
   intro q hleg G Δ en env1 e first_f first_a fp f2 a2 head hp args f i pk pk1 e1 c1 σ vf out
     hinv hrep hbel hallow hi hfreeArgs hreadF hscF huF h0
@@ -5398,8 +3831,8 @@ theorem eval_app_loop5_stepP {W : World} {cl : PureClosures} {own : Option Input
   by_cases hgt : i > 0#usize
   swap
   · obtain ⟨rest, h⟩ := of_atCursor h0
-    dsimp only [evalAppLoop5Member] at h
-    rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop5.member.eq_body] at h
+    dsimp only [evalAppLoop3Member] at h
+    rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.member.eq_body] at h
     dsimp only at h
     rw [evalWith_dite_neg (p := (i > 0#usize)) hgt] at h
     obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
@@ -5410,18 +3843,13 @@ theorem eval_app_loop5_stepP {W : World} {cl : PureClosures} {own : Option Input
   have read := hreadF
   cases read with
   | @neutral _ hd sp ch base hv hh hspR =>
-    by_cases hsucc : ∃ n lvls, sp = 0#u32 ∧ hd = .Const n lvls .Constructor ∧ W.known.nat_succ = some n
-    · obtain ⟨n, lvls, rfl, rfl, hns⟩ := hsucc
-      exact eval_app_loop5_succP hpre hEval hL50 hLoop hleg
-        hinv hrep hbel hallow hi hfreeArgs huF hgt h0 hv hh hspR hscF hns
-    · exact eval_app_loop5_neutralP hL51 hL52 hL53 hleg
-        hinv hrep hbel hallow hi hfreeArgs huF hgt h0 hv hh hspR
-        (fun n l hs hh hn => hsucc ⟨n, l, hs, hh, hn⟩) hscF
+    exact eval_app_loop3_neutralP hL30 hL31 hL32 hleg
+      hinv hrep hbel hallow hi hfreeArgs huF hgt h0 hv hh hspR hscF
   | lam hv hσL =>
-    exact eval_app_loop5_lamP hpre hEval hEvalUnderArgs hEvalLamArgs hLoop hleg
+    exact eval_app_loop3_lamP hpre hEval hEvalUnderArgs hEvalLamArgs hLoop hleg
       hinv hrep hbel hallow hi hfreeArgs huF hgt h0 hv hσL hscF
   | sort hv | nat hv | str hv | pi hv _ | lamType hv _ _ | unused hv =>
-    apply eval_app_loop5_otherP hpre hEval hApply hLoop hleg
+    apply eval_app_loop3_otherP hpre hEval hApply hLoop hleg
       hinv hrep hbel hallow hi hfreeArgs huF hgt h0 hreadF hscF
     intro v hv'
     cases Option.some.inj (hv'.symm.trans hv)
