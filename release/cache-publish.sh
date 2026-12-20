@@ -38,15 +38,16 @@ done
 # pack_file NAME: the pack or deferred pack NAME, OUT's or the server's; fails when neither has it.
 pack_file() { if [ -f "$dir/packs/$1" ]; then echo "$dir/packs/$1"; elif [ -f "$dest/packs/$1" ]; then echo "$dest/packs/$1"; else return 1; fi; }
 text=$(zstd -dcq "$dir/$manifest") || fail "$manifest does not decompress"
-# The manifest as the client reads it (leap/src/build/dependency_cache.rs's Manifest): its packs, at least one, its index
-# entries and what its build derived or null (DerivedRefs: the set's key, its roots, at least one, and the packs of its
-# kernel image and its snapshot, each or null), the keys and IDs SHA-256s in hex, nothing else.
-jq -e 'def hex: type == "string" and test("^[0-9a-f]{64}$");
-  type == "object" and (keys - ["derived", "index", "packs"] == []) and (.index | type == "object")
+# The manifest as the client reads it (leap/src/build/dependency_cache.rs's Manifest), one JSON document: its packs, at
+# least one, its index entries and what its build derived or null (DerivedRefs: the set's key, its roots, at least one,
+# and the packs of its kernel image and its snapshot, each or null), nothing else; the set's key (BLAKE3) and the pack
+# IDs (SHA-256) are 64 hex digits each, exactly.
+jq -se 'def hex: type == "string" and length == 64 and (explode | all((. >= 48 and . <= 57) or (. >= 97 and . <= 102)));
+  length == 1 and (.[0] | type == "object" and (keys - ["derived", "index", "packs"] == []) and (.index | type == "object")
   and (.packs | type == "array" and length > 0 and all(hex))
   and (.derived == null or (.derived | type == "object" and (keys == ["image", "roots", "set", "snapshot"])
     and (.set | hex) and (.roots | type == "array" and length > 0 and all(type == "string" and length > 0))
-    and (.image == null or (.image | hex)) and (.snapshot == null or (.snapshot | hex))))' <<< "$text" > /dev/null ||
+    and (.image == null or (.image | hex)) and (.snapshot == null or (.snapshot | hex)))))' <<< "$text" > /dev/null ||
   fail "$manifest is no manifest of packs, index entries and what its build derived"
 packs=$(jq -r '.packs[]' <<< "$text")
 derived=$(jq -r '.derived // {} | .image, .snapshot | values' <<< "$text")
