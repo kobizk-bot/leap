@@ -6,9 +6,9 @@
 # into the shared data). It reads the VM's copy, /home/agent/code/leap-scratch, whichever series it holds. A project's
 # roots are verif-elab/P/imports.txt (the file builds' corpus: CompPoly, CompStark, Aeneas) or
 # verif-elab/P-env/imports.txt (the nightly's other projects). The builds the shared data does not carry are made first: Strata's and Veil's stock builds, always
-# (bench/stock-deps.sh refreshes this VM's copy from the series' pinned checkout), and Duper's and MathFin's packages in
-# their workspace (bench/gate/nightly-lake.txt's; Mathlib's from its cache); the exporter fails on a module it cannot
-# read.
+# (bench/stock-deps.sh refreshes this VM's copy from the series' pinned checkout); Mathlib's from its cache where a
+# project's search path names its workspace's own (Clean's, kernel-aeneas's, Duper's, MathFin's); and Duper's and
+# MathFin's other packages, built in their workspace; the exporter fails on a module it cannot read.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/../.."
@@ -17,8 +17,12 @@ modules() {
   if [[ $1 == mathlib ]]; then echo "$s/term-elab/mathlib-modules"; else echo "$s/verif-elab/$1-env/modules"; fi
 }
 
-# workspace P: P's Lake workspace in the shared data (bench/gate/nightly-lake.txt's).
-workspace() { awk -v p="$1" -v s="$s" '$1 == p {print s "/" $2}' "$here/../gate/nightly-lake.txt"; }
+# workspace P: P's Lake workspace in the shared data (bench/gate/nightly-lake.txt's; Clean's, which a shard of its own
+# builds, projects/Clean).
+workspace() {
+  if [[ $1 == clean ]]; then echo "$s/projects/Clean"; else
+    awk -v p="$1" -v s="$s" '$1 == p {print s "/" $2}' "$here/../gate/nightly-lake.txt"; fi
+}
 
 [[ $# -ge 2 ]] || { echo "usage: export-snapshots.sh OUT PROJECT..." >&2; exit 2; }
 out=$1
@@ -40,9 +44,16 @@ for p in "$@"; do
     mapfile -t roots < "$list"
     case $p in
       strata|veil) bash "$here/../stock-deps.sh" "$p" ;;
-      duper|mathfin)
-        (cd "$(workspace "$p")" && { ! jq -e '.packages[] | select(.name == "mathlib")' lake-manifest.json > /dev/null ||
-          lake exe cache get > /dev/null; } && lake build -q "${roots[@]}") ;;
+      clean|kernel-aeneas|duper|mathfin)
+        ws=$(workspace "$p")
+        # Mathlib's build from its cache, where the search path names the workspace's own (next's series does).
+        if grep -qF "$ws/.lake/packages/mathlib/" "$s/verif-elab/$p-env/lean-path.txt" &&
+            [ ! -d "$ws/.lake/packages/mathlib/.lake/build/lib/lean" ]; then
+          (cd "$ws" && lake exe cache get > /dev/null)
+        fi
+        # Duper's and MathFin's other packages, which no cache holds.
+        case $p in duper|mathfin) (cd "$ws" && lake build -q "${roots[@]}") ;; esac
+        ;;
     esac
     lp=$(cat "$s/verif-elab/$p-env/lean-path.txt")
   fi
