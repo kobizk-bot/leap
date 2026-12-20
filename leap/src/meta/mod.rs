@@ -1888,6 +1888,7 @@ pub struct Meta {
     max_unfrozen_m: u32,
     max_unfrozen_l: u32,
     /// The metavariables and universe metavariables a restore undid: made after its save point.
+    /// Any write must first call `freeze_points_undone_{m,l}` at the lowest affected ID.
     pub undone: (Undone, Undone),
     /// Changes whenever an assignment is made or undone (not when one is replaced by an equivalent one).
     assign_epoch: u64,

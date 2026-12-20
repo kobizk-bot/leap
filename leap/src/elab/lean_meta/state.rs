@@ -306,6 +306,9 @@ pub(super) struct LocalContexts {
 
 pub struct Sync<C: Core> {
     /// The contexts from the frame's base to the current one, in the order they were synchronized.
+    /// Mutations must go through the version-index helpers (`push_version`, `remove_version`,
+    /// `truncate_versions_drop`, `release_above`, `collect_versions`, `clear`) to keep
+    /// `version_by_addr` and `live_versions` in sync.
     pub versions: Vec<Version<C::Point>>,
     /// Live `versions` indices by Lean `MetavarContext` address (ascending order; `.last()` matches `rposition`).
     version_by_addr: FxHashMap<usize, smallvec::SmallVec<[usize; 1]>>,
@@ -774,6 +777,8 @@ impl<C: Core> Sync<C> {
         }
     }
 
+    /// Remove `versions[idx]` and rebuild the index; only called from `callback_context`
+    /// (at most once per callback frame, where `versions` is small).
     fn remove_version(&mut self, idx: usize) {
         self.versions.remove(idx);
         self.rebuild_version_index();
