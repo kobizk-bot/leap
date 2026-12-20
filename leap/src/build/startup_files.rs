@@ -496,8 +496,7 @@ fn read_with_stop(
 /// Select up to [`WARM_PROBE_MAX`] spread-out 4 KiB `(file_idx, offset, len)` probes covering the start and end
 /// of large (`>= 1 MiB`) files plus the first, middle, and last pieces.
 fn warm_probe_targets(pieces: &[(usize, u64, u64)]) -> Vec<(usize, u64, usize)> {
-    let mut targets: Vec<(usize, u64, usize)> = Vec::new();
-    let mut push_unique = |file_idx: usize, offset: u64, len: u64| {
+    fn push_unique(targets: &mut Vec<(usize, u64, usize)>, file_idx: usize, offset: u64, len: u64) {
         let want = len.min(4096) as usize;
         if want == 0 || targets.len() >= WARM_PROBE_MAX {
             return;
@@ -505,8 +504,9 @@ fn warm_probe_targets(pieces: &[(usize, u64, u64)]) -> Vec<(usize, u64, usize)> 
         if !targets.iter().any(|&(f, o, _)| f == file_idx && o == offset) {
             targets.push((file_idx, offset, want));
         }
-    };
+    }
 
+    let mut targets: Vec<(usize, u64, usize)> = Vec::new();
     // Pieces are emitted per file in `pieces()`. Sample start and tail of every large file first.
     let mut idx = 0;
     while idx < pieces.len() && targets.len() + 2 <= WARM_PROBE_MAX {
@@ -524,16 +524,16 @@ fn warm_probe_targets(pieces: &[(usize, u64, u64)]) -> Vec<(usize, u64, usize)> 
             idx += 1;
         }
         if total >= WARM_PROBE_LARGE_FILE {
-            push_unique(file_idx, first_at, first_n);
+            push_unique(&mut targets, file_idx, first_at, first_n);
             let tail_end = last_at.saturating_add(last_n);
             let tail_at = tail_end.saturating_sub(4096).max(last_at);
-            push_unique(file_idx, tail_at, tail_end.saturating_sub(tail_at));
+            push_unique(&mut targets, file_idx, tail_at, tail_end.saturating_sub(tail_at));
         }
     }
 
     for &pos in &[0, pieces.len() / 2, pieces.len().saturating_sub(1)] {
         if let Some(&(file_idx, at, n)) = pieces.get(pos) {
-            push_unique(file_idx, at, n);
+            push_unique(&mut targets, file_idx, at, n);
         }
     }
     targets
