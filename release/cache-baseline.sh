@@ -60,7 +60,7 @@ rm "$out/packages.txt"
 # HOME and copy of the project.
 served=$work/served/$lean/$format
 mkdir -p "$served/producers"
-while IFS=$'\t' read -r name _ _; do cp -al "$out/$name/$lean/$format/." "$served/"; done < "$out/packages.tsv"
+while IFS=$'\t' read -r name _ _; do cp -aln "$out/$name/$lean/$format/." "$served/"; done < "$out/packages.tsv"
 python3 -c 'import json, sys; m = json.load(open(sys.argv[1])); print(json.dumps({k: m[k] for k in ("buildId", "baseKey", "coreId")}))' "$meta" > "$served/producers/$id.json"
 python3 - "$work/served/$lean" "$work/port" <<'PY' &
 # A server of DIR that answers range requests, as the leap cache's server does; its port in PORT once it listens.
