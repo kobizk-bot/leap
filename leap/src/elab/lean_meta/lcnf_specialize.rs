@@ -3479,7 +3479,8 @@ mod tests {
                     rt.host.hs.fvar_name.insert(old_native_id, alt_key.clone());
                     rt.host.hs.map_fvar(alt_key.clone(), old_native_id);
                     rt.host.hs.fvar_name.insert(new_native_id, alt_key.clone());
-                    rt.host.hs.map_fvar(alt_key, new_native_id);
+                    rt.host.hs.map_fvar(alt_key.clone(), new_native_id);
+                    rt.host.hs.add_fvar_alt(alt_key, old_native_id, new_native_id);
                     assert!(
                         rt.host.hs.fvar_alts_of(alt_fv.borrow()).is_some_and(|a| a.contains(&old_native_id)),
                         "fvar_alts must hold the older native ID"
