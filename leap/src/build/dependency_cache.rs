@@ -449,7 +449,7 @@ fn install_image(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), Strin
         }
     }
     super::cache::seal(&staged, &name).map_err(|e| what(e.to_string()))?;
-    match super::cache::install(root, &staged).map_err(|e| what(e.to_string()))? {
+    match super::cache::install(root, &staged).map_err(|e| what(format!("install {}: {e}", root.join(&name).display())))? {
         true => Ok(()),
         false => Err(what("not complete".into())),
     }
@@ -493,7 +493,7 @@ fn install_snapshot(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), St
     if !super::driver::snapshot_loads(&staged, &modules, &names, &imports) {
         return Err("the snapshot: it does not load over the set".into());
     }
-    match super::cache::install(root, &staged).map_err(|e| format!("the snapshot: {e}"))? {
+    match super::cache::install(root, &staged).map_err(|e| format!("the snapshot: install {}: {e}", root.join(&name).display()))? {
         true => Ok(()),
         false => Err("the snapshot: not complete".into()),
     }
