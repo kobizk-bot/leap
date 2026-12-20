@@ -5873,32 +5873,7 @@ lean_rt::prim! {
         }
         let _meter = super::meters::enter(super::meters::Kind::Environment);
         let exporting = checked.exporting() && checked.is_module();
-        let lookup = |rt: &mut Rt<H<C>>| -> R<Option<usize>> {
-            let Some(k) = lean_module_idx(rt, decl_name)? else { return Ok(None) };
-            if exporting {
-                let c = super::syntax::native_name_ref(&mut rt.host, decl_name);
-                // Lean 4.37: `getModuleIdxFor?` reads `env.base.get env`. When exporting in a `module`
-                // file, `base.public.constants.map₁` holds only publicly imported constants, while
-                // `base.public.importedExtraConsts` holds `irData.extraConstNames` (all IR decls for
-                // modules whose `.ir` is loaded, plus private/auxiliary compiled IR decls from `.olean`).
-                let viewing = rt.host.elab_held().m.suspend_branch_view();
-                let in_consts = rt.host.elab_ref().m.module_of(c).is_some();
-                let is_pub = !in_consts || rt.host.elab_ref().m.contains_public(c);
-                rt.host.elab_held().m.resume_branch_view(viewing);
-                if !is_pub {
-                    let module = rt.elab().module;
-                    let ir_loaded = rt.host.exts.headers.get(&module.0)
-                        .and_then(|h| h.ir_loaded.get(k).copied())
-                        .unwrap_or(false);
-                    let in_extra = (ir_loaded || rt.elab().m.st_ref().names.is_private(c))
-                        && (extra_owner(rt, decl_name).is_some() || build_ir_owner(rt, module, decl_name).is_some());
-                    if !in_extra {
-                        return Ok(None);
-                    }
-                }
-            }
-            Ok(Some(k))
-        };
+        let lookup = |rt: &mut Rt<H<C>>| current_module_idx(rt, decl_name, exporting);
         let id = checked.scope();
         if id == 0 || rt.host.exts.realizations.active() == id {
             return Ok(match lookup(rt)? {
@@ -5919,6 +5894,35 @@ lean_rt::prim! {
             })
         })
     }
+}
+
+/// Lean's `getModuleIdxFor?` in the active import view. IR lookup and the
+/// public query must choose the same imported or local declaration.
+fn current_module_idx<C: Core>(rt: &mut Rt<H<C>>, decl_name: Ref<'_>, exporting: bool) -> R<Option<usize>> {
+    let Some(k) = lean_module_idx(rt, decl_name)? else { return Ok(None) };
+    if exporting {
+        let c = super::syntax::native_name_ref(&mut rt.host, decl_name);
+        // Lean 4.37: `getModuleIdxFor?` reads `env.base.get env`. When exporting in a `module`
+        // file, `base.public.constants.map₁` holds only publicly imported constants, while
+        // `base.public.importedExtraConsts` holds `irData.extraConstNames` (all IR decls for
+        // modules whose `.ir` is loaded, plus private/auxiliary compiled IR decls from `.olean`).
+        let viewing = rt.host.elab_held().m.suspend_branch_view();
+        let in_consts = rt.host.elab_ref().m.module_of(c).is_some();
+        let is_pub = !in_consts || rt.host.elab_ref().m.contains_public(c);
+        rt.host.elab_held().m.resume_branch_view(viewing);
+        if !is_pub {
+            let module = rt.elab().module;
+            let ir_loaded = rt.host.exts.headers.get(&module.0)
+                .and_then(|h| h.ir_loaded.get(k).copied())
+                .unwrap_or(false);
+            let in_extra = (ir_loaded || rt.elab().m.st_ref().names.is_private(c))
+                && (extra_owner(rt, decl_name).is_some() || build_ir_owner(rt, module, decl_name).is_some());
+            if !in_extra {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(Some(k))
 }
 
 /// The `ModuleIdx` of the module that declares constant `n` (a Lean name, borrowed) among the current module's
@@ -14046,12 +14050,10 @@ fn run_main_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, main: Ref<'_, lean::Nam
     }
 }
 
-/// Load the IR of `n` and of what its code reaches from `env` (borrowed), as Lean's interpreter loads them for the
-/// value `evalConst` returns, which runs after: one the runtime lacks loaded, each's callees in turn. The declarations
-/// `env` compiled that the module's environment lacks (a lakefile's, which Lake loads into an environment of its own,
-/// or `#eval`'s `_eval` and its closed terms) are installed under names of a scope of this evaluation's
-/// (`Leap.scopeIRDecls`): the runtime's functions are named, and another environment's declarations of the same names
-/// stay its own. The name (persistent) `n` runs under.
+/// Give the declarations local to this evaluation their own runtime names
+/// (`Leap.scopeIRDecls`). They include a lakefile's definitions in Lake's
+/// temporary environment and `#eval`'s `_eval` and its closed terms. Returns
+/// the persistent name under which to run `n`.
 fn load_reachable<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Name>) -> R<Ref<'static, lean::Name>> {
     let module = rt.elab().module;
     let module_env = environment(rt, module)?;
@@ -14069,25 +14071,25 @@ fn load_reachable<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Nam
         if !seen.insert(f) {
             continue;
         }
-        let loaded = match find(rt, env, m)? {
-            Some(d)
-                if (!env.same(module_env.ref_handle())
-                    && build_ir_decl(rt, m.erase()).is_none()
-                    && find(rt, module_env.ref_handle(), m)?.is_none())
-                    || rt
-                        .host
-                        .exts
-                        .resolved_ir
-                        .get(&f)
-                        .is_some_and(|&prev| prev != d.borrow().addr()) =>
-            {
-                own.push(d);
-                true
-            }
-            Some(_) => rt.fns[f as usize].head.is_none() && <H<C> as lean_rt::interp::Host>::resolve(rt, f)?,
-            None => rt.fns[f as usize].head.is_none() && <H<C> as lean_rt::interp::Host>::resolve(rt, f)?,
-        };
-        if loaded && let Some(d) = find(rt, env, m)? {
+        let decl = find(rt, env, m)?;
+        let changed = decl.as_ref().is_some_and(|d| {
+            rt.host.exts.resolved_ir.get(&f).is_some_and(|&prev| prev != d.borrow().addr())
+        });
+        // An import cannot refer to this evaluation's local declarations. Stop at
+        // that edge unless the runtime holds another environment's definition.
+        // Look up each direct callee once, whether its code has run yet or not.
+        if !changed && !m.same(n) && super::file_build() && is_imported_for_eval(rt, env, m)? {
+            continue;
+        }
+        let scoped = changed || (decl.is_some()
+            && !env.same(module_env.ref_handle())
+            && build_ir_decl(rt, m.erase()).is_none()
+            && find(rt, module_env.ref_handle(), m)?.is_none());
+        if !scoped && (rt.fns[f as usize].head.is_some() || !<H<C> as lean_rt::interp::Host>::resolve(rt, f)?) {
+            continue;
+        }
+        if let Some(d) = decl {
+            if scoped { own.push(d.clone()); }
             // The names it uses stay: the runtime's function table keeps them.
             let uses = lean_rt::calls::ir_uses(rt, env, d)?.persist();
             todo.extend(uses.iter());
@@ -14255,7 +14257,7 @@ fn is_imported_for_eval<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lea
     if id != 0 && rt.host.exts.realizations.active() != id && realize::context_module(rt, id) != rt.elab().module {
         return Ok(false);
     }
-    Ok(lean_module_idx(rt, n.erase())?.is_some())
+    Ok(current_module_idx(rt, n.erase(), checked.exporting() && checked.is_module())?.is_some())
 }
 
 fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Name>) -> R<Obj> {
