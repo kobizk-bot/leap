@@ -5891,45 +5891,56 @@ mod tests {
                     let r_18a_lean = instantiate_mvars_in(rt, mctx_18a.borrow(), p_18_lean.borrow()).unwrap();
                     assert!(eq(rt, r_18a_lean.borrow(), b_obj_g.borrow(), false).unwrap(),
                         "5g.18a: Lean-owned ?p_18 must return b, not stale written-back a");
+                    // With `?u_18` still unassigned, `?outer_18 a` is unresolvable under `mctx_18a`
+                    // (saved `?p_18 := ?inner_18 ?u_18`), so it must remain `?outer_18 a` rather
+                    // than falsely resolving to stale written-back `a` (and `normalize_unresolvable_pending`
+                    // must leave native `?p_18` untouched).
                     let r_18a_outer = instantiate_mvars_in(rt, mctx_18a.borrow(), outer_18_a_handle.borrow()).unwrap();
-                    assert!(eq(rt, r_18a_outer.borrow(), b_obj_g.borrow(), false).unwrap(),
-                        "5g.18a: ?outer_18 a through written-back ?p_18 must return b, not stale a");
+                    assert!(eq(rt, r_18a_outer.borrow(), outer_18_a_handle.borrow(), false).unwrap(),
+                        "5g.18a: unresolvable ?outer_18 a must stay ?outer_18 a, not stale written-back a");
+                    assert_eq!(rt.elab().m.assignment(p_18_id), Some(a_fv),
+                        "5g.18a: normalize_unresolvable_pending must not overwrite native ?p_18 under stale write-back");
                 }
                 rt.elab().m.restore(snap_5g18);
 
                 // (b) Fresh assignment changing beta-reduction after Pass-2 delayed write-back:
-                // `?outer #[x] := ?p`, `?p := ?m ?u`, `?m := fun f => f a`, `?u` unassigned.
+                // `?outer #[x] := ?p`, `?inner #[y] := ?q`, `?q := y a`, `?p := ?inner ?u`, `?u` unassigned.
                 // Write-back normalizes `?p` -> `?u a`; then fresh-assigning `?u := fun z => z`
-                // must reject coverage so saved `?p := ?m ?u` evaluates to `(fun z => z) a` (not `a`).
+                // must reject coverage so saved `?p := ?inner ?u` substitutes `y := fun z => z`
+                // into `y a` without beta-reducing (yielding `(fun z => z) a`, not `a`).
                 let snap_5g18b = rt.elab().m.save();
                 {
+                    let fv_y_n = rt.elab().m.n("y_18b");
+                    let fv_y = rt.elab().m.push_local(fv_y_n, un_ty, None, crate::expr::BI::Default, false);
+                    let fv_y_id = rt.elab().m.fvar_id(fv_y);
                     let outer_18b = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::SyntheticOpaque);
+                    let inner_18b_ty = rt.elab().m.st().pi(crate::name::Name::ANON, crate::expr::BI::Default, un_ty, prop_nat_g);
+                    let inner_18b = rt.elab().m.new_mvar(inner_18b_ty, crate::meta::MKind::SyntheticOpaque);
                     let p_18b = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::SyntheticOpaque);
-                    let m_18b_ty = rt.elab().m.st().pi(crate::name::Name::ANON, crate::expr::BI::Default, un_ty, prop_nat_g);
-                    let m_18b = rt.elab().m.new_mvar(m_18b_ty, crate::meta::MKind::Natural);
+                    let q_18b = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::SyntheticOpaque);
                     let u_18b = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::Natural);
                     let outer_18b_id = match rt.elab().m.st_ref().get(outer_18b) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                    let inner_18b_id = match rt.elab().m.st_ref().get(inner_18b) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
                     let p_18b_id = match rt.elab().m.st_ref().get(p_18b) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
-                    let m_18b_id = match rt.elab().m.st_ref().get(m_18b) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                    let q_18b_id = match rt.elab().m.st_ref().get(q_18b) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
                     let u_18b_id = match rt.elab().m.st_ref().get(u_18b) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
-                    let b0_18b = rt.elab().m.st().bvar(0);
-                    let b0_a_18b = rt.elab().m.st().app(b0_18b, a_fv);
-                    let apply_a_18b = rt.elab().m.st().lam(crate::name::Name::ANON, crate::expr::BI::Default, un_ty, b0_a_18b);
-                    let m_u_18b = rt.elab().m.st().app(m_18b, u_18b);
+                    let y_a_18b = rt.elab().m.st().app(fv_y, a_fv);
+                    let inner_u_18b = rt.elab().m.st().app(inner_18b, u_18b);
                     let u_a_18b = rt.elab().m.st().app(u_18b, a_fv);
                     let outer_18b_b = rt.elab().m.st().app(outer_18b, b_fv);
                     rt.elab().m.assign_delayed(outer_18b_id, vec![fv_g_id], p_18b_id);
-                    rt.elab().m.assign(m_18b_id, apply_a_18b);
-                    rt.elab().m.assign(p_18b_id, m_u_18b);
+                    rt.elab().m.assign_delayed(inner_18b_id, vec![fv_y_id], q_18b_id);
+                    rt.elab().m.assign(q_18b_id, y_a_18b);
+                    rt.elab().m.assign(p_18b_id, inner_u_18b);
                     let _ = rt.elab().m.instantiate_mvars(outer_18b_b);
                     assert!(rt.elab().m.is_delayed_written_back(p_18b_id));
                     assert_eq!(rt.elab().m.assignment(p_18b_id), Some(u_a_18b));
 
                     rt.elab().m.assign(u_18b_id, id_lam_nat);
                     let p_18b_name = super::super::handles::mvar_name(&mut rt.host, p_18b_id);
-                    let m_u_18b_handle = super::super::boundary::lean_expr(&mut rt.host, m_u_18b);
+                    let inner_u_18b_handle = super::super::boundary::lean_expr(&mut rt.host, inner_u_18b);
                     let p_18b_handle = super::super::boundary::lean_expr(&mut rt.host, p_18b);
-                    let mctx_18b = add_e(mctx.clone(), p_18b_name, m_u_18b_handle);
+                    let mctx_18b = add_e(mctx.clone(), p_18b_name, inner_u_18b_handle);
                     rt.host.hs.lean_assigned_values = true;
                     assert!(!native_covers_mctx(
                         rt, mctx_18b.borrow(), p_18b, false, true, true, true, false, None,
@@ -5938,7 +5949,7 @@ mod tests {
                     let id_a_18b = rt.elab().m.st().app(id_lam_nat, a_fv);
                     let id_a_18b_obj = lean_term(rt, id_a_18b).unwrap();
                     assert!(eq(rt, r_18b.borrow(), id_a_18b_obj.borrow(), false).unwrap(),
-                        "5g.18b: saved ?p := ?m ?u must yield (fun z => z) a, not reduced a");
+                        "5g.18b: saved ?p := ?inner ?u must yield (fun z => z) a, not reduced a");
                 }
                 rt.elab().m.restore(snap_5g18b);
 
@@ -5954,32 +5965,35 @@ mod tests {
                     let sort_ul_18c = rt.elab().m.st().sort(ul_18c);
                     let sort_one_18c = rt.elab().m.st().sort(l_one_nat);
                     let sort_two_18c = rt.elab().m.st().sort(l_two_nat);
-                    let sort_two_ty = rt.elab().m.st().pi(crate::name::Name::ANON, crate::expr::BI::Default, prop_nat_g, sort_two_18c);
-                    let outer_18c = rt.elab().m.new_mvar(sort_two_ty, crate::meta::MKind::SyntheticOpaque);
-                    let inner_18c = rt.elab().m.new_mvar(sort_two_ty, crate::meta::MKind::SyntheticOpaque);
-                    let p_18c = rt.elab().m.new_mvar(sort_two_18c, crate::meta::MKind::SyntheticOpaque);
-                    let q_18c = rt.elab().m.new_mvar(sort_two_18c, crate::meta::MKind::SyntheticOpaque);
+                    let outer_18c = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::SyntheticOpaque);
+                    let inner_18c = rt.elab().m.new_mvar(un_ty, crate::meta::MKind::SyntheticOpaque);
+                    let p_18c = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::SyntheticOpaque);
+                    let q_18c = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::SyntheticOpaque);
                     let u_18c = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
                     let outer_18c_id = match rt.elab().m.st_ref().get(outer_18c) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
                     let inner_18c_id = match rt.elab().m.st_ref().get(inner_18c) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
                     let p_18c_id = match rt.elab().m.st_ref().get(p_18c) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
                     let q_18c_id = match rt.elab().m.st_ref().get(q_18c) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
                     let inner_u_18c = rt.elab().m.st().app(inner_18c, u_18c);
+                    let p_body_18c = rt.elab().m.st().apps(pair_fv, &[inner_u_18c, sort_ul_18c]);
+                    let p_wb_one = rt.elab().m.st().apps(pair_fv, &[a_fv, sort_one_18c]);
+                    let p_wb_two = rt.elab().m.st().apps(pair_fv, &[a_fv, sort_two_18c]);
+                    let p_wb_ul = rt.elab().m.st().apps(pair_fv, &[a_fv, sort_ul_18c]);
                     let outer_18c_a = rt.elab().m.st().app(outer_18c, a_fv);
                     rt.elab().m.set_level_assignment(ul_18c_id, Some(l_one_nat));
                     rt.elab().m.assign_delayed(outer_18c_id, vec![fv_g_id], p_18c_id);
                     rt.elab().m.assign_delayed(inner_18c_id, vec![fv_g_id], q_18c_id);
-                    rt.elab().m.assign(p_18c_id, inner_u_18c);
-                    rt.elab().m.assign(q_18c_id, sort_ul_18c);
+                    rt.elab().m.assign(p_18c_id, p_body_18c);
+                    rt.elab().m.assign(q_18c_id, a_fv);
                     let _ = rt.elab().m.instantiate_mvars(outer_18c_a);
                     assert!(rt.elab().m.is_delayed_written_back(p_18c_id));
-                    assert_eq!(rt.elab().m.assignment(p_18c_id), Some(sort_one_18c));
+                    assert_eq!(rt.elab().m.assignment(p_18c_id), Some(p_wb_one));
 
                     let p_18c_name = super::super::handles::mvar_name(&mut rt.host, p_18c_id);
                     let ul_18c_name = super::super::handles::lmvar_name(&mut rt.host, ul_18c_id);
-                    let inner_u_18c_handle = super::super::boundary::lean_expr(&mut rt.host, inner_u_18c);
+                    let p_body_18c_handle = super::super::boundary::lean_expr(&mut rt.host, p_body_18c);
                     let p_18c_handle = super::super::boundary::lean_expr(&mut rt.host, p_18c);
-                    let mctx_18c_base = add_e(mctx.clone(), p_18c_name, inner_u_18c_handle);
+                    let mctx_18c_base = add_e(mctx.clone(), p_18c_name, p_body_18c_handle);
 
                     // Overwrite `?ul_18c := 2`:
                     rt.elab().m.set_level_assignment(ul_18c_id, Some(l_two_nat));
@@ -5991,9 +6005,9 @@ mod tests {
                         rt, mctx_18c_two.borrow(), p_18c, false, true, false, true, false, None,
                     ), "5g.18c: overwriting ?ul_18c must reject coverage of written-back ?p_18c");
                     let r_18c_two = instantiate_mvars_in(rt, mctx_18c_two.borrow(), p_18c_handle.borrow()).unwrap();
-                    let sort_two_obj = lean_term(rt, sort_two_18c).unwrap();
-                    assert!(eq(rt, r_18c_two.borrow(), sort_two_obj.borrow(), false).unwrap(),
-                        "5g.18c: overwriting ?ul_18c := 2 must yield Sort 2, not stale Sort 1");
+                    let p_wb_two_obj = lean_term(rt, p_wb_two).unwrap();
+                    assert!(eq(rt, r_18c_two.borrow(), p_wb_two_obj.borrow(), false).unwrap(),
+                        "5g.18c: overwriting ?ul_18c := 2 must yield pair a (Sort 2), not stale Sort 1");
 
                     // Unassign `?ul_18c := None`:
                     rt.elab().m.set_level_assignment(ul_18c_id, None);
@@ -6001,9 +6015,9 @@ mod tests {
                         rt, mctx_18c_base.borrow(), p_18c, false, true, true, true, false, None,
                     ), "5g.18c: unassigning ?ul_18c must reject coverage of written-back ?p_18c");
                     let r_18c_none = instantiate_mvars_in(rt, mctx_18c_base.borrow(), p_18c_handle.borrow()).unwrap();
-                    let sort_ul_obj = lean_term(rt, sort_ul_18c).unwrap();
-                    assert!(eq(rt, r_18c_none.borrow(), sort_ul_obj.borrow(), false).unwrap(),
-                        "5g.18c: unassigning ?ul_18c must yield Sort ?ul_18c, not stale Sort 1");
+                    let p_wb_ul_obj = lean_term(rt, p_wb_ul).unwrap();
+                    assert!(eq(rt, r_18c_none.borrow(), p_wb_ul_obj.borrow(), false).unwrap(),
+                        "5g.18c: unassigning ?ul_18c must yield pair a (Sort ?ul_18c), not stale Sort 1");
                 }
                 rt.elab().m.restore(snap_5g18c);
 
