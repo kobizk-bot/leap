@@ -6247,6 +6247,20 @@ impl Signature for FormatPretty {
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), ) }
 }
 
+/// `Lean.Syntax.find? : Lean.Syntax → (Lean.Syntax → Bool) → Option Lean.Syntax`
+pub enum SyntaxFind {}
+
+impl ParamAt<0> for SyntaxFind { type T = Syntax; }
+impl ParamAt<1> for SyntaxFind { type T = Any; }
+impl Signature for SyntaxFind {
+    const NAME: &'static str = "Lean.Syntax.find?";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Syntax> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<Opt<Syntax>> as Give>::PASS };
+    type Params<'a> = (Obj<Syntax>, Obj<Any>, );
+    type Result = Obj<Opt<Syntax>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
 /// `Lean.Elab.InfoTree.substitute : Lean.Elab.InfoTree → Lean.PersistentHashMap Lean.MVarId Lean.Elab.InfoTree → Lean.Elab.InfoTree`
 pub enum InfoTreeSubstitute {}
 
