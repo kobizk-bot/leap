@@ -107,9 +107,9 @@ impl Input {
             Ok((t.lean_before, LogRoots::capture(&t.log, &mut roots)?))
         }).collect::<Result<_>>()?;
         let options = lint.saved_options.publish(rt).map_err(|Trap(t)| t)?;
+        let environment = env::reader::publish_environment(rt, lint.frozen_env.borrow())?;
         let image = env::reader::Image::capture(rt, &roots)?;
         let initialized_images = Arc::clone(&rt.host.initialized_images);
-        let environment = env::reader::publish_environment(rt, lint.frozen_env.borrow())?;
         let observe = rt.io.is_observing_active();
         Ok(Self { environment, command, options, image, initialized_images, info, frozen, messages, task_logs, observe })
     }
@@ -210,15 +210,25 @@ impl Lane {
             source: Some(source), text: e.file_text.clone(), lines: e.file_lines.clone(),
             project_options: e.project_options.clone(), setup, kinds: e.k.clone(),
         };
-        CommandWorker::start_native(runtime, move || Reader {
+        {
+            let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
+            layer.rt.tasks.set_active(false);
+        }
+        let started = CommandWorker::start_native(runtime, move || Reader {
             file, engine: Default::default(),
-        }).map(Self)
+        });
+        {
+            let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
+            layer.rt.tasks.set_active(true);
+        }
+        started.map(Self)
     }
 
     pub(crate) fn submit(&self, input: Input, pending: PendingCommandLint) -> Result<Reply> {
         let info = pending.info;
         let frame = pending.frame;
-        let result = self.0.submit(move |reader| reader.run(input, frame))?;
+        let result = self.0.submit(move |reader| reader.run(input, frame))
+            .map_err(|reason| format!("linter reader: {reason}"))?;
         Ok(Reply { info, result })
     }
 }
