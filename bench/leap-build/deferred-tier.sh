@@ -445,7 +445,7 @@ for p in base dep; do
   key=$(python3 -I "$repo/release/cache-key.py" --baseline "$work/identity.json" "$work/baseline-out/$p.baseline.json")
   grep -qx "$p [0-9a-f]* $key" "$work/baseline-pack.log" || { cat "$work/baseline-pack.log" >&2; fail "baseline: cache-key.py's key of $p is not the binary's"; }
   # A pack the server has already, by its content, is the same: the release cache shares it.
-  cp -aln "$work/baseline-out/$p"/*/"$(basename "$format")"/. "$format/"
+  cp -al --update=none "$work/baseline-out/$p"/*/"$(basename "$format")"/. "$format/"
 done
 ! find "$work/baseline-out" -path '*/manifests/*' | grep -q . || fail "baseline: the producer's baseline wrote ordinary manifests"
 export HOME=$work/baseline
