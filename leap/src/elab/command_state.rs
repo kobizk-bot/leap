@@ -15,6 +15,7 @@ use crate::{name::Name, shared::Shared, syntax::Syntax};
 /// Lean environment. An editor restart has its own parser and kernel checkpoints.
 #[derive(Clone, Default)]
 pub struct CommandState {
+    pub(super) definitions: DefinitionMetadata,
     pub scope: Shared<Scope>,
     /// The enclosing scopes, outermost first.
     pub scopes: Shared<Vec<command::OuterScope>>,
@@ -66,21 +67,10 @@ pub struct CommandState {
     pub(super) proof_mod_uses: PersistentMap<(Name, bool, bool), smallvec::SmallVec<[Name; 1]>>,
     /// Matcher and auxiliary lemma limits at the point a declaration enables realizations.
     pub(super) realization_offsets: PersistentMap<Name, (usize, usize)>,
-    /// Lean's `defHeightOverrideExt`: the heights `getMaxHeight` takes for the structural `_f` helpers, abbreviations.
-    pub height_overrides: PersistentMap<Name, u32>,
     /// The module's global and scoped (with their namespace) native macros, by declaration order.
     pub(super) module_macros: LocalEntries<(u64, Option<Name>, std::sync::Arc<syntax_cmds::native_macro::NativeMacro>)>,
     /// The declaration order of the module's native macros.
     pub(super) macro_seq: u64,
-    /// Structural and well-founded recursion metadata (`Structural.eqnInfoExt`
-    /// and `WF.eqnInfoExt`) of the environment, indexed by each function of a
-    /// clique. Import and checkpoint loading install these before the file starts.
-    pub(super) rec_eqn_infos: PersistentMap<Name, std::sync::Arc<predef::fun_ind::RecEqnInfo>>,
-    /// The fixpoint information of the functions defined by `partial_fixpoint` and its lattice variants
-    /// (`PartialFixpoint.eqnInfoExt`).
-    pub(super) pf_eqn_infos: PersistentMap<Name, std::sync::Arc<predef::partial_fixpoint::EqnInfo>>,
-    /// The argument correspondences of native functional principles.
-    pub(super) fun_ind_infos: PersistentMap<Name, predef::fun_ind::FunIndInfo>,
     /// The constants `addAndCompileUnsafe` added (`_unsafe_rec` cliques and `unsafe` definitions), which have no
     /// realization context.
     pub(super) unsafe_cliques: PersistentSet<Name>,
@@ -96,6 +86,23 @@ pub struct CommandState {
     /// of each: a realization lives in the context of its constant, and leaves with it.
     pub(super) realized_for: PersistentMap<Name, Vec<(Option<usize>, RealizationOwner)>>,
     pub(super) realizations_of: PersistentMap<Name, Vec<Name>>,
+}
+
+/// Metadata attached to constants in the environment. A file starts with the
+/// definitions of its dependencies, including those installed from checkpoints.
+#[derive(Clone, Default)]
+pub(super) struct DefinitionMetadata {
+    /// Lean's `defHeightOverrideExt`: the heights `getMaxHeight` takes for the structural `_f` helpers, abbreviations.
+    pub(super) height_overrides: PersistentMap<Name, u32>,
+    /// Structural and well-founded recursion metadata (`Structural.eqnInfoExt`
+    /// and `WF.eqnInfoExt`) of the environment, indexed by each function of a
+    /// clique. Import and checkpoint loading install these before the file starts.
+    pub(super) rec_eqn_infos: PersistentMap<Name, std::sync::Arc<predef::fun_ind::RecEqnInfo>>,
+    /// The fixpoint information of the functions defined by `partial_fixpoint` and its lattice variants
+    /// (`PartialFixpoint.eqnInfoExt`).
+    pub(super) pf_eqn_infos: PersistentMap<Name, std::sync::Arc<predef::partial_fixpoint::EqnInfo>>,
+    /// The argument correspondences of native functional principles.
+    pub(super) fun_ind_infos: PersistentMap<Name, predef::fun_ind::FunIndInfo>,
     /// The instances of the run with `@[method_specs]`.
     pub(super) method_specs: PersistentMap<Name, method_specs::MethodSpecsAttr>,
 }
@@ -104,10 +111,8 @@ impl CommandState {
     /// Start a fresh file in the same engine. Cache generations belong to the engine,
     /// so two files must not reuse a realization cache generation.
     pub(super) fn begin_file(&mut self, red: &crate::info::Reducibility) {
-        // The build extends one environment with its dependencies and their
-        // recursion metadata. Name resolution selects the visible definitions.
         let mut next = Self {
-            rec_eqn_infos: std::mem::take(&mut self.rec_eqn_infos),
+            definitions: std::mem::take(&mut self.definitions),
             ..Self::default()
         };
         next.equation_views.new_file(red);
@@ -144,7 +149,7 @@ mod tests {
         live.scope.ns = inner;
         live.decl_refs.insert(decl, site(12));
         live.marked_meta.insert(decl);
-        live.height_overrides.insert(decl, 3);
+        live.definitions.height_overrides.insert(decl, 3);
         live.realizations_enabled.insert(decl, 0);
         live.realization_offsets.insert(decl, (1, 2));
         live.top_level_commands = 2;
@@ -161,7 +166,7 @@ mod tests {
         live.suppressed_decls.insert(decl);
         live.marked_meta.truncate(0);
         live.proof_branches.insert(decl, vec![decl].into());
-        live.height_overrides.insert(decl, 4);
+        live.definitions.height_overrides.insert(decl, 4);
         live.realizations_enabled.clear();
         live.top_level_commands += 1;
         live.realization_owners_generation = 11;
@@ -186,7 +191,7 @@ mod tests {
         assert_eq!(resumed.scopes[0].saved.ns, outer);
         assert!(resumed.decl_refs.ptr_eq(&lint.decl_refs));
         assert!(resumed.marked_meta.contains(&decl));
-        assert_eq!(resumed.height_overrides[&decl], 3);
+        assert_eq!(resumed.definitions.height_overrides[&decl], 3);
         assert!(resumed.realizations_enabled.ptr_eq(&lint.realizations_enabled));
         assert_eq!(resumed.realization_offsets[&decl], (1, 2));
         assert!(!resumed.realization_offsets.contains_key(&inner));
@@ -203,7 +208,8 @@ mod tests {
         assert!(elab.command.realization_owners_generation > generation);
         assert!(elab.command.decl_refs.is_empty());
         assert!(elab.command.realizations_enabled.is_empty());
-        assert!(elab.command.height_overrides.is_empty());
-        assert_eq!(lint.height_overrides[&decl], 3);
+        assert!(elab.command.definitions.height_overrides.ptr_eq(&lint.definitions.height_overrides));
+        assert_eq!(elab.command.definitions.height_overrides[&decl], 3);
+        assert_eq!(lint.definitions.height_overrides[&decl], 3);
     }
 }

@@ -478,7 +478,7 @@ impl<C: Core> Elab<C> {
             self.clean_pre_def(&mut p, true)?;
             // `registerEqnsInfo` (`Structural.eqnInfoExt`), which functional induction reads.
             self.ensure_eqn_reserved_names_available(p.name)?;
-            self.command.rec_eqn_infos.insert(p.name, info.clone());
+            self.command.definitions.rec_eqn_infos.insert(p.name, info.clone());
             self.m.register_structural_eqn(p.name, crate::env::StructuralEqnInfo {
                 lparams: p.lparams.clone(), ty: p.ty, value: p.value, decl_names: names.clone(),
                 rec_arg_pos: pos as u32, num_fixed: nr.perms.num_fixed as u32,
@@ -518,7 +518,7 @@ impl<C: Core> Elab<C> {
         let registered = !clique.iter().all(|p| p.kind == DeclKind::Theorem) && !all_props;
         if registered {
             for &n in &names {
-                self.command.rec_eqn_infos.insert(n, info.clone());
+                self.command.definitions.rec_eqn_infos.insert(n, info.clone());
             }
         }
         let mut out = None;
