@@ -1431,7 +1431,7 @@ theorem check_typed_worker_phys_runP
               exact ⟨hp13, (fun _ _ h => by cases h), legal3⟩
           | Err err =>
             cases err with
-            | Unsupported diag =>
+            | Unsupported diag | Internal diag =>
               obtain ⟨done, rfl⟩ := body_lift_ok nextRun
               cases Result.ok_injective done
               refine ⟨hp13, fun res _ h hW e he => ?_, legal3⟩
