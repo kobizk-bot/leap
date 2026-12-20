@@ -10,6 +10,7 @@ mod checkpoint;
 pub(crate) use checkpoint::covers_workspace_hits;
 pub(crate) mod compare_artifacts;
 pub(crate) mod const_section;
+mod completion;
 pub mod driver;
 pub mod equiv;
 pub(crate) mod export;

@@ -7368,9 +7368,7 @@ impl<C: Core> Elab<C> {
             return Ok(None);
         };
         let kept_trees = std::mem::take(&mut prepared.kept_trees);
-        let Some(pending) = self.capture_pending_lint_from_prepared(top_ref, all, prepared)? else {
-            return Ok(None);
-        };
+        let pending = self.capture_pending_lint_from_prepared(top_ref, all, prepared)?;
         Ok(Some((pending, kept_trees)))
     }
 
@@ -7380,14 +7378,14 @@ impl<C: Core> Elab<C> {
         top_ref: &crate::syntax::Syntax,
         all: Vec<Name>,
         prepared: PreparedFrontendLinters,
-    ) -> R<Option<PendingCommandLint>> {
+    ) -> R<PendingCommandLint> {
         self.clear_linted_trees();
         self.freeze_diagnostics();
         let guard_kind = self.m.n("Lean.guardMsgsCmd");
         let is_guard = syntax_has_kind(top_ref, guard_kind);
         let module = self.module;
         let (frozen_env, has_stateful) = {
-            let Some(mut meta) = Meta::enter(self) else { return Ok(None) };
+            let mut meta = Meta::enter(self).expect("prepared linters have an active Lean runtime");
             let has_stateful = !is_guard && has_stateful_linters(&mut meta.rt);
             let frozen = env::freeze_current(&mut meta.rt, module);
             drop(meta);
@@ -7431,7 +7429,7 @@ impl<C: Core> Elab<C> {
             all,
             parser_view: self.parser_view.clone(),
         };
-        Ok(Some(pending))
+        Ok(pending)
     }
 
     /// Run a deferred command's kernel refusal logging and frontend linters inside its frozen context,

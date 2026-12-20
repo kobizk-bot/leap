@@ -55,6 +55,8 @@ impl Message {
 #[derive(Default)]
 pub(super) struct ModuleMessages {
     lines: Vec<String>,
+    /// Unfinished commands in source order. Several can start at the same line.
+    deferred: std::collections::VecDeque<usize>,
     /// The number of lines when the last batch of declarations went to the kernel: its refusals' messages go there,
     /// after the messages of the command that added them.
     kernel_mark: usize,
@@ -81,23 +83,30 @@ impl ModuleMessages {
         self.open = false;
     }
 
-    /// Insert `lines` at `at`, shifting `kernel_mark` only when it lies strictly after `at`
-    /// (so an earlier batch's `kernel_mark == at` remains before the spliced lines).
-    fn insert_at(&mut self, at: usize, lines: Vec<String>) {
-        if lines.is_empty() { return; }
-        let at = at.min(self.lines.len());
-        let n = lines.len();
-        self.lines.splice(at..at, lines);
-        if self.kernel_mark > at {
-            self.kernel_mark += n;
-        }
+    fn reserve(&mut self) {
+        self.deferred.push_back(self.lines.len());
     }
 
-    /// Insert `lines` at the kernel mark, which moves past them.
+    /// The queued positions are all later in source order, even when their
+    /// offsets tie. The previous kernel batch, in contrast, precedes a tie.
+    fn finish_command(&mut self, lines: Vec<String>) {
+        let at = self.deferred.pop_front().expect("a queued command");
+        if self.kernel_mark > at { self.kernel_mark += lines.len(); }
+        self.insert_before_pending(at, lines);
+    }
+
     fn insert_at_kernel_mark(&mut self, lines: Vec<String>) {
-        let n = lines.len();
-        self.lines.splice(self.kernel_mark..self.kernel_mark, lines);
-        self.kernel_mark += n;
+        let at = self.kernel_mark;
+        self.kernel_mark += lines.len();
+        self.insert_before_pending(at, lines);
+    }
+
+    fn insert_before_pending(&mut self, at: usize, lines: Vec<String>) {
+        if lines.is_empty() { return; }
+        for pos in &mut self.deferred {
+            if *pos >= at { *pos += lines.len(); }
+        }
+        self.lines.splice(at..at, lines);
     }
 
     fn take(&mut self) -> Vec<String> {
@@ -108,8 +117,6 @@ impl ModuleMessages {
         ModuleMessagesMark {
             lines_len: self.lines.len(),
             last_len: self.lines.last().map_or(0, String::len),
-            kernel_mark: self.kernel_mark,
-            open: self.open,
         }
     }
 
@@ -133,36 +140,12 @@ impl ModuleMessages {
         }
     }
 
-    pub(super) fn restore(&mut self, mark: ModuleMessagesMark) {
-        self.lines.truncate(mark.lines_len);
-        if mark.lines_len > 0
-            && let Some(last) = self.lines.last_mut()
-        {
-            last.truncate(mark.last_len);
-        }
-        self.kernel_mark = mark.kernel_mark;
-        self.open = mark.open;
-    }
-
-    pub(super) fn apply_diff(&mut self, mark: ModuleMessagesMark, diff: &ModuleMessagesDiff) {
-        self.restore(mark);
-        if !diff.appended_prefix.is_empty()
-            && mark.lines_len > 0
-            && let Some(last) = self.lines.last_mut()
-        {
-            last.push_str(&diff.appended_prefix);
-        }
-        self.lines.extend(diff.extra_lines.iter().cloned());
-        self.open = diff.open;
-    }
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct ModuleMessagesMark {
     lines_len: usize,
     last_len: usize,
-    kernel_mark: usize,
-    open: bool,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -570,10 +553,9 @@ impl<C: Core> Elab<C> {
         errors
     }
 
-    /// Splice a deferred command's finished messages into the module's message list at `slot`, returning its errors.
+    /// Publish the earliest unfinished command's messages at its reserved position.
     pub(crate) fn record_deferred_command_messages(
         &mut self,
-        slot: usize,
         messages: MessageLog,
         extra_errors: Vec<String>,
     ) -> Vec<String> {
@@ -582,13 +564,12 @@ impl<C: Core> Elab<C> {
         if errors.is_empty() {
             errors.extend(messages.suppressed_kernel_refusals.iter().cloned());
         }
-        self.module_messages.insert_at(slot, Self::module_lines(&messages));
+        self.module_messages.finish_command(Self::module_lines(&messages));
         errors
     }
 
-    /// Current length of the module's message list, to reserve a slot for a deferred command's messages.
-    pub(crate) fn module_messages_len(&self) -> usize {
-        self.module_messages.lines.len()
+    pub(crate) fn reserve_deferred_messages(&mut self) {
+        self.module_messages.reserve();
     }
 
     pub(in crate::elab) fn take_command_output(&mut self) -> Option<CommandOutput> {
@@ -952,6 +933,22 @@ mod tests {
         el.print_console(2, "c\n");
         el.print_console(1, "d");
         assert_eq!(el.take_module_messages(), ["1:0: info: first", "a", "", "bc", "d1:0: warning: own"]);
+    }
+
+    #[test]
+    fn pending_commands_keep_source_order_across_empty_commands_and_kernel_diagnostics() {
+        let mut messages = super::ModuleMessages::default();
+        messages.reserve();
+        messages.reserve();
+        messages.reserve();
+        messages.push("immediate".into());
+        messages.reserve();
+        messages.insert_at_kernel_mark(vec!["kernel".into()]);
+        messages.finish_command(vec!["a".into(), "b".into()]);
+        messages.finish_command(vec![]);
+        messages.finish_command(vec!["c".into()]);
+        messages.finish_command(vec!["d".into()]);
+        assert_eq!(messages.take(), ["kernel", "a", "b", "c", "immediate", "d"]);
     }
 
     #[test]
