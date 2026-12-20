@@ -5554,6 +5554,11 @@ private theorem Worker.Engine.definition (own : Option InputId) (t : term.Terms)
   rw [show members Engine.definition.index = Engine.definition.member from member_eq% Engine.definition.index] at run
   unfold Engine.definition.member at run
   worker_result_frame en out
+  obtain ⟨hidden, _, run⟩ := bind_lift_ok run
+  by_cases hide : hidden = true
+  · cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_pos hide).symm.trans run)).1
+    exact .refl en
+  replace run := (evalWith_dite_neg hide).symm.trans run
   obtain ⟨hit, _, run⟩ := bind_lift_ok run
   cases hit
   case some =>

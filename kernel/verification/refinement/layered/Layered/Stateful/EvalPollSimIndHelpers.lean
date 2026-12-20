@@ -954,6 +954,15 @@ theorem inductive_expose_head_flat_src
   cases nv with
   | Const n empty =>
     dsimp only at run ⊢
+    obtain ⟨hidden, hide, run⟩ := body_bind_lift_ok run
+    erw [hide, bind_ok]
+    cases hidden
+    case true =>
+      replace run := (body_dite_pos (show true = true from rfl)).symm.trans run
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (body_lift_ok run).1)
+      exact ⟨rfl, hwf, EngineStepFrame.refl _, id⟩
+    replace run := (body_dite_neg Bool.false_ne_true).symm.trans run
+    rw [ite_eq_right Bool.false_ne_true]
     obtain ⟨m, hm, run⟩ := body_bind_lift_ok run
     erw [hm, bind_ok]
     have hm' : env.Environment.impl.decls ck.en.env = Result.ok m := hm

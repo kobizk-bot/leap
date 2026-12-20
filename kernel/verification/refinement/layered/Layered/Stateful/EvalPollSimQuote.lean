@@ -365,7 +365,7 @@ private theorem conv_entry_step_rec
     (hMk : ∀ e r, (mkNext e r).1 = e)
     (hstep : (if b1 = true then
       (MBody.lift self1.view).bind fun v2 =>
-        (MBody.lift (v2.reducible v)).bind fun b2 =>
+        (MBody.lift (v2.reducible self1.context v)).bind fun b2 =>
           if b2 = true then
             (MBody.ofBody (Twin.Body.Kernel.nbe.Engine.step self1 v false)).bind fun a =>
               MBody.lift (match a.1 with
@@ -378,7 +378,7 @@ private theorem conv_entry_step_rec
       else MBody.lift (Result.ok (Sum.inl self1))).evalWith calls
         (if b1 = true then
           (MBody.lift self1.view).bind fun v2 =>
-            (MBody.lift (v2.reducible v)).bind fun b2 =>
+            (MBody.lift (v2.reducible self1.context v)).bind fun b2 =>
               if b2 = true then
                 (MBody.ofBody (Twin.Body.Kernel.nbe.Engine.step self1 v false)).bind fun a =>
                   MBody.lift (match a.1 with
@@ -741,6 +741,7 @@ private theorem l014_conv_entry_false_poll_gen
             obtain ⟨vw2, hvw2, step1⟩ := bind_lift_ok step1
             obtain ⟨b2, hb2, step1⟩ := bind_lift_ok step1
             cases Result.ok_injective (hvw2.symm.trans hvw1)
+            change vw1.reducible (withToken tok₀ self1).context x = Result.ok b2 at hb2
             rw [bind_ok, hb2, bind_ok]
             cases b2 with
             | false =>
@@ -823,6 +824,7 @@ private theorem l014_conv_entry_false_poll_gen
                 obtain ⟨vw4, hvw4, step2⟩ := bind_lift_ok step2
                 obtain ⟨b3, hb3, step2⟩ := bind_lift_ok step2
                 cases Result.ok_injective (hvw4.symm.trans hvw3)
+                change vw3.reducible (withToken tok₀ self2).context y = Result.ok b3 at hb3
                 rw [bind_ok, hb3, bind_ok]
                 cases b3 with
                 | false =>

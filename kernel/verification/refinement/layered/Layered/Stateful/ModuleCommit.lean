@@ -930,7 +930,7 @@ private theorem views_commit_close_fields {v mv : parse.views.ModuleViews}
         modules := m, ordinals_by_name := m1, owners := om, artifacts := m2,
         next_row := 0#u32, direct_imports := alloc.vec.Vec.new _,
         installed_blocks := alloc.vec.Vec.new _, copies := m3, copy_of := m4,
-        current := none, «local» := loc', minted := mint', generation := gen' } := by
+        current := none, current_opaque := none, «local» := loc', minted := mint', generation := gen' } := by
   unfold parse.views.ModuleViews.commit at hcall
   obtain ⟨m, hm, hcall⟩ := bind_eq_ok hcall
   obtain ⟨m1, hm1, hcall⟩ := bind_eq_ok hcall
@@ -2721,7 +2721,7 @@ private theorem refresh_context_congr_failed_ok {s s' : parse.Input} {force : Bo
             | cons _ tl => rw [hrest, hsr]; simp
         exact ih _ (by omega) it1 rfl arr1 res hl
   unfold parse.views.Input.refresh_context at hcall ⊢
-  simp only [lift, bind_ok] at hcall ⊢
+  simp only [lift, bind_ok, Layered.Check.refreshed_mask_eq] at hcall ⊢
   obtain ⟨sl, hsl, hcall⟩ := bind_eq_ok hcall
   obtain ⟨it, hit, hcall⟩ := bind_eq_ok hcall
   obtain ⟨names, hnames, hcall⟩ := bind_eq_ok hcall
@@ -3123,7 +3123,8 @@ theorem commit_close_after_flush_core
     (hmv : parse.views.ModuleViews.commit s2_0.views smIn.cp.views = .ok mv)
     (hs4 : parse.Input.clear_dependencies
       { s2_0 with env := e5, names := im, levels := im1, exprs := im2, views := mv } = .ok s4)
-    (hrcRun : BodyRun (Twin.Body.Kernel.parse.views.Input.refresh_context s4 false) uClose rClose s3) :
+    {hadOpaque : Bool}
+    (hrcRun : BodyRun (Twin.Body.Kernel.parse.views.Input.refresh_context s4 hadOpaque) uClose rClose s3) :
     let rows2 := unmaskedRows sFl.views.partial_definitions.val g.rows
     let k' : Model.KM := { kFl with view := none, masked := [], marks := mOut :: ms }
     let g' : RepGhost := ⟨rows2, (smOut :: srest).map EnterViewProof.clearMarkDeps⟩
@@ -3249,7 +3250,7 @@ theorem commit_close_after_flush_core
     exact (packed.declsFlat.flatOK fm (hfl ▸ hfm)).1
   have hclo4 : FlatBaseOK GetKind.VecU64.kind.record s4.views.closures := by
     rw [hs4Eq]; dsimp only; rw [hmvEq]; dsimp only; rw [hs2ViewsBase.2.2.2.2.2.2.2.1]; exact closeViews.viewsBases.2
-  have hrcSrc4 : parse.views.Input.refresh_context s4 false = .ok s3 :=
+  have hrcSrc4 : parse.views.Input.refresh_context s4 hadOpaque = .ok s3 :=
     Leap.Host.Transfer.parse.views.Input.refresh_context_src hfmN4 hfmD4 (fun _ _ => hclo4) hqClose (BodyRun.truncate hrcRun)
   obtain ⟨hs3Shape, _, hgenLe3, hctx3⟩ := refresh_context_progress hrcSrc4
   have hcached3 : CachedContextOK s3 := by
@@ -3552,6 +3553,7 @@ theorem rollback_module_artifact_exact {blake3 : List UInt8 → Model.Digest}
     obtain ⟨bPar, hbPar, hviewsRb2⟩ := bind_eq_ok hviewsRb2
     obtain ⟨bRep, hbRep, hviewsRb2⟩ := bind_eq_ok hviewsRb2
     obtain ⟨vBlk, hvBlk, hviewsRb2⟩ := bind_eq_ok hviewsRb2
+    obtain ⟨⟨_, _, _⟩, _, hviewsRb2⟩ := bind_eq_ok hviewsRb2
     obtain ⟨vDirPds, _, hviewsRb2⟩ := bind_eq_ok hviewsRb2
     obtain ⟨cl, hcl, hviewsRb2⟩ := bind_eq_ok hviewsRb2
     have hclF : cl.modules = mMod ∧ cl.ordinals_by_name = mOrd ∧ cl.artifacts = mArt ∧
@@ -4212,6 +4214,8 @@ private theorem commit_module_inner_for_encode_sim_strong
     exact (Result.ok_injective hOwn).symm
   subst hrOwnOk
   obtain ⟨closes, hcl, hcpRun⟩ := BodyRun.lift_bind hcpRun
+  obtain ⟨⟨_, _⟩, vis, hcpRun⟩ := BodyRun.lift_bind hcpRun
+  cases commitVisibility vis
   have hclosesTrue : closes = true := by
     simp only [hmInCpCurNone, core.option.Option.is_none, Option.isNone_none, ↓reduceIte,
       parse.views.Input.in_module, core.option.Option.is_some, hcur, Option.isSome_some,
@@ -5734,6 +5738,8 @@ theorem commit_import_inner_physical
     exact (Result.ok_injective checkAt).symm
   subst checkOK
   obtain ⟨closes, closesAt, commit⟩ := BodyRun.lift_bind commit
+  obtain ⟨⟨_, _⟩, vis, commit⟩ := BodyRun.lift_bind commit
+  cases commitVisibility vis
   have closesTrue : closes = true := by
     simpa only [savedInactive, core.option.Option.is_none, Option.isNone_none, ↓reduceIte,
       parse.views.Input.in_module, core.option.Option.is_some, current, Option.isSome_some,
@@ -5963,7 +5969,7 @@ private theorem repViews_publish_open
       k1.ownerOf fam = none →
       ∃ disp key dEq, DenotesName s1 disp `Eq ∧ DenotesName s1 key eqName ∧
         parse.views.Input.visible_constant s1 disp = .ok key ∧
-        g1.rows key = some dEq ∧ dEq.kind ≠ .Axiom ∧ dEq.kind ≠ .Opaque ∧
+        g1.rows key = some dEq ∧ NotAxiomOrDefinition dEq.kind ∧ dEq.kind ≠ .Opaque ∧
         s1.views.visible key = .ok true ∧
         (key ≠ disp → lookupModU32 s1.views.copy_of key = .ok (some disp)))
     (hRootEqCand : s1.root = true → ∀ disp key,
@@ -6960,7 +6966,7 @@ private theorem commit_outer_publication_peel
       parse.IndexMap.commit sPub.exprs = .ok im2 ∧
       parse.views.ModuleViews.commit sPub.views cp.views = .ok mv ∧
       sFinal = { sPub with
-        env := e5, names := im, levels := im1, exprs := im2, views := mv,
+        env := e5, names := im, levels := im1, exprs := im2, views := finishViewCommit mv cp.parent,
         transaction := cp.parent, dependency_undo := undo, transaction_failed := false } ∧
       (cp.parent = none → undo.val = []) ∧
       (cp.parent ≠ none → undo = sPub.dependency_undo) := by
@@ -6980,6 +6986,8 @@ private theorem commit_outer_publication_peel
     exact (Result.ok_injective hOwn).symm
   subst hrOwnOk
   obtain ⟨closes, hcl, hcpRun⟩ := BodyRun.lift_bind hcpRun
+  obtain ⟨⟨_, _⟩, vis, hcpRun⟩ := BodyRun.lift_bind hcpRun
+  cases commitVisibility vis
   have hclosesFalse : closes = false := by
     cases hmc : cp.views.current with
     | some _ =>
@@ -7015,7 +7023,7 @@ private theorem commit_outer_publication_peel
   have hundoSpec : ∃ undo : alloc.vec.Vec Usize,
       r1 = .Ok () ∧
       sMid = { sPub with
-        env := e5, names := im, levels := im1, exprs := im2, views := mv,
+        env := e5, names := im, levels := im1, exprs := im2, views := finishViewCommit mv cp.parent,
         transaction := cp.parent, dependency_undo := undo, transaction_failed := false } ∧
       (cp.parent = none → undo.val = []) ∧
       (cp.parent ≠ none → undo = sPub.dependency_undo) := by
@@ -7023,6 +7031,7 @@ private theorem commit_outer_publication_peel
     | none =>
       simp only [hpar, core.option.Option.is_none, Option.isNone_none, ↓reduceIte] at hcpFin
       obtain ⟨v0, hv0, hcpFin⟩ := bind_eq_ok hcpFin
+      simp only [parse.views.ModuleViews.clear_unexposed_undo, alloc.vec.Vec.clear, bind_ok] at hcpFin
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcpFin)
       refine ⟨v0, rfl, rfl, fun _ => ?_, fun h => absurd rfl h⟩
       unfold alloc.vec.Vec.clear at hv0
@@ -7086,7 +7095,7 @@ theorem commit_outer_publication_sim
       k1.ownerOf fam = none →
       ∃ disp key dEq, DenotesName s1 disp `Eq ∧ DenotesName s1 key eqName ∧
         parse.views.Input.visible_constant s1 disp = .ok key ∧
-        g1.rows key = some dEq ∧ dEq.kind ≠ .Axiom ∧ dEq.kind ≠ .Opaque ∧
+        g1.rows key = some dEq ∧ NotAxiomOrDefinition dEq.kind ∧ dEq.kind ≠ .Opaque ∧
         s1.views.visible key = .ok true ∧
         (key ≠ disp → lookupModU32 s1.views.copy_of key = .ok (some disp)))
     (hRootEqCand : s1.root = true → ∀ disp key,
@@ -7215,11 +7224,11 @@ theorem commit_outer_publication_sim
       simp only [Model.KM.toK, List.mem_map] at he
       obtain ⟨me, hme, rfl⟩ := he
       exact hAllChecked me hme)
-  have hsFinalOut : sFinal = sOut := hsFinalPub
+  have hsFinalOut : sFinal = { sOut with views := finishViewCommit sOut.views cp.parent } := hsFinalPub
   rw [hsFinalOut]
-  exact ⟨rfl, hExt1Out,
-    ⟨⟨rfl, by rw [hkFinalDef]; exact hrep1.notFailed.2⟩,
-      hpackedOut, hps5, hlive5, hviewsOut, hmarksOut, hcachesOut, hjobsOut, hidOut, hprefOut⟩⟩
+  refine ⟨rfl, hExt1Out, NameNativeModuleProof.finishViewCommit_rep (s := sOut) ?_ cp.parent⟩
+  exact ⟨⟨rfl, by rw [hkFinalDef]; exact hrep1.notFailed.2⟩,
+      hpackedOut, hps5, hlive5, hviewsOut, hmarksOut, hcachesOut, hjobsOut, hidOut, hprefOut⟩
 
 /-! #### 8C. Target 3 (`commit_encodes`) -/
 
@@ -7336,6 +7345,8 @@ private theorem commit_checkpoint_failed_twin {s0 sMid : parse.Input}
     exact (Result.ok_injective hOwn').symm
   subst hrOwn'
   obtain ⟨closes, _, hcpRun⟩ := BodyRun.lift_bind hcpRun
+  obtain ⟨⟨_, _⟩, vis, hcpRun⟩ := BodyRun.lift_bind hcpRun
+  cases commitVisibility vis
   cases closes with
   | false =>
     simp only [Bool.false_eq_true, ↓reduceDIte] at hcpRun

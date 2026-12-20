@@ -1985,7 +1985,7 @@ theorem verifier_init_state_world {t built : term.Terms} {ev : env.Environment}
     (hknExt : KnownExtends kn knW)
     (hnat : kn.nat = some nat) (hzero : kn.nat_zero = some zero) (hsucc : kn.nat_succ = some succ)
     (legal1 : AllReplies (LegalReply pureClosures owner) q1)
-    (hen : let body := Twin.Body.Kernel.nbe.Engine.without_native t ev ctx hb native.DEPTH
+    (hen : let body := Twin.Body.Kernel.nbe.Engine.without_native t ev { ctx with «opaque» := none } hb native.DEPTH
       body.eval body.entry q1 = .ok (en, rest1))
     (legal2 : AllReplies (LegalReply pureClosures owner) q2)
     (hone : let body := Twin.Body.Kernel.term.Terms.succ en.t 0#u32

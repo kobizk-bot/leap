@@ -414,6 +414,8 @@ private theorem checkpoint_commit_quiet
     exact (Result.ok_injective checkAt).symm
   subst checkOK
   obtain ⟨closes, closesAt, run⟩ := BodyRun.lift_bind run
+  obtain ⟨⟨_, _⟩, vis, run⟩ := BodyRun.lift_bind run
+  cases commitVisibility vis
   obtain ⟨selection, _, _, _, guard, run⟩ := BodyRun.bind run
   cases selection with
   | inr refused =>

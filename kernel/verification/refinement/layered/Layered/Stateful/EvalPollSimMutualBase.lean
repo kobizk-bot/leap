@@ -713,13 +713,13 @@ theorem nbe.View.is_eager_argument.ext_sim
 
 theorem nbe.View.delta_rank.ext_sim
     (hst : StaticTransferWF t₀ env₀) (_ : limits.CancelToken)
-    {vw : nbe.View} {v : nbe.V} {r : U8 × U32}
+    {vw : nbe.View} {ctx : synthetic.Context} {v : nbe.V} {r : U8 × U32}
     (hvw : TEUCFrame.holds t₀ env₀ ctx₀ vw)
     (hleg : AllReplies (LegalReply pureClosures own) q)
     (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
-    (run : (Twin.Body.Kernel.nbe.View.delta_rank vw v).eval
-      (Twin.Body.Kernel.nbe.View.delta_rank vw v).entry q = Result.ok (r, rest)) :
-    nbe.View.delta_rank vw v = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r :=
+    (run : (Twin.Body.Kernel.nbe.View.delta_rank vw ctx v).eval
+      (Twin.Body.Kernel.nbe.View.delta_rank vw ctx v).entry q = Result.ok (r, rest)) :
+    nbe.View.delta_rank vw ctx v = Result.ok r ∧ TEUCFrame.holds t₀ env₀ ctx₀ r :=
   ⟨nbe.View.delta_rank_src (by rw [hvw.2]; exact hst.declsFlat) hleg run, trivial, trivial⟩
 
 theorem nbe.View.quot_family.ext_sim

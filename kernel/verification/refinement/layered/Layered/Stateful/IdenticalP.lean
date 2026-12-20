@@ -404,13 +404,19 @@ private theorem identical_redeclaration_roundP {o : Option InputId} {s : parse.I
       have legalMid : AllReplies (LegalReply pureSessionProgram.closures o) mid := by
         obtain ⟨_, rfl⟩ := body_prefix _ _ getRun
         exact allReplies_suffix legal
+      obtain ⟨hidden, hide, afterGet⟩ := bind_lift_ok afterGet
+      dsimp only
+      rw [hide, bind_ok]
+      cases hidden
+      case true => exact (MBody.evalWith_lift_ok ((evalWith_dite_pos (show true = true from rfl)).symm.trans afterGet)).1
+      replace afterGet := (evalWith_dite_neg Bool.false_ne_true).symm.trans afterGet
+      rw [ite_eq_right Bool.false_ne_true]
       obtain ⟨_, newEq, afterDefault⟩ := bind_lift_ok afterGet
       obtain ⟨old, derefRun, afterDeref⟩ := bind_lift_ok afterDefault
       obtain ⟨⟨same, eq⟩, afterSignature, sigRun, compare⟩ := bind_body_ok afterDeref
       have legalSig : AllReplies (LegalReply pureSessionProgram.closures o) afterSignature := by
         obtain ⟨_, rfl⟩ := body_prefix _ _ sigRun
         exact allReplies_suffix legalMid
-      dsimp only
       rw [newEq, bind_ok, derefRun, bind_ok,
         declaration.identical.Equal.signature_src scope.packed.base scope.extra.base
           scope.level_args.base scope.nats.base scope.strs.base levels.base legalMid sigRun, bind_ok]

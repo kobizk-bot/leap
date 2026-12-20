@@ -1699,14 +1699,16 @@ impl<'v, 'a> View<'v, 'a> {
         matches!(self.val(v), Val::Pi(..) | Val::LamType(..))
     }
 
-    fn reducible(self, mut v: V) -> bool {
+    /// A hidden definition is neutral except for a possible primitive arithmetic step.
+    /// The caller checks the operands before allowing that step.
+    fn reducible(self, context: &crate::synthetic::Context, mut v: V) -> bool {
         loop {
             match self.val(v) {
+                Val::Neutral(Head::Const(n, _, Class::Definition), sp) => {
+                    return !context.is_opaque_def(n) || (self.spine_len(sp) == 2 && context.is_hidden_native(n));
+                }
                 Val::Neutral(Head::Const(_, _, c), _) => {
-                    return matches!(
-                        c,
-                        Class::Definition | Class::Recursor | Class::QuotLift | Class::QuotInd
-                    );
+                    return matches!(c, Class::Recursor | Class::QuotLift | Class::QuotInd);
                 }
                 Val::Neutral(Head::Local(id), _) => {
                     return self.s.locals[id as usize].value.is_some();
@@ -1724,11 +1726,9 @@ impl<'v, 'a> View<'v, 'a> {
         )
     }
 
-    fn is_definition(self, v: V) -> bool {
-        matches!(
-            self.val(v),
-            Val::Neutral(Head::Const(_, _, Class::Definition), _)
-        )
+    fn is_definition(self, context: &crate::synthetic::Context, v: V) -> bool {
+        matches!(self.val(v), Val::Neutral(Head::Const(n, _, Class::Definition), sp)
+            if !context.is_opaque_def(n) || (self.spine_len(sp) == 2 && context.is_hidden_native(n)))
     }
 
     /// Whether `v` is an application of a recursor or a quotient eliminator.
@@ -1744,10 +1744,10 @@ impl<'v, 'a> View<'v, 'a> {
 
     /// Whether `v` is a let-bound local or a projection out of a reducible term,
     /// which reduce before any comparison of heads.
-    fn reduces_first(self, v: V) -> bool {
+    fn reduces_first(self, context: &crate::synthetic::Context, v: V) -> bool {
         match self.val(v) {
-            Val::Neutral(Head::Local(_), _) => self.reducible(v),
-            Val::Neutral(Head::Proj(_, _, s), _) => self.reducible(s),
+            Val::Neutral(Head::Local(_), _) => self.reducible(context, v),
+            Val::Neutral(Head::Proj(_, _, s), _) => self.reducible(context, s),
             _ => false,
         }
     }
@@ -1817,10 +1817,13 @@ impl<'v, 'a> View<'v, 'a> {
     }
 
     #[inline(always)]
-    fn delta_rank(self, v: V) -> (u8, u32) {
+    fn delta_rank(self, context: &crate::synthetic::Context, v: V) -> (u8, u32) {
         let Val::Neutral(Head::Const(n, _, Class::Definition), _) = self.val(v) else {
             return (0, 0);
         };
+        if context.is_opaque_def(n) {
+            return (0, 0);
+        }
         if !self.decl_meta.is_empty() {
             let m = self.decl_meta[n as usize];
             return ((m.flags >> 2) & 3, m.height);
@@ -4489,6 +4492,9 @@ impl<'a> Engine<'a> {
 
     /// The value of definition `n` at `levels`, evaluated once per store.
     fn definition(&mut self, n: Name, levels: List) -> Result<Option<V>> {
+        if self.context.is_opaque_def(n) {
+            return Ok(None);
+        }
         if let Some(v) = self.lookup_unfolded(&(n, levels)) {
             return Ok(Some(v));
         }
@@ -6321,14 +6327,14 @@ impl<'a> Engine<'a> {
                 return Ok(true);
             }
             if matches!(self.view().val(x), Val::Neutral(Head::Local(_), _))
-                && self.view().reducible(x)
+                && self.view().reducible(self.context, x)
                 && let Some(r) = self.step(x, false)?
             {
                 x = r;
                 continue;
             }
             if matches!(self.view().val(y), Val::Neutral(Head::Local(_), _))
-                && self.view().reducible(y)
+                && self.view().reducible(self.context, y)
                 && let Some(r) = self.step(y, false)?
             {
                 y = r;
@@ -6387,7 +6393,7 @@ impl<'a> Engine<'a> {
         let neutrals =
             matches!(self.view().val(x), Val::Neutral(..)) && matches!(self.view().val(y), Val::Neutral(..));
         if neutrals
-            && !self.view().reducible(x)
+            && !self.view().reducible(self.context, x)
             && !matches!(self.view().val(x), Val::Neutral(Head::Stuck(_), _))
         {
             if self.same_head(x, y) && self.conv_spines(x, y)? {
@@ -6407,7 +6413,7 @@ impl<'a> Engine<'a> {
                 return Ok(Step::Done(true));
             }
         }
-        if self.view().reducible(x) || self.view().reducible(y) {
+        if self.view().reducible(self.context, x) || self.view().reducible(self.context, y) {
             return self.conv_delta(x, y, unfolded);
         }
         self.conv_cold(x, y, unfolded)
@@ -6686,12 +6692,12 @@ impl<'a> Engine<'a> {
     fn conv_delta(&mut self, x: V, y: V, unfolded: bool) -> Result<Step> {
         // Let-bound locals, and projections out of definitions, reduce
         // before any comparison of heads.
-        if self.view().reduces_first(x)
+        if self.view().reduces_first(self.context, x)
             && let Some(r) = self.step(x, false)?
         {
             return Ok(Step::Unfolded(r, y));
         }
-        if self.view().reduces_first(y)
+        if self.view().reduces_first(self.context, y)
             && let Some(r) = self.step(y, false)?
         {
             return Ok(Step::Unfolded(x, r));
@@ -6702,7 +6708,7 @@ impl<'a> Engine<'a> {
         // costly to unfold, then have their arguments compared in full, both
         // under a budget.
         let same = self.same_head(x, y);
-        let rank = self.view().delta_rank(x).0;
+        let rank = self.view().delta_rank(self.context, x).0;
         let mut budget = PROBE_BUDGET;
         if same
             && rank > 0
@@ -6723,9 +6729,9 @@ impl<'a> Engine<'a> {
         {
             return Ok(Step::Unfolded(x, r));
         }
-        match (self.view().is_definition(x), self.view().is_definition(y)) {
+        match (self.view().is_definition(self.context, x), self.view().is_definition(self.context, y)) {
             (true, true) => {
-                let (rx, ry) = (self.view().delta_rank(x), self.view().delta_rank(y));
+                let (rx, ry) = (self.view().delta_rank(self.context, x), self.view().delta_rank(self.context, y));
                 let (sx, sy) = if self.same_head(x, y) || rx == ry {
                     (self.step(x, false)?, self.step(y, false)?)
                 } else if rx > ry {
@@ -6915,6 +6921,9 @@ impl<'a> Engine<'a> {
     /// them, and the rest of its type after them never mention. The
     /// definition must be one `definition` unfolds.
     fn absent_arguments(&mut self, n: Name) -> u64 {
+        if self.context.is_opaque_def(n) {
+            return 0;
+        }
         let Some(d) = self.view().decl(n) else {
             return 0;
         };

@@ -167,12 +167,17 @@ def StepGraphM6 (st : MultiProcess.HostState) (ev : MultiProcess.CallEvent) : Pr
         pre.inputs iid = some inp ∧
         parse.views.Input.name_native_module inp idx (stringToStr nm hn) = .ok (ret, inp') ∧
         post = pre.updateInput iid inp'
-  | ⟨.enterRootView iid idx nm imports mask, pre, ret, post, _⟩ =>
+  | ⟨.registerUnexposedDefs iid idx names, pre, ret, post, _⟩ =>
+      ∃ (inp : parse.Input) (inp' : parse.Input) (hn : names.length ≤ Usize.max),
+        pre.inputs iid = some inp ∧
+        parse.views.Input.register_unexposed_defs inp idx (MultiProcess.abiSlice names hn) = .ok (ret, inp') ∧
+        post = pre.updateInput iid inp'
+  | ⟨.enterRootView iid idx nm imports mask exposeAll exposed, pre, ret, post, _⟩ =>
       ∃ (inp : parse.Input) (inp' : parse.Input) (hn : nm.toUTF8.size ≤ Usize.max)
-        (hi : imports.length ≤ Usize.max) (hm : mask.length ≤ Usize.max),
+        (hi : imports.length ≤ Usize.max) (hm : mask.length ≤ Usize.max) (hp : exposed.length ≤ Usize.max),
         pre.inputs iid = some inp ∧
         parse.views.Input.enter_root_view inp idx (stringToStr nm hn)
-          (MultiProcess.abiSlice imports hi) (MultiProcess.abiSlice mask hm) = .ok (ret, inp') ∧
+          (MultiProcess.abiSlice imports hi) (MultiProcess.abiSlice mask hm) exposeAll (MultiProcess.abiSlice exposed hp) = .ok (ret, inp') ∧
         post = pre.updateInput iid inp'
   | ⟨.beginModuleArtifact iid arg, pre, ret, post, _⟩ =>
       ∃ inp inp' rawArg draw₁ draw₂ midOwner nextOwner' rawRet,
@@ -642,6 +647,7 @@ derive_tx_frame Kernel.parse.Input.freeze_views
 derive_tx_frame Kernel.parse.transaction.Input.transaction_result
 derive_tx_frame Kernel.declaration.identical.Input.forget_fingerprints
 derive_tx_frame Kernel.parse.views.Input.name_native_module
+derive_tx_frame Kernel.parse.views.Input.register_unexposed_defs
 derive_tx_frame Kernel.parse.views.Input.refresh_context
 derive_tx_frame Kernel.parse.Input.clear_dependencies
 derive_tx_frame Kernel.parse.transaction.Input.clear_checking_stores
@@ -1032,8 +1038,9 @@ structure NonCpTxFrames where
   release_checking_memory : ∀ s out, parse.Input.release_checking_memory s = Result.ok out → out.2.transaction = s.transaction
   take_large_checking_release : ∀ s out, parse.Input.take_large_checking_release s = Result.ok out → out.2.transaction = s.transaction
   name_native_module : ∀ s idx nm out, parse.views.Input.name_native_module s idx nm = Result.ok out → out.2.transaction = s.transaction
-  enter_root_view : ∀ s idx nm imps mask out, parse.views.Input.enter_root_view s idx nm imps mask = Result.ok out → out.2.transaction = s.transaction
-  enter_module_view : ∀ s idx nm imps mask out, parse.views.Input.enter_module_view s idx nm imps mask = Result.ok out → out.2.transaction = s.transaction
+  register_unexposed_defs : ∀ s idx ns out, parse.views.Input.register_unexposed_defs s idx ns = Result.ok out → out.2.transaction = s.transaction
+  enter_root_view : ∀ s idx nm imps mask exposeAll exposed out, parse.views.Input.enter_root_view s idx nm imps mask exposeAll exposed = Result.ok out → out.2.transaction = s.transaction
+  enter_module_view : ∀ s idx nm imps mask exposeAll exposed out, parse.views.Input.enter_module_view s idx nm imps mask exposeAll exposed = Result.ok out → out.2.transaction = s.transaction
   replay : ∀ s r m prov out, parse.artifact.replay s r m prov = Result.ok out → out.2.transaction = s.transaction
   decode_bootstrap : ∀ s img secs tc out, parse.artifact.io.bootstrap.decode_bootstrap_registry s img secs tc = Result.ok out → out.2.transaction = s.transaction
   freeze : ∀ s e s', snapshot.thaw.freeze s = Result.ok (.Err (e, s')) → s'.transaction = s.transaction
@@ -1168,6 +1175,8 @@ private theorem commit_checkpoint_tx {inp inp' : parse.Input} {cp : parse.transa
   | Ok _ =>
     dsimp only at h
     obtain ⟨closes, _, h⟩ := tx_bind_eq_ok h
+    obtain ⟨⟨_, _⟩, vis, h⟩ := tx_bind_eq_ok h
+    cases commitVisibility vis
     obtain ⟨s, hs, h⟩ := tx_bind_eq_ok h
     cases s with
     | inr p =>
@@ -1204,6 +1213,7 @@ private theorem commit_checkpoint_tx {inp inp' : parse.Input} {cp : parse.transa
         obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
         split at h
         · obtain ⟨_, _, h⟩ := tx_bind_eq_ok h
+          simp only [parse.views.ModuleViews.clear_unexposed_undo, alloc.vec.Vec.clear, bind_ok] at h
           cases Result.ok_injective h
           exact Or.inr rfl
         · cases Result.ok_injective h
@@ -1442,7 +1452,7 @@ private theorem openModuleArtifactDraw_tx {draw₁ draw₂ : Option U64} {inp in
               obtain ⟨o₂, ho₂, hcp_own, hcp_par, hs2_tx⟩ := hc2_ok checkpoint rfl
               have hcp_par' : checkpoint.parent = some o₁ := hcp_par.trans hs1_tx
               obtain ⟨⟨r3, self3⟩, hev, h⟩ := tx_bind_eq_ok h
-              have hs3_tx : self3.transaction = some o₂ := (F.enter_module_view _ _ _ _ _ _ hev).trans hs2_tx
+              have hs3_tx : self3.transaction = some o₂ := (F.enter_module_view _ _ _ _ _ _ _ _ hev).trans hs2_tx
               cases r3 with
               | Ok _ =>
                 cases Result.ok_injective h
@@ -2045,10 +2055,14 @@ private theorem held_owners_inv_step
     obtain ⟨inp, inp', _, hi, hc, rfl⟩ := hbody
     exact hpre.updateInput iid inp' (fun o ho =>
       hpre.2.2.2.2.2.1 iid inp o hi ((F.name_native_module _ _ _ _ hc).symm.trans ho))
-  | enterRootView iid idx nm imports mask =>
-    obtain ⟨inp, inp', _, _, _, hi, hc, rfl⟩ := hbody
+  | registerUnexposedDefs iid idx names =>
+    obtain ⟨inp, inp', _, hi, hc, rfl⟩ := hbody
     exact hpre.updateInput iid inp' (fun o ho =>
-      hpre.2.2.2.2.2.1 iid inp o hi ((F.enter_root_view _ _ _ _ _ _ hc).symm.trans ho))
+      hpre.2.2.2.2.2.1 iid inp o hi ((F.register_unexposed_defs _ _ _ _ hc).symm.trans ho))
+  | enterRootView iid idx nm imports mask exposeAll exposed =>
+    obtain ⟨inp, inp', _, _, _, _, hi, hc, rfl⟩ := hbody
+    exact hpre.updateInput iid inp' (fun o ho =>
+      hpre.2.2.2.2.2.1 iid inp o hi ((F.enter_root_view _ _ _ _ _ _ _ _ hc).symm.trans ho))
   | beginModuleArtifact iid arg =>
     obtain ⟨inp, inp', rawArg, draw₁, draw₂, midOwner, nextOwner', rawRet, hi, _, hd₁, hd₂, hbm, hmatch⟩ := hbody
     have ⟨hbm_ok, hbm_err⟩ := beginModuleArtifactDraw_tx F hbm
@@ -2192,8 +2206,9 @@ private theorem nonCpTxFramesInst : NonCpTxFrames := {
   release_checking_memory s out h := (TxFrames.Kernel.parse.Input.release_checking_memory.kept s out h).2
   take_large_checking_release s out h := (TxFrames.Kernel.parse.Input.take_large_checking_release.kept s out h).2
   name_native_module s idx nm out h := (TxFrames.Kernel.parse.views.Input.name_native_module.kept s idx nm out h).2
-  enter_root_view s idx nm imps mask out h := (TxFrames.Kernel.parse.views.Input.enter_root_view.kept s idx nm imps mask out h).2
-  enter_module_view s idx nm imps mask out h := (TxFrames.Kernel.parse.views.Input.enter_module_view.kept s idx nm imps mask out h).2
+  register_unexposed_defs s idx ns out h := (TxFrames.Kernel.parse.views.Input.register_unexposed_defs.kept s idx ns out h).2
+  enter_root_view s idx nm imps mask exposeAll exposed out h := (TxFrames.Kernel.parse.views.Input.enter_root_view.kept s idx nm imps mask exposeAll exposed out h).2
+  enter_module_view s idx nm imps mask exposeAll exposed out h := (TxFrames.Kernel.parse.views.Input.enter_module_view.kept s idx nm imps mask exposeAll exposed out h).2
   replay s r m prov out h := (TxFrames.Kernel.parse.artifact.replay.kept s r m prov out h).2
   decode_bootstrap s img secs tc out h := (TxFrames.Kernel.parse.artifact.io.bootstrap.decode_bootstrap_registry.kept s img secs tc out h).2
   freeze s e s' h := TxFrames.Kernel.snapshot.thaw.freeze.kept s (.Err (e, s')) h
@@ -2631,7 +2646,7 @@ private theorem stepOwn_saved_map (m : HandleInterp) (iid : InputId) (ev : Multi
   | .session (.whnfUnder ..), .Err _ | .session (.inferUnder ..), .Err _ | .session (.defEqUnder ..), .Err _
   | .session (.inspect ..), _ | .session (.viewOp ..), _
   | .session (.releaseCheckingMemory _), _ | .session (.takeRelease _), _
-  | .newRoot _, _ | .nameNativeModule .., _ | .enterRootView .., _
+  | .newRoot _, _ | .nameNativeModule .., _ | .registerUnexposedDefs .., _ | .enterRootView .., _
   | .beginModuleArtifact .., .Err _ | .rollbackModuleArtifact .., .Err _
   | .importModuleArtifact .., _ | .writeBootstrap .., .Err _
   | .loadBootstrapMapped .., .Err _ | .loadBootstrapMappedRoot .., .Err _
@@ -2687,7 +2702,7 @@ theorem acceptedDagState_saved (F : List MultiProcess.Transcript) (W : MultiProc
         | .session (.rollbackCheckpoint ..), _ | .session (.whnfUnder ..), _ | .session (.inferUnder ..), _
         | .session (.defEqUnder ..), _ | .session (.inspect ..), _ | .session (.viewOp ..), _
         | .session (.releaseCheckingMemory _), _ | .session (.takeRelease _), _
-        | .newRoot _, _ | .nameNativeModule .., _ | .enterRootView .., _
+        | .newRoot _, _ | .nameNativeModule .., _ | .registerUnexposedDefs .., _ | .enterRootView .., _
         | .beginModuleArtifact .., _ | .commitModuleArtifact .., _
         | .rollbackModuleArtifact .., _ | .importModuleArtifact .., .Err _
         | .writeBootstrap .., _ | .loadBootstrapMapped .., .Err _
@@ -2912,7 +2927,7 @@ def ModelEventSimM6 (tr : MultiProcess.Transcript) (ms : Nat → Nat → InputId
       k' = Model.KM.init true
   | .thaw _ _, _ | .loadBootstrapMapped .., .Ok _ | .loadBootstrapMappedRoot .., .Ok _ =>
       True
-  | .nameNativeModule .., _ | .enterRootView .., _ =>
+  | .nameNativeModule .., _ | .registerUnexposedDefs .., _ | .enterRootView .., _ =>
       k'.toK.entries = k.toK.entries ∧ (k.failed = true → k'.failed = true)
   | .beginModuleArtifact .., .Ok _ =>
       k.failed = false ∧ k'.failed = false ∧ k'.toK.entries = k.flushed.toK.entries
@@ -3651,7 +3666,7 @@ private theorem acceptedDagState_succ_of_lt {F : List MultiProcess.Transcript} {
       | .session (.rollbackCheckpoint ..), _ | .session (.whnfUnder ..), _ | .session (.inferUnder ..), _
       | .session (.defEqUnder ..), _ | .session (.inspect ..), _ | .session (.viewOp ..), _
       | .session (.releaseCheckingMemory _), _ | .session (.takeRelease _), _
-      | .newRoot _, _ | .nameNativeModule .., _ | .enterRootView .., _
+      | .newRoot _, _ | .nameNativeModule .., _ | .registerUnexposedDefs .., _ | .enterRootView .., _
       | .beginModuleArtifact .., _ | .commitModuleArtifact .., _
       | .rollbackModuleArtifact .., _ | .importModuleArtifact .., .Err _
       | .writeBootstrap .., _ | .loadBootstrapMapped .., .Err _
@@ -3737,16 +3752,19 @@ private theorem denotesModuleArg_of_atABI {s : parse.Input} {k : Model.KM} {g : 
     (h : arg.AtABI raw) :
     ∃ M, DenotesModuleArg s raw M := by
   classical
-  obtain ⟨hn, hi, hm, rfl⟩ := h
+  obtain ⟨hn, hi, hm, hp, rfl⟩ := h
   let f : U32 × U32 → Model.ModIdx × Model.Name := fun p => Classical.choose (denotesPartialAxiom_exists hrep p)
   refine ⟨Model.ModuleArg.mk (UInt32.ofNat arg.index.val) arg.name arg.toolchain
-    (arg.imports.map fun p => (UInt32.ofNat p.1.val, p.2)) (arg.partialAxioms.map f), ?_⟩
+    (arg.imports.map fun p => (UInt32.ofNat p.1.val, p.2)) (arg.partialAxioms.map f) arg.exposeAll
+    (arg.exposePrivateOf.map fun i => UInt32.ofNat i.val), ?_⟩
   refine
     { indexEq := rfl
       nameEq := abi_strToUTF8_eq arg.name hn
       toolchainEq := digestOfArray_abiDigest arg.toolchain
       importsEq := by
         simp [MultiProcess.abiSlice, Slice.from_val, List.map_map, Function.comp_def, digestOfArray_abiDigest]
+      exposeAllEq := rfl
+      exposePrivateOfEq := by simp [MultiProcess.abiSlice, Slice.from_val]
       axiomsLen := by simp [MultiProcess.abiSlice, Slice.from_val]
       axiomsDen := fun i rawPair mPair hr hm' => by
         simp only [MultiProcess.abiSlice, Slice.from_val] at hr
@@ -4826,7 +4844,7 @@ private theorem cpStep_modPaired (iid : InputId) (ev : MultiProcess.Event) {s : 
     | .session (.whnfUnder ..), _ | .session (.inferUnder ..), _
     | .session (.defEqUnder ..), _ | .session (.inspect ..), _ | .session (.viewOp ..), _
     | .session (.releaseCheckingMemory _), _ | .session (.takeRelease _), _
-    | .newRoot _, _ | .nameNativeModule .., _ | .enterRootView .., _
+    | .newRoot _, _ | .nameNativeModule .., _ | .registerUnexposedDefs .., _ | .enterRootView .., _
     | .beginModuleArtifact .., .Err _ | .rollbackModuleArtifact .., .Err _
     | .importModuleArtifact .., _ | .writeBootstrap .., _
     | .loadBootstrapMapped .., .Err _ | .loadBootstrapMappedRoot .., .Err _ | .freeze _, _
@@ -5147,12 +5165,12 @@ private theorem dag_step_local_nameNative {F : List MultiProcess.Transcript} {W 
 private theorem dag_step_local_enterRootView {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
     {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
     {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId} {idx : U32} {nm : String}
-    {imports : List U32} {mask : List (U32 × U32)}
-    {ret : MultiProcess.CallReturn (.enterRootView j idx nm imports mask)}
+    {imports : List U32} {mask : List (U32 × U32)} {exposeAll : Bool} {exposed : List U32}
+    {ret : MultiProcess.CallReturn (.enterRootView j idx nm imports mask exposeAll exposed)}
     {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
-    (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.enterRootView j idx nm imports mask, ret⟩)
+    (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.enterRootView j idx nm imports mask exposeAll exposed, ret⟩)
     (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
-      ⟨.enterRootView j idx nm imports mask, ret⟩ post draws')
+      ⟨.enterRootView j idx nm imports mask exposeAll exposed, ret⟩ post draws')
     {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
     {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
     {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
@@ -5163,12 +5181,12 @@ private theorem dag_step_local_enterRootView {F : List MultiProcess.Transcript} 
     (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
     (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
     (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
-    DagStepPost F W ms ren k i tr ⟨.enterRootView j idx nm imports mask, ret⟩ post draws' kPre cpStackPre := by
+    DagStepPost F W ms ren k i tr ⟨.enterRootView j idx nm imports mask exposeAll exposed, ret⟩ post draws' kPre cpStackPre := by
   classical
   cases hstep with
   | writeBootstrapUnrelied _ _ _ _ hcall _ _ _ _ _ => cases hcall
   | intro args used out staged published live run replies _ leave =>
-    rcases args with ⟨⟨s, hn, hi, hm⟩⟩
+    rcases args with ⟨⟨s, hn, hi, hm, hp⟩⟩
     dsimp only [Layered.Host.simpleArgsAtM6] at live
     have hpost : post = pre.updateInput j out := (Option.some.inj leave).symm
     dsimp only [pureM6Program, pureM6Impl, Leap.Host.Occurrence.BodyImplementation.implementation,
@@ -5199,7 +5217,7 @@ private theorem dag_step_local_enterRootView {F : List MultiProcess.Transcript} 
       rw [hkMks] at hm0; rw [hkArt] at hp; exact hsim.modOuterBound j m hm0 hk p hp
     have hrenEq : (fun site => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
       funext site; by_cases h : site = ⟨k, i⟩ <;> simp [h]
-    have hcpEq : ∀ x, MultiProcess.cpStep x ⟨.enterRootView j idx nm imports mask, ret⟩ (cpStackPre x) = cpStackPre x := by
+    have hcpEq : ∀ x, MultiProcess.cpStep x ⟨.enterRootView j idx nm imports mask exposeAll exposed, ret⟩ (cpStackPre x) = cpStackPre x := by
       intro x; unfold MultiProcess.cpStep; split <;> rfl
     have haccEq : ∀ x, MultiProcess.settledDeclsState F W ms ren k (i + 1) x = MultiProcess.settledDeclsState F W ms ren k i x := by
       intro x; conv_lhs => rw [MultiProcess.settledDeclsState]
@@ -5342,7 +5360,7 @@ private theorem dag_step_local_enterRootView {F : List MultiProcess.Transcript} 
         simp only [MultiProcess.Event.input?, MultiProcess.Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte,
           Function.update_self, Model.KM.toK, hkEnt, hkFail]
         exact ⟨trivial, id⟩
-      · have hne' : ¬ (MultiProcess.Event.input? ⟨.enterRootView j idx nm imports mask, ret⟩ = some x) := by
+      · have hne' : ¬ (MultiProcess.Event.input? ⟨.enterRootView j idx nm imports mask exposeAll exposed, ret⟩ = some x) := by
           simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Ne.symm hxj]
         simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte, Function.update_of_ne hxj]
     · refine
@@ -7026,7 +7044,7 @@ private theorem dag_step_local_commitModule {F : List MultiProcess.Transcript} {
       exact ⟨mIn, mOut, ms0, smIn, smOut, srest, hkm, hgm, hmInK, hmOutK, h1, h2⟩
     have hMEx : ∃ M : Model.ModuleArg, (kPre j).failed = false → DenotesModuleArg s rawMod M := by
       cases hf : (kPre j).failed with
-      | true => exact ⟨⟨0, "", arg.toolchain, [], []⟩, fun h => by cases h⟩
+      | true => exact ⟨⟨0, "", arg.toolchain, [], [], true, []⟩, fun h => by cases h⟩
       | false =>
         have hl := hsim.liveInv j s live
         simp only [hf, Bool.false_eq_true, ↓reduceIte] at hl
@@ -11515,6 +11533,98 @@ private theorem dag_step_local_session_releaseMem {F : List MultiProcess.Transcr
     · intro _ _ _ _ _ _ h; cases h
     · intro _ _ _ _ _ h; cases h
 
+/-- Visibility registration preserves the installed environment, ghost state and checkpoints. -/
+private theorem dag_step_local_registerUnexposedDefs {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
+    {ms : Nat → Nat → InputId → HandleInterp} {ren : Model.EventPos → Model.Renaming}
+    {k i : Nat} {tr : MultiProcess.Transcript} {j : InputId} {idx : U32} {names : List U32}
+    {ret : MultiProcess.CallReturn (.registerUnexposedDefs j idx names)}
+    {pre post : Layered.Host.SimpleStateM6} {draws draws' : Draws}
+    (hFk : F[k]? = some tr) (hevAt : tr[i]? = some ⟨.registerUnexposedDefs j idx names, ret⟩)
+    (hstep : Layered.Host.SimpleStepM6 pureM6Program (MultiProcess.UsedSnapshotWrite W k i) draws pre
+      ⟨.registerUnexposedDefs j idx names, ret⟩ post draws')
+    {kPre : InputId → Model.KM} {gPre : InputId → RepGhost}
+    {cpStackPre : InputId → List MultiProcess.OpenCheckpoint} {ctrPre : InputId → Nat}
+    {fmPre : MultiProcess.FrozenId → Model.FrozenK} {fmsPre : MultiProcess.FrozenId → HandleInterp}
+    (hsim : HostSimM6 (MultiProcess.emittedSections F) pre draws kPre gPre cpStackPre ctrPre fmPre fmsPre)
+    (hmsPre : MeaningMatchesStateM6 pre (ms k i))
+    (hmsPost : ms k (i + 1) = fun iid => match post.inputs iid with
+      | some inp => meaningOfInput inp | none => ms k i iid)
+    (hsync : ∀ iid, AcceptedSyncM6 (kPre iid) (MultiProcess.settledDeclsState F W ms ren k i iid))
+    (hmarks : MarksMatchTranscriptM6 tr (ms k) gPre cpStackPre i)
+    (hfrozens : FrozensMatchTranscriptM6 F W ms ren k tr pre fmPre fmsPre i) :
+    DagStepPost F W ms ren k i tr ⟨.registerUnexposedDefs j idx names, ret⟩ post draws' kPre cpStackPre := by
+  classical
+  cases hstep with
+  | writeBootstrapUnrelied _ _ _ _ hcall _ _ _ _ _ => cases hcall
+  | intro args used out staged published live run replies _ leave =>
+    rcases args with ⟨⟨s, hn⟩⟩
+    dsimp only [Layered.Host.simpleArgsAtM6] at live
+    have hpost : post = pre.updateInput j out := (Option.some.inj leave).symm
+    dsimp only [pureM6Program, pureM6Impl, Leap.Host.Occurrence.BodyImplementation.implementation,
+      Layered.Host.simplePackM6] at run
+    obtain ⟨grow, back, hrep'⟩ := register_unexposed_defs_twin_sim (hsim.liveInv j s live) run
+    have hdrawsSub : ∀ q, q ∈ draws → q ∈ draws' := simpleReplies_draws_sub replies
+    have hrenEq : (fun site => if site = ⟨k, i⟩ then ren ⟨k, i⟩ else ren site) = ren := by
+      funext site; by_cases h : site = ⟨k, i⟩ <;> simp [h]
+    have hcpEq : ∀ x, MultiProcess.cpStep x ⟨.registerUnexposedDefs j idx names, ret⟩ (cpStackPre x) = cpStackPre x := by
+      intro x; unfold MultiProcess.cpStep; split <;> rfl
+    have haccEq : ∀ x, MultiProcess.settledDeclsState F W ms ren k (i + 1) x = MultiProcess.settledDeclsState F W ms ren k i x := by
+      intro x; conv_lhs => rw [MultiProcess.settledDeclsState]
+      simp only [hFk, Option.bind_some, hevAt, MultiProcess.Event.input?, MultiProcess.Call.targetInput, MultiProcess.stepOwn]
+      by_cases h : ¬ (some j = some x) <;> simp [h]
+    have hmsEq : ∀ x, ms k (i + 1) x = ms k i x := by
+      intro x; rw [hmsPost, hpost]
+      simp only [Layered.Host.SimpleStateM6.updateInput, MultiProcess.setFn]
+      by_cases hxj : x = j
+      · subst x; simp only [↓reduceIte]
+        exact (meaningOfInput_eq_of_mutual_arenasExtend back grow).trans (hmsPre.1 j s live).symm
+      · simp only [hxj, ↓reduceIte]
+        cases hx : pre.inputs x with
+        | none => rfl
+        | some inpX => exact (hmsPre.1 x inpX hx).symm
+    have hnoRollTo : ∀ j0, ¬ MultiProcess.RollsBackTo tr i j0 := by
+      intro j0 ⟨ev', hev', h⟩
+      rw [hevAt] at hev'; cases Option.some.inj hev'
+      rcases h with ⟨_, _, h, _⟩ | ⟨_, _, _, h | ⟨_, _, _, h, _⟩, _⟩ <;> cases h
+    refine ⟨ren ⟨k, i⟩, kPre, gPre, cpStackPre, ctrPre, fmPre, fmsPre,
+      ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    · subst hpost
+      simpa only [Function.update_eq_self] using
+        hostSimM6_updateInput_sameMarks (g' := gPre j) hsim live hdrawsSub rfl
+          hrep' (hsim.allModelInv j).1 (hsim.allModelInv j).2.1 (hsim.allModelInv j).2.2
+          (hsim.modOuterBound j)
+    · intro x; exact (hcpEq x).symm
+    · intro x; rw [hrenEq, haccEq x]; exact hsync x
+    · intro x; unfold ModelEventSimM6
+      by_cases hxj : x = j
+      · subst x
+        simp only [MultiProcess.Event.input?, MultiProcess.Call.targetInput, ne_eq, not_true_eq_false, ↓reduceIte]
+        exact ⟨trivial, id⟩
+      · have hne' : ¬ (MultiProcess.Event.input? ⟨.registerUnexposedDefs j idx names, ret⟩ = some x) := by
+          simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput, Ne.symm hxj]
+        simp only [ne_eq, hne', not_false_eq_true, ↓reduceIte]
+    · refine
+        { built := fun _ _ h => by cases h
+          inspected := fun _ _ h => by cases h
+          named := fun _ _ _ h => by cases h
+          kept := fun x _ => by rw [hmsEq x]; exact HandleInterp.le_refl _
+          otherInput := fun x _ => hmsEq x
+          restored := fun j0 _ _ h => (hnoRollTo j0 h).elim
+          declared := fun _ _ h => by cases h
+          thawInherits := fun _ _ _ _ _ h => by cases h
+          loadInherits := fun _ _ _ _ _ _ _ _ _ _ _ h => by rcases h with h | h <;> cases h }
+    · intro x pos m hm
+      obtain ⟨j0, hj0, hmj0, hcpj0⟩ := hmarks x pos m hm
+      exact ⟨j0, Nat.lt_succ_of_lt hj0, hmj0, hcpj0⟩
+    · intro fid fr hfr
+      rw [hrenEq]
+      obtain ⟨jF, hjF, iidF, hevF, hfmsF, hsyncF⟩ :=
+        hfrozens fid fr (by simpa only [hpost, Layered.Host.SimpleStateM6.updateInput] using hfr)
+      exact ⟨jF, Nat.lt_succ_of_lt hjF, iidF, hevF, hfmsF, hsyncF⟩
+    · intro x _; rw [hrenEq, haccEq x]; exact ⟨le_rfl, rfl⟩
+    · intro _ _ _ _ _ _ h; cases h
+    · intro _ _ _ _ _ h; cases h
+
 /-- Simple-host single-step proof for `.session (.viewOp j op)` (`declaration_name` and
 `display_name`, healthy or poisoned). -/
 private theorem dag_step_local_session_viewOp {F : List MultiProcess.Transcript} {W : MultiProcess.ArtifactProvenance F}
@@ -12583,6 +12693,9 @@ theorem dag_step_local_simple {F : List MultiProcess.Transcript} {W : MultiProce
     by_cases isNameNat : ∃ j idx nm ret, ev = ⟨.nameNativeModule j idx nm, ret⟩
     · obtain ⟨j, idx, nm, ret, rfl⟩ := isNameNat
       exact dag_step_local_nameNative hFk hevAt hstep hsim hmsPre hmsPost hsync hmarks hfrozens
+    by_cases isRegister : ∃ j idx names ret, ev = ⟨.registerUnexposedDefs j idx names, ret⟩
+    · obtain ⟨j, idx, names, ret, rfl⟩ := isRegister
+      exact dag_step_local_registerUnexposedDefs hFk hevAt hstep hsim hmsPre hmsPost hsync hmarks hfrozens
     by_cases isRbMod : ∃ j cp ret, ev = ⟨.rollbackModuleArtifact j cp, ret⟩
     · obtain ⟨j, cp, ret, rfl⟩ := isRbMod
       exact dag_step_local_rollbackModule hFk hevAt hstep hsim hmsPre hmsPost hsync hcp hmarks hfrozens huniqRoll
@@ -12616,8 +12729,8 @@ theorem dag_step_local_simple {F : List MultiProcess.Transcript} {W : MultiProce
     by_cases isRbCp : ∃ j tid ret, ev = ⟨.session (.rollbackCheckpoint j tid), ret⟩
     · obtain ⟨j, tid, ret, rfl⟩ := isRbCp
       exact dag_step_local_session_rollbackCp hFk hevAt hstep hsim hmsPre hmsPost hsync hcp hmarks hfrozens huniqRoll
-    by_cases isEnterRoot : ∃ j idx nm imports mask ret, ev = ⟨.enterRootView j idx nm imports mask, ret⟩
-    · obtain ⟨j, idx, nm, imports, mask, ret, rfl⟩ := isEnterRoot
+    by_cases isEnterRoot : ∃ j idx nm imports mask exposeAll exposed ret, ev = ⟨.enterRootView j idx nm imports mask exposeAll exposed, ret⟩
+    · obtain ⟨j, idx, nm, imports, mask, exposeAll, exposed, ret, rfl⟩ := isEnterRoot
       exact dag_step_local_enterRootView hFk hevAt hstep hsim hmsPre hmsPost hsync hmarks hfrozens
     by_cases isViewOp : ∃ j op ret, ev = ⟨.session (.viewOp j op), ret⟩
     · obtain ⟨j, op, ret, rfl⟩ := isViewOp
@@ -12656,8 +12769,9 @@ theorem dag_step_local_simple {F : List MultiProcess.Transcript} {W : MultiProce
       | releaseCheckingMemory j => exact isReleaseMem ⟨j, ret, rfl⟩
       | takeRelease j => exact isTakeRel ⟨j, ret, rfl⟩
     | newRoot th => exact isNewRoot ⟨th, ret, rfl⟩
+    | registerUnexposedDefs j idx names => exact isRegister ⟨j, idx, names, ret, rfl⟩
     | nameNativeModule j idx nm => exact isNameNat ⟨j, idx, nm, ret, rfl⟩
-    | enterRootView j idx nm imports mask => exact isEnterRoot ⟨j, idx, nm, imports, mask, ret, rfl⟩
+    | enterRootView j idx nm imports mask exposeAll exposed => exact isEnterRoot ⟨j, idx, nm, imports, mask, exposeAll, exposed, ret, rfl⟩
     | beginModuleArtifact j arg => exact isBeginMod ⟨j, arg, ret, rfl⟩
     | commitModuleArtifact j cp arg prov => exact isCommitMod ⟨j, cp, arg, prov, ret, rfl⟩
     | rollbackModuleArtifact j cp => exact isRbMod ⟨j, cp, ret, rfl⟩
@@ -13632,7 +13746,7 @@ private theorem acceptedDagState_succ_congr {F : List MultiProcess.Transcript} {
       | .session (.rollbackCheckpoint ..), _ | .session (.whnfUnder ..), _ | .session (.inferUnder ..), _
       | .session (.defEqUnder ..), _ | .session (.inspect ..), _ | .session (.viewOp ..), _
       | .session (.releaseCheckingMemory _), _ | .session (.takeRelease _), _
-      | .newRoot _, _ | .nameNativeModule .., _ | .enterRootView .., _
+      | .newRoot _, _ | .nameNativeModule .., _ | .registerUnexposedDefs .., _ | .enterRootView .., _
       | .beginModuleArtifact .., _ | .commitModuleArtifact .., _
       | .rollbackModuleArtifact .., _ | .importModuleArtifact .., .Err _
       | .writeBootstrap .., _ | .loadBootstrapMapped .., .Err _
@@ -13807,7 +13921,7 @@ private theorem simpleStepM6_nextInputId_le {relied : Prop} {draws draws' : Draw
     simp only [Layered.Host.simpleLeaveStateM6] at hleave
     by_cases hr : ret = pre.nextInputId <;> simp [hr] at hleave
     rw [← hleave]; exact Nat.le_succ _
-  | nameNativeModule _ _ _ | enterRootView _ _ _ _ _ | rollbackModuleArtifact _ _ =>
+  | nameNativeModule _ _ _ | registerUnexposedDefs _ _ _ | enterRootView _ _ _ _ _ _ _ | rollbackModuleArtifact _ _ =>
     simp only [Layered.Host.simpleLeaveStateM6] at hleave
     rw [← Option.some.inj hleave]; exact le_rfl
   | beginModuleArtifact _ _ =>
@@ -13963,7 +14077,7 @@ private theorem simpleStepM6_input_lt_post {relied : Prop} {draws draws' : Draws
         cases ret with | Ok _ => exact absurd trivial ha | Err _ => simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput] at hinp
       | loadBootstrapMappedRoot _ _ _ _ =>
         cases ret with | Ok _ => exact absurd trivial ha | Err _ => simp [MultiProcess.Event.input?, MultiProcess.Call.targetInput] at hinp
-      | nameNativeModule i _ _ | enterRootView i _ _ _ _ | beginModuleArtifact i _
+      | nameNativeModule i _ _ | registerUnexposedDefs i _ _ | enterRootView i _ _ _ _ _ _ | beginModuleArtifact i _
       | importModuleArtifact i _ _ _ | writeBootstrap i _ _ _ | freeze i =>
         have hi : i = iid := by simpa [MultiProcess.Event.input?, MultiProcess.Call.targetInput] using hinp
         subst hi; exact ⟨_, hargs⟩
@@ -14055,7 +14169,7 @@ private theorem simpleStepM6_inputs_lt_post {relied : Prop} {draws draws' : Draw
     simp only [Layered.Host.simpleLeaveStateM6] at hleave
     by_cases hr : ret = pre.nextInputId <;> simp [hr] at hleave
     exact halloc out hleave.symm
-  | nameNativeModule i _ _ | enterRootView i _ _ _ _ =>
+  | nameNativeModule i _ _ | registerUnexposedDefs i _ _ | enterRootView i _ _ _ _ _ _ =>
     simp only [Layered.Host.simpleLeaveStateM6] at hleave
     exact hupdLive i out args.down.val hargs (by rw [← Option.some.inj hleave]; rfl)
   | beginModuleArtifact i _ =>
@@ -14231,7 +14345,7 @@ private theorem simpleStepM6_counters_le {relied : Prop} {draws draws' : Draws}
     simp only [Layered.Host.simpleLeaveStateM6] at hleave
     by_cases hr : ret = pre.nextInputId <;> simp [hr] at hleave
     rw [← hleave]; exact ⟨le_rfl, le_rfl, le_rfl⟩
-  | nameNativeModule _ _ _ | enterRootView _ _ _ _ _ | rollbackModuleArtifact _ _ =>
+  | nameNativeModule _ _ _ | registerUnexposedDefs _ _ _ | enterRootView _ _ _ _ _ _ _ | rollbackModuleArtifact _ _ =>
     simp only [Layered.Host.simpleLeaveStateM6] at hleave
     rw [← Option.some.inj hleave]; exact ⟨le_rfl, le_rfl, le_rfl⟩
   | beginModuleArtifact _ _ =>
@@ -15855,7 +15969,7 @@ private theorem modelEventSimM6_allRows {tr : MultiProcess.Transcript} {ms : Nat
     | .loadBootstrapMapped .., .Err _ | .loadBootstrapMappedRoot .., .Err _
     | .checkerPool _, _ | .cloneCheckers _, _ | .bindCheckers .., _ =>
       subst hsim; exact fun _ h => h
-    | .nameNativeModule .., _ | .enterRootView .., _ =>
+    | .nameNativeModule .., _ | .registerUnexposedDefs .., _ | .enterRootView .., _ =>
       rw [hsim.1]; exact fun _ h => h
     | .beginModuleArtifact .., .Ok _ =>
       rw [hsim.2.2, Model.allRows_flushed]; exact fun _ h => h
@@ -15949,7 +16063,7 @@ private theorem modelEventSimM6_failed_frozen {tr : MultiProcess.Transcript} {ms
     | .loadBootstrapMapped .., .Err _ | .loadBootstrapMappedRoot .., .Err _
     | .checkerPool _, _ | .cloneCheckers _, _ | .bindCheckers .., _ =>
       subst hsim; exact ⟨hf, rfl⟩
-    | .nameNativeModule .., _ | .enterRootView .., _ =>
+    | .nameNativeModule .., _ | .registerUnexposedDefs .., _ | .enterRootView .., _ =>
       exact ⟨hsim.2 hf, hsim.1⟩
     | .beginModuleArtifact .., .Ok _ =>
       rw [hf] at hsim; cases hsim.1

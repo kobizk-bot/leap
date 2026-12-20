@@ -1151,7 +1151,10 @@ private structure ViewsBeginSteps (v mv : parse.views.ModuleViews) (mark : parse
     repeated := v.repeated.len
     current := v.current
     next_row := v.next_row
-    blocks := alloc.vec.Vec.len v.installed_blocks }
+    blocks := alloc.vec.Vec.len v.installed_blocks
+    unexposed_undo := alloc.vec.Vec.len v.unexposed_undo
+    unexposed_len := alloc.vec.Vec.len v.unexposed_owner.deref
+    unexposed_native := alloc.vec.Vec.len v.unexposed_native }
 
 private theorem views_begin_steps {v mv : parse.views.ModuleViews} {mark : parse.views.ViewsMark}
     (h : parse.views.ModuleViews.begin v = .ok (mark, mv)) : ViewsBeginSteps v mv mark := by
@@ -1162,7 +1165,7 @@ private theorem views_begin_steps {v mv : parse.views.ModuleViews} {mark : parse
   obtain ⟨om, hom, h⟩ := bind_eq_ok h
   obtain ⟨m3, hm3, h⟩ := bind_eq_ok h
   obtain ⟨m4, hm4, h⟩ := bind_eq_ok h
-  simp only [storage.Base.impl.len, bind_ok] at h
+  simp only [storage.Base.impl.len, lift, bind_ok] at h
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
   exact ⟨hm, hm1, hm2, hom, hm3, hm4, rfl, rfl⟩
 
@@ -3448,6 +3451,8 @@ theorem commit_checkpoint_repM_sim
       have hv := (hrep.marks.markViews 0 sm m (by rw [hgMarks]; rfl) (by rw [hkMarks]; rfl)).1
       rwa [hmCp] at hv
     obtain ⟨closes, hcl, hrun⟩ := BodyRun.lift_bind hrun
+    obtain ⟨⟨_, _⟩, vis, hrun⟩ := BodyRun.lift_bind hrun
+    cases commitVisibility vis
     cases closes with
     | true =>
       have hcpNone : cp.views.current = none := by
@@ -3562,13 +3567,14 @@ theorem commit_checkpoint_repM_sim
               (cp.parent = none → undo.val = []) ∧
               (cp.parent ≠ none → undo = sFl.dependency_undo) ∧
               s' = { sFl with
-                env := e5, names := im, levels := im1, exprs := im2, views := mv,
+                env := e5, names := im, levels := im1, exprs := im2, views := finishViewCommit mv cp.parent,
                 transaction := cp.parent, dependency_undo := undo, transaction_failed := false } := by
           dsimp only at hfin
           cases hpar : cp.parent with
           | none =>
             simp only [hpar, core.option.Option.is_none, Option.isNone_none, ↓reduceIte] at hfin
             obtain ⟨v, hv, hfin⟩ := bind_eq_ok hfin
+            simp only [parse.views.ModuleViews.clear_unexposed_undo, alloc.vec.Vec.clear, bind_ok] at hfin
             have hvNil : v.val = [] := by
               unfold alloc.vec.Vec.clear at hv
               cases Result.ok_injective hv
@@ -3664,7 +3670,8 @@ theorem commit_checkpoint_repM_sim
             hviews', hmarks', hcaches', hjobs', hId', hrepFl.prefixSafeRowRefs⟩
         exact ⟨k', g', hExtFl.trans hExt2,
           fun _ => ⟨htx, by simp [g', hgMarks], by simp [k', hkMarks],
-            .commit hrep.notFailed.2 hFlushOK hkMarks hmKind hmViewGuard, hrep'⟩,
+            .commit hrep.notFailed.2 hFlushOK hkMarks hmKind hmViewGuard,
+            NameNativeModuleProof.finishViewCommit_rep hrep' cp.parent⟩,
           fun _ h => by cases h⟩
 
 /-- Failed-input refusal for `Twin.Body.Kernel.parse.transaction.Input.commit_checkpoint`:
@@ -3703,6 +3710,8 @@ theorem failedCommitCheckpointRun {s s' : parse.Input} {cp : parse.transaction.C
   | Ok u =>
     cases u
     obtain ⟨closes, _, hrun⟩ := BodyRun.lift_bind hrun
+    obtain ⟨⟨_, _⟩, vis, hrun⟩ := BodyRun.lift_bind hrun
+    cases commitVisibility vis
     cases closes with
     | true =>
       simp only [↓reduceDIte] at hrun
@@ -4314,24 +4323,10 @@ private theorem refresh_context_body_storage {s s' : parse.Input} {force : Bool}
   obtain ⟨_, _, h⟩ := body_bind_lift_ok h
   obtain ⟨_, _, _, h⟩ := body_bind_ok h
   obtain ⟨hfin, -⟩ := body_lift_ok h
-  split at hfin
-  · obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
-    obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
-    obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
-    obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
+  unwind hfin
+  all_goals
     cases Result.ok_injective hfin
     exact ⟨rfl, rfl, rfl, rfl, rfl⟩
-  · obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
-    obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
-    split at hfin
-    · cases Result.ok_injective hfin
-      exact ⟨rfl, rfl, rfl, rfl, rfl⟩
-    · obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
-      obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
-      obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
-      obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
-      cases Result.ok_injective hfin
-      exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
 private theorem restore_partial_input_body_storage {s s' : parse.Input}
     {q rest : Cursor pureSignature}
@@ -4380,7 +4375,7 @@ private theorem commit_transaction_body_names {e e' : env.Environment}
   exact ⟨rfl, rfl⟩
 
 private noncomputable def commitCheckpointAfterFlush
-    (flushed : parse.Input) (cp : parse.transaction.Checkpoint) (closes : Bool) :
+    (flushed : parse.Input) (cp : parse.transaction.Checkpoint) (closes hadOpaque : Bool) :
     Body pureSignature (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input) :=
   (if closes = true then Twin.Body.Kernel.parse.views.Input.restore_partial_definitions flushed
     else Body.lift (.ok flushed)).bind fun restored =>
@@ -4392,19 +4387,20 @@ private noncomputable def commitCheckpointAfterFlush
   let committed := { restored with env := environment, names, levels, exprs, views }
   (if closes = true then
       (Body.lift committed.clear_dependencies).bind fun cleared =>
-        Twin.Body.Kernel.parse.views.Input.refresh_context cleared false
+        Twin.Body.Kernel.parse.views.Input.refresh_context cleared hadOpaque
     else Body.lift (.ok committed)).bind fun prepared =>
   Body.lift (if core.option.Option.is_none cp.parent = true then do
     let undo ← alloc.vec.Vec.clear alloc.alloc.Global prepared.dependency_undo
-    .ok (.Ok (), { prepared with transaction := cp.parent, dependency_undo := undo, transaction_failed := false })
+    let views ← parse.views.ModuleViews.clear_unexposed_undo prepared.views
+    .ok (.Ok (), { prepared with views, transaction := cp.parent, dependency_undo := undo, transaction_failed := false })
   else .ok (.Ok (), { prepared with transaction := cp.parent, transaction_failed := false }))
 
 /-- The successful flush continuation commits the checkpoint and preserves its arena storage
 and queued work. A mark outside a view leaves the returned input outside a view. -/
-theorem commit_checkpoint_after_flush (flushed : parse.Input) (cp : parse.transaction.Checkpoint) (closes : Bool)
+theorem commit_checkpoint_after_flush (flushed : parse.Input) (cp : parse.transaction.Checkpoint) (closes : Bool) {hadOpaque : Bool}
     {out : parse.Input} {status : core.result.Result Unit (error_ast.Error error.Diagnostic)}
     {used rest : Cursor pureSignature}
-    (run : BodyRun (commitCheckpointAfterFlush flushed cp closes) used rest (status, out)) :
+    (run : BodyRun (commitCheckpointAfterFlush flushed cp closes hadOpaque) used rest (status, out)) :
     status = .Ok () ∧ out.transaction = cp.parent ∧ out.transaction_failed = false ∧
       ArenasExtend flushed out ∧ out.jobs = flushed.jobs ∧ out.clique = flushed.clique ∧
       (cp.views.current = none → out.views.current = none) := by
@@ -4447,7 +4443,7 @@ theorem commit_checkpoint_after_flush (flushed : parse.Input) (cp : parse.transa
   have inactive (mark : cp.views.current = none) : prepared.views.current = none :=
     (congrArg (·.current) views').trans (views_commit_mark_inactive viewsAt mark)
   split at finish
-  · obtain ⟨_, _, finish⟩ := bind_eq_ok finish
+  · simp only [parse.views.ModuleViews.clear_unexposed_undo, alloc.vec.Vec.clear, bind_ok] at finish
     cases Result.ok_injective finish
     exact ⟨rfl, rfl, rfl, growth, jobs'.trans jobs, clique'.trans clique, inactive⟩
   · cases Result.ok_injective finish
@@ -4492,6 +4488,8 @@ theorem commit_artifact_checkpoint_sim
     exact (Result.ok_injective hOwn).symm
   subst hrOwn
   obtain ⟨closes, _, hcc⟩ := BodyRun.lift_bind hcc
+  obtain ⟨⟨_, _⟩, vis, hcc⟩ := BodyRun.lift_bind hcc
+  cases commitVisibility vis
   obtain ⟨sel, v1, v2, rfl, hsel, hcc⟩ := BodyRun.bind hcc
   obtain ⟨rsSel, _, hqSelRest⟩ := SimpleReplies.split hq1
   cases sel with

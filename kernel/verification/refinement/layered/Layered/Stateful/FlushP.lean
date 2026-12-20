@@ -7537,7 +7537,9 @@ private theorem rollback_idle_views_src {q rest : Cursor pureSignature}
   iterate 12
     obtain ⟨_, ran, run⟩ := body_bind_lift_ok run
     rw [ran, bind_ok]
-  obtain ⟨⟨imports, partials⟩, lists, run⟩ := body_bind_lift_ok run
+  obtain ⟨⟨owners, natives, undo⟩, journal, run⟩ := body_bind_lift_ok run
+  simp only [journal, bind_ok, Aeneas.Std.uncurry_apply_pair]
+  obtain ⟨⟨imports, partials, visibility⟩, lists, run⟩ := body_bind_lift_ok run
   simp only [lists, bind_ok, Aeneas.Std.uncurry_apply_pair]
   obtain ⟨cleared, clear, run⟩ := body_bind_lift_ok run
   have current : cleared.current = none := by
@@ -8212,20 +8214,20 @@ theorem rep_release_checking_memoryP {o : Option InputId} {q : Cursor pureSignat
 end ReleaseMemory
 
 /-- A returning run of the raw query loop changes only its term store. -/
-theorem queryLoopRecordUpdate {cfg : limits.Config} {s out : parse.Input} {params : alloc.vec.Vec U32}
+theorem queryLoopRecordUpdate {cfg : limits.Config} {live : synthetic.Context} {s out : parse.Input} {params : alloc.vec.Vec U32}
     {qry : parse.query.Query} {n : Usize} {st : nbe.Store}
     {r : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic)}
     {q rest : Cursor pureSignature}
-    (run : let b := Twin.Body.Kernel.parse.query.Input.query_loop0_loop0 s params qry n st cfg
+    (run : let b := Twin.Body.Kernel.parse.query.Input.query_loop0_loop0 s params qry n st cfg live
       b.eval b.entry q = .ok ((r, out), rest)) :
     out = { s with t := out.t } := by
   dsimp only at run
   rw [Twin.Body.Kernel.parse.query.Input.query_loop0_loop0.eq_body] at run
   refine Body.mutual_spec
-    (spec := fun (_ : Unit) (p : parse.Input × alloc.vec.Vec U32 × parse.query.Query × Usize × nbe.Store × limits.Config)
+    (spec := fun (_ : Unit) (p : parse.Input × alloc.vec.Vec U32 × parse.query.Query × Usize × nbe.Store × limits.Config × synthetic.Context)
       _ (result : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic) × parse.Input) _ =>
       result.2 = { p.1 with t := result.2.t }) _ ?_ () _ q (r, out) rest run
-  intro _ ⟨s, params, qry, n, store, c⟩ calls ih q result rest run
+  intro _ ⟨s, params, qry, n, store, c, live⟩ calls ih q result rest run
   dsimp only at run ⊢
   iterate 5 obtain ⟨_, _, _, run⟩ := MBody.evalWith_bind_ok run
   obtain ⟨wanted, _, run⟩ := bind_lift_ok run
@@ -8581,7 +8583,7 @@ private theorem queryLoopPost_of_step {s out : parse.Input} {t1 : term.Terms}
     exact hnext.answer a ha mq ma hqDen1 haDen
 
 /-- The query loop's body run on a legal cursor. -/
-theorem query_loop_simP {cfg : limits.Config}
+theorem query_loop_simP {cfg : limits.Config} {mask : Option (alloc.sync.Arc synthetic.OpaqueMask)}
     {o : Option InputId} {qc : Cursor pureSignature}
     {s s' : parse.Input}
     {k : Model.K}
@@ -8611,7 +8613,7 @@ theorem query_loop_simP {cfg : limits.Config}
           scope_backend.Storage.has_free_at s.t.scope a = .ok false ∧
           scope_backend.Storage.has_free_at s.t.scope b = .ok false)
     (hq : AllReplies (LegalReply pureSessionProgram.closures o) qc)
-    (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.query.Input.query_loop0_loop0 s params q n st cfg) qc = .ok (r, s')) :
+    (hrun : bodyAt (Leap.Host.Twin.Body.Kernel.parse.query.Input.query_loop0_loop0 s params q n st cfg (liveContext mask)) qc = .ok (r, s')) :
     QueryLoopPost s s' k g q n ps r := by
   unfold bodyAt at hrun
   obtain ⟨⟨⟨r', s''⟩, rest0⟩, hrun, hret⟩ := bind_eq_ok hrun
@@ -8619,11 +8621,12 @@ theorem query_loop_simP {cfg : limits.Config}
   subst r'; subst s''
   rw [Twin.Body.Kernel.parse.query.Input.query_loop0_loop0.eq_body] at hrun
   refine Body.mutual_spec
-    (spec := fun (_ : Unit) (p : parse.Input × alloc.vec.Vec U32 × parse.query.Query × Usize × nbe.Store × limits.Config)
+    (spec := fun (_ : Unit) (p : parse.Input × alloc.vec.Vec U32 × parse.query.Query × Usize × nbe.Store × limits.Config × synthetic.Context)
       (qc : Cursor pureSignature)
       (result : core.result.Result parse.query.Answer (error_ast.Error error.Diagnostic) × parse.Input)
       (_ : Cursor pureSignature) =>
       ∀ (k : Model.K) (g : RepGhost) (ps : List Model.Name) (kn : nbe.Known),
+        p.2.2.2.2.2.2 = liveContext mask →
         FlushInput p.1 k g → SafeRowsFor p.1 k g → Model.Inv k → p.1.jobs.val = [] →
         List.Forall₂ (DenotesName p.1) p.2.1.val ps → ps.Nodup →
         StorePhysOK p.2.2.2.2.1 p.1.t.scope p.1.env.names →
@@ -8641,10 +8644,12 @@ theorem query_loop_simP {cfg : limits.Config}
               scope_backend.Storage.has_free_at p.1.t.scope b = .ok false) →
         AllReplies (LegalReply pureSessionProgram.closures o) qc →
         QueryLoopPost p.1 result.2 k g p.2.2.1 p.2.2.2.1 ps result.1)
-    _ ?_ () (s, params, q, n, st, cfg) qc (r, s') rest0 hrun
-    k g ps kn hrep hsafe hinv hquiesc hps hnd hst hhold hkn hkr hstate hqBound hnoFree hq
-  intro _ ⟨s, params, q, n, st, c⟩ calls ih qc ⟨r, out⟩ rest run
-    k g ps kn hrep hsafe hinv hquiesc hps hnd hst hhold hkn hkr hstate hqBound hnoFree hleg
+    _ ?_ () (s, params, q, n, st, cfg, liveContext mask) qc (r, s') rest0 hrun
+    k g ps kn rfl hrep hsafe hinv hquiesc hps hnd hst hhold hkn hkr hstate hqBound hnoFree hq
+  intro _ ⟨s, params, q, n, st, c, live⟩ calls ih qc ⟨r, out⟩ rest run
+    k g ps kn hlive hrep hsafe hinv hquiesc hps hnd hst hhold hkn hkr hstate hqBound hnoFree hleg
+  change live = liveContext mask at hlive
+  subst live
   dsimp only at run ⊢
   -- Step 1: core.mem.take s.t
   obtain ⟨⟨t0, _⟩, mid0, hTake, run⟩ := MBody.evalWith_bind_ok run
@@ -8675,7 +8680,7 @@ theorem query_loop_simP {cfg : limits.Config}
   subst he1
   let ck1 : check.Checker := { ck with en := { ck.en with native := .OnDemand } }
   let ck1₀ : check.Checker := { ck₀ with en := { ck₀.en with native := .OnDemand } }
-  have hqc : QueryChecker s.env params s.t st ck1₀ := ⟨_, v, ck₀, hClone, hNewSrc, rfl⟩
+  have hqc : QueryChecker mask s.env params s.t st ck1₀ := ⟨_, v, ck₀, hClone, hNewSrc, rfl⟩
   have hMod1 : EvalPollSim.CheckerEqModToken ck1 ck1₀ := by
     refine ⟨?_, hMod0.2⟩
     have h1 := hMod0.1
@@ -8696,7 +8701,7 @@ theorem query_loop_simP {cfg : limits.Config}
   have ho1 : OuterOK g.rows ck1.en := outerOK_of_eqModToken hMod1.1 ho₀
   have hck1T : ck1.en.t = s.t := hckT
   have hck1Env : ck1.en.env = s.env := hckEnv
-  have hck1Ctx : ck1.en.context = synthetic.Context.LIVE := by
+  have hck1Ctx : ck1.en.context = liveContext mask := by
     have h1 := hMod1.1; unfold EvalPollSim.EngineEqModToken at h1; rw [h1]; exact hctx₀
   have hck1Kn : ck1.en.known = kn := by
     have h1 := hMod1.1; unfold EvalPollSim.EngineEqModToken at h1; rw [h1]; exact hkn₀
@@ -8725,8 +8730,8 @@ theorem query_loop_simP {cfg : limits.Config}
       rw [hrep.phys.keys.tables.2.2.1, ← arenaVals_length hrep.phys.keys.tables.2.1]
       rw [arenaCell_eq_vals hrep.phys.keys.tables.2.1] at hk
       exact (List.getElem?_eq_some_iff.mp hk).1
-    have hctxNames : ContextNamesIn synthetic.Context.LIVE s.env.names := by
-      simp [ContextNamesIn, synthetic.Context.LIVE, KnownNamesIn, nbe.Known.NONE, Array.repeat]
+    have hctxNames : ContextNamesIn (liveContext mask) s.env.names := by
+      simp [ContextNamesIn, liveContext, synthetic.Context.LIVE, KnownNamesIn, nbe.Known.NONE, Array.repeat]
     unfold check.Checker.new check.Checker.with_safety at hNewSrc
     obtain ⟨st1, hSt1, hNewSrc⟩ := bind_eq_ok hNewSrc
     obtain ⟨en, hEn, hNewSrc⟩ := bind_eq_ok hNewSrc
@@ -8878,7 +8883,7 @@ theorem query_loop_simP {cfg : limits.Config}
     obtain ⟨G2, hqp2⟩ := hretry2 op hW
     have hstoreInv2 : StoreInv (staticWorld ck2.en.t s.env synthetic.Context.LIVE kn) G2 ck2.en.s s.env := by
       have hw2 : engineWorld ck2.en = staticWorld ck2.en.t s.env synthetic.Context.LIVE kn :=
-        engineWorld_eq_staticWorld rfl henv2 hctx2 hkn2
+        (engineWorld_eq_staticWorld rfl henv2 hctx2 hkn2).trans (liveContext_world _ _ _ _)
       have hsi := hqp2.inv.toStoreInv (W := engineWorld ck2.en)
       rw [hw2, henv2] at hsi
       exact hsi
@@ -8938,9 +8943,9 @@ theorem query_loop_simP {cfg : limits.Config}
       | DefEq a b =>
         exact ⟨has_free_at_of_extends hrep.phys.terms.store.terms.store.packed hp3.store.terms.store.packed hgrow2.2.2.1 hnoFree.1,
           has_free_at_of_extends hrep.phys.terms.store.terms.store.packed hp3.store.terms.store.packed hgrow2.2.2.1 hnoFree.2⟩
-    have hnext := ih () ({ s with t := t2 }, params, q, n, { ck2.en.s with native := hm1 }, c)
+    have hnext := ih () ({ s with t := t2 }, params, q, n, { ck2.en.s with native := hm1 }, c, liveContext mask)
       mid3 (r, out) rest (MBody.evalWith_call_ok run)
-      k g ps kn hrep2 hsafe2 hinv hquiesc hps2 hnd hst2Phys hhold2' hkn hkr hstate2
+      k g ps kn rfl hrep2 hsafe2 hinv hquiesc hps2 hnd hst2Phys hhold2' hkn hkr hstate2
       hqBound2 hnoFree2 hlegAfterAuth
     have hstr12 : TermStringsUtf8 s.t → TermStringsUtf8 t2 := by
       intro hutf8 i str hcell
@@ -9800,6 +9805,11 @@ finish_proof query_simP_proof := by
   obtain ⟨uSt, hqSt⟩ := body_prefix _ _ stRun
   obtain ⟨lim, qL, limRun, run9⟩ := MBody.evalWith_bind_ok run9
   obtain ⟨tk, hqL⟩ := body_read_ok (MBody.evalWith_ofBody_ok limRun)
+  obtain ⟨live, hlive, run9⟩ := bind_lift_ok run9
+  have heq : live = liveContext self3.views.current_opaque := by
+    rw [input_live_context] at hlive
+    exact (Result.ok_injective hlive).symm
+  subst live
   obtain ⟨uL, hloopL⟩ := member_prefix hpre _ _ run9
   have hloopTail : qSt = (⟨.limitsDeclaring, (), lim, tk⟩ :: uL) ++ tail := by rw [hqL, hloopL]; rfl
   set uLoop := (⟨.limitsDeclaring, (), lim, tk⟩ :: uL : Cursor pureSignature)

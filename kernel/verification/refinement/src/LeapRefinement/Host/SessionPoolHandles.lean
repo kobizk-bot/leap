@@ -722,11 +722,12 @@ theorem commit_checkpoint_balanced (self : parse.Input) (cp : parse.transaction.
   refine HandlesBalanced.bind (HandlesBalanced.lift _) fun _ =>
     HandlesBalanced.result_cases (fun _ => ?_) (fun _ => HandlesBalanced.lift _)
   refine HandlesBalanced.bind (HandlesBalanced.lift _) fun _ =>
+    HandlesBalanced.bind (HandlesBalanced.lift _) fun _ =>
     HandlesBalanced.bind (HandlesBalanced.dite
       (fun _ => HandlesBalanced.bind (HandlesBalanced.of_readsWithin (by reads_within)) fun _ => HandlesBalanced.lift _)
       (fun _ => HandlesBalanced.lift _)) fun _ =>
     HandlesBalanced.sum_cases (fun _ => ?_) (fun _ => HandlesBalanced.lift _)
-  refine HandlesBalanced.bind (flush_balanced self) fun _ =>
+  refine HandlesBalanced.bind (flush_balanced _) fun _ =>
     HandlesBalanced.result_cases (fun _ => ?_) (fun _ => HandlesBalanced.lift _)
   refine HandlesBalanced.bind (HandlesBalanced.dite
       (fun _ => HandlesBalanced.of_readsWithin (by reads_within))
@@ -796,7 +797,8 @@ theorem query_loop0_balanced
             (fun _ =>
               MBalanced.bind ?_ fun _ =>
               MBalanced.bind (MBalanced.lift _) fun _ =>
-              MBalanced.bind ?_ fun _ => MBalanced.bind ?_ fun _ => ?_)
+              MBalanced.bind ?_ fun _ => MBalanced.bind ?_ fun _ =>
+              MBalanced.bind (MBalanced.lift _) fun _ => ?_)
             (fun _ => MBalanced.lift _)
         all_goals (refine MBalanced.ofBody (HandlesBalanced.of_readsWithin ?_); reads_within)
   · refine MBalanced.bind (MBalanced.ofBody (HandlesBalanced.of_readsWithin (by reads_within))) fun _ =>

@@ -179,7 +179,7 @@ end Layered.Check.VFP
 namespace Layered.Check
 
 /-- The verifier engine state built by `Twin.Body.Kernel.nbe.Engine.without_native`,
-keeping the actual runtime budget. -/
+keeping the runtime budget and resolving spellings as in the caller, with all bodies available for verification. -/
 theorem verifier_state_newP {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
     {kn : nbe.Known} {hb : U64} {depth : U32} {en : nbe.Engine} {rows : U32 → Option env.Decl}
     {o : Option InputId} {q rest : Cursor pureSignature}
@@ -187,13 +187,15 @@ theorem verifier_state_newP {t : term.Terms} {ev : env.Environment} {ctx : synth
     (inst : InstOK t) (envOK : EnvOK t ev ctx rows) (known : nbe.Known.new ev ctx = Result.ok kn)
     (resolutions : KnownResolutions ev ctx kn)
     (legal : AllReplies (LegalReply pureClosures o) q)
-    (run : (Twin.Body.Kernel.nbe.Engine.without_native t ev ctx hb depth).eval
-      (Twin.Body.Kernel.nbe.Engine.without_native t ev ctx hb depth).entry q = Result.ok (en, rest)) :
+    (run : (Twin.Body.Kernel.nbe.Engine.without_native t ev { ctx with «opaque» := none } hb depth).eval
+      (Twin.Body.Kernel.nbe.Engine.without_native t ev { ctx with «opaque» := none } hb depth).entry q = Result.ok (en, rest)) :
     ∃ G Δ, VerifierState rows G Δ en ∧ Δ.params = [] ∧ Δ.unsafe_ = false ∧ Δ.partial_ = false ∧
-      Δ.depth = 0 ∧ Δ.context = 0 ∧ en.t = t ∧ en.env = ev ∧ en.context = ctx ∧ en.known = kn := by
+      Δ.depth = 0 ∧ Δ.context = 0 ∧ en.t = t ∧ en.env = ev ∧ en.context = { ctx with «opaque» := none } ∧ en.known = kn := by
   have source := engine_without_native_normalized_src envOK.nameMapFlat legal run
   obtain ⟨G, Δ, st, hp, hu, hpa, hdep, hctx0, het, heenv, hect, hkn⟩ :=
-    verifier_state_new store levels inst envOK known resolutions source
+    verifier_state_new store levels inst
+      (show EnvOK t ev { ctx with «opaque» := none } rows from { envOK with reservedNamed := envOK.reservedNamed })
+      known resolutions source
   refine ⟨G, Δ, ⟨st.inv.with_budget en.budget, st.store, st.levels, st.inst, st.envOK, st.known,
     st.declMeta, st.noNodes, st.noLocals⟩, hp, hu, hpa, hdep, hctx0, het, heenv, hect, hkn⟩
 

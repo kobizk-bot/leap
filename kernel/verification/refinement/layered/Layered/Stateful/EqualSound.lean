@@ -1664,6 +1664,12 @@ private theorem equal_present_definition {s : parse.Input} {k : Model.K} {g : Re
   cases entry with
   | none => cases present
   | some old =>
+    obtain ⟨hidden, _, h⟩ := bind_eq_ok h
+    cases hidden
+    case true =>
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+    rw [ite_eq_right Bool.false_ne_true] at h
     peel h as ⟨eq, fresh⟩
     peel h as ⟨step, signature⟩
     obtain ⟨same, eq'⟩ := step

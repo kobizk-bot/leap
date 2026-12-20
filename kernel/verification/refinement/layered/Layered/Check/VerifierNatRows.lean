@@ -1595,6 +1595,8 @@ private theorem natRowsSpec_arm2_base {ev : env.Environment} {ctx : synthetic.Co
       | some succ =>
         rw [hs] at run
         obtain ⟨mark, _, run⟩ := bind_lift_ok run
+        obtain ⟨unmasked, hmask, run⟩ := bind_lift_ok run
+        obtain rfl := Result.ok_injective hmask
         obtain ⟨⟨input, _⟩, beforeEngine, init, run⟩ := MBody.evalWith_bind_ok run
         obtain ⟨blank, _, blankRun, init⟩ := bind_body_ok init
         obtain ⟨inputEq, sameBefore⟩ := MBody.evalWith_lift_ok init

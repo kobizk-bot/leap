@@ -128,7 +128,7 @@ the extracted source equation (`artifact_imports` and `PairU32ArcInstalled` look
 flat-base premises; only `views.native_indices` can read a flat `PairArcStrU32` base). -/
 theorem parse.artifact.manifest.read_references_loop_src
     {reader : parse.artifact.wire.Reader} {input : parse.Input}
-    {i : U32} {a : Array U8 32#usize} {count : Usize}
+    {i : U32} {a : Array U8 32#usize} {all : Bool} {count : Usize}
     {references : alloc.vec.Vec (alloc.sync.Arc parse.artifact.Installed)}
     {seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global}
     {i1 : Usize}
@@ -141,21 +141,21 @@ theorem parse.artifact.manifest.read_references_loop_src
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
     (hrun : (Twin.Body.Kernel.parse.artifact.manifest.read_references_loop
-        reader input i a count references seen i1).eval
+        reader input i a all count references seen i1).eval
       (Twin.Body.Kernel.parse.artifact.manifest.read_references_loop
-        reader input i a count references seen i1).entry q = ok (r, rest)) :
-    parse.artifact.manifest.read_references_loop reader input i a count references seen i1 = ok r := by
+        reader input i a all count references seen i1).entry q = ok (r, rest)) :
+    parse.artifact.manifest.read_references_loop reader input i a all count references seen i1 = ok r := by
   rw [Twin.Body.Kernel.parse.artifact.manifest.read_references_loop.eq_body] at hrun
-  refine (Body.mutual_spec (spec := fun _ (args : _ × _ × _ × _ × _ × _ × _ × _) q result rest =>
+  refine (Body.mutual_spec (spec := fun _ (args : _ × _ × _ × _ × _ × _ × _ × _ × _) q result rest =>
     (∃ used, q = used ++ rest) ∧
     (args.2.1 = input → AllReplies (LegalReply pureClosures own) q →
       parse.artifact.manifest.read_references_loop args.1 args.2.1 args.2.2.1 args.2.2.2.1
-        args.2.2.2.2.1 args.2.2.2.2.2.1 args.2.2.2.2.2.2.1 args.2.2.2.2.2.2.2 = .ok result)) _
-    ?_ () (reader, input, i, a, count, references, seen, i1) q r rest hrun).2 rfl hq
+        args.2.2.2.2.1 args.2.2.2.2.2.1 args.2.2.2.2.2.2.1 args.2.2.2.2.2.2.2.1 args.2.2.2.2.2.2.2.2 = .ok result)) _
+    ?_ () (reader, input, i, a, all, count, references, seen, i1) q r rest hrun).2 rfl hq
   intro _ args calls ih start result stop run
   refine ⟨member_prefix (fun c x q value rest call => (ih c x q value rest call).1) _ _ run, ?_⟩
   intro inputEq legal
-  obtain ⟨reader, s, modIdx, tc, count, refs, seen, idx⟩ := args
+  obtain ⟨reader, s, modIdx, tc, expose, count, refs, seen, idx⟩ := args
   dsimp only at inputEq
   subst s
   rw [parse.artifact.manifest.read_references_loop.eq_1]

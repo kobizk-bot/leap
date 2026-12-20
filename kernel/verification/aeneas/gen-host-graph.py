@@ -938,6 +938,7 @@ namespace Leap.Host.Generated.Rule""")
 MODULE_ENTRIES = [
     "parse.Input.new_root",
     "parse.views.Input.name_native_module",
+    "parse.views.Input.register_unexposed_defs",
     "parse.views.Input.enter_root_view",
     "parse.artifact.Input.begin_module_artifact",
     "parse.artifact.io.Input.commit_module_artifact",

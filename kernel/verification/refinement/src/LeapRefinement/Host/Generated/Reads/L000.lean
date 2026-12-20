@@ -97,6 +97,7 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000 Kernel.pars
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000 Kernel.parse.views.ModuleViews.name_precedes
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000 Kernel.parse.views.ModuleViews.register
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000 Kernel.parse.views.ModuleViews.remove_last_module
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000 Kernel.parse.views.ModuleViews.resolve_owner_decl
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000 Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable.closure.Insts.CoreOpsFunctionFnMutTupleShared0PairU32ArrayU832Bool.call_mut
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000 Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnMutTuplePairUsizeShared0PairU32ArrayU832Bool.call_mut
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L000 Kernel.parse.views.bootstrap.Input.restore_bootstrap_copy

@@ -716,7 +716,7 @@ impl Input {
             stores: Vec::new(),
             package_verdicts: (crate::nbe::Known::NONE, rustc_hash::FxHashMap::default()),
             base_verdicts: (crate::nbe::Known::NONE, rustc_hash::FxHashMap::default()),
-            context: std::sync::Arc::new(crate::synthetic::Context::new(1, [None; crate::synthetic::SPELLINGS.len()])),
+            context: std::sync::Arc::new(crate::synthetic::Context::new(1, [None; crate::synthetic::SPELLINGS.len()], None)),
             generations: 1,
             dependencies: NodeMemo::default(),
             dep_todo: Vec::new(),

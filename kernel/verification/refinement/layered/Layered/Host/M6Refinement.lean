@@ -109,6 +109,7 @@ def argsM6ToSimple : (c : MultiProcess.Call) → MultiProcess.Args c → SimpleA
   | .session c, a => PLift.up (SessionArgs.toSimple c a.down)
   | .newRoot _, _ => PUnit.unit
   | .nameNativeModule .., a => PLift.up a.down
+  | .registerUnexposedDefs .., a => PLift.up a.down
   | .enterRootView .., a => PLift.up a.down
   | .beginModuleArtifact .., a => PLift.up a.down
   | .commitModuleArtifact .., a => PLift.up a.down
@@ -129,6 +130,7 @@ def writebackM6ToSimple : (c : MultiProcess.Call) → (a : MultiProcess.Args c) 
   | .session c, a, ret, w => SessionWriteback.toSimple c a.down ret w
   | .newRoot _, _, _, w => w
   | .nameNativeModule .., _, _, w => w
+  | .registerUnexposedDefs .., _, _, w => w
   | .enterRootView .., _, _, w => w
   | .beginModuleArtifact .., _, _, w => w
   | .commitModuleArtifact .., _, _, w => w
@@ -241,11 +243,14 @@ noncomputable def m6CoarseBody (c : MultiProcess.Call) (args : MultiProcess.Args
   | .nameNativeModule _ idx nm, args =>
       Leap.Host.Twin.Body.Kernel.parse.views.Input.name_native_module args.down.val idx
         (stringToStr nm args.down.property)
-  | .enterRootView _ idx nm imports mask, args =>
+  | .registerUnexposedDefs _ idx names, args =>
+      Leap.Host.Twin.Body.Kernel.parse.views.Input.register_unexposed_defs args.down.val idx
+        (Leap.Statement.MultiProcess.abiSlice names args.down.property)
+  | .enterRootView _ idx nm imports mask exposeAll exposed, args =>
       Leap.Host.Twin.Body.Kernel.parse.views.Input.enter_root_view args.down.val idx
         (stringToStr nm args.down.property.1)
         (Leap.Statement.MultiProcess.abiSlice imports args.down.property.2.1)
-        (Leap.Statement.MultiProcess.abiSlice mask args.down.property.2.2)
+        (Leap.Statement.MultiProcess.abiSlice mask args.down.property.2.2.1) exposeAll (Leap.Statement.MultiProcess.abiSlice exposed args.down.property.2.2.2)
   | .beginModuleArtifact _ _, args =>
       Leap.Host.Twin.Body.Kernel.parse.artifact.Input.begin_module_artifact args.down.1 args.down.2.val
   | .commitModuleArtifact _ _ _ prov, args =>
@@ -302,14 +307,26 @@ private theorem m6CoarseBody_pure_nameNativeModule (iid : InputId) (idx : U32) (
     m6CoarseBody, MultiProcess.entryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
   exact h
 
-private theorem m6CoarseBody_pure_enterRootView (iid : InputId) (idx : U32) (nm : String) (imports : List U32) (mask : List (U32 × U32))
-    (args : MultiProcess.Args (.enterRootView iid idx nm imports mask)) (cs : Cursor pureSignature)
-    (ret : MultiProcess.CallReturn (.enterRootView iid idx nm imports mask)) (out : MultiProcess.Writeback (.enterRootView iid idx nm imports mask) args ret)
-    (h : (m6CoarseBody (.enterRootView iid idx nm imports mask) args).eval (m6CoarseBody (.enterRootView iid idx nm imports mask) args).entry cs =
-      .ok ((MultiProcess.entryCode (.enterRootView iid idx nm imports mask) args).pack ⟨ret, out⟩, List.nil)) :
-    pureM6Program.entry (.enterRootView iid idx nm imports mask) (argsM6ToSimple (.enterRootView iid idx nm imports mask) args) cs =
-      .ok (simplePackM6 (.enterRootView iid idx nm imports mask) (argsM6ToSimple (.enterRootView iid idx nm imports mask) args) ret
-        (writebackM6ToSimple (.enterRootView iid idx nm imports mask) args ret out), List.nil) := by
+private theorem m6CoarseBody_pure_registerUnexposedDefs (iid : InputId) (idx : U32) (names : List U32)
+    (args : MultiProcess.Args (.registerUnexposedDefs iid idx names)) (cs : Cursor pureSignature)
+    (ret : MultiProcess.CallReturn (.registerUnexposedDefs iid idx names)) (out : MultiProcess.Writeback (.registerUnexposedDefs iid idx names) args ret)
+    (h : (m6CoarseBody (.registerUnexposedDefs iid idx names) args).eval (m6CoarseBody (.registerUnexposedDefs iid idx names) args).entry cs =
+      .ok ((MultiProcess.entryCode (.registerUnexposedDefs iid idx names) args).pack ⟨ret, out⟩, List.nil)) :
+    pureM6Program.entry (.registerUnexposedDefs iid idx names) (argsM6ToSimple (.registerUnexposedDefs iid idx names) args) cs =
+      .ok (simplePackM6 (.registerUnexposedDefs iid idx names) (argsM6ToSimple (.registerUnexposedDefs iid idx names) args) ret
+        (writebackM6ToSimple (.registerUnexposedDefs iid idx names) args ret out), List.nil) := by
+  dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
+    m6CoarseBody, MultiProcess.entryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
+  exact h
+
+private theorem m6CoarseBody_pure_enterRootView (iid : InputId) (idx : U32) (nm : String) (imports : List U32) (mask : List (U32 × U32)) (exposeAll : Bool) (exposed : List U32)
+    (args : MultiProcess.Args (.enterRootView iid idx nm imports mask exposeAll exposed)) (cs : Cursor pureSignature)
+    (ret : MultiProcess.CallReturn (.enterRootView iid idx nm imports mask exposeAll exposed)) (out : MultiProcess.Writeback (.enterRootView iid idx nm imports mask exposeAll exposed) args ret)
+    (h : (m6CoarseBody (.enterRootView iid idx nm imports mask exposeAll exposed) args).eval (m6CoarseBody (.enterRootView iid idx nm imports mask exposeAll exposed) args).entry cs =
+      .ok ((MultiProcess.entryCode (.enterRootView iid idx nm imports mask exposeAll exposed) args).pack ⟨ret, out⟩, List.nil)) :
+    pureM6Program.entry (.enterRootView iid idx nm imports mask exposeAll exposed) (argsM6ToSimple (.enterRootView iid idx nm imports mask exposeAll exposed) args) cs =
+      .ok (simplePackM6 (.enterRootView iid idx nm imports mask exposeAll exposed) (argsM6ToSimple (.enterRootView iid idx nm imports mask exposeAll exposed) args) ret
+        (writebackM6ToSimple (.enterRootView iid idx nm imports mask exposeAll exposed) args ret out), List.nil) := by
   dsimp only [pureM6Program, pureM6Impl, BodyImplementation.implementation,
     m6CoarseBody, MultiProcess.entryCode, argsM6ToSimple, writebackM6ToSimple, simplePackM6] at h ⊢
   exact h
@@ -517,7 +534,8 @@ theorem m6CoarseBody_pure (c : MultiProcess.Call) (args : MultiProcess.Args c) (
   | session sc => exact (coarseEntry sc args.down).pure cs ret out h
   | newRoot threads => exact m6CoarseBody_pure_newRoot threads args cs ret out h
   | nameNativeModule iid idx nm => exact m6CoarseBody_pure_nameNativeModule iid idx nm args cs ret out h
-  | enterRootView iid idx nm imports mask => exact m6CoarseBody_pure_enterRootView iid idx nm imports mask args cs ret out h
+  | registerUnexposedDefs iid idx names => exact m6CoarseBody_pure_registerUnexposedDefs iid idx names args cs ret out h
+  | enterRootView iid idx nm imports mask exposeAll exposed => exact m6CoarseBody_pure_enterRootView iid idx nm imports mask exposeAll exposed args cs ret out h
   | beginModuleArtifact iid arg => exact m6CoarseBody_pure_beginModuleArtifact iid arg args cs ret out h
   | commitModuleArtifact iid cp arg prov => exact m6CoarseBody_pure_commitModuleArtifact iid cp arg prov args cs ret out h
   | rollbackModuleArtifact iid cp => exact m6CoarseBody_pure_rollbackModuleArtifact iid cp args cs ret out h
@@ -1169,6 +1187,7 @@ private def m6ArgsOK (P : PagesPred) : (c : MultiProcess.Call) → MultiProcess.
   | .session c, args => sessionArgsOK P c args.down
   | .newRoot _, _ => True
   | .nameNativeModule .., args => InputOK P args.down.val
+  | .registerUnexposedDefs .., args => InputOK P args.down.val
   | .enterRootView .., args => InputOK P args.down.val
   | .beginModuleArtifact .., args => InputOK P args.down.1
   | .commitModuleArtifact .., args => InputOK P args.down.1
@@ -1200,6 +1219,7 @@ private def m6RetOK (P : PagesPred) :
   | .session c, args, v => sessionRetOK P c args.down v
   | .newRoot _, _, inp => InputOK P inp
   | .nameNativeModule .., _, p => InputOK P p.2
+  | .registerUnexposedDefs .., _, p => InputOK P p.2
   | .enterRootView .., _, p => InputOK P p.2
   | .beginModuleArtifact .., _, p => InputOK P p.2
   | .commitModuleArtifact .., _, p => InputOK P p.2
@@ -1226,12 +1246,16 @@ private theorem m6Entry_relOK (P : PagesPred) (c : MultiProcess.Call) (args : Mu
     exact Body.RelOK.weaken (fun _ _ h => h) (fun _ h => h.2)
       (Leap.Host.PagesRel.Body.Kernel.parse.views.Input.name_native_module P
         args.down.val ha idx (stringToStr nm args.down.property))
-  | enterRootView _ idx nm imports mask =>
+  | registerUnexposedDefs _ idx names =>
+    exact Body.RelOK.weaken (fun _ _ h => h) (fun _ h => h.2)
+      (Leap.Host.PagesRel.Body.Kernel.parse.views.Input.register_unexposed_defs P
+        args.down.val ha idx (Leap.Statement.MultiProcess.abiSlice names args.down.property))
+  | enterRootView _ idx nm imports mask exposeAll exposed =>
     exact Body.RelOK.weaken (fun _ _ h => h) (fun _ h => h.2)
       (Leap.Host.PagesRel.Body.Kernel.parse.views.Input.enter_root_view P
         args.down.val ha idx (stringToStr nm args.down.property.1)
         (Leap.Statement.MultiProcess.abiSlice imports args.down.property.2.1)
-        (Leap.Statement.MultiProcess.abiSlice mask args.down.property.2.2))
+        (Leap.Statement.MultiProcess.abiSlice mask args.down.property.2.2.1) exposeAll (Leap.Statement.MultiProcess.abiSlice exposed args.down.property.2.2.2))
   | beginModuleArtifact _ _ =>
     exact Body.RelOK.weaken (fun _ _ h => h) (fun _ h => h.2)
       (Leap.Host.PagesRel.Body.Kernel.parse.artifact.Input.begin_module_artifact P
@@ -1352,7 +1376,8 @@ private theorem m6Enter_ok (P : PagesPred) {st : MultiProcess.HostState} {c : Mu
   | session sc => exact m6SessionEnter_ok P hs hat
   | newRoot _ | loadBootstrapMapped _ _ _ _ | loadBootstrapMappedRoot _ _ _ _ => trivial
   | nameNativeModule iid _ _ => exact hs.1 iid args.down.val hat
-  | enterRootView iid _ _ _ _ => exact hs.1 iid args.down.val hat
+  | registerUnexposedDefs iid _ _ => exact hs.1 iid args.down.val hat
+  | enterRootView iid _ _ _ _ _ _ => exact hs.1 iid args.down.val hat
   | beginModuleArtifact iid _ => exact hs.1 iid args.down.1 hat
   | importModuleArtifact iid _ _ _ => exact hs.1 iid args.down.1 hat
   | writeBootstrap iid _ _ _ => exact hs.1 iid args.down.1 hat
@@ -1450,7 +1475,7 @@ private theorem m6Leave_ok (P : PagesPred) {st st' : MultiProcess.HostState} {c 
     split at hlv
     · cases Option.some.inj hlv; exact m6HostStateOK_allocInput hs hret
     · cases hlv
-  | nameNativeModule _ _ _ | enterRootView _ _ _ _ _ | rollbackModuleArtifact _ _ =>
+  | nameNativeModule _ _ _ | registerUnexposedDefs _ _ _ | enterRootView _ _ _ _ _ _ _ | rollbackModuleArtifact _ _ =>
     cases Option.some.inj hlv; exact m6HostStateOK_updateInput hs hret
   | beginModuleArtifact iid _ =>
     rcases out with ⟨inp', raw⟩
@@ -1784,7 +1809,8 @@ theorem m6_coarseEntry_handlesBalanced (c : MultiProcess.Call) (a : MultiProcess
   | writeBootstrap iid p secs tc => exact (h iid p secs tc rfl).elim
   | newRoot _ => exact HandlesBalanced.of_readsWithin (by reads_within)
   | nameNativeModule _ _ _ => exact HandlesBalanced.of_readsWithin (by reads_within)
-  | enterRootView _ _ _ _ _ => exact HandlesBalanced.of_readsWithin (by reads_within)
+  | registerUnexposedDefs _ _ _ => exact HandlesBalanced.of_readsWithin (by reads_within)
+  | enterRootView _ _ _ _ _ _ _ => exact HandlesBalanced.of_readsWithin (by reads_within)
   | rollbackModuleArtifact _ _ => exact HandlesBalanced.of_readsWithin (by reads_within)
   | loadBootstrapMapped _ _ _ _ => exact HandlesBalanced.of_readsWithin (by reads_within)
   | loadBootstrapMappedRoot _ _ _ _ => exact HandlesBalanced.of_readsWithin (by reads_within)
@@ -2499,7 +2525,8 @@ private theorem m6Entry_noAtomicUpdate_of_nonExclusive (c : MultiProcess.Call) (
   | loadBootstrapMappedRoot _ _ _ _ => reads_within
   | thaw _ _ => reads_within
   | nameNativeModule iid _ _ => exact (hno iid rfl).elim
-  | enterRootView iid _ _ _ _ => exact (hno iid rfl).elim
+  | registerUnexposedDefs iid _ _ => exact (hno iid rfl).elim
+  | enterRootView iid _ _ _ _ _ _ => exact (hno iid rfl).elim
   | beginModuleArtifact iid _ => exact (hno iid rfl).elim
   | commitModuleArtifact iid _ _ _ => exact (hno iid rfl).elim
   | rollbackModuleArtifact iid _ => exact (hno iid rfl).elim

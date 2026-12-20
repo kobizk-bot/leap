@@ -3,31 +3,19 @@ module
 public import LeapRefinement.Transfer.AgreePost
 public import LeapRefinement.Transfer.Twin.ParseViewNames
 public import LeapRefinement.Transfer.Twin.ReadOnlyLoopReplay
-public import LeapRefinement.Host.Twin.Bodies.L000_1
-public import LeapRefinement.Host.Twin.Bodies.L000_10
-public import LeapRefinement.Host.Twin.Bodies.L000_3
-public import LeapRefinement.Host.Twin.Bodies.L000_5
-public import LeapRefinement.Host.Twin.Bodies.L000_6
-public import LeapRefinement.Host.Twin.Bodies.L000_7
-public import LeapRefinement.Host.Twin.Bodies.L000_9
-public import LeapRefinement.Host.Twin.Bodies.L002_4
+public import LeapRefinement.Host.Twin.Bodies.L000_11
+public import LeapRefinement.Host.Twin.Bodies.L002_5
 public import LeapRefinement.Host.Twin.Bodies.L006_3
-public import LeapRefinement.Host.Twin.Bodies.L007_3
-public import LeapRefinement.Host.Twin.Bodies.L008_2
-public import LeapRefinement.Host.Twin.Recovers.L000_1
-public import LeapRefinement.Host.Twin.Recovers.L000_10
-public import LeapRefinement.Host.Twin.Recovers.L000_3
-public import LeapRefinement.Host.Twin.Recovers.L000_5
-public import LeapRefinement.Host.Twin.Recovers.L000_6
-public import LeapRefinement.Host.Twin.Recovers.L000_7
-public import LeapRefinement.Host.Twin.Recovers.L000_9
+public import LeapRefinement.Host.Twin.Bodies.L007_2
+public import LeapRefinement.Host.Twin.Bodies.L008_1
+public import LeapRefinement.Host.Twin.Recovers.L000_11
 public import LeapRefinement.Host.Twin.Recovers.L001_4
-public import LeapRefinement.Host.Twin.Recovers.L002_4
-public import LeapRefinement.Host.Twin.Recovers.L003_4
-public import LeapRefinement.Host.Twin.Recovers.L004_5
+public import LeapRefinement.Host.Twin.Recovers.L002_5
+public import LeapRefinement.Host.Twin.Recovers.L003_5
+public import LeapRefinement.Host.Twin.Recovers.L004_6
 public import LeapRefinement.Host.Twin.Recovers.L006_3
-public import LeapRefinement.Host.Twin.Recovers.L007_3
-public import LeapRefinement.Host.Twin.Recovers.L008_2
+public import LeapRefinement.Host.Twin.Recovers.L007_2
+public import LeapRefinement.Host.Twin.Recovers.L008_1
 meta import LeapRefinement.Transfer.Derive
 
 /-! Legal-reply source transfer for `parse.artifact.io.bootstrap` module and registry decoding. -/
@@ -52,7 +40,7 @@ private def ViewsBootOK (v : parse.views.ModuleViews) : Prop :=
 
 -- Map.get specialization for `env.name_map` in `parse.views.Input.spelling`.
 derive_transfer_source Leap.Host.Transfer.storage.Map.get.i1040473751_L000_11_src
-  from Leap.Host.Twin.Body.Kernel.storage.Map.get.i1040473751.LeapRefinement.Host.Twin.Bodies.L000_6
+  from Leap.Host.Twin.Body.Kernel.storage.Map.get.i1040473751.LeapRefinement.Host.Twin.Bodies.L000_11
   with "0"
 
 -- Map.get_base and Map.get specializations for `env.decls` in `L000_1` (used by `contains_key` below).
@@ -82,22 +70,22 @@ private theorem baseIndex_L000_6_PairU32ArcStr {own : Option InputId}
 private theorem baseIndex_L000_7_PairU32ArcStr {own : Option InputId}
     {b : storage.Base (U32 × alloc.sync.Arc Str)} {i : Usize} :
     PureReplyAgreement own
-      ((Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i1796253244.LeapRefinement.Host.Twin.Bodies.L000_6 b i).eval
-       (Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i1796253244.LeapRefinement.Host.Twin.Bodies.L000_6 b i).entry) := by
+      ((Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i1796253244.LeapRefinement.Host.Twin.Bodies.L000_7 b i).eval
+       (Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i1796253244.LeapRefinement.Host.Twin.Bodies.L000_7 b i).entry) := by
   prove_baseIndex_agree_panic i
-    Twin.Body.Kernel.storage.Base.get_packed.i239373526.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
-    Twin.Body.Kernel.storage.Base.get.i1577913806.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
-    Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i1796253244.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
+    Twin.Body.Kernel.storage.Base.get_packed.i239373526.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
+    Twin.Body.Kernel.storage.Base.get.i1577913806.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
+    Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i1796253244.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
 
 private theorem baseIndex_L000_6_PairU32U32 {own : Option InputId}
     {b : storage.Base (U32 × U32)} {i : Usize} :
     PureReplyAgreement own
-      ((Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3745720670.LeapRefinement.Host.Twin.Bodies.L000_7 b i).eval
-       (Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3745720670.LeapRefinement.Host.Twin.Bodies.L000_7 b i).entry) := by
+      ((Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3745720670.LeapRefinement.Host.Twin.Bodies.L000_6 b i).eval
+       (Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3745720670.LeapRefinement.Host.Twin.Bodies.L000_6 b i).entry) := by
   prove_baseIndex_agree_panic i
-    Twin.Body.Kernel.storage.Base.get_packed.i1869615108.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
-    Twin.Body.Kernel.storage.Base.get.i240141980.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
-    Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3745720670.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
+    Twin.Body.Kernel.storage.Base.get_packed.i1869615108.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
+    Twin.Body.Kernel.storage.Base.get.i240141980.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
+    Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3745720670.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
 
 private theorem baseIndex_L000_7_PairU32U32 {own : Option InputId}
     {b : storage.Base (U32 × U32)} {i : Usize} :
@@ -112,12 +100,12 @@ private theorem baseIndex_L000_7_PairU32U32 {own : Option InputId}
 private theorem baseIndex_L000_7_PairU32VecU32 {own : Option InputId}
     {b : storage.Base (U32 × alloc.vec.Vec U32)} {i : Usize} :
     PureReplyAgreement own
-      ((Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3372449248.LeapRefinement.Host.Twin.Bodies.L000_6 b i).eval
-       (Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3372449248.LeapRefinement.Host.Twin.Bodies.L000_6 b i).entry) := by
+      ((Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3372449248.LeapRefinement.Host.Twin.Bodies.L000_7 b i).eval
+       (Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3372449248.LeapRefinement.Host.Twin.Bodies.L000_7 b i).entry) := by
   prove_baseIndex_agree_panic i
-    Twin.Body.Kernel.storage.Base.get_packed.i585718858.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
-    Twin.Body.Kernel.storage.Base.get.i2465324706.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
-    Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3372449248.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
+    Twin.Body.Kernel.storage.Base.get_packed.i585718858.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
+    Twin.Body.Kernel.storage.Base.get.i2465324706.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
+    Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3372449248.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
 
 private theorem baseIndex_L000_5_PairU32ArcInstalled {own : Option InputId}
     {b : storage.Base (U32 × alloc.sync.Arc parse.artifact.Installed)} {i : Usize} :
@@ -132,48 +120,48 @@ private theorem baseIndex_L000_5_PairU32ArcInstalled {own : Option InputId}
 private theorem baseIndex_vecU64_L000_7_agree {own : Option InputId}
     {b : storage.Base (alloc.vec.Vec U64)} {i : Usize} :
     PureReplyAgreement own
-      ((Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3691625185.LeapRefinement.Host.Twin.Bodies.L000_6 b i).eval
-       (Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3691625185.LeapRefinement.Host.Twin.Bodies.L000_6 b i).entry) := by
+      ((Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3691625185.LeapRefinement.Host.Twin.Bodies.L000_7 b i).eval
+       (Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3691625185.LeapRefinement.Host.Twin.Bodies.L000_7 b i).entry) := by
   prove_baseIndex_agree_panic i
-    Twin.Body.Kernel.storage.Base.get_packed.i2254490571.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
-    Twin.Body.Kernel.storage.Base.get.i1637874003.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
-    Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3691625185.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
+    Twin.Body.Kernel.storage.Base.get_packed.i2254490571.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
+    Twin.Body.Kernel.storage.Base.get.i1637874003.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
+    Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3691625185.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
 
 private theorem mapGet_i2580547887_L000_6_agree {own : Option InputId}
     {m : storage.Map U32 U32} {k : U32} :
     PureReplyAgreement own
-      ((Twin.Body.Kernel.storage.Map.get.i2580547887.LeapRefinement.Host.Twin.Bodies.L000_9 m k).eval
-       (Twin.Body.Kernel.storage.Map.get.i2580547887.LeapRefinement.Host.Twin.Bodies.L000_9 m k).entry) := by
+      ((Twin.Body.Kernel.storage.Map.get.i2580547887.LeapRefinement.Host.Twin.Bodies.L000_6 m k).eval
+       (Twin.Body.Kernel.storage.Map.get.i2580547887.LeapRefinement.Host.Twin.Bodies.L000_6 m k).entry) := by
   prove_mapGet_agree_panic baseIndex_L000_6_PairU32U32
-    Twin.Body.Kernel.storage.Map.get_base_loop.i4057340134.LeapRefinement.Host.Twin.Bodies.L000_9
-    Twin.Body.Kernel.storage.Map.get_base_loop.i4057340134.LeapRefinement.Host.Twin.Bodies.L000_9.eq_body
-    Twin.Body.Kernel.storage.Map.get_base.i3639011747.LeapRefinement.Host.Twin.Bodies.L000_9
-    Twin.Body.Kernel.storage.Map.get_base.i3639011747.LeapRefinement.Host.Twin.Bodies.L000_9.eq_body
-    Twin.Body.Kernel.storage.Map.get.i2580547887.LeapRefinement.Host.Twin.Bodies.L000_9.eq_body
+    Twin.Body.Kernel.storage.Map.get_base_loop.i4057340134.LeapRefinement.Host.Twin.Bodies.L000_6
+    Twin.Body.Kernel.storage.Map.get_base_loop.i4057340134.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
+    Twin.Body.Kernel.storage.Map.get_base.i3639011747.LeapRefinement.Host.Twin.Bodies.L000_6
+    Twin.Body.Kernel.storage.Map.get_base.i3639011747.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
+    Twin.Body.Kernel.storage.Map.get.i2580547887.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
 
 private theorem mapGet_i2580547887_L000_7_agree {own : Option InputId}
     {m : storage.Map U32 U32} {k : U32} :
     PureReplyAgreement own
-      ((Twin.Body.Kernel.storage.Map.get.i2580547887.LeapRefinement.Host.Twin.Bodies.L000_9 m k).eval
-       (Twin.Body.Kernel.storage.Map.get.i2580547887.LeapRefinement.Host.Twin.Bodies.L000_9 m k).entry) := by
+      ((Twin.Body.Kernel.storage.Map.get.i2580547887.LeapRefinement.Host.Twin.Bodies.L000_7 m k).eval
+       (Twin.Body.Kernel.storage.Map.get.i2580547887.LeapRefinement.Host.Twin.Bodies.L000_7 m k).entry) := by
   prove_mapGet_agree_panic baseIndex_L000_7_PairU32U32
-    Twin.Body.Kernel.storage.Map.get_base_loop.i4057340134.LeapRefinement.Host.Twin.Bodies.L000_9
-    Twin.Body.Kernel.storage.Map.get_base_loop.i4057340134.LeapRefinement.Host.Twin.Bodies.L000_9.eq_body
-    Twin.Body.Kernel.storage.Map.get_base.i3639011747.LeapRefinement.Host.Twin.Bodies.L000_9
-    Twin.Body.Kernel.storage.Map.get_base.i3639011747.LeapRefinement.Host.Twin.Bodies.L000_9.eq_body
-    Twin.Body.Kernel.storage.Map.get.i2580547887.LeapRefinement.Host.Twin.Bodies.L000_9.eq_body
+    Twin.Body.Kernel.storage.Map.get_base_loop.i4057340134.LeapRefinement.Host.Twin.Bodies.L000_7
+    Twin.Body.Kernel.storage.Map.get_base_loop.i4057340134.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
+    Twin.Body.Kernel.storage.Map.get_base.i3639011747.LeapRefinement.Host.Twin.Bodies.L000_7
+    Twin.Body.Kernel.storage.Map.get_base.i3639011747.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
+    Twin.Body.Kernel.storage.Map.get.i2580547887.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
 
 private theorem mapGet_i2329875610_L000_6_agree {own : Option InputId}
     {m : storage.Map U32 (alloc.sync.Arc Str)} {k : U32} :
     PureReplyAgreement own
-      ((Twin.Body.Kernel.storage.Map.get.i2329875610.LeapRefinement.Host.Twin.Bodies.L000_7 m k).eval
-       (Twin.Body.Kernel.storage.Map.get.i2329875610.LeapRefinement.Host.Twin.Bodies.L000_7 m k).entry) := by
+      ((Twin.Body.Kernel.storage.Map.get.i2329875610.LeapRefinement.Host.Twin.Bodies.L000_6 m k).eval
+       (Twin.Body.Kernel.storage.Map.get.i2329875610.LeapRefinement.Host.Twin.Bodies.L000_6 m k).entry) := by
   prove_mapGet_agree_panic baseIndex_L000_6_PairU32ArcStr
-    Twin.Body.Kernel.storage.Map.get_base_loop.i3128946715.LeapRefinement.Host.Twin.Bodies.L000_7
-    Twin.Body.Kernel.storage.Map.get_base_loop.i3128946715.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
+    Twin.Body.Kernel.storage.Map.get_base_loop.i3128946715.LeapRefinement.Host.Twin.Bodies.L000_6
+    Twin.Body.Kernel.storage.Map.get_base_loop.i3128946715.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
     Twin.Body.Kernel.storage.Map.get_base.i2124819790.LeapRefinement.Host.Twin.Bodies.L000_6
     Twin.Body.Kernel.storage.Map.get_base.i2124819790.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
-    Twin.Body.Kernel.storage.Map.get.i2329875610.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
+    Twin.Body.Kernel.storage.Map.get.i2329875610.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
 
 private theorem mapGet_i2329875610_L000_7_agree {own : Option InputId}
     {m : storage.Map U32 (alloc.sync.Arc Str)} {k : U32} :
@@ -183,21 +171,21 @@ private theorem mapGet_i2329875610_L000_7_agree {own : Option InputId}
   prove_mapGet_agree_panic baseIndex_L000_7_PairU32ArcStr
     Twin.Body.Kernel.storage.Map.get_base_loop.i3128946715.LeapRefinement.Host.Twin.Bodies.L000_7
     Twin.Body.Kernel.storage.Map.get_base_loop.i3128946715.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
-    Twin.Body.Kernel.storage.Map.get_base.i2124819790.LeapRefinement.Host.Twin.Bodies.L000_6
-    Twin.Body.Kernel.storage.Map.get_base.i2124819790.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
+    Twin.Body.Kernel.storage.Map.get_base.i2124819790.LeapRefinement.Host.Twin.Bodies.L000_7
+    Twin.Body.Kernel.storage.Map.get_base.i2124819790.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
     Twin.Body.Kernel.storage.Map.get.i2329875610.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
 
 private theorem mapGet_i3752543803_L000_7_agree {own : Option InputId}
     {m : storage.Map U32 (alloc.vec.Vec U32)} {k : U32} :
     PureReplyAgreement own
-      ((Twin.Body.Kernel.storage.Map.get.i3752543803.LeapRefinement.Host.Twin.Bodies.L000_6 m k).eval
-       (Twin.Body.Kernel.storage.Map.get.i3752543803.LeapRefinement.Host.Twin.Bodies.L000_6 m k).entry) := by
+      ((Twin.Body.Kernel.storage.Map.get.i3752543803.LeapRefinement.Host.Twin.Bodies.L000_7 m k).eval
+       (Twin.Body.Kernel.storage.Map.get.i3752543803.LeapRefinement.Host.Twin.Bodies.L000_7 m k).entry) := by
   prove_mapGet_agree_panic baseIndex_L000_7_PairU32VecU32
-    Twin.Body.Kernel.storage.Map.get_base_loop.i3261090930.LeapRefinement.Host.Twin.Bodies.L000_6
-    Twin.Body.Kernel.storage.Map.get_base_loop.i3261090930.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
+    Twin.Body.Kernel.storage.Map.get_base_loop.i3261090930.LeapRefinement.Host.Twin.Bodies.L000_7
+    Twin.Body.Kernel.storage.Map.get_base_loop.i3261090930.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
     Twin.Body.Kernel.storage.Map.get_base.i4110251375.LeapRefinement.Host.Twin.Bodies.L000_7
     Twin.Body.Kernel.storage.Map.get_base.i4110251375.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
-    Twin.Body.Kernel.storage.Map.get.i3752543803.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body
+    Twin.Body.Kernel.storage.Map.get.i3752543803.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body
 
 private theorem mapGet_i3282431651_L000_5_agree {own : Option InputId}
     {m : storage.Map U32 (alloc.sync.Arc parse.artifact.Installed)} {k : U32} :
@@ -214,17 +202,17 @@ private theorem mapGet_i3282431651_L000_5_agree {own : Option InputId}
 private theorem mapContains_i2134027708_L000_6_agree {own : Option InputId}
     {m : storage.Map U32 U32} {k : U32} :
     PureReplyAgreement own
-      ((Twin.Body.Kernel.storage.Map.contains_key.i2134027708.LeapRefinement.Host.Twin.Bodies.L000_9 m k).eval
-       (Twin.Body.Kernel.storage.Map.contains_key.i2134027708.LeapRefinement.Host.Twin.Bodies.L000_9 m k).entry) := by
-  rw [Twin.Body.Kernel.storage.Map.contains_key.i2134027708.LeapRefinement.Host.Twin.Bodies.L000_9.eq_body]
+      ((Twin.Body.Kernel.storage.Map.contains_key.i2134027708.LeapRefinement.Host.Twin.Bodies.L000_6 m k).eval
+       (Twin.Body.Kernel.storage.Map.contains_key.i2134027708.LeapRefinement.Host.Twin.Bodies.L000_6 m k).entry) := by
+  rw [Twin.Body.Kernel.storage.Map.contains_key.i2134027708.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body]
   exact PrefixAgreement.bind mapGet_i2580547887_L000_6_agree fun _ _ _ _ => PrefixAgreement.lift
 
 private theorem mapContains_i2134027708_L000_7_agree {own : Option InputId}
     {m : storage.Map U32 U32} {k : U32} :
     PureReplyAgreement own
-      ((Twin.Body.Kernel.storage.Map.contains_key.i2134027708.LeapRefinement.Host.Twin.Bodies.L000_9 m k).eval
-       (Twin.Body.Kernel.storage.Map.contains_key.i2134027708.LeapRefinement.Host.Twin.Bodies.L000_9 m k).entry) := by
-  rw [Twin.Body.Kernel.storage.Map.contains_key.i2134027708.LeapRefinement.Host.Twin.Bodies.L000_9.eq_body]
+      ((Twin.Body.Kernel.storage.Map.contains_key.i2134027708.LeapRefinement.Host.Twin.Bodies.L000_7 m k).eval
+       (Twin.Body.Kernel.storage.Map.contains_key.i2134027708.LeapRefinement.Host.Twin.Bodies.L000_7 m k).entry) := by
+  rw [Twin.Body.Kernel.storage.Map.contains_key.i2134027708.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body]
   exact PrefixAgreement.bind mapGet_i2580547887_L000_7_agree fun _ _ _ _ => PrefixAgreement.lift
 
 private theorem mapContains_i3697110665_L000_6_agree {own : Option InputId}
@@ -255,19 +243,19 @@ private theorem baseIndex_L000_6_PairArcStrU32 {own : Option InputId}
     {b : storage.Base (alloc.sync.Arc Str × U32)} {i : Usize}
     (hb : FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord b) :
     PureReplyAgreement own
-      ((Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3476440801.LeapRefinement.Host.Twin.Bodies.L000_1 b i).eval
-       (Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3476440801.LeapRefinement.Host.Twin.Bodies.L000_1 b i).entry) := by
-  rw [Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3476440801.LeapRefinement.Host.Twin.Bodies.L000_1.eq_body]
+      ((Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3476440801.LeapRefinement.Host.Twin.Bodies.L000_7 b i).eval
+       (Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3476440801.LeapRefinement.Host.Twin.Bodies.L000_7 b i).entry) := by
+  rw [Twin.Body.Kernel.storage.Base.Insts.CoreOpsIndexIndexUsizeT.index.i3476440801.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body]
   refine PrefixAgreement.bind ?_ fun _ _ _ _ => PrefixAgreement.lift
-  rw [Twin.Body.Kernel.storage.Base.get.i2674132947.LeapRefinement.Host.Twin.Bodies.L000_1.eq_body]
+  rw [Twin.Body.Kernel.storage.Base.get.i2674132947.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body]
   refine PrefixAgreement.bind PrefixAgreement.lift fun vo _ _ _ => ?_
   cases vo with
   | some _ => exact PrefixAgreement.lift
   | none =>
     refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
-    have heq : Twin.Body.Kernel.storage.Base.get_packed.i2088556507.LeapRefinement.Host.Twin.Bodies.L000_1 b i =
+    have heq : Twin.Body.Kernel.storage.Base.get_packed.i2088556507.LeapRefinement.Host.Twin.Bodies.L000_7 b i =
         Leap.Host.Accessors.twinGetPacked .PairArcStrU32 b i := by
-      rw [Twin.Body.Kernel.storage.Base.get_packed.i2088556507.LeapRefinement.Host.Twin.Bodies.L000_1.eq_body]
+      rw [Twin.Body.Kernel.storage.Base.get_packed.i2088556507.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body]
       exact (Twin.Body.Kernel.storage.Base.get_packed.Prod_Arc_Str_U32_PairArcStrU32.eq_body b i).symm
     rw [heq]
     exact PrefixAgreement.packed .PairArcStrU32 hb
@@ -282,13 +270,13 @@ private theorem mapContains_i2818844284_L000_6_agree {own : Option InputId}
   have hloop : ∀ m key val slots hash s remaining b slots1,
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord val.deref.entries →
       PureReplyAgreement own
-        ((Twin.Body.Kernel.storage.Map.get_base_loop.i393015248.LeapRefinement.Host.Twin.Bodies.L000_3
+        ((Twin.Body.Kernel.storage.Map.get_base_loop.i393015248.LeapRefinement.Host.Twin.Bodies.L000_6
             m key val slots hash s remaining b slots1).eval
-         (Twin.Body.Kernel.storage.Map.get_base_loop.i393015248.LeapRefinement.Host.Twin.Bodies.L000_3
+         (Twin.Body.Kernel.storage.Map.get_base_loop.i393015248.LeapRefinement.Host.Twin.Bodies.L000_6
             m key val slots hash s remaining b slots1).entry) := by
     intro m key val slots hash s remaining b slots1 hb
     apply AgreePost.agree (P := fun _ => True)
-    rw [Twin.Body.Kernel.storage.Map.get_base_loop.i393015248.LeapRefinement.Host.Twin.Bodies.L000_3.eq_body]
+    rw [Twin.Body.Kernel.storage.Map.get_base_loop.i393015248.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body]
     refine AgreePost.mutualUnit (fun p => p.2.2.1 = val) ?_ rfl
     intro state calls oracle hval
     have hbSt : FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord state.2.2.1.deref.entries :=
@@ -330,10 +318,10 @@ private theorem mapContains_i2818844284_L000_6_agree {own : Option InputId}
       (∀ fm, m.flat = some fm →
         FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord fm.deref.entries) →
       PureReplyAgreement own
-        ((Twin.Body.Kernel.storage.Map.get_base.i3667450835.LeapRefinement.Host.Twin.Bodies.L000_3 m key).eval
-         (Twin.Body.Kernel.storage.Map.get_base.i3667450835.LeapRefinement.Host.Twin.Bodies.L000_3 m key).entry) := by
+        ((Twin.Body.Kernel.storage.Map.get_base.i3667450835.LeapRefinement.Host.Twin.Bodies.L000_6 m key).eval
+         (Twin.Body.Kernel.storage.Map.get_base.i3667450835.LeapRefinement.Host.Twin.Bodies.L000_6 m key).entry) := by
     intro m key hfm0
-    rw [Twin.Body.Kernel.storage.Map.get_base.i3667450835.LeapRefinement.Host.Twin.Bodies.L000_3.eq_body]
+    rw [Twin.Body.Kernel.storage.Map.get_base.i3667450835.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body]
     refine PrefixAgreement.bind PrefixAgreement.lift fun fo _ _ hfo => ?_
     have hfoEq : fo = m.flat := by
       have hv := (body_lift_ok hfo).1
@@ -390,18 +378,18 @@ private theorem mapContains_i3539161803_L000_6_agree {own : Option InputId}
     (hflat : ∀ fm, m.flat = some fm →
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) :
     PureReplyAgreement own
-      ((Twin.Body.Kernel.storage.Map.contains_key.i3539161803.LeapRefinement.Host.Twin.Bodies.L000_7 m k).eval
-       (Twin.Body.Kernel.storage.Map.contains_key.i3539161803.LeapRefinement.Host.Twin.Bodies.L000_7 m k).entry) := by
+      ((Twin.Body.Kernel.storage.Map.contains_key.i3539161803.LeapRefinement.Host.Twin.Bodies.L000_6 m k).eval
+       (Twin.Body.Kernel.storage.Map.contains_key.i3539161803.LeapRefinement.Host.Twin.Bodies.L000_6 m k).entry) := by
   have hloop : ∀ m key val slots hash s remaining b slots1,
       FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord val.deref.entries →
       PureReplyAgreement own
-        ((Twin.Body.Kernel.storage.Map.get_base_loop.i4037151730.LeapRefinement.Host.Twin.Bodies.L000_1
+        ((Twin.Body.Kernel.storage.Map.get_base_loop.i4037151730.LeapRefinement.Host.Twin.Bodies.L000_6
             m key val slots hash s remaining b slots1).eval
-         (Twin.Body.Kernel.storage.Map.get_base_loop.i4037151730.LeapRefinement.Host.Twin.Bodies.L000_1
+         (Twin.Body.Kernel.storage.Map.get_base_loop.i4037151730.LeapRefinement.Host.Twin.Bodies.L000_6
             m key val slots hash s remaining b slots1).entry) := by
     intro m key val slots hash s remaining b slots1 hb
     apply AgreePost.agree (P := fun _ => True)
-    rw [Twin.Body.Kernel.storage.Map.get_base_loop.i4037151730.LeapRefinement.Host.Twin.Bodies.L000_1.eq_body]
+    rw [Twin.Body.Kernel.storage.Map.get_base_loop.i4037151730.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body]
     refine AgreePost.mutualUnit (fun p => p.2.2.1 = val) ?_ rfl
     intro state calls oracle hval
     have hbSt : FlatBaseOK PairArcStrU32.Insts.Leap_kernelStoragePageRecord state.2.2.1.deref.entries :=
@@ -485,9 +473,9 @@ private theorem mapContains_i3539161803_L000_6_agree {own : Option InputId}
             exact PrefixAgreement.bind (baseIndex_L000_6_PairArcStrU32 (haEq.symm ▸ hbVal))
               fun _ _ _ _ => PrefixAgreement.lift
   have hget : PureReplyAgreement own
-      ((Twin.Body.Kernel.storage.Map.get.i1158712760.LeapRefinement.Host.Twin.Bodies.L000_1 m k).eval
-       (Twin.Body.Kernel.storage.Map.get.i1158712760.LeapRefinement.Host.Twin.Bodies.L000_1 m k).entry) := by
-    rw [Twin.Body.Kernel.storage.Map.get.i1158712760.LeapRefinement.Host.Twin.Bodies.L000_1.eq_body]
+      ((Twin.Body.Kernel.storage.Map.get.i1158712760.LeapRefinement.Host.Twin.Bodies.L000_6 m k).eval
+       (Twin.Body.Kernel.storage.Map.get.i1158712760.LeapRefinement.Host.Twin.Bodies.L000_6 m k).entry) := by
+    rw [Twin.Body.Kernel.storage.Map.get.i1158712760.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body]
     refine PrefixAgreement.bind PrefixAgreement.lift fun lo _ _ _ => ?_
     cases lo with
     | some _ => exact PrefixAgreement.lift
@@ -495,7 +483,7 @@ private theorem mapContains_i3539161803_L000_6_agree {own : Option InputId}
       refine PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => ?_
       refine PrefixAgreement.bind PrefixAgreement.lift fun _ _ _ _ => ?_
       exact PrefixAgreement.dite (fun _ => PrefixAgreement.lift) fun _ => hbase _ _ hflat
-  rw [Twin.Body.Kernel.storage.Map.contains_key.i3539161803.LeapRefinement.Host.Twin.Bodies.L000_7.eq_body]
+  rw [Twin.Body.Kernel.storage.Map.contains_key.i3539161803.LeapRefinement.Host.Twin.Bodies.L000_6.eq_body]
   exact PrefixAgreement.bind hget fun _ _ _ _ => PrefixAgreement.lift
 
 local macro "panic_map_insert_agree" eqName:ident containsAgree:ident : tactic =>
@@ -682,19 +670,13 @@ private theorem refresh_context_post {own : Option InputId} {self : parse.Input}
   refine AgreePost.bind (AgreePost.of_agree hLoop) fun _ _ => ?_
   exact AgreePost.lift fun out hout => by
     split at hout
-    · obtain ⟨_, _, hout⟩ := bind_eq_ok hout
-      obtain ⟨_, _, hout⟩ := bind_eq_ok hout
-      obtain ⟨_, _, hout⟩ := bind_eq_ok hout
-      obtain ⟨_, _, hout⟩ := bind_eq_ok hout
+    · iterate 6 obtain ⟨_, _, hout⟩ := bind_eq_ok hout
       cases Result.ok_injective hout; exact ⟨rfl, rfl, rfl⟩
     · obtain ⟨_, _, hout⟩ := bind_eq_ok hout
       obtain ⟨_, _, hout⟩ := bind_eq_ok hout
       split at hout
       · cases Result.ok_injective hout; exact ⟨rfl, rfl, rfl⟩
-      · obtain ⟨_, _, hout⟩ := bind_eq_ok hout
-        obtain ⟨_, _, hout⟩ := bind_eq_ok hout
-        obtain ⟨_, _, hout⟩ := bind_eq_ok hout
-        obtain ⟨_, _, hout⟩ := bind_eq_ok hout
+      · iterate 6 obtain ⟨_, _, hout⟩ := bind_eq_ok hout
         cases Result.ok_injective hout; exact ⟨rfl, rfl, rfl⟩
 
 private theorem finish_bootstrap_declarations_post {own : Option InputId} {self : parse.Input}
@@ -724,10 +706,10 @@ private theorem bootstrap_layout_matches_agree {own : Option InputId} {self : pa
       ((Twin.Body.Kernel.parse.views.bootstrap.Input.bootstrap_layout_matches self sections).eval
        (Twin.Body.Kernel.parse.views.bootstrap.Input.bootstrap_layout_matches self sections).entry) := by
   have hAll1 : ∀ iter, PureReplyAgreement own
-      ((Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_4 iter self).eval
-       (Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_4 iter self).entry) := by
+      ((Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_5 iter self).eval
+       (Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_5 iter self).entry) := by
     intro iter
-    rw [Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_4.eq_body]
+    rw [Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_5.eq_body]
     refine (AgreePost.mutual (Inv := fun _ st => st.2 = self) (Post := fun _ _ _ => True) ?_ rfl).agree
     intro idx st calls oracle hst; cases idx; subst hst
     refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun a _ => ?_
@@ -746,10 +728,10 @@ private theorem bootstrap_layout_matches_agree {own : Option InputId} {self : pa
       refine AgreePost.mdite (fun _ => AgreePost.mcall (oracle () _) ha1)
         (fun _ => AgreePost.mlift fun _ _ => trivial)
   have hAll2 : ∀ iter, PureReplyAgreement own
-      ((Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_4 iter self).eval
-       (Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_4 iter self).entry) := by
+      ((Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_5 iter self).eval
+       (Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_5 iter self).entry) := by
     intro iter
-    rw [Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_4.eq_body]
+    rw [Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_5.eq_body]
     refine (AgreePost.mutual (Inv := fun _ st => st.2 = self) (Post := fun _ _ _ => True) ?_ rfl).agree
     intro idx st calls oracle hst; cases idx; subst hst
     refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun a _ => ?_

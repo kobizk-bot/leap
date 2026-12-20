@@ -10,6 +10,7 @@
 use crate::check::Result;
 use crate::env::Environment;
 use crate::term::Name;
+use std::sync::Arc;
 
 /// Every spelling a check resolves, [`FIXED`]'s, sorted. A spelling is compared by display string
 /// (`Environment::name_map`), which names one structural name only for strings like these: dotted components, none
@@ -63,6 +64,36 @@ pub(crate) fn is_spelling(env: &Environment, n: Name) -> bool {
 /// How each spelling resolves, by its position in [`SPELLINGS`].
 pub(crate) type Resolutions = [Option<Name>; SPELLINGS.len()];
 
+/// Active checking-view body visibility mask for non-exposed definitions of imported `module` files.
+/// `unexposed_owner[n]` stores `owner_ordinal + 1` (or `0` when `n` is exposed/not a masked definition).
+/// Inside `current`, any unexposed definition whose owner is neither `current` nor in `private_visible`
+/// (`import all`) has its body hidden during checking.
+pub(crate) struct OpaqueMask {
+    pub(crate) unexposed_owner: Arc<Vec<u32>>,
+    pub(crate) unexposed_native: Vec<Name>,
+    pub(crate) current: u32,
+    pub(crate) private_visible: Vec<u64>,
+}
+
+impl OpaqueMask {
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn is_hidden(&self, n: Name) -> bool {
+        let raw = self.unexposed_owner.get(n as usize).copied().unwrap_or(0);
+        if raw == 0 {
+            return false;
+        }
+        let owner = raw - 1;
+        if owner == self.current {
+            return false;
+        }
+        !self
+            .private_visible
+            .get(owner as usize / 64)
+            .is_some_and(|w| w & (1 << (owner % 64)) != 0)
+    }
+}
+
 /// How every spelling resolves in one context, and the context's generation, which a later context shares exactly
 /// when it resolves every spelling alike and no mask or rollback came between: a job's, captured when it is queued,
 /// and each stage's of an inductive check and each reserved-signature check on the parser, captured when it starts
@@ -73,14 +104,60 @@ pub(crate) struct Context {
     names: Resolutions,
     known: crate::nbe::Known,
     live: bool,
+    opaque: Option<Arc<OpaqueMask>>,
 }
 
 impl Context {
-    /// Resolution in the environment as it is at each lookup.
-    pub(crate) const LIVE: Context = Context { generation: 0, names: [None; SPELLINGS.len()], known: crate::nbe::Known::NONE, live: true };
-    pub(crate) fn new(generation: u64, names: Resolutions) -> Self {
+    /// Resolution in the environment as it is at each lookup, with no body-visibility mask.
+    pub(crate) const LIVE: Context = Context {
+        generation: 0,
+        names: [None; SPELLINGS.len()],
+        known: crate::nbe::Known::NONE,
+        live: true,
+        opaque: None,
+    };
+    pub(crate) fn new(generation: u64, names: Resolutions, opaque: Option<Arc<OpaqueMask>>) -> Self {
         let known = crate::nbe::Known::resolved(|text| position(text).and_then(|i| names[i]));
-        Self { generation, names, known, live: false }
+        Self { generation, names, known, live: false, opaque }
+    }
+    /// A spelling-only refresh stays in the same checking view. Entering, leaving or
+    /// rolling back a masked view forces a new generation and captures the active mask.
+    pub(crate) fn refreshed_mask(&self, force: bool, active: &Option<Arc<OpaqueMask>>) -> Option<Arc<OpaqueMask>> {
+        if force { active.clone() } else { self.opaque.clone() }
+    }
+    /// Live spelling resolution carrying the active checking-view body visibility mask.
+    pub(crate) fn live_with_opaque(opaque: Option<Arc<OpaqueMask>>) -> Self {
+        Self {
+            generation: 0,
+            names: [None; SPELLINGS.len()],
+            known: crate::nbe::Known::NONE,
+            live: true,
+            opaque,
+        }
+    }
+    /// Copy this context with its body-visibility mask cleared, preserving its
+    /// exact captured spellings, `Known`, generation, and `live` mode.
+    pub(crate) fn without_opaque(&self) -> Self {
+        Self {
+            generation: self.generation,
+            names: self.names,
+            known: self.known,
+            live: self.live,
+            opaque: None,
+        }
+    }
+    /// A hidden native operation can still compute when its operands reduce to numerals.
+    /// The verifier checks the operation against the installed body before use.
+    pub(crate) fn is_hidden_native(&self, n: Name) -> bool {
+        self.opaque.as_ref().is_some_and(|mask| mask.unexposed_native.contains(&n))
+    }
+    /// Whether `n` is an imported non-exposed definition whose body is hidden in this checking context.
+    #[inline(always)]
+    pub(crate) fn is_opaque_def(&self, n: Name) -> bool {
+        match &self.opaque {
+            None => false,
+            Some(m) => m.is_hidden(n),
+        }
     }
     /// The engine-known names (`nbe::Known`) as this context resolves them, which a native verdict is checked with
     /// and kept for (`native`). Not [`Context::LIVE`]'s, which resolves them at each lookup (`known`).
