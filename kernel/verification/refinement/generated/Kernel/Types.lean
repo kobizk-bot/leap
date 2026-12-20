@@ -2872,7 +2872,7 @@ structure small_args.Arguments where
   repr : small_args.Repr
 
 /-- [leap_kernel::native::Verifier]
-    Source: 'src/native.rs', lines 425:0-436:1 -/
+    Source: 'src/native.rs', lines 426:0-437:1 -/
 structure native.Verifier where
   en : nbe.Engine
   next : Std.U32
@@ -2917,7 +2917,7 @@ structure native.Logic where
   reflects_decide : Std.U32
 
 /-- [leap_kernel::native::Bits]
-    Source: 'src/native.rs', lines 405:0-414:1 -/
+    Source: 'src/native.rs', lines 405:0-415:1 -/
 structure native.Bits where
   l : native.Logic
   f : native.Fuel
@@ -2927,6 +2927,7 @@ structure native.Bits where
   add : Std.U32
   decide : Std.U32
   proof : Std.U32
+  proof_takes_m : Bool
 
 /-- [leap_kernel::native::Closure]
     Source: 'src/native.rs', lines 264:0-266:1 -/
@@ -2935,7 +2936,7 @@ structure native.Closure where
     rustc_hash.FxBuildHasher alloc.alloc.Global
 
 /-- [leap_kernel::native::Relation]
-    Source: 'src/native.rs', lines 418:0-421:1 -/
+    Source: 'src/native.rs', lines 419:0-422:1 -/
 @[discriminant isize]
 inductive native.Relation where
 | Le : native.Fuel → native.Relation

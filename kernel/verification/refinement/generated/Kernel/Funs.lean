@@ -59741,7 +59741,7 @@ def nbe.Engine.without_native
   _root_.Aeneas.Std.Result.ok { en1 with depth_limit := depth }
 
 /-- [leap_kernel::native::bitwise_function]:
-    Source: 'src/native.rs', lines 2024:0-2035:1 -/
+    Source: 'src/native.rs', lines 2039:0-2050:1 -/
 def native.bitwise_function
   (t : term.Terms) (env1 : env.Environment) (op : Std.U32) (bitwise : Std.U32)
   :
@@ -59946,7 +59946,7 @@ def small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref
   small_args.Arguments.as_slice self
 
 /-- [leap_kernel::native::fix_functional]:
-    Source: 'src/native.rs', lines 2003:0-2021:1 -/
+    Source: 'src/native.rs', lines 2018:0-2036:1 -/
 def native.fix_functional
   (t : term.Terms) (env1 : env.Environment) (unary : Std.U32)
   (over_function : Bool) :
@@ -59995,7 +59995,7 @@ def native.fix_functional
   | none => _root_.Aeneas.Std.Result.ok none
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::arrow]:
-    Source: 'src/native.rs', lines 489:4-491:5 -/
+    Source: 'src/native.rs', lines 490:4-492:5 -/
 def native.Verifier.arrow
   (self : native.Verifier) (dom : Std.U32) (body : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -60004,7 +60004,7 @@ def native.Verifier.arrow
   _root_.Aeneas.Std.Result.ok (i, { self with en := { self.en with t } })
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::bool_type]:
-    Source: 'src/native.rs', lines 478:4-483:5 -/
+    Source: 'src/native.rs', lines 479:4-484:5 -/
 def native.Verifier.bool_type
   (self : native.Verifier) : Result (Option Std.U32) := do
   match self.boolean with
@@ -60013,7 +60013,7 @@ def native.Verifier.bool_type
               _root_.Aeneas.Std.Result.ok (some b)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::c]:
-    Source: 'src/native.rs', lines 447:4-449:5 -/
+    Source: 'src/native.rs', lines 448:4-450:5 -/
 def native.Verifier.c
   (self : native.Verifier) (n : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -60023,7 +60023,7 @@ def native.Verifier.c
   _root_.Aeneas.Std.Result.ok (i, { self with en := { self.en with t } })
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::bool_arrow2]:
-    Source: 'src/native.rs', lines 1879:4-1884:5 -/
+    Source: 'src/native.rs', lines 1885:4-1890:5 -/
 def native.Verifier.bool_arrow2
   (self : native.Verifier) : Result ((Option Std.U32) × native.Verifier) := do
   let o ← native.Verifier.bool_type self
@@ -60036,7 +60036,7 @@ def native.Verifier.bool_arrow2
   | none => _root_.Aeneas.Std.Result.ok (none, self)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::app]:
-    Source: 'src/native.rs', lines 455:4-457:5 -/
+    Source: 'src/native.rs', lines 456:4-458:5 -/
 def native.Verifier.app
   (self : native.Verifier) (f : Std.U32) (args : Slice Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -60045,7 +60045,7 @@ def native.Verifier.app
   _root_.Aeneas.Std.Result.ok (i, { self with en := { self.en with t } })
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::c1]:
-    Source: 'src/native.rs', lines 451:4-454:5 -/
+    Source: 'src/native.rs', lines 452:4-455:5 -/
 def native.Verifier.c1
   (self : native.Verifier) (n : Std.U32) (k : Std.Usize) :
   Result (Std.U32 × native.Verifier)
@@ -60056,7 +60056,7 @@ def native.Verifier.c1
   _root_.Aeneas.Std.Result.ok (i, { self with en := { self.en with t } })
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::eq]:
-    Source: 'src/native.rs', lines 860:4-863:5 -/
+    Source: 'src/native.rs', lines 861:4-864:5 -/
 def native.Verifier.eq
   (self : native.Verifier) (eq : Std.U32) (alpha : Std.U32) (x : Std.U32)
   (y : Std.U32) :
@@ -60067,13 +60067,13 @@ def native.Verifier.eq
   native.Verifier.app self1 f s
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::nat]:
-    Source: 'src/native.rs', lines 462:4-464:5 -/
+    Source: 'src/native.rs', lines 463:4-465:5 -/
 def native.Verifier.impl.nat
   (self : native.Verifier) : Result (Std.U32 × native.Verifier) := do
   native.Verifier.c self self.nat
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::eq_nat]:
-    Source: 'src/native.rs', lines 1380:4-1383:5 -/
+    Source: 'src/native.rs', lines 1381:4-1384:5 -/
 def native.Verifier.eq_nat
   (self : native.Verifier) (x : native.Fix) (m : Std.U32) (n : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -61519,7 +61519,7 @@ def nbe.Engine.check_decl_type
   nbe.diagnostic.verdict self1 r
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::pi]:
-    Source: 'src/native.rs', lines 502:4-505:5 -/
+    Source: 'src/native.rs', lines 503:4-506:5 -/
 def native.Verifier.pi
   (self : native.Verifier) (p : Std.U32) (dom : Std.U32) (body : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -61529,7 +61529,7 @@ def native.Verifier.pi
   _root_.Aeneas.Std.Result.ok (i, { self with en := { self.en with t := t1 } })
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::lam]:
-    Source: 'src/native.rs', lines 497:4-500:5 -/
+    Source: 'src/native.rs', lines 498:4-501:5 -/
 def native.Verifier.lam
   (self : native.Verifier) (p : Std.U32) (dom : Std.U32) (body : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -61546,7 +61546,7 @@ def native.yes (b : Bool) : Result (Option Unit) := do
   else _root_.Aeneas.Std.Result.ok none
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::holds]: loop 0:
-    Source: 'src/native.rs', lines 513:8-519:9 -/
+    Source: 'src/native.rs', lines 514:8-520:9 -/
 @[rust_loop]
 def native.Verifier.holds_loop
   (ctx : Slice (Std.U32 × Std.U32)) (self : native.Verifier) (pi : Std.U32)
@@ -61566,7 +61566,7 @@ def native.Verifier.holds_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::holds]:
-    Source: 'src/native.rs', lines 510:4-529:5 -/
+    Source: 'src/native.rs', lines 511:4-530:5 -/
 def native.Verifier.holds
   (self : native.Verifier) (ctx : Slice (Std.U32 × Std.U32)) (ty : Std.U32)
   (lhs : Std.U32) (rhs : Std.U32) :
@@ -61626,7 +61626,7 @@ def native.Verifier.holds
   | none => _root_.Aeneas.Std.Result.ok (none, { v with en := e })
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::typed]:
-    Source: 'src/native.rs', lines 531:4-533:5 -/
+    Source: 'src/native.rs', lines 532:4-534:5 -/
 def native.Verifier.typed
   (self : native.Verifier) (ctx : Slice (Std.U32 × Std.U32)) (ty : Std.U32)
   (e : Std.U32) :
@@ -61635,7 +61635,7 @@ def native.Verifier.typed
   native.Verifier.holds self ctx ty e e
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::app2]:
-    Source: 'src/native.rs', lines 458:4-461:5 -/
+    Source: 'src/native.rs', lines 459:4-462:5 -/
 def native.Verifier.app2
   (self : native.Verifier) (f : Std.U32) (a : Std.U32) (b : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -61645,7 +61645,7 @@ def native.Verifier.app2
   native.Verifier.app self1 f1 s
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::hole]:
-    Source: 'src/native.rs', lines 442:4-446:5 -/
+    Source: 'src/native.rs', lines 443:4-447:5 -/
 def native.Verifier.hole
   (self : native.Verifier) :
   Result ((Std.U32 × Std.U32) × native.Verifier)
@@ -61656,7 +61656,7 @@ def native.Verifier.hole
     { self with en := { self.en with t }, next := i })
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::congruence]:
-    Source: 'src/native.rs', lines 535:4-541:5 -/
+    Source: 'src/native.rs', lines 536:4-542:5 -/
 def native.Verifier.congruence
   (self : native.Verifier) (f : Std.U32) (ty : Std.U32) :
   Result ((Option Unit) × native.Verifier)
@@ -61669,7 +61669,7 @@ def native.Verifier.congruence
   native.Verifier.typed self4 s ty e
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::bool_lit]:
-    Source: 'src/native.rs', lines 484:4-487:5 -/
+    Source: 'src/native.rs', lines 485:4-488:5 -/
 def native.Verifier.bool_lit
   (self : native.Verifier) (v : Bool) :
   Result ((Option Std.U32) × native.Verifier)
@@ -61687,7 +61687,7 @@ def native.Verifier.bool_lit
   | none => _root_.Aeneas.Std.Result.ok (none, self)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::bits_function_schemas]: loop 0:
-    Source: 'src/native.rs', lines 1964:8-1972:5 -/
+    Source: 'src/native.rs', lines 1974:8-1982:5 -/
 @[rust_loop]
 def native.Verifier.bits_function_schemas_loop
   (self : native.Verifier) (b : native.Bits) (function : Std.U32)
@@ -61814,7 +61814,7 @@ def native.Verifier.bits_function_schemas_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::bits_function_schemas]:
-    Source: 'src/native.rs', lines 1933:4-1972:5 -/
+    Source: 'src/native.rs', lines 1943:4-1982:5 -/
 def native.Verifier.bits_function_schemas
   (self : native.Verifier) (b : native.Bits) (function : Std.U32)
   (values : Array Bool 4#usize) :
@@ -61923,7 +61923,7 @@ def native.Verifier.bits_function_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self1)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::konst]:
-    Source: 'src/native.rs', lines 493:4-495:5 -/
+    Source: 'src/native.rs', lines 494:4-496:5 -/
 def native.Verifier.konst
   (self : native.Verifier) (dom : Std.U32) (body : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -61932,14 +61932,14 @@ def native.Verifier.konst
   _root_.Aeneas.Std.Result.ok (i, { self with en := { self.en with t } })
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::family]:
-    Source: 'src/native.rs', lines 1282:4-1285:5 -/
+    Source: 'src/native.rs', lines 1283:4-1286:5 -/
 def native.Verifier.family
   (self : native.Verifier) : Result (Std.U32 × native.Verifier) := do
   let (nat, self1) ← native.Verifier.impl.nat self
   native.Verifier.konst self1 nat nat
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::sig]:
-    Source: 'src/native.rs', lines 1287:4-1292:5 -/
+    Source: 'src/native.rs', lines 1288:4-1293:5 -/
 def native.Verifier.sig
   (self : native.Verifier) (x : native.Fix) :
   Result (Std.U32 × native.Verifier)
@@ -61951,7 +61951,7 @@ def native.Verifier.sig
   native.Verifier.app self3 s s1
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::measure]:
-    Source: 'src/native.rs', lines 1300:4-1312:5 -/
+    Source: 'src/native.rs', lines 1301:4-1313:5 -/
 def native.Verifier.measure
   (self : native.Verifier) (x : native.Fix) :
   Result (Std.U32 × native.Verifier)
@@ -61971,7 +61971,7 @@ def native.Verifier.measure
   native.Verifier.lam self10 ps sig body
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::mu]:
-    Source: 'src/native.rs', lines 1313:4-1316:5 -/
+    Source: 'src/native.rs', lines 1314:4-1317:5 -/
 def native.Verifier.mu
   (self : native.Verifier) (x : native.Fix) (s : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -61981,7 +61981,7 @@ def native.Verifier.mu
   native.Verifier.app self1 m s1
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::le]:
-    Source: 'src/native.rs', lines 905:4-907:5 -/
+    Source: 'src/native.rs', lines 906:4-908:5 -/
 def native.Verifier.le
   (self : native.Verifier) (f : native.Fuel) (a : Std.U32) (b : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -61989,7 +61989,7 @@ def native.Verifier.le
   native.Verifier.app2 self f.le a b
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::succ]:
-    Source: 'src/native.rs', lines 468:4-471:5 -/
+    Source: 'src/native.rs', lines 469:4-472:5 -/
 def native.Verifier.impl.succ
   (self : native.Verifier) (e : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -61999,7 +61999,7 @@ def native.Verifier.impl.succ
   native.Verifier.app self1 s s1
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::lt]:
-    Source: 'src/native.rs', lines 909:4-912:5 -/
+    Source: 'src/native.rs', lines 910:4-913:5 -/
 def native.Verifier.lt
   (self : native.Verifier) (f : native.Fuel) (a : Std.U32) (b : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -62008,7 +62008,7 @@ def native.Verifier.lt
   native.Verifier.le self1 f sa b
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::rec_ty]:
-    Source: 'src/native.rs', lines 1318:4-1327:5 -/
+    Source: 'src/native.rs', lines 1319:4-1328:5 -/
 def native.Verifier.rec_ty
   (self : native.Verifier) (x : native.Fix) (f : native.Fuel) (s : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -62023,7 +62023,7 @@ def native.Verifier.rec_ty
   native.Verifier.pi self7 py sig body
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::pair]:
-    Source: 'src/native.rs', lines 1293:4-1298:5 -/
+    Source: 'src/native.rs', lines 1294:4-1299:5 -/
 def native.Verifier.pair
   (self : native.Verifier) (x : native.Fix) (m : Std.U32) (n : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -62035,7 +62035,7 @@ def native.Verifier.pair
   native.Verifier.app self3 mk1 s
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::step_context]:
-    Source: 'src/native.rs', lines 1705:4-1713:5 -/
+    Source: 'src/native.rs', lines 1706:4-1714:5 -/
 def native.Verifier.step_context
   (self : native.Verifier) (x : native.Fix) (f : native.Fuel) :
   Result (((Array (Std.U32 × Std.U32) 3#usize) × (Array Std.U32 3#usize)) ×
@@ -62052,7 +62052,7 @@ def native.Verifier.step_context
     Array.make 3#usize [ m, n, r ]), self6)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::bits_context]:
-    Source: 'src/native.rs', lines 1872:4-1877:5 -/
+    Source: 'src/native.rs', lines 1878:4-1883:5 -/
 def native.Verifier.bits_context
   (self : native.Verifier) (b : native.Bits) :
   Result ((Option ((Array (Std.U32 × Std.U32) 4#usize) × Std.U32 × (Array
@@ -62071,7 +62071,7 @@ def native.Verifier.bits_context
   | none => _root_.Aeneas.Std.Result.ok (none, self1)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::lit]:
-    Source: 'src/native.rs', lines 472:4-474:5 -/
+    Source: 'src/native.rs', lines 473:4-475:5 -/
 def native.Verifier.lit
   (self : native.Verifier) (k : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -62082,7 +62082,7 @@ def native.Verifier.lit
   _root_.Aeneas.Std.Result.ok (i, { self with en := { self.en with t } })
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::odd]:
-    Source: 'src/native.rs', lines 1811:4-1817:5 -/
+    Source: 'src/native.rs', lines 1812:4-1818:5 -/
 def native.Verifier.odd
   (self : native.Verifier) (b : native.Bits) (e : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -62095,7 +62095,7 @@ def native.Verifier.odd
   native.Verifier.app2 self5 b.decide p d
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::dite]:
-    Source: 'src/native.rs', lines 739:4-743:5 -/
+    Source: 'src/native.rs', lines 740:4-744:5 -/
 def native.Verifier.dite
   (self : native.Verifier) (l : native.Logic) (p : Std.U32) (d : Std.U32)
   (t : Std.U32) (e : Std.U32) :
@@ -62107,7 +62107,7 @@ def native.Verifier.dite
   native.Verifier.app self2 f s
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::not]:
-    Source: 'src/native.rs', lines 730:4-733:5 -/
+    Source: 'src/native.rs', lines 731:4-734:5 -/
 def native.Verifier.not
   (self : native.Verifier) (l : native.Logic) (p : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -62116,7 +62116,7 @@ def native.Verifier.not
   native.Verifier.arrow self1 p f
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::cdite]:
-    Source: 'src/native.rs', lines 745:4-750:5 -/
+    Source: 'src/native.rs', lines 746:4-751:5 -/
 def native.Verifier.cdite
   (self : native.Verifier) (l : native.Logic) (p : Std.U32) (d : Std.U32)
   (x : Std.U32) (y : Std.U32) :
@@ -62128,7 +62128,7 @@ def native.Verifier.cdite
   native.Verifier.dite self3 l p d t e
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::if_true]:
-    Source: 'src/native.rs', lines 1371:4-1378:5 -/
+    Source: 'src/native.rs', lines 1372:4-1379:5 -/
 def native.Verifier.if_true
   (self : native.Verifier) (l : native.Logic) (x : native.Fix) (t : Std.U32)
   (a : Std.U32) (b : Std.U32) :
@@ -62149,7 +62149,7 @@ def native.Verifier.if_true
   | none => _root_.Aeneas.Std.Result.ok (none, self)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::bits_step]:
-    Source: 'src/native.rs', lines 1819:4-1833:5 -/
+    Source: 'src/native.rs', lines 1821:4-1839:5 -/
 def native.Verifier.bits_step
   (self : native.Verifier) (b : native.Bits) (g : Std.U32)
   (a : Array Std.U32 4#usize) :
@@ -62165,20 +62165,34 @@ def native.Verifier.bits_step
   let (m2, self4) ← native.Verifier.app2 self3 b.div m two
   let (next, self5) ← native.Verifier.pair self4 b.x n2 m2
   let (pc, self6) ← native.Verifier.c self5 b.proof
-  let s ← lift (Array.to_slice (Array.make 2#usize [ n, h ]))
-  let («lemma», self7) ← native.Verifier.app self6 pc s
-  let s1 ← lift (Array.to_slice (Array.make 2#usize [ next, «lemma» ]))
-  let (call, self8) ← native.Verifier.app self7 r s1
-  let (on, self9) ← native.Verifier.odd self8 b n
-  let (om, self10) ← native.Verifier.odd self9 b m
-  let s2 ← lift (Array.to_slice (Array.make 2#usize [ on, om ]))
-  let (t, self11) ← native.Verifier.app self10 g s2
-  let (twice, self12) ← native.Verifier.app2 self11 b.add call call
-  let (odd_case, self13) ← native.Verifier.app2 self12 b.add twice one
-  native.Verifier.if_true self13 b.l b.x t odd_case twice
+  if b.proof_takes_m
+  then
+    let s ← lift (Array.to_slice (Array.make 3#usize [ n, m, h ]))
+    let («lemma», self7) ← native.Verifier.app self6 pc s
+    let s1 ← lift (Array.to_slice (Array.make 2#usize [ next, «lemma» ]))
+    let (call, self8) ← native.Verifier.app self7 r s1
+    let (on, self9) ← native.Verifier.odd self8 b n
+    let (om, self10) ← native.Verifier.odd self9 b m
+    let s2 ← lift (Array.to_slice (Array.make 2#usize [ on, om ]))
+    let (t, self11) ← native.Verifier.app self10 g s2
+    let (twice, self12) ← native.Verifier.app2 self11 b.add call call
+    let (odd_case, self13) ← native.Verifier.app2 self12 b.add twice one
+    native.Verifier.if_true self13 b.l b.x t odd_case twice
+  else
+    let s ← lift (Array.to_slice (Array.make 2#usize [ n, h ]))
+    let («lemma», self7) ← native.Verifier.app self6 pc s
+    let s1 ← lift (Array.to_slice (Array.make 2#usize [ next, «lemma» ]))
+    let (call, self8) ← native.Verifier.app self7 r s1
+    let (on, self9) ← native.Verifier.odd self8 b n
+    let (om, self10) ← native.Verifier.odd self9 b m
+    let s2 ← lift (Array.to_slice (Array.make 2#usize [ on, om ]))
+    let (t, self11) ← native.Verifier.app self10 g s2
+    let (twice, self12) ← native.Verifier.app2 self11 b.add call call
+    let (odd_case, self13) ← native.Verifier.app2 self12 b.add twice one
+    native.Verifier.if_true self13 b.l b.x t odd_case twice
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::bits_right]:
-    Source: 'src/native.rs', lines 1835:4-1844:5 -/
+    Source: 'src/native.rs', lines 1841:4-1850:5 -/
 def native.Verifier.bits_right
   (self : native.Verifier) (b : native.Bits) (g : Std.U32)
   (a : Array Std.U32 4#usize) :
@@ -62215,7 +62229,7 @@ def native.Verifier.bits_right
   | none => _root_.Aeneas.Std.Result.ok (none, self2)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::bits_on_false]:
-    Source: 'src/native.rs', lines 1846:4-1853:5 -/
+    Source: 'src/native.rs', lines 1852:4-1859:5 -/
 def native.Verifier.bits_on_false
   (self : native.Verifier) (b : native.Bits) (g : Std.U32)
   (a : Array Std.U32 3#usize) :
@@ -62237,7 +62251,7 @@ def native.Verifier.bits_on_false
   | none => _root_.Aeneas.Std.Result.ok (none, self5)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::bits_body]:
-    Source: 'src/native.rs', lines 1855:4-1865:5 -/
+    Source: 'src/native.rs', lines 1861:4-1871:5 -/
 def native.Verifier.bits_body
   (self : native.Verifier) (b : native.Bits) (g : Std.U32)
   (a : Array Std.U32 3#usize) :
@@ -62274,7 +62288,7 @@ def native.Verifier.bits_body
   | none => _root_.Aeneas.Std.Result.ok (none, self2)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::step_abstraction]:
-    Source: 'src/native.rs', lines 1715:4-1720:5 -/
+    Source: 'src/native.rs', lines 1716:4-1721:5 -/
 def native.Verifier.step_abstraction
   (self : native.Verifier) (vars : Array (Std.U32 × Std.U32) 3#usize)
   (body : Std.U32) :
@@ -62290,7 +62304,7 @@ def native.Verifier.step_abstraction
   native.Verifier.lam self2 pm nat e1
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::bits_lam]:
-    Source: 'src/native.rs', lines 1866:4-1870:5 -/
+    Source: 'src/native.rs', lines 1872:4-1876:5 -/
 def native.Verifier.bits_lam
   (self : native.Verifier) (b : native.Bits) (g : Std.U32) :
   Result ((Option Std.U32) × native.Verifier)
@@ -62304,7 +62318,7 @@ def native.Verifier.bits_lam
   | none => _root_.Aeneas.Std.Result.ok (none, self2)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::bits_schemas]:
-    Source: 'src/native.rs', lines 1887:4-1930:5 -/
+    Source: 'src/native.rs', lines 1893:4-1940:5 -/
 def native.Verifier.bits_schemas
   (self : native.Verifier) (b : native.Bits) :
   Result ((Option Unit) × native.Verifier)
@@ -62392,10 +62406,24 @@ def native.Verifier.bits_schemas
                           native.Verifier.eq_nat self25 b.x n3 zero
                         let (nn02, self27) ← native.Verifier.not self26 b.l n02
                         let (pc, self28) ← native.Verifier.c self27 b.proof
-                        let s5 ←
-                          lift (Array.to_slice (Array.make 2#usize [ n3, h1 ]))
-                        let («lemma», self29) ←
-                          native.Verifier.app self28 pc s5
+                        let (self29, «lemma») ←
+                          if b.proof_takes_m
+                          then
+                            do
+                            let s5 ←
+                              lift (Array.to_slice
+                                (Array.make 3#usize [ n3, m3, h1 ]))
+                            let (lemma1, self30) ←
+                              native.Verifier.app self28 pc s5
+                            _root_.Aeneas.Std.Result.ok (self30, lemma1)
+                          else
+                            do
+                            let s5 ←
+                              lift (Array.to_slice
+                                (Array.make 2#usize [ n3, h1 ]))
+                            let (lemma1, self30) ←
+                              native.Verifier.app self28 pc s5
+                            _root_.Aeneas.Std.Result.ok (self30, lemma1)
                         let (n21, self30) ←
                           native.Verifier.app2 self29 b.div n3 two
                         let (m21, self31) ←
@@ -62407,13 +62435,13 @@ def native.Verifier.bits_schemas
                         let (lo, self34) ← native.Verifier.mu self33 b.x next
                         let (hi, self35) ← native.Verifier.mu self34 b.x nm
                         let (ty1, self36) ← native.Verifier.lt self35 b.f lo hi
-                        let s6 ←
+                        let s5 ←
                           lift (Array.to_slice
                             (Array.make 3#usize [
                               (pn, nat), (pm, nat), (ph1, nn02)
                               ]))
                         let (o11, self37) ←
-                          native.Verifier.typed self36 s6 ty1 «lemma»
+                          native.Verifier.typed self36 s5 ty1 «lemma»
                         match o11 with
                         | some _ =>
                           _root_.Aeneas.Std.Result.ok (some (), self37)
@@ -62431,7 +62459,7 @@ def native.Verifier.bits_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self4)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::eager]:
-    Source: 'src/native.rs', lines 1366:4-1369:5 -/
+    Source: 'src/native.rs', lines 1367:4-1370:5 -/
 def native.Verifier.eager
   (self : native.Verifier) (x : native.Fix) (e : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -62441,7 +62469,7 @@ def native.Verifier.eager
   native.Verifier.app self1 c s
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::start]:
-    Source: 'src/native.rs', lines 1385:4-1389:5 -/
+    Source: 'src/native.rs', lines 1386:4-1390:5 -/
 def native.Verifier.start
   (self : native.Verifier) (x : native.Fix) (f : native.Fuel) (m : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -62451,7 +62479,7 @@ def native.Verifier.start
   native.Verifier.lt self2 f m e
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fix_go]:
-    Source: 'src/native.rs', lines 1337:4-1344:5 -/
+    Source: 'src/native.rs', lines 1338:4-1345:5 -/
 def native.Verifier.fix_go
   (self : native.Verifier) (x : native.Fix) (g : Std.U32) (fuel : Std.U32)
   (s : Std.U32) (h : Std.U32) :
@@ -62468,7 +62496,7 @@ def native.Verifier.fix_go
   native.Verifier.app self5 go s1
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::go_lam]:
-    Source: 'src/native.rs', lines 1436:4-1449:5 -/
+    Source: 'src/native.rs', lines 1437:4-1450:5 -/
 def native.Verifier.go_lam
   (self : native.Verifier) (x : native.Fix) (f : native.Fuel) (g : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -62487,7 +62515,7 @@ def native.Verifier.go_lam
   native.Verifier.lam self11 pm nat body2
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fuel_ty]:
-    Source: 'src/native.rs', lines 1415:4-1423:5 -/
+    Source: 'src/native.rs', lines 1416:4-1424:5 -/
 def native.Verifier.fuel_ty
   (self : native.Verifier) (x : native.Fix) (f : native.Fuel) :
   Result (Std.U32 × native.Verifier)
@@ -62501,7 +62529,7 @@ def native.Verifier.fuel_ty
   native.Verifier.pi self6 pm nat body1
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::step_ty]:
-    Source: 'src/native.rs', lines 1404:4-1413:5 -/
+    Source: 'src/native.rs', lines 1405:4-1414:5 -/
 def native.Verifier.step_ty
   (self : native.Verifier) (x : native.Fix) (f : native.Fuel) :
   Result (Std.U32 × native.Verifier)
@@ -62516,7 +62544,7 @@ def native.Verifier.step_ty
   native.Verifier.pi self7 pm nat body1
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::step_lam]:
-    Source: 'src/native.rs', lines 1391:4-1402:5 -/
+    Source: 'src/native.rs', lines 1392:4-1403:5 -/
 def native.Verifier.step_lam
   (self : native.Verifier) (x : native.Fix) (f : native.Fuel) (g : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -62534,7 +62562,7 @@ def native.Verifier.step_lam
   native.Verifier.lam self9 pm nat body2
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fun_ty]:
-    Source: 'src/native.rs', lines 1329:4-1336:5 -/
+    Source: 'src/native.rs', lines 1330:4-1337:5 -/
 def native.Verifier.fun_ty
   (self : native.Verifier) (x : native.Fix) (f : native.Fuel) :
   Result (Std.U32 × native.Verifier)
@@ -62547,7 +62575,7 @@ def native.Verifier.fun_ty
   native.Verifier.pi self5 ps sig body
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fix_step_schemas]:
-    Source: 'src/native.rs', lines 1610:4-1657:5 -/
+    Source: 'src/native.rs', lines 1611:4-1658:5 -/
 def native.Verifier.fix_step_schemas
   (self : native.Verifier) (f : native.Fuel) (x : native.Fix) :
   Result ((Option Unit) × native.Verifier)
@@ -62630,7 +62658,7 @@ def native.Verifier.fix_step_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self12)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::decidable]:
-    Source: 'src/native.rs', lines 734:4-737:5 -/
+    Source: 'src/native.rs', lines 735:4-738:5 -/
 def native.Verifier.decidable
   (self : native.Verifier) (l : native.Logic) (p : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -62640,14 +62668,14 @@ def native.Verifier.decidable
   native.Verifier.app self1 d s
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::prop]:
-    Source: 'src/native.rs', lines 475:4-477:5 -/
+    Source: 'src/native.rs', lines 476:4-478:5 -/
 def native.Verifier.prop
   (self : native.Verifier) : Result (Std.U32 × native.Verifier) := do
   let (i, t) ← term.Terms.node self.en.t (expr_ast.Node.Sort 0#u32)
   _root_.Aeneas.Std.Result.ok (i, { self with en := { self.en with t } })
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fix_logic_schemas]:
-    Source: 'src/native.rs', lines 1557:4-1607:5 -/
+    Source: 'src/native.rs', lines 1558:4-1608:5 -/
 def native.Verifier.fix_logic_schemas
   (self : native.Verifier) (l : native.Logic) (x : native.Fix) :
   Result ((Option Unit) × native.Verifier)
@@ -62748,7 +62776,7 @@ def native.Verifier.fix_logic_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self2)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fix_measure_schemas]:
-    Source: 'src/native.rs', lines 1519:4-1554:5 -/
+    Source: 'src/native.rs', lines 1520:4-1555:5 -/
 def native.Verifier.fix_measure_schemas
   (self : native.Verifier) (l : native.Logic) (f : native.Fuel)
   (x : native.Fix) :
@@ -62810,7 +62838,7 @@ def native.Verifier.fix_measure_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self7)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fix_context]:
-    Source: 'src/native.rs', lines 1452:4-1464:5 -/
+    Source: 'src/native.rs', lines 1453:4-1465:5 -/
 def native.Verifier.fix_context
   (self : native.Verifier) (x : native.Fix) (f : native.Fuel) :
   Result (((Array (Std.U32 × Std.U32) 4#usize) × (Array Std.U32 4#usize)) ×
@@ -62831,7 +62859,7 @@ def native.Verifier.fix_context
     Array.make 4#usize [ g, k, s, hs ]), self10)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::descent]:
-    Source: 'src/native.rs', lines 1346:4-1352:5 -/
+    Source: 'src/native.rs', lines 1347:4-1353:5 -/
 def native.Verifier.descent
   (self : native.Verifier) (x : native.Fix) (args : Array Std.U32 5#usize) :
   Result (Std.U32 × native.Verifier)
@@ -62850,7 +62878,7 @@ def native.Verifier.descent
   native.Verifier.app self3 d s1
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::recursion]:
-    Source: 'src/native.rs', lines 1354:4-1365:5 -/
+    Source: 'src/native.rs', lines 1355:4-1366:5 -/
 def native.Verifier.recursion
   (self : native.Verifier) (x : native.Fix) (f : native.Fuel) (g : Std.U32)
   (k : Std.U32) (s : Std.U32) (hs : Std.U32) :
@@ -62869,7 +62897,7 @@ def native.Verifier.recursion
   native.Verifier.lam self9 py sig inner
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fix_recursion_schemas]:
-    Source: 'src/native.rs', lines 1467:4-1516:5 -/
+    Source: 'src/native.rs', lines 1468:4-1517:5 -/
 def native.Verifier.fix_recursion_schemas
   (self : native.Verifier) (f : native.Fuel) (x : native.Fix) :
   Result ((Option Unit) × native.Verifier)
@@ -62973,7 +63001,7 @@ def native.Verifier.fix_recursion_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self9)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fix_schemas]:
-    Source: 'src/native.rs', lines 1660:4-1665:5 -/
+    Source: 'src/native.rs', lines 1661:4-1666:5 -/
 def native.Verifier.fix_schemas
   (self : native.Verifier) (l : native.Logic) (f : native.Fuel)
   (x : native.Fix) :
@@ -63037,7 +63065,7 @@ def native.Closure.get
     | some _ => _root_.Aeneas.Std.Result.ok o1
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fix]:
-    Source: 'src/native.rs', lines 1267:4-1280:5 -/
+    Source: 'src/native.rs', lines 1268:4-1281:5 -/
 def native.Verifier.fix
   (_ : native.Verifier) (c : native.Closure) : Result (Option native.Fix) := do
   let o ← native.Closure.get c (toStr "PSigma")
@@ -63096,7 +63124,7 @@ def native.Verifier.fix
   | none => _root_.Aeneas.Std.Result.ok none
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fuel_lemma]:
-    Source: 'src/native.rs', lines 917:4-920:5 -/
+    Source: 'src/native.rs', lines 918:4-921:5 -/
 def native.Verifier.fuel_lemma
   (self : native.Verifier) (f : native.Fuel) (args : Array Std.U32 6#usize) :
   Result (Std.U32 × native.Verifier)
@@ -63106,7 +63134,7 @@ def native.Verifier.fuel_lemma
   native.Verifier.app self1 c s
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::lt_succ_self]:
-    Source: 'src/native.rs', lines 913:4-916:5 -/
+    Source: 'src/native.rs', lines 914:4-917:5 -/
 def native.Verifier.lt_succ_self
   (self : native.Verifier) (f : native.Fuel) (x : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -63116,7 +63144,7 @@ def native.Verifier.lt_succ_self
   native.Verifier.app self1 c s
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fuel_schemas]:
-    Source: 'src/native.rs', lines 923:4-954:5 -/
+    Source: 'src/native.rs', lines 924:4-955:5 -/
 def native.Verifier.fuel_schemas
   (self : native.Verifier) (f : native.Fuel) :
   Result ((Option Unit) × native.Verifier)
@@ -63165,7 +63193,7 @@ def native.Verifier.fuel_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self6)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fuel]:
-    Source: 'src/native.rs', lines 896:4-904:5 -/
+    Source: 'src/native.rs', lines 897:4-905:5 -/
 def native.Verifier.fuel
   (_ : native.Verifier) (c : native.Closure) :
   Result (Option native.Fuel)
@@ -63200,7 +63228,7 @@ def native.Verifier.fuel
   | none => _root_.Aeneas.Std.Result.ok none
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::reflects_decide]:
-    Source: 'src/native.rs', lines 758:4-760:5 -/
+    Source: 'src/native.rs', lines 759:4-761:5 -/
 def native.Verifier.reflects_decide
   (self : native.Verifier) (l : native.Logic) (p : Std.U32) (d : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -63208,7 +63236,7 @@ def native.Verifier.reflects_decide
   native.Verifier.app2 self l.reflects_decide p d
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::reflects]:
-    Source: 'src/native.rs', lines 755:4-757:5 -/
+    Source: 'src/native.rs', lines 756:4-758:5 -/
 def native.Verifier.reflects
   (self : native.Verifier) (l : native.Logic) (b : Std.U32) (p : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -63216,7 +63244,7 @@ def native.Verifier.reflects
   native.Verifier.app2 self l.reflects b p
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::intro]:
-    Source: 'src/native.rs', lines 751:4-754:5 -/
+    Source: 'src/native.rs', lines 752:4-755:5 -/
 def native.Verifier.intro
   (self : native.Verifier) (l : native.Logic) (p : Std.U32) (b : Std.U32)
   (r : Std.U32) :
@@ -63227,7 +63255,7 @@ def native.Verifier.intro
   native.Verifier.app self1 f s
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::decides_bool]: loop 1:
-    Source: 'src/native.rs', lines 886:8-892:5 -/
+    Source: 'src/native.rs', lines 887:8-893:5 -/
 @[rust_loop]
 def native.Verifier.decides_bool_loop0_loop0
   (self : native.Verifier) (b : Std.U32) (i : Std.I32) :
@@ -63251,7 +63279,7 @@ def native.Verifier.decides_bool_loop0_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::decides_bool]: loop 0:
-    Source: 'src/native.rs', lines 871:8-892:5 -/
+    Source: 'src/native.rs', lines 872:8-893:5 -/
 @[rust_loop]
 def native.Verifier.decides_bool_loop0
   (self : native.Verifier) (l : native.Logic) (eq : Std.U32)
@@ -63324,7 +63352,7 @@ def native.Verifier.decides_bool_loop0
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::decides_bool]:
-    Source: 'src/native.rs', lines 866:4-892:5 -/
+    Source: 'src/native.rs', lines 867:4-893:5 -/
 def native.Verifier.decides_bool
   (self : native.Verifier) (l : native.Logic) (eq : Std.U32)
   (dec_eq_bool : Std.U32) :
@@ -63345,7 +63373,7 @@ def native.Verifier.decides_bool
   | none => _root_.Aeneas.Std.Result.ok (none, self1)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::relation]:
-    Source: 'src/native.rs', lines 852:4-857:5 -/
+    Source: 'src/native.rs', lines 853:4-858:5 -/
 def native.Verifier.relation
   (self : native.Verifier) (rel : native.Relation) (a : Std.U32) (b : Std.U32)
   :
@@ -63356,7 +63384,7 @@ def native.Verifier.relation
   | native.Relation.Eq x => native.Verifier.eq_nat self x a b
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::decides]:
-    Source: 'src/native.rs', lines 826:4-850:5 -/
+    Source: 'src/native.rs', lines 827:4-851:5 -/
 def native.Verifier.decides
   (self : native.Verifier) (l : native.Logic) (rel : native.Relation)
   (d : Std.U32) (op : Std.U32) :
@@ -63398,7 +63426,7 @@ def native.Verifier.decides
   | none => _root_.Aeneas.Std.Result.ok (none, self6)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::dite_schemas]: loop 0:
-    Source: 'src/native.rs', lines 798:8-822:5 -/
+    Source: 'src/native.rs', lines 799:8-823:5 -/
 @[rust_loop]
 def native.Verifier.dite_schemas_loop
   (self : native.Verifier) (l : native.Logic) (nat : Std.U32) (prop : Std.U32)
@@ -63455,7 +63483,7 @@ def native.Verifier.dite_schemas_loop
 partial_fixpoint monotonicity by kernel_monotonicity
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::dite_schemas]:
-    Source: 'src/native.rs', lines 763:4-822:5 -/
+    Source: 'src/native.rs', lines 764:4-823:5 -/
 def native.Verifier.dite_schemas
   (self : native.Verifier) (l : native.Logic) :
   Result ((Option Unit) × native.Verifier)
@@ -63520,7 +63548,7 @@ def native.Verifier.dite_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self2)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::logic]:
-    Source: 'src/native.rs', lines 720:4-729:5 -/
+    Source: 'src/native.rs', lines 721:4-730:5 -/
 def native.Verifier.logic
   (_ : native.Verifier) (c : native.Closure) :
   Result (Option native.Logic)
@@ -63560,7 +63588,7 @@ def native.Verifier.logic
   | none => _root_.Aeneas.Std.Result.ok none
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fix_common]:
-    Source: 'src/native.rs', lines 1690:4-1702:5 -/
+    Source: 'src/native.rs', lines 1691:4-1703:5 -/
 def native.Verifier.fix_common
   (self : native.Verifier) (c : native.Closure) :
   Result ((Option (native.Logic × native.Fuel × native.Fix)) × native.Verifier)
@@ -63604,7 +63632,7 @@ def native.Verifier.fix_common
   | none => _root_.Aeneas.Std.Result.ok (none, self)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::op_lam]:
-    Source: 'src/native.rs', lines 1425:4-1434:5 -/
+    Source: 'src/native.rs', lines 1426:4-1435:5 -/
 def native.Verifier.op_lam
   (self : native.Verifier) (x : native.Fix) (f : native.Fuel) (op : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -63619,7 +63647,7 @@ def native.Verifier.op_lam
   native.Verifier.lam self7 pm nat body2
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::unfolds_to_fix]:
-    Source: 'src/native.rs', lines 1668:4-1687:5 -/
+    Source: 'src/native.rs', lines 1669:4-1688:5 -/
 def native.Verifier.unfolds_to_fix
   (self : native.Verifier) (x : native.Fix) (f : native.Fuel) (op : Std.U32)
   (g : Std.U32) (body : Std.U32) :
@@ -63661,7 +63689,7 @@ def native.Verifier.unfolds_to_fix
   | none => _root_.Aeneas.Std.Result.ok (none, self3)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::bitwise]:
-    Source: 'src/native.rs', lines 1976:4-1998:5 -/
+    Source: 'src/native.rs', lines 1986:4-2013:5 -/
 def native.Verifier.bitwise
   (self : native.Verifier) (op : Std.U32) (env1 : env.Environment)
   (c : native.Closure) (values : Array Bool 4#usize) :
@@ -63677,41 +63705,52 @@ def native.Verifier.bitwise
       let o2 ← native.Closure.get c (toStr "Nat.bitwise._unary")
       match o2 with
       | some val2 =>
-        let o3 ← native.Closure.get c (toStr "Nat.mod")
-        match o3 with
-        | some val3 =>
-          let o4 ← native.Closure.get c (toStr "Nat.div")
+        let o3 ← native.Closure.get c (toStr "Nat.bitwise_rec_lemma")
+        let s : _root_.Sum _ ((Option Unit) × _) ←
+          match o3 with
+          | none =>
+            do
+            let o4 ← native.Closure.get c (toStr "Nat.bitwise._unary._proof_1")
+            match o4 with
+            | some val3 =>
+              _root_.Aeneas.Std.Result.ok (Sum.inl (self1, val3, true))
+            | none => _root_.Aeneas.Std.Result.ok (Sum.inr (none, self1))
+          | some p => _root_.Aeneas.Std.Result.ok (Sum.inl (self1, p, false))
+        match s with
+        | Sum.inl t =>
+          let (self2, proof, proof_takes_m) := t
+          let o4 ← native.Closure.get c (toStr "Nat.mod")
           match o4 with
-          | some val4 =>
-            let o5 ← native.Closure.get c (toStr "Nat.add")
+          | some val3 =>
+            let o5 ← native.Closure.get c (toStr "Nat.div")
             match o5 with
-            | some val5 =>
-              let o6 ← native.Closure.get c (toStr "Decidable.decide")
+            | some val4 =>
+              let o6 ← native.Closure.get c (toStr "Nat.add")
               match o6 with
-              | some val6 =>
-                let o7 ← native.Closure.get c (toStr "Nat.bitwise_rec_lemma")
+              | some val5 =>
+                let o7 ← native.Closure.get c (toStr "Decidable.decide")
                 match o7 with
-                | some val7 =>
-                  let o8 ← native.fix_functional self1.en.t env1 val2 true
+                | some val6 =>
+                  let o8 ← native.fix_functional self2.en.t env1 val2 true
                   match o8 with
-                  | some val8 =>
-                    let (domain, functional) := val8
+                  | some val7 =>
+                    let (domain, functional) := val7
                     match domain with
-                    | some val9 =>
-                      let (functional1, t) ←
-                        term.Terms.node self1.en.t (expr_ast.Node.Lam val9
+                    | some val8 =>
+                      let (functional1, t1) ←
+                        term.Terms.node self2.en.t (expr_ast.Node.Lam val8
                           functional)
-                      let o9 ← native.bitwise_function t env1 op val1
+                      let o9 ← native.bitwise_function t1 env1 op val1
                       match o9 with
-                      | some val10 =>
-                        let s ←
-                          lift (Array.to_slice (Array.make 1#usize [ val10 ]))
-                        let (g, self2) ←
+                      | some val9 =>
+                        let s1 ←
+                          lift (Array.to_slice (Array.make 1#usize [ val9 ]))
+                        let (g, self3) ←
                           native.Verifier.app
-                            { self1 with en := { self1.en with t } }
-                            functional1 s
-                        let (o10, self3) ←
-                          native.Verifier.bits_lam self2
+                            { self2 with en := { self2.en with t := t1 } }
+                            functional1 s1
+                        let (o10, self4) ←
+                          native.Verifier.bits_lam self3
                             {
                               l,
                               f,
@@ -63720,16 +63759,17 @@ def native.Verifier.bitwise
                               div := val4,
                               add := val5,
                               decide := val6,
-                              proof := val7
-                            } val10
+                              proof,
+                              proof_takes_m
+                            } val9
                         match o10 with
-                        | some val11 =>
-                          let (o11, self4) ←
-                            native.Verifier.unfolds_to_fix self3 x f op g val11
+                        | some val10 =>
+                          let (o11, self5) ←
+                            native.Verifier.unfolds_to_fix self4 x f op g val10
                           match o11 with
                           | some _ =>
-                            let (o12, self5) ←
-                              native.Verifier.bits_schemas self4
+                            let (o12, self6) ←
+                              native.Verifier.bits_schemas self5
                                 {
                                   l,
                                   f,
@@ -63738,11 +63778,12 @@ def native.Verifier.bitwise
                                   div := val4,
                                   add := val5,
                                   decide := val6,
-                                  proof := val7
+                                  proof,
+                                  proof_takes_m
                                 }
                             match o12 with
                             | some _ =>
-                              native.Verifier.bits_function_schemas self5
+                              native.Verifier.bits_function_schemas self6
                                 {
                                   l,
                                   f,
@@ -63751,27 +63792,28 @@ def native.Verifier.bitwise
                                   div := val4,
                                   add := val5,
                                   decide := val6,
-                                  proof := val7
-                                } val10 values
-                            | none => _root_.Aeneas.Std.Result.ok (none, self5)
-                          | none => _root_.Aeneas.Std.Result.ok (none, self4)
-                        | none => _root_.Aeneas.Std.Result.ok (none, self3)
+                                  proof,
+                                  proof_takes_m
+                                } val9 values
+                            | none => _root_.Aeneas.Std.Result.ok (none, self6)
+                          | none => _root_.Aeneas.Std.Result.ok (none, self5)
+                        | none => _root_.Aeneas.Std.Result.ok (none, self4)
                       | none =>
                         _root_.Aeneas.Std.Result.ok (none,
-                          { self1 with en := { self1.en with t } })
-                    | none => _root_.Aeneas.Std.Result.ok (none, self1)
-                  | none => _root_.Aeneas.Std.Result.ok (none, self1)
-                | none => _root_.Aeneas.Std.Result.ok (none, self1)
-              | none => _root_.Aeneas.Std.Result.ok (none, self1)
-            | none => _root_.Aeneas.Std.Result.ok (none, self1)
-          | none => _root_.Aeneas.Std.Result.ok (none, self1)
-        | none => _root_.Aeneas.Std.Result.ok (none, self1)
+                          { self2 with en := { self2.en with t := t1 } })
+                    | none => _root_.Aeneas.Std.Result.ok (none, self2)
+                  | none => _root_.Aeneas.Std.Result.ok (none, self2)
+                | none => _root_.Aeneas.Std.Result.ok (none, self2)
+              | none => _root_.Aeneas.Std.Result.ok (none, self2)
+            | none => _root_.Aeneas.Std.Result.ok (none, self2)
+          | none => _root_.Aeneas.Std.Result.ok (none, self2)
+        | Sum.inr p => _root_.Aeneas.Std.Result.ok p
       | none => _root_.Aeneas.Std.Result.ok (none, self1)
     | none => _root_.Aeneas.Std.Result.ok (none, self1)
   | none => _root_.Aeneas.Std.Result.ok (none, self1)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::euclid_call]:
-    Source: 'src/native.rs', lines 1723:4-1729:5 -/
+    Source: 'src/native.rs', lines 1724:4-1730:5 -/
 def native.Verifier.euclid_call
   (self : native.Verifier) (e : native.Euclid) (m : Std.U32) (n : Std.U32)
   (r : Std.U32) (h : Std.U32) :
@@ -63786,7 +63828,7 @@ def native.Verifier.euclid_call
   native.Verifier.app self4 r s1
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::euclid_on_false]:
-    Source: 'src/native.rs', lines 1731:4-1738:5 -/
+    Source: 'src/native.rs', lines 1732:4-1739:5 -/
 def native.Verifier.euclid_on_false
   (self : native.Verifier) (e : native.Euclid) (m : Std.U32) (n : Std.U32)
   (r : Std.U32) :
@@ -63800,7 +63842,7 @@ def native.Verifier.euclid_on_false
   native.Verifier.lam self5 ph dom body
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::euclid_body]:
-    Source: 'src/native.rs', lines 1740:4-1747:5 -/
+    Source: 'src/native.rs', lines 1741:4-1748:5 -/
 def native.Verifier.euclid_body
   (self : native.Verifier) (e : native.Euclid) (m : Std.U32) (n : Std.U32)
   (r : Std.U32) :
@@ -63814,7 +63856,7 @@ def native.Verifier.euclid_body
   native.Verifier.dite self5 e.l m0 d t f
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::euclid_lam]:
-    Source: 'src/native.rs', lines 1748:4-1752:5 -/
+    Source: 'src/native.rs', lines 1749:4-1753:5 -/
 def native.Verifier.euclid_lam
   (self : native.Verifier) (e : native.Euclid) :
   Result (Std.U32 × native.Verifier)
@@ -63827,7 +63869,7 @@ def native.Verifier.euclid_lam
   native.Verifier.step_abstraction self2 vars body
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::euclid_schemas]:
-    Source: 'src/native.rs', lines 1755:4-1797:5 -/
+    Source: 'src/native.rs', lines 1756:4-1798:5 -/
 def native.Verifier.euclid_schemas
   (self : native.Verifier) (e : native.Euclid) :
   Result ((Option Unit) × native.Verifier)
@@ -63904,7 +63946,7 @@ def native.Verifier.euclid_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self7)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::gcd]:
-    Source: 'src/native.rs', lines 1800:4-1808:5 -/
+    Source: 'src/native.rs', lines 1801:4-1809:5 -/
 def native.Verifier.gcd
   (self : native.Verifier) (op : Std.U32) (env1 : env.Environment)
   (c : native.Closure) :
@@ -63944,7 +63986,7 @@ def native.Verifier.gcd
   | none => _root_.Aeneas.Std.Result.ok (none, self1)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::mod_short]:
-    Source: 'src/native.rs', lines 1178:4-1182:5 -/
+    Source: 'src/native.rs', lines 1179:4-1183:5 -/
 def native.Verifier.mod_short
   (self : native.Verifier) (f : native.Fuel) (l : native.Logic) (x : Std.U32)
   (y : Std.U32) :
@@ -63955,7 +63997,7 @@ def native.Verifier.mod_short
   native.Verifier.konst self2 dom1 x
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::mod_fits]:
-    Source: 'src/native.rs', lines 1172:4-1176:5 -/
+    Source: 'src/native.rs', lines 1173:4-1177:5 -/
 def native.Verifier.mod_fits
   (self : native.Verifier) (f : native.Fuel) (core1 : Std.U32) (x : Std.U32)
   (y : Std.U32) :
@@ -63966,7 +64008,7 @@ def native.Verifier.mod_fits
   native.Verifier.konst self2 dom body
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::mod_branch_schemas]:
-    Source: 'src/native.rs', lines 1216:4-1250:5 -/
+    Source: 'src/native.rs', lines 1217:4-1251:5 -/
 def native.Verifier.mod_branch_schemas
   (self : native.Verifier) (f : native.Fuel) (l : native.Logic)
   (core1 : Std.U32) :
@@ -64027,7 +64069,7 @@ def native.Verifier.mod_branch_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self7)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::mod_branch]:
-    Source: 'src/native.rs', lines 1184:4-1190:5 -/
+    Source: 'src/native.rs', lines 1185:4-1191:5 -/
 def native.Verifier.mod_branch
   (self : native.Verifier) (f : native.Fuel) (l : native.Logic)
   (core1 : Std.U32) (x : Std.U32) (y : Std.U32) :
@@ -64040,13 +64082,13 @@ def native.Verifier.mod_branch
   native.Verifier.dite self4 l p d t e
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::zero]:
-    Source: 'src/native.rs', lines 465:4-467:5 -/
+    Source: 'src/native.rs', lines 466:4-468:5 -/
 def native.Verifier.impl.zero
   (self : native.Verifier) : Result (Std.U32 × native.Verifier) := do
   native.Verifier.c self self.zero
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::mod_unfold_schemas]:
-    Source: 'src/native.rs', lines 1193:4-1213:5 -/
+    Source: 'src/native.rs', lines 1194:4-1214:5 -/
 def native.Verifier.mod_unfold_schemas
   (self : native.Verifier) (f : native.Fuel) (l : native.Logic)
   (core1 : Std.U32) (op : Std.U32) :
@@ -64083,7 +64125,7 @@ def native.Verifier.mod_unfold_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self5)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fuel_context]:
-    Source: 'src/native.rs', lines 1012:4-1024:5 -/
+    Source: 'src/native.rs', lines 1013:4-1025:5 -/
 def native.Verifier.fuel_context
   (self : native.Verifier) (f : native.Fuel) :
   Result (((Array (Std.U32 × Std.U32) 5#usize) × (Array Std.U32 5#usize)) ×
@@ -64105,7 +64147,7 @@ def native.Verifier.fuel_context
         ], Array.make 5#usize [ y, hy, fuel, x, h ]), self10)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::base_case]:
-    Source: 'src/native.rs', lines 970:4-972:5 -/
+    Source: 'src/native.rs', lines 971:4-973:5 -/
 def native.Verifier.base_case
   (self : native.Verifier) (r : native.Recursion) (x : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -64115,7 +64157,7 @@ def native.Verifier.base_case
   else _root_.Aeneas.Std.Result.ok (x, self)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::on_short]:
-    Source: 'src/native.rs', lines 1004:4-1009:5 -/
+    Source: 'src/native.rs', lines 1005:4-1010:5 -/
 def native.Verifier.on_short
   (self : native.Verifier) (f : native.Fuel) (l : native.Logic)
   (r : native.Recursion) (y : Std.U32) (x : Std.U32) :
@@ -64127,7 +64169,7 @@ def native.Verifier.on_short
   native.Verifier.konst self3 dom1 body
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::step]:
-    Source: 'src/native.rs', lines 967:4-969:5 -/
+    Source: 'src/native.rs', lines 968:4-970:5 -/
 def native.Verifier.step
   (self : native.Verifier) (r : native.Recursion) (e : Std.U32) :
   Result (Std.U32 × native.Verifier)
@@ -64137,7 +64179,7 @@ def native.Verifier.step
   else _root_.Aeneas.Std.Result.ok (e, self)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::go]:
-    Source: 'src/native.rs', lines 963:4-966:5 -/
+    Source: 'src/native.rs', lines 964:4-967:5 -/
 def native.Verifier.go
   (self : native.Verifier) (r : native.Recursion)
   (args : Array Std.U32 5#usize) :
@@ -64148,7 +64190,7 @@ def native.Verifier.go
   native.Verifier.app self1 c s
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::on_fits]:
-    Source: 'src/native.rs', lines 993:4-1002:5 -/
+    Source: 'src/native.rs', lines 994:4-1003:5 -/
 def native.Verifier.on_fits
   (self : native.Verifier) (f : native.Fuel) (r : native.Recursion)
   (args : Array Std.U32 5#usize) :
@@ -64172,7 +64214,7 @@ def native.Verifier.on_fits
   native.Verifier.lam self6 pp dom body
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fuel_step_branch_schemas]:
-    Source: 'src/native.rs', lines 1116:4-1156:5 -/
+    Source: 'src/native.rs', lines 1117:4-1157:5 -/
 def native.Verifier.fuel_step_branch_schemas
   (self : native.Verifier) (f : native.Fuel) (l : native.Logic)
   (r : native.Recursion) :
@@ -64257,7 +64299,7 @@ def native.Verifier.fuel_step_branch_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self12)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fuel_step_schemas]:
-    Source: 'src/native.rs', lines 1086:4-1113:5 -/
+    Source: 'src/native.rs', lines 1087:4-1114:5 -/
 def native.Verifier.fuel_step_schemas
   (self : native.Verifier) (f : native.Fuel) (l : native.Logic)
   (r : native.Recursion) :
@@ -64310,7 +64352,7 @@ def native.Verifier.fuel_step_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self10)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::on_zero]:
-    Source: 'src/native.rs', lines 985:4-991:5 -/
+    Source: 'src/native.rs', lines 986:4-992:5 -/
 def native.Verifier.on_zero
   (self : native.Verifier) (f : native.Fuel) (l : native.Logic)
   (r : native.Recursion) (x : Std.U32) (y : Std.U32) :
@@ -64323,7 +64365,7 @@ def native.Verifier.on_zero
   native.Verifier.konst self4 dom1 body
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::on_positive]:
-    Source: 'src/native.rs', lines 975:4-983:5 -/
+    Source: 'src/native.rs', lines 976:4-984:5 -/
 def native.Verifier.on_positive
   (self : native.Verifier) (f : native.Fuel) (r : native.Recursion)
   (x : Std.U32) (y : Std.U32) :
@@ -64339,7 +64381,7 @@ def native.Verifier.on_positive
   native.Verifier.lam self6 pp dom body
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fuel_entry_branch_schemas]:
-    Source: 'src/native.rs', lines 1058:4-1083:5 -/
+    Source: 'src/native.rs', lines 1059:4-1084:5 -/
 def native.Verifier.fuel_entry_branch_schemas
   (self : native.Verifier) (f : native.Fuel) (l : native.Logic)
   (r : native.Recursion) :
@@ -64383,7 +64425,7 @@ def native.Verifier.fuel_entry_branch_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self12)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fuel_entry_schemas]:
-    Source: 'src/native.rs', lines 1027:4-1055:5 -/
+    Source: 'src/native.rs', lines 1028:4-1056:5 -/
 def native.Verifier.fuel_entry_schemas
   (self : native.Verifier) (f : native.Fuel) (l : native.Logic)
   (r : native.Recursion) :
@@ -64429,7 +64471,7 @@ def native.Verifier.fuel_entry_schemas
   | none => _root_.Aeneas.Std.Result.ok (none, self11)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::decides_le]:
-    Source: 'src/native.rs', lines 957:4-961:5 -/
+    Source: 'src/native.rs', lines 958:4-962:5 -/
 def native.Verifier.decides_le
   (self : native.Verifier) (l : native.Logic) (f : native.Fuel)
   (c : native.Closure) :
@@ -64446,7 +64488,7 @@ def native.Verifier.decides_le
   | none => _root_.Aeneas.Std.Result.ok (none, self)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::fuel_recursion]:
-    Source: 'src/native.rs', lines 1160:4-1169:5 -/
+    Source: 'src/native.rs', lines 1161:4-1170:5 -/
 def native.Verifier.fuel_recursion
   (self : native.Verifier) (c : native.Closure) (r : native.Recursion) :
   Result ((Option Unit) × native.Verifier)
@@ -64484,7 +64526,7 @@ def native.Verifier.fuel_recursion
   | none => _root_.Aeneas.Std.Result.ok (none, self)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::modulo]:
-    Source: 'src/native.rs', lines 1253:4-1263:5 -/
+    Source: 'src/native.rs', lines 1254:4-1264:5 -/
 def native.Verifier.modulo
   (self : native.Verifier) (op : Std.U32) (c : native.Closure) :
   Result ((Option Unit) × native.Verifier)
@@ -64524,7 +64566,7 @@ def native.Verifier.modulo
   | none => _root_.Aeneas.Std.Result.ok (none, self)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::succ_succ]:
-    Source: 'src/native.rs', lines 707:4-716:5 -/
+    Source: 'src/native.rs', lines 708:4-717:5 -/
 def native.Verifier.succ_succ
   (self : native.Verifier) (op : Std.U32) (ty : Std.U32) :
   Result ((Option Unit) × native.Verifier)
@@ -64540,7 +64582,7 @@ def native.Verifier.succ_succ
   native.Verifier.holds self7 s ty lhs rhs
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::ble]:
-    Source: 'src/native.rs', lines 689:4-704:5 -/
+    Source: 'src/native.rs', lines 690:4-705:5 -/
 def native.Verifier.ble
   (self : native.Verifier) (ble : Std.U32) :
   Result ((Option Unit) × native.Verifier)
@@ -64581,7 +64623,7 @@ def native.Verifier.ble
   | none => _root_.Aeneas.Std.Result.ok (none, self1)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::beq]:
-    Source: 'src/native.rs', lines 668:4-686:5 -/
+    Source: 'src/native.rs', lines 669:4-687:5 -/
 def native.Verifier.beq
   (self : native.Verifier) (beq : Std.U32) :
   Result ((Option Unit) × native.Verifier)
@@ -64629,7 +64671,7 @@ def native.Verifier.beq
   | none => _root_.Aeneas.Std.Result.ok (none, self1)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::base]:
-    Source: 'src/native.rs', lines 543:4-553:5 -/
+    Source: 'src/native.rs', lines 544:4-554:5 -/
 def native.Verifier.base
   (self : native.Verifier) (op : Std.U32) (rhs : Option Std.U32) :
   Result ((Option Unit) × native.Verifier)
@@ -64648,7 +64690,7 @@ def native.Verifier.base
     native.Verifier.holds self5 s nat lhs rhs1
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::shift_right]:
-    Source: 'src/native.rs', lines 652:4-665:5 -/
+    Source: 'src/native.rs', lines 653:4-666:5 -/
 def native.Verifier.shift_right
   (self : native.Verifier) (shr : Std.U32) (div : Std.U32) :
   Result ((Option Unit) × native.Verifier)
@@ -64676,7 +64718,7 @@ def native.Verifier.shift_right
   | none => _root_.Aeneas.Std.Result.ok (none, self2)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::shift_left]:
-    Source: 'src/native.rs', lines 637:4-649:5 -/
+    Source: 'src/native.rs', lines 638:4-650:5 -/
 def native.Verifier.shift_left
   (self : native.Verifier) (shl : Std.U32) (mul : Std.U32) :
   Result ((Option Unit) × native.Verifier)
@@ -64700,7 +64742,7 @@ def native.Verifier.shift_left
   | none => _root_.Aeneas.Std.Result.ok (none, self2)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::power]:
-    Source: 'src/native.rs', lines 622:4-634:5 -/
+    Source: 'src/native.rs', lines 623:4-635:5 -/
 def native.Verifier.power
   (self : native.Verifier) (op : Std.U32) (step : Std.U32) (unit : Std.U32) :
   Result ((Option Unit) × native.Verifier)
@@ -64727,7 +64769,7 @@ def native.Verifier.power
   | none => _root_.Aeneas.Std.Result.ok (none, self2)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::sub]:
-    Source: 'src/native.rs', lines 595:4-618:5 -/
+    Source: 'src/native.rs', lines 596:4-619:5 -/
 def native.Verifier.sub
   (self : native.Verifier) (sub : Std.U32) (c : native.Closure) :
   Result ((Option Unit) × native.Verifier)
@@ -64783,7 +64825,7 @@ def native.Verifier.sub
   | none => _root_.Aeneas.Std.Result.ok (none, self)
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::add]:
-    Source: 'src/native.rs', lines 578:4-592:5 -/
+    Source: 'src/native.rs', lines 579:4-593:5 -/
 def native.Verifier.add
   (self : native.Verifier) (add : Std.U32) :
   Result ((Option Unit) × native.Verifier)
@@ -64828,7 +64870,7 @@ def native.table (op : native.Op) : Result (Array Bool 4#usize) := do
       (Array.make 4#usize [ false, true, true, false ])
 
 /-- [leap_kernel::native::{leap_kernel::native::Verifier<'_0>}::op]:
-    Source: 'src/native.rs', lines 557:4-575:5 -/
+    Source: 'src/native.rs', lines 558:4-576:5 -/
 def native.Verifier.op
   (self : native.Verifier) (op : native.Op) (n : Std.U32)
   (env1 : env.Environment) (c : native.Closure) :
@@ -118731,14 +118773,14 @@ def native.Bits.Insts.CoreMarkerCopy : core.marker.Copy native.Bits := {
 }
 
 /-- [leap_kernel::native::{impl core::clone::Clone for leap_kernel::native::Relation}::clone]:
-    Source: 'src/native.rs', lines 417:9-417:14
+    Source: 'src/native.rs', lines 418:9-418:14
     Visibility: public -/
 def native.Relation.Insts.CoreCloneClone.clone
   (self : native.Relation) : Result native.Relation := do
   _root_.Aeneas.Std.Result.ok self
 
 /-- Trait implementation: [leap_kernel::native::{impl core::clone::Clone for leap_kernel::native::Relation}]
-    Source: 'src/native.rs', lines 417:9-417:14 -/
+    Source: 'src/native.rs', lines 418:9-418:14 -/
 @[reducible]
 def native.Relation.Insts.CoreCloneClone : core.clone.Clone native.Relation
   := {
@@ -118746,7 +118788,7 @@ def native.Relation.Insts.CoreCloneClone : core.clone.Clone native.Relation
 }
 
 /-- Trait implementation: [leap_kernel::native::{impl core::marker::Copy for leap_kernel::native::Relation}]
-    Source: 'src/native.rs', lines 417:16-417:20 -/
+    Source: 'src/native.rs', lines 418:16-418:20 -/
 @[reducible]
 def native.Relation.Insts.CoreMarkerCopy : core.marker.Copy native.Relation
   := {

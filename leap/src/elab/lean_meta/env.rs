@@ -104,6 +104,22 @@ pub(super) fn checkpoint(exts: &mut Exts) -> Checkpoint {
     Checkpoint(realize::View::capture(exts))
 }
 
+/// A branch whose delayed work needs both the native declarations and the
+/// extension states of the original environment, even after a rollback.
+#[derive(Clone)]
+pub(super) struct FrozenEnvironment(Obj);
+
+impl FrozenEnvironment {
+    pub(super) fn capture<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>) -> R<Self> {
+        let saved = retain_value(rt, env)?;
+        Ok(Self(realize::freeze(rt, Env::of(saved.borrow())?, false)?))
+    }
+
+    pub(super) fn with<C: Core, T>(&self, rt: &mut Rt<H<C>>, f: impl FnOnce(&mut Rt<H<C>>, Obj) -> R<T>) -> R<T> {
+        realize::with_environment(rt, Env::of(self.0.borrow())?, |rt| f(rt, self.0.clone()))
+    }
+}
+
 /// Whether the current extension view is the one `saved` captured, unchanged since.
 pub(super) fn checkpoint_is_current(exts: &Exts, saved: &Checkpoint) -> bool {
     saved.0.is_current(exts)
@@ -1802,9 +1818,6 @@ impl Exts {
         self.pinned_catch_ups.clear();
         self.checked_env = None;
         self.find_memo.clear();
-        if let Some(cache) = &mut self.library_search {
-            cache.clear_query_trees();
-        }
         self.consts.clear();
         // A view only the table holds is out of Lean code's reach.
         self.async_views.retain(|v| v.ref_handle().is_shared() && !v.ref_handle().is_persistent());
@@ -3994,7 +4007,7 @@ pub(super) fn bind_record_layer<C: Core, S: EnvState>(rt: &mut Rt<H<C>>, layer: 
 /// Changes in which record layers the selected environment sees, with the epochs that own them.
 pub(super) fn select_record_layers<C: Core>(rt: &mut Rt<H<C>>, seen: usize, scope: super::layers::Selection) -> Vec<(RecordLayer, usize, bool)> {
     if rt.host.exts.record_layers.bound.is_empty() { return Vec::new(); }
-    
+
     let exts = &mut rt.host.exts;
     let selected = |b: &BoundRecordLayer| match scope {
         super::layers::Selection::After(epoch) => b.epoch > epoch,

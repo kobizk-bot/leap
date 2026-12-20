@@ -5886,4 +5886,27 @@ unsafe def stockModuleRecords (env : Environment) (levels : Array ModuleData) (m
     (s : Expr.FoldConstsImpl.State) : α :=
   (Expr.FoldConstsImpl.fold f e init s).1
 
+/-- Append the pending entries of newly selected imported declarations to the
+same trie that performed earlier matches. Each entry keeps its declaration's
+index for restoring module order within a terminal node. -/
+def extendLibraryTree {α : Type} (base : Option (LazyDiscrTree (Nat × α)))
+    (extra : Array (Nat × LazyDiscrTree.PreDiscrTree α)) : LazyDiscrTree (Nat × α) := Id.run do
+  let { roots, tries } := base.getD {}
+  let mut roots := roots
+  let mut tries := tries
+  for (slot, piece) in extra do
+    for (key, i) in piece.roots do
+      let extra := piece.tries[i]!.map fun (todo, ctx, value) => (todo, ctx, slot, value)
+      match roots[key]? with
+      | none =>
+        roots := roots.insert key tries.size
+        tries := tries.push (.node #[] 0 {} extra)
+      | some j =>
+        tries := tries.modify j fun t => { t with pending := t.pending ++ extra }
+  return { roots, tries }
+
+/-- Report the failures accumulated by the import tasks in declaration order. -/
+def logLibraryFailures (failures : Array LazyDiscrTree.ImportFailure) : MetaM Unit :=
+  failures.forM LazyDiscrTree.logImportFailure
+
 end Leap
