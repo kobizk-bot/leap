@@ -2469,8 +2469,13 @@ enum ImportPurity {
     /// Strictly immutable pure graph (certified into `Objects::published` in O(1)).
     Pure,
     /// Escaped-thunk-only graph whose non-pure descendants are already-escaped `Thunk`s, completed
-    /// converted `Task`s, and immutable (`0`/`FROZEN`) extension versions (certified into `Objects::escaped` in O(1)).
+    /// converted `Task`s, and immutable (`0`/`FROZEN`) extension versions — no `ST.Ref`s
+    /// (certified into `Objects::escaped` in O(1)).
     Escaped,
+    /// Like [`Self::Escaped`], for graphs that also reach escaped `ST.Ref` cells (such as
+    /// `parserExtension`'s lazy thunks capturing `env_root -> RealizationContext.ref_`), certified
+    /// into `Objects::escaped_with_refs` so `ST.Ref` mutations do not invalidate thunk-only `escaped`.
+    EscapedWithRefs,
 }
 
 /// An import fold can return declaration-local values. Its entry array, assembled
@@ -2486,13 +2491,17 @@ struct ImportState {
 
 impl ImportState {
     fn publish<C: Core>(self, rt: &mut Rt<H<C>>, index: usize) -> R<State> {
+        use super::handles::EscapedKind;
         let Self { entries, payload, scoped_layer, is_scoped, previous, purity } = self;
-        let (published, stable, escaped_safe) = if purity == ImportPurity::Pure && !lean_rt::obj::global_has_impure() {
+        let (published, stable, escaped_kind) = if purity == ImportPurity::Pure && !lean_rt::obj::global_has_impure() {
             realize::certify_pure_root(rt, payload.ref_handle());
-            (payload.into_obj(), true, true)
+            (payload.into_obj(), true, EscapedKind::ThunksOnly)
         } else if purity == ImportPurity::Escaped && !lean_rt::obj::global_has_impure() {
             realize::certify_escaped(rt, payload.ref_handle());
-            (payload.into_obj(), false, true)
+            (payload.into_obj(), false, EscapedKind::ThunksOnly)
+        } else if purity == ImportPurity::EscapedWithRefs && !lean_rt::obj::global_has_impure() {
+            realize::certify_escaped_with_refs(rt, payload.ref_handle());
+            (payload.into_obj(), false, EscapedKind::WithRefs)
         } else {
             // Borrow a prior fold from the import cache. Do not keep an otherwise
             // dead module view alive for a later publication.
@@ -2517,7 +2526,12 @@ impl ImportState {
                 rt.host.exts.scoped_imports.get_mut(&index).expect("scoped imports").published_layer = Some(layer);
             }
         }
-        if is_scoped && (stable || escaped_safe) {
+        let certify_esc = |rt: &mut Rt<H<C>>, o: Ref<'_>| match escaped_kind {
+            EscapedKind::ThunksOnly => realize::certify_escaped(rt, o),
+            EscapedKind::WithRefs => realize::certify_escaped_with_refs(rt, o),
+            EscapedKind::None => {}
+        };
+        if is_scoped && (stable || escaped_kind.is_escaped()) {
             // Certify the `ScopedEnvExtension.State` spine (`stateStack`, top `StateLayer`, finalized `state`,
             // and `scopedEntries`) so subsequent `ScopeOp::Push`/`Activate` `copy_delta` walks stop in O(1)
             // instead of re-traversing the entire finalized trie/table when `oldList` becomes a cons tail.
@@ -2536,15 +2550,15 @@ impl ImportState {
                     }
                     objects.certify_published(p.field(1));
                 } else {
-                    realize::certify_escaped(rt, stack);
+                    certify_esc(rt, stack);
                     if !stack.is_scalar() && stack.obj_tag() == 1 {
                         let layer = stack.field(0);
-                        realize::certify_escaped(rt, layer);
+                        certify_esc(rt, layer);
                         if !layer.is_scalar() {
-                            realize::certify_escaped(rt, layer.field(0));
+                            certify_esc(rt, layer.field(0));
                         }
                     }
-                    realize::certify_escaped(rt, p.field(1));
+                    certify_esc(rt, p.field(1));
                 }
             }
         }
@@ -2554,8 +2568,8 @@ impl ImportState {
                 let state = Obj::ctor(0, [entries.into_obj(), published], 0);
                 if stable {
                     rt.host.exts.realizations.objects_mut().certify_published(state.borrow());
-                } else if escaped_safe {
-                    realize::certify_escaped(rt, state.borrow());
+                } else if escaped_kind.is_escaped() {
+                    certify_esc(rt, state.borrow());
                 }
                 State::from(state)
             }
@@ -9116,7 +9130,8 @@ fn scoped_parser_state<C: Core>(
 
     // Publish/escape `ctx = (env_root, opts)` once before creating any lazy parser thunks.
     let (ctx_pub, ctx_stable, ctx_escaped) = realize::imported_state_checked_escaped(rt, ctx, Ref::scalar(0))?;
-    let ctx_ok = ctx_stable || ctx_escaped;
+    let ctx_ok = ctx_stable || ctx_escaped.is_escaped();
+    let ctx_has_refs = !ctx_stable && ctx_escaped == super::handles::EscapedKind::WithRefs;
     let env_pub = ctx_pub.borrow().field(0);
     let opts_pub = ctx_pub.borrow().field(1);
     let cur_ctx = *realize::cell_context(rt);
@@ -9434,18 +9449,29 @@ fn scoped_parser_state<C: Core>(
         realize::certify_pure_root(rt, scoped.borrow());
         ImportPurity::Pure
     } else if escaped_safe {
-        // Track every created thunk cell address before certifying roots into `Objects::escaped`
-        // so `copy_cell` invalidates `escaped` if any tracked cell ever receives a non-escaped-safe write.
-        for addr in escaped_thunk_addrs {
-            realize::note_escaped_cell(rt, addr);
+        // Track every created thunk cell address before certifying roots into `Objects::escaped` /
+        // `Objects::escaped_with_refs` so `copy_cell` invalidates the appropriate escaped set if any
+        // tracked cell ever receives a non-escaped-safe write.
+        if ctx_has_refs {
+            for addr in escaped_thunk_addrs {
+                realize::note_escaped_ref_cell(rt, addr);
+            }
+            for root in escaped_list_roots {
+                realize::certify_escaped_with_refs(rt, root.borrow());
+            }
+            ImportPurity::EscapedWithRefs
+        } else {
+            for addr in escaped_thunk_addrs {
+                realize::note_escaped_cell(rt, addr);
+            }
+            // Certify materialized token/fallback parser `List`s, `TreeImpl.inner` nodes, `PrattParsingTables`,
+            // `ParserCategory`, and scoped `Entry.parser`s into `Objects::escaped` so subsequent
+            // `open scoped` `TreeImpl` rotations stop in O(1).
+            for root in escaped_list_roots {
+                realize::certify_escaped(rt, root.borrow());
+            }
+            ImportPurity::Escaped
         }
-        // Certify materialized token/fallback parser `List`s, `TreeImpl.inner` nodes, `PrattParsingTables`,
-        // `ParserCategory`, and scoped `Entry.parser`s into `Objects::escaped` so subsequent
-        // `open scoped` `TreeImpl` rotations stop in O(1).
-        for root in escaped_list_roots {
-            realize::certify_escaped(rt, root.borrow());
-        }
-        ImportPurity::Escaped
     } else {
         ImportPurity::Unknown
     };
