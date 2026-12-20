@@ -6,9 +6,9 @@ public meta import Lean
 /-!
 # Stable names for specialized cores
 
-A derived core of a generic function at static arguments is named by a hash of its key (`DeriveBodies.ensureCore`),
-which moves when the bodies are regenerated. `host_body_aliases I` and `host_recovers_aliases I` name each such core,
-its equation and its recovery by its function and a readable suffix of its static arguments.
+`DeriveBodies.ensureCore` names a specialized core by its function and a hash of its closed application.
+`host_body_aliases I` and `host_recovers_aliases I` give the core, its equation and its recovery a readable
+name based on its static arguments.
 -/
 
 public meta section

@@ -11,7 +11,6 @@ public import LeapRefinement.Host.Twin.Same.L001_8
 public import LeapRefinement.Host.Twin.Same.L002_5
 public import LeapRefinement.Host.Twin.Same.L002_6
 public import LeapRefinement.Host.Twin.Same.L003_5
-public import LeapRefinement.Host.Twin.Same.L003_6
 public import LeapRefinement.Host.Twin.Same.L003_7
 public import LeapRefinement.Host.Twin.Same.L003_8
 public import LeapRefinement.Host.Twin.Same.L004_5
@@ -19,6 +18,7 @@ public import LeapRefinement.Host.Twin.Same.L004_6
 public import LeapRefinement.Host.Twin.Same.L004_7
 public import LeapRefinement.Host.Twin.Same.L005_4
 public import LeapRefinement.Host.Twin.Same.L005_5
+public import LeapRefinement.Host.Twin.Same.L005_6
 public import LeapRefinement.Host.Twin.Same.L010_0
 public import LeapRefinement.Host.Twin.Same.L011_0
 import all Aeneas.Std.Alloc.Vec.IntoIter

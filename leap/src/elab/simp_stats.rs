@@ -140,7 +140,7 @@ impl<C: Core> Elab<C> {
             count(&mut ctx.stats.diag.used, &o);
         }
         let o = match o {
-            Origin::Decl { name, post, inv: false } => match self.eqn_thm_owner.get(&name) {
+            Origin::Decl { name, post, inv: false } => match self.command.eqn_thm_owner.get(&name) {
                 Some(&d) => Origin::Decl { name: d, post, inv: false },
                 None => o,
             },
@@ -200,13 +200,13 @@ impl<C: Core> Elab<C> {
     /// Lean's `registerEqnThms`: `thms` are the equation theorems of `decl` (`eqnsExt`'s `mapInv`).
     pub(crate) fn register_eqn_thms(&mut self, decl: Name, thms: &[Name]) {
         for &t in thms {
-            self.eqn_thm_owner.insert(t, decl);
+            self.command.eqn_thm_owner.insert(t, decl);
         }
     }
 
     /// Lean's `isEqnThm?`: the definition whose registered equation theorem `n` is.
     pub(crate) fn is_eqn_thm(&self, n: Name) -> Option<Name> {
-        self.eqn_thm_owner.get(&n).copied()
+        self.command.eqn_thm_owner.get(&n).copied()
     }
 
     /// Lean's `traceSimpCall`: `Try this: ` and the `simp only` call `mkSimpOnly` makes, at the tactic's keyword.

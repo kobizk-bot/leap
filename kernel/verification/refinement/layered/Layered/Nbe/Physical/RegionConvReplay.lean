@@ -25,14 +25,14 @@ theorem conv_loop0_stepP {W : World} {cl : PureClosures} {own : Option InputId} 
         nbe.Engine.same_closure en x y = ok res)
     (hConvC : ∀ q, AllReplies (LegalReply cl own) q →
       ConvClosureSpec W (fun c en =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once.index) q (c, en)))
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once.index) q (c, en)))
     (hConvLoop0 : ∀ q, AllReplies (LegalReply cl own) q →
-      ConvLoop0Spec W (fun en x y eager owned visited entry e c =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_inner_loop0.index) q (en, x, y, eager, owned, visited, entry, e, c))) :
+      ConvLoop0Spec W (fun en x y eager owned visited entry unfolded e c =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_inner_loop0.index) q (en, x, y, eager, owned, visited, entry, unfolded, e, c))) :
     ∀ q, AllReplies (LegalReply cl own) q →
-      ConvLoop0Spec W (fun en x y eager owned visited entry e c =>
-        atCursor (fun arg => (convLoop0Member arg).evalWith cc (convLoop0Member arg).entry) q (en, x, y, eager, owned, visited, entry, e, c)) := by
-  intro q hleg initial G Δ start en x y owned visited eager entry e c a b answer state
+      ConvLoop0Spec W (fun en x y eager owned visited entry unfolded e c =>
+        atCursor (fun arg => (convLoop0Member arg).evalWith cc (convLoop0Member arg).entry) q (en, x, y, eager, owned, visited, entry, unfolded, e, c)) := by
+  intro q hleg initial G Δ start en x y owned unfolded visited eager entry e c a b answer state
     left right lo hi useX useY seen run
   obtain ⟨rest, call⟩ := of_atCursor run
   dsimp only [convLoop0Member] at call
@@ -167,12 +167,15 @@ theorem conv_loop0_stepP {W : World} {cl : PureClosures} {own : Option InputId} 
                 exact now.state.conv_error done (failure f rfl)
               | Ok st =>
                 have result := success st rfl
+                obtain ⟨s0, hs0, call⟩ := bind_lift_ok call
                 cases st with
                 | Done verdict =>
+                  cases Result.ok_injective hs0
                   obtain ⟨call, -⟩ := MBody.evalWith_lift_ok call
                   cases Result.ok_injective call
                   exact now.state.converted all done result
                 | Next s t =>
+                  cases Result.ok_injective hs0
                   obtain ⟨p, q, first, second, bdP, bdQ, useP, useQ, back⟩ := result
                   have both := (LocalOrigin.join_allows_refines usableL usableR).1
                   have follow : ConvLink W H J u v s t a b p q :=
@@ -180,8 +183,38 @@ theorem conv_loop0_stepP {W : World} {cl : PureClosures} {own : Option InputId} 
                       (LocalOrigin.join_allows_refines (useP d h) (useQ d h)).1, back⟩
                   apply ConvWalkResult.prepend _ follow
                   apply (now.state.advance done).conv_recur (eager := eager) (entry := entry)
-                    (e := e) (c := c) (trail := more) (hConvLoop0 qG hqG) first second bdP bdQ
-                    (useP _ both) (useQ _ both) (fun k m => (all k m).advance done follow)
+                    (unfolded := unfolded) (e := e) (c := c) (trail := more) (hConvLoop0 qG hqG)
+                    first second bdP bdQ (useP _ both) (useQ _ both) (fun k m => (all k m).advance done follow)
+                  by_cases size : dst.s.vals.len ≥ dst.region_at
+                  · rw [ite_eq_left size]
+                    replace call := (evalWith_dite_pos size).symm.trans call
+                    by_cases idle : core.option.Option.is_none dst.region = true
+                    · rw [ite_eq_left idle]
+                      replace call := (evalWith_dite_pos idle).symm.trans call
+                      obtain ⟨⟨opened, next⟩, create, call⟩ := bind_lift_ok call
+                      rw [create, bind_ok]
+                      cases opened with
+                      | true =>
+                        replace call := (evalWith_dite_pos (p := true = true) rfl).symm.trans call
+                        exact atCursor_of (MBody.evalWith_call_ok call)
+                      | false =>
+                        replace call := (evalWith_dite_neg (p := false = true) (by decide)).symm.trans call
+                        exact atCursor_of (MBody.evalWith_call_ok call)
+                    · rw [ite_eq_right idle]
+                      exact atCursor_of (MBody.evalWith_call_ok ((evalWith_dite_neg idle).symm.trans call))
+                  · rw [ite_eq_right size]
+                    exact atCursor_of (MBody.evalWith_call_ok ((evalWith_dite_neg size).symm.trans call))
+                | Unfolded s t =>
+                  cases Result.ok_injective hs0
+                  obtain ⟨p, q, first, second, bdP, bdQ, useP, useQ, back⟩ := result
+                  have both := (LocalOrigin.join_allows_refines usableL usableR).1
+                  have follow : ConvLink W H J u v s t a b p q :=
+                    ⟨done.ghost.locals, fun d h =>
+                      (LocalOrigin.join_allows_refines (useP d h) (useQ d h)).1, back⟩
+                  apply ConvWalkResult.prepend _ follow
+                  apply (now.state.advance done).conv_recur (eager := eager) (entry := entry)
+                    (unfolded := true) (e := e) (c := c) (trail := more) (hConvLoop0 qG hqG)
+                    first second bdP bdQ (useP _ both) (useQ _ both) (fun k m => (all k m).advance done follow)
                   by_cases size : dst.s.vals.len ≥ dst.region_at
                   · rw [ite_eq_left size]
                     replace call := (evalWith_dite_pos size).symm.trans call

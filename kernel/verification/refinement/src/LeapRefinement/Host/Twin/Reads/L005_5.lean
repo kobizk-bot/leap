@@ -4,11 +4,13 @@ module
 public import LeapRefinement.Host.Twin.Bodies.L005_5
 public import LeapRefinement.Host.ReadsWithin
 public import LeapRefinement.Host.Twin.Reads.L001_6
+public import LeapRefinement.Host.Twin.Reads.L001_7
 public import LeapRefinement.Host.Twin.Reads.L002_0
-public import LeapRefinement.Host.Twin.Reads.L002_7
-public import LeapRefinement.Host.Twin.Reads.L003_7
+public import LeapRefinement.Host.Twin.Reads.L002_8
+public import LeapRefinement.Host.Twin.Reads.L003_8
 public import LeapRefinement.Host.Twin.Reads.L004_4
 public import LeapRefinement.Host.Twin.Reads.L004_5
+public import LeapRefinement.Host.Twin.Reads.L004_6
 public import LeapRefinement.Host.Twin.Reads.L004_7
 public import LeapRefinement.Host.Twin.Reads.L004_8
 import all Aeneas.Std.Alloc.Vec.IntoIter
@@ -16,6 +18,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.parse.views.bootstrap.Input.finish_bootstrap_declarations
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.parse.views.subsumes
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.scope_backend.Storage.find_hinted
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.scope_backend.Storage.meta_at
@@ -27,5 +30,4 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.term.Terms.h
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.term.Terms.rewind
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.term.Terms.same_nested_key
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.term.Terms.spine
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L005_5 Kernel.term.Terms.subst_level
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L005_5

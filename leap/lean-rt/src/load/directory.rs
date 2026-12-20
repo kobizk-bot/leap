@@ -436,11 +436,9 @@ impl Cache {
         Ok(false)
     }
 
-    /// Search `im.startup_search_dirs` for the longest matching prefix cache (`0..p`) so extending a dependency
-    /// set (e.g. toolchain -> toolchain + deps) touches zero IR pages of modules `0..p`.
-    pub(super) fn restore_prefix<H: Host>(&self, rt: &mut Rt<H>, im: &Images) -> Result<Option<PrefixRestore>, Error> {
+    fn find_best_prefix_candidate(&self, im: &Images) -> Option<(usize, PathBuf, Directory)> {
         if !self.no_first_order || im.startup_search_dirs.is_empty() {
-            return Ok(None);
+            return None;
         }
         let fps: Vec<[u8; 32]> = im.modules().iter().map(|m| m.ir.fingerprint).collect();
         let mut best: Option<(usize, PathBuf, Directory)> = None;
@@ -461,10 +459,21 @@ impl Cache {
             }
             false
         };
-        if !im.startup_prefix_keys.is_empty() {
+        let keyed = !im.startup_prefix_keys.is_empty() || im.startup_prefix_key_salt.is_some();
+        let lazy_pkeys: Vec<blake3::Hash>;
+        let prefix_keys: &[blake3::Hash] = if !im.startup_prefix_keys.is_empty() {
+            &im.startup_prefix_keys
+        } else if let Some(salt) = im.startup_prefix_key_salt {
+            lazy_pkeys = im.compute_startup_prefix_keys(salt);
+            &lazy_pkeys
+        } else {
+            &[]
+        };
+        if keyed {
             // Check direct `<toolchain>/startup/ir-functions.bin` files first, then look up only the exact
             // hex directory names corresponding to prefixes `modules[..p]` (longest first) instead of reading
-            // every unrelated entry in `~/.cache/leap/startup`.
+            // every unrelated entry in `~/.cache/leap/startup`. Never fall back to an unrestricted scan when
+            // startup prefix keys are in use (including when keys were deferred on an exact `olean-entries.bin` hit).
             let mut root_dirs: Vec<(&PathBuf, FxHashSet<String>)> = Vec::with_capacity(im.startup_search_dirs.len());
             for root in &im.startup_search_dirs {
                 let direct = root.join("ir-functions.bin");
@@ -481,16 +490,31 @@ impl Cache {
                 }
                 root_dirs.push((root, names));
             }
-            for p in (1..=im.startup_prefix_keys.len().min(fps.len())).rev() {
+            let zeros = [0u8; 256];
+            for p in (1..prefix_keys.len().min(fps.len())).rev() {
                 if best.as_ref().is_some_and(|(bp, _, _)| *bp >= p) {
                     break;
                 }
-                let pkey = im.startup_prefix_keys[p - 1];
+                let pkey = prefix_keys[p - 1];
                 let dir_name = crate::native::hex(&pkey.as_bytes()[..16]);
+                let mut expected: Option<blake3::Hash> = None;
                 for (root, names) in &root_dirs {
                     if !names.contains(&dir_name) { continue; }
                     let cand = root.join(&dir_name).join("ir-functions.bin");
-                    if cand.is_file() && try_candidate(cand, None, &mut best) {
+                    if !cand.is_file() { continue; }
+                    let exp = *expected.get_or_insert_with(|| {
+                        let mut kh = blake3::Hasher::new();
+                        kh.update(pkey.as_bytes());
+                        let mut rem = p;
+                        while rem > 0 {
+                            let step = rem.min(zeros.len());
+                            kh.update(&zeros[..step]);
+                            rem -= step;
+                        }
+                        kh.update(&self.registrations_hash);
+                        kh.finalize()
+                    });
+                    if try_candidate(cand, Some(exp), &mut best) {
                         break;
                     }
                 }
@@ -511,7 +535,13 @@ impl Cache {
                 }
             }
         }
-        let Some((_, cand_path, dir)) = best else { return Ok(None) };
+        best
+    }
+
+    /// Search `im.startup_search_dirs` for the longest matching prefix cache (`0..p`) so extending a dependency
+    /// set (e.g. toolchain -> toolchain + deps) touches zero IR pages of modules `0..p`.
+    pub(super) fn restore_prefix<H: Host>(&self, rt: &mut Rt<H>, im: &Images) -> Result<Option<PrefixRestore>, Error> {
+        let Some((_, cand_path, dir)) = self.find_best_prefix_candidate(im) else { return Ok(None) };
         Self::apply_directory(rt, im, dir, &cand_path, true)
     }
 
@@ -780,5 +810,145 @@ fn map_readonly_file(path: &std::path::Path, len: u64, random: bool) -> Result<O
         let advice = if random { libc::MADV_RANDOM } else { libc::MADV_SEQUENTIAL };
         if libc::madvise(at, size, advice) != 0 { return Err(io::Error::last_os_error().into()); }
         Ok(Some(std::slice::from_raw_parts(at as *const u8, size)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct NoHost;
+    impl Host for NoHost {
+        fn can_hold_local_handles(&self) -> bool { false }
+        fn ext_tag(_: &mut Rt<Self>, _: Ref<'_>) -> crate::interp::R<usize> {
+            crate::interp::trap("external object")
+        }
+        fn ext_proj<'a>(_: &mut Rt<Self>, _: Ref<'a>, _: usize) -> crate::interp::R<Ref<'a>> {
+            crate::interp::trap("external object")
+        }
+        fn ext_sproj(_: &mut Rt<Self>, _: Ref<'_>, _: usize, _: usize) -> crate::interp::R<u64> {
+            crate::interp::trap("external object")
+        }
+    }
+
+    fn write_dir_file(path: &std::path::Path, key: blake3::Hash, dir: &Directory) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        let payload = bincode::serialize(dir).unwrap();
+        let mut bytes = Vec::with_capacity(64 + payload.len());
+        bytes.extend_from_slice(key.as_bytes());
+        bytes.extend_from_slice(blake3::hash(&payload).as_bytes());
+        bytes.extend_from_slice(&payload);
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    fn make_dummy_dir(modules: Vec<[u8; 32]>, registrations_hash: [u8; 32]) -> Directory {
+        Directory {
+            version: DIRECTORY_FORMAT_VERSION,
+            modules,
+            registrations_hash,
+            row_count: 0,
+            rows_file: ([0; 32], 0),
+            hashes_file: ([0; 32], 0),
+            slots_file: ([0; 32], 8, 1),
+            signatures: ([0; 32], 0),
+            inits: FxHashMap::default(),
+            init_order: Vec::new(),
+            init_origins: Vec::new(),
+            reduced: FxHashMap::default(),
+            exported: FxHashMap::default(),
+            exports: Vec::new(),
+            registered_ids: Vec::new(),
+            ir_dup_collisions: Vec::new(),
+            extern_links: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn deferred_prefix_keys_reject_unrelated_same_ir_cache_on_exact_ir_failure() {
+        let dir = std::env::temp_dir().join(format!("leap-rt-deferred-pkeys-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("startup");
+        std::fs::create_dir_all(&root).unwrap();
+
+        let ir_a = *blake3::hash(b"ir-a").as_bytes();
+        let ir_b = *blake3::hash(b"ir-b").as_bytes();
+        let olean_a_current = *blake3::hash(b"olean-a-current").as_bytes();
+        let olean_a_other = *blake3::hash(b"olean-a-other").as_bytes();
+        let olean_b = *blake3::hash(b"olean-b").as_bytes();
+
+        let mut im = Images::from_test_modules(&[("ModA", ir_a, olean_a_current), ("ModB", ir_b, olean_b)]);
+        let salt = "test-image-cache-id";
+        let expected_pkeys = im.compute_startup_prefix_keys(salt);
+        assert_eq!(expected_pkeys.len(), 2);
+        let exact_identity = expected_pkeys[1];
+        let exact_dir_name = crate::native::hex(&exact_identity.as_bytes()[..16]);
+        let exact_path = root.join(&exact_dir_name).join("ir-functions.bin");
+
+        // Defer startup_prefix_keys (exact `olean-entries.bin` hit), leaving only `startup_prefix_key_salt`.
+        im.registration_cache = Some((exact_path.clone(), exact_identity));
+        im.startup_search_dirs = vec![root.clone()];
+        im.startup_prefix_keys.clear();
+        im.startup_prefix_key_salt = Some(salt);
+
+        let rt = Rt::new(NoHost);
+        let cache = Cache::new(&rt, &im, &[false, false]).expect("cache");
+
+        // Exact IR file exists on disk (as after a valid olean-entries.bin hit) but is truncated and rejected.
+        std::fs::create_dir_all(exact_path.parent().unwrap()).unwrap();
+        std::fs::write(&exact_path, b"truncated").unwrap();
+        let mut rt_restore = Rt::new(NoHost);
+        assert!(!cache.restore(&mut rt_restore, &im).unwrap());
+
+        // Write an unrelated hashed cache directory with the EXACT same IR fingerprints and registrations_hash,
+        // but for a different olean[2] entry fingerprint (`olean_a_other`).
+        let other_im = Images::from_test_modules(&[("ModA", ir_a, olean_a_other), ("ModB", ir_b, olean_b)]);
+        let other_pkeys = other_im.compute_startup_prefix_keys(salt);
+        let other_dir_name = crate::native::hex(&other_pkeys[1].as_bytes()[..16]);
+        assert_ne!(other_dir_name, exact_dir_name);
+        let other_cache_key = {
+            let mut h = blake3::Hasher::new();
+            h.update(other_pkeys[1].as_bytes());
+            h.update(&[0u8; 2]);
+            h.update(&cache.registrations_hash);
+            h.finalize()
+        };
+        write_dir_file(
+            &root.join(&other_dir_name).join("ir-functions.bin"),
+            other_cache_key,
+            &make_dummy_dir(vec![ir_a, ir_b], cache.registrations_hash),
+        );
+
+        // Lazy keyed prefix lookup must NOT accept the unrelated same-IR/different-entries hashed directory.
+        assert!(cache.find_best_prefix_candidate(&im).is_none());
+
+        // Also cover a syntactically valid exact IR file whose sidecar is missing: `restore` must reject it,
+        // and lazy keyed prefix lookup (even while the broken exact file stays on disk) still ignores the
+        // unrelated hashed directory and falls back only to a matching keyed prefix.
+        write_dir_file(&exact_path, cache.key, &make_dummy_dir(vec![ir_a, ir_b], cache.registrations_hash));
+        assert!(!cache.restore(&mut rt_restore, &im).unwrap());
+        assert!(cache.find_best_prefix_candidate(&im).is_none());
+        assert!(cache.restore_prefix(&mut rt_restore, &im).unwrap().is_none());
+
+        // Writing a matching keyed prefix cache for `[ModA]` with `olean_a_current` must be found lazily.
+        let prefix1_dir_name = crate::native::hex(&expected_pkeys[0].as_bytes()[..16]);
+        let prefix1_cache_key = {
+            let mut h = blake3::Hasher::new();
+            h.update(expected_pkeys[0].as_bytes());
+            h.update(&[0u8; 1]);
+            h.update(&cache.registrations_hash);
+            h.finalize()
+        };
+        write_dir_file(
+            &root.join(&prefix1_dir_name).join("ir-functions.bin"),
+            prefix1_cache_key,
+            &make_dummy_dir(vec![ir_a], cache.registrations_hash),
+        );
+        let (p, path, _) = cache.find_best_prefix_candidate(&im).expect("keyed prefix match");
+        assert_eq!(p, 1);
+        assert_eq!(path, root.join(&prefix1_dir_name).join("ir-functions.bin"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

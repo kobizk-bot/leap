@@ -314,6 +314,8 @@ pub(super) struct CallbackCheckpoint {
 /// The synchronized contexts of a suspended Lean caller.
 pub(super) struct FrameVersions<P> {
     versions: Vec<Version<P>>,
+    version_by_addr: FxHashMap<usize, smallvec::SmallVec<[usize; 1]>>,
+    live_versions: Vec<usize>,
     held: FxHashMap<usize, Version<P>>,
     level_extensions: FxHashMap<u64, LevelExtension>,
     depth: usize,
@@ -349,7 +351,14 @@ pub(super) struct LocalContexts {
 
 pub struct Sync<C: Core> {
     /// The contexts from the frame's base to the current one, in the order they were synchronized.
+    /// Mutations must go through the version-index helpers (`push_version`, `remove_version`,
+    /// `truncate_versions_drop`, `release_above`, `collect_versions`, `clear`) to keep
+    /// `version_by_addr` and `live_versions` in sync.
     pub versions: Vec<Version<C::Point>>,
+    /// Live `versions` indices by Lean `MetavarContext` address (ascending order; `.last()` matches `rposition`).
+    version_by_addr: FxHashMap<usize, smallvec::SmallVec<[usize; 1]>>,
+    /// Sorted indices into `versions` whose `obj` is `Some`.
+    live_versions: Vec<usize>,
     /// The synchronized contexts off that path that Lean code still holds, by address.
     held: FxHashMap<usize, Version<C::Point>>,
     /// The native simp runs whose Lean callbacks run, innermost last.
@@ -685,6 +694,8 @@ impl<C: Core> Sync<C> {
     pub fn new(f: Fns) -> Self {
         Sync {
             versions: Vec::new(),
+            version_by_addr: FxHashMap::default(),
+            live_versions: Vec::new(),
             held: FxHashMap::default(),
             runs: Vec::new(),
             seq: 0,
@@ -722,6 +733,7 @@ impl<C: Core> Sync<C> {
                 lopen: v.lopen.clone(), llog: 0, depth: v.depth, declared: v.declared.clone(), renamed: v.renamed.clone(), clamped: false }
         };
         s.versions = self.versions.iter().map(fork).collect();
+        s.rebuild_version_index();
         s.held = self.held.iter().map(|(&k, v)| (k, fork(v))).collect();
         s.seq = self.seq;
         s.until_collection = self.until_collection;
@@ -746,6 +758,8 @@ impl<C: Core> Sync<C> {
         self.scanned_revision = None;
         FrameVersions {
             versions: std::mem::take(&mut self.versions),
+            version_by_addr: std::mem::take(&mut self.version_by_addr),
+            live_versions: std::mem::take(&mut self.live_versions),
             held: std::mem::take(&mut self.held),
             level_extensions: std::mem::take(&mut self.level_extensions),
             depth: std::mem::take(&mut self.depth),
@@ -758,6 +772,8 @@ impl<C: Core> Sync<C> {
     pub(super) fn resume(&mut self, caller: FrameVersions<C::Point>) {
         self.clear();
         self.versions = caller.versions;
+        self.version_by_addr = caller.version_by_addr;
+        self.live_versions = caller.live_versions;
         self.held = caller.held;
         self.level_extensions = caller.level_extensions;
         self.depth = caller.depth;
@@ -800,6 +816,8 @@ impl<C: Core> Sync<C> {
     /// Drop every version.
     pub(super) fn clear(&mut self) {
         self.versions.clear();
+        self.version_by_addr.clear();
+        self.live_versions.clear();
         self.held.clear();
         self.level_extensions.clear();
         self.base_floor = 0;
@@ -807,14 +825,90 @@ impl<C: Core> Sync<C> {
         self.floors.clear();
     }
 
+    fn index_version(&mut self, idx: usize, addr: usize) {
+        self.version_by_addr.entry(addr).or_default().push(idx);
+        self.live_versions.push(idx);
+    }
+
+    fn unindex_addr_map(
+        version_by_addr: &mut FxHashMap<usize, smallvec::SmallVec<[usize; 1]>>,
+        addr: usize,
+        idx: usize,
+    ) {
+        if let Some(idxs) = version_by_addr.get_mut(&addr) {
+            if let Some(pos) = idxs.iter().rposition(|&i| i == idx) {
+                idxs.remove(pos);
+            }
+            if idxs.is_empty() {
+                version_by_addr.remove(&addr);
+            }
+        }
+    }
+
+    fn unindex_addr(&mut self, addr: usize, idx: usize) {
+        Self::unindex_addr_map(&mut self.version_by_addr, addr, idx);
+    }
+
+    fn rebuild_version_index(&mut self) {
+        self.version_by_addr.clear();
+        self.live_versions.clear();
+        for (i, v) in self.versions.iter().enumerate() {
+            if let Some(o) = &v.obj {
+                self.version_by_addr.entry(o.borrow().addr()).or_default().push(i);
+                self.live_versions.push(i);
+            }
+        }
+    }
+
+    fn push_version(&mut self, v: Version<C::Point>) {
+        let idx = self.versions.len();
+        let addr = v.obj.as_ref().map(|o| o.borrow().addr());
+        self.versions.push(v);
+        if let Some(addr) = addr {
+            self.index_version(idx, addr);
+        }
+    }
+
+    /// Remove `versions[idx]` and rebuild the index; only called from `callback_context`
+    /// (at most once per callback frame, where `versions` is small).
+    fn remove_version(&mut self, idx: usize) {
+        self.versions.remove(idx);
+        self.rebuild_version_index();
+    }
+
+    fn truncate_versions_drop(&mut self, n: usize) {
+        while self.live_versions.last().is_some_and(|&idx| idx >= n) {
+            let idx = self.live_versions.pop().unwrap();
+            if let Some(o) = &self.versions[idx].obj {
+                let addr = o.borrow().addr();
+                self.unindex_addr(addr, idx);
+            }
+        }
+        self.versions.truncate(n);
+    }
+
+    fn find_version_by_addr(&self, addr: usize) -> Option<usize> {
+        self.version_by_addr.get(&addr).and_then(|idxs| idxs.last().copied())
+    }
+
     /// Leave the versions after the first `n`: those Lean code still holds stay restorable.
     fn release_above(&mut self, n: usize) {
         assert!(self.floors.last().is_none_or(|f| n > f.index), "cannot release an active call floor");
         self.scanned_revision = None;
-        for v in self.versions.drain(n..) {
-            if !v.clamped && v.obj.as_ref().is_some_and(|o| held(o.borrow().erase())) {
-                let other = self.held.insert(v.addr(), v);
-                debug_assert!(other.is_none(), "a context is one version");
+        while self.live_versions.last().is_some_and(|&idx| idx >= n) {
+            self.live_versions.pop();
+        }
+        for (offset, v) in self.versions.drain(n..).enumerate() {
+            let idx = n + offset;
+            if let Some(o) = &v.obj {
+                let addr = o.borrow().addr();
+                Self::unindex_addr_map(&mut self.version_by_addr, addr, idx);
+                if !v.clamped && held(o.borrow().erase()) {
+                    let other = self.held.insert(addr, v);
+                    debug_assert!(other.is_none(), "a context is one version");
+                } else {
+                    self.level_extensions.remove(&v.seq);
+                }
             } else {
                 self.level_extensions.remove(&v.seq);
             }
@@ -847,7 +941,7 @@ impl<C: Core> Sync<C> {
         if self.held.get(&v.addr()).is_some_and(|h| h.seq == v.seq) {
             self.held.remove(&v.addr());
         }
-        self.versions.push(v);
+        self.push_version(v);
         self.scanned_revision = None;
     }
 
@@ -855,7 +949,7 @@ impl<C: Core> Sync<C> {
         debug_assert!(version.declared.iter().all(|j| (j as usize) < version.mvars), "a version declares only metavariables below its count");
         version.seq = self.seq;
         self.seq += 1;
-        self.versions.push(version);
+        self.push_version(version);
         if self.until_collection == 0 {
             self.collect_versions();
             self.until_collection = self.versions.len().max(4096);
@@ -868,9 +962,13 @@ impl<C: Core> Sync<C> {
         let last = self.versions.len().saturating_sub(1);
         let base_floor = self.base_floor;
         let floors = &self.floors;
-        for (i, v) in self.versions.iter_mut().enumerate().take(last).skip(1) {
-            if i == base_floor || floors.iter().any(|f| f.index == i) { continue; }
-            if v.obj.as_ref().is_none_or(|o| held(o.borrow().erase())) { continue; }
+        let mut dead: smallvec::SmallVec<[(usize, usize); 16]> = smallvec::SmallVec::new();
+        for &idx in &self.live_versions {
+            if idx == 0 || idx >= last || idx == base_floor || floors.iter().any(|f| f.index == idx) { continue; }
+            let v = &mut self.versions[idx];
+            let Some(o) = v.obj.as_ref() else { continue };
+            if held(o.borrow().erase()) { continue; }
+            let addr = o.borrow().addr();
             self.level_extensions.remove(&v.seq);
             v.obj = None;
             v.point = None;
@@ -878,6 +976,13 @@ impl<C: Core> Sync<C> {
             v.lmvars = IdSet::default();
             v.lopen = IdSet::default();
             v.declared = IdSet::default();
+            dead.push((addr, idx));
+        }
+        if !dead.is_empty() {
+            for (addr, idx) in dead {
+                self.unindex_addr(addr, idx);
+            }
+            self.live_versions.retain(|&idx| self.versions[idx].obj.is_some());
         }
         let extensions = &mut self.level_extensions;
         self.held.retain(|_, v| {
@@ -1845,6 +1950,8 @@ pub(super) fn stash_callback<C: Core>(rt: &mut Rt<MetaHost<C>>, caller: FrameVer
     let sync = &mut rt.host.sync;
     assert!(sync.floors.is_empty(), "a callback floor outlives its callback frame");
     let mut versions = std::mem::take(&mut sync.versions);
+    sync.version_by_addr.clear();
+    sync.live_versions.clear();
     sync.held.clear();
     sync.level_extensions.clear();
     sync.base_floor = 0;
@@ -1857,6 +1964,8 @@ pub(super) fn stash_callback<C: Core>(rt: &mut Rt<MetaHost<C>>, caller: FrameVer
     }
     let sync = &mut rt.host.sync;
     sync.versions = caller.versions;
+    sync.version_by_addr = caller.version_by_addr;
+    sync.live_versions = caller.live_versions;
     sync.held = caller.held;
     sync.level_extensions = caller.level_extensions;
     sync.depth = caller.depth;
@@ -1922,10 +2031,10 @@ pub fn callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<
     sync.depth = depth;
     sync.record(Version { obj: Some(base), point: Some(point), seq: 0, mvars: n, open: IdSet::default(), lmvars: IdSet::default(),
         lopen: IdSet::default(), llog, depth, declared: IdSet::default(), renamed, clamped: false });
-    rt.host.sync.versions.push(last);
+    rt.host.sync.push_version(last);
     rt.host.sync.scanned_revision = None;
     let r = hand_over(rt, obj, roots)?;
-    rt.host.sync.versions.remove(1);
+    rt.host.sync.remove_version(1);
     // The frame's synchronized depth ends with it (`stash_callback`).
     Ok(at_engine_depth(rt, r)?.0)
 }
@@ -2028,7 +2137,7 @@ fn callback_locals<C: Core>(rt: &mut Rt<MetaHost<C>>, i: usize, m: Obj<lean::Met
                 if current { return Ok(m); }
                 let v = sync.held.remove(&addr).expect("a held projection");
                 let r = v.context().to_owned();
-                sync.versions.push(v);
+                sync.push_version(v);
                 sync.scanned_revision = None;
                 return Ok(r);
             }
@@ -2477,7 +2586,7 @@ pub fn restore_base<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     assert!(sync.floors.is_empty(), "cannot restore frame base while a callback floor is active");
     sync.base_floor = 0;
     sync.base_watermark = 0;
-    sync.versions.truncate(1);
+    sync.truncate_versions_drop(1);
     sync.held.clear();
     enter_version(rt, 0);
 }
@@ -2489,7 +2598,7 @@ fn restore_held<C: Core>(rt: &mut Rt<MetaHost<C>>, v: Version<C::Point>) {
     let keep = sync.versions.partition_point(|w| w.seq < v.seq);
     assert!(sync.floors.last().is_none_or(|f| keep > f.index), "held restore cannot go below an active call floor");
     sync.release_above(keep);
-    sync.versions.push(v);
+    sync.push_version(v);
     let i = sync.versions.len() - 1;
     enter_version(rt, i);
 }
@@ -2736,7 +2845,12 @@ fn base_of<'m, C: Core>(
 ) -> R<Base<'m>> {
     let floor_maps_empty = maps_empty(rt.host.sync.versions[floor].context());
     let mut sibling = false;
-    for i in (floor..=top).rev() {
+    let mut live_pos = rt.host.sync.live_versions.len();
+    while live_pos > 0 {
+        live_pos -= 1;
+        let i = rt.host.sync.live_versions[live_pos];
+        if i > top { continue; }
+        if i < floor { break; }
         // Defer a universal match against a map-empty floor when newer versions sit above it,
         // so detached MetaM runs are recognized before rolling back post-floor native state.
         if i == floor && floor_maps_empty && top > floor {
@@ -2836,8 +2950,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
     if rt.host.sync.versions[top].addr() == addr {
         return Ok(());
     }
-    if let Some(rel) = rt.host.sync.versions[floor..].iter().rposition(|v| v.obj.as_ref().is_some_and(|o| o.borrow().addr() == addr)) {
-        let i = floor + rel;
+    if let Some(i) = rt.host.sync.find_version_by_addr(addr).filter(|&i| i >= floor) {
         if rt.trace_frames {
             eprintln!("[sync] restore version {i} of {top}");
         }
@@ -3815,5 +3928,86 @@ mod pa_tests {
         for (i, e) in elems.into_iter().enumerate() {
             assert_eq!(e.small(), Some(i));
         }
+    }
+
+    #[test]
+    fn sync_version_index_tracks_record_collect_release_and_suspend() {
+        use super::{IdSet, Sync, Version};
+        use lean_rt::obj::Obj;
+
+        use super::super::metam::testing::empty_map;
+        let mk_mctx = |d: usize| -> Obj<super::lean::MetavarContext> {
+            Obj::<super::lean::MetavarContext>::new(
+                Obj::small(d), Obj::small(0), Obj::small(0), Obj::small(0),
+                empty_map(), empty_map(), empty_map(), empty_map(), empty_map(), empty_map(), empty_map(),
+            )
+        };
+        let mk_ver = |obj: Obj<super::lean::MetavarContext>| -> Version<std::rc::Rc<crate::meta::Point>> {
+            Version {
+                obj: Some(obj),
+                point: None,
+                seq: 0,
+                mvars: 0,
+                open: IdSet::default(),
+                lmvars: IdSet::default(),
+                lopen: IdSet::default(),
+                llog: 0,
+                depth: 0,
+                declared: IdSet::default(),
+                renamed: Default::default(),
+                clamped: false,
+            }
+        };
+
+        let mut sync: Sync<crate::meta::Meta> = Sync::new(Default::default());
+        let o0 = mk_mctx(0);
+        let o1 = mk_mctx(1);
+        let o2 = mk_mctx(2);
+        let o3 = mk_mctx(3);
+        let (a0, a1, a2, a3) = (o0.borrow().addr(), o1.borrow().addr(), o2.borrow().addr(), o3.borrow().addr());
+
+        // Hold an extra reference to o1 so collect_versions keeps it, while o2 is unheld and collected.
+        let pin1 = o1.clone();
+        sync.record(mk_ver(o0));
+        sync.record(mk_ver(o1));
+        sync.record(mk_ver(o2));
+        sync.record(mk_ver(o3));
+        assert_eq!(sync.find_version_by_addr(a0), Some(0));
+        assert_eq!(sync.find_version_by_addr(a1), Some(1));
+        assert_eq!(sync.find_version_by_addr(a2), Some(2));
+        assert_eq!(sync.find_version_by_addr(a3), Some(3));
+        assert_eq!(sync.live_versions, vec![0, 1, 2, 3]);
+
+        sync.collect_versions();
+        assert_eq!(sync.find_version_by_addr(a0), Some(0));
+        assert_eq!(sync.find_version_by_addr(a1), Some(1));
+        assert_eq!(sync.find_version_by_addr(a2), None);
+        assert_eq!(sync.find_version_by_addr(a3), Some(3));
+        assert_eq!(sync.live_versions, vec![0, 1, 3]);
+
+        // Duplicate address returns highest index (matching `rposition`), and release_above restores prior index.
+        sync.push_version(mk_ver(pin1.clone()));
+        assert_eq!(sync.find_version_by_addr(a1), Some(4));
+        assert_eq!(sync.live_versions, vec![0, 1, 3, 4]);
+        sync.release_above(4);
+        assert_eq!(sync.find_version_by_addr(a1), Some(1));
+        assert_eq!(sync.live_versions, vec![0, 1, 3]);
+
+        // Suspend and resume preserve indices.
+        let frame = sync.suspend();
+        assert!(sync.versions.is_empty() && sync.live_versions.is_empty());
+        assert_eq!(sync.find_version_by_addr(a1), None);
+        sync.resume(frame);
+        assert_eq!(sync.find_version_by_addr(a1), Some(1));
+        assert_eq!(sync.find_version_by_addr(a3), Some(3));
+        assert_eq!(sync.live_versions, vec![0, 1, 3]);
+
+        // Truncate drops above index 1.
+        sync.truncate_versions_drop(1);
+        assert_eq!(sync.find_version_by_addr(a0), Some(0));
+        assert_eq!(sync.find_version_by_addr(a1), None);
+        assert_eq!(sync.find_version_by_addr(a3), None);
+        assert_eq!(sync.live_versions, vec![0]);
+        drop(pin1);
     }
 }

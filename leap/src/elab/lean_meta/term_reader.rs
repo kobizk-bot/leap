@@ -93,19 +93,19 @@ pub(super) fn with_caller<C: Core, T>(rt: &mut Rt<MetaHost<C>>, term: Ref<'_, le
     let section = std::mem::replace(&mut e.section_fvars, section);
     let check = std::mem::replace(&mut e.check_deprecated, check);
     let name = std::mem::replace(&mut e.decl_name, name);
-    let opens = std::mem::replace(&mut e.scope.opens, Rc::new(opens));
-    let ns = std::mem::replace(&mut e.scope.ns, ns);
+    let opens = std::mem::replace(&mut e.command.scope.opens, Rc::new(opens));
+    let ns = std::mem::replace(&mut e.command.scope.ns, ns);
     let reader = std::mem::replace(&mut e.term_reader, reader);
     let save_rec_app_syntax = std::mem::replace(&mut e.save_rec_app_syntax, flags & 1 != 0);
-    let noncomputable = std::mem::replace(&mut e.scope.noncomputable, flags & 2 != 0);
+    let noncomputable = std::mem::replace(&mut e.command.scope.noncomputable, flags & 2 != 0);
     let result = f(rt);
     let e = rt.elab();
     e.section_fvars = section;
     e.save_rec_app_syntax = save_rec_app_syntax;
-    e.scope.noncomputable = noncomputable;
+    e.command.scope.noncomputable = noncomputable;
     e.term_reader = reader;
-    e.scope.opens = opens;
-    e.scope.ns = ns;
+    e.command.scope.opens = opens;
+    e.command.scope.ns = ns;
     e.decl_name = name;
     e.check_deprecated = check;
     Ok(result)

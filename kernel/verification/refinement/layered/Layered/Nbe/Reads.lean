@@ -186,6 +186,7 @@ theorem Reads.functional {R : Rd} {k h a b} (ha : Reads R k h a) (hb : Reads R k
     | loc hi' h => rw [hi] at hi'; cases hi'; rw [ih h]
   | const hl => cases hb with | const hl' => rw [Rd.LvlsReads.functional hl hl']
   | proj _ ih => cases hb with | proj h => rw [ih h]
+  | stuck _ _ ih => cases hb with | stuck h _ => rw [ih h]
   | spine hsp hvlen hlen hargs _ ih =>
     cases hb with
     | spine hsp' hvlen' hlen' hargs' hreads' =>
@@ -357,6 +358,7 @@ theorem Reads.mono {R R' : Rd} (hx : StoreExtends R R') {k h a} (ha : Reads R k 
   | loc hi _ ih => exact .loc (hx.locals _ _ hi) ih
   | const hl => exact .const (hx.lvls hl)
   | proj _ ih => exact .proj ih
+  | stuck _ hs ih => exact .stuck ih hs
   | spine hsp hvlen hlen hargs _ ih =>
     exact .spine (hx.spines _ _ hsp) hvlen hlen (fun i hi => hx.spine_args _ _ (hargs i hi)) ih
   | root he hf hl hs => exact .root (hx.envs _ _ he) hf hl (hx.substOpt hs)

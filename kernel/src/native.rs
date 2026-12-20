@@ -190,7 +190,8 @@ fn verify(t: &mut Terms, env: &Environment, context: &Context, verdicts: &mut Fx
         return false;
     };
     let checkpoint = t.checkpoint();
-    let engine = Engine::without_native(std::mem::take(t), env, context, HEARTBEATS, DEPTH);
+    let unmasked = context.without_opaque();
+    let engine = Engine::without_native(std::mem::take(t), env, &unmasked, HEARTBEATS, DEPTH);
     let mut verifier = Verifier { en: engine, next: 0, one: 0, nat, zero, succ, boolean: None };
     verifier.one = verifier.en.t.succ(0);
     verifier.boolean = boolean(env, &known);

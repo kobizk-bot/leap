@@ -595,6 +595,22 @@ def ApplySpineSpec (W : World)
           Evidence W G'.locals ((G.handles.val f).join (LocalOrigin.joinList (vs.map G.handles.val)))
             (.applySpine vf args vr)
 
+def TryProjectSpec (W : World)
+    (fn : nbe.Engine → nbe.V → U32 → U32 → Bool →
+      Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {s : nbe.V} {n i : U32} {checkOpaque : Bool} {vs : CVal}
+    {r : core.result.Result (Option nbe.V) nbe.Fail},
+    Inv W G Δ en → ReadsVal (EngineRd en) s vs → vs.Below en.d.val → (G.handles.val s).Allows Δ →
+    fn en s n i checkOpaque = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err f => FailureIn W G' Δ en' f
+      | .Ok none => ProjStuck W vs n i.val
+      | .Ok (some out) =>
+        ∃ vr, ReadsVal (EngineRd en') out vr ∧ ScopedBy vs.Below vr ∧
+          UsableBy (G.handles.val s) (G'.handles.val out) ∧
+          Evidence W G'.locals (G.handles.val s) (.project vs n i.val vr)
+
 def ProjectSpec (W : World)
     (fn : nbe.Engine → nbe.V → U32 → U32 → Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) : Prop :=
   ∀ {G Δ} {en en' : nbe.Engine} {s : nbe.V} {n i : U32} {vs : CVal}
@@ -608,6 +624,30 @@ def ProjectSpec (W : World)
         ∃ vr, ReadsVal (EngineRd en') out vr ∧ ScopedBy vs.Below vr ∧
           UsableBy (G.handles.val s) (G'.handles.val out) ∧
           Evidence W G'.locals (G.handles.val s) (.project vs n i.val vr)
+
+def StepProjSpec (W : World)
+    (fn : nbe.Engine → U32 → U32 → nbe.V → U32 →
+      Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {n i : U32} {s : nbe.V} {sp : U32}
+    {vs : CVal} {args : List CVal} {bvs : List nbe.V}
+    {r : core.result.Result (Option nbe.V) nbe.Fail},
+    Inv W G Δ en → ReadsVal (EngineRd en) s vs →
+    Reads (EngineRd en) .spine sp args → SpineHandles (EngineRd en) sp bvs →
+    vs.Below en.d.val → (∀ a ∈ args, a.Below en.d.val) →
+    (G.handles.val s).Allows Δ → (∀ u ∈ bvs, (G.handles.val u).Allows Δ) →
+    fn en n i s sp = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err f => FailureIn W G' Δ en' f
+      | .Ok none => True
+      | .Ok (some out) =>
+        ∃ b, ReadsVal (EngineRd en') out b ∧
+          ScopedBy (fun k => vs.Below k ∧ ∀ a ∈ args, a.Below k) b ∧
+          UsableBy ((G.handles.val s).join (LocalOrigin.joinList (bvs.map G.handles.val)))
+            (G'.handles.val out) ∧
+          Evidence W G'.locals
+            ((G.handles.val s).join (LocalOrigin.joinList (bvs.map G.handles.val)))
+            (.step (.neutral (.proj n i.val vs) args) b)
 
 def StringCtorSpec (W : World)
     (fn : nbe.Engine → nbe.V → Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)) : Prop :=
@@ -1042,108 +1082,48 @@ def EvalAppNeutralPost (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
         Evidence W G'.locals (evalOrigin W Δ G.handles env1 e)
           (.applySpine (.neutral ch base) (preVals ++ argVals) vr)
 
-def EvalAppLoop1Spec (W : World)
-    (fn : nbe.Engine → nbe.EnvId → U32 → U32 → scope_backend.PackedNode → U32 → U32 → U32 →
-      scope_backend.PackedNode → Slice U32 → U32 → nbe.List → nbe.Class → U32 → nbe.Class →
-      Usize → nbe.V → smallvec.SmallVec (Array nbe.V 16#usize) nbe.V → nbe.Class →
-      scope_backend.PackedKind → scope_backend.PackedKind → U32 →
-      env.Environment → synthetic.Context →
-      Slice scope_backend.PackedNode → Slice (Array U32 2#usize) → Slice env.DeclMeta →
-      env.Environment → synthetic.Context →
-      Slice scope_backend.PackedNode → Slice (Array U32 2#usize) → Slice env.DeclMeta →
-      env.Environment → synthetic.Context →
-      Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) : Prop :=
-  ∀ {G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e first_f first_a : U32}
-    {fp : scope_backend.PackedNode} {f2 a2 head : U32} {hp : scope_backend.PackedNode}
-    {args : Slice U32} {n : U32} {l : nbe.List} {cls : nbe.Class} {n1 : U32} {cls1 : nbe.Class}
-    {i : Usize} {a0 : nbe.V} {vals : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V}
-    {c0 : nbe.Class} {pk pk1 : scope_backend.PackedKind} {i1 : U32}
-    {e1 : env.Environment} {c1 : synthetic.Context}
-    {s0 : Slice scope_backend.PackedNode} {s1 : Slice (Array U32 2#usize)} {s2 : Slice env.DeclMeta}
-    {e2 : env.Environment} {c2 : synthetic.Context}
-    {s3 : Slice scope_backend.PackedNode} {s4 : Slice (Array U32 2#usize)} {s5 : Slice env.DeclMeta}
-    {e3 : env.Environment} {c3 : synthetic.Context}
-    {σ : CEnv} {ch : CHead} {base : List CVal} {bvs : List nbe.V} {preVals : List CVal}
-    {r : core.result.Result nbe.V nbe.Fail},
-    EvalAppNeutralPre W G Δ en env1 e args i (.Const n l cls) 0#u32 σ ch base bvs
-      vals.data.val preVals →
-    fn en env1 first_f first_a fp f2 a2 head hp args n l cls n1 cls1 i a0 vals c0 pk pk1 i1
-      e1 c1 s0 s1 s2 e2 c2 s3 s4 s5 e3 c3 = ok (r, en') →
-    EvalAppNeutralPost W G Δ en en' env1 e args i σ ch base preVals r
-
 def EvalAppLoop0Spec (W : World)
-    (fn : nbe.Engine → nbe.EnvId → U32 → U32 → scope_backend.PackedNode → U32 → U32 → U32 →
-      scope_backend.PackedNode → Slice U32 → U32 → nbe.List → nbe.Class → U32 → nbe.Class →
-      Usize → nbe.V → nbe.V → nbe.Class →
-      scope_backend.PackedKind → scope_backend.PackedKind → U32 →
-      env.Environment → synthetic.Context →
-      Slice scope_backend.PackedNode → Slice (Array U32 2#usize) → Slice env.DeclMeta →
-      env.Environment → synthetic.Context →
-      Slice scope_backend.PackedNode → Slice (Array U32 2#usize) → Slice env.DeclMeta →
-      env.Environment → synthetic.Context →
-      Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) : Prop :=
-  ∀ {G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e first_f first_a : U32}
-    {fp : scope_backend.PackedNode} {f2 a2 head : U32} {hp : scope_backend.PackedNode}
-    {args : Slice U32} {n : U32} {l : nbe.List} {cls : nbe.Class} {n1 : U32} {cls1 : nbe.Class}
-    {i : Usize} {a0 f : nbe.V} {c0 : nbe.Class} {pk pk1 : scope_backend.PackedKind} {i1 : U32}
-    {e1 : env.Environment} {c1 : synthetic.Context}
-    {s0 : Slice scope_backend.PackedNode} {s1 : Slice (Array U32 2#usize)} {s2 : Slice env.DeclMeta}
-    {e2 : env.Environment} {c2 : synthetic.Context}
-    {s3 : Slice scope_backend.PackedNode} {s4 : Slice (Array U32 2#usize)} {s5 : Slice env.DeclMeta}
-    {e3 : env.Environment} {c3 : synthetic.Context}
-    {σ : CEnv} {vf : CVal} {r : core.result.Result nbe.V nbe.Fail},
-    Inv W G Δ en → EnvRep (EngineRd en) env1 σ → σ.Below en.d.val →
-    (G.handles.env env1).Allows Δ →
-    i.val ≤ args.val.length →
-    (∀ a ∈ args.val.take i.val, HasFree W a → HasFree W e) →
-    ReadsVal (EngineRd en) f vf → ScopedBy σ.Below vf →
-    UsableBy (evalOrigin W Δ G.handles env1 e) (G.handles.val f) →
-    fn en env1 first_f first_a fp f2 a2 head hp args n l cls n1 cls1 i a0 f c0 pk pk1 i1
-      e1 c1 s0 s1 s2 e2 c2 s3 s4 s5 e3 c3 = ok (r, en') →
-    ∃ G', EvalAppResOk W G G' Δ en en' env1 e args i σ vf r
-
-def EvalAppLoop2Spec (W : World)
-    (fn : nbe.Engine → nbe.EnvId → Slice U32 → U32 → nbe.List → nbe.Class →
+    (fn : nbe.Engine → nbe.EnvId → Slice U32 → nbe.Head →
       Usize → Array nbe.V 4#usize → Usize →
       Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) : Prop :=
   ∀ {G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32} {args : Slice U32}
-    {n : U32} {l : nbe.List} {cls : nbe.Class} {i : Usize} {vals : Array nbe.V 4#usize} {k : Usize}
+    {hd : nbe.Head} {i : Usize} {vals : Array nbe.V 4#usize} {k : Usize}
     {σ : CEnv} {ch : CHead} {base : List CVal} {bvs : List nbe.V} {preVals : List CVal}
     {r : core.result.Result nbe.V nbe.Fail},
     k.val + i.val ≤ 4 →
-    EvalAppNeutralPre W G Δ en env1 e args i (.Const n l cls) 0#u32 σ ch base bvs
+    EvalAppNeutralPre W G Δ en env1 e args i hd 0#u32 σ ch base bvs
       (vals.val.take k.val) preVals →
-    fn en env1 args n l cls i vals k = ok (r, en') →
+    fn en env1 args hd i vals k = ok (r, en') →
     EvalAppNeutralPost W G Δ en en' env1 e args i σ ch base preVals r
 
-def EvalAppLoop3Spec (W : World)
-    (fn : nbe.Engine → nbe.EnvId → Slice U32 → U32 → nbe.List → nbe.Class →
+def EvalAppLoop1Spec (W : World)
+    (fn : nbe.Engine → nbe.EnvId → Slice U32 → nbe.Head →
       Usize → Array nbe.V 16#usize → Usize →
       Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) : Prop :=
   ∀ {G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32} {args : Slice U32}
-    {n : U32} {l : nbe.List} {cls : nbe.Class} {i : Usize} {vals : Array nbe.V 16#usize} {k : Usize}
+    {hd : nbe.Head} {i : Usize} {vals : Array nbe.V 16#usize} {k : Usize}
     {σ : CEnv} {ch : CHead} {base : List CVal} {bvs : List nbe.V} {preVals : List CVal}
     {r : core.result.Result nbe.V nbe.Fail},
     k.val + i.val ≤ 16 →
-    EvalAppNeutralPre W G Δ en env1 e args i (.Const n l cls) 0#u32 σ ch base bvs
+    EvalAppNeutralPre W G Δ en env1 e args i hd 0#u32 σ ch base bvs
       (vals.val.take k.val) preVals →
-    fn en env1 args n l cls i vals k = ok (r, en') →
+    fn en env1 args hd i vals k = ok (r, en') →
     EvalAppNeutralPost W G Δ en en' env1 e args i σ ch base preVals r
 
-def EvalAppLoop4Spec (W : World)
-    (fn : nbe.Engine → nbe.EnvId → Slice U32 → U32 → nbe.List → nbe.Class →
+def EvalAppLoop2Spec (W : World)
+    (fn : nbe.Engine → nbe.EnvId → Slice U32 → nbe.Head →
       Usize → alloc.vec.Vec nbe.V →
       Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) : Prop :=
   ∀ {G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32} {args : Slice U32}
-    {n : U32} {l : nbe.List} {cls : nbe.Class} {i : Usize} {vals : alloc.vec.Vec nbe.V}
+    {hd : nbe.Head} {i : Usize} {vals : alloc.vec.Vec nbe.V}
     {σ : CEnv} {ch : CHead} {base : List CVal} {bvs : List nbe.V} {preVals : List CVal}
     {r : core.result.Result nbe.V nbe.Fail},
-    EvalAppNeutralPre W G Δ en env1 e args i (.Const n l cls) 0#u32 σ ch base bvs
+    EvalAppNeutralPre W G Δ en env1 e args i hd 0#u32 σ ch base bvs
       vals.val preVals →
-    fn en env1 args n l cls i vals = ok (r, en') →
+    fn en env1 args hd i vals = ok (r, en') →
     EvalAppNeutralPost W G Δ en en' env1 e args i σ ch base preVals r
 
-def EvalAppLoop5Spec (W : World)
+def EvalAppLoop3Spec (W : World)
     (fn : nbe.Engine → nbe.EnvId → U32 → U32 → scope_backend.PackedNode → U32 → U32 → U32 →
       scope_backend.PackedNode → Slice U32 → nbe.V → Usize →
       scope_backend.PackedKind → scope_backend.PackedKind →
@@ -1165,38 +1145,7 @@ def EvalAppLoop5Spec (W : World)
     (∀ r en', out = .inl (r, en') → ∃ G', EvalAppResOk W G G' Δ en en' env1 e args i σ vf r) ∧
     (∀ v en', out = .inr (v, en') → ∃ G', EvalAppResOk W G G' Δ en en' env1 e args i σ vf (.Ok v))
 
-def EvalAppLoop5Inner0Spec (W : World)
-    (fn : nbe.Engine → nbe.EnvId → U32 → U32 → scope_backend.PackedNode → U32 → U32 → U32 →
-      scope_backend.PackedNode → Slice U32 → nbe.V → Usize →
-      nbe.Head → U32 → U32 → nbe.List → U32 → U32 → nbe.V →
-      smallvec.SmallVec (Array nbe.V 16#usize) nbe.V →
-      scope_backend.PackedKind → scope_backend.PackedKind → U32 →
-      env.Environment → synthetic.Context →
-      Slice scope_backend.PackedNode → Slice (Array U32 2#usize) → Slice env.DeclMeta →
-      env.Environment → synthetic.Context →
-      Slice scope_backend.PackedNode → Slice (Array U32 2#usize) → Slice env.DeclMeta →
-      env.Environment → synthetic.Context →
-      Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) : Prop :=
-  ∀ {G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e first_f first_a : U32}
-    {fp : scope_backend.PackedNode} {f2 a2 head : U32} {hp : scope_backend.PackedNode}
-    {args : Slice U32} {f : nbe.V} {i : Usize}
-    {h0 : nbe.Head} {sp0 n : U32} {l : nbe.List} {sp1 n1 : U32} {a0 : nbe.V}
-    {vals : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V}
-    {pk pk1 : scope_backend.PackedKind} {i1 : U32}
-    {e1 : env.Environment} {c1 : synthetic.Context}
-    {s0 : Slice scope_backend.PackedNode} {s1 : Slice (Array U32 2#usize)} {s2 : Slice env.DeclMeta}
-    {e2 : env.Environment} {c2 : synthetic.Context}
-    {s3 : Slice scope_backend.PackedNode} {s4 : Slice (Array U32 2#usize)} {s5 : Slice env.DeclMeta}
-    {e3 : env.Environment} {c3 : synthetic.Context}
-    {σ : CEnv} {ch : CHead} {base : List CVal} {bvs : List nbe.V} {preVals : List CVal}
-    {r : core.result.Result nbe.V nbe.Fail},
-    EvalAppNeutralPre W G Δ en env1 e args i (.Const n l .Constructor) 0#u32 σ ch base bvs
-      vals.data.val preVals →
-    fn en env1 first_f first_a fp f2 a2 head hp args f i h0 sp0 n l sp1 n1 a0 vals pk pk1 i1
-      e1 c1 s0 s1 s2 e2 c2 s3 s4 s5 e3 c3 = ok (r, en') →
-    EvalAppNeutralPost W G Δ en en' env1 e args i σ ch base preVals r
-
-def EvalAppLoop5Inner1Spec (W : World)
+def EvalAppLoop3Inner0Spec (W : World)
     (fn : nbe.Engine → nbe.EnvId → U32 → U32 → scope_backend.PackedNode → U32 → U32 → U32 →
       scope_backend.PackedNode → Slice U32 → nbe.V → Usize →
       nbe.Head → U32 → nbe.Head → U32 → Array nbe.V 4#usize → Usize →
@@ -1223,7 +1172,7 @@ def EvalAppLoop5Inner1Spec (W : World)
       e1 c1 s0 s1 s2 e2 c2 = ok (r, en') →
     EvalAppNeutralPost W G Δ en en' env1 e args i σ ch base preVals r
 
-def EvalAppLoop5Inner2Spec (W : World)
+def EvalAppLoop3Inner1Spec (W : World)
     (fn : nbe.Engine → nbe.EnvId → U32 → U32 → scope_backend.PackedNode → U32 → U32 → U32 →
       scope_backend.PackedNode → Slice U32 → nbe.V → Usize →
       nbe.Head → U32 → nbe.Head → U32 → Array nbe.V 16#usize → Usize →
@@ -1250,7 +1199,7 @@ def EvalAppLoop5Inner2Spec (W : World)
       e1 c1 s0 s1 s2 e2 c2 = ok (r, en') →
     EvalAppNeutralPost W G Δ en en' env1 e args i σ ch base preVals r
 
-def EvalAppLoop5Inner3Spec (W : World)
+def EvalAppLoop3Inner2Spec (W : World)
     (fn : nbe.Engine → nbe.EnvId → U32 → U32 → scope_backend.PackedNode → U32 → U32 → U32 →
       scope_backend.PackedNode → Slice U32 → nbe.V → Usize →
       nbe.Head → U32 → nbe.Head → U32 → alloc.vec.Vec nbe.V →
@@ -1727,7 +1676,26 @@ def AsNatSpec (W : World)
       match r with
       | .Err f => FailureIn W G' Δ en' f
       | .Ok none => True
-      | .Ok (some bu) => NatReservedOK W → Evidence W G'.locals (G.handles.val v) (.asNat a bu.val)
+      | .Ok (some bu) => Evidence W G'.locals (G.handles.val v) (.asNat a bu.val)
+
+def NatFromWhnfSpec (W : World)
+    (fn : nbe.Engine → nbe.V →
+      Result ((core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {v : nbe.V} {a : CVal}
+    {r : core.result.Result (Option num_bigint.biguint.BigUint) nbe.Fail},
+    Inv W G Δ en →
+    ReadsVal (EngineRd en) v a → a.Below en.d.val → (G.handles.val v).Allows Δ →
+    fn en v = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err f => FailureIn W G' Δ en' f
+      | .Ok none => True
+      | .Ok (some bu) =>
+        Evidence W G'.locals (G.handles.val v) (.asNat a bu.val) ∧
+        (∀ s us aPred, a = .neutral (.const s us .Constructor) [aPred] →
+          W.known.nat_succ = some s →
+          ∃ kPred, bu.val = kPred + 1 ∧
+            Evidence W G'.locals (G.handles.val v) (.asNat aPred kPred))
 
 /-- The successor scan of `nat_from_whnf`: an early exit is a failure, a break carries the
 numeral above the `succs` successors already crossed. -/
@@ -1746,8 +1714,12 @@ def NatFromWhnfLoopSpec (W : World)
       ∃ G' err, res = .Err err ∧ EnginePost W G Δ en en' G' ∧ FailureIn W G' Δ en' err) ∧
     (∀ en' v' succs' pending' number, out = .inl (en', v', succs', pending', number) →
       ∃ G', EnginePost W G Δ en en' G' ∧
-        ∀ bu, number = some bu → NatReservedOK W →
-          ∃ k, bu.val = k + succs.val ∧ Evidence W G'.locals (G.handles.val v) (.asNat a k))
+        ∀ bu, number = some bu →
+          ∃ k, bu.val = k + succs.val ∧ Evidence W G'.locals (G.handles.val v) (.asNat a k) ∧
+            (∀ s us aPred, a = .neutral (.const s us .Constructor) [aPred] →
+              W.known.nat_succ = some s →
+              ∃ kPred, k = kPred + 1 ∧
+                Evidence W G'.locals (G.handles.val v) (.asNat aPred kPred)))
 
 def DeltaStepSpec (W : World)
     (fn : nbe.Engine → nbe.V → Result ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)) : Prop :=
@@ -3421,21 +3393,32 @@ def ConvStructureEtaClosureSpec (W : World)
           (arity.val ≤ applied.val → ys.length = params.val + fields.val ∧
             Evidence W G'.locals o (.etaConvFields ax induct 0 (ys.drop params.val)))
 
+def InferForConvSpec (W : World)
+    (fn : nbe.Engine → nbe.V → Result ((core.result.Result Unit nbe.Fail) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {x : nbe.V} {ax : CVal}
+    {r : core.result.Result Unit nbe.Fail},
+    Inv W G Δ en → ReadsVal (EngineRd en) x ax → ax.Below en.d.val → (G.handles.val x).Allows Δ →
+    fn en x = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err f => FailureIn W G' Δ en' f
+      | .Ok () => True
+
 def ConvStepSpec (W : World)
-    (fn : nbe.Engine → nbe.V → nbe.V →
+    (fn : nbe.Engine → nbe.V → nbe.V → Bool →
       Result ((core.result.Result nbe.Step nbe.Fail) × nbe.Engine)) : Prop :=
-  ∀ {G Δ} {en en' : nbe.Engine} {x y : nbe.V} {ax ay : CVal}
+  ∀ {G Δ} {en en' : nbe.Engine} {x y : nbe.V} {unfolded : Bool} {ax ay : CVal}
     {r : core.result.Result nbe.Step nbe.Fail},
     Inv W G Δ en → ReadsVal (EngineRd en) x ax → ReadsVal (EngineRd en) y ay →
     ax.Below en.d.val → ay.Below en.d.val →
     (G.handles.val x).Allows Δ → (G.handles.val y).Allows Δ →
-    fn en x y = ok (r, en') →
+    fn en x y unfolded = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
       | .Err f => FailureIn W G' Δ en' f
       | .Ok (.Done b) =>
         b = true → ConversionEvidence W G'.locals ((G.handles.val x).join (G.handles.val y)) ax ay
-      | .Ok (.Next a b) =>
+      | .Ok (.Next a b) | .Ok (.Unfolded a b) =>
         ∃ va vb, ReadsVal (EngineRd en') a va ∧ ReadsVal (EngineRd en') b vb ∧
           va.Below en'.d.val ∧ vb.Below en'.d.val ∧
           UsableBy ((G.handles.val x).join (G.handles.val y)) (G'.handles.val a) ∧
@@ -3448,18 +3431,18 @@ def ConvStepSpec (W : World)
 def ConvClosureSpec (W : World)
     (fn : nbe.Engine.conv_inner.closure → nbe.Engine →
       Result ((core.result.Result nbe.Step nbe.Fail) × nbe.Engine)) : Prop :=
-  ∀ {G Δ} {en en' : nbe.Engine} {x y : nbe.V} {ax ay : CVal}
+  ∀ {G Δ} {en en' : nbe.Engine} {x y : nbe.V} {unfolded : Bool} {ax ay : CVal}
     {r : core.result.Result nbe.Step nbe.Fail},
     Inv W G Δ en → ReadsVal (EngineRd en) x ax → ReadsVal (EngineRd en) y ay →
     ax.Below en.d.val → ay.Below en.d.val →
     (G.handles.val x).Allows Δ → (G.handles.val y).Allows Δ →
-    fn (x, y) en = ok (r, en') →
+    fn (x, y, unfolded) en = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
       | .Err f => FailureIn W G' Δ en' f
       | .Ok (.Done b) =>
         b = true → ConversionEvidence W G'.locals ((G.handles.val x).join (G.handles.val y)) ax ay
-      | .Ok (.Next a b) =>
+      | .Ok (.Next a b) | .Ok (.Unfolded a b) =>
         ∃ va vb, ReadsVal (EngineRd en') a va ∧ ReadsVal (EngineRd en') b vb ∧
           va.Below en'.d.val ∧ vb.Below en'.d.val ∧
           UsableBy ((G.handles.val x).join (G.handles.val y)) (G'.handles.val a) ∧
@@ -3510,16 +3493,16 @@ def ConvInnerSpec (W : World)
     ConvWalkResult W Δ en G G x y ax ay out
 
 def ConvLoop0Spec (W : World)
-    (fn : nbe.Engine → nbe.V → nbe.V → Usize → Bool → ConvTrail → Usize →
+    (fn : nbe.Engine → nbe.V → nbe.V → Usize → Bool → ConvTrail → Usize → Bool →
       env.Environment → synthetic.Context → Result ConvAnswer) : Prop :=
-  ∀ {initial G Δ} {start en : nbe.Engine} {x y : nbe.V} {owned : Bool} {visited : ConvTrail}
+  ∀ {initial G Δ} {start en : nbe.Engine} {x y : nbe.V} {owned unfolded : Bool} {visited : ConvTrail}
     {eager entry : Usize} {e : env.Environment} {c : synthetic.Context} {ax ay : CVal} {out : ConvAnswer},
     WalkState W Δ start initial owned en G →
     ReadsVal (EngineRd en) x ax → ReadsVal (EngineRd en) y ay →
     ax.Below en.d.val → ay.Below en.d.val →
     (G.handles.val x).Allows Δ → (G.handles.val y).Allows Δ →
     (∀ key ∈ visited.data.val, VisitedPair W (EngineRd en) G x y ax ay key) →
-    fn en x y eager owned visited entry e c = ok out →
+    fn en x y eager owned visited entry unfolded e c = ok out →
     ConvWalkResult W Δ start initial G x y ax ay out
 
 /-! ### 5. Simultaneous `CoreContract` and Admissibility on `Proof.Core` -/
@@ -3568,22 +3551,21 @@ structure CoreContract (W : World) (fs : Proof.Core.Functions) : Prop where
   eval_lam_args_loop : EvalLamArgsLoopSpec W (Proof.Core.eval_lam_args_loop0 fs)
   eval_lam_args : EvalLamArgsSpec W (Proof.Core.eval_lam_args fs)
   eval_app : EvalAppSpec W (Proof.Core.eval_app fs)
-  eval_app_loop1 : EvalAppLoop1Spec W (Proof.Core.eval_app_loop1 fs)
   eval_app_loop0 : EvalAppLoop0Spec W (Proof.Core.eval_app_loop0 fs)
+  eval_app_loop1 : EvalAppLoop1Spec W (Proof.Core.eval_app_loop1 fs)
   eval_app_loop2 : EvalAppLoop2Spec W (Proof.Core.eval_app_loop2 fs)
   eval_app_loop3 : EvalAppLoop3Spec W (Proof.Core.eval_app_loop3 fs)
-  eval_app_loop4 : EvalAppLoop4Spec W (Proof.Core.eval_app_loop4 fs)
-  eval_app_loop5 : EvalAppLoop5Spec W (Proof.Core.eval_app_loop5 fs)
-  eval_app_loop5_0 : EvalAppLoop5Inner0Spec W (Proof.Core.eval_app_loop5_loop0 fs)
-  eval_app_loop5_1 : EvalAppLoop5Inner1Spec W (Proof.Core.eval_app_loop5_loop1 fs)
-  eval_app_loop5_2 : EvalAppLoop5Inner2Spec W (Proof.Core.eval_app_loop5_loop2 fs)
-  eval_app_loop5_3 : EvalAppLoop5Inner3Spec W (Proof.Core.eval_app_loop5_loop3 fs)
+  eval_app_loop3_0 : EvalAppLoop3Inner0Spec W (Proof.Core.eval_app_loop3_loop0 fs)
+  eval_app_loop3_1 : EvalAppLoop3Inner1Spec W (Proof.Core.eval_app_loop3_loop1 fs)
+  eval_app_loop3_2 : EvalAppLoop3Inner2Spec W (Proof.Core.eval_app_loop3_loop2 fs)
   local_ : LocalSpec W (Proof.Core.local fs)
   apply : ApplySpec W (Proof.Core.apply fs)
   apply_many_loop : ApplyManyLoopSpec W (Proof.Core.apply_many_loop0 fs)
   apply_many : ApplyManySpec W (Proof.Core.apply_many fs)
   apply_spine : ApplySpineSpec W (Proof.Core.apply_spine fs)
+  try_project : TryProjectSpec W (Proof.Core.try_project fs)
   project : ProjectSpec W (Proof.Core.project fs)
+  step_proj : StepProjSpec W (Proof.Core.step_proj fs)
   string_constructor : StringCtorSpec W (Proof.Core.string_constructor fs)
   checked_type : CheckedTypeSpec W (Proof.Core.checked_type fs)
   projection_type : ProjTypeSpec W (Proof.Core.projection_type fs)
@@ -3624,7 +3606,7 @@ structure CoreContract (W : World) (fs : Proof.Core.Functions) : Prop where
   string_list : StringListSpec W (Proof.Core.string_list fs)
   as_nat : AsNatSpec W (Proof.Core.as_nat fs)
   nat_from_whnf_loop : NatFromWhnfLoopSpec W (Proof.Core.nat_from_whnf_loop0 fs)
-  nat_from_whnf : AsNatSpec W (Proof.Core.nat_from_whnf fs)
+  nat_from_whnf : NatFromWhnfSpec W (Proof.Core.nat_from_whnf fs)
   definition : DefinitionSpec W (Proof.Core.definition fs)
   unfold_body : UnfoldBodySpec W (Proof.Core.unfold_body fs)
   native_operands : NativeOperandsSpec W (Proof.Core.native_operands fs)
@@ -3696,10 +3678,11 @@ structure CoreContract (W : World) (fs : Proof.Core.Functions) : Prop where
   conv_structure_fields_loop : ConvStructureFieldsLoopSpec W (Proof.Core.conv_structure_fields_loop fs)
   conv_structure_fields : ConvStructureFieldsSpec W (Proof.Core.conv_structure_fields fs)
   conv_unit : ConvTypesSpec W (Proof.Core.conv_unit fs)
+  infer_for_conv : InferForConvSpec W (Proof.Core.infer_for_conv fs)
   conv_cold : ConvStepSpec W (Proof.Core.conv_cold fs)
   conv_delta : ConvStepSpec W (Proof.Core.conv_delta fs)
   conv_step : ConvStepSpec W (Proof.Core.conv_step fs)
-  conv_c : ConvClosureSpec W (Proof.Core.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once fs)
+  conv_c : ConvClosureSpec W (Proof.Core.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once fs)
   conv_inner : ConvInnerSpec W (Proof.Core.conv_inner fs)
   conv_loop0 : ConvLoop0Spec W (Proof.Core.conv_inner_loop0 fs)
   conv : ConvTypesSpec W (Proof.Core.conv fs)
@@ -3747,11 +3730,11 @@ private theorem EvalLamArgsSpec_adm (W : World) : @Lean.Order.admissible _ (by m
 private theorem EvalAppSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (EvalAppSpec W) := by
   unfold EvalAppSpec; admissible_call_eq_ok
 
-private theorem EvalAppLoop1Spec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (EvalAppLoop1Spec W) := by
-  unfold EvalAppLoop1Spec; admissible_call_eq_ok
-
 private theorem EvalAppLoop0Spec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (EvalAppLoop0Spec W) := by
   unfold EvalAppLoop0Spec; admissible_call_eq_ok
+
+private theorem EvalAppLoop1Spec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (EvalAppLoop1Spec W) := by
+  unfold EvalAppLoop1Spec; admissible_call_eq_ok
 
 private theorem EvalAppLoop2Spec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (EvalAppLoop2Spec W) := by
   unfold EvalAppLoop2Spec; admissible_call_eq_ok
@@ -3759,23 +3742,14 @@ private theorem EvalAppLoop2Spec_adm (W : World) : @Lean.Order.admissible _ (by 
 private theorem EvalAppLoop3Spec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (EvalAppLoop3Spec W) := by
   unfold EvalAppLoop3Spec; admissible_call_eq_ok
 
-private theorem EvalAppLoop4Spec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (EvalAppLoop4Spec W) := by
-  unfold EvalAppLoop4Spec; admissible_call_eq_ok
+private theorem EvalAppLoop3Inner0Spec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (EvalAppLoop3Inner0Spec W) := by
+  unfold EvalAppLoop3Inner0Spec; admissible_call_eq_ok
 
-private theorem EvalAppLoop5Spec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (EvalAppLoop5Spec W) := by
-  unfold EvalAppLoop5Spec; admissible_call_eq_ok
+private theorem EvalAppLoop3Inner1Spec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (EvalAppLoop3Inner1Spec W) := by
+  unfold EvalAppLoop3Inner1Spec; admissible_call_eq_ok
 
-private theorem EvalAppLoop5Inner0Spec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (EvalAppLoop5Inner0Spec W) := by
-  unfold EvalAppLoop5Inner0Spec; admissible_call_eq_ok
-
-private theorem EvalAppLoop5Inner1Spec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (EvalAppLoop5Inner1Spec W) := by
-  unfold EvalAppLoop5Inner1Spec; admissible_call_eq_ok
-
-private theorem EvalAppLoop5Inner2Spec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (EvalAppLoop5Inner2Spec W) := by
-  unfold EvalAppLoop5Inner2Spec; admissible_call_eq_ok
-
-private theorem EvalAppLoop5Inner3Spec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (EvalAppLoop5Inner3Spec W) := by
-  unfold EvalAppLoop5Inner3Spec; admissible_call_eq_ok
+private theorem EvalAppLoop3Inner2Spec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (EvalAppLoop3Inner2Spec W) := by
+  unfold EvalAppLoop3Inner2Spec; admissible_call_eq_ok
 
 private theorem LocalSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (LocalSpec W) := by
   unfold LocalSpec; admissible_call_eq_ok
@@ -3792,8 +3766,14 @@ private theorem ApplyManySpec_adm (W : World) : @Lean.Order.admissible _ (by mk_
 private theorem ApplySpineSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (ApplySpineSpec W) := by
   unfold ApplySpineSpec; admissible_call_eq_ok
 
+private theorem TryProjectSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (TryProjectSpec W) := by
+  unfold TryProjectSpec; admissible_call_eq_ok
+
 private theorem ProjectSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (ProjectSpec W) := by
   unfold ProjectSpec; admissible_call_eq_ok
+
+private theorem StepProjSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (StepProjSpec W) := by
+  unfold StepProjSpec; admissible_call_eq_ok
 
 private theorem StringCtorSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (StringCtorSpec W) := by
   unfold StringCtorSpec; admissible_call_eq_ok
@@ -3908,6 +3888,9 @@ private theorem StringListSpec_adm (W : World) : @Lean.Order.admissible _ (by mk
 
 private theorem AsNatSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (AsNatSpec W) := by
   unfold AsNatSpec; admissible_call_eq_ok
+
+private theorem NatFromWhnfSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (NatFromWhnfSpec W) := by
+  unfold NatFromWhnfSpec; admissible_call_eq_ok
 
 private theorem NatFromWhnfLoopSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (NatFromWhnfLoopSpec W) := by
   unfold NatFromWhnfLoopSpec; admissible_call_eq_ok
@@ -4110,6 +4093,9 @@ private theorem ConvStructureEtaLoopSpec_adm (W : World) : @Lean.Order.admissibl
 private theorem ConvStructureEtaClosureSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (ConvStructureEtaClosureSpec W) := by
   unfold ConvStructureEtaClosureSpec; admissible_call_eq_ok
 
+private theorem InferForConvSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (InferForConvSpec W) := by
+  unfold InferForConvSpec; admissible_call_eq_ok
+
 private theorem ConvStepSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (ConvStepSpec W) := by
   unfold ConvStepSpec; admissible_call_eq_ok
 
@@ -4149,22 +4135,21 @@ contract_adm eval_let Proof.Core.eval_let EvalLetSpec
 contract_adm eval_lam_args_loop Proof.Core.eval_lam_args_loop0 EvalLamArgsLoopSpec
 contract_adm eval_lam_args Proof.Core.eval_lam_args EvalLamArgsSpec
 contract_adm eval_app Proof.Core.eval_app EvalAppSpec
-contract_adm eval_app_loop1 Proof.Core.eval_app_loop1 EvalAppLoop1Spec
 contract_adm eval_app_loop0 Proof.Core.eval_app_loop0 EvalAppLoop0Spec
+contract_adm eval_app_loop1 Proof.Core.eval_app_loop1 EvalAppLoop1Spec
 contract_adm eval_app_loop2 Proof.Core.eval_app_loop2 EvalAppLoop2Spec
 contract_adm eval_app_loop3 Proof.Core.eval_app_loop3 EvalAppLoop3Spec
-contract_adm eval_app_loop4 Proof.Core.eval_app_loop4 EvalAppLoop4Spec
-contract_adm eval_app_loop5 Proof.Core.eval_app_loop5 EvalAppLoop5Spec
-contract_adm eval_app_loop5_0 Proof.Core.eval_app_loop5_loop0 EvalAppLoop5Inner0Spec
-contract_adm eval_app_loop5_1 Proof.Core.eval_app_loop5_loop1 EvalAppLoop5Inner1Spec
-contract_adm eval_app_loop5_2 Proof.Core.eval_app_loop5_loop2 EvalAppLoop5Inner2Spec
-contract_adm eval_app_loop5_3 Proof.Core.eval_app_loop5_loop3 EvalAppLoop5Inner3Spec
+contract_adm eval_app_loop3_0 Proof.Core.eval_app_loop3_loop0 EvalAppLoop3Inner0Spec
+contract_adm eval_app_loop3_1 Proof.Core.eval_app_loop3_loop1 EvalAppLoop3Inner1Spec
+contract_adm eval_app_loop3_2 Proof.Core.eval_app_loop3_loop2 EvalAppLoop3Inner2Spec
 contract_adm local_ Proof.Core.local LocalSpec
 contract_adm apply Proof.Core.apply ApplySpec
 contract_adm apply_many_loop Proof.Core.apply_many_loop0 ApplyManyLoopSpec
 contract_adm apply_many Proof.Core.apply_many ApplyManySpec
 contract_adm apply_spine Proof.Core.apply_spine ApplySpineSpec
+contract_adm try_project Proof.Core.try_project TryProjectSpec
 contract_adm project Proof.Core.project ProjectSpec
+contract_adm step_proj Proof.Core.step_proj StepProjSpec
 contract_adm string_constructor Proof.Core.string_constructor StringCtorSpec
 contract_adm checked_type Proof.Core.checked_type CheckedTypeSpec
 contract_adm projection_type Proof.Core.projection_type ProjTypeSpec
@@ -4205,7 +4190,7 @@ contract_adm string_list_loop Proof.Core.string_list_loop StringListLoopSpec
 contract_adm string_list Proof.Core.string_list StringListSpec
 contract_adm as_nat Proof.Core.as_nat AsNatSpec
 contract_adm nat_from_whnf_loop Proof.Core.nat_from_whnf_loop0 NatFromWhnfLoopSpec
-contract_adm nat_from_whnf Proof.Core.nat_from_whnf AsNatSpec
+contract_adm nat_from_whnf Proof.Core.nat_from_whnf NatFromWhnfSpec
 contract_adm definition Proof.Core.definition DefinitionSpec
 contract_adm unfold_body Proof.Core.unfold_body UnfoldBodySpec
 contract_adm native_operands Proof.Core.native_operands NativeOperandsSpec
@@ -4277,10 +4262,11 @@ contract_adm conv_structure_eta_c Proof.Core.conv_structure_eta.closure.Insts.Co
 contract_adm conv_structure_fields_loop Proof.Core.conv_structure_fields_loop ConvStructureFieldsLoopSpec
 contract_adm conv_structure_fields Proof.Core.conv_structure_fields ConvStructureFieldsSpec
 contract_adm conv_unit Proof.Core.conv_unit ConvTypesSpec
+contract_adm infer_for_conv Proof.Core.infer_for_conv InferForConvSpec
 contract_adm conv_cold Proof.Core.conv_cold ConvStepSpec
 contract_adm conv_delta Proof.Core.conv_delta ConvStepSpec
 contract_adm conv_step Proof.Core.conv_step ConvStepSpec
-contract_adm conv_c Proof.Core.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once ConvClosureSpec
+contract_adm conv_c Proof.Core.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once ConvClosureSpec
 contract_adm conv_inner Proof.Core.conv_inner ConvInnerSpec
 contract_adm conv_loop0 Proof.Core.conv_inner_loop0 ConvLoop0Spec
 contract_adm conv Proof.Core.conv ConvTypesSpec
@@ -4307,22 +4293,21 @@ theorem CoreContract_admissible (W : World) :
       eval_lam_args_loop := eval_lam_args_loop_chain W hch hmem,
       eval_lam_args := eval_lam_args_chain W hch hmem,
       eval_app := eval_app_chain W hch hmem,
-      eval_app_loop1 := eval_app_loop1_chain W hch hmem,
       eval_app_loop0 := eval_app_loop0_chain W hch hmem,
+      eval_app_loop1 := eval_app_loop1_chain W hch hmem,
       eval_app_loop2 := eval_app_loop2_chain W hch hmem,
       eval_app_loop3 := eval_app_loop3_chain W hch hmem,
-      eval_app_loop4 := eval_app_loop4_chain W hch hmem,
-      eval_app_loop5 := eval_app_loop5_chain W hch hmem,
-      eval_app_loop5_0 := eval_app_loop5_0_chain W hch hmem,
-      eval_app_loop5_1 := eval_app_loop5_1_chain W hch hmem,
-      eval_app_loop5_2 := eval_app_loop5_2_chain W hch hmem,
-      eval_app_loop5_3 := eval_app_loop5_3_chain W hch hmem,
+      eval_app_loop3_0 := eval_app_loop3_0_chain W hch hmem,
+      eval_app_loop3_1 := eval_app_loop3_1_chain W hch hmem,
+      eval_app_loop3_2 := eval_app_loop3_2_chain W hch hmem,
       local_ := local__chain W hch hmem,
       apply := apply_chain W hch hmem,
       apply_many_loop := apply_many_loop_chain W hch hmem,
       apply_many := apply_many_chain W hch hmem,
       apply_spine := apply_spine_chain W hch hmem,
+      try_project := try_project_chain W hch hmem,
       project := project_chain W hch hmem,
+      step_proj := step_proj_chain W hch hmem,
       string_constructor := string_constructor_chain W hch hmem,
       checked_type := checked_type_chain W hch hmem,
       projection_type := projection_type_chain W hch hmem,
@@ -4435,6 +4420,7 @@ theorem CoreContract_admissible (W : World) :
       conv_structure_fields_loop := conv_structure_fields_loop_chain W hch hmem,
       conv_structure_fields := conv_structure_fields_chain W hch hmem,
       conv_unit := conv_unit_chain W hch hmem,
+      infer_for_conv := infer_for_conv_chain W hch hmem,
       conv_cold := conv_cold_chain W hch hmem,
       conv_delta := conv_delta_chain W hch hmem,
       conv_step := conv_step_chain W hch hmem,

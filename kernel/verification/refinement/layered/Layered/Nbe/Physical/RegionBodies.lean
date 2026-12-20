@@ -30,7 +30,7 @@ theorem conv_loop0_step (hc : CoreContract W fs) :
     ConvLoop0Spec W (Proof.Core.conv_inner_loop0 (Proof.Core.body fs)) := by
   rw [Proof.Core.conv_inner_loop0.eq_body]
   exact Region.conv_loop (loop := Proof.Core.conv_inner_loop0 fs)
-    (reduce := Proof.Core.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFail.call_once fs) hc.conv_loop0 hc.conv_c
+    (reduce := Proof.Core.conv_inner.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultStepFail.call_once fs) hc.conv_loop0 hc.conv_c
 
 theorem conv_inner_step (hc : CoreContract W fs) :
     ConvInnerSpec W (Proof.Core.conv_inner (Proof.Core.body fs)) := by

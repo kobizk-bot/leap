@@ -57,7 +57,8 @@ pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
     if kind != "type" && member_rule() {
         input.check_quotient_member(quot, kind, display)?;
     }
-    crate::builtins::validate(&mut input.t, &input.env, &crate::synthetic::Context::LIVE, &d)?;
+    let live = input.live_context();
+    crate::builtins::validate(&mut input.t, &input.env, &live, &d)?;
     input.insert_decl(d)
 }
 /// The first constructor of `n`, when `n` is an installed inductive type with one.
@@ -211,11 +212,12 @@ fn check_primitive(config: crate::limits::Config, input: &mut Input, d: &Decl, k
             return Err("quotient package requires a safe Eq".into());
         }
         let eu = input.t.level(Univ::Param(eq_info.params[0]));
+        let live = input.live_context();
         let mut eqcheck = Checker::new(
             config,
             std::mem::take(&mut input.t),
             &input.env,
-            &crate::synthetic::Context::LIVE,
+            &live,
             crate::nbe::Store::default(),
             eq_info.params.clone(),
         );
@@ -223,11 +225,12 @@ fn check_primitive(config: crate::limits::Config, input: &mut Input, d: &Decl, k
         (input.t, _) = eqcheck.into_parts();
         r?;
     }
+    let live = input.live_context();
     let mut ck = Checker::new(
         config,
         std::mem::take(&mut input.t),
         &input.env,
-        &crate::synthetic::Context::LIVE,
+        &live,
         crate::nbe::Store::default(),
         d.params.clone(),
     );

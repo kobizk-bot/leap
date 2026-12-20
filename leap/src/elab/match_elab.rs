@@ -1466,9 +1466,9 @@ impl<C: Core> Elab<C> {
     /// Lean's `withInPattern`: `f` with the `_inPattern` option, with which the delaborator shows inaccessible terms
     /// as `.(e)`.
     pub(crate) fn with_in_pattern<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        self.scope.options.push(("_inPattern".into(), "true".into()));
+        self.command.scope.options.push(("_inPattern".into(), "true".into()));
         let r = f(self);
-        self.scope.options.pop();
+        self.command.scope.options.pop();
         r
     }
 

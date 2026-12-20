@@ -4,10 +4,7 @@ set_option autoImplicit false
 
 namespace Layered.Stateful.EvalPollSim.L014
 
-derive_l014_step Engine.eval_app_loop5_loop1
-derive_l014_step Engine.eval_app_loop5_loop0
-derive_l014_step Engine.eval_app_loop4
-derive_l014_step Engine.eval_app_loop3
+derive_l014_step Engine.eval_app_loop3_loop0
 derive_l014_step Engine.eval_app_loop2
 derive_l014_step Engine.eval_app_loop0
 derive_l014_step Engine.eval_app_loop1
@@ -37,6 +34,8 @@ split_l014_step Engine.iota 24 including_lifts
 split_l014_step Engine.iota 24 including_lifts
 split_l014_step Engine.iota 24 including_lifts
 split_l014_step Engine.iota 24 including_lifts
+split_l014_step Engine.iota 48 including_lifts
+split_l014_step Engine.iota 48 including_lifts
 split_l014_step Engine.iota 48 including_lifts
 split_l014_step Engine.iota 48 including_lifts
 derive_l014_step Engine.iota
@@ -84,6 +83,7 @@ split_l014_step Engine.increment_operand_loop 8
 split_l014_step Engine.increment_operand_loop 8
 derive_l014_step Engine.increment_operand_loop
 derive_l014_step Engine.nat_from_whnf
+split_l014_step Engine.nat_from_whnf_loop0 8
 derive_l014_step Engine.nat_from_whnf_loop0
 derive_l014_step Engine.as_nat
 
