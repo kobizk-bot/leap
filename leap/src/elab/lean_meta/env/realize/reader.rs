@@ -713,6 +713,7 @@ mod tests {
             main.module = module;
             let name = main.m.st.names.of("ReaderTest.first");
             let ty = main.m.st.prop();
+            main.m.st.set_checkpoint();
             let c = Const { name, lparams: Vec::new(), ty, kind: Kind::Axiom, unsafe_: false };
             main.m.add_const(c.clone(), Exported::AsIs);
             let (image, native) = {
@@ -721,6 +722,10 @@ mod tests {
                 let frozen = freeze_current(rt, module).unwrap();
                 let mut roots = Roots::default();
                 roots.add(frozen.borrow());
+                let handle = handles::term(&mut rt.host, ty);
+                let term = lean_meta::info::frozen_term(rt, handle.clone()).unwrap();
+                assert!(term.borrow().same(handle.borrow()));
+                roots.add(term.borrow().erase());
                 let image = Image::capture(rt, &roots).unwrap();
                 (image, publish_environment(rt, frozen.borrow()).unwrap())
             };
@@ -733,6 +738,10 @@ mod tests {
                 let mut layer = Layer::<Meta>::enter(&mut e).unwrap();
                 let rt = &mut layer.rt;
                 let values = image.install(rt).unwrap();
+                let local = handles::term(&mut rt.host, ty);
+                assert!(values[1].borrow().same(local.borrow().erase()));
+                assert_eq!(handles::to_expr(&mut rt.host, values[1].borrow()).unwrap(), ty);
+                assert_eq!(handles::case_tag(rt, values[1].borrow()).unwrap(), handles::tags::SORT);
                 with_lint_scope(rt, values[0].borrow(), |_, _| {}, |e| {
                     assert_eq!(e.module, module);
                     assert!(e.m.find(name).is_some());

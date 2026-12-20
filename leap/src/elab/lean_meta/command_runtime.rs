@@ -230,15 +230,19 @@ mod tests {
                     let handle = handles::expr(&mut layer.rt.host, e);
                     assert_eq!(handles::expr_data(&mut layer.rt, root.borrow()).unwrap(),
                         handles::expr_data(&mut layer.rt, handle.borrow()).unwrap());
-                    // A frozen info tree's: a fresh root converted by `Conv::lean_expr`, Lean's own application of
-                    // `Nat.succ` to `Nat.zero`.
+                    // Freezing an imported term keeps its root without decoding
+                    // the value. Lean and native code observe the same application.
                     let fresh = lazy_value::make(&mut layer.rt.host, (m, node), lazy_value::DEFINITION);
                     let fresh = fresh.borrow().downcast::<lean_rt::views::Expr>().unwrap().to_owned();
-                    let frozen = super::super::info::frozen_term(&mut layer.rt, fresh).unwrap().erase();
-                    assert!(!frozen.borrow().is_external());
-                    assert_eq!(frozen.borrow().tag() as usize, handles::tags::APP);
-                    assert_eq!(handles::to_expr(&mut layer.rt.host, frozen.borrow().field(0)).unwrap(), f);
-                    assert_eq!(handles::to_expr(&mut layer.rt.host, frozen.borrow().field(1)).unwrap(), a);
+                    let before = layer.rt.host.exts.lazy_values.decoded;
+                    let frozen = super::super::info::frozen_term(&mut layer.rt, fresh.clone()).unwrap().erase();
+                    assert!(frozen.borrow().same(fresh.borrow().erase()));
+                    assert_eq!(layer.rt.host.exts.lazy_values.decoded, before);
+                    assert_eq!(handles::case_tag(&mut layer.rt, frozen.borrow()).unwrap(), handles::tags::APP);
+                    for (i, term) in [f, a].into_iter().enumerate() {
+                        let child = handles::proj(&mut layer.rt, frozen.borrow(), i).unwrap();
+                        assert_eq!(handles::to_expr(&mut layer.rt.host, child).unwrap(), term);
+                    }
                     // Under a persistent parent, as a value the command worker receives.
                     let parent = lean_rt::obj::Obj::ctor(0, [root.clone(), untouched.clone()], 0);
                     parent.mark_persistent();

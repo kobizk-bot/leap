@@ -3793,10 +3793,12 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         }
         // An ordinary linter can update an imported IO.Ref. Commands
         // that can observe linter effects wait for the checked reports.
-        let barrier = e.lints_in_place() || !e.is_overlap_safe_command(&stx);
+        let outstanding = !pending_lints.is_empty() || !lints.running.is_empty();
+        let barrier = (outstanding || last_inline.is_some())
+            && (e.lints_in_place() || !e.is_overlap_safe_command(&stx));
         if let Some(work) = last_inline.take() && !barrier { lints.admission.observe(work); }
         let concurrent = reader_available && (lints.trace || lints.admission.admit(start, text.len()));
-        if !pending_lints.is_empty() || !lints.running.is_empty() {
+        if outstanding {
             if !barrier && !matches!(lint_mode.as_deref(), Ok("defer")) && let Some(kernel) = &mut e.m.kernel {
                 // A failed check is reported by the command that submitted it.
                 let _ = kernel.poll_checks();

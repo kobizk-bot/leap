@@ -7,7 +7,6 @@
 //! and every kind stays unsupported.
 mod boundary;
 mod cbv;
-mod compiler_worker;
 mod diagnostics;
 mod do_handlers;
 pub(in crate::elab) use do_handlers::DoOp;
@@ -201,9 +200,6 @@ pub struct MetaHost<C: Core> {
     completion_index: Option<lsp_server::CompletionIndex>,
     /// The `[deprecated_arg]` entries of the declarations whose applications named arguments so far in the module.
     pub(in crate::elab) deprecated_args: FxHashMap<crate::name::Name, Vec<(crate::name::Name, Option<crate::name::Name>)>>,
-    /// The Lean terms info tree conversions made of the module's lasting terms (`Store::is_lasting`: stable, without
-    /// variables), each holding one reference, for the conversions of later commands.
-    pub(in crate::elab) info_lasting_exprs: FxHashMap<u32, Obj<lean_rt::views::Expr>>,
     /// The module's linter step so far (`lean_meta_frontend_linters`): instructions converting its info trees, and
     /// running Lean's linters on them.
     pub(in crate::elab) linter_instructions: [u64; 2],
@@ -2439,7 +2435,6 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         info_history: Default::default(),
         completion_index: None,
         deprecated_args: FxHashMap::default(),
-        info_lasting_exprs: FxHashMap::default(),
         linter_instructions: [0; 2],
         linter_time: [std::time::Duration::ZERO; 2],
         macros: NameMap::default(),
@@ -4788,7 +4783,6 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     rt.host.info_projection = None;
     rt.host.info_history = Default::default();
     rt.host.deprecated_args.clear();
-    rt.host.info_lasting_exprs.clear();
     rt.host.info_elaborators_key = None;
     rt.host.info_elaborators.clear();
     rt.host.boxed_fn_cache.clear();
@@ -4849,7 +4843,6 @@ pub fn begin_stand_in_module<C: Core>(
     rt.host.info_projection = None;
     rt.host.info_history = Default::default();
     rt.host.deprecated_args.clear();
-    rt.host.info_lasting_exprs.clear();
     rt.host.info_elaborators_key = None;
     rt.host.info_elaborators.clear();
     rt.host.boxed_fn_cache.clear();

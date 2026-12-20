@@ -1,7 +1,7 @@
 //! Native info trees (`elab::info_tree`) as Lean `InfoTree`s, made when the declaration whose terms they refer to ends.
 //! Scoped command contexts are captured where Lean saves them (`withSaveInfoContext`). Their terms, metavariables instantiated,
-//! and local contexts are materialized as Lean objects, so that the trees outlive the declaration; a tree Lean code
-//! recorded is made so too (`Leap.freezeInfoTree`, whose primitives this module implements). The engine's free
+//! and local contexts outlive the declaration. Terms with no local dependencies keep their store handles. The
+//! remaining nodes are rebuilt as Lean objects, also in trees recorded by Lean code (`Leap.freezeInfoTree`). The engine's free
 //! variables and metavariables get names of the conversion's own, distinct from every other conversion's.
 #![forbid(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
@@ -126,8 +126,8 @@ enum ContextStorage {
     Tactic((u32, u32, usize), Rc<Metavariables>),
 }
 
-/// Only fully materialized values cross command runtimes. Live tactic
-/// projections still belong to their original metavariable context.
+/// Only frozen values cross command runtimes. Live tactic projections
+/// still belong to their original metavariable context.
 pub(super) enum FrozenKind { Context, Tree }
 
 impl FrozenContexts {
@@ -150,7 +150,7 @@ impl FrozenContexts {
         Ok(())
     }
 
-    /// This context's bindings are materialized Lean objects and can be read without the engine.
+    /// This context's bindings can be read after its declaration's metavariables retire.
     pub(super) fn is_frozen(&self, m: Ref<'_, MetavarContext>) -> bool {
         matches!(self.owned.get(&m.addr()), Some((_, ContextStorage::Frozen)))
     }
@@ -455,6 +455,14 @@ impl Conv {
         }
     }
 
+    /// The reader has the same stable store IDs and resolves each handle in
+    /// its own runtime. Only a variable needs a name from this conversion.
+    fn stable_expr<C: Core>(rt: &mut Rt<H<C>>, e: Expr) -> Option<Obj<lean::Expr>> {
+        let ex = &rt.elab().m.st_ref().ex;
+        (ex.is_stable(e) && !ex.has_any_mvar(e) && !ex.has_fvar(e))
+            .then(|| handles::term(&mut rt.host, e))
+    }
+
     fn expr_rec<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Expr, depth: u32, record: bool) -> R<Obj<lean::Expr>> {
         if let Some(o) = self.exprs.get(&e.0) {
             let o = o.clone();
@@ -463,10 +471,7 @@ impl Conv {
             }
             return Ok(o);
         }
-        let lasting = { let ex = &rt.elab().m.st_ref().ex; ex.is_stable(e) && !ex.has_any_mvar(e) };
-        if lasting && let Some(o) = rt.host.info_lasting_exprs.get(&e.0) {
-            let o = o.clone();
-            self.exprs.insert(e.0, o.clone());
+        if let Some(o) = Self::stable_expr(rt, e) {
             return Ok(o);
         }
         if depth >= 2048 {
@@ -550,9 +555,7 @@ impl Conv {
                 mk_proj(rt, s, typed(index)?, y)?
             }
         };
-        if lasting {
-            rt.host.info_lasting_exprs.insert(e.0, o.clone());
-        } else if !record && rt.elab().m.st_ref().ex.has_any_mvar(e) {
+        if !record && rt.elab().m.st_ref().ex.has_any_mvar(e) {
             self.tactic_unrecorded.insert(e);
         }
         self.exprs.insert(e.0, o.clone());
@@ -572,9 +575,8 @@ impl Conv {
                 }
                 continue;
             }
-            let lasting = { let ex = &rt.elab().m.st_ref().ex; ex.is_stable(x) && !ex.has_any_mvar(x) };
-            if lasting && let Some(o) = rt.host.info_lasting_exprs.get(&x.0) {
-                self.exprs.insert(x.0, o.clone());
+            if !ready && let Some(o) = Self::stable_expr(rt, x) {
+                self.exprs.insert(x.0, o);
                 continue;
             }
             let n = rt.elab().m.st_ref().get(x);
@@ -649,9 +651,7 @@ impl Conv {
                     }
                 };
                 if let Some(o) = leaf {
-                    if lasting {
-                        rt.host.info_lasting_exprs.insert(x.0, o.clone());
-                    } else if !record && rt.elab().m.st_ref().ex.has_any_mvar(x) {
+                    if !record && rt.elab().m.st_ref().ex.has_any_mvar(x) {
                         self.tactic_unrecorded.insert(x);
                     }
                     self.exprs.insert(x.0, o);
@@ -681,9 +681,7 @@ impl Conv {
                 }
                 _ => unreachable!("leaf expr handled on first visit"),
             };
-            if lasting {
-                rt.host.info_lasting_exprs.insert(x.0, o.clone());
-            } else if !record && rt.elab().m.st_ref().ex.has_any_mvar(x) {
+            if !record && rt.elab().m.st_ref().ex.has_any_mvar(x) {
                 self.tactic_unrecorded.insert(x);
             }
             self.exprs.insert(x.0, o);
@@ -1632,17 +1630,16 @@ impl Conv {
         use super::terms::constructors::{mk_app, mk_binding, mk_const, mk_fvar, mk_let, mk_sort};
         use super::terms::{mk_mdata, mk_proj};
         let r = if o.is_external() {
-            // A lazy value root: the store term of its value.
-            let e = match super::lazy_value::term(&mut rt.host, o.erase()) {
-                Some(e) => e,
-                None => {
-                    let (k, e) = handles::handle_id(o.erase())?;
-                    if k != handles::K_EXPR {
-                        return Err(Trap(format!("an external object of kind {k} as a term")));
-                    }
-                    Expr(e)
-                }
-            };
+            // Imported constants have no local variables to rename. Their
+            // lazy roots locate the artifact independently in each runtime.
+            if o.erase().external::<super::lazy_value::LazyValue>().is_some() {
+                return Ok(o.to_owned());
+            }
+            let (kind, id) = handles::handle_id(o.erase())?;
+            if kind != handles::K_EXPR {
+                return Err(Trap(format!("an external object of kind {kind} as a term")));
+            }
+            let e = Expr(id);
             if RECORDED { self.recorded_term(rt, e)? } else { self.term(rt, e)? }
         } else {
             match o.view(rt)? {

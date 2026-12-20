@@ -133,7 +133,7 @@ struct Output {
 }
 
 impl Output {
-    fn finish(e: &mut Elab<Native>, log: RenderedLog) -> Result<Self> {
+    fn finish(e: &mut Elab<Native>, messages: MessageLog, mut extra: Vec<String>) -> Result<Self> {
         let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
         let rt = &mut layer.rt;
         let empty = || Obj::<Array<Any>>::empty().erase();
@@ -141,11 +141,22 @@ impl Output {
         let tasks = cell(rt, 2)?.borrow().swap(rt, empty()).map_err(|Trap(t)| t)?;
         let mut entries = Vec::new();
         for t in tasks.borrow().as_array().expect("code quality tasks").iter() {
-            let value = lean_rt::calls::task_get(rt, lean_rt::typed::Erased, t.to_owned()).map_err(|Trap(t)| t)?;
-            entries.push(value);
+            // A failed snapshot can leave its promise without a producer.
+            // Keep the command's diagnostics and any completed entries, but
+            // never wait for the missing result in a failed module.
+            let value = if extra.is_empty() {
+                lean_rt::calls::task_get(rt, lean_rt::typed::Erased, t.to_owned()).map(Some)
+            } else {
+                lean_rt::tasks::try_result(t).map(|v| v.map(|value| value.to_owned()))
+            };
+            match value {
+                Ok(Some(value)) => entries.push(value),
+                Ok(None) => {}
+                Err(Trap(t)) => extra.push(format!("code quality task: {t}")),
+            }
         }
         let quality = SendObjs::try_new(entries).map_err(str::to_owned)?;
-        Ok(Self { log, quality })
+        Ok(Self { log: Elab::<Native>::render_log(messages, extra), quality })
     }
 }
 
@@ -236,11 +247,7 @@ impl Reader {
             };
             drop(values);
             let (log, extra) = e.run_deferred_lint(pending, vec![], false).map_err(|x| e.failure_text(x))?;
-            // A failed snapshot can leave the quality task waiting for
-            // a result the linter will never produce. Report the cause.
-            if !extra.is_empty() { return Err(extra.join("\n")); }
-            let output = Output::finish(&mut e, Elab::<Native>::render_log(log, extra));
-            output
+            Output::finish(&mut e, log, extra)
         };
         let output = run();
         let observations = {
@@ -255,5 +262,41 @@ impl Reader {
         super::forget_terms::<Native>();
         self.engine.release(e.m);
         (observations, output)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires a matching LeapMeta toolchain image"]
+    fn failed_snapshot_preserves_messages_and_completed_quality_tasks() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            use crate::env::{Env, Store};
+            use crate::info::Info;
+            super::super::set_imports(&["Lean".into()]);
+            let mut e = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+            let unresolved = {
+                let mut layer = Meta::<Native>::enter(&mut e).unwrap();
+                let rt = &mut layer.rt;
+                let promise = lean_rt::tasks::new_promise(rt);
+                let quality = cell(rt, 2).unwrap();
+                let done = Obj::completed_task(Obj::<Array<Any>>::empty().erase(), rt.tasks.owner_id());
+                append(rt, &quality, [promise.borrow().task().to_owned(), done].into_iter()).unwrap();
+                promise
+            };
+            e.log_parse_error(0, None, "earlier error".to_owned()).unwrap();
+            let (messages, extra) = e.finish_command_log();
+            assert!(extra.is_empty());
+            e.reserve_deferred_messages();
+            let output = Output::finish(&mut e, messages, vec!["failed snapshot".into()]).unwrap();
+            assert!(!unresolved.borrow().is_resolved());
+            assert_eq!(output.quality.as_slice().len(), 1);
+            let errors = e.record_deferred_command_messages(output.log);
+            assert!(errors.first().is_some_and(|s| s.contains("earlier error")));
+            assert_eq!(errors.last().unwrap(), "failed snapshot");
+            assert!(e.take_module_messages().iter().any(|s| s.contains("earlier error")));
+        }).unwrap().join().unwrap();
     }
 }
