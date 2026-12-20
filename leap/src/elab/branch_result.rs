@@ -42,7 +42,7 @@ impl BranchRealizationMemo {
             index
         };
         let entries = e.command.realized_by.iter().map(|(&key, realization)| {
-            if realization.snapshot.is_some() {
+            if e.command.realized_by.snapshot(&key).is_some() {
                 return Err("realization has a runtime-local snapshot task".to_string());
             }
             let records = realization.records.iter().map(|entry| {
@@ -85,9 +85,8 @@ impl BranchRealizationMemo {
                 })
             }).collect::<Result<Vec<_>, _>>()?;
             e.command.realized_by.insert(at(key), super::Realization {
-                snapshot: None,
                 consts: consts.into_iter().map(at).collect(), records: records.into(),
-            });
+            }, None);
         }
         e.command.realized_consts.extend(self.realized.into_iter().map(at));
         e.command.async_realized.extend(self.async_realized.into_iter().map(at));
@@ -491,11 +490,10 @@ mod tests {
         let key = main.m.st.names.of("Proof.memo");
         let made = main.m.st.names.of("Proof.memo.eq_1");
         main.command.realized_by.insert(key, super::super::Realization {
-            snapshot: None,
             consts: vec![made].into(),
             records: vec![super::super::RealizationRecord::Installed(Record::Tag(Tag::Protected, made)),
                 super::super::RealizationRecord::Pending(Record::Tag(Tag::Defeq, made))].into(),
-        });
+        }, None);
         main.command.realized_consts.insert(made);
         main.command.async_realized.insert(made);
         let packet = BranchRealizationMemo::capture(&main).unwrap();

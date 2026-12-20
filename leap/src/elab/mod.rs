@@ -3096,8 +3096,6 @@ pub(in crate::elab) struct RealizationUndo {
 pub(in crate::elab) struct Realization {
     pub(in crate::elab) consts: std::sync::Arc<[Name]>,
     records: std::sync::Arc<[RealizationRecord]>,
-    /// Lean's realization result includes the snapshot task replayed with its constants.
-    snapshot: Option<lean_rt::obj::Obj>,
 }
 
 #[derive(Clone)]
@@ -3156,7 +3154,7 @@ impl<C: Core> Elab<C> {
             .chain(self.new_entries.visible_since(start.pending).cloned().map(RealizationRecord::Pending))
             .collect();
         self.command.realized_consts.extend(consts.iter().copied());
-        self.command.realized_by.insert(key, Realization { consts, records, snapshot });
+        self.command.realized_by.insert(key, Realization { consts, records }, snapshot);
     }
 
     /// The realizations among the module's constants that the environment Lean code goes on with left (`held`): their
@@ -3248,7 +3246,7 @@ impl<C: Core> Elab<C> {
                 }
             }
         }
-        self.command.realized_by.retain(|_, r| !r.consts.iter().any(|m| left.contains(m)));
+        self.command.realized_by.forget_containing(left);
     }
 
     /// The constants of the memoized realization that made `n`: the one keyed on `n`, or one that made it nested. None

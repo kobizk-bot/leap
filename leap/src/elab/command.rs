@@ -1179,8 +1179,9 @@ impl<C: Core> Elab<C> {
         self.target_height = None;
         let mods = commands[0].arg(0);
         let name = names[0];
+        let options = (*self.m.opts(), self.command.scope.options.clone());
         for &n in names {
-            self.command.declaration_options.insert(n, (*self.m.opts(), self.command.scope.options.clone()));
+            self.command.declaration_options.insert(n, options.clone());
         }
         let abandoned = self.abandoned_theorem.take();
         let el = match el {

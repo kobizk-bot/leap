@@ -13449,7 +13449,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
     // first request made, whichever branch asks.
     if let Some(memo) = rt.elab().memoized_realization(n) {
         let made = memo.consts.clone();
-        let snapshot = memo.snapshot.clone();
+        let snapshot = rt.elab().command.realized_by.snapshot(&n);
         replayed_constants(rt, &made, core_state)?;
         // What the realization logged, reported to this request as to the first.
         if let Some(task) = snapshot {

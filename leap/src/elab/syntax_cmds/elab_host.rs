@@ -663,12 +663,13 @@ impl<C: Core> Elab<C> {
 
     /// A native macro the module declared (`native_macro`), in force as `kind` says.
     fn add_native_macro(&mut self, kind: Kind, m: super::native_macro::NativeMacro) {
-        self.command.macro_seq += 1;
+        let command = &mut *self.command;
+        command.macro_seq += 1;
         let m = std::sync::Arc::new(m);
         match kind {
-            Kind::Local => self.command.scope.local_macros.push((self.command.macro_seq, m), self.m.local_entry_layer()),
-            Kind::Scoped(ns) => self.command.module_macros.push((self.command.macro_seq, Some(ns), m), self.m.local_entry_layer()),
-            Kind::Global => self.command.module_macros.push((self.command.macro_seq, None, m), self.m.local_entry_layer()),
+            Kind::Local => command.scope.local_macros.push((command.macro_seq, m), self.m.local_entry_layer()),
+            Kind::Scoped(ns) => command.module_macros.push((command.macro_seq, Some(ns), m), self.m.local_entry_layer()),
+            Kind::Global => command.module_macros.push((command.macro_seq, None, m), self.m.local_entry_layer()),
         }
     }
 

@@ -118,6 +118,50 @@ pub struct Environment {
     erased: Vec<Name>,
 }
 
+/// A read of the declaration state at a command boundary. The environment
+/// is also the one used by a reader running on the command thread. No term
+/// state, local assignments, or evaluation caches cross the boundary.
+pub(crate) struct PublishedEnvironment {
+    state: std::sync::Arc<Environment>,
+    store: crate::env::PublishedStore,
+    constants: crate::env::PublishedConstants,
+    known: crate::known::Known,
+    data_names: u32,
+    import_revision: Option<(usize, usize)>,
+}
+
+/// Reuse the selected index and scratch allocations on one worker. All
+/// evaluator answers are invalidated for each independent computation.
+#[derive(Default)]
+pub(crate) struct EnvironmentReader {
+    index: Option<crate::env::ConstantReader>,
+    memos: Option<super::RealizationMemos>,
+}
+
+impl EnvironmentReader {
+    pub(crate) fn enter(&mut self, view: PublishedEnvironment) -> Meta {
+        let constants = view.constants.branch(&mut self.index);
+        let mut inner = Meta::with_known_memos(view.store.branch(), constants, view.state.info.clone(),
+            view.known, self.memos.take(), false);
+        inner.import_revision = view.import_revision;
+        inner.data_names = view.data_names;
+        inner.use_environment(&view.state);
+        inner
+    }
+
+    pub(crate) fn release(&mut self, inner: Meta) {
+        self.index = Some(inner.env.into_reader());
+        self.memos = Some(super::RealizationMemos {
+            imv_memo: inner.imv_memo,
+            imv_epoch: inner.assign_epoch.wrapping_add(inner.delayed_wb_epoch),
+            assign_epoch: inner.assign_epoch,
+            undo_epoch: inner.undo_epoch,
+            whnf_memo: inner.whnf_memo,
+            infer_memo: inner.infer_memo,
+        });
+    }
+}
+
 /// The native environment at a backtracking point. Metadata and module tables share their persistent roots;
 /// metavariable assignments and local contexts have their own checkpoints.
 pub struct Checkpoint {
@@ -423,6 +467,41 @@ impl Meta {
         Meta::with_known_memos(Store::empty(), Env::new(Vec::new()), crate::info::Info::default(), self.k.clone(), None, true)
     }
 
+    /// Publish at the same instant as the frozen environment. Its local
+    /// checkpoint and persistent segments define the shared identifier space.
+    pub(crate) fn publish_environment(&mut self, state: std::sync::Arc<Environment>) -> PublishedEnvironment {
+        assert_eq!((state.revision, state.constants), (self.env.revision(), self.env.len()));
+        PublishedEnvironment {
+            state, store: self.st.publish(), constants: self.env.publish(),
+            known: self.k.clone(), data_names: self.data_names, import_revision: self.import_revision,
+        }
+    }
+
+    fn use_environment(&mut self, env: &Environment) {
+        self.exporting = env.exporting;
+        self.visible = env.visible.clone();
+        self.visible_constants = env.visible_constants.clone();
+        self.loaded = env.loaded.clone();
+        self.set_hidden_names(&env.hidden);
+        self.hidden_instances = env.hidden_instances.clone();
+        self.import_all_modules = env.import_all_modules.clone();
+        self.aux = super::aux::AuxDecls::from_snapshot(env.aux.clone());
+        self.opts = env.opts;
+        self.project_opts = env.opts;
+        self.active_ns = env.active.clone();
+        self.unification_hint_scope.clone_from(&env.unification_hint_scope);
+        self.hint_overlay.clone_from(&env.hint_overlay);
+        self.local_insts = env.local_instances.clone();
+        self.erased_insts = env.erased.clone();
+        self.modules = env.modules.clone();
+        self.import_rank = env.rank.clone();
+        self.inst_trie = env.trie.clone();
+        self.environment_limit = env.constants;
+        self.xcache = env.registrations.cache();
+        self.xcands = super::xcands::XCands::with_parameters(env.parameters.clone());
+        self.local = env.local.environment();
+    }
+
     pub fn fork_realization(&mut self, env: &Environment) -> Meta {
         let empty = self.realization_stores.pop().unwrap_or_else(Store::empty);
         let empty_env = self.realization_envs.pop().unwrap_or_else(|| Env::new(Vec::new()));
@@ -449,26 +528,9 @@ impl Meta {
         if let Some(m) = inner.membership_pool.pop() {
             inner.ctx_membership = m;
         }
-        inner.exporting = env.exporting;
-        inner.visible = env.visible.clone();
-        inner.visible_constants = env.visible_constants.clone();
         inner.import_revision = self.import_revision;
-        inner.loaded = env.loaded.clone();
-        inner.set_hidden_names(&env.hidden);
-        inner.hidden_instances = env.hidden_instances.clone();
-        inner.import_all_modules = env.import_all_modules.clone();
-        inner.aux = super::aux::AuxDecls::from_snapshot(env.aux.clone());
-        inner.opts = env.opts;
-        inner.project_opts = env.opts;
-        inner.active_ns = env.active.clone();
-        inner.unification_hint_scope.clone_from(&env.unification_hint_scope);
-        inner.hint_overlay.clone_from(&env.hint_overlay);
-        inner.local_insts = env.local_instances.clone();
-        inner.erased_insts = env.erased.clone();
         inner.data_names = self.data_names;
-        inner.modules = env.modules.clone();
-        inner.import_rank = env.rank.clone();
-        inner.inst_trie = env.trie.clone();
+        inner.use_environment(env);
         let walk = inner.env.enter(env.revision);
         let wf = std::mem::replace(&mut inner.env.tables.wf, env.wf.clone());
         let structural = std::mem::replace(&mut inner.env.tables.structural, env.structural.clone());
@@ -476,10 +538,6 @@ impl Meta {
         inner.hb.units = self.hb.units;
         inner.hb.remainder = self.hb.remainder;
         inner.hb.core_init = lean_rt::obj::heartbeats();
-        inner.environment_limit = env.constants;
-        inner.xcache = env.registrations.cache();
-        inner.xcands = super::xcands::XCands::with_parameters(env.parameters.clone());
-        inner.local = env.local.environment();
         inner
     }
 
@@ -606,6 +664,51 @@ mod tests {
         assert!(m.find(late).is_some());
         assert!(m.restore_environment(&saved));
         assert!(m.find(late).is_none());
+    }
+
+    #[test]
+    fn parallel_commands_keep_their_declarations_and_instance_scope() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let class = m.st.names.of("Class");
+        let instance = m.st.names.of("instance");
+        let later = m.st.names.of("later");
+        let private = m.st.names.of("private");
+        let prop = m.st.prop();
+        let prop = m.st.persist(prop).unwrap();
+        let ty = m.st.cnst(class, &[]);
+        let ty = m.st.persist(ty).unwrap();
+        let axiom = |name, ty| Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false };
+        m.env.push(axiom(class, prop));
+        m.env.push(axiom(instance, ty));
+        m.info.classes.insert(class, Default::default());
+        m.prepare_instance_indexes();
+        m.set_scope(&[], &[(instance, 1000)], &[]);
+        let state = m.realization_environment(false).into();
+        let first = m.publish_environment(state);
+        let (send, receive) = std::sync::mpsc::sync_channel(0);
+        let reader = std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(move || {
+            let mut reader = EnvironmentReader::default();
+            let mut a = reader.enter(first);
+            let second = receive.recv().unwrap();
+            assert!(a.find(later).is_none());
+            assert_eq!(a.find(instance).unwrap().ty, ty);
+            assert_eq!(a.get_instances(ty).unwrap().len(), 1);
+            a.env.push(axiom(private, prop));
+            a.info.red.insert(instance, Red::Irreducible);
+            reader.release(a);
+            let mut b = reader.enter(second);
+            assert_eq!(b.find(later).unwrap().ty, prop);
+            assert!(b.find(private).is_none());
+            assert!(b.get_instances(ty).unwrap().is_empty());
+            reader.release(b);
+        }).unwrap();
+        m.set_scope(&[], &[], &[]);
+        m.env.push(axiom(later, prop));
+        let state = m.realization_environment(false).into();
+        send.send(m.publish_environment(state)).unwrap();
+        reader.join().unwrap();
+        assert!(m.find(private).is_none());
+        assert_eq!(m.find(later).unwrap().ty, prop);
     }
 
     #[test]
