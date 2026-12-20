@@ -97,10 +97,6 @@ impl<V: Copy + Default> IdMemo<V> {
     }
     /// Set `key`'s entry, replacing the one it has.
     #[inline]
-    fn needs_room(&self) -> bool {
-        2 * (self.len + 1) > self.slots.len()
-    }
-    #[inline]
     pub(crate) fn put(&mut self, key: u64, v: V) {
         if self.slots.is_empty() {
             *self = Self::with_bits(MIN_BITS);
@@ -108,7 +104,7 @@ impl<V: Copy + Default> IdMemo<V> {
         let i = self.slot(key);
         let (k, g, _) = self.slots[i];
         if g != self.generation {
-            if self.needs_room() {
+            if 2 * (self.len + 1) > self.slots.len() {
                 self.make_room_and_put(key, v);
                 return;
             }
@@ -134,7 +130,7 @@ impl<V: Copy + Default> IdMemo<V> {
                 return;
             }
         }
-        if self.needs_room() {
+        if 2 * (self.len + 1) > self.slots.len() {
             self.make_room_and_put(key, v);
             return;
         }
@@ -425,10 +421,6 @@ impl ImvMemo {
         (k.wrapping_mul(0x9E37_79B9) >> self.shift) as usize
     }
     #[inline]
-    fn needs_room(&self) -> bool {
-        2 * (self.len + 1) > self.slots.len()
-    }
-    #[inline]
     pub(crate) fn get(&self, k: u32) -> Option<(u32, u64, u64, bool)> {
         if self.slots.is_empty() {
             return None;
@@ -501,7 +493,7 @@ impl ImvMemo {
         let i = self.slot(k);
         let s = self.slots[i];
         if s.ep < self.min_ep {
-            if self.needs_room() {
+            if 2 * (self.len + 1) > self.slots.len() {
                 self.make_room_and_put(k, v, ep, uep);
                 return;
             }
@@ -537,7 +529,7 @@ impl ImvMemo {
                 return;
             }
         }
-        if self.needs_room() {
+        if 2 * (self.len + 1) > self.slots.len() {
             self.make_room_and_put(k, v, ep, uep);
             return;
         }

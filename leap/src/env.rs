@@ -408,11 +408,10 @@ impl TCache {
         self.get_after(i, key)
     }
     /// [`TCache::get`] past a first slot that holds another key, within the probe's reach, where `put` places keys.
+    /// Probe limit for small and medium (`bits < 16`) linear-probing tables.
     #[inline]
-    fn probe_limit(&self) -> usize {
-        if self.shift <= TCACHE_LARGE_SHIFT {
-            TCACHE_PROBE_LARGE
-        } else if self.shift <= TCACHE_MED_SHIFT {
+    fn linear_probe_limit(&self) -> usize {
+        if self.shift <= TCACHE_MED_SHIFT {
             TCACHE_PROBE_MED
         } else {
             TCACHE_PROBE_SMALL
@@ -433,7 +432,7 @@ impl TCache {
                 }
             }
         } else {
-            for _ in 1..self.probe_limit() {
+            for _ in 1..self.linear_probe_limit() {
                 i = (i + 1) & mask;
                 let (k, v, g) = self.slots[i];
                 if g != self.generation {
@@ -472,7 +471,7 @@ impl TCache {
                 }
             }
         } else {
-            for _ in 1..self.probe_limit() {
+            for _ in 1..self.linear_probe_limit() {
                 i = (i + 1) & mask;
                 let (k, _, g) = self.slots[i];
                 if g != self.generation || k == key {
@@ -3275,7 +3274,7 @@ mod structural_source_tests {
     fn tcache_triangular_probing_preserves_entries_across_growth_and_updates() {
         let mut cache = TCache::new();
         cache.begin();
-        // Fill past 1 << 14 (triangular-probing threshold) and 1 << 16 (large probe threshold) across multiple offsets.
+        // Fill past 1 << 14 (medium linear-probing threshold) and 1 << 16 (triangular-probing threshold) across multiple offsets.
         let n = 60_000u32;
         for i in 0..n {
             let off = i % 37;
