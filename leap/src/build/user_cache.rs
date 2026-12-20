@@ -96,44 +96,13 @@ fn path_stamp_key(path: &Path) -> Hash {
     *blake3::hash(path.as_os_str().as_encoded_bytes()).as_bytes()
 }
 
-fn source_module_key_stamp_key(
-    path: &Path,
-    base: &Hash,
-    module: &str,
-    settings: &str,
-    native_key: Option<&str>,
-) -> Hash {
-    let mut h = blake3::Hasher::new_derive_key("leap file stamp v1: module key");
-    let build = env!("LEAP_BUILD_ID").as_bytes();
-    h.update(&(build.len() as u64).to_le_bytes());
-    h.update(build);
-    h.update(base);
-    let path_bytes = path.as_os_str().as_encoded_bytes();
-    for part in [path_bytes, module.as_bytes(), settings.as_bytes()] {
-        h.update(&(part.len() as u64).to_le_bytes());
-        h.update(part);
-    }
-    match native_key {
-        Some(nk) => {
-            h.update(&[1u8]);
-            h.update(&(nk.len() as u64).to_le_bytes());
-            h.update(nk.as_bytes());
-        }
-        None => {
-            h.update(&[0u8]);
-        }
-    }
-    *h.finalize().as_bytes()
-}
-
 /// Settled `(lstat, stat) -> blake3` verification cache persisted per workspace under
-/// `~/.cache/leap/file-stamps/<ws_hash>.bin`. Keys are BLAKE3 hashes of paths (or domain-separated
-/// source-module-key inputs) stored in a single sorted flat `Vec<StampEntry>` (zero per-entry heap
-/// allocations) so loading, binary search, and releasing before `fork()` keep memory minimal. Only
-/// files already older than `plan_cache::RACY` whose `(lstat, stat)` held unchanged across the read
-/// are ever persisted, so a warm repeat edit validates unchanged `.lean`/`.olean`/`.ir`/`.trace` and
-/// read files via `lstat`+`stat` alone while any edit, truncation, atomic replace, deletion, or
-/// symlink retargeting forces re-hashing.
+/// `~/.cache/leap/file-stamps/<ws_hash>.bin`. Keys are BLAKE3 hashes of paths stored in a single
+/// sorted flat `Vec<StampEntry>` (zero per-entry heap allocations) so loading, binary search, and
+/// releasing before `fork()` keep memory minimal. Only files already older than `plan_cache::RACY`
+/// whose `(lstat, stat)` held unchanged across the read are ever persisted, so a warm repeat edit
+/// validates unchanged `.lean`/`.olean`/`.ir`/`.trace` and read files via `lstat`+`stat` alone
+/// while any edit, truncation, atomic replace, deletion, or symlink retargeting forces re-hashing.
 struct FileStampStore {
     path: PathBuf,
     loaded: Vec<StampEntry>,
@@ -162,26 +131,24 @@ impl FileStampStore {
             .map(|idx| self.loaded[idx].file)
     }
 
-    fn verify_blake3_hash(&self, path: &Path, expected: &Hash) -> bool {
-        let Some((cur_lstat, cur_stat)) = crate::build::plan_cache::file_stamps(path) else {
-            return false;
-        };
+    fn digest_for_file(&self, path: &Path) -> Option<Hash> {
+        let (cur_lstat, cur_stat) = crate::build::plan_cache::file_stamps(path)?;
         let key = path_stamp_key(path);
         if let Some(rec) = self.lookup_loaded(&key)
             && rec.lstat == cur_lstat
             && rec.stat == cur_stat
         {
-            return rec.hash == *expected;
+            return Some(rec.hash);
         }
         if let Ok(dirty) = self.dirty.lock()
             && let Some(rec) = dirty.get(&key)
             && rec.lstat == cur_lstat
             && rec.stat == cur_stat
         {
-            return rec.hash == *expected;
+            return Some(rec.hash);
         }
         let before = crate::build::plan_cache::now();
-        let Some(actual) = file_digest(path) else { return false };
+        let actual = file_digest(path)?;
         if cur_stat.settled(before)
             && cur_lstat.settled(before)
             && crate::build::plan_cache::file_stamps(path) == Some((cur_lstat, cur_stat))
@@ -190,51 +157,13 @@ impl FileStampStore {
         {
             dirty.insert(key, VerifiedFile { stat: cur_stat, lstat: cur_lstat, hash: actual });
         }
-        actual == *expected
+        Some(actual)
     }
 
     #[cfg(test)]
     fn verify_blake3(&self, path: &Path, expected_hex: &str) -> bool {
         let Ok(expected) = crate::artifact::of_hex(expected_hex) else { return false };
-        self.verify_blake3_hash(path, &expected)
-    }
-
-    fn module_key_for_file(
-        &self,
-        path: &Path,
-        base: &Hash,
-        module: &str,
-        settings: &str,
-        native_key: Option<&str>,
-    ) -> Option<Hash> {
-        let (cur_lstat, cur_stat) = crate::build::plan_cache::file_stamps(path)?;
-        let key = source_module_key_stamp_key(path, base, module, settings, native_key);
-        if let Some(rec) = self.lookup_loaded(&key)
-            && rec.lstat == cur_lstat
-            && rec.stat == cur_stat
-        {
-            return Some(rec.hash);
-        }
-        if let Ok(dirty) = self.dirty.lock()
-            && let Some(rec) = dirty.get(&key)
-            && rec.lstat == cur_lstat
-            && rec.stat == cur_stat
-        {
-            return Some(rec.hash);
-        }
-        let before = crate::build::plan_cache::now();
-        let source = std::fs::read(path).ok()?;
-        let mk = UserCache::module_key_with_natives(base, module, &source, settings, native_key);
-        drop(source);
-        if cur_stat.settled(before)
-            && cur_lstat.settled(before)
-            && crate::build::plan_cache::file_stamps(path) == Some((cur_lstat, cur_stat))
-            && let Ok(mut dirty) = self.dirty.lock()
-            && dirty.len() < MAX_STAMP_ENTRIES
-        {
-            dirty.insert(key, VerifiedFile { stat: cur_stat, lstat: cur_lstat, hash: mk });
-        }
-        Some(mk)
+        self.digest_for_file(path).is_some_and(|actual| actual == expected)
     }
 
     fn flush(&self) {
@@ -615,12 +544,12 @@ impl UserCache {
         std::fs::read_dir(&self.read_index).ok().and_then(|mut it| it.next()).is_some()
     }
 
-    fn verify_blake3_hash(&self, path: &Path, expected: &Hash, canon_ws: Option<&Path>) -> bool {
+    fn digest_for_file(&self, path: &Path, canon_ws: Option<&Path>) -> Option<Hash> {
         if let (Some(dir), Some(ws)) = (&self.stamps_dir, canon_ws) {
             if let Ok(guard) = self.file_stamps.read()
                 && let Some(store) = guard.as_ref()
             {
-                return store.verify_blake3_hash(path, expected);
+                return store.digest_for_file(path);
             }
             if let Ok(mut w) = self.file_stamps.write()
                 && w.is_none()
@@ -630,11 +559,15 @@ impl UserCache {
             if let Ok(guard) = self.file_stamps.read()
                 && let Some(store) = guard.as_ref()
             {
-                return store.verify_blake3_hash(path, expected);
+                return store.digest_for_file(path);
             }
         }
-        std::fs::metadata(path).is_ok_and(|m| m.is_file())
-            && file_digest(path).is_some_and(|hash| hash == *expected)
+        std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+        file_digest(path)
+    }
+
+    fn verify_blake3_hash(&self, path: &Path, expected: &Hash, canon_ws: Option<&Path>) -> bool {
+        self.digest_for_file(path, canon_ws).is_some_and(|actual| actual == *expected)
     }
 
     fn verify_blake3(&self, path: &Path, expected_hex: &str, canon_ws: Option<&Path>) -> bool {
@@ -642,8 +575,9 @@ impl UserCache {
         self.verify_blake3_hash(path, &expected, canon_ws)
     }
 
-    /// Compute a module's key from `path`, reusing the workspace's settled `(lstat, stat)` stamp store
-    /// when `stamps_dir` is active so unchanged `.lean` files avoid `open`/`read`/BLAKE3 on repeat builds.
+    /// Compute a module's key from `path`, reusing the workspace's settled `(lstat, stat) -> blake3`
+    /// file-stamp store when `stamps_dir` is active so unchanged `.lean` files avoid `open`/`read`/BLAKE3
+    /// on repeat builds while sharing one per-path digest entry across binaries, toolchains, and settings.
     pub(crate) fn module_key_for_file(
         &self,
         path: &Path,
@@ -653,25 +587,8 @@ impl UserCache {
         native_key: Option<&str>,
         canon_ws: &Path,
     ) -> Option<Hash> {
-        if let Some(dir) = &self.stamps_dir {
-            if let Ok(guard) = self.file_stamps.read()
-                && let Some(store) = guard.as_ref()
-            {
-                return store.module_key_for_file(path, base, module, settings, native_key);
-            }
-            if let Ok(mut w) = self.file_stamps.write()
-                && w.is_none()
-            {
-                *w = Some(FileStampStore::open(dir, canon_ws));
-            }
-            if let Ok(guard) = self.file_stamps.read()
-                && let Some(store) = guard.as_ref()
-            {
-                return store.module_key_for_file(path, base, module, settings, native_key);
-            }
-        }
-        let source = std::fs::read(path).ok()?;
-        Some(Self::module_key_with_natives(base, module, &source, settings, native_key))
+        let source_digest = self.digest_for_file(path, Some(canon_ws))?;
+        Some(Self::module_key_with_natives_from_digest(base, module, &source_digest, settings, native_key))
     }
 
     /// The module key of module `module`, built over the toolchain's set `base` (its identity), with source `source` and
@@ -690,7 +607,18 @@ impl UserCache {
         settings: &str,
         native_key: Option<&str>,
     ) -> Hash {
-        let mk = Self::module_key(base, module, source, settings);
+        let source_digest = *blake3::hash(source).as_bytes();
+        Self::module_key_with_natives_from_digest(base, module, &source_digest, settings, native_key)
+    }
+
+    fn module_key_with_natives_from_digest(
+        base: &Hash,
+        module: &str,
+        source_digest: &Hash,
+        settings: &str,
+        native_key: Option<&str>,
+    ) -> Hash {
+        let mk = Self::module_key_of_digest(env!("LEAP_BUILD_ID"), base, module, source_digest, settings);
         let Some(nk) = native_key else { return mk };
         let mut h = blake3::Hasher::new_derive_key("leap module cache v3: module+natives");
         h.update(&mk);
@@ -701,10 +629,15 @@ impl UserCache {
 
     /// [`UserCache::module_key`] as the binary of build identity `build` computes it.
     fn module_key_of(build: &str, base: &Hash, module: &str, source: &[u8], settings: &str) -> Hash {
-        let mut h = blake3::Hasher::new_derive_key("leap module cache v3: module");
+        let source_digest = *blake3::hash(source).as_bytes();
+        Self::module_key_of_digest(build, base, module, &source_digest, settings)
+    }
+
+    fn module_key_of_digest(build: &str, base: &Hash, module: &str, source_digest: &Hash, settings: &str) -> Hash {
+        let mut h = blake3::Hasher::new_derive_key("leap module cache v4: module");
         h.update(build.as_bytes());
         h.update(base);
-        for part in [module.as_bytes(), source, settings.as_bytes()] {
+        for part in [module.as_bytes(), source_digest.as_slice(), settings.as_bytes()] {
             h.update(&(part.len() as u64).to_le_bytes());
             h.update(part);
         }
@@ -808,43 +741,15 @@ impl UserCache {
         canon_ws: &Path,
         expected_artifact: Option<&Hash>,
     ) -> StandInLookup {
-        let skey = stand_in_key(key, canon_ws, norm_src, real_src);
-        let Some((path, entry)) = self.read_index(&skey) else {
+        let Some(cand) = self.read_stand_in_candidate(key, norm_src, real_src, canon_ws) else {
             return StandInLookup::Miss;
         };
-        if entry.get("workspace").and_then(|v| v.as_str()) != Some(canon_ws.to_string_lossy().as_ref()) {
-            return StandInLookup::Miss;
+        if let Some(expected) = expected_artifact
+            && cand.artifact != *expected
+        {
+            return StandInLookup::OtherArtifact;
         }
-        if let Some(expected) = expected_artifact {
-            let Some(hex) = entry.get("artifact").and_then(|v| v.as_str()) else {
-                return StandInLookup::Miss;
-            };
-            let Ok(artifact) = crate::artifact::of_hex(hex) else {
-                return StandInLookup::Miss;
-            };
-            if artifact != *expected {
-                return StandInLookup::OtherArtifact;
-            }
-        }
-        let Some(stock_files_json) = entry.get("stock_files").and_then(|v| v.as_array()) else {
-            return StandInLookup::Miss;
-        };
-        if stock_files_json.is_empty() {
-            return StandInLookup::Miss;
-        }
-        let mut stock_files = Vec::with_capacity(stock_files_json.len());
-        for item in stock_files_json {
-            let (Some(file), Some(hash)) = (item[0].as_str(), item[1].as_str()) else {
-                return StandInLookup::Miss;
-            };
-            // Verify the recorded current path directly (without canonicalizing away symlinks) so retargeting a
-            // symlink invalidates even if the old target file still exists on disk.
-            if !self.verify_blake3(Path::new(file), hash, Some(canon_ws)) {
-                return StandInLookup::Miss;
-            }
-            stock_files.push(PathBuf::from(file));
-        }
-        match self.validate_entry(&entry, &path, norm_src, Some(canon_ws), Some((norm_src, real_src)), stock_files, true) {
+        match self.validate_candidate_ref(&cand, canon_ws) {
             Some(entry) => StandInLookup::Hit(entry),
             None => StandInLookup::Miss,
         }
@@ -939,15 +844,21 @@ impl UserCache {
 
     /// Phase 2 of batch lookup: validate `stock_files`, `reads`, and `missing_reads` of a [`CandidateEntry`].
     pub(crate) fn validate_candidate_ref(&self, cand: &CandidateEntry, canon_ws: &Path) -> Option<Entry> {
+        self.validate_candidate_ref_in(cand, Some(canon_ws))
+    }
+
+    fn validate_candidate_ref_in(&self, cand: &CandidateEntry, canon_ws: Option<&Path>) -> Option<Entry> {
         let mut stock_files = Vec::with_capacity(cand.stock_files.len());
         for (file, hash) in &cand.stock_files {
-            if !self.verify_blake3_hash(Path::new(file), hash, Some(canon_ws)) {
+            // Verify the recorded current path directly (without canonicalizing away symlinks) so retargeting a
+            // symlink invalidates even if the old target file still exists on disk.
+            if !self.verify_blake3_hash(Path::new(file), hash, canon_ws) {
                 return None;
             }
             stock_files.push(PathBuf::from(file));
         }
         let (reads, missing_reads, has_external_abs) =
-            self.validate_reads_typed(&cand.reads, &cand.norm_src, Some(canon_ws), cand.path_dependent)?;
+            self.validate_reads_typed(&cand.reads, &cand.norm_src, canon_ws, cand.path_dependent)?;
         Some(Entry {
             artifact: cand.artifact,
             messages: cand.messages.clone(),
@@ -1033,8 +944,8 @@ impl UserCache {
         real_src: Option<&Path>,
         canon_ws: Option<&Path>,
     ) -> Option<Entry> {
-        let (path, entry) = self.read_index(key)?;
-        if entry.get("path_dependent").and_then(|v| v.as_bool()) == Some(true) {
+        let (path, entry) = self.read_index_typed(key)?;
+        let cand = if entry.path_dependent == Some(true) {
             let owned_real;
             let real_src = match real_src {
                 Some(r) => r,
@@ -1044,10 +955,12 @@ impl UserCache {
                 }
             };
             let path_key = key_for_path(key, norm_src, real_src);
-            let (scoped_path, scoped_entry) = self.read_index(&path_key)?;
-            return self.validate_entry(&scoped_entry, &scoped_path, norm_src, canon_ws, Some((norm_src, real_src)), Vec::new(), true);
-        }
-        self.validate_entry(&entry, &path, norm_src, canon_ws, None, Vec::new(), false)
+            let (scoped_path, scoped_entry) = self.read_index_typed(&path_key)?;
+            self.parse_candidate(scoped_entry, &scoped_path, norm_src, Some((norm_src, real_src)), Vec::new(), true, false)?
+        } else {
+            self.parse_candidate(entry, &path, norm_src, None, Vec::new(), false, false)?
+        };
+        self.validate_candidate_ref_in(&cand, canon_ws)
     }
 
     fn read_index_text(&self, key: &Hash) -> Option<(PathBuf, String)> {
@@ -1078,166 +991,6 @@ impl UserCache {
         Some((path, entry))
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn validate_entry(
-        &self,
-        entry: &serde_json::Value,
-        path: &Path,
-        source: &Path,
-        canon_ws: Option<&Path>,
-        expected_source_path: Option<(&Path, &Path)>,
-        stock_files: Vec<PathBuf>,
-        path_dependent: bool,
-    ) -> Option<Entry> {
-        if let Some((norm_src, real_src)) = expected_source_path {
-            if entry.get("source_path").and_then(|v| v.as_str()) != Some(norm_src.to_string_lossy().as_ref()) {
-                return None;
-            }
-            if entry.get("real_source_path").and_then(|v| v.as_str()) != Some(real_src.to_string_lossy().as_ref()) {
-                return None;
-            }
-        } else if entry.get("source_path").is_some()
-            || entry.get("real_source_path").is_some()
-            || entry.get("workspace").is_some()
-        {
-            return None;
-        }
-        let artifact = crate::artifact::of_hex(entry["artifact"].as_str().expect("an index entry's artifact"))
-            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        // An artifact the store no longer has (pruned) leaves the module to build.
-        let stored = crate::artifact::path(&self.read_store, &artifact);
-        if !stored.is_file() || crate::build::partial::evicted(&artifact, &stored) { return None; }
-        let (reads, missing_reads, has_external_abs) = self.validate_reads(
-            entry["reads"].as_array().expect("an index entry's reads"),
-            source,
-            canon_ws,
-            expected_source_path.is_some(),
-        )?;
-        let self_digests = entry.get("self_digests").and_then(|v| serde_json::from_value(v.clone()).ok());
-        let stand_in = if !stock_files.is_empty() {
-            Some(true)
-        } else {
-            entry.get("stand_in").and_then(|v| v.as_bool())
-        };
-        Some(Entry {
-            artifact,
-            messages: entry["messages"].as_str().expect("an index entry's messages").to_owned(),
-            reads,
-            missing_reads,
-            stock_files,
-            path_dependent,
-            has_external_abs,
-            stand_in,
-            self_digests,
-        })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn validate_read_entry(
-        &self,
-        kind: &str,
-        raw_path: &str,
-        hash: Option<&str>,
-        dir: &Path,
-        canon_ws: Option<&Path>,
-        allow_abs: bool,
-        reads: &mut Vec<PathBuf>,
-        missing_reads: &mut Vec<PathBuf>,
-        has_external_abs: &mut bool,
-    ) -> Option<()> {
-        if raw_path.is_empty() {
-            return None;
-        }
-        let rel = Path::new(raw_path);
-        let file = match kind {
-            "cwd" => {
-                if rel.is_absolute() {
-                    return None;
-                }
-                canon_ws?.join(rel)
-            }
-            "source_rel" => {
-                if rel.is_absolute() {
-                    return None;
-                }
-                dir.join(rel)
-            }
-            "parent_rel" => {
-                if rel.is_absolute() {
-                    return None;
-                }
-                let up = leading_parents(rel);
-                if !no_symlink_ancestors(dir, up) {
-                    return None;
-                }
-                dir.join(rel)
-            }
-            "abs" => {
-                // Direct absolute reads are only valid in source-scoped entries, never portable ones.
-                if !allow_abs || !rel.is_absolute() {
-                    return None;
-                }
-                rel.to_path_buf()
-            }
-            "external_abs" => {
-                if !rel.is_absolute() {
-                    return None;
-                }
-                *has_external_abs = true;
-                rel.to_path_buf()
-            }
-            _ => return None,
-        };
-        match hash {
-            Some(hash) => {
-                if !self.verify_blake3(&file, hash, canon_ws) {
-                    return None;
-                }
-                reads.push(file);
-            }
-            None => match std::fs::metadata(&file) {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => missing_reads.push(file),
-                _ => return None,
-            },
-        }
-        Some(())
-    }
-
-    fn validate_reads(
-        &self,
-        reads_json: &[serde_json::Value],
-        source: &Path,
-        canon_ws: Option<&Path>,
-        allow_abs: bool,
-    ) -> Option<(Vec<PathBuf>, Vec<PathBuf>, bool)> {
-        let dir = source.parent().expect("a source's directory");
-        let mut reads = Vec::new();
-        let mut missing_reads = Vec::new();
-        let mut has_external_abs = false;
-        for read in reads_json {
-            let obj = read.as_object()?;
-            let kind = obj.get("kind").and_then(|v| v.as_str())?;
-            let raw_path = obj.get("path").and_then(|v| v.as_str())?;
-            let hash = match obj.get("hash") {
-                Some(serde_json::Value::String(s)) => Some(s.as_str()),
-                Some(serde_json::Value::Null) => None,
-                _ => return None,
-            };
-            self.validate_read_entry(
-                kind,
-                raw_path,
-                hash,
-                dir,
-                canon_ws,
-                allow_abs,
-                &mut reads,
-                &mut missing_reads,
-                &mut has_external_abs,
-            )?;
-        }
-        Some((reads, missing_reads, has_external_abs))
-    }
-
     fn validate_reads_typed(
         &self,
         reads_raw: &[RawReadItem],
@@ -1253,22 +1006,66 @@ impl UserCache {
             let RawReadItem::Obj(entry) = item else { return None };
             let kind = entry.kind.as_deref()?;
             let raw_path = entry.path.as_deref()?;
+            if raw_path.is_empty() {
+                return None;
+            }
             let hash = match &entry.hash {
                 RawReadHash::Str(s) => Some(s.as_str()),
                 RawReadHash::Null => None,
                 RawReadHash::Missing | RawReadHash::Invalid => return None,
             };
-            self.validate_read_entry(
-                kind,
-                raw_path,
-                hash,
-                dir,
-                canon_ws,
-                allow_abs,
-                &mut reads,
-                &mut missing_reads,
-                &mut has_external_abs,
-            )?;
+            let rel = Path::new(raw_path);
+            let file = match kind {
+                "cwd" => {
+                    if rel.is_absolute() {
+                        return None;
+                    }
+                    canon_ws?.join(rel)
+                }
+                "source_rel" => {
+                    if rel.is_absolute() {
+                        return None;
+                    }
+                    dir.join(rel)
+                }
+                "parent_rel" => {
+                    if rel.is_absolute() {
+                        return None;
+                    }
+                    let up = leading_parents(rel);
+                    if !no_symlink_ancestors(dir, up) {
+                        return None;
+                    }
+                    dir.join(rel)
+                }
+                "abs" => {
+                    // Direct absolute reads are only valid in source-scoped entries, never portable ones.
+                    if !allow_abs || !rel.is_absolute() {
+                        return None;
+                    }
+                    rel.to_path_buf()
+                }
+                "external_abs" => {
+                    if !rel.is_absolute() {
+                        return None;
+                    }
+                    has_external_abs = true;
+                    rel.to_path_buf()
+                }
+                _ => return None,
+            };
+            match hash {
+                Some(hash) => {
+                    if !self.verify_blake3(&file, hash, canon_ws) {
+                        return None;
+                    }
+                    reads.push(file);
+                }
+                None => match std::fs::metadata(&file) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => missing_reads.push(file),
+                    _ => return None,
+                },
+            }
         }
         Some((reads, missing_reads, has_external_abs))
     }
@@ -1517,14 +1314,22 @@ impl UserCache {
             p => Some((p.get(0)?.as_u64()? as usize, crate::artifact::of_hex(p.get(1)?.as_str()?).ok()?)),
         };
         let (other_src, other_real) = (Path::new(other_src), Path::new(other_real));
-        let (path, scoped) = self.read_index(&key_for_path(key, other_src, other_real))?;
-        if scoped["reads"].as_array()?.iter().any(|r| r.get("kind").and_then(|k| k.as_str()) == Some("abs")) {
+        let (path, text) = self.read_index_text(&key_for_path(key, other_src, other_real))?;
+        let raw_entry: RawIndexEntry = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        if raw_entry
+            .reads
+            .as_ref()?
+            .iter()
+            .any(|r| matches!(r, RawReadItem::Obj(e) if e.kind.as_deref() == Some("abs")))
+        {
             return None;
         }
-        let mut entry = self.validate_entry(&scoped, &path, &norm_src, Some(&canon_ws), Some((other_src, other_real)), Vec::new(), true)?;
+        let cand = self.parse_candidate(raw_entry, &path, &norm_src, Some((other_src, other_real)), Vec::new(), true, false)?;
+        let mut entry = self.validate_candidate_ref(&cand, &canon_ws)?;
         if leap_only && !leap_built(self, &entry) {
             return None;
         }
+        let scoped: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         entry.path_dependent = true;
         Some(Unverified { entry, prefix, scoped })
     }
@@ -3289,12 +3094,21 @@ mod tests {
 
         let reloaded = UserCache::open_in(root.join("cache"), None);
         reloaded.preload_stamps(&ws);
-        let key_hash = super::source_module_key_stamp_key(&src, &base, "Mod", "opts=1", Some("n:abc"));
-        assert!(reloaded.file_stamps.read().unwrap().as_ref().unwrap().lookup_loaded(&key_hash).is_some());
+        let key_hash = super::path_stamp_key(&src);
+        let expected_digest = *blake3::hash(b"def x : Nat := 1\n").as_bytes();
+        {
+            let guard = reloaded.file_stamps.read().unwrap();
+            let store = guard.as_ref().unwrap();
+            assert_eq!(store.loaded.len(), 2, "only one per-path digest entry per settled file");
+            assert_eq!(store.lookup_loaded(&key_hash).map(|v| v.hash), Some(expected_digest));
+        }
+        // Varying settings, native_key, or base reuses the same single per-path digest entry without adding orphans.
         assert_eq!(reloaded.module_key_for_file(&src, &base, "Mod", "opts=1", Some("n:abc"), &ws), Some(expected_v1));
         assert_eq!(reloaded.module_key_for_file(&src, &base, "Mod", "opts=2", Some("n:abc"), &ws), Some(expected_opts));
         assert_eq!(reloaded.module_key_for_file(&src, &base, "Mod", "opts=1", None, &ws), Some(expected_nat));
         assert_eq!(reloaded.module_key_for_file(&src, &base2, "Mod", "opts=1", Some("n:abc"), &ws), Some(expected_base));
+        assert!(reloaded.verify_blake3_hash(&src, &expected_digest, Some(&ws)));
+        assert!(reloaded.file_stamps.read().unwrap().as_ref().unwrap().dirty.lock().unwrap().is_empty());
 
         // Editing the file or retargeting an ancestor symlink invalidates the cached module key.
         std::fs::write(&src, b"def x : Nat := 2\n").unwrap();
