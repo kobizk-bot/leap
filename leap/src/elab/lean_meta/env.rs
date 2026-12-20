@@ -207,8 +207,8 @@ const IR_OWNER_MULTI_TAG: u32 = 1 << 31;
 type IrNameKey = [u8; 16];
 
 #[inline]
-fn ir_name_key_str(name: &str) -> IrNameKey {
-    let hash = blake3::hash(name.as_bytes());
+fn ir_name_key(name: &[u8]) -> IrNameKey {
+    let hash = blake3::hash(name);
     hash.as_bytes()[..16].try_into().expect("blake3 16-byte prefix")
 }
 
@@ -220,17 +220,19 @@ fn ir_name_key_ref(orig_n: Ref<'_>) -> IrNameKey {
         n = n.field(0);
     }
     if parts.is_empty() {
-        return ir_name_key_str("[anonymous]");
+        return ir_name_key(b"[anonymous]");
     }
-    let mut hasher = blake3::Hasher::new();
+    // Hash the whole dotted spelling at once. Feeding the hasher two short slices
+    // per component dominates lookup of the compiler's deeply nested names.
+    let mut text = smallvec::SmallVec::<[u8; 256]>::new();
     let mut num_buf = [0u8; 24];
     for (idx, part) in parts.into_iter().rev().enumerate() {
         if idx > 0 {
-            hasher.update(b".");
+            text.push(b'.');
         }
         match part.obj_tag() {
             1 => {
-                hasher.update(part.field(1).bytes());
+                text.extend_from_slice(part.field(1).bytes());
             }
             2 => {
                 let k = part.field(1);
@@ -247,16 +249,15 @@ fn ir_name_key_ref(orig_n: Ref<'_>) -> IrNameKey {
                             x /= 10;
                         }
                     }
-                    hasher.update(&num_buf[pos..]);
+                    text.extend_from_slice(&num_buf[pos..]);
                 } else {
-                    return ir_name_key_str(&name_text(orig_n));
+                    return ir_name_key(name_text(orig_n).as_bytes());
                 }
             }
             _ => {}
         }
     }
-    let hash = hasher.finalize();
-    hash.as_bytes()[..16].try_into().expect("blake3 16-byte prefix")
+    ir_name_key(&text)
 }
 
 enum IrOwnerSlice<'a> {
@@ -316,7 +317,7 @@ impl IrOwners {
     }
 
     fn insert(&mut self, name: &str, id: ModuleId) {
-        let key = ir_name_key_str(name);
+        let key = ir_name_key(name.as_bytes());
         let existing = self.own.get(&key).or_else(|| self.zygote.get(&key)).copied();
         match existing {
             None => {
@@ -1706,11 +1707,6 @@ impl Exts {
         self.forget_terms();
     }
 
-    pub(super) fn retain_declared_realizations(&mut self, keep: impl FnMut(u32) -> bool) {
-        self.realizations.retain_declared(keep);
-        self.collect_realizations();
-    }
-
     pub fn end_declaration(&mut self) {
         self.forget_terms();
         self.realizations.end_declaration();
@@ -1764,44 +1760,44 @@ pub fn lsp_snapshot_environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<S
 pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     lean_rt::obj::mark_impure();
     sync_forwarded_declarations(rt);
-    if let Some(o) = rt.host.exts.envs.get(&module.0).cloned() {
-        let synced = sync_const_gen(rt, o);
-        rt.host.exts.envs.insert(module.0, synced.clone());
-        return Ok(synced);
-    }
-    if let Some(mut env) = realize::active_environment(rt, module) {
+    let env = if let Some(env) = rt.host.exts.envs.get(&module.0) {
+        env.clone()
+    } else if let Some(mut env) = realize::active_environment(rt, module) {
         if let Some(states) = rt.host.exts.forwarded_exts.clone() && !Env::of(env.ref_handle()).map(|e| e.exts())?.same(states.ref_handle()) {
             env = State::from(with_env_kernel(&mut rt.host.exts, rt.tasks.owner_id(), env.ref_handle(), |kernel| replace_field(kernel, 3, states.into_obj())));
         }
-        rt.host.exts.envs.insert(module.0, env.clone());
-        return Ok(env);
-    }
-    // A frame entered for the Lean code the native elaborator runs for shares that code's constants.
-    let own = rt.host.core_state().map(|state| {
-        state.borrow().with_value(rt, |st| Env::lean(st.env()).constants().to_owned())
-    });
-    let consts = match own {
-        Some(own) if constants_data(own.borrow()) == rt.host.exts.current_epoch => own,
-        _ => constants_object(&rt.host.exts, rt.host.exts.current_epoch, &rt.host.exts.added_at),
+        env
+    } else {
+        // A frame entered for the Lean code the native elaborator runs for shares that code's constants.
+        let own = rt.host.core_state().map(|state| {
+            state.borrow().with_value(rt, |st| Env::lean(st.env()).constants().to_owned())
+        });
+        let consts = match own {
+            Some(own) if constants_data(own.borrow()) == rt.host.exts.current_epoch => own,
+            _ => constants_object(&rt.host.exts, rt.host.exts.current_epoch, &rt.host.exts.added_at),
+        };
+        let exts = rt.host.exts.forwarded_exts.as_ref().map_or_else(
+            || rt.host.exts.version_object(0), |states| states.clone().into_obj());
+        let header = header(rt, module)?.into_obj();
+        let is_module = header.borrow().scalar_field::<u8>(8, 4) != 0;
+        let env = State::from(new_environment(rt, consts, exts, header)?);
+        let initial = at_import_level(rt, module, is_module, env)?;
+        rt.host.exts.envs.insert(module.0, initial.clone());
+        State::from(realize::initialize(rt, module, initial.ref_handle())?)
     };
-    let exts = rt.host.exts.forwarded_exts.as_ref().map_or_else(
-        || rt.host.exts.version_object(0), |states| states.clone().into_obj());
-    let header = header(rt, module)?.into_obj();
-    let is_module = header.borrow().scalar_field::<u8>(8, 4) != 0;
-    let env = State::from(new_environment(rt, consts, exts, header)?);
-    let initial = at_import_level(rt, module, is_module, env)?;
-    rt.host.exts.envs.insert(module.0, initial.clone());
-    let env = State::from(realize::initialize(rt, module, initial.ref_handle())?);
-    let env = sync_const_gen(rt, env);
+    let env = sync_command_roots(rt, module, env);
     rt.host.exts.envs.insert(module.0, env.clone());
     Ok(env)
 }
 
-/// Ensure field 12 (`Environment.constGen`) reflects declarations added natively to the current module.
-fn sync_const_gen<C: Core>(rt: &mut Rt<H<C>>, env: State) -> State {
+/// Reconstruct both the command's realization map and `constGen` for native declarations.
+fn sync_command_roots<C: Core>(rt: &mut Rt<H<C>>, module: Name, env: State) -> State {
     if !rt.host.has_elab() || env.ref_handle().num_objs() != 13 {
         return env;
     }
+    let env = if rt.elab().module == module {
+        realize::with_declarations(&rt.host.exts.realizations, env)
+    } else { env };
     let e = rt.elab().m.env();
     let local_len = e.len().saturating_sub(e.imported_len());
     let cur = env.ref_handle().field(12).downcast::<lean_rt::view::Nat>().ok()
@@ -3239,8 +3235,8 @@ pub fn added_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state: CoreRe
 pub fn replayed_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], state: CoreRef<'_>) -> R<()> {
     if names.is_empty() { return Ok(()); }
     let replays: Vec<_> = names.iter().copied().filter(|&n| {
-        rt.elab().realized_by.get(&n).is_some_and(|r| !r.records.is_empty())
-            && (rt.elab().held_realizations.contains_key(&n) || state.with_value(rt, |st| hidden(rt, Env::lean(st.env()), n)))
+        rt.elab().command.realized_by.get(&n).is_some_and(|r| !r.records.is_empty())
+            && (rt.elab().command.held_realizations.contains_key(&n) || state.with_value(rt, |st| hidden(rt, Env::lean(st.env()), n)))
     }).collect();
     bind_constants(rt, names.iter().copied().map(|name| (name, false)), state)?;
     for &n in names {
@@ -3438,13 +3434,13 @@ pub(super) fn hidden_constants<C: Core>(rt: &mut Rt<H<C>>, seen: usize) -> crate
     // constant they are for.
     let realized = {
         let e = rt.elab();
-        (e.realized_consts.len(), e.branch_realized.len(), e.async_realized.len(), e.realization_owners_generation, e.m.env().revision())
+        (e.command.realized_consts.len(), e.branch_realized.len(), e.command.async_realized.len(), e.command.realization_owners_generation, e.m.env().revision())
     };
     if let Some((of, count, view)) = &rt.host.exts.realized_view && std::sync::Arc::ptr_eq(of, &hidden) && *count == realized {
         return view.clone();
     }
     let e = rt.elab();
-    let realization = |n: &Name| e.realized_consts.contains(n) || e.branch_realized.contains(n) || e.async_realized.contains(n);
+    let realization = |n: &Name| e.command.realized_consts.contains(n) || e.branch_realized.contains(n) || e.command.async_realized.contains(n);
     let installation = |n: Name| hidden.get(&n).copied().flatten().map(|i| i as usize).or_else(|| e.m.env().index_of(n));
     let owner_hidden = |n: &Name| e.realization_owner(*n, installation(*n)).is_some_and(|o| {
         let selected = hidden.get(&o.name).copied().unwrap_or_else(|| e.m.env().index_of(o.name).map(|i| i as u32));
@@ -3454,7 +3450,7 @@ pub(super) fn hidden_constants<C: Core>(rt: &mut Rt<H<C>>, seen: usize) -> crate
         }
     });
     let of_hidden = hidden.keys()
-        .flat_map(|o| e.realizations_of.get(o).map(|v| v.as_slice()).unwrap_or_default().iter().copied())
+        .flat_map(|o| e.command.realizations_of.get(o).map(|v| v.as_slice()).unwrap_or_default().iter().copied())
         .filter(|r| owner_hidden(r));
     let mut hidden_realizations = of_hidden.peekable();
     let view = if hidden.iter().any(|(n, v)| v.is_none() && realization(n) && !owner_hidden(n)) || hidden_realizations.peek().is_some() {
@@ -3557,10 +3553,10 @@ pub fn dropped_constants<C: Core>(rt: &mut Rt<H<C>>, epoch0: usize, env: Env<'_>
         return Ok(Dropped::default());
     }
     let restored = constants_ref(env.constants());
-    let realized = std::mem::take(&mut rt.elab().realized_consts);
+    let realized = std::mem::take(&mut rt.elab().command.realized_consts);
     let module = rt.elab().module;
     let (retracted, held) = rt.host.exts.retract_unseen(epoch0, seen, restored, module, &|n| realized.contains(&Name(n)));
-    rt.elab().realized_consts = realized;
+    rt.elab().command.realized_consts = realized;
     let mut dropped = Vec::new();
     let mut superseded = Vec::new();
     for (n, retracted) in retracted {
@@ -5545,7 +5541,7 @@ lean_rt::prim! {
             {
                 if !checked.exporting {
                     if rt.host.exts.found_imported.contains(name_ref)
-                        || ((!skip || rt.host.elab_ref().async_realized.is_empty())
+                        || ((!skip || rt.host.elab_ref().command.async_realized.is_empty())
                             && rt.host.exts.found.contains(name_ref))
                     {
                         return Ok(1);
@@ -5598,7 +5594,7 @@ fn environment_contains<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>,
         if let Some(checked) = &rt.host.exts.checked_env
             && checked.object.ref_handle().same(env.get()) && !checked.exporting
             && (checked.scope == 0 || checked.scope == rt.host.exts.realizations.active())
-            && (!skip_realize || rt.elab().async_realized.is_empty())
+            && (!skip_realize || rt.elab().command.async_realized.is_empty())
             && !name.is_scalar()
             && rt.host.exts.found.contains(name)
         {
@@ -5617,7 +5613,7 @@ fn contains_in<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>) -> R<u64
 #[inline]
 fn contains_in_named<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, n: Name) -> R<u64> {
     let e = rt.elab();
-    if !e.async_realized.is_empty() && e.async_realized.contains(&n) && !e.branch_realized.contains(&n) {
+    if !e.command.async_realized.is_empty() && e.command.async_realized.contains(&n) && !e.branch_realized.contains(&n) {
         return Ok(0);
     }
     contains_any_named(rt, env, name, n)
@@ -5653,7 +5649,7 @@ fn contains_any_named<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, n
         if found
             && !name.is_scalar()
             && !rt.host.exts.added_at.contains_key(&n.0)
-            && !rt.elab().async_realized.contains(&n)
+            && !rt.elab().command.async_realized.contains(&n)
             && rt.elab().is_imported_const(n)
         {
             rt.host.exts.found_imported_public.insert(name);
@@ -5673,7 +5669,7 @@ fn contains_any_named<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, n
     let found = rt.elab().m.contains(n);
     if found && !name.is_scalar() {
         rt.host.exts.found.insert(name);
-        if !rt.elab().async_realized.contains(&n) && rt.elab().is_imported_const(n) {
+        if !rt.elab().command.async_realized.contains(&n) && rt.elab().is_imported_const(n) {
             rt.host.exts.found_imported.insert(name);
         }
     }
@@ -5817,7 +5813,7 @@ fn module_idx_of<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: Ref<'_>, c: Name) 
     // every declaration it compiled.
     match extra_owner(rt, n) {
         Some(i) => Ok(rt.host.exts.headers[&module.0].image_pos.get(&i).copied()),
-        None => Ok(build_ir_owner(rt, module, n)),
+        None => Ok(build_ir_owner(rt, module, n, c)),
     }
 }
 
@@ -5880,37 +5876,36 @@ fn has_ambiguous_dotted_component(names: &crate::name::Names, mut n: Name) -> bo
 
 /// The position among module `module`'s imports of the first build module whose IR declares `n` (a Lean name,
 /// borrowed).
-fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: Ref<'_>) -> Option<usize> {
+fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: Ref<'_>, c: Name) -> Option<usize> {
     if rt.host.exts.ir_owners.is_empty() && !rt.host.exts.has_unresolved_ir_unknown() {
         return None;
     }
     let key = ir_name_key_ref(n);
-    if rt.host.exts.ir_owners.get(key).is_none() && rt.host.exts.has_unresolved_ir_unknown() {
+    if rt.host.exts.has_unresolved_ir_unknown() && rt.host.exts.ir_owners.get(key).is_none() {
         ensure_ir_for_name(rt, n, key, Some(module));
     }
-    let owner_ids: Vec<ModuleId> = rt.host.exts.ir_owners.get(key)?.as_slice().to_vec();
-    let mut candidates: Vec<(ModuleId, usize)> = Vec::with_capacity(owner_ids.len());
+    let owners = rt.host.exts.ir_owners.get(key)?;
     let build_pos = &rt.host.exts.headers[&module.0].build_pos;
-    for id in owner_ids {
+    let mut candidates = smallvec::SmallVec::<[(ModuleId, usize); 1]>::new();
+    for &id in owners.as_slice() {
         if let Some(&idx) = build_pos.get(&id) {
             candidates.push((id, idx));
         }
     }
-    if candidates.is_empty() {
-        return None;
-    }
     candidates.sort_unstable_by_key(|&(_, idx)| idx);
-    let native_n = super::syntax::native_name_ref(&mut rt.host, n);
-    let ambiguous = has_ambiguous_dotted_component(&rt.elab().m.st_ref().names, native_n);
     for (id, idx) in candidates {
-        if ambiguous {
-            ensure_module_ir_by_id(rt, id);
-        }
-        if rt.host.exts.module_ir_entries.get(&id).is_some() {
-            if find_ir_decl_in_module(rt, id, n).is_some() {
+        // Mapped IR always gets an exact name check. Only an unmapped owner
+        // needs to know whether the dotted spelling alone is ambiguous.
+        if rt.host.exts.module_ir_entries.get(&id).is_none() {
+            if !has_ambiguous_dotted_component(&rt.elab().m.st_ref().names, c) {
                 return Some(idx);
             }
-        } else {
+            ensure_module_ir_by_id(rt, id);
+            if rt.host.exts.module_ir_entries.get(&id).is_none() {
+                return Some(idx);
+            }
+        }
+        if find_ir_decl_in_module(rt, id, n).is_some() {
             return Some(idx);
         }
     }
@@ -6815,7 +6810,7 @@ lean_rt::prim! {
         // among them are the result's (a map declaration extension's entries for those names, `congrKindsExt`'s
         // among them), at its epoch, which sees none of the layers holding them (`dest` does not see `new_env`).
         let realized: Vec<Name> = names.into_iter()
-            .filter(|n| rt.elab().realized_by.get(n).is_some_and(|r| !r.records.is_empty())).collect();
+            .filter(|n| rt.elab().command.realized_by.get(n).is_some_and(|r| !r.records.is_empty())).collect();
         if !realized.is_empty() {
             let entered = super::layers::enter(rt);
             for n in realized {
@@ -9914,7 +9909,7 @@ pub fn build_ir_decl<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>) -> Option<Ref<'stat
         return Some(d);
     }
     let key = ir_name_key_ref(n);
-    if rt.host.exts.ir_owners.get(key).is_none() && rt.host.exts.has_unresolved_ir_unknown() {
+    if rt.host.exts.has_unresolved_ir_unknown() && rt.host.exts.ir_owners.get(key).is_none() {
         ensure_ir_for_name(rt, n, key, None);
     }
     let owner_ids: Vec<ModuleId> = rt.host.exts.ir_owners.get(key)?.as_slice().to_vec();
@@ -13452,10 +13447,12 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
     }
     // The memoized realization, replayed into the caller's environment: its constants and records are the ones the
     // first request made, whichever branch asks.
-    if let Some(made) = rt.elab().memoized_realization(n) {
+    if let Some(memo) = rt.elab().memoized_realization(n) {
+        let made = memo.consts.clone();
+        let snapshot = memo.snapshot.clone();
         replayed_constants(rt, &made, core_state)?;
         // What the realization logged, reported to this request as to the first.
-        if let Some(task) = rt.host.realization_snapshots.get(&n).cloned() {
+        if let Some(task) = snapshot {
             let replayed = lean_rt::calls::replay_realization_snapshot(rt, core_state.get_owned(), task)?;
             core_state.update_in_place(rt, |_, _| Ok((replayed, ())))?;
         }
@@ -13521,6 +13518,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
     let r: R<Obj> = rt.apply_obj(realize, args);
     rt.elab().realizing_env_len.pop();
     rt.elab().realizing.pop();
+    let mut snapshot = None;
     let ended = lean_rt::calls::end_realization_state(rt, outer.clone(), core_state.get_owned(), call.core_context.to_owned(), Erased);
     let r = (|| {
         match ended {
@@ -13529,7 +13527,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
                 update_state_environment(rt, core_state, |_, env| replace_field(env, 4, outer_async_ctx))?;
                 lean_rt::calls::realization_snapshot(rt, outer.borrow(), s.borrow()).and_then(|task| {
                     if let Some(t) = task.borrow().get() {
-                        rt.host.realization_snapshots.insert(n, t.to_owned());
+                        snapshot = Some(t.to_owned());
                     }
                     r
                 })
@@ -13583,9 +13581,9 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
     drop(env0);
     // The realization's constants and records, the metadata just taken among them, are its memo.
     if realized {
-        rt.elab().memoize_realization(n, start);
+        rt.elab().memoize_realization(n, start, snapshot);
         let e = rt.elab();
-        let made = e.realized_by[&n].consts.clone();
+        let made = e.command.realized_by[&n].consts.clone();
         for &m in made.iter() {
             e.note_realization_owner(m, for_const);
             e.note_realized(m);
@@ -13837,9 +13835,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Environment.getModuleIdxFor?", module_idx::<C>()),
         ("Lean.Environment.getModuleIdx?", module_idx_of_name::<C>()),
         ("Lean.Kernel.isDiagnosticsEnabled", kernel_diag::<C>()),
-        ("Lean.Environment.areRealizationsEnabledForConst", realize::enabled::<C>()),
         ("Lean.Environment.enableRealizationsForConst", realize::enable::<C>()),
-        ("Lean.Environment.realizationEnvContains", realize::env_contains::<C>()),
         ("Lean.Environment.constAddedGen", const_added_gen::<C>()),
         ("Lean.Environment.registerConstAdded", register_const_added::<C>()),
         ("Lean.Environment.replayConsts", replay_consts::<C>()),
@@ -14104,12 +14100,12 @@ mod import_tests {
                 let query = query.borrow().erase();
                 assert_eq!(environment_contains(rt, Env::lean(env.ref_handle()), query, false).unwrap(), 1);
                 assert_eq!(environment_contains(rt, Env::lean(env.ref_handle()), query, false).unwrap(), 1);
-                rt.elab().async_realized.insert(name);
+                rt.elab().command.async_realized.insert(name);
                 assert_eq!(environment_contains(rt, Env::lean(Env::lean(env.ref_handle()).get()), query, true).unwrap(), 0);
                 assert_eq!(environment_contains(rt, Env::lean(Env::lean(env.ref_handle()).get()), query, false).unwrap(), 1);
                 rt.elab().branch_realized.insert(name);
                 assert_eq!(environment_contains(rt, Env::lean(Env::lean(env.ref_handle()).get()), query, true).unwrap(), 1);
-                rt.elab().async_realized.clear();
+                rt.elab().command.async_realized.clear();
                 rt.elab().branch_realized.clear();
                 rt.elab().m.aux.push(crate::env::Const { kind: Kind::Axiom, ..original }, crate::modules::Exported::AsIs);
                 let axiom = constant_info(&mut rt.host, name).unwrap();
@@ -14266,12 +14262,28 @@ mod import_tests {
     }
 
     #[test]
+    fn ir_owner_keys_match_dotted_declarations() {
+        use lean_rt::name::{anonymous, mk_num, mk_str};
+        let mut name = anonymous().to_owned();
+        assert_eq!(ir_name_key_ref(name.borrow().erase()), ir_name_key(b"[anonymous]"));
+        let mut text = String::new();
+        for i in 0..48 {
+            if i != 0 { text.push('.'); }
+            name = mk_num(name, i);
+            text.push_str(&i.to_string());
+            name = mk_str(name, "f.β");
+            text.push_str(".f.β");
+            assert_eq!(ir_name_key_ref(name.borrow().erase()), ir_name_key(text.as_bytes()));
+        }
+    }
+
+    #[test]
     fn ir_owners_single_multi_and_lane_layering() {
         assert_eq!(std::mem::size_of::<(IrNameKey, u32)>(), 20);
         let mut owners = IrOwners::default();
-        let k_a = ir_name_key_str("Foo.a");
-        let k_b = ir_name_key_str("Foo.b");
-        let k_c = ir_name_key_str("Foo.c");
+        let k_a = ir_name_key(b"Foo.a");
+        let k_b = ir_name_key(b"Foo.b");
+        let k_c = ir_name_key(b"Foo.c");
         owners.insert("Foo.a", ModuleId(1));
         owners.insert("Foo.a", ModuleId(1)); // idempotent
         owners.insert("Foo.b", ModuleId(2));

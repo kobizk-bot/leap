@@ -1,4 +1,4 @@
-# The one Rust toolchain for the stack, on the host (land's compile check) and on the VMs (remote-run jobs, the CI,
+# The one Rust toolchain for the stack, on the host (land's compile check) and on the VMs (lane-run jobs, the CI,
 # workers' own builds) alike: compilers disagree on borrows and lints, so a tree one accepts can fail under another.
 [toolchain]
 channel = "1.100.0"

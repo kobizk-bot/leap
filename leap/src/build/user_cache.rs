@@ -10,6 +10,7 @@
 //! effective options). `~/.cache/leap/modules/` has an empty file for each module key the cache has an entry under: a
 //! module without one is built whatever its imports' artifacts are.
 //! Artifacts and entries are written once, by rename, so concurrent builds need no lock.
+use super::output;
 use crate::artifact::Hash;
 use crate::build::plan_cache::Stamp;
 use lean_rt::prims::io::ObservedRead;
@@ -274,10 +275,11 @@ impl UserCache {
     }
 
     /// The cache in `root`, its entries looked up in `base` instead when a run caches apart from its read-only home cache.
-    pub(super) fn open_in(root: PathBuf, base: Option<PathBuf>) -> UserCache {
+    pub(crate) fn open_in(root: PathBuf, base: Option<PathBuf>) -> UserCache {
         let (store, index, modules, stamps_dir) = (root.join("artifacts"), root.join("index"), root.join("modules"), root.join("file-stamps"));
         for dir in [&store, &index, &modules] {
-            std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+            if output::skip_cache_writes() { break; }
+            if let Err(e) = std::fs::create_dir_all(dir) { output::cache_failure(dir, e); }
         }
         // A run that caches in its workspace finds entries in the read-only home cache alone, and keeps no file stamps:
         // what it records lands in its own cache, which the project could have written, and is never looked up.
@@ -887,7 +889,9 @@ impl UserCache {
 
     /// The store's artifact `artifact` in the build's store `build` as well.
     pub(crate) fn fetch(&self, artifact: &Hash, build: &Path) {
-        link(&crate::artifact::path(&self.read_store, artifact), &crate::artifact::path(build, artifact));
+        let target = crate::artifact::path(build, artifact);
+        link(&crate::artifact::path(&self.read_store, artifact), &target)
+            .unwrap_or_else(|e| output::fatal(format_args!("fetch artifact into {}", target.display()), e));
     }
 
     /// Record the artifact `artifact` of the build's store `build` as `key`'s, a key of module key `module`, with the
@@ -931,6 +935,7 @@ impl UserCache {
         build: &Path,
         scope: Scope,
     ) -> bool {
+        if output::skip_cache_writes() { return false; }
         let norm_src = normalize_source(source);
         let dir = norm_src.parent().expect("a source's directory");
         let canon_ws = canonical_path(workspace);
@@ -998,12 +1003,16 @@ impl UserCache {
                 "hash": hash,
             }));
         }
-        link(&crate::artifact::path(build, artifact), &crate::artifact::path(&self.store, artifact));
+        let target = crate::artifact::path(&self.store, artifact);
+        if let Err(e) = link(&crate::artifact::path(build, artifact), &target) {
+            output::cache_failure(&target, e);
+            return false;
+        }
         let real_src = canonical_path(&norm_src);
         let site = Site { source: &norm_src, real_source: &real_src, workspace: &canon_ws, package_root: mod_root.as_deref() };
         self.write_source_index(key, iface_key, artifact, messages, &recorded_reads, &site, scope, self_digests);
         self.touch_module_mark(module);
-        true
+        !output::skip_cache_writes()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1137,6 +1146,7 @@ impl UserCache {
     /// Record `u`'s entry for `source` in `workspace` (of module `module_name`, module key `module`, interface key
     /// `iface_key`), where the module was verified.
     pub(crate) fn record_verified(&self, module: &Hash, key: &Hash, iface_key: Option<&Hash>, u: &Unverified, source: &Path, workspace: &Path, module_name: &str) {
+        if output::skip_cache_writes() { return; }
         let norm_src = normalize_source(source);
         let real_src = canonical_path(&norm_src);
         let canon_ws = canonical_path(workspace);
@@ -1185,6 +1195,7 @@ impl UserCache {
         stock_files: &[(PathBuf, Hash)],
         build: &Path,
     ) -> bool {
+        if output::skip_cache_writes() { return false; }
         if stock_files.is_empty() {
             return false;
         }
@@ -1198,7 +1209,11 @@ impl UserCache {
             }
             hashed.push([current.to_string_lossy().into_owned(), crate::artifact::hex(consumed_hash)]);
         }
-        link(&crate::artifact::path(build, artifact), &crate::artifact::path(&self.store, artifact));
+        let target = crate::artifact::path(&self.store, artifact);
+        if let Err(e) = link(&crate::artifact::path(build, artifact), &target) {
+            output::cache_failure(&target, e);
+            return false;
+        }
         let norm_src = normalize_source(source);
         let real_src = canonical_path(&norm_src);
         let mut entry = serde_json::json!({
@@ -1218,7 +1233,7 @@ impl UserCache {
             self.write_index(&stand_in_key(ik, &canon_ws, &norm_src, &real_src), &entry);
         }
         self.touch_module_mark(module);
-        true
+        !output::skip_cache_writes()
     }
 
     /// Record a kernel-repacked artifact (`new_artifact`, built from `old_artifact` after an interface-key hit at
@@ -1237,6 +1252,7 @@ impl UserCache {
         build: &Path,
         leap_only: bool,
     ) -> bool {
+        if output::skip_cache_writes() { return false; }
         let canon_ws = canonical_path(workspace);
         let norm_src = normalize_source(source);
         let real_src = canonical_path(&norm_src);
@@ -1274,7 +1290,11 @@ impl UserCache {
         });
         let Some(kind) = found else { return false };
 
-        link(&crate::artifact::path(build, new_artifact), &crate::artifact::path(&self.store, new_artifact));
+        let target = crate::artifact::path(&self.store, new_artifact);
+        if let Err(e) = link(&crate::artifact::path(build, new_artifact), &target) {
+            output::cache_failure(&target, e);
+            return false;
+        }
         match kind {
             Kind::Portable(mut e) => {
                 e["artifact"] = serde_json::Value::String(new_hex);
@@ -1295,23 +1315,27 @@ impl UserCache {
             }
         }
         self.touch_module_mark(module);
-        true
+        !output::skip_cache_writes()
     }
 
     fn touch_module_mark(&self, module: &Hash) {
+        if output::skip_cache_writes() { return; }
         let mark = self.modules.join(crate::artifact::hex(module));
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&mark) {
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(e) => panic!("{}: {e}", mark.display()),
+            Err(e) => output::cache_failure(&mark, e),
         }
     }
 
     fn write_index(&self, key: &Hash, entry: &serde_json::Value) {
+        if output::skip_cache_writes() { return; }
         let path = self.index.join(crate::artifact::hex(key));
         let staging = path.with_extension(format!("{}.tmp", std::process::id()));
-        std::fs::write(&staging, entry.to_string()).unwrap_or_else(|e| panic!("{}: {e}", staging.display()));
-        std::fs::rename(&staging, &path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        if let Err(e) = std::fs::write(&staging, entry.to_string()).and_then(|()| std::fs::rename(&staging, &path)) {
+            let _ = std::fs::remove_file(&staging);
+            output::cache_failure(&path, e);
+        }
     }
 }
 
@@ -1535,30 +1559,20 @@ fn relative(dir: &Path, path: &Path) -> PathBuf {
 
 /// `to` as a hard link to `from`, or a copy across filesystems or where the link is refused (`fs.protected_hardlinks`,
 /// when another user owns `from`), unless it exists; a copy is written beside its place and renamed into it.
-fn link(from: &Path, to: &Path) {
+fn link(from: &Path, to: &Path) -> std::io::Result<()> {
     if let Ok(had) = std::fs::metadata(to) {
-        // A partial artifact's prefix there (`build::partial`) yields to the whole artifact, renamed over it, so that what
-        // a reader mapped of the prefix stays as it was; else the file there stays.
-        if std::fs::metadata(from).is_ok_and(|m| m.len() > had.len()) { replace(from, to); }
-        return;
-    }
-    let dir = to.parent().expect("a store's directory");
-    std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
-    match std::fs::hard_link(from, to) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(e) if matches!(e.kind(), std::io::ErrorKind::CrossesDevices | std::io::ErrorKind::PermissionDenied) => {
-            let staging = to.with_extension(format!("{}.tmp", std::process::id()));
-            std::fs::copy(from, &staging).unwrap_or_else(|e| panic!("{}: {e}", staging.display()));
-            std::fs::rename(&staging, to).unwrap_or_else(|e| panic!("{}: {e}", to.display()));
+        // A whole artifact replaces a partial prefix atomically, preserving existing mappings of the prefix.
+        // The build may already hold the artifact when a concurrent prune removes the cache's copy.
+        if !std::fs::metadata(from).is_ok_and(|m| m.len() > had.len()) { return Ok(()); }
+    } else {
+        std::fs::create_dir_all(to.parent().expect("a store's directory"))?;
+        match std::fs::hard_link(from, to) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::CrossesDevices | std::io::ErrorKind::PermissionDenied) => {}
+            Err(e) => return Err(e),
         }
-        Err(e) => panic!("{}: {e}", to.display()),
     }
-}
-
-/// `to`, an artifact's file, replaced by `from`, the same artifact's: a link of it (a copy across filesystems), renamed
-/// over `to`.
-fn replace(from: &Path, to: &Path) {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let staging = to.with_extension(format!("{}-{n}.whole", std::process::id()));
@@ -1566,7 +1580,9 @@ fn replace(from: &Path, to: &Path) {
         std::io::ErrorKind::CrossesDevices | std::io::ErrorKind::PermissionDenied => std::fs::copy(from, &staging).map(|_| ()),
         _ => Err(e),
     });
-    made.and_then(|()| std::fs::rename(&staging, to)).unwrap_or_else(|e| panic!("{}: {e}", to.display()));
+    let result = made.and_then(|()| std::fs::rename(&staging, to));
+    if result.is_err() { let _ = std::fs::remove_file(staging); }
+    result
 }
 
 #[cfg(test)]
@@ -2827,5 +2843,16 @@ mod tests {
         assert_eq!(cache.lookup_in_prefer(&key, &src_a, &ws_a, false, Some(&standin_a)).unwrap().artifact, built_b);
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn fetch_keeps_an_existing_artifact_when_the_cache_copy_is_gone() {
+        let root = std::env::temp_dir().join(format!("leap-pruned-link-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let target = root.join("artifact");
+        std::fs::write(&target, b"present").unwrap();
+        super::link(&root.join("pruned"), &target).unwrap();
+        assert_eq!(std::fs::read(target).unwrap(), b"present");
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

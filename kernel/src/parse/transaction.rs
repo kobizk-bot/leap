@@ -84,6 +84,7 @@ impl Input {
     pub fn commit_checkpoint(&mut self, checkpoint: &Checkpoint) -> Result<()> {
         self.owns_checkpoint(checkpoint)?;
         let closes_module = checkpoint.views.current.is_none() && self.in_module();
+        let had_opaque = closes_module && self.views.current_opaque.is_some();
         if closes_module && self.in_root_view() {
             return Err("an import root's view lasts as long as its input: its checkpoint is never committed".into());
         }
@@ -98,11 +99,12 @@ impl Input {
         self.views.commit(&checkpoint.views);
         if closes_module {
             self.clear_dependencies();
-            self.refresh_context(false);
+            self.refresh_context(had_opaque);
         }
         self.transaction = checkpoint.parent;
         if self.transaction.is_none() {
             self.dependency_undo.clear();
+            self.views.clear_unexposed_undo();
         }
         self.transaction_failed = false;
         Ok(())

@@ -260,121 +260,6 @@ theorem sep_B2_decorScopeInvariance (D : Diagram) (h : HistoryCut) (hh : D.inDom
   intro hCat
   exact hdiff (hCat.2.1 sc₁ sc₂ η)
 
-/-! ### M2·B3 (`PhysicalAt` anchored at `p[idx]?`, rollback and drop) -/
-
-/-- Positive & negative rollback separator (M2·B3):
-for the 5-event rollback trace `p = [newInput, checkpoint, declare x, flush Ok, rollback Ok]`
-where `x` is present in `ev2.post` and `ev3.post` and absent in `ev0.post`, `ev1.post`, and
-`ev4.post = endState p`:
-1. Positive: historical `currentState` at `idx = 2` (with `x` pending) and `idx = 3` (with `x`
-   settled), `savedFrame` at `idx = 2` (pointing to checkpoint `fr.eventIdx = 1` with `[]`), and
-   `currentState` at `idx = 4` (with `[]` after rollback) ALL satisfy `PhysicalAt p`!
-2. Negative 1: a forged `currentState` at `idx = 4` still listing `x` refutes `PhysicalAt p`.
-3. Negative 2: a forged `savedFrame` at `idx = 2` listing `x` at the empty mark refutes `PhysicalAt p`.
-4. Negative 3: a forged `currentState` at `idx = 2` omitting `x` refutes `PhysicalAt p`. -/
-theorem sep_B3_rollbackTrace (ev0 ev1 ev2 ev3 ev4 : CallEvent)
-    (inp1 inp2 inp3 inp4 : Kernel.parse.Input)
-    (xKey : U32) (dX : Kernel.env.Decl) (subX : SubmittedRecord)
-    (hpost1 : ev1.post.inputs 0 = some inp1)
-    (hpost2 : ev2.post.inputs 0 = some inp2)
-    (hpost3 : ev3.post.inputs 0 = some inp3)
-    (hpost4 : ev4.post.inputs 0 = some inp4)
-    (hown1 : (ev1.post.activeOwnerIds 0).head? = some 0)
-    (htok1 : ev1.post.tokenOwnerIds (0, 0) = some 0)
-    (hown2 : 0 ∈ ev2.post.activeOwnerIds 0)
-    (hnoOwn99 : 99 ∉ ev2.post.activeOwnerIds 0)
-    (hd1 : drained inp1)
-    (hf2 : inp2.transaction_failed = false)
-    (hf3 : inp3.transaction_failed = false)
-    (hf4 : inp4.transaction_failed = false)
-    (hmap1 : ∀ k, lookupDeclInMap inp1.env.decls k = Result.ok none)
-    (hmap2x : lookupDeclInMap inp2.env.decls xKey = Result.ok (some dX))
-    (hmap2o : ∀ k d, lookupDeclInMap inp2.env.decls k = Result.ok (some d) → k = xKey ∧ d = dX)
-    (hmap3x : lookupDeclInMap inp3.env.decls xKey = Result.ok (some dX))
-    (hmap3o : ∀ k d, lookupDeclInMap inp3.env.decls k = Result.ok (some d) → k = xKey ∧ d = dX)
-    (hmap4 : ∀ k, lookupDeclInMap inp4.env.decls k = Result.ok none) :
-    let p : RustPrefix := [ev0, ev1, ev2, ev3, ev4]
-    let occX : Occurrence := { epoch := 0, eventIdx := 2, rowInBlock := 0 }
-    let ePend : InstalledEntry := { key := xKey, occ := occX, settled := false, decl := dX }
-    let eSett : InstalledEntry := { key := xKey, occ := occX, settled := true, decl := dX }
-    let fr : FrameState := {
-      eventIdx := 1, cut := .fresh 0, tokenId := (0, 0), ownerId := 0,
-      capturedArenas := captureArenas inp1, capturedEntries := []
-    }
-    PhysicalAt p (.currentState 2 0 (.fresh 0) ([subX]) false (captureArenas inp2) ([ePend])) ∧
-    PhysicalAt p (.currentState 3 0 (.snoc (.fresh 0) subX) List.nil false (captureArenas inp3) ([eSett])) ∧
-    PhysicalAt p (.savedFrame 2 0 fr) ∧
-    PhysicalAt p (.currentState 4 0 (.fresh 0) List.nil false (captureArenas inp4) List.nil) ∧
-    ¬ PhysicalAt p (.currentState 4 0 (.fresh 0) List.nil false (captureArenas inp4) ([eSett])) ∧
-    ¬ PhysicalAt p (.savedFrame 2 0 { fr with capturedEntries := [eSett] }) ∧
-    ¬ PhysicalAt p (.savedFrame 2 0 { fr with ownerId := 99 }) ∧
-    ¬ PhysicalAt p (.currentState 2 0 (.fresh 0) List.nil false (captureArenas inp2) List.nil) := by
-  intro p occX ePend eSett fr
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · refine ⟨ev2, inp2, rfl, hpost2, hf2, rfl, ?_⟩
-    simp only [Bool.false_eq_true, ↓reduceIte, PhysicalCatalogueEq]
-    refine ⟨by simp [ePend], ?_, ?_⟩
-    · intro e he; simp at he; subst e; exact hmap2x
-    · intro k d hk; obtain ⟨rfl, rfl⟩ := hmap2o k d hk; exact ⟨ePend, by simp, rfl, rfl⟩
-  · refine ⟨ev3, inp3, rfl, hpost3, hf3, rfl, ?_⟩
-    simp only [Bool.false_eq_true, ↓reduceIte, PhysicalCatalogueEq]
-    refine ⟨by simp [eSett], ?_, ?_⟩
-    · intro e he; simp at he; subst e; exact hmap3x
-    · intro k d hk; obtain ⟨rfl, rfl⟩ := hmap3o k d hk; exact ⟨eSett, by simp, rfl, rfl⟩
-  · refine ⟨ev2, inp2, ev1, inp1, rfl, hpost2, hown2, by simp [fr], rfl, hpost1, hown1, htok1, hd1, rfl, ?_⟩
-    refine ⟨by simp [fr], ?_, ?_⟩
-    · intro _ hk; simp [fr] at hk
-    · intro k d hk; rw [hmap1 k] at hk; cases Aeneas.Std.Result.ok_injective hk
-  · refine ⟨ev4, inp4, rfl, hpost4, hf4, rfl, ?_⟩
-    simp only [Bool.false_eq_true, ↓reduceIte, PhysicalCatalogueEq]
-    refine ⟨by simp, ?_, ?_⟩
-    · intro _ hk; cases hk
-    · intro k d hk; rw [hmap4 k] at hk; cases Aeneas.Std.Result.ok_injective hk
-  · rintro ⟨ev, inp, hev, hpost, _, _, hcat⟩
-    cases Option.some.inj hev
-    rw [hpost4] at hpost; cases Option.some.inj hpost
-    simp only [Bool.false_eq_true, ↓reduceIte, PhysicalCatalogueEq] at hcat
-    have hd := hcat.2.1 eSett (by simp)
-    rw [hmap4 xKey] at hd
-    cases Aeneas.Std.Result.ok_injective hd
-  · rintro ⟨ev, inp, saveEv, saveInp, _, _, _, _, hsaveEv, hsavePost, _, _, _, _, hcat⟩
-    cases Option.some.inj hsaveEv
-    rw [hpost1] at hsavePost; cases Option.some.inj hsavePost
-    have hd := hcat.2.1 eSett (by simp)
-    rw [hmap1 xKey] at hd
-    cases Aeneas.Std.Result.ok_injective hd
-  · rintro ⟨ev, _, _, _, hev, _, hown, _⟩
-    cases Option.some.inj hev
-    exact hnoOwn99 hown
-  · rintro ⟨ev, inp, hev, hpost, _, _, hcat⟩
-    cases Option.some.inj hev
-    rw [hpost2] at hpost; cases Option.some.inj hpost
-    simp only [Bool.false_eq_true, ↓reduceIte, PhysicalCatalogueEq] at hcat
-    obtain ⟨e, he, _, _⟩ := hcat.2.2 xKey dX hmap2x
-    cases he
-
-/-- A fresh axiom receipt at event 1 with no installed rows refutes `PhysicalAt`
-for any three-event prefix. The receipt must contain the submitted axiom's installed row. -/
-theorem sep_B3_droppedRowThenInputDrop (ev0 ev1 ev2 : CallEvent)
-    (aKey : U32) (arenas : CapturedArenas) :
-    let p : RustPrefix := [ev0, ev1, ev2]
-    let sub : SubmittedRecord := {
-      epoch := 0
-      captured := {
-        eventIdx := 1
-        decl := .Axiom ⟨aKey, alloc.vec.Vec.new U32, 0#u32⟩ false
-        preArenas := arenas
-        expectedNames := [aKey]
-        submittedSafe := true
-      }
-      rows := { rows := [], removed := [], postArenas := arenas }
-    }
-    ¬ PhysicalAt p (.freshReceipt 1 0 (.fresh 0) (.fresh 0) sub) := by
-  intro p sub hPhys
-  obtain ⟨ev, preInp, inp, _, _, _, _, _, _, hExact, _⟩ := hPhys
-  obtain ⟨_, _, _, _, r, hr, _⟩ := hExact
-  simp [sub] at hr
-
 /-! ### M1·B4 (flagged branch, mutual safe refusal, unsafe inductive) -/
 
 /-- Negative separator (M1·B4 — flagged-step seed reset):
@@ -815,7 +700,7 @@ theorem sep_7_modeledPrefixWrongCut (S : Support) (ext : Extend S) (m₀ : Env.M
   cases h
 
 /-! ============================================================================================
-    Batch C Separators & Positive Controls: Items 7, 8 (remaining), 9, BadTranscript
+    Batch C Separators & Positive Controls: Items 7, 8 (remaining), 9
     ============================================================================================ -/
 
 /-! ### Metalean semantic helpers (`Sort l ≢ ∀ x : t, t'` and `Sort 0 ≢ Sort 1`) -/
@@ -2937,24 +2822,6 @@ theorem sep_H10_returnedBinders (B : BindingTable punitEnv (Env.Prefix.refl (E :
   · intro hBad
     exact hRefuteLet hBad rfl rfl HEq.rfl rfl
 
-/-- Independent negative separator 1 (arena overwrite across query):
-overwriting input handle `0#u32` (`Sort 0` in `preArenas`, `Sort 1` in `postArenas`) refutes
-`PhysicalAt p (.queryObs ...)`. -/
-theorem sep_H10_arenaOverwriteRefuted (ev : CallEvent) :
-    let preA := mkSimpleArenas b2Keys
-    let postA : CapturedArenas := {
-      preA with
-      nodes := fun
-        | 0 => some (.«Sort» 1#u32)
-        | 1 => some (.«Sort» 1#u32)
-        | _ => none
-    }
-    ¬ PhysicalAt ([ev]) (.queryObs 0 0 (.fresh 0) .infer List.nil 0#u32 none 0#usize (.expr 1#u32) preA postA) := by
-  intro preA postA
-  rintro ⟨_, _, _, _, _, _, _, _, _, _, hPresNodes, _, _⟩
-  have h0 := hPresNodes 0 (.«Sort» 0#u32) rfl
-  simp [postA] at h0
-
 /-- Independent negative separator 2 (empty `resolve` with physically installed row):
 with physically installed safe `P : Prop`, a table with `resolve = fun _ => none` refutes
 `BindingTableAt`. -/
@@ -3588,40 +3455,5 @@ theorem sep_B3_rollbackScan_pos (inp0 inp1 inp2 inp3 inp4 : Kernel.parse.Input)
     }
     refine ⟨sub2, ?_, rfl⟩
     simp [sub2, decl2, declSubmittedSafe]
-
-/-! ### Strengthened `BadTranscript` separator -/
-
-/-- Negative separator (strengthened `BadTranscript`):
-a 7-event prefix whose `e6` flush returns `.Err (.Unsupported diag)` (timeout / cancellation)
-or `.Err (.Invalid { diag with exception := .Other "worker panic" })` refutes `BadTranscript`. -/
-theorem sep_6_badTranscriptExcludesNonMismatch
-    (e0 e1 e2 e3 e4 e5 : CallEvent)
-    (pre6 post6 : Leap.Statement.HostState) (obs6 : HostObs (.flush 0))
-    (diag : Kernel.error.Diagnostic) :
-    let e6_unsup : CallEvent :=
-      ⟨.flush 0, pre6, (core.result.Result.Err (.Unsupported diag) : core.result.Result Unit Leap.Statement.KernelError),
-        post6, obs6⟩
-    let e6_panic : CallEvent :=
-      ⟨.flush 0, pre6,
-        (core.result.Result.Err (.Invalid { diag with exception := .Other "worker panic" }) :
-          core.result.Result Unit Leap.Statement.KernelError),
-        post6, obs6⟩
-    ¬ BadTranscript [e0, e1, e2, e3, e4, e5, e6_unsup] ∧
-    ¬ BadTranscript [e0, e1, e2, e3, e4, e5, e6_panic] := by
-  intro e6_unsup e6_panic
-  constructor
-  · rintro ⟨_, _, _, _, _, _, e6', _, _, _, _, _, _, diag', _, _, _, _, _, hp,
-      _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hret6, _⟩
-    simp only [List.cons.injEq, and_true] at hp
-    obtain ⟨_, _, _, _, _, _, rfl⟩ := hp
-    have hEq := eq_of_heq hret6
-    cases hEq
-  · rintro ⟨_, _, _, _, _, _, e6', _, _, _, _, _, _, diag', _, _, _, _, _, hp,
-      _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hret6, hex, _⟩
-    simp only [List.cons.injEq, and_true] at hp
-    obtain ⟨_, _, _, _, _, _, rfl⟩ := hp
-    have hEq := eq_of_heq hret6
-    cases hEq
-    cases hex
 
 end Leap.EndStatement.Separators

@@ -1926,6 +1926,12 @@ theorem
       cases k with
       | Definition value _ =>
         dsimp only at hrun ⊢
+        obtain ⟨hidden, hh, hrun⟩ := body_bind_lift_ok hrun
+        rw [hh, bind_ok]
+        by_cases hide : hidden = true
+        · rw [ite_eq_left hide]; exact (body_lift_ok ((body_dite_pos hide).symm.trans hrun)).1
+        rw [ite_eq_right hide]
+        replace hrun := (body_dite_neg hide).symm.trans hrun
         obtain ⟨d1, hd1, hrun⟩ := body_bind_lift_ok hrun
         cases Result.ok_injective (hd.symm.trans hd1)
         rw [bind_ok]
