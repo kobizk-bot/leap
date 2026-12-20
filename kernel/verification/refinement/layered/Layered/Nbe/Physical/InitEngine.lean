@@ -419,7 +419,9 @@ theorem StoreInv.transport {W : World} {G G' : Ghost} {s s' : nbe.Store}
       have hhdEq : headOrigin G' R' h = headOrigin G R h := by
         cases h <;> simp [headOrigin, hGhan, R, R', hlocals]
       have hhcEq : HeadChildrenUsable G' R' h (headOrigin G R h) := by
-        cases h <;> simpa only [HeadChildrenUsable, hGhan] using h3
+        cases h with
+        | Let _ _ => simp only [HeadChildrenUsable, hGhan] at h3 ⊢; exact h3
+        | _ => trivial
       rw [hhdEq, hGhan]
       exact ⟨h1, h2, hhcEq⟩
     localHead := fun lid info hi => by

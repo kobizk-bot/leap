@@ -1250,6 +1250,7 @@ private theorem inBaseTag_tagRel {N : Nat} {P : U32 → nbe.Class → Prop}
   | str => intro h; exact h
   | rigid _ ih | proj _ ih | stuck _ ih | env _ ih | none _ ih => intro h; exact ih h
   | loc _ ih => intro ⟨ha, hb⟩; exact ⟨ih ha, hb⟩
+  | letVal _ _ ih1 ih2 => intro ⟨ha, hb⟩; exact ⟨ih1 ha, ih2 hb⟩
   | cons _ _ ih1 ih2 | some _ _ ih1 ih2 => intro ⟨ha, hb⟩; exact ⟨ih1 ha, ih2 hb⟩
 
 private theorem tagRel_imp {P Q : U32 → nbe.Class → Prop} (hPQ : ∀ n c, P n c → Q n c)
