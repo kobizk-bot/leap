@@ -6260,3 +6260,4 @@ impl Signature for InfoTreeSubstitute {
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
 }
+
