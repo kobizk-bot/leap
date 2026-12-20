@@ -81,8 +81,8 @@ pub(crate) enum ElaborateOutcome {
     Cancelled,
     /// The file's header (`module` / `prelude` / `import`s) changed; watchdog must restart the worker.
     HeaderChanged,
-    /// Header failed to parse or named an unavailable import; fatal diagnostics were emitted.
-    FatalHeader,
+    /// A header or internal failure stopped this document version. Fatal diagnostics were emitted.
+    Fatal,
 }
 
 /// `LEAP_LOG_STARTUP`: the wall time of an LSP startup phase on stderr.
@@ -1445,7 +1445,7 @@ impl LspSession {
             Err((pos, err_msg)) => {
                 let diag = fatal_header_diagnostic(file_map, pos, err_msg);
                 emit(ElaborateEvent::Fatal { diagnostics: vec![diag] });
-                return ElaborateOutcome::FatalHeader;
+                return ElaborateOutcome::Fatal;
             }
             Ok((is_module, imports)) => {
                 let key = ParsedHeaderKey::from_imports(is_module, &imports);
@@ -1470,7 +1470,7 @@ impl LspSession {
                         emit(ElaborateEvent::Fatal {
                             diagnostics: vec![fatal_header_diagnostic(file_map, 0, reason)],
                         });
-                        return ElaborateOutcome::FatalHeader;
+                        return ElaborateOutcome::Fatal;
                     }
                 }
                 let mut src = Src::new(&mut self.cx.e, None);
@@ -1511,7 +1511,7 @@ impl LspSession {
                         emit(ElaborateEvent::Fatal {
                             diagnostics: vec![fatal_header_diagnostic(file_map, 0, reason)],
                         });
-                        return ElaborateOutcome::FatalHeader;
+                        return ElaborateOutcome::Fatal;
                     }
                 }
                 keep
@@ -1548,6 +1548,20 @@ impl LspSession {
         // imports at startup. Flushed in command order as soon as imports finish, the bound is reached,
         // or a non-overlap-safe command arrives.
         let mut pending_import_lints: std::collections::VecDeque<PendingKernel> = std::collections::VecDeque::new();
+
+        // An internal kernel failure belongs to the document, not each command waiting on the same
+        // check. Report it once at a command boundary and discard the unchecked snapshots.
+        macro_rules! check_internal_failure {
+            () => {
+                if let Some(reason) = self.cx.e.m.kernel.as_ref().and_then(|k| k.internal_failure()) {
+                    let diag = fatal_header_diagnostic(file_map, 0, reason.to_owned());
+                    let _ = self.rollback_to(0, new_text, true);
+                    self.last_text.clear();
+                    emit(ElaborateEvent::Fatal { diagnostics: vec![diag] });
+                    return ElaborateOutcome::Fatal;
+                }
+            };
+        }
 
         macro_rules! finish_pending_entry {
             ($pk:expr, $finish_ok:expr, $take_cp:expr, $linters_end:expr) => {{
@@ -1696,6 +1710,7 @@ impl LspSession {
                         }
                     }
                     if let Some(reason) = fatal_err
+                        && !self.cx.e.m.kernel.as_ref().is_some_and(|k| k.internal_failure().is_some())
                         && let Some(first) = pending_import_lints.front()
                     {
                         let diag = fatal_header_diagnostic(file_map, first.cmd_start, reason);
@@ -1728,6 +1743,7 @@ impl LspSession {
                     let mut finish_ok = false;
                     if let Some(kernel) = &mut self.cx.e.m.kernel {
                         if let Err(reason) = kernel.finish_through(through) {
+                            if kernel.internal_failure().is_some() { break; }
                             let diag = fatal_header_diagnostic(file_map, pk.cmd_start, reason);
                             emit(ElaborateEvent::Diagnostics {
                                 diagnostics: vec![diag.clone()],
@@ -1892,6 +1908,7 @@ impl LspSession {
                         }
                     }
                 }
+                check_internal_failure!();
                 let mut diags =
                     messages_to_diagnostics(&cmd_msgs, file_map, self.silent_diagnostic_support);
                 diags.extend(extra_diags);
@@ -1913,6 +1930,7 @@ impl LspSession {
                     let _ = kernel.poll_checks();
                 }
                 drain_pending_kernel!(barrier);
+                check_internal_failure!();
             }
 
             let terminal = Frontend::is_terminal(&self.cx.ps, &stx);
@@ -2177,6 +2195,7 @@ impl LspSession {
                 }
             }
 
+            check_internal_failure!();
             let mut cmd_diags =
                 messages_to_diagnostics(&cmd_msgs, file_map, self.silent_diagnostic_support);
             cmd_diags.extend(extra_diags);
@@ -2299,6 +2318,7 @@ impl LspSession {
             }
         }
         drain_pending_kernel!();
+        check_internal_failure!();
 
         if log_startup {
             eprintln!(

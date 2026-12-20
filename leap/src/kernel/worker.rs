@@ -1,7 +1,7 @@
 //! The file build's kernel process. Requests carry self-contained declarations, retaining metadata for readback.
 //! The kernel environment survives requests; decoded elaborator terms live only for one request. Inductive
 //! recursors return to the elaborator for binder-name reconstruction.
-use super::Kernel;
+use super::{Diagnostic, Kernel};
 use crate::build::write::Writer;
 use crate::env::{Const, Env, Hints, Block, Kind, Store};
 use crate::expr::Expr;
@@ -431,7 +431,7 @@ pub enum RequestError {
 struct Response {
     #[serde(with = "bytes::result")]
     result: Result<Vec<u8>, RequestError>,
-    report: Option<super::report::Report>,
+    diagnostic: Option<Diagnostic>,
     instructions: u64,
     /// The worker's [`crate::instr::cpu_times`].
     cpu: [u64; 2],
@@ -1234,6 +1234,15 @@ impl BuildKernel {
             }),
             #[cfg(test)]
             Self::Local(_) => Ok(()),
+        }
+    }
+
+    /// A host failure invalidates the document even if the command caught its error.
+    pub(crate) fn internal_failure(&self) -> Option<&str> {
+        match self {
+            Self::Background(w) => w.deferred_failure.as_ref().filter(|f| f.internal).map(|f| f.reason.as_str()),
+            #[cfg(test)]
+            Self::Local(_) => None,
         }
     }
 
@@ -2139,7 +2148,7 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.ensure_connected()?;
-                if let Some((_, error)) = &w.deferred_failure { return Err(error.clone()); }
+                if let Some(failure) = &w.deferred_failure { return Err(failure.reason.clone()); }
                 if let Some(error) = &w.import_failure { return Err(error.clone()); }
                 if w.pending_imports != 0 || w.pending_bootstrap.is_some() {
                     return Err("cannot checkpoint a command while its imports are pending".into());
@@ -2267,6 +2276,12 @@ impl BuildKernel {
     }
 }
 
+struct CheckFailure {
+    at: CheckId,
+    reason: String,
+    internal: bool,
+}
+
 pub struct Worker {
     /// The worker's process, when this process started it; a session another opened for it ends with its connection.
     child: Option<Child>,
@@ -2289,7 +2304,7 @@ pub struct Worker {
     import_failure: Option<String>,
     /// The first check for which this transaction failed. Earlier commands
     /// retain their own refusals and can still be completed and rolled back to.
-    deferred_failure: Option<(CheckId, String)>,
+    deferred_failure: Option<CheckFailure>,
     /// Why the kernel process can no longer be reached, once a request or an answer failed.
     lost: Option<String>,
     /// Cached exit status observed via `child.try_wait()`, kept separate from pipe-level `lost`.
@@ -2815,12 +2830,29 @@ impl Worker {
     /// Account for a complete response exactly once, whether it came from
     /// a blocking read or from a complete frame in the poll buffer.
     fn read_done(&mut self, response: Response) -> Result<Result<Vec<u8>, String>, String> {
-        let Response { result, report, instructions, cpu, cycles } = response;
+        let Response { result, diagnostic, instructions, cpu, cycles } = response;
         self.reported = Totals { instructions, cycles, cpu };
         self.charge();
         // The last refusal's exception stays until it is taken: an `addAsAxiom` checked after the refusal does not
         // clear it.
-        if report.is_some() { self.report = report; }
+        match diagnostic {
+            Some(Diagnostic::Refused(report)) => self.report = Some(report),
+            Some(Diagnostic::Internal) => {
+                let Err(RequestError::Refused(message)) = result else {
+                    return Err("invalid internal kernel failure reply".into());
+                };
+                crate::build::output::fail_if_supervised(&message);
+                // An editor keeps its process. Even a caught synchronous error must
+                // fail this module, and rollback clears the failure for the next edit.
+                self.report = None;
+                if self.kept.in_module() {
+                    let at = self.completed_through();
+                    self.deferred_failure.get_or_insert_with(|| CheckFailure { at, reason: message.clone(), internal: true });
+                }
+                return Ok(Err(message));
+            }
+            None => {}
+        }
         // An irreversible reply closes a session, or the whole host for its base endpoint.
         // Mark it lost before the caller can attempt rollback or a source retry.
         match result {
@@ -2941,8 +2973,8 @@ impl Worker {
                         // A caught query error must still fail the module. Drain this
                         // prefix even on failure so a subsequent rollback reads its reply.
                         if !self.kept.in_module() { return Err(error); }
-                        let failed = self.completed_through();
-                        self.deferred_failure.get_or_insert((failed, error));
+                        let at = self.completed_through();
+                        self.deferred_failure.get_or_insert(CheckFailure { at, reason: error, internal: false });
                         continue;
                     }
                 }
@@ -2951,8 +2983,8 @@ impl Worker {
             };
             self.incorporate(layer, names, preliminary, bytes)?;
         }
-        if let Some((failed, error)) = &self.deferred_failure && failed.0 <= through.0 {
-            return Err(error.clone());
+        if let Some(failure) = &self.deferred_failure && failure.at.0 <= through.0 {
+            return Err(failure.reason.clone());
         }
         Ok(self.completed(through))
     }
@@ -4614,14 +4646,14 @@ impl Endpoint {
         }
     }
 
-    fn response(&mut self, result: Result<Vec<u8>, RequestError>, report: Option<super::report::Report>, sample_cpu: bool) -> Response {
+    fn response(&mut self, result: Result<Vec<u8>, RequestError>, diagnostic: Option<Diagnostic>, sample_cpu: bool) -> Response {
         if sample_cpu {
             let cpu = self.id.cpu_times();
             self.last_cpu = [cpu[0].saturating_sub(self.cpu[0]), cpu[1].saturating_sub(self.cpu[1])];
         }
         Response {
             result,
-            report,
+            diagnostic,
             instructions: crate::instr::count_with_threads() - self.instructions,
             cpu: self.last_cpu,
             cycles: crate::instr::cycles_with_threads() - self.cycles,
@@ -4921,8 +4953,8 @@ fn requests(
             }
             Request::RollbackModule => module.rollback(kernel).map(|()| Vec::new()),
             Request::CheckDetails => {
-                let (result, report) = check_details.pop_front().ok_or("no outstanding kernel refusal")?;
-                send(output, &endpoint.response(result, report, false))?;
+                let (result, diagnostic) = check_details.pop_front().ok_or("no outstanding kernel refusal")?;
+                send(output, &endpoint.response(result, diagnostic, false))?;
                 continue;
             }
             Request::Check(bytes, budgets) => {
@@ -5036,7 +5068,7 @@ fn requests(
             Ok(bytes)
         });
         let close = matches!(result, Err(RequestError::Irreversible(_)));
-        let report = kernel.take_report().filter(|_| result.is_err());
+        let diagnostic = kernel.to.diagnostic.take().filter(|_| result.is_err());
         reset_request_terms(kernel, store.as_mut().unwrap());
         if checking && in_session()
             && BATCHES_SINCE_IMAGE_TRIM.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % IMAGE_TRIM_BATCHES == IMAGE_TRIM_BATCHES - 1
@@ -5049,10 +5081,10 @@ fn requests(
         // A check never installs a module. Only the small receipt is unsolicited,
         // so sending another full request cannot deadlock with a large diagnostic.
         if check && !close && !matches!(&result, Ok(data) if data.is_empty()) {
-            check_details.push_back((result, report));
+            check_details.push_back((result, diagnostic));
             send(output, &endpoint.response(Ok(CHECK_DETAILS.to_vec()), None, false))?;
         } else {
-            send(output, &endpoint.response(result, report, sample_cpu))?;
+            send(output, &endpoint.response(result, diagnostic, sample_cpu))?;
         }
         cancel_flag().store(false, std::sync::atomic::Ordering::Relaxed);
         if close { return Ok(Stop::Closed); }
@@ -5122,7 +5154,7 @@ struct ModuleCheckpoint {
 
 impl ModuleCheckpoint {
     fn new(kernel: &mut Kernel) -> Result<Self, String> {
-        let input = kernel.input.checkpoint().map_err(|e| e.to_string())?;
+        let input = kernel.input.checkpoint().map_err(|e| kernel.to.input_error(e))?;
         Ok(Self { input, memo: kernel.to.checkpoint() })
     }
 }
@@ -5335,14 +5367,16 @@ fn attempt(kernel: &mut Kernel, st: &Store, cs: &[&Const], budget: CheckLimit) -
     let result = leap_kernel::limits::with_limits(budget.heartbeats, budget.max_rec_depth, cancel_flag(), || kernel.check_finished(st, cs));
     match result {
         Ok(()) => {
-            kernel.input.commit_checkpoint(&checkpoint.input).map_err(|e| e.to_string())?;
+            kernel.input.commit_checkpoint(&checkpoint.input).map_err(|e| kernel.to.input_error(e))?;
             Ok(Ok(()))
         }
         Err(message) => {
-            let report = kernel.take_report();
             kernel.input.rollback(checkpoint.input).map_err(|e| e.to_string())?;
             kernel.to.rollback(checkpoint.memo);
-            Ok(Err((message, report)))
+            // Retrying as individual declarations or replacing one with an axiom
+            // requires a verdict. Leave host failures for the request's caller.
+            if matches!(kernel.to.diagnostic, Some(Diagnostic::Internal)) { return Err(message); }
+            Ok(Err((message, kernel.take_report())))
         }
     }
 }
@@ -5378,7 +5412,7 @@ impl Tentative {
     /// Keep every layer in the enclosing transaction, innermost first.
     fn settle(&mut self, kernel: &mut Kernel) -> Result<(), String> {
         while let Some(checkpoint) = self.0.pop() {
-            kernel.input.commit_checkpoint(&checkpoint.input).map_err(|e| e.to_string())?;
+            kernel.input.commit_checkpoint(&checkpoint.input).map_err(|e| kernel.to.input_error(e))?;
         }
         Ok(())
     }
@@ -5392,7 +5426,7 @@ struct ModuleTransaction(Option<(NativeModule, leap_kernel::parse::artifact::Mod
 impl ModuleTransaction {
     fn begin(&mut self, kernel: &mut Kernel, module: NativeModule) -> Result<(), String> {
         assert!(self.0.is_none(), "a module transaction is active");
-        let checkpoint = module.with_kernel(&mut kernel.input, |input, m| input.begin_module_artifact(m)).map_err(|e| e.to_string())?;
+        let checkpoint = module.with_kernel(&mut kernel.input, |input, m| input.begin_module_artifact(m)).map_err(|e| kernel.to.input_error(e))?;
         self.0 = Some((module, checkpoint, kernel.to.checkpoint()));
         Ok(())
     }
@@ -5405,7 +5439,7 @@ impl ModuleTransaction {
             Err(e) => {
                 kernel.to.rollback(memo);
                 release_checking_memory(kernel)?;
-                return Err(e.to_string());
+                return Err(kernel.to.input_error(e));
             }
         };
         Ok((module.index, section.hash, section.bytes))
@@ -5671,7 +5705,7 @@ fn enter_root(
     expose_private_of: &[u32],
 ) -> Result<leap_kernel::parse::Checkpoint, String> {
     let partial_axioms: Vec<_> = partial_axioms.iter().map(|(owner, name)| (*owner, kernel_name(&mut kernel.input, name))).collect();
-    let checkpoint = kernel.input.checkpoint().map_err(|e| e.to_string())?;
+    let checkpoint = kernel.input.checkpoint().map_err(|e| kernel.to.input_error(e))?;
     match kernel.input.enter_root_view(index, name, imports, &partial_axioms, expose_all, expose_private_of) {
         Ok(()) => Ok(checkpoint),
         Err(e) => {
@@ -7421,7 +7455,35 @@ mod tests {
     }
 
     fn check_reply(result: Result<Vec<u8>, RequestError>) -> Response {
-        Response { result, report: None, instructions: 0, cpu: [0; 2], cycles: 0 }
+        Response { result, diagnostic: None, instructions: 0, cpu: [0; 2], cycles: 0 }
+    }
+
+    #[test]
+    fn internal_error_is_not_a_declaration_refusal() {
+        use leap_kernel::error::Error;
+        let mut k = test_kernel();
+        let st = Store::empty();
+        let reason = "cannot create checker thread";
+        assert_eq!(k.to.check_error(&st, &k.input, Error::Invalid(reason.into())), reason);
+        assert!(k.take_report().is_some());
+        let message = k.to.check_error(&st, &k.input, Error::Internal(reason.into()));
+        assert_eq!(message, format!("unexpected internal error: kernel: {reason}"));
+
+        // An editor can catch a synchronous failure, but cannot publish the module.
+        let (mut bk, mut peer) = scripted_checks();
+        let mut reply = check_reply(Err(RequestError::Refused(message.clone())));
+        reply.diagnostic = k.to.diagnostic.take();
+        send(&mut peer, &reply).unwrap();
+        let BuildKernel::Background(w) = &mut bk else { unreachable!() };
+        assert_eq!(w.answer().unwrap().unwrap_err(), message);
+        assert_eq!(bk.finish().unwrap_err(), message);
+        assert_eq!(bk.internal_failure(), Some(message.as_str()));
+        assert!(bk.take_report().is_none());
+        assert!(bk.take_refusals().is_empty());
+        send(&mut peer, &check_reply(Ok(Vec::new()))).unwrap();
+        bk.rollback_module().unwrap();
+        assert_eq!(bk.internal_failure(), None);
+        bk.finish().unwrap();
     }
 
     #[test]
@@ -7483,6 +7545,7 @@ mod tests {
             send(&mut peer, &check_reply(result)).unwrap();
         }
         assert_eq!(bk.finish_through(ids[1]).unwrap_err(), "second failed");
+        assert_eq!(bk.internal_failure(), None);
         bk.finish_through(ids[0]).unwrap();
         assert_eq!(bk.take_refusals_of(&st, &[first])[0].message, "first refusal");
         assert!(bk.command_checkpoint(env.len()).is_err());

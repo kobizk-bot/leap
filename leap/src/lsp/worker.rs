@@ -860,7 +860,7 @@ fn serve(l: Loop, mut session: Option<LspSession>) -> i32 {
                         crate::elab::return_freed_memory();
                     }
                 }
-                ElaborateOutcome::FatalHeader => {
+                ElaborateOutcome::Fatal => {
                     let _ = io_out.emit_module_refs_failure(version, &module_name);
                     processed_version = version;
                     if flush_waiters(&io_out, &mut waiters, processed_version).is_err() {
