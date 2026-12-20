@@ -3782,6 +3782,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     && !terminal
                     && stop_after.is_none()
                     && !crate::tactic_dump::enabled()
+                    && !e.has_pending_lean_tasks()
                     && e.m.kernel.is_some()
                     && (!e.m.kernel_pending.is_empty()
                         || e.m.kernel.as_ref().is_some_and(|kernel| kernel.has_pending_batch() || kernel.has_parked()));
@@ -3808,7 +3809,12 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     };
                     if let Some(prepared) = prepared {
                         let kernel = e.m.kernel.as_mut().expect("deferring checks to a kernel");
-                        match kernel.poll_checks() {
+                        let ready = match std::env::var("LEAP_TEST_LINT_MODE").as_deref() {
+                            Ok("defer") => Ok(false),
+                            Ok("sync") => kernel.finish().map(|()| true),
+                            _ => kernel.poll_checks(),
+                        };
+                        match ready {
                             Ok(true) => input = LintInput::Prepared(prepared),
                             Ok(false) => match e.capture_pending_lint_from_prepared(&top_ref, all.clone(), prepared) {
                                 Ok(lint) => {
