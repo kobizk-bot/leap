@@ -2598,31 +2598,45 @@ mod redeclaration_tests {
         let mut t = Terms::new();
         let mut env = Environment::new();
         let nat = env.str_name(0, "Nat");
+        let p_name = env.str_name(0, "P");
+        let mk_name = env.str_name(0, "mkP");
         let prop = t.node(Node::Sort(0));
         let l1 = t.succ(0);
         let type0 = t.node(Node::Sort(l1));
-        env.insert(Decl {
-            name: nat,
-            params: vec![],
-            ty: type0,
-            kind: Kind::Axiom,
-            unsafe_: false,
-            partial: false,
-            identity: None,
-        })
-        .unwrap();
+        let nat_c = t.constant(nat, &[]);
+        let b0 = t.node(Node::Bound(0));
+        let nat_to_prop = t.node(Node::Pi(nat_c, prop));
+        let p_c = t.constant(p_name, &[]);
+        let p_b0 = t.node(Node::App(p_c, b0));
+        let mk_ty = t.node(Node::Pi(nat_c, p_b0));
+        for (name, ty) in [(nat, type0), (p_name, nat_to_prop), (mk_name, mk_ty)] {
+            env.insert(Decl {
+                name,
+                params: vec![],
+                ty,
+                kind: Kind::Axiom,
+                unsafe_: false,
+                partial: false,
+                identity: None,
+            })
+            .unwrap();
+        }
         let big_name = env.str_name(0, "big_lit");
         let tiny_name = env.str_name(0, "tiny_prop");
-        let nat_c = t.constant(nat, &[]);
-        // Build a definition whose value is a 512 KiB numeral literal; checking it interns the numeral
-        // in `Store::nats` while leaving table memory tiny (< 32 KiB).
-        let big_val = t.node(Node::Nat(std::sync::Arc::new(
+        // Build a check whose def-eq evaluates a 512 KiB numeral literal (`P ((fun x => x) big) == P big`),
+        // interning the numeral in `Store::nats` while leaving table memory tiny (< 32 KiB).
+        let big_nat = t.node(Node::Nat(std::sync::Arc::new(
             num_bigint::BigUint::from(1u32) << (512 * 1024 * 8),
         )));
+        let id_nat = t.node(Node::Lam(nat_c, b0));
+        let redex_nat = t.node(Node::App(id_nat, big_nat));
+        let mk_c = t.constant(mk_name, &[]);
+        let big_ty = t.node(Node::App(p_c, big_nat));
+        let big_val = t.node(Node::App(mk_c, redex_nat));
         let big_decl = std::sync::Arc::new(Decl {
             name: big_name,
             params: vec![],
-            ty: nat_c,
+            ty: big_ty,
             kind: Kind::Definition { value: big_val, hints: Hints::Regular(1) },
             unsafe_: false,
             partial: false,
