@@ -507,24 +507,36 @@ impl<C: Core> Elab<C> {
             self.report_reduction_diagnostics()?;
             self.reset();
         }
-        self.after_compilation()
+        let independent = self.command_reader.is_some() && self.commands_running == 1
+            && !self.in_example && !super::lean_meta::in_forwarded_command::<C>()
+            && self.effects.commands.is_empty() && self.class_def_checks.is_empty()
+            && self.after_compile.iter().all(|w| matches!(w, AfterCompilation::DeclarationRange(..)));
+        self.finish_compilation(if independent {
+            super::lean_meta::CompileAt::CommandEnd
+        } else {
+            super::lean_meta::CompileAt::Use
+        })
     }
 
     /// What Lean does once a declaration is added and its attributes applied, inside the environment it was added to
     /// (an `example`'s, before `withoutModifyingEnv` drops it): compile, run the after-compilation attributes in
     /// order, then check class definition reducibility.
     pub(super) fn after_compilation(&mut self) -> R<()> {
+        self.finish_compilation(super::lean_meta::CompileAt::Use)
+    }
+
+    fn finish_compilation(&mut self, at: super::lean_meta::CompileAt) -> R<()> {
         // Within the declaration's `withInitQuotContext`, as `elabMutualDef` and `elabDeclaration` run them: the scopes
         // they take are the declaration's.
         match self.decl_quotation.take() {
-            Some(context) => self.with_handler_quotation(context, |me| me.after_compilation_here()),
-            None => self.after_compilation_here(),
+            Some(context) => self.with_handler_quotation(context, |me| me.after_compilation_here(at)),
+            None => self.after_compilation_here(at),
         }
     }
 
-    fn after_compilation_here(&mut self) -> R<()> {
+    fn after_compilation_here(&mut self, at: super::lean_meta::CompileAt) -> R<()> {
         let ranges = std::mem::take(&mut self.after_compile_ranges);
-        self.lean_meta_compile()?;
+        self.compile_groups(self.compile_queue.len(), at)?;
         self.publish_pending_entries();
         // Each in the context it was applied in, a declaration's continuing its name generator.
         let mut last: Option<(Name, Vec<usize>, usize)> = None;

@@ -3843,9 +3843,21 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                 cx.parser_boot.clone(), aliases.clone(), text.clone(),
             )));
             // A deriving handler's command runs in the namespace and visibility that generated it.
+            if concurrent && !profiling && !terminal && stop_after.is_none() && !crate::tactic_dump::enabled()
+                && e.m.kernel.is_some() && hscope.is_none() && !e.lints_in_place() && e.is_overlap_safe_command(&stx)
+            {
+                match lints.reader(e) {
+                    Ok(lane) => e.command_reader = Some(lane.clone()),
+                    Err(reason) => {
+                        flush_pending_lint!();
+                        return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });
+                    }
+                }
+            }
             e.info_readers += 1;
             e.defer_task_logs = true;
             let r = e.run_handler_command(cmd, hscope);
+            e.command_reader = None;
             e.defer_task_logs = false;
             e.info_readers -= 1;
             let (fe_back, ps_back, entries_back) = e.parser_frontend.take().expect("command parser")
@@ -3853,6 +3865,18 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             fe = fe_back;
             cx.ps.put(ps_back);
             parser_entries = entries_back;
+            let r = if let Some(compilation) = e.compilation.take() {
+                if lints.trace { eprintln!("compiler worker: {}:{}", m, k); }
+                // The checker consumes the declarations, independently of
+                // the compiler's extension writes and diagnostic snapshot.
+                let check = submit_declarations(&mut e.m, &cx.unloaded, stages);
+                let result = compilation.finish(e);
+                if let Err(reason) = check {
+                    flush_pending_lint!();
+                    return first_error.unwrap_or(Status::Failed { stage: "check", command: Some(k), line: Some(cmd_line), kind, reason });
+                }
+                r.and(result.map_err(crate::meta::Ex::error))
+            } else { r };
             let r = if todo.is_empty() && e.effects.commands.is_empty() {
                 let uses = e.record_used_syntax_kinds(&stx, &cx.ps.builtin.kinds);
                 r.and(uses)
@@ -4316,7 +4340,7 @@ impl CommandReport {
 struct LintResults {
     admission: super::completion::LintAdmission,
     trace: bool,
-    lane: Option<Lane>,
+    lane: Option<std::rc::Rc<Lane>>,
     running: std::collections::VecDeque<RunningLint>,
 }
 
@@ -4327,6 +4351,11 @@ struct RunningLint {
 }
 
 impl LintResults {
+    fn reader(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>) -> Result<&std::rc::Rc<Lane>, String> {
+        if self.lane.is_none() { self.lane = Some(std::rc::Rc::new(Lane::start(e)?)); }
+        Ok(self.lane.as_ref().expect("a running reader"))
+    }
+
     fn finish_one(
         &mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, first_error: &mut Option<Status>,
     ) -> Result<(), Status> {
@@ -4379,10 +4408,7 @@ impl LintResults {
             {
                 self.finish_one(e, first_error)?;
             }
-            if self.lane.is_none() {
-                self.lane = Some(Lane::start(e).map_err(|reason| report.failure(reason))?);
-            }
-            let lane = self.lane.as_ref().expect("a running reader");
+            let lane = self.reader(e).map_err(|reason| report.failure(reason))?;
             let reply = input.submit(lane, lint).map_err(|reason| report.failure(reason))?;
             if self.trace {
                 eprintln!("linter worker: {}:{}", e.m.st.names.display(e.module), report.cmd_idx);

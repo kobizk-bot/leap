@@ -4,6 +4,8 @@
 #![forbid(unsafe_code)]
 
 use super::*;
+mod returned;
+pub(in crate::elab::lean_meta) use returned::Returned;
 use crate::elab::lean_meta::{self as lean_meta, handles};
 use lean_rt::containers::transfer::{Access, Heap};
 use crate::expr::Expr;
@@ -46,7 +48,7 @@ pub(in crate::elab::lean_meta) struct Attributes {
 }
 
 impl Attributes {
-    fn refresh(rt: &mut Runtime) -> Result<()> {
+    fn refresh<C: Core>(rt: &mut Rt<H<C>>) -> Result<()> {
         let f = rt.find_str("Lean.attributeMapRef").ok_or("missing attribute registry")?;
         let reference = rt.call_objs(f, Vec::new()).map_err(|Trap(t)| t)?;
         let map = reference.borrow().as_any_ref().ok_or("attribute registry")?.get_owned();
@@ -69,7 +71,7 @@ struct Extension(std::sync::Mutex<Heap<Handle>>);
 #[derive(Default)]
 pub(in crate::elab::lean_meta) struct ExtensionCache {
     published: FxHashMap<usize, (State, Arc<Extension>)>,
-    parts: FxHashMap<usize, (State, std::sync::Weak<Extension>, usize)>,
+    parts: FxHashMap<usize, (std::sync::Weak<Extension>, usize)>,
     live: usize,
     installed: RuntimeValues<Extension, Vec<State>>,
 }
@@ -77,14 +79,28 @@ pub(in crate::elab::lean_meta) struct ExtensionCache {
 impl ExtensionCache {
     fn retain(&mut self, seen: &FxHashSet<usize>) {
         self.published.retain(|a, _| seen.contains(a));
+        self.sweep();
+    }
+
+    /// A slot retains the local node until the last version that can
+    /// address it is gone. Both ends of a job can reference the slot.
+    fn keep(&mut self, version: &Arc<Extension>, values: Vec<State>) {
+        for (index, node) in values.iter().enumerate().skip(1) {
+            self.parts.insert(node.addr(), (Arc::downgrade(version), index));
+        }
+        self.installed.keep(version, values);
+    }
+
+    fn sweep(&mut self) {
+        self.installed.sweep();
         if self.parts.len() > self.live + self.live / 2 {
-            self.parts.retain(|_, (_, version, _)| version.strong_count() != 0);
+            self.parts.retain(|_, (version, _)| version.strong_count() != 0);
             self.live = self.parts.len();
         }
     }
 
     fn subtree(&self, o: Ref<'_>) -> Option<Handle> {
-        let (_, version, index) = self.parts.get(&o.addr())?;
+        let (version, index) = self.parts.get(&o.addr())?;
         Some(Handle::Subtree(version.upgrade()?, *index))
     }
 }
@@ -173,6 +189,8 @@ impl Roots {
         Ok(self.add(tasks.erase()))
     }
     fn state(&mut self, s: &State) -> usize { self.add(s.ref_handle()) }
+
+    pub(in crate::elab::lean_meta) fn into_values(self) -> Vec<State> { self.values }
 }
 
 /// Each dependency precedes its users. Equal roots in different contexts
@@ -196,8 +214,8 @@ enum Key {
     Extensions(usize),
 }
 
-struct Writer<'a> {
-    rt: &'a mut Runtime,
+struct Writer<'a, C: Core> {
+    rt: &'a mut Rt<H<C>>,
     header: Option<(usize, Name)>,
     refused: FxHashSet<u32>,
     interactive: &'a FxHashSet<usize>,
@@ -207,7 +225,7 @@ struct Writer<'a> {
     resources: Vec<Resource>,
 }
 
-impl Writer<'_> {
+impl<C: Core> Writer<'_, C> {
     fn extension(&mut self, state: &State, roots: &mut Roots) -> Result<ExtensionRoot> {
         let o = state.ref_handle();
         let addr = o.addr();
@@ -228,9 +246,8 @@ impl Writer<'_> {
             {
                 let graph = Arc::new(Extension(std::sync::Mutex::new(graph)));
                 let cache = &mut self.rt.host.exts.published_extensions;
-                for (i, anchor) in anchors.into_iter().enumerate() {
-                    cache.parts.insert(anchor.borrow().addr(), (State::from(anchor), Arc::downgrade(&graph), i + 1));
-                }
+                let values = std::iter::once(state.clone()).chain(anchors.into_iter().map(State::from)).collect();
+                cache.keep(&graph, values);
                 cache.published.insert(addr, (state.clone(), graph.clone()));
                 return Ok(ExtensionRoot::Shared(graph));
             }
@@ -532,7 +549,7 @@ impl Reader<'_> {
                 if todo.len() > start { continue; }
             }
             let values = self.graph(&graph)?.into_iter().map(State::from).collect();
-            self.rt.host.exts.published_extensions.installed.keep(&v, values);
+            self.rt.host.exts.published_extensions.keep(&v, values);
         }
         Ok(self.rt.host.exts.published_extensions.installed.get(version).expect("installed root")[0].clone())
     }
@@ -631,7 +648,7 @@ impl Reader<'_> {
 }
 
 impl Image {
-    pub(in crate::elab::lean_meta) fn capture(rt: &mut Runtime, roots: &Roots) -> Result<Self> {
+    pub(in crate::elab::lean_meta) fn capture<C: Core>(rt: &mut Rt<H<C>>, roots: &Roots) -> Result<Self> {
         let imports = rt.imported_function_count();
         let declarations = rt.local_decls();
         let refused = declarations.refused().iter().map(|&(id, _)| id).collect();
@@ -663,7 +680,7 @@ impl Image {
         rt.host.exts.artifacts.module_names = self.modules;
         rt.host.exts.epochs = self.epochs;
         lean_meta::RECORD_REVISION.set(self.revision);
-        rt.host.exts.published_extensions.installed.sweep();
+        rt.host.exts.published_extensions.sweep();
         let functions = rt.install_local_decls(&self.declarations);
         if functions.iter().any(|(source, target)| source != target) {
             return Err("unlinked function directory in command runtime".into());
@@ -678,11 +695,11 @@ impl Image {
     }
 }
 
-pub(in crate::elab::lean_meta) fn publish_environment(rt: &mut Runtime, frozen: Ref<'_>) -> Result<crate::meta::realize::PublishedEnvironment> {
+pub(in crate::elab::lean_meta) fn publish_environment<C: Core>(rt: &mut Rt<H<C>>, frozen: Ref<'_>) -> Result<crate::meta::realize::PublishedEnvironment> {
     let scope = super::super::Env::of(frozen).map_err(|Trap(t)| t)?.scope();
     let context = rt.host.exts.realizations.context(scope);
     let native = context.body().native.clone();
-    Ok(rt.elab().m.publish_environment(native))
+    Ok(rt.elab().m.engine().publish_environment(native))
 }
 
 #[cfg(test)]
@@ -742,7 +759,7 @@ mod tests {
                 assert!(values[1].borrow().same(local.borrow().erase()));
                 assert_eq!(handles::to_expr(&mut rt.host, values[1].borrow()).unwrap(), ty);
                 assert_eq!(handles::case_tag(rt, values[1].borrow()).unwrap(), handles::tags::SORT);
-                with_lint_scope(rt, values[0].borrow(), |_, _| {}, |e| {
+                with_command_context(rt, values[0].borrow(), |_, _| {}, |e| {
                     assert_eq!(e.module, module);
                     assert!(e.m.find(name).is_some());
                     assert!(e.m.find(next).is_none());

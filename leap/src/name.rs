@@ -247,6 +247,8 @@ impl Names {
             self.nodes[i - self.first_name]
         }
     }
+    pub(crate) fn is_reader(&self) -> bool { self.prefix.is_some() }
+
     /// Names interned beyond a published prefix are private to that read.
     #[inline]
     pub(crate) fn is_stable(&self, n: Name) -> bool {

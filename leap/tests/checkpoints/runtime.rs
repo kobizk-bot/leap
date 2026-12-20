@@ -685,3 +685,67 @@ fn nat_shift_left_and_pow_fast_paths() {
 fn dynamic_extern_links_imported_export_symbol() {
     check_project(&[("Aeneas", include_str!("../fixtures/export_extern_link.lean"))]);
 }
+
+/// A checked compiler result affects both the next compilation and any
+/// command that executes the generated code. Exercise both consumers
+/// across a switch to an in-place command, with the same closed terms.
+#[test]
+fn command_reader_publishes_compiler_results_in_order() {
+    let source = r#"import Lean
+def prefixTable : List Nat := [3, 5, 8]
+def shift (x : Nat) := x + prefixTable.length
+@[noinline] def twice (x : Nat) := shift (shift x)
+def withDefault (x : Nat) := ([3, 5, 8] : List Nat).getD x (twice x)
+#eval withDefault 10
+set_option Elab.async false
+def immediate (n : Nat) := twice n + 4
+#eval immediate 2
+set_option Elab.async true
+def lastStep (n : Nat) := withDefault (immediate n)
+#eval lastStep 2
+"#;
+    let project = fixture(&[("AeneasMeta", source)]);
+    let run = |mode: &str| {
+        let out = project.0.join(mode);
+        let stderr = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_LINT_MODE", mode.into())]);
+        assert_eq!(statuses(&out, &stderr), ["AeneasMeta"]);
+        if mode == "worker" {
+            let count = stderr.lines().filter(|l| l.starts_with("compiler worker: AeneasMeta:")).count();
+            assert!(count >= 3, "only {count} compiler jobs reached the reader: {stderr}");
+        }
+        let row = rows(&out).pop().unwrap();
+        assert_ne!(row["irCompatible"], false, "{row}\n{stderr}");
+        assert!(row["artifact"].is_string(), "{row}");
+        (std::fs::read_to_string(out.join("AeneasMeta.messages")).unwrap(), row["artifact"].clone())
+    };
+    let expected = run("sync");
+    for n in ["16", "12", "18"] { assert!(expected.0.contains(n), "{}", expected.0); }
+    assert_eq!(run("worker"), expected);
+}
+
+/// A failed compiler task retains its source reference and sets the
+/// noncomputable tag before the next definition is compiled.
+#[test]
+fn command_reader_reports_compiler_failures_in_order() {
+    let source = r#"import Lean
+noncomputable def seed : Nat := Classical.choice ⟨7⟩
+def firstFailure : Nat := seed + 1
+def secondFailure : Nat := firstFailure + 2
+def stillComputes (n : Nat) := n + 1
+#eval stillComputes 8
+"#;
+    let project = fixture_failing(&[("AeneasMeta", source)]);
+    let run = |mode: &str| {
+        let out = project.0.join(mode);
+        let stderr = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_LINT_MODE", mode.into())]);
+        let row = rows(&out).pop().unwrap();
+        assert_eq!(row["status"], "failed", "{row}\n{stderr}");
+        if mode == "worker" {
+            assert!(stderr.lines().filter(|l| l.starts_with("compiler worker: AeneasMeta:")).count() >= 2, "{stderr}");
+        }
+        let log = std::fs::read_to_string(out.join("AeneasMeta.messages")).unwrap();
+        assert_eq!(log.matches("failed to compile definition").count(), 2, "{log}\n{stderr}");
+        (log, row["reason"].clone())
+    };
+    assert_eq!(run("worker"), run("sync"));
+}

@@ -10,12 +10,14 @@ use std::sync::Arc;
 
 #[derive(Debug, PartialEq, Eq)]
 enum NameNode {
+    Inherited(Name),
     Anon,
     Str(u32, Box<str>),
     Num(u32, u64),
 }
 #[derive(Debug, PartialEq, Eq)]
 enum LevelNode {
+    Inherited(Level),
     Zero,
     Succ(u32),
     Max(u32, u32),
@@ -39,6 +41,7 @@ enum Projection {
 }
 #[derive(Debug, PartialEq, Eq)]
 enum ExprNode {
+    Inherited(Expr),
     BVar(u32),
     FVar(u32),
     MVar(u32),
@@ -68,6 +71,7 @@ pub(crate) struct BranchTerms {
 
 /// Native handles at a branch boundary. Names and levels may be used by the context without
 /// appearing in an expression root.
+#[derive(Default)]
 pub(crate) struct TermRoots {
     pub(crate) names: Vec<Name>,
     pub(crate) levels: Vec<Level>,
@@ -98,6 +102,7 @@ impl BranchSyntax {
 
 struct Capture<'a> {
     st: &'a Store,
+    returning: bool,
     packet: BranchTerms,
     names: FxHashMap<Name, u32>,
     levels: FxHashMap<Level, u32>,
@@ -113,6 +118,7 @@ impl<'a> Capture<'a> {
         levels.insert(Level(0), 0);
         Self {
             st,
+            returning: false,
             packet: BranchTerms {
                 names: vec![NameNode::Anon],
                 levels: vec![LevelNode::Zero],
@@ -135,10 +141,14 @@ impl<'a> Capture<'a> {
         if let Some(&id) = self.names.get(&n) {
             return id;
         }
-        let parent = self.name(self.st.names.prefix(n));
-        let node = match self.st.names.part(n) {
-            Part::Str(s) => NameNode::Str(parent, self.st.names.sym_str(s).into()),
-            Part::Num(k) => NameNode::Num(parent, k),
+        let node = if self.returning && self.st.names.is_stable(n) {
+            NameNode::Inherited(n)
+        } else {
+            let parent = self.name(self.st.names.prefix(n));
+            match self.st.names.part(n) {
+                Part::Str(s) => NameNode::Str(parent, self.st.names.sym_str(s).into()),
+                Part::Num(k) => NameNode::Num(parent, k),
+            }
         };
         let id = self.packet.names.len() as u32;
         self.packet.names.push(node);
@@ -150,6 +160,11 @@ impl<'a> Capture<'a> {
         let mut pending = vec![(root, false)];
         while let Some((l, ready)) = pending.pop() {
             if self.levels.contains_key(&l) {
+                continue;
+            }
+            if self.returning && self.st.lv.is_stable(l) {
+                self.levels.insert(l, self.packet.levels.len() as u32);
+                self.packet.levels.push(LevelNode::Inherited(l));
                 continue;
             }
             let node = self.st.lv.get(l);
@@ -208,6 +223,11 @@ impl<'a> Capture<'a> {
         let mut pending = vec![(root, false)];
         while let Some((e, ready)) = pending.pop() {
             if self.exprs.contains_key(&e) {
+                continue;
+            }
+            if self.returning && self.st.ex.is_stable(e) {
+                self.exprs.insert(e, self.packet.exprs.len() as u32);
+                self.packet.exprs.push(ExprNode::Inherited(e));
                 continue;
             }
             let node = self.st.get(e);
@@ -275,7 +295,19 @@ impl<'a> Capture<'a> {
 
 impl BranchTerms {
     pub(crate) fn capture(st: &Store, roots: &TermRoots) -> Self {
+        Self::collect(Capture::new(st), roots)
+    }
+
+    /// A reply goes back to the owner of the input version. Stop at every
+    /// inherited ID, including those deep inside a reader's new terms.
+    pub(crate) fn returning(st: &Store, roots: &TermRoots) -> Self {
+        assert!(st.names.is_reader(), "returning terms requires a published prefix");
         let mut c = Capture::new(st);
+        c.returning = true;
+        Self::collect(c, roots)
+    }
+
+    fn collect(mut c: Capture<'_>, roots: &TermRoots) -> Self {
         let exprs = roots.exprs.iter().map(|&e| c.expr(e)).collect();
         let levels = roots.levels.iter().map(|&l| c.level(l)).collect();
         let names = roots.names.iter().map(|&n| c.name(n)).collect();
@@ -292,6 +324,7 @@ impl BranchTerms {
         let mut names = Vec::with_capacity(self.names.len());
         for node in self.names {
             let n = match node {
+                NameNode::Inherited(n) => n,
                 NameNode::Anon => Name::ANON,
                 NameNode::Str(p, s) => st.names.str(names[p as usize], &s),
                 NameNode::Num(p, k) => st.names.num(names[p as usize], k),
@@ -301,6 +334,7 @@ impl BranchTerms {
         let mut levels = Vec::with_capacity(self.levels.len());
         for node in self.levels {
             let l = match node {
+                LevelNode::Inherited(l) => l,
                 LevelNode::Zero => Level(0),
                 LevelNode::Succ(a) => st.lv.mk(LNode::Succ(levels[a as usize])),
                 LevelNode::Max(a, b) => {
@@ -328,6 +362,10 @@ impl BranchTerms {
         let mut exprs = Vec::with_capacity(self.exprs.len());
         for node in self.exprs {
             let e = match node {
+                ExprNode::Inherited(e) => {
+                    exprs.push(e);
+                    continue;
+                }
                 ExprNode::BVar(id) => E::BVar(id),
                 ExprNode::FVar(id) => E::FVar(id),
                 ExprNode::MVar(id) => E::MVar(id),
@@ -407,6 +445,37 @@ impl BranchTerms {
 mod tests {
     use super::*;
     use crate::syntax::Syntax;
+
+    #[test]
+    fn replies_intern_only_the_private_suffix_even_after_owner_growth() {
+        let mut owner = Store::empty();
+        let base = owner.names.of("Shared.argument");
+        let level = owner.lv.param(base);
+        let levels = owner.lv.list(&[level]);
+        let mut inherited = owner.mk(E::Const(base, levels));
+        for _ in 0..100 { inherited = owner.mk(E::App(inherited, inherited)); }
+        owner.set_checkpoint();
+        let mut reader = owner.publish().branch();
+        let result_name = reader.names.of("Shared.result");
+        let result_level = reader.lv.succ(level);
+        let ty = reader.mk(E::Sort(result_level));
+        let answer = reader.mk(E::Lam(result_name, BI::Default, ty, inherited));
+        let local = BranchTerms::returning(&reader, &TermRoots {
+            names: vec![base, result_name], levels: vec![level, result_level], exprs: vec![answer],
+        });
+        assert_eq!(local.exprs.len(), 3);
+        drop(reader);
+        let other = owner.names.of("Shared.other");
+        owner.lv.param(other);
+        owner.mk(E::Nat(42));
+        let roots = local.replay(&mut owner);
+        assert_eq!(roots.names[0], base);
+        assert_ne!(roots.names[1], other);
+        assert_eq!(owner.names.display(roots.names[1]), "Shared.result");
+        assert_eq!(roots.levels, [level, owner.lv.succ(level)]);
+        let ty = owner.mk(E::Sort(roots.levels[1]));
+        assert_eq!(owner.get(roots.exprs[0]), E::Lam(roots.names[1], BI::Default, ty, inherited));
+    }
 
     #[test]
     fn local_terms_round_trip_between_different_stores() {

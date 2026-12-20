@@ -23,14 +23,14 @@ type Cell = Obj<StRef<Any>>;
 /// The worker needs the current message log and the snapshot tasks before
 /// the linter adds its own tasks. A pending kernel failure stays with the
 /// owner, whose declaration slots determine where its messages go.
-struct LogRoots {
+pub(super) struct LogRoots {
     messages: Option<usize>,
     tasks: Option<usize>,
     reported_errors: bool,
 }
 
 impl LogRoots {
-    fn capture(log: &MessageLog, roots: &mut env::reader::Roots) -> Result<Self> {
+    pub(super) fn capture(log: &MessageLog, roots: &mut env::reader::Roots) -> Result<Self> {
         if log.len() != 0 || !log.pending_kernel_markers.is_empty() || !log.suppressed_kernel_refusals.is_empty() {
             return Err("diagnostic input needs the command runtime".into());
         }
@@ -41,7 +41,7 @@ impl LogRoots {
         })
     }
 
-    fn read(self, values: &[Obj]) -> Result<MessageLog> {
+    pub(super) fn read(self, values: &[Obj]) -> Result<MessageLog> {
         let mut log = MessageLog::default();
         if let Some(i) = self.messages {
             log.lean = Some(LeanMessageLog(values[i].clone().downcast()?));

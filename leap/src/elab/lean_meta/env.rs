@@ -96,7 +96,7 @@ impl ImageEntryTable {
 #[path = "env/realize.rs"]
 mod realize;
 pub(super) use realize::reader;
-pub(super) use realize::{freeze_current, with_lint_scope};
+pub(super) use realize::{freeze_current, with_command_context};
 
 #[derive(Clone)]
 pub(super) struct Checkpoint(realize::View);
@@ -7057,6 +7057,53 @@ pub(super) fn elaborator_exts_key<C: Core>(rt: &mut Rt<H<C>>, env_obj: Ref<'_>) 
     let at = |index: usize| realize::version_state(rt, v, index)
         .or_else(|| rt.host.exts.base.get(&index).cloned());
     Ok(Some([at(indices[0]), at(indices[1]), at(indices[2]), at(indices[3])]))
+}
+
+/// Extension changes of a checked computation. Slot numbers name values
+/// in the result graph. The original environment stays on the command
+/// thread and need not be sent back with the changes.
+pub(super) struct CheckedChanges(Vec<(usize, usize, bool)>);
+
+impl CheckedChanges {
+    pub(super) fn capture<C: Core>(
+        rt: &mut Rt<H<C>>, before: Ref<'_>, after: Ref<'_>, roots: &mut reader::Roots,
+    ) -> R<Self> {
+        let v0 = exts_version(Env::of(before)?.exts())?;
+        let v = exts_version(Env::of(after)?.exts())?;
+        let mut edits = Vec::new();
+        if v != v0 {
+            sync_version(rt, v0)?;
+            sync_version(rt, v)?;
+            for (i, state) in realize::version_states(rt, v) {
+                if realize::version_state(rt, v0, i).as_ref() != Some(&state) {
+                    edits.push((i, roots.add(state.ref_handle()), rt.host.exts.checked_extensions.contains(&i)));
+                }
+            }
+        }
+        Ok(Self(edits))
+    }
+
+    /// Build the same extension version the computation would have
+    /// produced locally. Record extraction and lifetime promotion have
+    /// one implementation for both paths.
+    pub(super) fn apply<C: Core>(
+        self, rt: &mut Rt<H<C>>, before: &State, values: &[Obj],
+    ) -> R<State> {
+        if self.0.is_empty() { return Ok(before.clone()); }
+        let v = exts_version(Env::of(before.ref_handle())?.exts())?;
+        sync_version(rt, v)?;
+        let mut states = realize::version_states(rt, v);
+        for (i, slot, checked) in self.0 {
+            if checked { rt.host.exts.checked_extensions.insert(i); }
+            states.insert(i, State::of(values[slot].borrow()));
+        }
+        let scope = realize::extension_scope(rt, v);
+        let extension = rt.host.exts.push_version(states, scope);
+        let after = with_env_kernel(&mut rt.host.exts, rt.tasks.owner_id(), before.ref_handle(), |kernel| {
+            replace_field(kernel, 3, extension)
+        });
+        Ok(State::from(after))
+    }
 }
 
 /// The persistent extensions (their names, as strings and owned Lean names) whose states environment `env` has

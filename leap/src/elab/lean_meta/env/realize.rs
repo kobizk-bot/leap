@@ -996,10 +996,9 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, query: bool, f: impl
     result
 }
 
-/// Run a deferred command's refusal logging and linters inside the frozen realization context of `frozen_env`,
-/// populating the forked `Elab` with the command's saved state via `setup` and restoring borrowed buffers via
-/// `teardown` on exit.
-pub(in crate::elab::lean_meta) fn with_lint_scope<C: Core, T>(
+/// Enter a command's frozen declaration, extension and record roots. The
+/// consumer supplies the task-local state and returns any borrowed buffers.
+pub(in crate::elab::lean_meta) fn with_command_context<C: Core, T>(
     rt: &mut Rt<H<C>>,
     frozen_env: Ref<'_>,
     setup: impl FnOnce(&mut crate::elab::Elab<C>, &mut crate::elab::Elab<C>),

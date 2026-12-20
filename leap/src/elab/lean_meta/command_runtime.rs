@@ -5,6 +5,7 @@ use crate::elab::{Elab, command_worker::{CommandWorker, Ticket}};
 use crate::meta::realize::{EnvironmentReader, PublishedEnvironment};
 use lean_rt::obj::{Obj, Ref};
 use super::options;
+use crate::core::Core;
 use crate::meta::Meta as NativeMeta;
 use lean_rt::images::Images;
 use lean_rt::interp::{InitializedConstants, SharedImports, Trap};
@@ -140,8 +141,8 @@ pub(super) struct Version {
 }
 
 impl Version {
-    pub(super) fn capture(
-        rt: &mut lean_rt::interp::Rt<MetaHost<NativeMeta>>,
+    pub(super) fn capture<C: Core>(
+        rt: &mut lean_rt::interp::Rt<MetaHost<C>>,
         frozen: Ref<'_>,
         roots: &env::reader::Roots,
     ) -> Result<Self, String> {
