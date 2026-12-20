@@ -21,6 +21,11 @@ pub const BUILTIN_PARSER: &str = "builtin-parser.jsonl";
 /// `let`'s `nonDep` and strips metadata). Absent when every module in the set is lossless.
 pub const LOSSY_MODULES: &str = "lossy-modules.txt";
 
+/// Sidecar file keyed by the BLAKE3 hash of `modules.txt` (line 1), followed by `<module> <hash>` lines for
+/// every module in the set with [`crate::artifact::Origin::StandIn`]. Lets mixed builds discover a workspace's
+/// prior stand-in choices without deserializing `set-index.bin` or opening `.oleap` headers.
+const STAND_IN_MODULES: &str = "stand-in-modules.txt";
+
 pub struct DependencySet {
     pub dir: PathBuf,
     /// The set's modules in build order. An artifact is open only while its sections are read, so a set of any size
@@ -196,6 +201,70 @@ fn set_index_header_matches(path: &Path, toolchain: &Hash, manifest_hash: &Hash,
         && &prefix[4..36] == toolchain
         && &prefix[36..68] == manifest_hash
         && len == expected_len as u64
+}
+
+fn format_stand_in_modules<'a>(
+    manifest_hash: &Hash,
+    entries: impl Iterator<Item = (&'a str, &'a Hash, crate::artifact::Origin)>,
+) -> String {
+    let mut out = format!("{}\n", crate::artifact::hex(manifest_hash));
+    for (module, hash, origin) in entries {
+        if origin == crate::artifact::Origin::StandIn {
+            out.push_str(module);
+            out.push(' ');
+            out.push_str(&crate::artifact::hex(hash));
+            out.push('\n');
+        }
+    }
+    out
+}
+
+fn stand_in_sidecar_matches(path: &Path, manifest_hash: &Hash) -> bool {
+    use std::io::BufRead;
+    let Ok(f) = std::fs::File::open(path) else { return false };
+    let mut line = String::new();
+    if std::io::BufReader::new(f).read_line(&mut line).is_err() {
+        return false;
+    }
+    line.trim_end_matches(['\r', '\n']) == crate::artifact::hex(manifest_hash)
+}
+
+fn try_read_stand_in_sidecar(
+    path: &Path,
+    manifest_hash: &Hash,
+    manifest: &str,
+) -> Option<rustc_hash::FxHashMap<String, Hash>> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut lines = text.lines();
+    if lines.next()? != crate::artifact::hex(manifest_hash) {
+        return None;
+    }
+    let mut parsed: Vec<(&str, Hash)> = Vec::new();
+    for line in lines {
+        if line.is_empty() {
+            continue;
+        }
+        let (module, hex) = line.split_once(' ')?;
+        let hash = crate::artifact::of_hex(hex).ok()?;
+        parsed.push((module, hash));
+    }
+    if parsed.is_empty() {
+        return Some(rustc_hash::FxHashMap::default());
+    }
+    let mut manifest_map: rustc_hash::FxHashMap<&str, Hash> = Default::default();
+    for line in manifest.lines() {
+        let (module, hex) = line.split_once(' ')?;
+        let hash = crate::artifact::of_hex(hex).ok()?;
+        manifest_map.insert(module, hash);
+    }
+    let mut out = rustc_hash::FxHashMap::with_capacity_and_hasher(parsed.len(), Default::default());
+    for (module, hash) in parsed {
+        if manifest_map.get(module) != Some(&hash) {
+            return None;
+        }
+        out.insert(module.to_owned(), hash);
+    }
+    Some(out)
 }
 
 fn try_read_set_index(path: &Path, toolchain: &Hash, manifest_hash: &Hash, expected_len: usize) -> Option<SetIndex> {
@@ -431,6 +500,41 @@ impl DependencySet {
         *h.finalize().as_bytes()
     }
 
+    /// The `(module -> artifact_hash)` map of modules in `dir` whose header origin is
+    /// [`crate::artifact::Origin::StandIn`], read from `stand-in-modules.txt` without deserializing
+    /// `set-index.bin` or opening `.oleap` headers. Returns an empty map if `dir` is absent, incomplete, of
+    /// another artifact format, or lacks a sidecar matching `modules.txt`.
+    pub(crate) fn stand_in_hashes(dir: &Path) -> rustc_hash::FxHashMap<String, Hash> {
+        if !Self::is_complete(dir) {
+            return Default::default();
+        }
+        let _reader_lease = acquire_reader_lease(dir);
+        let _update_guard = lock_update(dir, false);
+        let Ok(format) = std::fs::read_to_string(dir.join("format")) else {
+            return Default::default();
+        };
+        let Ok(manifest) = std::fs::read_to_string(dir.join("modules.txt")) else {
+            return Default::default();
+        };
+        Self::stand_in_hashes_locked(dir, &format, &manifest)
+    }
+
+    /// Like [`DependencySet::stand_in_hashes`], reusing `format` and `manifest` already read under a shared
+    /// reader lease and update lock on `dir`.
+    pub(crate) fn stand_in_hashes_locked(
+        dir: &Path,
+        format: &str,
+        manifest: &str,
+    ) -> rustc_hash::FxHashMap<String, Hash> {
+        let toolchain = crate::artifact::toolchain();
+        if format.trim() != crate::artifact::hex(&toolchain) || manifest.trim().is_empty() {
+            return Default::default();
+        }
+        let manifest_hash = *blake3::hash(manifest.as_bytes()).as_bytes();
+        try_read_stand_in_sidecar(&dir.join(STAND_IN_MODULES), &manifest_hash, manifest)
+            .unwrap_or_default()
+    }
+
     /// The number of its first modules that are the toolchain's set: all of a toolchain's set's.
     pub fn toolchain_len(&self) -> usize {
         self.layers.map_or(self.modules.len(), |l| l.toolchain)
@@ -661,6 +765,15 @@ impl DependencySet {
             assert_eq!(header.module, *module, "{}: modules.txt names {module} for artifact {}", staging.display(), crate::artifact::hex(hash));
             SetIndexEntry { hash: *hash, header, directory }
         });
+        let stand_in_text = format_stand_in_modules(
+            &manifest_hash,
+            base.modules
+                .iter()
+                .map(|m| (m.header.module.as_str(), &m.hash, m.header.origin))
+                .chain(added.iter().map(|e| (e.header.module.as_str(), &e.hash, e.header.origin))),
+        );
+        std::fs::write(staging.join(STAND_IN_MODULES), stand_in_text)
+            .expect("write the dependency set's stand-in modules");
         if base.modules.len() + added.len() >= 16 {
             let mut entries = Vec::with_capacity(base.modules.len() + added.len());
             for m in &base.modules {
@@ -714,6 +827,7 @@ impl DependencySet {
             && std::fs::read(dir.join("head.jsonl")).ok().as_deref() == Some(head_bytes.as_slice())
             && std::fs::read(dir.join(BUILTIN_PARSER)).ok().as_deref() == Some(bp_bytes.as_slice())
             && std::fs::read(dir.join(LOSSY_MODULES)).ok().as_deref() == lossy_text.as_deref().map(str::as_bytes)
+            && stand_in_sidecar_matches(&dir.join(STAND_IN_MODULES), &manifest_hash)
             && (total < 16 || set_index_header_matches(&dir.join(SET_INDEX), &toolchain, &manifest_hash, total))
             && base.modules.first().is_none_or(|m| crate::artifact::path(&artifacts, &m.hash).is_file())
             && base.modules.last().is_none_or(|m| crate::artifact::path(&artifacts, &m.hash).is_file())
@@ -744,7 +858,7 @@ impl DependencySet {
             std::fs::write(&staging, bytes).unwrap_or_else(|e| panic!("{}: {e}", staging.display()));
             std::fs::rename(&staging, &dest).unwrap_or_else(|e| panic!("{}: {e}", dest.display()));
         };
-        if total >= 16 {
+        let stand_in_text = if total >= 16 {
             // Reuse cached `(header, directory)` metadata from the previous valid `set-index.bin` when enough
             // workspace modules may be reused to amortize deserializing the index; otherwise reading `< 16`
             // `.oleap` headers directly avoids decoding the full base index on small workspace edits.
@@ -772,6 +886,13 @@ impl DependencySet {
                 assert_eq!(header.module, *module, "{}: modules.txt names {module} for artifact {}", dir.display(), crate::artifact::hex(hash));
                 SetIndexEntry { hash: *hash, header, directory }
             });
+            let text = format_stand_in_modules(
+                &manifest_hash,
+                base.modules
+                    .iter()
+                    .map(|m| (m.header.module.as_str(), &m.hash, m.header.origin))
+                    .chain(extra.iter().map(|e| (e.header.module.as_str(), &e.hash, e.header.origin))),
+            );
             let mut entries = Vec::with_capacity(total);
             for m in &base.modules {
                 entries.push(SetIndexEntry { hash: m.hash, header: m.header.clone(), directory: m.directory.clone() });
@@ -784,7 +905,23 @@ impl DependencySet {
                 modules: entries,
             };
             let _ = try_write_set_index(&dir.join(SET_INDEX), &idx);
-        }
+            text
+        } else {
+            let origins: Vec<crate::artifact::Origin> = modules
+                .iter()
+                .map(|(module, hash)| {
+                    let path = crate::artifact::path(&artifacts, hash);
+                    Artifact::read_origin(&path).unwrap_or_else(|e| panic!("{module}: {e}"))
+                })
+                .collect();
+            format_stand_in_modules(
+                &manifest_hash,
+                base.modules
+                    .iter()
+                    .map(|m| (m.header.module.as_str(), &m.hash, m.header.origin))
+                    .chain(modules.iter().zip(origins).map(|((m, h), o)| (m.as_str(), h, o))),
+            )
+        };
         replace("head.jsonl", &head_bytes);
         replace(BUILTIN_PARSER, &bp_bytes);
         replace("format", format.as_bytes());
@@ -798,6 +935,7 @@ impl DependencySet {
                 Err(e) => panic!("{}: {e}", dir.join(LOSSY_MODULES).display()),
             }
         }
+        replace(STAND_IN_MODULES, stand_in_text.as_bytes());
         replace("modules.txt", manifest.as_bytes());
         // Only prune replaced artifacts when no active reader holds `.readers.lock` (non-blocking try_lock avoids
         // deadlock and preserves zero-cost hard-linked artifacts for concurrent LSP workers / CLI readers).
@@ -945,6 +1083,8 @@ pub fn empty(head: &Path, parse: &Path, set: &Path) {
     let builtin = export.lines().next().filter(|l| l.starts_with(r#"{"builtin":"#)).unwrap_or_else(|| panic!("{}: no builtin state", parse.display()));
     std::fs::write(staging.join(BUILTIN_PARSER), format!("{builtin}\n")).expect("write the builtin parser state");
     std::fs::write(staging.join("format"), format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()))).expect("write the dependency set's format");
+    let empty_hash = *blake3::hash(b"").as_bytes();
+    std::fs::write(staging.join(STAND_IN_MODULES), format!("{}\n", crate::artifact::hex(&empty_hash))).expect("write the dependency set's stand-in modules");
     publish_complete_dir(&staging, set, DependencySet::is_complete).unwrap_or_else(|e| panic!("{}: {e}", set.display()));
 }
 
@@ -1336,6 +1476,78 @@ mod tests {
         assert_eq!(loaded2.lossy_modules(), &["RefStandInMod".to_string()]);
         let loaded2_after = DependencySet::load(&set2);
         assert!(loaded2_after.lossy_modules().is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stand_in_hashes_tracks_sidecar_across_updates() {
+        use super::*;
+        use crate::artifact::{Header, Origin, Section};
+        let dir = std::env::temp_dir().join(format!("leap-deps-standins-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let head = dir.join("head.jsonl");
+        let parse = dir.join("parse.jsonl");
+        std::fs::write(&head, "").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        let empty_dir = dir.join("empty");
+        empty(&head, &parse, &empty_dir);
+        let empty_loaded = DependencySet::load(&empty_dir);
+        assert!(DependencySet::stand_in_hashes(&empty_dir).is_empty());
+
+        let store = dir.join("store");
+        std::fs::create_dir_all(&store).unwrap();
+        let mk = |name: &str, origin: Origin, body: &[u8]| -> Hash {
+            let header = Header { module: name.to_string(), origin, base: [0; 32], direct: Vec::new() };
+            crate::artifact::store(&store, &header, &[], &[(Section::Module, body)]).unwrap()
+        };
+        let h_si = mk("Mod.StandIn", Origin::StandIn, b"si");
+        let h_si_built = mk("Mod.StandIn", Origin::Built, b"built-replacement");
+        let mut mods: Vec<(String, Hash)> = vec![("Mod.StandIn".into(), h_si)];
+        for i in 0..17 {
+            let name = format!("Mod.Built{i}");
+            let h = mk(&name, Origin::Built, name.as_bytes());
+            mods.push((name, h));
+        }
+
+        // Write a >= 16 module set: `stand-in-modules.txt` records only `Origin::StandIn`.
+        let set_dir = dir.join("set");
+        DependencySet::update(&set_dir, &empty_loaded, &[&store], &mods, &head);
+        assert!(set_dir.join(STAND_IN_MODULES).is_file());
+        let found = DependencySet::stand_in_hashes(&set_dir);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found.get("Mod.StandIn"), Some(&h_si));
+
+        // Missing or mismatched sidecar returns an empty map cleanly, and `update` regenerates it.
+        std::fs::remove_file(set_dir.join(STAND_IN_MODULES)).unwrap();
+        assert!(DependencySet::stand_in_hashes(&set_dir).is_empty());
+        DependencySet::update(&set_dir, &empty_loaded, &[&store], &mods, &head);
+        assert_eq!(DependencySet::stand_in_hashes(&set_dir).get("Mod.StandIn"), Some(&h_si));
+
+        std::fs::write(set_dir.join(STAND_IN_MODULES), "0000\nMod.Built0 1111\n").unwrap();
+        assert!(DependencySet::stand_in_hashes(&set_dir).is_empty());
+
+        // Switching `Mod.StandIn` from `Origin::StandIn` to `Origin::Built` clears it from the sidecar.
+        mods[0].1 = h_si_built;
+        DependencySet::update(&set_dir, &empty_loaded, &[&store], &mods, &head);
+        assert!(DependencySet::stand_in_hashes(&set_dir).is_empty());
+
+        // Small sets (< 16 modules) also write and read `stand-in-modules.txt`.
+        let small_dir = dir.join("small");
+        DependencySet::update(
+            &small_dir,
+            &empty_loaded,
+            &[&store],
+            &[("Mod.StandIn".into(), h_si), ("Mod.Built0".into(), mods[1].1)],
+            &head,
+        );
+        let small_found = DependencySet::stand_in_hashes(&small_dir);
+        assert_eq!(small_found.len(), 1);
+        assert_eq!(small_found.get("Mod.StandIn"), Some(&h_si));
+
+        // Missing directory returns empty map without panicking.
+        assert!(DependencySet::stand_in_hashes(&dir.join("missing")).is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
