@@ -16,6 +16,9 @@
 #   core-tests    Lean core, the Lean tests and the unit tests (bench/gate/shard-core-tests.sh), then CompPoly's,
 #                 CompStark's and Aeneas's guard modules (bench/gate/shard-projects.sh) with the same release build,
 #                 judged together by verdict.py
+#   fixtures      the elaborator's checkpoint and fixture tests (bench/gate/shard-fixtures.sh) with a release build;
+#                 a test that stops only for want of stock's export of a new fixture is unchecked until validation
+#                 makes that export
 #   cli           the CLI smoke test and the paired performance comparison with BASE (bench/gate/shard-cli.sh,
 #                 bench/gate/pr-performance.py); a success that says so when BASE and the merge need different
 #                 toolchain data, which leaves them nothing to compare
@@ -30,6 +33,9 @@ needs() {
   case $job in
     checks) native=false ;;
     cli) mapfile -t paths < <(bash bench/gate/inputs.sh cli lmkey="$(lmkey)") ;;
+    # The checkpoint suite reads the checks shard's data: the fixtures' stock exports, CompPoly's and Aeneas's
+    # environments and sets, and stock's CompPoly module the stand-ins use.
+    fixtures) mapfile -t paths < <(bash bench/gate/inputs.sh checks lmkey="$(lmkey)") ;;
     core-tests)
       mapfile -t paths < <(bash bench/gate/inputs.sh core-tests lmkey="$(lmkey)"; bash bench/gate/inputs.sh projects lmkey="$(lmkey)")
       # The projects' checkouts without their builds and histories (30 GB -> 22 MB): the dependency sets hold the builds.
@@ -109,6 +115,27 @@ run() {
       bash bench/gate/shard-core-tests.sh "$out" || status=$?
       bash bench/gate/shard-projects.sh "$out" || projects=$?
       verdict core-tests "$status" projects "$projects"
+      ;;
+    fixtures)
+      build
+      inputs
+      (set=$scratch/deps/leap/$(lmkey) && cd leap && LEAP_TOOLCHAIN=$set ./native.sh target/release/leap-elab) ||
+        result failure "Native library link failed (native.sh over the artifact toolchain set)"
+      bash bench/gate/shard-fixtures.sh "$out"
+      [ -s "$out/fixtures.json" ] || result error "The checkpoint tests left no result"
+      python3 - "$out/fixtures.json" "$out/status.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))
+unchecked = f", {len(r['unreferenced'])} awaiting stock's export of a new fixture" if r["unreferenced"] else ""
+if not r["completed"] and not r["failed"]:
+    state, text = "failure", f"Checkpoint tests did not complete: {r['detail']}"
+elif r["failed"]:
+    state, text = "failure", "Failed checkpoint tests: " + ", ".join(f["test"] for f in r["failed"])
+else:
+    state, text = "success", f"{r['passed']} checkpoint tests passed{unchecked}"
+json.dump({"state": state, "description": text}, open(sys.argv[2], "w"))
+PY
+      exit 0
       ;;
     cli)
       build
