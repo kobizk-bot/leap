@@ -79,7 +79,7 @@ impl Host for Checker<'_> {
         Ok(())
     }
     fn namespace(&self) -> Name {
-        self.e.scope.ns
+        self.e.command.scope.ns
     }
     fn module(&self) -> Name {
         self.e.module
@@ -95,7 +95,7 @@ impl Host for Checker<'_> {
         self.e.resolve_namespace(id).unwrap_or_default()
     }
     fn section_var_uid(&self, id: Name) -> Option<Name> {
-        self.e.scope.vars.iter().rev().find(|v| v.name == id).map(|v| v.uid)
+        self.e.command.scope.vars.iter().rev().find(|v| v.name == id).map(|v| v.uid)
     }
     fn source(&self) -> &str {
         &self.src
@@ -152,7 +152,7 @@ impl Host for Checker<'_> {
         old
     }
     fn scope_public(&self) -> bool {
-        self.e.scope.public
+        self.e.command.scope.public
     }
     fn record_extra_mod_use_from_decl(&mut self, decl: Name, is_meta: bool) -> R<()> {
         self.e.record_extra_mod_use_from_decl(decl, is_meta).map_err(super::Error::from)
@@ -455,7 +455,7 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
         ns.update(&mut e.m.st.names, &got);
         // The elaborator's scope: its scope commands elaborated, `cmd` of `cmd in cmd'` until the command's end.
         let k = got.node_kind().map(|k| e.m.st.names.display(k)).unwrap_or_default();
-        let saved = (k == "Lean.Parser.Command.in").then(|| e.scope.clone());
+        let saved = (k == "Lean.Parser.Command.in").then(|| e.command.scope.clone());
         let scope_cmd = if saved.is_some() { got.args()[0].clone() } else { got.clone() };
         if SCOPE_KINDS.contains(&kind_of_stx(e, &scope_cmd).as_str()) {
             e.set_parser_view(ParserView { scope: fe.scope().clone(), aliases: aliases.clone(), src: fe.file.src.clone() });
@@ -531,7 +531,7 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
             }
         }
         if let Some(sc) = saved {
-            e.scope = sc;
+            e.command.scope = sc;
         }
         // What the commands so far made is in the environment for the later ones.
         let still: Vec<Name> = hidden.iter().copied().filter(|n| !made.contains_key(n)).collect();

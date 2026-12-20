@@ -528,14 +528,14 @@ impl<C: Core> Elab<C> {
         let mut out = Vec::new();
         for r in refusals {
             let name = r.name(self.m.st());
-            let suppressed = self.suppressed_decls.contains(&name);
+            let suppressed = self.command.suppressed_decls.contains(&name);
             if suppressed {
                 if let Some(i) = consts.iter().position(|c| c.name == name) {
                     self.refusal_fallback(&r, name, consts, i);
                 }
                 continue;
             }
-            let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
+            let reference = self.command.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
             let outer = std::mem::take(&mut self.messages);
             let logged = match &r.report {
                 Some(rep) => super::lean_meta::log_kernel_refusal(self, &reference, rep),
@@ -634,8 +634,8 @@ impl<C: Core> Elab<C> {
         for r in refusals {
             let name = r.name(self.m.st());
             let before_errors = self.messages.own_errors();
-            if !self.suppressed_decls.contains(&name) {
-                let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
+            if !self.command.suppressed_decls.contains(&name) {
+                let reference = self.command.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
                 match &r.report {
                     Some(rep) => match super::lean_meta::log_kernel_refusal(self, &reference, rep) {
                         Ok(()) => {}
@@ -711,7 +711,7 @@ impl<C: Core> Elab<C> {
             // suppression, caller-set `suppressElabErrors`, or `Lean.logAt` synthetic-sorry
             // suppression), so a refusal reported here never ends in exit 0 or a published artifact.
             messages.push(format!("{}: (kernel) {}", self.m.st_ref().names.display(name), r.message));
-            let suppressed = self.suppressed_decls.contains(&name);
+            let suppressed = self.command.suppressed_decls.contains(&name);
             if suppressed {
                 // Lean's kernel error went to a log that discards it; the declaration still falls back.
                 if let Some(i) = consts.iter().position(|c| c.name == name) {
@@ -719,7 +719,7 @@ impl<C: Core> Elab<C> {
                 }
                 continue;
             }
-            let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
+            let reference = self.command.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
             let outer = std::mem::take(&mut self.messages);
             let logged = match &r.report {
                 Some(rep) => super::lean_meta::log_kernel_refusal(self, &reference, rep),
@@ -845,12 +845,12 @@ impl<C: Core> Elab<C> {
     /// Where `addDecl` added the declaration `n`: the current reference.
     pub(super) fn note_added(&mut self, n: crate::name::Name) {
         let reference = self.get_ref().clone();
-        self.decl_refs.insert(n, reference);
+        self.command.decl_refs.insert(n, reference);
         if !self.decl_kernel.contains_key(&n) {
             self.note_decl_kernel(n);
         }
         if self.suppress_elab_errors {
-            self.suppressed_decls.insert(n);
+            self.command.suppressed_decls.insert(n);
         }
     }
 
@@ -985,10 +985,10 @@ mod tests {
             el.suppress_elab_errors = false;
             el.install_const(axiom(loud), crate::modules::Exported::AsIs)
         }).unwrap();
-        assert!(el.suppressed_decls.contains(&quiet));
-        assert!(!el.suppressed_decls.contains(&loud));
-        assert_eq!(el.decl_refs[&quiet].head_pos(), Some(1));
-        assert_eq!(el.decl_refs[&loud].head_pos(), Some(1));
+        assert!(el.command.suppressed_decls.contains(&quiet));
+        assert!(!el.command.suppressed_decls.contains(&loud));
+        assert_eq!(el.command.decl_refs[&quiet].head_pos(), Some(1));
+        assert_eq!(el.command.decl_refs[&loud].head_pos(), Some(1));
     }
 
     #[test]
@@ -1000,8 +1000,8 @@ mod tests {
         let at = Syntax::with_info(Node::Atom("theorem".into()), Info::Synth { pos: 4, end: 11, canonical: true });
         let first = el.m.st.names.of("bad1");
         let second = el.m.st.names.of("bad2");
-        el.decl_refs.insert(first, at.clone());
-        el.decl_refs.insert(second, at);
+        el.command.decl_refs.insert(first, at.clone());
+        el.command.decl_refs.insert(second, at);
         let mut consts = vec![
             crate::env::Const { name: first, lparams: Vec::new(), ty: prop, kind: crate::env::Kind::Axiom, unsafe_: false },
             crate::env::Const { name: second, lparams: Vec::new(), ty: prop, kind: crate::env::Kind::Axiom, unsafe_: false },
@@ -1045,8 +1045,8 @@ mod tests {
         let prop = el.m.st.prop();
         let a = el.m.st.names.of("suppressed_at_type");
         let b = el.m.st.names.of("suppressed_sorry");
-        el.suppressed_decls.insert(a);
-        el.suppressed_decls.insert(b);
+        el.command.suppressed_decls.insert(a);
+        el.command.suppressed_decls.insert(b);
         let mut consts = vec![
             crate::env::Const { name: a, lparams: Vec::new(), ty: prop, kind: crate::env::Kind::Thm { value: prop.into(), all: crate::env::Block::Alone }, unsafe_: false },
             crate::env::Const { name: b, lparams: Vec::new(), ty: prop, kind: crate::env::Kind::Thm { value: prop.into(), all: crate::env::Block::Alone }, unsafe_: false },
@@ -1072,7 +1072,7 @@ mod tests {
         let prop = el.m.st.prop();
         let at = Syntax::with_info(Node::Atom("theorem".into()), Info::Synth { pos: 2, end: 9, canonical: true });
         let n = el.m.st.names.of("cmd_bad");
-        el.decl_refs.insert(n, at);
+        el.command.decl_refs.insert(n, at);
         el.effects.consts.push(crate::env::Const { name: n, lparams: Vec::new(), ty: prop, kind: crate::env::Kind::Thm { value: prop.into(), all: crate::env::Block::Alone }, unsafe_: false });
         // Inherited `reported_errors` from an outer task must not hide a refusal in this command's own log.
         el.messages.reported_errors = true;

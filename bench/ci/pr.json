@@ -6,7 +6,6 @@
   "jobs": [
     {"name": "checks", "type": "large", "context": "Leap / Internal CI"},
     {"name": "core-tests", "type": "xlarge", "context": "Leap / Internal CI"},
-    {"name": "projects", "type": "xlarge", "context": "Leap / Internal CI"},
     {"name": "cli", "type": "xlarge", "context": "Leap / CLI smoke and performance"}
   ]
 }

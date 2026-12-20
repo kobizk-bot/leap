@@ -624,14 +624,22 @@ impl DependencySet {
         })
     }
 
-    /// Read `Section::Module` once in parallel for [`super::driver::deps_snapshot`]: skips `parser` while returning
-    /// `SetModuleData`, the raw `visibility` JSON line, and `partial_axioms` for each module in build order.
-    pub(crate) fn snapshot_module_data(&self) -> (Vec<SetModuleData>, Vec<String>, Vec<Vec<serde_json::Value>>) {
+    /// Read `Section::Module` (and `Section::Constants` headers when `visibility["axioms"]` is non-empty) once in
+    /// parallel for [`super::driver::deps_snapshot`]: skips `parser` while returning `SetModuleData`, the raw
+    /// `visibility` JSON line, `partial_axioms`, and unexposed non-partial definitions for each module in build order.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn snapshot_module_data(
+        &self,
+    ) -> (Vec<SetModuleData>, Vec<String>, Vec<Vec<serde_json::Value>>, Vec<Vec<crate::kernel::worker::WireName>>) {
         self.snapshot_module_data_range(0)
     }
 
     /// Like [`Self::snapshot_module_data`], reading only modules `start..`.
-    pub(crate) fn snapshot_module_data_range(&self, start: usize) -> (Vec<SetModuleData>, Vec<String>, Vec<Vec<serde_json::Value>>) {
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn snapshot_module_data_range(
+        &self,
+        start: usize,
+    ) -> (Vec<SetModuleData>, Vec<String>, Vec<Vec<serde_json::Value>>, Vec<Vec<crate::kernel::worker::WireName>>) {
         #[derive(serde::Deserialize)]
         struct Raw {
             renames: Vec<(serde_json::Value, serde_json::Value)>,
@@ -645,19 +653,23 @@ impl DependencySet {
             let raw: Raw = crate::json::from_slice_deep(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module)))
                 .expect("module data");
             let is_module = raw.visibility["module"].as_bool().expect("module visibility flag");
+            let unexposed = super::artifacts::artifact_unexposed(&a, &raw.visibility)
+                .unwrap_or_else(|e| panic!("{}: {e}", a.header.module));
             let vis_line = raw.visibility.to_string();
             let set_data = SetModuleData { renames: raw.renames, recursion: raw.recursion, visibility: SetVisibility { module: is_module } };
-            (set_data, vis_line, raw.partial_axioms)
+            (set_data, vis_line, raw.partial_axioms, unexposed)
         });
         let mut set_data = Vec::with_capacity(rows.len());
         let mut visibility = Vec::with_capacity(rows.len());
         let mut partial_axioms = Vec::with_capacity(rows.len());
-        for (d, v, p) in rows {
+        let mut unexposed_defs = Vec::with_capacity(rows.len());
+        for (d, v, p, u) in rows {
             set_data.push(d);
             visibility.push(v);
             partial_axioms.push(p);
+            unexposed_defs.push(u);
         }
-        (set_data, visibility, partial_axioms)
+        (set_data, visibility, partial_axioms, unexposed_defs)
     }
 
     /// The renaming of stock's auxiliary declarations to the set's modules' own ([`renames`]).
@@ -1374,8 +1386,21 @@ mod tests {
     fn a_forked_child_neither_keeps_nor_releases_its_parents_set_locks() {
         use super::{acquire_reader_lease, try_lock_set_exclusive};
         use std::io::{Read, Write};
+        struct CleanDir(std::path::PathBuf);
+        impl Drop for CleanDir {
+            fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+        }
+        struct ChildGuard(Option<i32>);
+        impl Drop for ChildGuard {
+            fn drop(&mut self) {
+                if let Some(pid) = self.0.take() {
+                    leap_sys::process::kill_and_reap(pid);
+                }
+            }
+        }
         let dir = std::env::temp_dir().join(format!("leap-set-lock-fork-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
+        let clean = CleanDir(dir.clone());
         let (released, held) = (dir.join("released"), dir.join("held"));
         std::fs::create_dir_all(&released).unwrap();
         std::fs::create_dir_all(&held).unwrap();
@@ -1383,8 +1408,16 @@ mod tests {
         let held_lease = acquire_reader_lease(&held).unwrap();
         let (mut ready_rx, mut ready_tx) = std::io::pipe().unwrap();
         let (mut exit_rx, mut exit_tx) = std::io::pipe().unwrap();
+        let parent = std::process::id() as libc::pid_t;
         match leap_sys::process::fork_process().unwrap() {
             None => {
+                std::mem::forget(clean);
+                if !leap_sys::process::set_pdeathsig_kill(parent) {
+                    leap_sys::process::exit_now(0);
+                }
+                // Close unused pipe ends so the child unblocks with EOF if the parent exits or panics.
+                drop(ready_rx);
+                drop(exit_tx);
                 // The child keeps its copy of `released_lease` open and drops its copy of `held_lease`.
                 drop(held_lease);
                 let _ = ready_tx.write_all(b"r");
@@ -1394,6 +1427,9 @@ mod tests {
                 leap_sys::process::exit_now(0);
             }
             Some(pid) => {
+                let mut child = ChildGuard(Some(pid));
+                drop(ready_tx);
+                drop(exit_rx);
                 let mut byte = [0u8];
                 ready_rx.read_exact(&mut byte).unwrap();
                 assert!(try_lock_set_exclusive(&held).is_none(), "the child's drop must leave the parent's lease");
@@ -1402,10 +1438,10 @@ mod tests {
                 drop(held_lease);
                 assert!(try_lock_set_exclusive(&held).is_some());
                 exit_tx.write_all(b"x").unwrap();
+                let pid = child.0.take().unwrap();
                 assert_eq!(leap_sys::process::wait(pid).map(|s| leap_sys::process::wait_status(s).code()), Ok(Some(0)));
             }
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

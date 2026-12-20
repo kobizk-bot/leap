@@ -10,10 +10,10 @@ impl<C: Core> Elab<C> {
         if !from_unary {
             return f(self);
         }
-        let options = self.scope.options.clone();
-        self.scope.options.push(("allowUnsafeReducibility".into(), "true".into()));
+        let options = self.command.scope.options.clone();
+        self.command.scope.options.push(("allowUnsafeReducibility".into(), "true".into()));
         let result = f(self);
-        self.scope.options = options;
+        self.command.scope.options = options;
         result
     }
 

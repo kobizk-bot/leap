@@ -1248,6 +1248,38 @@ impl<'a> ConstSection<'a> {
         (head.ty, head.flags)
     }
 
+    /// Whether constant `idx` is a non-partial definition (`Kind::Def` with `!partial`).
+    #[inline]
+    pub(crate) fn is_non_partial_def(&self, idx: usize) -> bool {
+        let flags = self.record_head(idx).flags;
+        (flags & 0xff) == 1 && (flags & (1 << 9)) == 0
+    }
+
+    /// Decode name node `id` into a [`crate::kernel::worker::WireName`] without interning into `Names`.
+    fn decode_wire_name(&self, id: u32) -> crate::kernel::worker::WireName {
+        let mut chain = Vec::new();
+        let mut cur = id;
+        while cur != 0 {
+            let ln = self.name_node(cur);
+            if ln.num == 0 {
+                chain.push(crate::kernel::worker::Component::Str(self.sym_str(ln.val as u32).to_owned()));
+            } else {
+                chain.push(crate::kernel::worker::Component::Num(ln.val));
+            }
+            cur = ln.pre;
+        }
+        chain.reverse();
+        chain
+    }
+
+    /// Structural names of non-partial definitions in this section that appear in `visibility["axioms"]`,
+    /// reading only constant record headers (no types, bodies, or proofs decoded).
+    pub(crate) fn unexposed_defs(&self, visibility: &serde_json::Value) -> Vec<crate::kernel::worker::WireName> {
+        super::artifacts::unexposed_names(visibility, (0..self.num_consts)
+            .filter(|&idx| self.is_non_partial_def(idx))
+            .map(|idx| self.decode_wire_name(self.record_head(idx).name)))
+    }
+
     /// View expression node `id` in place without decoding into a [`Store`].
     #[inline]
     pub(crate) fn expr_view(&self, id: u32) -> E {

@@ -38,6 +38,7 @@ private def relRoots : Array Name := #[
   `Leap.Host.Twin.Body.Kernel.parse.Input.release_checking_memory,
   `Leap.Host.Twin.Body.Kernel.parse.Input.new_root,
   `Leap.Host.Twin.Body.Kernel.parse.views.Input.name_native_module,
+  `Leap.Host.Twin.Body.Kernel.parse.views.Input.register_unexposed_defs,
   `Leap.Host.Twin.Body.Kernel.parse.views.Input.enter_root_view,
   `Leap.Host.Twin.Body.Kernel.parse.artifact.Input.begin_module_artifact,
   `Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.commit_module_artifact,
