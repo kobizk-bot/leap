@@ -284,7 +284,37 @@ pub fn hex(hash: &Hash) -> String {
 }
 
 pub fn of_hex(s: &str) -> Result<Hash, String> {
-    blake3::Hash::from_hex(s).map(|h| *h.as_bytes()).map_err(|e| format!("artifact hash {s}: {e}"))
+    const HEX_LUT: [u8; 256] = {
+        let mut t = [0xffu8; 256];
+        let mut i = 0u8;
+        while i < 10 {
+            t[(b'0' + i) as usize] = i;
+            i += 1;
+        }
+        let mut j = 0u8;
+        while j < 6 {
+            t[(b'a' + j) as usize] = 10 + j;
+            t[(b'A' + j) as usize] = 10 + j;
+            j += 1;
+        }
+        t
+    };
+    let b = s.as_bytes();
+    if b.len() != 64 {
+        return Err(format!("artifact hash {s}: expected 64 hex bytes, got {}", b.len()));
+    }
+    let mut out = [0u8; 32];
+    let mut bad = 0u8;
+    for i in 0..32 {
+        let hi = HEX_LUT[b[2 * i] as usize];
+        let lo = HEX_LUT[b[2 * i + 1] as usize];
+        bad |= hi | lo;
+        out[i] = (hi << 4) | lo;
+    }
+    if bad >= 16 {
+        return Err(format!("artifact hash {s}: invalid hex digit"));
+    }
+    Ok(out)
 }
 
 /// Store the artifact of `header` and `manifest` with `sections` in `dir` under its hash, which it returns. An
@@ -1259,8 +1289,25 @@ mod tests {
     #[test]
     fn canonical_order_is_topological_with_ties_by_name() {
         let names = ["M", "B", "A", "C"];
-        let imports = |k: usize| match k { 0 => vec![1, 2, 3], 3 => vec![1], _ => vec![] };
+        let imports = |k| match k { 0 => vec![1, 2, 3], 3 => vec![1], _ => vec![] };
         let order = canonical_order(&[0, 1, 2, 3], &imports, &|k| names[k].to_string());
         assert_eq!(order, [2, 1, 3, 0]);
+    }
+
+    #[test]
+    fn of_hex_roundtrips_and_rejects_invalid_inputs() {
+        let h = *blake3::hash(b"wave3e-of-hex").as_bytes();
+        let lower = hex(&h);
+        let upper = lower.to_ascii_uppercase();
+        assert_eq!(of_hex(&lower).unwrap(), h);
+        assert_eq!(of_hex(&upper).unwrap(), h);
+        assert!(of_hex(&lower[..63]).is_err());
+        assert!(of_hex(&format!("{lower}0")).is_err());
+        let mut bad_char = lower.clone();
+        bad_char.replace_range(10..11, "g");
+        assert!(of_hex(&bad_char).is_err());
+        let mut bad_non_ascii = lower;
+        bad_non_ascii.replace_range(0..2, "é");
+        assert!(of_hex(&bad_non_ascii).is_err());
     }
 }
