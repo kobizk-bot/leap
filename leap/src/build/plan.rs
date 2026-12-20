@@ -4302,7 +4302,7 @@ mod tests {
             file: PathBuf::from("/tmp/Ws/Leaf.lean"),
             package: Some("ws".into()),
             module: false,
-            imports: vec![Import { module: "Dep.Native".into(), public: true, all: false, meta: false }],
+            imports: vec![Import { module: "Dep.Native".into(), import_all: false, is_exported: true, is_meta: false }],
             settings: raw(),
             precompile: false,
             warnings: Vec::new(),
