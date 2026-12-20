@@ -4,33 +4,12 @@ module
 public import LeapRefinement.Host.Twin.Bodies.L021_1
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
-public import LeapRefinement.Host.Twin.Same.L001_0
 public import LeapRefinement.Host.Twin.Same.L001_1
-public import LeapRefinement.Host.Twin.Same.L001_3
-public import LeapRefinement.Host.Twin.Same.L002_3
-public import LeapRefinement.Host.Twin.Same.L004_6
-public import LeapRefinement.Host.Twin.Same.L005_2
-public import LeapRefinement.Host.Twin.Same.L005_3
-public import LeapRefinement.Host.Twin.Same.L006_2
-public import LeapRefinement.Host.Twin.Same.L009_0
-public import LeapRefinement.Host.Twin.Same.L014_0
-public import LeapRefinement.Host.Twin.Same.L015_1
-public import LeapRefinement.Host.Twin.Same.L016_2
-public import LeapRefinement.Host.Twin.Same.L017_1
-public import LeapRefinement.Host.Twin.Same.L020_0
 public import LeapRefinement.Host.Twin.Same.L020_1
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-derive_same_for LeapRefinement.Host.Twin.Bodies.L021_1 Kernel.nbe.Engine.eval_term
-derive_same_for LeapRefinement.Host.Twin.Bodies.L021_1 Kernel.nbe.Engine.infer_term
-derive_same_for LeapRefinement.Host.Twin.Bodies.L021_1 Kernel.nbe.Engine.is_sort_zero
-derive_same_for LeapRefinement.Host.Twin.Bodies.L021_1 Kernel.nbe.Engine.level_of_sort
-derive_same_for LeapRefinement.Host.Twin.Bodies.L021_1 Kernel.nbe.Engine.read_back
-derive_same_for LeapRefinement.Host.Twin.Bodies.L021_1 Kernel.nbe.Engine.types_agree
-derive_same_for LeapRefinement.Host.Twin.Bodies.L021_1 Kernel.nbe.Engine.weak_head
-derive_same_for LeapRefinement.Host.Twin.Bodies.L021_1 Kernel.parse.Input.install
 derive_same_for LeapRefinement.Host.Twin.Bodies.L021_1 Kernel.parse.Input.mutual_definitions
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L021_1

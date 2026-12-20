@@ -127,44 +127,64 @@ noncomputable def pagesBytesBody (k : PageRecordKind) (p : storage.page_cache.Pa
           (Body.read (σ := Generated.signature) (.mutexUnlock (.residents k)) residents).bind
             fun (_ : Unit) => Body.lift (ok r1.bytes)
 
+def isPureDecodeLoop : PageRecordKind → Bool
+  | .PairU32ArcInstalled | .PairU32ArcStr | .PairU32U32 | .PairU32VecU32
+  | .VecU32 | .VecU64 | .OptionArcStr => true
+  | _ => false
+
 /-- Polymorphic template for `Twin.fineOp (.pagesGet k) (p, i)`. -/
 noncomputable def pagesGetBody (k : PageRecordKind)
     (p : storage.page_cache.Pages k.Elem) (i : Usize) : Body Generated.signature k.Elem :=
   (Body.lift (lift p.cache.deref)).bind fun c =>
-    (Body.lift (i / storage.page_cache.PAGE)).bind fun page =>
-      (Body.lift (page / storage.page_cache.SUPER_PAGES)).bind fun super_idx =>
-        (Body.lift (page % storage.page_cache.SUPER_PAGES)).bind fun sub_idx =>
-          (Body.lift (c.cache.index_usize super_idx)).bind fun ol =>
-            (Body.read (σ := Generated.signature) (.onceLockGetOrInit k .super) (ol, super_idx, c)).bind
-              fun (sub : OnceLockLevel.super.Value k) =>
-              (Body.lift (sub.index_usize sub_idx)).bind fun ol1 =>
-                (Body.read (σ := Generated.signature) (.onceLockGetOrInit k .page) (ol1, c, page)).bind
-                  fun (values : OnceLockLevel.page.Value k) =>
-                  Body.lift do
-                    let i1 ← i % storage.page_cache.PAGE
-                    values.index_usize i1
+    (Body.lift k.record.PAGE).bind fun i1 =>
+      (Body.lift (i / i1)).bind fun page =>
+        (Body.lift (page / storage.page_cache.SUPER_PAGES)).bind fun super_idx =>
+          (Body.lift (page % storage.page_cache.SUPER_PAGES)).bind fun sub_idx =>
+            (Body.lift (c.cache.index_usize super_idx)).bind fun ol =>
+              (Body.read (σ := Generated.signature) (.onceLockGetOrInit k .super) (ol, super_idx, c)).bind
+                fun (sub : OnceLockLevel.super.Value k) =>
+                (Body.lift (sub.index_usize sub_idx)).bind fun ol1 =>
+                  (Body.read (σ := Generated.signature) (.onceLockGetOrInit k .page) (ol1, c, page)).bind
+                    fun (values : OnceLockLevel.page.Value k) =>
+                    if isPureDecodeLoop k then
+                      Body.lift do
+                        let i2 ← k.record.PAGE
+                        let i3 ← i % i2
+                        values.index_usize i3
+                    else
+                      (Body.lift k.record.PAGE).bind fun i2 =>
+                        Body.lift do
+                          let i3 ← i % i2
+                          values.index_usize i3
 
-/-- Polymorphic template for `Cache::new` shared by `pagesNew` and `pagesRenewed`. -/
+/-- Polymorphic template for `Cache::new_empty` shared by `pagesNew` and `pagesRenewed`. -/
+noncomputable def cacheNewEmptyBody (k : PageRecordKind)
+    (img : alloc.sync.Arc flat.Image) (len num_pages : Usize) :
+    Body Generated.signature (storage.page_cache.Cache k.Elem) :=
+  (Body.lift (core.num.Usize.div_ceil num_pages storage.page_cache.SUPER_PAGES)).bind fun num_super =>
+    (Body.lift (alloc.collections.vec_deque.VecDequeTGlobal.new (Usize × Usize))).bind fun vd =>
+      (Body.lift (alloc.collections.vec_deque.VecDequeTGlobal.new (Usize × Usize))).bind fun vd1 =>
+        (Body.lift (std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+          Usize (Slice k.Elem) rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault)).bind fun hm =>
+          (Body.read (σ := Generated.signature) (.mutexNew (.residents k))
+            { bytes := 0#usize, active := vd, probation := vd1,
+              probation_bytes := 0#usize, parked := hm }).bind
+            fun (m : std.sync.poison.mutex.Mutex (storage.page_cache.Residents k.Elem)) =>
+            (Body.lift (ok (core.iter.adapters.map.Map.mk
+              (core.ops.range.Range.mk 0#usize num_super) ()))).bind fun m1 =>
+              ((Body.lift (ok m1)).bind fun it =>
+                (Body.mutual (onceLockVecLoopM k .super) ()
+                  (it, alloc.vec.Vec.new (std.sync.once_lock.OnceLock (OnceLockLevel.super.Value k)))).bind
+                  fun v => Body.lift (ok v.slice)).bind fun s =>
+                Body.lift (ok (storage.page_cache.Cache.mk m img len num_pages s))
+
+/-- Polymorphic template for `Cache::new`. -/
 noncomputable def cacheNewBody (k : PageRecordKind)
     (img : alloc.sync.Arc flat.Image) (len : Usize) :
     Body Generated.signature (storage.page_cache.Cache k.Elem) :=
-  (Body.lift (core.num.Usize.div_ceil len storage.page_cache.PAGE)).bind fun num_pages =>
-    (Body.lift (core.num.Usize.div_ceil num_pages storage.page_cache.SUPER_PAGES)).bind fun num_super =>
-      (Body.lift (alloc.collections.vec_deque.VecDequeTGlobal.new (Usize × Usize))).bind fun vd =>
-        (Body.lift (alloc.collections.vec_deque.VecDequeTGlobal.new (Usize × Usize))).bind fun vd1 =>
-          (Body.lift (std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-            Usize (Slice k.Elem) rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault)).bind fun hm =>
-            (Body.read (σ := Generated.signature) (.mutexNew (.residents k))
-              { bytes := 0#usize, active := vd, probation := vd1,
-                probation_bytes := 0#usize, parked := hm }).bind
-              fun (m : std.sync.poison.mutex.Mutex (storage.page_cache.Residents k.Elem)) =>
-              (Body.lift (ok (core.iter.adapters.map.Map.mk
-                (core.ops.range.Range.mk 0#usize num_super) ()))).bind fun m1 =>
-                ((Body.lift (ok m1)).bind fun it =>
-                  (Body.mutual (onceLockVecLoopM k .super) ()
-                    (it, alloc.vec.Vec.new (std.sync.once_lock.OnceLock (OnceLockLevel.super.Value k)))).bind
-                    fun v => Body.lift (ok v.slice)).bind fun s =>
-                  Body.lift (ok (storage.page_cache.Cache.mk m img len num_pages s))
+  (Body.lift k.record.PAGE).bind fun i =>
+    (Body.lift (core.num.Usize.div_ceil len i)).bind fun num_pages =>
+      cacheNewEmptyBody k img len num_pages
 
 /-- Polymorphic template for `Twin.fineOp (.pagesNew k) (img, len)`. -/
 noncomputable def pagesNewBody (k : PageRecordKind)
@@ -182,10 +202,11 @@ noncomputable def pagesRenewedBody (k : PageRecordKind)
   (Body.lift (lift p.cache.deref)).bind fun c =>
     (Body.lift (lift c.image.clone)).bind fun a =>
       (Body.lift (lift p.cache.deref)).bind fun c1 =>
-        (cacheNewBody k a c1.len).bind fun c2 =>
-          Body.lift do
-            let a1 ← lift (alloc.sync.Arc.new c2)
-            ok { cache := a1 }
+        (Body.lift (lift p.cache.deref)).bind fun c2 =>
+          (cacheNewEmptyBody k a c1.len c2.num_pages).bind fun c3 =>
+            Body.lift do
+              let a1 ← lift (alloc.sync.Arc.new c3)
+              ok { cache := a1 }
 
 /-- Polymorphic template for `take_slot` inside `pagesTrim`. -/
 noncomputable def takeSlotBody (k : PageRecordKind)
@@ -344,12 +365,6 @@ noncomputable def decodePageLoopM (k : PageRecordKind) :
             (MBody.lift (p.2.2.push t)).bind fun values1 =>
               MBody.call () (a.2, p.2.1, values1)
 
-/-- Whether `derive_host_bodies` kept `Cache.decode_page_loop` as a pure `Body.lift` for `k`. -/
-def isPureDecodeLoop : PageRecordKind → Bool
-  | .PairU32ArcInstalled | .PairU32ArcStr | .PairU32U32 | .PairU32VecU32
-  | .VecU32 | .VecU64 | .OptionArcStr => true
-  | _ => false
-
 /-- Polymorphic template for `onceLockInitCode k .page f`. -/
 noncomputable def onceLockInitPageBody (k : PageRecordKind)
     (f : OnceLockLevel.page.Closure k) : Body Generated.signature (OnceLockLevel.page.Value k) :=
@@ -371,18 +386,20 @@ noncomputable def onceLockInitPageBody (k : PageRecordKind)
             (a.2 (storage.page_cache.Residents.mk a.1.bytes a.1.active a.1.probation
               a.1.probation_bytes a_1.2))).bind fun (_ : Unit) =>
             Option.casesOn a_1.1
-              ((Body.lift (lift (f.2.wrapping_mul storage.page_cache.PAGE))).bind fun start =>
-                (Body.lift (lift (start.wrapping_add storage.page_cache.PAGE))).bind fun i =>
-                  (Body.lift (lift (core.cmp.impls.OrdUsize.min i f.1.len))).bind fun endPos =>
-                    (Body.lift (lift (endPos.wrapping_sub start))).bind fun i1 =>
-                      ((if isPureDecodeLoop k then
-                          Body.lift (storage.page_cache.Cache.decode_page_loop k.record
-                            (core.ops.range.Range.mk start endPos) f.1
-                            (alloc.vec.Vec.with_capacity k.Elem i1))
-                        else
-                          Body.mutual (decodePageLoopM k) ()
-                            (core.ops.range.Range.mk start endPos, f.1,
-                              alloc.vec.Vec.with_capacity k.Elem i1))).bind fun values1 =>
+              ((Body.lift k.record.PAGE).bind fun i =>
+                (Body.lift (lift (f.2.wrapping_mul i))).bind fun start =>
+                  (Body.lift k.record.PAGE).bind fun i1 =>
+                    (Body.lift (lift (start.wrapping_add i1))).bind fun i2 =>
+                      (Body.lift (lift (core.cmp.impls.OrdUsize.min i2 f.1.len))).bind fun endPos =>
+                        (Body.lift (lift (endPos.wrapping_sub start))).bind fun i3 =>
+                          ((if isPureDecodeLoop k then
+                              Body.lift (storage.page_cache.Cache.decode_page_loop k.record
+                                (core.ops.range.Range.mk start endPos) f.1
+                                (alloc.vec.Vec.with_capacity k.Elem i3))
+                            else
+                              Body.mutual (decodePageLoopM k) ()
+                                (core.ops.range.Range.mk start endPos, f.1,
+                                  alloc.vec.Vec.with_capacity k.Elem i3))).bind fun values1 =>
                         (Body.lift (alloc.vec.Vec.into_boxed_slice alloc.alloc.Global values1)).bind
                           fun values2 =>
                           (Body.read (σ := Generated.signature) (.decodedBytes k) values2).bind
@@ -477,17 +494,24 @@ private theorem onceLockVecLoopM_readsWithin (k : PageRecordKind) (lv : OnceLock
     | none => exact .lift _
     | some _ => exact .bind (.lift _) fun _ => .call () _
 
+private theorem cacheNewEmptyBody_readsWithin (k : PageRecordKind)
+    (img : alloc.sync.Arc flat.Image) (len num_pages : Usize) :
+    (cacheNewEmptyBody k img len num_pages).ReadsWithin
+      (fun (s : Generated.Site) => s = .mutexNew (.residents k) ∨ s = .onceLockNew k .super) := by
+  unfold cacheNewEmptyBody
+  refine .bind (.lift _) fun _ => .bind (.lift _) fun _ => .bind (.lift _) fun _ =>
+    .bind (.lift _) fun _ => .bind (.read (Or.inl rfl) _) fun _ =>
+    .bind (.lift _) fun _ => .bind (.bind (.lift _) fun _ => .bind (.block ?_ () _) fun _ => .lift _) fun _ =>
+    .lift _
+  intro u p; cases u
+  exact (onceLockVecLoopM_readsWithin k .super p).mono (fun _ hs => Or.inr hs)
+
 private theorem cacheNewBody_readsWithin (k : PageRecordKind)
     (img : alloc.sync.Arc flat.Image) (len : Usize) :
     (cacheNewBody k img len).ReadsWithin
       (fun (s : Generated.Site) => s = .mutexNew (.residents k) ∨ s = .onceLockNew k .super) := by
   unfold cacheNewBody
-  refine .bind (.lift _) fun _ => .bind (.lift _) fun _ => .bind (.lift _) fun _ =>
-    .bind (.lift _) fun _ => .bind (.lift _) fun _ => .bind (.read (Or.inl rfl) _) fun _ =>
-    .bind (.lift _) fun _ => .bind (.bind (.lift _) fun _ => .bind (.block ?_ () _) fun _ => .lift _) fun _ =>
-    .lift _
-  intro u p; cases u
-  exact (onceLockVecLoopM_readsWithin k .super p).mono (fun _ hs => Or.inr hs)
+  exact .bind (.lift _) fun _ => .bind (.lift _) fun _ => cacheNewEmptyBody_readsWithin k img len _
 
 private theorem takeSlotBody_readsWithin (k : PageRecordKind) (cache) (page : Usize) :
     (takeSlotBody k cache page).ReadsWithin
@@ -550,8 +574,12 @@ theorem pagesGetBody_readsWithin (k : PageRecordKind) (p i) :
     (pagesGetBody k p i).ReadsWithin
       (fun (s : Generated.Site) => s = .onceLockGetOrInit k .super ∨ s = .onceLockGetOrInit k .page) :=
   .bind (.lift _) fun _ => .bind (.lift _) fun _ => .bind (.lift _) fun _ =>
-    .bind (.lift _) fun _ => .bind (.lift _) fun _ => .bind (.read (Or.inl rfl) _) fun _ =>
-    .bind (.lift _) fun _ => .bind (.read (Or.inr rfl) _) fun _ => .lift _
+    .bind (.lift _) fun _ => .bind (.lift _) fun _ => .bind (.lift _) fun _ =>
+    .bind (.read (Or.inl rfl) _) fun _ =>
+    .bind (.lift _) fun _ => .bind (.read (Or.inr rfl) _) fun _ => by
+      split
+      · exact .lift _
+      · exact .bind (.lift _) fun _ => .lift _
 
 theorem pagesNewBody_readsWithin (k : PageRecordKind) (img len) :
     (pagesNewBody k img len).ReadsWithin
@@ -562,7 +590,7 @@ theorem pagesRenewedBody_readsWithin (k : PageRecordKind) (p) :
     (pagesRenewedBody k p).ReadsWithin
       (fun (s : Generated.Site) => s = .mutexNew (.residents k) ∨ s = .onceLockNew k .super) :=
   .bind (.lift _) fun _ => .bind (.lift _) fun _ => .bind (.lift _) fun _ =>
-    .bind (cacheNewBody_readsWithin k _ _) fun _ => .lift _
+    .bind (.lift _) fun _ => .bind (cacheNewEmptyBody_readsWithin k _ _ _) fun _ => .lift _
 
 theorem pagesTrimBody_readsWithin (k : PageRecordKind) (p lim) :
     (pagesTrimBody k p lim).ReadsWithin
@@ -604,8 +632,9 @@ theorem onceLockInitPage_readsOnly (k : PageRecordKind) (f : OnceLockLevel.page.
   | some _ => exact .lift _
   | none =>
     refine .bind (.lift _) fun _ => .bind (.lift _) fun _ => .bind (.lift _) fun _ =>
-      .bind (.lift _) fun _ => .bind ?_ fun _ => .bind (.lift _) fun _ =>
-      .bind (.read (Or.inr (Or.inr rfl)) _) fun _ => .bind (.read (Or.inl rfl) _) fun _ =>
+      .bind (.lift _) fun _ => .bind (.lift _) fun _ => .bind (.lift _) fun _ => .bind ?_ fun _ =>
+      .bind (.lift _) fun _ => .bind (.read (Or.inr (Or.inr rfl)) _) fun _ =>
+      .bind (.read (Or.inl rfl) _) fun _ =>
       .bind (.lift _) fun _ => .bind (.lift _) fun _ => .bind (.lift _) fun _ =>
       .bind (.lift _) fun _ => .bind (.lift _) fun _ => .bind (.read (Or.inr (Or.inl rfl)) _) fun _ =>
       .lift _
@@ -1150,8 +1179,31 @@ theorem eval_of_eq {σ : Signature} {α : Type} {b₁ b₂ : Body σ α} (hb : b
   subst hb
   exact hev
 
-private lemma page_val_eq_64 : storage.page_cache.PAGE.val = 64 := by
-  simp [storage.page_cache.PAGE]
+private lemma kind_page_spec (k : PageRecordKind) :
+    ∃ p : Usize, k.record.PAGE = ok p ∧ p.val = k.pageLen ∧ p.val ≠ 0 := by
+  cases k <;>
+    exact ⟨_, rfl, rfl, by
+      try rw [ArrayU322.Insts.Leap_kernelStoragePageRecord.PAGE]
+      try rw [PairArcStrU32.Insts.Leap_kernelStoragePageRecord.PAGE]
+      try rw [PairNameKeyU32.Insts.Leap_kernelStoragePageRecord.PAGE]
+      try rw [PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord.PAGE]
+      try rw [PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord.PAGE]
+      try rw [PairU32ArcStr.Insts.Leap_kernelStoragePageRecord.PAGE]
+      try rw [PairU32U32.Insts.Leap_kernelStoragePageRecord.PAGE]
+      try rw [PairU32VecU32.Insts.Leap_kernelStoragePageRecord.PAGE]
+      try rw [PairUnivU32.Insts.Leap_kernelStoragePageRecord.PAGE]
+      try rw [U32.Insts.Leap_kernelStoragePageRecord.PAGE]
+      try rw [U64.Insts.Leap_kernelStoragePageRecord.PAGE]
+      try rw [alloc.sync.ArcBigUint.Insts.Leap_kernelStoragePageRecord.PAGE]
+      try rw [alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord.PAGE]
+      try rw [alloc.sync.ArcString.Insts.Leap_kernelStoragePageRecord.PAGE]
+      try rw [alloc.vec.VecU32.Insts.Leap_kernelStoragePageRecord.PAGE]
+      try rw [alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord.PAGE]
+      try rw [core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord.PAGE]
+      try rw [env.NameKey.Insts.Leap_kernelStoragePageRecord.PAGE]
+      try rw [level_ast.Univ.Insts.Leap_kernelStoragePageRecord.PAGE]
+      try rw [scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord.PAGE]
+      decide⟩
 
 private lemma super_pages_val_eq_64 : storage.page_cache.SUPER_PAGES.val = 64 := by
   simp [storage.page_cache.SUPER_PAGES]
@@ -1470,15 +1522,14 @@ theorem onceLockVecLoop_eval (k : PageRecordKind) (lv : OnceLockLevel)
 
 /-! #### `cacheNewBody`, `pagesNew`, `pagesRenewed`, and `onceLockInitSuper` -/
 
-theorem cacheNewBody_stepsTo_mutexNew (k : PageRecordKind)
-    {img : alloc.sync.Arc flat.Image} {len : Usize}
-    {q mid : Cursor Generated.signature} {fr : (cacheNewBody k img len).Frame}
+theorem cacheNewEmptyBody_stepsTo_mutexNew (k : PageRecordKind)
+    {img : alloc.sync.Arc flat.Image} {len num_pages : Usize}
+    {q mid : Cursor Generated.signature} {fr : (cacheNewEmptyBody k img len num_pages).Frame}
     {arg : Generated.Arg (.mutexNew (.residents k))} {res}
-    (h : StepsTo (cacheNewBody k img len).step (cacheNewBody k img len).entry q fr mid)
-    (hr : (cacheNewBody k img len).next fr = .read (.mutexNew (.residents k)) arg res) :
+    (h : StepsTo (cacheNewEmptyBody k img len num_pages).step (cacheNewEmptyBody k img len num_pages).entry q fr mid)
+    (hr : (cacheNewEmptyBody k img len num_pages).next fr = .read (.mutexNew (.residents k)) arg res) :
     ResidentsParkedOK k img arg := by
-  unfold cacheNewBody at h hr
-  obtain ⟨_, _, _, _, rfl, h, hr⟩ := StepsTo.of_bind_lift_read h hr
+  unfold cacheNewEmptyBody at h hr
   obtain ⟨_, _, _, _, rfl, h, hr⟩ := StepsTo.of_bind_lift_read h hr
   obtain ⟨vd, _, _, _, rfl, h, hr⟩ := StepsTo.of_bind_lift_read h hr
   obtain ⟨vd1, _, _, _, rfl, h, hr⟩ := StepsTo.of_bind_lift_read h hr
@@ -1496,17 +1547,28 @@ theorem cacheNewBody_stepsTo_mutexNew (k : PageRecordKind)
             fun _ => .lift _) fun _ => .lift _) hr2
     cases hs
 
-theorem cacheNewBody_eval (k : PageRecordKind)
-    {tags : PageTags} {img : alloc.sync.Arc flat.Image} {len : Usize}
+theorem cacheNewBody_stepsTo_mutexNew (k : PageRecordKind)
+    {img : alloc.sync.Arc flat.Image} {len : Usize}
+    {q mid : Cursor Generated.signature} {fr : (cacheNewBody k img len).Frame}
+    {arg : Generated.Arg (.mutexNew (.residents k))} {res}
+    (h : StepsTo (cacheNewBody k img len).step (cacheNewBody k img len).entry q fr mid)
+    (hr : (cacheNewBody k img len).next fr = .read (.mutexNew (.residents k)) arg res) :
+    ResidentsParkedOK k img arg := by
+  unfold cacheNewBody at h hr
+  obtain ⟨_, _, _, _, rfl, h, hr⟩ := StepsTo.of_bind_lift_read h hr
+  obtain ⟨_, _, _, _, rfl, h, hr⟩ := StepsTo.of_bind_lift_read h hr
+  exact cacheNewEmptyBody_stepsTo_mutexNew k h hr
+
+theorem cacheNewEmptyBody_eval (k : PageRecordKind)
+    {tags : PageTags} {img : alloc.sync.Arc flat.Image} {len num_pages : Usize}
     {q : Cursor Generated.signature} {c : storage.page_cache.Cache k.Elem}
-    (hev : (cacheNewBody k img len).eval (cacheNewBody k img len).entry q = ok (c, []))
+    (hev : (cacheNewEmptyBody k img len num_pages).eval (cacheNewEmptyBody k img len num_pages).entry q = ok (c, []))
     (hres : ∀ arg m t suf, q = ⟨.mutexNew (.residents k), arg, m, t⟩ :: suf →
       tags.resTag m.cell = some (k, img))
     (hsup : ∀ pre₁ ol t suf, q = pre₁ ++ ⟨.onceLockNew k .super, (), ol, t⟩ :: suf →
       tags.superTag ol.cell = some (k, img, countOnceLockNew k .super pre₁)) :
     c.image = img ∧ CacheTagged tags c := by
-  unfold cacheNewBody at hev
-  obtain ⟨num_pages, _, hev⟩ := gbind_lift_ok hev
+  unfold cacheNewEmptyBody at hev
   obtain ⟨num_super, _, hev⟩ := gbind_lift_ok hev
   obtain ⟨vd, _, hev⟩ := gbind_lift_ok hev
   obtain ⟨vd1, _, hev⟩ := gbind_lift_ok hev
@@ -1534,6 +1596,20 @@ theorem cacheNewBody_eval (k : PageRecordKind)
       have hst := hsup _ ol t suf hfull
       simpa [countOnceLockNew, isOnceLockNewSite] using hst)
   exact ⟨rfl, ⟨k, hm_tag⟩, fun j hj => ⟨k, hvec j hj⟩⟩
+
+theorem cacheNewBody_eval (k : PageRecordKind)
+    {tags : PageTags} {img : alloc.sync.Arc flat.Image} {len : Usize}
+    {q : Cursor Generated.signature} {c : storage.page_cache.Cache k.Elem}
+    (hev : (cacheNewBody k img len).eval (cacheNewBody k img len).entry q = ok (c, []))
+    (hres : ∀ arg m t suf, q = ⟨.mutexNew (.residents k), arg, m, t⟩ :: suf →
+      tags.resTag m.cell = some (k, img))
+    (hsup : ∀ pre₁ ol t suf, q = pre₁ ++ ⟨.onceLockNew k .super, (), ol, t⟩ :: suf →
+      tags.superTag ol.cell = some (k, img, countOnceLockNew k .super pre₁)) :
+    c.image = img ∧ CacheTagged tags c := by
+  unfold cacheNewBody at hev
+  obtain ⟨_, _, hev⟩ := gbind_lift_ok hev
+  obtain ⟨_, _, hev⟩ := gbind_lift_ok hev
+  exact cacheNewEmptyBody_eval k hev hres hsup
 
 theorem pagesNew_stepsTo_mutexNew (k : PageRecordKind)
     {img : alloc.sync.Arc flat.Image} {len : Usize}
@@ -1587,20 +1663,22 @@ theorem pagesRenewed_stepsTo_mutexNew (k : PageRecordKind)
   obtain ⟨c, _, _, hc, rfl, h1, hr1⟩ := StepsTo.of_bind_lift_read h0 hr0
   obtain ⟨a, _, _, ha, rfl, h2, hr2⟩ := StepsTo.of_bind_lift_read h1 hr1
   obtain ⟨c1, _, _, hc1, rfl, h3, hr3⟩ := StepsTo.of_bind_lift_read h2 hr2
-  simp only [lift, alloc.sync.Arc.deref, alloc.sync.Arc.clone] at hc ha hc1
+  obtain ⟨c2, _, _, hc2, rfl, h4, hr4⟩ := StepsTo.of_bind_lift_read h3 hr3
+  simp only [lift, alloc.sync.Arc.deref, alloc.sync.Arc.clone] at hc ha hc1 hc2
   have hc_eq : p.cache = c := Result.ok_injective hc
   have ha_eq : c.image = a := Result.ok_injective ha
   have hc1_eq : p.cache = c1 := Result.ok_injective hc1
-  subst hc_eq; subst ha_eq; subst hc1_eq
-  rcases StepsTo.of_bind h3 with ⟨bf, rfl, h4⟩ | ⟨c2, q1, gf, rfl, _, h4⟩
-  · simp only [Body.bind] at hr3
-    cases hcn : (cacheNewBody k p.cache.image p.cache.len).next bf with
+  have hc2_eq : p.cache = c2 := Result.ok_injective hc2
+  subst hc_eq; subst ha_eq; subst hc1_eq; subst hc2_eq
+  rcases StepsTo.of_bind h4 with ⟨bf, rfl, h5⟩ | ⟨c3, q1, gf, rfl, _, h5⟩
+  · simp only [Body.bind] at hr4
+    cases hcn : (cacheNewEmptyBody k p.cache.image p.cache.len p.cache.num_pages).next bf with
     | read k' a' r' =>
-      rw [hcn] at hr3; simp only [Next.translate] at hr3; cases hr3
-      exact cacheNewBody_stepsTo_mutexNew k h4 hcn
-    | _ => rw [hcn] at hr3; simp [Next.translate] at hr3
-  · obtain ⟨_, hr4⟩ := body_next_bind_inr_read hr3
-    exact (body_lift_next_read_false hr4).elim
+      rw [hcn] at hr4; simp only [Next.translate] at hr4; cases hr4
+      exact cacheNewEmptyBody_stepsTo_mutexNew k h5 hcn
+    | _ => rw [hcn] at hr4; simp [Next.translate] at hr4
+  · obtain ⟨_, hr5⟩ := body_next_bind_inr_read hr4
+    exact (body_lift_next_read_false hr5).elim
 
 theorem pagesRenewed_eval (k : PageRecordKind)
     {tags : PageTags} {p : storage.page_cache.Pages k.Elem}
@@ -1617,14 +1695,16 @@ theorem pagesRenewed_eval (k : PageRecordKind)
   obtain ⟨c, hc, hev⟩ := gbind_lift_ok hev
   obtain ⟨a, ha, hev⟩ := gbind_lift_ok hev
   obtain ⟨c1, hc1, hev⟩ := gbind_lift_ok hev
-  simp only [lift, alloc.sync.Arc.deref, alloc.sync.Arc.clone] at hc ha hc1
-  cases Result.ok_injective hc; cases Result.ok_injective ha; cases Result.ok_injective hc1
-  obtain ⟨c2, q1, hc_ev, hr_ev⟩ := gbind_ok hev
+  obtain ⟨c2, hc2, hev⟩ := gbind_lift_ok hev
+  simp only [lift, alloc.sync.Arc.deref, alloc.sync.Arc.clone] at hc ha hc1 hc2
+  cases Result.ok_injective hc; cases Result.ok_injective ha
+  cases Result.ok_injective hc1; cases Result.ok_injective hc2
+  obtain ⟨c3, q1, hc_ev, hr_ev⟩ := gbind_ok hev
   obtain ⟨hr_ok, hq1⟩ := glift_ok hr_ev
   subst hq1
   simp only [lift, alloc.sync.Arc.new, bind_ok] at hr_ok
   cases Result.ok_injective hr_ok
-  exact (cacheNewBody_eval k hc_ev hres hsup).2
+  exact (cacheNewEmptyBody_eval k hc_ev hres hsup).2
 
 theorem onceLockInitSuper_eval (k : PageRecordKind)
     {tags : PageTags} {si : Usize} {c : storage.page_cache.Cache k.Elem}
@@ -1692,6 +1772,51 @@ theorem pagesBytes_stepsTo_unlock (k : PageRecordKind)
       exact (result_fail_ne_ok hunw).elim
   · exact (body_lift_next_read_false hr2).elim
 
+private theorem pagesGet_tail_next_read_false (b : Bool) (k : PageRecordKind)
+    (values : OnceLockLevel.page.Value k) (i : Usize)
+    {q mid : Cursor Generated.signature}
+    {fr : (if b then Body.lift (do let i2 ← k.record.PAGE; let i3 ← i % i2; values.index_usize i3)
+      else (Body.lift k.record.PAGE).bind fun i2 =>
+        Body.lift (do let i3 ← i % i2; values.index_usize i3)).Frame}
+    {s : Generated.Site} {a : Generated.signature.Arg s} {res}
+    (h : StepsTo (if b then Body.lift (do let i2 ← k.record.PAGE; let i3 ← i % i2; values.index_usize i3)
+      else (Body.lift k.record.PAGE).bind fun i2 =>
+        Body.lift (do let i3 ← i % i2; values.index_usize i3)).step
+      (if b then Body.lift (do let i2 ← k.record.PAGE; let i3 ← i % i2; values.index_usize i3)
+      else (Body.lift k.record.PAGE).bind fun i2 =>
+        Body.lift (do let i3 ← i % i2; values.index_usize i3)).entry q fr mid)
+    (hr : (if b then Body.lift (do let i2 ← k.record.PAGE; let i3 ← i % i2; values.index_usize i3)
+      else (Body.lift k.record.PAGE).bind fun i2 =>
+        Body.lift (do let i3 ← i % i2; values.index_usize i3)).next fr = .read s a res) : False := by
+  cases b with
+  | true => exact body_lift_next_read_false hr
+  | false =>
+    obtain ⟨_, _, _, _, rfl, _, hr'⟩ := StepsTo.of_bind_lift_read h hr
+    exact body_lift_next_read_false hr'
+
+private theorem pagesGet_tail_eval (b : Bool) (k : PageRecordKind)
+    (values : OnceLockLevel.page.Value k) (i : Usize)
+    {q : Cursor Generated.signature} {reply : k.Elem}
+    (hev : (if b then Body.lift (do let i2 ← k.record.PAGE; let i3 ← i % i2; values.index_usize i3)
+      else (Body.lift k.record.PAGE).bind fun i2 =>
+        Body.lift (do let i3 ← i % i2; values.index_usize i3)).eval
+      (if b then Body.lift (do let i2 ← k.record.PAGE; let i3 ← i % i2; values.index_usize i3)
+      else (Body.lift k.record.PAGE).bind fun i2 =>
+        Body.lift (do let i3 ← i % i2; values.index_usize i3)).entry q = ok (reply, [])) :
+    ∃ pgLen2, k.record.PAGE = ok pgLen2 ∧ ∃ rem, i % pgLen2 = ok rem ∧
+      Slice.index_usize values rem = ok reply ∧ q = [] := by
+  cases b with
+  | true =>
+    obtain ⟨hfin, hq⟩ := glift_ok hev
+    obtain ⟨pgLen2, hpgLen2, hfin⟩ := bind_eq_ok hfin
+    obtain ⟨rem, hrem, hidx⟩ := bind_eq_ok hfin
+    exact ⟨pgLen2, hpgLen2, rem, hrem, hidx, hq.symm⟩
+  | false =>
+    obtain ⟨pgLen2, hpgLen2, hev⟩ := gbind_lift_ok hev
+    obtain ⟨hfin, hq⟩ := glift_ok hev
+    obtain ⟨rem, hrem, hidx⟩ := bind_eq_ok hfin
+    exact ⟨pgLen2, hpgLen2, rem, hrem, hidx, hq.symm⟩
+
 theorem pagesGet_stepsTo_super (k : PageRecordKind)
     {p : storage.page_cache.Pages k.Elem} {i : Usize}
     {q mid : Cursor Generated.signature} {fr : (Twin.fineOp (.pagesGet k) (p, i)).Frame}
@@ -1707,6 +1832,7 @@ theorem pagesGet_stepsTo_super (k : PageRecordKind)
   obtain ⟨c0, _, _, hc0, rfl, h, hr⟩ := StepsTo.of_bind_lift_read h hr
   simp only [lift, alloc.sync.Arc.deref] at hc0
   cases Result.ok_injective hc0
+  obtain ⟨_, _, _, _, rfl, h, hr⟩ := StepsTo.of_bind_lift_read h hr
   obtain ⟨page, _, _, _, rfl, h, hr⟩ := StepsTo.of_bind_lift_read h hr
   obtain ⟨super_idx, _, _, _, rfl, h, hr⟩ := StepsTo.of_bind_lift_read h hr
   obtain ⟨sub_idx, _, _, _, rfl, h, hr⟩ := StepsTo.of_bind_lift_read h hr
@@ -1718,7 +1844,7 @@ theorem pagesGet_stepsTo_super (k : PageRecordKind)
   · obtain ⟨ol1, _, _, _, rfl, h, hr⟩ := StepsTo.of_bind_lift_read h hr
     obtain ⟨_, _, _, gf, _, -, rfl, h2, hr2⟩ :=
       StepsTo.of_bind_read_ne (by intro hc; cases hc) h hr
-    exact (body_lift_next_read_false hr2).elim
+    exact (pagesGet_tail_next_read_false (isPureDecodeLoop k) k _ i h2 hr2).elim
 
 theorem pagesGet_stepsTo_page (k : PageRecordKind)
     {p : storage.page_cache.Pages k.Elem} {i : Usize}
@@ -1741,6 +1867,7 @@ theorem pagesGet_stepsTo_page (k : PageRecordKind)
   obtain ⟨c0, _, _, hc0, rfl, h, hr⟩ := StepsTo.of_bind_lift_read h hr
   simp only [lift, alloc.sync.Arc.deref] at hc0
   cases Result.ok_injective hc0
+  obtain ⟨_, _, _, _, rfl, h, hr⟩ := StepsTo.of_bind_lift_read h hr
   obtain ⟨pg0, _, _, _, rfl, h, hr⟩ := StepsTo.of_bind_lift_read h hr
   obtain ⟨super_idx, _, _, hdiv, rfl, h, hr⟩ := StepsTo.of_bind_lift_read h hr
   obtain ⟨sub_idx, _, _, hmod, rfl, h, hr⟩ := StepsTo.of_bind_lift_read h hr
@@ -1760,7 +1887,7 @@ theorem pagesGet_stepsTo_page (k : PageRecordKind)
     obtain ⟨h2, hg2⟩ := Leap.Refinement.Models.slice_index_val hol1
     exact ⟨rfl, ol0, super_idx, sub_idx, sub, t₁, hq1_mid ▸ hq, hqdiv_v, hrmod_v,
       ⟨h1, hg1.symm⟩, ⟨h2, hg2.symm⟩⟩
-  · exact (body_lift_next_read_false hr2).elim
+  · exact (pagesGet_tail_next_read_false (isPureDecodeLoop k) k _ i h2 hr2).elim
 
 theorem pagesGet_eval (k : PageRecordKind)
     {p : storage.page_cache.Pages k.Elem} {i : Usize}
@@ -1774,13 +1901,14 @@ theorem pagesGet_eval (k : PageRecordKind)
       (rem : Usize) (t₁ t₂ : Nat),
       q = [⟨.onceLockGetOrInit k .super, (ol, (si, p.cache)), sub, t₁⟩,
            ⟨.onceLockGetOrInit k .page, (ol1, (p.cache, page)), values, t₂⟩] ∧
-      page.val = i.val / 64 ∧ rem.val = i.val % 64 ∧
+      page.val = i.val / k.pageLen ∧ rem.val = i.val % k.pageLen ∧
       Slice.index_usize values rem = ok reply := by
   have hev := eval_of_eq (twin_fineOp_pagesGet_eq k p i) hev
   unfold pagesGetBody at hev
   obtain ⟨c0, hc0, hev⟩ := gbind_lift_ok hev
   simp only [lift, alloc.sync.Arc.deref] at hc0
   cases Result.ok_injective hc0
+  obtain ⟨pgLen, hpgLen, hev⟩ := gbind_lift_ok hev
   obtain ⟨page, hpg, hev⟩ := gbind_lift_ok hev
   obtain ⟨si, _, hev⟩ := gbind_lift_ok hev
   obtain ⟨sub_idx, _, hev⟩ := gbind_lift_ok hev
@@ -1790,15 +1918,18 @@ theorem pagesGet_eval (k : PageRecordKind)
   obtain ⟨ol1, _, hev⟩ := gbind_lift_ok hev
   obtain ⟨values, q2, hpage, hev⟩ := gbind_ok hev
   obtain ⟨t₂, hq1_eq⟩ := FinePages.gread_ok hpage
-  obtain ⟨hfin, hq2⟩ := glift_ok hev
+  obtain ⟨pgLen2, hpgLen2, rem, hrem, hidx, hq2⟩ :=
+    pagesGet_tail_eval (isPureDecodeLoop k) k values i hev
   subst hq2
-  obtain ⟨rem, hrem, hidx⟩ := bind_eq_ok hfin
-  have hpg_nz : storage.page_cache.PAGE.val ≠ 0 := by rw [page_val_eq_64]; decide
-  obtain ⟨qdiv, hqdiv, hqdiv_v⟩ := usize_div_val i storage.page_cache.PAGE hpg_nz
+  obtain ⟨pSpec, hpSpec, hpVal, hpNz⟩ := kind_page_spec k
+  rw [hpSpec] at hpgLen hpgLen2
+  cases Result.ok_injective hpgLen
+  cases Result.ok_injective hpgLen2
+  obtain ⟨qdiv, hqdiv, hqdiv_v⟩ := usize_div_val i pgLen hpNz
   rw [hqdiv] at hpg; cases Result.ok_injective hpg
-  obtain ⟨rmod, hrmod, hrmod_v⟩ := usize_mod_val i storage.page_cache.PAGE hpg_nz
+  obtain ⟨rmod, hrmod, hrmod_v⟩ := usize_mod_val i pgLen hpNz
   rw [hrmod] at hrem; cases Result.ok_injective hrem
-  rw [page_val_eq_64] at hqdiv_v hrmod_v
+  rw [hpVal] at hqdiv_v hrmod_v
   exact ⟨ol, si, sub, ol1, page, values, rem, t₁, t₂, by rw [hq_eq, hq1_eq], hqdiv_v, hrmod_v, hidx⟩
 
 
@@ -2096,9 +2227,10 @@ private theorem decodePageLoopM_eval (k : PageRecordKind) (c : storage.page_cach
       cases hdn8
 
 private theorem decodePageBranch_eval (k : PageRecordKind) (c : storage.page_cache.Cache k.Elem)
-    (page : Usize) {start endPos i1 : Usize} {q mid : Cursor Generated.signature}
+    (page : Usize) {pgLen start endPos i1 : Usize} {q mid : Cursor Generated.signature}
     {values1 : alloc.vec.Vec k.Elem}
-    (hstart : start = page.wrapping_mul storage.page_cache.PAGE)
+    (hpg : k.record.PAGE = ok pgLen)
+    (hstart : start = page.wrapping_mul pgLen)
     (hev : (if isPureDecodeLoop k then
               Body.lift (σ := Generated.signature) (storage.page_cache.Cache.decode_page_loop k.record
                 (core.ops.range.Range.mk start endPos) c (alloc.vec.Vec.with_capacity k.Elem i1))
@@ -2113,8 +2245,10 @@ private theorem decodePageBranch_eval (k : PageRecordKind) (c : storage.page_cac
                 (core.ops.range.Range.mk start endPos, c, alloc.vec.Vec.with_capacity k.Elem i1)).entry q =
           ok (values1, mid)) :
     q = mid ∧ DecodedPageOK k c.image page.val values1.slice := by
-  have hst_val : start.val = (page.val * 64) % UScalar.size UScalarTy.Usize := by
-    rw [hstart, usize_wrapping_mul_val, page_val_eq_64]
+  obtain ⟨pSpec, hpSpec, hpVal, _⟩ := kind_page_spec k
+  rw [hpSpec] at hpg; cases Result.ok_injective hpg
+  have hst_val : start.val = (page.val * k.pageLen) % UScalar.size UScalarTy.Usize := by
+    rw [hstart, usize_wrapping_mul_val, hpVal]
   have hwc_val : (alloc.vec.Vec.with_capacity k.Elem i1).val = [] := rfl
   have hacc0 : ∀ j x, (alloc.vec.Vec.with_capacity k.Elem i1).val[j]? = some x →
       ∃ i : Usize, i.val = start.val + j ∧ k.record.decode c.image i = ok x := by
@@ -2300,9 +2434,11 @@ theorem onceLockInitPage_stepsTo_unlock (k : PageRecordKind)
       | some val =>
         exact (body_lift_next_read_false hr5).elim
       | none =>
-        obtain ⟨start, _, _, hst, rfl, h6, hr6⟩ := StepsTo.of_bind_lift_read h5 hr5
+        obtain ⟨pgLen, _, _, hpgLen, rfl, h5a, hr5a⟩ := StepsTo.of_bind_lift_read h5 hr5
+        obtain ⟨start, _, _, hst, rfl, h6, hr6⟩ := StepsTo.of_bind_lift_read h5a hr5a
         cases Result.ok_injective hst
-        obtain ⟨i, _, _, _, rfl, h7, hr7⟩ := StepsTo.of_bind_lift_read h6 hr6
+        obtain ⟨_, _, _, _, rfl, h6a, hr6a⟩ := StepsTo.of_bind_lift_read h6 hr6
+        obtain ⟨i, _, _, _, rfl, h7, hr7⟩ := StepsTo.of_bind_lift_read h6a hr6a
         obtain ⟨endPos, _, _, _, rfl, h8, hr8⟩ := StepsTo.of_bind_lift_read h7 hr7
         obtain ⟨i1, _, _, _, rfl, h9, hr9⟩ := StepsTo.of_bind_lift_read h8 hr8
         rcases StepsTo.of_bind h9 with ⟨fl, rfl, hfl⟩ | ⟨values1, q3, f3, rfl, hev_l, h10⟩
@@ -2310,7 +2446,7 @@ theorem onceLockInitPage_stepsTo_unlock (k : PageRecordKind)
           exact (decodePageBranch_noRead k c _ endPos i1 hfl hrf).elim
         · obtain ⟨_, hr10⟩ := body_bind_inr_read hr9
           obtain ⟨values2, _, _, _, rfl, h11, hr11⟩ := StepsTo.of_bind_lift_read h10 hr10
-          have hq3_eq : q2 = q3 := (decodePageBranch_eval k c page rfl hev_l).1
+          have hq3_eq : q2 = q3 := (decodePageBranch_eval k c page hpgLen rfl hev_l).1
           have hsuf : q3 <:+ q := by
             rw [← hq3_eq, hq1, hq2]
             exact ⟨[_, _], rfl⟩
@@ -2350,13 +2486,15 @@ theorem onceLockInitPage_eval (k : PageRecordKind)
       cases Result.ok_injective hv
       exact (residentsParkedOK_remove hok₀ hrem).2 vals rfl
     | none =>
-      obtain ⟨start, hst, hev6⟩ := gbind_lift_ok hev5
+      obtain ⟨pgLen, hpgLen, hev5a⟩ := gbind_lift_ok hev5
+      obtain ⟨start, hst, hev6⟩ := gbind_lift_ok hev5a
       cases Result.ok_injective hst
-      obtain ⟨i, _, hev⟩ := gbind_lift_ok hev6
+      obtain ⟨_, _, hev6a⟩ := gbind_lift_ok hev6
+      obtain ⟨i, _, hev⟩ := gbind_lift_ok hev6a
       obtain ⟨endPos, _, hev⟩ := gbind_lift_ok hev
       obtain ⟨i1, _, hev⟩ := gbind_lift_ok hev
       obtain ⟨values1, q3, hdec_ev, hev⟩ := gbind_ok hev
-      have hdec := (decodePageBranch_eval k c page rfl hdec_ev).2
+      have hdec := (decodePageBranch_eval k c page hpgLen rfl hdec_ev).2
       obtain ⟨values2, hbox, hev⟩ := gbind_lift_ok hev
       simp only [alloc.vec.Vec.into_boxed_slice] at hbox
       cases Result.ok_injective hbox

@@ -288,7 +288,8 @@ theorem free_variable_store_ok {L : verified_arena.Arena level_ast.Univ}
       obtain ⟨p, hp, hpk, hpa⟩ := packed_of_free_cell he
       simp only [lift, bind_ok] at hsm
       obtain ⟨o1, ho1, hsm⟩ := bind_eq_ok hsm
-      have ho1' := (arenaCell_of_try_get ho1).symm
+      have ho1' : o1 = arenaCell s.packed (UScalar.cast .Usize e).val :=
+        Result.ok_injective (ho1.symm.trans (hok.terms.store.packed.try_packed_uncached_eq _))
       rw [cast_usize_val, hp] at ho1'
       subst ho1'
       obtain ⟨s1, hs1, hsm⟩ := bind_eq_ok hsm
@@ -305,7 +306,7 @@ theorem free_variable_store_ok {L : verified_arena.Arena level_ast.Univ}
       arenaLen_le_of_extends_wf hok.terms.store.packed hterms.store.packed hx.packed
     refine ⟨⟨hterms, ⟨?_, ?_⟩, hok.abstracts.mono hx habs, hok.substs.mono hx hsub,
       hok.blocks.mono hx hblk hval, hok.values.mono hx hval,
-      hok.hints.of_arenas_extend hx hlenLe hkh.1 hkh.2⟩, hx⟩
+      hok.hints.of_arenas_extend hok.terms.store hterms.store hx hlenLe hkh.1 hkh.2⟩, hx⟩
     · intro v idx hh
       rcases cache_insert_has hc hh with ⟨rfl, _, _, rfl⟩ | hold
       · exact hcellNew

@@ -1,7 +1,7 @@
 module
 
 public import LeapRefinement.Transfer.Twin.InductiveFront
--- Reuse the registered L000_6 declaration-map agreement in the container search.
+-- Reuse the registered declaration-map agreement in the container search.
 import LeapRefinement.Transfer.Twin.ArtifactEncode
 meta import LeapRefinement.Transfer.Derive
 meta import Layered.Check.Unwind
@@ -12,9 +12,18 @@ open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
 open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndStatement
 open Leap.Refinement.Terms
 
+-- Reads `decls` (guarded flat map) in shard `L000_4` used by `L007_1`.
+derive_transfer_source Leap.Host.Transfer.storage.Map.get_base_decls_L000_4_may_have_nested_src
+  from Leap.Host.Twin.Body.Kernel.storage.Map.get_base.i668714140.LeapRefinement.Host.Twin.Bodies.L000_4
+  with "0"
+
+derive_transfer_source Leap.Host.Transfer.storage.Map.get_decls_L000_4_may_have_nested_src
+  from Leap.Host.Twin.Body.Kernel.storage.Map.get.i1676951880.LeapRefinement.Host.Twin.Bodies.L000_4
+  with "0"
+
 -- Agreement checks the declarations reached by the fixed mention predicate.
 derive_transfer_source Leap.Host.Transfer.inductive.nested_container_hit_mentions_src
-  from Leap.Host.Twin.Body.Kernel.inductive.nested_container_hit.i2000994470.LeapRefinement.Host.Twin.Bodies.L006_1
+  from Leap.Host.Twin.Body.Kernel.inductive.nested_container_hit.i2000994470.LeapRefinement.Host.Twin.Bodies.L007_1
   with "0.0.0.0" "0.0.1.0" "1.0"
 
 -- Agreement follows both visits of the worklist search and the nested container lookup.

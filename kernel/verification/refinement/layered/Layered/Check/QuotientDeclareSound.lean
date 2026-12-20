@@ -260,10 +260,8 @@ private theorem checked_type_no_free {ck : check.Checker} {W : Layered.Nbe.World
   cases atPacked : arenaCell ck.en.t.scope.packed e.val with
   | none => simp [atPacked] at atCell
   | some p =>
-    have hp : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-        scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord ck.en.t.scope.packed
-        (UScalar.cast .Usize e) = .ok p :=
-      arena_index_of_cell (by rwa [cast_usize_val])
+    have hp : ck.en.t.scope.packed_uncached (UScalar.cast .Usize e) = .ok p :=
+      storeOK.terms.store.packed.packed_uncached_of_arenaCell (by rwa [cast_usize_val])
     let vw : nbe.View := ⟨ck.en.t, ck.en.s, ck.en.packed, ck.en.extra, ck.en.decl_meta, ck.en.env, ck.en.known⟩
     have readPacked : nbe.View.impl.packed vw e = .ok p := by
       unfold nbe.View.impl.packed scope_backend.Storage.packed_ref

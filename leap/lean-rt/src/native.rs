@@ -729,7 +729,13 @@ impl<H: Host> Rt<H> {
         match self.find_name(name) {
             Some(f) => {
                 let f = &self.fns[f as usize];
-                !f.host && matches!(f.kind, Kind::Ir)
+                if f.head.is_some() {
+                    !f.host && matches!(f.kind, Kind::Ir)
+                } else {
+                    // Placeholder registered before its IR declaration is added (e.g. `fun_id_of`):
+                    // matches the `None` branch once an `Fdecl` is installed.
+                    !f.host && matches!(f.kind, Kind::Ir | Kind::Missing)
+                }
             }
             // Not registered yet: as it would be once its declaration is added.
             None => {
@@ -1129,5 +1135,50 @@ mod tests {
                 assert_eq!(encoded_is(&bytes, candidate), eq(decoded.borrow(), candidate));
             }
         }
+    }
+
+    #[test]
+    fn runs_from_ir_agrees_across_unloaded_fun_id_placeholders() {
+        use crate::interp::{Host, Own, R, Rt};
+
+        struct DummyHost;
+        impl Host for DummyHost {
+            fn can_hold_local_handles(&self) -> bool { false }
+            fn ext_tag(_: &mut Rt<Self>, _: Ref<'_>) -> R<usize> { unreachable!() }
+            fn ext_proj<'a>(_: &mut Rt<Self>, _: Ref<'a>, _: usize) -> R<Ref<'a>> { unreachable!() }
+            fn ext_sproj(_: &mut Rt<Self>, _: Ref<'_>, _: usize, _: usize) -> R<u64> { unreachable!() }
+        }
+        fn dummy_prim(_rt: &mut Rt<DummyHost>, _args: &[u64]) -> R<u64> {
+            Ok(1)
+        }
+
+        let mut rt = Rt::new(DummyHost);
+        let plain = mk_str(Obj::<Name>::anonymous_impl(), "Test.plain");
+        let prim_name = mk_str(Obj::<Name>::anonymous_impl(), "Test.prim");
+        let host_name = mk_str(Obj::<Name>::anonymous_impl(), "Test.host");
+        rt.prim("Test.prim", dummy_prim, Own::Borrow);
+        rt.over("Test.host", dummy_prim, Own::Borrow);
+
+        // Before any `fun_id_of` placeholder is inserted (`find_name == None`).
+        assert!(rt.runs_from_ir(plain.borrow()));
+        assert!(!rt.runs_from_ir(prim_name.borrow()));
+        assert!(!rt.runs_from_ir(host_name.borrow()));
+
+        // After `fun_id_of` inserts `head = None` placeholders (`Kind::Missing` for `plain`).
+        let plain_id = rt.fun_id_of(plain.borrow());
+        let prim_id = rt.fun_id_of(prim_name.borrow());
+        let host_id = rt.fun_id_of(host_name.borrow());
+        assert!(rt.fns[plain_id as usize].head.is_none());
+        assert!(matches!(rt.fns[plain_id as usize].kind, Kind::Missing));
+        assert!(rt.runs_from_ir(plain.borrow()), "unloaded Kind::Missing placeholder must still run from IR");
+        assert!(!rt.runs_from_ir(prim_name.borrow()));
+        assert!(!rt.runs_from_ir(host_name.borrow()));
+
+        // An unloaded `Kind::Alias` placeholder (e.g. an exported extern) must not run from IR.
+        rt.export(plain_id, prim_id);
+        assert!(matches!(rt.fns[plain_id as usize].kind, Kind::Alias(_)));
+        assert!(!rt.runs_from_ir(plain.borrow()));
+        assert!(!rt.runs_from_ir(host_name.borrow()));
+        let _ = host_id;
     }
 }

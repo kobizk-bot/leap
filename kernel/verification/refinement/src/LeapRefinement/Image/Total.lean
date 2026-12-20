@@ -46,22 +46,22 @@ theorem decodeAll_get {α : Type} {decode : Nat → Option α} {n : Nat} {arr : 
   exact ⟨by simpa using hlen, fun i hi => by simpa using hget i hi⟩
 
 /-- Within a fully decoding sequence, a cell is its record and absent beyond it. -/
-theorem baseCell_of_decodeAll {α : Type} {decode : Nat → Option α} {n : Nat} {arr : Array α}
+theorem baseCell_of_decodeAll {α : Type} {pageLen : Nat} {decode : Nat → Option α} {n : Nat} {arr : Array α}
     (h : decodeAll decode n = some arr) (i : Nat) :
-    baseCell decode n i = match arr[i]? with
+    baseCell pageLen decode n i = match arr[i]? with
       | some v => .present v
       | none => .absent := by
   obtain ⟨hsize, hget⟩ := decodeAll_get h
   unfold baseCell pageGet
   by_cases hi : i < n
-  · have hall : ((List.range (min n (i / pageSize * pageSize + pageSize) - i / pageSize * pageSize)).all
-        fun k => (decode (i / pageSize * pageSize + k)).isSome) = true := by
+  · have hall : ((List.range (min n (i / pageLen * pageLen + pageLen) - i / pageLen * pageLen)).all
+        fun k => (decode (i / pageLen * pageLen + k)).isSome) = true := by
       rw [List.all_eq_true]
       intro k hk
       rw [List.mem_range] at hk
-      have hlt : i / pageSize * pageSize + k < n := by omega
+      have hlt : i / pageLen * pageLen + k < n := by omega
       rw [hget _ hlt]
-      simp [Array.getElem?_eq_getElem (by omega : i / pageSize * pageSize + k < arr.size)]
+      simp [Array.getElem?_eq_getElem (by omega : i / pageLen * pageLen + k < arr.size)]
     rw [ite_eq_left hi, ite_eq_left hi, ite_eq_left hall, hget i hi]
     rw [Array.getElem?_eq_getElem (by omega)]
   · rw [ite_eq_right hi, Array.getElem?_eq_none (by omega)]
