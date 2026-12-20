@@ -1759,34 +1759,31 @@ pub fn lsp_snapshot_environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<S
 pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     lean_rt::obj::mark_impure();
     sync_forwarded_declarations(rt);
-    if let Some(o) = rt.host.exts.envs.get(&module.0).cloned() {
-        let synced = sync_command_roots(rt, module, o);
-        rt.host.exts.envs.insert(module.0, synced.clone());
-        return Ok(synced);
-    }
-    if let Some(mut env) = realize::active_environment(rt, module) {
+    let env = if let Some(env) = rt.host.exts.envs.get(&module.0) {
+        env.clone()
+    } else if let Some(mut env) = realize::active_environment(rt, module) {
         if let Some(states) = rt.host.exts.forwarded_exts.clone() && !Env::of(env.ref_handle()).map(|e| e.exts())?.same(states.ref_handle()) {
             env = State::from(with_env_kernel(&mut rt.host.exts, rt.tasks.owner_id(), env.ref_handle(), |kernel| replace_field(kernel, 3, states.into_obj())));
         }
-        rt.host.exts.envs.insert(module.0, env.clone());
-        return Ok(env);
-    }
-    // A frame entered for the Lean code the native elaborator runs for shares that code's constants.
-    let own = rt.host.core_state().map(|state| {
-        state.borrow().with_value(rt, |st| Env::lean(st.env()).constants().to_owned())
-    });
-    let consts = match own {
-        Some(own) if constants_data(own.borrow()) == rt.host.exts.current_epoch => own,
-        _ => constants_object(&rt.host.exts, rt.host.exts.current_epoch, &rt.host.exts.added_at),
+        env
+    } else {
+        // A frame entered for the Lean code the native elaborator runs for shares that code's constants.
+        let own = rt.host.core_state().map(|state| {
+            state.borrow().with_value(rt, |st| Env::lean(st.env()).constants().to_owned())
+        });
+        let consts = match own {
+            Some(own) if constants_data(own.borrow()) == rt.host.exts.current_epoch => own,
+            _ => constants_object(&rt.host.exts, rt.host.exts.current_epoch, &rt.host.exts.added_at),
+        };
+        let exts = rt.host.exts.forwarded_exts.as_ref().map_or_else(
+            || rt.host.exts.version_object(0), |states| states.clone().into_obj());
+        let header = header(rt, module)?.into_obj();
+        let is_module = header.borrow().scalar_field::<u8>(8, 4) != 0;
+        let env = State::from(new_environment(rt, consts, exts, header)?);
+        let initial = at_import_level(rt, module, is_module, env)?;
+        rt.host.exts.envs.insert(module.0, initial.clone());
+        State::from(realize::initialize(rt, module, initial.ref_handle())?)
     };
-    let exts = rt.host.exts.forwarded_exts.as_ref().map_or_else(
-        || rt.host.exts.version_object(0), |states| states.clone().into_obj());
-    let header = header(rt, module)?.into_obj();
-    let is_module = header.borrow().scalar_field::<u8>(8, 4) != 0;
-    let env = State::from(new_environment(rt, consts, exts, header)?);
-    let initial = at_import_level(rt, module, is_module, env)?;
-    rt.host.exts.envs.insert(module.0, initial.clone());
-    let env = State::from(realize::initialize(rt, module, initial.ref_handle())?);
     let env = sync_command_roots(rt, module, env);
     rt.host.exts.envs.insert(module.0, env.clone());
     Ok(env)
