@@ -6449,10 +6449,12 @@ mod tests {
         let g = declaration(&mut reader);
         reader.install_initialized_constants(initialized);
         assert!(matches!(reader.entry[g as usize], Entry::ConstShared(_)));
+        let baseline = ref_word(value_addr).ref_count();
         let result = obj_word(reader.call(g, &[]).unwrap());
         assert_eq!(result.borrow().addr() as u64, value_addr);
+        assert_eq!(ref_word(value_addr).ref_count(), baseline - 1);
         drop(result);
-        assert_eq!(ref_word(value_addr).ref_count(), -1);
+        assert_eq!(ref_word(value_addr).ref_count(), baseline);
     }
 
     #[test]
