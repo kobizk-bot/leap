@@ -6334,7 +6334,7 @@ impl Workspace {
         };
         let hits = cached_prefix(&cache, &base, &dependencies, &settings, native_keys, &self.dir, None, leap_only, check_stock_oleans, false, &preferred_stand_ins);
         if hits.len() < dependencies.len() {
-            if !allow_partial || hits.len() < WS_PREFIX_MIN_MODULES {
+            if !allow_partial || hits.len() < PARTIAL_DEP_MIN_MODULES {
                 return DependencySetMatch::None;
             }
             let dep_by_name: rustc_hash::FxHashMap<&str, &crate::build::plan::Module> =
@@ -9146,7 +9146,10 @@ fn cached_build(
 }
 
 /// Minimum number of exact-hit cached workspace modules before packing a reusable workspace-prefix dependency set.
-const WS_PREFIX_MIN_MODULES: usize = 64;
+const WS_PREFIX_MIN_MODULES: usize = 16;
+
+/// Minimum number of cached dependency modules before packing a partial external dependency set.
+const PARTIAL_DEP_MIN_MODULES: usize = 64;
 
 /// Maximum number of cached workspace-prefix dependency sets retained per workspace (LRU by `ws-meta.bin` mtime).
 const WS_SETS_PER_WORKSPACE: usize = 3;
