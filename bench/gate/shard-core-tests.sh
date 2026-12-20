@@ -6,8 +6,8 @@
 #   over that set (dependencies.py lean), into OUT/core/{core,lean} (summary.json, status.jsonl).
 # OUT/tests: select.py's tests (tests.txt), each a build of its own (bench/lean-tests/run.py build, its two shards at
 #   once), into OUT/tests/ours-K.jsonl.
-# OUT/unit: the elaborator's and lean-rt's unit tests (unit-tests.sh), after both.
-# The checks of stock .olean reuse, the checkpoints and the language server are another shard's (shard-checks.sh).
+# The unit tests (unit-tests.sh) are a shard of their own, on a VM of their own; the checks of stock .olean reuse, the
+# checkpoints and the language server another's (shard-checks.sh).
 # OUT/timing-core-tests.txt: each part's wall seconds.
 set -uo pipefail
 out=$1
@@ -51,5 +51,4 @@ for k in 0 1; do
 done
 for p in "${pids[@]}"; do wait "$p" || status=1; done
 rm -rf /tmp/gate-core /tmp/gate-lean
-timed unit bash "$here/unit-tests.sh" "$out/unit"
 exit "$status"

@@ -4822,7 +4822,8 @@ impl Workspace {
         }
 
         let cache = crate::build::user_cache::UserCache::open();
-        let settings = plan.settings();
+        let unbuilt_names: rustc_hash::FxHashSet<&str> = unbuilt.iter().map(|m| m.name.as_str()).collect();
+        let settings = plan.settings_for(&unbuilt_names);
         let preferred_stand_ins = if cfg.no_olean {
             Default::default()
         } else {
@@ -4856,8 +4857,8 @@ impl Workspace {
             dep_failed
         } else {
             let cached: rustc_hash::FxHashSet<&str> = hits.iter().map(|(m, _, _, _)| m.as_str()).collect();
-            let (run_plan_guard, oleans) = self.plan_oleans(plan, native_files, &unbuilt, &cached, cfg);
-            if cfg.olean_only && oleans == 0 && !has_any_cached_artifact(&cache, &base_set, &unbuilt, &settings, native_keys, &self.dir) {
+            let oleans = self.compute_plan_oleans(&unbuilt, &cached, cfg);
+            if cfg.olean_only && oleans.is_empty() && !has_any_cached_artifact(&cache, &base_set, &unbuilt, &settings, native_keys, &self.dir) {
                 std::fs::create_dir_all(out).expect("create the build directory");
                 std::fs::write(out.join("status.jsonl"), "").expect("write empty status");
                 for m in &unbuilt {
@@ -4990,6 +4991,13 @@ impl Workspace {
             } else {
                 scheduled.iter().filter(|m| !present.contains(m.as_str())).map(String::as_str).collect()
             };
+            let run_plan_guard = self.write_run_plan(
+                plan,
+                native_files,
+                &oleans,
+                (!is_deps && oleans.is_empty()).then_some((&present, &ws_covered_names, &*native_keys)),
+                cfg,
+            );
             let mut build = Command::new(std::env::current_exe().expect("this executable"));
             own_build(&mut build);
             build.arg("build").arg("--plan").arg(run_plan_guard.path()).arg(&build_base).arg(out);
@@ -5164,21 +5172,13 @@ impl Workspace {
         }
     }
 
-    /// Build a per-invocation plan file from this caller's in-memory `plan`, `cfg` flags (`leapOnly`, `oleanOnly`),
-    /// embedded `native_files`, and up-to-date stock `.olean` paths ([`Workspace::stock_oleans`]), without reading or
-    /// mutating any shared `.lake/leap/plan.json`.
-    fn plan_oleans(
+    /// Resolve up-to-date stock `.olean` paths ([`Workspace::stock_oleans`]) for eligible unbuilt modules.
+    fn compute_plan_oleans(
         &self,
-        plan: &Plan,
-        native_files: Vec<crate::build::plan::NativeFile>,
         modules: &[&crate::build::plan::Module],
         cached: &rustc_hash::FxHashSet<&str>,
         cfg: BuildCfg,
-    ) -> (TempPath, usize) {
-        let mut run_plan = plan.clone();
-        run_plan.leap_only = cfg.no_olean;
-        run_plan.olean_only = cfg.olean_only;
-        run_plan.native_files = Some(native_files);
+    ) -> rustc_hash::FxHashMap<String, PathBuf> {
         let oleans = if cfg.no_olean {
             Default::default()
         } else {
@@ -5194,14 +5194,74 @@ impl Workspace {
             let noun = if n == 1 { "module" } else { "modules" };
             log_progress(cfg, &format!("Converting {n} {noun} from stock .olean files (each checked by leap's kernel; one-time in this workspace)..."));
         }
-        for m in &mut run_plan.modules {
-            m.olean = oleans.get(&m.name).cloned();
-        }
+        oleans
+    }
+
+    /// Write a per-invocation run plan file from this caller's in-memory `plan`, `cfg` flags (`leapOnly`, `oleanOnly`),
+    /// embedded `native_files`, and `oleans`, without reading or mutating any shared `.lake/leap/plan.json`.
+    /// When `trim` is `Some((present, ws_covered, native_keys))` (workspace builds with no stock `.olean` conversions),
+    /// omits modules already provided by `build_base` and embeds precomputed transitive native fingerprints for the kept
+    /// modules so the child supervisor and worker do not serialize/deserialize thousands of already-built modules.
+    #[allow(clippy::type_complexity)]
+    fn write_run_plan(
+        &self,
+        plan: &Plan,
+        native_files: Vec<crate::build::plan::NativeFile>,
+        oleans: &rustc_hash::FxHashMap<String, PathBuf>,
+        trim: Option<(
+            &rustc_hash::FxHashSet<&str>,
+            &rustc_hash::FxHashSet<String>,
+            &std::collections::HashMap<String, String>,
+        )>,
+        cfg: BuildCfg,
+    ) -> TempPath {
+        let (run_plan, kept_native_keys) = if let Some((present, ws_covered, native_keys)) = trim {
+            let modules: Vec<crate::build::plan::Module> = plan
+                .modules
+                .iter()
+                .filter(|m| !present.contains(m.name.as_str()) && !ws_covered.contains(m.name.as_str()))
+                .map(|m| {
+                    let mut m = m.clone();
+                    m.olean = None;
+                    m
+                })
+                .collect();
+            let kept_keys: std::collections::HashMap<String, String> = modules
+                .iter()
+                .filter_map(|m| native_keys.get(&m.name).map(|v| (m.name.clone(), v.clone())))
+                .collect();
+            let trimmed = Plan {
+                root: plan.root.clone(),
+                targets: plan.targets.clone(),
+                modules,
+                env: plan.env.clone(),
+                natives: plan.natives.clone(),
+                leap_only: cfg.no_olean,
+                olean_only: cfg.olean_only,
+                custom_targets: plan.custom_targets.clone(),
+                elab_only_targets: plan.elab_only_targets.clone(),
+                native_files: Some(native_files),
+                root_lean_options: plan.root_lean_options.clone(),
+                root_lean_args: plan.root_lean_args.clone(),
+                more_global_server_args: plan.more_global_server_args.clone(),
+                root_server_options: plan.root_server_options.clone(),
+            };
+            (trimmed, Some(kept_keys))
+        } else {
+            let mut full = plan.clone();
+            full.leap_only = cfg.no_olean;
+            full.olean_only = cfg.olean_only;
+            full.native_files = Some(native_files);
+            for m in &mut full.modules {
+                m.olean = oleans.get(&m.name).cloned();
+            }
+            (full, None)
+        };
         let path = self.state.join(format!("plan-run-{}.bin", unique_suffix()));
         let guard = TempPath::new(path.clone());
-        let bytes = run_plan.to_bin();
+        let bytes = run_plan.to_run_bin(kept_native_keys.as_ref());
         std::fs::write(&path, bytes).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
-        (guard, oleans.len())
+        guard
     }
 
     fn has_lake_build(&self) -> bool {
@@ -11215,7 +11275,8 @@ fn ws_imports_up_to_date(
     }
     if !needed_own.is_empty() {
         let cache = crate::build::user_cache::UserCache::open();
-        let settings = plan.settings();
+        let needed_names: rustc_hash::FxHashSet<&str> = needed_own.iter().map(|m| m.name.as_str()).collect();
+        let settings = plan.settings_for(&needed_names);
         let Some(hits) = cached_artifacts(&cache, &base_set, &needed_own, &settings, native_keys, &ws.dir, false, false, &preferred_stand_ins) else {
             log_reason("user_cache_miss");
             return false;

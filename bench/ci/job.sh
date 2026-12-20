@@ -13,9 +13,10 @@
 #                 carries (unsafe-budget.py lowered), then the compile check: cargo check of every target, the tests
 #                 included, of leap/ and of the kernel crate kernel/ (with leap's Rust toolchain), and lean-meta's lake
 #                 build
-#   core-tests    Lean core, the Lean tests and the unit tests (bench/gate/shard-core-tests.sh), then CompPoly's,
+#   core-tests    Lean core and the Lean tests (bench/gate/shard-core-tests.sh), then CompPoly's,
 #                 CompStark's and Aeneas's guard modules (bench/gate/shard-projects.sh) with the same release build,
 #                 judged together by verdict.py
+#   unit          the elaborator's, lean-rt's and the kernel's unit tests (bench/gate/unit-tests.sh), judged by verdict.py
 #   fixtures      the elaborator's checkpoint and fixture tests (bench/gate/shard-fixtures.sh) with a release build;
 #                 a test that stops only for want of stock's export of a new fixture is unchecked until validation
 #                 makes that export
@@ -36,6 +37,8 @@ needs() {
     # The checkpoint suite reads the checks shard's data: the fixtures' stock exports, CompPoly's and Aeneas's
     # environments and sets, and stock's CompPoly module the stand-ins use.
     fixtures) mapfile -t paths < <(bash bench/gate/inputs.sh checks lmkey="$(lmkey)") ;;
+    # The unit tests read the Lean core sets and sources core-tests reads.
+    unit) mapfile -t paths < <(bash bench/gate/inputs.sh core-tests lmkey="$(lmkey)") ;;
     core-tests)
       mapfile -t paths < <(bash bench/gate/inputs.sh core-tests lmkey="$(lmkey)"; bash bench/gate/inputs.sh projects lmkey="$(lmkey)")
       # The projects' checkouts without their builds and histories (30 GB -> 22 MB): the dependency sets hold the builds.
@@ -115,6 +118,15 @@ run() {
       bash bench/gate/shard-core-tests.sh "$out" || status=$?
       bash bench/gate/shard-projects.sh "$out" || projects=$?
       verdict core-tests "$status" projects "$projects"
+      ;;
+    unit)
+      build
+      inputs
+      (cd leap && ./native.sh target/release/leap-elab) || result failure "Native library link failed (native.sh)"
+      (set=$scratch/deps/leap/$(lmkey) && cd leap && LEAP_TOOLCHAIN=$set ./native.sh target/release/leap-elab) ||
+        result failure "Native library link failed (native.sh over the artifact toolchain set)"
+      bash bench/gate/unit-tests.sh "$out/unit" || status=$?
+      verdict unit "$status"
       ;;
     fixtures)
       build
