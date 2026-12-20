@@ -2018,11 +2018,15 @@ impl Meta {
     }
 
     /// Whether an in-flight `whnf` (or non-failing step) stopped early on a limit (`RecDepth`,
-    /// heartbeat timeout, deferred runtime exception, or native stack limit) without raising `Err`,
-    /// leaving results unreduced. Caches must not store entries computed while aborted.
+    /// heartbeat timeout, deferred runtime exception, native stack limit, or LSP cancellation)
+    /// without raising `Err`, leaving results unreduced. Caches must not store entries computed
+    /// while aborted.
     #[inline(always)]
     pub(super) fn whnf_aborted(&self) -> bool {
-        self.hb.timeout.is_some() || super::has_pending() || !crate::stack::ok()
+        self.hb.timeout.is_some()
+            || super::has_pending()
+            || crate::stack::exceeded()
+            || crate::lsp::is_cancelled()
     }
 
     /// Lean's `checkSystem` where Lean calls it on every step (`evalTactic`'s "tactic execution"): whether the core
@@ -2703,5 +2707,87 @@ mod tests {
         let v7 = m.st.nat_lit(7);
         m.assign(mvid, v7);
         assert_eq!(m.whnf(proj).unwrap(), v7);
+    }
+
+    #[test]
+    fn sunfold_trail_caches_intermediates_and_projects_result() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let one = m.st.lv.one();
+        let induct = m.n("Box");
+        let ctor = m.n("Box.mk");
+        let box_ty = m.st.cnst(induct, &[]);
+        let ctor_ty = m.st.pi(Name::ANON, BI::Default, nat, box_ty);
+        m.env.push(crate::env::Const {
+            name: induct, ty: m.st.sort(one), lparams: vec![], unsafe_: false,
+            kind: Kind::Induct { all: vec![induct], nparams: 0, nindices: 0, ctors: vec![ctor], is_rec: false, reflexive: false, nnested: 0 },
+        });
+        m.env.push(crate::env::Const {
+            name: ctor, ty: ctor_ty, lparams: vec![], unsafe_: false,
+            kind: Kind::Ctor { induct, cidx: 0, nparams: 0, nfields: 1 },
+        });
+        let mk = m.st.cnst(ctor, &[]);
+        let b0 = m.st.bvar(0);
+        let mk_b0 = m.st.app(mk, b0);
+        let mut rhs = m.st.lam(Name::ANON, BI::Default, nat, mk_b0);
+        let mut step_consts = Vec::new();
+        for i in (0..4).rev() {
+            let name = m.n(&format!("sunf_{i}"));
+            let sunf_name = m.st.names.str(name, "_sunfold");
+            for def_name in [name, sunf_name] {
+                m.env.push(crate::env::Const {
+                    name: def_name, ty: ctor_ty, lparams: vec![], unsafe_: false,
+                    kind: Kind::Def { value: rhs, hints: Hints::Regular(1), all: crate::env::Block::Alone, partial: false },
+                });
+            }
+            let c = m.st.cnst(name, &[]);
+            step_consts.push(c);
+            let c_b0 = m.st.app(c, b0);
+            rhs = m.st.lam(Name::ANON, BI::Default, nat, c_b0);
+        }
+        step_consts.reverse();
+        let (s0, s1, s2, s3) = (step_consts[0], step_consts[1], step_consts[2], step_consts[3]);
+
+        // Wrapper `wrap` unfolds in 1 non-sunfold step to `s1 x`.
+        let wrap_name = m.n("wrap_sunf");
+        let s1_b0 = m.st.app(s1, b0);
+        let wrap_rhs = m.st.lam(Name::ANON, BI::Default, nat, s1_b0);
+        m.env.push(crate::env::Const {
+            name: wrap_name, ty: ctor_ty, lparams: vec![], unsafe_: false,
+            kind: Kind::Def { value: wrap_rhs, hints: Hints::Regular(1), all: crate::env::Block::Alone, partial: false },
+        });
+        let wrap = m.st.cnst(wrap_name, &[]);
+
+        let v5 = m.st.nat_lit(5);
+        let box5 = m.st.app(mk, v5);
+        let call_s0_5 = m.st.app(s0, v5);
+        let call_s1_5 = m.st.app(s1, v5);
+        let call_s2_5 = m.st.app(s2, v5);
+        let call_s3_5 = m.st.app(s3, v5);
+        assert_eq!(m.whnf(call_s0_5).unwrap(), box5);
+        assert!(m.hb.timeout.is_none());
+
+        // Intermediate `_sunfold` steps must now be populated in `caches.whnf`.
+        let bits = m.whnf_cache_bits();
+        assert_eq!(m.caches.whnf.get(&(call_s1_5, m.transparency, bits)), Some(&box5));
+        assert_eq!(m.caches.whnf.get(&(call_s2_5, m.transparency, bits)), Some(&box5));
+        assert_eq!(m.caches.whnf.get(&(call_s3_5, m.transparency, bits)), Some(&box5));
+
+        // A second evaluation reaching `s1 5` after 1 unfold must hit the trail cache within depth 2 (< 4).
+        let call_wrap_5 = m.st.app(wrap, v5);
+        m.opts.max_rec_depth = 2;
+        assert_eq!(m.whnf(call_wrap_5).unwrap(), box5);
+        assert!(m.hb.timeout.is_none());
+
+        // Projecting a fresh `_sunfold` chain must still extract field 0 from the trail-rewritten closed result.
+        m.opts.max_rec_depth = 64;
+        let v9 = m.st.nat_lit(9);
+        let box9 = m.st.app(mk, v9);
+        let call_s0_9 = m.st.app(s0, v9);
+        let call_s2_9 = m.st.app(s2, v9);
+        let proj_s0_9 = m.st.proj(induct, 0, call_s0_9);
+        assert_eq!(m.whnf(proj_s0_9).unwrap(), v9);
+        assert!(m.hb.timeout.is_none());
+        assert_eq!(m.caches.whnf.get(&(call_s2_9, m.transparency, bits)), Some(&box9));
     }
 }
