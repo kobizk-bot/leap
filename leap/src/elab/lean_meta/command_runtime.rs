@@ -269,15 +269,16 @@ impl Reader {
         input: Version,
         work: impl FnOnce(&mut Elab<NativeMeta>, Vec<Obj>) -> Result<T, String>,
     ) -> (Observations, Result<T, String>) {
-        {
+        let job = {
             let mut layer = Meta::<NativeMeta>::enter_alone().expect("reader runtime");
             layer.rt.tasks.set_active(true);
             let (state, _) = layer.rt.shared_ref_state().expect("command reader gate");
-            if !state.begin_job() {
+            let Some(job) = state.begin_job() else {
                 layer.rt.tasks.set_active(false);
                 return (Observations::default(), Err("command reader retired".into()));
-            }
-        }
+            };
+            job
+        };
         let mut e = Elab::with_kinds(self.engine.enter(input.environment), self.file.kinds.clone());
         let f = &mut self.file;
         e.module = f.module;
@@ -327,7 +328,7 @@ impl Reader {
             let mut layer = Meta::<NativeMeta>::enter_alone().expect("reader runtime");
             let (state, _) = layer.rt.shared_ref_state().expect("command reader gate");
             if state.retired() { output = Err("initialized references changed during the reader job".into()); }
-            state.end_job(output.is_ok());
+            job.finish(output.is_ok());
             layer.rt.tasks.set_active(false);
         }
         (observations, output)

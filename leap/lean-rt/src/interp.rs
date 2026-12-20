@@ -1309,6 +1309,25 @@ pub struct SharedRefState {
     idle: std::sync::Condvar,
 }
 
+/// Keeps the owner gate live until the reader has finished or unwound.
+pub struct SharedRefJob {
+    state: std::sync::Arc<SharedRefState>,
+    completed: bool,
+}
+
+impl SharedRefJob {
+    pub fn finish(mut self, succeeded: bool) {
+        self.state.end_job(succeeded);
+        self.completed = true;
+    }
+}
+
+impl Drop for SharedRefJob {
+    fn drop(&mut self) {
+        if !self.completed { self.state.end_job(false); }
+    }
+}
+
 impl SharedRefState {
     pub fn new(cells: rustc_hash::FxHashSet<usize>, image_count: usize) -> std::sync::Arc<Self> {
         std::sync::Arc::new(Self {
@@ -1321,12 +1340,12 @@ impl SharedRefState {
     pub fn retired(&self) -> bool { self.retired.load(std::sync::atomic::Ordering::Acquire) }
     pub fn image_count(&self) -> usize { self.image_count }
     fn quiesced(&self) -> bool { self.quiesced.load(std::sync::atomic::Ordering::Acquire) }
-    pub fn begin_job(&self) -> bool {
+    pub fn begin_job(self: &std::sync::Arc<Self>) -> Option<SharedRefJob> {
         let mut active = self.active.lock().expect("command reader gate");
-        if self.retired() { return false; }
+        if self.retired() { return None; }
         assert!(!*active, "one reader job at a time");
         *active = true;
-        true
+        Some(SharedRefJob { state: std::sync::Arc::clone(self), completed: false })
     }
     pub fn end_job(&self, succeeded: bool) {
         let mut active = self.active.lock().expect("command reader gate");
@@ -5204,6 +5223,19 @@ mod tests {
         assert!(state.contains(cell.borrow().addr()));
         owner.register_local_initialized(&local).unwrap();
         owner.check_shared_ref_write(cell.borrow()).unwrap();
+        assert!(state.retired() && state.quiesced());
+    }
+
+    #[test]
+    fn an_unwound_reader_job_releases_the_owner_gate() {
+        let state = SharedRefState::new(rustc_hash::FxHashSet::default(), 0);
+        let reader = std::sync::Arc::clone(&state);
+        let thread = std::thread::spawn(move || {
+            let _job = reader.begin_job().expect("reader starts");
+            panic!("reader job failed");
+        });
+        assert!(thread.join().is_err());
+        state.retire_and_wait();
         assert!(state.retired() && state.quiesced());
     }
 
