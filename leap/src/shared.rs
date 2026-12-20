@@ -536,7 +536,7 @@ mod tests {
 
 /// Scratch tables retain ordinary declaration-sized storage; unusually large declarations release theirs
 /// when their entries are discarded. This bounds retained capacity without limiting a live computation.
-/// Maximum retained backing storage per cleared declaration-scratch table (128 KiB).
+/// Maximum retained backing storage per cleared declaration-scratch table (256 KiB).
 const SCRATCH_KEEP_BYTES: usize = 256 << 10;
 
 pub(crate) fn clear_map<K, V>(map: &mut rustc_hash::FxHashMap<K, V>) {
