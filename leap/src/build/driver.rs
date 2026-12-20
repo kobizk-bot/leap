@@ -3186,7 +3186,7 @@ fn finish_live_ws_bootstrap(
     cx.e.m.root_kernels.sources.image = Some(replay.base_image);
     cx.e.m.root_kernels.sources.registered.extend(replay.suffix_registered);
     seed_live_replayed_suffix(&mut cx.e.m.kernel_replayed, &replay.suffix_imported);
-    cx.e.m.root_kernels.sources.imported.extend(replay.suffix_imported);
+    cx.e.m.root_kernels.sources.imported.extend(replay.suffix_imported.into_iter().map(|(m, at)| (m, at, true)));
     cx.e.m.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
     cx.e.m.root_kernels.sources.unexposed_defs = cx.artifacts.unexposed_defs().clone();
     cx.e.m.root_kernels.sources.trust_log = kernel.trust_log_path().map(std::path::Path::to_path_buf);
@@ -3793,6 +3793,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         let barrier = (outstanding || last_prepared.is_some())
             && (e.lints_in_place() || !e.is_overlap_safe_command(&stx));
         if let Some(work) = last_prepared.take() && !barrier { lints.admission.observe(work); }
+        if lints.lane.as_ref().is_some_and(|lane| lane.retired()) { lints.unavailable = true; }
         let concurrent = reader_available && !lints.unavailable && (lints.trace || lints.admission.admit(start, text.len()));
         if outstanding {
             if !barrier && !matches!(lint_mode.as_deref(), Ok("defer")) && let Some(kernel) = &mut e.m.kernel {
@@ -3868,6 +3869,9 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             parser_entries = entries_back;
             let r = if let Some(compilation) = e.compilation.take() {
                 if lints.trace { eprintln!("compiler worker: {}:{}", m, k); }
+                // Every earlier linter is committed before an owner retry of
+                // this compiler, even when the reader retired during its job.
+                flush_pending_lint!();
                 // The checker consumes the declarations, independently of
                 // the compiler's extension writes and diagnostic snapshot.
                 let check = submit_declarations(&mut e.m, &cx.unloaded, stages);
@@ -4347,32 +4351,44 @@ struct LintResults {
 struct RunningLint {
     report: CommandReport,
     reply: lint_worker::Reply,
+    fallback: crate::elab::lean_meta::PendingCommandLint,
     heap: usize,
 }
 
 impl LintResults {
-    /// A failed bootstrap has executed no command. Normal builds keep the module local.
-    /// After submission a failed job may have made observable changes and
-    /// must never run a second time.
+    /// Start one reader for the module while admission permits it.
     fn ensure_reader(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>) -> bool {
+        if self.lane.as_ref().is_some_and(|lane| lane.retired()) {
+            self.unavailable = true;
+            self.unavailable_reason = Some("initialized references changed".into());
+        }
         if self.lane.is_none() && !self.unavailable {
             match Lane::start(e) {
                 Ok(lane) => self.lane = Some(std::rc::Rc::new(lane)),
                 Err(reason) => {
                     if self.trace { eprintln!("command reader unavailable: {reason}"); }
-                    self.unavailable_reason = Some(reason);
                     self.unavailable = true;
+                    self.unavailable_reason = Some(reason);
                 }
             }
         }
-        self.lane.is_some()
+        !self.unavailable
     }
 
     fn finish_one(
         &mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, first_error: &mut Option<Status>,
     ) -> Result<(), Status> {
-        let RunningLint { report, reply, .. } = self.running.pop_front().expect("an unfinished command");
-        let log = reply.finish(e).map_err(|reason| report.failure(format!("linter reader: {reason}")))?;
+        let RunningLint { report, reply, fallback, .. } = self.running.pop_front().expect("an unfinished command");
+        let log = match reply.finish(e) {
+            Ok(log) => log,
+            Err(reason) => {
+                self.unavailable = true;
+                if self.trace { eprintln!("linter reader declined: {reason}"); }
+                let (messages, extra) = e.run_deferred_lint(fallback, vec![], false)
+                    .map_err(|x| report.failure(message(e, x)))?;
+                crate::elab::Elab::<crate::meta::Meta>::render_log(messages, extra)
+            }
+        };
         report.complete(e, log, first_error);
         Ok(())
     }
@@ -4408,29 +4424,39 @@ impl LintResults {
         stages.check += crate::instr::count_with_workers() - i0;
         let DriverPendingLint { lint, target, report } = pending;
         if refusals.is_empty() && let LintTarget::Reader(input) = target {
-            if !self.ensure_reader(e) && self.trace {
-                return Err(report.failure(format!("linter reader unavailable: {}",
-                    self.unavailable_reason.as_deref().unwrap_or("no reader runtime"))));
-            }
-            if self.lane.is_some() {
-            // The kernel window bounds speculative declarations. These
-            // commands have already passed it. Allow small commands to run
-            // ahead of a slow linter until they grow the retained heap.
-            const GROWTH: usize = 8 << 20;
-            const MAX_REPORTS: usize = 64;
-            while self.running.front_mut().is_some_and(|oldest| oldest.reply.ready()
-                || lean_rt::obj::small_object_reserved().saturating_sub(oldest.heap) >= GROWTH)
-                || self.running.len() >= MAX_REPORTS
-            {
-                self.finish_one(e, first_error)?;
-            }
-            let lane = self.lane.as_ref().expect("a running reader");
-            let reply = input.submit(lane, lint).map_err(|reason| report.failure(reason))?;
-            if self.trace {
-                eprintln!("linter worker: {}:{}", e.m.st.names.display(e.module), report.cmd_idx);
-            }
-            self.running.push_back(RunningLint { report, reply, heap: lean_rt::obj::small_object_reserved() });
-            return Ok(());
+            self.ensure_reader(e);
+            if !self.unavailable && self.lane.is_some() {
+                // The kernel window bounds speculative declarations. These commands have already passed it.
+                // Allow small commands to run ahead of a slow linter until they grow the retained heap.
+                const GROWTH: usize = 8 << 20;
+                const MAX_REPORTS: usize = 64;
+                while self.running.front_mut().is_some_and(|oldest| oldest.reply.ready()
+                    || lean_rt::obj::small_object_reserved().saturating_sub(oldest.heap) >= GROWTH)
+                    || self.running.len() >= MAX_REPORTS
+                {
+                    self.finish_one(e, first_error)?;
+                }
+                if self.unavailable || self.lane.as_ref().is_some_and(|lane| lane.retired()) {
+                    self.unavailable = true;
+                } else {
+                    let lane = self.lane.as_ref().expect("a running reader");
+                    match input.submit(lane, lint.clone()) {
+                        Ok(reply) => {
+                            if self.trace {
+                                eprintln!("linter worker: {}:{}", e.m.st.names.display(e.module), report.cmd_idx);
+                            }
+                            self.running.push_back(RunningLint {
+                                report, reply, fallback: lint, heap: lean_rt::obj::small_object_reserved(),
+                            });
+                            return Ok(());
+                        }
+                        Err(reason) => {
+                            self.unavailable = true;
+                            if self.trace { eprintln!("linter reader declined: {reason}"); }
+                        }
+                    }
+                }
+
             }
         }
         self.drain(e, first_error)?;
@@ -5886,7 +5912,7 @@ fn store_artifact_opt(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, co
     let at = crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash: kernel_hash };
     let native = cx.artifacts.native(k, cx.e.m.modules.as_ref().expect("the build's modules"));
     let sources = &mut cx.e.m.root_kernels.sources;
-    sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at));
+    sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at, false));
     sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
     sources.unexposed_defs = cx.artifacts.unexposed_defs().clone();
     Ok(Some(artifact))

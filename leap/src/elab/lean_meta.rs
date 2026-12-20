@@ -394,6 +394,13 @@ pub struct MetaHost<C: Core> {
     expanded_macro_decls: Vec<crate::name::Name>,
 }
 
+thread_local! {
+    /// Whether this thread's active `MetaHost` currently holds a Lean caller's `Core.State`
+    /// (`replace_core_state`). Lets `Elab::core_env_hides` return `false` without entering the
+    /// meta layer during native elaboration.
+    static CORE_STATE_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl<C: Core> MetaHost<C> {
     pub(super) fn core_state(&self) -> Option<Obj<lean_rt::view::StRef<lean_rt::views::CoreState>>> {
         self.core_state.borrow().clone()
@@ -403,6 +410,7 @@ impl<C: Core> MetaHost<C> {
         &self,
         state: Option<Obj<lean_rt::view::StRef<lean_rt::views::CoreState>>>,
     ) -> Option<Obj<lean_rt::view::StRef<lean_rt::views::CoreState>>> {
+        CORE_STATE_ACTIVE.with(|active| active.set(state.is_some()));
         self.core_state.replace(state)
     }
 }
@@ -2580,6 +2588,9 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
 }
 
 pub(super) struct ReplayImports {
+    shared_refs: std::sync::Arc<lean_rt::interp::SharedRefState>,
+    private: Vec<u32>,
+    values: lean_rt::interp::InitializedConstants,
     startup: Vec<u32>,
     pending: FxHashMap<usize, Vec<u32>>,
     regular: rustc_hash::FxHashSet<u32>,
@@ -2644,7 +2655,9 @@ impl<C: Core> Meta<C> {
         let mut active_scope: Option<std::sync::Arc<[bool]>> = reused_scope;
         if let Some(scope) = &active_scope { rt.host.active_image_scope = Some(std::sync::Arc::clone(scope)); }
         if let Some(replay) = replay {
-            rt.init_order = replay.startup;
+            rt.install_initialized_constants(replay.values);
+            rt.set_shared_refs(replay.shared_refs, lean_rt::interp::SharedRefRole::Reader);
+            rt.init_order = replay.startup.into_iter().filter(|f| replay.private.contains(f)).collect();
             rt.host.pending_inits = replay.pending;
             rt.host.imported_regular_inits = replay.regular;
             rt.host.imported_regular_inits_ready = true;
@@ -2869,12 +2882,14 @@ impl<C: Core> Meta<C> {
                     eprintln!("[init] failed: {f}");
                 }
             }
-            let initialized_modules: Vec<Obj<lean_rt::views::Name>> = (0..rt.host.im.modules().len()).filter(|&i| runs[i])
-                .map(|i| rt.host.im.module_name(i).to_owned()).collect();
-            let initialized_modules = Obj::array_of(initialized_modules.into_iter());
-            let out = lean_rt::calls::init_runtime(&mut rt, initialized_modules.borrow(), lean_rt::typed::Erased)
-                .unwrap_or_else(|t| panic!("meta layer: Leap.initRuntime: {}", t.0));
-            io_value(&mut rt, out, "the import runtime").unwrap_or_else(|t| panic!("meta layer: {}", t.0));
+            if fresh {
+                let initialized_modules: Vec<Obj<lean_rt::views::Name>> = (0..rt.host.im.modules().len()).filter(|&i| runs[i])
+                    .map(|i| rt.host.im.module_name(i).to_owned()).collect();
+                let initialized_modules = Obj::array_of(initialized_modules.into_iter());
+                let out = lean_rt::calls::init_runtime(&mut rt, initialized_modules.borrow(), lean_rt::typed::Erased)
+                    .unwrap_or_else(|t| panic!("meta layer: Leap.initRuntime: {}", t.0));
+                io_value(&mut rt, out, "the import runtime").unwrap_or_else(|t| panic!("meta layer: {}", t.0));
+            }
         }
         log_meta("resolve_and_inits");
         if file_build() {
@@ -4810,6 +4825,7 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
         return Ok(());
     }
     let rt = &mut meta.rt;
+    rt.clear_shared_refs();
     rt.host.runs = 0;
     rt.host.diagnostic_runs = 0;
     rt.host.in_diagnostic_run = 0;
@@ -7025,6 +7041,7 @@ impl<C: Core> Meta<C> {
 
 /// Frozen per-command linter inputs captured while the command's declarations check asynchronously in the
 /// background kernel worker, flushed once that kernel batch drains.
+#[derive(Clone)]
 pub(crate) struct PendingCommandLint {
     command: super::CommandState,
     frozen_env: Obj,
@@ -7038,6 +7055,7 @@ pub(crate) struct PendingCommandLint {
 
 /// The native command inputs move into whichever runtime runs the linters.
 /// The diagnostic handlers and task roots belong to that runtime.
+#[derive(Clone)]
 pub(crate) struct LintFrame {
     pub(crate) top_ref: crate::syntax::Syntax,
     command_pos: u32,
@@ -7153,6 +7171,25 @@ impl<C: Core> Elab<C> {
         let Some(made) = self.realization_of(n) else { return };
         let Some(mut meta) = Meta::enter(self) else { return };
         env::replayed_natively(&mut meta.rt, &made).expect("the running Core state takes the replayed constants");
+    }
+
+    /// Whether the Lean caller's current `Core.State` environment hides `n` (for example, after `SavedState.restore`
+    /// rolled the caller's environment back past a realization that `hidden_constants` keeps visible in `self.m`),
+    /// or a finished Lean frame rolled back and held `n` off the current native branch.
+    pub(in crate::elab) fn core_env_hides(&mut self, n: crate::name::Name) -> bool {
+        if !CORE_STATE_ACTIVE.with(std::cell::Cell::get) {
+            return !self.command.held_realizations.is_empty()
+                && self.command.held_realizations.contains_key(&n)
+                && !self.branch_realized.contains(&n);
+        }
+        if self.is_imported_const(n) || !Meta::<C>::loaded() {
+            return false;
+        }
+        let Some(meta) = Meta::enter(self) else { return false };
+        let rt = &meta.rt;
+        let state = rt.host.core_state.borrow();
+        let Some(state) = state.as_ref() else { return false };
+        state.borrow().with_value(rt, |st| env::hidden(rt, env::Env::lean(st.env()), n))
     }
 
     /// Lean's `compileDecls` on the definitions the command compiles (`compile_queue`), now in the environment: in a

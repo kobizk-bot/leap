@@ -781,6 +781,7 @@ impl Image {
     pub(in crate::elab::lean_meta) fn capture<C: Core>(rt: &mut Rt<H<C>>, roots: &Roots) -> Result<Self> {
         let imports = rt.imported_function_count();
         let declarations = rt.local_decls();
+        rt.register_local_initialized(&declarations)?;
         let refused = declarations.refused().iter().map(|&(id, _)| id).collect();
         let module = rt.elab().module;
         let header = rt.host.exts.headers.get(&module.0).map(|h| (h.header.addr(), module));

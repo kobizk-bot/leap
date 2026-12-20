@@ -65,6 +65,8 @@ pub(crate) struct Pending {
     before: env::State,
     inputs: Vec<env::State>,
     result: command_runtime::Reply<Output>,
+    spec: Obj<FrameSpec>,
+    action: Obj,
 }
 
 impl Input {
@@ -136,7 +138,26 @@ impl Input {
 
 impl Pending {
     pub(crate) fn finish(self, e: &mut Elab<Native>) -> Result<()> {
-        let output = self.result.finish(e)?;
+        let output = match self.result.finish(e) {
+            Ok(output) => output,
+            Err(reason) => {
+                if std::env::var("LEAP_TEST_LINT_MODE").as_deref() == Ok("worker") {
+                    eprintln!("compiler owner: {reason}");
+                }
+                return e.in_completed_command_task_log(|e| {
+                    let mut meta = Meta::<Native>::enter(e).ok_or("no command runtime")
+                        .map_err(crate::meta::Ex::error)?;
+                    let records = meta.run_lean_command_impl(
+                        |_| Ok(self.spec),
+                        |rt, spec| lean_rt::calls::run_command(rt, spec, self.action.clone(), Obj::<Syntax>::missing(), Erased),
+                        |rt, before, after, parser| super::take_up_environment(rt, before, after, Some(parser)),
+                    ).map_err(crate::meta::Ex::error)?.ok_or("compileDecls: unsupported syntax")
+                        .map_err(crate::meta::Ex::error)?;
+                    drop(meta);
+                    e.take_records(records)
+                }).map_err(|x| e.failure_text(x));
+            }
+        };
         let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
         let rt = &mut layer.rt;
         let values = output.values.install(rt, &self.inputs)?;
@@ -158,7 +179,7 @@ pub(super) fn run<C: Core>(
     let run = |rt: &mut Runtime<C>, spec: Obj<FrameSpec>| {
         lean_rt::calls::run_command(rt, spec, action.clone(), Obj::<Syntax>::missing(), Erased)
     };
-    let Some(lane) = publish.then(|| meta.rt.elab().command_reader.clone()).flatten() else {
+    let Some(lane) = publish.then(|| meta.rt.elab().command_reader.clone()).flatten().filter(|lane| !lane.retired()) else {
         return meta.run_lean_command(Obj::<Syntax>::missing(), run);
     };
     let rt = &mut meta.rt;
@@ -170,10 +191,21 @@ pub(super) fn run<C: Core>(
     match Input::capture(rt, &spec, &action) {
         Ok((input, version, inputs)) => {
             let before = env::State::of(spec.borrow().env());
-            let result = lane.submit(version, move |e, values| input.run(e, values))?;
+            let result = match lane.submit(version, move |e, values| input.run(e, values)) {
+                Ok(result) => result,
+                Err(reason) => {
+                    if std::env::var("LEAP_TEST_LINT_MODE").as_deref() == Ok("worker") {
+                        eprintln!("compiler owner: {reason}");
+                    }
+                    return meta.run_lean_command_impl(
+                        |_| Ok(spec), run,
+                        |rt, before, after, parser| super::take_up_environment(rt, before, after, Some(parser)),
+                    );
+                }
+            };
             let e = rt.elab();
             assert!(e.compilation.is_none());
-            e.compilation = Some(Pending { before, inputs, result });
+            e.compilation = Some(Pending { before, inputs, result, spec, action: action.clone() });
             Ok(Some(Vec::new()))
         }
         Err(reason) => {

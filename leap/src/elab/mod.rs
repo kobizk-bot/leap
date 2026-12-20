@@ -3173,6 +3173,15 @@ impl<C: Core> Elab<C> {
 
     /// Realization `n`, made on a branch the module's environment left, leaves the module's lists and stays held.
     fn hold_realization(&mut self, n: Name) {
+        if self.branch_realized.remove(&n) {
+            self.realized_undo.push(RealizationUndo {
+                name: n,
+                branch: true,
+                asynchronous: self.command.async_realized.contains(&n),
+                proof_only: false,
+                export: None,
+            });
+        }
         let held = HeldRealization {
             consts: take_named(&mut self.effects.consts, n, |c| c.name),
             aux_decls: self.aux_decls.extract_from(0, |d| d.name == n).collect(),
@@ -3183,7 +3192,9 @@ impl<C: Core> Elab<C> {
             self.m.retract_pending_decide(&[n]);
         }
         self.unregister_name_prefixes(n);
-        if !(held.consts.is_empty() && held.aux_decls.is_empty() && held.aux_lemmas.is_empty() && held.matchers.is_empty()) {
+        if !(held.consts.is_empty() && held.aux_decls.is_empty() && held.aux_lemmas.is_empty() && held.matchers.is_empty())
+            || !self.command.held_realizations.contains_key(&n)
+        {
             self.command.held_realizations.insert(n, held);
         }
     }
@@ -3305,8 +3316,10 @@ impl<C: Core> Elab<C> {
     /// Realized constant `n` is on the caller's branch, and its held entries are the module's again until a command
     /// exports them or leaves the environment again.
     pub(in crate::elab) fn restore_realization(&mut self, n: Name) {
-        // One an earlier declaration's asynchronous proof made is this branch's now.
-        if self.command.async_realized.contains(&n) && !self.branch_realized.contains(&n) {
+        // One an earlier declaration's asynchronous proof made, or a rolled-back Lean frame held, is this branch's now.
+        if (self.command.async_realized.contains(&n) || self.command.held_realizations.contains_key(&n))
+            && !self.branch_realized.contains(&n)
+        {
             self.note_realized(n);
         }
         let Some(held) = self.command.held_realizations.get(&n).cloned() else { return };

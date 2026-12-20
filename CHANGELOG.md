@@ -3,6 +3,8 @@
 ## Unreleased
 
 - On a full disk, `bundle-programs` and dependency-set writes report the failed path and clean up incomplete copies and temporary sets (#232).
+- A warm incremental build no longer aborts with `refusing to import uncommitted kernel section` when the kernel process is restarted after elaboration has begun (#242).
+- Large incremental builds restore cached modules faster (eliminating repeated `.oleap` verification, redundant kernel freezes, and quadratic visibility/instance scans) and report throttled progress during long restore and dependency-kernel replay phases (#229).
 
 ## 4.36-0.12
 

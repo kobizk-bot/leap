@@ -84,6 +84,12 @@ impl<C: Core> Elab<C> {
         self.in_task_log_of(None, None, f)
     }
 
+    /// Record a deferred compiler's messages as a snapshot task after its
+    /// command elaborator has returned.
+    pub(crate) fn in_completed_command_task_log<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        self.in_task_log_inner(None, None, f)
+    }
+
     /// [`Self::in_task_log`] for the proof task of the asynchronous theorem `decl`, whose kernel check its log keeps
     /// after its messages.
     pub(crate) fn in_decl_task_log<T>(&mut self, decl: crate::name::Name, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
@@ -94,6 +100,10 @@ impl<C: Core> Elab<C> {
         if self.commands_running == 0 {
             return f(self);
         }
+        self.in_task_log_inner(decl, marker_id, f)
+    }
+
+    fn in_task_log_inner<T>(&mut self, decl: Option<crate::name::Name>, marker_id: Option<u64>, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.retain_meta_traces()?;
         let outer = self.messages.clone();
         let use_snapshot_tasks = self.isolate_task_messages()?;

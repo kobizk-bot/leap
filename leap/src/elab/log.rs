@@ -67,6 +67,7 @@ pub(super) struct ModuleMessages {
 }
 
 /// `IO.FS.withIsolatedStreams` around a file command or snapshot task.
+#[derive(Clone)]
 pub(in crate::elab) struct CommandOutput {
     pos: u32,
     stderr: bool,

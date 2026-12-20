@@ -10,6 +10,7 @@ use crate::meta::Meta as NativeMeta;
 use lean_rt::images::Images;
 use lean_rt::interp::Trap;
 use rustc_hash::FxHashMap;
+use std::sync::Arc;
 
 pub(in crate::elab) struct CommandRuntime {
     path: String,
@@ -22,24 +23,30 @@ pub(in crate::elab) struct CommandRuntime {
     startup_roots: Option<Vec<String>>,
     imports_directory: lean_rt::interp::SharedImports<MetaHost<NativeMeta>>,
     replay_imports: super::ReplayImports,
+    shared_refs: std::sync::Arc<lean_rt::interp::SharedRefState>,
     active_image_scope: Option<std::sync::Arc<[bool]>>,
     imports: Option<Vec<String>>,
 }
 
 impl CommandRuntime {
+    pub(in crate::elab) fn shared_refs(&self) -> std::sync::Arc<lean_rt::interp::SharedRefState> {
+        std::sync::Arc::clone(&self.shared_refs)
+    }
+
     /// Capture the import images and completed import initializer sequence at a command boundary.
     pub(in crate::elab) fn capture(e: &mut Elab<NativeMeta>) -> Result<Self, String> {
         let path = super::runtime_search_path().ok_or("no Lean runtime search path")?;
         let mut meta = Meta::<NativeMeta>::enter(e).ok_or("no Lean meta layer")?;
         let rt = &mut meta.rt;
-        if rt.host.initializer_foreign_extern {
-            return Err("an import initializer used a foreign extern".into());
-        }
         let expected_extensions = env::extension_names(rt).map_err(|Trap(error)| error)?;
         let startup_roots = super::STARTUP_ROOTS.with(|value| value.borrow().clone());
-        let mut pending = rt.host.pending_inits.clone();
-        for (image, completed) in rt.host.initialized_images.iter() { pending.insert(*image, completed.clone()); }
+        let pending = rt.host.pending_inits.clone();
+        let private: Vec<u32> = super::frontend_cells().filter_map(|name| rt.find_str(name)).collect();
+        let values = rt.initialized_constants(&private);
+        let cells = rt.initialized_ref_cells(&values)?;
+        let shared_refs = lean_rt::interp::SharedRefState::new(cells, rt.host.initialized_images.len());
         let replay_imports = super::ReplayImports {
+            shared_refs: std::sync::Arc::clone(&shared_refs), private, values,
             startup: rt.initialized_startup.clone(),
             pending,
             regular: rt.host.imported_regular_inits.clone(),
@@ -56,7 +63,7 @@ impl CommandRuntime {
             initialized_images: rt.host.initialized_images.clone(),
             startup_roots,
             imports_directory: rt.shared_imports(),
-            replay_imports,
+            replay_imports, shared_refs,
             active_image_scope: rt.host.active_image_scope.clone(),
             imports: IMPORTS.with(|imports| imports.borrow().clone()),
         })
@@ -76,9 +83,7 @@ impl CommandRuntime {
             return Err(format!("command reader initializer failed: {}", meta.rt.host.initializer_failures.join("; ")));
         }
         meta.rt.host.exts.artifacts = self.artifacts;
-        for (image, completed) in self.initialized_images.iter() {
-            env::replay_image_initializers(&mut meta.rt, *image, completed)?;
-        }
+        meta.rt.host.initialized_images = self.initialized_images;
         let actual = env::extension_names(&mut meta.rt).map_err(|Trap(error)| error)?;
         // Import initializers can append registrations during startup.
         // Every slot the owner published must retain the same meaning.
@@ -112,6 +117,7 @@ impl Source {
 
 /// Effects recorded outside the elaborator. Each worker returns the
 /// operations it observed, including from tasks forced by the reader.
+#[derive(Default)]
 pub(super) struct Observations {
     io: Option<Box<lean_rt::prims::io::Observed>>,
     file_name: bool,
@@ -155,7 +161,10 @@ struct Reader {
     engine: EnvironmentReader,
 }
 
-pub(crate) struct Lane(CommandWorker<Reader>);
+pub(crate) struct Lane {
+    worker: CommandWorker<Reader>,
+    shared_refs: Arc<lean_rt::interp::SharedRefState>,
+}
 
 
 /// All roots of one job are walked together so a shared node gets one
@@ -164,6 +173,7 @@ pub(super) struct Version {
     environment: PublishedEnvironment,
     image: env::reader::Image,
     observe: bool,
+    initialized_images: Arc<Vec<(usize, Vec<u32>)>>,
 }
 
 impl Version {
@@ -172,9 +182,14 @@ impl Version {
         frozen: Ref<'_>,
         roots: &env::reader::Roots,
     ) -> Result<Self, String> {
+        if rt.shared_refs_retired() { return Err("initialized references changed".into()); }
+        if rt.shared_ref_state().is_some_and(|(state, _)| state.image_count() != rt.host.initialized_images.len()) {
+            return Err("import initialization changed after the reader started".into());
+        }
         let environment = env::reader::publish_environment(rt, frozen)?;
         let image = env::reader::Image::capture(rt, roots)?;
-        Ok(Self { environment, image, observe: rt.io.is_observing_active() })
+        Ok(Self { environment, image, observe: rt.io.is_observing_active(),
+            initialized_images: Arc::clone(&rt.host.initialized_images) })
     }
 }
 
@@ -198,15 +213,19 @@ impl<T> Reply<T> {
             layer.rt.tasks.set_active(true);
         }
         let (observations, result) = finished?;
+        let result = result?;
         let mut layer = Meta::<NativeMeta>::enter(e).ok_or("no command runtime")?;
         observations.merge(&mut layer.rt);
-        result
+        Ok(result)
     }
 }
 
 impl Lane {
+    pub(crate) fn retired(&self) -> bool { self.shared_refs.retired() }
+
     pub(crate) fn start(e: &mut Elab<NativeMeta>) -> Result<Self, String> {
         let runtime = CommandRuntime::capture(e)?;
+        let shared_refs = runtime.shared_refs();
         let (source, setup) = {
             let layer = Meta::<NativeMeta>::enter(e).ok_or("no command runtime")?;
             (Source::capture(&layer.rt)?, layer.rt.host.file_setup.as_ref().map(|(s, _)| s.clone()))
@@ -227,7 +246,12 @@ impl Lane {
             let mut layer = Meta::<NativeMeta>::enter(e).ok_or("no command runtime")?;
             layer.rt.tasks.set_active(true);
         }
-        started.map(Self)
+        let worker = started?;
+        {
+            let mut layer = Meta::<NativeMeta>::enter(e).ok_or("no command runtime")?;
+            layer.rt.set_shared_refs(Arc::clone(&shared_refs), lean_rt::interp::SharedRefRole::Owner);
+        }
+        Ok(Self { worker, shared_refs })
     }
 
     pub(super) fn submit<T: Send + 'static>(
@@ -235,7 +259,7 @@ impl Lane {
         input: Version,
         work: impl FnOnce(&mut Elab<NativeMeta>, Vec<Obj>) -> Result<T, String> + Send + 'static,
     ) -> Result<Reply<T>, String> {
-        self.0.submit(move |reader| reader.run(input, work)).map(Reply)
+        self.worker.submit(move |reader| reader.run(input, work)).map(Reply)
     }
 }
 
@@ -245,6 +269,15 @@ impl Reader {
         input: Version,
         work: impl FnOnce(&mut Elab<NativeMeta>, Vec<Obj>) -> Result<T, String>,
     ) -> (Observations, Result<T, String>) {
+        {
+            let mut layer = Meta::<NativeMeta>::enter_alone().expect("reader runtime");
+            layer.rt.tasks.set_active(true);
+            let (state, _) = layer.rt.shared_ref_state().expect("command reader gate");
+            if !state.begin_job() {
+                layer.rt.tasks.set_active(false);
+                return (Observations::default(), Err("command reader retired".into()));
+            }
+        }
         let mut e = Elab::with_kinds(self.engine.enter(input.environment), self.file.kinds.clone());
         let f = &mut self.file;
         e.module = f.module;
@@ -254,6 +287,10 @@ impl Reader {
         std::mem::swap(&mut e.file_lines, &mut f.lines);
         std::mem::swap(&mut e.project_options, &mut f.project_options);
         let run = || -> Result<T, String> {
+            {
+                let layer = Meta::<NativeMeta>::enter(&mut e).ok_or("no command runtime")?;
+                if layer.rt.shared_refs_retired() { return Err("initialized references changed".into()); }
+            }
             let values = {
                 let mut layer = Meta::<NativeMeta>::enter(&mut e).ok_or("no command runtime")?;
                 if let Some(source) = f.source.take() {
@@ -263,11 +300,14 @@ impl Reader {
                     }
                 }
                 if input.observe { layer.rt.io.start_observing(None); }
+                if !Arc::ptr_eq(&input.initialized_images, &layer.rt.host.initialized_images) {
+                    return Err("command reader import initialization changed".into());
+                }
                 input.image.install(&mut layer.rt)?
             };
             work(&mut e, values)
         };
-        let output = run();
+        let mut output = run();
         let observations = {
             let mut layer = Meta::<NativeMeta>::enter(&mut e).expect("reader runtime");
             // The producer can still own the same trees. A sweep on each
@@ -283,6 +323,13 @@ impl Reader {
             env::reader::verify(&layer.rt);
         }
         self.engine.release(e.m);
+        {
+            let mut layer = Meta::<NativeMeta>::enter_alone().expect("reader runtime");
+            let (state, _) = layer.rt.shared_ref_state().expect("command reader gate");
+            if state.retired() { output = Err("initialized references changed during the reader job".into()); }
+            state.end_job(output.is_ok());
+            layer.rt.tasks.set_active(false);
+        }
         (observations, output)
     }
 }
