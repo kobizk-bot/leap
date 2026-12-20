@@ -162,8 +162,8 @@ pub(crate) fn downloaded_sets(cache: &Path) -> Result<Vec<DownloadedSet>, String
     }).collect()
 }
 
-/// Record the set `set` in the user's cache `cache` as one whose derived files a get takes ([`DownloadedSet`]), before
-/// any of them enters it.
+/// Record the set `set` in the user's cache `cache` as one whose derived files a get takes ([`DownloadedSet`]), durably
+/// before any of them enters it. A record stays: images made over the set's may outlive its own.
 fn record_downloaded_set(cache: &Path, staging: &Path, set: &VerifiedSet) -> Result<(), String> {
     let dir = cache.join("downloads").join("sets");
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -173,9 +173,15 @@ fn record_downloaded_set(cache: &Path, staging: &Path, set: &VerifiedSet) -> Res
         authority: set.authority.clone(),
     };
     let staged = staging.join("set");
-    std::fs::write(&staged, bincode::serialize(&record).expect("a downloaded set")).map_err(|e| format!("{}: {e}", staged.display()))?;
+    let written = (|| {
+        let mut file = std::fs::File::create(&staged)?;
+        file.write_all(&bincode::serialize(&record).expect("a downloaded set"))?;
+        file.sync_all()
+    })();
+    written.map_err(|e| format!("{}: {e}", staged.display()))?;
     let to = dir.join(crate::artifact::hex(&set.key));
-    std::fs::rename(&staged, &to).map_err(|e| format!("{}: {e}", to.display()))
+    std::fs::rename(&staged, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+    std::fs::File::open(&dir).and_then(|d| d.sync_all()).map_err(|e| format!("{}: {e}", dir.display()))
 }
 
 /// A workspace's dependency modules, in its plan's order, each with its imports among them: what tells whether a
@@ -196,6 +202,17 @@ impl DependencyGraph {
         seen.len() == self.0.len()
     }
 }
+
+/// The files of a dependency snapshot as a build writes and seals it, which a downloaded one holds alone, beside its seal
+/// (`snapshot.json`): those a set's snapshot always has, and `base-prefix.bin`, which one extending a snapshot of a prefix
+/// of its set has. The caches a process adds to a snapshot after its seal are not of it.
+const SNAPSHOT_FILES: [&str; 26] = [
+    "const_index.bin", "dups.bin", "elab.bin", "env.bin", "export-format", "imports.txt", "info.bin", "inst.bin",
+    "lazy_deps.bin", "modules.bin", "modules.txt", "name_depth.bin", "name_nodes.bin", "name_table.bin", "nodes.bin",
+    "partial-axioms.bin", "set-data.json", "simp.bin", "stamp.bin", "structural.bin", "sym_bytes.bin", "sym_end.bin",
+    "sym_table.bin", "table.bin", "visibility.jsonl", "wf.bin",
+];
+const SNAPSHOT_EXTENDED: &str = "base-prefix.bin";
 
 /// The files a pack of a kernel image holds, which its consumer seals under the name it computes.
 const IMAGE_FILES: [&str; 3] = ["kernel.image", super::driver::KERNEL_SECTIONS_FILE, super::checkpoint::WS_MANIFEST_FILE];
@@ -450,8 +467,9 @@ fn install_image(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), Strin
 }
 
 /// The dependency snapshot staged in `dir` (a pack of `snapshots/NAME/`) into the user's snapshot cache `root`: when NAME
-/// is the name of the set `set`'s snapshot, the snapshot is complete under it, holds the files its seal lists alone, and
-/// is the snapshot of the set's modules as a build writes and loads one ([`super::driver::snapshot_loads`]).
+/// is the name of the set `set`'s snapshot, it holds the files a build writes and seals alone ([`SNAPSHOT_FILES`]), is
+/// complete under that name, and is the snapshot of the set's modules as a build writes and loads one
+/// ([`super::driver::snapshot_loads`]).
 fn install_snapshot(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), String> {
     let name = super::cache::dependency_set(&set.key);
     let names: Vec<_> = std::fs::read_dir(dir.join("snapshots")).map_err(|e| format!("the snapshot: {e}"))?.flatten().map(|e| e.file_name()).collect();
@@ -459,18 +477,24 @@ fn install_snapshot(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), St
         return Err("the snapshot: not the set's".into());
     }
     let staged = dir.join("snapshots").join(&name);
-    // The sealed files alone, each a file.
-    let mut sealed = super::cache::sealed_files(&staged, &name).map_err(|e| format!("the snapshot: {e}"))?
-        .ok_or("the snapshot: not complete")?;
-    sealed.sort();
+    // The files of a snapshot alone ([`SNAPSHOT_FILES`]), each a file, and its seal of them, read before any path it
+    // names is.
     let mut files = Vec::new();
     for entry in std::fs::read_dir(&staged).map_err(|e| format!("the snapshot: {e}"))? {
         let entry = entry.map_err(|e| format!("the snapshot: {e}"))?;
-        if !entry.file_type().is_ok_and(|t| t.is_file()) { return Err(format!("the snapshot: {} is not a file", entry.file_name().to_string_lossy())); }
-        files.push(entry.file_name().to_string_lossy().into_owned());
+        let file = entry.file_name().to_string_lossy().into_owned();
+        if !entry.file_type().is_ok_and(|t| t.is_file()) { return Err(format!("the snapshot: {file} is not a file")); }
+        if file != "snapshot.json" { files.push(file); }
     }
     files.sort();
-    if files != sealed { return Err("the snapshot: files its seal does not list".into()); }
+    let mut expected: Vec<String> = SNAPSHOT_FILES.iter().map(|f| f.to_string()).collect();
+    if files.iter().any(|f| f == SNAPSHOT_EXTENDED) { expected.push(SNAPSHOT_EXTENDED.into()); }
+    expected.sort();
+    if files != expected { return Err("the snapshot: not the files a build writes".into()); }
+    let mut sealed = super::cache::seal_names(&staged, &name).map_err(|e| format!("the snapshot: {e}"))?
+        .ok_or("the snapshot: not sealed")?;
+    sealed.sort();
+    if sealed != files { return Err("the snapshot: a seal of other files".into()); }
     let modules: Vec<super::driver::SnapshotModule> = set.modules.iter()
         .map(|m| super::driver::SnapshotModule { artifact: m.artifact, path: m.path.clone(), constants: m.constants }).collect();
     let names: String = set.modules.iter().map(|m| format!("{}\n", m.name)).collect();
@@ -1307,7 +1331,7 @@ pub(super) mod tests {
         assert!(e.contains("not the one"), "{e}");
         // The named set, whose image and snapshot do not load.
         let e = refused("to", &key, &set_graph(), fixture_set());
-        assert!(e.contains("kernel.image") && e.contains("the snapshot: it does not load"), "{e}");
+        assert!(e.contains("kernel.image") && e.contains("the snapshot: not the files a build writes"), "{e}");
         // A workspace of other modules: the image alone.
         let e = refused("fewer", &key, &other_graph(), fixture_set());
         assert!(e.contains("kernel.image") && !e.contains("the snapshot"), "{e}");

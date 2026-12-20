@@ -2115,7 +2115,8 @@ fn try_extend_parser_export(
     if actual_base_key != meta.base_set_key {
         return None;
     }
-    let base_lease = try_acquire_base_snapshot_lease(cache_source, &meta.base_snap_key)?;
+    // The base snapshot's name of its set's key, checked above, rather than the one the metadata gives.
+    let base_lease = try_acquire_base_snapshot_lease(cache_source, &super::cache::dependency_set(&meta.base_set_key))?;
     let base_dir = &base_lease.path;
     let stamp_bytes = std::fs::read(base_dir.join("stamp.bin")).ok()?;
     let stamp = u64::from_le_bytes(stamp_bytes.try_into().ok()?);
@@ -2716,10 +2717,13 @@ fn packed_kernel_image_plan(
         (super::cache::ws_kernel_root(&source), pre)
     } else {
         // The sets whose derived files a get took, in this run's cache and the home cache it reads.
-        let mut downloaded = super::dependency_cache::downloaded_sets(&crate::elab::lean_meta::cache_dir()).ok()?;
-        if let Some(home) = crate::elab::lean_meta::cache_base_dir() {
-            downloaded.extend(super::dependency_cache::downloaded_sets(&home).ok()?);
-        }
+        let downloaded = || {
+            let mut sets = super::dependency_cache::downloaded_sets(&crate::elab::lean_meta::cache_dir())?;
+            if let Some(home) = crate::elab::lean_meta::cache_base_dir() {
+                sets.extend(super::dependency_cache::downloaded_sets(&home)?);
+            }
+            Ok(sets)
+        };
         let pre = super::checkpoint::find_dep_kernel(cache_source, &sections[..base], &base_artifacts, &wanted, suffix.len(), &downloaded)?;
         (super::cache::cache_root(cache_source), pre)
     };

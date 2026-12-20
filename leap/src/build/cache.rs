@@ -910,6 +910,17 @@ pub(crate) fn sealed_files(dir: &Path, key: &str) -> io::Result<Option<Vec<Strin
     Ok(Some(manifest.files.into_keys().chain(["snapshot.json".to_string()]).collect()))
 }
 
+/// The files the seal of the snapshot in `dir` of the name `key` lists, without `snapshot.json`, read alone: none when it has
+/// no seal of that name.
+pub(crate) fn seal_names(dir: &Path, key: &str) -> io::Result<Option<Vec<String>>> {
+    let bytes = match fs::read(dir.join("snapshot.json")) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        result => result?,
+    };
+    let Ok(manifest) = serde_json::from_slice::<SnapshotFiles>(&bytes) else { return Ok(None) };
+    Ok((manifest.key == key).then(|| manifest.files.into_keys().collect()))
+}
+
 /// Install `staged`, a sealed snapshot that `leap cache get` downloaded (a set's dependency snapshot or kernel image), as
 /// the entry of its name in the user's snapshot cache `root` (`~/.cache/leap/snapshots`), unless the cache has that
 /// entry complete: false when `staged` is not a complete snapshot of its name. Its files are synced first, as those of a

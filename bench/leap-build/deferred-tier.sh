@@ -226,10 +226,11 @@ grep -q "^downloaded what a build derived from dep's dependency set" "$work/imag
   || { cat "$work/image-evicted-get.log" >&2; fail "image: a get did not bring the derived files the cache let go"; }
 
 # 1d. A snapshot that is not the one a build writes, the rest of the derived files good: a snapshot without nodes.bin,
-# its seal listing it no more, and one with a file its seal does not list (module-visibility.bin, which a process adds
-# to its snapshot after its seal). A get installs the image and not the snapshot, and records nothing as had; the build
-# makes the snapshot itself.
-# tamper HOW: dep's manifest naming a snapshot pack changed so (drop-nodes or extra-file); its original kept beside it.
+# its seal listing it no more, and one with module-visibility.bin (which a process adds to its snapshot after its seal)
+# of junk, its seal not listing it and listing it. A get installs the image and not the snapshot, and records nothing as
+# had; the build makes the snapshot itself.
+# tamper HOW: dep's manifest naming a snapshot pack changed so (drop-nodes, extra-file or sealed-extra-file); its
+# original kept beside it.
 tamper() {
   python3 - "$work/served" "$1" <<'PY'
 import hashlib, io, json, os, shutil, subprocess, sys, tarfile
@@ -262,8 +263,13 @@ with tarfile.open(fileobj=out, mode='w', format=tarfile.USTAR_FORMAT) as t:
             del seal['files']['nodes.bin']
             data = json.dumps(seal).encode()
             info.size = len(data)
+        if how == 'sealed-extra-file' and name == 'snapshot.json':
+            seal = json.loads(data)
+            seal['files']['module-visibility.bin'] = 4
+            data = json.dumps(seal).encode()
+            info.size = len(data)
         t.addfile(info, io.BytesIO(data) if data is not None else None)
-    if how == 'extra-file':
+    if how in ('extra-file', 'sealed-extra-file'):
         info = tarfile.TarInfo(snapshot + '/module-visibility.bin')
         info.size = 4
         t.addfile(info, io.BytesIO(b'junk'))
@@ -277,7 +283,7 @@ PY
 }
 # untamper: dep's manifest as packed.
 untamper() { for f in $(find "$work/served" -name '*.json.zst.orig'); do mv "$f" "${f%.orig}"; done; }
-for how in drop-nodes extra-file; do
+for how in drop-nodes extra-file sealed-extra-file; do
   settle
   tamper $how
   consumer "snapshot-$how"
