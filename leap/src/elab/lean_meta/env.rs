@@ -480,13 +480,13 @@ fn ignores_imported_entries(name: &str) -> bool {
             | "Lean.Meta.funIndInfoExt"
             | "Lean.Meta.eqnOptionsExt"
             | "Lean.Meta.structuralRecArgPosExt"
-            | "Lean.methodSpecsAttr"
+            | "_private.Lean.Meta.MethodSpecs.0.Lean.methodSpecsAttr"
             | "recExt"
             | "Lean.Meta.recursorAttribute"
             | "reducibilityCore"
             | "Lean.projectionFnInfoExt"
             | "Lean.auxParentProjInfoExt"
-            | "Lean.privateConstKindsExt"
+            | "_private.Lean.OriginalConstKind.0.Lean.privateConstKindsExt"
             | "Lean.protectedExt"
             | "_private.Lean.Structure.0.Lean.structureExt"
             | "Lean.auxRecExt"
@@ -1411,7 +1411,8 @@ pub struct Exts {
     /// Per-view inverted index `ext_id -> [(ModuleId, non-empty array)]` for non-cold `module_entries`,
     /// built lazily once per module view so `build_state` / `lean_entries` avoid O(modules × extensions) scans.
     project_ext_index: Option<ProjectExtIndex>,
-    /// Cached initial payload states for `ignores_imported_entries` extensions in file builds.
+    /// Cached initial payload states for `ignores_imported_entries` extensions (and `specCacheExt` when
+    /// all visible imports are empty) in file builds.
     empty_import_states: crate::shared::LaneMap<usize, State>,
     /// Cached extension index of `Lean.Parser.parserExtension` once seen.
     parser_ext_idx: Option<usize>,
@@ -10553,9 +10554,10 @@ fn spec_cache_ext_state<C: Core>(
             non_empty.push((k, field.get().to_owned()));
         }
     }
+    let is_cold = is_cold_entry_ext(SPEC_CACHE_EXT);
     let mut ext_id = rt.host.exts.ext_names.get(SPEC_CACHE_EXT);
     for (k, id) in build_positions {
-        let arr = module_entries_fast(rt, id, true, SPEC_CACHE_EXT, true, &mut ext_id);
+        let arr = module_entries_fast(rt, id, true, SPEC_CACHE_EXT, is_cold, &mut ext_id);
         if non_empty_array(arr) {
             non_empty.push((k, arr.to_owned()));
         }
@@ -17483,33 +17485,38 @@ mod import_tests {
         assert!(exts.module_cold_entries.get(&m1).is_some());
     }
 
+/// The 23 Lean 4.37 core extensions verified to ignore `importedEntries` with no direct readers;
+/// kept as a constant so both unit tests and the live-toolchain registration test check the exact same list.
+#[cfg(test)]
+pub(super) const VERIFIED_IGNORED_IMPORT_EXTS: &[&str] = &[
+    "_private.Lean.ExtraModUses.0.Lean.extraModUses",
+    "_private.Lean.ExtraModUses.0.Lean.isExtraRevModUseExt",
+    "_private.Lean.Compiler.MetaAttr.0.Lean.declMetaExt",
+    "Lean.Linter.deprecatedAttr",
+    "envLinterSnapshotExt",
+    "Lean.Linter.lintLogExt",
+    "Lean.Linter.codeQualityLogExt",
+    "Lean.Doc.deferredCheckExt",
+    "Lean.Meta.eqnOptionsExt",
+    "Lean.Meta.structuralRecArgPosExt",
+    "_private.Lean.Meta.MethodSpecs.0.Lean.methodSpecsAttr",
+    "recExt",
+    "Lean.Meta.recursorAttribute",
+    "Lean.auxParentProjInfoExt",
+    "_private.Lean.OriginalConstKind.0.Lean.privateConstKindsExt",
+    "Lean.protectedExt",
+    "Lean.regularInitAttr",
+    "Lean.builtinInitAttr",
+    "Lean.Compiler.specializeAttr",
+    "Lean.externAttr",
+    "Lean.Compiler.implementedByAttr",
+    "Lean.exportAttr",
+    "Lean.Server.userRpcProcedures",
+];
+
     #[test]
     fn ignores_imported_entries_covers_verified_core_exts_only() {
-        for ext in [
-            "_private.Lean.ExtraModUses.0.Lean.extraModUses",
-            "_private.Lean.ExtraModUses.0.Lean.isExtraRevModUseExt",
-            "_private.Lean.Compiler.MetaAttr.0.Lean.declMetaExt",
-            "Lean.Linter.deprecatedAttr",
-            "envLinterSnapshotExt",
-            "Lean.Linter.lintLogExt",
-            "Lean.Linter.codeQualityLogExt",
-            "Lean.Doc.deferredCheckExt",
-            "Lean.Meta.eqnOptionsExt",
-            "Lean.Meta.structuralRecArgPosExt",
-            "Lean.methodSpecsAttr",
-            "recExt",
-            "Lean.Meta.recursorAttribute",
-            "Lean.auxParentProjInfoExt",
-            "Lean.privateConstKindsExt",
-            "Lean.protectedExt",
-            "Lean.regularInitAttr",
-            "Lean.builtinInitAttr",
-            "Lean.Compiler.specializeAttr",
-            "Lean.externAttr",
-            "Lean.Compiler.implementedByAttr",
-            "Lean.exportAttr",
-            "Lean.Server.userRpcProcedures",
-        ] {
+        for &ext in VERIFIED_IGNORED_IMPORT_EXTS {
             assert!(ignores_imported_entries(ext), "expected ignored: {ext}");
         }
         // Extensions whose `.importedEntries` is read directly by Lean core or Batteries must not be skipped.
