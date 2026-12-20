@@ -60,15 +60,19 @@ mod tests {
     #[test]
     fn path_checks_keep_order_and_small_batches_on_the_caller() {
         let caller = std::thread::current().id();
-        for n in [0, 1, 16, 17, 256, 511] {
+        let workers = super::workers();
+        for n in [0usize, 1, 16, 17, 32, 33, 256, 511] {
             let paths: Vec<_> = (0..n).collect();
-            let checked = super::map_paths(&paths, |&i| {
-                if n <= 16 {
-                    assert_eq!(std::thread::current().id(), caller);
-                }
-                i
-            });
-            assert_eq!(checked, paths);
+            let checked = super::map_paths(&paths, |&i| (std::thread::current().id(), i));
+            let threads: std::collections::HashSet<_> = checked.iter().map(|&(id, _)| id).collect();
+            assert!(threads.len() <= workers.min(n.div_ceil(16)));
+            if n > 0 {
+                assert!(threads.contains(&caller));
+            }
+            if n > 16 && workers > 1 {
+                assert!(threads.len() >= 2);
+            }
+            assert!(checked.into_iter().map(|(_, i)| i).eq(paths));
         }
     }
 
