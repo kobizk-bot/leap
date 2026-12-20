@@ -269,49 +269,43 @@ impl Published {
             if !track {
                 // Sole owner (`rc == 1`, not root): cannot close a cycle without passing through an
                 // `rc != 1` node, so tail-loop on the last non-scalar child without stack growth.
-                let mut last_non_scalar: Option<Ref<'_>> = None;
-                for &field in fields {
+                let Some(last_idx) = fields.iter().rposition(|f| !f.is_scalar()) else {
+                    return Some(tail_ok);
+                };
+                for &field in &fields[..last_idx] {
                     if field.is_scalar() { continue; }
-                    if let Some(prev) = last_non_scalar.replace(field) {
-                        let ok = if depth >= 1024 {
-                            self.immutable_fresh_iter(prev, false, images, persistent)
-                        } else {
-                            self.immutable_fresh_rec(prev, false, depth + 1, images, persistent)?
-                        };
-                        tail_ok &= ok;
-                    }
+                    let ok = if depth >= 1024 {
+                        self.immutable_fresh_iter(field, false, images, persistent)
+                    } else {
+                        self.immutable_fresh_rec(field, false, depth + 1, images, persistent)?
+                    };
+                    tail_ok &= ok;
                 }
-                if let Some(last) = last_non_scalar {
-                    o = last;
-                    continue;
-                }
-                return Some(tail_ok);
+                o = fields[last_idx];
+                continue;
             }
             if depth >= 1024 {
                 // Preserve any active ancestor path while completing this deep subtree iteratively.
-                return Some(tail_ok && self.immutable_fresh_iter(o, is_root, images, persistent));
+                let ok = self.immutable_fresh_iter(o, is_root, images, persistent);
+                return Some(tail_ok && ok);
             }
             let addr = o.addr();
-            let mut pushed = false;
             let mut all_ok = true;
-            for &field in fields {
-                if field.is_scalar() { continue; }
-                if !pushed {
-                    if !self.path.push(addr) {
-                        return None;
-                    }
-                    pushed = true;
+            if let Some(first_idx) = fields.iter().position(|f| !f.is_scalar()) {
+                if !self.path.push(addr) {
+                    return None;
                 }
-                match self.immutable_fresh_rec(field, false, depth + 1, images, persistent) {
-                    Some(true) => {}
-                    Some(false) => all_ok = false,
-                    None => {
-                        self.path.pop(addr);
-                        return None;
+                for &field in &fields[first_idx..] {
+                    if field.is_scalar() { continue; }
+                    match self.immutable_fresh_rec(field, false, depth + 1, images, persistent) {
+                        Some(true) => {}
+                        Some(false) => all_ok = false,
+                        None => {
+                            self.path.pop(addr);
+                            return None;
+                        }
                     }
                 }
-            }
-            if pushed {
                 self.path.pop(addr);
             }
             if all_ok {

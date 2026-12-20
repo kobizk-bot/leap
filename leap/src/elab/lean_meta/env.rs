@@ -9310,26 +9310,25 @@ fn scoped_parser_state<C: Core>(
             |r| { if collect { escaped_list_roots.push(r.to_owned()); } },
             |addr| { if collect { escaped_thunk_addrs.push(addr); } },
         )?
-    } else if rt.host.exts.scoped_imports[&i].parser_prefixes.contains_key(&prefix) {
-        let (mut state, mut cat_view, mut deferred) = {
-            let saved_prefix = &rt.host.exts.scoped_imports[&i].parser_prefixes[&prefix];
-            all_pure &= saved_prefix.pure;
-            escaped_safe &= saved_prefix.pure;
-            if !saved_prefix.parsers.is_empty() {
-                has_thunks = true;
-            }
-            let cell_ctx = if escaped_safe { lean_rt::obj::ESCAPED_CONTEXT } else { cur_ctx };
-            let collect = escaped_safe;
-            saved_prefix.materialize(
-                lazy_fns,
-                env_pub,
-                opts_pub,
-                aliases.borrow(),
-                cell_ctx,
-                |r| { if collect { escaped_list_roots.push(r.to_owned()); } },
-                |addr| { if collect { escaped_thunk_addrs.push(addr); } },
-            )?
-        };
+    } else if let Some(materialized) = rt.host.exts.scoped_imports[&i].parser_prefixes.get(&prefix).map(|saved_prefix| {
+        all_pure &= saved_prefix.pure;
+        escaped_safe &= saved_prefix.pure;
+        if !saved_prefix.parsers.is_empty() {
+            has_thunks = true;
+        }
+        let cell_ctx = if escaped_safe { lean_rt::obj::ESCAPED_CONTEXT } else { cur_ctx };
+        let collect = escaped_safe;
+        saved_prefix.materialize(
+            lazy_fns,
+            env_pub,
+            opts_pub,
+            aliases.borrow(),
+            cell_ctx,
+            |r| { if collect { escaped_list_roots.push(r.to_owned()); } },
+            |addr| { if collect { escaped_thunk_addrs.push(addr); } },
+        )
+    }) {
+        let (mut state, mut cat_view, mut deferred) = materialized?;
         if !pending.is_empty() {
             let mut seen = super::parser_ext::SeenTokens::default();
             for next in pending.into_iter().rev() {
