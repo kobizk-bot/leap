@@ -5,7 +5,7 @@
 //! variables and metavariables get names of the conversion's own, distinct from every other conversion's.
 #![forbid(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
-use super::{MetaHost, boundary, env, handles, parser, state, syntax};
+use super::{MetaHost, boundary, env, handles, lcnf, parser, phm, state, syntax};
 use crate::core::Core;
 use crate::elab::info_tree::{Context, Elaborator, Info, InfoAssignment, LeanContext, LeanTree, TacticState, Tree};
 use crate::expr::{E, Expr};
@@ -1923,6 +1923,157 @@ pub(super) fn substitute_lazy(ts: Vec<LeanTree>, lazy: &[(Obj<lean::Name>, Obj<l
     ts.into_iter().map(|t| LeanTree(substitute_info_tree(t.0.borrow(), &map))).collect()
 }
 
+/// `Lean.Elab.InfoTree.substitute` over a Lean `PersistentHashMap MVarId InfoTree`,
+/// sharing unchanged subtrees by pointer identity.
+fn substitute_info_tree_phm<'a>(
+    mut t: Ref<'a, lean::InfoTree>,
+    assignment: Ref<'a, lean::PersistentHashMap<lean::MVarId, lean::InfoTree>>,
+    depth: u32,
+) -> Obj<lean::InfoTree> {
+    use lean::InfoTreeView as V;
+    loop {
+        match t.view() {
+            V::Context(c) => {
+                if depth >= 512 {
+                    return substitute_info_tree_phm_iter(t, assignment);
+                }
+                let sub = substitute_info_tree_phm(c.t(), assignment, depth + 1);
+                return if sub.borrow().same(c.t()) {
+                    t.to_owned()
+                } else {
+                    Obj::<lean::InfoTree>::context(c.i().to_owned(), sub)
+                };
+            }
+            V::Node(n) => {
+                if depth >= 512 {
+                    return substitute_info_tree_phm_iter(t, assignment);
+                }
+                let Ok(cs) = state::pa_map_ref(n.children(), &mut |ch| -> Result<_, std::convert::Infallible> {
+                    Ok(substitute_info_tree_phm(ch, assignment, depth + 1))
+                });
+                return if cs.borrow().same(n.children()) {
+                    t.to_owned()
+                } else {
+                    Obj::<lean::InfoTree>::node(n.i().to_owned(), cs)
+                };
+            }
+            V::Hole(h) => {
+                let id = h.mvar_id();
+                let hash = lean_rt::name::mix_hash(0, lean_rt::name::hash(id));
+                let Ok(found) = phm::phm_find(assignment, hash, |k| -> Result<_, std::convert::Infallible> {
+                    Ok(lean_rt::name::eq(k, id))
+                });
+                match found {
+                    Some((_, rep)) => t = rep,
+                    None => return t.to_owned(),
+                }
+            }
+        }
+    }
+}
+
+/// Iterative fallback for [`substitute_info_tree_phm`] on deeply nested trees (`depth >= 512`).
+#[cold]
+#[inline(never)]
+fn substitute_info_tree_phm_iter<'a>(
+    root: Ref<'a, lean::InfoTree>,
+    assignment: Ref<'a, lean::PersistentHashMap<lean::MVarId, lean::InfoTree>>,
+) -> Obj<lean::InfoTree> {
+    use lean::InfoTreeView as V;
+    enum Frame<'a> {
+        Context { orig: Ref<'a, lean::InfoTree>, info: Ref<'a, lean::PartialContextInfo>, child: Ref<'a, lean::InfoTree> },
+        Node { orig: Ref<'a, lean::InfoTree>, info: Ref<'a, lean::Info>, children: Ref<'a, lean::PersistentArray<lean::InfoTree>>, count: usize },
+    }
+    enum Work<'a> {
+        Visit(Ref<'a, lean::InfoTree>),
+        Finish(Frame<'a>),
+    }
+    let mut work: Vec<Work<'_>> = vec![Work::Visit(root)];
+    let mut results: Vec<Obj<lean::InfoTree>> = Vec::new();
+    let mut scratch: Vec<Ref<'_, lean::InfoTree>> = Vec::new();
+    while let Some(step) = work.pop() {
+        match step {
+            Work::Visit(mut t) => loop {
+                match t.view() {
+                    V::Context(c) => {
+                        let child = c.t();
+                        work.push(Work::Finish(Frame::Context { orig: t, info: c.i(), child }));
+                        work.push(Work::Visit(child));
+                        break;
+                    }
+                    V::Node(n) => {
+                        let pa = n.children();
+                        scratch.clear();
+                        state::pa_elems(pa, &mut scratch);
+                        let count = scratch.len();
+                        if count == 0 {
+                            results.push(t.to_owned());
+                            break;
+                        }
+                        work.push(Work::Finish(Frame::Node { orig: t, info: n.i(), children: pa, count }));
+                        for &ch in scratch.iter().rev() {
+                            work.push(Work::Visit(ch));
+                        }
+                        break;
+                    }
+                    V::Hole(h) => {
+                        let id = h.mvar_id();
+                        let hash = lean_rt::name::mix_hash(0, lean_rt::name::hash(id));
+                        let Ok(found) = phm::phm_find(assignment, hash, |k| -> Result<_, std::convert::Infallible> {
+                            Ok(lean_rt::name::eq(k, id))
+                        });
+                        match found {
+                            Some((_, rep)) => t = rep,
+                            None => {
+                                results.push(t.to_owned());
+                                break;
+                            }
+                        }
+                    }
+                }
+            },
+            Work::Finish(Frame::Context { orig, info, child }) => {
+                let sub = results.pop().expect("context child result");
+                let out = if sub.borrow().same(child) {
+                    orig.to_owned()
+                } else {
+                    Obj::<lean::InfoTree>::context(info.to_owned(), sub)
+                };
+                results.push(out);
+            }
+            Work::Finish(Frame::Node { orig, info, children, count }) => {
+                let start = results.len() - count;
+                let mut iter = results.drain(start..);
+                let Ok(cs) = state::pa_map_ref(children, &mut |_| -> Result<_, std::convert::Infallible> {
+                    Ok(iter.next().expect("node child result"))
+                });
+                drop(iter);
+                let out = if cs.borrow().same(children) {
+                    orig.to_owned()
+                } else {
+                    Obj::<lean::InfoTree>::node(info.to_owned(), cs)
+                };
+                results.push(out);
+            }
+        }
+    }
+    results.pop().expect("root result")
+}
+
+/// `Lean.Elab.InfoTree.substitute`: O(1) when `assignment` is empty, pointer-sharing unchanged subtrees otherwise.
+lean_rt::prim! {
+    fn info_tree_substitute[C: Core](_rt: H<C>, tree: Obj, assignment: Ref) -> Obj {
+        let map = assignment
+            .downcast::<lean::PersistentHashMap<lean::MVarId, lean::InfoTree>>()
+            .map_err(Trap)?;
+        if lcnf::is_phm_empty(map) {
+            return Ok(tree);
+        }
+        let tree_ref = tree.borrow().downcast::<lean::InfoTree>().map_err(Trap)?;
+        Ok(substitute_info_tree_phm(tree_ref, map, 0).erase())
+    }
+}
+
 /// `Lean.Elab.InfoTree.substitute` over a Rust map, sharing unchanged subtrees by pointer identity.
 fn substitute_info_tree(t: Ref<'_, lean::InfoTree>, map: &NameMap<Obj<lean::InfoTree>>) -> Obj<lean::InfoTree> {
     use lean::InfoTreeView as V;
@@ -2522,6 +2673,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig(frozen_mctx::<C>());
     rt.over_sig(freeze_lctx::<C>());
     rt.over_typed("Leap.freezeObject", freeze_object::<C>());
+    rt.over_typed("Lean.Elab.InfoTree.substitute", info_tree_substitute::<C>());
 }
 
 /// Hand the trees the native elaborator recorded for Lean code that had it elaborate in the current declaration to
@@ -2849,5 +3001,72 @@ mod tests {
                 assert_eq!(conv3.lmvars, vec![0, 1], "level mvars must be declared in creation order");
             });
         }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn substitute_info_tree_phm_shares_unchanged_and_handles_deep_trees() {
+        use super::super::metam::testing::empty_map;
+        let info = Obj::<lean::Info>::of_field_redecl_info(Obj::<lean::Syntax>::missing());
+        let ctx_info = Obj::<lean::PartialContextInfo>::parent_decl_ctx(Obj::<lean::Name>::of_str("P"));
+        let h1 = Obj::<lean::Name>::of_str("h1");
+        let h2 = Obj::<lean::Name>::of_str("h2");
+        let other = Obj::<lean::Name>::of_str("other");
+        let leaf = Obj::<lean::InfoTree>::node(info.clone(), state::pa_empty());
+        let sibling = Obj::<lean::InfoTree>::context(ctx_info.clone(), leaf.clone());
+        let root = Obj::<lean::InfoTree>::node(
+            info.clone(),
+            state::pa_from_vec(vec![Obj::<lean::InfoTree>::hole(h1.clone()), sibling.clone()]),
+        );
+
+        // 1. Empty map is detected in O(1) and returns pointer-identical tree.
+        let empty: Obj<lean::PersistentHashMap<lean::MVarId, lean::InfoTree>> = empty_map();
+        assert!(lcnf::is_phm_empty(empty.borrow()));
+        let out_empty = substitute_info_tree_phm(root.borrow(), empty.borrow(), 0);
+        assert!(out_empty.borrow().same(root.borrow()));
+
+        // 2. Non-empty map with no matching holes preserves pointer identity of the whole tree.
+        let unrelated = state::mvar_phm_insert(empty.clone(), other, leaf.clone());
+        assert!(!lcnf::is_phm_empty(unrelated.borrow()));
+        let out_unrelated = substitute_info_tree_phm(root.borrow(), unrelated.borrow(), 0);
+        assert!(out_unrelated.borrow().same(root.borrow()));
+
+        // 3. Chained hole substitution (h1 -> node(h2), h2 -> leaf) preserves unchanged sibling.
+        let fill1 = Obj::<lean::InfoTree>::node(info.clone(), state::pa_from_vec(vec![Obj::<lean::InfoTree>::hole(h2.clone())]));
+        let map = state::mvar_phm_insert(empty.clone(), h1.clone(), fill1);
+        let map = state::mvar_phm_insert(map, h2.clone(), leaf.clone());
+        let out = substitute_info_tree_phm(root.borrow(), map.borrow(), 0);
+        assert!(!out.borrow().same(root.borrow()));
+        let lean::InfoTreeView::Node(n) = out.borrow().view() else { panic!("expected node"); };
+        let mut chs = Vec::new();
+        state::pa_elems(n.children(), &mut chs);
+        assert_eq!(chs.len(), 2);
+        assert!(chs[1].same(sibling.borrow()), "unchanged sibling must be shared by pointer");
+        let lean::InfoTreeView::Node(n0) = chs[0].view() else { panic!("expected filled node"); };
+        let mut inner = Vec::new();
+        state::pa_elems(n0.children(), &mut inner);
+        assert_eq!(inner.len(), 1);
+        assert!(inner[0].same(leaf.borrow()), "chained hole h1 -> h2 must resolve to leaf");
+
+        // 4. Deep tree (> 512) exercises iterative fallback for both unchanged sharing and deep hole replacement.
+        let mut deep_unchanged = leaf.clone();
+        let mut deep_with_hole = Obj::<lean::InfoTree>::hole(h1);
+        for _ in 0..600 {
+            deep_unchanged = Obj::<lean::InfoTree>::context(ctx_info.clone(), deep_unchanged);
+            deep_with_hole = Obj::<lean::InfoTree>::context(ctx_info.clone(), deep_with_hole);
+        }
+        let out_deep_same = substitute_info_tree_phm(deep_unchanged.borrow(), map.borrow(), 0);
+        assert!(out_deep_same.borrow().same(deep_unchanged.borrow()), "deep unchanged tree must share root");
+
+        let out_deep_sub = substitute_info_tree_phm(deep_with_hole.borrow(), map.borrow(), 0);
+        let mut cur = out_deep_sub.borrow();
+        for _ in 0..600 {
+            let lean::InfoTreeView::Context(c) = cur.view() else { panic!("expected context"); };
+            cur = c.t();
+        }
+        let lean::InfoTreeView::Node(dn) = cur.view() else { panic!("expected deep filled node"); };
+        let mut deep_inner = Vec::new();
+        state::pa_elems(dn.children(), &mut deep_inner);
+        assert_eq!(deep_inner.len(), 1);
+        assert!(deep_inner[0].same(leaf.borrow()));
     }
 }

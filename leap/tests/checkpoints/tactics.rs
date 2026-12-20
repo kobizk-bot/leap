@@ -454,7 +454,9 @@ fn trivial_expands_as_its_macro() {
 /// Lean tactics read the same scoped simproc erasures as native `simp`.
 #[test]
 fn scoped_simproc_erasure_is_visible_to_lean_tactics() {
-    check_project(&[("CompPoly", include_str!("../fixtures/scoped_simproc_erasure.lean"))]);
+    let project = check_project(&[("CompPoly", include_str!("../fixtures/scoped_simproc_erasure.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    assert_eq!(messages.matches("dupLogProc fired").count(), 2, "expected dupLogProc to fire once per example:\n{messages}");
 }
 
 /// A hypothesis whose statement applies a `let`-bound predicate rewrites the predicate's occurrences to `True`, with or
@@ -468,6 +470,13 @@ fn simp_uses_a_let_predicate_hypothesis() {
 #[test]
 fn simp_callbacks_record_no_simp_set_extension() {
     check_project(&[("CompPoly", include_str!("../fixtures/extra_mod_uses_simp_callback_sets.lean"))]);
+}
+
+/// A `simp` callback's entry `MetavarContext` stays pinned across periodic `Sync::collect_versions()`
+/// sweeps when Lean derives and restores a newer context (e.g. `withoutModifyingElabMetaStateWithInfo`).
+#[test]
+fn simp_callback_checkpoint_survives_version_collection() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_callback_version_gc.lean"))]);
 }
 
 /// Each of Lean code's frontend runs (`IO.processCommands`, Lake's `lakefile.lean` elaboration) names its

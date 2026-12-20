@@ -414,12 +414,13 @@ pub struct SimpCtx {
     pub stats: super::simp_stats::SimpStats,
 }
 
-/// One `Simprocs` table of a `SimprocsArray` with its pre/post discrimination trees.
+/// One `Simprocs` table of a `SimprocsArray` with its pre/post discrimination trees and per-table erased set.
 #[derive(Clone)]
 pub struct SimprocTable {
     pub procs: std::rc::Rc<Vec<super::lean_meta::LeanSimproc>>,
     pub pre: Trie,
     pub post: Trie,
+    pub erased: std::rc::Rc<FxHashSet<Name>>,
 }
 
 /// What a run's `Simp.State` caches: its `cache` (with the keys of its terms), `dsimpCache` and `congrCache`.
@@ -476,9 +477,13 @@ impl SimpCtx {
                 procs: Default::default(),
                 pre: Trie::new(),
                 post: Trie::new(),
+                erased: Default::default(),
             });
         }
         let table = &mut self.lean_simproc_tables[0];
+        if table.erased.contains(&sp.name) {
+            std::rc::Rc::make_mut(&mut table.erased).remove(&sp.name);
+        }
         let i = table.procs.len() as u32;
         let trie = if sp.post { &mut table.post } else { &mut table.pre };
         trie.insert(&sp.keys, i);
@@ -1342,7 +1347,7 @@ impl<C: Core> Elab<C> {
         ctx.ground_trace = outer.ground_trace;
         ctx.simprocs = false;
         self.add_set_state(&mut ctx, set);
-        self.lean_meta_simprocs(&mut ctx, true, &[set], &[])?;
+        self.lean_meta_simprocs(&mut ctx, true, &[super::simp_args::SimprocArg::Ext(set)])?;
         ctx.steps = outer.steps;
         ctx.stats.diag = std::mem::take(&mut outer.stats.diag);
         let result = self.simp(&mut ctx, e);
@@ -4416,7 +4421,7 @@ impl<C: Core> Elab<C> {
                 let sp = &ctx.lean_simproc_tables[ti].procs[i as usize];
                 (sp.name, sp.native, sp.grind)
             };
-            if ctx.erased_simprocs.contains(&name) {
+            if ctx.lean_simproc_tables[ti].erased.contains(&name) || ctx.erased_simprocs.contains(&name) {
                 continue;
             }
             let (p, rest) = self.peel(e, extra);
@@ -4519,7 +4524,7 @@ impl<C: Core> Elab<C> {
                 let sp = &ctx.lean_simproc_tables[ti].procs[i as usize];
                 (sp.name, sp.dsimp, sp.native, sp.grind)
             };
-            if !dsimp || ctx.erased_simprocs.contains(&name) {
+            if !dsimp || ctx.lean_simproc_tables[ti].erased.contains(&name) || ctx.erased_simprocs.contains(&name) {
                 continue;
             }
             let (p, rest) = self.peel(e, extra);
@@ -4825,27 +4830,30 @@ impl<C: Core> Elab<C> {
         for set in ctx.sets.clone() {
             self.add_set_state(&mut ctx, set);
         }
+        let mut simproc_args = Vec::new();
         if only {
             for n in ["eq_self", "iff_self"] {
                 let c = self.m.n(n);
                 self.add_local_thm(&mut ctx, c, false, false, DEFAULT_PRIO)?;
             }
         } else if !self.in_file {
-            // Prefix elaboration overlays erasures on the simprocs read from the module environment.
-            ctx.erased_simprocs.extend(self.scope.erased_simprocs());
+            // Prefix elaboration overlays erasures on the base simprocs read from the module environment.
+            for n in self.scope.erased_simprocs() {
+                ctx.erased_simprocs.insert(n);
+                simproc_args.push(super::simp_args::SimprocArg::Erase(n));
+            }
         }
         if ctx.cfg.locals {
             self.add_simp_locals(&mut ctx, kind == SimpKind::DSimp);
         }
-        let (mut lean_sets, mut lean_listed) = (Vec::new(), Vec::new());
         if args.nargs() == 0 {
-            self.lean_meta_simprocs(&mut ctx, only, &lean_sets, &lean_listed)?;
+            self.lean_meta_simprocs(&mut ctx, only, &simproc_args)?;
             return Ok(super::simp_args::MkSimpContextResult { ctx, args: Vec::new() });
         }
         let items: Vec<Syntax> = args.arg(1).args().iter().filter(|a| a.atom_val().is_none()).cloned().collect();
         let simp_all = kind == SimpKind::SimpAll;
-        let parsed = self.elab_simp_args(&mut ctx, &items, simp_all, kind, simp_all, &mut lean_sets, &mut lean_listed)?;
-        self.lean_meta_simprocs(&mut ctx, only, &lean_sets, &lean_listed)?;
+        let parsed = self.elab_simp_args(&mut ctx, &items, simp_all, kind, simp_all, &mut simproc_args)?;
+        self.lean_meta_simprocs(&mut ctx, only, &simproc_args)?;
         Ok(super::simp_args::MkSimpContextResult { ctx, args: parsed })
     }
 
