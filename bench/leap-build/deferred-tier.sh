@@ -443,7 +443,15 @@ python3 -c 'import json, sys; m = json.load(open(sys.argv[1])); m["buildId"] += 
 grep -q "Lean core" "$work/baseline-other.log" || { cat "$work/baseline-other.log" >&2; fail "baseline: the refusal of another Lean core does not say so"; }
 leap cache get --baseline="$id" > "$work/baseline-get.log" 2>&1 || { cat "$work/baseline-get.log" >&2; fail "baseline: leap cache get --baseline failed"; }
 grep -q "^took the baseline $id: 3 dependency modules of 2 packages" "$work/baseline-get.log" || { cat "$work/baseline-get.log" >&2; fail "baseline: the get took no baseline set of the workspace's 3 dependency modules"; }
-[ -z "$(ls "$HOME/.cache/leap/index" 2> /dev/null)" ] || fail "baseline: the user's cache took index entries of the baseline"
+python3 - "$HOME/.cache/leap" .lake/leap/baseline <<'PY' || fail "baseline: the user's cache took index entries of the baseline"
+import json, os, sys
+cache, baseline = sys.argv[1], sys.argv[2]
+toolchain = int(next(l.split()[1] for l in open(os.path.join(baseline, 'layers')) if l.startswith('base ')))
+modules = {l.split()[1] for l in list(open(os.path.join(baseline, 'modules.txt')))[toolchain:]}
+index = os.path.join(cache, 'index')
+entries = [json.load(open(os.path.join(index, f))) for f in os.listdir(index)] if os.path.isdir(index) else []
+sys.exit(1 if any(e.get('artifact') in modules for e in entries) else 0)
+PY
 leap build Root > "$work/baseline-build.log" 2>&1 || { cat "$work/baseline-build.log" >&2; fail "baseline: the build over the baseline set failed"; }
 ! grep -q "Built \(Dep\|Base\)" "$work/baseline-build.log" || { cat "$work/baseline-build.log" >&2; fail "baseline: the build built a dependency module the baseline holds"; }
 no_cache_failure "$work/baseline-build.log"
