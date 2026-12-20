@@ -5321,6 +5321,55 @@ pub fn ir_head<C: Core>(e: &mut Elab<C>, definer: crate::name::Name, f: crate::n
     env::ir_head(&mut meta.rt, definer, f, via).map_err(|t| t.0)
 }
 
+fn read_stock_ir(files: &StockFiles) -> Result<lean_rt::verified::Image, String> {
+    let parts = if files.ir.is_empty() { &files.olean } else { &files.ir };
+    let paths: Vec<_> = parts.iter().map(|(p, h)| (p.as_path(), *h)).collect();
+    lean_rt::verified::Image::read(&paths, &STOCK_TOOLCHAIN).map_err(|r| r.0)
+}
+
+/// A provider's verified IR for the duration of a consumer's mixing check. Keep an index,
+/// so no reference into the temporary image can outlive it.
+pub struct StockIr {
+    image: lean_rt::verified::Image,
+    index: usize,
+}
+
+impl StockIr {
+    pub fn read(files: &StockFiles) -> Result<Self, String> {
+        let image = read_stock_ir(files)?;
+        let data = image.module_data(image.hashes().len() - 1)?;
+        let ext = lean_rt::obj::Obj::<lean_rt::views::Name>::of_str("Lean.IR.declMapExt");
+        let (index, entry) = data.entries().iter().enumerate().find(|(_, p)| p.fst().eq(ext.borrow()))
+            .ok_or("no stock IR declarations")?;
+        entry.snd().check_shape::<lean_rt::view::Array<lean_rt::views::IrDecl>>()?;
+        Ok(Self { image, index })
+    }
+
+    /// Check the entire helper, including parameter types, borrow flags and body. Collect dependencies
+    /// from leap's copy only, so no name from the temporary stock image enters the host's caches.
+    pub fn helper_calls<C: Core>(&self, e: &mut Elab<C>, definer: crate::name::Name, f: crate::name::Name)
+        -> Result<Vec<crate::name::Name>, String>
+    {
+        use lean_rt::views::{IrDecl, IrDeclView};
+        let module = e.module;
+        let mut meta = Meta::enter(e).ok_or("no meta layer")?;
+        let rt = &mut meta.rt;
+        let name = syntax::lean_name_owned(&mut rt.host, f);
+        let lookup = |decls| env::lookup_ir_decl(decls, name.borrow().erase());
+        let ours = env::module_functions(rt, definer).and_then(lookup)
+            .ok_or("no local compiled code")?.downcast::<IrDecl>()?;
+        let data = self.image.root(self.image.hashes().len() - 1).downcast::<lean_rt::views::ModuleData>()?;
+        let decls = data.entries().get(self.index).expect("checked IR entry").snd();
+        let stock = lookup(decls.erase()).ok_or("no stock compiled code")?.downcast::<IrDecl>()?;
+        if !matches!(ours.view(), IrDeclView::Fdecl(_)) || !ir_compare::same(ours.erase(), stock.erase()) {
+            return Err("different compiled bodies".into());
+        }
+        let env = env::environment(rt, module).map_err(|t| t.0)?;
+        let calls = lean_rt::calls::ir_uses(rt, env.ref_handle(), ours.to_owned()).map_err(|t| t.0)?;
+        Ok(calls.borrow().iter().map(|n| syntax::native_name_ref(&mut rt.host, n)).collect())
+    }
+}
+
 /// Of each function of `names`, the interface (LeapMeta's `irSig` and `irVia`) of stock's build of a module, from its
 /// files `files`, read as [`stock_module`] reads them; none for one it has no compiled code of. The image goes once read,
 /// the one image of persistent objects the process frees: what is kept of it is strings made from it, and its objects
@@ -5332,10 +5381,8 @@ pub fn ir_head<C: Core>(e: &mut Elab<C>, definer: crate::name::Name, f: crate::n
 pub fn stock_ir_heads<C: Core>(e: &mut Elab<C>, files: &StockFiles, names: &[crate::name::Name])
     -> Result<Vec<Option<(String, Option<String>)>>, String>
 {
-    let parts = if files.ir.is_empty() { &files.olean } else { &files.ir };
-    let paths: Vec<(&std::path::Path, u64)> = parts.iter().map(|(p, h)| (p.as_path(), *h)).collect();
-    let image = lean_rt::verified::Image::read(&paths, &STOCK_TOOLCHAIN).map_err(|r| r.0)?;
-    let root = image.module_data(parts.len() - 1).map_err(|e| format!("its IR: {e}"))?;
+    let image = read_stock_ir(files)?;
+    let root = image.module_data(image.hashes().len() - 1).map_err(|e| format!("its IR: {e}"))?;
     let mut meta = Meta::enter(e).ok_or("no meta layer")?;
     let heads = stock::ir_heads_at(&mut meta.rt, root, names).map_err(|t| format!("its IR: {}", t.0))?;
     #[cfg(debug_assertions)]
