@@ -198,6 +198,7 @@ impl FrozenContexts {
     }
 
     fn insert(&mut self, m: Ref<'_, MetavarContext>, storage: ContextStorage) {
+        m.note_task_free_mctx();
         // Readers, including deferred linters, can hold a context after its command returns. Release
         // contexts only this set holds once the set doubles (a persistent context is not exclusive).
         if self.owned.len() >= self.live_after_sweep.saturating_mul(2).max(64) {
@@ -1009,6 +1010,7 @@ impl Conv {
                 choice_resolution_info(rt, stx, Obj::<lean_rt::view::Nat>::of_u64(*chosen_alt_idx as u64))?
             }
         };
+        out.borrow().note_task_free_info();
         Ok(out)
     }
 
@@ -2586,6 +2588,7 @@ fn freeze_info_tree_in<C: Core>(rt: &mut Rt<H<C>>, mctx: Option<Ref<'_, MetavarC
         }
         TV::Node(n) => {
             let new_info = freeze_info_in(rt, mctx, n.i())?;
+            new_info.borrow().note_task_free_info();
             let new_cs = state::pa_map_ref(n.children(), &mut |ch| freeze_info_tree_in(rt, mctx, ch))?;
             if new_info.borrow().same(n.i()) && new_cs.borrow().same(n.children()) {
                 Ok(t.to_owned())
