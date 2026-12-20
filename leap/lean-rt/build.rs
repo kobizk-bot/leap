@@ -43,6 +43,19 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed={}", uv.display());
     println!("cargo:rerun-if-changed={}", leanrt.display());
+    prepared_src_hash();
+}
+
+/// Compile-time BLAKE3 digest of the interpreter preparation sources so [`prepared::open_prepared`]
+/// does not embed or re-hash ~1.5 MiB of Rust source strings on every process start.
+fn prepared_src_hash() {
+    let mut h = blake3::Hasher::new();
+    for file in ["src/prog.rs", "src/inline.rs", "src/ir.rs", "src/interp.rs", "src/prepared.rs", "src/view.rs", "src/views.rs"] {
+        println!("cargo:rerun-if-changed={file}");
+        let bytes = std::fs::read(file).unwrap_or_else(|e| panic!("{file}: {e}"));
+        h.update(&bytes);
+    }
+    println!("cargo:rustc-env=LEAP_PREPARED_SRC_HASH={}", h.finalize().to_hex());
 }
 
 /// The Lean version leap targets, from its one source, `leap/lean-meta/lean-toolchain` (`leanprover/lean4:vX.Y.Z`), as
