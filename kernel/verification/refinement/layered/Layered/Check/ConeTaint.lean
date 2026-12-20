@@ -1486,7 +1486,7 @@ theorem derives_goodVal {W : World} {K P_proj : U32 → Prop} {AllowNat AllowStr
     refine ⟨fun hf ha => ?_, fun _ _ _ heq _ => by cases heq⟩
     cases h with
     | const _ _ _ => exact ⟨hf.1, goodRecSpine_snoc hf.2 ha⟩
-    | rigid _ _ | loc _ _ _ _ | proj _ _ _ | stuck _ => exact ⟨hf.1, goodSpine_append hf.2 ⟨ha, trivial⟩⟩
+    | rigid _ _ | loc _ _ _ _ | proj _ _ _ | stuck _ | letVal _ _ => exact ⟨hf.1, goodSpine_append hf.2 ⟨ha, trivial⟩⟩
   | applySpineNil => exact ⟨fun hf _ => hf, fun _ _ _ _ _ hle => by simp at hle⟩
   | applySpineCons hap _ ihap ihrest => exact case_applySpineCons hap (ihap hLoc) (ihrest hLoc)
   | ctorProjNever hd hk _ hget _ =>

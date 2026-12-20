@@ -1549,7 +1549,7 @@ theorem derives_inferFull_let_inv {W : World} {Δ : Ctx} {σ : CEnv} {e t v b : 
       Derives W Δ (.infer .full σ' v vt) ∧ Derives W Δ (.eval σ' t tv) ∧
       (Derives W Δ (.conv tv vt) ∨ Derives W Δ (.conv vt tv)) ∧
       Derives W Δ (.eval σ' v x) ∧
-      Derives W Δ (.infer .full (σ'.push (if wrapped then .neutral (.letVal x tv) [] else x)) b τ) := by
+      Derives W Δ (.infer .full (σ'.push (if wrapped then .neutral (.letVal x tv) List.nil else x)) b τ) := by
   generalize hf : Form.infer .full σ e τ = fm at h
   induction h generalizing σ with
   | inferAgree ha hr _ ih =>
