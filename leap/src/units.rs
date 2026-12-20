@@ -33,11 +33,13 @@ pub enum Path {
     Compare,
     /// A syntax node tested by a search in preorder.
     SyntaxVisit,
+    /// A Unicode scalar read while handling whitespace in a diagnostic comparison.
+    GuardChar,
 }
 
-pub const PATHS: [Path; 13] =
+pub const PATHS: [Path; 14] =
     [Path::Store, Path::Traverse, Path::Whnf, Path::Defeq, Path::Infer, Path::Synth, Path::Discr, Path::Order, Path::State, Path::Eqv,
-     Path::Scan, Path::Compare, Path::SyntaxVisit];
+     Path::Scan, Path::Compare, Path::SyntaxVisit, Path::GuardChar];
 
 impl Path {
     pub fn name(self) -> &'static str {
@@ -55,6 +57,7 @@ impl Path {
             Path::Scan => "scan",
             Path::Compare => "compare",
             Path::SyntaxVisit => "syntax_visit",
+            Path::GuardChar => "guard_char",
         }
     }
 }
@@ -68,7 +71,7 @@ thread_local! {
 /// lean-rt spends per counted allocation running Lean code in a release build
 /// (ideas/heartbeats.md, "The cost of a unit"). Measured, never tuned: a command over stock under these costs is work to
 /// cut in leap.
-pub const PATH_COST: [u64; PATHS.len()] = [432, 770, 1475, 7581, 2119, 23942, 10294, 2614, 67, 446, 4355, 53, 75];
+pub const PATH_COST: [u64; PATHS.len()] = [432, 770, 1475, 7581, 2119, 23942, 10294, 2614, 67, 446, 4355, 53, 75, 52];
 
 /// This thread's units so far, each at its path's cost, in thousandths of a counted Lean allocation.
 pub fn cost() -> u64 {

@@ -33,7 +33,7 @@ pub struct XCands {
     /// Candidates not read because the declaration that found them looked up the hidden target.
     pub refused: u64,
     /// The number of universe parameters of each instance, `u32::MAX` for one missing from the environment.
-    lparams: crate::shared::Shared<Vec<u32>>,
+    lparams: crate::shared::AppendVec<u32>,
     /// Buffers for building keys, which are copied only when stored.
     scratch: (Vec<u32>, Vec<(bool, u32)>, Vec<u32>),
 }
@@ -61,8 +61,29 @@ mod tests {
         m.prepare_instance_indexes();
         let saved = m.xcands.environment(m.info.instances.len());
         m.prepare_instance_indexes();
-        assert!(std::ptr::eq(&*saved.lparams, &*m.xcands.lparams));
+        assert!(crate::shared::AppendVec::base_ptr_eq(&saved.lparams, &m.xcands.lparams));
         assert_eq!(m.instance_lparams(0), Some(1));
+    }
+
+    #[test]
+    fn push_instance_lparams_after_environment_shares_prefix() {
+        let mut m = Meta::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default());
+        let class = m.st.names.of("Class");
+        let ty = m.st.prop();
+        for i in 0..1100 {
+            let name = m.st.names.of(&format!("inst_{i}"));
+            m.env.push(crate::env::Const { name, lparams: vec![class], ty, kind: crate::env::Kind::Axiom, unsafe_: false });
+            m.info.instances.push(crate::info::InstEntry { name, class, prio: 1000.into(),
+                synth_order: Rc::new(Vec::new()), scope: None, module: crate::info::ALWAYS });
+        }
+        m.prepare_instance_indexes();
+        let saved = m.xcands.environment(m.info.instances.len());
+        let extra = m.st.names.of("inst_extra");
+        m.env.push(crate::env::Const { name: extra, lparams: vec![class, class], ty, kind: crate::env::Kind::Axiom, unsafe_: false });
+        m.push_instance_lparams(extra);
+        assert!(crate::shared::AppendVec::shares_base(&saved.lparams, &m.xcands.lparams));
+        assert_eq!(saved.lparams.len(), 1100);
+        assert_eq!(m.instance_lparams(1100), Some(2));
     }
 }
 
@@ -104,7 +125,7 @@ impl Meta {
         if from < end {
             // Skip the prefix before looking up entries. Skipping on the mapped iterator
             // reads every imported instance on each change to the local suffix.
-            self.xcands.lparams.extend((from..end).map(|i| {
+            self.xcands.lparams.extend_base((from..end).map(|i| {
                 self.env.lparam_count(self.info.instances.at(i).name).map_or(u32::MAX, |k| k as u32)
             }));
         }
