@@ -234,6 +234,7 @@ pub struct MetaHost<C: Core> {
     unfold_reducible_caches: smallvec::SmallVec<[(usize, terms::transform::UnfoldCache); 2]>,
     ematch_unassigned: Option<Obj<lean_rt::views::Expr>>,
     alpha_share_dummy: Option<Obj<lean_rt::views::Expr>>,
+    alpha_share_scratch: Option<terms::sharing::ShareScratch>,
     smart_unfolding_cache: Option<(Obj<lean_rt::views::Options>, bool)>,
     option_diff_cache: Option<(Obj<lean_rt::views::Options>, Obj<lean_rt::views::Options>, std::rc::Rc<[(String, String)]>)>,
     simp_reducible_cfg_cache: Option<(Obj<lean_rt::views::MetaConfigWithKey>, u8, Obj<lean_rt::views::MetaConfigWithKey>)>,
@@ -2469,6 +2470,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         unfold_reducible_caches: smallvec::SmallVec::new(),
         ematch_unassigned: None,
         alpha_share_dummy: None,
+        alpha_share_scratch: None,
         smart_unfolding_cache: None,
         option_diff_cache: None,
         simp_reducible_cfg_cache: None,
@@ -4656,6 +4658,7 @@ pub(crate) fn restore_frontend_linters<C: Core>(e: &mut Elab<C>, saved: &Fronten
     rt.host.frozen_mctxs.clear();
     rt.host.reducible_target_cache = None;
     rt.host.unfold_reducible_caches.clear();
+    rt.host.alpha_share_scratch = None;
     rt.host.live_inst_cache = None;
     rt.host.find_neg_cache.clear();
     rt.host.info_projection = None;
@@ -4719,6 +4722,7 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     rt.host.frozen_mctxs.clear();
     rt.host.reducible_target_cache = None;
     rt.host.unfold_reducible_caches.clear();
+    rt.host.alpha_share_scratch = None;
     rt.host.live_inst_cache = None;
     rt.host.find_neg_cache.clear();
     rt.host.info_projection = None;
@@ -4781,6 +4785,7 @@ pub fn begin_stand_in_module<C: Core>(
     rt.host.frozen_mctxs.clear();
     rt.host.reducible_target_cache = None;
     rt.host.unfold_reducible_caches.clear();
+    rt.host.alpha_share_scratch = None;
     rt.host.live_inst_cache = None;
     rt.host.find_neg_cache.clear();
     rt.host.info_projection = None;
@@ -6603,6 +6608,7 @@ pub fn forget_terms<C: Core>() {
         m.rt.host.frozen_mctxs.forget_tactics();
         m.rt.host.reducible_target_cache = None;
         m.rt.host.unfold_reducible_caches.clear();
+        m.rt.host.alpha_share_scratch = None;
         m.rt.host.live_inst_cache = None;
         m.rt.host.find_neg_cache.clear();
         m.rt.host.info_projection = None;
