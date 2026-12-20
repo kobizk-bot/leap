@@ -4202,12 +4202,12 @@ impl Workspace {
         if !cfg.no_cache && !cfg.olean_only {
             if dependencies.is_empty() {
                 // A workspace that imports none of its dependency packages yet has them ready for when it does.
-                self.admit_archives(plan, &native_keys, download_archives(self.archive_keys(plan), dependency_modules(plan), cfg), cfg);
+                self.admit_archives(plan, &native_keys, download_archives(self.archive_keys(plan), workspace_modules(plan), cfg), cfg);
             } else if !matches!(dep_match, DependencySetMatch::Complete(_)) {
                 let dep_mods = plan.dependencies();
                 let what = dependencies_label(&dep_mods);
                 drop(dep_mods);
-                match self.admit_archives(plan, &native_keys, download_archives(self.archive_keys(plan), dependency_modules(plan), cfg), cfg) {
+                match self.admit_archives(plan, &native_keys, download_archives(self.archive_keys(plan), workspace_modules(plan), cfg), cfg) {
                     crate::build::dependency_cache::Got::Missing => log_line(cfg, &format!("{what} not in the leap cache")),
                     crate::build::dependency_cache::Got::Had => {}
                     crate::build::dependency_cache::Got::Unpacked { .. } => {
@@ -6497,7 +6497,7 @@ impl Workspace {
             let top: Vec<_> = self.archive_keys(&plan).into_iter()
                 .filter(|(_, key, top)| *top && crate::build::dependency_cache::derived_missing(key, &cache)).collect();
             if !top.is_empty() {
-                self.admit_archives(&plan, &native_keys, download_archives(top, dependency_modules(&plan), cfg), cfg);
+                self.admit_archives(&plan, &native_keys, download_archives(top, workspace_modules(&plan), cfg), cfg);
             }
             return 0;
         }
@@ -6508,7 +6508,7 @@ impl Workspace {
         // left to `leap build`.
         let dependency_modules: rustc_hash::FxHashSet<String> = plan.dependencies().into_iter().map(|m| m.name.clone()).collect();
         plan.natives.retain(|n| n.modules.iter().any(|m| dependency_modules.contains(m)));
-        let downloads = download_archives(keys, dependency_modules(&plan), cfg);
+        let downloads = download_archives(keys, workspace_modules(&plan), cfg);
         if pinned { self.natives(&plan, cfg); }
         // The archives enter the user's cache under the keys of their modules, which take the native libraries'.
         let (rows, verified) = self.available_natives(&plan);
@@ -6672,7 +6672,7 @@ fn download_archives(keys: Vec<(String, crate::artifact::Hash, bool)>, modules: 
 }
 
 /// The workspace's dependency modules, of its plan `plan`, in order.
-fn dependency_modules(plan: &Plan) -> Vec<String> {
+fn workspace_modules(plan: &Plan) -> Vec<String> {
     plan.dependencies().into_iter().map(|m| m.name.clone()).collect()
 }
 
