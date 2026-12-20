@@ -808,9 +808,11 @@ fn build_with(
             let mut src = crate::parse::parsers::Src::new(&mut tables, None);
             let mut ps = crate::parse::parsers::Parsers::new(&mut src, &pexport);
             ps.dependencies(&pexport);
-            if *startup_only {
-                // Package the dependency graph in the mapped parser base. Use the same
-                // runtime as the zygote for Lean-written parsers and parser aliases.
+            if *startup_only || is_ws_set {
+                // Package the dependency graph in the mapped parser base so later edits over the
+                // same dependency or workspace-prefix set skip recompiling every imported parser
+                // entry in `scope_once`. Use the same runtime as the zygote for Lean-written
+                // parsers and parser aliases.
                 m.modules = Some(modules);
                 let mut e = crate::elab::Elab::new(m);
                 let aliases = crate::elab::lean_meta::parser::registered_aliases(&mut e).expect("read startup parser aliases");
@@ -2846,7 +2848,11 @@ pub(super) struct DetachedDepKernelWrite {
     manifest_meta: Option<DepManifestMeta>,
 }
 
-const DETACHED_DEP_WRITE_EXIT_GRACE: std::time::Duration = std::time::Duration::from_millis(500);
+/// Maximum time a build waits at exit for an in-flight background workspace-prefix kernel image
+/// write to finish and publish before abandoning it. Long enough for a Mathlib-scale (~650 MiB)
+/// image write to complete on the first leaf edit so later edits map it directly, while keeping
+/// exit bounded on slow disks.
+const DETACHED_DEP_WRITE_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl DetachedDepKernelWrite {
     fn is_done_with_alive(&self, alive: bool) -> bool {
@@ -6670,5 +6676,53 @@ mod tests {
             let _ = std::fs::remove_dir_all(&cache_root);
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn compiled_parsers_base_persists_compiled_module_for_scope_once_reuse() {
+        let dir = std::env::temp_dir().join(format!("leap-compiled-parsers-base-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut st = crate::env::Store::empty();
+        let env = crate::env::Env::new(Vec::new());
+        let mut export = crate::parse::state::Export::default();
+        let mut m = crate::parse::state::Module::default();
+        m.entries.push((None, crate::parse::state::Entry::Token("my_ws_tok".into())));
+        export.add("WsMod".into(), m);
+        export.omit_empty_dependencies(&["WsMod".to_owned()]);
+
+        let first_name = st.names.len();
+        let path = dir.join("parsers-base-test.bin");
+        {
+            let mut tables = crate::parse::parsers::PlainStore {
+                st: &mut st,
+                env: &env,
+                ns: &crate::parse::parsers::TopScope,
+            };
+            let mut src = crate::parse::parsers::Src::new(&mut tables, None);
+            let mut ps = crate::parse::parsers::Parsers::empty(src.names_mut());
+            ps.dependencies(&export);
+            ps.compile_modules(&mut src, &export);
+            assert!(ps.has_compiled_module("WsMod"));
+            let saved = crate::parse::cache::save(&path, &st, first_name, ps);
+            assert!(saved.has_compiled_module("WsMod"));
+        }
+
+        let mut fresh_st = crate::env::Store::empty();
+        let mut loaded = crate::parse::cache::load(&path, &mut fresh_st).expect("load compiled parsers-base");
+        assert!(loaded.has_compiled_module("WsMod"), "reloaded parsers-base must retain compiled modules");
+
+        let mut tables = crate::parse::parsers::PlainStore {
+            st: &mut fresh_st,
+            env: &env,
+            ns: &crate::parse::parsers::TopScope,
+        };
+        let mut src = crate::parse::parsers::Src::new(&mut tables, None);
+        let imports = [crate::parse::state::Import { module: "WsMod".into(), exported: true, all: false }];
+        let scope = loaded.scope_once(&mut src, &export, &imports, false);
+        assert!(scope.tokens.contains("my_ws_tok"), "scope_once must apply precompiled flat module entries");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
