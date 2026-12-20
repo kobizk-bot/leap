@@ -1100,6 +1100,12 @@ impl<'a> BranchInterp<'a> {
         *slot = RsVal::widen(self.ctors, old, v);
     }
 
+    /// Update a local callee's parameters with the call-site arguments and report whether any
+    /// parameter's abstract value changed. `elimDeadBranches` runs in `monoPassesNoLambda` after
+    /// `lambdaLifting`, so the only local functions remaining are join points called with full
+    /// arity (`params.len() == args.len()`); the trailing `params.len() != args.len()` loop mirrors
+    /// Lean's `UnreachableBranches.updateParams` verbatim (including its `ret =` overwrite) for
+    /// partial applications that do not arise in that pipeline.
     fn update_params(&mut self, params: &[u32], args: &[u32]) -> bool {
         let mut ret = false;
         for (&param, &arg) in params.iter().zip(args.iter()) {

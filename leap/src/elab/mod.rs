@@ -77,6 +77,7 @@ mod simpa;
 pub mod simp_arith;
 pub mod simp_args;
 pub mod simp_attr;
+pub mod simp_grind;
 pub mod simp_lit;
 pub mod simp_stats;
 pub mod size_of;
@@ -675,7 +676,7 @@ pub struct Elab<C: Core> {
     pub simp_red: u64,
     /// Simp's parameter information of metavariable-free functions, by function, number of arguments and
     /// transparency (as Lean's `getFunInfo` cache).
-    pub simp_param_deps: rustc_hash::FxHashMap<(Expr, usize, crate::meta::Transparency), std::rc::Rc<Vec<simp::ParamDeps>>>,
+    pub simp_param_deps: rustc_hash::FxHashMap<(Expr, usize, crate::meta::Transparency, bool), std::rc::Rc<Vec<simp::ParamDeps>>>,
     /// Whether the last simp theorem tried failed at unifying its left side.
     pub simp_last_unify_failed: bool,
     /// The simp theorems a constant gives (by constant and direction), with their keys, shared across

@@ -1347,8 +1347,6 @@ def FormInBase (N : Nat) : Form → Prop
   | .sameFamily a e => InBaseVal N a ∧ InBaseVal N e
   | .convArgs xs ys => InBaseList N xs ∧ InBaseList N ys
   | .conv x y => InBaseVal N x ∧ InBaseVal N y
-  | .bodiesTyped d₁ σ₁ b₁ d₂ σ₂ b₂ _ dx =>
-      d₁.val < N ∧ InBaseEnv N σ₁ ∧ b₁.val < N ∧ d₂.val < N ∧ InBaseEnv N σ₂ ∧ b₂.val < N ∧ InBaseVal N dx
   | .cong x y => InBaseVal N x ∧ InBaseVal N y
   | .congBody x y => InBaseVal N x ∧ InBaseVal N y
   | .congArgs xs ys => InBaseList N xs ∧ InBaseList N ys
@@ -1888,8 +1886,6 @@ private theorem formIn_convArgs {N : Nat} {xs ys} :
     FormInBase N (.convArgs xs ys) ↔ (InBaseList N xs ∧ InBaseList N ys) := Iff.rfl
 private theorem formIn_conv {N : Nat} {x y} :
     FormInBase N (.conv x y) ↔ (InBaseVal N x ∧ InBaseVal N y) := Iff.rfl
-private theorem formIn_bodiesTyped {N : Nat} {d₁ σ₁ b₁ d₂ σ₂ b₂ x0 dx} :
-    FormInBase N (.bodiesTyped d₁ σ₁ b₁ d₂ σ₂ b₂ x0 dx) ↔ (d₁.val < N ∧ InBaseEnv N σ₁ ∧ b₁.val < N ∧ d₂.val < N ∧ InBaseEnv N σ₂ ∧ b₂.val < N ∧ InBaseVal N dx) := Iff.rfl
 private theorem formIn_cong {N : Nat} {x y} :
     FormInBase N (.cong x y) ↔ (InBaseVal N x ∧ InBaseVal N y) := Iff.rfl
 private theorem formIn_congBody {N : Nat} {x y} :
@@ -1988,8 +1984,6 @@ private theorem formOut_convArgs {N : Nat} {x0 x1} :
     FormOutInBase N (.convArgs x0 x1) ↔ (True) := Iff.rfl
 private theorem formOut_conv {N : Nat} {x0 x1} :
     FormOutInBase N (.conv x0 x1) ↔ (True) := Iff.rfl
-private theorem formOut_bodiesTyped {N : Nat} {x0 x1 x2 x3 x4 x5 x6 x7} :
-    FormOutInBase N (.bodiesTyped x0 x1 x2 x3 x4 x5 x6 x7) ↔ (True) := Iff.rfl
 private theorem formOut_cong {N : Nat} {x0 x1} :
     FormOutInBase N (.cong x0 x1) ↔ (True) := Iff.rfl
 private theorem formOut_congBody {N : Nat} {x0 x1} :
@@ -2066,7 +2060,6 @@ private def formBaseLemmas : Array Name := #[
   ``formIn_sameFamily,
   ``formIn_convArgs,
   ``formIn_conv,
-  ``formIn_bodiesTyped,
   ``formIn_cong,
   ``formIn_congBody,
   ``formIn_congArgs,
@@ -2116,7 +2109,6 @@ private def formBaseLemmas : Array Name := #[
   ``formOut_sameFamily,
   ``formOut_convArgs,
   ``formOut_conv,
-  ``formOut_bodiesTyped,
   ``formOut_cong,
   ``formOut_congBody,
   ``formOut_congArgs,
@@ -2565,28 +2557,14 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     rintro hLoc ⟨hx, hy⟩
     have p_d1 := ih1 hLoc hy
     exact ⟨.convWhnfR p_d1.1 (fun ht => (ih2 ht hLoc ⟨hx, p_d1.2⟩).1) (fun hf => (ih3 hf hLoc ⟨p_d1.2, hx⟩).1), trivial⟩
-  | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 =>
+  | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     rintro hLoc ⟨hx, hy⟩
     have p_d1 := ih1 hLoc hx
     have p_d2 := ih2 hLoc hy
     have p_d5 := ih5 hLoc ⟨hx, inBaseVal_rigidVar p_d1.2⟩
     have p_d6 := ih6 hLoc ⟨hy, inBaseVal_rigidVar p_d1.2⟩
-    have p_d7 := ih7 hLoc ⟨hx.1, hx.2.2, hx.2.1, hy.1, hy.2.2, hy.2.1, p_d1.2⟩
     exact ⟨.convLam p_d1.1 p_d2.1 (fun ht => (ih3 ht hLoc ⟨p_d1.2, p_d2.2⟩).1) (fun hf => (ih4 hf hLoc ⟨p_d2.2, p_d1.2⟩).1)
-      h5 h6 h7 h8 p_d5.1 p_d6.1 p_d7.1 (fun ht => (ih8 ht hLoc ⟨p_d5.2, p_d6.2⟩).1) (fun hf => (ih9 hf hLoc ⟨p_d6.2, p_d5.2⟩).1), trivial⟩
-  | convLamNested _ _ _ _ h5 h6 h7 h8 _ _ h11 h12 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    rintro hLoc ⟨hx, hy⟩
-    have p_d1 := ih1 hLoc hx
-    have p_d2 := ih2 hLoc hy
-    have p_d5 := ih5 hLoc ⟨hx, inBaseVal_rigidVar p_d1.2⟩
-    have p_d6 := ih6 hLoc ⟨hy, inBaseVal_rigidVar p_d1.2⟩
-    exact ⟨.convLamNested p_d1.1 p_d2.1 (fun ht => (ih3 ht hLoc ⟨p_d1.2, p_d2.2⟩).1) (fun hf => (ih4 hf hLoc ⟨p_d2.2, p_d1.2⟩).1)
-      h5 h6 h7 h8 p_d5.1 p_d6.1 h11 h12 (fun ht => (ih7 ht hLoc ⟨p_d5.2, p_d6.2⟩).1) (fun hf => (ih8 hf hLoc ⟨p_d6.2, p_d5.2⟩).1), trivial⟩
-  | bodiesTyped _ _ _ _ ih1 ih2 ih3 ih4 =>
-    rintro hLoc ⟨_, hσ1, hb1, _, hσ2, hb2, hdx⟩
-    have p_d1 := ih1 (localsInBase_rescope hLoc) ⟨inBaseEnv_push hσ1 (inBaseVal_rigidVar hdx), hb1⟩
-    have p_d2 := ih2 (localsInBase_rescope hLoc) ⟨inBaseEnv_push hσ2 (inBaseVal_rigidVar hdx), hb2⟩
-    exact ⟨.bodiesTyped p_d1.1 p_d2.1 (fun ht => (ih3 ht hLoc ⟨p_d1.2, p_d2.2⟩).1) (fun hf => (ih4 hf hLoc ⟨p_d2.2, p_d1.2⟩).1), trivial⟩
+      h5 h6 h7 h8 p_d5.1 p_d6.1 (fun ht => (ih7 ht hLoc ⟨p_d5.2, p_d6.2⟩).1) (fun hf => (ih8 hf hLoc ⟨p_d6.2, p_d5.2⟩).1), trivial⟩
   | convPi h1 h2 _ _ _ _ h7 h8 h9 h10 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     rintro hLoc ⟨hx, hy⟩
     have p_d1 := ih1 hLoc hx

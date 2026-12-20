@@ -565,11 +565,53 @@ impl SimpCtx {
 impl<C: Core> Elab<C> {
     // Proof terms.
 
+    fn extract_eq(&self, e: Expr) -> Option<(Expr, Expr, Expr, crate::level::Levels)> {
+        let (f, args) = self.m.st_ref().app_args(e);
+        let E::Const(c, us) = self.m.st_ref().get(f) else { return None };
+        (c == self.m.k().eq && args.len() == 3).then(|| (args[0], args[1], args[2], us))
+    }
+    /// Run `f` under the caller's `zetaDelta` configuration (`caller_zeta`).
+    fn with_caller_zeta<T>(&mut self, ctx: &SimpCtx, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        let (on, set) = self.caller_zeta(ctx);
+        let zeta = self.m.enter_zeta_delta(on, set);
+        let r = f(self);
+        self.m.exit_zeta_delta(zeta);
+        r
+    }
+    /// `whnfD` outside `withSimpMetaConfig`: in the caller's `zetaDelta` (`caller_zeta`), skipping the config switch
+    /// when `simp` unfolds no let variable its caller's does not and `done` already holds.
+    fn whnf_d_in(&mut self, ctx: Option<&SimpCtx>, t: Expr, done: impl Fn(&Self, Expr) -> bool) -> R<Expr> {
+        let Some(ctx) = ctx else { return self.whnf_d(t) };
+        if ctx.cfg.zeta_delta {
+            return self.with_caller_zeta(ctx, |me| me.whnf_d(t));
+        }
+        let r = self.whnf_d(t)?;
+        if done(self, r) {
+            return Ok(r);
+        }
+        self.with_caller_zeta(ctx, |me| me.whnf_d(t))
+    }
+    /// `AppBuilder`'s `infer h := whnfD (← inferType h)` followed by `Expr.eq?`, in the caller's `zetaDelta` when
+    /// called from `simp`.
+    fn eq_parts_d(&mut self, ctx: Option<&SimpCtx>, t: Expr) -> R<Option<(Expr, Expr, Expr, crate::level::Levels)>> {
+        let Some(ctx) = ctx else {
+            let r = self.whnf_d(t)?;
+            return Ok(self.extract_eq(r));
+        };
+        if ctx.cfg.zeta_delta {
+            let r = self.with_caller_zeta(ctx, |me| me.whnf_d(t))?;
+            return Ok(self.extract_eq(r));
+        }
+        let r = self.whnf_d(t)?;
+        if let Some(parts) = self.extract_eq(r) {
+            return Ok(Some(parts));
+        }
+        let r = self.with_caller_zeta(ctx, |me| me.whnf_d(t))?;
+        Ok(self.extract_eq(r))
+    }
     pub(super) fn eq_parts(&mut self, t: Expr) -> R<Option<(Expr, Expr, Expr, crate::level::Levels)>> {
         let t = self.m.whnf_r(t)?;
-        let (f, args) = self.m.st_ref().app_args(t);
-        let E::Const(c, us) = self.m.st_ref().get(f) else { return Ok(None) };
-        Ok((c == self.m.k().eq && args.len() == 3).then(|| (args[0], args[1], args[2], us)))
+        Ok(self.extract_eq(t))
     }
     pub(super) fn mk_const_app(&mut self, n: &str, us: &[Level], args: &[Expr]) -> Expr {
         let c = self.m.n(n);
@@ -588,29 +630,44 @@ impl<C: Core> Elab<C> {
         }
     }
     /// Lean's `mkOfEqTrue`: `h` of `eq_true h`, else `of_eq_true h` at the left-hand side of `h`'s type.
-    fn mk_of_eq_true(&mut self, h: Expr) -> R<Expr> {
+    fn mk_of_eq_true(&mut self, ctx: Option<&SimpCtx>, h: Expr) -> R<Expr> {
         let (f, args) = self.m.st_ref().app_args(h);
         if args.len() == 2 && matches!(self.m.st_ref().get(f), E::Const(n, _) if self.m.st_ref().names.display(n) == "eq_true") {
             return Ok(args[1]);
         }
         let ht = self.m.infer(h)?;
         let ht = self.m.instantiate_mvars(ht);
-        let Some((_, p, _, _)) = self.eq_parts(ht)? else { return err("of_eq_true: equality expected") };
+        let Some((_, p, _, _)) = self.eq_parts_d(ctx, ht)? else { return err("of_eq_true: equality expected") };
         Ok(self.mk_const_app("of_eq_true", &[], &[p, h]))
     }
+    fn is_eq_refl(&self, e: Expr) -> bool {
+        self.m.st_ref().const_name(self.m.st_ref().app_fn(e)) == Some(self.m.k().eq_refl)
+    }
     pub(super) fn mk_eq_trans(&mut self, p1: Expr, p2: Expr) -> R<Expr> {
+        self.mk_eq_trans_in(None, p1, p2)
+    }
+    fn mk_eq_trans_in(&mut self, ctx: Option<&SimpCtx>, p1: Expr, p2: Expr) -> R<Expr> {
+        if self.is_eq_refl(p1) {
+            return Ok(p2);
+        }
+        if self.is_eq_refl(p2) {
+            return Ok(p1);
+        }
         let t1 = self.m.infer(p1)?;
         let t2 = self.m.infer(p2)?;
-        let (Some((a, x, y, us)), Some((_, _, z, _))) = (self.eq_parts(t1)?, self.eq_parts(t2)?) else { return err("Eq.trans: equalities expected") };
+        let (Some((a, x, y, us)), Some((_, _, z, _))) = (self.eq_parts_d(ctx, t1)?, self.eq_parts_d(ctx, t2)?) else { return err("Eq.trans: equalities expected") };
         let us = self.m.st_ref().lv.list_get(us).to_vec();
         Ok(self.mk_const_app("Eq.trans", &us, &[a, x, y, z, p1, p2]))
     }
     /// `r₁` then `r₂` (`Result.mkEqTrans`).
     pub(super) fn trans(&mut self, r1: SRes, r2: SRes) -> R<SRes> {
+        self.trans_in(None, r1, r2)
+    }
+    fn trans_in(&mut self, ctx: Option<&SimpCtx>, r1: SRes, r2: SRes) -> R<SRes> {
         let proof = match (r1.proof, r2.proof) {
             (None, p) => p,
             (Some(p), None) => Some(p),
-            (Some(p), Some(q)) => Some(self.mk_eq_trans(p, q)?),
+            (Some(p), Some(q)) => Some(self.mk_eq_trans_in(ctx, p, q)?),
         };
         Ok(SRes { expr: r2.expr, proof, cache: r1.cache && r2.cache })
     }
@@ -648,6 +705,9 @@ impl<C: Core> Elab<C> {
 
     /// `Meta.mkCongrArg`: `f a = f b` from `h : a = b`, a reflexivity when `h` is one, nested `congrArg`s fused.
     pub(super) fn mk_congr_arg(&mut self, f: Expr, h: Expr) -> R<Expr> {
+        self.mk_congr_arg_in(None, f, h)
+    }
+    fn mk_congr_arg_in(&mut self, ctx: Option<&SimpCtx>, f: Expr, h: Expr) -> R<Expr> {
         if let Some(a) = self.is_refl(h) {
             let fa = self.m.st().app(f, a);
             return self.mk_eq_refl(fa);
@@ -658,10 +718,10 @@ impl<C: Core> Elab<C> {
             let body = self.m.st().beta(f, &[inner]);
             let x = self.m.n("x");
             let f2 = self.m.st().lam(x, BI::Default, alpha, body);
-            return self.mk_congr_arg(f2, h1);
+            return self.mk_congr_arg_in(ctx, f2, h1);
         }
         let ht = self.m.infer(h)?;
-        let Some((a, x, y, _)) = self.eq_parts(ht)? else { return err("congrArg: equality expected") };
+        let Some((a, x, y, _)) = self.eq_parts_d(ctx, ht)? else { return err("congrArg: equality expected") };
         let fx = self.m.st().app(f, x);
         let b = self.m.infer(fx)?;
         let u = self.m.get_level(a)?;
@@ -670,6 +730,9 @@ impl<C: Core> Elab<C> {
     }
     /// `Meta.mkCongrFun`: `f a = g a` from `h : f = g`, a reflexivity when `h` is one, a `congrArg` fused.
     pub(super) fn mk_congr_fun(&mut self, h: Expr, a: Expr) -> R<Expr> {
+        self.mk_congr_fun_in(None, h, a)
+    }
+    fn mk_congr_fun_in(&mut self, ctx: Option<&SimpCtx>, h: Expr, a: Expr) -> R<Expr> {
         if let Some(f) = self.is_refl(h) {
             let fa = self.m.st().app(f, a);
             return self.mk_eq_refl(fa);
@@ -679,11 +742,11 @@ impl<C: Core> Elab<C> {
             let body = self.m.st().beta(f1, &[b0, a]);
             let x = self.m.n("x");
             let f2 = self.m.st().lam(x, BI::Default, alpha, body);
-            return self.mk_congr_arg(f2, h1);
+            return self.mk_congr_arg_in(ctx, f2, h1);
         }
         let ht = self.m.infer(h)?;
-        let Some((ft, f, g, _)) = self.eq_parts(ht)? else { return err("congrFun: equality expected") };
-        let ft = self.whnf_d(ft)?;
+        let Some((ft, f, g, _)) = self.eq_parts_d(ctx, ht)? else { return err("congrFun: equality expected") };
+        let ft = self.whnf_d_in(ctx, ft, |me, e| matches!(me.m.st_ref().get(e), E::Pi(..)))?;
         let E::Pi(x, _, d, b) = self.m.st_ref().get(ft) else { return err("congrFun: function expected") };
         let beta = self.m.st().lam(x, BI::Default, d, b);
         let u = self.m.get_level(d)?;
@@ -694,18 +757,21 @@ impl<C: Core> Elab<C> {
     }
     /// `Meta.mkCongr`: `f a = g b`, a `congrArg` or `congrFun` when one side is a reflexivity.
     pub(super) fn mk_congr(&mut self, h1: Expr, h2: Expr) -> R<Expr> {
+        self.mk_congr_in(None, h1, h2)
+    }
+    fn mk_congr_in(&mut self, ctx: Option<&SimpCtx>, h1: Expr, h2: Expr) -> R<Expr> {
         let refl = self.m.n("Eq.refl");
         let is_refl_app = |me: &Self, e: Expr| me.m.st_ref().const_name(me.m.st_ref().app_fn(e)) == Some(refl);
         // `appArg!`: the last argument.
         if is_refl_app(self, h1) && let E::App(_, f) = self.m.st_ref().get(h1) {
-            return self.mk_congr_arg(f, h2);
+            return self.mk_congr_arg_in(ctx, f, h2);
         }
         if is_refl_app(self, h2) && let E::App(_, a) = self.m.st_ref().get(h2) {
-            return self.mk_congr_fun(h1, a);
+            return self.mk_congr_fun_in(ctx, h1, a);
         }
         let t1 = self.m.infer(h1)?;
         let t2 = self.m.infer(h2)?;
-        let (Some((_, f, g, _)), Some((a, x, y, _))) = (self.eq_parts(t1)?, self.eq_parts(t2)?) else { return err("congr: equalities expected") };
+        let (Some((_, f, g, _)), Some((a, x, y, _))) = (self.eq_parts_d(ctx, t1)?, self.eq_parts_d(ctx, t2)?) else { return err("congr: equalities expected") };
         let fx = self.m.st().app(f, x);
         let b = self.m.infer(fx)?;
         let u = self.m.get_level(a)?;
@@ -714,20 +780,26 @@ impl<C: Core> Elab<C> {
     }
     /// `f a` from results for `f` and `a` (`mkCongr`).
     pub(super) fn congr_app(&mut self, rf: SRes, ra: SRes) -> R<SRes> {
+        self.congr_app_in(None, rf, ra)
+    }
+    fn congr_app_in(&mut self, ctx: Option<&SimpCtx>, rf: SRes, ra: SRes) -> R<SRes> {
         let e = self.m.st().app(rf.expr, ra.expr);
         let proof = match (rf.proof, ra.proof) {
             (None, None) => None,
-            (Some(h), None) => Some(self.mk_congr_fun(h, ra.expr)?),
-            (None, Some(h)) => Some(self.mk_congr_arg(rf.expr, h)?),
-            (Some(h1), Some(h2)) => Some(self.mk_congr(h1, h2)?),
+            (Some(h), None) => Some(self.mk_congr_fun_in(ctx, h, ra.expr)?),
+            (None, Some(h)) => Some(self.mk_congr_arg_in(ctx, rf.expr, h)?),
+            (Some(h1), Some(h2)) => Some(self.mk_congr_in(ctx, h1, h2)?),
         };
         Ok(SRes::new(e, proof))
     }
     pub(super) fn congr_fun_res(&mut self, rf: SRes, a: Expr) -> R<SRes> {
+        self.congr_fun_res_in(None, rf, a)
+    }
+    fn congr_fun_res_in(&mut self, ctx: Option<&SimpCtx>, rf: SRes, a: Expr) -> R<SRes> {
         let e = self.m.st().app(rf.expr, a);
         let proof = match rf.proof {
             None => None,
-            Some(h) => Some(self.mk_congr_fun(h, a)?),
+            Some(h) => Some(self.mk_congr_fun_in(ctx, h, a)?),
         };
         Ok(SRes::new(e, proof))
     }
@@ -882,7 +954,7 @@ impl<C: Core> Elab<C> {
             Step::Done(r) => r,
             Step::Visit(r) => {
                 let r2 = self.simp_loop(ctx, r.expr)?;
-                self.trans(r, r2)?
+                self.trans_in(Some(ctx), r, r2)?
             }
             Step::Continue(r) => self.visit_pre_continue(ctx, e, r.unwrap_or(SRes::same(e)))?,
         };
@@ -958,18 +1030,18 @@ impl<C: Core> Elab<C> {
         if !self.eqv(ctx, e_new, r.expr) {
             let r = SRes { expr: e_new, ..r };
             let r2 = self.simp_loop(ctx, e_new)?;
-            return self.trans(r, r2);
+            return self.trans_in(Some(ctx), r, r2);
         }
         let s = self.simp_step(ctx, r.expr)?;
-        let r = self.trans(r, s)?;
+        let r = self.trans_in(Some(ctx), r, s)?;
         let r = match self.simp_post(ctx, r.expr)? {
-            Step::Done(r2) => return self.trans(r, r2),
+            Step::Done(r2) => return self.trans_in(Some(ctx), r, r2),
             Step::Continue(None) => r,
-            Step::Visit(r2) | Step::Continue(Some(r2)) => self.trans(r, r2)?,
+            Step::Visit(r2) | Step::Continue(Some(r2)) => self.trans_in(Some(ctx), r, r2)?,
         };
         if !ctx.cfg.single_pass && !self.eqv(ctx, e, r.expr) {
             let r2 = self.simp_loop(ctx, r.expr)?;
-            return self.trans(r, r2);
+            return self.trans_in(Some(ctx), r, r2);
         }
         Ok(r)
     }
@@ -1128,13 +1200,13 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `simpMatchDiscrs?`: the matcher application with each discriminant simplified, or `dsimp`ed when later
     /// arguments depend on it; none when no discriminant changes.
-    fn simp_match_discrs(&mut self, ctx: &mut SimpCtx, mi: &crate::info::MatcherInfo, e: Expr) -> R<Option<SRes>> {
+    pub(super) fn simp_match_discrs(&mut self, ctx: &mut SimpCtx, mi: &crate::info::MatcherInfo, e: Expr) -> R<Option<SRes>> {
         let (head, args) = self.m.st_ref().app_args(e);
         let args = args.to_vec();
         let prefix = mi.num_params as usize + 1;
         let n = args.len() - prefix;
         let f = self.m.st().apps(head, &args[..prefix]);
-        let infos = self.param_deps(f, n)?;
+        let infos = self.param_deps_in(ctx, f, n)?;
         let mut r = SRes::same(f);
         let mut modified = false;
         for i in 0..mi.num_discrs as usize {
@@ -1142,25 +1214,24 @@ impl<C: Core> Elab<C> {
             let simp_it = if i < infos.len() && !infos[i].fwd {
                 true
             } else {
-                let t = self.m.infer(r.expr)?;
-                let t = self.m.with_transparency(T::Default, |m| m.whnf(t))?;
+                let t = self.congr_fn_type(ctx, r.expr)?;
                 matches!(self.m.st_ref().get(t), E::Pi(_, _, _, b) if !self.m.st_ref().has_loose_bvar(b, 0))
             };
             if simp_it {
                 let a = self.simp(ctx, arg)?;
                 modified |= a.expr != arg;
-                r = self.congr_app(r, a)?;
+                r = self.congr_app_in(Some(ctx), r, a)?;
             } else {
                 let a = self.dsimp(ctx, arg)?;
                 modified |= a != arg;
-                r = self.congr_fun_res(r, a)?;
+                r = self.congr_fun_res_in(Some(ctx), r, a)?;
             }
         }
         if !modified {
             return Ok(None);
         }
         for &a in &args[prefix + mi.num_discrs as usize..] {
-            r = self.congr_fun_res(r, a)?;
+            r = self.congr_fun_res_in(Some(ctx), r, a)?;
         }
         Ok(Some(r))
     }
@@ -1789,25 +1860,24 @@ impl<C: Core> Elab<C> {
         if args.is_empty() {
             return Ok(r);
         }
-        let infos = self.param_deps(r.expr, args.len())?;
+        let infos = self.param_deps_in(ctx, r.expr, args.len())?;
         for (i, &arg) in args.iter().enumerate() {
             let info = infos.get(i);
             if info.is_some_and(|p| p.inst) && (!ctx.cfg.instances || ctx.cfg.ground) {
-                r = self.congr_fun_res(r, arg)?;
+                r = self.congr_fun_res_in(Some(ctx), r, arg)?;
                 continue;
             }
             let mut independent = info.is_some_and(|p| !p.fwd);
             if !independent {
-                let ty = self.m.infer(r.expr)?;
-                let ty = self.m.with_transparency(T::Default, |m| m.whnf(ty))?;
+                let ty = self.congr_fn_type(ctx, r.expr)?;
                 independent = matches!(self.m.st_ref().get(ty), E::Pi(_, _, _, b) if !self.m.st_ref().has_loose_bvar(b, 0));
             }
             r = if independent {
                 let result = self.simp(ctx, arg)?;
-                self.congr_app(r, result)?
+                self.congr_app_in(Some(ctx), r, result)?
             } else {
                 let arg = self.dsimp(ctx, arg)?;
-                self.congr_fun_res(r, arg)?
+                self.congr_fun_res_in(Some(ctx), r, arg)?
             };
         }
         Ok(r)
@@ -1822,7 +1892,7 @@ impl<C: Core> Elab<C> {
             let mut locals = Vec::new();
             loop {
                 if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
-                    let w = self.m.whnf(t)?;
+                    let w = self.with_caller_zeta(ctx, |me| me.m.whnf(t))?;
                     if !matches!(self.m.st_ref().get(w), E::Pi(..)) {
                         break;
                     }
@@ -1855,12 +1925,12 @@ impl<C: Core> Elab<C> {
                 } else {
                     let pt = self.m.infer(proof)?;
                     let pt = self.m.instantiate_mvars(pt);
-                    let Some((_, a, b, _)) = self.eq_parts(pt)? else { return err("congr: hypothesis failed") };
+                    let Some((_, a, b, _)) = self.eq_parts_d(Some(ctx), pt)? else { return err("congr: hypothesis failed") };
                     self.mk_const_app("Iff.of_eq", &[], &[a, b, proof])
                 };
             }
             let pl = self.m.mk_lambda(&locals, proof)?;
-            if !self.m.is_def_eq(h, pl)? {
+            if !self.with_caller_zeta(ctx, |me| me.m.is_def_eq(h, pl))? {
                 return err("congr: hypothesis failed");
             }
             Ok(r.proof.is_some() || (!locals.is_empty() && !self.eqv(ctx, lhs, r.expr)))
@@ -1884,6 +1954,15 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// `getFunInfoNArgs` inside `simp`: constants have closed types; non-constant functions may have types headed by
+    /// a local `let`, which Lean's `getFunInfoNArgs` unfolds under the caller's `zetaDelta`.
+    fn param_deps_in(&mut self, ctx: &SimpCtx, f: Expr, n: usize) -> R<std::rc::Rc<Vec<ParamDeps>>> {
+        if matches!(self.m.st_ref().get(f), E::Const(..)) {
+            return self.param_deps(f, n);
+        }
+        self.with_caller_zeta(ctx, |me| me.param_deps(f, n))
+    }
+
     /// The parameters of `f` applied to `n` arguments (Lean's `FunInfo`). A constant's is the environment's
     /// (`realizeValue`), made in a fresh `Meta.Context`: at default transparency, without the caller's unfolding
     /// predicate.
@@ -1892,8 +1971,16 @@ impl<C: Core> Elab<C> {
             return Ok(self.param_deps_core(f, n)?.into());
         }
         let constant = matches!(self.m.st_ref().get(f), E::Const(..));
+        let zeta_delta = if constant {
+            true
+        } else {
+            let Some(z) = self.m.zeta_delta_cache_key() else {
+                return Ok(self.param_deps_core(f, n)?.into());
+            };
+            z
+        };
         let transparency = if constant { T::Default } else { self.m.transparency().max(T::Default) };
-        let key = (f, n, transparency);
+        let key = (f, n, transparency, zeta_delta);
         self.sync_simp_reducibility();
         if let Some(r) = self.simp_param_deps.get(&key) {
             return Ok(r.clone());
@@ -2028,7 +2115,12 @@ impl<C: Core> Elab<C> {
         let theorem = if let Some(thm) = ctx.congr_cache.get(&f) {
             thm.clone()
         } else {
-            let thm = self.simp_congr_theorem(f, ctx.cfg.congr_consts)?.map(std::rc::Rc::new);
+            let thm = if matches!(self.m.st_ref().get(f), E::Const(..)) {
+                self.simp_congr_theorem(f, ctx.cfg.congr_consts)?
+            } else {
+                self.with_caller_zeta(ctx, |me| me.simp_congr_theorem(f, ctx.cfg.congr_consts))?
+            }
+            .map(std::rc::Rc::new);
             ctx.congr_cache.insert(f, thm.clone());
             thm
         };
@@ -2042,11 +2134,11 @@ impl<C: Core> Elab<C> {
                 return Ok(result);
             }
             for &arg in &args {
-                head = self.congr_fun_res(head, arg)?;
+                head = self.congr_fun_res_in(Some(ctx), head, arg)?;
             }
-            return self.trans(result, head);
+            return self.trans_in(Some(ctx), result, head);
         }
-        let infos = self.param_deps(f, args.len())?;
+        let infos = self.param_deps_in(ctx, f, args.len())?;
         self.with_parent(ctx, e, |me, ctx| me.simp_app_using_congr(ctx, e, f, &args, &infos))
     }
 
@@ -2095,24 +2187,12 @@ impl<C: Core> Elab<C> {
         Ok(r)
     }
 
-    /// `whnfD (inferType f)` of `simpAppUsingCongr` and its `mkCongrFun'`, which Lean runs outside
-    /// `withSimpMetaConfig`: in the caller's `zetaDelta` (`caller_zeta`), where a function's type headed by a let
-    /// variable unfolds. A run whose configuration unfolds no let variable its caller's does not reduces a function type
-    /// to the caller's when it reduces it to a `∀`; any other result is reduced again in the caller's configuration.
+    /// `whnfD (inferType f)` of `simpAppUsingCongr`, `simpMatchDiscrs`, `simp_congr_args` and `mkCongrFun'`, which Lean
+    /// runs outside `withSimpMetaConfig`: in the caller's `zetaDelta` (`caller_zeta`), where a function's type headed
+    /// by a let variable unfolds.
     fn congr_fn_type(&mut self, ctx: &SimpCtx, f: Expr) -> R<Expr> {
         let t = self.m.infer(f)?;
-        let ty = self.m.with_transparency(T::Default, |m| m.whnf(t))?;
-        if !ctx.cfg.zeta_delta && matches!(self.m.st_ref().get(ty), E::Pi(..)) {
-            return Ok(ty);
-        }
-        let (on, set) = self.caller_zeta(ctx);
-        let zeta = self.m.enter_zeta_delta(on, set);
-        if zeta.is_none() {
-            return Ok(ty);
-        }
-        let ty = self.m.with_transparency(T::Default, |m| m.whnf(t));
-        self.m.exit_zeta_delta(zeta);
-        ty
+        self.whnf_d_in(Some(ctx), t, |me, e| matches!(me.m.st_ref().get(e), E::Pi(..)))
     }
 
     /// `mkCongrFun'` of `simpAppUsingCongr`: `e`'s function rewritten by `r`, applied to `a`, by `congrFun` at `e`'s
@@ -2162,7 +2242,7 @@ impl<C: Core> Elab<C> {
         let mut simplified = false;
         let mut has_proof = false;
         let mut has_cast = false;
-        let infos = if ctx.cfg.ground { Some(self.param_deps(f, args.len())?) } else { None };
+        let infos = if ctx.cfg.ground { Some(self.param_deps_in(ctx, f, args.len())?) } else { None };
         for (i, (&arg, &kind)) in args.iter().zip(&thm.kinds).enumerate() {
             if infos.as_ref().and_then(|infos| infos.get(i)).is_some_and(|info| info.inst) {
                 results.push(SRes::same(arg));
@@ -2401,7 +2481,7 @@ impl<C: Core> Elab<C> {
                     let mut p = h;
                     for &x in xs.iter().rev() {
                         let lam = self.m.mk_lambda(&[x], p)?;
-                        p = self.mk_funext(lam)?;
+                        p = self.mk_funext(Some(ctx), lam)?;
                     }
                     Some(p)
                 }
@@ -2626,14 +2706,14 @@ impl<C: Core> Elab<C> {
     }
 
     /// The left-hand side of the equation `h` proves: what `mkAppM` assigns to a congruence lemma's `p₁` from `h`.
-    fn proof_lhs(&mut self, h: Expr) -> R<Expr> {
+    fn proof_lhs(&mut self, ctx: &SimpCtx, h: Expr) -> R<Expr> {
         let ht = self.m.infer(h)?;
         let ht = self.m.instantiate_mvars(ht);
-        let Some((_, lhs, _, _)) = self.eq_parts(ht)? else { return err("congruence: equality proof expected") };
+        let Some((_, lhs, _, _)) = self.eq_parts_d(Some(ctx), ht)? else { return err("congruence: equality proof expected") };
         Ok(lhs)
     }
     /// `Simp.mkImpCongr`: `p' → q'` from results for `p` and `q`, by `implies_congr` stated at the proofs' sides.
-    fn mk_imp_congr(&mut self, x: Name, bi: BI, rp: SRes, rq: SRes) -> R<SRes> {
+    fn mk_imp_congr(&mut self, ctx: &SimpCtx, x: Name, bi: BI, rp: SRes, rq: SRes) -> R<SRes> {
         let e_new = self.m.st().pi(x, bi, rp.expr, rq.expr);
         if rp.proof.is_none() && rq.proof.is_none() {
             return Ok(SRes::same(e_new));
@@ -2641,8 +2721,8 @@ impl<C: Core> Elab<C> {
         let (p2, q2) = (rp.expr, rq.expr);
         let hp = self.get_proof(rp)?;
         let hq = self.get_proof(rq)?;
-        let p1 = self.proof_lhs(hp)?;
-        let q1 = self.proof_lhs(hq)?;
+        let p1 = self.proof_lhs(ctx, hp)?;
+        let q1 = self.proof_lhs(ctx, hq)?;
         let u = self.m.get_level(p1)?;
         let v = self.m.get_level(q1)?;
         let proof = self.mk_const_app("implies_congr", &[u, v], &[p1, p2, q1, q2, hp, hq]);
@@ -2655,11 +2735,11 @@ impl<C: Core> Elab<C> {
         let r = (|| {
             let h = self.m.push_local(x, rp.expr, None, BI::Default, false);
             let rq = self.with_new_lemmas(ctx, &[h], |me, ctx| me.simp(ctx, q))?;
-            let Some(hq) = rq.proof else { return self.mk_imp_congr(x, bi, rp, rq) };
-            let q1 = self.proof_lhs(hq)?;
+            let Some(hq) = rq.proof else { return self.mk_imp_congr(ctx, x, bi, rp, rq) };
+            let q1 = self.proof_lhs(ctx, hq)?;
             let p2 = rp.expr;
             let hp = self.get_proof(rp)?;
-            let p1 = self.proof_lhs(hp)?;
+            let p1 = self.proof_lhs(ctx, hp)?;
             let hq = self.m.mk_lambda(&[h], hq)?;
             let hid = self.m.fvar_id(h);
             if self.depends_on(rq.expr, hid) {
@@ -2679,13 +2759,13 @@ impl<C: Core> Elab<C> {
 
     /// `funext (fun x => h)` for `h : f x = g x` (`mkFunExt`, which is `mkAppM`: `β`, `f` and `g` are assigned by
     /// unifying with `funext`'s `∀ x, f x = g x`, as functions of its binder `x`).
-    fn mk_funext(&mut self, lam: Expr) -> R<Expr> {
+    fn mk_funext(&mut self, ctx: Option<&SimpCtx>, lam: Expr) -> R<Expr> {
         let E::Lam(x, bi, d, hb) = self.m.st_ref().get(lam) else { return err("funext: lambda expected") };
         let saved = self.m.lctx();
         let xv = self.m.push_local(x, d, None, bi, false);
         let h = self.m.st().instantiate1(hb, xv);
         let ht = self.m.infer(h)?;
-        let Some((bt, fx, gx, _)) = self.eq_parts(ht)? else { return err("funext: equality expected") };
+        let Some((bt, fx, gx, _)) = self.eq_parts_d(ctx, ht)? else { return err("funext: equality expected") };
         let lemma_x = self.m.n("x");
         let motive = |me: &mut Self, e: Expr| -> R<Expr> {
             let l = me.m.mk_lambda(&[xv], e)?;
@@ -2718,7 +2798,7 @@ impl<C: Core> Elab<C> {
                 return self.simp_arrow_ctx(ctx, x, bi, b, rp);
             }
             let rq = self.simp(ctx, b)?;
-            return self.mk_imp_congr(x, bi, rp, rq);
+            return self.mk_imp_congr(ctx, x, bi, rp, rq);
         }
         if !self.m.is_prop(e)? {
             return Ok(SRes::same(self.dsimp(ctx, e)?));
@@ -2777,7 +2857,7 @@ impl<C: Core> Elab<C> {
                     };
                     let ht = self.m.infer(h)?;
                     let ht = self.m.instantiate_mvars(ht);
-                    let Some((_, lhs, rhs)) = self.match_eq(ht)? else { return err("forall congruence: equality proof expected") };
+                    let Some((_, lhs, rhs, _)) = self.eq_parts_d(Some(ctx), ht)? else { return err("forall congruence: equality proof expected") };
                     let p = motive(self, lhs)?;
                     let q = motive(self, rhs)?;
                     let hl = self.m.mk_lambda(&[xv], h)?;
@@ -3048,7 +3128,7 @@ impl<C: Core> Elab<C> {
         })?;
         let Some((mut r, extra_args)) = result else { return Ok(None) };
         for a in extra_args {
-            r = self.congr_fun_res(r, a)?;
+            r = self.congr_fun_res_in(Some(ctx), r, a)?;
         }
         Ok(Some(r))
     }
@@ -3643,7 +3723,7 @@ impl<C: Core> Elab<C> {
             let r = self.simp(ctx, ty)?;
             return if self.is_true(r.expr) {
                 let proof = self.get_proof(r)?;
-                Ok(self.mk_of_eq_true(proof).ok())
+                Ok(self.mk_of_eq_true(Some(ctx), proof).ok())
             } else { Ok(None) };
         }
         if let Some((hs, use_true)) = &ctx.split_disch {
@@ -3742,7 +3822,7 @@ impl<C: Core> Elab<C> {
         }
         if self.is_true(r.expr) {
             let h = self.get_proof(r)?;
-            return Ok(Some(self.mk_of_eq_true(h)?));
+            return Ok(Some(self.mk_of_eq_true(Some(ctx), h)?));
         }
         Ok(None)
     }
@@ -4337,36 +4417,53 @@ impl<C: Core> Elab<C> {
     /// (Lean's `simprocCore`). Native fast paths run inline in candidate order.
     fn run_simproc_table_candidates(&mut self, ctx: &mut SimpCtx, ti: usize, e: Expr, post: bool, found: Vec<(u32, u32)>) -> R<Option<Step>> {
         for (i, extra) in found {
-            let h = ctx.lean_simproc_tables[ti].procs[i as usize].clone();
-            if ctx.lean_simproc_tables[ti].erased.contains(&h.name) || ctx.erased_simprocs.contains(&h.name) {
+            let (name, native, grind) = {
+                let sp = &ctx.lean_simproc_tables[ti].procs[i as usize];
+                (sp.name, sp.native, sp.grind)
+            };
+            if ctx.lean_simproc_tables[ti].erased.contains(&name) || ctx.erased_simprocs.contains(&name) {
                 continue;
             }
             let (p, rest) = self.peel(e, extra);
-            let add = |me: &mut Self, r: SRes| -> R<SRes> { rest.iter().try_fold(r, |r, &a| me.congr_fun_res(r, a)) };
-            if let Some(step) = self.native_simproc_named(ctx, p, post, h.name)? {
+            let add = |me: &mut Self, ctx: &SimpCtx, r: SRes| -> R<SRes> {
+                if rest.is_empty() { Ok(r) } else { rest.iter().try_fold(r, |r, &a| me.congr_fun_res_in(Some(ctx), r, a)) }
+            };
+            if let Some(step) = self.native_simproc_named(ctx, p, post, name)? {
                 return Ok(Some(match step {
-                    Step::Done(r) => Step::Done(add(self, r)?),
-                    Step::Visit(r) => Step::Visit(add(self, r)?),
-                    Step::Continue(Some(r)) => Step::Continue(Some(add(self, r)?)),
+                    Step::Done(r) => Step::Done(add(self, ctx, r)?),
+                    Step::Visit(r) => Step::Visit(add(self, ctx, r)?),
+                    Step::Continue(Some(r)) => Step::Continue(Some(add(self, ctx, r)?)),
                     Step::Continue(None) => Step::Continue(None),
                 }));
             }
-            if h.native {
+            if native {
                 continue;
             }
-            let (on, set) = self.caller_zeta(ctx);
-            let zeta = self.m.enter_zeta_delta(on, set);
-            let s = self.lean_meta_simproc(&h, ctx, p);
-            self.m.exit_zeta_delta(zeta);
-            let s = s?;
+            let s = if let Some(g) = grind {
+                if g == super::simp_grind::GrindSimproc::UnfoldReducible && !self.is_unfold_reducible_app(p) {
+                    continue;
+                }
+                let (on, set) = self.caller_zeta(ctx);
+                let zeta = self.m.enter_zeta_delta(on, set);
+                let s = self.run_grind_simproc(ctx, g, p);
+                self.m.exit_zeta_delta(zeta);
+                s?
+            } else {
+                let h = ctx.lean_simproc_tables[ti].procs[i as usize].clone();
+                let (on, set) = self.caller_zeta(ctx);
+                let zeta = self.m.enter_zeta_delta(on, set);
+                let s = self.lean_meta_simproc(&h, ctx, p);
+                self.m.exit_zeta_delta(zeta);
+                s?
+            };
             if !matches!(s, Step::Continue(None)) {
-                self.record_simp_theorem(ctx, super::simp_stats::Origin::Decl { name: h.name, post, inv: false });
+                self.record_simp_theorem(ctx, super::simp_stats::Origin::Decl { name, post, inv: false });
             }
             match s {
                 Step::Continue(None) => {}
-                Step::Done(r) => return Ok(Some(Step::Done(add(self, r)?))),
-                Step::Visit(r) => return Ok(Some(Step::Visit(add(self, r)?))),
-                Step::Continue(Some(r)) => return Ok(Some(Step::Continue(Some(add(self, r)?)))),
+                Step::Done(r) => return Ok(Some(Step::Done(add(self, ctx, r)?))),
+                Step::Visit(r) => return Ok(Some(Step::Visit(add(self, ctx, r)?))),
+                Step::Continue(Some(r)) => return Ok(Some(Step::Continue(Some(add(self, ctx, r)?)))),
             }
         }
         Ok(None)
@@ -4410,38 +4507,55 @@ impl<C: Core> Elab<C> {
     }
 
     /// `e` without its last `extra` arguments, and those arguments.
-    fn peel(&mut self, e: Expr, extra: u32) -> (Expr, Vec<Expr>) {
+    fn peel(&mut self, e: Expr, extra: u32) -> (Expr, smallvec::SmallVec<[Expr; 4]>) {
         if extra == 0 {
-            return (e, Vec::new());
+            return (e, smallvec::SmallVec::new());
         }
         let (f, args) = self.m.st_ref().app_args(e);
         let k = args.len() - extra as usize;
         let p = self.m.st().apps(f, &args[..k]);
-        (p, args[k..].to_vec())
+        (p, smallvec::SmallVec::from_slice(&args[k..]))
     }
 
     /// Execute the matched `dsimproc` candidates of table `ti` on `e` in order (Lean's `dsimprocCore`).
     fn run_dsimproc_table_candidates(&mut self, ctx: &mut SimpCtx, ti: usize, e: Expr, post: bool, found: Vec<(u32, u32)>) -> R<Option<Step>> {
         for (i, extra) in found {
-            let h = ctx.lean_simproc_tables[ti].procs[i as usize].clone();
-            if !h.dsimp || ctx.lean_simproc_tables[ti].erased.contains(&h.name) || ctx.erased_simprocs.contains(&h.name) {
+            let (name, dsimp, native, grind) = {
+                let sp = &ctx.lean_simproc_tables[ti].procs[i as usize];
+                (sp.name, sp.dsimp, sp.native, sp.grind)
+            };
+            if !dsimp || ctx.lean_simproc_tables[ti].erased.contains(&name) || ctx.erased_simprocs.contains(&name) {
                 continue;
             }
             let (p, rest) = self.peel(e, extra);
-            let add = |me: &mut Self, r: SRes| SRes::same(if rest.is_empty() { r.expr } else { me.m.st().apps(r.expr, &rest) });
-            if post && let Some(v) = self.native_dsimproc_named(ctx, p, h.name) {
+            let add = |me: &mut Self, r: SRes| {
+                if rest.is_empty() { r } else { SRes::same(me.m.st().apps(r.expr, &rest)) }
+            };
+            if post && let Some(v) = self.native_dsimproc_named(ctx, p, name) {
                 return Ok(Some(Step::Done(add(self, SRes::same(v)))));
             }
-            if h.native {
+            if native {
                 continue;
             }
-            let (on, set) = self.caller_zeta(ctx);
-            let zeta = self.m.enter_zeta_delta(on, set);
-            let s = self.lean_meta_dsimproc(&h, ctx, p);
-            self.m.exit_zeta_delta(zeta);
-            let s = s?;
+            let s = if let Some(g) = grind {
+                if g == super::simp_grind::GrindSimproc::UnfoldReducible && !self.is_unfold_reducible_app(p) {
+                    continue;
+                }
+                let (on, set) = self.caller_zeta(ctx);
+                let zeta = self.m.enter_zeta_delta(on, set);
+                let s = self.run_grind_simproc(ctx, g, p);
+                self.m.exit_zeta_delta(zeta);
+                s?
+            } else {
+                let h = ctx.lean_simproc_tables[ti].procs[i as usize].clone();
+                let (on, set) = self.caller_zeta(ctx);
+                let zeta = self.m.enter_zeta_delta(on, set);
+                let s = self.lean_meta_dsimproc(&h, ctx, p);
+                self.m.exit_zeta_delta(zeta);
+                s?
+            };
             if !matches!(s, Step::Continue(None)) {
-                self.record_simp_theorem(ctx, super::simp_stats::Origin::Decl { name: h.name, post, inv: false });
+                self.record_simp_theorem(ctx, super::simp_stats::Origin::Decl { name, post, inv: false });
             }
             match s {
                 Step::Continue(None) => {}
@@ -4521,7 +4635,7 @@ impl<C: Core> Elab<C> {
                     (r, if is_true { "dite_eq_left_of_eq_true" } else { "dite_eq_right_of_eq_false" })
                 };
                 let proof = self.mk_const_app(lemma, &us, &[alpha, cond, inst, t, el, h]);
-                let r = args[5..].iter().try_fold(SRes::new(res, Some(proof)), |r, &a| self.congr_fun_res(r, a))?;
+                let r = args[5..].iter().try_fold(SRes::new(res, Some(proof)), |r, &a| self.congr_fun_res_in(Some(ctx), r, a))?;
                 return Ok(Some(Step::Visit(r)));
             }
         }
@@ -4665,7 +4779,7 @@ impl<C: Core> Elab<C> {
         // `simpTargetCore`: a target simplified to `True` closes the goal, changed or not.
         if ctx.may_close_goal && self.is_true(r.expr) {
             let v = match r.proof {
-                Some(h) => self.mk_of_eq_true(h)?,
+                Some(h) => self.mk_of_eq_true(Some(ctx), h)?,
                 None => self.mk_const_app("True.intro", &[], &[]),
             };
             self.m.assign(g, v);

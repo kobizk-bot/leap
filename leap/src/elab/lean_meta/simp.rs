@@ -149,6 +149,7 @@ pub struct LeanSimproc {
     pub native: bool,
     /// Whether this entry came from a forced `DiscrTree.Trie.node` rather than `.suffix` in Lean 4.37.
     pub forced: bool,
+    pub grind: Option<crate::elab::simp_grind::GrindSimproc>,
     pub keys: Vec<Key>,
     pub h: Rc<LeanFn>,
 }
@@ -1104,6 +1105,61 @@ fn default_simprocs(sp: Ref<'_, lean::MetaSimpSimprocs>, sp_bases: &[(Obj<lean::
     closest(sp_bases, sp).is_some_and(|j| sp_bases[j].0.borrow().eq(default_n.borrow()))
 }
 
+/// Whether `a` and `b` (`Sum Simproc DSimproc`) represent the exact same builtin simproc callback:
+/// matching `Sum` tag (`.inl Simproc` vs `.inr DSimproc`) and either pointer-identical inner objects
+/// or closures with identical function id, arity, fixed count, and captured arguments.
+fn same_simproc_callback(a: Ref<'_>, b: Ref<'_>) -> bool {
+    if a.same(b) {
+        return true;
+    }
+    if a.obj_tag() != b.obj_tag() || a.num_objs() != 1 || b.num_objs() != 1 {
+        return false;
+    }
+    let (fa, fb) = (a.field(0), b.field(0));
+    if fa.same(fb) {
+        return true;
+    }
+    let (Some(ca), Some(cb)) = (fa.closure(), fb.closure()) else {
+        return false;
+    };
+    ca.fun_id() == cb.fun_id()
+        && ca.arity() == cb.arity()
+        && ca.fixed() == cb.fixed()
+        && (0..ca.fixed()).all(|i| ca.arg(i).zip(cb.arg(i)).is_some_and(|(x, y)| x.same(y)))
+}
+
+/// Look up the genuine `Sum Simproc DSimproc` callback registered in `builtinSimprocDeclsRef.procs`
+/// for `g`, cached per immutable `BuiltinSimprocs` object pointer.
+fn builtin_grind_simproc_callback<C: Core>(
+    rt: &mut Rt<H<C>>,
+    g: crate::elab::simp_grind::GrindSimproc,
+) -> Option<Obj> {
+    let builtin_ref = lean_rt::calls::builtin_simproc_decls_ref(rt).ok()?;
+    let builtin = builtin_ref.borrow().get_owned();
+    let hit = rt
+        .host
+        .builtin_grind_simprocs
+        .as_ref()
+        .is_some_and(|(cached, _)| cached.borrow().same(builtin.borrow()));
+    if !hit {
+        let mut map = rustc_hash::FxHashMap::default();
+        if builtin.borrow().num_objs() >= 2
+            && let Ok(procs) = builtin.borrow().field(1).downcast::<lean::HashMapRaw<lean::Name, Any>>()
+        {
+            let entries: Vec<(Obj<lean::Name>, Obj)> =
+                hashmap_entries(procs).into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())).collect();
+            for (k, v) in entries {
+                let name = native_name_ref(&mut rt.host, k.borrow());
+                if let Some(kind) = crate::elab::simp_grind::classify_grind_simproc(&rt.elab().m.st_ref().names, name) {
+                    map.insert(kind, v);
+                }
+            }
+        }
+        rt.host.builtin_grind_simprocs = Some((builtin, map));
+    }
+    rt.host.builtin_grind_simprocs.as_ref().and_then(|(_, map)| map.get(&g).cloned())
+}
+
 /// The `Simprocs` `sp` (borrowed) for a native run.
 fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: Ref<'_, lean::MetaSimpSimprocs>, default: bool) -> Result<SimprocsOf, String> {
     let mut erased = Vec::new();
@@ -1120,6 +1176,11 @@ fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: Ref<'_, lean::MetaSimpSimprocs>, 
         let display = rt.elab().m.st_ref().names.display(name);
         let post = ole.post();
         let native = native_simproc(&display);
+        let grind = crate::elab::simp_grind::classify_grind_simproc(&rt.elab().m.st_ref().names, name)
+            .filter(|&g| {
+                builtin_grind_simproc_callback(rt, g)
+                    .is_some_and(|builtin| same_simproc_callback(proc_, builtin.borrow()))
+            });
         if native {
             natives.push((name, post));
         }
@@ -1127,7 +1188,7 @@ fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: Ref<'_, lean::MetaSimpSimprocs>, 
         // `Simproc` (constructor 0) or `DSimproc` (1), each of one field.
         let (dsimp, f) = (proc_.obj_tag() == 1, proc_.field(0).to_owned());
         let h = Rc::new(LeanFn { f: f.erase() });
-        procs.push(LeanSimproc { name, post, dsimp, native, forced, keys, h });
+        procs.push(LeanSimproc { name, post, dsimp, native, forced, grind, keys, h });
     }
     Ok(SimprocsOf { default, erased, natives, procs, indexes: Default::default() })
 }
@@ -2665,12 +2726,12 @@ mod tests {
     #[test]
     fn simproc_indexes_hold_every_entry_in_order_with_context_additions() {
         let make_proc = |i: u32| LeanSimproc {
-            name: Name(i + 10), post: i % 2 == 0, dsimp: false, native: i % 7 == 0, forced: false,
+            name: Name(i + 10), post: i % 2 == 0, dsimp: false, native: i % 7 == 0, forced: false, grind: None,
             keys: vec![Key::Const(Name(i % 5 + 100), 1), Key::Star],
             h: Rc::new(LeanFn { f: Obj::scalar(0) }),
         };
         let make_native = |id: u32, post: bool| LeanSimproc {
-            name: Name(id), post, dsimp: false, native: true, forced: false,
+            name: Name(id), post, dsimp: false, native: true, forced: false, grind: None,
             keys: vec![Key::Const(Name(id + 200), 1), Key::Star],
             h: Rc::new(LeanFn { f: Obj::scalar(0) }),
         };
@@ -2735,7 +2796,7 @@ mod tests {
         assert!(!is_registered_simproc_ext(&mut names, &registered, plain_simp_set));
 
         let mk_ite = || LeanSimproc {
-            name: reduce_ite, post: false, dsimp: false, native: true, forced: false,
+            name: reduce_ite, post: false, dsimp: false, native: true, forced: false, grind: None,
             keys: vec![Key::Const(Name(30), 1), Key::Star],
             h: Rc::new(LeanFn { f: Obj::scalar(0) }),
         };
@@ -2802,7 +2863,7 @@ mod tests {
         // Explicit non-`sp.native` `Add` (`reduceBEq`) survives in `listed_simprocs` unless erased after.
         let reduce_beq = names.of("reduceBEq");
         let mk_beq = LeanSimproc {
-            name: reduce_beq, post: true, dsimp: false, native: false, forced: false,
+            name: reduce_beq, post: true, dsimp: false, native: false, forced: false, grind: None,
             keys: vec![Key::Const(Name(31), 1), Key::Star],
             h: Rc::new(LeanFn { f: Obj::scalar(0) }),
         };
@@ -2861,7 +2922,7 @@ mod tests {
         let term = el.m.st.apps(f_c, &[s_e, g_c]);
 
         let mk_proc = |id: u32, forced: bool| LeanSimproc {
-            name: Name(id), post: false, dsimp: false, native: false, forced,
+            name: Name(id), post: false, dsimp: false, native: false, forced, grind: None,
             keys: vec![Key::Const(f_n, 2), Key::Star, Key::Star],
             h: Rc::new(LeanFn { f: Obj::scalar(0) }),
         };
@@ -2953,7 +3014,7 @@ mod tests {
 
         let ite_keys = vec![Key::Const(ite_n, 5), Key::Star, Key::Star, Key::Star, Key::Star, Key::Star];
         let mk_ite = |name: Name, native: bool| LeanSimproc {
-            name, post: false, dsimp: false, native, forced: false,
+            name, post: false, dsimp: false, native, forced: false, grind: None,
             keys: ite_keys.clone(), h: Rc::new(LeanFn { f: Obj::scalar(0) }),
         };
         let table0 = SimprocsOf {
@@ -3005,6 +3066,128 @@ mod tests {
         let mut added = Vec::new();
         trie_added::<crate::meta::Meta, _>(None, Some(old), new, &mut added).unwrap();
         assert_eq!(added.iter().map(|v| v.borrow().small()).collect::<Vec<_>>(), [Some(21), Some(30), Some(40)]);
+    }
+
+    #[test]
+    fn same_simproc_callback_distinguishes_custom_closures_and_tags() {
+        let fixed_a = Obj::small(3).erase();
+        let fixed_b = Obj::small(4).erase();
+        let c1 = Obj::closure_of(42, 9, vec![]);
+        let c1_fresh = Obj::closure_of(42, 9, vec![]);
+        let c_other = Obj::closure_of(99, 9, vec![]);
+        let c_norm_a = Obj::closure_of(77, 10, vec![fixed_a.clone()]);
+        let c_norm_a_fresh = Obj::closure_of(77, 10, vec![fixed_a]);
+        let c_norm_b = Obj::closure_of(77, 10, vec![fixed_b]);
+
+        let inl = |f: Obj| Obj::ctor(0, [f], 0);
+        let inr = |f: Obj| Obj::ctor(1, [f], 0);
+
+        let b1 = inl(c1);
+        assert!(same_simproc_callback(b1.borrow(), b1.borrow()));
+        assert!(same_simproc_callback(inl(c1_fresh.clone()).borrow(), b1.borrow()),
+            "fresh closure with same fun_id/arity/fixed matches builtin");
+        assert!(!same_simproc_callback(inl(c_other).borrow(), b1.borrow()),
+            "custom closure under same declaration name must not match builtin");
+        assert!(!same_simproc_callback(inr(c1_fresh).borrow(), b1.borrow()),
+            "DSimproc tag must not match Simproc builtin");
+        assert!(same_simproc_callback(inr(c_norm_a_fresh).borrow(), inr(c_norm_a.clone()).borrow()),
+            "partially applied builtin with identical fixed args matches");
+        assert!(!same_simproc_callback(inr(c_norm_b).borrow(), inr(c_norm_a).borrow()),
+            "partially applied closure with different fixed args must not match");
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn simprocs_of_verifies_grind_builtin_callback_identity() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(
+                crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default(),
+            ));
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                // Every single one of the 26 natively-ported grind simprocs must be present in
+                // `builtinSimprocDeclsRef.procs` and match both itself and a freshly boxed closure.
+                let all_kinds = [
+                    crate::elab::simp_grind::GrindSimproc::UnfoldReducible,
+                    crate::elab::simp_grind::GrindSimproc::ReducePreMatchCond,
+                    crate::elab::simp_grind::GrindSimproc::ReduceSimpMatchDiscrsOnly,
+                    crate::elab::simp_grind::GrindSimproc::PushNot,
+                    crate::elab::simp_grind::GrindSimproc::SimpEq,
+                    crate::elab::simp_grind::GrindSimproc::SimpOr,
+                    crate::elab::simp_grind::GrindSimproc::SimpDIte,
+                    crate::elab::simp_grind::GrindSimproc::ReduceCtorEqCheap,
+                    crate::elab::simp_grind::GrindSimproc::SimpForall,
+                    crate::elab::simp_grind::GrindSimproc::SimpExists,
+                    crate::elab::simp_grind::GrindSimproc::NormNatOfNatInst,
+                    crate::elab::simp_grind::GrindSimproc::NormIntOfNatInst,
+                    crate::elab::simp_grind::GrindSimproc::NormInst(crate::elab::simp_grind::GrindArithInst::NatAdd),
+                    crate::elab::simp_grind::GrindSimproc::NormInst(crate::elab::simp_grind::GrindArithInst::NatMul),
+                    crate::elab::simp_grind::GrindSimproc::NormInst(crate::elab::simp_grind::GrindArithInst::NatSub),
+                    crate::elab::simp_grind::GrindSimproc::NormInst(crate::elab::simp_grind::GrindArithInst::NatDiv),
+                    crate::elab::simp_grind::GrindSimproc::NormInst(crate::elab::simp_grind::GrindArithInst::NatMod),
+                    crate::elab::simp_grind::GrindSimproc::NormInst(crate::elab::simp_grind::GrindArithInst::NatPow),
+                    crate::elab::simp_grind::GrindSimproc::NormInst(crate::elab::simp_grind::GrindArithInst::IntNeg),
+                    crate::elab::simp_grind::GrindSimproc::NormInst(crate::elab::simp_grind::GrindArithInst::IntAdd),
+                    crate::elab::simp_grind::GrindSimproc::NormInst(crate::elab::simp_grind::GrindArithInst::IntMul),
+                    crate::elab::simp_grind::GrindSimproc::NormInst(crate::elab::simp_grind::GrindArithInst::IntSub),
+                    crate::elab::simp_grind::GrindSimproc::NormInst(crate::elab::simp_grind::GrindArithInst::IntDiv),
+                    crate::elab::simp_grind::GrindSimproc::NormInst(crate::elab::simp_grind::GrindArithInst::IntMod),
+                    crate::elab::simp_grind::GrindSimproc::NormInst(crate::elab::simp_grind::GrindArithInst::IntPow),
+                    crate::elab::simp_grind::GrindSimproc::NormInst(crate::elab::simp_grind::GrindArithInst::NatCast),
+                ];
+                for g in all_kinds {
+                    assert!(
+                        builtin_grind_simproc_callback(rt, g).is_some(),
+                        "missing builtinSimprocDeclsRef entry for {g:?}"
+                    );
+                }
+
+                // Construct two `Simprocs` tables containing an entry named `Lean.Meta.Grind.simpEq`:
+                // one with the genuine builtin callback, one with a custom callback (as via `Simprocs.addCore`).
+                let builtin_simp_eq = builtin_grind_simproc_callback(
+                    rt,
+                    crate::elab::simp_grind::GrindSimproc::SimpEq,
+                ).unwrap();
+                let custom_simp_eq = Obj::ctor(0, [Obj::closure_of(0, 9, vec![])], 0);
+                let decl_name = Obj::<lean::Name>::of_str("Lean.Meta.Grind.simpEq");
+                let empty_keys = Obj::<Array<lean::DiscrKey>>::empty();
+                let olean = Obj::<lean::MetaSimpSimprocOLeanEntry>::new(decl_name, true, empty_keys);
+
+                let mk_table = |proc_obj: Obj| -> Obj<lean::MetaSimpSimprocs> {
+                    let entry = Obj::<lean::MetaSimpSimprocEntry>::new(olean.clone(), proc_obj);
+                    let empty_tree = Obj::<DiscrTree<lean::MetaSimpSimprocEntry>>::collision(
+                        Obj::<Array<_>>::empty(),
+                        Obj::<Array<_>>::empty(),
+                    );
+                    let leaf_trie = Obj::<DiscrTrie<lean::MetaSimpSimprocEntry>>::node(
+                        Obj::array_of(std::iter::once(entry)),
+                        Obj::<Array<_>>::empty(),
+                    );
+                    let post_tree = Obj::<DiscrTree<lean::MetaSimpSimprocEntry>>::collision(
+                        Obj::array_of(std::iter::once(Obj::<lean::DiscrKey>::other())),
+                        Obj::array_of(std::iter::once(leaf_trie)),
+                    );
+                    let phm_empty = Obj::<lean::PersistentHashMap<lean::Name, Any>>::collision(
+                        Obj::<Array<_>>::empty(),
+                        Obj::<Array<_>>::empty(),
+                    );
+                    Obj::<lean::MetaSimpSimprocs>::new(empty_tree, post_tree, phm_empty.clone(), phm_empty)
+                };
+
+                let genuine_sp = mk_table(builtin_simp_eq);
+                let genuine_of = simprocs_of(rt, genuine_sp.borrow(), false).unwrap();
+                assert_eq!(genuine_of.procs.len(), 1);
+                assert_eq!(genuine_of.procs[0].grind, Some(crate::elab::simp_grind::GrindSimproc::SimpEq));
+
+                let custom_sp = mk_table(custom_simp_eq);
+                let custom_of = simprocs_of(rt, custom_sp.borrow(), false).unwrap();
+                assert_eq!(custom_of.procs.len(), 1);
+                assert_eq!(custom_of.procs[0].grind, None,
+                    "custom callback registered via Simprocs.addCore under Lean.Meta.Grind.simpEq must not be replaced by builtin");
+            });
+        }).unwrap().join().unwrap();
     }
 
 }

@@ -233,7 +233,7 @@ pub(crate) enum Variable {
 
 fn undo_variable(undo: &Undo) -> Option<Variable> {
     Some(match *undo {
-        Undo::Assign(i) | Undo::SetAssignment(i, _) | Undo::Reassign(i, _)
+        Undo::Assign(i) | Undo::SetAssignment(i, _, _) | Undo::Reassign(i, _, _)
         | Undo::Delayed(i, _) | Undo::Kind(i, _) | Undo::UserName(i, _) | Undo::Redeclare(i, _) => Variable::Expr(i),
         Undo::LAssign(i, _) | Undo::LReassign(i, _) | Undo::LRedeclare(i, _) => Variable::Level(i),
         Undo::Zeta(..) => return None,
@@ -308,7 +308,7 @@ impl FVarHistory {
         for pos in (from..to).rev() {
             let (i, before) = match m.trail[pos] {
                 Undo::Assign(i) => (i, None),
-                Undo::SetAssignment(i, old) | Undo::Reassign(i, old) => (i, Some(old)),
+                Undo::SetAssignment(i, old, _) | Undo::Reassign(i, old, _) => (i, Some(old)),
                 _ => continue,
             };
             if i < m.tactic_start(owner) || !m.tactic_owns(owner, i) { continue; }
@@ -474,7 +474,7 @@ impl Change {
 
     fn after(m: &Meta, undo: &Undo) -> Option<Self> {
         Some(match *undo {
-            Undo::Assign(i) | Undo::SetAssignment(i, _) | Undo::Reassign(i, _) =>
+            Undo::Assign(i) | Undo::SetAssignment(i, _, _) | Undo::Reassign(i, _, _) =>
                 Self::Assignment(i, m.assignment(i)),
             Undo::LAssign(i, _) | Undo::LReassign(i, _) =>
                 Self::LevelAssignment(i, m.lassignment(i)),
@@ -490,7 +490,7 @@ impl Change {
     fn before(undo: &Undo) -> Option<Self> {
         Some(match undo {
             &Undo::Assign(i) => Self::Assignment(i, None),
-            &Undo::SetAssignment(i, value) | &Undo::Reassign(i, value) =>
+            &Undo::SetAssignment(i, value, _) | &Undo::Reassign(i, value, _) =>
                 Self::Assignment(i, Some(value)),
             &Undo::LAssign(i, value) => Self::LevelAssignment(i, value),
             &Undo::LReassign(i, value) => Self::LevelAssignment(i, Some(value)),

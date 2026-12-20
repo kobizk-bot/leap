@@ -7,6 +7,7 @@ public import LeapRefinement.Host.Generated.Reads.L001_1
 public import LeapRefinement.Host.Generated.Reads.L001_7
 public import LeapRefinement.Host.Generated.Reads.L002_0
 public import LeapRefinement.Host.Generated.Reads.L002_6
+public import LeapRefinement.Host.Generated.Reads.L002_7
 public import LeapRefinement.Host.Generated.Reads.L003_0
 public import LeapRefinement.Host.Generated.Reads.L003_6
 public import LeapRefinement.Host.Generated.Reads.L003_7
@@ -25,7 +26,7 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.sc
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.scope_backend.Storage.try_push_inline
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.scope_backend.Storage.unpack
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.scope_backend.StorageView.view_node
-derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.snapshot.encode.new_hint_entries
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.snapshot.encode.order_hint_bucket
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.term.Terms.new
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L004_7 Kernel.term.Terms.param_levels
 derive_reads_within Generated LeapRefinement.Host.Generated.Bodies.L004_7

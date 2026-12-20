@@ -819,6 +819,10 @@ impl<C: Core> Elab<C> {
     /// (`declFromEqLikeName`), `m.eq_N` and `m.splitter` of a matcher `m` (`isMatchEqName?`), a functional principle,
     /// or `f.congr_simp` and `f.hcongr_N` of any constant `f`.
     pub(in crate::elab) fn reserved_name(&mut self, n: Name) -> Option<Reserved> {
+        let leaf = self.m.st_ref().names.last_str(n)?;
+        if !super::lean_meta::reserved::could_match_builtin_reserved_suffix(leaf.as_bytes()) {
+            return None;
+        }
         if let Some(r) = self.reserved_fun_ind_name(n) {
             return Some(r);
         }

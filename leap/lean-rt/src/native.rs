@@ -217,6 +217,10 @@ pub struct State {
     /// Slots resolved during this process (`(desc_addr, slot_k, fn_id + 1)`), so `save_resolved_slots`
     /// and `learned_slots`/`absorb_slots` work cleanly even when a child lazily initializes tables after `fork`.
     newly_resolved: Vec<(usize, u32, u32)>,
+    /// Inherited or newly loaded module descriptor addresses whose per-thread call/literal table was
+    /// initialized in this process, so a zygote can share warm tables across future forked lanes even when
+    /// every slot came from persisted `resolved_slots` without calling [`Rt::resolve_slot`].
+    newly_initialized: Vec<usize>,
 }
 
 impl State {
@@ -267,6 +271,7 @@ impl State {
             trap: None,
             pending_named: Default::default(),
             newly_resolved: Vec::new(),
+            newly_initialized: Vec::new(),
         })
     }
 }
@@ -345,7 +350,57 @@ fn cached_static_string(s: &'static str) -> u64 {
     *guard.entry(s).or_insert(raw)
 }
 
-fn make_table<H: Host>(rt: &mut Rt<H>, d: LoadedDesc, begin: usize, lib_idx: usize, position: usize) -> Box<[u64]> {
+/// Pre-computed words for a resolved native call/literal slot: pre-fills arity, non-extern primitive
+/// dispatch, already-computed persistent constant values, and non-prim stub flags so forked lanes avoid
+/// CoW-dirtying shared zygote table pages on first use.
+#[derive(Clone, Copy)]
+struct ResolvedSlot {
+    native: Option<NativeFn>,
+    word1: u64,
+    const_val: Option<u64>,
+    mark_ran: bool,
+}
+
+impl ResolvedSlot {
+    fn for_fun<H: Host>(rt: &mut Rt<H>, f: u32) -> Self {
+        let native = rt.resolve_slot_native(f);
+        let (arity, is_extern, is_prim, is_missing) = rt.fns.quick_slot_meta(f as usize);
+        let mut word1 = f as u64 + 1;
+        if arity > 0 {
+            word1 |= (arity as u64) << 32;
+        }
+        if is_prim && !is_extern {
+            word1 |= PRIM_BIT;
+        }
+        let const_val = if arity == 0 { rt.persistent_const_value(f) } else { None };
+        let mark_ran = const_val.is_some() || (native.is_none() && !is_prim && !is_missing && arity > 0);
+        Self { native, word1, const_val, mark_ran }
+    }
+
+    fn write(self, table: &mut [u64], i: usize, stub: Option<u64>) {
+        if let Some(n) = self.native {
+            table[i] = n.direct();
+        } else if let Some(stub) = stub {
+            table[i] = stub;
+        }
+        table[i + 1] = self.word1;
+        if let Some(v) = self.const_val {
+            table[i + 2] = v;
+        }
+        if self.mark_ran {
+            table[i + 3] = 1;
+        }
+    }
+}
+
+fn make_table<H: Host>(
+    rt: &mut Rt<H>,
+    d: LoadedDesc,
+    begin: usize,
+    lib_idx: usize,
+    position: usize,
+    prefill: bool,
+) -> Box<[u64]> {
     let ns = d.nslots();
     let lits = d.lits();
     let mut table = vec![0u64; SLOT_WORDS * ns + lits.len()].into_boxed_slice();
@@ -353,14 +408,17 @@ fn make_table<H: Host>(rt: &mut Rt<H>, d: LoadedDesc, begin: usize, lib_idx: usi
         let stub = d.slot_stub(k);
         table[SLOT_WORDS * k] = stub;
         // Borrow persisted resolved slots without mutating inherited buffers (preserves COW pages in forked lanes).
-        // Resolved as on its first use, which still marks a primitive's slot (`n_first`) when it reaches the stub.
         let w = rt.native.as_ref().unwrap().libraries[lib_idx]
             .resolved_slots.as_ref()
             .and_then(|v| v[position].get(k).copied())
             .unwrap_or(0);
         if w != 0 {
-            table[SLOT_WORDS * k] = rt.resolve_slot_native(w - 1).map_or(stub, NativeFn::direct);
-            table[SLOT_WORDS * k + 1] = w as u64;
+            if prefill {
+                ResolvedSlot::for_fun(rt, w - 1).write(&mut table, SLOT_WORDS * k, Some(stub));
+            } else {
+                table[SLOT_WORDS * k] = rt.resolve_slot_native(w - 1).map_or(stub, NativeFn::direct);
+                table[SLOT_WORDS * k + 1] = w as u64;
+            }
         }
     }
     for (j, l) in lits.iter().enumerate() {
@@ -515,6 +573,13 @@ impl<H: Host> Rt<H> {
 
     /// Lazily initialize the per-thread call/literal table for the module described by `desc_addr` on first use.
     pub(crate) fn ensure_table(&mut self, desc_addr: usize) -> *mut u64 {
+        self.ensure_table_with(desc_addr, false)
+    }
+
+    /// Initialize the per-thread call/literal table for `desc_addr`. When `prefill` is true (zygote pre-warming
+    /// and post-fork absorption), resolved slots are pre-populated with arity, primitive, constant, and stub-ran
+    /// metadata so forked lanes share the table pages read-only via CoW.
+    fn ensure_table_with(&mut self, desc_addr: usize, prefill: bool) -> *mut u64 {
         let m_idx = *self.native.as_ref().expect("native state").by_desc.get(&desc_addr)
             .expect("a loaded native module descriptor");
         if let Some(table) = self.native.as_mut().unwrap().modules[m_idx].table.as_mut() {
@@ -534,14 +599,49 @@ impl<H: Host> Rt<H> {
             lib.resolved_loaded = true;
             lib.resolved_slots = key.as_ref().and_then(|k| read_resolved(&resolved_path(&lib.path, k), &lib.nslots));
         }
-        let mut table = make_table(self, d, begin, lib_idx, position);
+        let mut table = make_table(self, d, begin, lib_idx, position, prefill);
         let ptr = table.as_mut_ptr();
         let mi = module_index(d);
         let st = self.native.as_mut().unwrap();
         st.tables[mi as usize].set(ptr);
         st.by_table.insert(ptr as usize, m_idx);
         st.modules[m_idx].table = Some(table);
+        st.newly_initialized.push(desc_addr);
         ptr
+    }
+
+    /// Pre-initialize call/literal tables in the zygote for every loaded native module that has persisted
+    /// resolved slots on disk (i.e. modules executed by prior builds), then drop the temporary `resolved_slots`
+    /// buffers so forked lanes inherit the hot tables read-only via CoW instead of each allocating private copies.
+    pub fn warm_native_tables(&mut self) -> usize {
+        let Some(nlibs) = self.native.as_ref().map(|st| st.libraries.len()) else { return 0 };
+        let key = self.directory_key;
+        let mut warmed = 0usize;
+        for lib_idx in 0..nlibs {
+            let need_load = !self.native.as_ref().unwrap().libraries[lib_idx].resolved_loaded;
+            if need_load {
+                let st = self.native.as_mut().unwrap();
+                let lib = &mut st.libraries[lib_idx];
+                lib.resolved_loaded = true;
+                lib.resolved_slots = key.as_ref().and_then(|k| read_resolved(&resolved_path(&lib.path, k), &lib.nslots));
+            }
+            let to_warm: Vec<usize> = {
+                let st = self.native.as_ref().unwrap();
+                let Some(resolved) = st.libraries[lib_idx].resolved_slots.as_ref() else { continue };
+                st.modules.iter()
+                    .filter(|m| m.library == lib_idx && m.table.is_none() && resolved[m.position].iter().any(|&w| w != 0))
+                    .map(|m| m.desc.addr())
+                    .collect()
+            };
+            for desc_addr in to_warm {
+                self.ensure_table_with(desc_addr, true);
+                warmed += 1;
+            }
+            // Every module with nonzero persisted slots now has its table initialized; remaining modules
+            // have empty persisted slot lists, so drop the transient deserialized buffer before fork.
+            self.native.as_mut().unwrap().libraries[lib_idx].resolved_slots = None;
+        }
+        warmed
     }
 
     /// Resolve native code for a pure-IR function `f` from loaded image modules.
@@ -853,10 +953,45 @@ impl<H: Host> Rt<H> {
         self.native.as_ref().map_or(0, |st| st.newly_resolved.len())
     }
 
+    /// The tables initialized so far in this process, of [`Rt::learned_tables`]'s count.
+    pub(crate) fn initialized_tables_count(&self) -> usize {
+        self.native.as_ref().map_or(0, |st| st.newly_initialized.len())
+    }
+
     /// Number of native modules loaded so far in this process, snapshotted at [`Rt::begin_learning`]
     /// so post-fork `dlopen`s never export uninherited descriptor addresses to the parent.
     pub(crate) fn loaded_modules_count(&self) -> usize {
         self.native.as_ref().map_or(0, |st| st.modules.len())
+    }
+
+    /// Descriptor addresses of native modules loaded before `fork` whose call/literal table this process
+    /// initialized since [`Rt::begin_learning`], for [`Rt::absorb_tables`].
+    pub fn learned_tables(&self) -> Vec<usize> {
+        let (Some(st), Some(l)) = (self.native.as_ref(), self.learning.as_ref()) else { return Vec::new() };
+        st.newly_initialized[l.tables_at_fork..]
+            .iter()
+            .copied()
+            .filter(|desc_addr| st.by_desc.get(desc_addr).is_some_and(|&m_idx| m_idx < l.modules_at_fork))
+            .collect()
+    }
+
+    /// Initialize in this process the call/literal tables that forked processes initialized ([`Rt::learned_tables`]),
+    /// so subsequent forked processes inherit them read-only via CoW. Returns the number of newly initialized tables.
+    pub fn absorb_tables(&mut self, tables: &[usize]) -> usize {
+        if self.native.is_none() { return 0; }
+        let mut added = 0usize;
+        for &desc_addr in tables {
+            let need = {
+                let st = self.native.as_ref().unwrap();
+                let Some(&m_idx) = st.by_desc.get(&desc_addr) else { continue };
+                st.modules[m_idx].table.is_none()
+            };
+            if need {
+                self.ensure_table_with(desc_addr, true);
+                added += 1;
+            }
+        }
+        added
     }
 
     /// The slots this process resolved to imported functions since [`Rt::begin_learning`] in modules already
@@ -895,22 +1030,49 @@ impl<H: Host> Rt<H> {
             let k = k_u32 as usize;
             if k >= nslots { continue; }
             if !initialized {
-                self.ensure_table(desc_addr);
+                self.ensure_table_with(desc_addr, true);
             }
             let already = self.native.as_ref().unwrap().modules[m_idx]
                 .table.as_ref().unwrap()[SLOT_WORDS * k + 1] != 0;
             if already { continue; }
-            let native = self.resolve_slot_native(w - 1);
+            let entry = ResolvedSlot::for_fun(self, w - 1);
             let st = self.native.as_mut().unwrap();
             let table = st.modules[m_idx].table.as_mut().unwrap();
-            table[SLOT_WORDS * k + 1] = w as u64;
-            if let Some(n) = native {
-                table[SLOT_WORDS * k] = n.direct();
-            }
+            entry.write(table, SLOT_WORDS * k, None);
             st.newly_resolved.push((desc_addr, k_u32, w));
             resolved += 1;
         }
         resolved
+    }
+
+    /// Invalidate all cached metadata in initialized native slots targeting `f` after its declaration
+    /// was replaced ([`Rt::replace_ir_decl`]), resetting direct pointers, PAP arities, primitive flags,
+    /// cached constants, and stub-ran flags without touching unrelated slots.
+    pub(crate) fn relink_native_for(&mut self, f: u32) {
+        let Some(nmods) = self.native.as_ref().map(|st| st.modules.len()) else { return };
+        let target_w = f as u64 + 1;
+        let mut hits: Vec<(usize, usize, u64)> = Vec::new();
+        for m_idx in 0..nmods {
+            let m = &self.native.as_ref().unwrap().modules[m_idx];
+            let Some(table) = m.table.as_deref() else { continue };
+            let nslots = m.desc.nslots();
+            for k in 0..nslots {
+                if (table[SLOT_WORDS * k + 1] & 0xffff_ffff) == target_w {
+                    hits.push((m_idx, k, m.desc.slot_stub(k)));
+                }
+            }
+        }
+        if hits.is_empty() { return; }
+        let native = self.resolve_slot_native(f);
+        let st = self.native.as_mut().unwrap();
+        for (m_idx, k, stub) in hits {
+            let table = st.modules[m_idx].table.as_mut().unwrap();
+            let i = SLOT_WORDS * k;
+            table[i] = native.map_or(stub, NativeFn::direct);
+            table[i + 1] = target_w;
+            table[i + 2] = 0;
+            table[i + 3] = 0;
+        }
     }
 
     /// Point every resolved slot in initialized module tables at its callee's native code, or at the slot's stub.
@@ -929,8 +1091,12 @@ impl<H: Host> Rt<H> {
                     .table.as_ref().unwrap()[SLOT_WORDS * k + 1] & 0xffff_ffff;
                 if w == 0 { continue; }
                 let target = self.resolve_slot_native(w as u32 - 1).map_or(d.slot_stub(k), NativeFn::direct);
-                self.native.as_mut().unwrap().modules[m_idx]
-                    .table.as_mut().unwrap()[SLOT_WORDS * k] = target;
+                let cur = self.native.as_ref().unwrap().modules[m_idx]
+                    .table.as_ref().unwrap()[SLOT_WORDS * k];
+                if cur != target {
+                    self.native.as_mut().unwrap().modules[m_idx]
+                        .table.as_mut().unwrap()[SLOT_WORDS * k] = target;
+                }
             }
         }
     }
