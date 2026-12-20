@@ -4601,7 +4601,9 @@ impl ImportedConstsHandle {
     fn materialize<C: Core>(&self, rt: &mut Rt<H<C>>) -> R<Ref<'_, lean::ImportedConsts<lean::ConstantInfo>>> {
         if let Some(map) = self.materialized.get() { return Ok(map.borrow()); }
         let data = self.module_data.ref_handle().downcast::<lean_rt::view::Array<lean::ModuleData>>().map_err(Trap)?;
-        let map = import_work(rt, |rt| lean_rt::calls::imported_constant_map(rt, data.to_owned()))?;
+        let map = import_work(rt, |rt| {
+            rt.with_imported_thunks(|rt| lean_rt::calls::imported_constant_map(rt, data.to_owned()))
+        })?;
         // The global cache assumes that the imported environment lives for the process.
         // This tree and all of its answers live only as long as their projection.
         let map = replace_field(map.borrow().erase(), 0, some_obj(lookup_cache())).downcast().map_err(Trap)?;
@@ -6841,7 +6843,8 @@ pub(super) fn module_const2modidx<C: Core>(rt: &mut Rt<H<C>>) -> R<State> {
         }).collect();
         let extra = Obj::array(extra.into_iter());
         let extra = extra.borrow().downcast::<lean_rt::view::Array<lean_rt::view::Array<lean::Name>>>().map_err(Trap)?;
-        Ok(State::from(lean_rt::calls::imported_extra_consts(rt, extra.to_owned())?.erase()))
+        let map = rt.with_imported_thunks(|rt| lean_rt::calls::imported_extra_consts(rt, extra.to_owned()))?;
+        Ok(State::from(map.erase()))
     })
 }
 
@@ -9025,7 +9028,9 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                     if alpha.obj_tag() == 2 { *view = state.clone(); }
                     continue;
                 }
-                let out = rt.apply_obj(decode.clone(), [view.clone(), alpha.to_owned(), ctx.to_owned(), Obj::scalar(0)])?;
+                let out = rt.with_imported_thunks(|rt| {
+                    rt.apply_obj(decode.clone(), [view.clone(), alpha.to_owned(), ctx.to_owned(), Obj::scalar(0)])
+                })?;
                 let beta = est_value_obj(rt, out, "scoped imported entry")?;
                 state = super::parser_ext::add_parser_entry_direct(rt, &add, state, beta.borrow(), seen)?;
                 pure = false;
@@ -9134,7 +9139,10 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         } else {
             // A successful decode only certifies its own output. Check the preceding insertion first.
             if pure && lean_rt::obj::impure_epoch() != epoch { pure = false; }
-            let out = rt.apply_obj(of_olean.to_owned(), [state.clone(), alpha.to_owned(), ctx.to_owned(), Obj::scalar(0)])?;
+            let decode = |rt: &mut Rt<H<C>>| {
+                rt.apply_obj(of_olean.to_owned(), [state.clone(), alpha.to_owned(), ctx.to_owned(), Obj::scalar(0)])
+            };
+            let out = if is_parser_ext { rt.with_imported_thunks(decode) } else { decode(rt) }?;
             let decoded = est_value_obj(rt, out, "scoped imported entry")?;
             if pure {
                 pure = realize::is_immutable_graph(rt, decoded.borrow());
@@ -16428,6 +16436,61 @@ mod import_tests {
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn imported_prefixes_preserve_reader_units_and_fraction() {
+        use lean_rt::prims::sys::thunk_force;
+        use lean_rt::view::Array;
+        use crate::units::{self, Path};
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut e = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.with_test_elab(&mut e, |rt| {
+                let names = || Obj::array_of(["Prefix.a", "Prefix.b"].into_iter().map(|name| {
+                    Obj::array_of(std::iter::once(Obj::<lean::Name>::of_str(name)))
+                }));
+                let imported = rt.with_imported_thunks(|rt| lean_rt::calls::imported_extra_consts(rt, names())).unwrap();
+                let local = lean_rt::calls::imported_extra_consts(rt, names()).unwrap();
+                let lean::ImportedTreeView::Lazy(root) = imported.borrow().tree().view() else { panic!("shared root") };
+                let lean::ImportedTreeView::Lazy(own) = local.borrow().tree().view() else { panic!("local root") };
+                assert!(root.children().is_imported_thunk());
+                assert!(!own.children().is_imported_thunk());
+
+                // Flush a nonzero fraction before a first force. The next
+                // store probe must cross exactly the same boundary on reuse.
+                for _ in 0..2 {
+                    rt.elab().m.set_heartbeats(0);
+                    let cost = units::cost();
+                    units::unit(Path::Store);
+                    units::unit(Path::Store);
+                    let before = rt.elab().m.heartbeats();
+                    let paths = units::by_path();
+                    let children = thunk_force(rt, root.children()).unwrap();
+                    let children = children.borrow().downcast::<Array<lean::ImportedTree<Any>>>().unwrap();
+                    let mut children = children.iter();
+                    let child = children.next().unwrap();
+                    assert!(children.next().is_none());
+                    let lean::ImportedTreeView::Lazy(prefix) = child.view() else { panic!("shared prefix") };
+                    assert!(prefix.children().is_imported_thunk());
+                    assert_eq!(thunk_force(rt, prefix.children()).unwrap().borrow().array_size(), 2);
+                    assert_eq!(rt.elab().m.heartbeats(), before);
+                    assert_eq!(units::by_path(), paths);
+                    units::unit(Path::Store);
+                    assert_eq!(rt.elab().m.heartbeats(), (units::cost() - cost) / 1000);
+                }
+                let before = rt.elab().m.heartbeats();
+                let first = thunk_force(rt, own.children()).unwrap();
+                let charged = rt.elab().m.heartbeats();
+                assert!(charged > before);
+                let again = thunk_force(rt, own.children()).unwrap();
+                assert!(first.borrow().same(again.borrow()));
+                assert_eq!(rt.elab().m.heartbeats(), charged);
+            });
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn parser_prefix_materializes_distinct_env_bound_thunks_and_publishes_escaped() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
@@ -16481,10 +16544,10 @@ mod import_tests {
 
                 let (s1, purity1) = scoped_state(rt, p, descr.ref_handle(), ctx1.borrow(), layer_id, |_, _, _| Ok(img)).unwrap();
                 let (s2, purity2) = scoped_state(rt, p, descr.ref_handle(), ctx2.borrow(), layer_id, |_, _, _| Ok(img)).unwrap();
-                assert_eq!(purity1, ImportPurity::Escaped);
-                assert_eq!(purity2, ImportPurity::Escaped);
+                // Parser thunks capture the environment, including its realization context ref.
+                assert_eq!(purity1, ImportPurity::EscapedWithRefs);
+                assert_eq!(purity2, ImportPurity::EscapedWithRefs);
 
-                // Publishing via `ImportState::publish` exercises `certify_escaped` (and `LEAP_VERIFY_PURE_PUBLISH`).
                 let _pub1 = ImportState { entries: None, payload: s1.clone(), scoped_layer: Some(layer_id), is_scoped: true, previous: None, purity: purity1 }.publish(rt, i).unwrap();
                 let _pub2 = ImportState { entries: None, payload: s2.clone(), scoped_layer: Some(layer_id), is_scoped: true, previous: None, purity: purity2 }.publish(rt, i).unwrap();
 
@@ -16496,6 +16559,7 @@ mod import_tests {
                             assert_eq!(n.cell_context(), lean_rt::obj::ESCAPED_CONTEXT);
                             let (_, fun) = n.cell_contents().unwrap();
                             let f = fun.unwrap();
+                            assert!(n.is_imported_thunk());
                             assert!(f.borrow().children().any(|c| c.same(want_opts)));
                             out.insert(n.addr());
                         } else {
@@ -16591,7 +16655,7 @@ mod import_tests {
                 let (_, purity_tok) = scoped_state(rt, p, descr.ref_handle(), ctx.borrow(), layer_tok, image).unwrap();
                 let (s_before, purity_before) = scoped_state(rt, p, descr.ref_handle(), ctx.borrow(), layer_parser, image).unwrap();
                 assert_eq!(purity_tok, ImportPurity::Pure);
-                assert_eq!(purity_before, ImportPurity::Escaped);
+                assert_eq!(purity_before, ImportPurity::EscapedWithRefs);
                 let key_parser = rt.host.exts.cached_entry_key(i, layer_parser).unwrap();
                 assert!(rt.host.exts.scoped_imports[&i].parser_prefixes.contains_key(&key_parser));
                 assert!(rt.host.exts.scoped_imports[&i].states.len() >= 2);
@@ -16623,7 +16687,7 @@ mod import_tests {
                     .aliases().erase().same(pure_aliases.borrow()));
 
                 let (s_after, purity_after) = scoped_state(rt, p, descr.ref_handle(), ctx.borrow(), layer_parser, image).unwrap();
-                assert_eq!(purity_after, ImportPurity::Escaped);
+                assert_eq!(purity_after, ImportPurity::EscapedWithRefs);
                 let st_after = s_after.ref_handle().field(0).field(0).field(0)
                     .downcast::<lean::ParserExtensionState>().unwrap();
                 assert!(st_after.aliases().erase().same(pure_aliases.borrow()));
@@ -16688,7 +16752,7 @@ mod import_tests {
                     .downcast::<lean::ParserExtensionState>().unwrap()
                     .aliases().erase().same(pure_aliases.borrow()));
                 let (_, purity_restored) = scoped_state(rt, p, descr.ref_handle(), ctx.borrow(), layer_parser, image3).unwrap();
-                assert_eq!(purity_restored, ImportPurity::Escaped);
+                assert_eq!(purity_restored, ImportPurity::EscapedWithRefs);
 
                 // Missing or wrong-typed `new_aliases` returns `Ok(false)` so the caller drops `scoped_imports`.
                 assert!(!refresh_parser_aliases(rt, i, None).unwrap());

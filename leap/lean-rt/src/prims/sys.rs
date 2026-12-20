@@ -127,7 +127,8 @@ crate::prim! {
 // Thunks: the value, or null while the closure (taking `Unit`) has not run.
 crate::prim! {
     pub(crate) fn thunk_mk(rt, _t: Erased, f: Obj) -> Obj {
-        Ok(Obj::new_thunk_in(f, *H::cell_context(rt)))
+        let context = *H::cell_context(rt);
+        Ok(if rt.import_thunks { Obj::new_imported_thunk(f, context) } else { Obj::new_thunk_in(f, context) })
     }
 }
 crate::prim! {
@@ -137,8 +138,10 @@ crate::prim! {
 }
 pub fn thunk_force<H: Host>(rt: &mut Rt<H>, t: Ref<'_>) -> R<Obj> {
     mark_impure();
-    if t.is_shared_cell() || t.is_task_shared_cell() { return force_shared_thunk(rt, t); }
     if let Some(v) = t.thunk_value_owned() { return Ok(v); }
+    if t.is_shared_cell() || t.is_task_shared_cell() || t.is_imported_thunk() {
+        return force_shared_thunk(rt, t);
+    }
     let f = t.thunk_take_local_closure();
     let v = rt.apply_obj::<Obj>(f, [Obj::scalar(0)])?;
     let v = stored(rt, t, v)?;
@@ -159,13 +162,13 @@ fn force_shared_thunk<H: Host>(rt: &mut Rt<H>, thunk: Ref<'_>) -> R<Obj> {
         } else {
             thunk.thunk_take_local_closure()
         };
-        // Which thread first forces a shared or persistent thunk depends on scheduling, so its evaluation
-        // does not count toward that thread's heartbeats (Lean 4.37 `lean_thunk_get_core`, object.cpp:558-571).
-        let beats = H::heartbeats(rt);
-        // The application consumes its reference to the closure. Keep one to restore on a runtime trap.
-        let result = rt.apply_obj::<Obj>(function.clone(), [Obj::scalar(0)])
-            .and_then(|value| if shared { retain_stored(rt, thunk.addr(), value, bx(0) as usize) } else { stored(rt, thunk, value) });
-        H::set_heartbeats(rt, beats);
+        // A shared thunk can be forced by any reader (Lean's lean_thunk_get_core).
+        // Keep the closure for a retry if the application traps.
+        let result = rt.initialize_shared(|rt| {
+            let apply = |rt: &mut Rt<H>| rt.apply_obj::<Obj>(function.clone(), [Obj::scalar(0)]);
+            let value = if thunk.is_imported_thunk() { rt.with_imported_thunks(apply) } else { apply(rt) }?;
+            if shared { retain_stored(rt, thunk.addr(), value, bx(0) as usize) } else { stored(rt, thunk, value) }
+        });
         let now_shared = thunk.is_shared_cell();
         match result {
             Ok(value) => return Ok(if now_shared {
@@ -174,9 +177,7 @@ fn force_shared_thunk<H: Host>(rt: &mut Rt<H>, thunk: Ref<'_>) -> R<Obj> {
                 thunk.thunk_set_local_value(value)
             }),
             Err(error) => {
-                if now_shared {
-                    thunk.thunk_restore_shared_closure(function);
-                }
+                thunk.thunk_restore_closure(function);
                 return Err(error);
             }
         }
