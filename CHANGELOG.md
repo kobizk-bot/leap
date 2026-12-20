@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- On a full disk, `bundle-programs` and dependency-set writes report the failed path and clean up incomplete copies and temporary sets (#232).
+
+## 4.36-0.12
+
 - The leap cache holds a package's build by a binary as a manifest of its index entries, which names the packs of its artifacts and of what its build derived from the dependency set; packs are named by their content, so that a release whose build makes the same artifacts as an earlier one's publishes no packs of them again. A get takes the derived pack of the workspace's top package apart, also after a get for another workspace took the package.
 - Incremental builds reusing a cached workspace kernel image no longer abort with `module … is entered already` when the target set changes and a selected module already in the image falls outside the initial workspace prefix.
 - Fully cached and partial cached builds preserve `olean` and transitive `onStandIns` provenance in `status.jsonl` consistently with fresh builds, so a fully cached mixed build also reports the count of modules from stock `.olean` files.
@@ -11,7 +15,6 @@
 - The language server reports startup failures to the editor when a kernel worker dies, a cached module is incomplete, or the server cannot save its dependency set.
 - A kernel image of dependencies is taken only as its own binary made it and only over the dependency set it replays, its modules' artifacts as well as their kernel sections: one of another binary, or of a set whose modules' data or import flags differ, is made again rather than reused, also by the language server.
 - `inst.op_spec` theorems and `reduceBEq`/`reduceOrd` work for `deriving BEq`/`Ord` instances of imported modules.
-- On a full disk, `bundle-programs` and dependency-set writes report the failed path and clean up incomplete copies and temporary sets (#232).
 
 ## 4.36-0.11
 
