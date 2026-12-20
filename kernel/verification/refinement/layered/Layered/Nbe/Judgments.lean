@@ -903,7 +903,7 @@ inductive Derives (W : World) : Ctx → Form → Prop
       Derives W Δ (.infer g σ e (.sort (u₁.imax u₂)))
   | letIO {Δ σ e t v b x τ} : W.node e = some (.Let t v b) → Derives W Δ (.eval σ v x) →
       Derives W Δ (.infer .io (σ.push x) b τ) → Derives W Δ (.infer .io σ e τ)
-  | letFull {Δ σ e t v b tt u vt tv dir wrapped x τ} : W.node e = some (.Let t v b) →
+  | letFull {Δ σ e t v b tt u vt tv} {dir wrapped : Bool} {x τ} : W.node e = some (.Let t v b) →
       Derives W Δ (.infer .full σ t tt) → Derives W Δ (.whnf tt (.sort u)) →
       Derives W Δ (.infer .full σ v vt) → Derives W Δ (.eval σ t tv) →
       (dir = true → Derives W Δ (.conv tv vt)) → (dir = false → Derives W Δ (.conv vt tv)) →
