@@ -1253,7 +1253,8 @@ theorem neuOrigin_existing {G G' R R'}
     (hg : GhostExtends G G' R) {u : nbe.V} {h0 : nbe.Head} {sp : U32} {vs : List nbe.V}
     (hsv : R.slotVal u = some (.Neutral h0 sp)) (hsp : SpineHandles R' sp vs) :
     G'.handles.val u = (headOrigin G' R' h0).join (LocalOrigin.joinList (vs.map G'.handles.val)) ∧
-    ∀ w ∈ vs, UsableBy (G'.handles.val u) (G'.handles.val w) := by
+    (∀ w ∈ vs, UsableBy (G'.handles.val u) (G'.handles.val w)) ∧
+    HeadChildrenUsable G' R' h0 (headOrigin G' R' h0) := by
   have ⟨sl, hget, hsl⟩ : ∃ sl, R.s.vals.val[u.val]? = some sl ∧ sl.val = .Neutral h0 sp := by
     unfold Rd.slotVal at hsv
     cases hg0 : R.s.vals.val[u.val]? with
@@ -1266,12 +1267,14 @@ theorem neuOrigin_existing {G G' R R'}
     obtain ⟨vs0, hsp0, hfor0⟩ := SpineHandles.of_reads hspR
     have hvsEq : vs = vs0 := hsp.functional (hsp0.mono hx)
     subst hvsEq
-    have ⟨heq0, hus0⟩ := hno u h0 sp vs hsv hsp0
-    refine ⟨?_, fun w hw => ?_⟩
+    have ⟨heq0, hus0, hhu0⟩ := hno u h0 sp vs hsv hsp0
+    refine ⟨?_, fun w hw => ?_, ?_⟩
     · rw [hg.vals u _ hsv, headOrigin_mono hx hg hlh.head_isSome hh, joinList_map_mono hg hfor0]
       exact heq0
     · rw [hg.vals u _ hsv, forall₂_valOrigin_eq hg hfor0 w hw]
       exact hus0 w hw
+    · rw [headOrigin_mono hx hg hlh.head_isSome hh]
+      exact headChildrenUsable_mono hg hh hhu0
   | _ => simp_all
 
 theorem neuOrigin_same_vals {G G' R R'}
@@ -1288,7 +1291,8 @@ theorem neuOrigin_push_one {G G' R R'} {v : nbe.V} {slot : nbe.Slot}
     (hvals : R'.s.vals.val = R.s.vals.val ++ [slot]) (hvLen : v.val = R.s.vals.val.length)
     (hnew : ∀ h0 sp vs, slot.val = .Neutral h0 sp → SpineHandles R' sp vs →
       G'.handles.val v = (headOrigin G' R' h0).join (LocalOrigin.joinList (vs.map G'.handles.val)) ∧
-      ∀ w ∈ vs, UsableBy (G'.handles.val v) (G'.handles.val w)) :
+      (∀ w ∈ vs, UsableBy (G'.handles.val v) (G'.handles.val w)) ∧
+      HeadChildrenUsable G' R' h0 (headOrigin G' R' h0)) :
     NeuOriginOK G' R' := by
   intro u h0 sp vs hsv hsp
   unfold Rd.slotVal at hsv
@@ -2144,7 +2148,8 @@ theorem Inv.of_constant {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe.L
           cases h'
           have hnil : vs = [] := hsp.functional (SpineHandles.zero (hx.spines _ _ hinv.cache.spines0))
           subst hnil
-          exact ⟨by simpa [headOrigin, LocalOrigin.joinList, LocalOrigin.join] using hGv, fun _ hm => nomatch hm⟩)
+          exact ⟨by simpa [headOrigin, LocalOrigin.joinList, LocalOrigin.join] using hGv,
+            fun _ hm => nomatch hm, trivial⟩)
         localHead := localHead_mono hinv.localHead hx hg (by rw [heq])
         frame := frame_mono hinv.frame hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
         localEval := localEval_mono hinv.localEval hx hg (by rw [heq])
@@ -2966,6 +2971,7 @@ theorem Inv.of_neutral_apply_slice {W G Δ} {en en' : nbe.Engine}
     (hbvs : SpineHandles (EngineRd en) prefix_sp bvs)
     (hextra : List.Forall₂ (ReadsVal (EngineRd en)) extra.val extraCodes)
     (hcls : ∀ n ls c, head = .Const n ls c → W.ClassFits n c)
+    (hheadUsable : HeadChildrenUsable G (EngineRd en) head (headOrigin G (EngineRd en) head))
     (hcompat : ∀ u ∈ bvs ++ extra.val,
       UsableBy (((headOrigin G (EngineRd en) head).join (LocalOrigin.joinList (bvs.map G.handles.val))).join
         (LocalOrigin.joinList (extra.val.map G.handles.val))) (G.handles.val u))
@@ -3136,7 +3142,7 @@ theorem Inv.of_neutral_apply_slice {W G Δ} {en en' : nbe.Engine}
           cases h'
           have hvsEq : vs = bvs ++ extra.val := hsp0.functional (hspH bvs hbvs)
           subst hvsEq
-          refine ⟨?_, fun w hw => ?_⟩
+          refine ⟨?_, fun w hw => ?_, ?_⟩
           · rw [hGv, headOrigin_mono hx hg hinv.localHead.head_isSome hhead, List.map_append,
               LocalOrigin.joinList_append, joinList_map_mono hg hforB, joinList_map_mono hg hextra,
               ← LocalOrigin.join_assoc]
@@ -3145,7 +3151,9 @@ theorem Inv.of_neutral_apply_slice {W G Δ} {en en' : nbe.Engine}
             · rw [forall₂_valOrigin_eq hg hforB w hwb]
               exact hcompat w hw
             · rw [forall₂_valOrigin_eq hg hextra w hwe]
-              exact hcompat w hw)
+              exact hcompat w hw
+          · rw [headOrigin_mono hx hg hinv.localHead.head_isSome hhead]
+            exact headChildrenUsable_mono hg hhead hheadUsable)
         localHead := localHead_mono hinv.localHead hx hg (by rw [heq])
         frame := frame_mono hinv.frame hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
         localEval := localEval_mono hinv.localEval hx hg (by rw [heq])
@@ -3172,7 +3180,7 @@ theorem Inv.of_neutral_proj {W G Δ} {en en' : nbe.Engine} {s : nbe.V} {n i : U3
     rw [hempty]; exact .nil
   obtain ⟨G', hpost, hread, hGv⟩ :=
     Inv.of_neutral_apply_slice hinv (.proj hrecv) hspZero hbvsZero hextra
-      (fun _ _ _ h' => by cases h') (fun _ hm => by rw [hempty] at hm; cases hm) (by
+      (fun _ _ _ h' => by cases h') trivial (fun _ hm => by rw [hempty] at hm; cases hm) (by
         rw [Physical.Region.neutral_apply_slice_route, nbe.Engine.neutral_apply_slice_inner]
         simpa only [↓reduceIte] using h)
   refine ⟨G', hpost, by simpa using hread, ?_⟩

@@ -567,19 +567,29 @@ def headOrigin (G : Ghost) (R : Rd) : nbe.Head → LocalOrigin
   | .Proj _ _ s => G.handles.val s
   | .Stuck f => G.handles.val f
   | .Var _ ty => G.handles.val ty
+  | .Let v tv => (G.handles.val v).join (G.handles.val tv)
   | .Local lid =>
     match R.s.locals.val[lid.val]? with
     | some info => G.handles.val info.head
     | none => .independent
 
+/-- Head-relative child usability: for multi-child heads (`Head.Let v tv`), every child is
+usable wherever the head's own origin `o` is allowed (overcoming left-biased `LocalOrigin.join`). -/
+def HeadChildrenUsable (G : Ghost) (_R : Rd) (h : nbe.Head) (o : LocalOrigin) : Prop :=
+  match h with
+  | .Let v tv => UsableBy o (G.handles.val v) ∧ UsableBy o (G.handles.val tv)
+  | _ => True
+
 /-- Every neutral slot in `R.s.vals` carries the exact origin determined by its head
-and spine argument handles, and every spine argument is usable wherever the neutral is. -/
+and spine argument handles, every spine argument is usable wherever the neutral is,
+and multi-child heads keep their children usable at the head's own origin. -/
 def NeuOriginOK (G : Ghost) (R : Rd) : Prop :=
   ∀ (v : nbe.V) (h : nbe.Head) (sp : U32) (vs : List nbe.V),
     R.slotVal v = some (.Neutral h sp) →
     SpineHandles R sp vs →
     G.handles.val v = (headOrigin G R h).join (LocalOrigin.joinList (vs.map G.handles.val)) ∧
-    ∀ u ∈ vs, UsableBy (G.handles.val v) (G.handles.val u)
+    (∀ u ∈ vs, UsableBy (G.handles.val v) (G.handles.val u)) ∧
+    HeadChildrenUsable G R h (headOrigin G R h)
 
 theorem headOrigin_mono {G G' R R'} (hx : StoreExtends R R') (hg : GhostExtends G G' R)
     (hlocHead : ∀ (lid : U32) (info : nbe.LocalInfo), R.s.locals.val[lid.val]? = some info →
@@ -595,6 +605,23 @@ theorem headOrigin_mono {G G' R R'} (hx : StoreExtends R R') (hg : GhostExtends 
   | const _ => rfl
   | proj hs => exact hg.valOrigin hs
   | stuck hf _ => exact hg.valOrigin hf
+  | letVal hv htv => simp only [headOrigin, hg.valOrigin hv, hg.valOrigin htv]
+
+theorem headChildrenUsable_mono {G G' R R'} (hg : GhostExtends G G' R)
+    {h : nbe.Head} {ch : CHead} {o : LocalOrigin} (hr : Reads R .head h ch)
+    (hu : HeadChildrenUsable G R h o) :
+    HeadChildrenUsable G' R' h o := by
+  cases hr with
+  | letVal hv htv =>
+    simp only [HeadChildrenUsable, hg.valOrigin hv, hg.valOrigin htv]
+    exact hu
+  | _ => trivial
+
+theorem NeuOriginOK.head_children_usable {G R} (h : NeuOriginOK G R)
+    {v : nbe.V} {hd : nbe.Head} {sp : U32} {vs : List nbe.V}
+    (hsv : R.slotVal v = some (.Neutral hd sp)) (hsp : SpineHandles R sp vs) :
+    HeadChildrenUsable G R hd (headOrigin G R hd) :=
+  (h v hd sp vs hsv hsp).2.2
 
 theorem joinList_map_mono {G G' R} (hg : GhostExtends G G' R) :
     ∀ {vs : List nbe.V} {args : List CVal}, List.Forall₂ (ReadsVal R) vs args →
