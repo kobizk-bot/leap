@@ -1379,7 +1379,10 @@ impl Fun<'_> {
                 return self.phi((s, &fast_end), (&r, &slow_end));
             }
             Form::StrPush => {
-                // `lean_string_push`: in place for an ASCII byte when `s` is exclusive and has spare capacity.
+                // `lean_string_push`: in place for an ASCII byte when `s` is exclusive and has at least one spare byte.
+                // The runtime primitive (`string_ensure_capacity(r, 5)`) reserves 5 bytes ahead for a worst-case
+                // 4-byte UTF-8 sequence plus NUL, whereas an ASCII byte (`c < 128`) only needs one byte past the
+                // existing NUL (`size < capacity`); strings carry no heartbeat so the earlier reuse is unobservable.
                 let (s, c) = (&vs[0], &vs[1]);
                 self.observe_str(s);
                 self.live(s);

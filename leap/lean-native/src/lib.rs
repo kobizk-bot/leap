@@ -971,7 +971,9 @@ mod tests {
         assert_eq!(lean_rt::prims::num::int_big(call(&mut rt, "T.intOfNat", vec![n(0)]).borrow()), num_bigint::BigInt::from(0));
         assert_eq!(lean_rt::prims::num::int_big(call(&mut rt, "T.intOfNat", vec![n(i32::MAX as u64)]).borrow()), num_bigint::BigInt::from(i32::MAX));
         assert_eq!(lean_rt::prims::num::int_big(call(&mut rt, "T.intOfNat", vec![n(i32::MAX as u64 + 1)]).borrow()), num_bigint::BigInt::from(i32::MAX as i64 + 1));
-        assert_eq!(lean_rt::prims::num::int_big(call(&mut rt, "T.intOfNat", vec![vo(big_n.clone().erase())]).borrow()), num_bigint::BigInt::from(1u128 << 64));
+        let big_int_res = call(&mut rt, "T.intOfNat", vec![vo(big_n.clone().erase())]);
+        assert_eq!(big_int_res.borrow().addr(), big_n.borrow().addr(), "Int.ofNat on big Nat must reuse object");
+        assert_eq!(lean_rt::prims::num::int_big(big_int_res.borrow()), num_bigint::BigInt::from(1u128 << 64));
 
         // Int.negSucc (0, i32::MAX -> i32::MIN, i32::MAX + 1 -> slow).
         assert_eq!(lean_rt::prims::num::int_big(call(&mut rt, "T.intNegSucc", vec![n(0)]).borrow()), num_bigint::BigInt::from(-1));
@@ -1039,11 +1041,17 @@ mod tests {
         let s_self = call(&mut rt, "T.strAppend", vec![vo(s.erase()), vo(s_dup.clone())]);
         assert_eq!(s_self.borrow().str(), "hi α!λhi α!λ");
         assert_eq!(s_dup.borrow().str(), "hi α!λ");
-        // Tracked fileName observation on inline String.append / String.push.
+        // Tracked fileName observation on inline String.append and String.push.
         let tracked = Obj::<Str>::string_of("f.lean");
         rt.track_file_name(tracked.borrow().addr());
         let _ = call(&mut rt, "T.strAppend", vec![vo(Obj::<Str>::string_of("pre:").erase()), vo(tracked.clone().erase())]);
         assert!(rt.clear_file_name(), "inline String.append must observe tracked fileName");
+        let tracked_push = call(&mut rt, "T.strAppend", vec![vo(Obj::<Str>::string_of("g").erase()), vo(Obj::<Str>::string_of(".lean").erase())]);
+        let tracked_push_addr = tracked_push.borrow().addr();
+        rt.track_file_name(tracked_push_addr);
+        let pushed_tracked = call(&mut rt, "T.strPush", vec![vo(tracked_push), lean_rt::typed::Value::Scalar(b'!' as u64)]);
+        assert_eq!(pushed_tracked.borrow().addr(), tracked_push_addr, "inline String.push should run in place");
+        assert!(rt.clear_file_name(), "inline String.push must observe tracked fileName");
 
         assert_eq!(rt.native_ran().len(), decls.len(), "every wrapper must execute as native code");
 
