@@ -472,7 +472,7 @@ def vsplitBodyDiscrP (e : Expr) : TacticM Bool := withMainContext do
     return true
 
 /-- Dispatch a pure `Body.lift` / `MBody.lift` call in `call : e = .ok _x`. -/
-def vcallLiftP : TacticM Unit := withMainContext do
+partial def vcallLiftP : TacticM Unit := withMainContext do
   let some cd := (← getLCtx).findFromUserName? `call | throwError "vcallLiftP: no call"
   let cty ← instantiateMVars cd.type
   let some (_, lhs, _) := cty.eq? | throwError "vcallLiftP: not eq"
@@ -483,6 +483,11 @@ def vcallLiftP : TacticM Unit := withMainContext do
   if lhs.isAppOf ``ite || lhs.isAppOf ``dite then
     evalTactic (← `(tactic| (split at call <;> first | (cases Result.ok_injective call) | skip)))
     vreduceH
+    return
+  -- A pattern let can permute a returned pair before the next verifier call.
+  if fn? == some ``Aeneas.Std.uncurry then
+    evalTactic (← `(tactic| simp only [Aeneas.Std.uncurry_apply_pair] at call))
+    vcallLiftP
     return
   if fn? == some ``Aeneas.Std.Result.ok then
     evalTactic (← `(tactic| (cases Result.ok_injective call)))
