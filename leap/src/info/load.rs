@@ -371,12 +371,13 @@ impl Info {
                 }
                 self.update_simp_set(*set, local_depth, entry, |s, u| s.unfold.push_back(u));
             }
-            Record::SimpUnfoldThms { set, unfold, thms, .. } => {
+            Record::SimpUnfoldThms { set, unfold, thms, scope } => {
+                let source = UnfoldSource::new(module, *scope);
                 // Lean's `registerDeclToUnfoldThms`, resolved by `SimpSetView::unfold_thms`.
                 if local_depth.is_none() && let Some(delta) = &mut self.simp_restage_delta {
-                    delta.push(SimpDelta::UnfoldThms(*set, *unfold, thms.clone(), module));
+                    delta.push(SimpDelta::UnfoldThms(*set, *unfold, thms.clone(), source));
                 }
-                self.update_simp_set(*set, local_depth, (thms.clone(), module), |s, entry| {
+                self.update_simp_set(*set, local_depth, (thms.clone(), source), |s, entry| {
                     s.unfold_thms.entry(*unfold).or_default().push(entry);
                 });
             }
@@ -877,11 +878,11 @@ mod tests {
         let d = Name(8);
         let push = |s: &mut SimpSet, u| s.unfold.push_back(u);
         info.update_simp_set(set, None, UnfoldEntry { name: d, scope: None, module: 1, erase: false }, push);
-        info.update_simp_set(set, None, (vec![Name(9)], 1), |s, e| s.unfold_thms.entry(d).or_default().push(e));
-        info.update_simp_set(set, None, (vec![Name(10)], 2), |s, e| s.unfold_thms.entry(d).or_default().push(e));
+        info.update_simp_set(set, None, (vec![Name(9)], UnfoldSource::new(1, None)), |s, e| s.unfold_thms.entry(d).or_default().push(e));
+        info.update_simp_set(set, None, (vec![Name(10)], UnfoldSource::new(2, None)), |s, e| s.unfold_thms.entry(d).or_default().push(e));
         let (one, two) = (Sees(vec![1]), Sees(vec![1, 2]));
-        assert_eq!(info.simp_set(set, &one).unwrap().unfold_thms(d), Some(&[Name(9)][..]));
-        assert_eq!(info.simp_set(set, &two).unwrap().unfold_thms(d), Some(&[Name(10)][..]));
+        assert_eq!(info.simp_set(set, &one).unwrap().unfold_thms(d, &NO_SCOPE), Some(&[Name(9)][..]));
+        assert_eq!(info.simp_set(set, &two).unwrap().unfold_thms(d, &NO_SCOPE), Some(&[Name(10)][..]));
         assert_eq!(info.simp_set(set, &Sees(vec![])).unwrap().unfold().count(), 0);
         let origins = info.simp_set(set, &two).unwrap().erase_origins(d, &NO_SCOPE).expect("a declaration to unfold");
         assert_eq!(origins, vec![(d, false), (Name(10), false)]);
@@ -912,7 +913,7 @@ mod tests {
         add(&mut info, mk(101, 200, false, 900, true, keys_a.clone(), 2));
         add(&mut info, mk(102, 202, false, 1000, false, keys_b.clone(), 1));
         info.update_simp_set(set, None, UnfoldEntry { name: Name(300), scope: None, module: 1, erase: false }, |s, u| s.unfold.push_back(u));
-        info.update_simp_set(set, None, (vec![Name(301)], 1), |s, e| s.unfold_thms.entry(Name(300)).or_default().push(e));
+        info.update_simp_set(set, None, (vec![Name(301)], UnfoldSource::new(1, None)), |s, e| s.unfold_thms.entry(Name(300)).or_default().push(e));
 
         let dir = std::env::temp_dir().join(format!("leap-restage-simp-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
@@ -926,7 +927,7 @@ mod tests {
         // Round 2: extend the mapped chain (same proof 200 at keys_a), add backward direction for 102, and add unfold_thms.
         add(&mut info, mk(103, 200, false, 800, true, keys_a.clone(), 3));
         add(&mut info, mk(102, 203, true, 1000, false, keys_b.clone(), 3));
-        info.update_simp_set(set, None, (vec![Name(302)], 3), |s, e| s.unfold_thms.entry(Name(300)).or_default().push(e));
+        info.update_simp_set(set, None, (vec![Name(302)], UnfoldSource::new(3, None)), |s, e| s.unfold_thms.entry(Name(300)).or_default().push(e));
 
         let sees123 = Sees(vec![1, 2, 3]);
         let sees1 = Sees(vec![1]);
@@ -934,8 +935,8 @@ mod tests {
         let before_chain_1 = leaf(&info, set, &keys_a, &sees1);
         let before_fwd = info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), false, &NO_SCOPE);
         let before_bwd = info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), true, &NO_SCOPE);
-        let before_ut_1 = info.simp_set(set, &sees1).unwrap().unfold_thms(Name(300)).unwrap().to_vec();
-        let before_ut_123 = info.simp_set(set, &sees123).unwrap().unfold_thms(Name(300)).unwrap().to_vec();
+        let before_ut_1 = info.simp_set(set, &sees1).unwrap().unfold_thms(Name(300), &NO_SCOPE).unwrap().to_vec();
+        let before_ut_123 = info.simp_set(set, &sees123).unwrap().unfold_thms(Name(300), &NO_SCOPE).unwrap().to_vec();
 
         let flushed2 = info.restage_simp(&p2).expect("second restage");
         assert_eq!(flushed2, 2);
@@ -945,8 +946,8 @@ mod tests {
         assert_eq!(leaf(&info, set, &keys_a, &sees1), before_chain_1);
         assert_eq!(info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), false, &NO_SCOPE), before_fwd);
         assert_eq!(info.simp_set(set, &sees123).unwrap().has_lemma(Name(102), true, &NO_SCOPE), before_bwd);
-        assert_eq!(info.simp_set(set, &sees1).unwrap().unfold_thms(Name(300)).unwrap(), before_ut_1.as_slice());
-        assert_eq!(info.simp_set(set, &sees123).unwrap().unfold_thms(Name(300)).unwrap(), before_ut_123.as_slice());
+        assert_eq!(info.simp_set(set, &sees1).unwrap().unfold_thms(Name(300), &NO_SCOPE).unwrap(), before_ut_1.as_slice());
+        assert_eq!(info.simp_set(set, &sees123).unwrap().unfold_thms(Name(300), &NO_SCOPE).unwrap(), before_ut_123.as_slice());
         assert_eq!(info.simp_set(set, &sees123).unwrap().unfold().collect::<Vec<_>>(), vec![(Name(300), None)]);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1025,29 +1026,29 @@ mod tests {
                     unfold.extend(s.unfold.iter().map(|u| UnfoldRec { name: u.name, scope: u.scope.map_or(u32::MAX, |s| s.0), module: u.module }));
                 }
                 let ut_start = unfold_thms.len() as u32;
-                let mut ut_entries: Vec<(Name, Vec<(&[Name], u32)>)> = Vec::new();
+                let mut ut_entries: Vec<(Name, Vec<(&[Name], UnfoldSource)>)> = Vec::new();
                 if let Some(f) = flat {
                     for x in f.unfold_thms {
                         let slice = &f.unfold_names[x.start as usize..(x.start + x.len) as usize];
                         if let Some(last) = ut_entries.last_mut().filter(|(n, _)| *n == x.name) {
-                            last.1.push((slice, x.module));
+                            last.1.push((slice, x.source));
                         } else {
-                            ut_entries.push((x.name, vec![(slice, x.module)]));
+                            ut_entries.push((x.name, vec![(slice, x.source)]));
                         }
                     }
                 }
                 if let Some(s) = added && !s.unfold_thms.is_empty() {
-                    let mut ut_map: FxHashMap<Name, Vec<(&[Name], u32)>> = ut_entries.into_iter().collect();
+                    let mut ut_map: FxHashMap<Name, Vec<(&[Name], UnfoldSource)>> = ut_entries.into_iter().collect();
                     for (&n, regs) in &s.unfold_thms {
                         let list = ut_map.entry(n).or_default();
-                        for (ns, module) in regs { list.push((ns.as_slice(), *module)); }
+                        for (ns, source) in regs { list.push((ns.as_slice(), *source)); }
                     }
                     ut_entries = ut_map.into_iter().collect();
                     ut_entries.sort_unstable_by_key(|(n, _)| *n);
                 }
                 for (n, regs) in ut_entries {
-                    for (ns, module) in regs {
-                        unfold_thms.push(UnfoldThms { name: n, start: unfold_names.len() as u32, len: ns.len() as u32, module });
+                    for (ns, source) in regs {
+                        unfold_thms.push(UnfoldThms { name: n, start: unfold_names.len() as u32, len: ns.len() as u32, source });
                         unfold_names.extend_from_slice(ns);
                     }
                 }
@@ -1133,9 +1134,9 @@ mod tests {
         add(&mut info, set_merged, mk(105, 405, true, 1000, true, vec![Key::Star, Key::Lit(5)], 2));
         add(&mut info, set_merged, mk(106, 406, true, 1000, true, vec![Key::Star, Key::Lit(6)], 2));
         info.update_simp_set(set_merged, None, UnfoldEntry { name: Name(700), scope: None, module: 1, erase: false }, |s, u| s.unfold.push_back(u));
-        info.update_simp_set(set_merged, None, (vec![Name(701)], 1), |s, e| s.unfold_thms.entry(Name(700)).or_default().push(e));
-        info.update_simp_set(set_merged, None, (vec![Name(702), Name(703)], 2), |s, e| s.unfold_thms.entry(Name(700)).or_default().push(e));
-        info.update_simp_set(set_merged, None, (vec![Name(711)], 2), |s, e| s.unfold_thms.entry(Name(710)).or_default().push(e));
+        info.update_simp_set(set_merged, None, (vec![Name(701)], UnfoldSource::new(1, None)), |s, e| s.unfold_thms.entry(Name(700)).or_default().push(e));
+        info.update_simp_set(set_merged, None, (vec![Name(702), Name(703)], UnfoldSource::new(2, Some(Name(8)))), |s, e| s.unfold_thms.entry(Name(700)).or_default().push(e));
+        info.update_simp_set(set_merged, None, (vec![Name(711)], UnfoldSource::new(2, None)), |s, e| s.unfold_thms.entry(Name(710)).or_default().push(e));
 
         let expected1 = ref_save_merged_bytes(None, &info.simp_data, 77);
         SimpSets::save_merged(None, &info.simp_data, &p1, 77).unwrap();
@@ -1150,9 +1151,9 @@ mod tests {
         add(&mut info, set_merged, mk(106, 416, false, 1000, true, vec![Key::Star, Key::Lit(6)], 4));
         add(&mut info, set_merged, mk(104, 414, true, 1000, true, vec![Key::Star, Key::Lit(4)], 4));
         info.update_simp_set(set_merged, None, UnfoldEntry { name: Name(705), scope: Some(Name(9)), module: 3, erase: false }, |s, u| s.unfold.push_back(u));
-        info.update_simp_set(set_merged, None, (vec![Name(691)], 3), |s, e| s.unfold_thms.entry(Name(690)).or_default().push(e));
-        info.update_simp_set(set_merged, None, (vec![Name(704)], 3), |s, e| s.unfold_thms.entry(Name(700)).or_default().push(e));
-        info.update_simp_set(set_merged, None, (vec![Name(721)], 4), |s, e| s.unfold_thms.entry(Name(720)).or_default().push(e));
+        info.update_simp_set(set_merged, None, (vec![Name(691)], UnfoldSource::new(3, None)), |s, e| s.unfold_thms.entry(Name(690)).or_default().push(e));
+        info.update_simp_set(set_merged, None, (vec![Name(704)], UnfoldSource::new(3, Some(Name(9)))), |s, e| s.unfold_thms.entry(Name(700)).or_default().push(e));
+        info.update_simp_set(set_merged, None, (vec![Name(721)], UnfoldSource::new(4, None)), |s, e| s.unfold_thms.entry(Name(720)).or_default().push(e));
         add(&mut info, set_added_only, mk(800, 801, false, 1000, false, vec![Key::Const(Name(800), 0)], 4));
 
         let expected2 = ref_save_merged_bytes(Some(&info.simp_sets), &info.simp_data, 77);
@@ -1160,6 +1161,35 @@ mod tests {
         assert_eq!(std::fs::read(&p2).unwrap(), expected2);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn erasing_scoped_definitions_uses_only_active_equations_across_restage() {
+        let mut info = Info::default();
+        let mut names = Names::default();
+        let (set, ns, d, e) = (Name(5), Name(6), Name(7), Name(8));
+        let active = SimpScope { active: &|n| n == ns, current: None };
+        let sees = Sees(vec![1, 2]);
+        let check = |info: &Info, n, eqn| {
+            let view = info.simp_set(set, &sees).unwrap();
+            assert_eq!(view.erase_origins(n, &NO_SCOPE), None);
+            assert_eq!(view.erase_origins(n, &active), Some(vec![(n, false), (eqn, false)]));
+        };
+        let add = |info: &mut Info, names: &mut Names, unfold, eqn, module| {
+            info.add_record(names, &Record::SimpUnfold { set, unfold, scope: Some(ns) }, module);
+            info.add_record(names, &Record::SimpUnfoldThms { set, unfold, thms: vec![eqn], scope: Some(ns) }, module);
+        };
+        info.update_simp_set(set, None, thm(vec![Key::Star], true, 10), |s, t| s.add_thm(None, t));
+        add(&mut info, &mut names, d, Name(9), 1);
+        check(&info, d, Name(9));
+        let path = std::env::temp_dir().join(format!("leap-scoped-unfold-{}.bin", std::process::id()));
+        info.begin_async_restage_simp();
+        assert_eq!(info.write_restage_simp(&path).unwrap(), 1);
+        add(&mut info, &mut names, e, Name(10), 2);
+        info.finish_async_restage_simp(&path);
+        check(&info, d, Name(9));
+        check(&info, e, Name(10));
+        std::fs::remove_file(path).unwrap();
     }
 }
 

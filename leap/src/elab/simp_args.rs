@@ -555,7 +555,9 @@ impl<C: Core> Elab<C> {
         ctx.lemma_names.remove(&id);
         if let Origin::Decl { name, .. } = *o {
             ctx.unfold.remove(&name);
-            let eqns = ctx.base_set().and_then(|s| self.m.simp_set(s)?.unfold_thms(name).map(<[Name]>::to_vec));
+            let eqns = self.with_simp_scope(|scope| {
+                self.m.simp_set(ctx.base_set()?)?.unfold_thms(name, scope).map(<[Name]>::to_vec)
+            });
             for eqn in eqns.unwrap_or_default() {
                 self.erase_core(ctx, &Origin::Decl { name: eqn, post: true, inv: false });
             }
@@ -567,7 +569,7 @@ impl<C: Core> Elab<C> {
     pub(crate) fn simp_theorems_erase(&mut self, ctx: &mut SimpCtx, o: &Origin, warn: Option<&Syntax>) -> R<()> {
         let known = self.is_lemma(ctx, o) || match *o {
             Origin::Decl { name, .. } => ctx.unfold.contains(&name)
-                || ctx.base_set().is_some_and(|s| self.m.simp_set(s).is_some_and(|s| s.unfold_thms(name).is_some())),
+                || self.with_simp_scope(|scope| ctx.base_set().and_then(|s| self.m.simp_set(s)?.unfold_thms(name, scope)).is_some()),
             _ => false,
         };
         if known {
