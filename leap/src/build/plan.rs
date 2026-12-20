@@ -219,7 +219,15 @@ impl Module {
 }
 
 const PLAN_BIN_MAGIC: &[u8; 8] = b"LPBN0002";
-const RUN_PLAN_BIN_MAGIC: &[u8; 8] = b"LPRN0001";
+const RUN_PLAN_BIN_MAGIC: &[u8; 8] = b"LPRN0002";
+
+/// Extra metadata carried alongside a per-invocation run plan (`LPRN0002`) so trimmed workspace run plans
+/// preserve precomputed native keys and precompiled dependency module names without shipping full dependency rows.
+#[derive(Default)]
+pub struct RunPlanMeta {
+    pub native_keys: Option<std::collections::HashMap<String, String>>,
+    pub precompiled_deps: Vec<String>,
+}
 
 #[derive(Deserialize, Serialize)]
 struct StandaloneNativePkgBin {
@@ -686,21 +694,31 @@ impl Plan {
     }
 
     pub fn load(path: &Path) -> Plan {
-        Self::load_with_native_keys(path).0
+        Self::load_for_run(path).0
     }
 
-    /// Load a build plan file (per-invocation `LPRN0001` with optional precomputed native keys,
-    /// `LPBN0002` binary plan, or JSON plan).
-    pub fn load_with_native_keys(path: &Path) -> (Plan, Option<std::collections::HashMap<String, String>>) {
+    /// Load a build plan file (per-invocation `LPRN0002` with optional precomputed native keys and trimmed
+    /// precompiled dependency names, `LPBN0002` binary plan, or JSON plan).
+    pub fn load_for_run(path: &Path) -> (Plan, RunPlanMeta) {
         let text = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         if let Some(decoded) = Self::from_run_bin(&text) {
             return decoded;
         }
         if let Some(plan) = Self::from_bin(&text) {
-            return (plan, None);
+            return (plan, RunPlanMeta::default());
         }
         let plan = serde_json::from_slice(&text).unwrap_or_else(|e| panic!("{}: a Lake build plan: {e}", path.display()));
-        (plan, None)
+        (plan, RunPlanMeta::default())
+    }
+
+    /// Names of all precompiled modules in this plan, including any omitted from a trimmed run plan (`extra`).
+    pub fn precompiled_modules(&self, extra: &[String]) -> Vec<String> {
+        self.modules
+            .iter()
+            .filter(|m| m.precompile)
+            .map(|m| m.name.clone())
+            .chain(extra.iter().cloned())
+            .collect()
     }
 
     /// Encode this plan in a compact binary format (`LPBN0002`) for fast internal cache and daemon IPC reads.
@@ -713,14 +731,18 @@ impl Plan {
         out
     }
 
-    /// Encode a per-invocation run plan (`LPRN0001`), optionally carrying precomputed transitive native
-    /// fingerprints for the modules kept in a trimmed workspace run plan.
-    pub fn to_run_bin(&self, native_keys: Option<&std::collections::HashMap<String, String>>) -> Vec<u8> {
+    /// Encode a per-invocation run plan (`LPRN0002`), optionally carrying precomputed transitive native
+    /// fingerprints for the kept modules and the names of precompiled dependency modules omitted by trimming.
+    pub fn to_run_bin(
+        &self,
+        native_keys: Option<&std::collections::HashMap<String, String>>,
+        precompiled_deps: &[String],
+    ) -> Vec<u8> {
         let bin = PlanBin::from_plan(self);
         let keys: Option<Vec<(String, String)>> = native_keys.map(|m| {
             m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
         });
-        let body = bincode::serialize(&(bin, keys)).expect("serialize binary run plan");
+        let body = bincode::serialize(&(bin, keys, precompiled_deps)).expect("serialize binary run plan");
         let mut out = Vec::with_capacity(RUN_PLAN_BIN_MAGIC.len() + body.len());
         out.extend_from_slice(RUN_PLAN_BIN_MAGIC);
         out.extend_from_slice(&body);
@@ -735,12 +757,13 @@ impl Plan {
     }
 
     /// Decode a per-invocation run plan previously encoded by [`Plan::to_run_bin`].
-    pub fn from_run_bin(bytes: &[u8]) -> Option<(Plan, Option<std::collections::HashMap<String, String>>)> {
+    pub fn from_run_bin(bytes: &[u8]) -> Option<(Plan, RunPlanMeta)> {
         let body = bytes.strip_prefix(RUN_PLAN_BIN_MAGIC)?;
-        let (bin, keys): (PlanBin, Option<Vec<(String, String)>>) = bincode::deserialize(body).ok()?;
+        let (bin, keys, precompiled_deps): (PlanBin, Option<Vec<(String, String)>>, Vec<String>) =
+            bincode::deserialize(body).ok()?;
         let plan = bin.into_plan().ok()?;
         let native_keys = keys.map(|v| v.into_iter().collect());
-        Some((plan, native_keys))
+        Some((plan, RunPlanMeta { native_keys, precompiled_deps }))
     }
 
     /// The modules of the workspace's other packages in plan order (without canonical topological sorting),
@@ -4425,8 +4448,13 @@ mod tests {
         let full_resolved = full.resolve_natives_for_run(std::path::Path::new("/tmp/full.bin"));
         assert!(full_resolved.fingerprints.contains_key("Ws.Leaf"));
 
-        // Trimmed run plan drops `Dep.Native` (already in build_base) but carries `Ws.Leaf`'s precomputed key.
-        let mut trimmed = full.clone();
+        // Trimmed run plan drops `Dep.Native` (already in build_base) but carries `Ws.Leaf`'s precomputed key
+        // and preserves `Dep.Native` in `precompiled_deps` when precompiled.
+        let mut dep_pre = full.modules[0].clone();
+        dep_pre.precompile = true;
+        let mut full_pre = full.clone();
+        full_pre.modules[0] = dep_pre;
+        let mut trimmed = full_pre.clone();
         trimmed.modules = vec![leaf_mod];
         let kept_keys: std::collections::HashMap<String, String> = full_resolved
             .fingerprints
@@ -4434,15 +4462,18 @@ mod tests {
             .filter(|(k, _)| k.as_str() == "Ws.Leaf")
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        let bytes = trimmed.to_run_bin(Some(&kept_keys));
-        let (decoded, pre) = Plan::from_run_bin(&bytes).expect("decode LPRN0001");
+        let precompiled_deps = vec!["Dep.Native".to_owned()];
+        let bytes = trimmed.to_run_bin(Some(&kept_keys), &precompiled_deps);
+        let (decoded, meta) = Plan::from_run_bin(&bytes).expect("decode LPRN0002");
         assert_eq!(decoded.modules.len(), 1);
-        let resolved = decoded.resolve_natives_for_run_with(std::path::Path::new("/tmp/trimmed.bin"), pre);
+        assert_eq!(decoded.precompiled_modules(&meta.precompiled_deps), vec!["Dep.Native".to_owned()]);
+        assert_eq!(full_pre.precompiled_modules(&[]), vec!["Dep.Native".to_owned()]);
+        let resolved = decoded.resolve_natives_for_run_with(std::path::Path::new("/tmp/trimmed.bin"), meta.native_keys);
         assert_eq!(resolved.fingerprints.get("Ws.Leaf"), full_resolved.fingerprints.get("Ws.Leaf"));
 
-        // `settings_for` includes only requested buildable modules.
+        // `settings_for` includes only requested buildable modules, independent of `precompiled_modules`.
         let keep: rustc_hash::FxHashSet<&str> = ["Ws.Leaf"].into_iter().collect();
-        let filtered = full.settings_for(&keep);
+        let filtered = full_pre.settings_for(&keep);
         assert_eq!(filtered.len(), 1);
         assert!(filtered.contains_key("Ws.Leaf"));
         assert!(!filtered.contains_key("Dep.Native"));
