@@ -10,6 +10,7 @@
 - After a build that succeeds, `leap cache complete` downloads the rest of the artifacts `leap cache get` brought, in the background and at the lowest priority, so that a later build needs no server.
 - `leap cache get`, and a build that fetches the deferred parts of artifacts, hold about 120 MB less memory: the leap cache's archives and deferred packs are compressed in a zstd window of 8 MiB, at 2.8% more size for Mathlib's.
 - A first build over dependencies whose cache has no kernel image (`leap cache get` brought none) downloads the deferred parts it needs together, each deferred frame once, rather than one artifact at a time; `leap cache get --full` and `leap cache complete` download only the frames their artifacts need.
+- A mixed workspace that converted modules from stock `.olean` files (its own or dependencies) keeps using those still-valid conversions even after Leap-built versions enter `~/.cache/leap` from another workspace or `leap cache get`, avoiding mass downstream rebuilds until `--no-olean` is passed or the stock `.olean` changes.
 - The leap cache holds a package's build by a binary as a manifest of its index entries, which names the packs of its artifacts and of what its build derived from the dependency set; packs are named by their content, so that a release whose build makes the same artifacts as an earlier one's publishes no packs of them again. A get takes the derived pack of the workspace's top package apart, also after a get for another workspace took the package.
 
 ## 4.36-0.10
