@@ -455,7 +455,6 @@ fn install_prefetched_artifact_timed(
         return None;
     }
     let t0 = crate::instr::count_with_workers();
-    let _ = warm_zygote;
     if !super::recovery::in_lane() {
         super::driver::enter_module_restore(cx, module, false);
     } else {
@@ -1001,7 +1000,6 @@ fn finish_elaborator_restore(
     debug_assert!(!super::recovery::in_lane(), "upgrade restore is zygote-only");
     let PrefetchedArtifact { artifact, verified: _, mut output, records } = prefetched;
     let t0 = crate::instr::count_with_workers();
-    let _ = warm_zygote;
     super::driver::enter_module_restore(cx, module, false);
     crate::elab::lean_meta::install_module_entries(
         &mut cx.e, module, &artifact, output.entries_immutable,

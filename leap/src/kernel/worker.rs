@@ -4542,6 +4542,8 @@ struct Endpoint {
     image: Option<std::sync::Arc<memmap2::Mmap>>,
     /// Base worker imports since the last `MADV_DONTNEED` pass on `image`.
     imports_since_image_trim: u32,
+    /// Base worker imports since the last mimalloc `collect_pages()` pass.
+    imports_since_collect: u32,
     /// Base worker `ImportSection` count since the last `LoadBootstrapImage`.
     replayed_count: usize,
 }
@@ -4557,6 +4559,7 @@ impl Endpoint {
             changed: true,
             image: None,
             imports_since_image_trim: 0,
+            imports_since_collect: 0,
             replayed_count: 0,
         }
     }
@@ -4755,6 +4758,7 @@ fn requests(
                     is_root = false;
                     imports_since_trim = 0;
                     endpoint.imports_since_image_trim = 0;
+                    endpoint.imports_since_collect = 0;
                     endpoint.replayed_count = 0;
                     *BASE_IMAGE.lock().unwrap() = Some(std::sync::Arc::downgrade(&map));
                     endpoint.image = Some(map);
@@ -4813,6 +4817,7 @@ fn requests(
                 is_root = false;
                 imports_since_trim = 0;
                 endpoint.imports_since_image_trim = 0;
+                endpoint.imports_since_collect = 0;
                 *BASE_IMAGE.lock().unwrap() = next_image.as_ref().map(std::sync::Arc::downgrade);
                 endpoint.image = next_image;
                 *kernel = next_kernel;
@@ -4824,6 +4829,7 @@ fn requests(
                     is_root = true;
                     imports_since_trim = 0;
                     endpoint.imports_since_image_trim = 0;
+                    endpoint.imports_since_collect = 0;
                     let _ = crate::expr::release_mmap_pages(&map);
                     endpoint.image = Some(map);
                     *kernel = Kernel { input, to: super::ToKernel::new() };
@@ -4833,6 +4839,7 @@ fn requests(
                 is_root = true;
                 imports_since_trim = 0;
                 endpoint.imports_since_image_trim = 0;
+                endpoint.imports_since_collect = 0;
                 endpoint.image = None;
                 *kernel = Kernel { input: leap_kernel::parse::Input::new_root(std::num::NonZeroUsize::MIN), to: super::ToKernel::new() };
                 Ok(Vec::new())
@@ -5031,6 +5038,7 @@ impl Installed {
         *imports_since_trim += 1;
         if outside_module {
             endpoint.replayed_count += 1;
+            endpoint.imports_since_collect += 1;
             if !matches!(self, Self::Commit(..)) {
                 endpoint.imports_since_image_trim += 1;
                 if endpoint.imports_since_image_trim >= IMAGE_TRIM_IMPORTS {
@@ -5043,9 +5051,14 @@ impl Installed {
             if *imports_since_trim >= 32 {
                 *imports_since_trim = 0;
                 kernel.input.release_checking_memory().map_err(|e| e.to_string())?;
-                if kernel.input.take_large_checking_release() || endpoint.replayed_count % 256 == 0 {
+                if kernel.input.take_large_checking_release() {
+                    endpoint.imports_since_collect = 0;
                     collect_pages();
                 }
+            }
+            if endpoint.imports_since_collect >= 256 {
+                endpoint.imports_since_collect = 0;
+                collect_pages();
             }
         }
         Ok(())

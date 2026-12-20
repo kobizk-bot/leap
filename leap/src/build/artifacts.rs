@@ -417,19 +417,28 @@ impl Artifacts {
         if (current as usize) < limit && modules.len() >= limit {
             let mut slot = self.dep_vis.borrow_mut();
             let dv = slot.get_or_insert_with(|| modules.dep_visibility(limit));
-            if (current as usize) < dv.limit()
-                && self.partial_axioms.iter().all(|&(m, _)| (m as usize) < dv.limit())
-            {
-                let (vis, priv_bits) = dv.slices(current);
-                return self.partial_axioms.iter()
-                    .filter(|&&(m, _)| {
-                        let idx = m as usize;
-                        let w = idx >> 6;
-                        let bit = 1u64 << (idx & 63);
-                        (vis[w] & bit) != 0 && (priv_bits[w] & bit) == 0
-                    })
-                    .cloned()
-                    .collect();
+            if (current as usize) < dv.limit() {
+                let mut mapped_owners = Vec::with_capacity(self.partial_axioms.len());
+                let mut all_in_limit = true;
+                for &(m, _) in &self.partial_axioms {
+                    let owner = modules.index(modules.name(m)).expect("known module");
+                    if (owner as usize) >= dv.limit() {
+                        all_in_limit = false;
+                        break;
+                    }
+                    mapped_owners.push(owner as usize);
+                }
+                if all_in_limit {
+                    let (vis, priv_bits) = dv.slices(current);
+                    return self.partial_axioms.iter().zip(mapped_owners)
+                        .filter(|&(_, idx)| {
+                            let w = idx >> 6;
+                            let bit = 1u64 << (idx & 63);
+                            (vis[w] & bit) != 0 && (priv_bits[w] & bit) == 0
+                        })
+                        .map(|(entry, _)| entry.clone())
+                        .collect();
+                }
             }
         }
         module_partial_axioms(&self.partial_axioms, modules, k)
@@ -741,19 +750,30 @@ mod tests {
             dep_vis: std::cell::RefCell::new(None),
         };
         for k in [m0, m1, m2, m3, m4] {
-            assert_eq!(
-                artifacts.partial_axioms_for(k, &modules),
-                module_partial_axioms(&artifacts.partial_axioms, &modules, k),
-                "mismatch for module {k}"
-            );
+            let reference = seen_as_axioms(&artifacts.partial_axioms, &modules, &modules.visible(k));
+            assert_eq!(artifacts.partial_axioms_for(k, &modules), reference, "dep_vis mismatch for module {k}");
+            assert_eq!(module_partial_axioms(&artifacts.partial_axioms, &modules, k), reference, "short-circuit mismatch for module {k}");
         }
         assert!(artifacts.dep_vis.borrow().is_some());
         artifacts.clear_dep_vis();
         assert!(artifacts.dep_vis.borrow().is_none());
         // M1 imports M0 publicly (sees ax0); M2 imports M0 with `import all` (private visible, so not an axiom);
         // M4 is legacy (private visible, so no partial axioms).
-        assert_eq!(artifacts.partial_axioms_for(m1, &modules), vec![(m0, ax0)]);
+        assert_eq!(artifacts.partial_axioms_for(m1, &modules), vec![(m0, ax0.clone())]);
         assert!(artifacts.partial_axioms_for(m2, &modules).is_empty());
         assert!(artifacts.partial_axioms_for(m4, &modules).is_empty());
+
+        // Stand-in replaces `by_name["M0"]` with a fresh index `>= limit`: `partial_axioms_for` must map
+        // axiom owners through `modules.index(modules.name(owner))` and agree with `seen_as_axioms` for both
+        // earlier importers (which point to the old M0) and later importers (which point to the stand-in).
+        let m0_standin = modules.stand_in(m0);
+        let m5 = modules.add_module(names.of("M5"), &[(m0_standin, true, false, false)], true);
+        for k in [m0, m1, m2, m3, m4, m5] {
+            let current = modules.index(modules.name(k)).expect("known module");
+            let reference = seen_as_axioms(&artifacts.partial_axioms, &modules, &modules.visible(current));
+            assert_eq!(artifacts.partial_axioms_for(k, &modules), reference, "stand-in mismatch for module {k}");
+        }
+        assert!(artifacts.partial_axioms_for(m1, &modules).is_empty(), "pre-stand-in importer does not see stand-in owner");
+        assert_eq!(artifacts.partial_axioms_for(m5, &modules), vec![(m0, ax0)], "post-stand-in importer sees stand-in owner");
     }
 }
