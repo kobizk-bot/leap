@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# leap-refresh.sh OUT PREVIOUS: leap's complete toolchain set (deps/leap) for this checkout, inside a remote-run job.
+# leap-refresh.sh OUT PREVIOUS: leap's complete toolchain set (deps/leap) for this checkout, inside a lane-run job.
 # PREVIOUS is a complete toolchain set (Lean core, then LeapMeta) and its producer-revision a revision whose leap-elab
 # runs on it: its LeapMeta.lean is PREVIOUS's (the runtime's pairing check, `Leap.sourceText`) and its loader reads
 # complete sets. Builds
@@ -16,7 +16,7 @@ set -euo pipefail
 out=$1 previous=$2
 producer=$(cat "$previous/producer-revision")
 tree=$(git rev-parse --show-toplevel) p=/tmp/leap-producer
-# OUT is made afresh: a VM keeps an earlier attempt's (remote-run copies a job's outputs back, and land removes the
+# OUT is made afresh: a VM keeps an earlier attempt's (lane-run copies a job's outputs back, and land removes the
 # host's copy only), whose part directories dependencies.py would refuse.
 case $out in /home/agent/code/leap-scratch/?*) ;; *) echo "leap-refresh.sh: OUT must be under ~/code/leap-scratch" >&2; exit 2 ;; esac
 rm -rf "$out"
