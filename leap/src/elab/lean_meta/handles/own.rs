@@ -265,49 +265,40 @@ impl Published {
                 if rc == 0 && (images.contains(addr) || persistent.contains(addr)) { return Some(tail_ok); }
                 if self.contains_id(o.id()) { return Some(tail_ok); }
             }
-            let track = is_root || rc != 1;
-            if !track {
-                // Sole owner (`rc == 1`, not root): cannot close a cycle without passing through an
-                // `rc != 1` node, so tail-loop on the last non-scalar child without stack growth.
-                let Some(last_idx) = fields.iter().rposition(|f| !f.is_scalar()) else {
-                    return Some(tail_ok);
-                };
-                for &field in &fields[..last_idx] {
-                    if field.is_scalar() { continue; }
-                    let ok = if depth >= 1024 {
-                        self.immutable_fresh_iter(field, false, images, persistent)
-                    } else {
-                        self.immutable_fresh_rec(field, false, depth + 1, images, persistent)?
-                    };
-                    tail_ok &= ok;
-                }
-                o = fields[last_idx];
-                continue;
-            }
             if depth >= 1024 {
                 // Preserve any active ancestor path while completing this deep subtree iteratively.
-                let ok = self.immutable_fresh_iter(o, is_root, images, persistent);
-                return Some(tail_ok && ok);
+                return Some(self.immutable_fresh_iter(o, is_root, images, persistent));
+            }
+            if !is_root && rc == 1 {
+                // Sole owner (`rc == 1`, not root): cannot close a cycle without passing through an
+                // `rc != 1` node, so tail-loop on the last field without stack growth.
+                let Some((&last, init)) = fields.split_last() else {
+                    return Some(tail_ok);
+                };
+                for &field in init {
+                    if field.is_scalar() { continue; }
+                    tail_ok &= self.immutable_fresh_rec(field, false, depth + 1, images, persistent)?;
+                }
+                o = last;
+                continue;
             }
             let addr = o.addr();
+            if !self.path.push(addr) {
+                return None;
+            }
             let mut all_ok = true;
-            if let Some(first_idx) = fields.iter().position(|f| !f.is_scalar()) {
-                if !self.path.push(addr) {
-                    return None;
-                }
-                for &field in &fields[first_idx..] {
-                    if field.is_scalar() { continue; }
-                    match self.immutable_fresh_rec(field, false, depth + 1, images, persistent) {
-                        Some(true) => {}
-                        Some(false) => all_ok = false,
-                        None => {
-                            self.path.pop(addr);
-                            return None;
-                        }
+            for &field in fields {
+                if field.is_scalar() { continue; }
+                match self.immutable_fresh_rec(field, false, depth + 1, images, persistent) {
+                    Some(true) => {}
+                    Some(false) => all_ok = false,
+                    None => {
+                        self.path.pop(addr);
+                        return None;
                     }
                 }
-                self.path.pop(addr);
             }
+            self.path.pop(addr);
             if all_ok {
                 if rc == 0 {
                     persistent.insert(addr);
@@ -2391,5 +2382,15 @@ mod tests {
         assert!(!published.immutable::<false>(root.borrow(), Ref::scalar(0), &mut images, &mut persistent));
         assert!(!published.nodes.contains(&root.borrow().id()));
         assert!(published.nodes.contains(&tail_id));
+
+        // A shared pure sibling before a mutable last field is also indexed, and a scalar last field
+        // returns the accumulated `tail_ok` from earlier siblings.
+        let head = Obj::ctor(0, [Obj::string("pure-head")], 0);
+        let head_id = head.borrow().id();
+        let inner2 = Obj::ctor(0, [head.clone(), Obj::new_cell(Obj::scalar(0))], 0);
+        let root2 = Obj::ctor(0, [inner2, Obj::scalar(7)], 0);
+        assert!(!published.immutable::<false>(root2.borrow(), Ref::scalar(0), &mut images, &mut persistent));
+        assert!(!published.nodes.contains(&root2.borrow().id()));
+        assert!(published.nodes.contains(&head_id));
     }
 }
