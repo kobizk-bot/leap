@@ -4977,24 +4977,23 @@ def freshBinderName (ctx : Core.Context) (s : Core.State) : Name × Core.State :
 def addZetaDeltaFVarIds (s : Meta.State) (ids : Array FVarId) : Meta.State :=
   { s with zetaDeltaFVarIds := ids.foldl (·.insert ·) s.zetaDeltaFVarIds }
 
-/-- `cbv`'s attribute data in `env`, as JSON: the `@[cbv_opaque]` declarations, the theorems of each function's
-`@[cbv_eval]` rules in their order, and the cbv simprocs not erased with their phase (0 `pre`, 1 `eval`, 2 `post`)
-and discrimination tree keys. -/
-def cbvData (env : Environment) : String :=
-  let opaques := (Tactic.Cbv.cbvOpaqueExt.getState env).toArray.map nameToJson
+/-- The declarations marked `@[cbv_opaque]`, the theorems of each function's `@[cbv_eval]` rules in
+order, and the active simprocs with their phase (0 `pre`, 1 `eval`, 2 `post`) and discrimination keys. -/
+def cbvData (env : Environment) : Array Name × Array (Name × Array Name) × Array (Name × Nat × Array DiscrTree.Key) :=
+  let opaques := (Tactic.Cbv.cbvOpaqueExt.getState env).toArray
   let evalState := Tactic.Cbv.cbvEvalExt.getState env
   let eval := Id.run do
-    let mut out : Array Json := #[]
+    let mut out : Array (Name × Array Name) := #[]
     for (f, es) in evalState.entries do
-      out := out.push (Json.arr #[nameToJson f, Json.arr ((es.filterMap (·.thm.declName)).map nameToJson)])
+      out := out.push (f, es.filterMap (·.thm.declName))
     return out
   let s := Tactic.Cbv.cbvSimprocExtension.getState env
   let trees : Array (Nat × DiscrTree Tactic.Cbv.CbvSimprocEntry) := #[(0, s.pre), (1, s.eval), (2, s.post)]
-  let procs := trees.foldl (init := (#[] : Array Json)) fun acc (phase, t) =>
+  let procs := trees.foldl (init := (#[] : Array (Name × Nat × Array DiscrTree.Key))) fun acc (phase, t) =>
     t.values.foldl (init := acc) fun acc e =>
       if s.erased.contains e.declName then acc
-      else acc.push (Json.arr #[nameToJson e.declName, toJson phase, Json.arr (e.keys.map (Json.str ∘ keyToString))])
-  record [("opaque", Json.arr opaques), ("eval", Json.arr eval), ("simprocs", Json.arr procs)]
+      else acc.push (e.declName, phase, e.keys)
+  (opaques, eval, procs)
 
 /-!
 ## Normal form for jump arguments
