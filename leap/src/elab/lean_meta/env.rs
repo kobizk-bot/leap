@@ -433,6 +433,7 @@ fn ignores_imported_entries(name: &str) -> bool {
             | "Lean.Meta.completionBlackListExt"
             | "Lean.Meta.congrKindsExt"
             | "Lean.Meta.funIndInfoExt"
+            | "_private.Lean.Meta.MethodSpecs.0.Lean.methodSpecsAttr"
             | "reducibilityCore"
             | "Lean.projectionFnInfoExt"
             | "_private.Lean.Structure.0.Lean.structureExt"
@@ -8640,7 +8641,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
         | "_private.Lean.Meta.Constructions.SparseCasesOn.0.Lean.Meta.sparseCasesOnInfoExt"
         | "_private.Lean.Compiler.MetaAttr.0.Lean.metaExt" | "Lean.noncomputableExt" | "Lean.Meta.matcherLikeExt"
         | "Lean.Meta.completionBlackListExt" | "Lean.classExtension" | "Lean.Elab.Structural.eqnInfoExt" | "Lean.Elab.WF.eqnInfoExt"
-        | "Lean.Elab.PartialFixpoint.eqnInfoExt");
+        | "Lean.Elab.PartialFixpoint.eqnInfoExt" | "_private.Lean.Meta.MethodSpecs.0.Lean.methodSpecsAttr");
     // In file builds, build modules have their own `ModuleIdx` in `EnvironmentHeader` and `importedEntries`, so
     // `MapDeclarationExtension`/`TagDeclarationExtension` extensions (`addImportedFn := fun _ => pure {}`) look up
     // imported entries via `getModuleEntries` as stock does. Only `classExtension` and `Match.Extension` fold

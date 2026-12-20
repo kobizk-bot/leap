@@ -495,6 +495,9 @@ impl Info {
             Record::ExtraModUse { module: dep, exported, meta } => { self.extra_mod_uses.insert((module, *dep, *exported, *meta), ()); }
             Record::IndirectModUse { name, kind } => { self.indirect_mod_uses.insert((module, *name, kind.clone()), ()); }
             Record::StructuralRec { name, rec_arg_pos } => { self.structural_rec.insert(*name, *rec_arg_pos); }
+            Record::MethodSpecs { name, class, private_specs } => {
+                self.method_specs.insert(*name, super::MethodSpecsAttr { class: *class, private_specs: *private_specs });
+            }
             Record::Tag(tag, name) => {
                 let name = *name;
                 match tag {

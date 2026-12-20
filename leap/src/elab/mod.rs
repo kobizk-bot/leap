@@ -881,8 +881,6 @@ pub struct Elab<C: Core> {
     /// Set by `elab_patterns` when a pattern's type mismatch can be repaired by matching on an index of its
     /// discriminant's type (Lean's `PatternElabException`): the pattern's position and the path to the index.
     pub(in crate::elab) pattern_refinement: Option<(usize, Vec<usize>)>,
-    /// The instances of the run with `@[method_specs]`.
-    pub(in crate::elab) method_specs: rustc_hash::FxHashMap<Name, method_specs::MethodSpecsAttr>,
 }
 
 
@@ -1214,7 +1212,6 @@ impl<C: Core> Elab<C> {
             suppress_elab_errors: false,
             incremental_by: None,
             tac_incremental: false,
-            method_specs: Default::default(),
             pattern_refinement: None,
             simp_unify_failed: Default::default(),
             simp_red: 0,

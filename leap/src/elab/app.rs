@@ -91,7 +91,6 @@ pub(crate) struct CommandElabSnapshot {
     unsafe_cliques: rustc_hash::FxHashSet<Name>,
     proof_branches: super::PersistentMap<Name, std::rc::Rc<[Name]>>,
     dropped_realized: super::PersistentSet<Name>,
-    method_specs: rustc_hash::FxHashMap<Name, super::method_specs::MethodSpecsAttr>,
 }
 
 /// The elaboration state saved for overloaded alternatives.
@@ -533,7 +532,6 @@ impl<C: Core> Elab<C> {
             unsafe_cliques: self.unsafe_cliques.clone(),
             proof_branches: self.proof_branches.clone(),
             dropped_realized: self.dropped_realized.clone(),
-            method_specs: self.method_specs.clone(),
         }
     }
 
@@ -577,7 +575,6 @@ impl<C: Core> Elab<C> {
         self.unsafe_cliques = s.unsafe_cliques.clone();
         self.proof_branches = s.proof_branches.clone();
         self.dropped_realized = s.dropped_realized.clone();
-        self.method_specs = s.method_specs.clone();
 
         self.restore_env(&s.env);
         self.scope.sync(&mut self.m);

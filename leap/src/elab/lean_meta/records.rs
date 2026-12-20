@@ -199,11 +199,12 @@ const FIXED_NON_DYNAMIC_EXTS: &[&str] = &[
     "recExt",
     "Lean.Meta.coeDeclAttr",
     "Lean.Meta.completionBlackListExt",
+    "_private.Lean.Meta.MethodSpecs.0.Lean.methodSpecsAttr",
 ];
 
 /// Number of record target buckets: one per `FIXED_NON_DYNAMIC_EXTS` entry plus one dynamic simp/grind bucket.
-pub(super) const RECORD_BUCKET_COUNT: usize = 44;
-const DYNAMIC_RECORD_BUCKET: u8 = 43;
+pub(super) const RECORD_BUCKET_COUNT: usize = 45;
+const DYNAMIC_RECORD_BUCKET: u8 = 44;
 
 /// Map a persistent extension name to its record target bucket (`0..43` for fixed extensions, `43` for dynamic simp/grind).
 pub(super) fn ext_record_bucket(ext: &str) -> u8 {
@@ -230,6 +231,7 @@ pub(super) fn record_bucket_mask(r: &Record) -> u64 {
         Record::ExtraModUse { .. } => 1u64 << 12,
         Record::IndirectModUse { .. } => 1u64 << 13,
         Record::StructuralRec { .. } => 1u64 << 14,
+        Record::MethodSpecs { .. } => 1u64 << 43,
         Record::CustomEliminator { .. } => 1u64 << 17,
         Record::UnificationHint { .. } => 1u64 << 18,
         Record::NoConfusion { .. } => 1u64 << 19,
@@ -498,6 +500,11 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, r: &Record) -> R<
             let decl_names = names(rt, &info.decl_names);
             let out = calls::structural_eqn_entries(rt, n, lparams, ty, value, nat(info.rec_arg_pos), decl_names, nat(info.num_fixed), perms, rev_deps, Erased);
             entries(rt, out, "Leap.structuralEqnEntries")?
+        }
+        Record::MethodSpecs { name, class, private_specs } => {
+            let (name, class) = (nm(rt, *name), nm(rt, *class));
+            let out = calls::method_specs_entries(rt, name, class, *private_specs, Erased);
+            entries(rt, out, "Leap.methodSpecsEntries")?
         }
         Record::ExtraModUse { module, exported, meta } => {
             let module = nm(rt, *module);

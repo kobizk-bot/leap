@@ -14,6 +14,7 @@
 - Incremental builds reusing a cached workspace kernel image no longer abort with `module … is entered already` when the target set changes and a selected module already in the image falls outside the initial workspace prefix.
 - Fully cached and partial cached builds preserve `olean` and transitive `onStandIns` provenance in `status.jsonl` consistently with fresh builds, so a fully cached mixed build also reports the count of modules from stock `.olean` files.
 - A build reclaims the kernel staging files and build directories an interrupted build left under `~/.cache/leap/ws-kernels` and `.lake/leap`, leaving running builds' files alone.
+- `@[method_specs]` (used by `deriving BEq` and `deriving Ord`) is recorded and restored across modules so importers can realize `inst.op_spec` theorems and rewrite with `reduceBEq` and `reduceOrd`.
 
 ## 4.36-0.10
 
