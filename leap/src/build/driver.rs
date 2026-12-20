@@ -277,13 +277,16 @@ fn build_with(
     eprintln!("kernel base loaded: {:.3} G instructions (setup)", kernel_setup as f64 / 1e9);
     let mut phase = crate::instr::raw();
     // A probe builds its module from source, over the set below it.
-    let (mut set, mut layout) = match inputs {
+    let (mut set, mut layout, mut loaded_plan) = match inputs {
         super::Inputs::Stock { project, deps, export, .. } if crate::tactic_dump::enabled() => {
             let set = super::deps::DependencySet::load(deps).within(export).without(&only[0]);
             let layout = Layout::probe(&set, export, project);
-            (set, layout)
+            (set, layout, None)
         }
-        _ => preloaded.unwrap_or_else(|| inputs.layout()),
+        _ => match preloaded {
+            Some((set, layout)) => (set, layout, None),
+            None => inputs.layout_with_plan(),
+        },
     };
     // When running a program (`--run-main` over `Inputs::Plan`), split `set` at its base layer
     // (`deps::Layers::base`: the dependency set the workspace's own modules were built over) into that already-cached
@@ -354,10 +357,13 @@ fn build_with(
             (settings, false, false, rustc_hash::FxHashSet::default(), std::collections::HashMap::new())
         }
         super::Inputs::Plan { plan, .. } => {
-            let rows = super::plan::Plan::load(plan);
-            let resolved = rows.resolve_natives_for_run(plan);
+            let (rows, precomputed_native_keys) = loaded_plan
+                .take()
+                .unwrap_or_else(|| super::plan::Plan::load_with_native_keys(plan));
+            let resolved = rows.resolve_natives_for_run_with(plan, precomputed_native_keys);
             crate::elab::lean_meta::precompiled::set_natives(resolved.files);
-            (rows.settings(), rows.leap_only, rows.olean_only, resolved.unverified_modules, resolved.fingerprints)
+            let buildable: rustc_hash::FxHashSet<&str> = layout.names[full_deps..].iter().map(String::as_str).collect();
+            (rows.settings_for(&buildable), rows.leap_only, rows.olean_only, resolved.unverified_modules, resolved.fingerprints)
         }
     };
     let mut settings = share_settings(settings);

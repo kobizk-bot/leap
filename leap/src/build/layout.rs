@@ -125,9 +125,15 @@ impl Layout {
         // Place non-root dependency modules first in canonical order (matching `Workspace::dependency_set`) when none
         // imports a root module, so the dependency build's kernel image has the exact module indices of the dependency set.
         let remaining: Vec<&super::plan::Module> = plan.modules.iter().filter(|m| !in_set.contains(m.name.as_str())).collect();
-        let dep_set_names: rustc_hash::FxHashSet<&str> = plan.dependencies().iter().map(|m| m.name.as_str()).collect();
-        let dep_mods: Vec<&super::plan::Module> = remaining.iter().copied().filter(|m| dep_set_names.contains(m.name.as_str())).collect();
-        let root_mods: Vec<&super::plan::Module> = remaining.iter().copied().filter(|m| !dep_set_names.contains(m.name.as_str())).collect();
+        let (dep_mods, root_mods): (Vec<&super::plan::Module>, Vec<&super::plan::Module>) =
+            if remaining.iter().any(|m| m.package != plan.root) {
+                let dep_set_names: rustc_hash::FxHashSet<&str> = plan.dependencies().iter().map(|m| m.name.as_str()).collect();
+                let dep_mods = remaining.iter().copied().filter(|m| dep_set_names.contains(m.name.as_str())).collect();
+                let root_mods = remaining.iter().copied().filter(|m| !dep_set_names.contains(m.name.as_str())).collect();
+                (dep_mods, root_mods)
+            } else {
+                (Vec::new(), remaining)
+            };
         let root_names: rustc_hash::FxHashSet<&str> = root_mods.iter().map(|m| m.name.as_str()).collect();
         let canonical_deps = !dep_mods.is_empty()
             && dep_mods.iter().all(|m| m.imports.iter().all(|i| !root_names.contains(i.module.as_str())));
