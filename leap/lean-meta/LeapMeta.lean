@@ -4536,6 +4536,14 @@ def mainReturnsUInt32 (env : Environment) : Bool :=
 
 def emptyRealizationContexts (_ : Unit) : NameMap NonScalar := {}
 
+/-- The declaration name and signature of a theorem are visible before its body.
+    Lookup of the full information is local to the environment that exposed it. -/
+def pendingTheoremInfo (env : Environment) (sig : ConstantVal) : AsyncConstantInfo where
+  name := sig.name
+  kind := .thm
+  sig := .pure sig
+  constInfo := Task.spawn fun _ => (env.find? sig.name (skipRealize := true)).get!
+
 /-- The `Meta.Context` a realization runs in (`realizeConst`'s `act.run'`): the default configuration and an empty
 local context. -/
 def freshMetaContext (_ : Unit) : Meta.Context := {}
