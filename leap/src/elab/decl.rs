@@ -3000,7 +3000,7 @@ mod tests {
             me.add_realized_const(owner, c)
         }).unwrap();
         assert_eq!(e.aux_name_idx, 2);
-        assert_eq!(e.memoized_realization(key).as_deref(), Some(&[key][..]));
+        assert_eq!(e.memoized_realization(key).map(|r| r.consts.as_ref()), Some(&[key][..]));
 
         // Simulate switching to another branch where `key` is still in `m` (async-realized off-branch).
         e.branch_realized.clear();
@@ -3014,10 +3014,20 @@ mod tests {
             Ok(())
         }).unwrap();
         assert_eq!(e.aux_name_idx, 3);
-        assert_eq!(e.memoized_realization(key).as_deref(), Some(&[key][..]));
+        assert_eq!(e.memoized_realization(key).map(|r| r.consts.as_ref()), Some(&[key][..]));
         assert!(e.contains_on_branch(key));
 
         e.realize_const(owner, key, |_| Ok(())).unwrap();
         assert_eq!(e.aux_name_idx, 3);
+
+        // Speculative `save_env`/`restore_env` (e.g. `realize_eqn_types` via `without_modifying_env`)
+        // must not leak replayed realizations into `self.replayed`.
+        e.replayed.clear();
+        let saved = e.save_env();
+        e.branch_realized.clear();
+        e.realize_const(owner, key, |_| Ok(())).unwrap();
+        assert_eq!(e.replayed, vec![key]);
+        e.restore_env(&saved);
+        assert!(e.replayed.is_empty());
     }
 }

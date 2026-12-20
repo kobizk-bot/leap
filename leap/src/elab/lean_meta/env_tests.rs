@@ -1008,7 +1008,7 @@ fn realize_const_replays_and_advances_aux_name_idx_after_core_state_rollback() {
         assert_eq!(rt.elab().aux_name_idx, 3);
         assert!(!core_ref.borrow().with_value(rt, |st| hidden(rt, super::Env::lean(st.env()), key)));
         assert!(rt.elab().contains_on_branch(key));
-        assert_eq!(rt.elab().memoized_realization(key).as_deref(), Some(&[key][..]));
+        assert_eq!(rt.elab().memoized_realization(key).map(|r| r.consts.as_ref()), Some(&[key][..]));
 
         // A repeat at the new epoch does not advance again.
         rt.elab().realize_const(owner, key, |_| Ok(())).unwrap();
