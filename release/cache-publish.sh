@@ -1,37 +1,88 @@
 #!/usr/bin/env bash
-# release/cache-publish.sh OUT CACHE LEAN FORMAT KEY: the archive that release/cache-package.sh packed into OUT for a
-# release of Lean version LEAN and artifact format FORMAT (its metadata.json's artifactFormat), of the key KEY that the
-# caller computed apart (release/cache-key.py), onto the server's directory CACHE/LEAN/FORMAT/, which it serves as
-# https://leap.mitscha-baude.at/cache/. OUT holds that one archive and nothing else of the server's:
-# OUT/LEAN/FORMAT/KEY.tar.zst, its .sha256 and the files the pack writes beside them as KEY.*. The
-# archive is checked, its files written beside their place and renamed into it, its .sha256 last: a client reads an
-# archive only with it. A key published already stays as it is. CACHE/LEAN/FORMAT/index.txt lists the keys.
+# release/cache-publish.sh OUT CACHE LEAN FORMAT KEY ROLE: the manifest and packs that release/cache-package.sh (ROLE
+# `top`) or release/cache-dependency.sh (ROLE `dependency`) packed into OUT for a release of Lean version LEAN and
+# artifact format FORMAT (its metadata.json's artifactFormat), onto the server's directory CACHE/LEAN/FORMAT/, which it
+# serves as https://leap.mitscha-baude.at/cache/. OUT holds OUT/LEAN/FORMAT/manifests/KEY.json.zst, KEY the key the
+# caller computed apart (release/cache-key.py), and the packs it names under OUT/LEAN/FORMAT/packs/: ID.tar.zst, and the
+# deferred pack DID.deferred a pack names in its top-level file `deferred`; besides them only logs and
+# cache-package.sh's dependencies.tsv. Every pack and deferred pack hashes (SHA-256) to its name, OUT holds no pack the
+# manifest does not name, each pack the manifest names and each deferred pack such a pack names is in OUT or on the
+# server already, and only a top package's manifest names a derived pack (what a build derived from its workspace's
+# dependency set). The deferred packs go up first, then the packs, then the manifest, so that a client finds a manifest
+# only once everything it names is there; each is written beside its place and linked into it without replacing
+# anything: the first copy of a name stays.
 set -euo pipefail
 out=$(realpath "$1")
 cache=$(realpath "$2")
-lean=$3 format=$4 want=$5
-[[ $lean =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]] && [[ $format =~ ^[0-9a-f]{64}$ ]] ||
-  { echo "release/cache-publish.sh: not a Lean version and artifact format: $lean $format" >&2; exit 1; }
+lean=$3 format=$4 key=$5 role=$6
+fail() { echo "release/cache-publish.sh: $*" >&2; exit 1; }
+[[ $lean =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]] && [[ $format =~ ^[0-9a-f]{64}$ ]] && [[ $key =~ ^[0-9a-f]{64}$ ]] ||
+  fail "not a Lean version, artifact format and key: $lean $format $key"
+case $role in top|dependency) ;; *) fail "ROLE is top or dependency, not $role" ;; esac
 dir=$out/$lean/$format
-sums=$(cd "$dir" && ls -- *.tar.zst.sha256)
-[ "$(wc -l <<< "$sums")" = 1 ] || { echo "release/cache-publish.sh: $dir holds not one archive: $(echo $sums)" >&2; exit 1; }
-key=${sums%.tar.zst.sha256}
-[ "$key" = "$want" ] || { echo "release/cache-publish.sh: the archive's key is $key, not $want" >&2; exit 1; }
-others=$(cd "$out" && find . -mindepth 1 ! -path "./$lean" ! -path "./$lean/$format" ! -path "./$lean/$format/$key.*" ! -name '*.log')
-[ -z "$others" ] || { echo "release/cache-publish.sh: $out holds more than the archive: $(echo $others)" >&2; exit 1; }
-[ -f "$dir/$key.tar.zst" ] && [ "$(awk '{print $2}' "$dir/$key.tar.zst.sha256")" = "$key.tar.zst" ] ||
-  { echo "release/cache-publish.sh: $key.tar.zst.sha256 is not the checksum of $key.tar.zst alone" >&2; exit 1; }
-(cd "$dir" && sha256sum -c --quiet "$key.tar.zst.sha256")
-mkdir -p "$cache/$lean/$format"
-chmod a+rX "$cache/$lean" "$cache/$lean/$format"
-if [ ! -e "$cache/$lean/$format/$key.tar.zst.sha256" ]; then
-  put() { cp "$1" "$2.tmp" && chmod 644 "$2.tmp" && mv "$2.tmp" "$2"; }
-  for f in "$dir/$key".*; do
-    [ -f "$f" ] && [ ! -L "$f" ] || { echo "release/cache-publish.sh: $f is not a file" >&2; exit 1; }
-    [ "$f" = "$dir/$key.tar.zst.sha256" ] || put "$f" "$cache/$lean/$format/${f##*/}"
-  done
-  put "$dir/$key.tar.zst.sha256" "$cache/$lean/$format/$key.tar.zst.sha256"
-  echo "release/cache-publish.sh: $lean/$format/$key"
+dest=$cache/$lean/$format
+manifest=manifests/$key.json.zst
+[ "$(cd "$dir" && find manifests -mindepth 1)" = "$manifest" ] || fail "$dir/manifests holds not the one manifest $key"
+others=$(cd "$out" && find . -mindepth 1 ! -path "./$lean" ! -path "./$lean/$format" ! -path "./$lean/$format/manifests" \
+  ! -path "./$lean/$format/$manifest" ! -path "./$lean/$format/packs" ! -path "./$lean/$format/packs/*" ! -name '*.log' \
+  ! -path ./dependencies.tsv)
+[ -z "$others" ] || fail "$out holds more than the manifest and its packs: $(echo $others)"
+# Every entry of packs/, dotfiles too.
+entries=$( [ ! -d "$dir/packs" ] || find "$dir/packs" -mindepth 1 -printf '%f\n' | sort)
+for name in $entries; do
+  f=$dir/packs/$name
+  [ -f "$f" ] && [ ! -L "$f" ] || fail "$f is not a file"
+  [[ $name =~ ^[0-9a-f]{64}\.(tar\.zst|deferred)$ ]] || fail "$name is not a pack's name"
+  [ "$(sha256sum < "$f" | cut -c1-64)" = "${name%%.*}" ] || fail "$name does not hash to its name"
+done
+# pack_file NAME: the pack or deferred pack NAME, OUT's or the server's; fails when neither has it.
+pack_file() { if [ -f "$dir/packs/$1" ]; then echo "$dir/packs/$1"; elif [ -f "$dest/packs/$1" ]; then echo "$dest/packs/$1"; else return 1; fi; }
+text=$(zstd -dcq "$dir/$manifest") || fail "$manifest does not decompress"
+# The manifest as the client reads it (leap/src/build/dependency_cache.rs's Manifest): its packs, at least one, its index
+# entries and its derived pack or null, the IDs SHA-256s in hex, nothing else.
+jq -e 'type == "object" and (keys - ["derived", "index", "packs"] == []) and (.index | type == "object")
+  and (.packs | type == "array" and length > 0 and all(type == "string" and test("^[0-9a-f]{64}$")))
+  and (.derived == null or (.derived | type == "string" and test("^[0-9a-f]{64}$")))' <<< "$text" > /dev/null ||
+  fail "$manifest is no manifest of packs, index entries and a derived pack"
+packs=$(jq -r '.packs[]' <<< "$text")
+derived=$(jq -r '.derived // empty' <<< "$text")
+[ -z "$derived" ] || [ "$role" = top ] || fail "a dependency's manifest names a derived pack"
+named=()
+for id in $packs $derived; do
+  [[ $id =~ ^[0-9a-f]{64}$ ]] || fail "$manifest names $id, not a pack"
+  pack=$(pack_file "$id.tar.zst") || fail "neither $out nor the server has the pack $id"
+  named+=("$id.tar.zst")
+  # The pack's entries: one that names a deferred pack holds `deferred`, which a pack with partial records needs.
+  members=$(tar --zstd -tf "$pack" | sed 's|^\./||') || fail "the pack $id does not read as a tar"
+  if ! grep -qx deferred <<< "$members"; then
+    ! grep -q '^partial/' <<< "$members" || fail "the pack $id has partial records and names no deferred pack"
+    continue
+  fi
+  did=$(tar --zstd -xOf "$pack" deferred 2> /dev/null || tar --zstd -xOf "$pack" ./deferred) || fail "the pack $id's deferred does not read"
+  [[ $did =~ ^[0-9a-f]{64}$ ]] || fail "the pack $id names $did, not a deferred pack"
+  pack_file "$did.deferred" > /dev/null || fail "neither $out nor the server has the deferred pack $did the pack $id names"
+  named+=("$did.deferred")
+done
+for name in $entries; do
+  [[ " ${named[*]} " == *" $name "* ]] || fail "the manifest names no $name"
+done
+mkdir -p "$dest/manifests" "$dest/packs"
+chmod a+rX "$cache/$lean" "$dest" "$dest/manifests" "$dest/packs"
+# put FILE: OUT's FILE (relative to its format directory) at the same place on the server, unless it is there already:
+# copied beside it, checked to be the same bytes, then linked in.
+put() {
+  local tmp=$dest/$1.$$.tmp
+  [ ! -e "$dest/$1" ] || return 0
+  if ! cp "$dir/$1" "$tmp" || ! chmod 644 "$tmp" || ! cmp -s "$dir/$1" "$tmp"; then
+    rm -f "$tmp"
+    fail "could not copy $1"
+  fi
+  ln "$tmp" "$dest/$1" 2> /dev/null || [ -e "$dest/$1" ] || { rm -f "$tmp"; fail "could not put $1"; }
+  rm -f "$tmp"
+}
+for name in $entries; do [[ $name != *.deferred ]] || put "packs/$name"; done
+for name in $entries; do [[ $name != *.tar.zst ]] || put "packs/$name"; done
+if [ ! -e "$dest/$manifest" ]; then
+  put "$manifest"
+  echo "release/cache-publish.sh: $lean/$format/$manifest"
 fi
-(cd "$cache/$lean/$format" && ls | sed -n 's/\.tar\.zst\.sha256$//p' | sort) > "$cache/$lean/$format/index.txt.tmp"
-chmod 644 "$cache/$lean/$format/index.txt.tmp" && mv "$cache/$lean/$format/index.txt.tmp" "$cache/$lean/$format/index.txt"

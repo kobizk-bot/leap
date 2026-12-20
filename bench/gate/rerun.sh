@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # bench/gate/rerun.sh PART [ITEM...]: run a failed CI's items again as the CI ran them, in the current checkout, built as
-# remote-run builds a gate shard's (the release build, the meta layer's image and the native library): the commands a
-# failing verdict ends with (verdict.py), which `REMOTE_TYPE=xlarge remote-run bench/gate/rerun.sh …` runs on a gate VM
-# and a worker on its own. PART runs its ITEMs only, or the whole part:
+# the CI builds a gate shard's (the release build, the meta layer's image and the native library): the commands a
+# failing verdict ends with (verdict.py), which a worker runs on its own VM. PART runs its ITEMs only, or the whole part:
 #   ignored ITEM...        the elaborator's ignored tests so named (bench/ignored-tests.sh)
 #   tests ITEM...          the Lean tests so named, in the CI's two shards (bench/lean-tests/run.py build)
 #   projects ITEM...       the projects' guard modules so named, with the project modules they import, over the

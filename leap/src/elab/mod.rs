@@ -13,6 +13,8 @@ pub mod binders;
 pub mod builtin_term;
 mod coinductive;
 pub mod command;
+mod command_state;
+pub use command_state::CommandState;
 pub mod constructions;
 mod cases_on_same_ctor;
 mod computed_fields;
@@ -474,11 +476,6 @@ impl MarkedMeta {
         self.log.len()
     }
 
-    pub fn clear(&mut self) {
-        self.set.clear();
-        self.log.clear();
-    }
-
     pub fn truncate(&mut self, len: usize) {
         let keep = len.min(self.log.len());
         let tail = self.log.split_off(keep);
@@ -561,28 +558,19 @@ pub struct Elab<C: Core> {
     /// runs its body on traces of its own).
     trace_floor: usize,
     module_messages: log::ModuleMessages,
-    /// Where each declaration the module added was added (`addDecl`'s reference), for the kernel's later refusal.
-    decl_refs: rustc_hash::FxHashMap<Name, Syntax>,
     /// Where `addDecl` added each declaration in the current command, for its kernel check (Lean's `addDecl` task
     /// under `Elab.async`).
     decl_kernel: rustc_hash::FxHashMap<Name, DeclKernelPos>,
     decl_kernel_seq: u64,
-    /// The declarations added while elaboration errors were suppressed (after a parse error), whose kernel refusal
-    /// Lean's `addDecl` logs into the suppressed log.
-    suppressed_decls: rustc_hash::FxHashSet<Name>,
     pub k: Kinds,
-    pub scope: Scope,
+    pub command: CommandState,
     /// Command-line options used to import the environment.
     pub project_options: Vec<(String, String)>,
     /// The position where the top-level command being elaborated begins (`Command.Context.cmdPos`, `doElab`'s
     /// `beginPos`): its first token's, the whitespace before it being the previous command's trailing whitespace.
     pub command_pos: u32,
-    /// The number of top-level commands of the file entered so far (the end of input counts as one).
-    pub top_level_commands: usize,
     /// Whether the top-level command is the end of input.
     pub end_of_input: bool,
-    /// The namespaces this file's `namespace` and `section` commands registered.
-    pub file_namespaces: PersistentSet<Name>,
     /// The namespaces the current command registered that importers do not know yet.
     pub new_namespaces: Vec<Name>,
     /// The elaboration data records the current command made, for importers (`TermElab.lean meta`'s kinds).
@@ -599,12 +587,8 @@ pub struct Elab<C: Core> {
     /// The index of the command's declaration name generator (`auxDeclNGen` outside declarations, prefix
     /// `_private.M.0`), which carries over from command to command.
     pub command_aux_name_idx: usize,
-    /// The enclosing scopes, outermost first.
-    pub scopes: Vec<command::OuterScope>,
     /// Monotonic identifier for newly created enclosing scopes (`OuterScope::id`).
     pub next_scope_id: u64,
-    /// Changes whenever `scopes` does (a scope pushed or popped, Lean's scopes taken up).
-    pub scope_generation: u64,
     /// The scopes open in the parser view: `scopes`' depth, except while Lean code elaborates commands on scopes of
     /// its own (`liftCommandElabM`'s), which the file's parser does not see.
     pub parser_scopes: usize,
@@ -612,10 +596,6 @@ pub struct Elab<C: Core> {
     pub effects: command::CommandEffects,
     /// Records committed by earlier commands of this module, in publication order.
     pub(crate) module_records: Vec<crate::record::Record>,
-    /// The realizations a restore of the environment took back and no request realized again since: the restored
-    /// environment lacks them, so the next request realizes them again (Lean's realization context hands back their
-    /// constants and the environment takes them anew).
-    pub(in crate::elab) dropped_realized: PersistentSet<Name>,
     /// The current macro scope supplied to quotations, set by command, term, do element and tactic entry.
     pub command_scope: u64,
     /// The macro scope a deriving handler's quotations take: a `withFreshMacroScope`'s, the command's outside one.
@@ -639,8 +619,6 @@ pub struct Elab<C: Core> {
     pub(super) decl_doc_lctx: Option<(crate::meta::Ctx, u64)>,
     /// Lean's `letRecsToLift`: the `let rec` blocks registered, in registration order.
     pub let_recs_to_lift: Vec<Vec<let_rec::LetRecToLift>>,
-    /// Lean's `defHeightOverrideExt`: the heights `getMaxHeight` takes for the structural `_f` helpers, abbreviations.
-    pub height_overrides: rustc_hash::FxHashMap<Name, u32>,
     /// The height of the declaration being elaborated once its definition is made, before the command adds it.
     pub target_height: Option<(Name, u32)>,
     pub pending: Pending,
@@ -746,19 +724,12 @@ pub struct Elab<C: Core> {
     quotation_scopes: usize,
     /// Declarations whose class reducibility is checked after compilation-time attributes.
     class_def_checks: Vec<(Name, Syntax)>,
-    /// The options each of the module's declarations was made under, native and Lean's: its realizations run under
-    /// them, as Lean's realization context keeps the options `enableRealizationsForConst` saw.
-    declaration_options: PersistentMap<Name, (crate::meta::Opts, lean_meta::ScopeOptions)>,
     /// The declarations given an inline attribute (the kind as `InlineAttributeKind` numbers them), set before the
     /// command's definitions are compiled: by an attribute application (`true`) or Lean's `setInlineAttribute`.
     pub inline_marks: Vec<(Name, u8, bool)>,
-    /// The declarations the command gave `@[extern]` (Lean's `isExtern`).
-    pub extern_decls: PersistentSet<Name>,
     /// The declarations Lean's elaboration gives an implementation (`setImplementedBy`), set before the command's
     /// definitions are compiled.
     pub implemented_by: Vec<(Name, Name)>,
-    /// The module's declarations marked `meta` (Lean's `markMeta`).
-    pub marked_meta: MarkedMeta,
     /// The `extraModUses` entries `recordExtraModUseFromDecl` makes, by module, declaration, `isMeta` and the exporting
     /// view: they depend on the module's imports only.
     /// `isBuiltinSimproc`'s answers: Lean's builtin simproc declarations, fixed once its initializers ran.
@@ -777,26 +748,11 @@ pub struct Elab<C: Core> {
     /// `matcherExt` and `sparseCasesOnCacheExt`), from the corpus line.
     pub module_matchers: ModuleList<matcher::ModuleMatcher>,
     module_marks: ModuleMarks,
-    /// The equation theorems registered for their definitions by `getEqnsFor?` in the module's environment, each
-    /// with its definition (Lean's `eqnsExt` `mapInv`, not exported).
-    pub(in crate::elab) eqn_thm_owner: im::HashMap<Name, Name>,
-    /// The module's global and scoped (with their namespace) native macros, by declaration order.
-    pub(in crate::elab) module_macros: LocalEntries<(u64, Option<Name>, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
-    /// The declaration order of the module's native macros.
-    pub(in crate::elab) macro_seq: u64,
     /// The auxiliary lemmas the module made before the current declaration (Lean's module-local `auxLemmasExt`),
     /// from the corpus line, then the current declaration's.
     pub module_aux_lemmas: ModuleList<AuxLemma>,
-    /// The structural and well-founded recursive definitions the file made (Lean's `Structural.eqnInfoExt` and
-    /// `WF.eqnInfoExt`), under each function of their clique.
-    pub(in crate::elab) rec_eqn_infos: rustc_hash::FxHashMap<Name, std::rc::Rc<predef::fun_ind::RecEqnInfo>>,
     /// The fresh names Lean's `mkAppM` would have drawn in the engine's application builder (`app_builder.rs`).
     pub(in crate::elab) app_builder_fresh: u64,
-    /// The fixpoint information of the functions defined by `partial_fixpoint` and its lattice variants
-    /// (`PartialFixpoint.eqnInfoExt`).
-    pub(in crate::elab) pf_eqn_infos: rustc_hash::FxHashMap<Name, std::rc::Rc<predef::partial_fixpoint::EqnInfo>>,
-    /// The argument correspondences of native functional principles.
-    pub(in crate::elab) fun_ind_infos: rustc_hash::FxHashMap<Name, predef::fun_ind::FunIndInfo>,
     /// The declaration being elaborated, which auxiliary declarations are named after (Lean's `declName?`).
     pub decl_name: Name,
     /// The declaration auxiliary declarations are named after (Lean's `declName?` and the name generator's prefix,
@@ -816,26 +772,11 @@ pub struct Elab<C: Core> {
     /// The constants added on a branch of their own (realizations, an asynchronous theorem and its
     /// auxiliaries), whose name prefixes do not become namespaces: the branch's namespace registrations are not kept.
     pub(in crate::elab) branch_decls: rustc_hash::FxHashSet<Name>,
-    /// The module's realizations made on an asynchronous proof's branch only: a later declaration's branch lacks them,
-    /// and its `realizeConst` realizes them again.
-    pub(in crate::elab) async_realized: PersistentSet<Name>,
-    /// Each realization an asynchronous proof made, in order, and how many of them the frontend linters of the commands
-    /// before took (`lint_realized`).
-    async_log: Vec<Name>,
-    async_linted: usize,
+    /// Realizations of the current command's proof branches waiting for their linter.
+    pub(super) unlinted_realizations: rustc_hash::FxHashSet<Name>,
     /// While a command's frontend linters run: the realizations its asynchronous proofs made. A linter runs Lean code
     /// in a tactic's `ContextInfo`, the proof's environment, which holds them: Lean's `realizeConst` finds them there.
     pub(in crate::elab) linter_realized: rustc_hash::FxHashSet<Name>,
-    /// Realizations an asynchronous proof made that stay on its branch (not reserved names): the module's
-    /// environment does not contain them, so map-declaration extensions export no entry of theirs.
-    pub(in crate::elab) branch_only_realized: PersistentSet<Name>,
-    /// The module's private realizations the public view finds through `allRealizations` only: `addDecl` leaves
-    /// them out of the public `asyncConstsMap` collection.
-    pub(in crate::elab) private_realizations: PersistentSet<Name>,
-    /// The constants `addAndCompileUnsafe` added (`_unsafe_rec` cliques and `unsafe` definitions), which have no
-    /// realization context.
-    pub(in crate::elab) unsafe_cliques: rustc_hash::FxHashSet<Name>,
-    equation_views: predef::EquationViews,
     /// The realizations on the current declaration's branch.
     pub(in crate::elab) branch_realized: rustc_hash::FxHashSet<Name>,
     /// Inside `realize_const` for an imported constant (`importRealizationCtx?.env`): module-local caches start empty
@@ -844,7 +785,6 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) realization_local_consts: rustc_hash::FxHashSet<Name>,
     pub(in crate::elab) realization_matcher_skip: (usize, usize),
     pub(in crate::elab) realization_aux_lemma_skip: (usize, usize),
-    pub(in crate::elab) realization_snap: rustc_hash::FxHashMap<Name, (usize, usize)>,
     /// The command's constants Lean code declared again after going back from the environment of their earlier
     /// constant (`supersede_hidden`).
     pub(in crate::elab) superseded: rustc_hash::FxHashSet<Name>,
@@ -856,8 +796,6 @@ pub struct Elab<C: Core> {
     pub(crate) refused_consts: Vec<Name>,
     /// Realization marks changed since the declaration began, for restoring failed branches.
     pub(in crate::elab) realized_undo: Vec<RealizationUndo>,
-    /// What each realization key made: `realizeConst`'s memoized result.
-    pub(in crate::elab) realized_by: PersistentMap<Name, Realization>,
     /// Atomic kernel-check groups of outermost `realizeConst` calls (each group includes all nested realizations).
     /// A kernel refusal of any constant in a group keeps the entire group out of the kernel environment and reports
     /// only the first refusal, matching Lean 4.37's `Environment.realizeConst`.
@@ -874,26 +812,7 @@ pub struct Elab<C: Core> {
     /// Where the module's published constants stood when the proof of each theorem being elaborated on a branch of its
     /// own (`elabAsync`) began.
     pub(in crate::elab) proof_branch_starts: rustc_hash::FxHashMap<Name, usize>,
-    /// The constants each theorem elaborated on a branch of its own added there, in the order the module has them,
-    /// itself among them: the theorem's nested constants in Lean's `Environment.asyncConstsMap`.
-    pub proof_branches: PersistentMap<Name, std::rc::Rc<[Name]>>,
-    /// The constants of `realized_by`: the module's, whichever Lean environment branch realized them, as Lean
-    /// memoizes a realization for every branch.
-    pub(in crate::elab) realized_consts: PersistentSet<Name>,
-    /// The module's constants with a realization context (`enableRealizationsForConst`), from where Lean's elaborators
-    /// and Lean code give them one, each with its place in the order they got one: only these, and imported constants,
-    /// have constants realized for them.
-    pub(in crate::elab) realizations_enabled: PersistentMap<Name, usize>,
-    pub(in crate::elab) realization_env_len: PersistentMap<Name, usize>,
     pub(in crate::elab) realizing_env_len: Vec<usize>,
-    /// The module's entries of the realizations its environment does not hold: made on a branch Lean code left, they
-    /// stay memoized and return to the module when a request replays them into its environment.
-    pub(in crate::elab) held_realizations: rustc_hash::FxHashMap<Name, HeldRealization>,
-    /// The constant each realized constant was realized for (`realizeConst`'s `forConst`), and the realized constants
-    /// of each: a realization lives in the context of its constant, and leaves with it.
-    pub(in crate::elab) realized_for: rustc_hash::FxHashMap<Name, Vec<(Option<usize>, RealizationOwner)>>,
-    pub(in crate::elab) realization_owners_generation: u64,
-    pub(in crate::elab) realizations_of: rustc_hash::FxHashMap<Name, Vec<Name>>,
     /// The constants of the realizations asked for since a Lean caller asked, made now or found made: Lean's
     /// `realizeConst` replays a memoized realization into the caller's environment.
     pub(in crate::elab) replayed: Vec<Name>,
@@ -901,10 +820,6 @@ pub struct Elab<C: Core> {
     pub async_branch: bool,
     /// An asynchronous theorem proof exports reserved realizations through their original constant info.
     pub async_proof: bool,
-    /// The `extraModUses` entries only asynchronous proofs recorded, with the declarations whose proofs did: the
-    /// extension's local state of the main branch, and of every other proof branch, does not have them, though the
-    /// module exports them (`asyncMode := .sync`).
-    pub(in crate::elab) proof_mod_uses: rustc_hash::FxHashMap<(Name, bool, bool), smallvec::SmallVec<[Name; 1]>>,
     /// The command's heartbeat budget's start while an asynchronous proof runs on a budget of its own, which the command
     /// does not count, as the proof's task counts its heartbeats on its own thread (`wrapAsyncAsSnapshot`).
     pub(crate) command_heartbeats: Option<u64>,
@@ -942,8 +857,6 @@ pub struct Elab<C: Core> {
     /// Set by `elab_patterns` when a pattern's type mismatch can be repaired by matching on an index of its
     /// discriminant's type (Lean's `PatternElabException`): the pattern's position and the path to the index.
     pub(in crate::elab) pattern_refinement: Option<(usize, Vec<usize>)>,
-    /// The instances of the run with `@[method_specs]`.
-    pub(in crate::elab) method_specs: rustc_hash::FxHashMap<Name, method_specs::MethodSpecsAttr>,
 }
 
 
@@ -1133,21 +1046,15 @@ impl<C: Core> Elab<C> {
             traces: Default::default(),
             trace_floor: 0,
             module_messages: Default::default(),
-            decl_refs: Default::default(),
+            command: CommandState::default(),
             decl_kernel: Default::default(),
             decl_kernel_seq: 0,
-            suppressed_decls: Default::default(),
             k,
-            scope: Scope::default(),
             project_options: Vec::new(),
             command_pos: 0,
-            top_level_commands: 0,
             end_of_input: false,
-            scopes: Vec::new(),
             next_scope_id: 1,
-            scope_generation: 0,
             parser_scopes: 0,
-            file_namespaces: PersistentSet::default(),
             new_namespaces: Vec::new(),
             new_entries: Default::default(),
             in_file: false,
@@ -1157,7 +1064,6 @@ impl<C: Core> Elab<C> {
             command_aux_name_idx: 1,
             effects: command::CommandEffects::default(),
             module_records: Vec::new(),
-            dropped_realized: Default::default(),
             command_scope: hygiene::FRONTEND_SCOPE,
             deriving_quot_scope: None,
             parser_view: None,
@@ -1169,7 +1075,6 @@ impl<C: Core> Elab<C> {
             section_fvars: Vec::new(),
             decl_doc_lctx: None,
             let_recs_to_lift: Vec::new(),
-            height_overrides: rustc_hash::FxHashMap::default(),
             target_height: None,
             pending: Pending::new(),
             level_errors: Default::default(),
@@ -1216,11 +1121,8 @@ impl<C: Core> Elab<C> {
             decl_quotation: None,
             quotation_scopes: 0,
             class_def_checks: Vec::new(),
-            declaration_options: Default::default(),
             inline_marks: Vec::new(),
-            extern_decls: Default::default(),
             implemented_by: Vec::new(),
-            marked_meta: Default::default(),
             builtin_simprocs: Default::default(),
             extra_mod_uses_of: Default::default(),
             lean_handlers: Default::default(),
@@ -1228,15 +1130,9 @@ impl<C: Core> Elab<C> {
             macro_candidates_of: Default::default(),
             aux_restore: Vec::new(),
             module_matchers: ModuleList::new(&module_marks, ListKind::Matchers),
-            eqn_thm_owner: Default::default(),
-            module_macros: LocalEntries::default(),
-            macro_seq: 0,
             module_aux_lemmas: ModuleList::new(&module_marks, ListKind::Lemmas),
             module_marks,
-            rec_eqn_infos: Default::default(),
-            pf_eqn_infos: Default::default(),
             app_builder_fresh: 0,
-            fun_ind_infos: Default::default(),
             decl_name: Name::ANON,
             aux_name_base: Name::ANON,
             aux_name_idx: 1,
@@ -1244,43 +1140,26 @@ impl<C: Core> Elab<C> {
             decl_attrs: false,
             decl_attr_lists: Default::default(),
             branch_decls: Default::default(),
-            async_realized: Default::default(),
-            async_log: Vec::new(),
-            async_linted: 0,
+            unlinted_realizations: Default::default(),
             linter_realized: Default::default(),
-            equation_views: Default::default(),
-            branch_only_realized: Default::default(),
-            private_realizations: Default::default(),
-            unsafe_cliques: Default::default(),
             branch_realized: Default::default(),
             in_imported_realization: false,
             realization_local_consts: Default::default(),
             realization_matcher_skip: (0, 0),
             realization_aux_lemma_skip: (0, 0),
-            realization_snap: rustc_hash::FxHashMap::default(),
             superseded: Default::default(),
             abandoned_theorem: None,
             refused_consts: Vec::new(),
             realized_undo: Vec::new(),
-            realized_by: Default::default(),
             realized_kernel_groups: Vec::new(),
             realized_kernel_group_of: Default::default(),
             realizing: Vec::new(),
             read_selected: false,
             proof_branch_starts: Default::default(),
-            proof_branches: Default::default(),
-            realized_consts: Default::default(),
-            realizations_enabled: Default::default(),
-            realization_env_len: Default::default(),
             realizing_env_len: Default::default(),
-            held_realizations: Default::default(),
-            realized_for: Default::default(),
-            realization_owners_generation: 0,
-            realizations_of: Default::default(),
             replayed: Vec::new(),
             async_branch: false,
             async_proof: false,
-            proof_mod_uses: Default::default(),
             command_heartbeats: None,
             arith_atom_zeta: None,
             in_example: false,
@@ -1295,7 +1174,6 @@ impl<C: Core> Elab<C> {
             suppress_elab_errors: false,
             incremental_by: None,
             tac_incremental: false,
-            method_specs: Default::default(),
             pattern_refinement: None,
             simp_unify_failed: Default::default(),
             simp_red: 0,
@@ -1465,7 +1343,7 @@ impl<C: Core> Elab<C> {
         }
         // A file's declaration elaborates with its scope's options.
         if self.in_file {
-            for (k, v) in self.scope.options.iter() {
+            for (k, v) in self.command.scope.options.iter() {
                 self.m.opts_mut().set(k, v);
             }
         }
@@ -2545,8 +2423,8 @@ impl<C: Core> Elab<C> {
     fn save_term_context(&self) -> SavedTermContext {
         SavedTermContext {
             err_to_sorry: self.err_to_sorry,
-            opens: self.scope.opens.clone(),
-            scope_options: self.scope.options.clone(),
+            opens: self.command.scope.opens.clone(),
+            scope_options: self.command.scope.options.clone(),
             inherited_options: lean_meta::SavedOptions::capture(),
             reader: self.term_reader.clone(),
             options: *self.m.opts(),
@@ -2561,8 +2439,8 @@ impl<C: Core> Elab<C> {
         let outer = self.m.lctx();
         let lctx = self.m.mdecl(id).lctx;
         self.m.set_lctx(lctx);
-        let opens = std::mem::replace(&mut self.scope.opens, context.opens.clone());
-        let scope_options = std::mem::replace(&mut self.scope.options, context.scope_options.clone());
+        let opens = std::mem::replace(&mut self.command.scope.opens, context.opens.clone());
+        let scope_options = std::mem::replace(&mut self.command.scope.options, context.scope_options.clone());
         let options = std::mem::replace(self.m.opts_mut(), context.options);
         let levels = std::mem::replace(&mut self.level_names, context.level_names.clone());
         let decl = std::mem::replace(&mut self.decl_name, context.decl_name);
@@ -2576,8 +2454,8 @@ impl<C: Core> Elab<C> {
         self.decl_name = decl;
         self.level_names = levels;
         *self.m.opts_mut() = options;
-        self.scope.options = scope_options;
-        self.scope.opens = opens;
+        self.command.scope.options = scope_options;
+        self.command.scope.opens = opens;
         self.m.set_lctx(outer);
         r
     }
@@ -3429,6 +3307,8 @@ pub(in crate::elab) struct RealizationUndo {
 pub(in crate::elab) struct Realization {
     pub(in crate::elab) consts: std::rc::Rc<[Name]>,
     records: std::rc::Rc<[RealizationRecord]>,
+    /// Lean's realization result includes the snapshot task replayed with its constants.
+    snapshot: Option<lean_rt::obj::Obj>,
 }
 
 /// Atomic kernel-check group of an outermost `realizeConst` call (including all nested realizations).
@@ -3502,7 +3382,7 @@ impl<C: Core> Elab<C> {
 
     /// The realization keyed on `key` made what the module's lists gained since `start`, with the constants of the
     /// memoized realizations its nested requests found: memoized for every later request, whichever branch makes it.
-    pub(in crate::elab) fn memoize_realization(&mut self, key: Name, start: RealizationStart) {
+    pub(in crate::elab) fn memoize_realization(&mut self, key: Name, start: RealizationStart, snapshot: Option<lean_rt::obj::Obj>) {
         let mut seen = rustc_hash::FxHashSet::default();
         let consts: std::rc::Rc<[Name]> = self.replayed.get(start.replayed..).unwrap_or_default().iter().copied()
             .chain(self.effects.consts.get(start.consts..).unwrap_or_default().iter().map(|c| c.name))
@@ -3513,8 +3393,8 @@ impl<C: Core> Elab<C> {
             .map(RealizationRecord::Installed)
             .chain(self.new_entries.visible_since(start.pending).cloned().map(RealizationRecord::Pending))
             .collect();
-        self.realized_consts.extend(consts.iter().copied());
-        self.realized_by.insert(key, Realization { consts, records });
+        self.command.realized_consts.extend(consts.iter().copied());
+        self.command.realized_by.insert(key, Realization { consts, records, snapshot });
     }
 
     /// The realizations among the module's constants that the environment Lean code goes on with left (`held`): their
@@ -3539,14 +3419,14 @@ impl<C: Core> Elab<C> {
         }
         self.unregister_name_prefixes(n);
         if !(held.consts.is_empty() && held.aux_decls.is_empty() && held.aux_lemmas.is_empty() && held.matchers.is_empty()) {
-            self.held_realizations.insert(n, held);
+            self.command.held_realizations.insert(n, held);
         }
     }
 
     /// A request found the memoized realization keyed on `key`: its constants are replayed into the Lean caller's
     /// environment, and an enclosing realization's.
     pub(in crate::elab) fn note_replay(&mut self, key: Name) {
-        if let Some(r) = self.realized_by.get(&key) {
+        if let Some(r) = self.command.realized_by.get(&key) {
             self.replayed.extend(r.consts.iter().copied());
         }
     }
@@ -3556,20 +3436,20 @@ impl<C: Core> Elab<C> {
         if n == owner { return; }
         let owner = RealizationOwner { name: owner, installation: self.m.engine().branch_installation(owner) };
         let installation = self.m.env().index_of(n).filter(|_| !self.m.branch_hides(n));
-        let owners = self.realized_for.entry(n).or_default();
+        let owners = self.command.realized_for.entry(n).or_default();
         if let Some((_, previous)) = owners.iter_mut().find(|entry| entry.0 == installation) {
             if previous.name != owner.name || *previous == owner { return; }
             *previous = owner;
         } else {
             owners.push((installation, owner));
-            let owned = self.realizations_of.entry(owner.name).or_default();
+            let owned = self.command.realizations_of.entry(owner.name).or_default();
             if !owned.contains(&n) { owned.push(n); }
         }
-        self.realization_owners_generation += 1;
+        self.command.realization_owners_generation += 1;
     }
 
     fn realization_owner(&self, n: Name, installation: Option<usize>) -> Option<RealizationOwner> {
-        let owners = self.realized_for.get(&n)?;
+        let owners = self.command.realized_for.get(&n)?;
         owners.iter().find(|&&(at, _)| at == installation)
             .or_else(|| owners.iter().find(|&&(at, _)| at.is_none())).map(|&(_, owner)| owner)
     }
@@ -3579,7 +3459,7 @@ impl<C: Core> Elab<C> {
         let mut out: Vec<Name> = Vec::new();
         let mut todo: Vec<Name> = gone.to_vec();
         while let Some(o) = todo.pop() {
-            for &r in self.realizations_of.get(&o).map(|v| v.as_slice()).unwrap_or_default() {
+            for &r in self.command.realizations_of.get(&o).map(|v| v.as_slice()).unwrap_or_default() {
                 if !gone.contains(&r) && !out.contains(&r) {
                     out.push(r);
                     todo.push(r);
@@ -3592,34 +3472,34 @@ impl<C: Core> Elab<C> {
     /// Realized constants `left` are no realizations of the module any more: a request realizes them again.
     pub(in crate::elab) fn forget_realizations(&mut self, left: &[Name]) {
         for n in left {
-            self.realized_consts.remove(n);
+            self.command.realized_consts.remove(n);
             self.branch_realized.remove(n);
-            self.async_realized.remove(n);
-            self.held_realizations.remove(n);
-            self.realized_by.remove(n);
-            if let Some(owners) = self.realized_for.remove(n) {
-                self.realization_owners_generation += 1;
+            self.command.async_realized.remove(n);
+            self.command.held_realizations.remove(n);
+            self.command.realized_by.remove(n);
+            if let Some(owners) = self.command.realized_for.remove(n) {
+                self.command.realization_owners_generation += 1;
                 for (_, owner) in owners {
-                    if let Some(v) = self.realizations_of.get_mut(&owner.name) {
+                    if let Some(v) = self.command.realizations_of.get_mut(&owner.name) {
                         v.retain(|x| x != n);
                     }
                 }
             }
         }
-        self.realized_by.retain(|_, r| !r.consts.iter().any(|m| left.contains(m)));
+        self.command.realized_by.retain(|_, r| !r.consts.iter().any(|m| left.contains(m)));
     }
 
     /// The constants of the memoized realization that made `n`: the one keyed on `n`, or one that made it nested. None
     /// once a restore of the native environment took `n` back (`dropped_realized`): the next request realizes it again.
     pub(in crate::elab) fn realization_of(&self, n: Name) -> Option<std::rc::Rc<[Name]>> {
-        if !self.realized_consts.contains(&n) || self.dropped_realized.contains(&n) || self.m.find(n).is_none() { return None; }
-        if let Some(r) = self.realized_by.get(&n) && r.consts.contains(&n) { return Some(r.consts.clone()); }
-        self.realized_by.values().find(|r| r.consts.contains(&n)).map(|r| r.consts.clone())
+        if !self.command.realized_consts.contains(&n) || self.command.dropped_realized.contains(&n) || self.m.find(n).is_none() { return None; }
+        if let Some(r) = self.command.realized_by.get(&n) && r.consts.contains(&n) { return Some(r.consts.clone()); }
+        self.command.realized_by.values().find(|r| r.consts.contains(&n)).map(|r| r.consts.clone())
     }
 
     /// Replay the records of the memo keyed on `n` in the caller's layer, including entries awaiting publication.
     pub(in crate::elab) fn replay_realization_records(&mut self, n: Name) {
-        let Some(realization) = self.realized_by.get(&n) else { return };
+        let Some(realization) = self.command.realized_by.get(&n) else { return };
         for entry in realization.records.clone().iter() {
             let (RealizationRecord::Installed(r) | RealizationRecord::Pending(r)) = entry;
             if self.effects.entries.contains(r) || self.new_entries.contains(r) {
@@ -3632,7 +3512,7 @@ impl<C: Core> Elab<C> {
     /// Copy the records of the memo keyed on `n` into the current layer, for an environment that sees none of the
     /// layers holding them (`Environment.replayConsts` onto an environment the realization's branch is not on).
     pub(in crate::elab) fn copy_realization_records(&mut self, n: Name) {
-        let Some(realization) = self.realized_by.get(&n) else { return };
+        let Some(realization) = self.command.realized_by.get(&n) else { return };
         for entry in realization.records.clone().iter() {
             self.install_realization_record(entry);
         }
@@ -3650,7 +3530,7 @@ impl<C: Core> Elab<C> {
 
     /// Restore a held realization's records in the native request's environment layer.
     pub(in crate::elab) fn restore_held_realization(&mut self, n: Name) {
-        let held = self.held_realizations.contains_key(&n);
+        let held = self.command.held_realizations.contains_key(&n);
         self.restore_realization(n);
         if held {
             self.replay_realization_records(n);
@@ -3661,15 +3541,15 @@ impl<C: Core> Elab<C> {
     /// exports them or leaves the environment again.
     pub(in crate::elab) fn restore_realization(&mut self, n: Name) {
         // One an earlier declaration's asynchronous proof made is this branch's now.
-        if self.async_realized.contains(&n) && !self.branch_realized.contains(&n) {
+        if self.command.async_realized.contains(&n) && !self.branch_realized.contains(&n) {
             self.note_realized(n);
         }
-        let Some(held) = self.held_realizations.get(&n).cloned() else { return };
+        let Some(held) = self.command.held_realizations.get(&n).cloned() else { return };
         if !self.effects.consts.iter().any(|c| c.name == n) {
             // An earlier discarded command cannot put the realization on the main branch. If the first kept
             // request is in a proof, a reserved name reaches the public view through `allRealizations`.
             if self.async_proof
-                && !self.async_realized.contains(&n)
+                && !self.command.async_realized.contains(&n)
                 && let Some(c) = held.consts.first()
                 && let Some(owner) = self.realization_owner(n, self.m.env().index_of(n))
                 && self.reserved_name(n).is_some()
@@ -3701,7 +3581,7 @@ impl<C: Core> Elab<C> {
     /// `f` with the simp sets' scope here: the namespaces whose scoped entries are active and the module being
     /// elaborated.
     pub(crate) fn with_simp_scope<T>(&self, f: impl FnOnce(&crate::info::SimpScope) -> T) -> T {
-        let active = |ns: Name| self.scope.active.contains(&ns);
+        let active = |ns: Name| self.command.scope.active.contains(&ns);
         f(&crate::info::SimpScope { active: &active, current: self.m.current_module() })
     }
 }

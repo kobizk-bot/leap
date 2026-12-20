@@ -884,8 +884,9 @@ impl Core for Meta {
             let partial_axioms = crate::build::artifacts::module_partial_axioms(&sources.partial_axioms, modules, module.index);
             (crate::kernel::worker::NativeModule { partial_axioms, ..module.clone() }, at.clone())
         }).collect();
+        let (expose_all, expose_private_of) = modules.body_visibility(r);
         self.root_kernels.add_root(r, crate::meta::realize::Root {
-            name: self.st.names.display(root), imports, partial_axioms, sections, own_from: self.env.len(),
+            name: self.st.names.display(root), imports, partial_axioms, expose_all, expose_private_of, sections, own_from: self.env.len(),
         });
         Ok(ImportRoot { environment: self.import_root_environment(root), view, order })
     }

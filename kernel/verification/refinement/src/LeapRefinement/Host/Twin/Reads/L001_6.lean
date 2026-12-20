@@ -3,7 +3,8 @@ module
 
 public import LeapRefinement.Host.Twin.Bodies.L001_6
 public import LeapRefinement.Host.ReadsWithin
-public import LeapRefinement.Host.Twin.Reads.L000_10
+public import LeapRefinement.Host.Twin.Reads.L000_1
+public import LeapRefinement.Host.Twin.Reads.L000_7
 public import LeapRefinement.Host.Twin.Reads.L000_8
 public import LeapRefinement.Host.Twin.Reads.L000_9
 import all Aeneas.Std.Alloc.Vec.IntoIter
@@ -11,6 +12,8 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_6 Kernel.parse.views.has_copy_component_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_6 Kernel.quotient.prerequisite_of
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_6 Kernel.scope_backend.Storage.Insts.Leap_kernelScope_storeStore.bound
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_6 Kernel.scope_backend.Storage.fingerprint_packed
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_6 Kernel.scope_backend.Storage.flush_free_tail
@@ -21,6 +24,4 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_6 Kernel.scope_backen
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_6 Kernel.scope_backend.Storage.level_args_at
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_6 Kernel.scope_backend.Storage.mask_at
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_6 Kernel.scope_backend.Storage.nodes_equal
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_6 Kernel.scope_backend.Storage.same_packed
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_6 Kernel.scope_backend.Storage.unpack_uncached
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L001_6

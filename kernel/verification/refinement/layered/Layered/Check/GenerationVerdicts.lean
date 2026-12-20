@@ -476,6 +476,7 @@ derive_verdicts_frame Kernel.nbe.Engine.neutral_apply_head
 derive_verdicts_frame Kernel.nbe.Engine.neutral_apply_slice_inner
 derive_verdicts_frame Kernel.nbe.Engine.neutral_apply_slice_scratch
 derive_verdicts_frame Kernel.nbe.Engine.neutral_apply_slice
+derive_verdicts_frame Kernel.nbe.Engine.apply_stuck
 derive_verdicts_frame Kernel.nbe.Engine.apply_many_loop0_loop0
 derive_verdicts_frame Kernel.nbe.diagnostic.Engine.diagnostic'
 derive_verdicts_frame Kernel.nbe.Engine.fail_lookup
@@ -547,6 +548,9 @@ derive_verdicts_frame Kernel.nbe.Engine.nat_predecessor
 derive_verdicts_frame Kernel.nbe.Engine.levels_eq_loop
 derive_verdicts_frame Kernel.nbe.Engine.levels_eq
 derive_verdicts_frame Kernel.nbe.Engine.same_head
+derive_verdicts_frame Kernel.nbe.Engine.check_proj_opaque
+derive_verdicts_frame Kernel.nbe.Engine.same_opaque_atom_loop
+derive_verdicts_frame Kernel.nbe.Engine.same_opaque_atom
 derive_verdicts_frame Kernel.nbe.Engine.neutral_apply
 derive_verdicts_frame Kernel.nbe.Engine.nat_constructor
 derive_verdicts_frame Kernel.nbe.Engine.value_type_expected
@@ -752,6 +756,198 @@ derive_verdicts_frame Kernel.nbe.Engine.level_of_sort
 derive_verdicts_frame Kernel.nbe.Engine.infer_term
 derive_verdicts_frame Kernel.nbe.Engine.type_expected
 derive_verdicts_frame Kernel.nbe.Engine.push_local
+helper_verdict_frame_type Kernel.nbe.Engine.conv_entry_loop
+derive_evaluator_verdict_frame Kernel.nbe.Engine.step
+derive_evaluator_verdict_frame Kernel.nbe.Engine.static_proof
+derive_evaluator_verdict_frame Kernel.nbe.Engine.infer_for_conv
+
+theorem _root_.Kernel.nbe.Engine.conv_entry_loop.verdicts_kept :
+    Kernel.nbe.Engine.conv_entry_loop.VerdictsFrame := by
+  unfold Kernel.nbe.Engine.conv_entry_loop.VerdictsFrame
+  partial_induct Kernel.nbe.Engine.conv_entry_loop
+  intro loop ih self x y e ctx out call
+  obtain ⟨b, -, call⟩ := bind_eq_ok call
+  cases b with
+  | true => cases Result.ok_injective call; exact ⟨trivial, rfl⟩
+  | false =>
+    obtain ⟨⟨rSc, e1⟩, hsc, call⟩ := bind_eq_ok call
+    have he1 := (Kernel.nbe.Engine.same_closure.verdicts_kept self x y (rSc, e1) hsc).2
+    cases rSc with
+    | Err f => cases Result.ok_injective call; exact ⟨trivial, he1⟩
+    | Ok bSc =>
+      cases bSc with
+      | true => cases Result.ok_injective call; exact ⟨trivial, he1⟩
+      | false =>
+        obtain ⟨_, -, call⟩ := bind_eq_ok call
+        obtain ⟨_, -, call⟩ := bind_eq_ok call
+        obtain ⟨b1, -, call⟩ := bind_eq_ok call
+        obtain ⟨s, hs, call⟩ := bind_eq_ok call
+        have hsV :
+            (∀ e2, s = .inl e2 → verdictFields e2.s = verdictFields self.s) ∧
+            (∀ e2 x2 y2 e' c', s = .inr (.inl (e2, x2, y2, e', c')) → verdictFields e2.s = verdictFields self.s) ∧
+            (∀ r' e2, s = .inr (.inr (r', e2)) → verdictFields e2.s = verdictFields self.s) := by
+          clear call
+          cases b1 with
+          | false =>
+            cases Result.ok_injective hs
+            refine ⟨?_, ?_, ?_⟩
+            · intro _ hc; cases hc; exact he1
+            · intro _ _ _ _ _ hc; cases hc
+            · intro _ _ hc; cases hc
+          | true =>
+            obtain ⟨_, -, hs⟩ := bind_eq_ok hs
+            obtain ⟨b2, -, hs⟩ := bind_eq_ok hs
+            cases b2 with
+            | false =>
+              cases Result.ok_injective hs
+              refine ⟨?_, ?_, ?_⟩
+              · intro _ hc; cases hc; exact he1
+              · intro _ _ _ _ _ hc; cases hc
+              · intro _ _ hc; cases hc
+            | true =>
+              obtain ⟨⟨r1, e2⟩, hst, hs⟩ := bind_eq_ok hs
+              have he2 := (Kernel.nbe.Engine.step.verdicts_kept e1 x false (r1, e2) hst).2.trans he1
+              cases r1 with
+              | Err f =>
+                cases Result.ok_injective hs
+                refine ⟨?_, ?_, ?_⟩
+                · intro _ hc; cases hc
+                · intro _ _ _ _ _ hc; cases hc
+                · intro _ _ hc; cases hc; exact he2
+              | Ok opt =>
+                cases opt with
+                | none =>
+                  cases Result.ok_injective hs
+                  refine ⟨?_, ?_, ?_⟩
+                  · intro _ hc; cases hc; exact he2
+                  · intro _ _ _ _ _ hc; cases hc
+                  · intro _ _ hc; cases hc
+                | some x2 =>
+                  cases Result.ok_injective hs
+                  refine ⟨?_, ?_, ?_⟩
+                  · intro _ hc; cases hc
+                  · intro _ _ _ _ _ hc; cases hc; exact he2
+                  · intro _ _ hc; cases hc
+        cases s with
+        | inr s1 =>
+          cases s1 with
+          | inr p =>
+            rcases p with ⟨r', e2⟩
+            cases Result.ok_injective call
+            exact ⟨trivial, hsV.2.2 r' e2 rfl⟩
+          | inl t =>
+            rcases t with ⟨e2, x2, y2, e', c'⟩
+            exact ⟨trivial, (ih e2 x2 y2 e' c' out call).2.trans (hsV.2.1 e2 x2 y2 e' c' rfl)⟩
+        | inl e2 =>
+          have he2 := hsV.1 e2 rfl
+          obtain ⟨_, -, call⟩ := bind_eq_ok call
+          obtain ⟨_, -, call⟩ := bind_eq_ok call
+          obtain ⟨b2, -, call⟩ := bind_eq_ok call
+          obtain ⟨s1, hs1, call⟩ := bind_eq_ok call
+          have hs1V :
+              (∀ e3, s1 = .inl e3 → verdictFields e3.s = verdictFields self.s) ∧
+              (∀ e3 x3 y3 e' c', s1 = .inr (.inl (e3, x3, y3, e', c')) → verdictFields e3.s = verdictFields self.s) ∧
+              (∀ r' e3, s1 = .inr (.inr (r', e3)) → verdictFields e3.s = verdictFields self.s) := by
+            clear call
+            cases b2 with
+            | false =>
+              cases Result.ok_injective hs1
+              refine ⟨?_, ?_, ?_⟩
+              · intro _ hc; cases hc; exact he2
+              · intro _ _ _ _ _ hc; cases hc
+              · intro _ _ hc; cases hc
+            | true =>
+              obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+              obtain ⟨b3, -, hs1⟩ := bind_eq_ok hs1
+              cases b3 with
+              | false =>
+                cases Result.ok_injective hs1
+                refine ⟨?_, ?_, ?_⟩
+                · intro _ hc; cases hc; exact he2
+                · intro _ _ _ _ _ hc; cases hc
+                · intro _ _ hc; cases hc
+              | true =>
+                obtain ⟨⟨r1, e3⟩, hst, hs1⟩ := bind_eq_ok hs1
+                have he3 := (Kernel.nbe.Engine.step.verdicts_kept e2 y false (r1, e3) hst).2.trans he2
+                cases r1 with
+                | Err f =>
+                  cases Result.ok_injective hs1
+                  refine ⟨?_, ?_, ?_⟩
+                  · intro _ hc; cases hc
+                  · intro _ _ _ _ _ hc; cases hc
+                  · intro _ _ hc; cases hc; exact he3
+                | Ok opt =>
+                  cases opt with
+                  | none =>
+                    cases Result.ok_injective hs1
+                    refine ⟨?_, ?_, ?_⟩
+                    · intro _ hc; cases hc; exact he3
+                    · intro _ _ _ _ _ hc; cases hc
+                    · intro _ _ hc; cases hc
+                  | some y3 =>
+                    cases Result.ok_injective hs1
+                    refine ⟨?_, ?_, ?_⟩
+                    · intro _ hc; cases hc
+                    · intro _ _ _ _ _ hc; cases hc; exact he3
+                    · intro _ _ hc; cases hc
+          cases s1 with
+          | inr s2 =>
+            cases s2 with
+            | inr p =>
+              rcases p with ⟨r', e3⟩
+              cases Result.ok_injective call
+              exact ⟨trivial, hs1V.2.2 r' e3 rfl⟩
+            | inl t =>
+              rcases t with ⟨e3, x3, y3, e', c'⟩
+              exact ⟨trivial, (ih e3 x3 y3 e' c' out call).2.trans (hs1V.2.1 e3 x3 y3 e' c' rfl)⟩
+          | inl e3 =>
+            have he3 := hs1V.1 e3 rfl
+            obtain ⟨⟨b3, e4⟩, hsoa, call⟩ := bind_eq_ok call
+            have he4 := (Kernel.nbe.Engine.same_opaque_atom.verdicts_kept e3 x y (b3, e4) hsoa).2.trans he3
+            cases b3 with
+            | true => exact ⟨trivial, (Kernel.nbe.Engine.conv.verdicts_kept e4 x y out call).2.trans he4⟩
+            | false =>
+              obtain ⟨⟨r1, e5⟩, hc1, call⟩ := bind_eq_ok call
+              have he5 := (Kernel.nbe.Engine.check_proj_opaque.verdicts_kept e4 x (r1, e5) hc1).2.trans he4
+              cases r1 with
+              | Err f => cases Result.ok_injective call; exact ⟨trivial, he5⟩
+              | Ok _ =>
+                obtain ⟨⟨r2, e6⟩, hc2, call⟩ := bind_eq_ok call
+                have he6 := (Kernel.nbe.Engine.check_proj_opaque.verdicts_kept e5 y (r2, e6) hc2).2.trans he5
+                cases r2 with
+                | Err f => cases Result.ok_injective call; exact ⟨trivial, he6⟩
+                | Ok _ =>
+                  obtain ⟨_, -, call⟩ := bind_eq_ok call
+                  obtain ⟨_, -, call⟩ := bind_eq_ok call
+                  obtain ⟨_, -, call⟩ := bind_eq_ok call
+                  obtain ⟨_, -, call⟩ := bind_eq_ok call
+                  obtain ⟨_, -, call⟩ := bind_eq_ok call
+                  obtain ⟨_, -, call⟩ := bind_eq_ok call
+                  obtain ⟨_, -, call⟩ := bind_eq_ok call
+                  obtain ⟨cheap, -, call⟩ := bind_eq_ok call
+                  cases cheap with
+                  | true => exact ⟨trivial, (Kernel.nbe.Engine.conv.verdicts_kept e6 x y out call).2.trans he6⟩
+                  | false =>
+                    obtain ⟨_, -, call⟩ := bind_eq_ok call
+                    obtain ⟨b5, -, call⟩ := bind_eq_ok call
+                    cases b5 with
+                    | true => exact ⟨trivial, (Kernel.nbe.Engine.conv.verdicts_kept e6 x y out call).2.trans he6⟩
+                    | false =>
+                      obtain ⟨⟨r3, e7⟩, hsp, call⟩ := bind_eq_ok call
+                      have he7 := (Kernel.nbe.Engine.static_proof.verdicts_kept e6 x (r3, e7) hsp).2.trans he6
+                      cases r3 with
+                      | Err f => cases Result.ok_injective call; exact ⟨trivial, he7⟩
+                      | Ok _ =>
+                        obtain ⟨b6, -, call⟩ := bind_eq_ok call
+                        cases b6 with
+                        | false => exact ⟨trivial, (Kernel.nbe.Engine.conv.verdicts_kept e7 x y out call).2.trans he7⟩
+                        | true =>
+                          obtain ⟨⟨r4, e8⟩, hifc, call⟩ := bind_eq_ok call
+                          have he8 := (Kernel.nbe.Engine.infer_for_conv.verdicts_kept e7 x (r4, e8) hifc).2.trans he7
+                          cases r4 with
+                          | Err f => cases Result.ok_injective call; exact ⟨trivial, he8⟩
+                          | Ok _ => exact ⟨trivial, (Kernel.nbe.Engine.conv.verdicts_kept e8 x y out call).2.trans he8⟩
+derive_verdicts_frame Kernel.nbe.Engine.conv_entry
 derive_verdicts_frame Kernel.nbe.Engine.types_agree
 derive_verdicts_frame Kernel.nbe.Engine.eval_term
 derive_verdicts_frame Kernel.nbe.Engine.read_back

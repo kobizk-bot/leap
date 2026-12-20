@@ -113,6 +113,11 @@ def resolveHead (vs : alloc.vec.Vec U32) (iter : Cursor) (eh : nbe.region.EvacHe
       | .Pre x => ok x
       | .Plan j => alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.V) vs j
     ok (iter, .Proj n i x)
+  | .Stuck fn => do
+    let x ← match fn with
+      | .Pre x => ok x
+      | .Plan j => alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.V) vs j
+    ok (iter, .Stuck x)
 
 theorem resolve_head {eh head}
     (snap : Snapshot W Δ old start G frame)
@@ -147,5 +152,10 @@ theorem resolve_head {eh head}
     obtain ⟨_, read, call⟩ := bind_eq_ok call
     cases Result.ok_injective call
     exact ⟨rfl, .proj _ _ (state.resolveVal snap ref read), fun _ _ _ eq => nomatch eq⟩
+  | stuck ref =>
+    unfold resolveHead at call
+    obtain ⟨_, read, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    exact ⟨rfl, .stuck (state.resolveVal snap ref read), fun _ _ _ eq => nomatch eq⟩
 
 end Layered.Nbe.Physical.Region

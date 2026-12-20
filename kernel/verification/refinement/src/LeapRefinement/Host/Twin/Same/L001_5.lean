@@ -14,14 +14,14 @@ meta import LeapRefinement.Host.SameCores
 
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.parse.views.Input.artifact_imports
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.parse.views.Input.current_module_is
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.parse.views.Input.resolve_unexposed_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.parse.views.ModuleViews.add_module
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.parse.views.ModuleViews.opaque_mask_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.parse.views.ModuleViews.pop_ready_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.parse.views.ModuleViews.push_ready_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.parse.views.ModuleViews.restore_partial_definitions_loop
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.parse.views.ModuleViews.select_partial_axioms_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.parse.views.ModuleViews.select_partial_axioms_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.parse.views.ModuleViews.visible
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable.closure.Insts.CoreOpsFunctionFnOnceTupleShared0PairU32ArrayU832Bool.call_once
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.parse.views.bootstrap.Input.bootstrap_layout_writable.closure_1.Insts.CoreOpsFunctionFnOnceTuplePairUsizeShared0PairU32ArrayU832Bool.call_once
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.parse.views.has_copy_component_loop
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_5 Kernel.quotient.prerequisite_of
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L001_5

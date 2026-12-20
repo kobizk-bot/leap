@@ -345,6 +345,24 @@ theorem same_head_src {W G Δ} {en : nbe.Engine} {x y : nbe.V} {own : Option Inp
     nbe.Engine.same_head en x y = ok r :=
   nbe.Engine.same_head_src hinv.levels.mem hq h
 
+theorem check_proj_opaque_src {W G Δ} {en : nbe.Engine} {v : nbe.V} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : core.result.Result Unit nbe.Fail × nbe.Engine}
+    (hinv : Inv W G Δ en)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.check_proj_opaque en v).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.check_proj_opaque en v).entry q = ok (r, rest)) :
+    nbe.Engine.check_proj_opaque en v = ok r :=
+  nbe.Engine.check_proj_opaque_src hinv.world.declsFlat hinv.world.namesWF hq h
+
+theorem same_opaque_atom_src {W G Δ} {en : nbe.Engine} {x y : nbe.V} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Bool × nbe.Engine}
+    (hinv : Inv W G Δ en)
+    (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.Engine.same_opaque_atom en x y).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.Engine.same_opaque_atom en x y).entry q = ok (r, rest)) :
+    nbe.Engine.same_opaque_atom en x y = ok r :=
+  nbe.Engine.same_opaque_atom_src hinv.levels.mem hq h
+
 theorem string_parts_src {W G Δ} {en : nbe.Engine} {own : Option InputId}
     {q rest : Cursor pureSignature}
     {r : core.result.Result (U32 × U32 × U32 × U32 × U32) nbe.Fail × nbe.Engine}

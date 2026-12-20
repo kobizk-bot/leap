@@ -928,6 +928,9 @@ theorem head_eq_spec {hx hy : nbe.Head} {b : Bool}
         subst heq0; subst heq1; subst heq2; rfl
       · cases Result.ok_injective h
     · cases Result.ok_injective h
+  · -- Stuck / Stuck
+    have heq0 := of_decide_eq_true (Result.ok_injective h)
+    subst heq0; rfl
   · -- Const / Const
     rename_i n1 l1 c1 n2 l2 c2 _
     split at h
@@ -1005,6 +1008,7 @@ theorem Inv.of_same_head {W G Δ} {en en' : nbe.Engine} {x y : nbe.V} {b : Bool}
             | rigid _ _ => exact ⟨rfl, rfl⟩
             | loc _ _ _ _ => exact ⟨rfl, rfl, rfl, rfl⟩
             | proj _ _ _ => exact ⟨rfl, rfl, rfl⟩
+            | stuck _ => exact rfl
             | const _ _ _ => cases hhX
         | nat ht _ | sort ht _ | str ht | lam ht _ | pi ht _ | lamType ht _ _ | unused ht => rw [hsy] at ht; cases ht
       | nat ht _ | sort ht _ | str ht | lam ht _ | pi ht _ | lamType ht _ _ | unused ht => rw [hsx] at ht; cases ht
@@ -2026,6 +2030,12 @@ theorem Inv.of_absent_arguments {W G Δ} {en en' : nbe.Engine} {n : U32} {mask :
     (hinv : Inv W G Δ en) (h : nbe.Engine.absent_arguments en n = ok (mask, en')) :
     en' = en ∧ ∀ i < 64, mask.val.testBit i = true → AbsentArg W n i := by
   unfold nbe.Engine.absent_arguments at h
+  obtain ⟨hidden, _, h⟩ := bind_eq_ok h
+  by_cases hide : hidden = true
+  · simp only [hide, ↓reduceIte] at h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨rfl, fun i _ htb => by simp at htb⟩
+  simp only [hide] at h
   obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
   simp only [hvw, bind_ok] at h
   obtain ⟨r, hr, h⟩ := bind_eq_ok h

@@ -178,10 +178,10 @@ private theorem validation_branch {α : Type} {p : Prop} [Decidable p] {l r : Re
   · exact .inl h
   · exact .inr h
 
-private theorem builtins_validate_quotient_terms {t out : term.Terms}
+private theorem builtins_validate_quotient_terms {t out : term.Terms} {ctx : synthetic.Context}
     {ev : env.Environment} {d : env.Decl} {kind : String} {res : DeclareVerdict}
     (kindEq : d.kind = .Quot kind)
-    (call : builtins.validate t ev synthetic.Context.LIVE d = .ok (res, out)) : out = t := by
+    (call : builtins.validate t ev ctx d = .ok (res, out)) : out = t := by
   unfold builtins.validate at call
   simp only [env.Environment.impl.names, lift, alloc.sync.Arc.as_ref, bind_ok] at call
   obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -742,6 +742,8 @@ finish_proof quotient_declare_twin_repM := by
     quotient_refused checkedTrace
   | inl input₇ =>
   cases passed₄ input₇ rfl
+  obtain ⟨live, liveAt, run⟩ := body_bind_lift_ok run
+  refine replay_source_accepting_bind liveAt ?_
   obtain ⟨⟨validated, t₇⟩, cursor, validateRun, run⟩ := body_bind_ok run
   have validateAt := builtins.validate_quot_src kindEq rep₅.packed.keys.keys.tables.1 legal₁₂ validateRun
   have legal₁₃ := quotientSourceRest legal₁₂ validateRun
@@ -4318,8 +4320,12 @@ private theorem quotient_type_root_inner_success {blake3 : List UInt8 → Model.
         have hEqKey : hEq = eqKey := DenotesName.inj checkedRep.packed.keys.keys
           (checkedRep.packed.envRows.names hEq dEq hdEq ▸ hdenEq.name) (hrEqName ▸ eqDenoted)
         subst hEq
-        have hnoAx : dEq.kind ≠ .Axiom := fun hk => by
-          have h := hdenEq.kind; rw [hk, hrEqKind] at h; cases h
+        have hnoAx : NotAxiomOrDefinition dEq.kind := by
+          constructor
+          · intro hk
+            have h := hdenEq.kind; rw [hk, hrEqKind] at h; cases h
+          · intro value hints hk
+            have h := hdenEq.kind; rw [hk, hrEqKind] at h; cases h
         have hnoOp : dEq.kind ≠ .Opaque := fun hk => by
           have h := hdenEq.kind; rw [hk, hrEqKind] at h; cases h
         have hcoEq : eqKey ≠ eqDisp → lookupModU32 checked.views.copy_of eqKey = .ok (some eqDisp) := by
@@ -6717,7 +6723,7 @@ private theorem registered_rootQuotEqTether
           k'.ownerOf fam = k'.view.map (·.module) →
           ∃ disp key dEq, DenotesName out disp `Eq ∧ DenotesName out key eqName ∧
             parse.views.Input.visible_constant out disp = .ok key ∧
-            rows' key = some dEq ∧ dEq.kind ≠ .Axiom ∧ dEq.kind ≠ .Opaque ∧
+            rows' key = some dEq ∧ NotAxiomOrDefinition dEq.kind ∧ dEq.kind ≠ .Opaque ∧
             out.views.visible key = .ok true ∧
             (key ≠ disp → lookupModU32 out.views.copy_of key = .ok (some disp)) := by
   intro entry k' hr fam eqName ⟨model, hmem, hnm, hkind⟩ hown

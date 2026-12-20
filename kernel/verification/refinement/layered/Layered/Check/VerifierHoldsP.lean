@@ -822,6 +822,15 @@ private noncomputable def quoteProjBody (en : nbe.Engine) (nm field : U32) (subj
           MBody.lift (let (i, t) := p; Result.ok (.inl ({ quoted.2 with t := t }, .Proj nm field subject, sp, i))))
       (fun err => MBody.lift (Result.ok (.inr (.Err err, quoted.2))))
 
+private noncomputable def quoteStuckBody (en : nbe.Engine) (f : nbe.V) (sp : U32) :
+    MBody pureSignature (Fin 4) QuoteIn QuoteResult QuoteHeadResult :=
+  (MBody.call 0 (en, f)).bind fun a_1 =>
+    MBody.lift
+      (let (r, tupled_args1) := a_1
+      match r with
+      | core.result.Result.Ok val => Result.ok (Sum.inl (tupled_args1, nbe.Head.Stuck f, sp, val))
+      | core.result.Result.Err _ => Result.ok (Sum.inr (r, tupled_args1)))
+
 private noncomputable def quoteConstBody (en : nbe.Engine) (v : nbe.V) (nm : U32) (args : nbe.List) (cls : nbe.Class) (sp : U32) :
     MBody pureSignature (Fin 4) QuoteIn QuoteResult QuoteHeadResult :=
   (MBody.lift en.view).bind fun view =>
@@ -840,6 +849,7 @@ private noncomputable def quoteHeadBody (en : nbe.Engine) (v : nbe.V) (head : nb
     (fun level ty => quoteVarBody en level ty sp)
     (fun id => quoteLocalBody en id sp)
     (fun nm field subject => quoteProjBody en nm field subject sp)
+    (fun f => quoteStuckBody en f sp)
     (fun nm args cls => quoteConstBody en v nm args cls sp)
 
 private def QuoteHeadPost (rows : U32 → Option env.Decl) (G : Ghost) (Δ : Ctx) (en : nbe.Engine)
@@ -971,6 +981,42 @@ private theorem workerQuote_proj {o : Option InputId} {rows : U32 → Option env
       obtain ⟨hX1, hT1⟩ := hp2.later hX hT
       exact lit_foundIn hfd hX (by exact hli1 W T F hX1 hT1 hW hL hP val rfl)
 
+private theorem workerQuote_stuck {o : Option InputId} {rows : U32 → Option env.Decl}
+    {calls : ∀ i, QuoteIn i → Core pureSignature (QuoteResult i)}
+    {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {sp : U32} {v f : nbe.V} {es : List CVal}
+    {ch : CHead} {s : QuoteHeadResult} {q mid : Cursor pureSignature}
+    (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
+    (hinv : Inv (worldIn false en) G Δ en) (ho : OuterOKIn false rows en)
+    (ih : ∀ i x q out rest, calls i x q = .ok (out, rest) → quoteMemberSpec o rows i x q out rest)
+    (hsv : (EngineRd en).slotVal v = some (.Neutral (.Stuck f) sp))
+    (hhr : Reads (EngineRd en) .head (.Stuck f) ch) (hspr : Reads (EngineRd en) .spine sp es)
+    (hbh : ch.Below en.d.val) (ha : (G.handles.val v).Allows Δ)
+    (hs : let body := quoteStuckBody en f sp; body.evalWith calls body.entry q = .ok (s, mid)) :
+    QuoteHeadPost rows G Δ en sp ch s := by
+  unfold QuoteHeadPost
+  dsimp only [quoteStuckBody] at hs
+  obtain ⟨⟨r1, en1⟩, after, hq, hs⟩ := bind_call_ok hs
+  obtain ⟨f0, rfl, hrf⟩ : ∃ f0, ch = .stuck f0 ∧ ReadsVal (EngineRd en) f f0 := by
+    cases hhr with
+    | stuck hrf => exact ⟨_, rfl, hrf⟩
+  have hbf : f0.Below en.d.val := by
+    cases hbh with
+    | stuck h0 => exact h0
+  have haf : (G.handles.val f).Allows Δ := by
+    obtain ⟨vs, hsph, _⟩ := SpineHandles.of_reads hspr
+    obtain ⟨hGv, _⟩ := hinv.neuOrigin v (.Stuck f) sp vs hsv hsph
+    rw [hGv] at ha
+    exact LocalOrigin.join_allows_left ha
+  obtain ⟨G1, hp1, hout1, hcl1, hli1, hfa1⟩ := (ih 0 _ q (r1, en1) after hq).2 legal hinv ho hrf hbf haf (Knot.point_self _ _)
+  obtain ⟨finish, _⟩ := MBody.evalWith_lift_ok hs
+  cases r1 with
+  | Err _ =>
+    cases Result.ok_injective finish
+    exact .inr ⟨G1, _, rfl, hp1, hout1, QuoteCleanIn.err, QuoteLitIn.err, hfa1⟩
+  | Ok val =>
+    cases Result.ok_injective finish
+    exact .inl ⟨G1, _, _, _, rfl, hp1, hout1 val rfl, hcl1, hli1⟩
+
 private theorem workerQuote_const {o : Option InputId} {rows : U32 → Option env.Decl}
     {calls : ∀ i, QuoteIn i → Core pureSignature (QuoteResult i)}
     {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {sp : U32} {v : nbe.V} {n : U32} {l : nbe.List} {c1 : nbe.Class}
@@ -1029,6 +1075,7 @@ private theorem workerQuote_head {o : Option InputId} {rows : U32 → Option env
   | Var level ty => exact workerQuote_var legal hinv ho hs
   | Local id => exact workerQuote_local legal hinv ho hhr hs
   | Proj n i s1 => exact workerQuote_proj legal hinv ho ih hsv hhr hspr hbh ha hs
+  | Stuck f => exact workerQuote_stuck legal hinv ho ih hsv hhr hspr hbh ha hs
   | Const n l c1 => exact workerQuote_const legal hinv ho hhr hs
 
 private theorem workerQuote_neutral {o : Option InputId} {rows : U32 → Option env.Decl}
@@ -3335,7 +3382,7 @@ private theorem verifier_types_agreeP {o : Option InputId} {rows : U32 → Optio
   obtain ⟨⟨inner, mid⟩, after, convRun, run⟩ := body_bind_ok run
   obtain ⟨_, rx, bx, ax⟩ := vx
   obtain ⟨_, ry, by', ay⟩ := vy
-  obtain ⟨G₁, corePost, converted⟩ := Knot.engine_conv_types_soundP (worldIn false en) o q legal
+  obtain ⟨G₁, corePost, converted⟩ := Knot.engine_conv_entry_soundP (worldIn false en) o q legal
     inv rx ry bx by' ax ay (bodyAt_of convRun)
   have frame := ReadbackPostIn.of_engine outer corePost
   obtain ⟨_, cut⟩ := body_prefix _ _ convRun

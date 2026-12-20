@@ -124,6 +124,9 @@ pub struct Images {
     /// Running prefix keys matching `image_index`'s `startup_cache` directory names for `modules[..=i]`,
     /// enabling O(1) prefix-cache lookup without reading unrelated cache directories.
     pub startup_prefix_keys: Vec<blake3::Hash>,
+    /// Salt (`LEAP_IMAGE_CACHE_ID`) for lazily computing [`Self::startup_prefix_keys`] on `ir-functions.bin`
+    /// miss when an exact `olean-entries.bin` hit skipped eager prefix-key hashing.
+    pub startup_prefix_key_salt: Option<&'static str>,
 }
 
 fn rel_path(n: Ref<'_, crate::views::Name>) -> PathBuf {
@@ -149,6 +152,72 @@ impl Images {
             registration_cache: None,
             startup_search_dirs: Vec::new(),
             startup_prefix_keys: Vec::new(),
+            startup_prefix_key_salt: None,
+        }
+    }
+
+    /// Compute running prefix keys matching `image_index`'s `startup_cache` directory names for `modules[..=i]`.
+    pub fn compute_startup_prefix_keys(&self, salt: &str) -> Vec<blake3::Hash> {
+        let mut h = blake3::Hasher::new();
+        h.update(salt.as_bytes());
+        let mut pkeys = Vec::with_capacity(self.modules().len());
+        for (i, m) in self.modules().iter().enumerate() {
+            let Some(parts) = m.mapped_olean() else {
+                return Vec::new();
+            };
+            let name = crate::name::to_string(self.module_name(i));
+            h.update(&(name.len() as u64).to_le_bytes());
+            h.update(name.as_bytes());
+            h.update(&m.ir.fingerprint);
+            h.update(&parts[2].fingerprint);
+            h.update(&m.cold_fingerprint().unwrap_or([0; 32]));
+            pkeys.push(h.finalize());
+        }
+        pkeys
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_test_modules(specs: &[(&str, [u8; 32], [u8; 32])]) -> Self {
+        let dummy = |fp: [u8; 32]| Region {
+            base: 0,
+            begin: 0,
+            root: std::ptr::null_mut(),
+            size: 0,
+            fingerprint: fp,
+        };
+        let modules = specs
+            .iter()
+            .map(|&(name, ir_fp, olean2_fp)| {
+                let olean = OnceLock::new();
+                let _ = olean.set([dummy([0; 32]), dummy([0; 32]), dummy(olean2_fp)]);
+                Module {
+                    name: Obj::<crate::views::Name>::of_str(name).persist(),
+                    ir: dummy(ir_fp),
+                    ir_sig: None,
+                    olean,
+                    cold: None,
+                    path: PathBuf::new(),
+                    ir_olean: OnceLock::new(),
+                    ir_provided: false,
+                    has_ir_part: ir_fp != [0; 32],
+                }
+            })
+            .collect();
+        Images {
+            search: Arc::from([]),
+            mapped: Arc::new(MappedImages {
+                modules,
+                generation: AtomicUsize::new(1),
+                mapping: Mutex::new(()),
+                entries: OnceLock::new(),
+                indexing: Mutex::new(()),
+                ir_entries: OnceLock::new(),
+                ir_indexing: Mutex::new(()),
+            }),
+            registration_cache: None,
+            startup_search_dirs: Vec::new(),
+            startup_prefix_keys: Vec::new(),
+            startup_prefix_key_salt: None,
         }
     }
 

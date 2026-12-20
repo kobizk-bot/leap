@@ -464,7 +464,7 @@ theorem defeq_of_true {g : GenContextC} {rows : U32 → Option env.Decl}
     (hrun : OpenRun n ck (alloc.vec.Vec.new U32) (alloc.vec.Vec.new U32) (a :: b :: List.nil) 0#usize ck1 ls bs)
     (hbs : bs.val = [ra, rb])
     (hinv : Inv (engineWorld ck.en) G' Δ ck.en) (ho : OuterOK rows ck.en)
-    (ht : ck.en.t = t) (henv : ck.en.env = ev) (hctx : ck.en.context = synthetic.Context.LIVE)
+    (ht : ck.en.t = t) (henv : ck.en.env = ev) {ctx : synthetic.Context} (hctx : ck.en.context = ctx)
     (hkn : ck.en.known = kn) (hloc : ck.en.locals.val = [])
     (hta : RawTermDenotes (termCell ck.en.t.scope) a ta)
     (htb : RawTermDenotes (termCell ck.en.t.scope) b tb)
@@ -473,7 +473,7 @@ theorem defeq_of_true {g : GenContextC} {rows : U32 → Option env.Decl}
     (hEvA : Replays (engineWorld ck1.en) G''.locals Δ (.eval CEnv.empty ra va))
     (hEvB : Replays (engineWorld ck1.en) G''.locals Δ (.eval CEnv.empty rb vb))
     (hConv : ConvReplays (engineWorld ck1.en) G''.locals Δ va vb) :
-    ck1.en.env = ev ∧ ck1.en.context = synthetic.Context.LIVE ∧ ck1.en.known = kn ∧
+    ck1.en.env = ev ∧ ck1.en.context = ctx ∧ ck1.en.known = kn ∧
     TermArenasExtend t.scope ck1.en.t.scope ∧ ArenaExtends t.u.levels ck1.en.t.u.levels ∧
     ck'.en.t = ck1.en.t ∧ StoreOK ck1.en.t.u.levels ck1.en.t.scope ∧
     LevelArenaWF ck1.en.t.u.levels ∧ InstOK ck1.en.t ∧

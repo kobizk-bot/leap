@@ -1170,14 +1170,14 @@ impl<C: Core> Elab<C> {
     /// `classical tacs` (Lean's `Elab.Tactic.classical`): `tacs` with `Classical.propDecidable` a
     /// local instance at priority 10.
     pub(super) fn tac_classical(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        let saved = self.scope.instance_scope.clone();
+        let saved = self.command.scope.instance_scope.clone();
         let instance = self.m.n("Classical.propDecidable");
         // The tactic's own, gone when it ends.
-        self.scope.instance_event(self.m.info(), crate::info::InstanceScopeAction::Local(instance, 10.into()), crate::record::MODULE_LAYER);
-        self.scope.sync(&mut self.m);
+        self.command.scope.instance_event(self.m.info(), crate::info::InstanceScopeAction::Local(instance, 10.into()), crate::record::MODULE_LAYER);
+        self.command.scope.sync(&mut self.m);
         let r = self.eval_tactic(&stx.arg(1), goals);
-        self.scope.instance_scope = saved;
-        self.scope.sync(&mut self.m);
+        self.command.scope.instance_scope = saved;
+        self.command.scope.sync(&mut self.m);
         r
     }
 
