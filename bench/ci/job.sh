@@ -89,7 +89,7 @@ run() {
   case $job in
     checks)
       bash bench/gate/landing-guards.sh "$BASE" HEAD ||
-        result failure "Landing guards failed (reversions, generated calls, heartbeat accounting or unsafe budget)"
+        result failure "Landing guards failed (reversions, generated calls, heartbeat accounting, shell syntax or unsafe budget)"
       # A merge whose code lowers a file's unsafe count carries the lowered budget in its own table (the lines in the log).
       python3 -B bench/gate/unsafe-budget.py lowered "$BASE" HEAD ||
         result failure "Lower bench/gate/unsafe-budget.tsv as this job's log lists (unsafe-budget.py lowered origin/main HEAD), commit and push"

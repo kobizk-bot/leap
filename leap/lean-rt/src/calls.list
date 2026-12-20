@@ -554,3 +554,4 @@ Leap.appendSnapshotTasks as append_snapshot_tasks
 Leap.appendMarkedSnapshotTask as append_marked_snapshot_task
 Leap.replaceSnapshotTasks as replace_snapshot_tasks
 Leap.unmatchedMarkerIds as unmatched_marker_ids
+Leap.methodSpecsEntries as method_specs_entries

@@ -2337,6 +2337,47 @@ fn compile_enospc_shim(shim: &std::path::Path) {
 }
 
 #[test]
+fn disk_full_cleans_up_dependency_sets_and_bundle_outputs() {
+    let project = Project::temporary("Example");
+    let dir = &project.0;
+    let shim = dir.join("enospc.so");
+    compile_enospc_shim(&shim);
+    let temp = dir.join("tmp");
+    std::fs::create_dir(&temp).unwrap();
+    let run = |args: &[&str], target: &str, path: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_leap-elab"));
+        cmd.args(args).current_dir(dir)
+            .env("HOME", dir).env("TMPDIR", &temp).env("LEAP_TOOLCHAIN", toolchain_set())
+            .env_remove("LEAP_RUN_CACHE_DIR").env_remove("LEAP_BUILD_CACHE")
+            .env("LEAP_NATIVE", "off").env("LEAP_NO_INSTR", "1")
+            .env("LD_PRELOAD", &shim).env("FULL_PATH", target);
+        let output = run_fixture_command(&mut cmd);
+        let text = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{target}: {text}");
+        assert_eq!(text.lines().filter(|l| l.starts_with("error:")).count(), 1, "{text}");
+        assert!(text.contains(path) && text.contains("No space left on device") && !text.contains("panicked"), "{text}");
+        assert!(std::fs::read_dir(&temp).unwrap().next().is_none(), "{target}");
+        assert!(!dir.join("programs").exists(), "{target}");
+        if target == "bundle-copy" { assert!(text.contains("/lsp-server/"), "{text}"); }
+    };
+    std::fs::write(dir.join("head"), "").unwrap();
+    std::fs::write(dir.join("parse"), r#"{"builtin":{}}"#).unwrap();
+    run(&["deps-empty", "head", "parse", "empty"], "builtin-parser.jsonl", "builtin-parser.jsonl");
+    assert!(!std::fs::read_dir(dir).unwrap().any(|e| e.unwrap().file_name().as_encoded_bytes().starts_with(b"empty")));
+    let bundle = ["bundle-programs", "programs"];
+    run(&bundle, "StartupSeed.lean", "StartupSeed.lean");
+    std::fs::create_dir(dir.join("existing")).unwrap();
+    let marker = dir.join("existing/keep");
+    std::fs::write(&marker, "keep").unwrap();
+    run(&["bundle-programs", "existing"], "StartupSeed.lean", "StartupSeed.lean");
+    assert_eq!(std::fs::read(marker).unwrap(), b"keep");
+    run(&bundle, "bundle-copy", ".oleap");
+    let cache = dir.join(".cache/leap");
+    assert!(std::fs::read_dir(cache.join("lsp-server")).unwrap().next().is_none());
+    assert!(std::fs::read_dir(cache.join("resolver")).unwrap().any(|e| e.unwrap().path().join("set/modules.txt").is_file()));
+}
+
+#[test]
 fn disk_full_in_raw_header_cleans_up_the_cli_directory() {
     use std::os::unix::process::CommandExt;
 
@@ -2359,6 +2400,33 @@ fn disk_full_in_raw_header_cleans_up_the_cli_directory() {
     assert_eq!(text.lines().filter(|l| l.starts_with("error:")).count(), 1, "{text}");
     assert!(text.contains(".tmp/set-data.json") && text.contains("No space left on device"), "{text}");
     assert!(!std::fs::read_dir(&temp).unwrap().any(|e| e.unwrap().file_name().as_encoded_bytes().starts_with(b"leap-raw-header-")));
+}
+
+/// Exercise the template protocol with the same eviction file and socket name the watchdog uses.
+#[test]
+fn lsp_template_reports_startup_failures() {
+    let project = Project::temporary("Example");
+    let dir = &project.0;
+    let shim = dir.join("faults.so");
+    compile_enospc_shim(&shim);
+    // Excluding no modules makes the whole toolchain the template base (DependencySet::key).
+    let mut hash = blake3::Hasher::new();
+    for line in std::fs::read_to_string(toolchain_set().join("modules.txt")).unwrap().lines() {
+        let (_, artifact) = line.split_once(' ').unwrap();
+        hash.update(blake3::Hash::from_hex(artifact).unwrap().as_bytes());
+    }
+    let base_key = serde_json::to_string(hash.finalize().as_bytes()).unwrap();
+    let set = serde_json::to_string(&toolchain_set()).unwrap();
+    let watchdog = std::process::id();
+    let template = format!(r#"{{"spec":{{"set_dir":{set},"base":{{"Excluding":[]}},"base_key":{base_key},"roots":["Init"],"build_modules":[],"natives":{{}},"precompiled":[]}},"toolchain":{set},"src_search_path":null,"watchdog":{watchdog}}}"#);
+    let key = blake3::hash(template.as_bytes());
+    let socket = format!("leap-lsp-template-{watchdog}-{}", &key.to_hex()[..32]);
+    let mut cmd = Command::new("python3");
+    cmd.arg("tests/fixtures/template_failures.py").arg(env!("CARGO_BIN_EXE_leap-elab")).arg(template).arg(socket)
+        .env("HOME", dir).env("LEAP_TOOLCHAIN", toolchain_set()).env("LEAP_NATIVE", "off").env("LEAP_NO_INSTR", "1")
+        .env_remove("LEAP_BUILD_ERROR_SOCKET").env_remove("LEAP_RUN_CACHE_DIR");
+    let output = run_fixture_command(&mut cmd);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 }
 
 /// A warm build cannot rely on its own output files to tell the caller it ran out of space.

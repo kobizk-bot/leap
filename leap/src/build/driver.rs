@@ -407,6 +407,7 @@ fn build_with(
             && let Some(pre) = super::checkpoint::select_reusable_ws_kernel(
                 cache_source,
                 &dep_sections,
+                &set.key(),
                 &layout,
                 &selected,
                 &precomputed,
@@ -1934,10 +1935,6 @@ fn profile_command(module: &str, line: usize, k: usize, at: Boundary<'_>, m: &mu
         crate::instr::count(), crate::instr::raw(), lean_rt::obj::addr_uses(), m.opts.elab_async);
 }
 
-/// Hold the published dependency snapshot for the duration of the build.
-/// The dependency set's snapshot in the build cache, keyed by the set, linked at `snap`. It is made from the set's
-/// view ([`super::deps::DependencySet::view`]), written beside it in the cache's staging directory and dropped once
-/// the snapshot holds it.
 /// The dependency snapshot's file of what a build takes of the set's modules' data ([`super::deps::SetModuleData`]),
 /// in the set's order.
 pub(super) const SET_DATA: &str = "set-data.json";
@@ -2633,7 +2630,10 @@ fn find_base_kernel_image(
             if n >= total || best.as_ref().is_some_and(|(_, b, _)| n <= b.len()) {
                 continue;
             }
-            if let Ok(bytes) = std::fs::read(&sections_path)
+            // The image of the set's first n modules: its key is theirs, which binds their artifacts, so a prefix whose kernel
+            // sections match but whose modules differ otherwise is not taken.
+            if key == keys.key(&super::deps::DependencySet::key_of(set.modules[..n].iter().map(|m| &m.hash)))
+                && let Ok(bytes) = std::fs::read(&sections_path)
                 && let Some(secs) = decode_kernel_sections(&bytes)
                 && matches_kernel_prefix(&secs, placed, n)
             {
@@ -2742,14 +2742,15 @@ fn packed_kernel_image_plan(
         let (_, _, hash) = m.directory.place(crate::artifact::Section::Kernel).ok()?;
         Some((k as u32, hash))
     }).collect::<Option<Vec<_>>>()?;
+    let base_artifacts = super::deps::DependencySet::key_of(set.modules[..base].iter().map(|m| &m.hash));
     let wanted = suffix.iter().map(|m| (m.header.module.as_str(), Some(m.hash)))
         .chain(layout.names[set.modules.len()..].iter().map(|name| (name.as_str(), None))).collect();
     let (touch_root, pre) = if is_ws_set {
         let source = crate::elab::lean_meta::cache_dir();
-        let pre = super::checkpoint::find_ws_kernel(&source, &sections[..base], &wanted, suffix.len())?;
+        let pre = super::checkpoint::find_ws_kernel(&source, &sections[..base], &base_artifacts, &wanted, suffix.len())?;
         (super::cache::ws_kernel_root(&source), pre)
     } else {
-        let pre = super::checkpoint::find_dep_kernel(cache_source, &sections[..base], &wanted, suffix.len())?;
+        let pre = super::checkpoint::find_dep_kernel(cache_source, &sections[..base], &base_artifacts, &wanted, suffix.len())?;
         (super::cache::cache_root(cache_source), pre)
     };
     let by_name: FxHashMap<_, _> = pre.manifest.modules.iter().map(|m| (m.name.as_str(), m)).collect();
@@ -2802,7 +2803,9 @@ fn place_kernel_sections(set: &super::deps::DependencySet) -> Vec<crate::kernel:
     placed
 }
 
-pub(super) type DepManifestMeta = (usize, Vec<(u32, String, crate::artifact::Hash, crate::artifact::Hash)>);
+/// A dependency kernel image's manifest data: the toolchain's module count and artifacts' identity, and each other
+/// module's slot, name, artifact and kernel section hash.
+pub(super) type DepManifestMeta = (usize, crate::artifact::Hash, Vec<(u32, String, crate::artifact::Hash, crate::artifact::Hash)>);
 
 fn dep_manifest_meta_for(
     set: &super::deps::DependencySet,
@@ -2817,7 +2820,7 @@ fn dep_manifest_meta_for(
                 (k as u32, m.header.module.clone(), m.hash, placed[k].hash)
             })
             .collect();
-        (l.toolchain, entries)
+        (l.toolchain, super::deps::DependencySet::key_of(set.modules[..l.toolchain].iter().map(|m| &m.hash)), entries)
     })
 }
 
@@ -2938,12 +2941,13 @@ fn publish_staged_dep_kernel_image(
         }
         let section_bytes = encode_kernel_sections_pairs(sections);
         std::fs::write(staging.join(KERNEL_SECTIONS_FILE), &section_bytes)?;
-        if let Some((dep_count, entries)) = manifest_meta
+        if let Some((dep_count, base_artifacts, entries)) = manifest_meta
             && sections.len() >= *dep_count
         {
             let manifest = super::checkpoint::build_dep_kernel_manifest(
                 *dep_count,
                 &sections[..*dep_count],
+                base_artifacts,
                 entries.iter().cloned(),
             );
             if let Ok(mb) = bincode::serialize(&manifest) {
@@ -3063,7 +3067,7 @@ pub(super) fn build_dep_kernel_image_from_placed(
         None => artifacts.bootstrap_sections(placed, modules),
     };
     prepare_dependency_image(source, key, placed, |staging| {
-        write_dependency_image(staging, sections, None, manifest_meta)
+        write_dependency_image(staging, sections, None, manifest_meta).map_err(build_image_error)
     }).unwrap_or_else(|e| output::fatal("prepare dependency kernel image", e))
 }
 
@@ -3084,28 +3088,34 @@ fn prepare_dependency_image(
     Ok(DependencyImage { lease, sections })
 }
 
+/// A build's recovery loop recognises a lost kernel worker in the panic and restarts it.
+/// The language server has no such loop and reports both kinds of failure to its clients.
+fn build_image_error(error: crate::kernel::worker::BootstrapImageError) -> std::io::Error {
+    use crate::kernel::worker::BootstrapImageError;
+    match error {
+        BootstrapImageError::Kernel(e) => panic!("writing the dependencies' kernel image: {e}"),
+        BootstrapImageError::Write(e) => std::io::Error::other(e),
+    }
+}
+
 fn write_dependency_image(
     staging: &Path,
     sections: crate::kernel::worker::BootstrapSections,
     base: Option<(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>)>,
     manifest_meta: Option<DepManifestMeta>,
-) -> std::io::Result<()> {
+) -> Result<(), crate::kernel::worker::BootstrapImageError> {
     use crate::kernel::worker::{BootstrapImageError, BuildKernel};
-    let mut kernel = BuildKernel::start()
-        .unwrap_or_else(|e| panic!("a kernel worker for the dependencies' kernel image: {e}"));
-    let recorded_order = match kernel.write_bootstrap_image(&staging.join("kernel.image"), sections, base) {
-        Ok(order) => order,
-        Err(BootstrapImageError::Write(e)) => return Err(std::io::Error::other(e)),
-        // Recovery recognises the kernel loss in the worker's panic and restarts it.
-        Err(BootstrapImageError::Kernel(e)) => panic!("writing the dependencies' kernel image: {e}"),
-    };
-    write_snapshot_file(staging.join(KERNEL_SECTIONS_FILE), encode_kernel_sections_pairs(&recorded_order))?;
-    if let Some((dep_count, entries)) = manifest_meta
+    let mut kernel = BuildKernel::start()?;
+    let recorded_order = kernel.write_bootstrap_image(&staging.join("kernel.image"), sections, base)?;
+    write_snapshot_file(staging.join(KERNEL_SECTIONS_FILE), encode_kernel_sections_pairs(&recorded_order))
+        .map_err(|e| BootstrapImageError::Write(e.to_string()))?;
+    if let Some((dep_count, base_artifacts, entries)) = manifest_meta
         && recorded_order.len() >= dep_count && !output::skip_cache_writes()
     {
         let manifest = super::checkpoint::build_dep_kernel_manifest(
             dep_count,
             &recorded_order[..dep_count],
+            &base_artifacts,
             entries.into_iter(),
         );
         if let Ok(mb) = bincode::serialize(&manifest) {
@@ -3218,19 +3228,8 @@ fn dependency_image_writer(
     source: &Path,
     placed: &[crate::kernel::worker::SectionAt],
     sections: crate::kernel::worker::BootstrapSections,
-) -> impl FnOnce(&Path) -> std::io::Result<()> + use<> {
-    let manifest_meta: Option<DepManifestMeta> =
-        set.layers.filter(|l| l.toolchain > 0 && l.toolchain < set.modules.len()).map(|l| {
-            let entries = set.modules[l.toolchain..]
-                .iter()
-                .enumerate()
-                .map(|(i, m)| {
-                    let k = l.toolchain + i;
-                    (k as u32, m.header.module.clone(), m.hash, placed[k].hash)
-                })
-                .collect();
-            (l.toolchain, entries)
-        });
+) -> impl FnOnce(&Path) -> Result<(), crate::kernel::worker::BootstrapImageError> + use<> {
+    let manifest_meta = dep_manifest_meta_for(set, placed);
     let (base, base_lease) = match find_base_kernel_image(set, source, placed) {
         Some((path, order, lease)) => (Some((path, order)), lease),
         None => (None, None),
@@ -3272,7 +3271,7 @@ fn start_prepare_dependencies(
     let write_image = dependency_image_writer(set, source, &placed, sections);
     let source_bg = source.to_path_buf();
     let bg = std::thread::spawn(move || {
-        prepare_dependency_image(&source_bg, &key, &placed, write_image)
+        prepare_dependency_image(&source_bg, &key, &placed, |staging| write_image(staging).map_err(build_image_error))
             .unwrap_or_else(|e| output::fatal("prepare dependency kernel image", e))
     });
     KernelImagePrep::Building(bg)
@@ -3294,7 +3293,11 @@ pub(super) fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet
         let write_image = dependency_image_writer(set, source, &placed, sections);
         // Return freed startup allocations before the replay worker starts using memory.
         crate::elab::return_freed_memory();
-        write_image(staging)
+        use crate::kernel::worker::BootstrapImageError;
+        write_image(staging).map_err(|e| match e {
+            BootstrapImageError::Kernel(e) => std::io::Error::other(format!("kernel worker: {e}")),
+            BootstrapImageError::Write(e) => std::io::Error::other(e),
+        })
     })
 }
 
@@ -4206,7 +4209,7 @@ fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crat
             _ => {}
         }
         // Map and tag extensions export one registration when separate branches realize the same declaration.
-        let keyed = matches!(rec, Record::CongrKinds { .. } | Record::FunIndInfo { .. }
+        let keyed = matches!(rec, Record::CongrKinds { .. } | Record::FunIndInfo { .. } | Record::MethodSpecs { .. }
             | Record::Tag(Tag::Defeq | Tag::BackwardDefeq | Tag::MatchPattern, _));
         if !keyed || keyed_entries.insert(rec.to_json(&elab.m.st.names).to_string()) {
             entries.push(rec);
@@ -6241,7 +6244,7 @@ mod tests {
         let empty_set = DependencySet::load(&empty_dir);
 
         let base_dir = root.join("base-set");
-        DependencySet::write(&base_dir, &empty_set, &store, &[("M0".into(), h0)], &head, None);
+        DependencySet::write(&base_dir, &empty_set, &store, &[("M0".into(), h0)], &head, None).unwrap();
         let base_set = DependencySet::load(&base_dir);
 
         let ext_set_dir = root.join("ext-set");
@@ -6252,11 +6255,11 @@ mod tests {
             &[("M1".into(), h1)],
             &head,
             Some(Layers { toolchain: 1, base: 1 }),
-        );
+        ).unwrap();
         let ext_set = DependencySet::load(&ext_set_dir);
 
         let full_set_dir = root.join("full-set");
-        DependencySet::write(&full_set_dir, &base_set, &store, &[("M1".into(), h1)], &head, None);
+        DependencySet::write(&full_set_dir, &base_set, &store, &[("M1".into(), h1)], &head, None).unwrap();
         let full_set = DependencySet::load(&full_set_dir);
 
         let ren_set_dir = root.join("ren-set");
@@ -6267,7 +6270,7 @@ mod tests {
             &[("M1".into(), h1_ren)],
             &head,
             Some(Layers { toolchain: 1, base: 1 }),
-        );
+        ).unwrap();
         let ren_set = DependencySet::load(&ren_set_dir);
 
         // Cache roots: cache_ext has base snapshot pre-populated; cache_full is fresh.
