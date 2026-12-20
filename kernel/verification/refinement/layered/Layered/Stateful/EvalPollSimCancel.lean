@@ -1519,6 +1519,7 @@ private theorem l014_cancel_unfold_step (own : Option InputId) (x : In Engine.un
   intro calls ih q out rest run
   refine ⟨member_prefix (fun i y q w mid call => (ih i y q w mid call).1) _ _ run, ?_⟩
   intro legal ready
+  change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
   rw [show members Engine.unfold.index = Engine.unfold.member from
     member_eq% Engine.unfold.index] at run
   rcases x with ⟨en, constant, levels, spine, whnf⟩
