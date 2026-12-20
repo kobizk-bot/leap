@@ -427,8 +427,8 @@ impl<C: Core> Elab<C> {
         self.emit_range(&reference, pos, end, Severity::Error, text.into(), None, true)
     }
 
-    /// Finish the command's own messages before reporting the snapshot tasks it spawned.
-    pub(in crate::elab) fn finish_command_log(&mut self) -> (MessageLog, Vec<String>) {
+    /// Join the command's snapshot tasks and observe the completed command before rendering its log.
+    pub(in crate::elab) fn finish_command_log<T>(&mut self, completed: impl FnOnce(&mut C) -> T) -> (MessageLog, Vec<String>, T) {
         let refused = self.log_refused_exponents();
         let output = self.finish_output(None);
         let reported = match self.messages.snapshot_tasks.take() {
@@ -436,6 +436,7 @@ impl<C: Core> Elab<C> {
             None => Ok(()),
         };
         let unmatched_check = self.check_pending_kernel_markers();
+        let end = completed(&mut self.m);
         self.render_message_texts();
         let mut extra_errors = Vec::new();
         if let Err(e) = reported {
@@ -450,7 +451,7 @@ impl<C: Core> Elab<C> {
         if let Err(e) = output {
             extra_errors.push(format!("command output: {e:?}"));
         }
-        (std::mem::take(&mut self.messages), extra_errors)
+        (std::mem::take(&mut self.messages), extra_errors, end)
     }
 
     /// Convert a finished command's message log into rendered structured messages for LSP diagnostic streaming.
@@ -471,7 +472,7 @@ impl<C: Core> Elab<C> {
 
     /// Drain the command's rendered structured messages for LSP diagnostic streaming.
     pub(crate) fn take_command_messages(&mut self) -> (Vec<Rc<Message>>, Vec<String>) {
-        let (messages, extra_errors) = self.finish_command_log();
+        let (messages, extra_errors, ()) = self.finish_command_log(|_| ());
         let reference = self.get_ref().clone();
         self.command_messages_from(messages, extra_errors, &reference)
     }
@@ -553,7 +554,13 @@ impl<C: Core> Elab<C> {
     /// The end of the command: the messages of its snapshot tasks after its own (stock's frontend reports a
     /// command's snapshot tree in that order), all of them the module's; its errors.
     pub(crate) fn command_logged_errors(&mut self) -> Vec<String> {
-        let (messages, extra_errors) = self.finish_command_log();
+        self.report_command(|_| ()).0
+    }
+
+    /// The end of elaboration precedes display. A caller measuring the command needs that point and
+    /// the status determined from the rendered diagnostics.
+    pub(crate) fn report_command<T>(&mut self, completed: impl FnOnce(&mut C) -> T) -> (Vec<String>, T) {
+        let (messages, extra_errors, end) = self.finish_command_log(completed);
         let mut errors = messages.unreported_errors_since(0);
         errors.extend(extra_errors);
         if errors.is_empty() {
@@ -562,7 +569,7 @@ impl<C: Core> Elab<C> {
         for line in Self::module_lines(&messages) {
             self.module_messages.push(line);
         }
-        errors
+        (errors, end)
     }
 
     /// Publish the earliest unfinished command's messages at its reserved position.
